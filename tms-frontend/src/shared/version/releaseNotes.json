@@ -1,12 +1,12 @@
 {
-  "version": "1.0.0-beta.3.18",
-  "date": "2026-07-06",
-  "noticeId": "2026-07-06-v1.0.0-beta.3.18",
+  "version": "1.0.0-beta.3.28",
+  "date": "2026-07-08",
+  "noticeId": "2026-07-08-v1.0.0-beta.3.28",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "修复 Sophia Tina Factory Price 表头识别"
+    "按当前站点下发自动化模块清单地址"
   ],
   "modules": [],
   "sections": []

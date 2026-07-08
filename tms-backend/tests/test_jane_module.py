@@ -162,6 +162,222 @@ class JaneModuleWorkbookTests(unittest.TestCase):
             f"=SUM({po_qty_letter}3:{po_qty_letter}{subtotal_row - 1})",
         )
 
+    def test_korea_orders_are_combined_into_dedicated_size_section(self) -> None:
+        def sized_row(
+            country: str,
+            customer_no: str,
+            po_line: int,
+            technical_size: str,
+            customer_size: str,
+            quantity: int,
+        ) -> Dict[str, Any]:
+            row = self._tms_row(
+                "WN-001",
+                "ART-1",
+                country,
+                customer_no,
+                101 if country == "GERMANY" else 202,
+                po_line,
+                quantity,
+            )
+            row["Technical Size"] = technical_size
+            row["Customer Size"] = customer_size
+            return row
+
+        rows = [
+            sized_row("GERMANY", "1001", 10, "42", "XS", 10),
+            sized_row("GERMANY", "1001", 20, "46", "S", 20),
+            sized_row("GERMANY", "1001", 30, "50", "M", 30),
+            sized_row("GERMANY", "1001", 40, "54", "L", 40),
+            sized_row("GERMANY", "1001", 50, "58", "XL", 50),
+            sized_row("KOREA", "823016", 10, "42", "XS", 7),
+            sized_row("KOREA", "823016", 20, "46", "S", 62),
+            sized_row("KOREA", "823016", 30, "48", "M", 114),
+            sized_row("KOREA", "823016", 40, "50", "L", 136),
+            sized_row("KOREA", "823016", 50, "54", "XL", 106),
+            sized_row("KOREA", "823016", 60, "56", "2XL", 25),
+            sized_row("KOREA", "823016", 70, "58", "3XL", 5),
+        ]
+        wb = self.module.create_auto_workbook(pd.DataFrame(rows), ["WN-001"], {}, [])
+        ws = wb["WN-001"]
+        destination_col = 14
+        size_start_col = 15
+
+        sections: List[Dict[str, Any]] = []
+        row_idx = 1
+        while row_idx <= ws.max_row:
+            if ws.cell(row=row_idx, column=destination_col).value != "sourcing size":
+                row_idx += 1
+                continue
+
+            data_start_row = row_idx + 2
+            data_end_row = data_start_row - 1
+            next_row = row_idx + 1
+            for candidate_row in range(data_start_row, ws.max_row + 1):
+                label = ws.cell(row=candidate_row, column=destination_col).value
+                if label in {"Sub. Total ", "sourcing size"}:
+                    data_end_row = candidate_row - 1
+                    next_row = candidate_row + 1
+                    break
+
+            sizes: List[str] = []
+            customer_sizes: List[str] = []
+            col_idx = size_start_col
+            while col_idx <= ws.max_column:
+                header = ws.cell(row=row_idx, column=col_idx).value
+                if header == "PO QTY":
+                    break
+                if header:
+                    sizes.append(str(header))
+                    customer_sizes.append(str(ws.cell(row=row_idx + 1, column=col_idx).value))
+                col_idx += 1
+
+            destinations = [
+                str(ws.cell(row=data_row, column=destination_col).value)
+                for data_row in range(data_start_row, data_end_row + 1)
+                if ws.cell(row=data_row, column=destination_col).value
+            ]
+            sections.append(
+                {
+                    "sizes": sizes,
+                    "customer_sizes": customer_sizes,
+                    "destinations": destinations,
+                }
+            )
+            row_idx = next_row
+
+        korea_sections = [
+            section for section in sections
+            if "KOREA" in section["destinations"]
+        ]
+        non_korea_sections = [
+            section for section in sections
+            if "KOREA" not in section["destinations"]
+        ]
+
+        self.assertEqual(1, len(korea_sections), sections)
+        self.assertEqual({"KOREA"}, set(korea_sections[0]["destinations"]))
+        self.assertEqual(
+            ["42", "46", "48", "50", "54", "56", "58"],
+            korea_sections[0]["sizes"],
+        )
+        self.assertEqual(
+            ["XS", "S", "M", "L", "XL", "2XL", "3XL"],
+            korea_sections[0]["customer_sizes"],
+        )
+        self.assertTrue(any("GERMANY" in section["destinations"] for section in non_korea_sections))
+        self.assertFalse(any("KOREA" in section["destinations"] for section in non_korea_sections))
+
+    def test_inch_customer_sizes_with_and_without_quote_split_sections(self) -> None:
+        size_pairs = [
+            ("40", "28", '28"'),
+            ("42", "30", '30"'),
+            ("46", "32", '32"'),
+            ("50", "34", '34"'),
+            ("54", "36", '36"'),
+            ("58", "38", '38"'),
+            ("62", "40", '40"'),
+        ]
+        plain_rows: List[Dict[str, Any]] = []
+        quoted_rows: List[Dict[str, Any]] = []
+        for index, (technical_size, plain_customer_size, quoted_customer_size) in enumerate(size_pairs, 1):
+            plain_row = self._tms_row(
+                "WN-001",
+                "ART-1",
+                "BRAZIL",
+                "672027",
+                101,
+                index * 10,
+                index,
+            )
+            plain_row["Technical Size"] = technical_size
+            plain_row["Customer Size"] = plain_customer_size
+            plain_rows.append(plain_row)
+
+            quoted_row = self._tms_row(
+                "WN-001",
+                "ART-1",
+                "GERMANY",
+                "516333",
+                202,
+                index * 10,
+                index + 20,
+            )
+            quoted_row["Technical Size"] = technical_size
+            quoted_row["Customer Size"] = quoted_customer_size
+            quoted_rows.append(quoted_row)
+
+        rows = quoted_rows[:-1] + plain_rows + quoted_rows[-1:]
+
+        wb = self.module.create_auto_workbook(pd.DataFrame(rows), ["WN-001"], {}, [])
+        ws = wb["WN-001"]
+        destination_col = 14
+        size_start_col = 15
+        section_rows = [
+            row_idx
+            for row_idx in range(1, ws.max_row + 1)
+            if ws.cell(row=row_idx, column=destination_col).value == "sourcing size"
+        ]
+
+        sections: List[Dict[str, Any]] = []
+        for header_row in section_rows:
+            sizes: List[str] = []
+            customer_sizes: List[str] = []
+            col_idx = size_start_col
+            while col_idx <= ws.max_column:
+                header = ws.cell(row=header_row, column=col_idx).value
+                if header == "PO QTY":
+                    break
+                if header:
+                    sizes.append(str(header))
+                    customer_sizes.append(str(ws.cell(row=header_row + 1, column=col_idx).value))
+                col_idx += 1
+
+            data_start_row = header_row + 2
+            data_end_row = data_start_row - 1
+            for candidate_row in range(data_start_row, ws.max_row + 1):
+                label = ws.cell(row=candidate_row, column=destination_col).value
+                if label in {"Sub. Total ", "sourcing size"}:
+                    data_end_row = candidate_row - 1
+                    break
+
+            destinations = [
+                str(ws.cell(row=data_row, column=destination_col).value)
+                for data_row in range(data_start_row, data_end_row + 1)
+                if ws.cell(row=data_row, column=destination_col).value
+            ]
+            column_totals = [
+                sum(
+                    ws.cell(row=data_row, column=size_start_col + offset).value or 0
+                    for data_row in range(data_start_row, data_end_row + 1)
+                )
+                for offset in range(len(sizes))
+            ]
+            sections.append(
+                {
+                    "sizes": sizes,
+                    "customer_sizes": customer_sizes,
+                    "destinations": destinations,
+                    "column_totals": column_totals,
+                }
+            )
+
+        self.assertEqual(2, len(sections), sections)
+        sections_by_customer_size = {
+            tuple(section["customer_sizes"]): section
+            for section in sections
+        }
+        plain_section = sections_by_customer_size[("28", "30", "32", "34", "36", "38", "40")]
+        quoted_section = sections_by_customer_size[('28"', '30"', '32"', '34"', '36"', '38"', '40"')]
+
+        expected_sizes = ["40", "42", "46", "50", "54", "58", "62"]
+        self.assertEqual(expected_sizes, plain_section["sizes"])
+        self.assertEqual(expected_sizes, quoted_section["sizes"])
+        self.assertEqual({"BRAZIL"}, set(plain_section["destinations"]))
+        self.assertEqual({"GERMANY"}, set(quoted_section["destinations"]))
+        self.assertEqual([1, 2, 3, 4, 5, 6, 7], plain_section["column_totals"])
+        self.assertEqual([21, 22, 23, 24, 25, 26, 27], quoted_section["column_totals"])
+
     def test_south_africa_is_merged_into_europe_category(self) -> None:
         rows = [
             self._tms_row("WN-001", "ART-1", "SOUTH AFRICA", "1001", 101, 10, 400),
@@ -216,34 +432,42 @@ class JaneModuleWorkbookTests(unittest.TestCase):
 
         self.assertEqual(["欧美单"], data_categories)
 
-    def test_process_reports_sorts_by_article_country_then_working(self) -> None:
+    def test_process_reports_sorts_by_click_sort_priority(self) -> None:
         rows = [
-            self._tms_row("WN-B", "ART-2", "SOUTH AFRICA", "1003", 103, 10, 30),
-            self._tms_row("WN-A", "ART-1", "ITALY", "1002", 102, 10, 20),
-            self._tms_row("WN-Z", "ART-1", "GERMANY", "1001", 101, 10, 10),
-            self._tms_row("WN-C", "ART-1", "USA", "1004", 104, 10, 40),
+            self._tms_row("WN-2", "ART-2", "CANADA", "1002", 206, 10, 60),
+            self._tms_row("WN-1", "ART-2", "BRAZIL", "1002", 104, 10, 40),
+            self._tms_row("WN-1", "ART-2", "GERMANY", "1002", 103, 10, 30),
+            self._tms_row("WN-1", "ART-1", "GERMANY", "1001", 102, 10, 20),
+            self._tms_row("WN-1", "ART-1", "GERMANY", "1001", 101, 10, 10),
+            self._tms_row("WN-10", "ART-0", "USA", "9999", 305, 10, 50),
         ]
 
         sorted_rows = self.module.sort_tms_rows_for_generation(pd.DataFrame(rows))
-        self.assertEqual(["WN-Z", "WN-A", "WN-C", "WN-B"], list(sorted_rows["Working Number"]))
+        self.assertEqual(
+            [104, 101, 102, 103, 206, 305],
+            list(sorted_rows["PO Number"]),
+        )
 
         wb = self._process_rows(rows)
 
-        self.assertEqual(["Summary", "WN-A", "WN-B", "WN-C", "WN-Z"], wb.sheetnames)
+        self.assertEqual(
+            ["Summary", "WN-1", "WN-2", "WN-10"],
+            wb.sheetnames,
+        )
         self.assertEqual(
             [
-                ("WN-A", "ART-1"),
-                ("WN-B", "ART-2"),
-                ("WN-C", "ART-1"),
-                ("WN-Z", "ART-1"),
+                ("WN-1", "ART-1"),
+                ("WN-1", "ART-2"),
+                ("WN-2", "ART-2"),
+                ("WN-10", "ART-0"),
             ],
             self._summary_working_article_rows(wb),
         )
 
     def test_detail_sort_uses_country_file_destination_when_tms_country_is_blank(self) -> None:
         rows = [
-            self._tms_row("WN-A", "ART-1", "", "1002", 102, 10, 20),
-            self._tms_row("WN-Z", "ART-1", "", "1001", 101, 10, 10),
+            self._tms_row("WN-001", "ART-1", "", "1002", 102, 10, 20),
+            self._tms_row("WN-001", "ART-1", "", "1001", 101, 10, 10),
         ]
         country_lookup = {
             "001002": {"destination": "ITALY"},
@@ -252,14 +476,71 @@ class JaneModuleWorkbookTests(unittest.TestCase):
 
         sorted_rows = self.module.sort_tms_rows_for_generation(pd.DataFrame(rows), country_lookup)
 
-        self.assertEqual(["WN-Z", "WN-A"], list(sorted_rows["Working Number"]))
+        self.assertEqual([101, 102], list(sorted_rows["PO Number"]))
+
+    def test_summary_sorts_articles_within_same_working_number(self) -> None:
+        rows = [
+            self._tms_row("WN-001", "LJ7420", "UNITED STATES", "600000", 202, 10, 20),
+            self._tms_row("WN-001", "LJ7421", "COLOMBIA", "659018", 101, 10, 10),
+        ]
+
+        wb = self._process_rows(rows)
+
+        self.assertEqual(
+            [("WN-001", "LJ7420"), ("WN-001", "LJ7421")],
+            self._summary_working_article_rows(wb),
+        )
+
+    def test_working_sheet_detail_rows_sort_within_size_section(self) -> None:
+        rows = [
+            self._tms_row("WN-001", "LK0680", "CHINA", "825066", 300, 20, 20),
+            self._tms_row("WN-001", "LK0680", "INDONESIA", "800005", 100, 10, 10),
+            self._tms_row("WN-001", "LK0682", "CHINA", "806020", 200, 10, 30),
+            self._tms_row("WN-001", "LK0680", "CHINA", "806020", 180, 30, 40),
+            self._tms_row("WN-001", "LK0680", "CHINA", "806020", 180, 10, 50),
+            self._tms_row("WN-001", "LK0682", "CHINA", "825066", 301, 10, 60),
+            self._tms_row("WN-001", "LK0682", "INDONESIA", "800005", 101, 10, 70),
+        ]
+
+        wb = self.module.create_auto_workbook(pd.DataFrame(rows), ["WN-001"], {}, [])
+        ws = wb["WN-001"]
+        destination_col = 14
+        data_rows: List[tuple[str, str, str, Any, Any]] = []
+        for row_idx in range(3, ws.max_row + 1):
+            destination = ws.cell(row=row_idx, column=destination_col).value
+            if destination == "Sub. Total ":
+                break
+            if not destination:
+                continue
+            data_rows.append(
+                (
+                    str(destination),
+                    str(ws.cell(row=row_idx, column=13).value),
+                    str(ws.cell(row=row_idx, column=6).value),
+                    ws.cell(row=row_idx, column=1).value,
+                    ws.cell(row=row_idx, column=3).value,
+                )
+            )
+
+        self.assertEqual(
+            [
+                ("CHINA", "806020", "LK0680", "0000000180", 10),
+                ("CHINA", "806020", "LK0680", None, 30),
+                ("CHINA", "806020", "LK0682", "0000000200", 10),
+                ("CHINA", "825066", "LK0680", "0000000300", 20),
+                ("CHINA", "825066", "LK0682", "0000000301", 10),
+                ("INDONESIA", "800005", "LK0680", "0000000100", 10),
+                ("INDONESIA", "800005", "LK0682", "0000000101", 10),
+            ],
+            data_rows,
+        )
 
     def test_summary_working_order_uses_natural_ascending_working_number(self) -> None:
         rows = [
             self._tms_row("RC2702OW006", "LK0670", "GERMANY", "1001", 1006, 10, 240),
-            self._tms_row("RC2702OW005", "LK0674", "GERMANY", "1001", 1005, 10, 170),
-            self._tms_row("RC2702OW001", "LK0688", "GERMANY", "1001", 1001, 10, 600),
-            self._tms_row("RC2702OW000", "LK0693", "GERMANY", "1001", 1000, 10, 754),
+            self._tms_row("RC2702OW005", "LK0670", "GERMANY", "1001", 1005, 10, 170),
+            self._tms_row("RC2702OW001", "LK0670", "GERMANY", "1001", 1001, 10, 600),
+            self._tms_row("RC2702OW000", "LK0670", "GERMANY", "1001", 1000, 10, 754),
         ]
 
         wb = self._process_rows(rows)
@@ -287,16 +568,16 @@ class JaneModuleWorkbookTests(unittest.TestCase):
             self._summary_working_order(wb),
         )
 
-    def test_working_filter_sorts_filtered_rows_by_article_country_then_working(self) -> None:
+    def test_working_filter_sorts_filtered_rows_by_click_sort_priority(self) -> None:
         rows = [
-            self._tms_row("WN-B", "ART-2", "SOUTH AFRICA", "1003", 103, 10, 30),
-            self._tms_row("WN-A", "ART-1", "ITALY", "1002", 102, 10, 20),
-            self._tms_row("WN-Z", "ART-1", "GERMANY", "1001", 101, 10, 10),
+            self._tms_row("WN-1", "ART-1", "BRAZIL", "1002", 103, 10, 30),
+            self._tms_row("WN-10", "ART-1", "GERMANY", "1001", 102, 10, 20),
+            self._tms_row("WN-2", "ART-1", "GERMANY", "1001", 101, 10, 10),
         ]
 
-        wb = self._process_rows(rows, working_filters=["WN-B", "WN-A", "WN-Z"])
+        wb = self._process_rows(rows, working_filters=["WN-1", "WN-10", "WN-2"])
 
-        self.assertEqual(["Summary", "WN-A", "WN-B", "WN-Z"], wb.sheetnames)
+        self.assertEqual(["Summary", "WN-1", "WN-2", "WN-10"], wb.sheetnames)
 
 
 if __name__ == "__main__":

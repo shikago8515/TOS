@@ -1,5 +1,115 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.30",
+    "version": "1.0.0-beta.3.30",
+    "releaseDate": "2026-07-08",
+    "category": "fixed",
+    "pageName": "TOS 自动化助手",
+    "pagePath": "/settings",
+    "title": "小助手热更新源修复",
+    "description": "小助手壳子更新到 1.0.0-beta.3.30，热更新模块清单会按当前访问的 TOS 服务器生成，避免 172 内网与 218 公网两条链路互相串源。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.28",
+    "version": "1.0.0-beta.3.28",
+    "releaseDate": "2026-07-08",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.28",
+    "description": "Release v1.0.0-beta.3.28. Channel: beta.3. Commit: 0ee04d5cad62fd3e60ba38da1c87e4c94c728255. Release notes: 按当前站点下发自动化模块清单地址."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.27",
+    "version": "1.0.0-beta.3.27",
+    "releaseDate": "2026-07-08",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.27",
+    "description": "Release v1.0.0-beta.3.27. Channel: beta.3. Commit: 9895c7c0da1a1d12023be80122966cddfd7dbf9d. Release notes: 添加发票大写金额核对；完善 Jason Result Set Excel 输出；新增 XO Trade Card INV 自动化模块."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.26",
+    "version": "1.0.0-beta.3.26",
+    "releaseDate": "2026-07-07",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.26",
+    "description": "Release v1.0.0-beta.3.26. Channel: beta.3. Commit: c75db10aea466630f6134788b8e91a8c00a3b667. Release notes: TC INV Validate 后下载PDF；修复 Gitea checkout 旧提交失败；修复 Jane 成品表尺码分组."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.25",
+    "version": "1.0.0-beta.3.25",
+    "releaseDate": "2026-07-07",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.25",
+    "description": "Release v1.0.0-beta.3.25. Channel: beta.3. Commit: 725850ee664290ee90947e2b691d3ccc2c1e4839. Release notes: name Xinlongtai preview PDF by invoice."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.24",
+    "version": "1.0.0-beta.3.24",
+    "releaseDate": "2026-07-07",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.24",
+    "description": "Release v1.0.0-beta.3.24. Channel: beta.3. Commit: f51bd9d34d7a4c826b9c9020aaa16a1ead1093b1. Release notes: 箱单签核弹窗确认按钮点击."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.23",
+    "version": "1.0.0-beta.3.23",
+    "releaseDate": "2026-07-07",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.23",
+    "description": "Release v1.0.0-beta.3.23. Channel: beta.3. Commit: 1822c8cdfe11088b389ff1c52f3982d89afd7928. Release notes: 补齐 Lucia 财务响应契约 schema."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.22",
+    "version": "1.0.0-beta.3.22",
+    "releaseDate": "2026-07-07",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.22",
+    "description": "Release v1.0.0-beta.3.22. Channel: beta.3. Commit: 02e16e5607c24506f02d5b8ade9e0ca2576bbe08. Release notes: 补齐 Eric iPlex 响应契约 schema."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.21",
+    "version": "1.0.0-beta.3.21",
+    "releaseDate": "2026-07-06",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.21",
+    "description": "Release v1.0.0-beta.3.21. Channel: beta.3. Commit: a384a7e2e377e54d5a89a397bffb5c9fa8302a94. Release notes: improve Sophia Tina Excel 2013 output."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.20",
+    "version": "1.0.0-beta.3.20",
+    "releaseDate": "2026-07-06",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.20",
+    "description": "Release v1.0.0-beta.3.20. Channel: beta.3. Commit: c1bc531927fdaa3bf1ee85cda57aac46d5bdce49. Release notes: 补齐 Jane 子流程响应契约 schema."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.19",
+    "version": "1.0.0-beta.3.19",
+    "releaseDate": "2026-07-06",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.19",
+    "description": "Release v1.0.0-beta.3.19. Channel: beta.3. Commit: 21cad5280a43188beda789adb1a5b3e022ac5b8d. Release notes: 修正 Sophia Tina 报表生成格式."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.18",
     "version": "1.0.0-beta.3.18",
     "releaseDate": "2026-07-06",

@@ -24,12 +24,12 @@ const host = process.env.TMS_AUTOMATION_LAUNCHER_HOST || '127.0.0.1'
 const port = Number(process.env.TMS_AUTOMATION_LAUNCHER_PORT || 3210)
 const helperPackageId = process.env.TOS_AUTOMATION_HELPER_PACKAGE_ID || 'automation-helper'
 const installerVersionsUrl = process.env.TOS_INSTALLER_VERSIONS_URL
-  || 'https://ai.tomwell.net:56130/tos/desktop-api/api/system/config/installer-versions'
+  || 'http://172.16.8.13:80/tos/desktop-api/api/system/config/installer-versions'
 const helperInstallerDownloadUrl = process.env.TOS_AUTOMATION_HELPER_DOWNLOAD_URL
-  || 'https://ai.tomwell.net:56130/tos/desktop-api/api/system/config/automation-helper/download'
+  || 'http://172.16.8.13:80/tos/desktop-api/api/system/config/automation-helper/download'
 const automationModuleManifestUrl = process.env.TOS_AUTOMATION_MODULE_MANIFEST_URL
   || process.env.TMS_AUTOMATION_MODULE_MANIFEST_URL
-  || 'https://ai.tomwell.net:56130/tos/desktop-api/api/system/config/automation-modules'
+  || 'http://172.16.8.13:80/tos/desktop-api/api/system/config/automation-modules'
 const enableModuleUpdates = process.env.TOS_AUTOMATION_MODULE_UPDATES !== '0'
 const enableStartupModuleSync = process.env.TOS_AUTOMATION_MODULE_STARTUP_SYNC === '1'
 const moduleSyncIntervalMs = Math.max(
@@ -138,9 +138,16 @@ const server = http.createServer(async (req, res) => {
       const requestBody = await readJsonBody(req)
       const forceUpdate = readBooleanParam(requestUrl.searchParams.get('forceUpdate'))
         || readBooleanParam(requestBody.forceUpdate)
+      const requestAutomationModuleManifestUrl = readAutomationModuleManifestUrl(
+        requestUrl.searchParams.get('automationModuleManifestUrl')
+        || requestUrl.searchParams.get('manifestUrl')
+        || requestBody.automationModuleManifestUrl
+        || requestBody.manifestUrl,
+      )
       const result = await runAutomationModuleSync({
         reason: 'manual',
         forceUpdate,
+        automationModuleManifestUrl: requestAutomationModuleManifestUrl,
       })
       sendJson(res, result.ok === false ? 502 : 200, result)
       return
@@ -175,8 +182,20 @@ const server = http.createServer(async (req, res) => {
       const action = appRouteMatch[2]
       const requestBody = action === 'start' ? await readJsonBody(req) : {}
       const forceUpdate = readBooleanParam(requestUrl.searchParams.get('forceUpdate')) || readBooleanParam(requestBody.forceUpdate)
+      const requestAutomationModuleManifestUrl = action === 'start'
+        ? readAutomationModuleManifestUrl(
+          requestUrl.searchParams.get('automationModuleManifestUrl')
+          || requestUrl.searchParams.get('manifestUrl')
+          || requestBody.automationModuleManifestUrl
+          || requestBody.manifestUrl,
+        )
+        : ''
       const result = action === 'start'
-        ? await launchAutomationApp(appId, { ...sharedOptions, forceUpdate })
+        ? await launchAutomationApp(appId, {
+          ...sharedOptions,
+          forceUpdate,
+          automationModuleManifestUrl: requestAutomationModuleManifestUrl || sharedOptions.automationModuleManifestUrl,
+        })
         : stopAutomationApp(appId, sharedOptions)
       if (action === 'start' && result && result.updatePending) {
         markModuleRestartPending(appId, result)
@@ -262,6 +281,7 @@ async function runAutomationModuleSync(options = {}) {
     const result = await syncAutomationModules({
       ...sharedOptions,
       forceUpdate: Boolean(options.forceUpdate),
+      automationModuleManifestUrl: options.automationModuleManifestUrl || sharedOptions.automationModuleManifestUrl,
     })
     moduleSyncState.lastResult = result
     moduleSyncState.lastError = result.error || ''
@@ -503,6 +523,22 @@ function readJsonBody(req) {
 
 function readBooleanParam(value) {
   return value === true || value === 'true' || value === '1'
+}
+
+function readAutomationModuleManifestUrl(value) {
+  const raw = String(value || '').trim()
+  if (!raw) {
+    return ''
+  }
+
+  try {
+    const parsed = new URL(raw)
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+      ? parsed.toString()
+      : ''
+  } catch (_error) {
+    return ''
+  }
 }
 
 function sendHtml(res, statusCode, html) {

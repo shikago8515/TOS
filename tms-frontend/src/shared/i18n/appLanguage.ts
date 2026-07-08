@@ -420,6 +420,7 @@ const staticTextTranslations: Record<string, string> = {
     'The background executor task has ended. View run records or start again.',
   '后台下载任务已结束，请查看执行记录或重新开始。':
     'The background download task has ended. View run records or start again.',
+  '后台下载任务已结束。': 'The background download task has ended.',
   '模板加载中...': 'Loading template...',
   '下载 Excel 模板': 'Download Excel Template',
   '请输入 User ID': 'Enter User ID',
@@ -1071,6 +1072,14 @@ const staticTextTranslations: Record<string, string> = {
   'Preview PDF 下载结果': 'Preview PDF Download Result',
   未执行: 'Not run',
   'PDF 下载状态': 'PDF Download Status',
+  '例如：D:\\Downloads\\InforNexus\\TCINV': 'Example: D:\\Downloads\\InforNexus\\TCINV',
+  '选择 TC INV Preview PDF 保存目录': 'Choose TC INV Preview PDF Save Folder',
+  '本机自动化助手版本落后，请同步最新自动化模块后重试，或手动填写完整本机路径。':
+    'The local automation helper is out of date. Sync the latest automation module and try again, or enter the full local path manually.',
+  '正在打开 TC INV Preview PDF 保存目录选择器，请留意系统弹窗。':
+    'Opening the TC INV Preview PDF folder picker. Watch for the system dialog.',
+  '本机自动化助手缺少 TC INV 目录选择接口，请同步最新自动化模块后重试，或手动填写完整本机路径。':
+    'The local automation helper is missing the TC INV folder picker API. Sync the latest automation module and try again, or enter the full local path manually.',
   '选择新龙泰 Preview PDF 保存目录': 'Choose Xinlongtai Preview PDF Save Folder',
   '已选择 Preview PDF 保存目录。': 'Preview PDF save folder selected.',
   '本机自动化助手版本落后，请安装最新模块后重试，或手动填写完整本机路径。':
@@ -1114,9 +1123,13 @@ const staticTextTranslations: Record<string, string> = {
     'Upload Excel, request downloads by Invoice Number, and save files to the selected local folder.',
   'TC INV 自动化': 'TC INV Automation',
   'TC INV 出货明细与费用录入自动化': 'TC INV shipping details and charge entry automation',
-  'Trade Card INV amount 自动化': 'Trade Card INV amount Automation',
-  'Trade Card INV amount 出货明细与费用录入自动化。':
-    'Trade Card INV amount shipping details and charge entry automation.',
+  'VENT+YUEN TAI-Trade Card INV amount 自动化':
+    'VENT+YUEN TAI-Trade Card INV amount Automation',
+  'VENT+YUEN TAI-Trade Card INV amount 出货明细与费用录入自动化。':
+    'VENT+YUEN TAI-Trade Card INV amount shipping details and charge entry automation.',
+  'XO-Trade Card INV amount 自动化': 'XO-Trade Card INV amount Automation',
+  'XO-Trade Card INV amount 出货明细与费用录入自动化。':
+    'XO-Trade Card INV amount shipping details and charge entry automation.',
   'SLT、VENT、XO 工厂支持自动上传出货明细表，系统自动上传运费表，并同步录入货物交期、各项费用等信息。':
     'SLT, VENT, and XO factories support automatic shipping detail upload, freight table upload, and synchronized entry of delivery dates and charges.',
   自动下载箱单: 'Packing List Auto Download',

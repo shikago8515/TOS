@@ -44,6 +44,8 @@ class JaneModule:
         '南非单': '欧美单',
     }
     DEFAULT_CATEGORY = '其他'
+    DEDICATED_DESTINATION_GROUPS = {'KOREA'}
+    CUSTOMER_SIZE_QUOTE_SUFFIXES = {'"', '”', '″'}
     MIN_REQUIRED_FIELD_RATE = 0.9
     MIN_COUNTRY_MATCH_RATE = 0.8
     MAX_TEMPLATE_MISSING_RATE = 0.2
@@ -108,6 +110,15 @@ class JaneModule:
         if text.endswith('.0') and text[:-2].isdigit():
             return text[:-2]
         return text
+
+    @classmethod
+    def _customer_size_section_variant(cls, value: Any) -> str:
+        text = cls._normalize_size(value)
+        has_quote_suffix = text[-1:] in cls.CUSTOMER_SIZE_QUOTE_SUFFIXES
+        unquoted_text = text[:-1].strip() if has_quote_suffix else text
+        if unquoted_text.isdigit():
+            return 'NUMERIC_QUOTED' if has_quote_suffix else 'NUMERIC_PLAIN'
+        return 'OTHER'
 
     @staticmethod
     def _format_identifier(value: Any, width: Optional[int] = None) -> str:
@@ -231,7 +242,7 @@ class JaneModule:
             if not working_text:
                 continue
             working_by_key.setdefault(working_text.upper(), working_text)
-        return sorted(working_by_key.values(), key=self._natural_text_sort_key)
+        return list(working_by_key.values())
 
     @staticmethod
     def _safe_sheet_name(value: Any, used_names: Optional[Set[str]] = None) -> str:
@@ -367,7 +378,7 @@ class JaneModule:
         country_lookup: Optional[Dict[str, Dict[str, str]]] = None,
         logs: Optional[List[str]] = None
     ) -> pd.DataFrame:
-        """按业务指定顺序生成：Article Number -> Country/Region -> Working Number。"""
+        """按连续点排序后的实际优先级生成：Working Number -> Country/Region -> GPS -> Article -> PO。"""
 
         country_lookup = country_lookup or {}
         destination_col = self._find_column(df, ['Country/Region', 'DESTINATION', 'Destination'])
@@ -384,18 +395,28 @@ class JaneModule:
             country_info = country_lookup.get(customer_no, {})
             return self._normalize_text(country_info.get('destination')).upper()
 
+        def po_sort_key(value: Any) -> Tuple[int, Any]:
+            po_number = self._normalize_int(value)
+            if po_number is not None:
+                return (0, po_number)
+            return (1, normalized_sort_text(value))
+
         source_rows = df.copy().reset_index(drop=True)
         sorted_indices = sorted(
             range(len(source_rows)),
             key=lambda row_idx: (
-                normalized_sort_text(source_rows.iloc[row_idx].get('Article Number')),
+                self._natural_text_sort_key(source_rows.iloc[row_idx].get('Working Number')),
                 resolve_country(source_rows.iloc[row_idx]),
-                normalized_sort_text(source_rows.iloc[row_idx].get('Working Number')),
+                self._normalize_customer_no(source_rows.iloc[row_idx].get('Gps Customer Number')),
+                normalized_sort_text(source_rows.iloc[row_idx].get('Article Number')),
+                po_sort_key(source_rows.iloc[row_idx].get('PO Number')),
                 row_idx,
             ),
         )
         if logs is not None:
-            logs.append("  已按 Article Number -> Country/Region -> Working Number 排序生成")
+            logs.append(
+                "  已按连续点排序优先级 Working Number -> Country/Region -> Gps Customer Number -> Article Number -> PO Number 排序生成"
+            )
         return source_rows.iloc[sorted_indices].reset_index(drop=True)
 
     def get_category(self, destination: Any, region: Any) -> str:
@@ -1072,11 +1093,21 @@ class JaneModule:
                 return 'NUM'
             return tech_size[:1] or 'OTHER'
 
+        def detail_sort_text(value: Any) -> str:
+            return self._normalize_text(value).upper()
+
+        def detail_numeric_sort_key(value: Any) -> Tuple[int, Any]:
+            number = self._normalize_int(value)
+            if number is not None:
+                return (0, number)
+            return (1, detail_sort_text(value))
+
         def build_groups(df_wn: pd.DataFrame) -> List[Dict[str, Any]]:
-            """按尺码结构聚类，而不是按国家或客户号拆分。
+            """按尺码结构聚类；特殊目的地可按国家独立成段。
 
             只要 Technical Size 对应的 Customer Size 不冲突，就认为属于同一段。
             例如德国/澳洲的 28-52 标准码会合并；Canada Tall 和 Japan A 码会拆开。
+            韩国单的尺码映射会与标准码冲突，业务要求同一 Working Number 内独立成一段。
             """
 
             groups: List[Dict[str, Any]] = []
@@ -1092,19 +1123,32 @@ class JaneModule:
                     size_family(source_row),
                     self._customer_size_family(customer_size),
                 )
+                customer_size_variant = self._customer_size_section_variant(customer_size)
+                destination = resolve_destination(source_row)
+                if destination in self.DEDICATED_DESTINATION_GROUPS:
+                    group_key: Tuple[str, ...] = ('DESTINATION', destination)
+                    allow_customer_size_conflict = True
+                else:
+                    group_key = ('SIZE', family[0], family[1], customer_size_variant)
+                    allow_customer_size_conflict = False
 
                 target_group = None
                 for group in groups:
-                    if group['family'] != family:
+                    if group['group_key'] != group_key:
                         continue
                     existing_customer_size = group['sizes'].get(tech_size)
-                    if existing_customer_size is not None and existing_customer_size != customer_size:
+                    if (
+                        not allow_customer_size_conflict
+                        and existing_customer_size is not None
+                        and existing_customer_size != customer_size
+                    ):
                         continue
                     target_group = group
                     break
 
                 if target_group is None:
                     target_group = {
+                        'group_key': group_key,
                         'family': family,
                         'first_index': len(groups),
                         'rows': [],
@@ -1116,6 +1160,20 @@ class JaneModule:
                 target_group['sizes'].setdefault(tech_size, customer_size)
 
             for group in groups:
+                group['rows'] = [
+                    row
+                    for _, row in sorted(
+                        enumerate(group['rows']),
+                        key=lambda item: (
+                            resolve_destination(item[1]),
+                            self._normalize_customer_no(item[1].get('Gps Customer Number')),
+                            detail_sort_text(item[1].get('Article Number')),
+                            detail_numeric_sort_key(item[1].get('PO Number')),
+                            detail_numeric_sort_key(item[1].get('PO Line Item #')),
+                            item[0],
+                        )
+                    )
+                ]
                 group['size_order'] = sorted(group['sizes'].keys(), key=self._sort_size_key)
 
             family_order = {'NUM': 0, 'OTHER': 1, 'A': 2}
@@ -1576,7 +1634,13 @@ class JaneModule:
         for wn in working_order:
             wn_str = self._normalize_text(wn)
             df_wn = df[df['Working Number'].apply(self._normalize_text) == wn_str]
-            articles = df_wn['Article Number'].unique()
+            article_by_key: Dict[str, Any] = {}
+            for article_value in df_wn['Article Number']:
+                article_text = self._normalize_text(article_value)
+                if not article_text:
+                    continue
+                article_by_key.setdefault(article_text.upper(), article_value)
+            articles = sorted(article_by_key.values(), key=self._natural_text_sort_key)
             group_start_row = row_idx
             detail_sheet_name = next(
                 (sheet_name for sheet_name in wb.sheetnames if self._normalize_text(sheet_name) == wn_str),

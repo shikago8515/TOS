@@ -28,6 +28,10 @@ import {
   isTcInvAutomationRoute,
 } from "./modules/tc-inv-automation/index.mjs";
 import {
+  createXoTcInvAutomation,
+  isXoTcInvAutomationRoute,
+} from "./modules/xo-tc-inv-automation/index.mjs";
+import {
   createPackingListAutoDownloadAutomation,
   isPackingListAutoDownloadRoute,
 } from "./modules/packing-list-auto-download/index.mjs";
@@ -121,6 +125,7 @@ const recentRuns = [];
 const AUTO_ADD_CONTINUE_PANEL_ID = "tos-infornexus-auto-add-continue-panel";
 const AUTO_ADD_CONTINUE_BINDING = "__tosInfornexusAutoAddUpload";
 const AUTO_ADD_REMOVE_BATCH_PRINT_ITEM_SELECTOR = 'a[href*="remove.batch.print.item"]';
+const AUTO_ADD_CUSTOMER_PO_NUMBER_ENTRY_INTERVAL_MS = 2000;
 const retainedAutoAddBrowserSessions = new Map();
 const autoAddManualSessionManager = createInfornexusAutoAddManualSessionManager({
   browserEngines,
@@ -152,6 +157,23 @@ const poAutoDownloadAutomation = createPoAutoDownloadAutomation({
   xlsx,
 });
 const tcInvAutomation = createTcInvAutomation({
+  artifactsDir,
+  browserEngines,
+  buildVisibleBrowserLaunchOptions,
+  config,
+  ensureLoggedIn,
+  log,
+  normalizeUploadFileName,
+  recordCompletedRun,
+  registerActiveRun,
+  resolveCredentials,
+  safePageTitle,
+  safePageUrl,
+  showAutomationBadge,
+  unregisterActiveRun: (runId) => activeRuns.delete(runId),
+  xlsx,
+});
+const xoTcInvAutomation = createXoTcInvAutomation({
   artifactsDir,
   browserEngines,
   buildVisibleBrowserLaunchOptions,
@@ -227,6 +249,22 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "POST" && isTcInvPreviewPdfDirectoryRoute(requestPath)) {
+      const body = await readJsonBody(req);
+      authorize(req, body);
+      const result = await selectTcInvPreviewPdfDirectory(body);
+      sendJson(res, result.statusCode, result.body);
+      return;
+    }
+
+    if (req.method === "POST" && isXoTcInvPreviewPdfDirectoryRoute(requestPath)) {
+      const body = await readJsonBody(req);
+      authorize(req, body);
+      const result = await selectXoTcInvPreviewPdfDirectory(body);
+      sendJson(res, result.statusCode, result.body);
+      return;
+    }
+
     if (req.method === "POST" && isPoAutoDownloadDirectoryRoute(requestPath)) {
       const body = await readJsonBody(req);
       authorize(req, body);
@@ -247,6 +285,14 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       authorize(req, body);
       const result = await tcInvAutomation.handleRequest(body);
+      sendJson(res, result.statusCode, result.body);
+      return;
+    }
+
+    if (req.method === "POST" && isXoTcInvAutomationRoute(requestPath)) {
+      const body = await readJsonBody(req);
+      authorize(req, body);
+      const result = await xoTcInvAutomation.handleRequest(body);
       sendJson(res, result.statusCode, result.body);
       return;
     }
@@ -602,6 +648,11 @@ function buildHealthPayload() {
       poAutoDownloadDirectoryPicker: true,
       poAutoDownloadRequestDownload: true,
       tcInvAutomation: true,
+      tcInvPreviewPdfDownload: true,
+      tcInvPreviewPdfDirectoryPicker: true,
+      xoTcInvAutomation: true,
+      xoTcInvPreviewPdfDownload: true,
+      xoTcInvPreviewPdfDirectoryPicker: true,
       packingListAutoDownload: true,
       packingListAutoDownloadDirectoryPicker: true,
       xinlongtaiShippingPreviewPdfDownload: true,
@@ -1796,6 +1847,16 @@ function isXinlongtaiShippingPreviewPdfDirectoryRoute(requestPath) {
     || requestPath === "/api/select-xinlongtai-shipping-pdf-directory";
 }
 
+function isTcInvPreviewPdfDirectoryRoute(requestPath) {
+  return requestPath === "/select-tc-inv-pdf-directory"
+    || requestPath === "/api/select-tc-inv-pdf-directory";
+}
+
+function isXoTcInvPreviewPdfDirectoryRoute(requestPath) {
+  return requestPath === "/select-xo-tc-inv-pdf-directory"
+    || requestPath === "/api/select-xo-tc-inv-pdf-directory";
+}
+
 async function selectXinlongtaiShippingPreviewPdfDirectory(body = {}) {
   if (process.platform !== "win32") {
     return {
@@ -1844,6 +1905,62 @@ async function selectXinlongtaiShippingPreviewPdfDirectory(body = {}) {
       },
     };
   }
+}
+
+async function selectTcInvPreviewPdfDirectory(body = {}) {
+  if (process.platform !== "win32") {
+    return {
+      statusCode: 501,
+      body: {
+        ok: false,
+        message: "Directory picker is currently implemented for Windows local executors only.",
+      },
+    };
+  }
+
+  const initialDirectory = String(
+    body?.initialDirectory
+      || body?.previewPdfDownloadDirectory
+      || body?.xoTcInvPreviewPdfDownloadDirectory
+      || body?.tcInvPreviewPdfDownloadDirectory
+      || body?.defaultPath
+      || "",
+  ).trim();
+
+  try {
+    const selectedPath = await selectWindowsDirectory(initialDirectory, "Select TC INV Preview PDF folder");
+    if (!selectedPath) {
+      return {
+        statusCode: 200,
+        body: {
+          ok: false,
+          canceled: true,
+          path: "",
+          message: "Directory selection was cancelled.",
+        },
+      };
+    }
+    return {
+      statusCode: 200,
+      body: {
+        ok: true,
+        canceled: false,
+        path: selectedPath,
+      },
+    };
+  } catch (error) {
+    return {
+      statusCode: 500,
+      body: {
+        ok: false,
+        message: error instanceof Error ? error.message : String(error),
+      },
+    };
+  }
+}
+
+async function selectXoTcInvPreviewPdfDirectory(body = {}) {
+  return selectTcInvPreviewPdfDirectory(body);
 }
 
 async function selectWindowsDirectory(initialDirectory, description = "Select TOS download folder") {
@@ -3120,7 +3237,7 @@ async function processInfornexusAutoAddId(page, id) {
 
   await waitForInfornexusAutoAddSearchReady(page);
   await fillInfornexusAutoAddSearchInput(page, normalizedId);
-  await page.waitForTimeout(100);
+  await page.waitForTimeout(AUTO_ADD_CUSTOMER_PO_NUMBER_ENTRY_INTERVAL_MS);
 
   const searchButton = getInfornexusAutoAddSearchButton(page);
   await Promise.all([
@@ -5380,6 +5497,11 @@ async function closeCreateShipmentPreviewPdfModal(page) {
 }
 
 function buildCreateShipmentPreviewPdfFileName(createShipmentBatch, pdfInfo = {}) {
+  const invoiceNumber = sanitizePreviewPdfInvoiceNumber(createShipmentBatch?.invoiceNumber);
+  if (invoiceNumber) {
+    return `preview PL ${invoiceNumber}.pdf`.slice(0, 170);
+  }
+
   const equipmentId = sanitizeFileSegment(createShipmentBatch?.changeEquipmentId || "equipment");
   const poText = Array.isArray(createShipmentBatch?.poNos)
     ? createShipmentBatch.poNos.map((value) => sanitizeFileSegment(value)).filter(Boolean).slice(0, 3).join("-")
@@ -5389,6 +5511,15 @@ function buildCreateShipmentPreviewPdfFileName(createShipmentBatch, pdfInfo = {}
   const suffix = [poText, keyText].filter(Boolean).join("-");
   const baseName = `Xinlongtai-Preview-${equipmentId}${suffix ? `-${suffix}` : ""}.pdf`;
   return baseName.slice(0, 170);
+}
+
+function sanitizePreviewPdfInvoiceNumber(value) {
+  return String(value || "")
+    .trim()
+    .replace(/[<>:"/\\|?*\x00-\x1F]+/g, "-")
+    .replace(/\s+/g, " ")
+    .replace(/[. ]+$/g, "")
+    .slice(0, 120);
 }
 
 function nextAvailableFileNameSync(directory, fileName) {
