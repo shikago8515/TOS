@@ -626,7 +626,14 @@ class JesscaModule:
         if not normalized:
             return ""
         match = re.search(
-            r"\b(?:TOTALLY\s+)?SAY\b.*?\bONLY\b",
+            r"\b(?:TOTAL(?:LY)?\s+)?SAY\b.*?\bONLY\b",
+            normalized,
+            flags=re.IGNORECASE,
+        )
+        if match:
+            return match.group(0).strip()
+        match = re.search(
+            r"\b(?:TOTAL(?:LY)?\s+)?SAY\b\s+(?:USD|US|DOLLARS?)\b.*\bCENTS?\b(?:\s+[A-Z -]+)?$",
             normalized,
             flags=re.IGNORECASE,
         )
@@ -640,6 +647,7 @@ class JesscaModule:
             return None
 
         skip_tokens = {
+            "TOTAL",
             "TOTALLY",
             "SAY",
             "USD",

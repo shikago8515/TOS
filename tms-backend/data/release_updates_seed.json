@@ -30,6 +30,26 @@
     "description": "万代 Shipping 在进入 Packing List Preview 详情页但没有弹出 PDF iframe 时，会自动打开 Print / PDF -> View PDF，并从 PDF 响应、浏览器下载或 PDF 预览地址中保存文件。"
   },
   {
+    "recordKey": "release-v1.0.0-beta.3.31-improved-ticket-owner-five-minute-timeout",
+    "version": "1.0.0-beta.3.31",
+    "releaseDate": "2026-07-09",
+    "category": "improved",
+    "pageName": "统计 ticket 归属 自动化",
+    "pagePath": "/web-automation/scenarios/ticket-owner-statistics",
+    "title": "SAP 页面加载等待延长到 5 分钟",
+    "description": "统计 ticket 归属自动化现在会在 Task Center、工单详情页和 Open in App 页面慢加载时最长等待 5 分钟，避免 SAP 页面短时间卡顿就误判失败。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.31-fixed-ticket-owner-run-files",
+    "version": "1.0.0-beta.3.31",
+    "releaseDate": "2026-07-09",
+    "category": "fixed",
+    "pageName": "统计 ticket 归属 自动化",
+    "pagePath": "/web-automation/scenarios/ticket-owner-statistics",
+    "title": "优化执行记录和归档下载体验",
+    "description": "统计 ticket 归属自动化继续完善浏览器内进度提示、执行记录归档和结果文件下载，让用户能更稳定地查看和复用生成结果。"
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.30",
     "version": "1.0.0-beta.3.30",
     "releaseDate": "2026-07-09",
