@@ -117,6 +117,12 @@ jobs:
           else
             git fetch origin main --tags --prune
           fi
+          # 如果旧的 main push run 被重跑，而 main 已被 release commit 推进，则跳过发布，避免重复生成同一版本。
+          latest_main_sha="$(git ls-remote origin refs/heads/main | awk '{print $1}')"
+          if [ -n "$latest_main_sha" ] && [ "$latest_main_sha" != "$GITEA_SHA" ]; then
+            echo "Skip semantic-release: main has moved from $GITEA_SHA to $latest_main_sha."
+            exit 0
+          fi
           for legacy_tag in $(git tag -l 'v*-portable*'); do
             git tag -d "$legacy_tag"
           done
