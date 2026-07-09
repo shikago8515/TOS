@@ -689,6 +689,7 @@ const staticTextTranslations: Record<string, string> = {
   文件预检查: 'File Precheck',
   必传: 'Required',
   已选文件: 'Selected Files',
+  当前已选: 'Selected',
   已就绪: 'Ready',
   目标月份: 'Target Month',
   未选择月份: 'No month selected',
@@ -702,6 +703,7 @@ const staticTextTranslations: Record<string, string> = {
   组文件: 'file groups',
   当前共: 'total',
   个文件: 'files',
+  '个 TC INV PDF': 'TC INV PDF file(s)',
   组必传: 'required groups',
   组可选: 'optional groups',
   开始合并: 'Start Merge',
@@ -1155,6 +1157,26 @@ const staticTextTranslations: Record<string, string> = {
   'Excel 箱单批量下载': 'Batch packing list download from Excel',
   '上传 Excel 后按 PO 号查询箱单并发起下载，保存到指定本机目录。':
     'Upload Excel, search packing lists by PO number, start the download, and save files to the selected local folder.',
+  'Dispatch 自动化': 'Dispatch Automation',
+  'Infor Nexus Dispatch 自动化': 'Infor Nexus Dispatch Automation',
+  '上传 Excel 后先登录 Infor Nexus 并进入主页，后续 Dispatch 业务流程待补充。':
+    'Upload Excel, log in to Infor Nexus, and open the home page first; Dispatch business steps are pending.',
+  '上传 Excel 后先登录 Infor Nexus 并进入主页，后续 Dispatch 业务逻辑待补充。':
+    'Upload Excel, log in to Infor Nexus, and open the home page first; Dispatch business logic is pending.',
+  'Dispatch 后续业务字段待确认，当前仅用于触发登录到主页。':
+    'Dispatch business fields are pending confirmation; this currently only triggers login to the home page.',
+  '上传 Excel 并启动 Dispatch 自动化': 'Upload Excel and start Dispatch automation',
+  '等待上传 Excel 并填写保存目录。': 'Waiting for Excel upload and a save folder.',
+  'Dispatch 自动化正在后台运行，请勿重复启动。':
+    'Dispatch automation is already running in the background. Do not start it again.',
+  '后台任务已结束，请查看执行记录或重新开始。':
+    'The background task has ended. Review the run history or start again.',
+  '选择 Dispatch 保存目录': 'Choose Dispatch save folder',
+  'Dispatch 模板暂未配置。': 'Dispatch template is not configured yet.',
+  '正在上传 Excel 并打开 Infor Nexus 主页...':
+    'Uploading Excel and opening the Infor Nexus home page...',
+  'Dispatch 自动化已登录并打开 Infor Nexus 主页。':
+    'Dispatch automation has logged in and opened the Infor Nexus home page.',
   'Excel PO 批量下载': 'Batch PO download from Excel',
   '上传 Excel 后按 PO 发起请求下载，并保存到指定本机目录。':
     'Upload Excel, request downloads by PO, and save files to the selected local folder.',
