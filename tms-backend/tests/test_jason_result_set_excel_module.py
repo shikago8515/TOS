@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import openpyxl
 
@@ -174,6 +175,34 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
                     if name.endswith(".xml") or name.endswith(".rels")
                 )
                 self.assertNotIn(b"MR.xlsx", all_xml)
+
+    def test_process_reads_result_set_with_invalid_sheet_dimension(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_path = Path(temp_dir)
+            source_path = temp_path / "result-set-invalid-dimension.xlsx"
+            template_path = temp_path / "template.xlsx"
+            self._write_result_set_workbook(source_path, not_shipped_count=1)
+            self._force_worksheet_dimension(source_path, "A1")
+            self._write_template_workbook(template_path)
+
+            module = JasonResultSetExcelModule(template_path=template_path)
+            result = module.process_result_set(
+                result_set_path=source_path,
+                target_month="2026-07",
+                output_dir=temp_path,
+            )
+
+            workbook = openpyxl.load_workbook(result["output_path"], data_only=False, keep_links=False)
+            try:
+                sheet = workbook.worksheets[0]
+                summary_sheet = workbook["Sheet1"]
+                self.assertEqual(result["written_row_count"], 1)
+                self.assertEqual(sheet.cell(row=3, column=3).value, "WN000")
+                self.assertEqual(sheet.cell(row=3, column=10).value.date().isoformat(), "2026-07-15")
+                self.assertEqual(summary_sheet.cell(row=4, column=1).value, "WN000")
+                self.assertEqual(summary_sheet.cell(row=4, column=7).value.date().isoformat(), "2026-07-15")
+            finally:
+                workbook.close()
 
     def test_process_writes_factory_short_name_for_vent(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -884,6 +913,19 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
                 optional_target_fields.get("Factory Merchandiser"),
             ])
         sheet.append(row)
+
+    def _force_worksheet_dimension(self, path: Path, dimension_ref: str) -> None:
+        repacked_path = path.with_suffix(".repacked.xlsx")
+        replacement = f'<dimension ref="{dimension_ref}"/>'.encode("utf-8")
+        with ZipFile(path, "r") as source_zip, ZipFile(repacked_path, "w", ZIP_DEFLATED) as target_zip:
+            for entry in source_zip.infolist():
+                data = source_zip.read(entry.filename)
+                if entry.filename == "xl/worksheets/sheet1.xml":
+                    updated_data = re.sub(rb'<dimension ref="[^"]+"\s*/>', replacement, data, count=1)
+                    self.assertNotEqual(data, updated_data)
+                    data = updated_data
+                target_zip.writestr(entry, data)
+        repacked_path.replace(path)
 
     def _write_template_workbook(self, path: Path) -> None:
         workbook = openpyxl.Workbook()

@@ -326,6 +326,9 @@ class JasonResultSetExcelModule:
         workbook = openpyxl.load_workbook(result_set_path, data_only=True, read_only=True, keep_links=False)
         try:
             sheet = workbook["Result Set"] if "Result Set" in workbook.sheetnames else workbook.worksheets[0]
+            # 部分 adidas 导出文件会把 worksheet dimension 写成 A1，需重置后才能流式读到真实列和行。
+            if hasattr(sheet, "reset_dimensions"):
+                sheet.reset_dimensions()
             header_values = next(sheet.iter_rows(min_row=1, max_row=1, values_only=True), None)
             if not header_values:
                 raise ValueError("Result Set 表头为空")
