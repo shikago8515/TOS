@@ -5,6 +5,7 @@ import unittest
 from datetime import date
 from decimal import Decimal
 from typing import Any, Dict, List, Tuple
+from unittest.mock import patch
 
 from openpyxl import Workbook, load_workbook
 import pandas as pd
@@ -313,6 +314,57 @@ class JesscaModuleReferenceTableTests(unittest.TestCase):
         )
 
         self.assertEqual(amount, Decimal("113969.60"))
+
+    def test_parse_invoice_amount_words_text_accepts_total_say_without_only(self):
+        amount = self.module._parse_amount_words_text(
+            "TOTAL SAY USD FIVE THOUSAND NINE HUNDRED AND SIXTY SEVEN CENTS FIFTY TWO"
+        )
+
+        self.assertEqual(amount, Decimal("5967.52"))
+
+    def test_read_invoice_summary_extracts_total_say_amount_words_from_xls(self):
+        class FakeXlsSheet:
+            name = "发票"
+
+            def __init__(self):
+                self.rows = [
+                    ["Inv#:", "10-07-26-0805"],
+                    [None, None, "Total", None, None, 302.0, None, None, "USD", 5831.62],
+                    [None, None, "FREIGHT CHARGE", None, None, None, None, None, "USD", 135.90],
+                    [None, None, "Final Total", None, None, None, None, None, "USD", 5967.52],
+                    ["TOTAL SAY USD FIVE THOUSAND NINE HUNDRED AND SIXTY SEVEN CENTS FIFTY TWO"],
+                ]
+                self.nrows = len(self.rows)
+                self.ncols = max(len(row) for row in self.rows)
+
+            def cell_value(self, row_idx, col_idx):
+                row = self.rows[row_idx]
+                if col_idx >= len(row):
+                    return ""
+                return row[col_idx] if row[col_idx] is not None else ""
+
+        class FakeXlsWorkbook:
+            nsheets = 1
+
+            def __init__(self):
+                self.sheet = FakeXlsSheet()
+
+            def sheet_by_index(self, sheet_index):
+                if sheet_index != 0:
+                    raise AssertionError(f"unexpected sheet index: {sheet_index}")
+                return self.sheet
+
+        with patch("modules.jessca_module.xlrd.open_workbook", return_value=FakeXlsWorkbook()):
+            summary = self.module.read_invoice_summary("invoice.xls", [])
+
+        self.assertEqual(summary.invoice_number, "10-07-26-0805")
+        self.assertEqual(summary.final_total_amount, 5967.52)
+        self.assertEqual(summary.amount_words_sheet, "发票")
+        self.assertEqual(
+            summary.amount_words_text,
+            "TOTAL SAY USD FIVE THOUSAND NINE HUNDRED AND SIXTY SEVEN CENTS FIFTY TWO",
+        )
+        self.assertEqual(summary.amount_words_amount, Decimal("5967.52"))
 
     def test_read_invoice_summary_finds_amount_words_in_another_sheet(self):
         with tempfile.TemporaryDirectory() as temp_dir:
