@@ -195,6 +195,7 @@ function normalizeTcInvRow(row, rowIndex) {
     poddSourceHeader: poddCell.header,
     zaddAmount: normalizeAmount(zaddCell.value),
     zaddSourceHeader: zaddCell.header,
+    hasZaddAmount: zaddCell.found && normalizeCellValue(zaddCell.value) !== "",
     zdocAmount: normalizeAmount(zdocCell.value),
     zdocSourceHeader: zdocCell.header,
     hasZdocAmount: zdocCell.found && normalizeCellValue(zdocCell.value) !== "",
@@ -203,6 +204,7 @@ function normalizeTcInvRow(row, rowIndex) {
     hasZeqsAmount: zeqsCell.found && normalizeCellValue(zeqsCell.value) !== "",
     otherCostAmount: normalizeAmount(otherCostCell.value),
     otherCostSourceHeader: otherCostCell.header,
+    hasOtherCostAmount: otherCostCell.found && normalizeCellValue(otherCostCell.value) !== "",
   };
 }
 
@@ -424,8 +426,8 @@ function collectAdjustmentsByInvoice(rows) {
       group.totalOtherCostAmount = roundCurrency(group.totalOtherCostAmount + row.otherCostAmount);
       group.totalZdocAmount = roundCurrency(group.totalZdocAmount + row.zdocAmount);
       group.totalZeqsAmount = roundCurrency(group.totalZeqsAmount + row.zeqsAmount);
-      group.hasTotalZaddAmount = group.hasTotalZaddAmount || row.zaddAmount !== 0;
-      group.hasTotalOtherCostAmount = group.hasTotalOtherCostAmount || row.otherCostAmount !== 0;
+      group.hasTotalZaddAmount = group.hasTotalZaddAmount || row.hasZaddAmount;
+      group.hasTotalOtherCostAmount = group.hasTotalOtherCostAmount || row.hasOtherCostAmount;
       group.hasTotalZdocAmount = group.hasTotalZdocAmount || row.hasZdocAmount;
       group.hasTotalZeqsAmount = group.hasTotalZeqsAmount || row.hasZeqsAmount;
     } else {
@@ -433,8 +435,8 @@ function collectAdjustmentsByInvoice(rows) {
       group.detailOtherCostAmount = roundCurrency(group.detailOtherCostAmount + row.otherCostAmount);
       group.detailZdocAmount = roundCurrency(group.detailZdocAmount + row.zdocAmount);
       group.detailZeqsAmount = roundCurrency(group.detailZeqsAmount + row.zeqsAmount);
-      group.hasDetailZaddAmount = group.hasDetailZaddAmount || row.zaddAmount !== 0;
-      group.hasDetailOtherCostAmount = group.hasDetailOtherCostAmount || row.otherCostAmount !== 0;
+      group.hasDetailZaddAmount = group.hasDetailZaddAmount || row.hasZaddAmount;
+      group.hasDetailOtherCostAmount = group.hasDetailOtherCostAmount || row.hasOtherCostAmount;
       group.hasDetailZdocAmount = group.hasDetailZdocAmount || row.hasZdocAmount;
       group.hasDetailZeqsAmount = group.hasDetailZeqsAmount || row.hasZeqsAmount;
     }
@@ -445,6 +447,9 @@ function collectAdjustmentsByInvoice(rows) {
   for (const [invoiceNumber, group] of grouped.entries()) {
     const zaddAmount = group.hasTotalZaddAmount ? group.totalZaddAmount : group.detailZaddAmount;
     const otherCostAmount = group.hasTotalOtherCostAmount ? group.totalOtherCostAmount : group.detailOtherCostAmount;
+    const hasZaddAmount = group.hasTotalZaddAmount || group.hasDetailZaddAmount;
+    const hasOtherCostAmount = group.hasTotalOtherCostAmount || group.hasDetailOtherCostAmount;
+    const hasZaddPlusOtherCostAmount = hasZaddAmount || hasOtherCostAmount;
     const zdocAmount = group.hasTotalZdocAmount ? group.totalZdocAmount : group.detailZdocAmount;
     const hasZdocAmount = group.hasTotalZdocAmount || group.hasDetailZdocAmount;
     const zeqsAmount = group.hasTotalZeqsAmount ? group.totalZeqsAmount : group.detailZeqsAmount;
@@ -453,9 +458,12 @@ function collectAdjustmentsByInvoice(rows) {
 
     adjustmentsByInvoice[invoiceNumber] = {
       zaddAmount,
+      hasZaddAmount,
       otherCostAmount,
+      hasOtherCostAmount,
       zaddPlusOtherCostAmount,
-      zaddPlusOtherCostInputValue: formatCurrencyAmount(zaddPlusOtherCostAmount),
+      zaddPlusOtherCostInputValue: hasZaddPlusOtherCostAmount ? formatCurrencyAmount(zaddPlusOtherCostAmount) : "",
+      hasZaddPlusOtherCostAmount,
       zdocAmount,
       zdocInputValue: hasZdocAmount ? formatCurrencyAmount(zdocAmount) : "",
       hasZdocAmount,

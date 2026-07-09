@@ -803,14 +803,21 @@ async function openBuildStepAndApplyAdjustments(page, invoiceAdjustments, config
     throw new Error("Excel did not provide adjustment values for the current Invoice#.");
   }
 
-  result.zadd = await applyAdjustmentRow(page, {
-    amountInputValue: invoiceAdjustments.zaddPlusOtherCostInputValue || "0.00",
-    reasonCode: "ZADD",
-    rowIndex: ZADD_ADJUSTMENT_ROW_INDEX,
-  }, config);
-  result.chargeSelected = result.zadd.chargeSelected;
-  result.selectedLabel = result.zadd.selectedLabel;
-  result.selectedValue = result.zadd.selectedValue;
+  const recordSelectedAdjustment = (adjustment) => {
+    if (!adjustment || result.chargeSelected) return;
+    result.chargeSelected = adjustment.chargeSelected;
+    result.selectedLabel = adjustment.selectedLabel;
+    result.selectedValue = adjustment.selectedValue;
+  };
+
+  if (invoiceAdjustments.hasZaddPlusOtherCostAmount) {
+    result.zadd = await applyAdjustmentRow(page, {
+      amountInputValue: invoiceAdjustments.zaddPlusOtherCostInputValue,
+      reasonCode: "ZADD",
+      rowIndex: ZADD_ADJUSTMENT_ROW_INDEX,
+    }, config);
+    recordSelectedAdjustment(result.zadd);
+  }
 
   if (invoiceAdjustments.hasZdocAmount) {
     result.zdoc = await applyAdjustmentRow(page, {
@@ -818,6 +825,7 @@ async function openBuildStepAndApplyAdjustments(page, invoiceAdjustments, config
       reasonCode: "ZDOC",
       rowIndex: ZDOC_ADJUSTMENT_ROW_INDEX,
     }, config);
+    recordSelectedAdjustment(result.zdoc);
   }
 
   if (invoiceAdjustments.hasZeqsAmount) {
@@ -826,6 +834,7 @@ async function openBuildStepAndApplyAdjustments(page, invoiceAdjustments, config
       reasonCode: "ZEQS",
       rowIndex: ZEQS_ADJUSTMENT_ROW_INDEX,
     }, config);
+    recordSelectedAdjustment(result.zeqs);
   }
 
   log("TC INV Build step adjustment rows applied.", {
