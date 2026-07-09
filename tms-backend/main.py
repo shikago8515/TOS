@@ -39,7 +39,7 @@ from api.excel_template_mapper_api import router as excel_template_mapper_router
 # 创建 FastAPI 应用
 app = FastAPI(
     title="TMS Backend API",
-    description="TMS 报表自动化工具后端 API 服务",
+    description="TMS 自动化工具后端 API 服务",
     version=APP_VERSION
 )
 

@@ -1,16 +1,21 @@
 {
   "version": "1.0.0-beta.3.30",
-  "date": "2026-07-08",
-  "noticeId": "2026-07-08-v1.0.0-beta.3.30",
+  "date": "2026-07-09",
+  "noticeId": "2026-07-09-v1.0.0-beta.3.30",
   "showPopup": true,
   "added": [
     "添加北京服务器本机部署脚本"
   ],
   "improved": [
+    "统计 ticket 归属自动化把 SAP Task Center 和详情页加载等待统一延长到 5 分钟",
+    "统计 ticket 归属自动化继续保持 6 并发采集，并同步浏览器内进度提示",
     "XO TC INV 支持把 Submission 列识别为交接日期",
-    "自动下载箱单支持识别 PO NUMBER、inv number 和 PODD DATE 模板列"
+    "自动下载箱单支持识别 PO NUMBER、inv number 和 PODD DATE 模板列",
+    "小助手启动和自动化模块更新链路减少慢网络阻塞"
   ],
   "fixed": [
+    "修复统计 ticket 归属在 SAP 页面慢加载时过早报错的问题",
+    "修复自动化执行记录和归档文件下载链路的若干异常",
     "万代 Shipping 支持识别 inv number 发票号并填写 Create Shipment 发票信息",
     "万代 Shipping 接入 Preview PDF 保存目录、下载执行和页面结果展示",
     "修复北京部署远端脚本传输",

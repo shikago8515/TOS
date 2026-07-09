@@ -58,12 +58,13 @@ const TASK_ROW_SELECTOR = [
   ".sapMListTblRow",
 ].join(", ");
 
+const DEFAULT_BROWSER_PAGE_TIMEOUT_MS = 5 * 60 * 1000;
 const DEFAULT_DETAIL_CONCURRENCY = 6;
-const DEFAULT_DETAIL_PAGE_TIMEOUT_MS = 18000;
+const DEFAULT_DETAIL_PAGE_TIMEOUT_MS = DEFAULT_BROWSER_PAGE_TIMEOUT_MS;
 
 export async function collectTicketOwnerStatistics(page, options = {}) {
   page.__tosTicketOwnerProgressOverlayEnabled = options.showBrowserProgressOverlay !== false;
-  const timeoutMs = Number(options.navigationTimeoutMs || 45000);
+  const timeoutMs = normalizeBrowserPageTimeoutMs(options.navigationTimeoutMs, 45000);
   const maxTicketCount = normalizePositiveInteger(options.maxTicketCount, 200);
   const excelLookups = options.excelLookups || null;
   const maxAttemptCount = normalizePositiveInteger(
@@ -496,7 +497,7 @@ async function inspectTaskUiLinks(page, records, options, timeoutMs) {
           currentTickets: [task.caseNumber].filter(Boolean),
         }
       );
-      await appPage.waitForLoadState("networkidle", { timeout: 15000 }).catch(() => {});
+      await appPage.waitForLoadState("networkidle", { timeout: normalizeBrowserPageTimeoutMs(timeoutMs) }).catch(() => {});
       await pageWait(appPage, Number(options.diagnoseUiLinkWaitMs || 2500));
       const sectionClicks = await clickDiagnosticSections(appPage);
 
@@ -695,7 +696,7 @@ async function openTaskCenter(page, timeoutMs) {
   if (!clicked) {
     const targetUrl = buildTaskCenterUrl(page.url());
     if (targetUrl) {
-      await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: Math.min(timeoutMs, 20000) });
+      await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: normalizeBrowserPageTimeoutMs(timeoutMs) });
     } else {
       await clickFirstVisible(page, TASK_CENTER_TILE_SELECTORS);
     }
@@ -743,7 +744,7 @@ async function normalizeTaskCenterInboxRoute(page, timeoutMs) {
 
   await page.goto(targetUrl, {
     waitUntil: "domcontentloaded",
-    timeout: Math.min(timeoutMs, 20000),
+    timeout: normalizeBrowserPageTimeoutMs(timeoutMs),
   });
   await pageWait(page, 1200);
   return true;
@@ -802,7 +803,7 @@ async function waitForTaskCenterReady(page, timeoutMs) {
       await anyVisible(page, TASK_CENTER_READY_SELECTORS) ||
       await isTaskCenterSurfaceReady(page)
     );
-  }, Math.max(45000, Math.min(Number(timeoutMs) || 45000, 90000)), 500)
+  }, normalizeBrowserPageTimeoutMs(timeoutMs, 45000), 500)
     .then(() => true)
     .catch(() => false);
 
@@ -832,14 +833,14 @@ async function recoverTaskCenterReadyFromShell(page, timeoutMs) {
       if (!targetUrl) return false;
       await page.goto(targetUrl, {
         waitUntil: "domcontentloaded",
-        timeout: Math.min(timeoutMs, 20000),
+        timeout: normalizeBrowserPageTimeoutMs(timeoutMs),
       }).catch(() => {});
       return true;
     },
     async () => {
       await page.reload({
         waitUntil: "domcontentloaded",
-        timeout: Math.min(timeoutMs, 20000),
+        timeout: normalizeBrowserPageTimeoutMs(timeoutMs),
       }).catch(() => {});
       return true;
     },
@@ -847,7 +848,7 @@ async function recoverTaskCenterReadyFromShell(page, timeoutMs) {
       if (!targetUrl) return false;
       await page.goto(targetUrl, {
         waitUntil: "load",
-        timeout: Math.min(timeoutMs, 30000),
+        timeout: normalizeBrowserPageTimeoutMs(timeoutMs),
       }).catch(() => {});
       return true;
     },
@@ -861,7 +862,7 @@ async function recoverTaskCenterReadyFromShell(page, timeoutMs) {
         await anyVisible(page, TASK_CENTER_READY_SELECTORS) ||
         await isTaskCenterSurfaceReady(page)
       );
-    }, 60000, 500)
+    }, normalizeBrowserPageTimeoutMs(timeoutMs), 500)
       .then(() => true)
       .catch(() => false);
     if (recovered) {
@@ -1104,7 +1105,7 @@ async function hydrateTaskCenterTaskRequests(page, requestRecorder, options = {}
 async function collectTicketOwnerRowsFromDetailPages(page, taskCenterTasks, options = {}) {
   const maxTicketCount = normalizePositiveInteger(options.maxTicketCount, 200);
   const maxAttemptCount = normalizePositiveInteger(options.maxAttemptCount, Math.max(maxTicketCount * 8, 25));
-  const timeoutMs = Number(options.detailPageTimeoutMs || DEFAULT_DETAIL_PAGE_TIMEOUT_MS);
+  const timeoutMs = normalizeBrowserPageTimeoutMs(options.detailPageTimeoutMs);
   const concurrency = Math.min(
     DEFAULT_DETAIL_CONCURRENCY,
     normalizePositiveInteger(options.detailConcurrency, DEFAULT_DETAIL_CONCURRENCY)
@@ -1208,7 +1209,7 @@ function estimateExpectedTicketCount(taskCenterTasks, maxTicketCount) {
 }
 
 async function processTicketOwnerDetailTask(taskCenterPage, task, options = {}) {
-  const timeoutMs = Number(options.timeoutMs || DEFAULT_DETAIL_PAGE_TIMEOUT_MS);
+  const timeoutMs = normalizeBrowserPageTimeoutMs(options.timeoutMs);
   const taskKey = options.taskKey || buildTaskKey(task);
   let taskPage = null;
   let openInApp = null;
@@ -1339,7 +1340,7 @@ async function openTaskCenterTaskLink(page, uiLink, timeoutMs) {
   const taskPage = await page.context().newPage();
   await taskPage.goto(uiLink, {
     waitUntil: "domcontentloaded",
-    timeout: Math.min(Math.max(timeoutMs, 12000), 30000),
+    timeout: normalizeBrowserPageTimeoutMs(timeoutMs),
   });
   await waitForTaskInboxDetailReady(taskPage, timeoutMs);
   return taskPage;
@@ -1528,7 +1529,7 @@ async function openSelectedTaskInApp(page, timeoutMs) {
   }
 
   const opened = await waitForOpenInAppTarget(page, beforePages, beforeUrl, timeoutMs);
-  await opened.appPage.waitForLoadState("domcontentloaded", { timeout: Math.min(timeoutMs, 20000) }).catch(() => {});
+  await opened.appPage.waitForLoadState("domcontentloaded", { timeout: normalizeBrowserPageTimeoutMs(timeoutMs) }).catch(() => {});
   const detailFrame = opened.detailFrame || await waitForBusinessDetailReady(opened.appPage, timeoutMs);
 
   return {
@@ -1546,7 +1547,7 @@ async function openSelectedTaskInApp(page, timeoutMs) {
 async function waitForOpenInAppTarget(page, beforePages, beforeUrl, timeoutMs) {
   const context = page.context();
   const startedAt = Date.now();
-  while (Date.now() - startedAt < Math.min(Math.max(timeoutMs, 12000), 25000)) {
+  while (Date.now() - startedAt < normalizeBrowserPageTimeoutMs(timeoutMs)) {
     const livePages = context.pages().filter((candidate) => !candidate.isClosed());
     for (const candidate of livePages) {
       const detailFrame = await findTicketBusinessFrame(candidate);
@@ -1575,7 +1576,7 @@ async function waitForOpenInAppTarget(page, beforePages, beforeUrl, timeoutMs) {
 }
 
 async function waitForTaskInboxDetailReady(page, timeoutMs) {
-  const waitMs = Math.min(Math.max(timeoutMs, 12000), 25000);
+  const waitMs = normalizeBrowserPageTimeoutMs(timeoutMs);
   const ready = await waitFor(async () => await anyVisible(page, [
     "#application-taskcenter-display-component---detail--openTaskButton",
     "button:has-text(\"Open in App\")",
@@ -1593,7 +1594,7 @@ async function waitForTaskInboxDetailReady(page, timeoutMs) {
 
 async function waitForBusinessDetailReady(page, timeoutMs) {
   let detailFrame = null;
-  const waitMs = Math.min(Math.max(timeoutMs, 12000), 30000);
+  const waitMs = normalizeBrowserPageTimeoutMs(timeoutMs);
   const ready = await waitFor(async () => {
     detailFrame = await findTicketBusinessFrame(page);
     return Boolean(detailFrame);
@@ -1658,7 +1659,7 @@ async function waitForOpenInAppReady(page, timeoutMs) {
 }
 
 async function readTicketDetail(page, task, timeoutMs, detailFrame = null) {
-  await page.waitForLoadState("domcontentloaded", { timeout: Math.min(timeoutMs, 20000) }).catch(() => {});
+  await page.waitForLoadState("domcontentloaded", { timeout: normalizeBrowserPageTimeoutMs(timeoutMs) }).catch(() => {});
   const targetFrame = detailFrame || await waitForBusinessDetailReady(page, timeoutMs);
   await expandTicketDetailSections(targetFrame);
   const structured = await waitForStructuredTicketFields(targetFrame, task, timeoutMs);
@@ -1675,7 +1676,7 @@ async function readTicketDetail(page, task, timeoutMs, detailFrame = null) {
 async function waitForStructuredTicketFields(targetFrame, task, timeoutMs) {
   let latest = await extractTicketFieldsFromBusinessFrame(targetFrame, task);
   const startedAt = Date.now();
-  const waitMs = Math.min(Math.max(Number(timeoutMs || 0), 12000), 30000);
+  const waitMs = normalizeBrowserPageTimeoutMs(timeoutMs);
 
   while (!isStructuredTicketFieldsReady(latest, task) && Date.now() - startedAt < waitMs) {
     await pageWait(targetFrame, 500);
@@ -1998,21 +1999,21 @@ async function restoreTaskCenter(page, openInApp, taskCenterUrl, timeoutMs) {
       await openInApp.appPage.close().catch(() => {});
     }
     await page.bringToFront().catch(() => {});
-    await waitForTaskCenterReady(page, Math.min(timeoutMs, 15000)).catch(() => {});
+    await waitForTaskCenterReady(page, timeoutMs).catch(() => {});
     return;
   }
 
   if (page.url().includes("taskcenter-display")) {
     if (!isTaskCenterDetailUrl(page.url())) {
-      await waitForTaskCenterReady(page, Math.min(timeoutMs, 15000)).catch(() => {});
+      await waitForTaskCenterReady(page, timeoutMs).catch(() => {});
       return;
     }
   }
 
-  await page.goBack({ waitUntil: "domcontentloaded", timeout: Math.min(timeoutMs, 15000) }).catch(async () => {
-    await page.goto(taskCenterUrl, { waitUntil: "domcontentloaded", timeout: Math.min(timeoutMs, 15000) }).catch(() => {});
+  await page.goBack({ waitUntil: "domcontentloaded", timeout: normalizeBrowserPageTimeoutMs(timeoutMs) }).catch(async () => {
+    await page.goto(taskCenterUrl, { waitUntil: "domcontentloaded", timeout: normalizeBrowserPageTimeoutMs(timeoutMs) }).catch(() => {});
   });
-  await waitForTaskCenterReady(page, Math.min(timeoutMs, 20000));
+  await waitForTaskCenterReady(page, timeoutMs);
 }
 
 async function recoverTaskCenter(page, taskCenterUrl, timeoutMs) {
@@ -2023,9 +2024,9 @@ async function recoverTaskCenter(page, taskCenterUrl, timeoutMs) {
   }
 
   if (!page.url().includes("taskcenter-display") || isTaskCenterDetailUrl(page.url())) {
-    await page.goto(taskCenterUrl, { waitUntil: "domcontentloaded", timeout: Math.min(timeoutMs, 20000) }).catch(() => {});
+    await page.goto(taskCenterUrl, { waitUntil: "domcontentloaded", timeout: normalizeBrowserPageTimeoutMs(timeoutMs) }).catch(() => {});
   }
-  await waitForTaskCenterReady(page, Math.min(timeoutMs, 20000)).catch(() => {});
+  await waitForTaskCenterReady(page, timeoutMs).catch(() => {});
 }
 
 async function scrollTaskCenterRows(page) {
@@ -2297,6 +2298,13 @@ async function waitForAny(page, selectors, timeoutMs) {
   await waitFor(async () => await anyVisible(page, selectors), timeoutMs, 250);
 }
 
+function normalizeBrowserPageTimeoutMs(value, minimumMs = 12000) {
+  const parsed = Number(value);
+  if (Number.isFinite(parsed) && parsed > 0) {
+    return Math.max(minimumMs, parsed);
+  }
+  return Math.max(minimumMs, DEFAULT_BROWSER_PAGE_TIMEOUT_MS);
+}
 
 async function waitFor(predicate, timeoutMs, intervalMs) {
   const startedAt = Date.now();

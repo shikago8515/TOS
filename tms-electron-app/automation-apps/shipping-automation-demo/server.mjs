@@ -47,12 +47,16 @@ const runtimeConfigPath = path.join(runtimeDataRoot, "executor.config.local.json
 const artifactsDir = path.join(runtimeDataRoot, "run-artifacts");
 const PREPARE_NEXT_PO_DIALOG_TIMEOUT_MS = 3000;
 const XINLONGTAI_SHIPPING_AUTOMATION_ID = "xinlongtai-shipping-automation";
-const DESKTOP_UTILITY_CONNECTION_PATTERN = /taking longer than normal for the desktop to connect|Desktop Utility process is running|version\s+2\.0\.1\.29|re-loading the PackByScan application|Awaiting desktop|PackByScan/i;
+const DESKTOP_UTILITY_CONNECTION_PATTERN = /taking longer than normal for the desktop to connect|Desktop Utility process is running|version\s+2\.0\.1\.29|re-loading the PackByScan application|Awaiting desktop|desktop to connect/i;
 const INFOR_NEXUS_EXTENSION_ID = "fkmgjdbgapopggcnkapkodfjeblddieo";
 const INFOR_NEXUS_NATIVE_HOST = "com.gtnexus.packbyscan.chrome_native_bridge";
 const INFOR_NEXUS_NATIVE_HOST_MANIFEST = `${INFOR_NEXUS_NATIVE_HOST}.json`;
 const BUSINESS_DATA_EMPTY_CODE = "INFORNEXUS_BUSINESS_DATA_EMPTY";
 const XINLONGTAI_PREVIEW_PDF_WAIT_MS = 20000;
+const CREATE_SHIPMENT_GRID_WAIT_MS = 120000;
+const CREATE_SHIPMENT_GRID_NO_DATA_THRESHOLD_MS = 8000;
+const CREATE_SHIPMENT_PREVIEW_PDF_DOWNLOAD_ATTEMPTS = 3;
+const CREATE_SHIPMENT_PREVIEW_PDF_FETCH_ATTEMPTS = 2;
 const execFileAsync = promisify(execFile);
 
 const sharedExecutorRoot = resolveSharedExecutorRoot();
@@ -65,6 +69,12 @@ let inforNexusNativeHostRegistrationState = null;
 
 const browserEngines = { chromium, firefox, webkit };
 const VISIBLE_CHROMIUM_WINDOW_ARGS = ["--start-maximized", "--window-position=0,0"];
+const CHROMIUM_PASSWORD_MANAGER_SUPPRESS_ARGS = ["--disable-save-password-bubble"];
+const CHROMIUM_PASSWORD_MANAGER_SUPPRESS_FEATURES = [
+  "PasswordManagerEnableAccountStorage",
+  "PasswordManagerOnboarding",
+  "AutofillServerCommunication",
+];
 
 function resolveSharedExecutorRoot() {
   const candidates = [
@@ -697,10 +707,41 @@ function mergeBrowserArgs(currentArgs, requiredArgs) {
   return merged;
 }
 
+function mergeChromiumDisableFeaturesArg(currentArgs, requiredFeatures) {
+  const args = Array.isArray(currentArgs) ? [...currentArgs] : [];
+  const featureSet = new Set(
+    (Array.isArray(requiredFeatures) ? requiredFeatures : [])
+      .map((item) => String(item || "").trim())
+      .filter(Boolean),
+  );
+  if (featureSet.size === 0) {
+    return args;
+  }
+
+  const existingIndex = args.findIndex((arg) => String(arg || "").startsWith("--disable-features="));
+  if (existingIndex >= 0) {
+    String(args[existingIndex] || "")
+      .replace(/^--disable-features=/, "")
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .forEach((item) => featureSet.add(item));
+    args[existingIndex] = `--disable-features=${Array.from(featureSet).join(",")}`;
+    return args;
+  }
+
+  return [...args, `--disable-features=${Array.from(featureSet).join(",")}`];
+}
+
 function buildVisibleBrowserLaunchOptions(baseOptions, browserName) {
   const launchOptions = { ...(baseOptions || {}) };
-  if (!launchOptions.headless && String(browserName || "").toLowerCase() === "chromium") {
-    launchOptions.args = mergeBrowserArgs(launchOptions.args, VISIBLE_CHROMIUM_WINDOW_ARGS);
+  if (String(browserName || "").toLowerCase() === "chromium") {
+    let args = mergeBrowserArgs(launchOptions.args, CHROMIUM_PASSWORD_MANAGER_SUPPRESS_ARGS);
+    args = mergeChromiumDisableFeaturesArg(args, CHROMIUM_PASSWORD_MANAGER_SUPPRESS_FEATURES);
+    if (!launchOptions.headless) {
+      args = mergeBrowserArgs(args, VISIBLE_CHROMIUM_WINDOW_ARGS);
+    }
+    launchOptions.args = args;
   }
   return launchOptions;
 }
@@ -2672,6 +2713,7 @@ async function runShippingWorkflow(credentials, runContext) {
       phase: "logged-in",
     });
     await page.waitForTimeout(config.postLoginWaitMs);
+    await dismissBrowserPasswordManagerPrompt(page);
 
     if (shouldOpenShipmentScan) {
       await showRunBadge("正在打开 Print-Scan-Ship / Shipment Scan", {
@@ -3175,13 +3217,22 @@ async function ensureLoggedIn(page, credentials) {
       elapsedMs: Date.now() - startedAt,
       method: "playwright-fill-click",
     });
+    await dismissBrowserPasswordManagerPrompt(page);
   }
 
   await waitForInforNexusLoggedIn(page, Math.min(config.navigationTimeoutMs, 30000));
+  await dismissBrowserPasswordManagerPrompt(page);
   log("Infor Nexus logged-in shell ready.", {
     elapsedMs: Date.now() - startedAt,
     finalUrl: safePageUrl(page),
   });
+}
+
+async function dismissBrowserPasswordManagerPrompt(page) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    await page.keyboard.press("Escape").catch(() => {});
+    await page.waitForTimeout(120).catch(() => {});
+  }
 }
 
 async function waitForInforNexusLoggedIn(page, timeoutMs = config.navigationTimeoutMs) {
@@ -4561,6 +4612,7 @@ async function processCreateShipmentEquipmentId(page, createShipmentBatch) {
   await applyCreateShipmentInvoiceNumber(page, createShipmentBatch);
   await applyCreateShipmentShipmentDate(page, createShipmentBatch);
   const originDeclarationFillResult = await applyCreateShipmentOriginDeclaration(page, createShipmentBatch);
+  await closeCreateShipmentPreviewPdfModal(page).catch(() => {});
   await clickCreateShipmentPreviewStep(page, createShipmentBatch);
   const previewPdfDownloadResult = await downloadCreateShipmentPreviewPdfSafely(page, createShipmentBatch);
   await page.waitForTimeout(config.postLoginWaitMs).catch(() => {});
@@ -4583,15 +4635,52 @@ async function processCreateShipmentEquipmentId(page, createShipmentBatch) {
 }
 
 async function downloadCreateShipmentPreviewPdfSafely(page, createShipmentBatch) {
-  try {
-    return await downloadCreateShipmentPreviewPdf(page, createShipmentBatch);
-  } catch (error) {
-    const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
-    const message = error instanceof Error ? error.message : String(error || "Preview PDF 下载失败。");
+  const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
+  const maxAttempts = Math.max(
+    1,
+    Number(createShipmentBatch?.previewPdfDownloadAttempts || CREATE_SHIPMENT_PREVIEW_PDF_DOWNLOAD_ATTEMPTS),
+  );
+  let lastError = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      if (attempt > 1) {
+        await closeCreateShipmentPreviewPdfModal(page).catch(() => {});
+        await page.waitForTimeout(Math.min(1200, 350 * attempt)).catch(() => {});
+        await clickCreateShipmentPreviewStep(page, createShipmentBatch).catch((openError) => {
+          log("Create Shipment Preview reopen failed before PDF retry.", {
+            changeEquipmentId,
+            attempt,
+            error: openError instanceof Error ? openError.message : String(openError || ""),
+          });
+        });
+      }
+
+      return await downloadCreateShipmentPreviewPdf(page, createShipmentBatch, { attempt });
+    } catch (error) {
+      lastError = error;
+      const message = error instanceof Error ? error.message : String(error || "Preview PDF 下载失败。");
+      await closeCreateShipmentPreviewPdfModal(page).catch(() => {});
+      log("Create Shipment Preview PDF download attempt failed.", {
+        changeEquipmentId,
+        poNos: createShipmentBatch?.poNos || [],
+        attempt,
+        maxAttempts,
+        error: message,
+      });
+      if (attempt < maxAttempts) {
+        await page.waitForTimeout(Math.min(2500, 700 * attempt)).catch(() => {});
+      }
+    }
+  }
+
+  {
+    const message = lastError instanceof Error ? lastError.message : String(lastError || "Preview PDF 下载失败。");
     await closeCreateShipmentPreviewPdfModal(page).catch(() => {});
     log("Create Shipment Preview PDF download failed.", {
       changeEquipmentId,
       poNos: createShipmentBatch?.poNos || [],
+      attempts: maxAttempts,
       error: message,
     });
     return {
@@ -4599,6 +4688,7 @@ async function downloadCreateShipmentPreviewPdfSafely(page, createShipmentBatch)
       ok: false,
       reason: "download-failed",
       error: message,
+      attempts: maxAttempts,
       fileName: "",
       filePath: "",
       pdfUrl: "",
@@ -4857,15 +4947,20 @@ function getCreateShipmentGrid(page) {
 
 async function waitForCreateShipmentGridRows(page, createShipmentBatch) {
   const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
-  const timeoutMs = Math.min(config.navigationTimeoutMs, 15000);
+  const timeoutMs = Math.max(config.navigationTimeoutMs, CREATE_SHIPMENT_GRID_WAIT_MS);
   const startedAt = Date.now();
   let lastState = null;
+  let lastDesktopIssue = null;
+  let desktopIssueLogged = false;
   let stableMatchCount = 0;
   let lastSignature = "";
   let noDataSince = 0;
   let staleNonMatchingSince = 0;
   let lastNonMatchingSignature = "";
-  const noDataThresholdMs = Math.min(8000, Math.max(3000, Math.floor(timeoutMs / 2)));
+  const noDataThresholdMs = Math.min(
+    CREATE_SHIPMENT_GRID_NO_DATA_THRESHOLD_MS,
+    Math.max(3000, Math.floor(timeoutMs / 2)),
+  );
 
   while (Date.now() - startedAt < timeoutMs) {
     const errorText = await getVisibleDialogErrorText(page);
@@ -4875,6 +4970,19 @@ async function waitForCreateShipmentGridRows(page, createShipmentBatch) {
 
     const state = await getCreateShipmentGridState(page, createShipmentBatch);
     lastState = state;
+    const desktopIssue = state.rowCount === 0
+      ? await getDesktopUtilityConnectionIssue(page)
+      : { detected: false, text: "" };
+    if (desktopIssue?.detected) {
+      lastDesktopIssue = desktopIssue;
+      if (!desktopIssueLogged) {
+        desktopIssueLogged = true;
+        log("Desktop Utility notice visible while waiting for Create Shipment grid.", {
+          changeEquipmentId,
+          text: desktopIssue.text,
+        });
+      }
+    }
 
     if (state.rowCount > 0 && state.matchedEquipmentRowCount > 0) {
       stableMatchCount = state.rowSignature === lastSignature ? stableMatchCount + 1 : 1;
@@ -4897,6 +5005,10 @@ async function waitForCreateShipmentGridRows(page, createShipmentBatch) {
     if (state.rowCount === 0) {
       noDataSince = noDataSince || Date.now();
       if (state.noDataVisible && Date.now() - noDataSince >= noDataThresholdMs) {
+        if (desktopIssue?.detected) {
+          await page.waitForTimeout(500);
+          continue;
+        }
         throw buildCreateShipmentBusinessDataEmptyError(
           changeEquipmentId,
           state,
@@ -4926,6 +5038,20 @@ async function waitForCreateShipmentGridRows(page, createShipmentBatch) {
     }
 
     await page.waitForTimeout(250);
+  }
+
+  const finalDesktopIssue = lastDesktopIssue?.detected
+    ? lastDesktopIssue
+    : await getDesktopUtilityConnectionIssue(page);
+  if (finalDesktopIssue?.detected) {
+    const error = new Error(buildDesktopUtilityConnectionMessage({
+      changeEquipmentId,
+      stage: "Create Shipment",
+      operation: "Create Shipment 查询",
+    }));
+    error.code = "INFORNEXUS_DESKTOP_UTILITY_TIMEOUT";
+    error.desktopUtility = finalDesktopIssue;
+    throw error;
   }
 
   throw buildCreateShipmentBusinessDataEmptyError(
@@ -5366,7 +5492,7 @@ async function clickCreateShipmentPreviewStep(page, createShipmentBatch) {
   throw new Error(`Create Shipment ${changeEquipmentId}: Preview step did not open after clicking Preview.`);
 }
 
-async function downloadCreateShipmentPreviewPdf(page, createShipmentBatch) {
+async function downloadCreateShipmentPreviewPdf(page, createShipmentBatch, options = {}) {
   if (!createShipmentBatch?.downloadPreviewPdf) {
     return {
       enabled: false,
@@ -5376,6 +5502,7 @@ async function downloadCreateShipmentPreviewPdf(page, createShipmentBatch) {
   }
 
   const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
+  const downloadAttempt = Math.max(1, Number(options?.attempt || 1));
   const downloadDirectory = String(createShipmentBatch?.previewPdfDownloadDirectory || "").trim();
   if (!downloadDirectory) {
     throw new Error(`Create Shipment ${changeEquipmentId}: Preview PDF 保存目录为空。`);
@@ -5396,10 +5523,13 @@ async function downloadCreateShipmentPreviewPdf(page, createShipmentBatch) {
       filePath,
       pdfUrl: pdfInfo.pdfUrl,
       referer: safePageUrl(page),
+      downloadAttempt,
     });
     log("Downloaded Create Shipment Preview PDF.", {
       changeEquipmentId,
       poNos: createShipmentBatch?.poNos || [],
+      attempt: downloadAttempt,
+      fetchAttempt: result.fetchAttempt || 1,
       fileName: result.fileName,
       filePath: result.filePath,
       pdfUrl: result.pdfUrl,
@@ -5500,42 +5630,95 @@ async function fetchAndSaveCreateShipmentPreviewPdf(options) {
     filePath,
     pdfUrl,
     referer = "",
+    downloadAttempt = 1,
+    fetchAttempts = CREATE_SHIPMENT_PREVIEW_PDF_FETCH_ATTEMPTS,
   } = options;
-  const response = await context.request.get(pdfUrl, {
-    headers: {
-      Accept: "application/pdf,application/octet-stream,*/*",
-      ...(referer ? { Referer: referer } : {}),
-    },
-    timeout: XINLONGTAI_PREVIEW_PDF_WAIT_MS,
-  });
-  const buffer = await response.body();
-  if (!response.ok() || !isPdfBuffer(buffer)) {
-    const preview = Buffer.from(buffer || []).toString("utf8", 0, Math.min(Buffer.from(buffer || []).length, 180));
-    throw new Error(`Create Shipment Preview PDF 下载失败：HTTP ${response.status()}，返回内容不是有效 PDF。${preview}`);
+  const maxFetchAttempts = Math.max(1, Number(fetchAttempts || 1));
+  let lastError = null;
+
+  for (let fetchAttempt = 1; fetchAttempt <= maxFetchAttempts; fetchAttempt += 1) {
+    try {
+      const response = await context.request.get(pdfUrl, {
+        headers: {
+          Accept: "application/pdf,application/octet-stream,*/*",
+          ...(referer ? { Referer: referer } : {}),
+        },
+        timeout: XINLONGTAI_PREVIEW_PDF_WAIT_MS,
+      });
+      const buffer = await response.body();
+      if (!response.ok() || !isPdfBuffer(buffer)) {
+        const normalizedBuffer = Buffer.from(buffer || []);
+        const preview = normalizedBuffer.toString("utf8", 0, Math.min(normalizedBuffer.length, 180));
+        throw new Error(`Create Shipment Preview PDF 下载失败：HTTP ${response.status()}，返回内容不是有效 PDF。${preview}`);
+      }
+
+      await writeFile(filePath, buffer);
+      return {
+        enabled: true,
+        ok: true,
+        fileName,
+        filePath,
+        pdfUrl,
+        downloadSource: "preview-iframe-request",
+        downloadAttempt,
+        fetchAttempt,
+        size: buffer.length,
+      };
+    } catch (error) {
+      lastError = error;
+      if (fetchAttempt < maxFetchAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, Math.min(1800, 650 * fetchAttempt)));
+      }
+    }
   }
 
-  await writeFile(filePath, buffer);
-  return {
-    enabled: true,
-    ok: true,
-    fileName,
-    filePath,
-    pdfUrl,
-    downloadSource: "preview-iframe-request",
-    size: buffer.length,
-  };
+  throw lastError || new Error("Create Shipment Preview PDF 下载失败：未返回有效 PDF。");
 }
 
 async function closeCreateShipmentPreviewPdfModal(page) {
-  const closeButton = page.locator("#rsModalCloseButton0, div.modal.is-active button.btn-close, div.modal.is-visible button.btn-close, button.btn-close").first();
-  if (!await closeButton.isVisible({ timeout: 800 }).catch(() => false)) {
-    return false;
+  let closed = false;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const closeButtons = page.locator("#rsModalCloseButton0, div.modal.is-active button.btn-close, div.modal.is-visible button.btn-close, button.btn-close");
+    const count = await closeButtons.count().catch(() => 0);
+    for (let index = 0; index < Math.min(count, 6); index += 1) {
+      const closeButton = closeButtons.nth(index);
+      if (!await closeButton.isVisible({ timeout: 300 }).catch(() => false)) {
+        continue;
+      }
+      await closeButton.click({ timeout: 2000 }).catch(async () => {
+        await closeButton.evaluate((button) => button.click()).catch(() => {});
+      });
+      closed = true;
+      await page.waitForTimeout(180).catch(() => {});
+    }
+
+    if (!await hasVisibleCreateShipmentPreviewPdfModal(page)) {
+      return closed;
+    }
+
+    await page.keyboard.press("Escape").catch(() => {});
+    await page.waitForTimeout(350).catch(() => {});
   }
-  await closeButton.click({ timeout: 3000 }).catch(async () => {
-    await closeButton.evaluate((button) => button.click()).catch(() => {});
-  });
-  await page.waitForTimeout(250).catch(() => {});
-  return true;
+  return closed;
+}
+
+async function hasVisibleCreateShipmentPreviewPdfModal(page) {
+  return page.evaluate(() => {
+    const isVisible = (element) => {
+      if (!element) {
+        return false;
+      }
+      const style = window.getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      return style.display !== "none"
+        && style.visibility !== "hidden"
+        && rect.width > 0
+        && rect.height > 0;
+    };
+
+    return Array.from(document.querySelectorAll('div.modal.is-active iframe[src*="PackingManifestPDF.jsp"], div.modal.is-visible iframe[src*="PackingManifestPDF.jsp"], iframe[src*="PackingManifestPDF.jsp"]'))
+      .some((iframe) => isVisible(iframe) || isVisible(iframe.closest(".modal")));
+  }).catch(() => false);
 }
 
 function buildCreateShipmentPreviewPdfFileName(createShipmentBatch, pdfInfo = {}) {
@@ -5628,15 +5811,50 @@ async function clickDialogButton(dialog, label, buttonPattern) {
           continue;
         }
 
-        try {
-          await forceClickLocator(button, `${label} button`);
-          await dialog.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
-          log(`Clicked ${label} button.`, {
-            buttonPattern: String(buttonPattern),
-          });
-          return;
-        } catch (error) {
-          lastError = error;
+        const clickAttempts = [
+          {
+            strategy: "normal",
+            run: async () => button.click(),
+          },
+          {
+            strategy: "force",
+            run: async () => button.click({ force: true }),
+          },
+          {
+            strategy: "dom-dispatch",
+            run: async () => button.evaluate((node) => {
+              node.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, cancelable: true, view: window }));
+              node.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window }));
+              node.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, view: window }));
+              node.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
+              if (typeof node.click === "function") {
+                node.click();
+              }
+            }),
+          },
+        ];
+
+        for (const attempt of clickAttempts) {
+          try {
+            await attempt.run();
+            const hidden = await dialog.waitFor({ state: "hidden", timeout: 5000 })
+              .then(() => true)
+              .catch(() => false);
+            if (hidden) {
+              log(`Clicked ${label} button.`, {
+                buttonPattern: String(buttonPattern),
+                strategy: attempt.strategy,
+              });
+              return;
+            }
+            lastError = new Error(`${label} dialog did not close after ${attempt.strategy} click.`);
+            log(`${label} button click did not close dialog.`, {
+              buttonPattern: String(buttonPattern),
+              strategy: attempt.strategy,
+            });
+          } catch (error) {
+            lastError = error;
+          }
         }
       }
     }

@@ -32,6 +32,11 @@ const xlsx = requireShared("xlsx");
 
 const browserEngines = { chromium, firefox, webkit };
 const VISIBLE_CHROMIUM_WINDOW_ARGS = ["--start-maximized", "--window-position=0,0"];
+const AUTOMATION_OVERLAY_SELECTOR = [
+  "#tos-browser-automation-status-badge",
+  "[data-tos-browser-automation-badge='true']",
+  "#tos-ticket-owner-progress",
+].join(", ");
 
 function resolveSharedExecutorRoot() {
   const candidates = [
@@ -937,7 +942,7 @@ async function fillAdidasLoginIfPresent(page, username, password, options, selec
 
     const email = await firstVisibleTarget(page, emailSelectors);
     if (email) {
-      await email.target.locator(email.selector).first().fill(username);
+      await resolveMatchLocator(email).fill(username);
       await clickFirstVisible(page, nextButtonSelectors).catch(async () => {
         await page.keyboard.press("Enter").catch(() => {});
       });
@@ -949,7 +954,7 @@ async function fillAdidasLoginIfPresent(page, username, password, options, selec
 
     const passwordInput = await firstVisibleTarget(page, passwordSelectors);
     if (passwordInput) {
-      await passwordInput.target.locator(passwordInput.selector).first().fill(password);
+      await resolveMatchLocator(passwordInput).fill(password);
       await clickFirstVisible(page, submitButtonSelectors).catch(async () => {
         await page.keyboard.press("Enter").catch(() => {});
       });
@@ -1254,6 +1259,11 @@ async function openTaskCenter(page, timeoutMs) {
   const tileSelectors = [
     "#__tile32",
     "a[href*='taskcenter-display']",
+    "a:has-text(\"Task Center\")",
+    "[role='link']:has-text(\"Task Center\")",
+    "[role='button']:has-text(\"Task Center\")",
+    ".sapUshellTile:has-text(\"Task Center\")",
+    ".sapUshellTileBase:has-text(\"Task Center\")",
     "text=Task Center",
   ];
 
@@ -1262,8 +1272,13 @@ async function openTaskCenter(page, timeoutMs) {
     return;
   }
 
-  await waitForAny(page, tileSelectors, timeoutMs);
-  await clickFirstVisible(page, tileSelectors);
+  await waitFor(async () => {
+    return (
+      await hasLaunchpadTileByText(page, "Task Center") ||
+      await anyVisible(page, tileSelectors)
+    );
+  }, timeoutMs, 250);
+  await clickTaskCenterTile(page, tileSelectors);
 
   await waitFor(async () => {
     return page.url().includes("taskcenter-display") || await anyVisible(page, [
@@ -1274,6 +1289,96 @@ async function openTaskCenter(page, timeoutMs) {
     ]);
   }, timeoutMs, 200);
   await waitForTaskCenterReady(page, timeoutMs);
+}
+
+async function clickTaskCenterTile(page, tileSelectors) {
+  const clickedByLaunchpadText = await clickLaunchpadTileByText(page, "Task Center");
+  if (clickedByLaunchpadText) {
+    await pageWait(page, 300);
+    return;
+  }
+
+  await clickFirstVisible(page, tileSelectors);
+  await pageWait(page, 300);
+}
+
+async function hasLaunchpadTileByText(page, label) {
+  return runLaunchpadTileByText(page, label, false);
+}
+
+async function clickLaunchpadTileByText(page, label) {
+  const clicked = await runLaunchpadTileByText(page, label, true);
+  if (clicked) {
+    log("Clicked Launchpad tile by visible text.", { label });
+  }
+  return clicked;
+}
+
+async function runLaunchpadTileByText(page, label, click) {
+  for (const target of listSearchTargets(page)) {
+    const matched = await target.evaluate(
+      ({ click: shouldClick, label: expectedLabel, overlaySelector }) => {
+        const normalize = (value) => String(value || "")
+          .replace(/\u00ad/g, "")
+          .replace(/\s+/g, " ")
+          .trim();
+        const isVisible = (element) => {
+          const style = window.getComputedStyle(element);
+          const rect = element.getBoundingClientRect();
+          return (
+            rect.width > 0 &&
+            rect.height > 0 &&
+            rect.width <= 480 &&
+            rect.height <= 380 &&
+            style.display !== "none" &&
+            style.visibility !== "hidden"
+          );
+        };
+        const candidates = Array.from(document.querySelectorAll([
+          "a[href]",
+          "[role='link']",
+          "[role='button']",
+          ".sapUshellTile",
+          ".sapUshellTileBase",
+          ".sapUshellTileInner",
+          "[id^='__tile']",
+        ].join(", ")));
+
+        for (const candidate of candidates) {
+          if (candidate.closest(overlaySelector) || !isVisible(candidate)) {
+            continue;
+          }
+
+          const text = normalize(candidate.innerText || candidate.textContent);
+          if (!text.includes(expectedLabel)) {
+            continue;
+          }
+
+          if (shouldClick) {
+            const clickTarget = candidate.closest([
+              "a[href]",
+              "[role='link']",
+              "[role='button']",
+              ".sapUshellTile",
+              ".sapUshellTileBase",
+              "[id^='__tile']",
+            ].join(", ")) || candidate;
+            clickTarget.click();
+          }
+          return true;
+        }
+
+        return false;
+      },
+      { click, label, overlaySelector: AUTOMATION_OVERLAY_SELECTOR }
+    ).catch(() => false);
+
+    if (matched) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 async function configureTaskCenterFilter(page) {
@@ -1316,7 +1421,7 @@ async function configureTaskCenterFilter(page) {
     await clickFirstVisible(page, filterArrowSelectors);
   } else if (await anyVisible(page, filterFieldSelectors)) {
     const filterFieldTarget = await firstVisibleTarget(page, filterFieldSelectors);
-    await filterFieldTarget.target.locator(filterFieldTarget.selector).first().click();
+    await resolveMatchLocator(filterFieldTarget).click();
     await page.keyboard.press("Alt+ArrowDown").catch(() => {});
   } else {
     const debugInfo = await collectTaskCenterDebug(page);
@@ -1333,7 +1438,7 @@ async function configureTaskCenterFilter(page) {
 
   const searchInputTarget = await firstVisibleTarget(page, searchInputSelectors);
   if (searchInputTarget) {
-    await searchInputTarget.target.locator(searchInputTarget.selector).first().click();
+    await resolveMatchLocator(searchInputTarget).click();
   }
   await pageWait(page, 250);
   return selectedTaskTypes;
@@ -1444,7 +1549,11 @@ async function openInAppFromSearchResults(page, caseNumber, timeoutMs) {
     throw new Error(`Open in App menu item did not become visible. Debug: ${JSON.stringify(debugInfo)}`);
   }
 
-  const optionRoot = await resolveMenuItemRoot(openInAppTarget.target, openInAppTarget.selector);
+  const optionRoot = await resolveMenuItemRoot(
+    openInAppTarget.target,
+    openInAppTarget.selector,
+    resolveMatchLocator(openInAppTarget)
+  );
   const beforeUrl = page.url();
   const beforePages = context.pages().filter((candidate) => !candidate.isClosed());
   log("Clicking Open in App.", {
@@ -1617,8 +1726,8 @@ async function restoreTaskCenterAfterOpen(page, openInAppRun, taskCenterUrl, tim
   });
 }
 
-async function resolveMenuItemRoot(target, selector) {
-  const locator = target.locator(selector).first();
+async function resolveMenuItemRoot(target, selector, locatorOverride = null) {
+  const locator = locatorOverride || target.locator(selector).first();
   const tagName = await locator.evaluate((node) => node.tagName.toLowerCase()).catch(() => "");
   if (tagName === "li") {
     return locator;
@@ -1687,7 +1796,7 @@ async function saveOpenInAppChanges(appPage, timeoutMs) {
     throw new Error("Save button did not become visible after processing the current Case Number.");
   }
 
-  const saveButton = saveTarget.target.locator(saveTarget.selector).first();
+  const saveButton = resolveMatchLocator(saveTarget);
   await saveButton.click();
   await pageWait(appPage, 900);
 
@@ -1858,7 +1967,11 @@ async function applyPoDecisionInApp(appPage, entry, timeoutMs, options = {}) {
   }
 
   if (optionTarget) {
-    const optionRoot = await resolveOptionRoot(optionTarget.target, optionTarget.selector);
+    const optionRoot = await resolveOptionRoot(
+      optionTarget.target,
+      optionTarget.selector,
+      resolveMatchLocator(optionTarget)
+    );
     await optionRoot.click();
   } else {
     await decisionInput.click();
@@ -2280,8 +2393,8 @@ async function readPoValueFromRow(row) {
   return normalizeSnippet(await row.innerText().catch(() => ""), 100);
 }
 
-async function resolveOptionRoot(target, selector) {
-  const locator = target.locator(selector).first();
+async function resolveOptionRoot(target, selector, locatorOverride = null) {
+  const locator = locatorOverride || target.locator(selector).first();
   const tagName = await locator.evaluate((node) => node.tagName.toLowerCase()).catch(() => "");
   if (tagName === "li") {
     return locator;
@@ -2435,7 +2548,7 @@ async function openTaskTypePopup(page, popupListSelectors) {
   } else {
     const filterFieldTarget = await firstVisibleTarget(page, filterFieldSelectors);
     if (filterFieldTarget) {
-      const field = filterFieldTarget.target.locator(filterFieldTarget.selector).first();
+      const field = resolveMatchLocator(filterFieldTarget);
       await field.click().catch(() => {});
       await page.keyboard.press("Alt+ArrowDown").catch(() => {});
     }
@@ -2464,7 +2577,7 @@ async function trySelectTaskTypeOptionByTyping(page, optionText) {
     return;
   }
 
-  const input = inputTarget.target.locator(inputTarget.selector).first();
+  const input = resolveMatchLocator(inputTarget);
   await input.click().catch(() => {});
   await page.keyboard.press(process.platform === "win32" ? "Control+A" : "Meta+A").catch(() => {});
   await input.fill(optionText);
@@ -2620,7 +2733,7 @@ async function searchCaseNumber(page, caseNumber) {
   }
 
   const previousVisibleRows = await collectTaskCenterRowTexts(page);
-  const input = inputTarget.target.locator(inputTarget.selector).first();
+  const input = resolveMatchLocator(inputTarget);
   await input.click();
   await page.keyboard.press(process.platform === "win32" ? "Control+A" : "Meta+A").catch(() => {});
   await input.fill("");
@@ -2634,7 +2747,7 @@ async function searchCaseNumber(page, caseNumber) {
   if (!resultsUpdated) {
     const submitTarget = await firstVisibleTarget(page, submitSelectors);
     if (submitTarget) {
-      await submitTarget.target.locator(submitTarget.selector).first().click().catch(() => {});
+      await resolveMatchLocator(submitTarget).click().catch(() => {});
       await pageWait(page, 350);
     } else {
       await input.press("Enter").catch(() => {});
@@ -3059,7 +3172,7 @@ async function waitFor(predicate, timeout = 20000, interval = 250) {
 async function clickFirstVisible(page, selectors) {
   const match = await firstVisibleTarget(page, selectors);
   if (match) {
-    await match.target.locator(match.selector).first().click();
+    await resolveMatchLocator(match).click();
     return;
   }
 
@@ -3086,12 +3199,40 @@ async function firstVisibleSelector(page, selectors) {
 async function firstVisibleTarget(page, selectors) {
   for (const target of listSearchTargets(page)) {
     for (const selector of selectors) {
-      if (await isVisible(target, selector)) {
+      const locator = await firstUsableLocator(target, selector);
+      if (locator) {
         return {
           target,
           selector,
+          locator,
         };
       }
+    }
+  }
+
+  return null;
+}
+
+function resolveMatchLocator(match) {
+  return match?.locator || match.target.locator(match.selector).first();
+}
+
+async function firstUsableLocator(target, selector) {
+  const locator = target.locator(selector);
+  const count = await locator.count().catch(() => 0);
+  for (let index = 0; index < Math.min(count, 50); index += 1) {
+    const candidate = locator.nth(index);
+    const visible = await candidate.isVisible().catch(() => false);
+    if (!visible) {
+      continue;
+    }
+
+    const insideAutomationOverlay = await candidate.evaluate(
+      (node, overlaySelector) => Boolean(node.closest(overlaySelector)),
+      AUTOMATION_OVERLAY_SELECTOR
+    ).catch(() => false);
+    if (!insideAutomationOverlay) {
+      return candidate;
     }
   }
 

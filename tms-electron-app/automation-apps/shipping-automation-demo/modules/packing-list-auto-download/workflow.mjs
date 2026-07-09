@@ -746,6 +746,7 @@ export async function openPackingListPoSearchResultAttempt(options) {
     session.page = page;
   }
 
+  const preferredResultLinkInfo = fillResult.searchOutcome?.linkInfo || fillResult.responseLinkInfo;
   let openResult = fillResult.searchOutcome?.notFound
     ? {
         page,
@@ -755,7 +756,7 @@ export async function openPackingListPoSearchResultAttempt(options) {
       }
     : await openFirstPackingManifestSearchResult(
         page,
-        fillResult.responseLinkInfo,
+        preferredResultLinkInfo,
         config,
         poNumber,
       );
@@ -1968,6 +1969,7 @@ async function processPackingManifestGroup(options) {
           pageRef,
         });
       }
+      const preferredResultLinkInfo = fillResult.searchOutcome?.linkInfo || fillResult.responseLinkInfo;
       let openResult = fillResult.searchOutcome?.notFound
         ? {
             page,
@@ -1977,7 +1979,7 @@ async function processPackingManifestGroup(options) {
           }
         : await openFirstPackingManifestSearchResult(
             page,
-            fillResult.responseLinkInfo,
+            preferredResultLinkInfo,
             config,
             poNumber,
           );
@@ -2743,12 +2745,30 @@ async function resolvePackingManifestResultLinkInfo(page, poNumber, config) {
   const deadline = Date.now() + PACKING_MANIFEST_RESULT_WAIT_MS;
   while (Date.now() < deadline) {
     for (const root of [page, ...page.frames()]) {
-      const linkInfo = await readPackingManifestLinkFromActiveDom(root).catch(() => null);
+      const linkInfo = await readPackingManifestLinkFromActiveDom(root, poNumber).catch(() => null);
       if (linkInfo?.href) {
         return linkInfo;
       }
     }
     await page.waitForTimeout(200).catch(() => {});
+  }
+  return null;
+}
+
+async function waitForPendingPackingManifestDomLinkInfo(page, poNumber = "", timeoutMs = 900) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (page.isClosed()) {
+      return null;
+    }
+    for (const root of [page, ...page.frames()]) {
+      const outcome = await readPackingManifestSearchOutcome(root, poNumber).catch(() => null);
+      const linkInfo = outcome?.linkInfo;
+      if (linkInfo?.href && linkInfo.preferredStatus === "Pending") {
+        return linkInfo;
+      }
+    }
+    await page.waitForTimeout(100).catch(() => {});
   }
   return null;
 }
@@ -2766,9 +2786,16 @@ async function openFirstPackingManifestSearchResult(page, responseLinkInfo, conf
       }
     : null;
   if (responseLink?.href) {
+    if (responseLink.preferredStatus === "Pending") {
+      return {
+        page,
+        linkInfo: responseLink,
+      };
+    }
+    const pendingDomLink = await waitForPendingPackingManifestDomLinkInfo(page, poNumber, 900).catch(() => null);
     return {
       page,
-      linkInfo: responseLink,
+      linkInfo: pendingDomLink?.href ? pendingDomLink : responseLink,
     };
   }
 
@@ -2935,21 +2962,29 @@ function extractPackingManifestResultLinkInfoFromText(text, baseUrl, poNumber = 
 
   for (const variant of variants) {
     const hrefs = findPackingManifestPageResolverHrefs(variant);
-    const href = hrefs.find((candidate) => packingManifestCandidateMatchesPo(variant, candidate, poNumber));
+    const href = choosePreferredPackingManifestResponseCandidate(variant, hrefs, poNumber);
     if (href) {
       return buildPackingManifestLinkInfoFromHref(href, baseUrl, "response-href");
     }
   }
 
   for (const variant of variants) {
-    const folderId = findPackingManifestFolderIds(variant)
-      .find((candidate) => packingManifestCandidateMatchesPo(variant, candidate, poNumber));
+    const folderId = choosePreferredPackingManifestResponseCandidate(variant, findPackingManifestFolderIds(variant), poNumber);
     if (folderId) {
       const href = `PageResolver.jsp?pageResolverType=OrdersViewDocumentResolver&folderId=${folderId}&docType=PackingManifest`;
       return buildPackingManifestLinkInfoFromHref(href, baseUrl, "response-folder-id");
     }
   }
   return null;
+}
+
+function choosePreferredPackingManifestResponseCandidate(text, candidates, poNumber = "") {
+  const list = Array.from(candidates || []).filter(Boolean);
+  const pendingCandidate = list.find((candidate) => packingManifestCandidateHasStatus(text, candidate, "Pending"));
+  if (pendingCandidate) {
+    return pendingCandidate;
+  }
+  return list.find((candidate) => packingManifestCandidateMatchesPo(text, candidate, poNumber)) || "";
 }
 
 function findPackingManifestPageResolverHref(text) {
@@ -3001,6 +3036,29 @@ function findPackingManifestFolderIds(text) {
     }
   }
   return folderIds;
+}
+
+function packingManifestCandidateHasStatus(text, candidate, status) {
+  const expectedStatus = String(status || "").trim();
+  if (!expectedStatus) return false;
+  const haystack = String(text || "");
+  const values = [candidate];
+  const folderId = extractFolderIdFromPackingManifestCandidate(candidate);
+  if (folderId) {
+    values.push(folderId);
+  }
+  const statusPattern = new RegExp(`\\b${escapeRegExp(expectedStatus)}\\b`, "i");
+  for (const value of values.filter(Boolean)) {
+    let index = haystack.indexOf(value);
+    while (index >= 0) {
+      const context = haystack.slice(Math.max(0, index - 1600), index + value.length + 2200);
+      if (statusPattern.test(context)) {
+        return true;
+      }
+      index = haystack.indexOf(value, index + value.length);
+    }
+  }
+  return false;
 }
 
 function packingManifestCandidateMatchesPo(text, candidate, poNumber = "") {
@@ -3068,55 +3126,17 @@ function safeDecodeURIComponent(value) {
   }
 }
 
-async function readPackingManifestLinkFromActiveDom(root) {
-  return root.evaluate(() => {
-    const active = document.querySelector("#active") || document;
-    const firstCell = active.querySelector("td.preserveLineBreaks.first-cell-content") || active;
-    const anchors = Array.from(firstCell.querySelectorAll("a[href]"));
-    let anchor = anchors.find((item) => {
-      const href = `${item.getAttribute("href") || ""} ${item.href || ""}`;
-      const text = String(item.textContent || "").replace(/\s+/g, " ").trim();
-      const className = String(item.className || "");
-      return !className.includes("folderIconHoverLink")
-        && href.includes("PageResolver.jsp")
-        && href.includes("OrdersViewDocumentResolver")
-        && href.includes("docType=PackingManifest")
-        && /^\d+$/.test(text);
-    });
-    if (!anchor) {
-      const folderAnchor = anchors.find((item) => {
-        const href = `${item.getAttribute("href") || ""} ${item.href || ""}`;
-        return href.includes("ManifestFolder?key=");
-      });
-      const match = String(folderAnchor?.getAttribute("href") || folderAnchor?.href || "").match(/ManifestFolder\?key=(\d{6,})/i);
-      if (match?.[1]) {
-        return {
-          href: new URL(`PageResolver.jsp?pageResolverType=OrdersViewDocumentResolver&folderId=${match[1]}&docType=PackingManifest`, window.location.href).toString(),
-          rawHref: `PageResolver.jsp?pageResolverType=OrdersViewDocumentResolver&folderId=${match[1]}&docType=PackingManifest`,
-          text: match[1],
-          className: String(folderAnchor?.className || ""),
-          source: "manifest-folder-dom-fallback",
-        };
-      }
-    }
-    if (!anchor) {
-      return null;
-    }
-    return {
-      href: anchor.href || anchor.getAttribute("href") || "",
-      rawHref: anchor.getAttribute("href") || "",
-      text: String(anchor.textContent || "").replace(/\s+/g, " ").trim(),
-      className: String(anchor.className || ""),
-      source: "page-resolver-dom",
-    };
-  });
+async function readPackingManifestLinkFromActiveDom(root, poNumber = "") {
+  const outcome = await readPackingManifestSearchOutcome(root, poNumber).catch(() => null);
+  return outcome?.linkInfo || null;
 }
 
 async function readPackingManifestSearchOutcome(root, poNumber = "") {
   return root.evaluate((searchedPoNumber) => {
     const active = document.querySelector("#active") || document;
     const normalizedPo = String(searchedPoNumber || "").trim();
-    const activeText = String(active?.innerText || "").replace(/\s+/g, " ").trim();
+    const normalizeText = (value) => String(value || "").replace(/\s+/g, " ").trim();
+    const activeText = normalizeText(active?.innerText);
     const bodyClone = document.body?.cloneNode(true);
     bodyClone?.querySelectorAll?.("#tos-packing-list-auto-download-badge, #tos-packing-list-auto-download-progress")
       ?.forEach((element) => element.remove());
@@ -3125,18 +3145,92 @@ async function readPackingManifestSearchOutcome(root, poNumber = "") {
       || activeText.includes(normalizedPo)
       || bodyText.includes(`PO Number(s) contains ${normalizedPo}`)
       || bodyText.includes(`PO Number(s) contains ${normalizedPo} `);
-    const firstCell = active.querySelector("td.preserveLineBreaks.first-cell-content") || active;
-    const anchors = Array.from(firstCell.querySelectorAll("a[href]"));
-    const pageResolverAnchor = anchors.find((anchor) => {
+    const isPendingStatus = (value) => /^Pending$/i.test(normalizeText(value));
+    const isPageResolverAnchor = (anchor) => {
       const href = `${anchor.getAttribute("href") || ""} ${anchor.href || ""}`;
-      const linkText = String(anchor.textContent || "").replace(/\s+/g, " ").trim();
+      const linkText = normalizeText(anchor.textContent);
       const className = String(anchor.className || "");
       return !className.includes("folderIconHoverLink")
         && href.includes("PageResolver.jsp")
         && href.includes("OrdersViewDocumentResolver")
         && href.includes("docType=PackingManifest")
         && /^\d+$/.test(linkText);
+    };
+    const buildPageResolverLinkInfo = (anchor, source, status, rowIndex) => ({
+      href: anchor.href || anchor.getAttribute("href") || "",
+      rawHref: anchor.getAttribute("href") || "",
+      text: normalizeText(anchor.textContent),
+      className: String(anchor.className || ""),
+      source,
+      status: normalizeText(status),
+      preferredStatus: isPendingStatus(status) ? "Pending" : "",
+      rowIndex,
     });
+    const buildFolderLinkInfo = (folderAnchor, source, status, rowIndex) => {
+      const match = String(folderAnchor?.getAttribute("href") || folderAnchor?.href || "").match(/ManifestFolder\?key=(\d{6,})/i);
+      if (!match?.[1]) {
+        return null;
+      }
+      return {
+        href: new URL(`PageResolver.jsp?pageResolverType=OrdersViewDocumentResolver&folderId=${match[1]}&docType=PackingManifest`, window.location.href).toString(),
+        rawHref: `PageResolver.jsp?pageResolverType=OrdersViewDocumentResolver&folderId=${match[1]}&docType=PackingManifest`,
+        text: match[1],
+        className: String(folderAnchor?.className || ""),
+        source,
+        status: normalizeText(status),
+        preferredStatus: isPendingStatus(status) ? "Pending" : "",
+        rowIndex,
+      };
+    };
+    const readLinkInfoFromRow = (row, status, rowIndex, sourcePrefix) => {
+      const cells = Array.from(row.cells || row.querySelectorAll("td"));
+      const firstCell = row.querySelector("td.preserveLineBreaks.first-cell-content") || cells[0] || row;
+      const anchors = Array.from(firstCell.querySelectorAll("a[href]"));
+      const pageResolverAnchor = anchors.find(isPageResolverAnchor);
+      if (pageResolverAnchor) {
+        return buildPageResolverLinkInfo(pageResolverAnchor, `${sourcePrefix}-page-resolver-dom-outcome`, status, rowIndex);
+      }
+      const folderAnchor = anchors.find((anchor) => `${anchor.getAttribute("href") || ""} ${anchor.href || ""}`.includes("ManifestFolder?key="));
+      return buildFolderLinkInfo(folderAnchor, `${sourcePrefix}-manifest-folder-dom-outcome`, status, rowIndex);
+    };
+    const tables = Array.from(active.querySelectorAll(".flexresults table, table"));
+    for (const table of tables) {
+      const headers = Array.from(table.querySelectorAll("thead th")).map((header) => normalizeText(
+        header.querySelector(".header-text")?.textContent || header.textContent || header.innerText,
+      ));
+      const statusIndex = headers.findIndex((text) => /^Packing List Status$/i.test(text));
+      const rows = Array.from(table.querySelectorAll("tbody tr")).filter((row) => !row.classList.contains("noresults"));
+      const candidates = [];
+      rows.forEach((row, rowIndex) => {
+        const rowText = normalizeText(row.textContent || row.innerText);
+        const cells = Array.from(row.cells || row.querySelectorAll("td"));
+        const status = statusIndex >= 0 ? normalizeText(cells[statusIndex]?.textContent) : "";
+        const pending = isPendingStatus(status);
+        const rowMatchesPo = !normalizedPo || rowText.includes(normalizedPo);
+        if (!rowMatchesPo && !(pending && hasCurrentPoInPage)) {
+          return;
+        }
+        const linkInfo = readLinkInfoFromRow(row, status, rowIndex, isPendingStatus(status)
+          ? "pending-status-row"
+          : "result-row");
+        if (linkInfo?.href) {
+          candidates.push({
+            linkInfo,
+            pending,
+          });
+        }
+      });
+      const preferred = candidates.find((item) => item.pending) || candidates[0];
+      if (preferred?.linkInfo?.href) {
+        return {
+          linkInfo: preferred.linkInfo,
+        };
+      }
+    }
+
+    const firstCell = active.querySelector("td.preserveLineBreaks.first-cell-content") || active;
+    const anchors = Array.from(firstCell.querySelectorAll("a[href]"));
+    const pageResolverAnchor = anchors.find(isPageResolverAnchor);
     if (pageResolverAnchor) {
       if (normalizedPo && !activeText.includes(normalizedPo)) {
         return {
@@ -3147,13 +3241,7 @@ async function readPackingManifestSearchOutcome(root, poNumber = "") {
         };
       }
       return {
-        linkInfo: {
-          href: pageResolverAnchor.href || pageResolverAnchor.getAttribute("href") || "",
-          rawHref: pageResolverAnchor.getAttribute("href") || "",
-          text: String(pageResolverAnchor.textContent || "").replace(/\s+/g, " ").trim(),
-          className: String(pageResolverAnchor.className || ""),
-          source: "page-resolver-dom-outcome",
-        },
+        linkInfo: buildPageResolverLinkInfo(pageResolverAnchor, "page-resolver-dom-outcome", "", -1),
       };
     }
 
@@ -3161,8 +3249,8 @@ async function readPackingManifestSearchOutcome(root, poNumber = "") {
       const href = `${anchor.getAttribute("href") || ""} ${anchor.href || ""}`;
       return href.includes("ManifestFolder?key=");
     });
-    const match = String(folderAnchor?.getAttribute("href") || folderAnchor?.href || "").match(/ManifestFolder\?key=(\d{6,})/i);
-    if (match?.[1]) {
+    const folderLinkInfo = buildFolderLinkInfo(folderAnchor, "manifest-folder-dom-outcome", "", -1);
+    if (folderLinkInfo?.href) {
       if (normalizedPo && !activeText.includes(normalizedPo)) {
         return {
           pendingApply: true,
@@ -3172,13 +3260,7 @@ async function readPackingManifestSearchOutcome(root, poNumber = "") {
         };
       }
       return {
-        linkInfo: {
-          href: new URL(`PageResolver.jsp?pageResolverType=OrdersViewDocumentResolver&folderId=${match[1]}&docType=PackingManifest`, window.location.href).toString(),
-          rawHref: `PageResolver.jsp?pageResolverType=OrdersViewDocumentResolver&folderId=${match[1]}&docType=PackingManifest`,
-          text: match[1],
-          className: String(folderAnchor?.className || ""),
-          source: "manifest-folder-dom-outcome",
-        },
+        linkInfo: folderLinkInfo,
       };
     }
 
