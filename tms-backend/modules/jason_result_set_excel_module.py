@@ -160,7 +160,7 @@ class JasonResultSetExcelModule:
         "Market PO Number",
         "Gps Customer Number",
         "Assigned Factory",
-        "PODD",
+        "Bulk Handover Date",
         "Price Per Unit",
         "Total Adjustments",
         "Sum of Ordered Quantity",

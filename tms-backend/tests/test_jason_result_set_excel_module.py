@@ -81,7 +81,7 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
                     "Market PO Number",
                     "Gps Customer Number",
                     "Assigned Factory",
-                    "PODD",
+                    "Bulk Handover Date",
                     "Price Per Unit",
                     "Total Adjustments",
                     "Sum of Ordered Quantity",
@@ -89,6 +89,7 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
                 ],
             )
             self.assertEqual(summary_sheet.auto_filter.ref, "A3:K63")
+            self.assertEqual(sheet.cell(row=1, column=10).value, "Bulk Handover Date")
             self.assertEqual(summary_sheet.cell(row=4, column=1).value, "WN000")
             self.assertEqual(summary_sheet.cell(row=4, column=3).value, "0900000000")
             self.assertEqual(summary_sheet.cell(row=4, column=7).value.date().isoformat(), "2026-07-15")

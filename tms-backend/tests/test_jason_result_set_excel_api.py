@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
 from typing import Callable
 
@@ -66,6 +67,12 @@ class JasonResultSetExcelApiTests(unittest.TestCase):
         download = self.client.get(payload["resultDownloadPath"])
         self.assertEqual(download.status_code, 200)
         self.assertGreater(len(download.content), 0)
+        workbook = openpyxl.load_workbook(BytesIO(download.content), data_only=False, keep_links=False)
+        try:
+            self.assertEqual(workbook["Sheet1"].cell(row=3, column=7).value, "Bulk Handover Date")
+            self.assertEqual(workbook.worksheets[0].cell(row=1, column=10).value, "Bulk Handover Date")
+        finally:
+            workbook.close()
 
     def test_process_route_accepts_date_range_and_order_type_filter(self) -> None:
         with self.source_path.open("rb") as file_obj:
@@ -183,7 +190,18 @@ class JasonResultSetExcelApiTests(unittest.TestCase):
         workbook = openpyxl.Workbook()
         target = workbook.active
         target.title = "目标表"
-        target.append(["Pack", "Season", "Working Number", "Article Number", "Description"])
+        target.append([
+            "Pack",
+            "Season",
+            "Working Number",
+            "Article Number",
+            "Description",
+            "PO Number",
+            "Market PO Number",
+            "Gps Customer Number",
+            "Customer Warehouse",
+            "Bulk Handover Date",
+        ])
         target.append([None, None, None, None, None])
         target.append([
             "Pack A",
