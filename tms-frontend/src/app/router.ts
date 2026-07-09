@@ -22,6 +22,7 @@ import JanePage from '../pages/jane/JanePage.vue'
 import JaneSapPage from '../pages/jane-sap/JaneSapPage.vue'
 import JesscaPage from '../pages/jessca/JesscaPage.vue'
 import DispatchAutomationPage from '../pages/dispatch-automation/DispatchAutomationPage.vue'
+import JesscaTcInvTemplatePage from '../pages/jessca-tc-inv-template/JesscaTcInvTemplatePage.vue'
 import PackingListAutoDownloadPage from '../pages/packing-list-auto-download/PackingListAutoDownloadPage.vue'
 import RoutePlaceholder from '../pages/RoutePlaceholder.vue'
 import ReleaseUpdatesPage from '../pages/release-updates/ReleaseUpdatesPage.vue'
@@ -74,6 +75,10 @@ function bindRouteComponentName(routeName: string, component: Component): Compon
 const routeComponents: Partial<Record<string, Component>> = {
   home: bindRouteComponentName('home', HomePage),
   jessca: bindRouteComponentName('jessca', JesscaPage),
+  'jessca-tc-inv-template': bindRouteComponentName(
+    'jessca-tc-inv-template',
+    JesscaTcInvTemplatePage,
+  ),
   jane: bindRouteComponentName('jane', JanePage),
   'jane-bom-summary': bindRouteComponentName('jane-bom-summary', JaneBomSummaryPage),
   'jane-bom-compare': bindRouteComponentName('jane-bom-compare', JaneBomComparePage),

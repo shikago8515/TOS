@@ -35,6 +35,7 @@
     "/api/jane/process",
     "/api/jessca/download/{filename}",
     "/api/jessca/process",
+    "/api/jessca/tc-inv-template/process",
     "/api/release-announcements/latest",
     "/api/release-updates",
     "/api/sophia-tina/download/{filename}",

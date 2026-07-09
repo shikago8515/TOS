@@ -37,3 +37,23 @@ class JesscaProcessResponse(BaseModel):
     result_download_backend_target: str = ""
     result_file: JesscaResultFile | None = None
     history_warnings: list[str] = Field(default_factory=list)
+
+
+class JesscaTcInvTemplateResponse(BaseModel):
+    success: bool
+    message: str = ""
+    output_file: str = ""
+    invoice_number: str = ""
+    invoice_date: str = ""
+    delivery_date: str = ""
+    line_count: int = 0
+    total_quantity: int | float = 0
+    invoice_total: int | float = 0
+    warnings: list[str] = Field(default_factory=list)
+    request_id: str = ""
+    history_id: str = ""
+    result_file_id: int | None = None
+    result_download_path: str = ""
+    result_download_backend_target: str = ""
+    result_file: JesscaResultFile | None = None
+    history_warnings: list[str] = Field(default_factory=list)
