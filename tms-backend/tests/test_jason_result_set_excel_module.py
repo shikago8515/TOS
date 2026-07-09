@@ -61,13 +61,13 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
             sheet = workbook["目标表"]
 
             self.assertEqual(result["success"], True)
-            self.assertEqual(result["written_row_count"], 60)
+            self.assertEqual(result["written_row_count"], 59)
             self.assertEqual(result["not_shipped_row_count"], 59)
-            self.assertEqual(result["partial_row_count"], 1)
+            self.assertEqual(result["partial_row_count"], 0)
             self.assertEqual(result["unknown_lookup_count"], 1)
             self.assertGreaterEqual(len(result["warnings"]), 1)
 
-            self.assertEqual(summary_sheet.max_row, 64)
+            self.assertEqual(summary_sheet.max_row, 63)
             self.assertEqual(
                 [summary_sheet.cell(row=1, column=column_index).value for column_index in range(1, 12)],
                 ["Order Type", "BULK", None, None, None, None, None, None, None, None, None],
@@ -88,25 +88,25 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
                     "Desc.",
                 ],
             )
-            self.assertEqual(summary_sheet.auto_filter.ref, "A3:K63")
+            self.assertEqual(summary_sheet.auto_filter.ref, "A3:K62")
             self.assertEqual(sheet.cell(row=1, column=10).value, "Bulk Handover Date")
             self.assertEqual(summary_sheet.cell(row=4, column=1).value, "WN000")
             self.assertEqual(summary_sheet.cell(row=4, column=3).value, "0900000000")
-            self.assertEqual(summary_sheet.cell(row=4, column=7).value.date().isoformat(), "2026-07-15")
+            self.assertEqual(summary_sheet.cell(row=4, column=7).value.date().isoformat(), "2026-07-10")
             self.assertEqual(summary_sheet.cell(row=4, column=8).value, 120)
             self.assertEqual(summary_sheet.cell(row=4, column=9).value, 5)
             self.assertEqual(summary_sheet.cell(row=4, column=10).value, 10)
             self.assertEqual(summary_sheet.cell(row=4, column=11).value, "BULK")
-            self.assertEqual(summary_sheet.cell(row=63, column=1).value, "WN999")
-            self.assertEqual(summary_sheet.cell(row=63, column=3).value, "0900009999")
-            self.assertEqual(summary_sheet.cell(row=63, column=7).value.date().isoformat(), "2026-06-30")
-            self.assertEqual(summary_sheet.cell(row=63, column=9).value, 6)
-            self.assertEqual(summary_sheet.cell(row=63, column=10).value, 4)
-            self.assertEqual(summary_sheet.cell(row=63, column=11).value, "BULK")
-            self.assertEqual(summary_sheet.cell(row=64, column=1).value, "Grand Total")
-            self.assertEqual(summary_sheet.cell(row=64, column=10).value, 594)
+            self.assertEqual(summary_sheet.cell(row=62, column=1).value, "WN058")
+            self.assertEqual(summary_sheet.cell(row=62, column=3).value, "0900000058")
+            self.assertEqual(summary_sheet.cell(row=62, column=7).value.date().isoformat(), "2026-07-15")
+            self.assertEqual(summary_sheet.cell(row=62, column=9).value, 5)
+            self.assertEqual(summary_sheet.cell(row=62, column=10).value, 10)
+            self.assertEqual(summary_sheet.cell(row=62, column=11).value, "BULK")
+            self.assertEqual(summary_sheet.cell(row=63, column=1).value, "Grand Total")
+            self.assertEqual(summary_sheet.cell(row=63, column=10).value, 590)
 
-            self.assertEqual(sheet.max_row, 63)
+            self.assertEqual(sheet.max_row, 62)
             self.assertIsNone(sheet.cell(row=3, column=1).value)
             self.assertIsNone(sheet.cell(row=3, column=2).value)
             self.assertEqual(sheet.cell(row=3, column=3).value, "WN000")
@@ -126,14 +126,14 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
             self.assertIsNone(sheet.cell(row=3, column=22).value)
             self.assertIsNone(sheet.cell(row=3, column=23).value)
 
-            self.assertEqual(sheet.cell(row=62, column=3).value, "WN999")
-            self.assertEqual(sheet.cell(row=62, column=6).value, "0900009999")
-            self.assertEqual(sheet.cell(row=62, column=10).value.date().isoformat(), "2026-06-30")
-            self.assertEqual(sheet.cell(row=62, column=11).value, 4)
-            self.assertIsNone(sheet.cell(row=62, column=12).value)
-            self.assertEqual(sheet.cell(row=62, column=17).value, 6)
+            self.assertEqual(sheet.cell(row=61, column=3).value, "WN058")
+            self.assertEqual(sheet.cell(row=61, column=6).value, "0900000058")
+            self.assertEqual(sheet.cell(row=61, column=10).value.date().isoformat(), "2026-07-15")
+            self.assertEqual(sheet.cell(row=61, column=11).value, 10)
+            self.assertIsNone(sheet.cell(row=61, column=12).value)
+            self.assertEqual(sheet.cell(row=61, column=17).value, 5)
             price_fill_columns = set(range(12, 19))
-            for row_index in (3, 62):
+            for row_index in (3, 61):
                 for column_index in range(1, 24):
                     fill_type = sheet.cell(row=row_index, column=column_index).fill.fill_type
                     if column_index in price_fill_columns:
@@ -141,13 +141,13 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
                     else:
                         self.assertIsNone(fill_type)
 
-            self.assertEqual(sheet.cell(row=63, column=6).value, "=COUNTA(F3:F62)")
-            self.assertEqual(sheet.cell(row=63, column=11).value, "=SUM(K3:K62)")
-            self.assertEqual(sheet.cell(row=63, column=13).value, "=SUM(M3:M62)")
-            self.assertEqual(sheet.cell(row=63, column=14).value, "=SUM(N3:N62)")
-            self.assertEqual(sheet.cell(row=63, column=18).value, "=SUM(R3:R62)")
+            self.assertEqual(sheet.cell(row=62, column=6).value, "=COUNTA(F3:F61)")
+            self.assertEqual(sheet.cell(row=62, column=11).value, "=SUM(K3:K61)")
+            self.assertEqual(sheet.cell(row=62, column=13).value, "=SUM(M3:M61)")
+            self.assertEqual(sheet.cell(row=62, column=14).value, "=SUM(N3:N61)")
+            self.assertEqual(sheet.cell(row=62, column=18).value, "=SUM(R3:R61)")
             for column_index in range(1, 24):
-                self.assertIsNone(sheet.cell(row=63, column=column_index).fill.fill_type)
+                self.assertIsNone(sheet.cell(row=62, column=column_index).fill.fill_type)
             self.assertEqual({str(range_ref) for range_ref in sheet.merged_cells.ranges}, EXPECTED_HEADER_MERGES)
             self.assertEqual(sheet["S1"].fill.fill_type, "solid")
             self.assertEqual(sheet["S2"].fill.fill_type, sheet["S1"].fill.fill_type)
@@ -218,6 +218,155 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
                 target_sheet = workbook.worksheets[0]
                 self.assertEqual(target_sheet.cell(row=3, column=19).value, "1L8012")
                 self.assertEqual(target_sheet.cell(row=3, column=20).value, "VENT")
+            finally:
+                workbook.close()
+
+    def test_process_filters_by_output_bulk_handover_date_not_source_podd(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_path = Path(temp_dir)
+            source_path = temp_path / "result-set-handover-filter.xlsx"
+            template_path = temp_path / "template.xlsx"
+            self._write_result_set_workbook(source_path, not_shipped_count=0)
+
+            source_workbook = openpyxl.load_workbook(source_path)
+            try:
+                source_sheet = source_workbook["Result Set"]
+                self._append_result_set_row(
+                    source_sheet,
+                    po="0900000801",
+                    market_po="0300000801",
+                    working_number="WN000",
+                    article_number="ART001",
+                    gps_customer_number="825066",
+                    assigned_factory="1L8006",
+                    podd=datetime(2026, 8, 15),
+                    order_type="ZGPS",
+                    shipped_status="Not Shipped",
+                    price=120,
+                    adjustments=5,
+                    ordered_quantity=8,
+                    shipped_quantity=0,
+                )
+                source_workbook.save(source_path)
+            finally:
+                source_workbook.close()
+
+            self._write_template_workbook(template_path)
+            module = JasonResultSetExcelModule(template_path=template_path)
+            result = module.process_result_set(
+                result_set_path=source_path,
+                date_from="2026-08-01",
+                date_to="2026-08-31",
+                order_type_filter="bulk",
+                output_dir=temp_path,
+            )
+
+            workbook = openpyxl.load_workbook(result["output_path"], data_only=False, keep_links=False)
+            try:
+                self.assertEqual(result["written_row_count"], 0)
+                self.assertEqual(result["partial_row_count"], 0)
+                self.assertEqual(workbook.worksheets[0].max_row, 3)
+                self.assertEqual(workbook["Sheet1"].cell(row=4, column=1).value, "Grand Total")
+            finally:
+                workbook.close()
+
+    def test_process_uses_podd_as_handover_date_when_template_lookup_missing(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_path = Path(temp_dir)
+            source_path = temp_path / "result-set-handover-fallback.xlsx"
+            template_path = temp_path / "template.xlsx"
+            self._write_result_set_workbook(source_path, not_shipped_count=0)
+
+            source_workbook = openpyxl.load_workbook(source_path)
+            try:
+                source_sheet = source_workbook["Result Set"]
+                self._append_result_set_row(
+                    source_sheet,
+                    po="0900000802",
+                    market_po="0300000802",
+                    working_number="WN080",
+                    article_number="UNKNOWN",
+                    gps_customer_number="825066",
+                    assigned_factory="1L8006",
+                    podd=datetime(2026, 8, 15),
+                    order_type="ZGPS",
+                    shipped_status="Not Shipped",
+                    price=120,
+                    adjustments=5,
+                    ordered_quantity=8,
+                    shipped_quantity=0,
+                )
+                source_workbook.save(source_path)
+            finally:
+                source_workbook.close()
+
+            self._write_template_workbook(template_path)
+            module = JasonResultSetExcelModule(template_path=template_path)
+            result = module.process_result_set(
+                result_set_path=source_path,
+                date_from="2026-08-01",
+                date_to="2026-08-31",
+                order_type_filter="bulk",
+                output_dir=temp_path,
+            )
+
+            workbook = openpyxl.load_workbook(result["output_path"], data_only=False, keep_links=False)
+            try:
+                target_sheet = workbook.worksheets[0]
+                summary_sheet = workbook["Sheet1"]
+                self.assertEqual(result["written_row_count"], 1)
+                self.assertEqual(target_sheet.cell(row=3, column=10).value.date().isoformat(), "2026-08-15")
+                self.assertEqual(summary_sheet.cell(row=4, column=7).value.date().isoformat(), "2026-08-15")
+            finally:
+                workbook.close()
+
+    def test_process_writes_sheet1_handover_date_matching_target_sheet(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_path = Path(temp_dir)
+            source_path = temp_path / "result-set-sheet1-handover.xlsx"
+            template_path = temp_path / "template.xlsx"
+            self._write_result_set_workbook(source_path, not_shipped_count=0)
+
+            source_workbook = openpyxl.load_workbook(source_path)
+            try:
+                source_sheet = source_workbook["Result Set"]
+                self._append_result_set_row(
+                    source_sheet,
+                    po="0900000803",
+                    market_po="0300000803",
+                    working_number="WN000",
+                    article_number="ART001",
+                    gps_customer_number="825066",
+                    assigned_factory="1L8006",
+                    podd=datetime(2026, 8, 15),
+                    order_type="ZGPS",
+                    shipped_status="Not Shipped",
+                    price=120,
+                    adjustments=5,
+                    ordered_quantity=8,
+                    shipped_quantity=0,
+                )
+                source_workbook.save(source_path)
+            finally:
+                source_workbook.close()
+
+            self._write_template_workbook(template_path)
+            module = JasonResultSetExcelModule(template_path=template_path)
+            result = module.process_result_set(
+                result_set_path=source_path,
+                date_from=None,
+                date_to=None,
+                order_type_filter="bulk",
+                output_dir=temp_path,
+            )
+
+            workbook = openpyxl.load_workbook(result["output_path"], data_only=False, keep_links=False)
+            try:
+                target_sheet = workbook.worksheets[0]
+                summary_sheet = workbook["Sheet1"]
+                self.assertEqual(result["written_row_count"], 2)
+                self.assertEqual(target_sheet.cell(row=3, column=10).value.date().isoformat(), "2026-07-10")
+                self.assertEqual(summary_sheet.cell(row=4, column=7).value.date().isoformat(), "2026-07-10")
             finally:
                 workbook.close()
 
@@ -305,7 +454,7 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
             finally:
                 workbook.close()
 
-    def test_process_bulk_sample_keeps_partial_rows_and_writes_combined_label(self) -> None:
+    def test_process_bulk_sample_filters_partial_rows_by_handover_date_and_writes_combined_label(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             temp_path = Path(temp_dir)
             source_path = temp_path / "result-set-bulk-sample.xlsx"
@@ -348,18 +497,18 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
             workbook = openpyxl.load_workbook(result["output_path"], data_only=False, keep_links=False)
             try:
                 summary_sheet = workbook["Sheet1"]
-                self.assertEqual(result["written_row_count"], 2)
-                self.assertEqual(result["partial_row_count"], 1)
+                self.assertEqual(result["written_row_count"], 1)
+                self.assertEqual(result["partial_row_count"], 0)
                 self.assertEqual(result["order_type_label"], "BULK, SAMPLE")
                 self.assertEqual(summary_sheet.cell(row=1, column=2).value, "BULK, SAMPLE")
                 self.assertEqual(
-                    [summary_sheet.cell(row=row_index, column=11).value for row_index in range(4, 6)],
-                    ["SAMPLE", "BULK"],
+                    [summary_sheet.cell(row=row_index, column=11).value for row_index in range(4, 5)],
+                    ["SAMPLE"],
                 )
             finally:
                 workbook.close()
 
-    def test_process_without_date_filter_does_not_filter_podd(self) -> None:
+    def test_process_without_date_filter_does_not_filter_handover_date(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             temp_path = Path(temp_dir)
             source_path = temp_path / "result-set-no-date-filter.xlsx"
@@ -404,7 +553,7 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
                 summary_sheet = workbook["Sheet1"]
                 self.assertEqual(result["written_row_count"], 2)
                 self.assertEqual(summary_sheet.cell(row=4, column=1).value, "WN005")
-                self.assertEqual(summary_sheet.cell(row=4, column=7).value.date().isoformat(), "2026-05-09")
+                self.assertEqual(summary_sheet.cell(row=4, column=7).value.date().isoformat(), "2026-07-10")
             finally:
                 workbook.close()
 
@@ -500,7 +649,7 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
             try:
                 sheet = workbook["目标表"]
                 summary_sheet = workbook["Sheet1"]
-                self.assertEqual(result["written_row_count"], 4)
+                self.assertEqual(result["written_row_count"], 2)
                 self.assertEqual(
                     [
                         (
@@ -508,13 +657,11 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
                             sheet.cell(row=row_index, column=6).value,
                             sheet.cell(row=row_index, column=4).value,
                         )
-                        for row_index in range(3, 7)
+                        for row_index in range(3, 5)
                     ],
                     [
                         ("WN050", "0900009998", "ART001"),
-                        ("WN100", "0900000001", "ART999"),
                         ("WN100", "0900000002", "ART001"),
-                        ("WN999", "0900009999", "ART999"),
                     ],
                 )
                 self.assertEqual(
@@ -524,13 +671,11 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
                             summary_sheet.cell(row=row_index, column=3).value,
                             summary_sheet.cell(row=row_index, column=2).value,
                         )
-                        for row_index in range(4, 8)
+                        for row_index in range(4, 6)
                     ],
                     [
                         ("WN050", "0900009998", "ART001"),
-                        ("WN100", "0900000001", "ART999"),
                         ("WN100", "0900000002", "ART001"),
-                        ("WN999", "0900009999", "ART999"),
                     ],
                 )
             finally:

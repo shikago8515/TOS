@@ -407,8 +407,6 @@ class JasonResultSetExcelModule:
                 continue
             if row.shipped_status == "Fully Shipped":
                 continue
-            if row.shipped_status != "Partially Shipped" and not self._is_in_date_filter(row.podd, date_filter):
-                continue
 
             order_type_name = self.ORDER_TYPE_NAME_BY_CODE.get(row.order_type, "")
             group_key = (
@@ -460,8 +458,10 @@ class JasonResultSetExcelModule:
                 continue
 
             lookup = row_lookup.get((group.working_number, group.article_number)) or article_lookup.get(group.article_number)
+            handover_date = lookup.bulk_handover_date if lookup and lookup.bulk_handover_date else group.podd
+            if not self._is_in_date_filter(handover_date, date_filter):
+                continue
             if lookup is None:
-                lookup = TemplateLookupRow(group.podd)
                 counts["unknown_lookup"] += 1
                 warnings.append(
                     f"未找到模板 lookup：Working Number={group.working_number}, Article={group.article_number}"
@@ -483,7 +483,7 @@ class JasonResultSetExcelModule:
                     market_po_number=group.market_po_number,
                     gps_customer_number=group.gps_customer_number,
                     customer_warehouse=warehouse_lookup.get(group.gps_customer_number, ""),
-                    bulk_handover_date=lookup.bulk_handover_date or group.podd,
+                    bulk_handover_date=handover_date,
                     podd=group.podd,
                     ordered_quantity=self._format_quantity(quantity),
                     tms_price=group.price_per_unit,
@@ -597,7 +597,7 @@ class JasonResultSetExcelModule:
                 target_row.market_po_number,
                 target_row.gps_customer_number,
                 target_row.factory_code,
-                target_row.podd,
+                target_row.bulk_handover_date,
                 target_row.tms_price,
                 target_row.total_adjustments,
                 target_row.ordered_quantity,
@@ -795,14 +795,30 @@ class JasonResultSetExcelModule:
         except ValueError as exc:
             raise ValueError(f"{field_name} 日期无效") from exc
 
-    @staticmethod
-    def _is_in_date_filter(value: datetime | None, date_filter: DateFilter) -> bool:
+    @classmethod
+    def _is_in_date_filter(cls, value: Any, date_filter: DateFilter) -> bool:
         if date_filter.start is None and date_filter.end is None:
             return True
         if value is None or date_filter.start is None or date_filter.end is None:
             return False
-        value_date = value.date()
+        value_date = cls._coerce_date(value)
+        if value_date is None:
+            return False
         return date_filter.start <= value_date <= date_filter.end
+
+    @staticmethod
+    def _coerce_date(value: Any) -> date | None:
+        if isinstance(value, datetime):
+            return value.date()
+        if isinstance(value, date):
+            return value
+        normalized = str(value or "").strip()
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", normalized):
+            return None
+        try:
+            return date.fromisoformat(normalized)
+        except ValueError:
+            return None
 
     @classmethod
     def _normalize_order_type_filter(cls, value: str | None) -> str:
