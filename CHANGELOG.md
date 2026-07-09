@@ -1,3 +1,22 @@
+## [1.0.0-beta.3.31](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.30...v1.0.0-beta.3.31) (2026-07-09)
+
+## [1.0.0-beta.3.30](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.29...v1.0.0-beta.3.30) (2026-07-09)
+
+### Features
+
+* 优化 Jason Result Set Excel 筛选 ([4a664bf](http://172.16.48.208:3001/luenthai-ai/TOS/commit/4a664bfe4e62a8035e4c4488cd94e3bf5905b735))
+* 添加北京服务器本机部署脚本 ([fa4d5b0](http://172.16.48.208:3001/luenthai-ai/TOS/commit/fa4d5b0c2c36824abf7a8b1eb1ebe78bcd8e5530))
+* 识别 Equivalent sea freight 字段 ([05f3c42](http://172.16.48.208:3001/luenthai-ai/TOS/commit/05f3c42c34aac23083c1422140e1064de1c58774))
+
+### Bug Fixes
+
+* 修复 released Bulk 账号下拉遮挡 ([8bacc1c](http://172.16.48.208:3001/luenthai-ai/TOS/commit/8bacc1ce9cc0655b07630a0e3c2cf30119de874a))
+* 修复前端检查失败 ([27fe83f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/27fe83fe8446e521245a7dfdba3d72c6d14f9921))
+* 修复北京部署远端脚本传输 ([c58d5e2](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c58d5e222bc44035e093daa6952538b523cba50e))
+* 修复本机服务器包前端构建 ([87c9b91](http://172.16.48.208:3001/luenthai-ai/TOS/commit/87c9b915ad39eb7c982cc6740853cd500476b173))
+* 兼容 XO TC INV Submission 日期 ([4fc2d65](http://172.16.48.208:3001/luenthai-ai/TOS/commit/4fc2d65246c719d41ac0c64edd1545a6f66214a4))
+* 完善万代 shipping 后半段下载 ([ee3d641](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ee3d641da27d9b715b176216d6ffe2f3320acb01))
+
 ## [1.0.0-beta.3.30](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.29...v1.0.0-beta.3.30) (2026-07-08)
 
 ### Features

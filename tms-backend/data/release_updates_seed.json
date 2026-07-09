@@ -1,5 +1,25 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.31",
+    "version": "1.0.0-beta.3.31",
+    "releaseDate": "2026-07-09",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.31",
+    "description": "Release v1.0.0-beta.3.31. Channel: beta.3. Commit: ce7b56b6dc3fb33650a957362fefadf579b0ec8d. Release notes: 跳过过期 main 发布任务."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.30",
+    "version": "1.0.0-beta.3.30",
+    "releaseDate": "2026-07-09",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.30",
+    "description": "Release v1.0.0-beta.3.30. Channel: beta.3. Commit: 8bacc1ce9cc0655b07630a0e3c2cf30119de874a. Release notes: 识别 Equivalent sea freight 字段；优化 Jason Result Set Excel 筛选；添加北京服务器本机部署脚本."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.30-improved-xo-tc-inv-submission-date",
     "version": "1.0.0-beta.3.30",
     "releaseDate": "2026-07-08",
@@ -28,16 +48,6 @@
     "pagePath": "/web-automation/scenarios/packing-list-auto-download",
     "title": "箱单下载兼容新版 Excel 模板列",
     "description": "自动下载箱单会读取 PO NUMBER、inv number 和 PODD DATE 列，并在分组时保留每个 NO 对应的 PODD 日期信息。"
-  },
-  {
-    "recordKey": "release-v1.0.0-beta.3.30",
-    "version": "1.0.0-beta.3.30",
-    "releaseDate": "2026-07-08",
-    "category": "improved",
-    "pageName": "Version Release",
-    "pagePath": "/release-updates",
-    "title": "Release v1.0.0-beta.3.30",
-    "description": "Release v1.0.0-beta.3.30. Channel: beta.3. Commit: c58d5e222bc44035e093daa6952538b523cba50e. Release notes: 添加北京服务器本机部署脚本；修复北京部署远端脚本传输；修复本机服务器包前端构建."
   },
   {
     "recordKey": "release-v1.0.0-beta.3.29",

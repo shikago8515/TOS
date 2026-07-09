@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { dirname, resolve } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 const require = createRequire(import.meta.url)
 const config = require('../../release.config.cjs')
 const semver = require('semver')
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 
 test('semantic-release recognizes beta.3 tags while publishing the beta.3 channel', () => {
   assert.equal(config.repositoryUrl, 'http://172.16.48.208:3001/luenthai-ai/TOS.git')
@@ -48,4 +52,12 @@ test('semantic-release updates TOS version files before committing release asset
   for (const expectedAsset of expectedReleaseAssets) {
     assert(gitPlugin[1].assets.includes(expectedAsset), `${expectedAsset} must be committed by semantic-release`)
   }
+})
+
+test('Gitea semantic-release skips stale main push runs', () => {
+  const workflow = readFileSync(resolve(repoRoot, '.gitea', 'workflows', 'tos-check.yml'), 'utf8')
+
+  assert.match(workflow, /latest_main_sha=.*git ls-remote .*refs\/heads\/main/)
+  assert.match(workflow, /\[ "\$latest_main_sha" != "\$GITEA_SHA" \]/)
+  assert.match(workflow, /Skip semantic-release: main has moved/)
 })
