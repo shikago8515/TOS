@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import openpyxl
 
@@ -174,6 +175,34 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
                     if name.endswith(".xml") or name.endswith(".rels")
                 )
                 self.assertNotIn(b"MR.xlsx", all_xml)
+
+    def test_process_reads_result_set_with_invalid_sheet_dimension(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_path = Path(temp_dir)
+            source_path = temp_path / "result-set-invalid-dimension.xlsx"
+            template_path = temp_path / "template.xlsx"
+            self._write_result_set_workbook(source_path, not_shipped_count=1)
+            self._force_worksheet_dimension(source_path, "A1")
+            self._write_template_workbook(template_path)
+
+            module = JasonResultSetExcelModule(template_path=template_path)
+            result = module.process_result_set(
+                result_set_path=source_path,
+                target_month="2026-07",
+                output_dir=temp_path,
+            )
+
+            workbook = openpyxl.load_workbook(result["output_path"], data_only=False, keep_links=False)
+            try:
+                sheet = workbook.worksheets[0]
+                summary_sheet = workbook["Sheet1"]
+                self.assertEqual(result["written_row_count"], 1)
+                self.assertEqual(sheet.cell(row=3, column=3).value, "WN000")
+                self.assertEqual(sheet.cell(row=3, column=10).value.date().isoformat(), "2026-07-15")
+                self.assertEqual(summary_sheet.cell(row=4, column=1).value, "WN000")
+                self.assertEqual(summary_sheet.cell(row=4, column=7).value.date().isoformat(), "2026-07-15")
+            finally:
+                workbook.close()
 
     def test_process_writes_factory_short_name_for_vent(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -416,10 +445,42 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
                     market_po="0300001000",
                     working_number="WN010",
                     article_number="ART001",
-                    gps_customer_number="825066",
+                    gps_customer_number="825065",
                     assigned_factory="1L8006",
                     podd=datetime(2026, 7, 18),
                     order_type="ZSAM",
+                    shipped_status="Not Shipped",
+                    price=120,
+                    adjustments=5,
+                    ordered_quantity=8,
+                    shipped_quantity=0,
+                )
+                self._append_result_set_row(
+                    source_sheet,
+                    po="0900001001",
+                    market_po="0300001001",
+                    working_number="WN011",
+                    article_number="ART001",
+                    gps_customer_number="825066",
+                    assigned_factory="1L8006",
+                    podd=datetime(2026, 7, 18),
+                    order_type="ZSAN",
+                    shipped_status="Not Shipped",
+                    price=120,
+                    adjustments=5,
+                    ordered_quantity=8,
+                    shipped_quantity=0,
+                )
+                self._append_result_set_row(
+                    source_sheet,
+                    po="0900001002",
+                    market_po="0300001002",
+                    working_number="WN012",
+                    article_number="ART001",
+                    gps_customer_number="825059",
+                    assigned_factory="1L8006",
+                    podd=datetime(2026, 7, 18),
+                    order_type="ZSAP",
                     shipped_status="Not Shipped",
                     price=120,
                     adjustments=5,
@@ -448,9 +509,118 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
                 self.assertEqual(result["order_type_label"], "SAMPLE")
                 self.assertEqual(summary_sheet.cell(row=1, column=2).value, "SAMPLE")
                 self.assertEqual(summary_sheet.cell(row=4, column=1).value, "WN010")
+                self.assertEqual(summary_sheet.cell(row=4, column=5).value, "825065")
                 self.assertEqual(summary_sheet.cell(row=4, column=11).value, "SAMPLE")
                 self.assertEqual(target_sheet.cell(row=3, column=3).value, "WN010")
+                self.assertEqual(target_sheet.cell(row=3, column=8).value, "825065")
                 self.assertEqual(target_sheet.max_column, 23)
+            finally:
+                workbook.close()
+
+    def test_process_bulk_filter_uses_bulk_gps_whitelist(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_path = Path(temp_dir)
+            source_path = temp_path / "result-set-bulk-gps.xlsx"
+            template_path = temp_path / "template.xlsx"
+            self._write_result_set_workbook(source_path, not_shipped_count=0)
+
+            source_workbook = openpyxl.load_workbook(source_path)
+            try:
+                source_sheet = source_workbook["Result Set"]
+                self._append_result_set_row(
+                    source_sheet,
+                    po="0900001100",
+                    market_po="0300001100",
+                    working_number="WN110",
+                    article_number="ART001",
+                    gps_customer_number="825066",
+                    assigned_factory="1L8006",
+                    podd=datetime(2026, 7, 18),
+                    order_type="ZGPS",
+                    shipped_status="Not Shipped",
+                    price=120,
+                    adjustments=5,
+                    ordered_quantity=8,
+                    shipped_quantity=0,
+                )
+                self._append_result_set_row(
+                    source_sheet,
+                    po="0900001101",
+                    market_po="0300001101",
+                    working_number="WN111",
+                    article_number="ART001",
+                    gps_customer_number="825057",
+                    assigned_factory="1L8006",
+                    podd=datetime(2026, 7, 18),
+                    order_type="ZREG",
+                    shipped_status="Not Shipped",
+                    price=120,
+                    adjustments=5,
+                    ordered_quantity=8,
+                    shipped_quantity=0,
+                )
+                self._append_result_set_row(
+                    source_sheet,
+                    po="0900001102",
+                    market_po="0300001102",
+                    working_number="WN112",
+                    article_number="ART001",
+                    gps_customer_number="825065",
+                    assigned_factory="1L8006",
+                    podd=datetime(2026, 7, 18),
+                    order_type="ZGPS",
+                    shipped_status="Not Shipped",
+                    price=120,
+                    adjustments=5,
+                    ordered_quantity=8,
+                    shipped_quantity=0,
+                )
+                self._append_result_set_row(
+                    source_sheet,
+                    po="0900001103",
+                    market_po="0300001103",
+                    working_number="WN113",
+                    article_number="ART001",
+                    gps_customer_number="825054",
+                    assigned_factory="1L8006",
+                    podd=datetime(2026, 7, 18),
+                    order_type="ZGPS",
+                    shipped_status="Not Shipped",
+                    price=120,
+                    adjustments=5,
+                    ordered_quantity=8,
+                    shipped_quantity=0,
+                )
+                source_workbook.save(source_path)
+            finally:
+                source_workbook.close()
+
+            self._write_template_workbook(template_path)
+            module = JasonResultSetExcelModule(template_path=template_path)
+            result = module.process_result_set(
+                result_set_path=source_path,
+                date_from="2026-07-01",
+                date_to="2026-07-31",
+                order_type_filter="bulk",
+                output_dir=temp_path,
+            )
+
+            workbook = openpyxl.load_workbook(result["output_path"], data_only=False, keep_links=False)
+            try:
+                summary_sheet = workbook["Sheet1"]
+                self.assertEqual(result["written_row_count"], 2)
+                self.assertEqual(
+                    [summary_sheet.cell(row=row_index, column=1).value for row_index in range(4, 6)],
+                    ["WN110", "WN111"],
+                )
+                self.assertEqual(
+                    [summary_sheet.cell(row=row_index, column=5).value for row_index in range(4, 6)],
+                    ["825066", "825057"],
+                )
+                self.assertEqual(
+                    [summary_sheet.cell(row=row_index, column=11).value for row_index in range(4, 6)],
+                    ["BULK", "BULK"],
+                )
             finally:
                 workbook.close()
 
@@ -470,7 +640,7 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
                     market_po="0300001000",
                     working_number="WN010",
                     article_number="ART001",
-                    gps_customer_number="825066",
+                    gps_customer_number="825065",
                     assigned_factory="1L8006",
                     podd=datetime(2026, 7, 18),
                     order_type="ZSAM",
@@ -504,6 +674,113 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
                 self.assertEqual(
                     [summary_sheet.cell(row=row_index, column=11).value for row_index in range(4, 5)],
                     ["SAMPLE"],
+                )
+            finally:
+                workbook.close()
+
+    def test_process_bulk_sample_requires_matching_order_type_and_gps_pairs(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_path = Path(temp_dir)
+            source_path = temp_path / "result-set-bulk-sample-gps.xlsx"
+            template_path = temp_path / "template.xlsx"
+            self._write_result_set_workbook(source_path, not_shipped_count=0)
+
+            source_workbook = openpyxl.load_workbook(source_path)
+            try:
+                source_sheet = source_workbook["Result Set"]
+                self._append_result_set_row(
+                    source_sheet,
+                    po="0900001200",
+                    market_po="0300001200",
+                    working_number="WN120",
+                    article_number="ART001",
+                    gps_customer_number="825066",
+                    assigned_factory="1L8006",
+                    podd=datetime(2026, 7, 18),
+                    order_type="ZGPS",
+                    shipped_status="Not Shipped",
+                    price=120,
+                    adjustments=5,
+                    ordered_quantity=8,
+                    shipped_quantity=0,
+                )
+                self._append_result_set_row(
+                    source_sheet,
+                    po="0900001201",
+                    market_po="0300001201",
+                    working_number="WN121",
+                    article_number="ART001",
+                    gps_customer_number="825065",
+                    assigned_factory="1L8006",
+                    podd=datetime(2026, 7, 18),
+                    order_type="ZSAM",
+                    shipped_status="Not Shipped",
+                    price=120,
+                    adjustments=5,
+                    ordered_quantity=8,
+                    shipped_quantity=0,
+                )
+                self._append_result_set_row(
+                    source_sheet,
+                    po="0900001202",
+                    market_po="0300001202",
+                    working_number="WN122",
+                    article_number="ART001",
+                    gps_customer_number="825065",
+                    assigned_factory="1L8006",
+                    podd=datetime(2026, 7, 18),
+                    order_type="ZGPS",
+                    shipped_status="Not Shipped",
+                    price=120,
+                    adjustments=5,
+                    ordered_quantity=8,
+                    shipped_quantity=0,
+                )
+                self._append_result_set_row(
+                    source_sheet,
+                    po="0900001203",
+                    market_po="0300001203",
+                    working_number="WN123",
+                    article_number="ART001",
+                    gps_customer_number="825066",
+                    assigned_factory="1L8006",
+                    podd=datetime(2026, 7, 18),
+                    order_type="ZSAM",
+                    shipped_status="Not Shipped",
+                    price=120,
+                    adjustments=5,
+                    ordered_quantity=8,
+                    shipped_quantity=0,
+                )
+                source_workbook.save(source_path)
+            finally:
+                source_workbook.close()
+
+            self._write_template_workbook(template_path)
+            module = JasonResultSetExcelModule(template_path=template_path)
+            result = module.process_result_set(
+                result_set_path=source_path,
+                date_from="2026-07-01",
+                date_to="2026-07-31",
+                order_type_filter="bulk_sample",
+                output_dir=temp_path,
+            )
+
+            workbook = openpyxl.load_workbook(result["output_path"], data_only=False, keep_links=False)
+            try:
+                summary_sheet = workbook["Sheet1"]
+                self.assertEqual(result["written_row_count"], 2)
+                self.assertEqual(
+                    [summary_sheet.cell(row=row_index, column=1).value for row_index in range(4, 6)],
+                    ["WN120", "WN121"],
+                )
+                self.assertEqual(
+                    [summary_sheet.cell(row=row_index, column=5).value for row_index in range(4, 6)],
+                    ["825066", "825065"],
+                )
+                self.assertEqual(
+                    [summary_sheet.cell(row=row_index, column=11).value for row_index in range(4, 6)],
+                    ["BULK", "SAMPLE"],
                 )
             finally:
                 workbook.close()
@@ -885,6 +1162,19 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
             ])
         sheet.append(row)
 
+    def _force_worksheet_dimension(self, path: Path, dimension_ref: str) -> None:
+        repacked_path = path.with_suffix(".repacked.xlsx")
+        replacement = f'<dimension ref="{dimension_ref}"/>'.encode("utf-8")
+        with ZipFile(path, "r") as source_zip, ZipFile(repacked_path, "w", ZIP_DEFLATED) as target_zip:
+            for entry in source_zip.infolist():
+                data = source_zip.read(entry.filename)
+                if entry.filename == "xl/worksheets/sheet1.xml":
+                    updated_data = re.sub(rb'<dimension ref="[^"]+"\s*/>', replacement, data, count=1)
+                    self.assertNotEqual(data, updated_data)
+                    data = updated_data
+                target_zip.writestr(entry, data)
+        repacked_path.replace(path)
+
     def _write_template_workbook(self, path: Path) -> None:
         workbook = openpyxl.Workbook()
         target = workbook.active
@@ -1003,6 +1293,13 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
         warehouse = workbook.create_sheet("Sheet2")
         warehouse.append(["Gps Customer Number", "Customer Warehouse"])
         warehouse.append(["825066", "苏州仓"])
+        warehouse.append(["825057", "天津仓"])
+        warehouse.append(["825254", "TTTS 天纺标"])
+        warehouse.append(["825065", "江门仓"])
+        warehouse.append(["825067", "成都仓"])
+        warehouse.append(["825059", "MSO"])
+        warehouse.append(["825054", "TTTS 天纺标"])
+        warehouse.append(["825056", "苏州仓"])
 
         factory = workbook.create_sheet("Sheet3")
         factory.append(["Assigned Factory", "Name"])

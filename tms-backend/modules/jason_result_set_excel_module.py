@@ -117,6 +117,16 @@ class JasonResultSetExcelModule:
     ]
     BULK_ORDER_TYPES = frozenset({"ZGPS", "ZREG"})
     SAMPLE_ORDER_TYPES = frozenset({"ZSAM", "ZSAN", "ZSAP", "ZSAS"})
+    BULK_GPS_CUSTOMER_NUMBERS = frozenset({"825066", "825057", "825254"})
+    SAMPLE_GPS_CUSTOMER_NUMBERS = frozenset({"825065", "825067"})
+    GPS_CUSTOMER_NUMBERS_BY_ORDER_TYPE = {
+        "ZGPS": BULK_GPS_CUSTOMER_NUMBERS,
+        "ZREG": BULK_GPS_CUSTOMER_NUMBERS,
+        "ZSAM": SAMPLE_GPS_CUSTOMER_NUMBERS,
+        "ZSAN": SAMPLE_GPS_CUSTOMER_NUMBERS,
+        "ZSAP": SAMPLE_GPS_CUSTOMER_NUMBERS,
+        "ZSAS": SAMPLE_GPS_CUSTOMER_NUMBERS,
+    }
     ORDER_TYPE_CODES_BY_FILTER = {
         "bulk": BULK_ORDER_TYPES,
         "sample": SAMPLE_ORDER_TYPES,
@@ -326,6 +336,9 @@ class JasonResultSetExcelModule:
         workbook = openpyxl.load_workbook(result_set_path, data_only=True, read_only=True, keep_links=False)
         try:
             sheet = workbook["Result Set"] if "Result Set" in workbook.sheetnames else workbook.worksheets[0]
+            # 部分 adidas 导出文件会把 worksheet dimension 写成 A1，需重置后才能流式读到真实列和行。
+            if hasattr(sheet, "reset_dimensions"):
+                sheet.reset_dimensions()
             header_values = next(sheet.iter_rows(min_row=1, max_row=1, values_only=True), None)
             if not header_values:
                 raise ValueError("Result Set 表头为空")
@@ -397,13 +410,13 @@ class JasonResultSetExcelModule:
         factory_lookup: dict[str, str] = template_context["factory_lookup"]
         row_lookup: dict[tuple[str, str], TemplateLookupRow] = template_context["row_lookup"]
         article_lookup: dict[str, TemplateLookupRow] = template_context["article_lookup"]
-        allowed_gps = set(warehouse_lookup)
         groups: dict[tuple[Any, ...], ResultSetGroup] = {}
 
         for row in rows:
             if row.order_type not in allowed_order_types:
                 continue
-            if allowed_gps and row.gps_customer_number not in allowed_gps:
+            # GPS 白名单按源 Order Type 成对生效，避免 sample/bulk 仓库交叉误入。
+            if row.gps_customer_number not in self.GPS_CUSTOMER_NUMBERS_BY_ORDER_TYPE.get(row.order_type, frozenset()):
                 continue
             if row.shipped_status == "Fully Shipped":
                 continue
