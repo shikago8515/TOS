@@ -1,35 +1,60 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.31",
-  "tag": "v1.0.0-beta.3.31",
-  "gitSha": "ce7b56b6dc3fb33650a957362fefadf579b0ec8d",
+  "version": "1.0.0-beta.3.32",
+  "tag": "v1.0.0-beta.3.32",
+  "gitSha": "",
   "releaseDate": "2026-07-09",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.31",
+    "version": "1.0.0-beta.3.32",
     "date": "2026-07-09",
-    "noticeId": "2026-07-09-v1.0.0-beta.3.31",
+    "noticeId": "2026-07-09-v1.0.0-beta.3.32",
     "showPopup": false,
-    "added": [],
-    "improved": [
-      "跳过过期 main 发布任务"
+    "added": [
+      "将最新浏览器自动化源码打包进小助手和自动化模块热更新包，覆盖统计 ticket 归属、Infornexus、Packing list、TC INV 等自动化页面。"
     ],
-    "fixed": [],
-    "modules": []
+    "improved": [
+      "小助手升级到 1.0.0-beta.3.32，安装包 payload 内置本次最新自动化执行器源码。",
+      "本地自动化执行器支持多个自动化任务独立登记运行状态，减少不同页面并发时互相占用 busy 状态。",
+      "自动化菜单与页面入口保持最新分组：Infornexus 自动化与 Packing list 自动下载按业务子项展开。"
+    ],
+    "fixed": [
+      "修复 TC INV 费用行在没有 ZADD 或 Other cost 金额时仍写入 ZADD 行的问题。",
+      "修复统计 ticket 归属、执行记录与归档文件相关改动在小助手包中遗漏的风险。"
+    ],
+    "modules": [],
+    "sections": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.31",
-    "version": "1.0.0-beta.3.31",
+    "noticeId": "v1.0.0-beta.3.32",
+    "version": "1.0.0-beta.3.32",
     "releaseDate": "2026-07-09",
     "showPopup": false,
     "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
       {
+        "title": "新增",
+        "icon": "sparkles",
+        "items": [
+          "将最新浏览器自动化源码打包进小助手和自动化模块热更新包，覆盖统计 ticket 归属、Infornexus、Packing list、TC INV 等自动化页面。"
+        ]
+      },
+      {
         "title": "优化",
         "icon": "activity",
         "items": [
-          "跳过过期 main 发布任务"
+          "小助手升级到 1.0.0-beta.3.32，安装包 payload 内置本次最新自动化执行器源码。",
+          "本地自动化执行器支持多个自动化任务独立登记运行状态，减少不同页面并发时互相占用 busy 状态。",
+          "自动化菜单与页面入口保持最新分组：Infornexus 自动化与 Packing list 自动下载按业务子项展开。"
+        ]
+      },
+      {
+        "title": "修复",
+        "icon": "check-circle",
+        "items": [
+          "修复 TC INV 费用行在没有 ZADD 或 Other cost 金额时仍写入 ZADD 行的问题。",
+          "修复统计 ticket 归属、执行记录与归档文件相关改动在小助手包中遗漏的风险。"
         ]
       }
     ]

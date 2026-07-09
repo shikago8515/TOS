@@ -1,20 +1,19 @@
 {
-  "version": "1.0.0-beta.3.31",
+  "version": "1.0.0-beta.3.32",
   "date": "2026-07-09",
-  "noticeId": "2026-07-09-v1.0.0-beta.3.31",
+  "noticeId": "2026-07-09-v1.0.0-beta.3.32",
   "showPopup": false,
-  "added": [],
+  "added": [
+    "将最新浏览器自动化源码打包进小助手和自动化模块热更新包，覆盖统计 ticket 归属、Infornexus、Packing list、TC INV 等自动化页面。"
+  ],
   "improved": [
-    "跳过过期 main 发布任务",
-    "统计 ticket 归属自动化把 SAP Task Center 和详情页加载等待统一延长到 5 分钟",
-    "统计 ticket 归属自动化继续保持 6 并发采集，并同步浏览器内进度提示",
-    "本机自动化执行器支持多个任务独立登记运行状态，避免并发任务互相覆盖进度和归档文件",
-    "小助手启动和自动化模块更新链路减少慢网络阻塞"
+    "小助手升级到 1.0.0-beta.3.32，安装包 payload 内置本次最新自动化执行器源码。",
+    "本地自动化执行器支持多个自动化任务独立登记运行状态，减少不同页面并发时互相占用 busy 状态。",
+    "自动化菜单与页面入口保持最新分组：Infornexus 自动化与 Packing list 自动下载按业务子项展开。"
   ],
   "fixed": [
-    "修复统计 ticket 归属在 SAP 页面慢加载时过早报错的问题",
-    "修复自动化执行记录和归档文件下载链路的若干异常",
-    "修复万代 Shipping 进入 Packing List Preview 详情页后未弹出 PDF iframe 时直接报下载失败的问题"
+    "修复 TC INV 费用行在没有 ZADD 或 Other cost 金额时仍写入 ZADD 行的问题。",
+    "修复统计 ticket 归属、执行记录与归档文件相关改动在小助手包中遗漏的风险。"
   ],
   "modules": [],
   "sections": []

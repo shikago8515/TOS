@@ -1,5 +1,45 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.32",
+    "version": "1.0.0-beta.3.32",
+    "releaseDate": "2026-07-09",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.32",
+    "description": "Release v1.0.0-beta.3.32. Channel: beta.3. Release notes: 将最新浏览器自动化源码打包进小助手和自动化模块热更新包；小助手升级到 1.0.0-beta.3.32；本地自动化执行器支持多个自动化任务独立登记运行状态."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.32-improved-helper-automation-source",
+    "version": "1.0.0-beta.3.32",
+    "releaseDate": "2026-07-09",
+    "category": "improved",
+    "pageName": "TOS 自动化小助手",
+    "pagePath": "/settings",
+    "title": "小助手内置最新浏览器自动化源码",
+    "description": "小助手安装包和 payload 已升级并打包最新浏览器自动化源码，确保用户安装或热更新后运行的是本次最新逻辑。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.32-improved-automation-concurrent-runs",
+    "version": "1.0.0-beta.3.32",
+    "releaseDate": "2026-07-09",
+    "category": "improved",
+    "pageName": "浏览器自动化",
+    "pagePath": "/web-automation",
+    "title": "执行器支持自动化任务并发登记",
+    "description": "同一个本机小助手下，不同自动化任务可以使用独立 runId 登记状态，避免一个任务运行时误报另一个任务 Executor is busy。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.32-fixed-tc-inv-zadd-row",
+    "version": "1.0.0-beta.3.32",
+    "releaseDate": "2026-07-09",
+    "category": "fixed",
+    "pageName": "Trade Card INV amount",
+    "pagePath": "/web-automation/scenarios/tc-inv-automation",
+    "title": "修复 TC INV 费用行写入判断",
+    "description": "TC INV 现在只在 ZADD 或 Other cost 有金额时写入 ZADD 费用行，避免空金额场景生成多余费用行。"
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.31",
     "version": "1.0.0-beta.3.31",
     "releaseDate": "2026-07-09",
