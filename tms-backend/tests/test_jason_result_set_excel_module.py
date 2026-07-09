@@ -122,7 +122,7 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
             self.assertEqual(sheet.cell(row=3, column=16).value, "=ROUND(0.13*(K3*O3+Q3),2)")
             self.assertEqual(sheet.cell(row=3, column=17).value, 5)
             self.assertEqual(sheet.cell(row=3, column=18).value, "=ROUND(O3*K3+P3+Q3,2)")
-            self.assertEqual(sheet.cell(row=3, column=20).value, "丹东新龙太")
+            self.assertEqual(sheet.cell(row=3, column=20).value, "SLT")
             self.assertIsNone(sheet.cell(row=3, column=22).value)
             self.assertIsNone(sheet.cell(row=3, column=23).value)
 
@@ -155,6 +155,13 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
             self.assertEqual(sheet["S2"].fill.fgColor.rgb, sheet["S1"].fill.fgColor.rgb)
             self.assertEqual(sheet["T2"].fill.fgColor.rgb, sheet["S1"].fill.fgColor.rgb)
             self.assertIsNone(sheet.auto_filter.ref)
+            factory_sheet = workbook["Sheet3"]
+            factory_names = {
+                factory_sheet.cell(row=row_index, column=1).value: factory_sheet.cell(row=row_index, column=2).value
+                for row_index in range(2, factory_sheet.max_row + 1)
+            }
+            self.assertEqual(factory_names["1L8006"], "SLT")
+            self.assertEqual(factory_names["1L8012"], "VENT")
             workbook.close()
 
             with ZipFile(result["output_path"]) as output_zip:
@@ -167,6 +174,52 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
                     if name.endswith(".xml") or name.endswith(".rels")
                 )
                 self.assertNotIn(b"MR.xlsx", all_xml)
+
+    def test_process_writes_factory_short_name_for_vent(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_path = Path(temp_dir)
+            source_path = temp_path / "result-set-vent.xlsx"
+            template_path = temp_path / "template.xlsx"
+            self._write_result_set_workbook(source_path, not_shipped_count=0)
+
+            source_workbook = openpyxl.load_workbook(source_path)
+            try:
+                source_sheet = source_workbook["Result Set"]
+                self._append_result_set_row(
+                    source_sheet,
+                    po="0900001200",
+                    market_po="0300001200",
+                    working_number="WN012",
+                    article_number="ART001",
+                    gps_customer_number="825066",
+                    assigned_factory="1L8012",
+                    podd=datetime(2026, 7, 18),
+                    order_type="ZGPS",
+                    shipped_status="Not Shipped",
+                    price=120,
+                    adjustments=5,
+                    ordered_quantity=8,
+                    shipped_quantity=0,
+                )
+                source_workbook.save(source_path)
+            finally:
+                source_workbook.close()
+
+            self._write_template_workbook(template_path)
+            module = JasonResultSetExcelModule(template_path=template_path)
+            result = module.process_result_set(
+                result_set_path=source_path,
+                target_month="2026-07",
+                output_dir=temp_path,
+            )
+
+            workbook = openpyxl.load_workbook(result["output_path"], data_only=False, keep_links=False)
+            try:
+                target_sheet = workbook.worksheets[0]
+                self.assertEqual(target_sheet.cell(row=3, column=19).value, "1L8012")
+                self.assertEqual(target_sheet.cell(row=3, column=20).value, "VENT")
+            finally:
+                workbook.close()
 
     def test_process_uses_optional_target_fields_from_result_set_when_present(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

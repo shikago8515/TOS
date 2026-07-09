@@ -71,6 +71,14 @@ class JasonResultSetExcelApiTests(unittest.TestCase):
         try:
             self.assertEqual(workbook["Sheet1"].cell(row=3, column=7).value, "Bulk Handover Date")
             self.assertEqual(workbook.worksheets[0].cell(row=1, column=10).value, "Bulk Handover Date")
+            self.assertEqual(workbook.worksheets[0].cell(row=3, column=20).value, "SLT")
+            factory_sheet = workbook["Sheet3"]
+            factory_names = {
+                factory_sheet.cell(row=row_index, column=1).value: factory_sheet.cell(row=row_index, column=2).value
+                for row_index in range(2, factory_sheet.max_row + 1)
+            }
+            self.assertEqual(factory_names["1L8006"], "SLT")
+            self.assertEqual(factory_names["1L8012"], "VENT")
         finally:
             workbook.close()
 

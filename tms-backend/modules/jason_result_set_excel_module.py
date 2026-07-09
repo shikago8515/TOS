@@ -131,6 +131,10 @@ class JasonResultSetExcelModule:
         **{order_type: "BULK" for order_type in BULK_ORDER_TYPES},
         **{order_type: "SAMPLE" for order_type in SAMPLE_ORDER_TYPES},
     }
+    FACTORY_DISPLAY_NAME_BY_CODE = {
+        "1L8006": "SLT",
+        "1L8012": "VENT",
+    }
     ALLOWED_ORDER_TYPES = BULK_ORDER_TYPES
     TARGET_HEADER_MERGES = (
         "A1:A2",
@@ -238,6 +242,7 @@ class JasonResultSetExcelModule:
 
         target_sheet = workbook["目标表"]
         warehouse_lookup = self._read_two_column_lookup(workbook, "Sheet2")
+        self._sync_factory_display_names(workbook)
         factory_lookup = self._read_two_column_lookup(workbook, "Sheet3")
         row_lookup, article_lookup = self._read_target_lookup(target_sheet)
         style_templates = [
@@ -271,6 +276,25 @@ class JasonResultSetExcelModule:
             if key:
                 lookup[key] = value
         return lookup
+
+    def _sync_factory_display_names(self, workbook: openpyxl.Workbook) -> None:
+        if "Sheet3" not in workbook.sheetnames:
+            return
+
+        sheet = workbook["Sheet3"]
+        known_codes: set[str] = set()
+        for row_index in range(2, sheet.max_row + 1):
+            factory_code = self._normalize_identifier(sheet.cell(row=row_index, column=1).value)
+            if not factory_code:
+                continue
+            known_codes.add(factory_code)
+            display_name = self.FACTORY_DISPLAY_NAME_BY_CODE.get(factory_code)
+            if display_name:
+                sheet.cell(row=row_index, column=2).value = display_name
+
+        for factory_code, display_name in self.FACTORY_DISPLAY_NAME_BY_CODE.items():
+            if factory_code not in known_codes:
+                sheet.append([factory_code, display_name])
 
     def _read_target_lookup(
         self,
@@ -465,7 +489,7 @@ class JasonResultSetExcelModule:
                     tms_price=group.price_per_unit,
                     total_adjustments=adjustment,
                     factory_code=group.assigned_factory,
-                    factory_name=factory_lookup.get(group.assigned_factory, ""),
+                    factory_name=self._resolve_factory_display_name(group.assigned_factory, factory_lookup),
                     tms_merchandiser=group.tms_merchandiser,
                     factory_merchandiser=group.factory_merchandiser,
                     order_type_name=group.order_type_name,
@@ -474,6 +498,9 @@ class JasonResultSetExcelModule:
             counts["partial" if is_partial else "not_shipped"] += 1
 
         return target_rows, warnings, counts
+
+    def _resolve_factory_display_name(self, factory_code: str, factory_lookup: dict[str, str]) -> str:
+        return self.FACTORY_DISPLAY_NAME_BY_CODE.get(factory_code) or factory_lookup.get(factory_code, "")
 
     def _write_output_workbook(
         self,
