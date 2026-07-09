@@ -1,22 +1,13 @@
 {
-  "version": "1.0.0-beta.3.30",
+  "version": "1.0.0-beta.3.31",
   "date": "2026-07-09",
-  "noticeId": "2026-07-09-v1.0.0-beta.3.30",
-  "showPopup": true,
-  "added": [
-    "识别 Equivalent sea freight 字段",
-    "优化 Jason Result Set Excel 筛选",
-    "添加北京服务器本机部署脚本"
+  "noticeId": "2026-07-09-v1.0.0-beta.3.31",
+  "showPopup": false,
+  "added": [],
+  "improved": [
+    "跳过过期 main 发布任务"
   ],
-  "improved": [],
-  "fixed": [
-    "修复 released Bulk 账号下拉遮挡",
-    "修复前端检查失败",
-    "兼容 XO TC INV Submission 日期",
-    "完善万代 shipping 后半段下载",
-    "修复北京部署远端脚本传输",
-    "修复本机服务器包前端构建"
-  ],
+  "fixed": [],
   "modules": [],
   "sections": []
 }
