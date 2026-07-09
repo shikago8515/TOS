@@ -11,6 +11,7 @@ import JaneInfornexusPage from '../pages/jane-infornexus/JaneInfornexusPage.vue'
 import RoutePlaceholder from '../pages/RoutePlaceholder.vue'
 import ReleaseUpdatesPage from '../pages/release-updates/ReleaseUpdatesPage.vue'
 import ProcessHistoryResultsPage from '../pages/process-history/ProcessHistoryResultsPage.vue'
+import DispatchAutomationPage from '../pages/dispatch-automation/DispatchAutomationPage.vue'
 import PackingListAutoDownloadPage from '../pages/packing-list-auto-download/PackingListAutoDownloadPage.vue'
 import PoAutoDownloadPage from '../pages/po-auto-download/PoAutoDownloadPage.vue'
 import ShippingAutomationPage from '../pages/shipping-automation/ShippingAutomationPage.vue'
@@ -109,6 +110,15 @@ describe('router', () => {
 
     expect(route?.name).toBe('web-automation-scenario-packing-list-auto-download')
     expect(route?.components?.default).toBe(PackingListAutoDownloadPage)
+    expect(route?.components?.default).not.toBe(RoutePlaceholder)
+  })
+
+  it('routes Dispatch automation to its standalone scenario page component', async () => {
+    const { router } = await import('./router')
+    const route = router.getRoutes().find((entry) => entry.path === '/web-automation/scenarios/dispatch-automation')
+
+    expect(route?.name).toBe('web-automation-scenario-dispatch-automation')
+    expect(route?.components?.default).toBe(DispatchAutomationPage)
     expect(route?.components?.default).not.toBe(RoutePlaceholder)
   })
 

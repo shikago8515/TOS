@@ -6,39 +6,19 @@ export function createDirectRouteHandler(deps, options) {
     const body = await deps.readJsonBody(req);
     deps.authorize(req, body);
 
-    const activeRun = deps.getActiveRun();
-    if (activeRun) {
-      deps.sendJson(res, 409, {
-        ok: false,
-        message: "Executor is busy with another run.",
-        activeRun,
-      });
-      return;
-    }
-
     const runOptions = deps.normalizeRunOptions(body);
     const startedAt = new Date().toISOString();
-
-    deps.setActiveRun({
+    const moduleId = options.moduleDefinition.id;
+    const runId = typeof deps.createRunId === "function"
+      ? deps.createRunId(moduleId)
+      : `${moduleId}-${Date.now().toString(36)}`;
+    const activeRun = registerRun(deps, {
+      runId,
       startedAt,
       browser: runOptions.browser,
       inputMode: "browser-export",
-      moduleId: options.moduleDefinition.id,
-      progress: {
-        phase: "starting",
-        message: "正在启动自动化执行器",
-        percent: 2,
-        totalCount: 0,
-        completedCount: 0,
-        successCount: 0,
-        failedCount: 0,
-        attemptedCount: 0,
-        diagnosticFailedCount: 0,
-        activeCount: 0,
-        pendingCount: 0,
-        currentTickets: [],
-        updatedAt: new Date().toISOString(),
-      },
+      moduleId,
+      progress: buildStartingProgress(),
     });
 
     try {
@@ -47,14 +27,13 @@ export function createDirectRouteHandler(deps, options) {
         runOptions,
         startedAt,
         reportProgress: (progress) => {
-          if (typeof deps.updateActiveRun === "function") {
-            deps.updateActiveRun({
-              progress: normalizeProgress(progress),
-            });
-          }
+          updateRun(deps, activeRun.runId, {
+            progress: normalizeProgress(progress),
+          });
         },
       });
-      result.moduleId = options.moduleDefinition.id;
+      result.runId = activeRun.runId;
+      result.moduleId = moduleId;
       result.inputMode = "browser-export";
 
       deps.setLastRun(options.buildLastRun({
@@ -64,15 +43,57 @@ export function createDirectRouteHandler(deps, options) {
 
       deps.sendJson(res, result.ok ? 200 : 500, result);
     } finally {
-      deps.setActiveRun(null);
+      unregisterRun(deps, activeRun.runId);
     }
+  };
+}
+
+function registerRun(deps, run) {
+  const activeRun = typeof deps.registerActiveRun === "function"
+    ? deps.registerActiveRun(run)
+    : deps.setActiveRun(run);
+  if (!activeRun) {
+    throw new Error("Failed to register automation run.");
+  }
+  return activeRun;
+}
+
+function unregisterRun(deps, runId) {
+  if (typeof deps.unregisterActiveRun === "function") {
+    deps.unregisterActiveRun(runId);
+    return;
+  }
+  deps.setActiveRun(null);
+}
+
+function updateRun(deps, runId, patch) {
+  if (typeof deps.updateActiveRun !== "function") {
+    return;
+  }
+  deps.updateActiveRun(runId, patch);
+}
+
+function buildStartingProgress() {
+  return {
+    phase: "starting",
+    message: "正在启动自动化执行器",
+    percent: 2,
+    totalCount: 0,
+    completedCount: 0,
+    successCount: 0,
+    failedCount: 0,
+    attemptedCount: 0,
+    diagnosticFailedCount: 0,
+    activeCount: 0,
+    pendingCount: 0,
+    currentTickets: [],
+    updatedAt: new Date().toISOString(),
   };
 }
 
 function assertDeps(deps) {
   const required = [
     "authorize",
-    "getActiveRun",
     "normalizeRunOptions",
     "readJsonBody",
     "sendJson",

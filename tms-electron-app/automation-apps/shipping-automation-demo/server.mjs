@@ -1,7 +1,7 @@
 ﻿import http from "node:http";
 import { execFile, execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -35,6 +35,10 @@ import {
   createPackingListAutoDownloadAutomation,
   isPackingListAutoDownloadRoute,
 } from "./modules/packing-list-auto-download/index.mjs";
+import {
+  createDispatchAutomation,
+  isDispatchAutomationRoute,
+} from "./modules/dispatch-automation/index.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -215,6 +219,21 @@ const packingListAutoDownloadAutomation = createPackingListAutoDownloadAutomatio
   unregisterActiveRun: (runId) => activeRuns.delete(runId),
   xlsx,
 });
+const dispatchAutomation = createDispatchAutomation({
+  browserEngines,
+  buildVisibleBrowserLaunchOptions,
+  config,
+  ensureLoggedIn,
+  log,
+  normalizeUploadFileName,
+  recordCompletedRun,
+  registerActiveRun,
+  resolveCredentials,
+  safePageTitle,
+  safePageUrl,
+  unregisterActiveRun: (runId) => activeRuns.delete(runId),
+  xlsx,
+});
 
 const server = http.createServer(async (req, res) => {
   try {
@@ -314,6 +333,14 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       authorize(req, body);
       const result = await packingListAutoDownloadAutomation.handleRequest(body);
+      sendJson(res, result.statusCode, result.body);
+      return;
+    }
+
+    if (req.method === "POST" && isDispatchAutomationRoute(requestPath)) {
+      const body = await readJsonBody(req);
+      authorize(req, body);
+      const result = await dispatchAutomation.handleRequest(body);
       sendJson(res, result.statusCode, result.body);
       return;
     }
@@ -670,6 +697,7 @@ function buildHealthPayload() {
       xoTcInvPreviewPdfDirectoryPicker: true,
       packingListAutoDownload: true,
       packingListAutoDownloadDirectoryPicker: true,
+      dispatchAutomation: true,
       shippingPreviewPdfDownload: true,
       shippingPreviewPdfDirectoryPicker: true,
       xinlongtaiShippingPreviewPdfDownload: true,
@@ -5509,22 +5537,52 @@ async function downloadCreateShipmentPreviewPdf(page, createShipmentBatch, optio
   }
 
   await mkdir(downloadDirectory, { recursive: true });
-  const pdfInfo = await waitForCreateShipmentPreviewPdfFrame(page, createShipmentBatch);
+  const initialPdfInfo = await deriveCreateShipmentPreviewPdfUrlFromPage(page).catch(() => null);
   const fileName = nextAvailableFileNameSync(
     downloadDirectory,
-    buildCreateShipmentPreviewPdfFileName(createShipmentBatch, pdfInfo),
+    buildCreateShipmentPreviewPdfFileName(createShipmentBatch, initialPdfInfo || {}),
   );
   const filePath = path.join(downloadDirectory, fileName);
 
   try {
-    const result = await fetchAndSaveCreateShipmentPreviewPdf({
-      context: page.context(),
-      fileName,
-      filePath,
-      pdfUrl: pdfInfo.pdfUrl,
-      referer: safePageUrl(page),
-      downloadAttempt,
-    });
+    let result = null;
+    let toolbarError = null;
+    try {
+      result = await downloadCreateShipmentPreviewPdfFromToolbar(page, createShipmentBatch, {
+        fileName,
+        filePath,
+        downloadAttempt,
+      });
+    } catch (error) {
+      toolbarError = error;
+      log("Create Shipment Preview Print/PDF menu download failed; checking iframe fallback.", {
+        changeEquipmentId,
+        poNos: createShipmentBatch?.poNos || [],
+        attempt: downloadAttempt,
+        error: error instanceof Error ? error.message : String(error || ""),
+      });
+    }
+
+    if (!result) {
+      const pdfInfo = await waitForCreateShipmentPreviewPdfFrame(page, createShipmentBatch, {
+        allowPageUrlFallback: false,
+      }).catch(() => null);
+      if (pdfInfo?.pdfUrl) {
+        result = await fetchAndSaveCreateShipmentPreviewPdf({
+          context: page.context(),
+          fileName,
+          filePath,
+          pdfUrl: pdfInfo.pdfUrl,
+          referer: safePageUrl(page),
+          downloadAttempt,
+        });
+      }
+    }
+
+    if (!result && toolbarError) {
+      throw toolbarError;
+    }
+
     log("Downloaded Create Shipment Preview PDF.", {
       changeEquipmentId,
       poNos: createShipmentBatch?.poNos || [],
@@ -5542,10 +5600,162 @@ async function downloadCreateShipmentPreviewPdf(page, createShipmentBatch, optio
   }
 }
 
-async function waitForCreateShipmentPreviewPdfFrame(page, createShipmentBatch) {
+async function downloadCreateShipmentPreviewPdfFromToolbar(page, createShipmentBatch, options = {}) {
+  const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
+  const {
+    fileName,
+    filePath,
+    downloadAttempt = 1,
+  } = options;
+  const context = page.context();
+  const originalUrl = safePageUrl(page);
+  let popup = null;
+
+  const pdfResponsePromise = context.waitForEvent("response", (response) => (
+    isLikelyCreateShipmentPreviewPdfResponse(response)
+  ), {
+    timeout: Math.min(XINLONGTAI_PREVIEW_PDF_WAIT_MS, 10000),
+  }).catch(() => null);
+  const mainDownloadPromise = page.waitForEvent("download", {
+    timeout: Math.min(XINLONGTAI_PREVIEW_PDF_WAIT_MS, 10000),
+  }).catch(() => null);
+
+  const viewPdfItem = await openCreateShipmentPreviewViewPdfMenuItem(page);
+  const popupPromise = page.waitForEvent("popup", { timeout: 10000 }).catch(() => null);
+  await viewPdfItem.click({ timeout: Math.min(config.navigationTimeoutMs, 8000) });
+  popup = await popupPromise;
+  if (popup) {
+    await popup.waitForLoadState("domcontentloaded", { timeout: config.navigationTimeoutMs }).catch(() => {});
+  }
+  const popupDownloadPromise = popup
+    ? popup.waitForEvent("download", { timeout: XINLONGTAI_PREVIEW_PDF_WAIT_MS }).catch(() => null)
+    : Promise.resolve(null);
+
+  const earlyDownload = await Promise.race([
+    mainDownloadPromise,
+    popupDownloadPromise,
+    delayMs(3000).then(() => null),
+  ]);
+  if (earlyDownload) {
+    const downloadResult = await saveCreateShipmentPreviewPdfDownload(
+      earlyDownload,
+      filePath,
+      fileName,
+      "playwright-download",
+      downloadAttempt,
+    );
+    await closeCreateShipmentPreviewPopup(page, popup, originalUrl);
+    return downloadResult;
+  }
+
+  const response = await Promise.race([
+    pdfResponsePromise,
+    delayMs(4000).then(() => null),
+  ]);
+  if (response) {
+    const responseResult = await trySaveCreateShipmentPreviewPdfResponse({
+      context,
+      fileName,
+      filePath,
+      response,
+      downloadAttempt,
+    });
+    if (responseResult) {
+      await closeCreateShipmentPreviewPopup(page, popup, originalUrl);
+      return responseResult;
+    }
+  }
+
+  const pdfViewerPage = popup || page;
+  if (pdfViewerPage) {
+    await waitForCreateShipmentPdfViewerSurface(pdfViewerPage, 5000);
+    const viewerDownload = await triggerCreateShipmentPdfViewerSaveDownload(pdfViewerPage, config);
+    if (viewerDownload) {
+      const downloadResult = await saveCreateShipmentPreviewPdfDownload(
+        viewerDownload,
+        filePath,
+        fileName,
+        "pdf-viewer-save-button",
+        downloadAttempt,
+      );
+      await closeCreateShipmentPreviewPopup(page, popup, originalUrl);
+      return downloadResult;
+    }
+
+    const embedSrc = await findCreateShipmentPdfEmbedSource(pdfViewerPage, 8000);
+    if (embedSrc && embedSrc !== "about:blank") {
+      const pdfUrl = new URL(embedSrc, pdfViewerPage.url()).toString();
+      const fetchResult = await fetchAndSaveCreateShipmentPreviewPdf({
+        context,
+        fileName,
+        filePath,
+        pdfUrl,
+        referer: pdfViewerPage.url(),
+        downloadAttempt,
+        source: "pdf-embed-src",
+      }).catch(() => null);
+      if (fetchResult) {
+        await closeCreateShipmentPreviewPopup(page, popup, originalUrl);
+        return fetchResult;
+      }
+    }
+  }
+
+  await closeCreateShipmentPreviewPopup(page, popup, originalUrl);
+  throw new Error(`Create Shipment ${changeEquipmentId}: 已点击 Print / PDF -> View PDF，但未捕获到可保存的 PDF。`);
+}
+
+async function openCreateShipmentPreviewPdfModalFromDetailPageIfNeeded(page, createShipmentBatch) {
+  if (await hasVisibleCreateShipmentPreviewPdfModal(page)) {
+    return false;
+  }
+
+  if (!await isCreateShipmentPreviewDetailPage(page)) {
+    return false;
+  }
+
+  const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
+  const viewPdfItem = await openCreateShipmentPreviewViewPdfMenuItem(page);
+  await viewPdfItem.click({ timeout: Math.min(config.navigationTimeoutMs, 8000) }).catch(async () => {
+    await forceClickLocator(viewPdfItem, "Create Shipment Preview View PDF menu item");
+  });
+  log("Clicked Create Shipment Preview Print/PDF -> View PDF.", {
+    changeEquipmentId,
+    currentUrl: safePageUrl(page),
+  });
+  return true;
+}
+
+async function isCreateShipmentPreviewDetailPage(page) {
+  return page.evaluate(() => {
+    let url = null;
+    try {
+      url = new URL(window.location.href || "");
+    } catch {
+      return false;
+    }
+
+    if (!/\/en\/trade\/PackingManifest$/i.test(url.pathname)) {
+      return false;
+    }
+
+    const key = String(url.searchParams.get("key") || "").trim();
+    if (!key) {
+      return false;
+    }
+
+    const bodyText = String(document.body?.innerText || "");
+    return /Packing List\s*-\s*Preview/i.test(bodyText)
+      || /Print\s*\/\s*PDF/i.test(bodyText)
+      || Boolean(document.querySelector('button[title="Print / PDF"], a[href*="loadPDF"]'));
+  }).catch(() => false);
+}
+
+async function waitForCreateShipmentPreviewPdfFrame(page, createShipmentBatch, options = {}) {
   const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
   const timeoutMs = Math.min(config.navigationTimeoutMs, XINLONGTAI_PREVIEW_PDF_WAIT_MS);
   const startedAt = Date.now();
+  const allowPageUrlFallback = options?.allowPageUrlFallback !== false;
 
   while (Date.now() - startedAt < timeoutMs) {
     const info = await page.evaluate(() => {
@@ -5580,19 +5790,82 @@ async function waitForCreateShipmentPreviewPdfFrame(page, createShipmentBatch) {
       return info;
     }
 
-    const currentPagePdfInfo = await deriveCreateShipmentPreviewPdfUrlFromPage(page);
-    if (currentPagePdfInfo?.pdfUrl) {
-      return currentPagePdfInfo;
+    if (allowPageUrlFallback) {
+      const currentPagePdfInfo = await deriveCreateShipmentPreviewPdfUrlFromPage(page);
+      if (currentPagePdfInfo?.pdfUrl) {
+        return currentPagePdfInfo;
+      }
     }
 
     await page.waitForTimeout(250).catch(() => {});
   }
 
-  throw new Error(`Create Shipment ${changeEquipmentId}: Preview 页面已打开，但未找到 Packing Manifest PDF 弹窗 iframe。`);
+  throw new Error(`Create Shipment ${changeEquipmentId}: Preview 页面已打开，但未找到 Packing Manifest PDF 弹窗 iframe。请确认已点击 Print / PDF -> View PDF。`);
 }
 
 async function deriveCreateShipmentPreviewPdfUrlFromPage(page) {
   return page.evaluate(() => {
+    const cleanHref = (value) => String(value || "")
+      .replace(/&amp;/g, "&")
+      .replace(/\\u0026/g, "&")
+      .replace(/\\\//g, "/")
+      .replace(/\\"/g, "\"")
+      .replace(/\\'/g, "'")
+      .trim()
+      .replace(/\\+$/g, "")
+      .replace(/["']+$/g, "")
+      .trim();
+    const candidates = [];
+    const pushText = (text) => {
+      const value = String(text || "");
+      if (value) {
+        candidates.push(value);
+      }
+    };
+
+    try {
+      if (typeof window.loadPDF === "function") {
+        pushText(String(window.loadPDF));
+      }
+    } catch {
+      // Continue with DOM/script scan.
+    }
+
+    for (const script of Array.from(document.scripts || [])) {
+      pushText(script.textContent || "");
+    }
+    for (const element of Array.from(document.querySelectorAll("a[href], button, input"))) {
+      pushText(element.getAttribute("href") || "");
+      pushText(element.getAttribute("onclick") || "");
+      pushText(element.outerHTML || "");
+    }
+
+    for (const text of candidates) {
+      const directUrlMatch = text.match(/PackingManifestPDF\.jsp\?[^"'<>\\\s]*/i);
+      if (directUrlMatch?.[0]) {
+        return {
+          pdfUrl: new URL(cleanHref(directUrlMatch[0]), window.location.href).toString(),
+          iframeSrc: "",
+          modalId: "",
+          source: "preview-page-dom-pdf-url",
+        };
+      }
+
+      const documentPdfMatch = text.match(/loadDocumentPDF\s*\(\s*["']PackingManifest["']\s*,\s*["']?(\d{6,})["']?\s*\)/i);
+      if (documentPdfMatch?.[1]) {
+        const pdfUrl = new URL("/en/trade/PackingManifestPDF.jsp", window.location.origin);
+        pdfUrl.searchParams.set("key", documentPdfMatch[1]);
+        pdfUrl.searchParams.set("OrderAssignment", "");
+        pdfUrl.searchParams.set("OrderAssignmentTYPE", "");
+        return {
+          pdfUrl: pdfUrl.toString(),
+          iframeSrc: "",
+          modalId: "",
+          source: "preview-page-load-document-pdf",
+        };
+      }
+    }
+
     const href = String(window.location.href || "");
     let url = null;
     try {
@@ -5623,6 +5896,439 @@ async function deriveCreateShipmentPreviewPdfUrlFromPage(page) {
   }).catch(() => null);
 }
 
+async function openCreateShipmentPreviewViewPdfMenuItem(page) {
+  const existingItem = await findVisibleCreateShipmentViewPdfMenuItem(page);
+  if (existingItem) {
+    return existingItem;
+  }
+
+  const printPdfCandidates = [
+    page.locator('button[title="Print / PDF"], a[title="Print / PDF"]').first(),
+    page.locator("button, a").filter({ hasText: /Print\s*\/\s*PDF/i }).first(),
+    page.getByText(/Print\s*\/\s*PDF/i).first(),
+  ];
+  for (const candidate of printPdfCandidates) {
+    if (!await isLocatorVisible(candidate, 1200)) {
+      continue;
+    }
+    await clickCreateShipmentToolbarCandidate(candidate).catch(() => {});
+    const item = await findVisibleCreateShipmentViewPdfMenuItem(page);
+    if (item) {
+      return item;
+    }
+  }
+
+  const roots = [page, ...page.frames()];
+  for (const root of roots) {
+    const dropdownCandidates = [
+      root.locator('button:has(svg.icon-dropdown), button:has(use[href*="icon-dropdown"])'),
+      root.locator('a:has(svg.icon-dropdown), a:has(use[href*="icon-dropdown"])'),
+      root.locator(".dropdownArrow, .buttonDropdown, .toolbarDropdown"),
+      root.locator("svg.icon-dropdown"),
+    ];
+
+    for (const group of dropdownCandidates) {
+      const count = Math.min(await group.count().catch(() => 0), 12);
+      for (let index = count - 1; index >= 0; index -= 1) {
+        const candidate = group.nth(index);
+        if (!await isLocatorVisible(candidate, 500)) {
+          continue;
+        }
+        await clickCreateShipmentToolbarCandidate(candidate).catch(() => {});
+        const item = await findVisibleCreateShipmentViewPdfMenuItem(page);
+        if (item) {
+          return item;
+        }
+      }
+    }
+  }
+
+  throw new Error("Create Shipment Preview 页面未找到 Print / PDF -> View PDF 菜单项。");
+}
+
+async function clickCreateShipmentToolbarCandidate(locator) {
+  await locator.click({ timeout: Math.min(config.navigationTimeoutMs, 3000) }).catch(async () => {
+    await locator.evaluate((element) => {
+      const clickable = element.closest?.("button,a,[role='button'],[onclick]") || element;
+      clickable.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, cancelable: true, view: window }));
+      clickable.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window }));
+      clickable.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, view: window }));
+      clickable.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
+      if (typeof clickable.click === "function") {
+        clickable.click();
+      }
+    });
+  });
+  await delayMs(250);
+}
+
+async function findVisibleCreateShipmentViewPdfMenuItem(page) {
+  for (const root of [page, ...page.frames()]) {
+    const candidates = [
+      root.locator('a[href="javascript:loadPDF();"]').first(),
+      root.locator('a[href*="loadPDF"]').filter({ hasText: /^View PDF$/i }).first(),
+      root.locator('a[role="menuitem"], li[role="none"] a, a, button').filter({ hasText: /^View PDF$/i }).first(),
+    ];
+    for (const item of candidates) {
+      if (await isLocatorVisible(item, 800)) {
+        return item;
+      }
+    }
+  }
+  return null;
+}
+
+function isLikelyCreateShipmentPreviewPdfResponse(response) {
+  const headers = response.headers();
+  const contentType = String(headers["content-type"] || "").toLowerCase();
+  const url = String(response.url() || "").toLowerCase();
+  return contentType.includes("pdf")
+    || url.includes("packingmanifestpdf.jsp")
+    || (url.includes("pdf") && (url.includes("packing") || url.includes("manifest") || url.includes("dyncon")));
+}
+
+async function waitForCreateShipmentPdfViewerSurface(page, timeoutMs) {
+  const deadline = Date.now() + Math.max(Number(timeoutMs || 0), 1000);
+  while (Date.now() < deadline) {
+    const hasViewer = await page.evaluate(() => {
+      const text = String(document.body?.innerText || "");
+      return Boolean(document.querySelector('embed[type="application/pdf"], iframe[src*="pdf"], iframe[src*=".pdf"], object[type="application/pdf"]'))
+        || /This file has limited permissions|Reopen|View Permissions|Save|Download/i.test(text);
+    }).catch(() => false);
+    if (hasViewer || resolveCreateShipmentPdfUrlFromViewerUrl(page.url())) {
+      return true;
+    }
+    await page.waitForTimeout(250).catch(() => {});
+  }
+  return false;
+}
+
+async function findCreateShipmentPdfEmbedSource(page, timeoutMs = 1000) {
+  const viewerUrlSource = resolveCreateShipmentPdfUrlFromViewerUrl(page.url());
+  if (viewerUrlSource) {
+    return viewerUrlSource;
+  }
+
+  const deadline = Date.now() + Math.max(Number(timeoutMs || 0), 500);
+  while (Date.now() < deadline) {
+    const src = await page.evaluate(() => {
+      const element = Array.from(document.querySelectorAll('embed[type="application/pdf"], object[type="application/pdf"], iframe[src*="pdf"], iframe[src*=".pdf"], iframe[src*="PackingManifestPDF.jsp"]'))
+        .find((candidate) => {
+          const rawSrc = candidate.getAttribute("src") || candidate.getAttribute("data") || "";
+          return rawSrc && rawSrc !== "about:blank";
+        });
+      return element?.getAttribute("src") || element?.getAttribute("data") || "";
+    }).catch(() => "");
+    if (src && src !== "about:blank") {
+      return src;
+    }
+    await page.waitForTimeout(300).catch(() => {});
+  }
+  return "";
+}
+
+async function clickCreateShipmentPdfViewerSaveButton(page, config) {
+  const selectors = [
+    '[title="Save"]',
+    '[aria-label="Save"]',
+    '[title="Download"]',
+    '[aria-label="Download"]',
+    "#download",
+    "#downloads",
+    "cr-icon-button#download",
+    'button:has(svg use[href*="save"])',
+    'button:has(svg use[href*="download"])',
+  ];
+  for (const selector of selectors) {
+    const locator = page.locator(selector).first();
+    if (await isLocatorVisible(locator, 1000)) {
+      await locator.click({ timeout: Math.min(config.navigationTimeoutMs, 3000) }).catch(() => {});
+      return true;
+    }
+  }
+  return false;
+}
+
+async function triggerCreateShipmentPdfViewerSaveDownload(page, config) {
+  const downloadPromise = page.waitForEvent("download", {
+    timeout: Math.min(XINLONGTAI_PREVIEW_PDF_WAIT_MS, 12000),
+  }).catch(() => null);
+
+  const clickedSave = await clickCreateShipmentPdfViewerSaveButton(page, config);
+  if (clickedSave) {
+    const download = await Promise.race([
+      downloadPromise,
+      delayMs(1500).then(() => null),
+    ]);
+    if (download) {
+      return download;
+    }
+  }
+
+  await page.keyboard.press("Control+S").catch(() => {});
+  let download = await Promise.race([
+    downloadPromise,
+    delayMs(1500).then(() => null),
+  ]);
+  if (download) {
+    return download;
+  }
+
+  for (const point of await buildCreateShipmentPdfViewerSaveClickPoints(page)) {
+    await page.mouse.click(point.x, point.y).catch(() => {});
+    download = await Promise.race([
+      downloadPromise,
+      delayMs(1200).then(() => null),
+    ]);
+    if (download) {
+      return download;
+    }
+  }
+
+  return Promise.race([downloadPromise, delayMs(2500).then(() => null)]);
+}
+
+async function buildCreateShipmentPdfViewerSaveClickPoints(page) {
+  const viewport = typeof page.viewportSize === "function"
+    ? page.viewportSize()
+    : null;
+  const viewportSize = viewport || { width: 1280, height: 800 };
+  const rects = await page.evaluate(() => Array.from(document.querySelectorAll("body, embed, iframe, div"))
+    .map((element) => {
+      const rect = element.getBoundingClientRect();
+      return {
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+        width: rect.width,
+        height: rect.height,
+      };
+    })
+    .filter((rect) => rect.width > 500 && rect.height > 250)
+    .sort((a, b) => (a.width * a.height) - (b.width * b.height))
+    .slice(0, 6)).catch(() => []);
+
+  const points = [];
+  const add = (x, y) => {
+    const point = {
+      x: Math.max(8, Math.min(Math.round(x), viewportSize.width - 8)),
+      y: Math.max(8, Math.min(Math.round(y), viewportSize.height - 8)),
+    };
+    if (!points.some((item) => Math.abs(item.x - point.x) < 4 && Math.abs(item.y - point.y) < 4)) {
+      points.push(point);
+    }
+  };
+
+  for (const rect of rects) {
+    add(rect.right - 88, rect.top + 92);
+    add(rect.right - 52, rect.top + 92);
+    add(rect.right - 88, rect.top + 118);
+  }
+  add(viewportSize.width - 90, 118);
+  add(viewportSize.width - 280, 118);
+  add(1064, 118);
+  add(1038, 118);
+  return points;
+}
+
+function resolveCreateShipmentPdfUrlFromViewerUrl(value) {
+  const rawUrl = String(value || "").trim();
+  if (!rawUrl) {
+    return "";
+  }
+
+  let parsed = null;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return /PackingManifestPDF\.jsp/i.test(rawUrl) || /\.pdf(?:[?#]|$)/i.test(rawUrl)
+      ? rawUrl
+      : "";
+  }
+
+  for (const key of ["src", "file", "url", "pdf", "pdfUrl"]) {
+    const nested = parsed.searchParams.get(key);
+    if (!nested) {
+      continue;
+    }
+    const decoded = safeDecodeCreateShipmentURIComponent(nested);
+    if (/PackingManifestPDF\.jsp/i.test(decoded) || /\.pdf(?:[?#]|$)/i.test(decoded)) {
+      return decoded;
+    }
+  }
+
+  if (/^https?:$/i.test(parsed.protocol)
+    && (/PackingManifestPDF\.jsp/i.test(rawUrl) || /\.pdf(?:[?#]|$)/i.test(rawUrl))) {
+    return rawUrl;
+  }
+
+  return "";
+}
+
+async function saveCreateShipmentPreviewPdfDownload(download, filePath, fileName, source, downloadAttempt = 1) {
+  await download.saveAs(filePath);
+  const buffer = await readFile(filePath);
+  if (!isPdfBuffer(buffer)) {
+    await unlink(filePath).catch(() => {});
+    const preview = buffer.toString("utf8", 0, Math.min(buffer.length, 180));
+    throw new Error(`浏览器保存的 Preview 文件不是有效 PDF：${fileName} ${preview}`);
+  }
+  return {
+    enabled: true,
+    ok: true,
+    fileName,
+    filePath,
+    pdfUrl: typeof download.url === "function" ? download.url() : "",
+    downloadSource: source,
+    downloadAttempt,
+    fetchAttempt: 0,
+    size: buffer.length,
+  };
+}
+
+async function trySaveCreateShipmentPreviewPdfResponse(options) {
+  const {
+    context,
+    fileName,
+    filePath,
+    response,
+    downloadAttempt = 1,
+  } = options;
+  const buffer = await response.body().catch(() => null);
+  if (!buffer) {
+    return null;
+  }
+  if (isPdfBuffer(buffer)) {
+    await writeFile(filePath, buffer);
+    return {
+      enabled: true,
+      ok: true,
+      fileName,
+      filePath,
+      pdfUrl: response.url(),
+      downloadSource: "pdf-response",
+      downloadAttempt,
+      fetchAttempt: 0,
+      size: buffer.length,
+    };
+  }
+
+  const embeddedUrl = extractCreateShipmentPdfUrlFromHtml(buffer.toString("utf8"), response.url());
+  if (!embeddedUrl) {
+    return null;
+  }
+  return fetchAndSaveCreateShipmentPreviewPdf({
+    context,
+    fileName,
+    filePath,
+    pdfUrl: embeddedUrl,
+    referer: response.url(),
+    downloadAttempt,
+    source: "pdf-response-embed-src",
+  }).catch(() => null);
+}
+
+function extractCreateShipmentPdfUrlFromHtml(html, baseUrl) {
+  const variants = [
+    String(html || ""),
+    htmlDecodeCreateShipment(String(html || "")),
+    safeDecodeCreateShipmentURIComponent(String(html || "")),
+    htmlDecodeCreateShipment(safeDecodeCreateShipmentURIComponent(String(html || ""))),
+  ].filter(Boolean);
+
+  const patterns = [
+    /PackingManifestPDF\.jsp\?[^"'<>\\\s]*/i,
+    /\bsrc\s*=\s*["']([^"']+\.pdf[^"']*)["']/i,
+    /\bsrc\s*=\s*["']([^"']*PackingManifestPDF\.jsp[^"']*)["']/i,
+    /\bhref\s*=\s*["']([^"']*PackingManifestPDF\.jsp[^"']*)["']/i,
+  ];
+  for (const text of variants) {
+    for (const pattern of patterns) {
+      const match = text.match(pattern);
+      const raw = match?.[1] || match?.[0] || "";
+      if (raw) {
+        return new URL(cleanExtractedCreateShipmentHref(raw), baseUrl).toString();
+      }
+    }
+
+    const documentPdfMatch = text.match(/loadDocumentPDF\s*\(\s*["']PackingManifest["']\s*,\s*["']?(\d{6,})["']?\s*\)/i);
+    if (documentPdfMatch?.[1]) {
+      return new URL(
+        `PackingManifestPDF.jsp?key=${documentPdfMatch[1]}&OrderAssignment=&OrderAssignmentTYPE=`,
+        baseUrl,
+      ).toString();
+    }
+  }
+  return "";
+}
+
+function cleanExtractedCreateShipmentHref(value) {
+  return htmlDecodeCreateShipment(String(value || ""))
+    .replace(/\\u0026/g, "&")
+    .replace(/\\\//g, "/")
+    .replace(/\\"/g, "\"")
+    .replace(/\\'/g, "'")
+    .trim()
+    .replace(/\\+$/g, "")
+    .replace(/["']+$/g, "")
+    .trim();
+}
+
+function safeDecodeCreateShipmentURIComponent(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function htmlDecodeCreateShipment(value) {
+  return String(value || "")
+    .replace(/&quot;/g, "\"")
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">");
+}
+
+async function closeCreateShipmentPreviewPopup(page, popup, originalUrl) {
+  if (popup && popup !== page && !popup.isClosed?.()) {
+    await popup.close().catch(() => {});
+    return;
+  }
+
+  const currentUrl = safePageUrl(page);
+  if (originalUrl && currentUrl && currentUrl !== originalUrl && isCreateShipmentPdfViewerUrl(currentUrl)) {
+    await page.goto(originalUrl, {
+      waitUntil: "domcontentloaded",
+      timeout: Math.min(config.navigationTimeoutMs, 10000),
+    }).catch(() => {});
+  }
+}
+
+function isCreateShipmentPdfViewerUrl(value) {
+  const url = String(value || "").toLowerCase();
+  return url.includes("packingmanifestpdf.jsp")
+    || url.includes(".pdf")
+    || (url.includes("chrome-extension://") && /src=.*packingmanifest/i.test(url));
+}
+
+async function isLocatorVisible(locator, timeoutMs) {
+  try {
+    await locator.waitFor({ state: "visible", timeout: timeoutMs });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function delayMs(timeoutMs) {
+  return new Promise((resolve) => {
+    setTimeout(resolve, timeoutMs);
+  });
+}
+
 async function fetchAndSaveCreateShipmentPreviewPdf(options) {
   const {
     context,
@@ -5632,6 +6338,7 @@ async function fetchAndSaveCreateShipmentPreviewPdf(options) {
     referer = "",
     downloadAttempt = 1,
     fetchAttempts = CREATE_SHIPMENT_PREVIEW_PDF_FETCH_ATTEMPTS,
+    source = "preview-iframe-request",
   } = options;
   const maxFetchAttempts = Math.max(1, Number(fetchAttempts || 1));
   let lastError = null;
@@ -5659,7 +6366,7 @@ async function fetchAndSaveCreateShipmentPreviewPdf(options) {
         fileName,
         filePath,
         pdfUrl,
-        downloadSource: "preview-iframe-request",
+        downloadSource: source,
         downloadAttempt,
         fetchAttempt,
         size: buffer.length,

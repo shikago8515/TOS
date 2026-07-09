@@ -549,6 +549,7 @@ export function useAppShellModel() {
       'xinlongtai-shipping-automation': 'globe',
       'tc-inv-automation': 'workflow',
       'xo-tc-inv-automation': 'workflow',
+      'dispatch-automation': 'send',
       'po-auto-download': 'download-cloud',
       'packing-list-auto-download': 'download-cloud',
       'draft-packing-compare': 'file-search',

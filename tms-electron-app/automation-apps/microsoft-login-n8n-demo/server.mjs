@@ -64,41 +64,27 @@ function resolveSharedExecutorRoot() {
 await ensureRuntimeFiles();
 const config = await loadConfig();
 
-let activeRun = null;
+const activeRuns = new Map();
 let lastRun = null;
 
 const moduleRouteHandlers = new Map();
 const moduleDeps = {
   artifactsDir,
   authorize,
+  createRunId,
   extractRowsFromWorkbookPayload,
-  getActiveRun: () => activeRun,
+  getActiveRun,
+  listActiveRuns,
   normalizeRunOptions,
   normalizeUploadFileName,
   persistRunArtifacts,
   readJsonBody,
+  registerActiveRun,
   runLogin,
   sendJson,
-  setActiveRun: (run) => {
-    activeRun = run;
-  },
-  updateActiveRun: (patch) => {
-    if (!activeRun || !patch || typeof patch !== "object") {
-      return;
-    }
-    const nextProgress = patch.progress && typeof patch.progress === "object"
-      ? {
-          ...(activeRun.progress && typeof activeRun.progress === "object" ? activeRun.progress : {}),
-          ...patch.progress,
-          updatedAt: new Date().toISOString(),
-        }
-      : activeRun.progress;
-    activeRun = {
-      ...activeRun,
-      ...patch,
-      ...(nextProgress ? { progress: nextProgress } : {}),
-    };
-  },
+  setActiveRun,
+  unregisterActiveRun,
+  updateActiveRun,
   setLastRun: (run) => {
     lastRun = run;
   },
@@ -162,26 +148,19 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       authorize(req, body);
 
-      if (activeRun) {
-        sendJson(res, 409, {
-          ok: false,
-          message: "Executor is busy with another run.",
-          activeRun,
-        });
-        return;
-      }
-
       const rows = normalizeRows(body);
       const runOptions = normalizeRunOptions(body);
-      activeRun = {
+      const activeRun = registerActiveRun({
         startedAt: new Date().toISOString(),
         totalRows: rows.length,
         browser: runOptions.browser,
-      };
+        inputMode: "json",
+        moduleId: "legacy-run-login",
+      });
 
       try {
         const result = await runLogin(rows, runOptions);
-        result.artifacts = await persistRunArtifacts(result, rows);
+        result.artifacts = await persistRunArtifacts(result, rows, activeRun.runId);
         lastRun = {
           startedAt: activeRun.startedAt,
           finishedAt: result.generatedAt,
@@ -192,7 +171,7 @@ const server = http.createServer(async (req, res) => {
         };
         sendJson(res, result.ok ? 200 : 500, result);
       } finally {
-        activeRun = null;
+        unregisterActiveRun(activeRun.runId);
       }
       return;
     }
@@ -302,22 +281,119 @@ function registerModuleRoutes(moduleDefinition, handler) {
   }
 }
 
-async function persistRunArtifacts(result, rows) {
+function createRunId(moduleId = "run") {
+  const safeModuleId = String(moduleId || "run")
+    .trim()
+    .replace(/[^A-Za-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48) || "run";
+  return `${safeModuleId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function listActiveRuns() {
+  return Array.from(activeRuns.values());
+}
+
+function getActiveRun(runIdOrOptions) {
+  if (typeof runIdOrOptions === "string" && runIdOrOptions) {
+    return activeRuns.get(runIdOrOptions) || null;
+  }
+
+  const options = runIdOrOptions && typeof runIdOrOptions === "object" ? runIdOrOptions : {};
+  const moduleId = String(options.moduleId || "").trim();
+  if (moduleId) {
+    return listActiveRuns().find((run) => run.moduleId === moduleId) || null;
+  }
+
+  return listActiveRuns()[0] || null;
+}
+
+function registerActiveRun(run = {}) {
+  const moduleId = String(run.moduleId || "run").trim() || "run";
+  const runId = String(run.runId || "").trim() || createRunId(moduleId);
+  const activeRun = {
+    runId,
+    startedAt: new Date().toISOString(),
+    ...run,
+    runId,
+    moduleId,
+  };
+  activeRuns.set(runId, activeRun);
+  return activeRun;
+}
+
+function unregisterActiveRun(runId) {
+  if (!runId) {
+    return;
+  }
+  activeRuns.delete(runId);
+}
+
+function updateActiveRun(runIdOrPatch, maybePatch) {
+  const hasExplicitRunId = typeof runIdOrPatch === "string";
+  const runId = hasExplicitRunId ? runIdOrPatch : getActiveRun()?.runId;
+  const patch = hasExplicitRunId ? maybePatch : runIdOrPatch;
+  if (!runId || !patch || typeof patch !== "object") {
+    return null;
+  }
+
+  const currentRun = activeRuns.get(runId);
+  if (!currentRun) {
+    return null;
+  }
+
+  const nextProgress = patch.progress && typeof patch.progress === "object"
+    ? {
+        ...(currentRun.progress && typeof currentRun.progress === "object" ? currentRun.progress : {}),
+        ...patch.progress,
+        updatedAt: new Date().toISOString(),
+      }
+    : currentRun.progress;
+  const nextRun = {
+    ...currentRun,
+    ...patch,
+    ...(nextProgress ? { progress: nextProgress } : {}),
+  };
+  activeRuns.set(runId, nextRun);
+  return nextRun;
+}
+
+function setActiveRun(run) {
+  if (!run) {
+    const currentRun = getActiveRun();
+    if (currentRun?.runId) {
+      unregisterActiveRun(currentRun.runId);
+    }
+    return null;
+  }
+  return registerActiveRun(run);
+}
+
+async function persistRunArtifacts(result, rows, runId = "") {
   await mkdir(artifactsDir, { recursive: true });
 
   const failedRows = extractFailedRowsForManualFollowUp(result, rows);
-  const latestResultPath = path.join(artifactsDir, "last-result.json");
-  const latestFailedJsonPath = path.join(artifactsDir, "last-failed-rows.json");
-  const latestFailedCsvPath = path.join(artifactsDir, "last-failed-rows.csv");
-  const latestFailedXlsxPath = path.join(artifactsDir, "last-failed-rows.xlsx");
+  const safeRunId = String(runId || createRunId("sap-btp-login")).replace(/[^A-Za-z0-9._-]+/g, "-");
+  const latestResultPath = path.join(artifactsDir, `${safeRunId}-result.json`);
+  const latestFailedJsonPath = path.join(artifactsDir, `${safeRunId}-failed-rows.json`);
+  const latestFailedCsvPath = path.join(artifactsDir, `${safeRunId}-failed-rows.csv`);
+  const latestFailedXlsxPath = path.join(artifactsDir, `${safeRunId}-failed-rows.xlsx`);
+  const legacyResultPath = path.join(artifactsDir, "last-result.json");
+  const legacyFailedJsonPath = path.join(artifactsDir, "last-failed-rows.json");
+  const legacyFailedCsvPath = path.join(artifactsDir, "last-failed-rows.csv");
+  const legacyFailedXlsxPath = path.join(artifactsDir, "last-failed-rows.xlsx");
 
   await writeFile(latestResultPath, JSON.stringify(result, null, 2), "utf8");
   await writeFile(latestFailedJsonPath, JSON.stringify(failedRows, null, 2), "utf8");
   await writeFile(latestFailedCsvPath, toCsv(failedRows), "utf8");
+  await writeFile(legacyResultPath, JSON.stringify(result, null, 2), "utf8");
+  await writeFile(legacyFailedJsonPath, JSON.stringify(failedRows, null, 2), "utf8");
+  await writeFile(legacyFailedCsvPath, toCsv(failedRows), "utf8");
 
   let xlsxExportError = "";
   try {
     await exportFailedRowsToXlsx(failedRows, latestFailedXlsxPath);
+    await exportFailedRowsToXlsx(failedRows, legacyFailedXlsxPath);
   } catch (error) {
     xlsxExportError = error.message || String(error);
     log("Failed rows XLSX export failed.", {
@@ -3311,6 +3387,7 @@ function buildHealthPayload() {
   const moduleVersion = String(process.env.TOS_AUTOMATION_MODULE_VERSION || "").trim();
   const moduleSource = String(process.env.TOS_AUTOMATION_MODULE_SOURCE || "bundled").trim();
   const moduleSha256 = String(process.env.TOS_AUTOMATION_MODULE_SHA256 || "").trim();
+  const activeRunList = listActiveRuns();
   return {
     ok: true,
     appId,
@@ -3331,9 +3408,10 @@ function buildHealthPayload() {
       ],
       modules: ["sap-btp-login", "ticket-owner-statistics"],
     },
-    busy: Boolean(activeRun),
-    activeRun,
-    activeRunCount: activeRun ? 1 : 0,
+    busy: activeRunList.length > 0,
+    activeRun: activeRunList[0] || null,
+    activeRuns: activeRunList,
+    activeRunCount: activeRunList.length,
     lastRun,
     dataDir: runtimeDataRoot,
     runtimeConfigPath,
