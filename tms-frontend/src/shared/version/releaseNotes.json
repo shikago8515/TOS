@@ -1,15 +1,13 @@
 {
-  "version": "1.0.0-beta.3.42",
+  "version": "1.0.0-beta.3.43",
   "date": "2026-07-10",
-  "noticeId": "2026-07-10-v1.0.0-beta.3.42",
-  "showPopup": true,
-  "added": [
-    "优化 Sophia Tina 报表生成"
-  ],
+  "noticeId": "2026-07-10-v1.0.0-beta.3.43",
+  "showPopup": false,
+  "added": [],
   "improved": [],
   "fixed": [
-    "同步发布说明版本",
-    "修复自动化执行与小助手热更新链路"
+    "修复新龙泰备注与优化自动化等待",
+    "统一 Sophia Tina 报表期间排序"
   ],
   "modules": [],
   "sections": []

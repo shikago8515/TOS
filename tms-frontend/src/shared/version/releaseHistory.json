@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.43",
+    "version": "1.0.0-beta.3.43",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.43",
+    "description": "Release v1.0.0-beta.3.43. Channel: beta.3. Commit: f7239487b55a557ea289f4fab307f9f1b2ff2d31. Release notes: 修复新龙泰备注与优化自动化等待；统一 Sophia Tina 报表期间排序."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.43-fixed-xinlongtai-origin-remark-and-preview-pdf",
     "version": "1.0.0-beta.3.43",
     "releaseDate": "2026-07-10",

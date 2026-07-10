@@ -1,3 +1,10 @@
+## [1.0.0-beta.3.43](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.42...v1.0.0-beta.3.43) (2026-07-10)
+
+### Bug Fixes
+
+* 修复新龙泰备注与优化自动化等待 ([21e4e26](http://172.16.48.208:3001/luenthai-ai/TOS/commit/21e4e26e25d8f958ffcf58c0d974357c2efeb53a))
+* 统一 Sophia Tina 报表期间排序 ([21e4dd0](http://172.16.48.208:3001/luenthai-ai/TOS/commit/21e4dd080a5713d38697371baed2802847bcfc60))
+
 ## [1.0.0-beta.3.42](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.41...v1.0.0-beta.3.42) (2026-07-10)
 
 ### Features
