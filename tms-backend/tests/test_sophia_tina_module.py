@@ -742,6 +742,58 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             self.assertEqual(summary_rows[8][2][2], "IF($F8=0,0,C8/$F8)")
             self.assertEqual(summary_rows[10][2][2], "IF($F10=0,0,C10/$F10)")
 
+    def test_period_sort_helpers_use_standard_period_order(self):
+        self.assertEqual(
+            sorted(["", "FW25", "SS25", "FW24", "HOLIDAY", "SS26", "FW26", "SS24"], key=self.module._season_sort_key),
+            ["SS24", "FW24", "SS25", "FW25", "SS26", "FW26", "HOLIDAY", ""],
+        )
+
+        year_month_factory_keys = [
+            (2025, 5, "FACTORY-B"),
+            (2024, 3, "FACTORY-C"),
+            (2024, 1, "FACTORY-B"),
+            (2024, 1, "FACTORY-A"),
+        ]
+        self.assertEqual(
+            sorted(year_month_factory_keys, key=self.module._year_month_factory_sort_key),
+            [
+                (2024, 1, "FACTORY-A"),
+                (2024, 1, "FACTORY-B"),
+                (2024, 3, "FACTORY-C"),
+                (2025, 5, "FACTORY-B"),
+            ],
+        )
+
+        self.assertEqual(
+            sorted([(2025, 5), (2024, 12), (2024, 1), (2024, 3)], key=self.module._year_month_sort_key),
+            [(2024, 1), (2024, 3), (2024, 12), (2025, 5)],
+        )
+
+        ship_method_keys = [
+            ("FACTORY-B", 2024, 1, "Truck"),
+            ("FACTORY-A", 2025, 5, "Ocean"),
+            ("FACTORY-A", 2024, 3, "Rail"),
+            ("FACTORY-A", 2024, 1, "Ocean"),
+        ]
+        self.assertEqual(
+            sorted(ship_method_keys, key=self.module._ship_method_sort_key),
+            [
+                ("FACTORY-A", 2024, 1, "Ocean"),
+                ("FACTORY-B", 2024, 1, "Truck"),
+                ("FACTORY-A", 2024, 3, "Rail"),
+                ("FACTORY-A", 2025, 5, "Ocean"),
+            ],
+        )
+        self.assertEqual(
+            sorted(ship_method_keys, key=self.module._ship_method_analysis_sort_key),
+            [
+                ("FACTORY-A", 2024, 1, "Ocean"),
+                ("FACTORY-A", 2024, 3, "Rail"),
+                ("FACTORY-A", 2025, 5, "Ocean"),
+                ("FACTORY-B", 2024, 1, "Truck"),
+            ],
+        )
+
     def test_summary_sheets_sort_seasons_and_years_chronologically(self):
         results = [
             {
@@ -754,6 +806,17 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                 "Quantity": 40,
                 "_factory_amount_value": 400,
                 "_tms_amount_value": 800,
+            },
+            {
+                "Season": "SS24",
+                "PODD": "2024-01-01",
+                "Factory": "FACTORY-A",
+                "Country/Region": "CHINA",
+                "Shipment Method": "Truck",
+                "Working Number": "WN-SS24-A",
+                "Quantity": 5,
+                "_factory_amount_value": 50,
+                "_tms_amount_value": 100,
             },
             {
                 "Season": "SS24",
@@ -789,6 +852,39 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                 "_tms_amount_value": 600,
             },
             {
+                "Season": "FW26",
+                "PODD": "2026-12-01",
+                "Factory": "FACTORY-B",
+                "Country/Region": "CHINA",
+                "Shipment Method": "Ocean",
+                "Working Number": "WN-FW26",
+                "Quantity": 70,
+                "_factory_amount_value": 700,
+                "_tms_amount_value": 1400,
+            },
+            {
+                "Season": "SS26",
+                "PODD": "2026-01-01",
+                "Factory": "FACTORY-A",
+                "Country/Region": "UNITED STATES",
+                "Shipment Method": "Air",
+                "Working Number": "WN-SS26",
+                "Quantity": 60,
+                "_factory_amount_value": 600,
+                "_tms_amount_value": 1200,
+            },
+            {
+                "Season": "HOLIDAY",
+                "PODD": "2026-02-01",
+                "Factory": "FACTORY-A",
+                "Country/Region": "MEXICO",
+                "Shipment Method": "Rail",
+                "Working Number": "WN-UNKNOWN",
+                "Quantity": 80,
+                "_factory_amount_value": 800,
+                "_tms_amount_value": 1600,
+            },
+            {
                 "Season": "",
                 "PODD": "2026-07-01",
                 "Factory": "FACTORY-D",
@@ -801,20 +897,47 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             },
         ]
 
-        expected_seasons = ["SS24", "FW24", "SS25", "FW25", ""]
+        expected_season_factory_pairs = [
+            ("SS24", "FACTORY-A"),
+            ("SS24", "FACTORY-C"),
+            ("FW24", "FACTORY-A"),
+            ("SS25", "FACTORY-A"),
+            ("FW25", "FACTORY-B"),
+            ("SS26", "FACTORY-A"),
+            ("FW26", "FACTORY-B"),
+            ("HOLIDAY", "FACTORY-A"),
+            ("", "FACTORY-D"),
+        ]
         expected_country_season_headers = [
             "Season SS24",
             "Season FW24",
             "Season SS25",
             "Season FW25",
+            "Season SS26",
+            "Season FW26",
+            "Season HOLIDAY",
             "Season (blank)",
         ]
         expected_country_year_headers = ["Year 2024", "Year 2025", "Year 2026", "Year 2027"]
+        expected_year_month_factory_rows = [
+            (2024, "Jan", "FACTORY-A"),
+            (2024, "Jan", "FACTORY-C"),
+            (2024, "Mar", "FACTORY-A"),
+            (2025, "May", "FACTORY-A"),
+            (2026, "Jan", "FACTORY-A"),
+            (2026, "Feb", "FACTORY-A"),
+            (2026, "Jul", "FACTORY-D"),
+            (2026, "Dec", "FACTORY-B"),
+            (2027, "Feb", "FACTORY-B"),
+        ]
         expected_year_months = [
             (2024, "Jan"),
             (2024, "Mar"),
             (2025, "May"),
+            (2026, "Jan"),
+            (2026, "Feb"),
             (2026, "Jul"),
+            (2026, "Dec"),
             (2027, "Feb"),
         ]
 
@@ -822,10 +945,14 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
         self.assertEqual(
             [(row["Season"], row["Factory"], row["Working Number"]) for row in sorted_results],
             [
+                ("SS24", "FACTORY-A", "WN-SS24-A"),
                 ("SS24", "FACTORY-C", "WN-SS24"),
                 ("FW24", "FACTORY-A", "WN-FW24"),
                 ("SS25", "FACTORY-A", "WN-SS25"),
                 ("FW25", "FACTORY-B", "WN-FW25"),
+                ("SS26", "FACTORY-A", "WN-SS26"),
+                ("FW26", "FACTORY-B", "WN-FW26"),
+                ("HOLIDAY", "FACTORY-A", "WN-UNKNOWN"),
                 ("", "FACTORY-D", "WN-BLANK"),
             ],
         )
@@ -836,7 +963,7 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             [row[1][0] for row in country_season_rows if row[0] == "header"],
             expected_country_season_headers,
         )
-        self.assertEqual(sum(1 for row in country_season_rows if row[0] == "spacer"), 4)
+        self.assertEqual(sum(1 for row in country_season_rows if row[0] == "spacer"), 7)
         self.assertEqual(
             [row[1][0] for row in country_year_rows if row[0] == "header"],
             expected_country_year_headers,
@@ -846,10 +973,14 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
         self.assertEqual(
             [(row[0], row[1], row[2]) for row in country_source_rows],
             [
+                ("SS24", 2024, "FACTORY-A"),
                 ("SS24", 2024, "FACTORY-C"),
                 ("FW24", 2024, "FACTORY-A"),
                 ("SS25", 2025, "FACTORY-A"),
                 ("FW25", 2027, "FACTORY-B"),
+                ("SS26", 2026, "FACTORY-A"),
+                ("FW26", 2026, "FACTORY-B"),
+                ("HOLIDAY", 2026, "FACTORY-A"),
                 ("", 2026, "FACTORY-D"),
             ],
         )
@@ -858,16 +989,23 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
         self.module._write_seasonal_summary(seasonal_wb, results, Border())
         seasonal_ws = seasonal_wb["Seasonal Summary (By Fty)"]
         self.assertEqual(
-            [seasonal_ws.cell(row, 1).value or "" for row in range(2, seasonal_ws.max_row + 1)],
-            expected_seasons,
+            [
+                (seasonal_ws.cell(row, 1).value or "", seasonal_ws.cell(row, 2).value)
+                for row in range(2, seasonal_ws.max_row + 1)
+            ],
+            expected_season_factory_pairs,
         )
 
         development_style_rows = [
             {"Season": row["Season"], "Factory": row["Factory"], "Development Style Count": 1}
             for row in results
         ]
+        self.assertEqual(
+            [(row[0], row[1]) for row in self.module._development_style_qty_rows(development_style_rows)],
+            expected_season_factory_pairs,
+        )
         s2s_source_rows = self.module._s2s_development_source_rows(results, development_style_rows)
-        self.assertEqual([row[0] for row in s2s_source_rows], expected_seasons)
+        self.assertEqual([(row[0], row[1]) for row in s2s_source_rows], expected_season_factory_pairs)
         s2s_display_rows = self.module._s2s_development_analysis_display_rows(s2s_source_rows)
         self.assertEqual(
             [
@@ -875,15 +1013,18 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                 for row in s2s_display_rows
                 if row[0] and row[0] != "Grand Total" and not str(row[0]).endswith(" Total")
             ],
-            ["SS24", "FW24", "SS25", "FW25", "(blank)"],
+            ["SS24", "FW24", "SS25", "FW25", "SS26", "FW26", "HOLIDAY", "(blank)"],
         )
 
         monthly_wb = Workbook()
         self.module._write_monthly_summary(monthly_wb, results, Border())
         monthly_ws = monthly_wb["Monthly Summary (By Fty)"]
         self.assertEqual(
-            [(monthly_ws.cell(row, 1).value, monthly_ws.cell(row, 2).value) for row in range(2, monthly_ws.max_row + 1)],
-            expected_year_months,
+            [
+                (monthly_ws.cell(row, 1).value, monthly_ws.cell(row, 2).value, monthly_ws.cell(row, 3).value)
+                for row in range(2, monthly_ws.max_row + 1)
+            ],
+            expected_year_month_factory_rows,
         )
 
         y2y_wb = Workbook()
@@ -895,14 +1036,18 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
         )
 
         ship_source_rows = self.module._ship_method_source_rows(results)
-        self.assertEqual([(row[1], row[2]) for row in ship_source_rows], expected_year_months)
+        self.assertEqual([(row[1], row[2], row[0]) for row in ship_source_rows], expected_year_month_factory_rows)
         ship_analysis_rows = self.module._ship_method_analysis_rows(results)
         ship_detail_values = [row["values"] for row in ship_analysis_rows if row["values"][3] is not None]
         self.assertEqual(
             [(row[0], row[1], row[2]) for row in ship_detail_values],
             [
+                ("FACTORY-A", 2024, "Jan"),
                 ("FACTORY-A", 2024, "Mar"),
                 ("FACTORY-A", 2025, "May"),
+                ("FACTORY-A", 2026, "Jan"),
+                ("FACTORY-A", 2026, "Feb"),
+                ("FACTORY-B", 2026, "Dec"),
                 ("FACTORY-B", 2027, "Feb"),
                 ("FACTORY-C", 2024, "Jan"),
                 ("FACTORY-D", 2026, "Jul"),
