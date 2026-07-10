@@ -40,6 +40,16 @@
     "description": "重新构建完整离线小助手安装包和 payload，并将本次全部自动化修改同步到两台服务器。"
   },
   {
+    "recordKey": "release-v1.0.0-beta.3.33-fixed-executor-not-started-message",
+    "version": "1.0.0-beta.3.33",
+    "releaseDate": "2026-07-10",
+    "category": "fixed",
+    "pageName": "网页自动化",
+    "pagePath": "/web-automation",
+    "title": "修复执行器未启动状态提示",
+    "description": "本机小助手已连接但具体执行器尚未启动时，页面现在显示执行器真实状态，并使用 3210 启动器版本判断兼容性，不再误报小助手版本无法识别。"
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.32",
     "version": "1.0.0-beta.3.32",
     "releaseDate": "2026-07-09",

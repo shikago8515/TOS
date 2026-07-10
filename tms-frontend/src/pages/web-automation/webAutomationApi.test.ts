@@ -15,6 +15,7 @@ import {
   fetchAutomationRuns,
   finishAutomationRunRecord,
   formatAutomationLauncherErrorMessage,
+  getAutomationExecutorStatusMessage,
   getAutomationHelperUpdateMessage,
   isLocalExecutorBusy,
   launchAutomationConsole,
@@ -163,6 +164,32 @@ describe('webAutomationApi', () => {
     }), compatibleHelperVersion, compatibleHelperVersion)
 
     expect(message).toBe('')
+  })
+
+  it('does not report an unknown helper version when the executor is not started', () => {
+    const health = {
+      ok: false,
+      starting: false,
+      message: '执行器尚未启动。',
+    }
+
+    expect(getAutomationExecutorStatusMessage(health)).toBe('执行器尚未启动。')
+    expect(getAutomationHelperUpdateMessage(health, createAutomationApp())).toBe('')
+  })
+
+  it('uses the 3210 launcher helper version even when the executor is not started', () => {
+    const health = {
+      ok: false,
+      starting: false,
+      message: '执行器尚未启动。',
+    }
+
+    expect(getAutomationHelperUpdateMessage(
+      health,
+      createAutomationApp(),
+      compatibleHelperVersion,
+      compatibleHelperVersion,
+    )).toBe('')
   })
 
   it('still warns when the launcher helper version fallback is too old', () => {

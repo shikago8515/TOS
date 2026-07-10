@@ -247,9 +247,10 @@ import {
   createAutomationRunRecord, downloadAutomationTemplate,
   fetchAutomationApps, fetchAutomationTemplates, finishAutomationRunRecord,
   findLocalExecutorActiveRun,
+  getAutomationExecutorStatusMessage,
   getAutomationHelperUpdateMessage,
   hasElectronAutomationSupport, isLocalExecutorBusy, launchAutomationConsole, openAutomationHelperDownload, openInfornexusAutoAddSearchPage,
-  primeLocalAutomationLauncherBoot, probeLocalAutomationLauncherHealth, probeLocalExecutorHealth,
+  primeLocalAutomationLauncherBoot, probeLocalAutomationLauncherHealthPayload, probeLocalExecutorHealth,
   recordWebAutomationEvent, stopAutomationConsole,
 } from '../../web-automation/webAutomationApi'
 import {
@@ -351,13 +352,16 @@ async function initializeScenario(): Promise<void> {
 async function refreshExecutorState(silent: boolean): Promise<void> {
   if (!entry || refreshing.value) return; refreshing.value = true; const fb = createFallback(entry)
   try {
-    launcherReachable.value = electronSupported ? true : await probeLocalAutomationLauncherHealth()
+    const launcherHealth = electronSupported ? null : await probeLocalAutomationLauncherHealthPayload()
+    launcherReachable.value = electronSupported ? true : Boolean(launcherHealth)
     if (electronSupported) { try { const apps = await fetchAutomationApps(); activeApp.value = apps.find((a) => a.id === entry?.appId) ?? fb } catch { activeApp.value = fb } } else { activeApp.value = fb }
     if (!electronSupported && !launcherReachable.value) { executorHealth.value = null; activeApp.value = fb; clearRestoredActiveRunState(); if (!silent) { messageTone.value = 'warning'; message.value = text('未检测到本机自动化助手。') }; return }
     executorHealth.value = await probeLocalExecutorHealth(entry.executorBaseUrl); await refreshCredentialProfile()
-    if (activeApp.value) activeApp.value = { ...activeApp.value, running: true }
+    if (activeApp.value) activeApp.value = { ...activeApp.value, running: Boolean(executorHealth.value.ok) }
     syncActiveRunViewFromHealth()
-    const updateMessage = getAutomationHelperUpdateMessage(executorHealth.value, activeApp.value)
+    const launcherHelperVersion = String(launcherHealth?.helperVersion || launcherHealth?.version || '').trim()
+    const updateMessage = getAutomationExecutorStatusMessage(executorHealth.value)
+      || getAutomationHelperUpdateMessage(executorHealth.value, activeApp.value, undefined, launcherHelperVersion)
     if (updateMessage) { messageTone.value = 'warning'; message.value = text(updateMessage) }
     else if (!silent) { messageTone.value = 'success'; message.value = text('状态已刷新。') }
   } catch {

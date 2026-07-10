@@ -9,7 +9,8 @@
   ],
   "fixed": [
     "修复新龙泰 Shipping 超过 50 条明细时未选择全部分页数据",
-    "修复 Unreleased Bulk 交期日期未写入 Infor Nexus"
+    "修复 Unreleased Bulk 交期日期未写入 Infor Nexus",
+    "修复执行器未启动时误报小助手版本无法识别"
   ],
   "modules": [],
   "sections": []
