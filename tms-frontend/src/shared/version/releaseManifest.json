@@ -1,26 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.34",
-  "tag": "v1.0.0-beta.3.34",
-  "gitSha": "355a92bf13ac6178a897616673013fd1465e9f58",
+  "version": "1.0.0-beta.3.35",
+  "tag": "v1.0.0-beta.3.35",
+  "gitSha": "c089863d94abf3f588ddd4830a46d7ed79ecedfb",
   "releaseDate": "2026-07-10",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.34",
+    "version": "1.0.0-beta.3.35",
     "date": "2026-07-10",
-    "noticeId": "2026-07-10-v1.0.0-beta.3.34",
+    "noticeId": "2026-07-10-v1.0.0-beta.3.35",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "统一Excel处理页按钮排序",
-      "添加 iPlex 异常清单输出"
+      "修复 Ticket 与 Shipping 自动化流程"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.34",
-    "version": "1.0.0-beta.3.34",
+    "noticeId": "v1.0.0-beta.3.35",
+    "version": "1.0.0-beta.3.35",
     "releaseDate": "2026-07-10",
     "showPopup": false,
     "level": "maintenance",
@@ -30,8 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "统一Excel处理页按钮排序",
-          "添加 iPlex 异常清单输出"
+          "修复 Ticket 与 Shipping 自动化流程"
         ]
       }
     ]

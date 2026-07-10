@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.35](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.34...v1.0.0-beta.3.35) (2026-07-10)
+
+### Bug Fixes
+
+* 修复 Ticket 与 Shipping 自动化流程 ([170e584](http://172.16.48.208:3001/luenthai-ai/TOS/commit/170e5849bdcf08e2e53b71c42d3b8af0b35241e5))
+
 ## [1.0.0-beta.3.34](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.33...v1.0.0-beta.3.34) (2026-07-10)
 
 ### Bug Fixes
