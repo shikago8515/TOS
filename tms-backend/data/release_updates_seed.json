@@ -20,8 +20,8 @@
     "description": "Released Bulk 改为使用明确的交期表头白名单，并优先处理 Delay - PO PSDD/PD Update 原因下拉框；复核时只读取当前选项或控件值，不再把整份下拉选项列表当作当前值。"
   },
   {
-    "recordKey": "release-v1.0.0-beta.3.40-fixed-automation-module-hot-update-source",
-    "version": "1.0.0-beta.3.40",
+    "recordKey": "release-v1.0.0-beta.3.41-fixed-automation-module-hot-update-source",
+    "version": "1.0.0-beta.3.41",
     "releaseDate": "2026-07-10",
     "category": "fixed",
     "pageName": "TOS 自动化小助手更新",
