@@ -41,6 +41,37 @@ const AUTOMATION_OVERLAY_SELECTOR = [
   "[data-tos-browser-automation-badge='true']",
   "#tos-ticket-owner-progress",
 ].join(", ");
+const DEFAULT_TASK_CENTER_LOAD_TIMEOUT_MS = 180000;
+const TASK_CENTER_READY_SELECTORS = [
+  "#application-taskcenter-display-component---worklist--taskDefinitionFilter-arrow",
+  "#application-taskcenter-display-component---inboxTable--searchField-I",
+  "[id$='taskDefinitionFilter-arrow']",
+  "[id$='searchField-I']",
+  "[id*='inboxTable']",
+  "input[placeholder*='Task Title']",
+  "input[aria-label*='Task Title']",
+  "text=Adapt Filters",
+  "xpath=//*[normalize-space()='Task Type' or normalize-space()='Task Type:']",
+];
+const TASK_TYPE_FILTER_ARROW_SELECTORS = [
+  "#application-taskcenter-display-component---worklist--taskDefinitionFilter-arrow",
+  "[id$='taskDefinitionFilter-arrow']",
+  "[id*='taskDefinitionFilter-arrow']",
+  "[id*='taskDefinitionFilter'] .sapMInputBaseIcon",
+  "[role='combobox'][aria-label*='Task Type'] ~ .sapMInputBaseIcon",
+  "xpath=//*[normalize-space()='Task Type' or normalize-space()='Task Type:']/following::*[contains(@id,'arrow') or contains(@class,'sapMInputBaseIcon')][1]",
+];
+const TASK_TYPE_FILTER_FIELD_SELECTORS = [
+  "#application-taskcenter-display-component---worklist--taskDefinitionFilter",
+  "#application-taskcenter-display-component---worklist--taskDefinitionFilter-inner",
+  "[id$='taskDefinitionFilter']",
+  "[id$='taskDefinitionFilter-inner']",
+  "[id*='taskDefinitionFilter'] input[role='combobox']",
+  "input[name='taskDefinition']",
+  "[role='combobox'][aria-label*='Task Type']",
+  "input[aria-label*='Task Type']",
+  "xpath=//*[normalize-space()='Task Type' or normalize-space()='Task Type:']/following::*[@role='combobox' or self::input or contains(@class,'sapMInputBase')][1]",
+];
 
 function resolveSharedExecutorRoot() {
   const candidates = [
@@ -224,6 +255,9 @@ async function loadConfig() {
     headless: Boolean(merged.headless),
     slowMo: Number(merged.slowMo ?? 120),
     navigationTimeoutMs: Number(merged.navigationTimeoutMs ?? 45000),
+    taskCenterLoadTimeoutMs: normalizeTaskCenterLoadTimeoutMs(
+      merged.taskCenterLoadTimeoutMs ?? DEFAULT_TASK_CENTER_LOAD_TIMEOUT_MS
+    ),
     postLoginWaitMs: Number(merged.postLoginWaitMs ?? 1200),
     staySignedInAction: String(merged.staySignedInAction || "no"),
     keepBrowserOpenOnErrorMs: Number(merged.keepBrowserOpenOnErrorMs ?? 120000),
@@ -675,6 +709,9 @@ function normalizeRunOptions(body) {
     headless: toBoolean(body?.headless, config.headless),
     slowMo: toNumber(body?.slowMo, config.slowMo),
     navigationTimeoutMs: toNumber(body?.navigationTimeoutMs, config.navigationTimeoutMs),
+    taskCenterLoadTimeoutMs: normalizeTaskCenterLoadTimeoutMs(
+      body?.taskCenterLoadTimeoutMs ?? config.taskCenterLoadTimeoutMs
+    ),
     postLoginWaitMs: toNumber(body?.postLoginWaitMs, config.postLoginWaitMs),
     staySignedInAction: String(body?.staySignedInAction || config.staySignedInAction),
     showBrowserProgressOverlay: body?.showBrowserProgressOverlay !== false,
@@ -1212,8 +1249,11 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
     phase: "open-task-center",
     totalCount: caseEntries.length,
   });
-  await openTaskCenter(page, options.navigationTimeoutMs);
-  const selectedTaskTypes = await configureTaskCenterFilter(page);
+  const taskCenterLoadTimeoutMs = normalizeTaskCenterLoadTimeoutMs(
+    options.taskCenterLoadTimeoutMs
+  );
+  await openTaskCenter(page, taskCenterLoadTimeoutMs);
+  const selectedTaskTypes = await configureTaskCenterFilter(page, taskCenterLoadTimeoutMs);
   await showRunBadge("Task Center 已就绪，正在准备搜索 Case", {
     phase: "task-center-ready",
     totalCount: caseEntries.length,
@@ -1391,7 +1431,7 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
     }
 
     if (index < caseGroups.length - 1) {
-      await restoreTaskCenterAfterOpen(page, openInAppRun, taskCenterUrl, options.navigationTimeoutMs);
+      await restoreTaskCenterAfterOpen(page, openInAppRun, taskCenterUrl, taskCenterLoadTimeoutMs);
     }
   }
 
@@ -1541,27 +1581,15 @@ async function runLaunchpadTileByText(page, label, click) {
   return false;
 }
 
-async function configureTaskCenterFilter(page) {
-  const filterArrowSelectors = [
-    "#application-taskcenter-display-component---worklist--taskDefinitionFilter-arrow",
-    "[id$='taskDefinitionFilter-arrow']",
-    "[id*='taskDefinitionFilter-arrow']",
-    "[id*='taskDefinitionFilter'] .sapMInputBaseIcon",
-  ];
-  const filterFieldSelectors = [
-    "#application-taskcenter-display-component---worklist--taskDefinitionFilter",
-    "#application-taskcenter-display-component---worklist--taskDefinitionFilter-inner",
-    "[id$='taskDefinitionFilter']",
-    "[id$='taskDefinitionFilter-inner']",
-    "[id*='taskDefinitionFilter'] input[role='combobox']",
-    "input[name='taskDefinition']",
-  ];
+async function configureTaskCenterFilter(page, timeoutMs) {
   const searchInputSelectors = [
     "#application-taskcenter-display-component---inboxTable--searchField-I",
     "[id$='searchField-I']",
     "[id*='inboxTable--searchField-I']",
     "input[type='search'][placeholder*='Task Title']",
     "input[type='search'][aria-label*='Task Title']",
+    "input[placeholder*='Task Title']",
+    "input[aria-label*='Task Title']",
   ];
   const goButtonSelectors = [
     "#application-taskcenter-display-component---worklist--filterBar-btnGo",
@@ -1570,17 +1598,21 @@ async function configureTaskCenterFilter(page) {
   ];
 
   try {
-    await waitForAny(page, [...filterArrowSelectors, ...filterFieldSelectors, ...searchInputSelectors], 60000);
+    await waitForTaskCenterControls(
+      page,
+      [...TASK_TYPE_FILTER_ARROW_SELECTORS, ...TASK_TYPE_FILTER_FIELD_SELECTORS],
+      timeoutMs
+    );
   } catch (error) {
     const debugInfo = await collectTaskCenterDebug(page);
     error.message = `${error.message}. Debug: ${JSON.stringify(debugInfo)}`;
     throw error;
   }
 
-  if (await anyVisible(page, filterArrowSelectors)) {
-    await clickFirstVisible(page, filterArrowSelectors);
-  } else if (await anyVisible(page, filterFieldSelectors)) {
-    const filterFieldTarget = await firstVisibleTarget(page, filterFieldSelectors);
+  if (await anyVisible(page, TASK_TYPE_FILTER_ARROW_SELECTORS)) {
+    await clickFirstVisible(page, TASK_TYPE_FILTER_ARROW_SELECTORS);
+  } else if (await anyVisible(page, TASK_TYPE_FILTER_FIELD_SELECTORS)) {
+    const filterFieldTarget = await firstVisibleTarget(page, TASK_TYPE_FILTER_FIELD_SELECTORS);
     await resolveMatchLocator(filterFieldTarget).click();
     await page.keyboard.press("Alt+ArrowDown").catch(() => {});
   } else {
@@ -1588,7 +1620,7 @@ async function configureTaskCenterFilter(page) {
     throw new Error(`Task definition filter field did not become visible. Debug: ${JSON.stringify(debugInfo)}`);
   }
 
-  const selectedTaskTypes = await selectTaskTypeOptions(page);
+  const selectedTaskTypes = await selectTaskTypeOptions(page, timeoutMs);
 
   await page.keyboard.press("Escape").catch(() => {});
   if (await anyVisible(page, goButtonSelectors)) {
@@ -1604,7 +1636,7 @@ async function configureTaskCenterFilter(page) {
   return selectedTaskTypes;
 }
 
-async function selectTaskTypeOptions(page) {
+async function selectTaskTypeOptions(page, timeoutMs) {
   const popupListSelectors = [
     "#application-taskcenter-display-component---worklist--taskDefinitionFilter-popup-list-listUl",
     "[id$='taskDefinitionFilter-popup-list-listUl']",
@@ -1615,7 +1647,7 @@ async function selectTaskTypeOptions(page) {
     ["Review Sub-Ticket Resolution"],
   ];
 
-  await openTaskTypePopup(page, popupListSelectors);
+  await openTaskTypePopup(page, popupListSelectors, timeoutMs);
 
   let selectedOptionTexts = [];
   try {
@@ -1848,7 +1880,7 @@ async function restoreTaskCenterAfterOpen(page, openInAppRun, taskCenterUrl, tim
       await popupPage.close().catch(() => {});
     }
     await page.bringToFront().catch(() => {});
-    await waitForTaskCenterReady(page, Math.min(timeoutMs, 10000)).catch(() => {});
+    await waitForTaskCenterReady(page, timeoutMs).catch(() => {});
     await showAutomationBadge(page, {
       title: "SAP BTP PO Decision 自动化",
       message: "已回到 Task Center，继续处理下一组 Case",
@@ -1860,7 +1892,7 @@ async function restoreTaskCenterAfterOpen(page, openInAppRun, taskCenterUrl, tim
   }
 
   if (page.url().includes("taskcenter-display")) {
-    await waitForTaskCenterReady(page, Math.min(timeoutMs, 10000)).catch(() => {});
+    await waitForTaskCenterReady(page, timeoutMs).catch(() => {});
     await showAutomationBadge(page, {
       title: "SAP BTP PO Decision 自动化",
       message: "Task Center 已就绪，继续处理下一组 Case",
@@ -1876,7 +1908,7 @@ async function restoreTaskCenterAfterOpen(page, openInAppRun, taskCenterUrl, tim
     timeout: timeoutMs,
   });
   await waitForTaskCenterReady(page, timeoutMs);
-  await configureTaskCenterFilter(page);
+  await configureTaskCenterFilter(page, timeoutMs);
   await showAutomationBadge(page, {
     title: "SAP BTP PO Decision 自动化",
     message: "已重新打开 Task Center，继续处理下一组 Case",
@@ -2683,30 +2715,15 @@ async function findTaskTypeOptionByText(page, optionText) {
   return null;
 }
 
-async function openTaskTypePopup(page, popupListSelectors) {
+async function openTaskTypePopup(page, popupListSelectors, timeoutMs) {
   if (await anyVisible(page, popupListSelectors)) {
     return;
   }
 
-  const filterArrowSelectors = [
-    "#application-taskcenter-display-component---worklist--taskDefinitionFilter-arrow",
-    "[id$='taskDefinitionFilter-arrow']",
-    "[id*='taskDefinitionFilter-arrow']",
-    "[id*='taskDefinitionFilter'] .sapMInputBaseIcon",
-  ];
-  const filterFieldSelectors = [
-    "#application-taskcenter-display-component---worklist--taskDefinitionFilter",
-    "#application-taskcenter-display-component---worklist--taskDefinitionFilter-inner",
-    "[id$='taskDefinitionFilter']",
-    "[id$='taskDefinitionFilter-inner']",
-    "[id*='taskDefinitionFilter'] input[role='combobox']",
-    "input[name='taskDefinition']",
-  ];
-
-  if (await anyVisible(page, filterArrowSelectors)) {
-    await clickFirstVisible(page, filterArrowSelectors);
+  if (await anyVisible(page, TASK_TYPE_FILTER_ARROW_SELECTORS)) {
+    await clickFirstVisible(page, TASK_TYPE_FILTER_ARROW_SELECTORS);
   } else {
-    const filterFieldTarget = await firstVisibleTarget(page, filterFieldSelectors);
+    const filterFieldTarget = await firstVisibleTarget(page, TASK_TYPE_FILTER_FIELD_SELECTORS);
     if (filterFieldTarget) {
       const field = resolveMatchLocator(filterFieldTarget);
       await field.click().catch(() => {});
@@ -2714,7 +2731,11 @@ async function openTaskTypePopup(page, popupListSelectors) {
     }
   }
 
-  await waitForAny(page, popupListSelectors, 15000);
+  await waitForAny(
+    page,
+    popupListSelectors,
+    Math.min(normalizeTaskCenterLoadTimeoutMs(timeoutMs), 60000)
+  );
   await pageWait(page, 200);
 }
 
@@ -2724,6 +2745,9 @@ async function trySelectTaskTypeOptionByTyping(page, optionText) {
     "[id$='taskDefinitionFilter-inner']",
     "[id*='taskDefinitionFilter'] input[role='combobox']",
     "input[name='taskDefinition']",
+    "[role='combobox'][aria-label*='Task Type']",
+    "input[aria-label*='Task Type']",
+    "xpath=//*[normalize-space()='Task Type' or normalize-space()='Task Type:']/following::*[@role='combobox' or self::input][1]",
   ];
   const popupListSelectors = [
     "#application-taskcenter-display-component---worklist--taskDefinitionFilter-popup-list-listUl",
@@ -2756,6 +2780,8 @@ async function isTaskTypeSelectedInField(page, optionText) {
   const fieldSelectors = [
     "#application-taskcenter-display-component---worklist--taskDefinitionFilter",
     "[id$='taskDefinitionFilter']",
+    "[role='combobox'][aria-label*='Task Type']",
+    "xpath=//*[normalize-space()='Task Type' or normalize-space()='Task Type:']/following::*[@role='combobox' or self::input or contains(@class,'sapMInputBase')][1]",
   ];
 
   for (const target of listSearchTargets(page)) {
@@ -2766,7 +2792,12 @@ async function isTaskTypeSelectedInField(page, optionText) {
         continue;
       }
 
-      const text = await field.innerText().catch(() => "");
+      const text = [
+        await field.innerText().catch(() => ""),
+        await field.inputValue().catch(() => ""),
+        await field.getAttribute("aria-label").catch(() => ""),
+        await field.getAttribute("title").catch(() => ""),
+      ].filter(Boolean).join(" ");
       if (text.includes(optionText)) {
         return true;
       }
@@ -2780,6 +2811,8 @@ async function collectTaskTypeDebug(page) {
   const filterFieldSelectors = [
     "#application-taskcenter-display-component---worklist--taskDefinitionFilter",
     "[id$='taskDefinitionFilter']",
+    "[role='combobox'][aria-label*='Task Type']",
+    "xpath=//*[normalize-space()='Task Type' or normalize-space()='Task Type:']/following::*[@role='combobox' or self::input or contains(@class,'sapMInputBase')][1]",
   ];
   const popupOptionSelectors = [
     "li.sapMMultiComboBoxItem[role='option']",
@@ -2873,6 +2906,8 @@ async function searchCaseNumber(page, caseNumber) {
     "[id*='inboxTable--searchField-I']",
     "input[type='search'][placeholder*='Task Title']",
     "input[type='search'][aria-label*='Task Title']",
+    "input[placeholder*='Task Title']",
+    "input[aria-label*='Task Title']",
   ];
   const submitSelectors = [
     "#application-taskcenter-display-component---worklist--filterBar-btnGo",
@@ -3036,42 +3071,148 @@ async function collectTaskCenterDebug(page) {
     frameSummaries: await collectFrameSummaries(page),
     idsContainingTaskDefinitionFilter: await collectIdsContaining(page, "taskDefinitionFilter"),
     idsContainingSearchField: await collectIdsContaining(page, "searchField"),
+    visibleTaskCenterSelector: await firstVisibleSelector(page, TASK_CENTER_READY_SELECTORS),
+    allBodyTextSnippet: await readAllBodySnippet(page, 1200),
     bodyTextSnippet: await readBodySnippet(page),
   };
 }
 
 async function waitForTaskCenterReady(page, timeoutMs) {
-  const readySelectors = [
-    "#application-taskcenter-display-component---worklist--taskDefinitionFilter-arrow",
-    "#application-taskcenter-display-component---inboxTable--searchField-I",
-    "[id$='taskDefinitionFilter-arrow']",
-    "[id$='searchField-I']",
-  ];
-
-  const selectorReady = await waitForAny(
+  const effectiveTimeoutMs = normalizeTaskCenterLoadTimeoutMs(timeoutMs);
+  const ready = await waitForTaskCenterState(
     page,
-    readySelectors,
-    Math.min(timeoutMs, 20000)
+    () => isTaskCenterSurfaceReady(page),
+    effectiveTimeoutMs,
+    "initial-load"
   ).then(() => true).catch(() => false);
 
-  if (selectorReady) {
-    await pageWait(page, 250);
-    return;
-  }
-
-  const taskCenterSurfaceReady = await waitFor(async () => {
-    const urlReady = page.url().includes("taskcenter-display");
-    const titleReady = (await safeTitle(page)).toLowerCase().includes("task center");
-    return urlReady && titleReady;
-  }, Math.min(timeoutMs, 12000), 250).then(() => true).catch(() => false);
-
-  if (taskCenterSurfaceReady) {
-    await pageWait(page, 500);
+  if (ready) {
+    await pageWait(page, 400);
     return;
   }
 
   const debugInfo = await collectTaskCenterDebug(page);
-  throw new Error(`Task Center page did not become ready. Debug: ${JSON.stringify(debugInfo)}`);
+  if (isTaskCenterShellOnly(debugInfo)) {
+    const recovered = await recoverTaskCenterReadyFromShell(page, effectiveTimeoutMs);
+    if (recovered) {
+      await pageWait(page, 600);
+      return;
+    }
+  }
+
+  const finalDebugInfo = await collectTaskCenterDebug(page).catch(() => debugInfo);
+  throw new Error(
+    `Task Center worklist did not finish loading within ${effectiveTimeoutMs}ms. ` +
+    `Debug: ${JSON.stringify(finalDebugInfo)}`
+  );
+}
+
+async function waitForTaskCenterControls(page, selectors, timeoutMs) {
+  const effectiveTimeoutMs = normalizeTaskCenterLoadTimeoutMs(timeoutMs);
+  await waitForTaskCenterState(
+    page,
+    () => anyVisible(page, selectors),
+    effectiveTimeoutMs,
+    "filter-controls"
+  ).catch(() => {
+    throw new Error(
+      `Timed out waiting ${effectiveTimeoutMs}ms for the Task Type filter controls: ` +
+      selectors.join(", ")
+    );
+  });
+}
+
+async function waitForTaskCenterState(page, predicate, timeoutMs, phase) {
+  const startedAt = Date.now();
+  let slowLoadNoticeShown = false;
+  await waitFor(async () => {
+    if (isPageClosed(page)) {
+      throw new Error(`Task Center browser page closed during ${phase}.`);
+    }
+
+    if (!slowLoadNoticeShown && Date.now() - startedAt >= 45000) {
+      slowLoadNoticeShown = true;
+      log("Task Center is still loading; continuing to wait.", {
+        phase,
+        timeoutMs,
+        url: page.url(),
+      });
+      await showAutomationBadge(page, {
+        title: "SAP BTP PO Decision 自动化",
+        message: "SAP Task Center 页面加载较慢，执行器仍在等待，请稍候",
+        details: {
+          phase: "task-center-slow-load",
+        },
+      }).catch(() => {});
+    }
+
+    return await predicate();
+  }, timeoutMs, 500);
+}
+
+async function isTaskCenterSurfaceReady(page) {
+  if (await anyVisible(page, TASK_CENTER_READY_SELECTORS)) {
+    return true;
+  }
+
+  if (!page.url().includes("taskcenter-display")) {
+    return false;
+  }
+
+  const bodyText = (await readAllBodySnippet(page, 3000)).toLowerCase();
+  return (
+    bodyText.includes("task type") ||
+    bodyText.includes("adapt filters") ||
+    bodyText.includes("search by task title") ||
+    /\btasks\s*\(\d+\)/i.test(bodyText)
+  );
+}
+
+function isTaskCenterShellOnly(debugInfo) {
+  const url = String(debugInfo?.url || "");
+  const title = String(debugInfo?.title || "").toLowerCase();
+  const bodyText = String(
+    debugInfo?.allBodyTextSnippet || debugInfo?.bodyTextSnippet || ""
+  ).toLowerCase();
+  if (!url.includes("taskcenter-display") || !title.includes("task center")) {
+    return false;
+  }
+  return !(
+    bodyText.includes("task type") ||
+    bodyText.includes("adapt filters") ||
+    bodyText.includes("search by task title") ||
+    /\btasks\s*\(\d+\)/i.test(bodyText)
+  );
+}
+
+async function recoverTaskCenterReadyFromShell(page, timeoutMs) {
+  const recoveryTimeoutMs = Math.min(
+    normalizeTaskCenterLoadTimeoutMs(timeoutMs),
+    90000
+  );
+  log("Task Center remained on the shell; reloading once.", {
+    url: page.url(),
+    recoveryTimeoutMs,
+  });
+  await showAutomationBadge(page, {
+    title: "SAP BTP PO Decision 自动化",
+    message: "Task Center 内层页面未响应，正在自动刷新恢复",
+    details: {
+      phase: "task-center-recovery",
+    },
+  }).catch(() => {});
+  await page.reload({
+    waitUntil: "domcontentloaded",
+    timeout: Math.min(recoveryTimeoutMs, 60000),
+  }).catch(() => {});
+  await pageWait(page, 1500);
+
+  return await waitForTaskCenterState(
+    page,
+    () => isTaskCenterSurfaceReady(page),
+    recoveryTimeoutMs,
+    "recovery"
+  ).then(() => true).catch(() => false);
 }
 
 async function waitForOpenInAppReady(page, timeoutMs) {
@@ -3291,8 +3432,33 @@ async function readBodySnippet(page) {
   }
 }
 
+async function readAllBodySnippet(page, maxLength = 1200) {
+  if (!page) return "";
+
+  const snippets = [];
+  for (const target of listSearchTargets(page)) {
+    try {
+      const text = normalizeSnippet(await target.locator("body").innerText(), maxLength);
+      if (text && !snippets.includes(text)) {
+        snippets.push(text);
+      }
+    } catch {
+      // A frame can be replaced while SAP UI5 is booting; keep reading the others.
+    }
+  }
+  return normalizeSnippet(snippets.join(" | "), maxLength);
+}
+
 function normalizeSnippet(text, maxLength) {
   return String(text || "").replace(/\s+/g, " ").trim().slice(0, maxLength);
+}
+
+function normalizeTaskCenterLoadTimeoutMs(value) {
+  const parsed = Number(value);
+  if (Number.isFinite(parsed) && parsed > 0) {
+    return Math.max(60000, Math.floor(parsed));
+  }
+  return DEFAULT_TASK_CENTER_LOAD_TIMEOUT_MS;
 }
 
 async function safeTitle(page) {
@@ -3507,6 +3673,8 @@ function buildHealthPayload() {
       browser: config.browser,
       headless: config.headless,
       slowMo: config.slowMo,
+      navigationTimeoutMs: config.navigationTimeoutMs,
+      taskCenterLoadTimeoutMs: config.taskCenterLoadTimeoutMs,
       staySignedInAction: config.staySignedInAction,
       moduleVersion,
       moduleSource,

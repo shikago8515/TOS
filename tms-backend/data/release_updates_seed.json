@@ -1,5 +1,25 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.43-fixed-xinlongtai-origin-remark-and-preview-pdf",
+    "version": "1.0.0-beta.3.43",
+    "releaseDate": "2026-07-10",
+    "category": "fixed",
+    "pageName": "YUEN TAI+XO 自动化",
+    "pagePath": "/web-automation/scenarios/xinlongtai-shipping-automation",
+    "title": "修复批量 remark 偶发漏填并加快 Preview PDF 保存",
+    "description": "Statement On Origin 与 Packing List Notes 改为真实失焦提交、双字段稳定回读和最多三次重试，未完整保存时明确记录缺失字段，不再误报成功；View PDF 打开同页弹窗后立即识别 iframe 并保存 PDF，取消每个 PO 最长十秒的无效 popup 等待。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.43-improved-sap-btp-task-center-loading",
+    "version": "1.0.0-beta.3.43",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "SAP BTP PO Decision 自动化",
+    "pagePath": "/web-automation",
+    "title": "增强 Task Center 慢加载识别与自动恢复",
+    "description": "Task Center 使用独立的三分钟加载超时，兼容旧控件 ID、Task Type 标签控件和 Task Title 搜索框；页面只加载外壳时自动刷新恢复，并在慢加载期间持续展示等待状态，避免过早判定失败。"
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.42",
     "version": "1.0.0-beta.3.42",
     "releaseDate": "2026-07-10",
