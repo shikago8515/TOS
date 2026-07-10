@@ -358,6 +358,125 @@ WOMEN'S KNITTED TEE SHIRT,MAIN MATERIAL:94% COTTON 6% ELASTANE
 )
 
 
+ADIDAS_PACKING_PAGE_WITH_EMPTY_THEN_NEXT_DESCRIPTION = PackingExtractedPage(
+    text="""
+TMS FASHION (H.K.) LIMITED Invoice Number
+10-04-26-0442
+PO Details
+PO No PO Line Working No A r t i c l e Article Description M o d e l Model Name Market PO Category Brand QTY C t n Net Net Net Gross Vol Vol Wt
+Aggregator No No Number Count
+0901888473 1 RC2610OW003 KX1875 F B T T L O O S E ZQ429 F B T T 0305844058 ORIGINALS ADIDAS 216 10 104.850 108.100 119.800 0.784 0.000
+MAROON LOOSE
+Sourcing Size/Manufacturing Size HTS Description Quota Category Quantity
+32,36,40,44,28,48 620240100019 TEXTILE MAN-MADE WOMAN RAINCOAT,NOT EXCEEDING 1KG 216
+Goods Description
+PO No PO Line Working No A r t i c l e Article Description M o d e l Model Name Market PO Category Brand QTY C t n Net Net Net Gross Vol Vol Wt
+Aggregator No No Number Count
+0901888477 1 RC2610OW003 KX1873 F B T T L O O S E ZQ429 F B T T 0305844056 ORIGINALS ADIDAS 100 5 48.500 50.000 55.850 0.392 0.000
+GRETWO LOOSE
+Sourcing Size/Manufacturing Size HTS Description Quota Category Quantity
+36,40,32,44,28,48 620240100019 TEXTILE MAN-MADE WOMAN RAINCOAT,NOT EXCEEDING 1KG 100
+Goods Description
+WOMEN'S WOVEN JACKET,SHELL 100% POLYAMIDE, LINING 100% POLYESTER(100% RECYCLED)
+Total Quantity 316
+""",
+    tables=[
+        [
+            [
+                "PO No",
+                "PO Line\nAggregator",
+                "Working No",
+                "A r t i c l e\nNo",
+                "Article Description",
+                "M o d e l\nNo",
+                "Model Name",
+                "Market PO\nNumber",
+                "Category",
+                "Brand",
+                "QTY",
+                "C t n\nCount",
+            ],
+            [
+                "0901888473",
+                "1",
+                "RC2610OW003",
+                "KX1875",
+                "F B T T L O O S E\nMAROON",
+                "ZQ429",
+                "F B T T\nLOOSE",
+                "0305844058",
+                "ORIGINALS",
+                "ADIDAS",
+                "216",
+                "10",
+            ],
+        ],
+        [
+            [
+                "Sourcing Size/Manufacturing Size",
+                "HTS",
+                "Description",
+                "Quota Category",
+                "Quantity",
+            ],
+            [
+                "32,36,40,44,28,48",
+                "620240100019",
+                "TEXTILE MAN-MADE WOMAN RAINCOAT,NOT EXCEEDING 1KG",
+                "",
+                "216",
+            ],
+        ],
+        [
+            [
+                "PO No",
+                "PO Line\nAggregator",
+                "Working No",
+                "A r t i c l e\nNo",
+                "Article Description",
+                "M o d e l\nNo",
+                "Model Name",
+                "Market PO\nNumber",
+                "Category",
+                "Brand",
+                "QTY",
+                "C t n\nCount",
+            ],
+            [
+                "0901888477",
+                "1",
+                "RC2610OW003",
+                "KX1873",
+                "F B T T L O O S E\nGRETWO",
+                "ZQ429",
+                "F B T T\nLOOSE",
+                "0305844056",
+                "ORIGINALS",
+                "ADIDAS",
+                "100",
+                "5",
+            ],
+        ],
+        [
+            [
+                "Sourcing Size/Manufacturing Size",
+                "HTS",
+                "Description",
+                "Quota Category",
+                "Quantity",
+            ],
+            [
+                "36,40,32,44,28,48",
+                "620240100019",
+                "TEXTILE MAN-MADE WOMAN RAINCOAT,NOT EXCEEDING 1KG",
+                "",
+                "100",
+            ],
+        ],
+    ],
+)
+
+
 CHINA_PERU_FTA_TEXT = """
 CERTIFICATE OF ORIGIN
 Form for China-Peru FTA
@@ -978,6 +1097,21 @@ class DraftPackingCompareModuleTests(unittest.TestCase):
         self.assertEqual(record.hs_code, "610230900000")
         self.assertEqual(record.goods_description, "")
         self.assertTrue(any("Goods Description" in issue for issue in record.issues))
+
+    def test_parse_packing_pages_does_not_copy_next_po_description_to_empty_goods(self):
+        records = self.module.parse_packing_pages([ADIDAS_PACKING_PAGE_WITH_EMPTY_THEN_NEXT_DESCRIPTION])
+
+        self.assertEqual(len(records), 2)
+        first, second = records
+        self.assertEqual(first.po_number, "0901888473")
+        self.assertEqual(first.goods_description, "")
+        self.assertTrue(any("Goods Description" in issue for issue in first.issues))
+        self.assertEqual(second.po_number, "0901888477")
+        self.assertEqual(
+            second.goods_description,
+            "WOMEN'S WOVEN JACKET,SHELL 100% POLYAMIDE,LINING 100% POLYESTER(100% RECYCLED)",
+        )
+        self.assertFalse(any("Goods Description" in issue for issue in second.issues))
 
     def test_parse_packing_pages_reads_adidas_goods_description_without_market_po(self):
         records = self.module.parse_packing_pages([ADIDAS_PACKING_PAGE_WITH_DESCRIPTIONS])

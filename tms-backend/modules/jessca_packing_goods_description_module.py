@@ -43,10 +43,10 @@ class PackingGoodsDescriptionCheckRow:
 class JesscaPackingGoodsDescriptionModule:
     """检测 Packing List PDF 中每条 PO Details 的 Goods Description 是否为空。"""
 
-    OUTPUT_SHEET = "检测结果"
+    ISSUE_SHEET = "缺失货描PO"
+    DETAIL_SHEET = "全部PO明细"
     HEADERS = [
         "状态",
-        "问题说明",
         "源 PDF",
         "Invoice No",
         "页码",
@@ -58,6 +58,7 @@ class JesscaPackingGoodsDescriptionModule:
         "Cartons",
         "HTS",
         "Goods Description",
+        "问题说明",
     ]
 
     def __init__(self, packing_parser: DraftPackingCompareModule | None = None) -> None:
@@ -171,19 +172,53 @@ class JesscaPackingGoodsDescriptionModule:
         output_path: Path,
     ) -> None:
         workbook = openpyxl.Workbook()
-        worksheet = workbook.active
-        worksheet.title = self.OUTPUT_SHEET
+        issue_worksheet = workbook.active
+        issue_worksheet.title = self.ISSUE_SHEET
+        detail_worksheet = workbook.create_sheet(self.DETAIL_SHEET)
+
+        sorted_rows = sorted(rows, key=self._row_sort_key)
+        issue_rows = [row for row in sorted_rows if row.status != STATUS_OK]
         thin_border = create_thin_border()
-        header_fill = PatternFill(start_color="FF4472C4", end_color="FF4472C4", fill_type="solid")
-        ok_fill = PatternFill(start_color="FFDDFFDD", end_color="FFDDFFDD", fill_type="solid")
-        issue_fill = PatternFill(start_color="FFFFDDDD", end_color="FFFFDDDD", fill_type="solid")
-        warning_fill = PatternFill(start_color="FFFFFFCC", end_color="FFFFFFCC", fill_type="solid")
+        fills = {
+            "header": PatternFill(start_color="FF4472C4", end_color="FF4472C4", fill_type="solid"),
+            STATUS_OK: PatternFill(start_color="FFDDFFDD", end_color="FFDDFFDD", fill_type="solid"),
+            STATUS_MISSING: PatternFill(start_color="FFFFDDDD", end_color="FFFFDDDD", fill_type="solid"),
+            STATUS_UNRECOGNIZED: PatternFill(start_color="FFFFFFCC", end_color="FFFFFFCC", fill_type="solid"),
+        }
+
+        self._write_rows_sheet(
+            issue_worksheet,
+            issue_rows,
+            "Packing List Goods Description 缺失货描 PO",
+            thin_border,
+            fills,
+            empty_message="未发现 Goods Description 缺失",
+        )
+        self._write_rows_sheet(
+            detail_worksheet,
+            sorted_rows,
+            "Packing List Goods Description 全部 PO 明细",
+            thin_border,
+            fills,
+        )
+        workbook.save(output_path)
+        workbook.close()
+
+    def _write_rows_sheet(
+        self,
+        worksheet: openpyxl.worksheet.worksheet.Worksheet,
+        rows: list[PackingGoodsDescriptionCheckRow],
+        title: str,
+        thin_border: Any,
+        fills: dict[str, PatternFill],
+        empty_message: str = "",
+    ) -> None:
 
         worksheet.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(self.HEADERS))
         title_cell = worksheet.cell(
             row=1,
             column=1,
-            value=f"Packing List Goods Description 检测结果 - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+            value=f"{title} - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
         )
         title_cell.font = Font(size=14, bold=True, color="FF1F2937")
         title_cell.alignment = Alignment(horizontal="left", vertical="center")
@@ -192,14 +227,20 @@ class JesscaPackingGoodsDescriptionModule:
         for column_index, header in enumerate(self.HEADERS, start=1):
             cell = worksheet.cell(row=2, column=column_index, value=header)
             cell.font = Font(bold=True, color="FFFFFFFF", size=11)
-            cell.fill = header_fill
+            cell.fill = fills["header"]
             cell.border = thin_border
             cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+        if not rows and empty_message:
+            worksheet.merge_cells(start_row=3, start_column=1, end_row=3, end_column=len(self.HEADERS))
+            empty_cell = worksheet.cell(row=3, column=1, value=empty_message)
+            empty_cell.font = Font(bold=True, color="FF166534")
+            empty_cell.alignment = Alignment(horizontal="center", vertical="center")
+            worksheet.row_dimensions[3].height = 24
 
         for row_index, row in enumerate(rows, start=3):
             values = [
                 row.status,
-                row.issue_detail,
                 row.source_pdf,
                 row.invoice_number,
                 row.page_number,
@@ -211,36 +252,39 @@ class JesscaPackingGoodsDescriptionModule:
                 row.cartons,
                 row.hs_code,
                 row.goods_description,
+                row.issue_detail,
             ]
+            row_fill = fills.get(row.status)
             for column_index, value in enumerate(values, start=1):
                 cell = worksheet.cell(row=row_index, column=column_index, value=value)
                 cell.border = thin_border
                 cell.alignment = Alignment(
-                    horizontal="left" if column_index in {2, 3, 13} else "center",
+                    horizontal="left" if column_index in {2, 12, 13} else "center",
                     vertical="center",
-                    wrap_text=column_index in {2, 3, 13},
+                    wrap_text=column_index in {2, 12, 13},
                 )
+                if row.status != STATUS_OK and row_fill:
+                    cell.fill = row_fill
+                elif column_index == 1 and row_fill:
+                    cell.fill = row_fill
                 if column_index == 1:
-                    cell.fill = (
-                        ok_fill
-                        if row.status == STATUS_OK
-                        else issue_fill
-                        if row.status == STATUS_MISSING
-                        else warning_fill
-                    )
                     cell.font = Font(bold=True)
 
         self._adjust_column_widths(worksheet)
+        worksheet.auto_filter.ref = f"A2:{openpyxl.utils.get_column_letter(len(self.HEADERS))}{max(2, worksheet.max_row)}"
         worksheet.freeze_panes = "A3"
-        workbook.save(output_path)
-        workbook.close()
+
+    @staticmethod
+    def _row_sort_key(row: PackingGoodsDescriptionCheckRow) -> tuple[str, int, str]:
+        page_number = row.page_number if row.page_number is not None else 10**9
+        return (row.source_pdf.lower(), page_number, row.po_number)
 
     def _adjust_column_widths(self, worksheet: openpyxl.worksheet.worksheet.Worksheet) -> None:
         widths = {
             1: 12,
-            2: 28,
-            3: 34,
-            4: 18,
+            2: 34,
+            3: 18,
+            4: 10,
             5: 10,
             6: 16,
             7: 18,
@@ -248,8 +292,8 @@ class JesscaPackingGoodsDescriptionModule:
             9: 16,
             10: 12,
             11: 12,
-            12: 18,
-            13: 72,
+            12: 72,
+            13: 28,
         }
         for column_index, width in widths.items():
             worksheet.column_dimensions[openpyxl.utils.get_column_letter(column_index)].width = width
