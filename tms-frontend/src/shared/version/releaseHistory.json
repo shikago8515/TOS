@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.38",
+    "version": "1.0.0-beta.3.38",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.38",
+    "description": "Release v1.0.0-beta.3.38. Channel: beta.3. Commit: a30fdcf26b1ec6ac644b9f74177aae0809ca28d2. Release notes: 添加 Jessica Packing Goods Description 检测."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.37",
     "version": "1.0.0-beta.3.37",
     "releaseDate": "2026-07-10",

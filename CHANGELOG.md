@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.38](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.37...v1.0.0-beta.3.38) (2026-07-10)
+
+### Features
+
+* 添加 Jessica Packing Goods Description 检测 ([4ffc9e7](http://172.16.48.208:3001/luenthai-ai/TOS/commit/4ffc9e7d343729b5ea3cc07a02185454161311fd))
+
 ## [1.0.0-beta.3.37](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.36...v1.0.0-beta.3.37) (2026-07-10)
 
 ### Bug Fixes
