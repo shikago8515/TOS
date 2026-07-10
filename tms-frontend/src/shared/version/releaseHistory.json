@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.43-fixed-packing-list-approval-without-ok",
+    "version": "1.0.0-beta.3.43",
+    "releaseDate": "2026-07-10",
+    "category": "fixed",
+    "pageName": "Packing List 下载",
+    "pagePath": "/web-automation/scenarios/packing-list-auto-download",
+    "title": "修复批量箱单直接签核后未继续下载",
+    "description": "点击 Approve 后同时支持两种有效签核结果：出现确认弹窗时点击 Ok；系统直接完成签核、未出现 Ok 时，确认 Approve 操作已消失且详情/PDF 页面恢复后继续下载。避免把 approval-ok-button-not-present 误判为全部批次失败。"
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.43-fixed-xinlongtai-origin-remark-and-preview-pdf",
     "version": "1.0.0-beta.3.43",
     "releaseDate": "2026-07-10",
