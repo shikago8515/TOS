@@ -1,13 +1,12 @@
 {
-  "version": "1.0.0-beta.3.34",
+  "version": "1.0.0-beta.3.35",
   "date": "2026-07-10",
-  "noticeId": "2026-07-10-v1.0.0-beta.3.34",
+  "noticeId": "2026-07-10-v1.0.0-beta.3.35",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "统一Excel处理页按钮排序",
-    "添加 iPlex 异常清单输出"
+    "修复 Ticket 与 Shipping 自动化流程"
   ],
   "modules": [],
   "sections": []
