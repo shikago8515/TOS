@@ -43,6 +43,7 @@ import {
   assertValidXinlongtaiWorkbookRows,
   parseXinlongtaiBusinessDate,
 } from "./xinlongtai-workbook-validation.mjs";
+import { fillLocatorAndVerify } from "./modules/shared/idempotent-actions.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -4272,7 +4273,10 @@ async function fillShipmentPoNumber(dialog, poNo) {
     .locator('input[name="poNum"], input[name="poNumbers"]')
     .first();
   await poInput.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
-  await poInput.fill(normalizedPoNo);
+  await fillLocatorAndVerify(poInput, normalizedPoNo, {
+    label: `Shipment Scan PO No ${normalizedPoNo}`,
+    timeoutMs: config.navigationTimeoutMs,
+  });
   await poInput.press("Tab").catch(() => {});
   await dialogPause(dialog, 250);
   log("Entered PO No.", { poNo: normalizedPoNo });
@@ -4991,8 +4995,10 @@ async function openChangeEquipmentIdDialog(page, poNo, shipmentScanAction = "Rem
 
 async function fillChangeEquipmentIdDialog(dialog, changeEquipmentId) {
   const input = dialog.locator('input[type="text"], textarea').first();
-  await input.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
-  await input.fill(String(changeEquipmentId || "").trim());
+  await fillLocatorAndVerify(input, String(changeEquipmentId || "").trim(), {
+    label: "Change Equipment ID",
+    timeoutMs: config.navigationTimeoutMs,
+  });
   log("Entered change equipment ID.", {
     changeEquipmentId: String(changeEquipmentId || "").trim(),
   });
@@ -5514,15 +5520,19 @@ async function getVisibleCreateShipmentDialogInfo(page) {
 
 async function clearCreateShipmentPoNumber(dialog) {
   const poInput = dialog.locator('input[name="poNum"]').first();
-  await poInput.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
-  await poInput.fill("");
+  await fillLocatorAndVerify(poInput, "", {
+    label: "Create Shipment PO Numbers",
+    timeoutMs: config.navigationTimeoutMs,
+  });
   log("Cleared Create Shipment PO Numbers.");
 }
 
 async function fillCreateShipmentBrowseDays(dialog, value) {
   const browseDaysInput = dialog.locator('input[name="executionDateDays"]').first();
-  await browseDaysInput.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
-  await browseDaysInput.fill(String(value || "").trim());
+  await fillLocatorAndVerify(browseDaysInput, String(value || "").trim(), {
+    label: "Create Shipment Browse Days",
+    timeoutMs: config.navigationTimeoutMs,
+  });
   log("Entered Create Shipment Browse Days.", {
     executionDateDays: String(value || "").trim(),
   });
@@ -5530,8 +5540,10 @@ async function fillCreateShipmentBrowseDays(dialog, value) {
 
 async function fillCreateShipmentEquipmentId(dialog, changeEquipmentId) {
   const equipmentInput = dialog.locator('input[name="EquipmentJM"]').first();
-  await equipmentInput.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
-  await equipmentInput.fill(String(changeEquipmentId || "").trim());
+  await fillLocatorAndVerify(equipmentInput, String(changeEquipmentId || "").trim(), {
+    label: "Create Shipment equipment number",
+    timeoutMs: config.navigationTimeoutMs,
+  });
   log("Entered Create Shipment equipment number.", {
     changeEquipmentId: String(changeEquipmentId || "").trim(),
   });
@@ -5989,7 +6001,10 @@ async function applyCreateShipmentInvoiceNumber(page, createShipmentBatch) {
     .first();
   const filledBySelector = await isLocatorVisible(invoiceInput, 1500).then(async (visible) => {
     if (!visible) return false;
-    await invoiceInput.fill(invoiceNumber);
+    await fillLocatorAndVerify(invoiceInput, invoiceNumber, {
+      label: "Create Shipment Invoice Number",
+      timeoutMs: config.navigationTimeoutMs,
+    });
     return true;
   }).catch(() => false);
   const filled = filledBySelector
@@ -6401,7 +6416,7 @@ async function fillCreateShipmentInputByLabel(page, labels, value) {
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
     input.blur();
-    return true;
+    return String(input.value || "") === String(rawValue || "");
 
     function findVisibleControlsForLabel(labelElement, selector, count) {
       const labelRect = labelElement.getBoundingClientRect();

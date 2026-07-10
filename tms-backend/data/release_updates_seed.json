@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.43-improved-idempotent-pdf-workflows",
+    "version": "1.0.0-beta.3.43",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Infor Nexus 自动化",
+    "pagePath": "/web-automation",
+    "title": "增强批量填写与 PDF 下载的幂等状态确认",
+    "description": "新龙泰、Packing List、TC INV、XO TC INV、PO 自动下载统一按后置状态判断是否进入下一步：关键输入连续回读稳定后才提交，Approve 签核串行并确认完成，PDF 必须通过有效文件校验；批量任务在成功、失败和异常路径都会关闭临时弹窗页，并保留断点结果，降低数百条任务长时间运行时的状态串扰与资源累积。"
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.43-fixed-packing-list-approval-without-ok",
     "version": "1.0.0-beta.3.43",
     "releaseDate": "2026-07-10",

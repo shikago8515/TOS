@@ -3,6 +3,7 @@ import path from "node:path";
 import { inflateSync, unzipSync } from "node:zlib";
 import { downloadPackingManifestPdfByDetailRequest } from "./detail-request.mjs";
 import { showPackingListAutomationBadge } from "./progress-overlay.mjs";
+import { fillLocatorAndVerify, verifyLocatorValueStable } from "../shared/idempotent-actions.mjs";
 
 const DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36 Edg/149.0.0.0";
 const INFORNEXUS_LOGIN_PATH = "/en/trade/login.jsp";
@@ -1503,6 +1504,7 @@ async function processPackingManifestGroupsWithConcurrency(options) {
   const workerCount = Math.max(1, Math.min(downloadConcurrency, groups.length));
   const orderedResults = new Array(groups.length);
   const activeWorkers = new Map();
+  const approvalQueue = createPackingManifestApprovalQueue();
   let nextGroupIndex = 0;
   let persistQueue = Promise.resolve();
 
@@ -1666,6 +1668,7 @@ async function processPackingManifestGroupsWithConcurrency(options) {
 
         const result = await processPackingManifestGroup({
           activeRun,
+          approvalQueue,
           config,
           context,
           downloadDirectory,
@@ -1756,6 +1759,7 @@ async function reportPackingManifestGroupBatchProgress(options) {
 async function processPackingManifestGroup(options) {
   const {
     activeRun,
+    approvalQueue = null,
     config,
     context,
     downloadDirectory,
@@ -1803,6 +1807,7 @@ async function processPackingManifestGroup(options) {
   for (let poIndex = 0; poIndex < poNumbers.length; poIndex += 1) {
     const poNumber = String(poNumbers[poIndex] || "").trim();
     if (!poNumber) continue;
+    let attemptDetailPage = null;
 
     updateProgress({
       phase: "搜索箱单",
@@ -2060,6 +2065,7 @@ async function processPackingManifestGroup(options) {
         currentPoNumbers: [poNumber],
       });
       const detailPage = openResult.page || page;
+      attemptDetailPage = detailPage;
       await showProgressBadge(detailPage, `已搜到 PO ${poNumber}，准备点击 Approve`, {
         phase: "approve-packing-list",
         no,
@@ -2078,6 +2084,7 @@ async function processPackingManifestGroup(options) {
         browserUrl: detailPage.url(),
       });
       const downloadResult = await downloadPackingManifestPdfForGroup({
+        approvalQueue,
         config,
         downloadDirectory,
         detailUrl: linkInfo.href,
@@ -2130,6 +2137,15 @@ async function processPackingManifestGroup(options) {
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error || "");
+      if (isPackingManifestSessionExpiredError(message)) {
+        log("Packing List session expired; stopping workers at the latest checkpoint.", {
+          runId: activeRun.runId,
+          no,
+          poNumber,
+          message,
+        });
+        throw error;
+      }
       const page = pageRef?.current;
       const debugSnapshot = page && !page.isClosed()
         ? await writePackingManifestDebugSnapshot({
@@ -2170,6 +2186,13 @@ async function processPackingManifestGroup(options) {
           currentPoIndex: poIndex + 1,
           totalPoCount: poNumbers.length,
         });
+      }
+    } finally {
+      const workerPage = pageRef?.current;
+      if (attemptDetailPage
+        && attemptDetailPage !== workerPage
+        && !attemptDetailPage.isClosed?.()) {
+        await attemptDetailPage.close().catch(() => {});
       }
     }
   }
@@ -3697,8 +3720,14 @@ function isRecoverableNavigationError(message) {
     .test(String(message || ""));
 }
 
+function isPackingManifestSessionExpiredError(message) {
+  return /Infor Nexus.*login session expired|login session expired|登录会话.*失效|进入登录页/i
+    .test(String(message || ""));
+}
+
 async function downloadPackingManifestPdfForGroup(options) {
   const {
+    approvalQueue = null,
     config,
     downloadDirectory,
     detailUrl = "",
@@ -3712,9 +3741,12 @@ async function downloadPackingManifestPdfForGroup(options) {
   const filePath = path.join(downloadDirectory, fileName);
   let downloadPage = page;
   let context = downloadPage.context();
+  let popup = null;
   const absoluteDetailUrl = detailUrl
     ? new URL(detailUrl, downloadPage.url()).toString()
     : "";
+
+  try {
 
   if (absoluteDetailUrl && isPackingManifestResultsUrl(downloadPage.url())) {
     downloadPage = await openPackingManifestDetailByUrl(downloadPage, {
@@ -3729,7 +3761,9 @@ async function downloadPackingManifestPdfForGroup(options) {
     throw new Error(`PackingManifest detail page was not opened; refusing to look for View PDF on the results page: ${absoluteDetailUrl || "missing detail url"}`);
   }
 
-  const approvalResult = await ensurePackingManifestApproval(downloadPage, config);
+  const approvalResult = approvalQueue?.runExclusive
+    ? await approvalQueue.runExclusive(() => ensurePackingManifestApproval(downloadPage, config))
+    : await ensurePackingManifestApproval(downloadPage, config);
   if (!approvalResult.approved) {
     throw new Error(`箱单详情页未完成可验证的 Approve，已停止下载 PDF。原因：${approvalResult.source || "approval-not-verified"}`);
   }
@@ -3776,7 +3810,7 @@ async function downloadPackingManifestPdfForGroup(options) {
   const viewPdfItem = await openPackingManifestViewPdfMenuItem(downloadPage, config);
   const popupPromise = downloadPage.waitForEvent("popup", { timeout: 8000 }).catch(() => null);
   await viewPdfItem.click({ timeout: Math.min(config.navigationTimeoutMs, 8000) });
-  const popup = await popupPromise;
+  popup = await popupPromise;
   if (popup) {
     await popup.waitForLoadState("domcontentloaded", { timeout: config.navigationTimeoutMs }).catch(() => {});
   }
@@ -3840,6 +3874,11 @@ async function downloadPackingManifestPdfForGroup(options) {
   }
 
   throw new Error("已点击 View PDF，但未能捕获 PDF 下载、PDF 响应或可保存的 PDF 地址。");
+  } finally {
+    if (popup && popup !== downloadPage && !popup.isClosed?.()) {
+      await popup.close().catch(() => {});
+    }
+  }
 }
 
 async function ensurePackingManifestApproval(page, config) {
@@ -3931,6 +3970,37 @@ async function ensurePackingManifestApproval(page, config) {
   }
 
   return lastResult;
+}
+
+export function createPackingManifestApprovalQueue() {
+  let tail = Promise.resolve();
+  let pendingCount = 0;
+
+  return {
+    async runExclusive(task) {
+      const queuedAt = Date.now();
+      const previous = tail;
+      let release = () => {};
+      tail = new Promise((resolve) => {
+        release = resolve;
+      });
+      pendingCount += 1;
+      await previous;
+      pendingCount = Math.max(0, pendingCount - 1);
+      try {
+        const result = await task();
+        return {
+          ...result,
+          queueWaitMs: Date.now() - queuedAt,
+        };
+      } finally {
+        release();
+      }
+    },
+    get pendingCount() {
+      return pendingCount;
+    },
+  };
 }
 
 async function waitForPackingManifestApprovalVerified(page, config) {
@@ -4140,6 +4210,50 @@ async function clickPackingManifestApproveButtonInRoot(page, root) {
   };
   page.once("dialog", dialogHandler);
   try {
+    const locatorCandidates = [
+      {
+        label: "signDoc-input",
+        locator: root.locator('input[type="button"][value="Approve"][onclick*="signDoc"], input[type="submit"][value="Approve"][onclick*="signDoc"]'),
+      },
+      {
+        label: "styled-approve-input",
+        locator: root.locator('input[type="button"][value="Approve"].styledActionButton, input[type="submit"][value="Approve"].styledActionButton'),
+      },
+      {
+        label: "approve-role-button",
+        locator: root.getByRole("button", { name: /^Approve$/i }),
+      },
+    ];
+    for (const candidate of locatorCandidates) {
+      const count = Math.min(await candidate.locator.count().catch(() => 0), 8);
+      for (let index = 0; index < count; index += 1) {
+        const locator = candidate.locator.nth(index);
+        const visible = await locator.isVisible({ timeout: 300 }).catch(() => false);
+        const enabled = await locator.isEnabled({ timeout: 300 }).catch(() => false);
+        if (!visible || !enabled) {
+          continue;
+        }
+        try {
+          await locator.scrollIntoViewIfNeeded({ timeout: 1000 }).catch(() => {});
+          await locator.click({ timeout: 3500 });
+          return {
+            clicked: true,
+            found: true,
+            source: `approve-playwright-click:${candidate.label}`,
+          };
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error || "");
+          if (isRecoverableNavigationError(message)) {
+            return {
+              clicked: true,
+              found: true,
+              source: `approve-playwright-navigation:${candidate.label}`,
+            };
+          }
+        }
+      }
+    }
+
     return await root.evaluate(() => {
       const candidates = Array.from(document.querySelectorAll('input[type="button"], button'))
         .map((element) => {
@@ -4464,6 +4578,7 @@ function withPackingManifestApprovalInfo(result, approvalResult) {
     approvalClicked: Boolean(approvalResult?.clicked),
     approvalVerified: Boolean(approvalResult?.approved),
     approvalAttempts: Number(approvalResult?.attempts || 0),
+    approvalQueueWaitMs: Number(approvalResult?.queueWaitMs || 0),
     approvalAlreadyCompleted: Boolean(approvalResult?.alreadyApproved),
     approvalSource: approvalResult?.source || "",
     approvalOkClicked: Boolean(approvalResult?.okClicked),
@@ -5143,8 +5258,25 @@ async function fillPackingManifestPoFilter(page, input, poNumber, config) {
   await dispatchInputEvents(input);
   await commitPackingManifestPoInput(input, page);
 
-  const actualValue = await input.inputValue({ timeout: 500 })
-    .catch(() => input.evaluate((element) => element.value || "", undefined, { timeout: 600 }).catch(() => ""));
+  const poValue = await verifyLocatorValueStable(input, poNumber, {
+    label: `Packing List PO Number(s) ${poNumber}`,
+    settleMs: 80,
+    timeoutMs: 800,
+  }).catch(async () => {
+    await fillLocatorAndVerify(input, poNumber, {
+      label: `Packing List PO Number(s) ${poNumber}`,
+      settleMs: 80,
+      timeoutMs: Math.min(Number(config.navigationTimeoutMs) || 30000, 1800),
+    });
+    await dispatchInputEvents(input);
+    await commitPackingManifestPoInput(input, page);
+    return verifyLocatorValueStable(input, poNumber, {
+      label: `Packing List PO Number(s) ${poNumber}`,
+      settleMs: 80,
+      timeoutMs: 800,
+    });
+  });
+  const actualValue = poValue.actual;
   if (actualValue.trim() !== poNumber) {
     throw new Error(`箱单 PO Number(s) 输入框填入失败：期望 ${poNumber}，当前为 ${actualValue || "空值"}。`);
   }

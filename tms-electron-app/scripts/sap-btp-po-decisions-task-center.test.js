@@ -2,6 +2,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const test = require('node:test')
+const { pathToFileURL } = require('node:url')
 
 const appRoot = path.join(
   __dirname,
@@ -11,6 +12,11 @@ const appRoot = path.join(
 )
 const serverPath = path.join(appRoot, 'server.mjs')
 const configPath = path.join(appRoot, 'executor.config.json')
+const selectionPolicyPath = path.join(
+  appRoot,
+  'shared',
+  'task-type-selection-policy.mjs'
+)
 
 test('PO decision Task Center load has a dedicated slow-page timeout', () => {
   const serverSource = fs.readFileSync(serverPath, 'utf8')
@@ -44,4 +50,37 @@ test('Task Center readiness requires the inner worklist and recovers a shell-onl
   assert.match(serverSource, /recoverTaskCenterReadyFromShell/)
   assert.match(serverSource, /page\.reload\(\{/)
   assert.match(serverSource, /task-center-slow-load/)
+})
+
+test('PO decision selects every Task Type except Initiate Cancellation Request', async () => {
+  const { buildPoDecisionTaskTypeSelectionPlan } = await import(
+    pathToFileURL(selectionPolicyPath).href
+  )
+  const plan = buildPoDecisionTaskTypeSelectionPlan([
+    'Select All (2 of 5)',
+    'Handle Request',
+    'Initiate Cancellation Request',
+    'Provide Feedback',
+    'Provide Final Cost',
+    'Review Sub-Ticket Resolution',
+  ])
+
+  assert.deepEqual(plan, {
+    select: [
+      'Handle Request',
+      'Provide Feedback',
+      'Provide Final Cost',
+      'Review Sub-Ticket Resolution',
+    ],
+    deselect: ['Initiate Cancellation Request'],
+    ignored: ['Select All (2 of 5)'],
+  })
+
+  const serverSource = fs.readFileSync(serverPath, 'utf8')
+  assert.match(serverSource, /buildPoDecisionTaskTypeSelectionPlan\(optionTexts\)/)
+  assert.match(
+    serverSource,
+    /setTaskTypeOptionSelectedByText\(page, optionText, false, timeoutMs\)/
+  )
+  assert.doesNotMatch(serverSource, /preferredOptionGroups/)
 })

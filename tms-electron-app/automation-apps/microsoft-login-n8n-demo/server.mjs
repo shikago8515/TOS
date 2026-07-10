@@ -16,6 +16,10 @@ import {
   isBrowserTargetClosedError,
   recoverAuthenticatedBrowserSession,
 } from "./shared/browser-session-recovery.mjs";
+import {
+  buildPoDecisionTaskTypeSelectionPlan,
+  PO_DECISION_EXCLUDED_TASK_TYPE,
+} from "./shared/task-type-selection-policy.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1642,67 +1646,48 @@ async function selectTaskTypeOptions(page, timeoutMs) {
     "[id$='taskDefinitionFilter-popup-list-listUl']",
     "ul[role='listbox'][aria-multiselectable='true'].sapMListUl",
   ];
-  const preferredOptionGroups = [
-    ["Proceed with Request"],
-    ["Review Sub-Ticket Resolution"],
-  ];
 
   await openTaskTypePopup(page, popupListSelectors, timeoutMs);
+  const optionTexts = await collectVisibleTaskTypeOptionTexts(page);
+  const selectionPlan = buildPoDecisionTaskTypeSelectionPlan(optionTexts);
+  if (!selectionPlan.select.length || !selectionPlan.deselect.length) {
+    const debugInfo = await collectTaskTypeDebug(page);
+    throw new Error(
+      `Task Type options did not include the expected selection set and excluded type ` +
+      `${PO_DECISION_EXCLUDED_TASK_TYPE}. Plan: ${JSON.stringify(selectionPlan)}. ` +
+      `Debug: ${JSON.stringify(debugInfo)}`
+    );
+  }
 
-  let selectedOptionTexts = [];
-  try {
-    for (const optionGroup of preferredOptionGroups) {
-      const selectedOptionText = await selectPreferredTaskTypeOption(page, optionGroup);
-      selectedOptionTexts.push(selectedOptionText);
-    }
-  } catch (error) {
-    log("Falling back to the last two Task Type options.", {
-      reason: error.message,
-    });
-    selectedOptionTexts = await selectLastTaskTypeOptions(page, 2);
+  for (const optionText of selectionPlan.select) {
+    await setTaskTypeOptionSelectedByText(page, optionText, true, timeoutMs);
+  }
+  for (const optionText of selectionPlan.deselect) {
+    await setTaskTypeOptionSelectedByText(page, optionText, false, timeoutMs);
   }
 
   const verification = [];
-  for (const optionText of selectedOptionTexts) {
-    verification.push({
-      optionText,
-      selected: await isTaskTypeOptionSelectedByText(page, optionText),
-    });
+  for (const optionText of [...selectionPlan.select, ...selectionPlan.deselect]) {
+    const expectedSelected = selectionPlan.select.includes(optionText);
+    const selected = await isTaskTypeOptionSelectedByText(page, optionText);
+    verification.push({ optionText, expectedSelected, selected });
   }
-
-  if (verification.every((item) => item.selected)) {
-  return verification.filter((item) => item.selected).map((item) => item.optionText);
-}
-
-throw new Error(`Not all Task Type options were selected. Verification: ${JSON.stringify(verification)}`);
-}
-
-async function selectPreferredTaskTypeOption(page, optionTexts) {
-  for (const optionText of optionTexts) {
-    const selected = await ensureTaskTypeOptionSelectedByText(page, optionText).then(() => true).catch(() => false);
-    if (selected) {
-      return optionText;
-    }
-  }
-
-  const debugInfo = await collectTaskTypeDebug(page);
-  throw new Error(`None of the preferred Task Type options could be selected: ${optionTexts.join(", ")}. Debug: ${JSON.stringify(debugInfo)}`);
-}
-
-async function selectLastTaskTypeOptions(page, count) {
-  const optionTexts = await collectVisibleTaskTypeOptionTexts(page);
-  const fallbackTexts = optionTexts.slice(-count);
-
-  if (fallbackTexts.length < count) {
+  const mismatches = verification.filter(
+    (item) => item.selected !== item.expectedSelected
+  );
+  if (mismatches.length > 0) {
     const debugInfo = await collectTaskTypeDebug(page);
-    throw new Error(`Not enough Task Type options were visible for fallback selection. Debug: ${JSON.stringify(debugInfo)}`);
+    throw new Error(
+      `Task Type selection verification failed. Mismatches: ${JSON.stringify(mismatches)}. ` +
+      `Debug: ${JSON.stringify(debugInfo)}`
+    );
   }
 
-  for (const optionText of fallbackTexts) {
-    await ensureTaskTypeOptionSelectedByText(page, optionText);
-  }
-
-  return fallbackTexts;
+  log("Configured Task Type options except the excluded cancellation type.", {
+    selectedTaskTypes: selectionPlan.select,
+    excludedTaskTypes: selectionPlan.deselect,
+  });
+  return selectionPlan.select;
 }
 
 async function openInAppFromSearchResults(page, caseNumber, timeoutMs) {
@@ -2607,7 +2592,7 @@ function isPageClosed(page) {
   }
 }
 
-async function ensureTaskTypeOptionSelectedByText(page, optionText) {
+async function setTaskTypeOptionSelectedByText(page, optionText, selected, timeoutMs) {
   const popupListSelectors = [
     "#application-taskcenter-display-component---worklist--taskDefinitionFilter-popup-list-listUl",
     "[id$='taskDefinitionFilter-popup-list-listUl']",
@@ -2615,41 +2600,38 @@ async function ensureTaskTypeOptionSelectedByText(page, optionText) {
   ];
 
   for (let attempt = 0; attempt < 5; attempt += 1) {
-    if (await isTaskTypeOptionSelectedByText(page, optionText)) {
-      return;
-    }
-
-    await openTaskTypePopup(page, popupListSelectors).catch(() => {});
+    await openTaskTypePopup(page, popupListSelectors, timeoutMs).catch(() => {});
     const optionRoot = await findTaskTypeOptionByText(page, optionText);
     if (!optionRoot) {
       await pageWait(page, 350);
       continue;
     }
 
-    await optionRoot.click().catch(() => {});
-    const checkbox = optionRoot.locator(".sapMCbBg").first();
-    if (await checkbox.isVisible().catch(() => false)) {
-      await checkbox.click().catch(() => {});
-    }
-    await optionRoot.press(" ").catch(() => {});
-
-    const selected = await waitFor(async () => {
-      return (
-        await isTaskTypeOptionLocatorSelected(optionRoot) ||
-        await isTaskTypeSelectedInField(page, optionText)
-      );
-    }, 5000, 150).then(() => true).catch(() => false);
-
-    if (selected) {
+    const optionSelected = await isTaskTypeOptionLocatorSelected(optionRoot);
+    const fieldSelected = await isTaskTypeSelectedInField(page, optionText);
+    const currentStateMatches = selected
+      ? optionSelected || fieldSelected
+      : !optionSelected && !fieldSelected;
+    if (currentStateMatches) {
       return;
     }
 
-    await trySelectTaskTypeOptionByTyping(page, optionText).catch(() => {});
-    const selectedAfterTyping = await waitFor(async () => {
-      return await isTaskTypeSelectedInField(page, optionText);
-    }, 4000, 150).then(() => true).catch(() => false);
+    await optionRoot.scrollIntoViewIfNeeded().catch(() => {});
+    const checkbox = optionRoot.locator(".sapMCbBg, [role='checkbox']").first();
+    if (await checkbox.isVisible().catch(() => false)) {
+      await checkbox.click().catch(async () => optionRoot.click());
+    } else {
+      await optionRoot.click();
+    }
+    const changed = await waitFor(async () => {
+      const nextOptionSelected = await isTaskTypeOptionLocatorSelected(optionRoot);
+      const nextFieldSelected = await isTaskTypeSelectedInField(page, optionText);
+      return selected
+        ? nextOptionSelected || nextFieldSelected
+        : !nextOptionSelected && !nextFieldSelected;
+    }, 5000, 150).then(() => true).catch(() => false);
 
-    if (selectedAfterTyping) {
+    if (changed) {
       return;
     }
 
@@ -2657,7 +2639,10 @@ async function ensureTaskTypeOptionSelectedByText(page, optionText) {
   }
 
   const debugInfo = await collectTaskTypeDebug(page);
-  throw new Error(`Task Type option was not selected: ${optionText}. Debug: ${JSON.stringify(debugInfo)}`);
+  throw new Error(
+    `Task Type option did not reach expected state: ${optionText} => ` +
+    `${selected ? "selected" : "not selected"}. Debug: ${JSON.stringify(debugInfo)}`
+  );
 }
 
 async function isTaskTypeOptionSelectedByText(page, optionText) {
@@ -2702,7 +2687,7 @@ function normalizePoValue(value) {
 async function findTaskTypeOptionByText(page, optionText) {
   for (const target of listSearchTargets(page)) {
     const optionRoot = target
-      .locator("li.sapMMultiComboBoxItem[role='option'], li[role='option'].sapMMultiComboBoxItem")
+      .locator("li.sapMMultiComboBoxItem[role='option'], li[role='option'].sapMMultiComboBoxItem, li[role='option']")
       .filter({ hasText: optionText })
       .first();
 
@@ -2737,43 +2722,6 @@ async function openTaskTypePopup(page, popupListSelectors, timeoutMs) {
     Math.min(normalizeTaskCenterLoadTimeoutMs(timeoutMs), 60000)
   );
   await pageWait(page, 200);
-}
-
-async function trySelectTaskTypeOptionByTyping(page, optionText) {
-  const filterInputSelectors = [
-    "#application-taskcenter-display-component---worklist--taskDefinitionFilter-inner",
-    "[id$='taskDefinitionFilter-inner']",
-    "[id*='taskDefinitionFilter'] input[role='combobox']",
-    "input[name='taskDefinition']",
-    "[role='combobox'][aria-label*='Task Type']",
-    "input[aria-label*='Task Type']",
-    "xpath=//*[normalize-space()='Task Type' or normalize-space()='Task Type:']/following::*[@role='combobox' or self::input][1]",
-  ];
-  const popupListSelectors = [
-    "#application-taskcenter-display-component---worklist--taskDefinitionFilter-popup-list-listUl",
-    "[id$='taskDefinitionFilter-popup-list-listUl']",
-    "ul[role='listbox'][aria-multiselectable='true'].sapMListUl",
-  ];
-
-  await openTaskTypePopup(page, popupListSelectors);
-  const inputTarget = await firstVisibleTarget(page, filterInputSelectors);
-  if (!inputTarget) {
-    return;
-  }
-
-  const input = resolveMatchLocator(inputTarget);
-  await input.click().catch(() => {});
-  await page.keyboard.press(process.platform === "win32" ? "Control+A" : "Meta+A").catch(() => {});
-  await input.fill(optionText);
-  await pageWait(page, 250);
-
-  const optionRoot = await findTaskTypeOptionByText(page, optionText);
-  if (optionRoot) {
-    await optionRoot.click().catch(() => {});
-  }
-
-  await input.press("Enter").catch(() => {});
-  await pageWait(page, 250);
 }
 
 async function isTaskTypeSelectedInField(page, optionText) {
@@ -2865,6 +2813,7 @@ async function collectVisibleTaskTypeOptionTexts(page) {
   const popupOptionSelectors = [
     "li.sapMMultiComboBoxItem[role='option']",
     "li[role='option'].sapMMultiComboBoxItem",
+    "li[role='option']",
   ];
   const optionTexts = [];
 
@@ -2895,7 +2844,11 @@ async function isTaskTypeOptionLocatorSelected(optionRoot) {
       return true;
     }
 
-    return Boolean(node.querySelector(".sapMCbMarkChecked"));
+    if (node.querySelector(".sapMCbMarkChecked")) {
+      return true;
+    }
+    const checkbox = node.querySelector("[role='checkbox']");
+    return checkbox?.getAttribute("aria-checked") === "true";
   }).catch(() => false);
 }
 
