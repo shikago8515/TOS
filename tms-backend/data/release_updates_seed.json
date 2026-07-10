@@ -1,5 +1,55 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.33",
+    "version": "1.0.0-beta.3.33",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.33",
+    "description": "发布自动化小助手 v1.0.0-beta.3.33，包含新龙泰跨页全选与 Unreleased Bulk 交期日期写入修复。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.33-fixed-xinlongtai-select-all-pages",
+    "version": "1.0.0-beta.3.33",
+    "releaseDate": "2026-07-10",
+    "category": "fixed",
+    "pageName": "YUEN TAI+XO Shipping 自动化",
+    "pagePath": "/web-automation/scenarios/xinlongtai-shipping-automation",
+    "title": "修复 Shipment Scan 跨页全选",
+    "description": "当 Shipment Scan 右下角显示 1 - 50 of N 且总数大于 50 时，自动化会打开表头选择菜单并点击当前可见的 Select All，确保后续处理覆盖全部分页明细。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.33-fixed-unreleased-bulk-dates",
+    "version": "1.0.0-beta.3.33",
+    "releaseDate": "2026-07-10",
+    "category": "fixed",
+    "pageName": "Shipping2 Unreleased Bulk 自动化",
+    "pagePath": "/web-automation/scenarios/shipping-automation-2",
+    "title": "修复交期日期未提交",
+    "description": "PSDD 和 FPD 日期统一转换为 YYYY-MM-DD，并通过日期输入控件、键盘事件和失焦提交后重新读取校验，避免只写入原因和 Supplier Confirmed 而未修改交期。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.33-improved-helper-automation-source",
+    "version": "1.0.0-beta.3.33",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "TOS 自动化小助手",
+    "pagePath": "/settings",
+    "title": "小助手内置最新自动化源码",
+    "description": "重新构建完整离线小助手安装包和 payload，并将本次全部自动化修改同步到两台服务器。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.33-fixed-executor-not-started-message",
+    "version": "1.0.0-beta.3.33",
+    "releaseDate": "2026-07-10",
+    "category": "fixed",
+    "pageName": "网页自动化",
+    "pagePath": "/web-automation",
+    "title": "修复执行器未启动状态提示",
+    "description": "本机小助手已连接但具体执行器尚未启动时，页面现在显示执行器真实状态，并使用 3210 启动器版本判断兼容性，不再误报小助手版本无法识别。"
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.32",
     "version": "1.0.0-beta.3.32",
     "releaseDate": "2026-07-09",
