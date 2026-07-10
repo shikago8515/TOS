@@ -1,25 +1,26 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.44",
-  "tag": "v1.0.0-beta.3.44",
-  "gitSha": "9549a67c7f03a4c6f1d1d012199ac253f95975a7",
+  "version": "1.0.0-beta.3.45",
+  "tag": "v1.0.0-beta.3.45",
+  "gitSha": "2f8bb61d4ce3e31176e03ac483a3be5fed163297",
   "releaseDate": "2026-07-10",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.44",
+    "version": "1.0.0-beta.3.45",
     "date": "2026-07-10",
-    "noticeId": "2026-07-10-v1.0.0-beta.3.44",
+    "noticeId": "2026-07-10-v1.0.0-beta.3.45",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "修复 Packing List 货描缺失定位"
+      "增强批量自动化幂等执行与PDF下载",
+      "稳定箱单批量审批下载"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.44",
-    "version": "1.0.0-beta.3.44",
+    "noticeId": "v1.0.0-beta.3.45",
+    "version": "1.0.0-beta.3.45",
     "releaseDate": "2026-07-10",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +30,8 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "修复 Packing List 货描缺失定位"
+          "增强批量自动化幂等执行与PDF下载",
+          "稳定箱单批量审批下载"
         ]
       }
     ]
