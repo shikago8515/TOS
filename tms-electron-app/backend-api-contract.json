@@ -34,6 +34,8 @@
     "/api/jane/download/{filename}",
     "/api/jane/process",
     "/api/jessca/download/{filename}",
+    "/api/jessca/packing-goods-description-check/download/{filename}",
+    "/api/jessca/packing-goods-description-check/process",
     "/api/jessca/process",
     "/api/jessca/tc-inv-template/process",
     "/api/release-announcements/latest",

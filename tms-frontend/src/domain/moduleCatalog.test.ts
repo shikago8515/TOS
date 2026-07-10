@@ -39,6 +39,19 @@ describe('moduleCatalog', () => {
     })
   })
 
+  it('exposes Jessica Packing List Goods Description check as an Excel module', () => {
+    const module = getModuleById('jessca-packing-goods-description-check')
+
+    expect(module).toMatchObject({
+      group: 'jessica',
+      path: '/jessca/packing-goods-description-check',
+      routeName: 'jessca-packing-goods-description-check',
+      title: 'Packing List Goods Description 检测',
+      navLabel: 'Packing List GD 检测',
+      category: 'reconciliation',
+    })
+  })
+
   it('groups Jessica browser automation entries by business menu parent', () => {
     const shippingModule = getModuleById('shipping-automation')
     const xinlongtaiModule = getModuleById('xinlongtai-shipping-automation')

@@ -57,3 +57,23 @@ class JesscaTcInvTemplateResponse(BaseModel):
     result_download_backend_target: str = ""
     result_file: JesscaResultFile | None = None
     history_warnings: list[str] = Field(default_factory=list)
+
+
+class JesscaPackingGoodsDescriptionResponse(BaseModel):
+    success: bool
+    message: str = ""
+    logs: list[str] = Field(default_factory=list)
+    output_file: str = ""
+    file_count: int = 0
+    record_count: int = 0
+    ok_count: int = 0
+    missing_count: int = 0
+    unrecognized_count: int = 0
+    issue_count: int = 0
+    request_id: str = ""
+    history_id: str = ""
+    result_file_id: int | None = None
+    result_download_path: str = ""
+    result_download_backend_target: str = ""
+    result_file: JesscaResultFile | None = None
+    history_warnings: list[str] = Field(default_factory=list)

@@ -1,35 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.37",
-  "tag": "v1.0.0-beta.3.37",
-  "gitSha": "e9e39c68e2bcac346d00e84d1066c81bb1a4580f",
+  "version": "1.0.0-beta.3.38",
+  "tag": "v1.0.0-beta.3.38",
+  "gitSha": "a30fdcf26b1ec6ac644b9f74177aae0809ca28d2",
   "releaseDate": "2026-07-10",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.37",
+    "version": "1.0.0-beta.3.38",
     "date": "2026-07-10",
-    "noticeId": "2026-07-10-v1.0.0-beta.3.37",
-    "showPopup": false,
-    "added": [],
-    "improved": [],
-    "fixed": [
-      "修复 Ticket 登录后浏览器异常关闭"
+    "noticeId": "2026-07-10-v1.0.0-beta.3.38",
+    "showPopup": true,
+    "added": [
+      "添加 Jessica Packing Goods Description 检测"
     ],
+    "improved": [],
+    "fixed": [],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.37",
-    "version": "1.0.0-beta.3.37",
+    "noticeId": "v1.0.0-beta.3.38",
+    "version": "1.0.0-beta.3.38",
     "releaseDate": "2026-07-10",
-    "showPopup": false,
-    "level": "maintenance",
+    "showPopup": true,
+    "level": "feature",
     "title": "本次更新内容",
     "groups": [
       {
-        "title": "修复",
-        "icon": "check-circle",
+        "title": "新增",
+        "icon": "sparkles",
         "items": [
-          "修复 Ticket 登录后浏览器异常关闭"
+          "添加 Jessica Packing Goods Description 检测"
         ]
       }
     ]

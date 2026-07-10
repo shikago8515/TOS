@@ -1,7 +1,7 @@
 [
   {
-    "recordKey": "release-v1.0.0-beta.3.38-fixed-shipping2-released-bulk-dates",
-    "version": "1.0.0-beta.3.38",
+    "recordKey": "release-v1.0.0-beta.3.39-fixed-shipping2-released-bulk-dates",
+    "version": "1.0.0-beta.3.39",
     "releaseDate": "2026-07-10",
     "category": "fixed",
     "pageName": "Shipping2 Released Bulk 自动化",
@@ -10,14 +10,24 @@
     "description": "Released Bulk 的交期字段会定位并激活真实日期编辑器，将 Excel 日期统一转换为 YYYY-MM-DD，触发 input、change 与失焦提交后回读单元格校验；不再出现只写入原因和 Supplier Confirmed、但交期仍保持原值的问题。"
   },
   {
-    "recordKey": "release-v1.0.0-beta.3.38-improved-shipping-create-shipment-summary",
-    "version": "1.0.0-beta.3.38",
+    "recordKey": "release-v1.0.0-beta.3.39-improved-shipping-create-shipment-summary",
+    "version": "1.0.0-beta.3.39",
     "releaseDate": "2026-07-10",
     "category": "improved",
     "pageName": "Shipping 自动化",
     "pagePath": "/web-automation/scenarios/shipping-automation",
     "title": "增强 Create Shipment 汇总页兼容",
     "description": "Create Shipment 汇总页支持通过固定选择器和字段标签两种方式识别并填写 Issue Date、Invoice Number 与 Ex-Factory Date，同时兼容新版页面字段结构。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.38",
+    "version": "1.0.0-beta.3.38",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.38",
+    "description": "Release v1.0.0-beta.3.38. Channel: beta.3. Commit: a30fdcf26b1ec6ac644b9f74177aae0809ca28d2. Release notes: 添加 Jessica Packing Goods Description 检测."
   },
   {
     "recordKey": "release-v1.0.0-beta.3.37",

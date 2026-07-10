@@ -6,6 +6,7 @@ import DraftPackingComparePage from '../pages/draft-packing-compare/DraftPacking
 import ExcelTemplateMapperTestPage from '../pages/excel-template-mapper-test/ExcelTemplateMapperTestPage.vue'
 import IplexDualTableComparePage from '../pages/iplex-dual-table-compare/IplexDualTableComparePage.vue'
 import InfornexusAutoAddPage from '../pages/infornexus-auto-add/InfornexusAutoAddPage.vue'
+import JesscaPackingGoodsDescriptionCheckPage from '../pages/jessca-packing-goods-description-check/JesscaPackingGoodsDescriptionCheckPage.vue'
 import JesscaTcInvTemplatePage from '../pages/jessca-tc-inv-template/JesscaTcInvTemplatePage.vue'
 import JasonPdfReorderPage from '../pages/jason-pdf-reorder/JasonPdfReorderPage.vue'
 import JaneInfornexusPage from '../pages/jane-infornexus/JaneInfornexusPage.vue'
@@ -84,6 +85,15 @@ describe('router', () => {
 
     expect(route?.name).toBe('jessca-tc-inv-template')
     expect(route?.components?.default).toBe(JesscaTcInvTemplatePage)
+    expect(route?.components?.default).not.toBe(RoutePlaceholder)
+  })
+
+  it('routes Jessica Packing List Goods Description check to its real page component', async () => {
+    const { router } = await import('./router')
+    const route = router.getRoutes().find((entry) => entry.path === '/jessca/packing-goods-description-check')
+
+    expect(route?.name).toBe('jessca-packing-goods-description-check')
+    expect(route?.components?.default).toBe(JesscaPackingGoodsDescriptionCheckPage)
     expect(route?.components?.default).not.toBe(RoutePlaceholder)
   })
 
