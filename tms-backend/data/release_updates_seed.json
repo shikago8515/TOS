@@ -7,7 +7,7 @@
     "pageName": "Version Release",
     "pagePath": "/release-updates",
     "title": "Release v1.0.0-beta.3.32",
-    "description": "Release v1.0.0-beta.3.32. Channel: beta.3. Release notes: 将最新浏览器自动化源码打包进小助手和自动化模块热更新包；小助手升级到 1.0.0-beta.3.32；本地自动化执行器支持多个自动化任务独立登记运行状态."
+    "description": "Release v1.0.0-beta.3.32. Channel: beta.3. Commit: d2989e585dfb094c85942bd632661cfd3170976a. Release notes: 添加 Jessica TC INV 生成 TMS Invoice；优化浏览器自动化执行与菜单；调整 iPlex 异常列表表头."
   },
   {
     "recordKey": "release-v1.0.0-beta.3.32-improved-helper-automation-source",
@@ -50,26 +50,6 @@
     "description": "Release v1.0.0-beta.3.31. Channel: beta.3. Commit: ce7b56b6dc3fb33650a957362fefadf579b0ec8d. Release notes: 跳过过期 main 发布任务."
   },
   {
-    "recordKey": "release-v1.0.0-beta.3.31-improved-automation-concurrent-runs",
-    "version": "1.0.0-beta.3.31",
-    "releaseDate": "2026-07-09",
-    "category": "improved",
-    "pageName": "本机自动化执行器",
-    "pagePath": "/web-automation",
-    "title": "支持并发任务独立登记运行状态",
-    "description": "本机自动化执行器现在会为同时启动的任务分配独立 runId，执行进度、忙碌状态和归档文件不会互相覆盖。"
-  },
-  {
-    "recordKey": "release-v1.0.0-beta.3.31-fixed-vent-preview-page-pdf-download",
-    "version": "1.0.0-beta.3.31",
-    "releaseDate": "2026-07-09",
-    "category": "fixed",
-    "pageName": "万代 Shipping 自动化",
-    "pagePath": "/web-automation/scenarios/shipping-automation",
-    "title": "修复 Preview 详情页 PDF 下载失败",
-    "description": "万代 Shipping 在进入 Packing List Preview 详情页但没有弹出 PDF iframe 时，会自动打开 Print / PDF -> View PDF，并从 PDF 响应、浏览器下载或 PDF 预览地址中保存文件。"
-  },
-  {
     "recordKey": "release-v1.0.0-beta.3.31-improved-ticket-owner-five-minute-timeout",
     "version": "1.0.0-beta.3.31",
     "releaseDate": "2026-07-09",
@@ -88,6 +68,26 @@
     "pagePath": "/web-automation/scenarios/ticket-owner-statistics",
     "title": "优化执行记录和归档下载体验",
     "description": "统计 ticket 归属自动化继续完善浏览器内进度提示、执行记录归档和结果文件下载，让用户能更稳定地查看和复用生成结果。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.31-improved-automation-concurrent-runs",
+    "version": "1.0.0-beta.3.31",
+    "releaseDate": "2026-07-09",
+    "category": "improved",
+    "pageName": "本机自动化执行器",
+    "pagePath": "/web-automation",
+    "title": "支持并发任务独立登记运行状态",
+    "description": "本机自动化执行器现在会为同时启动的任务分配独立 runId，执行进度、忙碌状态和归档文件不会互相覆盖。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.31-fixed-vent-preview-page-pdf-download",
+    "version": "1.0.0-beta.3.31",
+    "releaseDate": "2026-07-09",
+    "category": "fixed",
+    "pageName": "万代 Shipping 自动化",
+    "pagePath": "/web-automation/scenarios/shipping-automation",
+    "title": "修复 Preview 详情页 PDF 下载失败",
+    "description": "万代 Shipping 在进入 Packing List Preview 详情页但没有弹出 PDF iframe 时，会自动打开 Print / PDF -> View PDF，并从 PDF 响应、浏览器下载或 PDF 预览地址中保存文件。"
   },
   {
     "recordKey": "release-v1.0.0-beta.3.30",

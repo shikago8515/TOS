@@ -46,7 +46,7 @@
                   <thead>
                     <tr>
                       <th>{{ text('目标表行号') }}</th>
-                      <th>BUYER ORDER NO.</th>
+                      <th>PO Number</th>
                       <th>{{ text('状态') }}</th>
                       <th>{{ text('目标表单价') }}</th>
                       <th>{{ text('汇总表单价') }}</th>

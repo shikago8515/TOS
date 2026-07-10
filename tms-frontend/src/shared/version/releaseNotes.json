@@ -2,18 +2,23 @@
   "version": "1.0.0-beta.3.32",
   "date": "2026-07-09",
   "noticeId": "2026-07-09-v1.0.0-beta.3.32",
-  "showPopup": false,
+  "showPopup": true,
   "added": [
-    "将最新浏览器自动化源码打包进小助手和自动化模块热更新包，覆盖统计 ticket 归属、Infornexus、Packing list、TC INV 等自动化页面。"
+    "添加 Jessica TC INV 生成 TMS Invoice",
+    "优化浏览器自动化执行与菜单"
   ],
-  "improved": [
-    "小助手升级到 1.0.0-beta.3.32，安装包 payload 内置本次最新自动化执行器源码。",
-    "本地自动化执行器支持多个自动化任务独立登记运行状态，减少不同页面并发时互相占用 busy 状态。",
-    "自动化菜单与页面入口保持最新分组：Infornexus 自动化与 Packing list 自动下载按业务子项展开。"
-  ],
+  "improved": [],
   "fixed": [
-    "修复 TC INV 费用行在没有 ZADD 或 Other cost 金额时仍写入 ZADD 行的问题。",
-    "修复统计 ticket 归属、执行记录与归档文件相关改动在小助手包中遗漏的风险。"
+    "调整 iPlex 异常列表表头",
+    "调整 Eric 核对结果输出",
+    "修复 Jason GPS 仓库筛选",
+    "修复 Jason Result Set 读取错误维度",
+    "修复 Jason handover date 筛选",
+    "更新 Jason 工厂名称短码",
+    "更新 Jason Result Set Excel handover date 表头",
+    "补充 TC INV 费用行判断",
+    "兼容 TOTAL SAY 大写金额",
+    "优化自动化执行与小助手发布"
   ],
   "modules": [],
   "sections": []

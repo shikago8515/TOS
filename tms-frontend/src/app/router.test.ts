@@ -6,6 +6,7 @@ import DraftPackingComparePage from '../pages/draft-packing-compare/DraftPacking
 import ExcelTemplateMapperTestPage from '../pages/excel-template-mapper-test/ExcelTemplateMapperTestPage.vue'
 import IplexDualTableComparePage from '../pages/iplex-dual-table-compare/IplexDualTableComparePage.vue'
 import InfornexusAutoAddPage from '../pages/infornexus-auto-add/InfornexusAutoAddPage.vue'
+import JesscaTcInvTemplatePage from '../pages/jessca-tc-inv-template/JesscaTcInvTemplatePage.vue'
 import JasonPdfReorderPage from '../pages/jason-pdf-reorder/JasonPdfReorderPage.vue'
 import JaneInfornexusPage from '../pages/jane-infornexus/JaneInfornexusPage.vue'
 import RoutePlaceholder from '../pages/RoutePlaceholder.vue'
@@ -74,6 +75,15 @@ describe('router', () => {
     expect(route?.name).toBe('draft-packing-compare')
     expect(route?.meta.title).toBe('产地证核对')
     expect(route?.components?.default).toBe(DraftPackingComparePage)
+    expect(route?.components?.default).not.toBe(RoutePlaceholder)
+  })
+
+  it('routes Jessca TC INV template fill to its real page component', async () => {
+    const { router } = await import('./router')
+    const route = router.getRoutes().find((entry) => entry.path === '/jessca/tc-inv-template')
+
+    expect(route?.name).toBe('jessca-tc-inv-template')
+    expect(route?.components?.default).toBe(JesscaTcInvTemplatePage)
     expect(route?.components?.default).not.toBe(RoutePlaceholder)
   })
 

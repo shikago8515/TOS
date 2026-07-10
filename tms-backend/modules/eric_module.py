@@ -1123,6 +1123,14 @@ class EricModule:
             rows.append([po_text, in_final, in_ytic, status])
         return rows
 
+    @staticmethod
+    def po_text_compare_status_label(status: str) -> str:
+        if status == CHECK_FINAL_ONLY:
+            return "Size Breakdown Excel only"
+        if status == CHECK_YTIC_ONLY:
+            return "Check Excel only"
+        return status
+
     def write_table_sheet(
         self,
         wb: Workbook,
@@ -1130,6 +1138,7 @@ class EricModule:
         headers: Sequence[str],
         rows: Sequence[Sequence[Any]],
         row_fill_resolver: Optional[RowFillResolver] = None,
+        freeze_panes: str = "A2",
     ):
         ws = wb.create_sheet(title[:31])
         ws.append(list(headers))
@@ -1158,7 +1167,7 @@ class EricModule:
         if headers:
             max_col_letter = get_column_letter(len(headers))
             ws.auto_filter.ref = f"A1:{max_col_letter}{max(ws.max_row, 1)}"
-            ws.freeze_panes = "A2"
+            ws.freeze_panes = freeze_panes
             header_fill = PatternFill("solid", fgColor="1F4E78")
             header_font = Font(bold=True, color="FFFFFF")
             for cell in ws[1]:
@@ -1220,6 +1229,20 @@ class EricModule:
             ]
             for row_index, row in enumerate(size_check_rows, start=2)
         ]
+        if size_check_export_rows:
+            last_detail_row = len(size_check_export_rows) + 1
+            total_row = last_detail_row + 1
+            size_check_export_rows.append(
+                [
+                    None,
+                    None,
+                    None,
+                    f"=SUM(D2:D{last_detail_row})",
+                    f"=SUM(E2:E{last_detail_row})",
+                    f"=E{total_row}-D{total_row}",
+                    None,
+                ]
+            )
         self.write_table_sheet(
             wb,
             "Size_Check",
@@ -1273,6 +1296,7 @@ class EricModule:
             "Destination_Extract",
             ytic_data["destination_headers"],
             ytic_destination_rows,
+            freeze_panes="C2",
         )
         ytic_sp_rows = []
         for row_index, row in enumerate(ytic_data["sp_rows"], start=2):
@@ -1287,6 +1311,7 @@ class EricModule:
             ytic_data["sp_headers"],
             ytic_sp_rows,
             row_fill_resolver=self.build_ytic_sp_row_fill_resolver(ytic_data["sp_headers"]),
+            freeze_panes="C2",
         )
         for sheet_name in ("Summary", "PO_Check", "YTIC_Size_Extract"):
             if sheet_name in wb.sheetnames:
@@ -1294,8 +1319,11 @@ class EricModule:
         self.write_table_sheet(
             wb,
             "PO_Text_Compare",
-            ["PO Text", "In Final_Data PO Number", "In YTIC Destination CUSTOMER PO NUMBER", "Status"],
-            self.build_po_text_compare_rows(final_data, ytic_data),
+            ["PO Number", "In Size Breakdown Excel", "In Check Excel", "Status"],
+            [
+                [row[0], row[1], row[2], self.po_text_compare_status_label(row[3])]
+                for row in self.build_po_text_compare_rows(final_data, ytic_data)
+            ],
         )
 
         wb.save(output_file)

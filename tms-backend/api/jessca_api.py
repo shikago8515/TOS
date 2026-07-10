@@ -16,8 +16,9 @@ from fastapi.responses import FileResponse
 # 导入模块
 import sys
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
-from api.jessca_schemas import JesscaProcessResponse
+from api.jessca_schemas import JesscaProcessResponse, JesscaTcInvTemplateResponse
 from modules.jessca_module import JesscaModule
+from modules.jessca_tc_inv_template_module import JesscaTcInvTemplateModule
 from utils.excel_result_history import archive_process_output_history
 from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import (
@@ -32,11 +33,13 @@ from utils.file_utils import (
 
 router = APIRouter(prefix="/jessca", tags=["Jessca"])
 jessca_module = JesscaModule()
+jessca_tc_inv_template_module = JesscaTcInvTemplateModule()
 logger = logging.getLogger(__name__)
 
 ALLOWED_EXCEL_EXTENSIONS = {".xlsx", ".xlsm", ".xls"}
 ALLOWED_PDF_EXTENSIONS = {".pdf"}
 MODULE_ID = "jessca"
+TC_INV_TEMPLATE_MODULE_ID = "jessca-tc-inv-template"
 PROCESSING_ERROR_MESSAGE = "处理失败，请查看诊断日志或稍后重试"
 
 # 临时目录
@@ -241,6 +244,57 @@ async def process_jessca(
             }
     except HTTPException:
         raise
+    except Exception as exc:
+        _raise_processing_error(exc)
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
+@router.post("/tc-inv-template/process", response_model=JesscaTcInvTemplateResponse)
+async def process_jessca_tc_inv_template(
+    tc_invoice_file: UploadFile = File(...),
+    output_dir: Optional[str] = Form(None),
+):
+    """从单个 TC INV PDF 生成 TMS Commercial Invoice Excel。"""
+
+    request_id = uuid4().hex
+    work_dir = os.path.join(UPLOAD_DIR, f"jessca_tc_inv_template_{request_id}")
+    os.makedirs(work_dir, exist_ok=True)
+
+    try:
+        safe_name = _validate_pdf_filename(tc_invoice_file.filename, "TC INV PDF")
+        tc_invoice_path = os.path.join(work_dir, f"tc_invoice_{safe_name}")
+        copy_upload_to_path(tc_invoice_file, tc_invoice_path)
+
+        result = jessca_tc_inv_template_module.process_pdf(
+            tc_invoice_path,
+            output_dir if output_dir else UPLOAD_DIR,
+        )
+        output_path = result["output_path"]
+        output_filename = _copy_output_to_upload_dir(output_path)
+
+        return {
+            "success": True,
+            "message": _public_message(result.get("message", ""), output_path, output_filename),
+            "output_file": output_filename,
+            "invoice_number": result.get("invoice_number", ""),
+            "invoice_date": result.get("invoice_date", ""),
+            "delivery_date": result.get("delivery_date", ""),
+            "line_count": result.get("line_count", 0),
+            "total_quantity": result.get("total_quantity", 0),
+            "invoice_total": result.get("invoice_total", 0),
+            "warnings": result.get("warnings", []),
+            **archive_process_output_history(
+                upload_dir=UPLOAD_DIR,
+                module_id=TC_INV_TEMPLATE_MODULE_ID,
+                request_id=request_id,
+                output_filename=output_filename,
+            ),
+        }
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         _raise_processing_error(exc)
     finally:

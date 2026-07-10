@@ -197,6 +197,33 @@ describe('moduleCatalog', () => {
     })
   })
 
+  it('exposes TC INV template fill as a dedicated Jessica Excel page', () => {
+    const module = getModuleById('jessca-tc-inv-template')
+    const jessicaModules = getModulesByGroup('jessica')
+    const moduleIds = jessicaModules.map((entry) => entry.id)
+
+    expect(module).toMatchObject({
+      group: 'jessica',
+      path: '/jessca/tc-inv-template',
+      routeName: 'jessca-tc-inv-template',
+      title: 'TC INV 生成 TMS Invoice',
+      titleEn: 'TC INV to TMS Invoice',
+      navLabel: 'TC INV 生成 TMS Invoice',
+      navLabelEn: 'TC INV to TMS Invoice',
+      category: 'reconciliation',
+      stage: 'production',
+    })
+    expect(moduleIds).toContain('jessca-tc-inv-template')
+    expect(moduleIds.indexOf('jessca-tc-inv-template')).toBeGreaterThan(
+      moduleIds.indexOf('jessca'),
+    )
+    expect(moduleIds.indexOf('jessca-tc-inv-template')).toBeLessThan(
+      moduleIds.indexOf('draft-packing-compare'),
+    )
+    expect(jessicaModules.filter((entry) => entry.category === 'reconciliation').map((entry) => entry.id))
+      .toEqual(expect.arrayContaining(['jessca', 'jessca-tc-inv-template', 'draft-packing-compare']))
+  })
+
   it('uses full module titles for page breadcrumbs in both languages', () => {
     const invoiceModule = getModuleById('jason-pdf-reorder')
     const internalReconciliationModule = getModuleById('tms-finance-internal-reconciliation')

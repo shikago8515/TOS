@@ -41,6 +41,17 @@ test('backend API contract includes generic Excel template mapper routes', () =>
   )
 })
 
+test('backend API contract includes Jessca routes', () => {
+  assert.deepEqual(
+    requiredBackendOpenapiPaths.filter((routePath) => routePath.startsWith('/api/jessca/')).sort(),
+    [
+      '/api/jessca/download/{filename}',
+      '/api/jessca/process',
+      '/api/jessca/tc-inv-template/process',
+    ]
+  )
+})
+
 test('backend API contract includes release and system config routes', () => {
   assert.deepEqual(
     requiredBackendOpenapiPaths.filter((routePath) => (

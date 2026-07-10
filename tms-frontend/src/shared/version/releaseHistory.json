@@ -7,7 +7,7 @@
     "pageName": "Version Release",
     "pagePath": "/release-updates",
     "title": "Release v1.0.0-beta.3.32",
-    "description": "Release v1.0.0-beta.3.32. Channel: beta.3. Release notes: 将最新浏览器自动化源码打包进小助手和自动化模块热更新包；小助手升级到 1.0.0-beta.3.32；本地自动化执行器支持多个自动化任务独立登记运行状态."
+    "description": "Release v1.0.0-beta.3.32. Channel: beta.3. Commit: d2989e585dfb094c85942bd632661cfd3170976a. Release notes: 添加 Jessica TC INV 生成 TMS Invoice；优化浏览器自动化执行与菜单；调整 iPlex 异常列表表头."
   },
   {
     "recordKey": "release-v1.0.0-beta.3.32-improved-helper-automation-source",
