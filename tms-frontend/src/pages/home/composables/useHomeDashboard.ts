@@ -32,6 +32,8 @@ export type ActivityStatus = 'success' | 'failed' | 'running' | 'pending'
 export type ActivitySource = 'automation' | 'local'
 export type HomeTone = 'primary' | 'success' | 'danger' | 'warning' | 'info'
 
+export const homeDashboardTimeZone = 'Asia/Shanghai'
+
 export interface DashboardActivity {
   id: string
   source: ActivitySource
@@ -112,6 +114,7 @@ export function useHomeDashboard() {
       month: '2-digit',
       day: '2-digit',
       weekday: 'short',
+      timeZone: homeDashboardTimeZone,
     }).format(new Date()),
   )
 
@@ -122,6 +125,7 @@ export function useHomeDashboard() {
       minute: '2-digit',
       second: '2-digit',
       hour12: false,
+      timeZone: homeDashboardTimeZone,
     }).format(lastUpdated.value)
   })
 
@@ -134,7 +138,7 @@ export function useHomeDashboard() {
       .sort((left, right) => toTimestamp(right.createdAt) - toTimestamp(left.createdAt))
   })
 
-  const todayActivities = computed(() => allActivities.value.filter((activity) => isToday(activity.createdAt)))
+  const todayActivities = computed(() => allActivities.value.filter((activity) => isBeijingToday(activity.createdAt)))
   const todaySuccessCount = computed(() => todayActivities.value.filter((activity) => activity.status === 'success').length)
   const todayFailedCount = computed(() => todayActivities.value.filter((activity) => activity.status === 'failed').length)
   const activePeopleCount = computed(() => personRows.value.filter((person) => person.total > 0).length)
@@ -412,16 +416,22 @@ export function statusTagType(status: ActivityStatus): 'success' | 'danger' | 'w
   return 'info'
 }
 
-export function formatActivityTime(value?: string, isEnglish = false, emptyLabel = '未知时间'): string {
+export function formatActivityTime(
+  value?: string,
+  isEnglish = false,
+  emptyLabel = '未知时间',
+  now = new Date(),
+): string {
   const date = parseDate(value)
   if (!date) return emptyLabel
 
   const locale = isEnglish ? 'en-US' : 'zh-CN'
-  if (isToday(date.toISOString())) {
+  if (isBeijingToday(date.toISOString(), now)) {
     return new Intl.DateTimeFormat(locale, {
       hour: '2-digit',
       minute: '2-digit',
       hour12: false,
+      timeZone: homeDashboardTimeZone,
     }).format(date)
   }
 
@@ -431,24 +441,35 @@ export function formatActivityTime(value?: string, isEnglish = false, emptyLabel
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
+    timeZone: homeDashboardTimeZone,
   }).format(date)
 }
 
-function isToday(value?: string): boolean {
+export function isBeijingToday(value?: string, now = new Date()): boolean {
   const date = parseDate(value)
   if (!date) return false
-  const now = new Date()
-  return (
-    date.getFullYear() === now.getFullYear() &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate()
-  )
+  return toBeijingDateKey(date) === toBeijingDateKey(now)
 }
 
 function parseDate(value?: string): Date | null {
   if (!value) return null
-  const date = new Date(value)
+  const normalized = value.trim().replace(' ', 'T')
+  const hasExplicitTimeZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalized)
+  // 后端 MySQL 时间统一以 UTC naive datetime 保存；API 旧字段没有带 Z，
+  // 浏览器直接解析会误当成本机时间，因此无时区值按 UTC 处理。
+  const date = new Date(hasExplicitTimeZone ? normalized : `${normalized}Z`)
   return Number.isNaN(date.getTime()) ? null : date
+}
+
+function toBeijingDateKey(date: Date): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    timeZone: homeDashboardTimeZone,
+  }).formatToParts(date)
+  const values = new Map(parts.map((part) => [part.type, part.value]))
+  return `${values.get('year') || ''}-${values.get('month') || ''}-${values.get('day') || ''}`
 }
 
 function toTimestamp(value?: string): number {

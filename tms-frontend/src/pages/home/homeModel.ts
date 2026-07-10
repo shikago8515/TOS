@@ -37,6 +37,14 @@ const homeGroupLabels = new Map(
   tosNavGroups.map((group) => [group.id, { label: group.label, labelEn: group.labelEn }]),
 )
 
+const homeActivityPersonGroupAliases = new Map<string, HomePersonGroupId>([
+  ['microsoft-login-n8n', 'jane'],
+  ['microsoft-login-n8n-demo', 'jane'],
+  ['ticket-owner-statistics', 'jane'],
+  ['shipping-automation-2', 'jane'],
+  ['infornexus-auto-add', 'eric'],
+])
+
 export const homePeople: HomePersonGroup[] = homePersonGroupIds.map((groupId) => {
   const group = homeGroupLabels.get(groupId)
   const modules = getModulesByGroup(groupId).filter((module) => module.stage !== 'placeholder')
@@ -68,6 +76,11 @@ export function findHomeModuleByActivityId(activityId?: string): TosModuleDefini
 }
 
 export function findHomePersonByModuleId(moduleId?: string): HomePersonGroup | undefined {
+  const aliasedGroupId = moduleId ? homeActivityPersonGroupAliases.get(moduleId) : undefined
+  if (aliasedGroupId) {
+    return homePeople.find((person) => person.id === aliasedGroupId)
+  }
+
   const module = findHomeModuleByActivityId(moduleId)
   if (!module) return undefined
   return homePeople.find((person) => person.id === module.group)
