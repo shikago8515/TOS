@@ -5792,7 +5792,6 @@ async function waitForCreateShipmentNextStep(page, createShipmentBatch, previous
   const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
   const timeoutMs = Math.min(config.navigationTimeoutMs, 15000);
   const startedAt = Date.now();
-  const summaryIssueDateMonth = page.locator("#PackingManifest_issueDate_month").first();
   let unexpectedDialogId = "";
   let unexpectedDialogSince = 0;
 
@@ -5818,7 +5817,7 @@ async function waitForCreateShipmentNextStep(page, createShipmentBatch, previous
       return;
     }
 
-    const summaryReady = await summaryIssueDateMonth.isVisible().catch(() => false);
+    const summaryReady = await isCreateShipmentSummaryReady(page);
     if (summaryReady) {
       log("Create Shipment summary form ready.", {
         changeEquipmentId,
@@ -5896,17 +5895,15 @@ async function applyCreateShipmentIssueDate(page, createShipmentBatch) {
     throw new Error(`Create Shipment ${changeEquipmentId}: Issue Date is missing or invalid in workbook.`);
   }
 
-  const monthSelect = page.locator("#PackingManifest_issueDate_month").first();
-  const daySelect = page.locator("#PackingManifest_issueDate_day").first();
-  const yearSelect = page.locator("#PackingManifest_issueDate_year").first();
-
-  await monthSelect.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
-  await daySelect.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
-  await yearSelect.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
-
-  await monthSelect.selectOption(String(issueDateParts.month));
-  await daySelect.selectOption(String(issueDateParts.day));
-  await yearSelect.selectOption(String(issueDateParts.year));
+  const applied = await applyCreateShipmentDateBySelectors(page, {
+    month: "#PackingManifest_issueDate_month",
+    day: "#PackingManifest_issueDate_day",
+    year: "#PackingManifest_issueDate_year",
+  }, issueDateParts)
+    || await applyCreateShipmentDateByLabel(page, ["Issue Date"], issueDateParts);
+  if (!applied) {
+    throw new Error(`Create Shipment ${changeEquipmentId}: Issue Date controls were not found on Summary page.`);
+  }
   await page.waitForTimeout(250).catch(() => {});
 
   log("Applied Create Shipment Issue Date.", {
@@ -5930,8 +5927,16 @@ async function applyCreateShipmentInvoiceNumber(page, createShipmentBatch) {
   const invoiceInput = page
     .locator("#PackingManifest_shipmentDetail__1_invoiceNumber, input[name=\"PackingManifest_shipmentDetail__1_invoiceNumber\"]")
     .first();
-  await invoiceInput.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
-  await invoiceInput.fill(invoiceNumber);
+  const filledBySelector = await isLocatorVisible(invoiceInput, 1500).then(async (visible) => {
+    if (!visible) return false;
+    await invoiceInput.fill(invoiceNumber);
+    return true;
+  }).catch(() => false);
+  const filled = filledBySelector
+    || await fillCreateShipmentInputByLabel(page, ["Invoice Number"], invoiceNumber);
+  if (!filled) {
+    throw new Error(`Create Shipment ${changeEquipmentId}: Invoice Number input was not found on Summary page.`);
+  }
   await page.waitForTimeout(200).catch(() => {});
 
   log("Applied Create Shipment Invoice Number.", {
@@ -5949,19 +5954,18 @@ async function applyCreateShipmentShipmentDate(page, createShipmentBatch) {
   }
 
   const trigger = page.locator("#PackingManifest_shipmentDetail__1_shipmentDate__1_eventDateTimeInTZtrigger").first();
-  const monthSelect = page.locator("#PackingManifest_shipmentDetail__1_shipmentDate__1_eventDateTimeInTZ_month").first();
-  const daySelect = page.locator("#PackingManifest_shipmentDetail__1_shipmentDate__1_eventDateTimeInTZ_day").first();
-  const yearSelect = page.locator("#PackingManifest_shipmentDetail__1_shipmentDate__1_eventDateTimeInTZ_year").first();
-
-  await trigger.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
-  await trigger.scrollIntoViewIfNeeded().catch(() => {});
-  await monthSelect.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
-  await daySelect.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
-  await yearSelect.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
-
-  await monthSelect.selectOption(String(issueDateParts.month));
-  await daySelect.selectOption(String(issueDateParts.day));
-  await yearSelect.selectOption(String(issueDateParts.year));
+  if (await isLocatorVisible(trigger, 1200).catch(() => false)) {
+    await trigger.scrollIntoViewIfNeeded().catch(() => {});
+  }
+  const applied = await applyCreateShipmentDateBySelectors(page, {
+    month: "#PackingManifest_shipmentDetail__1_shipmentDate__1_eventDateTimeInTZ_month",
+    day: "#PackingManifest_shipmentDetail__1_shipmentDate__1_eventDateTimeInTZ_day",
+    year: "#PackingManifest_shipmentDetail__1_shipmentDate__1_eventDateTimeInTZ_year",
+  }, issueDateParts)
+    || await applyCreateShipmentDateByLabel(page, ["Shipment Date", "Ex-Factory Date", "Ex Factory Date"], issueDateParts);
+  if (!applied) {
+    throw new Error(`Create Shipment ${changeEquipmentId}: Ex-Factory Date controls were not found on Summary page.`);
+  }
   await page.waitForTimeout(250).catch(() => {});
 
   log("Applied Create Shipment Ex-Factory Date.", {
@@ -5969,6 +5973,257 @@ async function applyCreateShipmentShipmentDate(page, createShipmentBatch) {
     shipmentDate: issueDateParts.normalized,
     shipmentDateSource: createShipmentBatch?.issueDateSource || "",
   });
+}
+
+async function isCreateShipmentSummaryReady(page) {
+  const oldIssueDateMonth = page.locator("#PackingManifest_issueDate_month").first();
+  if (await isLocatorVisible(oldIssueDateMonth, 400).catch(() => false)) {
+    return true;
+  }
+
+  return page.evaluate(() => {
+    const normalize = (value) => String(value || "").replace(/\s+/g, " ").trim().toLowerCase();
+    const isVisible = (element) => {
+      if (!element) return false;
+      const style = window.getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      return style.display !== "none"
+        && style.visibility !== "hidden"
+        && rect.width > 0
+        && rect.height > 0;
+    };
+    const text = normalize(document.body?.innerText || "");
+    if (!text.includes("packing list - summary")) {
+      return false;
+    }
+    const labels = Array.from(document.querySelectorAll("label,td,th,span,font,div"))
+      .filter((element) => isVisible(element) && normalize(element.textContent) === "issue date");
+    return labels.some((label) => findVisibleControlsForLabel(label, "select", 3).length >= 3);
+
+    function findVisibleControlsForLabel(label, selector, count) {
+      const labelRect = label.getBoundingClientRect();
+      const sameRowControls = Array.from(document.querySelectorAll(selector))
+        .filter(isVisible)
+        .filter((control) => {
+          const rect = control.getBoundingClientRect();
+          return rect.top <= labelRect.bottom + 34
+            && rect.bottom >= labelRect.top - 18
+            && rect.left > labelRect.left;
+        })
+        .sort((left, right) => left.getBoundingClientRect().left - right.getBoundingClientRect().left);
+      if (sameRowControls.length >= count) {
+        return sameRowControls;
+      }
+
+      const row = label.closest("tr");
+      if (row) {
+        return Array.from(row.querySelectorAll(selector)).filter(isVisible);
+      }
+      return [];
+    }
+  }).catch(() => false);
+}
+
+async function applyCreateShipmentDateBySelectors(page, selectors, issueDateParts) {
+  const monthSelect = page.locator(selectors.month).first();
+  const daySelect = page.locator(selectors.day).first();
+  const yearSelect = page.locator(selectors.year).first();
+  const visible = await Promise.all([
+    isLocatorVisible(monthSelect, 1500),
+    isLocatorVisible(daySelect, 800),
+    isLocatorVisible(yearSelect, 800),
+  ]).then((items) => items.every(Boolean)).catch(() => false);
+  if (!visible) {
+    return false;
+  }
+
+  await monthSelect.selectOption(String(issueDateParts.month));
+  await daySelect.selectOption(String(issueDateParts.day));
+  await yearSelect.selectOption(String(issueDateParts.year));
+  return true;
+}
+
+async function applyCreateShipmentDateByLabel(page, labels, issueDateParts) {
+  return page.evaluate(({ labels: rawLabels, issueDateParts: rawParts }) => {
+    const monthShortNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const monthLongNames = [
+      "January",
+      "February",
+      "March",
+      "April",
+      "May",
+      "June",
+      "July",
+      "August",
+      "September",
+      "October",
+      "November",
+      "December",
+    ];
+    const normalize = (value) => String(value || "").replace(/\s+/g, " ").trim().toLowerCase();
+    const labels = rawLabels.map(normalize).filter(Boolean);
+    const month = Number(rawParts.month || 0);
+    const day = Number(rawParts.day || 0);
+    const year = Number(rawParts.year || 0);
+    const label = findVisibleLabel(labels);
+    if (!label || !month || !day || !year) {
+      return false;
+    }
+
+    const selects = findVisibleControlsForLabel(label, "select", 3).slice(0, 3);
+    if (selects.length < 3) {
+      return false;
+    }
+
+    const monthValues = [
+      String(month),
+      String(month).padStart(2, "0"),
+      monthShortNames[month - 1],
+      monthLongNames[month - 1],
+    ];
+    const dayValues = [String(day), String(day).padStart(2, "0")];
+    const yearValues = [String(year)];
+    const ok = setSelectByCandidates(selects[0], monthValues)
+      && setSelectByCandidates(selects[1], dayValues)
+      && setSelectByCandidates(selects[2], yearValues);
+    return ok;
+
+    function findVisibleLabel(targetLabels) {
+      return Array.from(document.querySelectorAll("label,td,th,span,font,div"))
+        .find((element) => {
+          if (!isVisible(element)) return false;
+          const text = normalize(element.textContent);
+          return targetLabels.some((target) => text === target);
+        }) || Array.from(document.querySelectorAll("label,td,th,span,font,div"))
+        .find((element) => {
+          if (!isVisible(element)) return false;
+          const text = normalize(element.textContent);
+          return targetLabels.some((target) => text.includes(target) && text.length <= target.length + 8);
+        });
+    }
+
+    function findVisibleControlsForLabel(labelElement, selector, count) {
+      const labelRect = labelElement.getBoundingClientRect();
+      const sameLineControls = Array.from(document.querySelectorAll(selector))
+        .filter(isVisible)
+        .filter((control) => {
+          const rect = control.getBoundingClientRect();
+          return rect.top <= labelRect.bottom + 34
+            && rect.bottom >= labelRect.top - 18
+            && rect.left > labelRect.left;
+        })
+        .sort((left, right) => left.getBoundingClientRect().left - right.getBoundingClientRect().left);
+      if (sameLineControls.length >= count) {
+        return sameLineControls;
+      }
+
+      const roots = [
+        labelElement.closest("tr"),
+        labelElement.parentElement,
+        labelElement.parentElement?.parentElement,
+      ].filter(Boolean);
+      for (const root of roots) {
+        const controls = Array.from(root.querySelectorAll(selector)).filter(isVisible);
+        if (controls.length >= count) {
+          return controls;
+        }
+      }
+      return [];
+    }
+
+    function setSelectByCandidates(select, candidates) {
+      const normalizedCandidates = new Set(candidates.map(normalize).filter(Boolean));
+      const option = Array.from(select.options || []).find((item) => (
+        normalizedCandidates.has(normalize(item.value))
+        || normalizedCandidates.has(normalize(item.label))
+        || normalizedCandidates.has(normalize(item.textContent))
+      ));
+      if (!option) {
+        return false;
+      }
+      select.value = option.value;
+      select.dispatchEvent(new Event("input", { bubbles: true }));
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      return true;
+    }
+
+    function isVisible(element) {
+      if (!element) return false;
+      const style = window.getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      return style.display !== "none"
+        && style.visibility !== "hidden"
+        && rect.width > 0
+        && rect.height > 0;
+    }
+  }, { labels, issueDateParts }).catch(() => false);
+}
+
+async function fillCreateShipmentInputByLabel(page, labels, value) {
+  return page.evaluate(({ labels: rawLabels, value: rawValue }) => {
+    const normalize = (input) => String(input || "").replace(/\s+/g, " ").trim().toLowerCase();
+    const labels = rawLabels.map(normalize).filter(Boolean);
+    const label = Array.from(document.querySelectorAll("label,td,th,span,font,div"))
+      .find((element) => {
+        if (!isVisible(element)) return false;
+        const text = normalize(element.textContent);
+        return labels.some((target) => text === target);
+      }) || Array.from(document.querySelectorAll("label,td,th,span,font,div"))
+      .find((element) => {
+        if (!isVisible(element)) return false;
+        const text = normalize(element.textContent);
+        return labels.some((target) => text.includes(target) && text.length <= target.length + 8);
+      });
+    if (!label) {
+      return false;
+    }
+
+    const input = findVisibleControlsForLabel(label, 'input:not([type="hidden"]), textarea', 1)[0];
+    if (!input) {
+      return false;
+    }
+    input.focus();
+    input.value = rawValue;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    input.blur();
+    return true;
+
+    function findVisibleControlsForLabel(labelElement, selector, count) {
+      const labelRect = labelElement.getBoundingClientRect();
+      const sameLineControls = Array.from(document.querySelectorAll(selector))
+        .filter(isVisible)
+        .filter((control) => {
+          const rect = control.getBoundingClientRect();
+          return rect.top <= labelRect.bottom + 34
+            && rect.bottom >= labelRect.top - 18
+            && rect.left > labelRect.left;
+        })
+        .sort((left, right) => left.getBoundingClientRect().left - right.getBoundingClientRect().left);
+      if (sameLineControls.length >= count) {
+        return sameLineControls;
+      }
+
+      const row = labelElement.closest("tr");
+      if (row) {
+        const controls = Array.from(row.querySelectorAll(selector)).filter(isVisible);
+        if (controls.length >= count) {
+          return controls;
+        }
+      }
+      return [];
+    }
+
+    function isVisible(element) {
+      if (!element) return false;
+      const style = window.getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      return style.display !== "none"
+        && style.visibility !== "hidden"
+        && rect.width > 0
+        && rect.height > 0;
+    }
+  }, { labels, value }).catch(() => false);
 }
 
 async function applyCreateShipmentOriginDeclaration(page, createShipmentBatch) {
