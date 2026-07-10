@@ -13,7 +13,7 @@ from uuid import uuid4
 
 import openpyxl
 import xlrd
-from openpyxl.styles import Font, PatternFill
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 
@@ -44,9 +44,16 @@ class SheetData:
 class IplexDualTableCompareModule:
     """按用户指定列生成 VLOOKUP 差值核对 Excel。"""
 
+    EXCEPTION_SHEET_NAME = "核对异常列表"
     HELPER_SHEET_NAME = "_iplex_lookup"
     HEADER_FILL = PatternFill("solid", fgColor="FFD9EAF7")
+    EXCEPTION_HEADER_FILL = PatternFill("solid", fgColor="FFFFEFEF")
+    EXCEPTION_STATUS_FILL = PatternFill("solid", fgColor="FFFFC7CE")
+    EXCEPTION_OK_FILL = PatternFill("solid", fgColor="FFE2F4EA")
     MISMATCH_FILL = PatternFill("solid", fgColor="FFFFC7CE")
+    EXCEPTION_BORDER = Border(
+        bottom=Side(style="thin", color="FFFFD6D6"),
+    )
     SHORT_DATE_FORMAT = "yyyy-mm-dd"
 
     def inspect_workbook(
@@ -109,8 +116,9 @@ class IplexDualTableCompareModule:
         self._validate_config(config, main_sheet, lookup_sheet)
 
         output_workbook = openpyxl.Workbook()
-        result_sheet = output_workbook.active
-        result_sheet.title = self._safe_sheet_title(main_sheet.name)
+        exception_sheet = output_workbook.active
+        exception_sheet.title = self.EXCEPTION_SHEET_NAME
+        result_sheet = output_workbook.create_sheet(self._safe_sheet_title(main_sheet.name))
         helper_sheet = output_workbook.create_sheet(self.HELPER_SHEET_NAME)
         helper_sheet.sheet_state = "hidden"
 
@@ -128,6 +136,7 @@ class IplexDualTableCompareModule:
 
         preview_rows = self._build_preview_rows(main_sheet, lookup_sheet, config)
         mismatch_row_numbers = {row["row_number"] for row in preview_rows}
+        self._write_exception_summary_sheet(exception_sheet, preview_rows)
 
         for row_index in range(config.main_header_row + 1, main_sheet.max_row + 1):
             row_values = main_sheet.rows[row_index - 1] if row_index - 1 < len(main_sheet.rows) else []
@@ -326,6 +335,132 @@ class IplexDualTableCompareModule:
                 36,
             )
             worksheet.column_dimensions[column_letter].width = max(width, 10)
+
+    def _write_exception_summary_sheet(
+        self,
+        worksheet: openpyxl.worksheet.worksheet.Worksheet,
+        preview_rows: Sequence[dict[str, Any]],
+    ) -> None:
+        headers = [
+            "目标表行号",
+            "PO Number",
+            "状态",
+            "目标表单价",
+            "汇总表单价",
+            "单价差值",
+            "目标表金额",
+            "汇总表金额",
+            "金额差值",
+        ]
+        worksheet.append(headers)
+
+        if preview_rows:
+            for preview_row in preview_rows:
+                worksheet.append(
+                    [
+                        preview_row.get("row_number"),
+                        preview_row.get("key"),
+                        preview_row.get("status"),
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                    ]
+                )
+                current_row = worksheet.max_row
+                four_digit = preview_row.get("four_digit", {})
+                two_digit = preview_row.get("two_digit", {})
+                self._write_exception_number(
+                    worksheet.cell(current_row, 4),
+                    four_digit.get("main_value"),
+                    "0.0000",
+                )
+                self._write_exception_number(
+                    worksheet.cell(current_row, 5),
+                    four_digit.get("lookup_value"),
+                    "0.0000",
+                )
+                self._write_exception_number(
+                    worksheet.cell(current_row, 6),
+                    four_digit.get("difference"),
+                    "0.0000",
+                )
+                self._write_exception_number(
+                    worksheet.cell(current_row, 7),
+                    two_digit.get("main_value"),
+                    "0.00",
+                )
+                self._write_exception_number(
+                    worksheet.cell(current_row, 8),
+                    two_digit.get("lookup_value"),
+                    "0.00",
+                )
+                self._write_exception_number(
+                    worksheet.cell(current_row, 9),
+                    two_digit.get("difference"),
+                    "0.00",
+                )
+        else:
+            worksheet.append([None, None, "全部一致", None, None, None, None, None, None])
+
+        self._style_exception_summary_sheet(worksheet)
+
+    def _write_exception_number(
+        self,
+        cell: openpyxl.cell.cell.Cell,
+        value: Any,
+        number_format: str,
+    ) -> None:
+        if value in (None, ""):
+            cell.value = None
+            return
+
+        decimal_value = self._to_decimal(value)
+        if decimal_value is None:
+            cell.value = value
+            return
+
+        cell.value = float(decimal_value)
+        cell.number_format = number_format
+
+    def _style_exception_summary_sheet(
+        self,
+        worksheet: openpyxl.worksheet.worksheet.Worksheet,
+    ) -> None:
+        max_row = max(worksheet.max_row, 1)
+        max_column = 9
+        widths = [12, 16, 12, 14, 14, 12, 14, 14, 12]
+
+        for column_index in range(1, max_column + 1):
+            header_cell = worksheet.cell(row=1, column=column_index)
+            header_cell.font = Font(bold=True, color="FF8A1F1F")
+            header_cell.fill = self.EXCEPTION_HEADER_FILL
+            header_cell.alignment = Alignment(horizontal="center", vertical="center")
+            header_cell.border = self.EXCEPTION_BORDER
+            worksheet.column_dimensions[get_column_letter(column_index)].width = widths[column_index - 1]
+
+        for row_index in range(2, max_row + 1):
+            worksheet.cell(row=row_index, column=2).number_format = "@"
+            for column_index in range(1, max_column + 1):
+                cell = worksheet.cell(row=row_index, column=column_index)
+                cell.border = self.EXCEPTION_BORDER
+                if column_index in {1, 4, 5, 6, 7, 8, 9}:
+                    cell.alignment = Alignment(horizontal="right", vertical="center")
+                else:
+                    cell.alignment = Alignment(horizontal="left", vertical="center")
+
+            status_cell = worksheet.cell(row=row_index, column=3)
+            status_cell.font = Font(bold=True, color="FF9F1239")
+            status_cell.fill = (
+                self.EXCEPTION_OK_FILL
+                if status_cell.value == "全部一致"
+                else self.EXCEPTION_STATUS_FILL
+            )
+
+        worksheet.auto_filter.ref = f"A1:I{max_row}"
+        worksheet.freeze_panes = "A2"
 
     def _build_summary(
         self,
