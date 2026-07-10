@@ -9,11 +9,19 @@ const path = require('path')
 const test = require('node:test')
 
 const {
+  DEFAULT_AUTOMATION_MODULE_MANIFEST_URL,
   getAutomationAppById,
   getAutomationApps,
   launchAutomationApp,
   syncAutomationModules,
 } = require('../automation-launcher/core')
+
+test('automation launcher defaults module hot update to the reachable public API', () => {
+  assert.equal(
+    DEFAULT_AUTOMATION_MODULE_MANIFEST_URL,
+    'https://ai.tomwell.net:56130/tos/desktop-api/api/system/config/automation-modules',
+  )
+})
 
 test('automation launcher app info includes required helper version', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tos-launcher-app-info-'))
