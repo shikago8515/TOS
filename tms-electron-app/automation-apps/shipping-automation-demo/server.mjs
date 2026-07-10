@@ -56,6 +56,8 @@ const INFOR_NEXUS_EXTENSION_ID = "fkmgjdbgapopggcnkapkodfjeblddieo";
 const INFOR_NEXUS_NATIVE_HOST = "com.gtnexus.packbyscan.chrome_native_bridge";
 const INFOR_NEXUS_NATIVE_HOST_MANIFEST = `${INFOR_NEXUS_NATIVE_HOST}.json`;
 const BUSINESS_DATA_EMPTY_CODE = "INFORNEXUS_BUSINESS_DATA_EMPTY";
+const DESKTOP_UTILITY_TIMEOUT_CODE = "INFORNEXUS_DESKTOP_UTILITY_TIMEOUT";
+const SHIPMENT_SCAN_GRID_WAIT_MS = 45000;
 const XINLONGTAI_PREVIEW_PDF_WAIT_MS = 20000;
 const CREATE_SHIPMENT_GRID_WAIT_MS = 120000;
 const CREATE_SHIPMENT_GRID_NO_DATA_THRESHOLD_MS = 8000;
@@ -400,7 +402,7 @@ const server = http.createServer(async (req, res) => {
           releasedBulkFilterApplied: result.releasedBulkFilterApplied,
           releasedBulkPoCount: result.releasedBulkPoCount,
         });
-        sendJson(res, result.ok ? 200 : 500, result);
+        sendJson(res, getShippingFileResponseStatus(result), result);
       } finally {
         activeRuns.delete(activeRun.runId);
       }
@@ -3664,18 +3666,19 @@ async function prepareForNextShipmentPoIteration(page, currentPoNo, nextPoNo, sh
   }
 
   try {
-    await openShipmentScanDialog(page, {
-      timeoutMs: PREPARE_NEXT_PO_DIALOG_TIMEOUT_MS,
-      shipmentScanAction,
+    const settleResult = await waitForShipmentAutomationQuiet(page, {
+      timeoutMs: Math.max(PREPARE_NEXT_PO_DIALOG_TIMEOUT_MS, 5000),
+      quietMs: 700,
+      label: "next Shipment Scan PO",
     });
-    log("Prepared Shipment Scan for next PO.", {
+    log("Shipment Scan page settled before next PO.", {
       currentPoNo: normalizedCurrentPoNo,
       nextPoNo: normalizedNextPoNo,
       shipmentScanAction: normalizeShipmentScanAction(shipmentScanAction),
-      timeoutMs: PREPARE_NEXT_PO_DIALOG_TIMEOUT_MS,
+      waitedMs: settleResult.waitedMs,
     });
   } catch (error) {
-    log("Shipment Scan preparation deferred to next iteration.", {
+    log("Shipment Scan settle check deferred to next iteration.", {
       currentPoNo: normalizedCurrentPoNo,
       nextPoNo: normalizedNextPoNo,
       shipmentScanAction: normalizeShipmentScanAction(shipmentScanAction),
@@ -3865,20 +3868,21 @@ async function selectShipmentScanAction(dialog, shipmentScanAction = "Remove/Cha
 
 async function processShipmentPoRow(page, poRow, shipmentScanAction) {
   const normalizedChangeEquipmentId = String(poRow?.changeEquipmentId || "").trim();
+  const normalizedPoNo = String(poRow?.poNo || "").trim();
   if (!normalizedChangeEquipmentId) {
-    throw new Error(`Change equipment ID is empty for PO No ${String(poRow?.poNo || "").trim()}.`);
+    throw new Error(`Change equipment ID is empty for PO No ${normalizedPoNo}.`);
   }
 
-  await confirmShipmentScanFilters(page, poRow.poNo, shipmentScanAction);
-  await waitForShipmentGridRows(page, poRow.poNo, shipmentScanAction);
+  await confirmShipmentScanFilters(page, normalizedPoNo, shipmentScanAction);
+  await waitForShipmentGridRows(page, normalizedPoNo, shipmentScanAction);
   const cartonRangeCheck = await collectShipmentCartonRangeCheck(page, poRow, shipmentScanAction);
-  await selectShipmentGridRows(page, poRow.poNo, shipmentScanAction);
-  const dialog = await openChangeEquipmentIdDialog(page, poRow.poNo, shipmentScanAction);
+  await selectShipmentGridRows(page, normalizedPoNo, shipmentScanAction);
+  const dialog = await openChangeEquipmentIdDialog(page, normalizedPoNo, shipmentScanAction);
   await fillChangeEquipmentIdDialog(dialog, normalizedChangeEquipmentId);
-  const applyResult = await applyChangeEquipmentIdDialog(page, dialog, poRow.poNo);
-  await waitForShipmentWorkspaceReadyAfterApply(page, poRow.poNo, shipmentScanAction);
+  const applyResult = await applyChangeEquipmentIdDialog(page, dialog, normalizedPoNo);
+  await waitForShipmentWorkspaceReadyAfterApply(page, normalizedPoNo, shipmentScanAction);
   log("Completed shipment PO row.", {
-    poNo: String(poRow?.poNo || "").trim(),
+    poNo: normalizedPoNo,
     changeEquipmentId: normalizedChangeEquipmentId,
     applyStatus: String(applyResult?.status || "applied"),
   });
@@ -4082,7 +4086,7 @@ async function fillShipmentPoNumber(dialog, poNo) {
 }
 
 async function waitForShipmentGridRows(page, poNo, shipmentScanAction = "Remove/Change Equipment ID") {
-  const timeoutMs = Math.min(config.navigationTimeoutMs, 12000);
+  const timeoutMs = Math.max(config.navigationTimeoutMs, SHIPMENT_SCAN_GRID_WAIT_MS);
   const startedAt = Date.now();
   let lastDialogError = "";
   let lastState = null;
@@ -4190,12 +4194,12 @@ async function waitForShipmentGridRows(page, poNo, shipmentScanAction = "Remove/
 }
 
 async function waitForShipmentWorkspaceReadyAfterApply(page, poNo, shipmentScanAction = "Remove/Change Equipment ID") {
-  const timeoutMs = Math.min(config.navigationTimeoutMs, 4000);
+  const timeoutMs = Math.min(config.navigationTimeoutMs, 8000);
   const startedAt = Date.now();
+  let quietSince = 0;
 
   while (Date.now() - startedAt < timeoutMs) {
-    const processingVisible = await hasVisibleWindowText(page, /processing/i);
-    const visibleDialog = await getTopVisibleDialogInfo(page).catch(() => null);
+    const quietState = await getShipmentAutomationQuietState(page);
     const workspaceVisible = await getShipmentScanWorkspace(page, shipmentScanAction).isVisible().catch(() => false);
     const shipmentScanLinkVisible = await page
       .locator('div.sidepanellinks a[href="#Shipment%20Scan"]')
@@ -4203,7 +4207,16 @@ async function waitForShipmentWorkspaceReadyAfterApply(page, poNo, shipmentScanA
       .isVisible()
       .catch(() => false);
 
-    if (!processingVisible && workspaceVisible && shipmentScanLinkVisible && !visibleDialog?.id) {
+    const quietNow = !quietState.processingVisible
+      && !quietState.visibleDialogId
+      && !quietState.continueAnywayVisible
+      && workspaceVisible
+      && shipmentScanLinkVisible;
+    quietSince = quietNow
+      ? (quietSince || Date.now())
+      : 0;
+
+    if (quietSince && Date.now() - quietSince >= 700) {
       log("Shipment workspace ready after Apply.", {
         poNo: String(poNo || "").trim(),
         waitedMs: Date.now() - startedAt,
@@ -4242,10 +4255,14 @@ async function selectShipmentGridRows(page, poNo, shipmentScanAction = "Remove/C
       );
     }
 
+    const allPagesSelectionSatisfied = !isShipmentGridAllPagesSelectionRequired(selectionState)
+      || selectionState.packagesSelectedCount >= selectionState.pagingTotalCount;
+
     if (selectionState.rowCount > 0
       && selectionState.matchedPoRowCount > 0
       && selectionState.selectedRowCount >= selectionState.rowCount
-      && selectionState.packagesSelectedCount > 0) {
+      && selectionState.packagesSelectedCount > 0
+      && allPagesSelectionSatisfied) {
       stableSelectedCount = selectionState.rowSignature === lastSignature ? stableSelectedCount + 1 : 1;
       lastSignature = selectionState.rowSignature;
       if (stableSelectedCount >= 2) {
@@ -4254,6 +4271,7 @@ async function selectShipmentGridRows(page, poNo, shipmentScanAction = "Remove/C
           rowCount: selectionState.rowCount,
           selectedRowCount: selectionState.selectedRowCount,
           packagesSelectedCount: selectionState.packagesSelectedCount,
+          pagingTotalCount: selectionState.pagingTotalCount || 0,
         });
         return;
       }
@@ -4264,6 +4282,17 @@ async function selectShipmentGridRows(page, poNo, shipmentScanAction = "Remove/C
 
     stableSelectedCount = 0;
     lastSignature = selectionState.rowSignature;
+
+    if (selectionState.rowCount > 0
+      && selectionState.matchedPoRowCount > 0
+      && selectionState.selectedRowCount >= selectionState.rowCount
+      && isShipmentGridAllPagesSelectionRequired(selectionState)) {
+      const selectAllResult = await selectShipmentGridAllPagesMenuIfNeeded(page, poNo, shipmentScanAction, selectionState);
+      if (selectAllResult.clicked) {
+        await page.waitForTimeout(450);
+        continue;
+      }
+    }
 
     if (isAssignEquipmentSelection
       && selectionState.rowCount > 0
@@ -4276,6 +4305,10 @@ async function selectShipmentGridRows(page, poNo, shipmentScanAction = "Remove/C
             poNo,
             ...headerClickResult,
           });
+          await selectShipmentGridAllPagesMenuIfNeeded(page, poNo, shipmentScanAction).catch(() => ({
+            required: false,
+            clicked: false,
+          }));
           await page.waitForTimeout(350);
           continue;
         }
@@ -4300,6 +4333,10 @@ async function selectShipmentGridRows(page, poNo, shipmentScanAction = "Remove/C
     const headerVisible = await headerChecker.isVisible().catch(() => false);
     if (headerVisible) {
       await headerChecker.click({ force: true }).catch(() => {});
+      await selectShipmentGridAllPagesMenuIfNeeded(page, poNo, shipmentScanAction).catch(() => ({
+        required: false,
+        clicked: false,
+      }));
       await page.waitForTimeout(300);
       continue;
     }
@@ -4321,6 +4358,84 @@ async function selectShipmentGridRows(page, poNo, shipmentScanAction = "Remove/C
     lastState,
     "shipment rows were not fully selected",
   );
+}
+
+function isShipmentGridAllPagesSelectionRequired(state = {}) {
+  const total = Number(state?.pagingTotalCount || 0);
+  if (total <= 50) {
+    return false;
+  }
+
+  const visibleEnd = Number(state?.pagingEndIndex || 0);
+  const visibleRows = Number(state?.rowCount || 0);
+  return total > Math.max(visibleEnd, visibleRows);
+}
+
+async function selectShipmentGridAllPagesMenuIfNeeded(page, poNo, shipmentScanAction = "Remove/Change Equipment ID", currentState = null) {
+  const state = currentState || await getShipmentGridState(page, poNo, shipmentScanAction);
+  if (!isShipmentGridAllPagesSelectionRequired(state)) {
+    return {
+      required: false,
+      clicked: false,
+    };
+  }
+
+  let menuItem = await findVisibleShipmentGridSelectAllMenuItem(page);
+  if (!menuItem) {
+    const headerChecker = getShipmentScanGrid(page, shipmentScanAction)
+      .locator("div.x-grid3-hd-checker")
+      .first();
+    if (await headerChecker.isVisible().catch(() => false)) {
+      await headerChecker.click({ force: true }).catch(() => {});
+      await page.waitForTimeout(250);
+      menuItem = await findVisibleShipmentGridSelectAllMenuItem(page);
+    }
+  }
+
+  if (!menuItem) {
+    log("Shipment grid Select All menu was required but not visible.", {
+      poNo,
+      rowCount: state.rowCount || 0,
+      pagingEndIndex: state.pagingEndIndex || 0,
+      pagingTotalCount: state.pagingTotalCount || 0,
+      pagingText: state.pagingText || "",
+    });
+    return {
+      required: true,
+      clicked: false,
+    };
+  }
+
+  await menuItem.click({ timeout: Math.min(config.navigationTimeoutMs, 3000) }).catch(async () => {
+    await forceClickLocator(menuItem, "Shipment Scan Select All menu item");
+  });
+  log("Clicked Shipment Scan Select All menu item for multi-page grid.", {
+    poNo,
+    rowCount: state.rowCount || 0,
+    pagingEndIndex: state.pagingEndIndex || 0,
+    pagingTotalCount: state.pagingTotalCount || 0,
+    pagingText: state.pagingText || "",
+  });
+  return {
+    required: true,
+    clicked: true,
+  };
+}
+
+async function findVisibleShipmentGridSelectAllMenuItem(page) {
+  const candidates = [
+    page.locator("ul.x-menu-list a.x-menu-item").filter({ hasText: /^Select\s+All$/i }).last(),
+    page.locator("a.x-menu-item").filter({ hasText: /^Select\s+All$/i }).last(),
+    page.locator("li.x-menu-list-item a").filter({ hasText: /^Select\s+All$/i }).last(),
+  ];
+
+  for (const candidate of candidates) {
+    if (await isLocatorVisible(candidate, 700)) {
+      return candidate;
+    }
+  }
+
+  return null;
 }
 
 async function clickAssignEquipmentShipmentGridCheckers(page, poNo, mode = "header") {
@@ -4764,10 +4879,17 @@ async function openCreateShipmentDialog(page) {
 }
 
 async function activateCreateShipmentEntry(page, attempt = 1) {
+  await waitForShipmentAutomationQuiet(page, {
+    timeoutMs: 4000,
+    quietMs: 500,
+    label: "before Create Shipment entry",
+  }).catch(() => null);
+
   const link = page
     .locator('div.sidepanellinks a[href="#Create%20Shipment"], div.sidepanellinks a[href="#Create Shipment"]')
     .first();
   await link.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
+  await link.scrollIntoViewIfNeeded().catch(() => {});
 
   const row = link.locator("xpath=ancestor::tr[1]").first();
   const wrapper = link.locator("xpath=ancestor::div[contains(@class,'sidepanellinks')][1]").first();
@@ -4827,11 +4949,94 @@ async function activateCreateShipmentEntry(page, attempt = 1) {
 
   const strategy = strategies[Math.min(attempt - 1, strategies.length - 1)];
   await strategy.run();
+  const activationState = await waitForCreateShipmentEntryReady(page, 1800);
   log("Clicked Create Shipment.", {
     attempt,
     strategy: strategy.label,
     url: page.url(),
+    activationState,
   });
+
+  if (!activationState?.dialogVisible && !activationState?.workspaceVisible) {
+    throw new Error(`Create Shipment side link click did not activate the dialog/workspace with ${strategy.label}.`);
+  }
+}
+
+async function waitForCreateShipmentEntryReady(page, timeoutMs = 1800) {
+  const startedAt = Date.now();
+  let lastState = null;
+
+  while (Date.now() - startedAt < timeoutMs) {
+    lastState = await getCreateShipmentEntryState(page);
+    if (lastState?.dialogVisible || lastState?.workspaceVisible) {
+      return lastState;
+    }
+    await page.waitForTimeout(150);
+  }
+
+  return lastState || {};
+}
+
+async function getCreateShipmentEntryState(page) {
+  return page.evaluate(() => {
+    const normalize = (value) => String(value || "").replace(/\s+/g, " ").trim();
+    const isVisible = (element) => {
+      if (!element) {
+        return false;
+      }
+
+      const style = window.getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      return style.display !== "none"
+        && style.visibility !== "hidden"
+        && rect.width > 0
+        && rect.height > 0;
+    };
+
+    const createLink = Array.from(document.querySelectorAll("div.sidepanellinks a"))
+      .filter(isVisible)
+      .find((element) => {
+        const text = normalize(element.innerText || element.textContent);
+        const href = decodeURIComponent(String(element.getAttribute("href") || ""));
+        return /Create\s*Shipment/i.test(text) || /#Create\s*Shipment/i.test(href);
+      });
+    const createLinkRow = createLink?.closest("tr, li, div");
+    const visibleDialogs = Array.from(document.querySelectorAll("div.x-window"))
+      .filter(isVisible);
+    const dialogVisible = visibleDialogs.some((element) => {
+      const text = normalize(element.innerText || element.textContent);
+      const inputNames = Array.from(element.querySelectorAll("input, textarea, select"))
+        .map((input) => input.getAttribute("name") || "")
+        .filter(Boolean);
+      return /Create\s*Shipment/i.test(text)
+        && (inputNames.includes("EquipmentJM")
+          || inputNames.includes("executionDateDays")
+          || inputNames.includes("poNum"));
+    });
+    const workspaceVisible = Array.from(document.querySelectorAll("div.x-panel"))
+      .filter(isVisible)
+      .some((element) => Array.from(element.querySelectorAll("span.x-panel-header-text"))
+        .filter(isVisible)
+        .some((header) => /^Create\s*Shipment$/i.test(normalize(header.innerText || header.textContent))));
+
+    return {
+      hash: decodeURIComponent(String(window.location.hash || "")),
+      createLinkVisible: Boolean(createLink),
+      createLinkText: normalize(createLink?.innerText || createLink?.textContent || ""),
+      createLinkClass: String(createLink?.className || ""),
+      createLinkRowClass: String(createLinkRow?.className || ""),
+      dialogVisible,
+      workspaceVisible,
+    };
+  }).catch(() => ({
+    hash: "",
+    createLinkVisible: false,
+    createLinkText: "",
+    createLinkClass: "",
+    createLinkRowClass: "",
+    dialogVisible: false,
+    workspaceVisible: false,
+  }));
 }
 
 async function waitForVisibleCreateShipmentDialog(page, timeoutMs) {
@@ -5077,7 +5282,7 @@ async function waitForCreateShipmentGridRows(page, createShipmentBatch) {
       stage: "Create Shipment",
       operation: "Create Shipment 查询",
     }));
-    error.code = "INFORNEXUS_DESKTOP_UTILITY_TIMEOUT";
+    error.code = DESKTOP_UTILITY_TIMEOUT_CODE;
     error.desktopUtility = finalDesktopIssue;
     throw error;
   }
@@ -5148,19 +5353,60 @@ async function selectCreateShipmentGridRows(page, createShipmentBatch) {
 
 async function clickCreateShipmentWorkspaceButton(page, createShipmentBatch, selectionSummary) {
   const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
-  const button = getCreateShipmentWorkspace(page)
-    .locator("button.x-btn-text.icon-gear-ok-small")
-    .filter({ hasText: /^Create Shipment$/i })
-    .first();
-  await button.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
-  await forceClickLocator(button, "Create Shipment workspace button");
-  log("Clicked Create Shipment workspace button.", {
+  const workspace = getCreateShipmentWorkspace(page);
+  const candidates = [
+    workspace.locator("button.x-btn-text.icon-gear-ok-small").filter({ hasText: /^Create Shipment$/i }),
+    workspace.locator("button.x-btn-text").filter({ hasText: /^Create Shipment$/i }),
+    workspace.getByRole("button", { name: /^Create Shipment$/i }),
+    page.locator("button.x-btn-text.icon-gear-ok-small").filter({ hasText: /^Create Shipment$/i }),
+    page.getByRole("button", { name: /^Create Shipment$/i }),
+  ];
+  const timeoutMs = Math.min(config.navigationTimeoutMs, 15000);
+  const startedAt = Date.now();
+  let lastError = null;
+  let clickedWith = "";
+
+  while (Date.now() - startedAt < timeoutMs) {
+    for (let candidateIndex = 0; candidateIndex < candidates.length; candidateIndex += 1) {
+      const locator = candidates[candidateIndex];
+      const count = await locator.count().catch(() => 0);
+      for (let index = 0; index < Math.min(count, 8); index += 1) {
+        const button = locator.nth(index);
+        const visible = await button.isVisible().catch(() => false);
+        if (!visible) {
+          continue;
+        }
+
+        try {
+          await forceClickLocator(button, "Create Shipment workspace button");
+          clickedWith = `candidate-${candidateIndex + 1}:${index}`;
+          log("Clicked Create Shipment workspace button.", {
+            changeEquipmentId,
+            poNos: createShipmentBatch?.poNos || [],
+            selectedTargetRowCount: selectionSummary?.selectedTargetRowCount || 0,
+            missingTargetPairCount: selectionSummary?.missingTargetPairCount || 0,
+            clickedWith,
+            url: safePageUrl(page),
+          });
+          return;
+        } catch (error) {
+          lastError = error;
+        }
+      }
+    }
+
+    await page.waitForTimeout(250);
+  }
+
+  const workspaceState = await getCreateShipmentEntryState(page);
+  log("Create Shipment workspace button was not clickable.", {
     changeEquipmentId,
     poNos: createShipmentBatch?.poNos || [],
     selectedTargetRowCount: selectionSummary?.selectedTargetRowCount || 0,
-    missingTargetPairCount: selectionSummary?.missingTargetPairCount || 0,
-    url: safePageUrl(page),
+    workspaceState,
+    error: lastError instanceof Error ? lastError.message : String(lastError || ""),
   });
+  throw lastError || new Error(`Create Shipment ${changeEquipmentId}: Create Shipment button was not found after selecting rows.`);
 }
 
 async function waitForCreateShipmentNextStep(page, createShipmentBatch, previousUrl) {
@@ -5491,11 +5737,23 @@ function buildOriginDeclarationText(remark) {
 async function clickCreateShipmentPreviewStep(page, createShipmentBatch) {
   const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
   const previewLink = page.locator("a[href*=\"jumpToStep('Review')\"]").first();
-  const timeoutMs = Math.min(config.navigationTimeoutMs, 15000);
+  const timeoutMs = Math.min(config.navigationTimeoutMs, 45000);
   const startedAt = Date.now();
+
+  if (await isCreateShipmentPreviewDetailPage(page)) {
+    log("Create Shipment Preview step already open.", {
+      changeEquipmentId,
+      currentTitle: await safePageTitle(page),
+      currentUrl: safePageUrl(page),
+    });
+    return;
+  }
 
   await previewLink.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
   await previewLink.scrollIntoViewIfNeeded().catch(() => {});
+  const previewUrlPromise = page.waitForURL(/\/en\/trade\/PackingManifest(?:[?#]|$)/i, {
+    timeout: timeoutMs,
+  }).catch(() => null);
   await forceClickLocator(previewLink, "Create Shipment Preview step");
 
   while (Date.now() - startedAt < timeoutMs) {
@@ -5505,12 +5763,25 @@ async function clickCreateShipmentPreviewStep(page, createShipmentBatch) {
     }
 
     const currentTitle = await safePageTitle(page);
-    if (/Packing List - Preview/i.test(currentTitle) || /^Preview$/i.test(currentTitle)) {
+    const currentUrl = safePageUrl(page);
+    const detailReady = await isCreateShipmentPreviewDetailPage(page);
+    const urlReady = /\/en\/trade\/PackingManifest(?:[?#]|$)/i.test(currentUrl);
+    const titleReady = /Packing List - Preview/i.test(currentTitle) || /^Preview$/i.test(currentTitle);
+    if (detailReady || titleReady || urlReady) {
       log("Create Shipment moved to Preview step.", {
         changeEquipmentId,
         currentTitle,
-        currentUrl: safePageUrl(page),
+        currentUrl,
+        detailReady,
+        titleReady,
+        urlReady,
       });
+      await Promise.race([
+        previewUrlPromise,
+        delayMs(1000),
+      ]);
+      await page.waitForLoadState("domcontentloaded", { timeout: Math.min(timeoutMs, 10000) }).catch(() => {});
+      await page.waitForTimeout(500).catch(() => {});
       return;
     }
 
@@ -5631,28 +5902,36 @@ async function downloadCreateShipmentPreviewPdfFromToolbar(page, createShipmentB
     ? popup.waitForEvent("download", { timeout: XINLONGTAI_PREVIEW_PDF_WAIT_MS }).catch(() => null)
     : Promise.resolve(null);
 
-  const earlyDownload = await Promise.race([
-    mainDownloadPromise,
-    popupDownloadPromise,
-    delayMs(3000).then(() => null),
-  ]);
-  if (earlyDownload) {
-    const downloadResult = await saveCreateShipmentPreviewPdfDownload(
-      earlyDownload,
-      filePath,
-      fileName,
-      "playwright-download",
-      downloadAttempt,
-    );
-    await closeCreateShipmentPreviewPopup(page, popup, originalUrl);
-    return downloadResult;
-  }
-
   const response = await Promise.race([
     pdfResponsePromise,
-    delayMs(4000).then(() => null),
+    delayMs(6000).then(() => null),
   ]);
   if (response) {
+    const responseUrl = response.url();
+    if (responseUrl && !/^blob:/i.test(responseUrl)) {
+      const requestResult = await fetchAndSaveCreateShipmentPreviewPdf({
+        context,
+        fileName,
+        filePath,
+        pdfUrl: responseUrl,
+        referer: originalUrl,
+        downloadAttempt,
+        source: "pdf-response-request",
+      }).catch((error) => {
+        log("Create Shipment Preview response URL request failed; trying response body fallback.", {
+          changeEquipmentId,
+          poNos: createShipmentBatch?.poNos || [],
+          responseUrl,
+          error: error instanceof Error ? error.message : String(error || ""),
+        });
+        return null;
+      });
+      if (requestResult) {
+        await closeCreateShipmentPreviewPopup(page, popup, originalUrl);
+        return requestResult;
+      }
+    }
+
     const responseResult = await trySaveCreateShipmentPreviewPdfResponse({
       context,
       fileName,
@@ -5669,19 +5948,6 @@ async function downloadCreateShipmentPreviewPdfFromToolbar(page, createShipmentB
   const pdfViewerPage = popup || page;
   if (pdfViewerPage) {
     await waitForCreateShipmentPdfViewerSurface(pdfViewerPage, 5000);
-    const viewerDownload = await triggerCreateShipmentPdfViewerSaveDownload(pdfViewerPage, config);
-    if (viewerDownload) {
-      const downloadResult = await saveCreateShipmentPreviewPdfDownload(
-        viewerDownload,
-        filePath,
-        fileName,
-        "pdf-viewer-save-button",
-        downloadAttempt,
-      );
-      await closeCreateShipmentPreviewPopup(page, popup, originalUrl);
-      return downloadResult;
-    }
-
     const embedSrc = await findCreateShipmentPdfEmbedSource(pdfViewerPage, 8000);
     if (embedSrc && embedSrc !== "about:blank") {
       const pdfUrl = new URL(embedSrc, pdfViewerPage.url()).toString();
@@ -5699,6 +5965,36 @@ async function downloadCreateShipmentPreviewPdfFromToolbar(page, createShipmentB
         return fetchResult;
       }
     }
+
+    const viewerDownload = await triggerCreateShipmentPdfViewerSaveDownload(pdfViewerPage, config);
+    if (viewerDownload) {
+      const downloadResult = await saveCreateShipmentPreviewPdfDownload(
+        viewerDownload,
+        filePath,
+        fileName,
+        "pdf-viewer-save-button",
+        downloadAttempt,
+      );
+      await closeCreateShipmentPreviewPopup(page, popup, originalUrl);
+      return downloadResult;
+    }
+  }
+
+  const lateDownload = await Promise.race([
+    mainDownloadPromise,
+    popupDownloadPromise,
+    delayMs(3000).then(() => null),
+  ]);
+  if (lateDownload) {
+    const downloadResult = await saveCreateShipmentPreviewPdfDownload(
+      lateDownload,
+      filePath,
+      fileName,
+      "playwright-download-fallback",
+      downloadAttempt,
+    );
+    await closeCreateShipmentPreviewPopup(page, popup, originalUrl);
+    return downloadResult;
   }
 
   await closeCreateShipmentPreviewPopup(page, popup, originalUrl);
@@ -6624,6 +6920,58 @@ async function hasVisibleWindowText(page, pattern) {
   }).catch(() => false);
 }
 
+async function getShipmentAutomationQuietState(page) {
+  const dialogInfo = await getTopVisibleDialogInfo(page).catch(() => null);
+  const processingVisible = await hasVisibleWindowText(page, /processing/i);
+  const continueAnywayVisible = dialogInfo?.isMessageDialog
+    ? isContinueAnywayDialogText(dialogInfo.text)
+    : false;
+  return {
+    processingVisible,
+    visibleDialogId: dialogInfo?.id || "",
+    visibleDialogText: String(dialogInfo?.text || "").replace(/\s+/g, " ").trim().slice(0, 180),
+    continueAnywayVisible,
+  };
+}
+
+async function waitForShipmentAutomationQuiet(page, options = {}) {
+  const timeoutMs = Math.max(1000, Number(options?.timeoutMs || 5000));
+  const quietMs = Math.max(200, Number(options?.quietMs || 600));
+  const label = String(options?.label || "shipment automation").trim();
+  const startedAt = Date.now();
+  let quietSince = 0;
+  let lastState = null;
+
+  while (Date.now() - startedAt < timeoutMs) {
+    const state = await getShipmentAutomationQuietState(page);
+    lastState = state;
+    const quietNow = !state.processingVisible
+      && !state.visibleDialogId
+      && !state.continueAnywayVisible;
+    quietSince = quietNow
+      ? (quietSince || Date.now())
+      : 0;
+    if (quietSince && Date.now() - quietSince >= quietMs) {
+      return {
+        ok: true,
+        waitedMs: Date.now() - startedAt,
+      };
+    }
+    await page.waitForTimeout(150).catch(() => {});
+  }
+
+  log("Timed out waiting for shipment automation quiet state.", {
+    label,
+    waitedMs: Date.now() - startedAt,
+    lastState,
+  });
+  return {
+    ok: false,
+    waitedMs: Date.now() - startedAt,
+    lastState,
+  };
+}
+
 function buildDesktopUtilityConnectionMessage(metadata = {}) {
   const poNo = String(metadata?.poNo || "").trim();
   const changeEquipmentId = String(metadata?.changeEquipmentId || "").trim();
@@ -6634,7 +6982,7 @@ function buildDesktopUtilityConnectionMessage(metadata = {}) {
     : changeEquipmentId
       ? `Create Shipment ${changeEquipmentId}: `
       : "";
-  return `${prefix}Infor Nexus 桌面工具连接超时：页面已进入 ${stage}，但没有连上 Desktop Utility，${operation} 无法加载所需设备/包裹数据。请确认 Desktop Utility 正在运行且版本不低于 2.0.1.29；可点击左下角 Reconnect to Desktop，或重新加载 PackByScan 后再执行。`;
+  return `${prefix}Infor Nexus 桌面工具连接超时：页面已进入 ${stage}，但没有连上 Desktop Utility，${operation} 无法加载所需设备/包裹数据。请确认 Desktop Utility 正在运行且版本不低于 2.0.1.29。`;
 }
 
 function compactBusinessDataState(state = {}) {
@@ -6648,6 +6996,9 @@ function compactBusinessDataState(state = {}) {
     "matchedTargetPairCount",
     "selectedRowCount",
     "packagesSelectedCount",
+    "pagingStartIndex",
+    "pagingEndIndex",
+    "pagingTotalCount",
     "missingTargetPairCount",
   ];
 
@@ -6664,6 +7015,11 @@ function compactBusinessDataState(state = {}) {
   const rowSignature = String(state?.rowSignature || "").trim();
   if (rowSignature) {
     compact.rowSignature = rowSignature.slice(0, 240);
+  }
+
+  const pagingText = String(state?.pagingText || "").trim();
+  if (pagingText) {
+    compact.pagingText = pagingText.slice(0, 160);
   }
 
   return compact;
@@ -6934,7 +7290,7 @@ async function assertNoDesktopUtilityConnectionIssue(page, metadata = {}) {
   }
 
   const error = new Error(buildDesktopUtilityConnectionMessage(metadata));
-  error.code = "INFORNEXUS_DESKTOP_UTILITY_TIMEOUT";
+  error.code = DESKTOP_UTILITY_TIMEOUT_CODE;
   error.desktopUtility = issue;
   throw error;
 }
@@ -7051,6 +7407,10 @@ async function getShipmentGridState(page, poNo, shipmentScanAction = "Remove/Cha
         headerSelected: false,
         matchedPoRowCount: 0,
         packagesSelectedCount: 0,
+        pagingStartIndex: 0,
+        pagingEndIndex: 0,
+        pagingTotalCount: 0,
+        pagingText: "",
         noDataVisible: false,
         rowSignature: "",
       };
@@ -7065,6 +7425,10 @@ async function getShipmentGridState(page, poNo, shipmentScanAction = "Remove/Cha
         headerSelected: false,
         matchedPoRowCount: 0,
         packagesSelectedCount: 0,
+        pagingStartIndex: 0,
+        pagingEndIndex: 0,
+        pagingTotalCount: 0,
+        pagingText: "",
         noDataVisible: false,
         rowSignature: "",
       };
@@ -7093,6 +7457,32 @@ async function getShipmentGridState(page, poNo, shipmentScanAction = "Remove/Cha
       )
     );
     const packagesMatch = normalize(workspace.innerText || workspace.textContent).match(/Packages Selected:\s*(\d+)/i);
+    const pagingElements = [
+      ...Array.from(workspace.querySelectorAll(".x-paging-info")),
+      ...Array.from(document.querySelectorAll(".x-paging-info")),
+    ];
+    let pagingInfo = {
+      start: 0,
+      end: 0,
+      total: 0,
+      text: "",
+    };
+    for (const element of pagingElements) {
+      if (!isVisible(element)) {
+        continue;
+      }
+      const pagingText = normalize(element.textContent);
+      const match = pagingText.match(/Displaying\s+items\s+(\d+)\s*-\s*(\d+)\s+of\s+(\d+)/i);
+      if (match) {
+        pagingInfo = {
+          start: Number(match[1] || 0),
+          end: Number(match[2] || 0),
+          total: Number(match[3] || 0),
+          text: pagingText,
+        };
+        break;
+      }
+    }
     const matchedPoRowCount = targetPo
       ? rowTexts.filter((text) => text.includes(targetPo)).length
       : rowTexts.length;
@@ -7106,6 +7496,10 @@ async function getShipmentGridState(page, poNo, shipmentScanAction = "Remove/Cha
       headerSelected,
       matchedPoRowCount,
       packagesSelectedCount: Number(packagesMatch?.[1] || 0),
+      pagingStartIndex: pagingInfo.start,
+      pagingEndIndex: pagingInfo.end,
+      pagingTotalCount: pagingInfo.total,
+      pagingText: pagingInfo.text,
       noDataVisible,
       rowSignature: rowTexts.slice(0, 8).join(" || ").slice(0, 600),
     };
@@ -7118,6 +7512,10 @@ async function getShipmentGridState(page, poNo, shipmentScanAction = "Remove/Cha
     headerSelected: false,
     matchedPoRowCount: 0,
     packagesSelectedCount: 0,
+    pagingStartIndex: 0,
+    pagingEndIndex: 0,
+    pagingTotalCount: 0,
+    pagingText: "",
     noDataVisible: false,
     rowSignature: "",
   }));
@@ -7410,7 +7808,16 @@ async function dismissVisibleMessageDialog(page) {
   const okVisible = await okButton.isVisible().catch(() => false);
   if (okVisible) {
     await okButton.click().catch(() => {});
-    await dialog.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+    const hidden = await dialog.waitFor({ state: "hidden", timeout: 5000 })
+      .then(() => true)
+      .catch(() => false);
+    if (!hidden && await dialog.isVisible().catch(() => false)) {
+      log("Visible message dialog did not close after OK click.", {
+        dialogId: dialogInfo.id,
+        text: dialogInfo.text,
+      });
+      return false;
+    }
     log("Dismissed visible message dialog.", {
       dialogId: dialogInfo.id,
       text: dialogInfo.text,
@@ -7422,7 +7829,16 @@ async function dismissVisibleMessageDialog(page) {
   const closeVisible = await closeTool.isVisible().catch(() => false);
   if (closeVisible) {
     await closeTool.click().catch(() => {});
-    await dialog.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+    const hidden = await dialog.waitFor({ state: "hidden", timeout: 5000 })
+      .then(() => true)
+      .catch(() => false);
+    if (!hidden && await dialog.isVisible().catch(() => false)) {
+      log("Visible message dialog did not close after close-tool click.", {
+        dialogId: dialogInfo.id,
+        text: dialogInfo.text,
+      });
+      return false;
+    }
     log("Closed visible message dialog with close tool.", {
       dialogId: dialogInfo.id,
       text: dialogInfo.text,
@@ -8129,6 +8545,27 @@ function countCreateShipmentPreviewPdfSkipped(createShipmentResults) {
       const result = item?.previewPdfDownloadResult;
       return !result || result.enabled === false || result.reason === "disabled";
     }).length;
+}
+
+function getShippingFileResponseStatus(result) {
+  if (result?.ok) {
+    return 200;
+  }
+
+  return hasShippingFileBusinessProgress(result) ? 200 : 500;
+}
+
+function hasShippingFileBusinessProgress(result) {
+  if (!result || typeof result !== "object") {
+    return false;
+  }
+
+  return Number(result.completedPoCount || 0) > 0
+    || Number(result.completedCreateShipmentCount || 0) > 0
+    || Number(result.previewPdfDownloadedCount || 0) > 0
+    || Number(result.shipping2BulkUpdatedRowCount || 0) > 0
+    || Number(result.releasedBulkUpdatedRowCount || 0) > 0
+    || Boolean(result.shipping2BulkSaved || result.releasedBulkSaved);
 }
 
 function formatShippingFailureDetail(type, item) {

@@ -955,7 +955,7 @@ async function openTaskTypePopup(page, timeoutMs) {
     await page.keyboard.press("Alt+ArrowDown").catch(() => {});
   }
 
-  await waitForAny(page, taskTypePopupSelectors(), Math.min(timeoutMs, 18000));
+  await waitForAny(page, taskTypePopupSelectors(), normalizeBrowserPageTimeoutMs(timeoutMs));
   await pageWait(page, 250);
 }
 
@@ -1524,7 +1524,7 @@ async function openSelectedTaskInApp(page, timeoutMs) {
   } else {
     await waitForAny(page, actionMenuButtonSelectors, timeoutMs);
     await clickFirstVisible(page, actionMenuButtonSelectors);
-    await waitForAny(page, openInAppMenuItemSelectors, Math.min(timeoutMs, 12000));
+    await waitForAny(page, openInAppMenuItemSelectors, normalizeBrowserPageTimeoutMs(timeoutMs));
     await clickFirstVisible(page, openInAppMenuItemSelectors);
   }
 

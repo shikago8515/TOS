@@ -286,6 +286,7 @@ async function processTicketPagesNode(state) {
       detailConcurrency: normalizePositiveInteger(state.body?.detailConcurrency, 6),
       navigationTimeoutMs: normalizePositiveInteger(state.body?.navigationTimeoutMs, 300000),
       detailPageTimeoutMs: normalizePositiveInteger(state.body?.detailPageTimeoutMs, 300000),
+      keepBrowserOpenOnErrorMs: normalizeNonNegativeInteger(state.body?.keepBrowserOpenOnErrorMs, 0),
       requestFirst: state.body?.requestFirst !== false,
       diagnoseOnly: state.body?.diagnoseOnly === true,
       diagnoseOpenUiLinks: state.body?.diagnoseOpenUiLinks === true,
@@ -737,6 +738,11 @@ function readSourceFileSummary(body) {
 function normalizePositiveInteger(value, fallback) {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+}
+
+function normalizeNonNegativeInteger(value, fallback) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : fallback;
 }
 
 function formatErrorMessage(error) {
