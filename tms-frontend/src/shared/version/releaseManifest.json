@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.39",
-  "tag": "v1.0.0-beta.3.39",
-  "gitSha": "30bc214fbacbd287b427b3e2a10908c3fb6cfcf8",
+  "version": "1.0.0-beta.3.40",
+  "tag": "v1.0.0-beta.3.40",
+  "gitSha": "777a8e2be14424e50a202479f71379725ffe6b98",
   "releaseDate": "2026-07-10",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.39",
+    "version": "1.0.0-beta.3.40",
     "date": "2026-07-10",
-    "noticeId": "2026-07-10-v1.0.0-beta.3.39",
+    "noticeId": "2026-07-10-v1.0.0-beta.3.40",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "修复 Released Bulk 交期提交与 Shipping 汇总页兼容"
+      "修复 Released Bulk 原因下拉被识别为日期"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.39",
-    "version": "1.0.0-beta.3.39",
+    "noticeId": "v1.0.0-beta.3.40",
+    "version": "1.0.0-beta.3.40",
     "releaseDate": "2026-07-10",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "修复 Released Bulk 交期提交与 Shipping 汇总页兼容"
+          "修复 Released Bulk 原因下拉被识别为日期"
         ]
       }
     ]

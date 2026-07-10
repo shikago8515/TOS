@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.40",
+    "version": "1.0.0-beta.3.40",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.40",
+    "description": "Release v1.0.0-beta.3.40. Channel: beta.3. Commit: 777a8e2be14424e50a202479f71379725ffe6b98. Release notes: 修复 Released Bulk 原因下拉被识别为日期."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.40-fixed-shipping2-released-bulk-delay-dropdown",
     "version": "1.0.0-beta.3.40",
     "releaseDate": "2026-07-10",
