@@ -1,3 +1,3 @@
 """TOS product version shared by backend entrypoints."""
 
-APP_VERSION = "1.0.0-beta.3.40"
+APP_VERSION = "1.0.0-beta.3.41"

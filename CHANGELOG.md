@@ -1,3 +1,10 @@
+## [1.0.0-beta.3.41](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.40...v1.0.0-beta.3.41) (2026-07-10)
+
+### Bug Fixes
+
+* 修复小助手自动化模块热更新地址 ([8f7bc75](http://172.16.48.208:3001/luenthai-ai/TOS/commit/8f7bc75a624daa8719e866eb27d60a6c5c2c1a5b))
+* 统一TC INV生成发票文件名 ([f82df0e](http://172.16.48.208:3001/luenthai-ai/TOS/commit/f82df0e819f342a0076d0e1dc4f29e2c623ed138))
+
 ## [1.0.0-beta.3.40](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.39...v1.0.0-beta.3.40) (2026-07-10)
 
 ### Bug Fixes

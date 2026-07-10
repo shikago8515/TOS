@@ -23,7 +23,7 @@ from api import jessca_api  # noqa: E402
 class FakeJesscaTcInvTemplateModule:
     def process_pdf(self, tc_invoice_path: str, output_dir: str) -> dict[str, Any]:
         assert os.path.exists(tc_invoice_path)
-        output_path = Path(output_dir) / "fake_tms_invoice.xlsx"
+        output_path = Path(output_dir) / "TMS INV-FS2602006.xlsx"
         workbook = openpyxl.Workbook()
         workbook.active["A1"] = "generated"
         workbook.save(output_path)
@@ -80,7 +80,7 @@ class JesscaTcInvTemplateApiTests(unittest.TestCase):
         self.assertEqual(payload["total_quantity"], 18)
         self.assertEqual(payload["invoice_total"], 4442.39)
         self.assertEqual(payload["warnings"], [])
-        self.assertTrue(payload["output_file"].endswith(".xlsx"))
+        self.assertEqual(payload["output_file"], "TMS INV-FS2602006.xlsx")
         self.assertNotIn("/", payload["output_file"])
         self.assertNotIn("\\", payload["output_file"])
 

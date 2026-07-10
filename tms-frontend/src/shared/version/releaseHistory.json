@@ -1,35 +1,5 @@
 [
   {
-    "recordKey": "release-v1.0.0-beta.3.40",
-    "version": "1.0.0-beta.3.40",
-    "releaseDate": "2026-07-10",
-    "category": "improved",
-    "pageName": "Version Release",
-    "pagePath": "/release-updates",
-    "title": "Release v1.0.0-beta.3.40",
-    "description": "Release v1.0.0-beta.3.40. Channel: beta.3. Commit: 777a8e2be14424e50a202479f71379725ffe6b98. Release notes: 修复 Released Bulk 原因下拉被识别为日期."
-  },
-  {
-    "recordKey": "release-v1.0.0-beta.3.40-fixed-shipping2-released-bulk-delay-dropdown",
-    "version": "1.0.0-beta.3.40",
-    "releaseDate": "2026-07-10",
-    "category": "fixed",
-    "pageName": "Shipping2 Released Bulk 自动化",
-    "pagePath": "/web-automation/scenarios/shipping-automation-2",
-    "title": "修复 Released Bulk 原因列被误判为日期",
-    "description": "Released Bulk 改为使用明确的交期表头白名单，并优先处理 Delay - PO PSDD/PD Update 原因下拉框；复核时只读取当前选项或控件值，不再把整份下拉选项列表当作当前值。"
-  },
-  {
-    "recordKey": "release-v1.0.0-beta.3.41-fixed-automation-module-hot-update-source",
-    "version": "1.0.0-beta.3.41",
-    "releaseDate": "2026-07-10",
-    "category": "fixed",
-    "pageName": "TOS 自动化小助手更新",
-    "pagePath": "/settings",
-    "title": "修复自动化模块热更新默认地址",
-    "description": "小助手的安装包检查、完整包下载和 automation modules 热更新默认地址统一切换到可访问的 ai.tomwell.net 公网接口，避免旧 172.16.8.13 地址连接失败。"
-  },
-  {
     "recordKey": "release-v1.0.0-beta.3.42-fixed-automation-module-stale-executor-takeover",
     "version": "1.0.0-beta.3.42",
     "releaseDate": "2026-07-10",
@@ -58,6 +28,46 @@
     "pagePath": "/web-automation/scenarios/xinlongtai-shipping-automation",
     "title": "增强新龙泰 Create Shipment 稳定性与速度",
     "description": "新龙泰会等待 Packing List Summary 日期控件真正就绪，再填写 Issue Date、Invoice Number、Ex-Factory Date、remark 并继续 Preview PDF；上传前校验 PODD DATE，错误时明确提示行号、列名、当前值和正确格式；设备更新成功通知出现后立即进入下一步，减少最长 30 秒的无效等待。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.41",
+    "version": "1.0.0-beta.3.41",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.41",
+    "description": "Release v1.0.0-beta.3.41. Channel: beta.3. Commit: 93da00906979e47a5896a604a0fef260fbe7ce36. Release notes: 统一TC INV生成发票文件名；修复小助手自动化模块热更新地址."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.41-fixed-automation-module-hot-update-source",
+    "version": "1.0.0-beta.3.41",
+    "releaseDate": "2026-07-10",
+    "category": "fixed",
+    "pageName": "TOS 自动化小助手更新",
+    "pagePath": "/settings",
+    "title": "修复自动化模块热更新默认地址",
+    "description": "小助手的安装包检查、完整包下载和 automation modules 热更新默认地址统一切换到可访问的 ai.tomwell.net 公网接口，避免旧 172.16.8.13 地址连接失败。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.40",
+    "version": "1.0.0-beta.3.40",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.40",
+    "description": "Release v1.0.0-beta.3.40. Channel: beta.3. Commit: 777a8e2be14424e50a202479f71379725ffe6b98. Release notes: 修复 Released Bulk 原因下拉被识别为日期."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.40-fixed-shipping2-released-bulk-delay-dropdown",
+    "version": "1.0.0-beta.3.40",
+    "releaseDate": "2026-07-10",
+    "category": "fixed",
+    "pageName": "Shipping2 Released Bulk 自动化",
+    "pagePath": "/web-automation/scenarios/shipping-automation-2",
+    "title": "修复 Released Bulk 原因列被误判为日期",
+    "description": "Released Bulk 改为使用明确的交期表头白名单，并优先处理 Delay - PO PSDD/PD Update 原因下拉框；复核时只读取当前选项或控件值，不再把整份下拉选项列表当作当前值。"
   },
   {
     "recordKey": "release-v1.0.0-beta.3.39",
