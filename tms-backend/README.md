@@ -32,6 +32,8 @@ npm run check:backend
 | Area | API router | Processing / storage module |
 | --- | --- | --- |
 | Jessca | `api/jessca_api.py` | `modules/jessca_module.py` |
+| Jessca TC INV Template | `api/jessca_api.py` | `modules/jessca_tc_inv_template_module.py` |
+| Jessca Packing Goods Description Check | `api/jessca_packing_goods_description_api.py` | `modules/jessca_packing_goods_description_module.py` |
 | Sophia/Tina | `api/sophia_tina_api.py` | `modules/sophia_tina_module.py` |
 | Jane | `api/jane_api.py` | `modules/jane_module.py` |
 | Jane BOM Summary | `api/jane_bom_summary_api.py` | `modules/jane_bom_summary_module.py` |
@@ -53,6 +55,8 @@ npm run check:backend
 ## API Compatibility
 
 - Automation module hot updates use `/api/system/config/automation-modules` and `/api/system/config/automation-modules/{module_id}/download`; the manifest and zip packages are stored in MinIO under the downloads bucket.
+- Jessca TC INV 生成 TMS Invoice 使用 `/api/jessca/tc-inv-template/process`，结果仍通过 `/api/jessca/download/{filename}` 下载。
+- Jessca Packing List Goods Description 检测使用 `/api/jessca/packing-goods-description-check/process` 和 `/api/jessca/packing-goods-description-check/download/{filename}`。
 - Jason 的 canonical API prefix 是 `/api/jason/pdf-reorder/*`。
 - 旧 `/api/it-invoice-pdf-reorder/*` 和 legacy `/api/preview-invoice`、`/api/preview-po`、`/api/extract-numbers`、`/api/process` 继续保留兼容。
 - Jason Result Set Excel 的 API prefix 是 `/api/jason/result-set-excel/*`。

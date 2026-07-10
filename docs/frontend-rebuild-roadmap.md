@@ -33,7 +33,7 @@ Historical routes from the recovered bundle:
 - `/module-b` - 模块 B
 - `/settings` - 系统设置
 
-当前源码路由以 `tms-frontend/src/domain/moduleCatalog.ts` 和 `tms-frontend/src/app/router.ts` 为准。当前已接入的源码入口包括 `/jessca`、`/draft-packing-compare`、`/jason/pdf-reorder`、`/tms-finance-internal-reconciliation`、`/tms-finance-work-sales`、`/iplex/dual-table-compare`、`/jane-infornexus`、`/eric-infornexus`、`/web-automation/scenarios/shipping-automation`、`/web-automation/scenarios/xinlongtai-shipping-automation`、`/web-automation/scenarios/po-auto-download` 和 `/release-updates` 等。旧 `/browser-plugins` 与 `/jessica-infornexus` 只保留兼容重定向；`/module-a`、`/module-b` 不再是当前模块目录入口。
+当前源码路由以 `tms-frontend/src/domain/moduleCatalog.ts` 和 `tms-frontend/src/app/router.ts` 为准。当前已接入的源码入口包括 `/jessca`、`/jessca/tc-inv-template`、`/jessca/packing-goods-description-check`、`/draft-packing-compare`、`/jane-infornexus`、`/eric-infornexus`、`/jason/pdf-reorder`、`/jason/result-set-excel`、`/tms-finance-internal-reconciliation`、`/tms-finance-work-sales`、`/iplex/dual-table-compare`、`/web-automation/scenarios/shipping-automation`、`/web-automation/scenarios/xinlongtai-shipping-automation`、`/web-automation/scenarios/tc-inv-automation`、`/web-automation/scenarios/xo-tc-inv-automation`、`/web-automation/scenarios/po-auto-download`、`/web-automation/scenarios/packing-list-auto-download`、`/web-automation/scenarios/dispatch-automation` 和 `/release-updates` 等。旧 `/browser-plugins` 与 `/jessica-infornexus` 只保留兼容重定向；`/web-automation/scenarios/infornexus-auto-add` 与 `/web-automation/scenarios/shipping-automation-2` 只按现有通用场景兼容路径维护，不作为新功能扩展入口；`/module-a`、`/module-b` 不再是当前模块目录入口。
 
 ## Phases
 
