@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.34",
+    "version": "1.0.0-beta.3.34",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.34",
+    "description": "Release v1.0.0-beta.3.34. Channel: beta.3. Commit: 355a92bf13ac6178a897616673013fd1465e9f58. Release notes: 统一Excel处理页按钮排序；添加 iPlex 异常清单输出."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.33",
     "version": "1.0.0-beta.3.33",
     "releaseDate": "2026-07-10",

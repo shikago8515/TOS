@@ -1,27 +1,26 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.33",
-  "tag": "v1.0.0-beta.3.33",
-  "gitSha": "8dd405c47f2ff673d1aa3655f32d596085161d0c",
+  "version": "1.0.0-beta.3.34",
+  "tag": "v1.0.0-beta.3.34",
+  "gitSha": "355a92bf13ac6178a897616673013fd1465e9f58",
   "releaseDate": "2026-07-10",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.33",
+    "version": "1.0.0-beta.3.34",
     "date": "2026-07-10",
-    "noticeId": "2026-07-10-v1.0.0-beta.3.33",
+    "noticeId": "2026-07-10-v1.0.0-beta.3.34",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "修复首页北京时间与任务归属",
-      "修复自动化执行器未启动状态提示",
-      "修复 Shipping 跨页全选与交期写入"
+      "统一Excel处理页按钮排序",
+      "添加 iPlex 异常清单输出"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.33",
-    "version": "1.0.0-beta.3.33",
+    "noticeId": "v1.0.0-beta.3.34",
+    "version": "1.0.0-beta.3.34",
     "releaseDate": "2026-07-10",
     "showPopup": false,
     "level": "maintenance",
@@ -31,9 +30,8 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "修复首页北京时间与任务归属",
-          "修复自动化执行器未启动状态提示",
-          "修复 Shipping 跨页全选与交期写入"
+          "统一Excel处理页按钮排序",
+          "添加 iPlex 异常清单输出"
         ]
       }
     ]

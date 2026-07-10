@@ -1,3 +1,10 @@
+## [1.0.0-beta.3.34](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.33...v1.0.0-beta.3.34) (2026-07-10)
+
+### Bug Fixes
+
+* 添加 iPlex 异常清单输出 ([a7e1164](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a7e11647837c3c2318d19a2b6460a8454911bad9))
+* 统一Excel处理页按钮排序 ([d5cffd7](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d5cffd7db280dd44734ce8eeee3ab46b76e5340a))
+
 ## [1.0.0-beta.3.33](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.32...v1.0.0-beta.3.33) (2026-07-10)
 
 ### Bug Fixes
