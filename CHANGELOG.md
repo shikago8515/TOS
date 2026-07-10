@@ -1,3 +1,14 @@
+## [1.0.0-beta.3.42](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.41...v1.0.0-beta.3.42) (2026-07-10)
+
+### Features
+
+* 优化 Sophia Tina 报表生成 ([cf2c08e](http://172.16.48.208:3001/luenthai-ai/TOS/commit/cf2c08e4e98025170314bdd2922e607db06feed6))
+
+### Bug Fixes
+
+* 修复自动化执行与小助手热更新链路 ([8a3daf6](http://172.16.48.208:3001/luenthai-ai/TOS/commit/8a3daf6f30642e37446f1067cd5b4ddb30b9604e))
+* 同步发布说明版本 ([38dce1c](http://172.16.48.208:3001/luenthai-ai/TOS/commit/38dce1c1b99c653a93aabafa2271c904870f0118))
+
 ## [1.0.0-beta.3.41](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.40...v1.0.0-beta.3.41) (2026-07-10)
 
 ### Bug Fixes

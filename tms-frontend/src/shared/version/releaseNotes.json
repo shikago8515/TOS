@@ -1,16 +1,15 @@
 {
-  "version": "1.0.0-beta.3.41",
+  "version": "1.0.0-beta.3.42",
   "date": "2026-07-10",
-  "noticeId": "2026-07-10-v1.0.0-beta.3.41",
-  "showPopup": false,
-  "added": [],
-  "improved": [
-    "新龙泰识别设备更新成功通知后立即进入 Create Shipment，减少无效等待"
+  "noticeId": "2026-07-10-v1.0.0-beta.3.42",
+  "showPopup": true,
+  "added": [
+    "优化 Sophia Tina 报表生成"
   ],
+  "improved": [],
   "fixed": [
-    "修复 Released Bulk 交期写入、日期完整比较和可见值复核",
-    "修复新龙泰 Create Shipment 汇总页日期填写与 Excel 日期格式校验",
-    "修复小助手热更新时旧执行器未及时接管"
+    "同步发布说明版本",
+    "修复自动化执行与小助手热更新链路"
   ],
   "modules": [],
   "sections": []

@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.42",
+    "version": "1.0.0-beta.3.42",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.42",
+    "description": "Release v1.0.0-beta.3.42. Channel: beta.3. Commit: 431c07fa07860219dfb3d59edbad64fbbff1ccb1. Release notes: 优化 Sophia Tina 报表生成；同步发布说明版本；修复自动化执行与小助手热更新链路."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.42-fixed-automation-module-stale-executor-takeover",
     "version": "1.0.0-beta.3.42",
     "releaseDate": "2026-07-10",
