@@ -28,9 +28,13 @@ export function createTicketOwnerStatisticsHandler(deps) {
     buildLastRun: ({ result, startedAt }) => ({
       startedAt,
       finishedAt: result.generatedAt,
+      ok: result.ok !== false,
       loginSuccess: result.loginSuccess,
       finalUrl: result.finalUrl,
       moduleId: moduleDefinition.id,
+      message: result.message || "",
+      visibleError: result.visibleError || "",
+      workflowMode: result.workflowMode || "",
       generatedRowCount: result.ticketOwnerStatistics?.rowCount ?? 0,
       failedTicketCount: result.ticketOwnerStatistics?.failedTicketCount ?? 0,
       resultExcelPath: result.artifacts?.resultExcelPath || "",

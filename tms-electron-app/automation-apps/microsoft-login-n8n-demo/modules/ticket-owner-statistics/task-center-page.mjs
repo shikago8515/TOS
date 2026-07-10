@@ -681,7 +681,7 @@ function collectSourceHits(source, needles) {
   return hits;
 }
 
-async function openTaskCenter(page, timeoutMs) {
+export async function openTaskCenter(page, timeoutMs) {
   if (page.url().includes("taskcenter-display")) {
     if (isTaskCenterDetailUrl(page.url())) {
       return false;
@@ -691,13 +691,16 @@ async function openTaskCenter(page, timeoutMs) {
     return;
   }
 
-  await waitForAny(page, TASK_CENTER_TILE_SELECTORS, timeoutMs);
-  const clicked = await clickTaskCenterTile(page);
-  if (!clicked) {
-    const targetUrl = buildTaskCenterUrl(page.url());
-    if (targetUrl) {
-      await page.goto(targetUrl, { waitUntil: "domcontentloaded", timeout: normalizeBrowserPageTimeoutMs(timeoutMs) });
-    } else {
+  const targetUrl = buildTaskCenterUrl(page.url());
+  if (targetUrl) {
+    await page.goto(targetUrl, {
+      waitUntil: "domcontentloaded",
+      timeout: normalizeBrowserPageTimeoutMs(timeoutMs),
+    });
+  } else {
+    await waitForAny(page, TASK_CENTER_TILE_SELECTORS, timeoutMs);
+    const clicked = await clickTaskCenterTile(page);
+    if (!clicked) {
       await clickFirstVisible(page, TASK_CENTER_TILE_SELECTORS);
     }
   }
@@ -707,7 +710,7 @@ async function openTaskCenter(page, timeoutMs) {
   await waitForTaskCenterReady(page, timeoutMs);
 }
 
-function buildTaskCenterUrl(currentUrl) {
+export function buildTaskCenterUrl(currentUrl) {
   try {
     const url = new URL(currentUrl);
     if (!url.origin || !url.pathname.includes("/site")) {

@@ -790,6 +790,7 @@ async function runLogin(rows, options) {
     const finalState = await capturePageState(page);
     const workflowOk = workflowResult ? workflowResult.ok !== false : true;
     const finalOk = loginSuccess && workflowOk;
+    runFailed = !finalOk;
     await showRunBadge(
       finalOk ? `${workflowTitle} 已完成` : `${workflowTitle} 未完成，已记录状态`,
       {

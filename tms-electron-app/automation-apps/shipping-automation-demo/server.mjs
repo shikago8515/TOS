@@ -57,9 +57,12 @@ const INFOR_NEXUS_NATIVE_HOST = "com.gtnexus.packbyscan.chrome_native_bridge";
 const INFOR_NEXUS_NATIVE_HOST_MANIFEST = `${INFOR_NEXUS_NATIVE_HOST}.json`;
 const BUSINESS_DATA_EMPTY_CODE = "INFORNEXUS_BUSINESS_DATA_EMPTY";
 const DESKTOP_UTILITY_TIMEOUT_CODE = "INFORNEXUS_DESKTOP_UTILITY_TIMEOUT";
-const SHIPMENT_SCAN_GRID_WAIT_MS = 45000;
+const SHIPMENT_SCAN_GRID_WAIT_MS = 12000;
+const SHIPMENT_PO_MAX_ATTEMPTS = 3;
+const SHIPMENT_BLOCKED_CLICK_TIMEOUT_MS = 2200;
+const SHIPMENT_TRANSIENT_DIALOG_WAIT_MS = 1500;
 const XINLONGTAI_PREVIEW_PDF_WAIT_MS = 20000;
-const CREATE_SHIPMENT_GRID_WAIT_MS = 120000;
+const CREATE_SHIPMENT_GRID_WAIT_MS = 20000;
 const CREATE_SHIPMENT_GRID_NO_DATA_THRESHOLD_MS = 8000;
 const CREATE_SHIPMENT_PREVIEW_PDF_DOWNLOAD_ATTEMPTS = 3;
 const CREATE_SHIPMENT_PREVIEW_PDF_FETCH_ATTEMPTS = 2;
@@ -2802,11 +2805,26 @@ async function runShippingWorkflow(credentials, runContext) {
             poNo: String(poRow?.poNo || "").trim(),
             changeEquipmentId: String(poRow?.changeEquipmentId || "").trim(),
           });
-          const shipmentResult = await processShipmentPoRow(page, poRow, shipmentScanAction);
+          const shipmentResult = await processShipmentPoRow(page, poRow, shipmentScanAction, {
+            onRetry: async ({ nextAttempt, maxAttempts, stage }) => showRunBadge(
+              `Shipment Scan PO ${String(poRow?.poNo || "").trim()} 页面无进展，正在重新查询（${nextAttempt}/${maxAttempts}）`,
+              {
+                phase: "shipment-scan-retry",
+                currentCount: index + 1,
+                totalCount: poRows.length,
+                poNo: String(poRow?.poNo || "").trim(),
+                changeEquipmentId: String(poRow?.changeEquipmentId || "").trim(),
+                retryAttempt: nextAttempt,
+                failedStep: stage,
+              },
+            ),
+          });
           poResults.push({
             ...poRow,
             ok: true,
             changeEquipmentApplyStatus: String(shipmentResult?.status || "applied"),
+            shipmentScanAttemptCount: Number(shipmentResult?.attemptCount || 1),
+            shipmentScanRecoveryCount: Number(shipmentResult?.recoveryCount || 0),
             cartonRangeCheck: shipmentResult?.cartonRangeCheck || buildCartonRangeCheckForFailure(poRow, ""),
           });
           await showRunBadge(`Shipment Scan PO ${String(poRow?.poNo || "").trim()} 已完成`, {
@@ -3639,6 +3657,9 @@ async function openShipmentScanDialog(page, options = {}) {
     ? Number(options.timeoutMs)
     : config.navigationTimeoutMs;
   const shipmentScanAction = normalizeShipmentScanAction(options?.shipmentScanAction);
+  await dismissShipmentTransientMessageDialogs(page, {
+    context: "before opening Shipment Scan filters",
+  });
   const dialog = getShipmentScanDialog(page);
   const alreadyVisible = await dialog.isVisible().catch(() => false);
   if (!alreadyVisible) {
@@ -3653,10 +3674,14 @@ async function openShipmentScanDialog(page, options = {}) {
 }
 
 async function clickShipmentScanSideLink(page) {
-  await clickLocator(
-    page.locator('div.sidepanellinks a[href="#Shipment%20Scan"]'),
-    "Shipment Scan",
-  );
+  const link = page.locator('div.sidepanellinks a[href="#Shipment%20Scan"]').first();
+  await link.waitFor({
+    state: "visible",
+    timeout: Math.min(config.navigationTimeoutMs, 6000),
+  });
+  await link.scrollIntoViewIfNeeded().catch(() => {});
+  await forceClickLocator(link, "Shipment Scan");
+  log("Clicked Shipment Scan.");
 }
 
 async function prepareForNextShipmentPoIteration(page, currentPoNo, nextPoNo, shipmentScanAction) {
@@ -3666,27 +3691,49 @@ async function prepareForNextShipmentPoIteration(page, currentPoNo, nextPoNo, sh
     return;
   }
 
-  try {
-    const settleResult = await waitForShipmentAutomationQuiet(page, {
-      timeoutMs: Math.max(PREPARE_NEXT_PO_DIALOG_TIMEOUT_MS, 5000),
-      quietMs: 700,
-      label: "next Shipment Scan PO",
-    });
-    log("Shipment Scan page settled before next PO.", {
-      currentPoNo: normalizedCurrentPoNo,
-      nextPoNo: normalizedNextPoNo,
-      shipmentScanAction: normalizeShipmentScanAction(shipmentScanAction),
-      waitedMs: settleResult.waitedMs,
-    });
-  } catch (error) {
-    log("Shipment Scan settle check deferred to next iteration.", {
-      currentPoNo: normalizedCurrentPoNo,
-      nextPoNo: normalizedNextPoNo,
-      shipmentScanAction: normalizeShipmentScanAction(shipmentScanAction),
-      timeoutMs: PREPARE_NEXT_PO_DIALOG_TIMEOUT_MS,
-      error: error instanceof Error ? error.message : String(error),
+  let settleResult = await waitForShipmentAutomationQuiet(page, {
+    timeoutMs: PREPARE_NEXT_PO_DIALOG_TIMEOUT_MS,
+    quietMs: 350,
+    label: "next Shipment Scan PO",
+    dismissTransientDialogs: true,
+  }).catch(() => null);
+
+  if (!settleResult?.ok) {
+    await recoverShipmentPoAttempt(page, {
+      poNo: normalizedNextPoNo,
+      attempt: 0,
+      stage: "prepare-next-po",
+      shipmentScanAction,
+    }).catch(() => {});
+    settleResult = await waitForShipmentAutomationQuiet(page, {
+      timeoutMs: 1500,
+      quietMs: 300,
+      label: "next Shipment Scan PO after recovery",
+      dismissTransientDialogs: true,
+    }).catch(() => settleResult);
+  }
+
+  if (settleResult?.ok) {
+    await openShipmentScanDialog(page, {
+      timeoutMs: 5000,
+      shipmentScanAction,
+    }).catch((error) => {
+      log("Shipment Scan preparation deferred to next iteration.", {
+        currentPoNo: normalizedCurrentPoNo,
+        nextPoNo: normalizedNextPoNo,
+        shipmentScanAction: normalizeShipmentScanAction(shipmentScanAction),
+        error: error instanceof Error ? error.message : String(error),
+      });
     });
   }
+
+  log("Shipment Scan page prepared for next PO.", {
+    currentPoNo: normalizedCurrentPoNo,
+    nextPoNo: normalizedNextPoNo,
+    shipmentScanAction: normalizeShipmentScanAction(shipmentScanAction),
+    ready: Boolean(settleResult?.ok),
+    waitedMs: Number(settleResult?.waitedMs || 0),
+  });
 }
 
 async function waitForShipmentScanDialogControls(
@@ -3765,7 +3812,7 @@ async function cleanupShipmentScanDialog(page) {
   const cancelVisible = await cancelButton.isVisible().catch(() => false);
   if (cancelVisible) {
     await forceClickLocator(cancelButton, "Shipment Scan Cancel");
-    await dialog.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+    await dialog.waitFor({ state: "hidden", timeout: SHIPMENT_TRANSIENT_DIALOG_WAIT_MS }).catch(() => {});
     return;
   }
 
@@ -3773,7 +3820,7 @@ async function cleanupShipmentScanDialog(page) {
   const closeVisible = await closeTool.isVisible().catch(() => false);
   if (closeVisible) {
     await forceClickLocator(closeTool, "Shipment Scan close tool");
-    await dialog.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+    await dialog.waitFor({ state: "hidden", timeout: SHIPMENT_TRANSIENT_DIALOG_WAIT_MS }).catch(() => {});
   }
 }
 
@@ -3867,30 +3914,159 @@ async function selectShipmentScanAction(dialog, shipmentScanAction = "Remove/Cha
   throw new Error(`${actionLabel} radio was not selected.`);
 }
 
-async function processShipmentPoRow(page, poRow, shipmentScanAction) {
+async function processShipmentPoRow(page, poRow, shipmentScanAction, options = {}) {
   const normalizedChangeEquipmentId = String(poRow?.changeEquipmentId || "").trim();
   const normalizedPoNo = String(poRow?.poNo || "").trim();
   if (!normalizedChangeEquipmentId) {
     throw new Error(`Change equipment ID is empty for PO No ${normalizedPoNo}.`);
   }
 
-  await confirmShipmentScanFilters(page, normalizedPoNo, shipmentScanAction);
-  await waitForShipmentGridRows(page, normalizedPoNo, shipmentScanAction);
-  const cartonRangeCheck = await collectShipmentCartonRangeCheck(page, poRow, shipmentScanAction);
-  await selectShipmentGridRows(page, normalizedPoNo, shipmentScanAction);
-  const dialog = await openChangeEquipmentIdDialog(page, normalizedPoNo, shipmentScanAction);
-  await fillChangeEquipmentIdDialog(dialog, normalizedChangeEquipmentId);
-  const applyResult = await applyChangeEquipmentIdDialog(page, dialog, normalizedPoNo);
-  await waitForShipmentWorkspaceReadyAfterApply(page, normalizedPoNo, shipmentScanAction);
-  log("Completed shipment PO row.", {
-    poNo: normalizedPoNo,
-    changeEquipmentId: normalizedChangeEquipmentId,
-    applyStatus: String(applyResult?.status || "applied"),
+  const maxAttempts = Math.max(1, Number(options?.maxAttempts || SHIPMENT_PO_MAX_ATTEMPTS));
+  let lastError = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    let stage = "open-filters";
+    try {
+      await dismissShipmentTransientMessageDialogs(page, {
+        context: `before Shipment Scan PO ${normalizedPoNo}`,
+      });
+      await confirmShipmentScanFilters(page, normalizedPoNo, shipmentScanAction);
+      stage = "wait-grid";
+      await waitForShipmentGridRows(page, normalizedPoNo, shipmentScanAction);
+      const cartonRangeCheck = await collectShipmentCartonRangeCheck(page, poRow, shipmentScanAction);
+      stage = "select-grid";
+      await selectShipmentGridRows(page, normalizedPoNo, shipmentScanAction);
+      stage = "open-equipment-dialog";
+      const dialog = await openChangeEquipmentIdDialog(page, normalizedPoNo, shipmentScanAction);
+      stage = "fill-equipment-id";
+      await fillChangeEquipmentIdDialog(dialog, normalizedChangeEquipmentId);
+      stage = "apply-equipment-id";
+      const applyResult = await applyChangeEquipmentIdDialog(page, dialog, normalizedPoNo);
+      stage = "post-apply";
+      await waitForShipmentWorkspaceReadyAfterApply(page, normalizedPoNo, shipmentScanAction);
+      log("Completed shipment PO row.", {
+        poNo: normalizedPoNo,
+        changeEquipmentId: normalizedChangeEquipmentId,
+        applyStatus: String(applyResult?.status || "applied"),
+        attempt,
+      });
+      return {
+        ...applyResult,
+        cartonRangeCheck,
+        attemptCount: attempt,
+        recoveryCount: attempt - 1,
+      };
+    } catch (error) {
+      lastError = error;
+      const canRetry = attempt < maxAttempts
+        && isRetryableShipmentPoStage(stage)
+        && !isClosedTargetError(error);
+      log("Shipment Scan PO attempt failed.", {
+        poNo: normalizedPoNo,
+        changeEquipmentId: normalizedChangeEquipmentId,
+        attempt,
+        maxAttempts,
+        stage,
+        canRetry,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      if (!canRetry) {
+        throw error;
+      }
+
+      await Promise.resolve(options?.onRetry?.({
+        poNo: normalizedPoNo,
+        changeEquipmentId: normalizedChangeEquipmentId,
+        attempt,
+        nextAttempt: attempt + 1,
+        maxAttempts,
+        stage,
+        error: error instanceof Error ? error.message : String(error),
+      })).catch(() => {});
+      await recoverShipmentPoAttempt(page, {
+        poNo: normalizedPoNo,
+        attempt,
+        stage,
+        shipmentScanAction,
+      });
+    }
+  }
+
+  throw lastError || new Error(`PO No ${normalizedPoNo}: Shipment Scan failed after retry.`);
+}
+
+function isRetryableShipmentPoStage(stage) {
+  return !["apply-equipment-id", "post-apply"].includes(String(stage || ""));
+}
+
+async function recoverShipmentPoAttempt(page, metadata = {}) {
+  const poNo = String(metadata?.poNo || "").trim();
+  const dismissedMessages = await dismissShipmentTransientMessageDialogs(page, {
+    context: `recover Shipment Scan PO ${poNo}`,
+    maxDialogs: 3,
   });
-  return {
-    ...applyResult,
-    cartonRangeCheck,
-  };
+  await cleanupShipmentScanDialog(page).catch(() => {});
+
+  let closedDialogCount = 0;
+  let processingDialogVisible = false;
+  for (let index = 0; index < 3; index += 1) {
+    const dialogInfo = await getTopVisibleDialogInfo(page).catch(() => null);
+    if (!dialogInfo?.id) {
+      break;
+    }
+    if (/processing/i.test(String(dialogInfo.text || ""))) {
+      processingDialogVisible = true;
+      break;
+    }
+    if (dialogInfo.isMessageDialog) {
+      const dismissed = await dismissVisibleMessageDialog(page).catch(() => false);
+      if (!dismissed) {
+        break;
+      }
+      continue;
+    }
+
+    const dialog = page.locator(`[id="${dialogInfo.id}"]`).first();
+    const cancelButton = dialog
+      .locator("button.x-btn-text")
+      .filter({ hasText: /^(?:Cancel|No|Close)$/i })
+      .first();
+    let closed = false;
+    if (await cancelButton.isVisible().catch(() => false)) {
+      await forceClickLocator(cancelButton, "Shipment recovery dialog cancel").catch(() => {});
+      closed = await dialog.waitFor({
+        state: "hidden",
+        timeout: SHIPMENT_TRANSIENT_DIALOG_WAIT_MS,
+      }).then(() => true).catch(() => false);
+    }
+    if (!closed) {
+      closed = await closeDialogWithCloseTool(dialog, "Shipment recovery").catch(() => false);
+    }
+    if (!closed) {
+      break;
+    }
+    closedDialogCount += 1;
+  }
+
+  if (!processingDialogVisible) {
+    await page.keyboard.press("Escape").catch(() => {});
+  }
+  await waitForShipmentAutomationQuiet(page, {
+    timeoutMs: 2500,
+    quietMs: 300,
+    label: `Shipment Scan PO ${poNo} retry recovery`,
+    dismissTransientDialogs: true,
+  }).catch(() => null);
+  await page.waitForTimeout(300).catch(() => {});
+  log("Recalculated Shipment Scan PO state before retry.", {
+    poNo,
+    attempt: Number(metadata?.attempt || 0),
+    stage: String(metadata?.stage || ""),
+    shipmentScanAction: normalizeShipmentScanAction(metadata?.shipmentScanAction),
+    dismissedMessageCount: dismissedMessages.length,
+    closedDialogCount,
+    processingDialogVisible,
+  });
 }
 
 async function collectShipmentCartonRangeCheck(page, poRow, shipmentScanAction) {
@@ -4036,7 +4212,13 @@ async function confirmShipmentScanFilters(page, poNo, shipmentScanAction) {
   let lastError = null;
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     try {
-      const shipmentDialog = await openShipmentScanDialog(page, { shipmentScanAction: actionLabel });
+      await dismissShipmentTransientMessageDialogs(page, {
+        context: `before confirming Shipment Scan PO ${String(poNo || "").trim()}`,
+      });
+      const shipmentDialog = await openShipmentScanDialog(page, {
+        timeoutMs: 7000,
+        shipmentScanAction: actionLabel,
+      });
       await fillShipmentPoNumber(shipmentDialog, poNo);
       await selectShipmentScanAction(shipmentDialog, actionLabel);
       await dialogPause(shipmentDialog, 350);
@@ -4087,7 +4269,7 @@ async function fillShipmentPoNumber(dialog, poNo) {
 }
 
 async function waitForShipmentGridRows(page, poNo, shipmentScanAction = "Remove/Change Equipment ID") {
-  const timeoutMs = Math.max(config.navigationTimeoutMs, SHIPMENT_SCAN_GRID_WAIT_MS);
+  const timeoutMs = Math.min(config.navigationTimeoutMs, SHIPMENT_SCAN_GRID_WAIT_MS);
   const startedAt = Date.now();
   let lastDialogError = "";
   let lastState = null;
@@ -4097,11 +4279,56 @@ async function waitForShipmentGridRows(page, poNo, shipmentScanAction = "Remove/
   let lastNonMatchingSignature = "";
   let stableMatchCount = 0;
   let lastSignature = "";
+  let filterDialogVisibleSince = 0;
+  let filterDialogResubmitCount = 0;
 
   while (Date.now() - startedAt < timeoutMs) {
+    const dismissedDialogs = await dismissShipmentTransientMessageDialogs(page, {
+      context: `waiting for Shipment Scan PO ${poNo} rows`,
+      maxDialogs: 2,
+    });
+    const blockingDialog = dismissedDialogs.find((item) => item.errorText);
+    if (blockingDialog?.errorText) {
+      throw new Error(`PO No ${poNo}: ${blockingDialog.errorText}`);
+    }
+    if (dismissedDialogs.length > 0) {
+      noDataSince = 0;
+      emptyGridSince = 0;
+      staleNonMatchingSince = 0;
+    }
+
     lastDialogError = (await getVisibleDialogErrorText(page)) || lastDialogError;
     if (lastDialogError) {
+      await dismissVisibleMessageDialog(page).catch(() => false);
       throw new Error(`PO No ${poNo}: ${lastDialogError}`);
+    }
+
+    const filterDialog = getShipmentScanDialog(page);
+    if (await filterDialog.isVisible().catch(() => false)) {
+      filterDialogVisibleSince = filterDialogVisibleSince || Date.now();
+      if (Date.now() - filterDialogVisibleSince >= 500 && filterDialogResubmitCount < 2) {
+        filterDialogResubmitCount += 1;
+        log("Shipment Scan filter dialog remained open; resubmitting current PO.", {
+          poNo,
+          filterDialogResubmitCount,
+        });
+        await clickShipmentScanOk(filterDialog, { timeoutMs: 3500 });
+        noDataSince = 0;
+        emptyGridSince = 0;
+        await page.waitForTimeout(250);
+        continue;
+      }
+    } else {
+      filterDialogVisibleSince = 0;
+    }
+
+    const quietState = await getShipmentAutomationQuietState(page);
+    if (quietState.processingVisible) {
+      noDataSince = 0;
+      emptyGridSince = 0;
+      staleNonMatchingSince = 0;
+      await page.waitForTimeout(200);
+      continue;
     }
 
     const state = await getShipmentGridState(page, poNo, shipmentScanAction);
@@ -4195,11 +4422,19 @@ async function waitForShipmentGridRows(page, poNo, shipmentScanAction = "Remove/
 }
 
 async function waitForShipmentWorkspaceReadyAfterApply(page, poNo, shipmentScanAction = "Remove/Change Equipment ID") {
-  const timeoutMs = Math.min(config.navigationTimeoutMs, 8000);
+  const timeoutMs = Math.min(config.navigationTimeoutMs, 3500);
   const startedAt = Date.now();
   let quietSince = 0;
 
   while (Date.now() - startedAt < timeoutMs) {
+    const dismissedDialogs = await dismissShipmentTransientMessageDialogs(page, {
+      context: `after applying Shipment Scan PO ${String(poNo || "").trim()}`,
+      maxDialogs: 2,
+    });
+    const blockingDialog = dismissedDialogs.find((item) => item.errorText);
+    if (blockingDialog?.errorText) {
+      throw new Error(`PO No ${String(poNo || "").trim()}: ${blockingDialog.errorText}`);
+    }
     const quietState = await getShipmentAutomationQuietState(page);
     const workspaceVisible = await getShipmentScanWorkspace(page, shipmentScanAction).isVisible().catch(() => false);
     const shipmentScanLinkVisible = await page
@@ -4241,12 +4476,42 @@ async function selectShipmentGridRows(page, poNo, shipmentScanAction = "Remove/C
   let stableSelectedCount = 0;
   let lastSignature = "";
   let assignHeaderClickAttempted = false;
+  let lastProgressKey = "";
+  let lastProgressAt = Date.now();
   const isAssignEquipmentSelection = isAssignEquipmentShipmentScanAction(shipmentScanAction);
   const grid = getShipmentScanGrid(page, shipmentScanAction);
 
   while (Date.now() - startedAt < timeoutMs) {
+    const dismissedDialogs = await dismissShipmentTransientMessageDialogs(page, {
+      context: `selecting Shipment Scan PO ${poNo} rows`,
+      maxDialogs: 2,
+    });
+    const blockingDialog = dismissedDialogs.find((item) => item.errorText);
+    if (blockingDialog?.errorText) {
+      throw new Error(`PO No ${poNo}: ${blockingDialog.errorText}`);
+    }
     const selectionState = await getShipmentGridState(page, poNo, shipmentScanAction);
     lastState = selectionState;
+    const progressKey = [
+      selectionState.rowSignature,
+      selectionState.selectedRowCount,
+      selectionState.packagesSelectedCount,
+      selectionState.pagingTotalCount,
+    ].join("|");
+    if (progressKey !== lastProgressKey) {
+      lastProgressKey = progressKey;
+      lastProgressAt = Date.now();
+    } else if (Date.now() - lastProgressAt >= 2500) {
+      assignHeaderClickAttempted = false;
+      lastProgressAt = Date.now();
+      await page.keyboard.press("Escape").catch(() => {});
+      log("Shipment row selection made no progress; recalculating selection state.", {
+        poNo,
+        selectedRowCount: selectionState.selectedRowCount,
+        packagesSelectedCount: selectionState.packagesSelectedCount,
+        pagingTotalCount: selectionState.pagingTotalCount,
+      });
+    }
 
     if (selectionState.noDataVisible && selectionState.rowCount === 0) {
       throw buildShipmentBusinessDataEmptyError(
@@ -4639,6 +4904,14 @@ async function clickAssignEquipmentShipmentGridCheckers(page, poNo, mode = "head
 
 async function openChangeEquipmentIdDialog(page, poNo, shipmentScanAction = "Remove/Change Equipment ID") {
   const toolbarActionLabel = getShipmentScanToolbarActionLabel(shipmentScanAction);
+  const dismissedDialogs = await dismissShipmentTransientMessageDialogs(page, {
+    context: `before ${toolbarActionLabel} for PO ${poNo}`,
+    maxDialogs: 2,
+  });
+  const blockingDialog = dismissedDialogs.find((item) => item.errorText);
+  if (blockingDialog?.errorText) {
+    throw new Error(`PO No ${poNo}: ${blockingDialog.errorText}`);
+  }
   const selectionState = await getShipmentGridState(page, poNo, shipmentScanAction);
   if (selectionState.rowCount === 0
     || selectionState.matchedPoRowCount === 0
@@ -4657,10 +4930,18 @@ async function openChangeEquipmentIdDialog(page, poNo, shipmentScanAction = "Rem
     shipmentScanAction: normalizeShipmentScanAction(shipmentScanAction),
   });
 
-  const timeoutMs = Math.min(config.navigationTimeoutMs, 15000);
+  const timeoutMs = Math.min(config.navigationTimeoutMs, 9000);
   const startedAt = Date.now();
 
   while (Date.now() - startedAt < timeoutMs) {
+    const transientDialogs = await dismissShipmentTransientMessageDialogs(page, {
+      context: `opening ${toolbarActionLabel} for PO ${poNo}`,
+      maxDialogs: 1,
+    });
+    const transientError = transientDialogs.find((item) => item.errorText);
+    if (transientError?.errorText) {
+      throw new Error(`PO No ${poNo}: ${transientError.errorText}`);
+    }
     const errorText = await getVisibleDialogErrorText(page);
     if (errorText) {
       await dismissVisibleMessageDialog(page);
@@ -4670,6 +4951,21 @@ async function openChangeEquipmentIdDialog(page, poNo, shipmentScanAction = "Rem
     const dialogInfo = await getTopVisibleDialogInfo(page);
     if (dialogInfo?.id && dialogInfo.inputs?.length) {
       const dialog = page.locator(`[id="${dialogInfo.id}"]`).first();
+      const textInputVisible = await dialog
+        .locator('input[type="text"], textarea')
+        .first()
+        .isVisible()
+        .catch(() => false);
+      const applyButtonVisible = await dialog
+        .locator("button.x-btn-text")
+        .filter({ hasText: /^Apply$/ })
+        .first()
+        .isVisible()
+        .catch(() => false);
+      if (!textInputVisible || !applyButtonVisible) {
+        await page.waitForTimeout(150);
+        continue;
+      }
       log(`${toolbarActionLabel} dialog opened.`, {
         poNo,
         dialogId: dialogInfo.id,
@@ -4709,6 +5005,16 @@ async function applyChangeEquipmentIdDialog(page, dialog, poNo) {
     if (acceptedConfirmation) {
       await page.waitForTimeout(250);
       continue;
+    }
+
+    const transientDialogs = await dismissShipmentTransientMessageDialogs(page, {
+      context: `applying equipment ID for PO ${poNo}`,
+      maxDialogs: 1,
+      onlyNuisance: true,
+    });
+    const transientError = transientDialogs.find((item) => item.errorText);
+    if (transientError?.errorText) {
+      throw new Error(`PO No ${poNo}: ${transientError.errorText}`);
     }
 
     const errorText = await getVisibleDialogErrorText(page);
@@ -4897,9 +5203,10 @@ async function openCreateShipmentDialog(page) {
 
 async function activateCreateShipmentEntry(page, attempt = 1) {
   await waitForShipmentAutomationQuiet(page, {
-    timeoutMs: 4000,
-    quietMs: 500,
+    timeoutMs: 2500,
+    quietMs: 350,
     label: "before Create Shipment entry",
+    dismissTransientDialogs: true,
   }).catch(() => null);
 
   const link = page
@@ -5060,6 +5367,14 @@ async function waitForVisibleCreateShipmentDialog(page, timeoutMs) {
   const startedAt = Date.now();
 
   while (Date.now() - startedAt < timeoutMs) {
+    const dismissedDialogs = await dismissShipmentTransientMessageDialogs(page, {
+      context: "opening Create Shipment filters",
+      maxDialogs: 1,
+    });
+    const blockingDialog = dismissedDialogs.find((item) => item.errorText);
+    if (blockingDialog?.errorText) {
+      throw new Error(blockingDialog.errorText);
+    }
     const errorText = await getVisibleDialogErrorText(page);
     if (errorText) {
       throw new Error(errorText);
@@ -5197,7 +5512,7 @@ function getCreateShipmentGrid(page) {
 
 async function waitForCreateShipmentGridRows(page, createShipmentBatch) {
   const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
-  const timeoutMs = Math.max(config.navigationTimeoutMs, CREATE_SHIPMENT_GRID_WAIT_MS);
+  const timeoutMs = Math.min(config.navigationTimeoutMs, CREATE_SHIPMENT_GRID_WAIT_MS);
   const startedAt = Date.now();
   let lastState = null;
   let lastDesktopIssue = null;
@@ -5213,9 +5528,25 @@ async function waitForCreateShipmentGridRows(page, createShipmentBatch) {
   );
 
   while (Date.now() - startedAt < timeoutMs) {
+    const dismissedDialogs = await dismissShipmentTransientMessageDialogs(page, {
+      context: `waiting for Create Shipment equipment ${changeEquipmentId} rows`,
+      maxDialogs: 1,
+    });
+    const blockingDialog = dismissedDialogs.find((item) => item.errorText);
+    if (blockingDialog?.errorText) {
+      throw new Error(blockingDialog.errorText);
+    }
     const errorText = await getVisibleDialogErrorText(page);
     if (errorText) {
       throw new Error(errorText);
+    }
+
+    const quietState = await getShipmentAutomationQuietState(page);
+    if (quietState.processingVisible) {
+      noDataSince = 0;
+      staleNonMatchingSince = 0;
+      await page.waitForTimeout(200);
+      continue;
     }
 
     const state = await getCreateShipmentGridState(page, createShipmentBatch);
@@ -5256,8 +5587,19 @@ async function waitForCreateShipmentGridRows(page, createShipmentBatch) {
       noDataSince = noDataSince || Date.now();
       if (state.noDataVisible && Date.now() - noDataSince >= noDataThresholdMs) {
         if (desktopIssue?.detected) {
-          await page.waitForTimeout(500);
-          continue;
+          const elapsedMs = Date.now() - startedAt;
+          if (elapsedMs < 12000) {
+            await page.waitForTimeout(350);
+            continue;
+          }
+          const error = new Error(buildDesktopUtilityConnectionMessage({
+            changeEquipmentId,
+            stage: "Create Shipment",
+            operation: "Create Shipment 查询",
+          }));
+          error.code = DESKTOP_UTILITY_TIMEOUT_CODE;
+          error.desktopUtility = desktopIssue;
+          throw error;
         }
         throw buildCreateShipmentBusinessDataEmptyError(
           changeEquipmentId,
@@ -5319,6 +5661,16 @@ async function selectCreateShipmentGridRows(page, createShipmentBatch) {
   const grid = getCreateShipmentGrid(page);
 
   while (Date.now() - startedAt < timeoutMs) {
+    await dismissShipmentTransientMessageDialogs(page, {
+      context: `selecting Create Shipment equipment ${changeEquipmentId} rows`,
+      maxDialogs: 1,
+      onlyNuisance: true,
+    });
+    const errorText = await getVisibleDialogErrorText(page);
+    if (errorText) {
+      await dismissVisibleMessageDialog(page).catch(() => false);
+      throw new Error(`Create Shipment ${changeEquipmentId}: ${errorText}`);
+    }
     const plan = await getCreateShipmentGridSelectionPlanExact(page, createShipmentBatch);
     lastPlan = plan;
 
@@ -5384,6 +5736,16 @@ async function clickCreateShipmentWorkspaceButton(page, createShipmentBatch, sel
   let clickedWith = "";
 
   while (Date.now() - startedAt < timeoutMs) {
+    await dismissShipmentTransientMessageDialogs(page, {
+      context: `clicking Create Shipment equipment ${changeEquipmentId}`,
+      maxDialogs: 1,
+      onlyNuisance: true,
+    });
+    const errorText = await getVisibleDialogErrorText(page);
+    if (errorText) {
+      await dismissVisibleMessageDialog(page).catch(() => false);
+      throw new Error(`Create Shipment ${changeEquipmentId}: ${errorText}`);
+    }
     for (let candidateIndex = 0; candidateIndex < candidates.length; candidateIndex += 1) {
       const locator = candidates[candidateIndex];
       const count = await locator.count().catch(() => 0);
@@ -5431,10 +5793,18 @@ async function waitForCreateShipmentNextStep(page, createShipmentBatch, previous
   const timeoutMs = Math.min(config.navigationTimeoutMs, 15000);
   const startedAt = Date.now();
   const summaryIssueDateMonth = page.locator("#PackingManifest_issueDate_month").first();
+  let unexpectedDialogId = "";
+  let unexpectedDialogSince = 0;
 
   while (Date.now() - startedAt < timeoutMs) {
+    await dismissShipmentTransientMessageDialogs(page, {
+      context: `waiting for Create Shipment equipment ${changeEquipmentId} next page`,
+      maxDialogs: 1,
+      onlyNuisance: true,
+    });
     const errorText = await getVisibleDialogErrorText(page);
     if (errorText) {
+      await dismissVisibleMessageDialog(page).catch(() => false);
       throw new Error(`Create Shipment ${changeEquipmentId}: ${errorText}`);
     }
 
@@ -5460,12 +5830,48 @@ async function waitForCreateShipmentNextStep(page, createShipmentBatch, previous
 
     const topDialog = await getTopVisibleDialogInfo(page);
     if (topDialog?.id && !topDialog.isMessageDialog) {
-      log("Create Shipment opened next dialog.", {
-        changeEquipmentId,
-        dialogId: topDialog.id,
-      });
-      return;
+      if (/processing/i.test(String(topDialog.text || ""))) {
+        unexpectedDialogId = "";
+        unexpectedDialogSince = 0;
+        await page.waitForTimeout(200);
+        continue;
+      }
+
+      unexpectedDialogSince = topDialog.id === unexpectedDialogId
+        ? (unexpectedDialogSince || Date.now())
+        : Date.now();
+      unexpectedDialogId = topDialog.id;
+      if (Date.now() - unexpectedDialogSince >= 1200) {
+        const dialog = page.locator(`[id="${topDialog.id}"]`).first();
+        const cancelButton = dialog
+          .locator("button.x-btn-text")
+          .filter({ hasText: /^(?:Cancel|No|Close)$/i })
+          .first();
+        let closed = false;
+        if (await cancelButton.isVisible().catch(() => false)) {
+          await forceClickLocator(cancelButton, "unexpected Create Shipment dialog cancel").catch(() => {});
+          closed = await dialog.waitFor({
+            state: "hidden",
+            timeout: SHIPMENT_TRANSIENT_DIALOG_WAIT_MS,
+          }).then(() => true).catch(() => false);
+        }
+        if (!closed) {
+          closed = await closeDialogWithCloseTool(dialog, "unexpected Create Shipment").catch(() => false);
+        }
+        log("Handled unexpected dialog while waiting for Create Shipment next page.", {
+          changeEquipmentId,
+          dialogId: topDialog.id,
+          closed,
+          text: String(topDialog.text || "").replace(/\s+/g, " ").trim().slice(0, 240),
+        });
+        unexpectedDialogId = "";
+        unexpectedDialogSince = 0;
+      }
+      await page.waitForTimeout(150);
+      continue;
     }
+    unexpectedDialogId = "";
+    unexpectedDialogSince = 0;
 
     const workspaceVisible = await getCreateShipmentWorkspace(page).isVisible().catch(() => false);
     if (!workspaceVisible) {
@@ -6818,7 +7224,8 @@ async function clickDialogButton(dialog, label, buttonPattern) {
     dialog.getByRole("button", { name: buttonPattern }),
   ];
   const startedAt = Date.now();
-  const timeoutMs = Math.min(config.navigationTimeoutMs, 15000);
+  const timeoutMs = Math.min(config.navigationTimeoutMs, 8000);
+  const clickTimeoutMs = Math.min(config.navigationTimeoutMs, SHIPMENT_BLOCKED_CLICK_TIMEOUT_MS);
   let lastError = null;
 
   while (Date.now() - startedAt < timeoutMs) {
@@ -6834,11 +7241,11 @@ async function clickDialogButton(dialog, label, buttonPattern) {
         const clickAttempts = [
           {
             strategy: "normal",
-            run: async () => button.click(),
+            run: async () => button.click({ timeout: clickTimeoutMs }),
           },
           {
             strategy: "force",
-            run: async () => button.click({ force: true }),
+            run: async () => button.click({ force: true, timeout: clickTimeoutMs }),
           },
           {
             strategy: "dom-dispatch",
@@ -6857,7 +7264,10 @@ async function clickDialogButton(dialog, label, buttonPattern) {
         for (const attempt of clickAttempts) {
           try {
             await attempt.run();
-            const hidden = await dialog.waitFor({ state: "hidden", timeout: 5000 })
+            const hidden = await dialog.waitFor({
+              state: "hidden",
+              timeout: SHIPMENT_TRANSIENT_DIALOG_WAIT_MS,
+            })
               .then(() => true)
               .catch(() => false);
             if (hidden) {
@@ -6886,9 +7296,10 @@ async function clickDialogButton(dialog, label, buttonPattern) {
 }
 
 async function forceClickLocator(locator, label) {
+  const clickTimeoutMs = Math.min(config.navigationTimeoutMs, SHIPMENT_BLOCKED_CLICK_TIMEOUT_MS);
   const attempts = [
-    async () => locator.click(),
-    async () => locator.click({ force: true }),
+    async () => locator.click({ timeout: clickTimeoutMs }),
+    async () => locator.click({ force: true, timeout: clickTimeoutMs }),
     async () => locator.evaluate((node) => {
       node.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, cancelable: true, view: window }));
       node.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window }));
@@ -6960,6 +7371,12 @@ async function waitForShipmentAutomationQuiet(page, options = {}) {
   let lastState = null;
 
   while (Date.now() - startedAt < timeoutMs) {
+    if (options?.dismissTransientDialogs) {
+      await dismissShipmentTransientMessageDialogs(page, {
+        context: label,
+        maxDialogs: 2,
+      });
+    }
     const state = await getShipmentAutomationQuietState(page);
     lastState = state;
     const quietNow = !state.processingVisible
@@ -7744,9 +8161,17 @@ async function getCreateShipmentGridSelectionPlanExact(page, createShipmentBatch
   }));
 }
 
-async function getVisibleDialogErrorText(page) {
-  const normalizedText = await getVisibleMessageDialogText(page);
+function isReconnectDesktopDialogText(text) {
+  return /Reconnect to Desktop|Ensure that the desktop is running|start re-connection/i.test(String(text || ""));
+}
+
+function classifyShipmentMessageDialogErrorText(text) {
+  const normalizedText = String(text || "").replace(/\s+/g, " ").trim();
   if (!normalizedText) {
+    return "";
+  }
+
+  if (isReconnectDesktopDialogText(normalizedText) || isContinueAnywayDialogText(normalizedText)) {
     return "";
   }
 
@@ -7754,11 +8179,80 @@ async function getVisibleDialogErrorText(page) {
     return "Please select at least one Package Range to continue";
   }
 
-  if (!isContinueAnywayDialogText(normalizedText)) {
-    return normalizedText;
+  return normalizedText;
+}
+
+async function dismissShipmentTransientMessageDialogs(page, options = {}) {
+  const maxDialogs = Math.max(1, Math.min(5, Number(options?.maxDialogs || 2)));
+  const context = String(options?.context || "shipment automation").trim();
+  const onlyNuisance = Boolean(options?.onlyNuisance);
+  const handled = [];
+
+  for (let index = 0; index < maxDialogs; index += 1) {
+    const dialogInfo = await getTopVisibleDialogInfo(page).catch(() => null);
+    if (!dialogInfo?.id) {
+      break;
+    }
+
+    const normalizedText = String(dialogInfo.text || "").replace(/\s+/g, " ").trim();
+    const reconnectDialog = isReconnectDesktopDialogText(normalizedText);
+    if (!dialogInfo.isMessageDialog && !reconnectDialog) {
+      break;
+    }
+
+    const errorText = classifyShipmentMessageDialogErrorText(normalizedText);
+    if (onlyNuisance && errorText) {
+      break;
+    }
+
+    let dismissed = false;
+    if (dialogInfo.isMessageDialog) {
+      dismissed = await dismissVisibleMessageDialog(page).catch(() => false);
+    } else if (reconnectDialog) {
+      const dialog = page.locator(`[id="${dialogInfo.id}"]`).first();
+      const noButton = dialog
+        .locator("button.x-btn-text")
+        .filter({ hasText: /^(?:No|Cancel|Close)$/i })
+        .first();
+      if (await noButton.isVisible().catch(() => false)) {
+        await forceClickLocator(noButton, "Reconnect to Desktop dismiss").catch(() => {});
+        dismissed = await dialog.waitFor({
+          state: "hidden",
+          timeout: SHIPMENT_TRANSIENT_DIALOG_WAIT_MS,
+        }).then(() => true).catch(() => false);
+      }
+      if (!dismissed) {
+        dismissed = await closeDialogWithCloseTool(dialog, "Reconnect to Desktop").catch(() => false);
+      }
+    }
+
+    handled.push({
+      dismissed,
+      dialogId: dialogInfo.id,
+      text: normalizedText,
+      errorText,
+      reconnectDialog,
+    });
+    log("Handled blocking Shipment dialog.", {
+      context,
+      dialogId: dialogInfo.id,
+      dismissed,
+      reconnectDialog,
+      errorText,
+      text: normalizedText.slice(0, 240),
+    });
+    if (!dismissed) {
+      break;
+    }
+    await page.waitForTimeout(100).catch(() => {});
   }
 
-  return "";
+  return handled;
+}
+
+async function getVisibleDialogErrorText(page) {
+  const normalizedText = await getVisibleMessageDialogText(page);
+  return classifyShipmentMessageDialogErrorText(normalizedText);
 }
 
 async function getVisibleMessageDialogText(page) {
@@ -7821,48 +8315,54 @@ async function dismissVisibleMessageDialog(page) {
   }
 
   const dialog = page.locator(`[id="${dialogInfo.id}"]`).first();
-  const okButton = dialog.locator("button.x-btn-text").filter({ hasText: /^OK$/ }).first();
-  const okVisible = await okButton.isVisible().catch(() => false);
-  if (okVisible) {
-    await okButton.click().catch(() => {});
-    const hidden = await dialog.waitFor({ state: "hidden", timeout: 5000 })
-      .then(() => true)
-      .catch(() => false);
-    if (!hidden && await dialog.isVisible().catch(() => false)) {
-      log("Visible message dialog did not close after OK click.", {
-        dialogId: dialogInfo.id,
-        text: dialogInfo.text,
-      });
-      return false;
+  const normalizedText = String(dialogInfo.text || "").replace(/\s+/g, " ").trim();
+  const buttonPatterns = isReconnectDesktopDialogText(normalizedText)
+    ? [/^No$/i, /^Cancel$/i, /^Close$/i, /^OK$/i]
+    : isContinueAnywayDialogText(normalizedText)
+      ? [/^Yes$/i, /^OK$/i, /^Continue$/i]
+      : [/^OK$/i, /^Close$/i, /^Cancel$/i, /^No$/i];
+
+  for (const buttonPattern of buttonPatterns) {
+    const button = dialog.locator("button.x-btn-text").filter({ hasText: buttonPattern }).first();
+    if (!await button.isVisible().catch(() => false)) {
+      continue;
     }
-    log("Dismissed visible message dialog.", {
-      dialogId: dialogInfo.id,
-      text: dialogInfo.text,
-    });
-    return true;
+    await forceClickLocator(button, "visible message dialog dismiss").catch(() => {});
+    const hidden = await dialog.waitFor({
+      state: "hidden",
+      timeout: SHIPMENT_TRANSIENT_DIALOG_WAIT_MS,
+    }).then(() => true).catch(() => false);
+    if (hidden || !await dialog.isVisible().catch(() => false)) {
+      log("Dismissed visible message dialog.", {
+        dialogId: dialogInfo.id,
+        buttonPattern: String(buttonPattern),
+        text: normalizedText,
+      });
+      return true;
+    }
   }
 
   const closeTool = dialog.locator(".x-tool-close").first();
   const closeVisible = await closeTool.isVisible().catch(() => false);
   if (closeVisible) {
-    await closeTool.click().catch(() => {});
-    const hidden = await dialog.waitFor({ state: "hidden", timeout: 5000 })
-      .then(() => true)
-      .catch(() => false);
-    if (!hidden && await dialog.isVisible().catch(() => false)) {
-      log("Visible message dialog did not close after close-tool click.", {
+    await forceClickLocator(closeTool, "visible message dialog close tool").catch(() => {});
+    const hidden = await dialog.waitFor({
+      state: "hidden",
+      timeout: SHIPMENT_TRANSIENT_DIALOG_WAIT_MS,
+    }).then(() => true).catch(() => false);
+    if (hidden || !await dialog.isVisible().catch(() => false)) {
+      log("Closed visible message dialog with close tool.", {
         dialogId: dialogInfo.id,
-        text: dialogInfo.text,
+        text: normalizedText,
       });
-      return false;
+      return true;
     }
-    log("Closed visible message dialog with close tool.", {
-      dialogId: dialogInfo.id,
-      text: dialogInfo.text,
-    });
-    return true;
   }
 
+  log("Visible message dialog could not be dismissed.", {
+    dialogId: dialogInfo.id,
+    text: normalizedText,
+  });
   return false;
 }
 
@@ -7879,9 +8379,15 @@ async function closeDialogWithCloseTool(dialog, label) {
   }
 
   await forceClickLocator(closeTool, `${label} close tool`);
-  await dialog.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
-  log(`Closed ${label} dialog with close tool.`);
-  return true;
+  const hidden = await dialog.waitFor({
+    state: "hidden",
+    timeout: SHIPMENT_TRANSIENT_DIALOG_WAIT_MS,
+  }).then(() => true).catch(() => false);
+  if (hidden || !await dialog.isVisible().catch(() => false)) {
+    log(`Closed ${label} dialog with close tool.`);
+    return true;
+  }
+  return false;
 }
 
 async function hasVisibleModalShadow(page) {
@@ -7950,17 +8456,29 @@ async function getTopVisibleDialogInfo(page) {
   });
 }
 
-async function clickShipmentScanOk(dialog) {
+async function clickShipmentScanOk(dialog, options = {}) {
+  const page = dialog.page();
   const candidates = [
     dialog.locator("button.x-btn-text").filter({ hasText: /^OK$/ }),
     dialog.locator("td.x-btn-center button").filter({ hasText: /^OK$/ }),
     dialog.getByRole("button", { name: /^OK$/ }),
   ];
   const startedAt = Date.now();
-  const timeoutMs = Math.min(config.navigationTimeoutMs, 15000);
+  const timeoutMs = Math.min(
+    config.navigationTimeoutMs,
+    Math.max(1500, Number(options?.timeoutMs || 6000)),
+  );
   let lastError = null;
 
   while (Date.now() - startedAt < timeoutMs) {
+    const dismissedDialogs = await dismissShipmentTransientMessageDialogs(page, {
+      context: "clicking Shipment Scan OK",
+      maxDialogs: 2,
+    });
+    const blockingDialog = dismissedDialogs.find((item) => item.errorText);
+    if (blockingDialog?.errorText) {
+      throw new Error(blockingDialog.errorText);
+    }
     for (const locator of candidates) {
       const count = await locator.count().catch(() => 0);
       for (let index = 0; index < Math.min(count, 8); index += 1) {
@@ -7972,9 +8490,15 @@ async function clickShipmentScanOk(dialog) {
 
         try {
           await forceClickLocator(button, "Shipment Scan OK");
-          await dialog.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
-          log("Clicked Shipment Scan OK.");
-          return;
+          const hidden = await dialog.waitFor({
+            state: "hidden",
+            timeout: SHIPMENT_TRANSIENT_DIALOG_WAIT_MS,
+          }).then(() => true).catch(() => false);
+          if (hidden || !await dialog.isVisible().catch(() => false)) {
+            log("Clicked Shipment Scan OK.");
+            return;
+          }
+          lastError = new Error("Shipment Scan filter dialog did not close after clicking OK.");
         } catch (error) {
           lastError = error;
         }
