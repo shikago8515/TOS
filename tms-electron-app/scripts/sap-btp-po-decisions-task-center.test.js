@@ -84,3 +84,19 @@ test('PO decision selects every Task Type except Initiate Cancellation Request',
   )
   assert.doesNotMatch(serverSource, /preferredOptionGroups/)
 })
+
+test('PO decision claims the task and resolves an enabled editor by PO semantics', () => {
+  const serverSource = fs.readFileSync(serverPath, 'utf8')
+
+  assert.match(
+    serverSource,
+    /const claimResult = await claimTaskIfAvailable\(resolvedOpen\.appPage, timeoutMs\)/
+  )
+  assert.match(serverSource, /async function findPoDecisionEditor\(appPage, po\)/)
+  assert.match(serverSource, /data-sap-ui-colid\*='decision_ID'/)
+  assert.match(serverSource, /captureAndPersistPoDecisionElementMap/)
+  assert.doesNotMatch(
+    serverSource,
+    /const childRow = await waitForChildRow\(appPage, parentRow, po, 12000\)/
+  )
+})

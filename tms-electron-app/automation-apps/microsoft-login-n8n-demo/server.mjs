@@ -40,6 +40,7 @@ const xlsx = requireShared("xlsx");
 
 const browserEngines = { chromium, firefox, webkit };
 const VISIBLE_CHROMIUM_WINDOW_ARGS = ["--start-maximized", "--window-position=0,0"];
+let initialPoDecisionElementMapCaptured = false;
 const AUTOMATION_OVERLAY_SELECTOR = [
   "#tos-browser-automation-status-badge",
   "[data-tos-browser-automation-badge='true']",
@@ -1750,6 +1751,7 @@ async function openInAppFromSearchResults(page, caseNumber, timeoutMs) {
 
   await resolvedOpen.appPage.waitForLoadState("domcontentloaded", { timeout: timeoutMs }).catch(() => {});
   await waitForOpenInAppReady(resolvedOpen.appPage, timeoutMs);
+  const claimResult = await claimTaskIfAvailable(resolvedOpen.appPage, timeoutMs);
   await showAutomationBadge(resolvedOpen.appPage, {
     title: "SAP BTP PO Decision 自动化",
     message: `Case ${caseNumber} 的 Open in App 页面已打开`,
@@ -1767,6 +1769,7 @@ async function openInAppFromSearchResults(page, caseNumber, timeoutMs) {
       finalUrl: resolvedOpen.appPage.url(),
       title: await safeTitle(resolvedOpen.appPage),
       pageTextSnippet: await readBodySnippet(resolvedOpen.appPage),
+      claim: claimResult,
     };
     return {
       summary,
@@ -1783,12 +1786,72 @@ async function openInAppFromSearchResults(page, caseNumber, timeoutMs) {
     finalUrl: resolvedOpen.appPage.url(),
     title: await safeTitle(resolvedOpen.appPage),
     pageTextSnippet: await readBodySnippet(resolvedOpen.appPage),
+    claim: claimResult,
   };
   return {
     summary,
     appPage: resolvedOpen.appPage,
     openedIn,
   };
+}
+
+async function claimTaskIfAvailable(page, timeoutMs) {
+  const claimSelectors = [
+    "button:has-text(\"Claim\")",
+    "[role='button']:has-text(\"Claim\")",
+  ];
+  const releaseSelectors = [
+    "button:has-text(\"Release\")",
+    "[role='button']:has-text(\"Release\")",
+  ];
+  const claimTarget = await findExactVisibleTextTarget(page, claimSelectors, "Claim");
+  if (!claimTarget) {
+    return {
+      clicked: false,
+      reason: "Claim button was not visible; task is already claimed or does not require claiming.",
+    };
+  }
+
+  const claimButton = resolveMatchLocator(claimTarget);
+  if (!await claimButton.isEnabled().catch(() => true)) {
+    throw new Error("Claim button is visible but disabled; PO decision editing cannot start.");
+  }
+
+  log("Claiming task before editing PO decisions.", { url: page.url() });
+  await claimButton.click();
+  await waitForNoBlockingLayer(page, Math.min(timeoutMs, 15000)).catch(() => {});
+  const claimed = await waitFor(async () => {
+    const stillVisible = Boolean(await findExactVisibleTextTarget(page, claimSelectors, "Claim"));
+    return !stillVisible || await anyVisible(page, releaseSelectors);
+  }, Math.min(timeoutMs, 15000), 250).then(() => true).catch(() => false);
+
+  if (!claimed) {
+    throw new Error("Claim click did not transition the task into an editable state.");
+  }
+  await pageWait(page, 600);
+  log("Task claimed; PO decision editing is enabled.", { url: page.url() });
+  return { clicked: true };
+}
+
+async function findExactVisibleTextTarget(page, selectors, expectedText) {
+  const normalizedExpected = normalizeSnippet(expectedText, 120).toLowerCase();
+  for (const target of listSearchTargets(page)) {
+    for (const selector of selectors) {
+      const candidates = target.locator(selector);
+      const count = await candidates.count().catch(() => 0);
+      for (let index = 0; index < Math.min(count, 40); index += 1) {
+        const candidate = candidates.nth(index);
+        if (!await candidate.isVisible().catch(() => false)) {
+          continue;
+        }
+        const text = normalizeSnippet(await candidate.innerText().catch(() => ""), 120).toLowerCase();
+        if (text === normalizedExpected) {
+          return { target, selector, locator: candidate };
+        }
+      }
+    }
+  }
+  return null;
 }
 
 async function waitForOpenInAppTarget(page, beforePages, beforeUrl, timeoutMs) {
@@ -2119,16 +2182,30 @@ async function applyPoDecisionInApp(appPage, entry, timeoutMs, options = {}) {
   }, 10000, 250);
   await pageWait(appPage, 250);
 
-  const childRow = await waitForChildRow(appPage, parentRow, po, 12000);
-  if (!childRow) {
-    const preview = await collectAppTablePreview(appPage);
-    throw new Error(`Expanded child row was not found for PO ${po}. Preview: ${JSON.stringify(preview)}`);
+  if (!initialPoDecisionElementMapCaptured) {
+    await captureAndPersistPoDecisionElementMap(appPage, po, "initial").catch(() => {});
+    initialPoDecisionElementMapCaptured = true;
   }
 
-  const decisionCell = childRow.locator("td[data-sap-ui-colid*='decision_ID']").first();
-  const decisionInput = decisionCell.locator("input[role='combobox']").first();
-  const decisionArrow = decisionCell.locator("span[role='button'][aria-label='Select Options']").first();
-  await decisionArrow.click();
+  const editor = await waitForPoDecisionEditor(appPage, po, 12000);
+  if (!editor) {
+    const elementMapPath = await captureAndPersistPoDecisionElementMap(appPage, po, "editor-not-found").catch(() => "");
+    const preview = await collectAppTablePreview(appPage);
+    throw new Error(
+      `No enabled Decision editor was found in any visible row for PO ${po}. ` +
+      `Element map: ${elementMapPath || "not written"}. Preview: ${JSON.stringify(preview)}`
+    );
+  }
+
+  const { row: decisionRow, decisionCell, decisionInput, decisionArrow } = editor;
+  if (await decisionArrow.isVisible().catch(() => false)) {
+    await decisionArrow.click();
+  } else if (await decisionInput.isVisible().catch(() => false)) {
+    await decisionInput.click();
+    await decisionInput.press("Alt+ArrowDown").catch(() => {});
+  } else {
+    throw new Error(`Decision editor for PO ${po} has no visible input or dropdown trigger.`);
+  }
 
   const optionSelectors = [
     `li[role='option']:has-text("${decision}")`,
@@ -2137,7 +2214,7 @@ async function applyPoDecisionInApp(appPage, entry, timeoutMs, options = {}) {
   ];
   let optionTarget = null;
   try {
-    await waitForAny(appPage, optionSelectors, 1500);
+    await waitForAny(appPage, optionSelectors, 5000);
     optionTarget = await firstVisibleTarget(appPage, optionSelectors);
   } catch {
     optionTarget = null;
@@ -2158,7 +2235,7 @@ async function applyPoDecisionInApp(appPage, entry, timeoutMs, options = {}) {
     });
   }
 
-  const committed = await confirmDecisionValue(childRow, decisionInput, decisionCell, decision, 1600);
+  const committed = await confirmDecisionValue(decisionRow, decisionInput, decisionCell, decision, 3000);
   if (!committed) {
     await decisionInput.click().catch(() => {});
     await decisionInput.press(process.platform === "win32" ? "Control+A" : "Meta+A").catch(() => {});
@@ -2169,7 +2246,7 @@ async function applyPoDecisionInApp(appPage, entry, timeoutMs, options = {}) {
     await pageWait(appPage, 120);
   }
 
-  const verified = await confirmDecisionValue(childRow, decisionInput, decisionCell, decision, 1800);
+  const verified = await confirmDecisionValue(decisionRow, decisionInput, decisionCell, decision, 3000);
   if (!verified) {
     throw new Error(`Decision value did not commit for PO ${po}.`);
   }
@@ -2183,8 +2260,71 @@ async function applyPoDecisionInApp(appPage, entry, timeoutMs, options = {}) {
     po,
     decisionRequested: decision,
     decisionSelected: await decisionInput.inputValue().catch(() => decision),
+    rowLevel: await decisionRow.getAttribute("aria-level").catch(() => ""),
     parentExpanded: true,
   };
+}
+
+async function waitForPoDecisionEditor(appPage, po, timeoutMs) {
+  let editor = null;
+  const found = await waitFor(async () => {
+    editor = await findPoDecisionEditor(appPage, po);
+    return Boolean(editor);
+  }, timeoutMs, 250).then(() => true).catch(() => false);
+  return found ? editor : null;
+}
+
+async function findPoDecisionEditor(appPage, po) {
+  const normalizedPo = normalizePoValue(po);
+  const decisionCellSelector = [
+    "td[data-sap-ui-colid*='decision_ID']",
+    "td[data-sap-ui-colid*='decision']",
+    "[role='gridcell'][data-sap-ui-colid*='decision_ID']",
+    "[role='gridcell'][data-sap-ui-colid*='decision']",
+  ].join(", ");
+  const decisionInputSelector = [
+    "input[role='combobox']:not([disabled])",
+    "input:not([disabled])[aria-haspopup='listbox']",
+  ].join(", ");
+  const decisionArrowSelector = [
+    "span[role='button'][aria-label='Select Options']",
+    "button[aria-label='Select Options']",
+    ".sapMInputBaseIcon[role='button']",
+  ].join(", ");
+
+  for (const target of listSearchTargets(appPage)) {
+    const rows = target.locator("tr[role='row']");
+    const rowCount = await rows.count().catch(() => 0);
+    for (let rowIndex = 0; rowIndex < Math.min(rowCount, 120); rowIndex += 1) {
+      const row = rows.nth(rowIndex);
+      if (!await row.isVisible().catch(() => false)) {
+        continue;
+      }
+      const rowPo = normalizePoValue(await readPoValueFromRow(row));
+      if (rowPo !== normalizedPo) {
+        continue;
+      }
+
+      const cells = row.locator(decisionCellSelector);
+      const cellCount = await cells.count().catch(() => 0);
+      for (let cellIndex = 0; cellIndex < Math.min(cellCount, 4); cellIndex += 1) {
+        const decisionCell = cells.nth(cellIndex);
+        if (!await decisionCell.isVisible().catch(() => false)) {
+          continue;
+        }
+        const decisionInput = decisionCell.locator(decisionInputSelector).first();
+        const decisionArrow = decisionCell.locator(decisionArrowSelector).first();
+        const inputUsable = await decisionInput.isVisible().catch(() => false) &&
+          await decisionInput.isEnabled().catch(() => true);
+        const arrowUsable = await decisionArrow.isVisible().catch(() => false) &&
+          await decisionArrow.isEnabled().catch(() => true);
+        if (inputUsable || arrowUsable) {
+          return { target, row, decisionCell, decisionInput, decisionArrow };
+        }
+      }
+    }
+  }
+  return null;
 }
 
 async function waitForChildRow(appPage, parentRow, po, timeoutMs) {
@@ -2222,6 +2362,82 @@ async function confirmDecisionValue(childRow, decisionInput, decisionCell, decis
     const normalizedRowText = normalizeSnippet(rowText, 300).toLowerCase();
     return normalizedRowText.includes(decision.toLowerCase());
   }, timeoutMs, 100).then(() => true).catch(() => false);
+}
+
+async function captureAndPersistPoDecisionElementMap(page, po, reason) {
+  const elementMap = {
+    capturedAt: new Date().toISOString(),
+    reason,
+    po,
+    pageUrl: page.url(),
+    title: await safeTitle(page),
+    targets: [],
+  };
+  for (const target of listSearchTargets(page)) {
+    const targetMap = await target.evaluate(({ expectedPo, overlaySelector }) => {
+      const normalize = (value) => String(value || "").replace(/\s+/g, " ").trim();
+      const visible = (node) => {
+        if (!(node instanceof Element) || node.closest(overlaySelector)) return false;
+        const rect = node.getBoundingClientRect();
+        const style = getComputedStyle(node);
+        return rect.width > 0 && rect.height > 0 && style.display !== "none" && style.visibility !== "hidden";
+      };
+      const summarize = (node) => ({
+        tagName: node.tagName,
+        id: node.id || "",
+        className: typeof node.className === "string" ? node.className : "",
+        role: node.getAttribute("role") || "",
+        ariaLabel: node.getAttribute("aria-label") || "",
+        ariaLevel: node.getAttribute("aria-level") || "",
+        ariaExpanded: node.getAttribute("aria-expanded") || "",
+        ariaDisabled: node.getAttribute("aria-disabled") || "",
+        dataSapUiColid: node.getAttribute("data-sap-ui-colid") || "",
+        text: normalize(node.innerText || node.textContent).slice(0, 300),
+        outerHTML: String(node.outerHTML || "").slice(0, 1600),
+      });
+      const headers = Array.from(document.querySelectorAll("th, [role='columnheader']"))
+        .filter(visible)
+        .slice(0, 40)
+        .map(summarize);
+      const rows = Array.from(document.querySelectorAll("tr[role='row']"))
+        .filter(visible)
+        .filter((row) => normalize(row.innerText || row.textContent).replace(/\s+/g, "").includes(expectedPo))
+        .slice(0, 40)
+        .map((row) => ({
+          ...summarize(row),
+          cells: Array.from(row.querySelectorAll("td, [role='gridcell']")).slice(0, 30).map((cell) => ({
+            ...summarize(cell),
+            controls: Array.from(cell.querySelectorAll("input, button, [role='button'], [role='combobox'], [role='checkbox']"))
+              .filter(visible)
+              .slice(0, 20)
+              .map(summarize),
+          })),
+        }));
+      const buttons = Array.from(document.querySelectorAll("button, [role='button']"))
+        .filter(visible)
+        .slice(0, 80)
+        .map(summarize);
+      const dialogs = Array.from(document.querySelectorAll("[role='dialog'], .sapMDialog"))
+        .filter(visible)
+        .slice(0, 10)
+        .map(summarize);
+      return { headers, rows, buttons, dialogs };
+    }, { expectedPo: normalizePoValue(po), overlaySelector: AUTOMATION_OVERLAY_SELECTOR }).catch(() => ({
+      headers: [], rows: [], buttons: [], dialogs: [],
+    }));
+    elementMap.targets.push({ frameUrl: readTargetUrl(target), ...targetMap });
+  }
+
+  await mkdir(artifactsDir, { recursive: true });
+  const safePo = String(po || "unknown").replace(/[^A-Za-z0-9._-]+/g, "-");
+  const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const filePath = path.join(artifactsDir, `${timestamp}-po-decision-element-map-${safePo}.json`);
+  const latestPath = path.join(artifactsDir, "last-po-decision-element-map.json");
+  const serialized = JSON.stringify(elementMap, null, 2);
+  await writeFile(filePath, serialized, "utf8");
+  await writeFile(latestPath, serialized, "utf8");
+  log("Captured PO decision element map.", { po, reason, filePath });
+  return filePath;
 }
 
 async function collectAppTablePreview(page) {

@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.46-improved-sap-po-decision-claim-editor",
+    "version": "1.0.0-beta.3.46",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "SAP BTP PO Decision 自动化",
+    "pagePath": "/web-automation",
+    "title": "增强 PO Decision 任务认领与编辑控件定位",
+    "description": "Open in App 后先确认并执行 Claim，再按 PO 行和 Decision 列语义定位可用编辑器，只有选择值回读提交成功后才继续；找不到编辑器时自动保存页面元素映射，便于定位 SAP 页面结构变化。"
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.45",
     "version": "1.0.0-beta.3.45",
     "releaseDate": "2026-07-10",
