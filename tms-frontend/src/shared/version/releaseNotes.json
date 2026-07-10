@@ -1,13 +1,12 @@
 {
-  "version": "1.0.0-beta.3.45",
+  "version": "1.0.0-beta.3.46",
   "date": "2026-07-10",
-  "noticeId": "2026-07-10-v1.0.0-beta.3.45",
+  "noticeId": "2026-07-10-v1.0.0-beta.3.46",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "增强批量自动化幂等执行与PDF下载",
-    "稳定箱单批量审批下载"
+    "增强SAP任务认领与决策编辑"
   ],
   "modules": [],
   "sections": []

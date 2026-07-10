@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.46",
+    "version": "1.0.0-beta.3.46",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.46",
+    "description": "Release v1.0.0-beta.3.46. Channel: beta.3. Commit: cd0230f59bd079bcd2c1805ff1ba0ed3a3398abc. Release notes: 增强SAP任务认领与决策编辑."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.46-improved-sap-po-decision-claim-editor",
     "version": "1.0.0-beta.3.46",
     "releaseDate": "2026-07-10",
