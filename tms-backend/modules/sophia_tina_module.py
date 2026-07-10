@@ -1587,8 +1587,8 @@ class SophiaTinaModule:
     def _country_summary_sort_key(cls, key: Tuple[Any, str], period_kind: str) -> Tuple[Any, ...]:
         period_key, factory = key
         if period_kind == "Year" and isinstance(period_key, int):
-            return (0, period_key, factory)
-        return (*cls._season_sort_key(period_key), factory)
+            return (0, period_key, cls._clean_text(factory))
+        return (*cls._season_sort_key(period_key), cls._clean_text(factory))
 
     @classmethod
     def _season_factory_sort_key(cls, key: Tuple[str, str]) -> Tuple[Any, ...]:
@@ -1620,7 +1620,7 @@ class SophiaTinaModule:
             podd = cls._to_datetime(row.get("PODD"))
             if podd is not None:
                 years.add(podd.year)
-        return sorted(years)
+        return sorted(years, key=cls._year_sort_key)
 
     @staticmethod
     def _y2y_right_pivot_location_ref(years: List[int]) -> str:
@@ -1656,14 +1656,24 @@ class SophiaTinaModule:
         return (1, str(value))
 
     @staticmethod
-    def _ship_method_sort_key(key: Tuple[str, int, int, str]) -> Tuple[int, int, str, str]:
-        factory, year, month, shipment_method = key
-        return (year, month, factory, shipment_method)
+    def _year_month_sort_key(key: Tuple[int, int]) -> Tuple[int, int]:
+        year, month = key
+        return (year, month)
 
-    @staticmethod
-    def _ship_method_analysis_sort_key(key: Tuple[str, int, int, str]) -> Tuple[str, int, int, str]:
+    @classmethod
+    def _year_month_factory_sort_key(cls, key: Tuple[int, int, str]) -> Tuple[int, int, str]:
+        year, month, factory = key
+        return (year, month, cls._clean_text(factory))
+
+    @classmethod
+    def _ship_method_sort_key(cls, key: Tuple[str, int, int, str]) -> Tuple[int, int, str, str]:
         factory, year, month, shipment_method = key
-        return (factory, year, month, shipment_method)
+        return (year, month, cls._clean_text(factory), cls._clean_text(shipment_method))
+
+    @classmethod
+    def _ship_method_analysis_sort_key(cls, key: Tuple[str, int, int, str]) -> Tuple[str, int, int, str]:
+        factory, year, month, shipment_method = key
+        return (cls._clean_text(factory), year, month, cls._clean_text(shipment_method))
 
     def _country_summary_tms_amount(self, row: Dict[str, Any]) -> float:
         tms_amount = self._optional_float(row.get("_tms_amount_value"))
@@ -2995,7 +3005,10 @@ class SophiaTinaModule:
 
         rows = [
             [year, datetime(2000, month, 1).strftime("%b"), factory, metrics["quantity"], metrics["factory_amount"], metrics["tms_amount"]]
-            for (year, month, factory), metrics in sorted(groups.items())
+            for (year, month, factory), metrics in sorted(
+                groups.items(),
+                key=lambda item: self._year_month_factory_sort_key(item[0]),
+            )
         ]
         ws = wb.create_sheet("Monthly Summary (By Fty)")
         self._append_summary_table(
@@ -3110,7 +3123,7 @@ class SophiaTinaModule:
             self._add_metrics(groups[(podd.year, podd.month)], row)
 
         rows: List[List[Any]] = []
-        for year, month in sorted(groups):
+        for year, month in sorted(groups, key=self._year_month_sort_key):
             metrics = groups[(year, month)]
             previous = groups.get((year - 1, month))
             qty_y2y = (
@@ -3697,7 +3710,10 @@ class SophiaTinaModule:
                     "Factory": factory,
                     "Development Style Count": len(workings),
                 }
-                for (season, factory), workings in sorted(development_working_by_season_factory.items())
+                for (season, factory), workings in sorted(
+                    development_working_by_season_factory.items(),
+                    key=lambda item: self._season_factory_sort_key(item[0]),
+                )
             ]
 
             log(f"✅ TMS Price 匹配键：{len(article_lookup)}；Factory Price 匹配键：{len(price_group_lookup)}；Pack 匹配键：{len(pack_lookup)}")
