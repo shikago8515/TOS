@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.39",
+    "version": "1.0.0-beta.3.39",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.39",
+    "description": "Release v1.0.0-beta.3.39. Channel: beta.3. Commit: 30bc214fbacbd287b427b3e2a10908c3fb6cfcf8. Release notes: 修复 Released Bulk 交期提交与 Shipping 汇总页兼容."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.39-fixed-shipping2-released-bulk-dates",
     "version": "1.0.0-beta.3.39",
     "releaseDate": "2026-07-10",

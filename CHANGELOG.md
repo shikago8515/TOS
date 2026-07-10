@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.39](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.38...v1.0.0-beta.3.39) (2026-07-10)
+
+### Bug Fixes
+
+* 修复 Released Bulk 交期提交与 Shipping 汇总页兼容 ([853158c](http://172.16.48.208:3001/luenthai-ai/TOS/commit/853158c347ec0116b7d7ad252ee2f2e0e4884bdc))
+
 ## [1.0.0-beta.3.38](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.37...v1.0.0-beta.3.38) (2026-07-10)
 
 ### Features
