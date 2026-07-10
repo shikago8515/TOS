@@ -691,7 +691,10 @@ class DraftPackingCompareModule:
         return totals
 
     def _extract_packing_invoice_number(self, page_texts: Iterable[str]) -> str:
-        invoice_token_re = re.compile(r"\b[A-Z0-9]*\d[A-Z0-9]*(?:[-./][A-Z0-9]*\d[A-Z0-9]*)+\b", re.IGNORECASE)
+        invoice_token_re = re.compile(
+            r"\b(?:[A-Z]{1,8}\d{4,}[A-Z0-9]*|[A-Z0-9]*\d[A-Z0-9]*(?:[-./][A-Z0-9]*\d[A-Z0-9]*)+)\b",
+            re.IGNORECASE,
+        )
         lines = [self._normalize_text(line) for text in page_texts for line in text.splitlines()]
         for index, line in enumerate(lines):
             if not re.search(r"\bInvoice\s+Number\b", line, re.IGNORECASE):
@@ -744,9 +747,7 @@ class DraftPackingCompareModule:
 
     def _is_packing_summary_header(self, normalized_header: Sequence[str]) -> bool:
         required = {"pono", "workingno", "articleno"}
-        return required.issubset(set(normalized_header)) and (
-            "marketponumber" in normalized_header or "marketpo" in normalized_header
-        )
+        return required.issubset(set(normalized_header)) and "qty" in set(normalized_header)
 
     def _record_from_packing_summary_row(
         self,

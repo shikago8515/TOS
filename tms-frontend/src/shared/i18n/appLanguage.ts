@@ -704,6 +704,7 @@ const staticTextTranslations: Record<string, string> = {
   当前共: 'total',
   个文件: 'files',
   '个 TC INV PDF': 'TC INV PDF file(s)',
+  '个 Packing List PDF': 'Packing List PDF file(s)',
   组必传: 'required groups',
   组可选: 'optional groups',
   开始合并: 'Start Merge',

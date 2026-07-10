@@ -46,6 +46,8 @@ test('backend API contract includes Jessca routes', () => {
     requiredBackendOpenapiPaths.filter((routePath) => routePath.startsWith('/api/jessca/')).sort(),
     [
       '/api/jessca/download/{filename}',
+      '/api/jessca/packing-goods-description-check/download/{filename}',
+      '/api/jessca/packing-goods-description-check/process',
       '/api/jessca/process',
       '/api/jessca/tc-inv-template/process',
     ]

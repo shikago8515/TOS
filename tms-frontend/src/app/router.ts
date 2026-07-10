@@ -12,6 +12,7 @@ import ExcelTemplateMapperTestPage from '../pages/excel-template-mapper-test/Exc
 import HomePage from '../pages/home/HomePage.vue'
 import IplexDualTableComparePage from '../pages/iplex-dual-table-compare/IplexDualTableComparePage.vue'
 import InfornexusAutoAddPage from '../pages/infornexus-auto-add/InfornexusAutoAddPage.vue'
+import JesscaPackingGoodsDescriptionCheckPage from '../pages/jessca-packing-goods-description-check/JesscaPackingGoodsDescriptionCheckPage.vue'
 import JasonPdfReorderPage from '../pages/jason-pdf-reorder/JasonPdfReorderPage.vue'
 import JasonResultSetExcelPage from '../pages/jason-result-set-excel/JasonResultSetExcelPage.vue'
 import JaneBomComparePage from '../pages/jane-bom-compare/JaneBomComparePage.vue'
@@ -78,6 +79,10 @@ const routeComponents: Partial<Record<string, Component>> = {
   'jessca-tc-inv-template': bindRouteComponentName(
     'jessca-tc-inv-template',
     JesscaTcInvTemplatePage,
+  ),
+  'jessca-packing-goods-description-check': bindRouteComponentName(
+    'jessca-packing-goods-description-check',
+    JesscaPackingGoodsDescriptionCheckPage,
   ),
   jane: bindRouteComponentName('jane', JanePage),
   'jane-bom-summary': bindRouteComponentName('jane-bom-summary', JaneBomSummaryPage),
