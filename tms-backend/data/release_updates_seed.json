@@ -1,13 +1,143 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.32",
+    "version": "1.0.0-beta.3.32",
+    "releaseDate": "2026-07-09",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.32",
+    "description": "Release v1.0.0-beta.3.32. Channel: beta.3. Commit: d2989e585dfb094c85942bd632661cfd3170976a. Release notes: 添加 Jessica TC INV 生成 TMS Invoice；优化浏览器自动化执行与菜单；调整 iPlex 异常列表表头."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.32-improved-helper-automation-source",
+    "version": "1.0.0-beta.3.32",
+    "releaseDate": "2026-07-09",
+    "category": "improved",
+    "pageName": "TOS 自动化小助手",
+    "pagePath": "/settings",
+    "title": "小助手内置最新浏览器自动化源码",
+    "description": "小助手安装包和 payload 已升级并打包最新浏览器自动化源码，确保用户安装或热更新后运行的是本次最新逻辑。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.32-improved-automation-concurrent-runs",
+    "version": "1.0.0-beta.3.32",
+    "releaseDate": "2026-07-09",
+    "category": "improved",
+    "pageName": "浏览器自动化",
+    "pagePath": "/web-automation",
+    "title": "执行器支持自动化任务并发登记",
+    "description": "同一个本机小助手下，不同自动化任务可以使用独立 runId 登记状态，避免一个任务运行时误报另一个任务 Executor is busy。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.32-fixed-tc-inv-zadd-row",
+    "version": "1.0.0-beta.3.32",
+    "releaseDate": "2026-07-09",
+    "category": "fixed",
+    "pageName": "Trade Card INV amount",
+    "pagePath": "/web-automation/scenarios/tc-inv-automation",
+    "title": "修复 TC INV 费用行写入判断",
+    "description": "TC INV 现在只在 ZADD 或 Other cost 有金额时写入 ZADD 费用行，避免空金额场景生成多余费用行。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.31",
+    "version": "1.0.0-beta.3.31",
+    "releaseDate": "2026-07-09",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.31",
+    "description": "Release v1.0.0-beta.3.31. Channel: beta.3. Commit: ce7b56b6dc3fb33650a957362fefadf579b0ec8d. Release notes: 跳过过期 main 发布任务."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.31-improved-ticket-owner-five-minute-timeout",
+    "version": "1.0.0-beta.3.31",
+    "releaseDate": "2026-07-09",
+    "category": "improved",
+    "pageName": "统计 ticket 归属 自动化",
+    "pagePath": "/web-automation/scenarios/ticket-owner-statistics",
+    "title": "SAP 页面加载等待延长到 5 分钟",
+    "description": "统计 ticket 归属自动化现在会在 Task Center、工单详情页和 Open in App 页面慢加载时最长等待 5 分钟，避免 SAP 页面短时间卡顿就误判失败。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.31-fixed-ticket-owner-run-files",
+    "version": "1.0.0-beta.3.31",
+    "releaseDate": "2026-07-09",
+    "category": "fixed",
+    "pageName": "统计 ticket 归属 自动化",
+    "pagePath": "/web-automation/scenarios/ticket-owner-statistics",
+    "title": "优化执行记录和归档下载体验",
+    "description": "统计 ticket 归属自动化继续完善浏览器内进度提示、执行记录归档和结果文件下载，让用户能更稳定地查看和复用生成结果。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.31-improved-automation-concurrent-runs",
+    "version": "1.0.0-beta.3.31",
+    "releaseDate": "2026-07-09",
+    "category": "improved",
+    "pageName": "本机自动化执行器",
+    "pagePath": "/web-automation",
+    "title": "支持并发任务独立登记运行状态",
+    "description": "本机自动化执行器现在会为同时启动的任务分配独立 runId，执行进度、忙碌状态和归档文件不会互相覆盖。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.31-fixed-vent-preview-page-pdf-download",
+    "version": "1.0.0-beta.3.31",
+    "releaseDate": "2026-07-09",
+    "category": "fixed",
+    "pageName": "万代 Shipping 自动化",
+    "pagePath": "/web-automation/scenarios/shipping-automation",
+    "title": "修复 Preview 详情页 PDF 下载失败",
+    "description": "万代 Shipping 在进入 Packing List Preview 详情页但没有弹出 PDF iframe 时，会自动打开 Print / PDF -> View PDF，并从 PDF 响应、浏览器下载或 PDF 预览地址中保存文件。"
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.30",
+    "version": "1.0.0-beta.3.30",
+    "releaseDate": "2026-07-09",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.30",
+    "description": "Release v1.0.0-beta.3.30. Channel: beta.3. Commit: 8bacc1ce9cc0655b07630a0e3c2cf30119de874a. Release notes: 识别 Equivalent sea freight 字段；优化 Jason Result Set Excel 筛选；添加北京服务器本机部署脚本."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.30-improved-xo-tc-inv-submission-date",
+    "version": "1.0.0-beta.3.30",
+    "releaseDate": "2026-07-08",
+    "category": "improved",
+    "pageName": "XO TC INV 自动化",
+    "pagePath": "/web-automation/scenarios/xo-tc-inv-automation",
+    "title": "XO TC INV 兼容 Submission 日期列",
+    "description": "XO TC INV 模板中的 Submission、Submission Date 或 Submit Date 列会被识别为交接日期，并继续写入发票对应的日期信息。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.30-fixed-vent-shipping-preview-pdf",
     "version": "1.0.0-beta.3.30",
     "releaseDate": "2026-07-08",
     "category": "fixed",
-    "pageName": "TOS 自动化助手",
-    "pagePath": "/settings",
-    "title": "小助手热更新源修复",
-    "description": "小助手壳子更新到 1.0.0-beta.3.30，热更新模块清单会按当前访问的 TOS 服务器生成，避免 172 内网与 218 公网两条链路互相串源。"
+    "pageName": "万代 Shipping 自动化",
+    "pagePath": "/web-automation/scenarios/shipping-automation",
+    "title": "万代 Shipping 后半段补齐发票号与 PDF 下载",
+    "description": "万代 Shipping 现在可以识别 VENT 模板里的 inv number 发票号和 PODD DATE 日期，并接入 Preview PDF 保存目录、下载执行和页面结果展示。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.30-improved-packing-list-template-columns",
+    "version": "1.0.0-beta.3.30",
+    "releaseDate": "2026-07-08",
+    "category": "improved",
+    "pageName": "自动下载箱单",
+    "pagePath": "/web-automation/scenarios/packing-list-auto-download",
+    "title": "箱单下载兼容新版 Excel 模板列",
+    "description": "自动下载箱单会读取 PO NUMBER、inv number 和 PODD DATE 列，并在分组时保留每个 NO 对应的 PODD 日期信息。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.29",
+    "version": "1.0.0-beta.3.29",
+    "releaseDate": "2026-07-08",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.29",
+    "description": "Release v1.0.0-beta.3.29. Channel: beta.3. Commit: b61ae888833974282a183a0b6c5ae2e12edb62a1. Release notes: 调整 Jason Result Set Excel 输出格式."
   },
   {
     "recordKey": "release-v1.0.0-beta.3.28",

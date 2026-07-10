@@ -10,18 +10,39 @@ export function createTicketOwnerLookupPostProcessHandler(deps, moduleDefinition
     const body = await deps.readJsonBody(req);
     deps.authorize(req, body);
 
-    const activeRun = deps.getActiveRun();
-    if (activeRun) {
-      deps.sendJson(res, 409, {
-        ok: false,
-        message: "Executor is busy with another run.",
-        activeRun,
-      });
-      return;
+    const startedAt = new Date().toISOString();
+    const runId = typeof deps.createRunId === "function"
+      ? deps.createRunId(`${moduleDefinition.id}-lookup`)
+      : `${moduleDefinition.id}-lookup-${Date.now().toString(36)}`;
+    const activeRun = typeof deps.registerActiveRun === "function"
+      ? deps.registerActiveRun({
+          runId,
+          startedAt,
+          browser: "none",
+          inputMode: "ticket-owner-lookup-post-process",
+          moduleId: moduleDefinition.id,
+          progress: buildProgress("starting", "Reading collected Ticket ownership file...", 5),
+        })
+      : deps.setActiveRun({
+          runId,
+          startedAt,
+          browser: "none",
+          inputMode: "ticket-owner-lookup-post-process",
+          moduleId: moduleDefinition.id,
+          progress: buildProgress("starting", "Reading collected Ticket ownership file...", 5),
+        });
+
+    if (!activeRun) {
+      throw new Error("Failed to register automation run.");
     }
 
-    const startedAt = new Date().toISOString();
-    deps.setActiveRun({
+    const updateActiveRun = (patch) => {
+      if (typeof deps.updateActiveRun === "function") {
+        deps.updateActiveRun(activeRun.runId, patch);
+      }
+    };
+
+    updateActiveRun({
       startedAt,
       browser: "none",
       inputMode: "ticket-owner-lookup-post-process",
@@ -31,7 +52,7 @@ export function createTicketOwnerLookupPostProcessHandler(deps, moduleDefinition
 
     try {
       const sourceRows = readSourceTicketRows(deps, body);
-      deps.updateActiveRun?.({
+      updateActiveRun({
         progress: buildProgress(
           "lookup",
           `Matching ${sourceRows.length} Ticket ownership rows with auxiliary Excel files...`,
@@ -45,7 +66,7 @@ export function createTicketOwnerLookupPostProcessHandler(deps, moduleDefinition
       const enrichedRows = enrichTicketOwnerRowsWithExcelLookups(normalizedRows, lookups);
       const changedRowCount = countChangedRows(normalizedRows, enrichedRows);
 
-      deps.updateActiveRun?.({
+      updateActiveRun({
         progress: buildProgress(
           "artifact",
           "Writing completed Ticket ownership Excel...",
@@ -61,6 +82,8 @@ export function createTicketOwnerLookupPostProcessHandler(deps, moduleDefinition
         finalUrl: "ticket-owner-lookup-post-process://completed",
         loginSuccess: false,
         uploadedRowCount: sourceRows.length,
+        runId: activeRun.runId,
+        moduleId: moduleDefinition.id,
         ticketOwnerStatistics: {
           rowCount: enrichedRows.length,
           failedTicketCount: 0,
@@ -93,7 +116,11 @@ export function createTicketOwnerLookupPostProcessHandler(deps, moduleDefinition
         message: error instanceof Error ? error.message : String(error),
       });
     } finally {
-      deps.setActiveRun(null);
+      if (typeof deps.unregisterActiveRun === "function") {
+        deps.unregisterActiveRun(activeRun.runId);
+      } else {
+        deps.setActiveRun(null);
+      }
     }
   };
 }

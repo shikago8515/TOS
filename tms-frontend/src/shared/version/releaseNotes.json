@@ -1,12 +1,15 @@
 {
-  "version": "1.0.0-beta.3.28",
-  "date": "2026-07-08",
-  "noticeId": "2026-07-08-v1.0.0-beta.3.28",
-  "showPopup": false,
+  "version": "1.0.0-beta.3.33",
+  "date": "2026-07-10",
+  "noticeId": "2026-07-10-v1.0.0-beta.3.33",
+  "showPopup": true,
   "added": [],
-  "improved": [],
+  "improved": [
+    "更新自动化小助手并同步最新浏览器自动化源码"
+  ],
   "fixed": [
-    "按当前站点下发自动化模块清单地址"
+    "修复新龙泰 Shipping 超过 50 条明细时未选择全部分页数据",
+    "修复 Unreleased Bulk 交期日期未写入 Infor Nexus"
   ],
   "modules": [],
   "sections": []

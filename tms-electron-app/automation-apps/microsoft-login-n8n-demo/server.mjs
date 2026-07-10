@@ -32,6 +32,11 @@ const xlsx = requireShared("xlsx");
 
 const browserEngines = { chromium, firefox, webkit };
 const VISIBLE_CHROMIUM_WINDOW_ARGS = ["--start-maximized", "--window-position=0,0"];
+const AUTOMATION_OVERLAY_SELECTOR = [
+  "#tos-browser-automation-status-badge",
+  "[data-tos-browser-automation-badge='true']",
+  "#tos-ticket-owner-progress",
+].join(", ");
 
 function resolveSharedExecutorRoot() {
   const candidates = [
@@ -59,41 +64,27 @@ function resolveSharedExecutorRoot() {
 await ensureRuntimeFiles();
 const config = await loadConfig();
 
-let activeRun = null;
+const activeRuns = new Map();
 let lastRun = null;
 
 const moduleRouteHandlers = new Map();
 const moduleDeps = {
   artifactsDir,
   authorize,
+  createRunId,
   extractRowsFromWorkbookPayload,
-  getActiveRun: () => activeRun,
+  getActiveRun,
+  listActiveRuns,
   normalizeRunOptions,
   normalizeUploadFileName,
   persistRunArtifacts,
   readJsonBody,
+  registerActiveRun,
   runLogin,
   sendJson,
-  setActiveRun: (run) => {
-    activeRun = run;
-  },
-  updateActiveRun: (patch) => {
-    if (!activeRun || !patch || typeof patch !== "object") {
-      return;
-    }
-    const nextProgress = patch.progress && typeof patch.progress === "object"
-      ? {
-          ...(activeRun.progress && typeof activeRun.progress === "object" ? activeRun.progress : {}),
-          ...patch.progress,
-          updatedAt: new Date().toISOString(),
-        }
-      : activeRun.progress;
-    activeRun = {
-      ...activeRun,
-      ...patch,
-      ...(nextProgress ? { progress: nextProgress } : {}),
-    };
-  },
+  setActiveRun,
+  unregisterActiveRun,
+  updateActiveRun,
   setLastRun: (run) => {
     lastRun = run;
   },
@@ -157,26 +148,19 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       authorize(req, body);
 
-      if (activeRun) {
-        sendJson(res, 409, {
-          ok: false,
-          message: "Executor is busy with another run.",
-          activeRun,
-        });
-        return;
-      }
-
       const rows = normalizeRows(body);
       const runOptions = normalizeRunOptions(body);
-      activeRun = {
+      const activeRun = registerActiveRun({
         startedAt: new Date().toISOString(),
         totalRows: rows.length,
         browser: runOptions.browser,
-      };
+        inputMode: "json",
+        moduleId: "legacy-run-login",
+      });
 
       try {
         const result = await runLogin(rows, runOptions);
-        result.artifacts = await persistRunArtifacts(result, rows);
+        result.artifacts = await persistRunArtifacts(result, rows, activeRun.runId);
         lastRun = {
           startedAt: activeRun.startedAt,
           finishedAt: result.generatedAt,
@@ -187,7 +171,7 @@ const server = http.createServer(async (req, res) => {
         };
         sendJson(res, result.ok ? 200 : 500, result);
       } finally {
-        activeRun = null;
+        unregisterActiveRun(activeRun.runId);
       }
       return;
     }
@@ -297,22 +281,119 @@ function registerModuleRoutes(moduleDefinition, handler) {
   }
 }
 
-async function persistRunArtifacts(result, rows) {
+function createRunId(moduleId = "run") {
+  const safeModuleId = String(moduleId || "run")
+    .trim()
+    .replace(/[^A-Za-z0-9_-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48) || "run";
+  return `${safeModuleId}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function listActiveRuns() {
+  return Array.from(activeRuns.values());
+}
+
+function getActiveRun(runIdOrOptions) {
+  if (typeof runIdOrOptions === "string" && runIdOrOptions) {
+    return activeRuns.get(runIdOrOptions) || null;
+  }
+
+  const options = runIdOrOptions && typeof runIdOrOptions === "object" ? runIdOrOptions : {};
+  const moduleId = String(options.moduleId || "").trim();
+  if (moduleId) {
+    return listActiveRuns().find((run) => run.moduleId === moduleId) || null;
+  }
+
+  return listActiveRuns()[0] || null;
+}
+
+function registerActiveRun(run = {}) {
+  const moduleId = String(run.moduleId || "run").trim() || "run";
+  const runId = String(run.runId || "").trim() || createRunId(moduleId);
+  const activeRun = {
+    runId,
+    startedAt: new Date().toISOString(),
+    ...run,
+    runId,
+    moduleId,
+  };
+  activeRuns.set(runId, activeRun);
+  return activeRun;
+}
+
+function unregisterActiveRun(runId) {
+  if (!runId) {
+    return;
+  }
+  activeRuns.delete(runId);
+}
+
+function updateActiveRun(runIdOrPatch, maybePatch) {
+  const hasExplicitRunId = typeof runIdOrPatch === "string";
+  const runId = hasExplicitRunId ? runIdOrPatch : getActiveRun()?.runId;
+  const patch = hasExplicitRunId ? maybePatch : runIdOrPatch;
+  if (!runId || !patch || typeof patch !== "object") {
+    return null;
+  }
+
+  const currentRun = activeRuns.get(runId);
+  if (!currentRun) {
+    return null;
+  }
+
+  const nextProgress = patch.progress && typeof patch.progress === "object"
+    ? {
+        ...(currentRun.progress && typeof currentRun.progress === "object" ? currentRun.progress : {}),
+        ...patch.progress,
+        updatedAt: new Date().toISOString(),
+      }
+    : currentRun.progress;
+  const nextRun = {
+    ...currentRun,
+    ...patch,
+    ...(nextProgress ? { progress: nextProgress } : {}),
+  };
+  activeRuns.set(runId, nextRun);
+  return nextRun;
+}
+
+function setActiveRun(run) {
+  if (!run) {
+    const currentRun = getActiveRun();
+    if (currentRun?.runId) {
+      unregisterActiveRun(currentRun.runId);
+    }
+    return null;
+  }
+  return registerActiveRun(run);
+}
+
+async function persistRunArtifacts(result, rows, runId = "") {
   await mkdir(artifactsDir, { recursive: true });
 
   const failedRows = extractFailedRowsForManualFollowUp(result, rows);
-  const latestResultPath = path.join(artifactsDir, "last-result.json");
-  const latestFailedJsonPath = path.join(artifactsDir, "last-failed-rows.json");
-  const latestFailedCsvPath = path.join(artifactsDir, "last-failed-rows.csv");
-  const latestFailedXlsxPath = path.join(artifactsDir, "last-failed-rows.xlsx");
+  const safeRunId = String(runId || createRunId("sap-btp-login")).replace(/[^A-Za-z0-9._-]+/g, "-");
+  const latestResultPath = path.join(artifactsDir, `${safeRunId}-result.json`);
+  const latestFailedJsonPath = path.join(artifactsDir, `${safeRunId}-failed-rows.json`);
+  const latestFailedCsvPath = path.join(artifactsDir, `${safeRunId}-failed-rows.csv`);
+  const latestFailedXlsxPath = path.join(artifactsDir, `${safeRunId}-failed-rows.xlsx`);
+  const legacyResultPath = path.join(artifactsDir, "last-result.json");
+  const legacyFailedJsonPath = path.join(artifactsDir, "last-failed-rows.json");
+  const legacyFailedCsvPath = path.join(artifactsDir, "last-failed-rows.csv");
+  const legacyFailedXlsxPath = path.join(artifactsDir, "last-failed-rows.xlsx");
 
   await writeFile(latestResultPath, JSON.stringify(result, null, 2), "utf8");
   await writeFile(latestFailedJsonPath, JSON.stringify(failedRows, null, 2), "utf8");
   await writeFile(latestFailedCsvPath, toCsv(failedRows), "utf8");
+  await writeFile(legacyResultPath, JSON.stringify(result, null, 2), "utf8");
+  await writeFile(legacyFailedJsonPath, JSON.stringify(failedRows, null, 2), "utf8");
+  await writeFile(legacyFailedCsvPath, toCsv(failedRows), "utf8");
 
   let xlsxExportError = "";
   try {
     await exportFailedRowsToXlsx(failedRows, latestFailedXlsxPath);
+    await exportFailedRowsToXlsx(failedRows, legacyFailedXlsxPath);
   } catch (error) {
     xlsxExportError = error.message || String(error);
     log("Failed rows XLSX export failed.", {
@@ -937,7 +1018,7 @@ async function fillAdidasLoginIfPresent(page, username, password, options, selec
 
     const email = await firstVisibleTarget(page, emailSelectors);
     if (email) {
-      await email.target.locator(email.selector).first().fill(username);
+      await resolveMatchLocator(email).fill(username);
       await clickFirstVisible(page, nextButtonSelectors).catch(async () => {
         await page.keyboard.press("Enter").catch(() => {});
       });
@@ -949,7 +1030,7 @@ async function fillAdidasLoginIfPresent(page, username, password, options, selec
 
     const passwordInput = await firstVisibleTarget(page, passwordSelectors);
     if (passwordInput) {
-      await passwordInput.target.locator(passwordInput.selector).first().fill(password);
+      await resolveMatchLocator(passwordInput).fill(password);
       await clickFirstVisible(page, submitButtonSelectors).catch(async () => {
         await page.keyboard.press("Enter").catch(() => {});
       });
@@ -1254,6 +1335,11 @@ async function openTaskCenter(page, timeoutMs) {
   const tileSelectors = [
     "#__tile32",
     "a[href*='taskcenter-display']",
+    "a:has-text(\"Task Center\")",
+    "[role='link']:has-text(\"Task Center\")",
+    "[role='button']:has-text(\"Task Center\")",
+    ".sapUshellTile:has-text(\"Task Center\")",
+    ".sapUshellTileBase:has-text(\"Task Center\")",
     "text=Task Center",
   ];
 
@@ -1262,8 +1348,13 @@ async function openTaskCenter(page, timeoutMs) {
     return;
   }
 
-  await waitForAny(page, tileSelectors, timeoutMs);
-  await clickFirstVisible(page, tileSelectors);
+  await waitFor(async () => {
+    return (
+      await hasLaunchpadTileByText(page, "Task Center") ||
+      await anyVisible(page, tileSelectors)
+    );
+  }, timeoutMs, 250);
+  await clickTaskCenterTile(page, tileSelectors);
 
   await waitFor(async () => {
     return page.url().includes("taskcenter-display") || await anyVisible(page, [
@@ -1274,6 +1365,96 @@ async function openTaskCenter(page, timeoutMs) {
     ]);
   }, timeoutMs, 200);
   await waitForTaskCenterReady(page, timeoutMs);
+}
+
+async function clickTaskCenterTile(page, tileSelectors) {
+  const clickedByLaunchpadText = await clickLaunchpadTileByText(page, "Task Center");
+  if (clickedByLaunchpadText) {
+    await pageWait(page, 300);
+    return;
+  }
+
+  await clickFirstVisible(page, tileSelectors);
+  await pageWait(page, 300);
+}
+
+async function hasLaunchpadTileByText(page, label) {
+  return runLaunchpadTileByText(page, label, false);
+}
+
+async function clickLaunchpadTileByText(page, label) {
+  const clicked = await runLaunchpadTileByText(page, label, true);
+  if (clicked) {
+    log("Clicked Launchpad tile by visible text.", { label });
+  }
+  return clicked;
+}
+
+async function runLaunchpadTileByText(page, label, click) {
+  for (const target of listSearchTargets(page)) {
+    const matched = await target.evaluate(
+      ({ click: shouldClick, label: expectedLabel, overlaySelector }) => {
+        const normalize = (value) => String(value || "")
+          .replace(/\u00ad/g, "")
+          .replace(/\s+/g, " ")
+          .trim();
+        const isVisible = (element) => {
+          const style = window.getComputedStyle(element);
+          const rect = element.getBoundingClientRect();
+          return (
+            rect.width > 0 &&
+            rect.height > 0 &&
+            rect.width <= 480 &&
+            rect.height <= 380 &&
+            style.display !== "none" &&
+            style.visibility !== "hidden"
+          );
+        };
+        const candidates = Array.from(document.querySelectorAll([
+          "a[href]",
+          "[role='link']",
+          "[role='button']",
+          ".sapUshellTile",
+          ".sapUshellTileBase",
+          ".sapUshellTileInner",
+          "[id^='__tile']",
+        ].join(", ")));
+
+        for (const candidate of candidates) {
+          if (candidate.closest(overlaySelector) || !isVisible(candidate)) {
+            continue;
+          }
+
+          const text = normalize(candidate.innerText || candidate.textContent);
+          if (!text.includes(expectedLabel)) {
+            continue;
+          }
+
+          if (shouldClick) {
+            const clickTarget = candidate.closest([
+              "a[href]",
+              "[role='link']",
+              "[role='button']",
+              ".sapUshellTile",
+              ".sapUshellTileBase",
+              "[id^='__tile']",
+            ].join(", ")) || candidate;
+            clickTarget.click();
+          }
+          return true;
+        }
+
+        return false;
+      },
+      { click, label, overlaySelector: AUTOMATION_OVERLAY_SELECTOR }
+    ).catch(() => false);
+
+    if (matched) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 async function configureTaskCenterFilter(page) {
@@ -1316,7 +1497,7 @@ async function configureTaskCenterFilter(page) {
     await clickFirstVisible(page, filterArrowSelectors);
   } else if (await anyVisible(page, filterFieldSelectors)) {
     const filterFieldTarget = await firstVisibleTarget(page, filterFieldSelectors);
-    await filterFieldTarget.target.locator(filterFieldTarget.selector).first().click();
+    await resolveMatchLocator(filterFieldTarget).click();
     await page.keyboard.press("Alt+ArrowDown").catch(() => {});
   } else {
     const debugInfo = await collectTaskCenterDebug(page);
@@ -1333,7 +1514,7 @@ async function configureTaskCenterFilter(page) {
 
   const searchInputTarget = await firstVisibleTarget(page, searchInputSelectors);
   if (searchInputTarget) {
-    await searchInputTarget.target.locator(searchInputTarget.selector).first().click();
+    await resolveMatchLocator(searchInputTarget).click();
   }
   await pageWait(page, 250);
   return selectedTaskTypes;
@@ -1444,7 +1625,11 @@ async function openInAppFromSearchResults(page, caseNumber, timeoutMs) {
     throw new Error(`Open in App menu item did not become visible. Debug: ${JSON.stringify(debugInfo)}`);
   }
 
-  const optionRoot = await resolveMenuItemRoot(openInAppTarget.target, openInAppTarget.selector);
+  const optionRoot = await resolveMenuItemRoot(
+    openInAppTarget.target,
+    openInAppTarget.selector,
+    resolveMatchLocator(openInAppTarget)
+  );
   const beforeUrl = page.url();
   const beforePages = context.pages().filter((candidate) => !candidate.isClosed());
   log("Clicking Open in App.", {
@@ -1617,8 +1802,8 @@ async function restoreTaskCenterAfterOpen(page, openInAppRun, taskCenterUrl, tim
   });
 }
 
-async function resolveMenuItemRoot(target, selector) {
-  const locator = target.locator(selector).first();
+async function resolveMenuItemRoot(target, selector, locatorOverride = null) {
+  const locator = locatorOverride || target.locator(selector).first();
   const tagName = await locator.evaluate((node) => node.tagName.toLowerCase()).catch(() => "");
   if (tagName === "li") {
     return locator;
@@ -1687,7 +1872,7 @@ async function saveOpenInAppChanges(appPage, timeoutMs) {
     throw new Error("Save button did not become visible after processing the current Case Number.");
   }
 
-  const saveButton = saveTarget.target.locator(saveTarget.selector).first();
+  const saveButton = resolveMatchLocator(saveTarget);
   await saveButton.click();
   await pageWait(appPage, 900);
 
@@ -1858,7 +2043,11 @@ async function applyPoDecisionInApp(appPage, entry, timeoutMs, options = {}) {
   }
 
   if (optionTarget) {
-    const optionRoot = await resolveOptionRoot(optionTarget.target, optionTarget.selector);
+    const optionRoot = await resolveOptionRoot(
+      optionTarget.target,
+      optionTarget.selector,
+      resolveMatchLocator(optionTarget)
+    );
     await optionRoot.click();
   } else {
     await decisionInput.click();
@@ -2280,8 +2469,8 @@ async function readPoValueFromRow(row) {
   return normalizeSnippet(await row.innerText().catch(() => ""), 100);
 }
 
-async function resolveOptionRoot(target, selector) {
-  const locator = target.locator(selector).first();
+async function resolveOptionRoot(target, selector, locatorOverride = null) {
+  const locator = locatorOverride || target.locator(selector).first();
   const tagName = await locator.evaluate((node) => node.tagName.toLowerCase()).catch(() => "");
   if (tagName === "li") {
     return locator;
@@ -2435,7 +2624,7 @@ async function openTaskTypePopup(page, popupListSelectors) {
   } else {
     const filterFieldTarget = await firstVisibleTarget(page, filterFieldSelectors);
     if (filterFieldTarget) {
-      const field = filterFieldTarget.target.locator(filterFieldTarget.selector).first();
+      const field = resolveMatchLocator(filterFieldTarget);
       await field.click().catch(() => {});
       await page.keyboard.press("Alt+ArrowDown").catch(() => {});
     }
@@ -2464,7 +2653,7 @@ async function trySelectTaskTypeOptionByTyping(page, optionText) {
     return;
   }
 
-  const input = inputTarget.target.locator(inputTarget.selector).first();
+  const input = resolveMatchLocator(inputTarget);
   await input.click().catch(() => {});
   await page.keyboard.press(process.platform === "win32" ? "Control+A" : "Meta+A").catch(() => {});
   await input.fill(optionText);
@@ -2620,7 +2809,7 @@ async function searchCaseNumber(page, caseNumber) {
   }
 
   const previousVisibleRows = await collectTaskCenterRowTexts(page);
-  const input = inputTarget.target.locator(inputTarget.selector).first();
+  const input = resolveMatchLocator(inputTarget);
   await input.click();
   await page.keyboard.press(process.platform === "win32" ? "Control+A" : "Meta+A").catch(() => {});
   await input.fill("");
@@ -2634,7 +2823,7 @@ async function searchCaseNumber(page, caseNumber) {
   if (!resultsUpdated) {
     const submitTarget = await firstVisibleTarget(page, submitSelectors);
     if (submitTarget) {
-      await submitTarget.target.locator(submitTarget.selector).first().click().catch(() => {});
+      await resolveMatchLocator(submitTarget).click().catch(() => {});
       await pageWait(page, 350);
     } else {
       await input.press("Enter").catch(() => {});
@@ -3059,7 +3248,7 @@ async function waitFor(predicate, timeout = 20000, interval = 250) {
 async function clickFirstVisible(page, selectors) {
   const match = await firstVisibleTarget(page, selectors);
   if (match) {
-    await match.target.locator(match.selector).first().click();
+    await resolveMatchLocator(match).click();
     return;
   }
 
@@ -3086,12 +3275,40 @@ async function firstVisibleSelector(page, selectors) {
 async function firstVisibleTarget(page, selectors) {
   for (const target of listSearchTargets(page)) {
     for (const selector of selectors) {
-      if (await isVisible(target, selector)) {
+      const locator = await firstUsableLocator(target, selector);
+      if (locator) {
         return {
           target,
           selector,
+          locator,
         };
       }
+    }
+  }
+
+  return null;
+}
+
+function resolveMatchLocator(match) {
+  return match?.locator || match.target.locator(match.selector).first();
+}
+
+async function firstUsableLocator(target, selector) {
+  const locator = target.locator(selector);
+  const count = await locator.count().catch(() => 0);
+  for (let index = 0; index < Math.min(count, 50); index += 1) {
+    const candidate = locator.nth(index);
+    const visible = await candidate.isVisible().catch(() => false);
+    if (!visible) {
+      continue;
+    }
+
+    const insideAutomationOverlay = await candidate.evaluate(
+      (node, overlaySelector) => Boolean(node.closest(overlaySelector)),
+      AUTOMATION_OVERLAY_SELECTOR
+    ).catch(() => false);
+    if (!insideAutomationOverlay) {
+      return candidate;
     }
   }
 
@@ -3170,6 +3387,7 @@ function buildHealthPayload() {
   const moduleVersion = String(process.env.TOS_AUTOMATION_MODULE_VERSION || "").trim();
   const moduleSource = String(process.env.TOS_AUTOMATION_MODULE_SOURCE || "bundled").trim();
   const moduleSha256 = String(process.env.TOS_AUTOMATION_MODULE_SHA256 || "").trim();
+  const activeRunList = listActiveRuns();
   return {
     ok: true,
     appId,
@@ -3190,9 +3408,10 @@ function buildHealthPayload() {
       ],
       modules: ["sap-btp-login", "ticket-owner-statistics"],
     },
-    busy: Boolean(activeRun),
-    activeRun,
-    activeRunCount: activeRun ? 1 : 0,
+    busy: activeRunList.length > 0,
+    activeRun: activeRunList[0] || null,
+    activeRuns: activeRunList,
+    activeRunCount: activeRunList.length,
     lastRun,
     dataDir: runtimeDataRoot,
     runtimeConfigPath,

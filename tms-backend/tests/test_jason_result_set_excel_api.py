@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
 from typing import Callable
 
@@ -66,6 +67,70 @@ class JasonResultSetExcelApiTests(unittest.TestCase):
         download = self.client.get(payload["resultDownloadPath"])
         self.assertEqual(download.status_code, 200)
         self.assertGreater(len(download.content), 0)
+        workbook = openpyxl.load_workbook(BytesIO(download.content), data_only=False, keep_links=False)
+        try:
+            self.assertEqual(workbook["Sheet1"].cell(row=3, column=7).value, "Bulk Handover Date")
+            self.assertEqual(workbook.worksheets[0].cell(row=1, column=10).value, "Bulk Handover Date")
+            self.assertEqual(workbook.worksheets[0].cell(row=3, column=20).value, "SLT")
+            factory_sheet = workbook["Sheet3"]
+            factory_names = {
+                factory_sheet.cell(row=row_index, column=1).value: factory_sheet.cell(row=row_index, column=2).value
+                for row_index in range(2, factory_sheet.max_row + 1)
+            }
+            self.assertEqual(factory_names["1L8006"], "SLT")
+            self.assertEqual(factory_names["1L8012"], "VENT")
+        finally:
+            workbook.close()
+
+    def test_process_route_accepts_date_range_and_order_type_filter(self) -> None:
+        with self.source_path.open("rb") as file_obj:
+            response = self.client.post(
+                "/api/jason/result-set-excel/process",
+                files={
+                    "result_set_file": (
+                        "result-set.xlsx",
+                        file_obj,
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    )
+                },
+                data={
+                    "date_filter_mode": "range",
+                    "date_from": "2026-07-01",
+                    "date_to": "2026-07-31",
+                    "order_type_filter": "bulk",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["success"], True)
+        self.assertEqual(payload["date_filter_mode"], "range")
+        self.assertEqual(payload["date_from"], "2026-07-01")
+        self.assertEqual(payload["date_to"], "2026-07-31")
+        self.assertEqual(payload["order_type_filter"], "bulk")
+        self.assertEqual(payload["order_type_label"], "BULK")
+        self.assertEqual(payload["written_row_count"], 1)
+
+    def test_process_route_rejects_partial_date_range(self) -> None:
+        with self.source_path.open("rb") as file_obj:
+            response = self.client.post(
+                "/api/jason/result-set-excel/process",
+                files={
+                    "result_set_file": (
+                        "result-set.xlsx",
+                        file_obj,
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    )
+                },
+                data={
+                    "date_filter_mode": "range",
+                    "date_from": "2026-07-01",
+                    "order_type_filter": "bulk",
+                },
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("date_from 和 date_to 必须同时填写", response.json()["detail"])
 
     def test_process_route_rejects_bad_upload_filename(self) -> None:
         response = self.client.post(
@@ -133,7 +198,18 @@ class JasonResultSetExcelApiTests(unittest.TestCase):
         workbook = openpyxl.Workbook()
         target = workbook.active
         target.title = "目标表"
-        target.append(["Pack", "Season", "Working Number", "Article Number", "Description"])
+        target.append([
+            "Pack",
+            "Season",
+            "Working Number",
+            "Article Number",
+            "Description",
+            "PO Number",
+            "Market PO Number",
+            "Gps Customer Number",
+            "Customer Warehouse",
+            "Bulk Handover Date",
+        ])
         target.append([None, None, None, None, None])
         target.append([
             "Pack A",

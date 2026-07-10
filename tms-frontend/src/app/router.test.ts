@@ -6,11 +6,13 @@ import DraftPackingComparePage from '../pages/draft-packing-compare/DraftPacking
 import ExcelTemplateMapperTestPage from '../pages/excel-template-mapper-test/ExcelTemplateMapperTestPage.vue'
 import IplexDualTableComparePage from '../pages/iplex-dual-table-compare/IplexDualTableComparePage.vue'
 import InfornexusAutoAddPage from '../pages/infornexus-auto-add/InfornexusAutoAddPage.vue'
+import JesscaTcInvTemplatePage from '../pages/jessca-tc-inv-template/JesscaTcInvTemplatePage.vue'
 import JasonPdfReorderPage from '../pages/jason-pdf-reorder/JasonPdfReorderPage.vue'
 import JaneInfornexusPage from '../pages/jane-infornexus/JaneInfornexusPage.vue'
 import RoutePlaceholder from '../pages/RoutePlaceholder.vue'
 import ReleaseUpdatesPage from '../pages/release-updates/ReleaseUpdatesPage.vue'
 import ProcessHistoryResultsPage from '../pages/process-history/ProcessHistoryResultsPage.vue'
+import DispatchAutomationPage from '../pages/dispatch-automation/DispatchAutomationPage.vue'
 import PackingListAutoDownloadPage from '../pages/packing-list-auto-download/PackingListAutoDownloadPage.vue'
 import PoAutoDownloadPage from '../pages/po-auto-download/PoAutoDownloadPage.vue'
 import ShippingAutomationPage from '../pages/shipping-automation/ShippingAutomationPage.vue'
@@ -76,6 +78,15 @@ describe('router', () => {
     expect(route?.components?.default).not.toBe(RoutePlaceholder)
   })
 
+  it('routes Jessca TC INV template fill to its real page component', async () => {
+    const { router } = await import('./router')
+    const route = router.getRoutes().find((entry) => entry.path === '/jessca/tc-inv-template')
+
+    expect(route?.name).toBe('jessca-tc-inv-template')
+    expect(route?.components?.default).toBe(JesscaTcInvTemplatePage)
+    expect(route?.components?.default).not.toBe(RoutePlaceholder)
+  })
+
   it('routes the web automation hub to its real page component', async () => {
     const { router } = await import('./router')
     const route = router.getRoutes().find((entry) => entry.path === '/web-automation')
@@ -109,6 +120,15 @@ describe('router', () => {
 
     expect(route?.name).toBe('web-automation-scenario-packing-list-auto-download')
     expect(route?.components?.default).toBe(PackingListAutoDownloadPage)
+    expect(route?.components?.default).not.toBe(RoutePlaceholder)
+  })
+
+  it('routes Dispatch automation to its standalone scenario page component', async () => {
+    const { router } = await import('./router')
+    const route = router.getRoutes().find((entry) => entry.path === '/web-automation/scenarios/dispatch-automation')
+
+    expect(route?.name).toBe('web-automation-scenario-dispatch-automation')
+    expect(route?.components?.default).toBe(DispatchAutomationPage)
     expect(route?.components?.default).not.toBe(RoutePlaceholder)
   })
 

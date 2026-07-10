@@ -31,6 +31,8 @@ describe('IplexDualTableComparePage source', () => {
     const pageSource = readPageSource()
 
     expect(pageSource).toContain("text('目标表行号')")
+    expect(pageSource).toContain('<th>PO Number</th>')
+    expect(pageSource).not.toContain('<th>BUYER ORDER NO.</th>')
     expect(pageSource).toContain("text('目标表单价')")
     expect(pageSource).toContain("text('汇总表单价')")
     expect(pageSource).toContain("text('目标表金额')")

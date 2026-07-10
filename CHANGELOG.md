@@ -1,3 +1,69 @@
+## [1.0.0-beta.3.32](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.31...v1.0.0-beta.3.32) (2026-07-09)
+
+### Features
+
+* 优化浏览器自动化执行与菜单 ([13ce406](http://172.16.48.208:3001/luenthai-ai/TOS/commit/13ce4063fe09cae7d8ff64b5242b3448b4ba744b))
+* 添加 Jessica TC INV 生成 TMS Invoice ([1578112](http://172.16.48.208:3001/luenthai-ai/TOS/commit/15781120ecc7354db0bd8295d6c30fe273ed5004))
+
+### Bug Fixes
+
+* 优化自动化执行与小助手发布 ([fa54f24](http://172.16.48.208:3001/luenthai-ai/TOS/commit/fa54f2452fced65154d5e54455e5f954c815a7e7))
+* 修复 Jason GPS 仓库筛选 ([9e0f20f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/9e0f20f8e791c535f2e3f5083ef6fa881d0aa609))
+* 修复 Jason handover date 筛选 ([b12725f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b12725fa66d43be1da14038cac8d1066e5189030))
+* 修复 Jason Result Set 读取错误维度 ([89a8912](http://172.16.48.208:3001/luenthai-ai/TOS/commit/89a891296399bcb325443aa75795e86534c53013))
+* 兼容 TOTAL SAY 大写金额 ([0aeccc0](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0aeccc0aa73fbe373e5fc02db90b6f14c4e7ef8e))
+* 更新 Jason Result Set Excel handover date 表头 ([a1e0a7b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a1e0a7bca62d8afd119ebb6b0b2ceeb74d6f27c4))
+* 更新 Jason 工厂名称短码 ([36be155](http://172.16.48.208:3001/luenthai-ai/TOS/commit/36be1552bb5382d1de793514bed566102a9c193d))
+* 补充 TC INV 费用行判断 ([dc72b90](http://172.16.48.208:3001/luenthai-ai/TOS/commit/dc72b906fea63cc42a500f5a754744138b9e7547))
+* 调整 Eric 核对结果输出 ([a18b2db](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a18b2db2db196021b0efbdd63834291788fc66d8))
+* 调整 iPlex 异常列表表头 ([2a6d586](http://172.16.48.208:3001/luenthai-ai/TOS/commit/2a6d5865431f04233bb50072e6abf9be257c38fb))
+
+## [1.0.0-beta.3.31](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.30...v1.0.0-beta.3.31) (2026-07-09)
+
+## [1.0.0-beta.3.30](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.29...v1.0.0-beta.3.30) (2026-07-09)
+
+### Features
+
+* 优化 Jason Result Set Excel 筛选 ([4a664bf](http://172.16.48.208:3001/luenthai-ai/TOS/commit/4a664bfe4e62a8035e4c4488cd94e3bf5905b735))
+* 添加北京服务器本机部署脚本 ([fa4d5b0](http://172.16.48.208:3001/luenthai-ai/TOS/commit/fa4d5b0c2c36824abf7a8b1eb1ebe78bcd8e5530))
+* 识别 Equivalent sea freight 字段 ([05f3c42](http://172.16.48.208:3001/luenthai-ai/TOS/commit/05f3c42c34aac23083c1422140e1064de1c58774))
+
+### Bug Fixes
+
+* 修复 released Bulk 账号下拉遮挡 ([8bacc1c](http://172.16.48.208:3001/luenthai-ai/TOS/commit/8bacc1ce9cc0655b07630a0e3c2cf30119de874a))
+* 修复前端检查失败 ([27fe83f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/27fe83fe8446e521245a7dfdba3d72c6d14f9921))
+* 修复北京部署远端脚本传输 ([c58d5e2](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c58d5e222bc44035e093daa6952538b523cba50e))
+* 修复本机服务器包前端构建 ([87c9b91](http://172.16.48.208:3001/luenthai-ai/TOS/commit/87c9b915ad39eb7c982cc6740853cd500476b173))
+* 兼容 XO TC INV Submission 日期 ([4fc2d65](http://172.16.48.208:3001/luenthai-ai/TOS/commit/4fc2d65246c719d41ac0c64edd1545a6f66214a4))
+* 完善万代 shipping 后半段下载 ([ee3d641](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ee3d641da27d9b715b176216d6ffe2f3320acb01))
+
+## [1.0.0-beta.3.30](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.29...v1.0.0-beta.3.30) (2026-07-08)
+
+### Features
+
+* 添加北京服务器本机部署脚本 ([fa4d5b0](http://172.16.48.208:3001/luenthai-ai/TOS/commit/fa4d5b0c2c36824abf7a8b1eb1ebe78bcd8e5530))
+
+### Bug Fixes
+
+* 修复北京部署远端脚本传输 ([c58d5e2](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c58d5e222bc44035e093daa6952538b523cba50e))
+* 修复本机服务器包前端构建 ([87c9b91](http://172.16.48.208:3001/luenthai-ai/TOS/commit/87c9b915ad39eb7c982cc6740853cd500476b173))
+
+## [1.0.0-beta.3.30](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.29...v1.0.0-beta.3.30) (2026-07-08)
+
+### Features
+
+* 添加北京服务器本机部署脚本 ([fa4d5b0](http://172.16.48.208:3001/luenthai-ai/TOS/commit/fa4d5b0c2c36824abf7a8b1eb1ebe78bcd8e5530))
+
+### Bug Fixes
+
+* 修复本机服务器包前端构建 ([87c9b91](http://172.16.48.208:3001/luenthai-ai/TOS/commit/87c9b915ad39eb7c982cc6740853cd500476b173))
+
+## [1.0.0-beta.3.29](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.28...v1.0.0-beta.3.29) (2026-07-08)
+
+### Bug Fixes
+
+* 调整 Jason Result Set Excel 输出格式 ([b61ae88](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b61ae888833974282a183a0b6c5ae2e12edb62a1))
+
 ## [1.0.0-beta.3.28](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.27...v1.0.0-beta.3.28) (2026-07-08)
 
 ### Bug Fixes

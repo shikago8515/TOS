@@ -62,6 +62,11 @@ describe('AutomationCredentialsPanel source integration', () => {
     expect(shippingAutomation2Source).toContain('resolveCredentials')
   })
 
+  it('keeps released Bulk account profile dropdown above the bulk cards', () => {
+    expect(shippingAutomation2Source).toContain('.s2-account-card {\n  position: relative;\n  z-index: 20;')
+    expect(shippingAutomation2Source).toContain('.s2-stage {\n  position: relative;\n  z-index: 1;')
+  })
+
   it('waits for local executor health after launching shipping automation apps', () => {
     for (const source of [webAutomationScenarioSource, shippingAutomationSource, xinlongtaiShippingSource, infornexusAutoAddSource]) {
       expect(source).toContain('async function waitForExecutorHealthReady')

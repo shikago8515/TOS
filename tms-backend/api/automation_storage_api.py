@@ -71,6 +71,7 @@ INFOR_NEXUS_SHARED_CREDENTIAL_IDS = (
     "xo-tc-inv-automation",
     "po-auto-download",
     "packing-list-auto-download",
+    "dispatch-automation",
     "released-bulk-automation",
 )
 

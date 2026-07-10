@@ -485,6 +485,8 @@ const staticTextTranslations: Record<string, string> = {
   '执行器仍在下载 Invoice PDF，请勿重复启动。': 'The executor is still downloading Invoice PDFs. Do not start it again.',
   '请先上传 Excel 文件，文件需包含 PO# 和 Invoice# 列。':
     'Upload an Excel file first. It must include PO# and Invoice# columns.',
+  '请先上传 Excel 文件，文件需包含 PO NUMBER、inv number 和 PODD DATE 列。':
+    'Upload an Excel file first. It must include PO NUMBER, inv number, and PODD DATE columns.',
   '请先上传 Excel 文件，文件需包含 INVOICE NUMBER 和 STATUS 列。':
     'Upload an Excel file first. It must include INVOICE NUMBER and STATUS columns.',
   '请先选择或填写下载保存目录。': 'Choose or enter the download folder first.',
@@ -687,12 +689,21 @@ const staticTextTranslations: Record<string, string> = {
   文件预检查: 'File Precheck',
   必传: 'Required',
   已选文件: 'Selected Files',
+  当前已选: 'Selected',
   已就绪: 'Ready',
   目标月份: 'Target Month',
   未选择月份: 'No month selected',
+  日期范围: 'Date Range',
+  日期范围未完整: 'Incomplete date range',
+  全部日期: 'All Dates',
+  'Order Type': 'Order Type',
+  Bulk: 'Bulk',
+  Sample: 'Sample',
+  'Bulk + Sample': 'Bulk + Sample',
   组文件: 'file groups',
   当前共: 'total',
   个文件: 'files',
+  '个 TC INV PDF': 'TC INV PDF file(s)',
   组必传: 'required groups',
   组可选: 'optional groups',
   开始合并: 'Start Merge',
@@ -741,6 +752,7 @@ const staticTextTranslations: Record<string, string> = {
   'To ERIC Result Set -> test 目标表': 'To ERIC Result Set -> test target workbook',
   '上传 1 个 .xlsx / .xlsm 文件': 'Upload one .xlsx / .xlsm file',
   请选择有效目标月份: 'Select a valid target month',
+  请选择有效日期范围: 'Select a valid date range',
   '查看近30天已归档的历史结果': 'View archived results from the last 30 days',
   当前模块未配置历史结果页: 'No history results page is configured for this module',
   发票文件: 'Invoice Files',
@@ -897,6 +909,9 @@ const staticTextTranslations: Record<string, string> = {
   '如 090|45 或 \\\\d{10}': 'Example: 090|45 or \\\\d{10}',
   请包含PO和Invoice列: 'Include PO# and Invoice# columns',
   '请包含 PO# 和 Invoice# 列': 'Include PO# and Invoice# columns',
+  '请包含 PO NUMBER、inv number 和 PODD DATE 列': 'Include PO NUMBER, inv number, and PODD DATE columns',
+  '读取 PO NUMBER、inv number 和 PODD DATE 列生成箱单下载清单。':
+    'Read PO NUMBER, inv number, and PODD DATE columns to build the packing list download queue.',
   已保存PDF: 'Saved PDFs',
   '已保存 PDF': 'Saved PDFs',
   未下载成功批次: 'Unsuccessful Download Batches',
@@ -1073,6 +1088,11 @@ const staticTextTranslations: Record<string, string> = {
   未执行: 'Not run',
   'PDF 下载状态': 'PDF Download Status',
   '例如：D:\\Downloads\\InforNexus\\TCINV': 'Example: D:\\Downloads\\InforNexus\\TCINV',
+  '选择 VENT Preview PDF 保存目录': 'Choose VENT Preview PDF Save Folder',
+  '正在打开 VENT Preview PDF 保存目录选择器，请留意系统弹窗。':
+    'Opening the VENT Preview PDF folder picker. Watch for the system dialog.',
+  '本机自动化助手缺少 VENT 目录选择接口，请同步最新自动化模块后重试，或手动填写完整本机路径。':
+    'The local automation helper is missing the VENT folder picker API. Sync the latest automation module and try again, or enter the full local path manually.',
   '选择 TC INV Preview PDF 保存目录': 'Choose TC INV Preview PDF Save Folder',
   '本机自动化助手版本落后，请同步最新自动化模块后重试，或手动填写完整本机路径。':
     'The local automation helper is out of date. Sync the latest automation module and try again, or enter the full local path manually.',
@@ -1137,6 +1157,26 @@ const staticTextTranslations: Record<string, string> = {
   'Excel 箱单批量下载': 'Batch packing list download from Excel',
   '上传 Excel 后按 PO 号查询箱单并发起下载，保存到指定本机目录。':
     'Upload Excel, search packing lists by PO number, start the download, and save files to the selected local folder.',
+  'Dispatch 自动化': 'Dispatch Automation',
+  'Infor Nexus Dispatch 自动化': 'Infor Nexus Dispatch Automation',
+  '上传 Excel 后先登录 Infor Nexus 并进入主页，后续 Dispatch 业务流程待补充。':
+    'Upload Excel, log in to Infor Nexus, and open the home page first; Dispatch business steps are pending.',
+  '上传 Excel 后先登录 Infor Nexus 并进入主页，后续 Dispatch 业务逻辑待补充。':
+    'Upload Excel, log in to Infor Nexus, and open the home page first; Dispatch business logic is pending.',
+  'Dispatch 后续业务字段待确认，当前仅用于触发登录到主页。':
+    'Dispatch business fields are pending confirmation; this currently only triggers login to the home page.',
+  '上传 Excel 并启动 Dispatch 自动化': 'Upload Excel and start Dispatch automation',
+  '等待上传 Excel 并填写保存目录。': 'Waiting for Excel upload and a save folder.',
+  'Dispatch 自动化正在后台运行，请勿重复启动。':
+    'Dispatch automation is already running in the background. Do not start it again.',
+  '后台任务已结束，请查看执行记录或重新开始。':
+    'The background task has ended. Review the run history or start again.',
+  '选择 Dispatch 保存目录': 'Choose Dispatch save folder',
+  'Dispatch 模板暂未配置。': 'Dispatch template is not configured yet.',
+  '正在上传 Excel 并打开 Infor Nexus 主页...':
+    'Uploading Excel and opening the Infor Nexus home page...',
+  'Dispatch 自动化已登录并打开 Infor Nexus 主页。':
+    'Dispatch automation has logged in and opened the Infor Nexus home page.',
   'Excel PO 批量下载': 'Batch PO download from Excel',
   '上传 Excel 后按 PO 发起请求下载，并保存到指定本机目录。':
     'Upload Excel, request downloads by PO, and save files to the selected local folder.',

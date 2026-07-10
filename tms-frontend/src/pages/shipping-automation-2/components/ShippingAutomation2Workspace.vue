@@ -688,6 +688,8 @@ function validateBulkInputs(bulk: BulkState): boolean {
 }
 .s2-left { display: flex; flex-direction: column; gap: 12px; min-height: 0; min-width: 0; }
 .s2-account-card {
+  position: relative;
+  z-index: 20;
   background: #fff;
   border: 1px solid var(--br);
   border-radius: var(--r);
@@ -713,6 +715,8 @@ function validateBulkInputs(bulk: BulkState): boolean {
 
 /* ═══ BULK STAGE ═══ */
 .s2-stage {
+  position: relative;
+  z-index: 1;
   display: grid; grid-template-columns: 1fr 1fr; gap: 14px;
   flex: 1; min-height: 0;
 }

@@ -19,6 +19,7 @@ describe('automationTemplateModules', () => {
       'infornexus-auto-add',
       'po-auto-download',
       'packing-list-auto-download',
+      'dispatch-automation',
       'excel-template-mapper-test',
     ])
     expect(automationTemplateModuleIds).not.toContain('jane-sap')

@@ -31,7 +31,9 @@ export async function runTicketOwnerStatisticsWorkflow(deps, { runOptions, body,
     maxTicketCount: normalizePositiveInteger(body?.maxTicketCount, 200),
     maxTicketAttemptCount: normalizePositiveInteger(body?.maxTicketAttemptCount, undefined),
     detailConcurrency: normalizePositiveInteger(body?.detailConcurrency, 6),
-    detailPageTimeoutMs: normalizePositiveInteger(body?.detailPageTimeoutMs, 18000),
+    navigationTimeoutMs: normalizePositiveInteger(body?.navigationTimeoutMs, 300000),
+    detailPageTimeoutMs: normalizePositiveInteger(body?.detailPageTimeoutMs, 300000),
+    keepBrowserOpenOnErrorMs: normalizeNonNegativeInteger(body?.keepBrowserOpenOnErrorMs, 0),
     requestFirst: body?.requestFirst !== false,
     diagnoseOnly: body?.diagnoseOnly === true,
     diagnoseOpenUiLinks: body?.diagnoseOpenUiLinks === true,
@@ -194,4 +196,9 @@ function defaultSimulatedRows() {
 function normalizePositiveInteger(value, fallback) {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+}
+
+function normalizeNonNegativeInteger(value, fallback) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? Math.floor(parsed) : fallback;
 }

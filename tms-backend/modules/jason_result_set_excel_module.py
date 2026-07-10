@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from copy import copy
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterable
 from uuid import uuid4
@@ -50,6 +50,7 @@ class ResultSetGroup:
     description: Any = None
     tms_merchandiser: Any = None
     factory_merchandiser: Any = None
+    order_type_name: str = ""
     ordered_quantity: float = 0
     shipped_quantity: float = 0
     statuses: set[str] | None = None
@@ -84,6 +85,16 @@ class TargetRow:
     factory_name: str
     tms_merchandiser: Any
     factory_merchandiser: Any
+    order_type_name: str
+
+
+@dataclass(frozen=True)
+class DateFilter:
+    mode: str
+    start: date | None
+    end: date | None
+    target_month: str | None
+    label: str
 
 
 class JasonResultSetExcelModule:
@@ -104,7 +115,37 @@ class JasonResultSetExcelModule:
         "Shipped Status",
         "Order Type",
     ]
-    ALLOWED_ORDER_TYPES = {"ZGPS", "ZREG"}
+    BULK_ORDER_TYPES = frozenset({"ZGPS", "ZREG"})
+    SAMPLE_ORDER_TYPES = frozenset({"ZSAM", "ZSAN", "ZSAP", "ZSAS"})
+    BULK_GPS_CUSTOMER_NUMBERS = frozenset({"825066", "825057", "825254"})
+    SAMPLE_GPS_CUSTOMER_NUMBERS = frozenset({"825065", "825067"})
+    GPS_CUSTOMER_NUMBERS_BY_ORDER_TYPE = {
+        "ZGPS": BULK_GPS_CUSTOMER_NUMBERS,
+        "ZREG": BULK_GPS_CUSTOMER_NUMBERS,
+        "ZSAM": SAMPLE_GPS_CUSTOMER_NUMBERS,
+        "ZSAN": SAMPLE_GPS_CUSTOMER_NUMBERS,
+        "ZSAP": SAMPLE_GPS_CUSTOMER_NUMBERS,
+        "ZSAS": SAMPLE_GPS_CUSTOMER_NUMBERS,
+    }
+    ORDER_TYPE_CODES_BY_FILTER = {
+        "bulk": BULK_ORDER_TYPES,
+        "sample": SAMPLE_ORDER_TYPES,
+        "bulk_sample": BULK_ORDER_TYPES | SAMPLE_ORDER_TYPES,
+    }
+    ORDER_TYPE_LABEL_BY_FILTER = {
+        "bulk": "BULK",
+        "sample": "SAMPLE",
+        "bulk_sample": "BULK, SAMPLE",
+    }
+    ORDER_TYPE_NAME_BY_CODE = {
+        **{order_type: "BULK" for order_type in BULK_ORDER_TYPES},
+        **{order_type: "SAMPLE" for order_type in SAMPLE_ORDER_TYPES},
+    }
+    FACTORY_DISPLAY_NAME_BY_CODE = {
+        "1L8006": "SLT",
+        "1L8012": "VENT",
+    }
+    ALLOWED_ORDER_TYPES = BULK_ORDER_TYPES
     TARGET_HEADER_MERGES = (
         "A1:A2",
         "B1:B2",
@@ -125,6 +166,7 @@ class JasonResultSetExcelModule:
         "W1:W2",
     )
     TARGET_PRICE_FILL_COLUMNS = frozenset(range(12, 19))
+    TARGET_SHEET_ORDER = ("目标表", "Sheet1", "Sheet2", "Sheet3")
     SHEET1_HEADERS = (
         "Working Number",
         "Article Number",
@@ -132,10 +174,11 @@ class JasonResultSetExcelModule:
         "Market PO Number",
         "Gps Customer Number",
         "Assigned Factory",
-        "PODD",
+        "Bulk Handover Date",
         "Price Per Unit",
         "Total Adjustments",
         "Sum of Ordered Quantity",
+        "Desc.",
     )
 
     def __init__(self, template_path: str | Path | None = None) -> None:
@@ -145,26 +188,48 @@ class JasonResultSetExcelModule:
         self,
         *,
         result_set_path: str | Path,
-        target_month: str,
         output_dir: str | Path,
+        target_month: str | None = None,
+        date_from: str | date | None = None,
+        date_to: str | date | None = None,
+        order_type_filter: str = "bulk",
     ) -> dict[str, Any]:
-        year, month = self._parse_target_month(target_month)
+        resolved_date_filter = self._resolve_date_filter(
+            target_month=target_month,
+            date_from=date_from,
+            date_to=date_to,
+        )
+        normalized_order_type_filter = self._normalize_order_type_filter(order_type_filter)
+        allowed_order_types = self.ORDER_TYPE_CODES_BY_FILTER[normalized_order_type_filter]
+        order_type_label = self.ORDER_TYPE_LABEL_BY_FILTER[normalized_order_type_filter]
         template_context = self._load_template_context()
         rows = self._read_result_set_rows(result_set_path)
         target_rows, warnings, counts = self._build_target_rows(
             rows,
-            target_year=year,
-            target_month=month,
+            date_filter=resolved_date_filter,
+            allowed_order_types=allowed_order_types,
             template_context=template_context,
         )
 
         output_path = Path(output_dir) / f"jason_result_set_excel_{uuid4().hex}.xlsx"
-        self._write_output_workbook(template_context["workbook"], target_rows, output_path)
+        self._write_output_workbook(
+            template_context["workbook"],
+            target_rows,
+            output_path,
+            order_type_label=order_type_label,
+        )
 
         return {
             "success": True,
             "message": f"Jason Result Set Excel 生成完成，共写入 {len(target_rows)} 行",
             "output_path": str(output_path),
+            "target_month": resolved_date_filter.target_month,
+            "date_filter_mode": resolved_date_filter.mode,
+            "date_from": resolved_date_filter.start.isoformat() if resolved_date_filter.start else None,
+            "date_to": resolved_date_filter.end.isoformat() if resolved_date_filter.end else None,
+            "date_filter_label": resolved_date_filter.label,
+            "order_type_filter": normalized_order_type_filter,
+            "order_type_label": order_type_label,
             "written_row_count": len(target_rows),
             "not_shipped_row_count": counts["not_shipped"],
             "partial_row_count": counts["partial"],
@@ -187,6 +252,7 @@ class JasonResultSetExcelModule:
 
         target_sheet = workbook["目标表"]
         warehouse_lookup = self._read_two_column_lookup(workbook, "Sheet2")
+        self._sync_factory_display_names(workbook)
         factory_lookup = self._read_two_column_lookup(workbook, "Sheet3")
         row_lookup, article_lookup = self._read_target_lookup(target_sheet)
         style_templates = [
@@ -221,6 +287,25 @@ class JasonResultSetExcelModule:
                 lookup[key] = value
         return lookup
 
+    def _sync_factory_display_names(self, workbook: openpyxl.Workbook) -> None:
+        if "Sheet3" not in workbook.sheetnames:
+            return
+
+        sheet = workbook["Sheet3"]
+        known_codes: set[str] = set()
+        for row_index in range(2, sheet.max_row + 1):
+            factory_code = self._normalize_identifier(sheet.cell(row=row_index, column=1).value)
+            if not factory_code:
+                continue
+            known_codes.add(factory_code)
+            display_name = self.FACTORY_DISPLAY_NAME_BY_CODE.get(factory_code)
+            if display_name:
+                sheet.cell(row=row_index, column=2).value = display_name
+
+        for factory_code, display_name in self.FACTORY_DISPLAY_NAME_BY_CODE.items():
+            if factory_code not in known_codes:
+                sheet.append([factory_code, display_name])
+
     def _read_target_lookup(
         self,
         target_sheet: openpyxl.worksheet.worksheet.Worksheet,
@@ -251,6 +336,9 @@ class JasonResultSetExcelModule:
         workbook = openpyxl.load_workbook(result_set_path, data_only=True, read_only=True, keep_links=False)
         try:
             sheet = workbook["Result Set"] if "Result Set" in workbook.sheetnames else workbook.worksheets[0]
+            # 部分 adidas 导出文件会把 worksheet dimension 写成 A1，需重置后才能流式读到真实列和行。
+            if hasattr(sheet, "reset_dimensions"):
+                sheet.reset_dimensions()
             header_values = next(sheet.iter_rows(min_row=1, max_row=1, values_only=True), None)
             if not header_values:
                 raise ValueError("Result Set 表头为空")
@@ -314,27 +402,26 @@ class JasonResultSetExcelModule:
         self,
         rows: Iterable[ResultSetRow],
         *,
-        target_year: int,
-        target_month: int,
+        date_filter: DateFilter,
+        allowed_order_types: frozenset[str],
         template_context: dict[str, Any],
     ) -> tuple[list[TargetRow], list[str], dict[str, int]]:
         warehouse_lookup: dict[str, str] = template_context["warehouse_lookup"]
         factory_lookup: dict[str, str] = template_context["factory_lookup"]
         row_lookup: dict[tuple[str, str], TemplateLookupRow] = template_context["row_lookup"]
         article_lookup: dict[str, TemplateLookupRow] = template_context["article_lookup"]
-        allowed_gps = set(warehouse_lookup)
         groups: dict[tuple[Any, ...], ResultSetGroup] = {}
 
         for row in rows:
-            if row.order_type not in self.ALLOWED_ORDER_TYPES:
+            if row.order_type not in allowed_order_types:
                 continue
-            if allowed_gps and row.gps_customer_number not in allowed_gps:
+            # GPS 白名单按源 Order Type 成对生效，避免 sample/bulk 仓库交叉误入。
+            if row.gps_customer_number not in self.GPS_CUSTOMER_NUMBERS_BY_ORDER_TYPE.get(row.order_type, frozenset()):
                 continue
             if row.shipped_status == "Fully Shipped":
                 continue
-            if row.shipped_status != "Partially Shipped" and not self._is_target_month(row.podd, target_year, target_month):
-                continue
 
+            order_type_name = self.ORDER_TYPE_NAME_BY_CODE.get(row.order_type, "")
             group_key = (
                 row.working_number,
                 row.article_number,
@@ -345,6 +432,7 @@ class JasonResultSetExcelModule:
                 row.podd,
                 row.price_per_unit,
                 row.total_adjustments,
+                order_type_name,
             )
             group = groups.get(group_key)
             if group is None:
@@ -363,6 +451,7 @@ class JasonResultSetExcelModule:
                     description=row.description,
                     tms_merchandiser=row.tms_merchandiser,
                     factory_merchandiser=row.factory_merchandiser,
+                    order_type_name=order_type_name,
                 )
                 groups[group_key] = group
 
@@ -382,8 +471,10 @@ class JasonResultSetExcelModule:
                 continue
 
             lookup = row_lookup.get((group.working_number, group.article_number)) or article_lookup.get(group.article_number)
+            handover_date = lookup.bulk_handover_date if lookup and lookup.bulk_handover_date else group.podd
+            if not self._is_in_date_filter(handover_date, date_filter):
+                continue
             if lookup is None:
-                lookup = TemplateLookupRow(group.podd)
                 counts["unknown_lookup"] += 1
                 warnings.append(
                     f"未找到模板 lookup：Working Number={group.working_number}, Article={group.article_number}"
@@ -405,28 +496,34 @@ class JasonResultSetExcelModule:
                     market_po_number=group.market_po_number,
                     gps_customer_number=group.gps_customer_number,
                     customer_warehouse=warehouse_lookup.get(group.gps_customer_number, ""),
-                    bulk_handover_date=lookup.bulk_handover_date or group.podd,
+                    bulk_handover_date=handover_date,
                     podd=group.podd,
                     ordered_quantity=self._format_quantity(quantity),
                     tms_price=group.price_per_unit,
                     total_adjustments=adjustment,
                     factory_code=group.assigned_factory,
-                    factory_name=factory_lookup.get(group.assigned_factory, ""),
+                    factory_name=self._resolve_factory_display_name(group.assigned_factory, factory_lookup),
                     tms_merchandiser=group.tms_merchandiser,
                     factory_merchandiser=group.factory_merchandiser,
+                    order_type_name=group.order_type_name,
                 )
             )
             counts["partial" if is_partial else "not_shipped"] += 1
 
         return target_rows, warnings, counts
 
+    def _resolve_factory_display_name(self, factory_code: str, factory_lookup: dict[str, str]) -> str:
+        return self.FACTORY_DISPLAY_NAME_BY_CODE.get(factory_code) or factory_lookup.get(factory_code, "")
+
     def _write_output_workbook(
         self,
         workbook: openpyxl.Workbook,
         target_rows: list[TargetRow],
         output_path: Path,
+        *,
+        order_type_label: str,
     ) -> None:
-        self._write_sheet1_summary(workbook, target_rows)
+        self._write_sheet1_summary(workbook, target_rows, order_type_label=order_type_label)
         target_sheet = workbook["目标表"]
         style_templates = [
             self._capture_cell_style(target_sheet.cell(row=3, column=column_index))
@@ -436,6 +533,7 @@ class JasonResultSetExcelModule:
         if target_sheet.max_row >= 3:
             target_sheet.delete_rows(3, target_sheet.max_row - 2)
         self._ensure_target_header_merges(target_sheet)
+        self._sync_factory_subheader_fill(target_sheet)
 
         for row_offset, target_row in enumerate(target_rows, start=3):
             self._apply_row_style(target_sheet, row_offset, style_templates)
@@ -482,16 +580,23 @@ class JasonResultSetExcelModule:
             target_sheet.cell(row=total_row, column=18).value = f"=SUM(R3:R{last_data_row})"
 
         output_path.parent.mkdir(parents=True, exist_ok=True)
+        self._ensure_workbook_sheet_order(workbook)
         workbook.save(output_path)
         workbook.close()
 
-    def _write_sheet1_summary(self, workbook: openpyxl.Workbook, target_rows: list[TargetRow]) -> None:
+    def _write_sheet1_summary(
+        self,
+        workbook: openpyxl.Workbook,
+        target_rows: list[TargetRow],
+        *,
+        order_type_label: str,
+    ) -> None:
         if "Sheet1" in workbook.sheetnames:
             del workbook["Sheet1"]
         sheet = workbook.create_sheet("Sheet1", 0)
 
         sheet.cell(row=1, column=1).value = "Order Type"
-        sheet.cell(row=1, column=2).value = "(Multiple Items)"
+        sheet.cell(row=1, column=2).value = order_type_label
         for column_index, header in enumerate(self.SHEET1_HEADERS, start=1):
             cell = sheet.cell(row=3, column=column_index)
             cell.value = header
@@ -505,10 +610,11 @@ class JasonResultSetExcelModule:
                 target_row.market_po_number,
                 target_row.gps_customer_number,
                 target_row.factory_code,
-                target_row.podd,
+                target_row.bulk_handover_date,
                 target_row.tms_price,
                 target_row.total_adjustments,
                 target_row.ordered_quantity,
+                target_row.order_type_name,
             ]
             for column_index, value in enumerate(values, start=1):
                 sheet.cell(row=row_index, column=column_index).value = value
@@ -520,7 +626,7 @@ class JasonResultSetExcelModule:
         sheet.cell(row=total_row, column=10).value = sum(row.ordered_quantity or 0 for row in target_rows)
         sheet.cell(row=total_row, column=10).font = Font(bold=True)
 
-        sheet.auto_filter.ref = f"A3:J{last_detail_row}"
+        sheet.auto_filter.ref = f"A3:K{last_detail_row}"
         for row_index in range(4, total_row):
             sheet.cell(row=row_index, column=7).number_format = "yyyy-mm-dd"
             sheet.cell(row=row_index, column=8).number_format = "#,##0.00"
@@ -545,6 +651,23 @@ class JasonResultSetExcelModule:
             sheet.merge_cells(range_ref)
 
         sheet.auto_filter.ref = None
+
+    @staticmethod
+    def _sync_factory_subheader_fill(
+        sheet: openpyxl.worksheet.worksheet.Worksheet,
+    ) -> None:
+        factory_header_fill = copy(sheet["S1"].fill)
+        sheet["S2"].fill = copy(factory_header_fill)
+        sheet["T2"].fill = copy(factory_header_fill)
+
+    def _ensure_workbook_sheet_order(self, workbook: openpyxl.Workbook) -> None:
+        ordered_sheet_index = 0
+        for sheet_name in self.TARGET_SHEET_ORDER:
+            if sheet_name not in workbook.sheetnames:
+                continue
+            current_index = workbook.sheetnames.index(sheet_name)
+            workbook.move_sheet(workbook[sheet_name], offset=ordered_sheet_index - current_index)
+            ordered_sheet_index += 1
 
     def _capture_cell_style(self, cell: openpyxl.cell.cell.Cell) -> dict[str, Any]:
         return {
@@ -620,9 +743,104 @@ class JasonResultSetExcelModule:
             raise ValueError("target_month 月份无效")
         return year, month
 
+    @classmethod
+    def _resolve_date_filter(
+        cls,
+        *,
+        target_month: str | None,
+        date_from: str | date | None,
+        date_to: str | date | None,
+    ) -> DateFilter:
+        if date_from is None and date_to is None:
+            if target_month is None:
+                return DateFilter(
+                    mode="none",
+                    start=None,
+                    end=None,
+                    target_month=None,
+                    label="全部日期",
+                )
+
+            year, month = cls._parse_target_month(target_month)
+            start, end = cls._month_bounds(year, month)
+            normalized_month = f"{year:04d}-{month:02d}"
+            return DateFilter(
+                mode="range",
+                start=start,
+                end=end,
+                target_month=normalized_month,
+                label=f"{start.isoformat()} TO {end.isoformat()}",
+            )
+
+        if date_from is None or date_to is None:
+            raise ValueError("date_from 和 date_to 必须同时填写")
+
+        start = cls._parse_date_value(date_from, "date_from")
+        end = cls._parse_date_value(date_to, "date_to")
+        if start > end:
+            raise ValueError("date_from 不能晚于 date_to")
+        return DateFilter(
+            mode="range",
+            start=start,
+            end=end,
+            target_month=None,
+            label=f"{start.isoformat()} TO {end.isoformat()}",
+        )
+
     @staticmethod
-    def _is_target_month(value: datetime | None, year: int, month: int) -> bool:
-        return value is not None and value.year == year and value.month == month
+    def _month_bounds(year: int, month: int) -> tuple[date, date]:
+        start = date(year, month, 1)
+        next_month = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
+        return start, next_month - timedelta(days=1)
+
+    @staticmethod
+    def _parse_date_value(value: str | date, field_name: str) -> date:
+        if isinstance(value, datetime):
+            return value.date()
+        if isinstance(value, date):
+            return value
+
+        normalized = str(value or "").strip()
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", normalized):
+            raise ValueError(f"{field_name} 必须是 YYYY-MM-DD")
+        try:
+            return date.fromisoformat(normalized)
+        except ValueError as exc:
+            raise ValueError(f"{field_name} 日期无效") from exc
+
+    @classmethod
+    def _is_in_date_filter(cls, value: Any, date_filter: DateFilter) -> bool:
+        if date_filter.start is None and date_filter.end is None:
+            return True
+        if value is None or date_filter.start is None or date_filter.end is None:
+            return False
+        value_date = cls._coerce_date(value)
+        if value_date is None:
+            return False
+        return date_filter.start <= value_date <= date_filter.end
+
+    @staticmethod
+    def _coerce_date(value: Any) -> date | None:
+        if isinstance(value, datetime):
+            return value.date()
+        if isinstance(value, date):
+            return value
+        normalized = str(value or "").strip()
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", normalized):
+            return None
+        try:
+            return date.fromisoformat(normalized)
+        except ValueError:
+            return None
+
+    @classmethod
+    def _normalize_order_type_filter(cls, value: str | None) -> str:
+        normalized = str(value or "bulk").strip().lower().replace("-", "_")
+        if normalized in {"all", "sample_bulk"}:
+            normalized = "bulk_sample"
+        if normalized not in cls.ORDER_TYPE_CODES_BY_FILTER:
+            raise ValueError("order_type_filter 必须是 bulk、sample 或 bulk_sample")
+        return normalized
 
     @staticmethod
     def _coerce_datetime(value: Any) -> datetime | None:

@@ -397,7 +397,7 @@ class EricModuleYticSourceTests(unittest.TestCase):
                 [],
             )
 
-            wb = load_workbook(output_file, read_only=True, data_only=False)
+            wb = load_workbook(output_file, read_only=False, data_only=False)
             try:
                 self.assertEqual(
                     wb.sheetnames,
@@ -451,10 +451,14 @@ class EricModuleYticSourceTests(unittest.TestCase):
                             "=E5-D5",
                             "数量不一致",
                         ),
+                        (None, None, None, "=SUM(D2:D5)", "=SUM(E2:E5)", "=E6-D6", None),
                     ],
                 )
                 self.assertNotEqual(wb["Size_Check"]["F1"].fill.fgColor.rgb, "FFFFFF00")
                 self.assertNotEqual(wb["Size_Check"]["F2"].fill.fgColor.rgb, "FFFFFF00")
+                self.assertEqual(wb["Size_Check"].freeze_panes, "A2")
+                self.assertEqual(wb["Destination_Extract"].freeze_panes, "C2")
+                self.assertEqual(wb["SP_Extract"].freeze_panes, "C2")
                 self.assertEqual(wb["Destination_Extract"]["I2"].value, "=H2-G2")
                 self.assertEqual(wb["Destination_Extract"]["I3"].value, "=H3-G3")
                 self.assertIs(wb["Destination_Extract"]["O2"].value, True)
@@ -476,15 +480,59 @@ class EricModuleYticSourceTests(unittest.TestCase):
                     rows,
                     [
                         (
-                            "PO Text",
-                            "In Final_Data PO Number",
-                            "In YTIC Destination CUSTOMER PO NUMBER",
+                            "PO Number",
+                            "In Size Breakdown Excel",
+                            "In Check Excel",
                             "Status",
                         ),
                         ("0902792931", True, True, "OK"),
                         ("0902775685", True, True, "OK"),
-                        ("0900000001", False, True, "YTIC_ONLY"),
-                        ("0902773420", True, False, "FINAL_ONLY"),
+                        ("0900000001", False, True, "Check Excel only"),
+                        ("0902773420", True, False, "Size Breakdown Excel only"),
+                    ],
+                )
+            finally:
+                wb.close()
+
+    def test_reconciliation_workbook_omits_size_check_total_when_empty(self):
+        final_data = {
+            "headers": ["PO Number", "Working Number"],
+            "records": [],
+        }
+        ytic_data = {
+            "size_rows": [],
+            "destination_headers": list(YTIC_DESTINATION_HEADERS),
+            "destination_rows": [],
+            "sp_headers": list(YTIC_SP_HEADERS),
+            "sp_rows": [],
+        }
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_file = os.path.join(temp_dir, "eric_reconcile.xlsx")
+            self.module.write_reconciliation_workbook(
+                output_file,
+                final_data,
+                ytic_data,
+                [],
+                [],
+                [],
+            )
+
+            wb = load_workbook(output_file, read_only=True, data_only=False)
+            try:
+                size_rows = list(wb["Size_Check"].iter_rows(values_only=True))
+                self.assertEqual(
+                    size_rows,
+                    [
+                        (
+                            "PO Number",
+                            "Article Number",
+                            "Size",
+                            "PO Quantity",
+                            "Final Quantity",
+                            "margin",
+                            "Remarks",
+                        ),
                     ],
                 )
             finally:

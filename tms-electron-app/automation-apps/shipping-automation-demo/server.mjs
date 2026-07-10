@@ -1,7 +1,7 @@
 ﻿import http from "node:http";
 import { execFile, execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -35,6 +35,10 @@ import {
   createPackingListAutoDownloadAutomation,
   isPackingListAutoDownloadRoute,
 } from "./modules/packing-list-auto-download/index.mjs";
+import {
+  createDispatchAutomation,
+  isDispatchAutomationRoute,
+} from "./modules/dispatch-automation/index.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -47,12 +51,19 @@ const runtimeConfigPath = path.join(runtimeDataRoot, "executor.config.local.json
 const artifactsDir = path.join(runtimeDataRoot, "run-artifacts");
 const PREPARE_NEXT_PO_DIALOG_TIMEOUT_MS = 3000;
 const XINLONGTAI_SHIPPING_AUTOMATION_ID = "xinlongtai-shipping-automation";
-const DESKTOP_UTILITY_CONNECTION_PATTERN = /taking longer than normal for the desktop to connect|Desktop Utility process is running|version\s+2\.0\.1\.29|re-loading the PackByScan application|Awaiting desktop|PackByScan/i;
+const DESKTOP_UTILITY_CONNECTION_PATTERN = /taking longer than normal for the desktop to connect|Desktop Utility process is running|version\s+2\.0\.1\.29|re-loading the PackByScan application|Awaiting desktop|desktop to connect/i;
 const INFOR_NEXUS_EXTENSION_ID = "fkmgjdbgapopggcnkapkodfjeblddieo";
 const INFOR_NEXUS_NATIVE_HOST = "com.gtnexus.packbyscan.chrome_native_bridge";
 const INFOR_NEXUS_NATIVE_HOST_MANIFEST = `${INFOR_NEXUS_NATIVE_HOST}.json`;
 const BUSINESS_DATA_EMPTY_CODE = "INFORNEXUS_BUSINESS_DATA_EMPTY";
+const DESKTOP_UTILITY_TIMEOUT_CODE = "INFORNEXUS_DESKTOP_UTILITY_TIMEOUT";
+const SHIPMENT_SCAN_GRID_WAIT_MS = 45000;
 const XINLONGTAI_PREVIEW_PDF_WAIT_MS = 20000;
+const CREATE_SHIPMENT_GRID_WAIT_MS = 120000;
+const CREATE_SHIPMENT_GRID_NO_DATA_THRESHOLD_MS = 8000;
+const CREATE_SHIPMENT_PREVIEW_PDF_DOWNLOAD_ATTEMPTS = 3;
+const CREATE_SHIPMENT_PREVIEW_PDF_FETCH_ATTEMPTS = 2;
+const SHIPMENT_GRID_SELECT_ALL_MENU_TIMEOUT_MS = 3500;
 const execFileAsync = promisify(execFile);
 
 const sharedExecutorRoot = resolveSharedExecutorRoot();
@@ -65,6 +76,12 @@ let inforNexusNativeHostRegistrationState = null;
 
 const browserEngines = { chromium, firefox, webkit };
 const VISIBLE_CHROMIUM_WINDOW_ARGS = ["--start-maximized", "--window-position=0,0"];
+const CHROMIUM_PASSWORD_MANAGER_SUPPRESS_ARGS = ["--disable-save-password-bubble"];
+const CHROMIUM_PASSWORD_MANAGER_SUPPRESS_FEATURES = [
+  "PasswordManagerEnableAccountStorage",
+  "PasswordManagerOnboarding",
+  "AutofillServerCommunication",
+];
 
 function resolveSharedExecutorRoot() {
   const candidates = [
@@ -205,6 +222,21 @@ const packingListAutoDownloadAutomation = createPackingListAutoDownloadAutomatio
   unregisterActiveRun: (runId) => activeRuns.delete(runId),
   xlsx,
 });
+const dispatchAutomation = createDispatchAutomation({
+  browserEngines,
+  buildVisibleBrowserLaunchOptions,
+  config,
+  ensureLoggedIn,
+  log,
+  normalizeUploadFileName,
+  recordCompletedRun,
+  registerActiveRun,
+  resolveCredentials,
+  safePageTitle,
+  safePageUrl,
+  unregisterActiveRun: (runId) => activeRuns.delete(runId),
+  xlsx,
+});
 
 const server = http.createServer(async (req, res) => {
   try {
@@ -241,10 +273,13 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    if (req.method === "POST" && isXinlongtaiShippingPreviewPdfDirectoryRoute(requestPath)) {
+    if (req.method === "POST" && isShippingPreviewPdfDirectoryRoute(requestPath)) {
       const body = await readJsonBody(req);
       authorize(req, body);
-      const result = await selectXinlongtaiShippingPreviewPdfDirectory(body);
+      const result = await selectShippingPreviewPdfDirectory(
+        body,
+        resolveShippingPreviewPdfDirectoryLabel(requestPath, body),
+      );
       sendJson(res, result.statusCode, result.body);
       return;
     }
@@ -305,6 +340,14 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "POST" && isDispatchAutomationRoute(requestPath)) {
+      const body = await readJsonBody(req);
+      authorize(req, body);
+      const result = await dispatchAutomation.handleRequest(body);
+      sendJson(res, result.statusCode, result.body);
+      return;
+    }
+
     const shipping2BulkRoute = requestPath.match(/^\/(?:api\/)?run-shipping2-(unreleased|released)-bulk$/);
     if (req.method === "POST" && shipping2BulkRoute) {
       const bulkType = shipping2BulkRoute[1];
@@ -360,7 +403,7 @@ const server = http.createServer(async (req, res) => {
           releasedBulkFilterApplied: result.releasedBulkFilterApplied,
           releasedBulkPoCount: result.releasedBulkPoCount,
         });
-        sendJson(res, result.ok ? 200 : 500, result);
+        sendJson(res, getShippingFileResponseStatus(result), result);
       } finally {
         activeRuns.delete(activeRun.runId);
       }
@@ -502,14 +545,16 @@ const server = http.createServer(async (req, res) => {
       const credentials = resolveCredentials(body);
       const headless = resolveRunHeadless(body);
       const isXinlongtaiShippingRun = isXinlongtaiShippingFileRequest || isXinlongtaiShippingRequestBody(body);
-      const previewPdfDownloadRootDirectory = isXinlongtaiShippingRun
-        ? resolveXinlongtaiShippingPreviewPdfDownloadDirectory(body)
+      const previewPdfDownloadEnabled = isXinlongtaiShippingRun || shouldDownloadPreviewPdf(body);
+      const previewPdfDirectoryLabel = isXinlongtaiShippingRun ? "YUEN TAI+XO" : "VENT";
+      const previewPdfDownloadRootDirectory = previewPdfDownloadEnabled
+        ? resolveShippingPreviewPdfDownloadDirectory(body, previewPdfDirectoryLabel)
         : "";
       const poRows = extractPoRowsFromWorkbookPayload(body, {
         isXinlongtaiWorkbook: isXinlongtaiShippingRun,
       });
       const previewPdfDownloadDirectory = previewPdfDownloadRootDirectory
-        ? createXinlongtaiPreviewPdfRunDirectory(previewPdfDownloadRootDirectory)
+        ? createShippingPreviewPdfRunDirectory(previewPdfDownloadRootDirectory, previewPdfDirectoryLabel)
         : "";
       const inputFileName = normalizeUploadFileName(body);
       const activeRun = registerActiveRun({
@@ -528,7 +573,7 @@ const server = http.createServer(async (req, res) => {
           headless,
           shipmentScanAction: isXinlongtaiShippingRun ? "remove-change-equipment-id" : "assign-equipment-id",
           fillOriginDeclaration: isXinlongtaiShippingRun && shouldFillOriginDeclaration(body),
-          downloadPreviewPdf: isXinlongtaiShippingRun,
+          downloadPreviewPdf: previewPdfDownloadEnabled,
           previewPdfDownloadRootDirectory,
           previewPdfDownloadDirectory,
         });
@@ -655,6 +700,9 @@ function buildHealthPayload() {
       xoTcInvPreviewPdfDirectoryPicker: true,
       packingListAutoDownload: true,
       packingListAutoDownloadDirectoryPicker: true,
+      dispatchAutomation: true,
+      shippingPreviewPdfDownload: true,
+      shippingPreviewPdfDirectoryPicker: true,
       xinlongtaiShippingPreviewPdfDownload: true,
       xinlongtaiShippingPreviewPdfDirectoryPicker: true,
     },
@@ -690,10 +738,41 @@ function mergeBrowserArgs(currentArgs, requiredArgs) {
   return merged;
 }
 
+function mergeChromiumDisableFeaturesArg(currentArgs, requiredFeatures) {
+  const args = Array.isArray(currentArgs) ? [...currentArgs] : [];
+  const featureSet = new Set(
+    (Array.isArray(requiredFeatures) ? requiredFeatures : [])
+      .map((item) => String(item || "").trim())
+      .filter(Boolean),
+  );
+  if (featureSet.size === 0) {
+    return args;
+  }
+
+  const existingIndex = args.findIndex((arg) => String(arg || "").startsWith("--disable-features="));
+  if (existingIndex >= 0) {
+    String(args[existingIndex] || "")
+      .replace(/^--disable-features=/, "")
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .forEach((item) => featureSet.add(item));
+    args[existingIndex] = `--disable-features=${Array.from(featureSet).join(",")}`;
+    return args;
+  }
+
+  return [...args, `--disable-features=${Array.from(featureSet).join(",")}`];
+}
+
 function buildVisibleBrowserLaunchOptions(baseOptions, browserName) {
   const launchOptions = { ...(baseOptions || {}) };
-  if (!launchOptions.headless && String(browserName || "").toLowerCase() === "chromium") {
-    launchOptions.args = mergeBrowserArgs(launchOptions.args, VISIBLE_CHROMIUM_WINDOW_ARGS);
+  if (String(browserName || "").toLowerCase() === "chromium") {
+    let args = mergeBrowserArgs(launchOptions.args, CHROMIUM_PASSWORD_MANAGER_SUPPRESS_ARGS);
+    args = mergeChromiumDisableFeaturesArg(args, CHROMIUM_PASSWORD_MANAGER_SUPPRESS_FEATURES);
+    if (!launchOptions.headless) {
+      args = mergeBrowserArgs(args, VISIBLE_CHROMIUM_WINDOW_ARGS);
+    }
+    launchOptions.args = args;
   }
   return launchOptions;
 }
@@ -1842,9 +1921,22 @@ function sanitizeFileSegment(value) {
     .slice(0, 80) || "run";
 }
 
-function isXinlongtaiShippingPreviewPdfDirectoryRoute(requestPath) {
-  return requestPath === "/select-xinlongtai-shipping-pdf-directory"
+function isShippingPreviewPdfDirectoryRoute(requestPath) {
+  return requestPath === "/select-shipping-pdf-directory"
+    || requestPath === "/api/select-shipping-pdf-directory"
+    || requestPath === "/select-xinlongtai-shipping-pdf-directory"
     || requestPath === "/api/select-xinlongtai-shipping-pdf-directory";
+}
+
+function resolveShippingPreviewPdfDirectoryLabel(requestPath, body = {}) {
+  if (
+    requestPath === "/select-xinlongtai-shipping-pdf-directory"
+    || requestPath === "/api/select-xinlongtai-shipping-pdf-directory"
+    || isXinlongtaiShippingRequestBody(body)
+  ) {
+    return "YUEN TAI+XO";
+  }
+  return "VENT";
 }
 
 function isTcInvPreviewPdfDirectoryRoute(requestPath) {
@@ -1857,7 +1949,7 @@ function isXoTcInvPreviewPdfDirectoryRoute(requestPath) {
     || requestPath === "/api/select-xo-tc-inv-pdf-directory";
 }
 
-async function selectXinlongtaiShippingPreviewPdfDirectory(body = {}) {
+async function selectShippingPreviewPdfDirectory(body = {}, label = "VENT") {
   if (process.platform !== "win32") {
     return {
       statusCode: 501,
@@ -1876,7 +1968,7 @@ async function selectXinlongtaiShippingPreviewPdfDirectory(body = {}) {
   ).trim();
 
   try {
-    const selectedPath = await selectWindowsDirectory(initialDirectory, "Select Xinlongtai Preview PDF folder");
+    const selectedPath = await selectWindowsDirectory(initialDirectory, `Select ${label} Preview PDF folder`);
     if (!selectedPath) {
       return {
         statusCode: 200,
@@ -1905,6 +1997,10 @@ async function selectXinlongtaiShippingPreviewPdfDirectory(body = {}) {
       },
     };
   }
+}
+
+async function selectXinlongtaiShippingPreviewPdfDirectory(body = {}) {
+  return selectShippingPreviewPdfDirectory(body, "YUEN TAI+XO");
 }
 
 async function selectTcInvPreviewPdfDirectory(body = {}) {
@@ -2078,7 +2174,16 @@ function shouldFillOriginDeclaration(body) {
   );
 }
 
-function resolveXinlongtaiShippingPreviewPdfDownloadDirectory(body) {
+function shouldDownloadPreviewPdf(body) {
+  return toBoolean(
+    body?.downloadPreviewPdf
+      ?? body?.previewPdfDownloadEnabled
+      ?? body?.previewPdfEnabled,
+    false,
+  );
+}
+
+function resolveShippingPreviewPdfDownloadDirectory(body, label = "Shipping") {
   const value = String(
     body?.previewPdfDownloadDirectory
       || body?.previewPdfSaveDirectory
@@ -2086,24 +2191,33 @@ function resolveXinlongtaiShippingPreviewPdfDownloadDirectory(body) {
       || "",
   ).trim();
   if (!value) {
-    const error = new Error("请先选择新龙泰 Preview PDF 保存目录。");
+    const error = new Error(`请先选择 ${label} Preview PDF 保存目录。`);
     error.statusCode = 400;
     throw error;
   }
   return path.resolve(value);
 }
 
-function createXinlongtaiPreviewPdfRunDirectory(rootDirectory) {
+function resolveXinlongtaiShippingPreviewPdfDownloadDirectory(body) {
+  return resolveShippingPreviewPdfDownloadDirectory(body, "新龙泰");
+}
+
+function createShippingPreviewPdfRunDirectory(rootDirectory, label = "Shipping") {
   const rootPath = path.resolve(String(rootDirectory || "").trim());
   if (!rootPath) {
-    const error = new Error("请先选择新龙泰 Preview PDF 保存目录。");
+    const error = new Error(`请先选择 ${label} Preview PDF 保存目录。`);
     error.statusCode = 400;
     throw error;
   }
 
   mkdirSync(rootPath, { recursive: true });
-  const baseName = sanitizeWindowsDirectoryName(`YUEN TAI+XO ${formatBeijingDateForDirectory()}`, "YUEN TAI+XO");
+  const safeLabel = sanitizeWindowsDirectoryName(label, "Shipping");
+  const baseName = sanitizeWindowsDirectoryName(`${safeLabel} ${formatBeijingDateForDirectory()}`, safeLabel);
   return createUniqueChildDirectorySync(rootPath, baseName);
+}
+
+function createXinlongtaiPreviewPdfRunDirectory(rootDirectory) {
+  return createShippingPreviewPdfRunDirectory(rootDirectory, "YUEN TAI+XO");
 }
 
 function formatBeijingDateForDirectory(date = new Date()) {
@@ -2630,6 +2744,7 @@ async function runShippingWorkflow(credentials, runContext) {
       phase: "logged-in",
     });
     await page.waitForTimeout(config.postLoginWaitMs);
+    await dismissBrowserPasswordManagerPrompt(page);
 
     if (shouldOpenShipmentScan) {
       await showRunBadge("正在打开 Print-Scan-Ship / Shipment Scan", {
@@ -3133,13 +3248,22 @@ async function ensureLoggedIn(page, credentials) {
       elapsedMs: Date.now() - startedAt,
       method: "playwright-fill-click",
     });
+    await dismissBrowserPasswordManagerPrompt(page);
   }
 
   await waitForInforNexusLoggedIn(page, Math.min(config.navigationTimeoutMs, 30000));
+  await dismissBrowserPasswordManagerPrompt(page);
   log("Infor Nexus logged-in shell ready.", {
     elapsedMs: Date.now() - startedAt,
     finalUrl: safePageUrl(page),
   });
+}
+
+async function dismissBrowserPasswordManagerPrompt(page) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    await page.keyboard.press("Escape").catch(() => {});
+    await page.waitForTimeout(120).catch(() => {});
+  }
 }
 
 async function waitForInforNexusLoggedIn(page, timeoutMs = config.navigationTimeoutMs) {
@@ -3543,18 +3667,19 @@ async function prepareForNextShipmentPoIteration(page, currentPoNo, nextPoNo, sh
   }
 
   try {
-    await openShipmentScanDialog(page, {
-      timeoutMs: PREPARE_NEXT_PO_DIALOG_TIMEOUT_MS,
-      shipmentScanAction,
+    const settleResult = await waitForShipmentAutomationQuiet(page, {
+      timeoutMs: Math.max(PREPARE_NEXT_PO_DIALOG_TIMEOUT_MS, 5000),
+      quietMs: 700,
+      label: "next Shipment Scan PO",
     });
-    log("Prepared Shipment Scan for next PO.", {
+    log("Shipment Scan page settled before next PO.", {
       currentPoNo: normalizedCurrentPoNo,
       nextPoNo: normalizedNextPoNo,
       shipmentScanAction: normalizeShipmentScanAction(shipmentScanAction),
-      timeoutMs: PREPARE_NEXT_PO_DIALOG_TIMEOUT_MS,
+      waitedMs: settleResult.waitedMs,
     });
   } catch (error) {
-    log("Shipment Scan preparation deferred to next iteration.", {
+    log("Shipment Scan settle check deferred to next iteration.", {
       currentPoNo: normalizedCurrentPoNo,
       nextPoNo: normalizedNextPoNo,
       shipmentScanAction: normalizeShipmentScanAction(shipmentScanAction),
@@ -3744,20 +3869,21 @@ async function selectShipmentScanAction(dialog, shipmentScanAction = "Remove/Cha
 
 async function processShipmentPoRow(page, poRow, shipmentScanAction) {
   const normalizedChangeEquipmentId = String(poRow?.changeEquipmentId || "").trim();
+  const normalizedPoNo = String(poRow?.poNo || "").trim();
   if (!normalizedChangeEquipmentId) {
-    throw new Error(`Change equipment ID is empty for PO No ${String(poRow?.poNo || "").trim()}.`);
+    throw new Error(`Change equipment ID is empty for PO No ${normalizedPoNo}.`);
   }
 
-  await confirmShipmentScanFilters(page, poRow.poNo, shipmentScanAction);
-  await waitForShipmentGridRows(page, poRow.poNo, shipmentScanAction);
+  await confirmShipmentScanFilters(page, normalizedPoNo, shipmentScanAction);
+  await waitForShipmentGridRows(page, normalizedPoNo, shipmentScanAction);
   const cartonRangeCheck = await collectShipmentCartonRangeCheck(page, poRow, shipmentScanAction);
-  await selectShipmentGridRows(page, poRow.poNo, shipmentScanAction);
-  const dialog = await openChangeEquipmentIdDialog(page, poRow.poNo, shipmentScanAction);
+  await selectShipmentGridRows(page, normalizedPoNo, shipmentScanAction);
+  const dialog = await openChangeEquipmentIdDialog(page, normalizedPoNo, shipmentScanAction);
   await fillChangeEquipmentIdDialog(dialog, normalizedChangeEquipmentId);
-  const applyResult = await applyChangeEquipmentIdDialog(page, dialog, poRow.poNo);
-  await waitForShipmentWorkspaceReadyAfterApply(page, poRow.poNo, shipmentScanAction);
+  const applyResult = await applyChangeEquipmentIdDialog(page, dialog, normalizedPoNo);
+  await waitForShipmentWorkspaceReadyAfterApply(page, normalizedPoNo, shipmentScanAction);
   log("Completed shipment PO row.", {
-    poNo: String(poRow?.poNo || "").trim(),
+    poNo: normalizedPoNo,
     changeEquipmentId: normalizedChangeEquipmentId,
     applyStatus: String(applyResult?.status || "applied"),
   });
@@ -3961,7 +4087,7 @@ async function fillShipmentPoNumber(dialog, poNo) {
 }
 
 async function waitForShipmentGridRows(page, poNo, shipmentScanAction = "Remove/Change Equipment ID") {
-  const timeoutMs = Math.min(config.navigationTimeoutMs, 12000);
+  const timeoutMs = Math.max(config.navigationTimeoutMs, SHIPMENT_SCAN_GRID_WAIT_MS);
   const startedAt = Date.now();
   let lastDialogError = "";
   let lastState = null;
@@ -4069,12 +4195,12 @@ async function waitForShipmentGridRows(page, poNo, shipmentScanAction = "Remove/
 }
 
 async function waitForShipmentWorkspaceReadyAfterApply(page, poNo, shipmentScanAction = "Remove/Change Equipment ID") {
-  const timeoutMs = Math.min(config.navigationTimeoutMs, 4000);
+  const timeoutMs = Math.min(config.navigationTimeoutMs, 8000);
   const startedAt = Date.now();
+  let quietSince = 0;
 
   while (Date.now() - startedAt < timeoutMs) {
-    const processingVisible = await hasVisibleWindowText(page, /processing/i);
-    const visibleDialog = await getTopVisibleDialogInfo(page).catch(() => null);
+    const quietState = await getShipmentAutomationQuietState(page);
     const workspaceVisible = await getShipmentScanWorkspace(page, shipmentScanAction).isVisible().catch(() => false);
     const shipmentScanLinkVisible = await page
       .locator('div.sidepanellinks a[href="#Shipment%20Scan"]')
@@ -4082,7 +4208,16 @@ async function waitForShipmentWorkspaceReadyAfterApply(page, poNo, shipmentScanA
       .isVisible()
       .catch(() => false);
 
-    if (!processingVisible && workspaceVisible && shipmentScanLinkVisible && !visibleDialog?.id) {
+    const quietNow = !quietState.processingVisible
+      && !quietState.visibleDialogId
+      && !quietState.continueAnywayVisible
+      && workspaceVisible
+      && shipmentScanLinkVisible;
+    quietSince = quietNow
+      ? (quietSince || Date.now())
+      : 0;
+
+    if (quietSince && Date.now() - quietSince >= 700) {
       log("Shipment workspace ready after Apply.", {
         poNo: String(poNo || "").trim(),
         waitedMs: Date.now() - startedAt,
@@ -4121,10 +4256,14 @@ async function selectShipmentGridRows(page, poNo, shipmentScanAction = "Remove/C
       );
     }
 
+    const allPagesSelectionSatisfied = !isShipmentGridAllPagesSelectionRequired(selectionState)
+      || selectionState.packagesSelectedCount >= selectionState.pagingTotalCount;
+
     if (selectionState.rowCount > 0
       && selectionState.matchedPoRowCount > 0
       && selectionState.selectedRowCount >= selectionState.rowCount
-      && selectionState.packagesSelectedCount > 0) {
+      && selectionState.packagesSelectedCount > 0
+      && allPagesSelectionSatisfied) {
       stableSelectedCount = selectionState.rowSignature === lastSignature ? stableSelectedCount + 1 : 1;
       lastSignature = selectionState.rowSignature;
       if (stableSelectedCount >= 2) {
@@ -4133,6 +4272,7 @@ async function selectShipmentGridRows(page, poNo, shipmentScanAction = "Remove/C
           rowCount: selectionState.rowCount,
           selectedRowCount: selectionState.selectedRowCount,
           packagesSelectedCount: selectionState.packagesSelectedCount,
+          pagingTotalCount: selectionState.pagingTotalCount || 0,
         });
         return;
       }
@@ -4143,6 +4283,17 @@ async function selectShipmentGridRows(page, poNo, shipmentScanAction = "Remove/C
 
     stableSelectedCount = 0;
     lastSignature = selectionState.rowSignature;
+
+    if (selectionState.rowCount > 0
+      && selectionState.matchedPoRowCount > 0
+      && selectionState.selectedRowCount >= selectionState.rowCount
+      && isShipmentGridAllPagesSelectionRequired(selectionState)) {
+      const selectAllResult = await selectShipmentGridAllPagesMenuIfNeeded(page, poNo, shipmentScanAction, selectionState);
+      if (selectAllResult.clicked) {
+        await page.waitForTimeout(450);
+        continue;
+      }
+    }
 
     if (isAssignEquipmentSelection
       && selectionState.rowCount > 0
@@ -4155,6 +4306,10 @@ async function selectShipmentGridRows(page, poNo, shipmentScanAction = "Remove/C
             poNo,
             ...headerClickResult,
           });
+          await selectShipmentGridAllPagesMenuIfNeeded(page, poNo, shipmentScanAction).catch(() => ({
+            required: false,
+            clicked: false,
+          }));
           await page.waitForTimeout(350);
           continue;
         }
@@ -4179,6 +4334,10 @@ async function selectShipmentGridRows(page, poNo, shipmentScanAction = "Remove/C
     const headerVisible = await headerChecker.isVisible().catch(() => false);
     if (headerVisible) {
       await headerChecker.click({ force: true }).catch(() => {});
+      await selectShipmentGridAllPagesMenuIfNeeded(page, poNo, shipmentScanAction).catch(() => ({
+        required: false,
+        clicked: false,
+      }));
       await page.waitForTimeout(300);
       continue;
     }
@@ -4200,6 +4359,100 @@ async function selectShipmentGridRows(page, poNo, shipmentScanAction = "Remove/C
     lastState,
     "shipment rows were not fully selected",
   );
+}
+
+function isShipmentGridAllPagesSelectionRequired(state = {}) {
+  const total = Number(state?.pagingTotalCount || 0);
+  if (total <= 50) {
+    return false;
+  }
+
+  const visibleEnd = Number(state?.pagingEndIndex || 0);
+  const visibleRows = Number(state?.rowCount || 0);
+  return total > Math.max(visibleEnd, visibleRows);
+}
+
+async function selectShipmentGridAllPagesMenuIfNeeded(page, poNo, shipmentScanAction = "Remove/Change Equipment ID", currentState = null) {
+  const state = currentState || await getShipmentGridState(page, poNo, shipmentScanAction);
+  if (!isShipmentGridAllPagesSelectionRequired(state)) {
+    return {
+      required: false,
+      clicked: false,
+    };
+  }
+
+  const shippingFlow = isAssignEquipmentShipmentScanAction(shipmentScanAction) ? "VENT" : "YUEN TAI+XO";
+  let menuItem = await findVisibleShipmentGridSelectAllMenuItem(page, 1000);
+  if (!menuItem) {
+    const headerChecker = getShipmentScanGrid(page, shipmentScanAction)
+      .locator("div.x-grid3-hd-checker")
+      .first();
+    if (await headerChecker.isVisible().catch(() => false)) {
+      await headerChecker.click({ force: true }).catch(() => {});
+      menuItem = await findVisibleShipmentGridSelectAllMenuItem(page, SHIPMENT_GRID_SELECT_ALL_MENU_TIMEOUT_MS);
+    }
+  }
+
+  if (!menuItem) {
+    log("Shipment grid Select All menu was required but not visible.", {
+      poNo,
+      shippingFlow,
+      rowCount: state.rowCount || 0,
+      pagingEndIndex: state.pagingEndIndex || 0,
+      pagingTotalCount: state.pagingTotalCount || 0,
+      pagingText: state.pagingText || "",
+    });
+    return {
+      required: true,
+      clicked: false,
+    };
+  }
+
+  await menuItem.click({ timeout: Math.min(config.navigationTimeoutMs, 3000) }).catch(async () => {
+    await forceClickLocator(menuItem, "Shipment Scan Select All menu item");
+  });
+  log("Clicked Shipment Scan Select All menu item for multi-page grid.", {
+    poNo,
+    shippingFlow,
+    rowCount: state.rowCount || 0,
+    pagingEndIndex: state.pagingEndIndex || 0,
+    pagingTotalCount: state.pagingTotalCount || 0,
+    pagingText: state.pagingText || "",
+  });
+  return {
+    required: true,
+    clicked: true,
+  };
+}
+
+async function findVisibleShipmentGridSelectAllMenuItem(page, timeoutMs = SHIPMENT_GRID_SELECT_ALL_MENU_TIMEOUT_MS) {
+  const deadline = Date.now() + Math.max(0, Number(timeoutMs || 0));
+  const candidates = page.locator("ul.x-menu-list a.x-menu-item, li.x-menu-list-item a.x-menu-item");
+
+  do {
+    const candidateCount = await candidates.count().catch(() => 0);
+    for (let index = candidateCount - 1; index >= 0; index -= 1) {
+      const candidate = candidates.nth(index);
+      if (!await candidate.isVisible().catch(() => false)) {
+        continue;
+      }
+
+      const text = String(await candidate.innerText().catch(() => ""))
+        .replace(/\u00a0/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (/^Select All$/i.test(text)) {
+        return candidate;
+      }
+    }
+
+    if (Date.now() >= deadline) {
+      break;
+    }
+    await page.waitForTimeout(100);
+  } while (Date.now() < deadline);
+
+  return null;
 }
 
 async function clickAssignEquipmentShipmentGridCheckers(page, poNo, mode = "header") {
@@ -4519,6 +4772,7 @@ async function processCreateShipmentEquipmentId(page, createShipmentBatch) {
   await applyCreateShipmentInvoiceNumber(page, createShipmentBatch);
   await applyCreateShipmentShipmentDate(page, createShipmentBatch);
   const originDeclarationFillResult = await applyCreateShipmentOriginDeclaration(page, createShipmentBatch);
+  await closeCreateShipmentPreviewPdfModal(page).catch(() => {});
   await clickCreateShipmentPreviewStep(page, createShipmentBatch);
   const previewPdfDownloadResult = await downloadCreateShipmentPreviewPdfSafely(page, createShipmentBatch);
   await page.waitForTimeout(config.postLoginWaitMs).catch(() => {});
@@ -4541,15 +4795,52 @@ async function processCreateShipmentEquipmentId(page, createShipmentBatch) {
 }
 
 async function downloadCreateShipmentPreviewPdfSafely(page, createShipmentBatch) {
-  try {
-    return await downloadCreateShipmentPreviewPdf(page, createShipmentBatch);
-  } catch (error) {
-    const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
-    const message = error instanceof Error ? error.message : String(error || "Preview PDF 下载失败。");
+  const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
+  const maxAttempts = Math.max(
+    1,
+    Number(createShipmentBatch?.previewPdfDownloadAttempts || CREATE_SHIPMENT_PREVIEW_PDF_DOWNLOAD_ATTEMPTS),
+  );
+  let lastError = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      if (attempt > 1) {
+        await closeCreateShipmentPreviewPdfModal(page).catch(() => {});
+        await page.waitForTimeout(Math.min(1200, 350 * attempt)).catch(() => {});
+        await clickCreateShipmentPreviewStep(page, createShipmentBatch).catch((openError) => {
+          log("Create Shipment Preview reopen failed before PDF retry.", {
+            changeEquipmentId,
+            attempt,
+            error: openError instanceof Error ? openError.message : String(openError || ""),
+          });
+        });
+      }
+
+      return await downloadCreateShipmentPreviewPdf(page, createShipmentBatch, { attempt });
+    } catch (error) {
+      lastError = error;
+      const message = error instanceof Error ? error.message : String(error || "Preview PDF 下载失败。");
+      await closeCreateShipmentPreviewPdfModal(page).catch(() => {});
+      log("Create Shipment Preview PDF download attempt failed.", {
+        changeEquipmentId,
+        poNos: createShipmentBatch?.poNos || [],
+        attempt,
+        maxAttempts,
+        error: message,
+      });
+      if (attempt < maxAttempts) {
+        await page.waitForTimeout(Math.min(2500, 700 * attempt)).catch(() => {});
+      }
+    }
+  }
+
+  {
+    const message = lastError instanceof Error ? lastError.message : String(lastError || "Preview PDF 下载失败。");
     await closeCreateShipmentPreviewPdfModal(page).catch(() => {});
     log("Create Shipment Preview PDF download failed.", {
       changeEquipmentId,
       poNos: createShipmentBatch?.poNos || [],
+      attempts: maxAttempts,
       error: message,
     });
     return {
@@ -4557,6 +4848,7 @@ async function downloadCreateShipmentPreviewPdfSafely(page, createShipmentBatch)
       ok: false,
       reason: "download-failed",
       error: message,
+      attempts: maxAttempts,
       fileName: "",
       filePath: "",
       pdfUrl: "",
@@ -4604,10 +4896,17 @@ async function openCreateShipmentDialog(page) {
 }
 
 async function activateCreateShipmentEntry(page, attempt = 1) {
+  await waitForShipmentAutomationQuiet(page, {
+    timeoutMs: 4000,
+    quietMs: 500,
+    label: "before Create Shipment entry",
+  }).catch(() => null);
+
   const link = page
     .locator('div.sidepanellinks a[href="#Create%20Shipment"], div.sidepanellinks a[href="#Create Shipment"]')
     .first();
   await link.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
+  await link.scrollIntoViewIfNeeded().catch(() => {});
 
   const row = link.locator("xpath=ancestor::tr[1]").first();
   const wrapper = link.locator("xpath=ancestor::div[contains(@class,'sidepanellinks')][1]").first();
@@ -4667,11 +4966,94 @@ async function activateCreateShipmentEntry(page, attempt = 1) {
 
   const strategy = strategies[Math.min(attempt - 1, strategies.length - 1)];
   await strategy.run();
+  const activationState = await waitForCreateShipmentEntryReady(page, 1800);
   log("Clicked Create Shipment.", {
     attempt,
     strategy: strategy.label,
     url: page.url(),
+    activationState,
   });
+
+  if (!activationState?.dialogVisible && !activationState?.workspaceVisible) {
+    throw new Error(`Create Shipment side link click did not activate the dialog/workspace with ${strategy.label}.`);
+  }
+}
+
+async function waitForCreateShipmentEntryReady(page, timeoutMs = 1800) {
+  const startedAt = Date.now();
+  let lastState = null;
+
+  while (Date.now() - startedAt < timeoutMs) {
+    lastState = await getCreateShipmentEntryState(page);
+    if (lastState?.dialogVisible || lastState?.workspaceVisible) {
+      return lastState;
+    }
+    await page.waitForTimeout(150);
+  }
+
+  return lastState || {};
+}
+
+async function getCreateShipmentEntryState(page) {
+  return page.evaluate(() => {
+    const normalize = (value) => String(value || "").replace(/\s+/g, " ").trim();
+    const isVisible = (element) => {
+      if (!element) {
+        return false;
+      }
+
+      const style = window.getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      return style.display !== "none"
+        && style.visibility !== "hidden"
+        && rect.width > 0
+        && rect.height > 0;
+    };
+
+    const createLink = Array.from(document.querySelectorAll("div.sidepanellinks a"))
+      .filter(isVisible)
+      .find((element) => {
+        const text = normalize(element.innerText || element.textContent);
+        const href = decodeURIComponent(String(element.getAttribute("href") || ""));
+        return /Create\s*Shipment/i.test(text) || /#Create\s*Shipment/i.test(href);
+      });
+    const createLinkRow = createLink?.closest("tr, li, div");
+    const visibleDialogs = Array.from(document.querySelectorAll("div.x-window"))
+      .filter(isVisible);
+    const dialogVisible = visibleDialogs.some((element) => {
+      const text = normalize(element.innerText || element.textContent);
+      const inputNames = Array.from(element.querySelectorAll("input, textarea, select"))
+        .map((input) => input.getAttribute("name") || "")
+        .filter(Boolean);
+      return /Create\s*Shipment/i.test(text)
+        && (inputNames.includes("EquipmentJM")
+          || inputNames.includes("executionDateDays")
+          || inputNames.includes("poNum"));
+    });
+    const workspaceVisible = Array.from(document.querySelectorAll("div.x-panel"))
+      .filter(isVisible)
+      .some((element) => Array.from(element.querySelectorAll("span.x-panel-header-text"))
+        .filter(isVisible)
+        .some((header) => /^Create\s*Shipment$/i.test(normalize(header.innerText || header.textContent))));
+
+    return {
+      hash: decodeURIComponent(String(window.location.hash || "")),
+      createLinkVisible: Boolean(createLink),
+      createLinkText: normalize(createLink?.innerText || createLink?.textContent || ""),
+      createLinkClass: String(createLink?.className || ""),
+      createLinkRowClass: String(createLinkRow?.className || ""),
+      dialogVisible,
+      workspaceVisible,
+    };
+  }).catch(() => ({
+    hash: "",
+    createLinkVisible: false,
+    createLinkText: "",
+    createLinkClass: "",
+    createLinkRowClass: "",
+    dialogVisible: false,
+    workspaceVisible: false,
+  }));
 }
 
 async function waitForVisibleCreateShipmentDialog(page, timeoutMs) {
@@ -4815,15 +5197,20 @@ function getCreateShipmentGrid(page) {
 
 async function waitForCreateShipmentGridRows(page, createShipmentBatch) {
   const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
-  const timeoutMs = Math.min(config.navigationTimeoutMs, 15000);
+  const timeoutMs = Math.max(config.navigationTimeoutMs, CREATE_SHIPMENT_GRID_WAIT_MS);
   const startedAt = Date.now();
   let lastState = null;
+  let lastDesktopIssue = null;
+  let desktopIssueLogged = false;
   let stableMatchCount = 0;
   let lastSignature = "";
   let noDataSince = 0;
   let staleNonMatchingSince = 0;
   let lastNonMatchingSignature = "";
-  const noDataThresholdMs = Math.min(8000, Math.max(3000, Math.floor(timeoutMs / 2)));
+  const noDataThresholdMs = Math.min(
+    CREATE_SHIPMENT_GRID_NO_DATA_THRESHOLD_MS,
+    Math.max(3000, Math.floor(timeoutMs / 2)),
+  );
 
   while (Date.now() - startedAt < timeoutMs) {
     const errorText = await getVisibleDialogErrorText(page);
@@ -4833,6 +5220,19 @@ async function waitForCreateShipmentGridRows(page, createShipmentBatch) {
 
     const state = await getCreateShipmentGridState(page, createShipmentBatch);
     lastState = state;
+    const desktopIssue = state.rowCount === 0
+      ? await getDesktopUtilityConnectionIssue(page)
+      : { detected: false, text: "" };
+    if (desktopIssue?.detected) {
+      lastDesktopIssue = desktopIssue;
+      if (!desktopIssueLogged) {
+        desktopIssueLogged = true;
+        log("Desktop Utility notice visible while waiting for Create Shipment grid.", {
+          changeEquipmentId,
+          text: desktopIssue.text,
+        });
+      }
+    }
 
     if (state.rowCount > 0 && state.matchedEquipmentRowCount > 0) {
       stableMatchCount = state.rowSignature === lastSignature ? stableMatchCount + 1 : 1;
@@ -4855,6 +5255,10 @@ async function waitForCreateShipmentGridRows(page, createShipmentBatch) {
     if (state.rowCount === 0) {
       noDataSince = noDataSince || Date.now();
       if (state.noDataVisible && Date.now() - noDataSince >= noDataThresholdMs) {
+        if (desktopIssue?.detected) {
+          await page.waitForTimeout(500);
+          continue;
+        }
         throw buildCreateShipmentBusinessDataEmptyError(
           changeEquipmentId,
           state,
@@ -4884,6 +5288,20 @@ async function waitForCreateShipmentGridRows(page, createShipmentBatch) {
     }
 
     await page.waitForTimeout(250);
+  }
+
+  const finalDesktopIssue = lastDesktopIssue?.detected
+    ? lastDesktopIssue
+    : await getDesktopUtilityConnectionIssue(page);
+  if (finalDesktopIssue?.detected) {
+    const error = new Error(buildDesktopUtilityConnectionMessage({
+      changeEquipmentId,
+      stage: "Create Shipment",
+      operation: "Create Shipment 查询",
+    }));
+    error.code = DESKTOP_UTILITY_TIMEOUT_CODE;
+    error.desktopUtility = finalDesktopIssue;
+    throw error;
   }
 
   throw buildCreateShipmentBusinessDataEmptyError(
@@ -4952,19 +5370,60 @@ async function selectCreateShipmentGridRows(page, createShipmentBatch) {
 
 async function clickCreateShipmentWorkspaceButton(page, createShipmentBatch, selectionSummary) {
   const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
-  const button = getCreateShipmentWorkspace(page)
-    .locator("button.x-btn-text.icon-gear-ok-small")
-    .filter({ hasText: /^Create Shipment$/i })
-    .first();
-  await button.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
-  await forceClickLocator(button, "Create Shipment workspace button");
-  log("Clicked Create Shipment workspace button.", {
+  const workspace = getCreateShipmentWorkspace(page);
+  const candidates = [
+    workspace.locator("button.x-btn-text.icon-gear-ok-small").filter({ hasText: /^Create Shipment$/i }),
+    workspace.locator("button.x-btn-text").filter({ hasText: /^Create Shipment$/i }),
+    workspace.getByRole("button", { name: /^Create Shipment$/i }),
+    page.locator("button.x-btn-text.icon-gear-ok-small").filter({ hasText: /^Create Shipment$/i }),
+    page.getByRole("button", { name: /^Create Shipment$/i }),
+  ];
+  const timeoutMs = Math.min(config.navigationTimeoutMs, 15000);
+  const startedAt = Date.now();
+  let lastError = null;
+  let clickedWith = "";
+
+  while (Date.now() - startedAt < timeoutMs) {
+    for (let candidateIndex = 0; candidateIndex < candidates.length; candidateIndex += 1) {
+      const locator = candidates[candidateIndex];
+      const count = await locator.count().catch(() => 0);
+      for (let index = 0; index < Math.min(count, 8); index += 1) {
+        const button = locator.nth(index);
+        const visible = await button.isVisible().catch(() => false);
+        if (!visible) {
+          continue;
+        }
+
+        try {
+          await forceClickLocator(button, "Create Shipment workspace button");
+          clickedWith = `candidate-${candidateIndex + 1}:${index}`;
+          log("Clicked Create Shipment workspace button.", {
+            changeEquipmentId,
+            poNos: createShipmentBatch?.poNos || [],
+            selectedTargetRowCount: selectionSummary?.selectedTargetRowCount || 0,
+            missingTargetPairCount: selectionSummary?.missingTargetPairCount || 0,
+            clickedWith,
+            url: safePageUrl(page),
+          });
+          return;
+        } catch (error) {
+          lastError = error;
+        }
+      }
+    }
+
+    await page.waitForTimeout(250);
+  }
+
+  const workspaceState = await getCreateShipmentEntryState(page);
+  log("Create Shipment workspace button was not clickable.", {
     changeEquipmentId,
     poNos: createShipmentBatch?.poNos || [],
     selectedTargetRowCount: selectionSummary?.selectedTargetRowCount || 0,
-    missingTargetPairCount: selectionSummary?.missingTargetPairCount || 0,
-    url: safePageUrl(page),
+    workspaceState,
+    error: lastError instanceof Error ? lastError.message : String(lastError || ""),
   });
+  throw lastError || new Error(`Create Shipment ${changeEquipmentId}: Create Shipment button was not found after selecting rows.`);
 }
 
 async function waitForCreateShipmentNextStep(page, createShipmentBatch, previousUrl) {
@@ -5295,11 +5754,23 @@ function buildOriginDeclarationText(remark) {
 async function clickCreateShipmentPreviewStep(page, createShipmentBatch) {
   const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
   const previewLink = page.locator("a[href*=\"jumpToStep('Review')\"]").first();
-  const timeoutMs = Math.min(config.navigationTimeoutMs, 15000);
+  const timeoutMs = Math.min(config.navigationTimeoutMs, 45000);
   const startedAt = Date.now();
+
+  if (await isCreateShipmentPreviewDetailPage(page)) {
+    log("Create Shipment Preview step already open.", {
+      changeEquipmentId,
+      currentTitle: await safePageTitle(page),
+      currentUrl: safePageUrl(page),
+    });
+    return;
+  }
 
   await previewLink.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
   await previewLink.scrollIntoViewIfNeeded().catch(() => {});
+  const previewUrlPromise = page.waitForURL(/\/en\/trade\/PackingManifest(?:[?#]|$)/i, {
+    timeout: timeoutMs,
+  }).catch(() => null);
   await forceClickLocator(previewLink, "Create Shipment Preview step");
 
   while (Date.now() - startedAt < timeoutMs) {
@@ -5309,12 +5780,25 @@ async function clickCreateShipmentPreviewStep(page, createShipmentBatch) {
     }
 
     const currentTitle = await safePageTitle(page);
-    if (/Packing List - Preview/i.test(currentTitle) || /^Preview$/i.test(currentTitle)) {
+    const currentUrl = safePageUrl(page);
+    const detailReady = await isCreateShipmentPreviewDetailPage(page);
+    const urlReady = /\/en\/trade\/PackingManifest(?:[?#]|$)/i.test(currentUrl);
+    const titleReady = /Packing List - Preview/i.test(currentTitle) || /^Preview$/i.test(currentTitle);
+    if (detailReady || titleReady || urlReady) {
       log("Create Shipment moved to Preview step.", {
         changeEquipmentId,
         currentTitle,
-        currentUrl: safePageUrl(page),
+        currentUrl,
+        detailReady,
+        titleReady,
+        urlReady,
       });
+      await Promise.race([
+        previewUrlPromise,
+        delayMs(1000),
+      ]);
+      await page.waitForLoadState("domcontentloaded", { timeout: Math.min(timeoutMs, 10000) }).catch(() => {});
+      await page.waitForTimeout(500).catch(() => {});
       return;
     }
 
@@ -5324,7 +5808,7 @@ async function clickCreateShipmentPreviewStep(page, createShipmentBatch) {
   throw new Error(`Create Shipment ${changeEquipmentId}: Preview step did not open after clicking Preview.`);
 }
 
-async function downloadCreateShipmentPreviewPdf(page, createShipmentBatch) {
+async function downloadCreateShipmentPreviewPdf(page, createShipmentBatch, options = {}) {
   if (!createShipmentBatch?.downloadPreviewPdf) {
     return {
       enabled: false,
@@ -5334,30 +5818,64 @@ async function downloadCreateShipmentPreviewPdf(page, createShipmentBatch) {
   }
 
   const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
+  const downloadAttempt = Math.max(1, Number(options?.attempt || 1));
   const downloadDirectory = String(createShipmentBatch?.previewPdfDownloadDirectory || "").trim();
   if (!downloadDirectory) {
     throw new Error(`Create Shipment ${changeEquipmentId}: Preview PDF 保存目录为空。`);
   }
 
   await mkdir(downloadDirectory, { recursive: true });
-  const pdfInfo = await waitForCreateShipmentPreviewPdfFrame(page, createShipmentBatch);
+  const initialPdfInfo = await deriveCreateShipmentPreviewPdfUrlFromPage(page).catch(() => null);
   const fileName = nextAvailableFileNameSync(
     downloadDirectory,
-    buildCreateShipmentPreviewPdfFileName(createShipmentBatch, pdfInfo),
+    buildCreateShipmentPreviewPdfFileName(createShipmentBatch, initialPdfInfo || {}),
   );
   const filePath = path.join(downloadDirectory, fileName);
 
   try {
-    const result = await fetchAndSaveCreateShipmentPreviewPdf({
-      context: page.context(),
-      fileName,
-      filePath,
-      pdfUrl: pdfInfo.pdfUrl,
-      referer: safePageUrl(page),
-    });
+    let result = null;
+    let toolbarError = null;
+    try {
+      result = await downloadCreateShipmentPreviewPdfFromToolbar(page, createShipmentBatch, {
+        fileName,
+        filePath,
+        downloadAttempt,
+      });
+    } catch (error) {
+      toolbarError = error;
+      log("Create Shipment Preview Print/PDF menu download failed; checking iframe fallback.", {
+        changeEquipmentId,
+        poNos: createShipmentBatch?.poNos || [],
+        attempt: downloadAttempt,
+        error: error instanceof Error ? error.message : String(error || ""),
+      });
+    }
+
+    if (!result) {
+      const pdfInfo = await waitForCreateShipmentPreviewPdfFrame(page, createShipmentBatch, {
+        allowPageUrlFallback: false,
+      }).catch(() => null);
+      if (pdfInfo?.pdfUrl) {
+        result = await fetchAndSaveCreateShipmentPreviewPdf({
+          context: page.context(),
+          fileName,
+          filePath,
+          pdfUrl: pdfInfo.pdfUrl,
+          referer: safePageUrl(page),
+          downloadAttempt,
+        });
+      }
+    }
+
+    if (!result && toolbarError) {
+      throw toolbarError;
+    }
+
     log("Downloaded Create Shipment Preview PDF.", {
       changeEquipmentId,
       poNos: createShipmentBatch?.poNos || [],
+      attempt: downloadAttempt,
+      fetchAttempt: result.fetchAttempt || 1,
       fileName: result.fileName,
       filePath: result.filePath,
       pdfUrl: result.pdfUrl,
@@ -5370,10 +5888,187 @@ async function downloadCreateShipmentPreviewPdf(page, createShipmentBatch) {
   }
 }
 
-async function waitForCreateShipmentPreviewPdfFrame(page, createShipmentBatch) {
+async function downloadCreateShipmentPreviewPdfFromToolbar(page, createShipmentBatch, options = {}) {
+  const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
+  const {
+    fileName,
+    filePath,
+    downloadAttempt = 1,
+  } = options;
+  const context = page.context();
+  const originalUrl = safePageUrl(page);
+  let popup = null;
+
+  const pdfResponsePromise = context.waitForEvent("response", (response) => (
+    isLikelyCreateShipmentPreviewPdfResponse(response)
+  ), {
+    timeout: Math.min(XINLONGTAI_PREVIEW_PDF_WAIT_MS, 10000),
+  }).catch(() => null);
+  const mainDownloadPromise = page.waitForEvent("download", {
+    timeout: Math.min(XINLONGTAI_PREVIEW_PDF_WAIT_MS, 10000),
+  }).catch(() => null);
+
+  const viewPdfItem = await openCreateShipmentPreviewViewPdfMenuItem(page);
+  const popupPromise = page.waitForEvent("popup", { timeout: 10000 }).catch(() => null);
+  await viewPdfItem.click({ timeout: Math.min(config.navigationTimeoutMs, 8000) });
+  popup = await popupPromise;
+  if (popup) {
+    await popup.waitForLoadState("domcontentloaded", { timeout: config.navigationTimeoutMs }).catch(() => {});
+  }
+  const popupDownloadPromise = popup
+    ? popup.waitForEvent("download", { timeout: XINLONGTAI_PREVIEW_PDF_WAIT_MS }).catch(() => null)
+    : Promise.resolve(null);
+
+  const response = await Promise.race([
+    pdfResponsePromise,
+    delayMs(6000).then(() => null),
+  ]);
+  if (response) {
+    const responseUrl = response.url();
+    if (responseUrl && !/^blob:/i.test(responseUrl)) {
+      const requestResult = await fetchAndSaveCreateShipmentPreviewPdf({
+        context,
+        fileName,
+        filePath,
+        pdfUrl: responseUrl,
+        referer: originalUrl,
+        downloadAttempt,
+        source: "pdf-response-request",
+      }).catch((error) => {
+        log("Create Shipment Preview response URL request failed; trying response body fallback.", {
+          changeEquipmentId,
+          poNos: createShipmentBatch?.poNos || [],
+          responseUrl,
+          error: error instanceof Error ? error.message : String(error || ""),
+        });
+        return null;
+      });
+      if (requestResult) {
+        await closeCreateShipmentPreviewPopup(page, popup, originalUrl);
+        return requestResult;
+      }
+    }
+
+    const responseResult = await trySaveCreateShipmentPreviewPdfResponse({
+      context,
+      fileName,
+      filePath,
+      response,
+      downloadAttempt,
+    });
+    if (responseResult) {
+      await closeCreateShipmentPreviewPopup(page, popup, originalUrl);
+      return responseResult;
+    }
+  }
+
+  const pdfViewerPage = popup || page;
+  if (pdfViewerPage) {
+    await waitForCreateShipmentPdfViewerSurface(pdfViewerPage, 5000);
+    const embedSrc = await findCreateShipmentPdfEmbedSource(pdfViewerPage, 8000);
+    if (embedSrc && embedSrc !== "about:blank") {
+      const pdfUrl = new URL(embedSrc, pdfViewerPage.url()).toString();
+      const fetchResult = await fetchAndSaveCreateShipmentPreviewPdf({
+        context,
+        fileName,
+        filePath,
+        pdfUrl,
+        referer: pdfViewerPage.url(),
+        downloadAttempt,
+        source: "pdf-embed-src",
+      }).catch(() => null);
+      if (fetchResult) {
+        await closeCreateShipmentPreviewPopup(page, popup, originalUrl);
+        return fetchResult;
+      }
+    }
+
+    const viewerDownload = await triggerCreateShipmentPdfViewerSaveDownload(pdfViewerPage, config);
+    if (viewerDownload) {
+      const downloadResult = await saveCreateShipmentPreviewPdfDownload(
+        viewerDownload,
+        filePath,
+        fileName,
+        "pdf-viewer-save-button",
+        downloadAttempt,
+      );
+      await closeCreateShipmentPreviewPopup(page, popup, originalUrl);
+      return downloadResult;
+    }
+  }
+
+  const lateDownload = await Promise.race([
+    mainDownloadPromise,
+    popupDownloadPromise,
+    delayMs(3000).then(() => null),
+  ]);
+  if (lateDownload) {
+    const downloadResult = await saveCreateShipmentPreviewPdfDownload(
+      lateDownload,
+      filePath,
+      fileName,
+      "playwright-download-fallback",
+      downloadAttempt,
+    );
+    await closeCreateShipmentPreviewPopup(page, popup, originalUrl);
+    return downloadResult;
+  }
+
+  await closeCreateShipmentPreviewPopup(page, popup, originalUrl);
+  throw new Error(`Create Shipment ${changeEquipmentId}: 已点击 Print / PDF -> View PDF，但未捕获到可保存的 PDF。`);
+}
+
+async function openCreateShipmentPreviewPdfModalFromDetailPageIfNeeded(page, createShipmentBatch) {
+  if (await hasVisibleCreateShipmentPreviewPdfModal(page)) {
+    return false;
+  }
+
+  if (!await isCreateShipmentPreviewDetailPage(page)) {
+    return false;
+  }
+
+  const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
+  const viewPdfItem = await openCreateShipmentPreviewViewPdfMenuItem(page);
+  await viewPdfItem.click({ timeout: Math.min(config.navigationTimeoutMs, 8000) }).catch(async () => {
+    await forceClickLocator(viewPdfItem, "Create Shipment Preview View PDF menu item");
+  });
+  log("Clicked Create Shipment Preview Print/PDF -> View PDF.", {
+    changeEquipmentId,
+    currentUrl: safePageUrl(page),
+  });
+  return true;
+}
+
+async function isCreateShipmentPreviewDetailPage(page) {
+  return page.evaluate(() => {
+    let url = null;
+    try {
+      url = new URL(window.location.href || "");
+    } catch {
+      return false;
+    }
+
+    if (!/\/en\/trade\/PackingManifest$/i.test(url.pathname)) {
+      return false;
+    }
+
+    const key = String(url.searchParams.get("key") || "").trim();
+    if (!key) {
+      return false;
+    }
+
+    const bodyText = String(document.body?.innerText || "");
+    return /Packing List\s*-\s*Preview/i.test(bodyText)
+      || /Print\s*\/\s*PDF/i.test(bodyText)
+      || Boolean(document.querySelector('button[title="Print / PDF"], a[href*="loadPDF"]'));
+  }).catch(() => false);
+}
+
+async function waitForCreateShipmentPreviewPdfFrame(page, createShipmentBatch, options = {}) {
   const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
   const timeoutMs = Math.min(config.navigationTimeoutMs, XINLONGTAI_PREVIEW_PDF_WAIT_MS);
   const startedAt = Date.now();
+  const allowPageUrlFallback = options?.allowPageUrlFallback !== false;
 
   while (Date.now() - startedAt < timeoutMs) {
     const info = await page.evaluate(() => {
@@ -5408,19 +6103,82 @@ async function waitForCreateShipmentPreviewPdfFrame(page, createShipmentBatch) {
       return info;
     }
 
-    const currentPagePdfInfo = await deriveCreateShipmentPreviewPdfUrlFromPage(page);
-    if (currentPagePdfInfo?.pdfUrl) {
-      return currentPagePdfInfo;
+    if (allowPageUrlFallback) {
+      const currentPagePdfInfo = await deriveCreateShipmentPreviewPdfUrlFromPage(page);
+      if (currentPagePdfInfo?.pdfUrl) {
+        return currentPagePdfInfo;
+      }
     }
 
     await page.waitForTimeout(250).catch(() => {});
   }
 
-  throw new Error(`Create Shipment ${changeEquipmentId}: Preview 页面已打开，但未找到 Packing Manifest PDF 弹窗 iframe。`);
+  throw new Error(`Create Shipment ${changeEquipmentId}: Preview 页面已打开，但未找到 Packing Manifest PDF 弹窗 iframe。请确认已点击 Print / PDF -> View PDF。`);
 }
 
 async function deriveCreateShipmentPreviewPdfUrlFromPage(page) {
   return page.evaluate(() => {
+    const cleanHref = (value) => String(value || "")
+      .replace(/&amp;/g, "&")
+      .replace(/\\u0026/g, "&")
+      .replace(/\\\//g, "/")
+      .replace(/\\"/g, "\"")
+      .replace(/\\'/g, "'")
+      .trim()
+      .replace(/\\+$/g, "")
+      .replace(/["']+$/g, "")
+      .trim();
+    const candidates = [];
+    const pushText = (text) => {
+      const value = String(text || "");
+      if (value) {
+        candidates.push(value);
+      }
+    };
+
+    try {
+      if (typeof window.loadPDF === "function") {
+        pushText(String(window.loadPDF));
+      }
+    } catch {
+      // Continue with DOM/script scan.
+    }
+
+    for (const script of Array.from(document.scripts || [])) {
+      pushText(script.textContent || "");
+    }
+    for (const element of Array.from(document.querySelectorAll("a[href], button, input"))) {
+      pushText(element.getAttribute("href") || "");
+      pushText(element.getAttribute("onclick") || "");
+      pushText(element.outerHTML || "");
+    }
+
+    for (const text of candidates) {
+      const directUrlMatch = text.match(/PackingManifestPDF\.jsp\?[^"'<>\\\s]*/i);
+      if (directUrlMatch?.[0]) {
+        return {
+          pdfUrl: new URL(cleanHref(directUrlMatch[0]), window.location.href).toString(),
+          iframeSrc: "",
+          modalId: "",
+          source: "preview-page-dom-pdf-url",
+        };
+      }
+
+      const documentPdfMatch = text.match(/loadDocumentPDF\s*\(\s*["']PackingManifest["']\s*,\s*["']?(\d{6,})["']?\s*\)/i);
+      if (documentPdfMatch?.[1]) {
+        const pdfUrl = new URL("/en/trade/PackingManifestPDF.jsp", window.location.origin);
+        pdfUrl.searchParams.set("key", documentPdfMatch[1]);
+        pdfUrl.searchParams.set("OrderAssignment", "");
+        pdfUrl.searchParams.set("OrderAssignmentTYPE", "");
+        return {
+          pdfUrl: pdfUrl.toString(),
+          iframeSrc: "",
+          modalId: "",
+          source: "preview-page-load-document-pdf",
+        };
+      }
+    }
+
     const href = String(window.location.href || "");
     let url = null;
     try {
@@ -5451,6 +6209,439 @@ async function deriveCreateShipmentPreviewPdfUrlFromPage(page) {
   }).catch(() => null);
 }
 
+async function openCreateShipmentPreviewViewPdfMenuItem(page) {
+  const existingItem = await findVisibleCreateShipmentViewPdfMenuItem(page);
+  if (existingItem) {
+    return existingItem;
+  }
+
+  const printPdfCandidates = [
+    page.locator('button[title="Print / PDF"], a[title="Print / PDF"]').first(),
+    page.locator("button, a").filter({ hasText: /Print\s*\/\s*PDF/i }).first(),
+    page.getByText(/Print\s*\/\s*PDF/i).first(),
+  ];
+  for (const candidate of printPdfCandidates) {
+    if (!await isLocatorVisible(candidate, 1200)) {
+      continue;
+    }
+    await clickCreateShipmentToolbarCandidate(candidate).catch(() => {});
+    const item = await findVisibleCreateShipmentViewPdfMenuItem(page);
+    if (item) {
+      return item;
+    }
+  }
+
+  const roots = [page, ...page.frames()];
+  for (const root of roots) {
+    const dropdownCandidates = [
+      root.locator('button:has(svg.icon-dropdown), button:has(use[href*="icon-dropdown"])'),
+      root.locator('a:has(svg.icon-dropdown), a:has(use[href*="icon-dropdown"])'),
+      root.locator(".dropdownArrow, .buttonDropdown, .toolbarDropdown"),
+      root.locator("svg.icon-dropdown"),
+    ];
+
+    for (const group of dropdownCandidates) {
+      const count = Math.min(await group.count().catch(() => 0), 12);
+      for (let index = count - 1; index >= 0; index -= 1) {
+        const candidate = group.nth(index);
+        if (!await isLocatorVisible(candidate, 500)) {
+          continue;
+        }
+        await clickCreateShipmentToolbarCandidate(candidate).catch(() => {});
+        const item = await findVisibleCreateShipmentViewPdfMenuItem(page);
+        if (item) {
+          return item;
+        }
+      }
+    }
+  }
+
+  throw new Error("Create Shipment Preview 页面未找到 Print / PDF -> View PDF 菜单项。");
+}
+
+async function clickCreateShipmentToolbarCandidate(locator) {
+  await locator.click({ timeout: Math.min(config.navigationTimeoutMs, 3000) }).catch(async () => {
+    await locator.evaluate((element) => {
+      const clickable = element.closest?.("button,a,[role='button'],[onclick]") || element;
+      clickable.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, cancelable: true, view: window }));
+      clickable.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window }));
+      clickable.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, view: window }));
+      clickable.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
+      if (typeof clickable.click === "function") {
+        clickable.click();
+      }
+    });
+  });
+  await delayMs(250);
+}
+
+async function findVisibleCreateShipmentViewPdfMenuItem(page) {
+  for (const root of [page, ...page.frames()]) {
+    const candidates = [
+      root.locator('a[href="javascript:loadPDF();"]').first(),
+      root.locator('a[href*="loadPDF"]').filter({ hasText: /^View PDF$/i }).first(),
+      root.locator('a[role="menuitem"], li[role="none"] a, a, button').filter({ hasText: /^View PDF$/i }).first(),
+    ];
+    for (const item of candidates) {
+      if (await isLocatorVisible(item, 800)) {
+        return item;
+      }
+    }
+  }
+  return null;
+}
+
+function isLikelyCreateShipmentPreviewPdfResponse(response) {
+  const headers = response.headers();
+  const contentType = String(headers["content-type"] || "").toLowerCase();
+  const url = String(response.url() || "").toLowerCase();
+  return contentType.includes("pdf")
+    || url.includes("packingmanifestpdf.jsp")
+    || (url.includes("pdf") && (url.includes("packing") || url.includes("manifest") || url.includes("dyncon")));
+}
+
+async function waitForCreateShipmentPdfViewerSurface(page, timeoutMs) {
+  const deadline = Date.now() + Math.max(Number(timeoutMs || 0), 1000);
+  while (Date.now() < deadline) {
+    const hasViewer = await page.evaluate(() => {
+      const text = String(document.body?.innerText || "");
+      return Boolean(document.querySelector('embed[type="application/pdf"], iframe[src*="pdf"], iframe[src*=".pdf"], object[type="application/pdf"]'))
+        || /This file has limited permissions|Reopen|View Permissions|Save|Download/i.test(text);
+    }).catch(() => false);
+    if (hasViewer || resolveCreateShipmentPdfUrlFromViewerUrl(page.url())) {
+      return true;
+    }
+    await page.waitForTimeout(250).catch(() => {});
+  }
+  return false;
+}
+
+async function findCreateShipmentPdfEmbedSource(page, timeoutMs = 1000) {
+  const viewerUrlSource = resolveCreateShipmentPdfUrlFromViewerUrl(page.url());
+  if (viewerUrlSource) {
+    return viewerUrlSource;
+  }
+
+  const deadline = Date.now() + Math.max(Number(timeoutMs || 0), 500);
+  while (Date.now() < deadline) {
+    const src = await page.evaluate(() => {
+      const element = Array.from(document.querySelectorAll('embed[type="application/pdf"], object[type="application/pdf"], iframe[src*="pdf"], iframe[src*=".pdf"], iframe[src*="PackingManifestPDF.jsp"]'))
+        .find((candidate) => {
+          const rawSrc = candidate.getAttribute("src") || candidate.getAttribute("data") || "";
+          return rawSrc && rawSrc !== "about:blank";
+        });
+      return element?.getAttribute("src") || element?.getAttribute("data") || "";
+    }).catch(() => "");
+    if (src && src !== "about:blank") {
+      return src;
+    }
+    await page.waitForTimeout(300).catch(() => {});
+  }
+  return "";
+}
+
+async function clickCreateShipmentPdfViewerSaveButton(page, config) {
+  const selectors = [
+    '[title="Save"]',
+    '[aria-label="Save"]',
+    '[title="Download"]',
+    '[aria-label="Download"]',
+    "#download",
+    "#downloads",
+    "cr-icon-button#download",
+    'button:has(svg use[href*="save"])',
+    'button:has(svg use[href*="download"])',
+  ];
+  for (const selector of selectors) {
+    const locator = page.locator(selector).first();
+    if (await isLocatorVisible(locator, 1000)) {
+      await locator.click({ timeout: Math.min(config.navigationTimeoutMs, 3000) }).catch(() => {});
+      return true;
+    }
+  }
+  return false;
+}
+
+async function triggerCreateShipmentPdfViewerSaveDownload(page, config) {
+  const downloadPromise = page.waitForEvent("download", {
+    timeout: Math.min(XINLONGTAI_PREVIEW_PDF_WAIT_MS, 12000),
+  }).catch(() => null);
+
+  const clickedSave = await clickCreateShipmentPdfViewerSaveButton(page, config);
+  if (clickedSave) {
+    const download = await Promise.race([
+      downloadPromise,
+      delayMs(1500).then(() => null),
+    ]);
+    if (download) {
+      return download;
+    }
+  }
+
+  await page.keyboard.press("Control+S").catch(() => {});
+  let download = await Promise.race([
+    downloadPromise,
+    delayMs(1500).then(() => null),
+  ]);
+  if (download) {
+    return download;
+  }
+
+  for (const point of await buildCreateShipmentPdfViewerSaveClickPoints(page)) {
+    await page.mouse.click(point.x, point.y).catch(() => {});
+    download = await Promise.race([
+      downloadPromise,
+      delayMs(1200).then(() => null),
+    ]);
+    if (download) {
+      return download;
+    }
+  }
+
+  return Promise.race([downloadPromise, delayMs(2500).then(() => null)]);
+}
+
+async function buildCreateShipmentPdfViewerSaveClickPoints(page) {
+  const viewport = typeof page.viewportSize === "function"
+    ? page.viewportSize()
+    : null;
+  const viewportSize = viewport || { width: 1280, height: 800 };
+  const rects = await page.evaluate(() => Array.from(document.querySelectorAll("body, embed, iframe, div"))
+    .map((element) => {
+      const rect = element.getBoundingClientRect();
+      return {
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+        width: rect.width,
+        height: rect.height,
+      };
+    })
+    .filter((rect) => rect.width > 500 && rect.height > 250)
+    .sort((a, b) => (a.width * a.height) - (b.width * b.height))
+    .slice(0, 6)).catch(() => []);
+
+  const points = [];
+  const add = (x, y) => {
+    const point = {
+      x: Math.max(8, Math.min(Math.round(x), viewportSize.width - 8)),
+      y: Math.max(8, Math.min(Math.round(y), viewportSize.height - 8)),
+    };
+    if (!points.some((item) => Math.abs(item.x - point.x) < 4 && Math.abs(item.y - point.y) < 4)) {
+      points.push(point);
+    }
+  };
+
+  for (const rect of rects) {
+    add(rect.right - 88, rect.top + 92);
+    add(rect.right - 52, rect.top + 92);
+    add(rect.right - 88, rect.top + 118);
+  }
+  add(viewportSize.width - 90, 118);
+  add(viewportSize.width - 280, 118);
+  add(1064, 118);
+  add(1038, 118);
+  return points;
+}
+
+function resolveCreateShipmentPdfUrlFromViewerUrl(value) {
+  const rawUrl = String(value || "").trim();
+  if (!rawUrl) {
+    return "";
+  }
+
+  let parsed = null;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return /PackingManifestPDF\.jsp/i.test(rawUrl) || /\.pdf(?:[?#]|$)/i.test(rawUrl)
+      ? rawUrl
+      : "";
+  }
+
+  for (const key of ["src", "file", "url", "pdf", "pdfUrl"]) {
+    const nested = parsed.searchParams.get(key);
+    if (!nested) {
+      continue;
+    }
+    const decoded = safeDecodeCreateShipmentURIComponent(nested);
+    if (/PackingManifestPDF\.jsp/i.test(decoded) || /\.pdf(?:[?#]|$)/i.test(decoded)) {
+      return decoded;
+    }
+  }
+
+  if (/^https?:$/i.test(parsed.protocol)
+    && (/PackingManifestPDF\.jsp/i.test(rawUrl) || /\.pdf(?:[?#]|$)/i.test(rawUrl))) {
+    return rawUrl;
+  }
+
+  return "";
+}
+
+async function saveCreateShipmentPreviewPdfDownload(download, filePath, fileName, source, downloadAttempt = 1) {
+  await download.saveAs(filePath);
+  const buffer = await readFile(filePath);
+  if (!isPdfBuffer(buffer)) {
+    await unlink(filePath).catch(() => {});
+    const preview = buffer.toString("utf8", 0, Math.min(buffer.length, 180));
+    throw new Error(`浏览器保存的 Preview 文件不是有效 PDF：${fileName} ${preview}`);
+  }
+  return {
+    enabled: true,
+    ok: true,
+    fileName,
+    filePath,
+    pdfUrl: typeof download.url === "function" ? download.url() : "",
+    downloadSource: source,
+    downloadAttempt,
+    fetchAttempt: 0,
+    size: buffer.length,
+  };
+}
+
+async function trySaveCreateShipmentPreviewPdfResponse(options) {
+  const {
+    context,
+    fileName,
+    filePath,
+    response,
+    downloadAttempt = 1,
+  } = options;
+  const buffer = await response.body().catch(() => null);
+  if (!buffer) {
+    return null;
+  }
+  if (isPdfBuffer(buffer)) {
+    await writeFile(filePath, buffer);
+    return {
+      enabled: true,
+      ok: true,
+      fileName,
+      filePath,
+      pdfUrl: response.url(),
+      downloadSource: "pdf-response",
+      downloadAttempt,
+      fetchAttempt: 0,
+      size: buffer.length,
+    };
+  }
+
+  const embeddedUrl = extractCreateShipmentPdfUrlFromHtml(buffer.toString("utf8"), response.url());
+  if (!embeddedUrl) {
+    return null;
+  }
+  return fetchAndSaveCreateShipmentPreviewPdf({
+    context,
+    fileName,
+    filePath,
+    pdfUrl: embeddedUrl,
+    referer: response.url(),
+    downloadAttempt,
+    source: "pdf-response-embed-src",
+  }).catch(() => null);
+}
+
+function extractCreateShipmentPdfUrlFromHtml(html, baseUrl) {
+  const variants = [
+    String(html || ""),
+    htmlDecodeCreateShipment(String(html || "")),
+    safeDecodeCreateShipmentURIComponent(String(html || "")),
+    htmlDecodeCreateShipment(safeDecodeCreateShipmentURIComponent(String(html || ""))),
+  ].filter(Boolean);
+
+  const patterns = [
+    /PackingManifestPDF\.jsp\?[^"'<>\\\s]*/i,
+    /\bsrc\s*=\s*["']([^"']+\.pdf[^"']*)["']/i,
+    /\bsrc\s*=\s*["']([^"']*PackingManifestPDF\.jsp[^"']*)["']/i,
+    /\bhref\s*=\s*["']([^"']*PackingManifestPDF\.jsp[^"']*)["']/i,
+  ];
+  for (const text of variants) {
+    for (const pattern of patterns) {
+      const match = text.match(pattern);
+      const raw = match?.[1] || match?.[0] || "";
+      if (raw) {
+        return new URL(cleanExtractedCreateShipmentHref(raw), baseUrl).toString();
+      }
+    }
+
+    const documentPdfMatch = text.match(/loadDocumentPDF\s*\(\s*["']PackingManifest["']\s*,\s*["']?(\d{6,})["']?\s*\)/i);
+    if (documentPdfMatch?.[1]) {
+      return new URL(
+        `PackingManifestPDF.jsp?key=${documentPdfMatch[1]}&OrderAssignment=&OrderAssignmentTYPE=`,
+        baseUrl,
+      ).toString();
+    }
+  }
+  return "";
+}
+
+function cleanExtractedCreateShipmentHref(value) {
+  return htmlDecodeCreateShipment(String(value || ""))
+    .replace(/\\u0026/g, "&")
+    .replace(/\\\//g, "/")
+    .replace(/\\"/g, "\"")
+    .replace(/\\'/g, "'")
+    .trim()
+    .replace(/\\+$/g, "")
+    .replace(/["']+$/g, "")
+    .trim();
+}
+
+function safeDecodeCreateShipmentURIComponent(value) {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function htmlDecodeCreateShipment(value) {
+  return String(value || "")
+    .replace(/&quot;/g, "\"")
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">");
+}
+
+async function closeCreateShipmentPreviewPopup(page, popup, originalUrl) {
+  if (popup && popup !== page && !popup.isClosed?.()) {
+    await popup.close().catch(() => {});
+    return;
+  }
+
+  const currentUrl = safePageUrl(page);
+  if (originalUrl && currentUrl && currentUrl !== originalUrl && isCreateShipmentPdfViewerUrl(currentUrl)) {
+    await page.goto(originalUrl, {
+      waitUntil: "domcontentloaded",
+      timeout: Math.min(config.navigationTimeoutMs, 10000),
+    }).catch(() => {});
+  }
+}
+
+function isCreateShipmentPdfViewerUrl(value) {
+  const url = String(value || "").toLowerCase();
+  return url.includes("packingmanifestpdf.jsp")
+    || url.includes(".pdf")
+    || (url.includes("chrome-extension://") && /src=.*packingmanifest/i.test(url));
+}
+
+async function isLocatorVisible(locator, timeoutMs) {
+  try {
+    await locator.waitFor({ state: "visible", timeout: timeoutMs });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function delayMs(timeoutMs) {
+  return new Promise((resolve) => {
+    setTimeout(resolve, timeoutMs);
+  });
+}
+
 async function fetchAndSaveCreateShipmentPreviewPdf(options) {
   const {
     context,
@@ -5458,42 +6649,96 @@ async function fetchAndSaveCreateShipmentPreviewPdf(options) {
     filePath,
     pdfUrl,
     referer = "",
+    downloadAttempt = 1,
+    fetchAttempts = CREATE_SHIPMENT_PREVIEW_PDF_FETCH_ATTEMPTS,
+    source = "preview-iframe-request",
   } = options;
-  const response = await context.request.get(pdfUrl, {
-    headers: {
-      Accept: "application/pdf,application/octet-stream,*/*",
-      ...(referer ? { Referer: referer } : {}),
-    },
-    timeout: XINLONGTAI_PREVIEW_PDF_WAIT_MS,
-  });
-  const buffer = await response.body();
-  if (!response.ok() || !isPdfBuffer(buffer)) {
-    const preview = Buffer.from(buffer || []).toString("utf8", 0, Math.min(Buffer.from(buffer || []).length, 180));
-    throw new Error(`Create Shipment Preview PDF 下载失败：HTTP ${response.status()}，返回内容不是有效 PDF。${preview}`);
+  const maxFetchAttempts = Math.max(1, Number(fetchAttempts || 1));
+  let lastError = null;
+
+  for (let fetchAttempt = 1; fetchAttempt <= maxFetchAttempts; fetchAttempt += 1) {
+    try {
+      const response = await context.request.get(pdfUrl, {
+        headers: {
+          Accept: "application/pdf,application/octet-stream,*/*",
+          ...(referer ? { Referer: referer } : {}),
+        },
+        timeout: XINLONGTAI_PREVIEW_PDF_WAIT_MS,
+      });
+      const buffer = await response.body();
+      if (!response.ok() || !isPdfBuffer(buffer)) {
+        const normalizedBuffer = Buffer.from(buffer || []);
+        const preview = normalizedBuffer.toString("utf8", 0, Math.min(normalizedBuffer.length, 180));
+        throw new Error(`Create Shipment Preview PDF 下载失败：HTTP ${response.status()}，返回内容不是有效 PDF。${preview}`);
+      }
+
+      await writeFile(filePath, buffer);
+      return {
+        enabled: true,
+        ok: true,
+        fileName,
+        filePath,
+        pdfUrl,
+        downloadSource: source,
+        downloadAttempt,
+        fetchAttempt,
+        size: buffer.length,
+      };
+    } catch (error) {
+      lastError = error;
+      if (fetchAttempt < maxFetchAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, Math.min(1800, 650 * fetchAttempt)));
+      }
+    }
   }
 
-  await writeFile(filePath, buffer);
-  return {
-    enabled: true,
-    ok: true,
-    fileName,
-    filePath,
-    pdfUrl,
-    downloadSource: "preview-iframe-request",
-    size: buffer.length,
-  };
+  throw lastError || new Error("Create Shipment Preview PDF 下载失败：未返回有效 PDF。");
 }
 
 async function closeCreateShipmentPreviewPdfModal(page) {
-  const closeButton = page.locator("#rsModalCloseButton0, div.modal.is-active button.btn-close, div.modal.is-visible button.btn-close, button.btn-close").first();
-  if (!await closeButton.isVisible({ timeout: 800 }).catch(() => false)) {
-    return false;
+  let closed = false;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const closeButtons = page.locator("#rsModalCloseButton0, div.modal.is-active button.btn-close, div.modal.is-visible button.btn-close, button.btn-close");
+    const count = await closeButtons.count().catch(() => 0);
+    for (let index = 0; index < Math.min(count, 6); index += 1) {
+      const closeButton = closeButtons.nth(index);
+      if (!await closeButton.isVisible({ timeout: 300 }).catch(() => false)) {
+        continue;
+      }
+      await closeButton.click({ timeout: 2000 }).catch(async () => {
+        await closeButton.evaluate((button) => button.click()).catch(() => {});
+      });
+      closed = true;
+      await page.waitForTimeout(180).catch(() => {});
+    }
+
+    if (!await hasVisibleCreateShipmentPreviewPdfModal(page)) {
+      return closed;
+    }
+
+    await page.keyboard.press("Escape").catch(() => {});
+    await page.waitForTimeout(350).catch(() => {});
   }
-  await closeButton.click({ timeout: 3000 }).catch(async () => {
-    await closeButton.evaluate((button) => button.click()).catch(() => {});
-  });
-  await page.waitForTimeout(250).catch(() => {});
-  return true;
+  return closed;
+}
+
+async function hasVisibleCreateShipmentPreviewPdfModal(page) {
+  return page.evaluate(() => {
+    const isVisible = (element) => {
+      if (!element) {
+        return false;
+      }
+      const style = window.getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      return style.display !== "none"
+        && style.visibility !== "hidden"
+        && rect.width > 0
+        && rect.height > 0;
+    };
+
+    return Array.from(document.querySelectorAll('div.modal.is-active iframe[src*="PackingManifestPDF.jsp"], div.modal.is-visible iframe[src*="PackingManifestPDF.jsp"], iframe[src*="PackingManifestPDF.jsp"]'))
+      .some((iframe) => isVisible(iframe) || isVisible(iframe.closest(".modal")));
+  }).catch(() => false);
 }
 
 function buildCreateShipmentPreviewPdfFileName(createShipmentBatch, pdfInfo = {}) {
@@ -5586,15 +6831,50 @@ async function clickDialogButton(dialog, label, buttonPattern) {
           continue;
         }
 
-        try {
-          await forceClickLocator(button, `${label} button`);
-          await dialog.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
-          log(`Clicked ${label} button.`, {
-            buttonPattern: String(buttonPattern),
-          });
-          return;
-        } catch (error) {
-          lastError = error;
+        const clickAttempts = [
+          {
+            strategy: "normal",
+            run: async () => button.click(),
+          },
+          {
+            strategy: "force",
+            run: async () => button.click({ force: true }),
+          },
+          {
+            strategy: "dom-dispatch",
+            run: async () => button.evaluate((node) => {
+              node.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, cancelable: true, view: window }));
+              node.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window }));
+              node.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, view: window }));
+              node.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
+              if (typeof node.click === "function") {
+                node.click();
+              }
+            }),
+          },
+        ];
+
+        for (const attempt of clickAttempts) {
+          try {
+            await attempt.run();
+            const hidden = await dialog.waitFor({ state: "hidden", timeout: 5000 })
+              .then(() => true)
+              .catch(() => false);
+            if (hidden) {
+              log(`Clicked ${label} button.`, {
+                buttonPattern: String(buttonPattern),
+                strategy: attempt.strategy,
+              });
+              return;
+            }
+            lastError = new Error(`${label} dialog did not close after ${attempt.strategy} click.`);
+            log(`${label} button click did not close dialog.`, {
+              buttonPattern: String(buttonPattern),
+              strategy: attempt.strategy,
+            });
+          } catch (error) {
+            lastError = error;
+          }
         }
       }
     }
@@ -5657,6 +6937,58 @@ async function hasVisibleWindowText(page, pattern) {
   }).catch(() => false);
 }
 
+async function getShipmentAutomationQuietState(page) {
+  const dialogInfo = await getTopVisibleDialogInfo(page).catch(() => null);
+  const processingVisible = await hasVisibleWindowText(page, /processing/i);
+  const continueAnywayVisible = dialogInfo?.isMessageDialog
+    ? isContinueAnywayDialogText(dialogInfo.text)
+    : false;
+  return {
+    processingVisible,
+    visibleDialogId: dialogInfo?.id || "",
+    visibleDialogText: String(dialogInfo?.text || "").replace(/\s+/g, " ").trim().slice(0, 180),
+    continueAnywayVisible,
+  };
+}
+
+async function waitForShipmentAutomationQuiet(page, options = {}) {
+  const timeoutMs = Math.max(1000, Number(options?.timeoutMs || 5000));
+  const quietMs = Math.max(200, Number(options?.quietMs || 600));
+  const label = String(options?.label || "shipment automation").trim();
+  const startedAt = Date.now();
+  let quietSince = 0;
+  let lastState = null;
+
+  while (Date.now() - startedAt < timeoutMs) {
+    const state = await getShipmentAutomationQuietState(page);
+    lastState = state;
+    const quietNow = !state.processingVisible
+      && !state.visibleDialogId
+      && !state.continueAnywayVisible;
+    quietSince = quietNow
+      ? (quietSince || Date.now())
+      : 0;
+    if (quietSince && Date.now() - quietSince >= quietMs) {
+      return {
+        ok: true,
+        waitedMs: Date.now() - startedAt,
+      };
+    }
+    await page.waitForTimeout(150).catch(() => {});
+  }
+
+  log("Timed out waiting for shipment automation quiet state.", {
+    label,
+    waitedMs: Date.now() - startedAt,
+    lastState,
+  });
+  return {
+    ok: false,
+    waitedMs: Date.now() - startedAt,
+    lastState,
+  };
+}
+
 function buildDesktopUtilityConnectionMessage(metadata = {}) {
   const poNo = String(metadata?.poNo || "").trim();
   const changeEquipmentId = String(metadata?.changeEquipmentId || "").trim();
@@ -5667,7 +6999,7 @@ function buildDesktopUtilityConnectionMessage(metadata = {}) {
     : changeEquipmentId
       ? `Create Shipment ${changeEquipmentId}: `
       : "";
-  return `${prefix}Infor Nexus 桌面工具连接超时：页面已进入 ${stage}，但没有连上 Desktop Utility，${operation} 无法加载所需设备/包裹数据。请确认 Desktop Utility 正在运行且版本不低于 2.0.1.29；可点击左下角 Reconnect to Desktop，或重新加载 PackByScan 后再执行。`;
+  return `${prefix}Infor Nexus 桌面工具连接超时：页面已进入 ${stage}，但没有连上 Desktop Utility，${operation} 无法加载所需设备/包裹数据。请确认 Desktop Utility 正在运行且版本不低于 2.0.1.29。`;
 }
 
 function compactBusinessDataState(state = {}) {
@@ -5681,6 +7013,9 @@ function compactBusinessDataState(state = {}) {
     "matchedTargetPairCount",
     "selectedRowCount",
     "packagesSelectedCount",
+    "pagingStartIndex",
+    "pagingEndIndex",
+    "pagingTotalCount",
     "missingTargetPairCount",
   ];
 
@@ -5697,6 +7032,11 @@ function compactBusinessDataState(state = {}) {
   const rowSignature = String(state?.rowSignature || "").trim();
   if (rowSignature) {
     compact.rowSignature = rowSignature.slice(0, 240);
+  }
+
+  const pagingText = String(state?.pagingText || "").trim();
+  if (pagingText) {
+    compact.pagingText = pagingText.slice(0, 160);
   }
 
   return compact;
@@ -5967,7 +7307,7 @@ async function assertNoDesktopUtilityConnectionIssue(page, metadata = {}) {
   }
 
   const error = new Error(buildDesktopUtilityConnectionMessage(metadata));
-  error.code = "INFORNEXUS_DESKTOP_UTILITY_TIMEOUT";
+  error.code = DESKTOP_UTILITY_TIMEOUT_CODE;
   error.desktopUtility = issue;
   throw error;
 }
@@ -6084,6 +7424,10 @@ async function getShipmentGridState(page, poNo, shipmentScanAction = "Remove/Cha
         headerSelected: false,
         matchedPoRowCount: 0,
         packagesSelectedCount: 0,
+        pagingStartIndex: 0,
+        pagingEndIndex: 0,
+        pagingTotalCount: 0,
+        pagingText: "",
         noDataVisible: false,
         rowSignature: "",
       };
@@ -6098,6 +7442,10 @@ async function getShipmentGridState(page, poNo, shipmentScanAction = "Remove/Cha
         headerSelected: false,
         matchedPoRowCount: 0,
         packagesSelectedCount: 0,
+        pagingStartIndex: 0,
+        pagingEndIndex: 0,
+        pagingTotalCount: 0,
+        pagingText: "",
         noDataVisible: false,
         rowSignature: "",
       };
@@ -6126,6 +7474,32 @@ async function getShipmentGridState(page, poNo, shipmentScanAction = "Remove/Cha
       )
     );
     const packagesMatch = normalize(workspace.innerText || workspace.textContent).match(/Packages Selected:\s*(\d+)/i);
+    const pagingElements = [
+      ...Array.from(workspace.querySelectorAll(".x-paging-info")),
+      ...Array.from(document.querySelectorAll(".x-paging-info")),
+    ];
+    let pagingInfo = {
+      start: 0,
+      end: 0,
+      total: 0,
+      text: "",
+    };
+    for (const element of pagingElements) {
+      if (!isVisible(element)) {
+        continue;
+      }
+      const pagingText = normalize(element.textContent);
+      const match = pagingText.match(/Displaying\s+items\s+(\d+)\s*-\s*(\d+)\s+of\s+(\d+)/i);
+      if (match) {
+        pagingInfo = {
+          start: Number(match[1] || 0),
+          end: Number(match[2] || 0),
+          total: Number(match[3] || 0),
+          text: pagingText,
+        };
+        break;
+      }
+    }
     const matchedPoRowCount = targetPo
       ? rowTexts.filter((text) => text.includes(targetPo)).length
       : rowTexts.length;
@@ -6139,6 +7513,10 @@ async function getShipmentGridState(page, poNo, shipmentScanAction = "Remove/Cha
       headerSelected,
       matchedPoRowCount,
       packagesSelectedCount: Number(packagesMatch?.[1] || 0),
+      pagingStartIndex: pagingInfo.start,
+      pagingEndIndex: pagingInfo.end,
+      pagingTotalCount: pagingInfo.total,
+      pagingText: pagingInfo.text,
       noDataVisible,
       rowSignature: rowTexts.slice(0, 8).join(" || ").slice(0, 600),
     };
@@ -6151,6 +7529,10 @@ async function getShipmentGridState(page, poNo, shipmentScanAction = "Remove/Cha
     headerSelected: false,
     matchedPoRowCount: 0,
     packagesSelectedCount: 0,
+    pagingStartIndex: 0,
+    pagingEndIndex: 0,
+    pagingTotalCount: 0,
+    pagingText: "",
     noDataVisible: false,
     rowSignature: "",
   }));
@@ -6443,7 +7825,16 @@ async function dismissVisibleMessageDialog(page) {
   const okVisible = await okButton.isVisible().catch(() => false);
   if (okVisible) {
     await okButton.click().catch(() => {});
-    await dialog.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+    const hidden = await dialog.waitFor({ state: "hidden", timeout: 5000 })
+      .then(() => true)
+      .catch(() => false);
+    if (!hidden && await dialog.isVisible().catch(() => false)) {
+      log("Visible message dialog did not close after OK click.", {
+        dialogId: dialogInfo.id,
+        text: dialogInfo.text,
+      });
+      return false;
+    }
     log("Dismissed visible message dialog.", {
       dialogId: dialogInfo.id,
       text: dialogInfo.text,
@@ -6455,7 +7846,16 @@ async function dismissVisibleMessageDialog(page) {
   const closeVisible = await closeTool.isVisible().catch(() => false);
   if (closeVisible) {
     await closeTool.click().catch(() => {});
-    await dialog.waitFor({ state: "hidden", timeout: 5000 }).catch(() => {});
+    const hidden = await dialog.waitFor({ state: "hidden", timeout: 5000 })
+      .then(() => true)
+      .catch(() => false);
+    if (!hidden && await dialog.isVisible().catch(() => false)) {
+      log("Visible message dialog did not close after close-tool click.", {
+        dialogId: dialogInfo.id,
+        text: dialogInfo.text,
+      });
+      return false;
+    }
     log("Closed visible message dialog with close tool.", {
       dialogId: dialogInfo.id,
       text: dialogInfo.text,
@@ -7164,6 +8564,27 @@ function countCreateShipmentPreviewPdfSkipped(createShipmentResults) {
     }).length;
 }
 
+function getShippingFileResponseStatus(result) {
+  if (result?.ok) {
+    return 200;
+  }
+
+  return hasShippingFileBusinessProgress(result) ? 200 : 500;
+}
+
+function hasShippingFileBusinessProgress(result) {
+  if (!result || typeof result !== "object") {
+    return false;
+  }
+
+  return Number(result.completedPoCount || 0) > 0
+    || Number(result.completedCreateShipmentCount || 0) > 0
+    || Number(result.previewPdfDownloadedCount || 0) > 0
+    || Number(result.shipping2BulkUpdatedRowCount || 0) > 0
+    || Number(result.releasedBulkUpdatedRowCount || 0) > 0
+    || Boolean(result.shipping2BulkSaved || result.releasedBulkSaved);
+}
+
 function formatShippingFailureDetail(type, item) {
   const rawReason = item?.error || item?.failureReason || "";
   const reason = formatReadableShippingFailureReason(rawReason) || "未返回具体错误。";
@@ -7622,7 +9043,9 @@ function extractIssueDateValue(row) {
     "Issue Date",
     "issue date",
     "PODD Date",
+    "PODD DATE",
     "PODD  Date",
+    "podd date",
     "PODD",
     "Date",
     "date",
@@ -7643,7 +9066,7 @@ function extractIssueDateValue(row) {
   return dateKey ? String(row[dateKey] ?? "").trim() : "";
 }
 
-function extractInvoiceNumberValue(row, options = {}) {
+function extractInvoiceNumberValue(row) {
   if (!row || typeof row !== "object") {
     return "";
   }
@@ -7654,6 +9077,9 @@ function extractInvoiceNumberValue(row, options = {}) {
     "Invoice No",
     "Invoice No.",
     "invoice no",
+    "Inv Number",
+    "inv number",
+    "INV NUMBER",
     "Invoice",
   ];
   for (const key of preferredKeys) {
@@ -7667,8 +9093,9 @@ function extractInvoiceNumberValue(row, options = {}) {
     const normalizedKey = normalizeHeaderName(key);
     return normalizedKey === "invoicenumber"
       || normalizedKey === "invoiceno"
+      || normalizedKey === "invnumber"
       || normalizedKey === "invoice"
-      || (options?.isXinlongtaiWorkbook && normalizedKey === "invnumber");
+      || normalizedKey === "invno";
   });
   return invoiceKey ? String(row[invoiceKey] ?? "").trim() : "";
 }

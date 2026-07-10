@@ -6,28 +6,22 @@ export function createLocalWorkbookRouteHandler(deps, options) {
     const body = await deps.readJsonBody(req);
     deps.authorize(req, body);
 
-    const activeRun = deps.getActiveRun();
-    if (activeRun) {
-      deps.sendJson(res, 409, {
-        ok: false,
-        message: "Executor is busy with another run.",
-        activeRun,
-      });
-      return;
-    }
-
     const rows = deps.extractRowsFromWorkbookPayload(body);
     const runOptions = deps.normalizeRunOptions(body);
     const inputFileName = deps.normalizeUploadFileName(body);
     const startedAt = new Date().toISOString();
-
-    deps.setActiveRun({
+    const moduleId = options.moduleDefinition.id;
+    const runId = typeof deps.createRunId === "function"
+      ? deps.createRunId(moduleId)
+      : `${moduleId}-${Date.now().toString(36)}`;
+    const activeRun = registerRun(deps, {
+      runId,
       startedAt,
       totalRows: rows.length,
       browser: runOptions.browser,
       inputFileName,
       inputMode: "local-file",
-      moduleId: options.moduleDefinition.id,
+      moduleId,
     });
 
     try {
@@ -37,15 +31,17 @@ export function createLocalWorkbookRouteHandler(deps, options) {
         rows,
         runOptions,
         startedAt,
+        activeRun,
       });
-      result.moduleId = options.moduleDefinition.id;
+      result.runId = activeRun.runId;
+      result.moduleId = moduleId;
       result.inputFileName = inputFileName;
       result.inputMode = "local-file";
 
       const artifactRows = typeof options.buildArtifactRows === "function"
         ? options.buildArtifactRows({ result, rows })
         : rows;
-      result.artifacts = await deps.persistRunArtifacts(result, artifactRows);
+      result.artifacts = await deps.persistRunArtifacts(result, artifactRows, activeRun.runId);
 
       deps.setLastRun(options.buildLastRun({
         result,
@@ -55,16 +51,33 @@ export function createLocalWorkbookRouteHandler(deps, options) {
 
       deps.sendJson(res, result.ok ? 200 : 500, result);
     } finally {
-      deps.setActiveRun(null);
+      unregisterRun(deps, activeRun.runId);
     }
   };
+}
+
+function registerRun(deps, run) {
+  const activeRun = typeof deps.registerActiveRun === "function"
+    ? deps.registerActiveRun(run)
+    : deps.setActiveRun(run);
+  if (!activeRun) {
+    throw new Error("Failed to register automation run.");
+  }
+  return activeRun;
+}
+
+function unregisterRun(deps, runId) {
+  if (typeof deps.unregisterActiveRun === "function") {
+    deps.unregisterActiveRun(runId);
+    return;
+  }
+  deps.setActiveRun(null);
 }
 
 function assertDeps(deps) {
   const required = [
     "authorize",
     "extractRowsFromWorkbookPayload",
-    "getActiveRun",
     "normalizeRunOptions",
     "normalizeUploadFileName",
     "persistRunArtifacts",

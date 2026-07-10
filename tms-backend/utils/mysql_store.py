@@ -173,6 +173,15 @@ DEFAULT_TOS_MODULES: tuple[dict[str, Any], ...] = (
         "page_path": "/web-automation/scenarios/packing-list-auto-download",
     },
     {
+        "module_id": "dispatch-automation",
+        "owner_key": "jessica",
+        "owner_name": "Jessica",
+        "module_name": "Dispatch 自动化",
+        "module_name_en": "Dispatch Automation",
+        "module_type": "browser-automation",
+        "page_path": "/web-automation/scenarios/dispatch-automation",
+    },
+    {
         "module_id": "sophia-tina",
         "owner_key": "sophia",
         "owner_name": "Sophia",
