@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.37",
+    "version": "1.0.0-beta.3.37",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.37",
+    "description": "Release v1.0.0-beta.3.37. Channel: beta.3. Commit: e9e39c68e2bcac346d00e84d1066c81bb1a4580f. Release notes: 修复 Ticket 登录后浏览器异常关闭."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.37-fixed-ticket-owner-browser-session",
     "version": "1.0.0-beta.3.37",
     "releaseDate": "2026-07-10",

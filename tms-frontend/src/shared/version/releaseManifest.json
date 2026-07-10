@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.36",
-  "tag": "v1.0.0-beta.3.36",
-  "gitSha": "8ce80261627740881c1306500b50c68c692c2108",
+  "version": "1.0.0-beta.3.37",
+  "tag": "v1.0.0-beta.3.37",
+  "gitSha": "e9e39c68e2bcac346d00e84d1066c81bb1a4580f",
   "releaseDate": "2026-07-10",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.36",
+    "version": "1.0.0-beta.3.37",
     "date": "2026-07-10",
-    "noticeId": "2026-07-10-v1.0.0-beta.3.36",
+    "noticeId": "2026-07-10-v1.0.0-beta.3.37",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "修复 Shipping 模块包解压兼容"
+      "修复 Ticket 登录后浏览器异常关闭"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.36",
-    "version": "1.0.0-beta.3.36",
+    "noticeId": "v1.0.0-beta.3.37",
+    "version": "1.0.0-beta.3.37",
     "releaseDate": "2026-07-10",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "修复 Shipping 模块包解压兼容"
+          "修复 Ticket 登录后浏览器异常关闭"
         ]
       }
     ]
