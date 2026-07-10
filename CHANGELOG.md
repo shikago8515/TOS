@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.44](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.43...v1.0.0-beta.3.44) (2026-07-10)
+
+### Bug Fixes
+
+* 修复 Packing List 货描缺失定位 ([01cc869](http://172.16.48.208:3001/luenthai-ai/TOS/commit/01cc8699c4ae385611a3bd274ef2f18c32734592))
+
 ## [1.0.0-beta.3.43](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.42...v1.0.0-beta.3.43) (2026-07-10)
 
 ### Bug Fixes

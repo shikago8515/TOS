@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.44",
+    "version": "1.0.0-beta.3.44",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.44",
+    "description": "Release v1.0.0-beta.3.44. Channel: beta.3. Commit: 9549a67c7f03a4c6f1d1d012199ac253f95975a7. Release notes: 修复 Packing List 货描缺失定位."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.43",
     "version": "1.0.0-beta.3.43",
     "releaseDate": "2026-07-10",
