@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.45",
+    "version": "1.0.0-beta.3.45",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.45",
+    "description": "Release v1.0.0-beta.3.45. Channel: beta.3. Commit: 2f8bb61d4ce3e31176e03ac483a3be5fed163297. Release notes: 增强批量自动化幂等执行与PDF下载；稳定箱单批量审批下载."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.45-improved-idempotent-pdf-workflows",
     "version": "1.0.0-beta.3.45",
     "releaseDate": "2026-07-10",

@@ -1,3 +1,10 @@
+## [1.0.0-beta.3.45](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.44...v1.0.0-beta.3.45) (2026-07-10)
+
+### Bug Fixes
+
+* 增强批量自动化幂等执行与PDF下载 ([b1c2622](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b1c2622cda49ca67f86314544aac2b62055d0f0d))
+* 稳定箱单批量审批下载 ([b85383c](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b85383c0df9a538abc06eda07526353f41971cc0))
+
 ## [1.0.0-beta.3.44](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.43...v1.0.0-beta.3.44) (2026-07-10)
 
 ### Bug Fixes
