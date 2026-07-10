@@ -68,6 +68,7 @@ const SHIPMENT_TRANSIENT_DIALOG_WAIT_MS = 1500;
 const XINLONGTAI_PREVIEW_PDF_WAIT_MS = 20000;
 const CREATE_SHIPMENT_GRID_WAIT_MS = 20000;
 const CREATE_SHIPMENT_GRID_NO_DATA_THRESHOLD_MS = 8000;
+const CREATE_SHIPMENT_ORIGIN_DECLARATION_FILL_ATTEMPTS = 3;
 const CREATE_SHIPMENT_PREVIEW_PDF_DOWNLOAD_ATTEMPTS = 3;
 const CREATE_SHIPMENT_PREVIEW_PDF_FETCH_ATTEMPTS = 2;
 const SHIPMENT_GRID_SELECT_ALL_MENU_TIMEOUT_MS = 3500;
@@ -6468,19 +6469,22 @@ async function applyCreateShipmentOriginDeclaration(page, createShipmentBatch) {
   }
 
   const declarationText = buildOriginDeclarationText(remark);
-  const statementTextarea = await resolveStatementOnOriginTextarea(page);
-  const notesTextarea = page.locator("textarea[name=\"PackingManifest_notes\"]").first();
-
-  await fillCreateShipmentTextarea(statementTextarea, declarationText, "Statement On Origin");
-  await fillCreateShipmentTextarea(notesTextarea, declarationText, "Packing List Notes");
-  await page.waitForTimeout(200).catch(() => {});
+  const fillResult = await fillAndVerifyCreateShipmentOriginDeclaration(
+    page,
+    declarationText,
+    {
+      changeEquipmentId,
+      poNo: decision.poNo || "",
+    },
+  );
 
   log("Applied Create Shipment origin declaration.", {
     changeEquipmentId,
     poNo: decision.poNo || "",
     remark,
-    statementOnOriginFilled: true,
-    packingListNotesFilled: true,
+    statementOnOriginFilled: fillResult.statementOnOriginFilled,
+    packingListNotesFilled: fillResult.packingListNotesFilled,
+    fillAttempts: fillResult.attempts,
     source: decision.source || "",
   });
 
@@ -6491,6 +6495,74 @@ async function applyCreateShipmentOriginDeclaration(page, createShipmentBatch) {
     remark,
     text: declarationText,
     source: decision.source || "",
+    statementOnOriginFilled: fillResult.statementOnOriginFilled,
+    packingListNotesFilled: fillResult.packingListNotesFilled,
+    fillAttempts: fillResult.attempts,
+  };
+}
+
+async function fillAndVerifyCreateShipmentOriginDeclaration(page, value, context = {}) {
+  const expectedValue = String(value || "");
+  let verification = {
+    statementOnOriginFilled: false,
+    packingListNotesFilled: false,
+  };
+
+  for (let attempt = 1; attempt <= CREATE_SHIPMENT_ORIGIN_DECLARATION_FILL_ATTEMPTS; attempt += 1) {
+    const statementTextarea = await resolveStatementOnOriginTextarea(page);
+    const notesTextarea = page.locator("textarea[name=\"PackingManifest_notes\"]").first();
+
+    await fillCreateShipmentTextarea(statementTextarea, expectedValue, "Statement On Origin");
+    await page.waitForTimeout(120).catch(() => {});
+    await fillCreateShipmentTextarea(notesTextarea, expectedValue, "Packing List Notes");
+    await page.waitForTimeout(250).catch(() => {});
+
+    verification = await readCreateShipmentOriginDeclarationState(page, expectedValue);
+    if (verification.statementOnOriginFilled && verification.packingListNotesFilled) {
+      await page.waitForTimeout(250).catch(() => {});
+      const stableVerification = await readCreateShipmentOriginDeclarationState(page, expectedValue);
+      if (stableVerification.statementOnOriginFilled && stableVerification.packingListNotesFilled) {
+        return {
+          ...stableVerification,
+          attempts: attempt,
+        };
+      }
+      verification = stableVerification;
+    }
+
+    log("Create Shipment origin declaration verification failed; retrying.", {
+      changeEquipmentId: String(context?.changeEquipmentId || ""),
+      poNo: String(context?.poNo || ""),
+      attempt,
+      maxAttempts: CREATE_SHIPMENT_ORIGIN_DECLARATION_FILL_ATTEMPTS,
+      statementOnOriginFilled: verification.statementOnOriginFilled,
+      packingListNotesFilled: verification.packingListNotesFilled,
+    });
+  }
+
+  const missingFields = [];
+  if (!verification.statementOnOriginFilled) {
+    missingFields.push("Statement On Origin");
+  }
+  if (!verification.packingListNotesFilled) {
+    missingFields.push("Packing List Notes");
+  }
+  const poLabel = String(context?.poNo || "").trim();
+  throw new Error(
+    `Create Shipment${poLabel ? ` PO ${poLabel}` : ""}: ${missingFields.join(" / ")} 未保存完整 remark 声明，已重试 ${CREATE_SHIPMENT_ORIGIN_DECLARATION_FILL_ATTEMPTS} 次。`,
+  );
+}
+
+async function readCreateShipmentOriginDeclarationState(page, expectedValue) {
+  const statementTextarea = await resolveStatementOnOriginTextarea(page);
+  const notesTextarea = page.locator("textarea[name=\"PackingManifest_notes\"]").first();
+  const [statementValue, notesValue] = await Promise.all([
+    statementTextarea.inputValue().catch(() => ""),
+    notesTextarea.inputValue().catch(() => ""),
+  ]);
+  return {
+    statementOnOriginFilled: statementValue === expectedValue,
+    packingListNotesFilled: notesValue === expectedValue,
   };
 }
 
@@ -6524,12 +6596,13 @@ function escapeCssAttributeValue(value) {
 async function fillCreateShipmentTextarea(locator, value, label) {
   await locator.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
   await locator.scrollIntoViewIfNeeded().catch(() => {});
+  await locator.focus();
   await locator.fill(String(value || ""));
   await locator.evaluate((node) => {
     node.dispatchEvent(new Event("input", { bubbles: true }));
     node.dispatchEvent(new Event("change", { bubbles: true }));
-    node.dispatchEvent(new Event("blur", { bubbles: true }));
-  }).catch(() => {});
+    node.blur();
+  });
   log(`Filled ${label}.`);
 }
 
@@ -6785,7 +6858,16 @@ async function downloadCreateShipmentPreviewPdfFromToolbar(page, createShipmentB
   const viewPdfItem = await openCreateShipmentPreviewViewPdfMenuItem(page);
   const popupPromise = page.waitForEvent("popup", { timeout: 10000 }).catch(() => null);
   await viewPdfItem.click({ timeout: Math.min(config.navigationTimeoutMs, 8000) });
-  popup = await popupPromise;
+  const firstPdfSurface = await Promise.race([
+    waitForCreateShipmentPreviewPdfFrame(page, createShipmentBatch, {
+      allowPageUrlFallback: false,
+      timeoutMs: 3000,
+    }).then((pdfInfo) => (pdfInfo ? { pdfInfo } : null)).catch(() => null),
+    pdfResponsePromise.then((response) => (response ? { response } : null)),
+    popupPromise.then((candidate) => (candidate ? { popup: candidate } : null)),
+    delayMs(3500).then(() => null),
+  ]);
+  popup = firstPdfSurface?.popup || null;
   if (popup) {
     await popup.waitForLoadState("domcontentloaded", { timeout: config.navigationTimeoutMs }).catch(() => {});
   }
@@ -6793,9 +6875,33 @@ async function downloadCreateShipmentPreviewPdfFromToolbar(page, createShipmentB
     ? popup.waitForEvent("download", { timeout: XINLONGTAI_PREVIEW_PDF_WAIT_MS }).catch(() => null)
     : Promise.resolve(null);
 
-  const response = await Promise.race([
+  if (firstPdfSurface?.pdfInfo?.pdfUrl) {
+    const modalResult = await fetchAndSaveCreateShipmentPreviewPdf({
+      context,
+      fileName,
+      filePath,
+      pdfUrl: firstPdfSurface.pdfInfo.pdfUrl,
+      referer: originalUrl,
+      downloadAttempt,
+      source: "preview-modal-iframe-request",
+    }).catch((error) => {
+      log("Create Shipment Preview modal iframe request failed; continuing with viewer fallbacks.", {
+        changeEquipmentId,
+        poNos: createShipmentBatch?.poNos || [],
+        pdfUrl: firstPdfSurface.pdfInfo.pdfUrl,
+        error: error instanceof Error ? error.message : String(error || ""),
+      });
+      return null;
+    });
+    if (modalResult) {
+      await closeCreateShipmentPreviewPopup(page, popup, originalUrl);
+      return modalResult;
+    }
+  }
+
+  const response = firstPdfSurface?.response || await Promise.race([
     pdfResponsePromise,
-    delayMs(6000).then(() => null),
+    delayMs(2500).then(() => null),
   ]);
   if (response) {
     const responseUrl = response.url();
@@ -6940,7 +7046,12 @@ async function isCreateShipmentPreviewDetailPage(page) {
 
 async function waitForCreateShipmentPreviewPdfFrame(page, createShipmentBatch, options = {}) {
   const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
-  const timeoutMs = Math.min(config.navigationTimeoutMs, XINLONGTAI_PREVIEW_PDF_WAIT_MS);
+  const requestedTimeoutMs = Number(options?.timeoutMs || 0);
+  const timeoutMs = Math.max(250, Math.min(
+    requestedTimeoutMs > 0 ? requestedTimeoutMs : XINLONGTAI_PREVIEW_PDF_WAIT_MS,
+    config.navigationTimeoutMs,
+    XINLONGTAI_PREVIEW_PDF_WAIT_MS,
+  ));
   const startedAt = Date.now();
   const allowPageUrlFallback = options?.allowPageUrlFallback !== false;
 

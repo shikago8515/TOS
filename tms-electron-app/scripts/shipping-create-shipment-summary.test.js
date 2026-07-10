@@ -66,6 +66,55 @@ test('Xinlongtai advances immediately when the equipment update success notice a
   assert.match(applySection, /waitedMs: Date\.now\(\) - startedAt/)
 })
 
+test('Xinlongtai verifies both remark textareas before opening Preview', () => {
+  const applySection = getFunctionSection(
+    'applyCreateShipmentOriginDeclaration',
+    'fillAndVerifyCreateShipmentOriginDeclaration',
+  )
+  const verificationSection = getFunctionSection(
+    'fillAndVerifyCreateShipmentOriginDeclaration',
+    'readCreateShipmentOriginDeclarationState',
+  )
+  const stateSection = getFunctionSection(
+    'readCreateShipmentOriginDeclarationState',
+    'resolveStatementOnOriginTextarea',
+  )
+  const fillSection = getFunctionSection(
+    'fillCreateShipmentTextarea',
+    'resolveCreateShipmentOriginDeclarationDecision',
+  )
+
+  assert.match(applySection, /fillAndVerifyCreateShipmentOriginDeclaration/)
+  assert.match(verificationSection, /CREATE_SHIPMENT_ORIGIN_DECLARATION_FILL_ATTEMPTS/)
+  assert.match(verificationSection, /stableVerification/)
+  assert.match(verificationSection, /Statement On Origin/)
+  assert.match(verificationSection, /Packing List Notes/)
+  assert.match(stateSection, /statementTextarea\.inputValue\(\)/)
+  assert.match(stateSection, /notesTextarea\.inputValue\(\)/)
+  assert.match(fillSection, /await locator\.focus\(\)/)
+  assert.match(fillSection, /node\.blur\(\)/)
+  assert.doesNotMatch(fillSection, /dispatchEvent\(new Event\("blur"/)
+})
+
+test('Xinlongtai saves a visible Preview PDF modal without waiting for a popup timeout', () => {
+  const downloadSection = getFunctionSection(
+    'downloadCreateShipmentPreviewPdfFromToolbar',
+    'openCreateShipmentPreviewPdfModalFromDetailPageIfNeeded',
+  )
+  const frameSection = getFunctionSection(
+    'waitForCreateShipmentPreviewPdfFrame',
+    'deriveCreateShipmentPreviewPdfUrlFromPage',
+  )
+
+  assert.match(downloadSection, /const firstPdfSurface = await Promise\.race\(\[/)
+  assert.match(downloadSection, /waitForCreateShipmentPreviewPdfFrame\(page, createShipmentBatch/)
+  assert.match(downloadSection, /timeoutMs: 3000/)
+  assert.match(downloadSection, /source: "preview-modal-iframe-request"/)
+  assert.match(downloadSection, /delayMs\(2500\)/)
+  assert.doesNotMatch(downloadSection, /popup = await popupPromise/)
+  assert.match(frameSection, /requestedTimeoutMs = Number\(options\?\.timeoutMs/)
+})
+
 function getFunctionSection(startName, nextName) {
   const start = serverSource.indexOf(`async function ${startName}`)
   const end = serverSource.indexOf(`async function ${nextName}`, start + 1)
