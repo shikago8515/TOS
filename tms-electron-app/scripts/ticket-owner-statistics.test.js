@@ -65,6 +65,10 @@ test('ticket owner Task Center route opens directly from Shell-home', async () =
   let currentUrl = shellHomeUrl
   const events = []
   const page = {
+    evaluate: async (_callback, nextHash) => {
+      events.push(`hash:${nextHash}`)
+      currentUrl = `${shellHomeUrl.split('#')[0]}${nextHash}`
+    },
     frames: () => [],
     goto: async (url) => {
       events.push(`goto:${url}`)
@@ -85,13 +89,110 @@ test('ticket owner Task Center route opens directly from Shell-home', async () =
 
   await openTaskCenter(page, 12000)
 
-  assert.equal(events[0], `goto:${expectedUrl}`)
+  assert.equal(events[0], `hash:${new URL(expectedUrl).hash}`)
+  assert.equal(events.some((event) => event.startsWith('goto:')), false)
   assert.equal(events.some((event) => event.includes('#__tile32')), false)
+})
+
+test('closed browser targets are recognized for authenticated session recovery', async () => {
+  const { isBrowserTargetClosedError } = await import(
+    pathToFileURL(path.join(appRoot, 'shared', 'browser-session-recovery.mjs')).href
+  )
+
+  assert.equal(isBrowserTargetClosedError(new Error('page.goto: Target page, context or browser has been closed')), true)
+  assert.equal(isBrowserTargetClosedError(new Error('Task Center did not become ready')), false)
+})
+
+test('authenticated session recovery creates a replacement page in a live context', async () => {
+  const { recoverAuthenticatedBrowserSession } = await import(
+    pathToFileURL(path.join(appRoot, 'shared', 'browser-session-recovery.mjs')).href
+  )
+  const events = []
+  const startUrl = 'https://example.test/site?siteId=test-site#Shell-home'
+  let currentUrl = 'about:blank'
+  const replacementPage = {
+    bringToFront: async () => events.push('front'),
+    goto: async (url) => {
+      events.push(`goto:${url}`)
+      currentUrl = url
+    },
+    setDefaultNavigationTimeout: (value) => events.push(`navigation-timeout:${value}`),
+    setDefaultTimeout: (value) => events.push(`timeout:${value}`),
+    url: () => currentUrl,
+  }
+  const context = {
+    newPage: async () => replacementPage,
+    pages: () => [],
+  }
+  const browser = { isConnected: () => true }
+  const engine = { launch: async () => { throw new Error('must not relaunch') } }
+
+  const recovered = await recoverAuthenticatedBrowserSession({
+    engine,
+    browser,
+    context,
+    page: { isClosed: () => true },
+    browserLaunchOptions: {},
+    storageState: { cookies: [] },
+    startUrl,
+    navigationTimeoutMs: 45000,
+  })
+
+  assert.equal(recovered.mode, 'existing-context')
+  assert.equal(recovered.page, replacementPage)
+  assert.equal(events.includes(`goto:${startUrl}`), true)
+  assert.equal(events.includes('front'), true)
+})
+
+test('authenticated session recovery relaunches a disconnected browser with saved storage', async () => {
+  const { recoverAuthenticatedBrowserSession } = await import(
+    pathToFileURL(path.join(appRoot, 'shared', 'browser-session-recovery.mjs')).href
+  )
+  const storageState = { cookies: [{ name: 'session', value: 'saved', domain: 'example.test', path: '/' }] }
+  const events = []
+  let currentUrl = 'about:blank'
+  const replacementPage = {
+    bringToFront: async () => events.push('front'),
+    goto: async (url) => { currentUrl = url },
+    setDefaultNavigationTimeout: () => {},
+    setDefaultTimeout: () => {},
+    url: () => currentUrl,
+  }
+  const replacementContext = {
+    newPage: async () => replacementPage,
+  }
+  const replacementBrowser = {
+    newContext: async (options) => {
+      events.push(options)
+      return replacementContext
+    },
+  }
+  const engine = {
+    launch: async () => replacementBrowser,
+  }
+
+  const recovered = await recoverAuthenticatedBrowserSession({
+    engine,
+    browser: { isConnected: () => false, close: async () => {} },
+    context: { close: async () => {} },
+    page: { isClosed: () => true },
+    browserLaunchOptions: { channel: 'msedge' },
+    storageState,
+    startUrl: 'https://example.test/site#Shell-home',
+    navigationTimeoutMs: 45000,
+  })
+
+  assert.equal(recovered.mode, 'relaunched-browser')
+  assert.deepEqual(events[0].storageState, storageState)
+  assert.equal(currentUrl, 'https://example.test/site#Shell-home')
 })
 
 test('failed ticket owner collection keeps the browser inspection path enabled', () => {
   const serverSource = fs.readFileSync(path.join(appRoot, 'server.mjs'), 'utf8')
   assert.match(serverSource, /const finalOk = loginSuccess && workflowOk;\s+runFailed = !finalOk;/)
+  assert.match(serverSource, /recoverAuthenticatedBrowserSession\(\{/)
+  assert.match(serverSource, /retainFailedBrowserSession\(\{ browser, context, page \}\)/)
+  assert.doesNotMatch(serverSource, /await pageWait\(page, keepOpenMs\)/)
 })
 
 function buildFailedLoginResult() {

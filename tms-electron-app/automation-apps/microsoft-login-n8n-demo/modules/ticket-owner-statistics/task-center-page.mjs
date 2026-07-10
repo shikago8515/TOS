@@ -31,6 +31,7 @@ import {
   applyTicketOwnerExcelLookups,
   enrichTicketOwnerRowsWithExcelLookups,
 } from "./excel-lookups.mjs";
+import { isBrowserTargetClosedError } from "../../shared/browser-session-recovery.mjs";
 
 const TASK_CENTER_TILE_SELECTORS = [
   "#__tile32",
@@ -682,6 +683,9 @@ function collectSourceHits(source, needles) {
 }
 
 export async function openTaskCenter(page, timeoutMs) {
+  if (page.isClosed?.()) {
+    throw new Error("Target page was closed while opening Task Center.");
+  }
   if (page.url().includes("taskcenter-display")) {
     if (isTaskCenterDetailUrl(page.url())) {
       return false;
@@ -693,10 +697,7 @@ export async function openTaskCenter(page, timeoutMs) {
 
   const targetUrl = buildTaskCenterUrl(page.url());
   if (targetUrl) {
-    await page.goto(targetUrl, {
-      waitUntil: "domcontentloaded",
-      timeout: normalizeBrowserPageTimeoutMs(timeoutMs),
-    });
+    await navigateToTaskCenterRoute(page, targetUrl, timeoutMs);
   } else {
     await waitForAny(page, TASK_CENTER_TILE_SELECTORS, timeoutMs);
     const clicked = await clickTaskCenterTile(page);
@@ -2019,6 +2020,33 @@ async function restoreTaskCenter(page, openInApp, taskCenterUrl, timeoutMs) {
   await waitForTaskCenterReady(page, timeoutMs);
 }
 
+async function navigateToTaskCenterRoute(page, targetUrl, timeoutMs) {
+  const currentUrl = parseUrl(page.url());
+  const nextUrl = parseUrl(targetUrl);
+  const canUseShellHashNavigation = Boolean(
+    currentUrl &&
+    nextUrl &&
+    currentUrl.origin === nextUrl.origin &&
+    currentUrl.pathname === nextUrl.pathname &&
+    currentUrl.search === nextUrl.search &&
+    nextUrl.hash
+  );
+
+  if (canUseShellHashNavigation) {
+    await page.evaluate((nextHash) => {
+      window.location.hash = nextHash;
+    }, nextUrl.hash);
+    await pageWait(page, 250);
+    return "shell-hash";
+  }
+
+  await page.goto(targetUrl, {
+    waitUntil: "domcontentloaded",
+    timeout: normalizeBrowserPageTimeoutMs(timeoutMs),
+  });
+  return "page-goto";
+}
+
 async function recoverTaskCenter(page, taskCenterUrl, timeoutMs) {
   for (const candidate of page.context().pages()) {
     if (candidate !== page && !candidate.isClosed()) {
@@ -2318,6 +2346,9 @@ async function waitFor(predicate, timeoutMs, intervalMs) {
         return true;
       }
     } catch (error) {
+      if (isBrowserTargetClosedError(error)) {
+        throw error;
+      }
       lastError = error;
     }
     await pageWait(null, intervalMs);

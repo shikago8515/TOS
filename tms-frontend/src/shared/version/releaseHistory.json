@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.37-fixed-ticket-owner-browser-session",
+    "version": "1.0.0-beta.3.37",
+    "releaseDate": "2026-07-10",
+    "category": "fixed",
+    "pageName": "统计 ticket 归属 自动化",
+    "pagePath": "/web-automation/scenarios/ticket-owner-statistics",
+    "title": "修复登录后浏览器异常关闭",
+    "description": "Task Center 改为在 SAP Shell 内同页切换；登录后的 page、context 或 browser 意外失效时自动复用认证状态恢复一次。账号或密码错误时保留当前浏览器窗口，直到用户关闭或开始下一次执行，不再定时自动关闭。"
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.36",
     "version": "1.0.0-beta.3.36",
     "releaseDate": "2026-07-10",

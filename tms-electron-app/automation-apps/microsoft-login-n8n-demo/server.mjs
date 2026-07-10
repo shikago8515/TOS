@@ -12,6 +12,10 @@ import {
   createTicketOwnerStatisticsHandler,
   moduleDefinition as ticketOwnerStatisticsModule,
 } from "./modules/ticket-owner-statistics/index.mjs";
+import {
+  isBrowserTargetClosedError,
+  recoverAuthenticatedBrowserSession,
+} from "./shared/browser-session-recovery.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -65,6 +69,7 @@ await ensureRuntimeFiles();
 const config = await loadConfig();
 
 const activeRuns = new Map();
+const retainedBrowserSessions = new Set();
 let lastRun = null;
 
 const moduleRouteHandlers = new Map();
@@ -698,6 +703,7 @@ async function runLogin(rows, options) {
   let browser;
   let context;
   let page;
+  let authenticatedStorageState = null;
   let runFailed = false;
   const workflowMode = String(options.workflowMode || "task-center-po-decisions");
   const workflowTitle = String(options.workflowLabel || (
@@ -725,6 +731,7 @@ async function runLogin(rows, options) {
   };
 
   try {
+    await closeRetainedBrowserSessions("next-run");
     browser = await engine.launch(browserLaunchOptions);
     context = await browser.newContext({
       viewport: null,
@@ -768,6 +775,9 @@ async function runLogin(rows, options) {
 
     const loginState = await capturePageState(page);
     const loginSuccess = detectLoginSuccess(loginState);
+    if (loginSuccess) {
+      authenticatedStorageState = await context.storageState().catch(() => null);
+    }
 
     let taskCenter = null;
     let workflowResult = null;
@@ -775,7 +785,38 @@ async function runLogin(rows, options) {
       await showRunBadge(`登录完成，正在执行 ${workflowTitle}`, {
         phase: "workflow",
       });
-      workflowResult = await options.afterLogin(page, options);
+      try {
+        workflowResult = await options.afterLogin(page, options);
+      } catch (error) {
+        if (!isBrowserTargetClosedError(error)) {
+          throw error;
+        }
+        log("The authenticated browser target closed unexpectedly. Recovering once.", {
+          message: error.message || String(error),
+          finalUrl: loginState.url,
+        });
+        const recovered = await recoverAuthenticatedBrowserSession({
+          engine,
+          browser,
+          context,
+          page,
+          browserLaunchOptions,
+          storageState: authenticatedStorageState,
+          startUrl: loginState.url,
+          navigationTimeoutMs: options.navigationTimeoutMs,
+        });
+        browser = recovered.browser;
+        context = recovered.context;
+        page = recovered.page;
+        await showRunBadge(`浏览器会话已恢复，正在重新执行 ${workflowTitle}`, {
+          phase: "browser-recovery",
+          recoveryMode: recovered.mode,
+        });
+        workflowResult = await options.afterLogin(page, {
+          ...options,
+          browserRecoveryAttempt: 1,
+        });
+      }
     } else if (loginSuccess && workflowMode !== "login-only") {
       await showRunBadge("登录完成，正在执行 Task Center PO 处理", {
         phase: "task-center",
@@ -816,7 +857,7 @@ async function runLogin(rows, options) {
       workflowLabel: options.workflowLabel || "",
       message: loginSuccess
         ? options.successMessage || "Microsoft login completed successfully."
-        : "Microsoft login did not reach a confirmed signed-in state.",
+        : buildLoginFailureMessage(loginState),
     };
   } catch (error) {
     runFailed = true;
@@ -842,21 +883,63 @@ async function runLogin(rows, options) {
       message: error.message || "Login run failed.",
     };
   } finally {
+    let retained = false;
     if (runFailed) {
       const keepOpenMs = Math.max(0, Number(options.keepBrowserOpenOnErrorMs || 0));
-      if (keepOpenMs > 0 && !isPageClosed(page)) {
+      if (keepOpenMs > 0 && !isPageClosed(page) && isBrowserConnected(browser)) {
         await page.bringToFront().catch(() => {});
-        log("Keeping browser open after error for inspection.", {
-          keepOpenMs,
+        retained = retainFailedBrowserSession({ browser, context, page });
+        log("Browser retained after error until the user closes it or starts the next run.", {
           currentUrl: page?.url?.() || "",
           currentTitle: await safeTitle(page),
         });
-        await pageWait(page, keepOpenMs);
       }
     }
-    await context?.close().catch(() => {});
-    await browser?.close().catch(() => {});
+    if (!retained) {
+      await context?.close().catch(() => {});
+      await browser?.close().catch(() => {});
+    }
   }
+}
+
+function buildLoginFailureMessage(pageState) {
+  const visibleError = String(pageState?.visibleError || "").trim();
+  if (visibleError) {
+    return `登录未成功：${visibleError}`;
+  }
+  return "登录未到达确认成功状态，浏览器已保留，请检查页面提示后修正账号或密码。";
+}
+
+function isBrowserConnected(browser) {
+  try {
+    return Boolean(browser?.isConnected?.());
+  } catch {
+    return false;
+  }
+}
+
+function retainFailedBrowserSession(session) {
+  if (!session?.browser || !session?.context || isPageClosed(session.page)) {
+    return false;
+  }
+  retainedBrowserSessions.add(session);
+  session.browser.once?.("disconnected", () => {
+    retainedBrowserSessions.delete(session);
+  });
+  return true;
+}
+
+async function closeRetainedBrowserSessions(reason) {
+  const sessions = Array.from(retainedBrowserSessions);
+  retainedBrowserSessions.clear();
+  if (!sessions.length) {
+    return;
+  }
+  log("Closing retained browser sessions.", { reason, count: sessions.length });
+  await Promise.allSettled(sessions.map(async (session) => {
+    await session.context?.close().catch(() => {});
+    await session.browser?.close().catch(() => {});
+  }));
 }
 
 async function fillMicrosoftLogin(page, username, password, options) {
@@ -3413,6 +3496,7 @@ function buildHealthPayload() {
     activeRun: activeRunList[0] || null,
     activeRuns: activeRunList,
     activeRunCount: activeRunList.length,
+    retainedBrowserCount: retainedBrowserSessions.size,
     lastRun,
     dataDir: runtimeDataRoot,
     runtimeConfigPath,
@@ -3624,5 +3708,8 @@ function log(message, meta) {
 
 async function shutdown() {
   log("Shutting down Microsoft login executor.");
-  server.close(() => process.exit(0));
+  server.close(async () => {
+    await closeRetainedBrowserSessions("executor-shutdown");
+    process.exit(0);
+  });
 }
