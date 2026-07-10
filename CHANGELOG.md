@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.40](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.39...v1.0.0-beta.3.40) (2026-07-10)
+
+### Bug Fixes
+
+* 修复 Released Bulk 原因下拉被识别为日期 ([777a8e2](http://172.16.48.208:3001/luenthai-ai/TOS/commit/777a8e2be14424e50a202479f71379725ffe6b98))
+
 ## [1.0.0-beta.3.39](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.38...v1.0.0-beta.3.39) (2026-07-10)
 
 ### Bug Fixes
