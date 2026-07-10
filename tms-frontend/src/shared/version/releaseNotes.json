@@ -1,12 +1,13 @@
 {
-  "version": "1.0.0-beta.3.40",
+  "version": "1.0.0-beta.3.41",
   "date": "2026-07-10",
-  "noticeId": "2026-07-10-v1.0.0-beta.3.40",
+  "noticeId": "2026-07-10-v1.0.0-beta.3.41",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "修复 Released Bulk 原因下拉被识别为日期"
+    "统一TC INV生成发票文件名",
+    "修复小助手自动化模块热更新地址"
   ],
   "modules": [],
   "sections": []
