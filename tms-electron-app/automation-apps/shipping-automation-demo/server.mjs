@@ -63,6 +63,7 @@ const CREATE_SHIPMENT_GRID_WAIT_MS = 120000;
 const CREATE_SHIPMENT_GRID_NO_DATA_THRESHOLD_MS = 8000;
 const CREATE_SHIPMENT_PREVIEW_PDF_DOWNLOAD_ATTEMPTS = 3;
 const CREATE_SHIPMENT_PREVIEW_PDF_FETCH_ATTEMPTS = 2;
+const SHIPMENT_GRID_SELECT_ALL_MENU_TIMEOUT_MS = 3500;
 const execFileAsync = promisify(execFile);
 
 const sharedExecutorRoot = resolveSharedExecutorRoot();
@@ -4380,21 +4381,22 @@ async function selectShipmentGridAllPagesMenuIfNeeded(page, poNo, shipmentScanAc
     };
   }
 
-  let menuItem = await findVisibleShipmentGridSelectAllMenuItem(page);
+  const shippingFlow = isAssignEquipmentShipmentScanAction(shipmentScanAction) ? "VENT" : "YUEN TAI+XO";
+  let menuItem = await findVisibleShipmentGridSelectAllMenuItem(page, 1000);
   if (!menuItem) {
     const headerChecker = getShipmentScanGrid(page, shipmentScanAction)
       .locator("div.x-grid3-hd-checker")
       .first();
     if (await headerChecker.isVisible().catch(() => false)) {
       await headerChecker.click({ force: true }).catch(() => {});
-      await page.waitForTimeout(250);
-      menuItem = await findVisibleShipmentGridSelectAllMenuItem(page);
+      menuItem = await findVisibleShipmentGridSelectAllMenuItem(page, SHIPMENT_GRID_SELECT_ALL_MENU_TIMEOUT_MS);
     }
   }
 
   if (!menuItem) {
     log("Shipment grid Select All menu was required but not visible.", {
       poNo,
+      shippingFlow,
       rowCount: state.rowCount || 0,
       pagingEndIndex: state.pagingEndIndex || 0,
       pagingTotalCount: state.pagingTotalCount || 0,
@@ -4411,6 +4413,7 @@ async function selectShipmentGridAllPagesMenuIfNeeded(page, poNo, shipmentScanAc
   });
   log("Clicked Shipment Scan Select All menu item for multi-page grid.", {
     poNo,
+    shippingFlow,
     rowCount: state.rowCount || 0,
     pagingEndIndex: state.pagingEndIndex || 0,
     pagingTotalCount: state.pagingTotalCount || 0,
@@ -4422,18 +4425,32 @@ async function selectShipmentGridAllPagesMenuIfNeeded(page, poNo, shipmentScanAc
   };
 }
 
-async function findVisibleShipmentGridSelectAllMenuItem(page) {
-  const candidates = [
-    page.locator("ul.x-menu-list a.x-menu-item").filter({ hasText: /^Select\s+All$/i }).last(),
-    page.locator("a.x-menu-item").filter({ hasText: /^Select\s+All$/i }).last(),
-    page.locator("li.x-menu-list-item a").filter({ hasText: /^Select\s+All$/i }).last(),
-  ];
+async function findVisibleShipmentGridSelectAllMenuItem(page, timeoutMs = SHIPMENT_GRID_SELECT_ALL_MENU_TIMEOUT_MS) {
+  const deadline = Date.now() + Math.max(0, Number(timeoutMs || 0));
+  const candidates = page.locator("ul.x-menu-list a.x-menu-item, li.x-menu-list-item a.x-menu-item");
 
-  for (const candidate of candidates) {
-    if (await isLocatorVisible(candidate, 700)) {
-      return candidate;
+  do {
+    const candidateCount = await candidates.count().catch(() => 0);
+    for (let index = candidateCount - 1; index >= 0; index -= 1) {
+      const candidate = candidates.nth(index);
+      if (!await candidate.isVisible().catch(() => false)) {
+        continue;
+      }
+
+      const text = String(await candidate.innerText().catch(() => ""))
+        .replace(/\u00a0/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (/^Select All$/i.test(text)) {
+        return candidate;
+      }
     }
-  }
+
+    if (Date.now() >= deadline) {
+      break;
+    }
+    await page.waitForTimeout(100);
+  } while (Date.now() < deadline);
 
   return null;
 }
