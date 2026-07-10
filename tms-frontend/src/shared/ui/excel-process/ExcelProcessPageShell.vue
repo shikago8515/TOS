@@ -48,6 +48,7 @@ import { computed } from 'vue'
 
 import { useAppLanguage } from '../../i18n/appLanguage'
 import AppIcon from '../AppIcon.vue'
+import { normalizeExcelToolbarActions } from './toolbarActions'
 import type { ExcelPageStat, ExcelToolbarAction } from './types'
 
 const props = withDefaults(
@@ -67,9 +68,7 @@ const props = withDefaults(
 
 const { text } = useAppLanguage()
 
-const visibleActions = computed(() =>
-  props.actions.filter((action) => action.visible !== false),
-)
+const visibleActions = computed(() => normalizeExcelToolbarActions(props.actions))
 
 function runAction(action: ExcelToolbarAction): void {
   void action.onClick()
