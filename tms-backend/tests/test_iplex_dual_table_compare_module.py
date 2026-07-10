@@ -67,10 +67,48 @@ class IplexDualTableCompareModuleTests(unittest.TestCase):
                 )
 
             workbook = openpyxl.load_workbook(result["output_path"], data_only=False)
+            exception_sheet = workbook["核对异常列表"]
             sheet = workbook["Main"]
             helper = workbook["_iplex_lookup"]
 
         self.assertTrue(result["output_path"].endswith(".xlsx"))
+        self.assertEqual(workbook.sheetnames[0], "核对异常列表")
+        self.assertEqual(
+            [exception_sheet.cell(row=1, column=column_index).value for column_index in range(1, 10)],
+            [
+                "目标表行号",
+                "PO Number",
+                "状态",
+                "目标表单价",
+                "汇总表单价",
+                "单价差值",
+                "目标表金额",
+                "汇总表金额",
+                "金额差值",
+            ],
+        )
+        self.assertEqual(exception_sheet.cell(row=2, column=1).value, 3)
+        self.assertEqual(exception_sheet.cell(row=2, column=2).value, "0902893237")
+        self.assertEqual(exception_sheet.cell(row=2, column=3).value, "不一致")
+        self.assertEqual(exception_sheet.cell(row=2, column=4).value, 0.2501)
+        self.assertEqual(exception_sheet.cell(row=2, column=5).value, 0.25)
+        self.assertEqual(exception_sheet.cell(row=2, column=6).value, 0.0001)
+        self.assertEqual(exception_sheet.cell(row=2, column=7).value, 25.49)
+        self.assertEqual(exception_sheet.cell(row=2, column=8).value, 25.5)
+        self.assertEqual(exception_sheet.cell(row=2, column=9).value, -0.01)
+        self.assertEqual(exception_sheet.cell(row=3, column=1).value, 4)
+        self.assertEqual(exception_sheet.cell(row=3, column=2).value, "0900000000")
+        self.assertEqual(exception_sheet.cell(row=3, column=3).value, "未匹配")
+        self.assertEqual(exception_sheet.cell(row=3, column=5).value, "#N/A")
+        self.assertEqual(exception_sheet.cell(row=3, column=6).value, "#N/A")
+        self.assertEqual(exception_sheet.cell(row=3, column=7).value, 50)
+        self.assertEqual(exception_sheet.cell(row=3, column=8).value, "#N/A")
+        self.assertEqual(exception_sheet.cell(row=3, column=9).value, "#N/A")
+        self.assertEqual(exception_sheet.cell(row=2, column=2).number_format, "@")
+        self.assertEqual(exception_sheet.cell(row=2, column=4).number_format, "0.0000")
+        self.assertEqual(exception_sheet.cell(row=2, column=7).number_format, "0.00")
+        self.assertEqual(exception_sheet.auto_filter.ref, "A1:I3")
+        self.assertEqual(exception_sheet.freeze_panes, "A2")
         self.assertEqual(result["main_row_count"], 3)
         self.assertEqual(result["lookup_row_count"], 2)
         self.assertEqual(result["matched_count"], 2)
@@ -199,12 +237,16 @@ class IplexDualTableCompareModuleTests(unittest.TestCase):
                 )
 
             workbook = openpyxl.load_workbook(result["output_path"], data_only=False)
+            exception_sheet = workbook["核对异常列表"]
             sheet = workbook["Main"]
 
         self.assertEqual(result["main_row_count"], 1)
         self.assertEqual(result["matched_count"], 1)
         self.assertEqual(result["unmatched_count"], 0)
         self.assertEqual(result["preview_rows"], [])
+        self.assertEqual(exception_sheet.cell(row=2, column=3).value, "全部一致")
+        self.assertEqual(exception_sheet.auto_filter.ref, "A1:I2")
+        self.assertEqual(exception_sheet.freeze_panes, "A2")
         self.assertEqual(sheet.cell(row=2, column=6).value, "=ROUND(D2-VLOOKUP(A2,'_iplex_lookup'!$A$2:$C$3,2,FALSE),4)")
         self.assertIsNone(sheet.cell(row=3, column=6).value)
         self.assertIsNone(sheet.cell(row=3, column=7).value)

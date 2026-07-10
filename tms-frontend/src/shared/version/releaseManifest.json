@@ -1,64 +1,37 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.32",
-  "tag": "v1.0.0-beta.3.32",
-  "gitSha": "d2989e585dfb094c85942bd632661cfd3170976a",
-  "releaseDate": "2026-07-09",
+  "version": "1.0.0-beta.3.34",
+  "tag": "v1.0.0-beta.3.34",
+  "gitSha": "355a92bf13ac6178a897616673013fd1465e9f58",
+  "releaseDate": "2026-07-10",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.32",
-    "date": "2026-07-09",
-    "noticeId": "2026-07-09-v1.0.0-beta.3.32",
-    "showPopup": true,
-    "added": [
-      "添加 Jessica TC INV 生成 TMS Invoice",
-      "优化浏览器自动化执行与菜单"
-    ],
+    "version": "1.0.0-beta.3.34",
+    "date": "2026-07-10",
+    "noticeId": "2026-07-10-v1.0.0-beta.3.34",
+    "showPopup": false,
+    "added": [],
     "improved": [],
     "fixed": [
-      "调整 iPlex 异常列表表头",
-      "调整 Eric 核对结果输出",
-      "修复 Jason GPS 仓库筛选",
-      "修复 Jason Result Set 读取错误维度",
-      "修复 Jason handover date 筛选",
-      "更新 Jason 工厂名称短码",
-      "更新 Jason Result Set Excel handover date 表头",
-      "补充 TC INV 费用行判断",
-      "兼容 TOTAL SAY 大写金额",
-      "优化自动化执行与小助手发布"
+      "统一Excel处理页按钮排序",
+      "添加 iPlex 异常清单输出"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.32",
-    "version": "1.0.0-beta.3.32",
-    "releaseDate": "2026-07-09",
-    "showPopup": true,
-    "level": "feature",
+    "noticeId": "v1.0.0-beta.3.34",
+    "version": "1.0.0-beta.3.34",
+    "releaseDate": "2026-07-10",
+    "showPopup": false,
+    "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
-      {
-        "title": "新增",
-        "icon": "sparkles",
-        "items": [
-          "添加 Jessica TC INV 生成 TMS Invoice",
-          "优化浏览器自动化执行与菜单"
-        ]
-      },
       {
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "调整 iPlex 异常列表表头",
-          "调整 Eric 核对结果输出",
-          "修复 Jason GPS 仓库筛选",
-          "修复 Jason Result Set 读取错误维度",
-          "修复 Jason handover date 筛选",
-          "更新 Jason 工厂名称短码",
-          "更新 Jason Result Set Excel handover date 表头",
-          "补充 TC INV 费用行判断",
-          "兼容 TOTAL SAY 大写金额",
-          "优化自动化执行与小助手发布"
+          "统一Excel处理页按钮排序",
+          "添加 iPlex 异常清单输出"
         ]
       }
     ]

@@ -1,3 +1,18 @@
+## [1.0.0-beta.3.34](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.33...v1.0.0-beta.3.34) (2026-07-10)
+
+### Bug Fixes
+
+* 添加 iPlex 异常清单输出 ([a7e1164](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a7e11647837c3c2318d19a2b6460a8454911bad9))
+* 统一Excel处理页按钮排序 ([d5cffd7](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d5cffd7db280dd44734ce8eeee3ab46b76e5340a))
+
+## [1.0.0-beta.3.33](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.32...v1.0.0-beta.3.33) (2026-07-10)
+
+### Bug Fixes
+
+* 修复 Shipping 跨页全选与交期写入 ([12bd02c](http://172.16.48.208:3001/luenthai-ai/TOS/commit/12bd02c2a81f81ba37b5f38713caa213f03d108d))
+* 修复自动化执行器未启动状态提示 ([1d238f8](http://172.16.48.208:3001/luenthai-ai/TOS/commit/1d238f80669c28524b8c46d244754a108c57f374))
+* 修复首页北京时间与任务归属 ([fa90eea](http://172.16.48.208:3001/luenthai-ai/TOS/commit/fa90eea0dbb8823de4169dfe9e831a3874a06d44))
+
 ## [1.0.0-beta.3.32](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.31...v1.0.0-beta.3.32) (2026-07-09)
 
 ### Features

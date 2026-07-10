@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.34",
+    "version": "1.0.0-beta.3.34",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.34",
+    "description": "Release v1.0.0-beta.3.34. Channel: beta.3. Commit: 355a92bf13ac6178a897616673013fd1465e9f58. Release notes: 统一Excel处理页按钮排序；添加 iPlex 异常清单输出."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.33",
     "version": "1.0.0-beta.3.33",
     "releaseDate": "2026-07-10",
@@ -7,7 +17,7 @@
     "pageName": "Version Release",
     "pagePath": "/release-updates",
     "title": "Release v1.0.0-beta.3.33",
-    "description": "发布自动化小助手 v1.0.0-beta.3.33，包含新龙泰跨页全选与 Unreleased Bulk 交期日期写入修复。"
+    "description": "Release v1.0.0-beta.3.33. Channel: beta.3. Commit: 8dd405c47f2ff673d1aa3655f32d596085161d0c. Release notes: 修复首页北京时间与任务归属；修复自动化执行器未启动状态提示；修复 Shipping 跨页全选与交期写入."
   },
   {
     "recordKey": "release-v1.0.0-beta.3.33-fixed-xinlongtai-select-all-pages",
