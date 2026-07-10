@@ -354,7 +354,7 @@ class SophiaTinaModule:
                 ),
                 "xl/worksheets/sheet8.xml": self._development_style_qty_sheet_xml(development_style_rows),
                 "xl/worksheets/sheet9.xml": self._with_pivot_table_definition(
-                    archive.read("xl/worksheets/sheet9.xml"),
+                    self._s2s_development_analysis_sheet_xml(s2s_rows),
                     "rId1",
                 ),
                 "xl/worksheets/sheet10.xml": self._result_sheet_xml(results, table_ref, style_ids),
@@ -502,15 +502,21 @@ class SophiaTinaModule:
                 5,
                 location_ref=s2s_pivot_ref,
             )
-            replacements["xl/pivotTables/pivotTable5.xml"] = self._y2y_quantity_only_pivot_table_xml(
+            replacements["xl/pivotTables/pivotTable5.xml"] = self._y2y_chart_data_pivot_table_xml(
                 archive.read("xl/pivotTables/pivotTable5.xml"),
                 y2y_right_pivot_ref,
             )
-            replacements["xl/charts/chart1.xml"] = self._y2y_quantity_only_chart_xml(
+            replacements["xl/charts/chart1.xml"] = self._y2y_quantity_chart_xml(
                 y2y_years,
             )
-            replacements["xl/drawings/drawing1.xml"] = self._normalized_y2y_drawing_xml(
+            replacements["xl/charts/chart2.xml"] = self._y2y_amount_chart_xml(
+                y2y_years,
+            )
+            replacements["xl/drawings/drawing1.xml"] = self._updated_y2y_drawing_xml(
                 archive.read("xl/drawings/drawing1.xml")
+            )
+            replacements["xl/drawings/_rels/drawing1.xml.rels"] = self._updated_y2y_drawing_relationships_xml(
+                archive.read("xl/drawings/_rels/drawing1.xml.rels")
             )
             replacements["xl/slicerCaches/slicerCache1.xml"] = self._updated_y2y_slicer_cache_xml(
                 archive.read("xl/slicerCaches/slicerCache1.xml")
@@ -915,6 +921,7 @@ class SophiaTinaModule:
         detail_metrics: Dict[Tuple[str, int, int, str], Dict[str, float]] = defaultdict(self._empty_metrics)
         monthly_totals: Dict[Tuple[str, int, int], Dict[str, float]] = defaultdict(self._empty_metrics)
         yearly_totals: Dict[Tuple[str, int], Dict[str, float]] = defaultdict(self._empty_metrics)
+        factory_totals: Dict[str, Dict[str, float]] = defaultdict(self._empty_metrics)
 
         for row in results:
             podd = self._to_datetime(row.get("PODD"))
@@ -928,16 +935,19 @@ class SophiaTinaModule:
             self._add_metrics(detail_metrics[detail_key], row)
             self._add_metrics(monthly_totals[month_key], row)
             self._add_metrics(yearly_totals[year_key], row)
+            self._add_metrics(factory_totals[factory], row)
 
         rows: List[Dict[str, Any]] = []
         previous_month_key: Optional[Tuple[str, int, int]] = None
-        previous_year: Optional[int] = None
+        previous_year_key: Optional[Tuple[str, int]] = None
+        previous_factory: Optional[str] = None
         for factory, year, month, shipment_method in sorted(
             detail_metrics,
-            key=self._ship_method_sort_key,
+            key=self._ship_method_analysis_sort_key,
         ):
             month_key = (factory, year, month)
-            if previous_year is not None and year != previous_year:
+            year_key = (factory, year)
+            if previous_factory is not None and factory != previous_factory:
                 if previous_month_key is not None:
                     rows.append(self._ship_method_total_row(
                         previous_month_key,
@@ -947,7 +957,36 @@ class SophiaTinaModule:
                         style_ids,
                     ))
                     previous_month_key = None
-                rows.extend(self._ship_method_year_total_rows(previous_year, yearly_totals, len(rows) + 2, style_ids))
+                if previous_year_key is not None:
+                    rows.append(self._ship_method_year_total_row(
+                        previous_year_key,
+                        yearly_totals[previous_year_key],
+                        len(rows) + 2,
+                        style_ids,
+                    ))
+                    previous_year_key = None
+                rows.append(self._ship_method_factory_total_row(
+                    previous_factory,
+                    factory_totals[previous_factory],
+                    len(rows) + 2,
+                    style_ids,
+                ))
+            elif previous_year_key is not None and year_key != previous_year_key:
+                if previous_month_key is not None:
+                    rows.append(self._ship_method_total_row(
+                        previous_month_key,
+                        monthly_totals,
+                        yearly_totals,
+                        len(rows) + 2,
+                        style_ids,
+                    ))
+                    previous_month_key = None
+                rows.append(self._ship_method_year_total_row(
+                    previous_year_key,
+                    yearly_totals[previous_year_key],
+                    len(rows) + 2,
+                    style_ids,
+                ))
 
             if previous_month_key is not None and previous_month_key != month_key:
                 rows.append(self._ship_method_total_row(
@@ -970,7 +1009,8 @@ class SophiaTinaModule:
                 detail_row_index,
             ))
             previous_month_key = month_key
-            previous_year = year
+            previous_year_key = year_key
+            previous_factory = factory
 
         if previous_month_key is not None:
             rows.append(self._ship_method_total_row(
@@ -980,8 +1020,20 @@ class SophiaTinaModule:
                 len(rows) + 2,
                 style_ids,
             ))
-        if previous_year is not None:
-            rows.extend(self._ship_method_year_total_rows(previous_year, yearly_totals, len(rows) + 2, style_ids))
+        if previous_year_key is not None:
+            rows.append(self._ship_method_year_total_row(
+                previous_year_key,
+                yearly_totals[previous_year_key],
+                len(rows) + 2,
+                style_ids,
+            ))
+        if previous_factory is not None:
+            rows.append(self._ship_method_factory_total_row(
+                previous_factory,
+                factory_totals[previous_factory],
+                len(rows) + 2,
+                style_ids,
+            ))
         return rows
 
     def _ship_method_detail_row(
@@ -1057,20 +1109,6 @@ class SophiaTinaModule:
             "style_ids": self._ship_method_total_style_ids(style_ids),
         }
 
-    def _ship_method_year_total_rows(
-        self,
-        year: int,
-        yearly_totals: Dict[Tuple[str, int], Dict[str, float]],
-        start_row_index: int,
-        style_ids: Optional[Dict[str, int]] = None,
-    ) -> List[Dict[str, Any]]:
-        rows: List[Dict[str, Any]] = []
-        year_keys = sorted(key for key in yearly_totals if key[1] == year)
-        for offset, year_key in enumerate(year_keys):
-            row_index = start_row_index + offset
-            rows.append(self._ship_method_year_total_row(year_key, yearly_totals[year_key], row_index, style_ids))
-        return rows
-
     def _ship_method_year_total_row(
         self,
         year_key: Tuple[str, int],
@@ -1101,6 +1139,39 @@ class SophiaTinaModule:
                 self._ship_method_year_percentage_formula("M", "E", row_index, year),
                 self._ship_method_year_sumifs_formula("Q", row_index, year),
                 self._ship_method_year_percentage_formula("Q", "G", row_index, year),
+            ],
+            "style_ids": self._ship_method_total_style_ids(style_ids),
+        }
+
+    def _ship_method_factory_total_row(
+        self,
+        factory: str,
+        factory_total: Dict[str, float],
+        row_index: int,
+        style_ids: Optional[Dict[str, int]] = None,
+    ) -> Dict[str, Any]:
+        quantity = factory_total["quantity"]
+        tms_amount = factory_total["tms_amount"]
+        return {
+            "values": [
+                f"{factory} Total",
+                None,
+                None,
+                None,
+                quantity,
+                1 if quantity else 0,
+                tms_amount,
+                1 if tms_amount else 0,
+            ],
+            "formulas": [
+                None,
+                None,
+                None,
+                None,
+                self._ship_method_factory_sumifs_formula("M", row_index),
+                self._ship_method_factory_percentage_formula("M", "E", row_index),
+                self._ship_method_factory_sumifs_formula("Q", row_index),
+                self._ship_method_factory_percentage_formula("Q", "G", row_index),
             ],
             "style_ids": self._ship_method_total_style_ids(style_ids),
         }
@@ -1172,6 +1243,24 @@ class SophiaTinaModule:
     ) -> str:
         denominator = self._ship_method_year_sumifs_formula(metric_column, row_index, year)
         return f"IFERROR({value_column}{row_index}/{denominator},0)"
+
+    @staticmethod
+    def _ship_method_factory_criteria_formula(row_index: int) -> str:
+        return f"LEFT($A{row_index},LEN($A{row_index})-6)"
+
+    def _ship_method_factory_sumifs_formula(self, metric_column: str, row_index: int) -> str:
+        factory_criteria = self._ship_method_factory_criteria_formula(row_index)
+        return f"SUMIFS(Result!${metric_column}:${metric_column},Result!$C:$C,{factory_criteria})"
+
+    def _ship_method_factory_percentage_formula(
+        self,
+        metric_column: str,
+        value_column: str,
+        row_index: int,
+    ) -> str:
+        denominator = self._ship_method_factory_sumifs_formula(metric_column, row_index)
+        return f"IFERROR({value_column}{row_index}/{denominator},0)"
+
 
     def _s2s_development_source_rows(
         self,
@@ -1536,8 +1625,10 @@ class SophiaTinaModule:
     @staticmethod
     def _y2y_right_pivot_location_ref(years: List[int]) -> str:
         year_count = max(len(years), 1)
-        end_column = openpyxl.utils.get_column_letter(openpyxl.utils.column_index_from_string("I") + year_count * 2)
-        return f"I20:{end_column}34"
+        end_column = openpyxl.utils.get_column_letter(
+            openpyxl.utils.column_index_from_string("I") + year_count * 4
+        )
+        return f"I38:{end_column}52"
 
     @classmethod
     def _season_sort_key(cls, value: Any) -> Tuple[int, int, int, str]:
@@ -1568,6 +1659,11 @@ class SophiaTinaModule:
     def _ship_method_sort_key(key: Tuple[str, int, int, str]) -> Tuple[int, int, str, str]:
         factory, year, month, shipment_method = key
         return (year, month, factory, shipment_method)
+
+    @staticmethod
+    def _ship_method_analysis_sort_key(key: Tuple[str, int, int, str]) -> Tuple[str, int, int, str]:
+        factory, year, month, shipment_method = key
+        return (factory, year, month, shipment_method)
 
     def _country_summary_tms_amount(self, row: Dict[str, Any]) -> float:
         tms_amount = self._optional_float(row.get("_tms_amount_value"))
@@ -2016,7 +2112,7 @@ class SophiaTinaModule:
             ElementTree.SubElement(root, f"{{{self.OOXML_MAIN_NS}}}dataField", attrs)
         return root
 
-    def _y2y_quantity_only_pivot_table_xml(self, xml_bytes: bytes, location_ref: str) -> bytes:
+    def _y2y_chart_data_pivot_table_xml(self, xml_bytes: bytes, location_ref: str) -> bytes:
         root = ElementTree.fromstring(xml_bytes)
         location = root.find(f"{{{self.OOXML_MAIN_NS}}}location")
         if location is not None:
@@ -2026,16 +2122,16 @@ class SophiaTinaModule:
             18,
             [7],
             [17],
-            [12],
+            [12, 16],
         ))
         self._replace_pivot_child(root, "rowFields", self._pivot_axis_fields_element("rowFields", [7]))
         self._replace_pivot_child(root, "colFields", self._pivot_axis_fields_element("colFields", [17, -2]))
-        self._replace_pivot_child(root, "dataFields", self._y2y_quantity_data_fields_element())
+        self._replace_pivot_child(root, "dataFields", self._y2y_chart_data_fields_element())
         self._remove_pivot_runtime_children(root)
         return self._serialize_spreadsheet_xml(root)
 
-    def _y2y_quantity_data_fields_element(self) -> ElementTree.Element:
-        root = ElementTree.Element(f"{{{self.OOXML_MAIN_NS}}}dataFields", {"count": "2"})
+    def _y2y_chart_data_fields_element(self) -> ElementTree.Element:
+        root = ElementTree.Element(f"{{{self.OOXML_MAIN_NS}}}dataFields", {"count": "4"})
         ElementTree.SubElement(
             root,
             f"{{{self.OOXML_MAIN_NS}}}dataField",
@@ -2052,37 +2148,86 @@ class SophiaTinaModule:
                 "numFmtId": "9",
             },
         )
+        ElementTree.SubElement(
+            root,
+            f"{{{self.OOXML_MAIN_NS}}}dataField",
+            {"name": "TMS Amount (USD)", "fld": "16", "numFmtId": "166"},
+        )
+        ElementTree.SubElement(
+            root,
+            f"{{{self.OOXML_MAIN_NS}}}dataField",
+            {
+                "name": "Y2Y - Amount",
+                "fld": "16",
+                "showDataAs": "percentDiff",
+                "baseField": "17",
+                "numFmtId": "9",
+            },
+        )
         return root
 
-    def _y2y_quantity_only_chart_xml(self, years: List[int]) -> bytes:
-        category_ref = self._y2y_chart_range("I", 23, 34)
-        column_series = [
+    def _y2y_quantity_chart_xml(self, years: List[int]) -> bytes:
+        return self._y2y_line_chart_xml(
+            years=years,
+            title="Y2Y Quantity",
+            value_label="Quantity (Y)",
+            percentage_label="Y2Y - Qty",
+            value_offset=0,
+            percentage_offset=1,
+            value_number_format="#,##0",
+        )
+
+    def _y2y_amount_chart_xml(self, years: List[int]) -> bytes:
+        return self._y2y_line_chart_xml(
+            years=years,
+            title="Y2Y TMS Amount",
+            value_label="TMS Amount (USD)",
+            percentage_label="Y2Y - Amount",
+            value_offset=2,
+            percentage_offset=3,
+            value_number_format='"$"#,##0',
+        )
+
+    def _y2y_line_chart_xml(
+        self,
+        years: List[int],
+        title: str,
+        value_label: str,
+        percentage_label: str,
+        value_offset: int,
+        percentage_offset: int,
+        value_number_format: str,
+    ) -> bytes:
+        category_ref = self._y2y_chart_range("I", 41, 52)
+        value_series = [
             self._chart_series_xml(
                 index=index,
-                name=f"{year} - Quantity (Y)",
+                name=f"{year} - {value_label}",
                 category_ref=category_ref,
                 value_ref=self._y2y_chart_range(
-                    openpyxl.utils.get_column_letter(openpyxl.utils.column_index_from_string("J") + index * 2),
-                    23,
-                    34,
-                ),
-            )
-            for index, year in enumerate(years)
-        ]
-        line_series = [
-            self._chart_series_xml(
-                index=len(years) + index,
-                name=f"{year} - Y2Y - Qty",
-                category_ref=category_ref,
-                value_ref=self._y2y_chart_range(
-                    openpyxl.utils.get_column_letter(openpyxl.utils.column_index_from_string("K") + index * 2),
-                    23,
-                    34,
+                    self._y2y_chart_value_column(index, value_offset),
+                    41,
+                    52,
                 ),
                 marker=True,
             )
             for index, year in enumerate(years)
         ]
+        percentage_series = [
+            self._chart_series_xml(
+                index=len(years) + index,
+                name=f"{year} - {percentage_label}",
+                category_ref=category_ref,
+                value_ref=self._y2y_chart_range(
+                    self._y2y_chart_value_column(index, percentage_offset),
+                    41,
+                    52,
+                ),
+                marker=True,
+            )
+            for index, year in enumerate(years)
+        ]
+        escaped_value_number_format = escape(value_number_format, {'"': "&quot;"})
         xml = (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
             f'<c:chartSpace xmlns:c="{self.OOXML_CHART_NS}" '
@@ -2091,22 +2236,22 @@ class SophiaTinaModule:
             '<c:date1904 val="0"/><c:lang val="en-US"/><c:roundedCorners val="0"/>'
             '<c:chart>'
             '<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r>'
-            '<a:rPr lang="en-US" sz="1400"/><a:t>Y2Y</a:t>'
+            f'<a:rPr lang="en-US" sz="1400"/><a:t>{escape(title)}</a:t>'
             '</a:r></a:p></c:rich></c:tx><c:layout/></c:title>'
             '<c:autoTitleDeleted val="0"/>'
             '<c:plotArea><c:layout/>'
-            '<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>'
-            f'{"".join(column_series)}'
-            '<c:axId val="100001"/><c:axId val="100002"/></c:barChart>'
             '<c:lineChart><c:grouping val="standard"/>'
-            f'{"".join(line_series)}'
+            f'{"".join(value_series)}'
+            '<c:axId val="100001"/><c:axId val="100002"/></c:lineChart>'
+            '<c:lineChart><c:grouping val="standard"/>'
+            f'{"".join(percentage_series)}'
             '<c:axId val="100001"/><c:axId val="100003"/></c:lineChart>'
             '<c:catAx><c:axId val="100001"/><c:scaling><c:orientation val="minMax"/></c:scaling>'
             '<c:delete val="0"/><c:axPos val="b"/><c:tickLblPos val="nextTo"/>'
             '<c:crossAx val="100002"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/>'
             '<c:lblOffset val="100"/></c:catAx>'
             '<c:valAx><c:axId val="100002"/><c:scaling><c:orientation val="minMax"/></c:scaling>'
-            '<c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/><c:numFmt formatCode="#,##0" sourceLinked="1"/>'
+            f'<c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/><c:numFmt formatCode="{escaped_value_number_format}" sourceLinked="0"/>'
             '<c:tickLblPos val="nextTo"/><c:crossAx val="100001"/><c:crosses val="autoZero"/>'
             '<c:crossBetween val="between"/></c:valAx>'
             '<c:valAx><c:axId val="100003"/><c:scaling><c:orientation val="minMax"/></c:scaling>'
@@ -2122,6 +2267,11 @@ class SophiaTinaModule:
             '</c:chartSpace>'
         )
         return xml.encode("utf-8")
+
+    @staticmethod
+    def _y2y_chart_value_column(year_index: int, metric_offset: int) -> str:
+        base_index = openpyxl.utils.column_index_from_string("J")
+        return openpyxl.utils.get_column_letter(base_index + year_index * 4 + metric_offset)
 
     @staticmethod
     def _y2y_chart_range(column: str, start_row: int, end_row: int) -> str:
@@ -2144,9 +2294,129 @@ class SophiaTinaModule:
             '</c:ser>'
         )
 
-    def _normalized_y2y_drawing_xml(self, xml_bytes: bytes) -> bytes:
+    def _updated_y2y_drawing_xml(self, xml_bytes: bytes) -> bytes:
         root = ElementTree.fromstring(xml_bytes)
+        self._ensure_y2y_chart_anchor(root, "Chart 1", "rId1", 9, 1, 17, 16, shape_id="2")
+        self._ensure_y2y_chart_anchor(root, "Chart 2", "rId2", 9, 18, 17, 33, shape_id="4")
         return self._serialize_drawing_xml(root)
+
+    def _ensure_y2y_chart_anchor(
+        self,
+        root: ElementTree.Element,
+        chart_name: str,
+        relationship_id: str,
+        from_col: int,
+        from_row: int,
+        to_col: int,
+        to_row: int,
+        shape_id: str,
+    ) -> None:
+        anchor = self._find_drawing_anchor(root, chart_name)
+        if anchor is None:
+            anchor = ElementTree.Element(f"{{{self.OOXML_SPREADSHEET_DRAWING_NS}}}twoCellAnchor")
+            root.insert(0, anchor)
+        else:
+            for child in list(anchor):
+                anchor.remove(child)
+
+        anchor.extend([
+            self._drawing_marker_element("from", from_col, from_row),
+            self._drawing_marker_element("to", to_col, to_row),
+            self._chart_graphic_frame_element(chart_name, relationship_id, shape_id),
+            ElementTree.Element(f"{{{self.OOXML_SPREADSHEET_DRAWING_NS}}}clientData"),
+        ])
+
+    def _find_drawing_anchor(self, root: ElementTree.Element, chart_name: str) -> Optional[ElementTree.Element]:
+        for anchor in list(root):
+            name_node = anchor.find(
+                f".//{{{self.OOXML_SPREADSHEET_DRAWING_NS}}}cNvPr"
+            )
+            if name_node is not None and name_node.attrib.get("name") == chart_name:
+                return anchor
+        return None
+
+    def _drawing_marker_element(self, tag_name: str, column: int, row: int) -> ElementTree.Element:
+        marker = ElementTree.Element(f"{{{self.OOXML_SPREADSHEET_DRAWING_NS}}}{tag_name}")
+        for child_name, value in (
+            ("col", column),
+            ("colOff", 0),
+            ("row", row),
+            ("rowOff", 0),
+        ):
+            child = ElementTree.SubElement(marker, f"{{{self.OOXML_SPREADSHEET_DRAWING_NS}}}{child_name}")
+            child.text = str(value)
+        return marker
+
+    def _chart_graphic_frame_element(
+        self,
+        chart_name: str,
+        relationship_id: str,
+        shape_id: str,
+    ) -> ElementTree.Element:
+        graphic_frame = ElementTree.Element(
+            f"{{{self.OOXML_SPREADSHEET_DRAWING_NS}}}graphicFrame",
+            {"macro": ""},
+        )
+        nv_graphic_frame_pr = ElementTree.SubElement(
+            graphic_frame,
+            f"{{{self.OOXML_SPREADSHEET_DRAWING_NS}}}nvGraphicFramePr",
+        )
+        ElementTree.SubElement(
+            nv_graphic_frame_pr,
+            f"{{{self.OOXML_SPREADSHEET_DRAWING_NS}}}cNvPr",
+            {"id": shape_id, "name": chart_name},
+        )
+        ElementTree.SubElement(
+            nv_graphic_frame_pr,
+            f"{{{self.OOXML_SPREADSHEET_DRAWING_NS}}}cNvGraphicFramePr",
+        )
+        transform = ElementTree.SubElement(graphic_frame, f"{{{self.OOXML_SPREADSHEET_DRAWING_NS}}}xfrm")
+        ElementTree.SubElement(transform, f"{{{self.OOXML_DRAWING_MAIN_NS}}}off", {"x": "0", "y": "0"})
+        ElementTree.SubElement(transform, f"{{{self.OOXML_DRAWING_MAIN_NS}}}ext", {"cx": "0", "cy": "0"})
+        graphic = ElementTree.SubElement(graphic_frame, f"{{{self.OOXML_DRAWING_MAIN_NS}}}graphic")
+        graphic_data = ElementTree.SubElement(
+            graphic,
+            f"{{{self.OOXML_DRAWING_MAIN_NS}}}graphicData",
+            {"uri": self.OOXML_CHART_NS},
+        )
+        ElementTree.SubElement(
+            graphic_data,
+            f"{{{self.OOXML_CHART_NS}}}chart",
+            {f"{{{self.OOXML_REL_NS}}}id": relationship_id},
+        )
+        return graphic_frame
+
+    def _updated_y2y_drawing_relationships_xml(self, xml_bytes: bytes) -> bytes:
+        root = ElementTree.fromstring(xml_bytes)
+        self._ensure_relationship(
+            root,
+            "rId2",
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart",
+            "../charts/chart2.xml",
+        )
+        return self._serialize_package_relationships_xml(root)
+
+    def _ensure_relationship(
+        self,
+        root: ElementTree.Element,
+        relationship_id: str,
+        relationship_type: str,
+        target: str,
+    ) -> None:
+        for relationship in root.findall(f"{{{self.OPC_RELATIONSHIPS_NS}}}Relationship"):
+            if relationship.attrib.get("Id") == relationship_id:
+                relationship.set("Type", relationship_type)
+                relationship.set("Target", target)
+                return
+            if relationship.attrib.get("Target") == target:
+                relationship.set("Id", relationship_id)
+                relationship.set("Type", relationship_type)
+                return
+        ElementTree.SubElement(
+            root,
+            f"{{{self.OPC_RELATIONSHIPS_NS}}}Relationship",
+            {"Id": relationship_id, "Type": relationship_type, "Target": target},
+        )
 
     def _updated_y2y_slicer_cache_xml(self, xml_bytes: bytes) -> bytes:
         root = ElementTree.fromstring(xml_bytes)
@@ -2297,6 +2567,11 @@ class SophiaTinaModule:
                 f"/xl/pivotCache/pivotCacheRecords{cache_index}.xml",
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheRecords+xml",
             )
+        self._ensure_content_type_override(
+            root,
+            "/xl/charts/chart2.xml",
+            "application/vnd.openxmlformats-officedocument.drawingml.chart+xml",
+        )
         return self._serialize_content_types_xml(root)
 
     def _ensure_content_type_override(
@@ -2925,7 +3200,7 @@ class SophiaTinaModule:
         self._append_summary_table(
             ws,
             ["Season", "Factory", "Development Style Count", "Bulk Style Count", "Bulk Qty (pcs)"],
-            rows,
+            self._s2s_development_analysis_display_rows(rows),
             thin_border,
         )
 
