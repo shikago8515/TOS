@@ -1,5 +1,35 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.40",
+    "version": "1.0.0-beta.3.40",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.40",
+    "description": "Release v1.0.0-beta.3.40. Channel: beta.3. Commit: 777a8e2be14424e50a202479f71379725ffe6b98. Release notes: 修复 Released Bulk 原因下拉被识别为日期."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.40-fixed-shipping2-released-bulk-delay-dropdown",
+    "version": "1.0.0-beta.3.40",
+    "releaseDate": "2026-07-10",
+    "category": "fixed",
+    "pageName": "Shipping2 Released Bulk 自动化",
+    "pagePath": "/web-automation/scenarios/shipping-automation-2",
+    "title": "修复 Released Bulk 原因列被误判为日期",
+    "description": "Released Bulk 改为使用明确的交期表头白名单，并优先处理 Delay - PO PSDD/PD Update 原因下拉框；复核时只读取当前选项或控件值，不再把整份下拉选项列表当作当前值。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.39",
+    "version": "1.0.0-beta.3.39",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.39",
+    "description": "Release v1.0.0-beta.3.39. Channel: beta.3. Commit: 30bc214fbacbd287b427b3e2a10908c3fb6cfcf8. Release notes: 修复 Released Bulk 交期提交与 Shipping 汇总页兼容."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.39-fixed-shipping2-released-bulk-dates",
     "version": "1.0.0-beta.3.39",
     "releaseDate": "2026-07-10",

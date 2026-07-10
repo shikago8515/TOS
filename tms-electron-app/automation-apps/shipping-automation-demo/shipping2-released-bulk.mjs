@@ -38,7 +38,22 @@ const RELEASED_BULK_DELAY_DROPDOWN_HEADERS = new Set([
   "delaypopdupdatem",
 ]);
 
+const RELEASED_BULK_DATE_HEADERS = new Set([
+  "podeldate",
+  "podeldatepodd",
+  "podeldatepoddm",
+  "lastproddate",
+  "lastproddatelpd",
+  "lastproddatelpdm",
+  "podd",
+  "poddm",
+  "lpd",
+  "lpdm",
+]);
+
 const RELEASED_BULK_EXACT_COLUMN_HEADERS = new Map([
+  ["podeldatepoddm", "PO Del Date (PODD) (M)"],
+  ["lastproddatelpdm", "Last Prod Date (LPD) (M)"],
   ["delaypopsddupdatem", "Delay - PO PSDD Update (M)"],
   ["delaypopdupdatem", "Delay - PO PD Update (M)"],
   ["supplierconfirmed", "Supplier Confirmed"],
@@ -882,11 +897,17 @@ export function createShipping2ReleasedBulkAutomation({
                 if (booleanCell.querySelector(".false-toggle-button.is-selected")) return "false";
               }
               const select = element.querySelector("select");
-              if (select && select.selectedIndex >= 0) {
-                return cleanText(select.options[select.selectedIndex]?.textContent || select.value || "");
+              if (select) {
+                const selectedOption = select.selectedIndex >= 0
+                  ? select.options[select.selectedIndex]
+                  : Array.from(select.options || []).find((option) => option.selected)
+                    || Array.from(select.options || []).find((option) => String(option.value || "") === String(select.value || ""));
+                const selectedValue = cleanText(selectedOption?.textContent || selectedOption?.value || select.value || "");
+                if (selectedValue) return selectedValue;
               }
               const field = element.querySelector("input.typeText, textarea, input:not([type='hidden']):not([type='button']):not([type='submit']):not([type='checkbox']):not([type='radio'])");
-              return cleanText(field?.value || element.innerText || element.textContent || "");
+              const hiddenValue = element.querySelector('input[type="hidden"][name="value"], input[type="hidden"]');
+              return cleanText(field?.value || hiddenValue?.value || (select ? "" : element.innerText || element.textContent || ""));
             });
             if (!releasedBulkCellValueMatches(currentValue, cell.value)) {
               throw new Error(`Expected "${cell.value}", current value is "${currentValue}".`);
@@ -1183,17 +1204,23 @@ export function createShipping2ReleasedBulkAutomation({
           if (booleanCell.querySelector(".false-toggle-button.is-selected")) return "false";
         }
         const select = cell?.querySelector?.("select");
-        if (select && select.selectedIndex >= 0) {
-          const option = select.options[select.selectedIndex];
+        if (select) {
+          const option = select.selectedIndex >= 0
+            ? select.options[select.selectedIndex]
+            : Array.from(select.options || []).find((item) => item.selected)
+              || Array.from(select.options || []).find((item) => String(item.value || "") === String(select.value || ""));
           const optionText = String(option?.textContent || "").replace(/\s+/g, " ").trim();
           if (optionText) return optionText;
-          const optionValue = String(option?.value || "").trim();
+          const optionValue = String(option?.value || select.value || "").trim();
           if (optionValue) return optionValue;
         }
         const field = cell?.querySelector?.("input.typeText, textarea, input:not([type='hidden']):not([type='button']):not([type='submit']):not([type='checkbox']):not([type='radio'])");
         const fieldValue = String(field?.value || "").replace(/\s+/g, " ").trim();
         if (fieldValue) return fieldValue;
-        return cellText(cell);
+        const hiddenValue = cell?.querySelector?.('input[type="hidden"][name="value"], input[type="hidden"]');
+        const normalizedHiddenValue = String(hiddenValue?.value || "").replace(/\s+/g, " ").trim();
+        if (normalizedHiddenValue) return normalizedHiddenValue;
+        return select ? "" : cellText(cell);
       };
       const headerLabel = (headerCell) => {
         const fromTitle = String(headerCell?.getAttribute?.("title") || "").trim();
@@ -1501,14 +1528,14 @@ export function createShipping2ReleasedBulkAutomation({
     const normalizedValue = String(value ?? "");
     await cellLocator.scrollIntoViewIfNeeded().catch(() => {});
 
-    if (isReleasedBulkDateHeader(header)) {
-      return editReleasedBulkDateCell(page, cellLocator, normalizedValue, header, metadata);
+    if (shouldForceReleasedBulkDropdownSelection(header)) {
+      return editReleasedBulkDropdownCell(page, cellLocator, normalizedValue, header);
     }
     if (normalizeHeaderName(header) === "supplierconfirmed") {
       return editReleasedBulkBooleanCell(page, cellLocator, normalizedValue, header);
     }
-    if (shouldForceReleasedBulkDropdownSelection(header)) {
-      return editReleasedBulkDropdownCell(page, cellLocator, normalizedValue, header);
+    if (isReleasedBulkDateHeader(header)) {
+      return editReleasedBulkDateCell(page, cellLocator, normalizedValue, header, metadata);
     }
     return editReleasedBulkTextCell(page, cellLocator, normalizedValue, header);
   }
@@ -1627,13 +1654,16 @@ export function createShipping2ReleasedBulkAutomation({
         };
       }
       const button = cell.querySelector('input[type="button"][value="\u25bc"], input[type="button"]');
+      const cellToken = `tos-released-bulk-dropdown-cell-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       const buttonToken = `tos-released-bulk-dropdown-button-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       const selectToken = `tos-released-bulk-dropdown-select-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      cell.setAttribute("data-tos-released-bulk-dropdown-cell", cellToken);
       if (button) button.setAttribute("data-tos-released-bulk-dropdown-button", buttonToken);
       select.setAttribute("data-tos-released-bulk-dropdown-select", selectToken);
       return {
         ok: true,
         hasButton: Boolean(button),
+        cellToken,
         buttonToken,
         selectToken,
         optionValue: option.value,
@@ -1668,6 +1698,45 @@ export function createShipping2ReleasedBulkAutomation({
       element.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
       element.dispatchEvent(new Event("blur", { bubbles: true, cancelable: true }));
     });
+
+    const selected = await page.waitForFunction(({ cellToken, selectToken, optionValue, optionText, nextValue }) => {
+      const clean = (item) => String(item || "").replace(/\s+/g, " ").trim();
+      const normalize = (item) => clean(item).toLowerCase();
+      const expectedCode = normalize(nextValue).match(/\b(\d{4})\b/)?.[1] || "";
+      const cell = document.querySelector(`[data-tos-released-bulk-dropdown-cell="${cellToken}"]`);
+      const selectElement = cell?.querySelector?.("select")
+        || document.querySelector(`[data-tos-released-bulk-dropdown-select="${selectToken}"]`);
+      if (!cell && !selectElement) return false;
+      const option = selectElement?.selectedIndex >= 0
+        ? selectElement.options[selectElement.selectedIndex]
+        : Array.from(selectElement?.options || []).find((item) => item.selected)
+          || Array.from(selectElement?.options || []).find((item) => String(item.value || "") === String(selectElement?.value || ""));
+      const displayField = cell?.querySelector?.("input.typeText, textarea");
+      const hiddenValue = cell?.querySelector?.('input[type="hidden"][name="value"], input[type="hidden"]');
+      const candidates = [
+        selectElement?.value,
+        option?.value,
+        option?.textContent,
+        displayField?.value,
+        hiddenValue?.value,
+      ].map(normalize).filter(Boolean);
+      const expectedValues = [optionValue, optionText, nextValue].map(normalize).filter(Boolean);
+      return candidates.some((candidate) => expectedValues.includes(candidate)
+        || (expectedCode && candidate.includes(expectedCode)));
+    }, {
+      cellToken: target.cellToken,
+      selectToken: target.selectToken,
+      optionValue: target.optionValue,
+      optionText: target.optionText,
+      nextValue: String(value ?? ""),
+    }, {
+      timeout: 1800,
+      polling: 100,
+    }).then(() => true).catch(() => false);
+    if (!selected) {
+      throw new Error(`Released Bulk dropdown selection did not stick for "${String(header || "").trim()}".`);
+    }
+
     await page.waitForTimeout(160);
     return {
       method: "dropdown-select-click",
@@ -2256,13 +2325,6 @@ export function createShipping2ReleasedBulkAutomation({
     return String(cell.w ?? rawValue ?? "").trim();
   }
 
-  function isReleasedBulkDateHeader(header) {
-    const normalizedHeader = normalizeHeaderName(header);
-    return normalizedHeader.includes("date")
-      || normalizedHeader.includes("podd")
-      || normalizedHeader.includes("lpd");
-  }
-
   function formatReleasedBulkDateValue(rawValue, cell) {
     if (typeof rawValue === "number") {
       const parsedDate = xlsx.SSF.parse_date_code(rawValue);
@@ -2377,4 +2439,8 @@ function normalizeCellValue(value) {
 
 function normalizeHeaderName(value) {
   return normalizeCellValue(value).toLowerCase().replace(/[^a-z0-9#]/g, "");
+}
+
+export function isReleasedBulkDateHeader(header) {
+  return RELEASED_BULK_DATE_HEADERS.has(normalizeHeaderName(header));
 }
