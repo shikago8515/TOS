@@ -19,6 +19,9 @@ test('automation helper launcher uses reachable public update endpoints by defau
   assert.match(serverSource, /https:\/\/ai\.tomwell\.net:56130\/tos\/desktop-api\/api\/system\/config\/installer-versions/)
   assert.match(serverSource, /https:\/\/ai\.tomwell\.net:56130\/tos\/desktop-api\/api\/system\/config\/automation-helper\/download/)
   assert.match(serverSource, /DEFAULT_AUTOMATION_MODULE_MANIFEST_URL/)
+  assert.match(serverSource, /isRunningAutomationAppOutdated/)
+  assert.match(serverSource, /versionMismatch:\s*true/)
+  assert.match(serverSource, /AUTOMATION_MODULE_UPDATE_PENDING/)
   assert.doesNotMatch(serverSource, /172\.16\.8\.13/)
 })
 

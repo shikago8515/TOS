@@ -467,6 +467,34 @@ function shouldReuseRunningAutomationApp(automationApp, health, options = {}) {
   return runningSha === desiredSha
 }
 
+function isRunningAutomationAppOutdated(automationApp, health) {
+  if (!automationApp || !health || health.ok !== true) {
+    return false
+  }
+
+  const expectedVersion = String(automationApp.version || '').trim()
+  const runningVersion = String(
+    health.moduleVersion
+    || health.automationModuleVersion
+    || health.config?.moduleVersion
+    || health.version
+    || health.config?.version
+    || '',
+  ).trim()
+  if (expectedVersion && runningVersion && compareVersionStrings(runningVersion, expectedVersion) < 0) {
+    return true
+  }
+
+  const expectedSha = normalizePackageSha(automationApp.packageSha256)
+  const runningSha = normalizePackageSha(
+    health.moduleSha256
+    || health.automationModuleSha256
+    || health.config?.moduleSha256
+    || '',
+  )
+  return Boolean(expectedSha && runningSha && expectedSha !== runningSha)
+}
+
 function isAutomationAppBusy(health) {
   if (!health || typeof health !== 'object') {
     return false
@@ -1300,6 +1328,7 @@ module.exports = {
   getAutomationApps,
   getAutomationDataDir,
   getAutomationModuleCacheRoot,
+  isRunningAutomationAppOutdated,
   isAutomationAppBusy,
   launchAutomationApp,
   loadAutomationAppRegistry,

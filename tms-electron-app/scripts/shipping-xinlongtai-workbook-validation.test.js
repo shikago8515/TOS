@@ -1,0 +1,55 @@
+const assert = require('assert')
+const path = require('path')
+const { pathToFileURL } = require('url')
+const test = require('node:test')
+
+const moduleUrl = pathToFileURL(path.join(
+  __dirname,
+  '..',
+  'automation-apps',
+  'shipping-automation-demo',
+  'xinlongtai-workbook-validation.mjs',
+)).href
+
+test('Xinlongtai workbook dates accept explicit business date formats', async () => {
+  const { parseXinlongtaiBusinessDate } = await import(moduleUrl)
+
+  assert.deepEqual(parseXinlongtaiBusinessDate('2026/7/10'), {
+    year: 2026,
+    month: 7,
+    day: 10,
+    normalized: '2026-07-10',
+  })
+  assert.equal(parseXinlongtaiBusinessDate('2026-7-10')?.normalized, '2026-07-10')
+  assert.equal(parseXinlongtaiBusinessDate('7/10/2026')?.normalized, '2026-07-10')
+  assert.equal(parseXinlongtaiBusinessDate('2026年7月10日')?.normalized, '2026-07-10')
+})
+
+test('Xinlongtai workbook dates reject numeric serials, text, and impossible dates', async () => {
+  const { parseXinlongtaiBusinessDate } = await import(moduleUrl)
+
+  assert.equal(parseXinlongtaiBusinessDate('46213'), null)
+  assert.equal(parseXinlongtaiBusinessDate('not a date'), null)
+  assert.equal(parseXinlongtaiBusinessDate('2026/2/30'), null)
+  assert.equal(parseXinlongtaiBusinessDate('46213/1/1'), null)
+})
+
+test('Xinlongtai workbook validation reports row, column, current value, and expected format', async () => {
+  const { assertValidXinlongtaiWorkbookRows } = await import(moduleUrl)
+
+  assert.throws(
+    () => assertValidXinlongtaiWorkbookRows([
+      { rowIndex: 2, issueDate: '46213' },
+    ]),
+    (error) => {
+      assert.equal(error.statusCode, 400)
+      assert.equal(error.code, 'XINLONGTAI_WORKBOOK_VALIDATION_FAILED')
+      assert.match(error.message, /第 2 行/)
+      assert.match(error.message, /PODD DATE/)
+      assert.match(error.message, /46213/)
+      assert.match(error.message, /2026\/7\/10/)
+      assert.match(error.message, /Infor Nexus 未执行/)
+      return true
+    },
+  )
+})

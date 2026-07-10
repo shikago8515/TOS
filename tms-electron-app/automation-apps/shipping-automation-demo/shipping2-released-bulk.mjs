@@ -872,7 +872,7 @@ export function createShipping2ReleasedBulkAutomation({
           try {
             assertReleasedBulkMatchedColumn(cell);
             if (!shouldForceReleasedBulkDropdownSelection(cell.header)
-              && releasedBulkCellValueMatches(cell.currentValue, cell.value)) {
+              && releasedBulkCellValueMatches(cell.currentValue, cell.value, cell.header)) {
               cellResults.push({
                 header: cell.header,
                 ok: true,
@@ -889,8 +889,22 @@ export function createShipping2ReleasedBulkAutomation({
               columnIndex: cell.columnIndex,
             });
             await page.waitForTimeout(150);
-            const currentValue = await cellLocator.evaluate((element) => {
+            const currentValue = await cellLocator.evaluate((element, options) => {
               const cleanText = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
+              if (options?.isDateCell) {
+                const visibleDateNode = Array.from(element.querySelectorAll("div, span")).find((node) => {
+                  const style = window.getComputedStyle(node);
+                  const rect = node.getBoundingClientRect();
+                  return node.style.visibility === "visible"
+                    && style.visibility === "visible"
+                    && style.display !== "none"
+                    && Number(style.opacity || 1) > 0
+                    && rect.width > 0
+                    && rect.height > 0
+                    && /^\s*\d{4}[/-]\d{1,2}[/-]\d{1,2}\s*$/.test(node.innerText || "");
+                });
+                return cleanText(visibleDateNode?.innerText || "");
+              }
               const booleanCell = element.querySelector(".ows-boolean-tri-state-buttonset");
               if (booleanCell) {
                 if (booleanCell.querySelector(".true-toggle-button.is-selected")) return "true";
@@ -908,8 +922,10 @@ export function createShipping2ReleasedBulkAutomation({
               const field = element.querySelector("input.typeText, textarea, input:not([type='hidden']):not([type='button']):not([type='submit']):not([type='checkbox']):not([type='radio'])");
               const hiddenValue = element.querySelector('input[type="hidden"][name="value"], input[type="hidden"]');
               return cleanText(field?.value || hiddenValue?.value || (select ? "" : element.innerText || element.textContent || ""));
+            }, {
+              isDateCell: isReleasedBulkDateHeader(cell.header),
             });
-            if (!releasedBulkCellValueMatches(currentValue, cell.value)) {
+            if (!releasedBulkCellValueMatches(currentValue, cell.value, cell.header)) {
               throw new Error(`Expected "${cell.value}", current value is "${currentValue}".`);
             }
             cellResults.push({
@@ -942,7 +958,7 @@ export function createShipping2ReleasedBulkAutomation({
           rowIndex: targetRow?.rowIndex,
           poNo,
           ok,
-          changedCellCount: cellResults.filter((item) => item.ok).length,
+          changedCellCount: cellResults.filter((item) => item.ok && item.method !== "already-matched").length,
           failedCellCount,
           selectionResult,
           cellResults,
@@ -961,7 +977,7 @@ export function createShipping2ReleasedBulkAutomation({
         log?.("Released Bulk row update checked.", {
           poNo,
           ok,
-          changedCellCount: cellResults.filter((item) => item.ok).length,
+          changedCellCount: cellResults.filter((item) => item.ok && item.method !== "already-matched").length,
           failedCellCount,
         });
       } catch (error) {
@@ -1146,7 +1162,7 @@ export function createShipping2ReleasedBulkAutomation({
     for (const cell of plan.cells || []) {
       try {
         assertReleasedBulkMatchedColumn(cell);
-        if (!releasedBulkCellValueMatches(cell.currentValue, cell.value)) {
+        if (!releasedBulkCellValueMatches(cell.currentValue, cell.value, cell.header)) {
           throw new Error(`Expected "${cell.value}", current value is "${cell.currentValue}".`);
         }
         cellResults.push({
@@ -1194,10 +1210,28 @@ export function createShipping2ReleasedBulkAutomation({
       return { poNo, cells: [] };
     }
 
-    return page.evaluate(({ targetPoNo, targetValues }) => {
+    return page.evaluate(({ targetPoNo, targetValues, dateHeaders }) => {
       const normalize = (value) => String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
       const cellText = (cell) => String(cell?.innerText || cell?.textContent || "").replace(/\s+/g, " ").trim();
-      const readCellValue = (cell) => {
+      const readCellValue = (cell, header, dateHeaders) => {
+        const normalizedHeader = normalize(header);
+        if (dateHeaders.includes(normalizedHeader)) {
+          // Infor Nexus keeps a transient date editor inside the cell. Its input
+          // value can change even when the worksheet display value did not commit.
+          // Only the rendered cell text is authoritative for a date column.
+          const visibleDateNode = Array.from(cell?.querySelectorAll?.("div, span") || []).find((node) => {
+            const style = window.getComputedStyle(node);
+            const rect = node.getBoundingClientRect();
+            return node.style.visibility === "visible"
+              && style.visibility === "visible"
+              && style.display !== "none"
+              && Number(style.opacity || 1) > 0
+              && rect.width > 0
+              && rect.height > 0
+              && /^\s*\d{4}[/-]\d{1,2}[/-]\d{1,2}\s*$/.test(node.innerText || "");
+          });
+          return String(visibleDateNode?.innerText || "").replace(/\s+/g, " ").trim();
+        }
         const booleanCell = cell?.querySelector?.(".ows-boolean-tri-state-buttonset");
         if (booleanCell) {
           if (booleanCell.querySelector(".true-toggle-button.is-selected")) return "true";
@@ -1273,7 +1307,7 @@ export function createShipping2ReleasedBulkAutomation({
             header: item.header,
             matchedHeaderTitle: headerEntries[columnIndex]?.label || "",
             value: item.value,
-            currentValue: readCellValue(cells[columnIndex]),
+            currentValue: readCellValue(cells[columnIndex], item.header, dateHeaders),
             columnIndex,
           });
         });
@@ -1291,6 +1325,7 @@ export function createShipping2ReleasedBulkAutomation({
     }, {
       targetPoNo: poNo,
       targetValues: editableValues,
+      dateHeaders: Array.from(RELEASED_BULK_DATE_HEADERS),
     });
   }
 
@@ -1331,6 +1366,227 @@ export function createShipping2ReleasedBulkAutomation({
   }
 
   async function editReleasedBulkDateCell(page, cellLocator, value, header, metadata = {}) {
+    // Released Bulk must update each matched PO data row, exactly like
+    // Unreleased Bulk. Never write the filter_batch_apply_date header inputs:
+    // one PO can expand to N worksheet rows and each row owns its own editor.
+    return editReleasedBulkInlineDateCell(page, cellLocator, value, header, metadata);
+  }
+
+  async function editReleasedBulkBatchDateCell(
+    page,
+    cellLocator,
+    batchInput,
+    batchInputId,
+    value,
+    header,
+    metadata = {},
+  ) {
+    const expectedDate = normalizeReleasedBulkDateInputValue(value);
+    if (!expectedDate) {
+      throw new Error(`Released Bulk date cell "${String(header || "").trim()}" received an invalid date: ${String(value ?? "")}.`);
+    }
+
+    const probe = await batchInput.evaluate((input) => ({
+      id: String(input.id || ""),
+      value: String(input.value || ""),
+      className: String(input.className || ""),
+      onfocus: String(input.getAttribute("onfocus") || ""),
+      onblur: String(input.getAttribute("onblur") || ""),
+      wrapperHtml: String(input.closest("td")?.parentElement?.outerHTML || input.parentElement?.outerHTML || "").slice(0, 5000),
+    })).catch(() => ({ id: batchInputId, value: "", className: "", onfocus: "", onblur: "", wrapperHtml: "" }));
+    log?.("Released Bulk batch date field located.", {
+      poNo: String(metadata?.poNo || "").trim(),
+      header: String(header || "").trim(),
+      expectedDate,
+      field: probe,
+    });
+
+    await batchInput.scrollIntoViewIfNeeded().catch(() => {});
+    await batchInput.click({ force: true });
+    await batchInput.press("Control+A").catch(() => {});
+    await batchInput.fill(expectedDate);
+    await batchInput.evaluate((input, nextValue) => {
+      input.focus();
+      if (typeof window.worksheet?.changeActiveTextField === "function") {
+        window.worksheet.changeActiveTextField(input);
+      } else if (typeof window.getWorksheet === "function") {
+        window.getWorksheet()?.changeActiveTextField?.(input);
+      }
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+      if (setter) {
+        setter.call(input, nextValue);
+      } else {
+        input.value = nextValue;
+      }
+      input.setAttribute("value", nextValue);
+      input.dispatchEvent(new Event("input", { bubbles: true, cancelable: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true, cancelable: true }));
+    }, expectedDate);
+    await batchInput.press("Enter").catch(() => {});
+    await batchInput.press("Tab").catch(async () => {
+      await page.keyboard.press("Tab").catch(() => {});
+    });
+    await clickReleasedBulkBatchApplyButton(batchInput, header);
+    await page.waitForTimeout(300);
+
+    let committed = await waitForReleasedBulkVisibleDateValue(page, cellLocator, expectedDate, 1800);
+    let method = "batch-date-keyboard-apply-all";
+    if (!committed) {
+      const calendarResult = await chooseReleasedBulkBatchCalendarDate(page, batchInput, expectedDate);
+      await clickReleasedBulkBatchApplyButton(batchInput, header);
+      method = `${calendarResult.method}-apply-all`;
+      committed = await waitForReleasedBulkVisibleDateValue(page, cellLocator, expectedDate, 4500);
+    }
+
+    const snapshot = await readReleasedBulkBatchDateSnapshot(batchInput, cellLocator);
+    log?.("Released Bulk batch date commit checked.", {
+      poNo: String(metadata?.poNo || "").trim(),
+      header: String(header || "").trim(),
+      expectedDate,
+      committed,
+      method,
+      ...snapshot,
+    });
+    if (!committed) {
+      throw new Error(
+        `Released Bulk batch date "${String(header || "").trim()}" did not apply ${expectedDate}; visible value is "${snapshot.visibleValue}", field value is "${snapshot.inputValue}".`,
+      );
+    }
+
+    return {
+      method,
+      selectedValue: expectedDate,
+      inputId: batchInputId,
+    };
+  }
+
+  async function clickReleasedBulkBatchApplyButton(batchInput, header) {
+    const applyButton = batchInput
+      .locator("xpath=ancestor::tr[1]//button[contains(@class,'ui_app_worksheet_BulkApplyHeaderCell-applyall-button')]")
+      .first();
+    if (!await applyButton.count().catch(() => 0)) {
+      throw new Error(`Released Bulk batch Apply All button was not found for "${String(header || "").trim()}".`);
+    }
+    await applyButton.click({ force: true });
+  }
+
+  async function chooseReleasedBulkBatchCalendarDate(page, batchInput, expectedDate) {
+    const [, yearText, monthText, dayText] = expectedDate.match(/^(\d{4})-(\d{2})-(\d{2})$/) || [];
+    const targetYear = Number(yearText);
+    const targetMonth = Number(monthText);
+    const targetDay = Number(dayText);
+    await batchInput.click({ force: true });
+    const calendarTrigger = batchInput.locator("xpath=following-sibling::*[name()='svg'][1]").first();
+    if (await calendarTrigger.count().catch(() => 0)) {
+      await calendarTrigger.click({ force: true }).catch(() => {});
+    }
+
+    const calendar = page.locator("table:visible:has(tr.daynames):has(td.title)").last();
+    await calendar.waitFor({ state: "visible", timeout: 1500 });
+    const monthNames = [
+      "january", "february", "march", "april", "may", "june",
+      "july", "august", "september", "october", "november", "december",
+    ];
+    for (let attempt = 0; attempt < 240; attempt += 1) {
+      const title = String(await calendar.locator("td.title").first().innerText()).trim();
+      const match = title.match(/^([A-Za-z]+),\s*(\d{4})$/);
+      if (!match) {
+        throw new Error(`Released Bulk calendar title could not be parsed: "${title}".`);
+      }
+      const currentMonth = monthNames.indexOf(match[1].toLowerCase()) + 1;
+      const currentYear = Number(match[2]);
+      if (currentMonth === targetMonth && currentYear === targetYear) {
+        break;
+      }
+      const currentIndex = currentYear * 12 + currentMonth;
+      const targetIndex = targetYear * 12 + targetMonth;
+      const navigationText = currentIndex > targetIndex ? "‹" : "›";
+      await calendar
+        .locator("thead tr.headrow td.button.nav div")
+        .filter({ hasText: new RegExp(`^${navigationText}$`) })
+        .first()
+        .click({ force: true });
+      await page.waitForTimeout(80);
+      if (attempt === 239) {
+        throw new Error(`Released Bulk calendar could not navigate to ${targetYear}-${String(targetMonth).padStart(2, "0")}.`);
+      }
+    }
+
+    const dayCell = calendar
+      .locator("tbody td.day:not(.wn):not(.emptycell)")
+      .filter({ hasText: new RegExp(`^${targetDay}$`) })
+      .first();
+    await dayCell.click({ force: true });
+    await page.waitForTimeout(250);
+    await batchInput.evaluate((input) => {
+      input.dispatchEvent(new Event("input", { bubbles: true, cancelable: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true, cancelable: true }));
+      input.blur();
+    }).catch(() => {});
+    return { method: "batch-date-calendar" };
+  }
+
+  async function waitForReleasedBulkVisibleDateValue(page, cellLocator, expectedDate, timeoutMs) {
+    const cellToken = String(await cellLocator.getAttribute("data-tos-released-bulk-edit").catch(() => "") || "");
+    return page.waitForFunction(({ targetCellToken, targetDate }) => {
+      const cell = targetCellToken
+        ? document.querySelector(`[data-tos-released-bulk-edit="${targetCellToken}"]`)
+        : null;
+      if (!cell) return false;
+      const node = Array.from(cell.querySelectorAll("div, span")).find((item) => {
+        const style = window.getComputedStyle(item);
+        const rect = item.getBoundingClientRect();
+        return item.style.visibility === "visible"
+          && style.visibility === "visible"
+          && style.display !== "none"
+          && Number(style.opacity || 1) > 0
+          && rect.width > 0
+          && rect.height > 0
+          && /^\s*\d{4}[/-]\d{1,2}[/-]\d{1,2}\s*$/.test(item.innerText || "");
+      });
+      const match = String(node?.innerText || "").match(/(\d{4})[/-](\d{1,2})[/-](\d{1,2})/);
+      const visibleDate = match
+        ? `${match[1]}-${String(match[2]).padStart(2, "0")}-${String(match[3]).padStart(2, "0")}`
+        : "";
+      return visibleDate === targetDate;
+    }, {
+      targetCellToken: cellToken,
+      targetDate: expectedDate,
+    }, {
+      timeout: timeoutMs,
+      polling: 100,
+    }).then(() => true).catch(() => false);
+  }
+
+  async function readReleasedBulkBatchDateSnapshot(batchInput, cellLocator) {
+    const [inputValue, cellSnapshot] = await Promise.all([
+      batchInput.inputValue().catch(() => ""),
+      cellLocator.evaluate((cell) => {
+        const visibleDateNode = Array.from(cell.querySelectorAll("div, span")).find((node) => {
+          const style = window.getComputedStyle(node);
+          const rect = node.getBoundingClientRect();
+          return node.style.visibility === "visible"
+            && style.visibility === "visible"
+            && style.display !== "none"
+            && Number(style.opacity || 1) > 0
+            && rect.width > 0
+            && rect.height > 0
+            && /^\s*\d{4}[/-]\d{1,2}[/-]\d{1,2}\s*$/.test(node.innerText || "");
+        });
+        return {
+          visibleValue: String(visibleDateNode?.innerText || "").replace(/\s+/g, " ").trim(),
+          cellHtml: String(cell.outerHTML || "").slice(0, 1200),
+        };
+      }).catch(() => ({ visibleValue: "", cellHtml: "" })),
+    ]);
+    return {
+      inputValue: String(inputValue || "").trim(),
+      visibleValue: cellSnapshot.visibleValue,
+      cellHtml: cellSnapshot.cellHtml,
+    };
+  }
+
+  async function editReleasedBulkInlineDateCell(page, cellLocator, value, header, metadata = {}) {
     const expectedDate = normalizeReleasedBulkDateInputValue(value);
     if (!expectedDate) {
       throw new Error(`Released Bulk date cell "${String(header || "").trim()}" received an invalid date: ${String(value ?? "")}.`);
@@ -1426,6 +1682,8 @@ export function createShipping2ReleasedBulkAutomation({
       targetColumnIndex: columnIndex,
     });
 
+    // Keep the same proven activation order as Unreleased Bulk: use an existing
+    // inline editor when present, otherwise double-click the data cell to open it.
     let editorTarget = await markDateEditor();
     if (!editorTarget?.ok) {
       await cellLocator.dblclick({ force: true }).catch(async () => {
@@ -1452,9 +1710,13 @@ export function createShipping2ReleasedBulkAutomation({
       element.dispatchEvent(new Event("input", { bubbles: true, cancelable: true }));
       element.dispatchEvent(new Event("change", { bubbles: true, cancelable: true }));
     }).catch(() => {});
+    // Match the proven Unreleased Bulk behavior: Tab leaves the inline editor
+    // and lets the spreadsheet commit the value into its visible display node.
     await editor.press("Tab").catch(async () => {
       await page.keyboard.press("Tab").catch(() => {});
     });
+    await page.waitForTimeout(120);
+    await editor.evaluate((element) => element.blur?.()).catch(() => {});
 
     const committed = await page.waitForFunction(({ targetCellToken, targetRowIndex, targetColumnIndex, targetDate }) => {
       const normalizeDate = (item) => {
@@ -1479,49 +1741,86 @@ export function createShipping2ReleasedBulkAutomation({
       if (!cell) {
         return false;
       }
-      const field = cell.querySelector("input:not([type='hidden']), textarea");
-      const currentValue = String(field?.value || cell.innerText || cell.textContent || "");
-      return normalizeDate(currentValue) === targetDate;
+      // The real Infor Nexus value is rendered in the explicit
+      // <div style="visibility: visible"> node. Other text inside the cell can
+      // belong to a hidden/transient editor and must never satisfy verification.
+      const visibleDateNode = Array.from(cell.querySelectorAll("div, span")).find((node) => {
+        const style = window.getComputedStyle(node);
+        const rect = node.getBoundingClientRect();
+        return node.style.visibility === "visible"
+          && style.visibility === "visible"
+          && style.display !== "none"
+          && Number(style.opacity || 1) > 0
+          && rect.width > 0
+          && rect.height > 0
+          && /^\s*\d{4}[/-]\d{1,2}[/-]\d{1,2}\s*$/.test(node.innerText || "");
+      });
+      const visibleCellValue = String(visibleDateNode?.innerText || "");
+      return normalizeDate(visibleCellValue) === targetDate;
     }, {
       targetCellToken: cellToken,
       targetRowIndex: rowIndex,
       targetColumnIndex: columnIndex,
       targetDate: expectedDate,
     }, {
-      timeout: 2500,
+      timeout: 4000,
       polling: 100,
     }).then(() => true).catch(() => false);
 
     if (!committed) {
-      throw new Error(`Released Bulk date cell "${String(header || "").trim()}" did not commit ${expectedDate}.`);
+      const snapshot = await page.evaluate(({ targetCellToken, targetRowIndex, targetColumnIndex }) => {
+        const resolveCellByPosition = () => {
+          if (!Number.isInteger(targetRowIndex)
+            || !Number.isInteger(targetColumnIndex)
+            || targetRowIndex < 0
+            || targetColumnIndex < 0) {
+            return null;
+          }
+          const row = Array.from(document.querySelectorAll(".ui_app_spreadsheet_DataRow-layout"))[targetRowIndex];
+          return Array.from(row?.querySelectorAll?.(".ui_app_spreadsheet_DataCell-layout") || [])[targetColumnIndex] || null;
+        };
+        const cell = (targetCellToken
+          ? document.querySelector(`[data-tos-released-bulk-edit="${targetCellToken}"]`)
+          : null) || resolveCellByPosition();
+        const field = cell?.querySelector?.("input:not([type='hidden']), textarea");
+        const visibleDateNode = Array.from(cell?.querySelectorAll?.("div, span") || []).find((node) => {
+          const style = window.getComputedStyle(node);
+          const rect = node.getBoundingClientRect();
+          return node.style.visibility === "visible"
+            && style.visibility === "visible"
+            && style.display !== "none"
+            && Number(style.opacity || 1) > 0
+            && rect.width > 0
+            && rect.height > 0
+            && /^\s*\d{4}[/-]\d{1,2}[/-]\d{1,2}\s*$/.test(node.innerText || "");
+        });
+        return {
+          visibleValue: String(visibleDateNode?.innerText || "").replace(/\s+/g, " ").trim(),
+          editorValue: String(field?.value || "").trim(),
+          cellHtml: String(cell?.outerHTML || "").slice(0, 1200),
+        };
+      }, {
+        targetCellToken: cellToken,
+        targetRowIndex: rowIndex,
+        targetColumnIndex: columnIndex,
+      }).catch(() => ({ visibleValue: "", editorValue: "", cellHtml: "" }));
+      log?.("Released Bulk date commit verification failed.", {
+        poNo: String(metadata?.poNo || "").trim(),
+        header: String(header || "").trim(),
+        expectedDate,
+        visibleValue: snapshot.visibleValue,
+        editorValue: snapshot.editorValue,
+        cellHtml: snapshot.cellHtml,
+      });
+      throw new Error(
+        `Released Bulk date cell "${String(header || "").trim()}" did not commit ${expectedDate}; visible value is "${snapshot.visibleValue}".`,
+      );
     }
 
     return {
       method: editorTarget.inputType === "date" ? "date-input-fill" : "date-text-keyboard",
       selectedValue: expectedDate,
     };
-  }
-
-  function normalizeReleasedBulkComparableValue(value) {
-    const text = String(value ?? "").replace(/\s+/g, " ").trim();
-    const lowered = text.toLowerCase();
-    if (/^(yes|y|true|1|checked)$/i.test(lowered)) return "true";
-    if (/^(no|n|false|0|unchecked)$/i.test(lowered)) return "false";
-    const dateMatch = text.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
-    if (dateMatch) {
-      const [, year, month, day] = dateMatch;
-      return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-    }
-    return lowered;
-  }
-
-  function releasedBulkCellValueMatches(currentValue, nextValue) {
-    const current = normalizeReleasedBulkComparableValue(currentValue);
-    const next = normalizeReleasedBulkComparableValue(nextValue);
-    if (current && next && current === next) return true;
-    const currentCode = String(currentValue ?? "").match(/\b(\d{4})\b/)?.[1] || "";
-    const nextCode = String(nextValue ?? "").match(/\b(\d{4})\b/)?.[1] || "";
-    return Boolean(currentCode && nextCode && currentCode === nextCode);
   }
 
   async function editReleasedBulkWorksheetCell(page, cellLocator, value, header = "", metadata = {}) {
@@ -2443,4 +2742,34 @@ function normalizeHeaderName(value) {
 
 export function isReleasedBulkDateHeader(header) {
   return RELEASED_BULK_DATE_HEADERS.has(normalizeHeaderName(header));
+}
+
+function normalizeReleasedBulkComparableValue(value) {
+  const text = String(value ?? "").replace(/\s+/g, " ").trim();
+  const lowered = text.toLowerCase();
+  if (/^(yes|y|true|1|checked)$/i.test(lowered)) return "true";
+  if (/^(no|n|false|0|unchecked)$/i.test(lowered)) return "false";
+  const dateMatch = text.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
+  if (dateMatch) {
+    const [, year, month, day] = dateMatch;
+    return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  }
+  return lowered;
+}
+
+export function releasedBulkCellValueMatches(currentValue, nextValue, header = "") {
+  const current = normalizeReleasedBulkComparableValue(currentValue);
+  const next = normalizeReleasedBulkComparableValue(nextValue);
+  if (current && next && current === next) return true;
+
+  // A four-digit code is meaningful only for the two delay-reason dropdowns.
+  // Applying this fallback to date columns made every date in the same year
+  // look equal (for example 2026-06-25 incorrectly matched 2026-06-30), so the
+  // date editor was skipped entirely.
+  if (!RELEASED_BULK_DELAY_DROPDOWN_HEADERS.has(normalizeHeaderName(header))) {
+    return false;
+  }
+  const currentCode = String(currentValue ?? "").match(/\b(\d{4})\b/)?.[1] || "";
+  const nextCode = String(nextValue ?? "").match(/\b(\d{4})\b/)?.[1] || "";
+  return Boolean(currentCode && nextCode && currentCode === nextCode);
 }

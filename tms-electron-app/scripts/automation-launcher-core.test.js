@@ -12,6 +12,7 @@ const {
   DEFAULT_AUTOMATION_MODULE_MANIFEST_URL,
   getAutomationAppById,
   getAutomationApps,
+  isRunningAutomationAppOutdated,
   launchAutomationApp,
   syncAutomationModules,
 } = require('../automation-launcher/core')
@@ -21,6 +22,32 @@ test('automation launcher defaults module hot update to the reachable public API
     DEFAULT_AUTOMATION_MODULE_MANIFEST_URL,
     'https://ai.tomwell.net:56130/tos/desktop-api/api/system/config/automation-modules',
   )
+})
+
+test('automation launcher detects an older executor occupying the selected app port', () => {
+  const selected = {
+    id: 'shipping-automation-demo',
+    version: '1.0.0-beta.3.40',
+    packageSha256: 'a'.repeat(64),
+  }
+
+  assert.equal(isRunningAutomationAppOutdated(selected, {
+    ok: true,
+    appId: 'shipping-automation-demo',
+    moduleVersion: '1.0.0-beta.3.33',
+  }), true)
+  assert.equal(isRunningAutomationAppOutdated(selected, {
+    ok: true,
+    appId: 'shipping-automation-demo',
+    moduleVersion: '1.0.0-beta.3.40',
+    moduleSha256: 'a'.repeat(64),
+  }), false)
+  assert.equal(isRunningAutomationAppOutdated(selected, {
+    ok: true,
+    appId: 'shipping-automation-demo',
+    moduleVersion: '1.0.0-beta.3.40',
+    moduleSha256: 'b'.repeat(64),
+  }), true)
 })
 
 test('automation launcher app info includes required helper version', async () => {

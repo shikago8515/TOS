@@ -39,6 +39,10 @@ import {
   createDispatchAutomation,
   isDispatchAutomationRoute,
 } from "./modules/dispatch-automation/index.mjs";
+import {
+  assertValidXinlongtaiWorkbookRows,
+  parseXinlongtaiBusinessDate,
+} from "./xinlongtai-workbook-validation.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -556,6 +560,9 @@ const server = http.createServer(async (req, res) => {
       const poRows = extractPoRowsFromWorkbookPayload(body, {
         isXinlongtaiWorkbook: isXinlongtaiShippingRun,
       });
+      if (isXinlongtaiShippingRun) {
+        assertValidXinlongtaiWorkbookRows(poRows);
+      }
       const previewPdfDownloadDirectory = previewPdfDownloadRootDirectory
         ? createShippingPreviewPdfRunDirectory(previewPdfDownloadRootDirectory, previewPdfDirectoryLabel)
         : "";
@@ -3941,7 +3948,9 @@ async function processShipmentPoRow(page, poRow, shipmentScanAction, options = {
       stage = "fill-equipment-id";
       await fillChangeEquipmentIdDialog(dialog, normalizedChangeEquipmentId);
       stage = "apply-equipment-id";
-      const applyResult = await applyChangeEquipmentIdDialog(page, dialog, normalizedPoNo);
+      const applyResult = await applyChangeEquipmentIdDialog(page, dialog, normalizedPoNo, {
+        fastSuccessNotice: !isAssignEquipmentShipmentScanAction(shipmentScanAction),
+      });
       stage = "post-apply";
       await waitForShipmentWorkspaceReadyAfterApply(page, normalizedPoNo, shipmentScanAction);
       log("Completed shipment PO row.", {
@@ -4988,7 +4997,7 @@ async function fillChangeEquipmentIdDialog(dialog, changeEquipmentId) {
   });
 }
 
-async function applyChangeEquipmentIdDialog(page, dialog, poNo) {
+async function applyChangeEquipmentIdDialog(page, dialog, poNo, options = {}) {
   const applyButton = dialog.locator("button.x-btn-text").filter({ hasText: /^Apply$/ }).first();
   await applyButton.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
   await forceClickLocator(applyButton, "Change Equipment ID Apply");
@@ -4996,6 +5005,7 @@ async function applyChangeEquipmentIdDialog(page, dialog, poNo) {
   const timeoutMs = Math.min(config.navigationTimeoutMs, 30000);
   const startedAt = Date.now();
   let sawProcessing = false;
+  const fastSuccessNotice = Boolean(options?.fastSuccessNotice);
 
   while (Date.now() - startedAt < timeoutMs) {
     const acceptedConfirmation = await acceptVisibleContinueAnywayDialog(page, {
@@ -5028,6 +5038,31 @@ async function applyChangeEquipmentIdDialog(page, dialog, poNo) {
       throw new Error(`PO No ${poNo}: ${errorText}`);
     }
 
+    const successNotice = fastSuccessNotice
+      ? await getVisibleEquipmentUpdateSuccessText(page)
+      : "";
+    if (successNotice) {
+      const dialogStillVisible = await dialog.isVisible().catch(() => false);
+      if (dialogStillVisible) {
+        const hidden = await dialog.waitFor({
+          state: "hidden",
+          timeout: 500,
+        }).then(() => true).catch(() => false);
+        if (!hidden) {
+          await closeDialogWithCloseTool(dialog, "successful Change Equipment ID").catch(() => false);
+        }
+      }
+      log("Detected successful equipment update notice.", {
+        poNo,
+        successNotice,
+        waitedMs: Date.now() - startedAt,
+      });
+      return {
+        status: "applied",
+        successNotice,
+      };
+    }
+
     const processingVisible = await hasVisibleWindowText(page, /processing/i);
     sawProcessing = sawProcessing || processingVisible;
 
@@ -5046,6 +5081,14 @@ async function applyChangeEquipmentIdDialog(page, dialog, poNo) {
   }
 
   throw new Error(`PO No ${poNo}: Change Equipment ID Apply did not finish.`);
+}
+
+async function getVisibleEquipmentUpdateSuccessText(page) {
+  return page.evaluate(() => {
+    const text = String(document.body?.innerText || "").replace(/\r/g, "");
+    const match = text.match(/Successfully updated Equipment to reference\s*#?\s*:\s*[^\n]+/i);
+    return match ? match[0].replace(/\s+/g, " ").trim().slice(0, 240) : "";
+  }).catch(() => "");
 }
 
 async function processCreateShipmentEquipmentId(page, createShipmentBatch) {
@@ -5790,10 +5833,12 @@ async function clickCreateShipmentWorkspaceButton(page, createShipmentBatch, sel
 
 async function waitForCreateShipmentNextStep(page, createShipmentBatch, previousUrl) {
   const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
-  const timeoutMs = Math.min(config.navigationTimeoutMs, 15000);
+  const timeoutMs = Math.max(15000, Number(config.navigationTimeoutMs || 45000));
   const startedAt = Date.now();
   let unexpectedDialogId = "";
   let unexpectedDialogSince = 0;
+  let loggedUrlTransition = false;
+  let loggedWorkspaceTransition = false;
 
   while (Date.now() - startedAt < timeoutMs) {
     await dismissShipmentTransientMessageDialogs(page, {
@@ -5808,13 +5853,13 @@ async function waitForCreateShipmentNextStep(page, createShipmentBatch, previous
     }
 
     const currentUrl = safePageUrl(page);
-    if (previousUrl && currentUrl && currentUrl !== previousUrl) {
+    if (previousUrl && currentUrl && currentUrl !== previousUrl && !loggedUrlTransition) {
       log("Create Shipment moved to next page.", {
         changeEquipmentId,
         previousUrl,
         currentUrl,
       });
-      return;
+      loggedUrlTransition = true;
     }
 
     const summaryReady = await isCreateShipmentSummaryReady(page);
@@ -5873,19 +5918,26 @@ async function waitForCreateShipmentNextStep(page, createShipmentBatch, previous
     unexpectedDialogSince = 0;
 
     const workspaceVisible = await getCreateShipmentWorkspace(page).isVisible().catch(() => false);
-    if (!workspaceVisible) {
+    if (!workspaceVisible && !loggedWorkspaceTransition) {
       log("Create Shipment workspace transitioned.", {
         changeEquipmentId,
         previousUrl,
         currentUrl,
       });
-      return;
+      loggedWorkspaceTransition = true;
     }
 
     await page.waitForTimeout(250);
   }
 
-  throw new Error(`Create Shipment ${changeEquipmentId}: did not move to the next page after clicking Create Shipment.`);
+  const summaryDiagnostics = await collectCreateShipmentSummaryDiagnostics(page);
+  log("Create Shipment summary form did not become ready.", {
+    changeEquipmentId,
+    previousUrl,
+    currentUrl: safePageUrl(page),
+    summaryDiagnostics,
+  });
+  throw new Error(`Create Shipment ${changeEquipmentId}: Summary page did not finish loading after clicking Create Shipment.`);
 }
 
 async function applyCreateShipmentIssueDate(page, createShipmentBatch) {
@@ -5895,13 +5947,20 @@ async function applyCreateShipmentIssueDate(page, createShipmentBatch) {
     throw new Error(`Create Shipment ${changeEquipmentId}: Issue Date is missing or invalid in workbook.`);
   }
 
-  const applied = await applyCreateShipmentDateBySelectors(page, {
-    month: "#PackingManifest_issueDate_month",
-    day: "#PackingManifest_issueDate_day",
-    year: "#PackingManifest_issueDate_year",
-  }, issueDateParts)
-    || await applyCreateShipmentDateByLabel(page, ["Issue Date"], issueDateParts);
+  const applied = await applyCreateShipmentDateWithRetry(page, {
+    selectors: getCreateShipmentIssueDateSelectors(),
+    labels: ["Issue Date"],
+    issueDateParts,
+    timeoutMs: config.navigationTimeoutMs,
+  });
   if (!applied) {
+    const summaryDiagnostics = await collectCreateShipmentSummaryDiagnostics(page);
+    log("Create Shipment Issue Date controls were not found.", {
+      changeEquipmentId,
+      issueDate: issueDateParts.normalized,
+      url: safePageUrl(page),
+      summaryDiagnostics,
+    });
     throw new Error(`Create Shipment ${changeEquipmentId}: Issue Date controls were not found on Summary page.`);
   }
   await page.waitForTimeout(250).catch(() => {});
@@ -5957,12 +6016,16 @@ async function applyCreateShipmentShipmentDate(page, createShipmentBatch) {
   if (await isLocatorVisible(trigger, 1200).catch(() => false)) {
     await trigger.scrollIntoViewIfNeeded().catch(() => {});
   }
-  const applied = await applyCreateShipmentDateBySelectors(page, {
-    month: "#PackingManifest_shipmentDetail__1_shipmentDate__1_eventDateTimeInTZ_month",
-    day: "#PackingManifest_shipmentDetail__1_shipmentDate__1_eventDateTimeInTZ_day",
-    year: "#PackingManifest_shipmentDetail__1_shipmentDate__1_eventDateTimeInTZ_year",
-  }, issueDateParts)
-    || await applyCreateShipmentDateByLabel(page, ["Shipment Date", "Ex-Factory Date", "Ex Factory Date"], issueDateParts);
+  const applied = await applyCreateShipmentDateWithRetry(page, {
+    selectors: {
+      month: "#PackingManifest_shipmentDetail__1_shipmentDate__1_eventDateTimeInTZ_month",
+      day: "#PackingManifest_shipmentDetail__1_shipmentDate__1_eventDateTimeInTZ_day",
+      year: "#PackingManifest_shipmentDetail__1_shipmentDate__1_eventDateTimeInTZ_year",
+    },
+    labels: ["Shipment Date", "Ex-Factory Date", "Ex Factory Date"],
+    issueDateParts,
+    timeoutMs: config.navigationTimeoutMs,
+  });
   if (!applied) {
     throw new Error(`Create Shipment ${changeEquipmentId}: Ex-Factory Date controls were not found on Summary page.`);
   }
@@ -5976,8 +6039,13 @@ async function applyCreateShipmentShipmentDate(page, createShipmentBatch) {
 }
 
 async function isCreateShipmentSummaryReady(page) {
-  const oldIssueDateMonth = page.locator("#PackingManifest_issueDate_month").first();
-  if (await isLocatorVisible(oldIssueDateMonth, 400).catch(() => false)) {
+  const issueDateSelectors = getCreateShipmentIssueDateSelectors();
+  const issueDateControlsVisible = await Promise.all([
+    page.locator(issueDateSelectors.month).first().isVisible().catch(() => false),
+    page.locator(issueDateSelectors.day).first().isVisible().catch(() => false),
+    page.locator(issueDateSelectors.year).first().isVisible().catch(() => false),
+  ]).then((items) => items.every(Boolean)).catch(() => false);
+  if (issueDateControlsVisible) {
     return true;
   }
 
@@ -6024,23 +6092,126 @@ async function isCreateShipmentSummaryReady(page) {
   }).catch(() => false);
 }
 
+function getCreateShipmentIssueDateSelectors() {
+  return {
+    month: [
+      "#PackingManifest_issueDate_month",
+      "select[name=\"PackingManifest_issueDate_month\"]",
+      "select[id*=\"issueDate\" i][id$=\"_month\" i]",
+      "select[name*=\"issueDate\" i][name$=\"_month\" i]",
+    ].join(", "),
+    day: [
+      "#PackingManifest_issueDate_day",
+      "select[name=\"PackingManifest_issueDate_day\"]",
+      "select[id*=\"issueDate\" i][id$=\"_day\" i]",
+      "select[name*=\"issueDate\" i][name$=\"_day\" i]",
+    ].join(", "),
+    year: [
+      "#PackingManifest_issueDate_year",
+      "select[name=\"PackingManifest_issueDate_year\"]",
+      "select[id*=\"issueDate\" i][id$=\"_year\" i]",
+      "select[name*=\"issueDate\" i][name$=\"_year\" i]",
+    ].join(", "),
+  };
+}
+
+async function applyCreateShipmentDateWithRetry(page, options) {
+  const timeoutMs = Math.max(1000, Number(options?.timeoutMs || config.navigationTimeoutMs || 45000));
+  const startedAt = Date.now();
+
+  while (Date.now() - startedAt < timeoutMs) {
+    const applied = await applyCreateShipmentDateBySelectors(
+      page,
+      options?.selectors || {},
+      options?.issueDateParts,
+    ) || await applyCreateShipmentDateByLabel(
+      page,
+      options?.labels || [],
+      options?.issueDateParts,
+    );
+    if (applied) {
+      return true;
+    }
+    await page.waitForTimeout(250).catch(() => {});
+  }
+
+  return false;
+}
+
 async function applyCreateShipmentDateBySelectors(page, selectors, issueDateParts) {
   const monthSelect = page.locator(selectors.month).first();
   const daySelect = page.locator(selectors.day).first();
   const yearSelect = page.locator(selectors.year).first();
   const visible = await Promise.all([
-    isLocatorVisible(monthSelect, 1500),
-    isLocatorVisible(daySelect, 800),
-    isLocatorVisible(yearSelect, 800),
+    monthSelect.isVisible().catch(() => false),
+    daySelect.isVisible().catch(() => false),
+    yearSelect.isVisible().catch(() => false),
   ]).then((items) => items.every(Boolean)).catch(() => false);
   if (!visible) {
     return false;
   }
 
-  await monthSelect.selectOption(String(issueDateParts.month));
-  await daySelect.selectOption(String(issueDateParts.day));
-  await yearSelect.selectOption(String(issueDateParts.year));
-  return true;
+  const candidates = getCreateShipmentDateOptionCandidates(issueDateParts);
+  const monthApplied = await setCreateShipmentSelectByCandidates(monthSelect, candidates.month);
+  if (!monthApplied) {
+    return false;
+  }
+  const dayApplied = await setCreateShipmentSelectByCandidates(daySelect, candidates.day);
+  if (!dayApplied) {
+    return false;
+  }
+  return setCreateShipmentSelectByCandidates(yearSelect, candidates.year);
+}
+
+function getCreateShipmentDateOptionCandidates(issueDateParts) {
+  const monthShortNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const monthLongNames = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+  ];
+  const month = Number(issueDateParts?.month || 0);
+  const day = Number(issueDateParts?.day || 0);
+  const year = Number(issueDateParts?.year || 0);
+  return {
+    month: [
+      String(month),
+      String(month).padStart(2, "0"),
+      monthShortNames[month - 1],
+      monthLongNames[month - 1],
+    ],
+    day: [String(day), String(day).padStart(2, "0")],
+    year: [String(year)],
+  };
+}
+
+async function setCreateShipmentSelectByCandidates(locator, candidates) {
+  return locator.evaluate((select, rawCandidates) => {
+    const normalize = (value) => String(value || "").replace(/\s+/g, " ").trim().toLowerCase();
+    const normalizedCandidates = new Set(rawCandidates.map(normalize).filter(Boolean));
+    const option = Array.from(select.options || []).find((item) => (
+      normalizedCandidates.has(normalize(item.value))
+      || normalizedCandidates.has(normalize(item.label))
+      || normalizedCandidates.has(normalize(item.textContent))
+    ));
+    if (!option) {
+      return false;
+    }
+    select.value = option.value;
+    option.selected = true;
+    select.dispatchEvent(new Event("input", { bubbles: true }));
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    return select.selectedIndex >= 0 && select.value === option.value;
+  }, candidates).catch(() => false);
 }
 
 async function applyCreateShipmentDateByLabel(page, labels, issueDateParts) {
@@ -6157,6 +6328,48 @@ async function applyCreateShipmentDateByLabel(page, labels, issueDateParts) {
         && rect.height > 0;
     }
   }, { labels, issueDateParts }).catch(() => false);
+}
+
+async function collectCreateShipmentSummaryDiagnostics(page) {
+  return page.evaluate(() => {
+    const normalize = (value) => String(value || "").replace(/\s+/g, " ").trim();
+    const isVisible = (element) => {
+      if (!element) return false;
+      const style = window.getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      return style.display !== "none"
+        && style.visibility !== "hidden"
+        && rect.width > 0
+        && rect.height > 0;
+    };
+    const labels = Array.from(document.querySelectorAll("label,td,th,span,font,div"))
+      .filter(isVisible)
+      .map((element) => normalize(element.textContent))
+      .filter((text) => /issue date/i.test(text) && text.length <= 80)
+      .slice(0, 12);
+    const selects = Array.from(document.querySelectorAll("select"))
+      .filter(isVisible)
+      .map((element) => ({
+        id: String(element.id || ""),
+        name: String(element.getAttribute("name") || ""),
+        value: String(element.value || ""),
+        options: Array.from(element.options || []).slice(0, 6).map((option) => ({
+          value: String(option.value || ""),
+          text: normalize(option.textContent),
+        })),
+      }))
+      .filter((item) => /date|month|day|year/i.test(`${item.id} ${item.name}`))
+      .slice(0, 20);
+    return {
+      title: document.title,
+      url: window.location.href,
+      hasSummaryHeading: /packing list\s*-\s*summary/i.test(document.body?.innerText || ""),
+      issueDateLabels: labels,
+      dateSelects: selects,
+    };
+  }).catch((error) => ({
+    error: error instanceof Error ? error.message : String(error || "diagnostic failed"),
+  }));
 }
 
 async function fillCreateShipmentInputByLabel(page, labels, value) {
@@ -9971,50 +10184,7 @@ function collectCreateShipmentBatches(poRows) {
 }
 
 function normalizeIssueDateParts(value) {
-  const raw = String(value || "").trim();
-  if (!raw) {
-    return null;
-  }
-
-  const directDate = new Date(raw);
-  if (!Number.isNaN(directDate.getTime())) {
-    return {
-      year: directDate.getFullYear(),
-      month: directDate.getMonth() + 1,
-      day: directDate.getDate(),
-      normalized: `${directDate.getFullYear()}-${String(directDate.getMonth() + 1).padStart(2, "0")}-${String(directDate.getDate()).padStart(2, "0")}`,
-    };
-  }
-
-  const dateMatch = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/)
-    || raw.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
-  if (!dateMatch) {
-    return null;
-  }
-
-  let year;
-  let month;
-  let day;
-  if (dateMatch[1].length === 4) {
-    year = Number(dateMatch[1]);
-    month = Number(dateMatch[2]);
-    day = Number(dateMatch[3]);
-  } else {
-    month = Number(dateMatch[1]);
-    day = Number(dateMatch[2]);
-    year = Number(dateMatch[3]);
-  }
-
-  if (!year || !month || !day) {
-    return null;
-  }
-
-  return {
-    year,
-    month,
-    day,
-    normalized: `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`,
-  };
+  return parseXinlongtaiBusinessDate(value);
 }
 
 function collectUniqueChangeEquipmentIds(poRows) {

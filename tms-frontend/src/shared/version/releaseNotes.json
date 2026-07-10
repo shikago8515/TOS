@@ -1,12 +1,16 @@
 {
-  "version": "1.0.0-beta.3.40",
+  "version": "1.0.0-beta.3.42",
   "date": "2026-07-10",
-  "noticeId": "2026-07-10-v1.0.0-beta.3.40",
+  "noticeId": "2026-07-10-v1.0.0-beta.3.42",
   "showPopup": false,
   "added": [],
-  "improved": [],
+  "improved": [
+    "新龙泰识别设备更新成功通知后立即进入 Create Shipment，减少无效等待"
+  ],
   "fixed": [
-    "修复 Released Bulk 原因下拉被识别为日期"
+    "修复 Released Bulk 交期写入、日期完整比较和可见值复核",
+    "修复新龙泰 Create Shipment 汇总页日期填写与 Excel 日期格式校验",
+    "修复小助手热更新时旧执行器未及时接管"
   ],
   "modules": [],
   "sections": []
