@@ -1,46 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.42",
-  "tag": "v1.0.0-beta.3.42",
-  "gitSha": "431c07fa07860219dfb3d59edbad64fbbff1ccb1",
+  "version": "1.0.0-beta.3.44",
+  "tag": "v1.0.0-beta.3.44",
+  "gitSha": "9549a67c7f03a4c6f1d1d012199ac253f95975a7",
   "releaseDate": "2026-07-10",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.42",
+    "version": "1.0.0-beta.3.44",
     "date": "2026-07-10",
-    "noticeId": "2026-07-10-v1.0.0-beta.3.42",
-    "showPopup": true,
-    "added": [
-      "优化 Sophia Tina 报表生成"
-    ],
+    "noticeId": "2026-07-10-v1.0.0-beta.3.44",
+    "showPopup": false,
+    "added": [],
     "improved": [],
     "fixed": [
-      "同步发布说明版本",
-      "修复自动化执行与小助手热更新链路"
+      "修复 Packing List 货描缺失定位"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.42",
-    "version": "1.0.0-beta.3.42",
+    "noticeId": "v1.0.0-beta.3.44",
+    "version": "1.0.0-beta.3.44",
     "releaseDate": "2026-07-10",
-    "showPopup": true,
-    "level": "feature",
+    "showPopup": false,
+    "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
-      {
-        "title": "新增",
-        "icon": "sparkles",
-        "items": [
-          "优化 Sophia Tina 报表生成"
-        ]
-      },
       {
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "同步发布说明版本",
-          "修复自动化执行与小助手热更新链路"
+          "修复 Packing List 货描缺失定位"
         ]
       }
     ]
