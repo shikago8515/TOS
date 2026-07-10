@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.35",
-  "tag": "v1.0.0-beta.3.35",
-  "gitSha": "c089863d94abf3f588ddd4830a46d7ed79ecedfb",
+  "version": "1.0.0-beta.3.36",
+  "tag": "v1.0.0-beta.3.36",
+  "gitSha": "8ce80261627740881c1306500b50c68c692c2108",
   "releaseDate": "2026-07-10",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.35",
+    "version": "1.0.0-beta.3.36",
     "date": "2026-07-10",
-    "noticeId": "2026-07-10-v1.0.0-beta.3.35",
+    "noticeId": "2026-07-10-v1.0.0-beta.3.36",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "修复 Ticket 与 Shipping 自动化流程"
+      "修复 Shipping 模块包解压兼容"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.35",
-    "version": "1.0.0-beta.3.35",
+    "noticeId": "v1.0.0-beta.3.36",
+    "version": "1.0.0-beta.3.36",
     "releaseDate": "2026-07-10",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "修复 Ticket 与 Shipping 自动化流程"
+          "修复 Shipping 模块包解压兼容"
         ]
       }
     ]

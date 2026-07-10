@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.36](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.35...v1.0.0-beta.3.36) (2026-07-10)
+
+### Bug Fixes
+
+* 修复 Shipping 模块包解压兼容 ([a63b878](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a63b8784fd9813a9e9f57a23345f9ec7e5f83d23))
+
 ## [1.0.0-beta.3.35](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.34...v1.0.0-beta.3.35) (2026-07-10)
 
 ### Bug Fixes
