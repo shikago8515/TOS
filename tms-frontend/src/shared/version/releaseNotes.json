@@ -1,25 +1,14 @@
 {
-  "version": "1.0.0-beta.3.48",
+  "version": "1.0.0-beta.3.49",
   "date": "2026-07-11",
-  "noticeId": "2026-07-11-v1.0.0-beta.3.48",
+  "noticeId": "2026-07-11-v1.0.0-beta.3.49",
   "showPopup": true,
-  "added": [
-    "新增 SAP BTP PO Decision 批次执行台账、逐行审计、失败 Excel 下载与失败数据确认重跑",
-    "新增后端任务队列接口与独立部署配置，支持自动化任务登记和运行状态管理",
-    "新增浏览器自动化能力清单、统一浏览器会话与执行模式基础设施",
-    "新增独立 Dispatch 自动化模块，完整继承 VENT Shipping 初始链路并归入 Infor Nexus 自动化分类"
-  ],
+  "added": [],
   "improved": [
-    "升级自动化小助手到 beta.3.47，并同步最新前后端与浏览器自动化源码",
-    "优化 Ticket ownership、Packing List、TC INV、PO 下载与 Infor Nexus 自动化的断点恢复和运行记录",
-    "优化首页处理看板、历史记录、结果文件存储与 MinIO 上传链路",
-    "优化 SAP BTP PO Decision 的任务认领、Feedback 精确选择与保存校验"
+    "自动化热更新包内置共享浏览器运行时，Shipping 与 Microsoft/SAP 模块可独立启动"
   ],
   "fixed": [
-    "修复 SAP Task Center 慢加载超时、Task Type 选择规则以及 Decision/Reject 控件定位不稳定",
-    "修复 SAP PO Decision 保存未验证、失败行误计成功和批量中断后无法准确续跑",
-    "修复多项 Shipping、TC INV、Packing List 与批量文件处理边界问题",
-    "修复 3003 端口旧执行器被错误复用导致小助手无法接管的问题，并保持其他端口互不干扰"
+    "修复首次启动 Shipping 执行器因热更新包缺少共享模块而等待约 45 秒后仍未连接的问题"
   ],
   "modules": [],
   "sections": []
