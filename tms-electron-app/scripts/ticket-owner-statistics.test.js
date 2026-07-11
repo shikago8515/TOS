@@ -189,7 +189,7 @@ test('authenticated session recovery relaunches a disconnected browser with save
 
 test('failed ticket owner collection keeps the browser inspection path enabled', () => {
   const serverSource = fs.readFileSync(path.join(appRoot, 'server.mjs'), 'utf8')
-  assert.match(serverSource, /const finalOk = loginSuccess && workflowOk;\s+runFailed = !finalOk;/)
+  assert.match(serverSource, /const finalOk = loginSuccess && workflowOk && taskCenterOk;\s+runFailed = !finalOk;/)
   assert.match(serverSource, /recoverAuthenticatedBrowserSession\(\{/)
   assert.match(serverSource, /retainFailedBrowserSession\(\{ browser, context, page \}\)/)
   assert.doesNotMatch(serverSource, /await pageWait\(page, keepOpenMs\)/)

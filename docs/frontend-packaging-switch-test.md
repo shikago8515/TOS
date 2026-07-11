@@ -26,6 +26,8 @@
 
 - `/`
 - `/jessca`
+- `/jessca/tc-inv-template`
+- `/jessca/packing-goods-description-check`
 - `/sophia-tina`
 - `/jane`
 - `/jane-bom-summary`
@@ -46,6 +48,7 @@
 - `/web-automation/scenarios/infornexus-auto-add`
 - `/web-automation/scenarios/po-auto-download`
 - `/web-automation/scenarios/packing-list-auto-download`
+- `/web-automation/scenarios/dispatch-automation`
 - `/jason/pdf-reorder`
 - `/draft-packing-compare`
 - `/tms-finance-internal-reconciliation`
@@ -58,6 +61,6 @@
 - `/release-updates`
 - `/process-history/:personId`
 
-旧 `/browser-plugins` 和 `/jessica-infornexus` 只验证能重定向到 `/eric-infornexus`；旧 `/module-a`、`/module-b` 已不属于当前模块目录。
+旧 `/browser-plugins` 和 `/jessica-infornexus` 只验证能重定向到 `/eric-infornexus`；`/web-automation/scenarios/infornexus-auto-add` 与 `/web-automation/scenarios/shipping-automation-2` 只作为现有通用场景兼容路径验证，canonical 侧边栏入口分别是 `/eric-infornexus` 和 `/jane-infornexus`；旧 `/module-a`、`/module-b` 已不属于当前模块目录。
 
 默认 `pack` 已切换到 source frontend。后续只在生产回归发现阻断问题时使用 recovered fallback。

@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.46](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.45...v1.0.0-beta.3.46) (2026-07-10)
+
+### Bug Fixes
+
+* 增强SAP任务认领与决策编辑 ([d6e35e8](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d6e35e8f6666ab9e8068c70c21f23139f79a4962))
+
 ## [1.0.0-beta.3.45](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.44...v1.0.0-beta.3.45) (2026-07-10)
 
 ### Bug Fixes

@@ -112,3 +112,25 @@ test('PO decision saves by exact visible label instead of a dynamic SAP button i
   assert.doesNotMatch(serverSource, /const saveSelectors = \[\s*"#__button\d+"/)
   assert.doesNotMatch(serverSource, /\[data-ui5-accesskey='s'\]/)
 })
+
+test('PO decision verifies Save and checkpoints only a durable Case', () => {
+  const serverSource = fs.readFileSync(serverPath, 'utf8')
+
+  assert.match(serverSource, /appPage\.on\("response", onResponse\)/)
+  assert.match(serverSource, /Save was clicked but no successful mutation response or success message was observed/)
+  assert.match(serverSource, /verified: true/)
+  assert.match(serverSource, /persistPoDecisionCaseCheckpoint\(checkpointContext, group, saveResult\)/)
+  assert.match(serverSource, /completedCheckpoint\?\.signature === caseSignature/)
+  assert.match(serverSource, /clearPoDecisionBatchCheckpoint\(checkpointContext\)/)
+  assert.match(serverSource, /Case was not durably saved; all rows in the Case are marked failed/)
+  assert.match(serverSource, /const finalOk = loginSuccess && workflowOk && taskCenterOk/)
+  assert.doesNotMatch(serverSource, /was not fully processed, so Save was not clicked\. Failed rows/)
+})
+
+test('health output never exposes the active request body', () => {
+  const serverSource = fs.readFileSync(serverPath, 'utf8')
+
+  assert.match(serverSource, /function toPublicActiveRun\(run = \{\}\)/)
+  assert.match(serverSource, /listActiveRuns\(\)\.map\(toPublicActiveRun\)/)
+  assert.doesNotMatch(serverSource, /allowedKeys = \[[\s\S]*"requestBody"/)
+})

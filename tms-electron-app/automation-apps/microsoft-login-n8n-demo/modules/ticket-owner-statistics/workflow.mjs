@@ -6,7 +6,7 @@ import {
   enrichTicketOwnerRowsWithExcelLookups,
 } from "./excel-lookups.mjs";
 
-export async function runTicketOwnerStatisticsWorkflow(deps, { runOptions, body, moduleDefinition, reportProgress }) {
+export async function runTicketOwnerStatisticsWorkflow(deps, { activeRun, runOptions, body, moduleDefinition, reportProgress }) {
   const excelLookups = buildTicketOwnerExcelLookups(deps.xlsx, body);
 
   if (body?.simulate === true) {
@@ -28,6 +28,7 @@ export async function runTicketOwnerStatisticsWorkflow(deps, { runOptions, body,
 
   const loginResult = await deps.runLogin([], {
     ...runOptions,
+    activeRun,
     maxTicketCount: normalizePositiveInteger(body?.maxTicketCount, 200),
     maxTicketAttemptCount: normalizePositiveInteger(body?.maxTicketAttemptCount, undefined),
     detailConcurrency: normalizePositiveInteger(body?.detailConcurrency, 6),

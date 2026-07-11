@@ -355,6 +355,7 @@ import {
   type ExecutorResponsePayload,
   type LocalExecutorRun,
 } from '../../web-automation/automationExecutorResponse'
+import { attachAutomationBrowserContext } from '../../web-automation/automationBrowserContext'
 import { formatAutomationExecutorMessage, shouldShowAutomationErrorDialog, showAutomationErrorDialog } from '../../web-automation/webAutomationErrors'
 import { getAutomationAppStatusLabel, getWebAutomationEntry, type WebAutomationEntry, type WebAutomationNoticeTone } from '../../web-automation/webAutomationModel'
 
@@ -1102,8 +1103,9 @@ async function runShipping(): Promise<void> {
   const file = selectedFile.value as File; sending.value = true; beginStartupProgress('business'); startActiveRunStatePolling(); statusLabel.value = '执行中'; statusText.value = '正在上传 Excel 并执行...'; lastResult.value = null; shippingArtifactLinks.value = null; previewPdfSavedPaths.value = []; previewPdfResults.value = []; previewPdfResultMessage.value = ''; lastRawResponse.value = ''; message.value = ''
   try {
     const rr = await createBackendRunRecord(file); const fb64 = await fileToBase64(file); const cp = await resolveRunCredentialsPayload()
-    const res = await fetch(shippingExecutorRunUrl.value, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Executor-Token': currentEntry.localExecutorToken }, body: JSON.stringify({ fileName: file.name, fileBase64: fb64, token: currentEntry.localExecutorToken, headless: !showBrowserView.value, ...cp, automationId: currentEntry.id, shipmentScanAction: 'remove-change-equipment-id', fillOriginDeclaration: autoFillOriginDeclaration.value, downloadPreviewPdf: true, previewPdfDownloadDirectory: previewPdfSaveDirectory.value.trim() }) })
-    const raw = await res.text(); lastRawResponse.value = raw; const j = safeParseExecutorJson(raw); const executorMessage = readExecutorResponseText(j); updateShippingArtifactLinks(j); previewPdfSavedPaths.value = collectPreviewPdfSavedPaths(j); previewPdfResults.value = collectPreviewPdfResults(j); previewPdfResultMessage.value = buildPreviewPdfResultMessage(j, previewPdfResults.value)
+    const requestBody = await attachAutomationBrowserContext({ fileName: file.name, fileBase64: fb64, token: currentEntry.localExecutorToken, headless: !showBrowserView.value, ...cp, automationId: currentEntry.id, shipmentScanAction: 'remove-change-equipment-id', fillOriginDeclaration: autoFillOriginDeclaration.value, downloadPreviewPdf: true, previewPdfDownloadDirectory: previewPdfSaveDirectory.value.trim() }, { appId: currentEntry.appId, automationId: currentEntry.id, compatibility: { requiresLocalBrowserExtension: true }, runId: rr?.runId || '', title: currentEntry.title })
+    const res = await fetch(shippingExecutorRunUrl.value, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Executor-Token': currentEntry.localExecutorToken }, body: JSON.stringify(requestBody) })
+const raw = await res.text(); lastRawResponse.value = raw; const j = safeParseExecutorJson(raw); const executorMessage = readExecutorResponseText(j); updateShippingArtifactLinks(j); previewPdfSavedPaths.value = collectPreviewPdfSavedPaths(j); previewPdfResults.value = collectPreviewPdfResults(j); previewPdfResultMessage.value = buildPreviewPdfResultMessage(j, previewPdfResults.value)
     await finishBackendRunRecord(rr, res.ok && Boolean(j?.ok), executorMessage, j)
     if (!res.ok) { const m = buildExecutorResponseMessage(res, raw, j); if (shouldShowAutomationErrorDialog(executorMessage || m)) showAutomationErrorDialog(m); statusLabel.value = '失败'; statusText.value = m; lastResult.value = { ok: false, message: m }; messageTone.value = 'error'; message.value = m; return }
     if (!j) throw new Error('无法解析响应。')

@@ -8,6 +8,7 @@ const { spawn } = require('child_process')
 const { launchAdidasMaterialsCollector } = require('./adidas-materials-direct')
 const {
   DEFAULT_AUTOMATION_MODULE_MANIFEST_URL,
+  cancelAutomationRun,
   getAutomationApps,
   getAutomationAppById,
   isAutomationAppBusy,
@@ -166,6 +167,19 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && requestUrl.pathname === '/api/adidas-materials/start') {
       const result = await launchAdidasMaterialsCollector({ userDataDir })
+      sendJson(res, result.success ? 200 : 500, result)
+      return
+    }
+
+    const runCancelRouteMatch = requestUrl.pathname.match(/^\/api\/apps\/([^/]+)\/runs\/([^/]+)\/cancel$/)
+    if (req.method === 'POST' && runCancelRouteMatch) {
+      const appId = decodeURIComponent(runCancelRouteMatch[1])
+      const runId = decodeURIComponent(runCancelRouteMatch[2])
+      const requestBody = await readJsonBody(req)
+      const result = await cancelAutomationRun(appId, runId, {
+        ...sharedOptions,
+        reason: requestBody.reason || 'automation-launcher',
+      })
       sendJson(res, result.success ? 200 : 500, result)
       return
     }

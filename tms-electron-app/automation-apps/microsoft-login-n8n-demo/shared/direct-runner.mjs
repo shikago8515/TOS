@@ -16,13 +16,16 @@ export function createDirectRouteHandler(deps, options) {
       runId,
       startedAt,
       browser: runOptions.browser,
+      browserMode: runOptions.browserMode,
       inputMode: "browser-export",
       moduleId,
+      requestBody: body,
       progress: buildStartingProgress(),
     });
 
     try {
       const result = await options.runWorkflow({
+        activeRun,
         body,
         runOptions,
         startedAt,
@@ -35,11 +38,18 @@ export function createDirectRouteHandler(deps, options) {
       result.runId = activeRun.runId;
       result.moduleId = moduleId;
       result.inputMode = "browser-export";
+      if (typeof deps.attachActiveRunMetadata === "function") {
+        Object.assign(result, deps.attachActiveRunMetadata(result, activeRun));
+      }
 
-      deps.setLastRun(options.buildLastRun({
+      let lastRun = options.buildLastRun({
         result,
         startedAt,
-      }));
+      });
+      if (typeof deps.attachActiveRunMetadata === "function") {
+        lastRun = deps.attachActiveRunMetadata(lastRun, activeRun);
+      }
+      deps.setLastRun(lastRun);
 
       deps.sendJson(res, result.ok ? 200 : 500, result);
     } finally {
@@ -61,6 +71,10 @@ function registerRun(deps, run) {
 function unregisterRun(deps, runId) {
   if (typeof deps.unregisterActiveRun === "function") {
     deps.unregisterActiveRun(runId);
+    return;
+  }
+  if (typeof deps.clearActiveRun === "function") {
+    deps.clearActiveRun(runId);
     return;
   }
   deps.setActiveRun(null);

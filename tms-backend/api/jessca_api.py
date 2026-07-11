@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 
 # 导入模块
 import sys
@@ -199,9 +200,10 @@ async def process_jessca(
         )
         tc_invoice_path = tc_invoice_paths[0] if len(tc_invoice_paths) == 1 else None
 
-        result = jessca_module.process_invoices(
-            invoice_paths, 
-            ref_path, 
+        result = await run_in_threadpool(
+            jessca_module.process_invoices,
+            invoice_paths,
+            ref_path,
             output_dir if output_dir else UPLOAD_DIR,
             tc_invoice_path=tc_invoice_path,
             tc_invoice_paths=tc_invoice_paths if len(tc_invoice_paths) > 1 else None,

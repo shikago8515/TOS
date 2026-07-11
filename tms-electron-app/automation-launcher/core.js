@@ -8,6 +8,7 @@ const { execFile, spawn } = require('child_process')
 
 const DEFAULT_AUTOMATION_MODULE_MANIFEST_URL = 'https://ai.tomwell.net:56130/tos/desktop-api/api/system/config/automation-modules'
 const AUTOMATION_MODULE_CACHE_DIR = 'automation-module-cache'
+const launchPromisesByProcessMap = new WeakMap()
 
 function execFileAsync(file, args, options = {}) {
   return new Promise((resolve, reject) => {
@@ -76,7 +77,7 @@ function getAutomationAppById(appId, options) {
     getAutomationAppPath(options.automationAppRoot, automationApp),
     'bundled',
   )
-  const cached = readCachedAutomationModule(automationApp, options)
+  const cached = options.preferBundled ? null : readCachedAutomationModule(automationApp, options)
   return chooseNewestAutomationApp(bundled, cached)
 }
 
@@ -161,6 +162,53 @@ function requestText(url, timeoutMs = 1500, redirectCount = 0) {
   })
 }
 
+async function requestJsonWithBody(url, payload = {}, timeoutMs = 1500) {
+  const body = await requestTextWithBody(url, payload, timeoutMs)
+  try {
+    return JSON.parse(body)
+  } catch (_error) {
+    return null
+  }
+}
+
+function requestTextWithBody(url, payload = {}, timeoutMs = 1500) {
+  return new Promise((resolve, reject) => {
+    if (!url) {
+      reject(new Error('Request URL is required.'))
+      return
+    }
+
+    const serialized = JSON.stringify(payload || {})
+    const client = String(url).startsWith('https:') ? https : http
+    const request = client.request(url, {
+      headers: {
+        'content-length': Buffer.byteLength(serialized),
+        'content-type': 'application/json',
+      },
+      method: 'POST',
+      timeout: timeoutMs,
+    }, (response) => {
+      const statusCode = response.statusCode || 0
+      if (statusCode < 200 || statusCode >= 300) {
+        response.resume()
+        reject(new Error(`Request failed with status ${statusCode}.`))
+        return
+      }
+
+      let body = ''
+      response.setEncoding('utf8')
+      response.on('data', (chunk) => {
+        body += chunk
+      })
+      response.on('end', () => resolve(body))
+    })
+
+    request.on('timeout', () => request.destroy(new Error('Request timed out.')))
+    request.on('error', reject)
+    request.end(serialized)
+  })
+}
+
 async function requestAutomationAppHealthPayload(automationApp, timeoutMs = 1500) {
   const payload = await requestJson(`${automationApp.url || getAutomationAppUrl(automationApp)}/api/health`, timeoutMs)
   return payload && payload.ok ? payload : null
@@ -180,7 +228,7 @@ async function getAutomationApps(options) {
       getAutomationAppPath(options.automationAppRoot, automationApp),
       'bundled',
     )
-    const cached = readCachedAutomationModule(automationApp, options)
+    const cached = options.preferBundled ? null : readCachedAutomationModule(automationApp, options)
     const selected = chooseNewestAutomationApp(bundled, cached)
     const tracked = processMap.get(automationApp.id)
     const running = (tracked && tracked.child && !tracked.child.killed)
@@ -219,7 +267,32 @@ async function waitForAutomationApp(automationApp, timeoutMs = 60000) {
   return false
 }
 
-async function launchAutomationApp(appId, options) {
+function launchAutomationApp(appId, options = {}) {
+  const processMap = options.processMap || new Map()
+  let launchPromises = launchPromisesByProcessMap.get(processMap)
+  if (!launchPromises) {
+    launchPromises = new Map()
+    launchPromisesByProcessMap.set(processMap, launchPromises)
+  }
+
+  const pending = launchPromises.get(appId)
+  if (pending) {
+    return pending
+  }
+
+  const launchPromise = launchAutomationAppUnlocked(appId, { ...options, processMap })
+  launchPromises.set(appId, launchPromise)
+  const clearLaunchPromise = () => {
+    if (launchPromises.get(appId) === launchPromise) {
+      launchPromises.delete(appId)
+    }
+  }
+  launchPromise.then(clearLaunchPromise, clearLaunchPromise)
+
+  return launchPromise
+}
+
+async function launchAutomationAppUnlocked(appId, options) {
   const processMap = options.processMap || new Map()
   const userDataDir = resolveUserDataDir(options)
   const forceUpdate = Boolean(options.forceUpdate)
@@ -241,7 +314,39 @@ async function launchAutomationApp(appId, options) {
     return { success: false, error: `Automation app entry not found: ${automationApp.entryPath}` }
   }
 
-  const runningHealth = await requestAutomationAppHealthPayload(automationApp)
+  let runningHealth = await requestAutomationAppHealthPayload(automationApp)
+  const trackedBeforeHealthCheck = processMap.get(appId)
+  const runningProcessIsManaged = Boolean(
+    trackedBeforeHealthCheck?.child
+      && !trackedBeforeHealthCheck.child.killed
+      && trackedBeforeHealthCheck.child.exitCode === null,
+  )
+
+  if (runningHealth && options.requireManagedProcess && !runningProcessIsManaged) {
+    if (isAutomationAppBusy(runningHealth)) {
+      return {
+        success: false,
+        error: `自动化执行器 ${appId} 正由其他程序运行任务，LuenThai Agent 未接管该端口。请等待任务结束后重试。`,
+        code: 'UNMANAGED_EXECUTOR_BUSY',
+        appId,
+        url: automationApp.url,
+      }
+    }
+
+    const unmanagedStop = await stopUnmanagedAutomationAppByPort(automationApp)
+    const stopped = unmanagedStop.success && await waitForAutomationAppToStop(automationApp, 8000)
+    if (!stopped) {
+      return {
+        success: false,
+        error: `自动化执行器 ${appId} 已被其他程序占用，LuenThai Agent 无法切换到内置执行器。`,
+        code: 'UNMANAGED_EXECUTOR_RUNNING',
+        appId,
+        url: automationApp.url,
+      }
+    }
+    runningHealth = null
+  }
+
   if (runningHealth) {
     if (shouldReuseRunningAutomationApp(automationApp, runningHealth, { forceUpdate })) {
       return {
@@ -293,6 +398,16 @@ async function launchAutomationApp(appId, options) {
   const tracked = processMap.get(appId)
   if (tracked && tracked.child && !tracked.child.killed) {
     if (automationApp.moduleSource !== 'remote-cache' && !forceUpdate) {
+      const isReady = await (tracked.readyPromise || waitForAutomationApp(automationApp))
+      if (!isReady) {
+        return {
+          success: false,
+          error: `Automation app did not become ready. Log: ${tracked.logPath || ''}`,
+          code: 'EXECUTOR_READY_TIMEOUT',
+          appId,
+          url: automationApp.url,
+        }
+      }
       return {
         success: true,
         alreadyRunning: true,
@@ -357,7 +472,8 @@ async function launchAutomationApp(appId, options) {
       env,
     })
 
-    processMap.set(appId, { child, logFd, logPath, dataDir })
+    const readyPromise = waitForAutomationApp(automationApp)
+    processMap.set(appId, { child, logFd, logPath, dataDir, readyPromise })
 
     child.once('exit', () => {
       const latest = processMap.get(appId)
@@ -371,7 +487,7 @@ async function launchAutomationApp(appId, options) {
       }
     })
 
-    const isReady = await waitForAutomationApp(automationApp)
+    const isReady = await readyPromise
     if (!isReady) {
       child.kill()
       return { success: false, error: `Automation app did not become ready. Log: ${logPath}` }
@@ -417,6 +533,75 @@ function stopAutomationApp(appId, options) {
     // Ignore close failures during explicit stop.
   }
   return { success: true, appId }
+}
+
+async function cancelAutomationRun(appId, runId, options = {}) {
+  const id = String(appId || '').trim()
+  const targetRunId = String(runId || '').trim()
+  if (!id || !targetRunId) {
+    return {
+      ok: false,
+      success: false,
+      appId: id,
+      runId: targetRunId,
+      error: 'Automation app id and run id are required.',
+    }
+  }
+
+  const automationApp = getAutomationAppById(id, options)
+  if (!automationApp) {
+    return {
+      ok: false,
+      success: false,
+      appId: id,
+      runId: targetRunId,
+      error: `Automation app is not registered: ${id}`,
+    }
+  }
+
+  const baseUrl = automationApp.url || getAutomationAppUrl(automationApp)
+  const health = await requestAutomationAppHealthPayload(
+    automationApp,
+    Number(options.cancelRunHealthTimeoutMs || 1000),
+  )
+  if (!health) {
+    return {
+      ok: true,
+      success: true,
+      appId: id,
+      runId: targetRunId,
+      alreadyStopped: true,
+      message: 'Automation app is not running.',
+    }
+  }
+
+  try {
+    const payload = await requestJsonWithBody(
+      `${baseUrl}/api/runs/${encodeURIComponent(targetRunId)}/cancel`,
+      {
+        reason: String(options.reason || 'desktop-child-browser-stop'),
+        runId: targetRunId,
+      },
+      Number(options.cancelRunTimeoutMs || 3000),
+    )
+    const success = Boolean(payload) && payload.success !== false && payload.ok !== false
+    return {
+      ...(payload || {}),
+      ok: success,
+      success,
+      appId: id,
+      runId: targetRunId,
+      error: success ? undefined : (payload?.error || payload?.message || 'Automation run cancellation failed.'),
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      success: false,
+      appId: id,
+      runId: targetRunId,
+      error: error instanceof Error ? error.message : String(error),
+    }
+  }
 }
 
 async function waitForAutomationAppToStop(automationApp, timeoutMs = 5000) {
@@ -672,7 +857,7 @@ async function resolveAutomationAppRuntime(appId, options, updateOptions = {}) {
     getAutomationAppPath(options.automationAppRoot, automationApp),
     'bundled',
   )
-  const cached = readCachedAutomationModule(automationApp, options)
+  const cached = options.preferBundled ? null : readCachedAutomationModule(automationApp, options)
   let selected = chooseNewestAutomationApp(bundled, cached)
 
   if (updateOptions.checkRemote === false || options.enableModuleUpdates === false) {
@@ -758,7 +943,7 @@ async function syncAutomationModules(options = {}) {
       getAutomationAppPath(options.automationAppRoot, registryApp),
       'bundled',
     )
-    const cached = readCachedAutomationModule(registryApp, options)
+    const cached = options.preferBundled ? null : readCachedAutomationModule(registryApp, options)
     const selected = chooseNewestAutomationApp(bundled, cached)
     const moduleResult = {
       id: registryApp.id,
@@ -1350,6 +1535,7 @@ function parseVersion(version) {
 
 module.exports = {
   DEFAULT_AUTOMATION_MODULE_MANIFEST_URL,
+  cancelAutomationRun,
   compareVersionStrings,
   getAutomationAppById,
   getAutomationAppPath,
@@ -1364,6 +1550,7 @@ module.exports = {
   requestAutomationAppHealth,
   requestAutomationAppHealthPayload,
   requestJson,
+  requestJsonWithBody,
   resolveAutomationAppRuntime,
   resolveAutomationModuleManifestUrl,
   resolveUserDataDir,

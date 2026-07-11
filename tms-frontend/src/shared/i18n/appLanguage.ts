@@ -347,7 +347,7 @@ const staticTextTranslations: Record<string, string> = {
     'Select a run record on the left to view source files, result files, and error details.',
   '已取消': 'Canceled',
   '无法读取自动化执行记录，请确认本地后端和远程 MySQL 数据库连接正常。':
-    'Unable to load automation run records. Confirm the local backend and remote MySQL connection are healthy.',
+    'Unable to load automation run records. Confirm the local backend and local MySQL connection are healthy.',
   '执行文件下载失败。': 'Run file download failed.',
   '集中维护每个自动化页面的 Excel 模板，替换后页面下载入口会同步使用最新模板。':
     'Manage Excel templates for each automation page. Download entries use the latest template after replacement.',
@@ -1160,6 +1160,19 @@ const staticTextTranslations: Record<string, string> = {
     'Upload Excel, search packing lists by PO number, start the download, and save files to the selected local folder.',
   'Dispatch 自动化': 'Dispatch Automation',
   'Infor Nexus Dispatch 自动化': 'Infor Nexus Dispatch Automation',
+  '独立执行 Infor Nexus Dispatch 自动化，初始链路完整复制自 VENT Shipping。':
+    'Run Infor Nexus Dispatch automation independently, initially copied from the complete VENT Shipping workflow.',
+  '上传 Dispatch PO No Excel 执行批量录入': 'Upload Dispatch PO No Excel for batch entry',
+  '上传 Dispatch Excel 并执行自动化': 'Upload Dispatch Excel and run automation',
+  'Dispatch 自动化仍在后台运行，请勿重复启动。':
+    'Dispatch automation is still running in the background. Do not start it again.',
+  '选择 Dispatch Preview PDF 保存目录': 'Choose the Dispatch Preview PDF save folder',
+  '正在打开 Dispatch Preview PDF 保存目录选择器，请留意系统弹窗。':
+    'Opening the Dispatch Preview PDF folder picker. Check the system dialog.',
+  '本机自动化助手缺少 Dispatch 目录选择接口，请同步最新自动化模块后重试，或手动填写完整本机路径。':
+    'The local automation helper is missing the Dispatch folder picker API. Sync the latest automation module and retry, or enter the full local path manually.',
+  'Dispatch 自动化已完成，但 Preview PDF 下载有失败。':
+    'Dispatch automation completed, but some Preview PDF downloads failed.',
   '上传 Excel 后先登录 Infor Nexus 并进入主页，后续 Dispatch 业务流程待补充。':
     'Upload Excel, log in to Infor Nexus, and open the home page first; Dispatch business steps are pending.',
   '上传 Excel 后先登录 Infor Nexus 并进入主页，后续 Dispatch 业务逻辑待补充。':

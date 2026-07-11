@@ -15,9 +15,11 @@ import {
 import {
   collectExecutorActiveRuns,
   safeParseExecutorJson,
+  toLocalExecutorRun,
   type JsonRecord,
   type LocalExecutorRun,
 } from './automationExecutorResponse'
+import { attachAutomationBrowserContext } from './automationBrowserContext'
 
 const moduleName = 'web-automation'
 const launcherBaseUrl = 'http://127.0.0.1:3210'
@@ -72,7 +74,16 @@ export interface LocalExecutorHealth {
   activeRunCount?: number
   lastRun?: LocalExecutorRun | unknown
   recentRuns?: Array<LocalExecutorRun | unknown>
+  runQueue?: {
+    active?: unknown[]
+    activeCount?: number
+    queued?: unknown[]
+    queuedCount?: number
+    keys?: string[]
+  }
   manualSession?: InfornexusAutoAddManualSessionSummary | null
+  manualSessions?: InfornexusAutoAddManualSessionSummary[]
+  manualSessionCount?: number
   dataDir?: string
   runtimeConfigPath?: string
   runtimeSecretPath?: string
@@ -83,11 +94,17 @@ export interface LocalExecutorHealth {
 
 export function isLocalExecutorBusy(health: LocalExecutorHealth | null | undefined): boolean {
   const activeRunCount = Number(health?.activeRunCount || 0)
+  const queueActiveCount = Number(health?.runQueue?.activeCount || 0)
+  const queueQueuedCount = Number(health?.runQueue?.queuedCount || 0)
   return Boolean(
     health?.busy
       || health?.activeRun
       || (Array.isArray(health?.activeRuns) && health.activeRuns.length > 0)
-      || (Number.isFinite(activeRunCount) && activeRunCount > 0),
+      || (Number.isFinite(activeRunCount) && activeRunCount > 0)
+      || (Array.isArray(health?.runQueue?.active) && health.runQueue.active.length > 0)
+      || (Array.isArray(health?.runQueue?.queued) && health.runQueue.queued.length > 0)
+      || (Number.isFinite(queueActiveCount) && queueActiveCount > 0)
+      || (Number.isFinite(queueQueuedCount) && queueQueuedCount > 0)
   )
 }
 
@@ -107,7 +124,20 @@ export function getInforNexusDesktopBridgeWarning(health: LocalExecutorHealth | 
 }
 
 export function collectLocalExecutorActiveRuns(health: LocalExecutorHealth | null | undefined): LocalExecutorRun[] {
-  return collectExecutorActiveRuns(health)
+  const runs = collectExecutorActiveRuns(health)
+  if (Array.isArray(health?.runQueue?.active)) {
+    for (const item of health.runQueue.active) {
+      const run = toLocalExecutorRun(item)
+      if (run) runs.push(run)
+    }
+  }
+  if (Array.isArray(health?.runQueue?.queued)) {
+    for (const item of health.runQueue.queued) {
+      const run = toLocalExecutorRun(item)
+      if (run) runs.push(run)
+    }
+  }
+  return runs
 }
 
 export function findLocalExecutorActiveRun(
@@ -346,7 +376,9 @@ export type AutomationHelperPanelOpenResult =
   | { status: 'not-running' | 'unsupported' | 'error'; message: string }
 
 export interface InfornexusAutoAddSearchOpenRequest {
+  appId?: string
   baseUrl: string
+  runId?: string
   token: string
   username: string
   password: string
@@ -488,16 +520,23 @@ export async function launchAutomationConsole(
 export async function openInfornexusAutoAddSearchPage(
   request: InfornexusAutoAddSearchOpenRequest,
 ): Promise<InfornexusAutoAddSearchOpenResult> {
+  const body = await attachAutomationBrowserContext({
+    token: request.token,
+    username: request.username,
+    password: request.password,
+    headless: Boolean(request.headless),
+  }, {
+    appId: request.appId,
+    automationId: 'infornexus-auto-add',
+    runId: request.runId,
+    title: 'Infor Nexus Auto Add Search',
+  })
+
   return requestExecutorJson<InfornexusAutoAddSearchOpenResult>(
     'POST',
     request.baseUrl,
     '/api/open-infornexus-auto-add-search',
-    {
-      token: request.token,
-      username: request.username,
-      password: request.password,
-      headless: Boolean(request.headless),
-    },
+    body,
     request.token,
     60000,
   )

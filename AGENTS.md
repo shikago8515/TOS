@@ -93,18 +93,21 @@
 
 ## Jessica / Jessca 模块边界
 
-1. Jessica 组当前包含 `/#/jessca`、`/#/draft-packing-compare`、`/#/web-automation/scenarios/shipping-automation`、`/#/web-automation/scenarios/xinlongtai-shipping-automation`、`/#/web-automation/scenarios/tc-inv-automation`、`/#/web-automation/scenarios/xo-tc-inv-automation`、`/#/web-automation/scenarios/po-auto-download` 和 `/#/web-automation/scenarios/packing-list-auto-download` 等入口；分组与排序以 `tms-frontend/src/domain/moduleCatalog.ts` 为准。
+1. Jessica 组当前包含 `/#/jessca`、`/#/jessca/tc-inv-template`、`/#/jessca/packing-goods-description-check`、`/#/draft-packing-compare`、`/#/web-automation/scenarios/shipping-automation`、`/#/web-automation/scenarios/xinlongtai-shipping-automation`、`/#/web-automation/scenarios/tc-inv-automation`、`/#/web-automation/scenarios/xo-tc-inv-automation`、`/#/web-automation/scenarios/po-auto-download`、`/#/web-automation/scenarios/packing-list-auto-download` 和 `/#/web-automation/scenarios/dispatch-automation` 等入口；分组与排序以 `tms-frontend/src/domain/moduleCatalog.ts` 为准。
 2. Jessca 发票核对前端主要位于 `tms-frontend/src/pages/jessca/`，后端主要位于 `tms-backend/api/jessca_api.py` 和 `tms-backend/modules/jessca_module.py`；修改 invoice 表头、参考表诊断或 optional packing PDF 逻辑时必须同步核对前后端契约和 `tms-backend/tests/test_jessca_module.py`。
-3. 产地证核对前端位于 `tms-frontend/src/pages/draft-packing-compare/`，后端位于 `tms-backend/api/draft_packing_compare_api.py`、`tms-backend/modules/draft_packing_compare_module.py` 和 `tms-backend/modules/origin_certificate_ocr.py`；修改 PDF 解析、多文件批量、Form D/Form E 或 Packing List 表格规则时至少运行 `python -m unittest tests.test_draft_packing_compare_module -v`。
-4. Jessica browser automation 场景的业务入口已直接出现在侧边栏；不要重新引入只作为中转的大卡片入口。旧 `/browser-plugins` 和 `/jessica-infornexus` 不再是当前模块入口，前端只保留兼容重定向到 `/eric-infornexus`。
-5. PO 自动下载前端位于 `tms-frontend/src/pages/po-auto-download/`，执行器逻辑位于 `tms-electron-app/automation-apps/shipping-automation-demo/po-auto-download/`；模板下载走后端 `/api/system/config/po-auto-download/template/download`，不要把模板固定放进前端 public 目录。
-6. TC INV、XO TC INV 和 Packing List 下载前端分别位于 `tms-frontend/src/pages/tc-inv-automation/`、`tms-frontend/src/pages/xo-tc-inv-automation/` 和 `tms-frontend/src/pages/packing-list-auto-download/`；执行器业务逻辑分别位于 `tms-electron-app/automation-apps/shipping-automation-demo/modules/tc-inv-automation/`、`modules/xo-tc-inv-automation/` 和 `modules/packing-list-auto-download/`。修改这些自动化流程时必须同步核对前端入口、执行器模块、运行记录和直连 fetch 白名单。
+3. Jessca TC INV 生成 TMS Invoice 前端位于 `tms-frontend/src/pages/jessca-tc-inv-template/`，后端复用 `tms-backend/api/jessca_api.py` 中的 `/api/jessca/tc-inv-template/process` 和 `/api/jessca/download/{filename}`，处理模块位于 `tms-backend/modules/jessca_tc_inv_template_module.py`；修改 TC INV PDF 解析、模板写入或下载结果字段时必须运行 `python -m unittest tests.test_jessca_tc_inv_template_module tests.test_jessca_tc_inv_template_api -v`。
+4. Jessca Packing List Goods Description 检测前端位于 `tms-frontend/src/pages/jessca-packing-goods-description-check/`，后端位于 `tms-backend/api/jessca_packing_goods_description_api.py` 和 `tms-backend/modules/jessca_packing_goods_description_module.py`；修改 Goods Description 提取、缺失判定、结果 workbook 或归档字段时必须运行 `python -m unittest tests.test_jessca_packing_goods_description_module tests.test_jessca_packing_goods_description_api -v`。
+5. 产地证核对前端位于 `tms-frontend/src/pages/draft-packing-compare/`，后端位于 `tms-backend/api/draft_packing_compare_api.py`、`tms-backend/modules/draft_packing_compare_module.py` 和 `tms-backend/modules/origin_certificate_ocr.py`；修改 PDF 解析、多文件批量、Form D/Form E 或 Packing List 表格规则时至少运行 `python -m unittest tests.test_draft_packing_compare_module -v`。
+6. Jessica browser automation 场景的业务入口已直接出现在侧边栏；不要重新引入只作为中转的大卡片入口。旧 `/browser-plugins` 和 `/jessica-infornexus` 不再是当前模块入口，前端只保留兼容重定向到 `/eric-infornexus`。
+7. PO 自动下载前端位于 `tms-frontend/src/pages/po-auto-download/`，执行器逻辑位于 `tms-electron-app/automation-apps/shipping-automation-demo/po-auto-download/`；模板下载走后端 `/api/system/config/po-auto-download/template/download`，不要把模板固定放进前端 public 目录。
+8. TC INV、XO TC INV、Packing List 下载和 Dispatch 自动化前端分别位于 `tms-frontend/src/pages/tc-inv-automation/`、`tms-frontend/src/pages/xo-tc-inv-automation/`、`tms-frontend/src/pages/packing-list-auto-download/` 和 `tms-frontend/src/pages/dispatch-automation/`；执行器业务逻辑分别位于 `tms-electron-app/automation-apps/shipping-automation-demo/modules/tc-inv-automation/`、`modules/xo-tc-inv-automation/`、`modules/packing-list-auto-download/` 和 `modules/dispatch-automation/`。修改这些自动化流程时必须同步核对前端入口、执行器模块、运行记录和直连 fetch 白名单。
 
 ## Jane 模块边界
 
 1. Jane 相关前端源码主要位于：
    - `tms-frontend/src/pages/jane/`
    - `tms-frontend/src/pages/jane-sap/`
+   - `tms-frontend/src/pages/jane-infornexus/`
    - `tms-frontend/src/pages/jane-bom-compare/`
    - `tms-frontend/src/pages/jane-bom-summary/`
    - `tms-frontend/src/pages/jane-outbound-compare/`
@@ -118,8 +121,9 @@
    - `tms-backend/modules/jane_bom_compare_module.py`
    - `tms-backend/modules/jane_bom_summary_module.py`
    - `tms-backend/modules/jane_outbound_compare_module.py`
-3. 优化 Jane 模块时先核对现有页面、API 模块和后端处理模块的契约；不要只改单端并假设另一端兼容。
-4. Jane 前端 UI 调整必须保持现有产品体验和共享样式一致，避免重新设计导航模型或视觉语言。
+3. Jane SAP 与 Jane Infornexus 是 Jane 组内浏览器自动化入口；`/#/jane-infornexus` 是 released Bulk 自动化的 canonical 侧边栏入口，页面复用 `shipping-automation-2` 执行器能力，旧 `/web-automation/scenarios/shipping-automation-2` 只按现有兼容路径维护，不作为新扩展入口。
+4. 优化 Jane 模块时先核对现有页面、API 模块和后端处理模块的契约；不要只改单端并假设另一端兼容。
+5. Jane 前端 UI 调整必须保持现有产品体验和共享样式一致，避免重新设计导航模型或视觉语言。
 
 ## Jason 模块边界
 

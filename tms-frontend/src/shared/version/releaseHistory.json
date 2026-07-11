@@ -1,7 +1,7 @@
 [
   {
-    "recordKey": "release-v1.0.0-beta.3.46-added-dispatch-independent-automation",
-    "version": "1.0.0-beta.3.46",
+    "recordKey": "release-v1.0.0-beta.3.48-added-dispatch-independent-automation",
+    "version": "1.0.0-beta.3.48",
     "releaseDate": "2026-07-11",
     "category": "added",
     "pageName": "Dispatch 自动化",
@@ -10,8 +10,8 @@
     "description": "将 Dispatch 移入 Infor Nexus 自动化分类，并以独立前端页面、独立执行器目录、独立模块标识和独立运行数据完整复制 VENT Shipping 初始链路，便于后续单独调整业务步骤。"
   },
   {
-    "recordKey": "release-v1.0.0-beta.3.46-improved-sap-feedback-selection",
-    "version": "1.0.0-beta.3.46",
+    "recordKey": "release-v1.0.0-beta.3.48-improved-sap-feedback-selection",
+    "version": "1.0.0-beta.3.48",
     "releaseDate": "2026-07-11",
     "category": "improved",
     "pageName": "SAP BTP PO Decision 自动化",
@@ -20,14 +20,64 @@
     "description": "按真实 Feedback/Decision 列语义定位可编辑控件，将 Accept、Resolve 等输入映射为页面 Resolved 选项，并从当前弹出的列表中精确选择；保存时按可见 Save 标签定位并检查启用状态，降低 SAP 动态控件 ID 变化造成的失败。"
   },
   {
-    "recordKey": "release-v1.0.0-beta.3.46-fixed-helper-port-3003-takeover",
-    "version": "1.0.0-beta.3.46",
+    "recordKey": "release-v1.0.0-beta.3.48-fixed-helper-port-3003-takeover",
+    "version": "1.0.0-beta.3.48",
     "releaseDate": "2026-07-11",
     "category": "fixed",
     "pageName": "Infor Nexus 自动化小助手",
     "pagePath": "/web-automation",
     "title": "修复 3003 端口旧执行器无法接管",
     "description": "固定 Infor Nexus 执行器仅管理 3003 端口：拒绝把身份不匹配的旧进程误判为当前 Shipping 执行器，空闲时由小助手自动回收并接管，任务忙碌时继续保护运行；其他端口沿用原有行为且不会被扫描或停止。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.47",
+    "version": "1.0.0-beta.3.47",
+    "releaseDate": "2026-07-11",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.47",
+    "description": "发布当前全部前后端、桌面端与浏览器自动化修改，统一升级桌面和自动化小助手版本。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.47-added-sap-po-decision-ledger",
+    "version": "1.0.0-beta.3.47",
+    "releaseDate": "2026-07-11",
+    "category": "added",
+    "pageName": "Microsoft Login / SAP BTP",
+    "pagePath": "/web-automation/scenarios/microsoft-login-n8n",
+    "title": "新增 PO Decision 批次台账与失败重跑",
+    "description": "每次 Excel 执行保存批次汇总和逐行结果；失败数据按原模板生成 Excel，可下载并由用户确认是否只重跑失败项。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.47-improved-browser-runtime",
+    "version": "1.0.0-beta.3.47",
+    "releaseDate": "2026-07-11",
+    "category": "improved",
+    "pageName": "浏览器自动化",
+    "pagePath": "/web-automation",
+    "title": "统一浏览器会话、运行记录与断点恢复",
+    "description": "自动化模块统一使用可恢复浏览器会话、独立运行标识、健康状态和检查点，增强大批量任务的连续执行能力。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.47-fixed-sap-task-center",
+    "version": "1.0.0-beta.3.47",
+    "releaseDate": "2026-07-11",
+    "category": "fixed",
+    "pageName": "Microsoft Login / SAP BTP",
+    "pagePath": "/web-automation/scenarios/microsoft-login-n8n",
+    "title": "修复 Task Center 慢加载与 Decision 定位",
+    "description": "使用当前 SAP 页面语义定位 Task Type、PO 父级行和 Feedback Decision 控件，并在 Save 后校验持久化结果，失败 Case 不再误记为成功。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.46",
+    "version": "1.0.0-beta.3.46",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.46",
+    "description": "Release v1.0.0-beta.3.46. Channel: beta.3. Commit: cd0230f59bd079bcd2c1805ff1ba0ed3a3398abc. Release notes: 增强SAP任务认领与决策编辑."
   },
   {
     "recordKey": "release-v1.0.0-beta.3.46-improved-sap-po-decision-claim-editor",

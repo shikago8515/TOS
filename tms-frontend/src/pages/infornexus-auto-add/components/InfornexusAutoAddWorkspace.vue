@@ -260,6 +260,7 @@ import {
   type ExecutorResponsePayload,
   type LocalExecutorRun,
 } from '../../web-automation/automationExecutorResponse'
+import { attachAutomationBrowserContext } from '../../web-automation/automationBrowserContext'
 import { canRunWithCredentials, DEFAULT_INFOR_NEXUS_USERNAME, normalizeInforNexusUsername } from '../../web-automation/webAutomationCredentials'
 import { useAutomationStartupProgress } from '../../web-automation/composables/useAutomationStartupProgress'
 import { formatAutomationExecutorMessage, shouldShowAutomationErrorDialog, showAutomationErrorDialog } from '../../web-automation/webAutomationErrors'
@@ -479,6 +480,7 @@ async function startActiveApp(silent: boolean): Promise<void> {
     await refreshCredentialProfile()
     if (shouldOpenManualSearchPage) {
       const opened = await openInfornexusAutoAddSearchPage({
+        appId: entry.appId,
         baseUrl: entry.executorBaseUrl,
         token: entry.localExecutorToken,
         username: credentialsPayload?.username || '',
@@ -583,8 +585,9 @@ async function runInfornexusAutoAdd(): Promise<void> {
   const file = selectedFile.value as File; sending.value = true; statusLabel.value = '执行中'; statusText.value = '正在上传 Excel 并执行...'; lastResult.value = null; lastRawResponse.value = ''; message.value = ''
   try {
     const rr = await createBackendRunRecord(file); const fb64 = await fileToBase64(file); const cp = await resolveRunCredentialsPayload()
-    const res = await fetch(executorRunUrl.value, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Executor-Token': currentEntry.localExecutorToken }, body: JSON.stringify({ fileName: file.name, fileBase64: fb64, token: currentEntry.localExecutorToken, headless: !showBrowserView.value, ...cp }) })
-    const raw = await res.text(); lastRawResponse.value = raw; const j = safeParseExecutorJson(raw); const executorMessage = readExecutorResponseText(j)
+    const requestBody = await attachAutomationBrowserContext({ fileName: file.name, fileBase64: fb64, token: currentEntry.localExecutorToken, headless: !showBrowserView.value, ...cp }, { appId: currentEntry.appId, automationId: currentEntry.id, runId: rr?.runId || '', title: currentEntry.title })
+    const res = await fetch(executorRunUrl.value, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Executor-Token': currentEntry.localExecutorToken }, body: JSON.stringify(requestBody) })
+const raw = await res.text(); lastRawResponse.value = raw; const j = safeParseExecutorJson(raw); const executorMessage = readExecutorResponseText(j)
     await finishBackendRunRecord(rr, res.ok && Boolean(j?.ok), executorMessage, j)
     if (!res.ok) { const m = buildExecutorResponseMessage(res, raw, j); if (shouldShowAutomationErrorDialog(executorMessage || m)) showAutomationErrorDialog(m); statusLabel.value = '失败'; statusText.value = m; lastResult.value = { ok: false, message: m }; messageTone.value = 'error'; message.value = m; return }
     if (!j) throw new Error('无法解析响应。')

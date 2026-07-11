@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { AutomationAppInfo } from '../../types/electronApi'
 import {
   buildAutomationRunFileDownloadUrl,
+  collectLocalExecutorActiveRuns,
   createAutomationRunRecord,
   createPackingListAutoDownloadAttempt,
   createPackingListAutoDownloadBatch,
@@ -13,6 +14,7 @@ import {
   fetchAutomationRunDetail,
   fetchAutomationRunFiles,
   fetchAutomationRuns,
+  findLocalExecutorActiveRun,
   finishAutomationRunRecord,
   formatAutomationLauncherErrorMessage,
   getAutomationExecutorStatusMessage,
@@ -91,10 +93,130 @@ describe('webAutomationApi', () => {
       expect(requests[0].headers['Content-Type']).toBe('application/json')
       expect(requests[0].headers['X-Executor-Token']).toBe('local-token')
       expect(requests[0].body).toEqual({
+        browserMode: 'local',
         headless: false,
         password: 'secret',
         token: 'local-token',
         username: 'user@example.com',
+      })
+    } finally {
+      if (originalWindowDescriptor) {
+        Object.defineProperty(globalThis, 'window', originalWindowDescriptor)
+      } else {
+        Reflect.deleteProperty(globalThis, 'window')
+      }
+    }
+  })
+
+  it('passes embedded browser metadata when opening the Infornexus auto-add search page', async () => {
+    const requests: Array<{
+      body: Record<string, any>
+      headers: Record<string, string>
+      method: string
+      url: string
+    }> = []
+    const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window')
+    const createAutomationBrowser = vi.fn().mockResolvedValue({
+      automationId: 'infornexus-auto-add',
+      cdpUrl: 'http://127.0.0.1:9335',
+      partition: 'hermes-automation-manual-search',
+      profile: { mode: 'persistent', profileId: 'infornexus-auto-add' },
+      runId: 'manual-run-1',
+      sessionId: 'manual-session-1',
+      tabId: 'browser:manual-session-1',
+      title: 'Infor Nexus Auto Add Search',
+      url: 'data:text/html;charset=utf-8,manual-search',
+    })
+    const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push({
+        body: JSON.parse(String(init?.body || '{}')) as Record<string, any>,
+        headers: init?.headers as Record<string, string>,
+        method: String(init?.method || 'GET'),
+        url: String(input),
+      })
+      return new Response(JSON.stringify({
+        ok: true,
+        loginSuccess: true,
+        searchOpened: true,
+        manualSessionId: 'manual-session-1',
+        autoAddSearchUrl: 'https://network.infornexus.com/en/trade/Search.jsp#searchResults',
+        finalUrl: 'https://network.infornexus.com/en/trade/Search.jsp#searchResults',
+        title: 'Infor Nexus Search',
+        message: 'Infor Nexus auto-add search page opened successfully.',
+        generatedAt: '2026-06-25T00:00:00.000Z',
+      }), {
+        headers: { 'Content-Type': 'application/json' },
+        status: 200,
+      })
+    }) as typeof window.fetch
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        clearTimeout: globalThis.clearTimeout.bind(globalThis),
+        electronAPI: {
+          createAutomationBrowser,
+          getAutomationBrowserMode: vi.fn().mockResolvedValue('embedded_if_available'),
+        },
+        fetch: mockFetch,
+        setTimeout: (handler: TimerHandler) => {
+          if (typeof handler === 'function') handler()
+          return 1
+        },
+      },
+    })
+
+    try {
+      await openInfornexusAutoAddSearchPage({
+        appId: 'shipping-automation-demo',
+        baseUrl: 'http://127.0.0.1:3003/',
+        headless: false,
+        password: 'secret',
+        runId: 'manual-run-1',
+        token: 'local-token',
+        username: 'user@example.com',
+      })
+
+      expect(createAutomationBrowser).toHaveBeenCalledWith(expect.objectContaining({
+        automationId: 'infornexus-auto-add',
+        metadata: expect.objectContaining({
+          appId: 'shipping-automation-demo',
+          automationId: 'infornexus-auto-add',
+          runId: 'manual-run-1',
+        }),
+        profile: {
+          mode: 'persistent',
+          profileId: 'infornexus-auto-add',
+        },
+        runId: 'manual-run-1',
+        title: 'Infor Nexus Auto Add Search',
+      }))
+      expect(requests).toHaveLength(1)
+      expect(requests[0].body).toMatchObject({
+        browserMode: 'embedded_if_available',
+        browserPartition: 'hermes-automation-manual-search',
+        browserSessionId: 'manual-session-1',
+        browserTabId: 'browser:manual-session-1',
+        browserRunContext: {
+          automationId: 'infornexus-auto-add',
+          browserMode: 'embedded_if_available',
+          embedded: {
+            cdpUrl: 'http://127.0.0.1:9335',
+            partition: 'hermes-automation-manual-search',
+            runId: 'manual-run-1',
+            sessionId: 'manual-session-1',
+            tabId: 'browser:manual-session-1',
+            url: 'data:text/html;charset=utf-8,manual-search',
+          },
+          runId: 'manual-run-1',
+        },
+        embeddedBrowser: {
+          cdpUrl: 'http://127.0.0.1:9335',
+          partition: 'hermes-automation-manual-search',
+          runId: 'manual-run-1',
+          sessionId: 'manual-session-1',
+          tabId: 'browser:manual-session-1',
+          url: 'data:text/html;charset=utf-8,manual-search',
+        },
       })
     } finally {
       if (originalWindowDescriptor) {
@@ -289,6 +411,56 @@ describe('webAutomationApi', () => {
     expect(isLocalExecutorBusy({ ok: true, activeRunCount: 1 })).toBe(true)
     expect(isLocalExecutorBusy({ ok: true, busy: true })).toBe(true)
     expect(isLocalExecutorBusy({ ok: true, activeRuns: [{}] })).toBe(true)
+    expect(isLocalExecutorBusy({ ok: true, runQueue: { queuedCount: 1 } })).toBe(true)
+  })
+
+  it('collects active run metadata from the shared run queue health payload', () => {
+    const queueRun = {
+      action: 'run-po-auto-download-file',
+      browserSessionId: 'session-queue-1',
+      browserTabId: 'browser:session-queue-1',
+      effectiveBrowserMode: 'embedded',
+      runId: 'run-queue-1',
+    }
+
+    const runs = collectLocalExecutorActiveRuns({
+      ok: true,
+      runQueue: {
+        active: [queueRun],
+        activeCount: 1,
+      },
+    })
+
+    expect(runs).toEqual([queueRun])
+    expect(findLocalExecutorActiveRun(
+      { ok: true, runQueue: { active: [queueRun], activeCount: 1 } },
+      (run) => run.browserSessionId === 'session-queue-1',
+    )).toEqual(queueRun)
+  })
+
+  it('collects queued run metadata from the shared run queue health payload', () => {
+    const queuedRun = {
+      browserMode: 'embedded_if_available',
+      browserSessionId: 'session-queued-1',
+      browserTabId: 'browser:session-queued-1',
+      queuePosition: 1,
+      runId: 'run-queued-1',
+      status: 'queued',
+    }
+
+    const runs = collectLocalExecutorActiveRuns({
+      ok: true,
+      runQueue: {
+        queued: [queuedRun],
+        queuedCount: 1,
+      },
+    })
+
+    expect(runs).toEqual([queuedRun])
+    expect(findLocalExecutorActiveRun(
+      { ok: true, runQueue: { queued: [queuedRun], queuedCount: 1 } },
+      (run) => run.runId === 'run-queued-1',
+    )).toEqual(queuedRun)
   })
 
   it('uses the automation credential endpoints with encoded account keys', async () => {
@@ -590,7 +762,7 @@ describe('webAutomationApi', () => {
     }
   })
 
-  it('creates packing-list auto-download batches through the remote backend in hybrid mode', async () => {
+  it('creates packing-list auto-download batches through the local backend in hybrid mode by default', async () => {
     const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window')
     const originalXMLHttpRequest = globalThis.XMLHttpRequest
     const requests: Array<{
@@ -664,7 +836,7 @@ describe('webAutomationApi', () => {
       expect(requests).toHaveLength(1)
       expect(requests[0]).toMatchObject({
         method: 'POST',
-        url: 'https://ai.tomwell.net:56130/tos/desktop-api/api/automation/packing-list-auto-download/batches',
+        url: 'http://127.0.0.1:8000/api/automation/packing-list-auto-download/batches',
         fields: {
           run_id: 'run-plad',
           batch_name: 'packing list batch',
@@ -682,7 +854,7 @@ describe('webAutomationApi', () => {
     }
   })
 
-  it('reads and creates packing-list resume attempts through the remote backend in hybrid mode', async () => {
+  it('reads and creates packing-list resume attempts through the local backend in hybrid mode by default', async () => {
     const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window')
     const originalFetch = globalThis.fetch
     const requests: Array<{ method: string; url: string; body: any }> = []
@@ -729,11 +901,11 @@ describe('webAutomationApi', () => {
       expect(attempt.attemptId).toBe('pla-1')
       expect(requests).toEqual([{
         method: 'GET',
-        url: 'https://ai.tomwell.net:56130/tos/desktop-api/api/automation/packing-list-auto-download/batches/latest',
+        url: 'http://127.0.0.1:8000/api/automation/packing-list-auto-download/batches/latest',
         body: null,
       }, {
         method: 'POST',
-        url: 'https://ai.tomwell.net:56130/tos/desktop-api/api/automation/packing-list-auto-download/batches/plad-1/attempts',
+        url: 'http://127.0.0.1:8000/api/automation/packing-list-auto-download/batches/plad-1/attempts',
         body: {
           runId: 'run-plad',
           mode: 'continue',

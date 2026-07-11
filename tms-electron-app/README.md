@@ -88,10 +88,10 @@ dist-tos-desktop-full/TOS-Desktop-Full-Setup.<version>.exe
 
 ## Automation module hot updates
 
-The desktop app and the web automation helper now keep the helper shell stable and load automation modules from a remote manifest when a newer module package is available.
+The desktop app and the web automation helper keep the helper shell stable and use bundled automation modules by default. Remote module updates are opt-in.
 
 - Local bundled modules still live under `automation-apps/` and are used when the server manifest is unavailable.
-- Remote module manifest defaults to `https://ai.tomwell.net:56130/tos/desktop-api/api/system/config/automation-modules`.
+- Remote module manifest is empty by default. Set `TOS_AUTOMATION_MODULE_MANIFEST_URL` and `TOS_AUTOMATION_MODULE_UPDATES=1` to enable it.
 - Downloaded modules are cached under the user data directory in `automation-module-cache/<module-id>/<version>/app`.
 - A module package is accepted only after the zip is downloaded, sha256 is verified when present, and the configured entry file exists after extraction.
 - Build module packages with `npm run build:automation-modules -- --version <module-version>`; upload them with `python tms-backend/scripts/upload_automation_modules.py`.
@@ -123,3 +123,12 @@ Test-Path "$target\resources\automation-apps\shipping-automation-demo\server.mjs
 不要修改 `archive/legacy-packaging/`，除非任务明确处理历史打包方案。
 
 `automation-apps/shipping-automation-demo/po-auto-download/` 是 PO 自动下载的独立执行器模块。主 `server.mjs` 只做薄路由挂载；Excel 解析、登录态获取、请求式查询、后续下载和落盘逻辑保持在该子目录内。当前链路优先纯 HTTP 请求：登录、打开 `InvoicesView.jsp`、提交 `InProgressInvoices` 筛选并保存返回 HTML；只有纯请求下载接口无法闭环时，才补浏览器点击兜底。
+
+当前 `shipping-automation-demo` 已拆出的业务模块还包括：
+
+- `modules/tc-inv-automation/`：VENT+YUEN TAI Trade Card INV amount 自动化，对应 `/api/run-tc-inv-file`。
+- `modules/xo-tc-inv-automation/`：XO Trade Card INV amount 自动化，对应 `/api/run-xo-tc-inv-file`。
+- `modules/packing-list-auto-download/`：Packing List 下载，对应 `/api/run-packing-list-auto-download-file`。
+- `modules/dispatch-automation/`：Dispatch 自动化，对应 `/api/run-dispatch-automation-file`。
+
+修改这些模块时需要同步核对前端入口、`tms-electron-app/automation-apps/registry.json`、运行记录写入、直连 fetch 白名单和模块 README。服务器 Docker Compose 发布包不包含这些桌面自动化模块，相关修复需要走 Electron/automation helper 交付链路。

@@ -3,6 +3,7 @@ import path from "node:path";
 import { inflateSync, unzipSync } from "node:zlib";
 import { downloadPackingManifestPdfByDetailRequest } from "./detail-request.mjs";
 import { showPackingListAutomationBadge } from "./progress-overlay.mjs";
+import { attachActiveRunBrowserSession } from "../../shared/active-run-browser-session.mjs";
 import { fillLocatorAndVerify, verifyLocatorValueStable } from "../shared/idempotent-actions.mjs";
 
 const DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36 Edg/149.0.0.0";
@@ -31,12 +32,22 @@ export function resolvePackingListDownloadConcurrency(options = {}) {
   return Math.max(MIN_PACKING_LIST_DOWNLOAD_CONCURRENCY, Math.min(MAX_PACKING_LIST_DOWNLOAD_CONCURRENCY, Math.floor(value)));
 }
 
+function isSinglePageBrowserSession(browserSession) {
+  return Boolean(
+    browserSession?.singlePage
+      || browserSession?.canCreatePages === false
+      || browserSession?.runContext?.singlePage
+      || browserSession?.runContext?.effectiveBrowserMode === "embedded",
+  );
+}
+
 export async function runPackingListAutoDownloadWorkflow(options) {
   const {
     activeRun,
     browserEngines,
     buildVisibleBrowserLaunchOptions,
     config,
+    createBrowserSession,
     credentials,
     downloadDirectory,
     ensureLoggedIn,
@@ -93,12 +104,13 @@ export async function runPackingListAutoDownloadWorkflow(options) {
       runId: activeRun.runId,
     });
   }
-  const downloadConcurrency = resolvePackingListDownloadConcurrency(options);
+  const requestedDownloadConcurrency = resolvePackingListDownloadConcurrency(options);
   const browserResult = await openPackingManifestAndDownloadGroups({
     activeRun,
     browserEngines,
     buildVisibleBrowserLaunchOptions,
     config,
+    createBrowserSession,
     credentials,
     downloadDirectory,
     ensureLoggedIn,
@@ -112,8 +124,9 @@ export async function runPackingListAutoDownloadWorkflow(options) {
     skippedGroupResults: resumePlan.skippedGroupResults,
     checkpoint: options.checkpoint,
     resumeMode: resumePlan.mode || options.resumeMode || "new",
-    downloadConcurrency,
+    downloadConcurrency: requestedDownloadConcurrency,
   });
+  const downloadConcurrency = browserResult.downloadConcurrency || requestedDownloadConcurrency;
   const groupResults = [
     ...resumePlan.skippedGroupResults,
     ...(browserResult.groupResults || []),
@@ -276,6 +289,7 @@ export async function openPackingListAutoDownloadBrowserSession(options) {
     browserEngines,
     buildVisibleBrowserLaunchOptions,
     config,
+    createBrowserSession,
     credentials,
     ensureLoggedIn,
     groups,
@@ -302,18 +316,44 @@ export async function openPackingListAutoDownloadBrowserSession(options) {
     : launchOptions;
 
   let browser = null;
+  let browserSession = null;
   let context = null;
   let page = null;
   let browserLoginCompleted = false;
   const groupResults = [];
   try {
-    browser = await engine.launch(browserLaunchOptions);
-    context = await browser.newContext({
-      viewport: null,
-      acceptDownloads: true,
-    });
+    if (typeof createBrowserSession === "function") {
+      browserSession = await createBrowserSession({
+        browserEngines,
+        buildVisibleBrowserLaunchOptions,
+        config,
+        contextOptions: {
+          acceptDownloads: true,
+          viewport: null,
+        },
+        launchOptions,
+        log,
+        purpose: "packing-list-auto-download",
+        runContext: activeRun?.browserRunContext || {
+          automationId: "packing-list-auto-download",
+          browserMode: activeRun?.browserMode,
+          headless: toBoolean(headless, config.headless),
+          runId: activeRun?.runId,
+        },
+      });
+      browser = browserSession.browser;
+      context = browserSession.context;
+      page = browserSession.page;
+      attachActiveRunBrowserSession(activeRun, {
+        browser,
+        browserSession,
+        context,
+        page,
+      });
+    } else {
+      throw new Error("Shared browser session factory is required for Packing List auto-download automation.");
+    }
     await addRequestSessionCookiesToContext(context, requestSession, loginOrigin);
-    page = await context.newPage();
     page.setDefaultTimeout(config.navigationTimeoutMs);
     page.setDefaultNavigationTimeout(config.navigationTimeoutMs);
     await showPackingListAutomationBadge(page, "正在打开箱单查询页", {
@@ -438,6 +478,7 @@ export async function openPackingListAutoDownloadBrowserSession(options) {
     return {
       authMethod,
       browser,
+      browserSession,
       context,
       page,
       pageRef: { current: page },
@@ -454,8 +495,12 @@ export async function openPackingListAutoDownloadBrowserSession(options) {
     if (page && config.keepBrowserOpenOnErrorMs > 0) {
       await page.waitForTimeout(config.keepBrowserOpenOnErrorMs).catch(() => {});
     }
-    await context?.close().catch(() => {});
-    await browser?.close().catch(() => {});
+    if (browserSession && typeof browserSession.close === "function") {
+      await browserSession.close();
+    } else {
+      await context?.close().catch(() => {});
+      await browser?.close().catch(() => {});
+    }
     throw error;
   }
 }
@@ -480,6 +525,7 @@ export async function processPackingListAutoDownloadGraphGroup(options) {
     group,
     groupIndex,
     groupTotal,
+    allowNewPage: !isSinglePageBrowserSession(session?.browserSession),
     log,
     pageRef: session.pageRef,
     packingManifestUrl: session.packingManifestUrl,
@@ -552,6 +598,7 @@ export async function preparePackingListPoFilterAttempt(options) {
 
   let page = await ensurePackingManifestWorkingPage({
     activeRun,
+    allowNewPage: !isSinglePageBrowserSession(session?.browserSession),
     config,
     context: session.context,
     log,
@@ -739,6 +786,7 @@ export async function openPackingListPoSearchResultAttempt(options) {
   if (!page || page.isClosed()) {
     page = await ensurePackingManifestWorkingPage({
       activeRun,
+      allowNewPage: !isSinglePageBrowserSession(session?.browserSession),
       config,
       context: session.context,
       log,
@@ -764,6 +812,7 @@ export async function openPackingListPoSearchResultAttempt(options) {
   if (openResult?.pageClosed || page.isClosed()) {
     page = await ensurePackingManifestWorkingPage({
       activeRun,
+      allowNewPage: !isSinglePageBrowserSession(session?.browserSession),
       config,
       context: session.context,
       log,
@@ -1138,6 +1187,10 @@ export async function closePackingListAutoDownloadBrowserSession(session) {
   if (!session || typeof session !== "object") {
     return;
   }
+  if (session.browserSession && typeof session.browserSession.close === "function") {
+    await session.browserSession.close();
+    return;
+  }
   await session.context?.close().catch(() => {});
   await session.browser?.close().catch(() => {});
 }
@@ -1217,6 +1270,7 @@ async function openPackingManifestAndDownloadGroups(options) {
     browserEngines,
     buildVisibleBrowserLaunchOptions,
     config,
+    createBrowserSession,
     credentials,
     downloadDirectory,
     ensureLoggedIn,
@@ -1248,18 +1302,44 @@ async function openPackingManifestAndDownloadGroups(options) {
     : launchOptions;
 
   let browser = null;
+  let browserSession = null;
   let context = null;
   let page = null;
   let browserLoginCompleted = false;
   const groupResults = [];
   try {
-    browser = await engine.launch(browserLaunchOptions);
-    context = await browser.newContext({
-      viewport: null,
-      acceptDownloads: true,
-    });
+    if (typeof createBrowserSession === "function") {
+      browserSession = await createBrowserSession({
+        browserEngines,
+        buildVisibleBrowserLaunchOptions,
+        config,
+        contextOptions: {
+          acceptDownloads: true,
+          viewport: null,
+        },
+        launchOptions,
+        log,
+        purpose: "packing-list-auto-download",
+        runContext: activeRun?.browserRunContext || {
+          automationId: "packing-list-auto-download",
+          browserMode: activeRun?.browserMode,
+          headless: toBoolean(headless, config.headless),
+          runId: activeRun?.runId,
+        },
+      });
+      browser = browserSession.browser;
+      context = browserSession.context;
+      page = browserSession.page;
+      attachActiveRunBrowserSession(activeRun, {
+        browser,
+        browserSession,
+        context,
+        page,
+      });
+    } else {
+      throw new Error("Shared browser session factory is required for Packing List auto-download automation.");
+    }
     await addRequestSessionCookiesToContext(context, requestSession, loginOrigin);
-    page = await context.newPage();
     page.setDefaultTimeout(config.navigationTimeoutMs);
     page.setDefaultNavigationTimeout(config.navigationTimeoutMs);
     await showPackingListAutomationBadge(page, "正在打开箱单查询页", {
@@ -1382,7 +1462,15 @@ async function openPackingManifestAndDownloadGroups(options) {
     });
 
     const pageRef = { current: page };
-    const downloadConcurrency = resolvePackingListDownloadConcurrency(options);
+    const requestedDownloadConcurrency = resolvePackingListDownloadConcurrency(options);
+    const singlePageBrowserSession = isSinglePageBrowserSession(browserSession);
+    const downloadConcurrency = singlePageBrowserSession ? 1 : requestedDownloadConcurrency;
+    if (singlePageBrowserSession && requestedDownloadConcurrency > 1 && typeof log === "function") {
+      log("Packing List embedded browser uses a single visible page; download workers are serialized.", {
+        requestedDownloadConcurrency,
+        runId: activeRun?.runId,
+      });
+    }
     if (downloadConcurrency > 1 && groups.length > 1) {
       const concurrentResults = await processPackingManifestGroupsWithConcurrency({
         activeRun,
@@ -1411,6 +1499,7 @@ async function openPackingManifestAndDownloadGroups(options) {
           group,
           groupIndex: index,
           groupTotal: groups.length,
+          allowNewPage: !singlePageBrowserSession,
           log,
           pageRef,
           packingManifestUrl,
@@ -1464,6 +1553,7 @@ async function openPackingManifestAndDownloadGroups(options) {
       groupResults,
       authMethod,
       finalUrl,
+      downloadConcurrency,
       title,
     };
   } catch (error) {
@@ -1481,8 +1571,12 @@ async function openPackingManifestAndDownloadGroups(options) {
     }
     throw error;
   } finally {
-    await context?.close().catch(() => {});
-    await browser?.close().catch(() => {});
+    if (browserSession && typeof browserSession.close === "function") {
+      await browserSession.close();
+    } else {
+      await context?.close().catch(() => {});
+      await browser?.close().catch(() => {});
+    }
   }
 }
 
@@ -1759,6 +1853,7 @@ async function reportPackingManifestGroupBatchProgress(options) {
 async function processPackingManifestGroup(options) {
   const {
     activeRun,
+    allowNewPage = true,
     approvalQueue = null,
     config,
     context,
@@ -1819,6 +1914,7 @@ async function processPackingManifestGroup(options) {
     try {
       let page = await ensurePackingManifestWorkingPage({
         activeRun,
+        allowNewPage,
         config,
         context,
         exclusivePage,
@@ -1967,6 +2063,7 @@ async function processPackingManifestGroup(options) {
       if (page.isClosed()) {
         page = await ensurePackingManifestWorkingPage({
           activeRun,
+          allowNewPage,
           config,
           context,
           exclusivePage,
@@ -1991,6 +2088,7 @@ async function processPackingManifestGroup(options) {
       if (openResult?.pageClosed || page.isClosed()) {
         page = await ensurePackingManifestWorkingPage({
           activeRun,
+          allowNewPage,
           config,
           context,
           exclusivePage,
@@ -2436,7 +2534,7 @@ function normalizeFailedPackingListResult(item) {
   };
 }
 
-async function ensurePackingManifestWorkingPage({ activeRun, config, context, exclusivePage = false, log, pageRef }) {
+async function ensurePackingManifestWorkingPage({ activeRun, allowNewPage = true, config, context, exclusivePage = false, log, pageRef }) {
   let page = pageRef?.current || null;
   if (page && !page.isClosed()) {
     return preparePackingManifestPage(page, config);
@@ -2445,7 +2543,7 @@ async function ensurePackingManifestWorkingPage({ activeRun, config, context, ex
     throw new Error("自动下载箱单浏览器页面已关闭，且无法重新打开。");
   }
 
-  if (!exclusivePage) {
+  if (!exclusivePage || !allowNewPage) {
     page = await findReusablePackingManifestPage(context);
     if (page) {
       page = await preparePackingManifestPage(page, config);
@@ -2460,6 +2558,10 @@ async function ensurePackingManifestWorkingPage({ activeRun, config, context, ex
       }
       return page;
     }
+  }
+
+  if (!allowNewPage) {
+    throw new Error("Embedded automation browser page was closed and cannot create another visible tab.");
   }
 
   page = await preparePackingManifestPage(await context.newPage(), config);

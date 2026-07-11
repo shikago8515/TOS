@@ -65,6 +65,38 @@ tms-electron-app/
           artifacts.mjs
           README.md
 
+        tc-inv-automation/         # VENT+YUEN TAI Trade Card INV amount
+          index.mjs
+          workbook.mjs
+          workflow.mjs
+          errors.mjs
+          artifacts.mjs
+          README.md
+
+        xo-tc-inv-automation/      # XO Trade Card INV amount
+          index.mjs
+          workbook.mjs
+          workflow.mjs
+          errors.mjs
+          artifacts.mjs
+          README.md
+
+        packing-list-auto-download/ # Packing List 文件下载
+          index.mjs
+          workbook.mjs
+          workflow.mjs
+          errors.mjs
+          artifacts.mjs
+          README.md
+
+        dispatch-automation/       # Dispatch 自动化
+          index.mjs
+          workbook.mjs
+          workflow.mjs
+          errors.mjs
+          artifacts.mjs
+          README.md
+
       shared/
         http.mjs
         browser.mjs
@@ -171,8 +203,10 @@ export function createModuleHandler(deps) {
 | `xo-tc-inv-automation` | `modules/xo-tc-inv-automation` | XO Trade Card INV amount 自动化 |
 | `po-auto-download` | `po-auto-download` | Invoice / PO 文件下载 |
 | `packing-list-auto-download` | `modules/packing-list-auto-download` | Packing List 文件下载 |
+| `dispatch-automation` | `modules/dispatch-automation` | Dispatch 自动化 |
 
 前端页面、路由、执行器 module 名称不必完全相同，但必须在模块 `README.md` 中写清映射。
+当前 `/eric-infornexus` 和 `/jane-infornexus` 是侧边栏 canonical 入口；`/web-automation/scenarios/infornexus-auto-add` 与 `/web-automation/scenarios/shipping-automation-2` 只按现有通用场景兼容路径维护。
 
 ## 错误处理要求
 

@@ -15,7 +15,7 @@ describe('processHistory', () => {
     const metadata = readProcessHistoryMetadata({
       history_id: 'server-history-2',
       result_download_path: '/api/process-history/files/84/download',
-      result_download_backend_target: 'remote',
+      result_download_backend_target: 'local',
       history_warnings: ['历史结果未保存。'],
       result_file: {
         id: 84,
@@ -30,7 +30,7 @@ describe('processHistory', () => {
     expect(metadata).toEqual({
       id: 'server-history-2',
       resultDownloadPath: '/api/process-history/files/84/download',
-      resultDownloadBackendTarget: 'remote',
+      resultDownloadBackendTarget: 'local',
       historyWarnings: ['历史结果未保存。'],
       resultFile: {
         id: 84,
@@ -82,7 +82,7 @@ describe('processHistory', () => {
         inputFiles: ['source.xlsx'],
         outputFile: 'result.xlsx',
         resultDownloadPath: '/api/process-history/files/42/download',
-        resultDownloadBackendTarget: 'remote',
+        resultDownloadBackendTarget: 'local',
         historyWarnings: ['历史结果已归档。'],
         resultFile: {
           id: 42,
@@ -94,7 +94,7 @@ describe('processHistory', () => {
 
       expect(records[0].id).toBe('server-history-1')
       expect(records[0].resultDownloadPath).toBe('/api/process-history/files/42/download')
-      expect(records[0].resultDownloadBackendTarget).toBe('remote')
+      expect(records[0].resultDownloadBackendTarget).toBe('local')
       expect(records[0].historyWarnings).toEqual(['历史结果已归档。'])
       expect(records[0].resultFile?.id).toBe(42)
     } finally {

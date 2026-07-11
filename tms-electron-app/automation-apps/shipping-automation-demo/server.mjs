@@ -1,4 +1,4 @@
-﻿import http from "node:http";
+import http from "node:http";
 import { execFile, execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { copyFile, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
@@ -48,6 +48,9 @@ import { fillLocatorAndVerify } from "./modules/shared/idempotent-actions.mjs";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const appRoot = __dirname;
+const automationAppRoot = process.env.TMS_AUTOMATION_APP_ROOT
+  ? path.resolve(process.env.TMS_AUTOMATION_APP_ROOT)
+  : path.resolve(appRoot, "..");
 const runtimeDataRoot = process.env.TMS_PLAYWRIGHT_DATA_DIR
   ? path.resolve(process.env.TMS_PLAYWRIGHT_DATA_DIR)
   : appRoot;
@@ -621,10 +624,15 @@ const server = http.createServer(async (req, res) => {
       method: req.method,
     });
   } catch (error) {
-    sendJson(res, error.statusCode ?? 500, {
+    const errorPayload = {
       ok: false,
       message: error.message || "Unexpected executor error",
-    });
+    };
+    if (error.needsInput) {
+      errorPayload.needsInput = error.needsInput;
+      errorPayload.clarificationRequired = true;
+    }
+    sendJson(res, error.statusCode ?? 500, errorPayload);
   }
 });
 
@@ -687,6 +695,8 @@ function buildHealthPayload() {
     helperVersion: executorVersion,
     moduleVersion,
     moduleSource,
+    automationAppRoot,
+    appRoot,
     moduleSha256: String(process.env.TOS_AUTOMATION_MODULE_SHA256 || "").trim(),
     busy: activeRunList.length > 0,
     activeRun: activeRunList[0] || null,
@@ -721,6 +731,8 @@ function buildHealthPayload() {
     config: {
       version: executorVersion,
       appId,
+      automationAppRoot,
+      appRoot,
       moduleVersion,
       moduleSource,
       loginUrl: config.loginUrl,
@@ -2205,6 +2217,7 @@ function resolveShippingPreviewPdfDownloadDirectory(body, label = "Shipping") {
   if (!value) {
     const error = new Error(`请先选择 ${label} Preview PDF 保存目录。`);
     error.statusCode = 400;
+    error.needsInput = "download_directory";
     throw error;
   }
   return path.resolve(value);
@@ -2219,6 +2232,7 @@ function createShippingPreviewPdfRunDirectory(rootDirectory, label = "Shipping")
   if (!rootPath) {
     const error = new Error(`请先选择 ${label} Preview PDF 保存目录。`);
     error.statusCode = 400;
+    error.needsInput = "download_directory";
     throw error;
   }
 

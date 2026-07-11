@@ -381,7 +381,7 @@ class ProcessHistoryApiTests(unittest.TestCase):
         self.assertTrue(response["ok"])
         self.assertEqual(response["history_id"], "req-remote-1")
         self.assertEqual(response["result_download_path"], "/api/process-history/files/84/download")
-        self.assertEqual(response["result_download_backend_target"], "remote")
+        self.assertEqual(response["result_download_backend_target"], "local")
 
     def test_save_process_history_result_file_reports_storage_failure(self):
         upload = FakeUpload("result.xlsx")

@@ -1,26 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.45",
-  "tag": "v1.0.0-beta.3.45",
-  "gitSha": "2f8bb61d4ce3e31176e03ac483a3be5fed163297",
+  "version": "1.0.0-beta.3.46",
+  "tag": "v1.0.0-beta.3.46",
+  "gitSha": "cd0230f59bd079bcd2c1805ff1ba0ed3a3398abc",
   "releaseDate": "2026-07-10",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.45",
+    "version": "1.0.0-beta.3.46",
     "date": "2026-07-10",
-    "noticeId": "2026-07-10-v1.0.0-beta.3.45",
+    "noticeId": "2026-07-10-v1.0.0-beta.3.46",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "增强批量自动化幂等执行与PDF下载",
-      "稳定箱单批量审批下载"
+      "增强SAP任务认领与决策编辑"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.45",
-    "version": "1.0.0-beta.3.45",
+    "noticeId": "v1.0.0-beta.3.46",
+    "version": "1.0.0-beta.3.46",
     "releaseDate": "2026-07-10",
     "showPopup": false,
     "level": "maintenance",
@@ -30,8 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "增强批量自动化幂等执行与PDF下载",
-          "稳定箱单批量审批下载"
+          "增强SAP任务认领与决策编辑"
         ]
       }
     ]

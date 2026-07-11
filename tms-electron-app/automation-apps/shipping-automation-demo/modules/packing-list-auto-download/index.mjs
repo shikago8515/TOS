@@ -16,9 +16,11 @@ export function isPackingListAutoDownloadRoute(requestPath) {
 
 export function createPackingListAutoDownloadAutomation(deps) {
   const {
+    attachActiveRunMetadata,
     browserEngines,
     buildVisibleBrowserLaunchOptions,
     config,
+    createBrowserSession,
     ensureLoggedIn,
     log,
     normalizeUploadFileName,
@@ -70,12 +72,14 @@ export function createPackingListAutoDownloadAutomation(deps) {
       action: "run-packing-list-auto-download-file",
       automationId: moduleDefinition.frontendEntryId,
       browser: config.browser,
+      browserMode: body?.browserMode || body?.browser_mode,
       headless,
       inputFileName,
       inputMode: "packing-list-auto-download",
       downloadDirectory,
       selectedDownloadDirectory,
       downloadFolderName,
+      requestBody: body,
       totalGroupCount: workbook.groups.length,
       totalPoCount: workbook.poNumbers.length,
       progress: {
@@ -99,6 +103,7 @@ export function createPackingListAutoDownloadAutomation(deps) {
         browserEngines,
         buildVisibleBrowserLaunchOptions,
         config,
+        createBrowserSession,
         credentials,
         downloadDirectory,
         downloadConcurrency: body?.downloadConcurrency ?? body?.concurrency,
@@ -114,8 +119,41 @@ export function createPackingListAutoDownloadAutomation(deps) {
         safePageUrl,
         workbook,
       });
+      const responseBody = typeof attachActiveRunMetadata === "function"
+        ? attachActiveRunMetadata(result, activeRun)
+        : result;
 
-      recordCompletedRun({
+      recordCompletedRun(typeof attachActiveRunMetadata === "function" ? attachActiveRunMetadata({
+        runId: activeRun.runId,
+        startedAt: activeRun.startedAt,
+        finishedAt: result.generatedAt,
+        ok: result.ok,
+        finalUrl: result.finalUrl,
+        headless,
+        downloadDirectory,
+        selectedDownloadDirectory,
+        downloadFolderName,
+        inputFileName,
+        inputMode: "packing-list-auto-download",
+        automationImplemented: result.automationImplemented,
+        homeOpened: result.homeOpened,
+        packingManifestOpened: result.packingManifestOpened,
+        poFilterFilled: result.poFilterFilled,
+        flexViewPostObserved: result.flexViewPostObserved,
+        authMethod: result.authMethod,
+        searchedPoNumber: result.searchedPoNumber,
+        totalGroupCount: result.totalGroupCount,
+        totalPoCount: result.totalPoCount,
+        downloadedPackingListCount: result.downloadedPackingListCount,
+        failedPackingListCount: result.failedPackingListCount,
+        downloadedFilePaths: result.downloadedFilePaths,
+        firstDownloadedFilePath: result.firstDownloadedFilePath,
+        groupResults: result.groupResults,
+        progress: result.progress,
+        checkpoint: result.checkpoint || null,
+        resumeMode: result.resumeMode || normalizeResumeMode(body?.resumeMode),
+        langGraph: result.langGraph || null,
+      }, activeRun) : {
         runId: activeRun.runId,
         startedAt: activeRun.startedAt,
         finishedAt: result.generatedAt,
@@ -149,7 +187,7 @@ export function createPackingListAutoDownloadAutomation(deps) {
 
       return {
         statusCode: result.statusCode,
-        body: result,
+        body: responseBody,
       };
     } catch (error) {
       const formatted = formatPackingListAutoDownloadError(error);
@@ -159,7 +197,7 @@ export function createPackingListAutoDownloadAutomation(deps) {
         message: formatted.message,
         stage: formatted.stage,
       });
-      recordCompletedRun({
+      const failureRun = {
         runId: activeRun.runId,
         startedAt: activeRun.startedAt,
         finishedAt: failedAt,
@@ -177,25 +215,33 @@ export function createPackingListAutoDownloadAutomation(deps) {
         detail: formatted.detail,
         progress: activeRun.progress || null,
         langGraph: error?.langGraph || activeRun.progress?.langGraph || null,
-      });
+      };
+      recordCompletedRun(
+        typeof attachActiveRunMetadata === "function"
+          ? attachActiveRunMetadata(failureRun, activeRun)
+          : failureRun
+      );
+      const failureBody = {
+        ok: false,
+        runId: activeRun.runId,
+        generatedAt: failedAt,
+        stage: formatted.stage,
+        message: formatted.message,
+        detail: formatted.detail,
+        downloadDirectory,
+        selectedDownloadDirectory,
+        downloadFolderName,
+        inputFileName,
+        inputMode: "packing-list-auto-download",
+        automationImplemented: false,
+        checkpoint: normalizeCheckpointConfig(body, activeRun.runId),
+        langGraph: error?.langGraph || activeRun.progress?.langGraph || null,
+      };
       return {
         statusCode: formatted.statusCode,
-        body: {
-          ok: false,
-          runId: activeRun.runId,
-          generatedAt: failedAt,
-          stage: formatted.stage,
-          message: formatted.message,
-          detail: formatted.detail,
-          downloadDirectory,
-          selectedDownloadDirectory,
-          downloadFolderName,
-          inputFileName,
-          inputMode: "packing-list-auto-download",
-          automationImplemented: false,
-          checkpoint: normalizeCheckpointConfig(body, activeRun.runId),
-          langGraph: error?.langGraph || activeRun.progress?.langGraph || null,
-        },
+        body: typeof attachActiveRunMetadata === "function"
+          ? attachActiveRunMetadata(failureBody, activeRun)
+          : failureBody,
       };
     } finally {
       unregisterActiveRun(activeRun.runId);

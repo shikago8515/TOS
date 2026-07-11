@@ -44,4 +44,5 @@
 ## 当前维护边界
 
 - 后端 `jessca_module.py` 已承载 invoice 表头解析、参考表诊断归因和 optional packing PDF 逻辑；前端文案或上传字段调整前先核对 `/api/jessca/process` 的表单字段与返回摘要。
-- Jessica 组的产地证核对、shipping 自动化和 PO 自动下载已是独立侧边栏入口，不要在 Jessca 页面内增加跨流程入口卡片。
+- `/#/jessca/tc-inv-template` 和 `/#/jessca/packing-goods-description-check` 是 Jessca 组内独立源码页面，分别位于 `src/pages/jessca-tc-inv-template/` 和 `src/pages/jessca-packing-goods-description-check/`；不要把这两个流程回塞到 `src/pages/jessca/` 主页面。
+- Jessica 组的产地证核对、shipping 自动化、PO 自动下载、Packing List 下载和 Dispatch 自动化已是独立侧边栏入口，不要在 Jessca 页面内增加跨流程入口卡片。

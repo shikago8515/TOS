@@ -82,7 +82,7 @@ def copy_upload_to_path(
 ) -> None:
     with open(target_path, "wb") as fp:
         shutil.copyfileobj(upload.file, fp)
-    if backup_context is None:
+    if backup_context is None or not _upload_backup_enabled():
         return
 
     try:
@@ -95,6 +95,13 @@ def copy_upload_to_path(
             backup_context.request_id,
             backup_context.file_role,
         )
+
+
+def _upload_backup_enabled() -> bool:
+    raw_value = os.environ.get("TOS_EXCEL_UPLOAD_BACKUP_ENABLED")
+    if raw_value is None:
+        return True
+    return raw_value.strip().lower() not in {"0", "false", "no", "off", "disabled"}
 
 
 def copy_output_to_directory(output_path: str, target_dir: str) -> str:
