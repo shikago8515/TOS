@@ -1199,7 +1199,7 @@ function getCoreAutomationOptions() {
     automationModuleManifestUrl: process.env.TOS_AUTOMATION_MODULE_MANIFEST_URL
       || process.env.TMS_AUTOMATION_MODULE_MANIFEST_URL
       || automationLauncherCore.DEFAULT_AUTOMATION_MODULE_MANIFEST_URL,
-    enableModuleUpdates: process.env.TOS_AUTOMATION_MODULE_UPDATES !== '0',
+    enableModuleUpdates: process.env.TOS_AUTOMATION_MODULE_UPDATES === '1',
     baseEnv: helperVersion
       ? { TOS_AUTOMATION_HELPER_VERSION: helperVersion }
       : {},
@@ -1353,7 +1353,7 @@ async function ensureAutomationLauncher() {
       TOS_AUTOMATION_MODULE_MANIFEST_URL: process.env.TOS_AUTOMATION_MODULE_MANIFEST_URL
         || process.env.TMS_AUTOMATION_MODULE_MANIFEST_URL
         || automationLauncherCore.DEFAULT_AUTOMATION_MODULE_MANIFEST_URL,
-      TOS_AUTOMATION_MODULE_UPDATES: process.env.TOS_AUTOMATION_MODULE_UPDATES || '1',
+      TOS_AUTOMATION_MODULE_UPDATES: process.env.TOS_AUTOMATION_MODULE_UPDATES || '0',
       ELECTRON_RUN_AS_NODE: '1',
     };
     if (helperVersion) {
@@ -1710,6 +1710,21 @@ function buildBackendProcessEnv(port, preferRuntimeConfig = false) {
     TOS_BACKEND_HOST: BACKEND_HOST,
     TOS_BACKEND_PORT: String(port),
     TMS_BACKEND_DATA_DIR: getBackendDataDir(),
+    TOS_MYSQL_HOST: process.env.TOS_MYSQL_HOST || '127.0.0.1',
+    TOS_MYSQL_PORT: process.env.TOS_MYSQL_PORT || '3306',
+    TOS_MYSQL_DATABASE: process.env.TOS_MYSQL_DATABASE || 'tos',
+    TOS_MYSQL_USERNAME: process.env.TOS_MYSQL_USERNAME || 'root',
+    TOS_MYSQL_PASSWORD: process.env.TOS_MYSQL_PASSWORD || '',
+    TOS_MINIO_ENDPOINT: process.env.TOS_MINIO_ENDPOINT || '127.0.0.1:9000',
+    TOS_MINIO_SECURE: process.env.TOS_MINIO_SECURE || 'false',
+    TOS_MINIO_FALLBACK_TO_LOCAL_FILES: process.env.TOS_MINIO_FALLBACK_TO_LOCAL_FILES || 'true',
+    TOS_LOCAL_STORAGE_DIR: process.env.TOS_LOCAL_STORAGE_DIR || path.join(getBackendDataDir(), 'object-storage'),
+    TOS_PROCESS_HISTORY_ARCHIVE_URL: process.env.TOS_ALLOW_REMOTE_HISTORY_ARCHIVE === '1'
+      ? process.env.TOS_PROCESS_HISTORY_ARCHIVE_URL || ''
+      : '',
+    TOS_PROCESS_HISTORY_ARCHIVE_TOKEN: process.env.TOS_ALLOW_REMOTE_HISTORY_ARCHIVE === '1'
+      ? process.env.TOS_PROCESS_HISTORY_ARCHIVE_TOKEN || ''
+      : '',
   };
 
   if (fs.existsSync(settingsFile)) {

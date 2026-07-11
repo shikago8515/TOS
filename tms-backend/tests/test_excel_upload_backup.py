@@ -56,6 +56,38 @@ class ExcelUploadBackupTests(unittest.TestCase):
 
         self.assertEqual(bucket, "tos-upload-backups")
 
+    def test_minio_storage_falls_back_to_local_files_when_minio_is_unavailable(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            settings = {
+                "storage": {
+                    "local_files": {"enabled": False, "root": temp_dir},
+                    "minio": {"fallback_to_local_files": True},
+                }
+            }
+            with patch.object(minio_storage, "get_settings", return_value=settings), \
+                 patch.object(minio_storage, "_build_minio_client", side_effect=RuntimeError("minio unavailable")):
+                record = minio_storage.put_object_bytes(
+                    bucket="tos-results",
+                    object_key="process-results/jane/result.xlsx",
+                    content=b"result workbook",
+                )
+                response = minio_storage.get_object_response(
+                    record["bucket"],
+                    record["object_key"],
+                )
+
+            stored_path = (
+                Path(temp_dir)
+                / "object-storage"
+                / "tos-results"
+                / "process-results"
+                / "jane"
+                / "result.xlsx"
+            )
+            self.assertEqual(record["storage_provider"], "local-files")
+            self.assertTrue(stored_path.exists())
+            self.assertEqual(b"".join(response.stream(4)), b"result workbook")
+
     def test_backup_service_stores_file_and_records_metadata(self) -> None:
         backup = self._load_backup_module()
 

@@ -1,5 +1,6 @@
 import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { attachActiveRunBrowserSession } from "../../shared/active-run-browser-session.mjs";
 
 const INVOICES_PAGE_PATH = "/en/trade/InvoicesView.jsp";
 const INVOICES_NAV_SELECTOR = "#navmenu__inprogressinvoices";
@@ -32,6 +33,7 @@ export async function runTcInvInvoiceSearchWorkflow(options) {
     browserEngines,
     buildVisibleBrowserLaunchOptions,
     config,
+    createBrowserSession,
     credentials,
     downloadPreviewPdf = false,
     ensureLoggedIn,
@@ -51,14 +53,14 @@ export async function runTcInvInvoiceSearchWorkflow(options) {
   const invoiceNumber = workbook.firstInvoiceNumber || invoiceNumbersToProcess[0] || "";
   const poddDate = workbook.firstPoddDate || (invoiceNumber ? workbook.poddDatesByInvoice?.[invoiceNumber] : "") || "";
   const invoiceAdjustments = invoiceNumber ? workbook.adjustmentsByInvoice?.[invoiceNumber] || null : null;
-  const engine = browserEngines[config.browser] || browserEngines.chromium;
-  const launchOptions = buildVisibleBrowserLaunchOptions({
+  const rawLaunchOptions = {
     slowMo: config.slowMo,
     ...config.launchOptions,
     headless,
-  }, config.browser);
+  };
 
   let browser = null;
+  let browserSession = null;
   let context = null;
   let page = null;
   let latestScreenshotPath = "";
@@ -89,9 +91,36 @@ export async function runTcInvInvoiceSearchWorkflow(options) {
   };
 
   try {
-    browser = await engine.launch(launchOptions);
-    context = await browser.newContext({ viewport: null, acceptDownloads: true });
-    page = await context.newPage();
+    if (typeof createBrowserSession === "function") {
+      browserSession = await createBrowserSession({
+        browserEngines,
+        buildVisibleBrowserLaunchOptions,
+        config,
+        contextOptions: {
+          viewport: null,
+        },
+        launchOptions: rawLaunchOptions,
+        log,
+        purpose: "tc-inv-automation",
+        runContext: activeRun?.browserRunContext || {
+          automationId: "tc-inv-automation",
+          browserMode: activeRun?.browserMode,
+          headless,
+          runId: activeRun?.runId,
+        },
+      });
+      browser = browserSession.browser;
+      context = browserSession.context;
+      page = browserSession.page;
+      attachActiveRunBrowserSession(activeRun, {
+        browser,
+        browserSession,
+        context,
+        page,
+      });
+    } else {
+      throw new Error("Shared browser session factory is required for TC INV automation.");
+    }
     page.setDefaultTimeout(config.navigationTimeoutMs);
     page.setDefaultNavigationTimeout(config.navigationTimeoutMs);
 
@@ -476,8 +505,12 @@ export async function runTcInvInvoiceSearchWorkflow(options) {
       message: buildTcInvFailureMessage(error, stage, currentInvoiceNumber || invoiceNumber),
     };
   } finally {
-    await context?.close().catch(() => {});
-    await browser?.close().catch(() => {});
+    if (browserSession && typeof browserSession.close === "function") {
+      await browserSession.close();
+    } else {
+      await context?.close().catch(() => {});
+      await browser?.close().catch(() => {});
+    }
   }
 }
 

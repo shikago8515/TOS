@@ -1,3 +1,5 @@
+import { attachActiveRunBrowserSession } from "./shared/active-run-browser-session.mjs";
+
 const INFORNEXUS_AUTO_ADD_ORIGIN = "https://network.infornexus.com";
 
 export const INFORNEXUS_AUTO_ADD_SEARCH_PATH =
@@ -66,7 +68,8 @@ export async function openInfornexusAutoAddSearchPage(page, options = {}) {
 }
 
 export function createInfornexusAutoAddManualSessionManager(dependencies = {}) {
-  let currentSession = null;
+  const sessions = new Map();
+  let lastSessionId = "";
   const log = typeof dependencies.log === "function" ? dependencies.log : () => {};
   const createManualSessionId = typeof dependencies.createManualSessionId === "function"
     ? dependencies.createManualSessionId
@@ -76,36 +79,51 @@ export function createInfornexusAutoAddManualSessionManager(dependencies = {}) {
     : async () => {};
 
   async function open(credentials, options = {}) {
-    await close("replaced");
-
     const config = dependencies.config || {};
     const browserName = String(config.browser || "chromium");
-    const engine = dependencies.browserEngines?.[browserName] || dependencies.browserEngines?.chromium;
-    if (!engine?.launch) {
-      throw new Error(`Unsupported Infornexus manual browser engine: ${browserName}`);
-    }
-
     const launchOptions = {
       slowMo: config.slowMo,
       ...(config.launchOptions || {}),
       headless: Boolean(options.headless),
     };
-    const browserLaunchOptions = typeof dependencies.buildVisibleBrowserLaunchOptions === "function"
-      ? dependencies.buildVisibleBrowserLaunchOptions(launchOptions, browserName)
-      : launchOptions;
-
     const manualSessionId = createManualSessionId();
     const startedAt = new Date().toISOString();
     let browser = null;
+    let browserSession = null;
     let context = null;
     let page = null;
 
     try {
-      browser = await engine.launch(browserLaunchOptions);
-      context = await browser.newContext({
-        viewport: null,
-      });
-      page = await context.newPage();
+      if (typeof dependencies.createBrowserSession === "function") {
+        browserSession = await dependencies.createBrowserSession({
+          browserEngines: dependencies.browserEngines,
+          buildVisibleBrowserLaunchOptions: dependencies.buildVisibleBrowserLaunchOptions,
+          config,
+          contextOptions: {
+            viewport: null,
+          },
+          launchOptions,
+          log,
+          purpose: "infornexus-auto-add-manual",
+          runContext: options.browserRunContext || {
+            automationId: "infornexus-auto-add-manual",
+            browserMode: options.browserMode,
+            headless: Boolean(options.headless),
+            runId: manualSessionId,
+          },
+        });
+        browser = browserSession.browser;
+        context = browserSession.context;
+        page = browserSession.page;
+        attachActiveRunBrowserSession(options.activeRun, {
+          browser,
+          browserSession,
+          context,
+          page,
+        });
+      } else {
+        throw new Error("Shared browser session factory is required for Infor Nexus manual browser sessions.");
+      }
 
       if (typeof page.setDefaultTimeout === "function") {
         page.setDefaultTimeout(Number(config.navigationTimeoutMs || 45000));
@@ -126,6 +144,7 @@ export function createInfornexusAutoAddManualSessionManager(dependencies = {}) {
       const session = {
         autoAddSearchUrl: "",
         browser,
+        browserSession,
         closed: false,
         context,
         finalUrl: "",
@@ -135,7 +154,8 @@ export function createInfornexusAutoAddManualSessionManager(dependencies = {}) {
         title: "",
       };
       bindSessionLifecycle(session);
-      currentSession = session;
+      sessions.set(manualSessionId, session);
+      lastSessionId = manualSessionId;
 
       await showManualBadge("正在打开 Infor Nexus 登录页", {
         phase: "open-login",
@@ -200,27 +220,29 @@ export function createInfornexusAutoAddManualSessionManager(dependencies = {}) {
           phase: "failed",
         },
       });
-      if (currentSession?.manualSessionId === manualSessionId) {
-        currentSession = null;
+      sessions.delete(manualSessionId);
+      if (lastSessionId === manualSessionId) {
+        lastSessionId = latestOpenSession()?.manualSessionId || "";
       }
-      await context?.close?.().catch(() => {});
-      await browser?.close?.().catch(() => {});
+      if (browserSession && typeof browserSession.close === "function") {
+        await browserSession.close();
+      } else {
+        await context?.close?.().catch(() => {});
+        await browser?.close?.().catch(() => {});
+      }
       throw error;
     }
   }
 
-  async function close(reason = "manual-close") {
-    const session = currentSession;
+  async function close(reason = "manual-close", manualSessionId = "") {
+    const session = manualSessionId
+      ? sessions.get(String(manualSessionId))
+      : latestOpenSession();
     if (!session) {
       return null;
     }
 
-    currentSession = null;
-    session.closed = true;
-    session.closedAt = new Date().toISOString();
-    session.closeReason = reason;
-    await session.context?.close?.().catch(() => {});
-    await session.browser?.close?.().catch(() => {});
+    await closeSession(session, reason);
     log("Closed Infornexus auto-add manual search session.", {
       manualSessionId: session.manualSessionId,
       reason,
@@ -231,24 +253,30 @@ export function createInfornexusAutoAddManualSessionManager(dependencies = {}) {
     };
   }
 
-  function getSessionSummary() {
-    if (!currentSession) {
-      return null;
+  async function closeAll(reason = "manual-close-all") {
+    const openSessions = Array.from(sessions.values());
+    const closed = [];
+    for (const session of openSessions) {
+      const result = await close(reason, session.manualSessionId);
+      if (result) {
+        closed.push(result);
+      }
     }
-
-    if (currentSession.page?.isClosed?.()) {
-      markSessionClosed(currentSession, "page-closed");
-      return null;
-    }
-
-    currentSession.finalUrl = getSafePageUrl(currentSession.page) || currentSession.finalUrl;
     return {
-      manualSessionId: currentSession.manualSessionId,
-      startedAt: currentSession.startedAt,
-      autoAddSearchUrl: currentSession.autoAddSearchUrl,
-      finalUrl: currentSession.finalUrl,
-      title: currentSession.title,
+      count: closed.length,
+      reason,
+      sessions: closed,
     };
+  }
+
+  function getSessionSummary() {
+    return summarizeSession(latestOpenSession());
+  }
+
+  function getSessionSummaries() {
+    return Array.from(sessions.values())
+      .map((session) => summarizeSession(session))
+      .filter(Boolean);
   }
 
   function bindSessionLifecycle(session) {
@@ -262,9 +290,54 @@ export function createInfornexusAutoAddManualSessionManager(dependencies = {}) {
     session.closed = true;
     session.closedAt = new Date().toISOString();
     session.closeReason = reason;
-    if (currentSession?.manualSessionId === session.manualSessionId) {
-      currentSession = null;
+    sessions.delete(session.manualSessionId);
+    if (lastSessionId === session.manualSessionId) {
+      lastSessionId = latestOpenSession()?.manualSessionId || "";
     }
+  }
+
+  async function closeSession(session, reason) {
+    session.closed = true;
+    session.closedAt = new Date().toISOString();
+    session.closeReason = reason;
+    sessions.delete(session.manualSessionId);
+    if (lastSessionId === session.manualSessionId) {
+      lastSessionId = latestOpenSession()?.manualSessionId || "";
+    }
+    if (session.browserSession && typeof session.browserSession.close === "function") {
+      await session.browserSession.close();
+    } else {
+      await session.context?.close?.().catch(() => {});
+      await session.browser?.close?.().catch(() => {});
+    }
+  }
+
+  function latestOpenSession() {
+    if (lastSessionId && sessions.has(lastSessionId)) {
+      return sessions.get(lastSessionId);
+    }
+    const allSessions = Array.from(sessions.values());
+    return allSessions[allSessions.length - 1] || null;
+  }
+
+  function summarizeSession(session) {
+    if (!session) {
+      return null;
+    }
+
+    if (session.page?.isClosed?.()) {
+      markSessionClosed(session, "page-closed");
+      return null;
+    }
+
+    session.finalUrl = getSafePageUrl(session.page) || session.finalUrl;
+    return {
+      manualSessionId: session.manualSessionId,
+      startedAt: session.startedAt,
+      autoAddSearchUrl: session.autoAddSearchUrl,
+      finalUrl: session.finalUrl,
+      title: session.title,
+    };
   }
 
   function getSafePageUrl(page) {
@@ -283,7 +356,9 @@ export function createInfornexusAutoAddManualSessionManager(dependencies = {}) {
 
   return {
     close,
+    closeAll,
     getSessionSummary,
+    getSessionSummaries,
     open,
   };
 }

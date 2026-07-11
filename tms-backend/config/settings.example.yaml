@@ -13,12 +13,40 @@ database:
     read_timeout: 15
     write_timeout: 15
 
+queue:
+  # memory keeps local development dependency-free.
+  # Use redis or rabbitmq on the shared server when the services are ready.
+  mode: "memory"
+  name: "tos.tasks.default"
+
+redis:
+  host: "127.0.0.1"
+  port: 6379
+  db: 0
+  password: ""
+  url: ""
+  socket_timeout: 5
+
+rabbitmq:
+  url: "amqp://guest:guest@127.0.0.1:5672/"
+  queue: "tos.tasks.default"
+  exchange: ""
+  routing_key: "tos.tasks.default"
+
 storage:
+  local_files:
+    # When enabled, backend object storage is written directly under the local
+    # data directory. Keep false to prefer local MinIO and fall back to files.
+    enabled: false
+    # Blank means: TOS_LOCAL_STORAGE_DIR, then TMS_BACKEND_DATA_DIR/object-storage,
+    # then tms-backend/data/object-storage.
+    root: ""
   minio:
     endpoint: "127.0.0.1:9000"
     access_key: "minioadmin"
     secret_key: "minioadmin"
     secure: false
+    fallback_to_local_files: true
     buckets:
       templates: "tos-templates"
       run_files: "tos-run-files"

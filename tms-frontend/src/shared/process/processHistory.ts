@@ -407,7 +407,7 @@ export async function persistProcessHistoryRecord(
     path: processHistoryPath,
     body: record,
     timeoutMs: 8000,
-    backendTarget: 'remote',
+    backendTarget: 'local',
   })
   return normalizeProcessHistoryRecord(payload.record)
 }
@@ -452,7 +452,7 @@ export async function buildProcessHistoryResultDownloadUrl(
   }
   return buildBackendDownloadUrl(
     record.resultDownloadPath,
-    record.resultDownloadBackendTarget || 'remote',
+    record.resultDownloadBackendTarget || 'local',
   )
 }
 

@@ -8,9 +8,15 @@ FastAPI Server
 import os
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from app_version import APP_VERSION
+
+try:
+    import pymysql
+except Exception:  # pragma: no cover - optional runtime dependency guard
+    pymysql = None
 
 # 导入 API 路由
 from api.jessca_api import router as jessca_router
@@ -34,6 +40,7 @@ from api.tms_finance_work_sales_api import router as tms_finance_work_sales_rout
 from api.draft_packing_compare_api import router as draft_packing_compare_router
 from api.iplex_dual_table_compare_api import router as iplex_dual_table_compare_router
 from api.excel_template_mapper_api import router as excel_template_mapper_router
+from api.task_queue_api import router as task_queue_router
 
 
 # 创建 FastAPI 应用
@@ -46,6 +53,7 @@ app = FastAPI(
 DEFAULT_CORS_ALLOW_ORIGINS = (
     "http://127.0.0.1:5174",
     "http://localhost:5174",
+    "hermes-tos://index.html",
 )
 
 
@@ -70,6 +78,33 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+def _mysql_operational_error_message(exc: Exception) -> str:
+    text = str(exc)
+    lowered = text.lower()
+    if "1045" in text or "access denied" in lowered:
+        return "数据库连接失败：MySQL 拒绝当前账号或密码，请检查 TOS 数据库配置。"
+    if "timed out" in lowered or "timeout" in lowered or "connection refused" in lowered:
+        return "数据库连接失败：无法访问 MySQL 服务，请检查服务器地址、端口和网络。"
+    if "can't connect" in lowered or "cannot connect" in lowered:
+        return "数据库连接失败：无法连接 MySQL 服务，请确认数据库服务已启动。"
+    return "数据库连接失败：MySQL 暂时不可用，请稍后重试或检查数据库配置。"
+
+
+if pymysql is not None:
+    @app.exception_handler(pymysql.err.OperationalError)
+    async def mysql_operational_error_handler(request: Request, exc: Exception):
+        return JSONResponse(
+            status_code=503,
+            content={
+                "ok": False,
+                "success": False,
+                "errorType": "mysql_operational_error",
+                "message": _mysql_operational_error_message(exc),
+                "detail": _mysql_operational_error_message(exc),
+            },
+        )
+
 # 注册路由
 app.include_router(jessca_router, prefix="/api")
 app.include_router(st_router, prefix="/api")
@@ -92,6 +127,7 @@ app.include_router(tms_finance_work_sales_router, prefix="/api")
 app.include_router(draft_packing_compare_router, prefix="/api")
 app.include_router(iplex_dual_table_compare_router, prefix="/api")
 app.include_router(excel_template_mapper_router, prefix="/api")
+app.include_router(task_queue_router, prefix="/api")
 
 
 # 根路径
@@ -115,6 +151,6 @@ if __name__ == "__main__":
     uvicorn.run(
         "main:app",
         host="127.0.0.1",
-        port=8000,
+        port=int(os.environ.get("TOS_BACKEND_PORT", "18740")),
         reload=False
     )

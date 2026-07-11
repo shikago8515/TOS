@@ -369,6 +369,7 @@ import {
   type ExecutorResponsePayload,
   type LocalExecutorRun,
 } from '../../web-automation/automationExecutorResponse'
+import { attachAutomationBrowserContext } from '../../web-automation/automationBrowserContext'
 import { appendAutomationFailureExamples, formatAutomationExecutorMessage, shouldShowAutomationErrorDialog, showAutomationErrorDialog } from '../../web-automation/webAutomationErrors'
 import {
   DEFAULT_INFOR_NEXUS_USERNAME,
@@ -1297,6 +1298,12 @@ async function runPackingListAutoDownload(
       },
       ...credentialPayload,
     }
+    const executorPayload = await attachAutomationBrowserContext(payload, {
+      appId: currentEntry.appId,
+      automationId: currentEntry.id,
+      runId: runRecord?.runId || '',
+      title: currentEntry.title,
+    })
 
     const response = await fetch(executorRunUrl.value, {
       method: 'POST',
@@ -1304,7 +1311,7 @@ async function runPackingListAutoDownload(
         'Content-Type': 'application/json',
         'X-Executor-Token': currentEntry.localExecutorToken,
       },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(executorPayload),
     })
     const raw = await response.text()
     lastRawResponse.value = raw

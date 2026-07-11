@@ -347,7 +347,7 @@ const staticTextTranslations: Record<string, string> = {
     'Select a run record on the left to view source files, result files, and error details.',
   '已取消': 'Canceled',
   '无法读取自动化执行记录，请确认本地后端和远程 MySQL 数据库连接正常。':
-    'Unable to load automation run records. Confirm the local backend and remote MySQL connection are healthy.',
+    'Unable to load automation run records. Confirm the local backend and local MySQL connection are healthy.',
   '执行文件下载失败。': 'Run file download failed.',
   '集中维护每个自动化页面的 Excel 模板，替换后页面下载入口会同步使用最新模板。':
     'Manage Excel templates for each automation page. Download entries use the latest template after replacement.',

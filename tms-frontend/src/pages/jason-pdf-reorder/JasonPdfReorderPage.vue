@@ -175,7 +175,7 @@ interface LogLine {
   time: string
   text: string
 }
-const apiBase = ref('http://127.0.0.1:8000')
+const apiBase = ref('http://127.0.0.1:18740')
 const activeTab = ref<'invoice' | 'extract'>('invoice')
 const invoiceFile = ref<File | null>(null)
 const poFile = ref<File | null>(null)

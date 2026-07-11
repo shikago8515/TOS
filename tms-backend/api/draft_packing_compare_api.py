@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 
 from modules.draft_packing_compare_module import DraftPackingCompareModule
 from utils.excel_result_history import archive_process_output_history
@@ -114,13 +115,15 @@ async def process_draft_packing_compare(
         )
 
         if len(draft_paths) == 1 and len(packing_paths) == 1:
-            result = draft_packing_compare_module.process_files(
+            result = await run_in_threadpool(
+                draft_packing_compare_module.process_files,
                 draft_pdf_path=draft_paths[0],
                 packing_pdf_path=packing_paths[0],
                 output_dir=output_dir if output_dir else UPLOAD_DIR,
             )
         else:
-            result = draft_packing_compare_module.process_file_batches(
+            result = await run_in_threadpool(
+                draft_packing_compare_module.process_file_batches,
                 draft_pdf_paths=draft_paths,
                 packing_pdf_paths=packing_paths,
                 output_dir=output_dir if output_dir else UPLOAD_DIR,

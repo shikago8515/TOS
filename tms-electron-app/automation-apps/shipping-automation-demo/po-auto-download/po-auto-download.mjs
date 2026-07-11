@@ -6,6 +6,7 @@ import {
   buildPoAutoDownloadFailureDetails,
   persistPoAutoDownloadArtifacts,
 } from "./artifacts.mjs";
+import { attachActiveRunBrowserSession } from "../shared/active-run-browser-session.mjs";
 
 const DEFAULT_CONCURRENCY = 6;
 const DEFAULT_REQUEST_TIMEOUT_MS = 60000;
@@ -183,9 +184,11 @@ function toBoolean(value, fallback = false) {
 export function createPoAutoDownloadAutomation(deps) {
   const {
     artifactsDir,
+    attachActiveRunMetadata,
     browserEngines,
     buildVisibleBrowserLaunchOptions,
     config,
+    createBrowserSession,
     ensureLoggedIn,
     log,
     normalizeUploadFileName,
@@ -211,12 +214,14 @@ export function createPoAutoDownloadAutomation(deps) {
     const activeRun = registerActiveRun({
       action: "run-po-auto-download-file",
       browser: config.browser,
+      browserMode: body?.browserMode || body?.browser_mode,
       headless,
       downloadDirectory,
       selectedDownloadDirectory,
       downloadMode: "request-first",
       inputFileName,
       inputMode: "po-auto-download",
+      requestBody: body,
       totalPoCount: poRows.length,
       progress: buildInitialProgress({
         downloadDirectory,
@@ -241,8 +246,28 @@ export function createPoAutoDownloadAutomation(deps) {
         runId: activeRun.runId,
       });
       await attachPoAutoDownloadArtifacts(result, poRows, activeRun.runId);
+      const responseBody = typeof attachActiveRunMetadata === "function"
+        ? attachActiveRunMetadata(result, activeRun)
+        : result;
 
-      recordCompletedRun({
+      recordCompletedRun(typeof attachActiveRunMetadata === "function" ? attachActiveRunMetadata({
+        runId: activeRun.runId,
+        startedAt: activeRun.startedAt,
+        finishedAt: result.generatedAt,
+        ok: result.ok,
+        finalUrl: result.finalUrl,
+        headless,
+        downloadDirectory,
+        selectedDownloadDirectory,
+        downloadMode: result.downloadMode,
+        inputFileName,
+        progress: result.progress,
+        artifacts: result.artifacts,
+        failedInvoiceDetails: result.failedInvoiceDetails,
+        totalPoCount: result.totalPoCount,
+        downloadedPoCount: result.downloadedPoCount,
+        failedPoCount: result.failedPoCount,
+      }, activeRun) : {
         runId: activeRun.runId,
         startedAt: activeRun.startedAt,
         finishedAt: result.generatedAt,
@@ -263,7 +288,7 @@ export function createPoAutoDownloadAutomation(deps) {
 
       return {
         statusCode: result.statusCode || (result.ok ? 200 : 500),
-        body: result,
+        body: responseBody,
       };
     } finally {
       unregisterActiveRun(activeRun.runId);
@@ -552,12 +577,40 @@ export function createPoAutoDownloadAutomation(deps) {
       : launchOptions;
 
     let browser = null;
+    let browserSession = null;
     let context = null;
     let page = null;
     try {
-      browser = await engine.launch(browserLaunchOptions);
-      context = await browser.newContext({ viewport: null });
-      page = await context.newPage();
+      if (typeof createBrowserSession === "function") {
+        browserSession = await createBrowserSession({
+          browserEngines,
+          buildVisibleBrowserLaunchOptions,
+          config,
+          contextOptions: {
+            viewport: null,
+          },
+          launchOptions,
+          log,
+          purpose: "po-auto-download-browser-login",
+          runContext: options.activeRun?.browserRunContext || {
+            automationId: "po-auto-download",
+            browserMode: options.activeRun?.browserMode,
+            headless: toBoolean(options.headless, config.headless),
+            runId: options.runId,
+          },
+        });
+        browser = browserSession.browser;
+        context = browserSession.context;
+        page = browserSession.page;
+        attachActiveRunBrowserSession(options.activeRun, {
+          browser,
+          browserSession,
+          context,
+          page,
+        });
+      } else {
+        throw new Error("Shared browser session factory is required for PO auto-download automation.");
+      }
       page.setDefaultTimeout(config.navigationTimeoutMs);
       page.setDefaultNavigationTimeout(config.navigationTimeoutMs);
 
@@ -640,8 +693,12 @@ export function createPoAutoDownloadAutomation(deps) {
           },
         });
       }
-      await context?.close().catch(() => {});
-      await browser?.close().catch(() => {});
+      if (browserSession && typeof browserSession.close === "function") {
+        await browserSession.close();
+      } else {
+        await context?.close().catch(() => {});
+        await browser?.close().catch(() => {});
+      }
     }
   }
 

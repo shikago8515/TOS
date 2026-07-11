@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 
 from api.jane_schemas import JaneBomCompareProcessResponse
 from modules.jane_bom_compare_module import JaneBomCompareModule
@@ -173,7 +174,8 @@ async def process_jane_bom_compare(
                 bom_source.append(bom_path)
 
         target_output_dir = output_dir if output_dir else UPLOAD_DIR
-        result = jane_bom_compare_module.process_reports(
+        result = await run_in_threadpool(
+            jane_bom_compare_module.process_reports,
             production_path,
             bom_source,
             target_output_dir,

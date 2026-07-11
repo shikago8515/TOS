@@ -25,7 +25,7 @@ export interface ResponseMessageContext {
 }
 
 const backendApiNotFoundMessage = '当前后端版本缺少此接口，请重启 TOS 或等待后端切换完成'
-const backendConnectionErrorMessage = '无法连接后端服务，请确认本地后端已启动并已重启到当前版本。'
+const backendConnectionErrorMessage = '无法连接 TOS 后端服务。可能是后端未启动、端口被占用、数据库连接失败，或业务平台正在切换服务模式；请稍后重试或重启业务平台。'
 const backendVersionMismatchPrefix = '当前后端版本未更新'
 const localDevBackendUrl = 'http://127.0.0.1:8000'
 const remoteBackendUrl = 'http://172.16.8.13:80/tos/desktop-api'
@@ -36,6 +36,10 @@ export async function getBackendBaseUrl(
   backendTarget: BackendTarget = 'default',
   path = '',
 ): Promise<string> {
+  if (isHermesTosEmbedded()) {
+    return getLocalBackendBaseUrl()
+  }
+
   if (backendTarget === 'remote') {
     return readRemoteBrowserBackendUrl(path)
   }
@@ -61,6 +65,10 @@ export async function getBackendBaseUrl(
   }
 
   return readDefaultBrowserBackendUrl(path)
+}
+
+function isHermesTosEmbedded(): boolean {
+  return window.location?.protocol === 'hermes-tos:'
 }
 
 async function getLocalBackendBaseUrl(): Promise<string> {
@@ -131,6 +139,7 @@ function readRemoteBrowserBackendUrl(path = ''): string {
 
 function isHybridBackendRoutingMode(): boolean {
   return String(import.meta.env.VITE_BACKEND_ROUTING_MODE || '').trim().toLowerCase() === 'hybrid'
+    && String(import.meta.env.VITE_REMOTE_BACKEND_DEFAULTS || '').trim() === '1'
 }
 
 function shouldUseRemoteBackendByDefault(path: string): boolean {
@@ -589,9 +598,11 @@ function normalizeVersion(version: string): string {
 
 function isRemoteServerBackend(baseUrl: string): boolean {
   const normalized = String(baseUrl || '').trim().replace(/\/$/, '').toLowerCase()
+  const normalizedDefaultRemote = String(remoteBackendUrl || '').trim().replace(/\/$/, '').toLowerCase()
+  const defaultRemoteIsActuallyRemote = Boolean(normalizedDefaultRemote && normalizedDefaultRemote !== localDevBackendUrl)
   return normalized === '/tos/desktop-api'
-    || normalized === remoteBackendUrl.toLowerCase()
     || normalized.endsWith('/tos/desktop-api')
+    || (defaultRemoteIsActuallyRemote && normalized === normalizedDefaultRemote)
 }
 
 function formatValidationDetail(entry: unknown): string | undefined {

@@ -1,0 +1,365 @@
+{
+  "schemaVersion": "tos.capabilities.v1",
+  "capabilities": [
+    {
+      "module": "packing-list-auto-download",
+      "displayName": "Jessica / Packing List 下载",
+      "route": "/web-automation/scenarios/packing-list-auto-download",
+      "aliases": [
+        "自动下载箱单",
+        "箱单下载",
+        "下载箱单",
+        "packing list download",
+        "packing list auto download",
+        "Jessica Packing List"
+      ]
+    },
+    {
+      "module": "po-auto-download",
+      "displayName": "Jessica / Invoice 下载",
+      "route": "/web-automation/scenarios/po-auto-download",
+      "aliases": [
+        "Invoice 自动下载",
+        "自动下载 Invoice",
+        "自动下载发票",
+        "发票下载",
+        "PO 自动下载",
+        "PO download",
+        "invoice download"
+      ]
+    },
+    {
+      "module": "shipping-automation",
+      "displayName": "Shipping 自动化",
+      "route": "/web-automation/scenarios/shipping-automation",
+      "aliases": [
+        "Shipping 自动化",
+        "万代 Shipping",
+        "Bandai Shipping",
+        "Wanda Shipping",
+        "Shipment Scan 自动化",
+        "VENT 自动化"
+      ]
+    },
+    {
+      "module": "xinlongtai-shipping-automation",
+      "displayName": "新龙泰 Shipping 自动化",
+      "route": "/web-automation/scenarios/xinlongtai-shipping-automation",
+      "aliases": [
+        "新龙泰 Shipping",
+        "新龙泰自动化",
+        "Xinlongtai Shipping",
+        "XLT Shipping",
+        "YUEN TAI+XO",
+        "YUEN TAI XO",
+        "YUEN TAI XO 自动化"
+      ]
+    },
+    {
+      "module": "tc-inv-automation",
+      "displayName": "TC INV 自动化",
+      "route": "/web-automation/scenarios/tc-inv-automation",
+      "aliases": [
+        "TC INV 自动化",
+        "TC Invoice 自动化",
+        "Trade Card INV",
+        "TC INV 下载",
+        "TC 发票"
+      ]
+    },
+    {
+      "module": "jane-sap",
+      "displayName": "Jane / SAP",
+      "route": "/jane-sap",
+      "aliases": [
+        "Jane SAP",
+        "SAP BTP",
+        "Task Center",
+        "Microsoft 登录",
+        "SAP 自动化"
+      ]
+    },
+    {
+      "module": "ticket-owner-statistics",
+      "displayName": "统计 ticket 归属 自动化",
+      "route": "/web-automation/scenarios/ticket-owner-statistics",
+      "aliases": [
+        "统计 ticket 归属",
+        "ticket 归属",
+        "ticket归属",
+        "ticket owner",
+        "ticket ownership",
+        "ticket statistics",
+        "SAP BTP Ticket \u5f52\u5c5e\u7edf\u8ba1",
+        "搜集 ticket 号",
+        "收集 ticket 号",
+        "tikcet 归属"
+      ]
+    },
+    {
+      "module": "jane-infornexus",
+      "displayName": "Jane / Infornexus",
+      "route": "/jane-infornexus",
+      "aliases": [
+        "Jane Infornexus",
+        "Released Bulk",
+        "Unreleased Bulk",
+        "Shipping Automation 2",
+        "Jane Infor Nexus"
+      ]
+    },
+    {
+      "module": "eric-infornexus",
+      "displayName": "Infornexus 自动搜索并添加",
+      "route": "/eric-infornexus",
+      "aliases": [
+        "Infornexus 自动搜索添加",
+        "Infornexus 自动搜索并添加",
+        "Infornexus 搜索并添加",
+        "搜索并添加 Infornexus",
+        "搜索添加 Infornexus",
+        "自动搜索添加",
+        "自动搜索并添加",
+        "搜索并添加",
+        "搜索添加",
+        "Infor Nexus auto search add",
+        "Infornexus auto add"
+      ]
+    },
+    {
+      "module": "jane",
+      "displayName": "Jane / 成品表生成",
+      "route": "/jane",
+      "aliases": [
+        "Jane 成品表",
+        "成品表生成",
+        "生成成品表",
+        "finished goods",
+        "copy of tms",
+        "country excel"
+      ]
+    },
+    {
+      "module": "jessca-invoice-check",
+      "displayName": "Invoice 核对",
+      "route": "/jessca",
+      "aliases": [
+        "Invoice 核对",
+        "Invoice 对账",
+        "Jessica Invoice 核对",
+        "Jessca Invoice Check",
+        "TC INV PDF 核对",
+        "发票核对"
+      ]
+    },
+    {
+      "module": "draft-packing-compare",
+      "displayName": "产地证与 Packing List 核对",
+      "route": "/draft-packing-compare",
+      "aliases": [
+        "产地证核对",
+        "原产地证核对",
+        "产地证 Packing List",
+        "draft packing compare",
+        "certificate of origin",
+        "origin certificate"
+      ]
+    },
+    {
+      "module": "sophia-tina",
+      "displayName": "Sophia / Tina 报表合并",
+      "route": "/sophia-tina",
+      "aliases": [
+        "Sophia Tina",
+        "报表合并",
+        "TMS 报表合并",
+        "report merge"
+      ]
+    },
+    {
+      "module": "jane-bom-summary",
+      "displayName": "Jane / BOM 汇总",
+      "route": "/jane-bom-summary",
+      "aliases": [
+        "Jane BOM 汇总",
+        "BOM 汇总",
+        "BOM summary",
+        "BOM 统计"
+      ]
+    },
+    {
+      "module": "jane-bom-compare",
+      "displayName": "Jane / PRODUCTION 核对",
+      "route": "/jane-bom-compare",
+      "aliases": [
+        "Jane PRODUCTION 核对",
+        "Production 核对",
+        "Produceion 核对",
+        "BOM compare",
+        "production compare"
+      ]
+    },
+    {
+      "module": "jane-outbound-compare",
+      "displayName": "Jane / Outbound 核对",
+      "route": "/jane-outbound-compare",
+      "aliases": [
+        "Jane Outbound 核对",
+        "Outbound 核对",
+        "Outbound compare",
+        "出货核对"
+      ]
+    },
+    {
+      "module": "eric",
+      "displayName": "Eric 数据处理",
+      "route": "/eric",
+      "aliases": [
+        "Eric 数据处理",
+        "Pack Size Breakdown",
+        "final data",
+        "Eric Excel 处理"
+      ]
+    },
+    {
+      "module": "eric-reconcile",
+      "displayName": "Eric Reconcile",
+      "route": "/eric",
+      "aliases": [
+        "Eric Reconcile",
+        "Eric Reconciliation",
+        "YTIC 核对",
+        "Eric 对账"
+      ]
+    },
+    {
+      "module": "iplex-dual-table-compare",
+      "displayName": "iPlex 双表核对",
+      "route": "/iplex/dual-table-compare",
+      "aliases": [
+        "iPlex 双表核对",
+        "双表核对",
+        "数据核对",
+        "Data Compare",
+        "VLOOKUP 匹配"
+      ]
+    },
+    {
+      "module": "iplex-workbook-inspect",
+      "displayName": "iPlex 工作簿检查",
+      "route": "/iplex/dual-table-compare",
+      "aliases": [
+        "iPlex workbook inspect",
+        "工作簿检查",
+        "Excel 表头检查",
+        "inspect workbook"
+      ]
+    },
+    {
+      "module": "excel-template-mapper",
+      "displayName": "通用 Excel 模板映射",
+      "route": "/excel-template-mapper",
+      "aliases": [
+        "Excel 模板映射",
+        "模板映射",
+        "通用 Excel 映射",
+        "template mapper",
+        "excel mapping"
+      ]
+    },
+    {
+      "module": "excel-template-mapper-inspect",
+      "displayName": "Excel 模板映射检查",
+      "route": "/excel-template-mapper",
+      "aliases": [
+        "模板映射检查",
+        "Excel 模板检查",
+        "template mapper inspect",
+        "inspect template"
+      ]
+    },
+    {
+      "module": "jason-pdf-reorder",
+      "displayName": "Jason / PDF 重排",
+      "route": "/jason/pdf-reorder",
+      "aliases": [
+        "PDF 重排",
+        "PDF 排序",
+        "Jason PDF",
+        "Jason PDF Reorder",
+        "IT Invoice PDF Reorder"
+      ]
+    },
+    {
+      "module": "jason-pdf-reorder-assist",
+      "displayName": "Jason / PDF 重排辅助",
+      "route": "/jason/pdf-reorder",
+      "aliases": [
+        "PDF 重排辅助",
+        "PDF 预览",
+        "PDF 提取号码",
+        "PDF reorder assist"
+      ]
+    },
+    {
+      "module": "origin-certificate-ocr",
+      "displayName": "产地证 OCR",
+      "route": "/draft-packing-compare",
+      "aliases": [
+        "产地证 OCR",
+        "原产地证 OCR",
+        "Origin Certificate OCR",
+        "Certificate OCR"
+      ]
+    },
+    {
+      "module": "tms-finance-internal-reconciliation",
+      "displayName": "内销对账单数据写入",
+      "route": "/tms-finance-internal-reconciliation",
+      "aliases": [
+        "内销对账",
+        "内销对账单",
+        "内销对账单数据写入",
+        "Internal Reconciliation",
+        "Internal Reconciliation Data Fill"
+      ]
+    },
+    {
+      "module": "tms-finance-work-sales",
+      "displayName": "Turnover 数据写入",
+      "route": "/tms-finance-work-sales",
+      "aliases": [
+        "Turnover 数据写入",
+        "Turnover Data Fill",
+        "Work Sales",
+        "Sales 数据写入",
+        "BULK Sales"
+      ]
+    },
+    {
+      "module": "tos-system-query",
+      "displayName": "TOS 系统查询",
+      "route": "/automation-runs",
+      "aliases": [
+        "TOS 系统状态",
+        "自动化运行历史",
+        "执行记录",
+        "账号档案",
+        "automation runs",
+        "system config"
+      ]
+    },
+    {
+      "module": "tos-backend-file-download",
+      "displayName": "TOS 文件下载",
+      "route": "/automation-runs",
+      "aliases": [
+        "下载 TOS 文件",
+        "下载执行文件",
+        "下载模板",
+        "下载结果文件",
+        "backend file download"
+      ]
+    }
+  ]
+}

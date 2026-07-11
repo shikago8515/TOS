@@ -12,6 +12,7 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SETTINGS_PATH = BACKEND_ROOT / "config" / "settings.yaml"
 EXAMPLE_SETTINGS_PATH = BACKEND_ROOT / "config" / "settings.example.yaml"
 SETTINGS_FILE_ENV = "TOS_SETTINGS_FILE"
+LEGACY_SETTINGS_FILE_ENV = "TOS_CONFIG_FILE"
 
 _settings_cache: dict[str, Any] | None = None
 
@@ -35,7 +36,7 @@ def get_settings_summary() -> dict[str, Any]:
 
 
 def resolve_settings_path() -> Path:
-    configured_path = os.environ.get(SETTINGS_FILE_ENV)
+    configured_path = os.environ.get(SETTINGS_FILE_ENV) or os.environ.get(LEGACY_SETTINGS_FILE_ENV)
     if configured_path:
         path = Path(configured_path)
         if not path.is_absolute():
@@ -67,13 +68,27 @@ def apply_environment_overrides(settings: dict[str, Any]) -> None:
         "TOS_MYSQL_DATABASE": ("database", "mysql", "database"),
         "TOS_MYSQL_USERNAME": ("database", "mysql", "username"),
         "TOS_MYSQL_PASSWORD": ("database", "mysql", "password"),
+        "TOS_MYSQL_CONNECT_TIMEOUT": ("database", "mysql", "connect_timeout"),
+        "TOS_MYSQL_READ_TIMEOUT": ("database", "mysql", "read_timeout"),
+        "TOS_MYSQL_WRITE_TIMEOUT": ("database", "mysql", "write_timeout"),
         "TOS_MINIO_ENDPOINT": ("storage", "minio", "endpoint"),
         "TOS_MINIO_ACCESS_KEY": ("storage", "minio", "access_key"),
         "TOS_MINIO_SECRET_KEY": ("storage", "minio", "secret_key"),
         "TOS_MINIO_SECURE": ("storage", "minio", "secure"),
+        "TOS_MINIO_FALLBACK_TO_LOCAL_FILES": ("storage", "minio", "fallback_to_local_files"),
+        "TOS_LOCAL_OBJECT_STORAGE": ("storage", "local_files", "enabled"),
+        "TOS_LOCAL_STORAGE_DIR": ("storage", "local_files", "root"),
         "TOS_REDIS_HOST": ("redis", "host"),
         "TOS_REDIS_PORT": ("redis", "port"),
         "TOS_REDIS_DB": ("redis", "db"),
+        "TOS_REDIS_URL": ("redis", "url"),
+        "TOS_REDIS_PASSWORD": ("redis", "password"),
+        "TOS_QUEUE_MODE": ("queue", "mode"),
+        "TOS_QUEUE_NAME": ("queue", "name"),
+        "TOS_RABBITMQ_URL": ("rabbitmq", "url"),
+        "TOS_RABBITMQ_QUEUE": ("rabbitmq", "queue"),
+        "TOS_RABBITMQ_EXCHANGE": ("rabbitmq", "exchange"),
+        "TOS_RABBITMQ_ROUTING_KEY": ("rabbitmq", "routing_key"),
     }
 
     for env_name, path in env_map.items():
@@ -121,7 +136,7 @@ def mask_sensitive_values(value: Any) -> Any:
 
 def is_sensitive_key(key: str) -> bool:
     lowered = key.lower()
-    return any(token in lowered for token in ("password", "secret", "token", "access_key", "credential_key"))
+    return any(token in lowered for token in ("password", "secret", "token", "access_key", "credential_key")) or lowered == "url"
 
 
 def mask_secret(value: Any) -> str:

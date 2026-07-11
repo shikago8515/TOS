@@ -231,6 +231,7 @@ import {
   type LocalExecutorRun,
 } from '../../web-automation/automationExecutorResponse'
 import { useAutomationStartupProgress } from '../../web-automation/composables/useAutomationStartupProgress'
+import { attachAutomationBrowserContext } from '../../web-automation/automationBrowserContext'
 import { formatAutomationExecutorMessage, shouldShowAutomationErrorDialog, showAutomationErrorDialog } from '../../web-automation/webAutomationErrors'
 import { getAutomationAppStatusLabel, getWebAutomationEntry, type WebAutomationEntry, type WebAutomationNoticeTone } from '../../web-automation/webAutomationModel'
 import { releasedBulkDefaultUsername, resolveReleasedBulkCredentialUsername, shippingAutomation2EntryId } from '../shippingAutomation2Model'
@@ -507,17 +508,18 @@ async function startBulkAutomation(id: BulkId): Promise<void> {
     const rr = await createBulkRunRecord(b)
     const fb64 = await fileToBase64(file)
     const cp = await resolveRunCredentialsPayload()
+    const requestBody = await attachAutomationBrowserContext({
+      token: currentEntry.localExecutorToken,
+      headless: !showBrowserView.value,
+      ...cp,
+      bulkType: id,
+      fileName: file.name,
+      fileBase64: fb64,
+    }, { appId: currentEntry.appId, automationId: currentEntry.id, runId: rr?.runId || '', title: `${currentEntry.title} ${id}` })
     const res = await fetch(getBulkUrl(id), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Executor-Token': currentEntry.localExecutorToken },
-      body: JSON.stringify({
-        token: currentEntry.localExecutorToken,
-        headless: !showBrowserView.value,
-        ...cp,
-        bulkType: id,
-        fileName: file.name,
-        fileBase64: fb64,
-      }),
+      body: JSON.stringify(requestBody),
     })
     const raw = await res.text()
     const j = parseBulkResult(raw)

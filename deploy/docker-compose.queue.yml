@@ -1,0 +1,28 @@
+services:
+  tos-redis:
+    image: redis:7-alpine
+    container_name: tos-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${TOS_REDIS_PORT:-6379}:6379"
+    volumes:
+      - tos-redis-data:/data
+
+  tos-rabbitmq:
+    image: rabbitmq:3.13-management
+    container_name: tos-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: "${TOS_RABBITMQ_USER:-tos_app}"
+      RABBITMQ_DEFAULT_PASS: "${TOS_RABBITMQ_PASSWORD:-change-me-before-production}"
+      RABBITMQ_DEFAULT_VHOST: "${TOS_RABBITMQ_VHOST:-/}"
+    ports:
+      - "${TOS_RABBITMQ_PORT:-5672}:5672"
+      - "${TOS_RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    volumes:
+      - tos-rabbitmq-data:/var/lib/rabbitmq
+
+volumes:
+  tos-redis-data:
+  tos-rabbitmq-data:

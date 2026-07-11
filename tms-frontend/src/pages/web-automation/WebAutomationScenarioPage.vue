@@ -279,7 +279,7 @@
                 <AppIcon :name="sending ? 'loader' : 'play-circle'" :class="{ 'sa-spin': sending }" />
                 <span>{{ sending ? text('执行中...') : text(directScenarioRunLabel) }}</span>
               </button>
-              <button v-else-if="!isTicketOwnerPostProcessMode" class="sa-btn sa-btn--execute" :disabled="!canRunDirectExecutor" @click="sendDirectToExecutor">
+              <button v-else-if="!isTicketOwnerPostProcessMode" class="sa-btn sa-btn--execute" :disabled="!canRunDirectExecutor" @click="sendDirectToExecutor()">
                 <AppIcon :name="sending ? 'loader' : 'play-circle'" :class="{ 'sa-spin': sending }" />
                 <span>{{ sending ? text('执行中...') : text(directRunButtonLabel) }}</span>
               </button>
@@ -321,6 +321,13 @@
               </button>
             </div>
           </section>
+
+          <SapPoDecisionBatchHistory
+            v-if="isSapPoDecisionScenario"
+            :automation-id="entry.id"
+            :refresh-signal="runHistoryRefreshSignal"
+            @retry-failed="retryFailedBatch"
+          />
 
         </div>
 
@@ -364,7 +371,7 @@
             </div>
           </div>
 
-          <AutomationRunHistoryPanel :automation-id="entry.id" :refresh-signal="lastRawResponse" />
+          <AutomationRunHistoryPanel v-if="!isSapPoDecisionScenario" :automation-id="entry.id" :refresh-signal="runHistoryRefreshSignal" />
 
           <!-- Steps -->
           <div class="sa-dock-card sa-dock-card--flex">
@@ -445,14 +452,17 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'; import { useRoute, useRouter } from 'vue-router'; import AppIcon from '../../shared/ui/AppIcon.vue'
+import { ElMessageBox } from 'element-plus'
 import BrowserVisibilitySwitch from '../../shared/ui/BrowserVisibilitySwitch.vue'
 import AutomationAccountProfileManager from './components/AutomationAccountProfileManager.vue'
 import AutomationStartupProgress from './components/AutomationStartupProgress.vue'
 import AutomationRunHistoryPanel from './components/AutomationRunHistoryPanel.vue'
+import SapPoDecisionBatchHistory from './components/SapPoDecisionBatchHistory.vue'
 import { downloadUrlAsFile } from '../../shared/api/backendClient'
 import { showAppAlert } from '../../shared/ui/appAlert'
 import type { AutomationAppInfo } from '../../types/electronApi'; import type { AutomationRunFileInput, AutomationRunFileRecord, AutomationRunRecord, AutomationTemplate, ExecutorCredentials, LocalExecutorHealth } from './webAutomationApi'
 import { buildAutomationRunFileDownloadUrl, createAutomationRunRecord, downloadAutomationTemplate, fetchAutomationTemplates, fetchExecutorCredentials, openAutomationHelperDownload, fetchAutomationApps, finishAutomationRunRecord, getAutomationHelperUpdateMessage, hasElectronAutomationSupport, launchAutomationConsole, primeLocalAutomationLauncherBoot, probeLocalAutomationLauncherHealthPayload, probeLocalExecutorHealth, recordWebAutomationEvent, stopAutomationConsole } from './webAutomationApi'
+import { attachAutomationBrowserContext } from './automationBrowserContext'
 import { formatAutomationExecutorMessage, shouldShowAutomationErrorDialog, showAutomationErrorDialog } from './webAutomationErrors'
 import { useAutomationStartupProgress } from './composables/useAutomationStartupProgress'
 import { getAutomationAppStatusLabel, getWebAutomationEntry, type WebAutomationEntry, type WebAutomationNoticeTone } from './webAutomationModel'
@@ -485,6 +495,7 @@ const credentialProfileRef = ref<CredentialProfileRef | null>(null)
 const showBrowserView = ref(true)
 const showBrowserProgressOverlay = ref(loadBooleanPreference(BROWSER_PROGRESS_OVERLAY_STORAGE_KEY, true))
 const statusText = ref(''); const statusLabel = ref('待命'); const lastResult = ref<{ ok: boolean; message?: string } | null>(null); const lastRawResponse = ref('')
+const runHistoryRefreshSignal = ref(0)
 const ticketOwnerProgressPercent = ref(0); const ticketOwnerProgressText = ref('')
 const ticketOwnerProgressDetails = ref<Record<string, any> | null>(null)
 const ticketOwnerProgressStats = computed(() => buildTicketOwnerProgressStats(ticketOwnerProgressDetails.value))
@@ -509,6 +520,7 @@ const entry = computed(() => getWebAutomationEntry(String(route.params.scenarioI
 const isShippingScenario = computed(() => entry.value?.id === 'shipping-automation')
 const isInfornexusAutoAddScenario = computed(() => entry.value?.id === 'infornexus-auto-add')
 const isTicketOwnerStatisticsScenario = computed(() => entry.value?.id === 'ticket-owner-statistics')
+const isSapPoDecisionScenario = computed(() => entry.value?.id === 'microsoft-login-n8n')
 const isTicketOwnerPostProcessMode = computed(() => isTicketOwnerStatisticsScenario.value && ticketOwnerCardMode.value === 'postProcess')
 const isInfornexusDirectScenario = computed(() => isShippingScenario.value || isInfornexusAutoAddScenario.value)
 const isMicrosoftScenario = computed(() => entry.value?.appId === 'microsoft-login-n8n-demo')
@@ -1000,6 +1012,7 @@ async function finishBackendRunRecord(r: AutomationRunRecord | null, ok: boolean
   if (!r?.runId) return []
   const payload = await finishAutomationRunRecord(r.runId, ok ? 'success' : 'failed', msg || (ok ? 'completed' : 'failed'), p, await collectResultFiles(p))
   await applyPersistedArtifactLinks(payload.files)
+  runHistoryRefreshSignal.value += 1
   return payload.files
 }
 async function collectResultFiles(p: Record<string, any> | null): Promise<AutomationRunFileInput[]> {
@@ -1012,6 +1025,9 @@ async function collectResultFiles(p: Record<string, any> | null): Promise<Automa
     bfi(u.resultJsonUrl, 'result_json', resultJsonName),
     bfi(u.failedPoExcelUrl, 'failed_rows_excel', 'shipping-last-failed-po-rows.xlsx'),
     bfi(u.failedPoJsonUrl, 'failed_rows_json', 'shipping-last-failed-po-rows.json'),
+    bfi(u.failedRowsExcelUrl, 'failed_rows_excel', 'SAP-BTP-PO-Decision-失败数据.xlsx'),
+    bfi(u.failedRowsJsonUrl, 'failed_rows_json', 'SAP-BTP-PO-Decision-失败明细.json'),
+    bfi(u.failedRowsCsvUrl, 'failed_rows_csv', 'SAP-BTP-PO-Decision-失败明细.csv'),
   ].filter((x): x is AutomationRunFileInput => Boolean(x))
   return Promise.all(files.map(attachArtifactContent))
 }
@@ -1024,7 +1040,7 @@ function bfi(rp: string, fr: string, fn: string): AutomationRunFileInput | null 
     fileName: fn,
     contentType: fn.endsWith('.xlsx')
       ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-      : 'application/json; charset=utf-8',
+      : fn.endsWith('.csv') ? 'text/csv; charset=utf-8' : 'application/json; charset=utf-8',
   }
 }
 async function attachArtifactContent(file: AutomationRunFileInput): Promise<AutomationRunFileInput> {
@@ -1110,8 +1126,8 @@ function stopTicketOwnerProgress(done = false): void {
   ticketOwnerProgressDetails.value = null
 }
 async function runInfornexusDirectWithExcel(): Promise<void> { if (isInfornexusAutoAddScenario.value) { await runInfornexusAutoAdd(); return }; await runShipping() }
-async function runShipping(): Promise<void> { if (sending.value) return; if (!validateShippingInputs()) return; if (!(await ensureReady())) { setNotReady(); void showAppAlert(statusText.value, { tone: 'warning' }); return }; const file = selectedFile.value as File; sending.value = true; statusLabel.value = '执行中'; statusText.value = '正在上传 Excel 并执行...'; lastResult.value = null; shippingArtifactLinks.value = null; lastRawResponse.value = ''; message.value = ''; try { const rr = await createBackendRunRecord(file); const fb64 = await fileToBase64(file); const cp = await resolveRunCredentialsPayload(shippingUsername.value, shippingPassword.value); const { res, raw, j } = await postExecutorWithModuleRetry(shippingExecutorRunUrl.value, { fileName: file.name, fileBase64: fb64, token: entry.value?.localExecutorToken || '', headless: !showBrowserView.value, ...cp }); lastRawResponse.value = raw; updateShippingArtifactLinks(j); await finishBackendRunRecord(rr, res.ok && Boolean(j?.ok), j?.message || '', j); if (!res.ok) { const m = buildExecutorResponseMessage(res, raw, j); if (shouldShowAutomationErrorDialog(j?.message || m)) showAutomationErrorDialog(m); statusLabel.value = '失败'; statusText.value = m; lastResult.value = { ok: false, message: m }; messageTone.value = 'error'; message.value = m; return }; if (!j) throw new Error('无法解析响应。'); if (j?.ok && j?.shipmentScanOpened) { statusLabel.value = '成功'; statusText.value = `已完成 ${j.completedPoCount ?? 0}/${j.totalPoCount ?? '?'} 个 PO。`; lastResult.value = { ok: true, message: j.message }; messageTone.value = 'success'; message.value = text('执行完成。'); return }; statusLabel.value = '未完成'; statusText.value = j?.message || '未确认完成。'; lastResult.value = { ok: false, message: j?.message }; messageTone.value = 'warning'; message.value = text('已触发，结果未确认。') } catch (e) { const m = formatAutomationExecutorMessage(readErrorMessage(e, '网络错误'), '自动化执行异常。'); statusLabel.value = '异常'; statusText.value = m; lastResult.value = { ok: false, message: m }; messageTone.value = 'error'; message.value = m } finally { sending.value = false; await refreshExecutorState(true).catch(() => {}) } }
-async function runInfornexusAutoAdd(): Promise<void> { if (sending.value) return; if (!validateAutoAddInputs()) return; if (!(await ensureReady())) { setNotReady(); void showAppAlert(statusText.value, { tone: 'warning' }); return }; const file = selectedFile.value as File; sending.value = true; statusLabel.value = '执行中'; statusText.value = '正在上传 Excel 并执行...'; lastResult.value = null; lastRawResponse.value = ''; message.value = ''; try { const rr = await createBackendRunRecord(file); const fb64 = await fileToBase64(file); const cp = await resolveRunCredentialsPayload(shippingUsername.value, shippingPassword.value); const { res, raw, j } = await postExecutorWithModuleRetry(infornexusAutoAddExecutorRunUrl.value, { fileName: file.name, fileBase64: fb64, token: entry.value?.localExecutorToken || '', headless: !showBrowserView.value, ...cp }); lastRawResponse.value = raw; await finishBackendRunRecord(rr, res.ok && Boolean(j?.ok), j?.message || '', j); if (!res.ok) { const m = buildExecutorResponseMessage(res, raw, j); if (shouldShowAutomationErrorDialog(j?.message || m)) showAutomationErrorDialog(m); statusLabel.value = '失败'; statusText.value = m; lastResult.value = { ok: false, message: m }; messageTone.value = 'error'; message.value = m; return }; if (!j) throw new Error('无法解析响应。'); if (j?.ok) { statusLabel.value = '成功'; statusText.value = `已完成 ${j.completedIdCount ?? 0}/${j.totalIdCount ?? '?'} 个 ID。`; lastResult.value = { ok: true, message: j.message }; messageTone.value = 'success'; message.value = text('执行完成。'); return }; statusLabel.value = '未完成'; statusText.value = j?.message || '未确认完成。'; lastResult.value = { ok: false, message: j?.message }; messageTone.value = 'warning'; message.value = text('已触发，结果未确认。') } catch (e) { const m = formatAutomationExecutorMessage(readErrorMessage(e, '网络错误'), '自动化执行异常。'); statusLabel.value = '异常'; statusText.value = m; lastResult.value = { ok: false, message: m }; messageTone.value = 'error'; message.value = m } finally { sending.value = false; await refreshExecutorState(true).catch(() => {}) } }
+async function runShipping(): Promise<void> { if (sending.value) return; if (!validateShippingInputs()) return; if (!(await ensureReady())) { setNotReady(); void showAppAlert(statusText.value, { tone: 'warning' }); return }; const file = selectedFile.value as File; sending.value = true; statusLabel.value = '执行中'; statusText.value = '正在上传 Excel 并执行...'; lastResult.value = null; shippingArtifactLinks.value = null; lastRawResponse.value = ''; message.value = ''; try { const rr = await createBackendRunRecord(file); const fb64 = await fileToBase64(file); const cp = await resolveRunCredentialsPayload(shippingUsername.value, shippingPassword.value); const { res, raw, j } = await postExecutorWithModuleRetry(shippingExecutorRunUrl.value, { fileName: file.name, fileBase64: fb64, token: entry.value?.localExecutorToken || '', headless: !showBrowserView.value, ...cp }, { compatibility: { requiresLocalBrowserExtension: true }, runId: rr?.runId || '' }); lastRawResponse.value = raw; updateShippingArtifactLinks(j); await finishBackendRunRecord(rr, res.ok && Boolean(j?.ok), j?.message || '', j); if (!res.ok) { const m = buildExecutorResponseMessage(res, raw, j); if (shouldShowAutomationErrorDialog(j?.message || m)) showAutomationErrorDialog(m); statusLabel.value = '失败'; statusText.value = m; lastResult.value = { ok: false, message: m }; messageTone.value = 'error'; message.value = m; return }; if (!j) throw new Error('无法解析响应。'); if (j?.ok && j?.shipmentScanOpened) { statusLabel.value = '成功'; statusText.value = `已完成 ${j.completedPoCount ?? 0}/${j.totalPoCount ?? '?'} 个 PO。`; lastResult.value = { ok: true, message: j.message }; messageTone.value = 'success'; message.value = text('执行完成。'); return }; statusLabel.value = '未完成'; statusText.value = j?.message || '未确认完成。'; lastResult.value = { ok: false, message: j?.message }; messageTone.value = 'warning'; message.value = text('已触发，结果未确认。') } catch (e) { const m = formatAutomationExecutorMessage(readErrorMessage(e, '网络错误'), '自动化执行异常。'); statusLabel.value = '异常'; statusText.value = m; lastResult.value = { ok: false, message: m }; messageTone.value = 'error'; message.value = m } finally { sending.value = false; await refreshExecutorState(true).catch(() => {}) } }
+async function runInfornexusAutoAdd(): Promise<void> { if (sending.value) return; if (!validateAutoAddInputs()) return; if (!(await ensureReady())) { setNotReady(); void showAppAlert(statusText.value, { tone: 'warning' }); return }; const file = selectedFile.value as File; sending.value = true; statusLabel.value = '执行中'; statusText.value = '正在上传 Excel 并执行...'; lastResult.value = null; lastRawResponse.value = ''; message.value = ''; try { const rr = await createBackendRunRecord(file); const fb64 = await fileToBase64(file); const cp = await resolveRunCredentialsPayload(shippingUsername.value, shippingPassword.value); const { res, raw, j } = await postExecutorWithModuleRetry(infornexusAutoAddExecutorRunUrl.value, { fileName: file.name, fileBase64: fb64, token: entry.value?.localExecutorToken || '', headless: !showBrowserView.value, ...cp }, { runId: rr?.runId || '' }); lastRawResponse.value = raw; await finishBackendRunRecord(rr, res.ok && Boolean(j?.ok), j?.message || '', j); if (!res.ok) { const m = buildExecutorResponseMessage(res, raw, j); if (shouldShowAutomationErrorDialog(j?.message || m)) showAutomationErrorDialog(m); statusLabel.value = '失败'; statusText.value = m; lastResult.value = { ok: false, message: m }; messageTone.value = 'error'; message.value = m; return }; if (!j) throw new Error('无法解析响应。'); if (j?.ok) { statusLabel.value = '成功'; statusText.value = `已完成 ${j.completedIdCount ?? 0}/${j.totalIdCount ?? '?'} 个 ID。`; lastResult.value = { ok: true, message: j.message }; messageTone.value = 'success'; message.value = text('执行完成。'); return }; statusLabel.value = '未完成'; statusText.value = j?.message || '未确认完成。'; lastResult.value = { ok: false, message: j?.message }; messageTone.value = 'warning'; message.value = text('已触发，结果未确认。') } catch (e) { const m = formatAutomationExecutorMessage(readErrorMessage(e, '网络错误'), '自动化执行异常。'); statusLabel.value = '异常'; statusText.value = m; lastResult.value = { ok: false, message: m }; messageTone.value = 'error'; message.value = m } finally { sending.value = false; await refreshExecutorState(true).catch(() => {}) } }
 async function runTicketOwnerLookupPostProcess(): Promise<void> {
   if (ticketOwnerPostProcessRunning.value) return
   if (!entry.value || !isTicketOwnerPostProcessMode.value) return
@@ -1188,15 +1204,63 @@ async function runTicketOwnerLookupPostProcess(): Promise<void> {
     await refreshExecutorState(true).catch(() => {})
   }
 }
-async function sendDirectToExecutor(): Promise<void> {
+async function retryFailedBatch(payload: { run: AutomationRunRecord; file: AutomationRunFileRecord }): Promise<void> {
+  if (sending.value) {
+    void showAppAlert('当前批次仍在执行，请等待完成后再重试。', { tone: 'warning' })
+    return
+  }
+  try {
+    const retryFile = await readStoredRunFile(payload.file)
+    selectedFile.value = retryFile
+    await sendDirectToExecutor(retryFile, payload.run.runId)
+  } catch (error) {
+    void showAppAlert(readErrorMessage(error, '读取失败 Excel 失败。'), { tone: 'warning' })
+  }
+}
+
+async function readStoredRunFile(file: AutomationRunFileRecord): Promise<File> {
+  const url = await buildAutomationRunFileDownloadUrl(file)
+  return readArtifactUrlAsFile(url, file.originalFilename || 'SAP-BTP-PO-Decision-失败数据.xlsx', file.contentType)
+}
+
+async function readArtifactUrlAsFile(url: string, fileName: string, contentType = ''): Promise<File> {
+  const response = await fetch(url)
+  if (!response.ok) throw new Error(`读取失败 Excel 失败：HTTP ${response.status}`)
+  const blob = await response.blob()
+  return new File([blob], fileName, {
+    type: blob.type || contentType || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  })
+}
+
+async function confirmRetryFailedRows(failedRowCount: number): Promise<boolean> {
+  try {
+    await ElMessageBox.confirm(
+      `本次有 ${failedRowCount} 条失败数据，失败 Excel 已保存。是否立即只用这 ${failedRowCount} 条再执行一次？`,
+      '批次部分完成',
+      {
+        confirmButtonText: '是，重新执行失败数据',
+        cancelButtonText: '否，仅保存本次记录',
+        type: 'warning',
+        closeOnClickModal: false,
+        distinguishCancelAndClose: true,
+      },
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function sendDirectToExecutor(fileOverride: File | null = null, retryOfRunId = ''): Promise<void> {
   if (sending.value) return
+  if (fileOverride) selectedFile.value = fileOverride
   if (!validateDirectExecutorInputs()) return
   if (!(await ensureReady())) {
     setNotReady()
     void showAppAlert(statusText.value, { tone: 'warning' })
     return
   }
-  const file = selectedFile.value
+  const file = fileOverride || selectedFile.value
   sending.value = true
   statusLabel.value = '执行中'
   statusText.value = isTicketOwnerStatisticsScenario.value ? '正在打开 SAP BTP 并采集 ticket 信息...' : '正在执行...'
@@ -1217,11 +1281,36 @@ async function sendDirectToExecutor(): Promise<void> {
       requestBody.fileName = file.name
       requestBody.fileBase64 = await fileToBase64(file)
     }
+    if (retryOfRunId) requestBody.retryOfRunId = retryOfRunId
     if (isTicketOwnerStatisticsScenario.value) await appendTicketOwnerLookupFiles(requestBody)
-    const { res, raw, j } = await postExecutorWithModuleRetry(directExecutorRunUrl.value, requestBody)
+    const { res, raw, j } = await postExecutorWithModuleRetry(directExecutorRunUrl.value, requestBody, { runId: rr?.runId || '' })
     lastRawResponse.value = raw
     updateShippingArtifactLinks(j)
-    await finishBackendRunRecord(rr, res.ok && Boolean(j?.ok), j?.message || '', j)
+    if (j && retryOfRunId) j.retry = { mode: 'failed-only', parentRunId: retryOfRunId }
+    const persistedFiles = await finishBackendRunRecord(rr, res.ok && Boolean(j?.ok), j?.message || '', j)
+    const failedRowCount = Number(j?.batchSummary?.failedRowCount ?? j?.taskCenter?.failedRowCount ?? 0)
+    if (isSapPoDecisionScenario.value && j && failedRowCount > 0) {
+      const completedRowCount = Number(j?.batchSummary?.completedRowCount ?? j?.taskCenter?.completedRowCount ?? 0)
+      const totalRowCount = Number(j?.batchSummary?.totalRowCount ?? j?.uploadedRowCount ?? completedRowCount + failedRowCount)
+      const summaryMessage = `本批次共 ${totalRowCount} 条：成功 ${completedRowCount} 条，失败 ${failedRowCount} 条。`
+      statusLabel.value = '部分完成'
+      statusText.value = summaryMessage
+      lastResult.value = { ok: false, message: summaryMessage }
+      messageTone.value = 'warning'
+      message.value = summaryMessage
+      const failedFile = persistedFiles.find((item) => item.fileRole === 'failed_rows_excel')
+      const localFailedUrl = buildShippingArtifactUrl(j?.artifacts?.downloadUrls?.failedRowsExcelUrl)
+      if ((failedFile || localFailedUrl) && await confirmRetryFailedRows(failedRowCount)) {
+        const retryFile = failedFile
+          ? await readStoredRunFile(failedFile)
+          : await readArtifactUrlAsFile(localFailedUrl, 'SAP-BTP-PO-Decision-失败数据.xlsx')
+        selectedFile.value = retryFile
+        queueMicrotask(() => void sendDirectToExecutor(retryFile, rr?.runId || ''))
+      } else if (!failedFile && !localFailedUrl) {
+        void showAppAlert('失败数据已记录，但失败 Excel 未生成，暂时不能直接重试。', { tone: 'warning' })
+      }
+      return
+    }
     if (!res.ok) {
       const m = buildExecutorResponseMessage(res, raw, j)
       if (shouldShowAutomationErrorDialog(j?.message || m)) showAutomationErrorDialog(m)
@@ -1294,13 +1383,20 @@ async function ensureReady(): Promise<boolean> {
   }
   return Boolean(executorHealth.value?.ok)
 }
-async function postExecutorWithModuleRetry(url: string, requestBody: Record<string, unknown>): Promise<{ res: Response; raw: string; j: Record<string, any> | null }> {
-  let result = await postExecutorJson(url, requestBody)
+async function postExecutorWithModuleRetry(url: string, requestBody: Record<string, unknown>, options: { compatibility?: { requiresLocalBrowserExtension?: boolean }; runId?: string } = {}): Promise<{ res: Response; raw: string; j: Record<string, any> | null }> {
+  const executorRequestBody = await attachAutomationBrowserContext(requestBody, {
+    appId: entry.value?.appId || '',
+    automationId: entry.value?.id || '',
+    compatibility: options.compatibility,
+    runId: options.runId || '',
+    title: entry.value?.title || 'TOS Automation',
+  })
+  let result = await postExecutorJson(url, executorRequestBody)
   if (shouldRetryAfterMissingExecutorRoute(result.res, result.raw, result.j)) {
     statusText.value = '执行器缺少当前自动化逻辑，正在同步最新模块后重试...'
     await startActiveApp(true, { forceUpdate: true })
     await refreshExecutorState(true).catch(() => {})
-    result = await postExecutorJson(url, requestBody)
+    result = await postExecutorJson(url, executorRequestBody)
   }
   return result
 }

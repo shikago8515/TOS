@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
 
 from api.jane_schemas import JaneProcessResponse
 
@@ -145,7 +146,8 @@ async def test_jane(
             ),
         )
 
-        result = jane_module.process_reports(
+        result = await run_in_threadpool(
+            jane_module.process_reports,
             tms_path=tms_path,
             country_path=country_path,
             output_dir=UPLOAD_DIR
@@ -212,7 +214,8 @@ async def process_jane(
         )
 
         filters_list = working_filters.split(',') if working_filters else None
-        result = jane_module.process_reports(
+        result = await run_in_threadpool(
+            jane_module.process_reports,
             tms_path=tms_path,
             country_path=country_path,
             working_filters=filters_list,

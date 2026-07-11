@@ -1,0 +1,56 @@
+{
+  "schemaVersion": "tos.capabilities.v1",
+  "capabilities": [
+    {
+      "module": "eric-infornexus",
+      "displayName": "Infornexus auto search and add",
+      "description": "Read Excel IDs, open Infor Nexus, search matching records, select them, and add them automatically.",
+      "route": "/eric-infornexus",
+      "aliases": [
+        "Infornexus 自动搜索添加",
+        "Infornexus 自动搜索并添加",
+        "Infornexus 搜索并添加",
+        "搜索并添加 Infornexus",
+        "搜索添加 Infornexus",
+        "自动搜索添加",
+        "自动搜索并添加",
+        "搜索并添加",
+        "搜索添加",
+        "Infor Nexus auto search add",
+        "Infornexus auto add",
+        "Infor Nexus search and add"
+      ],
+      "actions": [
+        {
+          "id": "run",
+          "aliases": [
+            "auto add",
+            "auto search add",
+            "search and add",
+            "自动搜索添加",
+            "自动搜索并添加",
+            "搜索并添加",
+            "搜索添加"
+          ],
+          "kind": "dispatch",
+          "tool": "tos_eric_infornexus_auto_add",
+          "endpoint": "/api/run-infornexus-auto-add-file",
+          "requiresBrowser": true,
+          "requiredInputs": [
+            {
+              "name": "excel_path",
+              "aliases": ["excel_path", "file_path", "workbook_path", "input_file_path"],
+              "kind": "file",
+              "suffixes": [".xlsx", ".xls", ".xlsm"]
+            }
+          ],
+          "optionalInputs": [],
+          "outputHints": [
+            { "name": "download_directory", "kind": "directory", "required": false },
+            { "name": "browser_session", "kind": "embedded-browser", "required": false }
+          ]
+        }
+      ]
+    }
+  ]
+}

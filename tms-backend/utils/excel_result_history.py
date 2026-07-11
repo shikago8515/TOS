@@ -28,6 +28,7 @@ REMOTE_ARCHIVE_URL_ENV = "TOS_PROCESS_HISTORY_ARCHIVE_URL"
 REMOTE_ARCHIVE_TOKEN_ENV = "TOS_PROCESS_HISTORY_ARCHIVE_TOKEN"
 SERVER_WRITE_TOKEN_ENV = "TOS_PROCESS_HISTORY_WRITE_TOKEN"
 REMOTE_HISTORY_BACKEND_TARGET = "remote"
+LOCAL_HISTORY_BACKEND_TARGET = "local"
 
 PROCESS_HISTORY_MODULE_ID_ALIASES = {
     "jessca": "excel-jessca",
@@ -172,25 +173,24 @@ def archive_excel_result_history(
     remote_url = os.environ.get(REMOTE_ARCHIVE_URL_ENV, "").strip()
     remote_token = os.environ.get(REMOTE_ARCHIVE_TOKEN_ENV, "").strip()
     if not remote_url or not remote_token:
-        if os.environ.get(SERVER_WRITE_TOKEN_ENV, "").strip():
-            try:
-                return store_excel_result_history(
-                    file_path,
-                    ExcelResultHistoryContext(
-                        module_id=history_module_id,
-                        request_id=request_id,
-                        original_filename=sanitize_object_segment(original_filename or Path(file_path).name),
-                        content_type=content_type,
-                    ),
-                )
-            except Exception:
-                logger.warning(
-                    "Excel result history local archive failed: module_id=%s request_id=%s filename=%s",
-                    history_module_id,
-                    request_id,
-                    original_filename,
-                    exc_info=True,
-                )
+        try:
+            return store_excel_result_history(
+                file_path,
+                ExcelResultHistoryContext(
+                    module_id=history_module_id,
+                    request_id=request_id,
+                    original_filename=sanitize_object_segment(original_filename or Path(file_path).name),
+                    content_type=content_type,
+                ),
+            )
+        except Exception:
+            logger.warning(
+                "Excel result history local archive failed: module_id=%s request_id=%s filename=%s",
+                history_module_id,
+                request_id,
+                original_filename,
+                exc_info=True,
+            )
         return {"historyWarnings": [RESULT_HISTORY_WARNING]}
 
     try:
@@ -260,7 +260,7 @@ def process_history_response_fields(
     result_download_backend_target = (
         archive_payload.get("resultDownloadBackendTarget")
         or archive_payload.get("result_download_backend_target")
-        or (REMOTE_HISTORY_BACKEND_TARGET if result_download_path else "")
+        or (LOCAL_HISTORY_BACKEND_TARGET if result_download_path else "")
     )
     return {
         "request_id": request_id,
@@ -316,7 +316,7 @@ def _result_history_payload(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "resultFileId": file_id,
         "resultDownloadPath": f"/api/process-history/files/{file_id}/download",
-        "resultDownloadBackendTarget": REMOTE_HISTORY_BACKEND_TARGET,
+        "resultDownloadBackendTarget": LOCAL_HISTORY_BACKEND_TARGET,
         "resultFile": {
             "id": file_id,
             "filename": row.get("original_filename", ""),

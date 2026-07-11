@@ -17,7 +17,7 @@ export function createSapBtpLoginHandler(deps) {
 
   return createLocalWorkbookRouteHandler(deps, {
     moduleDefinition,
-    runWorkflow: async ({ rows, runOptions }) => deps.runLogin(rows, runOptions),
+    runWorkflow: async ({ activeRun, rows, runOptions }) => deps.runLogin(rows, { ...runOptions, activeRun }),
     buildLastRun: ({ result, startedAt }) => ({
       startedAt,
       finishedAt: result.generatedAt,

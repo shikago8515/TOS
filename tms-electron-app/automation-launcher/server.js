@@ -7,9 +7,12 @@ const path = require('path')
 const { spawn } = require('child_process')
 const { launchAdidasMaterialsCollector } = require('./adidas-materials-direct')
 const {
+  DEFAULT_AUTOMATION_MODULE_MANIFEST_URL,
+  cancelAutomationRun,
   getAutomationApps,
   getAutomationAppById,
   isAutomationAppBusy,
+  isRunningAutomationAppOutdated,
   launchAutomationApp,
   loadAutomationAppRegistry,
   requestAutomationAppHealthPayload,
@@ -24,12 +27,12 @@ const host = process.env.TMS_AUTOMATION_LAUNCHER_HOST || '127.0.0.1'
 const port = Number(process.env.TMS_AUTOMATION_LAUNCHER_PORT || 3210)
 const helperPackageId = process.env.TOS_AUTOMATION_HELPER_PACKAGE_ID || 'automation-helper'
 const installerVersionsUrl = process.env.TOS_INSTALLER_VERSIONS_URL
-  || 'http://172.16.8.13:80/tos/desktop-api/api/system/config/installer-versions'
+  || 'https://ai.tomwell.net:56130/tos/desktop-api/api/system/config/installer-versions'
 const helperInstallerDownloadUrl = process.env.TOS_AUTOMATION_HELPER_DOWNLOAD_URL
-  || 'http://172.16.8.13:80/tos/desktop-api/api/system/config/automation-helper/download'
+  || 'https://ai.tomwell.net:56130/tos/desktop-api/api/system/config/automation-helper/download'
 const automationModuleManifestUrl = process.env.TOS_AUTOMATION_MODULE_MANIFEST_URL
   || process.env.TMS_AUTOMATION_MODULE_MANIFEST_URL
-  || 'http://172.16.8.13:80/tos/desktop-api/api/system/config/automation-modules'
+  || DEFAULT_AUTOMATION_MODULE_MANIFEST_URL
 const enableModuleUpdates = process.env.TOS_AUTOMATION_MODULE_UPDATES !== '0'
 const enableStartupModuleSync = process.env.TOS_AUTOMATION_MODULE_STARTUP_SYNC === '1'
 const moduleSyncIntervalMs = Math.max(
@@ -168,6 +171,19 @@ const server = http.createServer(async (req, res) => {
       return
     }
 
+    const runCancelRouteMatch = requestUrl.pathname.match(/^\/api\/apps\/([^/]+)\/runs\/([^/]+)\/cancel$/)
+    if (req.method === 'POST' && runCancelRouteMatch) {
+      const appId = decodeURIComponent(runCancelRouteMatch[1])
+      const runId = decodeURIComponent(runCancelRouteMatch[2])
+      const requestBody = await readJsonBody(req)
+      const result = await cancelAutomationRun(appId, runId, {
+        ...sharedOptions,
+        reason: requestBody.reason || 'automation-launcher',
+      })
+      sendJson(res, result.success ? 200 : 500, result)
+      return
+    }
+
     const proxyRouteMatch = requestUrl.pathname.match(/^\/api\/apps\/([^/]+)\/proxy(?:\/(.*))?$/)
     if (proxyRouteMatch) {
       const appId = decodeURIComponent(proxyRouteMatch[1])
@@ -181,7 +197,7 @@ const server = http.createServer(async (req, res) => {
       const appId = decodeURIComponent(appRouteMatch[1])
       const action = appRouteMatch[2]
       const requestBody = action === 'start' ? await readJsonBody(req) : {}
-      const forceUpdate = readBooleanParam(requestUrl.searchParams.get('forceUpdate')) || readBooleanParam(requestBody.forceUpdate)
+      const requestedForceUpdate = readBooleanParam(requestUrl.searchParams.get('forceUpdate')) || readBooleanParam(requestBody.forceUpdate)
       const requestAutomationModuleManifestUrl = action === 'start'
         ? readAutomationModuleManifestUrl(
           requestUrl.searchParams.get('automationModuleManifestUrl')
@@ -190,6 +206,12 @@ const server = http.createServer(async (req, res) => {
           || requestBody.manifestUrl,
         )
         : ''
+      const selectedApp = action === 'start' ? getAutomationAppById(appId, sharedOptions) : null
+      const runningHealth = selectedApp
+        ? await requestAutomationAppHealthPayload(selectedApp, 700)
+        : null
+      const forceUpdate = requestedForceUpdate
+        || isRunningAutomationAppOutdated(selectedApp, runningHealth)
       const result = action === 'start'
         ? await launchAutomationApp(appId, {
           ...sharedOptions,
@@ -587,6 +609,19 @@ async function proxyAutomationAppRequest(appId, proxyPath, clientReq, clientRes)
   if (isHealthProxyPath(proxyPath)) {
     const health = await requestAutomationAppHealthPayload(automationApp, 700)
     if (health) {
+      const versionMismatch = isRunningAutomationAppOutdated(automationApp, health)
+      if (versionMismatch) {
+        const runningVersion = readRunningAutomationAppVersion(health)
+        sendJson(clientRes, 200, {
+          ...health,
+          ok: false,
+          versionMismatch: true,
+          runningVersion,
+          expectedVersion: automationApp.version || '',
+          message: `检测到旧自动化执行器 ${runningVersion || 'unknown'}，需要切换到 ${automationApp.version || 'latest'}。`,
+        })
+        return
+      }
       sendJson(clientRes, 200, health)
       return
     }
@@ -606,7 +641,9 @@ async function proxyAutomationAppRequest(appId, proxyPath, clientReq, clientRes)
   }
 
   if (!isHealthProxyPath(proxyPath)) {
-    const launchResult = await launchAutomationApp(appId, { ...sharedOptions, forceUpdate: false })
+    const runningHealth = await requestAutomationAppHealthPayload(automationApp, 700)
+    const forceUpdate = isRunningAutomationAppOutdated(automationApp, runningHealth)
+    const launchResult = await launchAutomationApp(appId, { ...sharedOptions, forceUpdate })
     if (!launchResult.success) {
       sendJson(clientRes, 503, {
         ok: false,
@@ -617,6 +654,14 @@ async function proxyAutomationAppRequest(appId, proxyPath, clientReq, clientRes)
     }
     if (launchResult.updatePending) {
       markModuleRestartPending(appId, launchResult)
+      if (forceUpdate) {
+        sendJson(clientRes, 409, {
+          ok: false,
+          code: 'AUTOMATION_MODULE_UPDATE_PENDING',
+          message: '旧自动化执行器仍有任务运行，最新模块将在任务结束后接管。请稍后重新执行。',
+        })
+        return
+      }
     }
     automationApp = getAutomationAppById(appId, sharedOptions) || automationApp
   }
@@ -663,6 +708,17 @@ async function proxyAutomationAppRequest(appId, proxyPath, clientReq, clientRes)
 
     clientReq.pipe(targetReq)
   })
+}
+
+function readRunningAutomationAppVersion(health) {
+  return String(
+    health?.moduleVersion
+    || health?.automationModuleVersion
+    || health?.config?.moduleVersion
+    || health?.version
+    || health?.config?.version
+    || '',
+  ).trim()
 }
 
 function formatAutomationProxyErrorMessage(error) {

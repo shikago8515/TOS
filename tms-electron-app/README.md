@@ -88,10 +88,10 @@ dist-tos-desktop-full/TOS-Desktop-Full-Setup.<version>.exe
 
 ## Automation module hot updates
 
-The desktop app and the web automation helper now keep the helper shell stable and load automation modules from a remote manifest when a newer module package is available.
+The desktop app and the web automation helper keep the helper shell stable and use bundled automation modules by default. Remote module updates are opt-in.
 
 - Local bundled modules still live under `automation-apps/` and are used when the server manifest is unavailable.
-- Remote module manifest defaults to `https://ai.tomwell.net:56130/tos/desktop-api/api/system/config/automation-modules`.
+- Remote module manifest is empty by default. Set `TOS_AUTOMATION_MODULE_MANIFEST_URL` and `TOS_AUTOMATION_MODULE_UPDATES=1` to enable it.
 - Downloaded modules are cached under the user data directory in `automation-module-cache/<module-id>/<version>/app`.
 - A module package is accepted only after the zip is downloaded, sha256 is verified when present, and the configured entry file exists after extraction.
 - Build module packages with `npm run build:automation-modules -- --version <module-version>`; upload them with `python tms-backend/scripts/upload_automation_modules.py`.

@@ -104,7 +104,7 @@ describe('backendClient', () => {
     await expect(getBackendBaseUrl()).resolves.toBe('/tos/desktop-api')
   })
 
-  it('routes shared release updates to the remote backend in hybrid browser mode', async () => {
+  it('keeps shared release updates on the local backend in hybrid browser mode by default', async () => {
     vi.stubEnv('VITE_BACKEND_ROUTING_MODE', 'hybrid')
     vi.stubEnv('VITE_REMOTE_BACKEND_URL', 'https://ai.tomwell.net:56130/tos/desktop-api/')
     vi.stubEnv('VITE_LOCAL_BACKEND_URL', 'http://127.0.0.1:8000/')
@@ -119,12 +119,12 @@ describe('backendClient', () => {
     await requestBackendJson({ path: '/api/release-updates?limit=160' })
 
     expect(fetchMock).toHaveBeenCalledWith(
-      'https://ai.tomwell.net:56130/tos/desktop-api/api/release-updates?limit=160',
+      'http://127.0.0.1:8000/api/release-updates?limit=160',
       expect.objectContaining({ method: 'GET' }),
     )
   })
 
-  it('routes automation template downloads to the remote backend in hybrid browser mode', async () => {
+  it('keeps automation template downloads on the local backend in hybrid browser mode by default', async () => {
     vi.stubEnv('VITE_BACKEND_ROUTING_MODE', 'hybrid')
     vi.stubEnv('VITE_REMOTE_BACKEND_URL', 'https://ai.tomwell.net:56130/tos/desktop-api/')
     vi.stubEnv('VITE_LOCAL_BACKEND_URL', 'http://127.0.0.1:8000/')
@@ -132,7 +132,7 @@ describe('backendClient', () => {
 
     await expect(
       buildBackendDownloadUrl('/api/automation/templates/1/download'),
-    ).resolves.toBe('https://ai.tomwell.net:56130/tos/desktop-api/api/automation/templates/1/download')
+    ).resolves.toBe('http://127.0.0.1:8000/api/automation/templates/1/download')
   })
 
   it('routes installer metadata and installer downloads to the remote backend in hybrid browser mode', async () => {

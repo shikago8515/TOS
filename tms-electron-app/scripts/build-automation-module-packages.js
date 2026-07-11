@@ -147,6 +147,7 @@ function shouldSkipItem(name, isDirectory, copyOptions = {}) {
     }
     return [
       'node_modules',
+      '.pnpm',
       'uploads',
       'runs',
       'run-artifacts',

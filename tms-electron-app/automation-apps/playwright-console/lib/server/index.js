@@ -10,6 +10,9 @@ const { persistRunArtifacts } = require('./artifacts');
 const { probeN8n, uploadExcelToWebhook, postSummaryWebhook } = require('./n8n-client');
 
 const app = express();
+const automationAppRoot = process.env.TMS_AUTOMATION_APP_ROOT
+  ? path.resolve(process.env.TMS_AUTOMATION_APP_ROOT)
+  : path.resolve(appRoot, '..');
 const uploadsDir = path.join(runtimeDataRoot, 'uploads');
 const runsDir = path.join(runtimeDataRoot, 'runs');
 const upload = multer({ dest: uploadsDir });
@@ -35,18 +38,33 @@ app.use(express.json());
 app.use(express.static(path.join(appRoot, 'public')));
 app.use('/runs', express.static(runsDir));
 
-app.get('/api/health', async (_request, response) => {
+app.get(['/health', '/api/health'], async (_request, response) => {
   const config = getConfig();
   const port = getPort(config);
-  const n8n = await probeN8n(config.n8n);
+  const appId = String(process.env.TOS_AUTOMATION_APP_ID || 'playwright-console').trim();
+  const moduleVersion = String(process.env.TOS_AUTOMATION_MODULE_VERSION || '').trim();
+  const moduleSource = String(process.env.TOS_AUTOMATION_MODULE_SOURCE || 'bundled').trim();
 
   response.json({
     ok: true,
+    appId,
     port,
+    version: moduleVersion,
+    moduleVersion,
+    moduleSource,
+    automationAppRoot,
+    appRoot,
     dataDir: runtimeDataRoot,
     localConfigPath,
     hasLocalConfig: fs.existsSync(localConfigPath),
-    n8n
+    n8nProbeDeferred: true,
+    config: {
+      appId,
+      moduleVersion,
+      moduleSource,
+      automationAppRoot,
+      appRoot,
+    },
   });
 });
 
@@ -152,6 +170,10 @@ app.post('/api/run', upload.single('excelFile'), async (request, response) => {
   const workflowId = String(request.body.workflowId || '').trim();
   const targetUrl = String(request.body.targetUrl || '').trim();
   const dryRun = String(request.body.dryRun || 'true') === 'true';
+  const browserMode = String(request.body.browserMode || request.body.browser_mode || 'local').trim() || 'local';
+  const browserRunContext = parseObjectField(request.body.browserRunContext)
+    || parseObjectField(request.body.browser_run_context)
+    || null;
 
   try {
     const config = getConfig();
@@ -180,6 +202,14 @@ app.post('/api/run', upload.single('excelFile'), async (request, response) => {
       originalFileName: request.file.originalname,
       targetUrl,
       dryRun,
+      browserMode,
+      browserRunContext,
+      browserProfile: request.body.browserProfile || request.body.profile,
+      embeddedBrowser: parseObjectField(request.body.embeddedBrowser)
+        || parseObjectField(request.body.embedded)
+        || request.body.embeddedBrowser
+        || request.body.embedded,
+      runId: request.body.runId,
       onLog: (message) => logs.push(message)
     });
 
@@ -204,6 +234,8 @@ app.post('/api/run', upload.single('excelFile'), async (request, response) => {
       workflowResults: error?.workflowResults || null,
       result: error?.parsedWorkbook ? {
         mode: error?.mode || 'live',
+        browserMode: error?.browserMode || browserMode,
+        ...(error?.browserMetadata || {}),
         parsedWorkbook: error.parsedWorkbook,
         workflowResult: {
           results: error.workflowResults || []
@@ -241,6 +273,22 @@ function startServer() {
   });
 
   return server;
+}
+
+function parseObjectField(value) {
+  if (value && typeof value === 'object') {
+    return value;
+  }
+  const text = String(value || '').trim();
+  if (!text || !text.startsWith('{')) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 function getConfig() {

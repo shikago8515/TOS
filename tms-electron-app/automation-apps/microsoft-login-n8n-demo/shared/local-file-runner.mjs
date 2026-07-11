@@ -19,9 +19,11 @@ export function createLocalWorkbookRouteHandler(deps, options) {
       startedAt,
       totalRows: rows.length,
       browser: runOptions.browser,
+      browserMode: runOptions.browserMode,
       inputFileName,
       inputMode: "local-file",
       moduleId,
+      requestBody: body,
     });
 
     try {
@@ -37,17 +39,28 @@ export function createLocalWorkbookRouteHandler(deps, options) {
       result.moduleId = moduleId;
       result.inputFileName = inputFileName;
       result.inputMode = "local-file";
+      if (typeof deps.attachActiveRunMetadata === "function") {
+        Object.assign(result, deps.attachActiveRunMetadata(result, activeRun));
+      }
 
       const artifactRows = typeof options.buildArtifactRows === "function"
         ? options.buildArtifactRows({ result, rows })
         : rows;
-      result.artifacts = await deps.persistRunArtifacts(result, artifactRows, activeRun.runId);
+      result.artifacts = await deps.persistRunArtifacts(result, artifactRows, activeRun.runId, {
+        fileBase64: body?.fileBase64 || body?.fileContentBase64 || "",
+        fileName: inputFileName,
+        sheetName: body?.sheetName || "",
+      });
 
-      deps.setLastRun(options.buildLastRun({
+      let lastRun = options.buildLastRun({
         result,
         rows,
         startedAt,
-      }));
+      });
+      if (typeof deps.attachActiveRunMetadata === "function") {
+        lastRun = deps.attachActiveRunMetadata(lastRun, activeRun);
+      }
+      deps.setLastRun(lastRun);
 
       deps.sendJson(res, result.ok ? 200 : 500, result);
     } finally {
@@ -69,6 +82,10 @@ function registerRun(deps, run) {
 function unregisterRun(deps, runId) {
   if (typeof deps.unregisterActiveRun === "function") {
     deps.unregisterActiveRun(runId);
+    return;
+  }
+  if (typeof deps.clearActiveRun === "function") {
+    deps.clearActiveRun(runId);
     return;
   }
   deps.setActiveRun(null);

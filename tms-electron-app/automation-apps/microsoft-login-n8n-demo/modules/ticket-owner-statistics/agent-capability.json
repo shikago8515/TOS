@@ -1,0 +1,128 @@
+{
+  "schemaVersion": "tos.capabilities.v1",
+  "capabilities": [
+    {
+      "module": "ticket-owner-statistics",
+      "displayName": "Ticket owner statistics",
+      "description": "Collect SAP BTP Task Center ticket ownership rows and optionally enrich an existing result workbook with lookup Excel files.",
+      "aliases": [
+        "统计 ticket 归属",
+        "统计 ticket 归属 自动化",
+        "ticket 归属",
+        "ticket归属",
+        "ticket owner",
+        "ticket ownership",
+        "ticket statistics",
+        "SAP BTP Ticket \u5f52\u5c5e\u7edf\u8ba1",
+        "搜集 ticket 号",
+        "收集 ticket 号",
+        "搜集ticket号",
+        "收集ticket号",
+        "tikcet 归属",
+        "统计 tikcet 归属"
+      ],
+      "actions": [
+        {
+          "id": "collect",
+          "aliases": ["run", "collect", "statistics", "ticket-owner-statistics", "采集", "统计", "搜集", "收集"],
+          "kind": "dispatch",
+          "tool": "tos_ticket_owner_statistics",
+          "endpoint": "/api/run-ticket-owner-statistics",
+          "requiresBrowser": true,
+          "requiredInputs": [],
+          "optionalInputs": [
+            {
+              "name": "release_lookup_file_path",
+              "aliases": ["release_lookup_file_path", "release_unrelease_file_path", "release_file_path"],
+              "kind": "file",
+              "suffixes": [".xlsx", ".xls", ".xlsm"]
+            },
+            {
+              "name": "factory_price_file_path",
+              "aliases": ["factory_price_file_path", "factory_price_path", "factory_price"],
+              "kind": "file",
+              "suffixes": [".xlsx", ".xls", ".xlsm"]
+            }
+          ],
+          "filePayloads": [
+            {
+              "input": "release_lookup_file_path",
+              "aliases": ["release_unrelease_file_path", "release_file_path"],
+              "fileNameField": "releaseLookupFileName",
+              "base64Field": "releaseLookupFileBase64",
+              "required": false
+            },
+            {
+              "input": "factory_price_file_path",
+              "aliases": ["factory_price_path", "factory_price"],
+              "fileNameField": "factoryPriceFileName",
+              "base64Field": "factoryPriceFileBase64",
+              "required": false
+            }
+          ],
+          "outputHints": [
+            { "name": "resultExcelPath", "kind": "file", "required": true },
+            { "name": "latestResultJsonPath", "kind": "file", "required": false }
+          ]
+        },
+        {
+          "id": "enrich",
+          "aliases": ["lookup", "match", "post-process", "complete", "fill"],
+          "kind": "dispatch",
+          "tool": "tos_ticket_owner_statistics",
+          "endpoint": "/api/run-ticket-owner-statistics-lookup",
+          "requiresBrowser": false,
+          "requiredInputs": [
+            {
+              "name": "source_file_path",
+              "aliases": ["source_file_path", "ticket_owner_file_path", "ticket_owner_workbook", "result_file_path", "excel_path"],
+              "kind": "file",
+              "suffixes": [".xlsx", ".xls", ".xlsm", ".json"]
+            }
+          ],
+          "optionalInputs": [
+            {
+              "name": "release_lookup_file_path",
+              "aliases": ["release_lookup_file_path", "release_unrelease_file_path", "release_file_path"],
+              "kind": "file",
+              "suffixes": [".xlsx", ".xls", ".xlsm"]
+            },
+            {
+              "name": "factory_price_file_path",
+              "aliases": ["factory_price_file_path", "factory_price_path", "factory_price"],
+              "kind": "file",
+              "suffixes": [".xlsx", ".xls", ".xlsm"]
+            }
+          ],
+          "filePayloads": [
+            {
+              "input": "source_file_path",
+              "aliases": ["ticket_owner_file_path", "ticket_owner_workbook", "result_file_path", "excel_path"],
+              "fileNameField": "sourceFileName",
+              "base64Field": "sourceFileBase64",
+              "required": true
+            },
+            {
+              "input": "release_lookup_file_path",
+              "aliases": ["release_unrelease_file_path", "release_file_path"],
+              "fileNameField": "releaseLookupFileName",
+              "base64Field": "releaseLookupFileBase64",
+              "required": false
+            },
+            {
+              "input": "factory_price_file_path",
+              "aliases": ["factory_price_path", "factory_price"],
+              "fileNameField": "factoryPriceFileName",
+              "base64Field": "factoryPriceFileBase64",
+              "required": false
+            }
+          ],
+          "outputHints": [
+            { "name": "resultExcelPath", "kind": "file", "required": true },
+            { "name": "latestResultJsonPath", "kind": "file", "required": false }
+          ]
+        }
+      ]
+    }
+  ]
+}

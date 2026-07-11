@@ -18,6 +18,7 @@ export function isTcInvAutomationRoute(requestPath) {
 
 export function createTcInvAutomation(deps) {
   const {
+    attachActiveRunMetadata,
     config,
     log,
     normalizeUploadFileName,
@@ -44,10 +45,12 @@ export function createTcInvAutomation(deps) {
       action: "run-tc-inv-file",
       automationId: moduleDefinition.frontendEntryId,
       browser: config.browser,
+      browserMode: body?.browserMode || body?.browser_mode,
       factories: workbook.factories,
       headless,
       inputFileName,
       inputMode: "tc-inv-invoice-search",
+      requestBody: body,
       invoiceNumber: workbook.firstInvoiceNumber,
       poddDate: workbook.firstPoddDate,
       previewPdfDownloadRootDirectory,
@@ -77,8 +80,36 @@ export function createTcInvAutomation(deps) {
         rows: workbook.rows,
         runId: activeRun.runId,
       });
+      const responseBody = typeof attachActiveRunMetadata === "function"
+        ? attachActiveRunMetadata(result, activeRun)
+        : result;
 
-      recordCompletedRun({
+      recordCompletedRun(typeof attachActiveRunMetadata === "function" ? attachActiveRunMetadata({
+        runId: activeRun.runId,
+        startedAt: activeRun.startedAt,
+        finishedAt: result.generatedAt,
+        ok: result.ok,
+        finalUrl: result.finalUrl,
+        homeOpened: result.homeOpened,
+        inputFileName,
+        inputMode: "tc-inv-invoice-search",
+        invoiceDetailOpened: result.invoiceDetailOpened,
+        cargoHandoverDateFilled: result.cargoHandoverDateFilled,
+        buildStepOpened: result.buildStepOpened,
+        adjustmentChargeSelected: result.adjustmentChargeSelected,
+        previewOpened: result.previewOpened,
+        attemptedInvoiceCount: result.attemptedInvoiceCount,
+        completedInvoiceCount: result.completedInvoiceCount,
+        completedInvoiceNumbers: result.completedInvoiceNumbers,
+        failedInvoiceCount: result.failedInvoiceCount,
+        failedInvoiceNumbers: result.failedInvoiceNumbers,
+        hasInvoiceFailures: result.hasInvoiceFailures,
+        zaddPlusOtherCost: result.buildAdjustmentResult?.zadd?.actualAmount || firstInvoiceAdjustments?.zaddPlusOtherCostInputValue || "",
+        zdoc: result.buildAdjustmentResult?.zdoc?.actualAmount || firstInvoiceAdjustments?.zdocInputValue || "",
+        searchedInvoiceNumber: result.searchedInvoiceNumber,
+        totalInvoiceCount: workbook.invoiceNumbers.length,
+        totalRowCount: result.totalRowCount,
+      }, activeRun) : {
         runId: activeRun.runId,
         startedAt: activeRun.startedAt,
         finishedAt: result.generatedAt,
@@ -114,7 +145,7 @@ export function createTcInvAutomation(deps) {
 
       return {
         statusCode: result.ok ? 200 : 500,
-        body: result,
+        body: responseBody,
       };
     } catch (error) {
       const formatted = formatTcInvAutomationError(error);
@@ -123,24 +154,27 @@ export function createTcInvAutomation(deps) {
         message: formatted.message,
         stage: formatted.stage,
       });
+      const failureBody = {
+        ok: false,
+        runId: activeRun.runId,
+        generatedAt: new Date().toISOString(),
+        stage: formatted.stage,
+        message: formatted.message,
+        detail: formatted.detail,
+        inputFileName,
+        inputMode: "tc-inv-invoice-search",
+        firstPoddDate: workbook.firstPoddDate,
+        previewPdfDownloadRootDirectory,
+        previewPdfDownloadDirectory,
+        searchedInvoiceNumber: workbook.firstInvoiceNumber,
+        totalInvoiceCount: workbook.invoiceNumbers.length,
+        totalRowCount: workbook.rows.length,
+      };
       return {
         statusCode: formatted.statusCode,
-        body: {
-          ok: false,
-          runId: activeRun.runId,
-          generatedAt: new Date().toISOString(),
-          stage: formatted.stage,
-          message: formatted.message,
-          detail: formatted.detail,
-          inputFileName,
-          inputMode: "tc-inv-invoice-search",
-          firstPoddDate: workbook.firstPoddDate,
-          previewPdfDownloadRootDirectory,
-          previewPdfDownloadDirectory,
-          searchedInvoiceNumber: workbook.firstInvoiceNumber,
-          totalInvoiceCount: workbook.invoiceNumbers.length,
-          totalRowCount: workbook.rows.length,
-        },
+        body: typeof attachActiveRunMetadata === "function"
+          ? attachActiveRunMetadata(failureBody, activeRun)
+          : failureBody,
       };
     } finally {
       unregisterActiveRun(activeRun.runId);

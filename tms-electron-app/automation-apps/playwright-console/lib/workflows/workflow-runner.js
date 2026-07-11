@@ -1,5 +1,6 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { runtimeDataRoot, createLogger } = require('../core');
 const { loadConfig } = require('../config');
 
@@ -7,6 +8,16 @@ const SUPPORTED_RUN_MODES = new Set(['debug-ui', 'capture']);
 const KNOWN_RUN_MODES = new Set(['debug-ui', 'capture', 'hybrid', 'fast-api']);
 const AVAILABLE_RUN_MODES_MESSAGE = 'Available now: debug-ui, capture. Planned but disabled: hybrid, fast-api.';
 const VISIBLE_CHROMIUM_WINDOW_ARGS = ['--start-maximized', '--window-position=0,0'];
+
+async function loadBrowserSessionFactory() {
+  const modulePath = path.join(__dirname, '..', 'browser', 'browser-session-factory.mjs');
+  return import(pathToFileURL(modulePath).href);
+}
+
+async function loadBrowserRunContext() {
+  const modulePath = path.join(__dirname, '..', 'browser', 'browser-run-context.mjs');
+  return import(pathToFileURL(modulePath).href);
+}
 
 async function showAutomationBadge(page, options = {}) {
   if (!page || typeof page.evaluate !== 'function') {
@@ -172,9 +183,41 @@ async function launchPage(browserConfig, targetUrl, logger, badgeOptions = {}) {
     launchOptions.viewport = null;
   }
 
-  const context = await chromium.launchPersistentContext(userDataDir, launchOptions);
+  const [
+    { createBrowserSession },
+    { browserMetadataFromRunContext },
+  ] = await Promise.all([
+    loadBrowserSessionFactory(),
+    loadBrowserRunContext(),
+  ]);
+  const browserSession = await createBrowserSession({
+    browserEngines: { chromium },
+    config: {
+      browser: 'chromium',
+      headless: browserConfig.headless,
+      launchOptions: browserConfig.launchOptions || {},
+      slowMo: browserConfig.slowMo || 0,
+    },
+    contextOptions: {
+      acceptDownloads: true,
+      viewport: null,
+    },
+    launchOptions,
+    log: logger,
+    persistentProfileDir: userDataDir,
+    purpose: 'playwright-console',
+    runContext: badgeOptions.runContext || {
+      automationId: badgeOptions.details?.workflowId || '',
+      browserMode: badgeOptions.browserMode,
+      embedded: badgeOptions.embeddedBrowser || badgeOptions.embedded,
+      headless: browserConfig.headless,
+      profile: badgeOptions.browserProfile || badgeOptions.profile,
+      runId: badgeOptions.runId || '',
+    },
+  });
 
-  const page = context.pages()[0] || (await context.newPage());
+  const context = browserSession.context;
+  const page = browserSession.page;
   await showAutomationBadge(page, {
     title: badgeOptions.title || 'TOS Playwright 自动化',
     message: '正在打开自动化目标页面',
@@ -191,7 +234,12 @@ async function launchPage(browserConfig, targetUrl, logger, badgeOptions = {}) {
   });
   logger(`Opened ${targetUrl}`);
 
-  return { context, page };
+  return {
+    browserMetadata: browserMetadataFromRunContext(browserSession.runContext || {}),
+    browserSession,
+    context,
+    page
+  };
 }
 
 async function captureFailure(page, workflowId, logger) {
@@ -207,6 +255,7 @@ async function captureFailure(page, workflowId, logger) {
 async function runAutomation(options) {
   const { workflowId, excelPath, targetUrl, dryRun, onLog, originalFileName, runMode } = options;
   const normalizedRunMode = assertSupportedRunMode(runMode);
+  const browserMode = String(options.browserMode || 'local').trim() || 'local';
 
   if (normalizedRunMode === 'capture') {
     throw new Error('Capture mode is not wired yet. Complete network capture integration before using run mode "capture".');
@@ -233,16 +282,22 @@ async function runAutomation(options) {
     logger('Dry run enabled. Browser automation was skipped.');
     return {
       mode: 'dry-run',
+      browserMode,
       parsedWorkbook
     };
   }
 
-  const { context, page } = await launchPage(
+  const { browserMetadata, browserSession, context, page } = await launchPage(
     config.browser,
     targetUrl || workflowConfig.startUrl,
     logger,
     {
+      browserMode,
+      browserProfile: options.browserProfile,
       title: workflowConfig.title || workflowId,
+      embeddedBrowser: options.embeddedBrowser || options.embedded,
+      runContext: options.browserRunContext,
+      runId: options.runId,
       details: {
         phase: 'open-target',
         workflowId,
@@ -277,8 +332,11 @@ async function runAutomation(options) {
         }
       });
       error.mode = 'live';
+      error.browserMode = browserMode;
+      error.browserMetadata = browserMetadata || {};
       error.parsedWorkbook = parsedWorkbook;
       error.screenshotPath = error.screenshotPath || await captureFailure(page, workflowId, logger).catch(() => null);
+      Object.assign(error, browserMetadata || {});
       throw error;
     }
 
@@ -294,11 +352,17 @@ async function runAutomation(options) {
     logger('Automation finished.');
     return {
       mode: 'live',
+      browserMode,
+      ...(browserMetadata || {}),
       parsedWorkbook,
       workflowResult
     };
   } finally {
-    await context.close();
+    if (browserSession && typeof browserSession.close === 'function') {
+      await browserSession.close();
+    } else {
+      await context.close();
+    }
   }
 }
 

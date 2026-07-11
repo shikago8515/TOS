@@ -9,6 +9,7 @@ const path = require('path')
 const test = require('node:test')
 
 const {
+  cancelAutomationRun,
   getAutomationAppById,
   getAutomationApps,
   launchAutomationApp,
@@ -43,6 +44,77 @@ test('automation launcher app info includes required helper version', async () =
 
   assert.equal(apps.length, 1)
   assert.equal(apps[0].requiredHelperVersion, '0.9.8-beta.3.27')
+})
+
+test('automation launcher cancels an active automation run by run id', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tos-launcher-cancel-run-'))
+  const automationAppRoot = path.join(root, 'automation-apps')
+  const appDir = path.join(automationAppRoot, 'demo-app')
+  const port = await getFreePort()
+  let cancelBody = null
+
+  fs.mkdirSync(path.join(appDir, 'bin'), { recursive: true })
+  fs.writeFileSync(path.join(appDir, 'bin', 'start.js'), '')
+  fs.writeFileSync(
+    path.join(automationAppRoot, 'registry.json'),
+    JSON.stringify([
+      {
+        id: 'demo-app',
+        name: 'Demo App',
+        version: '1.0.0',
+        appDir: 'demo-app',
+        entry: 'bin/start.js',
+        defaultPort: port,
+      },
+    ], null, 2),
+  )
+
+  const server = http.createServer((req, res) => {
+    if (req.method === 'GET' && req.url === '/api/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ ok: true }))
+      return
+    }
+
+    if (req.method === 'POST' && req.url === '/api/runs/run-123/cancel') {
+      let body = ''
+      req.setEncoding('utf8')
+      req.on('data', (chunk) => {
+        body += chunk
+      })
+      req.on('end', () => {
+        cancelBody = JSON.parse(body)
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({
+          ok: true,
+          success: true,
+          cancelRequested: true,
+          runId: 'run-123',
+        }))
+      })
+      return
+    }
+
+    res.writeHead(404)
+    res.end()
+  })
+
+  await new Promise((resolve) => server.listen(port, '127.0.0.1', resolve))
+  try {
+    const result = await cancelAutomationRun('demo-app', 'run-123', {
+      automationAppRoot,
+    })
+
+    assert.equal(result.success, true)
+    assert.equal(result.ok, true)
+    assert.equal(result.runId, 'run-123')
+    assert.deepEqual(cancelBody, {
+      reason: 'desktop-child-browser-stop',
+      runId: 'run-123',
+    })
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+  }
 })
 
 test('automation launcher prefers cached automation module over bundled app', async () => {
@@ -105,6 +177,16 @@ test('automation launcher prefers cached automation module over bundled app', as
   assert.equal(app.version, '1.1.0')
   assert.equal(app.moduleSource, 'remote-cache')
   assert(app.entryPath.includes(path.join('automation-module-cache', 'demo-app', '1.1.0', 'app')))
+
+  const bundledOptions = { ...options, preferBundled: true }
+  const bundledApps = await getAutomationApps(bundledOptions)
+  const bundledApp = getAutomationAppById('demo-app', bundledOptions)
+
+  assert.equal(bundledApps[0].version, '1.0.0')
+  assert.equal(bundledApps[0].moduleSource, 'bundled')
+  assert.equal(bundledApp.version, '1.0.0')
+  assert.equal(bundledApp.moduleSource, 'bundled')
+  assert(bundledApp.entryPath.includes(path.join('automation-apps', 'demo-app')))
 })
 
 test('automation launcher injects helper version when starting an app', async () => {
@@ -167,6 +249,78 @@ test('automation launcher injects helper version when starting an app', async ()
       fs.readFileSync(path.join(userDataDir, 'automation-apps', 'demo-app', 'helper-version.txt'), 'utf8'),
       '0.9.8-beta.3.19',
     )
+  } finally {
+    await stopTestAutomationProcesses(processMap)
+  }
+})
+
+test('automation launcher shares one readiness wait across concurrent starts', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tos-launcher-concurrent-start-'))
+  const automationAppRoot = path.join(root, 'automation-apps')
+  const userDataDir = path.join(root, 'user-data')
+  const appDir = path.join(automationAppRoot, 'demo-app')
+  const port = await getFreePort()
+  const processMap = new Map()
+
+  fs.mkdirSync(path.join(appDir, 'bin'), { recursive: true })
+  fs.writeFileSync(
+    path.join(appDir, 'bin', 'start.js'),
+    [
+      "const fs = require('fs')",
+      "const http = require('http')",
+      "const path = require('path')",
+      "const marker = path.join(process.env.TMS_PLAYWRIGHT_DATA_DIR, 'starts.txt')",
+      "fs.mkdirSync(path.dirname(marker), { recursive: true })",
+      "fs.appendFileSync(marker, 'started\\n')",
+      "const server = http.createServer((req, res) => {",
+      "  if (req.url === '/api/health') {",
+      "    res.writeHead(200, { 'Content-Type': 'application/json' })",
+      "    res.end(JSON.stringify({ ok: true }))",
+      "    return",
+      "  }",
+      "  res.writeHead(404)",
+      "  res.end()",
+      "})",
+      "setTimeout(() => server.listen(Number(process.env.TMS_PLAYWRIGHT_PORT), '127.0.0.1'), 500)",
+      "process.on('SIGTERM', () => server.close(() => process.exit(0)))",
+      "process.on('SIGINT', () => server.close(() => process.exit(0)))",
+    ].join('\n'),
+  )
+  fs.writeFileSync(
+    path.join(automationAppRoot, 'registry.json'),
+    JSON.stringify([
+      {
+        id: 'demo-app',
+        name: 'Demo App',
+        version: '1.0.0',
+        appDir: 'demo-app',
+        entry: 'bin/start.js',
+        defaultPort: port,
+      },
+    ], null, 2),
+  )
+
+  const options = {
+    automationAppRoot,
+    userDataDir,
+    processMap,
+    processExecPath: process.execPath,
+  }
+
+  try {
+    const first = launchAutomationApp('demo-app', options)
+    const second = launchAutomationApp('demo-app', options)
+
+    assert.equal(first, second)
+    const [firstResult, secondResult] = await Promise.all([first, second])
+    assert.equal(firstResult.success, true)
+    assert.equal(secondResult.success, true)
+
+    const starts = fs
+      .readFileSync(path.join(userDataDir, 'automation-apps', 'demo-app', 'starts.txt'), 'utf8')
+      .trim()
+      .split(/\r?\n/)
+    assert.equal(starts.length, 1)
   } finally {
     await stopTestAutomationProcesses(processMap)
   }

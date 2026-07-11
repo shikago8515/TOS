@@ -58,7 +58,7 @@ export async function fetchReleaseUpdates(limit = 120): Promise<ReleaseUpdatesRe
   try {
     const payload = await requestBackendJson<ReleaseUpdatesResponse>({
       path,
-      backendTarget: 'remote',
+      backendTarget: 'local',
       timeoutMs: releaseUpdatesRequestTimeoutMs,
     })
     const normalized = normalizeReleaseUpdatesPayload(payload, 'backend')

@@ -168,7 +168,34 @@ export interface ElectronApi {
   launchBrowserPlugin(pluginId: string): Promise<ElectronActionResult>
   getAutomationApps(): Promise<AutomationAppInfo[]>
   launchAutomationApp(appId: string, options?: LaunchAutomationAppOptions): Promise<ElectronActionResult>
+  cancelAutomationRun?(appId: string, runId: string): Promise<ElectronActionResult>
   stopAutomationApp(appId: string): Promise<ElectronActionResult>
+  getAutomationBrowserMode?(): Promise<'local' | 'embedded' | 'embedded_if_available' | string>
+  listAutomationBrowsers?(): Promise<unknown[]>
+  createAutomationBrowser?(request?: Record<string, unknown>): Promise<{
+    automationId?: string
+    cdpUrl?: string
+    partition?: string
+    profile?: {
+      mode?: string
+      profileId?: string
+    }
+    profileId?: string
+    profileMode?: string
+    runId?: string
+    sessionId?: string
+    tabId?: string
+    title?: string
+    url?: string
+  }>
+  revealAutomationBrowser?(sessionId: string): Promise<unknown>
+  closeAutomationBrowser?(sessionId: string, options?: { reason?: string }): Promise<unknown>
+  closeAutomationBrowsers?(filter?: {
+    excludeSessionIds?: string[]
+    reason?: string
+    statuses?: string[]
+    terminalOnly?: boolean
+  }): Promise<unknown[]>
   selectDirectory?(options?: { title?: string; defaultPath?: string }): Promise<DirectorySelectionResult>
   launchAdidasMaterialCollector(): Promise<ElectronActionResult>
 }

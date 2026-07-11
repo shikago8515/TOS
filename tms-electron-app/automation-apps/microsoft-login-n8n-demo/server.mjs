@@ -1,6 +1,6 @@
 import http from "node:http";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -12,10 +12,35 @@ import {
   createTicketOwnerStatisticsHandler,
   moduleDefinition as ticketOwnerStatisticsModule,
 } from "./modules/ticket-owner-statistics/index.mjs";
+import { attachActiveRunBrowserSession } from "./shared/active-run-browser-session.mjs";
+import {
+  attachActiveRunMetadata,
+  createBrowserRunContext,
+} from "./shared/browser-run-context.mjs";
+import { createBrowserSession } from "./shared/browser-session-factory.mjs";
+import {
+  isBrowserTargetClosedError,
+  recoverAuthenticatedBrowserSession,
+} from "./shared/browser-session-recovery.mjs";
+import {
+  buildPoDecisionTaskTypeSelectionPlan,
+  PO_DECISION_EXCLUDED_TASK_TYPE,
+} from "./shared/task-type-selection-policy.mjs";
+import {
+  createPoDecisionBatchFingerprint,
+  createPoDecisionCaseSignature,
+  createPoDecisionCheckpointState,
+  groupPoDecisionEntries,
+  isPoDecisionCheckpointStateValid,
+  markPoDecisionCaseCheckpointComplete,
+} from "./shared/po-decision-batch-checkpoint.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const appRoot = __dirname;
+const automationAppRoot = process.env.TMS_AUTOMATION_APP_ROOT
+  ? path.resolve(process.env.TMS_AUTOMATION_APP_ROOT)
+  : path.resolve(appRoot, "..");
 const runtimeDataRoot = process.env.TMS_PLAYWRIGHT_DATA_DIR
   ? path.resolve(process.env.TMS_PLAYWRIGHT_DATA_DIR)
   : appRoot;
@@ -32,11 +57,43 @@ const xlsx = requireShared("xlsx");
 
 const browserEngines = { chromium, firefox, webkit };
 const VISIBLE_CHROMIUM_WINDOW_ARGS = ["--start-maximized", "--window-position=0,0"];
+let initialPoDecisionElementMapCaptured = false;
 const AUTOMATION_OVERLAY_SELECTOR = [
   "#tos-browser-automation-status-badge",
   "[data-tos-browser-automation-badge='true']",
   "#tos-ticket-owner-progress",
 ].join(", ");
+const DEFAULT_TASK_CENTER_LOAD_TIMEOUT_MS = 180000;
+const TASK_CENTER_READY_SELECTORS = [
+  "#application-taskcenter-display-component---worklist--taskDefinitionFilter-arrow",
+  "#application-taskcenter-display-component---inboxTable--searchField-I",
+  "[id$='taskDefinitionFilter-arrow']",
+  "[id$='searchField-I']",
+  "[id*='inboxTable']",
+  "input[placeholder*='Task Title']",
+  "input[aria-label*='Task Title']",
+  "text=Adapt Filters",
+  "xpath=//*[normalize-space()='Task Type' or normalize-space()='Task Type:']",
+];
+const TASK_TYPE_FILTER_ARROW_SELECTORS = [
+  "#application-taskcenter-display-component---worklist--taskDefinitionFilter-arrow",
+  "[id$='taskDefinitionFilter-arrow']",
+  "[id*='taskDefinitionFilter-arrow']",
+  "[id*='taskDefinitionFilter'] .sapMInputBaseIcon",
+  "[role='combobox'][aria-label*='Task Type'] ~ .sapMInputBaseIcon",
+  "xpath=//*[normalize-space()='Task Type' or normalize-space()='Task Type:']/following::*[contains(@id,'arrow') or contains(@class,'sapMInputBaseIcon')][1]",
+];
+const TASK_TYPE_FILTER_FIELD_SELECTORS = [
+  "#application-taskcenter-display-component---worklist--taskDefinitionFilter",
+  "#application-taskcenter-display-component---worklist--taskDefinitionFilter-inner",
+  "[id$='taskDefinitionFilter']",
+  "[id$='taskDefinitionFilter-inner']",
+  "[id*='taskDefinitionFilter'] input[role='combobox']",
+  "input[name='taskDefinition']",
+  "[role='combobox'][aria-label*='Task Type']",
+  "input[aria-label*='Task Type']",
+  "xpath=//*[normalize-space()='Task Type' or normalize-space()='Task Type:']/following::*[@role='combobox' or self::input or contains(@class,'sapMInputBase')][1]",
+];
 
 function resolveSharedExecutorRoot() {
   const candidates = [
@@ -65,10 +122,12 @@ await ensureRuntimeFiles();
 const config = await loadConfig();
 
 const activeRuns = new Map();
+const retainedBrowserSessions = new Set();
 let lastRun = null;
 
 const moduleRouteHandlers = new Map();
 const moduleDeps = {
+  attachActiveRunMetadata,
   artifactsDir,
   authorize,
   createRunId,
@@ -159,7 +218,7 @@ const server = http.createServer(async (req, res) => {
       });
 
       try {
-        const result = await runLogin(rows, runOptions);
+        const result = await runLogin(rows, { ...runOptions, activeRun });
         result.artifacts = await persistRunArtifacts(result, rows, activeRun.runId);
         lastRun = {
           startedAt: activeRun.startedAt,
@@ -190,10 +249,12 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(config.port, config.host, () => {
-  log(`Microsoft login executor listening on http://${config.host}:${config.port}`);
-  log(`Visible browser mode: ${config.headless ? "off" : "on"}`);
-});
+if (process.env.TMS_EXECUTOR_DISABLE_LISTEN !== "1") {
+  server.listen(config.port, config.host, () => {
+    log(`Microsoft login executor listening on http://${config.host}:${config.port}`);
+    log(`Visible browser mode: ${config.headless ? "off" : "on"}`);
+  });
+}
 
 process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
@@ -219,6 +280,9 @@ async function loadConfig() {
     headless: Boolean(merged.headless),
     slowMo: Number(merged.slowMo ?? 120),
     navigationTimeoutMs: Number(merged.navigationTimeoutMs ?? 45000),
+    taskCenterLoadTimeoutMs: normalizeTaskCenterLoadTimeoutMs(
+      merged.taskCenterLoadTimeoutMs ?? DEFAULT_TASK_CENTER_LOAD_TIMEOUT_MS
+    ),
     postLoginWaitMs: Number(merged.postLoginWaitMs ?? 1200),
     staySignedInAction: String(merged.staySignedInAction || "no"),
     keepBrowserOpenOnErrorMs: Number(merged.keepBrowserOpenOnErrorMs ?? 120000),
@@ -369,10 +433,13 @@ function setActiveRun(run) {
   return registerActiveRun(run);
 }
 
-async function persistRunArtifacts(result, rows, runId = "") {
+async function persistRunArtifacts(result, rows, runId = "", sourceWorkbook = {}) {
   await mkdir(artifactsDir, { recursive: true });
 
   const failedRows = extractFailedRowsForManualFollowUp(result, rows);
+  const executionRows = buildExecutionRows(result, rows);
+  result.batchSummary = buildBatchSummary(executionRows);
+  result.executionRows = executionRows;
   const safeRunId = String(runId || createRunId("sap-btp-login")).replace(/[^A-Za-z0-9._-]+/g, "-");
   const latestResultPath = path.join(artifactsDir, `${safeRunId}-result.json`);
   const latestFailedJsonPath = path.join(artifactsDir, `${safeRunId}-failed-rows.json`);
@@ -392,8 +459,8 @@ async function persistRunArtifacts(result, rows, runId = "") {
 
   let xlsxExportError = "";
   try {
-    await exportFailedRowsToXlsx(failedRows, latestFailedXlsxPath);
-    await exportFailedRowsToXlsx(failedRows, legacyFailedXlsxPath);
+    await exportFailedRowsToXlsx(failedRows, latestFailedXlsxPath, sourceWorkbook);
+    await exportFailedRowsToXlsx(failedRows, legacyFailedXlsxPath, sourceWorkbook);
   } catch (error) {
     xlsxExportError = error.message || String(error);
     log("Failed rows XLSX export failed.", {
@@ -403,12 +470,19 @@ async function persistRunArtifacts(result, rows, runId = "") {
   }
 
   return {
+    runId: safeRunId,
     latestResultPath,
     latestFailedJsonPath,
     latestFailedCsvPath,
     latestFailedXlsxPath: xlsxExportError ? "" : latestFailedXlsxPath,
     failedRowCount: failedRows.length,
     xlsxExportError,
+    downloadUrls: {
+      resultJsonUrl: `/artifacts/${path.basename(latestResultPath)}`,
+      failedRowsJsonUrl: `/artifacts/${path.basename(latestFailedJsonPath)}`,
+      failedRowsCsvUrl: `/artifacts/${path.basename(latestFailedCsvPath)}`,
+      failedRowsExcelUrl: xlsxExportError ? "" : `/artifacts/${path.basename(latestFailedXlsxPath)}`,
+    },
   };
 }
 
@@ -455,7 +529,7 @@ function extractFailedRowsForManualFollowUp(result, rows) {
   const uploadedRows = Array.isArray(rows) ? rows : [];
   const completeUploadedRows = uploadedRows
     .map((row, index) => ({
-      rowIndex: index + 2,
+      rowIndex: resolveSourceRowIndex(row, index),
       caseNumber: String(row?.["Case Number"] ?? "").trim(),
       po: normalizePoValue(row?.["PO"]),
       decision: normalizeDecisionValue(row?.["Decision"]),
@@ -511,6 +585,65 @@ function extractFailedRowsForManualFollowUp(result, rows) {
   return failedRows.sort((left, right) => left.rowIndex - right.rowIndex);
 }
 
+function buildExecutionRows(result, rows) {
+  const uploadedRows = Array.isArray(rows) ? rows : [];
+  const resultByRowIndex = new Map();
+  const searchedCases = Array.isArray(result?.taskCenter?.searchedCases)
+    ? result.taskCenter.searchedCases
+    : [];
+
+  for (const searchedCase of searchedCases) {
+    const rowResults = Array.isArray(searchedCase?.rowResults) ? searchedCase.rowResults : [];
+    for (const rowResult of rowResults) {
+      const rowIndex = Number(rowResult?.rowIndex);
+      if (Number.isFinite(rowIndex)) {
+        resultByRowIndex.set(rowIndex, { searchedCase, rowResult });
+      }
+    }
+  }
+
+  return uploadedRows.map((row, index) => {
+    const rowIndex = resolveSourceRowIndex(row, index);
+    const matched = resultByRowIndex.get(rowIndex);
+    const rowResult = matched?.rowResult;
+    const ok = rowResult?.ok === true;
+    const resumedFromCheckpoint = Boolean(rowResult?.resumedFromCheckpoint);
+    return {
+      rowIndex,
+      caseNumber: String(row?.["Case Number"] ?? matched?.searchedCase?.caseNumber ?? "").trim(),
+      po: normalizePoValue(row?.["PO"] ?? rowResult?.po),
+      decision: normalizeDecisionValue(row?.["Decision"] ?? rowResult?.decision),
+      status: ok ? (resumedFromCheckpoint ? "skipped" : "success") : "failed",
+      ok,
+      saved: ok,
+      resumedFromCheckpoint,
+      reason: ok
+        ? (resumedFromCheckpoint ? "Previously saved; skipped from checkpoint." : "Saved and verified.")
+        : summarizeFailureReason(rowResult?.error || result?.message || "This row was not completed."),
+    };
+  });
+}
+
+function buildBatchSummary(rows) {
+  const executionRows = Array.isArray(rows) ? rows : [];
+  const successRowCount = executionRows.filter((row) => row.status === "success").length;
+  const skippedRowCount = executionRows.filter((row) => row.status === "skipped").length;
+  const failedRowCount = executionRows.filter((row) => row.status === "failed").length;
+  return {
+    totalRowCount: executionRows.length,
+    successRowCount,
+    skippedRowCount,
+    failedRowCount,
+    completedRowCount: successRowCount + skippedRowCount,
+    pendingRowCount: Math.max(0, executionRows.length - successRowCount - skippedRowCount - failedRowCount),
+  };
+}
+
+function resolveSourceRowIndex(row, index) {
+  const worksheetRow = Number(row?.__rowNum__);
+  return Number.isInteger(worksheetRow) && worksheetRow >= 0 ? worksheetRow + 1 : index + 2;
+}
+
 function toCsv(rows) {
   const headers = ["rowIndex", "caseNumber", "po", "decision", "reason"];
   const lines = [headers.join(",")];
@@ -546,12 +679,70 @@ function summarizeFailureReason(reason) {
   return `${concise.slice(0, 217)}...`;
 }
 
-async function exportFailedRowsToXlsx(rows, outputXlsxPath) {
+export async function exportFailedRowsToXlsx(rows, outputXlsxPath, sourceWorkbook = {}) {
   const normalizedRows = Array.isArray(rows) ? rows : [];
+  const sourceBase64 = String(sourceWorkbook?.fileBase64 || "")
+    .replace(/^data:.*;base64,/, "")
+    .trim();
+  if (sourceBase64) {
+    const workbook = xlsx.read(Buffer.from(sourceBase64, "base64"), {
+      type: "buffer",
+      cellStyles: true,
+      cellNF: true,
+      cellDates: true,
+    });
+    const sheetName = resolveWorksheetName(workbook, sourceWorkbook?.sheetName);
+    const sourceSheet = sheetName ? workbook.Sheets[sheetName] : null;
+    if (sourceSheet?.["!ref"]) {
+      workbook.Sheets[sheetName] = buildFilteredWorksheet(sourceSheet, normalizedRows);
+      xlsx.writeFile(workbook, outputXlsxPath, { cellStyles: true });
+      return;
+    }
+  }
   const worksheet = xlsx.utils.json_to_sheet(normalizedRows);
   const workbook = xlsx.utils.book_new();
   xlsx.utils.book_append_sheet(workbook, worksheet, "Failed Rows");
   xlsx.writeFile(workbook, outputXlsxPath);
+}
+
+function buildFilteredWorksheet(sourceSheet, failedRows) {
+  const sourceRange = xlsx.utils.decode_range(sourceSheet["!ref"]);
+  const headerRow = sourceRange.s.r;
+  const sourceRowNumbers = [
+    headerRow,
+    ...failedRows
+      .map((row) => Number(row?.rowIndex) - 1)
+      .filter((rowNumber) => Number.isInteger(rowNumber) && rowNumber > headerRow),
+  ];
+  const targetSheet = {};
+
+  sourceRowNumbers.forEach((sourceRow, targetRow) => {
+    for (let column = sourceRange.s.c; column <= sourceRange.e.c; column += 1) {
+      const sourceAddress = xlsx.utils.encode_cell({ r: sourceRow, c: column });
+      const sourceCell = sourceSheet[sourceAddress];
+      if (!sourceCell) continue;
+      const targetAddress = xlsx.utils.encode_cell({ r: targetRow, c: column });
+      targetSheet[targetAddress] = cloneWorkbookValue(sourceCell);
+    }
+  });
+
+  targetSheet["!ref"] = xlsx.utils.encode_range({
+    s: { r: 0, c: sourceRange.s.c },
+    e: { r: Math.max(0, sourceRowNumbers.length - 1), c: sourceRange.e.c },
+  });
+  if (sourceSheet["!cols"]) targetSheet["!cols"] = cloneWorkbookValue(sourceSheet["!cols"]);
+  if (sourceSheet["!rows"]) {
+    targetSheet["!rows"] = sourceRowNumbers.map((row) => cloneWorkbookValue(sourceSheet["!rows"][row] || {}));
+  }
+  if (sourceSheet["!autofilter"]) targetSheet["!autofilter"] = { ref: targetSheet["!ref"] };
+  return targetSheet;
+}
+
+function cloneWorkbookValue(value) {
+  if (value == null || typeof value !== "object") return value;
+  return typeof structuredClone === "function"
+    ? structuredClone(value)
+    : JSON.parse(JSON.stringify(value));
 }
 
 function authorize(req, body) {
@@ -662,7 +853,7 @@ function normalizeRunOptions(body) {
     throw error;
   }
 
-  return {
+  const normalized = {
     browser: String(body?.browser || config.browser),
     loginUrl: String(body?.loginUrl || config.loginUrl),
     username,
@@ -670,6 +861,9 @@ function normalizeRunOptions(body) {
     headless: toBoolean(body?.headless, config.headless),
     slowMo: toNumber(body?.slowMo, config.slowMo),
     navigationTimeoutMs: toNumber(body?.navigationTimeoutMs, config.navigationTimeoutMs),
+    taskCenterLoadTimeoutMs: normalizeTaskCenterLoadTimeoutMs(
+      body?.taskCenterLoadTimeoutMs ?? config.taskCenterLoadTimeoutMs
+    ),
     postLoginWaitMs: toNumber(body?.postLoginWaitMs, config.postLoginWaitMs),
     staySignedInAction: String(body?.staySignedInAction || config.staySignedInAction),
     showBrowserProgressOverlay: body?.showBrowserProgressOverlay !== false,
@@ -684,6 +878,11 @@ function normalizeRunOptions(body) {
         : {}),
     },
   };
+  normalized.browserRunContext = createBrowserRunContext(body, {
+    config: normalized,
+    defaultBrowserMode: "local",
+  });
+  return normalized;
 }
 
 async function runLogin(rows, options) {
@@ -698,6 +897,8 @@ async function runLogin(rows, options) {
   let browser;
   let context;
   let page;
+  let browserSession;
+  let authenticatedStorageState = null;
   let runFailed = false;
   const workflowMode = String(options.workflowMode || "task-center-po-decisions");
   const workflowTitle = String(options.workflowLabel || (
@@ -725,11 +926,26 @@ async function runLogin(rows, options) {
   };
 
   try {
-    browser = await engine.launch(browserLaunchOptions);
-    context = await browser.newContext({
-      viewport: null,
+    await closeRetainedBrowserSessions("next-run");
+    browserSession = await createBrowserSession({
+      browserEngines,
+      buildVisibleBrowserLaunchOptions,
+      config: options,
+      contextOptions: { viewport: null },
+      launchOptions,
+      log,
+      purpose: workflowMode,
+      runContext: options.browserRunContext,
     });
-    page = await context.newPage();
+    browser = browserSession.browser;
+    context = browserSession.context;
+    page = browserSession.page;
+    attachActiveRunBrowserSession(options.activeRun, {
+      browser,
+      browserSession,
+      context,
+      page,
+    });
     page.setDefaultTimeout(options.navigationTimeoutMs);
     page.setDefaultNavigationTimeout(options.navigationTimeoutMs);
 
@@ -768,6 +984,9 @@ async function runLogin(rows, options) {
 
     const loginState = await capturePageState(page);
     const loginSuccess = detectLoginSuccess(loginState);
+    if (loginSuccess) {
+      authenticatedStorageState = await context.storageState().catch(() => null);
+    }
 
     let taskCenter = null;
     let workflowResult = null;
@@ -775,7 +994,46 @@ async function runLogin(rows, options) {
       await showRunBadge(`登录完成，正在执行 ${workflowTitle}`, {
         phase: "workflow",
       });
-      workflowResult = await options.afterLogin(page, options);
+      try {
+        workflowResult = await options.afterLogin(page, options);
+      } catch (error) {
+        const canRecoverLocalSession = browserSession?.runContext?.effectiveBrowserMode === "local";
+        if (!canRecoverLocalSession || !isBrowserTargetClosedError(error)) {
+          throw error;
+        }
+        log("The authenticated browser target closed unexpectedly. Recovering once.", {
+          message: error.message || String(error),
+          finalUrl: loginState.url,
+        });
+        const recovered = await recoverAuthenticatedBrowserSession({
+          engine,
+          browser,
+          context,
+          page,
+          browserLaunchOptions,
+          storageState: authenticatedStorageState,
+          startUrl: loginState.url,
+          navigationTimeoutMs: options.navigationTimeoutMs,
+        });
+        browser = recovered.browser;
+        context = recovered.context;
+        page = recovered.page;
+        browserSession = createRecoveredLocalBrowserSession(browserSession, recovered);
+        attachActiveRunBrowserSession(options.activeRun, {
+          browser,
+          browserSession,
+          context,
+          page,
+        });
+        await showRunBadge(`浏览器会话已恢复，正在重新执行 ${workflowTitle}`, {
+          phase: "browser-recovery",
+          recoveryMode: recovered.mode,
+        });
+        workflowResult = await options.afterLogin(page, {
+          ...options,
+          browserRecoveryAttempt: 1,
+        });
+      }
     } else if (loginSuccess && workflowMode !== "login-only") {
       await showRunBadge("登录完成，正在执行 Task Center PO 处理", {
         phase: "task-center",
@@ -789,7 +1047,9 @@ async function runLogin(rows, options) {
 
     const finalState = await capturePageState(page);
     const workflowOk = workflowResult ? workflowResult.ok !== false : true;
-    const finalOk = loginSuccess && workflowOk;
+    const taskCenterOk = !taskCenter || Number(taskCenter.failedRowCount || 0) === 0;
+    const finalOk = loginSuccess && workflowOk && taskCenterOk;
+    runFailed = !finalOk;
     await showRunBadge(
       finalOk ? `${workflowTitle} 已完成` : `${workflowTitle} 未完成，已记录状态`,
       {
@@ -813,9 +1073,12 @@ async function runLogin(rows, options) {
       workflowResult,
       workflowMode,
       workflowLabel: options.workflowLabel || "",
-      message: loginSuccess
-        ? options.successMessage || "Microsoft login completed successfully."
-        : "Microsoft login did not reach a confirmed signed-in state.",
+      effectiveBrowserMode: browserSession?.runContext?.effectiveBrowserMode || "",
+      message: !loginSuccess
+        ? loginFailureMessage(finalState)
+        : !taskCenterOk
+          ? `Task Center completed with ${taskCenter.failedRowCount} failed rows; successful Cases were checkpointed.`
+          : options.successMessage || "Microsoft login completed successfully.",
     };
   } catch (error) {
     runFailed = true;
@@ -841,21 +1104,86 @@ async function runLogin(rows, options) {
       message: error.message || "Login run failed.",
     };
   } finally {
+    let retained = false;
     if (runFailed) {
       const keepOpenMs = Math.max(0, Number(options.keepBrowserOpenOnErrorMs || 0));
-      if (keepOpenMs > 0 && !isPageClosed(page)) {
+      const isLocalBrowser = browserSession?.runContext?.effectiveBrowserMode === "local";
+      if (keepOpenMs > 0 && isLocalBrowser && !isPageClosed(page) && isBrowserConnected(browser)) {
         await page.bringToFront().catch(() => {});
-        log("Keeping browser open after error for inspection.", {
-          keepOpenMs,
+        retained = retainFailedBrowserSession({ browser, context, page });
+        log("Browser retained after error until the user closes it or starts the next run.", {
           currentUrl: page?.url?.() || "",
           currentTitle: await safeTitle(page),
         });
-        await pageWait(page, keepOpenMs);
       }
     }
-    await context?.close().catch(() => {});
-    await browser?.close().catch(() => {});
+    if (!retained) {
+      if (browserSession) {
+        await browserSession.close().catch(() => {});
+      } else {
+        await context?.close().catch(() => {});
+        await browser?.close().catch(() => {});
+      }
+    }
   }
+}
+
+function createRecoveredLocalBrowserSession(previousSession, recovered) {
+  return {
+    ...(previousSession || {}),
+    browser: recovered.browser,
+    context: recovered.context,
+    page: recovered.page,
+    canCreatePages: true,
+    singlePage: false,
+    runContext: {
+      ...(previousSession?.runContext || {}),
+      effectiveBrowserMode: "local",
+      singlePage: false,
+    },
+    async close() {
+      await recovered.context?.close().catch(() => {});
+      await recovered.browser?.close().catch(() => {});
+    },
+  };
+}
+
+function isBrowserConnected(browser) {
+  try {
+    return Boolean(browser?.isConnected?.());
+  } catch {
+    return false;
+  }
+}
+
+function retainFailedBrowserSession({ browser, context, page }) {
+  if (!browser || !context || isPageClosed(page)) {
+    return false;
+  }
+  const retainedSession = {
+    browser,
+    context,
+    page,
+    async close() {
+      await context.close().catch(() => {});
+      await browser.close().catch(() => {});
+    },
+  };
+  retainedBrowserSessions.add(retainedSession);
+  browser.once?.("disconnected", () => {
+    retainedBrowserSessions.delete(retainedSession);
+  });
+  return true;
+}
+
+async function closeRetainedBrowserSessions(reason) {
+  const sessions = Array.from(retainedBrowserSessions);
+  retainedBrowserSessions.clear();
+  if (!sessions.length) {
+    return;
+  }
+  log("Closing retained browser sessions.", { reason, count: sessions.length });
+  await Promise.allSettled(sessions.map((session) => session.close?.()));
 }
 
 async function fillMicrosoftLogin(page, username, password, options) {
@@ -867,6 +1195,16 @@ async function fillMicrosoftLogin(page, username, password, options) {
   ];
   const microsoftEmailSelectors = ["input[name='loginfmt']"];
   const microsoftPasswordSelectors = ["input[name='passwd']"];
+  const microsoftAccountPickerSelectors = [
+    "#tilesHolder",
+    "#otherTile",
+    "text=Pick an account",
+    "text=Use another account",
+    "text=选择帐户",
+    "text=选择账户",
+    "text=使用其他帐户",
+    "text=使用其他账户",
+  ];
   const adidasEmailSelectors = [
     "input[type='email']",
     "input[placeholder*='example.com']",
@@ -889,9 +1227,11 @@ async function fillMicrosoftLogin(page, username, password, options) {
     "#idRichContext_DisplaySign",
     "#KmsiDescription",
     "#idBtn_Back",
+    ...microsoftAccountPickerSelectors,
     ...signedInSelectors,
   ], options.navigationTimeoutMs);
 
+  await selectMicrosoftAccountIfPresent(page, username, options);
   await handleStaySignedInPrompt(page, options);
 
   if (
@@ -919,6 +1259,7 @@ async function fillMicrosoftLogin(page, username, password, options) {
   }
 
   await page.waitForLoadState("domcontentloaded").catch(() => {});
+  await selectMicrosoftAccountIfPresent(page, username, options);
   await waitForAny(page, [
     "input[name='passwd']",
     ...adidasPasswordSelectors,
@@ -973,6 +1314,65 @@ async function fillMicrosoftLogin(page, username, password, options) {
       ]))
     );
   }, Math.min(options.navigationTimeoutMs, 12000), 250).catch(() => {});
+}
+
+async function selectMicrosoftAccountIfPresent(page, username, options) {
+  const pickerVisible = await anyVisible(page, [
+    "#tilesHolder",
+    "#otherTile",
+    "text=Pick an account",
+    "text=Use another account",
+    "text=选择帐户",
+    "text=选择账户",
+    "text=使用其他帐户",
+    "text=使用其他账户",
+  ]);
+  if (!pickerVisible) {
+    return false;
+  }
+
+  const accountText = page.getByText(username, { exact: false }).first();
+  if (await accountText.isVisible().catch(() => false)) {
+    const accountButton = accountText.locator("xpath=ancestor::*[@role='button'][1]");
+    if (await accountButton.count().catch(() => 0)) {
+      await accountButton.click();
+    } else {
+      await accountText.click();
+    }
+    await page.waitForLoadState("domcontentloaded").catch(() => {});
+    await pageWait(page, Math.min(options.navigationTimeoutMs, 800));
+    return true;
+  }
+
+  let selectedOther = false;
+  try {
+    await clickFirstVisible(page, [
+      "#otherTile",
+      "[data-test-id='otherTile']",
+      "text=Use another account",
+      "text=使用其他帐户",
+      "text=使用其他账户",
+    ]);
+    selectedOther = true;
+  } catch {
+    throw new Error("Microsoft 登录页正在等待选择账号，但当前账号档案不在可选列表中。请在右侧浏览器选择正确账号或更新 TOS 账号档案。");
+  }
+  if (selectedOther) {
+    await page.waitForLoadState("domcontentloaded").catch(() => {});
+    await pageWait(page, Math.min(options.navigationTimeoutMs, 800));
+  }
+  return selectedOther;
+}
+
+function loginFailureMessage(pageState = {}) {
+  const finalUrl = String(pageState.url || "");
+  if (/\/oauth_error(?:[/?#]|$)/i.test(finalUrl)) {
+    return "SAP BTP 拒绝了当前 Microsoft 账号的 OAuth 登录。请确认该账号已获 SAP BTP 访问权限，或在 TOS 账号档案中选择正确账号后重试。";
+  }
+  if (String(pageState.visibleError || "").trim()) {
+    return `Microsoft / SAP 登录未完成：${String(pageState.visibleError).trim()}`;
+  }
+  return "Microsoft / SAP 登录未到达确认成功状态，请在右侧浏览器检查账号选择或验证提示。";
 }
 
 async function handleStaySignedInPrompt(page, options) {
@@ -1099,7 +1499,7 @@ function detectLoginSuccess(pageState) {
 async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async () => {}) {
   const caseEntries = rows
     .map((row, index) => ({
-      rowIndex: index + 2,
+      rowIndex: resolveSourceRowIndex(row, index),
       caseNumber: String(row?.["Case Number"] ?? "").trim(),
       po: normalizePoValue(row?.["PO"]),
       decision: normalizeDecisionValue(row?.["Decision"]),
@@ -1111,25 +1511,18 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
     throw new Error("No complete rows with 'Case Number', 'PO', and 'Decision' were found in the uploaded Excel data.");
   }
 
-  const caseGroups = [];
-  const groupedEntries = new Map();
-  for (const entry of caseEntries) {
-    if (!groupedEntries.has(entry.caseNumber)) {
-      groupedEntries.set(entry.caseNumber, []);
-      caseGroups.push({
-        caseNumber: entry.caseNumber,
-        entries: groupedEntries.get(entry.caseNumber),
-      });
-    }
-    groupedEntries.get(entry.caseNumber).push(entry);
-  }
+  const caseGroups = groupPoDecisionEntries(caseEntries);
+  const checkpointContext = await loadPoDecisionBatchCheckpoint(caseEntries);
 
   await showRunBadge("正在打开 Task Center", {
     phase: "open-task-center",
     totalCount: caseEntries.length,
   });
-  await openTaskCenter(page, options.navigationTimeoutMs);
-  const selectedTaskTypes = await configureTaskCenterFilter(page);
+  const taskCenterLoadTimeoutMs = normalizeTaskCenterLoadTimeoutMs(
+    options.taskCenterLoadTimeoutMs
+  );
+  await openTaskCenter(page, taskCenterLoadTimeoutMs);
+  const selectedTaskTypes = await configureTaskCenterFilter(page, taskCenterLoadTimeoutMs);
   await showRunBadge("Task Center 已就绪，正在准备搜索 Case", {
     phase: "task-center-ready",
     totalCount: caseEntries.length,
@@ -1139,8 +1532,41 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
   const searchedCases = [];
   let completedRowCount = 0;
   let failedRowCount = 0;
+  let resumedCaseCount = 0;
   for (let index = 0; index < caseGroups.length; index += 1) {
     const group = caseGroups[index];
+    const caseSignature = createPoDecisionCaseSignature(group, resolvePoDecisionUiValue);
+    const completedCheckpoint = checkpointContext.state.completedCases?.[group.caseNumber];
+    if (completedCheckpoint?.signature === caseSignature) {
+      completedRowCount += group.entries.length;
+      resumedCaseCount += 1;
+      searchedCases.push({
+        caseNumber: group.caseNumber,
+        resumedFromCheckpoint: true,
+        rowResults: group.entries.map((entry) => ({
+          rowIndex: entry.rowIndex,
+          po: entry.po,
+          decision: entry.decision,
+          ok: true,
+          resumedFromCheckpoint: true,
+        })),
+        saveResult: {
+          clicked: false,
+          skipped: true,
+          verified: true,
+          reason: "Case was already saved in a previous attempt for the same workbook fingerprint.",
+          completedAt: completedCheckpoint.completedAt,
+        },
+      });
+      await showRunBadge(`已从检查点跳过 Case ${group.caseNumber}`, {
+        phase: "case-resumed",
+        caseNumber: group.caseNumber,
+        currentCount: index + 1,
+        totalCount: caseGroups.length,
+        completedCount: completedRowCount,
+      });
+      continue;
+    }
     await showRunBadge(`正在搜索 Case ${group.caseNumber}`, {
       phase: "case-search",
       caseNumber: group.caseNumber,
@@ -1251,16 +1677,19 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
       });
     }
 
-    const hasFailedRows = rowResults.some((rowResult) => !rowResult.ok);
+    let caseHasFailures = rowResults.some((rowResult) => !rowResult.ok);
+    let caseFailureReason = caseHasFailures
+      ? `Case Number ${group.caseNumber} has failed PO rows, so Save was skipped.`
+      : "";
     let saveResult = {
       clicked: false,
       skipped: true,
-      reason: hasFailedRows
-        ? `Case Number ${group.caseNumber} has failed PO rows, so Save was skipped.`
+      reason: caseHasFailures
+        ? caseFailureReason
         : "No PO rows were processed for this Case Number.",
     };
 
-    if (!hasFailedRows && rowResults.length > 0) {
+    if (!caseHasFailures && rowResults.length > 0) {
       await showAutomationBadge(openInAppRun.appPage, {
         title: "SAP BTP PO Decision 自动化",
         message: `Case ${group.caseNumber} 已处理，正在 Save`,
@@ -1272,8 +1701,23 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
           totalCount: caseEntries.length,
         },
       });
-      saveResult = await saveOpenInAppChanges(openInAppRun.appPage, options.navigationTimeoutMs);
-      await showAutomationBadge(openInAppRun.appPage, {
+      try {
+        saveResult = await saveOpenInAppChanges(openInAppRun.appPage, options.navigationTimeoutMs);
+        if (!saveResult.verified) {
+          throw new Error(`Case ${group.caseNumber} Save did not reach a verified state.`);
+        }
+        await persistPoDecisionCaseCheckpoint(checkpointContext, group, saveResult);
+      } catch (error) {
+        caseHasFailures = true;
+        caseFailureReason = error.message || `Case ${group.caseNumber} Save failed.`;
+        saveResult = {
+          clicked: true,
+          verified: false,
+          error: caseFailureReason,
+        };
+      }
+      if (!caseHasFailures) {
+        await showAutomationBadge(openInAppRun.appPage, {
         title: "SAP BTP PO Decision 自动化",
         message: `Case ${group.caseNumber} 已 Save`,
         details: {
@@ -1283,6 +1727,24 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
           failedCount: failedRowCount,
           totalCount: caseEntries.length,
         },
+        });
+      }
+    }
+
+    if (caseHasFailures) {
+      const uncommittedRows = rowResults.filter((rowResult) => rowResult.ok);
+      for (const rowResult of uncommittedRows) {
+        rowResult.selectionVerified = true;
+        rowResult.ok = false;
+        rowResult.error = caseFailureReason ||
+          `Case Number ${group.caseNumber} was not saved because another PO row failed.`;
+      }
+      completedRowCount -= uncommittedRows.length;
+      failedRowCount += uncommittedRows.length;
+      log("Case was not durably saved; all rows in the Case are marked failed.", {
+        caseNumber: group.caseNumber,
+        error: caseFailureReason,
+        affectedRowCount: rowResults.length,
       });
     }
 
@@ -1293,21 +1755,8 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
       saveResult,
     });
 
-    if (hasFailedRows) {
-      const failedRows = rowResults
-        .filter((rowResult) => !rowResult.ok)
-        .map((rowResult) => ({
-          rowIndex: rowResult.rowIndex,
-          po: rowResult.po,
-          decision: rowResult.decision,
-          error: rowResult.error,
-        }))
-        .slice(0, 3);
-      throw new Error(`Case Number ${group.caseNumber} was not fully processed, so Save was not clicked. Failed rows: ${JSON.stringify(failedRows)}`);
-    }
-
     if (index < caseGroups.length - 1) {
-      await restoreTaskCenterAfterOpen(page, openInAppRun, taskCenterUrl, options.navigationTimeoutMs);
+      await restoreTaskCenterAfterOpen(page, openInAppRun, taskCenterUrl, taskCenterLoadTimeoutMs);
     }
   }
 
@@ -1318,6 +1767,9 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
     currentCount: completedRowCount + failedRowCount,
     totalCount: caseEntries.length,
   });
+  if (failedRowCount === 0) {
+    await clearPoDecisionBatchCheckpoint(checkpointContext);
+  }
 
   return {
     taskCenterOpened: true,
@@ -1326,9 +1778,52 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
     searchedCaseGroupCount: caseGroups.length,
     completedRowCount,
     failedRowCount,
+    resumedCaseCount,
+    checkpointPath: checkpointContext.filePath,
+    checkpointRetained: failedRowCount > 0,
     searchedCases,
     finalTaskCenterUrl: page.url(),
   };
+}
+
+async function loadPoDecisionBatchCheckpoint(caseEntries) {
+  const fingerprint = createPoDecisionBatchFingerprint(caseEntries, resolvePoDecisionUiValue);
+  const filePath = path.join(
+    artifactsDir,
+    `sap-btp-po-decisions-checkpoint-${fingerprint.slice(0, 20)}.json`
+  );
+  const loaded = await readJsonIfExists(filePath, null).catch(() => null);
+  const valid = isPoDecisionCheckpointStateValid(loaded, fingerprint);
+  const state = valid
+    ? loaded
+    : createPoDecisionCheckpointState(caseEntries, resolvePoDecisionUiValue);
+  return { filePath, fingerprint, state, resumed: Boolean(valid) };
+}
+
+async function persistPoDecisionCaseCheckpoint(context, group, saveResult) {
+  markPoDecisionCaseCheckpointComplete(
+    context.state,
+    group,
+    saveResult.verificationMode,
+    resolvePoDecisionUiValue
+  );
+  await mkdir(path.dirname(context.filePath), { recursive: true });
+  const temporaryPath = `${context.filePath}.tmp-${process.pid}`;
+  await writeFile(temporaryPath, JSON.stringify(context.state, null, 2), "utf8");
+  await rename(temporaryPath, context.filePath);
+  log("Persisted PO decision Case checkpoint.", {
+    caseNumber: group.caseNumber,
+    completedCaseCount: Object.keys(context.state.completedCases).length,
+    checkpointPath: context.filePath,
+  });
+}
+
+async function clearPoDecisionBatchCheckpoint(context) {
+  await unlink(context.filePath).catch((error) => {
+    if (error?.code !== "ENOENT") {
+      throw error;
+    }
+  });
 }
 
 async function openTaskCenter(page, timeoutMs) {
@@ -1457,27 +1952,15 @@ async function runLaunchpadTileByText(page, label, click) {
   return false;
 }
 
-async function configureTaskCenterFilter(page) {
-  const filterArrowSelectors = [
-    "#application-taskcenter-display-component---worklist--taskDefinitionFilter-arrow",
-    "[id$='taskDefinitionFilter-arrow']",
-    "[id*='taskDefinitionFilter-arrow']",
-    "[id*='taskDefinitionFilter'] .sapMInputBaseIcon",
-  ];
-  const filterFieldSelectors = [
-    "#application-taskcenter-display-component---worklist--taskDefinitionFilter",
-    "#application-taskcenter-display-component---worklist--taskDefinitionFilter-inner",
-    "[id$='taskDefinitionFilter']",
-    "[id$='taskDefinitionFilter-inner']",
-    "[id*='taskDefinitionFilter'] input[role='combobox']",
-    "input[name='taskDefinition']",
-  ];
+async function configureTaskCenterFilter(page, timeoutMs) {
   const searchInputSelectors = [
     "#application-taskcenter-display-component---inboxTable--searchField-I",
     "[id$='searchField-I']",
     "[id*='inboxTable--searchField-I']",
     "input[type='search'][placeholder*='Task Title']",
     "input[type='search'][aria-label*='Task Title']",
+    "input[placeholder*='Task Title']",
+    "input[aria-label*='Task Title']",
   ];
   const goButtonSelectors = [
     "#application-taskcenter-display-component---worklist--filterBar-btnGo",
@@ -1486,17 +1969,21 @@ async function configureTaskCenterFilter(page) {
   ];
 
   try {
-    await waitForAny(page, [...filterArrowSelectors, ...filterFieldSelectors, ...searchInputSelectors], 60000);
+    await waitForTaskCenterControls(
+      page,
+      [...TASK_TYPE_FILTER_ARROW_SELECTORS, ...TASK_TYPE_FILTER_FIELD_SELECTORS],
+      timeoutMs
+    );
   } catch (error) {
     const debugInfo = await collectTaskCenterDebug(page);
     error.message = `${error.message}. Debug: ${JSON.stringify(debugInfo)}`;
     throw error;
   }
 
-  if (await anyVisible(page, filterArrowSelectors)) {
-    await clickFirstVisible(page, filterArrowSelectors);
-  } else if (await anyVisible(page, filterFieldSelectors)) {
-    const filterFieldTarget = await firstVisibleTarget(page, filterFieldSelectors);
+  if (await anyVisible(page, TASK_TYPE_FILTER_ARROW_SELECTORS)) {
+    await clickFirstVisible(page, TASK_TYPE_FILTER_ARROW_SELECTORS);
+  } else if (await anyVisible(page, TASK_TYPE_FILTER_FIELD_SELECTORS)) {
+    const filterFieldTarget = await firstVisibleTarget(page, TASK_TYPE_FILTER_FIELD_SELECTORS);
     await resolveMatchLocator(filterFieldTarget).click();
     await page.keyboard.press("Alt+ArrowDown").catch(() => {});
   } else {
@@ -1504,7 +1991,7 @@ async function configureTaskCenterFilter(page) {
     throw new Error(`Task definition filter field did not become visible. Debug: ${JSON.stringify(debugInfo)}`);
   }
 
-  const selectedTaskTypes = await selectTaskTypeOptions(page);
+  const selectedTaskTypes = await selectTaskTypeOptions(page, timeoutMs);
 
   await page.keyboard.press("Escape").catch(() => {});
   if (await anyVisible(page, goButtonSelectors)) {
@@ -1520,45 +2007,55 @@ async function configureTaskCenterFilter(page) {
   return selectedTaskTypes;
 }
 
-async function selectTaskTypeOptions(page) {
+async function selectTaskTypeOptions(page, timeoutMs) {
   const popupListSelectors = [
     "#application-taskcenter-display-component---worklist--taskDefinitionFilter-popup-list-listUl",
     "[id$='taskDefinitionFilter-popup-list-listUl']",
     "ul[role='listbox'][aria-multiselectable='true'].sapMListUl",
   ];
-  const preferredOptionGroups = [
-    ["Proceed with Request"],
-    ["Review Sub-Ticket Resolution"],
-  ];
 
-  await openTaskTypePopup(page, popupListSelectors);
+  await openTaskTypePopup(page, popupListSelectors, timeoutMs);
+  const optionTexts = await collectVisibleTaskTypeOptionTexts(page);
+  const selectionPlan = buildPoDecisionTaskTypeSelectionPlan(optionTexts);
+  if (!selectionPlan.select.length || !selectionPlan.deselect.length) {
+    const debugInfo = await collectTaskTypeDebug(page);
+    throw new Error(
+      `Task Type options did not include the expected selection set and excluded type ` +
+      `${PO_DECISION_EXCLUDED_TASK_TYPE}. Plan: ${JSON.stringify(selectionPlan)}. ` +
+      `Debug: ${JSON.stringify(debugInfo)}`
+    );
+  }
 
-  let selectedOptionTexts = [];
-  try {
-    for (const optionGroup of preferredOptionGroups) {
-      const selectedOptionText = await selectPreferredTaskTypeOption(page, optionGroup);
-      selectedOptionTexts.push(selectedOptionText);
-    }
-  } catch (error) {
-    log("Falling back to the last two Task Type options.", {
-      reason: error.message,
-    });
-    selectedOptionTexts = await selectLastTaskTypeOptions(page, 2);
+  for (const optionText of selectionPlan.select) {
+    await setTaskTypeOptionSelectedByText(page, optionText, true, timeoutMs);
+  }
+  for (const optionText of selectionPlan.deselect) {
+    await setTaskTypeOptionSelectedByText(page, optionText, false, timeoutMs);
   }
 
   const verification = [];
-  for (const optionText of selectedOptionTexts) {
-    verification.push({
-      optionText,
-      selected: await isTaskTypeOptionSelectedByText(page, optionText),
-    });
+  for (const optionText of [...selectionPlan.select, ...selectionPlan.deselect]) {
+    const expectedSelected = selectionPlan.select.includes(optionText);
+    const selected = await isTaskTypeOptionSelectedByText(page, optionText);
+    verification.push({ optionText, expectedSelected, selected });
+  }
+  const mismatches = verification.filter(
+    (item) => item.selected !== item.expectedSelected
+  );
+  if (mismatches.length > 0) {
+    const debugInfo = await collectTaskTypeDebug(page);
+    throw new Error(
+      `Task Type selection verification failed. Mismatches: ${JSON.stringify(mismatches)}. ` +
+      `Debug: ${JSON.stringify(debugInfo)}`
+    );
   }
 
-  if (verification.every((item) => item.selected)) {
-  return verification.filter((item) => item.selected).map((item) => item.optionText);
-}
-
-throw new Error(`Not all Task Type options were selected. Verification: ${JSON.stringify(verification)}`);
+  log("Configured Task Type options except the excluded cancellation type.", {
+    selectedTaskTypes: selectionPlan.select,
+    excludedTaskTypes: selectionPlan.deselect,
+    ignoredTaskTypes: selectionPlan.ignored,
+  });
+  return selectionPlan.select;
 }
 
 async function selectPreferredTaskTypeOption(page, optionTexts) {
@@ -1649,6 +2146,7 @@ async function openInAppFromSearchResults(page, caseNumber, timeoutMs) {
 
   await resolvedOpen.appPage.waitForLoadState("domcontentloaded", { timeout: timeoutMs }).catch(() => {});
   await waitForOpenInAppReady(resolvedOpen.appPage, timeoutMs);
+  const claimResult = await claimTaskIfAvailable(resolvedOpen.appPage, timeoutMs);
   await showAutomationBadge(resolvedOpen.appPage, {
     title: "SAP BTP PO Decision 自动化",
     message: `Case ${caseNumber} 的 Open in App 页面已打开`,
@@ -1666,6 +2164,7 @@ async function openInAppFromSearchResults(page, caseNumber, timeoutMs) {
       finalUrl: resolvedOpen.appPage.url(),
       title: await safeTitle(resolvedOpen.appPage),
       pageTextSnippet: await readBodySnippet(resolvedOpen.appPage),
+      claim: claimResult,
     };
     return {
       summary,
@@ -1682,12 +2181,86 @@ async function openInAppFromSearchResults(page, caseNumber, timeoutMs) {
     finalUrl: resolvedOpen.appPage.url(),
     title: await safeTitle(resolvedOpen.appPage),
     pageTextSnippet: await readBodySnippet(resolvedOpen.appPage),
+    claim: claimResult,
   };
   return {
     summary,
     appPage: resolvedOpen.appPage,
     openedIn,
   };
+}
+
+async function claimTaskIfAvailable(page, timeoutMs) {
+  const claimSelectors = [
+    "button:has(bdi:text-is(\"Claim\"))",
+    "button:has-text(\"Claim\")",
+  ];
+  const releaseSelectors = [
+    "button:has(bdi:text-is(\"Release\"))",
+    "button:has-text(\"Release\")",
+  ];
+  const footerReadySelectors = [
+    "button:has(bdi:text-is(\"Save\"))",
+    "button:has(bdi:text-is(\"Resolve\"))",
+    "button:has(bdi:text-is(\"Reject\"))",
+  ];
+  let claimTarget = null;
+  await waitFor(async () => {
+    claimTarget = await findExactVisibleTextTarget(page, claimSelectors, "Claim");
+    if (claimTarget) {
+      return true;
+    }
+    return await anyVisible(page, releaseSelectors) || await anyVisible(page, footerReadySelectors);
+  }, Math.min(timeoutMs, 15000), 250).catch(() => {});
+  claimTarget = claimTarget || await findExactVisibleTextTarget(page, claimSelectors, "Claim");
+  if (!claimTarget) {
+    log("Claim button was not present after the task footer became ready.", { url: page.url() });
+    return {
+      clicked: false,
+      reason: "Claim button was not visible; task is already claimed or does not require claiming.",
+    };
+  }
+
+  const claimButton = resolveMatchLocator(claimTarget);
+  if (!await claimButton.isEnabled().catch(() => true)) {
+    throw new Error("Claim button is visible but disabled; PO decision editing cannot start.");
+  }
+
+  log("Claiming task before editing PO decisions.", { url: page.url() });
+  await claimButton.click();
+  await waitForNoBlockingLayer(page, Math.min(timeoutMs, 15000)).catch(() => {});
+  const claimed = await waitFor(async () => {
+    const stillVisible = Boolean(await findExactVisibleTextTarget(page, claimSelectors, "Claim"));
+    return !stillVisible || await anyVisible(page, releaseSelectors);
+  }, Math.min(timeoutMs, 15000), 250).then(() => true).catch(() => false);
+
+  if (!claimed) {
+    throw new Error("Claim click did not transition the task into an editable state.");
+  }
+  await pageWait(page, 600);
+  log("Task claimed; PO decision editing is enabled.", { url: page.url() });
+  return { clicked: true };
+}
+
+async function findExactVisibleTextTarget(page, selectors, expectedText) {
+  const normalizedExpected = normalizeSnippet(expectedText, 120).toLowerCase();
+  for (const target of listSearchTargets(page)) {
+    for (const selector of selectors) {
+      const candidates = target.locator(selector);
+      const count = await candidates.count().catch(() => 0);
+      for (let index = 0; index < Math.min(count, 40); index += 1) {
+        const candidate = candidates.nth(index);
+        if (!await candidate.isVisible().catch(() => false)) {
+          continue;
+        }
+        const text = normalizeSnippet(await candidate.innerText().catch(() => ""), 120).toLowerCase();
+        if (text === normalizedExpected) {
+          return { target, selector, locator: candidate };
+        }
+      }
+    }
+  }
+  return null;
 }
 
 async function waitForOpenInAppTarget(page, beforePages, beforeUrl, timeoutMs) {
@@ -1764,7 +2337,7 @@ async function restoreTaskCenterAfterOpen(page, openInAppRun, taskCenterUrl, tim
       await popupPage.close().catch(() => {});
     }
     await page.bringToFront().catch(() => {});
-    await waitForTaskCenterReady(page, Math.min(timeoutMs, 10000)).catch(() => {});
+    await waitForTaskCenterReady(page, timeoutMs).catch(() => {});
     await showAutomationBadge(page, {
       title: "SAP BTP PO Decision 自动化",
       message: "已回到 Task Center，继续处理下一组 Case",
@@ -1776,7 +2349,7 @@ async function restoreTaskCenterAfterOpen(page, openInAppRun, taskCenterUrl, tim
   }
 
   if (page.url().includes("taskcenter-display")) {
-    await waitForTaskCenterReady(page, Math.min(timeoutMs, 10000)).catch(() => {});
+    await waitForTaskCenterReady(page, timeoutMs).catch(() => {});
     await showAutomationBadge(page, {
       title: "SAP BTP PO Decision 自动化",
       message: "Task Center 已就绪，继续处理下一组 Case",
@@ -1792,7 +2365,7 @@ async function restoreTaskCenterAfterOpen(page, openInAppRun, taskCenterUrl, tim
     timeout: timeoutMs,
   });
   await waitForTaskCenterReady(page, timeoutMs);
-  await configureTaskCenterFilter(page);
+  await configureTaskCenterFilter(page, timeoutMs);
   await showAutomationBadge(page, {
     title: "SAP BTP PO Decision 自动化",
     message: "已重新打开 Task Center，继续处理下一组 Case",
@@ -1861,26 +2434,106 @@ async function orderCaseGroupEntriesByVisiblePoSequence(appPage, entries) {
 
 async function saveOpenInAppChanges(appPage, timeoutMs) {
   const saveSelectors = [
-    "#__button29",
+    "button:has(bdi:text-is('Save'))",
     "button:has-text('Save')",
-    "[data-ui5-accesskey='s']",
   ];
 
-  await waitForAny(appPage, saveSelectors, Math.min(timeoutMs, 15000));
-  const saveTarget = await firstVisibleTarget(appPage, saveSelectors);
+  let saveTarget = null;
+  await waitFor(async () => {
+    saveTarget = await findExactVisibleTextTarget(appPage, saveSelectors, "Save");
+    return Boolean(saveTarget);
+  }, Math.min(timeoutMs, 15000), 250);
   if (!saveTarget) {
     throw new Error("Save button did not become visible after processing the current Case Number.");
   }
 
   const saveButton = resolveMatchLocator(saveTarget);
-  await saveButton.click();
-  await pageWait(appPage, 900);
+  if (!await saveButton.isEnabled().catch(() => true)) {
+    throw new Error("Save button is visible but disabled after processing the current Case Number.");
+  }
+  await waitForNoBlockingLayer(appPage, Math.min(timeoutMs, 15000));
+  const mutationResponses = [];
+  const onResponse = (response) => {
+    const method = String(response.request()?.method?.() || "GET").toUpperCase();
+    if (!["POST", "PUT", "PATCH", "MERGE", "DELETE"].includes(method)) {
+      return;
+    }
+    const responseUrl = String(response.url?.() || "");
+    if (/telemetry|logging|analytics|beacon/i.test(responseUrl)) {
+      return;
+    }
+    let pathName = responseUrl;
+    try {
+      pathName = new URL(responseUrl).pathname;
+    } catch {
+      // Keep the original URL only when it cannot be parsed.
+    }
+    mutationResponses.push({
+      method,
+      status: Number(response.status?.() || 0),
+      ok: Boolean(response.ok?.()),
+      path: pathName.slice(0, 300),
+    });
+  };
+  appPage.on("response", onResponse);
+  try {
+    await saveButton.click();
+    await waitFor(() => mutationResponses.length > 0, Math.min(timeoutMs, 10000), 100).catch(() => {});
+    await waitForNoBlockingLayer(appPage, Math.min(timeoutMs, 30000));
+    await pageWait(appPage, 500);
+  } finally {
+    appPage.off("response", onResponse);
+  }
+
+  const failedMutations = mutationResponses.filter((response) => !response.ok || response.status >= 400);
+  if (failedMutations.length > 0) {
+    throw new Error(`Save returned failed mutation responses: ${JSON.stringify(failedMutations)}`);
+  }
+  const visibleMessage = await collectVisibleSaveMessage(appPage);
+  if (visibleMessage.error) {
+    throw new Error(`Save displayed an error: ${visibleMessage.error}`);
+  }
+  if (mutationResponses.length === 0 && !visibleMessage.success) {
+    throw new Error("Save was clicked but no successful mutation response or success message was observed.");
+  }
 
   return {
     clicked: true,
+    verified: true,
+    verificationMode: mutationResponses.length > 0 ? "network-mutation" : "visible-success-message",
     label: await saveButton.innerText().catch(() => "Save"),
+    mutationResponses,
+    successMessage: visibleMessage.success,
     pageUrlAfterSave: appPage.url(),
   };
+}
+
+async function collectVisibleSaveMessage(page) {
+  const selectors = [
+    ".sapMMessageToast",
+    ".sapMMsgStrip",
+    ".sapMDialog",
+    "[role='alert']",
+    "[role='status']",
+  ];
+  const messages = [];
+  for (const target of listSearchTargets(page)) {
+    const locators = target.locator(selectors.join(", "));
+    const count = await locators.count().catch(() => 0);
+    for (let index = 0; index < Math.min(count, 20); index += 1) {
+      const locator = locators.nth(index);
+      if (!await locator.isVisible().catch(() => false)) {
+        continue;
+      }
+      const text = normalizeSnippet(await locator.innerText().catch(() => ""), 300);
+      if (text && !messages.includes(text)) {
+        messages.push(text);
+      }
+    }
+  }
+  const error = messages.find((message) => /error|failed|failure|unable|could not|cannot|失败|错误/i.test(message)) || "";
+  const success = messages.find((message) => /saved|success|completed|updated|已保存|成功|完成/i.test(message)) || "";
+  return { error, success, messages };
 }
 
 async function processPoEntryWithRecovery(page, openInAppRun, caseNumber, entry, timeoutMs, options = {}) {
@@ -1975,6 +2628,7 @@ async function waitForPoTableData(page, timeoutMs) {
 async function applyPoDecisionInApp(appPage, entry, timeoutMs, options = {}) {
   const po = entry.po;
   const decision = entry.decision;
+  const uiDecision = resolvePoDecisionUiValue(decision);
   const tableSelectors = [
     "tr[role='row'][aria-level='1']",
     "[id*='table-rows-row0']",
@@ -2018,72 +2672,183 @@ async function applyPoDecisionInApp(appPage, entry, timeoutMs, options = {}) {
   }, 10000, 250);
   await pageWait(appPage, 250);
 
-  const childRow = await waitForChildRow(appPage, parentRow, po, 12000);
-  if (!childRow) {
+  if (!initialPoDecisionElementMapCaptured) {
+    await captureAndPersistPoDecisionElementMap(appPage, po, "initial").catch(() => {});
+    initialPoDecisionElementMapCaptured = true;
+  }
+
+  const editor = await waitForPoDecisionEditor(appPage, po, 12000);
+  if (!editor) {
+    const elementMapPath = await captureAndPersistPoDecisionElementMap(appPage, po, "editor-not-found").catch(() => "");
     const preview = await collectAppTablePreview(appPage);
-    throw new Error(`Expanded child row was not found for PO ${po}. Preview: ${JSON.stringify(preview)}`);
-  }
-
-  const decisionCell = childRow.locator("td[data-sap-ui-colid*='decision_ID']").first();
-  const decisionInput = decisionCell.locator("input[role='combobox']").first();
-  const decisionArrow = decisionCell.locator("span[role='button'][aria-label='Select Options']").first();
-  await decisionArrow.click();
-
-  const optionSelectors = [
-    `li[role='option']:has-text("${decision}")`,
-    `li.sapMComboBoxBaseNonInteractiveItem:has-text("${decision}")`,
-    `span[aria-live='polite']:text-is("${decision}")`,
-  ];
-  let optionTarget = null;
-  try {
-    await waitForAny(appPage, optionSelectors, 1500);
-    optionTarget = await firstVisibleTarget(appPage, optionSelectors);
-  } catch {
-    optionTarget = null;
-  }
-
-  if (optionTarget) {
-    const optionRoot = await resolveOptionRoot(
-      optionTarget.target,
-      optionTarget.selector,
-      resolveMatchLocator(optionTarget)
+    throw new Error(
+      `No enabled Feedback/Decision editor was found in any visible row for PO ${po}. ` +
+      `Element map: ${elementMapPath || "not written"}. Preview: ${JSON.stringify(preview)}`
     );
-    await optionRoot.click();
-  } else {
+  }
+
+  const { row: decisionRow, decisionCell, decisionInput, decisionArrow } = editor;
+  if (await decisionArrow.isVisible().catch(() => false)) {
+    await decisionArrow.click();
+  } else if (await decisionInput.isVisible().catch(() => false)) {
     await decisionInput.click();
-    await decisionInput.fill(decision);
-    await decisionInput.press("Enter").catch(async () => {
-      await decisionInput.press("Tab").catch(() => {});
-    });
+    await decisionInput.press("Alt+ArrowDown").catch(() => {});
+  } else {
+    throw new Error(`Feedback/Decision editor for PO ${po} has no visible input or dropdown trigger.`);
   }
 
-  const committed = await confirmDecisionValue(childRow, decisionInput, decisionCell, decision, 1600);
-  if (!committed) {
-    await decisionInput.click().catch(() => {});
-    await decisionInput.press(process.platform === "win32" ? "Control+A" : "Meta+A").catch(() => {});
-    await decisionInput.fill(decision).catch(() => {});
-    await decisionInput.press("Enter").catch(async () => {
-      await decisionInput.press("Tab").catch(() => {});
-    });
-    await pageWait(appPage, 120);
-  }
-
-  const verified = await confirmDecisionValue(childRow, decisionInput, decisionCell, decision, 1800);
+  const optionResult = await selectExactPoDecisionOption(editor, uiDecision, 6000);
+  const verified = await confirmDecisionValue(decisionRow, decisionInput, decisionCell, uiDecision, 5000);
   if (!verified) {
-    throw new Error(`Decision value did not commit for PO ${po}.`);
+    throw new Error(`Feedback/Decision value ${uiDecision} did not commit for PO ${po}.`);
   }
 
   log("PO decision selected.", {
     po,
-    decision,
+    decisionRequested: decision,
+    decisionSelected: uiDecision,
+    editorColumn: editor.columnRole,
   });
 
   return {
     po,
     decisionRequested: decision,
-    decisionSelected: await decisionInput.inputValue().catch(() => decision),
+    decisionSelected: await decisionInput.inputValue().catch(() => uiDecision),
+    availableOptions: optionResult.availableOptions,
+    editorColumn: editor.columnRole,
+    rowLevel: await decisionRow.getAttribute("aria-level").catch(() => ""),
     parentExpanded: true,
   };
+}
+
+async function waitForPoDecisionEditor(appPage, po, timeoutMs) {
+  let editor = null;
+  const found = await waitFor(async () => {
+    editor = await findPoDecisionEditor(appPage, po);
+    return Boolean(editor);
+  }, timeoutMs, 250).then(() => true).catch(() => false);
+  return found ? editor : null;
+}
+
+async function findPoDecisionEditor(appPage, po) {
+  const normalizedPo = normalizePoValue(po);
+  const semanticCellSelector = [
+    "td[data-sap-ui-colid*='feedback_ID']",
+    "td[data-sap-ui-colid*='feedback']",
+    "td[data-sap-ui-colid*='decision_ID']",
+    "td[data-sap-ui-colid*='decision']",
+    "[role='gridcell'][data-sap-ui-colid*='feedback_ID']",
+    "[role='gridcell'][data-sap-ui-colid*='feedback']",
+    "[role='gridcell'][data-sap-ui-colid*='decision_ID']",
+    "[role='gridcell'][data-sap-ui-colid*='decision']",
+  ].join(", ");
+  const decisionInputSelector = [
+    "input[role='combobox']:not([disabled])",
+    "input:not([disabled])[aria-haspopup='dialog']",
+    "input:not([disabled])[aria-haspopup='listbox']",
+  ].join(", ");
+  const decisionArrowSelector = [
+    "span[role='button'][aria-label='Select Options']",
+    "button[aria-label='Select Options']",
+    ".sapMInputBaseIcon[role='button']",
+  ].join(", ");
+
+  for (const target of listSearchTargets(appPage)) {
+    const rows = target.locator("tr[role='row']");
+    const rowCount = await rows.count().catch(() => 0);
+    for (let rowIndex = 0; rowIndex < Math.min(rowCount, 120); rowIndex += 1) {
+      const row = rows.nth(rowIndex);
+      if (!await row.isVisible().catch(() => false)) {
+        continue;
+      }
+      const rowPo = normalizePoValue(await readPoValueFromRow(row));
+      if (rowPo !== normalizedPo) {
+        continue;
+      }
+
+      let cells = row.locator(semanticCellSelector);
+      const cellCount = await cells.count().catch(() => 0);
+      if (cellCount === 0) {
+        cells = row.locator("td, [role='gridcell']");
+      }
+      const candidateCount = await cells.count().catch(() => 0);
+      for (let cellIndex = 0; cellIndex < Math.min(candidateCount, 12); cellIndex += 1) {
+        const decisionCell = cells.nth(cellIndex);
+        if (!await decisionCell.isVisible().catch(() => false)) {
+          continue;
+        }
+        const decisionInput = decisionCell.locator(decisionInputSelector).first();
+        const decisionArrow = decisionCell.locator(decisionArrowSelector).first();
+        const inputUsable = await decisionInput.isVisible().catch(() => false) &&
+          await decisionInput.isEnabled().catch(() => true);
+        const arrowUsable = await decisionArrow.isVisible().catch(() => false) &&
+          await decisionArrow.isEnabled().catch(() => true);
+        if (inputUsable || arrowUsable) {
+          const columnId = await decisionCell.getAttribute("data-sap-ui-colid").catch(() => "");
+          const labelledBy = await decisionInput.getAttribute("aria-labelledby").catch(() => "");
+          const semanticText = `${columnId || ""} ${labelledBy || ""}`.toLowerCase();
+          const columnRole = semanticText.includes("feedback")
+            ? "Feedback"
+            : semanticText.includes("decision")
+              ? "Decision"
+              : "PO row combobox";
+          return { target, row, decisionCell, decisionInput, decisionArrow, columnRole };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+async function selectExactPoDecisionOption(editor, desiredValue, timeoutMs) {
+  const { target, decisionInput } = editor;
+  const comboBoxId = await decisionInput.evaluate((node) => {
+    return node.closest(".sapMComboBox, .sapMComboBoxBase")?.id ||
+      String(node.id || "").replace(/-inner$/, "");
+  }).catch(() => "");
+  const expectedPopupId = comboBoxId ? `${comboBoxId}-popup-list-listUl` : "";
+  let popup = null;
+  await waitFor(async () => {
+    const popupSelector = expectedPopupId
+      ? `[id="${expectedPopupId}"][role='listbox']`
+      : "ul[role='listbox'][aria-multiselectable='false']";
+    const candidates = target.locator(popupSelector);
+    const count = await candidates.count().catch(() => 0);
+    for (let index = 0; index < count; index += 1) {
+      const candidate = candidates.nth(index);
+      if (await candidate.isVisible().catch(() => false)) {
+        popup = candidate;
+        return true;
+      }
+    }
+    return false;
+  }, timeoutMs, 100);
+
+  const options = popup.locator("li[role='option']");
+  const optionCount = await options.count().catch(() => 0);
+  const availableOptions = [];
+  let exactOption = null;
+  for (let index = 0; index < optionCount; index += 1) {
+    const option = options.nth(index);
+    if (!await option.isVisible().catch(() => false)) {
+      continue;
+    }
+    const optionText = normalizeSnippet(await option.innerText().catch(() => ""), 120);
+    if (optionText) {
+      availableOptions.push(optionText);
+    }
+    if (optionText.toLowerCase() === desiredValue.toLowerCase()) {
+      exactOption = option;
+    }
+  }
+  if (!exactOption) {
+    throw new Error(
+      `Feedback/Decision option ${desiredValue} was not found. ` +
+      `Available options: ${availableOptions.join(", ") || "none"}.`
+    );
+  }
+  await exactOption.click();
+  return { selected: desiredValue, availableOptions };
 }
 
 async function waitForChildRow(appPage, parentRow, po, timeoutMs) {
@@ -2121,6 +2886,82 @@ async function confirmDecisionValue(childRow, decisionInput, decisionCell, decis
     const normalizedRowText = normalizeSnippet(rowText, 300).toLowerCase();
     return normalizedRowText.includes(decision.toLowerCase());
   }, timeoutMs, 100).then(() => true).catch(() => false);
+}
+
+async function captureAndPersistPoDecisionElementMap(page, po, reason) {
+  const elementMap = {
+    capturedAt: new Date().toISOString(),
+    reason,
+    po,
+    pageUrl: page.url(),
+    title: await safeTitle(page),
+    targets: [],
+  };
+  for (const target of listSearchTargets(page)) {
+    const targetMap = await target.evaluate(({ expectedPo, overlaySelector }) => {
+      const normalize = (value) => String(value || "").replace(/\s+/g, " ").trim();
+      const visible = (node) => {
+        if (!(node instanceof Element) || node.closest(overlaySelector)) return false;
+        const rect = node.getBoundingClientRect();
+        const style = getComputedStyle(node);
+        return rect.width > 0 && rect.height > 0 && style.display !== "none" && style.visibility !== "hidden";
+      };
+      const summarize = (node) => ({
+        tagName: node.tagName,
+        id: node.id || "",
+        className: typeof node.className === "string" ? node.className : "",
+        role: node.getAttribute("role") || "",
+        ariaLabel: node.getAttribute("aria-label") || "",
+        ariaLevel: node.getAttribute("aria-level") || "",
+        ariaExpanded: node.getAttribute("aria-expanded") || "",
+        ariaDisabled: node.getAttribute("aria-disabled") || "",
+        dataSapUiColid: node.getAttribute("data-sap-ui-colid") || "",
+        text: normalize(node.innerText || node.textContent).slice(0, 300),
+        outerHTML: String(node.outerHTML || "").slice(0, 1600),
+      });
+      const headers = Array.from(document.querySelectorAll("th, [role='columnheader']"))
+        .filter(visible)
+        .slice(0, 40)
+        .map(summarize);
+      const rows = Array.from(document.querySelectorAll("tr[role='row']"))
+        .filter(visible)
+        .filter((row) => normalize(row.innerText || row.textContent).replace(/\s+/g, "").includes(expectedPo))
+        .slice(0, 40)
+        .map((row) => ({
+          ...summarize(row),
+          cells: Array.from(row.querySelectorAll("td, [role='gridcell']")).slice(0, 30).map((cell) => ({
+            ...summarize(cell),
+            controls: Array.from(cell.querySelectorAll("input, button, [role='button'], [role='combobox'], [role='checkbox']"))
+              .filter(visible)
+              .slice(0, 20)
+              .map(summarize),
+          })),
+        }));
+      const buttons = Array.from(document.querySelectorAll("button, [role='button']"))
+        .filter(visible)
+        .slice(0, 80)
+        .map(summarize);
+      const dialogs = Array.from(document.querySelectorAll("[role='dialog'], .sapMDialog"))
+        .filter(visible)
+        .slice(0, 10)
+        .map(summarize);
+      return { headers, rows, buttons, dialogs };
+    }, { expectedPo: normalizePoValue(po), overlaySelector: AUTOMATION_OVERLAY_SELECTOR }).catch(() => ({
+      headers: [], rows: [], buttons: [], dialogs: [],
+    }));
+    elementMap.targets.push({ frameUrl: readTargetUrl(target), ...targetMap });
+  }
+
+  await mkdir(artifactsDir, { recursive: true });
+  const safePo = String(po || "unknown").replace(/[^A-Za-z0-9._-]+/g, "-");
+  const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const filePath = path.join(artifactsDir, `${timestamp}-po-decision-element-map-${safePo}.json`);
+  const latestPath = path.join(artifactsDir, "last-po-decision-element-map.json");
+  const serialized = JSON.stringify(elementMap, null, 2);
+  await writeFile(filePath, serialized, "utf8");
+  await writeFile(latestPath, serialized, "utf8");
+  log("Captured PO decision element map.", { po, reason, filePath });
+  return filePath;
 }
 
 async function collectAppTablePreview(page) {
@@ -2491,6 +3332,59 @@ function isPageClosed(page) {
   }
 }
 
+async function setTaskTypeOptionSelectedByText(page, optionText, selected, timeoutMs) {
+  const popupListSelectors = [
+    "#application-taskcenter-display-component---worklist--taskDefinitionFilter-popup-list-listUl",
+    "[id$='taskDefinitionFilter-popup-list-listUl']",
+    "ul[role='listbox'][aria-multiselectable='true'].sapMListUl",
+  ];
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    await openTaskTypePopup(page, popupListSelectors, timeoutMs).catch(() => {});
+    const optionRoot = await findTaskTypeOptionByText(page, optionText);
+    if (!optionRoot) {
+      await pageWait(page, 350);
+      continue;
+    }
+
+    const optionSelected = await isTaskTypeOptionLocatorSelected(optionRoot);
+    const fieldSelected = await isTaskTypeSelectedInField(page, optionText);
+    const currentStateMatches = selected
+      ? optionSelected || fieldSelected
+      : !optionSelected && !fieldSelected;
+    if (currentStateMatches) {
+      return;
+    }
+
+    await optionRoot.scrollIntoViewIfNeeded().catch(() => {});
+    const checkbox = optionRoot.locator(".sapMCbBg, [role='checkbox']").first();
+    if (await checkbox.isVisible().catch(() => false)) {
+      await checkbox.click().catch(async () => optionRoot.click());
+    } else {
+      await optionRoot.click();
+    }
+    const changed = await waitFor(async () => {
+      const nextOptionSelected = await isTaskTypeOptionLocatorSelected(optionRoot);
+      const nextFieldSelected = await isTaskTypeSelectedInField(page, optionText);
+      return selected
+        ? nextOptionSelected || nextFieldSelected
+        : !nextOptionSelected && !nextFieldSelected;
+    }, 5000, 150).then(() => true).catch(() => false);
+
+    if (changed) {
+      return;
+    }
+
+    await pageWait(page, 300);
+  }
+
+  const debugInfo = await collectTaskTypeDebug(page);
+  throw new Error(
+    `Task Type option did not reach expected state: ${optionText} => ` +
+    `${selected ? "selected" : "not selected"}. Debug: ${JSON.stringify(debugInfo)}`
+  );
+}
+
 async function ensureTaskTypeOptionSelectedByText(page, optionText) {
   const popupListSelectors = [
     "#application-taskcenter-display-component---worklist--taskDefinitionFilter-popup-list-listUl",
@@ -2569,6 +3463,17 @@ function normalizeDecisionValue(value) {
   return String(value ?? "").trim();
 }
 
+function resolvePoDecisionUiValue(value) {
+  const normalized = String(value ?? "").trim().toLowerCase();
+  if (normalized === "reject") {
+    return "Reject";
+  }
+  if (["accept", "resolve", "resolved"].includes(normalized)) {
+    return "Resolved";
+  }
+  return String(value ?? "").trim();
+}
+
 function normalizePoValue(value) {
   const normalized = String(value ?? "")
     .trim()
@@ -2586,7 +3491,7 @@ function normalizePoValue(value) {
 async function findTaskTypeOptionByText(page, optionText) {
   for (const target of listSearchTargets(page)) {
     const optionRoot = target
-      .locator("li.sapMMultiComboBoxItem[role='option'], li[role='option'].sapMMultiComboBoxItem")
+      .locator("li.sapMMultiComboBoxItem[role='option'], li[role='option'].sapMMultiComboBoxItem, li[role='option']")
       .filter({ hasText: optionText })
       .first();
 
@@ -2599,30 +3504,15 @@ async function findTaskTypeOptionByText(page, optionText) {
   return null;
 }
 
-async function openTaskTypePopup(page, popupListSelectors) {
+async function openTaskTypePopup(page, popupListSelectors, timeoutMs) {
   if (await anyVisible(page, popupListSelectors)) {
     return;
   }
 
-  const filterArrowSelectors = [
-    "#application-taskcenter-display-component---worklist--taskDefinitionFilter-arrow",
-    "[id$='taskDefinitionFilter-arrow']",
-    "[id*='taskDefinitionFilter-arrow']",
-    "[id*='taskDefinitionFilter'] .sapMInputBaseIcon",
-  ];
-  const filterFieldSelectors = [
-    "#application-taskcenter-display-component---worklist--taskDefinitionFilter",
-    "#application-taskcenter-display-component---worklist--taskDefinitionFilter-inner",
-    "[id$='taskDefinitionFilter']",
-    "[id$='taskDefinitionFilter-inner']",
-    "[id*='taskDefinitionFilter'] input[role='combobox']",
-    "input[name='taskDefinition']",
-  ];
-
-  if (await anyVisible(page, filterArrowSelectors)) {
-    await clickFirstVisible(page, filterArrowSelectors);
+  if (await anyVisible(page, TASK_TYPE_FILTER_ARROW_SELECTORS)) {
+    await clickFirstVisible(page, TASK_TYPE_FILTER_ARROW_SELECTORS);
   } else {
-    const filterFieldTarget = await firstVisibleTarget(page, filterFieldSelectors);
+    const filterFieldTarget = await firstVisibleTarget(page, TASK_TYPE_FILTER_FIELD_SELECTORS);
     if (filterFieldTarget) {
       const field = resolveMatchLocator(filterFieldTarget);
       await field.click().catch(() => {});
@@ -2630,7 +3520,11 @@ async function openTaskTypePopup(page, popupListSelectors) {
     }
   }
 
-  await waitForAny(page, popupListSelectors, 15000);
+  await waitForAny(
+    page,
+    popupListSelectors,
+    Math.min(normalizeTaskCenterLoadTimeoutMs(timeoutMs), 60000)
+  );
   await pageWait(page, 200);
 }
 
@@ -2640,6 +3534,9 @@ async function trySelectTaskTypeOptionByTyping(page, optionText) {
     "[id$='taskDefinitionFilter-inner']",
     "[id*='taskDefinitionFilter'] input[role='combobox']",
     "input[name='taskDefinition']",
+    "[role='combobox'][aria-label*='Task Type']",
+    "input[aria-label*='Task Type']",
+    "xpath=//*[normalize-space()='Task Type' or normalize-space()='Task Type:']/following::*[@role='combobox' or self::input][1]",
   ];
   const popupListSelectors = [
     "#application-taskcenter-display-component---worklist--taskDefinitionFilter-popup-list-listUl",
@@ -2672,6 +3569,8 @@ async function isTaskTypeSelectedInField(page, optionText) {
   const fieldSelectors = [
     "#application-taskcenter-display-component---worklist--taskDefinitionFilter",
     "[id$='taskDefinitionFilter']",
+    "[role='combobox'][aria-label*='Task Type']",
+    "xpath=//*[normalize-space()='Task Type' or normalize-space()='Task Type:']/following::*[@role='combobox' or self::input or contains(@class,'sapMInputBase')][1]",
   ];
 
   for (const target of listSearchTargets(page)) {
@@ -2682,7 +3581,12 @@ async function isTaskTypeSelectedInField(page, optionText) {
         continue;
       }
 
-      const text = await field.innerText().catch(() => "");
+      const text = [
+        await field.innerText().catch(() => ""),
+        await field.inputValue().catch(() => ""),
+        await field.getAttribute("aria-label").catch(() => ""),
+        await field.getAttribute("title").catch(() => ""),
+      ].filter(Boolean).join(" ");
       if (text.includes(optionText)) {
         return true;
       }
@@ -2696,10 +3600,13 @@ async function collectTaskTypeDebug(page) {
   const filterFieldSelectors = [
     "#application-taskcenter-display-component---worklist--taskDefinitionFilter",
     "[id$='taskDefinitionFilter']",
+    "[role='combobox'][aria-label*='Task Type']",
+    "xpath=//*[normalize-space()='Task Type' or normalize-space()='Task Type:']/following::*[@role='combobox' or self::input or contains(@class,'sapMInputBase')][1]",
   ];
   const popupOptionSelectors = [
     "li.sapMMultiComboBoxItem[role='option']",
     "li[role='option'].sapMMultiComboBoxItem",
+    "li[role='option']",
   ];
 
   let fieldText = "";
@@ -2748,6 +3655,7 @@ async function collectVisibleTaskTypeOptionTexts(page) {
   const popupOptionSelectors = [
     "li.sapMMultiComboBoxItem[role='option']",
     "li[role='option'].sapMMultiComboBoxItem",
+    "li[role='option']",
   ];
   const optionTexts = [];
 
@@ -2789,6 +3697,8 @@ async function searchCaseNumber(page, caseNumber) {
     "[id*='inboxTable--searchField-I']",
     "input[type='search'][placeholder*='Task Title']",
     "input[type='search'][aria-label*='Task Title']",
+    "input[placeholder*='Task Title']",
+    "input[aria-label*='Task Title']",
   ];
   const submitSelectors = [
     "#application-taskcenter-display-component---worklist--filterBar-btnGo",
@@ -2952,42 +3862,148 @@ async function collectTaskCenterDebug(page) {
     frameSummaries: await collectFrameSummaries(page),
     idsContainingTaskDefinitionFilter: await collectIdsContaining(page, "taskDefinitionFilter"),
     idsContainingSearchField: await collectIdsContaining(page, "searchField"),
+    visibleTaskCenterSelector: await firstVisibleSelector(page, TASK_CENTER_READY_SELECTORS),
+    allBodyTextSnippet: await readAllBodySnippet(page, 1200),
     bodyTextSnippet: await readBodySnippet(page),
   };
 }
 
 async function waitForTaskCenterReady(page, timeoutMs) {
-  const readySelectors = [
-    "#application-taskcenter-display-component---worklist--taskDefinitionFilter-arrow",
-    "#application-taskcenter-display-component---inboxTable--searchField-I",
-    "[id$='taskDefinitionFilter-arrow']",
-    "[id$='searchField-I']",
-  ];
-
-  const selectorReady = await waitForAny(
+  const effectiveTimeoutMs = normalizeTaskCenterLoadTimeoutMs(timeoutMs);
+  const ready = await waitForTaskCenterState(
     page,
-    readySelectors,
-    Math.min(timeoutMs, 20000)
+    () => isTaskCenterSurfaceReady(page),
+    effectiveTimeoutMs,
+    "initial-load"
   ).then(() => true).catch(() => false);
 
-  if (selectorReady) {
-    await pageWait(page, 250);
-    return;
-  }
-
-  const taskCenterSurfaceReady = await waitFor(async () => {
-    const urlReady = page.url().includes("taskcenter-display");
-    const titleReady = (await safeTitle(page)).toLowerCase().includes("task center");
-    return urlReady && titleReady;
-  }, Math.min(timeoutMs, 12000), 250).then(() => true).catch(() => false);
-
-  if (taskCenterSurfaceReady) {
-    await pageWait(page, 500);
+  if (ready) {
+    await pageWait(page, 400);
     return;
   }
 
   const debugInfo = await collectTaskCenterDebug(page);
-  throw new Error(`Task Center page did not become ready. Debug: ${JSON.stringify(debugInfo)}`);
+  if (isTaskCenterShellOnly(debugInfo)) {
+    const recovered = await recoverTaskCenterReadyFromShell(page, effectiveTimeoutMs);
+    if (recovered) {
+      await pageWait(page, 600);
+      return;
+    }
+  }
+
+  const finalDebugInfo = await collectTaskCenterDebug(page).catch(() => debugInfo);
+  throw new Error(
+    `Task Center worklist did not finish loading within ${effectiveTimeoutMs}ms. ` +
+    `Debug: ${JSON.stringify(finalDebugInfo)}`
+  );
+}
+
+async function waitForTaskCenterControls(page, selectors, timeoutMs) {
+  const effectiveTimeoutMs = normalizeTaskCenterLoadTimeoutMs(timeoutMs);
+  await waitForTaskCenterState(
+    page,
+    () => anyVisible(page, selectors),
+    effectiveTimeoutMs,
+    "filter-controls"
+  ).catch(() => {
+    throw new Error(
+      `Timed out waiting ${effectiveTimeoutMs}ms for the Task Type filter controls: ` +
+      selectors.join(", ")
+    );
+  });
+}
+
+async function waitForTaskCenterState(page, predicate, timeoutMs, phase) {
+  const startedAt = Date.now();
+  let slowLoadNoticeShown = false;
+  await waitFor(async () => {
+    if (isPageClosed(page)) {
+      throw new Error(`Task Center browser page closed during ${phase}.`);
+    }
+
+    if (!slowLoadNoticeShown && Date.now() - startedAt >= 45000) {
+      slowLoadNoticeShown = true;
+      log("Task Center is still loading; continuing to wait.", {
+        phase,
+        timeoutMs,
+        url: page.url(),
+      });
+      await showAutomationBadge(page, {
+        title: "SAP BTP PO Decision ???",
+        message: "SAP Task Center ??????????????????",
+        details: {
+          phase: "task-center-slow-load",
+        },
+      }).catch(() => {});
+    }
+
+    return await predicate();
+  }, timeoutMs, 500);
+}
+
+async function isTaskCenterSurfaceReady(page) {
+  if (await anyVisible(page, TASK_CENTER_READY_SELECTORS)) {
+    return true;
+  }
+
+  if (!page.url().includes("taskcenter-display")) {
+    return false;
+  }
+
+  const bodyText = (await readAllBodySnippet(page, 3000)).toLowerCase();
+  return (
+    bodyText.includes("task type") ||
+    bodyText.includes("adapt filters") ||
+    bodyText.includes("search by task title") ||
+    /\btasks\s*\(\d+\)/i.test(bodyText)
+  );
+}
+
+function isTaskCenterShellOnly(debugInfo) {
+  const url = String(debugInfo?.url || "");
+  const title = String(debugInfo?.title || "").toLowerCase();
+  const bodyText = String(
+    debugInfo?.allBodyTextSnippet || debugInfo?.bodyTextSnippet || ""
+  ).toLowerCase();
+  if (!url.includes("taskcenter-display") || !title.includes("task center")) {
+    return false;
+  }
+  return !(
+    bodyText.includes("task type") ||
+    bodyText.includes("adapt filters") ||
+    bodyText.includes("search by task title") ||
+    /\btasks\s*\(\d+\)/i.test(bodyText)
+  );
+}
+
+async function recoverTaskCenterReadyFromShell(page, timeoutMs) {
+  const recoveryTimeoutMs = Math.min(
+    normalizeTaskCenterLoadTimeoutMs(timeoutMs),
+    90000
+  );
+  log("Task Center remained on the shell; reloading once.", {
+    url: page.url(),
+    recoveryTimeoutMs,
+  });
+  await showAutomationBadge(page, {
+    title: "SAP BTP PO Decision ???",
+    message: "Task Center ????????????????",
+    details: {
+      phase: "task-center-recovery",
+    },
+  }).catch(() => {});
+  await page.reload({
+    waitUntil: "domcontentloaded",
+    timeout: Math.min(recoveryTimeoutMs, 60000),
+  }).catch(() => {});
+  await pageWait(page, 1500);
+
+  return await waitForTaskCenterState(
+    page,
+    () => isTaskCenterSurfaceReady(page),
+    recoveryTimeoutMs,
+    "recovery"
+  ).then(() => true).catch(() => false);
 }
 
 async function waitForOpenInAppReady(page, timeoutMs) {
@@ -3207,8 +4223,33 @@ async function readBodySnippet(page) {
   }
 }
 
+async function readAllBodySnippet(page, maxLength = 1200) {
+  if (!page) return "";
+
+  const snippets = [];
+  for (const target of listSearchTargets(page)) {
+    try {
+      const text = normalizeSnippet(await target.locator("body").innerText(), maxLength);
+      if (text && !snippets.includes(text)) {
+        snippets.push(text);
+      }
+    } catch {
+      // A frame can be replaced while SAP UI5 is booting; keep reading the others.
+    }
+  }
+  return normalizeSnippet(snippets.join(" | "), maxLength);
+}
+
 function normalizeSnippet(text, maxLength) {
   return String(text || "").replace(/\s+/g, " ").trim().slice(0, maxLength);
+}
+
+function normalizeTaskCenterLoadTimeoutMs(value) {
+  const parsed = Number(value);
+  if (Number.isFinite(parsed) && parsed > 0) {
+    return Math.max(60000, Math.floor(parsed));
+  }
+  return DEFAULT_TASK_CENTER_LOAD_TIMEOUT_MS;
 }
 
 async function safeTitle(page) {
@@ -3381,13 +4422,40 @@ async function readJsonIfExists(filePath, fallback) {
   return JSON.parse(await readFile(filePath, "utf8"));
 }
 
+function toPublicActiveRun(run = {}) {
+  const allowedKeys = [
+    "runId",
+    "startedAt",
+    "totalRows",
+    "browser",
+    "browserMode",
+    "inputFileName",
+    "inputMode",
+    "moduleId",
+    "browserSessionId",
+    "browserTabId",
+    "browserPartition",
+    "browserUrl",
+    "browserProfileMode",
+    "browserProfileId",
+    "effectiveBrowserMode",
+    "cancelable",
+    "progress",
+  ];
+  return Object.fromEntries(
+    allowedKeys
+      .filter((key) => run[key] !== undefined)
+      .map((key) => [key, run[key]])
+  );
+}
+
 function buildHealthPayload() {
   const appId = String(process.env.TOS_AUTOMATION_APP_ID || "microsoft-login-n8n-demo").trim();
   const helperVersion = String(process.env.TOS_AUTOMATION_HELPER_VERSION || "").trim();
   const moduleVersion = String(process.env.TOS_AUTOMATION_MODULE_VERSION || "").trim();
   const moduleSource = String(process.env.TOS_AUTOMATION_MODULE_SOURCE || "bundled").trim();
   const moduleSha256 = String(process.env.TOS_AUTOMATION_MODULE_SHA256 || "").trim();
-  const activeRunList = listActiveRuns();
+  const activeRunList = listActiveRuns().map(toPublicActiveRun);
   return {
     ok: true,
     appId,
@@ -3397,6 +4465,8 @@ function buildHealthPayload() {
     moduleVersion,
     moduleSource,
     moduleSha256,
+    automationAppRoot,
+    appRoot,
     capabilities: {
       routes: [
         "/run-login-file",
@@ -3412,6 +4482,7 @@ function buildHealthPayload() {
     activeRun: activeRunList[0] || null,
     activeRuns: activeRunList,
     activeRunCount: activeRunList.length,
+    retainedBrowserCount: retainedBrowserSessions.size,
     lastRun,
     dataDir: runtimeDataRoot,
     runtimeConfigPath,
@@ -3419,9 +4490,13 @@ function buildHealthPayload() {
       host: config.host,
       port: config.port,
       appId,
+      automationAppRoot,
+      appRoot,
       browser: config.browser,
       headless: config.headless,
       slowMo: config.slowMo,
+      navigationTimeoutMs: config.navigationTimeoutMs,
+      taskCenterLoadTimeoutMs: config.taskCenterLoadTimeoutMs,
       staySignedInAction: config.staySignedInAction,
       moduleVersion,
       moduleSource,
@@ -3623,5 +4698,8 @@ function log(message, meta) {
 
 async function shutdown() {
   log("Shutting down Microsoft login executor.");
-  server.close(() => process.exit(0));
+  server.close(async () => {
+    await closeRetainedBrowserSessions("executor-shutdown");
+    process.exit(0);
+  });
 }

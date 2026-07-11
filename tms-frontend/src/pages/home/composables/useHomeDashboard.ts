@@ -257,12 +257,12 @@ export function useHomeDashboard() {
 
     try {
       const [automationResult, processHistoryResult] = await Promise.allSettled([
-        fetchAutomationRuns({ page: 1, pageSize: 80, backendTarget: 'remote' }),
+        fetchAutomationRuns({ page: 1, pageSize: 80, backendTarget: 'local' }),
         fetchPersistedProcessHistoryRecords({
           moduleIds: homeDashboardHistoryModuleIds,
           page: 1,
           pageSize: 80,
-          backendTarget: 'remote',
+          backendTarget: 'local',
         }),
       ])
 

@@ -391,6 +391,7 @@ import {
   stopAutomationConsole,
 } from '../../web-automation/webAutomationApi'
 import { useAutomationStartupProgress } from '../../web-automation/composables/useAutomationStartupProgress'
+import { attachAutomationBrowserContext } from '../../web-automation/automationBrowserContext'
 import { formatAutomationExecutorMessage, shouldShowAutomationErrorDialog, showAutomationErrorDialog } from '../../web-automation/webAutomationErrors'
 import {
   DEFAULT_INFOR_NEXUS_USERNAME,
@@ -1070,6 +1071,12 @@ async function runPoAutoDownload(): Promise<void> {
       downloadConcurrency: DEFAULT_INVOICE_DOWNLOAD_CONCURRENCY,
       ...credentialPayload,
     }
+    const executorPayload = await attachAutomationBrowserContext(payload, {
+      appId: currentEntry.appId,
+      automationId: currentEntry.id,
+      runId: runRecord?.runId || '',
+      title: currentEntry.title,
+    })
 
     const response = await fetch(executorRunUrl.value, {
       method: 'POST',
@@ -1077,7 +1084,7 @@ async function runPoAutoDownload(): Promise<void> {
         'Content-Type': 'application/json',
         'X-Executor-Token': currentEntry.localExecutorToken,
       },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(executorPayload),
     })
     const raw = await response.text()
     lastRawResponse.value = raw

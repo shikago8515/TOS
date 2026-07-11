@@ -102,17 +102,23 @@ class ExcelResultHistoryTests(unittest.TestCase):
         self.assertEqual(metadata["bucket"], "tos-results")
         self.assertEqual(record["resultFileId"], 42)
         self.assertEqual(record["resultDownloadPath"], "/api/process-history/files/42/download")
+        self.assertEqual(record["resultDownloadBackendTarget"], "local")
         self.assertEqual(record["fileSize"], storage_record["file_size"])
         self.assertEqual(record["sha256"], storage_record["sha256"])
 
-    def test_archive_helper_returns_warning_without_using_local_minio_when_remote_is_not_configured(self) -> None:
+    def test_archive_helper_stores_locally_when_remote_is_not_configured(self) -> None:
         history = self._load_history_module()
 
         with tempfile.TemporaryDirectory() as temp_dir:
             source_path = Path(temp_dir) / "result.xlsx"
             source_path.write_bytes(b"result workbook")
             with patch.dict(os.environ, {}, clear=True), \
-                 patch.object(history, "store_excel_result_history") as store_history:
+                 patch.object(history, "store_excel_result_history", return_value={
+                     "resultFileId": 41,
+                     "resultDownloadPath": "/api/process-history/files/41/download",
+                     "resultDownloadBackendTarget": "local",
+                     "historyWarnings": [],
+                 }) as store_history:
                 result = history.archive_excel_result_history(
                     file_path=source_path,
                     module_id="jane",
@@ -120,9 +126,9 @@ class ExcelResultHistoryTests(unittest.TestCase):
                     original_filename="result.xlsx",
                 )
 
-        self.assertEqual(result["historyWarnings"], [history.RESULT_HISTORY_WARNING])
-        self.assertNotIn("resultFileId", result)
-        store_history.assert_not_called()
+        self.assertEqual(result["resultFileId"], 41)
+        self.assertEqual(result["resultDownloadBackendTarget"], "local")
+        store_history.assert_called_once()
 
     def test_archive_helper_stores_result_locally_when_server_write_token_is_configured(self) -> None:
         history = self._load_history_module()
@@ -230,7 +236,7 @@ class ExcelResultHistoryTests(unittest.TestCase):
         self.assertEqual(response["history_id"], response["request_id"])
         self.assertEqual(response["result_file_id"], 42)
         self.assertEqual(response["result_download_path"], "/api/process-history/files/42/download")
-        self.assertEqual(response["result_download_backend_target"], "remote")
+        self.assertEqual(response["result_download_backend_target"], "local")
         self.assertEqual(response["history_warnings"], [])
         self.assertEqual(archive_history.call_args.kwargs["module_id"], "jane")
 
