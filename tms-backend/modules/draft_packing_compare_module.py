@@ -144,9 +144,6 @@ class DraftPackingCompareModule:
         re.IGNORECASE,
     )
     PO_RE = re.compile(r"PO#\s*(?P<po>\d{10})", re.IGNORECASE)
-    PACKING_BLOCK_RE = re.compile(
-        r"(?ms)^(?P<po>\d{10})\s+1\b.*?Goods Description\s*\n(?P<description>.*?)(?=\nPO No PO Line|\nTotal Quantity|\Z)"
-    )
     DETAIL_ROW_RE = re.compile(
         r"^(?P<range>\d{4})\s+\d+\s+\d+\s+\d+\s+(?P<po>\d{10})\s+\d+\s+"
         r"(?P<article>[A-Z0-9]+)\s+.*?\s+(?P<qty>\d+)\s+(?P<ctn>\d+)\s+"
@@ -691,7 +688,10 @@ class DraftPackingCompareModule:
         return totals
 
     def _extract_packing_invoice_number(self, page_texts: Iterable[str]) -> str:
-        invoice_token_re = re.compile(r"\b[A-Z0-9]*\d[A-Z0-9]*(?:[-./][A-Z0-9]*\d[A-Z0-9]*)+\b", re.IGNORECASE)
+        invoice_token_re = re.compile(
+            r"\b(?:[A-Z]{1,8}\d{4,}[A-Z0-9]*|[A-Z0-9]*\d[A-Z0-9]*(?:[-./][A-Z0-9]*\d[A-Z0-9]*)+)\b",
+            re.IGNORECASE,
+        )
         lines = [self._normalize_text(line) for text in page_texts for line in text.splitlines()]
         for index, line in enumerate(lines):
             if not re.search(r"\bInvoice\s+Number\b", line, re.IGNORECASE):
@@ -744,9 +744,7 @@ class DraftPackingCompareModule:
 
     def _is_packing_summary_header(self, normalized_header: Sequence[str]) -> bool:
         required = {"pono", "workingno", "articleno"}
-        return required.issubset(set(normalized_header)) and (
-            "marketponumber" in normalized_header or "marketpo" in normalized_header
-        )
+        return required.issubset(set(normalized_header)) and "qty" in set(normalized_header)
 
     def _record_from_packing_summary_row(
         self,
@@ -782,10 +780,34 @@ class DraftPackingCompareModule:
 
     def _attach_packing_descriptions(self, text: str, records: Sequence[ExtractedRecord]) -> None:
         descriptions: dict[str, str] = {}
-        for match in self.PACKING_BLOCK_RE.finditer(text):
-            description = self._normalize_packing_description(match.group("description"))
+        lines = [self._normalize_text(line) for line in str(text).replace("\r", "\n").splitlines()]
+        current_po = ""
+        index = 0
+        while index < len(lines):
+            line = lines[index]
+            po_match = re.match(r"^(?P<po>\d{10})\s+1\b", line)
+            if po_match:
+                current_po = po_match.group("po")
+
+            if not current_po or not re.fullmatch(r"Goods Description", line, re.IGNORECASE):
+                index += 1
+                continue
+
+            description_lines: list[str] = []
+            index += 1
+            while index < len(lines):
+                description_line = lines[index]
+                if not description_line:
+                    index += 1
+                    continue
+                if self._is_packing_description_boundary(description_line):
+                    break
+                description_lines.append(description_line)
+                index += 1
+
+            description = self._normalize_packing_description("\n".join(description_lines))
             if description:
-                descriptions[match.group("po")] = description
+                descriptions[current_po] = description
 
         for record in records:
             if record.po_number in descriptions and not record.goods_description:

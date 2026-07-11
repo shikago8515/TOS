@@ -7,7 +7,6 @@ from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any
-from uuid import uuid4
 
 import openpyxl
 
@@ -468,7 +467,7 @@ class JesscaTcInvTemplateModule:
     @classmethod
     def _build_output_path(cls, document: TcInvTemplateDocument, output_dir: str | Path) -> Path:
         invoice_number = re.sub(r"[^A-Za-z0-9_-]+", "_", document.invoice_number or "tc_inv").strip("_")
-        return Path(output_dir) / f"TMS_INV_{invoice_number}_{uuid4().hex}.xlsx"
+        return Path(output_dir) / f"TMS INV-{invoice_number}.xlsx"
 
     @classmethod
     def _amount_to_rmb_words(cls, amount: Any) -> str:

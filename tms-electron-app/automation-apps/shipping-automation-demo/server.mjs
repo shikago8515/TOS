@@ -1,4 +1,4 @@
-﻿import http from "node:http";
+import http from "node:http";
 import { execFile, execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { copyFile, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
@@ -43,6 +43,7 @@ import {
   assertValidXinlongtaiWorkbookRows,
   parseXinlongtaiBusinessDate,
 } from "./xinlongtai-workbook-validation.mjs";
+import { fillLocatorAndVerify } from "./modules/shared/idempotent-actions.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -71,6 +72,7 @@ const SHIPMENT_TRANSIENT_DIALOG_WAIT_MS = 1500;
 const XINLONGTAI_PREVIEW_PDF_WAIT_MS = 20000;
 const CREATE_SHIPMENT_GRID_WAIT_MS = 20000;
 const CREATE_SHIPMENT_GRID_NO_DATA_THRESHOLD_MS = 8000;
+const CREATE_SHIPMENT_ORIGIN_DECLARATION_FILL_ATTEMPTS = 3;
 const CREATE_SHIPMENT_PREVIEW_PDF_DOWNLOAD_ATTEMPTS = 3;
 const CREATE_SHIPMENT_PREVIEW_PDF_FETCH_ATTEMPTS = 2;
 const SHIPMENT_GRID_SELECT_ALL_MENU_TIMEOUT_MS = 3500;
@@ -4285,7 +4287,10 @@ async function fillShipmentPoNumber(dialog, poNo) {
     .locator('input[name="poNum"], input[name="poNumbers"]')
     .first();
   await poInput.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
-  await poInput.fill(normalizedPoNo);
+  await fillLocatorAndVerify(poInput, normalizedPoNo, {
+    label: `Shipment Scan PO No ${normalizedPoNo}`,
+    timeoutMs: config.navigationTimeoutMs,
+  });
   await poInput.press("Tab").catch(() => {});
   await dialogPause(dialog, 250);
   log("Entered PO No.", { poNo: normalizedPoNo });
@@ -5004,8 +5009,10 @@ async function openChangeEquipmentIdDialog(page, poNo, shipmentScanAction = "Rem
 
 async function fillChangeEquipmentIdDialog(dialog, changeEquipmentId) {
   const input = dialog.locator('input[type="text"], textarea').first();
-  await input.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
-  await input.fill(String(changeEquipmentId || "").trim());
+  await fillLocatorAndVerify(input, String(changeEquipmentId || "").trim(), {
+    label: "Change Equipment ID",
+    timeoutMs: config.navigationTimeoutMs,
+  });
   log("Entered change equipment ID.", {
     changeEquipmentId: String(changeEquipmentId || "").trim(),
   });
@@ -5527,15 +5534,19 @@ async function getVisibleCreateShipmentDialogInfo(page) {
 
 async function clearCreateShipmentPoNumber(dialog) {
   const poInput = dialog.locator('input[name="poNum"]').first();
-  await poInput.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
-  await poInput.fill("");
+  await fillLocatorAndVerify(poInput, "", {
+    label: "Create Shipment PO Numbers",
+    timeoutMs: config.navigationTimeoutMs,
+  });
   log("Cleared Create Shipment PO Numbers.");
 }
 
 async function fillCreateShipmentBrowseDays(dialog, value) {
   const browseDaysInput = dialog.locator('input[name="executionDateDays"]').first();
-  await browseDaysInput.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
-  await browseDaysInput.fill(String(value || "").trim());
+  await fillLocatorAndVerify(browseDaysInput, String(value || "").trim(), {
+    label: "Create Shipment Browse Days",
+    timeoutMs: config.navigationTimeoutMs,
+  });
   log("Entered Create Shipment Browse Days.", {
     executionDateDays: String(value || "").trim(),
   });
@@ -5543,8 +5554,10 @@ async function fillCreateShipmentBrowseDays(dialog, value) {
 
 async function fillCreateShipmentEquipmentId(dialog, changeEquipmentId) {
   const equipmentInput = dialog.locator('input[name="EquipmentJM"]').first();
-  await equipmentInput.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
-  await equipmentInput.fill(String(changeEquipmentId || "").trim());
+  await fillLocatorAndVerify(equipmentInput, String(changeEquipmentId || "").trim(), {
+    label: "Create Shipment equipment number",
+    timeoutMs: config.navigationTimeoutMs,
+  });
   log("Entered Create Shipment equipment number.", {
     changeEquipmentId: String(changeEquipmentId || "").trim(),
   });
@@ -6002,7 +6015,10 @@ async function applyCreateShipmentInvoiceNumber(page, createShipmentBatch) {
     .first();
   const filledBySelector = await isLocatorVisible(invoiceInput, 1500).then(async (visible) => {
     if (!visible) return false;
-    await invoiceInput.fill(invoiceNumber);
+    await fillLocatorAndVerify(invoiceInput, invoiceNumber, {
+      label: "Create Shipment Invoice Number",
+      timeoutMs: config.navigationTimeoutMs,
+    });
     return true;
   }).catch(() => false);
   const filled = filledBySelector
@@ -6414,7 +6430,7 @@ async function fillCreateShipmentInputByLabel(page, labels, value) {
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
     input.blur();
-    return true;
+    return String(input.value || "") === String(rawValue || "");
 
     function findVisibleControlsForLabel(labelElement, selector, count) {
       const labelRect = labelElement.getBoundingClientRect();
@@ -6482,19 +6498,22 @@ async function applyCreateShipmentOriginDeclaration(page, createShipmentBatch) {
   }
 
   const declarationText = buildOriginDeclarationText(remark);
-  const statementTextarea = await resolveStatementOnOriginTextarea(page);
-  const notesTextarea = page.locator("textarea[name=\"PackingManifest_notes\"]").first();
-
-  await fillCreateShipmentTextarea(statementTextarea, declarationText, "Statement On Origin");
-  await fillCreateShipmentTextarea(notesTextarea, declarationText, "Packing List Notes");
-  await page.waitForTimeout(200).catch(() => {});
+  const fillResult = await fillAndVerifyCreateShipmentOriginDeclaration(
+    page,
+    declarationText,
+    {
+      changeEquipmentId,
+      poNo: decision.poNo || "",
+    },
+  );
 
   log("Applied Create Shipment origin declaration.", {
     changeEquipmentId,
     poNo: decision.poNo || "",
     remark,
-    statementOnOriginFilled: true,
-    packingListNotesFilled: true,
+    statementOnOriginFilled: fillResult.statementOnOriginFilled,
+    packingListNotesFilled: fillResult.packingListNotesFilled,
+    fillAttempts: fillResult.attempts,
     source: decision.source || "",
   });
 
@@ -6505,6 +6524,74 @@ async function applyCreateShipmentOriginDeclaration(page, createShipmentBatch) {
     remark,
     text: declarationText,
     source: decision.source || "",
+    statementOnOriginFilled: fillResult.statementOnOriginFilled,
+    packingListNotesFilled: fillResult.packingListNotesFilled,
+    fillAttempts: fillResult.attempts,
+  };
+}
+
+async function fillAndVerifyCreateShipmentOriginDeclaration(page, value, context = {}) {
+  const expectedValue = String(value || "");
+  let verification = {
+    statementOnOriginFilled: false,
+    packingListNotesFilled: false,
+  };
+
+  for (let attempt = 1; attempt <= CREATE_SHIPMENT_ORIGIN_DECLARATION_FILL_ATTEMPTS; attempt += 1) {
+    const statementTextarea = await resolveStatementOnOriginTextarea(page);
+    const notesTextarea = page.locator("textarea[name=\"PackingManifest_notes\"]").first();
+
+    await fillCreateShipmentTextarea(statementTextarea, expectedValue, "Statement On Origin");
+    await page.waitForTimeout(120).catch(() => {});
+    await fillCreateShipmentTextarea(notesTextarea, expectedValue, "Packing List Notes");
+    await page.waitForTimeout(250).catch(() => {});
+
+    verification = await readCreateShipmentOriginDeclarationState(page, expectedValue);
+    if (verification.statementOnOriginFilled && verification.packingListNotesFilled) {
+      await page.waitForTimeout(250).catch(() => {});
+      const stableVerification = await readCreateShipmentOriginDeclarationState(page, expectedValue);
+      if (stableVerification.statementOnOriginFilled && stableVerification.packingListNotesFilled) {
+        return {
+          ...stableVerification,
+          attempts: attempt,
+        };
+      }
+      verification = stableVerification;
+    }
+
+    log("Create Shipment origin declaration verification failed; retrying.", {
+      changeEquipmentId: String(context?.changeEquipmentId || ""),
+      poNo: String(context?.poNo || ""),
+      attempt,
+      maxAttempts: CREATE_SHIPMENT_ORIGIN_DECLARATION_FILL_ATTEMPTS,
+      statementOnOriginFilled: verification.statementOnOriginFilled,
+      packingListNotesFilled: verification.packingListNotesFilled,
+    });
+  }
+
+  const missingFields = [];
+  if (!verification.statementOnOriginFilled) {
+    missingFields.push("Statement On Origin");
+  }
+  if (!verification.packingListNotesFilled) {
+    missingFields.push("Packing List Notes");
+  }
+  const poLabel = String(context?.poNo || "").trim();
+  throw new Error(
+    `Create Shipment${poLabel ? ` PO ${poLabel}` : ""}: ${missingFields.join(" / ")} 未保存完整 remark 声明，已重试 ${CREATE_SHIPMENT_ORIGIN_DECLARATION_FILL_ATTEMPTS} 次。`,
+  );
+}
+
+async function readCreateShipmentOriginDeclarationState(page, expectedValue) {
+  const statementTextarea = await resolveStatementOnOriginTextarea(page);
+  const notesTextarea = page.locator("textarea[name=\"PackingManifest_notes\"]").first();
+  const [statementValue, notesValue] = await Promise.all([
+    statementTextarea.inputValue().catch(() => ""),
+    notesTextarea.inputValue().catch(() => ""),
+  ]);
+  return {
+    statementOnOriginFilled: statementValue === expectedValue,
+    packingListNotesFilled: notesValue === expectedValue,
   };
 }
 
@@ -6538,12 +6625,13 @@ function escapeCssAttributeValue(value) {
 async function fillCreateShipmentTextarea(locator, value, label) {
   await locator.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
   await locator.scrollIntoViewIfNeeded().catch(() => {});
+  await locator.focus();
   await locator.fill(String(value || ""));
   await locator.evaluate((node) => {
     node.dispatchEvent(new Event("input", { bubbles: true }));
     node.dispatchEvent(new Event("change", { bubbles: true }));
-    node.dispatchEvent(new Event("blur", { bubbles: true }));
-  }).catch(() => {});
+    node.blur();
+  });
   log(`Filled ${label}.`);
 }
 
@@ -6799,7 +6887,16 @@ async function downloadCreateShipmentPreviewPdfFromToolbar(page, createShipmentB
   const viewPdfItem = await openCreateShipmentPreviewViewPdfMenuItem(page);
   const popupPromise = page.waitForEvent("popup", { timeout: 10000 }).catch(() => null);
   await viewPdfItem.click({ timeout: Math.min(config.navigationTimeoutMs, 8000) });
-  popup = await popupPromise;
+  const firstPdfSurface = await Promise.race([
+    waitForCreateShipmentPreviewPdfFrame(page, createShipmentBatch, {
+      allowPageUrlFallback: false,
+      timeoutMs: 3000,
+    }).then((pdfInfo) => (pdfInfo ? { pdfInfo } : null)).catch(() => null),
+    pdfResponsePromise.then((response) => (response ? { response } : null)),
+    popupPromise.then((candidate) => (candidate ? { popup: candidate } : null)),
+    delayMs(3500).then(() => null),
+  ]);
+  popup = firstPdfSurface?.popup || null;
   if (popup) {
     await popup.waitForLoadState("domcontentloaded", { timeout: config.navigationTimeoutMs }).catch(() => {});
   }
@@ -6807,9 +6904,33 @@ async function downloadCreateShipmentPreviewPdfFromToolbar(page, createShipmentB
     ? popup.waitForEvent("download", { timeout: XINLONGTAI_PREVIEW_PDF_WAIT_MS }).catch(() => null)
     : Promise.resolve(null);
 
-  const response = await Promise.race([
+  if (firstPdfSurface?.pdfInfo?.pdfUrl) {
+    const modalResult = await fetchAndSaveCreateShipmentPreviewPdf({
+      context,
+      fileName,
+      filePath,
+      pdfUrl: firstPdfSurface.pdfInfo.pdfUrl,
+      referer: originalUrl,
+      downloadAttempt,
+      source: "preview-modal-iframe-request",
+    }).catch((error) => {
+      log("Create Shipment Preview modal iframe request failed; continuing with viewer fallbacks.", {
+        changeEquipmentId,
+        poNos: createShipmentBatch?.poNos || [],
+        pdfUrl: firstPdfSurface.pdfInfo.pdfUrl,
+        error: error instanceof Error ? error.message : String(error || ""),
+      });
+      return null;
+    });
+    if (modalResult) {
+      await closeCreateShipmentPreviewPopup(page, popup, originalUrl);
+      return modalResult;
+    }
+  }
+
+  const response = firstPdfSurface?.response || await Promise.race([
     pdfResponsePromise,
-    delayMs(6000).then(() => null),
+    delayMs(2500).then(() => null),
   ]);
   if (response) {
     const responseUrl = response.url();
@@ -6954,7 +7075,12 @@ async function isCreateShipmentPreviewDetailPage(page) {
 
 async function waitForCreateShipmentPreviewPdfFrame(page, createShipmentBatch, options = {}) {
   const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
-  const timeoutMs = Math.min(config.navigationTimeoutMs, XINLONGTAI_PREVIEW_PDF_WAIT_MS);
+  const requestedTimeoutMs = Number(options?.timeoutMs || 0);
+  const timeoutMs = Math.max(250, Math.min(
+    requestedTimeoutMs > 0 ? requestedTimeoutMs : XINLONGTAI_PREVIEW_PDF_WAIT_MS,
+    config.navigationTimeoutMs,
+    XINLONGTAI_PREVIEW_PDF_WAIT_MS,
+  ));
   const startedAt = Date.now();
   const allowPageUrlFallback = options?.allowPageUrlFallback !== false;
 

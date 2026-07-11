@@ -2076,14 +2076,17 @@ async function selectLastTaskTypeOptions(page, count) {
 
   if (fallbackTexts.length < count) {
     const debugInfo = await collectTaskTypeDebug(page);
-    throw new Error(`Not enough Task Type options were visible for fallback selection. Debug: ${JSON.stringify(debugInfo)}`);
+    throw new Error(
+      `Task Type selection verification failed. Mismatches: ${JSON.stringify(mismatches)}. ` +
+      `Debug: ${JSON.stringify(debugInfo)}`
+    );
   }
 
-  for (const optionText of fallbackTexts) {
-    await ensureTaskTypeOptionSelectedByText(page, optionText);
-  }
-
-  return fallbackTexts;
+  log("Configured Task Type options except the excluded cancellation type.", {
+    selectedTaskTypes: selectionPlan.select,
+    excludedTaskTypes: selectionPlan.deselect,
+  });
+  return selectionPlan.select;
 }
 
 async function openInAppFromSearchResults(page, caseNumber, timeoutMs) {
@@ -2194,10 +2197,12 @@ async function claimTaskIfAvailable(page, timeoutMs) {
   const claimSelectors = [
     "button:has(bdi:text-is(\"Claim\"))",
     "button:has-text(\"Claim\")",
+    "[role='button']:has-text(\"Claim\")",
   ];
   const releaseSelectors = [
     "button:has(bdi:text-is(\"Release\"))",
     "button:has-text(\"Release\")",
+    "[role='button']:has-text(\"Release\")",
   ];
   const footerReadySelectors = [
     "button:has(bdi:text-is(\"Save\"))",
@@ -3393,41 +3398,38 @@ async function ensureTaskTypeOptionSelectedByText(page, optionText) {
   ];
 
   for (let attempt = 0; attempt < 5; attempt += 1) {
-    if (await isTaskTypeOptionSelectedByText(page, optionText)) {
-      return;
-    }
-
-    await openTaskTypePopup(page, popupListSelectors).catch(() => {});
+    await openTaskTypePopup(page, popupListSelectors, timeoutMs).catch(() => {});
     const optionRoot = await findTaskTypeOptionByText(page, optionText);
     if (!optionRoot) {
       await pageWait(page, 350);
       continue;
     }
 
-    await optionRoot.click().catch(() => {});
-    const checkbox = optionRoot.locator(".sapMCbBg").first();
-    if (await checkbox.isVisible().catch(() => false)) {
-      await checkbox.click().catch(() => {});
-    }
-    await optionRoot.press(" ").catch(() => {});
-
-    const selected = await waitFor(async () => {
-      return (
-        await isTaskTypeOptionLocatorSelected(optionRoot) ||
-        await isTaskTypeSelectedInField(page, optionText)
-      );
-    }, 5000, 150).then(() => true).catch(() => false);
-
-    if (selected) {
+    const optionSelected = await isTaskTypeOptionLocatorSelected(optionRoot);
+    const fieldSelected = await isTaskTypeSelectedInField(page, optionText);
+    const currentStateMatches = selected
+      ? optionSelected || fieldSelected
+      : !optionSelected && !fieldSelected;
+    if (currentStateMatches) {
       return;
     }
 
-    await trySelectTaskTypeOptionByTyping(page, optionText).catch(() => {});
-    const selectedAfterTyping = await waitFor(async () => {
-      return await isTaskTypeSelectedInField(page, optionText);
-    }, 4000, 150).then(() => true).catch(() => false);
+    await optionRoot.scrollIntoViewIfNeeded().catch(() => {});
+    const checkbox = optionRoot.locator(".sapMCbBg, [role='checkbox']").first();
+    if (await checkbox.isVisible().catch(() => false)) {
+      await checkbox.click().catch(async () => optionRoot.click());
+    } else {
+      await optionRoot.click();
+    }
+    const changed = await waitFor(async () => {
+      const nextOptionSelected = await isTaskTypeOptionLocatorSelected(optionRoot);
+      const nextFieldSelected = await isTaskTypeSelectedInField(page, optionText);
+      return selected
+        ? nextOptionSelected || nextFieldSelected
+        : !nextOptionSelected && !nextFieldSelected;
+    }, 5000, 150).then(() => true).catch(() => false);
 
-    if (selectedAfterTyping) {
+    if (changed) {
       return;
     }
 
@@ -3435,7 +3437,10 @@ async function ensureTaskTypeOptionSelectedByText(page, optionText) {
   }
 
   const debugInfo = await collectTaskTypeDebug(page);
-  throw new Error(`Task Type option was not selected: ${optionText}. Debug: ${JSON.stringify(debugInfo)}`);
+  throw new Error(
+    `Task Type option did not reach expected state: ${optionText} => ` +
+    `${selected ? "selected" : "not selected"}. Debug: ${JSON.stringify(debugInfo)}`
+  );
 }
 
 async function isTaskTypeOptionSelectedByText(page, optionText) {
@@ -3686,7 +3691,11 @@ async function isTaskTypeOptionLocatorSelected(optionRoot) {
       return true;
     }
 
-    return Boolean(node.querySelector(".sapMCbMarkChecked"));
+    if (node.querySelector(".sapMCbMarkChecked")) {
+      return true;
+    }
+    const checkbox = node.querySelector("[role='checkbox']");
+    return checkbox?.getAttribute("aria-checked") === "true";
   }).catch(() => false);
 }
 
@@ -3929,8 +3938,8 @@ async function waitForTaskCenterState(page, predicate, timeoutMs, phase) {
         url: page.url(),
       });
       await showAutomationBadge(page, {
-        title: "SAP BTP PO Decision ???",
-        message: "SAP Task Center ??????????????????",
+        title: "SAP BTP PO Decision 自动化",
+        message: "SAP Task Center 页面加载较慢，执行器仍在等待，请稍候",
         details: {
           phase: "task-center-slow-load",
         },
@@ -3986,8 +3995,8 @@ async function recoverTaskCenterReadyFromShell(page, timeoutMs) {
     recoveryTimeoutMs,
   });
   await showAutomationBadge(page, {
-    title: "SAP BTP PO Decision ???",
-    message: "Task Center ????????????????",
+    title: "SAP BTP PO Decision 自动化",
+    message: "Task Center 内层页面未响应，正在自动刷新恢复",
     details: {
       phase: "task-center-recovery",
     },

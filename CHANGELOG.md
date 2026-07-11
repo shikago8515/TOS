@@ -1,3 +1,98 @@
+## [1.0.0-beta.3.46](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.45...v1.0.0-beta.3.46) (2026-07-10)
+
+### Bug Fixes
+
+* 增强SAP任务认领与决策编辑 ([d6e35e8](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d6e35e8f6666ab9e8068c70c21f23139f79a4962))
+
+## [1.0.0-beta.3.45](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.44...v1.0.0-beta.3.45) (2026-07-10)
+
+### Bug Fixes
+
+* 增强批量自动化幂等执行与PDF下载 ([b1c2622](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b1c2622cda49ca67f86314544aac2b62055d0f0d))
+* 稳定箱单批量审批下载 ([b85383c](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b85383c0df9a538abc06eda07526353f41971cc0))
+
+## [1.0.0-beta.3.44](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.43...v1.0.0-beta.3.44) (2026-07-10)
+
+### Bug Fixes
+
+* 修复 Packing List 货描缺失定位 ([01cc869](http://172.16.48.208:3001/luenthai-ai/TOS/commit/01cc8699c4ae385611a3bd274ef2f18c32734592))
+
+## [1.0.0-beta.3.43](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.42...v1.0.0-beta.3.43) (2026-07-10)
+
+### Bug Fixes
+
+* 修复新龙泰备注与优化自动化等待 ([21e4e26](http://172.16.48.208:3001/luenthai-ai/TOS/commit/21e4e26e25d8f958ffcf58c0d974357c2efeb53a))
+* 统一 Sophia Tina 报表期间排序 ([21e4dd0](http://172.16.48.208:3001/luenthai-ai/TOS/commit/21e4dd080a5713d38697371baed2802847bcfc60))
+
+## [1.0.0-beta.3.42](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.41...v1.0.0-beta.3.42) (2026-07-10)
+
+### Features
+
+* 优化 Sophia Tina 报表生成 ([cf2c08e](http://172.16.48.208:3001/luenthai-ai/TOS/commit/cf2c08e4e98025170314bdd2922e607db06feed6))
+
+### Bug Fixes
+
+* 修复自动化执行与小助手热更新链路 ([8a3daf6](http://172.16.48.208:3001/luenthai-ai/TOS/commit/8a3daf6f30642e37446f1067cd5b4ddb30b9604e))
+* 同步发布说明版本 ([38dce1c](http://172.16.48.208:3001/luenthai-ai/TOS/commit/38dce1c1b99c653a93aabafa2271c904870f0118))
+
+## [1.0.0-beta.3.41](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.40...v1.0.0-beta.3.41) (2026-07-10)
+
+### Bug Fixes
+
+* 修复小助手自动化模块热更新地址 ([8f7bc75](http://172.16.48.208:3001/luenthai-ai/TOS/commit/8f7bc75a624daa8719e866eb27d60a6c5c2c1a5b))
+* 统一TC INV生成发票文件名 ([f82df0e](http://172.16.48.208:3001/luenthai-ai/TOS/commit/f82df0e819f342a0076d0e1dc4f29e2c623ed138))
+
+## [1.0.0-beta.3.40](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.39...v1.0.0-beta.3.40) (2026-07-10)
+
+### Bug Fixes
+
+* 修复 Released Bulk 原因下拉被识别为日期 ([777a8e2](http://172.16.48.208:3001/luenthai-ai/TOS/commit/777a8e2be14424e50a202479f71379725ffe6b98))
+
+## [1.0.0-beta.3.39](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.38...v1.0.0-beta.3.39) (2026-07-10)
+
+### Bug Fixes
+
+* 修复 Released Bulk 交期提交与 Shipping 汇总页兼容 ([853158c](http://172.16.48.208:3001/luenthai-ai/TOS/commit/853158c347ec0116b7d7ad252ee2f2e0e4884bdc))
+
+## [1.0.0-beta.3.38](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.37...v1.0.0-beta.3.38) (2026-07-10)
+
+### Features
+
+* 添加 Jessica Packing Goods Description 检测 ([4ffc9e7](http://172.16.48.208:3001/luenthai-ai/TOS/commit/4ffc9e7d343729b5ea3cc07a02185454161311fd))
+
+## [1.0.0-beta.3.37](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.36...v1.0.0-beta.3.37) (2026-07-10)
+
+### Bug Fixes
+
+* 修复 Ticket 登录后浏览器异常关闭 ([e9e39c6](http://172.16.48.208:3001/luenthai-ai/TOS/commit/e9e39c68e2bcac346d00e84d1066c81bb1a4580f))
+
+## [1.0.0-beta.3.36](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.35...v1.0.0-beta.3.36) (2026-07-10)
+
+### Bug Fixes
+
+* 修复 Shipping 模块包解压兼容 ([a63b878](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a63b8784fd9813a9e9f57a23345f9ec7e5f83d23))
+
+## [1.0.0-beta.3.35](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.34...v1.0.0-beta.3.35) (2026-07-10)
+
+### Bug Fixes
+
+* 修复 Ticket 与 Shipping 自动化流程 ([170e584](http://172.16.48.208:3001/luenthai-ai/TOS/commit/170e5849bdcf08e2e53b71c42d3b8af0b35241e5))
+
+## [1.0.0-beta.3.34](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.33...v1.0.0-beta.3.34) (2026-07-10)
+
+### Bug Fixes
+
+* 添加 iPlex 异常清单输出 ([a7e1164](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a7e11647837c3c2318d19a2b6460a8454911bad9))
+* 统一Excel处理页按钮排序 ([d5cffd7](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d5cffd7db280dd44734ce8eeee3ab46b76e5340a))
+
+## [1.0.0-beta.3.33](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.32...v1.0.0-beta.3.33) (2026-07-10)
+
+### Bug Fixes
+
+* 修复 Shipping 跨页全选与交期写入 ([12bd02c](http://172.16.48.208:3001/luenthai-ai/TOS/commit/12bd02c2a81f81ba37b5f38713caa213f03d108d))
+* 修复自动化执行器未启动状态提示 ([1d238f8](http://172.16.48.208:3001/luenthai-ai/TOS/commit/1d238f80669c28524b8c46d244754a108c57f374))
+* 修复首页北京时间与任务归属 ([fa90eea](http://172.16.48.208:3001/luenthai-ai/TOS/commit/fa90eea0dbb8823de4169dfe9e831a3874a06d44))
+
 ## [1.0.0-beta.3.32](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.31...v1.0.0-beta.3.32) (2026-07-09)
 
 ### Features

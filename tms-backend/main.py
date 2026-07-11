@@ -20,6 +20,7 @@ except Exception:  # pragma: no cover - optional runtime dependency guard
 
 # 导入 API 路由
 from api.jessca_api import router as jessca_router
+from api.jessca_packing_goods_description_api import router as jessca_packing_goods_description_router
 from api.sophia_tina_api import router as st_router
 from api.jane_api import router as jane_router
 from api.jane_bom_compare_api import router as jane_bom_compare_router
@@ -107,6 +108,7 @@ if pymysql is not None:
 
 # 注册路由
 app.include_router(jessca_router, prefix="/api")
+app.include_router(jessca_packing_goods_description_router, prefix="/api")
 app.include_router(st_router, prefix="/api")
 app.include_router(jane_router, prefix="/api")
 app.include_router(jane_bom_summary_router, prefix="/api")

@@ -218,9 +218,10 @@ import {
   createAutomationRunRecord, downloadAutomationTemplate,
   fetchAutomationApps, fetchAutomationTemplates, finishAutomationRunRecord,
   findLocalExecutorActiveRun,
+  getAutomationExecutorStatusMessage,
   getAutomationHelperUpdateMessage,
   hasElectronAutomationSupport, isLocalExecutorBusy, launchAutomationConsole, openAutomationHelperDownload,
-  primeLocalAutomationLauncherBoot, probeLocalAutomationLauncherHealth, probeLocalExecutorHealth,
+  primeLocalAutomationLauncherBoot, probeLocalAutomationLauncherHealthPayload, probeLocalExecutorHealth,
   recordWebAutomationEvent, stopAutomationConsole,
 } from '../../web-automation/webAutomationApi'
 import {
@@ -307,7 +308,8 @@ async function initializeScenario(): Promise<void> { await refreshAutomationTemp
 async function refreshExecutorState(silent: boolean): Promise<void> {
   if (!entry || refreshing.value) return; refreshing.value = true; const fb = createFallbackAutomationApp(entry)
   try {
-    launcherReachable.value = electronSupported ? true : await probeLocalAutomationLauncherHealth()
+    const launcherHealth = electronSupported ? null : await probeLocalAutomationLauncherHealthPayload()
+    launcherReachable.value = electronSupported ? true : Boolean(launcherHealth)
     if (electronSupported) {
       try {
         const a = await fetchAutomationApps()
@@ -329,9 +331,11 @@ async function refreshExecutorState(silent: boolean): Promise<void> {
       return
     }
     executorHealth.value = await probeLocalExecutorHealth(entry.executorBaseUrl)
-    if (activeApp.value) activeApp.value = { ...activeApp.value, running: true }
+    if (activeApp.value) activeApp.value = { ...activeApp.value, running: Boolean(executorHealth.value.ok) }
     syncActiveRunViewFromHealth()
-    const updateMessage = getAutomationHelperUpdateMessage(executorHealth.value, activeApp.value)
+    const launcherHelperVersion = String(launcherHealth?.helperVersion || launcherHealth?.version || '').trim()
+    const updateMessage = getAutomationExecutorStatusMessage(executorHealth.value)
+      || getAutomationHelperUpdateMessage(executorHealth.value, activeApp.value, undefined, launcherHelperVersion)
     if (updateMessage) {
       messageTone.value = 'warning'
       message.value = text(updateMessage)

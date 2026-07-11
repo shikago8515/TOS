@@ -200,6 +200,16 @@ export interface LaunchAutomationConsoleOptions {
   automationModuleManifestUrl?: string
 }
 
+export function getAutomationExecutorStatusMessage(
+  health: LocalExecutorHealth | null | undefined,
+): string {
+  if (health?.ok !== false) return ''
+
+  const message = String(health.message || '').trim()
+  if (message) return message
+  return health.starting ? '执行器正在启动，请稍等。' : '执行器尚未启动。'
+}
+
 export interface ExecutorCredentials {
   ok: boolean
   hasStoredCredentials: boolean
@@ -1307,6 +1317,9 @@ export function getAutomationHelperUpdateMessage(
 
   const current = resolveLocalAutomationHelperVersion(health, activeApp, fallbackHelperVersion)
   if (!current) {
+    // 3210 代理在执行器未启动时会返回 HTTP 200 + { ok: false }，此时缺少的
+    // 是执行器进程而不是小助手版本；不要把它误报为“小助手版本无法识别”。
+    if (health?.ok === false) return ''
     return `本机自动化助手版本无法识别，当前功能要求小助手版本不低于 ${requiredVersion}，请下载并安装最新小助手后重试。`
   }
 

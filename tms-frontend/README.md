@@ -57,6 +57,8 @@ npm run preview
 
 - `/`
 - `/jessca`
+- `/jessca/tc-inv-template`
+- `/jessca/packing-goods-description-check`
 - `/sophia-tina`
 - `/jane`
 - `/jane-bom-summary`
@@ -78,6 +80,7 @@ npm run preview
 - `/web-automation/scenarios/infornexus-auto-add`
 - `/web-automation/scenarios/po-auto-download`
 - `/web-automation/scenarios/packing-list-auto-download`
+- `/web-automation/scenarios/dispatch-automation`
 - `/excel-template-mapper-test`
 - `/jane-sap`
 - `/jane-infornexus`
@@ -91,6 +94,7 @@ npm run preview
 
 当前模块目录不保留隐藏 placeholder 模块；`src/pages/RoutePlaceholder.vue` 只作为路由接线异常时的开发期兜底。
 旧 `/#/it-invoice-pdf-reorder` 已作为历史链接重定向到 Jason canonical 路由 `/#/jason/pdf-reorder`。旧 `/#/browser-plugins` 和 `/#/jessica-infornexus` 已重定向到 `/#/eric-infornexus`，不再作为当前源码页面扩展。
+Eric Infornexus 的 canonical 侧边栏入口是 `/#/eric-infornexus`，复用 `src/pages/infornexus-auto-add/`；Jane released Bulk 的 canonical 侧边栏入口是 `/#/jane-infornexus`，复用 `shipping-automation-2` 执行器能力。`/#/web-automation/scenarios/infornexus-auto-add` 和 `/#/web-automation/scenarios/shipping-automation-2` 只按现有通用场景兼容路径维护，不作为新功能扩展入口。
 
 `/web-automation/scenarios/po-auto-download` 使用独立源码目录 `src/pages/po-auto-download/`，不复用通用场景页。页面上传 Excel、选择本机下载目录，并调用本机 `shipping-automation-demo` 执行器的 `/api/run-po-auto-download-file`；Infor Nexus 登录、`InvoicesView.jsp`、`InProgressInvoices` 筛选请求和后续文件下载都留在执行器模块内处理。
 

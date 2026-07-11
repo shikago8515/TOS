@@ -345,6 +345,7 @@ import {
   findLocalExecutorActiveRun,
   finishAutomationRunRecord,
   getLocalAutomationBackendBaseUrl,
+  getAutomationExecutorStatusMessage,
   getAutomationHelperUpdateMessage,
   hasElectronAutomationSupport,
   isLocalExecutorBusy,
@@ -352,7 +353,7 @@ import {
   interruptPackingListAutoDownloadBatch,
   openAutomationHelperDownload,
   primeLocalAutomationLauncherBoot,
-  probeLocalAutomationLauncherHealth,
+  probeLocalAutomationLauncherHealthPayload,
   probeLocalExecutorHealth,
   recordWebAutomationEvent,
   stopAutomationConsole,
@@ -647,7 +648,8 @@ async function refreshExecutorState(silent: boolean): Promise<void> {
   const fallback = createFallback(entry)
 
   try {
-    launcherReachable.value = electronSupported ? true : await probeLocalAutomationLauncherHealth()
+    const launcherHealth = electronSupported ? null : await probeLocalAutomationLauncherHealthPayload()
+    launcherReachable.value = electronSupported ? true : Boolean(launcherHealth)
     if (electronSupported) {
       try {
         const apps = await fetchAutomationApps()
@@ -672,11 +674,13 @@ async function refreshExecutorState(silent: boolean): Promise<void> {
     executorHealth.value = await probeLocalExecutorHealth(entry.executorBaseUrl)
     await refreshCredentialProfile()
     if (activeApp.value) {
-      activeApp.value = { ...activeApp.value, running: true }
+      activeApp.value = { ...activeApp.value, running: Boolean(executorHealth.value.ok) }
     }
     syncActiveRunViewFromHealth()
     await reconcilePendingRunRecordFromHealth(executorHealth.value)
-    const updateMessage = getAutomationHelperUpdateMessage(executorHealth.value, activeApp.value)
+    const launcherHelperVersion = String(launcherHealth?.helperVersion || launcherHealth?.version || '').trim()
+    const updateMessage = getAutomationExecutorStatusMessage(executorHealth.value)
+      || getAutomationHelperUpdateMessage(executorHealth.value, activeApp.value, undefined, launcherHelperVersion)
     if (updateMessage) {
       messageTone.value = 'warning'
       message.value = text(updateMessage)

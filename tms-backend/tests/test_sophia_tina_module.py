@@ -121,6 +121,69 @@ def _sheet_cell_text(path: str, entry: str) -> str:
     return _zip_entry_text(path, entry)
 
 
+def _shared_strings(path: str) -> list[str]:
+    namespace = {"main": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    with zipfile.ZipFile(path) as archive:
+        if "xl/sharedStrings.xml" not in archive.namelist():
+            return []
+        root = ElementTree.fromstring(archive.read("xl/sharedStrings.xml"))
+
+    values: list[str] = []
+    for item in root.findall("main:si", namespace):
+        values.append("".join(text.text or "" for text in item.findall(".//main:t", namespace)))
+    return values
+
+
+def _worksheet_display_rows(path: str, entry: str) -> list[list[object]]:
+    namespace = {"main": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    shared_strings = _shared_strings(path)
+
+    def column_number(cell_ref: str) -> int:
+        letters = "".join(char for char in cell_ref if char.isalpha())
+        number = 0
+        for char in letters:
+            number = number * 26 + ord(char.upper()) - ord("A") + 1
+        return number
+
+    def cell_value(cell: ElementTree.Element) -> object:
+        formula = cell.find("main:f", namespace)
+        if formula is not None:
+            return f"={formula.text or ''}"
+
+        if cell.attrib.get("t") == "inlineStr":
+            return "".join(text_node.text or "" for text_node in cell.findall(".//main:t", namespace))
+
+        value = cell.find("main:v", namespace)
+        if value is None or value.text is None:
+            return None
+
+        text = value.text
+        if cell.attrib.get("t") == "s":
+            index = int(text)
+            return shared_strings[index] if index < len(shared_strings) else text
+        try:
+            number = float(text)
+        except ValueError:
+            return text
+        return int(number) if number.is_integer() else number
+
+    with zipfile.ZipFile(path) as archive:
+        root = ElementTree.fromstring(archive.read(entry))
+
+    rows: list[list[object]] = []
+    for row in root.findall(".//main:sheetData/main:row", namespace):
+        values: list[object] = []
+        for cell in row.findall("main:c", namespace):
+            column_index = column_number(cell.attrib["r"])
+            while len(values) < column_index:
+                values.append(None)
+            values[column_index - 1] = cell_value(cell)
+        while values and values[-1] is None:
+            values.pop()
+        rows.append(values)
+    return rows
+
+
 def _pivot_data_field_names(path: str, entry: str) -> list[str | None]:
     namespace = {"main": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
     with zipfile.ZipFile(path) as archive:
@@ -193,6 +256,38 @@ def _chart_category_refs(path: str, entry: str) -> list[str]:
     return [
         category_ref.text or ""
         for category_ref in root.findall(".//c:cat//c:f", namespace)
+    ]
+
+
+def _chart_type_counts(path: str, entry: str) -> dict[str, int]:
+    namespace = {"c": "http://schemas.openxmlformats.org/drawingml/2006/chart"}
+    with zipfile.ZipFile(path) as archive:
+        root = ElementTree.fromstring(archive.read(entry))
+
+    return {
+        "lineChart": len(root.findall(".//c:lineChart", namespace)),
+        "barChart": len(root.findall(".//c:barChart", namespace)),
+    }
+
+
+def _chart_axis_ids(path: str, entry: str) -> list[str]:
+    namespace = {"c": "http://schemas.openxmlformats.org/drawingml/2006/chart"}
+    with zipfile.ZipFile(path) as archive:
+        root = ElementTree.fromstring(archive.read(entry))
+
+    return [
+        axis_id.attrib.get("val", "")
+        for axis_id in root.findall(".//c:lineChart/c:axId", namespace)
+    ]
+
+
+def _relationship_targets(path: str, entry: str) -> list[str]:
+    namespace = {"rel": "http://schemas.openxmlformats.org/package/2006/relationships"}
+    with zipfile.ZipFile(path) as archive:
+        root = ElementTree.fromstring(archive.read(entry))
+    return [
+        relationship.attrib.get("Target", "")
+        for relationship in root.findall("rel:Relationship", namespace)
     ]
 
 
@@ -319,7 +414,8 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
         rows = self.module._s2s_development_source_rows(
             [
                 {"Season": "SS26", "Factory": "1L8006", "Working Number": "BULK-A", "Quantity": 10},
-                {"Season": "SS26", "Factory": "1L8006", "Working Number": "BULK-B", "Quantity": 5},
+                {"Season": "SS26", "Factory": "1L8006", "Working Number": "BULK-A", "Quantity": 5},
+                {"Season": "SS26", "Factory": "1L8006", "Working Number": "BULK-B", "Quantity": 2},
                 {"Season": "FW26", "Factory": "1L8012", "Working Number": "BULK-C", "Quantity": 7},
             ],
             [
@@ -331,9 +427,33 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
         self.assertEqual(
             rows,
             [
-                ["SS26", "1L8006", 50, 2, 15],
+                ["SS26", "1L8006", 50, 2, 17],
                 ["SS26", "1L9999", 20, 0, 0],
                 ["FW26", "1L8012", 0, 1, 7],
+            ],
+        )
+
+    def test_s2s_development_analysis_display_rows_adds_period_totals_and_grand_total(self):
+        rows = self.module._s2s_development_analysis_display_rows(
+            [
+                ["FW25", "1L8012", 19, 2, 100],
+                ["SS24", "1L8006", 33, 2, 27084],
+                ["SS24", "1L8012", 0, 1, 100],
+                ["SS25", "1L8006", 32, 4, 78584],
+            ]
+        )
+
+        self.assertEqual(
+            rows,
+            [
+                ["SS24", "1L8006", 33, 2, 27084],
+                ["", "1L8012", 0, 1, 100],
+                ["SS24 Total", "", 33, 3, 27184],
+                ["SS25", "1L8006", 32, 4, 78584],
+                ["SS25 Total", "", 32, 4, 78584],
+                ["FW25", "1L8012", 19, 2, 100],
+                ["FW25 Total", "", 19, 2, 100],
+                ["Grand Total", "", 84, 9, 105868],
             ],
         )
 
@@ -622,6 +742,58 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             self.assertEqual(summary_rows[8][2][2], "IF($F8=0,0,C8/$F8)")
             self.assertEqual(summary_rows[10][2][2], "IF($F10=0,0,C10/$F10)")
 
+    def test_period_sort_helpers_use_standard_period_order(self):
+        self.assertEqual(
+            sorted(["", "FW25", "SS25", "FW24", "HOLIDAY", "SS26", "FW26", "SS24"], key=self.module._season_sort_key),
+            ["SS24", "FW24", "SS25", "FW25", "SS26", "FW26", "HOLIDAY", ""],
+        )
+
+        year_month_factory_keys = [
+            (2025, 5, "FACTORY-B"),
+            (2024, 3, "FACTORY-C"),
+            (2024, 1, "FACTORY-B"),
+            (2024, 1, "FACTORY-A"),
+        ]
+        self.assertEqual(
+            sorted(year_month_factory_keys, key=self.module._year_month_factory_sort_key),
+            [
+                (2024, 1, "FACTORY-A"),
+                (2024, 1, "FACTORY-B"),
+                (2024, 3, "FACTORY-C"),
+                (2025, 5, "FACTORY-B"),
+            ],
+        )
+
+        self.assertEqual(
+            sorted([(2025, 5), (2024, 12), (2024, 1), (2024, 3)], key=self.module._year_month_sort_key),
+            [(2024, 1), (2024, 3), (2024, 12), (2025, 5)],
+        )
+
+        ship_method_keys = [
+            ("FACTORY-B", 2024, 1, "Truck"),
+            ("FACTORY-A", 2025, 5, "Ocean"),
+            ("FACTORY-A", 2024, 3, "Rail"),
+            ("FACTORY-A", 2024, 1, "Ocean"),
+        ]
+        self.assertEqual(
+            sorted(ship_method_keys, key=self.module._ship_method_sort_key),
+            [
+                ("FACTORY-A", 2024, 1, "Ocean"),
+                ("FACTORY-B", 2024, 1, "Truck"),
+                ("FACTORY-A", 2024, 3, "Rail"),
+                ("FACTORY-A", 2025, 5, "Ocean"),
+            ],
+        )
+        self.assertEqual(
+            sorted(ship_method_keys, key=self.module._ship_method_analysis_sort_key),
+            [
+                ("FACTORY-A", 2024, 1, "Ocean"),
+                ("FACTORY-A", 2024, 3, "Rail"),
+                ("FACTORY-A", 2025, 5, "Ocean"),
+                ("FACTORY-B", 2024, 1, "Truck"),
+            ],
+        )
+
     def test_summary_sheets_sort_seasons_and_years_chronologically(self):
         results = [
             {
@@ -634,6 +806,17 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                 "Quantity": 40,
                 "_factory_amount_value": 400,
                 "_tms_amount_value": 800,
+            },
+            {
+                "Season": "SS24",
+                "PODD": "2024-01-01",
+                "Factory": "FACTORY-A",
+                "Country/Region": "CHINA",
+                "Shipment Method": "Truck",
+                "Working Number": "WN-SS24-A",
+                "Quantity": 5,
+                "_factory_amount_value": 50,
+                "_tms_amount_value": 100,
             },
             {
                 "Season": "SS24",
@@ -669,6 +852,39 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                 "_tms_amount_value": 600,
             },
             {
+                "Season": "FW26",
+                "PODD": "2026-12-01",
+                "Factory": "FACTORY-B",
+                "Country/Region": "CHINA",
+                "Shipment Method": "Ocean",
+                "Working Number": "WN-FW26",
+                "Quantity": 70,
+                "_factory_amount_value": 700,
+                "_tms_amount_value": 1400,
+            },
+            {
+                "Season": "SS26",
+                "PODD": "2026-01-01",
+                "Factory": "FACTORY-A",
+                "Country/Region": "UNITED STATES",
+                "Shipment Method": "Air",
+                "Working Number": "WN-SS26",
+                "Quantity": 60,
+                "_factory_amount_value": 600,
+                "_tms_amount_value": 1200,
+            },
+            {
+                "Season": "HOLIDAY",
+                "PODD": "2026-02-01",
+                "Factory": "FACTORY-A",
+                "Country/Region": "MEXICO",
+                "Shipment Method": "Rail",
+                "Working Number": "WN-UNKNOWN",
+                "Quantity": 80,
+                "_factory_amount_value": 800,
+                "_tms_amount_value": 1600,
+            },
+            {
                 "Season": "",
                 "PODD": "2026-07-01",
                 "Factory": "FACTORY-D",
@@ -681,20 +897,47 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             },
         ]
 
-        expected_seasons = ["SS24", "FW24", "SS25", "FW25", ""]
+        expected_season_factory_pairs = [
+            ("SS24", "FACTORY-A"),
+            ("SS24", "FACTORY-C"),
+            ("FW24", "FACTORY-A"),
+            ("SS25", "FACTORY-A"),
+            ("FW25", "FACTORY-B"),
+            ("SS26", "FACTORY-A"),
+            ("FW26", "FACTORY-B"),
+            ("HOLIDAY", "FACTORY-A"),
+            ("", "FACTORY-D"),
+        ]
         expected_country_season_headers = [
             "Season SS24",
             "Season FW24",
             "Season SS25",
             "Season FW25",
+            "Season SS26",
+            "Season FW26",
+            "Season HOLIDAY",
             "Season (blank)",
         ]
         expected_country_year_headers = ["Year 2024", "Year 2025", "Year 2026", "Year 2027"]
+        expected_year_month_factory_rows = [
+            (2024, "Jan", "FACTORY-A"),
+            (2024, "Jan", "FACTORY-C"),
+            (2024, "Mar", "FACTORY-A"),
+            (2025, "May", "FACTORY-A"),
+            (2026, "Jan", "FACTORY-A"),
+            (2026, "Feb", "FACTORY-A"),
+            (2026, "Jul", "FACTORY-D"),
+            (2026, "Dec", "FACTORY-B"),
+            (2027, "Feb", "FACTORY-B"),
+        ]
         expected_year_months = [
             (2024, "Jan"),
             (2024, "Mar"),
             (2025, "May"),
+            (2026, "Jan"),
+            (2026, "Feb"),
             (2026, "Jul"),
+            (2026, "Dec"),
             (2027, "Feb"),
         ]
 
@@ -702,10 +945,14 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
         self.assertEqual(
             [(row["Season"], row["Factory"], row["Working Number"]) for row in sorted_results],
             [
+                ("SS24", "FACTORY-A", "WN-SS24-A"),
                 ("SS24", "FACTORY-C", "WN-SS24"),
                 ("FW24", "FACTORY-A", "WN-FW24"),
                 ("SS25", "FACTORY-A", "WN-SS25"),
                 ("FW25", "FACTORY-B", "WN-FW25"),
+                ("SS26", "FACTORY-A", "WN-SS26"),
+                ("FW26", "FACTORY-B", "WN-FW26"),
+                ("HOLIDAY", "FACTORY-A", "WN-UNKNOWN"),
                 ("", "FACTORY-D", "WN-BLANK"),
             ],
         )
@@ -716,7 +963,7 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             [row[1][0] for row in country_season_rows if row[0] == "header"],
             expected_country_season_headers,
         )
-        self.assertEqual(sum(1 for row in country_season_rows if row[0] == "spacer"), 4)
+        self.assertEqual(sum(1 for row in country_season_rows if row[0] == "spacer"), 7)
         self.assertEqual(
             [row[1][0] for row in country_year_rows if row[0] == "header"],
             expected_country_year_headers,
@@ -726,10 +973,14 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
         self.assertEqual(
             [(row[0], row[1], row[2]) for row in country_source_rows],
             [
+                ("SS24", 2024, "FACTORY-A"),
                 ("SS24", 2024, "FACTORY-C"),
                 ("FW24", 2024, "FACTORY-A"),
                 ("SS25", 2025, "FACTORY-A"),
                 ("FW25", 2027, "FACTORY-B"),
+                ("SS26", 2026, "FACTORY-A"),
+                ("FW26", 2026, "FACTORY-B"),
+                ("HOLIDAY", 2026, "FACTORY-A"),
                 ("", 2026, "FACTORY-D"),
             ],
         )
@@ -738,16 +989,23 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
         self.module._write_seasonal_summary(seasonal_wb, results, Border())
         seasonal_ws = seasonal_wb["Seasonal Summary (By Fty)"]
         self.assertEqual(
-            [seasonal_ws.cell(row, 1).value or "" for row in range(2, seasonal_ws.max_row + 1)],
-            expected_seasons,
+            [
+                (seasonal_ws.cell(row, 1).value or "", seasonal_ws.cell(row, 2).value)
+                for row in range(2, seasonal_ws.max_row + 1)
+            ],
+            expected_season_factory_pairs,
         )
 
         development_style_rows = [
             {"Season": row["Season"], "Factory": row["Factory"], "Development Style Count": 1}
             for row in results
         ]
+        self.assertEqual(
+            [(row[0], row[1]) for row in self.module._development_style_qty_rows(development_style_rows)],
+            expected_season_factory_pairs,
+        )
         s2s_source_rows = self.module._s2s_development_source_rows(results, development_style_rows)
-        self.assertEqual([row[0] for row in s2s_source_rows], expected_seasons)
+        self.assertEqual([(row[0], row[1]) for row in s2s_source_rows], expected_season_factory_pairs)
         s2s_display_rows = self.module._s2s_development_analysis_display_rows(s2s_source_rows)
         self.assertEqual(
             [
@@ -755,15 +1013,18 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                 for row in s2s_display_rows
                 if row[0] and row[0] != "Grand Total" and not str(row[0]).endswith(" Total")
             ],
-            ["SS24", "FW24", "SS25", "FW25", "(blank)"],
+            ["SS24", "FW24", "SS25", "FW25", "SS26", "FW26", "HOLIDAY", "(blank)"],
         )
 
         monthly_wb = Workbook()
         self.module._write_monthly_summary(monthly_wb, results, Border())
         monthly_ws = monthly_wb["Monthly Summary (By Fty)"]
         self.assertEqual(
-            [(monthly_ws.cell(row, 1).value, monthly_ws.cell(row, 2).value) for row in range(2, monthly_ws.max_row + 1)],
-            expected_year_months,
+            [
+                (monthly_ws.cell(row, 1).value, monthly_ws.cell(row, 2).value, monthly_ws.cell(row, 3).value)
+                for row in range(2, monthly_ws.max_row + 1)
+            ],
+            expected_year_month_factory_rows,
         )
 
         y2y_wb = Workbook()
@@ -775,10 +1036,23 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
         )
 
         ship_source_rows = self.module._ship_method_source_rows(results)
-        self.assertEqual([(row[1], row[2]) for row in ship_source_rows], expected_year_months)
+        self.assertEqual([(row[1], row[2], row[0]) for row in ship_source_rows], expected_year_month_factory_rows)
         ship_analysis_rows = self.module._ship_method_analysis_rows(results)
         ship_detail_values = [row["values"] for row in ship_analysis_rows if row["values"][3] is not None]
-        self.assertEqual([(row[1], row[2]) for row in ship_detail_values], expected_year_months)
+        self.assertEqual(
+            [(row[0], row[1], row[2]) for row in ship_detail_values],
+            [
+                ("FACTORY-A", 2024, "Jan"),
+                ("FACTORY-A", 2024, "Mar"),
+                ("FACTORY-A", 2025, "May"),
+                ("FACTORY-A", 2026, "Jan"),
+                ("FACTORY-A", 2026, "Feb"),
+                ("FACTORY-B", 2026, "Dec"),
+                ("FACTORY-B", 2027, "Feb"),
+                ("FACTORY-C", 2024, "Jan"),
+                ("FACTORY-D", 2026, "Jul"),
+            ],
+        )
 
     def test_result_sorting_and_y2y_chart_use_month_axis_with_dynamic_years(self):
         def result_row(
@@ -848,7 +1122,11 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
 
             self.assertEqual(
                 _pivot_location_ref(output_path, "xl/pivotTables/pivotTable5.xml"),
-                "I20:O34",
+                "I38:U52",
+            )
+            self.assertEqual(
+                _pivot_data_field_names(output_path, "xl/pivotTables/pivotTable5.xml"),
+                ["Quantity (Y)", "Y2Y - Qty", "TMS Amount (USD)", "Y2Y - Amount"],
             )
             self.assertEqual(
                 [name for name, _ in _chart_series(output_path, "xl/charts/chart1.xml")],
@@ -861,26 +1139,61 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                     "2026 - Y2Y - Qty",
                 ],
             )
-            chart_value_refs = [
+            chart1_value_refs = [
                 value_ref
                 for _, value_refs in _chart_series(output_path, "xl/charts/chart1.xml")
                 for value_ref in value_refs
             ]
             self.assertEqual(
-                chart_value_refs,
+                chart1_value_refs,
                 [
-                    "'Y2Y Comparison(Qtty & Value)'!$J$23:$J$34",
-                    "'Y2Y Comparison(Qtty & Value)'!$L$23:$L$34",
-                    "'Y2Y Comparison(Qtty & Value)'!$N$23:$N$34",
-                    "'Y2Y Comparison(Qtty & Value)'!$K$23:$K$34",
-                    "'Y2Y Comparison(Qtty & Value)'!$M$23:$M$34",
-                    "'Y2Y Comparison(Qtty & Value)'!$O$23:$O$34",
+                    "'Y2Y Comparison(Qtty & Value)'!$J$41:$J$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$N$41:$N$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$R$41:$R$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$K$41:$K$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$O$41:$O$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$S$41:$S$52",
                 ],
             )
             self.assertEqual(
                 _chart_category_refs(output_path, "xl/charts/chart1.xml"),
-                ["'Y2Y Comparison(Qtty & Value)'!$I$23:$I$34"] * 6,
+                ["'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52"] * 6,
             )
+            self.assertEqual(
+                [name for name, _ in _chart_series(output_path, "xl/charts/chart2.xml")],
+                [
+                    "2024 - TMS Amount (USD)",
+                    "2025 - TMS Amount (USD)",
+                    "2026 - TMS Amount (USD)",
+                    "2024 - Y2Y - Amount",
+                    "2025 - Y2Y - Amount",
+                    "2026 - Y2Y - Amount",
+                ],
+            )
+            chart2_value_refs = [
+                value_ref
+                for _, value_refs in _chart_series(output_path, "xl/charts/chart2.xml")
+                for value_ref in value_refs
+            ]
+            self.assertEqual(
+                chart2_value_refs,
+                [
+                    "'Y2Y Comparison(Qtty & Value)'!$L$41:$L$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$P$41:$P$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$T$41:$T$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$M$41:$M$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$Q$41:$Q$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$U$41:$U$52",
+                ],
+            )
+            self.assertEqual(
+                _chart_category_refs(output_path, "xl/charts/chart2.xml"),
+                ["'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52"] * 6,
+            )
+            self.assertEqual(_chart_type_counts(output_path, "xl/charts/chart1.xml"), {"lineChart": 2, "barChart": 0})
+            self.assertEqual(_chart_type_counts(output_path, "xl/charts/chart2.xml"), {"lineChart": 2, "barChart": 0})
+            self.assertIn("100003", _chart_axis_ids(output_path, "xl/charts/chart1.xml"))
+            self.assertIn("100003", _chart_axis_ids(output_path, "xl/charts/chart2.xml"))
 
     def test_factory_price_falls_back_to_working_and_factory_when_result_season_is_blank(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -1440,6 +1753,32 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                         "Country/Region": "BRAZIL",
                         "Ordered Quantity": 60,
                     },
+                    {
+                        "Factory": "FACTORY-A",
+                        "PO Number": "PO-OCEAN-2027",
+                        "Working Number": "WN-OCEAN-2027",
+                        "Article Number": "ART-OCEAN-2027",
+                        "Article Description": "Ocean 2027 article",
+                        "Customer Request Date (CRD)": "2026-01-04",
+                        "PODD": "2027-01-10",
+                        "Shipment Method": "Ocean",
+                        "Gps Customer Number": "GPS-OCEAN-2027",
+                        "Country/Region": "BRAZIL",
+                        "Ordered Quantity": 5,
+                    },
+                    {
+                        "Factory": "FACTORY-B",
+                        "PO Number": "PO-TRUCK-B",
+                        "Working Number": "WN-TRUCK-B",
+                        "Article Number": "ART-TRUCK-B",
+                        "Article Description": "Truck factory B article",
+                        "Customer Request Date (CRD)": "2026-01-05",
+                        "PODD": "2026-02-15",
+                        "Shipment Method": "Truck",
+                        "Gps Customer Number": "GPS-TRUCK-B",
+                        "Country/Region": "UNITED STATES",
+                        "Ordered Quantity": 20,
+                    },
                 ],
             )
             tms_price_path = self._write_excel(
@@ -1473,6 +1812,24 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                         "Intl. FOB (C)": 1.0,
                         "Factory Group Code (MF)": "FACTORY-A",
                     },
+                    {
+                        "Working Number (M)": "WN-OCEAN-2027",
+                        "Article Number (A)": "ART-OCEAN-2027",
+                        "Season (M)": "SS27",
+                        "Marketing Forecast (M)": 300,
+                        "Milestone (C)": "Final",
+                        "Intl. FOB (C)": 3.0,
+                        "Factory Group Code (MF)": "FACTORY-A",
+                    },
+                    {
+                        "Working Number (M)": "WN-TRUCK-B",
+                        "Article Number (A)": "ART-TRUCK-B",
+                        "Season (M)": "SS26",
+                        "Marketing Forecast (M)": 300,
+                        "Milestone (C)": "Final",
+                        "Intl. FOB (C)": 5.0,
+                        "Factory Group Code (MF)": "FACTORY-B",
+                    },
                 ],
             )
             price_path = self._write_excel(
@@ -1505,6 +1862,24 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                         "Factory": "FACTORY-A",
                         "Factory Price": 1.0,
                         "TMS Price": 1.0,
+                    },
+                    {
+                        "Pack": "PACK-SS27",
+                        "Season": "SS27",
+                        "Working Number": "WN-OCEAN-2027",
+                        "Article Number": "ART-OCEAN-2027",
+                        "Factory": "FACTORY-A",
+                        "Factory Price": 3.0,
+                        "TMS Price": 3.0,
+                    },
+                    {
+                        "Pack": "PACK-SS26-B",
+                        "Season": "SS26",
+                        "Working Number": "WN-TRUCK-B",
+                        "Article Number": "ART-TRUCK-B",
+                        "Factory": "FACTORY-B",
+                        "Factory Price": 5.0,
+                        "TMS Price": 5.0,
                     },
                 ],
             )
@@ -1553,18 +1928,70 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                     [ws.cell(7, column).value for column in range(1, 5)],
                     ["FACTORY-A", "2026 Total", None, None],
                 )
+                self.assertEqual(
+                    [ws.cell(8, column).value for column in range(1, 5)],
+                    ["FACTORY-A", 2027, "Jan", "Ocean"],
+                )
+                self.assertEqual(
+                    [ws.cell(10, column).value for column in range(1, 5)],
+                    ["FACTORY-A", "2027 Total", None, None],
+                )
+                self.assertEqual(
+                    [ws.cell(11, column).value for column in range(1, 5)],
+                    ["FACTORY-A Total", None, None, None],
+                )
+                self.assertEqual(
+                    [ws.cell(14, column).value for column in range(1, 5)],
+                    ["FACTORY-B", "2026 Total", None, None],
+                )
+                self.assertEqual(
+                    [ws.cell(15, column).value for column in range(1, 5)],
+                    ["FACTORY-B Total", None, None, None],
+                )
                 self.assertAlmostEqual(cached_ws["F2"].value, 10 / 40)
                 self.assertAlmostEqual(cached_ws["H2"].value, 40 / 100)
                 self.assertAlmostEqual(cached_ws["F4"].value, 40 / 100)
                 self.assertAlmostEqual(cached_ws["H4"].value, 100 / 160)
+                self.assertEqual(cached_ws["E7"].value, 100)
                 self.assertEqual(cached_ws["F7"].value, 1)
+                self.assertEqual(cached_ws["G7"].value, 160)
                 self.assertEqual(cached_ws["H7"].value, 1)
+                self.assertEqual(cached_ws["E10"].value, 5)
+                self.assertEqual(cached_ws["F10"].value, 1)
+                self.assertEqual(cached_ws["G10"].value, 15)
+                self.assertEqual(cached_ws["H10"].value, 1)
+                self.assertEqual(cached_ws["E11"].value, 105)
+                self.assertEqual(cached_ws["F11"].value, 1)
+                self.assertEqual(cached_ws["G11"].value, 175)
+                self.assertEqual(cached_ws["H11"].value, 1)
+                self.assertEqual(cached_ws["E14"].value, 20)
+                self.assertEqual(cached_ws["F14"].value, 1)
+                self.assertEqual(cached_ws["G14"].value, 100)
+                self.assertEqual(cached_ws["H14"].value, 1)
+                self.assertEqual(cached_ws["E15"].value, 20)
+                self.assertEqual(cached_ws["F15"].value, 1)
+                self.assertEqual(cached_ws["G15"].value, 100)
+                self.assertEqual(cached_ws["H15"].value, 1)
                 self.assertIn("SUMIFS(Result!$M:$M", ws["F2"].value)
                 self.assertIn("SUMIFS(Result!$M:$M", ws["F4"].value)
                 self.assertIn("SUMIFS(Result!$M:$M", ws["E7"].value)
+                self.assertIn("SUMIFS(Result!$M:$M", ws["E10"].value)
+                self.assertIn("SUMIFS(Result!$M:$M", ws["E11"].value)
                 self.assertIn("SUMIFS(Result!$Q:$Q", ws["H2"].value)
                 self.assertIn("SUMIFS(Result!$Q:$Q", ws["H4"].value)
                 self.assertIn("SUMIFS(Result!$Q:$Q", ws["G7"].value)
+                self.assertIn("SUMIFS(Result!$Q:$Q", ws["G10"].value)
+                self.assertIn("SUMIFS(Result!$Q:$Q", ws["G11"].value)
+                self.assertIn("IFERROR", ws["F7"].value)
+                self.assertIn("IFERROR", ws["F10"].value)
+                self.assertIn("IFERROR", ws["F11"].value)
+                self.assertIn("IFERROR", ws["H11"].value)
+                self.assertNotRegex(ws["E7"].value, r"^=E\d+(?:\+E\d+)*$")
+                self.assertNotRegex(ws["G7"].value, r"^=G\d+(?:\+G\d+)*$")
+                self.assertNotRegex(ws["E10"].value, r"^=E\d+(?:\+E\d+)*$")
+                self.assertNotRegex(ws["G10"].value, r"^=G\d+(?:\+G\d+)*$")
+                self.assertNotRegex(ws["E11"].value, r"^=E\d+(?:\+E\d+)*$")
+                self.assertNotRegex(ws["G11"].value, r"^=G\d+(?:\+G\d+)*$")
                 self.assertNotIn(
                     "SUBTOTAL",
                     ws["F2"].value
@@ -1577,6 +2004,8 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                 self.assertEqual(ws["A2"].fill.fgColor.rgb, "00000000")
                 self.assertEqual(ws["A4"].fill.fgColor.rgb, "FFD9D9D9")
                 self.assertEqual(ws["A7"].fill.fgColor.rgb, "FFD9D9D9")
+                self.assertEqual(ws["A11"].fill.fgColor.rgb, "FFD9D9D9")
+                self.assertEqual(ws["A15"].fill.fgColor.rgb, "FFD9D9D9")
             finally:
                 wb.close()
                 cached_wb.close()
@@ -1817,20 +2246,19 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             y2y_drawing_anchors = _drawing_anchor_markers(result["output_path"], "xl/drawings/drawing1.xml")
             self.assertEqual(y2y_drawing_anchors["Factory"], {"from": (6, 1), "to": (8, 7)})
             self.assertEqual(y2y_drawing_anchors["Chart 1"], {"from": (9, 1), "to": (17, 16)})
+            self.assertEqual(y2y_drawing_anchors["Chart 2"], {"from": (9, 18), "to": (17, 33)})
             self.assertEqual(
                 _pivot_data_field_names(result["output_path"], "xl/pivotTables/pivotTable5.xml"),
-                ["Quantity (Y)", "Y2Y - Qty"],
+                ["Quantity (Y)", "Y2Y - Qty", "TMS Amount (USD)", "Y2Y - Amount"],
             )
             self.assertEqual(
                 _pivot_location_ref(result["output_path"], "xl/pivotTables/pivotTable5.xml"),
-                "I20:K34",
+                "I38:M52",
             )
             pivot_table5_xml = _zip_entry_text(result["output_path"], "xl/pivotTables/pivotTable5.xml")
             self.assertNotIn("<rowItems", pivot_table5_xml)
             self.assertNotIn("<colItems", pivot_table5_xml)
             self.assertNotIn("<extLst", pivot_table5_xml)
-            self.assertNotIn("TMS Amount (USD)", pivot_table5_xml)
-            self.assertNotIn("Y2Y - Amount", pivot_table5_xml)
             self.assertEqual(
                 [name.strip() if name else name for name in _pivot_data_field_names(
                     result["output_path"],
@@ -1842,10 +2270,28 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                 [name for name, _ in _chart_series(result["output_path"], "xl/charts/chart1.xml")],
                 ["2026 - Quantity (Y)", "2026 - Y2Y - Qty"],
             )
+            self.assertEqual(
+                [name for name, _ in _chart_series(result["output_path"], "xl/charts/chart2.xml")],
+                ["2026 - TMS Amount (USD)", "2026 - Y2Y - Amount"],
+            )
             chart_xml = _zip_entry_text(result["output_path"], "xl/charts/chart1.xml")
+            amount_chart_xml = _zip_entry_text(result["output_path"], "xl/charts/chart2.xml")
             self.assertNotIn("<c:pivotSource>", chart_xml)
+            self.assertNotIn("<c:pivotSource>", amount_chart_xml)
             self.assertNotIn("TMS Amount (USD)", chart_xml)
             self.assertNotIn("Y2Y - Amount", chart_xml)
+            self.assertNotIn("Quantity (Y)", amount_chart_xml)
+            self.assertNotIn("Y2Y - Qty", amount_chart_xml)
+            self.assertEqual(
+                _chart_type_counts(result["output_path"], "xl/charts/chart1.xml"),
+                {"lineChart": 2, "barChart": 0},
+            )
+            self.assertEqual(
+                _chart_type_counts(result["output_path"], "xl/charts/chart2.xml"),
+                {"lineChart": 2, "barChart": 0},
+            )
+            self.assertIn("100003", _chart_axis_ids(result["output_path"], "xl/charts/chart1.xml"))
+            self.assertIn("100003", _chart_axis_ids(result["output_path"], "xl/charts/chart2.xml"))
             chart_value_refs = [
                 value_ref
                 for _, value_refs in _chart_series(result["output_path"], "xl/charts/chart1.xml")
@@ -1854,17 +2300,38 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             self.assertEqual(
                 chart_value_refs,
                 [
-                    "'Y2Y Comparison(Qtty & Value)'!$J$23:$J$34",
-                    "'Y2Y Comparison(Qtty & Value)'!$K$23:$K$34",
+                    "'Y2Y Comparison(Qtty & Value)'!$J$41:$J$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$K$41:$K$52",
+                ],
+            )
+            amount_chart_value_refs = [
+                value_ref
+                for _, value_refs in _chart_series(result["output_path"], "xl/charts/chart2.xml")
+                for value_ref in value_refs
+            ]
+            self.assertEqual(
+                amount_chart_value_refs,
+                [
+                    "'Y2Y Comparison(Qtty & Value)'!$L$41:$L$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$M$41:$M$52",
                 ],
             )
             self.assertEqual(
                 _chart_category_refs(result["output_path"], "xl/charts/chart1.xml"),
                 [
-                    "'Y2Y Comparison(Qtty & Value)'!$I$23:$I$34",
-                    "'Y2Y Comparison(Qtty & Value)'!$I$23:$I$34",
+                    "'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52",
                 ],
             )
+            self.assertEqual(
+                _chart_category_refs(result["output_path"], "xl/charts/chart2.xml"),
+                [
+                    "'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52",
+                ],
+            )
+            self.assertIn("xl/charts/chart2.xml", _workbook_zip_entries(result["output_path"], "xl/charts/chart2"))
+            self.assertIn("../charts/chart2.xml", _relationship_targets(result["output_path"], "xl/drawings/_rels/drawing1.xml.rels"))
             y2y_sheet_relationships = _worksheet_relationship_types(
                 result["output_path"],
                 "xl/worksheets/_rels/sheet5.xml.rels",
@@ -1877,6 +2344,11 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             self.assertIn(
                 'PartName="/xl/slicers/slicer1.xml" '
                 'ContentType="application/vnd.ms-excel.slicer+xml"',
+                content_types_xml,
+            )
+            self.assertIn(
+                'PartName="/xl/charts/chart2.xml" '
+                'ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"',
                 content_types_xml,
             )
             y2y_drawing_xml = _zip_entry_text(result["output_path"], "xl/drawings/drawing1.xml")
@@ -2044,6 +2516,7 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
 
             self.assertTrue(result["success"], result["message"])
             wb = load_workbook(result["output_path"], data_only=False, read_only=True)
+            cached_wb = load_workbook(result["output_path"], data_only=True, read_only=True)
             try:
                 result_ws = wb["Result"]
                 headers = [cell.value for cell in result_ws[1]]
@@ -2131,16 +2604,27 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                     "=SUMIFS('Development Style Qty'!$C:$C,'Development Style Qty'!$A:$A,A2,"
                     "'Development Style Qty'!$B:$B,B2)",
                 )
+                cached_s2s_row = {
+                    header: cached_wb["S2S Development Source"].cell(row=2, column=index + 1).value
+                    for index, header in enumerate(s2s_headers)
+                }
+                self.assertEqual(cached_s2s_row["Development Style Count"], 4)
                 self.assertEqual(s2s_row["Bulk Style Count"], 3)
                 self.assertEqual(s2s_row["Bulk Qty (pcs)"], 30)
 
                 self.assertIn("S2S Development Analysis", wb.sheetnames)
             finally:
                 wb.close()
+                cached_wb.close()
 
-            self.assertNotIn(
-                "Bulk Quantity (Pcs)",
-                _zip_entry_text(result["output_path"], "xl/worksheets/sheet9.xml"),
+            self.assertEqual(
+                _worksheet_display_rows(result["output_path"], "xl/worksheets/sheet9.xml"),
+                [
+                    ["Season", "Factory", "Development Style Count", "Bulk Style Count", "Bulk Qty (pcs)"],
+                    ["SS26", "FACTORY-A", 4, 3, 30],
+                    ["SS26 Total", None, 4, 3, 30],
+                    ["Grand Total", None, 4, 3, 30],
+                ],
             )
             self.assertNotIn(
                 "TMS Amount USD)",

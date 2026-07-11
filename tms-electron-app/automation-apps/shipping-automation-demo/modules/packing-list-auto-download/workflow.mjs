@@ -4,6 +4,7 @@ import { inflateSync, unzipSync } from "node:zlib";
 import { downloadPackingManifestPdfByDetailRequest } from "./detail-request.mjs";
 import { showPackingListAutomationBadge } from "./progress-overlay.mjs";
 import { attachActiveRunBrowserSession } from "../../shared/active-run-browser-session.mjs";
+import { fillLocatorAndVerify, verifyLocatorValueStable } from "../shared/idempotent-actions.mjs";
 
 const DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36 Edg/149.0.0.0";
 const INFORNEXUS_LOGIN_PATH = "/en/trade/login.jsp";
@@ -1597,6 +1598,7 @@ async function processPackingManifestGroupsWithConcurrency(options) {
   const workerCount = Math.max(1, Math.min(downloadConcurrency, groups.length));
   const orderedResults = new Array(groups.length);
   const activeWorkers = new Map();
+  const approvalQueue = createPackingManifestApprovalQueue();
   let nextGroupIndex = 0;
   let persistQueue = Promise.resolve();
 
@@ -1760,6 +1762,7 @@ async function processPackingManifestGroupsWithConcurrency(options) {
 
         const result = await processPackingManifestGroup({
           activeRun,
+          approvalQueue,
           config,
           context,
           downloadDirectory,
@@ -1851,6 +1854,7 @@ async function processPackingManifestGroup(options) {
   const {
     activeRun,
     allowNewPage = true,
+    approvalQueue = null,
     config,
     context,
     downloadDirectory,
@@ -1898,6 +1902,7 @@ async function processPackingManifestGroup(options) {
   for (let poIndex = 0; poIndex < poNumbers.length; poIndex += 1) {
     const poNumber = String(poNumbers[poIndex] || "").trim();
     if (!poNumber) continue;
+    let attemptDetailPage = null;
 
     updateProgress({
       phase: "搜索箱单",
@@ -2158,6 +2163,7 @@ async function processPackingManifestGroup(options) {
         currentPoNumbers: [poNumber],
       });
       const detailPage = openResult.page || page;
+      attemptDetailPage = detailPage;
       await showProgressBadge(detailPage, `已搜到 PO ${poNumber}，准备点击 Approve`, {
         phase: "approve-packing-list",
         no,
@@ -2176,6 +2182,7 @@ async function processPackingManifestGroup(options) {
         browserUrl: detailPage.url(),
       });
       const downloadResult = await downloadPackingManifestPdfForGroup({
+        approvalQueue,
         config,
         downloadDirectory,
         detailUrl: linkInfo.href,
@@ -2228,6 +2235,15 @@ async function processPackingManifestGroup(options) {
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error || "");
+      if (isPackingManifestSessionExpiredError(message)) {
+        log("Packing List session expired; stopping workers at the latest checkpoint.", {
+          runId: activeRun.runId,
+          no,
+          poNumber,
+          message,
+        });
+        throw error;
+      }
       const page = pageRef?.current;
       const debugSnapshot = page && !page.isClosed()
         ? await writePackingManifestDebugSnapshot({
@@ -2268,6 +2284,13 @@ async function processPackingManifestGroup(options) {
           currentPoIndex: poIndex + 1,
           totalPoCount: poNumbers.length,
         });
+      }
+    } finally {
+      const workerPage = pageRef?.current;
+      if (attemptDetailPage
+        && attemptDetailPage !== workerPage
+        && !attemptDetailPage.isClosed?.()) {
+        await attemptDetailPage.close().catch(() => {});
       }
     }
   }
@@ -3799,8 +3822,14 @@ function isRecoverableNavigationError(message) {
     .test(String(message || ""));
 }
 
+function isPackingManifestSessionExpiredError(message) {
+  return /Infor Nexus.*login session expired|login session expired|登录会话.*失效|进入登录页/i
+    .test(String(message || ""));
+}
+
 async function downloadPackingManifestPdfForGroup(options) {
   const {
+    approvalQueue = null,
     config,
     downloadDirectory,
     detailUrl = "",
@@ -3814,9 +3843,12 @@ async function downloadPackingManifestPdfForGroup(options) {
   const filePath = path.join(downloadDirectory, fileName);
   let downloadPage = page;
   let context = downloadPage.context();
+  let popup = null;
   const absoluteDetailUrl = detailUrl
     ? new URL(detailUrl, downloadPage.url()).toString()
     : "";
+
+  try {
 
   if (absoluteDetailUrl && isPackingManifestResultsUrl(downloadPage.url())) {
     downloadPage = await openPackingManifestDetailByUrl(downloadPage, {
@@ -3831,16 +3863,12 @@ async function downloadPackingManifestPdfForGroup(options) {
     throw new Error(`PackingManifest detail page was not opened; refusing to look for View PDF on the results page: ${absoluteDetailUrl || "missing detail url"}`);
   }
 
-  const approvalResult = await approvePackingManifestDetailIfPresent(downloadPage, config);
-  if (!approvalResult.clicked) {
-    throw new Error(`箱单详情页未成功点击 Approve，已停止下载 PDF。原因：${approvalResult.source || "approve-click-failed"}`);
+  const approvalResult = approvalQueue?.runExclusive
+    ? await approvalQueue.runExclusive(() => ensurePackingManifestApproval(downloadPage, config))
+    : await ensurePackingManifestApproval(downloadPage, config);
+  if (!approvalResult.approved) {
+    throw new Error(`箱单详情页未完成可验证的 Approve，已停止下载 PDF。原因：${approvalResult.source || "approval-not-verified"}`);
   }
-  const approvalOkResult = await confirmPackingManifestApprovalIfNeeded(downloadPage, config);
-  if (!approvalOkResult.clicked) {
-    throw new Error(`箱单详情页点击 Approve 后未成功点击 Ok，已停止下载 PDF。原因：${approvalOkResult.source || "approve-ok-click-failed"}`);
-  }
-  approvalResult.okClicked = approvalOkResult.clicked;
-  approvalResult.okSource = approvalOkResult.source || "";
   context = downloadPage.context();
 
   const directRequestResult = absoluteDetailUrl
@@ -3884,7 +3912,7 @@ async function downloadPackingManifestPdfForGroup(options) {
   const viewPdfItem = await openPackingManifestViewPdfMenuItem(downloadPage, config);
   const popupPromise = downloadPage.waitForEvent("popup", { timeout: 8000 }).catch(() => null);
   await viewPdfItem.click({ timeout: Math.min(config.navigationTimeoutMs, 8000) });
-  const popup = await popupPromise;
+  popup = await popupPromise;
   if (popup) {
     await popup.waitForLoadState("domcontentloaded", { timeout: config.navigationTimeoutMs }).catch(() => {});
   }
@@ -3948,6 +3976,150 @@ async function downloadPackingManifestPdfForGroup(options) {
   }
 
   throw new Error("已点击 View PDF，但未能捕获 PDF 下载、PDF 响应或可保存的 PDF 地址。");
+  } finally {
+    if (popup && popup !== downloadPage && !popup.isClosed?.()) {
+      await popup.close().catch(() => {});
+    }
+  }
+}
+
+async function ensurePackingManifestApproval(page, config) {
+  const maxAttempts = 3;
+  let lastResult = {
+    approved: false,
+    clicked: false,
+    source: "approval-not-attempted",
+  };
+  let approveClickedOnce = false;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const beforeState = await detectPackingManifestApprovalCompletedWithoutOk(page);
+    if (beforeState.approvedStatusVisible) {
+      return {
+        approved: true,
+        clicked: false,
+        alreadyApproved: true,
+        attempts: attempt,
+        okClicked: false,
+        okRequired: false,
+        okSource: beforeState.source,
+        source: `already-approved:${beforeState.source}`,
+      };
+    }
+    if (approveClickedOnce && beforeState.completed) {
+      return {
+        approved: true,
+        clicked: true,
+        attempts: attempt,
+        okClicked: false,
+        okRequired: false,
+        okSource: beforeState.source,
+        source: beforeState.source,
+      };
+    }
+
+    const clickResult = await approvePackingManifestDetailIfPresent(page, config);
+    if (!clickResult.clicked) {
+      lastResult = {
+        approved: false,
+        clicked: approveClickedOnce,
+        attempts: attempt,
+        source: clickResult.source || "approve-click-failed",
+      };
+      await delay(Math.min(1200, 300 * attempt));
+      continue;
+    }
+
+    approveClickedOnce = true;
+    const confirmationResult = await confirmPackingManifestApprovalIfNeeded(page, config);
+    if (!confirmationResult.ok) {
+      lastResult = {
+        approved: false,
+        clicked: true,
+        attempts: attempt,
+        okClicked: Boolean(confirmationResult.clicked),
+        okRequired: Boolean(confirmationResult.required),
+        okSource: confirmationResult.source || "",
+        source: confirmationResult.source || "approve-confirmation-failed",
+      };
+      await delay(Math.min(1500, 400 * attempt));
+      continue;
+    }
+
+    const verifiedState = await waitForPackingManifestApprovalVerified(page, config);
+    if (verifiedState.completed) {
+      return {
+        approved: true,
+        clicked: true,
+        attempts: attempt,
+        okClicked: Boolean(confirmationResult.clicked),
+        okRequired: Boolean(confirmationResult.required),
+        okSource: confirmationResult.source || "",
+        source: verifiedState.source || confirmationResult.source || clickResult.source || "approval-verified",
+      };
+    }
+
+    lastResult = {
+      approved: false,
+      clicked: true,
+      attempts: attempt,
+      okClicked: Boolean(confirmationResult.clicked),
+      okRequired: Boolean(confirmationResult.required),
+      okSource: confirmationResult.source || "",
+      source: `approval-postcondition-not-met:${verifiedState.source || "unknown"}`,
+    };
+    await delay(Math.min(1500, 400 * attempt));
+  }
+
+  return lastResult;
+}
+
+export function createPackingManifestApprovalQueue() {
+  let tail = Promise.resolve();
+  let pendingCount = 0;
+
+  return {
+    async runExclusive(task) {
+      const queuedAt = Date.now();
+      const previous = tail;
+      let release = () => {};
+      tail = new Promise((resolve) => {
+        release = resolve;
+      });
+      pendingCount += 1;
+      await previous;
+      pendingCount = Math.max(0, pendingCount - 1);
+      try {
+        const result = await task();
+        return {
+          ...result,
+          queueWaitMs: Date.now() - queuedAt,
+        };
+      } finally {
+        release();
+      }
+    },
+    get pendingCount() {
+      return pendingCount;
+    },
+  };
+}
+
+async function waitForPackingManifestApprovalVerified(page, config) {
+  const timeoutMs = Math.min(Number(config.navigationTimeoutMs) || 30000, 15000);
+  const deadline = Date.now() + timeoutMs;
+  let lastState = {
+    completed: false,
+    source: "approval-outcome-not-ready",
+  };
+  while (Date.now() < deadline) {
+    lastState = await detectPackingManifestApprovalCompletedWithoutOk(page);
+    if (lastState.completed) {
+      return lastState;
+    }
+    await delay(250);
+  }
+  return lastState;
 }
 
 async function approvePackingManifestDetailIfPresent(page, config) {
@@ -3987,9 +4159,10 @@ async function approvePackingManifestDetailIfPresent(page, config) {
 
 async function confirmPackingManifestApprovalIfNeeded(page, config) {
   if (!page || page.isClosed?.()) {
-    return { clicked: false, source: "page-closed" };
+    return { ok: false, clicked: false, required: false, source: "page-closed" };
   }
 
+  const startedAt = Date.now();
   const deadline = Date.now() + Math.min(Number(config.navigationTimeoutMs) || 30000, 12000);
   let lastFoundSource = "";
 
@@ -4002,11 +4175,15 @@ async function confirmPackingManifestApprovalIfNeeded(page, config) {
         if (settled) {
           return {
             ...clickResult,
+            ok: true,
+            required: true,
             settled: true,
           };
         }
         return {
+          ok: false,
           clicked: false,
+          required: true,
           found: true,
           source: `approval-ok-clicked-but-dialog-still-visible:${clickResult.source || "unknown"}`,
         };
@@ -4015,12 +4192,113 @@ async function confirmPackingManifestApprovalIfNeeded(page, config) {
         lastFoundSource = clickResult.source || "approval-ok-found-not-clicked";
       }
     }
+
+    if (Date.now() - startedAt >= 1200) {
+      const directApproval = await detectPackingManifestApprovalCompletedWithoutOk(page);
+      if (directApproval.completed) {
+        return {
+          ok: true,
+          clicked: false,
+          required: false,
+          settled: true,
+          source: directApproval.source || "approval-completed-without-ok",
+        };
+      }
+    }
     await delay(250);
   }
 
   return {
+    ok: false,
     clicked: false,
+    required: Boolean(lastFoundSource),
     source: lastFoundSource || "approval-ok-button-not-present",
+  };
+}
+
+async function detectPackingManifestApprovalCompletedWithoutOk(page) {
+  if (!page || page.isClosed?.()) {
+    return { completed: false, source: "page-closed" };
+  }
+
+  const roots = [page, ...page.frames()];
+  let detailReady = false;
+  let approvalActionVisible = false;
+  let approvalDialogVisible = false;
+  let approvedStatusVisible = false;
+
+  for (const root of roots) {
+    const state = await root.evaluate(() => {
+      const isVisible = (element) => {
+        if (!element) return false;
+        const style = window.getComputedStyle(element);
+        const rect = element.getBoundingClientRect();
+        return style.display !== "none"
+          && style.visibility !== "hidden"
+          && Number(style.opacity) !== 0
+          && rect.width > 0
+          && rect.height > 0;
+      };
+      const buttons = Array.from(document.querySelectorAll('input[type="button"], input[type="submit"], button'));
+      const approvalVisible = buttons.some((element) => {
+        const value = String(element.value || element.textContent || "").trim().toLowerCase();
+        const onclick = String(element.getAttribute("onclick") || "");
+        const className = String(element.className || "");
+        return value === "approve"
+          && (/signDoc\s*\(/i.test(onclick) || /\bstyledActionButton\b/i.test(className))
+          && !element.disabled
+          && isVisible(element);
+      });
+      const modalRoots = Array.from(document.querySelectorAll(
+        "#MB_windowwrapper, #MB_window, #MB_frame, #MB_content, form#PasswordSignDoc",
+      ));
+      const modalVisible = modalRoots.some((element) => isVisible(element));
+      const genericOkVisible = buttons.some((element) => (
+        String(element.value || element.textContent || "").trim().toLowerCase() === "ok"
+        && !element.disabled
+        && isVisible(element)
+      ));
+      const bodyText = String(document.body?.innerText || "").replace(/\s+/g, " ").trim();
+      const statusApproved = /successfully\s+approved|has\s+been\s+approved|document\s+(?:is|was)\s+approved|status\s*:\s*approved|approved\s+by/i.test(bodyText);
+      const pdfActionReady = Boolean(document.querySelector(
+        'a[href="javascript:loadPDF();"], a[href*="loadPDF"], button[title*="Print / PDF"], a[title*="Print / PDF"]',
+      ));
+      const detailSurfaceReady = pdfActionReady
+        || /Packing\s+List|Packing\s+Manifest/i.test(bodyText);
+      return {
+        approvalVisible,
+        approvalDialogVisible: modalVisible || genericOkVisible,
+        detailSurfaceReady,
+        statusApproved,
+      };
+    }).catch(() => null);
+    if (!state) {
+      continue;
+    }
+    detailReady = detailReady || state.detailSurfaceReady;
+    approvalActionVisible = approvalActionVisible || state.approvalVisible;
+    approvalDialogVisible = approvalDialogVisible || state.approvalDialogVisible;
+    approvedStatusVisible = approvedStatusVisible || state.statusApproved;
+  }
+
+  const completed = !approvalActionVisible
+    && !approvalDialogVisible
+    && (approvedStatusVisible || detailReady);
+  return {
+    completed,
+    approvalActionVisible,
+    approvalDialogVisible,
+    approvedStatusVisible,
+    detailReady,
+    source: approvedStatusVisible
+      ? "approval-completed-without-ok:approved-status"
+      : completed
+        ? "approval-completed-without-ok:approve-action-gone"
+        : approvalDialogVisible
+          ? "approval-dialog-visible"
+          : approvalActionVisible
+            ? "approve-action-still-visible"
+            : "approval-outcome-not-ready",
   };
 }
 
@@ -4034,6 +4312,50 @@ async function clickPackingManifestApproveButtonInRoot(page, root) {
   };
   page.once("dialog", dialogHandler);
   try {
+    const locatorCandidates = [
+      {
+        label: "signDoc-input",
+        locator: root.locator('input[type="button"][value="Approve"][onclick*="signDoc"], input[type="submit"][value="Approve"][onclick*="signDoc"]'),
+      },
+      {
+        label: "styled-approve-input",
+        locator: root.locator('input[type="button"][value="Approve"].styledActionButton, input[type="submit"][value="Approve"].styledActionButton'),
+      },
+      {
+        label: "approve-role-button",
+        locator: root.getByRole("button", { name: /^Approve$/i }),
+      },
+    ];
+    for (const candidate of locatorCandidates) {
+      const count = Math.min(await candidate.locator.count().catch(() => 0), 8);
+      for (let index = 0; index < count; index += 1) {
+        const locator = candidate.locator.nth(index);
+        const visible = await locator.isVisible({ timeout: 300 }).catch(() => false);
+        const enabled = await locator.isEnabled({ timeout: 300 }).catch(() => false);
+        if (!visible || !enabled) {
+          continue;
+        }
+        try {
+          await locator.scrollIntoViewIfNeeded({ timeout: 1000 }).catch(() => {});
+          await locator.click({ timeout: 3500 });
+          return {
+            clicked: true,
+            found: true,
+            source: `approve-playwright-click:${candidate.label}`,
+          };
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error || "");
+          if (isRecoverableNavigationError(message)) {
+            return {
+              clicked: true,
+              found: true,
+              source: `approve-playwright-navigation:${candidate.label}`,
+            };
+          }
+        }
+      }
+    }
+
     return await root.evaluate(() => {
       const candidates = Array.from(document.querySelectorAll('input[type="button"], button'))
         .map((element) => {
@@ -4356,8 +4678,13 @@ function withPackingManifestApprovalInfo(result, approvalResult) {
   return {
     ...result,
     approvalClicked: Boolean(approvalResult?.clicked),
+    approvalVerified: Boolean(approvalResult?.approved),
+    approvalAttempts: Number(approvalResult?.attempts || 0),
+    approvalQueueWaitMs: Number(approvalResult?.queueWaitMs || 0),
+    approvalAlreadyCompleted: Boolean(approvalResult?.alreadyApproved),
     approvalSource: approvalResult?.source || "",
     approvalOkClicked: Boolean(approvalResult?.okClicked),
+    approvalOkRequired: Boolean(approvalResult?.okRequired),
     approvalOkSource: approvalResult?.okSource || "",
   };
 }
@@ -5033,8 +5360,25 @@ async function fillPackingManifestPoFilter(page, input, poNumber, config) {
   await dispatchInputEvents(input);
   await commitPackingManifestPoInput(input, page);
 
-  const actualValue = await input.inputValue({ timeout: 500 })
-    .catch(() => input.evaluate((element) => element.value || "", undefined, { timeout: 600 }).catch(() => ""));
+  const poValue = await verifyLocatorValueStable(input, poNumber, {
+    label: `Packing List PO Number(s) ${poNumber}`,
+    settleMs: 80,
+    timeoutMs: 800,
+  }).catch(async () => {
+    await fillLocatorAndVerify(input, poNumber, {
+      label: `Packing List PO Number(s) ${poNumber}`,
+      settleMs: 80,
+      timeoutMs: Math.min(Number(config.navigationTimeoutMs) || 30000, 1800),
+    });
+    await dispatchInputEvents(input);
+    await commitPackingManifestPoInput(input, page);
+    return verifyLocatorValueStable(input, poNumber, {
+      label: `Packing List PO Number(s) ${poNumber}`,
+      settleMs: 80,
+      timeoutMs: 800,
+    });
+  });
+  const actualValue = poValue.actual;
   if (actualValue.trim() !== poNumber) {
     throw new Error(`箱单 PO Number(s) 输入框填入失败：期望 ${poNumber}，当前为 ${actualValue || "空值"}。`);
   }

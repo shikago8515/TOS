@@ -461,7 +461,7 @@ import SapPoDecisionBatchHistory from './components/SapPoDecisionBatchHistory.vu
 import { downloadUrlAsFile } from '../../shared/api/backendClient'
 import { showAppAlert } from '../../shared/ui/appAlert'
 import type { AutomationAppInfo } from '../../types/electronApi'; import type { AutomationRunFileInput, AutomationRunFileRecord, AutomationRunRecord, AutomationTemplate, ExecutorCredentials, LocalExecutorHealth } from './webAutomationApi'
-import { buildAutomationRunFileDownloadUrl, createAutomationRunRecord, downloadAutomationTemplate, fetchAutomationTemplates, fetchExecutorCredentials, openAutomationHelperDownload, fetchAutomationApps, finishAutomationRunRecord, getAutomationHelperUpdateMessage, hasElectronAutomationSupport, launchAutomationConsole, primeLocalAutomationLauncherBoot, probeLocalAutomationLauncherHealthPayload, probeLocalExecutorHealth, recordWebAutomationEvent, stopAutomationConsole } from './webAutomationApi'
+import { buildAutomationRunFileDownloadUrl, createAutomationRunRecord, downloadAutomationTemplate, fetchAutomationTemplates, fetchExecutorCredentials, openAutomationHelperDownload, fetchAutomationApps, finishAutomationRunRecord, getAutomationExecutorStatusMessage, getAutomationHelperUpdateMessage, hasElectronAutomationSupport, launchAutomationConsole, primeLocalAutomationLauncherBoot, probeLocalAutomationLauncherHealthPayload, probeLocalExecutorHealth, recordWebAutomationEvent, stopAutomationConsole } from './webAutomationApi'
 import { attachAutomationBrowserContext } from './automationBrowserContext'
 import { formatAutomationExecutorMessage, shouldShowAutomationErrorDialog, showAutomationErrorDialog } from './webAutomationErrors'
 import { useAutomationStartupProgress } from './composables/useAutomationStartupProgress'
@@ -635,10 +635,11 @@ async function refreshExecutorState(silent: boolean): Promise<void> {
     }
     executorHealth.value = await probeLocalExecutorHealth(entry.value.executorBaseUrl)
     if (!silent || !isExecutorBusy()) await refreshExecutorCredentials()
-    if (activeApp.value) activeApp.value = { ...activeApp.value, running: true }
+    if (activeApp.value) activeApp.value = { ...activeApp.value, running: Boolean(executorHealth.value.ok) }
     syncActiveRunViewFromHealth()
     const launcherHelperVersion = String(launcherHealth?.helperVersion || launcherHealth?.version || '').trim()
-    const updateMessage = getAutomationHelperUpdateMessage(executorHealth.value, activeApp.value, undefined, launcherHelperVersion)
+    const updateMessage = getAutomationExecutorStatusMessage(executorHealth.value)
+      || getAutomationHelperUpdateMessage(executorHealth.value, activeApp.value, undefined, launcherHelperVersion)
     if (updateMessage) {
       messageTone.value = 'warning'
       message.value = text(updateMessage)

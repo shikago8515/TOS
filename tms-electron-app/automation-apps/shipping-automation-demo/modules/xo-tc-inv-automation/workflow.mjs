@@ -1,5 +1,6 @@
 import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { closeOwnedPage, fillLocatorAndVerify } from "../shared/idempotent-actions.mjs";
 
 const INVOICES_PAGE_PATH = "/en/trade/InvoicesView.jsp";
 const INVOICES_NAV_SELECTOR = "#navmenu__inprogressinvoices";
@@ -646,11 +647,11 @@ async function applyInvoiceFilter(page, invoiceNumber, config) {
   }
 
   const input = page.locator(INVOICE_FILTER_SELECTOR).first();
-  await input.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
-  await input.fill("");
-  await input.fill(invoiceNumber);
-
-  const actualValue = await input.inputValue().catch(() => "");
+  const inputFill = await fillLocatorAndVerify(input, invoiceNumber, {
+    label: `Invoice# filter ${invoiceNumber}`,
+    timeoutMs: config.navigationTimeoutMs,
+  });
+  const actualValue = inputFill.actual;
   if (actualValue.trim() !== invoiceNumber) {
     throw new Error(`Invoice# 输入框填入失败：期望 ${invoiceNumber}，当前为 ${actualValue || "空值"}。`);
   }
@@ -928,14 +929,11 @@ async function applyAdjustmentRow(page, options, config) {
   }
 
   const amountInput = page.locator(`input[name="CommercialInvoice_adjustment__${rowIndex}_amount_value"]`).first();
-  await amountInput.waitFor({ state: "visible", timeout: Math.min(config.navigationTimeoutMs, 5000) });
-  await amountInput.fill("");
-  await amountInput.fill(String(amountInputValue || ""));
-  await amountInput.evaluate((element) => {
-    element.dispatchEvent(new Event("input", { bubbles: true }));
-    element.dispatchEvent(new Event("change", { bubbles: true }));
-  }).catch(() => {});
-  const actualAmount = await amountInput.inputValue().catch(() => "");
+  const amountFill = await fillLocatorAndVerify(amountInput, String(amountInputValue || ""), {
+    label: `Adjustment row ${rowIndex} amount`,
+    timeoutMs: Math.min(config.navigationTimeoutMs, 5000),
+  });
+  const actualAmount = amountFill.actual;
   if (String(actualAmount).trim() !== String(amountInputValue || "").trim()) {
     throw new Error(`Adjustment row ${rowIndex} amount did not match. Expected ${amountInputValue}, current ${actualAmount || "empty"}.`);
   }
@@ -1015,12 +1013,16 @@ async function openReasonCatalogAndSelectCode(page, rowIndex, reasonCode, config
   const popup = await popupPromise;
 
   if (popup) {
-    await popup.waitForLoadState("domcontentloaded", { timeout: Math.min(config.navigationTimeoutMs, 8000) }).catch(() => {});
-    await clickReasonCodeInPageOrFrames(popup, reasonCode, config);
-    await popup.waitForEvent("close", { timeout: 3000 }).catch(() => {});
-    await waitForAdjustmentReason(page, rowIndex, reasonCode, config);
-    await page.waitForTimeout(250).catch(() => {});
-    return;
+    try {
+      await popup.waitForLoadState("domcontentloaded", { timeout: Math.min(config.navigationTimeoutMs, 8000) }).catch(() => {});
+      await clickReasonCodeInPageOrFrames(popup, reasonCode, config);
+      await popup.waitForEvent("close", { timeout: 3000 }).catch(() => {});
+      await waitForAdjustmentReason(page, rowIndex, reasonCode, config);
+      await page.waitForTimeout(250).catch(() => {});
+      return;
+    } finally {
+      await closeOwnedPage(popup, page);
+    }
   }
 
   await clickReasonCodeInPageOrFrames(page, reasonCode, config);
@@ -1205,24 +1207,28 @@ async function clickPreviewValidateButton(page, config, log, runId, invoiceNumbe
     url: page.url(),
   };
 
-  if (shouldDownloadPreviewPdf) {
-    result.previewPdfDownloadResult = await downloadTcInvPreviewPdfAfterValidate({
-      page,
-      popupPage,
-      config,
-      directDownload,
-      downloadDirectory: previewPdfDownloadDirectory,
-      invoiceNumber,
-      log,
-      runId,
-    });
-  }
+  try {
+    if (shouldDownloadPreviewPdf) {
+      result.previewPdfDownloadResult = await downloadTcInvPreviewPdfAfterValidate({
+        page,
+        popupPage,
+        config,
+        directDownload,
+        downloadDirectory: previewPdfDownloadDirectory,
+        invoiceNumber,
+        log,
+        runId,
+      });
+    }
 
-  log("TC INV Preview Validate clicked.", {
-    runId,
-    ...result,
-  });
-  return result;
+    log("TC INV Preview Validate clicked.", {
+      runId,
+      ...result,
+    });
+    return result;
+  } finally {
+    await closeOwnedPage(popupPage, page);
+  }
 }
 
 async function downloadTcInvPreviewPdfAfterValidate(options) {

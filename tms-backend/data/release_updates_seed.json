@@ -1,5 +1,315 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.46",
+    "version": "1.0.0-beta.3.46",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.46",
+    "description": "Release v1.0.0-beta.3.46. Channel: beta.3. Commit: cd0230f59bd079bcd2c1805ff1ba0ed3a3398abc. Release notes: 增强SAP任务认领与决策编辑."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.46-improved-sap-po-decision-claim-editor",
+    "version": "1.0.0-beta.3.46",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "SAP BTP PO Decision 自动化",
+    "pagePath": "/web-automation",
+    "title": "增强 PO Decision 任务认领与编辑控件定位",
+    "description": "Open in App 后先确认并执行 Claim，再按 PO 行和 Decision 列语义定位可用编辑器，只有选择值回读提交成功后才继续；找不到编辑器时自动保存页面元素映射，便于定位 SAP 页面结构变化。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.45",
+    "version": "1.0.0-beta.3.45",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.45",
+    "description": "Release v1.0.0-beta.3.45. Channel: beta.3. Commit: 2f8bb61d4ce3e31176e03ac483a3be5fed163297. Release notes: 增强批量自动化幂等执行与PDF下载；稳定箱单批量审批下载."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.45-improved-idempotent-pdf-workflows",
+    "version": "1.0.0-beta.3.45",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Infor Nexus 自动化",
+    "pagePath": "/web-automation",
+    "title": "增强批量填写与 PDF 下载的幂等状态确认",
+    "description": "新龙泰、Packing List、TC INV、XO TC INV、PO 自动下载统一按后置状态判断是否进入下一步：关键输入连续回读稳定后才提交，Approve 签核串行并确认完成，PDF 必须通过有效文件校验；批量任务在成功、失败和异常路径都会关闭临时弹窗页，并保留断点结果，降低数百条任务长时间运行时的状态串扰与资源累积。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.45-fixed-packing-list-approval-without-ok",
+    "version": "1.0.0-beta.3.45",
+    "releaseDate": "2026-07-10",
+    "category": "fixed",
+    "pageName": "Packing List 下载",
+    "pagePath": "/web-automation/scenarios/packing-list-auto-download",
+    "title": "修复批量箱单直接签核后未继续下载",
+    "description": "点击 Approve 后同时支持两种有效签核结果：出现确认弹窗时点击 Ok；系统直接完成签核、未出现 Ok 时，确认 Approve 操作已消失且详情/PDF 页面恢复后继续下载。避免把 approval-ok-button-not-present 误判为全部批次失败。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.44",
+    "version": "1.0.0-beta.3.44",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.44",
+    "description": "Release v1.0.0-beta.3.44. Channel: beta.3. Commit: 9549a67c7f03a4c6f1d1d012199ac253f95975a7. Release notes: 修复 Packing List 货描缺失定位."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.43",
+    "version": "1.0.0-beta.3.43",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.43",
+    "description": "Release v1.0.0-beta.3.43. Channel: beta.3. Commit: f7239487b55a557ea289f4fab307f9f1b2ff2d31. Release notes: 修复新龙泰备注与优化自动化等待；统一 Sophia Tina 报表期间排序."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.43-fixed-xinlongtai-origin-remark-and-preview-pdf",
+    "version": "1.0.0-beta.3.43",
+    "releaseDate": "2026-07-10",
+    "category": "fixed",
+    "pageName": "YUEN TAI+XO 自动化",
+    "pagePath": "/web-automation/scenarios/xinlongtai-shipping-automation",
+    "title": "修复批量 remark 偶发漏填并加快 Preview PDF 保存",
+    "description": "Statement On Origin 与 Packing List Notes 改为真实失焦提交、双字段稳定回读和最多三次重试，未完整保存时明确记录缺失字段，不再误报成功；View PDF 打开同页弹窗后立即识别 iframe 并保存 PDF，取消每个 PO 最长十秒的无效 popup 等待。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.43-improved-sap-btp-task-center-loading",
+    "version": "1.0.0-beta.3.43",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "SAP BTP PO Decision 自动化",
+    "pagePath": "/web-automation",
+    "title": "增强 Task Center 慢加载识别与自动恢复",
+    "description": "Task Center 使用独立的三分钟加载超时，兼容旧控件 ID、Task Type 标签控件和 Task Title 搜索框；页面只加载外壳时自动刷新恢复，并在慢加载期间持续展示等待状态，避免过早判定失败。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.42",
+    "version": "1.0.0-beta.3.42",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.42",
+    "description": "Release v1.0.0-beta.3.42. Channel: beta.3. Commit: 431c07fa07860219dfb3d59edbad64fbbff1ccb1. Release notes: 优化 Sophia Tina 报表生成；同步发布说明版本；修复自动化执行与小助手热更新链路."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.42-fixed-automation-module-stale-executor-takeover",
+    "version": "1.0.0-beta.3.42",
+    "releaseDate": "2026-07-10",
+    "category": "fixed",
+    "pageName": "TOS 自动化小助手更新",
+    "pagePath": "/settings",
+    "title": "修复旧执行器占用端口导致模块未更新",
+    "description": "当旧版本执行器占用业务端口时，小助手健康检查会标记版本不匹配，启动和业务代理会在空闲后强制切换到最新模块；任务仍在执行时返回明确的等待更新状态，避免页面把旧执行器误判为就绪。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.42-fixed-shipping2-released-bulk-date-commit",
+    "version": "1.0.0-beta.3.42",
+    "releaseDate": "2026-07-10",
+    "category": "fixed",
+    "pageName": "Shipping2 Released Bulk 自动化",
+    "pagePath": "/web-automation/scenarios/shipping-automation-2",
+    "title": "修复 Released Bulk 交期写入与复核",
+    "description": "Released Bulk 按真实数据行激活日期编辑器并通过 Tab、失焦完成提交；日期比较改为完整年月日，可见值复核只读取工作表实际显示内容，避免同一年不同日期被误判为已完成，也不会把原因下拉框误当作日期。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.42-improved-xinlongtai-shipping-create-shipment",
+    "version": "1.0.0-beta.3.42",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "YUEN TAI+XO 自动化",
+    "pagePath": "/web-automation/scenarios/xinlongtai-shipping-automation",
+    "title": "增强新龙泰 Create Shipment 稳定性与速度",
+    "description": "新龙泰会等待 Packing List Summary 日期控件真正就绪，再填写 Issue Date、Invoice Number、Ex-Factory Date、remark 并继续 Preview PDF；上传前校验 PODD DATE，错误时明确提示行号、列名、当前值和正确格式；设备更新成功通知出现后立即进入下一步，减少最长 30 秒的无效等待。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.41",
+    "version": "1.0.0-beta.3.41",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.41",
+    "description": "Release v1.0.0-beta.3.41. Channel: beta.3. Commit: 93da00906979e47a5896a604a0fef260fbe7ce36. Release notes: 统一TC INV生成发票文件名；修复小助手自动化模块热更新地址."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.41-fixed-automation-module-hot-update-source",
+    "version": "1.0.0-beta.3.41",
+    "releaseDate": "2026-07-10",
+    "category": "fixed",
+    "pageName": "TOS 自动化小助手更新",
+    "pagePath": "/settings",
+    "title": "修复自动化模块热更新默认地址",
+    "description": "小助手的安装包检查、完整包下载和 automation modules 热更新默认地址统一切换到可访问的 ai.tomwell.net 公网接口，避免旧 172.16.8.13 地址连接失败。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.40",
+    "version": "1.0.0-beta.3.40",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.40",
+    "description": "Release v1.0.0-beta.3.40. Channel: beta.3. Commit: 777a8e2be14424e50a202479f71379725ffe6b98. Release notes: 修复 Released Bulk 原因下拉被识别为日期."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.40-fixed-shipping2-released-bulk-delay-dropdown",
+    "version": "1.0.0-beta.3.40",
+    "releaseDate": "2026-07-10",
+    "category": "fixed",
+    "pageName": "Shipping2 Released Bulk 自动化",
+    "pagePath": "/web-automation/scenarios/shipping-automation-2",
+    "title": "修复 Released Bulk 原因列被误判为日期",
+    "description": "Released Bulk 改为使用明确的交期表头白名单，并优先处理 Delay - PO PSDD/PD Update 原因下拉框；复核时只读取当前选项或控件值，不再把整份下拉选项列表当作当前值。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.39",
+    "version": "1.0.0-beta.3.39",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.39",
+    "description": "Release v1.0.0-beta.3.39. Channel: beta.3. Commit: 30bc214fbacbd287b427b3e2a10908c3fb6cfcf8. Release notes: 修复 Released Bulk 交期提交与 Shipping 汇总页兼容."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.39-fixed-shipping2-released-bulk-dates",
+    "version": "1.0.0-beta.3.39",
+    "releaseDate": "2026-07-10",
+    "category": "fixed",
+    "pageName": "Shipping2 Released Bulk 自动化",
+    "pagePath": "/web-automation/scenarios/shipping-automation-2",
+    "title": "修复 Released Bulk 交期未提交",
+    "description": "Released Bulk 的交期字段会定位并激活真实日期编辑器，将 Excel 日期统一转换为 YYYY-MM-DD，触发 input、change 与失焦提交后回读单元格校验；不再出现只写入原因和 Supplier Confirmed、但交期仍保持原值的问题。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.39-improved-shipping-create-shipment-summary",
+    "version": "1.0.0-beta.3.39",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Shipping 自动化",
+    "pagePath": "/web-automation/scenarios/shipping-automation",
+    "title": "增强 Create Shipment 汇总页兼容",
+    "description": "Create Shipment 汇总页支持通过固定选择器和字段标签两种方式识别并填写 Issue Date、Invoice Number 与 Ex-Factory Date，同时兼容新版页面字段结构。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.38",
+    "version": "1.0.0-beta.3.38",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.38",
+    "description": "Release v1.0.0-beta.3.38. Channel: beta.3. Commit: a30fdcf26b1ec6ac644b9f74177aae0809ca28d2. Release notes: 添加 Jessica Packing Goods Description 检测."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.37",
+    "version": "1.0.0-beta.3.37",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.37",
+    "description": "Release v1.0.0-beta.3.37. Channel: beta.3. Commit: e9e39c68e2bcac346d00e84d1066c81bb1a4580f. Release notes: 修复 Ticket 登录后浏览器异常关闭."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.37-fixed-ticket-owner-browser-session",
+    "version": "1.0.0-beta.3.37",
+    "releaseDate": "2026-07-10",
+    "category": "fixed",
+    "pageName": "统计 ticket 归属 自动化",
+    "pagePath": "/web-automation/scenarios/ticket-owner-statistics",
+    "title": "修复登录后浏览器异常关闭",
+    "description": "Task Center 改为在 SAP Shell 内同页切换；登录后的 page、context 或 browser 意外失效时自动复用认证状态恢复一次。账号或密码错误时保留当前浏览器窗口，直到用户关闭或开始下一次执行，不再定时自动关闭。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.36",
+    "version": "1.0.0-beta.3.36",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.36",
+    "description": "Release v1.0.0-beta.3.36. Channel: beta.3. Commit: 8ce80261627740881c1306500b50c68c692c2108. Release notes: 修复 Shipping 模块包解压兼容."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.35",
+    "version": "1.0.0-beta.3.35",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.35",
+    "description": "Release v1.0.0-beta.3.35. Channel: beta.3. Commit: c089863d94abf3f588ddd4830a46d7ed79ecedfb. Release notes: 修复 Ticket 与 Shipping 自动化流程."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.34",
+    "version": "1.0.0-beta.3.34",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.34",
+    "description": "Release v1.0.0-beta.3.34. Channel: beta.3. Commit: 355a92bf13ac6178a897616673013fd1465e9f58. Release notes: 统一Excel处理页按钮排序；添加 iPlex 异常清单输出."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.33",
+    "version": "1.0.0-beta.3.33",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.33",
+    "description": "Release v1.0.0-beta.3.33. Channel: beta.3. Commit: 8dd405c47f2ff673d1aa3655f32d596085161d0c. Release notes: 修复首页北京时间与任务归属；修复自动化执行器未启动状态提示；修复 Shipping 跨页全选与交期写入."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.33-fixed-xinlongtai-select-all-pages",
+    "version": "1.0.0-beta.3.33",
+    "releaseDate": "2026-07-10",
+    "category": "fixed",
+    "pageName": "YUEN TAI+XO Shipping 自动化",
+    "pagePath": "/web-automation/scenarios/xinlongtai-shipping-automation",
+    "title": "修复 Shipment Scan 跨页全选",
+    "description": "当 Shipment Scan 右下角显示 1 - 50 of N 且总数大于 50 时，自动化会打开表头选择菜单并点击当前可见的 Select All，确保后续处理覆盖全部分页明细。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.33-fixed-unreleased-bulk-dates",
+    "version": "1.0.0-beta.3.33",
+    "releaseDate": "2026-07-10",
+    "category": "fixed",
+    "pageName": "Shipping2 Unreleased Bulk 自动化",
+    "pagePath": "/web-automation/scenarios/shipping-automation-2",
+    "title": "修复交期日期未提交",
+    "description": "PSDD 和 FPD 日期统一转换为 YYYY-MM-DD，并通过日期输入控件、键盘事件和失焦提交后重新读取校验，避免只写入原因和 Supplier Confirmed 而未修改交期。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.33-improved-helper-automation-source",
+    "version": "1.0.0-beta.3.33",
+    "releaseDate": "2026-07-10",
+    "category": "improved",
+    "pageName": "TOS 自动化小助手",
+    "pagePath": "/settings",
+    "title": "小助手内置最新自动化源码",
+    "description": "重新构建完整离线小助手安装包和 payload，并将本次全部自动化修改同步到两台服务器。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.33-fixed-executor-not-started-message",
+    "version": "1.0.0-beta.3.33",
+    "releaseDate": "2026-07-10",
+    "category": "fixed",
+    "pageName": "网页自动化",
+    "pagePath": "/web-automation",
+    "title": "修复执行器未启动状态提示",
+    "description": "本机小助手已连接但具体执行器尚未启动时，页面现在显示执行器真实状态，并使用 3210 启动器版本判断兼容性，不再误报小助手版本无法识别。"
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.32",
     "version": "1.0.0-beta.3.32",
     "releaseDate": "2026-07-09",

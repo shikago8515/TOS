@@ -40,6 +40,13 @@ describe('homeModel', () => {
     expect(legacyModule).toBeUndefined()
   })
 
+  it('maps automation-only scenario ids to the person who owns their left-navigation entry', () => {
+    expect(findHomePersonByModuleId('ticket-owner-statistics')?.label).toBe('Jane')
+    expect(findHomePersonByModuleId('microsoft-login-n8n')?.label).toBe('Jane')
+    expect(findHomePersonByModuleId('shipping-automation-2')?.label).toBe('Jane')
+    expect(findHomePersonByModuleId('infornexus-auto-add')?.label).toBe('Eric')
+  })
+
   it('resolves process history module ids to the owning home person and catalog route', () => {
     const cases = [
       ['pdf-draft-packing-compare', '/draft-packing-compare', 'Jessica'],

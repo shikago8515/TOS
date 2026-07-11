@@ -36,3 +36,8 @@
 - Eric 页面如仍是 Excel 处理型页面，应优先复用本轮共享组件。
 - 每个模块只保留 API 字段名映射、结果摘要转换和少量业务差异。
 - 正式 Electron 打包入口已切到新 Vue 源码；recovered frontend 仅作为回退参考保留。
+
+## 当前维护边界
+
+- `/#/jane-sap` 和 `/#/jane-infornexus` 是 Jane 组内独立浏览器自动化入口，不要把这些流程回塞到 `src/pages/jane/` 成品表生成主页面。
+- `/#/jane-infornexus` 是 released Bulk 自动化的 canonical 侧边栏入口，页面位于 `src/pages/jane-infornexus/`，复用 `shipping-automation-2` 执行器能力；`/#/web-automation/scenarios/shipping-automation-2` 只按现有通用场景兼容路径维护。

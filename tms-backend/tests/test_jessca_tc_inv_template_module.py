@@ -208,6 +208,7 @@ Invoice Total 1478.84
             try:
                 sheet = workbook["TMS INV"]
                 self.assertEqual(result["invoice_number"], "FS2602006")
+                self.assertEqual(Path(result["output_path"]).name, "TMS INV-FS2602006.xlsx")
                 self.assertEqual(result["line_count"], 6)
                 self.assertEqual(sheet["A17"].value, "FS2602006")
                 self.assertEqual(sheet["C17"].value.date().isoformat(), "2026-02-02")
@@ -244,6 +245,7 @@ Invoice Total 1478.84
             try:
                 sheet = workbook["TMS INV"]
                 self.assertEqual(result["line_count"], 12)
+                self.assertEqual(Path(result["output_path"]).name, "TMS INV-FS2602999.xlsx")
                 self.assertEqual(sheet["B36"].value, "WN011/\nPO011")
                 self.assertEqual(sheet["B37"].value, "WN012/\nPO012")
                 self.assertEqual(sheet["D38"].value, "TOTAL \n36 pcs. only = 2 Cartons")

@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import {
+  closeOwnedPage,
+  fillLocatorAndVerify,
+} from "../automation-apps/shipping-automation-demo/modules/shared/idempotent-actions.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const appRoot = path.resolve(__dirname, "../automation-apps/shipping-automation-demo");
+
+test("idempotent fill retries until the value remains stable", async () => {
+  let fillAttempt = 0;
+  let readAttempt = 0;
+  const locator = {
+    waitFor: async () => {},
+    scrollIntoViewIfNeeded: async () => {},
+    focus: async () => {},
+    fill: async () => {
+      fillAttempt += 1;
+      readAttempt = 0;
+    },
+    evaluate: async () => {},
+    inputValue: async () => {
+      readAttempt += 1;
+      if (fillAttempt === 1 && readAttempt > 1) {
+        return "";
+      }
+      return "0902600479";
+    },
+  };
+
+  const result = await fillLocatorAndVerify(locator, "0902600479", {
+    settleMs: 0,
+  });
+
+  assert.equal(fillAttempt, 2);
+  assert.equal(result.attempt, 2);
+  assert.equal(result.actual, "0902600479");
+});
+
+test("owned transient pages are closed without closing the workflow page", async () => {
+  let closeCount = 0;
+  const ownerPage = { isClosed: () => false };
+  const popupPage = {
+    isClosed: () => false,
+    close: async () => {
+      closeCount += 1;
+    },
+  };
+
+  assert.equal(await closeOwnedPage(ownerPage, ownerPage), false);
+  assert.equal(await closeOwnedPage(popupPage, ownerPage), true);
+  assert.equal(closeCount, 1);
+});
+
+test("all production PDF download workflows validate PDF content and clean transient pages", async () => {
+  const sources = Object.fromEntries(await Promise.all([
+    ["xinlongtai", "server.mjs"],
+    ["packing-list", "modules/packing-list-auto-download/workflow.mjs"],
+    ["tc-inv", "modules/tc-inv-automation/workflow.mjs"],
+    ["xo-tc-inv", "modules/xo-tc-inv-automation/workflow.mjs"],
+    ["po-auto-download", "po-auto-download/po-auto-download.mjs"],
+  ].map(async ([name, relativePath]) => [name, await readFile(path.join(appRoot, relativePath), "utf8")])));
+
+  assert.match(sources.xinlongtai, /isPdfBuffer\(buffer\)/);
+  assert.match(sources.xinlongtai, /closeCreateShipmentPreviewPopup/);
+  assert.match(sources["packing-list"], /createPackingManifestApprovalQueue/);
+  assert.match(sources["packing-list"], /approvalVerified/);
+  assert.match(sources["packing-list"], /popup\.close/);
+  assert.match(sources["packing-list"], /attemptDetailPage\.close/);
+  assert.match(sources["tc-inv"], /isPdfBuffer\(buffer\)/);
+  assert.match(sources["tc-inv"], /closeOwnedPage\(popupPage, page\)/);
+  assert.match(sources["xo-tc-inv"], /isPdfBuffer\(buffer\)/);
+  assert.match(sources["xo-tc-inv"], /closeOwnedPage\(popupPage, page\)/);
+  assert.match(sources["po-auto-download"], /!== "%PDF"/);
+  assert.match(sources["po-auto-download"], /finally\s*\{/);
+});
+
+test("critical production form workflows require post-fill readback", async () => {
+  const [serverSource, packingSource, releasedSource, unreleasedSource, tcSource, xoSource] = await Promise.all([
+    readFile(path.join(appRoot, "server.mjs"), "utf8"),
+    readFile(path.join(appRoot, "modules/packing-list-auto-download/workflow.mjs"), "utf8"),
+    readFile(path.join(appRoot, "shipping2-released-bulk.mjs"), "utf8"),
+    readFile(path.join(appRoot, "shipping2-unreleased-bulk.mjs"), "utf8"),
+    readFile(path.join(appRoot, "modules/tc-inv-automation/workflow.mjs"), "utf8"),
+    readFile(path.join(appRoot, "modules/xo-tc-inv-automation/workflow.mjs"), "utf8"),
+  ]);
+
+  assert.match(serverSource, /fillLocatorAndVerify\(invoiceInput/);
+  assert.match(serverSource, /readCreateShipmentOriginDeclarationState/);
+  assert.match(packingSource, /actualValue\.trim\(\) !== poNumber/);
+  assert.match(releasedSource, /verifyReleasedBulkRowValues/);
+  assert.match(unreleasedSource, /verifyUnreleasedBulkRowValues/);
+  assert.match(tcSource, /fillLocatorAndVerify\(amountInput/);
+  assert.match(xoSource, /fillLocatorAndVerify\(amountInput/);
+});
