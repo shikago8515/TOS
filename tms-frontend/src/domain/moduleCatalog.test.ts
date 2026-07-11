@@ -141,7 +141,7 @@ describe('moduleCatalog', () => {
       title: 'Jessica / Dispatch 自动化',
       navLabel: 'Dispatch 自动化',
       category: 'browser-automation',
-      navParentId: 'jessica-packing-list-auto-download',
+      navParentId: 'jessica-infornexus-automation',
     })
     expect(jessicaModuleIds).toEqual(
       expect.arrayContaining([

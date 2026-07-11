@@ -10,6 +10,7 @@ const webAutomationScenarioSource = readWorkspaceSource('./WebAutomationScenario
 const packingListAutoDownloadSource = readWorkspaceSource('../packing-list-auto-download/components/PackingListAutoDownloadWorkspace.vue')
 const poAutoDownloadSource = readWorkspaceSource('../po-auto-download/components/PoAutoDownloadWorkspace.vue')
 const shippingAutomationSource = readWorkspaceSource('../shipping-automation/components/ShippingAutomationWorkspace.vue')
+const dispatchAutomationSource = readWorkspaceSource('../dispatch-automation/components/DispatchAutomationWorkspace.vue')
 const shippingAutomation2Source = readWorkspaceSource('../shipping-automation-2/components/ShippingAutomation2Workspace.vue')
 const tcInvAutomationSource = readWorkspaceSource('../tc-inv-automation/components/TcInvAutomationWorkspace.vue')
 const xoTcInvAutomationSource = readWorkspaceSource('../xo-tc-inv-automation/components/XoTcInvAutomationWorkspace.vue')
@@ -40,7 +41,7 @@ describe('AutomationCredentialsPanel source integration', () => {
   })
 
   it('uses the shared account profile manager in all direct Infor Nexus automation pages', () => {
-    for (const source of [shippingAutomationSource, shippingAutomation2Source, poAutoDownloadSource, packingListAutoDownloadSource, xinlongtaiShippingSource, tcInvAutomationSource, xoTcInvAutomationSource, infornexusAutoAddSource]) {
+    for (const source of [shippingAutomationSource, dispatchAutomationSource, shippingAutomation2Source, poAutoDownloadSource, packingListAutoDownloadSource, xinlongtaiShippingSource, tcInvAutomationSource, xoTcInvAutomationSource, infornexusAutoAddSource]) {
       expect(source).toContain('AutomationAccountProfileManager')
       expect(source).toContain('credentialProfileRef')
       expect(source).toContain('handleCredentialState')
@@ -49,6 +50,7 @@ describe('AutomationCredentialsPanel source integration', () => {
       expect(source).not.toContain('pendingCredentialDeleteKey')
     }
     expect(shippingAutomationSource).not.toContain('AutomationCredentialsPanel')
+    expect(dispatchAutomationSource).not.toContain('AutomationCredentialsPanel')
     expect(shippingAutomation2Source).not.toContain('AutomationCredentialsPanel')
     expect(poAutoDownloadSource).not.toContain('AutomationCredentialsPanel')
   })
@@ -68,7 +70,7 @@ describe('AutomationCredentialsPanel source integration', () => {
   })
 
   it('waits for local executor health after launching shipping automation apps', () => {
-    for (const source of [webAutomationScenarioSource, shippingAutomationSource, xinlongtaiShippingSource, infornexusAutoAddSource]) {
+    for (const source of [webAutomationScenarioSource, shippingAutomationSource, dispatchAutomationSource, xinlongtaiShippingSource, infornexusAutoAddSource]) {
       expect(source).toContain('async function waitForExecutorHealthReady')
       expect(source).toContain('executor-health-wait-timeout')
       expect(source).toContain('const executorReady = await waitForExecutorHealthReady')
@@ -77,7 +79,7 @@ describe('AutomationCredentialsPanel source integration', () => {
   })
 
   it('does not block shipping runs with Desktop Utility preflight warnings', () => {
-    for (const source of [shippingAutomationSource, xinlongtaiShippingSource]) {
+    for (const source of [shippingAutomationSource, dispatchAutomationSource, xinlongtaiShippingSource]) {
       expect(source).not.toContain('v-if="showDesktopBridgeWarning"')
       expect(source).not.toContain('desktopBridgeWarning.value')
       expect(source).not.toContain('getInforNexusDesktopBridgeWarning')

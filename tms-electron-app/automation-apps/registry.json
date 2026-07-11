@@ -4,7 +4,7 @@
     "name": "Microsoft Login + n8n Demo",
     "provider": "Playwright",
     "category": "网页自动化",
-    "version": "1.0.0-beta.3.45",
+    "version": "1.0.0-beta.3.46",
     "appDir": "microsoft-login-n8n-demo",
     "entry": "bin/start.js",
     "defaultPort": 3002,
@@ -15,7 +15,7 @@
     "name": "网页自动化控制台",
     "provider": "Playwright",
     "category": "网页自动化",
-    "version": "1.0.0-beta.3.45",
+    "version": "1.0.0-beta.3.46",
     "appDir": "playwright-console",
     "entry": "bin/start.js",
     "defaultPort": 3100,
@@ -26,11 +26,23 @@
     "name": "Shipping Automation Demo",
     "provider": "Playwright",
     "category": "网页自动化",
-    "version": "1.0.0-beta.3.45",
+    "version": "1.0.0-beta.3.46",
     "appDir": "shipping-automation-demo",
     "entry": "bin/start.js",
     "includeNodeModules": true,
     "defaultPort": 3003,
     "description": "登录 Infor Nexus 并自动进入 Print-Scan-Ship 的 Shipment Scan 弹窗。"
+  },
+  {
+    "id": "dispatch-automation",
+    "name": "Dispatch Automation",
+    "provider": "Playwright",
+    "category": "网页自动化",
+    "version": "1.0.0-beta.3.46",
+    "appDir": "dispatch-automation",
+    "entry": "bin/start.js",
+    "includeNodeModules": true,
+    "defaultPort": 3003,
+    "description": "独立的 Infor Nexus Dispatch 自动化执行器，初始业务逻辑完整复制自 VENT Shipping。"
   }
 ]

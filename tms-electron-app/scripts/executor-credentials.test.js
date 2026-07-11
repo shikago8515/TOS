@@ -20,6 +20,11 @@ const executors = [
     appDir: path.join(repoRoot, 'tms-electron-app', 'automation-apps', 'shipping-automation-demo'),
     token: 'local-shipping-automation-72fd26f0f3b54db49c619bbda2be0f8f',
   },
+  {
+    name: 'dispatch executor',
+    appDir: path.join(repoRoot, 'tms-electron-app', 'automation-apps', 'dispatch-automation'),
+    token: 'local-dispatch-automation-3b34a1f7d8c24e2f91a66d0b5ce74f12',
+  },
 ]
 
 for (const executor of executors) {

@@ -1,0 +1,13 @@
+{
+  "name": "dispatch-automation",
+  "version": "1.0.0-beta.3.46",
+  "private": true,
+  "type": "module",
+  "description": "Independent Infor Nexus Dispatch automation executor copied from the VENT shipping workflow.",
+  "scripts": {
+    "start": "node bin/start.js"
+  },
+  "dependencies": {
+    "@langchain/langgraph": "1.4.7"
+  }
+}

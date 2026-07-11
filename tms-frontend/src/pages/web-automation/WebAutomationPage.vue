@@ -160,12 +160,12 @@ const sectionDefinitions = [
   {
     id: 'infornexus-automation',
     title: 'Infornexus自动化',
-    entryIds: ['shipping-automation', 'xinlongtai-shipping-automation', 'tc-inv-automation', 'xo-tc-inv-automation'],
+    entryIds: ['shipping-automation', 'xinlongtai-shipping-automation', 'tc-inv-automation', 'xo-tc-inv-automation', 'dispatch-automation'],
   },
   {
     id: 'packing-list-auto-download',
     title: 'Packing list 自动下载',
-    entryIds: ['packing-list-auto-download', 'dispatch-automation', 'po-auto-download'],
+    entryIds: ['packing-list-auto-download', 'po-auto-download'],
   },
 ] as const
 const sectionedEntryIds: ReadonlySet<string> = new Set(

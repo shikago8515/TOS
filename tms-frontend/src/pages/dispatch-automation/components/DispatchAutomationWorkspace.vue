@@ -1,65 +1,55 @@
 <template>
-  <div class="pad">
-    <transition name="pad-alert">
-      <div v-if="message" class="pad-alert" :class="`pad-alert--${messageTone}`">
+  <div class="sa">
+    <!-- === ALERT === -->
+    <transition name="sa-alert-anim">
+      <div v-if="message" class="sa-alert" :class="`sa-alert--${messageTone}`">
         <AppIcon :name="messageIconName" />
         <span>{{ text(message) }}</span>
-        <button class="pad-alert__close" type="button" @click="message = ''">
-          <AppIcon name="stop-circle" />
-        </button>
+        <button class="sa-alert__close" @click="message = ''"><AppIcon name="stop-circle" /></button>
       </div>
     </transition>
 
-    <div v-if="!entry" class="pad-empty">
-      <AppIcon name="alert-circle" class="pad-empty__icon" />
+    <!-- === EMPTY === -->
+    <div v-if="!entry" class="sa-empty">
+      <AppIcon name="alert-circle" class="sa-empty__icon" />
       <strong>{{ text('入口不存在') }}</strong>
-      <button class="pad-btn" type="button" @click="goBack">
-        <AppIcon name="arrow-left" />{{ text('返回') }}
-      </button>
+      <button class="sa-back" @click="goBack"><AppIcon name="arrow-left" />{{ text('返回') }}</button>
     </div>
 
     <template v-else>
-      <header class="pad-head">
-        <div class="pad-head__left">
-          <button class="pad-back" type="button" @click="goBack">
-            <AppIcon name="arrow-left" />
-          </button>
-          <div class="pad-head__icon">
-            <AppIcon name="send" />
-          </div>
-          <div class="pad-head__text">
+      <!-- ═══ HERO HEADER ═══ -->
+      <header class="sa-hd">
+        <div class="sa-hd__left">
+          <button class="sa-back-btn" @click="goBack"><AppIcon name="arrow-left" /></button>
+          <div class="sa-hd__icon"><AppIcon name="package" /></div>
+          <div class="sa-hd__text">
             <h1>{{ text(entry.title) }}</h1>
             <p>{{ text(entry.subtitle) }}</p>
           </div>
         </div>
-        <div class="pad-head__right">
-          <span class="pad-pill" :class="executorHealth?.ok ? 'pad-pill--ok' : 'pad-pill--off'">
-            <span class="pad-pill__dot" />
+        <div class="sa-hd__right">
+          <div class="sa-pill" :class="executorHealth?.ok ? 'sa-pill--on' : 'sa-pill--off'">
+            <span class="sa-pill__dot" :class="executorHealth?.ok ? 'sa-pill__dot--on' : ''" />
             {{ executorHealth?.ok ? text('执行器就绪') : text('执行器未连接') }}
-          </span>
-          <span class="pad-tag"><AppIcon name="zap" /> Infor Nexus</span>
+          </div>
+          <span class="sa-tag"><AppIcon name="zap" /> InforNexus</span>
         </div>
       </header>
 
-      <transition name="pad-alert">
-        <section v-if="showLocalHelperPrompt" class="pad-helper">
-          <div class="pad-helper__icon"><AppIcon name="monitor-code" /></div>
-          <div class="pad-helper__body">
+      <!-- ═══ HELPER BANNER ═══ -->
+      <transition name="sa-alert-anim">
+        <div v-if="showLocalHelperPrompt" class="sa-helper">
+          <div class="sa-helper__icon"><AppIcon name="monitor-code" /></div>
+          <div class="sa-helper__body">
             <strong>{{ text('未检测到本机自动化助手') }}</strong>
             <p>{{ text('请先启动 TOS 自动化助手，然后重新检测。') }}</p>
           </div>
-          <div class="pad-helper__actions">
-            <button class="pad-btn pad-btn--primary" type="button" @click="downloadAutomationHelper">
-              <AppIcon name="download" />{{ text('下载助手') }}
-            </button>
-            <button class="pad-btn" type="button" @click="bootLocalHelper">
-              <AppIcon name="play-circle" />{{ text('启动') }}
-            </button>
-            <button class="pad-btn" type="button" :disabled="refreshing" @click="refreshExecutorState(false)">
-              <AppIcon name="refresh-cw" :class="{ 'pad-spin': refreshing }" />{{ text('重新检测') }}
-            </button>
+          <div class="sa-helper__btns">
+            <button class="sa-btn sa-btn--pri" @click="downloadAutomationHelper"><AppIcon name="download" />{{ text('下载助手') }}</button>
+            <button class="sa-btn" @click="bootLocalHelper"><AppIcon name="play-circle" />{{ text('启动') }}</button>
+            <button class="sa-btn" :disabled="refreshing" @click="refreshExecutorState(false)"><AppIcon name="refresh-cw" />{{ text('重新检测') }}</button>
           </div>
-        </section>
+        </div>
       </transition>
 
       <AutomationStartupProgress
@@ -74,21 +64,24 @@
         :steps="startupProgressSteps"
       />
 
-      <div class="pad-body">
-        <main class="pad-main">
-          <section class="pad-card pad-card--main">
-            <div class="pad-card__head">
-              <div class="pad-card__icon"><AppIcon name="send" /></div>
-              <div>
-                <strong>{{ text('Dispatch 自动化') }}</strong>
-                <small>{{ text('上传 Excel 后先登录 Infor Nexus 并进入主页，后续 Dispatch 业务逻辑待补充。') }}</small>
+      <!-- ═══ BODY: LEFT + RIGHT DOCK ═══ -->
+      <div class="sa-body">
+        <!-- LEFT COLUMN -->
+        <div class="sa-left">
+          <!-- Main Workflow Card -->
+          <section class="sa-card sa-card--primary">
+            <div class="sa-card__hd">
+              <div class="sa-card__hd-ico"><AppIcon name="play-circle" /></div>
+              <div class="sa-card__hd-info">
+                <strong>{{ text('登录并打开 Shipment Scan') }}</strong>
+                <small>{{ text('上传 Dispatch PO No Excel 执行批量录入') }}</small>
               </div>
-              <span class="pad-chip" :class="executorHealth?.ok ? 'pad-chip--ok' : 'pad-chip--warn'">
-                {{ executorHealth?.ok ? text('就绪') : text('等待执行器') }}
-              </span>
+              <span v-if="executorHealth?.ok" class="sa-chip sa-chip--ok">{{ text('就绪') }}</span>
+              <span v-else class="sa-chip sa-chip--warn">{{ text('等待执行器') }}</span>
             </div>
 
-            <div class="pad-card__body">
+            <!-- Credentials -->
+            <div class="sa-card__bd">
               <AutomationAccountProfileManager
                 ref="credentialProfileRef"
                 v-model:selected-key="selectedCredentialKey"
@@ -96,155 +89,194 @@
                 v-model:password="shippingPassword"
                 :automation-id="entry.id"
                 :default-username="DEFAULT_INFOR_NEXUS_USERNAME"
+                :extra-action-label="templateButtonLabel"
+                extra-action-icon="download"
+                :extra-action-disabled="templateLoading"
+                :extra-action-loading="templateLoading"
                 @state="handleCredentialState"
                 @notice="handleCredentialNotice"
+                @extra-action="downloadPrimaryTemplate"
               />
             </div>
 
-            <div class="pad-card__body">
-              <div class="pad-field">
-                <span class="pad-field-head">
-                  <span>{{ text('Excel 文件') }}</span>
-                  <button class="pad-btn pad-btn--template" type="button" :disabled="templateDownloading" @click.stop="downloadTemplate">
-                    <AppIcon :name="templateDownloading ? 'loader' : 'download'" :class="{ 'pad-spin': templateDownloading }" />
-                    {{ text('下载模板') }}
-                  </button>
-                </span>
-                <div
-                  class="pad-drop"
-                  :class="{ 'pad-drop--on': selectedFile, 'pad-drop--over': isDragging }"
-                  role="button"
-                  tabindex="0"
-                  @click="openFilePicker"
-                  @keydown.enter.prevent="openFilePicker"
-                  @keydown.space.prevent="openFilePicker"
-                  @dragenter.prevent="handleDragEnter"
-                  @dragover.prevent="handleDragOver"
-                  @dragleave.prevent="handleDragLeave"
-                  @drop.prevent="handleDrop"
-                >
-                  <input ref="fileInput" type="file" accept=".xlsx,.xls" @click.stop @change="handleFileSelect" />
-                  <template v-if="selectedFile">
-                    <div class="pad-drop__icon pad-drop__icon--ok"><AppIcon name="check-circle" /></div>
-                    <div class="pad-drop__text">
-                      <strong>{{ selectedFile.name }}</strong>
-                      <small>{{ formatSize(selectedFile.size) }}</small>
-                    </div>
-                    <button class="pad-drop__clear" type="button" @click.stop="clearFile">
-                      <AppIcon name="stop-circle" />
-                    </button>
-                  </template>
-                  <template v-else>
-                    <div class="pad-drop__icon"><AppIcon name="upload" /></div>
-                    <div class="pad-drop__text">
-                      <strong>{{ text('点击或拖入 Excel 文件') }}</strong>
-                      <small>{{ text('Dispatch 后续业务字段待确认，当前仅用于触发登录到主页。') }}</small>
-                    </div>
-                  </template>
-                  <div v-if="isDragging" class="pad-drop__overlay">{{ text('释放以上传文件') }}</div>
-                </div>
-              </div>
-            </div>
-
-            <div class="pad-card__body">
-              <label class="pad-field">
-                <span>{{ text('下载保存目录') }}</span>
-                <div class="pad-path">
-                  <div class="pad-input-wrap pad-input-wrap--path">
+            <!-- Preview PDF save directory -->
+            <div class="sa-card__bd">
+              <label class="sa-field">
+                <span>{{ text('Preview PDF 保存目录') }}</span>
+                <div class="sa-path">
+                  <div class="sa-input-wrap sa-input-wrap--path">
                     <AppIcon name="folder" />
                     <input
-                      v-model.trim="saveDirectory"
-                      class="pad-input"
+                      v-model.trim="previewPdfSaveDirectory"
+                      class="sa-input"
                       type="text"
                       :placeholder="text('例如：D:\\Downloads\\InforNexus\\Dispatch')"
-                      @change="persistDownloadConfig"
+                      @change="persistPreviewPdfDirectory"
                     />
                   </div>
-                  <button class="pad-btn" type="button" :disabled="directorySelecting" @click="selectSaveDirectory">
-                    <AppIcon :name="directorySelecting ? 'loader' : 'folder'" :class="{ 'pad-spin': directorySelecting }" />
-                    {{ directorySelecting ? text('打开中...') : canSelectDirectory ? text('选择目录') : text('手动填写') }}
+                  <button class="sa-btn" type="button" :disabled="directorySelecting" @click="selectPreviewPdfDirectory">
+                    <AppIcon :name="directorySelecting ? 'loader' : 'folder'" :class="{ 'sa-spin': directorySelecting }" />
+                    {{ directorySelecting ? text('打开中...') : canSelectPreviewPdfDirectory ? text('选择目录') : text('手动填写') }}
                   </button>
                 </div>
               </label>
             </div>
 
-            <div class="pad-card__footer">
-              <button class="pad-btn pad-btn--run" type="button" :disabled="!canRunDispatch" @click="runDispatchAutomation">
-                <AppIcon :name="sending ? 'loader' : 'play-circle'" :class="{ 'pad-spin': sending }" />
-                {{ sending ? text('执行中...') : text('上传 Excel 并启动 Dispatch 自动化') }}
+            <!-- File Dropzone -->
+            <div class="sa-card__bd">
+              <label class="sa-field"><span>{{ text('Excel 文件') }}</span></label>
+              <div class="sa-drop" :class="{ 'sa-drop--on': selectedFile, 'sa-drop--over': isDragging }"
+                @click="openFilePicker" @dragenter.prevent="handleDragEnter" @dragover.prevent="handleDragOver" @dragleave.prevent="handleDragLeave" @drop.prevent="handleDrop">
+                <input ref="fileInput" type="file" accept=".xlsx,.xls" @click.stop @change="handleFileSelect" />
+                <template v-if="selectedFile">
+                  <div class="sa-drop__ico sa-drop__ico--ok"><AppIcon name="check-circle" /></div>
+                  <div class="sa-drop__info">
+                    <b>{{ selectedFile.name }}</b>
+                    <small>{{ formatSize(selectedFile.size) }}</small>
+                  </div>
+                  <button class="sa-drop__x" @click.stop="clearFile"><AppIcon name="stop-circle" /></button>
+                </template>
+                <template v-else>
+                  <div class="sa-drop__ico sa-drop__ico--float"><AppIcon name="upload" /></div>
+                  <div class="sa-drop__info">
+                    <b>{{ text('点击或拖入 Excel 文件') }}</b>
+                    <small>{{ text('请包含 PO No 列') }}</small>
+                  </div>
+                </template>
+                <div v-if="isDragging" class="sa-drop__overlay">{{ text('释放以上传文件') }}</div>
+              </div>
+            </div>
+
+            <!-- Execute -->
+            <div class="sa-card__ft">
+              <button class="sa-btn sa-btn--execute" :disabled="!canRunShippingAutomation" @click="runShipping">
+                <AppIcon :name="sending ? 'loader' : 'play-circle'" :class="{ 'sa-spin': sending }" />
+                {{ sending ? text('执行中...') : text('上传 Dispatch Excel 并执行自动化') }}
               </button>
             </div>
 
-            <transition name="pad-alert">
-              <div v-if="statusText || sending" class="pad-status" :class="inlineStatusClass">
-                <AppIcon :name="statusIconName" :class="{ 'pad-spin': sending }" />
-                <span>{{ text(statusLabel) }} · {{ statusText || text('等待上传 Excel 并填写保存目录。') }}</span>
+            <!-- Inline Status -->
+            <transition name="sa-alert-anim">
+              <div v-if="lastResult || sending" class="sa-status" :class="inlineStatusClass">
+                <AppIcon :name="statusIconName" />{{ text(statusText) }}
               </div>
             </transition>
-          </section>
-        </main>
 
-        <aside class="pad-dock">
-          <section class="pad-dock-card">
-            <div class="pad-dock-card__head">
-              <AppIcon name="server" />
-              <span>{{ text('执行器控制') }}</span>
-              <span class="pad-dock-dot" :class="{ 'pad-dock-dot--ok': executorHealth?.ok }" />
+            <!-- Artifact Downloads -->
+            <div v-if="shippingArtifactLinks?.resultExcelUrl" class="sa-card__ft sa-artifacts">
+              <button class="sa-btn sa-btn--pri" @click="downloadShippingArtifact(shippingArtifactLinks.resultExcelUrl, 'dispatch-last-result.xlsx')">
+                <AppIcon name="download" />{{ text('结果 Excel') }}
+              </button>
+              <button v-if="shippingArtifactLinks.failedPoExcelUrl && shippingArtifactLinks.failedRowCount > 0" class="sa-btn" @click="downloadShippingArtifact(shippingArtifactLinks.failedPoExcelUrl, 'dispatch-last-failed-po-rows.xlsx')">
+                <AppIcon name="download" />{{ text('失败明细') }}
+              </button>
+              <button v-if="shippingArtifactLinks.cartonRangeCheckExcelUrl" class="sa-btn" @click="downloadShippingArtifact(shippingArtifactLinks.cartonRangeCheckExcelUrl, 'dispatch-last-carton-range-check.xlsx')">
+                <AppIcon name="download" />{{ text('箱数校验') }}
+              </button>
             </div>
-            <div class="pad-dock-card__body">
+            <div v-if="previewPdfResults.length || previewPdfResultMessage" class="sa-card__ft sa-pdf-results">
+              <div class="sa-pdf-results__head" :class="{ 'sa-pdf-results__head--warn': previewPdfResultSummary.failed > 0 }">
+                <AppIcon :name="previewPdfResultSummary.failed > 0 ? 'alert-circle' : 'check-circle'" />
+                <span>
+                  {{ text('Preview PDF 下载结果') }}
+                  · {{ text('成功') }} {{ previewPdfResultSummary.success }}
+                  / {{ text('失败') }} {{ previewPdfResultSummary.failed }}
+                  / {{ text('未执行') }} {{ previewPdfResultSummary.skipped }}
+                </span>
+              </div>
+              <div v-if="previewPdfResultMessage" class="sa-pdf-result sa-pdf-result--skipped">
+                <AppIcon name="info" />
+                <div class="sa-pdf-result__body">
+                  <strong>{{ text('PDF 下载状态') }}</strong>
+                  <span>{{ text(previewPdfResultMessage) }}</span>
+                </div>
+              </div>
+              <div
+                v-for="item in previewPdfResults"
+                :key="item.key"
+                class="sa-pdf-result"
+                :class="`sa-pdf-result--${item.status}`"
+              >
+                <AppIcon :name="previewPdfResultIconName(item.status)" />
+                <div class="sa-pdf-result__body">
+                  <strong>{{ item.label }}</strong>
+                  <span>{{ item.statusText }}<template v-if="item.fileName"> · {{ item.fileName }}</template></span>
+                  <small v-if="item.filePath">{{ item.filePath }}</small>
+                  <small v-else-if="item.message">{{ item.message }}</small>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- ═══ RIGHT DOCK ═══ -->
+        <aside class="sa-dock">
+          <!-- Executor Control -->
+          <div class="sa-dock-card">
+            <div class="sa-dock__hd">
+              <AppIcon name="server" class="sa-dock__hd-icon" />
+              <span>{{ text('执行器控制') }}</span>
+              <span class="sa-dock__dot" :class="executorHealth?.ok ? 'sa-dock__dot--on' : ''" />
+            </div>
+            <div class="sa-dock__bd">
               <BrowserVisibilitySwitch v-model="showBrowserView" />
               <div class="sa-btn-grid">
-                <button class="sa-btn sa-btn--pri" type="button" :disabled="!canLaunchActiveApp" @click="startActiveApp(false)">
+                <button class="sa-btn sa-btn--pri" :disabled="!canLaunchActiveApp" @click="startActiveApp(false)">
                   <AppIcon name="play-circle" />{{ launching ? text('启动中...') : text('启动') }}
                 </button>
-                <button class="sa-btn sa-btn--danger-soft" type="button" :disabled="!canStopActiveApp" @click="stopActiveApp">
+                <button class="sa-btn sa-btn--danger-soft" :disabled="!canStopActiveApp" @click="stopActiveApp">
                   <AppIcon name="stop-circle" />{{ text('停止') }}
                 </button>
               </div>
               <div class="sa-btn-grid">
-                <button class="sa-btn sa-btn--soft" type="button" :disabled="refreshing" @click="refreshExecutorState(false)">
-                  <AppIcon name="refresh-cw" :class="{ 'pad-spin': refreshing }" />{{ text('刷新') }}
+                <button class="sa-btn sa-btn--soft" :disabled="refreshing" @click="refreshExecutorState(false)">
+                  <AppIcon name="refresh-cw" :class="{ 'sa-spin': refreshing }" />{{ text('刷新') }}
                 </button>
                 <button class="sa-btn sa-btn--soft" type="button" @click="isHealthLogOpen = true">
                   <AppIcon name="terminal" />{{ text('日志') }}
                 </button>
               </div>
             </div>
-          </section>
+          </div>
 
-          <AutomationRunHistoryPanel :automation-id="entry.id" :refresh-signal="historyRefreshSignal" />
+          <AutomationRunHistoryPanel :automation-id="entry.id" :refresh-signal="lastRawResponse" />
 
-          <section class="pad-dock-card pad-dock-card--grow">
-            <div class="pad-dock-card__head">
-              <AppIcon name="workflow" />
+          <!-- Steps -->
+          <div class="sa-dock-card sa-dock-card--flex">
+            <div class="sa-dock__hd">
+              <AppIcon name="workflow" class="sa-dock__hd-icon" />
               <span>{{ text('操作流程') }}</span>
             </div>
-            <div class="pad-steps">
-              <div v-for="(step, index) in steps" :key="step.title" class="pad-step">
-                <b>{{ index + 1 }}</b>
-                <div>
-                  <strong>{{ text(step.title) }}</strong>
-                  <small>{{ text(step.desc) }}</small>
+            <div class="sa-dock__bd sa-steps">
+              <div v-for="(s, i) in steps" :key="i" class="sa-step">
+                <b class="sa-step__n">{{ i + 1 }}</b>
+                <div class="sa-step__text">
+                  <em>{{ text(s.title) }}</em>
+                  <small>{{ text(s.desc) }}</small>
                 </div>
               </div>
             </div>
-          </section>
+          </div>
 
-          <details v-if="lastRawResponse" class="pad-dock-card">
-            <summary class="pad-dock-card__head pad-dock-card__head--summary">
-              <AppIcon name="code" />
+          <!-- Raw Response -->
+          <details v-if="lastRawResponse" class="sa-dock-card">
+            <summary class="sa-dock__hd sa-dock__hd--summary">
+              <AppIcon name="code" class="sa-dock__hd-icon" />
               <span>{{ text('原始响应') }}</span>
-              <AppIcon name="chevron-down" class="pad-chev" />
+              <AppIcon name="chevron-down" class="sa-chev" />
             </summary>
-            <pre class="pad-dock-pre">{{ lastRawResponse }}</pre>
+            <pre class="sa-log__pre">{{ lastRawResponse }}</pre>
           </details>
         </aside>
       </div>
     </template>
 
+    <!-- Health Log Drawer Overlay -->
     <transition name="sa-drawer-fade">
       <div v-if="isHealthLogOpen" class="sa-drawer-overlay" @click="isHealthLogOpen = false" />
     </transition>
+
+    <!-- Health Log Drawer -->
     <transition name="sa-drawer-slide">
       <div v-if="isHealthLogOpen" class="sa-drawer">
         <header class="sa-drawer__hd">
@@ -255,7 +287,7 @@
               <p>{{ text('运行状态与连通性控制台') }}</p>
             </div>
           </div>
-          <button class="sa-drawer__close-btn" type="button" @click="isHealthLogOpen = false">
+          <button class="sa-drawer__close-btn" @click="isHealthLogOpen = false">
             <AppIcon name="stop-circle" />
           </button>
         </header>
@@ -270,65 +302,42 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import type { AutomationAppInfo } from '../../../types/electronApi'
-import { useAppLanguage } from '../../../shared/i18n/appLanguage'
 import AppIcon from '../../../shared/ui/AppIcon.vue'
 import BrowserVisibilitySwitch from '../../../shared/ui/BrowserVisibilitySwitch.vue'
+import { useAppLanguage } from '../../../shared/i18n/appLanguage'
 import { showAppAlert } from '../../../shared/ui/appAlert'
+import AutomationStartupProgress from '../../web-automation/components/AutomationStartupProgress.vue'
 import AutomationAccountProfileManager from '../../web-automation/components/AutomationAccountProfileManager.vue'
 import AutomationRunHistoryPanel from '../../web-automation/components/AutomationRunHistoryPanel.vue'
-import AutomationStartupProgress from '../../web-automation/components/AutomationStartupProgress.vue'
-import { useAutomationStartupProgress } from '../../web-automation/composables/useAutomationStartupProgress'
+import type { AutomationAppInfo } from '../../../types/electronApi'
+import type { AutomationRunFileInput, AutomationRunRecord, AutomationTemplate, LocalExecutorHealth } from '../../web-automation/webAutomationApi'
 import {
-  DEFAULT_INFOR_NEXUS_USERNAME,
-  normalizeInforNexusUsername,
-} from '../../web-automation/webAutomationCredentials'
-import {
-  createAutomationRunRecord,
-  downloadAutomationTemplate,
-  fetchAutomationApps,
-  fetchAutomationTemplates,
+  createAutomationRunRecord, downloadAutomationTemplate,
+  fetchAutomationApps, fetchAutomationTemplates, finishAutomationRunRecord,
   findLocalExecutorActiveRun,
-  finishAutomationRunRecord,
   getAutomationExecutorStatusMessage,
   getAutomationHelperUpdateMessage,
-  hasElectronAutomationSupport,
-  isLocalExecutorBusy,
-  launchAutomationConsole,
-  openAutomationHelperDownload,
-  primeLocalAutomationLauncherBoot,
-  probeLocalAutomationLauncherHealthPayload,
-  probeLocalExecutorHealth,
-  recordWebAutomationEvent,
-  stopAutomationConsole,
-  type AutomationRunRecord,
-  type AutomationTemplate,
-  type LocalExecutorHealth,
+  hasElectronAutomationSupport, isLocalExecutorBusy, launchAutomationConsole, openAutomationHelperDownload,
+  primeLocalAutomationLauncherBoot, probeLocalAutomationLauncherHealthPayload, probeLocalExecutorHealth,
+  recordWebAutomationEvent, stopAutomationConsole,
 } from '../../web-automation/webAutomationApi'
 import {
+  extractExecutorRunProgress,
+  getExecutorArtifactDownloadUrls,
+  isJsonRecord,
   readExecutorResponseText,
   safeParseExecutorJson,
-  toLocalExecutorRun,
+  type ExecutorProgress,
   type ExecutorResponsePayload,
+  type JsonRecord,
   type LocalExecutorRun,
 } from '../../web-automation/automationExecutorResponse'
-import {
-  buildAutomationProxyBaseUrl,
-  getAutomationAppStatusLabel,
-  getWebAutomationEntry,
-  type WebAutomationNoticeTone,
-} from '../../web-automation/webAutomationModel'
-import {
-  formatAutomationExecutorMessage,
-  shouldShowAutomationErrorDialog,
-  showAutomationErrorDialog,
-} from '../../web-automation/webAutomationErrors'
+import { formatAutomationExecutorMessage, shouldShowAutomationErrorDialog, showAutomationErrorDialog } from '../../web-automation/webAutomationErrors'
+import { DEFAULT_INFOR_NEXUS_USERNAME, normalizeInforNexusUsername } from '../../web-automation/webAutomationCredentials'
+import { getAutomationAppStatusLabel, getWebAutomationEntry, type WebAutomationEntry, type WebAutomationNoticeTone } from '../../web-automation/webAutomationModel'
 
-const ENTRY_ID = 'dispatch-automation'
-const DOWNLOAD_DIR_STORAGE_KEY = 'tos-dispatch-automation-directory'
-const PENDING_RUN_STORAGE_KEY = 'tos-dispatch-automation-pending-run'
-const DISPATCH_RUN_ACTION = 'run-dispatch-automation-file'
-const DISPATCH_INPUT_MODE = 'dispatch-automation'
+const DISPATCH_ENTRY_ID = 'dispatch-automation'
+const PREVIEW_PDF_DIR_STORAGE_KEY = 'tos-dispatch-preview-pdf-directory'
 
 type CredentialProfileRef = {
   refresh: (accountKey?: string) => Promise<void>
@@ -336,242 +345,283 @@ type CredentialProfileRef = {
 }
 type CredentialProfileState = { hasStoredCredentials: boolean; username: string; accountKey: string }
 type CredentialNotice = { tone: WebAutomationNoticeTone; message: string }
+type StartupStage = 'idle' | 'launcher' | 'launch' | 'health' | 'business' | 'run' | 'done'
+type AutomationStartupProgressStep = { key: string; label: string }
+type PreviewPdfResultStatus = 'success' | 'failed' | 'skipped'
+type PreviewPdfResultItem = {
+  key: string
+  status: PreviewPdfResultStatus
+  label: string
+  statusText: string
+  message: string
+  fileName: string
+  filePath: string
+  pdfUrl: string
+  size: number
+}
+type PreviewPdfResultSummary = { total: number; success: number; failed: number; skipped: number }
 
-const router = useRouter()
-const { text } = useAppLanguage()
-const entry = getWebAutomationEntry(ENTRY_ID)
+const router = useRouter(); const { text } = useAppLanguage()
+const entry = getWebAutomationEntry(DISPATCH_ENTRY_ID)
 const electronSupported = hasElectronAutomationSupport()
 
 const activeApp = ref<AutomationAppInfo | null>(null)
 const executorHealth = ref<LocalExecutorHealth | null>(null)
 const automationTemplates = ref<AutomationTemplate[]>([])
-const launcherReachable = ref(false)
-const launching = ref(false)
-const refreshing = ref(false)
-const sending = ref(false)
-const restoredActiveRun = ref(false)
-const templateDownloading = ref(false)
+const launcherReachable = ref(false); const launching = ref(false); const refreshing = ref(false)
+const templateLoading = ref(false); const sending = ref(false); const restoredActiveRun = ref(false)
 const directorySelecting = ref(false)
-const message = ref('')
-const messageTone = ref<WebAutomationNoticeTone>('info')
+const message = ref(''); const messageTone = ref<WebAutomationNoticeTone>('info')
 const isHealthLogOpen = ref(false)
-const fileInput = ref<HTMLInputElement | null>(null)
+const isDragging = ref(false); const dragDepth = ref(0); const fileInput = ref<HTMLInputElement | null>(null)
 const selectedFile = ref<File | null>(null)
-const isDragging = ref(false)
-const dragDepth = ref(0)
-const shippingUsername = ref(DEFAULT_INFOR_NEXUS_USERNAME)
-const shippingPassword = ref('')
+const shippingUsername = ref(DEFAULT_INFOR_NEXUS_USERNAME); const shippingPassword = ref('')
 const selectedCredentialKey = ref('default')
 const hasStoredCredentials = ref(false)
 const credentialProfileRef = ref<CredentialProfileRef | null>(null)
 const showBrowserView = ref(true)
-const saveDirectory = ref('')
-const statusLabel = ref('待命')
-const statusText = ref('')
-const lastResult = ref<ExecutorResponsePayload | null>(null)
-const lastRawResponse = ref('')
-const historyRefreshSignal = ref(0)
+const previewPdfSaveDirectory = ref('')
+const statusText = ref(''); const statusLabel = ref('待命')
+const lastResult = ref<{ ok: boolean; message?: string } | null>(null); const lastRawResponse = ref('')
+const previewPdfSavedPaths = ref<string[]>([])
+const previewPdfResults = ref<PreviewPdfResultItem[]>([])
+const previewPdfResultMessage = ref('')
 let activeRunStateTimer: number | null = null
+let startupProgressTimer: number | null = null
+type SAL = { resultExcelUrl: string; resultJsonUrl?: string; failedPoExcelUrl?: string; failedPoJsonUrl?: string; cartonRangeCheckExcelUrl?: string; failedRowCount: number }
+const shippingArtifactLinks = ref<SAL | null>(null)
+const startupStage = ref<StartupStage>('idle')
+const startupStartedAt = ref(0)
+const startupElapsedSeconds = ref(0)
+
+const startupProgressSteps: AutomationStartupProgressStep[] = [
+  { key: 'launcher', label: '连接本机小助手' },
+  { key: 'launch', label: '启动本机执行器' },
+  { key: 'health', label: '等待执行器就绪' },
+  { key: 'business', label: '打开 Infor Nexus' },
+  { key: 'run', label: '处理 Excel 任务' },
+]
 
 const steps = [
-  { title: '上传 Excel 文件', desc: '当前先保留与 Packing List 一致的 Excel 入口，后续 Dispatch 字段再补。' },
-  { title: '选择保存目录', desc: '目录会随请求传给本机执行器，后续业务下载会复用。' },
-  { title: '登录 Infor Nexus', desc: '本机执行器使用所选账号登录并进入主页。' },
-  { title: '等待后续流程', desc: '主页之后的 Dispatch 业务步骤先占位，后续再接入。' },
+  { title: '输入账号密码', desc: '使用 Infor Nexus 登录账号密码。' },
+  { title: '启动本地执行器', desc: '网页端和 EXE 同套启动器。' },
+  { title: '打开 Shipment Scan', desc: '进入 Applications > Print-Scan-Ship > Shipment Scan。' },
+  { title: '上传 Excel 执行', desc: '上传 Dispatch PO No Excel 执行批量录入。' },
 ]
 
 const healthRaw = computed(() => executorHealth.value ? JSON.stringify(executorHealth.value, null, 2) : '{}')
-const executorRunUrl = computed(() => {
-  const base = String(entry?.executorBaseUrl || '').replace(/\/+$/, '')
-  return base ? `${base}/api/run-dispatch-automation-file` : ''
+const executorStatusLabel = computed(() => {
+  if (activeApp.value) { const l = text(getAutomationAppStatusLabel(activeApp.value)); if (executorHealth.value?.ok) { const c = Number(executorHealth.value.activeRunCount || 0); return c > 0 ? `${l} / ${c} ${text('个任务')}` : `${l} / ${text('就绪')}` }; if (activeApp.value.running) return `${l} / ${text('未连通')}`; return l }; return executorHealth.value?.ok ? text('就绪') : text('未启动')
 })
-const executorDirectorySelectUrl = computed(() => {
-  const base = String(entry?.executorBaseUrl || '').replace(/\/+$/, '')
-  return base ? `${base}/api/select-download-directory` : ''
-})
-const canSelectDirectory = computed(() => Boolean(window.electronAPI?.selectDirectory || executorDirectorySelectUrl.value))
-const showLocalHelperPrompt = computed(() => !electronSupported && !launcherReachable.value)
+const inlineStatusClass = computed(() => { if (sending.value) return 'sa-status--info'; if (lastResult.value?.ok) return 'sa-status--ok'; if (lastResult.value && !lastResult.value.ok) return 'sa-status--err'; return '' })
+const statusIconName = computed(() => { if (sending.value) return 'loader'; if (lastResult.value?.ok) return 'check-circle'; if (lastResult.value && !lastResult.value.ok) return 'alert-circle'; return 'activity' })
 const canLaunchActiveApp = computed(() => Boolean(entry?.appId) && !launching.value)
 const canStopActiveApp = computed(() => Boolean(activeApp.value?.running || executorHealth.value?.ok) && !launching.value)
-const canRunDispatch = computed(() => !sending.value && Boolean(selectedFile.value))
-const inlineStatusClass = computed(() => {
-  if (sending.value) return 'pad-status--info'
-  if (lastResult.value?.ok) return 'pad-status--ok'
-  if (lastResult.value && !lastResult.value.ok) return 'pad-status--error'
-  return 'pad-status--info'
+const showLocalHelperPrompt = computed(() => !electronSupported && !launcherReachable.value)
+const primaryTemplate = computed(() => automationTemplates.value[0] || null)
+const templateButtonLabel = computed(() => { if (templateLoading.value) return text('模板加载中...'); return primaryTemplate.value ? text('下载 Excel 模板') : text('暂无模板') })
+const shippingExecutorRunUrl = computed(() => { const b = String(entry?.executorBaseUrl || '').replace(/\/+$/, ''); return b ? `${b}/api/run-dispatch-automation-file` : '' })
+const previewPdfDirectorySelectUrl = computed(() => { const b = String(entry?.executorBaseUrl || '').replace(/\/+$/, ''); return b ? `${b}/api/select-shipping-pdf-directory` : '' })
+const canSelectPreviewPdfDirectory = computed(() => Boolean(window.electronAPI?.selectDirectory || previewPdfDirectorySelectUrl.value))
+const executorSupportsPreviewPdfDirectoryPicker = computed(() => Boolean(window.electronAPI?.selectDirectory || executorHealth.value?.capabilities?.shippingPreviewPdfDirectoryPicker))
+const canRunShippingAutomation = computed(() => !sending.value)
+const messageIconName = computed(() => { if (messageTone.value === 'success') return 'check-circle'; if (messageTone.value === 'error') return 'alert-circle'; if (messageTone.value === 'warning') return 'info'; return 'activity' })
+const activeShippingRun = computed(() => findShippingActiveRun(executorHealth.value))
+const previewPdfResultSummary = computed(() => summarizePreviewPdfResults(previewPdfResults.value))
+const activeRunProgress = computed(() => normalizeActiveRunProgress(activeShippingRun.value))
+const showStartupProgress = computed(() => startupStage.value !== 'idle' || launching.value || sending.value || Boolean(activeRunProgress.value))
+const startupProgressPercent = computed(() => {
+  const progressPercent = Number(activeRunProgress.value?.percentage || 0)
+  if (progressPercent > 0) return progressPercent
+  return startupStagePercent(startupStage.value)
 })
-const messageIconName = computed(() => {
-  if (messageTone.value === 'success') return 'check-circle'
-  if (messageTone.value === 'error') return 'alert-circle'
-  if (messageTone.value === 'warning') return 'info'
-  return 'activity'
+const startupActiveStepKey = computed(() => resolveStartupActiveStepKey(activeRunProgress.value?.phase || activeShippingRun.value?.phase || startupStage.value))
+const startupCompletedStepKeys = computed(() => resolveStartupCompletedStepKeys(startupActiveStepKey.value, startupProgressPercent.value, startupStage.value))
+const startupCurrentStepLabel = computed(() => {
+  const active = startupProgressSteps.find((step) => step.key === startupActiveStepKey.value)
+  return active?.label || '启动完成'
 })
-const statusIconName = computed(() => {
-  if (sending.value) return 'loader'
-  if (lastResult.value?.ok) return 'check-circle'
-  if (lastResult.value && !lastResult.value.ok) return 'alert-circle'
-  return 'activity'
+const startupProgressTitle = computed(() => {
+  if (activeRunProgress.value) return '自动化正在执行'
+  if (startupStage.value === 'done') return '执行器已就绪'
+  return '首次启动耗时较长'
 })
-const startupActiveRun = computed(() => findDispatchActiveRun(executorHealth.value))
-const {
-  showStartupProgress,
-  startupProgressTitle,
-  startupProgressDetail,
-  startupProgressPercent,
-  startupElapsedSeconds,
-  startupCurrentStepLabel,
-  startupActiveStepKey,
-  startupCompletedStepKeys,
-  startupProgressSteps,
-} = useAutomationStartupProgress({
-  launching,
-  running: sending,
-  statusText,
-  activeRun: startupActiveRun,
+const startupProgressDetail = computed(() => {
+  const progressMessage = String(activeRunProgress.value?.message || activeShippingRun.value?.statusMessage || '').trim()
+  if (progressMessage) return progressMessage
+  const details: Record<StartupStage, string> = {
+    idle: '等待启动本机自动化执行器。',
+    launcher: '正在连接本机自动化助手。',
+    launch: '正在启动 Node / Playwright 执行器，首次启动可能会受到系统安全扫描影响。',
+    health: '执行器进程已启动，正在等待健康检查返回。',
+    business: '执行器已就绪，正在打开 Infor Nexus 业务页面。',
+    run: '执行器正在处理 Excel 任务。',
+    done: '启动完成，可以继续执行。',
+  }
+  return details[startupStage.value]
 })
 
-onMounted(() => {
-  restoreDownloadConfig()
-  void initializeScenario()
-})
+onMounted(() => { void initializeScenario() })
+onBeforeUnmount(() => { stopActiveRunStatePolling(); stopStartupProgressTimer() })
 
-onBeforeUnmount(() => {
-  stopActiveRunStatePolling()
-})
+function normalizeActiveRunProgress(activeRun: LocalExecutorRun | null): ExecutorProgress | null {
+  return extractExecutorRunProgress(activeRun)
+}
+
+function startupStagePercent(stage: StartupStage): number {
+  const values: Record<StartupStage, number> = {
+    idle: 0,
+    launcher: 10,
+    launch: 28,
+    health: 45,
+    business: 58,
+    run: 68,
+    done: 100,
+  }
+  return values[stage]
+}
+
+function resolveStartupActiveStepKey(rawPhase: unknown): string {
+  const phase = String(rawPhase || '').trim()
+  if (phase === 'done' || phase === 'complete' || phase.endsWith('-complete')) return ''
+  if (phase === 'launcher') return 'launcher'
+  if (phase === 'launch') return 'launch'
+  if (phase === 'health') return 'health'
+  if (/open-login|login|logged-in|open-shipment-scan|shipment-scan-ready|open-event-management|event-management-ready|open-shipping2/i.test(phase)) return 'business'
+  if (/shipment-scan-po|create-shipment|shipping2|run|business-empty|failed|error/i.test(phase)) return 'run'
+  if (startupStage.value === 'idle') return ''
+  return startupStage.value === 'done' ? '' : startupStage.value
+}
+
+function resolveStartupCompletedStepKeys(activeKey: string, percent: number, stage: StartupStage): string[] {
+  if (stage === 'done' || percent >= 100) return startupProgressSteps.map((step) => step.key)
+  const activeIndex = startupProgressSteps.findIndex((step) => step.key === activeKey)
+  if (activeIndex <= 0) return []
+  return startupProgressSteps.slice(0, activeIndex).map((step) => step.key)
+}
+
+function beginStartupProgress(stage: StartupStage): void {
+  if (!startupStartedAt.value) startupStartedAt.value = Date.now()
+  setStartupStage(stage)
+  updateStartupElapsed()
+  if (startupProgressTimer !== null) return
+  startupProgressTimer = window.setInterval(updateStartupElapsed, 1000)
+}
+
+function setStartupStage(stage: StartupStage): void {
+  startupStage.value = stage
+  updateStartupElapsed()
+}
+
+function finishStartupProgress(): void {
+  setStartupStage('done')
+  window.setTimeout(() => {
+    if (!launching.value && !sending.value && startupStage.value === 'done') resetStartupProgress()
+  }, 1200)
+}
+
+function resetStartupProgress(): void {
+  startupStage.value = 'idle'
+  startupStartedAt.value = 0
+  startupElapsedSeconds.value = 0
+  stopStartupProgressTimer()
+}
+
+function updateStartupElapsed(): void {
+  startupElapsedSeconds.value = startupStartedAt.value
+    ? Math.max(0, Math.floor((Date.now() - startupStartedAt.value) / 1000))
+    : 0
+}
+
+function stopStartupProgressTimer(): void {
+  if (startupProgressTimer === null) return
+  window.clearInterval(startupProgressTimer)
+  startupProgressTimer = null
+}
 
 async function initializeScenario(): Promise<void> {
-  statusLabel.value = '待命'
-  statusText.value = text('等待上传 Excel 并填写保存目录。')
-  await refreshAutomationTemplates()
-  await refreshCredentialProfile()
-  await refreshExecutorState(true)
-  if (electronSupported && activeApp.value?.available && !isLocalExecutorBusy(executorHealth.value)) {
-    await startActiveApp(true)
-  }
-}
-
-function restoreDownloadConfig(): void {
-  saveDirectory.value = window.localStorage.getItem(DOWNLOAD_DIR_STORAGE_KEY) || ''
-}
-
-function persistDownloadConfig(): void {
-  window.localStorage.setItem(DOWNLOAD_DIR_STORAGE_KEY, saveDirectory.value.trim())
-}
-
-async function refreshAutomationTemplates(): Promise<void> {
-  if (!entry) return
-  try {
-    automationTemplates.value = await fetchAutomationTemplates(entry.id)
-  } catch (error) {
-    await recordWebAutomationEvent('dispatch-automation-template-refresh-failure', {
-      error: readErrorMessage(error, 'refresh templates failed'),
-    })
-  }
-}
-
-async function refreshCredentialProfile(): Promise<void> {
-  await credentialProfileRef.value?.refresh(selectedCredentialKey.value)
-}
-
-function handleCredentialState(state: CredentialProfileState): void {
-  hasStoredCredentials.value = state.hasStoredCredentials
-  selectedCredentialKey.value = state.accountKey
-  if (state.username) shippingUsername.value = state.username
-}
-
-function handleCredentialNotice(notice: CredentialNotice): void {
-  messageTone.value = notice.tone
-  message.value = notice.message
+  statusLabel.value = '待命'; statusText.value = '等待上传 Dispatch Excel 并执行自动化。'
+  restorePreviewPdfDirectory()
+  await refreshAutomationTemplates(); await refreshCredentialProfile(); await refreshExecutorState(true)
+  if (electronSupported && activeApp.value?.available && !isLocalExecutorBusy(executorHealth.value)) await startActiveApp(true)
 }
 
 async function refreshExecutorState(silent: boolean): Promise<void> {
-  if (!entry || refreshing.value) return
-  refreshing.value = true
-  const fallback = createFallback(entry)
-
+  if (!entry || refreshing.value) return; refreshing.value = true; const fb = createFallback(entry)
   try {
     const launcherHealth = electronSupported ? null : await probeLocalAutomationLauncherHealthPayload()
     launcherReachable.value = electronSupported ? true : Boolean(launcherHealth)
-    if (electronSupported) {
-      try {
-        const apps = await fetchAutomationApps()
-        activeApp.value = apps.find((app) => app.id === entry.appId) ?? fallback
-      } catch {
-        activeApp.value = fallback
-      }
-    } else {
-      activeApp.value = fallback
-    }
-
-    if (!electronSupported && !launcherReachable.value) {
-      executorHealth.value = null
-      clearRestoredActiveRunState()
-      if (!silent) {
-        messageTone.value = 'warning'
-        message.value = text('未检测到本机自动化助手。')
-      }
-      return
-    }
-
-    executorHealth.value = await probeLocalExecutorHealth(entry.executorBaseUrl)
+    if (electronSupported) { try { const apps = await fetchAutomationApps(); activeApp.value = apps.find((a) => a.id === entry?.appId) ?? fb } catch { activeApp.value = fb } } else { activeApp.value = fb }
+    if (!electronSupported && !launcherReachable.value) { executorHealth.value = null; activeApp.value = fb; clearRestoredActiveRunState(); if (!silent) { messageTone.value = 'warning'; message.value = text('未检测到本机自动化助手。') }; return }
+    executorHealth.value = await probeLocalExecutorHealth(entry.executorBaseUrl); await refreshCredentialProfile()
     if (activeApp.value) activeApp.value = { ...activeApp.value, running: Boolean(executorHealth.value.ok) }
     syncActiveRunViewFromHealth()
-
     const launcherHelperVersion = String(launcherHealth?.helperVersion || launcherHealth?.version || '').trim()
     const updateMessage = getAutomationExecutorStatusMessage(executorHealth.value)
       || getAutomationHelperUpdateMessage(executorHealth.value, activeApp.value, undefined, launcherHelperVersion)
-    if (updateMessage) {
-      messageTone.value = 'warning'
-      message.value = text(updateMessage)
-    } else if (!silent) {
-      messageTone.value = 'success'
-      message.value = text('状态已刷新。')
-    }
+    if (updateMessage) { messageTone.value = 'warning'; message.value = text(updateMessage) }
+    else if (!silent) { messageTone.value = 'success'; message.value = text('状态已刷新。') }
   } catch {
-    executorHealth.value = null
-    activeApp.value = activeApp.value || fallback
-    clearRestoredActiveRunState()
-    if (!silent) {
-      messageTone.value = 'warning'
-      message.value = launcherReachable.value ? text('本机自动化助手已连接，执行器尚未启动。') : text('执行器未就绪。')
+    executorHealth.value = null; activeApp.value = activeApp.value || fb; clearRestoredActiveRunState()
+    if (!silent) { messageTone.value = 'warning'; message.value = launcherReachable.value ? text('本机自动化助手已连接，执行器尚未启动。') : text('执行器未就绪。') }
+  } finally { refreshing.value = false }
+}
+
+async function waitForExecutorHealthReady(timeoutMs = 90000): Promise<boolean> {
+  if (!entry) return false
+  const startedAt = Date.now()
+  let lastError = ''
+  setStartupStage('health')
+  while (Date.now() - startedAt < timeoutMs) {
+    try {
+      executorHealth.value = await probeLocalExecutorHealth(entry.executorBaseUrl)
+      if (activeApp.value) activeApp.value = { ...activeApp.value, running: true }
+      syncActiveRunViewFromHealth()
+      if (!executorHealth.value?.ok) {
+        await new Promise((resolve) => window.setTimeout(resolve, 600))
+        continue
+      }
+      return true
+    } catch (error) {
+      lastError = readErrorMessage(error, 'executor health probe failed')
+      await new Promise((resolve) => window.setTimeout(resolve, 600))
     }
-  } finally {
-    refreshing.value = false
   }
+  await recordWebAutomationEvent('executor-health-wait-timeout', {
+    appId: entry.appId,
+    entryId: entry.id,
+    executorBaseUrl: entry.executorBaseUrl,
+    error: lastError,
+  })
+  return false
 }
 
 function syncActiveRunViewFromHealth(): void {
-  const activeRun = findDispatchActiveRun(executorHealth.value)
+  const activeRun = findShippingActiveRun(executorHealth.value)
   if (activeRun) {
+    beginStartupProgress('run')
     restoredActiveRun.value = true
     sending.value = true
     lastResult.value = null
     statusLabel.value = '执行中'
     const inputFileName = String(activeRun.inputFileName || '').trim()
-    statusText.value = inputFileName
-      ? text(`执行器正在处理 ${inputFileName}，请勿重复启动。`)
-      : text('Dispatch 自动化正在后台运行，请勿重复启动。')
+    statusText.value = inputFileName ? `执行器仍在处理 ${inputFileName}，请勿重复启动。` : text('Dispatch 自动化仍在后台运行，请勿重复启动。')
     startActiveRunStatePolling()
     return
   }
   if (!restoredActiveRun.value) return
   clearRestoredActiveRunState()
-  statusText.value = text('后台任务已结束，请查看执行记录或重新开始。')
+  finishStartupProgress()
+  statusText.value = text('后台执行器任务已结束，请查看执行记录或重新开始。')
 }
 
-function findDispatchActiveRun(health: LocalExecutorHealth | null | undefined): LocalExecutorRun | null {
-  return findLocalExecutorActiveRun(health, (run) => {
-    const action = String(run.action || '').trim()
-    const inputMode = String(run.inputMode || '').trim()
-    return action === DISPATCH_RUN_ACTION || inputMode === DISPATCH_INPUT_MODE
-  })
+function findShippingActiveRun(health: LocalExecutorHealth | null | undefined): LocalExecutorRun | null {
+  return findLocalExecutorActiveRun(health, (run) => String(run.action || '').trim() === 'run-dispatch-automation-file')
 }
 
 function startActiveRunStatePolling(): void {
   if (activeRunStateTimer !== null) return
-  activeRunStateTimer = window.setInterval(() => {
-    void refreshExecutorState(true)
-  }, 3500)
+  activeRunStateTimer = window.setInterval(() => { void refreshExecutorState(true) }, 3500)
 }
 
 function stopActiveRunStatePolling(): void {
@@ -586,61 +636,64 @@ function clearRestoredActiveRunState(): void {
   sending.value = false
   stopActiveRunStatePolling()
   statusLabel.value = '待命'
+  if (!launching.value) finishStartupProgress()
 }
 
-async function startActiveApp(silent: boolean): Promise<void> {
-  if (!entry || launching.value) return
-  launching.value = true
+async function refreshCredentialProfile(accountKey = selectedCredentialKey.value): Promise<void> {
+  if (!entry) return
   try {
-    const result = await launchAutomationConsole(entry.appId)
-    if (!result.success) {
-      throw new Error(result.error || 'Launch failed.')
-    }
-    if (!silent) {
-      messageTone.value = 'success'
-      message.value = text('执行器已启动。')
-    }
-  } catch (error) {
-    if (!silent) {
-      messageTone.value = 'error'
-      message.value = readErrorMessage(error, text('启动执行器失败。'))
-    }
-  } finally {
-    launching.value = false
-    await refreshExecutorState(true).catch(() => {})
-  }
-}
-
-async function stopActiveApp(): Promise<void> {
-  if (!entry || launching.value) return
-  launching.value = true
-  try {
-    const result = await stopAutomationConsole(entry.appId)
-    if (!result.success) {
-      throw new Error(result.error || 'Stop failed.')
-    }
-    executorHealth.value = null
-    clearRestoredActiveRunState()
-    if (activeApp.value) activeApp.value = { ...activeApp.value, running: false }
-    messageTone.value = 'success'
-    message.value = text('执行器已停止。')
+    await credentialProfileRef.value?.refresh(accountKey)
   } catch (error) {
     messageTone.value = 'error'
-    message.value = readErrorMessage(error, text('停止执行器失败。'))
-  } finally {
-    launching.value = false
-    await refreshExecutorState(true).catch(() => {})
+    message.value = readErrorMessage(error, text('读取账号密码失败。'))
   }
 }
 
-async function selectSaveDirectory(): Promise<void> {
+function handleCredentialState(state: CredentialProfileState): void {
+  hasStoredCredentials.value = state.hasStoredCredentials
+  selectedCredentialKey.value = state.accountKey
+  if (state.username) shippingUsername.value = formatInforNexusUserIdForDisplay(state.username)
+}
+
+function handleCredentialNotice(notice: CredentialNotice): void {
+  messageTone.value = notice.tone
+  message.value = notice.message
+}
+
+function formatInforNexusUserIdForDisplay(value: string): string {
+  return normalizeInforNexusUsername(value)
+}
+
+async function refreshAutomationTemplates(): Promise<void> {
+  if (!entry) return; templateLoading.value = true
+  try { automationTemplates.value = await fetchAutomationTemplates(entry.id) } catch { automationTemplates.value = [] }
+  finally { templateLoading.value = false }
+}
+
+async function downloadPrimaryTemplate(): Promise<void> {
+  try { await downloadAutomationTemplate(primaryTemplate.value); messageTone.value = 'success'; message.value = text('模板下载已开始。') }
+  catch (e) { const m = readErrorMessage(e, text('模板下载失败。')); messageTone.value = 'warning'; message.value = m; void showAppAlert(m, { tone: 'warning' }) }
+}
+
+function downloadAutomationHelper(): void { void openAutomationHelperDownload() }
+function bootLocalHelper(): void { primeLocalAutomationLauncherBoot(); messageTone.value = 'info'; message.value = text('已尝试启动本机自动化助手。'); window.setTimeout(() => { void refreshExecutorState(true) }, 1200) }
+
+function restorePreviewPdfDirectory(): void {
+  previewPdfSaveDirectory.value = window.localStorage.getItem(PREVIEW_PDF_DIR_STORAGE_KEY) || ''
+}
+
+function persistPreviewPdfDirectory(): void {
+  window.localStorage.setItem(PREVIEW_PDF_DIR_STORAGE_KEY, previewPdfSaveDirectory.value.trim())
+}
+
+async function selectPreviewPdfDirectory(): Promise<void> {
   if (directorySelecting.value) return
   directorySelecting.value = true
   if (window.electronAPI?.selectDirectory) {
     try {
       const result = await window.electronAPI.selectDirectory({
-        title: text('选择 Dispatch 保存目录'),
-        defaultPath: saveDirectory.value.trim() || undefined,
+        title: text('选择 Dispatch Preview PDF 保存目录'),
+        defaultPath: previewPdfSaveDirectory.value.trim() || undefined,
       })
       if (!result.success) {
         messageTone.value = 'error'
@@ -648,39 +701,72 @@ async function selectSaveDirectory(): Promise<void> {
         return
       }
       if (!result.canceled && result.path) {
-        saveDirectory.value = result.path
-        persistDownloadConfig()
+        previewPdfSaveDirectory.value = result.path
+        persistPreviewPdfDirectory()
+        messageTone.value = 'success'
+        message.value = text('已选择 Preview PDF 保存目录。')
       }
-    } catch (error) {
-      messageTone.value = 'error'
-      message.value = readErrorMessage(error, text('选择目录失败。'))
     } finally {
       directorySelecting.value = false
     }
     return
   }
 
+  if (!previewPdfDirectorySelectUrl.value) {
+    messageTone.value = 'warning'
+    message.value = text('当前浏览器环境无法打开系统目录选择器，请手动填写完整本机路径。')
+    directorySelecting.value = false
+    return
+  }
+
+  if (!await ensureReady()) {
+    setNotReady()
+    directorySelecting.value = false
+    return
+  }
+
+  if (!executorSupportsPreviewPdfDirectoryPicker.value) {
+    messageTone.value = 'warning'
+    message.value = text('本机自动化助手版本落后，请安装最新模块后重试，或手动填写完整本机路径。')
+    directorySelecting.value = false
+    return
+  }
+
   try {
-    const response = await fetch(executorDirectorySelectUrl.value, {
+    messageTone.value = 'info'
+    message.value = text('正在打开 Dispatch Preview PDF 保存目录选择器，请留意系统弹窗。')
+    const response = await fetch(previewPdfDirectorySelectUrl.value, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'X-Executor-Token': entry?.localExecutorToken || '',
       },
       body: JSON.stringify({
-        token: entry?.localExecutorToken || '',
-        currentDirectory: saveDirectory.value.trim(),
-        title: '选择 Dispatch 保存目录',
+        token: entry?.localExecutorToken,
+        initialDirectory: previewPdfSaveDirectory.value.trim(),
       }),
     })
-    const json = await response.json().catch(() => null) as { ok?: boolean; directory?: string; message?: string } | null
-    if (!response.ok || !json?.ok) {
-      throw new Error(json?.message || 'Select directory failed.')
+    const raw = await response.text()
+    const result = safeParseExecutorJson(raw)
+    if (response.status === 404) {
+      messageTone.value = 'warning'
+      message.value = text('本机自动化助手缺少 Dispatch 目录选择接口，请同步最新自动化模块后重试，或手动填写完整本机路径。')
+      return
     }
-    if (json.directory) {
-      saveDirectory.value = json.directory
-      persistDownloadConfig()
+    if (result?.canceled) {
+      messageTone.value = 'info'
+      message.value = text('已取消选择目录。')
+      return
     }
+    if (!response.ok || !result?.ok || !result.path) {
+      messageTone.value = 'error'
+      message.value = String(result?.message || text('选择目录失败。'))
+      return
+    }
+    previewPdfSaveDirectory.value = String(result.path)
+    persistPreviewPdfDirectory()
+    messageTone.value = 'success'
+    message.value = text('已选择 Preview PDF 保存目录。')
   } catch (error) {
     messageTone.value = 'error'
     message.value = readErrorMessage(error, text('选择目录失败。'))
@@ -689,110 +775,268 @@ async function selectSaveDirectory(): Promise<void> {
   }
 }
 
-async function downloadTemplate(): Promise<void> {
-  templateDownloading.value = true
+async function startActiveApp(silent: boolean): Promise<void> {
+  if (!entry || launching.value) return
+  if (!electronSupported && !launcherReachable.value) primeLocalAutomationLauncherBoot()
+  launching.value = true
+  beginStartupProgress('launcher')
   try {
-    await downloadAutomationTemplate(automationTemplates.value[0])
-  } catch (error) {
-    messageTone.value = 'warning'
-    message.value = readErrorMessage(error, text('Dispatch 模板暂未配置。'))
-    void showAppAlert(message.value, { tone: 'warning' })
-  } finally {
-    templateDownloading.value = false
-  }
+    setStartupStage('launch')
+    const r = await launchAutomationConsole(entry.appId); if (!r.success) throw new Error(r.error || '启动失败')
+    if (activeApp.value) activeApp.value = { ...activeApp.value, running: true }
+    const executorReady = await waitForExecutorHealthReady(90000)
+    if (!executorReady) throw new Error('执行器已启动，但健康检查暂时未连上。请点刷新，或稍后重试。')
+    await refreshCredentialProfile()
+    if (!sending.value) finishStartupProgress()
+    if (!silent) { messageTone.value = 'success'; message.value = r.alreadyRunning ? text('执行器已在运行。') : text('执行器已启动。') }
+  } catch (e) {
+    const m = readErrorMessage(e, text('启动失败')); await recordWebAutomationEvent('launch-exception', { appId: entry.appId, entryId: entry.id, error: m })
+    if (!silent) { messageTone.value = 'error'; message.value = m }
+  } finally { launching.value = false }
 }
 
-async function runDispatchAutomation(): Promise<void> {
-  if (sending.value) return
-  if (!validateInputs()) return
-  if (!await ensureReady()) {
-    setNotReady()
-    void showAppAlert(statusText.value, { tone: 'warning' })
-    return
+async function stopActiveApp(): Promise<void> {
+  if (!entry) return
+  try {
+    const r = await stopAutomationConsole(entry.appId); if (!r.success) throw new Error(r.error || '停止失败')
+    executorHealth.value = null; clearRestoredActiveRunState(); if (activeApp.value) activeApp.value = { ...activeApp.value, running: false }
+    await refreshExecutorState(true).catch(() => {}); messageTone.value = 'info'; message.value = text('执行器已停止。')
+  } catch (e) { messageTone.value = 'error'; message.value = readErrorMessage(e, text('停止失败')) }
+}
+
+function handleFileSelect(e: Event): void { const f = getExcelFile((e.target as HTMLInputElement).files); if (f) setSelectedFile(f) }
+function handleDragEnter(e: DragEvent): void { if (!hasDraggedFiles(e) || isInternalDragMove(e)) return; dragDepth.value += 1; isDragging.value = true }
+function handleDragOver(e: DragEvent): void { if (!hasDraggedFiles(e)) return; if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; isDragging.value = true }
+function handleDragLeave(e: DragEvent): void { if (isInternalDragMove(e)) return; dragDepth.value = Math.max(0, dragDepth.value - 1); if (dragDepth.value === 0) isDragging.value = false }
+function handleDrop(e: DragEvent): void { resetDragging(); const f = getExcelFile(e.dataTransfer?.files); if (f) setSelectedFile(f) }
+function openFilePicker(): void { fileInput.value?.click() }
+function clearFile(): void { selectedFile.value = null; resetDragging(); if (fileInput.value) fileInput.value.value = '' }
+function setSelectedFile(file: File): void { if (!isExcelFile(file)) { messageTone.value = 'warning'; message.value = text('请上传 .xlsx 或 .xls 文件。'); return }; selectedFile.value = file; message.value = '' }
+function getExcelFile(files: FileList | null | undefined): File | null { const list = files ? Array.from(files) : []; const f = list.find(isExcelFile) || null; if (!f && list.length > 0) { messageTone.value = 'warning'; message.value = text('请上传 .xlsx 或 .xls 文件。') }; return f }
+function isExcelFile(file: File): boolean { return /\.(xlsx|xls)$/i.test(file.name) }
+function hasDraggedFiles(e: DragEvent): boolean { return Array.from(e.dataTransfer?.types || []).includes('Files') }
+function isInternalDragMove(e: DragEvent): boolean { const current = e.currentTarget; const related = e.relatedTarget; return current instanceof Node && related instanceof Node && current.contains(related) }
+function resetDragging(): void { dragDepth.value = 0; isDragging.value = false }
+function formatSize(b: number): string { if (b < 1024) return `${b} B`; if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`; return `${(b / (1024 * 1024)).toFixed(1)} MB` }
+
+async function resolveRunCredentialsPayload(): Promise<Record<string, string>> {
+  if (!entry) return {}
+  const resolved = await credentialProfileRef.value?.resolveCredentials()
+  if (!resolved?.username || !resolved.password) throw new Error(text('请先新增并保存 Infor Nexus 登录账号密码。'))
+  const displayUsername = formatInforNexusUserIdForDisplay(resolved.username)
+  shippingUsername.value = displayUsername
+  shippingPassword.value = resolved.password
+  selectedCredentialKey.value = resolved.accountKey
+  return { username: displayUsername, password: resolved.password }
+}
+
+function readErrorMessage(e: unknown, fb: string): string { return e instanceof Error && e.message ? e.message : fb }
+async function createBackendRunRecord(f: File): Promise<AutomationRunRecord | null> { if (!entry) return null; return createAutomationRunRecord(entry.id, f, entry.title) }
+async function finishBackendRunRecord(r: AutomationRunRecord | null, ok: boolean, msg: string, p: ExecutorResponsePayload | null): Promise<void> { if (!r?.runId) return; await finishAutomationRunRecord(r.runId, ok ? 'success' : 'failed', msg || (ok ? 'completed' : 'failed'), p, collectResultFiles(p)) }
+function collectResultFiles(p: ExecutorResponsePayload | null): AutomationRunFileInput[] {
+  const u = getExecutorArtifactDownloadUrls(p); if (!u) return []
+  return [
+    bfi(u.resultExcelUrl, 'result_excel', 'dispatch-last-result.xlsx'),
+    bfi(u.resultJsonUrl, 'result_json', 'dispatch-last-result.json'),
+    bfi(u.failedPoExcelUrl, 'failed_rows_excel', 'dispatch-last-failed-po-rows.xlsx'),
+    bfi(u.failedPoJsonUrl, 'failed_rows_json', 'dispatch-last-failed-po-rows.json'),
+    bfi(u.cartonRangeCheckExcelUrl || u.latestCartonRangeCheckExcelUrl, 'carton_range_check_excel', 'dispatch-last-carton-range-check.xlsx'),
+    ...collectPreviewPdfArchiveFiles(p),
+  ].filter((x): x is AutomationRunFileInput => Boolean(x))
+}
+function bfi(rp: unknown, fr: string, fn: string): AutomationRunFileInput | null { const u = buildShippingArtifactUrl(rp); if (!u) return null; return { url: u, fileRole: fr, fileName: fn } }
+
+function collectPreviewPdfArchiveFiles(p: ExecutorResponsePayload | null): AutomationRunFileInput[] {
+  const files: AutomationRunFileInput[] = []
+  const seen = new Set<string>()
+  const add = (rawUrl: unknown, rawFileName: unknown, index: number): void => {
+    const url = buildShippingArtifactUrl(rawUrl)
+    if (!url || seen.has(url)) return
+    seen.add(url)
+    const fileName = String(rawFileName || '').trim() || `vent-preview-${index + 1}.pdf`
+    files.push({ url, fileRole: 'preview_pdf', fileName, contentType: 'application/pdf' })
   }
 
-  const currentEntry = entry
-  const file = selectedFile.value
-  if (!currentEntry || !file) return
-  persistDownloadConfig()
-  sending.value = true
-  statusLabel.value = '执行中'
-  statusText.value = text('正在上传 Excel 并打开 Infor Nexus 主页...')
-  lastResult.value = null
-  lastRawResponse.value = ''
+  const payload = isJsonRecord(p) ? p : null
+  const artifactFiles: unknown[] = Array.isArray(payload?.previewPdfArtifactFiles)
+    ? payload.previewPdfArtifactFiles
+    : []
+  artifactFiles.forEach((item: unknown, index: number) => {
+    const row = isJsonRecord(item) ? item : null
+    if (!row) return
+    add(row.url || row.artifactUrl || row.archiveUrl, row.originalFileName || row.fileName, index)
+  })
 
-  const runRecord = await createBackendRunRecord(file)
-  writePendingRunRecord(runRecord)
+  const createShipmentResults = Array.isArray(p?.createShipmentResults) ? p.createShipmentResults : []
+  createShipmentResults.forEach((item: unknown, index: number) => {
+    const row = isJsonRecord(item) ? item : null
+    const result = isJsonRecord(row?.previewPdfDownloadResult) ? row.previewPdfDownloadResult : null
+    if (!result?.ok) return
+    add(result.artifactUrl || result.archiveUrl || result.downloadUrl, result.fileName || result.artifactFileName, files.length + index)
+  })
 
-  try {
-    const credentialPayload = await buildCredentialPayload()
-    const payload = {
-      fileName: file.name,
-      fileBase64: await fileToBase64(file),
-      token: currentEntry.localExecutorToken,
-      headless: !showBrowserView.value,
-      downloadDirectory: saveDirectory.value.trim(),
-      backendRunId: runRecord?.runId || '',
-      ...credentialPayload,
-    }
-    const response = await fetch(executorRunUrl.value, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Executor-Token': currentEntry.localExecutorToken,
-      },
-      body: JSON.stringify(payload),
-    })
-    const raw = await response.text()
-    lastRawResponse.value = raw
-    const json = safeParseExecutorJson(raw)
-    await finishBackendRunRecord(runRecord, response.ok && Boolean(json?.ok), readExecutorResponseText(json) || raw, json)
+  return files
+}
 
-    if (!response.ok || !json?.ok) {
-      const friendlyMessage = buildExecutorResponseMessage(response, raw, json)
-      if (shouldShowAutomationErrorDialog(readExecutorResponseText(json) || friendlyMessage)) {
-        showAutomationErrorDialog(friendlyMessage)
-      }
-      statusLabel.value = '未完成'
-      statusText.value = friendlyMessage
-      lastResult.value = { ...(json || {}), ok: false, message: friendlyMessage }
-      messageTone.value = 'error'
-      message.value = friendlyMessage
-      void showAppAlert(friendlyMessage, { tone: 'error' })
+function collectPreviewPdfSavedPaths(p: ExecutorResponsePayload | null): string[] {
+  const payload = p
+  const values: string[] = []
+  const direct = Array.isArray(payload?.previewPdfSavedPaths) ? payload?.previewPdfSavedPaths : []
+  for (const item of direct) {
+    const value = String(item || '').trim()
+    if (value) values.push(value)
+  }
+  const createShipmentResults = Array.isArray(payload?.createShipmentResults) ? payload?.createShipmentResults : []
+  for (const item of createShipmentResults) {
+    const row = isJsonRecord(item) ? item : null
+    const previewResult = isJsonRecord(row?.previewPdfDownloadResult) ? row.previewPdfDownloadResult : null
+    const value = String(previewResult?.filePath || row?.previewPdfFilePath || '').trim()
+    if (value) values.push(value)
+  }
+  return Array.from(new Set(values))
+}
+
+function collectPreviewPdfResults(p: ExecutorResponsePayload | null): PreviewPdfResultItem[] {
+  const payload = p
+  const createShipmentResults = Array.isArray(payload?.createShipmentResults) ? payload.createShipmentResults : []
+  const rows: PreviewPdfResultItem[] = []
+  createShipmentResults.forEach((item: unknown, index: number) => {
+    const row = isJsonRecord(item) ? item : null
+    if (!row) return
+    const result = isJsonRecord(row.previewPdfDownloadResult) ? row.previewPdfDownloadResult : null
+    const changeEquipmentId = String(row.changeEquipmentId || '').trim()
+    const poNos = Array.isArray(row.poNos)
+      ? row.poNos.map((value: unknown) => String(value || '').trim()).filter(Boolean)
+      : []
+    const labelParts = [
+      changeEquipmentId ? `设备 ${changeEquipmentId}` : '',
+      poNos.length ? `PO ${poNos.join(', ')}` : '',
+    ].filter(Boolean)
+    const label = labelParts.join(' / ') || `Create Shipment ${index + 1}`
+    const key = `${changeEquipmentId || 'equipment'}-${poNos.join('-') || index}`
+
+    if (result?.ok) {
+      rows.push({
+        key,
+        status: 'success',
+        label,
+        statusText: '下载成功',
+        message: '',
+        fileName: String(result.fileName || ''),
+        filePath: String(result.filePath || ''),
+        pdfUrl: String(result.pdfUrl || ''),
+        size: Number(result.size || 0),
+      })
       return
     }
 
-    statusLabel.value = '成功'
-    statusText.value = readExecutorResponseText(json) || text('Dispatch 自动化已登录并打开 Infor Nexus 主页。')
-    lastResult.value = json
-    messageTone.value = 'success'
-    message.value = statusText.value
-    void showAppAlert(statusText.value, { tone: 'success' })
-  } catch (error) {
-    const friendlyMessage = formatAutomationExecutorMessage(readErrorMessage(error, text('网络错误')), text('自动化执行异常。'))
-    statusLabel.value = '异常'
-    statusText.value = friendlyMessage
-    lastResult.value = { ok: false, message: friendlyMessage }
-    messageTone.value = 'error'
-    message.value = friendlyMessage
-    void showAppAlert(friendlyMessage, { tone: 'error' })
-    await finishBackendRunRecord(runRecord, false, friendlyMessage, { ok: false, message: friendlyMessage }).catch(() => {})
-  } finally {
-    sending.value = false
-    clearPendingRunRecord(runRecord?.runId)
-    await refreshExecutorState(true).catch(() => {})
+    if (result && (result.enabled === false || result.reason === 'disabled')) {
+      rows.push({
+        key,
+        status: 'skipped',
+        label,
+        statusText: '未执行',
+        message: 'Preview PDF 下载未启用。',
+        fileName: '',
+        filePath: '',
+        pdfUrl: '',
+        size: 0,
+      })
+      return
+    }
+
+    if (result) {
+      const reason = String(result.error || result.message || result.reason || 'Preview PDF 下载失败，未返回具体原因。')
+      rows.push({
+        key,
+        status: 'failed',
+        label,
+        statusText: '下载失败',
+        message: reason,
+        fileName: String(result.fileName || ''),
+        filePath: String(result.filePath || ''),
+        pdfUrl: String(result.pdfUrl || ''),
+        size: Number(result.size || 0),
+      })
+      return
+    }
+
+    if (row.ok === false) {
+      rows.push({
+        key,
+        status: 'skipped',
+        label,
+        statusText: '未执行',
+        message: String(row.error || row.failureReason || 'Create Shipment 未完成，所以没有执行 Preview PDF 下载。'),
+        fileName: '',
+        filePath: '',
+        pdfUrl: '',
+        size: 0,
+      })
+      return
+    }
+
+    rows.push({
+      key,
+      status: 'failed',
+      label,
+      statusText: '下载失败',
+      message: '执行器未返回 Preview PDF 下载结果。',
+      fileName: '',
+      filePath: '',
+      pdfUrl: '',
+      size: 0,
+    })
+  })
+
+  if (rows.length === 0) {
+    const directPaths = Array.isArray(payload?.previewPdfSavedPaths) ? payload.previewPdfSavedPaths : []
+    directPaths.forEach((filePath: unknown, index: number) => {
+      const value = String(filePath || '').trim()
+      if (!value) return
+      rows.push({
+        key: `direct-${index}-${value}`,
+        status: 'success',
+        label: `Preview PDF ${index + 1}`,
+        statusText: '下载成功',
+        message: '',
+        fileName: value.split(/[\\/]/).pop() || '',
+        filePath: value,
+        pdfUrl: '',
+        size: 0,
+      })
+    })
+  }
+
+  return rows
+}
+
+function summarizePreviewPdfResults(items: PreviewPdfResultItem[]): PreviewPdfResultSummary {
+  return {
+    total: items.length,
+    success: items.filter((item) => item.status === 'success').length,
+    failed: items.filter((item) => item.status === 'failed').length,
+    skipped: items.filter((item) => item.status === 'skipped').length,
   }
 }
 
-function validateInputs(): boolean {
-  if (!entry) return showRunRequirementDialog('当前入口不存在，请从 Jessica 浏览器自动化菜单重新进入。')
-  if (!selectedFile.value) return showRunRequirementDialog('请先上传 Excel 文件。')
-  if (!saveDirectory.value.trim()) return showRunRequirementDialog('请先选择或填写保存目录。')
-  const username = shippingUsername.value.trim()
-  const password = shippingPassword.value.trim()
-  if (password && !username) return showRunRequirementDialog('请先填写 User ID。')
-  if (!password && !hasStoredCredentials.value) return showRunRequirementDialog('请先填写并保存 Infor Nexus 登录账号密码。')
-  return true
+function buildPreviewPdfResultMessage(payload: ExecutorResponsePayload | null, items: PreviewPdfResultItem[]): string {
+  const raw = payload as JsonRecord | null
+  if (items.length > 0) return ''
+  if (raw?.previewPdfDownloadEnabled === false) return '本次未启用 Preview PDF 下载。'
+  if (raw?.previewPdfDownloadEnabled === true) return '本次没有返回 Preview PDF 下载结果，可能未进入 Preview 页面或执行器版本未同步。'
+  return ''
+}
+
+function formatPreviewPdfRunStatus(summary: PreviewPdfResultSummary): string {
+  if (summary.total <= 0) return ''
+  return `；Preview PDF 成功 ${summary.success} 个，失败 ${summary.failed} 个，未执行 ${summary.skipped} 个。`
+}
+
+function previewPdfResultIconName(status: PreviewPdfResultStatus): string {
+  if (status === 'success') return 'check-circle'
+  if (status === 'failed') return 'alert-circle'
+  return 'info'
 }
 
 function showRunRequirementDialog(rawMessage: string): false {
@@ -801,1176 +1045,545 @@ function showRunRequirementDialog(rawMessage: string): false {
   message.value = localized
   statusLabel.value = '待命'
   statusText.value = localized
+  lastResult.value = { ok: false, message: localized }
   void showAppAlert(localized, { tone: 'warning' })
   return false
 }
 
-async function ensureReady(): Promise<boolean> {
-  await refreshExecutorState(true).catch(() => {})
-  if (executorHealth.value?.ok) return true
-  if (entry && !isLocalExecutorBusy(executorHealth.value)) {
-    await startActiveApp(true)
-  }
-  await refreshExecutorState(true).catch(() => {})
-  return Boolean(executorHealth.value?.ok)
+function validateShippingInputs(): boolean {
+  if (!entry) return showRunRequirementDialog('当前入口不存在，请返回 Eric - Infornexus 页面重新进入。')
+  if (!selectedFile.value) return showRunRequirementDialog('请先上传 Excel 文件，文件需包含 PO No 列。')
+  if (!previewPdfSaveDirectory.value.trim()) return showRunRequirementDialog('请先选择或填写 Preview PDF 保存目录。')
+  const username = formatInforNexusUserIdForDisplay(shippingUsername.value)
+  const password = shippingPassword.value.trim()
+  if (password && !username) return showRunRequirementDialog('请先填写 User ID。')
+  if (!password && !hasStoredCredentials.value) return showRunRequirementDialog('请先填写并保存 Infor Nexus 登录账号密码。')
+  return true
 }
 
-function setNotReady(): void {
-  statusLabel.value = '未就绪'
-  statusText.value = text('本机执行器尚未就绪，请先启动执行器后再试。')
-  lastResult.value = { ok: false, message: statusText.value }
-  messageTone.value = 'warning'
-  message.value = text('执行器未就绪。')
-}
-
-async function buildCredentialPayload(): Promise<{ username: string; password: string }> {
-  if (shippingPassword.value.trim()) {
-    const username = normalizeInforNexusUsername(shippingUsername.value)
-    shippingUsername.value = username
-    return { username, password: shippingPassword.value }
-  }
-  const resolved = await credentialProfileRef.value?.resolveCredentials()
-  if (!resolved) {
-    throw new Error(text('请先新增并保存 Infor Nexus 登录账号密码。'))
-  }
-  selectedCredentialKey.value = resolved.accountKey
-  shippingUsername.value = normalizeInforNexusUsername(resolved.username)
-  shippingPassword.value = resolved.password
-  return { username: shippingUsername.value, password: resolved.password }
-}
-
-async function createBackendRunRecord(file: File | null): Promise<AutomationRunRecord | null> {
-  if (!entry) return null
+async function runShipping(): Promise<void> {
+  if (sending.value) return
+  if (!validateShippingInputs()) return
+  if (!(await ensureReady())) { setNotReady(); void showAppAlert(statusText.value, { tone: 'warning' }); return }
+  const currentEntry = entry
+  if (!currentEntry) { showRunRequirementDialog('当前入口不存在，请返回 Eric - Infornexus 页面重新进入。'); return }
+  persistPreviewPdfDirectory()
+  const file = selectedFile.value as File; sending.value = true; beginStartupProgress('business'); startActiveRunStatePolling(); statusLabel.value = '执行中'; statusText.value = '正在上传 Excel 并执行...'; lastResult.value = null; shippingArtifactLinks.value = null; previewPdfSavedPaths.value = []; previewPdfResults.value = []; previewPdfResultMessage.value = ''; lastRawResponse.value = ''; message.value = ''
   try {
-    const record = await createAutomationRunRecord(entry.id, null, entry.title)
-    if (record?.runId) bumpRunHistoryRefresh()
-    return record
-  } catch (error) {
-    await recordWebAutomationEvent('dispatch-automation-run-record-create-failure', {
-      error: readErrorMessage(error, 'create run failed'),
-      fileName: file?.name || '',
-    })
-    return null
-  }
-}
-
-async function finishBackendRunRecord(
-  record: AutomationRunRecord | null,
-  ok: boolean,
-  messageText: string,
-  payload: ExecutorResponsePayload | null,
-): Promise<void> {
-  if (!record?.runId) return
-  await finishAutomationRunRecord(
-    record.runId,
-    ok ? 'success' : 'failed',
-    messageText || (ok ? 'Dispatch 自动化已完成。' : 'Dispatch 自动化执行失败。'),
-    payload,
-    [],
-  )
-  clearPendingRunRecord(record.runId)
-  bumpRunHistoryRefresh()
-}
-
-function writePendingRunRecord(record: AutomationRunRecord | null): void {
-  if (!record?.runId) return
-  window.localStorage.setItem(PENDING_RUN_STORAGE_KEY, JSON.stringify({
-    runId: record.runId,
-    automationId: entry?.id || ENTRY_ID,
-    createdAt: new Date().toISOString(),
-  }))
-}
-
-function clearPendingRunRecord(runId?: string): void {
-  const raw = window.localStorage.getItem(PENDING_RUN_STORAGE_KEY)
-  if (!raw) return
-  if (!runId) {
-    window.localStorage.removeItem(PENDING_RUN_STORAGE_KEY)
-    return
-  }
-  const parsed = safeParseJson(raw) as { runId?: string } | null
-  if (!parsed?.runId || parsed.runId === runId) {
-    window.localStorage.removeItem(PENDING_RUN_STORAGE_KEY)
-  }
-}
-
-function bumpRunHistoryRefresh(): void {
-  historyRefreshSignal.value += 1
-}
-
-function openFilePicker(): void {
-  fileInput.value?.click()
-}
-
-function handleFileSelect(event: Event): void {
-  const target = event.target as HTMLInputElement
-  const file = target.files?.[0]
-  if (file) selectedFile.value = file
-}
-
-function handleDragEnter(): void {
-  dragDepth.value += 1
-  isDragging.value = true
-}
-
-function handleDragOver(): void {
-  isDragging.value = true
-}
-
-function handleDragLeave(): void {
-  dragDepth.value = Math.max(0, dragDepth.value - 1)
-  if (dragDepth.value === 0) isDragging.value = false
-}
-
-function handleDrop(event: DragEvent): void {
-  dragDepth.value = 0
-  isDragging.value = false
-  const file = event.dataTransfer?.files?.[0]
-  if (file) selectedFile.value = file
-}
-
-function clearFile(): void {
-  selectedFile.value = null
-  if (fileInput.value) fileInput.value.value = ''
-}
-
-function formatSize(size: number): string {
-  if (size < 1024) return `${size} B`
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
-  return `${(size / 1024 / 1024).toFixed(1)} MB`
-}
-
-function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => {
-      const value = String(reader.result || '')
-      resolve(value.includes(',') ? value.split(',').pop() || '' : value)
+    const rr = await createBackendRunRecord(file); const fb64 = await fileToBase64(file); const cp = await resolveRunCredentialsPayload()
+    const res = await fetch(shippingExecutorRunUrl.value, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Executor-Token': currentEntry.localExecutorToken }, body: JSON.stringify({ fileName: file.name, fileBase64: fb64, token: currentEntry.localExecutorToken, headless: !showBrowserView.value, ...cp, automationId: currentEntry.id, shipmentScanAction: 'assign-equipment-id', downloadPreviewPdf: true, previewPdfDownloadDirectory: previewPdfSaveDirectory.value.trim() }) })
+    const raw = await res.text(); lastRawResponse.value = raw; const j = safeParseExecutorJson(raw); const executorMessage = readExecutorResponseText(j); updateShippingArtifactLinks(j); previewPdfSavedPaths.value = collectPreviewPdfSavedPaths(j); previewPdfResults.value = collectPreviewPdfResults(j); previewPdfResultMessage.value = buildPreviewPdfResultMessage(j, previewPdfResults.value)
+    await finishBackendRunRecord(rr, res.ok && Boolean(j?.ok), executorMessage, j)
+    if (!res.ok) { const m = buildExecutorResponseMessage(res, raw, j); if (shouldShowAutomationErrorDialog(executorMessage || m)) showAutomationErrorDialog(m); statusLabel.value = '失败'; statusText.value = m; lastResult.value = { ok: false, message: m }; messageTone.value = 'error'; message.value = m; return }
+    if (!j) throw new Error('无法解析响应。')
+    if (j?.ok && j?.shipmentScanOpened) {
+      const pdfSummary = previewPdfResultSummary.value
+      const pdfText = formatPreviewPdfRunStatus(pdfSummary)
+      statusText.value = `已完成 ${j.completedPoCount ?? 0}/${j.totalPoCount ?? '?'} 个 PO。${pdfText}`
+      if (pdfSummary.failed > 0) {
+        statusLabel.value = '未完成'
+        lastResult.value = { ok: false, message: statusText.value }
+        messageTone.value = 'warning'
+        message.value = text('Dispatch 自动化已完成，但 Preview PDF 下载有失败。')
+        return
+      }
+      statusLabel.value = '成功'; lastResult.value = { ok: true, message: executorMessage || undefined }; messageTone.value = 'success'; message.value = text('执行完成。'); return
     }
-    reader.onerror = () => reject(reader.error || new Error('File read failed.'))
-    reader.readAsDataURL(file)
-  })
+    statusLabel.value = '未完成'; statusText.value = executorMessage || '未确认完成。'; lastResult.value = { ok: false, message: executorMessage || undefined }; messageTone.value = 'warning'; message.value = text('已触发，结果未确认。')
+  } catch (e) { const m = formatAutomationExecutorMessage(readErrorMessage(e, '网络错误'), '自动化执行异常。'); statusLabel.value = '异常'; statusText.value = m; lastResult.value = { ok: false, message: m }; messageTone.value = 'error'; message.value = m }
+  finally { sending.value = false; await refreshExecutorState(true).catch(() => {}) }
 }
 
-function createFallback(currentEntry: NonNullable<typeof entry>): AutomationAppInfo {
-  return {
-    id: currentEntry.appId,
-    name: currentEntry.title,
-    description: currentEntry.subtitle,
-    status: 'idle',
-    available: true,
-    running: false,
-    port: 3003,
-    url: currentEntry.executorBaseUrl.replace(/\/api\/apps\/.*$/, ''),
-    baseUrl: currentEntry.executorBaseUrl.replace(/\/api\/apps\/.*$/, ''),
-    proxyBaseUrl: currentEntry.executorBaseUrl || buildAutomationProxyBaseUrl(currentEntry.appId),
-    healthUrl: '',
-    startPath: '',
-    scriptPath: '',
-    cwd: '',
-  } as AutomationAppInfo
+function setNotReady(): void { statusLabel.value = '未就绪'; statusText.value = '本机执行器尚未就绪。'; lastResult.value = { ok: false, message: 'Executor is not ready.' }; messageTone.value = 'warning'; message.value = text('本机执行器未就绪。') }
+async function ensureReady(): Promise<boolean> { if (entry && activeApp.value?.available && !isLocalExecutorBusy(executorHealth.value)) await startActiveApp(true); else if (!executorHealth.value?.ok) await startActiveApp(true); await refreshExecutorState(true).catch(() => {}); return Boolean(executorHealth.value?.ok) }
+async function fileToBase64(f: File): Promise<string> { const b = await f.arrayBuffer(); return arrayBufferToBase64(b) }
+function arrayBufferToBase64(b: ArrayBuffer): string { const bytes = new Uint8Array(b); const cs = 0x8000; let bin = ''; for (let i = 0; i < bytes.length; i += cs) { const chunk = bytes.subarray(i, i + cs); bin += String.fromCharCode(...chunk) }; return window.btoa(bin) }
+function buildExecutorResponseMessage(res: Response, raw: string, payload: ExecutorResponsePayload | null, fallback = '自动化执行失败。'): string { const rawMessage = readExecutorResponseText(payload); if (res.status === 404 && /not\s*found/i.test(rawMessage || raw || '')) return '本机执行器缺少当前自动化接口，系统已同步最新自动化逻辑但接口仍不可用。请确认服务器 automation-modules 模块包已发布，或重启本机自动化执行器后再试。'; if (rawMessage) return formatAutomationExecutorMessage(rawMessage, fallback); if (!payload) return formatAutomationExecutorMessage('JSON.parse: unexpected character at line 1 column 1 of the JSON data', fallback); return formatAutomationExecutorMessage(`HTTP ${res.status}`, fallback) }
+function updateShippingArtifactLinks(p: ExecutorResponsePayload | null): void {
+  const u = getExecutorArtifactDownloadUrls(p); const re = buildShippingArtifactUrl(u?.resultExcelUrl)
+  if (!re) { shippingArtifactLinks.value = null; return }
+  shippingArtifactLinks.value = { resultExcelUrl: re, resultJsonUrl: buildShippingArtifactUrl(u?.resultJsonUrl) || undefined, failedPoExcelUrl: buildShippingArtifactUrl(u?.failedPoExcelUrl) || undefined, failedPoJsonUrl: buildShippingArtifactUrl(u?.failedPoJsonUrl) || undefined, cartonRangeCheckExcelUrl: buildShippingArtifactUrl(u?.cartonRangeCheckExcelUrl || u?.latestCartonRangeCheckExcelUrl) || undefined, failedRowCount: Number(p?.artifacts?.failedRowCount ?? 0) }
 }
-
-function buildExecutorResponseMessage(response: Response, raw: string, json: ExecutorResponsePayload | null): string {
-  const parsedMessage = readExecutorResponseText(json)
-  if (parsedMessage) return parsedMessage
-  const rawText = String(raw || '').trim()
-  if (rawText) return rawText.slice(0, 600)
-  return response.ok ? text('已触发，结果未确认。') : `HTTP ${response.status}`
-}
-
-function readErrorMessage(error: unknown, fallback: string): string {
-  return error instanceof Error ? error.message : String(error || fallback)
-}
-
-function safeParseJson(value: string): unknown {
-  try {
-    return JSON.parse(value)
-  } catch {
-    return null
-  }
-}
-
-function downloadAutomationHelper(): void {
-  void openAutomationHelperDownload()
-}
-
-function bootLocalHelper(): void {
-  primeLocalAutomationLauncherBoot()
-  messageTone.value = 'info'
-  message.value = text('已尝试启动本机自动化助手。')
-  window.setTimeout(() => { void refreshExecutorState(true) }, 1200)
-}
-
-function goBack(): void {
-  if (window.history.length > 1) {
-    router.back()
-    return
-  }
-  void router.push('/web-automation')
-}
+function buildShippingArtifactUrl(rp: unknown): string { const np = String(rp || '').trim(); if (!np) return ''; if (/^https?:\/\//i.test(np)) return np; const bu = String(entry?.executorBaseUrl || '').replace(/\/+$/, ''); return bu ? `${bu}${np.startsWith('/') ? np : `/${np}`}` : '' }
+function downloadShippingArtifact(u: string | undefined, fn: string): void { if (!u) return; const a = document.createElement('a'); a.href = u; a.download = fn; a.rel = 'noopener'; document.body.append(a); a.click(); a.remove() }
+function createFallback(e: WebAutomationEntry): AutomationAppInfo { return { id: e.appId, name: e.title, description: e.description, provider: 'Playwright', category: '网页自动化', version: '', available: true, running: false, port: Number(new URL(e.executorBaseUrl).port || 0), url: e.executorBaseUrl } }
+function goBack(): void { if (window.history.length > 1) router.back(); else void router.push('/') }
 </script>
 
 <style scoped lang="scss">
-.pad {
-  --ink: #172033;
-  --muted: #72829d;
-  --line: #e2e8f0;
-  --teal: #0d9488;
-  --teal-dark: #0f766e;
-  --teal-soft: #ccfbf1;
-  --blue: #0ea5e9;
-  --red: #dc2626;
-  --amber: #d97706;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  min-height: 100%;
-  padding: 0 20px 16px;
-  color: var(--ink);
+/* ================================================================
+   Shipping Automation — v4 Right-Dock Layout
+   Left: Main workflow card (credentials + file + execute + artifacts) + Health log
+   Right: 260px dock (executor controls + steps + raw response)
+   Sky blue + Emerald. No purple. Framework icons only.
+   ================================================================ */
+
+.sa {
+  --a: #0ea5e9; --a2: #e0f2fe; --ag: #0284c7;
+  --em: #059669; --em2: #d1fae5;
+  --red: #dc2626; --br: #e2e8f0; --mu: #7c8db5; --ink: #1e293b;
+  --r: 14px; --sh: 0 2px 12px rgba(0,0,0,.04);
+  display: flex; flex-direction: column; gap: 14px;
+  height: 100%; padding: 0 20px 16px;
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif;
+  color: var(--ink);
 }
 
-.pad-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding-top: 14px;
-  animation: pad-rise .35s cubic-bezier(.22,1,.36,1) both;
-
-  &__left,
-  &__right {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-width: 0;
-  }
-
-  &__left {
-    flex: 1 1 auto;
-  }
-
-  &__right {
-    justify-content: flex-end;
-    flex-wrap: wrap;
-    flex: 0 1 auto;
-  }
-
+/* ═══ HERO HEADER ═══ */
+.sa-hd {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 14px 0 0; flex-shrink: 0;
+  animation: sa-rise .45s cubic-bezier(.22,1,.36,1) both;
+  &__left { display: flex; align-items: center; gap: 12px; }
   &__icon {
-    display: grid;
-    place-items: center;
-    width: 42px;
-    height: 42px;
-    border-radius: 13px;
-    color: #fff;
-    background: linear-gradient(135deg, var(--teal), #14b8a6);
-    box-shadow: 0 10px 24px rgba(13, 148, 136, .22);
+    width: 40px; height: 40px; border-radius: 13px; flex-shrink: 0;
+    background: linear-gradient(135deg, #0ea5e9, #0284c7);
+    display: flex; align-items: center; justify-content: center;
+    color: #fff; box-shadow: 0 5px 16px rgba(14,165,233,.25);
+    :deep(.app-icon) { font-size: 18px; }
   }
-
-  h1 {
-    margin: 0;
-    font-size: 16px;
-    font-weight: 800;
-    overflow-wrap: anywhere;
+  &__text {
+    h1 { margin: 0; font-size: 15px; font-weight: 800; letter-spacing: -.02em; }
+    p { margin: 2px 0 0; font-size: 11px; color: var(--mu); }
   }
-
-  p {
-    margin: 3px 0 0;
-    font-size: 12px;
-    color: var(--muted);
-    overflow-wrap: anywhere;
-  }
+  &__right { display: flex; align-items: center; gap: 8px; }
+}
+.sa-back-btn {
+  display: flex; align-items: center; justify-content: center;
+  width: 34px; height: 34px; border-radius: 11px;
+  border: 1px solid var(--br); background: #fff; color: #64748b;
+  cursor: pointer; transition: all .2s cubic-bezier(.22,1,.36,1);
+  box-shadow: 0 1px 3px rgba(0,0,0,.04); flex-shrink: 0;
+  :deep(.app-icon) { font-size: 14px; }
+  &:hover { background: #f8fafc; color: var(--ink); transform: translateX(-2px); }
 }
 
-.pad-back,
-.pad-btn,
-.pad-alert__close,
-.pad-drop__clear,
-.pad-input-btn {
-  border: 0;
-  font: inherit;
+/* ─── Status Pill ─── */
+.sa-pill {
+  display: flex; align-items: center; gap: 7px;
+  padding: 7px 14px; border-radius: 12px;
+  font-size: 11px; font-weight: 700; transition: all .3s ease;
+  &--on  { background: #ecfdf5; color: #047857; border: 1.5px solid #6ee7b7; box-shadow: 0 2px 8px rgba(5,150,105,.08); }
+  &--off { background: #fef2f2; color: #b91c1c; border: 1.5px solid #fecaca; }
+  &__dot { width: 7px; height: 7px; border-radius: 50%; background: #cbd5e1; flex-shrink: 0;
+    &--on { background: #10b981; box-shadow: 0 0 0 0 rgba(16,185,129,.35); animation: sa-pulse 2.5s ease infinite; }
+  }
+}
+.sa-tag {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 6px 11px; border-radius: 9px;
+  background: #f8fafc; border: 1px solid var(--br);
+  font-size: 10px; font-weight: 600; color: #94a3b8;
+  :deep(.app-icon) { font-size: 10px; color: #f59e0b; }
 }
 
-.pad-back,
-.pad-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  min-height: 34px;
-  padding: 0 13px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: #fff;
-  color: #475569;
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1.2;
-  text-align: center;
-  cursor: pointer;
-  transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease, background .18s ease;
-
-  &:hover:not(:disabled) {
-    transform: translateY(-1px);
-    border-color: #cbd5e1;
-    background: #f8fafc;
-    box-shadow: 0 6px 16px rgba(15, 23, 42, .06);
+/* ═══ ALERT ═══ */
+.sa-alert {
+  display: flex; align-items: center; gap: 8px; padding: 10px 16px;
+  border-radius: 12px; font-size: 12px; border: 1px solid; font-weight: 500;
+  :deep(.app-icon) { font-size: 15px; flex-shrink: 0; }
+  &--info    { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
+  &--success { background: #f0fdf4; color: #15803d; border-color: #bbf7d0; }
+  &--warning { background: #fffbeb; color: #b45309; border-color: #fde68a; }
+  &--error   { background: #fef2f2; color: #b91c1c; border-color: #fecaca; }
+  &__close { display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin-left: auto; border: none; border-radius: 6px; background: rgba(0,0,0,.05); color: var(--mu); cursor: pointer; transition: all .15s;
+    :deep(.app-icon) { font-size: 12px; }
+    &:hover { background: rgba(0,0,0,.1); }
   }
+}
+.sa-alert-anim-enter-active { transition: all .25s cubic-bezier(.22,1,.36,1); }
+.sa-alert-anim-leave-active { transition: all .15s ease; }
+.sa-alert-anim-enter-from, .sa-alert-anim-leave-to { opacity: 0; transform: translateY(-6px); }
 
-  &:disabled {
-    opacity: .45;
-    cursor: not-allowed;
-  }
-
-  &--primary {
-    border-color: transparent;
-    color: #fff;
-    background: linear-gradient(135deg, var(--blue), #0284c7);
-    box-shadow: 0 8px 18px rgba(14, 165, 233, .18);
-  }
-
-  &--danger {
-    color: var(--red);
+/* ═══ HELPER BANNER ═══ */
+.sa-helper {
+  display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px;
+  padding: 14px 18px; border-radius: var(--r);
+  background: linear-gradient(135deg, #fffbeb, #fef3c7);
+  border: 1px solid #fde68a; flex-shrink: 0;
+  animation: sa-slideR .4s cubic-bezier(.22,1,.36,1) .08s both;
+  &--desktop {
+    background: linear-gradient(135deg, #fef2f2, #fee2e2);
     border-color: #fecaca;
-
-    &:hover:not(:disabled) {
-      background: #fef2f2;
+    .sa-helper__icon {
+      background: #fee2e2;
+      :deep(.app-icon) { color: #dc2626; }
     }
+    .sa-helper__body p { color: #991b1b; }
   }
-
-  &--run {
-    width: 100%;
-    min-height: 44px;
-    border-color: transparent;
-    color: #fff;
-    background: linear-gradient(135deg, var(--teal), var(--teal-dark));
-    box-shadow: 0 12px 26px rgba(13, 148, 136, .24);
-    font-size: 13px;
-
-    &:hover:not(:disabled) {
-      color: #fff;
-      border-color: transparent;
-      background: linear-gradient(135deg, var(--teal), var(--teal-dark));
-      box-shadow: 0 14px 30px rgba(13, 148, 136, .3);
-      filter: brightness(1.04);
-    }
-
-    &:disabled {
-      opacity: .78;
-      color: #fff;
-      background: linear-gradient(135deg, var(--teal), var(--teal-dark));
-    }
+  &__icon {
+    width: 36px; height: 36px; border-radius: 10px;
+    background: #fef3c7; display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    :deep(.app-icon) { font-size: 18px; color: #d97706; }
   }
-
-  &--full {
-    width: 100%;
-  }
-
-  &--template {
-    min-height: 30px;
-    padding: 0 10px;
-    color: var(--teal-dark);
-    border-color: #99f6e4;
-    background: #f0fdfa;
-    text-decoration: none;
-  }
-}
-
-.pad-back {
-  width: 34px;
-  padding: 0;
-}
-
-.pad-pill,
-.pad-tag,
-.pad-chip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 800;
-  line-height: 1.2;
-  text-align: center;
-}
-
-.pad-pill {
-  padding: 7px 13px;
-  border: 1px solid #fecaca;
-  color: #b91c1c;
-  background: #fef2f2;
-
-  &__dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: currentColor;
-  }
-
-  &--ok {
-    border-color: #99f6e4;
-    color: var(--teal-dark);
-    background: #f0fdfa;
-
-    .pad-pill__dot {
-      animation: pad-pulse 2.2s ease infinite;
-    }
-  }
-}
-
-.pad-tag {
-  padding: 7px 11px;
-  border: 1px solid var(--line);
-  color: #64748b;
-  background: #fff;
-}
-
-.pad-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 270px;
-  gap: 14px;
-  min-height: 0;
-}
-
-.pad-main,
-.pad-dock {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
-
-.pad-card,
-.pad-dock-card,
-.pad-log {
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: rgba(255, 255, 255, .94);
-  box-shadow: 0 2px 14px rgba(15, 23, 42, .04);
-  overflow: hidden;
-}
-
-.pad-card {
-  animation: pad-rise .4s cubic-bezier(.22,1,.36,1) both;
-
-  &--main {
-    border-top: 4px solid var(--teal);
-  }
-
-  &__head,
-  &__body,
-  &__footer {
-    padding: 15px 20px;
-  }
-
-  &__head {
-    display: flex;
-    align-items: center;
-    gap: 11px;
-    border-bottom: 1px solid #f1f5f9;
-
-    strong,
-    small {
-      display: block;
-    }
-
-    strong {
-      font-size: 13px;
-    }
-
-    small {
-      margin-top: 3px;
-      font-size: 11px;
-      color: var(--muted);
-    }
-  }
-
   &__body {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    border-bottom: 1px solid #f8fafc;
+    strong { display: block; font-size: 12px; font-weight: 700; }
+    p { margin: 2px 0 0; font-size: 11px; color: #92400e; }
   }
+  &__btns { display: flex; gap: 6px; flex-shrink: 0; }
 }
 
-.pad-card__icon {
+/* ═══ BODY: LEFT + RIGHT DOCK ═══ */
+.sa-body {
+  display: grid; grid-template-columns: 1fr 260px; gap: 14px;
+  flex: 1; min-height: 0;
+}
+.sa-left { display: flex; flex-direction: column; gap: 12px; min-height: 0; min-width: 0; }
+
+/* ═══ MAIN CARD ═══ */
+.sa-card {
+  background: #fff; border: 1px solid var(--br); border-radius: var(--r);
+  box-shadow: var(--sh); overflow: hidden;
+  animation: sa-rise .5s cubic-bezier(.22,1,.36,1) both;
+  &--primary { border-top: 4px solid var(--a); }
+  &__hd {
+    display: flex; align-items: center; gap: 10px;
+    padding: 16px 20px; border-bottom: 1px solid #f1f5f9;
+  }
+  &__hd-ico {
+    width: 38px; height: 38px; border-radius: 11px; flex-shrink: 0;
+    background: var(--a2); display: flex; align-items: center; justify-content: center;
+    :deep(.app-icon) { font-size: 16px; color: var(--a); }
+  }
+  &__hd-info {
+    display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1;
+    strong { font-size: 13px; font-weight: 700; }
+    small { font-size: 10px; color: var(--mu); }
+  }
+  &__bd { padding: 14px 20px; display: flex; flex-direction: column; gap: 12px; }
+  &__ft { padding: 0 20px 16px; display: flex; flex-direction: column; gap: 8px; }
+}
+
+/* ─── Credential Notice ─── */
+.sa-field { display: flex; flex-direction: column; gap: 4px;
+  > span { font-size: 11px; font-weight: 600; color: var(--ink); }
+}
+
+.sa-path {
   display: grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 11px;
-  color: var(--teal);
-  background: var(--teal-soft);
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
 }
 
-.pad-chip {
-  margin-left: auto;
-  padding: 4px 9px;
-
-  &--ok {
-    color: var(--teal-dark);
-    background: #ecfdf5;
-  }
-
-  &--warn {
-    color: var(--amber);
-    background: #fffbeb;
-  }
-}
-
-.pad-path {
+.sa-input-wrap {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
-}
-
-.pad-path {
-  align-items: stretch;
-
-  .pad-input-wrap {
-    flex: 1;
-    min-width: 260px;
-  }
-}
-
-.pad-field {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  min-width: 0;
-
-  > span {
-    font-size: 11px;
-    font-weight: 800;
-    color: #334155;
-  }
-}
-
-.pad-field-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.pad-input-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-
-  > .app-icon {
-    position: absolute;
-    left: 11px;
-    color: #94a3b8;
-    font-size: 14px;
-  }
-
-  &--path {
-    min-width: 0;
-  }
-}
-
-.pad-input {
-  width: 100%;
   min-width: 0;
   height: 36px;
-  padding: 0 12px 0 34px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: #f8fafc;
+  padding: 0 11px;
+  border: 1px solid #dbeafe;
+  border-radius: 10px;
+  background: #f8fbff;
+
+  :deep(.app-icon) {
+    flex-shrink: 0;
+    font-size: 14px;
+    color: var(--a);
+  }
+}
+
+.sa-input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
   color: var(--ink);
   font-size: 12px;
-  transition: border-color .18s ease, box-shadow .18s ease, background .18s ease;
+  font-weight: 600;
 
-  &:focus {
-    outline: none;
-    border-color: #2dd4bf;
-    background: #fff;
-    box-shadow: 0 0 0 3px rgba(45, 212, 191, .14);
-  }
-
-  &--secret {
-    padding-right: 42px;
-  }
-
-  &--plain {
-    padding-left: 12px;
+  &::placeholder {
+    color: #94a3b8;
+    font-weight: 500;
   }
 }
 
-.pad-input-btn {
-  position: absolute;
-  right: 6px;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: transparent;
-  color: #64748b;
-  cursor: pointer;
-
-  &:hover {
-    color: var(--teal);
-    background: #ccfbf1;
+.sa-drop {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 8px; min-height: 90px; padding: 20px 14px;
+  border: 2px dashed #cbd5e1; border-radius: 12px; background: #f8fafc;
+  cursor: pointer; transition: all .2s ease-in-out; user-select: none;
+  input { display: none; }
+  &:hover { border-color: #94a3b8; background: #f1f5f9; }
+  &--on { border-color: #6ee7b7; border-style: solid; background: #f0fdfa; }
+  &--over { border-color: var(--a); border-style: dashed; background: rgba(14,165,233,.04); transform: scale(0.99); }
+  b { font-size: 12px; color: #374151; text-align: center; font-weight: 600; }
+  small { font-size: 10px; color: #94a3b8; }
+  &__ico {
+    width: 44px; height: 44px; border-radius: 12px;
+    background: #f1f5f9; display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    :deep(.app-icon) { font-size: 20px; color: #94a3b8; }
+    &--ok { background: #d1fae5;
+      :deep(.app-icon) { font-size: 20px; color: #059669; }
+    }
+    &--float { animation: sa-float 3s ease-in-out infinite; }
   }
+  &__info { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+  &__x { position: absolute; top: 8px; right: 8px; display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 1px solid #fecaca; border-radius: 8px; background: #fff; color: #dc2626; cursor: pointer; flex-shrink: 0; transition: all .18s;
+    :deep(.app-icon) { font-size: 12px; }
+    &:hover { background: #fef2f2; border-color: #b91c1c; transform: translateY(-1px); }
+  }
+  &__overlay { position: absolute; inset: 4px; display: flex; align-items: center; justify-content: center; background: rgba(240,249,255,.92); border: 2px dashed var(--a); border-radius: 10px; font-size: 12px; font-weight: 700; color: var(--a); pointer-events: none; backdrop-filter: blur(4px); animation: sa-dashPulse .8s ease-in-out infinite alternate; }
 }
 
-.pad-drop {
-  position: relative;
-  display: grid;
-  place-items: center;
-  gap: 9px;
-  min-height: 104px;
-  padding: 18px 16px;
-  border: 2px dashed #cbd5e1;
-  border-radius: 13px;
-  background: #f8fafc;
-  cursor: pointer;
-  transition: border-color .18s ease, background .18s ease, transform .18s ease;
-
-  input {
-    display: none;
-  }
-
-  &:hover,
-  &--over {
-    border-color: var(--teal);
-    background: #f0fdfa;
-  }
-
-  &--over {
-    transform: scale(.99);
-  }
-
-  &--on {
-    border-style: solid;
-    border-color: #5eead4;
-    background: #f0fdfa;
-  }
+/* ─── Status Bar ─── */
+.sa-status {
+  display: flex; align-items: center; gap: 7px;
+  margin: 0 20px 12px; padding: 9px 13px; border-radius: 10px;
+  font-size: 12px; border: 1px solid; font-weight: 500;
+  :deep(.app-icon) { font-size: 14px; flex-shrink: 0; }
+  &--info { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
+  &--ok   { background: #f0fdf4; border-color: #bbf7d0; color: #15803d; }
+  &--err  { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
 }
 
-.pad-drop__icon {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 13px;
-  color: var(--teal);
-  background: #ccfbf1;
+/* ─── Artifacts Row ─── */
+.sa-pdf-results { gap: 7px; }
 
-  &--ok {
-    color: #15803d;
-    background: #dcfce7;
-  }
-}
-
-.pad-drop__text {
-  display: grid;
-  justify-items: center;
-  gap: 3px;
-
-  strong {
-    font-size: 12px;
-  }
-
-  small {
-    color: var(--muted);
-    font-size: 11px;
-  }
-}
-
-.pad-drop__clear {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border: 1px solid #fecaca;
-  border-radius: 8px;
-  color: var(--red);
-  background: #fff;
-  cursor: pointer;
-}
-
-.pad-drop__overlay {
-  position: absolute;
-  inset: 5px;
-  display: grid;
-  place-items: center;
-  border: 2px dashed var(--teal);
-  border-radius: 11px;
-  background: rgba(240, 253, 250, .94);
-  color: var(--teal-dark);
-  font-size: 12px;
-  font-weight: 800;
-}
-
-.pad-status,
-.pad-alert,
-.pad-helper {
+.sa-pdf-results__head,
+.sa-pdf-result {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 9px;
-}
-
-.pad-status {
-  margin: 0 20px 14px;
-  padding: 10px 13px;
-  border: 1px solid;
-  border-radius: 11px;
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 1.35;
-  overflow-wrap: anywhere;
-
-  &--info {
-    color: #1d4ed8;
-    background: #eff6ff;
-    border-color: #bfdbfe;
-  }
-
-  &--ok {
-    color: #15803d;
-    background: #f0fdf4;
-    border-color: #bbf7d0;
-  }
-
-  &--error {
-    color: #b91c1c;
-    background: #fef2f2;
-    border-color: #fecaca;
-  }
-}
-
-.pad-progress {
-  margin: -4px 20px 16px;
-  padding: 12px 13px;
-  border: 1px solid #bfdbfe;
-  border-radius: 12px;
-  background: linear-gradient(135deg, #eff6ff, #f8fafc);
-  color: #1e3a8a;
-}
-
-.pad-progress__head,
-.pad-progress__meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: 11px;
-  font-weight: 800;
-}
-
-.pad-progress__meta {
-  justify-content: flex-start;
-  flex-wrap: wrap;
-  margin-top: 8px;
-  color: #64748b;
-}
-
-.pad-progress__track {
-  height: 7px;
-  margin-top: 9px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: #dbeafe;
-
-  span {
-    display: block;
-    height: 100%;
-    border-radius: inherit;
-    background: linear-gradient(90deg, var(--blue), var(--teal));
-    transition: width .25s ease;
-  }
-}
-
-.pad-result-paths {
-  margin: -4px 20px 16px;
-  padding: 11px 13px;
-  border: 1px solid #bbf7d0;
+  gap: 7px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid #dbeafe;
   border-radius: 10px;
-  background: #f0fdf4;
-  color: #14532d;
+  background: #f8fbff;
+  color: #1e293b;
+  font-size: 11px;
+  font-weight: 700;
+
+  :deep(.app-icon) {
+    flex-shrink: 0;
+    font-size: 13px;
+    color: var(--a);
+  }
+}
+
+.sa-pdf-results__head {
+  justify-content: space-between;
+
+  &--warn {
+    border-color: #fecaca;
+    background: #fef2f2;
+    color: #b91c1c;
+
+    :deep(.app-icon) {
+      color: #dc2626;
+    }
+  }
+}
+
+.sa-pdf-result {
+  background: #fff;
+  color: #475569;
+  font-weight: 600;
+
+  &--success {
+    border-color: #bbf7d0;
+    background: #f0fdf4;
+
+    :deep(.app-icon) {
+      color: #16a34a;
+    }
+  }
 
   &--failed {
     border-color: #fecaca;
+    background: #fff7f7;
+
+    :deep(.app-icon) {
+      color: #dc2626;
+    }
+  }
+
+  &--skipped {
+    border-color: #fed7aa;
     background: #fff7ed;
-    color: #7f1d1d;
+
+    :deep(.app-icon) {
+      color: #ea580c;
+    }
   }
 }
 
-.pad-result-paths__title {
+.sa-pdf-result__body {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 7px;
-  font-size: 12px;
-  font-weight: 900;
-}
-
-.pad-result-path {
-  padding: 6px 8px;
-  border-radius: 7px;
-  background: rgba(255, 255, 255, .72);
-  font-family: Consolas, "Microsoft YaHei", monospace;
-  font-size: 11px;
-  line-height: 1.45;
-  word-break: break-all;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 
   strong,
   span,
   small {
-    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   strong {
-    margin-bottom: 3px;
-    font-size: 12px;
-  }
-
-  small {
-    margin-top: 3px;
-    color: #991b1b;
-  }
-
-  + .pad-result-path {
-    margin-top: 5px;
-  }
-}
-
-.pad-alert {
-  padding: 10px 14px;
-  border: 1px solid;
-  border-radius: 12px;
-  font-size: 12px;
-  font-weight: 700;
-
-  &--info {
-    color: #1d4ed8;
-    background: #eff6ff;
-    border-color: #bfdbfe;
-  }
-
-  &--success {
-    color: #15803d;
-    background: #f0fdf4;
-    border-color: #bbf7d0;
-  }
-
-  &--warning {
-    color: #b45309;
-    background: #fffbeb;
-    border-color: #fde68a;
-  }
-
-  &--error {
-    color: #b91c1c;
-    background: #fef2f2;
-    border-color: #fecaca;
-  }
-}
-
-.pad-alert__close {
-  display: grid;
-  place-items: center;
-  margin-left: auto;
-  width: 24px;
-  height: 24px;
-  border-radius: 7px;
-  background: rgba(15, 23, 42, .06);
-  color: currentColor;
-  cursor: pointer;
-}
-
-.pad-helper {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  padding: 14px 16px;
-  border: 1px solid #fde68a;
-  border-radius: 14px;
-  background: #fffbeb;
-
-  &__icon {
-    display: grid;
-    place-items: center;
-    width: 38px;
-    height: 38px;
-    border-radius: 11px;
-    color: var(--amber);
-    background: #fef3c7;
-  }
-
-  strong {
-    font-size: 13px;
-  }
-
-  p {
-    margin: 2px 0 0;
-    color: #92400e;
-    font-size: 12px;
-  }
-
-  &__actions {
-    display: flex;
-    gap: 7px;
-  }
-}
-
-.pad-log {
-  summary,
-  pre {
-    margin: 0;
-  }
-
-  summary {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    padding: 11px 15px;
-    list-style: none;
-    cursor: pointer;
-    font-size: 12px;
-    font-weight: 800;
-
-    &::-webkit-details-marker {
-      display: none;
-    }
-  }
-
-  pre {
-    margin: 0 12px 12px;
-    max-height: 130px;
-    overflow: auto;
-    padding: 12px;
-    border-radius: 9px;
-    background: #0f172a;
-    color: #67e8f9;
-    font-size: 10px;
-    white-space: pre-wrap;
-    word-break: break-word;
-  }
-}
-
-.pad-dock {
-  animation: pad-slide .4s cubic-bezier(.22,1,.36,1) .08s both;
-}
-
-.pad-dock-card {
-  &--grow {
-    flex: 1;
-  }
-
-  &__head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 12px 15px;
-    border-bottom: 1px solid #f1f5f9;
-    font-size: 12px;
-    font-weight: 800;
-
-    &--summary {
-      cursor: pointer;
-      list-style: none;
-
-      &::-webkit-details-marker {
-        display: none;
-      }
-    }
-  }
-
-  &__body {
-    display: grid;
-    gap: 8px;
-    padding: 12px 15px;
-  }
-}
-
-.pad-dock-dot {
-  margin-left: auto;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #cbd5e1;
-
-  &--ok {
-    background: #10b981;
-    animation: pad-pulse 2.2s ease infinite;
-  }
-}
-
-.pad-steps {
-  display: grid;
-  gap: 5px;
-  padding: 12px 15px;
-}
-
-.pad-step {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 10px;
-  padding: 9px;
-  border-radius: 10px;
-
-  &:hover {
-    background: #f8fafc;
-  }
-
-  b {
-    display: grid;
-    place-items: center;
-    width: 22px;
-    height: 22px;
-    border-radius: 7px;
-    color: var(--teal-dark);
-    background: #ccfbf1;
-    font-size: 10px;
-  }
-
-  strong,
-  small {
-    display: block;
-  }
-
-  strong {
+    color: #1e293b;
     font-size: 11px;
+    font-weight: 800;
+  }
+
+  span {
+    font-size: 11px;
+    color: #475569;
   }
 
   small {
-    margin-top: 2px;
-    color: var(--muted);
     font-size: 10px;
-    line-height: 1.45;
+    color: #64748b;
   }
 }
 
-.pad-dock-pre {
-  margin: 12px;
-  max-height: 220px;
-  overflow: auto;
-  padding: 12px;
-  border-radius: 9px;
-  background: #0f172a;
-  color: #67e8f9;
-  font-size: 10px;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
+.sa-artifacts { display: flex; flex-wrap: wrap; gap: 7px; padding-top: 0; }
 
-.pad-empty {
-  display: grid;
-  place-items: center;
-  gap: 10px;
-  padding: 80px 20px;
-  text-align: center;
-
-  &__icon {
-    color: #cbd5e1;
-    font-size: 38px;
+/* ═══ HEALTH LOG ═══ */
+.sa-log {
+  background: #fff; border: 1px solid var(--br); border-radius: var(--r);
+  box-shadow: var(--sh); overflow: hidden; flex-shrink: 0;
+  &__hd {
+    display: flex; align-items: center; gap: 7px;
+    padding: 10px 16px; font-size: 12px; font-weight: 700; color: var(--ink);
+    cursor: pointer; list-style: none; transition: color .15s;
+    &::-webkit-details-marker { display: none; }
+    &:hover { color: #0f172a; }
+    &-icon { font-size: 13px; color: var(--a); flex-shrink: 0; }
+    span { flex: 1; }
   }
-
-  p {
-    margin: 0;
-    color: var(--muted);
-    font-size: 13px;
+  &__pre {
+    margin: 0 12px 12px; max-height: 110px; overflow-y: auto;
+    padding: 12px 14px; background: #0f172a; color: #38bdf8;
+    font-size: 10px; font-family: 'Cascadia Code','SF Mono',Consolas,monospace;
+    white-space: pre-wrap; word-break: break-word;
+    border-radius: 8px; line-height: 1.5;
+    border: 1px solid rgba(255,255,255,.05);
+    &::-webkit-scrollbar { width: 4px; }
+    &::-webkit-scrollbar-thumb { background: rgba(255,255,255,.1); border-radius: 2px; }
   }
 }
 
-.pad-chev {
-  margin-left: auto;
-  transition: transform .2s ease;
+/* ═══ RIGHT DOCK ═══ */
+.sa-dock {
+  display: flex; flex-direction: column; gap: 12px;
+  min-height: 0; animation: sa-slideIn .45s cubic-bezier(.22,1,.36,1) .12s both;
+}
+.sa-dock-card {
+  background: #fff; border: 1px solid var(--br); border-radius: var(--r);
+  box-shadow: var(--sh); overflow: hidden;
+  display: flex; flex-direction: column;
+  transition: all .22s cubic-bezier(.22,1,.36,1);
+  &:hover { box-shadow: 0 6px 20px rgba(0,0,0,.05); }
+  &--flex { flex: 1; min-height: 0; }
+}
+.sa-dock__hd {
+  display: flex; align-items: center; gap: 7px;
+  padding: 12px 16px; font-size: 12px; font-weight: 700; color: var(--ink);
+  border-bottom: 1px solid #f1f5f9;
+  &-icon { font-size: 13px; color: var(--a); flex-shrink: 0; }
+  &--summary { cursor: pointer; list-style: none; &::-webkit-details-marker { display: none; } }
+}
+.sa-dock__dot {
+  width: 7px; height: 7px; border-radius: 50%; background: #cbd5e1; margin-left: auto;
+  &--on { background: #10b981; animation: sa-pulse 2.5s ease infinite; }
+}
+.sa-dock__bd { padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
 
-  details[open] & {
-    transform: rotate(180deg);
+/* ─── Steps ─── */
+.sa-steps { display: flex; flex-direction: column; gap: 4px; }
+.sa-step {
+  display: flex; gap: 10px; padding: 10px 10px; border-radius: 8px;
+  transition: background .15s;
+  &:hover { background: #f8fafc; }
+  &__n {
+    display: flex; align-items: center; justify-content: center;
+    width: 22px; height: 22px; border-radius: 7px; flex-shrink: 0;
+    background: var(--a2); color: var(--a);
+    font-size: 10px; font-weight: 800;
+  }
+  &__text {
+    min-width: 0; flex: 1;
+    em { display: block; font-size: 11px; font-style: normal; font-weight: 600; color: var(--ink); }
+    small { display: block; font-size: 10px; color: var(--mu); line-height: 1.4; margin-top: 2px; }
   }
 }
 
-.pad-spin {
-  animation: pad-spin .85s linear infinite;
-}
-
-.pad-alert-enter-active,
-.pad-alert-leave-active {
-  transition: opacity .2s ease, transform .2s ease;
-}
-
-.pad-alert-enter-from,
-.pad-alert-leave-to {
-  opacity: 0;
-  transform: translateY(-6px);
-}
-
-@keyframes pad-rise {
-  from { opacity: 0; transform: translateY(12px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes pad-slide {
-  from { opacity: 0; transform: translateX(12px); }
-  to { opacity: 1; transform: translateX(0); }
-}
-
-@keyframes pad-spin {
-  to { transform: rotate(360deg); }
-}
-
-@keyframes pad-pulse {
-  0% { box-shadow: 0 0 0 0 rgba(13, 148, 136, .35); }
-  70% { box-shadow: 0 0 0 5px rgba(13, 148, 136, 0); }
-  100% { box-shadow: 0 0 0 0 rgba(13, 148, 136, 0); }
-}
-
-@media (max-width: 1100px) {
-  .pad-body {
-    grid-template-columns: 1fr;
+/* ═══ BUTTONS ═══ */
+.sa-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 34px; padding: 0 14px; border: 1px solid var(--br); border-radius: 10px;
+  background: #fff; color: #4b5563; font-size: 12px; font-weight: 600;
+  cursor: pointer; transition: all .2s cubic-bezier(.22,1,.36,1); white-space: nowrap;
+  :deep(.app-icon) { font-size: 13px; flex-shrink: 0; }
+  &:hover:not(:disabled) { background: #f8fafc; border-color: #cbd5e1; transform: translateY(-1px); }
+  &:active:not(:disabled) { transform: translateY(0); }
+  &:disabled { opacity: .35; cursor: not-allowed; }
+  &--pri {
+    background: linear-gradient(135deg, var(--a), var(--ag));
+    color: #fff; border-color: transparent;
+    box-shadow: 0 2px 10px rgba(14,165,233,.2);
+    &:hover:not(:disabled) { background: linear-gradient(135deg, var(--a), var(--ag)); box-shadow: 0 4px 16px rgba(14,165,233,.3); filter: brightness(1.05); }
   }
-
-  .pad-dock {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  &--danger { color: var(--red); border-color: #fecaca;
+    &:hover:not(:disabled) { background: #fef2f2; }
+  }
+  &--full { width: 100%; }
+  &--execute {
+    width: 100%; height: 42px; font-size: 13px; font-weight: 700; color: #fff;
+    border-color: transparent; border-radius: 12px;
+    background: linear-gradient(135deg, var(--a), var(--ag));
+    box-shadow: 0 3px 14px rgba(14,165,233,.25);
+    :deep(.app-icon) { font-size: 14px; }
+    &:hover:not(:disabled) { background: linear-gradient(135deg, var(--a), var(--ag)); filter: brightness(1.06); box-shadow: 0 5px 20px rgba(14,165,233,.35); }
   }
 }
 
-@media (max-width: 760px) {
-  .pad {
-    padding: 0 12px 12px;
-  }
-
-  .pad-head,
-  .pad-head__left,
-  .pad-head__right,
-  .pad-helper {
-    align-items: flex-start;
-  }
-
-  .pad-head,
-  .pad-helper,
-  .pad-dock {
-    grid-template-columns: 1fr;
-  }
-
-  .pad-head,
-  .pad-head__right,
-  .pad-helper__actions,
-  .pad-path {
-    flex-direction: column;
-  }
-
-  .pad-path .pad-input-wrap,
-  .pad-btn,
-  .pad-dock {
-    width: 100%;
-  }
-
+/* ═══ CHIPS ═══ */
+.sa-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 9px; border-radius: 99px;
+  font-size: 9px; font-weight: 700; flex-shrink: 0; margin-left: auto;
+  :deep(.app-icon) { font-size: 9px; }
+  &--ok   { background: #ecfdf5; color: #059669; }
+  &--warn { background: #fffbeb; color: #d97706; }
 }
+
+/* ═══ EMPTY ═══ */
+.sa-empty {
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  padding: 80px 20px; text-align: center;
+  &__icon { font-size: 36px; color: #d1d5db; }
+  strong { font-size: 16px; }
+}
+.sa-back {
+  display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 12px;
+  border: 1px solid var(--br); border-radius: 8px; background: #fff; color: #4b5563;
+  font-size: 12px; font-weight: 600; cursor: pointer; transition: all .15s;
+  :deep(.app-icon) { font-size: 14px; }
+  &:hover { background: #f8fafc; }
+}
+
+.sa-chev { transition: transform .25s; details[open] & { transform: rotate(180deg); } }
+.sa-spin { animation: sa-spin .8s linear infinite; }
+
+/* ═══ ANIMATIONS ═══ */
+@keyframes sa-rise { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes sa-slideR { from { opacity: 0; transform: translateX(-14px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes sa-slideIn { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes sa-spin { to { transform: rotate(360deg); } }
+@keyframes sa-float { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+@keyframes sa-pulse { 0% { box-shadow: 0 0 0 0 rgba(16,185,129,.35); } 70% { box-shadow: 0 0 0 4px rgba(16,185,129,0); } 100% { box-shadow: 0 0 0 0 rgba(16,185,129,0); } }
+@keyframes sa-dashPulse { from { opacity: .7; } to { opacity: 1; border-color: #38bdf8; } }
+
+/* ═══ RESPONSIVE ═══ */
+@media (max-width: 1200px) { .sa-body { grid-template-columns: 1fr 220px; } }
+@media (max-width: 960px) { .sa-body { grid-template-columns: 1fr; } .sa-dock { flex-direction: row; } .sa-dock-card { flex: 1; &--flex { flex: 1; } } }
 
 /* 执行器控制双列格栅 */
 .sa-btn-grid {
@@ -1984,40 +1597,12 @@ function goBack(): void {
 .sa-btn-grid .sa-btn {
   flex: 1;
   min-width: 0;
-  padding: 6px 8px;
-  min-height: 32px;
-  height: auto;
+  padding: 0 8px;
+  height: 32px;
   font-size: 11px;
-  border: 1px solid var(--br);
-  border-radius: 10px;
-  background: #fff;
-  color: #4b5563;
-  font-weight: 600;
-  cursor: pointer;
-  transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  line-height: 1.2;
-  text-align: center;
-  white-space: normal;
-  :deep(.app-icon) { font-size: 13px; flex-shrink: 0; }
-  &:hover:not(:disabled) { background: #f8fafc; border-color: #cbd5e1; transform: translateY(-1px); }
-  &:disabled { opacity: .35; cursor: not-allowed; }
 }
 
 /* 按钮微调优化 */
-.sa-btn--pri {
-  background: linear-gradient(135deg, #0ea5e9, #0284c7) !important;
-  color: #fff !important;
-  border-color: transparent !important;
-  box-shadow: 0 2px 10px rgba(14,165,233,.2);
-  &:hover:not(:disabled) {
-    background: linear-gradient(135deg, #0ea5e9, #0284c7) !important;
-    box-shadow: 0 4px 16px rgba(14,165,233,.3);
-    filter: brightness(1.05);
-  }
-}
 .sa-btn--danger-soft {
   background: #fef2f2 !important;
   border-color: transparent !important;
@@ -2131,8 +1716,9 @@ function goBack(): void {
 }
 </style>
 
+<!-- Override shell padding so this page fills edge-to-edge -->
 <style>
-.content-shell:has(.pad) {
+.content-shell:has(.sa) {
   padding: 0 !important;
 }
 </style>

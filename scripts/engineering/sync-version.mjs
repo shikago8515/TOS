@@ -83,6 +83,15 @@ export async function syncVersion({
   await updateJson(root, 'tms-electron-app/automation-apps/shipping-automation-demo/package.json', (data) => {
     data.version = version
   })
+  await updateJson(root, 'tms-electron-app/automation-apps/dispatch-automation/package.json', (data) => {
+    data.version = version
+  })
+  await updateJson(root, 'tms-electron-app/automation-apps/dispatch-automation/package-lock.json', (data) => {
+    data.version = version
+    if (data.packages && data.packages['']) {
+      data.packages[''].version = version
+    }
+  })
   return version
 }
 

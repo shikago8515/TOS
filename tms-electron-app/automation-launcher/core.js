@@ -431,6 +431,19 @@ async function waitForAutomationAppToStop(automationApp, timeoutMs = 5000) {
 }
 
 function shouldReuseRunningAutomationApp(automationApp, health, options = {}) {
+  const expectedPort = Number(automationApp.port || automationApp.defaultPort || 0)
+  const isFixedInforNexusExecutor = (
+    expectedPort === 3003
+    && ['shipping-automation-demo', 'dispatch-automation'].includes(String(automationApp.id || ''))
+  )
+  if (isFixedInforNexusExecutor) {
+    const runningAppId = String(health?.appId || health?.automationAppId || health?.config?.appId || '').trim()
+    const runningPort = Number(health?.port || health?.config?.port || 0)
+    if (runningAppId !== automationApp.id || (runningPort > 0 && runningPort !== 3003)) {
+      return false
+    }
+  }
+
   if ((automationApp.moduleSource || automationApp.source) !== 'remote-cache') {
     return !options.forceUpdate
   }
@@ -518,11 +531,29 @@ function isAutomationAppBusy(health) {
 }
 
 function shouldAutoStopUnmanagedAutomationApp(automationApp, health, options = {}) {
-  if (!options.forceUpdate || !health || health.ok !== true) {
+  if (!health || health.ok !== true) {
     return false
   }
 
   const runningAppId = String(health.appId || health.automationAppId || health.config?.appId || '').trim()
+  const runningPort = Number(health.port || health.config?.port || 0)
+  const expectedPort = Number(automationApp.port || automationApp.defaultPort || 0)
+  const isFixedInforNexusExecutor = (
+    expectedPort === 3003
+    && (runningPort === 0 || runningPort === 3003)
+    && ['shipping-automation-demo', 'dispatch-automation'].includes(String(automationApp.id || ''))
+  )
+
+  // Port 3003 is reserved for the local Infor Nexus helper. Once an unmanaged
+  // executor is idle, the helper must be able to reclaim it during normal startup.
+  if (isFixedInforNexusExecutor) {
+    return true
+  }
+
+  if (!options.forceUpdate) {
+    return false
+  }
+
   if (runningAppId && runningAppId === automationApp.id) {
     return true
   }
@@ -546,8 +577,6 @@ function shouldAutoStopUnmanagedAutomationApp(automationApp, health, options = {
     || health.activeRun !== undefined
     || health.activeRunCount !== undefined
   )
-  const runningPort = Number(health.port || health.config?.port || 0)
-  const expectedPort = Number(automationApp.port || automationApp.defaultPort || 0)
   return hasAutomationHealthShape && expectedPort > 0 && runningPort === expectedPort
 }
 
@@ -1338,6 +1367,8 @@ module.exports = {
   resolveAutomationAppRuntime,
   resolveAutomationModuleManifestUrl,
   resolveUserDataDir,
+  shouldAutoStopUnmanagedAutomationApp,
+  shouldReuseRunningAutomationApp,
   shutdownAutomationApps,
   syncAutomationModules,
   stopAutomationApp,

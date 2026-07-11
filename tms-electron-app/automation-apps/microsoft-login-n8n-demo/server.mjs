@@ -1797,15 +1797,29 @@ async function openInAppFromSearchResults(page, caseNumber, timeoutMs) {
 
 async function claimTaskIfAvailable(page, timeoutMs) {
   const claimSelectors = [
+    "button:has(bdi:text-is(\"Claim\"))",
     "button:has-text(\"Claim\")",
-    "[role='button']:has-text(\"Claim\")",
   ];
   const releaseSelectors = [
+    "button:has(bdi:text-is(\"Release\"))",
     "button:has-text(\"Release\")",
-    "[role='button']:has-text(\"Release\")",
   ];
-  const claimTarget = await findExactVisibleTextTarget(page, claimSelectors, "Claim");
+  const footerReadySelectors = [
+    "button:has(bdi:text-is(\"Save\"))",
+    "button:has(bdi:text-is(\"Resolve\"))",
+    "button:has(bdi:text-is(\"Reject\"))",
+  ];
+  let claimTarget = null;
+  await waitFor(async () => {
+    claimTarget = await findExactVisibleTextTarget(page, claimSelectors, "Claim");
+    if (claimTarget) {
+      return true;
+    }
+    return await anyVisible(page, releaseSelectors) || await anyVisible(page, footerReadySelectors);
+  }, Math.min(timeoutMs, 15000), 250).catch(() => {});
+  claimTarget = claimTarget || await findExactVisibleTextTarget(page, claimSelectors, "Claim");
   if (!claimTarget) {
+    log("Claim button was not present after the task footer became ready.", { url: page.url() });
     return {
       clicked: false,
       reason: "Claim button was not visible; task is already claimed or does not require claiming.",
@@ -2025,18 +2039,24 @@ async function orderCaseGroupEntriesByVisiblePoSequence(appPage, entries) {
 
 async function saveOpenInAppChanges(appPage, timeoutMs) {
   const saveSelectors = [
-    "#__button29",
+    "button:has(bdi:text-is('Save'))",
     "button:has-text('Save')",
-    "[data-ui5-accesskey='s']",
   ];
 
-  await waitForAny(appPage, saveSelectors, Math.min(timeoutMs, 15000));
-  const saveTarget = await firstVisibleTarget(appPage, saveSelectors);
+  let saveTarget = null;
+  await waitFor(async () => {
+    saveTarget = await findExactVisibleTextTarget(appPage, saveSelectors, "Save");
+    return Boolean(saveTarget);
+  }, Math.min(timeoutMs, 15000), 250);
   if (!saveTarget) {
     throw new Error("Save button did not become visible after processing the current Case Number.");
   }
 
   const saveButton = resolveMatchLocator(saveTarget);
+  if (!await saveButton.isEnabled().catch(() => true)) {
+    throw new Error("Save button is visible but disabled after processing the current Case Number.");
+  }
+  await waitForNoBlockingLayer(appPage, Math.min(timeoutMs, 15000));
   await saveButton.click();
   await pageWait(appPage, 900);
 
@@ -2139,6 +2159,7 @@ async function waitForPoTableData(page, timeoutMs) {
 async function applyPoDecisionInApp(appPage, entry, timeoutMs, options = {}) {
   const po = entry.po;
   const decision = entry.decision;
+  const uiDecision = resolvePoDecisionUiValue(decision);
   const tableSelectors = [
     "tr[role='row'][aria-level='1']",
     "[id*='table-rows-row0']",
@@ -2192,7 +2213,7 @@ async function applyPoDecisionInApp(appPage, entry, timeoutMs, options = {}) {
     const elementMapPath = await captureAndPersistPoDecisionElementMap(appPage, po, "editor-not-found").catch(() => "");
     const preview = await collectAppTablePreview(appPage);
     throw new Error(
-      `No enabled Decision editor was found in any visible row for PO ${po}. ` +
+      `No enabled Feedback/Decision editor was found in any visible row for PO ${po}. ` +
       `Element map: ${elementMapPath || "not written"}. Preview: ${JSON.stringify(preview)}`
     );
   }
@@ -2204,62 +2225,28 @@ async function applyPoDecisionInApp(appPage, entry, timeoutMs, options = {}) {
     await decisionInput.click();
     await decisionInput.press("Alt+ArrowDown").catch(() => {});
   } else {
-    throw new Error(`Decision editor for PO ${po} has no visible input or dropdown trigger.`);
+    throw new Error(`Feedback/Decision editor for PO ${po} has no visible input or dropdown trigger.`);
   }
 
-  const optionSelectors = [
-    `li[role='option']:has-text("${decision}")`,
-    `li.sapMComboBoxBaseNonInteractiveItem:has-text("${decision}")`,
-    `span[aria-live='polite']:text-is("${decision}")`,
-  ];
-  let optionTarget = null;
-  try {
-    await waitForAny(appPage, optionSelectors, 5000);
-    optionTarget = await firstVisibleTarget(appPage, optionSelectors);
-  } catch {
-    optionTarget = null;
-  }
-
-  if (optionTarget) {
-    const optionRoot = await resolveOptionRoot(
-      optionTarget.target,
-      optionTarget.selector,
-      resolveMatchLocator(optionTarget)
-    );
-    await optionRoot.click();
-  } else {
-    await decisionInput.click();
-    await decisionInput.fill(decision);
-    await decisionInput.press("Enter").catch(async () => {
-      await decisionInput.press("Tab").catch(() => {});
-    });
-  }
-
-  const committed = await confirmDecisionValue(decisionRow, decisionInput, decisionCell, decision, 3000);
-  if (!committed) {
-    await decisionInput.click().catch(() => {});
-    await decisionInput.press(process.platform === "win32" ? "Control+A" : "Meta+A").catch(() => {});
-    await decisionInput.fill(decision).catch(() => {});
-    await decisionInput.press("Enter").catch(async () => {
-      await decisionInput.press("Tab").catch(() => {});
-    });
-    await pageWait(appPage, 120);
-  }
-
-  const verified = await confirmDecisionValue(decisionRow, decisionInput, decisionCell, decision, 3000);
+  const optionResult = await selectExactPoDecisionOption(editor, uiDecision, 6000);
+  const verified = await confirmDecisionValue(decisionRow, decisionInput, decisionCell, uiDecision, 5000);
   if (!verified) {
-    throw new Error(`Decision value did not commit for PO ${po}.`);
+    throw new Error(`Feedback/Decision value ${uiDecision} did not commit for PO ${po}.`);
   }
 
   log("PO decision selected.", {
     po,
-    decision,
+    decisionRequested: decision,
+    decisionSelected: uiDecision,
+    editorColumn: editor.columnRole,
   });
 
   return {
     po,
     decisionRequested: decision,
-    decisionSelected: await decisionInput.inputValue().catch(() => decision),
+    decisionSelected: await decisionInput.inputValue().catch(() => uiDecision),
+    availableOptions: optionResult.availableOptions,
+    editorColumn: editor.columnRole,
     rowLevel: await decisionRow.getAttribute("aria-level").catch(() => ""),
     parentExpanded: true,
   };
@@ -2276,14 +2263,19 @@ async function waitForPoDecisionEditor(appPage, po, timeoutMs) {
 
 async function findPoDecisionEditor(appPage, po) {
   const normalizedPo = normalizePoValue(po);
-  const decisionCellSelector = [
+  const semanticCellSelector = [
+    "td[data-sap-ui-colid*='feedback_ID']",
+    "td[data-sap-ui-colid*='feedback']",
     "td[data-sap-ui-colid*='decision_ID']",
     "td[data-sap-ui-colid*='decision']",
+    "[role='gridcell'][data-sap-ui-colid*='feedback_ID']",
+    "[role='gridcell'][data-sap-ui-colid*='feedback']",
     "[role='gridcell'][data-sap-ui-colid*='decision_ID']",
     "[role='gridcell'][data-sap-ui-colid*='decision']",
   ].join(", ");
   const decisionInputSelector = [
     "input[role='combobox']:not([disabled])",
+    "input:not([disabled])[aria-haspopup='dialog']",
     "input:not([disabled])[aria-haspopup='listbox']",
   ].join(", ");
   const decisionArrowSelector = [
@@ -2305,9 +2297,13 @@ async function findPoDecisionEditor(appPage, po) {
         continue;
       }
 
-      const cells = row.locator(decisionCellSelector);
+      let cells = row.locator(semanticCellSelector);
       const cellCount = await cells.count().catch(() => 0);
-      for (let cellIndex = 0; cellIndex < Math.min(cellCount, 4); cellIndex += 1) {
+      if (cellCount === 0) {
+        cells = row.locator("td, [role='gridcell']");
+      }
+      const candidateCount = await cells.count().catch(() => 0);
+      for (let cellIndex = 0; cellIndex < Math.min(candidateCount, 12); cellIndex += 1) {
         const decisionCell = cells.nth(cellIndex);
         if (!await decisionCell.isVisible().catch(() => false)) {
           continue;
@@ -2319,12 +2315,71 @@ async function findPoDecisionEditor(appPage, po) {
         const arrowUsable = await decisionArrow.isVisible().catch(() => false) &&
           await decisionArrow.isEnabled().catch(() => true);
         if (inputUsable || arrowUsable) {
-          return { target, row, decisionCell, decisionInput, decisionArrow };
+          const columnId = await decisionCell.getAttribute("data-sap-ui-colid").catch(() => "");
+          const labelledBy = await decisionInput.getAttribute("aria-labelledby").catch(() => "");
+          const semanticText = `${columnId || ""} ${labelledBy || ""}`.toLowerCase();
+          const columnRole = semanticText.includes("feedback")
+            ? "Feedback"
+            : semanticText.includes("decision")
+              ? "Decision"
+              : "PO row combobox";
+          return { target, row, decisionCell, decisionInput, decisionArrow, columnRole };
         }
       }
     }
   }
   return null;
+}
+
+async function selectExactPoDecisionOption(editor, desiredValue, timeoutMs) {
+  const { target, decisionInput } = editor;
+  const comboBoxId = await decisionInput.evaluate((node) => {
+    return node.closest(".sapMComboBox, .sapMComboBoxBase")?.id ||
+      String(node.id || "").replace(/-inner$/, "");
+  }).catch(() => "");
+  const expectedPopupId = comboBoxId ? `${comboBoxId}-popup-list-listUl` : "";
+  let popup = null;
+  await waitFor(async () => {
+    const popupSelector = expectedPopupId
+      ? `[id="${expectedPopupId}"][role='listbox']`
+      : "ul[role='listbox'][aria-multiselectable='false']";
+    const candidates = target.locator(popupSelector);
+    const count = await candidates.count().catch(() => 0);
+    for (let index = 0; index < count; index += 1) {
+      const candidate = candidates.nth(index);
+      if (await candidate.isVisible().catch(() => false)) {
+        popup = candidate;
+        return true;
+      }
+    }
+    return false;
+  }, timeoutMs, 100);
+
+  const options = popup.locator("li[role='option']");
+  const optionCount = await options.count().catch(() => 0);
+  const availableOptions = [];
+  let exactOption = null;
+  for (let index = 0; index < optionCount; index += 1) {
+    const option = options.nth(index);
+    if (!await option.isVisible().catch(() => false)) {
+      continue;
+    }
+    const optionText = normalizeSnippet(await option.innerText().catch(() => ""), 120);
+    if (optionText) {
+      availableOptions.push(optionText);
+    }
+    if (optionText.toLowerCase() === desiredValue.toLowerCase()) {
+      exactOption = option;
+    }
+  }
+  if (!exactOption) {
+    throw new Error(
+      `Feedback/Decision option ${desiredValue} was not found. ` +
+      `Available options: ${availableOptions.join(", ") || "none"}.`
+    );
+  }
+  await exactOption.click();
+  return { selected: desiredValue, availableOptions };
 }
 
 async function waitForChildRow(appPage, parentRow, po, timeoutMs) {
@@ -2886,6 +2941,17 @@ function normalizeDecisionValue(value) {
   return String(value ?? "").trim();
 }
 
+function resolvePoDecisionUiValue(value) {
+  const normalized = String(value ?? "").trim().toLowerCase();
+  if (normalized === "reject") {
+    return "Reject";
+  }
+  if (["accept", "resolve", "resolved"].includes(normalized)) {
+    return "Resolved";
+  }
+  return String(value ?? "").trim();
+}
+
 function normalizePoValue(value) {
   const normalized = String(value ?? "")
     .trim()
@@ -2981,6 +3047,7 @@ async function collectTaskTypeDebug(page) {
   const popupOptionSelectors = [
     "li.sapMMultiComboBoxItem[role='option']",
     "li[role='option'].sapMMultiComboBoxItem",
+    "li[role='option']",
   ];
 
   let fieldText = "";

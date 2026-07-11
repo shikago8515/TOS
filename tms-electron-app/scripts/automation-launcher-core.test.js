@@ -14,6 +14,8 @@ const {
   getAutomationApps,
   isRunningAutomationAppOutdated,
   launchAutomationApp,
+  shouldAutoStopUnmanagedAutomationApp,
+  shouldReuseRunningAutomationApp,
   syncAutomationModules,
 } = require('../automation-launcher/core')
 
@@ -48,6 +50,78 @@ test('automation launcher detects an older executor occupying the selected app p
     moduleVersion: '1.0.0-beta.3.40',
     moduleSha256: 'b'.repeat(64),
   }), true)
+})
+
+test('automation launcher can reclaim an idle unmanaged Infor Nexus executor on fixed port 3003', () => {
+  assert.equal(shouldAutoStopUnmanagedAutomationApp({
+    id: 'shipping-automation-demo',
+    defaultPort: 3003,
+  }, {
+    ok: true,
+    owner: 'external-web-helper',
+    port: 3003,
+  }), true)
+
+  assert.equal(shouldAutoStopUnmanagedAutomationApp({
+    id: 'dispatch-automation',
+    defaultPort: 3003,
+  }, {
+    ok: true,
+    appId: 'shipping-automation-demo',
+    port: 3003,
+  }), true)
+})
+
+test('automation launcher does not reuse an unidentified process on fixed port 3003', () => {
+  const selectedApp = {
+    id: 'shipping-automation-demo',
+    defaultPort: 3003,
+    source: 'bundled',
+  }
+
+  assert.equal(shouldReuseRunningAutomationApp(selectedApp, {
+    ok: true,
+    owner: 'external-web-helper',
+    port: 3003,
+  }), false)
+
+  assert.equal(shouldReuseRunningAutomationApp(selectedApp, {
+    ok: true,
+    appId: 'shipping-automation-demo',
+    port: 3003,
+  }), true)
+})
+
+test('automation launcher keeps existing reuse behavior unchanged on other ports', () => {
+  assert.equal(shouldReuseRunningAutomationApp({
+    id: 'other-helper',
+    defaultPort: 3004,
+    source: 'bundled',
+  }, {
+    ok: true,
+    owner: 'external-web-helper',
+    port: 3004,
+  }), true)
+})
+
+test('automation launcher normal startup never reclaims unmanaged executors on other ports', () => {
+  assert.equal(shouldAutoStopUnmanagedAutomationApp({
+    id: 'shipping-automation-demo',
+    defaultPort: 3004,
+  }, {
+    ok: true,
+    owner: 'external-web-helper',
+    port: 3004,
+  }), false)
+
+  assert.equal(shouldAutoStopUnmanagedAutomationApp({
+    id: 'unrelated-automation',
+    defaultPort: 3003,
+  }, {
+    ok: true,
+    owner: 'external-web-helper',
+    port: 3003,
+  }), false)
 })
 
 test('automation launcher app info includes required helper version', async () => {

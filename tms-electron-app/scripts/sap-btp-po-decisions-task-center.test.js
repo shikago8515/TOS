@@ -85,7 +85,7 @@ test('PO decision selects every Task Type except Initiate Cancellation Request',
   assert.doesNotMatch(serverSource, /preferredOptionGroups/)
 })
 
-test('PO decision claims the task and resolves an enabled editor by PO semantics', () => {
+test('PO decision claims the task and resolves the real Feedback editor by PO semantics', () => {
   const serverSource = fs.readFileSync(serverPath, 'utf8')
 
   assert.match(
@@ -93,10 +93,22 @@ test('PO decision claims the task and resolves an enabled editor by PO semantics
     /const claimResult = await claimTaskIfAvailable\(resolvedOpen\.appPage, timeoutMs\)/
   )
   assert.match(serverSource, /async function findPoDecisionEditor\(appPage, po\)/)
+  assert.match(serverSource, /data-sap-ui-colid\*='feedback_ID'/)
   assert.match(serverSource, /data-sap-ui-colid\*='decision_ID'/)
+  assert.match(serverSource, /selectExactPoDecisionOption\(editor, uiDecision, 6000\)/)
+  assert.match(serverSource, /\$\{comboBoxId\}-popup-list-listUl/)
+  assert.match(serverSource, /\["accept", "resolve", "resolved"\]/)
   assert.match(serverSource, /captureAndPersistPoDecisionElementMap/)
   assert.doesNotMatch(
     serverSource,
     /const childRow = await waitForChildRow\(appPage, parentRow, po, 12000\)/
   )
+})
+
+test('PO decision saves by exact visible label instead of a dynamic SAP button id', () => {
+  const serverSource = fs.readFileSync(serverPath, 'utf8')
+
+  assert.match(serverSource, /findExactVisibleTextTarget\(appPage, saveSelectors, "Save"\)/)
+  assert.doesNotMatch(serverSource, /const saveSelectors = \[\s*"#__button\d+"/)
+  assert.doesNotMatch(serverSource, /\[data-ui5-accesskey='s'\]/)
 })

@@ -405,7 +405,7 @@ export const tosModules = [
     navLabelEn: 'Dispatch Automation',
     group: 'jessica',
     category: 'browser-automation',
-    navParentId: 'jessica-packing-list-auto-download',
+    navParentId: 'jessica-infornexus-automation',
     stage: 'validation',
     description: '登录 Infor Nexus 并进入主页，Dispatch 后续业务流程待补充',
     descriptionEn: 'Log in to Infor Nexus and open the home page; Dispatch business steps are pending',

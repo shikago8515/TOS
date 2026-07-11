@@ -1,13 +1,16 @@
 {
-  "version": "1.0.0-beta.3.45",
-  "date": "2026-07-10",
-  "noticeId": "2026-07-10-v1.0.0-beta.3.45",
+  "version": "1.0.0-beta.3.46",
+  "date": "2026-07-11",
+  "noticeId": "2026-07-11-v1.0.0-beta.3.46",
   "showPopup": false,
-  "added": [],
-  "improved": [],
+  "added": [
+    "新增独立 Dispatch 自动化模块，完整继承 VENT Shipping 初始链路并归入 Infor Nexus 自动化分类"
+  ],
+  "improved": [
+    "优化 SAP BTP PO Decision 的任务认领、Feedback 精确选择与保存校验"
+  ],
   "fixed": [
-    "增强批量自动化幂等执行与PDF下载",
-    "稳定箱单批量审批下载"
+    "修复 3003 端口旧执行器被错误复用导致小助手无法接管的问题，并保持其他端口互不干扰"
   ],
   "modules": [],
   "sections": []

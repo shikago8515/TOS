@@ -1,5 +1,35 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.46-added-dispatch-independent-automation",
+    "version": "1.0.0-beta.3.46",
+    "releaseDate": "2026-07-11",
+    "category": "added",
+    "pageName": "Dispatch 自动化",
+    "pagePath": "/web-automation/scenarios/dispatch-automation",
+    "title": "新增独立 Dispatch 自动化模块",
+    "description": "将 Dispatch 移入 Infor Nexus 自动化分类，并以独立前端页面、独立执行器目录、独立模块标识和独立运行数据完整复制 VENT Shipping 初始链路，便于后续单独调整业务步骤。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.46-improved-sap-feedback-selection",
+    "version": "1.0.0-beta.3.46",
+    "releaseDate": "2026-07-11",
+    "category": "improved",
+    "pageName": "SAP BTP PO Decision 自动化",
+    "pagePath": "/web-automation",
+    "title": "精确识别 Feedback 编辑器与保存按钮",
+    "description": "按真实 Feedback/Decision 列语义定位可编辑控件，将 Accept、Resolve 等输入映射为页面 Resolved 选项，并从当前弹出的列表中精确选择；保存时按可见 Save 标签定位并检查启用状态，降低 SAP 动态控件 ID 变化造成的失败。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.46-fixed-helper-port-3003-takeover",
+    "version": "1.0.0-beta.3.46",
+    "releaseDate": "2026-07-11",
+    "category": "fixed",
+    "pageName": "Infor Nexus 自动化小助手",
+    "pagePath": "/web-automation",
+    "title": "修复 3003 端口旧执行器无法接管",
+    "description": "固定 Infor Nexus 执行器仅管理 3003 端口：拒绝把身份不匹配的旧进程误判为当前 Shipping 执行器，空闲时由小助手自动回收并接管，任务忙碌时继续保护运行；其他端口沿用原有行为且不会被扫描或停止。"
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.46-improved-sap-po-decision-claim-editor",
     "version": "1.0.0-beta.3.46",
     "releaseDate": "2026-07-10",
