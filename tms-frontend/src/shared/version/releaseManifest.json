@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "version": "1.0.0-beta.3.53",
   "tag": "v1.0.0-beta.3.53",
-  "gitSha": "0f7fb06d243463ea401583b87a285f9ffe3da117",
+  "gitSha": "e67ee6336dbf84fe369f9e1dc9e5eb70762a53d2",
   "releaseDate": "2026-07-13",
   "channel": "beta.3",
   "releaseNotes": {
@@ -13,8 +13,7 @@
     "added": [],
     "improved": [],
     "fixed": [
-      "修复万代后半段与模块热更新报错",
-      "修复其他用户电脑因 Windows 长路径限制无法解压自动化热更新包的问题"
+      "修复小助手长路径热更新解压失败"
     ],
     "modules": []
   },
@@ -30,8 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "修复万代后半段与模块热更新报错",
-          "修复其他用户电脑因 Windows 长路径限制无法解压自动化热更新包的问题"
+          "修复小助手长路径热更新解压失败"
         ]
       }
     ]

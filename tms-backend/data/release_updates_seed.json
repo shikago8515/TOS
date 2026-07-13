@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.53",
+    "version": "1.0.0-beta.3.53",
+    "releaseDate": "2026-07-13",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.53",
+    "description": "Release v1.0.0-beta.3.53. Channel: beta.3. Commit: e67ee6336dbf84fe369f9e1dc9e5eb70762a53d2. Release notes: 修复小助手长路径热更新解压失败."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.53-fixed-helper-module-extract",
     "version": "1.0.0-beta.3.53",
     "releaseDate": "2026-07-13",
