@@ -155,11 +155,13 @@ const AUTO_ADD_CONTINUE_PANEL_ID = "tos-infornexus-auto-add-continue-panel";
 const AUTO_ADD_CONTINUE_BINDING = "__tosInfornexusAutoAddUpload";
 const AUTO_ADD_REMOVE_BATCH_PRINT_ITEM_SELECTOR = 'a[href*="remove.batch.print.item"]';
 const AUTO_ADD_CUSTOMER_PO_NUMBER_ENTRY_INTERVAL_MS = 2000;
+const INFORNEXUS_AUTO_ADD_BROWSER_CHANNEL = "chrome";
 const retainedAutoAddBrowserSessions = new Map();
+const infornexusAutoAddBrowserConfig = buildInfornexusAutoAddBrowserConfig(config);
 const autoAddManualSessionManager = createInfornexusAutoAddManualSessionManager({
   browserEngines,
-  buildVisibleBrowserLaunchOptions,
-  config,
+  buildVisibleBrowserLaunchOptions: buildInfornexusAutoAddBrowserLaunchOptions,
+  config: infornexusAutoAddBrowserConfig,
   ensureLoggedIn,
   log,
   onManualSessionReady: installInfornexusAutoAddContinuationForManualSession,
@@ -488,7 +490,8 @@ const server = http.createServer(async (req, res) => {
       const headless = toBoolean(body?.headless, false);
       const activeRun = registerActiveRun({
         action: "open-infornexus-auto-add-search",
-        browser: config.browser,
+        browser: infornexusAutoAddBrowserConfig.browser,
+        browserChannel: INFORNEXUS_AUTO_ADD_BROWSER_CHANNEL,
         headless,
       });
 
@@ -520,7 +523,8 @@ const server = http.createServer(async (req, res) => {
       const inputFileName = normalizeUploadFileName(body);
       const activeRun = registerActiveRun({
         action: "run-infornexus-auto-add-file",
-        browser: config.browser,
+        browser: infornexusAutoAddBrowserConfig.browser,
+        browserChannel: INFORNEXUS_AUTO_ADD_BROWSER_CHANNEL,
         headless,
         inputFileName,
         inputMode: "infornexus-auto-add",
@@ -859,6 +863,24 @@ function buildVisibleBrowserLaunchOptions(baseOptions, browserName) {
     launchOptions.args = args;
   }
   return launchOptions;
+}
+
+function buildInfornexusAutoAddBrowserConfig(baseConfig) {
+  return {
+    ...(baseConfig || {}),
+    browser: "chromium",
+    launchOptions: {
+      ...(baseConfig?.launchOptions || {}),
+      channel: INFORNEXUS_AUTO_ADD_BROWSER_CHANNEL,
+    },
+  };
+}
+
+function buildInfornexusAutoAddBrowserLaunchOptions(baseOptions) {
+  return buildVisibleBrowserLaunchOptions({
+    ...(baseOptions || {}),
+    channel: INFORNEXUS_AUTO_ADD_BROWSER_CHANNEL,
+  }, "chromium");
 }
 
 function resolveInforNexusExtensionPath(configuredPath) {
@@ -2420,13 +2442,13 @@ async function runInfornexusAutoAddFile(credentials, idRows, inputFileName, runI
 }
 
 async function runInfornexusAutoAddWorkflow(credentials, runContext) {
-  const engine = browserEngines[config.browser] || chromium;
+  const engine = chromium;
   const launchOptions = {
-    slowMo: config.slowMo,
-    ...config.launchOptions,
+    slowMo: infornexusAutoAddBrowserConfig.slowMo,
+    ...infornexusAutoAddBrowserConfig.launchOptions,
     headless: resolveRunHeadless(runContext),
   };
-  const browserLaunchOptions = buildVisibleBrowserLaunchOptions(launchOptions, config.browser);
+  const browserLaunchOptions = buildInfornexusAutoAddBrowserLaunchOptions(launchOptions);
 
   let browser = null;
   let context = null;

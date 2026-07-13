@@ -119,5 +119,22 @@ test('shipping executor ships and self-installs the Infor Nexus Print-Scan-Ship 
   assert.match(source, /copyDirectoryRecursive\(sourceDir, targetDir\)/)
   assert.match(source, /return bundledResolved/)
   assert.match(source, /function canUseInforNexusExtensionLaunch/)
-  assert.doesNotMatch(source, /channel === "chrome"/)
+})
+
+test('only Infornexus auto-add overrides the shared browser channel to Google Chrome', () => {
+  const source = fs.readFileSync(serverPath, 'utf8')
+
+  assert.match(source, /const INFORNEXUS_AUTO_ADD_BROWSER_CHANNEL = "chrome"/)
+  assert.match(source, /const infornexusAutoAddBrowserConfig = buildInfornexusAutoAddBrowserConfig\(config\)/)
+  assert.match(source, /buildVisibleBrowserLaunchOptions: buildInfornexusAutoAddBrowserLaunchOptions/)
+  assert.match(source, /config: infornexusAutoAddBrowserConfig/)
+  assert.match(source, /function buildInfornexusAutoAddBrowserConfig\(baseConfig\)/)
+  assert.match(source, /function buildInfornexusAutoAddBrowserLaunchOptions\(baseOptions\)/)
+  assert.match(source, /async function runInfornexusAutoAddWorkflow[\s\S]*?const engine = chromium;[\s\S]*?buildInfornexusAutoAddBrowserLaunchOptions\(launchOptions\)/)
+
+  const shippingWorkflowStart = source.indexOf('async function runShippingWorkflow')
+  const shippingWorkflowSource = source.slice(shippingWorkflowStart, shippingWorkflowStart + 700)
+  assert.match(shippingWorkflowSource, /browserEngines\[config\.browser\] \|\| chromium/)
+  assert.match(shippingWorkflowSource, /buildVisibleBrowserLaunchOptions\(launchOptions, config\.browser\)/)
+  assert.doesNotMatch(shippingWorkflowSource, /INFORNEXUS_AUTO_ADD_BROWSER_CHANNEL/)
 })
