@@ -1,13 +1,12 @@
 {
-  "version": "1.0.0-beta.3.50",
+  "version": "1.0.0-beta.3.51",
   "date": "2026-07-13",
-  "noticeId": "2026-07-13-v1.0.0-beta.3.50",
+  "noticeId": "2026-07-13-v1.0.0-beta.3.51",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "修复服务器页面后端路由",
-    "修复发布版本基线倒退"
+    "拆分 Sophia Tina Y2Y 图表"
   ],
   "modules": [],
   "sections": []

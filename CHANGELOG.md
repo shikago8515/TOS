@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.51](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.50...v1.0.0-beta.3.51) (2026-07-13)
+
+### Bug Fixes
+
+* 拆分 Sophia Tina Y2Y 图表 ([5cbe76a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/5cbe76a0666be62efb1951a64c9cfc40ce2ee817))
+
 ## [1.0.0-beta.3.50](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.49...v1.0.0-beta.3.50) (2026-07-13)
 
 ### Bug Fixes
