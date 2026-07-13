@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.53-fixed-helper-module-extract",
+    "version": "1.0.0-beta.3.53",
+    "releaseDate": "2026-07-13",
+    "category": "fixed",
+    "pageName": "系统设置",
+    "pagePath": "/system-settings",
+    "title": "修复自动化模块长路径解压失败",
+    "description": "小助手改为在系统短临时目录下载并解压热更新包，校验完成后再移动到模块缓存，避免其他用户电脑的 Windows PowerShell 受 MAX_PATH 限制而在 92% 处失败。"
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.52",
     "version": "1.0.0-beta.3.52",
     "releaseDate": "2026-07-13",

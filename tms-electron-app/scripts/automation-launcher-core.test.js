@@ -37,6 +37,17 @@ test('automation launcher validates remote package SHA-256 checksums', () => {
   assert.equal(isValidPackageSha256('g'.repeat(64)), false)
 })
 
+test('automation launcher extracts hot-update packages from a short OS temp path', () => {
+  const source = fs.readFileSync(
+    path.join(__dirname, '..', 'automation-launcher', 'core.js'),
+    'utf8',
+  )
+
+  assert.match(source, /mkdtemp\(path\.join\(os\.tmpdir\(\), 'tos-am-'\)\)/)
+  assert.doesNotMatch(source, /path\.join\(moduleDir, `\.tmp-/)
+  assert.match(source, /moveDirectory\(extractedAppDir, finalAppDir\)/)
+})
+
 test('automation launcher defaults executor host to loopback and honors explicit overrides', () => {
   assert.equal(resolvePlaywrightHost({}, {}), '127.0.0.1')
   assert.equal(resolvePlaywrightHost({}, { TMS_PLAYWRIGHT_HOST: '127.0.0.2' }), '127.0.0.2')

@@ -1,12 +1,13 @@
 {
-  "version": "1.0.0-beta.3.52",
+  "version": "1.0.0-beta.3.53",
   "date": "2026-07-13",
-  "noticeId": "2026-07-13-v1.0.0-beta.3.52",
+  "noticeId": "2026-07-13-v1.0.0-beta.3.53",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "修复万代后半段与模块热更新报错"
+    "修复万代后半段与模块热更新报错",
+    "修复其他用户电脑因 Windows 长路径限制无法解压自动化热更新包的问题"
   ],
   "modules": [],
   "sections": []

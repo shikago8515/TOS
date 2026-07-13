@@ -1172,11 +1172,12 @@ async function installAutomationModule(remoteModule, options) {
     )
   }
 
-  const tempRoot = path.join(moduleDir, `.tmp-${process.pid}-${Date.now()}`)
+  // Keep extraction paths short for Windows PowerShell 5 Expand-Archive.
+  // User profile and module cache paths can otherwise push ZIP entries past MAX_PATH.
+  const tempRoot = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'tos-am-'))
   const tempZipPath = path.join(tempRoot, 'package.zip')
   const extractDir = path.join(tempRoot, 'extract')
 
-  await fs.promises.mkdir(tempRoot, { recursive: true })
   try {
     await downloadFile(remoteModule.packageUrl, tempZipPath)
     const actualSha256 = await hashFile(tempZipPath)
@@ -1190,7 +1191,7 @@ async function installAutomationModule(remoteModule, options) {
 
     await fs.promises.rm(versionDir, { recursive: true, force: true })
     await fs.promises.mkdir(versionDir, { recursive: true })
-    await fs.promises.rename(extractedAppDir, finalAppDir)
+    await moveDirectory(extractedAppDir, finalAppDir)
 
     const metadata = writeModuleMetadata(versionDir, remoteModule, versionSegment)
     writeCurrentModuleMetadata(moduleDir, remoteModule, versionSegment, metadata)
@@ -1254,6 +1255,18 @@ function chooseNewestAutomationApp(bundled, cached) {
 
 function normalizePackageSha(value) {
   return String(value || '').trim().toLowerCase()
+}
+
+async function moveDirectory(sourceDir, destinationDir) {
+  try {
+    await fs.promises.rename(sourceDir, destinationDir)
+  } catch (error) {
+    if (error?.code !== 'EXDEV') {
+      throw error
+    }
+    await fs.promises.cp(sourceDir, destinationDir, { recursive: true, force: true })
+    await fs.promises.rm(sourceDir, { recursive: true, force: true })
+  }
 }
 
 function isValidPackageSha256(value) {
