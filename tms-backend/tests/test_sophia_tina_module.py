@@ -248,6 +248,23 @@ def _chart_series(path: str, entry: str) -> list[tuple[str | None, list[str]]]:
     return series
 
 
+def _chart_series_by_type(path: str, entry: str, chart_type: str) -> list[tuple[str | None, list[str]]]:
+    namespace = {"c": "http://schemas.openxmlformats.org/drawingml/2006/chart"}
+    with zipfile.ZipFile(path) as archive:
+        root = ElementTree.fromstring(archive.read(entry))
+
+    series: list[tuple[str | None, list[str]]] = []
+    for chart_node in root.findall(f".//c:{chart_type}", namespace):
+        for series_node in chart_node.findall("c:ser", namespace):
+            name_node = series_node.find(".//c:tx//c:v", namespace)
+            value_refs = [
+                value_ref.text or ""
+                for value_ref in series_node.findall(".//c:val//c:f", namespace)
+            ]
+            series.append((name_node.text if name_node is not None else None, value_refs))
+    return series
+
+
 def _chart_category_refs(path: str, entry: str) -> list[str]:
     namespace = {"c": "http://schemas.openxmlformats.org/drawingml/2006/chart"}
     with zipfile.ZipFile(path) as archive:
@@ -1134,9 +1151,14 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                     "2024 - Quantity (Y)",
                     "2025 - Quantity (Y)",
                     "2026 - Quantity (Y)",
-                    "2024 - Y2Y - Qty",
-                    "2025 - Y2Y - Qty",
-                    "2026 - Y2Y - Qty",
+                ],
+            )
+            self.assertEqual(
+                [name for name, _ in _chart_series_by_type(output_path, "xl/charts/chart1.xml", "barChart")],
+                [
+                    "2024 - Quantity (Y)",
+                    "2025 - Quantity (Y)",
+                    "2026 - Quantity (Y)",
                 ],
             )
             chart1_value_refs = [
@@ -1150,24 +1172,26 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                     "'Y2Y Comparison(Qtty & Value)'!$J$41:$J$52",
                     "'Y2Y Comparison(Qtty & Value)'!$N$41:$N$52",
                     "'Y2Y Comparison(Qtty & Value)'!$R$41:$R$52",
-                    "'Y2Y Comparison(Qtty & Value)'!$K$41:$K$52",
-                    "'Y2Y Comparison(Qtty & Value)'!$O$41:$O$52",
-                    "'Y2Y Comparison(Qtty & Value)'!$S$41:$S$52",
                 ],
             )
             self.assertEqual(
                 _chart_category_refs(output_path, "xl/charts/chart1.xml"),
-                ["'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52"] * 6,
+                ["'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52"] * 3,
             )
             self.assertEqual(
                 [name for name, _ in _chart_series(output_path, "xl/charts/chart2.xml")],
                 [
-                    "2024 - TMS Amount (USD)",
-                    "2025 - TMS Amount (USD)",
-                    "2026 - TMS Amount (USD)",
-                    "2024 - Y2Y - Amount",
-                    "2025 - Y2Y - Amount",
-                    "2026 - Y2Y - Amount",
+                    "2024 - Y2Y - Qty",
+                    "2025 - Y2Y - Qty",
+                    "2026 - Y2Y - Qty",
+                ],
+            )
+            self.assertEqual(
+                [name for name, _ in _chart_series_by_type(output_path, "xl/charts/chart2.xml", "lineChart")],
+                [
+                    "2024 - Y2Y - Qty",
+                    "2025 - Y2Y - Qty",
+                    "2026 - Y2Y - Qty",
                 ],
             )
             chart2_value_refs = [
@@ -1178,22 +1202,24 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             self.assertEqual(
                 chart2_value_refs,
                 [
-                    "'Y2Y Comparison(Qtty & Value)'!$L$41:$L$52",
-                    "'Y2Y Comparison(Qtty & Value)'!$P$41:$P$52",
-                    "'Y2Y Comparison(Qtty & Value)'!$T$41:$T$52",
-                    "'Y2Y Comparison(Qtty & Value)'!$M$41:$M$52",
-                    "'Y2Y Comparison(Qtty & Value)'!$Q$41:$Q$52",
-                    "'Y2Y Comparison(Qtty & Value)'!$U$41:$U$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$K$41:$K$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$O$41:$O$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$S$41:$S$52",
                 ],
             )
             self.assertEqual(
                 _chart_category_refs(output_path, "xl/charts/chart2.xml"),
-                ["'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52"] * 6,
+                ["'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52"] * 3,
             )
-            self.assertEqual(_chart_type_counts(output_path, "xl/charts/chart1.xml"), {"lineChart": 2, "barChart": 0})
-            self.assertEqual(_chart_type_counts(output_path, "xl/charts/chart2.xml"), {"lineChart": 2, "barChart": 0})
-            self.assertIn("100003", _chart_axis_ids(output_path, "xl/charts/chart1.xml"))
-            self.assertIn("100003", _chart_axis_ids(output_path, "xl/charts/chart2.xml"))
+            chart1_xml = _zip_entry_text(output_path, "xl/charts/chart1.xml")
+            chart2_xml = _zip_entry_text(output_path, "xl/charts/chart2.xml")
+            self.assertNotIn("TMS Amount (USD)", chart1_xml)
+            self.assertNotIn("Y2Y - Amount", chart1_xml)
+            self.assertNotIn("TMS Amount (USD)", chart2_xml)
+            self.assertNotIn("Y2Y - Amount", chart2_xml)
+            self.assertEqual(_chart_type_counts(output_path, "xl/charts/chart1.xml"), {"lineChart": 0, "barChart": 1})
+            self.assertEqual(_chart_type_counts(output_path, "xl/charts/chart2.xml"), {"lineChart": 1, "barChart": 0})
+            self.assertNotIn("100003", _chart_axis_ids(output_path, "xl/charts/chart2.xml"))
 
     def test_factory_price_falls_back_to_working_and_factory_when_result_season_is_blank(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -2268,30 +2294,39 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             )
             self.assertEqual(
                 [name for name, _ in _chart_series(result["output_path"], "xl/charts/chart1.xml")],
-                ["2026 - Quantity (Y)", "2026 - Y2Y - Qty"],
+                ["2026 - Quantity (Y)"],
+            )
+            self.assertEqual(
+                [name for name, _ in _chart_series_by_type(result["output_path"], "xl/charts/chart1.xml", "barChart")],
+                ["2026 - Quantity (Y)"],
             )
             self.assertEqual(
                 [name for name, _ in _chart_series(result["output_path"], "xl/charts/chart2.xml")],
-                ["2026 - TMS Amount (USD)", "2026 - Y2Y - Amount"],
+                ["2026 - Y2Y - Qty"],
+            )
+            self.assertEqual(
+                [name for name, _ in _chart_series_by_type(result["output_path"], "xl/charts/chart2.xml", "lineChart")],
+                ["2026 - Y2Y - Qty"],
             )
             chart_xml = _zip_entry_text(result["output_path"], "xl/charts/chart1.xml")
-            amount_chart_xml = _zip_entry_text(result["output_path"], "xl/charts/chart2.xml")
+            qty_percent_chart_xml = _zip_entry_text(result["output_path"], "xl/charts/chart2.xml")
             self.assertNotIn("<c:pivotSource>", chart_xml)
-            self.assertNotIn("<c:pivotSource>", amount_chart_xml)
+            self.assertNotIn("<c:pivotSource>", qty_percent_chart_xml)
             self.assertNotIn("TMS Amount (USD)", chart_xml)
             self.assertNotIn("Y2Y - Amount", chart_xml)
-            self.assertNotIn("Quantity (Y)", amount_chart_xml)
-            self.assertNotIn("Y2Y - Qty", amount_chart_xml)
+            self.assertNotIn("Y2Y - Qty", chart_xml)
+            self.assertNotIn("TMS Amount (USD)", qty_percent_chart_xml)
+            self.assertNotIn("Y2Y - Amount", qty_percent_chart_xml)
+            self.assertNotIn("Quantity (Y)", qty_percent_chart_xml)
             self.assertEqual(
                 _chart_type_counts(result["output_path"], "xl/charts/chart1.xml"),
-                {"lineChart": 2, "barChart": 0},
+                {"lineChart": 0, "barChart": 1},
             )
             self.assertEqual(
                 _chart_type_counts(result["output_path"], "xl/charts/chart2.xml"),
-                {"lineChart": 2, "barChart": 0},
+                {"lineChart": 1, "barChart": 0},
             )
-            self.assertIn("100003", _chart_axis_ids(result["output_path"], "xl/charts/chart1.xml"))
-            self.assertIn("100003", _chart_axis_ids(result["output_path"], "xl/charts/chart2.xml"))
+            self.assertNotIn("100003", _chart_axis_ids(result["output_path"], "xl/charts/chart2.xml"))
             chart_value_refs = [
                 value_ref
                 for _, value_refs in _chart_series(result["output_path"], "xl/charts/chart1.xml")
@@ -2301,32 +2336,28 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                 chart_value_refs,
                 [
                     "'Y2Y Comparison(Qtty & Value)'!$J$41:$J$52",
-                    "'Y2Y Comparison(Qtty & Value)'!$K$41:$K$52",
                 ],
             )
-            amount_chart_value_refs = [
+            qty_percent_chart_value_refs = [
                 value_ref
                 for _, value_refs in _chart_series(result["output_path"], "xl/charts/chart2.xml")
                 for value_ref in value_refs
             ]
             self.assertEqual(
-                amount_chart_value_refs,
+                qty_percent_chart_value_refs,
                 [
-                    "'Y2Y Comparison(Qtty & Value)'!$L$41:$L$52",
-                    "'Y2Y Comparison(Qtty & Value)'!$M$41:$M$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$K$41:$K$52",
                 ],
             )
             self.assertEqual(
                 _chart_category_refs(result["output_path"], "xl/charts/chart1.xml"),
                 [
                     "'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52",
-                    "'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52",
                 ],
             )
             self.assertEqual(
                 _chart_category_refs(result["output_path"], "xl/charts/chart2.xml"),
                 [
-                    "'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52",
                     "'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52",
                 ],
             )

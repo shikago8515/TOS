@@ -509,7 +509,7 @@ class SophiaTinaModule:
             replacements["xl/charts/chart1.xml"] = self._y2y_quantity_chart_xml(
                 y2y_years,
             )
-            replacements["xl/charts/chart2.xml"] = self._y2y_amount_chart_xml(
+            replacements["xl/charts/chart2.xml"] = self._y2y_qty_percent_chart_xml(
                 y2y_years,
             )
             replacements["xl/drawings/drawing1.xml"] = self._updated_y2y_drawing_xml(
@@ -2177,59 +2177,96 @@ class SophiaTinaModule:
         return root
 
     def _y2y_quantity_chart_xml(self, years: List[int]) -> bytes:
-        return self._y2y_line_chart_xml(
+        return self._y2y_bar_chart_xml(
             years=years,
             title="Y2Y Quantity",
-            value_label="Quantity (Y)",
-            percentage_label="Y2Y - Qty",
+            series_label="Quantity (Y)",
             value_offset=0,
-            percentage_offset=1,
             value_number_format="#,##0",
         )
 
-    def _y2y_amount_chart_xml(self, years: List[int]) -> bytes:
+    def _y2y_qty_percent_chart_xml(self, years: List[int]) -> bytes:
         return self._y2y_line_chart_xml(
             years=years,
-            title="Y2Y TMS Amount",
-            value_label="TMS Amount (USD)",
-            percentage_label="Y2Y - Amount",
-            value_offset=2,
-            percentage_offset=3,
-            value_number_format='"$"#,##0',
+            title="Y2Y Qty %",
+            series_label="Y2Y - Qty",
+            value_offset=1,
+            value_number_format="0%",
         )
 
-    def _y2y_line_chart_xml(
+    def _y2y_bar_chart_xml(
         self,
         years: List[int],
         title: str,
-        value_label: str,
-        percentage_label: str,
+        series_label: str,
         value_offset: int,
-        percentage_offset: int,
         value_number_format: str,
     ) -> bytes:
         category_ref = self._y2y_chart_range("I", 41, 52)
-        value_series = [
+        series = [
             self._chart_series_xml(
                 index=index,
-                name=f"{year} - {value_label}",
+                name=f"{year} - {series_label}",
                 category_ref=category_ref,
                 value_ref=self._y2y_chart_range(
                     self._y2y_chart_value_column(index, value_offset),
                     41,
                     52,
                 ),
-                marker=True,
             )
             for index, year in enumerate(years)
         ]
-        percentage_series = [
+        escaped_value_number_format = escape(value_number_format, {'"': "&quot;"})
+        xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+            f'<c:chartSpace xmlns:c="{self.OOXML_CHART_NS}" '
+            f'xmlns:a="{self.OOXML_DRAWING_MAIN_NS}" '
+            f'xmlns:r="{self.OOXML_REL_NS}">'
+            '<c:date1904 val="0"/><c:lang val="en-US"/><c:roundedCorners val="0"/>'
+            '<c:chart>'
+            '<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r>'
+            f'<a:rPr lang="en-US" sz="1400"/><a:t>{escape(title)}</a:t>'
+            '</a:r></a:p></c:rich></c:tx><c:layout/></c:title>'
+            '<c:autoTitleDeleted val="0"/>'
+            '<c:plotArea><c:layout/>'
+            '<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:varyColors val="0"/>'
+            f'{"".join(series)}'
+            '<c:gapWidth val="150"/>'
+            '<c:axId val="100001"/><c:axId val="100002"/></c:barChart>'
+            '<c:catAx><c:axId val="100001"/><c:scaling><c:orientation val="minMax"/></c:scaling>'
+            '<c:delete val="0"/><c:axPos val="b"/><c:tickLblPos val="nextTo"/>'
+            '<c:crossAx val="100002"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/>'
+            '<c:lblOffset val="100"/></c:catAx>'
+            '<c:valAx><c:axId val="100002"/><c:scaling><c:orientation val="minMax"/></c:scaling>'
+            f'<c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/><c:numFmt formatCode="{escaped_value_number_format}" sourceLinked="0"/>'
+            '<c:tickLblPos val="nextTo"/><c:crossAx val="100001"/><c:crosses val="autoZero"/>'
+            '<c:crossBetween val="between"/></c:valAx>'
+            '</c:plotArea>'
+            '<c:legend><c:legendPos val="b"/><c:layout/><c:overlay val="0"/></c:legend>'
+            '<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/><c:showDLblsOverMax val="0"/>'
+            '</c:chart>'
+            '<c:printSettings><c:headerFooter/><c:pageMargins b="0.75" l="0.7" r="0.7" t="0.75" '
+            'header="0.3" footer="0.3"/><c:pageSetup/></c:printSettings>'
+            '</c:chartSpace>'
+        )
+        return xml.encode("utf-8")
+
+    def _y2y_line_chart_xml(
+        self,
+        years: List[int],
+        title: str,
+        series_label: str,
+        value_offset: int,
+        value_number_format: str,
+    ) -> bytes:
+        category_ref = self._y2y_chart_range("I", 41, 52)
+        series = [
             self._chart_series_xml(
-                index=len(years) + index,
-                name=f"{year} - {percentage_label}",
+                index=index,
+                name=f"{year} - {series_label}",
                 category_ref=category_ref,
                 value_ref=self._y2y_chart_range(
-                    self._y2y_chart_value_column(index, percentage_offset),
+                    self._y2y_chart_value_column(index, value_offset),
                     41,
                     52,
                 ),
@@ -2251,11 +2288,8 @@ class SophiaTinaModule:
             '<c:autoTitleDeleted val="0"/>'
             '<c:plotArea><c:layout/>'
             '<c:lineChart><c:grouping val="standard"/>'
-            f'{"".join(value_series)}'
+            f'{"".join(series)}'
             '<c:axId val="100001"/><c:axId val="100002"/></c:lineChart>'
-            '<c:lineChart><c:grouping val="standard"/>'
-            f'{"".join(percentage_series)}'
-            '<c:axId val="100001"/><c:axId val="100003"/></c:lineChart>'
             '<c:catAx><c:axId val="100001"/><c:scaling><c:orientation val="minMax"/></c:scaling>'
             '<c:delete val="0"/><c:axPos val="b"/><c:tickLblPos val="nextTo"/>'
             '<c:crossAx val="100002"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/>'
@@ -2263,10 +2297,6 @@ class SophiaTinaModule:
             '<c:valAx><c:axId val="100002"/><c:scaling><c:orientation val="minMax"/></c:scaling>'
             f'<c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/><c:numFmt formatCode="{escaped_value_number_format}" sourceLinked="0"/>'
             '<c:tickLblPos val="nextTo"/><c:crossAx val="100001"/><c:crosses val="autoZero"/>'
-            '<c:crossBetween val="between"/></c:valAx>'
-            '<c:valAx><c:axId val="100003"/><c:scaling><c:orientation val="minMax"/></c:scaling>'
-            '<c:delete val="0"/><c:axPos val="r"/><c:numFmt formatCode="0%" sourceLinked="0"/>'
-            '<c:tickLblPos val="nextTo"/><c:crossAx val="100001"/><c:crosses val="max"/>'
             '<c:crossBetween val="between"/></c:valAx>'
             '</c:plotArea>'
             '<c:legend><c:legendPos val="b"/><c:layout/><c:overlay val="0"/></c:legend>'
