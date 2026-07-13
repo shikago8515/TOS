@@ -477,4 +477,37 @@ describe('processHistory', () => {
       }
     }
   })
+
+  it('uses the same-origin backend for server-hosted local history records', async () => {
+    const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window')
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        location: { pathname: '/tos/process-history/jane' },
+      },
+    })
+
+    try {
+      await expect(buildProcessHistoryResultDownloadUrl({
+        id: 'history-local-1',
+        moduleId: 'jane',
+        moduleName: 'Jane',
+        status: 'success',
+        durationMs: 100,
+        message: 'completed',
+        inputFiles: [],
+        outputFile: 'result.xlsx',
+        resultDownloadPath: '/api/process-history/files/42/download',
+        resultDownloadBackendTarget: 'local',
+        summary: [],
+        createdAt: '2026-06-30T03:30:00.000Z',
+      })).resolves.toBe('/tos/desktop-api/api/process-history/files/42/download')
+    } finally {
+      if (originalWindowDescriptor) {
+        Object.defineProperty(globalThis, 'window', originalWindowDescriptor)
+      } else {
+        Reflect.deleteProperty(globalThis, 'window')
+      }
+    }
+  })
 })

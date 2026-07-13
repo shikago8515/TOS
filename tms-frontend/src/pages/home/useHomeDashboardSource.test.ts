@@ -24,4 +24,11 @@ describe('useHomeDashboard source', () => {
     expect(source).toContain('hasLoadedOnce')
     expect(source).toContain('if (hasLoadedOnce.value)')
   })
+
+  it('uses the environment-aware backend for server and desktop home dashboards', () => {
+    const source = readDashboardSource()
+
+    expect(source).not.toContain("backendTarget: 'local'")
+    expect(source).toContain('fetchAutomationRuns({ page: 1, pageSize: 80 })')
+  })
 })

@@ -424,7 +424,6 @@ export async function persistProcessHistoryRecord(
     path: processHistoryPath,
     body: record,
     timeoutMs: 8000,
-    backendTarget: 'local',
   })
   return normalizeProcessHistoryRecord(payload.record)
 }
@@ -443,7 +442,7 @@ export async function downloadCurrentProcessResult(
   if (archivedDownloadPath) {
     const downloadUrl = await buildBackendDownloadUrl(
       archivedDownloadPath,
-      options.resultDownloadBackendTarget || 'remote',
+      resolveProcessHistoryBackendTarget(options.resultDownloadBackendTarget),
     )
     await downloadUrlAsFile(
       downloadUrl,
@@ -469,8 +468,12 @@ export async function buildProcessHistoryResultDownloadUrl(
   }
   return buildBackendDownloadUrl(
     record.resultDownloadPath,
-    record.resultDownloadBackendTarget || 'local',
+    resolveProcessHistoryBackendTarget(record.resultDownloadBackendTarget),
   )
+}
+
+function resolveProcessHistoryBackendTarget(target?: BackendTarget): BackendTarget {
+  return target === 'remote' ? 'remote' : 'default'
 }
 
 export async function downloadProcessHistoryResult(record: ProcessHistoryRecord): Promise<void> {
