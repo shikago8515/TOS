@@ -1,3 +1,16 @@
+## [1.0.0-beta.3.47](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.46...v1.0.0-beta.3.47) (2026-07-13)
+
+### Features
+
+* 发布批次自动化台账与统一运行基础设施 ([95e5225](http://172.16.48.208:3001/luenthai-ai/TOS/commit/95e52251483d9371c138fdf39d744089da2348e2))
+* 新增Dispatch自动化并修复3003接管 ([e437d42](http://172.16.48.208:3001/luenthai-ai/TOS/commit/e437d42eb0c77dbe357519fbcb28304070aa15dc))
+
+### Bug Fixes
+
+* 修复自动化热更新包首次启动失败 ([14988e3](http://172.16.48.208:3001/luenthai-ai/TOS/commit/14988e3b9bf64019e9677e1c12a37f861e0c7cf3))
+* 强化自动化归档与运行安全 ([1e0ad26](http://172.16.48.208:3001/luenthai-ai/TOS/commit/1e0ad2695922f9636a206f5e5fcc4521ffff80de))
+* 恢复桌面完整安装包构建脚本 ([b050f47](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b050f472aa9e6101600d38797696b1bbe7ce5f7b))
+
 ## [1.0.0-beta.3.46](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.45...v1.0.0-beta.3.46) (2026-07-10)
 
 ### Bug Fixes

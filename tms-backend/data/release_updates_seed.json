@@ -62,12 +62,12 @@
   {
     "recordKey": "release-v1.0.0-beta.3.47",
     "version": "1.0.0-beta.3.47",
-    "releaseDate": "2026-07-11",
+    "releaseDate": "2026-07-13",
     "category": "improved",
     "pageName": "Version Release",
     "pagePath": "/release-updates",
     "title": "Release v1.0.0-beta.3.47",
-    "description": "发布当前全部前后端、桌面端与浏览器自动化修改，统一升级桌面和自动化小助手版本。"
+    "description": "Release v1.0.0-beta.3.47. Channel: beta.3. Commit: d8f798f111b8b21175ac9f3c8e9fb14fda5ea9d8. Release notes: 新增Dispatch自动化并修复3003接管；发布批次自动化台账与统一运行基础设施；强化自动化归档与运行安全."
   },
   {
     "recordKey": "release-v1.0.0-beta.3.47-added-sap-po-decision-ledger",

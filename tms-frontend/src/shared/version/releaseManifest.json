@@ -1,35 +1,50 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.46",
-  "tag": "v1.0.0-beta.3.46",
-  "gitSha": "cd0230f59bd079bcd2c1805ff1ba0ed3a3398abc",
-  "releaseDate": "2026-07-10",
+  "version": "1.0.0-beta.3.47",
+  "tag": "v1.0.0-beta.3.47",
+  "gitSha": "d8f798f111b8b21175ac9f3c8e9fb14fda5ea9d8",
+  "releaseDate": "2026-07-13",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.46",
-    "date": "2026-07-10",
-    "noticeId": "2026-07-10-v1.0.0-beta.3.46",
-    "showPopup": false,
-    "added": [],
+    "version": "1.0.0-beta.3.47",
+    "date": "2026-07-13",
+    "noticeId": "2026-07-13-v1.0.0-beta.3.47",
+    "showPopup": true,
+    "added": [
+      "新增Dispatch自动化并修复3003接管",
+      "发布批次自动化台账与统一运行基础设施"
+    ],
     "improved": [],
     "fixed": [
-      "增强SAP任务认领与决策编辑"
+      "强化自动化归档与运行安全",
+      "修复自动化热更新包首次启动失败",
+      "恢复桌面完整安装包构建脚本"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.46",
-    "version": "1.0.0-beta.3.46",
-    "releaseDate": "2026-07-10",
-    "showPopup": false,
-    "level": "maintenance",
+    "noticeId": "v1.0.0-beta.3.47",
+    "version": "1.0.0-beta.3.47",
+    "releaseDate": "2026-07-13",
+    "showPopup": true,
+    "level": "feature",
     "title": "本次更新内容",
     "groups": [
+      {
+        "title": "新增",
+        "icon": "sparkles",
+        "items": [
+          "新增Dispatch自动化并修复3003接管",
+          "发布批次自动化台账与统一运行基础设施"
+        ]
+      },
       {
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "增强SAP任务认领与决策编辑"
+          "强化自动化归档与运行安全",
+          "修复自动化热更新包首次启动失败",
+          "恢复桌面完整安装包构建脚本"
         ]
       }
     ]
