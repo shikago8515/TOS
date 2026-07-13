@@ -2,14 +2,11 @@
   "version": "1.0.0-beta.3.52",
   "date": "2026-07-13",
   "noticeId": "2026-07-13-v1.0.0-beta.3.52",
-  "showPopup": true,
+  "showPopup": false,
   "added": [],
-  "improved": [
-    "万代 Create Shipment 后半段改为分阶段执行，日期写入失败时仍继续尝试发票、Preview 与 PDF",
-    "小助手热更新失败时直接显示具体模块及下载、校验、解压或版本限制原因"
-  ],
+  "improved": [],
   "fixed": [
-    "修复万代在两位年份日期解析失败后中断 Create Shipment，导致日期、发票与 PDF 全部跳过的问题"
+    "修复万代后半段与模块热更新报错"
   ],
   "modules": [],
   "sections": []

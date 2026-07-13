@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.52](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.51...v1.0.0-beta.3.52) (2026-07-13)
+
+### Bug Fixes
+
+* 修复万代后半段与模块热更新报错 ([0f7fb06](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0f7fb06d243463ea401583b87a285f9ffe3da117))
+
 ## [1.0.0-beta.3.51](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.50...v1.0.0-beta.3.51) (2026-07-13)
 
 ### Bug Fixes
