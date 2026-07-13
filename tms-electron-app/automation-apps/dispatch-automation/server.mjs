@@ -639,7 +639,7 @@ async function loadConfig() {
   };
 
   return {
-    host: String(process.env.TMS_PLAYWRIGHT_HOST || merged.host || "0.0.0.0"),
+    host: String(process.env.TMS_PLAYWRIGHT_HOST || merged.host || "127.0.0.1"),
     port: Number(process.env.TMS_PLAYWRIGHT_PORT || merged.port || 3003),
     token: String(merged.token || ""),
     loginUrl: String(merged.loginUrl || "https://network.infornexus.com"),
@@ -658,8 +658,56 @@ async function loadConfig() {
   };
 }
 
+function redactSensitiveActiveRunValue(value) {
+  if (Array.isArray(value)) {
+    return value.map(redactSensitiveActiveRunValue);
+  }
+  if (!value || typeof value !== "object") {
+    return value;
+  }
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => !/(requestbody|password|token|filebase64)/i.test(key))
+      .map(([key, item]) => [key, redactSensitiveActiveRunValue(item)])
+  );
+}
+
+function toPublicActiveRun(run = {}) {
+  const allowedKeys = [
+    "runId",
+    "startedAt",
+    "updatedAt",
+    "action",
+    "automationId",
+    "moduleId",
+    "browser",
+    "browserMode",
+    "effectiveBrowserMode",
+    "headless",
+    "inputFileName",
+    "inputMode",
+    "totalRows",
+    "totalIds",
+    "totalPoCount",
+    "totalIdCount",
+    "totalGroupCount",
+    "bulkType",
+    "downloadMode",
+    "status",
+    "cancelable",
+    "cancelRequested",
+    "cancelRequestedAt",
+    "progress",
+  ];
+  return Object.fromEntries(
+    allowedKeys
+      .filter((key) => run[key] !== undefined)
+      .map((key) => [key, redactSensitiveActiveRunValue(run[key])])
+  );
+}
+
 function buildHealthPayload() {
-  const activeRunList = Array.from(activeRuns.values());
+  const activeRunList = Array.from(activeRuns.values()).map(toPublicActiveRun);
   const appId = String(process.env.TOS_AUTOMATION_APP_ID || DISPATCH_AUTOMATION_ID).trim();
   const moduleVersion = String(process.env.TOS_AUTOMATION_MODULE_VERSION || "").trim();
   const moduleSource = String(process.env.TOS_AUTOMATION_MODULE_SOURCE || "bundled").trim();
@@ -7823,11 +7871,11 @@ async function clickDialogButton(dialog, label, buttonPattern) {
         const clickAttempts = [
           {
             strategy: "normal",
-            run: async () => button.click({ timeout: clickTimeoutMs }),
+            run: async () => button.click({ timeout: clickTimeoutMs, noWaitAfter: true }),
           },
           {
             strategy: "force",
-            run: async () => button.click({ force: true, timeout: clickTimeoutMs }),
+            run: async () => button.click({ force: true, timeout: clickTimeoutMs, noWaitAfter: true }),
           },
           {
             strategy: "dom-dispatch",
@@ -7836,16 +7884,15 @@ async function clickDialogButton(dialog, label, buttonPattern) {
               node.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window }));
               node.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, view: window }));
               node.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
-              if (typeof node.click === "function") {
-                node.click();
-              }
             }),
           },
         ];
 
         for (const attempt of clickAttempts) {
+          let clickDispatched = false;
           try {
             await attempt.run();
+            clickDispatched = true;
             const hidden = await dialog.waitFor({
               state: "hidden",
               timeout: SHIPMENT_TRANSIENT_DIALOG_WAIT_MS,
@@ -7867,6 +7914,9 @@ async function clickDialogButton(dialog, label, buttonPattern) {
           } catch (error) {
             lastError = error;
           }
+          if (clickDispatched) {
+            throw lastError;
+          }
         }
       }
     }
@@ -7880,16 +7930,13 @@ async function clickDialogButton(dialog, label, buttonPattern) {
 async function forceClickLocator(locator, label) {
   const clickTimeoutMs = Math.min(config.navigationTimeoutMs, SHIPMENT_BLOCKED_CLICK_TIMEOUT_MS);
   const attempts = [
-    async () => locator.click({ timeout: clickTimeoutMs }),
-    async () => locator.click({ force: true, timeout: clickTimeoutMs }),
+    async () => locator.click({ timeout: clickTimeoutMs, noWaitAfter: true }),
+    async () => locator.click({ force: true, timeout: clickTimeoutMs, noWaitAfter: true }),
     async () => locator.evaluate((node) => {
       node.dispatchEvent(new MouseEvent("mouseover", { bubbles: true, cancelable: true, view: window }));
       node.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, view: window }));
       node.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, view: window }));
       node.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
-      if (typeof node.click === "function") {
-        node.click();
-      }
     }),
   ];
 

@@ -1,5 +1,25 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.50-improved-automation-security-and-run-archive",
+    "version": "1.0.0-beta.3.50",
+    "releaseDate": "2026-07-13",
+    "category": "improved",
+    "pageName": "自动化运行与归档",
+    "pagePath": "/automation-runs",
+    "title": "增强运行归档、安全边界与统一历史面板",
+    "description": "自动化归档文件只允许从本机执行器直连地址读取，禁止跳转并限制最大文件体积；执行器固定监听回环地址、公开运行状态移除密码和令牌等敏感字段，热更新模块安装前强制校验 SHA-256。前端统一运行记录抽屉和归档下载入口，并优化账号档案、流程历史及 PDF 重排结果展示。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.50-fixed-release-write-token",
+    "version": "1.0.0-beta.3.50",
+    "releaseDate": "2026-07-13",
+    "category": "fixed",
+    "pageName": "版本更新记录",
+    "pagePath": "/release-updates",
+    "title": "修复发布写入令牌未配置时的接口保护",
+    "description": "发布记录和公告写入接口在服务端令牌未配置时直接拒绝请求，令牌比较改为恒定时间校验，避免未配置环境被误当成允许写入。"
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.49-fixed-hot-update-shared-runtime",
     "version": "1.0.0-beta.3.49",
     "releaseDate": "2026-07-11",

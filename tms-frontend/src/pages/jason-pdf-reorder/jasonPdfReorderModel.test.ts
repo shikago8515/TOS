@@ -1,6 +1,7 @@
 ﻿import { describe, expect, it } from 'vitest'
 
 import {
+  buildInvoiceCsv,
   buildExtractionRegex,
   buildMatchRows,
   extractNumbersFromText,
@@ -69,5 +70,27 @@ describe('jasonPdfReorderModel', () => {
         found: false,
       },
     ])
+  })
+
+  it('neutralizes spreadsheet formulas from PDF fields before exporting CSV', () => {
+    const csv = buildInvoiceCsv([
+      {
+        index: 1,
+        po: '4501749160',
+        invoicePages: [1],
+        poPages: [],
+        workingNo: '\t+cmd|calc',
+        articleNo: '@SUM(A1:A2)',
+        description: '=HYPERLINK("https://example.invalid")',
+        quantity: '-1',
+        status: 'matched',
+      },
+    ])
+
+    expect(csv).toContain('"\'\t+cmd|calc"')
+    expect(csv).toContain('"\'@SUM(A1:A2)"')
+    expect(csv).toContain('"\'=HYPERLINK(""https://example.invalid"")"')
+    expect(csv).toContain('"\'-1"')
+    expect(csv).not.toContain('"=HYPERLINK(')
   })
 })

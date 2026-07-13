@@ -272,7 +272,7 @@ async function loadConfig() {
   };
 
   return {
-    host: String(merged.host || "0.0.0.0"),
+    host: String(process.env.TMS_PLAYWRIGHT_HOST || merged.host || "127.0.0.1"),
     port: Number(process.env.TMS_PLAYWRIGHT_PORT || merged.port || 3002),
     token: String(merged.token || ""),
     loginUrl: String(merged.loginUrl || ""),

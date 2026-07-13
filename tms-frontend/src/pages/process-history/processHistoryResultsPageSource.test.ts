@@ -34,6 +34,15 @@ describe('ProcessHistoryResultsPage source', () => {
     expect(source).toContain('!records.length && (!errorMessage || usingLocalFallback)')
   })
 
+  it('ignores stale remote responses after the person or module changes', () => {
+    const source = readPageSource()
+
+    expect(source).toContain('let recordsRequestSequence = 0')
+    expect(source).toContain('const requestSequence = ++recordsRequestSequence')
+    expect(source).toContain('if (requestSequence !== recordsRequestSequence) return')
+    expect(source).toContain('if (requestSequence === recordsRequestSequence)')
+  })
+
   it('builds the history page title by language instead of spacing-sensitive concatenation', () => {
     const source = readPageSource()
 

@@ -322,13 +322,6 @@
             </div>
           </section>
 
-          <SapPoDecisionBatchHistory
-            v-if="isSapPoDecisionScenario"
-            :automation-id="entry.id"
-            :refresh-signal="runHistoryRefreshSignal"
-            @retry-failed="retryFailedBatch"
-          />
-
         </div>
 
         <!-- ═══ RIGHT DOCK ═══ -->
@@ -371,7 +364,12 @@
             </div>
           </div>
 
-          <AutomationRunHistoryPanel v-if="!isSapPoDecisionScenario" :automation-id="entry.id" :refresh-signal="runHistoryRefreshSignal" />
+          <AutomationRunHistoryPanel
+            :automation-id="entry.id"
+            :refresh-signal="runHistoryRefreshSignal"
+            :enable-failed-rows-retry="isSapPoDecisionScenario"
+            @retry-failed="retryFailedBatch"
+          />
 
           <!-- Steps -->
           <div class="sa-dock-card sa-dock-card--flex">
@@ -457,7 +455,6 @@ import BrowserVisibilitySwitch from '../../shared/ui/BrowserVisibilitySwitch.vue
 import AutomationAccountProfileManager from './components/AutomationAccountProfileManager.vue'
 import AutomationStartupProgress from './components/AutomationStartupProgress.vue'
 import AutomationRunHistoryPanel from './components/AutomationRunHistoryPanel.vue'
-import SapPoDecisionBatchHistory from './components/SapPoDecisionBatchHistory.vue'
 import { downloadUrlAsFile } from '../../shared/api/backendClient'
 import { showAppAlert } from '../../shared/ui/appAlert'
 import type { AutomationAppInfo } from '../../types/electronApi'; import type { AutomationRunFileInput, AutomationRunFileRecord, AutomationRunRecord, AutomationTemplate, ExecutorCredentials, LocalExecutorHealth } from './webAutomationApi'

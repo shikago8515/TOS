@@ -304,6 +304,8 @@ const selectedFiles = ref<AutomationRunFileRecord[]>([])
 const filesModalOpen = ref(false)
 const deletingRunId = ref('')
 const automationRunsBackendTarget = 'remote' as const
+let runsRequestSequence = 0
+let detailRequestSequence = 0
 const pagination = reactive({ page: 1, pageSize: 30, total: 0 })
 const filters = reactive({ automationId: readAutomationIdQuery(route.query.automationId), status: '', keyword: '', dateFrom: '', dateTo: '' })
 
@@ -397,6 +399,7 @@ watch(
 
 // ---- Data ----
 async function loadRuns(): Promise<void> {
+  const requestSequence = ++runsRequestSequence
   loading.value = true
   errorMessage.value = ''
   try {
@@ -410,19 +413,24 @@ async function loadRuns(): Promise<void> {
       pageSize: pagination.pageSize,
       backendTarget: automationRunsBackendTarget,
     })
+    if (requestSequence !== runsRequestSequence) return
+
     runs.value = payload.runs
     Object.assign(pagination, payload.pagination)
     if (runs.value.length && !selectedRun.value) {
       await selectRun(runs.value[0])
     }
   } catch (error) {
+    if (requestSequence !== runsRequestSequence) return
+
     errorMessage.value = text(readErrorMessage(error, '无法读取自动化执行记录，请确认本地后端和远程 MySQL 数据库连接正常。'))
     runs.value = []
-    selectedRun.value = null
-    selectedFiles.value = []
+    clearSelectedRun()
     Object.assign(pagination, { ...pagination, total: 0 })
   } finally {
-    loading.value = false
+    if (requestSequence === runsRequestSequence) {
+      loading.value = false
+    }
   }
 }
 
@@ -432,15 +440,13 @@ function readErrorMessage(error: unknown, fallback: string): string {
 
 function reloadFirstPage(): void {
   pagination.page = 1
-  selectedRun.value = null
-  selectedFiles.value = []
+  clearSelectedRun()
   void loadRuns()
 }
 
 function goPage(page: number): void {
   pagination.page = page
-  selectedRun.value = null
-  selectedFiles.value = []
+  clearSelectedRun()
   void loadRuns()
 }
 
@@ -451,17 +457,35 @@ function readAutomationIdQuery(value: unknown): string {
 }
 
 async function selectRun(run: AutomationRunRecord): Promise<void> {
+  const requestSequence = ++detailRequestSequence
   closeFilesModal()
   selectedRun.value = run
   selectedFiles.value = []
   detailLoading.value = true
   try {
     const detail = await fetchAutomationRunDetail(run.runId, { backendTarget: automationRunsBackendTarget })
+    if (requestSequence !== detailRequestSequence || selectedRun.value?.runId !== run.runId) return
+
     selectedRun.value = detail.run
     selectedFiles.value = detail.files
+  } catch (error) {
+    if (requestSequence === detailRequestSequence) {
+      selectedFiles.value = []
+      errorMessage.value = text(readErrorMessage(error, '无法读取自动化执行详情，请稍后重试。'))
+    }
   } finally {
-    detailLoading.value = false
+    if (requestSequence === detailRequestSequence) {
+      detailLoading.value = false
+    }
   }
+}
+
+function clearSelectedRun(): void {
+  detailRequestSequence += 1
+  detailLoading.value = false
+  closeFilesModal()
+  selectedRun.value = null
+  selectedFiles.value = []
 }
 
 function closeFilesModal(): void {
@@ -477,8 +501,7 @@ async function deleteRun(run: AutomationRunRecord): Promise<void> {
     await deleteAutomationRunRecord(run.runId, { backendTarget: automationRunsBackendTarget })
     runs.value = runs.value.filter((item) => item.runId !== run.runId)
     if (selectedRun.value?.runId === run.runId) {
-      selectedRun.value = null
-      selectedFiles.value = []
+      clearSelectedRun()
     }
     void showAppAlert(text('执行记录已删除。'), {
       tone: 'success',

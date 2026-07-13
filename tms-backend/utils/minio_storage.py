@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import os
 import re
 import shutil
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
-from typing import Any
-from urllib.request import Request, urlopen
+from typing import Any, NoReturn
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from utils.settings import BACKEND_ROOT, get_settings
 
@@ -22,6 +24,35 @@ DEFAULT_BUCKET_NAMES = {
     "packing_list_auto_download": "tos-packing-list-auto-download",
     "ticket_owner_statistics": "tos-ticket-owner-statistics",
 }
+
+ARTIFACT_DOWNLOAD_MAX_BYTES_ENV = "TOS_AUTOMATION_ARTIFACT_MAX_BYTES"
+DEFAULT_ARTIFACT_DOWNLOAD_MAX_BYTES = 100 * 1024 * 1024
+ARTIFACT_DOWNLOAD_CHUNK_BYTES = 64 * 1024
+
+
+class ArtifactUrlRejectedError(ValueError):
+    """Raised when an artifact URL is outside the local executor boundary."""
+
+
+class ArtifactDownloadTooLargeError(ValueError):
+    """Raised before an oversized artifact can be persisted."""
+
+    def __init__(self, max_bytes: int) -> None:
+        self.max_bytes = max_bytes
+        super().__init__("Automation artifact exceeds the configured size limit.")
+
+
+class _NoArtifactRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(
+        self,
+        req: Any,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> NoReturn:
+        raise ArtifactUrlRejectedError("Automation artifact redirects are not allowed.")
 
 
 class LocalObjectResponse:
@@ -151,11 +182,95 @@ def object_exists(bucket: str, object_key: str) -> bool:
     return True
 
 
-def download_url_bytes(url: str, timeout: int = 30) -> tuple[bytes, str]:
-    request = Request(url, headers={"User-Agent": "TOS-Backend/1.0"})
-    with urlopen(request, timeout=timeout) as response:
+def download_url_bytes(
+    url: str,
+    timeout: int = 30,
+    max_bytes: int | None = None,
+) -> tuple[bytes, str]:
+    validated_url = _validate_loopback_artifact_url(url)
+    effective_max_bytes = _resolve_artifact_download_max_bytes(max_bytes)
+    request = Request(validated_url, headers={"User-Agent": "TOS-Backend/1.0"})
+    opener = build_opener(_NoArtifactRedirectHandler())
+    with opener.open(request, timeout=timeout) as response:
+        content_length = _response_content_length(response)
+        if content_length is not None and content_length > effective_max_bytes:
+            raise ArtifactDownloadTooLargeError(effective_max_bytes)
+
+        content = bytearray()
+        while True:
+            read_size = min(
+                ARTIFACT_DOWNLOAD_CHUNK_BYTES,
+                effective_max_bytes - len(content) + 1,
+            )
+            chunk = response.read(max(1, read_size))
+            if not chunk:
+                break
+            content.extend(chunk)
+            if len(content) > effective_max_bytes:
+                raise ArtifactDownloadTooLargeError(effective_max_bytes)
+
         content_type = response.headers.get("Content-Type", "application/octet-stream")
-        return response.read(), content_type
+        return bytes(content), str(content_type or "application/octet-stream")
+
+
+def _validate_loopback_artifact_url(url: str) -> str:
+    raw_url = str(url or "")
+    if not raw_url or raw_url != raw_url.strip():
+        raise ArtifactUrlRejectedError("Automation artifact URL is invalid.")
+
+    try:
+        parsed = urlsplit(raw_url)
+        hostname = parsed.hostname
+        # Accessing port also validates malformed and out-of-range values.
+        parsed.port
+    except ValueError as exc:
+        raise ArtifactUrlRejectedError("Automation artifact URL is invalid.") from exc
+
+    if parsed.scheme.lower() != "http" or not parsed.netloc or not hostname:
+        raise ArtifactUrlRejectedError("Automation artifact URL must use local HTTP.")
+    if parsed.username is not None or parsed.password is not None:
+        raise ArtifactUrlRejectedError("Automation artifact URL cannot contain user information.")
+
+    normalized_hostname = hostname.lower()
+    if normalized_hostname == "localhost":
+        return raw_url
+
+    try:
+        address = ipaddress.ip_address(normalized_hostname)
+    except ValueError as exc:
+        raise ArtifactUrlRejectedError("Automation artifact host is not a loopback address.") from exc
+    if not address.is_loopback:
+        raise ArtifactUrlRejectedError("Automation artifact host is not a loopback address.")
+    return raw_url
+
+
+def _resolve_artifact_download_max_bytes(max_bytes: int | None) -> int:
+    if max_bytes is not None:
+        value = int(max_bytes)
+    else:
+        raw_value = os.environ.get(ARTIFACT_DOWNLOAD_MAX_BYTES_ENV, "").strip()
+        if not raw_value:
+            return DEFAULT_ARTIFACT_DOWNLOAD_MAX_BYTES
+        try:
+            value = int(raw_value)
+        except ValueError as exc:
+            raise ValueError("Automation artifact size limit must be a positive integer.") from exc
+
+    if value <= 0:
+        raise ValueError("Automation artifact size limit must be a positive integer.")
+    return value
+
+
+def _response_content_length(response: Any) -> int | None:
+    headers = getattr(response, "headers", None)
+    if headers is None:
+        return None
+    raw_value = headers.get("Content-Length")
+    try:
+        value = int(raw_value)
+    except (TypeError, ValueError):
+        return None
+    return value if value >= 0 else None
 
 
 def build_object_key(*parts: str) -> str:

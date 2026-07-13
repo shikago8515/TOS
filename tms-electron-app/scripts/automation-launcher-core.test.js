@@ -14,7 +14,9 @@ const {
   getAutomationAppById,
   getAutomationApps,
   isRunningAutomationAppOutdated,
+  isValidPackageSha256,
   launchAutomationApp,
+  resolvePlaywrightHost,
   shouldAutoStopUnmanagedAutomationApp,
   shouldReuseRunningAutomationApp,
   syncAutomationModules,
@@ -25,6 +27,24 @@ test('automation launcher defaults module hot update to the reachable public API
     DEFAULT_AUTOMATION_MODULE_MANIFEST_URL,
     'https://ai.tomwell.net:56130/tos/desktop-api/api/system/config/automation-modules',
   )
+})
+
+test('automation launcher validates remote package SHA-256 checksums', () => {
+  assert.equal(isValidPackageSha256('a'.repeat(64)), true)
+  assert.equal(isValidPackageSha256('A'.repeat(64)), true)
+  assert.equal(isValidPackageSha256(''), false)
+  assert.equal(isValidPackageSha256('a'.repeat(63)), false)
+  assert.equal(isValidPackageSha256('g'.repeat(64)), false)
+})
+
+test('automation launcher defaults executor host to loopback and honors explicit overrides', () => {
+  assert.equal(resolvePlaywrightHost({}, {}), '127.0.0.1')
+  assert.equal(resolvePlaywrightHost({}, { TMS_PLAYWRIGHT_HOST: '127.0.0.2' }), '127.0.0.2')
+  assert.equal(resolvePlaywrightHost({
+    baseEnv: { TMS_PLAYWRIGHT_HOST: '127.0.0.3' },
+  }, {
+    TMS_PLAYWRIGHT_HOST: '127.0.0.2',
+  }), '127.0.0.3')
 })
 
 test('automation launcher detects an older executor occupying the selected app port', () => {
@@ -298,7 +318,7 @@ test('automation launcher prefers cached automation module over bundled app', as
   assert(bundledApp.entryPath.includes(path.join('automation-apps', 'demo-app')))
 })
 
-test('automation launcher injects helper version when starting an app', async () => {
+test('automation launcher injects helper version and Playwright host when starting an app', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tos-launcher-helper-env-'))
   const automationAppRoot = path.join(root, 'automation-apps')
   const userDataDir = path.join(root, 'user-data')
@@ -316,6 +336,7 @@ test('automation launcher injects helper version when starting an app', async ()
       "const dataDir = process.env.TMS_PLAYWRIGHT_DATA_DIR",
       "fs.mkdirSync(dataDir, { recursive: true })",
       "fs.writeFileSync(path.join(dataDir, 'helper-version.txt'), process.env.TOS_AUTOMATION_HELPER_VERSION || '')",
+      "fs.writeFileSync(path.join(dataDir, 'playwright-host.txt'), process.env.TMS_PLAYWRIGHT_HOST || '')",
       "const server = http.createServer((req, res) => {",
       "  if (req.url === '/api/health') {",
       "    res.writeHead(200, { 'Content-Type': 'application/json' })",
@@ -351,12 +372,17 @@ test('automation launcher injects helper version when starting an app', async ()
       processMap,
       processExecPath: process.execPath,
       helperVersion: '0.9.8-beta.3.19',
+      baseEnv: { TMS_PLAYWRIGHT_HOST: '127.0.0.2' },
     })
 
     assert.equal(result.success, true)
     assert.equal(
       fs.readFileSync(path.join(userDataDir, 'automation-apps', 'demo-app', 'helper-version.txt'), 'utf8'),
       '0.9.8-beta.3.19',
+    )
+    assert.equal(
+      fs.readFileSync(path.join(userDataDir, 'automation-apps', 'demo-app', 'playwright-host.txt'), 'utf8'),
+      '127.0.0.2',
     )
   } finally {
     await stopTestAutomationProcesses(processMap)
@@ -490,6 +516,95 @@ test('automation launcher skips remote manifest checks during normal fast start'
     assert.equal(result.source, 'bundled')
   } finally {
     await stopTestAutomationProcesses(processMap)
+  }
+})
+
+test('automation launcher rejects remote modules without a valid 64-character SHA-256', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tos-launcher-invalid-sha-'))
+  const automationAppRoot = path.join(root, 'automation-apps')
+  const userDataDir = path.join(root, 'user-data')
+  const remoteAppDir = path.join(root, 'remote-app')
+  const zipPath = path.join(root, 'demo-app.zip')
+  const port = await getFreePort()
+  const processMap = new Map()
+
+  for (const appId of ['missing-sha-app', 'invalid-sha-app']) {
+    const bundledAppDir = path.join(automationAppRoot, appId)
+    fs.mkdirSync(path.join(bundledAppDir, 'bin'), { recursive: true })
+    fs.writeFileSync(path.join(bundledAppDir, 'bin', 'start.js'), '')
+  }
+  fs.writeFileSync(
+    path.join(automationAppRoot, 'registry.json'),
+    JSON.stringify([
+      {
+        id: 'missing-sha-app',
+        name: 'Missing SHA App',
+        version: '1.0.0',
+        appDir: 'missing-sha-app',
+        entry: 'bin/start.js',
+        defaultPort: port,
+      },
+      {
+        id: 'invalid-sha-app',
+        name: 'Invalid SHA App',
+        version: '1.0.0',
+        appDir: 'invalid-sha-app',
+        entry: 'bin/start.js',
+        defaultPort: port,
+      },
+    ], null, 2),
+  )
+
+  fs.mkdirSync(path.join(remoteAppDir, 'bin'), { recursive: true })
+  fs.writeFileSync(path.join(remoteAppDir, 'bin', 'start.js'), '')
+  createZipFromDir(remoteAppDir, zipPath)
+  const server = await startAutomationModuleServer({
+    manifest: {
+      ok: true,
+      modules: [
+        {
+          id: 'missing-sha-app',
+          version: '1.1.0',
+          appDir: 'missing-sha-app',
+          entry: 'bin/start.js',
+          defaultPort: port,
+          downloadPath: '/demo-app.zip',
+        },
+        {
+          id: 'invalid-sha-app',
+          version: '1.1.0',
+          appDir: 'invalid-sha-app',
+          entry: 'bin/start.js',
+          defaultPort: port,
+          downloadPath: '/demo-app.zip',
+          sha256: 'g'.repeat(64),
+        },
+      ],
+    },
+    zipPath,
+  })
+
+  try {
+    const result = await syncAutomationModules({
+      automationAppRoot,
+      userDataDir,
+      processMap,
+      automationModuleManifestUrl: `${server.url}/manifest`,
+      helperVersion: '9.9.9',
+    })
+
+    assert.equal(result.ok, false)
+    assert.equal(result.checked, 2)
+    assert.equal(result.installed, 0)
+    assert.equal(result.failed, 2)
+    assert.deepEqual(result.modules.map((item) => item.status), ['failed', 'failed'])
+    for (const moduleResult of result.modules) {
+      assert.match(moduleResult.error, /valid 64-character SHA-256 checksum/)
+    }
+    assert.equal(fs.existsSync(path.join(userDataDir, 'automation-module-cache')), false)
+  } finally {
+    await stopTestAutomationProcesses(processMap)
+    await server.close()
   }
 })
 

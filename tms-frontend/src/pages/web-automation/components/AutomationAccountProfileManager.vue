@@ -132,17 +132,15 @@ type ProfileCache = {
   credentialsByKey: Map<string, ExecutorCredentials>
   resolvedByKey: Map<string, ResolvedAutomationCredentials>
 }
-type LocalCredentialRecord = {
+type CredentialRequestSnapshot = {
+  generation: number
   automationId: string
   accountKey: string
-  username: string
-  password: string
-  updatedAt: string
 }
-type LocalCredentialStore = Record<string, Record<string, LocalCredentialRecord>>
 
 const profileCaches = new Map<string, ProfileCache>()
 const LOCAL_CREDENTIALS_STORAGE_KEY = 'tos.webAutomation.localCredentials.v1'
+let credentialRequestGeneration = 0
 
 const props = withDefaults(defineProps<{
   automationId: string
@@ -207,6 +205,14 @@ const editorTitle = computed(() => editorMode.value === 'edit' ? '编辑账号�
 const editorSubmitLabel = computed(() => editorMode.value === 'edit' ? '保存修改' : '保存账号')
 
 watch(() => props.automationId, () => {
+  credentialRequestGeneration += 1
+  credentialOptions.value = []
+  currentCredentials.value = null
+  selectedCredentialKey.value = normalizeCredentialKey(props.selectedKey)
+  editorOpen.value = false
+  draftPassword.value = ''
+  pendingDeleteKey.value = ''
+  emit('update:password', '')
   void refresh(props.selectedKey)
 })
 
@@ -218,61 +224,52 @@ watch(() => props.selectedKey, (value) => {
 })
 
 onMounted(() => {
+  clearLegacyLocalCredentialStore()
   document.addEventListener('click', closeMenuOnOutsideClick)
   void refresh(props.selectedKey)
 })
 
 onBeforeUnmount(() => {
+  credentialRequestGeneration += 1
+  draftPassword.value = ''
   document.removeEventListener('click', closeMenuOnOutsideClick)
 })
 
 async function refresh(accountKey = selectedCredentialKey.value): Promise<void> {
-  await refreshCredentialOptions()
   const key = normalizeCredentialKey(accountKey)
-  await applyCredentialKey(key, true)
+  const request = startCredentialSelection(props.automationId, key)
+  await refreshCredentialOptions(false, request)
+  if (!isCredentialRequestCurrent(request)) return
+  await applyCredentialKey(key, true, request)
 }
 
 async function resolveCredentials(): Promise<ResolvedProfile> {
   const key = selectedCredentialKey.value
-  const cache = getCache()
+  const automationId = props.automationId
+  const request = beginCredentialRequest(automationId, key)
+  const cache = getCache(automationId)
   const cached = cache.resolvedByKey.get(key)
   if (cached) {
-    applyResolvedCredential(key, cached)
+    assertCredentialRequestCurrent(request)
+    applyResolvedCredential(request, cached)
     return { username: formatUsername(cached.username), password: cached.password, accountKey: key }
-  }
-
-  const local = readLocalCredential(props.automationId, key)
-  if (local) {
-    const resolved = buildResolvedCredential(local)
-    cache.resolvedByKey.set(key, resolved)
-    applyResolvedCredential(key, resolved)
-    return { username: formatUsername(local.username), password: local.password, accountKey: key }
   }
 
   let publicCredentials = cache.credentialsByKey.get(key)
   if (!publicCredentials) {
-    try {
-      publicCredentials = await fetchExecutorCredentials(props.automationId, key)
-      cache.credentialsByKey.set(key, publicCredentials)
-    } catch (error) {
-      const fallback = readLocalCredential(props.automationId, key)
-      if (fallback) {
-        const resolved = buildResolvedCredential(fallback)
-        cache.resolvedByKey.set(key, resolved)
-        applyResolvedCredential(key, resolved)
-        return { username: formatUsername(fallback.username), password: fallback.password, accountKey: key }
-      }
-      throw error
-    }
+    publicCredentials = await fetchExecutorCredentials(automationId, key)
+    assertCredentialRequestCurrent(request)
+    cache.credentialsByKey.set(key, publicCredentials)
   }
+  assertCredentialRequestCurrent(request)
   if (!publicCredentials.hasStoredCredentials) {
     throw new Error(text('请先新增并保存 Infor Nexus 登录账号密码。'))
   }
 
-  const resolved = await resolveAutomationCredentials(props.automationId, key)
+  const resolved = await resolveAutomationCredentials(automationId, key)
+  assertCredentialRequestCurrent(request)
   cache.resolvedByKey.set(key, resolved)
-  saveLocalCredential(props.automationId, key, resolved.username, resolved.password)
-  applyResolvedCredential(key, resolved)
+  applyResolvedCredential(request, resolved)
   return { username: formatUsername(resolved.username), password: resolved.password, accountKey: key }
 }
 
@@ -290,17 +287,13 @@ function closeMenuOnOutsideClick(event: MouseEvent): void {
 function selectCredentialOption(accountKey: string): void {
   const key = normalizeCredentialKey(accountKey)
   menuOpen.value = false
-  selectedCredentialKey.value = key
-  emit('update:selectedKey', key)
-
+  const request = startCredentialSelection(props.automationId, key)
   const option = credentialOptions.value.find((item) => normalizeCredentialKey(item.accountKey) === key)
   if (option?.username) {
     emit('update:username', formatUsername(option.username))
   }
-  const cached = getCache().resolvedByKey.get(key)
-  emit('update:password', cached?.password || '')
   emitState(option?.username || '')
-  void applyCredentialKey(key, false)
+  void applyCredentialKey(key, false, request)
 }
 
 function openAddProfile(): void {
@@ -327,6 +320,8 @@ function openEditProfile(): void {
 function cancelEditor(): void {
   if (saving.value) return
   editorOpen.value = false
+  draftPassword.value = ''
+  showDraftPassword.value = false
 }
 
 async function saveEditor(): Promise<void> {
@@ -342,45 +337,47 @@ async function saveEditor(): Promise<void> {
     return
   }
 
+  const automationId = props.automationId
+  credentialRequestGeneration += 1
   saving.value = true
   try {
-    const cache = getCache()
-    saveLocalCredential(props.automationId, accountKey, username, password)
-    let saved: ExecutorCredentials
-    try {
-      saved = await saveExecutorCredentials(props.automationId, username, password, accountKey)
-    } catch (error) {
-      saved = {
-        ok: true,
-        hasStoredCredentials: true,
-        username,
-        automationId: props.automationId,
-        accountKey,
-      }
-      emit('notice', {
-        tone: 'warning',
-        message: readErrorMessage(error, '已保存到本机，后端暂时无法同步。'),
-      })
+    const saved = await saveExecutorCredentials(automationId, username, password, accountKey)
+    if (!saved.ok || !saved.hasStoredCredentials) {
+      throw new Error(text('后端未确认账号档案保存成功。'))
     }
+    const cache = getCache(automationId)
     cache.credentialsByKey.set(accountKey, saved)
-    cache.resolvedByKey.set(accountKey, {
+    const resolved: ResolvedAutomationCredentials = {
       ok: true,
-      automationId: props.automationId,
+      automationId,
       accountKey,
       username,
       password,
+    }
+    cache.resolvedByKey.set(accountKey, resolved)
+    upsertCredentialOption(cache, {
+      automationId,
+      accountKey,
+      hasStoredCredentials: true,
+      username,
+      createdAt: saved.createdAt,
+      updatedAt: saved.updatedAt,
     })
-    await refreshCredentialOptions(true)
-    selectedCredentialKey.value = accountKey
-    currentCredentials.value = saved
-    emit('update:selectedKey', accountKey)
-    emit('update:username', username)
-    emit('update:password', password)
-    emitState(username)
+
+    if (props.automationId !== automationId) return
     editorOpen.value = false
+    draftPassword.value = ''
+    showDraftPassword.value = false
     emit('notice', { tone: 'success', message: text('已保存账号档案。') })
+
+    const request = startCredentialSelection(automationId, accountKey)
+    await refreshCredentialOptions(true, request)
+    if (!isCredentialRequestCurrent(request)) return
+    applyResolvedCredential(request, resolved)
   } catch (error) {
-    emit('notice', { tone: 'error', message: readErrorMessage(error, text('保存账号档案失败。')) })
+    if (props.automationId === automationId) {
+      emit('notice', { tone: 'error', message: readErrorMessage(error, text('保存账号档案失败。')) })
+    }
   } finally {
     saving.value = false
   }
@@ -405,44 +402,63 @@ function confirmDelete(): void {
 async function deleteProfile(accountKey: string): Promise<void> {
   if (clearing.value) return
   const key = normalizeCredentialKey(accountKey)
+  const automationId = props.automationId
+  credentialRequestGeneration += 1
   clearing.value = true
   try {
-    removeLocalCredential(props.automationId, key)
-    await clearExecutorCredentials(props.automationId, key).catch(() => null)
-    const cache = getCache()
+    const cleared = await clearExecutorCredentials(automationId, key)
+    if (!cleared.ok || cleared.hasStoredCredentials) {
+      throw new Error(text('后端未确认账号档案删除成功。'))
+    }
+    const cache = getCache(automationId)
     cache.credentialsByKey.delete(key)
     cache.resolvedByKey.delete(key)
-    await refreshCredentialOptions(true)
-    pendingDeleteKey.value = ''
-    if (selectedCredentialKey.value === key) {
-      const nextKey = normalizeCredentialKey(credentialOptions.value[0]?.accountKey || 'default')
-      await applyCredentialKey(nextKey, false)
+    if (cache.options) {
+      cache.options = cache.options.filter((option) => normalizeCredentialKey(option.accountKey) !== key)
     }
-    emit('notice', { tone: 'info', message: text('已删除账号档案。') })
+
+    if (props.automationId !== automationId) return
+    pendingDeleteKey.value = ''
+    const deletedWasSelected = selectedCredentialKey.value === key
+    credentialOptions.value = credentialOptions.value.filter((option) => normalizeCredentialKey(option.accountKey) !== key)
+    if (deletedWasSelected) {
+      currentCredentials.value = null
+      emit('update:password', '')
+    }
+
+    const refreshRequest = beginCredentialRequest(automationId, selectedCredentialKey.value)
+    const options = await refreshCredentialOptions(true, refreshRequest)
+    if (!isCredentialRequestCurrent(refreshRequest)) return
+    if (deletedWasSelected) {
+      const nextKey = normalizeCredentialKey(options[0]?.accountKey || 'default')
+      const applyRequest = startCredentialSelection(automationId, nextKey)
+      await applyCredentialKey(nextKey, false, applyRequest)
+    }
+    if (props.automationId === automationId) {
+      emit('notice', { tone: 'info', message: text('已删除账号档案。') })
+    }
   } catch (error) {
-    emit('notice', { tone: 'error', message: readErrorMessage(error, text('删除账号档案失败。')) })
+    if (props.automationId === automationId) {
+      emit('notice', { tone: 'error', message: readErrorMessage(error, text('删除账号档案失败。')) })
+    }
   } finally {
     clearing.value = false
   }
 }
 
-async function applyCredentialKey(accountKey: string, allowFallback: boolean): Promise<void> {
+async function applyCredentialKey(
+  accountKey: string,
+  allowFallback: boolean,
+  request?: CredentialRequestSnapshot,
+): Promise<void> {
   const key = normalizeCredentialKey(accountKey)
-  selectedCredentialKey.value = key
-  emit('update:selectedKey', key)
+  const activeRequest = request || startCredentialSelection(props.automationId, key)
+  if (!isCredentialRequestCurrent(activeRequest)) return
 
-  const cache = getCache()
+  const cache = getCache(activeRequest.automationId)
   const cachedResolved = cache.resolvedByKey.get(key)
   if (cachedResolved) {
-    applyResolvedCredential(key, cachedResolved)
-    return
-  }
-
-  const local = readLocalCredential(props.automationId, key)
-  if (local) {
-    const resolved = buildResolvedCredential(local)
-    cache.resolvedByKey.set(key, resolved)
-    applyResolvedCredential(key, resolved)
+    applyResolvedCredential(activeRequest, cachedResolved)
     return
   }
 
@@ -456,9 +472,11 @@ async function applyCredentialKey(accountKey: string, allowFallback: boolean): P
   try {
     let publicCredentials = cache.credentialsByKey.get(key)
     if (!publicCredentials) {
-      publicCredentials = await fetchExecutorCredentials(props.automationId, key)
+      publicCredentials = await fetchExecutorCredentials(activeRequest.automationId, key)
+      if (!isCredentialRequestCurrent(activeRequest)) return
       cache.credentialsByKey.set(key, publicCredentials)
     }
+    if (!isCredentialRequestCurrent(activeRequest)) return
     currentCredentials.value = publicCredentials
 
     if (publicCredentials.hasStoredCredentials) {
@@ -472,7 +490,8 @@ async function applyCredentialKey(accountKey: string, allowFallback: boolean): P
     if (allowFallback && credentialOptions.value.length > 0) {
       const nextKey = normalizeCredentialKey(credentialOptions.value[0]?.accountKey)
       if (nextKey !== key) {
-        await applyCredentialKey(nextKey, false)
+        const fallbackRequest = startCredentialSelection(activeRequest.automationId, nextKey)
+        await applyCredentialKey(nextKey, false, fallbackRequest)
         return
       }
     }
@@ -480,17 +499,12 @@ async function applyCredentialKey(accountKey: string, allowFallback: boolean): P
     emit('update:password', '')
     emitState('')
   } catch {
-    const fallback = readLocalCredential(props.automationId, key)
-    if (fallback) {
-      const resolved = buildResolvedCredential(fallback)
-      cache.resolvedByKey.set(key, resolved)
-      applyResolvedCredential(key, resolved)
-      return
-    }
+    if (!isCredentialRequestCurrent(activeRequest)) return
     if (allowFallback && credentialOptions.value.length > 0) {
       const nextKey = normalizeCredentialKey(credentialOptions.value[0]?.accountKey)
       if (nextKey !== key) {
-        await applyCredentialKey(nextKey, false)
+        const fallbackRequest = startCredentialSelection(activeRequest.automationId, nextKey)
+        await applyCredentialKey(nextKey, false, fallbackRequest)
         return
       }
     }
@@ -500,35 +514,52 @@ async function applyCredentialKey(accountKey: string, allowFallback: boolean): P
   }
 }
 
-function applyResolvedCredential(accountKey: string, resolved: ResolvedAutomationCredentials): void {
+function applyResolvedCredential(
+  request: CredentialRequestSnapshot,
+  resolved: ResolvedAutomationCredentials,
+): boolean {
+  if (!isCredentialRequestCurrent(request)) return false
   const username = formatUsername(resolved.username)
-  selectedCredentialKey.value = normalizeCredentialKey(accountKey)
   currentCredentials.value = {
     ok: true,
     hasStoredCredentials: true,
     username,
-    automationId: resolved.automationId,
-    accountKey,
+    automationId: request.automationId,
+    accountKey: request.accountKey,
   }
-  emit('update:selectedKey', selectedCredentialKey.value)
+  emit('update:selectedKey', request.accountKey)
   emit('update:username', username)
   emit('update:password', resolved.password)
   emitState(username)
-  saveLocalCredential(props.automationId, selectedCredentialKey.value, username, resolved.password)
+  return true
 }
 
-async function refreshCredentialOptions(force = false): Promise<void> {
-  const cache = getCache()
+async function refreshCredentialOptions(
+  force: boolean,
+  request: CredentialRequestSnapshot,
+): Promise<ExecutorCredentialOption[]> {
+  const cache = getCache(request.automationId)
   if (!force && cache.options) {
-    credentialOptions.value = mergeLocalCredentialOptions(cache.options)
-    return
+    const cachedOptions = normalizeCredentialOptions(cache.options)
+    if (isCredentialRequestCurrent(request)) {
+      credentialOptions.value = cachedOptions
+    }
+    return cachedOptions
   }
 
   try {
-    credentialOptions.value = mergeLocalCredentialOptions(await fetchExecutorCredentialOptions(props.automationId))
-    cache.options = credentialOptions.value
+    const options = normalizeCredentialOptions(await fetchExecutorCredentialOptions(request.automationId))
+    if (isCredentialRequestCurrent(request)) {
+      cache.options = options
+      credentialOptions.value = options
+    }
+    return options
   } catch {
-    credentialOptions.value = mergeLocalCredentialOptions(cache.options || [])
+    const cachedOptions = normalizeCredentialOptions(cache.options || [])
+    if (isCredentialRequestCurrent(request)) {
+      credentialOptions.value = cachedOptions
+    }
+    return cachedOptions
   }
 }
 
@@ -540,8 +571,8 @@ function emitState(username: string): void {
   })
 }
 
-function getCache(): ProfileCache {
-  const key = props.automationId || 'default'
+function getCache(automationId = props.automationId): ProfileCache {
+  const key = automationId || 'default'
   let cache = profileCaches.get(key)
   if (!cache) {
     cache = {
@@ -571,90 +602,61 @@ function readErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback
 }
 
-function buildResolvedCredential(record: LocalCredentialRecord): ResolvedAutomationCredentials {
+function beginCredentialRequest(automationId: string, accountKey: string): CredentialRequestSnapshot {
+  credentialRequestGeneration += 1
   return {
-    ok: true,
-    automationId: record.automationId,
-    accountKey: record.accountKey,
-    username: record.username,
-    password: record.password,
+    generation: credentialRequestGeneration,
+    automationId,
+    accountKey: normalizeCredentialKey(accountKey),
   }
 }
 
-function mergeLocalCredentialOptions(remoteOptions: ExecutorCredentialOption[]): ExecutorCredentialOption[] {
+function startCredentialSelection(automationId: string, accountKey: string): CredentialRequestSnapshot {
+  const key = normalizeCredentialKey(accountKey)
+  selectedCredentialKey.value = key
+  currentCredentials.value = null
+  emit('update:selectedKey', key)
+  emit('update:password', '')
+  return beginCredentialRequest(automationId, key)
+}
+
+function isCredentialRequestCurrent(request: CredentialRequestSnapshot): boolean {
+  return request.generation === credentialRequestGeneration
+    && request.automationId === props.automationId
+    && request.accountKey === selectedCredentialKey.value
+}
+
+function assertCredentialRequestCurrent(request: CredentialRequestSnapshot): void {
+  if (!isCredentialRequestCurrent(request)) {
+    throw new Error(text('账号已切换，请重新执行。'))
+  }
+}
+
+function normalizeCredentialOptions(remoteOptions: ExecutorCredentialOption[]): ExecutorCredentialOption[] {
   const byKey = new Map<string, ExecutorCredentialOption>()
   for (const option of remoteOptions) {
     const key = normalizeCredentialKey(option.accountKey)
     byKey.set(key, { ...option, accountKey: key })
   }
-  for (const local of listLocalCredentials(props.automationId)) {
-    const key = normalizeCredentialKey(local.accountKey)
-    const existing = byKey.get(key)
-    byKey.set(key, {
-      ...existing,
-      automationId: existing?.automationId || props.automationId,
-      accountKey: key,
-      hasStoredCredentials: true,
-      username: local.username || existing?.username || '',
-      createdAt: existing?.createdAt,
-      updatedAt: local.updatedAt || existing?.updatedAt,
-    })
-  }
   return Array.from(byKey.values())
 }
 
-function saveLocalCredential(automationId: string, accountKey: string, username: string, password: string): void {
-  if (typeof window === 'undefined' || !automationId || !username || !password) return
-  const key = normalizeCredentialKey(accountKey)
-  const store = readLocalCredentialStore()
-  store[automationId] = store[automationId] || {}
-  store[automationId][key] = {
-    automationId,
-    accountKey: key,
-    username: formatUsername(username),
-    password,
-    updatedAt: new Date().toISOString(),
-  }
-  writeLocalCredentialStore(store)
+function upsertCredentialOption(cache: ProfileCache, option: ExecutorCredentialOption): void {
+  const options = normalizeCredentialOptions(cache.options || [])
+  const key = normalizeCredentialKey(option.accountKey)
+  const index = options.findIndex((item) => normalizeCredentialKey(item.accountKey) === key)
+  const normalized = { ...option, accountKey: key }
+  if (index >= 0) options[index] = normalized
+  else options.push(normalized)
+  cache.options = options
 }
 
-function removeLocalCredential(automationId: string, accountKey: string): void {
-  if (typeof window === 'undefined' || !automationId) return
-  const store = readLocalCredentialStore()
-  const group = store[automationId]
-  if (!group) return
-  delete group[normalizeCredentialKey(accountKey)]
-  writeLocalCredentialStore(store)
-}
-
-function readLocalCredential(automationId: string, accountKey: string): LocalCredentialRecord | null {
-  if (!automationId) return null
-  return readLocalCredentialStore()[automationId]?.[normalizeCredentialKey(accountKey)] || null
-}
-
-function listLocalCredentials(automationId: string): LocalCredentialRecord[] {
-  if (!automationId) return []
-  return Object.values(readLocalCredentialStore()[automationId] || {})
-}
-
-function readLocalCredentialStore(): LocalCredentialStore {
-  if (typeof window === 'undefined') return {}
-  try {
-    const raw = window.localStorage.getItem(LOCAL_CREDENTIALS_STORAGE_KEY)
-    if (!raw) return {}
-    const parsed = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' ? parsed as LocalCredentialStore : {}
-  } catch {
-    return {}
-  }
-}
-
-function writeLocalCredentialStore(store: LocalCredentialStore): void {
+function clearLegacyLocalCredentialStore(): void {
   if (typeof window === 'undefined') return
   try {
-    window.localStorage.setItem(LOCAL_CREDENTIALS_STORAGE_KEY, JSON.stringify(store))
+    window.localStorage.removeItem(LOCAL_CREDENTIALS_STORAGE_KEY)
   } catch {
-    // Local credential cache is best-effort; backend storage remains the shared source.
+    // Some locked-down browser environments deny storage access; no credential fallback is used.
   }
 }
 

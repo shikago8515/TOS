@@ -459,6 +459,9 @@ const staticTextTranslations: Record<string, string> = {
   '删除中...': 'Deleting...',
   '已保存账号档案。': 'Account profile saved.',
   '已删除账号档案。': 'Account profile deleted.',
+  '后端未确认账号档案保存成功。': 'The backend did not confirm that the account profile was saved.',
+  '后端未确认账号档案删除成功。': 'The backend did not confirm that the account profile was deleted.',
+  '账号已切换，请重新执行。': 'The account changed. Run the operation again.',
   '保存账号档案失败。': 'Failed to save account profile.',
   '删除账号档案失败。': 'Failed to delete account profile.',
   '保存到远程数据库后，可在账号档案中直接选择使用。':

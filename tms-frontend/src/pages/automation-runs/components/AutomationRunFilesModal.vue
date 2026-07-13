@@ -30,6 +30,16 @@
                 <AppIcon name="download" />
                 {{ text('全量下载') }}
               </button>
+              <button
+                v-if="extraActionLabel"
+                class="arf-btn"
+                type="button"
+                :disabled="loading || downloading || extraActionDisabled || extraActionLoading"
+                @click="emit('extraAction')"
+              >
+                <AppIcon :name="extraActionLoading ? 'loader' : 'refresh-cw'" :class="{ 'arf-spin': extraActionLoading }" />
+                {{ extraActionLabel }}
+              </button>
             </div>
 
             <div v-if="loading" class="arf-empty arf-empty--loading">
@@ -77,13 +87,20 @@ const props = withDefaults(defineProps<{
   files: AutomationRunFileRecord[]
   loading?: boolean
   backendTarget?: BackendTarget
+  extraActionLabel?: string
+  extraActionDisabled?: boolean
+  extraActionLoading?: boolean
 }>(), {
   backendTarget: 'default',
   loading: false,
+  extraActionLabel: '',
+  extraActionDisabled: false,
+  extraActionLoading: false,
 })
 
 const emit = defineEmits<{
   close: []
+  extraAction: []
 }>()
 
 const { isEnglish, text } = useAppLanguage()

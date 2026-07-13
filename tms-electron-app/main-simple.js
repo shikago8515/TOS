@@ -1215,10 +1215,6 @@ async function launchCoreAutomationApp(appId, options = {}) {
   const result = await automationLauncherCore.launchAutomationApp(appId, {
     ...getCoreAutomationOptions(),
     forceUpdate: Boolean(launchOptions.forceUpdate),
-    automationModuleManifestUrl: typeof launchOptions.automationModuleManifestUrl === 'string'
-      && launchOptions.automationModuleManifestUrl.trim()
-      ? launchOptions.automationModuleManifestUrl.trim()
-      : undefined,
   });
   if (!result.success && /^Unknown automation app:/i.test(String(result.error || ''))) {
     const registry = loadAutomationAppRegistry();
@@ -2068,7 +2064,9 @@ function registerIpcHandlers() {
     if (typeof appId !== 'string' || !appId) {
       return { success: false, error: 'Invalid automation app id' };
     }
-    const launchOptions = options && typeof options === 'object' ? options : {};
+    const launchOptions = {
+      forceUpdate: Boolean(options && typeof options === 'object' && options.forceUpdate),
+    };
     writeDiagnosticEvent('web-automation', 'launch-start', { appId, forceUpdate: Boolean(launchOptions.forceUpdate) });
     const result = await launchCoreAutomationApp(appId, launchOptions);
     writeDiagnosticEvent('web-automation', result.success ? 'launch-success' : 'launch-failure', { appId, forceUpdate: Boolean(launchOptions.forceUpdate), result });

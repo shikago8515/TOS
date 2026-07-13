@@ -20,6 +20,8 @@ from pydantic import BaseModel, Field
 
 from utils.credential_crypto import decrypt_secret, encrypt_secret
 from utils.minio_storage import (
+    ArtifactDownloadTooLargeError,
+    ArtifactUrlRejectedError,
     build_object_key,
     download_url_bytes,
     get_minio_bucket,
@@ -1622,6 +1624,8 @@ def _try_store_remote_result_file(
 ) -> dict[str, Any] | None:
     try:
         return _store_remote_result_file(run_id, automation_id, file_payload)
+    except HTTPException:
+        raise
     except Exception:
         logger.exception("Failed to store automation run remote result file.")
         warnings.append("File storage is unavailable; run result was kept without one attached file.")
@@ -1786,10 +1790,18 @@ def _store_remote_result_file(run_id: str, automation_id: str, file_payload: Run
     if file_payload.contentBase64:
         return _store_result_file_content(run_id, automation_id, file_payload)
 
-    if not file_payload.url.lower().startswith(("http://127.0.0.1:", "http://localhost:")):
-        raise HTTPException(status_code=400, detail="Only local executor artifact URLs can be stored.")
-
-    content, detected_content_type = download_url_bytes(file_payload.url)
+    try:
+        content, detected_content_type = download_url_bytes(file_payload.url)
+    except ArtifactDownloadTooLargeError as exc:
+        raise HTTPException(
+            status_code=413,
+            detail="Automation result file exceeds the configured size limit.",
+        ) from exc
+    except ArtifactUrlRejectedError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="Only direct local executor artifact URLs are allowed.",
+        ) from exc
     filename = sanitize_object_segment(file_payload.fileName or file_payload.url.split("/")[-1] or "result-file")
     content_type = file_payload.contentType or detected_content_type or "application/octet-stream"
     if automation_id == TICKET_OWNER_AUTOMATION_ID:

@@ -442,6 +442,7 @@ async function launchAutomationAppUnlocked(appId, options) {
   const env = {
     ...process.env,
     ...(options.baseEnv || {}),
+    TMS_PLAYWRIGHT_HOST: resolvePlaywrightHost(options),
     TMS_PLAYWRIGHT_PORT: String(automationApp.port),
     TMS_PLAYWRIGHT_DATA_DIR: dataDir,
     TMS_AUTOMATION_APP_ROOT: options.automationAppRoot,
@@ -1134,6 +1135,7 @@ function shouldInstallRemoteModule(remoteModule, selectedApp, options = {}) {
 }
 
 async function installAutomationModule(remoteModule, options) {
+  const expectedSha256 = requireValidPackageSha256(remoteModule)
   const userDataDir = resolveUserDataDir(options)
   const moduleCacheRoot = getAutomationModuleCacheRoot(userDataDir)
   const moduleDir = path.join(moduleCacheRoot, sanitizePathSegment(remoteModule.id))
@@ -1146,7 +1148,7 @@ async function installAutomationModule(remoteModule, options) {
   const existingMetadata = readJsonFile(metadataPath)
   if (
     fs.existsSync(entryPath)
-    && (!remoteModule.packageSha256 || String(existingMetadata.sha256 || '').toLowerCase() === remoteModule.packageSha256)
+    && normalizePackageSha(existingMetadata.sha256) === expectedSha256
   ) {
     writeCurrentModuleMetadata(moduleDir, remoteModule, versionSegment)
     return buildAutomationAppRuntime(
@@ -1167,11 +1169,9 @@ async function installAutomationModule(remoteModule, options) {
   await fs.promises.mkdir(tempRoot, { recursive: true })
   try {
     await downloadFile(remoteModule.packageUrl, tempZipPath)
-    if (remoteModule.packageSha256) {
-      const actualSha256 = await hashFile(tempZipPath)
-      if (actualSha256.toLowerCase() !== remoteModule.packageSha256) {
-        throw new Error(`Automation module checksum mismatch for ${remoteModule.id}.`)
-      }
+    const actualSha256 = await hashFile(tempZipPath)
+    if (actualSha256.toLowerCase() !== expectedSha256) {
+      throw new Error(`Automation module checksum mismatch for ${remoteModule.id}.`)
     }
 
     await fs.promises.mkdir(extractDir, { recursive: true })
@@ -1244,6 +1244,22 @@ function chooseNewestAutomationApp(bundled, cached) {
 
 function normalizePackageSha(value) {
   return String(value || '').trim().toLowerCase()
+}
+
+function isValidPackageSha256(value) {
+  return /^[a-f0-9]{64}$/.test(normalizePackageSha(value))
+}
+
+function resolvePlaywrightHost(options = {}, environment = process.env) {
+  return String(options.baseEnv?.TMS_PLAYWRIGHT_HOST || environment.TMS_PLAYWRIGHT_HOST || '127.0.0.1')
+}
+
+function requireValidPackageSha256(remoteModule = {}) {
+  const packageSha256 = normalizePackageSha(remoteModule.packageSha256)
+  if (!isValidPackageSha256(packageSha256)) {
+    throw new Error(`Automation module ${remoteModule.id || 'unknown'} is missing a valid 64-character SHA-256 checksum.`)
+  }
+  return packageSha256
 }
 
 function buildAutomationAppRuntime(automationApp, baseDir, source, extra = {}) {
@@ -1545,6 +1561,7 @@ module.exports = {
   getAutomationModuleCacheRoot,
   isRunningAutomationAppOutdated,
   isAutomationAppBusy,
+  isValidPackageSha256,
   launchAutomationApp,
   loadAutomationAppRegistry,
   requestAutomationAppHealth,
@@ -1553,6 +1570,7 @@ module.exports = {
   requestJsonWithBody,
   resolveAutomationAppRuntime,
   resolveAutomationModuleManifestUrl,
+  resolvePlaywrightHost,
   resolveUserDataDir,
   shouldAutoStopUnmanagedAutomationApp,
   shouldReuseRunningAutomationApp,

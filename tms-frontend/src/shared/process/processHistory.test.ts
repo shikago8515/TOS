@@ -322,6 +322,7 @@ describe('processHistory', () => {
       expect(result.records[0].inputFiles).toEqual(['remote-source.xlsx'])
       expect(result.records[0].summary).toEqual([{ label: 'Rows', value: '20' }])
       expect(result.records[0].resultFile?.filename).toBe('remote-archive.xlsx')
+      expect(result.records[0].resultDownloadBackendTarget).toBe('remote')
       expect(result.records[1].outputFile ?? '').toBe('')
       expect(result.records[1].inputFiles).toEqual([])
       expect(result.records[1].summary).toEqual([])
@@ -390,6 +391,7 @@ describe('processHistory', () => {
 
       expect(records).toHaveLength(1)
       expect(records[0].personId).toBe('jane')
+      expect(records[0].resultDownloadBackendTarget).toBe('remote')
       expect(requests[0]).toEqual({
         method: 'GET',
         url: 'https://ai.tomwell.net:56130/tos/desktop-api/api/process-history/records?moduleIds=jane-bom-compare&personId=jane&createdFrom=2026-06-01T00%3A00%3A00.000Z&createdTo=2026-07-01T00%3A00%3A00.000Z&downloadableOnly=true&page=2&limit=30',

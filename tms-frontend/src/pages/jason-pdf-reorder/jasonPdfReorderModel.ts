@@ -231,7 +231,14 @@ function escapeRegex(value: string): string {
 }
 
 function csvCell(value: unknown): string {
-  return `"${String(value ?? '').replace(/"/g, '""')}"`
+  const rawValue = String(value ?? '')
+  const firstVisibleValue = rawValue.replace(/^[\t\r\n ]+/, '')
+  // PDF 文本属于外部输入。Excel 打开 CSV 时会执行 =、+、-、@ 开头的
+  // 单元格公式，因此先加文本前缀，再做标准 CSV 引号转义。
+  const safeValue = /^[=+\-@]/.test(firstVisibleValue)
+    ? `'${rawValue}`
+    : rawValue
+  return `"${safeValue.replace(/"/g, '""')}"`
 }
 
 function escapeHtml(value: string): string {

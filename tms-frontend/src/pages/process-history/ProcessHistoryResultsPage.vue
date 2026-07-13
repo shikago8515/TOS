@@ -207,11 +207,15 @@ onMounted(() => {
   void loadRecords()
 })
 
+let recordsRequestSequence = 0
+
 async function loadRecords(): Promise<void> {
+  const requestSequence = ++recordsRequestSequence
   if (!person.value) {
     records.value = []
     pagination.total = 0
     errorMessage.value = '未知人员历史页'
+    loading.value = false
     return
   }
 
@@ -231,6 +235,8 @@ async function loadRecords(): Promise<void> {
       pageSize: pagination.pageSize,
       backendTarget: 'remote',
     })
+    if (requestSequence !== recordsRequestSequence) return
+
     const downloadableRecords = filterDownloadableProcessRecords(payload.records)
     const hiddenRecordCount = payload.records.length - downloadableRecords.length
     const localDownloadableRecords = filterLocalDownloadableProcessRecords(
@@ -251,6 +257,8 @@ async function loadRecords(): Promise<void> {
       total: Math.max(records.value.length, payload.pagination.total - hiddenRecordCount),
     })
   } catch (error) {
+    if (requestSequence !== recordsRequestSequence) return
+
     const fallbackRecords = filterLocalDownloadableProcessRecords(
       collectLocalPersonRecords(),
       {
@@ -268,7 +276,9 @@ async function loadRecords(): Promise<void> {
       pagination.page * pagination.pageSize,
     )
   } finally {
-    loading.value = false
+    if (requestSequence === recordsRequestSequence) {
+      loading.value = false
+    }
   }
 }
 

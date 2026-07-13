@@ -18,7 +18,7 @@ const xinlongtaiShippingSource = readWorkspaceSource('../xinlongtai-shipping-aut
 const infornexusAutoAddSource = readWorkspaceSource('../infornexus-auto-add/components/InfornexusAutoAddWorkspace.vue')
 
 function readWorkspaceSource(relativePath: string): string {
-  return readFileSync(fileURLToPath(new URL(relativePath, import.meta.url)), 'utf8')
+  return readFileSync(fileURLToPath(new URL(relativePath, import.meta.url)), 'utf8').replace(/\r\n/g, '\n')
 }
 
 describe('AutomationCredentialsPanel source integration', () => {
@@ -101,5 +101,49 @@ describe('AutomationCredentialsPanel source integration', () => {
     expect(applyEnd).toBeGreaterThan(applyStart)
     const applyCredentialKeySource = accountProfileManagerSource.slice(applyStart, applyEnd)
     expect(applyCredentialKeySource).not.toContain('resolveAutomationCredentials')
+  })
+
+  it('removes the legacy browser credential cache without persisting credentials locally', () => {
+    expect(accountProfileManagerSource).toContain("const LOCAL_CREDENTIALS_STORAGE_KEY = 'tos.webAutomation.localCredentials.v1'")
+    expect(accountProfileManagerSource).toContain('clearLegacyLocalCredentialStore()')
+    expect(accountProfileManagerSource).toContain('window.localStorage.removeItem(LOCAL_CREDENTIALS_STORAGE_KEY)')
+    expect(accountProfileManagerSource).not.toContain('window.localStorage.getItem')
+    expect(accountProfileManagerSource).not.toContain('window.localStorage.setItem')
+    expect(accountProfileManagerSource).not.toContain('LocalCredentialRecord')
+    expect(accountProfileManagerSource).not.toContain('readLocalCredential')
+    expect(accountProfileManagerSource).not.toContain('saveLocalCredential')
+  })
+
+  it('requires backend save and delete success instead of reporting local-only success', () => {
+    const saveStart = accountProfileManagerSource.indexOf('async function saveEditor')
+    const saveEnd = accountProfileManagerSource.indexOf('function openDelete')
+    const deleteStart = accountProfileManagerSource.indexOf('async function deleteProfile')
+    const deleteEnd = accountProfileManagerSource.indexOf('async function applyCredentialKey')
+    const saveSource = accountProfileManagerSource.slice(saveStart, saveEnd)
+    const deleteSource = accountProfileManagerSource.slice(deleteStart, deleteEnd)
+
+    expect(saveSource).toContain('const saved = await saveExecutorCredentials')
+    expect(saveSource).not.toContain('已保存到本机')
+    expect(saveSource).not.toContain('saved = {')
+    expect(deleteSource).toContain('await clearExecutorCredentials(automationId, key)')
+    expect(deleteSource).not.toContain('.catch(() => null)')
+  })
+
+  it('guards account option, apply, and resolve responses with generation snapshots', () => {
+    const refreshStart = accountProfileManagerSource.indexOf('async function refresh(')
+    const resolveStart = accountProfileManagerSource.indexOf('async function resolveCredentials')
+    const applyStart = accountProfileManagerSource.indexOf('async function applyCredentialKey')
+    const applyEnd = accountProfileManagerSource.indexOf('function applyResolvedCredential')
+    const optionsStart = accountProfileManagerSource.indexOf('async function refreshCredentialOptions')
+    const optionsEnd = accountProfileManagerSource.indexOf('function emitState')
+
+    expect(accountProfileManagerSource).toContain('type CredentialRequestSnapshot')
+    expect(accountProfileManagerSource).toContain('generation: number')
+    expect(accountProfileManagerSource).toContain('function isCredentialRequestCurrent')
+    expect(accountProfileManagerSource.slice(refreshStart, resolveStart)).toContain('isCredentialRequestCurrent(request)')
+    expect(accountProfileManagerSource.slice(resolveStart, applyStart)).toContain('assertCredentialRequestCurrent(request)')
+    expect(accountProfileManagerSource.slice(applyStart, applyEnd)).toContain('isCredentialRequestCurrent(activeRequest)')
+    expect(accountProfileManagerSource.slice(optionsStart, optionsEnd)).toContain('isCredentialRequestCurrent(request)')
+    expect(accountProfileManagerSource.slice(optionsStart, optionsEnd)).toContain('if (isCredentialRequestCurrent(request)) {\n      cache.options = options')
   })
 })

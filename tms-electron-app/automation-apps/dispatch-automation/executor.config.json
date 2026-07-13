@@ -1,5 +1,5 @@
 {
-  "host": "0.0.0.0",
+  "host": "127.0.0.1",
   "port": 3003,
   "token": "local-dispatch-automation-3b34a1f7d8c24e2f91a66d0b5ce74f12",
   "loginUrl": "https://network.infornexus.com",

@@ -141,16 +141,9 @@ const server = http.createServer(async (req, res) => {
       const requestBody = await readJsonBody(req)
       const forceUpdate = readBooleanParam(requestUrl.searchParams.get('forceUpdate'))
         || readBooleanParam(requestBody.forceUpdate)
-      const requestAutomationModuleManifestUrl = readAutomationModuleManifestUrl(
-        requestUrl.searchParams.get('automationModuleManifestUrl')
-        || requestUrl.searchParams.get('manifestUrl')
-        || requestBody.automationModuleManifestUrl
-        || requestBody.manifestUrl,
-      )
       const result = await runAutomationModuleSync({
         reason: 'manual',
         forceUpdate,
-        automationModuleManifestUrl: requestAutomationModuleManifestUrl,
       })
       sendJson(res, result.ok === false ? 502 : 200, result)
       return
@@ -198,14 +191,6 @@ const server = http.createServer(async (req, res) => {
       const action = appRouteMatch[2]
       const requestBody = action === 'start' ? await readJsonBody(req) : {}
       const requestedForceUpdate = readBooleanParam(requestUrl.searchParams.get('forceUpdate')) || readBooleanParam(requestBody.forceUpdate)
-      const requestAutomationModuleManifestUrl = action === 'start'
-        ? readAutomationModuleManifestUrl(
-          requestUrl.searchParams.get('automationModuleManifestUrl')
-          || requestUrl.searchParams.get('manifestUrl')
-          || requestBody.automationModuleManifestUrl
-          || requestBody.manifestUrl,
-        )
-        : ''
       const selectedApp = action === 'start' ? getAutomationAppById(appId, sharedOptions) : null
       const runningHealth = selectedApp
         ? await requestAutomationAppHealthPayload(selectedApp, 700)
@@ -216,7 +201,6 @@ const server = http.createServer(async (req, res) => {
         ? await launchAutomationApp(appId, {
           ...sharedOptions,
           forceUpdate,
-          automationModuleManifestUrl: requestAutomationModuleManifestUrl || sharedOptions.automationModuleManifestUrl,
         })
         : stopAutomationApp(appId, sharedOptions)
       if (action === 'start' && result && result.updatePending) {
@@ -303,7 +287,7 @@ async function runAutomationModuleSync(options = {}) {
     const result = await syncAutomationModules({
       ...sharedOptions,
       forceUpdate: Boolean(options.forceUpdate),
-      automationModuleManifestUrl: options.automationModuleManifestUrl || sharedOptions.automationModuleManifestUrl,
+      automationModuleManifestUrl: sharedOptions.automationModuleManifestUrl,
     })
     moduleSyncState.lastResult = result
     moduleSyncState.lastError = result.error || ''
@@ -545,22 +529,6 @@ function readJsonBody(req) {
 
 function readBooleanParam(value) {
   return value === true || value === 'true' || value === '1'
-}
-
-function readAutomationModuleManifestUrl(value) {
-  const raw = String(value || '').trim()
-  if (!raw) {
-    return ''
-  }
-
-  try {
-    const parsed = new URL(raw)
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:'
-      ? parsed.toString()
-      : ''
-  } catch (_error) {
-    return ''
-  }
 }
 
 function sendHtml(res, statusCode, html) {

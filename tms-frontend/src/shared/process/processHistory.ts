@@ -387,7 +387,24 @@ export async function fetchPersistedProcessHistoryRecordPage(
     path: `${processHistoryPath}?${query.toString()}`,
     backendTarget: params.backendTarget,
   })
-  const records = normalizeProcessHistoryRecords(payload.records)
+  const requestedBackendTarget = readBackendTarget(params.backendTarget)
+  const records = normalizeProcessHistoryRecords(payload.records).map((record) => {
+    if (
+      !record.resultDownloadPath
+      || record.resultDownloadBackendTarget
+      || !requestedBackendTarget
+      || requestedBackendTarget === 'default'
+    ) {
+      return record
+    }
+
+    // 历史接口返回相对下载路径时，必须保留本次查询的后端来源；否则远程记录
+    // 会按默认 local 目标下载，碰到同 ID 文件时会发生结果串档。
+    return {
+      ...record,
+      resultDownloadBackendTarget: requestedBackendTarget,
+    }
+  })
   const pagination = payload.pagination || {}
   return {
     records,

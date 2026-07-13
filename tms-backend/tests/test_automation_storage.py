@@ -9,10 +9,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from fastapi import HTTPException
 from openpyxl import load_workbook
 
 from api import automation_storage_api
-from utils import credential_crypto, mysql_store
+from utils import credential_crypto, minio_storage, mysql_store
 from utils.credential_crypto import decrypt_secret, encrypt_secret
 from utils.mysql_store import SCHEMA_DDL
 from api.automation_storage_api import (
@@ -401,6 +402,149 @@ class AutomationStorageTests(unittest.TestCase):
         put_object.assert_called_once()
         self.assertEqual(put_object.call_args.kwargs["content"], b"excel-bytes")
         download_url.assert_not_called()
+
+    def test_artifact_url_validation_rejects_userinfo_and_non_loopback_before_network(self):
+        rejected_urls = (
+            "http://127.0.0.1:@example.invalid/internal",
+            "http://192.168.1.20:3002/artifacts/result.xlsx",
+            "https://127.0.0.1:3002/artifacts/result.xlsx",
+            "http://localhost.example.invalid:3002/artifacts/result.xlsx",
+        )
+
+        with patch.object(minio_storage, "build_opener") as build_opener:
+            for url in rejected_urls:
+                with self.subTest(url=url), self.assertRaises(minio_storage.ArtifactUrlRejectedError):
+                    minio_storage.download_url_bytes(url, max_bytes=1024)
+
+        build_opener.assert_not_called()
+
+    def test_artifact_redirect_handler_rejects_redirects(self):
+        handler = minio_storage._NoArtifactRedirectHandler()
+
+        with self.assertRaises(minio_storage.ArtifactUrlRejectedError):
+            handler.redirect_request(
+                None,
+                None,
+                302,
+                "Found",
+                {},
+                "http://127.0.0.1:3002/redirected.xlsx",
+            )
+
+    def test_artifact_download_accepts_direct_loopback_http(self):
+        class FakeResponse:
+            def __init__(self):
+                self.headers = {"Content-Type": "application/octet-stream"}
+                self.stream = BytesIO(b"safe-local-artifact")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self, size):
+                return self.stream.read(size)
+
+        response = FakeResponse()
+        opener = SimpleNamespace(open=lambda *_args, **_kwargs: response)
+        with patch.object(minio_storage, "build_opener", return_value=opener):
+            content, content_type = minio_storage.download_url_bytes(
+                "http://127.0.0.1:3002/artifacts/result.xlsx",
+                max_bytes=1024,
+            )
+
+        self.assertEqual(content, b"safe-local-artifact")
+        self.assertEqual(content_type, "application/octet-stream")
+
+    def test_artifact_download_stream_limit_is_configurable(self):
+        class FakeResponse:
+            def __init__(self):
+                self.headers = {}
+                self.stream = BytesIO(b"12345")
+                self.read_sizes = []
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self, size):
+                self.read_sizes.append(size)
+                return self.stream.read(size)
+
+        response = FakeResponse()
+        opener = SimpleNamespace(open=lambda *_args, **_kwargs: response)
+        with patch.dict(
+            os.environ,
+            {minio_storage.ARTIFACT_DOWNLOAD_MAX_BYTES_ENV: "4"},
+        ), patch.object(minio_storage, "build_opener", return_value=opener):
+            with self.assertRaises(minio_storage.ArtifactDownloadTooLargeError):
+                minio_storage.download_url_bytes(
+                    "http://localhost:3002/artifacts/result.xlsx",
+                )
+
+        self.assertEqual(response.read_sizes, [5])
+
+    def test_remote_result_rejects_userinfo_url_as_400_without_storage(self):
+        payload = RunFilePayload(
+            url="http://127.0.0.1:@example.invalid/internal",
+            fileName="result.xlsx",
+            fileRole="result_excel",
+        )
+
+        with patch.object(automation_storage_api, "put_object_bytes") as put_object, patch.object(
+            automation_storage_api,
+            "insert_automation_run_file",
+        ) as insert_file:
+            with self.assertRaises(HTTPException) as context:
+                _store_remote_result_file(
+                    "run-rejected-url",
+                    "shipping-automation",
+                    payload,
+                )
+
+        self.assertEqual(context.exception.status_code, 400)
+        self.assertEqual(
+            context.exception.detail,
+            "Only direct local executor artifact URLs are allowed.",
+        )
+        put_object.assert_not_called()
+        insert_file.assert_not_called()
+
+    def test_remote_result_size_limit_returns_413_without_storage(self):
+        payload = RunFilePayload(
+            url="http://127.0.0.1:3002/artifacts/result.xlsx",
+            fileName="result.xlsx",
+            fileRole="result_excel",
+        )
+        warnings = []
+
+        with patch.object(
+            automation_storage_api,
+            "download_url_bytes",
+            side_effect=minio_storage.ArtifactDownloadTooLargeError(4),
+        ), patch.object(automation_storage_api, "put_object_bytes") as put_object, patch.object(
+            automation_storage_api,
+            "insert_automation_run_file",
+        ) as insert_file:
+            with self.assertRaises(HTTPException) as context:
+                automation_storage_api._try_store_remote_result_file(
+                    "run-size-limit",
+                    "shipping-automation",
+                    payload,
+                    warnings,
+                )
+
+        self.assertEqual(context.exception.status_code, 413)
+        self.assertEqual(
+            context.exception.detail,
+            "Automation result file exceeds the configured size limit.",
+        )
+        self.assertEqual(warnings, [])
+        put_object.assert_not_called()
+        insert_file.assert_not_called()
 
     def test_packing_list_batch_uses_dedicated_bucket_and_date_batch_prefix(self):
         stored_batch_rows = []

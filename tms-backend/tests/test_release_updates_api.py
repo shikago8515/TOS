@@ -130,13 +130,14 @@ class ReleaseUpdatesApiTest(unittest.TestCase):
     def test_save_release_update_returns_stable_response_shape(self) -> None:
         expected_row = self._release_update_row(2, "0.9.8-beta.3.15")
 
-        with patch.dict(os.environ, {"TOS_RELEASE_UPDATE_WRITE_TOKEN": ""}), patch.object(
+        with patch.dict(os.environ, {"TOS_RELEASE_UPDATE_WRITE_TOKEN": "secret-token"}), patch.object(
             release_updates_api,
             "upsert_release_update_record",
             return_value=expected_row,
         ) as upsert_record:
             response = self.client.post(
                 "/api/release-updates",
+                headers={"X-Release-Update-Token": "secret-token"},
                 json={
                     "recordKey": " record-0.9.8-beta.3.15 ",
                     "version": " 0.9.8-beta.3.15 ",
@@ -181,6 +182,33 @@ class ReleaseUpdatesApiTest(unittest.TestCase):
                 "updatedAt": "",
             },
         )
+
+    def test_save_release_update_fails_closed_when_write_token_is_unconfigured(self) -> None:
+        with patch.dict(os.environ, {"TOS_RELEASE_UPDATE_WRITE_TOKEN": ""}), patch.object(
+            release_updates_api,
+            "upsert_release_update_record",
+        ) as upsert_record:
+            response = self.client.post(
+                "/api/release-updates",
+                json={
+                    "recordKey": "record-without-server-token",
+                    "version": "0.9.8-beta.3.19",
+                    "releaseDate": "2026-06-17",
+                    "category": "fixed",
+                    "pageName": "Release updates",
+                    "pagePath": "/release-updates",
+                    "title": "Should not be written",
+                    "description": "",
+                    "createdBy": "test",
+                },
+            )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(
+            response.json()["detail"],
+            "Release update writes are not configured on this server.",
+        )
+        upsert_record.assert_not_called()
 
     def test_openapi_exposes_release_update_response_schemas(self) -> None:
         openapi_path = self.client.app.openapi()["paths"]["/api/release-updates"]
@@ -317,6 +345,33 @@ class ReleaseUpdatesApiTest(unittest.TestCase):
         self.assertEqual(response.status_code, 401)
         upsert_announcement.assert_not_called()
 
+    def test_save_release_announcement_fails_closed_when_write_token_is_unconfigured(self) -> None:
+        with patch.dict(os.environ, {"TOS_RELEASE_UPDATE_WRITE_TOKEN": ""}), patch.object(
+            release_updates_api,
+            "upsert_release_announcement",
+            create=True,
+        ) as upsert_announcement:
+            response = self.client.post(
+                "/api/release-announcements",
+                json={
+                    "noticeId": "v0.9.8-beta.3.29-unconfigured",
+                    "version": "0.9.8-beta.3.29",
+                    "releaseDate": "2026-06-29",
+                    "showPopup": True,
+                    "level": "feature",
+                    "title": "Should not be written",
+                    "groups": [],
+                    "createdBy": "test",
+                },
+            )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(
+            response.json()["detail"],
+            "Release update writes are not configured on this server.",
+        )
+        upsert_announcement.assert_not_called()
+
     def test_openapi_exposes_release_announcement_response_schemas(self) -> None:
         openapi = self.client.app.openapi()["paths"]
 
@@ -439,7 +494,11 @@ class ReleaseUpdatesApiTest(unittest.TestCase):
             release_updates_api,
             "upsert_release_update_record",
             return_value=expected_row,
-        ) as upsert_record:
+        ) as upsert_record, patch.object(
+            release_updates_api.secrets,
+            "compare_digest",
+            wraps=release_updates_api.secrets.compare_digest,
+        ) as compare_digest:
             response = self.client.post(
                 "/api/release-updates",
                 headers={"X-Release-Update-Token": "secret-token"},
@@ -458,6 +517,7 @@ class ReleaseUpdatesApiTest(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         upsert_record.assert_called_once()
+        compare_digest.assert_called_once_with("secret-token", "secret-token")
 
     def test_list_release_update_records_orders_semantic_versions_descending(self) -> None:
         rows = [

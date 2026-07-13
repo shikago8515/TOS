@@ -25,6 +25,10 @@ test('manual auto-add search session opens Search.jsp and stays active', async (
       events.push({ type: 'visible-options', options, browserName })
       return { ...options, args: ['--start-maximized'] }
     },
+    async createBrowserSession(options) {
+      events.push({ type: 'shared-session', options })
+      return createFakeBrowserSession(fakeBrowser, fakeContext, fakePage)
+    },
     config: createConfig(),
     createManualSessionId: () => 'manual-session-1',
     ensureLoggedIn: async (page, credentials) => {
@@ -61,7 +65,7 @@ test('manual auto-add search session opens Search.jsp and stays active', async (
   assert.equal(events.some((event) => event.type === 'browser-close'), true)
 })
 
-test('manual auto-add search session replaces an existing session before opening another', async () => {
+test('manual auto-add search sessions stay independent until closeAll', async () => {
   const { createInfornexusAutoAddManualSessionManager } = await import(helperModulePath)
   const events = []
   const pages = [createFakePage(events), createFakePage(events)]
@@ -80,6 +84,13 @@ test('manual auto-add search session replaces an existing session before opening
       },
     },
     buildVisibleBrowserLaunchOptions: (options) => options,
+    async createBrowserSession() {
+      const browser = browsers[launchIndex]
+      const context = contexts[launchIndex]
+      const page = pages[launchIndex]
+      launchIndex += 1
+      return createFakeBrowserSession(browser, context, page)
+    },
     config: createConfig(),
     createManualSessionId: () => {
       sessionIndex += 1
@@ -96,10 +107,14 @@ test('manual auto-add search session replaces an existing session before opening
 
   assert.equal(secondResult.manualSessionId, 'manual-session-2')
   assert.equal(manager.getSessionSummary().manualSessionId, 'manual-session-2')
-  assert.equal(events.filter((event) => event.type === 'context-close').length, 1)
-  assert.equal(events.filter((event) => event.type === 'browser-close').length, 1)
+  assert.equal(manager.getSessionSummaries().length, 2)
+  assert.equal(events.filter((event) => event.type === 'context-close').length, 0)
+  assert.equal(events.filter((event) => event.type === 'browser-close').length, 0)
 
-  await manager.close('test-cleanup')
+  const closed = await manager.closeAll('test-cleanup')
+  assert.equal(closed.count, 2)
+  assert.equal(events.filter((event) => event.type === 'context-close').length, 2)
+  assert.equal(events.filter((event) => event.type === 'browser-close').length, 2)
 })
 
 function createConfig() {
@@ -180,6 +195,18 @@ function createFakeBrowser(context, events) {
     },
     on(eventName, handler) {
       handlers.set(eventName, handler)
+    },
+  }
+}
+
+function createFakeBrowserSession(browser, context, page) {
+  return {
+    browser,
+    context,
+    page,
+    async close() {
+      await context.close()
+      await browser.close()
     },
   }
 }

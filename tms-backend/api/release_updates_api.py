@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import threading
 from datetime import date
 from pathlib import Path
@@ -281,7 +282,12 @@ def seed_default_release_updates() -> None:
 
 def _validate_release_update_write_token(token: str | None) -> None:
     expected_token = os.environ.get("TOS_RELEASE_UPDATE_WRITE_TOKEN", "").strip()
-    if expected_token and token != expected_token:
+    if not expected_token:
+        raise HTTPException(
+            status_code=503,
+            detail="Release update writes are not configured on this server.",
+        )
+    if not token or not secrets.compare_digest(str(token), expected_token):
         raise HTTPException(status_code=401, detail="Unauthorized release update write.")
 
 

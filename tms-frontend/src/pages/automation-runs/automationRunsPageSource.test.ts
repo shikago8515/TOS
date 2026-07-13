@@ -16,4 +16,15 @@ describe('AutomationRunsPage source', () => {
     expect(source).toContain('deleteAutomationRunRecord(run.runId, { backendTarget: automationRunsBackendTarget })')
     expect(source).toContain(':backend-target="automationRunsBackendTarget"')
   })
+
+  it('drops stale list and detail responses instead of mixing runs and files', () => {
+    const source = readPageSource()
+
+    expect(source).toContain('let runsRequestSequence = 0')
+    expect(source).toContain('let detailRequestSequence = 0')
+    expect(source).toContain('requestSequence !== runsRequestSequence')
+    expect(source).toContain('requestSequence !== detailRequestSequence')
+    expect(source).toContain('selectedRun.value?.runId !== run.runId')
+    expect(source).toContain('function clearSelectedRun(): void')
+  })
 })
