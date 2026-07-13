@@ -1,12 +1,12 @@
 {
-  "version": "1.0.0-beta.3.53",
+  "version": "1.0.0-beta.3.54",
   "date": "2026-07-13",
-  "noticeId": "2026-07-13-v1.0.0-beta.3.53",
+  "noticeId": "2026-07-13-v1.0.0-beta.3.54",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "修复小助手长路径热更新解压失败"
+    "Auto Add 单独使用 Chrome 执行"
   ],
   "modules": [],
   "sections": []

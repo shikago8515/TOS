@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.54](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.53...v1.0.0-beta.3.54) (2026-07-13)
+
+### Bug Fixes
+
+* Auto Add 单独使用 Chrome 执行 ([3f4545a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/3f4545a5adbdcba0aaad42319f7bce2b5bc6d583))
+
 ## [1.0.0-beta.3.53](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.52...v1.0.0-beta.3.53) (2026-07-13)
 
 ### Bug Fixes

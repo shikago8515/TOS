@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.54",
+    "version": "1.0.0-beta.3.54",
+    "releaseDate": "2026-07-13",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.54",
+    "description": "Release v1.0.0-beta.3.54. Channel: beta.3. Commit: b0b2ef4b9f8b87ae898484e6621617f925a43ed7. Release notes: Auto Add 单独使用 Chrome 执行."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.53",
     "version": "1.0.0-beta.3.53",
     "releaseDate": "2026-07-13",
