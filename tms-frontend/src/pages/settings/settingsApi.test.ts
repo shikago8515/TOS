@@ -138,6 +138,7 @@ describe('settingsApi', () => {
 
   it('reads installer package versions from the remote backend in hybrid browser mode', async () => {
     vi.stubEnv('VITE_BACKEND_ROUTING_MODE', 'hybrid')
+    vi.stubEnv('VITE_REMOTE_BACKEND_DEFAULTS', '1')
     vi.stubEnv('VITE_REMOTE_BACKEND_URL', 'https://ai.tomwell.net:56130/tos/desktop-api/')
     vi.stubEnv('VITE_LOCAL_BACKEND_URL', 'http://127.0.0.1:8000/')
     stubWindow()

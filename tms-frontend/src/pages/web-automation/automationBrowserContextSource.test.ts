@@ -15,19 +15,6 @@ function readWorkspaceSource(relativePath: string): string {
 
 const directWorkspaceContracts: SourceContract[] = [
   {
-    label: 'shipping automation',
-    path: '../shipping-automation/components/ShippingAutomationWorkspace.vue',
-    required: [
-      "import { attachAutomationBrowserContext }",
-      'attachAutomationBrowserContext({',
-      'appId: currentEntry.appId',
-      'automationId: currentEntry.id',
-      'runId: rr?.runId',
-      'compatibility: { requiresLocalBrowserExtension: true }',
-      'JSON.stringify(requestBody)',
-    ],
-  },
-  {
     label: 'xinlongtai shipping automation',
     path: '../xinlongtai-shipping-automation/components/XinlongtaiShippingAutomationWorkspace.vue',
     required: [
@@ -43,18 +30,6 @@ const directWorkspaceContracts: SourceContract[] = [
   {
     label: 'Infor Nexus auto add file run',
     path: '../infornexus-auto-add/components/InfornexusAutoAddWorkspace.vue',
-    required: [
-      "import { attachAutomationBrowserContext }",
-      'attachAutomationBrowserContext({',
-      'appId: currentEntry.appId',
-      'automationId: currentEntry.id',
-      'runId: rr?.runId',
-      'JSON.stringify(requestBody)',
-    ],
-  },
-  {
-    label: 'TC INV automation',
-    path: '../tc-inv-automation/components/TcInvAutomationWorkspace.vue',
     required: [
       "import { attachAutomationBrowserContext }",
       'attachAutomationBrowserContext({',
@@ -106,6 +81,15 @@ const directWorkspaceContracts: SourceContract[] = [
 ]
 
 describe('automation browser context source integration', () => {
+  it('keeps Shipping and TC INV on their standalone browser execution paths', () => {
+    for (const relativePath of [
+      '../shipping-automation/components/ShippingAutomationWorkspace.vue',
+      '../tc-inv-automation/components/TcInvAutomationWorkspace.vue',
+    ]) {
+      expect(readWorkspaceSource(relativePath)).not.toContain('attachAutomationBrowserContext')
+    }
+  })
+
   it('keeps every direct TOS frontend automation workspace on the shared browser context helper', () => {
     for (const contract of directWorkspaceContracts) {
       const source = readWorkspaceSource(contract.path)
@@ -129,7 +113,6 @@ describe('automation browser context source integration', () => {
       'compatibility: options.compatibility',
       'postExecutorJson(url, executorRequestBody)',
       "compatibility: { requiresLocalBrowserExtension: true }",
-      'prepareTicketOwnerBatchContext(rr?.runId',
     ]) {
       expect(source).toContain(needle)
     }

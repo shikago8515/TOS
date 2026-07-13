@@ -124,7 +124,7 @@ describe('backendClient', () => {
     )
   })
 
-  it('keeps automation template downloads on the local backend in hybrid browser mode by default', async () => {
+  it('routes automation template downloads to the shared remote backend', async () => {
     vi.stubEnv('VITE_BACKEND_ROUTING_MODE', 'hybrid')
     vi.stubEnv('VITE_REMOTE_BACKEND_URL', 'https://ai.tomwell.net:56130/tos/desktop-api/')
     vi.stubEnv('VITE_LOCAL_BACKEND_URL', 'http://127.0.0.1:8000/')
@@ -132,11 +132,12 @@ describe('backendClient', () => {
 
     await expect(
       buildBackendDownloadUrl('/api/automation/templates/1/download'),
-    ).resolves.toBe('http://127.0.0.1:8000/api/automation/templates/1/download')
+    ).resolves.toBe('https://ai.tomwell.net:56130/tos/desktop-api/api/automation/templates/1/download')
   })
 
   it('routes installer metadata and installer downloads to the remote backend in hybrid browser mode', async () => {
     vi.stubEnv('VITE_BACKEND_ROUTING_MODE', 'hybrid')
+    vi.stubEnv('VITE_REMOTE_BACKEND_DEFAULTS', '1')
     vi.stubEnv('VITE_REMOTE_BACKEND_URL', 'https://ai.tomwell.net:56130/tos/desktop-api/')
     vi.stubEnv('VITE_LOCAL_BACKEND_URL', 'http://127.0.0.1:8000/')
     stubWindow()
@@ -242,7 +243,7 @@ describe('backendClient', () => {
 
     await expect(
       requestBackendJson({ path }),
-    ).rejects.toThrow('无法连接后端服务，请确认本地后端已启动并已重启到当前版本')
+    ).rejects.toThrow('无法连接 TOS 后端服务')
   })
 
   it('turns non-JSON backend responses into an actionable message', async () => {
