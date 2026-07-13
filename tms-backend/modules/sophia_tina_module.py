@@ -131,6 +131,12 @@ class SophiaTinaModule:
     ]
     COUNTRY_PIVOT_CACHE_ID = "500"
     S2S_PIVOT_CACHE_ID = "501"
+    RESULT_PIVOT_CACHE_EXTENSION_ID = "7"
+    Y2Y_PIVOT_CACHE_EXTENSION_ID = "6"
+    Y2Y_SLICER_TEMPLATE_ENTRIES = {
+        "xl/slicers/slicer1.xml",
+        "xl/slicerCaches/slicerCache1.xml",
+    }
     SHIP_METHOD_TOTAL_FILL_RGB = "FFD9D9D9"
     PIVOT_TEMPLATE_PATH = os.path.abspath(
         os.path.join(os.path.dirname(__file__), "..", "templates", PIVOT_TEMPLATE_FILENAME)
@@ -304,7 +310,7 @@ class SophiaTinaModule:
             table_ref,
             template_path,
         )
-        skip_entries = {"xl/calcChain.xml"}
+        skip_entries = {"xl/calcChain.xml", *self.Y2Y_SLICER_TEMPLATE_ENTRIES}
         self._replace_xlsx_entries(template_path, output_path, replacements, skip_entries)
 
     def _build_pivot_template_replacements(
@@ -314,7 +320,7 @@ class SophiaTinaModule:
         development_style_rows: List[Dict[str, Any]],
         table_ref: str,
         template_path: str,
-    ) -> Dict[str, bytes]:
+    ) -> Dict[str, Optional[bytes]]:
         with zipfile.ZipFile(template_path, "r") as archive:
             styles_xml, style_ids = self._updated_styles_xml(archive.read("xl/styles.xml"))
             country_rows = self._country_analysis_source_rows(results)
@@ -322,14 +328,16 @@ class SophiaTinaModule:
             s2s_rows = self._s2s_development_source_rows(results, development_style_rows)
             s2s_display_rows = self._s2s_development_analysis_display_rows(s2s_rows)
             y2y_years = self._y2y_years(results)
-            y2y_slicer_factories = self._result_factory_shared_items(results)
+            include_y2y_qty_percent_chart = len(y2y_years) >= 2
+            y2y_qty_percent_chart_rows = self._y2y_qty_percent_chart_source_rows(results, y2y_years)
+            result_factory_shared_items = self._result_factory_shared_items(results)
             y2y_right_pivot_ref = self._y2y_right_pivot_location_ref(y2y_years)
             country_ref = f"A1:J{max(len(country_rows) + 1, 1)}"
             ship_method_ref = f"A1:H{max(len(ship_method_rows) + 1, 1)}"
             s2s_ref = f"A1:E{max(len(s2s_rows) + 1, 1)}"
             s2s_pivot_ref = f"A1:E{max(len(s2s_display_rows) + 1, 1)}"
 
-            replacements: Dict[str, bytes] = {
+            replacements: Dict[str, Optional[bytes]] = {
                 "xl/styles.xml": styles_xml,
                 "xl/worksheets/sheet3.xml": self._updated_country_summary_sheet_xml(
                     archive.read("xl/worksheets/sheet3.xml"),
@@ -404,7 +412,8 @@ class SophiaTinaModule:
                 archive.read("xl/_rels/workbook.xml.rels")
             )
             replacements["[Content_Types].xml"] = self._updated_content_types(
-                archive.read("[Content_Types].xml")
+                archive.read("[Content_Types].xml"),
+                include_y2y_qty_percent_chart,
             )
             replacements["xl/pivotCache/pivotCacheDefinition3.xml"] = self._pivot_cache_definition_xml(
                 self.SHIP_METHOD_SOURCE_SHEET,
@@ -551,27 +560,43 @@ class SophiaTinaModule:
             replacements["xl/charts/chart1.xml"] = self._y2y_quantity_chart_xml(
                 y2y_years,
             )
-            replacements["xl/charts/chart2.xml"] = self._y2y_qty_percent_chart_xml(
-                y2y_years,
+            if include_y2y_qty_percent_chart:
+                replacements["xl/charts/chart2.xml"] = self._y2y_qty_percent_chart_xml(
+                    y2y_years,
+                )
+            else:
+                replacements["xl/charts/chart2.xml"] = None
+            replacements["xl/worksheets/sheet5.xml"] = self._updated_y2y_sheet_without_slicer_xml(
+                archive.read("xl/worksheets/sheet5.xml"),
+                y2y_qty_percent_chart_rows,
+            )
+            replacements["xl/worksheets/_rels/sheet5.xml.rels"] = self._updated_y2y_sheet_relationships_without_slicer_xml(
+                archive.read("xl/worksheets/_rels/sheet5.xml.rels")
             )
             replacements["xl/drawings/drawing1.xml"] = self._updated_y2y_drawing_xml(
-                archive.read("xl/drawings/drawing1.xml")
+                archive.read("xl/drawings/drawing1.xml"),
+                include_y2y_qty_percent_chart,
             )
             replacements["xl/drawings/_rels/drawing1.xml.rels"] = self._updated_y2y_drawing_relationships_xml(
-                archive.read("xl/drawings/_rels/drawing1.xml.rels")
-            )
-            replacements["xl/slicerCaches/slicerCache1.xml"] = self._updated_y2y_slicer_cache_xml(
-                archive.read("xl/slicerCaches/slicerCache1.xml"),
-                y2y_slicer_factories,
+                archive.read("xl/drawings/_rels/drawing1.xml.rels"),
+                include_y2y_qty_percent_chart,
             )
 
             for name in archive.namelist():
                 if name.startswith("xl/pivotCache/pivotCacheDefinition") and name.endswith(".xml"):
                     if name not in replacements:
+                        pivot_cache_extension_id: Optional[str] = None
+                        clear_pivot_cache_extension_id = False
+                        if name == "xl/pivotCache/pivotCacheDefinition1.xml":
+                            pivot_cache_extension_id = self.RESULT_PIVOT_CACHE_EXTENSION_ID
+                        elif name == "xl/pivotCache/pivotCacheDefinition4.xml":
+                            pivot_cache_extension_id = self.Y2Y_PIVOT_CACHE_EXTENSION_ID
                         replacements[name] = self._updated_pivot_cache_xml(
                             archive.read(name),
                             table_ref,
-                            y2y_slicer_factories,
+                            result_factory_shared_items,
+                            pivot_cache_extension_id,
+                            clear_pivot_cache_extension_id,
                         )
                 elif name.startswith("xl/pivotCache/pivotCacheRecords") and name.endswith(".xml"):
                     replacements[name] = self._empty_pivot_cache_records_xml()
@@ -582,7 +607,7 @@ class SophiaTinaModule:
     def _replace_xlsx_entries(
         template_path: str,
         output_path: str,
-        replacements: Dict[str, bytes],
+        replacements: Dict[str, Optional[bytes]],
         skip_entries: Set[str],
     ) -> None:
         output_dir = os.path.dirname(output_path) or "."
@@ -598,13 +623,15 @@ class SophiaTinaModule:
                     for item in source.infolist():
                         if item.filename in skip_entries:
                             continue
+                        if item.filename in replacements and replacements[item.filename] is None:
+                            continue
                         data = replacements.get(item.filename)
                         if data is None:
                             data = source.read(item.filename)
                         target.writestr(item, data)
 
                     for name, data in replacements.items():
-                        if name not in source_names and name not in skip_entries:
+                        if data is not None and name not in source_names and name not in skip_entries:
                             target.writestr(name, data)
 
             os.replace(temp_path, output_path)
@@ -1680,6 +1707,34 @@ class SophiaTinaModule:
                 years.add(podd.year)
         return sorted(years, key=cls._year_sort_key)
 
+    def _y2y_qty_percent_chart_source_rows(
+        self,
+        results: List[Dict[str, Any]],
+        years: List[int],
+    ) -> List[List[Any]]:
+        if len(years) < 2:
+            return []
+
+        monthly_quantities: Dict[Tuple[int, int], float] = defaultdict(float)
+        for row in results:
+            podd = self._to_datetime(row.get("PODD"))
+            if podd is None:
+                continue
+            monthly_quantities[(podd.year, podd.month)] += self._optional_float(row.get("Quantity")) or 0.0
+
+        rows: List[List[Any]] = []
+        for month in range(1, 13):
+            row_values: List[Any] = [f"{month}月"]
+            for year in years[1:]:
+                current_quantity = monthly_quantities.get((year, month), 0)
+                previous_quantity = monthly_quantities.get((year - 1, month), 0)
+                if previous_quantity:
+                    row_values.append((current_quantity - previous_quantity) / previous_quantity)
+                else:
+                    row_values.append(None)
+            rows.append(row_values)
+        return rows
+
     @staticmethod
     def _y2y_right_pivot_location_ref(years: List[int]) -> str:
         year_count = max(len(years), 1)
@@ -1993,6 +2048,8 @@ class SophiaTinaModule:
         xml_bytes: bytes,
         table_ref: str,
         factory_shared_items: Optional[List[Optional[str]]] = None,
+        pivot_cache_extension_id: Optional[str] = None,
+        clear_pivot_cache_extension_id: bool = False,
     ) -> bytes:
         root = ElementTree.fromstring(xml_bytes)
         root.set("refreshOnLoad", "1")
@@ -2003,7 +2060,21 @@ class SophiaTinaModule:
             source.set("sheet", "Result")
             source.set("ref", table_ref)
         self._reset_pivot_cache_shared_items(root, factory_shared_items)
+        if pivot_cache_extension_id is not None or clear_pivot_cache_extension_id:
+            self._set_pivot_cache_extension_id(root, pivot_cache_extension_id)
         return self._serialize_spreadsheet_xml(root)
+
+    def _set_pivot_cache_extension_id(
+        self,
+        root: ElementTree.Element,
+        pivot_cache_id: Optional[str],
+    ) -> None:
+        for cache_definition in root.findall(f".//{{{self.OOXML_X14_NS}}}pivotCacheDefinition"):
+            if pivot_cache_id is None:
+                cache_definition.attrib.pop("pivotCacheId", None)
+            else:
+                cache_definition.set("pivotCacheId", pivot_cache_id)
+            return
 
     def _reset_pivot_cache_shared_items(
         self,
@@ -2293,11 +2364,13 @@ class SophiaTinaModule:
 
     def _y2y_qty_percent_chart_xml(self, years: List[int]) -> bytes:
         return self._y2y_line_chart_xml(
-            years=years,
+            years=years[1:],
             title="Y2Y Qty %",
             series_label="Y2Y - Qty",
             value_offset=1,
             value_number_format="0%",
+            category_column="T",
+            value_start_column="U",
         )
 
     def _y2y_bar_chart_xml(
@@ -2364,15 +2437,27 @@ class SophiaTinaModule:
         series_label: str,
         value_offset: int,
         value_number_format: str,
+        start_year_index: int = 0,
+        category_column: str = "I",
+        value_start_column: Optional[str] = None,
     ) -> bytes:
-        category_ref = self._y2y_chart_range("I", 41, 52)
+        category_ref = self._y2y_chart_range(category_column, 41, 52)
+        value_start_index = (
+            openpyxl.utils.column_index_from_string(value_start_column)
+            if value_start_column
+            else None
+        )
         series = [
             self._chart_series_xml(
                 index=index,
                 name=f"{year} - {series_label}",
                 category_ref=category_ref,
                 value_ref=self._y2y_chart_range(
-                    self._y2y_chart_value_column(index, value_offset),
+                    (
+                        openpyxl.utils.get_column_letter(value_start_index + index)
+                        if value_start_index is not None
+                        else self._y2y_chart_value_column(start_year_index + index, value_offset)
+                    ),
                     41,
                     52,
                 ),
@@ -2442,11 +2527,127 @@ class SophiaTinaModule:
             '</c:ser>'
         )
 
-    def _updated_y2y_drawing_xml(self, xml_bytes: bytes) -> bytes:
+    def _updated_y2y_drawing_xml(self, xml_bytes: bytes, include_qty_percent_chart: bool) -> bytes:
         root = ElementTree.fromstring(xml_bytes)
+        self._remove_drawing_slicer_anchors(root)
         self._ensure_y2y_chart_anchor(root, "Chart 1", "rId1", 9, 1, 17, 16, shape_id="2")
-        self._ensure_y2y_chart_anchor(root, "Chart 2", "rId2", 9, 18, 17, 33, shape_id="4")
+        if include_qty_percent_chart:
+            self._ensure_y2y_chart_anchor(root, "Chart 2", "rId2", 9, 18, 17, 33, shape_id="4")
+        else:
+            self._remove_drawing_anchor(root, "Chart 2")
         return self._serialize_drawing_xml(root)
+
+    def _remove_drawing_slicer_anchors(self, root: ElementTree.Element) -> None:
+        for anchor in list(root):
+            slicer = anchor.find(f".//{{{self.OOXML_DRAWING_SLICER_2010_NS}}}slicer")
+            if slicer is not None:
+                root.remove(anchor)
+
+    def _remove_drawing_anchor(self, root: ElementTree.Element, chart_name: str) -> None:
+        anchor = self._find_drawing_anchor(root, chart_name)
+        if anchor is not None:
+            root.remove(anchor)
+
+    def _updated_y2y_sheet_without_slicer_xml(
+        self,
+        xml_bytes: bytes,
+        qty_percent_chart_rows: List[List[Any]],
+    ) -> bytes:
+        root = ElementTree.fromstring(xml_bytes)
+        ext_list = root.find(f"{{{self.OOXML_MAIN_NS}}}extLst")
+        if ext_list is not None:
+            for extension in list(ext_list):
+                slicer_list = extension.find(f".//{{{self.OOXML_X14_NS}}}slicerList")
+                if slicer_list is not None:
+                    ext_list.remove(extension)
+            if not list(ext_list):
+                root.remove(ext_list)
+        if qty_percent_chart_rows:
+            self._write_y2y_qty_percent_chart_source(root, qty_percent_chart_rows)
+        return self._serialize_spreadsheet_xml(root)
+
+    def _write_y2y_qty_percent_chart_source(
+        self,
+        root: ElementTree.Element,
+        rows: List[List[Any]],
+    ) -> None:
+        sheet_data = root.find(f"{{{self.OOXML_MAIN_NS}}}sheetData")
+        if sheet_data is None:
+            sheet_data = ElementTree.SubElement(root, f"{{{self.OOXML_MAIN_NS}}}sheetData")
+
+        start_row = 41
+        start_col = openpyxl.utils.column_index_from_string("T")
+        end_col = start_col + max((len(row) for row in rows), default=1) - 1
+        for offset, values in enumerate(rows):
+            row_index = start_row + offset
+            row = self._find_or_create_sheet_row(sheet_data, row_index)
+            self._remove_cells_in_range(row, start_col, end_col)
+            for value_offset, value in enumerate(values):
+                cell_xml = self._cell_xml(row_index, start_col + value_offset, value, None)
+                row.append(ElementTree.fromstring(cell_xml))
+            self._sort_row_cells(row)
+
+        self._extend_sheet_dimension(root, end_col, start_row + len(rows) - 1)
+
+    def _find_or_create_sheet_row(self, sheet_data: ElementTree.Element, row_index: int) -> ElementTree.Element:
+        for row in sheet_data.findall(f"{{{self.OOXML_MAIN_NS}}}row"):
+            if row.attrib.get("r") == str(row_index):
+                return row
+        row = ElementTree.Element(f"{{{self.OOXML_MAIN_NS}}}row", {"r": str(row_index)})
+        sheet_data.append(row)
+        rows = list(sheet_data.findall(f"{{{self.OOXML_MAIN_NS}}}row"))
+        rows.sort(key=lambda item: int(item.attrib.get("r", "0")))
+        for child in list(sheet_data):
+            sheet_data.remove(child)
+        for child in rows:
+            sheet_data.append(child)
+        return row
+
+    def _remove_cells_in_range(self, row: ElementTree.Element, start_col: int, end_col: int) -> None:
+        for cell in list(row.findall(f"{{{self.OOXML_MAIN_NS}}}c")):
+            ref = cell.attrib.get("r", "")
+            column_letters = "".join(char for char in ref if char.isalpha())
+            if not column_letters:
+                continue
+            column_index = openpyxl.utils.column_index_from_string(column_letters)
+            if start_col <= column_index <= end_col:
+                row.remove(cell)
+
+    def _sort_row_cells(self, row: ElementTree.Element) -> None:
+        cells = list(row.findall(f"{{{self.OOXML_MAIN_NS}}}c"))
+        cells.sort(
+            key=lambda cell: openpyxl.utils.column_index_from_string(
+                "".join(char for char in cell.attrib.get("r", "") if char.isalpha()) or "A"
+            )
+        )
+        for cell in list(row):
+            row.remove(cell)
+        for cell in cells:
+            row.append(cell)
+
+    def _extend_sheet_dimension(self, root: ElementTree.Element, end_col: int, end_row: int) -> None:
+        dimension = root.find(f"{{{self.OOXML_MAIN_NS}}}dimension")
+        if dimension is None:
+            return
+        ref = dimension.attrib.get("ref", "A1")
+        _, _, end_ref = ref.partition(":")
+        current_end = end_ref or ref
+        current_col_letters = "".join(char for char in current_end if char.isalpha()) or "A"
+        current_row_digits = "".join(char for char in current_end if char.isdigit()) or "1"
+        current_col = openpyxl.utils.column_index_from_string(current_col_letters)
+        current_row = int(current_row_digits)
+        new_end_col = max(current_col, end_col)
+        new_end_row = max(current_row, end_row)
+        dimension.set("ref", f"A1:{openpyxl.utils.get_column_letter(new_end_col)}{new_end_row}")
+
+    def _updated_y2y_sheet_relationships_without_slicer_xml(self, xml_bytes: bytes) -> bytes:
+        root = ElementTree.fromstring(xml_bytes)
+        for relationship in list(root):
+            relationship_type = relationship.attrib.get("Type", "")
+            target = relationship.attrib.get("Target", "")
+            if relationship_type.endswith("/slicer") or target.endswith("/slicers/slicer1.xml"):
+                root.remove(relationship)
+        return self._serialize_package_relationships_xml(root)
 
     def _ensure_y2y_chart_anchor(
         self,
@@ -2534,15 +2735,32 @@ class SophiaTinaModule:
         )
         return graphic_frame
 
-    def _updated_y2y_drawing_relationships_xml(self, xml_bytes: bytes) -> bytes:
+    def _updated_y2y_drawing_relationships_xml(
+        self,
+        xml_bytes: bytes,
+        include_qty_percent_chart: bool,
+    ) -> bytes:
         root = ElementTree.fromstring(xml_bytes)
-        self._ensure_relationship(
-            root,
-            "rId2",
-            "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart",
-            "../charts/chart2.xml",
-        )
+        if include_qty_percent_chart:
+            self._ensure_relationship(
+                root,
+                "rId2",
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart",
+                "../charts/chart2.xml",
+            )
+        else:
+            self._remove_relationship(root, "rId2", "../charts/chart2.xml")
         return self._serialize_package_relationships_xml(root)
+
+    def _remove_relationship(
+        self,
+        root: ElementTree.Element,
+        relationship_id: str,
+        target: str,
+    ) -> None:
+        for relationship in list(root.findall(f"{{{self.OPC_RELATIONSHIPS_NS}}}Relationship")):
+            if relationship.attrib.get("Id") == relationship_id or relationship.attrib.get("Target") == target:
+                root.remove(relationship)
 
     def _ensure_relationship(
         self,
@@ -2565,43 +2783,6 @@ class SophiaTinaModule:
             f"{{{self.OPC_RELATIONSHIPS_NS}}}Relationship",
             {"Id": relationship_id, "Type": relationship_type, "Target": target},
         )
-
-    def _updated_y2y_slicer_cache_xml(
-        self,
-        xml_bytes: bytes,
-        factory_shared_items: List[Optional[str]],
-    ) -> bytes:
-        root = ElementTree.fromstring(xml_bytes)
-        pivot_tables = root.find(f"{{{self.OOXML_X14_NS}}}pivotTables")
-        if pivot_tables is None:
-            pivot_tables = ElementTree.SubElement(root, f"{{{self.OOXML_X14_NS}}}pivotTables")
-
-        existing_names = {
-            pivot_table.attrib.get("name")
-            for pivot_table in pivot_tables.findall(f"{{{self.OOXML_X14_NS}}}pivotTable")
-        }
-        for name in ("PivotTable15", "PivotTable16"):
-            if name not in existing_names:
-                ElementTree.SubElement(
-                    pivot_tables,
-                    f"{{{self.OOXML_X14_NS}}}pivotTable",
-                    {"tabId": "8", "name": name},
-                )
-        for tabular in root.findall(f".//{{{self.OOXML_X14_NS}}}tabular"):
-            items = tabular.find(f"{{{self.OOXML_X14_NS}}}items")
-            if items is None:
-                items = ElementTree.SubElement(tabular, f"{{{self.OOXML_X14_NS}}}items")
-            items.set("count", str(len(factory_shared_items)))
-            for child in list(items):
-                items.remove(child)
-            for index, _ in enumerate(factory_shared_items):
-                ElementTree.SubElement(
-                    items,
-                    f"{{{self.OOXML_X14_NS}}}i",
-                    {"x": str(index), "s": "1"},
-                )
-        xml = self._serialize_spreadsheet_xml(root)
-        return self._ensure_xmlns_prefix(xml, "x", self.OOXML_MAIN_NS)
 
     @staticmethod
     def _ensure_xmlns_prefix(xml_bytes: bytes, prefix: str, namespace: str) -> bytes:
@@ -2627,6 +2808,14 @@ class SophiaTinaModule:
         for child in list(root):
             if child.tag == f"{{{self.OOXML_MC_NS}}}AlternateContent":
                 root.remove(child)
+        ext_list = root.find(f"{{{self.OOXML_MAIN_NS}}}extLst")
+        if ext_list is not None:
+            for extension in list(ext_list):
+                slicer_caches = extension.find(f".//{{{self.OOXML_X14_NS}}}slicerCaches")
+                if slicer_caches is not None:
+                    ext_list.remove(extension)
+            if not list(ext_list):
+                root.remove(ext_list)
 
         workbook_pr = root.find(f"{{{self.OOXML_MAIN_NS}}}workbookPr")
         if workbook_pr is not None:
@@ -2681,7 +2870,13 @@ class SophiaTinaModule:
     def _updated_workbook_relationships(self, xml_bytes: bytes) -> bytes:
         root = ElementTree.fromstring(xml_bytes)
         for relationship in list(root):
-            if relationship.attrib.get("Type", "").endswith("/calcChain"):
+            relationship_type = relationship.attrib.get("Type", "")
+            target = relationship.attrib.get("Target", "")
+            if (
+                relationship_type.endswith("/calcChain")
+                or relationship_type.endswith("/slicerCache")
+                or target.endswith("slicerCaches/slicerCache1.xml")
+            ):
                 root.remove(relationship)
 
         existing_ids = {relationship.attrib.get("Id") for relationship in root}
@@ -2709,10 +2904,15 @@ class SophiaTinaModule:
                 )
         return self._serialize_package_relationships_xml(root)
 
-    def _updated_content_types(self, xml_bytes: bytes) -> bytes:
+    def _updated_content_types(self, xml_bytes: bytes, include_y2y_qty_percent_chart: bool) -> bytes:
         root = ElementTree.fromstring(xml_bytes)
         for child in list(root):
-            if child.attrib.get("PartName") == "/xl/calcChain.xml":
+            if child.attrib.get("PartName") in {
+                "/xl/calcChain.xml",
+                "/xl/slicers/slicer1.xml",
+                "/xl/slicerCaches/slicerCache1.xml",
+                *(() if include_y2y_qty_percent_chart else ("/xl/charts/chart2.xml",)),
+            }:
                 root.remove(child)
 
         for sheet_path, _, _, _ in self.HELPER_WORKSHEETS:
@@ -2732,11 +2932,12 @@ class SophiaTinaModule:
                 f"/xl/pivotCache/pivotCacheRecords{cache_index}.xml",
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheRecords+xml",
             )
-        self._ensure_content_type_override(
-            root,
-            "/xl/charts/chart2.xml",
-            "application/vnd.openxmlformats-officedocument.drawingml.chart+xml",
-        )
+        if include_y2y_qty_percent_chart:
+            self._ensure_content_type_override(
+                root,
+                "/xl/charts/chart2.xml",
+                "application/vnd.openxmlformats-officedocument.drawingml.chart+xml",
+            )
         return self._serialize_content_types_xml(root)
 
     def _ensure_content_type_override(
@@ -2821,7 +3022,11 @@ class SophiaTinaModule:
 
     @classmethod
     def _serialize_content_types_xml(cls, root: ElementTree.Element) -> bytes:
-        ElementTree.register_namespace("", cls.OPC_CONTENT_TYPES_NS)
+        # Excel 2024's protected/Downloads validation path is sensitive to this
+        # generated part when the default namespace is used after removing chart
+        # and slicer overrides. A stable explicit prefix keeps the package valid
+        # and avoids the mso20win32client.dll crash path.
+        ElementTree.register_namespace("ct", cls.OPC_CONTENT_TYPES_NS)
         return cls._serialize_xml(root)
 
     @classmethod

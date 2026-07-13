@@ -270,6 +270,19 @@ def _pivot_cache_extension_ids(path: str) -> set[str]:
     return cache_ids
 
 
+def _pivot_cache_extension_ids_for_entry(path: str, entry: str) -> set[str]:
+    namespace = {
+        "x14": "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main",
+    }
+    with zipfile.ZipFile(path) as archive:
+        root = ElementTree.fromstring(archive.read(entry))
+    return {
+        pivot_cache_id
+        for cache_definition in root.findall(".//x14:pivotCacheDefinition", namespace)
+        if (pivot_cache_id := cache_definition.attrib.get("pivotCacheId"))
+    }
+
+
 def _slicer_tabular_cache_ids(path: str, entry: str) -> set[str]:
     namespace = {
         "x14": "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main",
@@ -1281,7 +1294,6 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             self.assertEqual(
                 [name for name, _ in _chart_series(output_path, "xl/charts/chart2.xml")],
                 [
-                    "2024 - Y2Y - Qty",
                     "2025 - Y2Y - Qty",
                     "2026 - Y2Y - Qty",
                 ],
@@ -1289,7 +1301,6 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             self.assertEqual(
                 [name for name, _ in _chart_series_by_type(output_path, "xl/charts/chart2.xml", "lineChart")],
                 [
-                    "2024 - Y2Y - Qty",
                     "2025 - Y2Y - Qty",
                     "2026 - Y2Y - Qty",
                 ],
@@ -1302,14 +1313,13 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             self.assertEqual(
                 chart2_value_refs,
                 [
-                    "'Y2Y Comparison(Qtty & Value)'!$K$41:$K$52",
-                    "'Y2Y Comparison(Qtty & Value)'!$O$41:$O$52",
-                    "'Y2Y Comparison(Qtty & Value)'!$S$41:$S$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$U$41:$U$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$V$41:$V$52",
                 ],
             )
             self.assertEqual(
                 _chart_category_refs(output_path, "xl/charts/chart2.xml"),
-                ["'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52"] * 3,
+                ["'Y2Y Comparison(Qtty & Value)'!$T$41:$T$52"] * 2,
             )
             chart1_xml = _zip_entry_text(output_path, "xl/charts/chart1.xml")
             chart2_xml = _zip_entry_text(output_path, "xl/charts/chart2.xml")
@@ -1319,8 +1329,8 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             self.assertNotIn("Y2Y - Amount", chart2_xml)
             self.assertEqual(chart1_xml.count("<c:strCache"), 3)
             self.assertEqual(chart1_xml.count("<c:numCache"), 3)
-            self.assertEqual(chart2_xml.count("<c:strCache"), 3)
-            self.assertEqual(chart2_xml.count("<c:numCache"), 3)
+            self.assertEqual(chart2_xml.count("<c:strCache"), 2)
+            self.assertEqual(chart2_xml.count("<c:numCache"), 2)
             self.assertEqual(_chart_type_counts(output_path, "xl/charts/chart1.xml"), {"lineChart": 0, "barChart": 1})
             self.assertEqual(_chart_type_counts(output_path, "xl/charts/chart2.xml"), {"lineChart": 1, "barChart": 0})
             self.assertNotIn("100003", _chart_axis_ids(output_path, "xl/charts/chart2.xml"))
@@ -1385,12 +1395,16 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                 _cache_field_child_names(output_path, "xl/pivotCache/pivotCacheDefinition4.xml", "PODD"),
                 ["sharedItems", "fieldGroup"],
             )
-            self.assertLessEqual(
-                _slicer_tabular_cache_ids(output_path, "xl/slicerCaches/slicerCache1.xml"),
-                _pivot_cache_extension_ids(output_path),
+            self.assertFalse(_workbook_zip_entries(output_path, "xl/slicers/"))
+            self.assertFalse(_workbook_zip_entries(output_path, "xl/slicerCaches/"))
+            self.assertNotIn(
+                "6",
+                _pivot_cache_extension_ids_for_entry(output_path, "xl/pivotCache/pivotCacheDefinition1.xml"),
             )
-            self.assertEqual(_slicer_item_counts(output_path, "xl/slicerCaches/slicerCache1.xml"), [("2", 2)])
-            self.assertEqual(_slicer_item_indices(output_path, "xl/slicerCaches/slicerCache1.xml"), ["0", "1"])
+            self.assertEqual(
+                _pivot_cache_extension_ids_for_entry(output_path, "xl/pivotCache/pivotCacheDefinition1.xml"),
+                {"7"},
+            )
             self.assertEqual(
                 _cache_field_shared_strings(output_path, "xl/pivotCache/pivotCacheDefinition1.xml", "Factory"),
                 ["1L8006", "1L8012"],
@@ -2449,9 +2463,9 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             self.assertEqual(_workbook_calc_pr(result["output_path"]).get("fullCalcOnLoad"), "1")
             self.assertEqual(_workbook_calc_pr(result["output_path"]).get("forceFullCalc"), "1")
             y2y_drawing_anchors = _drawing_anchor_markers(result["output_path"], "xl/drawings/drawing1.xml")
-            self.assertEqual(y2y_drawing_anchors["Factory"], {"from": (6, 1), "to": (8, 7)})
+            self.assertNotIn("Factory", y2y_drawing_anchors)
             self.assertEqual(y2y_drawing_anchors["Chart 1"], {"from": (9, 1), "to": (17, 16)})
-            self.assertEqual(y2y_drawing_anchors["Chart 2"], {"from": (9, 18), "to": (17, 33)})
+            self.assertNotIn("Chart 2", y2y_drawing_anchors)
             self.assertEqual(
                 _pivot_data_field_names(result["output_path"], "xl/pivotTables/pivotTable5.xml"),
                 ["Quantity (Y)", "Y2Y - Qty", "TMS Amount (USD)", "Y2Y - Amount"],
@@ -2479,33 +2493,15 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                 [name for name, _ in _chart_series_by_type(result["output_path"], "xl/charts/chart1.xml", "barChart")],
                 ["2026 - Quantity (Y)"],
             )
-            self.assertEqual(
-                [name for name, _ in _chart_series(result["output_path"], "xl/charts/chart2.xml")],
-                ["2026 - Y2Y - Qty"],
-            )
-            self.assertEqual(
-                [name for name, _ in _chart_series_by_type(result["output_path"], "xl/charts/chart2.xml", "lineChart")],
-                ["2026 - Y2Y - Qty"],
-            )
             chart_xml = _zip_entry_text(result["output_path"], "xl/charts/chart1.xml")
-            qty_percent_chart_xml = _zip_entry_text(result["output_path"], "xl/charts/chart2.xml")
             self.assertNotIn("<c:pivotSource>", chart_xml)
-            self.assertNotIn("<c:pivotSource>", qty_percent_chart_xml)
             self.assertNotIn("TMS Amount (USD)", chart_xml)
             self.assertNotIn("Y2Y - Amount", chart_xml)
             self.assertNotIn("Y2Y - Qty", chart_xml)
-            self.assertNotIn("TMS Amount (USD)", qty_percent_chart_xml)
-            self.assertNotIn("Y2Y - Amount", qty_percent_chart_xml)
-            self.assertNotIn("Quantity (Y)", qty_percent_chart_xml)
             self.assertEqual(
                 _chart_type_counts(result["output_path"], "xl/charts/chart1.xml"),
                 {"lineChart": 0, "barChart": 1},
             )
-            self.assertEqual(
-                _chart_type_counts(result["output_path"], "xl/charts/chart2.xml"),
-                {"lineChart": 1, "barChart": 0},
-            )
-            self.assertNotIn("100003", _chart_axis_ids(result["output_path"], "xl/charts/chart2.xml"))
             chart_value_refs = [
                 value_ref
                 for _, value_refs in _chart_series(result["output_path"], "xl/charts/chart1.xml")
@@ -2517,57 +2513,38 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                     "'Y2Y Comparison(Qtty & Value)'!$J$41:$J$52",
                 ],
             )
-            qty_percent_chart_value_refs = [
-                value_ref
-                for _, value_refs in _chart_series(result["output_path"], "xl/charts/chart2.xml")
-                for value_ref in value_refs
-            ]
-            self.assertEqual(
-                qty_percent_chart_value_refs,
-                [
-                    "'Y2Y Comparison(Qtty & Value)'!$K$41:$K$52",
-                ],
-            )
             self.assertEqual(
                 _chart_category_refs(result["output_path"], "xl/charts/chart1.xml"),
                 [
                     "'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52",
                 ],
             )
-            self.assertEqual(
-                _chart_category_refs(result["output_path"], "xl/charts/chart2.xml"),
-                [
-                    "'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52",
-                ],
-            )
-            self.assertIn("xl/charts/chart2.xml", _workbook_zip_entries(result["output_path"], "xl/charts/chart2"))
-            self.assertIn("../charts/chart2.xml", _relationship_targets(result["output_path"], "xl/drawings/_rels/drawing1.xml.rels"))
+            self.assertFalse(_workbook_zip_entries(result["output_path"], "xl/charts/chart2.xml"))
+            self.assertNotIn("../charts/chart2.xml", _relationship_targets(result["output_path"], "xl/drawings/_rels/drawing1.xml.rels"))
             y2y_sheet_relationships = _worksheet_relationship_types(
                 result["output_path"],
                 "xl/worksheets/_rels/sheet5.xml.rels",
             )
-            self.assertIn(
+            self.assertNotIn(
                 "http://schemas.microsoft.com/office/2007/relationships/slicer",
                 y2y_sheet_relationships,
             )
             content_types_xml = _zip_entry_text(result["output_path"], "[Content_Types].xml")
-            self.assertIn(
+            self.assertNotIn(
                 'PartName="/xl/slicers/slicer1.xml" '
                 'ContentType="application/vnd.ms-excel.slicer+xml"',
                 content_types_xml,
             )
-            self.assertIn(
-                'PartName="/xl/charts/chart2.xml" '
-                'ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"',
-                content_types_xml,
-            )
+            self.assertNotIn("/xl/slicerCaches/slicerCache1.xml", content_types_xml)
+            self.assertNotIn("/xl/charts/chart2.xml", content_types_xml)
             y2y_drawing_xml = _zip_entry_text(result["output_path"], "xl/drawings/drawing1.xml")
-            self.assertIn("<mc:Choice Requires=\"a14\">", y2y_drawing_xml)
-            self.assertIn("<a14:slicer name=\"Factory\"", y2y_drawing_xml)
+            self.assertNotIn("<mc:Choice Requires=\"a14\">", y2y_drawing_xml)
+            self.assertNotIn("<a14:slicer name=\"Factory\"", y2y_drawing_xml)
+            self.assertNotIn("Chart 2", y2y_drawing_xml)
 
             content_types_xml = _zip_entry_text(result["output_path"], "[Content_Types].xml")
             self.assertIn(
-                '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">',
+                '<ct:Types xmlns:ct="http://schemas.openxmlformats.org/package/2006/content-types">',
                 content_types_xml,
             )
             self.assertNotIn("<ns0:Types", content_types_xml)
@@ -2889,16 +2866,8 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             self.assertNotIn("<rowItems", pivot_table9_xml)
             self.assertNotIn("<colItems", pivot_table9_xml)
             self.assertNotIn("<extLst", pivot_table9_xml)
-            self.assertEqual(
-                set(_slicer_pivot_table_names(result["output_path"], "xl/slicerCaches/slicerCache1.xml")),
-                {"PivotTable15", "PivotTable16"},
-            )
-            slicer_cache_xml = _zip_entry_text(result["output_path"], "xl/slicerCaches/slicerCache1.xml")
-            self.assertIn('mc:Ignorable="x"', slicer_cache_xml)
-            self.assertIn(
-                'xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"',
-                slicer_cache_xml,
-            )
+            self.assertFalse(_workbook_zip_entries(result["output_path"], "xl/slicers/"))
+            self.assertFalse(_workbook_zip_entries(result["output_path"], "xl/slicerCaches/"))
             self.assertEqual(_xml_entries_missing_ignorable_declarations(result["output_path"]), [])
 
 
