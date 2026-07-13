@@ -22,6 +22,8 @@ test('Xinlongtai workbook dates accept explicit business date formats', async ()
   })
   assert.equal(parseXinlongtaiBusinessDate('2026-7-10')?.normalized, '2026-07-10')
   assert.equal(parseXinlongtaiBusinessDate('7/10/2026')?.normalized, '2026-07-10')
+  assert.equal(parseXinlongtaiBusinessDate('7/4/26')?.normalized, '2026-07-04')
+  assert.equal(parseXinlongtaiBusinessDate('7/3/26')?.normalized, '2026-07-03')
   assert.equal(parseXinlongtaiBusinessDate('2026年7月10日')?.normalized, '2026-07-10')
 })
 
@@ -31,6 +33,7 @@ test('Xinlongtai workbook dates reject numeric serials, text, and impossible dat
   assert.equal(parseXinlongtaiBusinessDate('46213'), null)
   assert.equal(parseXinlongtaiBusinessDate('not a date'), null)
   assert.equal(parseXinlongtaiBusinessDate('2026/2/30'), null)
+  assert.equal(parseXinlongtaiBusinessDate('2/30/26'), null)
   assert.equal(parseXinlongtaiBusinessDate('46213/1/1'), null)
 })
 
@@ -48,6 +51,7 @@ test('Xinlongtai workbook validation reports row, column, current value, and exp
       assert.match(error.message, /PODD DATE/)
       assert.match(error.message, /46213/)
       assert.match(error.message, /2026\/7\/10/)
+      assert.match(error.message, /7\/10\/26/)
       assert.match(error.message, /Infor Nexus 未执行/)
       return true
     },

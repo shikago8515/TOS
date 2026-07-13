@@ -59,9 +59,11 @@ export function useSettingsPageModel() {
   const helperLocalVersion = ref('')
   const helperUpdateError = ref('')
   const helperModuleSyncing = ref(false)
+  const helperModuleSyncProgress = ref(0)
   const helperModuleSyncResult = ref<LocalAutomationModuleSyncResult | null>(null)
   const helperModuleSyncError = ref('')
   let unsubscribeUpdateStatus: (() => void) | undefined
+  let helperModuleSyncProgressTimer: ReturnType<typeof setInterval> | undefined
   const { t, text } = useAppLanguage()
   
   const hasDesktopUpdateSupport = computed(() => hasUpdateBridge())
@@ -359,6 +361,15 @@ export function useSettingsPageModel() {
   const helperHotUpdateButtonText = computed(() =>
     helperModuleSyncing.value ? '热更新中...' : '检查并热更新功能模块',
   )
+  const helperModuleSyncProgressLabel = computed(() => {
+    const progress = helperModuleSyncProgress.value
+    if (helperModuleSyncError.value) return '热更新失败'
+    if (!helperModuleSyncing.value && progress >= 100) return '热更新完成'
+    if (progress < 20) return '检查本机小助手'
+    if (progress < 38) return '读取服务器模块清单'
+    if (progress < 94) return '下载并校验功能模块'
+    return '完成模块切换'
+  })
   const emptyChangelogText = computed(() => {
     if (status.value?.status === 'available' || status.value?.status === 'downloaded') {
       return '更新源暂未提供 changelog.json'
@@ -415,6 +426,7 @@ export function useSettingsPageModel() {
   
   onBeforeUnmount(() => {
     unsubscribeUpdateStatus?.()
+    stopHelperModuleSyncProgress()
   })
   
   async function loadSettings(): Promise<void> {
@@ -576,6 +588,7 @@ export function useSettingsPageModel() {
     }
 
     helperModuleSyncing.value = true
+    startHelperModuleSyncProgress()
     helperUpdateError.value = ''
     helperModuleSyncError.value = ''
     helperModuleSyncResult.value = null
@@ -591,6 +604,7 @@ export function useSettingsPageModel() {
         launcherHealth?.helperVersion || launcherHealth?.version || '',
       ).trim()
       helperUpdateChecked.value = true
+      helperModuleSyncProgress.value = Math.max(helperModuleSyncProgress.value, 28)
 
       if (!launcherHealth?.ok || !helperLocalVersion.value) {
         throw new Error('未检测到正在运行的本机小助手。请先启动小助手；如果仍然失败，请到下载中心安装最新完整包。')
@@ -601,6 +615,7 @@ export function useSettingsPageModel() {
         throw new Error('本机小助手壳子版本低于服务器最新版本。壳子能力变化不能热更新，请到下载中心安装最新完整包。')
       }
 
+      helperModuleSyncProgress.value = Math.max(helperModuleSyncProgress.value, 40)
       const result = await syncLocalAutomationModules({ forceUpdate: true })
       helperModuleSyncResult.value = result
 
@@ -610,13 +625,36 @@ export function useSettingsPageModel() {
 
       messageTone.value = Number(result.pendingRestart || 0) > 0 ? 'warning' : 'success'
       message.value = buildHelperModuleSyncMessage(result)
+      helperModuleSyncProgress.value = 100
     } catch (error) {
       const errorMessage = readErrorMessage(error, '自动化功能模块热更新失败')
       helperModuleSyncError.value = errorMessage
       messageTone.value = 'error'
       message.value = errorMessage
     } finally {
+      stopHelperModuleSyncProgress()
       helperModuleSyncing.value = false
+    }
+  }
+
+  function startHelperModuleSyncProgress(): void {
+    stopHelperModuleSyncProgress()
+    helperModuleSyncProgress.value = 8
+    helperModuleSyncProgressTimer = setInterval(() => {
+      if (helperModuleSyncProgress.value >= 92) return
+      const increment = helperModuleSyncProgress.value < 40
+        ? 4
+        : helperModuleSyncProgress.value < 72
+          ? 3
+          : 1
+      helperModuleSyncProgress.value = Math.min(92, helperModuleSyncProgress.value + increment)
+    }, 450)
+  }
+
+  function stopHelperModuleSyncProgress(): void {
+    if (helperModuleSyncProgressTimer) {
+      clearInterval(helperModuleSyncProgressTimer)
+      helperModuleSyncProgressTimer = undefined
     }
   }
 
@@ -889,6 +927,9 @@ export function useSettingsPageModel() {
     hasDesktopUpdateSupport,
     helperDownloading,
     helperHotUpdateButtonText,
+    helperModuleSyncError,
+    helperModuleSyncProgress,
+    helperModuleSyncProgressLabel,
     helperModuleSyncing,
     helperModuleSyncSummary,
     helperUpdateChecking,

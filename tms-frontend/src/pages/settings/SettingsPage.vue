@@ -423,6 +423,22 @@
           </div>
         </section>
 
+        <section
+          v-if="helperModuleSyncing || helperModuleSyncProgress > 0"
+          class="sb-helper-dialog__progress"
+        >
+          <div class="sb-helper-dialog__progress-head">
+            <span>{{ text(helperModuleSyncProgressLabel) }}</span>
+            <strong>{{ helperModuleSyncProgress }}%</strong>
+          </div>
+          <el-progress
+            :percentage="helperModuleSyncProgress"
+            :show-text="false"
+            :stroke-width="10"
+            :status="helperModuleSyncError ? 'exception' : helperModuleSyncProgress >= 100 ? 'success' : undefined"
+          />
+        </section>
+
         <footer class="sb-helper-dialog__actions">
           <el-button
             class="sb-helper-dialog__hot-update-btn"
@@ -485,6 +501,9 @@ const {
   hasDesktopUpdateSupport,
   helperDownloading,
   helperHotUpdateButtonText,
+  helperModuleSyncError,
+  helperModuleSyncProgress,
+  helperModuleSyncProgressLabel,
   helperModuleSyncing,
   helperModuleSyncSummary,
   helperUpdateChecking,
@@ -1587,6 +1606,31 @@ function openHelperUpdateDialog(): void {
   border: 1px solid var(--helper-dialog-border);
   border-radius: 14px;
   overflow: hidden;
+}
+
+:global(.sb-helper-dialog__progress) {
+  display: grid;
+  gap: 9px;
+  margin-top: 14px;
+  padding: 13px 14px;
+  border: 1px solid var(--helper-dialog-border);
+  border-radius: 8px;
+  background: var(--helper-dialog-soft);
+}
+
+:global(.sb-helper-dialog__progress-head) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--helper-dialog-muted);
+  font-size: 12px;
+}
+
+:global(.sb-helper-dialog__progress-head strong) {
+  color: var(--helper-dialog-heading);
+  font-size: 13px;
+  font-weight: 800;
 }
 
 :global(.sb-helper-dialog__version-row) {

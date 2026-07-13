@@ -34,6 +34,15 @@ export function parseXinlongtaiBusinessDate(value) {
     );
   }
 
+  const monthFirstShortYear = normalizedRaw.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2})$/);
+  if (monthFirstShortYear) {
+    return buildDateParts(
+      2000 + Number(monthFirstShortYear[3]),
+      Number(monthFirstShortYear[1]),
+      Number(monthFirstShortYear[2]),
+    );
+  }
+
   return null;
 }
 
@@ -64,7 +73,7 @@ export function assertValidXinlongtaiWorkbookRows(rows) {
   const remainingText = remainingCount > 0 ? `；另有 ${remainingCount} 处错误` : "";
   const error = new Error(
     `新龙泰 Excel 数据校验失败：${visibleErrors.join("；")}${remainingText}。`
-    + "请填写 yyyy/M/d 格式，例如 2026/7/10。任务尚未启动，Infor Nexus 未执行。",
+    + "请填写 yyyy/M/d 或 M/d/yy 格式，例如 2026/7/10 或 7/10/26。任务尚未启动，Infor Nexus 未执行。",
   );
   error.statusCode = 400;
   error.code = "XINLONGTAI_WORKBOOK_VALIDATION_FAILED";
