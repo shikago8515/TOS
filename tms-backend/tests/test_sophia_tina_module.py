@@ -224,6 +224,106 @@ def _pivot_axis_field_names(path: str, pivot_entry: str, cache_entry: str, axis:
     return names
 
 
+def _pivot_indexed_item_fields(path: str, pivot_entry: str) -> list[int]:
+    namespace = {"main": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    with zipfile.ZipFile(path) as archive:
+        root = ElementTree.fromstring(archive.read(pivot_entry))
+
+    indexed_fields: list[int] = []
+    for field_index, pivot_field in enumerate(root.findall("main:pivotFields/main:pivotField", namespace)):
+        items = pivot_field.find("main:items", namespace)
+        if items is None:
+            continue
+        if any(item.attrib.get("x") is not None for item in items.findall("main:item", namespace)):
+            indexed_fields.append(field_index)
+    return indexed_fields
+
+
+def _cache_field_child_names(path: str, cache_entry: str, field_name: str) -> list[str]:
+    namespace = {"main": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    with zipfile.ZipFile(path) as archive:
+        root = ElementTree.fromstring(archive.read(cache_entry))
+
+    for cache_field in root.findall("main:cacheFields/main:cacheField", namespace):
+        if cache_field.attrib.get("name") == field_name:
+            return [child.tag.rsplit("}", 1)[-1] for child in list(cache_field)]
+    return []
+
+
+def _pivot_cache_extension_ids(path: str) -> set[str]:
+    namespace = {
+        "x14": "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main",
+    }
+    cache_ids: set[str] = set()
+    with zipfile.ZipFile(path) as archive:
+        cache_entries = sorted(
+            name
+            for name in archive.namelist()
+            if name.startswith("xl/pivotCache/pivotCacheDefinition") and name.endswith(".xml")
+        )
+        for entry in cache_entries:
+            root = ElementTree.fromstring(archive.read(entry))
+            for cache_definition in root.findall(".//x14:pivotCacheDefinition", namespace):
+                pivot_cache_id = cache_definition.attrib.get("pivotCacheId")
+                if pivot_cache_id:
+                    cache_ids.add(pivot_cache_id)
+    return cache_ids
+
+
+def _slicer_tabular_cache_ids(path: str, entry: str) -> set[str]:
+    namespace = {
+        "x14": "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main",
+    }
+    with zipfile.ZipFile(path) as archive:
+        root = ElementTree.fromstring(archive.read(entry))
+    return {
+        tabular.attrib["pivotCacheId"]
+        for tabular in root.findall(".//x14:tabular", namespace)
+        if "pivotCacheId" in tabular.attrib
+    }
+
+
+def _slicer_item_counts(path: str, entry: str) -> list[tuple[str | None, int]]:
+    namespace = {
+        "x14": "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main",
+    }
+    with zipfile.ZipFile(path) as archive:
+        root = ElementTree.fromstring(archive.read(entry))
+    return [
+        (items.attrib.get("count"), len(list(items)))
+        for items in root.findall(".//x14:items", namespace)
+    ]
+
+
+def _slicer_item_indices(path: str, entry: str) -> list[str | None]:
+    namespace = {
+        "x14": "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main",
+    }
+    with zipfile.ZipFile(path) as archive:
+        root = ElementTree.fromstring(archive.read(entry))
+    return [
+        item.attrib.get("x")
+        for item in root.findall(".//x14:items/x14:i", namespace)
+    ]
+
+
+def _cache_field_shared_strings(path: str, entry: str, field_name: str) -> list[str]:
+    namespace = {"main": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    with zipfile.ZipFile(path) as archive:
+        root = ElementTree.fromstring(archive.read(entry))
+    for cache_field in root.findall(".//main:cacheField", namespace):
+        if cache_field.attrib.get("name") != field_name:
+            continue
+        shared_items = cache_field.find("main:sharedItems", namespace)
+        if shared_items is None:
+            return []
+        return [
+            item.attrib.get("v", "")
+            for item in shared_items.findall("main:s", namespace)
+        ]
+    return []
+
+
 def _pivot_location_ref(path: str, entry: str) -> str | None:
     namespace = {"main": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
     with zipfile.ZipFile(path) as archive:
@@ -1217,9 +1317,88 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             self.assertNotIn("Y2Y - Amount", chart1_xml)
             self.assertNotIn("TMS Amount (USD)", chart2_xml)
             self.assertNotIn("Y2Y - Amount", chart2_xml)
+            self.assertEqual(chart1_xml.count("<c:strCache"), 3)
+            self.assertEqual(chart1_xml.count("<c:numCache"), 3)
+            self.assertEqual(chart2_xml.count("<c:strCache"), 3)
+            self.assertEqual(chart2_xml.count("<c:numCache"), 3)
             self.assertEqual(_chart_type_counts(output_path, "xl/charts/chart1.xml"), {"lineChart": 0, "barChart": 1})
             self.assertEqual(_chart_type_counts(output_path, "xl/charts/chart2.xml"), {"lineChart": 1, "barChart": 0})
             self.assertNotIn("100003", _chart_axis_ids(output_path, "xl/charts/chart2.xml"))
+
+    def test_result_pivots_drop_stale_item_indexes_and_keep_group_cache_items(self):
+        def result_row(
+            season: str,
+            podd: str,
+            factory: str,
+            working_number: str,
+            article_number: str,
+            quantity: int,
+        ) -> dict[str, object]:
+            return {
+                "Pack": "",
+                "Season": season,
+                "Factory": factory,
+                "Working Number": working_number,
+                "Article Number": article_number,
+                "Article Name": article_number,
+                "CRD": podd,
+                "PODD": podd,
+                "Gps Customer Number": "GPS",
+                "Country/Region": "CHINA",
+                "Shipment Method": "Ocean",
+                "Marketing Forecast(M)": quantity,
+                "Quantity": quantity,
+                "Factory Price(USD)": 1.0,
+                "_factory_amount_value": float(quantity),
+                "TMS Price(USD)": 2.0,
+                "_tms_amount_value": float(quantity * 2),
+            }
+
+        results = [
+            result_row("SS24", "2024-03-01", "1L8006", "WN-SS24", "ART-1", 100),
+            result_row("FW24", "2024-10-01", "1L8012", "WN-FW24", "ART-2", 200),
+            result_row("SS25", "2025-03-01", "1L8006", "WN-SS25", "ART-3", 300),
+            result_row("FW25", "2025-10-01", "1L8012", "WN-FW25", "ART-4", 400),
+        ]
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_path = str(Path(temp_dir) / "sophia.xlsx")
+            self.module.save_st_result(results, output_path, diagnostics=[], development_style_rows=[])
+
+            for pivot_entry in [
+                "xl/pivotTables/pivotTable1.xml",
+                "xl/pivotTables/pivotTable2.xml",
+                "xl/pivotTables/pivotTable6.xml",
+                "xl/pivotTables/pivotTable7.xml",
+            ]:
+                self.assertEqual(_pivot_indexed_item_fields(output_path, pivot_entry), [], pivot_entry)
+
+            self.assertEqual(
+                _cache_field_child_names(output_path, "xl/pivotCache/pivotCacheDefinition1.xml", "PODD"),
+                ["sharedItems", "fieldGroup"],
+            )
+            self.assertEqual(
+                _cache_field_child_names(output_path, "xl/pivotCache/pivotCacheDefinition2.xml", "Country/Region"),
+                ["sharedItems", "fieldGroup"],
+            )
+            self.assertEqual(
+                _cache_field_child_names(output_path, "xl/pivotCache/pivotCacheDefinition4.xml", "PODD"),
+                ["sharedItems", "fieldGroup"],
+            )
+            self.assertLessEqual(
+                _slicer_tabular_cache_ids(output_path, "xl/slicerCaches/slicerCache1.xml"),
+                _pivot_cache_extension_ids(output_path),
+            )
+            self.assertEqual(_slicer_item_counts(output_path, "xl/slicerCaches/slicerCache1.xml"), [("2", 2)])
+            self.assertEqual(_slicer_item_indices(output_path, "xl/slicerCaches/slicerCache1.xml"), ["0", "1"])
+            self.assertEqual(
+                _cache_field_shared_strings(output_path, "xl/pivotCache/pivotCacheDefinition1.xml", "Factory"),
+                ["1L8006", "1L8012"],
+            )
+            self.assertEqual(
+                _cache_field_shared_strings(output_path, "xl/pivotCache/pivotCacheDefinition4.xml", "Factory"),
+                ["1L8006", "1L8012"],
+            )
 
     def test_factory_price_falls_back_to_working_and_factory_when_result_season_is_blank(self):
         with tempfile.TemporaryDirectory() as temp_dir:

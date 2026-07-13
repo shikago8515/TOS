@@ -322,6 +322,7 @@ class SophiaTinaModule:
             s2s_rows = self._s2s_development_source_rows(results, development_style_rows)
             s2s_display_rows = self._s2s_development_analysis_display_rows(s2s_rows)
             y2y_years = self._y2y_years(results)
+            y2y_slicer_factories = self._result_factory_shared_items(results)
             y2y_right_pivot_ref = self._y2y_right_pivot_location_ref(y2y_years)
             country_ref = f"A1:J{max(len(country_rows) + 1, 1)}"
             ship_method_ref = f"A1:H{max(len(ship_method_rows) + 1, 1)}"
@@ -450,6 +451,30 @@ class SophiaTinaModule:
             replacements["xl/pivotCache/pivotCacheRecords6.xml"] = self._empty_pivot_cache_records_xml()
             replacements["xl/pivotCache/_rels/pivotCacheDefinition5.xml.rels"] = self._pivot_cache_relationship_xml(5)
             replacements["xl/pivotCache/_rels/pivotCacheDefinition6.xml.rels"] = self._pivot_cache_relationship_xml(6)
+            replacements["xl/pivotTables/pivotTable1.xml"] = self._updated_pivot_table_xml(
+                archive.read("xl/pivotTables/pivotTable1.xml"),
+                "279",
+                [17, 7, 2],
+                [-2],
+                [
+                    ("Quantity (Y)", 12, None, "3"),
+                    ("Factory Amount (USD)", 14, None, "44"),
+                    ("TMS Amount (USD)", 16, None, "44"),
+                ],
+                18,
+            )
+            replacements["xl/pivotTables/pivotTable2.xml"] = self._updated_pivot_table_xml(
+                archive.read("xl/pivotTables/pivotTable2.xml"),
+                "274",
+                [1, 2],
+                [-2],
+                [
+                    ("Quantity (Y)", 12, None, "3"),
+                    ("Factory Amount (USD)", 14, None, "167"),
+                    ("TMS Amount (USD)", 16, None, "167"),
+                ],
+                20,
+            )
             replacements["xl/pivotTables/pivotTable3.xml"] = self._updated_pivot_table_xml(
                 archive.read("xl/pivotTables/pivotTable3.xml"),
                 self.COUNTRY_PIVOT_CACHE_ID,
@@ -506,6 +531,23 @@ class SophiaTinaModule:
                 archive.read("xl/pivotTables/pivotTable5.xml"),
                 y2y_right_pivot_ref,
             )
+            replacements["xl/pivotTables/pivotTable6.xml"] = self._y2y_summary_pivot_table_xml(
+                archive.read("xl/pivotTables/pivotTable6.xml")
+            )
+            replacements["xl/pivotTables/pivotTable7.xml"] = self._updated_pivot_table_xml(
+                archive.read("xl/pivotTables/pivotTable7.xml"),
+                "274",
+                [2, 7],
+                [-2],
+                [
+                    ("Quantity (Y)", 12, None, "3"),
+                    ("Average Fty px (USD)", 18, None, "44"),
+                    ("Factory Amount (USD)", 14, None, "44"),
+                    ("Average TMS px (USD)", 19, None, "44"),
+                    ("TMS Amount (USD)", 16, None, "44"),
+                ],
+                20,
+            )
             replacements["xl/charts/chart1.xml"] = self._y2y_quantity_chart_xml(
                 y2y_years,
             )
@@ -519,13 +561,18 @@ class SophiaTinaModule:
                 archive.read("xl/drawings/_rels/drawing1.xml.rels")
             )
             replacements["xl/slicerCaches/slicerCache1.xml"] = self._updated_y2y_slicer_cache_xml(
-                archive.read("xl/slicerCaches/slicerCache1.xml")
+                archive.read("xl/slicerCaches/slicerCache1.xml"),
+                y2y_slicer_factories,
             )
 
             for name in archive.namelist():
                 if name.startswith("xl/pivotCache/pivotCacheDefinition") and name.endswith(".xml"):
                     if name not in replacements:
-                        replacements[name] = self._updated_pivot_cache_xml(archive.read(name), table_ref)
+                        replacements[name] = self._updated_pivot_cache_xml(
+                            archive.read(name),
+                            table_ref,
+                            y2y_slicer_factories,
+                        )
                 elif name.startswith("xl/pivotCache/pivotCacheRecords") and name.endswith(".xml"):
                     replacements[name] = self._empty_pivot_cache_records_xml()
 
@@ -1614,6 +1661,17 @@ class SophiaTinaModule:
         return sorted(results, key=cls._result_sort_key)
 
     @classmethod
+    def _result_factory_shared_items(cls, results: List[Dict[str, Any]]) -> List[Optional[str]]:
+        factories: Set[str] = set()
+        for row in results:
+            factory = cls._clean_text(row.get("Factory"))
+            if factory:
+                factories.add(factory)
+        if not factories:
+            return [None]
+        return sorted(factories)
+
+    @classmethod
     def _y2y_years(cls, results: List[Dict[str, Any]]) -> List[int]:
         years: Set[int] = set()
         for row in results:
@@ -1930,7 +1988,12 @@ class SophiaTinaModule:
             auto_filter.set("ref", table_ref)
         return self._serialize_spreadsheet_xml(root)
 
-    def _updated_pivot_cache_xml(self, xml_bytes: bytes, table_ref: str) -> bytes:
+    def _updated_pivot_cache_xml(
+        self,
+        xml_bytes: bytes,
+        table_ref: str,
+        factory_shared_items: Optional[List[Optional[str]]] = None,
+    ) -> bytes:
         root = ElementTree.fromstring(xml_bytes)
         root.set("refreshOnLoad", "1")
         root.set("enableRefresh", "1")
@@ -1939,29 +2002,57 @@ class SophiaTinaModule:
         if source is not None:
             source.set("sheet", "Result")
             source.set("ref", table_ref)
-        self._reset_pivot_cache_shared_items(root)
+        self._reset_pivot_cache_shared_items(root, factory_shared_items)
         return self._serialize_spreadsheet_xml(root)
 
-    def _reset_pivot_cache_shared_items(self, root: ElementTree.Element) -> None:
+    def _reset_pivot_cache_shared_items(
+        self,
+        root: ElementTree.Element,
+        factory_shared_items: Optional[List[Optional[str]]] = None,
+    ) -> None:
         cache_fields = root.find(f"{{{self.OOXML_MAIN_NS}}}cacheFields")
         if cache_fields is None:
             return
 
         for cache_field in cache_fields.findall(f"{{{self.OOXML_MAIN_NS}}}cacheField"):
             has_field_group = cache_field.find(f"{{{self.OOXML_MAIN_NS}}}fieldGroup") is not None
+            is_calculated_field = "formula" in cache_field.attrib and cache_field.attrib.get("databaseField") == "0"
+            # 分组字段的 fieldGroup 会引用 sharedItems 的分组索引；删除后 Excel 会判定 PivotCache 损坏。
+            if has_field_group:
+                continue
             for child in list(cache_field):
                 if child.tag == f"{{{self.OOXML_MAIN_NS}}}sharedItems":
                     cache_field.remove(child)
-            if not has_field_group:
-                ElementTree.SubElement(
-                    cache_field,
-                    f"{{{self.OOXML_MAIN_NS}}}sharedItems",
-                    {"count": "0"},
-                )
+            if not is_calculated_field:
+                if cache_field.attrib.get("name") == "Factory" and factory_shared_items:
+                    self._append_factory_shared_items(cache_field, factory_shared_items)
+                else:
+                    ElementTree.SubElement(
+                        cache_field,
+                        f"{{{self.OOXML_MAIN_NS}}}sharedItems",
+                        {"count": "0"},
+                    )
 
-        ext_list = root.find(f"{{{self.OOXML_MAIN_NS}}}extLst")
-        if ext_list is not None:
-            root.remove(ext_list)
+    def _append_factory_shared_items(
+        self,
+        cache_field: ElementTree.Element,
+        values: List[Optional[str]],
+    ) -> None:
+        attrs = {"count": str(len(values))}
+        if any(value is None for value in values):
+            attrs["containsBlank"] = "1"
+        if any(value is not None for value in values):
+            attrs["containsString"] = "1"
+        shared_items = ElementTree.SubElement(
+            cache_field,
+            f"{{{self.OOXML_MAIN_NS}}}sharedItems",
+            attrs,
+        )
+        for value in values:
+            if value is None:
+                ElementTree.SubElement(shared_items, f"{{{self.OOXML_MAIN_NS}}}m")
+            else:
+                ElementTree.SubElement(shared_items, f"{{{self.OOXML_MAIN_NS}}}s", {"v": value})
 
     def _with_pivot_table_definition(self, xml_bytes: bytes, relationship_id: str) -> bytes:
         root = ElementTree.fromstring(xml_bytes)
@@ -2136,6 +2227,21 @@ class SophiaTinaModule:
         ))
         self._replace_pivot_child(root, "rowFields", self._pivot_axis_fields_element("rowFields", [7]))
         self._replace_pivot_child(root, "colFields", self._pivot_axis_fields_element("colFields", [17, -2]))
+        self._replace_pivot_child(root, "dataFields", self._y2y_chart_data_fields_element())
+        self._remove_pivot_runtime_children(root)
+        return self._serialize_spreadsheet_xml(root)
+
+    def _y2y_summary_pivot_table_xml(self, xml_bytes: bytes) -> bytes:
+        root = ElementTree.fromstring(xml_bytes)
+        root.set("cacheId", "214")
+        self._replace_pivot_child(root, "pivotFields", self._pivot_fields_element(
+            18,
+            [17, 7],
+            [],
+            [12, 16],
+        ))
+        self._replace_pivot_child(root, "rowFields", self._pivot_axis_fields_element("rowFields", [17, 7]))
+        self._replace_pivot_child(root, "colFields", self._pivot_axis_fields_element("colFields", [-2]))
         self._replace_pivot_child(root, "dataFields", self._y2y_chart_data_fields_element())
         self._remove_pivot_runtime_children(root)
         return self._serialize_spreadsheet_xml(root)
@@ -2329,8 +2435,10 @@ class SophiaTinaModule:
         return (
             f'<c:ser><c:idx val="{index}"/><c:order val="{index}"/>'
             f'<c:tx><c:v>{escape(name)}</c:v></c:tx>{marker_xml}'
-            f'<c:cat><c:strRef><c:f>{escape(category_ref)}</c:f></c:strRef></c:cat>'
-            f'<c:val><c:numRef><c:f>{escape(value_ref)}</c:f></c:numRef></c:val>'
+            f'<c:cat><c:strRef><c:f>{escape(category_ref)}</c:f>'
+            '<c:strCache><c:ptCount val="0"/></c:strCache></c:strRef></c:cat>'
+            f'<c:val><c:numRef><c:f>{escape(value_ref)}</c:f>'
+            '<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="0"/></c:numCache></c:numRef></c:val>'
             '</c:ser>'
         )
 
@@ -2458,7 +2566,11 @@ class SophiaTinaModule:
             {"Id": relationship_id, "Type": relationship_type, "Target": target},
         )
 
-    def _updated_y2y_slicer_cache_xml(self, xml_bytes: bytes) -> bytes:
+    def _updated_y2y_slicer_cache_xml(
+        self,
+        xml_bytes: bytes,
+        factory_shared_items: List[Optional[str]],
+    ) -> bytes:
         root = ElementTree.fromstring(xml_bytes)
         pivot_tables = root.find(f"{{{self.OOXML_X14_NS}}}pivotTables")
         if pivot_tables is None:
@@ -2474,6 +2586,19 @@ class SophiaTinaModule:
                     pivot_tables,
                     f"{{{self.OOXML_X14_NS}}}pivotTable",
                     {"tabId": "8", "name": name},
+                )
+        for tabular in root.findall(f".//{{{self.OOXML_X14_NS}}}tabular"):
+            items = tabular.find(f"{{{self.OOXML_X14_NS}}}items")
+            if items is None:
+                items = ElementTree.SubElement(tabular, f"{{{self.OOXML_X14_NS}}}items")
+            items.set("count", str(len(factory_shared_items)))
+            for child in list(items):
+                items.remove(child)
+            for index, _ in enumerate(factory_shared_items):
+                ElementTree.SubElement(
+                    items,
+                    f"{{{self.OOXML_X14_NS}}}i",
+                    {"x": str(index), "s": "1"},
                 )
         xml = self._serialize_spreadsheet_xml(root)
         return self._ensure_xmlns_prefix(xml, "x", self.OOXML_MAIN_NS)
