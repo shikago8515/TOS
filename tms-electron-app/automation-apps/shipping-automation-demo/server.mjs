@@ -6335,16 +6335,24 @@ async function applyCreateShipmentDateByDateCode(page, dateCode, issueDateParts)
         .find((input) => String(input.id || input.name || "") === `${dateTimeBase}fullString`);
       const fullStringValue = String(fullStringControl?.value || "").trim();
       const expectedFullString = `${month}/${day}/${year}`;
+      const fullStringMatch = fullStringValue.match(/^0*(\d{1,2})\/0*(\d{1,2})\/0*(\d{4})(?:\D.*)?$/);
+      const controlsMatch = Number(monthControl.value) === Number(month)
+        && Number(dayControl.value) === Number(day)
+        && Number(yearControl.value) === Number(year);
+      const fullStringMatches = !fullStringControl || Boolean(
+        fullStringMatch
+        && Number(fullStringMatch[1]) === Number(month)
+        && Number(fullStringMatch[2]) === Number(day)
+        && Number(fullStringMatch[3]) === Number(year)
+      );
       const result = {
         found: true,
-        applied: String(monthControl.value || "") === String(monthOption.value || "")
-          && String(dayControl.value || "") === String(dayOption.value || "")
-          && String(yearControl.value || "") === String(yearOption.value || "")
-          && (!fullStringControl || fullStringValue === expectedFullString),
+        applied: controlsMatch && fullStringMatches,
         monthValue: String(monthControl.value || ""),
         dayValue: String(dayControl.value || ""),
         yearValue: String(yearControl.value || ""),
         fullStringValue,
+        expectedFullString,
       };
       return result;
     }
