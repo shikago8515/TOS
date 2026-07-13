@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.48](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.47...v1.0.0-beta.3.48) (2026-07-13)
+
+### Bug Fixes
+
+* 修复发布版本基线倒退 ([f8d2eb6](http://172.16.48.208:3001/luenthai-ai/TOS/commit/f8d2eb66eaa9d36b3069ad9398b3b62fb1e1f8fa))
+
 ## [1.0.0-beta.3.47](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.46...v1.0.0-beta.3.47) (2026-07-13)
 
 ### Features

@@ -30,6 +30,16 @@
     "description": "Shipping 与 Microsoft/SAP 热更新模块改为各自内置共享浏览器运行文件，不再引用热更新 ZIP 外部的 playwright-console 目录；避免执行器启动即因 ERR_MODULE_NOT_FOUND 退出、页面只能等待约 45 秒超时。本机验证 Shipping 3003 执行器可在约 1.34 秒内启动。"
   },
   {
+    "recordKey": "release-v1.0.0-beta.3.48",
+    "version": "1.0.0-beta.3.48",
+    "releaseDate": "2026-07-13",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.48",
+    "description": "Release v1.0.0-beta.3.48. Channel: beta.3. Commit: f8d2eb66eaa9d36b3069ad9398b3b62fb1e1f8fa. Release notes: 修复发布版本基线倒退."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.48-added-dispatch-independent-automation",
     "version": "1.0.0-beta.3.48",
     "releaseDate": "2026-07-11",
