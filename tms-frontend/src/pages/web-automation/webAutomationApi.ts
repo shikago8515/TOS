@@ -195,6 +195,39 @@ export interface LocalAutomationModuleSyncResult {
   pendingRestarts?: LocalAutomationModuleSyncItem[]
 }
 
+export function formatAutomationModuleSyncError(
+  payload: unknown,
+  statusCode?: number,
+): string {
+  if (payload && typeof payload === 'object') {
+    const result = payload as LocalAutomationModuleSyncResult & { message?: string }
+    if (typeof result.message === 'string' && result.message.trim()) {
+      return result.message.trim()
+    }
+    if (typeof result.error === 'string' && result.error.trim()) {
+      return result.error.trim()
+    }
+
+    const failures = Array.isArray(result.modules)
+      ? result.modules.filter((item) => item?.status === 'failed' || item?.status === 'blocked')
+      : []
+    if (failures.length > 0) {
+      const details = failures.slice(0, 4).map((item) => {
+        const moduleName = String(item.name || item.id || '未知模块').trim()
+        const reason = String(item.error || item.message || item.reason || item.code || '未返回具体原因').trim()
+        const versionText = item.remoteVersion ? `（远程版本 ${item.remoteVersion}）` : ''
+        return `${moduleName}${versionText}：${reason}`
+      })
+      const remaining = failures.length > details.length ? `；另有 ${failures.length - details.length} 个模块失败` : ''
+      return `自动化模块热更新失败：${details.join('；')}${remaining}`
+    }
+  }
+
+  return statusCode
+    ? `本机自动化助手请求失败（HTTP ${statusCode}），请打开 http://127.0.0.1:3210/api/modules/sync-status 查看具体模块错误。`
+    : '自动化模块热更新失败，未返回具体原因。'
+}
+
 export interface LaunchAutomationConsoleOptions {
   forceUpdate?: boolean
   automationModuleManifestUrl?: string
@@ -1401,11 +1434,7 @@ async function requestLauncherJson<T = Record<string, unknown>>(
   const payload = safeParseExecutorJson(rawText)
 
   if (!response.ok) {
-    const message = payload && typeof payload.message === 'string'
-      ? payload.message
-      : payload && typeof payload.error === 'string'
-        ? payload.error
-        : `Launcher request failed with HTTP ${response.status}.`
+    const message = formatAutomationModuleSyncError(payload, response.status)
     throw new Error(formatAutomationLauncherErrorMessage(message))
   }
 

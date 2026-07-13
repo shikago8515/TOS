@@ -1016,6 +1016,16 @@ async function syncAutomationModules(options = {}) {
   }
 
   result.ok = result.failed === 0 && result.blocked === 0
+  if (!result.ok) {
+    const failures = result.modules.filter((item) => item.status === 'failed' || item.status === 'blocked')
+    const details = failures.slice(0, 4).map((item) => {
+      const moduleName = item.name || item.id || 'unknown-module'
+      const reason = item.error || item.message || item.reason || item.code || 'unknown error'
+      return `${moduleName}: ${reason}`
+    })
+    const remaining = failures.length > details.length ? `; ${failures.length - details.length} more module(s) failed` : ''
+    result.error = `Automation module sync failed: ${details.join('; ')}${remaining}`
+  }
   result.finishedAt = new Date().toISOString()
   return result
 }

@@ -16,6 +16,7 @@ import {
   fetchAutomationRuns,
   findLocalExecutorActiveRun,
   finishAutomationRunRecord,
+  formatAutomationModuleSyncError,
   formatAutomationLauncherErrorMessage,
   getAutomationExecutorStatusMessage,
   getAutomationHelperUpdateMessage,
@@ -680,6 +681,22 @@ describe('webAutomationApi', () => {
         Reflect.deleteProperty(globalThis, 'window')
       }
     }
+  })
+
+  it('shows the failed module reason instead of a generic launcher HTTP 502', () => {
+    expect(formatAutomationModuleSyncError({
+      ok: false,
+      failed: 1,
+      modules: [{
+        id: 'shipping-automation-demo',
+        name: 'Shipping Automation Demo',
+        status: 'failed',
+        remoteVersion: '1.0.0-beta.3.52',
+        error: 'Downloaded package SHA-256 does not match the manifest.',
+      }],
+    }, 502)).toContain(
+      'Shipping Automation Demo（远程版本 1.0.0-beta.3.52）：Downloaded package SHA-256 does not match the manifest.',
+    )
   })
 
   it('creates an automation run record without requiring a source Excel file', async () => {

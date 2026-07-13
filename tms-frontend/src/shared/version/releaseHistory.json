@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.52-fixed-vent-create-shipment-detail",
+    "version": "1.0.0-beta.3.52",
+    "releaseDate": "2026-07-13",
+    "category": "fixed",
+    "pageName": "万代 Shipping 自动化",
+    "pagePath": "/web-automation/scenarios/shipping-automation",
+    "title": "修复 Create Shipment 后半段中断",
+    "description": "万代复用新龙泰的 M/d/yy 两位年份日期解析，并兼容 select 与 input 日期控件；Issue Date、发票号、Shipment Date、Preview 和 PDF 改为分阶段执行，单个步骤失败不再阻断后续步骤。小助手热更新失败时显示具体失败模块及下载、校验、解压或版本限制原因。"
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.51",
     "version": "1.0.0-beta.3.51",
     "releaseDate": "2026-07-13",

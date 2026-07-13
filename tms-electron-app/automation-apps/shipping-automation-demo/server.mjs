@@ -609,6 +609,18 @@ const server = http.createServer(async (req, res) => {
           previewPdfDownloadFailedCount: result.previewPdfDownloadFailedCount || 0,
           previewPdfDownloadSkippedCount: result.previewPdfDownloadSkippedCount || 0,
           previewPdfSavedPaths: result.previewPdfSavedPaths || [],
+          message: result.message || "",
+          completedCreateShipmentCount: result.completedCreateShipmentCount || 0,
+          failedCreateShipmentCount: result.failedCreateShipmentCount || 0,
+          createShipmentFailures: (Array.isArray(result.createShipmentResults) ? result.createShipmentResults : [])
+            .filter((item) => item && !item.ok)
+            .map((item) => ({
+              changeEquipmentId: item.changeEquipmentId || "",
+              poNos: item.poNos || [],
+              failedStep: item.failedStep || "",
+              error: item.error || "",
+              stageResults: item.stageResults || [],
+            })),
         });
         sendJson(res, result.ok ? 200 : 500, result);
       } finally {
@@ -2985,20 +2997,31 @@ async function runShippingWorkflow(credentials, runContext) {
             poNos: createShipmentBatch.poNos,
           });
           const createShipmentResult = await processCreateShipmentEquipmentId(page, createShipmentBatch);
+          const createShipmentOk = createShipmentResult?.ok !== false;
+          const createShipmentError = String(createShipmentResult?.error || "").trim();
           createShipmentResults.push({
             changeEquipmentId,
             poNos: createShipmentBatch.poNos,
-            ok: true,
+            ok: createShipmentOk,
+            error: createShipmentError,
+            failedStep: createShipmentResult?.failedStep || "",
+            stageResults: createShipmentResult?.stageResults || [],
             originDeclarationFillResult: createShipmentResult?.originDeclarationFillResult || null,
             previewPdfDownloadResult: createShipmentResult?.previewPdfDownloadResult || null,
           });
-          await showRunBadge(`Create Shipment 设备 ${changeEquipmentId} 已完成`, {
-            phase: "create-shipment",
-            currentCount: batchIndex + 1,
-            totalCount: createShipmentBatches.length,
-            changeEquipmentId,
-            poNos: createShipmentBatch.poNos,
-          });
+          await showRunBadge(
+            createShipmentOk
+              ? `Create Shipment 设备 ${changeEquipmentId} 已完成`
+              : `Create Shipment 设备 ${changeEquipmentId} 后半段未全部完成，已继续执行到 PDF`,
+            {
+              phase: createShipmentOk ? "create-shipment" : "failed",
+              currentCount: batchIndex + 1,
+              totalCount: createShipmentBatches.length,
+              changeEquipmentId,
+              poNos: createShipmentBatch.poNos,
+              failedStep: createShipmentResult?.failedStep || "",
+            },
+          );
         } catch (error) {
           const normalizedError = normalizeRunError(
             error,
@@ -5185,15 +5208,76 @@ async function processCreateShipmentEquipmentId(page, createShipmentBatch) {
   }
   const previousUrl = safePageUrl(page);
   await clickCreateShipmentWorkspaceButton(page, createShipmentBatch, selectionSummary);
-  await waitForCreateShipmentNextStep(page, createShipmentBatch, previousUrl);
-  await applyCreateShipmentIssueDate(page, createShipmentBatch);
-  await applyCreateShipmentInvoiceNumber(page, createShipmentBatch);
-  await applyCreateShipmentShipmentDate(page, createShipmentBatch);
-  const originDeclarationFillResult = await applyCreateShipmentOriginDeclaration(page, createShipmentBatch);
+  const stageResults = [];
+  const runStage = async (stage, operation) => {
+    try {
+      const value = await operation();
+      stageResults.push({ stage, ok: true, error: "" });
+      return { ok: true, value, error: "" };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error || `${stage} failed.`);
+      stageResults.push({ stage, ok: false, error: message });
+      log("Create Shipment post-create stage failed; continuing with later stages.", {
+        changeEquipmentId: normalizedChangeEquipmentId,
+        poNos: createShipmentBatch.poNos,
+        stage,
+        error: message,
+        url: safePageUrl(page),
+      });
+      return { ok: false, value: null, error: message };
+    }
+  };
+
+  const summaryStage = await runStage("summary-ready", () => (
+    waitForCreateShipmentNextStep(page, createShipmentBatch, previousUrl)
+  ));
+  const fieldTimeoutMs = summaryStage.ok
+    ? config.navigationTimeoutMs
+    : Math.min(8000, Number(config.navigationTimeoutMs || 8000));
+  await runStage("issue-date", () => applyCreateShipmentIssueDate(page, createShipmentBatch, {
+    timeoutMs: fieldTimeoutMs,
+  }));
+  await runStage("invoice-number", () => applyCreateShipmentInvoiceNumber(page, createShipmentBatch));
+  await runStage("shipment-date", () => applyCreateShipmentShipmentDate(page, createShipmentBatch, {
+    timeoutMs: fieldTimeoutMs,
+  }));
+  const originDeclarationStage = await runStage("origin-declaration", () => (
+    applyCreateShipmentOriginDeclaration(page, createShipmentBatch)
+  ));
+  const originDeclarationFillResult = originDeclarationStage.value || null;
   await closeCreateShipmentPreviewPdfModal(page).catch(() => {});
-  await clickCreateShipmentPreviewStep(page, createShipmentBatch);
-  const previewPdfDownloadResult = await downloadCreateShipmentPreviewPdfSafely(page, createShipmentBatch);
+  const previewStage = await runStage("preview-open", async () => {
+    await clickCreateShipmentPreviewStep(page, createShipmentBatch);
+    return true;
+  });
+  let previewPdfDownloadResult;
+  if (previewStage.ok) {
+    previewPdfDownloadResult = await downloadCreateShipmentPreviewPdfSafely(page, createShipmentBatch);
+    if (createShipmentBatch?.downloadPreviewPdf && !previewPdfDownloadResult?.ok) {
+      stageResults.push({
+        stage: "preview-pdf-download",
+        ok: false,
+        error: String(previewPdfDownloadResult?.error || "Preview PDF download failed."),
+      });
+    } else {
+      stageResults.push({ stage: "preview-pdf-download", ok: true, error: "" });
+    }
+  } else {
+    previewPdfDownloadResult = {
+      enabled: Boolean(createShipmentBatch?.downloadPreviewPdf),
+      ok: false,
+      reason: "preview-open-failed",
+      error: previewStage.error,
+      attempts: 0,
+      fileName: "",
+      filePath: "",
+      pdfUrl: "",
+      downloadSource: "",
+      size: 0,
+    };
+  }
   await page.waitForTimeout(config.postLoginWaitMs).catch(() => {});
+  const stageFailures = stageResults.filter((item) => !item.ok);
   log("Completed Create Shipment row.", {
     changeEquipmentId: normalizedChangeEquipmentId,
     poNos: createShipmentBatch.poNos,
@@ -5205,8 +5289,14 @@ async function processCreateShipmentEquipmentId(page, createShipmentBatch) {
     originDeclarationPoNo: originDeclarationFillResult?.poNo || "",
     previewPdfDownloaded: Boolean(previewPdfDownloadResult?.ok),
     previewPdfFilePath: previewPdfDownloadResult?.filePath || "",
+    stageFailureCount: stageFailures.length,
+    stageFailures,
   });
   return {
+    ok: stageFailures.length === 0,
+    error: stageFailures.map((item) => `${item.stage}: ${item.error}`).join("; "),
+    failedStep: stageFailures[0]?.stage || "",
+    stageResults,
     originDeclarationFillResult,
     previewPdfDownloadResult,
   };
@@ -6015,7 +6105,7 @@ async function waitForCreateShipmentNextStep(page, createShipmentBatch, previous
   throw new Error(`Create Shipment ${changeEquipmentId}: Summary page did not finish loading after clicking Create Shipment.`);
 }
 
-async function applyCreateShipmentIssueDate(page, createShipmentBatch) {
+async function applyCreateShipmentIssueDate(page, createShipmentBatch, options = {}) {
   const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
   const issueDateParts = normalizeIssueDateParts(createShipmentBatch?.issueDate);
   if (!issueDateParts) {
@@ -6026,7 +6116,7 @@ async function applyCreateShipmentIssueDate(page, createShipmentBatch) {
     selectors: getCreateShipmentIssueDateSelectors(),
     labels: ["Issue Date"],
     issueDateParts,
-    timeoutMs: config.navigationTimeoutMs,
+    timeoutMs: options?.timeoutMs || config.navigationTimeoutMs,
   });
   if (!applied) {
     const summaryDiagnostics = await collectCreateShipmentSummaryDiagnostics(page);
@@ -6083,7 +6173,7 @@ async function applyCreateShipmentInvoiceNumber(page, createShipmentBatch) {
   });
 }
 
-async function applyCreateShipmentShipmentDate(page, createShipmentBatch) {
+async function applyCreateShipmentShipmentDate(page, createShipmentBatch, options = {}) {
   const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
   const issueDateParts = normalizeIssueDateParts(createShipmentBatch?.issueDate);
   if (!issueDateParts) {
@@ -6096,13 +6186,25 @@ async function applyCreateShipmentShipmentDate(page, createShipmentBatch) {
   }
   const applied = await applyCreateShipmentDateWithRetry(page, {
     selectors: {
-      month: "#PackingManifest_shipmentDetail__1_shipmentDate__1_eventDateTimeInTZ_month",
-      day: "#PackingManifest_shipmentDetail__1_shipmentDate__1_eventDateTimeInTZ_day",
-      year: "#PackingManifest_shipmentDetail__1_shipmentDate__1_eventDateTimeInTZ_year",
+      month: [
+        "#PackingManifest_shipmentDetail__1_shipmentDate__1_eventDateTimeInTZ_month",
+        "select[id*=\"shipmentDate\" i][id$=\"_month\" i]",
+        "input[id*=\"shipmentDate\" i][id$=\"_month\" i]:not([type=\"hidden\"])",
+      ].join(", "),
+      day: [
+        "#PackingManifest_shipmentDetail__1_shipmentDate__1_eventDateTimeInTZ_day",
+        "select[id*=\"shipmentDate\" i][id$=\"_day\" i]",
+        "input[id*=\"shipmentDate\" i][id$=\"_day\" i]:not([type=\"hidden\"])",
+      ].join(", "),
+      year: [
+        "#PackingManifest_shipmentDetail__1_shipmentDate__1_eventDateTimeInTZ_year",
+        "select[id*=\"shipmentDate\" i][id$=\"_year\" i]",
+        "input[id*=\"shipmentDate\" i][id$=\"_year\" i]:not([type=\"hidden\"])",
+      ].join(", "),
     },
     labels: ["Shipment Date", "Ex-Factory Date", "Ex Factory Date"],
     issueDateParts,
-    timeoutMs: config.navigationTimeoutMs,
+    timeoutMs: options?.timeoutMs || config.navigationTimeoutMs,
   });
   if (!applied) {
     throw new Error(`Create Shipment ${changeEquipmentId}: Ex-Factory Date controls were not found on Summary page.`);
@@ -6177,18 +6279,24 @@ function getCreateShipmentIssueDateSelectors() {
       "select[name=\"PackingManifest_issueDate_month\"]",
       "select[id*=\"issueDate\" i][id$=\"_month\" i]",
       "select[name*=\"issueDate\" i][name$=\"_month\" i]",
+      "input[id*=\"issueDate\" i][id$=\"_month\" i]:not([type=\"hidden\"])",
+      "input[name*=\"issueDate\" i][name$=\"_month\" i]:not([type=\"hidden\"])",
     ].join(", "),
     day: [
       "#PackingManifest_issueDate_day",
       "select[name=\"PackingManifest_issueDate_day\"]",
       "select[id*=\"issueDate\" i][id$=\"_day\" i]",
       "select[name*=\"issueDate\" i][name$=\"_day\" i]",
+      "input[id*=\"issueDate\" i][id$=\"_day\" i]:not([type=\"hidden\"])",
+      "input[name*=\"issueDate\" i][name$=\"_day\" i]:not([type=\"hidden\"])",
     ].join(", "),
     year: [
       "#PackingManifest_issueDate_year",
       "select[name=\"PackingManifest_issueDate_year\"]",
       "select[id*=\"issueDate\" i][id$=\"_year\" i]",
       "select[name*=\"issueDate\" i][name$=\"_year\" i]",
+      "input[id*=\"issueDate\" i][id$=\"_year\" i]:not([type=\"hidden\"])",
+      "input[name*=\"issueDate\" i][name$=\"_year\" i]:not([type=\"hidden\"])",
     ].join(", "),
   };
 }
@@ -6273,22 +6381,42 @@ function getCreateShipmentDateOptionCandidates(issueDateParts) {
 }
 
 async function setCreateShipmentSelectByCandidates(locator, candidates) {
-  return locator.evaluate((select, rawCandidates) => {
+  return locator.evaluate((control, rawCandidates) => {
     const normalize = (value) => String(value || "").replace(/\s+/g, " ").trim().toLowerCase();
     const normalizedCandidates = new Set(rawCandidates.map(normalize).filter(Boolean));
-    const option = Array.from(select.options || []).find((item) => (
-      normalizedCandidates.has(normalize(item.value))
-      || normalizedCandidates.has(normalize(item.label))
-      || normalizedCandidates.has(normalize(item.textContent))
-    ));
-    if (!option) {
+    if (control instanceof HTMLSelectElement) {
+      const option = Array.from(control.options || []).find((item) => (
+        normalizedCandidates.has(normalize(item.value))
+        || normalizedCandidates.has(normalize(item.label))
+        || normalizedCandidates.has(normalize(item.textContent))
+      ));
+      if (!option) {
+        return false;
+      }
+      control.value = option.value;
+      option.selected = true;
+      control.dispatchEvent(new Event("input", { bubbles: true }));
+      control.dispatchEvent(new Event("change", { bubbles: true }));
+      return control.selectedIndex >= 0 && control.value === option.value;
+    }
+
+    if (!(control instanceof HTMLInputElement)) {
       return false;
     }
-    select.value = option.value;
-    option.selected = true;
-    select.dispatchEvent(new Event("input", { bubbles: true }));
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-    return select.selectedIndex >= 0 && select.value === option.value;
+    const targetValue = rawCandidates.map((item) => String(item || "").trim()).find(Boolean) || "";
+    if (!targetValue) {
+      return false;
+    }
+    const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    if (valueSetter) {
+      valueSetter.call(control, targetValue);
+    } else {
+      control.value = targetValue;
+    }
+    control.dispatchEvent(new Event("input", { bubbles: true }));
+    control.dispatchEvent(new Event("change", { bubbles: true }));
+    control.blur();
+    return normalizedCandidates.has(normalize(control.value));
   }, candidates).catch(() => false);
 }
 
@@ -6319,8 +6447,12 @@ async function applyCreateShipmentDateByLabel(page, labels, issueDateParts) {
       return false;
     }
 
-    const selects = findVisibleControlsForLabel(label, "select", 3).slice(0, 3);
-    if (selects.length < 3) {
+    const controls = findVisibleControlsForLabel(
+      label,
+      'select, input:not([type="hidden"]):not([type="button"]):not([type="submit"])',
+      3,
+    ).slice(0, 3);
+    if (controls.length < 3) {
       return false;
     }
 
@@ -6332,9 +6464,9 @@ async function applyCreateShipmentDateByLabel(page, labels, issueDateParts) {
     ];
     const dayValues = [String(day), String(day).padStart(2, "0")];
     const yearValues = [String(year)];
-    const ok = setSelectByCandidates(selects[0], monthValues)
-      && setSelectByCandidates(selects[1], dayValues)
-      && setSelectByCandidates(selects[2], yearValues);
+    const ok = setControlByCandidates(controls[0], monthValues)
+      && setControlByCandidates(controls[1], dayValues)
+      && setControlByCandidates(controls[2], yearValues);
     return ok;
 
     function findVisibleLabel(targetLabels) {
@@ -6380,20 +6512,41 @@ async function applyCreateShipmentDateByLabel(page, labels, issueDateParts) {
       return [];
     }
 
-    function setSelectByCandidates(select, candidates) {
+    function setControlByCandidates(control, candidates) {
       const normalizedCandidates = new Set(candidates.map(normalize).filter(Boolean));
-      const option = Array.from(select.options || []).find((item) => (
-        normalizedCandidates.has(normalize(item.value))
-        || normalizedCandidates.has(normalize(item.label))
-        || normalizedCandidates.has(normalize(item.textContent))
-      ));
-      if (!option) {
+      let selectApplied = false;
+      if (control instanceof HTMLSelectElement) {
+        const option = Array.from(control.options || []).find((item) => (
+          normalizedCandidates.has(normalize(item.value))
+          || normalizedCandidates.has(normalize(item.label))
+          || normalizedCandidates.has(normalize(item.textContent))
+        ));
+        if (!option) {
+          return false;
+        }
+        control.value = option.value;
+        option.selected = true;
+        selectApplied = true;
+      } else if (control instanceof HTMLInputElement) {
+        const targetValue = candidates.map((item) => String(item || "").trim()).find(Boolean) || "";
+        if (!targetValue) {
+          return false;
+        }
+        const valueSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+        if (valueSetter) {
+          valueSetter.call(control, targetValue);
+        } else {
+          control.value = targetValue;
+        }
+      } else {
         return false;
       }
-      select.value = option.value;
-      select.dispatchEvent(new Event("input", { bubbles: true }));
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-      return true;
+      control.dispatchEvent(new Event("input", { bubbles: true }));
+      control.dispatchEvent(new Event("change", { bubbles: true }));
+      control.blur();
+      return selectApplied
+        ? control.selectedIndex >= 0
+        : normalizedCandidates.has(normalize(control.value));
     }
 
     function isVisible(element) {

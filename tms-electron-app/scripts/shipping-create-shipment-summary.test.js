@@ -39,17 +39,42 @@ test('Create Shipment retries Issue Date detection and supports current legacy f
   assert.match(issueDateSection, /applyCreateShipmentDateWithRetry/)
   assert.match(serverSource, /select\[id\*=\\"issueDate\\" i\]\[id\$=\\"_month\\" i\]/)
   assert.match(serverSource, /select\[name\*=\\"issueDate\\" i\]\[name\$=\\"_year\\" i\]/)
+  assert.match(serverSource, /input\[id\*=\\"issueDate\\" i\]\[id\$=\\"_month\\" i\]/)
+  assert.match(serverSource, /input\[name\*=\\"issueDate\\" i\]\[name\$=\\"_year\\" i\]/)
   assert.match(serverSource, /collectCreateShipmentSummaryDiagnostics/)
   const selectorSection = getFunctionSection(
     'applyCreateShipmentDateBySelectors',
     'applyCreateShipmentDateByLabel',
   )
   assert.match(selectorSection, /setCreateShipmentSelectByCandidates/)
+  assert.match(serverSource, /control instanceof HTMLInputElement/)
+  assert.match(serverSource, /HTMLInputElement\.prototype, "value"/)
+  assert.match(
+    serverSource,
+    /function normalizeIssueDateParts\(value\) \{\s*return parseXinlongtaiBusinessDate\(value\)/,
+    'VENT and Xinlongtai Create Shipment dates must share the M/d/yy-compatible parser',
+  )
   assert.doesNotMatch(
     selectorSection,
     /\.selectOption\(/,
     'legacy Summary date selects must support labels whose option values differ from their visible text',
   )
+})
+
+test('Create Shipment continues through Invoice, Preview, and PDF after an earlier stage fails', () => {
+  const processSection = getFunctionSection(
+    'processCreateShipmentEquipmentId',
+    'downloadCreateShipmentPreviewPdfSafely',
+  )
+
+  assert.match(processSection, /const runStage = async \(stage, operation\)/)
+  assert.match(processSection, /runStage\("issue-date"/)
+  assert.match(processSection, /runStage\("invoice-number"/)
+  assert.match(processSection, /runStage\("shipment-date"/)
+  assert.match(processSection, /runStage\("preview-open"/)
+  assert.match(processSection, /downloadCreateShipmentPreviewPdfSafely/)
+  assert.match(processSection, /const stageFailures = stageResults\.filter/)
+  assert.match(processSection, /ok: stageFailures\.length === 0/)
 })
 
 test('Xinlongtai advances immediately when the equipment update success notice appears', () => {

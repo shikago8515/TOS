@@ -598,6 +598,9 @@ test('automation launcher rejects remote modules without a valid 64-character SH
     assert.equal(result.installed, 0)
     assert.equal(result.failed, 2)
     assert.deepEqual(result.modules.map((item) => item.status), ['failed', 'failed'])
+    assert.match(result.error, /Automation module sync failed/)
+    assert.match(result.error, /Missing SHA App/)
+    assert.match(result.error, /valid 64-character SHA-256 checksum/)
     for (const moduleResult of result.modules) {
       assert.match(moduleResult.error, /valid 64-character SHA-256 checksum/)
     }
