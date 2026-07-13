@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "release-v1.0.0-beta.3.50",
+    "version": "1.0.0-beta.3.50",
+    "releaseDate": "2026-07-13",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.50",
+    "description": "Release v1.0.0-beta.3.50. Channel: beta.3. Commit: 1fd4cf994039067c80a088dbc9c5267f827fccee. Release notes: 修复服务器页面后端路由；修复发布版本基线倒退."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.50-fixed-server-backend-routing",
     "version": "1.0.0-beta.3.50",
     "releaseDate": "2026-07-13",

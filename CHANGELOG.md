@@ -1,3 +1,10 @@
+## [1.0.0-beta.3.50](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.49...v1.0.0-beta.3.50) (2026-07-13)
+
+### Bug Fixes
+
+* 修复发布版本基线倒退 ([f8d2eb6](http://172.16.48.208:3001/luenthai-ai/TOS/commit/f8d2eb66eaa9d36b3069ad9398b3b62fb1e1f8fa))
+* 修复服务器页面后端路由 ([2915e86](http://172.16.48.208:3001/luenthai-ai/TOS/commit/2915e862c79daef5804049dd9a272eb7ad7f938b))
+
 ## [1.0.0-beta.3.48](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.47...v1.0.0-beta.3.48) (2026-07-13)
 
 ### Bug Fixes
