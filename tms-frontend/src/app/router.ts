@@ -25,6 +25,7 @@ import JesscaPage from '../pages/jessca/JesscaPage.vue'
 import DispatchAutomationPage from '../pages/dispatch-automation/DispatchAutomationPage.vue'
 import JesscaTcInvTemplatePage from '../pages/jessca-tc-inv-template/JesscaTcInvTemplatePage.vue'
 import PackingListAutoDownloadPage from '../pages/packing-list-auto-download/PackingListAutoDownloadPage.vue'
+import PackingListDispatchAutomationPage from '../pages/packing-list-dispatch-automation/PackingListAutoDownloadPage.vue'
 import RoutePlaceholder from '../pages/RoutePlaceholder.vue'
 import ReleaseUpdatesPage from '../pages/release-updates/ReleaseUpdatesPage.vue'
 import ProcessHistoryResultsPage from '../pages/process-history/ProcessHistoryResultsPage.vue'
@@ -123,6 +124,10 @@ const routeComponents: Partial<Record<string, Component>> = {
   'web-automation-scenario-packing-list-auto-download': bindRouteComponentName(
     'web-automation-scenario-packing-list-auto-download',
     PackingListAutoDownloadPage,
+  ),
+  'web-automation-scenario-packing-list-dispatch-automation': bindRouteComponentName(
+    'web-automation-scenario-packing-list-dispatch-automation',
+    PackingListDispatchAutomationPage,
   ),
   'web-automation-scenario-dispatch-automation': bindRouteComponentName(
     'web-automation-scenario-dispatch-automation',
@@ -237,11 +242,19 @@ const scenarioRoutes: RouteRecordRaw[] = [
     },
   },
   {
+    path: '/web-automation/scenarios/packing-list-dispatch-automation',
+    name: 'web-automation-scenario-packing-list-dispatch-automation',
+    component: PackingListDispatchAutomationPage,
+    meta: {
+      title: 'Dispatch 自动化',
+    },
+  },
+  {
     path: '/web-automation/scenarios/dispatch-automation',
     name: 'web-automation-scenario-dispatch-automation',
     component: DispatchAutomationPage,
     meta: {
-      title: 'Dispatch 自动化',
+      title: '样品自动化',
     },
   },
   {

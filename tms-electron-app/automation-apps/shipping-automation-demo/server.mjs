@@ -5260,13 +5260,13 @@ async function processCreateShipmentEquipmentId(page, createShipmentBatch) {
     timeoutMs: fieldTimeoutMs,
   }));
   await runStage("invoice-number", () => applyCreateShipmentInvoiceNumber(page, createShipmentBatch));
-  await runStage("shipment-date", () => applyCreateShipmentShipmentDate(page, createShipmentBatch, {
-    timeoutMs: fieldTimeoutMs,
-  }));
   const originDeclarationStage = await runStage("origin-declaration", () => (
     applyCreateShipmentOriginDeclaration(page, createShipmentBatch)
   ));
   const originDeclarationFillResult = originDeclarationStage.value || null;
+  await runStage("shipment-date", () => applyCreateShipmentShipmentDate(page, createShipmentBatch, {
+    timeoutMs: fieldTimeoutMs,
+  }));
   await closeCreateShipmentPreviewPdfModal(page).catch(() => {});
   const previewStage = await runStage("preview-open", async () => {
     await clickCreateShipmentPreviewStep(page, createShipmentBatch);
@@ -6206,7 +6206,15 @@ async function applyCreateShipmentShipmentDate(page, createShipmentBatch, option
   if (await isLocatorVisible(trigger, 1200).catch(() => false)) {
     await trigger.scrollIntoViewIfNeeded().catch(() => {});
   }
-  const applied = await applyCreateShipmentDateWithRetry(page, {
+  const exactDateResult = await applyCreateShipmentDateByDateCode(page, "EXFACTORY", issueDateParts);
+  if (exactDateResult.found && !exactDateResult.applied) {
+    throw new Error(
+      `Create Shipment ${changeEquipmentId}: Ex-Factory Date controls were found but not fully written. `
+      + `Expected ${issueDateParts.normalized}; actual month/day/year `
+      + `${exactDateResult.monthValue || "empty"}/${exactDateResult.dayValue || "empty"}/${exactDateResult.yearValue || "empty"}.`,
+    );
+  }
+  const applied = exactDateResult.applied || await applyCreateShipmentDateWithRetry(page, {
     selectors: {
       month: [
         "#PackingManifest_shipmentDetail__1_shipmentDate__1_eventDateTimeInTZ_month",
@@ -6237,7 +6245,121 @@ async function applyCreateShipmentShipmentDate(page, createShipmentBatch, option
     changeEquipmentId,
     shipmentDate: issueDateParts.normalized,
     shipmentDateSource: createShipmentBatch?.issueDateSource || "",
+    selectorSource: exactDateResult.applied ? "date-code-EXFACTORY" : "selector-or-label-fallback",
   });
+}
+
+async function applyCreateShipmentDateByDateCode(page, dateCode, issueDateParts) {
+  return page.evaluate(({ rawDateCode, rawParts }) => {
+    const dateCode = String(rawDateCode || "").trim().toUpperCase();
+    const month = String(Number(rawParts?.month || 0));
+    const day = String(Number(rawParts?.day || 0));
+    const year = String(Number(rawParts?.year || 0));
+    const emptyResult = {
+      found: false,
+      applied: false,
+      monthValue: "",
+      dayValue: "",
+      yearValue: "",
+      fullStringValue: "",
+    };
+    if (!dateCode || !month || month === "0" || !day || day === "0" || !year || year === "0") {
+      return emptyResult;
+    }
+
+    const isVisible = (element) => {
+      if (!element) return false;
+      const style = window.getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      return style.display !== "none"
+        && style.visibility !== "hidden"
+        && rect.width > 0
+        && rect.height > 0;
+    };
+    const dateCodeInputs = Array.from(document.querySelectorAll('input[type="hidden"]'))
+      .filter((input) => String(input.value || "").trim().toUpperCase() === dateCode)
+      .filter((input) => /shipmentDate/i.test(`${input.id || ""} ${input.name || ""}`));
+    const controls = Array.from(document.querySelectorAll('select, input:not([type="hidden"])'));
+    const findVisibleControl = (token) => controls.find((control) => (
+      isVisible(control)
+      && (String(control.id || "") === token || String(control.getAttribute("name") || "") === token)
+    ));
+    const findOption = (select, expected) => Array.from(select.options || []).find((option) => (
+      String(option.value || "").trim() === expected
+      || String(option.textContent || "").trim().replace(/^0+(?=\d)/, "") === expected
+    ));
+
+    for (const dateCodeInput of dateCodeInputs) {
+      const dateCodeToken = String(dateCodeInput.id || dateCodeInput.name || "");
+      const base = dateCodeToken.replace(/_dateCode$/i, "");
+      if (!base) continue;
+      const dateTimeBase = `${base}_eventDateTimeInTZ`;
+      const monthControl = findVisibleControl(`${dateTimeBase}_month`);
+      const dayControl = findVisibleControl(`${dateTimeBase}_day`);
+      const yearControl = findVisibleControl(`${dateTimeBase}_year`);
+      if (!(monthControl instanceof HTMLSelectElement)
+        || !(dayControl instanceof HTMLSelectElement)
+        || !(yearControl instanceof HTMLSelectElement)) {
+        continue;
+      }
+
+      const monthOption = findOption(monthControl, month);
+      const dayOption = findOption(dayControl, day);
+      const yearOption = findOption(yearControl, year);
+      if (!monthOption || !dayOption || !yearOption) {
+        return {
+          ...emptyResult,
+          found: true,
+          monthValue: String(monthControl.value || ""),
+          dayValue: String(dayControl.value || ""),
+          yearValue: String(yearControl.value || ""),
+        };
+      }
+
+      // Populate the complete triplet before firing Infor's inline change handlers.
+      monthControl.value = monthOption.value;
+      dayControl.value = dayOption.value;
+      yearControl.value = yearOption.value;
+      monthOption.selected = true;
+      dayOption.selected = true;
+      yearOption.selected = true;
+      for (const control of [monthControl, dayControl, yearControl]) {
+        control.dispatchEvent(new Event("input", { bubbles: true }));
+        control.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      if (typeof window.syncDateValue === "function") {
+        window.syncDateValue(dateTimeBase);
+      }
+
+      const fullStringControl = Array.from(document.querySelectorAll('input[type="hidden"]'))
+        .find((input) => String(input.id || input.name || "") === `${dateTimeBase}fullString`);
+      const fullStringValue = String(fullStringControl?.value || "").trim();
+      const expectedFullString = `${month}/${day}/${year}`;
+      const result = {
+        found: true,
+        applied: String(monthControl.value || "") === String(monthOption.value || "")
+          && String(dayControl.value || "") === String(dayOption.value || "")
+          && String(yearControl.value || "") === String(yearOption.value || "")
+          && (!fullStringControl || fullStringValue === expectedFullString),
+        monthValue: String(monthControl.value || ""),
+        dayValue: String(dayControl.value || ""),
+        yearValue: String(yearControl.value || ""),
+        fullStringValue,
+      };
+      return result;
+    }
+    return emptyResult;
+  }, {
+    rawDateCode: dateCode,
+    rawParts: issueDateParts,
+  }).catch(() => ({
+    found: false,
+    applied: false,
+    monthValue: "",
+    dayValue: "",
+    yearValue: "",
+    fullStringValue: "",
+  }));
 }
 
 async function isCreateShipmentSummaryReady(page) {

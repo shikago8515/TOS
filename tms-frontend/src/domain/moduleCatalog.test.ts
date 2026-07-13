@@ -59,6 +59,7 @@ describe('moduleCatalog', () => {
     const xoTcInvModule = getModuleById('xo-tc-inv-automation')
     const poAutoDownloadModule = getModuleById('po-auto-download')
     const packingListAutoDownloadModule = getModuleById('packing-list-auto-download')
+    const packingListDispatchAutomationModule = getModuleById('packing-list-dispatch-automation')
     const dispatchAutomationModule = getModuleById('dispatch-automation')
     const jessicaNavParents = getNavParentsByGroup('jessica')
     const jessicaModules = getModulesByGroup('jessica')
@@ -134,12 +135,21 @@ describe('moduleCatalog', () => {
       category: 'browser-automation',
       navParentId: 'jessica-packing-list-auto-download',
     })
+    expect(packingListDispatchAutomationModule).toMatchObject({
+      group: 'jessica',
+      path: '/web-automation/scenarios/packing-list-dispatch-automation',
+      routeName: 'web-automation-scenario-packing-list-dispatch-automation',
+      title: 'Jessica / Dispatch 自动化',
+      navLabel: 'Dispatch 自动化',
+      category: 'browser-automation',
+      navParentId: 'jessica-packing-list-auto-download',
+    })
     expect(dispatchAutomationModule).toMatchObject({
       group: 'jessica',
       path: '/web-automation/scenarios/dispatch-automation',
       routeName: 'web-automation-scenario-dispatch-automation',
-      title: 'Jessica / Dispatch 自动化',
-      navLabel: 'Dispatch 自动化',
+      title: 'Jessica / 样品自动化',
+      navLabel: '样品自动化',
       category: 'browser-automation',
       navParentId: 'jessica-infornexus-automation',
     })
@@ -151,6 +161,7 @@ describe('moduleCatalog', () => {
         'xo-tc-inv-automation',
         'po-auto-download',
         'packing-list-auto-download',
+        'packing-list-dispatch-automation',
         'dispatch-automation',
       ]),
     )
@@ -174,6 +185,9 @@ describe('moduleCatalog', () => {
       jessicaModuleIds.indexOf('tc-inv-automation'),
     )
     expect(jessicaModuleIds.indexOf('dispatch-automation')).toBeGreaterThan(
+      jessicaModuleIds.indexOf('packing-list-dispatch-automation'),
+    )
+    expect(jessicaModuleIds.indexOf('packing-list-dispatch-automation')).toBeGreaterThan(
       jessicaModuleIds.indexOf('packing-list-auto-download'),
     )
   })

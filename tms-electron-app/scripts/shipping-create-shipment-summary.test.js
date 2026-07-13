@@ -71,6 +71,10 @@ test('Create Shipment continues through Invoice, Preview, and PDF after an earli
   assert.match(processSection, /runStage\("issue-date"/)
   assert.match(processSection, /runStage\("invoice-number"/)
   assert.match(processSection, /runStage\("shipment-date"/)
+  assert.ok(
+    processSection.indexOf('runStage("origin-declaration"') < processSection.indexOf('runStage("shipment-date"'),
+    "Xinlongtai should verify both remark fields before applying Ex-Factory Date",
+  )
   assert.match(processSection, /runStage\("preview-open"/)
   assert.match(processSection, /downloadCreateShipmentPreviewPdfSafely/)
   assert.match(processSection, /const stageFailures = stageResults\.filter/)
@@ -114,6 +118,9 @@ test('Xinlongtai verifies both remark textareas before opening Preview', () => {
   assert.match(verificationSection, /stableVerification/)
   assert.match(verificationSection, /Statement On Origin/)
   assert.match(verificationSection, /Packing List Notes/)
+  assert.match(serverSource, /applyCreateShipmentDateByDateCode\(page, "EXFACTORY", issueDateParts\)/)
+  assert.match(serverSource, /Populate the complete triplet before firing Infor's inline change handlers/)
+  assert.match(serverSource, /fullStringValue === expectedFullString/)
   assert.match(stateSection, /statementTextarea\.inputValue\(\)/)
   assert.match(stateSection, /notesTextarea\.inputValue\(\)/)
   assert.match(fillSection, /await locator\.focus\(\)/)

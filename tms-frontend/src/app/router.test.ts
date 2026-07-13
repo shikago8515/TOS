@@ -15,6 +15,7 @@ import ReleaseUpdatesPage from '../pages/release-updates/ReleaseUpdatesPage.vue'
 import ProcessHistoryResultsPage from '../pages/process-history/ProcessHistoryResultsPage.vue'
 import DispatchAutomationPage from '../pages/dispatch-automation/DispatchAutomationPage.vue'
 import PackingListAutoDownloadPage from '../pages/packing-list-auto-download/PackingListAutoDownloadPage.vue'
+import PackingListDispatchAutomationPage from '../pages/packing-list-dispatch-automation/PackingListAutoDownloadPage.vue'
 import PoAutoDownloadPage from '../pages/po-auto-download/PoAutoDownloadPage.vue'
 import ShippingAutomationPage from '../pages/shipping-automation/ShippingAutomationPage.vue'
 import TcInvAutomationPage from '../pages/tc-inv-automation/TcInvAutomationPage.vue'
@@ -133,7 +134,18 @@ describe('router', () => {
     expect(route?.components?.default).not.toBe(RoutePlaceholder)
   })
 
-  it('routes Dispatch automation to its standalone scenario page component', async () => {
+  it('routes the copied Dispatch placeholder to its standalone packing list page component', async () => {
+    const { router } = await import('./router')
+    const route = router
+      .getRoutes()
+      .find((entry) => entry.path === '/web-automation/scenarios/packing-list-dispatch-automation')
+
+    expect(route?.name).toBe('web-automation-scenario-packing-list-dispatch-automation')
+    expect(route?.components?.default).toBe(PackingListDispatchAutomationPage)
+    expect(route?.components?.default).not.toBe(PackingListAutoDownloadPage)
+  })
+
+  it('routes the renamed sample automation to the existing Dispatch scenario page component', async () => {
     const { router } = await import('./router')
     const route = router.getRoutes().find((entry) => entry.path === '/web-automation/scenarios/dispatch-automation')
 

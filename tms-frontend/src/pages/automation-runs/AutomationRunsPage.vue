@@ -331,6 +331,7 @@ const automationRunFilterIds = new Set<string>([
   'xo-tc-inv-automation',
   'po-auto-download',
   'packing-list-auto-download',
+  'packing-list-dispatch-automation',
   'shipping-automation-2',
   'infornexus-auto-add',
   'microsoft-login-n8n',

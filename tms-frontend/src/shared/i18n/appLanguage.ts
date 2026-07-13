@@ -1162,6 +1162,12 @@ const staticTextTranslations: Record<string, string> = {
   '上传 Excel 后按 PO 号查询箱单并发起下载，保存到指定本机目录。':
     'Upload Excel, search packing lists by PO number, start the download, and save files to the selected local folder.',
   'Dispatch 自动化': 'Dispatch Automation',
+  '样品自动化': 'Sample Automation',
+  'Infor Nexus 样品自动化': 'Infor Nexus Sample Automation',
+  '独立执行 Infor Nexus 样品自动化，业务链路沿用现有 Dispatch 执行器。':
+    'Run Infor Nexus sample automation independently through the existing Dispatch executor.',
+  '复制 Packing List 下载链路的独立占位模块，后续补充 Dispatch 业务逻辑。':
+    'Independent placeholder copied from the Packing List download workflow for future Dispatch logic.',
   'Infor Nexus Dispatch 自动化': 'Infor Nexus Dispatch Automation',
   '独立执行 Infor Nexus Dispatch 自动化，初始链路完整复制自 VENT Shipping。':
     'Run Infor Nexus Dispatch automation independently, initially copied from the complete VENT Shipping workflow.',
@@ -1169,6 +1175,8 @@ const staticTextTranslations: Record<string, string> = {
   '上传 Dispatch Excel 并执行自动化': 'Upload Dispatch Excel and run automation',
   'Dispatch 自动化仍在后台运行，请勿重复启动。':
     'Dispatch automation is still running in the background. Do not start it again.',
+  '样品自动化仍在后台运行，请勿重复启动。':
+    'Sample automation is still running in the background. Do not start it again.',
   '选择 Dispatch Preview PDF 保存目录': 'Choose the Dispatch Preview PDF save folder',
   '正在打开 Dispatch Preview PDF 保存目录选择器，请留意系统弹窗。':
     'Opening the Dispatch Preview PDF folder picker. Check the system dialog.',
@@ -1176,6 +1184,8 @@ const staticTextTranslations: Record<string, string> = {
     'The local automation helper is missing the Dispatch folder picker API. Sync the latest automation module and retry, or enter the full local path manually.',
   'Dispatch 自动化已完成，但 Preview PDF 下载有失败。':
     'Dispatch automation completed, but some Preview PDF downloads failed.',
+  '样品自动化已完成，但 Preview PDF 下载有失败。':
+    'Sample automation completed, but some Preview PDF downloads failed.',
   '上传 Excel 后先登录 Infor Nexus 并进入主页，后续 Dispatch 业务流程待补充。':
     'Upload Excel, log in to Infor Nexus, and open the home page first; Dispatch business steps are pending.',
   '上传 Excel 后先登录 Infor Nexus 并进入主页，后续 Dispatch 业务逻辑待补充。':

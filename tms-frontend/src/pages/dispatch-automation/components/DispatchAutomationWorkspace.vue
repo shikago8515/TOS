@@ -605,7 +605,7 @@ function syncActiveRunViewFromHealth(): void {
     lastResult.value = null
     statusLabel.value = '执行中'
     const inputFileName = String(activeRun.inputFileName || '').trim()
-    statusText.value = inputFileName ? `执行器仍在处理 ${inputFileName}，请勿重复启动。` : text('Dispatch 自动化仍在后台运行，请勿重复启动。')
+    statusText.value = inputFileName ? `执行器仍在处理 ${inputFileName}，请勿重复启动。` : text('样品自动化仍在后台运行，请勿重复启动。')
     startActiveRunStatePolling()
     return
   }
@@ -1084,7 +1084,7 @@ async function runShipping(): Promise<void> {
         statusLabel.value = '未完成'
         lastResult.value = { ok: false, message: statusText.value }
         messageTone.value = 'warning'
-        message.value = text('Dispatch 自动化已完成，但 Preview PDF 下载有失败。')
+        message.value = text('样品自动化已完成，但 Preview PDF 下载有失败。')
         return
       }
       statusLabel.value = '成功'; lastResult.value = { ok: true, message: executorMessage || undefined }; messageTone.value = 'success'; message.value = text('执行完成。'); return

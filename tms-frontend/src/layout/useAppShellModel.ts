@@ -552,6 +552,7 @@ export function useAppShellModel() {
       'dispatch-automation': 'send',
       'po-auto-download': 'download-cloud',
       'packing-list-auto-download': 'download-cloud',
+      'packing-list-dispatch-automation': 'send',
       'draft-packing-compare': 'file-search',
       'web-automation': 'workflow',
       'jane-sap': 'server',
