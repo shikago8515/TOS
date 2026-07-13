@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.53](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.52...v1.0.0-beta.3.53) (2026-07-13)
+
+### Bug Fixes
+
+* 修复小助手长路径热更新解压失败 ([e67ee63](http://172.16.48.208:3001/luenthai-ai/TOS/commit/e67ee6336dbf84fe369f9e1dc9e5eb70762a53d2))
+
 ## 1.0.0-beta.3.53 (2026-07-13)
 
 ### Bug Fixes
