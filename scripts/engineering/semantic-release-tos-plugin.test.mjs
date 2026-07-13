@@ -112,7 +112,7 @@ test('prepare syncs TOS version files and current release notes', async () => {
   assert.deepEqual(
     JSON.parse(await readFile(join(root, 'tms-electron-app', 'automation-apps', 'registry.json'), 'utf8'))
       .map((automationApp) => automationApp.version),
-    [nextRelease.version],
+    [nextRelease.version, nextRelease.version],
   )
   assert.equal(
     JSON.parse(
@@ -123,6 +123,23 @@ test('prepare syncs TOS version files and current release notes', async () => {
     ).version,
     nextRelease.version,
   )
+  assert.equal(
+    JSON.parse(
+      await readFile(
+        join(root, 'tms-electron-app', 'automation-apps', 'dispatch-automation', 'package.json'),
+        'utf8',
+      ),
+    ).version,
+    nextRelease.version,
+  )
+  const dispatchPackageLock = JSON.parse(
+    await readFile(
+      join(root, 'tms-electron-app', 'automation-apps', 'dispatch-automation', 'package-lock.json'),
+      'utf8',
+    ),
+  )
+  assert.equal(dispatchPackageLock.version, nextRelease.version)
+  assert.equal(dispatchPackageLock.packages[''].version, nextRelease.version)
 
   const releaseNotes = JSON.parse(
     await readFile(join(root, 'tms-frontend', 'src', 'shared', 'version', 'releaseNotes.json'), 'utf8'),
@@ -234,6 +251,7 @@ async function createFixture() {
   await mkdir(join(root, 'tms-backend', 'data'), { recursive: true })
   await mkdir(join(root, 'tms-frontend', 'src', 'shared', 'version'), { recursive: true })
   await mkdir(join(root, 'tms-electron-app', 'automation-apps', 'shipping-automation-demo'), { recursive: true })
+  await mkdir(join(root, 'tms-electron-app', 'automation-apps', 'dispatch-automation'), { recursive: true })
 
   await writeFile(join(root, 'app-version.json'), '{\n  "version": "0.9.8-beta.3.28"\n}\n')
   await writeFile(join(root, 'tms-backend', 'app_version.py'), 'APP_VERSION = "0.9.8-beta.3.28"\n')
@@ -294,11 +312,31 @@ async function createFixture() {
   )
   await writeFile(
     join(root, 'tms-electron-app', 'automation-apps', 'registry.json'),
-    JSON.stringify([{ version: '0.9.8-beta.3.28' }], null, 2),
+    JSON.stringify([
+      { id: 'shipping-automation-demo', version: '0.9.8-beta.3.28' },
+      { id: 'dispatch-automation', version: '0.9.8-beta.3.28' },
+    ], null, 2),
   )
   await writeFile(
     join(root, 'tms-electron-app', 'automation-apps', 'shipping-automation-demo', 'package.json'),
     JSON.stringify({ version: '0.9.8-beta.3.28' }, null, 2),
+  )
+  await writeFile(
+    join(root, 'tms-electron-app', 'automation-apps', 'dispatch-automation', 'package.json'),
+    JSON.stringify({ name: 'dispatch-automation', version: '0.9.8-beta.3.28' }, null, 2),
+  )
+  await writeFile(
+    join(root, 'tms-electron-app', 'automation-apps', 'dispatch-automation', 'package-lock.json'),
+    JSON.stringify({
+      name: 'dispatch-automation',
+      version: '0.9.8-beta.3.28',
+      packages: {
+        '': {
+          name: 'dispatch-automation',
+          version: '0.9.8-beta.3.28',
+        },
+      },
+    }, null, 2),
   )
 
   return root
