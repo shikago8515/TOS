@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.53",
-  "tag": "v1.0.0-beta.3.53",
-  "gitSha": "e67ee6336dbf84fe369f9e1dc9e5eb70762a53d2",
+  "version": "1.0.0-beta.3.54",
+  "tag": "v1.0.0-beta.3.54",
+  "gitSha": "b0b2ef4b9f8b87ae898484e6621617f925a43ed7",
   "releaseDate": "2026-07-13",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.53",
+    "version": "1.0.0-beta.3.54",
     "date": "2026-07-13",
-    "noticeId": "2026-07-13-v1.0.0-beta.3.53",
+    "noticeId": "2026-07-13-v1.0.0-beta.3.54",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "修复小助手长路径热更新解压失败"
+      "Auto Add 单独使用 Chrome 执行"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.53",
-    "version": "1.0.0-beta.3.53",
+    "noticeId": "v1.0.0-beta.3.54",
+    "version": "1.0.0-beta.3.54",
     "releaseDate": "2026-07-13",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "修复小助手长路径热更新解压失败"
+          "Auto Add 单独使用 Chrome 执行"
         ]
       }
     ]
