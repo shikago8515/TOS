@@ -342,6 +342,9 @@ test('creates a server update archive with manifest and only deployable paths', 
   assert(!entries.some((entry) => entry.includes('docker-compose.tos.yml')))
   assert(!entries.some((entry) => entry.includes('authelia/')))
 
+  const deployScript = await readFile(join(result.stagingRoot, 'deploy', 'apply-server-update.sh'), 'utf8')
+  assert.equal(deployScript.includes('\r'), false)
+
   const manifest = JSON.parse(
     await readFile(join(result.stagingRoot, 'deploy', 'manifest.json'), 'utf8'),
   )
@@ -395,7 +398,7 @@ async function createFixture({
     fixed: [],
   })
 
-  await writeText(join(root, 'scripts', 'server', 'apply-server-update.sh'), '#!/usr/bin/env bash\n')
+  await writeText(join(root, 'scripts', 'server', 'apply-server-update.sh'), '#!/usr/bin/env bash\r\n')
   await writeText(join(root, 'tms-backend', 'app_version.py'), `APP_VERSION = "${appVersion}"\n`)
   await writeText(join(root, 'tms-backend', 'main.py'), 'print("main")\n')
   await writeText(join(root, 'tms-backend', 'backend_launcher.py'), 'print("launcher")\n')

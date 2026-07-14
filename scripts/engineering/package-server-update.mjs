@@ -163,7 +163,7 @@ async function stageDeployableFiles({ repoRoot, stagingRoot, manifest }) {
     await copyPath(repoRoot, stagingRoot, relativePath)
   }
 
-  await copyPath(
+  await copyTextFileWithLf(
     repoRoot,
     stagingRoot,
     'scripts/server/apply-server-update.sh',
@@ -177,6 +177,19 @@ async function copyPath(repoRoot, stagingRoot, sourceRelativePath, targetRelativ
   const target = resolve(stagingRoot, targetRelativePath)
   await mkdir(dirname(target), { recursive: true })
   await cp(source, target, { recursive: true })
+}
+
+async function copyTextFileWithLf(
+  repoRoot,
+  stagingRoot,
+  sourceRelativePath,
+  targetRelativePath = sourceRelativePath,
+) {
+  const source = resolve(repoRoot, sourceRelativePath)
+  const target = resolve(stagingRoot, targetRelativePath)
+  const content = await readFile(source, 'utf8')
+  await mkdir(dirname(target), { recursive: true })
+  await writeFile(target, content.replace(/\r\n?/g, '\n'))
 }
 
 async function assertDeployablePathsExist(repoRoot) {
