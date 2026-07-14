@@ -142,8 +142,8 @@ class SophiaTinaModule:
         os.path.join(os.path.dirname(__file__), "..", "templates", PIVOT_TEMPLATE_FILENAME)
     )
 
-    def __init__(self):
-        pass
+    def __init__(self, preserve_native_pivots: bool = False) -> None:
+        self.preserve_native_pivots = preserve_native_pivots
 
     def read_excel_files(self, file_list: List[str]) -> Optional[pd.DataFrame]:
         """读取多个Excel文件并合并数据"""
@@ -302,7 +302,7 @@ class SophiaTinaModule:
     ) -> None:
         """Write editable Result data into the native PivotTable template."""
         sorted_results = self._sorted_result_rows(results)
-        table_ref = f"A1:Q{max(len(sorted_results) + 1, 1)}"
+        table_ref = f"A1:Q{max(len(sorted_results) + 1, 2)}"
         replacements = self._build_pivot_template_replacements(
             sorted_results,
             diagnostics,
@@ -311,6 +311,13 @@ class SophiaTinaModule:
             template_path,
         )
         skip_entries = {"xl/calcChain.xml", *self.Y2Y_SLICER_TEMPLATE_ENTRIES}
+        if not self.preserve_native_pivots:
+            with zipfile.ZipFile(template_path, "r") as archive:
+                skip_entries.update(
+                    name
+                    for name in archive.namelist()
+                    if name.startswith(("xl/pivotTables/", "xl/pivotCache/", "pivotCache/"))
+                )
         self._replace_xlsx_entries(template_path, output_path, replacements, skip_entries)
 
     def _build_pivot_template_replacements(
@@ -323,6 +330,16 @@ class SophiaTinaModule:
     ) -> Dict[str, Optional[bytes]]:
         with zipfile.ZipFile(template_path, "r") as archive:
             styles_xml, style_ids = self._updated_styles_xml(archive.read("xl/styles.xml"))
+            if not self.preserve_native_pivots:
+                return self._build_formula_template_replacements(
+                    archive,
+                    results,
+                    diagnostics,
+                    development_style_rows,
+                    table_ref,
+                    styles_xml,
+                    style_ids,
+                )
             country_rows = self._country_analysis_source_rows(results)
             ship_method_rows = self._ship_method_source_rows(results)
             s2s_rows = self._s2s_development_source_rows(results, development_style_rows)
@@ -330,6 +347,8 @@ class SophiaTinaModule:
             y2y_years = self._y2y_years(results)
             include_y2y_qty_percent_chart = len(y2y_years) >= 2
             y2y_qty_percent_chart_rows = self._y2y_qty_percent_chart_source_rows(results, y2y_years)
+            y2y_quantity_chart_values = self._y2y_quantity_chart_values(results, y2y_years)
+            y2y_qty_percent_chart_values = self._y2y_qty_percent_chart_values(y2y_qty_percent_chart_rows)
             result_factory_shared_items = self._result_factory_shared_items(results)
             y2y_right_pivot_ref = self._y2y_right_pivot_location_ref(y2y_years)
             country_ref = f"A1:J{max(len(country_rows) + 1, 1)}"
@@ -559,10 +578,12 @@ class SophiaTinaModule:
             )
             replacements["xl/charts/chart1.xml"] = self._y2y_quantity_chart_xml(
                 y2y_years,
+                y2y_quantity_chart_values,
             )
             if include_y2y_qty_percent_chart:
                 replacements["xl/charts/chart2.xml"] = self._y2y_qty_percent_chart_xml(
                     y2y_years,
+                    y2y_qty_percent_chart_values,
                 )
             else:
                 replacements["xl/charts/chart2.xml"] = None
@@ -601,6 +622,154 @@ class SophiaTinaModule:
                 elif name.startswith("xl/pivotCache/pivotCacheRecords") and name.endswith(".xml"):
                     replacements[name] = self._empty_pivot_cache_records_xml()
 
+        return replacements
+
+    def _build_formula_template_replacements(
+        self,
+        archive: zipfile.ZipFile,
+        results: List[Dict[str, Any]],
+        diagnostics: List[Dict[str, Any]],
+        development_style_rows: List[Dict[str, Any]],
+        table_ref: str,
+        styles_xml: bytes,
+        style_ids: Dict[str, int],
+    ) -> Dict[str, Optional[bytes]]:
+        """Build the Excel-compatible workbook without creating Pivot parts."""
+        country_rows = self._country_analysis_source_rows(results)
+        ship_method_rows = self._ship_method_source_rows(results)
+        s2s_rows = self._s2s_development_source_rows(results, development_style_rows)
+        y2y_years = self._y2y_years(results)
+        include_y2y_qty_percent_chart = True
+        y2y_quantity_chart_values = self._y2y_quantity_chart_values(results, y2y_years)
+        y2y_percent_rows = self._y2y_qty_percent_chart_source_rows(
+            results,
+            y2y_years,
+            include_first_year=True,
+        )
+        y2y_qty_percent_chart_values = self._y2y_qty_percent_chart_values(y2y_percent_rows)
+        y2y_sheet_xml, y2y_helper_start_row = self._y2y_formula_sheet_xml(results, y2y_years)
+        factories = sorted({self._clean_text(row.get("Factory")) for row in results if self._clean_text(row.get("Factory"))})
+        factory_list_end_row = len(factories) + 2
+
+        workbook_xml = self._updated_formula_workbook_xml(
+            self._updated_workbook_xml(archive.read("xl/workbook.xml")),
+            factory_list_end_row,
+        )
+        workbook_relationships = self._without_native_pivot_relationships(
+            self._updated_workbook_relationships(archive.read("xl/_rels/workbook.xml.rels"))
+        )
+        content_types = self._without_native_pivot_content_types(
+            self._updated_content_types(
+                archive.read("[Content_Types].xml"),
+                include_y2y_qty_percent_chart,
+            )
+        )
+
+        replacements: Dict[str, Optional[bytes]] = {
+            "xl/styles.xml": styles_xml,
+            "xl/worksheets/sheet1.xml": self._monthly_formula_sheet_xml(results, style_ids),
+            "xl/worksheets/sheet2.xml": self._seasonal_formula_sheet_xml(results, style_ids),
+            "xl/worksheets/sheet3.xml": self._updated_country_summary_sheet_xml(
+                archive.read("xl/worksheets/sheet3.xml"), results, 1, "Season"
+            ),
+            "xl/worksheets/sheet4.xml": self._updated_country_summary_sheet_xml(
+                archive.read("xl/worksheets/sheet4.xml"), results, 1, "Year"
+            ),
+            "xl/worksheets/sheet5.xml": y2y_sheet_xml,
+            "xl/worksheets/sheet6.xml": self._factory_order_formula_sheet_xml(results, style_ids),
+            "xl/worksheets/sheet7.xml": self._ship_method_analysis_sheet_xml(results, style_ids),
+            "xl/worksheets/sheet8.xml": self._development_style_qty_sheet_xml(development_style_rows),
+            "xl/worksheets/sheet9.xml": self._s2s_formula_analysis_sheet_xml(s2s_rows, style_ids),
+            "xl/worksheets/sheet10.xml": self._result_sheet_xml(
+                results,
+                table_ref,
+                style_ids,
+                structured_formulas=True,
+            ),
+            "xl/worksheets/sheet11.xml": self._rules_sheet_xml(),
+            "xl/worksheets/sheet12.xml": self._diagnostics_sheet_xml(diagnostics),
+            "xl/worksheets/sheet13.xml": self._country_source_with_factory_list_xml(
+                country_rows,
+                factories,
+            ),
+            "xl/worksheets/sheet14.xml": self._simple_sheet_xml(
+                [
+                    "Factory",
+                    "Years",
+                    "PODD",
+                    "Shipment Method",
+                    "Quantity",
+                    "Quantity (%)",
+                    "TMS Amount (USD)",
+                    "TMS Amount (%)",
+                ],
+                ship_method_rows,
+                '<cols><col min="1" max="4" width="18" customWidth="1"/>'
+                '<col min="5" max="8" width="18" customWidth="1"/></cols>',
+            ),
+            "xl/worksheets/sheet15.xml": self._s2s_development_source_sheet_xml(
+                s2s_rows,
+                include_result_formulas=True,
+            ),
+            "xl/tables/table1.xml": self._updated_table_xml(
+                archive.read("xl/tables/table1.xml"),
+                table_ref,
+                calculated_columns={
+                    "Factory Amount(USD)": self._result_table_product_formula(
+                        "Factory Price(USD)"
+                    ),
+                    "TMS Amount(USD)": self._result_table_product_formula(
+                        "TMS Price(USD)"
+                    ),
+                },
+            ),
+            "xl/workbook.xml": workbook_xml,
+            "xl/_rels/workbook.xml.rels": workbook_relationships,
+            "[Content_Types].xml": content_types,
+            "xl/charts/chart1.xml": self._y2y_bar_chart_xml(
+                years=y2y_years,
+                title="Y2Y Quantity",
+                series_label="Quantity (Y)",
+                value_offset=0,
+                value_number_format="#,##0",
+                value_cache=y2y_quantity_chart_values,
+                start_row=y2y_helper_start_row,
+            ),
+            "xl/charts/chart2.xml": (
+                self._y2y_line_chart_xml(
+                    years=y2y_years,
+                    title="Y2Y Qty %",
+                    series_label="Y2Y - Qty",
+                    value_offset=1,
+                    value_number_format="0%",
+                    start_year_index=0,
+                    category_column="I",
+                    value_cache=y2y_qty_percent_chart_values,
+                    start_row=y2y_helper_start_row,
+                )
+            ),
+            "xl/drawings/drawing1.xml": self._updated_y2y_drawing_xml(
+                archive.read("xl/drawings/drawing1.xml"),
+                include_y2y_qty_percent_chart,
+            ),
+            "xl/drawings/_rels/drawing1.xml.rels": self._updated_y2y_drawing_relationships_xml(
+                archive.read("xl/drawings/_rels/drawing1.xml.rels"),
+                include_y2y_qty_percent_chart,
+            ),
+        }
+
+        for sheet_index in range(1, 10):
+            relationship_name = f"xl/worksheets/_rels/sheet{sheet_index}.xml.rels"
+            if relationship_name not in archive.namelist():
+                continue
+            relationship_xml = archive.read(relationship_name)
+            if sheet_index == 5:
+                relationship_xml = self._updated_y2y_sheet_relationships_without_slicer_xml(
+                    relationship_xml
+                )
+            replacements[relationship_name] = self._without_native_pivot_relationships(
+                relationship_xml
+            )
         return replacements
 
     @staticmethod
@@ -645,6 +814,7 @@ class SophiaTinaModule:
         results: List[Dict[str, Any]],
         table_ref: str,
         style_ids: Dict[str, int],
+        structured_formulas: bool = False,
     ) -> bytes:
         rows = [self._row_xml(1, [
             self._cell_xml(1, col_idx, header, self._result_header_style(col_idx))
@@ -664,7 +834,11 @@ class SophiaTinaModule:
                             col_idx,
                             result.get("_factory_amount_value"),
                             style_id,
-                            formula=f"N{row_idx}*M{row_idx}",
+                            formula=(
+                                self._result_table_product_formula("Factory Price(USD)")
+                                if structured_formulas
+                                else f"N{row_idx}*M{row_idx}"
+                            ),
                         )
                     )
                 elif header == "TMS Amount(USD)":
@@ -674,7 +848,11 @@ class SophiaTinaModule:
                             col_idx,
                             result.get("_tms_amount_value"),
                             style_id,
-                            formula=f"P{row_idx}*M{row_idx}",
+                            formula=(
+                                self._result_table_product_formula("TMS Price(USD)")
+                                if structured_formulas
+                                else f"P{row_idx}*M{row_idx}"
+                            ),
                         )
                     )
                 elif header in {"CRD", "PODD"}:
@@ -706,6 +884,13 @@ class SophiaTinaModule:
             columns_xml,
             freeze_panes=True,
             table_rel_id="rId2",
+        )
+
+    @staticmethod
+    def _result_table_product_formula(price_column: str) -> str:
+        return (
+            f"Table1[[#This Row],[{price_column}]]*"
+            "Table1[[#This Row],[Quantity]]"
         )
 
     def _rules_sheet_xml(self) -> bytes:
@@ -784,7 +969,11 @@ class SophiaTinaModule:
             '<col min="3" max="3" width="26" customWidth="1"/></cols>',
         )
 
-    def _s2s_development_source_sheet_xml(self, source_rows: List[List[Any]]) -> bytes:
+    def _s2s_development_source_sheet_xml(
+        self,
+        source_rows: List[List[Any]],
+        include_result_formulas: bool = False,
+    ) -> bytes:
         headers = ["Season", "Factory", "Development Style Count", "Bulk Style Count", "Bulk Qty (pcs)"]
         sheet_rows = [
             self._row_xml(
@@ -797,8 +986,37 @@ class SophiaTinaModule:
                 self._cell_xml(row_idx, 1, row[0], 5),
                 self._cell_xml(row_idx, 2, row[1], 5),
                 self._cell_xml(row_idx, 3, row[2], 5, formula=self._s2s_development_count_formula(row_idx)),
-                self._cell_xml(row_idx, 4, row[3], 5),
-                self._cell_xml(row_idx, 5, row[4], 5),
+                self._cell_xml(
+                    row_idx,
+                    4,
+                    row[3],
+                    5,
+                    formula=(
+                        self._s2s_distinct_working_formula(
+                            self._clean_text(row[0]),
+                            self._clean_text(row[1]),
+                        )
+                        if include_result_formulas
+                        else None
+                    ),
+                ),
+                self._cell_xml(
+                    row_idx,
+                    5,
+                    row[4],
+                    5,
+                    formula=(
+                        self._table_sumifs_formula(
+                            "Quantity",
+                            [
+                                ("Season", self._excel_formula_string(self._clean_text(row[0]))),
+                                ("Factory", self._excel_formula_string(self._clean_text(row[1]))),
+                            ],
+                        )
+                        if include_result_formulas
+                        else None
+                    ),
+                ),
             ]
             sheet_rows.append(self._row_xml(row_idx, cells))
 
@@ -846,6 +1064,812 @@ class SophiaTinaModule:
             columns_xml,
             freeze_panes=True,
         )
+
+    def _formula_rows_sheet_xml(
+        self,
+        headers: List[str],
+        rows: List[Dict[str, Any]],
+        columns_xml: str,
+    ) -> bytes:
+        sheet_rows = [
+            self._row_xml(
+                1,
+                [self._cell_xml(1, col_idx, header, 4) for col_idx, header in enumerate(headers, 1)],
+            )
+        ]
+        for row_idx, row in enumerate(rows, 2):
+            values = row["values"]
+            formulas = row["formulas"]
+            row_style_ids = row["style_ids"]
+            cells = [
+                self._cell_xml(
+                    row_idx,
+                    col_idx,
+                    value,
+                    row_style_ids[col_idx - 1],
+                    formula=formulas[col_idx - 1],
+                )
+                for col_idx, value in enumerate(values, 1)
+            ]
+            sheet_rows.append(self._row_xml(row_idx, cells))
+
+        end_column = openpyxl.utils.get_column_letter(len(headers))
+        end_row = max(len(rows) + 1, 1)
+        dimension = f"A1:{end_column}{end_row}"
+        return self._worksheet_xml(
+            dimension,
+            "".join(sheet_rows),
+            columns_xml,
+            freeze_panes=True,
+            auto_filter_ref=dimension,
+        )
+
+    def _formula_detail_style_ids(
+        self,
+        column_count: int,
+        currency_columns: Set[int],
+        percent_columns: Optional[Set[int]] = None,
+    ) -> List[int]:
+        percent_columns = percent_columns or set()
+        return [
+            self.COUNTRY_SUMMARY_PERCENT_STYLE
+            if column_index in percent_columns
+            else self.COUNTRY_SUMMARY_CURRENCY_STYLE
+            if column_index in currency_columns
+            else self.COUNTRY_SUMMARY_TEXT_STYLE
+            for column_index in range(1, column_count + 1)
+        ]
+
+    def _formula_total_style_ids(
+        self,
+        column_count: int,
+        currency_columns: Set[int],
+        style_ids: Dict[str, int],
+        percent_columns: Optional[Set[int]] = None,
+    ) -> List[int]:
+        percent_columns = percent_columns or set()
+        return [
+            style_ids["ship_method_total_percent"]
+            if column_index in percent_columns
+            else style_ids["ship_method_total_currency"]
+            if column_index in currency_columns
+            else style_ids["ship_method_total_text"]
+            for column_index in range(1, column_count + 1)
+        ]
+
+    @staticmethod
+    def _table_sumifs_formula(metric_header: str, criteria: List[Tuple[str, str]]) -> str:
+        arguments = [f"Table1[{metric_header}]"]
+        for criteria_header, criteria_value in criteria:
+            arguments.extend([f"Table1[{criteria_header}]", criteria_value])
+        return f"SUMIFS({','.join(arguments)})"
+
+    @staticmethod
+    def _table_sum_formula(metric_header: str) -> str:
+        return f"SUM(Table1[{metric_header}])"
+
+    def _period_date_criteria(self, year: int, month: Optional[int] = None) -> List[Tuple[str, str]]:
+        start_month = month or 1
+        if month is None:
+            end_formula = f'"<"&DATE({year + 1},1,1)'
+        else:
+            end_formula = f'"<"&EDATE(DATE({year},{month},1),1)'
+        return [
+            ("PODD", f'">="&DATE({year},{start_month},1)'),
+            ("PODD", end_formula),
+        ]
+
+    def _monthly_formula_sheet_xml(
+        self,
+        results: List[Dict[str, Any]],
+        style_ids: Dict[str, int],
+    ) -> bytes:
+        groups: Dict[Tuple[int, int, str], Dict[str, float]] = defaultdict(self._empty_metrics)
+        month_totals: Dict[Tuple[int, int], Dict[str, float]] = defaultdict(self._empty_metrics)
+        grand_total = self._empty_metrics()
+        for result in results:
+            podd = self._to_datetime(result.get("PODD"))
+            if podd is None:
+                continue
+            factory = self._clean_text(result.get("Factory"))
+            self._add_metrics(groups[(podd.year, podd.month, factory)], result)
+            self._add_metrics(month_totals[(podd.year, podd.month)], result)
+            self._add_metrics(grand_total, result)
+
+        rows: List[Dict[str, Any]] = []
+        detail_styles = self._formula_detail_style_ids(6, {5, 6})
+        total_styles = self._formula_total_style_ids(6, {5, 6}, style_ids)
+        displayed_year: Optional[int] = None
+        for year, month in sorted(month_totals, key=self._year_month_sort_key):
+            factories = sorted(
+                factory
+                for group_year, group_month, factory in groups
+                if group_year == year and group_month == month
+            )
+            for factory_index, factory in enumerate(factories):
+                metrics = groups[(year, month, factory)]
+                criteria = [
+                    *self._period_date_criteria(year, month),
+                    ("Factory", self._excel_formula_string(factory)),
+                ]
+                rows.append({
+                    "values": [
+                        year if displayed_year != year and factory_index == 0 else None,
+                        datetime(2000, month, 1).strftime("%b") if factory_index == 0 else None,
+                        factory,
+                        metrics["quantity"],
+                        metrics["factory_amount"],
+                        metrics["tms_amount"],
+                    ],
+                    "formulas": [
+                        None,
+                        None,
+                        None,
+                        self._table_sumifs_formula("Quantity", criteria),
+                        self._table_sumifs_formula("Factory Amount(USD)", criteria),
+                        self._table_sumifs_formula("TMS Amount(USD)", criteria),
+                    ],
+                    "style_ids": detail_styles,
+                })
+            displayed_year = year
+            totals = month_totals[(year, month)]
+            month_criteria = self._period_date_criteria(year, month)
+            rows.append({
+                "values": [
+                    None,
+                    f"{datetime(2000, month, 1).strftime('%b')} Total",
+                    None,
+                    totals["quantity"],
+                    totals["factory_amount"],
+                    totals["tms_amount"],
+                ],
+                "formulas": [
+                    None,
+                    None,
+                    None,
+                    self._table_sumifs_formula("Quantity", month_criteria),
+                    self._table_sumifs_formula("Factory Amount(USD)", month_criteria),
+                    self._table_sumifs_formula("TMS Amount(USD)", month_criteria),
+                ],
+                "style_ids": total_styles,
+            })
+
+        if month_totals:
+            rows.append({
+                "values": [
+                    "Grand Total",
+                    None,
+                    None,
+                    grand_total["quantity"],
+                    grand_total["factory_amount"],
+                    grand_total["tms_amount"],
+                ],
+                "formulas": [
+                    None,
+                    None,
+                    None,
+                    self._table_sum_formula("Quantity"),
+                    self._table_sum_formula("Factory Amount(USD)"),
+                    self._table_sum_formula("TMS Amount(USD)"),
+                ],
+                "style_ids": total_styles,
+            })
+        return self._formula_rows_sheet_xml(
+            ["Years", "PODD", "Factory", "Quantity (Y)", "Factory Amount (USD)", "TMS Amount (USD)"],
+            rows,
+            '<cols><col min="1" max="3" width="18" customWidth="1"/>'
+            '<col min="4" max="6" width="22" customWidth="1"/></cols>',
+        )
+
+    def _seasonal_formula_sheet_xml(
+        self,
+        results: List[Dict[str, Any]],
+        style_ids: Dict[str, int],
+    ) -> bytes:
+        groups: Dict[Tuple[str, str], Dict[str, float]] = defaultdict(self._empty_metrics)
+        season_totals: Dict[str, Dict[str, float]] = defaultdict(self._empty_metrics)
+        grand_total = self._empty_metrics()
+        for result in results:
+            season = self._clean_text(result.get("Season"))
+            factory = self._clean_text(result.get("Factory"))
+            self._add_metrics(groups[(season, factory)], result)
+            self._add_metrics(season_totals[season], result)
+            self._add_metrics(grand_total, result)
+
+        rows: List[Dict[str, Any]] = []
+        detail_styles = self._formula_detail_style_ids(5, {4, 5})
+        total_styles = self._formula_total_style_ids(5, {4, 5}, style_ids)
+        for season in sorted(season_totals, key=self._season_sort_key):
+            season_label = season or "(blank)"
+            factories = sorted(factory for group_season, factory in groups if group_season == season)
+            for factory_index, factory in enumerate(factories):
+                metrics = groups[(season, factory)]
+                criteria = [
+                    ("Season", self._excel_formula_string(season)),
+                    ("Factory", self._excel_formula_string(factory)),
+                ]
+                rows.append({
+                    "values": [
+                        season_label if factory_index == 0 else None,
+                        factory,
+                        metrics["quantity"],
+                        metrics["factory_amount"],
+                        metrics["tms_amount"],
+                    ],
+                    "formulas": [
+                        None,
+                        None,
+                        self._table_sumifs_formula("Quantity", criteria),
+                        self._table_sumifs_formula("Factory Amount(USD)", criteria),
+                        self._table_sumifs_formula("TMS Amount(USD)", criteria),
+                    ],
+                    "style_ids": detail_styles,
+                })
+            totals = season_totals[season]
+            season_criteria = [("Season", self._excel_formula_string(season))]
+            rows.append({
+                "values": [
+                    f"{season_label} Total",
+                    None,
+                    totals["quantity"],
+                    totals["factory_amount"],
+                    totals["tms_amount"],
+                ],
+                "formulas": [
+                    None,
+                    None,
+                    self._table_sumifs_formula("Quantity", season_criteria),
+                    self._table_sumifs_formula("Factory Amount(USD)", season_criteria),
+                    self._table_sumifs_formula("TMS Amount(USD)", season_criteria),
+                ],
+                "style_ids": total_styles,
+            })
+        if season_totals:
+            rows.append({
+                "values": [
+                    "Grand Total",
+                    None,
+                    grand_total["quantity"],
+                    grand_total["factory_amount"],
+                    grand_total["tms_amount"],
+                ],
+                "formulas": [
+                    None,
+                    None,
+                    self._table_sum_formula("Quantity"),
+                    self._table_sum_formula("Factory Amount(USD)"),
+                    self._table_sum_formula("TMS Amount(USD)"),
+                ],
+                "style_ids": total_styles,
+            })
+        return self._formula_rows_sheet_xml(
+            ["Season", "Factory", "Quantity (Y)", "Factory Amount (USD)", "TMS Amount (USD)"],
+            rows,
+            '<cols><col min="1" max="2" width="18" customWidth="1"/>'
+            '<col min="3" max="5" width="22" customWidth="1"/></cols>',
+        )
+
+    def _factory_order_formula_sheet_xml(
+        self,
+        results: List[Dict[str, Any]],
+        style_ids: Dict[str, int],
+    ) -> bytes:
+        factory_totals: Dict[str, Dict[str, float]] = defaultdict(self._empty_metrics)
+        year_totals: Dict[Tuple[str, int], Dict[str, float]] = defaultdict(self._empty_metrics)
+        grand_total = self._empty_metrics()
+        for result in results:
+            podd = self._to_datetime(result.get("PODD"))
+            if podd is None:
+                continue
+            factory = self._clean_text(result.get("Factory"))
+            self._add_metrics(factory_totals[factory], result)
+            self._add_metrics(year_totals[(factory, podd.year)], result)
+            self._add_metrics(grand_total, result)
+
+        rows: List[Dict[str, Any]] = []
+        detail_styles = self._formula_detail_style_ids(6, {3, 4, 5, 6})
+        total_styles = self._formula_total_style_ids(6, {3, 4, 5, 6}, style_ids)
+        for factory in sorted(factory_totals):
+            metrics = factory_totals[factory]
+            row_index = len(rows) + 2
+            criteria = [("Factory", self._excel_formula_string(factory))]
+            rows.append({
+                "values": [
+                    factory,
+                    metrics["quantity"],
+                    metrics["factory_amount"] / metrics["quantity"] if metrics["quantity"] else 0,
+                    metrics["factory_amount"],
+                    metrics["tms_amount"] / metrics["quantity"] if metrics["quantity"] else 0,
+                    metrics["tms_amount"],
+                ],
+                "formulas": [
+                    None,
+                    self._table_sumifs_formula("Quantity", criteria),
+                    f"IFERROR(D{row_index}/B{row_index},0)",
+                    self._table_sumifs_formula("Factory Amount(USD)", criteria),
+                    f"IFERROR(F{row_index}/B{row_index},0)",
+                    self._table_sumifs_formula("TMS Amount(USD)", criteria),
+                ],
+                "style_ids": total_styles,
+            })
+            for year in sorted(group_year for group_factory, group_year in year_totals if group_factory == factory):
+                metrics = year_totals[(factory, year)]
+                row_index = len(rows) + 2
+                year_criteria = [
+                    ("Factory", self._excel_formula_string(factory)),
+                    *self._period_date_criteria(year),
+                ]
+                rows.append({
+                    "values": [
+                        year,
+                        metrics["quantity"],
+                        metrics["factory_amount"] / metrics["quantity"] if metrics["quantity"] else 0,
+                        metrics["factory_amount"],
+                        metrics["tms_amount"] / metrics["quantity"] if metrics["quantity"] else 0,
+                        metrics["tms_amount"],
+                    ],
+                    "formulas": [
+                        None,
+                        self._table_sumifs_formula("Quantity", year_criteria),
+                        f"IFERROR(D{row_index}/B{row_index},0)",
+                        self._table_sumifs_formula("Factory Amount(USD)", year_criteria),
+                        f"IFERROR(F{row_index}/B{row_index},0)",
+                        self._table_sumifs_formula("TMS Amount(USD)", year_criteria),
+                    ],
+                    "style_ids": detail_styles,
+                })
+        if factory_totals:
+            row_index = len(rows) + 2
+            rows.append({
+                "values": [
+                    "Grand Total",
+                    grand_total["quantity"],
+                    grand_total["factory_amount"] / grand_total["quantity"] if grand_total["quantity"] else 0,
+                    grand_total["factory_amount"],
+                    grand_total["tms_amount"] / grand_total["quantity"] if grand_total["quantity"] else 0,
+                    grand_total["tms_amount"],
+                ],
+                "formulas": [
+                    None,
+                    self._table_sum_formula("Quantity"),
+                    f"IFERROR(D{row_index}/B{row_index},0)",
+                    self._table_sum_formula("Factory Amount(USD)"),
+                    f"IFERROR(F{row_index}/B{row_index},0)",
+                    self._table_sum_formula("TMS Amount(USD)"),
+                ],
+                "style_ids": total_styles,
+            })
+        return self._formula_rows_sheet_xml(
+            [
+                "Row Labels",
+                "Quantity (Y)",
+                "Average Fty px (USD)",
+                "Factory Amount (USD)",
+                "Average TMS px (USD)",
+                "TMS Amount (USD)",
+            ],
+            rows,
+            '<cols><col min="1" max="1" width="20" customWidth="1"/>'
+            '<col min="2" max="6" width="22" customWidth="1"/></cols>',
+        )
+
+    def _s2s_formula_analysis_sheet_xml(
+        self,
+        source_rows: List[List[Any]],
+        style_ids: Dict[str, int],
+    ) -> bytes:
+        grouped: Dict[str, List[List[Any]]] = defaultdict(list)
+        for source_row in source_rows:
+            if len(source_row) >= 5:
+                grouped[self._clean_text(source_row[0])].append(source_row)
+
+        rows: List[Dict[str, Any]] = []
+        detail_styles = self._formula_detail_style_ids(5, set())
+        total_styles = self._formula_total_style_ids(5, set(), style_ids)
+        season_total_rows: List[int] = []
+        for season in sorted(grouped, key=self._season_sort_key):
+            season_label = season or "(blank)"
+            detail_start_row = len(rows) + 2
+            season_development_count = 0
+            season_bulk_count = 0
+            season_bulk_quantity = 0.0
+            for factory_index, source_row in enumerate(
+                sorted(grouped[season], key=lambda item: self._clean_text(item[1]))
+            ):
+                factory = self._clean_text(source_row[1])
+                development_count = int(self._optional_float(source_row[2]) or 0)
+                bulk_count = int(self._optional_float(source_row[3]) or 0)
+                bulk_quantity = self._optional_float(source_row[4]) or 0.0
+                rows.append({
+                    "values": [
+                        season_label if factory_index == 0 else None,
+                        factory,
+                        development_count,
+                        bulk_count,
+                        bulk_quantity,
+                    ],
+                    "formulas": [
+                        None,
+                        None,
+                        self._s2s_development_formula(season, factory),
+                        self._s2s_distinct_working_formula(season, factory),
+                        self._table_sumifs_formula(
+                            "Quantity",
+                            [
+                                ("Season", self._excel_formula_string(season)),
+                                ("Factory", self._excel_formula_string(factory)),
+                            ],
+                        ),
+                    ],
+                    "style_ids": detail_styles,
+                })
+                season_development_count += development_count
+                season_bulk_count += bulk_count
+                season_bulk_quantity += bulk_quantity
+            detail_end_row = len(rows) + 1
+            season_total_row = len(rows) + 2
+            season_total_rows.append(season_total_row)
+            rows.append({
+                "values": [
+                    f"{season_label} Total",
+                    None,
+                    season_development_count,
+                    season_bulk_count,
+                    season_bulk_quantity,
+                ],
+                "formulas": [
+                    None,
+                    None,
+                    f"SUM(C{detail_start_row}:C{detail_end_row})",
+                    f"SUM(D{detail_start_row}:D{detail_end_row})",
+                    f"SUM(E{detail_start_row}:E{detail_end_row})",
+                ],
+                "style_ids": total_styles,
+            })
+
+        if season_total_rows:
+            rows.append({
+                "values": [
+                    "Grand Total",
+                    None,
+                    sum(int(self._optional_float(row[2]) or 0) for row in source_rows),
+                    sum(int(self._optional_float(row[3]) or 0) for row in source_rows),
+                    sum(self._optional_float(row[4]) or 0.0 for row in source_rows),
+                ],
+                "formulas": [
+                    None,
+                    None,
+                    f"SUM({','.join(f'C{row}' for row in season_total_rows)})",
+                    f"SUM({','.join(f'D{row}' for row in season_total_rows)})",
+                    f"SUM({','.join(f'E{row}' for row in season_total_rows)})",
+                ],
+                "style_ids": total_styles,
+            })
+        return self._formula_rows_sheet_xml(
+            ["Season", "Factory", "Development Style Count", "Bulk Style Count", "Bulk Qty (pcs)"],
+            rows,
+            '<cols><col min="1" max="2" width="18" customWidth="1"/>'
+            '<col min="3" max="5" width="24" customWidth="1"/></cols>',
+        )
+
+    def _s2s_development_formula(self, season: str, factory: str) -> str:
+        return (
+            "SUMIFS('Development Style Qty'!$C:$C,"
+            f"'Development Style Qty'!$A:$A,{self._excel_formula_string(season)},"
+            f"'Development Style Qty'!$B:$B,{self._excel_formula_string(factory)})"
+        )
+
+    def _s2s_distinct_working_formula(self, season: str, factory: str) -> str:
+        season_value = self._excel_formula_string(season)
+        factory_value = self._excel_formula_string(factory)
+        return (
+            "IFERROR(SUMPRODUCT("
+            f"(Table1[Season]={season_value})*"
+            f"(Table1[Factory]={factory_value})*"
+            '(Table1[Working Number]<>"")/'
+            "COUNTIFS(Table1[Season],Table1[Season],"
+            "Table1[Factory],Table1[Factory],"
+            "Table1[Working Number],Table1[Working Number])),0)"
+        )
+
+    def _country_source_with_factory_list_xml(
+        self,
+        country_rows: List[List[Any]],
+        factories: List[str],
+    ) -> bytes:
+        headers = [
+            "Season",
+            "Years",
+            "Factory",
+            "Country Group",
+            "Quantity",
+            "Quantity % (S)",
+            "Quantity % (Y)",
+            "TMS Amount (USD)",
+            "TMS Amount % (S)",
+            "TMS Amount % (Y)",
+            "",
+            "Factory Filter",
+        ]
+        factory_values = ["All", *factories]
+        row_count = max(len(country_rows), len(factory_values))
+        sheet_rows = [
+            self._row_xml(
+                1,
+                [self._cell_xml(1, col_idx, header, 4) for col_idx, header in enumerate(headers, 1)],
+            )
+        ]
+        for row_offset in range(row_count):
+            row_index = row_offset + 2
+            values = list(country_rows[row_offset]) if row_offset < len(country_rows) else [None] * 10
+            values.extend([None, factory_values[row_offset] if row_offset < len(factory_values) else None])
+            sheet_rows.append(self._row_xml(
+                row_index,
+                [self._cell_xml(row_index, col_idx, value, 5) for col_idx, value in enumerate(values, 1)],
+            ))
+        end_row = max(row_count + 1, 1)
+        return self._worksheet_xml(
+            f"A1:L{end_row}",
+            "".join(sheet_rows),
+            '<cols><col min="1" max="4" width="20" customWidth="1"/>'
+            '<col min="5" max="10" width="18" customWidth="1"/>'
+            '<col min="11" max="11" width="3" customWidth="1"/>'
+            '<col min="12" max="12" width="20" customWidth="1"/></cols>',
+            freeze_panes=True,
+        )
+
+    def _y2y_formula_sheet_xml(
+        self,
+        results: List[Dict[str, Any]],
+        years: List[int],
+    ) -> Tuple[bytes, int]:
+        monthly_metrics: Dict[Tuple[int, int], Dict[str, float]] = defaultdict(self._empty_metrics)
+        yearly_metrics: Dict[int, Dict[str, float]] = defaultdict(self._empty_metrics)
+        grand_total = self._empty_metrics()
+        for result in results:
+            podd = self._to_datetime(result.get("PODD"))
+            if podd is None:
+                continue
+            self._add_metrics(monthly_metrics[(podd.year, podd.month)], result)
+            self._add_metrics(yearly_metrics[podd.year], result)
+            self._add_metrics(grand_total, result)
+
+        headers = ["Years", "PODD", "Quantity (Y)", "Y2Y - Qty", "TMS Amount (USD)", "Y2Y - Amount"]
+        sheet_rows = [
+            self._row_xml(
+                1,
+                [self._cell_xml(1, col_idx, header, 4) for col_idx, header in enumerate(headers, 1)],
+            )
+        ]
+        row_index = 2
+        for year in years:
+            months = sorted(month for group_year, month in monthly_metrics if group_year == year)
+            for month_index, month in enumerate(months):
+                metrics = monthly_metrics[(year, month)]
+                quantity_formula = self._y2y_filtered_sum_formula("Quantity", year, month)
+                amount_formula = self._y2y_filtered_sum_formula("TMS Amount(USD)", year, month)
+                previous_quantity_formula = self._y2y_filtered_sum_formula("Quantity", year - 1, month)
+                previous_amount_formula = self._y2y_filtered_sum_formula("TMS Amount(USD)", year - 1, month)
+                previous_metrics = monthly_metrics.get((year - 1, month))
+                quantity_y2y = (
+                    (metrics["quantity"] - previous_metrics["quantity"]) / previous_metrics["quantity"]
+                    if previous_metrics and previous_metrics["quantity"]
+                    else None
+                )
+                amount_y2y = (
+                    (metrics["tms_amount"] - previous_metrics["tms_amount"]) / previous_metrics["tms_amount"]
+                    if previous_metrics and previous_metrics["tms_amount"]
+                    else None
+                )
+                cells = [
+                    self._cell_xml(row_index, 1, year if month_index == 0 else None, self.COUNTRY_SUMMARY_TEXT_STYLE),
+                    self._cell_xml(row_index, 2, datetime(2000, month, 1).strftime("%b"), self.COUNTRY_SUMMARY_TEXT_STYLE),
+                    self._cell_xml(row_index, 3, metrics["quantity"], self.COUNTRY_SUMMARY_TEXT_STYLE, formula=quantity_formula),
+                    self._cell_xml(
+                        row_index,
+                        4,
+                        quantity_y2y,
+                        self.COUNTRY_SUMMARY_PERCENT_STYLE,
+                        formula=f'IFERROR((C{row_index}-{previous_quantity_formula})/{previous_quantity_formula},"")',
+                    ),
+                    self._cell_xml(row_index, 5, metrics["tms_amount"], self.COUNTRY_SUMMARY_CURRENCY_STYLE, formula=amount_formula),
+                    self._cell_xml(
+                        row_index,
+                        6,
+                        amount_y2y,
+                        self.COUNTRY_SUMMARY_PERCENT_STYLE,
+                        formula=f'IFERROR((E{row_index}-{previous_amount_formula})/{previous_amount_formula},"")',
+                    ),
+                ]
+                if row_index == 2:
+                    cells.extend([
+                        self._cell_xml(row_index, 8, "Factory", 4),
+                        self._cell_xml(row_index, 9, "All", self.COUNTRY_SUMMARY_TEXT_STYLE),
+                    ])
+                sheet_rows.append(self._row_xml(row_index, cells))
+                row_index += 1
+
+            metrics = yearly_metrics[year]
+            quantity_formula = self._y2y_filtered_sum_formula("Quantity", year)
+            amount_formula = self._y2y_filtered_sum_formula("TMS Amount(USD)", year)
+            previous_quantity_formula = self._y2y_filtered_sum_formula("Quantity", year - 1)
+            previous_amount_formula = self._y2y_filtered_sum_formula("TMS Amount(USD)", year - 1)
+            previous_metrics = yearly_metrics.get(year - 1)
+            quantity_y2y = (
+                (metrics["quantity"] - previous_metrics["quantity"]) / previous_metrics["quantity"]
+                if previous_metrics and previous_metrics["quantity"]
+                else None
+            )
+            amount_y2y = (
+                (metrics["tms_amount"] - previous_metrics["tms_amount"]) / previous_metrics["tms_amount"]
+                if previous_metrics and previous_metrics["tms_amount"]
+                else None
+            )
+            total_styles = self._formula_total_style_ids(6, {5}, {
+                "ship_method_total_text": self.COUNTRY_SUMMARY_TEXT_STYLE,
+                "ship_method_total_percent": self.COUNTRY_SUMMARY_PERCENT_STYLE,
+                "ship_method_total_currency": self.COUNTRY_SUMMARY_CURRENCY_STYLE,
+            }, {4, 6})
+            values = [f"{year} Total", None, metrics["quantity"], quantity_y2y, metrics["tms_amount"], amount_y2y]
+            formulas = [
+                None,
+                None,
+                quantity_formula,
+                f'IFERROR((C{row_index}-{previous_quantity_formula})/{previous_quantity_formula},"")',
+                amount_formula,
+                f'IFERROR((E{row_index}-{previous_amount_formula})/{previous_amount_formula},"")',
+            ]
+            sheet_rows.append(self._row_xml(
+                row_index,
+                [
+                    self._cell_xml(row_index, col_idx, value, total_styles[col_idx - 1], formula=formulas[col_idx - 1])
+                    for col_idx, value in enumerate(values, 1)
+                ],
+            ))
+            row_index += 1
+
+        if years:
+            values = ["Grand Total", None, grand_total["quantity"], None, grand_total["tms_amount"], None]
+            formulas = [
+                None,
+                None,
+                self._y2y_filtered_sum_formula("Quantity"),
+                None,
+                self._y2y_filtered_sum_formula("TMS Amount(USD)"),
+                None,
+            ]
+            sheet_rows.append(self._row_xml(
+                row_index,
+                [
+                    self._cell_xml(
+                        row_index,
+                        col_idx,
+                        value,
+                        self.COUNTRY_SUMMARY_CURRENCY_STYLE if col_idx == 5 else self.COUNTRY_SUMMARY_TEXT_STYLE,
+                        formula=formulas[col_idx - 1],
+                    )
+                    for col_idx, value in enumerate(values, 1)
+                ],
+            ))
+            row_index += 1
+
+        if row_index == 2:
+            sheet_rows.append(self._row_xml(
+                2,
+                [
+                    self._cell_xml(2, 8, "Factory", 4),
+                    self._cell_xml(2, 9, "All", self.COUNTRY_SUMMARY_TEXT_STYLE),
+                ],
+            ))
+
+        helper_start_row = max(41, row_index + 2)
+        helper_end_column = 9 + max(len(years) * 4, 1)
+        helper_year_header_row = helper_start_row - 2
+        helper_metric_header_row = helper_start_row - 1
+        year_header_cells = [self._cell_xml(helper_year_header_row, 9, "Years", 4)]
+        metric_header_cells = [self._cell_xml(helper_metric_header_row, 9, "PODD", 4)]
+        for year_index, year in enumerate(years):
+            base_column = 10 + year_index * 4
+            year_header_cells.append(self._cell_xml(helper_year_header_row, base_column, year, 4))
+            for header_offset in range(1, 4):
+                year_header_cells.append(self._cell_xml(helper_year_header_row, base_column + header_offset, None, 4))
+            for header_offset, header in enumerate(
+                ["Quantity (Y)", "Y2Y - Qty", "TMS Amount (USD)", "Y2Y - Amount"]
+            ):
+                metric_header_cells.append(
+                    self._cell_xml(helper_metric_header_row, base_column + header_offset, header, 4)
+                )
+        sheet_rows.append(self._row_xml(helper_year_header_row, year_header_cells))
+        sheet_rows.append(self._row_xml(helper_metric_header_row, metric_header_cells))
+        for month in range(1, 13):
+            helper_row = helper_start_row + month - 1
+            cells = [self._cell_xml(helper_row, 9, f"{month}\u6708", self.COUNTRY_SUMMARY_TEXT_STYLE)]
+            for year_index, year in enumerate(years):
+                base_column = 10 + year_index * 4
+                metrics = monthly_metrics.get((year, month), self._empty_metrics())
+                previous_metrics = monthly_metrics.get((year - 1, month))
+                quantity_formula = self._y2y_filtered_sum_formula("Quantity", year, month)
+                amount_formula = self._y2y_filtered_sum_formula("TMS Amount(USD)", year, month)
+                quantity_y2y = (
+                    (metrics["quantity"] - previous_metrics["quantity"]) / previous_metrics["quantity"]
+                    if previous_metrics and previous_metrics["quantity"]
+                    else None
+                )
+                amount_y2y = (
+                    (metrics["tms_amount"] - previous_metrics["tms_amount"]) / previous_metrics["tms_amount"]
+                    if previous_metrics and previous_metrics["tms_amount"]
+                    else None
+                )
+                if year_index == 0:
+                    quantity_y2y_formula = "NA()"
+                    amount_y2y_formula = "NA()"
+                else:
+                    previous_quantity_column = openpyxl.utils.get_column_letter(base_column - 4)
+                    previous_amount_column = openpyxl.utils.get_column_letter(base_column - 2)
+                    quantity_column = openpyxl.utils.get_column_letter(base_column)
+                    amount_column = openpyxl.utils.get_column_letter(base_column + 2)
+                    quantity_y2y_formula = (
+                        f"IFERROR(({quantity_column}{helper_row}-{previous_quantity_column}{helper_row})/"
+                        f"{previous_quantity_column}{helper_row},NA())"
+                    )
+                    amount_y2y_formula = (
+                        f"IFERROR(({amount_column}{helper_row}-{previous_amount_column}{helper_row})/"
+                        f"{previous_amount_column}{helper_row},NA())"
+                    )
+                cells.extend([
+                    self._cell_xml(helper_row, base_column, metrics["quantity"], self.COUNTRY_SUMMARY_TEXT_STYLE, formula=quantity_formula),
+                    self._cell_xml(helper_row, base_column + 1, quantity_y2y, self.COUNTRY_SUMMARY_PERCENT_STYLE, formula=quantity_y2y_formula),
+                    self._cell_xml(helper_row, base_column + 2, metrics["tms_amount"], self.COUNTRY_SUMMARY_CURRENCY_STYLE, formula=amount_formula),
+                    self._cell_xml(helper_row, base_column + 3, amount_y2y, self.COUNTRY_SUMMARY_PERCENT_STYLE, formula=amount_y2y_formula),
+                ])
+            sheet_rows.append(self._row_xml(helper_row, cells))
+
+        data_validations_xml = (
+            '<dataValidations count="1"><dataValidation type="list" allowBlank="0" '
+            'showErrorMessage="1" sqref="I2"><formula1>Y2YFactoryList</formula1>'
+            '</dataValidation></dataValidations>'
+        )
+        dimension = (
+            f"A1:{openpyxl.utils.get_column_letter(helper_end_column)}{helper_start_row + 11}"
+        )
+        helper_metric_columns = (
+            f'<col min="10" max="{helper_end_column}" width="18" customWidth="1"/>'
+            if helper_end_column >= 10
+            else ""
+        )
+        return (
+            self._worksheet_xml(
+                dimension,
+                "".join(sheet_rows),
+                '<cols><col min="1" max="2" width="14" customWidth="1"/>'
+                '<col min="3" max="6" width="20" customWidth="1"/>'
+                '<col min="8" max="8" width="14" customWidth="1"/>'
+                '<col min="9" max="9" width="14" customWidth="1"/>'
+                f'{helper_metric_columns}</cols>',
+                freeze_panes=True,
+                data_validations_xml=data_validations_xml,
+                drawing_rel_id="rId4",
+            ),
+            helper_start_row,
+        )
+
+    def _y2y_filtered_sum_formula(
+        self,
+        metric_header: str,
+        year: Optional[int] = None,
+        month: Optional[int] = None,
+    ) -> str:
+        criteria = self._period_date_criteria(year, month) if year is not None else []
+        all_factories = (
+            self._table_sumifs_formula(metric_header, criteria)
+            if criteria
+            else self._table_sum_formula(metric_header)
+        )
+        selected_factory = self._table_sumifs_formula(
+            metric_header,
+            [*criteria, ("Factory", "$I$2")],
+        )
+        return f'IF($I$2="All",{all_factories},{selected_factory})'
 
     def _country_analysis_source_rows(self, results: List[Dict[str, Any]]) -> List[List[Any]]:
         season_totals: Dict[Tuple[str, str], Dict[str, float]] = defaultdict(self._empty_metrics)
@@ -1286,22 +2310,42 @@ class SophiaTinaModule:
 
     def _ship_method_month_sumifs_formula(self, metric_column: str, row_index: int, include_method: bool) -> str:
         month_start = self._ship_method_month_start_formula(row_index)
-        criteria = [
-            f"Result!$C:$C,$A{row_index}",
-            f'Result!$H:$H,">="&{month_start}',
-            f'Result!$H:$H,"<"&EDATE({month_start},1)',
+        if self.preserve_native_pivots:
+            legacy_criteria = [
+                f"Result!$C:$C,$A{row_index}",
+                f'Result!$H:$H,">="&{month_start}',
+                f'Result!$H:$H,"<"&EDATE({month_start},1)',
+            ]
+            if include_method:
+                legacy_criteria.append(f"Result!$K:$K,$D{row_index}")
+            return f"SUMIFS(Result!${metric_column}:${metric_column},{','.join(legacy_criteria)})"
+        metric_header = "Quantity" if metric_column == "M" else "TMS Amount(USD)"
+        criteria: List[Tuple[str, str]] = [
+            ("Factory", f"$A{row_index}"),
+            ("PODD", f'">="&{month_start}'),
+            ("PODD", f'"<"&EDATE({month_start},1)'),
         ]
         if include_method:
-            criteria.append(f"Result!$K:$K,$D{row_index}")
-        return f"SUMIFS(Result!${metric_column}:${metric_column},{','.join(criteria)})"
+            criteria.append(("Shipment Method", f"$D{row_index}"))
+        return self._table_sumifs_formula(metric_header, criteria)
 
     def _ship_method_year_sumifs_formula(self, metric_column: str, row_index: int, year: Optional[int] = None) -> str:
         start_date = f"DATE({year},1,1)" if year is not None else f"DATE($B{row_index},1,1)"
         end_date = f"DATE({year + 1},1,1)" if year is not None else f"DATE($B{row_index}+1,1,1)"
-        return (
-            f'SUMIFS(Result!${metric_column}:${metric_column},Result!$C:$C,$A{row_index},'
-            f'Result!$H:$H,">="&{start_date},'
-            f'Result!$H:$H,"<"&{end_date})'
+        if self.preserve_native_pivots:
+            return (
+                f'SUMIFS(Result!${metric_column}:${metric_column},Result!$C:$C,$A{row_index},'
+                f'Result!$H:$H,">="&{start_date},'
+                f'Result!$H:$H,"<"&{end_date})'
+            )
+        metric_header = "Quantity" if metric_column == "M" else "TMS Amount(USD)"
+        return self._table_sumifs_formula(
+            metric_header,
+            [
+                ("Factory", f"$A{row_index}"),
+                ("PODD", f'">="&{start_date}'),
+                ("PODD", f'"<"&{end_date}'),
+            ],
         )
 
     def _ship_method_month_percentage_formula(self, metric_column: str, value_column: str, row_index: int) -> str:
@@ -1324,7 +2368,13 @@ class SophiaTinaModule:
 
     def _ship_method_factory_sumifs_formula(self, metric_column: str, row_index: int) -> str:
         factory_criteria = self._ship_method_factory_criteria_formula(row_index)
-        return f"SUMIFS(Result!${metric_column}:${metric_column},Result!$C:$C,{factory_criteria})"
+        if self.preserve_native_pivots:
+            return f"SUMIFS(Result!${metric_column}:${metric_column},Result!$C:$C,{factory_criteria})"
+        metric_header = "Quantity" if metric_column == "M" else "TMS Amount(USD)"
+        return self._table_sumifs_formula(
+            metric_header,
+            [("Factory", factory_criteria)],
+        )
 
     def _ship_method_factory_percentage_formula(
         self,
@@ -1615,27 +2665,48 @@ class SophiaTinaModule:
         row_index: int,
         bucket: str,
     ) -> str:
-        criteria = [
-            f"Result!$C:$C,$B{row_index}",
-        ]
+        if self.preserve_native_pivots:
+            legacy_criteria = [f"Result!$C:$C,$B{row_index}"]
+            if bucket == "OTHER COUNTRIES":
+                legacy_criteria.extend([
+                    'Result!$J:$J,"<>CHINA"',
+                    'Result!$J:$J,"<>UNITED STATES"',
+                ])
+            else:
+                legacy_criteria.append(f"Result!$J:$J,{self._excel_formula_string(bucket)}")
+            if period_kind == "Year":
+                year = int(period_key)
+                legacy_criteria.extend([
+                    f'Result!$H:$H,">="&DATE({year},1,1)',
+                    f'Result!$H:$H,"<"&DATE({year + 1},1,1)',
+                ])
+            else:
+                legacy_criteria.append(
+                    f"Result!$B:$B,{self._excel_formula_string(str(period_key))}"
+                )
+            return f"SUMIFS(Result!${metric_column}:${metric_column},{','.join(legacy_criteria)})"
+
+        metric_header = "Quantity" if metric_column == "M" else "TMS Amount(USD)"
+        factory_criteria = f'IF($B{row_index}="(blank)","",$B{row_index})'
+        criteria: List[Tuple[str, str]] = [("Factory", factory_criteria)]
         if bucket == "OTHER COUNTRIES":
             criteria.extend([
-                'Result!$J:$J,"<>CHINA"',
-                'Result!$J:$J,"<>UNITED STATES"',
+                ("Country/Region", '"<>CHINA"'),
+                ("Country/Region", '"<>UNITED STATES"'),
             ])
         else:
-            criteria.append(f"Result!$J:$J,{self._excel_formula_string(bucket)}")
+            criteria.append(("Country/Region", self._excel_formula_string(bucket)))
 
         if period_kind == "Year":
             year = int(period_key)
             criteria.extend([
-                f'Result!$H:$H,">="&DATE({year},1,1)',
-                f'Result!$H:$H,"<"&DATE({year + 1},1,1)',
+                ("PODD", f'">="&DATE({year},1,1)'),
+                ("PODD", f'"<"&DATE({year + 1},1,1)'),
             ])
         else:
-            criteria.append(f"Result!$B:$B,{self._excel_formula_string(str(period_key))}")
+            criteria.append(("Season", self._excel_formula_string(str(period_key))))
 
-        return f"SUMIFS(Result!${metric_column}:${metric_column},{','.join(criteria)})"
+        return self._table_sumifs_formula(metric_header, criteria)
 
     @staticmethod
     def _excel_formula_string(value: str) -> str:
@@ -1711,8 +2782,9 @@ class SophiaTinaModule:
         self,
         results: List[Dict[str, Any]],
         years: List[int],
+        include_first_year: bool = False,
     ) -> List[List[Any]]:
-        if len(years) < 2:
+        if not years or (not include_first_year and len(years) < 2):
             return []
 
         monthly_quantities: Dict[Tuple[int, int], float] = defaultdict(float)
@@ -1722,10 +2794,11 @@ class SophiaTinaModule:
                 continue
             monthly_quantities[(podd.year, podd.month)] += self._optional_float(row.get("Quantity")) or 0.0
 
+        series_years = years if include_first_year else years[1:]
         rows: List[List[Any]] = []
         for month in range(1, 13):
             row_values: List[Any] = [f"{month}月"]
-            for year in years[1:]:
+            for year in series_years:
                 current_quantity = monthly_quantities.get((year, month), 0)
                 previous_quantity = monthly_quantities.get((year - 1, month), 0)
                 if previous_quantity:
@@ -1734,6 +2807,40 @@ class SophiaTinaModule:
                     row_values.append(None)
             rows.append(row_values)
         return rows
+
+    def _y2y_quantity_chart_values(
+        self,
+        results: List[Dict[str, Any]],
+        years: List[int],
+    ) -> List[List[Any]]:
+        monthly_quantities: Dict[Tuple[int, int], float] = defaultdict(float)
+        for row in results:
+            podd = self._to_datetime(row.get("PODD"))
+            if podd is None:
+                continue
+            monthly_quantities[(podd.year, podd.month)] += self._optional_float(row.get("Quantity")) or 0.0
+
+        return [
+            [monthly_quantities.get((year, month), 0.0) for month in range(1, 13)]
+            for year in years
+        ]
+
+    @staticmethod
+    def _y2y_qty_percent_chart_values(rows: List[List[Any]]) -> List[List[Any]]:
+        if not rows:
+            return []
+        series_count = max((len(row) for row in rows), default=1) - 1
+        return [
+            [
+                row[series_index + 1] if series_index + 1 < len(row) else None
+                for row in rows
+            ]
+            for series_index in range(series_count)
+        ]
+
+    @staticmethod
+    def _y2y_month_labels() -> List[str]:
+        return [f"{month}\u6708" for month in range(1, 13)]
 
     @staticmethod
     def _y2y_right_pivot_location_ref(years: List[int]) -> str:
@@ -1852,6 +2959,8 @@ class SophiaTinaModule:
         freeze_panes: bool = False,
         table_rel_id: Optional[str] = None,
         auto_filter_ref: Optional[str] = None,
+        data_validations_xml: str = "",
+        drawing_rel_id: Optional[str] = None,
     ) -> bytes:
         if freeze_panes:
             sheet_views = (
@@ -1868,6 +2977,7 @@ class SophiaTinaModule:
             else ""
         )
         auto_filter = f'<autoFilter ref="{auto_filter_ref}"/>' if auto_filter_ref else ""
+        drawing = f'<drawing r:id="{drawing_rel_id}"/>' if drawing_rel_id else ""
         xml = (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
             f'<worksheet xmlns="{self.OOXML_MAIN_NS}" xmlns:r="{self.OOXML_REL_NS}" '
@@ -1879,7 +2989,9 @@ class SophiaTinaModule:
             f'{columns_xml}'
             f'<sheetData>{sheet_data}</sheetData>'
             f'{auto_filter}'
+            f'{data_validations_xml}'
             '<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>'
+            f'{drawing}'
             f'{table_parts}'
             '</worksheet>'
         )
@@ -2035,12 +3147,33 @@ class SophiaTinaModule:
         cell_xfs.append(style)
         return len(list(cell_xfs)) - 1
 
-    def _updated_table_xml(self, xml_bytes: bytes, table_ref: str) -> bytes:
+    def _updated_table_xml(
+        self,
+        xml_bytes: bytes,
+        table_ref: str,
+        calculated_columns: Optional[Dict[str, str]] = None,
+    ) -> bytes:
         root = ElementTree.fromstring(xml_bytes)
         root.set("ref", table_ref)
         auto_filter = root.find(f"{{{self.OOXML_MAIN_NS}}}autoFilter")
         if auto_filter is not None:
             auto_filter.set("ref", table_ref)
+        if calculated_columns:
+            table_columns = root.find(f"{{{self.OOXML_MAIN_NS}}}tableColumns")
+            if table_columns is not None:
+                for table_column in table_columns.findall(f"{{{self.OOXML_MAIN_NS}}}tableColumn"):
+                    formula_text = calculated_columns.get(table_column.attrib.get("name", ""))
+                    if formula_text is None:
+                        continue
+                    for existing_formula in list(
+                        table_column.findall(f"{{{self.OOXML_MAIN_NS}}}calculatedColumnFormula")
+                    ):
+                        table_column.remove(existing_formula)
+                    formula = ElementTree.Element(
+                        f"{{{self.OOXML_MAIN_NS}}}calculatedColumnFormula"
+                    )
+                    formula.text = formula_text
+                    table_column.insert(0, formula)
         return self._serialize_spreadsheet_xml(root)
 
     def _updated_pivot_cache_xml(
@@ -2353,16 +3486,17 @@ class SophiaTinaModule:
         )
         return root
 
-    def _y2y_quantity_chart_xml(self, years: List[int]) -> bytes:
+    def _y2y_quantity_chart_xml(self, years: List[int], value_cache: List[List[Any]]) -> bytes:
         return self._y2y_bar_chart_xml(
             years=years,
             title="Y2Y Quantity",
             series_label="Quantity (Y)",
             value_offset=0,
             value_number_format="#,##0",
+            value_cache=value_cache,
         )
 
-    def _y2y_qty_percent_chart_xml(self, years: List[int]) -> bytes:
+    def _y2y_qty_percent_chart_xml(self, years: List[int], value_cache: List[List[Any]]) -> bytes:
         return self._y2y_line_chart_xml(
             years=years[1:],
             title="Y2Y Qty %",
@@ -2371,6 +3505,7 @@ class SophiaTinaModule:
             value_number_format="0%",
             category_column="T",
             value_start_column="U",
+            value_cache=value_cache,
         )
 
     def _y2y_bar_chart_xml(
@@ -2380,8 +3515,12 @@ class SophiaTinaModule:
         series_label: str,
         value_offset: int,
         value_number_format: str,
+        value_cache: List[List[Any]],
+        start_row: int = 41,
     ) -> bytes:
-        category_ref = self._y2y_chart_range("I", 41, 52)
+        end_row = start_row + 11
+        category_ref = self._y2y_chart_range("I", start_row, end_row)
+        category_cache = self._y2y_month_labels()
         series = [
             self._chart_series_xml(
                 index=index,
@@ -2389,9 +3528,11 @@ class SophiaTinaModule:
                 category_ref=category_ref,
                 value_ref=self._y2y_chart_range(
                     self._y2y_chart_value_column(index, value_offset),
-                    41,
-                    52,
+                    start_row,
+                    end_row,
                 ),
+                category_cache=category_cache,
+                value_cache=value_cache[index] if index < len(value_cache) else [],
             )
             for index, year in enumerate(years)
         ]
@@ -2440,8 +3581,12 @@ class SophiaTinaModule:
         start_year_index: int = 0,
         category_column: str = "I",
         value_start_column: Optional[str] = None,
+        value_cache: Optional[List[List[Any]]] = None,
+        start_row: int = 41,
     ) -> bytes:
-        category_ref = self._y2y_chart_range(category_column, 41, 52)
+        end_row = start_row + 11
+        category_ref = self._y2y_chart_range(category_column, start_row, end_row)
+        category_cache = self._y2y_month_labels()
         value_start_index = (
             openpyxl.utils.column_index_from_string(value_start_column)
             if value_start_column
@@ -2458,10 +3603,12 @@ class SophiaTinaModule:
                         if value_start_index is not None
                         else self._y2y_chart_value_column(start_year_index + index, value_offset)
                     ),
-                    41,
-                    52,
+                    start_row,
+                    end_row,
                 ),
                 marker=True,
+                category_cache=category_cache,
+                value_cache=value_cache[index] if value_cache is not None and index < len(value_cache) else [],
             )
             for index, year in enumerate(years)
         ]
@@ -2515,16 +3662,41 @@ class SophiaTinaModule:
         category_ref: str,
         value_ref: str,
         marker: bool = False,
+        category_cache: Optional[List[Any]] = None,
+        value_cache: Optional[List[Any]] = None,
     ) -> str:
         marker_xml = '<c:marker><c:symbol val="circle"/></c:marker>' if marker else ""
+        string_cache_xml = self._chart_string_cache_xml(category_cache or [])
+        number_cache_xml = self._chart_number_cache_xml(value_cache or [])
         return (
             f'<c:ser><c:idx val="{index}"/><c:order val="{index}"/>'
             f'<c:tx><c:v>{escape(name)}</c:v></c:tx>{marker_xml}'
             f'<c:cat><c:strRef><c:f>{escape(category_ref)}</c:f>'
-            '<c:strCache><c:ptCount val="0"/></c:strCache></c:strRef></c:cat>'
+            f'{string_cache_xml}</c:strRef></c:cat>'
             f'<c:val><c:numRef><c:f>{escape(value_ref)}</c:f>'
-            '<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="0"/></c:numCache></c:numRef></c:val>'
+            f'{number_cache_xml}</c:numRef></c:val>'
             '</c:ser>'
+        )
+
+    def _chart_string_cache_xml(self, values: List[Any]) -> str:
+        points = "".join(
+            f'<c:pt idx="{index}"><c:v>{escape(str(value))}</c:v></c:pt>'
+            for index, value in enumerate(values)
+        )
+        return f'<c:strCache><c:ptCount val="{len(values)}"/>{points}</c:strCache>'
+
+    def _chart_number_cache_xml(self, values: List[Any]) -> str:
+        points: List[str] = []
+        for index, value in enumerate(values):
+            if self._is_blank(value):
+                points.append(f'<c:pt idx="{index}"><c:v/></c:pt>')
+            else:
+                points.append(
+                    f'<c:pt idx="{index}"><c:v>{self._format_excel_number(value)}</c:v></c:pt>'
+                )
+        return (
+            '<c:numCache><c:formatCode>General</c:formatCode>'
+            f'<c:ptCount val="{len(values)}"/>{"".join(points)}</c:numCache>'
         )
 
     def _updated_y2y_drawing_xml(self, xml_bytes: bytes, include_qty_percent_chart: bool) -> bytes:
@@ -2863,8 +4035,44 @@ class SophiaTinaModule:
         calc_pr = root.find(f"{{{self.OOXML_MAIN_NS}}}calcPr")
         if calc_pr is None:
             calc_pr = ElementTree.SubElement(root, f"{{{self.OOXML_MAIN_NS}}}calcPr")
+        calc_pr.set("calcMode", "auto")
         calc_pr.set("fullCalcOnLoad", "1")
         calc_pr.set("forceFullCalc", "1")
+        return self._serialize_workbook_xml(root)
+
+    def _updated_formula_workbook_xml(self, xml_bytes: bytes, factory_list_end_row: int) -> bytes:
+        root = ElementTree.fromstring(xml_bytes)
+        pivot_caches = root.find(f"{{{self.OOXML_MAIN_NS}}}pivotCaches")
+        if pivot_caches is not None:
+            root.remove(pivot_caches)
+
+        defined_names = root.find(f"{{{self.OOXML_MAIN_NS}}}definedNames")
+        if defined_names is None:
+            defined_names = ElementTree.Element(f"{{{self.OOXML_MAIN_NS}}}definedNames")
+            calc_pr = root.find(f"{{{self.OOXML_MAIN_NS}}}calcPr")
+            insert_at = list(root).index(calc_pr) if calc_pr is not None else len(list(root))
+            root.insert(insert_at, defined_names)
+        stale_defined_names = {
+            "Y2YFactoryList",
+            "_xlnm._FilterDatabase",
+            "Tabel1",
+            "Tabel2",
+        }
+        for defined_name in list(defined_names):
+            defined_name_name = defined_name.attrib.get("name", "")
+            if (
+                defined_name_name in stale_defined_names
+                or defined_name_name.startswith("Slicer_")
+            ):
+                defined_names.remove(defined_name)
+        factory_name = ElementTree.SubElement(
+            defined_names,
+            f"{{{self.OOXML_MAIN_NS}}}definedName",
+            {"name": "Y2YFactoryList"},
+        )
+        factory_name.text = (
+            f"'{self.COUNTRY_SOURCE_SHEET}'!$L$2:$L${max(factory_list_end_row, 2)}"
+        )
         return self._serialize_workbook_xml(root)
 
     def _updated_workbook_relationships(self, xml_bytes: bytes) -> bytes:
@@ -2973,6 +4181,28 @@ class SophiaTinaModule:
         return cls._serialize_package_relationships_xml(root)
 
     @classmethod
+    def _without_native_pivot_relationships(cls, xml_bytes: bytes) -> bytes:
+        root = ElementTree.fromstring(xml_bytes)
+        for relationship in list(root):
+            relationship_type = relationship.attrib.get("Type", "")
+            if relationship_type.endswith(("/pivotTable", "/pivotCacheDefinition")):
+                root.remove(relationship)
+        return cls._serialize_package_relationships_xml(root)
+
+    @classmethod
+    def _without_native_pivot_content_types(cls, xml_bytes: bytes) -> bytes:
+        root = ElementTree.fromstring(xml_bytes)
+        pivot_part_prefixes = (
+            "/xl/pivotTables/",
+            "/xl/pivotCache/",
+            "/pivotCache/",
+        )
+        for child in list(root):
+            if child.attrib.get("PartName", "").startswith(pivot_part_prefixes):
+                root.remove(child)
+        return cls._serialize_content_types_xml(root)
+
+    @classmethod
     def _without_calc_chain_content_type(cls, xml_bytes: bytes) -> bytes:
         root = ElementTree.fromstring(xml_bytes)
         for child in list(root):
@@ -3022,11 +4252,9 @@ class SophiaTinaModule:
 
     @classmethod
     def _serialize_content_types_xml(cls, root: ElementTree.Element) -> bytes:
-        # Excel 2024's protected/Downloads validation path is sensitive to this
-        # generated part when the default namespace is used after removing chart
-        # and slicer overrides. A stable explicit prefix keeps the package valid
-        # and avoids the mso20win32client.dll crash path.
-        ElementTree.register_namespace("ct", cls.OPC_CONTENT_TYPES_NS)
+        # OPC 的 [Content_Types].xml 要使用默认命名空间。带 ct 前缀的写法虽是
+        # 合法 XML，但会被 Windows Packaging/OpenXML SDK 拒绝，并可能触发 Excel 崩溃。
+        ElementTree.register_namespace("", cls.OPC_CONTENT_TYPES_NS)
         return cls._serialize_xml(root)
 
     @classmethod

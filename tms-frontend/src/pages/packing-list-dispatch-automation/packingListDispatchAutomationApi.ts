@@ -1,6 +1,6 @@
 import {
-  buildBackendDownloadUrl,
   postFormData,
+  requestBackendBlob,
   requestBackendJson,
 } from '../../shared/api/backendClient'
 import type {
@@ -88,12 +88,10 @@ export async function downloadPackingListDispatchSourceAsBase64(
 ): Promise<{ fileName: string; fileBase64: string }> {
   const downloadPath = batch.sourceFile?.downloadPath
   if (!downloadPath) throw new Error('该 Dispatch 箱单批次没有源 Excel，无法继续。')
-  const url = await buildBackendDownloadUrl(downloadPath, 'local')
-  const response = await fetch(url)
-  if (!response.ok) throw new Error(`Dispatch 箱单源 Excel 下载失败：HTTP ${response.status}`)
+  const blob = await requestBackendBlob(downloadPath, 'local')
   return {
     fileName: batch.sourceFile?.originalFilename || batch.sourceFileName || 'dispatch-packing-list.xlsx',
-    fileBase64: await blobToBase64(await response.blob()),
+    fileBase64: await blobToBase64(blob),
   }
 }
 

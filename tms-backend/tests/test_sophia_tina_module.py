@@ -104,6 +104,19 @@ def _table_refs(path: str) -> list[str]:
     return refs
 
 
+def _table_calculated_column_formulas(path: str) -> dict[str, str]:
+    namespace = {"main": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    with zipfile.ZipFile(path) as archive:
+        root = ElementTree.fromstring(archive.read("xl/tables/table1.xml"))
+
+    formulas: dict[str, str] = {}
+    for column in root.findall(".//main:tableColumn", namespace):
+        formula = column.find("main:calculatedColumnFormula", namespace)
+        if formula is not None:
+            formulas[column.attrib.get("name", "")] = formula.text or ""
+    return formulas
+
+
 def _workbook_calc_pr(path: str) -> dict[str, str]:
     namespace = {"main": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
     with zipfile.ZipFile(path) as archive:
@@ -182,6 +195,50 @@ def _worksheet_display_rows(path: str, entry: str) -> list[list[object]]:
             values.pop()
         rows.append(values)
     return rows
+
+
+def _worksheet_formula_cells(path: str, entry: str) -> dict[str, tuple[str, str | None]]:
+    namespace = {"main": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    with zipfile.ZipFile(path) as archive:
+        root = ElementTree.fromstring(archive.read(entry))
+
+    formulas: dict[str, tuple[str, str | None]] = {}
+    for cell in root.findall(".//main:sheetData/main:row/main:c", namespace):
+        formula = cell.find("main:f", namespace)
+        if formula is None:
+            continue
+        cached_value = cell.find("main:v", namespace)
+        formulas[cell.attrib["r"]] = (
+            formula.text or "",
+            cached_value.text if cached_value is not None else None,
+        )
+    return formulas
+
+
+def _worksheet_data_validations(path: str, entry: str) -> list[tuple[str, str]]:
+    namespace = {"main": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    with zipfile.ZipFile(path) as archive:
+        root = ElementTree.fromstring(archive.read(entry))
+
+    validations: list[tuple[str, str]] = []
+    for validation in root.findall(".//main:dataValidations/main:dataValidation", namespace):
+        formula = validation.find("main:formula1", namespace)
+        validations.append((validation.attrib.get("sqref", ""), formula.text or "" if formula is not None else ""))
+    return validations
+
+
+def _workbook_defined_names(path: str) -> dict[str, str]:
+    namespace = {"main": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    with zipfile.ZipFile(path) as archive:
+        root = ElementTree.fromstring(archive.read("xl/workbook.xml"))
+
+    defined_names = root.find("main:definedNames", namespace)
+    if defined_names is None:
+        return {}
+    return {
+        item.attrib.get("name", ""): item.text or ""
+        for item in defined_names.findall("main:definedName", namespace)
+    }
 
 
 def _pivot_data_field_names(path: str, entry: str) -> list[str | None]:
@@ -389,6 +446,32 @@ def _chart_category_refs(path: str, entry: str) -> list[str]:
     ]
 
 
+def _chart_cache_point_counts(path: str, entry: str, cache_name: str) -> list[int]:
+    namespace = {"c": "http://schemas.openxmlformats.org/drawingml/2006/chart"}
+    with zipfile.ZipFile(path) as archive:
+        root = ElementTree.fromstring(archive.read(entry))
+
+    counts: list[int] = []
+    for cache in root.findall(f".//c:{cache_name}", namespace):
+        point_count = cache.find("c:ptCount", namespace)
+        counts.append(int(point_count.attrib.get("val", "0")) if point_count is not None else 0)
+    return counts
+
+
+def _chart_cache_values(path: str, entry: str, cache_name: str) -> list[list[str]]:
+    namespace = {"c": "http://schemas.openxmlformats.org/drawingml/2006/chart"}
+    with zipfile.ZipFile(path) as archive:
+        root = ElementTree.fromstring(archive.read(entry))
+
+    values: list[list[str]] = []
+    for cache in root.findall(f".//c:{cache_name}", namespace):
+        values.append([
+            value_node.text or ""
+            for value_node in cache.findall("c:pt/c:v", namespace)
+        ])
+    return values
+
+
 def _chart_type_counts(path: str, entry: str) -> dict[str, int]:
     namespace = {"c": "http://schemas.openxmlformats.org/drawingml/2006/chart"}
     with zipfile.ZipFile(path) as archive:
@@ -502,7 +585,449 @@ class SophiaTinaTemplatePathTests(unittest.TestCase):
 
 class SophiaTinaModulePricePriorityTests(unittest.TestCase):
     def setUp(self):
-        self.module = SophiaTinaModule()
+        self.module = SophiaTinaModule(preserve_native_pivots=True)
+
+    @staticmethod
+    def _formula_result_row(
+        season: str,
+        podd: str,
+        factory: str,
+        working_number: str,
+        quantity: float,
+        factory_price: float = 10.0,
+        tms_price: float = 12.0,
+        country: str = "CHINA",
+        shipment_method: str = "Ocean",
+    ) -> dict[str, object]:
+        return {
+            "Pack": "",
+            "Season": season,
+            "Factory": factory,
+            "Working Number": working_number,
+            "Article Number": f"ART-{working_number}",
+            "Article Name": f"Article {working_number}",
+            "CRD": podd,
+            "PODD": podd,
+            "Gps Customer Number": "GPS",
+            "Country/Region": country,
+            "Shipment Method": shipment_method,
+            "Marketing Forecast(M)": quantity,
+            "Quantity": quantity,
+            "Factory Price(USD)": factory_price,
+            "_factory_amount_value": factory_price * quantity,
+            "TMS Price(USD)": tms_price,
+            "_tms_amount_value": tms_price * quantity,
+        }
+
+    def _formula_workbook_rows(self) -> list[dict[str, object]]:
+        return [
+            self._formula_result_row("SS24", "2024-01-15", "FACTORY-A", "WN-1", 100),
+            self._formula_result_row(
+                "SS24",
+                "2024-02-10",
+                "FACTORY-A",
+                "WN-1",
+                50,
+                country="UNITED STATES",
+                shipment_method="Air",
+            ),
+            self._formula_result_row("FW24", "2024-01-20", "FACTORY-B", "WN-2", 25),
+            self._formula_result_row("SS25", "2025-01-10", "FACTORY-A", "WN-3", 200),
+        ]
+
+    def test_default_output_removes_native_pivots_for_excel_compatibility(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            module = SophiaTinaModule()
+            output_path = str(Path(temp_dir) / "sophia_tina_excel_compatible.xlsx")
+            result_row = {header: None for header in module.RESULT_HEADERS}
+            result_row.update(
+                {
+                    "Pack": "SS26 5.0 PACK",
+                    "Season": "SS26",
+                    "Factory": "3LP001",
+                    "Working Number": "RC26100W002",
+                    "Article Number": "KX1871",
+                    "Article Name": "POLO SHIRT BROWN",
+                    "CRD": "2026-02-15",
+                    "PODD": "2026-03-31",
+                    "Country/Region": "UNITED STATES",
+                    "Quantity": 100,
+                    "Factory Price(USD)": 9.5,
+                    "Factory Amount(USD)": 950,
+                    "TMS Price(USD)": 10.55,
+                    "TMS Amount(USD)": 1055,
+                }
+            )
+
+            module.save_st_result([result_row], output_path)
+
+            with zipfile.ZipFile(output_path) as archive:
+                names = set(archive.namelist())
+                self.assertFalse(
+                    any(
+                        name.startswith(("xl/pivotTables/", "xl/pivotCache/", "pivotCache/"))
+                        for name in names
+                    )
+                )
+                self.assertIn("xl/charts/chart1.xml", names)
+
+                content_types_xml = archive.read("[Content_Types].xml").decode("utf-8")
+                self.assertIn(
+                    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">',
+                    content_types_xml,
+                )
+                self.assertNotIn("pivot", content_types_xml)
+
+                workbook_xml = archive.read("xl/workbook.xml").decode("utf-8")
+                self.assertNotIn("pivotCaches", workbook_xml)
+
+                relationship_xml = "\n".join(
+                    archive.read(name).decode("utf-8")
+                    for name in names
+                    if name.endswith(".rels")
+                )
+                self.assertNotIn("/pivotTable", relationship_xml)
+                self.assertNotIn("/pivotCacheDefinition", relationship_xml)
+
+                worksheet_xml = "\n".join(
+                    archive.read(name).decode("utf-8")
+                    for name in names
+                    if name.startswith("xl/worksheets/sheet") and name.endswith(".xml")
+                )
+                self.assertNotIn("pivotTableParts", worksheet_xml)
+
+    def test_default_output_writes_formula_driven_plain_analysis_sheets(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_path = str(Path(temp_dir) / "sophia_formula_tables.xlsx")
+            module = SophiaTinaModule()
+            module.save_st_result(
+                self._formula_workbook_rows(),
+                output_path,
+                development_style_rows=[
+                    {"Season": "SS24", "Factory": "FACTORY-A", "Development Style Count": 3},
+                    {"Season": "FW24", "Factory": "FACTORY-B", "Development Style Count": 2},
+                ],
+            )
+
+            expected_formula_cells = {
+                "xl/worksheets/sheet1.xml": "D2",
+                "xl/worksheets/sheet2.xml": "C2",
+                "xl/worksheets/sheet3.xml": "C2",
+                "xl/worksheets/sheet4.xml": "C2",
+                "xl/worksheets/sheet5.xml": "C2",
+                "xl/worksheets/sheet6.xml": "B2",
+                "xl/worksheets/sheet7.xml": "E2",
+                "xl/worksheets/sheet9.xml": "C2",
+            }
+            for entry, cell_ref in expected_formula_cells.items():
+                formulas = _worksheet_formula_cells(output_path, entry)
+                self.assertIn(cell_ref, formulas, entry)
+
+            result_formulas = _worksheet_formula_cells(output_path, "xl/worksheets/sheet10.xml")
+            self.assertEqual(
+                result_formulas["O2"][0],
+                "Table1[[#This Row],[Factory Price(USD)]]*"
+                "Table1[[#This Row],[Quantity]]",
+            )
+            self.assertEqual(
+                result_formulas["Q2"][0],
+                "Table1[[#This Row],[TMS Price(USD)]]*"
+                "Table1[[#This Row],[Quantity]]",
+            )
+
+            formula_text = "\n".join(
+                formula
+                for entry in expected_formula_cells
+                for formula, _ in _worksheet_formula_cells(output_path, entry).values()
+            )
+            self.assertIn("Table1[Quantity]", formula_text)
+            self.assertIn("Table1[TMS Amount(USD)]", formula_text)
+            self.assertNotIn("Result!$M:$M", formula_text)
+            self.assertNotIn("Result!$Q:$Q", formula_text)
+            self.assertEqual(_workbook_calc_pr(output_path).get("calcMode"), "auto")
+            self.assertEqual(_workbook_calc_pr(output_path).get("fullCalcOnLoad"), "1")
+            self.assertEqual(_workbook_calc_pr(output_path).get("forceFullCalc"), "1")
+            self.assertEqual(
+                _table_calculated_column_formulas(output_path),
+                {
+                    "Factory Amount(USD)": (
+                        "Table1[[#This Row],[Factory Price(USD)]]*"
+                        "Table1[[#This Row],[Quantity]]"
+                    ),
+                    "TMS Amount(USD)": (
+                        "Table1[[#This Row],[TMS Price(USD)]]*"
+                        "Table1[[#This Row],[Quantity]]"
+                    ),
+                },
+            )
+
+    def test_default_formula_workbook_keeps_y2y_selector_when_result_is_empty(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_path = str(Path(temp_dir) / "sophia_formula_empty.xlsx")
+            SophiaTinaModule().save_st_result([], output_path)
+
+            self.assertEqual(_table_refs(output_path), ["A1:Q2", "A1:Q2"])
+            display_rows = _worksheet_display_rows(output_path, "xl/worksheets/sheet5.xml")
+            self.assertEqual(display_rows[1][7:9], ["Factory", "All"])
+            self.assertEqual(
+                _worksheet_data_validations(output_path, "xl/worksheets/sheet5.xml"),
+                [("I2", "Y2YFactoryList")],
+            )
+            self.assertEqual(
+                _workbook_defined_names(output_path)["Y2YFactoryList"],
+                "'Country Analysis Source'!$L$2:$L$2",
+            )
+            self.assertIn("xl/charts/chart1.xml", _workbook_zip_entries(output_path, "xl/charts/"))
+            self.assertIn("xl/charts/chart2.xml", _workbook_zip_entries(output_path, "xl/charts/"))
+            self.assertEqual(
+                _chart_type_counts(output_path, "xl/charts/chart2.xml"),
+                {"lineChart": 1, "barChart": 0},
+            )
+
+    def test_process_reports_default_path_generates_formula_workbook(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            work_dir = Path(temp_dir)
+            tms_path = self._write_excel(
+                work_dir,
+                "tms.xlsx",
+                [
+                    {
+                        "Factory": "FACTORY-A",
+                        "PO Number": "PO-1",
+                        "Working Number": "WN-1",
+                        "Article Number": "ART-1",
+                        "Article Description": "Formula workbook row",
+                        "Customer Request Date (CRD)": "2026-01-01",
+                        "PODD": "2026-02-01",
+                        "Shipment Method": "Ocean",
+                        "Gps Customer Number": "GPS-1",
+                        "Country/Region": "CHINA",
+                        "Ordered Quantity": 10,
+                    }
+                ],
+            )
+            tms_price_path = self._write_excel(
+                work_dir,
+                "tms-price.xlsx",
+                [
+                    {
+                        "Working Number (M)": "WN-1",
+                        "Article Number (A)": "ART-1",
+                        "Season (M)": "SS26",
+                        "Marketing Forecast (M)": 100,
+                        "Milestone (C)": "Final",
+                        "Intl. FOB (C)": 12.0,
+                        "Factory Group Code (MF)": "FACTORY-A",
+                    }
+                ],
+            )
+            price_path = self._write_excel(
+                work_dir,
+                "price.xlsx",
+                [
+                    {
+                        "Pack": "PACK-1",
+                        "Season": "SS26",
+                        "Working Number": "WN-1",
+                        "Article Number": "ART-1",
+                        "Factory": "FACTORY-A",
+                        "Factory Price": 9.0,
+                        "TMS Price": 12.0,
+                    }
+                ],
+            )
+
+            result = SophiaTinaModule().process_reports(
+                [tms_path],
+                [tms_price_path],
+                [price_path],
+                output_dir=str(work_dir),
+            )
+
+            self.assertTrue(result["success"], result["message"])
+            output_path = result["output_path"]
+            workbook = load_workbook(output_path, data_only=False, read_only=True)
+            try:
+                self.assertEqual(
+                    workbook["Result"]["O2"].value,
+                    "=Table1[[#This Row],[Factory Price(USD)]]*"
+                    "Table1[[#This Row],[Quantity]]",
+                )
+            finally:
+                workbook.close()
+
+            self.assertEqual(_table_refs(output_path), ["A1:Q2", "A1:Q2"])
+            names = _workbook_zip_entries(output_path, "")
+            self.assertFalse(any("pivot" in name.lower() for name in names))
+            self.assertFalse(any("slicer" in name.lower() for name in names))
+            self.assertEqual(set(_workbook_defined_names(output_path)), {"Y2YFactoryList"})
+            self.assertTrue(_workbook_zip_entries(output_path, "xl/charts/chart1.xml"))
+
+    def test_default_y2y_uses_factory_dropdown_and_formula_chart_sources(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_path = str(Path(temp_dir) / "sophia_formula_charts.xlsx")
+            SophiaTinaModule().save_st_result(self._formula_workbook_rows(), output_path)
+
+            display_rows = _worksheet_display_rows(output_path, "xl/worksheets/sheet5.xml")
+            self.assertEqual(display_rows[1][7:9], ["Factory", "All"])
+            self.assertEqual(
+                _worksheet_data_validations(output_path, "xl/worksheets/sheet5.xml"),
+                [("I2", "Y2YFactoryList")],
+            )
+            defined_names = _workbook_defined_names(output_path)
+            self.assertIn("Y2YFactoryList", defined_names)
+            self.assertIn("'Country Analysis Source'!$L$2:$L$4", defined_names["Y2YFactoryList"])
+            self.assertEqual(set(defined_names), {"Y2YFactoryList"})
+
+            formulas = _worksheet_formula_cells(output_path, "xl/worksheets/sheet5.xml")
+            self.assertIn('$I$2="All"', formulas["C2"][0])
+            self.assertIn("Table1[Factory]", formulas["C2"][0])
+            self.assertIn("Table1[Quantity]", formulas["J41"][0])
+            self.assertIn("Table1[Factory]", formulas["J41"][0])
+            self.assertEqual(formulas["K41"][0], "NA()")
+            self.assertIn("NA()", formulas["O41"][0])
+
+            workbook = load_workbook(output_path, read_only=True, data_only=False)
+            try:
+                y2y_ws = workbook["Y2Y Comparison(Qtty & Value)"]
+                self.assertEqual(y2y_ws["I39"].value, "Years")
+                self.assertEqual(y2y_ws["J39"].value, 2024)
+                self.assertEqual(y2y_ws["N39"].value, 2025)
+                self.assertEqual(y2y_ws["I40"].value, "PODD")
+                self.assertEqual(
+                    [y2y_ws.cell(row=40, column=column).value for column in range(10, 14)],
+                    ["Quantity (Y)", "Y2Y - Qty", "TMS Amount (USD)", "Y2Y - Amount"],
+                )
+            finally:
+                workbook.close()
+
+            self.assertEqual(_chart_type_counts(output_path, "xl/charts/chart1.xml"), {"lineChart": 0, "barChart": 1})
+            self.assertEqual(_chart_type_counts(output_path, "xl/charts/chart2.xml"), {"lineChart": 1, "barChart": 0})
+            self.assertEqual(
+                [value_ref for _, refs in _chart_series(output_path, "xl/charts/chart1.xml") for value_ref in refs],
+                [
+                    "'Y2Y Comparison(Qtty & Value)'!$J$41:$J$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$N$41:$N$52",
+                ],
+            )
+            self.assertEqual(
+                [value_ref for _, refs in _chart_series(output_path, "xl/charts/chart2.xml") for value_ref in refs],
+                [
+                    "'Y2Y Comparison(Qtty & Value)'!$K$41:$K$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$O$41:$O$52",
+                ],
+            )
+            self.assertEqual(
+                _chart_category_refs(output_path, "xl/charts/chart2.xml"),
+                ["'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52"] * 2,
+            )
+            chart2_xml = _zip_entry_text(output_path, "xl/charts/chart2.xml")
+            self.assertNotIn("TMS Amount (USD)", chart2_xml)
+            self.assertNotIn("Y2Y - Amount", chart2_xml)
+            self.assertIn("../charts/chart2.xml", _relationship_targets(output_path, "xl/drawings/_rels/drawing1.xml.rels"))
+            self.assertIn("/xl/charts/chart2.xml", _zip_entry_text(output_path, "[Content_Types].xml"))
+            self.assertEqual(
+                _drawing_anchor_markers(output_path, "xl/drawings/drawing1.xml")["Chart 2"],
+                {"from": (9, 18), "to": (17, 33)},
+            )
+            self.assertFalse(_workbook_zip_entries(output_path, "xl/slicers/"))
+            self.assertFalse(_workbook_zip_entries(output_path, "xl/slicerCaches/"))
+
+    def test_default_y2y_single_year_keeps_qty_percent_chart_and_helper_headers(self):
+        single_year_rows = [
+            self._formula_result_row("SS26", "2026-03-01", "FACTORY-A", "WN-1", 21378),
+            self._formula_result_row("SS26", "2026-04-01", "FACTORY-A", "WN-2", 9573),
+            self._formula_result_row("SS26", "2026-08-01", "FACTORY-B", "WN-3", 2997),
+            self._formula_result_row("SS26", "2026-09-01", "FACTORY-B", "WN-4", 189),
+        ]
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_path = str(Path(temp_dir) / "sophia_formula_single_year_y2y.xlsx")
+            SophiaTinaModule().save_st_result(single_year_rows, output_path)
+
+            self.assertEqual(_chart_type_counts(output_path, "xl/charts/chart1.xml"), {"lineChart": 0, "barChart": 1})
+            self.assertEqual(_chart_type_counts(output_path, "xl/charts/chart2.xml"), {"lineChart": 1, "barChart": 0})
+            self.assertEqual(
+                [name for name, _ in _chart_series(output_path, "xl/charts/chart1.xml")],
+                ["2026 - Quantity (Y)"],
+            )
+            self.assertEqual(
+                [name for name, _ in _chart_series(output_path, "xl/charts/chart2.xml")],
+                ["2026 - Y2Y - Qty"],
+            )
+            self.assertEqual(
+                [value_ref for _, refs in _chart_series(output_path, "xl/charts/chart1.xml") for value_ref in refs],
+                ["'Y2Y Comparison(Qtty & Value)'!$J$41:$J$52"],
+            )
+            self.assertEqual(
+                [value_ref for _, refs in _chart_series(output_path, "xl/charts/chart2.xml") for value_ref in refs],
+                ["'Y2Y Comparison(Qtty & Value)'!$K$41:$K$52"],
+            )
+            self.assertEqual(
+                _chart_category_refs(output_path, "xl/charts/chart1.xml"),
+                ["'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52"],
+            )
+            self.assertEqual(
+                _chart_category_refs(output_path, "xl/charts/chart2.xml"),
+                ["'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52"],
+            )
+            chart1_xml = _zip_entry_text(output_path, "xl/charts/chart1.xml")
+            chart2_xml = _zip_entry_text(output_path, "xl/charts/chart2.xml")
+            for forbidden_label in ("TMS Amount (USD)", "Y2Y - Amount"):
+                self.assertNotIn(forbidden_label, chart1_xml)
+                self.assertNotIn(forbidden_label, chart2_xml)
+            self.assertIn("../charts/chart2.xml", _relationship_targets(output_path, "xl/drawings/_rels/drawing1.xml.rels"))
+            self.assertIn("/xl/charts/chart2.xml", _zip_entry_text(output_path, "[Content_Types].xml"))
+            self.assertEqual(
+                _drawing_anchor_markers(output_path, "xl/drawings/drawing1.xml"),
+                {
+                    "Chart 1": {"from": (9, 1), "to": (17, 16)},
+                    "Chart 2": {"from": (9, 18), "to": (17, 33)},
+                },
+            )
+
+            workbook = load_workbook(output_path, read_only=True, data_only=False)
+            try:
+                y2y_ws = workbook["Y2Y Comparison(Qtty & Value)"]
+                self.assertEqual(y2y_ws["I39"].value, "Years")
+                self.assertEqual(y2y_ws["J39"].value, 2026)
+                self.assertEqual(y2y_ws["I40"].value, "PODD")
+                self.assertEqual(
+                    [y2y_ws.cell(row=40, column=column).value for column in range(10, 14)],
+                    ["Quantity (Y)", "Y2Y - Qty", "TMS Amount (USD)", "Y2Y - Amount"],
+                )
+                self.assertEqual(y2y_ws["I41"].value, "1月")
+                self.assertEqual(y2y_ws["K41"].value, "=NA()")
+            finally:
+                workbook.close()
+
+    def test_default_s2s_formulas_cache_distinct_working_numbers_and_totals(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_path = str(Path(temp_dir) / "sophia_formula_s2s.xlsx")
+            SophiaTinaModule().save_st_result(
+                self._formula_workbook_rows(),
+                output_path,
+                development_style_rows=[
+                    {"Season": "SS24", "Factory": "FACTORY-A", "Development Style Count": 3},
+                ],
+            )
+
+            formulas = _worksheet_formula_cells(output_path, "xl/worksheets/sheet9.xml")
+            self.assertIn("SUMIFS('Development Style Qty'!$C:$C", formulas["C2"][0])
+            self.assertIn("SUMPRODUCT", formulas["D2"][0])
+            self.assertIn("COUNTIFS", formulas["D2"][0])
+            self.assertIn("Table1[Working Number]", formulas["D2"][0])
+            self.assertIn("SUMIFS(Table1[Quantity]", formulas["E2"][0])
+            self.assertEqual(float(formulas["C2"][1] or 0), 3)
+            self.assertEqual(float(formulas["D2"][1] or 0), 1)
+            self.assertEqual(float(formulas["E2"][1] or 0), 150)
+
+            display_rows = _worksheet_display_rows(output_path, "xl/worksheets/sheet9.xml")
+            ss24_total_row = next(index + 1 for index, row in enumerate(display_rows) if row[0] == "SS24 Total")
+            grand_total_row = next(index + 1 for index, row in enumerate(display_rows) if row[0] == "Grand Total")
+            for column in "CDE":
+                self.assertIn(f"{column}{ss24_total_row}", formulas)
+                self.assertIn(f"{column}{grand_total_row}", formulas)
 
     def _write_excel(self, directory: Path, name: str, rows: list[dict]) -> str:
         path = directory / name
@@ -816,6 +1341,27 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
         self.assertIn('Result!$B:$B,""', summary_rows[1][2][2])
         self.assertIn('Result!$B:$B,""', summary_rows[3][2][2])
         self.assertNotIn("(blank)", summary_rows[1][2][2])
+
+    def test_default_country_analysis_blank_factory_formula_matches_empty_cells(self):
+        summary_rows = SophiaTinaModule()._country_summary_block_rows(
+            [
+                {
+                    "Season": "SS26",
+                    "Factory": "",
+                    "Country/Region": "CHINA",
+                    "Quantity": 10,
+                    "TMS Amount(USD)": 200,
+                }
+            ],
+            "Season",
+            1,
+        )
+
+        self.assertEqual(summary_rows[1][1][1], "(blank)")
+        self.assertIn(
+            'Table1[Factory],IF($B2="(blank)","",$B2)',
+            summary_rows[1][2][2],
+        )
 
     def test_country_analysis_inserts_blank_row_between_period_groups(self):
         season_rows = self.module._country_summary_block_rows(
@@ -1331,6 +1877,14 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             self.assertEqual(chart1_xml.count("<c:numCache"), 3)
             self.assertEqual(chart2_xml.count("<c:strCache"), 2)
             self.assertEqual(chart2_xml.count("<c:numCache"), 2)
+            self.assertEqual(_chart_cache_point_counts(output_path, "xl/charts/chart1.xml", "strCache"), [12, 12, 12])
+            self.assertEqual(_chart_cache_point_counts(output_path, "xl/charts/chart1.xml", "numCache"), [12, 12, 12])
+            self.assertEqual(_chart_cache_point_counts(output_path, "xl/charts/chart2.xml", "strCache"), [12, 12])
+            self.assertEqual(_chart_cache_point_counts(output_path, "xl/charts/chart2.xml", "numCache"), [12, 12])
+            self.assertEqual(
+                _chart_cache_values(output_path, "xl/charts/chart1.xml", "strCache")[0],
+                [f"{month}\u6708" for month in range(1, 13)],
+            )
             self.assertEqual(_chart_type_counts(output_path, "xl/charts/chart1.xml"), {"lineChart": 0, "barChart": 1})
             self.assertEqual(_chart_type_counts(output_path, "xl/charts/chart2.xml"), {"lineChart": 1, "barChart": 0})
             self.assertNotIn("100003", _chart_axis_ids(output_path, "xl/charts/chart2.xml"))
@@ -2519,6 +3073,12 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                     "'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52",
                 ],
             )
+            self.assertEqual(_chart_cache_point_counts(result["output_path"], "xl/charts/chart1.xml", "strCache"), [12])
+            self.assertEqual(_chart_cache_point_counts(result["output_path"], "xl/charts/chart1.xml", "numCache"), [12])
+            self.assertEqual(
+                _chart_cache_values(result["output_path"], "xl/charts/chart1.xml", "strCache")[0],
+                [f"{month}\u6708" for month in range(1, 13)],
+            )
             self.assertFalse(_workbook_zip_entries(result["output_path"], "xl/charts/chart2.xml"))
             self.assertNotIn("../charts/chart2.xml", _relationship_targets(result["output_path"], "xl/drawings/_rels/drawing1.xml.rels"))
             y2y_sheet_relationships = _worksheet_relationship_types(
@@ -2544,9 +3104,10 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
 
             content_types_xml = _zip_entry_text(result["output_path"], "[Content_Types].xml")
             self.assertIn(
-                '<ct:Types xmlns:ct="http://schemas.openxmlformats.org/package/2006/content-types">',
+                '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">',
                 content_types_xml,
             )
+            self.assertNotIn("<ct:Types", content_types_xml)
             self.assertNotIn("<ns0:Types", content_types_xml)
 
             workbook_rels_xml = _zip_entry_text(result["output_path"], "xl/_rels/workbook.xml.rels")
