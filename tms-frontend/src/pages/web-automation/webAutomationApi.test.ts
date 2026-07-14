@@ -668,7 +668,7 @@ describe('webAutomationApi', () => {
       expect(result.installed).toBe(1)
       expect(requests).toEqual([{
         body: {
-          forceUpdate: true,
+          forceUpdate: false,
           automationModuleManifestUrl: publicAutomationModuleManifestUrl,
         },
         method: 'POST',

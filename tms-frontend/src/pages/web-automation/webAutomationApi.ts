@@ -1150,7 +1150,7 @@ export async function syncLocalAutomationModules(
     ? options.automationModuleManifestUrl.trim()
     : await resolveAutomationModuleManifestUrl()
   return requestLauncherJson<LocalAutomationModuleSyncResult>('POST', '/api/modules/sync-all', {
-    forceUpdate: options.forceUpdate !== false,
+    forceUpdate: options.forceUpdate === true,
     automationModuleManifestUrl,
   }, localLauncherModuleSyncTimeoutMs)
 }

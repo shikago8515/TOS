@@ -40,6 +40,15 @@ interface HelperModuleSyncSummaryItem {
   tone: HelperModuleSyncSummaryTone
 }
 
+export function advanceHelperModuleSyncProgress(currentProgress: number, tick: number): number {
+  const progress = Math.max(0, Math.min(98, Math.round(currentProgress)))
+  if (progress < 40) return Math.min(40, progress + 4)
+  if (progress < 72) return Math.min(72, progress + 3)
+  if (progress < 90) return progress + 1
+  if (progress < 98 && tick % 8 === 0) return progress + 1
+  return progress
+}
+
 export function useSettingsPageModel() {
   const versionInfo = ref<AppVersionInfo>({
     version: fallbackAppVersion,
@@ -64,6 +73,7 @@ export function useSettingsPageModel() {
   const helperModuleSyncError = ref('')
   let unsubscribeUpdateStatus: (() => void) | undefined
   let helperModuleSyncProgressTimer: ReturnType<typeof setInterval> | undefined
+  let helperModuleSyncProgressTick = 0
   const { t, text } = useAppLanguage()
   
   const hasDesktopUpdateSupport = computed(() => hasUpdateBridge())
@@ -367,8 +377,9 @@ export function useSettingsPageModel() {
     if (!helperModuleSyncing.value && progress >= 100) return '热更新完成'
     if (progress < 20) return '检查本机小助手'
     if (progress < 38) return '读取服务器模块清单'
-    if (progress < 94) return '下载并校验功能模块'
-    return '完成模块切换'
+    if (progress < 86) return '下载并校验功能模块'
+    if (progress < 98) return '正在解压并切换功能模块，请勿关闭窗口'
+    return '正在完成模块切换'
   })
   const emptyChangelogText = computed(() => {
     if (status.value?.status === 'available' || status.value?.status === 'downloaded') {
@@ -616,7 +627,7 @@ export function useSettingsPageModel() {
       }
 
       helperModuleSyncProgress.value = Math.max(helperModuleSyncProgress.value, 40)
-      const result = await syncLocalAutomationModules({ forceUpdate: true })
+      const result = await syncLocalAutomationModules({ forceUpdate: false })
       helperModuleSyncResult.value = result
 
       if (result.ok === false) {
@@ -640,14 +651,13 @@ export function useSettingsPageModel() {
   function startHelperModuleSyncProgress(): void {
     stopHelperModuleSyncProgress()
     helperModuleSyncProgress.value = 8
+    helperModuleSyncProgressTick = 0
     helperModuleSyncProgressTimer = setInterval(() => {
-      if (helperModuleSyncProgress.value >= 92) return
-      const increment = helperModuleSyncProgress.value < 40
-        ? 4
-        : helperModuleSyncProgress.value < 72
-          ? 3
-          : 1
-      helperModuleSyncProgress.value = Math.min(92, helperModuleSyncProgress.value + increment)
+      helperModuleSyncProgressTick += 1
+      helperModuleSyncProgress.value = advanceHelperModuleSyncProgress(
+        helperModuleSyncProgress.value,
+        helperModuleSyncProgressTick,
+      )
     }, 450)
   }
 

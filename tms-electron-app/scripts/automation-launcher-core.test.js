@@ -46,6 +46,8 @@ test('automation launcher extracts hot-update packages from a short OS temp path
   assert.match(source, /mkdtemp\(path\.join\(os\.tmpdir\(\), 'tos-am-'\)\)/)
   assert.doesNotMatch(source, /path\.join\(moduleDir, `\.tmp-/)
   assert.match(source, /moveDirectory\(extractedAppDir, finalAppDir\)/)
+  assert.match(source, /execFileAsync\('tar\.exe'/)
+  assert.match(source, /Expand-Archive -LiteralPath/)
 })
 
 test('automation launcher defaults executor host to loopback and honors explicit overrides', () => {
@@ -619,6 +621,71 @@ test('automation launcher rejects remote modules without a valid 64-character SH
   } finally {
     await stopTestAutomationProcesses(processMap)
     await server.close()
+  }
+})
+
+test('automation launcher normal sync skips an equal-version bundled module without downloading it', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tos-launcher-same-version-skip-'))
+  const automationAppRoot = path.join(root, 'automation-apps')
+  const userDataDir = path.join(root, 'user-data')
+  const bundledAppDir = path.join(automationAppRoot, 'demo-app')
+  const remoteAppDir = path.join(root, 'remote-app')
+  const zipPath = path.join(root, 'demo-app.zip')
+  const port = await getFreePort()
+
+  fs.mkdirSync(path.join(bundledAppDir, 'bin'), { recursive: true })
+  fs.writeFileSync(path.join(bundledAppDir, 'bin', 'start.js'), '')
+  fs.writeFileSync(
+    path.join(automationAppRoot, 'registry.json'),
+    JSON.stringify([{
+      id: 'demo-app',
+      name: 'Demo App',
+      version: '1.0.0',
+      appDir: 'demo-app',
+      entry: 'bin/start.js',
+      defaultPort: port,
+    }], null, 2),
+  )
+
+  fs.mkdirSync(path.join(remoteAppDir, 'bin'), { recursive: true })
+  fs.writeFileSync(path.join(remoteAppDir, 'bin', 'start.js'), 'remote')
+  createZipFromDir(remoteAppDir, zipPath)
+  const sha256 = hashFile(zipPath)
+  const server = await startAutomationModuleServer({
+    manifest: {
+      ok: true,
+      modules: [{
+        id: 'demo-app',
+        name: 'Demo App',
+        version: '1.0.0',
+        appDir: 'demo-app',
+        entry: 'bin/start.js',
+        defaultPort: port,
+        downloadPath: '/demo-app.zip',
+        sha256,
+      }],
+    },
+    zipPath,
+  })
+
+  try {
+    const result = await syncAutomationModules({
+      automationAppRoot,
+      userDataDir,
+      automationModuleManifestUrl: `${server.url}/manifest`,
+      helperVersion: '9.9.9',
+      forceUpdate: false,
+    })
+
+    assert.equal(result.ok, true)
+    assert.equal(result.checked, 1)
+    assert.equal(result.installed, 0)
+    assert.equal(result.upToDate, 1)
+    assert.equal(server.getZipRequestCount(), 0)
+    assert.equal(fs.existsSync(path.join(userDataDir, 'automation-module-cache')), false)
+  } finally {
+    await server.close()
+    fs.rmSync(root, { recursive: true, force: true })
   }
 })
 
@@ -1356,6 +1423,7 @@ function hashFile(filePath) {
 
 function startAutomationModuleServer({ manifest, zipPath }) {
   return new Promise((resolve, reject) => {
+    let zipRequestCount = 0
     const server = http.createServer((req, res) => {
       if (req.url === '/manifest') {
         res.writeHead(200, { 'Content-Type': 'application/json' })
@@ -1364,6 +1432,7 @@ function startAutomationModuleServer({ manifest, zipPath }) {
       }
 
       if (req.url === '/demo-app.zip') {
+        zipRequestCount += 1
         res.writeHead(200, { 'Content-Type': 'application/zip' })
         fs.createReadStream(zipPath).pipe(res)
         return
@@ -1378,6 +1447,7 @@ function startAutomationModuleServer({ manifest, zipPath }) {
       const port = typeof address === 'object' && address ? address.port : 0
       resolve({
         url: `http://127.0.0.1:${port}`,
+        getZipRequestCount: () => zipRequestCount,
         close: () => new Promise((closeResolve) => server.close(closeResolve)),
       })
     })

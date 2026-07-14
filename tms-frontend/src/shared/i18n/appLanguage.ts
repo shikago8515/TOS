@@ -2032,6 +2032,11 @@ const staticTextTranslations: Record<string, string> = {
   服务器未知: 'Server Version Unknown',
   部分失败: 'Partially Failed',
   已下载待切换: 'Downloaded, Pending Switch',
+  检查本机小助手: 'Checking Local Helper',
+  读取服务器模块清单: 'Reading Server Module Manifest',
+  下载并校验功能模块: 'Downloading and Verifying Modules',
+  '正在解压并切换功能模块，请勿关闭窗口': 'Extracting and Switching Modules. Keep This Window Open',
+  正在完成模块切换: 'Finishing Module Switch',
   '正在检测服务器自动化模块，并把最新功能逻辑同步到本机小助手。':
     'Checking server automation modules and syncing the latest logic to the local helper.',
   '正在读取本机小助手壳子版本和服务器功能模块清单。':

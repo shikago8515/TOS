@@ -1138,7 +1138,18 @@ function shouldInstallRemoteModule(remoteModule, selectedApp, options = {}) {
   const remoteSha = normalizePackageSha(remoteModule.packageSha256)
   if (remoteSha) {
     const selectedSha = normalizePackageSha(selectedApp.packageSha256)
-    return !selectedSha || selectedSha !== remoteSha
+    if (selectedSha) {
+      return selectedSha !== remoteSha
+    }
+
+    // A bundled module does not carry the ZIP checksum used by the remote
+    // manifest. Treat an equal semantic version as current during normal
+    // checks; an explicit force update can still refresh a republished ZIP.
+    if (selectedApp.moduleSource === 'bundled' || selectedApp.source === 'bundled') {
+      return Boolean(options.forceUpdate)
+    }
+
+    return true
   }
 
   return Boolean(options.forceUpdate && selectedApp.moduleSource !== 'remote-cache')
@@ -1172,7 +1183,7 @@ async function installAutomationModule(remoteModule, options) {
     )
   }
 
-  // Keep extraction paths short for Windows PowerShell 5 Expand-Archive.
+  // Keep extraction paths short for Windows tar/PowerShell compatibility.
   // User profile and module cache paths can otherwise push ZIP entries past MAX_PATH.
   const tempRoot = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'tos-am-'))
   const tempZipPath = path.join(tempRoot, 'package.zip')
@@ -1389,29 +1400,51 @@ function findExtractedAutomationAppDir(extractDir, remoteModule) {
   throw new Error(`Automation module entry not found after extract: ${entry}`)
 }
 
-function expandZip(zipPath, destinationDir) {
-  return new Promise((resolve, reject) => {
-    const command = process.platform === 'win32' ? 'powershell.exe' : 'unzip'
-    const args = process.platform === 'win32'
-      ? [
-          '-NoProfile',
-          '-ExecutionPolicy',
-          'Bypass',
-          '-Command',
-          '& { param($zipPath, $destinationDir) Expand-Archive -LiteralPath $zipPath -DestinationPath $destinationDir -Force }',
-          zipPath,
-          destinationDir,
-        ]
-      : ['-q', zipPath, '-d', destinationDir]
+async function expandZip(zipPath, destinationDir) {
+  if (process.platform !== 'win32') {
+    try {
+      await execFileAsync('unzip', ['-q', zipPath, '-d', destinationDir], {
+        windowsHide: true,
+        timeout: 120000,
+      })
+      return
+    } catch (error) {
+      throw new Error(`Failed to extract automation module package: ${error.stderr || error.stdout || error.message}`)
+    }
+  }
 
-    execFile(command, args, { windowsHide: true, timeout: 120000 }, (error, stdout, stderr) => {
-      if (error) {
-        reject(new Error(`Failed to extract automation module package: ${stderr || stdout || error.message}`))
-        return
-      }
-      resolve()
+  // Windows 10/11 ships bsdtar, which extracts dependency-heavy module ZIPs
+  // much faster than PowerShell 5 Expand-Archive and still supports long paths.
+  // Keep Expand-Archive as a compatibility fallback for older workstations.
+  try {
+    await execFileAsync('tar.exe', ['-xf', zipPath, '-C', destinationDir], {
+      windowsHide: true,
+      timeout: 120000,
     })
-  })
+    return
+  } catch (tarError) {
+    try {
+      await execFileAsync('powershell.exe', [
+        '-NoProfile',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-Command',
+        '& { param($zipPath, $destinationDir) Expand-Archive -LiteralPath $zipPath -DestinationPath $destinationDir -Force }',
+        zipPath,
+        destinationDir,
+      ], {
+        windowsHide: true,
+        timeout: 120000,
+      })
+      return
+    } catch (powershellError) {
+      const tarMessage = tarError.stderr || tarError.stdout || tarError.message
+      const powershellMessage = powershellError.stderr || powershellError.stdout || powershellError.message
+      throw new Error(
+        `Failed to extract automation module package with tar.exe (${tarMessage}) and PowerShell (${powershellMessage}).`,
+      )
+    }
+  }
 }
 
 function downloadFile(url, targetPath, redirectCount = 0) {
