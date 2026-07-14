@@ -275,7 +275,8 @@ function isRecoverableReleaseUpdatesError(error: unknown): boolean {
   }
 
   return (
-    error.message.includes('无法连接后端服务')
+    error.message.includes('无法连接 TOS 后端服务')
+    || error.message.includes('无法连接后端服务')
     || error.message === 'Failed to fetch'
     || error.message.includes('缺少此接口')
   )

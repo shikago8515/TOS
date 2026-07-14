@@ -105,7 +105,9 @@ describe('releaseUpdatesApi', () => {
   })
 
   it('falls back to bundled release notes when the backend cannot be reached', async () => {
-    vi.mocked(requestBackendJson).mockRejectedValue(new Error('Failed to fetch'))
+    vi.mocked(requestBackendJson).mockRejectedValue(
+      new Error('无法连接 TOS 后端服务。可能是后端未启动、端口被占用、数据库连接失败，或业务平台正在切换服务模式；请稍后重试或重启业务平台。'),
+    )
 
     const payload = await fetchReleaseUpdates(160)
 
