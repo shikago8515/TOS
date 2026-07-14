@@ -101,6 +101,47 @@ PURCHASE_HEADERS = [
     "SALES INVOICE NUMBER",
 ]
 
+SPLIT_PURCHASE_HEADERS = [
+    "Style Number",
+    "Unit Price (include VAT)",
+    "Unit Price (exclude VAT)",
+    "Ship Quantity",
+    "Purchase Amount",
+    "NET RE-ROUTE SURCHARGE",
+    "VAT Amount",
+    "RE-ROUTE SURCHARGE",
+    "Gross Amount",
+    "AP Amount",
+    "Total amount in Iplex system (include VAT)",
+    "Total amount in Iplex system (exclude VAT)",
+    "Difference",
+    "",
+    "MERCH",
+    "PODD",
+    "SALES INVOICE NUMBER",
+]
+
+SPLIT_SALES_HEADERS = [
+    "Style Number",
+    "Unit Price (include VAT)",
+    "Unit Price (exclude VAT)",
+    "Ship Quantity",
+    "Total price excluding VAT and VAS",
+    "VAS",
+    "Promo price upcharge",
+    "Sales Amount after deduction",
+    "VAT Amount",
+    "Gross Amount (include the VAT)",
+    "AR Amount",
+    "Total amount in Iplex system (include VAT)",
+    "Total amount in Iplex system (exclude VAT)",
+    "Difference",
+    "",
+    "MERCH",
+    "PODD",
+    "SALES INVOICE NUMBER",
+]
+
 
 def _bulk_rows() -> list[dict[str, object]]:
     return [
@@ -301,6 +342,32 @@ class TmsFinanceWorkSalesModuleTests(unittest.TestCase):
             ws.cell(purchase_header_row, column).value = header
         workbook.save(path)
 
+    def _create_split_turnover_template(
+        self,
+        path: str,
+        rows: list[dict[str, object]] | None = None,
+    ) -> None:
+        rows = rows or []
+        workbook = openpyxl.Workbook()
+        sales_ws = workbook.active
+        sales_ws.title = "Sales Details"
+        purchase_ws = workbook.create_sheet("Purchase Details")
+
+        for ws, title, headers in (
+            (sales_ws, "Sales Details", SPLIT_SALES_HEADERS),
+            (purchase_ws, "Purchase Details", SPLIT_PURCHASE_HEADERS),
+        ):
+            ws["A1"] = title
+            ws["B1"] = datetime(2026, 5, 1)
+            ws["B1"].number_format = "mm/yyyy"
+            for column, header in enumerate(headers, start=1):
+                ws.cell(2, column).value = header
+
+        for row_index, row in enumerate(rows, start=3):
+            self._write_sales_template_row(sales_ws, row_index, row)
+            self._write_split_purchase_template_row(purchase_ws, row_index, row)
+        workbook.save(path)
+
     def _write_sales_template_row(self, ws, row_index: int, row: dict[str, object]) -> None:
         ws.cell(row_index, 1).value = row["style"]
         ws.cell(row_index, 3).value = row["buyer_unit_price"]
@@ -330,6 +397,25 @@ class TmsFinanceWorkSalesModuleTests(unittest.TestCase):
         ws.cell(row_index, 16).value = "Caroline"
         ws.cell(row_index, 17).value = row["handover_date"]
         ws.cell(row_index, 18).value = row["invoice"]
+
+    def _write_split_purchase_template_row(
+        self,
+        ws,
+        row_index: int,
+        row: dict[str, object],
+    ) -> None:
+        ws.cell(row_index, 1).value = row["style"]
+        ws.cell(row_index, 3).value = row["factory_unit_price"]
+        ws.cell(row_index, 4).value = row["quantity"]
+        ws.cell(row_index, 5).value = f"=ROUND(C{row_index}*D{row_index},2)"
+        ws.cell(row_index, 7).value = f"=ROUND((E{row_index})*0.13,2)"
+        ws.cell(row_index, 9).value = f"=E{row_index}+G{row_index}+F{row_index}"
+        ws.cell(row_index, 12).value = row["purchase_amount"]
+        ws.cell(row_index, 13).value = f"=E{row_index}-L{row_index}"
+        ws.cell(row_index, 14).value = "received VAT inv."
+        ws.cell(row_index, 15).value = "Caroline"
+        ws.cell(row_index, 16).value = row["handover_date"]
+        ws.cell(row_index, 17).value = row["invoice"]
 
     def _write_total_row(self, ws, total_row: int, start_row: int, end_row: int) -> None:
         for column in range(4, 15):
@@ -446,6 +532,73 @@ class TmsFinanceWorkSalesModuleTests(unittest.TestCase):
             finally:
                 output_wb.close()
 
+    def test_rebuilds_split_sales_and_purchase_template_with_podd_dates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bulk_path = os.path.join(tmpdir, "bulk sales.xlsx")
+            turnover_path = os.path.join(tmpdir, "turnover.xlsx")
+            self._create_bulk_sales_workbook(bulk_path, _bulk_rows())
+            self._create_split_turnover_template(turnover_path, [_old_target_row()])
+
+            result = self.module.process_files(
+                bulk_sales_path=bulk_path,
+                turnover_path=turnover_path,
+                output_dir=tmpdir,
+            )
+
+            self.assertTrue(result["success"])
+            self.assertEqual(result["source_row_count"], 8)
+            self.assertEqual(result["sales_written_count"], 8)
+            self.assertEqual(result["purchase_written_count"], 8)
+            self.assertEqual(result["cleared_sales_count"], 1)
+            self.assertEqual(result["cleared_purchase_count"], 1)
+            output_wb = openpyxl.load_workbook(result["output_path"], data_only=False)
+            try:
+                self.assertIn("Sales Details", output_wb.sheetnames)
+                self.assertIn("Purchase Details", output_wb.sheetnames)
+                self.assertNotIn("Turnover Details", output_wb.sheetnames)
+
+                sales_ws = output_wb["Sales Details"]
+                purchase_ws = output_wb["Purchase Details"]
+                self.assertEqual(sales_ws["B1"].value, datetime(2026, 5, 1))
+                self.assertEqual(purchase_ws["B1"].value, datetime(2026, 5, 1))
+                self.assertEqual(sales_ws["B1"].number_format, "mm/yyyy")
+                self.assertEqual(purchase_ws["B1"].number_format, "mm/yyyy")
+                self.assertEqual(sales_ws.cell(2, 17).value, "PODD")
+                self.assertEqual(purchase_ws.cell(2, 16).value, "PODD")
+
+                all_values = [
+                    ws.cell(row, column).value
+                    for ws in (sales_ws, purchase_ws)
+                    for row in range(1, ws.max_row + 1)
+                    for column in range(1, ws.max_column + 1)
+                ]
+                self.assertNotIn("OLDSTYLE.", all_values)
+
+                self.assertEqual(sales_ws.cell(3, 1).value, "RC2610OW001.")
+                self.assertEqual(sales_ws.cell(3, 3).value, 125.17)
+                self.assertEqual(sales_ws.cell(3, 4).value, 2977)
+                self.assertEqual(sales_ws.cell(3, 12).value, 422682.26)
+                self.assertEqual(sales_ws.cell(3, 15).value, "Issued VAT inv.")
+                self.assertEqual(sales_ws.cell(3, 16).value, "Caroline")
+                self.assertEqual(sales_ws.cell(3, 17).value, datetime(2026, 5, 7))
+                self.assertEqual(sales_ws.cell(3, 18).value, "14-05-26-0063")
+                self.assertEqual(sales_ws.cell(3, 5).value, "=ROUND(C3*D3,2)")
+                self.assertEqual(sales_ws.cell(11, 4).value, "=SUM(D3:D10)")
+                self.assertEqual(sales_ws.cell(12, 9).value, "=I11")
+
+                self.assertEqual(purchase_ws.cell(3, 1).value, "RC2610OW001.")
+                self.assertEqual(purchase_ws.cell(3, 3).value, 113.82)
+                self.assertEqual(purchase_ws.cell(3, 4).value, 2977)
+                self.assertEqual(purchase_ws.cell(3, 12).value, 338842.14)
+                self.assertEqual(purchase_ws.cell(3, 14).value, "received VAT inv.")
+                self.assertEqual(purchase_ws.cell(3, 15).value, "Caroline")
+                self.assertEqual(purchase_ws.cell(3, 16).value, datetime(2026, 5, 7))
+                self.assertEqual(purchase_ws.cell(3, 17).value, "14-05-26-0063")
+                self.assertEqual(purchase_ws.cell(3, 5).value, "=ROUND(C3*D3,2)")
+                self.assertEqual(purchase_ws.cell(11, 4).value, "=SUM(D3:D10)")
+            finally:
+                output_wb.close()
+
     def test_rejects_turnover_workbook_without_turnover_details_sheet(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             bulk_path = os.path.join(tmpdir, "bulk sales.xlsx")
@@ -501,6 +654,48 @@ class TmsFinanceWorkSalesModuleTests(unittest.TestCase):
             self.assertEqual(payload["cleared_purchase_count"], 1)
             self.assertEqual(payload["sales_appended_count"], 8)
             self.assertEqual(payload["purchase_appended_count"], 8)
+            self.assertIn("output_file", payload)
+
+            download_response = client.get(
+                f"/api/tms-finance/work-sales/download/{payload['output_file']}",
+            )
+            self.assertEqual(download_response.status_code, 200)
+
+    def test_api_processes_split_turnover_template_uploads(self) -> None:
+        from api.tms_finance_work_sales_api import router
+
+        app = FastAPI()
+        app.include_router(router, prefix="/api")
+        client = TestClient(app)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bulk_path = os.path.join(tmpdir, "bulk sales.xlsx")
+            turnover_path = os.path.join(tmpdir, "turnover.xlsx")
+            self._create_bulk_sales_workbook(bulk_path, _bulk_rows())
+            self._create_split_turnover_template(turnover_path)
+
+            with open(bulk_path, "rb") as bulk_file, open(turnover_path, "rb") as turnover_file:
+                response = client.post(
+                    "/api/tms-finance/work-sales/process",
+                    files={
+                        "bulk_sales_file": (
+                            "bulk sales.xlsx",
+                            bulk_file,
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        ),
+                        "turnover_file": (
+                            "turnover.xlsx",
+                            turnover_file,
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        ),
+                    },
+                )
+
+            self.assertEqual(response.status_code, 200)
+            payload = response.json()
+            self.assertEqual(payload["source_row_count"], 8)
+            self.assertEqual(payload["sales_written_count"], 8)
+            self.assertEqual(payload["purchase_written_count"], 8)
             self.assertIn("output_file", payload)
 
             download_response = client.get(
