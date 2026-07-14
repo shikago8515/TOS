@@ -44,6 +44,14 @@ import {
   parseXinlongtaiBusinessDate,
 } from "./xinlongtai-workbook-validation.mjs";
 import { fillLocatorAndVerify } from "./modules/shared/idempotent-actions.mjs";
+import {
+  extractTransientInforNexusGatewayStatus,
+  getInforNexusRetryDelayMs,
+  isRetryableInforNexusError,
+  isRetryableInforNexusHttpStatus,
+  isTransientInforNexusGatewayText,
+  runWithInforNexusTransientRetry,
+} from "./modules/shared/infornexus-transient-recovery.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -74,7 +82,8 @@ const CREATE_SHIPMENT_GRID_WAIT_MS = 20000;
 const CREATE_SHIPMENT_GRID_NO_DATA_THRESHOLD_MS = 8000;
 const CREATE_SHIPMENT_ORIGIN_DECLARATION_FILL_ATTEMPTS = 3;
 const CREATE_SHIPMENT_PREVIEW_PDF_DOWNLOAD_ATTEMPTS = 3;
-const CREATE_SHIPMENT_PREVIEW_PDF_FETCH_ATTEMPTS = 2;
+const CREATE_SHIPMENT_PREVIEW_PDF_FETCH_ATTEMPTS = 4;
+const CREATE_SHIPMENT_PREVIEW_PAGE_RECOVERY_ATTEMPTS = 4;
 const SHIPMENT_GRID_SELECT_ALL_MENU_TIMEOUT_MS = 3500;
 const execFileAsync = promisify(execFile);
 
@@ -5311,7 +5320,9 @@ async function processCreateShipmentEquipmentId(page, createShipmentBatch, optio
   }));
   await closeCreateShipmentPreviewPdfModal(page).catch(() => {});
   const previewStage = await runStage("preview-open", async () => {
-    await clickCreateShipmentPreviewStep(page, createShipmentBatch);
+    await clickCreateShipmentPreviewStep(page, createShipmentBatch, {
+      onProgress: options?.onPreviewPdfProgress,
+    });
     return true;
   });
   let previewPdfDownloadResult;
@@ -5381,7 +5392,9 @@ async function downloadCreateShipmentPreviewPdfSafely(page, createShipmentBatch,
       if (attempt > 1) {
         await closeCreateShipmentPreviewPdfModal(page).catch(() => {});
         await page.waitForTimeout(Math.min(1200, 350 * attempt)).catch(() => {});
-        await clickCreateShipmentPreviewStep(page, createShipmentBatch).catch((openError) => {
+        await clickCreateShipmentPreviewStep(page, createShipmentBatch, {
+          onProgress: options?.onProgress,
+        }).catch((openError) => {
           log("Create Shipment Preview reopen failed before PDF retry.", {
             changeEquipmentId,
             attempt,
@@ -7157,17 +7170,176 @@ function buildOriginDeclarationText(remark) {
   return `The exporter (XO TEX INDUSTRIAL CO., LTD) (KHREXL001901907590) of the products covered by this document declares that, except where otherwise clearly indicated, these products are of Cambodia preferential origin according to rules of origin of the Generalized System of Preferences of the European Union and that the origin criterion met is(${String(remark || "").trim()})`;
 }
 
-async function clickCreateShipmentPreviewStep(page, createShipmentBatch) {
+async function inspectInforNexusTransientGatewayPage(page) {
+  const [title, bodyText] = await Promise.all([
+    safePageTitle(page),
+    page.evaluate(() => String(document.body?.innerText || "").slice(0, 5000)).catch(() => ""),
+  ]);
+  const combinedText = `${title}\n${bodyText}`;
+  if (!isTransientInforNexusGatewayText(combinedText)) {
+    return null;
+  }
+  return {
+    status: extractTransientInforNexusGatewayStatus(combinedText),
+    title,
+    bodyPreview: bodyText.replace(/\s+/g, " ").trim().slice(0, 240),
+    url: safePageUrl(page),
+  };
+}
+
+function isCreateShipmentPreviewPageUrl(value) {
+  try {
+    const url = new URL(String(value || ""));
+    return /\/en\/trade\/PackingManifest$/i.test(url.pathname)
+      && Boolean(String(url.searchParams.get("key") || "").trim());
+  } catch {
+    return false;
+  }
+}
+
+async function recoverCreateShipmentPreviewPage(page, createShipmentBatch, options = {}) {
+  const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
+  const currentUrl = safePageUrl(page);
+  const previewUrl = [
+    options?.previewUrl,
+    createShipmentBatch?.previewPageUrl,
+    currentUrl,
+  ].map((item) => String(item || "").trim()).find(isCreateShipmentPreviewPageUrl) || "";
+  if (!previewUrl) {
+    throw new Error(`Create Shipment ${changeEquipmentId}: transient Infor Nexus page could not be recovered because the Preview URL is missing.`);
+  }
+  createShipmentBatch.previewPageUrl = previewUrl;
+
+  let lastError = null;
+  let lastGateway = options?.gatewayInfo || await inspectInforNexusTransientGatewayPage(page);
+  for (let recoveryAttempt = 1; recoveryAttempt <= CREATE_SHIPMENT_PREVIEW_PAGE_RECOVERY_ATTEMPTS; recoveryAttempt += 1) {
+    const retryDelayMs = recoveryAttempt === 1
+      ? 0
+      : getInforNexusRetryDelayMs(recoveryAttempt - 1);
+    const statusLabel = Number(lastGateway?.status || 0) || "gateway";
+    await notifyCreateShipmentPreviewPdfProgress(
+      options,
+      retryDelayMs > 0
+        ? `Infor Nexus 暂时返回 ${statusLabel}，${Math.ceil(retryDelayMs / 1000)} 秒后恢复 Preview 页面（${recoveryAttempt}/${CREATE_SHIPMENT_PREVIEW_PAGE_RECOVERY_ATTEMPTS}）`
+        : `Infor Nexus 暂时返回 ${statusLabel}，正在立即恢复 Preview 页面（${recoveryAttempt}/${CREATE_SHIPMENT_PREVIEW_PAGE_RECOVERY_ATTEMPTS}）`,
+      {
+        phase: "preview-page-recovery",
+        status: Number(lastGateway?.status || 0),
+        recoveryAttempt,
+        maxRecoveryAttempts: CREATE_SHIPMENT_PREVIEW_PAGE_RECOVERY_ATTEMPTS,
+        retryDelayMs,
+      },
+    );
+    if (retryDelayMs > 0) {
+      await delayMsWithPage(page, retryDelayMs);
+    }
+
+    try {
+      const response = await page.goto(previewUrl, {
+        waitUntil: "domcontentloaded",
+        timeout: Math.min(config.navigationTimeoutMs, 10000),
+      });
+      await page.waitForTimeout(400).catch(() => {});
+      const responseStatus = Number(response?.status?.() || 0);
+      const gatewayInfo = await inspectInforNexusTransientGatewayPage(page);
+      if (isRetryableInforNexusHttpStatus(responseStatus) || gatewayInfo) {
+        lastGateway = gatewayInfo || {
+          status: responseStatus,
+          title: await safePageTitle(page),
+          bodyPreview: "",
+          url: safePageUrl(page),
+        };
+        lastError = new Error(`Infor Nexus Preview HTTP ${responseStatus || lastGateway.status || "gateway"}`);
+        log("Create Shipment Preview page recovery still returned a transient gateway response.", {
+          changeEquipmentId,
+          previewUrl,
+          recoveryAttempt,
+          maxRecoveryAttempts: CREATE_SHIPMENT_PREVIEW_PAGE_RECOVERY_ATTEMPTS,
+          httpStatus: responseStatus || lastGateway.status || 0,
+        });
+        continue;
+      }
+
+      if (await isCreateShipmentPreviewDetailPage(page)) {
+        await notifyCreateShipmentPreviewPdfProgress(
+          options,
+          "Infor Nexus Preview 页面已恢复，继续下载 PDF",
+          {
+            phase: "preview-page-recovered",
+            recoveryAttempt,
+            maxRecoveryAttempts: CREATE_SHIPMENT_PREVIEW_PAGE_RECOVERY_ATTEMPTS,
+          },
+        );
+        log("Recovered Create Shipment Preview page after a transient gateway response.", {
+          changeEquipmentId,
+          previewUrl,
+          recoveryAttempt,
+        });
+        return {
+          recovered: true,
+          previewUrl,
+          recoveryAttempt,
+        };
+      }
+
+      lastError = new Error(`Create Shipment ${changeEquipmentId}: Preview page reloaded but required controls were not ready.`);
+    } catch (error) {
+      lastError = error;
+      if (!isRetryableInforNexusError(error)) {
+        throw error;
+      }
+      log("Create Shipment Preview page recovery request failed transiently.", {
+        changeEquipmentId,
+        previewUrl,
+        recoveryAttempt,
+        maxRecoveryAttempts: CREATE_SHIPMENT_PREVIEW_PAGE_RECOVERY_ATTEMPTS,
+        error: error instanceof Error ? error.message : String(error || ""),
+      });
+    }
+  }
+
+  const status = Number(lastGateway?.status || 0);
+  const error = lastError instanceof Error ? lastError.message : String(lastError || "");
+  throw new Error(
+    `Create Shipment ${changeEquipmentId}: Infor Nexus Preview page remained unavailable after ${CREATE_SHIPMENT_PREVIEW_PAGE_RECOVERY_ATTEMPTS} retries${status ? ` (HTTP ${status})` : ""}. ${error}`.trim(),
+  );
+}
+
+async function delayMsWithPage(page, timeoutMs) {
+  const delay = Math.max(0, Number(timeoutMs || 0));
+  if (page?.waitForTimeout) {
+    await page.waitForTimeout(delay).catch(() => delayMs(delay));
+    return;
+  }
+  await delayMs(delay);
+}
+
+async function clickCreateShipmentPreviewStep(page, createShipmentBatch, options = {}) {
   const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
   const previewLink = page.locator("a[href*=\"jumpToStep('Review')\"]").first();
   const timeoutMs = Math.min(config.navigationTimeoutMs, 45000);
   const startedAt = Date.now();
 
   if (await isCreateShipmentPreviewDetailPage(page)) {
+    createShipmentBatch.previewPageUrl = safePageUrl(page);
     log("Create Shipment Preview step already open.", {
       changeEquipmentId,
       currentTitle: await safePageTitle(page),
       currentUrl: safePageUrl(page),
+    });
+    return;
+  }
+
+  const currentUrl = safePageUrl(page);
+  const currentGatewayInfo = isCreateShipmentPreviewPageUrl(currentUrl)
+    ? await inspectInforNexusTransientGatewayPage(page)
+    : null;
+  if (currentGatewayInfo) {
+    createShipmentBatch.previewPageUrl = currentUrl;
+    await recoverCreateShipmentPreviewPage(page, createShipmentBatch, {
+      onProgress: options?.onProgress,
+      previewUrl: currentUrl,
+      gatewayInfo: currentGatewayInfo,
     });
     return;
   }
@@ -7190,7 +7362,22 @@ async function clickCreateShipmentPreviewStep(page, createShipmentBatch) {
     const detailReady = await isCreateShipmentPreviewDetailPage(page);
     const urlReady = /\/en\/trade\/PackingManifest(?:[?#]|$)/i.test(currentUrl);
     const titleReady = /Packing List - Preview/i.test(currentTitle) || /^Preview$/i.test(currentTitle);
+    const gatewayInfo = urlReady
+      ? await inspectInforNexusTransientGatewayPage(page)
+      : null;
+    if (gatewayInfo) {
+      createShipmentBatch.previewPageUrl = currentUrl;
+      await recoverCreateShipmentPreviewPage(page, createShipmentBatch, {
+        onProgress: options?.onProgress,
+        previewUrl: currentUrl,
+        gatewayInfo,
+      });
+      return;
+    }
     if (detailReady || titleReady || urlReady) {
+      if (isCreateShipmentPreviewPageUrl(currentUrl)) {
+        createShipmentBatch.previewPageUrl = currentUrl;
+      }
       log("Create Shipment moved to Preview step.", {
         changeEquipmentId,
         currentTitle,
@@ -7231,6 +7418,13 @@ async function downloadCreateShipmentPreviewPdf(page, createShipmentBatch, optio
   }
 
   await mkdir(downloadDirectory, { recursive: true });
+  const initialGatewayInfo = await inspectInforNexusTransientGatewayPage(page);
+  if (initialGatewayInfo) {
+    await recoverCreateShipmentPreviewPage(page, createShipmentBatch, {
+      onProgress: options?.onProgress,
+      gatewayInfo: initialGatewayInfo,
+    });
+  }
   const initialPdfInfo = await deriveCreateShipmentPreviewPdfUrlFromPage(page).catch(() => null);
   const fileName = nextAvailableFileNameSync(
     downloadDirectory,
@@ -7240,7 +7434,11 @@ async function downloadCreateShipmentPreviewPdf(page, createShipmentBatch, optio
 
   try {
     let result = null;
-    if (createShipmentBatch?.preferDirectPreviewPdfRequest && initialPdfInfo?.pdfUrl) {
+    if (
+      createShipmentBatch?.preferDirectPreviewPdfRequest
+      && initialPdfInfo?.pdfUrl
+      && !createShipmentBatch?.previewPdfDirectRequestExhausted
+    ) {
       result = await fetchAndSaveCreateShipmentPreviewPdf({
         context: page.context(),
         fileName,
@@ -7248,10 +7446,22 @@ async function downloadCreateShipmentPreviewPdf(page, createShipmentBatch, optio
         pdfUrl: initialPdfInfo.pdfUrl,
         referer: safePageUrl(page),
         downloadAttempt,
-        fetchAttempts: 1,
-        requestTimeoutMs: 15000,
+        fetchAttempts: CREATE_SHIPMENT_PREVIEW_PDF_FETCH_ATTEMPTS,
+        requestTimeoutMs: 10000,
         source: "preview-page-direct-request",
+        onRetry: async (retryInfo) => {
+          const statusLabel = Number(retryInfo?.httpStatus || 0) || "network";
+          await notifyCreateShipmentPreviewPdfProgress(
+            options,
+            `Infor Nexus PDF 服务暂时返回 ${statusLabel}，${Math.ceil(Number(retryInfo?.retryDelayMs || 0) / 1000)} 秒后重试（${retryInfo?.nextAttempt}/${retryInfo?.maxAttempts}）`,
+            {
+              phase: "preview-pdf-request-retry",
+              ...retryInfo,
+            },
+          );
+        },
       }).catch(async (error) => {
+        createShipmentBatch.previewPdfDirectRequestExhausted = true;
         log("Create Shipment direct Preview PDF request failed; falling back to View PDF.", {
           changeEquipmentId,
           poNos: createShipmentBatch?.poNos || [],
@@ -7259,6 +7469,13 @@ async function downloadCreateShipmentPreviewPdf(page, createShipmentBatch, optio
           pdfUrl: initialPdfInfo.pdfUrl,
           error: error instanceof Error ? error.message : String(error || ""),
         });
+        const gatewayInfo = await inspectInforNexusTransientGatewayPage(page);
+        if (gatewayInfo) {
+          await recoverCreateShipmentPreviewPage(page, createShipmentBatch, {
+            onProgress: options?.onProgress,
+            gatewayInfo,
+          });
+        }
         await notifyCreateShipmentPreviewPdfProgress(
           options,
           "\u76f4\u63a5\u8bf7\u6c42\u672a\u6210\u529f\uff0c\u6b63\u5728\u4f7f\u7528 View PDF \u5907\u7528\u65b9\u5f0f",
@@ -8134,12 +8351,11 @@ async function fetchAndSaveCreateShipmentPreviewPdf(options) {
     fetchAttempts = CREATE_SHIPMENT_PREVIEW_PDF_FETCH_ATTEMPTS,
     requestTimeoutMs = XINLONGTAI_PREVIEW_PDF_WAIT_MS,
     source = "preview-iframe-request",
+    onRetry = null,
   } = options;
   const maxFetchAttempts = Math.max(1, Number(fetchAttempts || 1));
-  let lastError = null;
-
-  for (let fetchAttempt = 1; fetchAttempt <= maxFetchAttempts; fetchAttempt += 1) {
-    try {
+  const requestResult = await runWithInforNexusTransientRetry(
+    async (fetchAttempt) => {
       const response = await context.request.get(pdfUrl, {
         headers: {
           Accept: "application/pdf,application/octet-stream,*/*",
@@ -8151,30 +8367,48 @@ async function fetchAndSaveCreateShipmentPreviewPdf(options) {
       if (!response.ok() || !isPdfBuffer(buffer)) {
         const normalizedBuffer = Buffer.from(buffer || []);
         const preview = normalizedBuffer.toString("utf8", 0, Math.min(normalizedBuffer.length, 180));
-        throw new Error(`Create Shipment Preview PDF 下载失败：HTTP ${response.status()}，返回内容不是有效 PDF。${preview}`);
+        const requestError = new Error(
+          `Create Shipment Preview PDF request failed: HTTP ${response.status()}; response is not a valid PDF. ${preview}`,
+        );
+        requestError.httpStatus = Number(response.status() || 0);
+        requestError.responsePreview = preview;
+        requestError.retryable = isRetryableInforNexusHttpStatus(requestError.httpStatus)
+          || isTransientInforNexusGatewayText(preview);
+        throw requestError;
       }
-
-      await writeFile(filePath, buffer);
       return {
-        enabled: true,
-        ok: true,
-        fileName,
-        filePath,
-        pdfUrl,
-        downloadSource: source,
-        downloadAttempt,
+        buffer,
         fetchAttempt,
-        size: buffer.length,
       };
-    } catch (error) {
-      lastError = error;
-      if (fetchAttempt < maxFetchAttempts) {
-        await new Promise((resolve) => setTimeout(resolve, Math.min(1800, 650 * fetchAttempt)));
-      }
-    }
-  }
+    },
+    {
+      maxAttempts: maxFetchAttempts,
+      sleep: delayMs,
+      onRetry: async (retryInfo) => {
+        const details = {
+          ...retryInfo,
+          pdfUrl,
+        };
+        log("Create Shipment Preview PDF request failed transiently; retrying.", details);
+        if (typeof onRetry === "function") {
+          await Promise.resolve(onRetry(details)).catch(() => {});
+        }
+      },
+    },
+  );
 
-  throw lastError || new Error("Create Shipment Preview PDF 下载失败：未返回有效 PDF。");
+  await writeFile(filePath, requestResult.buffer);
+  return {
+    enabled: true,
+    ok: true,
+    fileName,
+    filePath,
+    pdfUrl,
+    downloadSource: source,
+    downloadAttempt,
+    fetchAttempt: requestResult.fetchAttempt,
+    size: requestResult.buffer.length,
+  };
 }
 
 async function closeCreateShipmentPreviewPdfModal(page) {

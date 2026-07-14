@@ -160,14 +160,47 @@ test('Wandai and Xinlongtai download Preview PDF by authenticated request before
     serverSource,
     /batch\.preferDirectPreviewPdfRequest = Boolean\(downloadPreviewPdf\)/,
   )
-  assert.match(downloadSection, /createShipmentBatch\?\.preferDirectPreviewPdfRequest && initialPdfInfo\?\.pdfUrl/)
+  assert.match(downloadSection, /createShipmentBatch\?\.preferDirectPreviewPdfRequest[\s\S]*initialPdfInfo\?\.pdfUrl/)
+  assert.match(downloadSection, /!createShipmentBatch\?\.previewPdfDirectRequestExhausted/)
+  assert.match(downloadSection, /createShipmentBatch\.previewPdfDirectRequestExhausted = true/)
   assert.match(downloadSection, /source: "preview-page-direct-request"/)
-  assert.match(downloadSection, /fetchAttempts: 1/)
-  assert.match(downloadSection, /requestTimeoutMs: 15000/)
+  assert.match(downloadSection, /fetchAttempts: CREATE_SHIPMENT_PREVIEW_PDF_FETCH_ATTEMPTS/)
+  assert.match(downloadSection, /requestTimeoutMs: 10000/)
   assert.ok(
     downloadSection.indexOf('source: "preview-page-direct-request"')
       < downloadSection.indexOf('downloadCreateShipmentPreviewPdfFromToolbar'),
     'the authenticated direct request must run before the View PDF toolbar fallback',
+  )
+})
+
+test('Wandai and Xinlongtai recover a transient Infor Nexus gateway page without rerunning Create Shipment', () => {
+  const processSection = getFunctionSection(
+    'processCreateShipmentEquipmentId',
+    'downloadCreateShipmentPreviewPdfSafely',
+  )
+  const recoveryStart = serverSource.indexOf('async function recoverCreateShipmentPreviewPage')
+  const recoveryEnd = serverSource.indexOf('async function delayMsWithPage', recoveryStart)
+  const recoverySection = serverSource.slice(recoveryStart, recoveryEnd)
+  const previewSection = getFunctionSection(
+    'clickCreateShipmentPreviewStep',
+    'downloadCreateShipmentPreviewPdf',
+  )
+
+  assert.match(serverSource, /const CREATE_SHIPMENT_PREVIEW_PDF_FETCH_ATTEMPTS = 4/)
+  assert.match(serverSource, /const CREATE_SHIPMENT_PREVIEW_PAGE_RECOVERY_ATTEMPTS = 4/)
+  assert.match(serverSource, /inspectInforNexusTransientGatewayPage/)
+  assert.match(previewSection, /recoverCreateShipmentPreviewPage/)
+  assert.ok(
+    previewSection.indexOf('currentGatewayInfo') < previewSection.indexOf('previewLink.waitFor'),
+    'an existing 502 page must recover before waiting for a Preview button that is no longer present',
+  )
+  assert.match(recoverySection, /page\.goto\(previewUrl/)
+  assert.match(recoverySection, /isCreateShipmentPreviewDetailPage\(page\)/)
+  assert.doesNotMatch(recoverySection, /openCreateShipmentDialog|clickCreateShipmentWorkspaceButton/)
+  assert.equal(
+    (processSection.match(/clickCreateShipmentWorkspaceButton/g) || []).length,
+    1,
+    'gateway recovery must not add another Create Shipment submission',
   )
 })
 
