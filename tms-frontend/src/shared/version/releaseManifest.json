@@ -1,35 +1,70 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.54",
-  "tag": "v1.0.0-beta.3.54",
-  "gitSha": "b0b2ef4b9f8b87ae898484e6621617f925a43ed7",
-  "releaseDate": "2026-07-13",
+  "version": "1.0.0-beta.3.55",
+  "tag": "v1.0.0-beta.3.55",
+  "gitSha": "fdbb94815074158d4a11f6a43f582f36275e4728",
+  "releaseDate": "2026-07-14",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.54",
-    "date": "2026-07-13",
-    "noticeId": "2026-07-13-v1.0.0-beta.3.54",
-    "showPopup": false,
-    "added": [],
+    "version": "1.0.0-beta.3.55",
+    "date": "2026-07-14",
+    "noticeId": "2026-07-14-v1.0.0-beta.3.55",
+    "showPopup": true,
+    "added": [
+      "更新 XO TC INV 结果表与审批状态"
+    ],
     "improved": [],
     "fixed": [
-      "Auto Add 单独使用 Chrome 执行"
+      "补充样品自动化英文翻译",
+      "加速小助手模块热更新并修复进度卡顿",
+      "适配 Work Sales 新模板",
+      "修复 Jason Result Set Sample PODD 输出",
+      "增强 Shipping 网关恢复并发布小助手 3.56 [skip ci]",
+      "修复前端直连请求边界检查",
+      "修复 Sophia Tina Y2Y 双图输出",
+      "修复 Sophia Tina 公式报表兼容性",
+      "恢复 Shipping 后续 Create Shipment 链路 [skip ci]",
+      "修复服务器更新包脚本行尾",
+      "修复版本更新页首次加载错误",
+      "修复 Sophia Tina Excel 兼容性",
+      "修复新龙泰日期补零格式误判 [skip ci]",
+      "修复 Sophia Tina Excel 2010 兼容性"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.54",
-    "version": "1.0.0-beta.3.54",
-    "releaseDate": "2026-07-13",
-    "showPopup": false,
-    "level": "maintenance",
+    "noticeId": "v1.0.0-beta.3.55",
+    "version": "1.0.0-beta.3.55",
+    "releaseDate": "2026-07-14",
+    "showPopup": true,
+    "level": "feature",
     "title": "本次更新内容",
     "groups": [
+      {
+        "title": "新增",
+        "icon": "sparkles",
+        "items": [
+          "更新 XO TC INV 结果表与审批状态"
+        ]
+      },
       {
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "Auto Add 单独使用 Chrome 执行"
+          "补充样品自动化英文翻译",
+          "加速小助手模块热更新并修复进度卡顿",
+          "适配 Work Sales 新模板",
+          "修复 Jason Result Set Sample PODD 输出",
+          "增强 Shipping 网关恢复并发布小助手 3.56 [skip ci]",
+          "修复前端直连请求边界检查",
+          "修复 Sophia Tina Y2Y 双图输出",
+          "修复 Sophia Tina 公式报表兼容性",
+          "恢复 Shipping 后续 Create Shipment 链路 [skip ci]",
+          "修复服务器更新包脚本行尾",
+          "修复版本更新页首次加载错误",
+          "修复 Sophia Tina Excel 兼容性",
+          "修复新龙泰日期补零格式误判 [skip ci]",
+          "修复 Sophia Tina Excel 2010 兼容性"
         ]
       }
     ]

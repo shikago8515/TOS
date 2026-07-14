@@ -1,5 +1,25 @@
 [
   {
+    "recordKey": "shipping-v1.0.0-beta.3.61-transient-gateway-recovery",
+    "version": "1.0.0-beta.3.61",
+    "releaseDate": "2026-07-14",
+    "category": "fixed",
+    "pageName": "Infor Nexus Shipping 自动化",
+    "pagePath": "/web-automation/scenarios/shipping-automation",
+    "title": "修复 Infor Nexus 502 页面导致 PDF 链路中断",
+    "description": "万代与新龙泰共享链路新增 Infor Nexus 临时网关故障恢复：识别 502/503/504/520/522/524、连接重置与超时，只恢复当前 Preview/PDF 检查点，不重复 Create Shipment、日期、发票或备注；正常页面不增加等待，异常时采用快速退避并在左上角显示恢复进度。"
+  },
+  {
+    "recordKey": "shipping-v1.0.0-beta.3.60-continue-create-shipment-after-empty",
+    "version": "1.0.0-beta.3.60",
+    "releaseDate": "2026-07-14",
+    "category": "fixed",
+    "pageName": "Infor Nexus Shipping 自动化",
+    "pagePath": "/web-automation/scenarios/shipping-automation",
+    "title": "修复 Shipment Scan 后提前结束",
+    "description": "万代与新龙泰恢复按 Excel 全部设备继续执行 Create Shipment：Shipment Scan 业务数据为空时不重复查询当前 PO、不判定整批失败，但仍继续后续 PO、Create Shipment、日期/发票/备注、Preview 与 PDF；Create Shipment 查询为空时也只记录跳过并继续后续设备。"
+  },
+  {
     "recordKey": "helper-v1.0.0-beta.3.57-fast-module-sync",
     "version": "1.0.0-beta.3.57",
     "releaseDate": "2026-07-14",
@@ -20,24 +40,14 @@
     "description": "完整离线小助手整合此前全部热更新，并将 Shipping 升级到 3.61：万代与新龙泰遇到 Infor Nexus 502 等临时网关错误时快速恢复当前 Preview/PDF 检查点，不重复提交 Create Shipment 或已填写的业务字段；同时保留 Shipping 3.60、Dispatch 3.58、Ticket 3.57 及此前全部模块修复。"
   },
   {
-    "recordKey": "shipping-v1.0.0-beta.3.61-transient-gateway-recovery",
-    "version": "1.0.0-beta.3.61",
+    "recordKey": "release-v1.0.0-beta.3.55",
+    "version": "1.0.0-beta.3.55",
     "releaseDate": "2026-07-14",
-    "category": "fixed",
-    "pageName": "Infor Nexus Shipping 自动化",
-    "pagePath": "/web-automation/scenarios/shipping-automation",
-    "title": "修复 Infor Nexus 502 页面导致 PDF 链路中断",
-    "description": "万代与新龙泰共享链路新增 Infor Nexus 临时网关故障恢复：识别 502/503/504/520/522/524、连接重置与超时，只恢复当前 Preview/PDF 检查点，不重复 Create Shipment、日期、发票或备注；正常页面不增加等待，异常时采用快速退避并在左上角显示恢复进度。"
-  },
-  {
-    "recordKey": "shipping-v1.0.0-beta.3.60-continue-create-shipment-after-empty",
-    "version": "1.0.0-beta.3.60",
-    "releaseDate": "2026-07-14",
-    "category": "fixed",
-    "pageName": "Infor Nexus Shipping 自动化",
-    "pagePath": "/web-automation/scenarios/shipping-automation",
-    "title": "修复 Shipment Scan 后提前结束",
-    "description": "万代与新龙泰恢复按 Excel 全部设备继续执行 Create Shipment：Shipment Scan 业务数据为空时不重复查询当前 PO、不判定整批失败，但仍继续后续 PO、Create Shipment、日期/发票/备注、Preview 与 PDF；Create Shipment 查询为空时也只记录跳过并继续后续设备。"
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.55",
+    "description": "Release v1.0.0-beta.3.55. Channel: beta.3. Commit: fdbb94815074158d4a11f6a43f582f36275e4728. Release notes: 更新 XO TC INV 结果表与审批状态；补充样品自动化英文翻译；加速小助手模块热更新并修复进度卡顿."
   },
   {
     "recordKey": "helper-v1.0.0-beta.3.55-all-hotfixes",
