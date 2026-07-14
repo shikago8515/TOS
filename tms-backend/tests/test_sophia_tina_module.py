@@ -778,7 +778,11 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                 "'Country Analysis Source'!$L$2:$L$2",
             )
             self.assertIn("xl/charts/chart1.xml", _workbook_zip_entries(output_path, "xl/charts/"))
-            self.assertNotIn("xl/charts/chart2.xml", _workbook_zip_entries(output_path, "xl/charts/"))
+            self.assertIn("xl/charts/chart2.xml", _workbook_zip_entries(output_path, "xl/charts/"))
+            self.assertEqual(
+                _chart_type_counts(output_path, "xl/charts/chart2.xml"),
+                {"lineChart": 1, "barChart": 0},
+            )
 
     def test_process_reports_default_path_generates_formula_workbook(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -880,7 +884,22 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             self.assertIn("Table1[Factory]", formulas["C2"][0])
             self.assertIn("Table1[Quantity]", formulas["J41"][0])
             self.assertIn("Table1[Factory]", formulas["J41"][0])
+            self.assertEqual(formulas["K41"][0], "NA()")
             self.assertIn("NA()", formulas["O41"][0])
+
+            workbook = load_workbook(output_path, read_only=True, data_only=False)
+            try:
+                y2y_ws = workbook["Y2Y Comparison(Qtty & Value)"]
+                self.assertEqual(y2y_ws["I39"].value, "Years")
+                self.assertEqual(y2y_ws["J39"].value, 2024)
+                self.assertEqual(y2y_ws["N39"].value, 2025)
+                self.assertEqual(y2y_ws["I40"].value, "PODD")
+                self.assertEqual(
+                    [y2y_ws.cell(row=40, column=column).value for column in range(10, 14)],
+                    ["Quantity (Y)", "Y2Y - Qty", "TMS Amount (USD)", "Y2Y - Amount"],
+                )
+            finally:
+                workbook.close()
 
             self.assertEqual(_chart_type_counts(output_path, "xl/charts/chart1.xml"), {"lineChart": 0, "barChart": 1})
             self.assertEqual(_chart_type_counts(output_path, "xl/charts/chart2.xml"), {"lineChart": 1, "barChart": 0})
@@ -893,10 +912,94 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             )
             self.assertEqual(
                 [value_ref for _, refs in _chart_series(output_path, "xl/charts/chart2.xml") for value_ref in refs],
-                ["'Y2Y Comparison(Qtty & Value)'!$O$41:$O$52"],
+                [
+                    "'Y2Y Comparison(Qtty & Value)'!$K$41:$K$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$O$41:$O$52",
+                ],
+            )
+            self.assertEqual(
+                _chart_category_refs(output_path, "xl/charts/chart2.xml"),
+                ["'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52"] * 2,
+            )
+            chart2_xml = _zip_entry_text(output_path, "xl/charts/chart2.xml")
+            self.assertNotIn("TMS Amount (USD)", chart2_xml)
+            self.assertNotIn("Y2Y - Amount", chart2_xml)
+            self.assertIn("../charts/chart2.xml", _relationship_targets(output_path, "xl/drawings/_rels/drawing1.xml.rels"))
+            self.assertIn("/xl/charts/chart2.xml", _zip_entry_text(output_path, "[Content_Types].xml"))
+            self.assertEqual(
+                _drawing_anchor_markers(output_path, "xl/drawings/drawing1.xml")["Chart 2"],
+                {"from": (9, 18), "to": (17, 33)},
             )
             self.assertFalse(_workbook_zip_entries(output_path, "xl/slicers/"))
             self.assertFalse(_workbook_zip_entries(output_path, "xl/slicerCaches/"))
+
+    def test_default_y2y_single_year_keeps_qty_percent_chart_and_helper_headers(self):
+        single_year_rows = [
+            self._formula_result_row("SS26", "2026-03-01", "FACTORY-A", "WN-1", 21378),
+            self._formula_result_row("SS26", "2026-04-01", "FACTORY-A", "WN-2", 9573),
+            self._formula_result_row("SS26", "2026-08-01", "FACTORY-B", "WN-3", 2997),
+            self._formula_result_row("SS26", "2026-09-01", "FACTORY-B", "WN-4", 189),
+        ]
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_path = str(Path(temp_dir) / "sophia_formula_single_year_y2y.xlsx")
+            SophiaTinaModule().save_st_result(single_year_rows, output_path)
+
+            self.assertEqual(_chart_type_counts(output_path, "xl/charts/chart1.xml"), {"lineChart": 0, "barChart": 1})
+            self.assertEqual(_chart_type_counts(output_path, "xl/charts/chart2.xml"), {"lineChart": 1, "barChart": 0})
+            self.assertEqual(
+                [name for name, _ in _chart_series(output_path, "xl/charts/chart1.xml")],
+                ["2026 - Quantity (Y)"],
+            )
+            self.assertEqual(
+                [name for name, _ in _chart_series(output_path, "xl/charts/chart2.xml")],
+                ["2026 - Y2Y - Qty"],
+            )
+            self.assertEqual(
+                [value_ref for _, refs in _chart_series(output_path, "xl/charts/chart1.xml") for value_ref in refs],
+                ["'Y2Y Comparison(Qtty & Value)'!$J$41:$J$52"],
+            )
+            self.assertEqual(
+                [value_ref for _, refs in _chart_series(output_path, "xl/charts/chart2.xml") for value_ref in refs],
+                ["'Y2Y Comparison(Qtty & Value)'!$K$41:$K$52"],
+            )
+            self.assertEqual(
+                _chart_category_refs(output_path, "xl/charts/chart1.xml"),
+                ["'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52"],
+            )
+            self.assertEqual(
+                _chart_category_refs(output_path, "xl/charts/chart2.xml"),
+                ["'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52"],
+            )
+            chart1_xml = _zip_entry_text(output_path, "xl/charts/chart1.xml")
+            chart2_xml = _zip_entry_text(output_path, "xl/charts/chart2.xml")
+            for forbidden_label in ("TMS Amount (USD)", "Y2Y - Amount"):
+                self.assertNotIn(forbidden_label, chart1_xml)
+                self.assertNotIn(forbidden_label, chart2_xml)
+            self.assertIn("../charts/chart2.xml", _relationship_targets(output_path, "xl/drawings/_rels/drawing1.xml.rels"))
+            self.assertIn("/xl/charts/chart2.xml", _zip_entry_text(output_path, "[Content_Types].xml"))
+            self.assertEqual(
+                _drawing_anchor_markers(output_path, "xl/drawings/drawing1.xml"),
+                {
+                    "Chart 1": {"from": (9, 1), "to": (17, 16)},
+                    "Chart 2": {"from": (9, 18), "to": (17, 33)},
+                },
+            )
+
+            workbook = load_workbook(output_path, read_only=True, data_only=False)
+            try:
+                y2y_ws = workbook["Y2Y Comparison(Qtty & Value)"]
+                self.assertEqual(y2y_ws["I39"].value, "Years")
+                self.assertEqual(y2y_ws["J39"].value, 2026)
+                self.assertEqual(y2y_ws["I40"].value, "PODD")
+                self.assertEqual(
+                    [y2y_ws.cell(row=40, column=column).value for column in range(10, 14)],
+                    ["Quantity (Y)", "Y2Y - Qty", "TMS Amount (USD)", "Y2Y - Amount"],
+                )
+                self.assertEqual(y2y_ws["I41"].value, "1月")
+                self.assertEqual(y2y_ws["K41"].value, "=NA()")
+            finally:
+                workbook.close()
 
     def test_default_s2s_formulas_cache_distinct_working_numbers_and_totals(self):
         with tempfile.TemporaryDirectory() as temp_dir:

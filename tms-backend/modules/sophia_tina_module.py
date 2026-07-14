@@ -639,9 +639,13 @@ class SophiaTinaModule:
         ship_method_rows = self._ship_method_source_rows(results)
         s2s_rows = self._s2s_development_source_rows(results, development_style_rows)
         y2y_years = self._y2y_years(results)
-        include_y2y_qty_percent_chart = len(y2y_years) >= 2
+        include_y2y_qty_percent_chart = True
         y2y_quantity_chart_values = self._y2y_quantity_chart_values(results, y2y_years)
-        y2y_percent_rows = self._y2y_qty_percent_chart_source_rows(results, y2y_years)
+        y2y_percent_rows = self._y2y_qty_percent_chart_source_rows(
+            results,
+            y2y_years,
+            include_first_year=True,
+        )
         y2y_qty_percent_chart_values = self._y2y_qty_percent_chart_values(y2y_percent_rows)
         y2y_sheet_xml, y2y_helper_start_row = self._y2y_formula_sheet_xml(results, y2y_years)
         factories = sorted({self._clean_text(row.get("Factory")) for row in results if self._clean_text(row.get("Factory"))})
@@ -733,18 +737,16 @@ class SophiaTinaModule:
             ),
             "xl/charts/chart2.xml": (
                 self._y2y_line_chart_xml(
-                    years=y2y_years[1:],
+                    years=y2y_years,
                     title="Y2Y Qty %",
                     series_label="Y2Y - Qty",
                     value_offset=1,
                     value_number_format="0%",
-                    start_year_index=1,
+                    start_year_index=0,
                     category_column="I",
                     value_cache=y2y_qty_percent_chart_values,
                     start_row=y2y_helper_start_row,
                 )
-                if include_y2y_qty_percent_chart
-                else None
             ),
             "xl/drawings/drawing1.xml": self._updated_y2y_drawing_xml(
                 archive.read("xl/drawings/drawing1.xml"),
@@ -1762,6 +1764,23 @@ class SophiaTinaModule:
 
         helper_start_row = max(41, row_index + 2)
         helper_end_column = 9 + max(len(years) * 4, 1)
+        helper_year_header_row = helper_start_row - 2
+        helper_metric_header_row = helper_start_row - 1
+        year_header_cells = [self._cell_xml(helper_year_header_row, 9, "Years", 4)]
+        metric_header_cells = [self._cell_xml(helper_metric_header_row, 9, "PODD", 4)]
+        for year_index, year in enumerate(years):
+            base_column = 10 + year_index * 4
+            year_header_cells.append(self._cell_xml(helper_year_header_row, base_column, year, 4))
+            for header_offset in range(1, 4):
+                year_header_cells.append(self._cell_xml(helper_year_header_row, base_column + header_offset, None, 4))
+            for header_offset, header in enumerate(
+                ["Quantity (Y)", "Y2Y - Qty", "TMS Amount (USD)", "Y2Y - Amount"]
+            ):
+                metric_header_cells.append(
+                    self._cell_xml(helper_metric_header_row, base_column + header_offset, header, 4)
+                )
+        sheet_rows.append(self._row_xml(helper_year_header_row, year_header_cells))
+        sheet_rows.append(self._row_xml(helper_metric_header_row, metric_header_cells))
         for month in range(1, 13):
             helper_row = helper_start_row + month - 1
             cells = [self._cell_xml(helper_row, 9, f"{month}\u6708", self.COUNTRY_SUMMARY_TEXT_STYLE)]
@@ -1813,6 +1832,11 @@ class SophiaTinaModule:
         dimension = (
             f"A1:{openpyxl.utils.get_column_letter(helper_end_column)}{helper_start_row + 11}"
         )
+        helper_metric_columns = (
+            f'<col min="10" max="{helper_end_column}" width="18" customWidth="1"/>'
+            if helper_end_column >= 10
+            else ""
+        )
         return (
             self._worksheet_xml(
                 dimension,
@@ -1820,7 +1844,8 @@ class SophiaTinaModule:
                 '<cols><col min="1" max="2" width="14" customWidth="1"/>'
                 '<col min="3" max="6" width="20" customWidth="1"/>'
                 '<col min="8" max="8" width="14" customWidth="1"/>'
-                '<col min="9" max="9" width="18" customWidth="1"/></cols>',
+                '<col min="9" max="9" width="14" customWidth="1"/>'
+                f'{helper_metric_columns}</cols>',
                 freeze_panes=True,
                 data_validations_xml=data_validations_xml,
                 drawing_rel_id="rId4",
@@ -2757,8 +2782,9 @@ class SophiaTinaModule:
         self,
         results: List[Dict[str, Any]],
         years: List[int],
+        include_first_year: bool = False,
     ) -> List[List[Any]]:
-        if len(years) < 2:
+        if not years or (not include_first_year and len(years) < 2):
             return []
 
         monthly_quantities: Dict[Tuple[int, int], float] = defaultdict(float)
@@ -2768,10 +2794,11 @@ class SophiaTinaModule:
                 continue
             monthly_quantities[(podd.year, podd.month)] += self._optional_float(row.get("Quantity")) or 0.0
 
+        series_years = years if include_first_year else years[1:]
         rows: List[List[Any]] = []
         for month in range(1, 13):
             row_values: List[Any] = [f"{month}月"]
-            for year in years[1:]:
+            for year in series_years:
                 current_quantity = monthly_quantities.get((year, month), 0)
                 previous_quantity = monthly_quantities.get((year - 1, month), 0)
                 if previous_quantity:
