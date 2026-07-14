@@ -101,6 +101,7 @@
 6. Jessica browser automation 场景的业务入口已直接出现在侧边栏；不要重新引入只作为中转的大卡片入口。旧 `/browser-plugins` 和 `/jessica-infornexus` 不再是当前模块入口，前端只保留兼容重定向到 `/eric-infornexus`。
 7. PO 自动下载前端位于 `tms-frontend/src/pages/po-auto-download/`，执行器逻辑位于 `tms-electron-app/automation-apps/shipping-automation-demo/po-auto-download/`；模板下载走后端 `/api/system/config/po-auto-download/template/download`，不要把模板固定放进前端 public 目录。
 8. TC INV、XO TC INV、Packing List 下载和 Dispatch 自动化前端分别位于 `tms-frontend/src/pages/tc-inv-automation/`、`tms-frontend/src/pages/xo-tc-inv-automation/`、`tms-frontend/src/pages/packing-list-auto-download/` 和 `tms-frontend/src/pages/dispatch-automation/`；执行器业务逻辑分别位于 `tms-electron-app/automation-apps/shipping-automation-demo/modules/tc-inv-automation/`、`modules/xo-tc-inv-automation/`、`modules/packing-list-auto-download/` 和 `modules/dispatch-automation/`。修改这些自动化流程时必须同步核对前端入口、执行器模块、运行记录和直连 fetch 白名单。
+9. XO TC INV 在 Validate 和 PDF 下载后只读检查页面是否出现 Approve，该状态只写入结果，不参与既有流程成败判断；结果 Excel 固定使用 `结果` Sheet，列为 `发票号`、`是否点击validate`、`是否变成approve`。修改该结果表或审批状态逻辑时运行 `node --test tms-electron-app/automation-apps/shipping-automation-demo/modules/xo-tc-inv-automation/artifacts.test.mjs tms-electron-app/automation-apps/shipping-automation-demo/modules/xo-tc-inv-automation/workflow.test.mjs`。
 
 ## Jane 模块边界
 
@@ -131,7 +132,9 @@
 2. `it-invoice-pdf-reorder` 是历史兼容技术标识；旧前端路由、旧 API prefix 和 legacy `/api/preview-invoice`、`/api/preview-po`、`/api/extract-numbers`、`/api/process` 在未确认历史包无调用前不得删除。
 3. Jason 前端源码主要位于 `tms-frontend/src/pages/jason-pdf-reorder/`；后端 API 仍位于 `tms-backend/api/it_invoice_pdf_reorder_api.py`，响应 schema 位于 `tms-backend/api/jason_pdf_reorder_schemas.py`。
 4. 修改 Jason 模块时不得改动业务字段名 `invoice_pdf`、`po_pdf`、下载 URL 形状或旧接口响应字段，除非明确进行 breaking change。
-5. Jason Result Set Excel 入口是 `/#/jason/result-set-excel`，前端位于 `tms-frontend/src/pages/jason-result-set-excel/`，后端位于 `tms-backend/api/jason_result_set_excel_api.py` 和 `tms-backend/modules/jason_result_set_excel_module.py`；修改该流程时同步核对处理历史 module id、下载 URL 和 `tms-backend/tests/test_jason_result_set_excel_*`。
+5. Jason Result Set Excel 入口是 `/#/jason/result-set-excel`，前端位于 `tms-frontend/src/pages/jason-result-set-excel/`，后端位于 `tms-backend/api/jason_result_set_excel_api.py` 和 `tms-backend/modules/jason_result_set_excel_module.py`；修改该流程时同步核对处理历史 module id 和下载 URL。
+6. Jason Result Set 的 Bulk 接受 `ZGPS/ZREG` 并继续使用源码中的 Bulk GPS 白名单；Sample 接受 `ZSAM/ZSAN/ZSAP/ZSAS` 且不限制 GPS，`bulk_sample` 必须分别应用两类规则。输出 `目标表` J1 和 `Sheet1` 日期列表头统一为 `PODD`；日期值仍优先使用模板 lookup，缺失时回退源文件 `PODD` 并保留警告。
+7. 修改 Jason Result Set 的筛选、模板写入、下载响应或输出字段时运行 `cd tms-backend && python -m unittest tests.test_jason_result_set_excel_module tests.test_jason_result_set_excel_api -v`，并覆盖 Bulk GPS 白名单、Sample 非白名单 GPS 和 `bulk_sample` 混合规则。
 
 ## Eric / Infornexus 模块边界
 
@@ -144,8 +147,9 @@
 
 1. Lucia 组当前包含 `/#/tms-finance-internal-reconciliation` 与 `/#/tms-finance-work-sales`，前端共享 `tms-frontend/src/pages/tms-finance-internal-reconciliation/TmsFinanceInternalReconciliationPage.vue`，具体流程由 `tmsFinancePageModel.ts` 按 route name 解析。
 2. 内销对账后端位于 `tms-backend/api/tms_finance_internal_reconciliation_api.py` 和 `tms-backend/modules/tms_finance_internal_reconciliation_module.py`；修改 Sample/Bulk 来源行写入、附加费列或目标 workbook 格式时运行 `python -m unittest tests.test_tms_finance_internal_reconciliation_module -v`。
-3. Work Sales 后端位于 `tms-backend/api/tms_finance_work_sales_api.py` 和 `tms-backend/modules/tms_finance_work_sales_module.py`；修改 TURNOVER 写入逻辑时用真实 bulk `.XLS` 和空 TURNOVER 模板做接口级回归，至少覆盖写入数量和空模板边界。
-4. Lucia 前端只保留业务字段、按钮文案、API 参数映射、结果摘要转换和历史 module id 等差异；不要恢复内容区大卡片流程切换器。
+3. Work Sales 后端位于 `tms-backend/api/tms_finance_work_sales_api.py` 和 `tms-backend/modules/tms_finance_work_sales_module.py`；目标同时兼容旧版单 Sheet `Turnover Details` 和新版 `Sales Details` / `Purchase Details` 双 Sheet 模板。新模板第 2 行是表头、第 3 行开始写明细，`B1` 只保留月份标识且不参与来源行筛选；目标日期列兼容 `PODD` 和 `HANDOVER DATE`，来源仍读取 `HANDOVER DATE`。
+4. 修改 Work Sales 写入逻辑时运行 `cd tms-backend && python -m unittest tests.test_tms_finance_work_sales_module -v`，并用真实 bulk `.XLS` 和空 TURNOVER 模板做接口级回归；新模板至少核对 Sales/Purchase 写入数量、`B1` 保留和 `PODD` 写入，旧模板仍需覆盖兼容路径和空模板边界。
+5. Lucia 前端只保留业务字段、按钮文案、API 参数映射、结果摘要转换和历史 module id 等差异；不要恢复内容区大卡片流程切换器。
 
 ## Sophia/Tina 模块边界
 
