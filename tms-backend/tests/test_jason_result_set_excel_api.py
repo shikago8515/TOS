@@ -69,8 +69,8 @@ class JasonResultSetExcelApiTests(unittest.TestCase):
         self.assertGreater(len(download.content), 0)
         workbook = openpyxl.load_workbook(BytesIO(download.content), data_only=False, keep_links=False)
         try:
-            self.assertEqual(workbook["Sheet1"].cell(row=3, column=7).value, "Bulk Handover Date")
-            self.assertEqual(workbook.worksheets[0].cell(row=1, column=10).value, "Bulk Handover Date")
+            self.assertEqual(workbook["Sheet1"].cell(row=3, column=7).value, "PODD")
+            self.assertEqual(workbook.worksheets[0].cell(row=1, column=10).value, "PODD")
             self.assertEqual(workbook.worksheets[0].cell(row=3, column=20).value, "SLT")
             factory_sheet = workbook["Sheet3"]
             factory_names = {

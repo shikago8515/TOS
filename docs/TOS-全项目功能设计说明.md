@@ -553,15 +553,15 @@ FastAPI 在 `tms-backend/main.py:109-132` 统一挂载路由；`/` 与 `/health`
 
 - 一个 `.xlsx/.xlsm`，可选日期范围和 Bulk/Sample/Bulk+Sample。
 - 必需 Working、Article、PO、Market PO、GPS、Factory、PODD、Price、Adjustment、Ordered/Shipped Qty、Shipped Status、Order Type。
-- Bulk 接受 ZGPS/ZREG；Sample 接受 ZSAM/ZSAN/ZSAP/ZSAS，并按对应 GPS 白名单过滤。
+- Bulk 接受 ZGPS/ZREG，并按 Bulk GPS 白名单过滤；Sample 接受 ZSAM/ZSAN/ZSAP/ZSAS，不限制 GPS。
 - 跳过 Fully Shipped、数量≤0、日期范围外；Partially Shipped 输出 `Ordered - Shipped`，Adjustment 按已出货比例折算。
 - 文件名含日期时，前端默认推断其“下一自然月”，用户仍需检查日期控件。
 
 **模板 Lookup 与输出**
 
 1. 复制 `jason_result_set_excel_template.xlsx`。
-2. `目标表` 保存目标格式/历史 Bulk Handover Date，`Sheet2` 映射 GPS→Warehouse，`Sheet3` 映射 Factory Code→Display Name。
-3. 固定覆盖两个常用工厂代码；交期先按 Working+Article，再按 Article 唯一值，最后使用 PODD 并警告。
+2. `目标表` 保存目标格式/历史 PODD 日期，`Sheet2` 映射 GPS→Warehouse，`Sheet3` 映射 Factory Code→Display Name。
+3. 固定覆盖两个常用工厂代码；PODD 日期先按 Working+Article，再按 Article 唯一值，最后使用源文件 PODD 并警告。
 4. 输出 `jason_result_set_excel_{uuid}.xlsx`，Sheet 顺序为 Sheet1 摘要、目标表、Sheet2、Sheet3；目标表含 Purchase/Sales/税额/Adjustment/总计公式。
 
 关键源码：`tms-backend/modules/jason_result_set_excel_module.py:100-637`。
