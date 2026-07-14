@@ -2,6 +2,10 @@ import { persistTicketOwnerStatisticsArtifacts } from "./artifacts.mjs";
 import { collectTicketOwnerStatistics } from "./task-center-page.mjs";
 import { resolveTicketOwnerRow } from "./ticket-fields.mjs";
 import {
+  applyTicketOwnerBrowserMetadata,
+  createTicketOwnerBrowserRunOptions,
+} from "./browser-policy.mjs";
+import {
   buildTicketOwnerExcelLookups,
   enrichTicketOwnerRowsWithExcelLookups,
 } from "./excel-lookups.mjs";
@@ -26,8 +30,11 @@ export async function runTicketOwnerStatisticsWorkflow(deps, { activeRun, runOpt
     });
   }
 
+  const ticketOwnerRunOptions = createTicketOwnerBrowserRunOptions(runOptions);
+  applyTicketOwnerBrowserMetadata(activeRun, ticketOwnerRunOptions);
+
   const loginResult = await deps.runLogin([], {
-    ...runOptions,
+    ...ticketOwnerRunOptions,
     activeRun,
     maxTicketCount: normalizePositiveInteger(body?.maxTicketCount, 200),
     maxTicketAttemptCount: normalizePositiveInteger(body?.maxTicketAttemptCount, undefined),

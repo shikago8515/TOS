@@ -150,6 +150,62 @@ test('Xinlongtai saves a visible Preview PDF modal without waiting for a popup t
   assert.match(frameSection, /requestedTimeoutMs = Number\(options\?\.timeoutMs/)
 })
 
+test('Wandai and Xinlongtai download Preview PDF by authenticated request before using the View PDF menu', () => {
+  const downloadSection = getFunctionSection(
+    'downloadCreateShipmentPreviewPdf',
+    'downloadCreateShipmentPreviewPdfFromToolbar',
+  )
+
+  assert.match(
+    serverSource,
+    /batch\.preferDirectPreviewPdfRequest = Boolean\(downloadPreviewPdf\)/,
+  )
+  assert.match(downloadSection, /createShipmentBatch\?\.preferDirectPreviewPdfRequest && initialPdfInfo\?\.pdfUrl/)
+  assert.match(downloadSection, /source: "preview-page-direct-request"/)
+  assert.match(downloadSection, /fetchAttempts: 1/)
+  assert.match(downloadSection, /requestTimeoutMs: 15000/)
+  assert.ok(
+    downloadSection.indexOf('source: "preview-page-direct-request"')
+      < downloadSection.indexOf('downloadCreateShipmentPreviewPdfFromToolbar'),
+    'the authenticated direct request must run before the View PDF toolbar fallback',
+  )
+})
+
+test('Create Shipment keeps the browser badge populated throughout Preview PDF download', () => {
+  const safeDownloadSection = getFunctionSection(
+    'downloadCreateShipmentPreviewPdfSafely',
+    'notifyCreateShipmentPreviewPdfProgress',
+  )
+
+  assert.match(serverSource, /phase: "preview-pdf-download"/)
+  assert.match(serverSource, /"preview-pdf-download": 96/)
+  assert.match(safeDownloadSection, /notifyCreateShipmentPreviewPdfProgress/)
+  assert.match(safeDownloadSection, /\\u6b63\\u5728\\u4e0b\\u8f7d Preview PDF/)
+  assert.match(safeDownloadSection, /Preview PDF \\u4e0b\\u8f7d\\u6210\\u529f/)
+  assert.match(serverSource, /\\u6b63\\u5728\\u4f7f\\u7528 View PDF \\u5907\\u7528\\u65b9\\u5f0f/)
+})
+
+test('VENT and Xinlongtai skip an empty Shipment Scan PO once and continue the batch', () => {
+  const shipmentPoSection = getFunctionSection(
+    'processShipmentPoRow',
+    'recoverShipmentPoAttempt',
+  )
+
+  assert.match(shipmentPoSection, /&& !isBusinessDataEmptyError\(error\)/)
+  assert.match(serverSource, /const businessDataEmpty = isBusinessDataEmptyError\(normalizedError\)/)
+  assert.match(serverSource, /业务数据为空，已跳过并继续下一个 PO/)
+  assert.match(
+    serverSource,
+    /const createShipmentSourceRows = poResults\.filter\(\(item\) => !isBusinessDataEmptyResult\(item\)\)/,
+  )
+  assert.match(
+    serverSource,
+    /const failedPoCount = poResults\.filter\(\(item\) => !item\.ok && !isBusinessDataEmptyResult\(item\)\)\.length/,
+  )
+  assert.match(serverSource, /业务数据为空：已跳过 \$\{businessDataEmptyPoCount\} 个 PO，并继续查询后续 PO/)
+  assert.match(serverSource, /业务数据为空（已跳过）/)
+})
+
 function getFunctionSection(startName, nextName) {
   const start = serverSource.indexOf(`async function ${startName}`)
   const end = serverSource.indexOf(`async function ${nextName}`, start + 1)

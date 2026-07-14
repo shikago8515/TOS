@@ -30,6 +30,75 @@ test('ticket owner workflow preserves the configured browser inspection window',
   assert.equal(capturedOptions.keepBrowserOpenOnErrorMs, 120000)
 })
 
+test('only ticket owner workflow overrides the shared browser channel to Google Chrome', async () => {
+  const { runTicketOwnerStatisticsWorkflow } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'workflow.mjs')).href
+  )
+  const { createSapBtpLoginHandler } = await import(
+    pathToFileURL(path.join(appRoot, 'modules', 'sap-btp-login', 'index.mjs')).href
+  )
+  const sharedRunOptions = {
+    browser: 'chromium',
+    browserRunContext: {
+      browserMode: 'embedded_if_available',
+      runId: 'shared-run',
+    },
+    keepBrowserOpenOnErrorMs: 120000,
+    launchOptions: {
+      channel: 'msedge',
+      executablePath: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    },
+  }
+  let ticketOptions
+  const activeRun = {}
+
+  await runTicketOwnerStatisticsWorkflow({
+    runLogin: async (_rows, options) => {
+      ticketOptions = options
+      return buildFailedLoginResult()
+    },
+    xlsx: {},
+  }, {
+    activeRun,
+    body: {},
+    moduleDefinition: { title: '统计 ticket 归属 自动化' },
+    reportProgress: () => {},
+    runOptions: sharedRunOptions,
+  })
+
+  assert.equal(ticketOptions.browser, 'chromium')
+  assert.equal(ticketOptions.launchOptions.channel, 'chrome')
+  assert.equal('executablePath' in ticketOptions.launchOptions, false)
+  assert.equal(ticketOptions.browserRunContext.browserMode, 'local')
+  assert.equal(ticketOptions.browserRunContext.runId, 'shared-run')
+  assert.equal(activeRun.browserChannel, 'chrome')
+  assert.equal(activeRun.browserMode, 'local')
+
+  assert.equal(sharedRunOptions.launchOptions.channel, 'msedge')
+  assert.equal(sharedRunOptions.browserRunContext.browserMode, 'embedded_if_available')
+
+  let sapOptions
+  const sapHandler = createSapBtpLoginHandler({
+    authorize: () => {},
+    extractRowsFromWorkbookPayload: () => [{}],
+    normalizeRunOptions: () => sharedRunOptions,
+    normalizeUploadFileName: () => 'input.xlsx',
+    persistRunArtifacts: async () => {},
+    readJsonBody: async () => ({}),
+    runLogin: async (_rows, options) => {
+      sapOptions = options
+      return buildFailedLoginResult()
+    },
+    sendJson: () => {},
+    setActiveRun: (run) => run,
+    setLastRun: () => {},
+  })
+  await sapHandler({ url: '/api/run-login-file' }, {})
+
+  assert.equal(sapOptions.launchOptions.channel, 'msedge')
+  assert.equal(sapOptions.browserRunContext.browserMode, 'embedded_if_available')
+})
+
 test('ticket owner workflow accepts an explicit zero inspection window', async () => {
   const { runTicketOwnerStatisticsWorkflow } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'workflow.mjs')).href

@@ -1069,8 +1069,8 @@ const staticTextTranslations: Record<string, string> = {
     'Upload Excel and automatically complete Microsoft login and SAP BTP platform actions.',
   '统计 ticket 归属 自动化': 'Ticket Ownership Statistics Automation',
   'SAP BTP Ticket 归属统计': 'SAP BTP Ticket Ownership Statistics',
-  '登录 SAP BTP 后从 Task Center 采集 ticket 信息，并生成 Ticket ownership Excel。':
-    'Log in to SAP BTP, collect ticket information from Task Center, and generate the Ticket ownership Excel.',
+  '使用 Google Chrome 登录 SAP BTP，从 Task Center 采集 ticket 信息，并生成 Ticket ownership Excel。':
+    'Use Google Chrome to log in to SAP BTP, collect ticket information from Task Center, and generate the Ticket ownership Excel.',
   'Ticket ownership 操作模式': 'Ticket ownership mode',
   采集生成: 'Collect and generate',
   补全结果表: 'Complete result workbook',

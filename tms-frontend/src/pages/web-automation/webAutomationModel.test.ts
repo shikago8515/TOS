@@ -30,7 +30,7 @@ describe('webAutomationModel', () => {
       ['上传 Excel 后自动完成 Microsoft 登录与 SAP BTP 平台操作。', 'Upload Excel and automatically complete Microsoft login and SAP BTP platform actions.'],
       ['统计 ticket 归属 自动化', 'Ticket Ownership Statistics Automation'],
       ['SAP BTP Ticket 归属统计', 'SAP BTP Ticket Ownership Statistics'],
-      ['登录 SAP BTP 后从 Task Center 采集 ticket 信息，并生成 Ticket ownership Excel。', 'Log in to SAP BTP, collect ticket information from Task Center, and generate the Ticket ownership Excel.'],
+      ['使用 Google Chrome 登录 SAP BTP，从 Task Center 采集 ticket 信息，并生成 Ticket ownership Excel。', 'Use Google Chrome to log in to SAP BTP, collect ticket information from Task Center, and generate the Ticket ownership Excel.'],
       ['新龙泰-shipping 自动化', 'Xinlongtai Shipping Automation'],
       ['TC INV 自动化', 'TC INV Automation'],
       ['TC INV 出货明细与费用录入自动化', 'TC INV shipping details and charge entry automation'],
@@ -41,5 +41,11 @@ describe('webAutomationModel', () => {
     for (const [field, expected] of expectedTranslations) {
       expect(translateStaticText(field, 'en-US')).toBe(expected)
     }
+  })
+
+  it('shows Google Chrome only on the ticket ownership scenario details', () => {
+    const chromeEntries = webAutomationEntries.filter((entry) => entry.tags.includes('Google Chrome'))
+
+    expect(chromeEntries.map((entry) => entry.id)).toEqual(['ticket-owner-statistics'])
   })
 })

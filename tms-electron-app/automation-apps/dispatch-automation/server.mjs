@@ -32,9 +32,13 @@ import {
   isXoTcInvAutomationRoute,
 } from "./modules/xo-tc-inv-automation/index.mjs";
 import {
-  createPackingListAutoDownloadAutomation,
-  isPackingListAutoDownloadRoute,
-} from "./modules/packing-list-auto-download/index.mjs";
+  createPackingListDispatchAutomation,
+  isPackingListDispatchAutomationRoute,
+} from "./modules/packing-list-dispatch-automation/index.mjs";
+import {
+  createSampleAutomation,
+  isSampleAutomationRoute,
+} from "./modules/sample-automation/index.mjs";
 import {
   assertValidXinlongtaiWorkbookRows,
   parseXinlongtaiBusinessDate,
@@ -213,7 +217,7 @@ const xoTcInvAutomation = createXoTcInvAutomation({
   unregisterActiveRun: (runId) => activeRuns.delete(runId),
   xlsx,
 });
-const packingListAutoDownloadAutomation = createPackingListAutoDownloadAutomation({
+const packingListDispatchAutomation = createPackingListDispatchAutomation({
   browserEngines,
   buildVisibleBrowserLaunchOptions,
   config,
@@ -227,6 +231,20 @@ const packingListAutoDownloadAutomation = createPackingListAutoDownloadAutomatio
   safePageUrl,
   unregisterActiveRun: (runId) => activeRuns.delete(runId),
   xlsx,
+});
+const sampleAutomation = createSampleAutomation({
+  createSamplePreviewPdfRunDirectory,
+  extractSamplePoRows,
+  normalizeUploadFileName,
+  persistSampleRunArtifacts,
+  recordCompletedRun,
+  registerActiveRun,
+  resolveCredentials,
+  resolveRunHeadless,
+  resolveSamplePreviewPdfDownloadDirectory,
+  runSampleAutomationFile,
+  shouldDownloadSamplePreviewPdf,
+  unregisterActiveRun: (runId) => activeRuns.delete(runId),
 });
 const server = http.createServer(async (req, res) => {
   try {
@@ -322,10 +340,18 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    if (req.method === "POST" && isPackingListAutoDownloadRoute(requestPath)) {
+    if (req.method === "POST" && isPackingListDispatchAutomationRoute(requestPath)) {
       const body = await readJsonBody(req);
       authorize(req, body);
-      const result = await packingListAutoDownloadAutomation.handleRequest(body);
+      const result = await packingListDispatchAutomation.handleRequest(body);
+      sendJson(res, result.statusCode, result.body);
+      return;
+    }
+
+    if (req.method === "POST" && isSampleAutomationRoute(requestPath)) {
+      const body = await readJsonBody(req);
+      authorize(req, body);
+      const result = await sampleAutomation.handleRequest(body);
       sendJson(res, result.statusCode, result.body);
       return;
     }
@@ -517,11 +543,8 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    const isDispatchShippingFileRequest = requestPath === "/run-dispatch-automation-file"
-      || requestPath === "/api/run-dispatch-automation-file";
     const isShippingFileRequest = requestPath === "/run-shipping-file"
-      || requestPath === "/api/run-shipping-file"
-      || isDispatchShippingFileRequest;
+      || requestPath === "/api/run-shipping-file";
     const isXinlongtaiShippingFileRequest = requestPath === "/run-xinlongtai-shipping-file"
       || requestPath === "/api/run-xinlongtai-shipping-file";
     if (req.method === "POST" && (isShippingFileRequest || isXinlongtaiShippingFileRequest)) {
@@ -534,9 +557,7 @@ const server = http.createServer(async (req, res) => {
       const previewPdfDownloadEnabled = isXinlongtaiShippingRun || shouldDownloadPreviewPdf(body);
       const previewPdfDirectoryLabel = isXinlongtaiShippingRun
         ? "YUEN TAI+XO"
-        : isDispatchShippingFileRequest
-          ? "DISPATCH"
-          : "VENT";
+        : "VENT";
       const previewPdfDownloadRootDirectory = previewPdfDownloadEnabled
         ? resolveShippingPreviewPdfDownloadDirectory(body, previewPdfDirectoryLabel)
         : "";
@@ -553,9 +574,7 @@ const server = http.createServer(async (req, res) => {
       const activeRun = registerActiveRun({
         action: isXinlongtaiShippingRun
           ? "run-xinlongtai-shipping-file"
-          : isDispatchShippingFileRequest
-            ? "run-dispatch-automation-file"
-            : "run-shipping-file",
+          : "run-shipping-file",
         browser: config.browser,
         headless,
         inputFileName,
@@ -2711,6 +2730,7 @@ async function runShippingWorkflow(credentials, runContext) {
   let releasedBulkResult = null;
   let unreleasedBulkResult = null;
   const automationBadgeTitle = resolveShippingAutomationBadgeTitle({
+    automationBadgeTitle: runContext?.automationBadgeTitle,
     targetPage,
     shipmentScanAction,
     shipping2BulkType,
@@ -2925,6 +2945,7 @@ async function runShippingWorkflow(credentials, runContext) {
         batch.fillOriginDeclaration = fillOriginDeclaration;
         batch.downloadPreviewPdf = downloadPreviewPdf;
         batch.previewPdfDownloadDirectory = previewPdfDownloadDirectory;
+        batch.preferDirectPreviewPdfRequest = Boolean(runContext?.preferDirectPreviewPdfRequest);
       });
       createShipmentEquipmentIds = createShipmentBatches.map((batch) => batch.changeEquipmentId);
       if (createShipmentBatches.length > 0) {
@@ -2958,7 +2979,16 @@ async function runShippingWorkflow(credentials, runContext) {
             changeEquipmentId,
             poNos: createShipmentBatch.poNos,
           });
-          const createShipmentResult = await processCreateShipmentEquipmentId(page, createShipmentBatch);
+          const createShipmentResult = await processCreateShipmentEquipmentId(page, createShipmentBatch, {
+            onPreviewPdfProgress: (message, details = {}) => showRunBadge(message, {
+              ...details,
+              phase: "preview-pdf-download",
+              currentCount: batchIndex + 1,
+              totalCount: createShipmentBatches.length,
+              changeEquipmentId,
+              poNos: createShipmentBatch.poNos,
+            }),
+          });
           createShipmentResults.push({
             changeEquipmentId,
             poNos: createShipmentBatch.poNos,
@@ -3320,6 +3350,46 @@ async function ensureLoggedIn(page, credentials) {
     elapsedMs: Date.now() - startedAt,
     finalUrl: safePageUrl(page),
   });
+}
+
+async function runSampleAutomationFile(credentials, poRows, inputFileName, runId, options = {}) {
+  return runShippingWorkflow(credentials, {
+    runId,
+    poRows,
+    inputFileName,
+    fillPoNumbers: true,
+    headless: options?.headless,
+    targetPage: "shipment-scan",
+    shipmentScanAction: "assign-equipment-id",
+    automationBadgeTitle: "\u6837\u54c1\u81ea\u52a8\u5316",
+    preferDirectPreviewPdfRequest: true,
+    fillOriginDeclaration: false,
+    downloadPreviewPdf: Boolean(options?.downloadPreviewPdf),
+    previewPdfDownloadRootDirectory: options?.previewPdfDownloadRootDirectory,
+    previewPdfDownloadDirectory: options?.previewPdfDownloadDirectory,
+  });
+}
+
+function extractSamplePoRows(body) {
+  return extractPoRowsFromWorkbookPayload(body, {
+    isXinlongtaiWorkbook: false,
+  });
+}
+
+function shouldDownloadSamplePreviewPdf(body) {
+  return shouldDownloadPreviewPdf(body);
+}
+
+function resolveSamplePreviewPdfDownloadDirectory(body) {
+  return resolveShippingPreviewPdfDownloadDirectory(body, "SAMPLE");
+}
+
+function createSamplePreviewPdfRunDirectory(rootDirectory) {
+  return createShippingPreviewPdfRunDirectory(rootDirectory, "SAMPLE");
+}
+
+async function persistSampleRunArtifacts(result, poRows, runId) {
+  return persistRunArtifacts(result, poRows, runId);
 }
 
 async function dismissBrowserPasswordManagerPrompt(page) {
@@ -5134,7 +5204,7 @@ async function getVisibleEquipmentUpdateSuccessText(page) {
   }).catch(() => "");
 }
 
-async function processCreateShipmentEquipmentId(page, createShipmentBatch) {
+async function processCreateShipmentEquipmentId(page, createShipmentBatch, options = {}) {
   const normalizedChangeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
   const targetPairs = Array.isArray(createShipmentBatch?.targetPairs)
     ? createShipmentBatch.targetPairs
@@ -5166,7 +5236,9 @@ async function processCreateShipmentEquipmentId(page, createShipmentBatch) {
   const originDeclarationFillResult = await applyCreateShipmentOriginDeclaration(page, createShipmentBatch);
   await closeCreateShipmentPreviewPdfModal(page).catch(() => {});
   await clickCreateShipmentPreviewStep(page, createShipmentBatch);
-  const previewPdfDownloadResult = await downloadCreateShipmentPreviewPdfSafely(page, createShipmentBatch);
+  const previewPdfDownloadResult = await downloadCreateShipmentPreviewPdfSafely(page, createShipmentBatch, {
+    onProgress: options?.onPreviewPdfProgress,
+  });
   await page.waitForTimeout(config.postLoginWaitMs).catch(() => {});
   log("Completed Create Shipment row.", {
     changeEquipmentId: normalizedChangeEquipmentId,
@@ -5186,7 +5258,7 @@ async function processCreateShipmentEquipmentId(page, createShipmentBatch) {
   };
 }
 
-async function downloadCreateShipmentPreviewPdfSafely(page, createShipmentBatch) {
+async function downloadCreateShipmentPreviewPdfSafely(page, createShipmentBatch, options = {}) {
   const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
   const maxAttempts = Math.max(
     1,
@@ -5208,7 +5280,23 @@ async function downloadCreateShipmentPreviewPdfSafely(page, createShipmentBatch)
         });
       }
 
-      return await downloadCreateShipmentPreviewPdf(page, createShipmentBatch, { attempt });
+      await notifyCreateShipmentPreviewPdfProgress(
+        options,
+        createShipmentBatch?.preferDirectPreviewPdfRequest
+          ? `\u6b63\u5728\u4e0b\u8f7d Preview PDF\uff08\u76f4\u63a5\u8bf7\u6c42\uff0c${attempt}/${maxAttempts}\uff09`
+          : `\u6b63\u5728\u4e0b\u8f7d Preview PDF\uff08View PDF\uff0c${attempt}/${maxAttempts}\uff09`,
+        { attempt, maxAttempts },
+      );
+      const result = await downloadCreateShipmentPreviewPdf(page, createShipmentBatch, {
+        attempt,
+        onProgress: options?.onProgress,
+      });
+      await notifyCreateShipmentPreviewPdfProgress(
+        options,
+        `Preview PDF \u4e0b\u8f7d\u6210\u529f\uff1a${String(result?.fileName || "PDF")}`,
+        { attempt, maxAttempts },
+      );
+      return result;
     } catch (error) {
       lastError = error;
       const message = error instanceof Error ? error.message : String(error || "Preview PDF 下载失败。");
@@ -5221,6 +5309,11 @@ async function downloadCreateShipmentPreviewPdfSafely(page, createShipmentBatch)
         error: message,
       });
       if (attempt < maxAttempts) {
+        await notifyCreateShipmentPreviewPdfProgress(
+          options,
+          `Preview PDF \u4e0b\u8f7d\u5931\u8d25\uff0c\u6b63\u5728\u91cd\u8bd5\uff08${attempt + 1}/${maxAttempts}\uff09`,
+          { attempt: attempt + 1, maxAttempts },
+        );
         await page.waitForTimeout(Math.min(2500, 700 * attempt)).catch(() => {});
       }
     }
@@ -5235,6 +5328,11 @@ async function downloadCreateShipmentPreviewPdfSafely(page, createShipmentBatch)
       attempts: maxAttempts,
       error: message,
     });
+    await notifyCreateShipmentPreviewPdfProgress(
+      options,
+      `Preview PDF \u4e0b\u8f7d\u5931\u8d25\uff1a${message}`,
+      { attempt: maxAttempts, maxAttempts },
+    );
     return {
       enabled: Boolean(createShipmentBatch?.downloadPreviewPdf),
       ok: false,
@@ -5248,6 +5346,13 @@ async function downloadCreateShipmentPreviewPdfSafely(page, createShipmentBatch)
       size: 0,
     };
   }
+}
+
+async function notifyCreateShipmentPreviewPdfProgress(options, message, details = {}) {
+  if (typeof options?.onProgress !== "function") {
+    return;
+  }
+  await Promise.resolve(options.onProgress(message, details)).catch(() => {});
 }
 
 async function openCreateShipmentDialog(page) {
@@ -6832,21 +6937,58 @@ async function downloadCreateShipmentPreviewPdf(page, createShipmentBatch, optio
 
   try {
     let result = null;
-    let toolbarError = null;
-    try {
-      result = await downloadCreateShipmentPreviewPdfFromToolbar(page, createShipmentBatch, {
+    if (createShipmentBatch?.preferDirectPreviewPdfRequest && initialPdfInfo?.pdfUrl) {
+      result = await fetchAndSaveCreateShipmentPreviewPdf({
+        context: page.context(),
         fileName,
         filePath,
+        pdfUrl: initialPdfInfo.pdfUrl,
+        referer: safePageUrl(page),
         downloadAttempt,
+        fetchAttempts: 1,
+        requestTimeoutMs: 15000,
+        source: "preview-page-direct-request",
+      }).catch(async (error) => {
+        log("Create Shipment direct Preview PDF request failed; falling back to View PDF.", {
+          changeEquipmentId,
+          poNos: createShipmentBatch?.poNos || [],
+          attempt: downloadAttempt,
+          pdfUrl: initialPdfInfo.pdfUrl,
+          error: error instanceof Error ? error.message : String(error || ""),
+        });
+        await notifyCreateShipmentPreviewPdfProgress(
+          options,
+          "\u76f4\u63a5\u8bf7\u6c42\u672a\u6210\u529f\uff0c\u6b63\u5728\u4f7f\u7528 View PDF \u5907\u7528\u65b9\u5f0f",
+          { attempt: downloadAttempt },
+        );
+        return null;
       });
-    } catch (error) {
-      toolbarError = error;
-      log("Create Shipment Preview Print/PDF menu download failed; checking iframe fallback.", {
-        changeEquipmentId,
-        poNos: createShipmentBatch?.poNos || [],
-        attempt: downloadAttempt,
-        error: error instanceof Error ? error.message : String(error || ""),
-      });
+    }
+
+    let toolbarError = null;
+    if (!result) {
+      if (createShipmentBatch?.preferDirectPreviewPdfRequest && !initialPdfInfo?.pdfUrl) {
+        await notifyCreateShipmentPreviewPdfProgress(
+          options,
+          "\u672a\u8bc6\u522b\u5230 PDF \u5730\u5740\uff0c\u6b63\u5728\u4f7f\u7528 View PDF \u5907\u7528\u65b9\u5f0f",
+          { attempt: downloadAttempt },
+        );
+      }
+      try {
+        result = await downloadCreateShipmentPreviewPdfFromToolbar(page, createShipmentBatch, {
+          fileName,
+          filePath,
+          downloadAttempt,
+        });
+      } catch (error) {
+        toolbarError = error;
+        log("Create Shipment Preview Print/PDF menu download failed; checking iframe fallback.", {
+          changeEquipmentId,
+          poNos: createShipmentBatch?.poNos || [],
+          attempt: downloadAttempt,
+          error: error instanceof Error ? error.message : String(error || ""),
+        });
+      }
     }
 
     if (!result) {
@@ -7687,6 +7829,7 @@ async function fetchAndSaveCreateShipmentPreviewPdf(options) {
     referer = "",
     downloadAttempt = 1,
     fetchAttempts = CREATE_SHIPMENT_PREVIEW_PDF_FETCH_ATTEMPTS,
+    requestTimeoutMs = XINLONGTAI_PREVIEW_PDF_WAIT_MS,
     source = "preview-iframe-request",
   } = options;
   const maxFetchAttempts = Math.max(1, Number(fetchAttempts || 1));
@@ -7699,7 +7842,7 @@ async function fetchAndSaveCreateShipmentPreviewPdf(options) {
           Accept: "application/pdf,application/octet-stream,*/*",
           ...(referer ? { Referer: referer } : {}),
         },
-        timeout: XINLONGTAI_PREVIEW_PDF_WAIT_MS,
+        timeout: Math.max(1000, Number(requestTimeoutMs || XINLONGTAI_PREVIEW_PDF_WAIT_MS)),
       });
       const buffer = await response.body();
       if (!response.ok() || !isPdfBuffer(buffer)) {
@@ -10477,6 +10620,11 @@ function describeLifecycleEvents(lifecycle) {
 }
 
 function resolveShippingAutomationBadgeTitle(options = {}) {
+  const explicitTitle = String(options?.automationBadgeTitle || "").trim();
+  if (explicitTitle) {
+    return explicitTitle;
+  }
+
   const shipping2BulkType = String(options?.shipping2BulkType || "").trim();
   if (shipping2BulkType === "released") {
     return "Shipping2 Released Bulk 自动化";
@@ -10556,6 +10704,7 @@ function resolveAutomationPhaseProgress(phase) {
     shipping: 50,
     "shipment-scan-po": 58,
     "create-shipment": 86,
+    "preview-pdf-download": 96,
     complete: 100,
     failed: 100,
     error: 100,

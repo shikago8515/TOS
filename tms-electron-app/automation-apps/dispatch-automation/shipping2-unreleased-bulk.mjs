@@ -23,6 +23,17 @@ const UNRELEASED_BULK_EXACT_COLUMN_HEADERS = new Map([
   ["supplierconfirmed", "Supplier Confirmed"],
 ]);
 
+export function shouldIncludeUnreleasedBulkEditableValue(header, value) {
+  const normalizedHeader = String(header || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (UNRELEASED_BULK_EXCLUDED_UPDATE_HEADERS.has(normalizedHeader)
+    || value === undefined
+    || value === null) {
+    return false;
+  }
+  return String(value).trim() !== ""
+    || UNRELEASED_BULK_DELAY_DROPDOWN_HEADERS.has(normalizedHeader);
+}
+
 function buildUnreleasedBulkReminderCopy({
   mode,
   poCount,
@@ -1077,7 +1088,7 @@ async function updateShipping2UnreleasedBulkRows(page, unreleasedBulkRows) {
         try {
           assertUnreleasedBulkMatchedColumn(cell);
           if (!shouldForceUnreleasedBulkDropdownSelection(cell.header)
-            && unreleasedBulkCellValueMatches(cell.currentValue, cell.value)) {
+            && unreleasedBulkCellValueMatches(cell.currentValue, cell.value, cell.header)) {
             cellResults.push({
               header: cell.header,
               ok: true,
@@ -1180,7 +1191,7 @@ async function verifyUnreleasedBulkRowValues(page, unreleasedBulkRow) {
   for (const cell of plan.cells) {
     try {
       assertUnreleasedBulkMatchedColumn(cell);
-      if (!unreleasedBulkCellValueMatches(cell.currentValue, cell.value)) {
+      if (!unreleasedBulkCellValueMatches(cell.currentValue, cell.value, cell.header)) {
         throw new Error(`Expected "${cell.value}", current value is "${cell.currentValue}".`);
       }
       cellResults.push({
@@ -1534,13 +1545,7 @@ async function markUnreleasedBulkRowEditTargets(page, unreleasedBulkRow) {
     ? unreleasedBulkRow.values
     : {};
   const editableValues = Object.entries(values)
-    .filter(([header, value]) => {
-      const normalizedHeader = normalizeHeaderName(header);
-      return !UNRELEASED_BULK_EXCLUDED_UPDATE_HEADERS.has(normalizedHeader)
-        && value !== undefined
-        && value !== null
-        && String(value).trim() !== "";
-    })
+    .filter(([header, value]) => shouldIncludeUnreleasedBulkEditableValue(header, value))
     .map(([header, value]) => ({ header, value: String(value).trim() }));
 
   if (!poNo) {
@@ -1587,7 +1592,7 @@ async function markUnreleasedBulkRowEditTargets(page, unreleasedBulkRow) {
         return fieldValue;
       }
 
-      return cellText(cell);
+      return select ? "" : cellText(cell);
     };
     const headerLabel = (headerCell) => {
       const fromTitle = String(headerCell?.getAttribute?.("title") || "").trim();
@@ -1751,9 +1756,14 @@ function normalizeUnreleasedBulkComparableValue(value) {
   return lowered;
 }
 
-function unreleasedBulkCellValueMatches(currentValue, nextValue) {
+function unreleasedBulkCellValueMatches(currentValue, nextValue, header = "") {
   const current = normalizeUnreleasedBulkComparableValue(currentValue);
   const next = normalizeUnreleasedBulkComparableValue(nextValue);
+  if (UNRELEASED_BULK_DELAY_DROPDOWN_HEADERS.has(normalizeHeaderName(header))
+    && current === ""
+    && next === "") {
+    return true;
+  }
   return current !== "" && next !== "" && current === next;
 }
 
@@ -2155,7 +2165,11 @@ async function editUnreleasedBulkWorksheetCell(page, cellLocator, value, header 
     if (!select) {
       return { ok: false, reason: "no-select" };
     }
-    const matchingOption = Array.from(select.options).find((option) => {
+    const options = Array.from(select.options);
+    const matchingOption = targetText === ""
+      ? options.find((option) => normalize(option.value) === "" && normalize(option.textContent) === "")
+        || options.find((option) => normalize(option.value) === "" || normalize(option.textContent) === "")
+      : options.find((option) => {
       const optionValue = normalize(option.value);
       const optionText = normalize(option.textContent);
       return optionValue === targetText
@@ -2164,7 +2178,7 @@ async function editUnreleasedBulkWorksheetCell(page, cellLocator, value, header 
         || (targetCode && optionText.includes(targetCode))
         || (targetText && optionText.includes(targetText))
         || (optionText && targetText.includes(optionText));
-    });
+      });
     if (!matchingOption) {
       return {
         ok: false,
@@ -2484,7 +2498,7 @@ async function editUnreleasedBulkDropdownCellWithNativeSelect(page, dropdownTarg
       ok: normalize(currentValue) === normalize(selectedValue)
         || (expectedCode && normalize(currentValue) === expectedCode)
         || (expectedCode && normalize(displayText).includes(expectedCode))
-        || normalize(displayText).includes(normalize(selectedText)),
+        || (normalize(selectedText) && normalize(displayText).includes(normalize(selectedText))),
       selectedValue,
       selectedText,
       currentValue,

@@ -59,6 +59,17 @@ const RELEASED_BULK_EXACT_COLUMN_HEADERS = new Map([
   ["supplierconfirmed", "Supplier Confirmed"],
 ]);
 
+export function shouldIncludeReleasedBulkEditableValue(header, value) {
+  const normalizedHeader = normalizeHeaderName(header);
+  if (RELEASED_BULK_EXCLUDED_UPDATE_HEADERS.has(normalizedHeader)
+    || value === undefined
+    || value === null) {
+    return false;
+  }
+  return String(value).trim() !== ""
+    || RELEASED_BULK_DELAY_DROPDOWN_HEADERS.has(normalizedHeader);
+}
+
 function buildReleasedBulkReminderCopy({
   mode,
   poCount,
@@ -1194,13 +1205,7 @@ export function createShipping2ReleasedBulkAutomation({
     const poNo = normalizeCellValue(targetRow?.poNo);
     const values = targetRow?.values && typeof targetRow.values === "object" ? targetRow.values : {};
     const editableValues = Object.entries(values)
-      .filter(([header, value]) => {
-        const normalizedHeader = normalizeHeaderName(header);
-        return !RELEASED_BULK_EXCLUDED_UPDATE_HEADERS.has(normalizedHeader)
-          && value !== undefined
-          && value !== null
-          && String(value).trim() !== "";
-      })
+      .filter(([header, value]) => shouldIncludeReleasedBulkEditableValue(header, value))
       .map(([header, value]) => ({ header, value: String(value).trim() }));
 
     if (!poNo) {
@@ -1933,7 +1938,11 @@ export function createShipping2ReleasedBulkAutomation({
       const targetCode = targetText.match(/\b(\d{4})\b/)?.[1] || "";
       const select = cell.querySelector("select");
       if (!select) return { ok: false, reason: "select-not-found" };
-      const option = Array.from(select.options).find((item) => {
+      const options = Array.from(select.options);
+      const option = targetText === ""
+        ? options.find((item) => normalize(item.value) === "" && normalize(item.textContent) === "")
+          || options.find((item) => normalize(item.value) === "" || normalize(item.textContent) === "")
+        : options.find((item) => {
         const optionValue = normalize(item.value);
         const optionText = normalize(item.textContent);
         return optionValue === targetText
@@ -1941,7 +1950,7 @@ export function createShipping2ReleasedBulkAutomation({
           || (targetCode && optionValue === targetCode)
           || (targetCode && optionText.includes(targetCode))
           || (targetText && optionText.includes(targetText));
-      });
+        });
       if (!option) {
         return {
           ok: false,
@@ -1992,10 +2001,29 @@ export function createShipping2ReleasedBulkAutomation({
         element.dispatchEvent(new Event("change", { bubbles: true, cancelable: true }));
       }, target.optionValue);
     });
-    await select.evaluate((element) => {
+    await select.evaluate((element, payload) => {
+      const setNativeValue = (field, nextValue) => {
+        if (!field) return;
+        const descriptor = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value");
+        if (descriptor?.set) descriptor.set.call(field, nextValue);
+        else field.value = nextValue;
+        field.setAttribute("value", nextValue);
+        field.dispatchEvent(new Event("input", { bubbles: true, cancelable: true }));
+        field.dispatchEvent(new Event("change", { bubbles: true, cancelable: true }));
+        field.dispatchEvent(new Event("blur", { bubbles: true, cancelable: true }));
+      };
+      if (payload.clearValue) {
+        const cell = element.closest(".ui_app_spreadsheet_DataCell-layout");
+        setNativeValue(cell?.querySelector?.('input[type="hidden"][name="value"]'), payload.optionValue);
+        setNativeValue(cell?.querySelector?.("input.typeText, textarea"), payload.optionText);
+      }
       element.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true, view: window }));
       element.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
       element.dispatchEvent(new Event("blur", { bubbles: true, cancelable: true }));
+    }, {
+      clearValue: String(value ?? "").trim() === "",
+      optionValue: String(target.optionValue ?? ""),
+      optionText: String(target.optionText ?? ""),
     });
 
     const selected = await page.waitForFunction(({ cellToken, selectToken, optionValue, optionText, nextValue }) => {
@@ -2012,6 +2040,13 @@ export function createShipping2ReleasedBulkAutomation({
           || Array.from(selectElement?.options || []).find((item) => String(item.value || "") === String(selectElement?.value || ""));
       const displayField = cell?.querySelector?.("input.typeText, textarea");
       const hiddenValue = cell?.querySelector?.('input[type="hidden"][name="value"], input[type="hidden"]');
+      const expectedBlank = normalize(nextValue) === "";
+      if (expectedBlank) {
+        return normalize(selectElement?.value) === normalize(optionValue)
+          && normalize(option?.value) === normalize(optionValue)
+          && (!displayField || normalize(displayField.value) === "")
+          && (!hiddenValue || normalize(hiddenValue.value) === normalize(optionValue));
+      }
       const candidates = [
         selectElement?.value,
         option?.value,
@@ -2760,13 +2795,15 @@ function normalizeReleasedBulkComparableValue(value) {
 export function releasedBulkCellValueMatches(currentValue, nextValue, header = "") {
   const current = normalizeReleasedBulkComparableValue(currentValue);
   const next = normalizeReleasedBulkComparableValue(nextValue);
+  const isDelayDropdown = RELEASED_BULK_DELAY_DROPDOWN_HEADERS.has(normalizeHeaderName(header));
+  if (isDelayDropdown && current === "" && next === "") return true;
   if (current && next && current === next) return true;
 
   // A four-digit code is meaningful only for the two delay-reason dropdowns.
   // Applying this fallback to date columns made every date in the same year
   // look equal (for example 2026-06-25 incorrectly matched 2026-06-30), so the
   // date editor was skipped entirely.
-  if (!RELEASED_BULK_DELAY_DROPDOWN_HEADERS.has(normalizeHeaderName(header))) {
+  if (!isDelayDropdown) {
     return false;
   }
   const currentCode = String(currentValue ?? "").match(/\b(\d{4})\b/)?.[1] || "";

@@ -328,20 +328,23 @@ import AutomationStartupProgress from '../../web-automation/components/Automatio
 import AutomationAccountProfileManager from '../../web-automation/components/AutomationAccountProfileManager.vue'
 import AutomationRunHistoryPanel from '../../web-automation/components/AutomationRunHistoryPanel.vue'
 import PackingListBatchResumeCard from './PackingListBatchResumeCard.vue'
+import {
+  createPackingListDispatchAttempt,
+  createPackingListDispatchBatch,
+  downloadPackingListDispatchSourceAsBase64,
+  fetchLatestPackingListDispatchBatch,
+  fetchPackingListDispatchBatch,
+  fetchPackingListDispatchBatches,
+  interruptPackingListDispatchBatch,
+} from '../packingListDispatchAutomationApi'
 import type { AutomationAppInfo } from '../../../types/electronApi'
 import type { AutomationRunFileInput, AutomationRunRecord, LocalExecutorHealth, PackingListBatchRecord } from '../../web-automation/webAutomationApi'
 import {
   createAutomationRunRecord,
-  createPackingListAutoDownloadAttempt,
-  createPackingListAutoDownloadBatch,
   downloadAutomationTemplate,
-  downloadPackingListBatchSourceAsBase64,
   fetchAutomationApps,
   fetchAutomationRuns,
   fetchAutomationTemplates,
-  fetchPackingListAutoDownloadBatch,
-  fetchPackingListAutoDownloadBatches,
-  fetchLatestPackingListAutoDownloadBatch,
   findLocalExecutorActiveRun,
   finishAutomationRunRecord,
   getLocalAutomationBackendBaseUrl,
@@ -350,7 +353,6 @@ import {
   hasElectronAutomationSupport,
   isLocalExecutorBusy,
   launchAutomationConsole,
-  interruptPackingListAutoDownloadBatch,
   openAutomationHelperDownload,
   primeLocalAutomationLauncherBoot,
   probeLocalAutomationLauncherHealthPayload,
@@ -444,7 +446,7 @@ const steps = [
 const healthRaw = computed(() => executorHealth.value ? JSON.stringify(executorHealth.value, null, 2) : '{}')
 const executorRunUrl = computed(() => {
   const base = String(entry?.executorBaseUrl || '').replace(/\/+$/, '')
-  return base ? `${base}/api/run-packing-list-auto-download-file` : ''
+  return base ? `${base}/api/run-packing-list-dispatch-automation-file` : ''
 })
 const executorDirectorySelectUrl = computed(() => {
   const base = String(entry?.executorBaseUrl || '').replace(/\/+$/, '')
@@ -561,10 +563,10 @@ async function refreshLatestBatch(): Promise<void> {
   if (batchRefreshing.value) return
   batchRefreshing.value = true
   try {
-    latestBatch.value = await fetchLatestPackingListAutoDownloadBatch()
+    latestBatch.value = await fetchLatestPackingListDispatchBatch()
     await refreshBatchHistory()
   } catch (error) {
-    await recordWebAutomationEvent('packing-list-auto-download-batch-refresh-failure', {
+    await recordWebAutomationEvent('packing-list-dispatch-automation-batch-refresh-failure', {
       error: readErrorMessage(error, 'refresh batch failed'),
     })
   } finally {
@@ -576,9 +578,9 @@ async function refreshBatchHistory(): Promise<void> {
   if (batchHistoryLoading.value) return
   batchHistoryLoading.value = true
   try {
-    batchHistory.value = await fetchPackingListAutoDownloadBatches(30)
+    batchHistory.value = await fetchPackingListDispatchBatches(30)
   } catch (error) {
-    await recordWebAutomationEvent('packing-list-auto-download-batch-history-refresh-failure', {
+    await recordWebAutomationEvent('packing-list-dispatch-automation-batch-history-refresh-failure', {
       error: readErrorMessage(error, 'refresh batch history failed'),
     })
   } finally {
@@ -595,7 +597,7 @@ async function refreshCurrentBatch(): Promise<void> {
   if (batchRefreshing.value) return
   batchRefreshing.value = true
   try {
-    const batch = await fetchPackingListAutoDownloadBatch(batchId)
+    const batch = await fetchPackingListDispatchBatch(batchId)
     if (batch) {
       latestBatch.value = batch
       batchHistory.value = batchHistory.value.map((item) => (
@@ -603,7 +605,7 @@ async function refreshCurrentBatch(): Promise<void> {
       ))
     }
   } catch (error) {
-    await recordWebAutomationEvent('packing-list-auto-download-current-batch-refresh-failure', {
+    await recordWebAutomationEvent('packing-list-dispatch-automation-current-batch-refresh-failure', {
       batchId,
       error: readErrorMessage(error, 'refresh current batch failed'),
     })
@@ -619,7 +621,7 @@ function selectHistoryBatch(batch: PackingListBatchRecord): void {
 }
 
 async function markLatestBatchInterrupted(reason: string): Promise<void> {
-  const batch = latestBatch.value || await fetchLatestPackingListAutoDownloadBatch().catch(() => null)
+  const batch = latestBatch.value || await fetchLatestPackingListDispatchBatch().catch(() => null)
   if (!batch?.batchId) return
   const status = String(batch.status || '').toLowerCase()
   if (['success', 'failed', 'partial', 'interrupted'].includes(status)) {
@@ -628,14 +630,14 @@ async function markLatestBatchInterrupted(reason: string): Promise<void> {
   }
   try {
     const checkpoint = batch.checkpoint || {}
-    const updatedBatch = await interruptPackingListAutoDownloadBatch(batch.batchId, {
+    const updatedBatch = await interruptPackingListDispatchBatch(batch.batchId, {
       runId: batch.runId || String(checkpoint.runId || ''),
       attemptId: String(checkpoint.attemptId || ''),
       message: reason,
     })
     latestBatch.value = updatedBatch || batch
   } catch (error) {
-    await recordWebAutomationEvent('packing-list-auto-download-batch-interrupt-failure', {
+    await recordWebAutomationEvent('packing-list-dispatch-automation-batch-interrupt-failure', {
       batchId: batch.batchId,
       error: readErrorMessage(error, 'interrupt batch failed'),
     })
@@ -745,7 +747,7 @@ function findPackingListAutoDownloadActiveRun(health: LocalExecutorHealth | null
   return findLocalExecutorActiveRun(health, (run) => {
     const action = String(run.action || '').trim()
     const inputMode = String(run.inputMode || '').trim()
-    return action === 'run-packing-list-auto-download-file' || inputMode === 'packing-list-auto-download'
+    return action === 'run-packing-list-dispatch-automation-file' || inputMode === 'packing-list-dispatch-automation'
   })
 }
 
@@ -1323,7 +1325,7 @@ async function runPackingListAutoDownload(
     const finalProgress = extractRunProgress(json)
     if (finalProgress) applyRunProgress(finalProgress)
     await finishBackendRunRecord(runRecord, response.ok && Boolean(json?.ok), readExecutorResponseText(json), json).catch(async (error) => {
-      await recordWebAutomationEvent('packing-list-auto-download-run-record-finish-failure', {
+      await recordWebAutomationEvent('packing-list-dispatch-automation-run-record-finish-failure', {
         error: readErrorMessage(error, 'finish run failed'),
       })
     })
@@ -1445,7 +1447,7 @@ async function createBackendRunRecord(file: File | null): Promise<AutomationRunR
     }
     return record
   } catch (error) {
-    await recordWebAutomationEvent('packing-list-auto-download-run-record-create-failure', {
+    await recordWebAutomationEvent('packing-list-dispatch-automation-run-record-create-failure', {
       error: readErrorMessage(error, 'create run failed'),
     })
     return null
@@ -1476,7 +1478,7 @@ async function preparePackingListBatchContext(input: {
   fileBase64: string
   fileName: string
 }> {
-  const backendBaseUrl = await getLocalAutomationBackendBaseUrl('/api/automation/packing-list-auto-download/batches')
+  const backendBaseUrl = await getLocalAutomationBackendBaseUrl('/api/automation/packing-list-dispatch-automation/batches')
   const isResumeRun = input.resumeMode === 'continue' || input.resumeMode === 'retry-failed'
   let batch = isResumeRun ? input.batchToResume : null
   let fileName = input.file?.name || batch?.sourceFileName || 'packing-list.xlsx'
@@ -1486,14 +1488,14 @@ async function preparePackingListBatchContext(input: {
     if (!batch) {
       throw new Error(text('没有可继续的自动下载箱单批次。'))
     }
-    const source = await downloadPackingListBatchSourceAsBase64(batch)
+    const source = await downloadPackingListDispatchSourceAsBase64(batch)
     fileName = source.fileName
     fileBase64 = source.fileBase64
   } else {
     if (!input.file) {
       throw new Error(text('请先选择自动下载箱单 Excel。'))
     }
-    batch = await createPackingListAutoDownloadBatch({
+    batch = await createPackingListDispatchBatch({
       runId: input.runRecord?.runId || '',
       batchName: input.file.name,
       sourceFile: input.file,
@@ -1502,7 +1504,7 @@ async function preparePackingListBatchContext(input: {
     fileName = input.file.name
   }
 
-  const attempt = await createPackingListAutoDownloadAttempt(batch.batchId, {
+  const attempt = await createPackingListDispatchAttempt(batch.batchId, {
     runId: input.runRecord?.runId || '',
     mode: input.resumeMode,
   })
@@ -1647,7 +1649,7 @@ async function reconcilePendingRunRecordFromHealth(health: LocalExecutorHealth |
       await finishRunRecordFromExecutor(dangling.runId, completedRun)
     }
   } catch (error) {
-    await recordWebAutomationEvent('packing-list-auto-download-run-record-reconcile-failure', {
+    await recordWebAutomationEvent('packing-list-dispatch-automation-run-record-reconcile-failure', {
       error: readErrorMessage(error, 'reconcile run failed'),
     })
   } finally {
@@ -1673,17 +1675,17 @@ function collectResultFiles(payload: PackingListExecutorPayload | LocalExecutorR
   const urls = getExecutorArtifactDownloadUrls(payload)
   if (!urls) return []
   return [
-    buildRunFileInput(urls.resultExcelUrl, 'result_excel', 'packing-list-auto-download-result.xlsx'),
-    buildRunFileInput(urls.resultJsonUrl, 'result_json', 'packing-list-auto-download-result.json'),
+    buildRunFileInput(urls.resultExcelUrl, 'result_excel', 'packing-list-dispatch-automation-result.xlsx'),
+    buildRunFileInput(urls.resultJsonUrl, 'result_json', 'packing-list-dispatch-automation-result.json'),
     buildRunFileInput(
       urls.failedPackingListExcelUrl || urls.failedPoExcelUrl || urls.failedRowsExcelUrl,
       'failed_rows_excel',
-      'packing-list-auto-download-failed-rows.xlsx',
+      'packing-list-dispatch-automation-failed-rows.xlsx',
     ),
     buildRunFileInput(
       urls.failedPackingListJsonUrl || urls.failedPoJsonUrl || urls.failedRowsJsonUrl,
       'failed_rows_json',
-      'packing-list-auto-download-failed-rows.json',
+      'packing-list-dispatch-automation-failed-rows.json',
     ),
   ].filter((item): item is AutomationRunFileInput => Boolean(item))
 }
@@ -1723,8 +1725,8 @@ function isPackingListExecutorRun(run: LocalExecutorRun): boolean {
   const action = String(run.action || '').trim()
   const inputMode = String(run.inputMode || '').trim()
   const automationId = String(run.automationId || '').trim()
-  return action === 'run-packing-list-auto-download-file'
-    || inputMode === 'packing-list-auto-download'
+  return action === 'run-packing-list-dispatch-automation-file'
+    || inputMode === 'packing-list-dispatch-automation'
     || automationId === ENTRY_ID
 }
 

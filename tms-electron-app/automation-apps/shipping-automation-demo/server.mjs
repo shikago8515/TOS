@@ -2950,27 +2950,37 @@ async function runShippingWorkflow(credentials, runContext) {
             `PO No ${String(poRow?.poNo || "").trim()}: browser page became unavailable during Shipment Scan.`,
           );
           const failureReason = normalizedError.message;
+          const businessDataEmpty = isBusinessDataEmptyError(normalizedError);
           poResults.push({
             ...poRow,
             ok: false,
+            skipped: businessDataEmpty,
+            outcome: businessDataEmpty ? "business-data-empty" : "failed",
             error: failureReason,
             errorCode: normalizedError.code || "",
             failedStep: classifyPoFailureStep(failureReason),
             cartonRangeCheck: buildCartonRangeCheckForFailure(poRow, failureReason),
           });
-          log("Shipment PO failed; recorded and continuing.", {
+          log(businessDataEmpty
+            ? "Shipment PO returned no business data; skipped and continuing."
+            : "Shipment PO failed; recorded and continuing.", {
             poNo: String(poRow?.poNo || "").trim(),
             error: failureReason,
             nextPoNo: String(nextPoRow?.poNo || "").trim(),
           });
-          await showRunBadge(`Shipment Scan PO ${String(poRow?.poNo || "").trim()} 失败，已记录`, {
-            phase: normalizedError.code === BUSINESS_DATA_EMPTY_CODE ? "business-empty" : "failed",
-            currentCount: index + 1,
-            totalCount: poRows.length,
-            poNo: String(poRow?.poNo || "").trim(),
-            changeEquipmentId: String(poRow?.changeEquipmentId || "").trim(),
-            failedStep: classifyPoFailureStep(failureReason),
-          });
+          await showRunBadge(
+            businessDataEmpty
+              ? `Shipment Scan PO ${String(poRow?.poNo || "").trim()} 业务数据为空，已跳过并继续下一个 PO`
+              : `Shipment Scan PO ${String(poRow?.poNo || "").trim()} 失败，已记录`,
+            {
+              phase: businessDataEmpty ? "business-empty" : "failed",
+              currentCount: index + 1,
+              totalCount: poRows.length,
+              poNo: String(poRow?.poNo || "").trim(),
+              changeEquipmentId: String(poRow?.changeEquipmentId || "").trim(),
+              failedStep: classifyPoFailureStep(failureReason),
+            },
+          );
           if (hasPageLifecycleEnded(page, lifecycle) || isClosedTargetError(error)) {
             throw normalizedError;
           }
@@ -2980,11 +2990,13 @@ async function runShippingWorkflow(credentials, runContext) {
         }
       }
 
-      createShipmentBatches = collectCreateShipmentBatches(poRows);
+      const createShipmentSourceRows = poResults.filter((item) => !isBusinessDataEmptyResult(item));
+      createShipmentBatches = collectCreateShipmentBatches(createShipmentSourceRows);
       createShipmentBatches.forEach((batch) => {
         batch.fillOriginDeclaration = fillOriginDeclaration;
         batch.downloadPreviewPdf = downloadPreviewPdf;
         batch.previewPdfDownloadDirectory = previewPdfDownloadDirectory;
+        batch.preferDirectPreviewPdfRequest = Boolean(downloadPreviewPdf);
       });
       createShipmentEquipmentIds = createShipmentBatches.map((batch) => batch.changeEquipmentId);
       if (createShipmentBatches.length > 0) {
@@ -2995,14 +3007,16 @@ async function runShippingWorkflow(credentials, runContext) {
             0,
           ),
           successfulPoCount: poResults.filter((item) => item?.ok).length,
-          failedPoCount: poResults.filter((item) => !item?.ok).length,
+          failedPoCount: poResults.filter((item) => !item?.ok && !isBusinessDataEmptyResult(item)).length,
+          businessDataEmptyPoCount: countBusinessDataEmptyResults(poResults),
           equipmentIds: createShipmentEquipmentIds,
         });
       } else {
         log("Skipping Create Shipment because workbook rows did not produce any eligible target pairs.", {
           totalPoCount: poRows.length,
           successfulPoCount: poResults.filter((item) => item?.ok).length,
-          failedPoCount: poResults.filter((item) => !item?.ok).length,
+          failedPoCount: poResults.filter((item) => !item?.ok && !isBusinessDataEmptyResult(item)).length,
+          businessDataEmptyPoCount: countBusinessDataEmptyResults(poResults),
         });
       }
 
@@ -3018,7 +3032,16 @@ async function runShippingWorkflow(credentials, runContext) {
             changeEquipmentId,
             poNos: createShipmentBatch.poNos,
           });
-          const createShipmentResult = await processCreateShipmentEquipmentId(page, createShipmentBatch);
+          const createShipmentResult = await processCreateShipmentEquipmentId(page, createShipmentBatch, {
+            onPreviewPdfProgress: (message, details = {}) => showRunBadge(message, {
+              ...details,
+              phase: "preview-pdf-download",
+              currentCount: batchIndex + 1,
+              totalCount: createShipmentBatches.length,
+              changeEquipmentId,
+              poNos: createShipmentBatch.poNos,
+            }),
+          });
           const createShipmentOk = createShipmentResult?.ok !== false;
           const createShipmentError = String(createShipmentResult?.error || "").trim();
           createShipmentResults.push({
@@ -3103,16 +3126,17 @@ async function runShippingWorkflow(credentials, runContext) {
     await showRunBadge("Shipping 自动化已完成，正在生成运行结果", {
       phase: "complete",
       completedCount: poResults.filter((item) => item.ok).length,
-      failedCount: poResults.filter((item) => !item.ok).length,
+      failedCount: poResults.filter((item) => !item.ok && !isBusinessDataEmptyResult(item)).length,
+      skippedCount: countBusinessDataEmptyResults(poResults),
       totalCount: poRows.length || shipping2BulkRows.length,
     });
     await page.screenshot({ path: latestScreenshotPath, fullPage: true });
 
-    const failedPoCount = poResults.filter((item) => !item.ok).length;
     const completedPoCount = poResults.filter((item) => item.ok).length;
+    const businessDataEmptyPoCount = countBusinessDataEmptyResults(poResults);
+    const failedPoCount = poResults.filter((item) => !item.ok && !isBusinessDataEmptyResult(item)).length;
     const failedCreateShipmentCount = createShipmentResults.filter((item) => !item.ok).length;
     const completedCreateShipmentCount = createShipmentResults.filter((item) => item.ok).length;
-    const businessDataEmptyPoCount = countBusinessDataEmptyResults(poResults);
     const businessDataEmptyCreateShipmentCount = countBusinessDataEmptyResults(createShipmentResults);
     const cartonRangeSummary = summarizeCartonRangeChecks(poResults);
     const previewPdfDownloads = collectCreateShipmentPreviewPdfDownloads(createShipmentResults);
@@ -3182,6 +3206,7 @@ async function runShippingWorkflow(credentials, runContext) {
           totalPoCount: poRows.length,
           completedPoCount,
           failedPoCount,
+          businessDataEmptyPoCount,
           poResults,
           totalCreateShipmentCount: createShipmentEquipmentIds.length,
           completedCreateShipmentCount,
@@ -3233,10 +3258,11 @@ async function runShippingWorkflow(credentials, runContext) {
     }
 
     const completedPoCount = poResults.filter((item) => item.ok).length;
-    const failedPoCount = Math.max(
-      poRows.length - completedPoCount,
-      poResults.filter((item) => !item.ok).length,
-    );
+    const recordedFailedPoCount = poResults
+      .filter((item) => !item.ok && !isBusinessDataEmptyResult(item))
+      .length;
+    const unprocessedPoCount = Math.max(0, poRows.length - poResults.length);
+    const failedPoCount = recordedFailedPoCount + unprocessedPoCount;
     const completedCreateShipmentCount = createShipmentResults.filter((item) => item.ok).length;
     const failedCreateShipmentCount = Math.max(
       createShipmentEquipmentIds.length - completedCreateShipmentCount,
@@ -3319,6 +3345,7 @@ async function runShippingWorkflow(credentials, runContext) {
           totalPoCount: poRows.length,
           completedPoCount,
           failedPoCount,
+          businessDataEmptyPoCount,
           poResults,
           totalCreateShipmentCount: createShipmentEquipmentIds.length,
           completedCreateShipmentCount,
@@ -4078,6 +4105,7 @@ async function processShipmentPoRow(page, poRow, shipmentScanAction, options = {
       lastError = error;
       const canRetry = attempt < maxAttempts
         && isRetryableShipmentPoStage(stage)
+        && !isBusinessDataEmptyError(error)
         && !isClosedTargetError(error);
       log("Shipment Scan PO attempt failed.", {
         poNo: normalizedPoNo,
@@ -5205,7 +5233,7 @@ async function getVisibleEquipmentUpdateSuccessText(page) {
   }).catch(() => "");
 }
 
-async function processCreateShipmentEquipmentId(page, createShipmentBatch) {
+async function processCreateShipmentEquipmentId(page, createShipmentBatch, options = {}) {
   const normalizedChangeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
   const targetPairs = Array.isArray(createShipmentBatch?.targetPairs)
     ? createShipmentBatch.targetPairs
@@ -5274,7 +5302,9 @@ async function processCreateShipmentEquipmentId(page, createShipmentBatch) {
   });
   let previewPdfDownloadResult;
   if (previewStage.ok) {
-    previewPdfDownloadResult = await downloadCreateShipmentPreviewPdfSafely(page, createShipmentBatch);
+    previewPdfDownloadResult = await downloadCreateShipmentPreviewPdfSafely(page, createShipmentBatch, {
+      onProgress: options?.onPreviewPdfProgress,
+    });
     if (createShipmentBatch?.downloadPreviewPdf && !previewPdfDownloadResult?.ok) {
       stageResults.push({
         stage: "preview-pdf-download",
@@ -5324,7 +5354,7 @@ async function processCreateShipmentEquipmentId(page, createShipmentBatch) {
   };
 }
 
-async function downloadCreateShipmentPreviewPdfSafely(page, createShipmentBatch) {
+async function downloadCreateShipmentPreviewPdfSafely(page, createShipmentBatch, options = {}) {
   const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
   const maxAttempts = Math.max(
     1,
@@ -5346,7 +5376,23 @@ async function downloadCreateShipmentPreviewPdfSafely(page, createShipmentBatch)
         });
       }
 
-      return await downloadCreateShipmentPreviewPdf(page, createShipmentBatch, { attempt });
+      await notifyCreateShipmentPreviewPdfProgress(
+        options,
+        createShipmentBatch?.preferDirectPreviewPdfRequest
+          ? `\u6b63\u5728\u4e0b\u8f7d Preview PDF\uff08\u76f4\u63a5\u8bf7\u6c42\uff0c${attempt}/${maxAttempts}\uff09`
+          : `\u6b63\u5728\u4e0b\u8f7d Preview PDF\uff08View PDF\uff0c${attempt}/${maxAttempts}\uff09`,
+        { attempt, maxAttempts },
+      );
+      const result = await downloadCreateShipmentPreviewPdf(page, createShipmentBatch, {
+        attempt,
+        onProgress: options?.onProgress,
+      });
+      await notifyCreateShipmentPreviewPdfProgress(
+        options,
+        `Preview PDF \u4e0b\u8f7d\u6210\u529f\uff1a${String(result?.fileName || "PDF")}`,
+        { attempt, maxAttempts },
+      );
+      return result;
     } catch (error) {
       lastError = error;
       const message = error instanceof Error ? error.message : String(error || "Preview PDF 下载失败。");
@@ -5359,6 +5405,11 @@ async function downloadCreateShipmentPreviewPdfSafely(page, createShipmentBatch)
         error: message,
       });
       if (attempt < maxAttempts) {
+        await notifyCreateShipmentPreviewPdfProgress(
+          options,
+          `Preview PDF \u4e0b\u8f7d\u5931\u8d25\uff0c\u6b63\u5728\u91cd\u8bd5\uff08${attempt + 1}/${maxAttempts}\uff09`,
+          { attempt: attempt + 1, maxAttempts },
+        );
         await page.waitForTimeout(Math.min(2500, 700 * attempt)).catch(() => {});
       }
     }
@@ -5373,6 +5424,11 @@ async function downloadCreateShipmentPreviewPdfSafely(page, createShipmentBatch)
       attempts: maxAttempts,
       error: message,
     });
+    await notifyCreateShipmentPreviewPdfProgress(
+      options,
+      `Preview PDF \u4e0b\u8f7d\u5931\u8d25\uff1a${message}`,
+      { attempt: maxAttempts, maxAttempts },
+    );
     return {
       enabled: Boolean(createShipmentBatch?.downloadPreviewPdf),
       ok: false,
@@ -5386,6 +5442,13 @@ async function downloadCreateShipmentPreviewPdfSafely(page, createShipmentBatch)
       size: 0,
     };
   }
+}
+
+async function notifyCreateShipmentPreviewPdfProgress(options, message, details = {}) {
+  if (typeof options?.onProgress !== "function") {
+    return;
+  }
+  await Promise.resolve(options.onProgress(message, details)).catch(() => {});
 }
 
 async function openCreateShipmentDialog(page) {
@@ -7163,21 +7226,58 @@ async function downloadCreateShipmentPreviewPdf(page, createShipmentBatch, optio
 
   try {
     let result = null;
-    let toolbarError = null;
-    try {
-      result = await downloadCreateShipmentPreviewPdfFromToolbar(page, createShipmentBatch, {
+    if (createShipmentBatch?.preferDirectPreviewPdfRequest && initialPdfInfo?.pdfUrl) {
+      result = await fetchAndSaveCreateShipmentPreviewPdf({
+        context: page.context(),
         fileName,
         filePath,
+        pdfUrl: initialPdfInfo.pdfUrl,
+        referer: safePageUrl(page),
         downloadAttempt,
+        fetchAttempts: 1,
+        requestTimeoutMs: 15000,
+        source: "preview-page-direct-request",
+      }).catch(async (error) => {
+        log("Create Shipment direct Preview PDF request failed; falling back to View PDF.", {
+          changeEquipmentId,
+          poNos: createShipmentBatch?.poNos || [],
+          attempt: downloadAttempt,
+          pdfUrl: initialPdfInfo.pdfUrl,
+          error: error instanceof Error ? error.message : String(error || ""),
+        });
+        await notifyCreateShipmentPreviewPdfProgress(
+          options,
+          "\u76f4\u63a5\u8bf7\u6c42\u672a\u6210\u529f\uff0c\u6b63\u5728\u4f7f\u7528 View PDF \u5907\u7528\u65b9\u5f0f",
+          { attempt: downloadAttempt },
+        );
+        return null;
       });
-    } catch (error) {
-      toolbarError = error;
-      log("Create Shipment Preview Print/PDF menu download failed; checking iframe fallback.", {
-        changeEquipmentId,
-        poNos: createShipmentBatch?.poNos || [],
-        attempt: downloadAttempt,
-        error: error instanceof Error ? error.message : String(error || ""),
-      });
+    }
+
+    let toolbarError = null;
+    if (!result) {
+      if (createShipmentBatch?.preferDirectPreviewPdfRequest && !initialPdfInfo?.pdfUrl) {
+        await notifyCreateShipmentPreviewPdfProgress(
+          options,
+          "\u672a\u8bc6\u522b\u5230 PDF \u5730\u5740\uff0c\u6b63\u5728\u4f7f\u7528 View PDF \u5907\u7528\u65b9\u5f0f",
+          { attempt: downloadAttempt },
+        );
+      }
+      try {
+        result = await downloadCreateShipmentPreviewPdfFromToolbar(page, createShipmentBatch, {
+          fileName,
+          filePath,
+          downloadAttempt,
+        });
+      } catch (error) {
+        toolbarError = error;
+        log("Create Shipment Preview Print/PDF menu download failed; checking iframe fallback.", {
+          changeEquipmentId,
+          poNos: createShipmentBatch?.poNos || [],
+          attempt: downloadAttempt,
+          error: error instanceof Error ? error.message : String(error || ""),
+        });
+      }
     }
 
     if (!result) {
@@ -8018,6 +8118,7 @@ async function fetchAndSaveCreateShipmentPreviewPdf(options) {
     referer = "",
     downloadAttempt = 1,
     fetchAttempts = CREATE_SHIPMENT_PREVIEW_PDF_FETCH_ATTEMPTS,
+    requestTimeoutMs = XINLONGTAI_PREVIEW_PDF_WAIT_MS,
     source = "preview-iframe-request",
   } = options;
   const maxFetchAttempts = Math.max(1, Number(fetchAttempts || 1));
@@ -8030,7 +8131,7 @@ async function fetchAndSaveCreateShipmentPreviewPdf(options) {
           Accept: "application/pdf,application/octet-stream,*/*",
           ...(referer ? { Referer: referer } : {}),
         },
-        timeout: XINLONGTAI_PREVIEW_PDF_WAIT_MS,
+        timeout: Math.max(1000, Number(requestTimeoutMs || XINLONGTAI_PREVIEW_PDF_WAIT_MS)),
       });
       const buffer = await response.body();
       if (!response.ok() || !isPdfBuffer(buffer)) {
@@ -8432,6 +8533,12 @@ function createBusinessDataEmptyError(message, metadata = {}) {
     state,
   };
   return error;
+}
+
+function isBusinessDataEmptyError(error) {
+  return Boolean(error?.businessDataEmpty)
+    || String(error?.code || "") === BUSINESS_DATA_EMPTY_CODE
+    || isBusinessDataEmptyReason(error instanceof Error ? error.message : error);
 }
 
 function buildShipmentBusinessDataEmptyError(poNo, state, reason) {
@@ -9615,7 +9722,7 @@ function extractFailedPoRows(result, poRows) {
   return poRows
     .filter((row) => {
       const resultRow = resultByRowIndex.get(row.rowIndex);
-      return !resultRow || !resultRow.ok;
+      return !resultRow || (!resultRow.ok && !isBusinessDataEmptyResult(resultRow));
     })
     .map((row) => {
       const resultRow = resultByRowIndex.get(row.rowIndex);
@@ -9735,6 +9842,7 @@ function buildPoResultWorkbookRows(result, poRows) {
 
   return poRows.map((row) => {
     const resultRow = resultByRowIndex.get(row.rowIndex);
+    const businessDataEmpty = isBusinessDataEmptyResult(resultRow);
     const failureReason = resultRow?.ok
       ? ""
       : resultRow?.error || result?.message || "Shipment PO row was not completed.";
@@ -9744,6 +9852,12 @@ function buildPoResultWorkbookRows(result, poRows) {
       changeEquipmentId: row.changeEquipmentId || "",
       excelCartons: row.cartons ?? "",
       ok: Boolean(resultRow?.ok),
+      skipped: businessDataEmpty,
+      processingStatus: resultRow?.ok
+        ? "成功"
+        : businessDataEmpty
+          ? "业务数据为空（已跳过）"
+          : "失败",
       changeEquipmentApplyStatus: String(resultRow?.changeEquipmentApplyStatus || ""),
       cartonRangeMatched: formatCartonRangeMatchedValue(resultRow?.cartonRangeCheck),
       cartonRangeReason: String(resultRow?.cartonRangeCheck?.reason || ""),
@@ -9793,6 +9907,7 @@ function buildCartonRangeCheckWorkbookRows(result, poRows) {
 
   return (Array.isArray(poRows) ? poRows : []).map((row) => {
     const resultRow = resultByRowIndex.get(row.rowIndex);
+    const businessDataEmpty = isBusinessDataEmptyResult(resultRow);
     const check = resultRow?.cartonRangeCheck || buildCartonRangeCheckForFailure(
       row,
       resultRow?.error || result?.message || "",
@@ -9819,7 +9934,11 @@ function buildCartonRangeCheckWorkbookRows(result, poRows) {
       "提示": String(check?.warning || ""),
       "浏览器结果行数": Number(check?.rowCount || 0),
       "匹配PO行数": Number(check?.matchedPoRowCount || 0),
-      "Shipment处理结果": resultRow?.ok ? "成功" : "失败",
+      "Shipment处理结果": resultRow?.ok
+        ? "成功"
+        : businessDataEmpty
+          ? "业务数据为空（已跳过）"
+          : "失败",
       "Shipment失败原因": resultRow?.ok ? "" : String(resultRow?.error || result?.message || ""),
       "QTY": readOriginalRowValue(originalRow, ["QTY", "Qty", "qty"]),
       "PODD DATE": readOriginalRowValue(originalRow, ["PODD DATE", "PODD Date", "PODD"]),
@@ -9941,6 +10060,7 @@ function formatShippingAutomationResultMessage(options = {}) {
   const totalPoCount = Number(options?.totalPoCount || 0);
   const completedPoCount = Number(options?.completedPoCount || 0);
   const failedPoCount = Number(options?.failedPoCount || 0);
+  const businessDataEmptyPoCount = Number(options?.businessDataEmptyPoCount || 0);
   const totalCreateShipmentCount = Number(options?.totalCreateShipmentCount || 0);
   const completedCreateShipmentCount = Number(options?.completedCreateShipmentCount || 0);
   const failedCreateShipmentCount = Number(options?.failedCreateShipmentCount || 0);
@@ -9948,6 +10068,9 @@ function formatShippingAutomationResultMessage(options = {}) {
   const summaryParts = [
     formatShippingStageSummary("Shipment Scan", completedPoCount, totalPoCount, failedPoCount, "PO"),
   ];
+  if (businessDataEmptyPoCount > 0) {
+    summaryParts.push(`业务数据为空：已跳过 ${businessDataEmptyPoCount} 个 PO，并继续查询后续 PO`);
+  }
 
   if (totalCreateShipmentCount > 0 || completedCreateShipmentCount > 0 || failedCreateShipmentCount > 0) {
     summaryParts.push(formatShippingStageSummary(
@@ -9999,7 +10122,7 @@ function formatShippingStageSummary(label, completedCount, totalCount, failedCou
 function collectShippingFailureDetails(poResults, createShipmentResults, fallbackFailureMessage, limit = 4) {
   const details = [];
   for (const item of Array.isArray(poResults) ? poResults : []) {
-    if (item?.ok || details.length >= limit) {
+    if (item?.ok || isBusinessDataEmptyResult(item) || details.length >= limit) {
       continue;
     }
     details.push(formatShippingFailureDetail("po", item));
@@ -10022,7 +10145,7 @@ function collectShippingFailureDetails(poResults, createShipmentResults, fallbac
 
 function countShippingFailureResultItems(poResults, createShipmentResults) {
   const failedPoCount = (Array.isArray(poResults) ? poResults : [])
-    .filter((item) => item && !item.ok).length;
+    .filter((item) => item && !item.ok && !isBusinessDataEmptyResult(item)).length;
   const failedCreateShipmentCount = (Array.isArray(createShipmentResults) ? createShipmentResults : [])
     .filter((item) => item && !item.ok).length;
   return failedPoCount + failedCreateShipmentCount;
@@ -10883,6 +11006,7 @@ function resolveAutomationPhaseProgress(phase) {
     shipping: 50,
     "shipment-scan-po": 58,
     "create-shipment": 86,
+    "preview-pdf-download": 96,
     complete: 100,
     failed: 100,
     error: 100,

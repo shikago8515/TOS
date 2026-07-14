@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "helper-v1.0.0-beta.3.55-all-hotfixes",
+    "version": "1.0.0-beta.3.55",
+    "releaseDate": "2026-07-14",
+    "category": "improved",
+    "pageName": "系统设置",
+    "pagePath": "/system-settings",
+    "title": "小助手 3.55 汇总全部自动化热补丁",
+    "description": "完整离线小助手整合 Shipping 3.59、Dispatch 3.58 与 Ticket 3.57：万代、新龙泰和样品自动化的 Preview PDF 优先使用登录态直接请求并在浏览器左上角显示下载进度；VENT 与新龙泰遇到 Shipment Scan 业务数据为空时跳过当前 PO、继续后续查询且不判定整批失败；同时包含 Ticket Chrome 执行、Shipping2 稳定性修复、独立样品/Dispatch 模块与归档存储。"
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.54",
     "version": "1.0.0-beta.3.54",
     "releaseDate": "2026-07-13",

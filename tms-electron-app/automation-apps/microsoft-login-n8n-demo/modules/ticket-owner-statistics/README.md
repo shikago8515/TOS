@@ -12,7 +12,8 @@ Executor route:
 
 Boundary:
 
-- Reuses the Microsoft / SAP BTP credential panel and visible local Playwright executor.
+- Reuses the Microsoft / SAP BTP credential panel and launches a visible local Google Chrome through Playwright.
+- Its Chrome policy is module-local; the shared executor browser channel and other automations remain unchanged.
 - Does not require an input Excel workbook. Excel is the output artifact.
 - Owns SAP BTP Task Center collection and `Ticket ownership.xlsx` generation.
 - Optional lookup workbooks can enrich fields that are not available in the browser page:
@@ -20,7 +21,7 @@ Boundary:
 
 Workflow:
 
-1. Log in to Microsoft / SAP BTP.
+1. Open Google Chrome and log in to Microsoft / SAP BTP.
 2. Open Task Center and record the Task Center request traffic.
 3. In Task Type, select every option except `Initiate Cancellation Request`, then click `Go`.
 4. Prefer visible browser detail pages, then use request/OData fallbacks where useful.
@@ -50,6 +51,7 @@ Output columns:
 Files:
 
 - `index.mjs`: module definition and route handler factory.
+- `browser-policy.mjs`: module-only Google Chrome launch policy and run metadata.
 - `workflow.mjs`: login handoff, collection, and artifact orchestration.
 - `request-first.mjs`: Task Center request recorder and request-response field extraction.
 - `task-center-page.mjs`: SAP BTP Task Center browser operations.
