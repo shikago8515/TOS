@@ -74,6 +74,8 @@ class TmsFinanceWorkSalesModule:
     """从 iPlex BULK Sales 导出表重建 TURNOVER 的 Turnover Details 明细。"""
 
     DETAIL_SHEET_NAME = "Turnover Details"
+    SALES_DETAIL_SHEET_NAME = "Sales Details"
+    PURCHASE_DETAIL_SHEET_NAME = "Purchase Details"
     SALES_SECTION = "sales"
     PURCHASE_SECTION = "purchase"
     OUTPUT_PREFIX = "tms_finance_work_sales"
@@ -106,13 +108,21 @@ class TmsFinanceWorkSalesModule:
 
         workbook = openpyxl.load_workbook(turnover_path, data_only=False)
         try:
-            if self.DETAIL_SHEET_NAME not in workbook.sheetnames:
-                raise ValueError("TURNOVER 文件缺少 Turnover Details Sheet")
-            ws = workbook[self.DETAIL_SHEET_NAME]
-            cleared_sales_count, cleared_purchase_count = self._rebuild_turnover_details(
-                ws,
-                source_rows,
-            )
+            if self._has_split_turnover_template(workbook):
+                cleared_sales_count, cleared_purchase_count = (
+                    self._rebuild_split_turnover_details(
+                        workbook,
+                        source_rows,
+                    )
+                )
+            elif self.DETAIL_SHEET_NAME in workbook.sheetnames:
+                ws = workbook[self.DETAIL_SHEET_NAME]
+                cleared_sales_count, cleared_purchase_count = self._rebuild_turnover_details(
+                    ws,
+                    source_rows,
+                )
+            else:
+                raise ValueError("TURNOVER 文件缺少 Turnover Details 或 Sales/Purchase Details Sheet")
 
             output_filename = f"{self.OUTPUT_PREFIX}_{uuid4().hex}.xlsx"
             output_path = os.path.join(output_root, output_filename)
@@ -339,7 +349,7 @@ class TmsFinanceWorkSalesModule:
                 amount_aliases,
             ),
             merchandiser=self._required_column(header_map, ["MERCH", "MERCHANDISER"]),
-            handover_date=self._required_column(header_map, ["HANDOVER DATE"]),
+            handover_date=self._required_column(header_map, ["HANDOVER DATE", "PODD"]),
             invoice=self._required_column(header_map, ["SALES INVOICE NUMBER", "INVOICE NUMBER"]),
         )
 
@@ -509,6 +519,57 @@ class TmsFinanceWorkSalesModule:
         )
         self._write_purchase_block(ws, purchase_header_row + 1, source_rows, purchase_columns)
         return cleared_sales_count, cleared_purchase_count
+
+    def _has_split_turnover_template(self, workbook: openpyxl.Workbook) -> bool:
+        return (
+            self.SALES_DETAIL_SHEET_NAME in workbook.sheetnames
+            and self.PURCHASE_DETAIL_SHEET_NAME in workbook.sheetnames
+        )
+
+    def _rebuild_split_turnover_details(
+        self,
+        workbook: openpyxl.Workbook,
+        source_rows: List[BulkSalesRow],
+    ) -> Tuple[int, int]:
+        sales_ws = workbook[self.SALES_DETAIL_SHEET_NAME]
+        purchase_ws = workbook[self.PURCHASE_DETAIL_SHEET_NAME]
+
+        sales_columns = self._build_turnover_columns(sales_ws, 2, self.SALES_SECTION)
+        purchase_columns = self._build_turnover_columns(
+            purchase_ws,
+            2,
+            self.PURCHASE_SECTION,
+        )
+        cleared_sales_count = self._count_existing_detail_rows(
+            sales_ws,
+            3,
+            sales_ws.max_row,
+            sales_columns,
+        )
+        cleared_purchase_count = self._count_existing_detail_rows(
+            purchase_ws,
+            3,
+            purchase_ws.max_row,
+            purchase_columns,
+        )
+
+        # 新版模板把 Sales/Purchase 拆到两个 Sheet，B1 是月份标识；只清理明细区，保留表头和月份。
+        self._clear_split_detail_rows(sales_ws)
+        self._clear_split_detail_rows(purchase_ws)
+
+        sales_columns = self._build_turnover_columns(sales_ws, 2, self.SALES_SECTION)
+        purchase_columns = self._build_turnover_columns(
+            purchase_ws,
+            2,
+            self.PURCHASE_SECTION,
+        )
+        self._write_sales_block(sales_ws, 3, source_rows, sales_columns)
+        self._write_purchase_block(purchase_ws, 3, source_rows, purchase_columns)
+        return cleared_sales_count, cleared_purchase_count
+
+    def _clear_split_detail_rows(self, ws: Worksheet) -> None:
+        if ws.max_row >= 3:
+            ws.delete_rows(3, ws.max_row - 2)
 
     def _find_purchase_title_row(self, ws: Worksheet, purchase_header_row: int) -> int:
         for row in range(purchase_header_row - 1, 0, -1):

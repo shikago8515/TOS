@@ -604,7 +604,7 @@ FastAPI 在 `tms-backend/main.py:109-132` 统一挂载路由；`/` 与 `/health`
 **规则**
 
 1. 读取 Invoice、Style、Buyer/Factory Unit Price、Shipment Quantity、Sales Net、Purchase Amount、Handover Date，跳过无 Invoice 或 Style。
-2. 目标必须有 `Turnover Details` 和 Sales/Purchase 两段表头。
+2. 目标支持旧版单 Sheet `Turnover Details`，也支持新版 `Sales Details` / `Purchase Details` 双 Sheet 模板；新版模板 B1 月份只作为模板标识保留，不参与来源行筛选。
 3. 不是增量追加：先清理旧明细，再为每条来源同时重建 Sales 和 Purchase，并重设小计公式。
 4. Sales 主要公式：`E=C×D`、`F=0.483581×D`、`H=E+F+G`、`I=H×13%`、`J=H+I`、`K=J`、`N=J-L`。
 5. Purchase 主要公式：`E=C×D`、`G=E×13%`、`I=E+G+F`、`J=L+G`、`M=E-L`。
