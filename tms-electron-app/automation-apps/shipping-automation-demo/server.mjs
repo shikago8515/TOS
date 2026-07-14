@@ -91,6 +91,7 @@ const sharedExecutorRoot = resolveSharedExecutorRoot();
 const sharedPackageJson = path.join(sharedExecutorRoot, "package.json");
 const requireShared = createRequire(sharedPackageJson);
 const { chromium, firefox, webkit } = requireShared("playwright");
+const exceljs = requireShared("exceljs");
 const xlsx = requireShared("xlsx");
 const executorVersion = await resolveExecutorVersion();
 let inforNexusNativeHostRegistrationState = null;
@@ -218,6 +219,7 @@ const xoTcInvAutomation = createXoTcInvAutomation({
   browserEngines,
   buildVisibleBrowserLaunchOptions,
   config,
+  exceljs,
   ensureLoggedIn,
   log,
   normalizeUploadFileName,

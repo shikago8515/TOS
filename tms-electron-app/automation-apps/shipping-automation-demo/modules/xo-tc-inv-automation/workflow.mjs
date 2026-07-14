@@ -18,6 +18,7 @@ const ZEQS_ADJUSTMENT_ROW_INDEX = 2;
 const ZEQS_CHARGE_CODE = "ZEQS";
 const PREVIEW_STEP_LINK_SELECTOR = 'a[href*="jumpToStep"][href*="Review"]';
 const PREVIEW_VALIDATE_BUTTON_SELECTOR = 'input[type="button"][value="Validate"], input.styledActionButton[value="Validate"], input[onclick*="submitUserAction"][onclick*="validate"]';
+const PREVIEW_APPROVE_BUTTON_SELECTOR = 'input[type="button"][value="Approve"], input[type="submit"][value="Approve"], input.styledActionButton[value="Approve"]';
 const INVOICE_RESULT_WAIT_MS = 7000;
 const PAGE_NETWORK_IDLE_WAIT_MS = 2500;
 const PAGE_SETTLE_EXTRA_WAIT_MS = 250;
@@ -320,6 +321,15 @@ export async function runTcInvInvoiceSearchWorkflow(options) {
         });
       } catch (invoiceError) {
         const invoiceErrorMessage = invoiceError instanceof Error ? invoiceError.message : String(invoiceError || "");
+        const validateResultFromError = invoiceError && typeof invoiceError === "object"
+          ? invoiceError.tcInvValidateResult
+          : null;
+        if (validateResultFromError) {
+          previewResult = {
+            ...previewResult,
+            validateResult: validateResultFromError,
+          };
+        }
         if (
           downloadPreviewPdf
           && previewResult?.opened
@@ -1176,7 +1186,9 @@ async function openPreviewStep(page, config, log, runId, invoiceNumber) {
 }
 
 async function clickPreviewValidateButton(page, config, log, runId, invoiceNumber, options = {}) {
-  const validateButton = await resolvePreviewValidateButton(page, config);
+  const validateAction = await resolvePreviewValidateButton(page, config);
+  const validateButton = validateAction.locator;
+  const validateElement = await describeTcInvActionLocator(validateButton);
   const shouldDownloadPreviewPdf = Boolean(options?.downloadPreviewPdf);
   const previewPdfDownloadDirectory = String(options?.previewPdfDownloadDirectory || "").trim();
   const downloadEventWaitMs = Math.min(config.navigationTimeoutMs, 8000);
@@ -1205,6 +1217,10 @@ async function clickPreviewValidateButton(page, config, log, runId, invoiceNumbe
     invoiceNumber,
     title: await page.title().catch(() => ""),
     url: page.url(),
+    validateAction: {
+      source: validateAction.source,
+      ...validateElement,
+    },
   };
 
   try {
@@ -1221,13 +1237,67 @@ async function clickPreviewValidateButton(page, config, log, runId, invoiceNumbe
       });
     }
 
+    // Approve 只用于结果 Excel；必须在原 PDF 下载完成后读取，且不参与流程成败判断。
+    result.approveResult = await readPreviewApproveAction(page);
+
     log("TC INV Preview Validate clicked.", {
       runId,
       ...result,
     });
     return result;
+  } catch (error) {
+    result.approveResult = await readPreviewApproveAction(page);
+    if (error && typeof error === "object") {
+      error.tcInvValidateResult = result;
+    }
+    throw error;
   } finally {
     await closeOwnedPage(popupPage, page);
+  }
+}
+
+// 单次只读页面元素；任何读取异常都按“未出现”返回，避免影响既有自动化链路。
+export async function readPreviewApproveAction(page) {
+  try {
+    const candidates = [
+      {
+        source: "approve-input",
+        locator: page.locator(PREVIEW_APPROVE_BUTTON_SELECTOR).first(),
+      },
+      {
+        source: "approve-role-button",
+        locator: page.getByRole("button", { name: /^Approve$/i }).first(),
+      },
+      {
+        source: "approve-role-link",
+        locator: page.getByRole("link", { name: /^Approve$/i }).first(),
+      },
+    ];
+
+    for (const candidate of candidates) {
+      if (!await candidate.locator.isVisible().catch(() => false)) {
+        continue;
+      }
+      const element = await describeTcInvActionLocator(candidate.locator);
+      return {
+        becameApprove: true,
+        visible: true,
+        source: candidate.source,
+        ...element,
+      };
+    }
+
+    return {
+      becameApprove: false,
+      visible: false,
+      source: "approve-action-not-visible",
+    };
+  } catch {
+    return {
+      becameApprove: false,
+      visible: false,
+      source: "approve-action-read-failed",
+    };
   }
 }
 
@@ -1601,17 +1671,36 @@ function isPdfBuffer(buffer) {
 
 async function resolvePreviewValidateButton(page, config) {
   const candidates = [
-    page.locator(PREVIEW_VALIDATE_BUTTON_SELECTOR).first(),
-    page.getByRole("button", { name: /^Validate$/i }).first(),
+    {
+      source: "validate-input",
+      locator: page.locator(PREVIEW_VALIDATE_BUTTON_SELECTOR).first(),
+    },
+    {
+      source: "validate-role-button",
+      locator: page.getByRole("button", { name: /^Validate$/i }).first(),
+    },
   ];
 
   for (const candidate of candidates) {
-    if (await isLocatorVisible(candidate, Math.min(config.navigationTimeoutMs, 5000))) {
+    if (await isLocatorVisible(candidate.locator, Math.min(config.navigationTimeoutMs, 5000))) {
       return candidate;
     }
   }
 
   throw new Error("Validate button was not found on the Preview page.");
+}
+
+async function describeTcInvActionLocator(locator) {
+  return locator.evaluate((node) => ({
+    tagName: String(node.tagName || "").toLowerCase(),
+    id: String(node.id || ""),
+    className: String(node.className || ""),
+    name: String(node.getAttribute?.("name") || ""),
+    type: String(node.getAttribute?.("type") || ""),
+    value: String(node.getAttribute?.("value") || ""),
+    text: String(node.textContent || "").replace(/\s+/g, " ").trim(),
+    outerHTML: String(node.outerHTML || "").replace(/\s+/g, " ").slice(0, 240),
+  })).catch(() => ({}));
 }
 
 async function resolvePreviewStepLocator(page, config) {
