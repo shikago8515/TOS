@@ -331,6 +331,29 @@ export async function downloadUrlAsFile(
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), 2500)
 }
 
+export async function requestBackendBlob(
+  path: string,
+  backendTarget: BackendTarget = 'default',
+): Promise<Blob> {
+  const baseUrl = await getBackendBaseUrl(backendTarget, path)
+  let response: Response
+  try {
+    response = await fetch(buildBackendUrl(baseUrl, path), { method: 'GET' })
+  } catch (_error) {
+    throw new Error(backendConnectionErrorMessage)
+  }
+
+  if (!response.ok) {
+    const text = await response.text().catch(() => '')
+    throw new Error(readDownloadResponseMessage(text, {
+      status: response.status,
+      path,
+    }))
+  }
+
+  return response.blob()
+}
+
 export function openUrlAsBrowserDownload(
   url: string,
   fallbackFilename = 'download',
