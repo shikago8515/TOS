@@ -118,14 +118,9 @@ class JasonResultSetExcelModule:
     BULK_ORDER_TYPES = frozenset({"ZGPS", "ZREG"})
     SAMPLE_ORDER_TYPES = frozenset({"ZSAM", "ZSAN", "ZSAP", "ZSAS"})
     BULK_GPS_CUSTOMER_NUMBERS = frozenset({"825066", "825057", "825254"})
-    SAMPLE_GPS_CUSTOMER_NUMBERS = frozenset({"825065", "825067"})
     GPS_CUSTOMER_NUMBERS_BY_ORDER_TYPE = {
         "ZGPS": BULK_GPS_CUSTOMER_NUMBERS,
         "ZREG": BULK_GPS_CUSTOMER_NUMBERS,
-        "ZSAM": SAMPLE_GPS_CUSTOMER_NUMBERS,
-        "ZSAN": SAMPLE_GPS_CUSTOMER_NUMBERS,
-        "ZSAP": SAMPLE_GPS_CUSTOMER_NUMBERS,
-        "ZSAS": SAMPLE_GPS_CUSTOMER_NUMBERS,
     }
     ORDER_TYPE_CODES_BY_FILTER = {
         "bulk": BULK_ORDER_TYPES,
@@ -174,7 +169,7 @@ class JasonResultSetExcelModule:
         "Market PO Number",
         "Gps Customer Number",
         "Assigned Factory",
-        "Bulk Handover Date",
+        "PODD",
         "Price Per Unit",
         "Total Adjustments",
         "Sum of Ordered Quantity",
@@ -415,8 +410,12 @@ class JasonResultSetExcelModule:
         for row in rows:
             if row.order_type not in allowed_order_types:
                 continue
-            # GPS 白名单按源 Order Type 成对生效，避免 sample/bulk 仓库交叉误入。
-            if row.gps_customer_number not in self.GPS_CUSTOMER_NUMBERS_BY_ORDER_TYPE.get(row.order_type, frozenset()):
+            allowed_gps_customer_numbers = self.GPS_CUSTOMER_NUMBERS_BY_ORDER_TYPE.get(row.order_type)
+            # Bulk 继续按业务仓库白名单过滤；Sample 订单不限制 GPS，避免小样仓库被误排除。
+            if (
+                allowed_gps_customer_numbers is not None
+                and row.gps_customer_number not in allowed_gps_customer_numbers
+            ):
                 continue
             if row.shipped_status == "Fully Shipped":
                 continue
@@ -533,6 +532,7 @@ class JasonResultSetExcelModule:
         if target_sheet.max_row >= 3:
             target_sheet.delete_rows(3, target_sheet.max_row - 2)
         self._ensure_target_header_merges(target_sheet)
+        target_sheet.cell(row=1, column=10).value = "PODD"
         self._sync_factory_subheader_fill(target_sheet)
 
         for row_offset, target_row in enumerate(target_rows, start=3):

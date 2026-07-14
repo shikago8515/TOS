@@ -82,7 +82,7 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
                     "Market PO Number",
                     "Gps Customer Number",
                     "Assigned Factory",
-                    "Bulk Handover Date",
+                    "PODD",
                     "Price Per Unit",
                     "Total Adjustments",
                     "Sum of Ordered Quantity",
@@ -90,7 +90,7 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
                 ],
             )
             self.assertEqual(summary_sheet.auto_filter.ref, "A3:K62")
-            self.assertEqual(sheet.cell(row=1, column=10).value, "Bulk Handover Date")
+            self.assertEqual(sheet.cell(row=1, column=10).value, "PODD")
             self.assertEqual(summary_sheet.cell(row=4, column=1).value, "WN000")
             self.assertEqual(summary_sheet.cell(row=4, column=3).value, "0900000000")
             self.assertEqual(summary_sheet.cell(row=4, column=7).value.date().isoformat(), "2026-07-10")
@@ -505,14 +505,29 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
             try:
                 summary_sheet = workbook["Sheet1"]
                 target_sheet = workbook["目标表"]
-                self.assertEqual(result["written_row_count"], 1)
+                self.assertEqual(result["written_row_count"], 3)
                 self.assertEqual(result["order_type_label"], "SAMPLE")
                 self.assertEqual(summary_sheet.cell(row=1, column=2).value, "SAMPLE")
-                self.assertEqual(summary_sheet.cell(row=4, column=1).value, "WN010")
-                self.assertEqual(summary_sheet.cell(row=4, column=5).value, "825065")
-                self.assertEqual(summary_sheet.cell(row=4, column=11).value, "SAMPLE")
-                self.assertEqual(target_sheet.cell(row=3, column=3).value, "WN010")
-                self.assertEqual(target_sheet.cell(row=3, column=8).value, "825065")
+                self.assertEqual(
+                    [summary_sheet.cell(row=row_index, column=1).value for row_index in range(4, 7)],
+                    ["WN010", "WN011", "WN012"],
+                )
+                self.assertEqual(
+                    [summary_sheet.cell(row=row_index, column=5).value for row_index in range(4, 7)],
+                    ["825065", "825066", "825059"],
+                )
+                self.assertEqual(
+                    [summary_sheet.cell(row=row_index, column=11).value for row_index in range(4, 7)],
+                    ["SAMPLE", "SAMPLE", "SAMPLE"],
+                )
+                self.assertEqual(
+                    [target_sheet.cell(row=row_index, column=3).value for row_index in range(3, 6)],
+                    ["WN010", "WN011", "WN012"],
+                )
+                self.assertEqual(
+                    [target_sheet.cell(row=row_index, column=8).value for row_index in range(3, 6)],
+                    ["825065", "825066", "825059"],
+                )
                 self.assertEqual(target_sheet.max_column, 23)
             finally:
                 workbook.close()
@@ -769,18 +784,18 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
             workbook = openpyxl.load_workbook(result["output_path"], data_only=False, keep_links=False)
             try:
                 summary_sheet = workbook["Sheet1"]
-                self.assertEqual(result["written_row_count"], 2)
+                self.assertEqual(result["written_row_count"], 3)
                 self.assertEqual(
-                    [summary_sheet.cell(row=row_index, column=1).value for row_index in range(4, 6)],
-                    ["WN120", "WN121"],
+                    [summary_sheet.cell(row=row_index, column=1).value for row_index in range(4, 7)],
+                    ["WN120", "WN121", "WN123"],
                 )
                 self.assertEqual(
-                    [summary_sheet.cell(row=row_index, column=5).value for row_index in range(4, 6)],
-                    ["825066", "825065"],
+                    [summary_sheet.cell(row=row_index, column=5).value for row_index in range(4, 7)],
+                    ["825066", "825065", "825066"],
                 )
                 self.assertEqual(
-                    [summary_sheet.cell(row=row_index, column=11).value for row_index in range(4, 6)],
-                    ["BULK", "SAMPLE"],
+                    [summary_sheet.cell(row=row_index, column=11).value for row_index in range(4, 7)],
+                    ["BULK", "SAMPLE", "SAMPLE"],
                 )
             finally:
                 workbook.close()
