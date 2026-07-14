@@ -1162,6 +1162,7 @@ const staticTextTranslations: Record<string, string> = {
   '上传 Excel 后按 PO 号查询箱单并发起下载，保存到指定本机目录。':
     'Upload Excel, search packing lists by PO number, start the download, and save files to the selected local folder.',
   'Dispatch 自动化': 'Dispatch Automation',
+  样品: 'Sample',
   '样品自动化': 'Sample Automation',
   'Infor Nexus 样品自动化': 'Infor Nexus Sample Automation',
   '独立执行 Infor Nexus 样品自动化，业务链路沿用现有 Dispatch 执行器。':
