@@ -185,7 +185,7 @@ test('Create Shipment keeps the browser badge populated throughout Preview PDF d
   assert.match(serverSource, /\\u6b63\\u5728\\u4f7f\\u7528 View PDF \\u5907\\u7528\\u65b9\\u5f0f/)
 })
 
-test('VENT and Xinlongtai skip an empty Shipment Scan PO once and continue the batch', () => {
+test('VENT and Xinlongtai skip an empty Shipment Scan retry but still continue all workbook rows into Create Shipment', () => {
   const shipmentPoSection = getFunctionSection(
     'processShipmentPoRow',
     'recoverShipmentPoAttempt',
@@ -194,15 +194,14 @@ test('VENT and Xinlongtai skip an empty Shipment Scan PO once and continue the b
   assert.match(shipmentPoSection, /&& !isBusinessDataEmptyError\(error\)/)
   assert.match(serverSource, /const businessDataEmpty = isBusinessDataEmptyError\(normalizedError\)/)
   assert.match(serverSource, /业务数据为空，已跳过并继续下一个 PO/)
-  assert.match(
-    serverSource,
-    /const createShipmentSourceRows = poResults\.filter\(\(item\) => !isBusinessDataEmptyResult\(item\)\)/,
-  )
+  assert.match(serverSource, /createShipmentBatches = collectCreateShipmentBatches\(poRows\)/)
+  assert.doesNotMatch(serverSource, /const createShipmentSourceRows = poResults\.filter/)
   assert.match(
     serverSource,
     /const failedPoCount = poResults\.filter\(\(item\) => !item\.ok && !isBusinessDataEmptyResult\(item\)\)\.length/,
   )
   assert.match(serverSource, /业务数据为空：已跳过 \$\{businessDataEmptyPoCount\} 个 PO，并继续查询后续 PO/)
+  assert.match(serverSource, /Create Shipment 业务数据为空：已跳过 \$\{businessDataEmptyCreateShipmentCount\} 个设备/)
   assert.match(serverSource, /业务数据为空（已跳过）/)
 })
 

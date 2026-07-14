@@ -2990,8 +2990,7 @@ async function runShippingWorkflow(credentials, runContext) {
         }
       }
 
-      const createShipmentSourceRows = poResults.filter((item) => !isBusinessDataEmptyResult(item));
-      createShipmentBatches = collectCreateShipmentBatches(createShipmentSourceRows);
+      createShipmentBatches = collectCreateShipmentBatches(poRows);
       createShipmentBatches.forEach((batch) => {
         batch.fillOriginDeclaration = fillOriginDeclaration;
         batch.downloadPreviewPdf = downloadPreviewPdf;
@@ -3075,21 +3074,29 @@ async function runShippingWorkflow(credentials, runContext) {
             `Change Equipment ID ${changeEquipmentId}: browser page became unavailable during Create Shipment.`,
           );
           const failureReason = normalizedError.message;
+          const businessDataEmpty = isBusinessDataEmptyError(normalizedError);
           createShipmentResults.push({
             changeEquipmentId,
             poNos: createShipmentBatch.poNos,
             ok: false,
+            skipped: businessDataEmpty,
+            outcome: businessDataEmpty ? "business-data-empty" : "failed",
             error: failureReason,
             errorCode: normalizedError.code || "",
             failedStep: classifyPoFailureStep(failureReason),
           });
-          log("Create Shipment batch failed.", {
+          log(businessDataEmpty
+            ? "Create Shipment returned no business data; skipped and continuing."
+            : "Create Shipment batch failed.", {
             changeEquipmentId,
             poNos: createShipmentBatch.poNos,
             error: failureReason,
           });
-          await showRunBadge(`Create Shipment 设备 ${changeEquipmentId} 失败，已记录`, {
-            phase: normalizedError.code === BUSINESS_DATA_EMPTY_CODE ? "business-empty" : "failed",
+          await showRunBadge(
+            businessDataEmpty
+              ? `Create Shipment 设备 ${changeEquipmentId} 业务数据为空，已跳过并继续下一个设备`
+              : `Create Shipment 设备 ${changeEquipmentId} 失败，已记录`, {
+            phase: businessDataEmpty ? "business-empty" : "failed",
             currentCount: batchIndex + 1,
             totalCount: createShipmentBatches.length,
             changeEquipmentId,
@@ -3135,7 +3142,9 @@ async function runShippingWorkflow(credentials, runContext) {
     const completedPoCount = poResults.filter((item) => item.ok).length;
     const businessDataEmptyPoCount = countBusinessDataEmptyResults(poResults);
     const failedPoCount = poResults.filter((item) => !item.ok && !isBusinessDataEmptyResult(item)).length;
-    const failedCreateShipmentCount = createShipmentResults.filter((item) => !item.ok).length;
+    const failedCreateShipmentCount = createShipmentResults
+      .filter((item) => !item.ok && !isBusinessDataEmptyResult(item))
+      .length;
     const completedCreateShipmentCount = createShipmentResults.filter((item) => item.ok).length;
     const businessDataEmptyCreateShipmentCount = countBusinessDataEmptyResults(createShipmentResults);
     const cartonRangeSummary = summarizeCartonRangeChecks(poResults);
@@ -3211,6 +3220,7 @@ async function runShippingWorkflow(credentials, runContext) {
           totalCreateShipmentCount: createShipmentEquipmentIds.length,
           completedCreateShipmentCount,
           failedCreateShipmentCount,
+          businessDataEmptyCreateShipmentCount,
           createShipmentResults,
         })
         : isShipping2BulkRun
@@ -3264,10 +3274,14 @@ async function runShippingWorkflow(credentials, runContext) {
     const unprocessedPoCount = Math.max(0, poRows.length - poResults.length);
     const failedPoCount = recordedFailedPoCount + unprocessedPoCount;
     const completedCreateShipmentCount = createShipmentResults.filter((item) => item.ok).length;
-    const failedCreateShipmentCount = Math.max(
-      createShipmentEquipmentIds.length - completedCreateShipmentCount,
-      createShipmentResults.filter((item) => !item.ok).length,
+    const recordedFailedCreateShipmentCount = createShipmentResults
+      .filter((item) => !item.ok && !isBusinessDataEmptyResult(item))
+      .length;
+    const unprocessedCreateShipmentCount = Math.max(
+      0,
+      createShipmentEquipmentIds.length - createShipmentResults.length,
     );
+    const failedCreateShipmentCount = recordedFailedCreateShipmentCount + unprocessedCreateShipmentCount;
     const previewPdfDownloads = collectCreateShipmentPreviewPdfDownloads(createShipmentResults);
     const previewPdfDownloadFailures = collectCreateShipmentPreviewPdfFailures(createShipmentResults);
     const previewPdfDownloadSkippedCount = countCreateShipmentPreviewPdfSkipped(createShipmentResults);
@@ -10064,6 +10078,7 @@ function formatShippingAutomationResultMessage(options = {}) {
   const totalCreateShipmentCount = Number(options?.totalCreateShipmentCount || 0);
   const completedCreateShipmentCount = Number(options?.completedCreateShipmentCount || 0);
   const failedCreateShipmentCount = Number(options?.failedCreateShipmentCount || 0);
+  const businessDataEmptyCreateShipmentCount = Number(options?.businessDataEmptyCreateShipmentCount || 0);
   const hasFailure = failedPoCount > 0 || failedCreateShipmentCount > 0;
   const summaryParts = [
     formatShippingStageSummary("Shipment Scan", completedPoCount, totalPoCount, failedPoCount, "PO"),
@@ -10082,6 +10097,9 @@ function formatShippingAutomationResultMessage(options = {}) {
     ));
   } else {
     summaryParts.push("Create Shipment：没有需要处理的设备");
+  }
+  if (businessDataEmptyCreateShipmentCount > 0) {
+    summaryParts.push(`Create Shipment 业务数据为空：已跳过 ${businessDataEmptyCreateShipmentCount} 个设备，并继续处理后续设备`);
   }
 
   if (!hasFailure) {
@@ -10129,7 +10147,7 @@ function collectShippingFailureDetails(poResults, createShipmentResults, fallbac
   }
 
   for (const item of Array.isArray(createShipmentResults) ? createShipmentResults : []) {
-    if (item?.ok || details.length >= limit) {
+    if (item?.ok || isBusinessDataEmptyResult(item) || details.length >= limit) {
       continue;
     }
     details.push(formatShippingFailureDetail("create-shipment", item));
@@ -10147,7 +10165,7 @@ function countShippingFailureResultItems(poResults, createShipmentResults) {
   const failedPoCount = (Array.isArray(poResults) ? poResults : [])
     .filter((item) => item && !item.ok && !isBusinessDataEmptyResult(item)).length;
   const failedCreateShipmentCount = (Array.isArray(createShipmentResults) ? createShipmentResults : [])
-    .filter((item) => item && !item.ok).length;
+    .filter((item) => item && !item.ok && !isBusinessDataEmptyResult(item)).length;
   return failedPoCount + failedCreateShipmentCount;
 }
 
