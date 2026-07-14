@@ -1,6 +1,6 @@
 # XO-Trade Card INV amount 自动化模块
 
-前端入口：`xo-tc-inv-automation`
+前端入口：`/#/web-automation/scenarios/xo-tc-inv-automation`
 
 执行器路由：
 
@@ -11,27 +11,33 @@
 
 - `网页流程自动化（TC INV板块）`
 - 业务归属：Jessica / Shipping
-- SLT、VENT、XO 工厂支持自动上传出货明细表，系统自动上传运费表，同步录入货物交期、各项费用等信息。
+- XO SOR 数据驱动 Infor Nexus Invoice 的交期、ZEQS 费用、Preview、Validate 和 PDF 下载。
 
-## 当前实现阶段
+## 当前实现
 
-当前模块先接入第一段真实页面链路：
+1. 接收前端上传的 XO TC INV Excel，优先读取 `SOR` Sheet，否则自动寻找表头。
+2. 识别 Invoice、Charge Code、Amount、PODD 和 PO；按 Invoice 聚合，同一 Invoice 只累计 ZEQS 金额。
+3. 复用 Shipping 执行器的 Infor Nexus 登录逻辑，进入 Invoices 后逐票搜索并打开精确 Invoice。
+4. 按 PODD 填写 Cargo handover/FCR date 并回读验证。
+5. 有 ZEQS 时进入 Build、选择 Charge/Fee 和 ZEQS Reason、填写合计金额；无 ZEQS 时走 no-charge/skip-build 分支。
+6. 打开 Preview 并点击 Validate；启用下载时监听 download、popup 和 response，并用 viewer/embed/fetch 作为 PDF 后备来源。
+7. PDF 下载处理结束后只读检查页面是否出现 Approve。该状态只用于结果 Excel，不点击 Approve，也不参与既有流程成败判断。
+8. 返回 Invoices 处理下一票；单票失败会记录失败信息并继续批次。
+9. 输出 JSON、结果 Excel、Preview PDF 和必要的页面截图。
 
-1. 接收前端上传的 TC INV Excel。
-2. 读取 `Invoice#` 列并提取第一张有效发票号。
-3. 复用 Shipping 执行器的 Infor Nexus 登录逻辑。
-4. 登录后点击 `#navmenu__inprogressinvoices` 进入 Invoices。
-5. 在 `InProgressInvoicePageManagerinvoiceFilterInvoice` 输入框填入 Excel 的 `Invoice#`。
-6. 点击 `Apply`。
-7. 点击结果列表中的 `InvoicePageResolver` 发票链接，打开 Invoice 详情页。
-8. 输出 JSON / Excel 执行摘要和截图。
+## 结果 Excel
 
-后续的出货明细上传、运费表上传、交期和费用录入继续在本模块内扩展，不再写入顶层 `server.mjs`。
+- Sheet 固定为 `结果`，冻结首行并按全部目标 Invoice 输出。
+- 列固定为 `发票号`、`是否点击validate`、`是否变成approve`。
+- 两个状态列使用 `√/×`，成功填充绿色，失败或未出现填充红色。
+- Approve 读取异常按“未出现”记录，避免影响既有自动化链路。
 
 ## 文件职责
 
-- `index.mjs`：模块入口、路由声明、请求处理。
-- `workbook.mjs`：TC INV Excel 解析，识别 `Invoice#`、工厂和原始行。
-- `workflow.mjs`：Infor Nexus 登录、Invoices 查询、发票详情页打开。
-- `artifacts.mjs`：写入执行结果 JSON / Excel。
-- `errors.mjs`：TC INV 业务错误说明。
+- `index.mjs`：模块入口、路由声明、请求解析和执行器依赖装配。
+- `workbook.mjs`：SOR/表头发现、Invoice/PODD/PO/ZEQS 解析和按 Invoice 聚合。
+- `workflow.mjs`：Infor Nexus 登录、逐票查询、交期与费用录入、Preview/Validate、PDF 下载和 Approve 状态读取。
+- `artifacts.mjs`：写入执行结果 JSON、三列结果 Excel、状态样式和失败行统计。
+- `errors.mjs`：XO TC INV 业务错误说明。
+
+后续业务扩展继续保留在本模块内，不写入顶层 `server.mjs`。

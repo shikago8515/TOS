@@ -108,17 +108,17 @@ TOS 已从单页 Excel 工具发展为一个“桌面端业务处理与浏览器
 | Jane | OUTBOUND 核对 `/jane-outbound-compare` | 生产 | OUTBOUND 与 Copy of TMS 核对 PODD、数量、单位和 Working Number |
 | Eric | 数据处理 `/eric` | 验证 | 拆分 Pack 格式工作簿，展开 Size，生成 Final_Data；后端另有 Reconcile 能力 |
 | Jason | 发票 PDF 重排 `/jason/pdf-reorder` | 生产 | 预览/提取 Invoice 与 PO 编号，按发票 PO 顺序重排 PDF 并生成汇总页 |
-| Jason | Result Set Excel `/jason/result-set-excel` | 验证 | 筛选 adidas Result Set，套固定目标模板并生成 Purchase/Sales 汇总 |
+| Jason | Result Set Excel `/jason/result-set-excel` | 验证 | 按 Bulk/Sample 规则筛选 adidas Result Set，统一输出 PODD 并生成 Purchase/Sales 汇总 |
 | Jessica | 产地证核对 `/draft-packing-compare` | 验证 | 文本/OCR 解析产地证和 Packing List，按 Invoice 分 Sheet 上下对照 |
 | Jessica 自动化 | VENT `/web-automation/scenarios/shipping-automation` | 生产 | Shipment Scan 指派 Equipment ID，再按 Equipment 建 Shipment/Preview/PDF |
 | Jessica 自动化 | YUEN TAI+XO `/web-automation/scenarios/xinlongtai-shipping-automation` | 生产 | Shipment Scan Remove/Change Equipment ID、Create Shipment、产地声明与 PDF |
 | Jessica 自动化 | VENT+YUEN TAI TC INV `/web-automation/scenarios/tc-inv-automation` | 生产 | Infor Nexus Invoice 日期、ZADD/ZDOC/ZEQS 费用、Preview、Validate、PDF |
-| Jessica 自动化 | XO TC INV `/web-automation/scenarios/xo-tc-inv-automation` | 生产 | XO SOR 解析、ZEQS 费用、无费用分支、Preview、Validate、PDF |
+| Jessica 自动化 | XO TC INV `/web-automation/scenarios/xo-tc-inv-automation` | 生产 | XO SOR 解析、ZEQS/无费用分支、Preview、Validate、PDF 和 Approve 状态结果表 |
 | Jessica 自动化 | Invoice 下载 `/web-automation/scenarios/po-auto-download` | 生产 | Excel 驱动、HTTP request-first 批量下载 Invoice PDF |
 | Jessica 自动化 | Packing List 下载 `/web-automation/scenarios/packing-list-auto-download` | 验证 | PO/NO 分组下载箱单，含 Approve、PDF、多候选 PO、LangGraph/断点恢复 |
 | Jessica 自动化 | Dispatch `/web-automation/scenarios/dispatch-automation` | 验证 | 当前只登录并打开 Infor Nexus 首页；Dispatch 业务动作未实现 |
 | Lucia | 内销对账 `/tms-finance-internal-reconciliation` | 验证 | Sample/Bulk 来源向内销对账大表追加缺失或相似记录 |
-| Lucia | Turnover `/tms-finance-work-sales` | 验证 | 用 BULK Sales/iPLEX 数据重建 Turnover Details 的 Sales/Purchase 段 |
+| Lucia | Turnover `/tms-finance-work-sales` | 验证 | 用 BULK Sales/iPLEX 数据重建旧 Turnover Details 或新 Sales/Purchase 双 Sheet |
 | Eric | iPlex 双表核对 `/iplex/dual-table-compare` | 验证 | 指定 key 与比较列，生成 Lookup、VLOOKUP 差值和异常表 |
 | Eric 自动化 | InforNexus `/eric-infornexus` | 生产 | 固定读取 Excel B 列 10 位 ID，搜索、勾选、Add，并支持继续上传 |
 | 通用工具 | 网页自动化 `/web-automation` | 验证 | 场景卡片、在线/即将上线/离线状态、执行器启停与统一跳转 |
@@ -308,10 +308,10 @@ FastAPI 在 `tms-backend/main.py:109-132` 统一挂载路由；`/` 与 `/health`
 | Jane PRODUCTION | 生产 | PRODUCTION、BOM 汇总 | 原表增列、补删料、料率诊断 |
 | Jane OUTBOUND | 生产 | OUTBOUND、Copy of TMS | 原表增列并标红差异 |
 | Eric | 验证 | Pack 格式 Excel；Reconcile 另需 YTIC | Final_Data 或多 Sheet 对账结果 |
-| Jason Result Set | 验证 | adidas Result Set、日期/订单类型 | 固定目标表与摘要 |
+| Jason Result Set | 验证 | adidas Result Set、日期/订单类型 | 日期列为 PODD 的固定目标表与摘要 |
 | 产地证核对 | 验证 | 产地证 PDF、Packing List PDF | 按 Invoice 分 Sheet 的上下对照 |
 | 内销对账 | 验证 | Sample/Bulk、目标对账单 | 追加后的对账工作簿 |
-| Turnover | 验证 | iPLEX/BULK Sales、Turnover | 重建的 Turnover Details |
+| Turnover | 验证 | iPLEX/BULK Sales、Turnover | 重建的旧 Turnover Details 或新 Sales/Purchase 双 Sheet |
 | iPlex 双表 | 验证 | Lookup/汇总表、目标表、列配置 | 异常、目标副本、隐藏 Lookup |
 | 通用映射 | 验证 | 任意源表、标准模板、字段映射 | 保留模板样式的新工作簿 |
 
@@ -562,7 +562,8 @@ FastAPI 在 `tms-backend/main.py:109-132` 统一挂载路由；`/` 与 `/health`
 1. 复制 `jason_result_set_excel_template.xlsx`。
 2. `目标表` 保存目标格式/历史 PODD 日期，`Sheet2` 映射 GPS→Warehouse，`Sheet3` 映射 Factory Code→Display Name。
 3. 固定覆盖两个常用工厂代码；PODD 日期先按 Working+Article，再按 Article 唯一值，最后使用源文件 PODD 并警告。
-4. 输出 `jason_result_set_excel_{uuid}.xlsx`，Sheet 顺序为 Sheet1 摘要、目标表、Sheet2、Sheet3；目标表含 Purchase/Sales/税额/Adjustment/总计公式。
+4. `目标表` J1 和 `Sheet1` 摘要日期列表头统一为 `PODD`，不再输出 `Bulk Handover Date`。
+5. 输出 `jason_result_set_excel_{uuid}.xlsx`，Sheet 顺序为 Sheet1 摘要、目标表、Sheet2、Sheet3；目标表含 Purchase/Sales/税额/Adjustment/总计公式。
 
 关键源码：`tms-backend/modules/jason_result_set_excel_module.py:100-637`。
 
@@ -604,10 +605,11 @@ FastAPI 在 `tms-backend/main.py:109-132` 统一挂载路由；`/` 与 `/health`
 **规则**
 
 1. 读取 Invoice、Style、Buyer/Factory Unit Price、Shipment Quantity、Sales Net、Purchase Amount、Handover Date，跳过无 Invoice 或 Style。
-2. 目标支持旧版单 Sheet `Turnover Details`，也支持新版 `Sales Details` / `Purchase Details` 双 Sheet 模板；新版模板 B1 月份只作为模板标识保留，不参与来源行筛选。
-3. 不是增量追加：先清理旧明细，再为每条来源同时重建 Sales 和 Purchase，并重设小计公式。
-4. Sales 主要公式：`E=C×D`、`F=0.483581×D`、`H=E+F+G`、`I=H×13%`、`J=H+I`、`K=J`、`N=J-L`。
-5. Purchase 主要公式：`E=C×D`、`G=E×13%`、`I=E+G+F`、`J=L+G`、`M=E-L`。
+2. 目标支持旧版单 Sheet `Turnover Details`，也支持新版 `Sales Details` / `Purchase Details` 双 Sheet 模板；新版模板第 2 行是表头、第 3 行开始写明细，B1 月份只作为模板标识保留，不参与来源行筛选。
+3. 目标日期列兼容 `PODD` 和 `HANDOVER DATE`，两者都写入来源 `HANDOVER DATE`；处理过程不会覆盖新模板 B1。
+4. 不是增量追加：先清理旧明细，再为每条来源同时重建 Sales 和 Purchase，并重设小计公式。
+5. Sales 主要公式：`E=C×D`、`F=0.483581×D`、`H=E+F+G`、`I=H×13%`、`J=H+I`、`K=J`、`N=J-L`。
+6. Purchase 主要公式：`E=C×D`、`G=E×13%`、`I=E+G+F`、`J=L+G`、`M=E-L`。
 
 **输出**：`tms_finance_work_sales_{uuid}.xlsx`。
 
@@ -660,7 +662,7 @@ FastAPI 在 `tms-backend/main.py:109-132` 统一挂载路由；`/` 与 `/health`
 | Released/Unreleased Bulk | 已实现/人工收口 | 自动填表，最终 Save 由用户决定 |
 | InforNexus Auto Add | 已实现 | Excel B 列 ID 搜索、勾选、Add |
 | Invoice Auto Download | 已实现 | HTTP request-first；仅登录失败时借浏览器取 cookie |
-| TC INV / XO TC INV | 已实现 | Invoice 详情、日期、费用、Preview/Validate/PDF |
+| TC INV / XO TC INV | 已实现 | Invoice 详情、日期、费用、Preview/Validate/PDF；XO 另记录 Validate/Approve 状态 |
 | Packing List Download | 已实现/验证 | LangGraph、多候选 PO、Approve、PDF、checkpoint |
 | Dispatch | 仅登录和主页 | 返回 `automationImplemented:false`，业务未实现 |
 | adidas Materials | 已实现 | 外部 Edge/Chrome + CDP 接口采集 |
@@ -1037,9 +1039,17 @@ FastAPI 在 `tms-backend/main.py:109-132` 统一挂载路由；`/` 与 `/health`
 10. 点击 Preview。
 11. 点击 Validate。
 12. 监听 download/popup/response，并以 viewer/embed/fetch 后备保存 PDF。
-13. 返回 Invoices；单票失败记录后继续。
+13. PDF 下载完成后只读检查页面是否出现 Approve；未出现或读取失败只记录状态，不改变该票既有成败判断。
+14. 返回 Invoices；单票失败记录后继续。
 
-关键源码：`modules/xo-tc-inv-automation/workbook.mjs:140-358`、`workflow.mjs:54-1192`。
+### 27.2 结果产物
+
+- JSON 保留逐票处理结果、失败信息、PDF 路径和执行摘要。
+- Excel 固定使用 `结果` Sheet，按全部目标 Invoice 输出 `发票号`、`是否点击validate`、`是否变成approve`。
+- 两个状态列使用 `√/×`，并分别填充绿色或红色；Approve 仅用于结果诊断，不作为工作流成功条件。
+- 产物还包括 Preview PDF 和必要的页面截图。
+
+关键源码：`modules/xo-tc-inv-automation/workbook.mjs`、`workflow.mjs`、`artifacts.mjs`。
 
 ## 28. Packing List Auto Download
 
