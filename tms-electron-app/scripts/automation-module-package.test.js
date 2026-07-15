@@ -42,3 +42,25 @@ test('hot-update executors keep shared browser runtime inside each module packag
     }
   }
 })
+
+test('Microsoft/SAP hot module carries its own browser and workbook runtimes', () => {
+  const registry = JSON.parse(fs.readFileSync(
+    path.join(__dirname, '..', 'automation-apps', 'registry.json'),
+    'utf8',
+  ))
+  const app = registry.find((item) => item.id === 'microsoft-login-n8n-demo')
+  const packageJson = JSON.parse(fs.readFileSync(
+    path.join(__dirname, '..', 'automation-apps', 'microsoft-login-n8n-demo', 'package.json'),
+    'utf8',
+  ))
+  const serverSource = fs.readFileSync(
+    path.join(__dirname, '..', 'automation-apps', 'microsoft-login-n8n-demo', 'server.mjs'),
+    'utf8',
+  )
+
+  assert.equal(app.includeNodeModules, true)
+  assert.equal(packageJson.dependencies.playwright, '1.60.0')
+  assert.equal(packageJson.dependencies.xlsx, '0.18.5')
+  assert.match(serverSource, /requireLocal\(packageName\)/)
+  assert.match(serverSource, /requireShared\(packageName\)/)
+})

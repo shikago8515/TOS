@@ -7,6 +7,7 @@
     "version": "1.0.0-beta.3.71",
     "appDir": "microsoft-login-n8n-demo",
     "entry": "bin/start.js",
+    "includeNodeModules": true,
     "defaultPort": 3002,
     "description": "原始 demo 执行器：上传 Excel 到 n8n 后，由本机可见浏览器执行 Microsoft Login / SAP BTP 自动化。"
   },
