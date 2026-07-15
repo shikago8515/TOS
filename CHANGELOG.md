@@ -1,3 +1,13 @@
+## [1.0.0-beta.3.59](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.58...v1.0.0-beta.3.59) (2026-07-15)
+
+### Features
+
+* 添加 Jane 成品表合并 ([04b92cc](http://172.16.48.208:3001/luenthai-ai/TOS/commit/04b92cc30cb02d356bb04766cde4ed5d7c1fd836))
+
+### Bug Fixes
+
+* 防止产品发布降级小助手与自动化模块 [skip ci] ([870620a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/870620a8dfd54dec663aa6de1806c7a09546f606))
+
 ## [1.0.0-beta.3.58](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.57...v1.0.0-beta.3.58) (2026-07-15)
 
 ### Bug Fixes

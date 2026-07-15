@@ -1,14 +1,14 @@
 {
-  "version": "1.0.0-beta.3.58",
+  "version": "1.0.0-beta.3.59",
   "date": "2026-07-15",
-  "noticeId": "2026-07-15-v1.0.0-beta.3.58",
-  "showPopup": false,
-  "added": [],
+  "noticeId": "2026-07-15-v1.0.0-beta.3.59",
+  "showPopup": true,
+  "added": [
+    "添加 Jane 成品表合并"
+  ],
   "improved": [],
   "fixed": [
-    "汇总自动化链路稳定性修复",
-    "补齐小助手自动化运行依赖",
-    "修复 Ticket 归属全量采集与 D 类导出"
+    "防止产品发布降级小助手与自动化模块 [skip ci]"
   ],
   "modules": [],
   "sections": []

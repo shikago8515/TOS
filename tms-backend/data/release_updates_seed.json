@@ -120,6 +120,16 @@
     "description": "万代与新龙泰恢复按 Excel 全部设备继续执行 Create Shipment：Shipment Scan 业务数据为空时不重复查询当前 PO、不判定整批失败，但仍继续后续 PO、Create Shipment、日期/发票/备注、Preview 与 PDF；Create Shipment 查询为空时也只记录跳过并继续后续设备。"
   },
   {
+    "recordKey": "release-v1.0.0-beta.3.59",
+    "version": "1.0.0-beta.3.59",
+    "releaseDate": "2026-07-15",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.59",
+    "description": "Release v1.0.0-beta.3.59. Channel: beta.3. Commit: 4b7cc933d982674c6e6d7a321e8c7cac8f936d2a. Release notes: 添加 Jane 成品表合并；防止产品发布降级小助手与自动化模块 [skip ci]."
+  },
+  {
     "recordKey": "helper-v1.0.0-beta.3.59-ticket-owner-full-queue",
     "version": "1.0.0-beta.3.59",
     "releaseDate": "2026-07-15",
