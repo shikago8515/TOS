@@ -6,6 +6,7 @@
   "added": [],
   "improved": [],
   "fixed": [
+    "修复小助手 3.59 缺少 Playwright 导致 Ticket 执行器无法启动",
     "修复 Ticket 归属统计只读取首批任务，确保筛选后的 A/C/D 全部进入处理队列",
     "修复 Handle Request 未写入 Excel，并在关闭浏览器时立即结束任务",
     "Factory Price 改为只按 Working Number 匹配 Merch",

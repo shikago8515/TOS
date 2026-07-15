@@ -50,6 +50,10 @@ Require-Path (Join-Path $ElectronDir "automation-apps") "automation apps"
 Require-Path (Join-Path $ElectronDir "adidas-materials-main.js") "adidas Materials collector entry"
 Require-Path (Join-Path $ElectronDir "adidas-materials-preload.js") "adidas Materials preload entry"
 Require-Path (Join-Path $ElectronDir "node_modules") "Electron Node dependencies"
+Require-Path (Join-Path $ElectronDir "automation-apps\microsoft-login-n8n-demo\node_modules\playwright\package.json") "Microsoft/SAP executor Playwright dependency"
+Require-Path (Join-Path $ElectronDir "automation-apps\microsoft-login-n8n-demo\node_modules\xlsx\package.json") "Microsoft/SAP executor XLSX dependency"
+Require-Path (Join-Path $ElectronDir "automation-apps\playwright-console\node_modules\playwright\package.json") "shared Playwright dependency"
+Require-Path (Join-Path $ElectronDir "automation-apps\playwright-console\node_modules\xlsx\package.json") "shared XLSX dependency"
 Require-Path (Join-Path $PSScriptRoot "copy-automation-helper-dependencies.js") "automation helper dependency copier"
 Require-Path (Join-Path $InforNexusBridgeSource "FactoryBridge.exe") "Infor Nexus Desktop Utility bridge executable"
 Require-Path (Join-Path $InforNexusBridgeSource "Newtonsoft.Json.dll") "Infor Nexus Desktop Utility bridge dependency"
@@ -65,6 +69,10 @@ Copy-Item -LiteralPath $NodeExe -Destination (Join-Path $PayloadRoot "node\node.
 Copy-Item -LiteralPath (Join-Path $ElectronDir "automation-helper-version.json") -Destination (Join-Path $PayloadRoot "automation-helper-version.json") -Force
 Copy-Item -LiteralPath (Join-Path $ElectronDir "automation-launcher") -Destination (Join-Path $PayloadRoot "automation-launcher") -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $ElectronDir "automation-apps") -Destination (Join-Path $PayloadRoot "automation-apps") -Recurse -Force
+Require-Path (Join-Path $PayloadRoot "automation-apps\microsoft-login-n8n-demo\node_modules\playwright\package.json") "packaged Microsoft/SAP Playwright dependency"
+Require-Path (Join-Path $PayloadRoot "automation-apps\microsoft-login-n8n-demo\node_modules\xlsx\package.json") "packaged Microsoft/SAP XLSX dependency"
+Require-Path (Join-Path $PayloadRoot "automation-apps\playwright-console\node_modules\playwright\package.json") "packaged shared Playwright dependency"
+Require-Path (Join-Path $PayloadRoot "automation-apps\playwright-console\node_modules\xlsx\package.json") "packaged shared XLSX dependency"
 Copy-Item -LiteralPath (Join-Path $ElectronDir "adidas-materials-main.js") -Destination (Join-Path $PayloadRoot "adidas-materials-main.js") -Force
 Copy-Item -LiteralPath (Join-Path $ElectronDir "adidas-materials-preload.js") -Destination (Join-Path $PayloadRoot "adidas-materials-preload.js") -Force
 $InforNexusBridgeTarget = Join-Path $PayloadRoot "automation-apps\shipping-automation-demo\native-hosts\infornexus"

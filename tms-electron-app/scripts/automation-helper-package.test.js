@@ -79,6 +79,26 @@ test('automation helper installers use the independent helper version file', () 
   }
 })
 
+test('automation helper installers fail before publishing without Playwright and XLSX runtimes', () => {
+  for (const scriptName of helperInstallerScripts) {
+    const source = fs.readFileSync(path.join(scriptsDir, scriptName), 'utf8')
+    for (const dependency of ['playwright', 'xlsx']) {
+      assert.match(
+        source,
+        new RegExp(`microsoft-login-n8n-demo\\\\node_modules\\\\${dependency}\\\\package\\.json`),
+        `${scriptName} must validate the Microsoft/SAP ${dependency} runtime`,
+      )
+      assert.match(
+        source,
+        new RegExp(`playwright-console\\\\node_modules\\\\${dependency}\\\\package\\.json`),
+        `${scriptName} must validate the shared ${dependency} runtime`,
+      )
+    }
+    assert.match(source, /packaged Microsoft\/SAP Playwright dependency/)
+    assert.match(source, /packaged shared Playwright dependency/)
+  }
+})
+
 test('automation helper installers reclaim stale helper processes before replacing files', () => {
   for (const scriptName of helperInstallerScripts) {
     const source = fs.readFileSync(path.join(scriptsDir, scriptName), 'utf8')

@@ -1,5 +1,25 @@
 [
   {
+    "recordKey": "helper-v1.0.0-beta.3.60-playwright-runtime",
+    "version": "1.0.0-beta.3.60",
+    "releaseDate": "2026-07-15",
+    "category": "fixed",
+    "pageName": "系统设置",
+    "pagePath": "/system-settings",
+    "title": "小助手 3.60 补齐 Playwright 运行依赖",
+    "description": "修复小助手 3.59 从干净 Git 工作树构建时未包含 playwright-console 与 Microsoft/SAP 执行器依赖，导致启动时报 Cannot find module 'playwright'。新安装包同时校验源依赖和最终 payload，缺少 Playwright 或 XLSX 时直接阻止构建发布。"
+  },
+  {
+    "recordKey": "microsoft-v1.0.0-beta.3.69-self-contained-runtime",
+    "version": "1.0.0-beta.3.69",
+    "releaseDate": "2026-07-15",
+    "category": "fixed",
+    "pageName": "Ticket 归属统计",
+    "pagePath": "/web-automation/scenarios/ticket-owner-statistics",
+    "title": "Ticket 热模块改为自带 Playwright 与 XLSX",
+    "description": "Microsoft/SAP Ticket 模块优先加载自身打包的 Playwright 与 XLSX，并仅在旧包兼容场景回退到共享执行器依赖；3.59 小助手同步 3.69 热模块后即可恢复启动，无需等待重新安装。"
+  },
+  {
     "recordKey": "helper-v1.0.0-beta.3.59-ticket-owner-full-queue",
     "version": "1.0.0-beta.3.59",
     "releaseDate": "2026-07-15",
