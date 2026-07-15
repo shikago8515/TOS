@@ -34,6 +34,8 @@
     "/api/jane-bom-compare/process",
     "/api/jane-bom-summary/download/{filename}",
     "/api/jane-bom-summary/process",
+    "/api/jane-finished-goods-merge/download/{filename}",
+    "/api/jane-finished-goods-merge/process",
     "/api/jane-outbound-compare/download/{filename}",
     "/api/jane-outbound-compare/process",
     "/api/jane/download/{filename}",

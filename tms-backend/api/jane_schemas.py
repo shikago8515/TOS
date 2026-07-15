@@ -43,6 +43,25 @@ class JaneBomSummaryProcessResponse(BaseModel):
     history_warnings: list[str] | None = None
 
 
+class JaneFinishedGoodsMergeProcessResponse(BaseModel):
+    success: bool
+    message: str = ""
+    logs: list[str] = Field(default_factory=list)
+    merged_sheet_count: int | None = None
+    appended_row_count: int | None = None
+    new_sheet_count: int | None = None
+    duplicate_po_count: int | None = None
+    error_count: int | None = None
+    output_file: str | None = None
+    request_id: str | None = None
+    history_id: str | None = None
+    result_file_id: int | None = None
+    result_download_path: str | None = None
+    result_download_backend_target: str | None = None
+    result_file: JaneResultFile | None = None
+    history_warnings: list[str] | None = None
+
+
 class JaneBomCompareProcessResponse(BaseModel):
     success: bool
     message: str = ""

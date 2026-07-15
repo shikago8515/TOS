@@ -290,6 +290,11 @@ const staticTextTranslations: Record<string, string> = {
   '网页自动化 / Infornexus': 'Web automation / Infornexus',
   业务验证中: 'Validating',
   '2 组必传': '2 required groups',
+  '下单日期（可选）': 'Order Date (Optional)',
+  下单日期: 'Order Date',
+  不填写时后端使用系统当天日期生成日期列:
+    'Leave blank to let the backend use today\'s system date for date columns',
+  系统当天日期: 'System Date',
   '2 张 Excel 必传': '2 Excel files required',
   '3 组必传 + 2 组可选': '3 required groups + 2 optional groups',
   '每类至少 1 份 PDF': 'At least 1 PDF per type',
