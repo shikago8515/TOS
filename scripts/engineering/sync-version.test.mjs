@@ -87,6 +87,36 @@ test('syncs product version to runtime files and bundled automation helper metad
   assert.equal(dispatchLock.packages[''].version, '0.9.8-beta.3.0')
 })
 
+test('does not downgrade independently released helper and automation modules', async () => {
+  const root = await createFixture()
+  const helperPath = join(root, 'tms-electron-app', 'automation-helper-version.json')
+  const registryPath = join(root, 'tms-electron-app', 'automation-apps', 'registry.json')
+  const shippingPath = join(root, 'tms-electron-app', 'automation-apps', 'shipping-automation-demo', 'package.json')
+
+  await writeFile(helperPath, `${JSON.stringify({ version: '0.9.8-beta.3.61' }, null, 2)}\n`)
+  await writeFile(registryPath, `${JSON.stringify([
+    { id: 'shipping-automation-demo', version: '0.9.8-beta.3.72' },
+    { id: 'playwright-console', version: '0.9.8-beta.3.58' },
+  ], null, 2)}\n`)
+  await writeFile(shippingPath, `${JSON.stringify({
+    name: 'shipping-automation-demo',
+    version: '0.9.8-beta.3.72',
+  }, null, 2)}\n`)
+
+  await syncVersion({
+    repoRoot: root,
+    nextVersion: '0.9.8-beta.3.59',
+    releaseDate: '2026-07-15',
+  })
+
+  assert.equal(JSON.parse(await readFile(helperPath, 'utf8')).version, '0.9.8-beta.3.61')
+  assert.deepEqual(
+    JSON.parse(await readFile(registryPath, 'utf8')).map((app) => app.version),
+    ['0.9.8-beta.3.72', '0.9.8-beta.3.59'],
+  )
+  assert.equal(JSON.parse(await readFile(shippingPath, 'utf8')).version, '0.9.8-beta.3.72')
+})
+
 async function createFixture() {
   const root = await mkdtempPath()
 

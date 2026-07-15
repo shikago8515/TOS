@@ -69,30 +69,49 @@ export async function syncVersion({
     }
   })
   await updateJson(root, 'tms-electron-app/automation-helper-version.json', (data) => {
-    data.version = version
+    data.version = newerVersion(data.version, version)
   })
   await updateJson(root, 'tms-electron-app/automation-apps/registry.json', (data) => {
     if (Array.isArray(data)) {
       for (const automationApp of data) {
         if (automationApp && typeof automationApp === 'object') {
-          automationApp.version = version
+          automationApp.version = newerVersion(automationApp.version, version)
         }
       }
     }
   })
   await updateJson(root, 'tms-electron-app/automation-apps/shipping-automation-demo/package.json', (data) => {
-    data.version = version
+    data.version = newerVersion(data.version, version)
   })
   await updateJson(root, 'tms-electron-app/automation-apps/dispatch-automation/package.json', (data) => {
-    data.version = version
+    data.version = newerVersion(data.version, version)
   })
   await updateJson(root, 'tms-electron-app/automation-apps/dispatch-automation/package-lock.json', (data) => {
-    data.version = version
+    data.version = newerVersion(data.version, version)
     if (data.packages && data.packages['']) {
-      data.packages[''].version = version
+      data.packages[''].version = newerVersion(data.packages[''].version, version)
     }
   })
   return version
+}
+
+function newerVersion(currentVersion, nextVersion) {
+  if (typeof currentVersion !== 'string' || !versionPattern.test(currentVersion)) {
+    return nextVersion
+  }
+
+  const currentParts = currentVersion.match(/\d+/g).map(Number)
+  const nextParts = nextVersion.match(/\d+/g).map(Number)
+  const partCount = Math.max(currentParts.length, nextParts.length)
+
+  for (let index = 0; index < partCount; index += 1) {
+    const currentPart = currentParts[index] ?? 0
+    const nextPart = nextParts[index] ?? 0
+    if (currentPart > nextPart) return currentVersion
+    if (currentPart < nextPart) return nextVersion
+  }
+
+  return currentVersion
 }
 
 function validateReleaseDate(releaseDate) {
