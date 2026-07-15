@@ -106,6 +106,42 @@ class ExcelResultHistoryTests(unittest.TestCase):
         self.assertEqual(record["fileSize"], storage_record["file_size"])
         self.assertEqual(record["sha256"], storage_record["sha256"])
 
+    def test_uploaded_result_uses_stable_archive_key(self) -> None:
+        history = self._load_history_module()
+        upload = FakeUpload("result.xlsx", b"result workbook")
+        context = history.ExcelResultHistoryContext(
+            module_id="jane-outbound-compare",
+            request_id="a" * 32,
+            original_filename="result.xlsx",
+            archive_key="b" * 32,
+        )
+        object_key = (
+            f"process-results/excel-jane-outbound-compare/{'a' * 32}/"
+            f"result_file/{'b' * 32}-result.xlsx"
+        )
+        storage_record = {
+            "bucket": "tos-results",
+            "object_key": object_key,
+            "file_size": len(b"result workbook"),
+            "sha256": "c" * 64,
+        }
+        db_record = {
+            "id": 42,
+            "original_filename": "result.xlsx",
+            "content_type": upload.content_type,
+            "file_size": storage_record["file_size"],
+            "sha256": storage_record["sha256"],
+        }
+
+        with patch.object(history, "get_minio_bucket", return_value="tos-results"), \
+             patch.object(history, "put_object_bytes", return_value=storage_record) as put_object, \
+             patch.object(history, "upsert_process_history_record") as upsert_history, \
+             patch.object(history, "insert_process_result_file", return_value=db_record):
+            history.store_uploaded_process_result_file(file=upload, context=context)
+
+        self.assertEqual(put_object.call_args.kwargs["object_key"], object_key)
+        self.assertTrue(upsert_history.call_args.kwargs.get("preserve_existing_details"))
+
     def test_archive_helper_stores_locally_when_remote_is_not_configured(self) -> None:
         history = self._load_history_module()
 

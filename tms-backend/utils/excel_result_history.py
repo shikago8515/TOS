@@ -49,6 +49,7 @@ class ExcelResultHistoryContext:
     request_id: str
     original_filename: str
     content_type: str = DEFAULT_RESULT_CONTENT_TYPE
+    archive_key: str = ""
 
 
 def normalize_process_history_module_id(module_id: str) -> str:
@@ -93,6 +94,7 @@ def store_excel_result_history(
         request_id=context.request_id,
         original_filename=safe_filename,
         content_type=content_type,
+        archive_key=context.archive_key,
     )
     bucket = get_minio_bucket("results")
     object_key = build_excel_result_history_object_key(path, clean_context)
@@ -102,7 +104,10 @@ def store_excel_result_history(
         file_path=path,
         content_type=content_type,
     )
-    upsert_process_history_record(_build_process_history_record(clean_context, safe_filename, history_record))
+    upsert_process_history_record(
+        _build_process_history_record(clean_context, safe_filename, history_record),
+        preserve_existing_details=bool(clean_context.archive_key),
+    )
     file_record = insert_process_result_file({
         "request_id": clean_context.request_id,
         "module_id": clean_context.module_id,
@@ -130,6 +135,7 @@ def store_uploaded_process_result_file(
         request_id=context.request_id,
         original_filename=safe_filename,
         content_type=content_type,
+        archive_key=context.archive_key,
     )
     file_obj = getattr(file, "file", file)
     if hasattr(file_obj, "seek"):
@@ -146,7 +152,10 @@ def store_uploaded_process_result_file(
         content=bytes(content),
         content_type=content_type,
     )
-    upsert_process_history_record(_build_process_history_record(clean_context, safe_filename, history_record))
+    upsert_process_history_record(
+        _build_process_history_record(clean_context, safe_filename, history_record),
+        preserve_existing_details=bool(clean_context.archive_key),
+    )
     file_record = insert_process_result_file({
         "request_id": clean_context.request_id,
         "module_id": clean_context.module_id,
@@ -295,9 +304,18 @@ def build_excel_result_history_object_key(
     file_path: str | Path,
     context: ExcelResultHistoryContext,
 ) -> str:
+    filename = sanitize_object_segment(context.original_filename or Path(file_path).name)
+    if context.archive_key:
+        return "/".join([
+            PROCESS_RESULT_PREFIX,
+            sanitize_object_segment(normalize_process_history_module_id(context.module_id)),
+            sanitize_object_segment(context.request_id),
+            RESULT_FILE_ROLE,
+            f"{sanitize_object_segment(context.archive_key)}-{filename}",
+        ])
+
     now = datetime.now(UTC)
     timestamp = now.strftime("%Y%m%d%H%M%S%f")
-    filename = sanitize_object_segment(context.original_filename or Path(file_path).name)
     parts = [
         PROCESS_RESULT_PREFIX,
         sanitize_object_segment(normalize_process_history_module_id(context.module_id)),

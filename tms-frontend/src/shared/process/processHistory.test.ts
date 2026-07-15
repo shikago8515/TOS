@@ -8,6 +8,7 @@ import {
   findLatestDownloadableHistoryRecord,
   loadModuleHistory,
   readProcessHistoryMetadata,
+  updateModuleHistoryRecord,
 } from './processHistory'
 
 describe('processHistory', () => {
@@ -97,6 +98,62 @@ describe('processHistory', () => {
       expect(records[0].resultDownloadBackendTarget).toBe('local')
       expect(records[0].historyWarnings).toEqual(['历史结果已归档。'])
       expect(records[0].resultFile?.id).toBe(42)
+    } finally {
+      if (originalWindowDescriptor) {
+        Object.defineProperty(globalThis, 'window', originalWindowDescriptor)
+      } else {
+        Reflect.deleteProperty(globalThis, 'window')
+      }
+    }
+  })
+
+  it('updates archived download metadata without adding a duplicate history record', () => {
+    const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window')
+    const storage = new Map<string, string>()
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        location: { pathname: '/' },
+        localStorage: {
+          getItem: (key: string) => storage.get(key) ?? null,
+          setItem: (key: string, value: string) => storage.set(key, value),
+          removeItem: (key: string) => storage.delete(key),
+        },
+      },
+    })
+
+    try {
+      appendModuleHistory({
+        id: 'request-1',
+        moduleId: 'excel-jane-outbound-compare',
+        moduleName: 'Jane Outbound Compare',
+        status: 'success',
+        durationMs: 25,
+        message: 'completed',
+        inputFiles: ['source.xlsx'],
+        outputFile: 'result.xlsx',
+        summary: [],
+      })
+
+      const records = updateModuleHistoryRecord(
+        'excel-jane-outbound-compare',
+        'request-1',
+        {
+          resultDownloadPath: '/api/process-history/files/21/download',
+          resultDownloadBackendTarget: 'remote',
+          resultFile: {
+            id: 21,
+            filename: 'result.xlsx',
+            downloadPath: '/api/process-history/files/21/download',
+          },
+          historyWarnings: [],
+        },
+      )
+
+      expect(records).toHaveLength(1)
+      expect(records[0].id).toBe('request-1')
+      expect(records[0].resultFile?.id).toBe(21)
+      expect(records[0].resultDownloadBackendTarget).toBe('remote')
     } finally {
       if (originalWindowDescriptor) {
         Object.defineProperty(globalThis, 'window', originalWindowDescriptor)

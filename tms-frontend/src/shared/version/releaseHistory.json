@@ -30,6 +30,16 @@
     "description": "仅为 Auto Add 的 Chrome 上下文配置持久下载目录，下载文件直接使用网页提供的真实名称；其他自动化模块、浏览器保留策略和既有执行链路保持不变。"
   },
   {
+    "recordKey": "microsoft-v1.0.0-beta.3.68-ticket-owner-full-filtered-queue",
+    "version": "1.0.0-beta.3.68",
+    "releaseDate": "2026-07-15",
+    "category": "fixed",
+    "pageName": "Ticket 归属统计",
+    "pagePath": "/web-automation/scenarios/ticket-owner-statistics",
+    "title": "筛选后的 A/C/D 全量进入同一处理队列",
+    "description": "Task Center 采集同时累计虚拟滚动页面行和网络请求，并按任务 ID、Case Number 合并，使用页面真实 Task Type 修复缺失的任务定义映射；A 类 Provide Feedback、C 类 Review Sub-Ticket Resolution、D 类 Handle Request 全部进入同一请求队列和同一 Excel。D 类直接使用 BTP Ticket No 与 Request Area，不再打开或认领 My Inbox 子页面；Factory Price 仅按 Working Number / Working# 匹配 Merch。"
+  },
+  {
     "recordKey": "shipping-v1.0.0-beta.3.66-packing-list-fast-request-retry-storage",
     "version": "1.0.0-beta.3.66",
     "releaseDate": "2026-07-15",
@@ -80,6 +90,26 @@
     "description": "万代与新龙泰恢复按 Excel 全部设备继续执行 Create Shipment：Shipment Scan 业务数据为空时不重复查询当前 PO、不判定整批失败，但仍继续后续 PO、Create Shipment、日期/发票/备注、Preview 与 PDF；Create Shipment 查询为空时也只记录跳过并继续后续设备。"
   },
   {
+    "recordKey": "helper-v1.0.0-beta.3.59-ticket-owner-full-queue",
+    "version": "1.0.0-beta.3.59",
+    "releaseDate": "2026-07-15",
+    "category": "fixed",
+    "pageName": "系统设置",
+    "pagePath": "/system-settings",
+    "title": "小助手 3.59 内置 Ticket 3.68 全量采集修复",
+    "description": "完整离线小助手基于最新远程 main 构建，并内置 Ticket 归属统计 3.68：保留此前 D 类 Handle Request、SAP 临时错误恢复、浏览器关闭中断和 Factory Price Working Number 匹配等热更新，同时补齐 Task Center 虚拟滚动后的全部 A/C/D 任务，避免只处理首批请求。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.57",
+    "version": "1.0.0-beta.3.57",
+    "releaseDate": "2026-07-15",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.57",
+    "description": "Release v1.0.0-beta.3.57. Channel: beta.3. Commit: 02e80c5eb09a0683195afe661d0bf219fefbb07d. Release notes: 添加通用 Excel 智能处理与异步归档；修复 Ticket 归属全量采集与 D 类导出；修复新龙泰小屏页面底部滚动 [skip ci]."
+  },
+  {
     "recordKey": "helper-v1.0.0-beta.3.57-fast-module-sync",
     "version": "1.0.0-beta.3.57",
     "releaseDate": "2026-07-14",
@@ -88,6 +118,26 @@
     "pagePath": "/system-settings",
     "title": "小助手 3.57 修复热更新长时间停在 92%",
     "description": "模块同步不再重复下载并安装与小助手内置版本相同的功能包；Windows 优先使用系统 tar 快速解压包含大量依赖文件的模块 ZIP，失败时才回退 PowerShell；设置页进度不再固定停在 92%，并明确展示解压与模块切换阶段。业务模块的下载、SHA-256 校验、切换及运行链路保持不变。"
+  },
+  {
+    "recordKey": "frontend-v1.0.0-beta.3.56-xinlongtai-small-screen-scroll",
+    "version": "1.0.0-beta.3.56",
+    "releaseDate": "2026-07-15",
+    "category": "fixed",
+    "pageName": "YUEN TAI+XO",
+    "pagePath": "/web-automation/scenarios/xinlongtai-shipping-automation",
+    "title": "修复小屏页面底部无法滚动",
+    "description": "为 YUEN TAI+XO 工作区增加独立纵向滚动，并取消主体网格的强制高度压缩；在矮屏或执行结果内容较多时，可继续向下滚动查看结果 Excel、箱数校验、PDF 明细及右侧流程信息。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.56",
+    "version": "1.0.0-beta.3.56",
+    "releaseDate": "2026-07-15",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.56",
+    "description": "Release v1.0.0-beta.3.56. Channel: beta.3. Commit: cffc26fb9c1310d735f3582f603fbfe2ab67838c. Release notes: 稳定箱单下载与自动化结果 [skip ci]."
   },
   {
     "recordKey": "helper-v1.0.0-beta.3.56-shipping-gateway-recovery",

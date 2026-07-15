@@ -1,10 +1,10 @@
 {
-  "version": "1.0.0-beta.3.55",
-  "date": "2026-07-14",
-  "noticeId": "2026-07-14-v1.0.0-beta.3.55",
+  "version": "1.0.0-beta.3.57",
+  "date": "2026-07-15",
+  "noticeId": "2026-07-15-v1.0.0-beta.3.57",
   "showPopup": true,
   "added": [
-    "更新 XO TC INV 结果表与审批状态"
+    "添加通用 Excel 智能处理与异步归档"
   ],
   "improved": [
     "VENT+YUEN TAI TC INV 结果表按网页真实 Approve 状态显示绿色勾或红色叉，并完整保留金额写入与 PDF 下载链路",
@@ -15,20 +15,8 @@
     "修复 TC INV 页面行号变化时金额未写入、部分失败状态不明确和 PDF 临时错误中断",
     "修复小助手按当前服务器热更新时未使用对应可信模块地址及模块更新后未及时重启",
     "修复本地后端重启命令与直接启动端口不一致",
-    "补充样品自动化英文翻译",
-    "加速小助手模块热更新并修复进度卡顿",
-    "适配 Work Sales 新模板",
-    "修复 Jason Result Set Sample PODD 输出",
-    "增强 Shipping 网关恢复并发布小助手 3.56 [skip ci]",
-    "修复前端直连请求边界检查",
-    "修复 Sophia Tina Y2Y 双图输出",
-    "修复 Sophia Tina 公式报表兼容性",
-    "恢复 Shipping 后续 Create Shipment 链路 [skip ci]",
-    "修复服务器更新包脚本行尾",
-    "修复版本更新页首次加载错误",
-    "修复 Sophia Tina Excel 兼容性",
-    "修复新龙泰日期补零格式误判 [skip ci]",
-    "修复 Sophia Tina Excel 2010 兼容性"
+    "修复 Ticket 归属全量采集与 D 类导出",
+    "修复新龙泰小屏页面底部滚动 [skip ci]"
   ],
   "modules": [],
   "sections": []

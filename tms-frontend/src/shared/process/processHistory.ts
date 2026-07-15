@@ -342,6 +342,32 @@ export function appendModuleHistory(
   return records
 }
 
+export function updateModuleHistoryRecord(
+  moduleId: string,
+  recordId: string,
+  updates: Partial<Omit<ProcessHistoryRecord, 'id' | 'moduleId' | 'createdAt'>>,
+): ProcessHistoryRecord[] {
+  const records = loadModuleHistory(moduleId)
+  const recordIndex = records.findIndex((record) => record.id === recordId)
+  if (recordIndex < 0) {
+    return records
+  }
+  const updatedRecord = normalizeProcessHistoryRecord({
+    ...records[recordIndex],
+    ...updates,
+    id: records[recordIndex].id,
+    moduleId: records[recordIndex].moduleId,
+    createdAt: records[recordIndex].createdAt,
+  })
+  if (!updatedRecord) {
+    return records
+  }
+  const nextRecords = [...records]
+  nextRecords[recordIndex] = updatedRecord
+  window.localStorage.setItem(storagePrefix + moduleId, JSON.stringify(nextRecords))
+  return nextRecords
+}
+
 export function clearModuleHistory(moduleId: string): void {
   window.localStorage.removeItem(storagePrefix + moduleId)
 }

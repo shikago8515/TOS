@@ -106,7 +106,7 @@ class ReleaseUpdatesApiTest(unittest.TestCase):
             response.json(),
             {
                 "ok": True,
-                "version": "0.9.8-beta.3.15",
+                "version": release_updates_api.APP_VERSION,
                 "records": [
                     {
                         "id": 1,
@@ -126,6 +126,25 @@ class ReleaseUpdatesApiTest(unittest.TestCase):
                 "total": 7,
             },
         )
+
+    def test_read_release_updates_keeps_module_record_version_separate_from_app_version(self) -> None:
+        with patch.object(release_updates_api, "APP_VERSION", "1.0.0-beta.3.56"), patch.object(
+            release_updates_api,
+            "seed_default_release_updates",
+        ), patch.object(
+            release_updates_api,
+            "list_release_update_records",
+            return_value=[self._release_update_row(1, "1.0.0-beta.3.61")],
+        ), patch.object(
+            release_updates_api,
+            "count_release_update_records",
+            return_value=1,
+        ):
+            response = self.client.get("/api/release-updates?limit=1")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["version"], "1.0.0-beta.3.56")
+        self.assertEqual(response.json()["records"][0]["version"], "1.0.0-beta.3.61")
 
     def test_save_release_update_returns_stable_response_shape(self) -> None:
         expected_row = self._release_update_row(2, "0.9.8-beta.3.15")

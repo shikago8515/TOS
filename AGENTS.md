@@ -179,6 +179,12 @@
 4. 写入版本更新记录默认通过服务器 `/api/release-updates`，使用 `npm run release:updates:push:dry-run` 预览、`npm run release:updates:push` 写入；禁止提交数据库账号、写入 token 或连接串。
 5. 后端默认 seed 位于 `tms-backend/data/release_updates_seed.json`，必须与 `releaseHistory.json` 保持同步；新增历史条目时运行相关一致性测试。
 6. 服务器发布包优先使用 release manifest 生成 `releaseUpdateRecord` 并在部署脚本中同步到后端记录接口；修改该链路时必须同时核对 `scripts/engineering/package-server-update.mjs`、`scripts/server/apply-server-update.sh` 和相关测试。
+7. 必须区分三个版本命名空间：TOS 产品版本、随 TOS 安装包同步的 Electron/automation bundled snapshot 元数据、独立 automation module/helper 热更新记录。不同命名空间的版本号不得直接比较，也不得用历史记录中的最大版本反推 TOS 产品版本。
+8. `GET /api/release-updates` 顶层 `version` 必须返回当前后端 `APP_VERSION`；`records[*].version` 可以是 TOS、helper 或具体 module 的独立发布版本，即使数值高于产品版本也不得覆盖顶层 `version`。
+9. `npm run version:set -- <version>` 会同步 `app-version.json`、前后端版本常量、Electron package/lock、automation helper、automation registry 和部分 automation app package 元数据。它只用于用户明确指定产品版本的场景；分支落后主线时应优先同步最新 Gitea `main`，不得用 `version:set` 代替 fetch、合并或 rebase。
+10. TOS 产品版本由 Gitea `main` 上的 `semantic-release` 基于最新 TOS `v*` tag 和 Conventional Commits 计算。功能分支显示旧版本通常表示分支基线落后，不表示需要在分支上自行递增版本。
+11. 手工对齐版本前必须取得可核验的 Gitea release/tag、commit、发布日期和 release notes；不得根据页面记录排序、模块版本或记忆猜测版本。手工对齐后必须检查 `version:set` 的完整 diff，避免把独立模块热更新版本误写成产品版本。
+12. 版本链路改动至少运行 `npm run test:version`、后端 app/release-updates 专项测试、`npm run release:updates:check-local` 和 `npm run server:package:dry-run`；重启本地后端后再运行 `npm run check:backend-version`，确认根接口与 `/api/release-updates` 都返回当前产品版本。
 
 ## Electron、自动化和发布规则
 
@@ -238,7 +244,9 @@ npm run server:package
 5. 合并或推送 Gitea `main` 前，先确认当前 commit 已按 `check:changed` 建议完成一次本地检查；同一 commit 合并进本地 `main` 后不重复跑相同检查。推送 `gitea/main` 后以远端完整 CI 作为最终门禁；只有远端新增提交与当前改动有交集、触及核心边界，或 `check:changed` 明确升级时，才补跑对应专项检查或 `npm run check:quick`。
 6. 主线推送被拒绝或发现远端 `main` 前进时，先 `fetch` 并检查新增提交影响面。如果远端新增提交与当前改动无文件交集，且不涉及公共 API、发布、部署、下载、版本、认证等高风险区域，只需重新合并后运行针对性检查和 `git diff --check`；如果新增提交触及高风险区域或与当前改动文件有交集，运行相关专项测试。远端频繁前进时，不应每合并一次都重复全量运行，除非新增提交改变了高风险边界。
 7. 正式大版本、Windows 桌面打包发布、自动更新或安装器链路改动，按发布敏感规则运行 `npm run check` 或发布专项验证。
-8. 若 `npm run check:quick` 超过 12-15 分钟，应先定位慢测试和重复覆盖，不得简单删除安全、契约、发布或部署关键测试。
+8. 若 `npm run check:quick` 超过 12-15 分钟或长时间无新输出，应先确认当前子命令、进程状态和最后一个测试栈，再定位慢测试、网络重试或重复覆盖，不得直接判断为死锁，也不得简单删除安全、契约、发布或部署关键测试。
+9. 后端全量测试中的旧 Excel API 可能仍触发同步历史归档，并在本机 `127.0.0.1:9000` 不可用时等待 MinIO 重试；这类等待属于外部服务重试，不代表通用 Excel Outbox 请求仍被归档阻塞。开发阶段先运行相关模块专项测试，完整门禁仍由可控测试环境或 Gitea CI 完成。
+10. 若因确认外部服务重试而中止全量检查，必须明确报告“全量检查未完成”、已通过范围和中止位置；修复或补测后只重跑失败/受影响专项，未取得完整结果前不得声称 `check:quick` 或 `check` 已通过。
 
 Gitea 检查环境会先在 runner 的仓库工作区创建 `.venv`，通过该虚拟环境运行 `npm run ci:install` 安装依赖，并复用同一 `.venv` 运行 `npm run check` 做远端完整检查。CI 系统包需包含 `nodejs`、`npm`、Python venv 支持，以及 Electron 自动化脚本测试使用的 `zip`、`unzip`、`lsof`。Alpine CI 只为脚本级检查跳过 `rapidocr` 和 `onnxruntime` 这组可选 OCR engine runtime，正式后端 `requirements.txt` 仍保留完整依赖。远端检查不得顺手加入 `pack`、`build:win`、发布清单写入、上传或正式发布步骤；历史旧远端工作流不作为当前发布路径。
 

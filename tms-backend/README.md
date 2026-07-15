@@ -60,11 +60,27 @@ npm run check:backend
 - Jason 的 canonical API prefix 是 `/api/jason/pdf-reorder/*`。
 - 旧 `/api/it-invoice-pdf-reorder/*` 和 legacy `/api/preview-invoice`、`/api/preview-po`、`/api/extract-numbers`、`/api/process` 继续保留兼容。
 - Jason Result Set Excel 的 API prefix 是 `/api/jason/result-set-excel/*`。
-- 通用 Excel 映射测试 API prefix 是 `/api/excel-template-mapper/*`，当前仍属于验证工具链，不作为生产业务模块扩展入口。
+- 通用 Excel 处理 API prefix 是 `/api/excel-template-mapper/*`。默认智能模式通过 `POST /detect` 轻量读取 Sheet 和前 12 行、返回五个业务候选及文件角色；用户确认后通过 `POST /dispatch` 调用现有 Sophia/Tina、Jason Result Set、Lucia 内销对账、Lucia Work Sales 或 Jane Outbound 处理模块。检测文件只在会话内保存，`DELETE /detections/{detection_id}` 可主动清理，会话默认 30 分钟过期。
+- 原模板映射能力继续兼容：`POST /inspect`、`POST /process` 和 `/download/{filename}` 的请求参数、下载路径及 module id `excel-template-mapper-test` 不变。智能分发的源文件和结果文件先进入本地持久化 Outbox，再由单 Worker 后台归档；`POST /dispatch` 不等待远程 MinIO/MySQL。归档和本地处理历史使用所确认的真实业务 module id，不合并或重写现有业务模块。
 - 系统配置下载接口包含自动化助手、TOS 轻量在线安装器、完整安装包、payload 和 PO 自动下载模板下载路径，例如 `/api/system/config/tos-desktop/download`、`/api/system/config/tos-desktop-full/download` 与 `/api/system/config/po-auto-download/template/download`。
-- `/api/process-history/*` 提供 Excel 处理历史记录、历史结果归档和历史文件下载；本地后端归档到服务器时只调用 `/api/process-history/result-files`，不直连服务器 MySQL 或 MinIO。
-- `/api/release-updates` 提供版本更新记录读取和部署同步写入；服务器 MySQL `tos_release_records` 是主源，本地默认 seed `data/release_updates_seed.json` 需要通过 `npm run release:updates:pull` 与 `tms-frontend/src/shared/version/releaseHistory.json` 保持一致。
+- `/api/process-history/*` 提供 Excel 处理历史记录、历史结果归档和历史文件下载；通用 Excel 智能归档的远程模式调用 `/api/process-history/source-files` 和 `/api/process-history/result-files`，不直连服务器 MySQL 或 MinIO。其他 Excel 模块继续使用原有归档链路。
+- `/api/release-updates` 提供版本更新记录读取和部署同步写入；响应顶层 `version` 始终是当前后端 `APP_VERSION`，不得由历史记录排序或最大版本推导。服务器 MySQL `tos_release_records` 是记录主源，本地默认 seed `data/release_updates_seed.json` 需要通过 `npm run release:updates:pull` 与 `tms-frontend/src/shared/version/releaseHistory.json` 保持一致。
 - 自动化凭据接口 `/api/automation/credentials/{automation_id}` 负责保存 Infor Nexus 等登录凭据；`po-auto-download/default` 使用同一张 `tos_login_accounts` 表，前端只回显账号，执行时通过 resolve 接口取加密密码。
+
+## 通用 Excel 智能归档
+
+- Outbox 位于 `TMS_BACKEND_DATA_DIR/excel-smart-archive-outbox/jobs/`。源文件在业务执行前暂存，结果文件生成后暂存；硬链接不可用时自动回退复制。未完成任务保留并在后端重启后继续处理，完成任务删除 payload，只保留 manifest 7 天。
+- `TOS_EXCEL_SMART_ARCHIVE_MODE=local|remote` 选择归档目标。公司服务器和北京服务器使用 `local`，分别写入本站 MinIO/MySQL；本地后端或 Electron 使用 `remote`，只连接所属站点服务器，不跨站点回退。
+- `remote` 模式通过 `TOS_EXCEL_SMART_ARCHIVE_BASE_URL` 和 `TOS_EXCEL_SMART_ARCHIVE_TOKEN` 配置目标。缺少任一配置时任务进入 `waiting_config`，不会尝试连接本机 MinIO。Token 必须与目标服务器的 `TOS_PROCESS_HISTORY_WRITE_TOKEN` 匹配，且只能通过环境变量或已忽略的私有配置注入。
+- `TOS_EXCEL_SMART_OUTBOX_MAX_BYTES` 控制未完成 payload 的逻辑容量上限，默认 `10737418240`（10 GiB）。容量不足只产生归档警告，不阻断当前结果下载。
+- `GET /api/excel-template-mapper/archive-jobs/{request_id}` 查询归档状态；`POST /api/excel-template-mapper/archive-jobs/{request_id}/retry` 手工重试未完成任务。当前结果始终保留 `/api/excel-template-mapper/download/{filename}` 兜底下载路径。
+
+## 版本接口口径
+
+- TOS 产品版本以 `app-version.json`、`app_version.APP_VERSION`、Gitea TOS `v*` tag 和 release manifest 为同一产品版本链路。
+- `/api/release-updates` 的 `records[*].version` 可以属于 TOS 产品、automation helper 或具体 automation module；这些记录是历史时间线，不是当前产品版本源。
+- 模块热更新版本允许高于当前 TOS 产品版本。例如某 module 记录为 `1.0.0-beta.3.61` 时，若 `APP_VERSION` 为 `1.0.0-beta.3.56`，接口顶层仍返回 `1.0.0-beta.3.56`。
+- 修改产品版本或版本接口后，运行 `python -m unittest tests.test_app_version tests.test_release_updates_api -v`，重启后端，再从仓库根目录运行 `npm run check:backend-version`。本地后端不是默认端口时传入完整 URL。
 
 ## Engineering Notes
 

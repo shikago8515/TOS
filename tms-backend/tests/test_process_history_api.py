@@ -383,6 +383,96 @@ class ProcessHistoryApiTests(unittest.TestCase):
         self.assertEqual(response["result_download_path"], "/api/process-history/files/84/download")
         self.assertEqual(response["result_download_backend_target"], "local")
 
+    def test_save_process_history_result_file_passes_optional_archive_key(self):
+        upload = FakeUpload("result.xlsx", b"server result")
+        archive_payload = {
+            "resultFileId": 84,
+            "resultDownloadPath": "/api/process-history/files/84/download",
+            "resultFile": {
+                "id": 84,
+                "filename": "result.xlsx",
+                "downloadPath": "/api/process-history/files/84/download",
+            },
+        }
+
+        with patch.dict(os.environ, {"TOS_PROCESS_HISTORY_WRITE_TOKEN": "server-token"}, clear=True), \
+             patch.object(
+                 process_history_api,
+                 "store_uploaded_process_result_file",
+                 return_value=archive_payload,
+             ) as store_file:
+            process_history_api.save_process_history_result_file(
+                moduleId="jane-outbound-compare",
+                requestId="a" * 32,
+                archiveKey="b" * 32,
+                originalFilename="result.xlsx",
+                moduleName="Jane Outbound Compare",
+                status="success",
+                durationMs=12,
+                message="completed",
+                inputFiles="[]",
+                outputFile="result.xlsx",
+                summary="[]",
+                createdAt=None,
+                contentType="",
+                file=upload,
+                history_write_token="server-token",
+            )
+
+        context = store_file.call_args.kwargs["context"]
+        self.assertEqual(context.archive_key, "b" * 32)
+
+    def test_save_excel_source_file_validates_and_stores_idempotency_key(self):
+        upload = FakeUpload("source.xlsx", b"source workbook")
+        backup_payload = {
+            "id": 91,
+            "request_id": "a" * 32,
+            "file_role": "outbound_file",
+            "original_filename": "source.xlsx",
+        }
+
+        with patch.dict(os.environ, {"TOS_PROCESS_HISTORY_WRITE_TOKEN": "server-token"}, clear=True), \
+             patch.object(
+                 process_history_api,
+                 "store_uploaded_excel_upload_backup",
+                 return_value=backup_payload,
+             ) as store_file:
+            response = process_history_api.save_excel_source_file(
+                moduleId="jane-outbound-compare",
+                requestId="a" * 32,
+                archiveKey="b" * 32,
+                fileRole="outbound_file",
+                originalFilename="source.xlsx",
+                contentType="",
+                file=upload,
+                history_write_token="server-token",
+            )
+
+        context = store_file.call_args.kwargs["context"]
+        self.assertEqual(context.module_id, "jane-outbound-compare")
+        self.assertEqual(context.request_id, "a" * 32)
+        self.assertEqual(context.file_role, "outbound_file")
+        self.assertEqual(context.archive_key, "b" * 32)
+        self.assertEqual(response["file_id"], 91)
+
+    def test_save_excel_source_file_rejects_invalid_identifiers(self):
+        upload = FakeUpload("source.xlsx")
+
+        with patch.dict(os.environ, {"TOS_PROCESS_HISTORY_WRITE_TOKEN": "server-token"}, clear=True):
+            with self.assertRaises(process_history_api.HTTPException) as context:
+                process_history_api.save_excel_source_file(
+                    moduleId="jane-outbound-compare",
+                    requestId="../invalid",
+                    archiveKey="bad-key",
+                    fileRole="../../source",
+                    originalFilename="source.xlsx",
+                    contentType="",
+                    file=upload,
+                    history_write_token="server-token",
+                )
+
+        self.assertEqual(context.exception.status_code, 400)
+
     def test_save_process_history_result_file_reports_storage_failure(self):
         upload = FakeUpload("result.xlsx")
 

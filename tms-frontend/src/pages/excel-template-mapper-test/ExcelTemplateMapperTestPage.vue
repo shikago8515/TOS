@@ -1,11 +1,34 @@
 <template>
-  <ExcelProcessPageShell
-    title="通用 Excel 映射测试"
-    subtitle="上传源文件，选择或上传标准模板，确认字段映射后生成结果。"
-    :stats="pageStats"
-    :toolbar-status="toolbarStatus"
-    :actions="toolbarActions"
-  >
+  <div class="excel-processing-page">
+    <nav class="excel-mode-switch" aria-label="Excel 处理模式">
+      <button
+        type="button"
+        :class="{ 'is-active': activeMode === 'smart' }"
+        :aria-pressed="activeMode === 'smart'"
+        @click="activeMode = 'smart'"
+      >
+        智能处理
+      </button>
+      <button
+        type="button"
+        :class="{ 'is-active': activeMode === 'mapping' }"
+        :aria-pressed="activeMode === 'mapping'"
+        @click="activeMode = 'mapping'"
+      >
+        模板映射
+      </button>
+    </nav>
+
+    <ExcelSmartProcessPanel v-show="activeMode === 'smart'" />
+
+    <div v-show="activeMode === 'mapping'">
+      <ExcelProcessPageShell
+        title="通用 Excel 处理"
+        subtitle="模板映射模式：上传源文件，选择或上传标准模板，确认字段映射后生成结果。"
+        :stats="pageStats"
+        :toolbar-status="toolbarStatus"
+        :actions="toolbarActions"
+      >
     <ExcelResultNotice
       :visible="Boolean(noticeMessage)"
       :tone="messageTone"
@@ -160,7 +183,9 @@
         <ProcessHistoryPanel :records="historyRecords" @clear="clearHistory" />
       </div>
     </div>
-  </ExcelProcessPageShell>
+      </ExcelProcessPageShell>
+    </div>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -201,6 +226,7 @@ import {
   uploadAutomationTemplate,
   type AutomationTemplate,
 } from '../web-automation/webAutomationApi'
+import ExcelSmartProcessPanel from './ExcelSmartProcessPanel.vue'
 import {
   inspectExcelTemplateMapperWorkbook,
   processExcelTemplateMapperFiles,
@@ -218,6 +244,8 @@ import {
 } from './excelTemplateMapperModel'
 
 type CurrentResultDownloadMetadata = ReturnType<typeof readProcessHistoryMetadata>
+
+const activeMode = ref<'smart' | 'mapping'>('smart')
 
 const sourceFiles = ref<File[]>([])
 const templateFiles = ref<File[]>([])
@@ -361,9 +389,14 @@ watch([sourceHeaderRow, templateHeaderRow], () => {
 
 watch(fieldMappings, saveMappingsToLocalStorage, { deep: true })
 
+watch(activeMode, (mode) => {
+  if (mode === 'mapping' && templates.value.length === 0) {
+    void loadTemplates()
+  }
+})
+
 onMounted(() => {
   loadMappingsFromLocalStorage()
-  void loadTemplates()
 })
 
 function updateUploadFiles(fieldId: string, files: File[]): void {
@@ -670,6 +703,41 @@ function loadMappingsFromLocalStorage(): void {
 </script>
 
 <style scoped>
+.excel-processing-page {
+  min-height: 100%;
+  background: linear-gradient(180deg, #f5f8fb 0%, #eef7f6 100%);
+}
+
+.excel-mode-switch {
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  margin: 16px 24px 0;
+  padding: 3px;
+  background: #e2e8f0;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+}
+
+.excel-mode-switch button {
+  min-width: 110px;
+  min-height: 34px;
+  padding: 0 14px;
+  color: #475569;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.excel-mode-switch button.is-active {
+  color: #0f766e;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+}
+
 .mapper-panel {
   border: 1px solid rgba(148, 163, 184, 0.28);
   border-radius: 8px;
@@ -777,6 +845,17 @@ function loadMappingsFromLocalStorage(): void {
   .mapper-controls,
   .mapper-controls--two {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  .excel-mode-switch {
+    display: grid;
+    margin: 12px 16px 0;
+  }
+
+  .excel-mode-switch button {
+    min-width: 0;
   }
 }
 </style>

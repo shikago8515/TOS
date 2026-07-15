@@ -18,7 +18,7 @@
 | `npm run test:server-package` | 服务器包脚本测试 | `node --test scripts/engineering/package-server-update.test.mjs` |
 | `npm run release:dry-run` | 自动发布预演 | 运行 `semantic-release --dry-run`，预览版本计算、CHANGELOG 和 release notes 生成 |
 | `npm run release` | 自动发布 | 由 Gitea 发布环境在 Gitea `main` push 后运行，生成版本提交、tag、当前 release notes、release manifest 和 Gitea Release |
-| `npm run version:set` | 手工指定本地版本 | 调用 `scripts/engineering/sync-version.mjs --set` 同步版本文件，只在用户明确指定版本时使用 |
+| `npm run version:set` | 手工指定本地产品版本 | 调用 `scripts/engineering/sync-version.mjs --set` 同步产品版本及随包 Electron/helper/registry/automation app 元数据；只在用户明确指定版本且已核对权威 release 时使用，不能代替分支同步 |
 | `npm run version:bump` | 本地版本递增 | 调用 `scripts/engineering/sync-version.mjs --bump`，普通开发不手动运行 |
 | `npm run release:updates:pull` | 版本记录同步 | 从服务器 `/api/release-updates` 拉取记录，合并更新本地 fallback 和后端默认 seed |
 | `npm run release:updates:push` | 版本记录写入 | 将当前 commit 的版本记录写入服务器 `/api/release-updates` |
@@ -44,7 +44,8 @@
 - 公共工具、前后端契约、依赖、版本发布、CI/CD、服务器部署、Electron 打包、认证、下载、发布/打包配置等高风险区域：先运行 `check:changed`，优先执行 workflow、发布配置、服务器包、Electron 脚本或后端专项检查；无法安全缩小范围时再运行 `npm run check:quick`。
 - 合并或推送 Gitea `main` 前：确认当前 commit 已按 `check:changed` 建议完成一次本地检查；同一 commit 合并进本地 `main` 后不重复跑相同检查。只有远端新增提交与当前改动有交集、触及核心边界，或 `check:changed` 明确升级时，才补跑专项检查或 `npm run check:quick`。Gitea `main` push 后远端仍运行完整检查。
 - 正式大版本、Windows 打包发布、自动更新或安装器链路：运行 `npm run check` 或 `AGENTS.md` 要求的发布专项验证。
-- `npm run check:quick` 若超过 12-15 分钟，应定位慢测试或重复覆盖，不直接移除安全、契约、发布、部署关键测试。
+- `npm run check:quick` 若超过 12-15 分钟或长时间无新输出，应先确认当前测试、进程栈和网络重试，不直接判断为死锁，也不移除安全、契约、发布、部署关键测试。
+- 部分旧 Excel API 测试会同步等待本机 `127.0.0.1:9000` 的 MinIO 归档重试；这与通用 Excel Outbox 的异步归档路径无关。中止全量检查时必须报告未完成范围，再重跑受影响专项。
 
 ## 开发入口
 
@@ -84,12 +85,16 @@
 ## 版本记录同步
 
 - 版本发布事实以 Git tag、`tms-frontend/src/shared/version/releaseManifest.json` 和服务器包 `deploy/manifest.json` 为准；版本更新记录以服务器数据库为查询主源，本地 `releaseHistory.json` 和后端默认 seed `tms-backend/data/release_updates_seed.json` 是可再生成缓存。
+- TOS 产品版本、随安装包同步的 bundled snapshot 元数据、helper/module 独立热更新版本属于不同命名空间。只在同一命名空间内比较版本，不得取 `tos_release_records` 或 `releaseHistory.json` 的最大版本作为当前 TOS 产品版本。
+- `/api/release-updates` 顶层 `version` 必须等于后端 `APP_VERSION`；`records[*].version` 保留对应产品、helper 或 module 的独立版本，允许高于顶层产品版本。
 - 本地缓存落后服务器时运行 `npm run release:updates:pull`；先用 `npm run release:updates:dry-run` 检查合并结果。
 - 手动写入服务器前先运行 `npm run release:updates:push:dry-run` 检查当前 commit 将生成的记录；不要依赖 `npm run release:updates:push -- --dry-run` 这类参数透传。
 - commit/merge 自动记录通过 `.githooks` 调用 `scripts/release_update_sync.py`，默认从 `TOS_RELEASE_UPDATES_API_URL` 或 `tms-frontend/.env.server` 解析服务器 `/api/release-updates`，不得提交数据库账号或写入 token；该 hook 只作为辅助记录或预览，不作为正式版本发布事实来源。
 - `POST /api/release-updates` 可由服务器环境变量 `TOS_RELEASE_UPDATE_WRITE_TOKEN` 保护；`GET /api/release-updates` 必须保持公开读取，避免版本页不可用。
 - `semantic-release` 只在 Gitea `main` push 后由 `.gitea/workflows/tos-check.yml` 运行；发布环境使用 Gitea Actions 内置 `GITEA_TOKEN`，并同步暴露为 `TOS_GITEA_TOKEN`。`main` 作为 `beta.3` prerelease 分支，`stable` 仅作为 semantic-release 要求的稳定 release branch；发布基线以当前最新 `v*` release tag、`app-version.json` 和 `releaseManifest.json` 为准，不在文档中固定历史 bootstrap tag。
 - 普通功能、修复和文档清理不要手工维护 `releaseNotes.json` 或运行 `version:bump`；当前版本说明和 release manifest 由 `semantic-release` 根据 Conventional Commits 写入，服务器包生成前会校验版本一致，并在 manifest 存在时优先用它生成部署记录。
+- 功能分支版本落后 Gitea `main` 时先同步主线；只有用户明确指定产品版本并提供可核验 release 元数据时才运行 `version:set`。执行后必须检查 Electron/helper/registry/automation app 等全部随包元数据的 diff。
+- 修改版本文件或重启后端后运行 `npm run check:backend-version`；非默认端口使用 `npm run check:backend-version -- http://127.0.0.1:<port>`。
 
 ## Gitea 远端检查
 

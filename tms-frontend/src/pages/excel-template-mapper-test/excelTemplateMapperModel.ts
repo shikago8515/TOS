@@ -1,7 +1,7 @@
 import type { ProcessSummaryItem } from '../../shared/process/processHistory'
 
 export const excelTemplateMapperModuleId = 'excel-template-mapper-test'
-export const excelTemplateMapperModuleName = '通用 Excel 映射测试'
+export const excelTemplateMapperModuleName = '通用 Excel 处理'
 export const excelTemplateMapperStorageKey = 'tos.excelTemplateMapperTest.mapping.v1'
 
 export interface ExcelTemplateMapperHeader {
