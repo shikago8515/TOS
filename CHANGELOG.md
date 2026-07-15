@@ -1,3 +1,14 @@
+## [1.0.0-beta.3.57](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.56...v1.0.0-beta.3.57) (2026-07-15)
+
+### Features
+
+* 添加通用 Excel 智能处理与异步归档 ([8cc6323](http://172.16.48.208:3001/luenthai-ai/TOS/commit/8cc63232b5987a779c85126bf398d52c5fd0a0c3))
+
+### Bug Fixes
+
+* 修复 Ticket 归属全量采集与 D 类导出 ([cd609f7](http://172.16.48.208:3001/luenthai-ai/TOS/commit/cd609f7db24710a27470d0d53a014e97760efc89))
+* 修复新龙泰小屏页面底部滚动 [skip ci] ([b628da3](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b628da3097b7c5b0b75c9bd0dd97ea249596051c))
+
 ## [1.0.0-beta.3.56](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.55...v1.0.0-beta.3.56) (2026-07-15)
 
 ### Bug Fixes

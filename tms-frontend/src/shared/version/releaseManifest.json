@@ -1,37 +1,46 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.56",
-  "tag": "v1.0.0-beta.3.56",
-  "gitSha": "cffc26fb9c1310d735f3582f603fbfe2ab67838c",
+  "version": "1.0.0-beta.3.57",
+  "tag": "v1.0.0-beta.3.57",
+  "gitSha": "02e80c5eb09a0683195afe661d0bf219fefbb07d",
   "releaseDate": "2026-07-15",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.56",
+    "version": "1.0.0-beta.3.57",
     "date": "2026-07-15",
-    "noticeId": "2026-07-15-v1.0.0-beta.3.56",
-    "showPopup": false,
-    "added": [],
+    "noticeId": "2026-07-15-v1.0.0-beta.3.57",
+    "showPopup": true,
+    "added": [
+      "添加通用 Excel 智能处理与异步归档"
+    ],
     "improved": [],
     "fixed": [
-      "稳定箱单下载与自动化结果 [skip ci]",
-      "修复 YUEN TAI+XO 小屏页面底部无法滚动"
+      "修复 Ticket 归属全量采集与 D 类导出",
+      "修复新龙泰小屏页面底部滚动 [skip ci]"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.56",
-    "version": "1.0.0-beta.3.56",
+    "noticeId": "v1.0.0-beta.3.57",
+    "version": "1.0.0-beta.3.57",
     "releaseDate": "2026-07-15",
-    "showPopup": false,
-    "level": "maintenance",
+    "showPopup": true,
+    "level": "feature",
     "title": "本次更新内容",
     "groups": [
+      {
+        "title": "新增",
+        "icon": "sparkles",
+        "items": [
+          "添加通用 Excel 智能处理与异步归档"
+        ]
+      },
       {
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "稳定箱单下载与自动化结果 [skip ci]",
-          "修复 YUEN TAI+XO 小屏页面底部无法滚动"
+          "修复 Ticket 归属全量采集与 D 类导出",
+          "修复新龙泰小屏页面底部滚动 [skip ci]"
         ]
       }
     ]
