@@ -7,6 +7,13 @@ const path = require('path')
 const { execFile, spawn } = require('child_process')
 
 const DEFAULT_AUTOMATION_MODULE_MANIFEST_URL = 'https://ai.tomwell.net:56130/tos/desktop-api/api/system/config/automation-modules'
+const TRUSTED_AUTOMATION_MODULE_MANIFEST_ORIGINS = new Set([
+  'https://ai.tomwell.net:56130',
+  'http://218.240.184.58',
+  'http://172.16.48.208',
+  'http://172.16.8.13',
+])
+const AUTOMATION_MODULE_MANIFEST_PATH = '/tos/desktop-api/api/system/config/automation-modules'
 const AUTOMATION_MODULE_CACHE_DIR = 'automation-module-cache'
 const launchPromisesByProcessMap = new WeakMap()
 
@@ -1064,6 +1071,31 @@ function resolveAutomationModuleManifestUrl(options = {}) {
   return DEFAULT_AUTOMATION_MODULE_MANIFEST_URL
 }
 
+function resolveTrustedAutomationModuleManifestUrl(value) {
+  const rawUrl = String(value || '').trim()
+  if (!rawUrl) {
+    return ''
+  }
+
+  try {
+    const parsed = new URL(rawUrl)
+    const pathname = parsed.pathname.replace(/\/+$/, '') || '/'
+    if (
+      !TRUSTED_AUTOMATION_MODULE_MANIFEST_ORIGINS.has(parsed.origin)
+      || pathname !== AUTOMATION_MODULE_MANIFEST_PATH
+    ) {
+      return ''
+    }
+
+    parsed.pathname = AUTOMATION_MODULE_MANIFEST_PATH
+    parsed.search = ''
+    parsed.hash = ''
+    return parsed.toString()
+  } catch (_error) {
+    return ''
+  }
+}
+
 function normalizeManifestModules(manifest) {
   const rawModules = Array.isArray(manifest.modules)
     ? manifest.modules
@@ -1626,6 +1658,7 @@ module.exports = {
   requestJsonWithBody,
   resolveAutomationAppRuntime,
   resolveAutomationModuleManifestUrl,
+  resolveTrustedAutomationModuleManifestUrl,
   resolvePlaywrightHost,
   resolveUserDataDir,
   shouldAutoStopUnmanagedAutomationApp,

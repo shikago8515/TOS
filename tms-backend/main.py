@@ -155,6 +155,6 @@ if __name__ == "__main__":
     uvicorn.run(
         "main:app",
         host="127.0.0.1",
-        port=int(os.environ.get("TOS_BACKEND_PORT", "18740")),
+        port=int(os.environ.get("TOS_BACKEND_PORT", "8000")),
         reload=False
     )

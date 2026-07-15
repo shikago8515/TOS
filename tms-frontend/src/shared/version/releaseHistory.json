@@ -1,5 +1,35 @@
 [
   {
+    "recordKey": "shipping-v1.0.0-beta.3.72-tc-inv-amount-approve-pdf",
+    "version": "1.0.0-beta.3.72",
+    "releaseDate": "2026-07-15",
+    "category": "fixed",
+    "pageName": "VENT+YUEN TAI TC INV 自动化",
+    "pagePath": "/web-automation/scenarios/tc-inv-automation",
+    "title": "稳定金额写入并记录真实 Approve 状态",
+    "description": "按页面当前可见 Adjustment 行匹配 ZADD、ZDOC、ZEQS，写入后读取校验金额，避免页面行号变化造成金额缺失；结果 Excel 只保留发票号、Validate 与 Approve 三列，Approve 直接读取逐票网页元素并显示绿色勾或红色叉。无论是否出现 Approve 都继续下载 PDF，临时 500 等错误自动短重试，单票失败保留已完成步骤并在运行记录中标记部分成功。"
+  },
+  {
+    "recordKey": "microsoft-v1.0.0-beta.3.71-ticket-owner-full-filtered-queue",
+    "version": "1.0.0-beta.3.71",
+    "releaseDate": "2026-07-15",
+    "category": "fixed",
+    "pageName": "Ticket 归属统计",
+    "pagePath": "/web-automation/scenarios/ticket-owner-statistics",
+    "title": "完整加载筛选后的 A、C、D 任务",
+    "description": "复用已登录的 Task Center 请求，兼容 skip 分页与累计 top 两种租户行为，加载筛选后的全部任务并校验结果完整性；Handle Request 作为 D 类直接从请求数据生成，与 A、C 类合并去重后输出，关闭浏览器或任务缺失时不再导出不完整结果。"
+  },
+  {
+    "recordKey": "shipping-v1.0.0-beta.3.72-auto-add-native-download",
+    "version": "1.0.0-beta.3.72",
+    "releaseDate": "2026-07-15",
+    "category": "improved",
+    "pageName": "Infor Nexus Auto Add",
+    "pagePath": "/web-automation/scenarios/infornexus-auto-add",
+    "title": "使用独立原生下载目录保留真实文件名",
+    "description": "仅为 Auto Add 的 Chrome 上下文配置持久下载目录，下载文件直接使用网页提供的真实名称；其他自动化模块、浏览器保留策略和既有执行链路保持不变。"
+  },
+  {
     "recordKey": "shipping-v1.0.0-beta.3.66-packing-list-fast-request-retry-storage",
     "version": "1.0.0-beta.3.66",
     "releaseDate": "2026-07-15",

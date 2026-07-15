@@ -1,4 +1,7 @@
 const assert = require('assert')
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
 const test = require('node:test')
 
 const helperModulePath = '../automation-apps/shipping-automation-demo/infornexus-auto-add-page.mjs'
@@ -19,6 +22,122 @@ function createLocatorSpyPage() {
     },
   }
 }
+
+test('auto-add Chrome downloads use the real filename and a persistent download directory', async (t) => {
+  const {
+    configureInfornexusAutoAddNativeDownloads,
+    resolveInfornexusAutoAddDownloadDirectory,
+  } = await import(helperModulePath)
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tos-auto-add-download-'))
+  const downloadDirectory = path.join(tempRoot, 'downloads')
+  const cdpHandlers = new Map()
+  const cdpCommands = []
+  const logs = []
+  const noticeEvaluations = []
+  const revealedFiles = []
+  let exposedBinding = null
+  const fakePage = {
+    async evaluate(_callback, payload) {
+      noticeEvaluations.push(payload)
+    },
+    isClosed() {
+      return false
+    },
+    url() {
+      return 'https://network.infornexus.com/en/trade/BatchPrint'
+    },
+  }
+  const cdpSession = {
+    async detach() {},
+    on(eventName, handler) {
+      cdpHandlers.set(eventName, handler)
+    },
+    async send(method, params) {
+      cdpCommands.push({ method, params })
+      if (method === 'Target.getTargetInfo') {
+        return { targetInfo: { browserContextId: 'browser-context-1' } }
+      }
+      return {}
+    },
+  }
+  const context = {
+    async exposeBinding(name, handler) {
+      exposedBinding = { name, handler }
+    },
+    async newCDPSession() {
+      return cdpSession
+    },
+    on() {},
+    pages() {
+      return [fakePage]
+    },
+  }
+  t.after(() => fs.rmSync(tempRoot, { recursive: true, force: true }))
+
+  const setup = await configureInfornexusAutoAddNativeDownloads(context, fakePage, {
+    downloadDirectory,
+    log(message, details) {
+      logs.push({ message, details })
+    },
+    async revealFileInFolder(filePath) {
+      revealedFiles.push(filePath)
+    },
+  })
+
+  assert.equal(setup.mode, 'chromium-native')
+  assert.equal(setup.downloadDirectory, resolveInfornexusAutoAddDownloadDirectory(downloadDirectory))
+  assert.equal(fs.existsSync(downloadDirectory), true)
+  assert.deepEqual(
+    cdpCommands.find((command) => command.method === 'Browser.setDownloadBehavior'),
+    {
+      method: 'Browser.setDownloadBehavior',
+      params: {
+        behavior: 'allow',
+        browserContextId: 'browser-context-1',
+        downloadPath: path.resolve(downloadDirectory),
+        eventsEnabled: true,
+      },
+    },
+  )
+
+  const targetFile = path.join(downloadDirectory, '2026-07-15_581655286774.pdf')
+  fs.writeFileSync(targetFile, 'existing-pdf')
+  cdpHandlers.get('Browser.downloadWillBegin')({
+    guid: 'download-guid-1',
+    suggestedFilename: '2026-07-15_581655286774.pdf',
+    url: 'https://network.infornexus.com/DynamicContentServlet/file.pdf?filename=2026-07-15_581655286774.pdf',
+  })
+
+  const preservedFile = path.join(downloadDirectory, '2026-07-15_581655286774 (1).pdf')
+  assert.equal(fs.existsSync(targetFile), false)
+  assert.equal(fs.readFileSync(preservedFile, 'utf8'), 'existing-pdf')
+  assert.equal(logs.at(-1).details.fileName, '2026-07-15_581655286774.pdf')
+
+  fs.writeFileSync(targetFile, '%PDF-1.4\nnew-pdf\n%%EOF')
+  cdpHandlers.get('Browser.downloadProgress')({
+    guid: 'download-guid-1',
+    receivedBytes: 24,
+    state: 'completed',
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+
+  assert.equal(exposedBinding.name, setup.downloadActionBinding)
+  assert.equal(noticeEvaluations.length, 1)
+  assert.equal(noticeEvaluations[0].fileName, '2026-07-15_581655286774.pdf')
+  const revealResult = await exposedBinding.handler({ page: fakePage }, {
+    action: 'show-in-folder',
+    fileName: '2026-07-15_581655286774.pdf',
+  })
+  assert.equal(revealResult.ok, true)
+  assert.deepEqual(revealedFiles, [targetFile])
+  await assert.rejects(
+    exposedBinding.handler({ page: fakePage }, {
+      action: 'show-in-folder',
+      fileName: '..\\outside.pdf',
+    }),
+    /not available/,
+  )
+})
 
 test('auto-add search input locator is scoped to tradecardForm only', async () => {
   const {

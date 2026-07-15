@@ -1212,9 +1212,22 @@ async function getCoreAutomationApps() {
 
 async function launchCoreAutomationApp(appId, options = {}) {
   const launchOptions = options && typeof options === 'object' ? options : {};
+  const requestedManifestUrl = String(launchOptions.automationModuleManifestUrl || '').trim();
+  const trustedManifestUrl = automationLauncherCore.resolveTrustedAutomationModuleManifestUrl(
+    requestedManifestUrl,
+  );
+  if (requestedManifestUrl && !trustedManifestUrl) {
+    return {
+      success: false,
+      code: 'UNTRUSTED_AUTOMATION_MODULE_MANIFEST_URL',
+      error: 'Automation module manifest URL is not a trusted TOS endpoint.',
+    };
+  }
+  const coreOptions = getCoreAutomationOptions();
   const result = await automationLauncherCore.launchAutomationApp(appId, {
-    ...getCoreAutomationOptions(),
+    ...coreOptions,
     forceUpdate: Boolean(launchOptions.forceUpdate),
+    automationModuleManifestUrl: trustedManifestUrl || coreOptions.automationModuleManifestUrl,
   });
   if (!result.success && /^Unknown automation app:/i.test(String(result.error || ''))) {
     const registry = loadAutomationAppRegistry();
@@ -2066,6 +2079,9 @@ function registerIpcHandlers() {
     }
     const launchOptions = {
       forceUpdate: Boolean(options && typeof options === 'object' && options.forceUpdate),
+      automationModuleManifestUrl: options && typeof options === 'object'
+        ? String(options.automationModuleManifestUrl || '').trim()
+        : '',
     };
     writeDiagnosticEvent('web-automation', 'launch-start', { appId, forceUpdate: Boolean(launchOptions.forceUpdate) });
     const result = await launchCoreAutomationApp(appId, launchOptions);

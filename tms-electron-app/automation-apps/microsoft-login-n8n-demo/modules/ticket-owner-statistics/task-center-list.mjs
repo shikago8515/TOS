@@ -29,7 +29,7 @@ export async function readTaskListCounts(page) {
 
 export function parseTaskListCountText(value) {
   const text = normalizeText(value);
-  const match = text.match(/\bTasks\s*\(\s*(\d+)\s*[\/／]\s*(\d+)\s*\)/i);
+  const match = text.match(/(?:\bTasks|任务)\s*[\(（]\s*(\d+)\s*[\/／]\s*(\d+)\s*[\)）]/i);
   if (!match) {
     return {
       filteredCount: 0,

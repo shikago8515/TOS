@@ -1,7 +1,9 @@
 import {
   createTaskCenterRequestRecorder,
+  extractTaskCenterTasksFromLatestRequest,
   extractTaskCenterTasksFromRequestRecords,
   extractTicketOwnerRowsFromRequestRecords,
+  fetchAllTaskCenterTasksFromRecordedRequest,
   summarizeTaskCenterRequestRecords,
 } from "./request-first.mjs";
 import {
@@ -114,6 +116,15 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
       hydratedTaskCenterTasks = await hydrateTaskCenterTaskRequests(page, requestRecorder, {
         targetCount: taskListCounts.filteredCount,
         maxAttemptCount,
+        onDirectProgress: async ({ count, target }) => {
+          await reportTicketOwnerProgress(page, options, {
+            phase: "queue",
+            message: `已通过 Task Center 列表接口读取 ${count}/${target} 个工单`,
+            percent: count >= target ? 19 : 18,
+            filteredTotalCount: target,
+            taskCenterTotalCount: taskListCounts.totalCount,
+          });
+        },
       });
     }
 
@@ -125,10 +136,11 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
       : [];
     const taskCenterTasks = requestFirst
       ? mergeTaskCenterTasks(
-          extractTaskCenterTasksFromRequestRecords(requestRecorder.records),
-          hydratedTaskCenterTasks
+          hydratedTaskCenterTasks,
+          extractTaskCenterTasksFromLatestRequest(requestRecorder.records)
         )
       : hydratedTaskCenterTasks;
+    assertFilteredTaskCoverage(taskListCounts, taskCenterTasks);
     const expectedTicketCount = estimateExpectedTicketCount(taskCenterTasks, maxTicketCount);
     const appSourceDiagnostics = options.diagnoseOnly && options.diagnoseAppSources
       ? await inspectBusinessAppSources(page)
@@ -147,6 +159,7 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
         workflowTaskOnly: options.diagnoseWorkflowTaskOnly === true,
       })
       : null;
+    assertCandidateTaskCoverage(taskListCounts, taskCenterTasks, odataLookup);
 
     let uiLinkDiagnostics = [];
     if (options.diagnoseOnly && options.diagnoseOpenUiLinks) {
@@ -244,6 +257,7 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
       const attemptedTicketCount = (odataLookup?.attemptedTicketCount
         ?? (odataRows.length + odataFailedTickets.length))
         + (shouldCollectAllDetailTasks ? 0 : (detailFirstCollection?.attemptedTicketCount || 0));
+      assertHandleRequestCoverage(taskCenterTasks, combinedRows, combinedFailedTickets);
       await reportTicketOwnerProgress(page, options, {
         phase: "export",
         message: "正在生成 Excel",
@@ -713,7 +727,11 @@ export async function openTaskCenter(page, timeoutMs) {
     }
   }
   await waitFor(async () => {
-    return page.url().includes("taskcenter-display") || await anyVisible(page, TASK_CENTER_READY_SELECTORS);
+    return (
+      await isTaskCenterTransientErrorPage(page) ||
+      page.url().includes("taskcenter-display") ||
+      await anyVisible(page, TASK_CENTER_READY_SELECTORS)
+    );
   }, timeoutMs, 250);
   await waitForTaskCenterReady(page, timeoutMs);
 }
@@ -867,14 +885,22 @@ async function isTaskCenterReadyNow(page) {
 
 export function isTaskCenterTransientErrorText(value) {
   const text = normalizeComparable(value);
-  const hasErrorHeading = text.includes("an error has occurred");
-  const asksForRefresh = text.includes("refresh the page") && text.includes("few minutes");
-  const mentionsSapSupport = text.includes("sap support");
-  return hasErrorHeading && (asksForRefresh || mentionsSapSupport);
+  const hasEnglishErrorHeading = text.includes("an error has occurred");
+  const asksForEnglishRefresh = text.includes("refresh the page") && text.includes("few minutes");
+  const mentionsEnglishSapSupport = text.includes("sap support");
+  const hasChineseErrorHeading = text.includes("出现错误");
+  const asksForChineseRefresh = text.includes("刷新页面") && text.includes("几分钟");
+  const mentionsChineseSapSupport = text.includes("sap 支持") || text.includes("sap支持");
+  return (
+    hasEnglishErrorHeading && (asksForEnglishRefresh || mentionsEnglishSapSupport)
+  ) || (
+    hasChineseErrorHeading && (asksForChineseRefresh || mentionsChineseSapSupport)
+  );
 }
 
 async function isTaskCenterTransientErrorPage(page) {
-  if (!String(page.url?.() || "").includes("taskcenter-display")) {
+  const currentUrl = String(page.url?.() || "");
+  if (!currentUrl.includes("/site")) {
     return false;
   }
   const bodyText = await readAllBodyText(page).catch(() => "");
@@ -1197,23 +1223,43 @@ async function hydrateTaskCenterTaskRequests(page, requestRecorder, options = {}
   const targetCount = normalizePositiveInteger(options.targetCount, 0);
   const maxAttemptCount = normalizePositiveInteger(options.maxAttemptCount, 200);
   const desiredCount = targetCount > 0 ? Math.min(targetCount, maxAttemptCount) : maxAttemptCount;
-  const maxRounds = Math.min(80, Math.max(16, desiredCount + 8));
+  // Direct request replay is the primary path. Keep at most two bottom jumps
+  // only to trigger the tenant's own continuation request when needed.
+  const maxRounds = 2;
+  let requestTasks = await fetchAllTaskCenterTasksFromRecordedRequest(page, requestRecorder.records, {
+    targetCount: desiredCount,
+    maxTaskCount: maxAttemptCount,
+    requestTimeoutMs: 15000,
+  }).catch(() => extractTaskCenterTasksFromLatestRequest(requestRecorder.records));
+  if (typeof options.onDirectProgress === "function") {
+    await options.onDirectProgress({
+      count: requestTasks.length,
+      target: desiredCount,
+    }).catch(() => {});
+  }
+  if (requestTasks.length >= desiredCount) {
+    return requestTasks.slice(0, desiredCount);
+  }
   let domTasks = await collectVisibleTaskRows(page, maxAttemptCount * 2);
   let stableRounds = 0;
   let lastCount = mergeTaskCenterTasks(
-    extractTaskCenterTasksFromRequestRecords(requestRecorder.records),
+    requestTasks,
     domTasks
   ).length;
 
-  for (let round = 0; round < maxRounds && stableRounds < 6; round += 1) {
+  for (let round = 0; round < maxRounds && stableRounds < 3; round += 1) {
     const changed = await scrollTaskCenterRows(page);
-    await pageWait(page, changed ? 900 : 500);
+    await pageWait(page, changed ? 1200 : 250);
     domTasks = mergeTaskCenterTasks(
       domTasks,
       await collectVisibleTaskRows(page, maxAttemptCount * 2)
     );
+    requestTasks = mergeTaskCenterTasks(
+      requestTasks,
+      extractTaskCenterTasksFromLatestRequest(requestRecorder.records)
+    );
     const currentCount = mergeTaskCenterTasks(
-      extractTaskCenterTasksFromRequestRecords(requestRecorder.records),
+      requestTasks,
       domTasks
     ).length;
     if (currentCount <= lastCount) {
@@ -1223,12 +1269,64 @@ async function hydrateTaskCenterTaskRequests(page, requestRecorder, options = {}
     }
     lastCount = currentCount;
 
-    if (currentCount >= desiredCount && stableRounds >= 2) {
+    if (currentCount >= desiredCount) {
       break;
     }
   }
 
-  return domTasks;
+  return mergeTaskCenterTasks(requestTasks, domTasks);
+}
+
+export function assertFilteredTaskCoverage(counts, tasks) {
+  const filteredCount = normalizePositiveInteger(counts?.filteredCount, 0);
+  if (filteredCount <= 0) {
+    return true;
+  }
+  const discoveredCount = Array.isArray(tasks) ? tasks.length : 0;
+  if (discoveredCount < filteredCount) {
+    throw new Error(
+      `Task Center 筛选结果共有 ${filteredCount} 条，但自动化只完整读取到 ${discoveredCount} 条；` +
+      "已停止导出，避免把不完整结果误报为成功。"
+    );
+  }
+  return true;
+}
+
+export function assertCandidateTaskCoverage(counts, tasks, lookup) {
+  const filteredCount = normalizePositiveInteger(counts?.filteredCount, 0);
+  if (filteredCount <= 0 || !lookup) {
+    return true;
+  }
+  const discoveredCount = Array.isArray(tasks) ? tasks.length : 0;
+  const candidateCount = normalizePositiveInteger(lookup?.candidateTaskCount, 0);
+  if (candidateCount < Math.min(filteredCount, discoveredCount)) {
+    throw new Error(
+      `Task Center 已读取 ${discoveredCount}/${filteredCount} 条，但只有 ${candidateCount} 条被识别为 A/C/D；` +
+      "已停止导出，请检查任务类型映射。"
+    );
+  }
+  return true;
+}
+
+export function assertHandleRequestCoverage(tasks, rows, failedTickets = []) {
+  const expectedCount = (Array.isArray(tasks) ? tasks : []).filter((task) => isHandleRequestTask(task)).length;
+  if (expectedCount <= 0) {
+    return true;
+  }
+  const exportedCount = (Array.isArray(rows) ? rows : []).filter(
+    (row) => normalizeComparable(row?.["Task Type"]).includes("handle request")
+  ).length;
+  const failedCount = (Array.isArray(failedTickets) ? failedTickets : []).filter(
+    (item) => normalizeComparable(item?.taskType).includes("handle request")
+  ).length;
+  if (exportedCount + failedCount < expectedCount || exportedCount < expectedCount) {
+    throw new Error(
+      `D 类 Handle Request 共 ${expectedCount} 条，但 Excel 只生成 ${exportedCount} 条` +
+      (failedCount > 0 ? `，另有 ${failedCount} 条失败` : "") +
+      "；已停止把不完整结果标记为成功。"
+    );
+  }
+  return true;
 }
 
 export function mergeTaskCenterTasks(...taskGroups) {
@@ -2375,14 +2473,14 @@ async function scrollTaskCenterRows(page) {
         if (maxScroll <= before) {
           continue;
         }
-        element.scrollTop = Math.min(maxScroll, before + Math.max(240, Math.floor((element.clientHeight || 400) * 0.8)));
+        element.scrollTop = maxScroll;
         if ((element.scrollTop || 0) !== before) {
           return true;
         }
       }
 
       const beforeWindow = window.scrollY;
-      window.scrollBy(0, Math.max(240, Math.floor(window.innerHeight * 0.8)));
+      window.scrollTo(0, Math.max(document.documentElement?.scrollHeight || 0, document.body?.scrollHeight || 0));
       return window.scrollY !== beforeWindow;
     }).catch(() => false);
     scrolled = scrolled || changed;

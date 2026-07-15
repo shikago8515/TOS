@@ -317,6 +317,7 @@ function statusLabel(status: string): string {
     pending: '执行中',
     processing: '执行中',
     success: '成功',
+    partial: '部分成功',
     failed: '失败',
     canceled: '已取消',
   }
@@ -326,6 +327,7 @@ function statusLabel(status: string): string {
 function statusKey(status: string): string {
   const normalized = String(status || '').trim().toLowerCase()
   if (['started', 'pending', 'processing'].includes(normalized)) return 'running'
+  if (['partial', 'interrupted'].includes(normalized)) return 'partial'
   return normalized || 'running'
 }
 
@@ -420,6 +422,7 @@ function readErrorMessage(error: unknown, fallback: string): string {
   background: #94a3b8;
 }
 .run-history-row__status--success { background: var(--history-success); }
+.run-history-row__status--partial { background: #d97706; }
 .run-history-row__status--failed { background: var(--history-danger); }
 .run-history-row__status--running { background: var(--history-accent); animation: pulse 1.4s ease-in-out infinite; }
 .run-history-row__main {

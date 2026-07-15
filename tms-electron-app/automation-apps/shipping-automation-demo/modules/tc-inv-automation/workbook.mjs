@@ -25,23 +25,40 @@ const PODD_HEADER_ALIASES = new Set([
 
 const ZADD_HEADER_ALIASES = new Set([
   "zadd",
+  "additional",
+  "additionalcharge",
+  "附加",
+  "附加费",
 ]);
 
 const ZDOC_HEADER_ALIASES = new Set([
   "zdoc",
+  "documentation",
+  "documentationcharge",
+  "文件",
+  "文件费",
 ]);
 
 const ZEQS_HEADER_ALIASES = new Set([
   "zeqs",
+  "equivalentseafreight",
+  "equivalentoceanfreight",
 ]);
 
 const OTHER_COST_HEADER_ALIASES = new Set([
+  "other",
   "othercost",
   "othercharge",
   "othercharges",
   "otherfee",
   "otherfees",
+  "misc",
+  "miscellaneous",
+  "其他",
+  "其它",
 ]);
+
+const AMOUNT_HEADER_SUFFIX_PATTERN = /(?:amount|amt|value|usd|us|dollars?|costs?|charges?|fees?|金额|费用|收费)$/i;
 
 export function parseTcInvWorkbookPayload(body, deps) {
   const { xlsx } = deps;
@@ -97,7 +114,10 @@ export function parseTcInvWorkbookPayload(body, deps) {
     rowCount: normalizedRows.length,
     rows: normalizedRows,
     sheetName,
-    warnings: buildWorkbookWarnings(factories, invoiceNumbers),
+    warnings: [
+      ...buildWorkbookWarnings(factories, invoiceNumbers),
+      ...buildAdjustmentHeaderWarnings(rawRows),
+    ],
   };
 }
 
@@ -232,19 +252,34 @@ function findPoddCell(row) {
 }
 
 function findAmountCell(row, aliases) {
+  let firstMatchedCell = null;
   for (const [key, value] of Object.entries(row)) {
-    if (aliases.has(normalizeHeaderLabel(key))) {
-      return { found: true, header: key, value };
-    }
+    if (!matchesAmountHeader(key, aliases)) continue;
+    const matchedCell = { found: true, header: key, value };
+    firstMatchedCell ||= matchedCell;
+    if (normalizeCellValue(value) !== "") return matchedCell;
   }
-  return { found: false, header: "", value: "" };
+  return firstMatchedCell || { found: false, header: "", value: "" };
+}
+
+function matchesAmountHeader(value, aliases) {
+  let normalized = normalizeHeaderLabel(value);
+  if (aliases.has(normalized)) return true;
+
+  let previous = "";
+  while (normalized && normalized !== previous) {
+    previous = normalized;
+    normalized = normalized.replace(AMOUNT_HEADER_SUFFIX_PATTERN, "");
+    if (aliases.has(normalized)) return true;
+  }
+  return false;
 }
 
 function normalizeHeaderLabel(value) {
   return String(value || "")
     .trim()
     .replace(/[＃#]/g, "#")
-    .replace(/[\s_\-./:：]+/g, "")
+    .replace(/[\s_\-./:：()[\]{}（）【】$]+/g, "")
     .toLowerCase();
 }
 
@@ -280,7 +315,10 @@ function formatCurrencyAmount(value) {
 }
 
 function isInvoiceTotalMarker(value) {
-  return /^(total|subtotal|合计|总计|小计)$/i.test(normalizeCellValue(value));
+  const marker = normalizeCellValue(value)
+    .replace(/[\s_\-./:：]+/g, "")
+    .toLowerCase();
+  return /^(?:total|subtotal|grandtotal|invoicetotal|totalcost|totalamount|合计|总计|小计|发票合计)$/.test(marker);
 }
 
 function normalizePoddDate(value) {
@@ -527,4 +565,21 @@ function buildWorkbookWarnings(factories, invoiceNumbers) {
     warnings.push(`已识别 ${invoiceNumbers.length} 张发票，将按 Invoice# 顺序批量处理；查不到的发票会记录后继续下一张。`);
   }
   return warnings;
+}
+
+function buildAdjustmentHeaderWarnings(rawRows) {
+  const firstRow = rawRows.find((row) => row && typeof row === "object") || {};
+  const unrecognizedHeaders = Object.keys(firstRow).filter((header) => {
+    const normalized = normalizeHeaderLabel(header);
+    const looksLikeAdjustment = /^(?:zadd|zdoc|zeqs|other|misc|其他|其它)/i.test(normalized);
+    if (!looksLikeAdjustment) return false;
+    return ![
+      ZADD_HEADER_ALIASES,
+      ZDOC_HEADER_ALIASES,
+      ZEQS_HEADER_ALIASES,
+      OTHER_COST_HEADER_ALIASES,
+    ].some((aliases) => matchesAmountHeader(header, aliases));
+  });
+  if (unrecognizedHeaders.length === 0) return [];
+  return [`检测到未识别的费用列：${unrecognizedHeaders.join(", ")}。请确认 ZADD/ZDOC/ZEQS/Other cost 表头。`];
 }

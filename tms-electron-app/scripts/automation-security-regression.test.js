@@ -25,25 +25,23 @@ function readAsyncFunction(source, functionName, nextFunctionName) {
   return source.slice(start, end)
 }
 
-test('automation launcher only uses the manifest URL from trusted startup configuration', () => {
+test('automation launcher accepts page manifest URLs only through the trusted TOS allowlist', () => {
   const source = readSource('automation-launcher/server.js')
+  const coreSource = readSource('automation-launcher/core.js')
 
-  assert.match(
-    source,
-    /automationModuleManifestUrl:\s*sharedOptions\.automationModuleManifestUrl/,
-  )
+  assert.match(source, /requestBody\.automationModuleManifestUrl/)
+  assert.match(source, /resolveTrustedAutomationModuleManifestUrl\(requestedManifestUrl\)/)
+  assert.match(source, /UNTRUSTED_AUTOMATION_MODULE_MANIFEST_URL/)
+  assert.match(coreSource, /TRUSTED_AUTOMATION_MODULE_MANIFEST_ORIGINS/)
+  assert.match(coreSource, /http:\/\/218\.240\.184\.58/)
+  assert.match(coreSource, /AUTOMATION_MODULE_MANIFEST_PATH/)
   assert.doesNotMatch(
     source,
     /searchParams\.get\(['"](?:automationModuleManifestUrl|manifestUrl)['"]\)/,
   )
-  assert.doesNotMatch(
-    source,
-    /requestBody\.(?:automationModuleManifestUrl|manifestUrl)/,
-  )
-  assert.doesNotMatch(source, /readAutomationModuleManifestUrl/)
 })
 
-test('Electron renderer cannot override the trusted automation module manifest URL', () => {
+test('Electron renderer manifest override is validated by the main process allowlist', () => {
   const mainSource = readSource('main-simple.js')
   const preloadSource = readSource('preload.js')
   const launchFunction = readFunction(
@@ -52,12 +50,13 @@ test('Electron renderer cannot override the trusted automation module manifest U
     'stopCoreAutomationApp',
   )
 
-  assert.match(launchFunction, /\.\.\.getCoreAutomationOptions\(\)/)
+  assert.match(launchFunction, /resolveTrustedAutomationModuleManifestUrl/)
+  assert.match(launchFunction, /UNTRUSTED_AUTOMATION_MODULE_MANIFEST_URL/)
   assert.match(launchFunction, /forceUpdate:\s*Boolean\(launchOptions\.forceUpdate\)/)
-  assert.doesNotMatch(launchFunction, /launchOptions\.automationModuleManifestUrl/)
-  assert.doesNotMatch(
+  assert.match(launchFunction, /launchOptions\.automationModuleManifestUrl/)
+  assert.match(
     preloadSource,
-    /invoke\(['"]launch-automation-app['"],\s*appId,\s*options\)/,
+    /automationModuleManifestUrl:\s*options && typeof options === ['"]object['"]/,
   )
   assert.match(
     preloadSource,
