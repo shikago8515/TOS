@@ -1170,6 +1170,8 @@ function goBack(): void { if (window.history.length > 1) router.back(); else voi
   --r: 14px; --sh: 0 2px 12px rgba(0,0,0,.04);
   display: flex; flex-direction: column; gap: 14px;
   height: 100%; padding: 0 20px 16px;
+  overflow-x: hidden;
+  overflow-y: auto;
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif;
   color: var(--ink);
 }
@@ -1271,7 +1273,7 @@ function goBack(): void { if (window.history.length > 1) router.back(); else voi
 /* ═══ BODY: LEFT + RIGHT DOCK ═══ */
 .sa-body {
   display: grid; grid-template-columns: 1fr 260px; gap: 14px;
-  flex: 1; min-height: 0;
+  flex: 1 0 auto; min-height: auto;
 }
 .sa-left { display: flex; flex-direction: column; gap: 12px; min-height: 0; min-width: 0; }
 
