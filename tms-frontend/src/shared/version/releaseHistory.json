@@ -1,5 +1,25 @@
 [
   {
+    "recordKey": "helper-v1.0.0-beta.3.59-ticket-owner-full-queue",
+    "version": "1.0.0-beta.3.59",
+    "releaseDate": "2026-07-15",
+    "category": "fixed",
+    "pageName": "系统设置",
+    "pagePath": "/system-settings",
+    "title": "小助手 3.59 内置 Ticket 3.68 全量采集修复",
+    "description": "完整离线小助手基于最新远程 main 构建，并内置 Ticket 归属统计 3.68：保留此前 D 类 Handle Request、SAP 临时错误恢复、浏览器关闭中断和 Factory Price Working Number 匹配等热更新，同时补齐 Task Center 虚拟滚动后的全部 A/C/D 任务，避免只处理首批请求。"
+  },
+  {
+    "recordKey": "microsoft-v1.0.0-beta.3.68-ticket-owner-full-filtered-queue",
+    "version": "1.0.0-beta.3.68",
+    "releaseDate": "2026-07-15",
+    "category": "fixed",
+    "pageName": "Ticket 归属统计",
+    "pagePath": "/web-automation/scenarios/ticket-owner-statistics",
+    "title": "筛选后的 A/C/D 全量进入同一处理队列",
+    "description": "Task Center 采集同时累计虚拟滚动页面行和网络请求，并按任务 ID、Case Number 合并，使用页面真实 Task Type 修复缺失的任务定义映射；A 类 Provide Feedback、C 类 Review Sub-Ticket Resolution、D 类 Handle Request 全部进入同一请求队列和同一 Excel。D 类直接使用 BTP Ticket No 与 Request Area，不再打开或认领 My Inbox 子页面；Factory Price 仅按 Working Number / Working# 匹配 Merch。"
+  },
+  {
     "recordKey": "frontend-v1.0.0-beta.3.56-xinlongtai-small-screen-scroll",
     "version": "1.0.0-beta.3.56",
     "releaseDate": "2026-07-15",
