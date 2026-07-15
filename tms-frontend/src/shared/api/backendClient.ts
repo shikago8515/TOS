@@ -6,6 +6,7 @@ export interface UploadRequestOptions {
   onProgress?: (percentage: number) => void
   requireRuntimeVersion?: boolean
   backendTarget?: BackendTarget
+  baseUrl?: string
 }
 
 export interface JsonRequestOptions {
@@ -15,6 +16,7 @@ export interface JsonRequestOptions {
   requireRuntimeVersion?: boolean
   timeoutMs?: number
   backendTarget?: BackendTarget
+  baseUrl?: string
 }
 
 export type BackendTarget = 'default' | 'local' | 'remote'
@@ -244,8 +246,9 @@ export async function postFormData<TResponse>({
   onProgress,
   requireRuntimeVersion = false,
   backendTarget = 'default',
+  baseUrl: explicitBaseUrl,
 }: UploadRequestOptions): Promise<TResponse> {
-  const baseUrl = await getBackendBaseUrl(backendTarget, path)
+  const baseUrl = explicitBaseUrl || await getBackendBaseUrl(backendTarget, path)
   if (requireRuntimeVersion) {
     await ensureBackendRuntimeVersion(baseUrl)
   }
@@ -289,8 +292,9 @@ export async function postFormData<TResponse>({
 export async function buildBackendDownloadUrl(
   path: string,
   backendTarget: BackendTarget = 'default',
+  explicitBaseUrl = '',
 ): Promise<string> {
-  const baseUrl = await getBackendBaseUrl(backendTarget, path)
+  const baseUrl = explicitBaseUrl || await getBackendBaseUrl(backendTarget, path)
   return buildBackendUrl(baseUrl, path)
 }
 
@@ -379,8 +383,9 @@ export async function requestBackendJson<TResponse>({
   requireRuntimeVersion = false,
   timeoutMs = 20000,
   backendTarget = 'default',
+  baseUrl: explicitBaseUrl,
 }: JsonRequestOptions): Promise<TResponse> {
-  const baseUrl = await getBackendBaseUrl(backendTarget, path)
+  const baseUrl = explicitBaseUrl || await getBackendBaseUrl(backendTarget, path)
   if (requireRuntimeVersion) {
     await ensureBackendRuntimeVersion(baseUrl)
   }

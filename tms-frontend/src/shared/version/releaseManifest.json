@@ -2,18 +2,19 @@
   "schemaVersion": 1,
   "version": "1.0.0-beta.3.56",
   "tag": "v1.0.0-beta.3.56",
-  "gitSha": "fa61e3e15c",
+  "gitSha": "cffc26fb9c1310d735f3582f603fbfe2ab67838c",
   "releaseDate": "2026-07-15",
   "channel": "beta.3",
   "releaseNotes": {
     "version": "1.0.0-beta.3.56",
     "date": "2026-07-15",
     "noticeId": "2026-07-15-v1.0.0-beta.3.56",
-    "showPopup": true,
+    "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "稳定箱单下载与自动化结果 [skip ci]"
+      "稳定箱单下载与自动化结果 [skip ci]",
+      "修复 YUEN TAI+XO 小屏页面底部无法滚动"
     ],
     "modules": []
   },
@@ -21,15 +22,16 @@
     "noticeId": "v1.0.0-beta.3.56",
     "version": "1.0.0-beta.3.56",
     "releaseDate": "2026-07-15",
-    "showPopup": true,
-    "level": "feature",
+    "showPopup": false,
+    "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
       {
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "稳定箱单下载与自动化结果 [skip ci]"
+          "稳定箱单下载与自动化结果 [skip ci]",
+          "修复 YUEN TAI+XO 小屏页面底部无法滚动"
         ]
       }
     ]

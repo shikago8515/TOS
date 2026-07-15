@@ -249,7 +249,7 @@
                 <AppIcon name="files" class="sa-lookup-file__icon" />
                 <div class="sa-lookup-file__body">
                   <b>{{ text('Factory Price 表') }}</b>
-                  <small>{{ ticketFactoryPriceFiles.length ? `${ticketFactoryPriceFiles.length} ${text('个文件')}` : text('按 Factory + Working Number 匹配 Merch，不上传则留空') }}</small>
+                  <small>{{ ticketFactoryPriceFiles.length ? `${ticketFactoryPriceFiles.length} ${text('个文件')}` : text('按 Working Number 匹配 Merch，不上传则留空') }}</small>
                   <div v-if="ticketFactoryPriceFiles.length" class="sa-lookup-file__list">
                     <span v-for="(file, index) in ticketFactoryPriceFiles" :key="buildFileKey(file, index)" class="sa-lookup-file__item" @click.stop>
                       <em :title="file.name">{{ file.name }}</em>
@@ -510,7 +510,7 @@ const autoDownloadedArtifactKey = ref('')
 
 const shippingSteps = [{ title: '输入账号密码', desc: '使用 Infor Nexus 登录账号密码。' },{ title: '启动本地执行器', desc: '网页端和 EXE 同套启动器。' },{ title: '打开 Shipment Scan', desc: '进入 Applications > Print-Scan-Ship > Shipment Scan。' },{ title: '上传 Excel 执行', desc: '上传万代 PO No Excel 执行批量录入。' }]
 const infornexusAutoAddSteps = [{ title: '上传 Excel 文件', desc: '读取第二列 10 位 ID。' },{ title: '启动执行器', desc: '启动可见浏览器登录 Infor Nexus。' },{ title: '自动搜索添加', desc: '按 Excel 顺序逐个搜索、勾选并添加。' },{ title: '查看结果', desc: '完成数量和失败明细在下方返回。' }]
-const ticketOwnerStatisticsSteps = [{ title: '启动执行器', desc: '使用可见浏览器登录 Microsoft / SAP BTP。' },{ title: '打开 Task Center', desc: '筛选除 Initiate Cancellation Request 外的 Task Type。' },{ title: '采集 A/B/C', desc: 'Claim 后 Open in App，按三类规则提取字段。' },{ title: '下载 Excel', desc: '生成 Ticket ownership.xlsx。' }]
+const ticketOwnerStatisticsSteps = [{ title: '启动执行器', desc: '使用可见浏览器登录 Microsoft / SAP BTP。' },{ title: '打开 Task Center', desc: '筛选除 Initiate Cancellation Request 外的 Task Type。' },{ title: '采集 A/B/C/D', desc: 'Claim 后 Open in App，按四类规则提取字段。' },{ title: '下载 Excel', desc: '生成 Ticket ownership.xlsx。' }]
 const defaultSteps = [{ title: '上传 Excel 文件', desc: '选择 .xlsx 或 .xls 文件。' },{ title: '本地直连执行', desc: 'Excel 直发本机执行器。' },{ title: '查看结果', desc: '在下方状态区查看执行结果。' }]
 
 const entry = computed(() => getWebAutomationEntry(String(route.params.scenarioId || '')))
@@ -812,7 +812,7 @@ function buildTicketOwnerProgressStats(progress: Record<string, any> | null): Ar
   if (attempted > 0) stats.push({ label: '已尝试', value: String(attempted) })
   if (active > 0) stats.push({ label: '进行中', value: String(active) })
   if (pending > 0) stats.push({ label: '待处理', value: String(pending) })
-  if (skipped > 0) stats.push({ label: '非目标类型', value: String(skipped) })
+  if (skipped > 0) stats.push({ label: '未识别或非目标', value: String(skipped) })
   if (concurrency > 0) stats.push({ label: '并发', value: String(concurrency) })
   return stats
 }
@@ -842,7 +842,7 @@ function formatTicketOwnerProgressText(progress: Record<string, any> | null): st
   if (filteredTotal > 0) parts.push(`筛选 ${filteredTotal}${taskCenterTotal > 0 ? `/${taskCenterTotal}` : ''}`)
   if (planned > 0 && planned !== total) parts.push(`计划处理 ${planned}`)
   if (discovered > 0 && discovered !== filteredTotal) parts.push(`已识别 ${discovered}`)
-  if (skipped > 0) parts.push(`未进 A/B/C 队列 ${skipped}`)
+  if (skipped > 0) parts.push(`未识别或未进 A/B/C/D 队列 ${skipped}`)
   if (concurrency > 1) parts.push(`并发 ${concurrency}`)
   if (total > 0) parts.push(`已生成 ${completed}/${total}`)
   if (attempted > 0) parts.push(`已尝试 ${attempted}`)
@@ -1095,7 +1095,7 @@ function startTicketOwnerProgress(): void {
     { at: 18, text: '正在打开 SAP Task Center 并设置筛选条件...' },
     { at: 34, text: '正在读取 ticket 列表，准备逐条打开详情...' },
     { at: 56, text: '正在循环处理 ticket，Claim 后打开详情页采集字段...' },
-    { at: 78, text: '正在按 A/B/C 规则补全字段和可选辅助 Excel...' },
+    { at: 78, text: '正在按 A/B/C/D 规则补全字段和可选辅助 Excel...' },
     { at: 92, text: '正在整理结果并生成 Ticket ownership Excel...' },
   ]
   ticketOwnerProgressPercent.value = stages[0].at

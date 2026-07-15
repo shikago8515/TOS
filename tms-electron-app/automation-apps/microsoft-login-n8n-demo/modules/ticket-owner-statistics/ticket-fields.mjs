@@ -26,10 +26,15 @@ export const TASK_TYPE_BRANCHES = {
     title: "Release / Unrelease lookup",
     description: "Review ticket without a direct Working Number: use PO Number to look up Working Number from Release / Unrelease content.",
   },
+  handleRequest: {
+    id: "D",
+    title: "Handle Request",
+    description: "Handle Request: map Task Center BTP Ticket No to Case Number, output Case Number as Request, and map Request Area to PO Number without opening a detail page.",
+  },
   unknown: {
     id: "UNKNOWN",
     title: "Unknown",
-    description: "Task Type was not recognized by the A/B/C ticket ownership rules.",
+    description: "Task Type was not recognized by the A/B/C/D ticket ownership rules.",
   },
 };
 
@@ -37,6 +42,7 @@ const KNOWN_TASK_TYPES = [
   "Provide Feedback",
   "Review Main Ticket Resolution",
   "Review Sub-Ticket Resolution",
+  "Handle Request",
 ];
 
 const KNOWN_REQUESTS = [
@@ -155,6 +161,10 @@ export function classifyTicketBranch(task, detail = {}) {
     return TASK_TYPE_BRANCHES.reviewMain;
   }
 
+  if (taskType.includes("handle request")) {
+    return TASK_TYPE_BRANCHES.handleRequest;
+  }
+
   if (request.includes("additional support on wfm") && poNumber) {
     return TASK_TYPE_BRANCHES.releaseLookup;
   }
@@ -180,7 +190,7 @@ export function resolveTicketOwnerRow(task, detail = {}) {
     "Case Number": caseNumber,
     "Task Type": taskType,
     "Request": request,
-    "PO Number": normalizePoNumber(poNumber),
+    "PO Number": branch.id === "D" ? poNumber : normalizePoNumber(poNumber),
     "Working Number": normalizeWorkingNumber(workingNumber),
     Factory: factory,
     Merch: merch,

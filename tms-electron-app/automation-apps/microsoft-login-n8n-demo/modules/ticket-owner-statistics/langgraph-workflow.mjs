@@ -287,6 +287,7 @@ async function processTicketPagesNode(state) {
       navigationTimeoutMs: normalizePositiveInteger(state.body?.navigationTimeoutMs, 300000),
       detailPageTimeoutMs: normalizePositiveInteger(state.body?.detailPageTimeoutMs, 300000),
       keepBrowserOpenOnErrorMs: normalizeNonNegativeInteger(state.body?.keepBrowserOpenOnErrorMs, 0),
+      recoverBrowserSessionOnClose: false,
       requestFirst: state.body?.requestFirst !== false,
       diagnoseOnly: state.body?.diagnoseOnly === true,
       diagnoseOpenUiLinks: state.body?.diagnoseOpenUiLinks === true,
@@ -339,6 +340,14 @@ async function processTicketPagesNode(state) {
         });
       },
     });
+
+    if (loginResult?.interrupted) {
+      const interruption = new Error(
+        loginResult.interruptionReason || loginResult.message || "Ticket owner browser execution was interrupted."
+      );
+      interruption.code = "TICKET_OWNER_BROWSER_INTERRUPTED";
+      throw interruption;
+    }
 
     const collection = loginResult.workflowResult
       ? mergeTicketOwnerCollectionWithCheckpoint(loginResult.workflowResult, state.checkpointWriter)
@@ -688,6 +697,7 @@ function buildSimulatedTicketOwnerStatistics(body, excelLookups) {
       "Provide Feedback",
       "Review Main Ticket Resolution",
       "Review Sub-Ticket Resolution",
+      "Handle Request",
     ],
     rows,
     ticketResults,
@@ -720,6 +730,12 @@ function defaultSimulatedRows() {
       request: "Bulk - Additional Support on WFM",
       poNumber: "0901943835",
       releaseLookupWorkingNumber: "RC2610OM005",
+    },
+    {
+      caseNumber: "GTS86696-4",
+      taskType: "Handle Request",
+      request: "Case Number: GTS86696-4",
+      poNumber: "Bulk - PO Adjustments",
     },
   ];
 }

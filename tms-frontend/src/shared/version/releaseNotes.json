@@ -1,12 +1,16 @@
 {
   "version": "1.0.0-beta.3.56",
   "date": "2026-07-15",
-  "noticeId": "2026-07-15-v1.0.0-beta.3.56",
+  "noticeId": "2026-07-15-helper-3.59-ticket-3.68",
   "showPopup": true,
   "added": [],
   "improved": [],
   "fixed": [
-    "稳定箱单下载与自动化结果 [skip ci]"
+    "修复 Ticket 归属统计只读取首批任务，确保筛选后的 A/C/D 全部进入处理队列",
+    "修复 Handle Request 未写入 Excel，并在关闭浏览器时立即结束任务",
+    "Factory Price 改为只按 Working Number 匹配 Merch",
+    "稳定箱单下载与自动化结果 [skip ci]",
+    "修复 YUEN TAI+XO 小屏页面底部无法滚动"
   ],
   "modules": [],
   "sections": []

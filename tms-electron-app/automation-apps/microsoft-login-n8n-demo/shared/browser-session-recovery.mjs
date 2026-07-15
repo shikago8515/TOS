@@ -4,6 +4,9 @@ export function isBrowserTargetClosedError(error) {
     text.includes("target page, context or browser has been closed") ||
     text.includes("target page was closed") ||
     text.includes("page has been closed") ||
+    text.includes("browser page closed") ||
+    text.includes("browser page has been closed") ||
+    text.includes("page closed during") ||
     text.includes("context has been closed") ||
     text.includes("browser has been closed") ||
     text.includes("browser closed")

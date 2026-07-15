@@ -17,25 +17,34 @@ Boundary:
 - Does not require an input Excel workbook. Excel is the output artifact.
 - Owns SAP BTP Task Center collection and `Ticket ownership.xlsx` generation.
 - Optional lookup workbooks can enrich fields that are not available in the browser page:
-  `Release / Unrelease` resolves `PO Number -> Factory`; `Factory Price` resolves `PO/Factory/Working Number -> Merch`.
+  `Release / Unrelease` resolves `PO Number -> Factory`; `Factory Price` resolves `Working Number -> Merch` only.
 
 Workflow:
 
 1. Open Google Chrome and log in to Microsoft / SAP BTP.
-2. Open Task Center and record the Task Center request traffic.
+2. Open Task Center, record its request traffic, and accumulate every virtual-scroll page row until the filtered list is complete.
 3. In Task Type, select every option except `Initiate Cancellation Request`, then click `Go`.
-4. Prefer visible browser detail pages, then use request/OData fallbacks where useful.
-5. Resolve fields with the PPT A/B/C rules:
+4. Merge request tasks with the accumulated Task Center rows by task ID / Case Number. Page-row Task Type values repair missing task-definition mappings, so every filtered A/C/D item enters one request/OData queue.
+5. Resolve fields with the A/B/C/D rules:
    - A: `Provide Feedback`.
    - B: `Review Main Ticket Resolution`; leave detail-only fields blank until a live B page is available.
    - C: `Review Sub-Ticket Resolution`; use optional lookup workbooks when provided.
-6. Generate `Ticket ownership.xlsx`.
+   - D: `Handle Request`; use `BTP Ticket No` / Case Number from the Task Center request as `Case Number`, output `Case Number: <value>` as `Request`, and map request attribute `Request Area` to `PO Number`. It does not claim or open a My Inbox detail page.
+6. Merge and deduplicate A/C/D rows, then generate and download one `Ticket ownership.xlsx`.
+
+Transient Task Center recovery:
+
+- Detects the SAP page containing `An error has occurred` and `Please refresh the page after a few minutes`.
+- Keeps the signed-in Chrome session, reloads the current page immediately, then retries with a delay and a normalized Task Center route.
+- Stops after three recovery attempts and returns a user-facing retry/resume message instead of restarting the whole batch indefinitely.
+- Closing Chrome interrupts the current batch immediately and records an interrupted checkpoint; the module does not wait five minutes or relaunch the browser automatically.
 
 Current live-test finding:
 
 - The Task Center request API exposes useful candidates such as `Case Number`, `Task Type`, `Request`, and `PO Number`.
 - A `Provide Feedback` page exposes Case Number, Task Type, Request, PO Number, Factory, and Working Number from SAPUI5 SmartField controls.
 - `Working Number`, `Factory`, and `Merch` are no longer hard-fail fields. If a browser page or optional lookup workbook cannot provide them, they remain blank and the row carries warnings in JSON diagnostics.
+- `Factory Price` matches `Merch` only by normalized `Working Number` / `Working#`; Factory and PO are ignored. Without a Factory Price upload, `Merch` stays blank.
 - The next production step is to capture a live B-page sample and add its exact selectors.
 
 Output columns:
@@ -55,7 +64,7 @@ Files:
 - `workflow.mjs`: login handoff, collection, and artifact orchestration.
 - `request-first.mjs`: Task Center request recorder and request-response field extraction.
 - `task-center-page.mjs`: SAP BTP Task Center browser operations.
-- `ticket-fields.mjs`: A/B/C classification and field extraction.
+- `ticket-fields.mjs`: A/B/C/D classification and field extraction.
 - `excel-lookups.mjs`: optional Release / Unrelease and Factory Price workbook lookup rules.
 - `artifacts.mjs`: `Ticket ownership.xlsx` and JSON artifact generation.
 

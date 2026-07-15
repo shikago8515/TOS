@@ -51,6 +51,7 @@ const HEADER_ALIASES = {
     "working no",
     "working no.",
     "working no#",
+    "working#",
     "working number",
     "workingnumber",
     "work no",
@@ -128,8 +129,6 @@ export function applyTicketOwnerExcelLookups({ task, fields, row, lookups }) {
   const currentFactory = normalizeText(nextFields.factory || nextFields.factoryCode || factory);
   const currentWorkingNumber = normalizeWorkingNumber(nextFields.workingNumber || workingNumber);
   const factoryPriceMatch = findFactoryPriceMatch(lookups.factoryPriceLookup, {
-    poNumber,
-    factory: currentFactory,
     workingNumber: currentWorkingNumber,
   });
   attempts.push({
@@ -140,16 +139,6 @@ export function applyTicketOwnerExcelLookups({ task, fields, row, lookups }) {
     matchMode: factoryPriceMatch?.matchMode || "",
   });
 
-  if (factoryPriceMatch?.factory && !normalizeText(nextFields.factory || nextFields.factoryCode)) {
-    nextFields.factory = factoryPriceMatch.factory;
-    nextFields.factoryCode = nextFields.factoryCode || factoryPriceMatch.factory;
-    changed = true;
-  }
-  if (factoryPriceMatch?.workingNumber && !normalizeWorkingNumber(nextFields.workingNumber)) {
-    nextFields.workingNumber = factoryPriceMatch.workingNumber;
-    nextFields.releaseLookupWorkingNumber = nextFields.releaseLookupWorkingNumber || factoryPriceMatch.workingNumber;
-    changed = true;
-  }
   if (factoryPriceMatch?.merch && !normalizeText(nextFields.merch)) {
     nextFields.merch = factoryPriceMatch.merch;
     changed = true;
@@ -185,18 +174,8 @@ export function enrichTicketOwnerRowWithExcelLookups(row, lookups) {
   }
 
   const factoryPriceMatch = findFactoryPriceMatch(lookups.factoryPriceLookup, {
-    poNumber,
-    factory,
     workingNumber,
   });
-  if (factoryPriceMatch?.factory && !factory) {
-    factory = factoryPriceMatch.factory;
-    next.Factory = factory;
-  }
-  if (factoryPriceMatch?.workingNumber && !workingNumber) {
-    workingNumber = factoryPriceMatch.workingNumber;
-    next["Working Number"] = workingNumber;
-  }
   if (factoryPriceMatch?.merch && !normalizeText(next.Merch)) {
     next.Merch = factoryPriceMatch.merch;
   }
@@ -238,16 +217,13 @@ function parseReleaseLookupWorkbooks(xlsx, payloads) {
 
 function parseFactoryPriceWorkbooks(xlsx, payloads) {
   const lookup = createEmptyLookup("factory-price");
-  lookup.byPo = new Map();
-  lookup.byFactory = new Map();
   lookup.byWorking = new Map();
-  lookup.byFactoryWorking = new Map();
 
   for (const payload of payloads) {
     for (const sheet of readWorkbookSheets(xlsx, payload)) {
-      const table = findHeaderTable(sheet.rows, ["factory", "workingNumber", "merch"], 2);
+      const table = findHeaderTable(sheet.rows, ["workingNumber", "merch"], 2);
       if (!table) {
-        lookup.warnings.push(`${payload.fileName || "Factory Price"}:${sheet.name} missing Factory/Working/Merch headers`);
+        lookup.warnings.push(`${payload.fileName || "Factory Price"}:${sheet.name} missing Working/Merch headers`);
         continue;
       }
       for (let index = table.headerRowIndex + 1; index < sheet.rows.length; index += 1) {
@@ -257,7 +233,7 @@ function parseFactoryPriceWorkbooks(xlsx, payloads) {
           index + 1,
           payload.fileName,
         );
-        if (!record.factory && !record.workingNumber) {
+        if (!record.workingNumber || !record.merch) {
           continue;
         }
         addFactoryPriceRecord(lookup, record);
@@ -269,52 +245,18 @@ function parseFactoryPriceWorkbooks(xlsx, payloads) {
 }
 
 function addFactoryPriceRecord(lookup, record) {
-  const poKey = normalizePoKey(record.poNumber);
-  const factoryKey = normalizeFactoryKey(record.factory);
   const workingKey = normalizeWorkingKey(record.workingNumber);
-  if (poKey && !lookup.byPo.has(poKey)) {
-    lookup.byPo.set(poKey, record);
-  }
-  if (factoryKey && workingKey) {
-    lookup.byFactoryWorking.set(`${factoryKey}|${workingKey}`, record);
-  }
-  if (factoryKey) {
-    const list = lookup.byFactory.get(factoryKey) || [];
-    list.push(record);
-    lookup.byFactory.set(factoryKey, list);
-  }
   if (workingKey && !lookup.byWorking.has(workingKey)) {
     lookup.byWorking.set(workingKey, record);
   }
   lookup.rowCount += 1;
 }
 
-function findFactoryPriceMatch(lookup, { poNumber, factory, workingNumber }) {
+function findFactoryPriceMatch(lookup, { workingNumber }) {
   if (!lookup) {
     return null;
   }
-  const poKey = normalizePoKey(poNumber);
-  const factoryKey = normalizeFactoryKey(factory);
   const workingKey = normalizeWorkingKey(workingNumber);
-  if (poKey) {
-    const byPo = lookup.byPo?.get(poKey);
-    if (byPo && (!factoryKey || normalizeFactoryKey(byPo.factory) === factoryKey)) {
-      return { ...byPo, matchMode: factoryKey ? "po+factory" : "po" };
-    }
-  }
-  if (factoryKey && workingKey) {
-    const exact = lookup.byFactoryWorking?.get(`${factoryKey}|${workingKey}`);
-    if (exact) {
-      return { ...exact, matchMode: "factory+working" };
-    }
-    return null;
-  }
-  if (factoryKey) {
-    const records = lookup.byFactory?.get(factoryKey) || [];
-    if (records.length === 1) {
-      return { ...records[0], matchMode: "factory" };
-    }
-  }
   if (workingKey) {
     const byWorking = lookup.byWorking?.get(workingKey);
     if (byWorking) {

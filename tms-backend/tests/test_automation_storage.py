@@ -3,6 +3,7 @@ import base64
 import json
 import tempfile
 import unittest
+from contextlib import ExitStack
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
@@ -705,11 +706,263 @@ class AutomationStorageTests(unittest.TestCase):
         self.assertEqual(put_kwargs["bucket"], "tos-packing-list-auto-download")
         self.assertRegex(
             put_kwargs["object_key"],
-            r"^packing-list-auto-download/2026-07-01/plad-20260701100000-abcd1234/pla-attempt-1/packing_list_pdf/\d{20}-Packing-list-NO-001\.pdf$",
+            r"^packing-list-auto-download/2026-07-01/plad-20260701100000-abcd1234/pla-attempt-1/packing_list_pdf/[a-f0-9]{24}-Packing-list-NO-001\.pdf$",
         )
         stored_checkpoint = _safe_json(updated_rows[0]["checkpoint_json"])
         self.assertEqual(stored_checkpoint["status"], "interrupted")
         self.assertEqual(stored_checkpoint["items"][0]["storedFiles"][0]["bucket"], "tos-packing-list-auto-download")
+
+    def test_packing_list_checkpoint_rejects_wrong_run_and_cross_batch_attempt(self):
+        batch_id = "plad-20260701110000-bindings"
+        batch_row = packing_list_batch_row({
+            "batch_id": batch_id,
+            "run_id": "run-bound",
+            "status": "running",
+        })
+
+        with patch.object(automation_storage_api, "get_automation_batch", return_value=batch_row), \
+             patch.object(automation_storage_api, "get_automation_batch_attempt") as get_attempt:
+            with self.assertRaises(HTTPException) as context:
+                automation_storage_api.write_packing_list_checkpoint(
+                    batch_id,
+                    PackingListCheckpointPayload(runId="run-other", attemptId="attempt-bound"),
+                )
+
+        self.assertEqual(context.exception.status_code, 409)
+        self.assertIn("runId", str(context.exception.detail))
+        get_attempt.assert_not_called()
+
+        cross_batch_attempt = {
+            "attempt_id": "attempt-other-batch",
+            "batch_id": "plad-another-batch",
+            "run_id": "run-bound",
+        }
+        with patch.object(automation_storage_api, "get_automation_batch", return_value=batch_row), \
+             patch.object(
+                 automation_storage_api,
+                 "get_automation_batch_attempt",
+                 return_value=cross_batch_attempt,
+             ), \
+             patch.object(automation_storage_api, "update_automation_batch_checkpoint") as update_batch:
+            with self.assertRaises(HTTPException) as context:
+                automation_storage_api.write_packing_list_checkpoint(
+                    batch_id,
+                    PackingListCheckpointPayload(
+                        runId="run-bound",
+                        attemptId="attempt-other-batch",
+                    ),
+                )
+
+        self.assertEqual(context.exception.status_code, 409)
+        self.assertIn("attemptId", str(context.exception.detail))
+        update_batch.assert_not_called()
+
+    def test_packing_list_success_checkpoint_requires_pdf_artifact(self):
+        batch_id = "plad-20260701111000-no-pdf"
+        batch_row = packing_list_batch_row({
+            "batch_id": batch_id,
+            "run_id": "run-no-pdf",
+            "status": "running",
+        })
+        payload = PackingListCheckpointPayload(
+            runId="run-no-pdf",
+            groupResult={
+                "no": "NO-NO-PDF",
+                "ok": True,
+                "filePath": "Packing list NO-NO-PDF.pdf",
+            },
+            files=[],
+        )
+
+        with patch.object(automation_storage_api, "get_automation_batch", return_value=batch_row), \
+             patch.object(automation_storage_api, "put_object_bytes") as put_object, \
+             patch.object(automation_storage_api, "update_automation_batch_checkpoint") as update_batch:
+            with self.assertRaises(HTTPException) as context:
+                automation_storage_api.write_packing_list_checkpoint(batch_id, payload)
+
+        self.assertEqual(context.exception.status_code, 422)
+        self.assertIn("PDF", str(context.exception.detail))
+        put_object.assert_not_called()
+        update_batch.assert_not_called()
+
+    def test_packing_list_repeated_pdf_checkpoint_keeps_stable_object_key(self):
+        storage = PackingListStorageHarness(
+            batch_id="plad-20260701112000-idempotent",
+            run_id="run-idempotent",
+            attempt_id="attempt-idempotent",
+            total_count=1,
+        )
+        pdf_content = b"%PDF-1.7\nidentical-packing-list"
+        payload = PackingListCheckpointPayload(
+            runId=storage.run_id,
+            attemptId=storage.attempt_id,
+            status="success",
+            checkpoint={"totalCount": 1},
+            groupResult={
+                "no": "NO-IDEMPOTENT",
+                "ok": True,
+                "filePath": "Packing list NO-IDEMPOTENT.pdf",
+            },
+            files=[PackingListCheckpointFilePayload(
+                fileName="Packing list NO-IDEMPOTENT.pdf",
+                contentBase64=base64.b64encode(pdf_content).decode("ascii"),
+            )],
+        )
+
+        with storage.patched_api():
+            first = automation_storage_api.write_packing_list_checkpoint(storage.batch_id, payload)
+            second = automation_storage_api.write_packing_list_checkpoint(storage.batch_id, payload)
+
+        first_file = first["storedFiles"][0]
+        second_file = second["storedFiles"][0]
+        self.assertEqual(first_file["objectKey"], second_file["objectKey"])
+        self.assertEqual(first_file["id"], second_file["id"])
+        self.assertEqual(len(storage.objects), 1)
+        self.assertEqual(len(storage.run_files), 1)
+        self.assertEqual(storage.put_object_calls, 2)
+
+    def test_packing_list_checkpoint_without_run_id_still_returns_downloadable_file(self):
+        storage = PackingListStorageHarness(
+            batch_id="plad-20260701113000-empty-run",
+            run_id="run-bound-fallback",
+            attempt_id="attempt-empty-run",
+            total_count=1,
+        )
+        payload = PackingListCheckpointPayload(
+            runId="",
+            attemptId=storage.attempt_id,
+            status="success",
+            checkpoint={"totalCount": 1},
+            groupResult={
+                "no": "NO-EMPTY-RUN",
+                "ok": True,
+                "filePath": "Packing list NO-EMPTY-RUN.pdf",
+            },
+            files=[PackingListCheckpointFilePayload(
+                fileName="Packing list NO-EMPTY-RUN.pdf",
+                contentBase64=base64.b64encode(b"%PDF-1.7\nempty-run").decode("ascii"),
+            )],
+        )
+
+        with storage.patched_api():
+            response = automation_storage_api.write_packing_list_checkpoint(storage.batch_id, payload)
+
+        stored_file = response["storedFiles"][0]
+        self.assertEqual(stored_file["runId"], "run-bound-fallback")
+        self.assertGreater(stored_file["id"], 0)
+        self.assertEqual(
+            stored_file["downloadPath"],
+            f"/api/automation/run-files/{stored_file['id']}/download",
+        )
+        item_file = response["batch"]["checkpoint"]["items"][0]["storedFiles"][0]
+        self.assertEqual(item_file["downloadPath"], stored_file["downloadPath"])
+
+    def test_packing_list_attempt_result_json_keeps_checkpoint_stored_files(self):
+        storage = PackingListStorageHarness(
+            batch_id="plad-20260701114000-result-json",
+            run_id="run-result-json",
+            attempt_id="attempt-result-json",
+            total_count=1,
+        )
+        group_result = {
+            "no": "NO-RESULT-JSON",
+            "ok": True,
+            "filePath": "Packing list NO-RESULT-JSON.pdf",
+        }
+        payload = PackingListCheckpointPayload(
+            runId=storage.run_id,
+            attemptId=storage.attempt_id,
+            status="success",
+            checkpoint={"totalCount": 1},
+            groupResult=group_result,
+            result={
+                "ok": True,
+                "totalPackingListCount": 1,
+                "groupResults": [group_result],
+            },
+            files=[PackingListCheckpointFilePayload(
+                fileName="Packing list NO-RESULT-JSON.pdf",
+                contentBase64=base64.b64encode(b"%PDF-1.7\nresult-json").decode("ascii"),
+            )],
+        )
+
+        with storage.patched_api():
+            response = automation_storage_api.write_packing_list_checkpoint(storage.batch_id, payload)
+
+        attempt_result = json.loads(storage.attempts[storage.attempt_id]["result_json"])
+        self.assertTrue(attempt_result["ok"])
+        self.assertIn("checkpoint", attempt_result)
+        checkpoint_files = attempt_result["checkpoint"]["storedFiles"]
+        self.assertEqual(len(checkpoint_files), 1)
+        self.assertEqual(
+            checkpoint_files[0]["objectKey"],
+            response["storedFiles"][0]["objectKey"],
+        )
+        self.assertTrue(checkpoint_files[0]["downloadPath"])
+
+    def test_packing_list_500_incremental_checkpoints_store_500_unique_pdfs(self):
+        storage = PackingListStorageHarness(
+            batch_id="plad-20260701115000-scale-500",
+            run_id="run-scale-500",
+            attempt_id="attempt-scale-500",
+            total_count=500,
+        )
+        response = None
+
+        with storage.patched_api():
+            for index in range(500):
+                no = f"NO-{index + 1:04d}"
+                pdf_content = f"%PDF-1.7\npacking-list-{index + 1:04d}".encode("ascii")
+                response = automation_storage_api.write_packing_list_checkpoint(
+                    storage.batch_id,
+                    PackingListCheckpointPayload(
+                        runId=storage.run_id,
+                        attemptId=storage.attempt_id,
+                        status="success" if index == 499 else "running",
+                        checkpoint={"totalCount": 500},
+                        groupResult={
+                            "no": no,
+                            "ok": True,
+                            "filePath": f"Packing list {no}.pdf",
+                        },
+                        files=[PackingListCheckpointFilePayload(
+                            fileName=f"Packing list {no}.pdf",
+                            contentBase64=base64.b64encode(pdf_content).decode("ascii"),
+                        )],
+                    ),
+                )
+
+        self.assertIsNotNone(response)
+        self.assertEqual(response["batch"]["status"], "success")
+        self.assertEqual(response["batch"]["totalCount"], 500)
+        self.assertEqual(response["batch"]["completedCount"], 500)
+        self.assertEqual(response["batch"]["failedCount"], 0)
+        self.assertEqual(response["batch"]["pendingCount"], 0)
+        self.assertEqual(len(storage.objects), 500)
+        self.assertEqual(len(storage.run_files), 500)
+        self.assertEqual(storage.put_object_calls, 500)
+
+        object_keys = set(storage.objects)
+        self.assertEqual(len(object_keys), 500)
+        self.assertTrue(all(content.startswith(b"%PDF") for content in storage.objects.values()))
+        checkpoint = _safe_json(storage.batch["checkpoint_json"])
+        self.assertEqual(len(checkpoint["items"]), 500)
+        self.assertEqual(len(checkpoint["groupResults"]), 500)
+        item_file_keys = {
+            item["storedFiles"][0]["objectKey"]
+            for item in checkpoint["items"]
+        }
+        self.assertEqual(item_file_keys, object_keys)
+        self.assertTrue(all(
+            item["storedFiles"][0]["downloadPath"]
+            for item in checkpoint["items"]
+        ))
+        attempt_result = json.loads(storage.attempts[storage.attempt_id]["result_json"])
+        attempt_file_keys = {
+            file_item["objectKey"]
+            for file_item in attempt_result["checkpoint"]["storedFiles"]
+        }
+        self.assertEqual(attempt_file_keys, object_keys)
 
     def test_ticket_owner_result_excel_is_built_on_server(self):
         existing_row = build_run_row("run-ticket", status="running")
@@ -1156,6 +1409,175 @@ class AutomationStorageTests(unittest.TestCase):
             "shipping-automation",
             "tc-inv-automation",
         ])
+
+
+class PackingListStorageHarness:
+    """Small in-memory stand-in for the packing-list MySQL and MinIO stores."""
+
+    def __init__(
+        self,
+        *,
+        batch_id: str,
+        run_id: str,
+        attempt_id: str,
+        total_count: int,
+    ):
+        now = datetime(2026, 7, 1, 11, 0, 0)
+        self.batch_id = batch_id
+        self.run_id = run_id
+        self.attempt_id = attempt_id
+        self.batch = packing_list_batch_row({
+            "batch_id": batch_id,
+            "run_id": run_id,
+            "status": "running",
+            "message": "running",
+            "total_count": total_count,
+            "completed_count": 0,
+            "failed_count": 0,
+            "pending_count": total_count,
+            "checkpoint": {
+                "totalCount": total_count,
+                "completedCount": 0,
+                "failedCount": 0,
+                "pendingCount": total_count,
+                "items": [],
+                "groupResults": [],
+            },
+            "object_prefix": f"packing-list-auto-download/2026-07-01/{batch_id}",
+        })
+        self.attempts = {
+            attempt_id: {
+                "attempt_id": attempt_id,
+                "batch_id": batch_id,
+                "run_id": run_id,
+                "mode": "new",
+                "status": "running",
+                "message": "running",
+                "result_json": "{}",
+                "started_at": now,
+                "finished_at": None,
+                "created_at": now,
+                "updated_at": now,
+            },
+        }
+        self.objects: dict[str, bytes] = {}
+        self.run_files: dict[str, dict] = {}
+        self.put_object_calls = 0
+
+    def patched_api(self):
+        stack = ExitStack()
+        stack.enter_context(patch.object(
+            automation_storage_api,
+            "get_automation_batch",
+            side_effect=self.get_batch,
+        ))
+        stack.enter_context(patch.object(
+            automation_storage_api,
+            "get_automation_batch_attempt",
+            side_effect=self.get_attempt,
+        ))
+        stack.enter_context(patch.object(
+            automation_storage_api,
+            "create_automation_batch_attempt",
+            side_effect=self.create_attempt,
+        ))
+        stack.enter_context(patch.object(
+            automation_storage_api,
+            "update_automation_batch_checkpoint",
+            side_effect=self.update_batch,
+        ))
+        stack.enter_context(patch.object(
+            automation_storage_api,
+            "update_automation_batch_attempt",
+            side_effect=self.update_attempt,
+        ))
+        stack.enter_context(patch.object(
+            automation_storage_api,
+            "put_object_bytes",
+            side_effect=self.put_object,
+        ))
+        stack.enter_context(patch.object(
+            automation_storage_api,
+            "insert_automation_run_file",
+            side_effect=self.insert_run_file,
+        ))
+        return stack
+
+    def get_batch(self, batch_id):
+        return self.batch if batch_id == self.batch_id else None
+
+    def get_attempt(self, attempt_id):
+        return self.attempts.get(attempt_id)
+
+    def create_attempt(self, attempt):
+        now = datetime(2026, 7, 1, 11, 0, 0)
+        row = {
+            "attempt_id": attempt["attempt_id"],
+            "batch_id": attempt["batch_id"],
+            "run_id": attempt.get("run_id", ""),
+            "mode": attempt.get("mode", "new"),
+            "status": attempt.get("status", "running"),
+            "message": attempt.get("message", ""),
+            "result_json": json.dumps(attempt.get("result") or {}, ensure_ascii=False),
+            "started_at": attempt.get("started_at") or now,
+            "finished_at": attempt.get("finished_at"),
+            "created_at": now,
+            "updated_at": now,
+        }
+        self.attempts[row["attempt_id"]] = row
+        return row
+
+    def update_batch(self, batch_id, update):
+        if batch_id != self.batch_id:
+            return None
+        self.batch = {
+            **self.batch,
+            "run_id": update.get("run_id") or self.batch.get("run_id", ""),
+            "status": update.get("status", "running"),
+            "message": update.get("message", ""),
+            "total_count": int(update.get("total_count") or 0),
+            "completed_count": int(update.get("completed_count") or 0),
+            "failed_count": int(update.get("failed_count") or 0),
+            "pending_count": int(update.get("pending_count") or 0),
+            "checkpoint_json": json.dumps(update.get("checkpoint") or {}, ensure_ascii=False),
+            "updated_at": datetime(2026, 7, 1, 11, 0, 0),
+        }
+        return self.batch
+
+    def update_attempt(self, attempt_id, update):
+        row = self.attempts.get(attempt_id)
+        if not row:
+            return None
+        row.update({
+            "status": update.get("status", "running"),
+            "message": update.get("message", ""),
+            "result_json": json.dumps(update.get("result") or {}, ensure_ascii=False),
+            "finished_at": update.get("finished_at"),
+            "updated_at": datetime(2026, 7, 1, 11, 0, 0),
+        })
+        return row
+
+    def put_object(self, *, bucket, object_key, content, content_type):
+        del bucket, content_type
+        self.put_object_calls += 1
+        self.objects[object_key] = content
+        return {
+            "file_size": len(content),
+            "sha256": automation_storage_api.sha256_bytes(content),
+        }
+
+    def insert_run_file(self, file_record):
+        object_key = file_record["object_key"]
+        existing = self.run_files.get(object_key)
+        if existing:
+            return existing
+        row = {
+            "id": len(self.run_files) + 1,
+            **file_record,
+            "created_at": datetime(2026, 7, 1, 11, 0, 0),
+        }
+        self.run_files[object_key] = row
+        return row
 
 
 def restore_env(name, value):

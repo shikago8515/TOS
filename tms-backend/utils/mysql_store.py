@@ -994,6 +994,13 @@ def insert_automation_run_file(file_record: dict[str, Any]) -> dict[str, Any]:
                    bucket, object_key, file_name,
                    content_type, file_size, sha256)
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON DUPLICATE KEY UPDATE
+                  bucket = VALUES(bucket),
+                  object_key = VALUES(object_key),
+                  file_name = VALUES(file_name),
+                  content_type = VALUES(content_type),
+                  file_size = VALUES(file_size),
+                  sha256 = VALUES(sha256)
                 """,
                 (
                     file_record["run_id"],
@@ -1009,6 +1016,26 @@ def insert_automation_run_file(file_record: dict[str, Any]) -> dict[str, Any]:
                 ),
             )
             file_id = cursor.lastrowid
+            if not file_id:
+                cursor.execute(
+                    """
+                    SELECT file_id AS id
+                    FROM tos_activity_files
+                    WHERE activity_id = %s
+                      AND file_role = %s
+                      AND object_key = %s
+                      AND file_name = %s
+                    LIMIT 1
+                    """,
+                    (
+                        file_record["run_id"],
+                        file_record["file_role"],
+                        file_record["object_key"],
+                        file_record.get("original_filename", ""),
+                    ),
+                )
+                existing = cursor.fetchone() or {}
+                file_id = int(existing.get("id") or 0)
             cursor.execute(
                 """
                 SELECT file_id AS id, activity_id AS run_id, file_role,

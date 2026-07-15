@@ -1,0 +1,392 @@
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const test = require('node:test')
+const { pathToFileURL } = require('node:url')
+
+const workflowPath = path.join(
+  __dirname,
+  '..',
+  'automation-apps',
+  'shipping-automation-demo',
+  'modules',
+  'packing-list-auto-download',
+  'workflow.mjs',
+)
+const workflowSource = fs.readFileSync(workflowPath, 'utf8')
+const detailRequestPath = path.join(
+  __dirname,
+  '..',
+  'automation-apps',
+  'shipping-automation-demo',
+  'modules',
+  'packing-list-auto-download',
+  'detail-request.mjs',
+)
+let workflowModulePromise = null
+let detailRequestModulePromise = null
+
+function loadWorkflowModule() {
+  workflowModulePromise ||= import(pathToFileURL(workflowPath).href)
+  return workflowModulePromise
+}
+
+function loadDetailRequestModule() {
+  detailRequestModulePromise ||= import(pathToFileURL(detailRequestPath).href)
+  return detailRequestModulePromise
+}
+
+function createNavigationPage({ failFirst = false, recoverReadyAfterTimeout = false } = {}) {
+  const targetUrl = 'https://network.infornexus.com/en/trade/PackingManifestView.jsp'
+  const gotoTimeouts = []
+  let currentUrl = 'about:blank'
+  let gotoCalls = 0
+  let evaluateCalls = 0
+  const visibleLocator = {
+    async waitFor() {},
+  }
+  const page = {
+    evaluate: async () => {
+      evaluateCalls += 1
+      return recoverReadyAfterTimeout && evaluateCalls === 2
+    },
+    frames: () => [],
+    goto: async (url, options) => {
+      gotoCalls += 1
+      gotoTimeouts.push(options.timeout)
+      if (failFirst && gotoCalls === 1) {
+        currentUrl = recoverReadyAfterTimeout ? targetUrl : 'about:blank'
+        throw new Error('page.goto: Timeout 6000ms exceeded')
+      }
+      currentUrl = url
+    },
+    isClosed: () => false,
+    locator: () => ({ first: () => visibleLocator }),
+    url: () => currentUrl,
+    waitForLoadState: async () => {},
+    waitForTimeout: async () => {},
+  }
+  return {
+    page,
+    targetUrl,
+    gotoTimeouts,
+    get gotoCalls() { return gotoCalls },
+  }
+}
+
+test('PackingManifest navigation retries after 6 seconds instead of inheriting the 45-second default', async () => {
+  const { navigateToPackingManifestWithRetry } = await loadWorkflowModule()
+  const harness = createNavigationPage({ failFirst: true })
+  const sleepCalls = []
+
+  const result = await navigateToPackingManifestWithRetry({
+    config: { navigationTimeoutMs: 45000 },
+    page: harness.page,
+    packingManifestUrl: harness.targetUrl,
+    sleep: async (timeoutMs) => sleepCalls.push(timeoutMs),
+  })
+
+  assert.equal(result.attempts, 2)
+  assert.equal(result.recoveredAfterTimeout, false)
+  assert.equal(harness.gotoCalls, 2)
+  assert.deepEqual(harness.gotoTimeouts, [6000, 6000])
+  assert.deepEqual(sleepCalls, [250])
+})
+
+test('navigation timeout is accepted immediately when the PackingManifest PO filter is already usable', async () => {
+  const { navigateToPackingManifestWithRetry } = await loadWorkflowModule()
+  const harness = createNavigationPage({
+    failFirst: true,
+    recoverReadyAfterTimeout: true,
+  })
+  let sleepCalls = 0
+
+  const result = await navigateToPackingManifestWithRetry({
+    config: { navigationTimeoutMs: 45000 },
+    page: harness.page,
+    packingManifestUrl: harness.targetUrl,
+    sleep: async () => { sleepCalls += 1 },
+  })
+
+  assert.equal(result.attempts, 1)
+  assert.equal(result.recoveredAfterTimeout, true)
+  assert.equal(harness.gotoCalls, 1)
+  assert.deepEqual(harness.gotoTimeouts, [6000])
+  assert.equal(sleepCalls, 0)
+})
+
+test('approved detail HTML uses authenticated requests to save the PDF without opening or clicking the detail page', async () => {
+  const {
+    downloadApprovedPackingManifestPdfByDetailRequest,
+    isPackingManifestDetailHtmlStronglyApproved,
+  } = await loadDetailRequestModule()
+  const detailUrl = 'https://network.infornexus.com/en/trade/PageResolver.jsp?docType=PackingManifest&folderId=123456789'
+  const pdfUrl = 'https://network.infornexus.com/en/trade/PackingManifestPDF.jsp?key=123456789'
+  const pdf = Buffer.from('%PDF-1.7\nrequest-first-test')
+  const requests = []
+  const context = {
+    request: {
+      get: async (url, options) => {
+        requests.push({ url, options })
+        if (url === detailUrl) {
+          return {
+            ok: () => true,
+            text: async () => `<html><input type="button" value="Reopen"><script>const pdf='PackingManifestPDF.jsp?key=123456789'</script></html>`,
+            url: () => detailUrl,
+          }
+        }
+        assert.equal(url, pdfUrl)
+        return { body: async () => pdf }
+      },
+    },
+  }
+  const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'tos-plad-request-first-'))
+  const filePath = path.join(directory, 'Packing list NO-001.pdf')
+
+  try {
+    assert.equal(isPackingManifestDetailHtmlStronglyApproved('<div>Approval History: Approve</div>'), false)
+    assert.equal(isPackingManifestDetailHtmlStronglyApproved('<button aria-label="Reopen"></button>'), true)
+    assert.equal(isPackingManifestDetailHtmlStronglyApproved('<input type="hidden" value="Reopen">'), false)
+    assert.equal(isPackingManifestDetailHtmlStronglyApproved('<button>Reopen</button><button>Approve</button>'), false)
+
+    const result = await downloadApprovedPackingManifestPdfByDetailRequest({
+      context,
+      detailUrl,
+      fileName: path.basename(filePath),
+      filePath,
+      referer: 'https://network.infornexus.com/en/trade/PackingManifestView.jsp',
+    })
+
+    assert.equal(result.downloadSource, 'packing-manifest-approved-detail-request')
+    assert.equal(result.alreadyApproved, true)
+    assert.deepEqual(await fs.promises.readFile(filePath), pdf)
+    assert.deepEqual(requests.map((item) => item.options.timeout), [3000, 8000])
+  } finally {
+    await fs.promises.rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('result fingerprint rejects stale PO rows and stale No Results', async () => {
+  const { isPackingManifestSearchResultFresh } = await loadWorkflowModule()
+  const oldRow = '567723209555|0902577675|Pending'
+  const oldNoResults = 'Packing List Status|No Results'
+
+  assert.equal(isPackingManifestSearchResultFresh({
+    previousResultFingerprint: oldRow,
+    currentResultFingerprint: oldRow,
+  }), false)
+  assert.equal(isPackingManifestSearchResultFresh({
+    previousResultFingerprint: oldNoResults,
+    currentResultFingerprint: oldNoResults,
+  }), false)
+  assert.equal(isPackingManifestSearchResultFresh({
+    previousResultFingerprint: oldRow,
+    currentResultFingerprint: '567723999999|0902694567|Pending',
+  }), true)
+  assert.equal(isPackingManifestSearchResultFresh({
+    previousResultFingerprint: oldNoResults,
+    currentResultFingerprint: oldNoResults,
+    responseObserved: true,
+    responseAgeMs: 249,
+    unchangedResultGraceMs: 250,
+  }), false)
+  assert.equal(isPackingManifestSearchResultFresh({
+    previousResultFingerprint: oldNoResults,
+    currentResultFingerprint: oldNoResults,
+    responseObserved: true,
+    responseAgeMs: 250,
+    unchangedResultGraceMs: 250,
+  }), false)
+})
+
+test('FlexView response candidate must belong to the requested PO', async () => {
+  const { choosePreferredPackingManifestResponseCandidate } = await loadWorkflowModule()
+  const candidateA = 'PageResolver.jsp?folderId=567723209555&docType=PackingManifest'
+  const candidateB = 'PageResolver.jsp?folderId=567723999999&docType=PackingManifest'
+  const text = [
+    `${candidateA} 0902577675 Active`,
+    'x'.repeat(4000),
+    `${candidateB} 0902694567 Pending`,
+  ].join(' ')
+
+  assert.equal(
+    choosePreferredPackingManifestResponseCandidate(text, [candidateA, candidateB], '0902694567'),
+    candidateB,
+  )
+  assert.equal(
+    choosePreferredPackingManifestResponseCandidate(`${candidateA} Pending`, [candidateA], '0902694567'),
+    '',
+  )
+})
+
+test('transient detail, approval and PDF errors retry once and then recover', async () => {
+  const { runPackingManifestDownloadWithRetry } = await loadWorkflowModule()
+  let attempts = 0
+  const retryEvents = []
+  const sleepCalls = []
+
+  const result = await runPackingManifestDownloadWithRetry(async () => {
+    attempts += 1
+    if (attempts === 1) {
+      throw new Error('Timeout waiting for PDF response')
+    }
+    return { fileName: 'Packing list NO-001.pdf' }
+  }, {
+    onRetry: async (event) => retryEvents.push(event),
+    sleep: async (timeoutMs) => sleepCalls.push(timeoutMs),
+  })
+
+  assert.equal(attempts, 2)
+  assert.equal(result.attemptCount, 2)
+  assert.equal(result.retried, true)
+  assert.match(result.previousError, /PDF response/)
+  assert.equal(result.value.fileName, 'Packing list NO-001.pdf')
+  assert.deepEqual(sleepCalls, [400])
+  assert.equal(retryEvents.length, 1)
+  assert.equal(retryEvents[0].attempt, 1)
+  assert.equal(retryEvents[0].nextAttempt, 2)
+})
+
+test('retry policy accepts gateway errors but rejects session expiry and closed pages', async () => {
+  const {
+    isRetryablePackingManifestDownloadError,
+    runPackingManifestDownloadWithRetry,
+  } = await loadWorkflowModule()
+
+  const gatewayError = Object.assign(new Error('Bad Gateway'), { httpStatus: 502 })
+  assert.equal(isRetryablePackingManifestDownloadError(gatewayError), true)
+  assert.equal(isRetryablePackingManifestDownloadError(new Error('View PDF result not ready')), true)
+  assert.equal(isRetryablePackingManifestDownloadError(new Error('Infor Nexus login session expired')), false)
+  assert.equal(isRetryablePackingManifestDownloadError(new Error('Target page has been closed')), false)
+  assert.equal(isRetryablePackingManifestDownloadError(new Error('HTTP 403 forbidden')), false)
+  assert.equal(isRetryablePackingManifestDownloadError(new Error('PDF request failed: HTTP 403 forbidden')), false)
+  assert.equal(isRetryablePackingManifestDownloadError(new Error('Approve permission denied')), false)
+
+  for (const permanentError of [
+    new Error('Infor Nexus login session expired'),
+    new Error('Target page has been closed'),
+    new Error('HTTP 403 forbidden'),
+  ]) {
+    let attempts = 0
+    await assert.rejects(
+      runPackingManifestDownloadWithRetry(async () => {
+        attempts += 1
+        throw permanentError
+      }, { sleep: async () => {} }),
+      permanentError,
+    )
+    assert.equal(attempts, 1)
+  }
+})
+
+test('checkpoint persistence rejects a server-relative backend URL before attempting fetch', async () => {
+  const { persistPackingListAutoDownloadCheckpoint } = await loadWorkflowModule()
+  let fetchCalls = 0
+
+  const result = await persistPackingListAutoDownloadCheckpoint({
+    checkpoint: {
+      enabled: true,
+      backendBaseUrl: '/tos/desktop-api',
+      batchId: 'relative-backend-batch',
+      fetch: async () => {
+        fetchCalls += 1
+        throw new Error('fetch should not be called')
+      },
+    },
+  }, {
+    allGroups: [],
+    groupResults: [],
+    status: 'running',
+  })
+
+  assert.equal(result.ok, false)
+  assert.equal(fetchCalls, 0)
+  assert.match(result.error, /绝对 HTTP\(S\) URL/)
+})
+
+test('two consecutive transient failures stop after the configured second attempt', async () => {
+  const { runPackingManifestDownloadWithRetry } = await loadWorkflowModule()
+  let attempts = 0
+  let retries = 0
+
+  await assert.rejects(
+    runPackingManifestDownloadWithRetry(async () => {
+      attempts += 1
+      throw new Error('PDF download timed out')
+    }, {
+      onRetry: async () => { retries += 1 },
+      sleep: async () => {},
+    }),
+    /PDF download timed out/,
+  )
+  assert.equal(attempts, 2)
+  assert.equal(retries, 1)
+})
+
+test('PO filter triggers one Apply and gates normal result reads with freshness options', () => {
+  const start = workflowSource.indexOf('function fillPackingManifestPoFilter(')
+  const end = workflowSource.indexOf('function clickPackingManifestApplyButton(', start)
+  assert.notEqual(start, -1)
+  assert.notEqual(end, -1)
+  const section = workflowSource.slice(start, end)
+
+  assert.equal((section.match(/clickPackingManifestApplyButton\(/g) || []).length, 1)
+  assert.doesNotMatch(section, /input\.press\("Enter"/)
+  assert.match(section, /resultFingerprintBeforeApply/)
+  assert.match(section, /authoritativeOutcome/)
+  assert.ok((section.match(/freshnessOptions/g) || []).length >= 3)
+  assert.doesNotMatch(section, /: 1800\)/)
+})
+
+test('PDF download is request-first and browser fallback events stay bound to the owning page', () => {
+  const start = workflowSource.indexOf('function downloadPackingManifestPdfForGroup(')
+  const end = workflowSource.indexOf('function ensurePackingManifestApproval(', start)
+  assert.notEqual(start, -1)
+  assert.notEqual(end, -1)
+  const section = workflowSource.slice(start, end)
+  const approvedRequestFirstIndex = section.indexOf('downloadApprovedPackingManifestPdfByDetailRequest({')
+  const detailNavigationIndex = section.indexOf('openPackingManifestDetailByUrl(')
+  const requestFirstIndex = section.indexOf('downloadPackingManifestPdfByDetailRequest({')
+  const clickFallbackIndex = section.indexOf('openPackingManifestViewPdfMenuItem(')
+
+  assert.ok(approvedRequestFirstIndex >= 0)
+  assert.ok(detailNavigationIndex > approvedRequestFirstIndex)
+  assert.ok(requestFirstIndex >= 0)
+  assert.ok(clickFallbackIndex > requestFirstIndex)
+  assert.match(section, /preferredStatus \|\| ""\)\.toLowerCase\(\) !== "pending"/)
+  assert.match(section, /downloadPage\.waitForResponse\(/)
+  assert.match(section, /candidate\.waitForResponse\(/)
+  assert.match(section, /downloadPage\.waitForEvent\("popup"/)
+  assert.doesNotMatch(section, /context\.waitForEvent\("response"/)
+  assert.doesNotMatch(section, /context\.pages\(\)/)
+})
+
+test('critical browser waits are capped and approval has a twelve-second total budget', () => {
+  assert.doesNotMatch(workflowSource, /timeout:\s*config\.navigationTimeoutMs/)
+  assert.match(workflowSource, /PACKING_MANIFEST_BOOTSTRAP_NAVIGATION_WAIT_MS = 8000/)
+  assert.match(workflowSource, /PACKING_MANIFEST_DETAIL_NAVIGATION_WAIT_MS = 6000/)
+  assert.match(workflowSource, /PACKING_MANIFEST_APPROVAL_TOTAL_WAIT_MS = 12000/)
+  assert.match(workflowSource, /const maxAttempts = 2;\s*const approvalDeadline/)
+  assert.match(workflowSource, /const maxFilterAttempts = 2/g)
+})
+
+test('all production Packing List PDF entry points use the transient retry wrapper', () => {
+  assert.equal((workflowSource.match(/downloadPackingManifestPdfForGroupWithRetry\(\{/g) || []).length, 2)
+  assert.doesNotMatch(workflowSource, /await downloadPackingManifestPdfForGroup\(\{/)
+})
+
+test('production workers record an exhausted internal failure before tail requeue and final fallback', () => {
+  const start = workflowSource.indexOf('function processPackingManifestGroupsWithConcurrency(')
+  const end = workflowSource.indexOf('function reportPackingManifestGroupBatchProgress(', start)
+  const section = workflowSource.slice(start, end)
+
+  assert.match(workflowSource, /PACKING_MANIFEST_DOWNLOAD_MAX_ATTEMPTS = 2/)
+  assert.match(workflowSource, /PACKING_MANIFEST_GROUP_MAX_ATTEMPTS = 2/)
+  assert.match(section, /maxItemAttempts: PACKING_MANIFEST_GROUP_MAX_ATTEMPTS/)
+  assert.match(section, /retryScheduled: !rawResult\?\.ok && itemAttempt < maxItemAttempts/)
+  assert.match(section, /await persistCompletedResult\(result\)/)
+  assert.match(section, /shouldRetryItem: \(\{ result \}\) => !result\?\.ok/)
+  assert.match(section, /recorded failure and requeued at the tail/)
+  assert.match(section, /retryExhausted: !rawResult\?\.ok && itemAttempt >= maxItemAttempts/)
+})

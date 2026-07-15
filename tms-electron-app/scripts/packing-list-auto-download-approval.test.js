@@ -14,87 +14,116 @@ const workflowPath = path.join(
   'workflow.mjs',
 )
 const workflowSource = fs.readFileSync(workflowPath, 'utf8')
+let workflowModulePromise = null
 
-test('Packing List approval accepts either an Ok confirmation or a completed direct approval', () => {
-  const downloadSection = getFunctionSection(
-    'downloadPackingManifestPdfForGroup',
-    'ensurePackingManifestApproval',
-  )
-  const ensureSection = getFunctionSection(
-    'ensurePackingManifestApproval',
-    'waitForPackingManifestApprovalVerified',
-  )
-  const confirmationSection = getFunctionSection(
-    'confirmPackingManifestApprovalIfNeeded',
-    'detectPackingManifestApprovalCompletedWithoutOk',
-  )
+function loadWorkflowModule() {
+  workflowModulePromise ||= import(pathToFileURL(workflowPath).href)
+  return workflowModulePromise
+}
 
-  assert.match(downloadSection, /ensurePackingManifestApproval\(downloadPage, config\)/)
-  assert.match(downloadSection, /if \(!approvalResult\.approved\)/)
-  assert.match(ensureSection, /const maxAttempts = 3/)
-  assert.match(ensureSection, /waitForPackingManifestApprovalVerified\(page, config\)/)
-  assert.match(ensureSection, /alreadyApproved: true/)
-  assert.match(confirmationSection, /detectPackingManifestApprovalCompletedWithoutOk\(page\)/)
-  assert.match(confirmationSection, /required: false/)
-  assert.match(confirmationSection, /approval-completed-without-ok/)
+test('Reopen or Approved status is required for the already-approved fast path', async () => {
+  const {
+    isPackingManifestApprovalStateAlreadyApproved,
+    isPackingManifestApprovalStateCompleted,
+  } = await loadWorkflowModule()
+
+  assert.equal(isPackingManifestApprovalStateAlreadyApproved({ reopenActionVisible: true }), true)
+  assert.equal(isPackingManifestApprovalStateAlreadyApproved({ approvalHistoryVisible: true }), false)
+  assert.equal(isPackingManifestApprovalStateAlreadyApproved({ approvedStatusVisible: true }), true)
+  assert.equal(isPackingManifestApprovalStateAlreadyApproved({
+    approvalActionVisible: true,
+    reopenActionVisible: true,
+  }), false)
+  assert.equal(isPackingManifestApprovalStateAlreadyApproved({
+    approvalActionVisible: true,
+    approvalHistoryVisible: true,
+  }), false)
+  assert.equal(isPackingManifestApprovalStateAlreadyApproved({
+    approvalDialogVisible: true,
+    approvalHistoryVisible: true,
+  }), false)
+  assert.equal(isPackingManifestApprovalStateAlreadyApproved({ detailReady: true }), false)
+  assert.equal(isPackingManifestApprovalStateCompleted({ detailReady: true }), false)
+  assert.equal(isPackingManifestApprovalStateCompleted({
+    approvedStatusVisible: true,
+    approvalActionVisible: false,
+    approvalDialogVisible: false,
+  }), true)
 })
 
-test('direct approval detection rejects a visible approval action or confirmation dialog', () => {
-  const directApprovalSection = getFunctionSection(
-    'detectPackingManifestApprovalCompletedWithoutOk',
-    'clickPackingManifestApproveButtonInRoot',
-  )
+test('already-approved fast path bypasses the serialized Approve and OK queue', async () => {
+  const { resolvePackingManifestApproval } = await loadWorkflowModule()
+  let queueCalls = 0
+  let ensureCalls = 0
+  const clock = [100, 112]
 
-  assert.match(directApprovalSection, /!approvalActionVisible/)
-  assert.match(directApprovalSection, /!approvalDialogVisible/)
-  assert.match(directApprovalSection, /approvedStatusVisible \|\| detailReady/)
-  assert.match(directApprovalSection, /genericOkVisible/)
-  assert.match(directApprovalSection, /approve-action-still-visible/)
+  const result = await resolvePackingManifestApproval({
+    page: { id: 'detail-page' },
+    detectAlreadyApproved: async () => ({
+      alreadyApproved: true,
+      source: 'already-approved:reopen-action',
+    }),
+    ensureApproval: async () => {
+      ensureCalls += 1
+      return { approved: false }
+    },
+    approvalQueue: {
+      async runExclusive(task) {
+        queueCalls += 1
+        return task()
+      },
+    },
+    now: () => clock.shift(),
+  })
+
+  assert.equal(result.approved, true)
+  assert.equal(result.alreadyApproved, true)
+  assert.equal(result.clicked, false)
+  assert.equal(result.approvalDurationMs, 12)
+  assert.equal(queueCalls, 0)
+  assert.equal(ensureCalls, 0)
 })
 
-test('concurrent Packing List workers serialize approval while retaining parallel search', () => {
-  const concurrentSection = getFunctionSection(
-    'processPackingManifestGroupsWithConcurrency',
-    'reportPackingManifestGroupBatchProgress',
-  )
-  const processSection = getFunctionSection(
-    'processPackingManifestGroup',
-    'persistPackingListAutoDownloadCheckpoint',
-  )
-  const downloadSection = getFunctionSection(
-    'downloadPackingManifestPdfForGroup',
-    'ensurePackingManifestApproval',
-  )
-  const approvalClickSection = getFunctionSection(
-    'clickPackingManifestApproveButtonInRoot',
-    'clickPackingManifestApprovalOkButtonInRoot',
-  )
+test('unapproved detail enters the approval queue exactly once', async () => {
+  const { resolvePackingManifestApproval } = await loadWorkflowModule()
+  let queueCalls = 0
+  let ensureCalls = 0
 
-  assert.match(concurrentSection, /const approvalQueue = createPackingManifestApprovalQueue\(\)/)
-  assert.match(concurrentSection, /approvalQueue,/)
-  assert.match(processSection, /approvalQueue,/)
-  assert.match(downloadSection, /approvalQueue\?\.runExclusive/)
-  assert.match(workflowSource, /function createPackingManifestApprovalQueue\(\)/)
-  assert.match(workflowSource, /queueWaitMs: Date\.now\(\) - queuedAt/)
-  assert.match(approvalClickSection, /root\.getByRole\("button", \{ name: \/\^Approve\$\/i \}\)/)
-  assert.match(approvalClickSection, /await locator\.click\(\{ timeout: 3500 \}\)/)
-  assert.match(approvalClickSection, /approve-playwright-click/)
+  const result = await resolvePackingManifestApproval({
+    page: { id: 'detail-page' },
+    detectAlreadyApproved: async () => ({ alreadyApproved: false }),
+    ensureApproval: async () => {
+      ensureCalls += 1
+      return { approved: true, clicked: true, attempts: 1 }
+    },
+    approvalQueue: {
+      async runExclusive(task) {
+        queueCalls += 1
+        return task()
+      },
+    },
+  })
+
+  assert.equal(result.approved, true)
+  assert.equal(result.clicked, true)
+  assert.equal(queueCalls, 1)
+  assert.equal(ensureCalls, 1)
 })
 
-test('approval queue executes six competing approval tasks one at a time', async () => {
-  const workflowModule = await import(pathToFileURL(workflowPath).href)
-  const queue = workflowModule.createPackingManifestApprovalQueue()
+test('approval queue executes competing approval tasks one at a time', async () => {
+  const { createPackingManifestApprovalQueue } = await loadWorkflowModule()
+  const queue = createPackingManifestApprovalQueue()
   let activeCount = 0
   let maxActiveCount = 0
   const started = []
   const completed = []
 
-  const results = await Promise.all(Array.from({ length: 6 }, (_item, index) => (
+  const results = await Promise.all(Array.from({ length: 12 }, (_item, index) => (
     queue.runExclusive(async () => {
       started.push(index)
       activeCount += 1
       maxActiveCount = Math.max(maxActiveCount, activeCount)
-      await new Promise((resolve) => setTimeout(resolve, 4))
+      await new Promise((resolve) => setTimeout(resolve, 2))
       activeCount -= 1
       completed.push(index)
       return { index }
@@ -102,13 +131,15 @@ test('approval queue executes six competing approval tasks one at a time', async
   )))
 
   assert.equal(maxActiveCount, 1)
-  assert.deepEqual(started, [0, 1, 2, 3, 4, 5])
-  assert.deepEqual(completed, [0, 1, 2, 3, 4, 5])
-  assert.deepEqual(results.map((item) => item.index), [0, 1, 2, 3, 4, 5])
+  assert.deepEqual(started, Array.from({ length: 12 }, (_item, index) => index))
+  assert.deepEqual(completed, Array.from({ length: 12 }, (_item, index) => index))
+  assert.deepEqual(results.map((item) => item.index), Array.from({ length: 12 }, (_item, index) => index))
+  assert.ok(results.every((item) => item.approvalExecutionMs >= 0))
   assert.ok(results.slice(1).every((item) => item.queueWaitMs > 0))
+  assert.equal(queue.pendingCount, 0)
 })
 
-test('large batches clean transient pages and stop at checkpoint when the login expires', () => {
+test('download refuses PDF when approval is not verified and cleans transient pages', () => {
   const processSection = getFunctionSection(
     'processPackingManifestGroup',
     'persistPackingListAutoDownloadCheckpoint',
@@ -118,17 +149,18 @@ test('large batches clean transient pages and stop at checkpoint when the login 
     'ensurePackingManifestApproval',
   )
 
+  assert.match(downloadSection, /resolvePackingManifestApproval\(/)
+  assert.match(downloadSection, /if \(!approvalResult\.approved\)/)
+  assert.match(downloadSection, /let popup = null/)
+  assert.match(downloadSection, /popup\.close\(\)/)
   assert.match(processSection, /let attemptDetailPage = null/)
   assert.match(processSection, /isPackingManifestSessionExpiredError\(message\)/)
   assert.match(processSection, /attemptDetailPage\.close\(\)/)
-  assert.match(downloadSection, /let popup = null/)
-  assert.match(downloadSection, /popup\.close\(\)/)
-  assert.match(workflowSource, /function isPackingManifestSessionExpiredError\(message\)/)
 })
 
 function getFunctionSection(startName, nextName) {
-  const start = workflowSource.indexOf(`async function ${startName}`)
-  const end = workflowSource.indexOf(`async function ${nextName}`, start + 1)
+  const start = workflowSource.indexOf(`function ${startName}(`)
+  const end = workflowSource.indexOf(`function ${nextName}(`, start + 1)
   assert.notEqual(start, -1, `${startName} must exist`)
   assert.notEqual(end, -1, `${nextName} must exist after ${startName}`)
   return workflowSource.slice(start, end)
