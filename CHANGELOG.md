@@ -1,3 +1,26 @@
+## [1.0.0-beta.3.55](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.54...v1.0.0-beta.3.55) (2026-07-14)
+
+### Features
+
+* 更新 XO TC INV 结果表与审批状态 ([22d028a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/22d028af73b25d803e88194f38f1aef3c8a54fc7))
+
+### Bug Fixes
+
+* 修复 Jason Result Set Sample PODD 输出 ([6125983](http://172.16.48.208:3001/luenthai-ai/TOS/commit/6125983ad1e76899d98d688d5aaf61758b0e1687))
+* 修复 Sophia Tina Excel 2010 兼容性 ([f49d049](http://172.16.48.208:3001/luenthai-ai/TOS/commit/f49d0498247fa2f26dde3f41918532cdd2743be2))
+* 修复 Sophia Tina Excel 兼容性 ([68a8008](http://172.16.48.208:3001/luenthai-ai/TOS/commit/68a8008d6498e5934a9706180aca8dad4c33fb0c))
+* 修复 Sophia Tina Y2Y 双图输出 ([f2a71d7](http://172.16.48.208:3001/luenthai-ai/TOS/commit/f2a71d7edc76a8663b46300a5e956c697febe8b1))
+* 修复 Sophia Tina 公式报表兼容性 ([5ed2506](http://172.16.48.208:3001/luenthai-ai/TOS/commit/5ed2506ceac8c1323bafa4a96cd44d91ee6b32cd))
+* 修复前端直连请求边界检查 ([e47be5e](http://172.16.48.208:3001/luenthai-ai/TOS/commit/e47be5e95d6cba3926df02dcffc48457ec860e20))
+* 修复新龙泰日期补零格式误判 [skip ci] ([0f1b23a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0f1b23a43a7e6dd9df0265581e3a1c405f6dc9ee))
+* 修复服务器更新包脚本行尾 ([6378cc8](http://172.16.48.208:3001/luenthai-ai/TOS/commit/6378cc8ba3597160ede786293720acb248695e2a))
+* 修复版本更新页首次加载错误 ([9bee799](http://172.16.48.208:3001/luenthai-ai/TOS/commit/9bee799df8a176b1655555b6b26097626ba2bf6b))
+* 加速小助手模块热更新并修复进度卡顿 ([6f4a18e](http://172.16.48.208:3001/luenthai-ai/TOS/commit/6f4a18e90ce3c8a516fa586ff87dc51e3fda955d))
+* 增强 Shipping 网关恢复并发布小助手 3.56 [skip ci] ([da1a9c5](http://172.16.48.208:3001/luenthai-ai/TOS/commit/da1a9c5bbe274ac380d2aa5c7cb4ed55a598e7b6))
+* 恢复 Shipping 后续 Create Shipment 链路 [skip ci] ([1a1c0b0](http://172.16.48.208:3001/luenthai-ai/TOS/commit/1a1c0b066b921cdcac2e019f62f82d5d635fc821))
+* 补充样品自动化英文翻译 ([95dc54a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/95dc54a08d39f4158fe89832eebb413dc4f9c1b0))
+* 适配 Work Sales 新模板 ([ae169a5](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ae169a5df54756dadfad2c2da160e3cc31a3d46f))
+
 ## [1.0.0-beta.3.54](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.53...v1.0.0-beta.3.54) (2026-07-13)
 
 ### Bug Fixes
