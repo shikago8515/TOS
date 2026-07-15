@@ -1,3 +1,11 @@
+## [1.0.0-beta.3.58](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.57...v1.0.0-beta.3.58) (2026-07-15)
+
+### Bug Fixes
+
+* 修复 Ticket 归属全量采集与 D 类导出 ([4a9bc0d](http://172.16.48.208:3001/luenthai-ai/TOS/commit/4a9bc0d2788cc9fc715ef323fbdf7ca1d1c4f104))
+* 汇总自动化链路稳定性修复 ([2efbb51](http://172.16.48.208:3001/luenthai-ai/TOS/commit/2efbb51c2df120a983985c7d5266f546e91d1170))
+* 补齐小助手自动化运行依赖 ([4e20738](http://172.16.48.208:3001/luenthai-ai/TOS/commit/4e20738a6deac123d65fe78466eb31ba92494bcf))
+
 ## [1.0.0-beta.3.57](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.56...v1.0.0-beta.3.57) (2026-07-15)
 
 ### Features
