@@ -997,7 +997,8 @@ async function runLogin(rows, options) {
       try {
         workflowResult = await options.afterLogin(page, options);
       } catch (error) {
-        const canRecoverLocalSession = browserSession?.runContext?.effectiveBrowserMode === "local";
+        const canRecoverLocalSession = browserSession?.runContext?.effectiveBrowserMode === "local"
+          && options.recoverBrowserSessionOnClose !== false;
         if (!canRecoverLocalSession || !isBrowserTargetClosedError(error)) {
           throw error;
         }
@@ -1082,6 +1083,7 @@ async function runLogin(rows, options) {
     };
   } catch (error) {
     runFailed = true;
+    const browserInterrupted = isBrowserTargetClosedError(error) || isPageClosed(page);
     await showRunBadge(`${workflowTitle} 执行失败，已记录错误信息`, {
       phase: "failed",
     });
@@ -1101,6 +1103,8 @@ async function runLogin(rows, options) {
       workflowResult: null,
       workflowMode: String(options.workflowMode || "task-center-po-decisions"),
       workflowLabel: options.workflowLabel || "",
+      interrupted: browserInterrupted,
+      interruptionReason: browserInterrupted ? (error.message || "Browser execution was interrupted.") : "",
       message: error.message || "Login run failed.",
     };
   } finally {

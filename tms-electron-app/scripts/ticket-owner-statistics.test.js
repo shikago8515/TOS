@@ -28,6 +28,7 @@ test('ticket owner workflow preserves the configured browser inspection window',
   })
 
   assert.equal(capturedOptions.keepBrowserOpenOnErrorMs, 120000)
+  assert.equal(capturedOptions.recoverBrowserSessionOnClose, false)
 })
 
 test('only ticket owner workflow overrides the shared browser channel to Google Chrome', async () => {
@@ -238,7 +239,7 @@ test('ticket owner adds Handle Request as D without changing A or C classificati
   assert.equal(row['PO Number'], 'Bulk - PO Adjustments')
 })
 
-test('ticket owner plans A C D as one candidate batch and routes only D to detail fields', async () => {
+test('ticket owner plans A C D as one request batch without routing D to a detail page', async () => {
   const {
     isSupportedTicketOwnerTaskType,
     planTicketOwnerTaskLookups,
@@ -260,12 +261,135 @@ test('ticket owner plans A C D as one candidate batch and routes only D to detai
     'GTS86784-8',
     'GTS86696-3',
   ])
-  assert.deepEqual(plan.requestTasks.map((task) => task.caseNumber), ['10713846', 'GTS86784-8'])
-  assert.deepEqual(plan.detailTasks.map((task) => task.caseNumber), ['GTS86696-3'])
+  assert.deepEqual(plan.requestTasks.map((task) => task.caseNumber), [
+    '10713846',
+    'GTS86784-8',
+    'GTS86696-3',
+  ])
+  assert.deepEqual(plan.detailTasks, [])
   assert.deepEqual(plan.unsupportedTasks.map((task) => task.caseNumber), ['GTS00000-1'])
   assert.equal(isSupportedTicketOwnerTaskType('Handle Request'), true)
-  assert.equal(requiresTicketOwnerDetailPage('Handle Request'), true)
+  assert.equal(requiresTicketOwnerDetailPage('Handle Request'), false)
   assert.equal(requiresTicketOwnerDetailPage('Provide Feedback'), false)
+})
+
+test('ticket owner merges paged DOM rows with request tasks and repairs missing task types', async () => {
+  const { mergeTaskCenterTasks } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
+  )
+  const requestTasks = [
+    {
+      urn: 'urn:task:1',
+      caseNumber: '10713846',
+      taskType: 'Workflow Task',
+      namedCustomAttributes: { 'S4 PO No': '0903209383' },
+    },
+    {
+      urn: 'urn:task:2',
+      caseNumber: 'GTS86784-8',
+      taskType: 'Review Sub-Ticket Resolution',
+    },
+  ]
+  const firstPageRows = [
+    {
+      caseNumber: '10713846',
+      taskType: 'Provide Feedback',
+      text: '10713846 - Provide Feedback',
+    },
+  ]
+  const laterPageRows = [
+    {
+      caseNumber: 'GTS86696-3',
+      taskType: 'Handle Request',
+      text: 'GTS86696-3 - Handle Request',
+    },
+  ]
+
+  const merged = mergeTaskCenterTasks(requestTasks, firstPageRows, laterPageRows)
+
+  assert.deepEqual(merged.map((task) => task.caseNumber), [
+    '10713846',
+    'GTS86784-8',
+    'GTS86696-3',
+  ])
+  assert.equal(merged[0].taskType, 'Provide Feedback')
+  assert.equal(merged[0].namedCustomAttributes['S4 PO No'], '0903209383')
+  assert.equal(merged[2].taskType, 'Handle Request')
+})
+
+test('Handle Request builds the D row directly from the Task Center request payload', async () => {
+  const { buildHandleRequestOwnerRowFromTask } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'odata-lookups.mjs')).href
+  )
+
+  const row = buildHandleRequestOwnerRowFromTask({
+    subject: 'GTS86696-3 - Handle Request',
+    caseNumber: 'GTS86696-3',
+    taskType: 'Handle Request',
+    namedCustomAttributes: {
+      'BTP Ticket No': 'GTS86696-3',
+      'Request Area': 'Bulk - PO Adjustments',
+      'Factory Code': '3LP001',
+    },
+  })
+
+  assert.equal(row.branchId, 'D')
+  assert.equal(row['Case Number'], 'GTS86696-3')
+  assert.equal(row['Task Type'], 'Handle Request')
+  assert.equal(row.Request, 'Case Number: GTS86696-3')
+  assert.equal(row['PO Number'], 'Bulk - PO Adjustments')
+  assert.equal(row['Working Number'], '')
+  assert.equal(row.Factory, '3LP001')
+})
+
+test('Factory Price maps Merch by Working Number only', async () => {
+  const {
+    buildTicketOwnerExcelLookups,
+    enrichTicketOwnerRowWithExcelLookups,
+  } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'excel-lookups.mjs')).href
+  )
+  const factoryPriceRows = [
+    ['Factory', 'Working#', 'Merch'],
+    ['3LP001', 'RC2704OW016A', 'Merch A'],
+  ]
+  const xlsx = {
+    read: () => ({
+      SheetNames: ['Factory Price'],
+      Sheets: { 'Factory Price': factoryPriceRows },
+    }),
+    utils: {
+      sheet_to_json: (sheet) => sheet,
+    },
+  }
+  const lookups = buildTicketOwnerExcelLookups(xlsx, {
+    factoryPriceFileName: 'Factory Price.xlsx',
+    factoryPriceFileBase64: Buffer.from('factory-price-fixture').toString('base64'),
+  })
+
+  const matched = enrichTicketOwnerRowWithExcelLookups({
+    'PO Number': '0903209383',
+    'Working Number': 'rc2704ow016a',
+    Factory: 'DIFFERENT-FACTORY',
+    Merch: '',
+  }, lookups)
+  assert.equal(matched.Merch, 'Merch A')
+  assert.equal(matched.Factory, 'DIFFERENT-FACTORY')
+
+  const factoryOnly = enrichTicketOwnerRowWithExcelLookups({
+    'PO Number': '0903209383',
+    'Working Number': 'RC9999OW999',
+    Factory: '3LP001',
+    Merch: '',
+  }, lookups)
+  assert.equal(factoryOnly.Merch, '')
+
+  const noUpload = buildTicketOwnerExcelLookups(xlsx, {})
+  const notEnriched = enrichTicketOwnerRowWithExcelLookups({
+    'Working Number': 'RC2704OW016A',
+    Merch: '',
+  }, noUpload)
+  assert.equal(notEnriched.Merch, '')
 })
 
 test('ticket owner merges A C D into one result set and reports D detail progress safely', async () => {
@@ -362,7 +486,17 @@ test('closed browser targets are recognized for authenticated session recovery',
   )
 
   assert.equal(isBrowserTargetClosedError(new Error('page.goto: Target page, context or browser has been closed')), true)
+  assert.equal(isBrowserTargetClosedError(new Error('Task Center browser page closed during request lookup.')), true)
   assert.equal(isBrowserTargetClosedError(new Error('Task Center did not become ready')), false)
+})
+
+test('ticket owner treats a closed page as a batch interruption', async () => {
+  const { isTicketOwnerBrowserInterruption } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
+  )
+
+  assert.equal(isTicketOwnerBrowserInterruption(null, { isClosed: () => true }), true)
+  assert.equal(isTicketOwnerBrowserInterruption(new Error('ordinary OData failure'), { isClosed: () => false }), false)
 })
 
 test('authenticated session recovery creates a replacement page in a live context', async () => {

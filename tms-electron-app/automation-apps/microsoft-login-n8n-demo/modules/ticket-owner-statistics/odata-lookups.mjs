@@ -2,6 +2,7 @@ import {
   normalizeText,
   resolveTicketOwnerRow,
 } from "./ticket-fields.mjs";
+import { isBrowserTargetClosedError } from "../../shared/browser-session-recovery.mjs";
 
 const MAIN_SERVICE_BASE = "/zscmnggtstkfs.comadidasproductsupplyzscmnggtstkfs/v2/main-service/";
 const DECISIONS_SERVICE_BASE = "/zscpoadecfs.comadidasproductsupplyzscpoadecfs/v2/make-decisions/";
@@ -71,7 +72,20 @@ export async function buildTicketOwnerRowsFromTaskCenterTasks(page, tasks, optio
       await reportLookupState(`正在请求第 ${sequence} 个工单数据`, estimateLookupProgress(rows.length, plannedCount));
 
       try {
-        const lookup = await resolveTicketLookup(page, base, task, lookupCache, options);
+        const directHandleRequestRow = isHandleRequestTask(task)
+          ? buildHandleRequestOwnerRowFromTask(task)
+          : null;
+        const lookup = directHandleRequestRow
+          ? {
+              poNumber: directHandleRequestRow["PO Number"],
+              workingNumber: directHandleRequestRow["Working Number"],
+              factoryCode: directHandleRequestRow.Factory,
+              requestId: base.requestId,
+              userTaskId: base.userTaskId,
+              source: "task-center-request:handle-request",
+              attempts: [],
+            }
+          : await resolveTicketLookup(page, base, task, lookupCache, options);
         lookupDiagnostics.push({
           caseNumber: base.caseNumber,
           taskType: base.taskType,
@@ -85,7 +99,7 @@ export async function buildTicketOwnerRowsFromTaskCenterTasks(page, tasks, optio
           attempts: lookup.attempts,
         });
 
-        const row = resolveTicketOwnerRow({
+        const row = directHandleRequestRow || resolveTicketOwnerRow({
           caseNumber: base.caseNumber,
           taskType: base.taskType,
           request: base.request,
@@ -127,6 +141,10 @@ export async function buildTicketOwnerRowsFromTaskCenterTasks(page, tasks, optio
           });
         }
       } catch (error) {
+        if (isTicketOwnerLookupInterruption(error, page)) {
+          stopRequested = true;
+          throw error;
+        }
         failedTickets.push({
           ok: false,
           requestFirst: true,
@@ -710,14 +728,19 @@ async function odataGet(page, basePath, entitySet, params = {}) {
       json,
       textSnippet: text.slice(0, 800),
     };
-  }, { path, query }).catch((error) => ({
-    ok: false,
-    status: 0,
-    url: path,
-    json: null,
-    textSnippet: "",
-    error: error?.message || "OData request failed",
-  }));
+  }, { path, query }).catch((error) => {
+    if (isTicketOwnerLookupInterruption(error, page)) {
+      throw error;
+    }
+    return {
+      ok: false,
+      status: 0,
+      url: path,
+      json: null,
+      textSnippet: "",
+      error: error?.message || "OData request failed",
+    };
+  });
 }
 
 async function odataGetPath(page, path, params = {}) {
@@ -758,14 +781,19 @@ async function odataGetPath(page, path, params = {}) {
       json,
       textSnippet: text.slice(0, 1200),
     };
-  }, { path, query }).catch((error) => ({
-    ok: false,
-    status: 0,
-    url: path,
-    json: null,
-    textSnippet: "",
-    error: error?.message || "OData request failed",
-  }));
+  }, { path, query }).catch((error) => {
+    if (isTicketOwnerLookupInterruption(error, page)) {
+      throw error;
+    }
+    return {
+      ok: false,
+      status: 0,
+      url: path,
+      json: null,
+      textSnippet: "",
+      error: error?.message || "OData request failed",
+    };
+  });
 }
 
 function firstODataResult(response) {
@@ -829,6 +857,31 @@ function taskToBaseFields(task) {
     workingNumber: pickFirstValue(named.workingNumber, named["Working Number"]),
     factoryCode: pickFirstValue(named.factoryCode, named.FactoryCode, named.Factory, named["Factory Code"]),
   };
+}
+
+export function buildHandleRequestOwnerRowFromTask(task = {}) {
+  const named = task.namedCustomAttributes || {};
+  const caseNumber = pickFirstValue(task.caseNumber, named["BTP Ticket No"]);
+  const requestArea = pickFirstValue(
+    named["Request Area"],
+    task.requestCandidates?.["Request Area"],
+    task.requestArea
+  );
+  const factoryCode = pickFirstValue(
+    named.factoryCode,
+    named.FactoryCode,
+    named.Factory,
+    named["Factory Code"]
+  );
+
+  return resolveTicketOwnerRow({}, {
+    caseNumber,
+    taskType: "Handle Request",
+    request: caseNumber ? `Case Number: ${caseNumber}` : "",
+    poNumber: requestArea,
+    workingNumber: "",
+    factoryCode,
+  });
 }
 
 function extractTaskInstanceId(task) {
@@ -970,7 +1023,9 @@ export function isSupportedTicketOwnerTaskType(taskOrType) {
 }
 
 export function requiresTicketOwnerDetailPage(taskOrType) {
-  return taskTypeSearchText(taskOrType).includes("handle request");
+  // A/C/D all run through the Task Center request queue. No supported type is
+  // forced into My Inbox or an application detail page during a normal run.
+  return false;
 }
 
 export function planTicketOwnerTaskLookups(tasks, options = {}) {
@@ -1004,8 +1059,34 @@ function taskTypeSearchText(taskOrType) {
   return normalizeText(taskOrType).toLowerCase();
 }
 
+function isHandleRequestTask(taskOrType) {
+  return taskTypeSearchText(taskOrType).includes("handle request");
+}
+
 function collectMissingRequiredFields(row) {
-  return REQUIRED_OUTPUT_FIELDS.filter((field) => !normalizeText(row?.[field]));
+  const requiredFields = row?.branchId === "D"
+    ? REQUIRED_OUTPUT_FIELDS.filter((field) => field !== "Working Number")
+    : REQUIRED_OUTPUT_FIELDS;
+  return requiredFields.filter((field) => !normalizeText(row?.[field]));
+}
+
+export function isTicketOwnerLookupInterruption(error, page) {
+  if (isBrowserTargetClosedError(error)) {
+    return true;
+  }
+  try {
+    if (page?.isClosed?.()) {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  try {
+    const browser = page?.context?.()?.browser?.();
+    return Boolean(browser && !browser.isConnected?.());
+  } catch {
+    return true;
+  }
 }
 
 function escapeODataString(value) {
