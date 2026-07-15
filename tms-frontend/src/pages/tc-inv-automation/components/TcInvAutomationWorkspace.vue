@@ -328,7 +328,7 @@ const credentialProfileRef = ref<CredentialProfileRef | null>(null)
 const showBrowserView = ref(true)
 const previewPdfSaveDirectory = ref('')
 const statusText = ref(''); const statusLabel = ref('待命')
-const lastResult = ref<{ ok: boolean; message?: string } | null>(null); const lastRawResponse = ref('')
+const lastResult = ref<{ ok: boolean; partial?: boolean; message?: string } | null>(null); const lastRawResponse = ref('')
 let activeRunStateTimer: number | null = null
 type SAL = { resultExcelUrl: string; resultJsonUrl?: string; failedPoExcelUrl?: string; failedPoJsonUrl?: string; failedRowCount: number }
 const shippingArtifactLinks = ref<SAL | null>(null)
@@ -344,8 +344,8 @@ const healthRaw = computed(() => executorHealth.value ? JSON.stringify(executorH
 const executorStatusLabel = computed(() => {
   if (activeApp.value) { const l = text(getAutomationAppStatusLabel(activeApp.value)); if (executorHealth.value?.ok) { const c = Number(executorHealth.value.activeRunCount || 0); return c > 0 ? `${l} / ${c} ${text('个任务')}` : `${l} / ${text('就绪')}` }; if (activeApp.value.running) return `${l} / ${text('未连通')}`; return l }; return executorHealth.value?.ok ? text('就绪') : text('未启动')
 })
-const inlineStatusClass = computed(() => { if (sending.value) return 'sa-status--info'; if (lastResult.value?.ok) return 'sa-status--ok'; if (lastResult.value && !lastResult.value.ok) return 'sa-status--err'; return '' })
-const statusIconName = computed(() => { if (sending.value) return 'loader'; if (lastResult.value?.ok) return 'check-circle'; if (lastResult.value && !lastResult.value.ok) return 'alert-circle'; return 'activity' })
+const inlineStatusClass = computed(() => { if (sending.value) return 'sa-status--info'; if (lastResult.value?.partial) return 'sa-status--warn'; if (lastResult.value?.ok) return 'sa-status--ok'; if (lastResult.value && !lastResult.value.ok) return 'sa-status--err'; return '' })
+const statusIconName = computed(() => { if (sending.value) return 'loader'; if (lastResult.value?.partial) return 'info'; if (lastResult.value?.ok) return 'check-circle'; if (lastResult.value && !lastResult.value.ok) return 'alert-circle'; return 'activity' })
 const canLaunchActiveApp = computed(() => Boolean(entry?.appId) && !launching.value)
 const canStopActiveApp = computed(() => Boolean(activeApp.value?.running || executorHealth.value?.ok) && !launching.value)
 const showLocalHelperPrompt = computed(() => !electronSupported && !launcherReachable.value)
@@ -640,7 +640,8 @@ async function createBackendRunRecord(f: File): Promise<AutomationRunRecord | nu
 async function finishBackendRunRecord(r: AutomationRunRecord | null, ok: boolean, msg: string, p: ExecutorResponsePayload | null): Promise<void> {
   if (!r?.runId) return
   try {
-    await finishAutomationRunRecord(r.runId, ok ? 'success' : 'failed', msg || (ok ? 'completed' : 'failed'), p, collectResultFiles(p))
+    const status = !ok ? 'failed' : hasInvoiceFailures(p) ? 'partial' : 'success'
+    await finishAutomationRunRecord(r.runId, status, msg || (ok ? 'completed' : 'failed'), p, collectResultFiles(p))
   } catch (error) {
     console.warn('[tc-inv-automation] backend run record finish failed', error)
   }
@@ -688,7 +689,7 @@ async function runTcInv(): Promise<void> {
     await finishBackendRunRecord(rr, res.ok && Boolean(j?.ok), executorMessage, j)
     if (!res.ok) { const m = buildExecutorResponseMessage(res, raw, j); if (shouldShowAutomationErrorDialog(executorMessage || m)) showAutomationErrorDialog(m); statusLabel.value = '失败'; statusText.value = m; lastResult.value = { ok: false, message: m }; messageTone.value = 'error'; message.value = m; return }
     if (!j) throw new Error('无法解析响应。')
-    if (j?.ok) { statusLabel.value = '成功'; statusText.value = executorMessage || 'TC INV 自动化执行完成。'; lastResult.value = { ok: true, message: executorMessage || undefined }; messageTone.value = 'success'; message.value = text('执行完成。'); return }
+    if (j?.ok) { const partial = hasInvoiceFailures(j); statusLabel.value = partial ? '部分成功' : '成功'; statusText.value = executorMessage || 'TC INV 自动化执行完成。'; lastResult.value = { ok: true, partial, message: executorMessage || undefined }; messageTone.value = partial ? 'warning' : 'success'; message.value = text(partial ? '部分成功' : '执行完成。'); return }
     statusLabel.value = '未完成'; statusText.value = executorMessage || '未确认完成。'; lastResult.value = { ok: false, message: executorMessage || undefined }; messageTone.value = 'warning'; message.value = text('已触发，结果未确认。')
   } catch (e) { const m = formatAutomationExecutorMessage(readErrorMessage(e, '网络错误'), '自动化执行异常。'); statusLabel.value = '异常'; statusText.value = m; lastResult.value = { ok: false, message: m }; messageTone.value = 'error'; message.value = m }
   finally { sending.value = false; await refreshExecutorState(true).catch(() => {}) }
@@ -699,6 +700,7 @@ async function ensureReady(): Promise<boolean> { if (entry && activeApp.value?.a
 async function fileToBase64(f: File): Promise<string> { const b = await f.arrayBuffer(); return arrayBufferToBase64(b) }
 function arrayBufferToBase64(b: ArrayBuffer): string { const bytes = new Uint8Array(b); const cs = 0x8000; let bin = ''; for (let i = 0; i < bytes.length; i += cs) { const chunk = bytes.subarray(i, i + cs); bin += String.fromCharCode(...chunk) }; return window.btoa(bin) }
 function buildExecutorResponseMessage(res: Response, raw: string, payload: ExecutorResponsePayload | null, fallback = '自动化执行失败。'): string { const rawMessage = readExecutorResponseText(payload); if (res.status === 404 && /not\s*found/i.test(rawMessage || raw || '')) return '本机执行器缺少当前自动化接口，系统已同步最新自动化逻辑但接口仍不可用。请确认服务器 automation-modules 模块包已发布，或重启本机自动化执行器后再试。'; if (rawMessage) return formatAutomationExecutorMessage(rawMessage, fallback); if (!payload) return formatAutomationExecutorMessage('JSON.parse: unexpected character at line 1 column 1 of the JSON data', fallback); return formatAutomationExecutorMessage(`HTTP ${res.status}`, fallback) }
+function hasInvoiceFailures(payload: ExecutorResponsePayload | null): boolean { const explicit = String(payload?.hasInvoiceFailures ?? '').trim().toLowerCase(); return explicit === 'true' || explicit === '1' || Number(payload?.failedInvoiceCount || 0) > 0 }
 function updateShippingArtifactLinks(p: ExecutorResponsePayload | null): void {
   const u = getExecutorArtifactDownloadUrls(p); const re = buildShippingArtifactUrl(u?.resultExcelUrl)
   if (!re) { shippingArtifactLinks.value = null; return }
@@ -928,6 +930,7 @@ function goBack(): void { if (window.history.length > 1) router.back(); else voi
   :deep(.app-icon) { font-size: 14px; flex-shrink: 0; }
   &--info { background: #eff6ff; border-color: #bfdbfe; color: #1d4ed8; }
   &--ok   { background: #f0fdf4; border-color: #bbf7d0; color: #15803d; }
+  &--warn { background: #fffbeb; border-color: #fde68a; color: #b45309; }
   &--err  { background: #fef2f2; border-color: #fecaca; color: #b91c1c; }
 }
 

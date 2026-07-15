@@ -177,6 +177,10 @@ test('ticket owner detects the SAP temporary error page and reloads before conti
     'If this error occurs multiple times, please contact SAP support.',
   ].join(' ')
   assert.equal(isTaskCenterTransientErrorText(errorText), true)
+  assert.equal(isTaskCenterTransientErrorText([
+    '出现错误。请过几分钟刷新页面。',
+    '如果此错误多次出现，请与 SAP 支持部门联系。',
+  ].join(' ')), true)
   assert.equal(isTaskCenterTransientErrorText('Task Center Task Type Go Tasks (2/2)'), false)
 
   const fixture = buildTaskCenterTransientErrorPage({ recoverAfterReload: true })
@@ -315,6 +319,254 @@ test('ticket owner merges paged DOM rows with request tasks and repairs missing 
   assert.equal(merged[0].taskType, 'Provide Feedback')
   assert.equal(merged[0].namedCustomAttributes['S4 PO No'], '0903209383')
   assert.equal(merged[2].taskType, 'Handle Request')
+})
+
+test('ticket owner reads Chinese and English Task Center result counts', async () => {
+  const { parseTaskListCountText } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'task-center-list.mjs')).href
+  )
+
+  assert.deepEqual(parseTaskListCountText('任务 (73 / 134)'), {
+    filteredCount: 73,
+    totalCount: 134,
+    label: '任务 (73 / 134)',
+  })
+  assert.deepEqual(parseTaskListCountText('Tasks (73/134)'), {
+    filteredCount: 73,
+    totalCount: 134,
+    label: 'Tasks (73/134)',
+  })
+})
+
+test('ticket owner replays the latest filtered Task Center request until every page is loaded', async () => {
+  const {
+    extractTaskCenterTasksFromLatestRequest,
+    fetchAllTaskCenterTasksFromRecordedRequest,
+  } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'request-first.mjs')).href
+  )
+  const definitions = [
+    buildTaskDefinition('Provide Feedback', '20'),
+    buildTaskDefinition('Review Sub-Ticket Resolution', '16'),
+    buildTaskDefinition('Handle Request', '15'),
+    buildTaskDefinition('Initiate Cancellation Request', '282'),
+  ]
+  const staleCancellation = buildTaskRecord('stale-1', 'GTS-OLD - Initiate Cancellation Request', '282')
+  const filteredTasks = [
+    buildTaskRecord('task-1', '10713846 - Provide Feedback', '20'),
+    buildTaskRecord('task-2', 'GTS86784-8 - Review Sub-Ticket Resolution', '16'),
+    buildTaskRecord('task-3', 'GTS86696-3 - Handle Request', '15'),
+    buildTaskRecord('task-4', 'GTS86696-4 - Handle Request', '15'),
+    buildTaskRecord('task-5', '10713847 - Provide Feedback', '20'),
+  ]
+  const records = [
+    {
+      url: 'https://example.test/task-center-service/v1/taskDefinitions',
+      status: 200,
+      json: definitions,
+    },
+    {
+      url: 'https://example.test/task-center-service/v1/tasks?$top=41&$filter=unfiltered',
+      status: 200,
+      json: [staleCancellation],
+    },
+    {
+      url: 'https://example.test/task-center-service/v1/tasks?$top=2&$filter=selected-acd',
+      status: 200,
+      json: filteredTasks.slice(0, 2),
+    },
+  ]
+  const requestedOffsets = []
+  const page = {
+    context: () => ({
+      request: {
+        get: async (requestUrl) => {
+          const url = new URL(requestUrl)
+          const skip = Number(url.searchParams.get('$skip') || 0)
+          const requestedTop = Number(url.searchParams.get('$top') || 0)
+          requestedOffsets.push({ skip, requestedTop, filter: url.searchParams.get('$filter') })
+          const serverPageSize = Math.min(2, requestedTop)
+          const body = JSON.stringify(filteredTasks.slice(skip, skip + serverPageSize))
+          return {
+            ok: () => true,
+            status: () => 200,
+            url: () => url.toString(),
+            text: async () => body,
+          }
+        },
+      },
+    }),
+    evaluate: async () => {
+      throw new Error('browser fetch fallback must not run when context.request is available')
+    },
+  }
+
+  const latestOnly = extractTaskCenterTasksFromLatestRequest(records)
+  assert.deepEqual(latestOnly.map((task) => task.taskType), [
+    'Provide Feedback',
+    'Review Sub-Ticket Resolution',
+  ])
+
+  const tasks = await fetchAllTaskCenterTasksFromRecordedRequest(page, records, {
+    targetCount: 5,
+    maxTaskCount: 10,
+  })
+
+  assert.equal(tasks.length, 5)
+  assert.equal(tasks.filter((task) => task.taskType === 'Handle Request').length, 2)
+  assert.deepEqual(requestedOffsets.map((item) => item.skip), [1, 2, 3])
+  assert.equal(requestedOffsets.every((item) => item.filter === 'selected-acd'), true)
+})
+
+test('ticket owner falls back to cumulative top when Task Center ignores skip', async () => {
+  const { fetchAllTaskCenterTasksFromRecordedRequest } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'request-first.mjs')).href
+  )
+  const filteredTasks = [
+    buildTaskRecord('task-1', '10713846 - Provide Feedback', '20'),
+    buildTaskRecord('task-2', 'GTS86784-8 - Review Sub-Ticket Resolution', '16'),
+    buildTaskRecord('task-3', 'GTS86696-3 - Handle Request', '15'),
+    buildTaskRecord('task-4', 'GTS86696-4 - Handle Request', '15'),
+    buildTaskRecord('task-5', '10713847 - Provide Feedback', '20'),
+  ]
+  const records = [
+    {
+      url: 'https://example.test/task-center-service/v1/taskDefinitions',
+      status: 200,
+      json: [
+        buildTaskDefinition('Provide Feedback', '20'),
+        buildTaskDefinition('Review Sub-Ticket Resolution', '16'),
+        buildTaskDefinition('Handle Request', '15'),
+      ],
+    },
+    {
+      url: 'https://example.test/task-center-service/v1/tasks?$top=3&$filter=selected-acd',
+      status: 200,
+      json: filteredTasks.slice(0, 3),
+    },
+  ]
+  const requests = []
+  const page = {
+    context: () => ({
+      request: {
+        get: async (requestUrl) => {
+          const url = new URL(requestUrl)
+          const skip = Number(url.searchParams.get('$skip') || 0)
+          const top = Number(url.searchParams.get('$top') || 0)
+          requests.push({ skip, top })
+          const responseTasks = skip > 0
+            ? filteredTasks.slice(0, 3)
+            : filteredTasks.slice(0, top)
+          const body = JSON.stringify(responseTasks)
+          return {
+            ok: () => true,
+            status: () => 200,
+            url: () => url.toString(),
+            text: async () => body,
+          }
+        },
+      },
+    }),
+  }
+
+  const tasks = await fetchAllTaskCenterTasksFromRecordedRequest(page, records, {
+    targetCount: 5,
+    maxTaskCount: 10,
+  })
+
+  assert.equal(tasks.length, 5)
+  assert.equal(tasks.filter((task) => task.taskType === 'Handle Request').length, 2)
+  assert.equal(requests.some((item) => item.skip === 0 && item.top >= 5), true)
+})
+
+test('ticket owner replays list pages inside the authenticated Task Center origin', async () => {
+  const { fetchAllTaskCenterTasksFromRecordedRequest } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'request-first.mjs')).href
+  )
+  const filteredTasks = [
+    buildTaskRecord('task-1', '10713846 - Provide Feedback', '20'),
+    buildTaskRecord('task-2', 'GTS86784-8 - Review Sub-Ticket Resolution', '16'),
+    buildTaskRecord('task-3', 'GTS86696-3 - Handle Request', '15'),
+  ]
+  const records = [
+    {
+      url: 'https://example.test/task-center-service/v1/taskDefinitions',
+      status: 200,
+      json: [
+        buildTaskDefinition('Provide Feedback', '20'),
+        buildTaskDefinition('Review Sub-Ticket Resolution', '16'),
+        buildTaskDefinition('Handle Request', '15'),
+      ],
+    },
+    {
+      url: 'https://example.test/task-center-service/v1/tasks?$top=2&$filter=selected-acd',
+      status: 200,
+      json: filteredTasks.slice(0, 2),
+    },
+  ]
+  let browserFetchCount = 0
+  const page = {
+    url: () => 'https://example.test/site#taskcenter-display',
+    evaluate: async (_callback, payload) => {
+      browserFetchCount += 1
+      const url = new URL(payload.requestUrl)
+      const skip = Number(url.searchParams.get('$skip') || 0)
+      return {
+        ok: true,
+        status: 200,
+        url: url.toString(),
+        json: filteredTasks.slice(skip, skip + 2),
+        textSnippet: '',
+      }
+    },
+    context: () => ({
+      request: {
+        get: async () => {
+          throw new Error('same-origin replay must use the authenticated page fetch')
+        },
+      },
+    }),
+  }
+
+  const tasks = await fetchAllTaskCenterTasksFromRecordedRequest(page, records, {
+    targetCount: 3,
+    maxTaskCount: 10,
+  })
+
+  assert.equal(tasks.length, 3)
+  assert.equal(tasks.at(-1).taskType, 'Handle Request')
+  assert.equal(browserFetchCount, 1)
+})
+
+test('ticket owner refuses to export partial filtered results or missing D rows', async () => {
+  const {
+    assertCandidateTaskCoverage,
+    assertFilteredTaskCoverage,
+    assertHandleRequestCoverage,
+  } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
+  )
+  const tasks = [
+    { taskType: 'Provide Feedback', caseNumber: '10713846' },
+    { taskType: 'Handle Request', caseNumber: 'GTS86696-3' },
+  ]
+
+  assert.throws(
+    () => assertFilteredTaskCoverage({ filteredCount: 73 }, new Array(47).fill({ taskType: 'Provide Feedback' })),
+    /73.*47/
+  )
+  assert.throws(
+    () => assertCandidateTaskCoverage({ filteredCount: 2 }, tasks, { candidateTaskCount: 1 }),
+    /2.*1.*A\/C\/D/
+  )
+  assert.throws(
+    () => assertHandleRequestCoverage(tasks, [{ 'Task Type': 'Provide Feedback' }]),
+    /Handle Request.*1.*0/
+  )
+  assert.equal(assertHandleRequestCoverage(tasks, [
+    { 'Task Type': 'Provide Feedback' },
+    { 'Task Type': 'Handle Request' },
+  ]), true)
 })
 
 test('Handle Request builds the D row directly from the Task Center request payload', async () => {
@@ -605,6 +857,24 @@ function fakeTextElement(text) {
   return {
     innerText: text,
     textContent: text,
+  }
+}
+
+function buildTaskDefinition(name, localId) {
+  return {
+    name,
+    localId,
+    definitionId: `urn:sap.odm.bpm.taskdefinition:test:${localId}`,
+    customAttributes: [],
+  }
+}
+
+function buildTaskRecord(id, subject, definitionLocalId) {
+  return {
+    urn: `urn:sap.odm.bpm.task:test:${id}`,
+    subject,
+    definitionId: `urn:sap.odm.bpm.taskdefinition:test:${definitionLocalId}`,
+    status: 'READY',
   }
 }
 

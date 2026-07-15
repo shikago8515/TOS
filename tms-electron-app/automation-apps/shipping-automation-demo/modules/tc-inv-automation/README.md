@@ -36,6 +36,14 @@
 - PDF 按原链路下载完成后再只读检查 Approve；未出现 Approve 仍照常下载并在表中写红色 `×`。
 - 状态为真时写绿色 `√`，状态为假或读取异常时写红色 `×`。
 
+## Build 与 Preview 容错
+
+- Excel 费用列兼容 `ZADD Amount (USD)` 等带金额后缀的表头，并把历史模板中的 `OTHER` 一并计入 ZADD；重复候选列优先读取非空值。
+- Build 页只按可见控件解析真实 Adjustment 行号；优先复用已是目标 Reason 的行，只使用空白行，不覆盖已有的其他 Reason。
+- `Adjustment Reason` 为页内弹窗时优先直接选择原因代码；只有未出现页内选项时才等待独立浏览器弹窗。
+- Preview PDF 遇到 HTTP 429、5xx 或暂未生成有效 PDF 时会做最多 3 次短重试，最终仍失败才记录该 Invoice 失败。
+- 批次中只要存在失败 Invoice，页面和运行历史会标记为“部分成功”，并保留失败前已经写入的 Adjustment 结果。
+
 ## 文件职责
 
 - `index.mjs`：模块入口、路由声明、请求处理。

@@ -12,8 +12,9 @@ const CARGO_HANDOVER_DATE_PREFIX = "CommercialInvoice_reference__27_propertyValu
 const CARGO_HANDOVER_DATE_TRIGGER_SELECTOR = `#${CARGO_HANDOVER_DATE_PREFIX}trigger`;
 const CARGO_HANDOVER_DATE_LABEL_PATTERN = /Cargo\s*handover\s*\/\s*FCR\s*date/i;
 const BUILD_STEP_SELECTOR = "span.stepoff";
-const PRIMARY_ADJUSTMENT_APPLY_AS_SELECTOR = "#CommercialInvoice_adjustment__2_applyAs";
 const ANY_ADJUSTMENT_APPLY_AS_SELECTOR = 'select[name^="CommercialInvoice_adjustment__"][name$="_applyAs"]';
+const VISIBLE_ADJUSTMENT_APPLY_AS_SELECTOR = `${ANY_ADJUSTMENT_APPLY_AS_SELECTOR}:visible`;
+const ADJUSTMENT_APPLY_AS_NAME_PATTERN = /^CommercialInvoice_adjustment__(\d+)_applyAs$/;
 const ADJUSTMENT_APPLY_AS_CHARGE_VALUE = "Fee";
 const ZADD_ADJUSTMENT_ROW_INDEX = 2;
 const ZDOC_ADJUSTMENT_ROW_INDEX = 3;
@@ -26,6 +27,10 @@ const PAGE_NETWORK_IDLE_WAIT_MS = 2500;
 const PAGE_SETTLE_EXTRA_WAIT_MS = 250;
 const LOGIN_PAGE_OPEN_RETRY_COUNT = 3;
 const TC_INV_PREVIEW_PDF_WAIT_MS = 20000;
+const TC_INV_PREVIEW_PDF_FETCH_ATTEMPTS = 3;
+const TC_INV_PREVIEW_PDF_RETRY_DELAY_MS = 800;
+const INLINE_REASON_OPTION_WAIT_MS = 900;
+const REASON_POPUP_WAIT_MS = 1500;
 const NO_INVOICE_RESULTS_PATTERN = /There are no invoices at this time with the specified filters/i;
 
 export async function runTcInvInvoiceSearchWorkflow(options) {
@@ -291,6 +296,12 @@ export async function runTcInvInvoiceSearchWorkflow(options) {
         });
       } catch (invoiceError) {
         const invoiceErrorMessage = invoiceError instanceof Error ? invoiceError.message : String(invoiceError || "");
+        const buildResultFromError = invoiceError && typeof invoiceError === "object"
+          ? invoiceError.tcInvBuildAdjustmentResult
+          : null;
+        if (buildResultFromError) {
+          buildAdjustmentResult = buildResultFromError;
+        }
         const validateResultFromError = invoiceError && typeof invoiceError === "object"
           ? invoiceError.tcInvValidateResult
           : null;
@@ -853,32 +864,43 @@ async function openBuildStepAndApplyAdjustments(page, invoiceAdjustments, config
     result.selectedLabel = adjustment.selectedLabel;
     result.selectedValue = adjustment.selectedValue;
   };
+  const usedAdjustmentRowIndexes = new Set();
 
-  if (invoiceAdjustments.hasZaddPlusOtherCostAmount) {
-    result.zadd = await applyAdjustmentRow(page, {
-      amountInputValue: invoiceAdjustments.zaddPlusOtherCostInputValue,
-      reasonCode: "ZADD",
-      rowIndex: ZADD_ADJUSTMENT_ROW_INDEX,
-    }, config);
-    recordSelectedAdjustment(result.zadd);
-  }
+  try {
+    if (invoiceAdjustments.hasZaddPlusOtherCostAmount) {
+      result.zadd = await applyAdjustmentRow(page, {
+        amountInputValue: invoiceAdjustments.zaddPlusOtherCostInputValue,
+        reasonCode: "ZADD",
+        rowIndex: ZADD_ADJUSTMENT_ROW_INDEX,
+        usedRowIndexes: usedAdjustmentRowIndexes,
+      }, config);
+      recordSelectedAdjustment(result.zadd);
+    }
 
-  if (invoiceAdjustments.hasZdocAmount) {
-    result.zdoc = await applyAdjustmentRow(page, {
-      amountInputValue: invoiceAdjustments.zdocInputValue,
-      reasonCode: "ZDOC",
-      rowIndex: ZDOC_ADJUSTMENT_ROW_INDEX,
-    }, config);
-    recordSelectedAdjustment(result.zdoc);
-  }
+    if (invoiceAdjustments.hasZdocAmount) {
+      result.zdoc = await applyAdjustmentRow(page, {
+        amountInputValue: invoiceAdjustments.zdocInputValue,
+        reasonCode: "ZDOC",
+        rowIndex: ZDOC_ADJUSTMENT_ROW_INDEX,
+        usedRowIndexes: usedAdjustmentRowIndexes,
+      }, config);
+      recordSelectedAdjustment(result.zdoc);
+    }
 
-  if (invoiceAdjustments.hasZeqsAmount) {
-    result.zeqs = await applyAdjustmentRow(page, {
-      amountInputValue: invoiceAdjustments.zeqsInputValue,
-      reasonCode: "ZEQS",
-      rowIndex: ZEQS_ADJUSTMENT_ROW_INDEX,
-    }, config);
-    recordSelectedAdjustment(result.zeqs);
+    if (invoiceAdjustments.hasZeqsAmount) {
+      result.zeqs = await applyAdjustmentRow(page, {
+        amountInputValue: invoiceAdjustments.zeqsInputValue,
+        reasonCode: "ZEQS",
+        rowIndex: ZEQS_ADJUSTMENT_ROW_INDEX,
+        usedRowIndexes: usedAdjustmentRowIndexes,
+      }, config);
+      recordSelectedAdjustment(result.zeqs);
+    }
+  } catch (error) {
+    if (error && typeof error === "object") {
+      error.tcInvBuildAdjustmentResult = result;
+    }
+    throw error;
   }
 
   log("TC INV Build step adjustment rows applied.", {
@@ -888,17 +910,32 @@ async function openBuildStepAndApplyAdjustments(page, invoiceAdjustments, config
   return result;
 }
 
-async function applyAdjustmentRow(page, options, config) {
-  const { amountInputValue, reasonCode, rowIndex } = options;
-  const applyAsSelect = await resolveAdjustmentApplyAsSelect(page, config, rowIndex);
-  await selectChargeApplyAs(applyAsSelect, config);
-  const selected = await readSelectedOption(applyAsSelect);
+export async function applyAdjustmentRow(page, options, config) {
+  const {
+    amountInputValue,
+    reasonCode,
+    rowIndex: requestedRowIndex,
+    usedRowIndexes,
+  } = options;
+  const adjustmentRow = await resolveAdjustmentRow(
+    page,
+    config,
+    requestedRowIndex,
+    usedRowIndexes,
+    reasonCode,
+  );
+  const { applyAsSelect, rowIndex } = adjustmentRow;
+  let selected = await readSelectedOption(applyAsSelect);
+  if (selected.value !== ADJUSTMENT_APPLY_AS_CHARGE_VALUE && selected.label !== "Charge") {
+    await selectChargeApplyAs(applyAsSelect, config);
+    selected = await readSelectedOption(applyAsSelect);
+  }
   const chargeSelected = selected.value === ADJUSTMENT_APPLY_AS_CHARGE_VALUE || selected.label === "Charge";
   if (!chargeSelected) {
     throw new Error(`Adjustment row ${rowIndex} Apply As did not select Charge. Current value: ${selected.value || "empty"}, label: ${selected.label || "empty"}.`);
   }
 
-  await openReasonCatalogAndSelectCode(page, rowIndex, reasonCode, config);
+  await openReasonCatalogAndSelectCode(page, adjustmentRow, reasonCode, config);
   const reason = await readAdjustmentReason(page, rowIndex);
   if (reason.code !== reasonCode) {
     throw new Error(`Adjustment row ${rowIndex} reason did not select ${reasonCode}. Current code: ${reason.code || "empty"}.`);
@@ -913,6 +950,7 @@ async function applyAdjustmentRow(page, options, config) {
   if (String(actualAmount).trim() !== String(amountInputValue || "").trim()) {
     throw new Error(`Adjustment row ${rowIndex} amount did not match. Expected ${amountInputValue}, current ${actualAmount || "empty"}.`);
   }
+  usedRowIndexes?.add(rowIndex);
 
   return {
     amountInputValue,
@@ -920,27 +958,83 @@ async function applyAdjustmentRow(page, options, config) {
     chargeSelected,
     reason,
     reasonCode,
+    requestedRowIndex,
     rowIndex,
     selectedLabel: selected.label,
     selectedValue: selected.value,
   };
 }
 
-async function resolveAdjustmentApplyAsSelect(page, config, rowIndex = ZADD_ADJUSTMENT_ROW_INDEX) {
-  const primarySelector = rowIndex === ZADD_ADJUSTMENT_ROW_INDEX
-    ? PRIMARY_ADJUSTMENT_APPLY_AS_SELECTOR
-    : `#CommercialInvoice_adjustment__${rowIndex}_applyAs`;
-  const primary = page.locator(primarySelector).first();
-  if (await isLocatorVisible(primary, Math.min(config.navigationTimeoutMs, 5000))) {
-    return primary;
+export function parseAdjustmentRowIndex(name) {
+  const match = String(name || "").match(ADJUSTMENT_APPLY_AS_NAME_PATTERN);
+  if (!match) return null;
+  const rowIndex = Number.parseInt(match[1], 10);
+  return Number.isInteger(rowIndex) ? rowIndex : null;
+}
+
+export function chooseAdjustmentRowCandidate(
+  candidates,
+  preferredRowIndex = ZADD_ADJUSTMENT_ROW_INDEX,
+  usedRowIndexes = new Set(),
+  reasonCode = "",
+) {
+  const unusedCandidates = candidates.filter((candidate) => !usedRowIndexes?.has(candidate.rowIndex));
+  const normalizedReasonCode = String(reasonCode || "").trim().toUpperCase();
+  const sameReasonCandidate = normalizedReasonCode
+    ? unusedCandidates.find((candidate) => (
+      String(candidate.existingReasonCode || "").trim().toUpperCase() === normalizedReasonCode
+    ))
+    : null;
+  if (sameReasonCandidate) return sameReasonCandidate;
+
+  const emptyCandidates = unusedCandidates.filter((candidate) => !String(candidate.existingReasonCode || "").trim());
+  const preferredOrdinal = Math.max(preferredRowIndex - ZADD_ADJUSTMENT_ROW_INDEX, 0);
+  const ordinalCandidate = emptyCandidates.find((candidate) => candidate.ordinal === preferredOrdinal);
+  const exactCandidate = emptyCandidates.find((candidate) => candidate.rowIndex === preferredRowIndex);
+  return ordinalCandidate || exactCandidate || emptyCandidates[0] || null;
+}
+
+export async function resolveAdjustmentRow(
+  page,
+  config,
+  preferredRowIndex = ZADD_ADJUSTMENT_ROW_INDEX,
+  usedRowIndexes = new Set(),
+  reasonCode = "",
+) {
+  const applyAsSelects = page.locator(VISIBLE_ADJUSTMENT_APPLY_AS_SELECTOR);
+  if (!await isLocatorVisible(applyAsSelects.first(), Math.min(config.navigationTimeoutMs, 5000))) {
+    throw new Error("Build 页面没有找到可用的 Adjustment 行。");
   }
 
-  const fallback = page.locator(ANY_ADJUSTMENT_APPLY_AS_SELECTOR).nth(Math.max(rowIndex - ZADD_ADJUSTMENT_ROW_INDEX, 0));
-  if (await isLocatorVisible(fallback, Math.min(config.navigationTimeoutMs, 5000))) {
-    return fallback;
+  const candidates = [];
+  const count = await applyAsSelects.count();
+  for (let ordinal = 0; ordinal < count; ordinal += 1) {
+    const visibleApplyAsSelect = applyAsSelects.nth(ordinal);
+    const rowIndex = parseAdjustmentRowIndex(await visibleApplyAsSelect.getAttribute("name"));
+    if (rowIndex === null) continue;
+    const applyAsSelect = page.locator(`select[name="CommercialInvoice_adjustment__${rowIndex}_applyAs"]`).first();
+    const existingReasonCode = await page
+      .locator(`input[name="CommercialInvoice_adjustment__${rowIndex}_reason_code"]`)
+      .first()
+      .inputValue({ timeout: 250 })
+      .catch(() => "");
+    candidates.push({
+      applyAsSelect,
+      existingReasonCode,
+      ordinal,
+      rowIndex,
+    });
   }
 
-  throw new Error(`Adjustment row ${rowIndex} Apply As select was not found on the Build page.`);
+  const selected = chooseAdjustmentRowCandidate(candidates, preferredRowIndex, usedRowIndexes, reasonCode);
+  if (!selected) {
+    throw new Error(`Build 页面没有找到空白行，也没有找到已使用 ${reasonCode || "目标 Reason"} 的 Adjustment 行。`);
+  }
+
+  return {
+    ...selected,
+    rowRoot: selected.applyAsSelect.locator("xpath=ancestor::tr[1]"),
+  };
 }
 
 async function selectChargeApplyAs(applyAsSelect, config) {
@@ -972,64 +1066,139 @@ async function readSelectedOption(selectLocator) {
   }));
 }
 
-async function openReasonCatalogAndSelectCode(page, rowIndex, reasonCode, config) {
+async function openReasonCatalogAndSelectCode(page, adjustmentRow, reasonCode, config) {
+  const { rowIndex } = adjustmentRow;
   await closeReasonCatalogModalIfPresent(page, config);
   const existingReason = await readAdjustmentReason(page, rowIndex);
   if (existingReason.code === reasonCode) {
     return;
   }
 
-  const lookup = page.locator(`a[href*="CommercialInvoice_adjustment__${rowIndex}_reason_code"][href*="ReasonCatalogPopUp"]`).first();
-  if (!await isLocatorVisible(lookup, Math.min(config.navigationTimeoutMs, 5000))) {
-    throw new Error(`Adjustment row ${rowIndex} reason lookup button was not found.`);
+  const lookup = await resolveAdjustmentReasonLookup(page, adjustmentRow, config);
+
+  const popupPromise = page.waitForEvent("popup", { timeout: REASON_POPUP_WAIT_MS }).catch(() => null);
+  await lookup.click({ timeout: Math.min(config.navigationTimeoutMs, 5000) });
+
+  // Infor Nexus normally renders this catalog as an in-page modal. Select it
+  // immediately instead of always paying the browser-popup timeout first.
+  const selectedInline = await clickReasonCodeInPageOrFrames(page, reasonCode, config, {
+    throwIfMissing: false,
+    timeoutMs: INLINE_REASON_OPTION_WAIT_MS,
+  });
+  if (selectedInline) {
+    await finishInlineReasonSelection(page, rowIndex, reasonCode, config);
+    return;
   }
 
-  const popupPromise = page.waitForEvent("popup", { timeout: 3000 }).catch(() => null);
-  await lookup.click({ timeout: Math.min(config.navigationTimeoutMs, 5000) });
   const popup = await popupPromise;
-
   if (popup) {
     try {
       await popup.waitForLoadState("domcontentloaded", { timeout: Math.min(config.navigationTimeoutMs, 8000) }).catch(() => {});
       await clickReasonCodeInPageOrFrames(popup, reasonCode, config);
-      await popup.waitForEvent("close", { timeout: 3000 }).catch(() => {});
+      await popup.waitForEvent("close", { timeout: 1200 }).catch(() => {});
       await waitForAdjustmentReason(page, rowIndex, reasonCode, config);
-      await page.waitForTimeout(250).catch(() => {});
+      await page.waitForTimeout(80).catch(() => {});
       return;
     } finally {
       await closeOwnedPage(popup, page);
     }
   }
 
-  await clickReasonCodeInPageOrFrames(page, reasonCode, config);
-  await waitForAdjustmentReason(page, rowIndex, reasonCode, config);
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    if (!await isReasonCatalogModalVisible(page)) {
-      break;
-    }
-    await closeReasonCatalogModalIfPresent(page, config);
-    await page.waitForTimeout(200).catch(() => {});
-  }
-  await page.waitForTimeout(250).catch(() => {});
+  await clickReasonCodeInPageOrFrames(page, reasonCode, config, {
+    timeoutMs: Math.min(config.navigationTimeoutMs, 2500),
+  });
+  await finishInlineReasonSelection(page, rowIndex, reasonCode, config);
 }
 
-async function clickReasonCodeInPageOrFrames(page, reasonCode, config) {
-  const reasonSelector = `a[onclick*="setReason('${reasonCode}'"]`;
-  const pageReasonLink = page.locator(reasonSelector).first();
-  if (await isLocatorVisible(pageReasonLink, Math.min(config.navigationTimeoutMs, 5000))) {
+async function resolveAdjustmentReasonLookup(page, adjustmentRow, config) {
+  const { rowIndex, rowRoot } = adjustmentRow;
+  const exactLookup = page.locator([
+    `a[href*="CommercialInvoice_adjustment__${rowIndex}_reason_code"]`,
+    `a[onclick*="CommercialInvoice_adjustment__${rowIndex}_reason_code"]`,
+    `a[href*="CommercialInvoice_adjustment__${rowIndex}_reason"]`,
+    `a[onclick*="CommercialInvoice_adjustment__${rowIndex}_reason"]`,
+  ].join(", ")).first();
+  if (await isLocatorVisible(exactLookup, Math.min(config.navigationTimeoutMs, 700))) {
+    return exactLookup;
+  }
+
+  const rowScopedLookups = [
+    rowRoot.locator('a[href*="ReasonCatalog"], a[onclick*="ReasonCatalog"], button[onclick*="ReasonCatalog"], input[onclick*="ReasonCatalog"]').first(),
+    rowRoot.locator('a[href*="reason" i], a[onclick*="reason" i], button[onclick*="reason" i], input[onclick*="reason" i]').first(),
+    rowRoot.locator("a, button").filter({ hasText: /^\s*Q=?\s*$/i }).first(),
+  ];
+  for (const candidate of rowScopedLookups) {
+    if (await isLocatorVisible(candidate, Math.min(config.navigationTimeoutMs, 350))) {
+      return candidate;
+    }
+  }
+
+  throw new Error(`Adjustment 第 ${rowIndex} 行没有找到 Reason 查询按钮。`);
+}
+
+async function finishInlineReasonSelection(page, rowIndex, reasonCode, config) {
+  await waitForAdjustmentReason(page, rowIndex, reasonCode, config);
+  if (await isReasonCatalogModalVisible(page)) {
+    await closeReasonCatalogModalIfPresent(page, config);
+  }
+  await page.waitForTimeout(80).catch(() => {});
+}
+
+async function clickReasonCodeInPageOrFrames(page, reasonCode, config, options = {}) {
+  const {
+    throwIfMissing = true,
+    timeoutMs = Math.min(config.navigationTimeoutMs, 5000),
+  } = options;
+  const reasonSelector = [
+    `a[onclick*="setReason('${reasonCode}'"]`,
+    `a[href*="setReason('${reasonCode}'"]`,
+    `a[onclick*='setReason("${reasonCode}"']`,
+    `a[href*='setReason("${reasonCode}"']`,
+  ].join(", ");
+  const pageReasonLink = await findVisibleReasonCodeControl(page, reasonSelector, reasonCode, timeoutMs);
+  if (pageReasonLink) {
     await pageReasonLink.click({ timeout: Math.min(config.navigationTimeoutMs, 5000) });
     return true;
   }
 
-  for (const frame of page.frames()) {
-    const frameReasonLink = frame.locator(reasonSelector).first();
-    if (await isLocatorVisible(frameReasonLink, 1000)) {
+  const frames = typeof page.frames === "function" ? page.frames() : [];
+  const mainFrame = typeof page.mainFrame === "function" ? page.mainFrame() : null;
+  for (const frame of frames) {
+    if (frame === mainFrame) continue;
+    const frameReasonLink = await findVisibleReasonCodeControl(
+      frame,
+      reasonSelector,
+      reasonCode,
+      Math.min(timeoutMs, 500),
+    );
+    if (frameReasonLink) {
       await frameReasonLink.click({ timeout: Math.min(config.navigationTimeoutMs, 5000) });
       return true;
     }
   }
 
+  if (!throwIfMissing) return false;
   throw new Error(`ReasonCatalog option ${reasonCode} was not found.`);
+}
+
+export async function findVisibleReasonCodeControl(root, reasonSelector, reasonCode, timeoutMs) {
+  const candidates = [
+    root.locator(reasonSelector).first(),
+    root.getByRole("link", { name: reasonCode, exact: true }).first(),
+    root.getByRole("button", { name: reasonCode, exact: true }).first(),
+  ];
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+  do {
+    for (const candidate of candidates) {
+      if (await candidate.isVisible().catch(() => false)) {
+        return candidate;
+      }
+    }
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) break;
+    await waitForDelay(Math.min(50, remainingMs));
+  } while (Date.now() <= deadline);
+  return null;
 }
 
 async function waitForAdjustmentReason(page, rowIndex, reasonCode, config) {
@@ -1083,12 +1252,12 @@ async function closeReasonCatalogModalIfPresent(page, config) {
 }
 
 async function isReasonCatalogModalVisible(page) {
-  return page.locator("text=Adjustment Reason").first().isVisible({ timeout: 500 }).catch(() => false);
+  return page.locator("text=Adjustment Reason").first().isVisible().catch(() => false);
 }
 
 async function waitForReasonCatalogModalClosed(page) {
   try {
-    await page.locator("text=Adjustment Reason").first().waitFor({ state: "hidden", timeout: 2500 });
+    await page.locator("text=Adjustment Reason").first().waitFor({ state: "hidden", timeout: 1000 });
     return true;
   } catch {
     return false;
@@ -1524,7 +1693,7 @@ async function triggerTcInvPreviewPdfDownloadClick(page, config) {
   return null;
 }
 
-async function fetchAndSaveTcInvPreviewPdf(options) {
+export async function fetchAndSaveTcInvPreviewPdf(options) {
   const {
     context,
     downloadSource,
@@ -1534,38 +1703,71 @@ async function fetchAndSaveTcInvPreviewPdf(options) {
     log,
     pdfUrl,
     referer = "",
+    maxAttempts = TC_INV_PREVIEW_PDF_FETCH_ATTEMPTS,
+    retryDelayMs = TC_INV_PREVIEW_PDF_RETRY_DELAY_MS,
     runId,
   } = options;
-  const response = await context.request.get(pdfUrl, {
-    headers: {
-      Accept: "application/pdf,application/octet-stream,*/*",
-      ...(referer ? { Referer: referer } : {}),
-    },
-    timeout: TC_INV_PREVIEW_PDF_WAIT_MS,
-  });
-  const buffer = await response.body();
-  if (!response.ok() || !isPdfBuffer(buffer)) {
-    const preview = Buffer.from(buffer || []).toString("utf8", 0, Math.min(Buffer.from(buffer || []).length, 180));
-    throw new Error(`Invoice ${invoiceNumber}: TC INV PDF 下载失败：HTTP ${response.status()}，返回内容不是有效 PDF。${preview}`);
+  let lastStatus = 0;
+  let completedAttempts = 0;
+
+  for (let attempt = 1; attempt <= Math.max(1, maxAttempts); attempt += 1) {
+    completedAttempts = attempt;
+    const response = await context.request.get(pdfUrl, {
+      headers: {
+        Accept: "application/pdf,application/octet-stream,*/*",
+        ...(referer ? { Referer: referer } : {}),
+      },
+      timeout: TC_INV_PREVIEW_PDF_WAIT_MS,
+    });
+    const status = response.status();
+    const responseOk = response.ok();
+    const buffer = await response.body();
+    await response.dispose?.().catch(() => {});
+    lastStatus = status;
+
+    if (responseOk && isPdfBuffer(buffer)) {
+      await writeFile(filePath, buffer);
+      const result = {
+        enabled: true,
+        ok: true,
+        invoiceNumber,
+        fileName,
+        filePath,
+        pdfUrl,
+        downloadSource,
+        size: buffer.length,
+        attemptCount: attempt,
+        savedAt: new Date().toISOString(),
+      };
+      log("Downloaded TC INV Preview PDF.", {
+        runId,
+        ...result,
+      });
+      return result;
+    }
+
+    const retryable = status === 429 || status >= 500 || responseOk;
+    if (!retryable || attempt >= Math.max(1, maxAttempts)) {
+      break;
+    }
+    log("TC INV Preview PDF is not ready; retrying.", {
+      runId,
+      invoiceNumber,
+      status,
+      attempt,
+      maxAttempts,
+    });
+    await waitForDelay(Math.max(0, retryDelayMs) * attempt);
   }
 
-  await writeFile(filePath, buffer);
-  const result = {
-    enabled: true,
-    ok: true,
-    invoiceNumber,
-    fileName,
-    filePath,
-    pdfUrl,
-    downloadSource,
-    size: buffer.length,
-    savedAt: new Date().toISOString(),
-  };
-  log("Downloaded TC INV Preview PDF.", {
-    runId,
-    ...result,
-  });
-  return result;
+  throw new Error(
+    `Invoice ${invoiceNumber}: TC INV PDF 下载失败；Infor Nexus 连续 ${completedAttempts} 次返回 HTTP ${lastStatus}，未生成有效 PDF。`,
+  );
+}
+
+function waitForDelay(delayMs) {
+  if (!delayMs) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, delayMs));
 }
 
 function buildTcInvPreviewPdfFileName(invoiceNumber) {

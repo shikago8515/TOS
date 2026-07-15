@@ -1,5 +1,45 @@
 [
   {
+    "recordKey": "shipping-v1.0.0-beta.3.72-tc-inv-amount-approve-pdf",
+    "version": "1.0.0-beta.3.72",
+    "releaseDate": "2026-07-15",
+    "category": "fixed",
+    "pageName": "VENT+YUEN TAI TC INV 自动化",
+    "pagePath": "/web-automation/scenarios/tc-inv-automation",
+    "title": "稳定金额写入并记录真实 Approve 状态",
+    "description": "按页面当前可见 Adjustment 行匹配 ZADD、ZDOC、ZEQS，写入后读取校验金额，避免页面行号变化造成金额缺失；结果 Excel 只保留发票号、Validate 与 Approve 三列，Approve 直接读取逐票网页元素并显示绿色勾或红色叉。无论是否出现 Approve 都继续下载 PDF，临时 500 等错误自动短重试，单票失败保留已完成步骤并在运行记录中标记部分成功。"
+  },
+  {
+    "recordKey": "shipping-v1.0.0-beta.3.72-auto-add-native-download",
+    "version": "1.0.0-beta.3.72",
+    "releaseDate": "2026-07-15",
+    "category": "improved",
+    "pageName": "Infor Nexus Auto Add",
+    "pagePath": "/web-automation/scenarios/infornexus-auto-add",
+    "title": "使用独立原生下载目录保留真实文件名",
+    "description": "仅为 Auto Add 的 Chrome 上下文配置持久下载目录，下载文件直接使用网页提供的真实名称；其他自动化模块、浏览器保留策略和既有执行链路保持不变。"
+  },
+  {
+    "recordKey": "microsoft-v1.0.0-beta.3.71-ticket-owner-full-filtered-queue",
+    "version": "1.0.0-beta.3.71",
+    "releaseDate": "2026-07-15",
+    "category": "fixed",
+    "pageName": "Ticket 归属统计",
+    "pagePath": "/web-automation/scenarios/ticket-owner-statistics",
+    "title": "完整加载筛选后的 A、C、D 任务",
+    "description": "复用已登录的 Task Center 请求，兼容 skip 分页与累计 top 两种租户行为，加载筛选后的全部任务并校验结果完整性；Handle Request 作为 D 类直接从请求数据生成，与 A、C 类合并去重后输出，关闭浏览器或任务缺失时不再导出不完整结果。"
+  },
+  {
+    "recordKey": "microsoft-v1.0.0-beta.3.69-self-contained-runtime",
+    "version": "1.0.0-beta.3.69",
+    "releaseDate": "2026-07-15",
+    "category": "fixed",
+    "pageName": "Ticket 归属统计",
+    "pagePath": "/web-automation/scenarios/ticket-owner-statistics",
+    "title": "Ticket 热模块改为自带 Playwright 与 XLSX",
+    "description": "Microsoft/SAP Ticket 模块优先加载自身打包的 Playwright 与 XLSX，并仅在旧包兼容场景回退到共享执行器依赖；3.59 小助手同步 3.69 热模块后即可恢复启动，无需等待重新安装。"
+  },
+  {
     "recordKey": "microsoft-v1.0.0-beta.3.68-ticket-owner-full-filtered-queue",
     "version": "1.0.0-beta.3.68",
     "releaseDate": "2026-07-15",
@@ -40,6 +80,16 @@
     "description": "Ticket 归属统计新增 D 类 Handle Request 字段提取，与 A/C 结果合并去重后生成同一份 Excel；遇到 SAP Task Center 临时错误页时复用登录态快速刷新和有限重试，连续失败后给出可续跑提示。"
   },
   {
+    "recordKey": "helper-v1.0.0-beta.3.61-all-current-fixes",
+    "version": "1.0.0-beta.3.61",
+    "releaseDate": "2026-07-15",
+    "category": "improved",
+    "pageName": "系统设置",
+    "pagePath": "/system-settings",
+    "title": "完整小助手 3.61 整合当前全部修复",
+    "description": "完整离线安装包基于合并后的最新 main 构建，内置 Microsoft/SAP Ticket 3.71、Shipping 3.72、网页控制台与 Dispatch 3.58，并包含 Playwright/XLSX 自带依赖校验、按页面服务器选择可信热更新地址和模块切换后及时重启。同步包含 TC INV 金额与真实 Approve 结果、Ticket A/C/D 全量采集、Auto Add 原生下载及此前所有稳定性修复。"
+  },
+  {
     "recordKey": "shipping-v1.0.0-beta.3.61-transient-gateway-recovery",
     "version": "1.0.0-beta.3.61",
     "releaseDate": "2026-07-14",
@@ -48,6 +98,16 @@
     "pagePath": "/web-automation/scenarios/shipping-automation",
     "title": "修复 Infor Nexus 502 页面导致 PDF 链路中断",
     "description": "万代与新龙泰共享链路新增 Infor Nexus 临时网关故障恢复：识别 502/503/504/520/522/524、连接重置与超时，只恢复当前 Preview/PDF 检查点，不重复 Create Shipment、日期、发票或备注；正常页面不增加等待，异常时采用快速退避并在左上角显示恢复进度。"
+  },
+  {
+    "recordKey": "helper-v1.0.0-beta.3.60-playwright-runtime",
+    "version": "1.0.0-beta.3.60",
+    "releaseDate": "2026-07-15",
+    "category": "fixed",
+    "pageName": "系统设置",
+    "pagePath": "/system-settings",
+    "title": "小助手 3.60 补齐 Playwright 运行依赖",
+    "description": "修复小助手 3.59 从干净 Git 工作树构建时未包含 playwright-console 与 Microsoft/SAP 执行器依赖，导致启动时报 Cannot find module 'playwright'。新安装包同时校验源依赖和最终 payload，缺少 Playwright 或 XLSX 时直接阻止构建发布。"
   },
   {
     "recordKey": "shipping-v1.0.0-beta.3.60-continue-create-shipment-after-empty",
@@ -68,6 +128,16 @@
     "pagePath": "/system-settings",
     "title": "小助手 3.59 内置 Ticket 3.68 全量采集修复",
     "description": "完整离线小助手基于最新远程 main 构建，并内置 Ticket 归属统计 3.68：保留此前 D 类 Handle Request、SAP 临时错误恢复、浏览器关闭中断和 Factory Price Working Number 匹配等热更新，同时补齐 Task Center 虚拟滚动后的全部 A/C/D 任务，避免只处理首批请求。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.58",
+    "version": "1.0.0-beta.3.58",
+    "releaseDate": "2026-07-15",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.58",
+    "description": "Release v1.0.0-beta.3.58. Channel: beta.3. Commit: bd978881c8aa8529838860074847a2b4a6f48db6. Release notes: 汇总自动化链路稳定性修复；补齐小助手自动化运行依赖；修复 Ticket 归属全量采集与 D 类导出."
   },
   {
     "recordKey": "release-v1.0.0-beta.3.57",

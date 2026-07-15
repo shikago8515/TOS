@@ -14,6 +14,7 @@ import {
 } from "./po-auto-download/po-auto-download.mjs";
 import {
   collectInfornexusAutoAddSearchDiagnostics,
+  configureInfornexusAutoAddNativeDownloads,
   formatInfornexusAutoAddSearchDiagnostics,
   INFORNEXUS_AUTO_ADD_SEARCH_URL,
   createInfornexusAutoAddManualSessionManager,
@@ -2495,6 +2496,11 @@ async function runInfornexusAutoAddWorkflow(credentials, runContext) {
       viewport: null,
     });
     page = await context.newPage();
+    const autoAddDownloadSetup = await configureInfornexusAutoAddNativeDownloads(context, page, { log });
+    log("Configured native Chrome downloads for Infornexus auto-add.", {
+      downloadDirectory: autoAddDownloadSetup.downloadDirectory,
+      mode: autoAddDownloadSetup.mode,
+    });
     lifecycle = trackBrowserLifecycle(page, context, browser);
     page.setDefaultTimeout(config.navigationTimeoutMs);
     page.setDefaultNavigationTimeout(config.navigationTimeoutMs);

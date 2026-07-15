@@ -1,46 +1,39 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.57",
-  "tag": "v1.0.0-beta.3.57",
-  "gitSha": "02e80c5eb09a0683195afe661d0bf219fefbb07d",
+  "version": "1.0.0-beta.3.58",
+  "tag": "v1.0.0-beta.3.58",
+  "gitSha": "bd978881c8aa8529838860074847a2b4a6f48db6",
   "releaseDate": "2026-07-15",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.57",
+    "version": "1.0.0-beta.3.58",
     "date": "2026-07-15",
-    "noticeId": "2026-07-15-v1.0.0-beta.3.57",
-    "showPopup": true,
-    "added": [
-      "添加通用 Excel 智能处理与异步归档"
-    ],
+    "noticeId": "2026-07-15-v1.0.0-beta.3.58",
+    "showPopup": false,
+    "added": [],
     "improved": [],
     "fixed": [
-      "修复 Ticket 归属全量采集与 D 类导出",
-      "修复新龙泰小屏页面底部滚动 [skip ci]"
+      "汇总自动化链路稳定性修复",
+      "补齐小助手自动化运行依赖",
+      "修复 Ticket 归属全量采集与 D 类导出"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.57",
-    "version": "1.0.0-beta.3.57",
+    "noticeId": "v1.0.0-beta.3.58",
+    "version": "1.0.0-beta.3.58",
     "releaseDate": "2026-07-15",
-    "showPopup": true,
-    "level": "feature",
+    "showPopup": false,
+    "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
-      {
-        "title": "新增",
-        "icon": "sparkles",
-        "items": [
-          "添加通用 Excel 智能处理与异步归档"
-        ]
-      },
       {
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "修复 Ticket 归属全量采集与 D 类导出",
-          "修复新龙泰小屏页面底部滚动 [skip ci]"
+          "汇总自动化链路稳定性修复",
+          "补齐小助手自动化运行依赖",
+          "修复 Ticket 归属全量采集与 D 类导出"
         ]
       }
     ]

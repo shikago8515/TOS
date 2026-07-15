@@ -21,6 +21,22 @@ test('Infornexus auto-add keeps the visible browser open after a completed run',
   assert.match(finallySource, /await browser\?\.close\(\)\.catch/)
 })
 
+test('Infornexus auto-add configures only its Chrome context for native PDF downloads', () => {
+  const source = fs.readFileSync(serverPath, 'utf8')
+  const workflowStart = source.indexOf('async function runInfornexusAutoAddWorkflow')
+  const pageCreated = source.indexOf('page = await context.newPage();', workflowStart)
+  const downloadConfigured = source.indexOf(
+    'configureInfornexusAutoAddNativeDownloads(context, page, { log })',
+    pageCreated,
+  )
+  const loginNavigation = source.indexOf('await page.goto(config.loginUrl', downloadConfigured)
+
+  assert.notEqual(workflowStart, -1, 'auto-add workflow should exist')
+  assert(pageCreated > workflowStart, 'auto-add should create its page before download setup')
+  assert(downloadConfigured > pageCreated, 'auto-add should configure its own Chrome download context')
+  assert(loginNavigation > downloadConfigured, 'download setup should not alter the existing login/search flow')
+})
+
 test('retained Infornexus auto-add sessions expose a top-right Excel continuation panel', () => {
   const source = fs.readFileSync(serverPath, 'utf8')
 

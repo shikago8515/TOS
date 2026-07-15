@@ -1,6 +1,13 @@
+import { spawn } from "node:child_process";
+import { existsSync, renameSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { attachActiveRunBrowserSession } from "./shared/active-run-browser-session.mjs";
 
 const INFORNEXUS_AUTO_ADD_ORIGIN = "https://network.infornexus.com";
+const INFORNEXUS_AUTO_ADD_DOWNLOAD_ACTION_BINDING = "__tosInfornexusAutoAddDownloadAction";
+const INFORNEXUS_AUTO_ADD_DOWNLOAD_NOTICE_ID = "tos-infornexus-auto-add-download-notice";
 
 export const INFORNEXUS_AUTO_ADD_SEARCH_PATH =
   "/en/trade/Search.jsp?___bounce=1&userAction=search&unifiedUser=true&TradeSearchCriteria_newSearchParams_searchText=&refSearchUsed=true#searchResults";
@@ -16,6 +23,144 @@ export const INFORNEXUS_AUTO_ADD_SEARCH_BUTTON_SELECTOR = [
   '[name="tradecardForm"] button:has-text("Search")',
   '[name="tradecardForm"] [role="button"]:has-text("Search")',
 ].join(", ");
+
+export function resolveInfornexusAutoAddDownloadDirectory(configuredDirectory = "") {
+  const configured = String(
+    configuredDirectory || process.env.TMS_INFORNEXUS_AUTO_ADD_DOWNLOAD_DIR || "",
+  ).trim();
+  return path.resolve(configured || path.join(os.homedir(), "Downloads"));
+}
+
+export async function configureInfornexusAutoAddNativeDownloads(context, page, options = {}) {
+  if (!context || typeof context.newCDPSession !== "function") {
+    throw new Error("Infornexus auto-add PDF downloads require a Chromium CDP session.");
+  }
+
+  const log = typeof options.log === "function" ? options.log : () => {};
+  const downloadDirectory = resolveInfornexusAutoAddDownloadDirectory(options.downloadDirectory);
+  const revealFileInFolder = typeof options.revealFileInFolder === "function"
+    ? options.revealFileInFolder
+    : revealInfornexusAutoAddDownloadInFolder;
+  await mkdir(downloadDirectory, { recursive: true });
+
+  if (typeof context.exposeBinding !== "function") {
+    throw new Error("Infornexus auto-add download actions require BrowserContext.exposeBinding.");
+  }
+
+  const completedDownloads = new Map();
+  await context.exposeBinding(
+    INFORNEXUS_AUTO_ADD_DOWNLOAD_ACTION_BINDING,
+    async (source, request = {}) => {
+      let sourceOrigin = "";
+      try {
+        sourceOrigin = new URL(String(source?.page?.url?.() || "")).origin;
+      } catch {
+        sourceOrigin = "";
+      }
+      if (sourceOrigin !== INFORNEXUS_AUTO_ADD_ORIGIN) {
+        throw new Error("The download action is only available on Infor Nexus pages.");
+      }
+      if (String(request?.action || "") !== "show-in-folder") {
+        throw new Error("Unsupported Infornexus auto-add download action.");
+      }
+
+      const fileName = String(request?.fileName || "").trim();
+      const download = completedDownloads.get(fileName);
+      if (!download) {
+        throw new Error("The requested Infornexus auto-add download is not available.");
+      }
+      assertInfornexusAutoAddDownloadPath(download.filePath, downloadDirectory);
+      if (!existsSync(download.filePath)) {
+        throw new Error(`Downloaded PDF no longer exists: ${download.fileName}`);
+      }
+
+      await revealFileInFolder(download.filePath);
+      log("Opened the Infornexus auto-add PDF location in File Explorer.", {
+        fileName: download.fileName,
+        filePath: download.filePath,
+      });
+      return {
+        ok: true,
+        fileName: download.fileName,
+      };
+    },
+  );
+
+  const cdpSession = await context.newCDPSession(page);
+  const targetDetails = await cdpSession.send("Target.getTargetInfo");
+  const browserContextId = String(targetDetails?.targetInfo?.browserContextId || "").trim();
+  if (!browserContextId) {
+    await cdpSession.detach?.().catch(() => {});
+    throw new Error("Unable to resolve the Chromium browser context for PDF downloads.");
+  }
+
+  const activeDownloads = new Map();
+  cdpSession.on("Browser.downloadWillBegin", (event) => {
+    const fileName = resolveInfornexusAutoAddDownloadFileName(event);
+    const filePath = path.join(downloadDirectory, fileName);
+    let preservedFilePath = "";
+
+    try {
+      preservedFilePath = preserveExistingInfornexusAutoAddDownload(filePath);
+    } catch (error) {
+      log("Unable to preserve an existing Infornexus auto-add download before replacement.", {
+        fileName,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+
+    activeDownloads.set(String(event?.guid || ""), {
+      fileName,
+      filePath,
+    });
+    log("Infornexus auto-add PDF download started.", {
+      fileName,
+      filePath,
+      preservedFilePath,
+    });
+  });
+  cdpSession.on("Browser.downloadProgress", (event) => {
+    const guid = String(event?.guid || "");
+    const download = activeDownloads.get(guid);
+    if (!download || !["completed", "canceled"].includes(String(event?.state || ""))) {
+      return;
+    }
+
+    activeDownloads.delete(guid);
+    if (event.state === "completed") {
+      completedDownloads.set(download.fileName, download);
+      void showInfornexusAutoAddDownloadNotice(context, page, download, log);
+    }
+    log(
+      event.state === "completed"
+        ? "Infornexus auto-add PDF download completed."
+        : "Infornexus auto-add PDF download was canceled.",
+      {
+        fileName: download.fileName,
+        filePath: download.filePath,
+        receivedBytes: Number(event?.receivedBytes || 0),
+        state: event.state,
+      },
+    );
+  });
+
+  await cdpSession.send("Browser.setDownloadBehavior", {
+    behavior: "allow",
+    browserContextId,
+    downloadPath: downloadDirectory,
+    eventsEnabled: true,
+  });
+  context.on?.("close", () => {
+    cdpSession.detach?.().catch(() => {});
+  });
+
+  return {
+    browserContextId,
+    downloadActionBinding: INFORNEXUS_AUTO_ADD_DOWNLOAD_ACTION_BINDING,
+    downloadDirectory,
+    mode: "chromium-native",
+  };
+}
 
 export function getInfornexusAutoAddSearchInput(page) {
   return page.locator(INFORNEXUS_AUTO_ADD_SEARCH_INPUT_SELECTOR).first();
@@ -432,6 +577,202 @@ export function formatInfornexusAutoAddSearchDiagnostics(diagnostics, screenshot
   }
 
   return parts.join(" ");
+}
+
+function resolveInfornexusAutoAddDownloadFileName(event) {
+  const candidates = [String(event?.suggestedFilename || "")];
+  try {
+    const downloadUrl = new URL(String(event?.url || ""));
+    candidates.push(downloadUrl.searchParams.get("filename") || "");
+    candidates.push(decodeURIComponent(path.posix.basename(downloadUrl.pathname)));
+  } catch {
+    // The Chromium suggested filename remains the primary source.
+  }
+
+  for (const candidate of candidates) {
+    const basename = path.posix.basename(String(candidate || "").replace(/\\/g, "/"));
+    const safeName = basename
+      .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, "_")
+      .replace(/[. ]+$/g, "")
+      .trim();
+    if (safeName && safeName !== "." && safeName !== "..") {
+      return safeName.slice(0, 180);
+    }
+  }
+
+  return `infornexus-download-${Date.now()}.pdf`;
+}
+
+function preserveExistingInfornexusAutoAddDownload(filePath) {
+  if (!existsSync(filePath)) {
+    return "";
+  }
+
+  const parsed = path.parse(filePath);
+  for (let index = 1; index < 10000; index += 1) {
+    const preservedPath = path.join(parsed.dir, `${parsed.name} (${index})${parsed.ext}`);
+    if (!existsSync(preservedPath)) {
+      renameSync(filePath, preservedPath);
+      return preservedPath;
+    }
+  }
+
+  throw new Error(`Unable to preserve existing download after 9999 attempts: ${filePath}`);
+}
+
+function assertInfornexusAutoAddDownloadPath(filePath, downloadDirectory) {
+  const resolvedDirectory = path.resolve(downloadDirectory);
+  const resolvedFilePath = path.resolve(filePath);
+  const relativePath = path.relative(resolvedDirectory, resolvedFilePath);
+  if (!relativePath || relativePath.startsWith("..") || path.isAbsolute(relativePath)) {
+    throw new Error("Refusing to reveal a file outside the Infornexus auto-add download directory.");
+  }
+}
+
+async function revealInfornexusAutoAddDownloadInFolder(filePath) {
+  if (process.platform !== "win32") {
+    throw new Error("Showing a downloaded PDF in its folder is currently supported on Windows only.");
+  }
+
+  const explorerPath = process.env.SystemRoot
+    ? path.join(process.env.SystemRoot, "explorer.exe")
+    : "explorer.exe";
+  await new Promise((resolve, reject) => {
+    const child = spawn(explorerPath, [`/select,${filePath}`], {
+      detached: true,
+      shell: false,
+      stdio: "ignore",
+      windowsHide: false,
+    });
+    child.once("error", reject);
+    child.once("spawn", () => {
+      child.unref();
+      resolve();
+    });
+  });
+}
+
+async function showInfornexusAutoAddDownloadNotice(context, initialPage, download, log) {
+  const pages = typeof context.pages === "function" ? context.pages() : [initialPage];
+  const candidates = Array.from(new Set([...(Array.isArray(pages) ? pages : []), initialPage])).filter(Boolean);
+  let displayed = 0;
+
+  for (const candidatePage of candidates) {
+    if (candidatePage.isClosed?.()) {
+      continue;
+    }
+    try {
+      const pageUrl = new URL(String(candidatePage.url?.() || ""));
+      if (pageUrl.origin !== INFORNEXUS_AUTO_ADD_ORIGIN) {
+        continue;
+      }
+      await candidatePage.evaluate(
+        ({ bindingName, fileName, noticeId }) => {
+          document.getElementById(noticeId)?.remove();
+
+          const host = document.createElement("div");
+          host.id = noticeId;
+          host.style.cssText = [
+            "all:initial",
+            "position:fixed",
+            "right:20px",
+            "bottom:20px",
+            "z-index:2147483647",
+            "font-family:'Microsoft YaHei UI','Segoe UI',sans-serif",
+          ].join(";");
+          const shadow = host.attachShadow({ mode: "open" });
+          const panel = document.createElement("div");
+          panel.style.cssText = [
+            "box-sizing:border-box",
+            "width:330px",
+            "padding:16px",
+            "border:1px solid #cbd5e1",
+            "border-radius:12px",
+            "background:#ffffff",
+            "box-shadow:0 16px 36px rgba(15,23,42,.22)",
+            "color:#0f172a",
+          ].join(";");
+
+          const header = document.createElement("div");
+          header.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:12px";
+          const title = document.createElement("strong");
+          title.textContent = "PDF 已下载到本机";
+          title.style.cssText = "font-size:15px;line-height:22px";
+          const close = document.createElement("button");
+          close.type = "button";
+          close.textContent = "×";
+          close.setAttribute("aria-label", "关闭下载提示");
+          close.style.cssText = "border:0;background:transparent;color:#64748b;font-size:22px;line-height:22px;cursor:pointer";
+          close.addEventListener("click", () => host.remove());
+          header.append(title, close);
+
+          const name = document.createElement("div");
+          name.textContent = fileName;
+          name.style.cssText = "margin-top:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#475569;font-size:13px";
+          name.title = fileName;
+
+          const action = document.createElement("button");
+          action.type = "button";
+          action.textContent = "在文件夹中显示";
+          action.style.cssText = [
+            "width:100%",
+            "margin-top:14px",
+            "padding:9px 14px",
+            "border:0",
+            "border-radius:8px",
+            "background:#2563eb",
+            "color:#ffffff",
+            "font-size:14px",
+            "font-weight:600",
+            "cursor:pointer",
+          ].join(";");
+          const status = document.createElement("div");
+          status.style.cssText = "min-height:18px;margin-top:8px;color:#64748b;font-size:12px;line-height:18px";
+
+          action.addEventListener("click", async () => {
+            action.disabled = true;
+            action.style.opacity = ".68";
+            status.textContent = "正在打开文件夹…";
+            try {
+              const invoke = window[bindingName];
+              if (typeof invoke !== "function") {
+                throw new Error("本机下载服务未连接");
+              }
+              await invoke({ action: "show-in-folder", fileName });
+              status.textContent = "已打开文件夹并选中文件";
+              window.setTimeout(() => host.remove(), 1800);
+            } catch (error) {
+              status.textContent = `打开失败：${error instanceof Error ? error.message : String(error)}`;
+              action.disabled = false;
+              action.style.opacity = "1";
+            }
+          });
+
+          panel.append(header, name, action, status);
+          shadow.append(panel);
+          (document.body || document.documentElement).append(host);
+        },
+        {
+          bindingName: INFORNEXUS_AUTO_ADD_DOWNLOAD_ACTION_BINDING,
+          fileName: download.fileName,
+          noticeId: INFORNEXUS_AUTO_ADD_DOWNLOAD_NOTICE_ID,
+        },
+      );
+      displayed += 1;
+    } catch (error) {
+      log("Unable to show the Infornexus auto-add download notice on a page.", {
+        fileName: download.fileName,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  if (displayed === 0) {
+    log("Infornexus auto-add PDF completed without an available page for the download notice.", {
+      fileName: download.fileName,
+      filePath: download.filePath,
+    });
+  }
 }
 
 function formatCandidate(candidate) {

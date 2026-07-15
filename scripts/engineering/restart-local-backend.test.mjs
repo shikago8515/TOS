@@ -22,6 +22,12 @@ test('root package exposes a backend restart command', async () => {
   )
 })
 
+test('direct main.py development entry defaults to port 8000', async () => {
+  const mainSource = await readFile(join(repoRoot, 'tms-backend', 'main.py'), 'utf8')
+
+  assert.match(mainSource, /os\.environ\.get\("TOS_BACKEND_PORT", "8000"\)/)
+})
+
 test('normalizes process executable basenames across Windows and POSIX paths', () => {
   assert.equal(typeof restartLocalBackend.getProcessExecutableName, 'function')
   assert.equal(restartLocalBackend.getProcessExecutableName('D:\\python313\\python.exe'), 'python.exe')
@@ -77,12 +83,20 @@ test('builds backend start options from the current repository root', () => {
   const options = buildBackendStartOptions({
     repoRoot,
     pythonBin: 'D:\\python313\\python.exe',
+    host: '127.0.0.1',
+    port: 8000,
+    baseEnv: { EXISTING_VALUE: 'preserved' },
   })
 
   assert.deepEqual(options, {
     command: 'D:\\python313\\python.exe',
     args: ['main.py'],
     cwd: join(repoRoot, 'tms-backend'),
+    env: {
+      EXISTING_VALUE: 'preserved',
+      TOS_BACKEND_HOST: '127.0.0.1',
+      TOS_BACKEND_PORT: '8000',
+    },
   })
 })
 

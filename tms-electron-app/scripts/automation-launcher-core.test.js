@@ -17,6 +17,7 @@ const {
   isValidPackageSha256,
   launchAutomationApp,
   resolvePlaywrightHost,
+  resolveTrustedAutomationModuleManifestUrl,
   shouldAutoStopUnmanagedAutomationApp,
   shouldReuseRunningAutomationApp,
   syncAutomationModules,
@@ -27,6 +28,32 @@ test('automation launcher defaults module hot update to the reachable public API
     DEFAULT_AUTOMATION_MODULE_MANIFEST_URL,
     'https://ai.tomwell.net:56130/tos/desktop-api/api/system/config/automation-modules',
   )
+})
+
+test('automation launcher accepts only trusted TOS module manifest endpoints from pages', () => {
+  const trustedUrls = [
+    'https://ai.tomwell.net:56130/tos/desktop-api/api/system/config/automation-modules',
+    'http://218.240.184.58/tos/desktop-api/api/system/config/automation-modules',
+    'http://172.16.48.208/tos/desktop-api/api/system/config/automation-modules',
+    'http://172.16.8.13/tos/desktop-api/api/system/config/automation-modules',
+  ]
+
+  for (const trustedUrl of trustedUrls) {
+    assert.equal(resolveTrustedAutomationModuleManifestUrl(trustedUrl), trustedUrl)
+    assert.equal(resolveTrustedAutomationModuleManifestUrl(`${trustedUrl}/?cache=old#fragment`), trustedUrl)
+  }
+
+  const rejectedUrls = [
+    'https://example.com/tos/desktop-api/api/system/config/automation-modules',
+    'http://218.240.184.58/tos/desktop-api/api/system/config/installer-versions',
+    'https://218.240.184.58/tos/desktop-api/api/system/config/automation-modules',
+    'file:///C:/tmp/automation-modules.json',
+    'not-a-url',
+  ]
+
+  for (const rejectedUrl of rejectedUrls) {
+    assert.equal(resolveTrustedAutomationModuleManifestUrl(rejectedUrl), '')
+  }
 })
 
 test('automation launcher validates remote package SHA-256 checksums', () => {

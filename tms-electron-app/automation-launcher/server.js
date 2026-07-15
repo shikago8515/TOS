@@ -16,6 +16,7 @@ const {
   launchAutomationApp,
   loadAutomationAppRegistry,
   requestAutomationAppHealthPayload,
+  resolveTrustedAutomationModuleManifestUrl,
   resolveUserDataDir,
   shutdownAutomationApps,
   syncAutomationModules,
@@ -141,9 +142,20 @@ const server = http.createServer(async (req, res) => {
       const requestBody = await readJsonBody(req)
       const forceUpdate = readBooleanParam(requestUrl.searchParams.get('forceUpdate'))
         || readBooleanParam(requestBody.forceUpdate)
+      const requestedManifestUrl = String(requestBody.automationModuleManifestUrl || '').trim()
+      const trustedManifestUrl = resolveTrustedAutomationModuleManifestUrl(requestedManifestUrl)
+      if (requestedManifestUrl && !trustedManifestUrl) {
+        sendJson(res, 400, {
+          ok: false,
+          code: 'UNTRUSTED_AUTOMATION_MODULE_MANIFEST_URL',
+          message: 'Automation module manifest URL is not a trusted TOS endpoint.',
+        })
+        return
+      }
       const result = await runAutomationModuleSync({
         reason: 'manual',
         forceUpdate,
+        automationModuleManifestUrl: trustedManifestUrl || sharedOptions.automationModuleManifestUrl,
       })
       sendJson(res, result.ok === false ? 502 : 200, result)
       return
@@ -191,6 +203,16 @@ const server = http.createServer(async (req, res) => {
       const action = appRouteMatch[2]
       const requestBody = action === 'start' ? await readJsonBody(req) : {}
       const requestedForceUpdate = readBooleanParam(requestUrl.searchParams.get('forceUpdate')) || readBooleanParam(requestBody.forceUpdate)
+      const requestedManifestUrl = String(requestBody.automationModuleManifestUrl || '').trim()
+      const trustedManifestUrl = resolveTrustedAutomationModuleManifestUrl(requestedManifestUrl)
+      if (requestedManifestUrl && !trustedManifestUrl) {
+        sendJson(res, 400, {
+          ok: false,
+          code: 'UNTRUSTED_AUTOMATION_MODULE_MANIFEST_URL',
+          message: 'Automation module manifest URL is not a trusted TOS endpoint.',
+        })
+        return
+      }
       const selectedApp = action === 'start' ? getAutomationAppById(appId, sharedOptions) : null
       const runningHealth = selectedApp
         ? await requestAutomationAppHealthPayload(selectedApp, 700)
@@ -201,6 +223,7 @@ const server = http.createServer(async (req, res) => {
         ? await launchAutomationApp(appId, {
           ...sharedOptions,
           forceUpdate,
+          automationModuleManifestUrl: trustedManifestUrl || sharedOptions.automationModuleManifestUrl,
         })
         : stopAutomationApp(appId, sharedOptions)
       if (action === 'start' && result && result.updatePending) {
@@ -287,16 +310,34 @@ async function runAutomationModuleSync(options = {}) {
     const result = await syncAutomationModules({
       ...sharedOptions,
       forceUpdate: Boolean(options.forceUpdate),
-      automationModuleManifestUrl: sharedOptions.automationModuleManifestUrl,
+      automationModuleManifestUrl: options.automationModuleManifestUrl
+        || sharedOptions.automationModuleManifestUrl,
     })
-    moduleSyncState.lastResult = result
-    moduleSyncState.lastError = result.error || ''
     queuePendingRestartsFromSyncResult(result, options.reason || 'manual')
-    return {
+    if ((options.reason || 'manual') === 'manual') {
+      await reconcilePendingModuleRestarts()
+    }
+
+    const pendingRestarts = toPublicPendingRestarts()
+    const pendingAppIds = new Set(pendingRestarts.map((item) => item.appId))
+    const finalizedResult = {
       ...result,
+      pendingRestart: pendingRestarts.length,
+      modules: Array.isArray(result.modules)
+        ? result.modules.map((item) => (
+          item?.pendingRestart && !pendingAppIds.has(item.id)
+            ? { ...item, status: 'installed-restarted', pendingRestart: false }
+            : item
+        ))
+        : [],
+    }
+    moduleSyncState.lastResult = finalizedResult
+    moduleSyncState.lastError = finalizedResult.error || ''
+    return {
+      ...finalizedResult,
       running: false,
       reason: moduleSyncState.lastReason,
-      pendingRestarts: toPublicPendingRestarts(),
+      pendingRestarts,
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)

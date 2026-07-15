@@ -185,6 +185,96 @@ export function extractTaskCenterTasksFromRequestRecords(records) {
   return tasks;
 }
 
+export function extractTaskCenterTasksFromLatestRequest(records) {
+  const normalizedRecords = Array.isArray(records) ? records : [];
+  const latestRecord = findLatestTaskListRecord(normalizedRecords);
+  if (!latestRecord) {
+    return [];
+  }
+  const definitionLookup = buildTaskDefinitionLookup(extractTaskDefinitionHints(normalizedRecords));
+  return summarizeUniqueTaskObjects(collectTaskObjects(latestRecord.json), definitionLookup);
+}
+
+export async function fetchAllTaskCenterTasksFromRecordedRequest(page, records, options = {}) {
+  const normalizedRecords = Array.isArray(records) ? records : [];
+  const latestRecord = findLatestTaskListRecord(normalizedRecords);
+  if (!latestRecord?.url) {
+    return [];
+  }
+
+  const targetCount = normalizePositiveInteger(options.targetCount, 0);
+  const maxTaskCount = normalizePositiveInteger(options.maxTaskCount, Math.max(targetCount, 200));
+  const requestTimeoutMs = normalizePositiveInteger(options.requestTimeoutMs, 15000);
+  const definitionLookup = buildTaskDefinitionLookup(extractTaskDefinitionHints(normalizedRecords));
+  const seedRawTasks = collectTaskObjects(latestRecord.json);
+  const tasks = summarizeUniqueTaskObjects(seedRawTasks, definitionLookup).slice(0, maxTaskCount);
+  const seen = new Set(tasks.map(buildTaskSummaryKey).filter(Boolean));
+  const desiredCount = targetCount > 0
+    ? Math.min(targetCount, maxTaskCount)
+    : maxTaskCount;
+  if (tasks.length >= desiredCount) {
+    return tasks.slice(0, desiredCount);
+  }
+
+  // SAP Task Center uses a growing list: the UI requests 41 records to render
+  // a 40-row batch and treats the extra record as the continuation sentinel.
+  // Tenant versions differ between offset paging and cumulative-$top paging,
+  // so probe both protocols and keep whichever one yields new task URNs.
+  const recordedTop = readPositiveQueryInteger(latestRecord.url, "$top", seedRawTasks.length || 41);
+  const visiblePageSize = Math.max(1, recordedTop > 1 ? recordedTop - 1 : recordedTop);
+  const rawPageSize = Math.max(1, seedRawTasks.length || recordedTop);
+  const maxRounds = Math.max(2, Math.min(50, Math.ceil(desiredCount / visiblePageSize) + 2));
+  const strategies = [
+    {
+      createRequest: (round) => ({ top: recordedTop, skip: visiblePageSize * (round + 1) }),
+    },
+  ];
+  if (rawPageSize !== visiblePageSize) {
+    strategies.push({
+      createRequest: (round) => ({ top: recordedTop, skip: rawPageSize * (round + 1) }),
+    });
+  }
+  strategies.push({
+    createRequest: (round) => ({ top: recordedTop + visiblePageSize * (round + 1), skip: 0 }),
+  });
+
+  for (const strategy of strategies) {
+    for (let round = 0; round < maxRounds && tasks.length < desiredCount; round += 1) {
+      const requestUrl = buildTaskListPageUrl(latestRecord.url, strategy.createRequest(round));
+      let response;
+      try {
+        response = await fetchTaskListJson(page, requestUrl, requestTimeoutMs);
+      } catch (_error) {
+        break;
+      }
+      if (!response.ok) {
+        break;
+      }
+
+      const rawTasks = collectTaskObjects(response.json);
+      if (rawTasks.length === 0) {
+        break;
+      }
+      const addedCount = appendUniqueTaskSummaries({
+        tasks,
+        seen,
+        rawTasks,
+        definitionLookup,
+        maxTaskCount,
+        desiredCount,
+      });
+      if (tasks.length >= desiredCount) {
+        return tasks.slice(0, desiredCount);
+      }
+      if (addedCount === 0) {
+        break;
+      }
+    }
+  }
+
+  return tasks.slice(0, desiredCount);
+}
+
 function isRelevantResponse(url, contentType) {
   const lowerType = String(contentType || "").toLowerCase();
   return (
@@ -383,6 +473,168 @@ function buildTaskDefinitionLookup(hints) {
     }
   }
   return lookup;
+}
+
+function findLatestTaskListRecord(records) {
+  for (let index = records.length - 1; index >= 0; index -= 1) {
+    const record = records[index];
+    if (
+      record?.json &&
+      isTaskListEndpoint(record.url) &&
+      Number(record.status || 0) >= 200 &&
+      Number(record.status || 0) < 300
+    ) {
+      return record;
+    }
+  }
+  return null;
+}
+
+function summarizeUniqueTaskObjects(rawTasks, definitionLookup) {
+  const tasks = [];
+  const seen = new Set();
+  for (const rawTask of Array.isArray(rawTasks) ? rawTasks : []) {
+    const summary = summarizeTaskCenterTask(rawTask, definitionLookup);
+    const key = buildTaskSummaryKey(summary);
+    if (!key || seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    tasks.push(summary);
+  }
+  return tasks;
+}
+
+function buildTaskSummaryKey(task) {
+  return normalizeText(task?.urn) || [
+    normalizeText(task?.caseNumber),
+    normalizeText(task?.taskType),
+    normalizeText(task?.uiLink),
+  ].join("|");
+}
+
+function appendUniqueTaskSummaries(options = {}) {
+  const tasks = Array.isArray(options.tasks) ? options.tasks : [];
+  const seen = options.seen instanceof Set ? options.seen : new Set();
+  const summarized = summarizeUniqueTaskObjects(options.rawTasks, options.definitionLookup);
+  const maxTaskCount = normalizePositiveInteger(options.maxTaskCount, 200);
+  const desiredCount = normalizePositiveInteger(options.desiredCount, maxTaskCount);
+  let addedCount = 0;
+  for (const task of summarized) {
+    const key = buildTaskSummaryKey(task);
+    if (!key || seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    tasks.push(task);
+    addedCount += 1;
+    if (tasks.length >= maxTaskCount || tasks.length >= desiredCount) {
+      break;
+    }
+  }
+  return addedCount;
+}
+
+function readPositiveQueryInteger(value, name, fallback) {
+  try {
+    const url = new URL(String(value || ""));
+    return normalizePositiveInteger(url.searchParams.get(name), fallback);
+  } catch (_error) {
+    return normalizePositiveInteger(fallback, 1);
+  }
+}
+
+function buildTaskListPageUrl(value, options = {}) {
+  const url = new URL(String(value || ""));
+  url.searchParams.set("$top", String(normalizePositiveInteger(options.top, 100)));
+  const skip = Math.max(0, Number(options.skip) || 0);
+  if (skip > 0) {
+    url.searchParams.set("$skip", String(skip));
+  } else {
+    url.searchParams.delete("$skip");
+  }
+  return url.toString();
+}
+
+async function fetchTaskListJson(page, url, timeoutMs) {
+  const requestTimeoutMs = Math.max(1000, Number(timeoutMs) || 15000);
+  let samePageOrigin = false;
+  try {
+    samePageOrigin = new URL(String(page?.url?.() || "")).origin === new URL(url).origin;
+  } catch (_error) {
+    samePageOrigin = false;
+  }
+
+  // Run the replay inside the authenticated Task Center page first. This
+  // preserves the browser's normal Origin/Referer/session request environment,
+  // which some SAP tenants require before honoring paging query parameters.
+  if (samePageOrigin && typeof page?.evaluate === "function") {
+    try {
+      return await page.evaluate(async ({ requestUrl, requestTimeoutMs: timeout }) => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeout);
+        try {
+          const response = await fetch(requestUrl, {
+            method: "GET",
+            credentials: "include",
+            headers: { Accept: "application/json" },
+            signal: controller.signal,
+          });
+          const text = await response.text();
+          let json = null;
+          try {
+            json = text ? JSON.parse(text) : null;
+          } catch (_error) {
+            json = null;
+          }
+          return {
+            ok: response.ok,
+            status: response.status,
+            url: response.url || requestUrl,
+            json,
+            textSnippet: text.slice(0, 500),
+          };
+        } finally {
+          clearTimeout(timer);
+        }
+      }, {
+        requestUrl: url,
+        requestTimeoutMs,
+      });
+    } catch (_error) {
+      // Fall back to Playwright's cookie-sharing request context below.
+    }
+  }
+
+  const contextRequest = typeof page?.context === "function"
+    ? page.context()?.request
+    : null;
+  if (contextRequest && typeof contextRequest.get === "function") {
+    const response = await contextRequest.get(url, {
+      headers: { Accept: "application/json" },
+      timeout: requestTimeoutMs,
+    });
+    const text = await response.text();
+    let json = null;
+    try {
+      json = text ? JSON.parse(text) : null;
+    } catch (_error) {
+      json = null;
+    }
+    return {
+      ok: response.ok(),
+      status: response.status(),
+      url: response.url() || url,
+      json,
+      textSnippet: text.slice(0, 500),
+    };
+  }
+  throw new Error("Task Center 列表请求缺少可用的浏览器请求上下文。");
+}
+
+function normalizePositiveInteger(value, fallback) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
 }
 
 function summarizeTaskCenterTask(task, definitionLookup) {

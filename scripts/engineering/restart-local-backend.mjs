@@ -48,11 +48,19 @@ export function isTosLocalBackendProcess({
 export function buildBackendStartOptions({
   repoRoot = defaultRepoRoot,
   pythonBin = process.env.PYTHON || 'python',
+  host = defaultHost,
+  port = defaultPort,
+  baseEnv = process.env,
 } = {}) {
   return {
     command: pythonBin,
     args: ['main.py'],
     cwd: join(repoRoot, 'tms-backend'),
+    env: {
+      ...baseEnv,
+      TOS_BACKEND_HOST: host,
+      TOS_BACKEND_PORT: String(port),
+    },
   }
 }
 
@@ -96,9 +104,15 @@ export async function restartLocalBackend({
     await waitForPortRelease(port)
   }
 
-  const startOptions = buildBackendStartOptions({ repoRoot, pythonBin })
+  const startOptions = buildBackendStartOptions({
+    repoRoot,
+    pythonBin,
+    host: defaultHost,
+    port,
+  })
   const child = spawn(startOptions.command, startOptions.args, {
     cwd: startOptions.cwd,
+    env: startOptions.env,
     detached: true,
     stdio: 'ignore',
     windowsHide: true,
