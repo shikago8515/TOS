@@ -128,6 +128,65 @@ class ExcelUploadBackupTests(unittest.TestCase):
         self.assertEqual(metadata["sha256"], storage_record["sha256"])
         self.assertEqual(record, {"id": 1})
 
+    def test_uploaded_backup_uses_stable_archive_key_and_upsert(self) -> None:
+        backup = self._load_backup_module()
+        upload = FakeUpload("source.xlsx", b"source workbook")
+        context = backup.ExcelUploadBackupContext(
+            module_id="jane-outbound-compare",
+            request_id="a" * 32,
+            file_role="outbound_file",
+            original_filename="source.xlsx",
+            archive_key="b" * 32,
+        )
+        storage_record = {
+            "bucket": "tos-upload-backups",
+            "object_key": (
+                f"upload-backups/jane-outbound-compare/{'a' * 32}/"
+                f"outbound_file/{'b' * 32}-source.xlsx"
+            ),
+            "file_size": len(b"source workbook"),
+            "sha256": "c" * 64,
+        }
+
+        with patch.object(backup, "get_minio_bucket", return_value="tos-upload-backups"), \
+             patch.object(backup, "put_object_bytes", return_value=storage_record) as put_object, \
+             patch.object(backup, "upsert_excel_upload_backup", return_value={"id": 91}) as upsert:
+            record = backup.store_uploaded_excel_upload_backup(file=upload, context=context)
+
+        self.assertEqual(put_object.call_args.kwargs["object_key"], storage_record["object_key"])
+        self.assertEqual(put_object.call_args.kwargs["content"], b"source workbook")
+        self.assertEqual(upsert.call_args.args[0]["object_key"], storage_record["object_key"])
+        self.assertEqual(record, {"id": 91})
+
+    def test_file_backup_with_archive_key_uses_upsert(self) -> None:
+        backup = self._load_backup_module()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source_path = Path(temp_dir) / "source.xlsx"
+            source_path.write_bytes(b"source workbook")
+            context = backup.ExcelUploadBackupContext(
+                module_id="jane-outbound-compare",
+                request_id="a" * 32,
+                file_role="outbound_file",
+                original_filename="source.xlsx",
+                archive_key="b" * 32,
+            )
+            storage_record = {
+                "bucket": "tos-upload-backups",
+                "object_key": "stable-source-key",
+                "file_size": len(b"source workbook"),
+                "sha256": "c" * 64,
+            }
+
+            with patch.object(backup, "get_minio_bucket", return_value="tos-upload-backups"), \
+                 patch.object(backup, "put_object_file", return_value=storage_record), \
+                 patch.object(backup, "upsert_excel_upload_backup", return_value={"id": 91}) as upsert, \
+                 patch.object(backup, "insert_excel_upload_backup") as insert:
+                record = backup.store_excel_upload_backup(source_path, context)
+
+        upsert.assert_called_once()
+        insert.assert_not_called()
+        self.assertEqual(record, {"id": 91})
+
     def test_copy_upload_to_path_accepts_backup_context_without_blocking_processing(self) -> None:
         parameters = inspect.signature(copy_upload_to_path).parameters
         self.assertIn("backup_context", parameters)

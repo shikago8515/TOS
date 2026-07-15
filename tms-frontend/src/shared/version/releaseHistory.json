@@ -30,6 +30,16 @@
     "description": "模块同步不再重复下载并安装与小助手内置版本相同的功能包；Windows 优先使用系统 tar 快速解压包含大量依赖文件的模块 ZIP，失败时才回退 PowerShell；设置页进度不再固定停在 92%，并明确展示解压与模块切换阶段。业务模块的下载、SHA-256 校验、切换及运行链路保持不变。"
   },
   {
+    "recordKey": "release-v1.0.0-beta.3.56",
+    "version": "1.0.0-beta.3.56",
+    "releaseDate": "2026-07-15",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.56",
+    "description": "Release v1.0.0-beta.3.56. Channel: beta.3. Commit: fa61e3e15c. Release notes: 稳定箱单下载与自动化结果 [skip ci]."
+  },
+  {
     "recordKey": "helper-v1.0.0-beta.3.56-shipping-gateway-recovery",
     "version": "1.0.0-beta.3.56",
     "releaseDate": "2026-07-14",

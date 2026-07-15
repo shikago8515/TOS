@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.56](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.55...v1.0.0-beta.3.56) (2026-07-15)
+
+### Bug Fixes
+
+* 稳定箱单下载与自动化结果 [skip ci] ([8b2819c](http://172.16.48.208:3001/luenthai-ai/TOS/commit/8b2819c))
+
 ## [1.0.0-beta.3.55](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.54...v1.0.0-beta.3.55) (2026-07-14)
 
 ### Features

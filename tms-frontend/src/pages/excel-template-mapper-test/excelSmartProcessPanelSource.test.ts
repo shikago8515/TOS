@@ -1,0 +1,20 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
+import { describe, expect, it } from 'vitest'
+
+const source = readFileSync(
+  fileURLToPath(new URL('./ExcelSmartProcessPanel.vue', import.meta.url)),
+  'utf8',
+)
+
+describe('ExcelSmartProcessPanel archive polling source', () => {
+  it('starts a fresh polling window when persisted jobs are restored', () => {
+    expect(source).toMatch(
+      /pendingJob\.historyModuleId,\s*Date\.now\(\),\s*index === 0,/,
+    )
+    expect(source).not.toMatch(
+      /pendingJob\.historyModuleId,\s*pendingJob\.startedAt,\s*index === 0,/,
+    )
+  })
+})

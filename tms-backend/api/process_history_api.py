@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import secrets
 from datetime import datetime, timezone
 from typing import Any
@@ -21,6 +22,11 @@ from utils.excel_result_history import (
     process_history_response_fields,
     store_uploaded_process_result_file,
 )
+from utils.excel_upload_backup import (
+    DEFAULT_EXCEL_CONTENT_TYPE,
+    ExcelUploadBackupContext,
+    store_uploaded_excel_upload_backup,
+)
 from utils.minio_storage import get_object_response, sanitize_object_segment
 from utils.mysql_store import (
     count_process_history_records,
@@ -33,6 +39,10 @@ from utils.mysql_store import (
 router = APIRouter(prefix="/process-history", tags=["Process History"])
 logger = logging.getLogger(__name__)
 HISTORY_WRITE_TOKEN_ENV = "TOS_PROCESS_HISTORY_WRITE_TOKEN"
+ARCHIVE_KEY_PATTERN = re.compile(r"^[a-f0-9]{32}$")
+REQUEST_ID_PATTERN = re.compile(r"^[a-f0-9]{32}$")
+MODULE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,127}$")
+FILE_ROLE_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
 class ProcessSummaryItem(BaseModel):
@@ -151,6 +161,7 @@ def save_process_history_record(payload: ProcessHistoryPayload) -> dict[str, Any
 def save_process_history_result_file(
     moduleId: str = Form(...),
     requestId: str = Form(...),
+    archiveKey: str = Form(""),
     originalFilename: str = Form(""),
     moduleName: str = Form(""),
     status: str = Form("success"),
@@ -170,6 +181,7 @@ def save_process_history_result_file(
     safe_filename = sanitize_object_segment(originalFilename or file.filename or "result.xlsx")
     normalized_status = _normalize_status(status) or "success"
     content_type = str(contentType or file.content_type or DEFAULT_RESULT_CONTENT_TYPE).strip()
+    archive_key = _optional_archive_key(archiveKey)
     history_record = {
         "record_id": request_id,
         "module_id": module_id,
@@ -192,6 +204,7 @@ def save_process_history_result_file(
                 request_id=request_id,
                 original_filename=safe_filename,
                 content_type=content_type,
+                archive_key=archive_key,
             ),
             history_record=history_record,
         )
@@ -210,6 +223,65 @@ def save_process_history_result_file(
     return {
         "ok": True,
         **process_history_response_fields(request_id, archive_payload),
+    }
+
+
+@router.post("/source-files")
+def save_excel_source_file(
+    moduleId: str = Form(...),
+    requestId: str = Form(...),
+    archiveKey: str = Form(...),
+    fileRole: str = Form(...),
+    originalFilename: str = Form(""),
+    contentType: str = Form(""),
+    file: UploadFile = File(...),
+    history_write_token: str | None = Header(None, alias="X-TOS-History-Write-Token"),
+) -> dict[str, Any]:
+    _verify_history_write_token(history_write_token)
+    module_id = _validated_pattern_value(moduleId, MODULE_ID_PATTERN, "moduleId")
+    request_id = _validated_pattern_value(requestId, REQUEST_ID_PATTERN, "requestId")
+    archive_key = _validated_pattern_value(archiveKey, ARCHIVE_KEY_PATTERN, "archiveKey")
+    file_role = _validated_pattern_value(fileRole, FILE_ROLE_PATTERN, "fileRole")
+    raw_filename = str(originalFilename or file.filename or "source.xlsx").strip()
+    if not raw_filename or "/" in raw_filename or "\\" in raw_filename:
+        raise HTTPException(status_code=400, detail="originalFilename 格式无效")
+    safe_filename = sanitize_object_segment(raw_filename)
+    if not safe_filename.lower().endswith((".xls", ".xlsx", ".xlsm")):
+        raise HTTPException(status_code=400, detail="仅支持 Excel 文件")
+    content_type = str(contentType or file.content_type or DEFAULT_EXCEL_CONTENT_TYPE).strip()
+
+    try:
+        file_record = store_uploaded_excel_upload_backup(
+            file=file,
+            context=ExcelUploadBackupContext(
+                module_id=module_id,
+                request_id=request_id,
+                file_role=file_role,
+                original_filename=safe_filename,
+                content_type=content_type,
+                archive_key=archive_key,
+            ),
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception(
+            "Failed to save Excel source backup: module_id=%s request_id=%s file_role=%s",
+            module_id,
+            request_id,
+            file_role,
+        )
+        raise HTTPException(
+            status_code=503,
+            detail="Excel 源文件暂时无法归档，请稍后重试",
+        ) from exc
+
+    return {
+        "ok": True,
+        "file_id": int(file_record.get("id") or file_record.get("file_id") or 0),
+        "request_id": request_id,
+        "file_role": file_role,
+        "original_filename": safe_filename,
     }
 
 
@@ -274,6 +346,19 @@ def _required_form_value(value: str, field_name: str) -> str:
     if len(normalized_value) > 128:
         raise HTTPException(status_code=400, detail=f"{field_name} 超过长度限制。")
     return normalized_value
+
+
+def _validated_pattern_value(value: str, pattern: re.Pattern[str], field_name: str) -> str:
+    normalized_value = str(value or "").strip()
+    if not pattern.fullmatch(normalized_value):
+        raise HTTPException(status_code=400, detail=f"{field_name} 格式无效")
+    return normalized_value
+
+
+def _optional_archive_key(value: object) -> str:
+    if not isinstance(value, str) or not value.strip():
+        return ""
+    return _validated_pattern_value(value, ARCHIVE_KEY_PATTERN, "archiveKey")
 
 
 def _parse_json_list_field(raw_value: str, field_name: str) -> list[Any]:

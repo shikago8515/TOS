@@ -1286,7 +1286,11 @@ def get_automation_batch_attempt(attempt_id: str) -> dict[str, Any] | None:
     return _run_mysql_read(_read)
 
 
-def upsert_process_history_record(record: dict[str, Any]) -> dict[str, Any]:
+def upsert_process_history_record(
+    record: dict[str, Any],
+    *,
+    preserve_existing_details: bool = False,
+) -> dict[str, Any]:
     ensure_schema()
     module_id = record["module_id"]
     module = get_tos_module(module_id) or {}
@@ -1313,11 +1317,11 @@ def upsert_process_history_record(record: dict[str, Any]) -> dict[str, Any]:
                   activity_name = VALUES(activity_name),
                   status = VALUES(status),
                   status_label = VALUES(status_label),
-                  duration_ms = VALUES(duration_ms),
-                  message = VALUES(message),
-                  technical_message = VALUES(technical_message),
-                  metadata_json = VALUES(metadata_json),
-                  created_at = VALUES(created_at),
+                  duration_ms = IF(%s, duration_ms, VALUES(duration_ms)),
+                  message = IF(%s, message, VALUES(message)),
+                  technical_message = IF(%s, technical_message, VALUES(technical_message)),
+                  metadata_json = IF(%s, metadata_json, VALUES(metadata_json)),
+                  created_at = IF(%s, created_at, VALUES(created_at)),
                   updated_at = CURRENT_TIMESTAMP
                 """,
                 (
@@ -1334,6 +1338,11 @@ def upsert_process_history_record(record: dict[str, Any]) -> dict[str, Any]:
                     max(0, int(record.get("duration_ms") or 0)),
                     record.get("created_at"),
                     record.get("source_system") or "frontend.process-history",
+                    preserve_existing_details,
+                    preserve_existing_details,
+                    preserve_existing_details,
+                    preserve_existing_details,
+                    preserve_existing_details,
                 ),
             )
             if output_file:
@@ -1544,6 +1553,70 @@ def insert_excel_upload_backup(backup: dict[str, Any]) -> dict[str, Any]:
                 ),
             )
             backup_id = cursor.lastrowid
+            cursor.execute(
+                """
+                SELECT file_id AS id, activity_id AS request_id, file_role,
+                       bucket, object_key, file_name AS original_filename,
+                       content_type, file_size, sha256, created_at
+                FROM tos_activity_files
+                WHERE file_id = %s
+                LIMIT 1
+                """,
+                (backup_id,),
+            )
+            row = cursor.fetchone()
+        connection.commit()
+    return row or {}
+
+
+def upsert_excel_upload_backup(backup: dict[str, Any]) -> dict[str, Any]:
+    ensure_schema()
+    with mysql_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO tos_activity_files
+                  (activity_id, file_role, file_role_label, storage_provider,
+                   bucket, object_key, file_name, content_type, file_size, sha256)
+                VALUES (%s, %s, '上传备份', 'minio', %s, %s, %s, %s, %s, %s)
+                ON DUPLICATE KEY UPDATE
+                  bucket = VALUES(bucket),
+                  content_type = VALUES(content_type),
+                  file_size = VALUES(file_size),
+                  sha256 = VALUES(sha256)
+                """,
+                (
+                    backup["request_id"],
+                    backup["file_role"],
+                    backup["bucket"],
+                    backup["object_key"],
+                    backup.get("original_filename", ""),
+                    backup.get("content_type", ""),
+                    backup.get("file_size", 0),
+                    backup.get("sha256", ""),
+                ),
+            )
+            backup_id = cursor.lastrowid
+            if not backup_id:
+                cursor.execute(
+                    """
+                    SELECT file_id AS id
+                    FROM tos_activity_files
+                    WHERE activity_id = %s
+                      AND file_role = %s
+                      AND object_key = %s
+                      AND file_name = %s
+                    LIMIT 1
+                    """,
+                    (
+                        backup["request_id"],
+                        backup["file_role"],
+                        backup["object_key"],
+                        backup.get("original_filename", ""),
+                    ),
+                )
+                existing = cursor.fetchone() or {}
+                backup_id = int(existing.get("id") or 0)
             cursor.execute(
                 """
                 SELECT file_id AS id, activity_id AS request_id, file_role,

@@ -403,17 +403,17 @@ describe('moduleCatalog', () => {
     expect(generalToolIds).toEqual(expect.arrayContaining(['automation-runs', 'automation-templates']))
   })
 
-  it('exposes the generic Excel template mapper as a validation tool under general tools', () => {
+  it('exposes generic Excel processing under general tools without changing its route id', () => {
     const mapperModule = getModuleById('excel-template-mapper-test')
     const generalToolIds = getModulesByGroup('general-tools').map((module) => module.id)
 
     expect(mapperModule).toMatchObject({
       path: '/excel-template-mapper-test',
       routeName: 'excel-template-mapper-test',
-      title: '通用 Excel 映射测试',
-      titleEn: 'Generic Excel Mapper Test',
-      navLabel: '通用 Excel 映射测试',
-      navLabelEn: 'Generic Excel Mapper',
+      title: '通用 Excel 处理',
+      titleEn: 'Generic Excel Processing',
+      navLabel: '通用 Excel 处理',
+      navLabelEn: 'Generic Excel Processing',
       group: 'general-tools',
       category: 'excel',
       stage: 'validation',

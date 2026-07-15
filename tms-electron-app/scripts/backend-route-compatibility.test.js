@@ -34,6 +34,11 @@ test('backend API contract includes generic Excel template mapper routes', () =>
   assert.deepEqual(
     requiredBackendOpenapiPaths.filter((routePath) => routePath.startsWith('/api/excel-template-mapper/')).sort(),
     [
+      '/api/excel-template-mapper/archive-jobs/{request_id}',
+      '/api/excel-template-mapper/archive-jobs/{request_id}/retry',
+      '/api/excel-template-mapper/detect',
+      '/api/excel-template-mapper/detections/{detection_id}',
+      '/api/excel-template-mapper/dispatch',
       '/api/excel-template-mapper/download/{filename}',
       '/api/excel-template-mapper/inspect',
       '/api/excel-template-mapper/process',

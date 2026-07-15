@@ -7,23 +7,52 @@ import json
 import logging
 import os
 import shutil
+from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any, NoReturn, Optional
 from uuid import uuid4
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
+
+from api.excel_template_mapper_schemas import (
+    ExcelSmartArchiveStatusResponse,
+    ExcelSmartDetectionResponse,
+    ExcelSmartDispatchRequest,
+    ExcelSmartDispatchResponse,
+)
 
 from modules.excel_template_mapper_module import (
     ExcelTemplateFieldMapping,
     ExcelTemplateMapperConfig,
     ExcelTemplateMapperModule,
 )
+from modules.excel_smart_dispatch import (
+    BusinessProcessingError,
+    DetectionBusyError,
+    DetectionExpiredError,
+    DetectionNotFoundError,
+    DetectionUpload,
+    ExcelSmartDispatchService,
+)
+from modules.excel_smart_dispatch.archive_outbox import (
+    DEFAULT_MAX_BYTES,
+    ArchiveDestination,
+    ExcelSmartArchiveOutbox,
+    ExcelSmartArchiveWorker,
+)
+from modules.excel_smart_dispatch.archive_uploader import ExcelSmartArchiveUploader
 from utils.excel_result_history import archive_process_output_history
-from utils.excel_upload_backup import ExcelUploadBackupContext
+from utils.excel_upload_backup import (
+    ExcelUploadBackupContext,
+    store_excel_upload_backup,
+)
 from utils.file_utils import (
     copy_output_to_directory,
     copy_upload_to_path,
     resolve_download_path,
+    sanitize_output_logs,
     sanitize_output_reference,
     validate_upload_filename,
 )
@@ -31,7 +60,6 @@ from utils.minio_storage import get_object_response
 from utils.mysql_store import get_excel_template
 
 
-router = APIRouter(prefix="/excel-template-mapper", tags=["通用 Excel 映射测试"])
 excel_template_mapper_module = ExcelTemplateMapperModule()
 logger = logging.getLogger(__name__)
 
@@ -39,11 +67,124 @@ MODULE_ID = "excel-template-mapper-test"
 ALLOWED_EXCEL_EXTENSIONS = {".xls", ".xlsx", ".xlsm"}
 PROCESSING_ERROR_MESSAGE = "处理失败，请查看诊断日志或稍后重试"
 
-UPLOAD_DIR = os.path.join(
-    os.environ.get("TMS_BACKEND_DATA_DIR", os.path.join(os.path.dirname(__file__), "..")),
-    "uploads",
-)
+BACKEND_DATA_DIR = Path(
+    os.environ.get("TMS_BACKEND_DATA_DIR", os.path.join(os.path.dirname(__file__), ".."))
+).resolve()
+UPLOAD_DIR = str(BACKEND_DATA_DIR / "uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
+
+
+def _positive_int_environment(name: str, default: int) -> int:
+    try:
+        return max(0, int(os.environ.get(name, str(default))))
+    except ValueError:
+        logger.warning("Invalid integer environment value: %s", name)
+        return default
+
+
+def _archive_destination_from_environment() -> ArchiveDestination:
+    mode = os.environ.get("TOS_EXCEL_SMART_ARCHIVE_MODE", "remote").strip().lower()
+    if mode not in {"local", "remote"}:
+        logger.warning("Invalid TOS_EXCEL_SMART_ARCHIVE_MODE; using remote mode")
+        mode = "remote"
+    return ArchiveDestination(
+        mode=mode,
+        base_url=os.environ.get("TOS_EXCEL_SMART_ARCHIVE_BASE_URL", "").strip(),
+        token=os.environ.get("TOS_EXCEL_SMART_ARCHIVE_TOKEN", "").strip(),
+    )
+
+
+excel_smart_archive_outbox = ExcelSmartArchiveOutbox(
+    BACKEND_DATA_DIR / "excel-smart-archive-outbox",
+    max_bytes=_positive_int_environment(
+        "TOS_EXCEL_SMART_OUTBOX_MAX_BYTES",
+        DEFAULT_MAX_BYTES,
+    ),
+)
+excel_smart_archive_destination = _archive_destination_from_environment()
+excel_smart_archive_worker = ExcelSmartArchiveWorker(
+    outbox=excel_smart_archive_outbox,
+    destination=excel_smart_archive_destination,
+    uploader=ExcelSmartArchiveUploader(excel_smart_archive_destination),
+)
+
+
+@asynccontextmanager
+async def _excel_mapper_lifespan(_app: Any):
+    excel_smart_archive_worker.start()
+    try:
+        yield
+    finally:
+        excel_smart_archive_worker.stop()
+
+
+router = APIRouter(
+    prefix="/excel-template-mapper",
+    tags=["通用 Excel 处理"],
+    lifespan=_excel_mapper_lifespan,
+)
+
+
+def _smart_upload_backup(
+    module_id: str,
+    request_id: str,
+    file_role: str,
+    file_path: Path,
+    original_filename: str,
+) -> str | None:
+    raw_enabled = os.environ.get("TOS_EXCEL_UPLOAD_BACKUP_ENABLED", "true")
+    if raw_enabled.strip().lower() in {"0", "false", "no", "off", "disabled"}:
+        return None
+    try:
+        excel_smart_archive_outbox.enqueue_source(
+            module_id=module_id,
+            request_id=request_id,
+            file_role=file_role,
+            file_path=file_path,
+            original_filename=original_filename,
+        )
+    except Exception:
+        logger.warning(
+            "Excel smart source spool failed: module_id=%s request_id=%s file_role=%s",
+            module_id,
+            request_id,
+            file_role,
+            exc_info=True,
+        )
+        return "部分源文件未进入历史归档队列，当前业务处理仍可继续"
+    return None
+
+
+def _smart_result_archive(
+    module_id: str,
+    request_id: str,
+    file_path: Path,
+    original_filename: str,
+) -> str | None:
+    try:
+        excel_smart_archive_outbox.enqueue_result(
+            module_id=module_id,
+            request_id=request_id,
+            file_path=file_path,
+            original_filename=original_filename,
+        )
+    except Exception:
+        logger.warning(
+            "Excel smart result spool failed: module_id=%s request_id=%s",
+            module_id,
+            request_id,
+            exc_info=True,
+        )
+        return "历史结果未进入后台归档队列，当前结果仍可通过本次下载入口获取"
+    return None
+
+
+excel_smart_dispatch_service = ExcelSmartDispatchService(
+    session_root=Path(UPLOAD_DIR) / "excel_smart_dispatch_sessions",
+    output_dir=Path(UPLOAD_DIR),
+    input_backup_handler=_smart_upload_backup,
+    result_archive_handler=_smart_result_archive,
+)
 
 
 def _validate_excel_filename(filename: Optional[str], label: str) -> str:
@@ -70,6 +211,125 @@ def _copy_output_to_upload_dir(output_path: str) -> str:
 def _raise_processing_error(exc: Exception) -> NoReturn:
     logger.exception("Excel template mapper processing failed")
     raise HTTPException(status_code=500, detail=PROCESSING_ERROR_MESSAGE) from exc
+
+
+@router.post("/detect", response_model=ExcelSmartDetectionResponse)
+async def detect_excel_business(files: list[UploadFile] = File(...)):
+    try:
+        uploads = [
+            DetectionUpload(filename=file.filename or "", file=file.file)
+            for file in files
+        ]
+        return await run_in_threadpool(
+            excel_smart_dispatch_service.detect_uploads,
+            uploads,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Excel smart detection failed")
+        raise HTTPException(status_code=500, detail=PROCESSING_ERROR_MESSAGE) from exc
+    finally:
+        for file in files:
+            await file.close()
+
+
+@router.post("/dispatch", response_model=ExcelSmartDispatchResponse)
+async def dispatch_excel_business(request: ExcelSmartDispatchRequest):
+    try:
+        result = await run_in_threadpool(
+            excel_smart_dispatch_service.dispatch,
+            detection_id=request.detection_id,
+            module_id=request.module_id,
+            role_assignments=[
+                assignment.model_dump()
+                for assignment in request.role_assignments
+            ],
+            parameters=request.parameters,
+        )
+        output_path = str(result.pop("output_path"))
+        output_filename = str(result["output_file"])
+        result["message"] = sanitize_output_reference(
+            str(result["message"]),
+            output_path,
+            output_filename,
+        )
+        result["logs"] = sanitize_output_logs(
+            result.get("logs") or [],
+            output_path,
+            output_filename,
+        )
+        result["history_id"] = str(result["request_id"])
+        if result.get("archive_job_id"):
+            excel_smart_archive_worker.start()
+        return result
+    except DetectionExpiredError as exc:
+        raise HTTPException(status_code=410, detail=str(exc)) from exc
+    except DetectionNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except DetectionBusyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except BusinessProcessingError as exc:
+        logger.error(
+            "Excel smart business processing failed: module_id=%s detection_id=%s",
+            request.module_id,
+            request.detection_id,
+        )
+        raise HTTPException(status_code=500, detail=PROCESSING_ERROR_MESSAGE) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Excel smart dispatch failed")
+        raise HTTPException(status_code=500, detail=PROCESSING_ERROR_MESSAGE) from exc
+
+
+@router.get(
+    "/archive-jobs/{request_id}",
+    response_model=ExcelSmartArchiveStatusResponse,
+)
+async def get_excel_smart_archive_status(request_id: str):
+    try:
+        return await run_in_threadpool(
+            excel_smart_archive_outbox.get_request_status,
+            request_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post(
+    "/archive-jobs/{request_id}/retry",
+    response_model=ExcelSmartArchiveStatusResponse,
+)
+async def retry_excel_smart_archive(request_id: str):
+    try:
+        status = await run_in_threadpool(
+            excel_smart_archive_outbox.retry_request,
+            request_id,
+        )
+        excel_smart_archive_worker.start()
+        return status
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.delete("/detections/{detection_id}", status_code=204)
+async def delete_excel_business_detection(detection_id: str) -> None:
+    try:
+        await run_in_threadpool(
+            excel_smart_dispatch_service.delete_detection,
+            detection_id,
+        )
+    except DetectionNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except DetectionExpiredError as exc:
+        raise HTTPException(status_code=410, detail=str(exc)) from exc
+    except DetectionBusyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 def _backup_context(

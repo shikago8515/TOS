@@ -185,10 +185,9 @@ def read_release_updates(limit: int = Query(100, ge=1, le=300)) -> dict[str, Any
     seed_default_release_updates()
     records = [_record_payload(row) for row in list_release_update_records(limit)]
     total = count_release_update_records()
-    latest_record_version = records[0]["version"] if records else APP_VERSION
     return {
         "ok": True,
-        "version": latest_record_version,
+        "version": APP_VERSION,
         "records": records,
         "total": total,
     }
