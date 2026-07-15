@@ -29,7 +29,7 @@ export const TASK_TYPE_BRANCHES = {
   handleRequest: {
     id: "D",
     title: "Handle Request",
-    description: "Handle Request: read Case Number and Request from the page header, and map Request Area to PO Number.",
+    description: "Handle Request: map Task Center BTP Ticket No to Case Number, output Case Number as Request, and map Request Area to PO Number without opening a detail page.",
   },
   unknown: {
     id: "UNKNOWN",

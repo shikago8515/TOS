@@ -249,7 +249,7 @@
                 <AppIcon name="files" class="sa-lookup-file__icon" />
                 <div class="sa-lookup-file__body">
                   <b>{{ text('Factory Price 表') }}</b>
-                  <small>{{ ticketFactoryPriceFiles.length ? `${ticketFactoryPriceFiles.length} ${text('个文件')}` : text('按 Factory + Working Number 匹配 Merch，不上传则留空') }}</small>
+                  <small>{{ ticketFactoryPriceFiles.length ? `${ticketFactoryPriceFiles.length} ${text('个文件')}` : text('按 Working Number 匹配 Merch，不上传则留空') }}</small>
                   <div v-if="ticketFactoryPriceFiles.length" class="sa-lookup-file__list">
                     <span v-for="(file, index) in ticketFactoryPriceFiles" :key="buildFileKey(file, index)" class="sa-lookup-file__item" @click.stop>
                       <em :title="file.name">{{ file.name }}</em>
@@ -812,7 +812,7 @@ function buildTicketOwnerProgressStats(progress: Record<string, any> | null): Ar
   if (attempted > 0) stats.push({ label: '已尝试', value: String(attempted) })
   if (active > 0) stats.push({ label: '进行中', value: String(active) })
   if (pending > 0) stats.push({ label: '待处理', value: String(pending) })
-  if (skipped > 0) stats.push({ label: '非目标类型', value: String(skipped) })
+  if (skipped > 0) stats.push({ label: '未识别或非目标', value: String(skipped) })
   if (concurrency > 0) stats.push({ label: '并发', value: String(concurrency) })
   return stats
 }
@@ -842,7 +842,7 @@ function formatTicketOwnerProgressText(progress: Record<string, any> | null): st
   if (filteredTotal > 0) parts.push(`筛选 ${filteredTotal}${taskCenterTotal > 0 ? `/${taskCenterTotal}` : ''}`)
   if (planned > 0 && planned !== total) parts.push(`计划处理 ${planned}`)
   if (discovered > 0 && discovered !== filteredTotal) parts.push(`已识别 ${discovered}`)
-  if (skipped > 0) parts.push(`未进 A/B/C/D 队列 ${skipped}`)
+  if (skipped > 0) parts.push(`未识别或未进 A/B/C/D 队列 ${skipped}`)
   if (concurrency > 1) parts.push(`并发 ${concurrency}`)
   if (total > 0) parts.push(`已生成 ${completed}/${total}`)
   if (attempted > 0) parts.push(`已尝试 ${attempted}`)

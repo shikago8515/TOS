@@ -102,6 +102,7 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
     });
     await pageWait(page, 1200);
     const taskListCounts = await readTaskListCounts(page);
+    let hydratedTaskCenterTasks = [];
     if (requestFirst && taskListCounts.filteredCount > 0) {
       await reportTicketOwnerProgress(page, options, {
         phase: "queue",
@@ -110,7 +111,7 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
         filteredTotalCount: taskListCounts.filteredCount,
         taskCenterTotalCount: taskListCounts.totalCount,
       });
-      await hydrateTaskCenterTaskRequests(page, requestRecorder, {
+      hydratedTaskCenterTasks = await hydrateTaskCenterTaskRequests(page, requestRecorder, {
         targetCount: taskListCounts.filteredCount,
         maxAttemptCount,
       });
@@ -123,8 +124,11 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
       ? extractTicketOwnerRowsFromRequestRecords(requestRecorder.records)
       : [];
     const taskCenterTasks = requestFirst
-      ? extractTaskCenterTasksFromRequestRecords(requestRecorder.records)
-      : [];
+      ? mergeTaskCenterTasks(
+          extractTaskCenterTasksFromRequestRecords(requestRecorder.records),
+          hydratedTaskCenterTasks
+        )
+      : hydratedTaskCenterTasks;
     const expectedTicketCount = estimateExpectedTicketCount(taskCenterTasks, maxTicketCount);
     const appSourceDiagnostics = options.diagnoseOnly && options.diagnoseAppSources
       ? await inspectBusinessAppSources(page)
@@ -177,9 +181,10 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
     const routedDetailTasks = Array.isArray(odataLookup?.detailTasks)
       ? odataLookup.detailTasks
       : taskCenterTasks.filter((task) => isHandleRequestTask(task));
-    const detailTaskCenterTasks = shouldCollectAllDetailTasks
+    const detailTaskCenterTasks = (shouldCollectAllDetailTasks
       ? taskCenterTasks
-      : routedDetailTasks;
+      : routedDetailTasks)
+      .filter((task) => !isHandleRequestTask(task));
     const detailFirstCollection = detailTaskCenterTasks.length > 0
       ? await collectTicketOwnerRowsFromDetailPages(page, detailTaskCenterTasks, {
         ...options,
@@ -322,7 +327,7 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
     while (rows.length < maxTicketCount && processedKeys.size < maxAttemptCount) {
       const visibleTasks = await collectVisibleTaskRows(page, maxAttemptCount * 2);
       const nextTask = visibleTasks.find((task) => {
-        if (!isTicketOwnerCandidate(task)) {
+        if (!isTicketOwnerCandidate(task) || isHandleRequestTask(task)) {
           return false;
         }
         return !processedKeys.has(buildTaskKey(task));
@@ -411,6 +416,9 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
 
         await restoreTaskCenter(page, openInApp, taskCenterUrl, timeoutMs);
       } catch (error) {
+        if (isTicketOwnerBrowserInterruption(error, page)) {
+          throw error;
+        }
         const message = error?.message || "ticket 采集失败。";
         failedTickets.push({
           ok: false,
@@ -813,7 +821,11 @@ export async function waitForTaskCenterReady(page, timeoutMs) {
     }
     return false;
   }, normalizeBrowserPageTimeoutMs(timeoutMs, 45000), 500)
-    .catch(() => {});
+    .catch((error) => {
+      if (isTicketOwnerBrowserInterruption(error, page)) {
+        throw error;
+      }
+    });
 
   if (detectedState === "ready") {
     await pageWait(page, 400);
@@ -1179,26 +1191,105 @@ async function collectVisibleTaskRows(page, limit) {
 
 async function hydrateTaskCenterTaskRequests(page, requestRecorder, options = {}) {
   if (!requestRecorder?.records) {
-    return;
+    return [];
   }
 
   const targetCount = normalizePositiveInteger(options.targetCount, 0);
   const maxAttemptCount = normalizePositiveInteger(options.maxAttemptCount, 200);
   const desiredCount = targetCount > 0 ? Math.min(targetCount, maxAttemptCount) : maxAttemptCount;
+  const maxRounds = Math.min(80, Math.max(16, desiredCount + 8));
+  let domTasks = await collectVisibleTaskRows(page, maxAttemptCount * 2);
   let stableRounds = 0;
-  let lastCount = extractTaskCenterTasksFromRequestRecords(requestRecorder.records).length;
+  let lastCount = mergeTaskCenterTasks(
+    extractTaskCenterTasksFromRequestRecords(requestRecorder.records),
+    domTasks
+  ).length;
 
-  for (let round = 0; round < 10 && lastCount < desiredCount && stableRounds < 3; round += 1) {
+  for (let round = 0; round < maxRounds && stableRounds < 6; round += 1) {
     const changed = await scrollTaskCenterRows(page);
-    await pageWait(page, changed ? 850 : 450);
-    const currentCount = extractTaskCenterTasksFromRequestRecords(requestRecorder.records).length;
+    await pageWait(page, changed ? 900 : 500);
+    domTasks = mergeTaskCenterTasks(
+      domTasks,
+      await collectVisibleTaskRows(page, maxAttemptCount * 2)
+    );
+    const currentCount = mergeTaskCenterTasks(
+      extractTaskCenterTasksFromRequestRecords(requestRecorder.records),
+      domTasks
+    ).length;
     if (currentCount <= lastCount) {
       stableRounds += 1;
     } else {
       stableRounds = 0;
     }
     lastCount = currentCount;
+
+    if (currentCount >= desiredCount && stableRounds >= 2) {
+      break;
+    }
   }
+
+  return domTasks;
+}
+
+export function mergeTaskCenterTasks(...taskGroups) {
+  const merged = [];
+  const aliasToIndex = new Map();
+
+  for (const task of taskGroups.flatMap((group) => Array.isArray(group) ? group : [])) {
+    const aliases = taskIdentityAliases(task);
+    let index = aliases
+      .map((alias) => aliasToIndex.get(alias))
+      .find((candidate) => Number.isInteger(candidate));
+
+    if (!Number.isInteger(index)) {
+      index = merged.length;
+      merged.push({ ...task });
+    } else {
+      merged[index] = mergeTaskCenterTask(merged[index], task);
+    }
+
+    for (const alias of taskIdentityAliases(merged[index])) {
+      aliasToIndex.set(alias, index);
+    }
+  }
+
+  return merged;
+}
+
+function taskIdentityAliases(task = {}) {
+  const aliases = [];
+  const add = (prefix, value) => {
+    const normalized = normalizeComparable(value);
+    if (normalized) aliases.push(`${prefix}:${normalized}`);
+  };
+  add("urn", task.urn);
+  add("local", task.localId);
+  add("case", task.caseNumber);
+  add("link", task.uiLink);
+  add("subject", task.subject);
+  return [...new Set(aliases)];
+}
+
+function mergeTaskCenterTask(current = {}, incoming = {}) {
+  const merged = { ...current };
+  for (const [key, value] of Object.entries(incoming)) {
+    if (key === "taskType") {
+      const currentSupported = isTicketOwnerCandidate({ ...current, text: "", subject: "" });
+      const incomingSupported = isTicketOwnerCandidate({ ...incoming, text: "", subject: "" });
+      if (!normalizeText(current.taskType) || (!currentSupported && incomingSupported)) {
+        merged.taskType = value;
+      }
+      continue;
+    }
+    if (key === "namedCustomAttributes" || key === "customCodeValues") {
+      merged[key] = { ...(current[key] || {}), ...(value || {}) };
+      continue;
+    }
+    if (!normalizeText(merged[key]) || (Array.isArray(value) && value.length > (merged[key]?.length || 0))) {
+      merged[key] = value;
+    }
+  }
+  return merged;
 }
 
 async function collectTicketOwnerRowsFromDetailPages(page, taskCenterTasks, options = {}) {
@@ -1380,6 +1471,9 @@ async function processTicketOwnerDetailTask(taskCenterPage, task, options = {}) 
       },
     };
   } catch (error) {
+    if (isTicketOwnerBrowserInterruption(error, taskCenterPage)) {
+      throw error;
+    }
     return {
       ok: false,
       failedTicket: {
@@ -1728,7 +1822,12 @@ async function waitForTaskInboxDetailReady(page, timeoutMs) {
     "[role='button']:has-text(\"Open in App\")",
     "button:has-text(\"Claim\")",
     "button:has-text(\"Release\")",
-  ]), waitMs, 350).then(() => true).catch(() => false);
+  ]), waitMs, 350).then(() => true).catch((error) => {
+    if (isTicketOwnerBrowserInterruption(error, page)) {
+      throw error;
+    }
+    return false;
+  });
 
   if (!ready) {
     const debug = await collectPageDebug(page);
@@ -1743,7 +1842,12 @@ async function waitForBusinessDetailReady(page, timeoutMs) {
   const ready = await waitFor(async () => {
     detailFrame = await findTicketBusinessFrame(page);
     return Boolean(detailFrame);
-  }, waitMs, 350).then(() => true).catch(() => false);
+  }, waitMs, 350).then(() => true).catch((error) => {
+    if (isTicketOwnerBrowserInterruption(error, page)) {
+      throw error;
+    }
+    return false;
+  });
 
   if (!ready || !detailFrame) {
     const debug = await collectPageDebug(page);
@@ -1779,7 +1883,12 @@ async function findTicketBusinessFrame(page) {
         && Boolean(handleRequestArea);
 
       return hasProvideFeedbackObjectPage || hasReviewTicketPoDetails || hasHandleRequestObjectPage;
-    }).catch(() => false);
+    }).catch((error) => {
+      if (isTicketOwnerBrowserInterruption(error, page)) {
+        throw error;
+      }
+      return false;
+    });
 
     if (detected) {
       return target;
@@ -1803,7 +1912,12 @@ async function waitForOpenInAppReady(page, timeoutMs) {
       lowered.includes("object status") ||
       lowered.includes("request")
     );
-  }, Math.max(timeoutMs, 60000), 500).then(() => true).catch(() => false);
+  }, Math.max(timeoutMs, 60000), 500).then(() => true).catch((error) => {
+    if (isTicketOwnerBrowserInterruption(error, page)) {
+      throw error;
+    }
+    return false;
+  });
 
   if (!ready) {
     const debug = await collectPageDebug(page);
@@ -1813,7 +1927,11 @@ async function waitForOpenInAppReady(page, timeoutMs) {
 }
 
 async function readTicketDetail(page, task, timeoutMs, detailFrame = null) {
-  await page.waitForLoadState("domcontentloaded", { timeout: normalizeBrowserPageTimeoutMs(timeoutMs) }).catch(() => {});
+  await page.waitForLoadState("domcontentloaded", { timeout: normalizeBrowserPageTimeoutMs(timeoutMs) }).catch((error) => {
+    if (isTicketOwnerBrowserInterruption(error, page)) {
+      throw error;
+    }
+  });
   const targetFrame = detailFrame || await waitForBusinessDetailReady(page, timeoutMs);
   await expandTicketDetailSections(targetFrame);
   const structured = await waitForStructuredTicketFields(targetFrame, task, timeoutMs);
@@ -2247,7 +2365,7 @@ async function scrollTaskCenterRows(page) {
   for (const target of listTargets(page)) {
     const changed = await target.evaluate(() => {
       const candidates = [
-        ...document.querySelectorAll("[id*='inboxTable'] .sapMList, [id*='inboxTable'] .sapMListUl, .sapMPageEnableScrolling, .sapUiTableCCnt, .sapUiTableVSb"),
+        ...document.querySelectorAll("[id*='inboxTable'] .sapMList, [id*='inboxTable'] .sapMListUl, [id*='inboxTable-scrollCont'], [id*='inboxTable'] .sapMListTbl, .sapMPageEnableScrolling, .sapUiTableCCnt, .sapUiTableVSb"),
         document.scrollingElement,
       ].filter(Boolean);
 
@@ -2263,8 +2381,9 @@ async function scrollTaskCenterRows(page) {
         }
       }
 
+      const beforeWindow = window.scrollY;
       window.scrollBy(0, Math.max(240, Math.floor(window.innerHeight * 0.8)));
-      return true;
+      return window.scrollY !== beforeWindow;
     }).catch(() => false);
     scrolled = scrolled || changed;
   }
@@ -2517,6 +2636,25 @@ function normalizeBrowserPageTimeoutMs(value, minimumMs = 12000) {
     return Math.max(minimumMs, parsed);
   }
   return Math.max(minimumMs, DEFAULT_BROWSER_PAGE_TIMEOUT_MS);
+}
+
+export function isTicketOwnerBrowserInterruption(error, page) {
+  if (isBrowserTargetClosedError(error)) {
+    return true;
+  }
+  try {
+    if (page?.isClosed?.()) {
+      return true;
+    }
+  } catch {
+    return true;
+  }
+  try {
+    const browser = page?.context?.()?.browser?.();
+    return Boolean(browser && !browser.isConnected?.());
+  } catch {
+    return true;
+  }
 }
 
 async function waitFor(predicate, timeoutMs, intervalMs) {

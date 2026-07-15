@@ -139,7 +139,7 @@ function formatProgressMessage(message, progress = {}) {
     parts.push(`已识别 ${details.discoveredTaskCount}`);
   }
   if (details.skippedCount > 0) {
-    parts.push(`非目标类型 ${details.skippedCount}`);
+    parts.push(`未识别或非目标 ${details.skippedCount}`);
   }
   if (details.concurrencyCount > 1) {
     parts.push(`并发 ${details.concurrencyCount}`);
@@ -292,7 +292,7 @@ async function injectTicketOwnerProgress(target, message, percent, details = {})
         parts.push(`已识别 ${discovered}`);
       }
       if (skipped > 0) {
-        parts.push(`非目标类型 ${skipped}`);
+        parts.push(`未识别或非目标 ${skipped}`);
       }
       if (concurrency > 1) {
         parts.push(`并发 ${concurrency}`);

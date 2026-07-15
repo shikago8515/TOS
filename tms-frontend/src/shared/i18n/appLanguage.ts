@@ -528,8 +528,10 @@ const staticTextTranslations: Record<string, string> = {
     'The current automation is still running in the background, so the page state has been restored.',
   '已同步最新自动化逻辑。': 'Latest automation logic has been synchronized.',
   '未保存': 'Not Saved',
-  '按 Factory + Working Number 匹配 Merch，不上传则留空':
-    'Match Merch by Factory + Working Number; leave blank if not uploaded.',
+  '未识别或非目标': 'Unrecognized or unsupported',
+  '未识别或未进 A/B/C/D 队列': 'Unrecognized or not queued as A/B/C/D',
+  '按 Working Number 匹配 Merch，不上传则留空':
+    'Match Merch by Working Number; leave blank if not uploaded.',
   '按 PO Number 匹配 Factory，不上传则留空':
     'Match Factory by PO Number; leave blank if not uploaded.',
   '辅助 Excel（可选）': 'Auxiliary Excel (optional)',
