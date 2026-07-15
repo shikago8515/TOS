@@ -228,7 +228,7 @@ import { useAppLanguage } from '../../../shared/i18n/appLanguage'
 import { showAppAlert } from '../../../shared/ui/appAlert'
 import AppIcon from '../../../shared/ui/AppIcon.vue'
 import type { PackingListBatchRecord, PackingListCheckpointItem } from '../../web-automation/webAutomationApi'
-import { downloadAutomationStoredFile } from '../../web-automation/webAutomationApi'
+import { downloadAutomationStoredFile, getPackingListAutoDownloadStorageBackendBaseUrl } from '../../web-automation/webAutomationApi'
 
 type PackingListStoredFile = NonNullable<PackingListCheckpointItem['storedFiles']>[number]
 type BatchDownloadFile = PackingListStoredFile & {
@@ -316,7 +316,11 @@ const canResume = computed(() => {
   return Boolean(
     props.batch?.resumable
       && !props.executorActive
-      && (counts.value.total > 0 || checkpointItems.value.length > 0),
+      && (
+        counts.value.total > 0
+          || checkpointItems.value.length > 0
+          || Boolean(props.batch?.sourceFile?.downloadPath)
+      ),
   )
 })
 const canRetryFailed = computed(() => canResume.value && counts.value.failed > 0)
@@ -367,7 +371,8 @@ async function downloadFile(file: BatchDownloadFile): Promise<void> {
   if (downloading.value) return
   downloading.value = true
   try {
-    await downloadAutomationStoredFile(file)
+    const backendBaseUrl = await getPackingListAutoDownloadStorageBackendBaseUrl()
+    await downloadAutomationStoredFile(file, { backendBaseUrl })
     emit('notice', { tone: 'success', message: text('文件下载已开始。') })
   } catch (error) {
     const message = readErrorMessage(error, text('文件下载失败。'))
@@ -383,8 +388,9 @@ async function downloadAllFiles(): Promise<void> {
   downloading.value = true
   let downloaded = 0
   try {
+    const backendBaseUrl = await getPackingListAutoDownloadStorageBackendBaseUrl()
     for (const file of downloadFiles.value) {
-      await downloadAutomationStoredFile(file)
+      await downloadAutomationStoredFile(file, { backendBaseUrl })
       downloaded += 1
       await new Promise((resolve) => window.setTimeout(resolve, 160))
     }
@@ -434,6 +440,10 @@ function collectBatchDownloadFiles(batch: PackingListBatchRecord | null): BatchD
     for (const file of storedFiles) {
       pushFile(file, { label: formatStoredFileRole(file.fileRole), itemNo })
     }
+  }
+  const checkpointFiles = Array.isArray(batch.checkpoint?.storedFiles) ? batch.checkpoint.storedFiles : []
+  for (const file of checkpointFiles) {
+    pushFile(file, { label: formatStoredFileRole(file.fileRole) })
   }
   return files
 }

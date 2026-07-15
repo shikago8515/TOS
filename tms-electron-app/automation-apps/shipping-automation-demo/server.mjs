@@ -52,6 +52,7 @@ import {
   isTransientInforNexusGatewayText,
   runWithInforNexusTransientRetry,
 } from "./modules/shared/infornexus-transient-recovery.mjs";
+import { createBrowserSession } from "./shared/browser-session-factory.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -172,6 +173,7 @@ const autoAddManualSessionManager = createInfornexusAutoAddManualSessionManager(
   browserEngines,
   buildVisibleBrowserLaunchOptions: buildInfornexusAutoAddBrowserLaunchOptions,
   config: infornexusAutoAddBrowserConfig,
+  createBrowserSession,
   ensureLoggedIn,
   log,
   onManualSessionReady: installInfornexusAutoAddContinuationForManualSession,
@@ -184,6 +186,7 @@ const poAutoDownloadAutomation = createPoAutoDownloadAutomation({
   browserEngines,
   buildVisibleBrowserLaunchOptions,
   config,
+  createBrowserSession,
   ensureLoggedIn,
   extractPoRowsFromWorkbookPayload,
   log,
@@ -202,6 +205,8 @@ const tcInvAutomation = createTcInvAutomation({
   browserEngines,
   buildVisibleBrowserLaunchOptions,
   config,
+  createBrowserSession,
+  exceljs,
   ensureLoggedIn,
   log,
   normalizeUploadFileName,
@@ -236,6 +241,7 @@ const packingListAutoDownloadAutomation = createPackingListAutoDownloadAutomatio
   browserEngines,
   buildVisibleBrowserLaunchOptions,
   config,
+  createBrowserSession,
   ensureLoggedIn,
   log,
   normalizeUploadFileName,

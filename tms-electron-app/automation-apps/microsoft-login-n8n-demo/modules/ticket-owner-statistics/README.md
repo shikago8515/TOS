@@ -24,12 +24,19 @@ Workflow:
 1. Open Google Chrome and log in to Microsoft / SAP BTP.
 2. Open Task Center and record the Task Center request traffic.
 3. In Task Type, select every option except `Initiate Cancellation Request`, then click `Go`.
-4. Prefer visible browser detail pages, then use request/OData fallbacks where useful.
-5. Resolve fields with the PPT A/B/C rules:
+4. Build one candidate queue for A/C/D. A and C keep the existing request/OData lookup; D uses its detail-page selectors only for field extraction. All resolved rows stay in the same result set, workbook, and download.
+5. Resolve fields with the A/B/C/D rules:
    - A: `Provide Feedback`.
    - B: `Review Main Ticket Resolution`; leave detail-only fields blank until a live B page is available.
    - C: `Review Sub-Ticket Resolution`; use optional lookup workbooks when provided.
-6. Generate `Ticket ownership.xlsx`.
+   - D: `Handle Request`; read `Task Type` from `__title0-inner`, read `Request` and `Case Number` from the header title, and map `Request Area` to `PO Number`.
+6. Merge and deduplicate A/C/D rows, then generate and download one `Ticket ownership.xlsx`.
+
+Transient Task Center recovery:
+
+- Detects the SAP page containing `An error has occurred` and `Please refresh the page after a few minutes`.
+- Keeps the signed-in Chrome session, reloads the current page immediately, then retries with a delay and a normalized Task Center route.
+- Stops after three recovery attempts and returns a user-facing retry/resume message instead of restarting the whole batch indefinitely.
 
 Current live-test finding:
 
@@ -55,7 +62,7 @@ Files:
 - `workflow.mjs`: login handoff, collection, and artifact orchestration.
 - `request-first.mjs`: Task Center request recorder and request-response field extraction.
 - `task-center-page.mjs`: SAP BTP Task Center browser operations.
-- `ticket-fields.mjs`: A/B/C classification and field extraction.
+- `ticket-fields.mjs`: A/B/C/D classification and field extraction.
 - `excel-lookups.mjs`: optional Release / Unrelease and Factory Price workbook lookup rules.
 - `artifacts.mjs`: `Ticket ownership.xlsx` and JSON artifact generation.
 

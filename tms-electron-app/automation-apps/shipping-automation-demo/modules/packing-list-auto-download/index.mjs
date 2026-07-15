@@ -2,6 +2,7 @@ import { formatPackingListAutoDownloadError } from "./errors.mjs";
 import { runPackingListAutoDownloadLangGraphWorkflow } from "./langgraph-workflow.mjs";
 import { preparePackingListRunDownloadDirectory } from "./download-directory.mjs";
 import { validatePackingListWorkbookPayload } from "./workbook.mjs";
+import { persistPackingListAutoDownloadCheckpoint } from "./workflow.mjs";
 
 export const moduleDefinition = {
   id: "packing-list-auto-download",
@@ -52,18 +53,32 @@ export function createPackingListAutoDownloadAutomation(deps) {
       downloadFolderName = preparedDownloadDirectory.downloadFolderName;
     } catch (error) {
       const formatted = formatPackingListAutoDownloadError(error);
+      const generatedAt = new Date().toISOString();
+      const failureBody = {
+        ok: false,
+        generatedAt,
+        stage: formatted.stage,
+        message: formatted.message,
+        detail: formatted.detail,
+        inputMode: "packing-list-auto-download",
+        inputFileName,
+        automationImplemented: false,
+      };
+      const checkpointPersistence = await persistPackingListAutoDownloadCheckpoint({
+        checkpoint: normalizeCheckpointConfig(body, String(body?.backendRunId || "")),
+        log,
+      }, {
+        allGroups: [],
+        groupResults: [],
+        result: failureBody,
+        status: "failed",
+        message: formatted.message,
+      });
+      failureBody.checkpointPersistence = checkpointPersistence;
+      failureBody.checkpointPersisted = checkpointPersistence.ok;
       return {
         statusCode: formatted.statusCode,
-        body: {
-          ok: false,
-          generatedAt: new Date().toISOString(),
-          stage: formatted.stage,
-          message: formatted.message,
-          detail: formatted.detail,
-          inputMode: "packing-list-auto-download",
-          inputFileName,
-          automationImplemented: false,
-        },
+        body: failureBody,
       };
     }
 
@@ -237,6 +252,20 @@ export function createPackingListAutoDownloadAutomation(deps) {
         checkpoint: normalizeCheckpointConfig(body, activeRun.runId),
         langGraph: error?.langGraph || activeRun.progress?.langGraph || null,
       };
+      const checkpointPersistence = await persistPackingListAutoDownloadCheckpoint({
+        activeRun,
+        checkpoint: normalizeCheckpointConfig(body, activeRun.runId),
+        log,
+        resumeMode: normalizeResumeMode(body?.resumeMode),
+      }, {
+        allGroups: workbook?.groups || [],
+        groupResults: [],
+        result: failureBody,
+        status: "failed",
+        message: formatted.message,
+      });
+      failureBody.checkpointPersistence = checkpointPersistence;
+      failureBody.checkpointPersisted = checkpointPersistence.ok;
       return {
         statusCode: formatted.statusCode,
         body: typeof attachActiveRunMetadata === "function"

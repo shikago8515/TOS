@@ -163,6 +163,199 @@ test('ticket owner Task Center route opens directly from Shell-home', async () =
   assert.equal(events.some((event) => event.includes('#__tile32')), false)
 })
 
+test('ticket owner detects the SAP temporary error page and reloads before continuing', async () => {
+  const {
+    isTaskCenterTransientErrorText,
+    waitForTaskCenterReady,
+  } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
+  )
+  const errorText = [
+    'An error has occurred.',
+    'Please refresh the page after a few minutes.',
+    'If this error occurs multiple times, please contact SAP support.',
+  ].join(' ')
+  assert.equal(isTaskCenterTransientErrorText(errorText), true)
+  assert.equal(isTaskCenterTransientErrorText('Task Center Task Type Go Tasks (2/2)'), false)
+
+  const fixture = buildTaskCenterTransientErrorPage({ recoverAfterReload: true })
+  await waitForTaskCenterReady(fixture.page, 12000)
+
+  assert.equal(fixture.events.filter((event) => event === 'reload').length, 1)
+  assert.equal(fixture.state(), 'ready')
+})
+
+test('ticket owner stops automatic refresh after the configured retry limit', async () => {
+  const { recoverTaskCenterTransientError } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
+  )
+  const fixture = buildTaskCenterTransientErrorPage({ recoverAfterReload: false })
+
+  const recovered = await recoverTaskCenterTransientError(fixture.page, 12000, {
+    retryDelaysMs: [0, 0, 0],
+    readyTimeoutMs: 2,
+    pollIntervalMs: 1,
+  })
+
+  assert.equal(recovered, false)
+  assert.equal(fixture.events.filter((event) => event === 'reload').length, 2)
+  assert.equal(fixture.events.filter((event) => event === 'goto').length, 1)
+})
+
+test('ticket owner adds Handle Request as D without changing A or C classification', async () => {
+  const {
+    classifyTicketBranch,
+    extractTaskInfoFromText,
+    resolveTicketOwnerRow,
+  } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'ticket-fields.mjs')).href
+  )
+  const { isTicketOwnerCandidate } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
+  )
+
+  assert.equal(classifyTicketBranch({ taskType: 'Provide Feedback' }).id, 'A')
+  assert.equal(classifyTicketBranch({ taskType: 'Review Sub-Ticket Resolution' }).id, 'C')
+  assert.equal(classifyTicketBranch({ taskType: 'Handle Request' }).id, 'D')
+  assert.equal(isTicketOwnerCandidate({ taskType: 'Provide Feedback' }), true)
+  assert.equal(isTicketOwnerCandidate({ taskType: 'Review Sub-Ticket Resolution' }), true)
+  assert.equal(isTicketOwnerCandidate({ taskType: 'Handle Request' }), true)
+  assert.equal(isTicketOwnerCandidate({ taskType: 'Workflow Task', subject: 'Handle Request' }), true)
+  assert.equal(isTicketOwnerCandidate({ taskType: 'Initiate Cancellation Request' }), false)
+
+  const taskInfo = extractTaskInfoFromText('Handle Request Case Number: GTS86696-4')
+  assert.equal(taskInfo.taskType, 'Handle Request')
+  assert.equal(taskInfo.caseNumber, 'GTS86696-4')
+
+  const row = resolveTicketOwnerRow({}, {
+    caseNumber: 'GTS86696-4',
+    taskType: 'Handle Request',
+    request: 'Case Number: GTS86696-4',
+    poNumber: 'Bulk - PO Adjustments',
+  })
+  assert.equal(row.branchId, 'D')
+  assert.equal(row.Request, 'Case Number: GTS86696-4')
+  assert.equal(row['PO Number'], 'Bulk - PO Adjustments')
+})
+
+test('ticket owner plans A C D as one candidate batch and routes only D to detail fields', async () => {
+  const {
+    isSupportedTicketOwnerTaskType,
+    planTicketOwnerTaskLookups,
+    requiresTicketOwnerDetailPage,
+  } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'odata-lookups.mjs')).href
+  )
+  const tasks = [
+    { taskType: 'Provide Feedback', caseNumber: '10713846' },
+    { taskType: 'Review Sub-Ticket Resolution', caseNumber: 'GTS86784-8' },
+    { taskType: 'Workflow Task', subject: 'GTS86696-3 - Handle Request', caseNumber: 'GTS86696-3' },
+    { taskType: 'Initiate Cancellation Request', caseNumber: 'GTS00000-1' },
+  ]
+
+  const plan = planTicketOwnerTaskLookups(tasks, { maxTaskLookupCount: 20 })
+
+  assert.deepEqual(plan.candidateTasks.map((task) => task.caseNumber), [
+    '10713846',
+    'GTS86784-8',
+    'GTS86696-3',
+  ])
+  assert.deepEqual(plan.requestTasks.map((task) => task.caseNumber), ['10713846', 'GTS86784-8'])
+  assert.deepEqual(plan.detailTasks.map((task) => task.caseNumber), ['GTS86696-3'])
+  assert.deepEqual(plan.unsupportedTasks.map((task) => task.caseNumber), ['GTS00000-1'])
+  assert.equal(isSupportedTicketOwnerTaskType('Handle Request'), true)
+  assert.equal(requiresTicketOwnerDetailPage('Handle Request'), true)
+  assert.equal(requiresTicketOwnerDetailPage('Provide Feedback'), false)
+})
+
+test('ticket owner merges A C D into one result set and reports D detail progress safely', async () => {
+  const {
+    mergeTicketOwnerRows,
+    reportTicketOwnerDetailPageProgress,
+  } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
+  )
+  const aRow = {
+    'Case Number': '10713846',
+    'Task Type': 'Provide Feedback',
+    'PO Number': '0903209383',
+    'Working Number': 'RC2704OW016A',
+  }
+  const cRow = {
+    'Case Number': 'GTS86784-8',
+    'Task Type': 'Review Sub-Ticket Resolution',
+    'PO Number': '0902600438',
+    'Working Number': 'RC2620OW004',
+  }
+  const dRow = {
+    'Case Number': 'GTS86696-3',
+    'Task Type': 'Handle Request',
+    'Request': 'Case Number: GTS86696-3',
+    'PO Number': 'Bulk - PO Adjustments',
+    'Working Number': '',
+  }
+
+  const rows = mergeTicketOwnerRows([aRow, cRow], [dRow, { ...dRow }])
+  assert.deepEqual(rows.map((row) => row['Task Type']), [
+    'Provide Feedback',
+    'Review Sub-Ticket Resolution',
+    'Handle Request',
+  ])
+
+  let reportedProgress
+  await reportTicketOwnerDetailPageProgress(null, {
+    reportProgress: (progress) => { reportedProgress = progress },
+  }, {
+    totalCount: 3,
+    completedCount: 2,
+    successCount: 2,
+    attemptedCount: 3,
+    active: new Map([['d', 'GTS86696-3']]),
+  }, '正在采集 A/B/C/D 字段', 4)
+
+  assert.equal(reportedProgress.phase, 'detail-pages')
+  assert.equal(reportedProgress.message, '正在采集 A/B/C/D 字段')
+  assert.deepEqual(reportedProgress.currentTickets, ['GTS86696-3'])
+})
+
+test('Handle Request reads the supplied SAPUI5 page positions', async () => {
+  const { extractTicketFieldsFromBusinessFrame } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
+  )
+  const elements = new Map([
+    ['__title0-inner', fakeTextElement('Handle Request')],
+    ['__xmlview3--header-innerTitle', fakeTextElement('Case Number: GTS86696-4')],
+    ['__xmlview3--smartfield.requestArea-text', fakeTextElement('Bulk - PO Adjustments')],
+  ])
+  const target = {
+    evaluate: async (callback) => {
+      const previousDocument = global.document
+      const previousWindow = global.window
+      global.document = {
+        getElementById: (id) => elements.get(id) || null,
+        querySelector: () => null,
+      }
+      global.window = {}
+      try {
+        return callback()
+      } finally {
+        if (previousDocument === undefined) delete global.document
+        else global.document = previousDocument
+        if (previousWindow === undefined) delete global.window
+        else global.window = previousWindow
+      }
+    },
+  }
+
+  const detail = await extractTicketFieldsFromBusinessFrame(target, { taskType: 'Handle Request' })
+
+  assert.equal(detail.kind, 'handle-request-object-page')
+  assert.equal(detail.fields.taskType, 'Handle Request')
+  assert.equal(detail.fields.request, 'Case Number: GTS86696-4')
+  assert.equal(detail.fields.caseNumber, 'GTS86696-4')
+  assert.equal(detail.fields.poNumber, 'Bulk - PO Adjustments')
+})
+
 test('closed browser targets are recognized for authenticated session recovery', async () => {
   const { isBrowserTargetClosedError } = await import(
     pathToFileURL(path.join(appRoot, 'shared', 'browser-session-recovery.mjs')).href
@@ -271,5 +464,51 @@ function buildFailedLoginResult() {
     generatedAt: new Date().toISOString(),
     finalUrl: 'https://example.test/#Shell-home',
     message: 'Task Center did not become ready.',
+  }
+}
+
+function fakeTextElement(text) {
+  return {
+    innerText: text,
+    textContent: text,
+  }
+}
+
+function buildTaskCenterTransientErrorPage({ recoverAfterReload }) {
+  const errorText = [
+    'An error has occurred.',
+    'Please refresh the page after a few minutes.',
+    'If this error occurs multiple times, please contact SAP support.',
+  ].join(' ')
+  const readyText = 'Task Center Task Type Go Tasks (2/2)'
+  const events = []
+  let state = 'error'
+  let currentUrl = 'https://example.test/site?siteId=test-site#taskcenter-display?sap-ui-app-id-hint=saas_approuter_com.sap.bpm.tc.inbox&/'
+  const page = {
+    evaluate: async () => state === 'ready' ? readyText : errorText,
+    frames: () => [],
+    goto: async (url) => {
+      events.push('goto')
+      currentUrl = url
+      if (recoverAfterReload) state = 'ready'
+    },
+    isClosed: () => false,
+    locator: () => ({
+      first: () => ({
+        isVisible: async () => state === 'ready',
+      }),
+    }),
+    mainFrame: () => null,
+    reload: async () => {
+      events.push('reload')
+      if (recoverAfterReload) state = 'ready'
+    },
+    url: () => currentUrl,
+    waitForTimeout: async () => {},
+  }
+  return {
+    events,
+    page,
+    state: () => state,
   }
 }

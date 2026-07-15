@@ -133,6 +133,7 @@ class PackingListCheckpointFilePayload(BaseModel):
     fileRole: str = "packing_list_pdf"
     contentType: str = "application/pdf"
     contentBase64: str
+    idempotencyKey: str = ""
 
 
 class PackingListCheckpointPayload(BaseModel):
@@ -585,8 +586,16 @@ def write_packing_list_checkpoint(batch_id: str, payload: PackingListCheckpointP
     if not row or row.get("automation_id") != PACKING_LIST_AUTOMATION_ID:
         raise HTTPException(status_code=404, detail="自动下载箱单批次不存在。")
 
+    bound_run_id = str(row.get("run_id") or "").strip()
+    requested_run_id = payload.runId.strip()
+    if bound_run_id and requested_run_id and bound_run_id != requested_run_id:
+        raise HTTPException(status_code=409, detail="Checkpoint runId does not belong to this batch.")
+
     attempt_id = payload.attemptId.strip()
-    if attempt_id and not get_automation_batch_attempt(attempt_id):
+    attempt_row = get_automation_batch_attempt(attempt_id) if attempt_id else None
+    if attempt_row and str(attempt_row.get("batch_id") or "").strip() != batch_id:
+        raise HTTPException(status_code=409, detail="Checkpoint attemptId does not belong to this batch.")
+    if attempt_id and not attempt_row:
         create_automation_batch_attempt({
             "attempt_id": attempt_id,
             "batch_id": batch_id,
@@ -596,6 +605,18 @@ def write_packing_list_checkpoint(batch_id: str, payload: PackingListCheckpointP
             "message": "attempt started from checkpoint write",
             "started_at": datetime.utcnow(),
         })
+
+    group_result = payload.groupResult if isinstance(payload.groupResult, dict) else None
+    if group_result and group_result.get("ok") and group_result.get("filePath"):
+        has_pdf = any(
+            "pdf" in str(file_payload.fileRole or "").lower()
+            for file_payload in payload.files
+        )
+        if not has_pdf:
+            raise HTTPException(
+                status_code=422,
+                detail="A successful packing-list checkpoint must include its PDF artifact.",
+            )
 
     stored_files = [
         _store_packing_list_checkpoint_file(row, payload, file_payload)
@@ -622,7 +643,7 @@ def write_packing_list_checkpoint(batch_id: str, payload: PackingListCheckpointP
         update_automation_batch_attempt(attempt_id, {
             "status": status if status in {"success", "failed", "partial", "interrupted"} else "running",
             "message": payload.message or checkpoint.get("message", ""),
-            "result": payload.result or {"checkpoint": checkpoint},
+            "result": {**(payload.result or {}), "checkpoint": checkpoint},
             "finished_at": datetime.utcnow() if status in {"success", "failed", "partial", "interrupted"} else None,
         })
     return {
@@ -1234,6 +1255,16 @@ def _merge_packing_list_checkpoint(
         "message": payload.message or incoming.get("message") or existing.get("message", ""),
     }
 
+    existing_stored_files = [
+        item for item in (existing.get("storedFiles") or [])
+        if isinstance(item, dict)
+    ]
+    incoming_stored_files = [
+        item for item in (incoming.get("storedFiles") or [])
+        if isinstance(item, dict)
+    ]
+    stored_file_payloads = [_stored_file_checkpoint_payload(row) for row in stored_files]
+
     items_by_no: dict[str, dict[str, Any]] = {}
     for item in existing.get("items") or []:
         if isinstance(item, dict):
@@ -1280,6 +1311,20 @@ def _merge_packing_list_checkpoint(
             if group_files:
                 item["storedFiles"] = group_files
             items_by_no[no] = item
+
+    all_stored_files = [*existing_stored_files, *incoming_stored_files, *stored_file_payloads]
+    if all_stored_files:
+        stored_files_by_key: dict[str, dict[str, Any]] = {}
+        for file_item in all_stored_files:
+            key = str(
+                file_item.get("objectKey")
+                or file_item.get("downloadPath")
+                or file_item.get("id")
+                or ""
+            ).strip()
+            if key:
+                stored_files_by_key[key] = file_item
+        checkpoint["storedFiles"] = list(stored_files_by_key.values())
 
     result = payload.result if isinstance(payload.result, dict) else None
     if result:
@@ -1481,34 +1526,29 @@ def _store_packing_list_checkpoint_file(
 
     filename = sanitize_object_segment(file_payload.fileName or "packing-list.pdf")
     file_role = sanitize_object_segment(file_payload.fileRole or "packing_list_pdf").replace("-", "_")
+    if not content:
+        raise HTTPException(status_code=400, detail="Checkpoint file content is empty.")
+    if "pdf" in file_role.lower() and not content.startswith(b"%PDF"):
+        raise HTTPException(status_code=400, detail="Packing-list checkpoint file is not a PDF.")
     bucket = batch_row.get("bucket") or get_minio_bucket(PACKING_LIST_BUCKET_KEY)
     object_prefix = str(batch_row.get("object_prefix") or "").strip()
     if not object_prefix:
         object_prefix = f"{PACKING_LIST_OBJECT_ROOT}/{_packing_list_date_folder()}/{batch_row['batch_id']}"
     attempt_id = sanitize_object_segment(payload.attemptId or "attempt")
-    timestamp = datetime.utcnow().strftime("%Y%m%d%H%M%S%f")
-    object_key = f"{object_prefix}/{attempt_id}/{file_role}/{timestamp}-{filename}"
+    content_sha256 = sha256_bytes(content)
+    idempotency_key = sanitize_object_segment(
+        file_payload.idempotencyKey or content_sha256[:24]
+    )
+    object_key = f"{object_prefix}/{attempt_id}/{file_role}/{idempotency_key}-{filename}"
     storage_record = put_object_bytes(
         bucket=bucket,
         object_key=object_key,
         content=content,
         content_type=file_payload.contentType or "application/octet-stream",
     )
-    if not payload.runId:
-        return {
-            "id": None,
-            "run_id": "",
-            "file_role": file_role,
-            "bucket": bucket,
-            "object_key": object_key,
-            "original_filename": filename,
-            "content_type": file_payload.contentType or "application/octet-stream",
-            "file_size": storage_record["file_size"],
-            "sha256": storage_record["sha256"],
-            "created_at": datetime.utcnow(),
-        }
+    storage_run_id = payload.runId.strip() or str(batch_row.get("run_id") or "").strip() or str(batch_row["batch_id"])
     return insert_automation_run_file({
-        "run_id": payload.runId,
+        "run_id": storage_run_id,
         "file_role": file_role,
         "bucket": bucket,
         "object_key": object_key,

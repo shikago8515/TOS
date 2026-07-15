@@ -168,6 +168,7 @@ function buildSimulatedTicketOwnerStatistics(body, excelLookups) {
       "Provide Feedback",
       "Review Main Ticket Resolution",
       "Review Sub-Ticket Resolution",
+      "Handle Request",
     ],
     rows,
     ticketResults,
@@ -200,6 +201,12 @@ function defaultSimulatedRows() {
       request: "Bulk - Additional Support on WFM",
       poNumber: "0901943835",
       releaseLookupWorkingNumber: "RC2610OM005",
+    },
+    {
+      caseNumber: "GTS86696-4",
+      taskType: "Handle Request",
+      request: "Case Number: GTS86696-4",
+      poNumber: "Bulk - PO Adjustments",
     },
   ];
 }

@@ -1,5 +1,35 @@
 [
   {
+    "recordKey": "shipping-v1.0.0-beta.3.66-packing-list-fast-request-retry-storage",
+    "version": "1.0.0-beta.3.66",
+    "releaseDate": "2026-07-15",
+    "category": "fixed",
+    "pageName": "Packing List 下载",
+    "pagePath": "/web-automation/scenarios/packing-list-auto-download",
+    "title": "加速并稳定箱单审批下载与断点续跑",
+    "description": "已审批箱单直接复用登录态请求 PDF；未审批箱单完成 Approve/OK 并严格确认状态后再请求 PDF，点击下载仅作为兜底。查询、审批、PDF 和 checkpoint 均使用短超时与分层重试，单据内部重试失败后进入队尾继续执行，最终失败会完整记录。批次创建、源 Excel、PDF、MinIO 归档和断点记录固定使用同一服务器后端，修复四单偶发只完成三单、长时间卡顿和线上 checkpoint 丢失。"
+  },
+  {
+    "recordKey": "shipping-v1.0.0-beta.3.66-tc-inv-result-status",
+    "version": "1.0.0-beta.3.66",
+    "releaseDate": "2026-07-15",
+    "category": "improved",
+    "pageName": "TC INV 自动化",
+    "pagePath": "/web-automation/scenarios/tc-inv-automation",
+    "title": "TC INV 结果表记录 Validate 与 Approve 实际状态",
+    "description": "结果 Excel 统一保留发票号、是否点击 Validate、是否变成 Approve 三列；状态直接读取逐票网页元素，成功显示绿色勾，未出现或读取失败显示红色叉，PDF 下载流程保持不变。"
+  },
+  {
+    "recordKey": "microsoft-v1.0.0-beta.3.65-ticket-owner-handle-request-recovery",
+    "version": "1.0.0-beta.3.65",
+    "releaseDate": "2026-07-15",
+    "category": "improved",
+    "pageName": "Ticket 归属统计",
+    "pagePath": "/web-automation/scenarios/ticket-owner-statistics",
+    "title": "扩展 Handle Request 并增强 Task Center 恢复",
+    "description": "Ticket 归属统计新增 D 类 Handle Request 字段提取，与 A/C 结果合并去重后生成同一份 Excel；遇到 SAP Task Center 临时错误页时复用登录态快速刷新和有限重试，连续失败后给出可续跑提示。"
+  },
+  {
     "recordKey": "helper-v1.0.0-beta.3.57-fast-module-sync",
     "version": "1.0.0-beta.3.57",
     "releaseDate": "2026-07-14",

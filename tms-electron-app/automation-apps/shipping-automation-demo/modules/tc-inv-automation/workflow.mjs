@@ -20,6 +20,7 @@ const ZDOC_ADJUSTMENT_ROW_INDEX = 3;
 const ZEQS_ADJUSTMENT_ROW_INDEX = 4;
 const PREVIEW_STEP_LINK_SELECTOR = 'a[href*="jumpToStep"][href*="Review"]';
 const PREVIEW_VALIDATE_BUTTON_SELECTOR = 'input[type="button"][value="Validate"], input.styledActionButton[value="Validate"], input[onclick*="submitUserAction"][onclick*="validate"]';
+const PREVIEW_APPROVE_BUTTON_SELECTOR = 'input[type="button"][value="Approve"], input[type="submit"][value="Approve"], input.styledActionButton[value="Approve"]';
 const INVOICE_RESULT_WAIT_MS = 7000;
 const PAGE_NETWORK_IDLE_WAIT_MS = 2500;
 const PAGE_SETTLE_EXTRA_WAIT_MS = 250;
@@ -290,6 +291,15 @@ export async function runTcInvInvoiceSearchWorkflow(options) {
         });
       } catch (invoiceError) {
         const invoiceErrorMessage = invoiceError instanceof Error ? invoiceError.message : String(invoiceError || "");
+        const validateResultFromError = invoiceError && typeof invoiceError === "object"
+          ? invoiceError.tcInvValidateResult
+          : null;
+        if (validateResultFromError) {
+          previewResult = {
+            ...previewResult,
+            validateResult: validateResultFromError,
+          };
+        }
         if (
           downloadPreviewPdf
           && previewResult?.opened
@@ -1180,13 +1190,66 @@ async function clickPreviewValidateButton(page, config, log, runId, invoiceNumbe
       });
     }
 
+    // Approve is a read-only result status. Read it only after the existing PDF
+    // download path finishes, and never use it to decide whether the run succeeds.
+    result.approveResult = await readPreviewApproveAction(page);
+
     log("TC INV Preview Validate clicked.", {
       runId,
       ...result,
     });
     return result;
+  } catch (error) {
+    result.approveResult = await readPreviewApproveAction(page);
+    if (error && typeof error === "object") {
+      error.tcInvValidateResult = result;
+    }
+    throw error;
   } finally {
     await closeOwnedPage(popupPage, page);
+  }
+}
+
+// Read the actual page action once. Any page/read failure is recorded as
+// "not visible" so this reporting-only check cannot break the existing chain.
+export async function readPreviewApproveAction(page) {
+  try {
+    const candidates = [
+      {
+        source: "approve-input",
+        locator: page.locator(PREVIEW_APPROVE_BUTTON_SELECTOR).first(),
+      },
+      {
+        source: "approve-role-button",
+        locator: page.getByRole("button", { name: /^Approve$/i }).first(),
+      },
+      {
+        source: "approve-role-link",
+        locator: page.getByRole("link", { name: /^Approve$/i }).first(),
+      },
+    ];
+
+    for (const candidate of candidates) {
+      if (await candidate.locator.isVisible().catch(() => false)) {
+        return {
+          becameApprove: true,
+          visible: true,
+          source: candidate.source,
+        };
+      }
+    }
+
+    return {
+      becameApprove: false,
+      visible: false,
+      source: "approve-action-not-visible",
+    };
+  } catch {
+    return {
+      becameApprove: false,
+      visible: false,
+      source: "approve-action-read-failed",
+    };
   }
 }
 

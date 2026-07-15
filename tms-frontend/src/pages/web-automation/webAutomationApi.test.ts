@@ -20,6 +20,7 @@ import {
   formatAutomationLauncherErrorMessage,
   getAutomationExecutorStatusMessage,
   getAutomationHelperUpdateMessage,
+  getPackingListAutoDownloadStorageBackendBaseUrl,
   isLocalExecutorBusy,
   launchAutomationConsole,
   minimumAutomationHelperVersion,
@@ -930,6 +931,60 @@ describe('webAutomationApi', () => {
       }])
     } finally {
       globalThis.fetch = originalFetch
+      vi.unstubAllEnvs()
+      if (originalWindowDescriptor) {
+        Object.defineProperty(globalThis, 'window', originalWindowDescriptor)
+      } else {
+        Reflect.deleteProperty(globalThis, 'window')
+      }
+    }
+  })
+
+  it('uses the remote packing-list storage backend when hybrid remote defaults are enabled', async () => {
+    const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window')
+    vi.stubEnv('VITE_BACKEND_ROUTING_MODE', 'hybrid')
+    vi.stubEnv('VITE_REMOTE_BACKEND_DEFAULTS', '1')
+    vi.stubEnv('VITE_REMOTE_BACKEND_URL', 'https://ai.tomwell.net:56130/tos/desktop-api/')
+    vi.stubEnv('VITE_LOCAL_BACKEND_URL', 'http://127.0.0.1:8000/')
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        location: { pathname: '/' },
+      },
+    })
+
+    try {
+      await expect(getPackingListAutoDownloadStorageBackendBaseUrl()).resolves.toBe(
+        'https://ai.tomwell.net:56130/tos/desktop-api',
+      )
+    } finally {
+      vi.unstubAllEnvs()
+      if (originalWindowDescriptor) {
+        Object.defineProperty(globalThis, 'window', originalWindowDescriptor)
+      } else {
+        Reflect.deleteProperty(globalThis, 'window')
+      }
+    }
+  })
+
+  it('converts the server-relative packing-list storage backend into an executor-safe absolute URL', async () => {
+    const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window')
+    vi.stubEnv('VITE_BACKEND_URL', '/tos/desktop-api')
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: {
+        location: {
+          href: 'http://218.240.184.58/tos/#/web-automation/scenarios/packing-list-auto-download',
+          pathname: '/tos/',
+        },
+      },
+    })
+
+    try {
+      await expect(getPackingListAutoDownloadStorageBackendBaseUrl()).resolves.toBe(
+        'http://218.240.184.58/tos/desktop-api',
+      )
+    } finally {
       vi.unstubAllEnvs()
       if (originalWindowDescriptor) {
         Object.defineProperty(globalThis, 'window', originalWindowDescriptor)

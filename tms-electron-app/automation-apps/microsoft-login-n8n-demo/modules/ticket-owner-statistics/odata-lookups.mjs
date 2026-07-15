@@ -38,11 +38,10 @@ export async function buildTicketOwnerRowsFromTaskCenterTasks(page, tasks, optio
   const expectedTicketCount = normalizePositiveInteger(options.expectedTicketCount, maxTicketCount);
   const filteredTotalCount = normalizePositiveInteger(options.filteredTotalCount, 0);
   const sourceTasks = Array.isArray(tasks) ? tasks : [];
-  const supportedTasks = sourceTasks
-    .filter((task) => isSupportedTaskType(task.taskType))
-    .slice(0, maxTaskLookupCount);
-  const plannedCount = Math.max(1, Math.min(maxTicketCount, supportedTasks.length || expectedTicketCount));
-  const notQueuedCount = Math.max(0, (filteredTotalCount || sourceTasks.length) - supportedTasks.length);
+  const taskPlan = planTicketOwnerTaskLookups(sourceTasks, { maxTaskLookupCount });
+  const supportedTasks = taskPlan.requestTasks;
+  const plannedCount = Math.max(1, Math.min(maxTicketCount, taskPlan.candidateTasks.length || expectedTicketCount));
+  const notQueuedCount = taskPlan.unsupportedTasks.length;
   const activeTasks = new Map();
   const workerCount = Math.max(1, Math.min(requestLookupConcurrency, supportedTasks.length || 1));
   let attemptedCount = 0;
@@ -155,6 +154,9 @@ export async function buildTicketOwnerRowsFromTaskCenterTasks(page, tasks, optio
     filteredTotalCount,
     taskCenterTotalCount: normalizePositiveInteger(options.taskCenterTotalCount, 0),
     discoveredTaskCount: sourceTasks.length,
+    candidateTaskCount: taskPlan.candidateTasks.length,
+    detailTasks: taskPlan.detailTasks,
+    deferredTaskCount: taskPlan.deferredTaskCount,
     plannedCount,
     skippedCount: notQueuedCount,
     concurrencyCount: workerCount,
@@ -205,7 +207,7 @@ async function buildTicketOwnerRowsFromTaskCenterTasksLegacy(page, tasks, option
     if (lookupDiagnostics.length >= maxTaskLookupCount) {
       break;
     }
-    if (!isSupportedTaskType(task.taskType)) {
+    if (!isSupportedTicketOwnerTaskType(task) || requiresTicketOwnerDetailPage(task)) {
       continue;
     }
 
@@ -957,13 +959,49 @@ function normalizeODataValue(value) {
   return normalized && normalized.toLowerCase() !== "null" ? normalized : "";
 }
 
-function isSupportedTaskType(taskType) {
-  const normalized = normalizeText(taskType).toLowerCase();
+export function isSupportedTicketOwnerTaskType(taskOrType) {
+  const normalized = taskTypeSearchText(taskOrType);
   return (
     normalized.includes("provide feedback") ||
     normalized.includes("review main ticket resolution") ||
-    normalized.includes("review sub-ticket resolution")
+    normalized.includes("review sub-ticket resolution") ||
+    normalized.includes("handle request")
   );
+}
+
+export function requiresTicketOwnerDetailPage(taskOrType) {
+  return taskTypeSearchText(taskOrType).includes("handle request");
+}
+
+export function planTicketOwnerTaskLookups(tasks, options = {}) {
+  const sourceTasks = Array.isArray(tasks) ? tasks : [];
+  const maxTaskLookupCount = normalizePositiveInteger(
+    options.maxTaskLookupCount,
+    Math.max(sourceTasks.length, 1)
+  );
+  const allCandidateTasks = sourceTasks.filter((task) => isSupportedTicketOwnerTaskType(task));
+  const candidateTasks = allCandidateTasks.slice(0, maxTaskLookupCount);
+  const detailTasks = candidateTasks.filter((task) => requiresTicketOwnerDetailPage(task));
+  const requestTasks = candidateTasks.filter((task) => !requiresTicketOwnerDetailPage(task));
+  const unsupportedTasks = sourceTasks.filter((task) => !isSupportedTicketOwnerTaskType(task));
+
+  return {
+    candidateTasks,
+    requestTasks,
+    detailTasks,
+    unsupportedTasks,
+    deferredTaskCount: Math.max(0, allCandidateTasks.length - candidateTasks.length),
+  };
+}
+
+function taskTypeSearchText(taskOrType) {
+  if (taskOrType && typeof taskOrType === "object") {
+    return [taskOrType.taskType, taskOrType.subject, taskOrType.text]
+      .map((value) => normalizeText(value).toLowerCase())
+      .filter(Boolean)
+      .join(" ");
+  }
+  return normalizeText(taskOrType).toLowerCase();
 }
 
 function collectMissingRequiredFields(row) {

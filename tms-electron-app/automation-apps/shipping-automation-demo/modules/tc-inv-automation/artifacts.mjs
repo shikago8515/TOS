@@ -2,7 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 export async function persistTcInvArtifacts(options) {
-  const { artifactsDir, result, rows, runId, xlsx } = options;
+  const { artifactsDir, exceljs, result, rows, runId } = options;
   await mkdir(artifactsDir, { recursive: true });
 
   const safeRunId = sanitizeFileSegment(runId || result?.runId || "tc-inv");
@@ -12,110 +12,105 @@ export async function persistTcInvArtifacts(options) {
   const resultExcelPath = path.join(artifactsDir, resultExcelName);
 
   await writeFile(resultJsonPath, JSON.stringify(result, null, 2), "utf8");
-  await writeTcInvResultWorkbook(resultExcelPath, result, rows, xlsx);
+  await writeTcInvResultWorkbook(resultExcelPath, result, exceljs);
 
   return {
     downloadUrls: {
       resultJsonUrl: `/artifacts/${resultJsonName}`,
       resultExcelUrl: `/artifacts/${resultExcelName}`,
     },
-    resultJsonPath,
-    resultExcelPath,
     failedRowCount: countFailedTcInvRows(rows, result.failedInvoiceNumbers),
+    resultExcelPath,
+    resultJsonPath,
   };
 }
 
-async function writeTcInvResultWorkbook(targetPath, result, rows, xlsx) {
-  const workbook = xlsx.utils.book_new();
-  const summaryRows = [
-    { 字段: "模块", 值: "TC INV 自动化" },
-    { 字段: "执行阶段", 值: "登录 Infor Nexus / Invoices 查询 / 打开发票详情" },
-    { 字段: "执行结果", 值: result.ok ? "成功" : "失败" },
-    { 字段: "消息", 值: result.message || "" },
-    { 字段: "文件", 值: result.inputFileName || "" },
-    { 字段: "查询 Invoice#", 值: result.searchedInvoiceNumber || "" },
-    { 字段: "点击结果", 值: result.clickedInvoiceText || "" },
-    { 字段: "PODD", 值: result.firstPoddDate || "" },
-    { 字段: "Cargo handover/FCR date", 值: result.cargoHandoverDateResult?.filled ? "Filled" : result.cargoHandoverDateResult?.skippedReason || "" },
-    { 字段: "Build 页面", 值: result.buildAdjustmentResult?.opened ? "Opened" : result.buildAdjustmentResult?.skippedReason || "" },
-    { 字段: "Adjustment Apply As", 值: result.buildAdjustmentResult?.chargeSelected ? "Charge" : result.buildAdjustmentResult?.selectedLabel || "" },
-    { 字段: "ZADD + Other cost", 值: result.buildAdjustmentResult?.zadd?.actualAmount || result.buildAdjustmentResult?.adjustments?.zaddPlusOtherCostInputValue || "" },
-    { 字段: "ZADD Reason", 值: result.buildAdjustmentResult?.zadd?.reason?.code || "" },
-    { 字段: "ZDOC", 值: result.buildAdjustmentResult?.zdoc?.actualAmount || result.buildAdjustmentResult?.adjustments?.zdocInputValue || "" },
-    { 字段: "ZDOC Reason", 值: result.buildAdjustmentResult?.zdoc?.reason?.code || "" },
-    { 字段: "ZEQS", 值: result.buildAdjustmentResult?.zeqs?.actualAmount || result.buildAdjustmentResult?.adjustments?.zeqsInputValue || "" },
-    { 字段: "ZEQS Reason", 值: result.buildAdjustmentResult?.zeqs?.reason?.code || "" },
-    { 字段: "Preview", 值: result.previewResult?.opened ? "Opened" : result.previewResult?.skippedReason || "" },
-    { 字段: "Validate 后下载 PDF", 值: result.previewPdfDownloadEnabled ? "是" : "否" },
-    { 字段: "PDF 保存目录", 值: result.previewPdfDownloadDirectory || "" },
-    { 字段: "PDF 下载成功数", 值: result.previewPdfDownloadedCount || 0 },
-    { 字段: "PDF 下载失败数", 值: result.previewPdfDownloadFailedCount || 0 },
-    { 字段: "PDF 文件路径", 值: Array.isArray(result.previewPdfSavedPaths) ? result.previewPdfSavedPaths.join(", ") : "" },
-    { 字段: "尝试 Invoice 数", 值: result.attemptedInvoiceCount || 0 },
-    { 字段: "完成 Invoice 数", 值: result.completedInvoiceCount || 0 },
-    { 字段: "完成 Invoice", 值: Array.isArray(result.completedInvoiceNumbers) ? result.completedInvoiceNumbers.join(", ") : "" },
-    { 字段: "失败 Invoice 数", 值: result.failedInvoiceCount || 0 },
-    { 字段: "失败 Invoice", 值: Array.isArray(result.failedInvoiceNumbers) ? result.failedInvoiceNumbers.join(", ") : "" },
-    { 字段: "发票总数", 值: Array.isArray(result.invoiceNumbers) ? result.invoiceNumbers.length : 0 },
-    { 字段: "数据行数", 值: result.totalRowCount || 0 },
-    { 字段: "识别工厂", 值: Array.isArray(result.factories) ? result.factories.join(", ") : "" },
-    { 字段: "主页面已打开", 值: result.homeOpened ? "是" : "否" },
-    { 字段: "Invoices 已打开", 值: result.invoicesOpened ? "是" : "否" },
-    { 字段: "筛选已执行", 值: result.invoiceFilterApplied ? "是" : "否" },
-    { 字段: "详情页已打开", 值: result.invoiceDetailOpened ? "是" : "否" },
-    { 字段: "最终页面", 值: result.finalUrl || "" },
-    { 字段: "生成时间", 值: result.generatedAt || "" },
-  ];
-  xlsx.utils.book_append_sheet(workbook, xlsx.utils.json_to_sheet(summaryRows), "执行摘要");
-  xlsx.utils.book_append_sheet(
-    workbook,
-    xlsx.utils.json_to_sheet(rows.map((row) => ({
-      Excel行号: row.rowIndex,
-      "Invoice#": row.invoiceNumber || "",
-      分组Invoice: row.groupInvoiceNumber || "",
-      PODD: row.poddDate || "",
-      ZADD: row.zaddAmount || 0,
-      ZDOC: row.zdocAmount || 0,
-      ZEQS: row.zeqsAmount || 0,
-      OtherCost: row.otherCostAmount || 0,
-      工厂: row.factory || "",
-      非空字段数: row.nonEmptyCellCount,
-      原始数据: JSON.stringify(row.originalRow),
-    }))),
-    "上传明细预览",
-  );
-  xlsx.utils.book_append_sheet(
-    workbook,
-    xlsx.utils.json_to_sheet((result.processedInvoiceResults || []).map((item) => ({
-      Invoice: item.invoiceNumber || "",
-      Result: item.ok === false ? "Failed" : "OK",
-      PODD: item.poddDate || "",
-      FCRDateFilled: item.cargoHandoverDateResult?.filled ? "Yes" : "No",
-      ZADDPlusOtherCost: item.buildAdjustmentResult?.zadd?.actualAmount || "",
-      ZADDReason: item.buildAdjustmentResult?.zadd?.reason?.code || "",
-      ZDOC: item.buildAdjustmentResult?.zdoc?.actualAmount || "",
-      ZDOCReason: item.buildAdjustmentResult?.zdoc?.reason?.code || "",
-      ZEQS: item.buildAdjustmentResult?.zeqs?.actualAmount || "",
-      ZEQSReason: item.buildAdjustmentResult?.zeqs?.reason?.code || "",
-      PreviewOpened: item.previewResult?.opened ? "Yes" : "No",
-      AlreadyPreview: item.previewResult?.alreadyOpen ? "Yes" : "No",
-      ValidateClicked: item.previewResult?.validateResult?.clicked ? "Yes" : "No",
-      PreviewPdfDownloaded: item.previewResult?.validateResult?.previewPdfDownloadResult?.ok ? "Yes" : "No",
-      PreviewPdfFileName: item.previewResult?.validateResult?.previewPdfDownloadResult?.fileName || "",
-      PreviewPdfFilePath: item.previewResult?.validateResult?.previewPdfDownloadResult?.filePath || "",
-      PreviewPdfError: item.previewResult?.validateResult?.previewPdfDownloadResult?.error || "",
-      ErrorStage: item.errorStage || "",
-      ErrorMessage: item.errorMessage || "",
-      FinalUrl: item.finalUrl || "",
-    }))),
-    "Invoice执行结果",
-  );
+export async function writeTcInvResultWorkbook(targetPath, result, exceljs) {
+  if (!exceljs?.Workbook) {
+    throw new Error("TC INV result workbook requires ExcelJS.");
+  }
 
-  const buffer = xlsx.write(workbook, {
-    type: "buffer",
-    bookType: "xlsx",
+  const workbook = new exceljs.Workbook();
+  workbook.creator = "TOS";
+  workbook.created = new Date();
+  const worksheet = workbook.addWorksheet("结果", {
+    properties: { defaultRowHeight: 20 },
+    views: [{ state: "frozen", ySplit: 1, activeCell: "A2", showGridLines: true }],
   });
+
+  worksheet.columns = [
+    { key: "invoiceNumber", width: 18 },
+    { key: "validateClicked", width: 20 },
+    { key: "becameApprove", width: 20 },
+  ];
+  worksheet.addRow(["发票号", "是否点击validate", "是否变成approve"]);
+
+  const headerRow = worksheet.getRow(1);
+  headerRow.height = 22;
+  headerRow.eachCell((cell) => {
+    cell.font = { name: "Aptos Narrow", size: 11, bold: true, color: { argb: "FF000000" } };
+    cell.alignment = { horizontal: "left", vertical: "middle" };
+  });
+
+  for (const item of buildTcInvResultRows(result)) {
+    const row = worksheet.addRow([
+      item.invoiceNumber,
+      item.validateClicked ? "√" : "×",
+      item.becameApprove ? "√" : "×",
+    ]);
+    row.height = 20;
+    row.getCell(1).font = { name: "Aptos Narrow", size: 11, color: { argb: "FF000000" } };
+    row.getCell(1).alignment = { horizontal: "left", vertical: "middle" };
+    applyStatusCellStyle(row.getCell(2), item.validateClicked);
+    applyStatusCellStyle(row.getCell(3), item.becameApprove);
+  }
+
+  const buffer = await workbook.xlsx.writeBuffer();
   await writeFile(targetPath, buffer);
+}
+
+export function buildTcInvResultRows(result) {
+  const processedResults = Array.isArray(result?.processedInvoiceResults)
+    ? result.processedInvoiceResults
+    : [];
+  const processedByInvoice = new Map();
+  for (const item of processedResults) {
+    const invoiceNumber = String(item?.invoiceNumber || "").trim();
+    if (invoiceNumber) {
+      processedByInvoice.set(invoiceNumber, item);
+    }
+  }
+
+  const invoiceNumbers = [];
+  const seen = new Set();
+  for (const value of [...(Array.isArray(result?.invoiceNumbers) ? result.invoiceNumbers : []), ...processedByInvoice.keys()]) {
+    const invoiceNumber = String(value || "").trim();
+    if (!invoiceNumber || seen.has(invoiceNumber)) {
+      continue;
+    }
+    seen.add(invoiceNumber);
+    invoiceNumbers.push(invoiceNumber);
+  }
+
+  return invoiceNumbers.map((invoiceNumber) => {
+    const item = processedByInvoice.get(invoiceNumber);
+    const validateResult = item?.previewResult?.validateResult;
+    return {
+      invoiceNumber,
+      validateClicked: validateResult?.clicked === true,
+      becameApprove: validateResult?.approveResult?.becameApprove === true,
+    };
+  });
+}
+
+function applyStatusCellStyle(cell, successful) {
+  cell.font = { name: "Aptos Narrow", size: 11, color: { argb: "FF000000" } };
+  cell.alignment = { horizontal: "left", vertical: "middle" };
+  cell.fill = {
+    type: "pattern",
+    pattern: "solid",
+    fgColor: { argb: successful ? "FF92D050" : "FFFF0000" },
+  };
 }
 
 function countFailedTcInvRows(rows, failedInvoiceNumbers) {

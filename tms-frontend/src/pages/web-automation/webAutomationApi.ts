@@ -362,6 +362,7 @@ export interface PackingListCheckpoint {
   items?: PackingListCheckpointItem[]
   groupResults?: JsonRecord[]
   result?: JsonRecord | null
+  storedFiles?: AutomationStoredFileDownloadRef[]
 }
 
 export interface PackingListBatchRecord {
@@ -844,6 +845,7 @@ export async function createAutomationRunRecord(
   automationId: string,
   sourceFile: File | null,
   runName = '',
+  options: { backendBaseUrl?: string } = {},
 ): Promise<AutomationRunRecord | null> {
   const formData = new FormData()
   formData.append('automation_id', automationId)
@@ -855,6 +857,7 @@ export async function createAutomationRunRecord(
   const payload = await postFormData<{ run?: AutomationRunRecord }>({
     path: '/api/automation/runs',
     formData,
+    baseUrl: options.backendBaseUrl,
   })
   return payload.run || null
 }
@@ -863,6 +866,7 @@ export async function createPackingListAutoDownloadBatch(input: {
   runId?: string
   batchName?: string
   sourceFile: File
+  backendBaseUrl?: string
 }): Promise<PackingListBatchRecord> {
   const formData = new FormData()
   formData.append('run_id', input.runId || '')
@@ -872,6 +876,7 @@ export async function createPackingListAutoDownloadBatch(input: {
   const payload = await postFormData<{ batch?: PackingListBatchRecord }>({
     path: '/api/automation/packing-list-auto-download/batches',
     formData,
+    baseUrl: input.backendBaseUrl,
   })
   if (!payload.batch) {
     throw new Error('自动下载箱单批次已创建，但后端未返回批次记录。')
@@ -879,30 +884,33 @@ export async function createPackingListAutoDownloadBatch(input: {
   return payload.batch
 }
 
-export async function fetchLatestPackingListAutoDownloadBatch(): Promise<PackingListBatchRecord | null> {
+export async function fetchLatestPackingListAutoDownloadBatch(options: { backendBaseUrl?: string } = {}): Promise<PackingListBatchRecord | null> {
   const payload = await requestBackendJson<{ batch?: PackingListBatchRecord | null }>({
     path: '/api/automation/packing-list-auto-download/batches/latest',
+    baseUrl: options.backendBaseUrl,
   })
   return payload.batch || null
 }
 
-export async function fetchPackingListAutoDownloadBatches(limit = 20): Promise<PackingListBatchRecord[]> {
+export async function fetchPackingListAutoDownloadBatches(limit = 20, options: { backendBaseUrl?: string } = {}): Promise<PackingListBatchRecord[]> {
   const payload = await requestBackendJson<{ batches?: PackingListBatchRecord[] }>({
     path: `/api/automation/packing-list-auto-download/batches?limit=${encodeURIComponent(String(limit))}`,
+    baseUrl: options.backendBaseUrl,
   })
   return Array.isArray(payload.batches) ? payload.batches : []
 }
 
-export async function fetchPackingListAutoDownloadBatch(batchId: string): Promise<PackingListBatchRecord | null> {
+export async function fetchPackingListAutoDownloadBatch(batchId: string, options: { backendBaseUrl?: string } = {}): Promise<PackingListBatchRecord | null> {
   const payload = await requestBackendJson<{ batch?: PackingListBatchRecord | null }>({
     path: `/api/automation/packing-list-auto-download/batches/${encodeURIComponent(batchId)}`,
+    baseUrl: options.backendBaseUrl,
   })
   return payload.batch || null
 }
 
 export async function createPackingListAutoDownloadAttempt(
   batchId: string,
-  input: { runId?: string; mode?: string },
+  input: { runId?: string; mode?: string; backendBaseUrl?: string },
 ): Promise<PackingListBatchAttempt> {
   const payload = await requestBackendJson<{ attempt?: PackingListBatchAttempt }>({
     method: 'POST',
@@ -911,6 +919,7 @@ export async function createPackingListAutoDownloadAttempt(
       runId: input.runId || '',
       mode: input.mode || 'continue',
     },
+    baseUrl: input.backendBaseUrl,
   })
   if (!payload.attempt) {
     throw new Error('自动下载箱单续跑 attempt 创建失败。')
@@ -920,7 +929,7 @@ export async function createPackingListAutoDownloadAttempt(
 
 export async function interruptPackingListAutoDownloadBatch(
   batchId: string,
-  input: { runId?: string; attemptId?: string; message?: string } = {},
+  input: { runId?: string; attemptId?: string; message?: string; backendBaseUrl?: string } = {},
 ): Promise<PackingListBatchRecord | null> {
   const payload = await requestBackendJson<{ batch?: PackingListBatchRecord | null }>({
     method: 'POST',
@@ -930,11 +939,12 @@ export async function interruptPackingListAutoDownloadBatch(
       attemptId: input.attemptId || '',
       message: input.message || '',
     },
+    baseUrl: input.backendBaseUrl,
   })
   return payload.batch || null
 }
 
-export async function downloadPackingListBatchSourceAsBase64(batch: PackingListBatchRecord): Promise<{
+export async function downloadPackingListBatchSourceAsBase64(batch: PackingListBatchRecord, options: { backendBaseUrl?: string } = {}): Promise<{
   fileName: string
   fileBase64: string
 }> {
@@ -942,7 +952,7 @@ export async function downloadPackingListBatchSourceAsBase64(batch: PackingListB
   if (!downloadPath) {
     throw new Error('该自动下载箱单批次没有源 Excel 文件，无法继续。')
   }
-  const url = await buildBackendDownloadUrl(downloadPath, 'local')
+  const url = await buildBackendDownloadUrl(downloadPath, 'default', options.backendBaseUrl)
   const response = await fetch(url)
   if (!response.ok) {
     throw new Error(`批次源 Excel 下载失败：HTTP ${response.status}`)
@@ -957,6 +967,25 @@ export async function downloadPackingListBatchSourceAsBase64(batch: PackingListB
 
 export async function getLocalAutomationBackendBaseUrl(path = '/api/automation/runs'): Promise<string> {
   return getBackendBaseUrl('local', path)
+}
+
+export async function getPackingListAutoDownloadStorageBackendBaseUrl(): Promise<string> {
+  const baseUrl = await getBackendBaseUrl('default', '/api/automation/packing-list-auto-download/batches')
+  const normalizedBaseUrl = baseUrl.replace(/\/+$/, '')
+  if (/^https?:\/\//i.test(normalizedBaseUrl)) {
+    return normalizedBaseUrl
+  }
+
+  const pageHref = typeof window !== 'undefined' ? String(window.location?.href || '') : ''
+  if (!pageHref) {
+    return normalizedBaseUrl
+  }
+
+  try {
+    return new URL(normalizedBaseUrl, pageHref).toString().replace(/\/+$/, '')
+  } catch {
+    return normalizedBaseUrl
+  }
 }
 
 function blobToBase64(blob: Blob): Promise<string> {
@@ -977,6 +1006,7 @@ export async function finishAutomationRunRecord(
   message: string,
   result: unknown,
   resultFiles: AutomationRunFileInput[] = [],
+  options: { backendBaseUrl?: string } = {},
 ): Promise<{ run?: AutomationRunRecord; files: AutomationRunFileRecord[]; warnings: string[] }> {
   const payload = await requestBackendJson<{
     run?: AutomationRunRecord
@@ -991,6 +1021,7 @@ export async function finishAutomationRunRecord(
       result,
       resultFiles,
     },
+    baseUrl: options.backendBaseUrl,
   })
   return {
     run: payload.run,
@@ -1009,6 +1040,7 @@ export async function fetchAutomationRuns(params: {
   page?: number
   pageSize?: number
   backendTarget?: BackendTarget
+  backendBaseUrl?: string
 } = {}): Promise<{ runs: AutomationRunRecord[]; pagination: { page: number; pageSize: number; total: number } }> {
   const query = new URLSearchParams()
   if (params.automationId) query.set('automationId', params.automationId)
@@ -1026,6 +1058,7 @@ export async function fetchAutomationRuns(params: {
   }>({
     path: `/api/automation/runs?${query.toString()}`,
     backendTarget: params.backendTarget,
+    baseUrl: params.backendBaseUrl,
   })
   return {
     runs: Array.isArray(payload.runs) ? payload.runs : [],
@@ -1103,12 +1136,12 @@ export async function downloadAutomationRunFile(file: AutomationRunFileRecord, b
   URL.revokeObjectURL(objectUrl)
 }
 
-export async function downloadAutomationStoredFile(file: AutomationStoredFileDownloadRef): Promise<void> {
+export async function downloadAutomationStoredFile(file: AutomationStoredFileDownloadRef, options: { backendBaseUrl?: string } = {}): Promise<void> {
   const downloadPath = String(file.downloadPath || '').trim()
   if (!downloadPath) {
     throw new Error('文件下载地址不存在，请刷新批次后再试。')
   }
-  const url = await buildBackendDownloadUrl(downloadPath, 'local')
+  const url = await buildBackendDownloadUrl(downloadPath, 'default', options.backendBaseUrl)
   let response: Response
   try {
     response = await fetch(url, { method: 'GET' })

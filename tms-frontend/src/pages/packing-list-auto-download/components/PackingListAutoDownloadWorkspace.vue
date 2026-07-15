@@ -344,7 +344,7 @@ import {
   fetchLatestPackingListAutoDownloadBatch,
   findLocalExecutorActiveRun,
   finishAutomationRunRecord,
-  getLocalAutomationBackendBaseUrl,
+  getPackingListAutoDownloadStorageBackendBaseUrl,
   getAutomationExecutorStatusMessage,
   getAutomationHelperUpdateMessage,
   hasElectronAutomationSupport,
@@ -433,6 +433,7 @@ const batchHistoryLoading = ref(false)
 let progressTimer: number | null = null
 let reconcilingRunRecord = false
 let lastBatchProgressRefreshAt = 0
+let pinnedStorageBackendBaseUrl = ''
 
 const steps = [
   { title: '上传 Excel 文件', desc: '读取 PO NUMBER、inv number 和 PODD DATE 列生成箱单下载清单。' },
@@ -557,12 +558,25 @@ function persistDownloadConfig(): void {
   window.localStorage.setItem(DOWNLOAD_DIR_STORAGE_KEY, saveDirectory.value.trim())
 }
 
+async function resolvePinnedStorageBackendBaseUrl(preferredBackendBaseUrl = ''): Promise<string> {
+  const preferred = preferredBackendBaseUrl.trim().replace(/\/+$/, '')
+  if (preferred) {
+    pinnedStorageBackendBaseUrl = preferred
+    return preferred
+  }
+  if (!pinnedStorageBackendBaseUrl) {
+    pinnedStorageBackendBaseUrl = (await getPackingListAutoDownloadStorageBackendBaseUrl()).replace(/\/+$/, '')
+  }
+  return pinnedStorageBackendBaseUrl
+}
+
 async function refreshLatestBatch(): Promise<void> {
   if (batchRefreshing.value) return
   batchRefreshing.value = true
   try {
-    latestBatch.value = await fetchLatestPackingListAutoDownloadBatch()
-    await refreshBatchHistory()
+    const backendBaseUrl = await resolvePinnedStorageBackendBaseUrl()
+    latestBatch.value = await fetchLatestPackingListAutoDownloadBatch({ backendBaseUrl })
+    await refreshBatchHistory(backendBaseUrl)
   } catch (error) {
     await recordWebAutomationEvent('packing-list-auto-download-batch-refresh-failure', {
       error: readErrorMessage(error, 'refresh batch failed'),
@@ -572,11 +586,12 @@ async function refreshLatestBatch(): Promise<void> {
   }
 }
 
-async function refreshBatchHistory(): Promise<void> {
+async function refreshBatchHistory(preferredBackendBaseUrl = ''): Promise<void> {
   if (batchHistoryLoading.value) return
   batchHistoryLoading.value = true
   try {
-    batchHistory.value = await fetchPackingListAutoDownloadBatches(30)
+    const backendBaseUrl = await resolvePinnedStorageBackendBaseUrl(preferredBackendBaseUrl)
+    batchHistory.value = await fetchPackingListAutoDownloadBatches(30, { backendBaseUrl })
   } catch (error) {
     await recordWebAutomationEvent('packing-list-auto-download-batch-history-refresh-failure', {
       error: readErrorMessage(error, 'refresh batch history failed'),
@@ -595,7 +610,8 @@ async function refreshCurrentBatch(): Promise<void> {
   if (batchRefreshing.value) return
   batchRefreshing.value = true
   try {
-    const batch = await fetchPackingListAutoDownloadBatch(batchId)
+    const backendBaseUrl = await resolvePinnedStorageBackendBaseUrl()
+    const batch = await fetchPackingListAutoDownloadBatch(batchId, { backendBaseUrl })
     if (batch) {
       latestBatch.value = batch
       batchHistory.value = batchHistory.value.map((item) => (
@@ -619,7 +635,8 @@ function selectHistoryBatch(batch: PackingListBatchRecord): void {
 }
 
 async function markLatestBatchInterrupted(reason: string): Promise<void> {
-  const batch = latestBatch.value || await fetchLatestPackingListAutoDownloadBatch().catch(() => null)
+  const backendBaseUrl = await resolvePinnedStorageBackendBaseUrl()
+  const batch = latestBatch.value || await fetchLatestPackingListAutoDownloadBatch({ backendBaseUrl }).catch(() => null)
   if (!batch?.batchId) return
   const status = String(batch.status || '').toLowerCase()
   if (['success', 'failed', 'partial', 'interrupted'].includes(status)) {
@@ -632,6 +649,7 @@ async function markLatestBatchInterrupted(reason: string): Promise<void> {
       runId: batch.runId || String(checkpoint.runId || ''),
       attemptId: String(checkpoint.attemptId || ''),
       message: reason,
+      backendBaseUrl,
     })
     latestBatch.value = updatedBatch || batch
   } catch (error) {
@@ -1267,13 +1285,18 @@ async function runPackingListAutoDownload(
   runProgress.value = null
   startProgressPolling()
 
-  const runRecord = isResumeRun && batchToResume?.runId
-    ? createRunRecordReference(batchToResume)
-    : await createBackendRunRecord(file)
-
+  let runRecord: AutomationRunRecord | null = null
+  let storageBackendBaseUrl = ''
   try {
+    // Resolve one storage authority for this whole run. Every run/batch/
+    // attempt/checkpoint/file request below is pinned to this exact base URL.
+    storageBackendBaseUrl = await resolvePinnedStorageBackendBaseUrl()
+    runRecord = isResumeRun && batchToResume?.runId
+      ? createRunRecordReference(batchToResume)
+      : await createBackendRunRecord(file, storageBackendBaseUrl)
     const batchContext = await preparePackingListBatchContext({
       batchToResume,
+      backendBaseUrl: storageBackendBaseUrl,
       file,
       resumeMode,
       runRecord,
@@ -1322,7 +1345,7 @@ async function runPackingListAutoDownload(
     const json = safeParseExecutorJson(raw)
     const finalProgress = extractRunProgress(json)
     if (finalProgress) applyRunProgress(finalProgress)
-    await finishBackendRunRecord(runRecord, response.ok && Boolean(json?.ok), readExecutorResponseText(json), json).catch(async (error) => {
+    await finishBackendRunRecord(runRecord, response.ok && Boolean(json?.ok), readExecutorResponseText(json), json, storageBackendBaseUrl).catch(async (error) => {
       await recordWebAutomationEvent('packing-list-auto-download-run-record-finish-failure', {
         error: readErrorMessage(error, 'finish run failed'),
       })
@@ -1376,7 +1399,7 @@ async function runPackingListAutoDownload(
     messageTone.value = 'error'
     message.value = friendlyMessage
     void showAppAlert(friendlyMessage, { tone: 'error' })
-    await finishBackendRunRecord(runRecord, false, statusText.value, { ok: false, message: statusText.value }).catch(() => {})
+    await finishBackendRunRecord(runRecord, false, statusText.value, { ok: false, message: statusText.value }, storageBackendBaseUrl).catch(() => {})
   } finally {
     stopProgressPolling()
     sending.value = false
@@ -1435,12 +1458,12 @@ function setNotReady(): void {
   message.value = text('执行器未就绪。')
 }
 
-async function createBackendRunRecord(file: File | null): Promise<AutomationRunRecord | null> {
+async function createBackendRunRecord(file: File | null, backendBaseUrl = ''): Promise<AutomationRunRecord | null> {
   if (!entry) return null
   try {
-    const record = await createAutomationRunRecord(entry.id, null, entry.title)
+    const record = await createAutomationRunRecord(entry.id, null, entry.title, { backendBaseUrl })
     if (record?.runId) {
-      writePendingRunRecord(record)
+      writePendingRunRecord(record, backendBaseUrl)
       bumpRunHistoryRefresh()
     }
     return record
@@ -1466,6 +1489,7 @@ function createRunRecordReference(batch: PackingListBatchRecord): AutomationRunR
 
 async function preparePackingListBatchContext(input: {
   batchToResume: PackingListBatchRecord | null
+  backendBaseUrl: string
   file: File | null
   resumeMode: 'new' | 'continue' | 'retry-failed' | 'restart'
   runRecord: AutomationRunRecord | null
@@ -1476,7 +1500,7 @@ async function preparePackingListBatchContext(input: {
   fileBase64: string
   fileName: string
 }> {
-  const backendBaseUrl = await getLocalAutomationBackendBaseUrl('/api/automation/packing-list-auto-download/batches')
+  const backendBaseUrl = input.backendBaseUrl
   const isResumeRun = input.resumeMode === 'continue' || input.resumeMode === 'retry-failed'
   let batch = isResumeRun ? input.batchToResume : null
   let fileName = input.file?.name || batch?.sourceFileName || 'packing-list.xlsx'
@@ -1486,7 +1510,7 @@ async function preparePackingListBatchContext(input: {
     if (!batch) {
       throw new Error(text('没有可继续的自动下载箱单批次。'))
     }
-    const source = await downloadPackingListBatchSourceAsBase64(batch)
+    const source = await downloadPackingListBatchSourceAsBase64(batch, { backendBaseUrl })
     fileName = source.fileName
     fileBase64 = source.fileBase64
   } else {
@@ -1497,6 +1521,7 @@ async function preparePackingListBatchContext(input: {
       runId: input.runRecord?.runId || '',
       batchName: input.file.name,
       sourceFile: input.file,
+      backendBaseUrl,
     })
     fileBase64 = await fileToBase64(input.file)
     fileName = input.file.name
@@ -1505,6 +1530,7 @@ async function preparePackingListBatchContext(input: {
   const attempt = await createPackingListAutoDownloadAttempt(batch.batchId, {
     runId: input.runRecord?.runId || '',
     mode: input.resumeMode,
+    backendBaseUrl,
   })
   latestBatch.value = batch
   return {
@@ -1521,6 +1547,7 @@ async function finishBackendRunRecord(
   ok: boolean,
   messageText: string,
   payload: PackingListExecutorPayload | null,
+  backendBaseUrl = '',
 ): Promise<void> {
   if (!record?.runId) return
   const finalStatus = resolvePackingListRunStatus(ok, payload)
@@ -1530,6 +1557,7 @@ async function finishBackendRunRecord(
     messageText || defaultPackingListRunMessage(finalStatus),
     payload,
     collectResultFiles(payload),
+    { backendBaseUrl },
   )
   clearPendingRunRecord(record.runId)
   bumpRunHistoryRefresh()
@@ -1588,11 +1616,12 @@ function bumpRunHistoryRefresh(): void {
   historyRefreshSignal.value += 1
 }
 
-function writePendingRunRecord(record: AutomationRunRecord): void {
+function writePendingRunRecord(record: AutomationRunRecord, backendBaseUrl = ''): void {
   try {
     window.localStorage.setItem(PENDING_RUN_STORAGE_KEY, JSON.stringify({
       runId: record.runId,
       automationId: entry?.id || ENTRY_ID,
+      backendBaseUrl,
       startedAt: record.startedAt || record.createdAt || new Date().toISOString(),
     }))
   } catch {
@@ -1600,7 +1629,7 @@ function writePendingRunRecord(record: AutomationRunRecord): void {
   }
 }
 
-function readPendingRunRecord(): { runId: string; automationId?: string; startedAt?: string } | null {
+function readPendingRunRecord(): { runId: string; automationId?: string; backendBaseUrl?: string; startedAt?: string } | null {
   try {
     const raw = window.localStorage.getItem(PENDING_RUN_STORAGE_KEY)
     const parsed = raw ? JSON.parse(raw) : null
@@ -1630,12 +1659,14 @@ async function reconcilePendingRunRecordFromHealth(health: LocalExecutorHealth |
   try {
     const pending = readPendingRunRecord()
     if (pending?.runId && (!pending.automationId || pending.automationId === entry.id)) {
-      await finishRunRecordFromExecutor(pending.runId, completedRun)
+      await finishRunRecordFromExecutor(pending.runId, completedRun, pending.backendBaseUrl || '')
       return
     }
 
+    const backendBaseUrl = await resolvePinnedStorageBackendBaseUrl()
     const payload = await fetchAutomationRuns({
       automationId: entry.id,
+      backendBaseUrl,
       page: 1,
       pageSize: 5,
     })
@@ -1644,7 +1675,7 @@ async function reconcilePendingRunRecordFromHealth(health: LocalExecutorHealth |
         && completedRunIsAfterRecord(completedRun, run)
     ))
     if (dangling?.runId) {
-      await finishRunRecordFromExecutor(dangling.runId, completedRun)
+      await finishRunRecordFromExecutor(dangling.runId, completedRun, backendBaseUrl)
     }
   } catch (error) {
     await recordWebAutomationEvent('packing-list-auto-download-run-record-reconcile-failure', {
@@ -1655,7 +1686,7 @@ async function reconcilePendingRunRecordFromHealth(health: LocalExecutorHealth |
   }
 }
 
-async function finishRunRecordFromExecutor(runId: string, executorRun: LocalExecutorRun): Promise<void> {
+async function finishRunRecordFromExecutor(runId: string, executorRun: LocalExecutorRun, backendBaseUrl = ''): Promise<void> {
   const ok = Boolean(executorRun.ok)
   const messageText = String(executorRun.message || (ok ? 'completed' : 'failed'))
   await finishAutomationRunRecord(
@@ -1664,6 +1695,7 @@ async function finishRunRecordFromExecutor(runId: string, executorRun: LocalExec
     messageText,
     executorRun,
     collectResultFiles(executorRun),
+    { backendBaseUrl },
   )
   clearPendingRunRecord(runId)
   bumpRunHistoryRefresh()

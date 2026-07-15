@@ -1,10 +1,14 @@
 import { access, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { inflateSync, unzipSync } from "node:zlib";
-import { downloadPackingManifestPdfByDetailRequest } from "./detail-request.mjs";
+import {
+  downloadApprovedPackingManifestPdfByDetailRequest,
+  downloadPackingManifestPdfByDetailRequest,
+} from "./detail-request.mjs";
 import { showPackingListAutomationBadge } from "./progress-overlay.mjs";
 import { attachActiveRunBrowserSession } from "../../shared/active-run-browser-session.mjs";
 import { fillLocatorAndVerify, verifyLocatorValueStable } from "../shared/idempotent-actions.mjs";
+import { isRetryableInforNexusError } from "../shared/infornexus-transient-recovery.mjs";
 
 const DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36 Edg/149.0.0.0";
 const INFORNEXUS_LOGIN_PATH = "/en/trade/login.jsp";
@@ -12,12 +16,29 @@ const INFORNEXUS_HOME_PATH = "/en/trade/Homepage.jsp?nav=Homenav";
 const PACKING_MANIFEST_VIEW_PATH = "/en/trade/PackingManifestView.jsp";
 const FLEX_VIEW_RPC_PATH = "/remotes/f2.bridge/inline.gtnexus.trade.flexView";
 const FLEX_VIEW_POST_WAIT_MS = 15000;
-const PACKING_MANIFEST_RESULT_WAIT_MS = 2500;
+const PACKING_MANIFEST_RESULT_WAIT_MS = 4500;
 const PACKING_MANIFEST_APPLY_RESULT_FAST_WAIT_MS = 900;
-const PACKING_MANIFEST_PDF_WAIT_MS = 30000;
+const PACKING_MANIFEST_PDF_WAIT_MS = 8000;
+const PACKING_MANIFEST_DETAIL_NAVIGATION_WAIT_MS = 6000;
+const PACKING_MANIFEST_BOOTSTRAP_NAVIGATION_WAIT_MS = 8000;
+const PACKING_MANIFEST_DOWNLOAD_MAX_ATTEMPTS = 2;
+const PACKING_MANIFEST_GROUP_MAX_ATTEMPTS = 2;
+const PACKING_MANIFEST_ALREADY_APPROVED_STABILITY_MS = 250;
+const PACKING_MANIFEST_POPUP_FAST_WAIT_MS = 1500;
+const PACKING_MANIFEST_APPROVAL_TOTAL_WAIT_MS = 12000;
+const PACKING_MANIFEST_APPROVE_ACTION_WAIT_MS = 4000;
+const PACKING_MANIFEST_APPROVAL_CONFIRM_WAIT_MS = 4500;
+const PACKING_MANIFEST_APPROVAL_VERIFY_WAIT_MS = 3500;
+const PACKING_MANIFEST_RESPONSE_BODY_WAIT_MS = 6000;
+const PACKING_MANIFEST_DOWNLOAD_SAVE_WAIT_MS = 8000;
+const PACKING_MANIFEST_HTTP_REQUEST_WAIT_MS = 6000;
+const PACKING_LIST_CHECKPOINT_MAX_ATTEMPTS = 3;
+const PACKING_LIST_CHECKPOINT_RETRY_DELAYS_MS = [250, 750];
+const PACKING_LIST_CHECKPOINT_REQUEST_WAIT_MS = 4000;
 const DEFAULT_PACKING_LIST_DOWNLOAD_CONCURRENCY = 6;
 const MIN_PACKING_LIST_DOWNLOAD_CONCURRENCY = 3;
 const MAX_PACKING_LIST_DOWNLOAD_CONCURRENCY = 6;
+const packingListCheckpointPersistenceStates = new Map();
 
 export function resolvePackingListDownloadConcurrency(options = {}) {
   const raw = options.downloadConcurrency
@@ -191,13 +212,21 @@ export async function runPackingListAutoDownloadWorkflow(options) {
     skippedPackingListCount: resumePlan.skippedGroupResults.length,
     progress: activeRun?.progress || null,
   };
-  await persistPackingListAutoDownloadCheckpoint(options, {
+  const checkpointPersistence = await persistPackingListAutoDownloadCheckpoint(options, {
     allGroups: groups,
     groupResults,
     result,
     status: result.ok ? "success" : "partial",
     message: result.message,
   });
+  result.checkpointPersistence = checkpointPersistence;
+  result.checkpointPersisted = checkpointPersistence.ok;
+  if (!checkpointPersistence.ok) {
+    result.ok = false;
+    result.statusCode = 207;
+    result.checkpointPersistenceError = checkpointPersistence.error || "checkpoint persistence failed";
+    result.message = `${result.message} 本地 PDF 已保留，但断点记录或 PDF 归档保存失败，请勿清理下载目录并重试续跑。`;
+  }
   return result;
 }
 
@@ -370,7 +399,7 @@ export async function openPackingListAutoDownloadBrowserSession(options) {
     });
     await page.goto(homeUrl, {
       waitUntil: "domcontentloaded",
-      timeout: config.navigationTimeoutMs,
+      timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, PACKING_MANIFEST_BOOTSTRAP_NAVIGATION_WAIT_MS),
     });
     await waitForPageSettled(page, config);
     await showPackingListAutomationBadge(page, "正在确认 Infor Nexus 登录状态", {
@@ -390,7 +419,7 @@ export async function openPackingListAutoDownloadBrowserSession(options) {
       authMethod = "browser-login-fallback";
       await page.goto(config.loginUrl || `${loginOrigin}/`, {
         waitUntil: "domcontentloaded",
-        timeout: config.navigationTimeoutMs,
+        timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, PACKING_MANIFEST_BOOTSTRAP_NAVIGATION_WAIT_MS),
       });
       await showPackingListAutomationBadge(page, "正在登录 Infor Nexus", {
         phase: "browser-login",
@@ -404,14 +433,17 @@ export async function openPackingListAutoDownloadBrowserSession(options) {
       }
       await page.goto(homeUrl, {
         waitUntil: "domcontentloaded",
-        timeout: config.navigationTimeoutMs,
+        timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, PACKING_MANIFEST_BOOTSTRAP_NAVIGATION_WAIT_MS),
       });
       await waitForPageSettled(page, config);
-      await page.goto(packingManifestUrl, {
-        waitUntil: "domcontentloaded",
-        timeout: config.navigationTimeoutMs,
+      await navigateToPackingManifestWithRetry({
+        activeRun,
+        config,
+        log,
+        page,
+        packingManifestUrl,
+        scope: "post-login",
       });
-      await waitForPageSettled(page, config);
       await showPackingListAutomationBadge(page, "登录完成，正在进入箱单页面", {
         phase: "home-opened",
         totalCount: groups.length,
@@ -431,11 +463,14 @@ export async function openPackingListAutoDownloadBrowserSession(options) {
       currentPoNumbers: groups[0]?.poNumbers?.slice(0, 1) || [],
     });
     if (!isPackingManifestViewUrl(page.url())) {
-      await page.goto(packingManifestUrl, {
-        waitUntil: "domcontentloaded",
-        timeout: config.navigationTimeoutMs,
+      await navigateToPackingManifestWithRetry({
+        activeRun,
+        config,
+        log,
+        page,
+        packingManifestUrl,
+        scope: "initial-query-page",
       });
-      await waitForPageSettled(page, config);
     }
     await showPackingListAutomationBadge(page, "已打开箱单查询页", {
       phase: "packing-manifest",
@@ -451,11 +486,14 @@ export async function openPackingListAutoDownloadBrowserSession(options) {
           await page.waitForTimeout(Math.min(config.postLoginWaitMs, 150)).catch(() => {});
         }
       }
-      await page.goto(packingManifestUrl, {
-        waitUntil: "domcontentloaded",
-        timeout: config.navigationTimeoutMs,
+      await navigateToPackingManifestWithRetry({
+        activeRun,
+        config,
+        log,
+        page,
+        packingManifestUrl,
+        scope: "post-login-reopen",
       });
-      await waitForPageSettled(page, config);
       await showPackingListAutomationBadge(page, "已重新打开箱单查询页", {
         phase: "packing-manifest",
         totalCount: groups.length,
@@ -624,10 +662,12 @@ export async function preparePackingListPoFilterAttempt(options) {
     currentPoNumbers: [poNumber],
   });
   await resetPackingManifestSearchPageAfterFailedAttempt({
+    activeRun,
     attempts,
     config,
     groupIndex,
     groupTotal,
+    log,
     no,
     page,
     packingManifestUrl: session.packingManifestUrl,
@@ -673,7 +713,7 @@ export async function preparePackingListPoFilterAttempt(options) {
   });
 
   let fillResult = null;
-  const maxFilterAttempts = 3;
+  const maxFilterAttempts = 2;
   for (let filterAttempt = 1; filterAttempt <= maxFilterAttempts; filterAttempt += 1) {
     const currentPoInput = filterAttempt === 1
       ? poInput
@@ -702,11 +742,15 @@ export async function preparePackingListPoFilterAttempt(options) {
     if (filterAttempt >= maxFilterAttempts) {
       break;
     }
-    await page.goto(session.packingManifestUrl, {
-      waitUntil: "domcontentloaded",
-      timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, 12000),
+    await navigateToPackingManifestWithRetry({
+      activeRun,
+      config,
+      log,
+      maxAttempts: 1,
+      page,
+      packingManifestUrl: session.packingManifestUrl,
+      scope: "po-filter-reset",
     }).catch(() => null);
-    await waitForPageSettled(page, config);
     await openPackingManifestSearchPage(page, session.packingManifestUrl, config, poNumber);
   }
 
@@ -795,8 +839,8 @@ export async function openPackingListPoSearchResultAttempt(options) {
     session.page = page;
   }
 
-  const preferredResultLinkInfo = fillResult.searchOutcome?.linkInfo || fillResult.responseLinkInfo;
-  let openResult = fillResult.searchOutcome?.notFound
+  const preferredResultLinkInfo = fillResult.responseLinkInfo || fillResult.searchOutcome?.linkInfo;
+  let openResult = !fillResult.responseLinkInfo?.href && fillResult.searchOutcome?.notFound
     ? {
         page,
         linkInfo: null,
@@ -914,6 +958,7 @@ export async function openPackingListPoSearchResultAttempt(options) {
 export async function downloadPackingListPoPdfAttempt(options) {
   const {
     activeRun,
+    approvalQueue = null,
     config,
     downloadDirectory,
     fillResult,
@@ -955,24 +1000,31 @@ export async function downloadPackingListPoPdfAttempt(options) {
     currentPoIndex: poIndex + 1,
     totalPoCount: poNumbers.length,
   });
-  const downloadResult = await downloadPackingManifestPdfForGroup({
-    config,
-    downloadDirectory,
-    detailUrl: linkInfo.href,
-    groupNo: no,
-    linkInfo,
-    page: detailPage,
-    poNumber,
-    progressDetails: {
-      totalCount: groupTotal,
-      completedCount: groupIndex,
-      attemptedCount: poIndex + 1,
-      currentPoIndex: poIndex + 1,
-      totalPoCount: poNumbers.length,
-    },
-  });
-  if (detailPage !== page && !detailPage.isClosed()) {
-    await detailPage.close().catch(() => {});
+  let downloadResult;
+  try {
+    downloadResult = await downloadPackingManifestPdfForGroupWithRetry({
+      approvalQueue,
+      config,
+      downloadDirectory,
+      detailUrl: linkInfo.href,
+      groupNo: no,
+      linkInfo,
+      log,
+      page: detailPage,
+      poNumber,
+      runId: activeRun.runId,
+      progressDetails: {
+        totalCount: groupTotal,
+        completedCount: groupIndex,
+        attemptedCount: poIndex + 1,
+        currentPoIndex: poIndex + 1,
+        totalPoCount: poNumbers.length,
+      },
+    });
+  } finally {
+    if (detailPage !== page && !detailPage.isClosed()) {
+      await detailPage.close().catch(() => {});
+    }
   }
   const attempt = {
     ok: true,
@@ -989,7 +1041,7 @@ export async function downloadPackingListPoPdfAttempt(options) {
     poNumber,
     filePath: downloadResult.filePath,
   });
-  await showPackingListAutomationBadge(detailPage, `NO ${no} 已下载箱单`, {
+  await showPackingListAutomationBadge(page, `NO ${no} 已下载箱单`, {
     phase: "group-downloaded",
     no,
     poNumber,
@@ -1356,7 +1408,7 @@ async function openPackingManifestAndDownloadGroups(options) {
     });
     await page.goto(homeUrl, {
       waitUntil: "domcontentloaded",
-      timeout: config.navigationTimeoutMs,
+      timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, PACKING_MANIFEST_BOOTSTRAP_NAVIGATION_WAIT_MS),
     });
     await waitForPageSettled(page, config);
     await showPackingListAutomationBadge(page, "正在确认 Infor Nexus 登录状态", {
@@ -1376,7 +1428,7 @@ async function openPackingManifestAndDownloadGroups(options) {
       authMethod = "browser-login-fallback";
       await page.goto(config.loginUrl || `${loginOrigin}/`, {
         waitUntil: "domcontentloaded",
-        timeout: config.navigationTimeoutMs,
+        timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, PACKING_MANIFEST_BOOTSTRAP_NAVIGATION_WAIT_MS),
       });
       await showPackingListAutomationBadge(page, "正在登录 Infor Nexus", {
         phase: "browser-login",
@@ -1390,14 +1442,17 @@ async function openPackingManifestAndDownloadGroups(options) {
       }
       await page.goto(homeUrl, {
         waitUntil: "domcontentloaded",
-        timeout: config.navigationTimeoutMs,
+        timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, PACKING_MANIFEST_BOOTSTRAP_NAVIGATION_WAIT_MS),
       });
       await waitForPageSettled(page, config);
-      await page.goto(packingManifestUrl, {
-        waitUntil: "domcontentloaded",
-        timeout: config.navigationTimeoutMs,
+      await navigateToPackingManifestWithRetry({
+        activeRun,
+        config,
+        log,
+        page,
+        packingManifestUrl,
+        scope: "post-login",
       });
-      await waitForPageSettled(page, config);
       await showPackingListAutomationBadge(page, "登录完成，正在进入箱单页面", {
         phase: "home-opened",
         totalCount: groups.length,
@@ -1417,11 +1472,14 @@ async function openPackingManifestAndDownloadGroups(options) {
       currentPoNumbers: groups[0]?.poNumbers?.slice(0, 1) || [],
     });
     if (!isPackingManifestViewUrl(page.url())) {
-      await page.goto(packingManifestUrl, {
-        waitUntil: "domcontentloaded",
-        timeout: config.navigationTimeoutMs,
+      await navigateToPackingManifestWithRetry({
+        activeRun,
+        config,
+        log,
+        page,
+        packingManifestUrl,
+        scope: "initial-query-page",
       });
-      await waitForPageSettled(page, config);
     }
     await showPackingListAutomationBadge(page, "已打开箱单查询页", {
       phase: "packing-manifest",
@@ -1437,11 +1495,14 @@ async function openPackingManifestAndDownloadGroups(options) {
           await page.waitForTimeout(Math.min(config.postLoginWaitMs, 150)).catch(() => {});
         }
       }
-      await page.goto(packingManifestUrl, {
-        waitUntil: "domcontentloaded",
-        timeout: config.navigationTimeoutMs,
+      await navigateToPackingManifestWithRetry({
+        activeRun,
+        config,
+        log,
+        page,
+        packingManifestUrl,
+        scope: "post-login-reopen",
       });
-      await waitForPageSettled(page, config);
       await showPackingListAutomationBadge(page, "已重新打开箱单查询页", {
         phase: "packing-manifest",
         totalCount: groups.length,
@@ -1580,6 +1641,87 @@ async function openPackingManifestAndDownloadGroups(options) {
   }
 }
 
+export async function runPackingManifestWorkerPool(options = {}) {
+  const items = Array.isArray(options.items) ? options.items : [];
+  const maxItemAttempts = Math.max(1, Math.min(3, Number(options.maxItemAttempts) || 1));
+  const workerCount = Math.min(
+    Math.max(1, Number(options.workerCount) || 1),
+    items.length,
+  );
+  const orderedResults = Array.isArray(options.results)
+    ? options.results
+    : new Array(items.length);
+  const workQueue = items.map((item, itemIndex) => ({
+    item,
+    itemAttempt: 1,
+    itemIndex,
+  }));
+  let processedQueueCount = 0;
+
+  const runWorker = async (workerIndex) => {
+    let worker = null;
+    try {
+      worker = await options.createWorker?.({ workerCount, workerIndex });
+      while (true) {
+        const workItem = workQueue.shift();
+        if (!workItem) {
+          break;
+        }
+        const queueIndex = processedQueueCount;
+        processedQueueCount += 1;
+        const previousResult = orderedResults[workItem.itemIndex];
+        const result = await options.processItem({
+          item: workItem.item,
+          itemAttempt: workItem.itemAttempt,
+          itemIndex: workItem.itemIndex,
+          maxItemAttempts,
+          previousResult,
+          queueIndex,
+          requeued: workItem.itemAttempt > 1,
+          worker,
+          workerCount,
+          workerIndex,
+        });
+        orderedResults[workItem.itemIndex] = result;
+        const shouldRetry = workItem.itemAttempt < maxItemAttempts
+          && Boolean(await options.shouldRetryItem?.({
+            item: workItem.item,
+            itemAttempt: workItem.itemAttempt,
+            itemIndex: workItem.itemIndex,
+            maxItemAttempts,
+            result,
+            worker,
+            workerCount,
+            workerIndex,
+          }));
+        if (shouldRetry) {
+          await options.onItemRetry?.({
+            item: workItem.item,
+            itemAttempt: workItem.itemAttempt,
+            itemIndex: workItem.itemIndex,
+            maxItemAttempts,
+            nextItemAttempt: workItem.itemAttempt + 1,
+            result,
+            worker,
+            workerCount,
+            workerIndex,
+          });
+          workQueue.push({
+            item: workItem.item,
+            itemAttempt: workItem.itemAttempt + 1,
+            itemIndex: workItem.itemIndex,
+          });
+        }
+      }
+    } finally {
+      await options.disposeWorker?.({ worker, workerCount, workerIndex });
+    }
+  };
+
+  await Promise.all(Array.from({ length: workerCount }, (_item, index) => runWorker(index)));
+  return orderedResults.filter((item) => item !== undefined);
+}
+
 async function processPackingManifestGroupsWithConcurrency(options) {
   const {
     activeRun,
@@ -1599,7 +1741,6 @@ async function processPackingManifestGroupsWithConcurrency(options) {
   const orderedResults = new Array(groups.length);
   const activeWorkers = new Map();
   const approvalQueue = createPackingManifestApprovalQueue();
-  let nextGroupIndex = 0;
   let persistQueue = Promise.resolve();
 
   const getCompletedResults = () => orderedResults.filter(Boolean);
@@ -1719,19 +1860,26 @@ async function processPackingManifestGroupsWithConcurrency(options) {
     return persistQueue;
   };
 
-  const runWorker = async (workerIndex) => {
-    const workerPageRef = { current: null };
-    try {
+  await runPackingManifestWorkerPool({
+    items: groups,
+    maxItemAttempts: PACKING_MANIFEST_GROUP_MAX_ATTEMPTS,
+    workerCount,
+    results: orderedResults,
+    createWorker: async ({ workerIndex }) => {
+      const workerPageRef = { current: null };
       workerPageRef.current = await preparePackingManifestPage(
         await context.newPage(),
         config,
         `箱单下载 worker ${workerIndex + 1}/${workerCount} 已启动`,
       );
-      await workerPageRef.current.goto(packingManifestUrl, {
-        waitUntil: "domcontentloaded",
-        timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, 15000),
+      await navigateToPackingManifestWithRetry({
+        activeRun,
+        config,
+        log,
+        page: workerPageRef.current,
+        packingManifestUrl,
+        scope: `worker-${workerIndex + 1}`,
       });
-      await waitForPageSettled(workerPageRef.current, config);
       await warmUpPackingManifestSearchReady({
         activeRun,
         config,
@@ -1740,27 +1888,31 @@ async function processPackingManifestGroupsWithConcurrency(options) {
         page: workerPageRef.current,
         scope: `worker-${workerIndex + 1}`,
       });
+      return workerPageRef;
+    },
+    processItem: async ({
+      item: group,
+      itemAttempt,
+      itemIndex: groupIndex,
+      maxItemAttempts,
+      previousResult,
+      worker: workerPageRef,
+      workerIndex,
+    }) => {
+      activeWorkers.set(workerIndex, { no: group?.no || `#${groupIndex + 1}`, poNumber: "" });
+      reportProgress({
+        message: `箱单下载并发 ${workerCount} 路执行中，worker ${workerIndex + 1} 正在处理 NO ${group?.no || groupIndex + 1}（整单第 ${itemAttempt}/${maxItemAttempts} 次）。`,
+      });
+      const progressScope = createProgressScope(workerIndex);
+      await progressScope.broadcast(`worker ${workerIndex + 1} 正在处理 NO ${group?.no || groupIndex + 1}（第 ${itemAttempt}/${maxItemAttempts} 次）`, {
+        phase: itemAttempt > 1 ? "worker-group-retry" : "worker-group-start",
+        no: group?.no || "",
+        totalCount: groups.length,
+      });
 
-      while (true) {
-        const groupIndex = nextGroupIndex;
-        nextGroupIndex += 1;
-        if (groupIndex >= groups.length) {
-          break;
-        }
-
-        const group = groups[groupIndex];
-        activeWorkers.set(workerIndex, { no: group?.no || `#${groupIndex + 1}`, poNumber: "" });
-        reportProgress({
-          message: `箱单下载并发 ${workerCount} 路执行中，worker ${workerIndex + 1} 正在处理 NO ${group?.no || groupIndex + 1}。`,
-        });
-        const progressScope = createProgressScope(workerIndex);
-        await progressScope.broadcast(`worker ${workerIndex + 1} 正在处理 NO ${group?.no || groupIndex + 1}`, {
-          phase: "worker-group-start",
-          no: group?.no || "",
-          totalCount: groups.length,
-        });
-
-        const result = await processPackingManifestGroup({
+      let rawResult;
+      try {
+        rawResult = await processPackingManifestGroup({
           activeRun,
           approvalQueue,
           config,
@@ -1775,19 +1927,70 @@ async function processPackingManifestGroupsWithConcurrency(options) {
           packingManifestUrl,
           progressScope,
         });
-        orderedResults[groupIndex] = result;
-        activeWorkers.delete(workerIndex);
-        await persistCompletedResult(result);
+      } catch (error) {
+        rawResult = {
+          ok: false,
+          no: String(group?.no || ""),
+          poNumbers: Array.isArray(group?.poNumbers) ? group.poNumbers : [],
+          attempts: [],
+          error: error instanceof Error ? error.message : String(error || "Packing List group failed."),
+          step: "group-execution",
+        };
       }
-    } finally {
+      const previousRetryHistory = Array.isArray(previousResult?.queueRetryHistory)
+        ? previousResult.queueRetryHistory
+        : [];
+      const queueRetryHistory = itemAttempt > 1 && previousResult
+        ? [
+            ...previousRetryHistory,
+            {
+              attempt: Number(previousResult.executionAttempt || itemAttempt - 1),
+              error: previousResult.error || "",
+              ok: Boolean(previousResult.ok),
+              recordedAt: new Date().toISOString(),
+            },
+          ]
+        : previousRetryHistory;
+      const result = {
+        ...rawResult,
+        executionAttempt: itemAttempt,
+        executionAttemptsAllowed: maxItemAttempts,
+        queueRetryHistory,
+        retriedFromQueue: itemAttempt > 1,
+        retryScheduled: !rawResult?.ok && itemAttempt < maxItemAttempts,
+        retryExhausted: !rawResult?.ok && itemAttempt >= maxItemAttempts,
+      };
+      orderedResults[groupIndex] = result;
       activeWorkers.delete(workerIndex);
-      if (workerPageRef.current && !workerPageRef.current.isClosed()) {
+      await persistCompletedResult(result);
+      return result;
+    },
+    shouldRetryItem: ({ result }) => !result?.ok,
+    onItemRetry: async ({ item: group, itemAttempt, nextItemAttempt, result }) => {
+      log("Packing List NO exhausted internal retries; recorded failure and requeued at the tail.", {
+        runId: activeRun.runId,
+        no: group?.no || "",
+        failedExecutionAttempt: itemAttempt,
+        nextExecutionAttempt: nextItemAttempt,
+        message: result?.error || "",
+      });
+      await broadcastBadge(
+        `NO ${group?.no || ""} 内部重试仍失败，已记录并放回待执行队列（${nextItemAttempt}/${PACKING_MANIFEST_GROUP_MAX_ATTEMPTS}）`,
+        {
+          phase: "group-requeued",
+          no: group?.no || "",
+          totalCount: groups.length,
+          concurrencyCount: workerCount,
+        },
+      );
+    },
+    disposeWorker: async ({ worker: workerPageRef, workerIndex }) => {
+      activeWorkers.delete(workerIndex);
+      if (workerPageRef?.current && !workerPageRef.current.isClosed()) {
         await workerPageRef.current.close().catch(() => {});
       }
-    }
-  };
-
-  await Promise.all(Array.from({ length: workerCount }, (_item, index) => runWorker(index)));
+    },
+  });
   await persistQueue;
   return orderedResults.filter(Boolean);
 }
@@ -1834,7 +2037,9 @@ async function reportPackingManifestGroupBatchProgress(options) {
       ...skippedGroupResults,
       ...groupResults,
     ],
-    status: failedCount > 0 ? "partial" : "running",
+    // A per-group failure is still an in-progress checkpoint. Marking it as
+    // partial here prematurely closes the attempt while other workers run.
+    status: "running",
     message,
   });
   if (page && !page.isClosed()) {
@@ -1938,10 +2143,12 @@ async function processPackingManifestGroup(options) {
         currentPoNumbers: [poNumber],
       });
       await resetPackingManifestSearchPageAfterFailedAttempt({
+        activeRun,
         attempts,
         config,
         groupIndex,
         groupTotal,
+        log,
         no,
         page,
         packingManifestUrl,
@@ -1984,7 +2191,7 @@ async function processPackingManifestGroup(options) {
         currentPoNumbers: [poNumber],
       });
       let fillResult = null;
-      const maxFilterAttempts = 3;
+      const maxFilterAttempts = 2;
       for (let filterAttempt = 1; filterAttempt <= maxFilterAttempts; filterAttempt += 1) {
         const currentPoInput = filterAttempt === 1
           ? poInput
@@ -2013,11 +2220,15 @@ async function processPackingManifestGroup(options) {
         if (filterAttempt >= maxFilterAttempts) {
           break;
         }
-        await page.goto(packingManifestUrl, {
-          waitUntil: "domcontentloaded",
-          timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, 12000),
+        await navigateToPackingManifestWithRetry({
+          activeRun,
+          config,
+          log,
+          maxAttempts: 1,
+          page,
+          packingManifestUrl,
+          scope: "po-filter-reset",
         }).catch(() => null);
-        await waitForPageSettled(page, config);
         await openPackingManifestSearchPage(page, packingManifestUrl, config, poNumber);
       }
       if (isPackingManifestFilterStillPending(fillResult)) {
@@ -2071,8 +2282,8 @@ async function processPackingManifestGroup(options) {
           pageRef,
         });
       }
-      const preferredResultLinkInfo = fillResult.searchOutcome?.linkInfo || fillResult.responseLinkInfo;
-      let openResult = fillResult.searchOutcome?.notFound
+      const preferredResultLinkInfo = fillResult.responseLinkInfo || fillResult.searchOutcome?.linkInfo;
+      let openResult = !fillResult.responseLinkInfo?.href && fillResult.searchOutcome?.notFound
         ? {
             page,
             linkInfo: null,
@@ -2181,14 +2392,17 @@ async function processPackingManifestGroup(options) {
         url: linkInfo.href || "",
         browserUrl: detailPage.url(),
       });
-      const downloadResult = await downloadPackingManifestPdfForGroup({
+      const downloadResult = await downloadPackingManifestPdfForGroupWithRetry({
         approvalQueue,
         config,
         downloadDirectory,
         detailUrl: linkInfo.href,
         groupNo: no,
         linkInfo,
+        log,
         page: detailPage,
+        poNumber,
+        runId: activeRun.runId,
       });
       const attempt = {
         ok: true,
@@ -2326,6 +2540,8 @@ function buildPackingListResumePlan({ checkpoint, groups, mode }) {
   const items = Array.isArray(checkpoint.items)
     ? checkpoint.items.filter((item) => item && typeof item === "object")
     : [];
+  const itemStatusByNo = new Map();
+  const latestResultByNo = new Map();
   const successfulNos = new Set();
   const failedNos = new Set();
 
@@ -2333,17 +2549,34 @@ function buildPackingListResumePlan({ checkpoint, groups, mode }) {
     const no = String(item.no || item.groupKey || "").trim();
     const status = String(item.status || "").trim().toLowerCase();
     if (!no) continue;
-    if (status === "success") successfulNos.add(no);
-    if (["failed", "error", "interrupted"].includes(status)) failedNos.add(no);
+    itemStatusByNo.set(no, status);
   }
   for (const groupResult of previousGroupResults) {
     const no = String(groupResult.no || "").trim();
     if (!no) continue;
-    if (groupResult.ok) successfulNos.add(no);
-    else failedNos.add(no);
+    latestResultByNo.set(no, groupResult);
+  }
+  for (const [no, status] of itemStatusByNo) {
+    if (["failed", "error", "interrupted"].includes(status)) {
+      failedNos.add(no);
+    }
+    if (status === "success" && !latestResultByNo.get(no)?.ok) {
+      // A success marker without its durable group result cannot be safely skipped.
+      // Treat the inconsistent item as failed so both continue and retry-failed modes rerun it.
+      failedNos.add(no);
+    }
+  }
+  for (const [no, groupResult] of latestResultByNo) {
+    if (groupResult.ok && !failedNos.has(no)) {
+      successfulNos.add(no);
+    } else if (!groupResult.ok) {
+      failedNos.add(no);
+      successfulNos.delete(no);
+    }
   }
 
-  const skippedGroupResults = previousGroupResults
+  const skippedGroupResults = groups
+    .map((group) => latestResultByNo.get(String(group?.no || "").trim()))
     .filter((item) => item?.ok && successfulNos.has(String(item.no || "").trim()))
     .map((item) => ({ ...item, resumedFromCheckpoint: true }));
   const runnableGroups = groups.filter((group) => {
@@ -2382,14 +2615,42 @@ function collectPackingListPoNumbers(groups) {
   return values;
 }
 
-async function persistPackingListAutoDownloadCheckpoint(options, input = {}) {
+export async function persistPackingListAutoDownloadCheckpoint(options, input = {}) {
   const checkpointConfig = options?.checkpoint;
   if (!checkpointConfig?.enabled || !checkpointConfig.backendBaseUrl || !checkpointConfig.batchId) {
-    return;
+    return {
+      ok: true,
+      skipped: true,
+      reason: "checkpoint-disabled",
+      writes: 0,
+      retries: 0,
+      pendingCount: 0,
+      persistedPdfCount: 0,
+    };
   }
+  const stateKey = buildPackingListCheckpointPersistenceStateKey(checkpointConfig);
+  const state = getPackingListCheckpointPersistenceState(stateKey);
+  const operation = state.queue.then(() => persistPackingListAutoDownloadCheckpointNow({
+    checkpointConfig,
+    input,
+    options,
+    state,
+    stateKey,
+  }));
+  state.queue = operation.then(() => undefined, () => undefined);
+  return operation;
+}
+
+async function persistPackingListAutoDownloadCheckpointNow({
+  checkpointConfig,
+  input,
+  options,
+  state,
+  stateKey,
+}) {
   const allGroups = Array.isArray(input.allGroups) ? input.allGroups : [];
   const groupResults = Array.isArray(input.groupResults) ? input.groupResults : [];
-  const checkpoint = buildPackingListAutoDownloadCheckpointSnapshot({
+  const fullCheckpoint = buildPackingListAutoDownloadCheckpointSnapshot({
     allGroups,
     groupResults,
     mode: checkpointConfig.mode || options?.resumeMode || "continue",
@@ -2397,34 +2658,356 @@ async function persistPackingListAutoDownloadCheckpoint(options, input = {}) {
     result: input.result || null,
     status: input.status || "running",
   });
-  const payload = {
+  const backendBaseUrl = String(checkpointConfig.backendBaseUrl || "").replace(/\/+$/, "");
+  let url = "";
+  const currentGroupResult = input.groupResult && typeof input.groupResult === "object"
+    ? input.groupResult
+    : null;
+  if (currentGroupResult) {
+    rememberPendingPackingListCheckpointResult(state, currentGroupResult);
+  }
+  if (input.result) {
+    for (const groupResult of groupResults) {
+      if (groupResult?.ok && groupResult?.filePath && !groupResult?.resumedFromCheckpoint) {
+        const pdfKey = buildPackingListCheckpointPdfKey(groupResult);
+        if (!state.persistedPdfKeys.has(pdfKey)) {
+          rememberPendingPackingListCheckpointResult(state, groupResult);
+        }
+      }
+    }
+  }
+
+  const startedWrites = state.writes;
+  const startedRetries = state.retries;
+  try {
+    let parsedBackendBaseUrl;
+    try {
+      parsedBackendBaseUrl = new URL(backendBaseUrl);
+    } catch {
+      throw new Error("Packing List checkpoint 后端地址必须是绝对 HTTP(S) URL。");
+    }
+    if (!["http:", "https:"].includes(parsedBackendBaseUrl.protocol)) {
+      throw new Error("Packing List checkpoint 后端地址必须是绝对 HTTP(S) URL。");
+    }
+    url = `${backendBaseUrl}/api/automation/packing-list-auto-download/batches/${encodeURIComponent(checkpointConfig.batchId)}/checkpoint`;
+
+    for (const [no, pendingGroupResult] of Array.from(state.pendingResults.entries())) {
+      const signature = buildPackingListCheckpointResultSignature(pendingGroupResult);
+      const pdfKey = buildPackingListCheckpointPdfKey(pendingGroupResult);
+      const needsPdf = Boolean(
+        pendingGroupResult?.ok
+          && pendingGroupResult?.filePath
+          && !pendingGroupResult?.resumedFromCheckpoint
+          && !state.persistedPdfKeys.has(pdfKey),
+      );
+      const needsResult = state.persistedResultSignatures.get(no) !== signature;
+      if (!needsPdf && !needsResult) {
+        state.pendingResults.delete(no);
+        continue;
+      }
+
+      const files = needsPdf
+        ? await buildPackingListAutoDownloadCheckpointFiles({ groupResult: pendingGroupResult }, { requirePdf: true })
+        : [];
+      const payload = buildPackingListCheckpointRequestPayload({
+        checkpoint: buildPackingListIncrementalCheckpointSnapshot(fullCheckpoint, pendingGroupResult),
+        checkpointConfig,
+        files,
+        groupResult: pendingGroupResult,
+        input,
+        options,
+        result: null,
+        status: input.result ? "running" : (input.status || "running"),
+      });
+      const responsePayload = await postPackingListCheckpointWithRetry({
+        checkpointConfig,
+        options,
+        payload,
+        state,
+        url,
+      });
+      if (files.length > 0 && (!Array.isArray(responsePayload.storedFiles) || responsePayload.storedFiles.length < files.length)) {
+        const error = new Error(`checkpoint acknowledgement omitted stored PDF for NO ${no}`);
+        error.retryable = true;
+        throw error;
+      }
+      state.persistedResultSignatures.set(no, signature);
+      if (needsPdf) {
+        state.persistedPdfKeys.add(pdfKey);
+      }
+      if (state.pendingResults.get(no) === pendingGroupResult) {
+        state.pendingResults.delete(no);
+      }
+    }
+
+    if (input.result || !currentGroupResult) {
+      const files = await buildPackingListAutoDownloadCheckpointFiles({ result: input.result || null });
+      const payload = buildPackingListCheckpointRequestPayload({
+        checkpoint: fullCheckpoint,
+        checkpointConfig,
+        files,
+        groupResult: null,
+        input,
+        options,
+        result: input.result || null,
+        status: input.status || "running",
+      });
+      const responsePayload = await postPackingListCheckpointWithRetry({
+        checkpointConfig,
+        options,
+        payload,
+        state,
+        url,
+      });
+      verifyPackingListCheckpointSummaryAcknowledgement(responsePayload, fullCheckpoint, input);
+    }
+
+    state.lastError = "";
+    const terminal = Boolean(input.result) && ["success", "partial", "failed"].includes(String(input.status || "").toLowerCase());
+    const result = {
+      ok: true,
+      skipped: false,
+      backendOrigin: readPackingListCheckpointBackendOrigin(checkpointConfig.backendBaseUrl),
+      writes: state.writes - startedWrites,
+      retries: state.retries - startedRetries,
+      totalWrites: state.writes,
+      totalRetries: state.retries,
+      pendingCount: state.pendingResults.size,
+      persistedPdfCount: state.persistedPdfKeys.size,
+    };
+    if (terminal && state.pendingResults.size === 0) {
+      packingListCheckpointPersistenceStates.delete(stateKey);
+    }
+    return result;
+  } catch (error) {
+    state.lastError = error instanceof Error ? error.message : String(error || "checkpoint persistence failed");
+    options?.log?.("Packing List direct checkpoint persistence failed.", {
+      backendOrigin: readPackingListCheckpointBackendOrigin(checkpointConfig.backendBaseUrl),
+      batchId: checkpointConfig.batchId,
+      attemptId: checkpointConfig.attemptId,
+      message: state.lastError,
+      pendingCount: state.pendingResults.size,
+    });
+    return {
+      ok: false,
+      skipped: false,
+      backendOrigin: readPackingListCheckpointBackendOrigin(checkpointConfig.backendBaseUrl),
+      error: state.lastError,
+      writes: state.writes - startedWrites,
+      retries: state.retries - startedRetries,
+      totalWrites: state.writes,
+      totalRetries: state.retries,
+      pendingCount: state.pendingResults.size,
+      persistedPdfCount: state.persistedPdfKeys.size,
+    };
+  }
+}
+
+function buildPackingListCheckpointPersistenceStateKey(checkpointConfig) {
+  return [
+    String(checkpointConfig.backendBaseUrl || "").replace(/\/+$/, ""),
+    String(checkpointConfig.batchId || ""),
+    String(checkpointConfig.attemptId || ""),
+  ].join("|");
+}
+
+function getPackingListCheckpointPersistenceState(stateKey) {
+  let state = packingListCheckpointPersistenceStates.get(stateKey);
+  if (!state) {
+    state = {
+      lastError: "",
+      pendingResults: new Map(),
+      persistedPdfKeys: new Set(),
+      persistedResultSignatures: new Map(),
+      queue: Promise.resolve(),
+      retries: 0,
+      writes: 0,
+    };
+    packingListCheckpointPersistenceStates.set(stateKey, state);
+  }
+  return state;
+}
+
+function rememberPendingPackingListCheckpointResult(state, groupResult) {
+  const no = String(groupResult?.no || "").trim();
+  if (no) {
+    state.pendingResults.set(no, groupResult);
+  }
+}
+
+function buildPackingListCheckpointResultSignature(groupResult) {
+  return JSON.stringify({
+    error: groupResult?.error || "",
+    executionAttempt: Number(groupResult?.executionAttempt || 0),
+    filePath: groupResult?.filePath || "",
+    ok: Boolean(groupResult?.ok),
+    queueRetryHistory: groupResult?.queueRetryHistory || [],
+    retryExhausted: Boolean(groupResult?.retryExhausted),
+    retryScheduled: Boolean(groupResult?.retryScheduled),
+    successfulPoNumber: groupResult?.successfulPoNumber || "",
+  });
+}
+
+function buildPackingListCheckpointPdfKey(groupResult) {
+  return `${String(groupResult?.no || "").trim()}|${String(groupResult?.filePath || "").trim()}`;
+}
+
+function buildPackingListIncrementalCheckpointSnapshot(fullCheckpoint, groupResult) {
+  const no = String(groupResult?.no || "").trim();
+  const snapshot = {
+    ...fullCheckpoint,
+    items: (fullCheckpoint.items || []).filter((item) => String(item?.no || "").trim() === no),
+    groupResults: [groupResult],
+  };
+  delete snapshot.result;
+  return snapshot;
+}
+
+function buildPackingListCheckpointRequestPayload({
+  checkpoint,
+  checkpointConfig,
+  files,
+  groupResult,
+  input,
+  options,
+  result,
+  status,
+}) {
+  return {
     runId: checkpointConfig.runId || options?.activeRun?.runId || "",
     attemptId: checkpointConfig.attemptId || "",
     mode: checkpointConfig.mode || options?.resumeMode || "continue",
-    status: input.status || "running",
+    status,
     message: input.message || input.result?.message || "",
     checkpoint,
-    groupResult: input.groupResult || null,
-    result: input.result || null,
-    files: await buildPackingListAutoDownloadCheckpointFiles(input),
+    groupResult,
+    result,
+    files,
   };
-  const url = `${String(checkpointConfig.backendBaseUrl).replace(/\/+$/, "")}/api/automation/packing-list-auto-download/batches/${encodeURIComponent(checkpointConfig.batchId)}/checkpoint`;
-  try {
-    const response = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-    if (!response.ok) {
-      const text = await response.text().catch(() => "");
-      throw new Error(`checkpoint HTTP ${response.status}: ${text.slice(0, 300)}`);
+}
+
+async function postPackingListCheckpointWithRetry({
+  checkpointConfig,
+  options,
+  payload,
+  state,
+  url,
+}) {
+  const request = checkpointConfig.fetch || options?.checkpointFetch || globalThis.fetch;
+  if (typeof request !== "function") {
+    throw new Error("checkpoint fetch implementation is unavailable");
+  }
+  const configuredAttempts = Number(checkpointConfig.maxAttempts || PACKING_LIST_CHECKPOINT_MAX_ATTEMPTS);
+  const configuredAttemptLimit = Math.max(1, Math.min(
+    5,
+    Number.isFinite(configuredAttempts) ? Math.floor(configuredAttempts) : PACKING_LIST_CHECKPOINT_MAX_ATTEMPTS,
+  ));
+  const maxAttempts = payload.result ? configuredAttemptLimit : Math.min(2, configuredAttemptLimit);
+  const configuredRequestTimeoutMs = Number(checkpointConfig.requestTimeoutMs);
+  const requestTimeoutMs = Number.isFinite(configuredRequestTimeoutMs)
+    ? Math.max(1000, Math.min(10000, configuredRequestTimeoutMs))
+    : PACKING_LIST_CHECKPOINT_REQUEST_WAIT_MS;
+  let lastError = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      const requestResult = await waitForAsyncResult(() => request(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        ...(controller ? { signal: controller.signal } : {}),
+      }), requestTimeoutMs);
+      if (requestResult.timedOut) {
+        controller?.abort();
+        const error = new Error(`checkpoint request timed out after ${requestTimeoutMs}ms`);
+        error.retryable = true;
+        throw error;
+      }
+      if (requestResult.error) {
+        throw requestResult.error;
+      }
+      const response = requestResult.value;
+      const textResult = await waitForAsyncResult(
+        () => response.text(),
+        requestTimeoutMs,
+      );
+      if (textResult.timedOut) {
+        controller?.abort();
+        const error = new Error(`checkpoint acknowledgement timed out after ${requestTimeoutMs}ms`);
+        error.retryable = true;
+        throw error;
+      }
+      if (textResult.error) {
+        throw textResult.error;
+      }
+      const text = String(textResult.value || "");
+      if (!response.ok) {
+        const error = new Error(`checkpoint HTTP ${response.status}: ${text.slice(0, 300)}`);
+        error.statusCode = response.status;
+        error.retryable = response.status === 408 || response.status === 425 || response.status === 429 || response.status >= 500;
+        throw error;
+      }
+      let responsePayload = {};
+      if (text) {
+        try {
+          responsePayload = JSON.parse(text);
+        } catch {
+          throw new Error("checkpoint returned a non-JSON acknowledgement");
+        }
+      }
+      if (responsePayload.ok === false) {
+        throw new Error("checkpoint backend rejected the persistence request");
+      }
+      state.writes += 1;
+      return responsePayload;
+    } catch (error) {
+      lastError = error;
+      const retryable = error?.retryable !== false
+        && ![400, 401, 403, 404, 409, 422].includes(Number(error?.statusCode || 0));
+      if (!retryable || attempt >= maxAttempts) {
+        break;
+      }
+      state.retries += 1;
+      const configuredDelay = Number(checkpointConfig.retryDelayMs);
+      const retryDelayMs = Number.isFinite(configuredDelay)
+        ? Math.max(0, configuredDelay)
+        : PACKING_LIST_CHECKPOINT_RETRY_DELAYS_MS[Math.min(attempt - 1, PACKING_LIST_CHECKPOINT_RETRY_DELAYS_MS.length - 1)];
+      if (retryDelayMs > 0) {
+        await delay(retryDelayMs);
+      }
     }
-  } catch (error) {
-    options?.log?.("Packing List direct checkpoint persistence failed.", {
-      batchId: checkpointConfig.batchId,
-      attemptId: checkpointConfig.attemptId,
-      message: error instanceof Error ? error.message : String(error || ""),
-    });
+  }
+  throw lastError || new Error("checkpoint persistence failed");
+}
+
+function verifyPackingListCheckpointSummaryAcknowledgement(responsePayload, checkpoint, input) {
+  const batch = responsePayload?.batch;
+  if (!batch || typeof batch !== "object") {
+    throw new Error("checkpoint acknowledgement omitted the batch record");
+  }
+  const expectedTotal = Number(checkpoint?.totalCount || 0);
+  const actualTotal = Number(batch.totalCount ?? batch.checkpoint?.totalCount ?? 0);
+  if (expectedTotal > 0 && actualTotal !== expectedTotal) {
+    throw new Error(`checkpoint acknowledgement total mismatch: expected ${expectedTotal}, received ${actualTotal}`);
+  }
+  if (input.result) {
+    const expectedCompleted = Number(checkpoint?.completedCount || 0);
+    const expectedFailed = Number(checkpoint?.failedCount || 0);
+    const actualCompleted = Number(batch.completedCount ?? batch.checkpoint?.completedCount ?? 0);
+    const actualFailed = Number(batch.failedCount ?? batch.checkpoint?.failedCount ?? 0);
+    if (actualCompleted !== expectedCompleted || actualFailed !== expectedFailed) {
+      throw new Error(
+        `checkpoint acknowledgement count mismatch: expected ${expectedCompleted}/${expectedFailed}, received ${actualCompleted}/${actualFailed}`,
+      );
+    }
+  }
+}
+
+function readPackingListCheckpointBackendOrigin(backendBaseUrl) {
+  try {
+    return new URL(String(backendBaseUrl || "")).origin;
+  } catch {
+    return String(backendBaseUrl || "").replace(/\/+$/, "");
   }
 }
 
@@ -2481,17 +3064,25 @@ function buildPackingListAutoDownloadCheckpointSnapshot({
   };
 }
 
-async function buildPackingListAutoDownloadCheckpointFiles(input = {}) {
+async function buildPackingListAutoDownloadCheckpointFiles(input = {}, options = {}) {
   const files = [];
   const groupResult = input.groupResult;
   if (groupResult?.ok && groupResult.filePath) {
-    const content = await readFile(groupResult.filePath).catch(() => null);
+    const content = await readFile(groupResult.filePath).catch((error) => {
+      if (options.requirePdf) {
+        throw new Error(
+          `cannot archive downloaded PDF for NO ${groupResult.no || "unknown"}: ${error instanceof Error ? error.message : String(error || "read failed")}`,
+        );
+      }
+      return null;
+    });
     if (content) {
       files.push({
         fileName: groupResult.fileName || `Packing list ${groupResult.no || "download"}.pdf`,
         fileRole: "packing_list_pdf",
         contentType: "application/pdf",
         contentBase64: content.toString("base64"),
+        idempotencyKey: `packing-list-${String(groupResult.no || "download").trim()}`,
       });
     }
   }
@@ -2502,6 +3093,7 @@ async function buildPackingListAutoDownloadCheckpointFiles(input = {}) {
       fileRole: "result_json",
       contentType: "application/json; charset=utf-8",
       contentBase64: resultContent.toString("base64"),
+      idempotencyKey: "final-result",
     });
   }
   return files;
@@ -2598,10 +3190,12 @@ async function findReusablePackingManifestPage(context) {
 
 async function resetPackingManifestSearchPageAfterFailedAttempt(options) {
   const {
+    activeRun = null,
     attempts = [],
     config,
     groupIndex = 0,
     groupTotal = 0,
+    log = () => {},
     no = "",
     page,
     packingManifestUrl,
@@ -2622,12 +3216,94 @@ async function resetPackingManifestSearchPageAfterFailedAttempt(options) {
     currentPoIndex: poIndex + 1,
     totalPoCount: poNumbers.length,
   });
-  await page.goto(packingManifestUrl, {
-    waitUntil: "domcontentloaded",
-    timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, 12000),
-  }).catch(() => null);
-  await waitForPageSettled(page, config);
+  await navigateToPackingManifestWithRetry({
+    activeRun,
+    config,
+    log,
+    page,
+    packingManifestUrl,
+    scope: "reset-after-failed-po",
+  });
   return true;
+}
+
+export async function navigateToPackingManifestWithRetry(options) {
+  const {
+    config = {},
+    log = () => {},
+    maxAttempts = 2,
+    page,
+    packingManifestUrl,
+    scope = "packing-manifest",
+    sleep = delay,
+  } = options;
+  const attemptLimit = Math.max(1, Math.min(3, Number(maxAttempts) || 2));
+  const configuredAttemptTimeoutMs = Number(config.packingManifestNavigationAttemptTimeoutMs);
+  const timeoutMs = Number.isFinite(configuredAttemptTimeoutMs)
+    ? Math.max(2500, Math.min(10000, configuredAttemptTimeoutMs))
+    : 6000;
+  let lastError = null;
+
+  for (let attempt = 1; attempt <= attemptLimit; attempt += 1) {
+    try {
+      await page.goto(packingManifestUrl, {
+        waitUntil: "domcontentloaded",
+        timeout: timeoutMs,
+      });
+      await waitForPageSettled(page, config);
+      if (await isBrowserLoginPage(page)) {
+        throw new Error("Infor Nexus login session expired while opening PackingManifestView.jsp.");
+      }
+      return {
+        attempts: attempt,
+        recoveredAfterTimeout: false,
+        url: page.url(),
+      };
+    } catch (error) {
+      lastError = error;
+      const message = error instanceof Error ? error.message : String(error || "");
+      if (page?.isClosed?.()) {
+        throw error;
+      }
+
+      // Infor Nexus sometimes keeps loading secondary resources after the
+      // document and PO filter are already usable. A Playwright navigation
+      // timeout in that state is not a business failure.
+      if (isPackingManifestViewUrl(page.url()) && !(await isBrowserLoginPage(page))) {
+        if (await hasReadyPackingManifestPoInput(page).catch(() => false)) {
+          log("Packing List navigation timed out after the query page became ready; continuing.", {
+            attempt,
+            runId: options.activeRun?.runId || "",
+            scope,
+            url: page.url(),
+          });
+          return {
+            attempts: attempt,
+            recoveredAfterTimeout: true,
+            url: page.url(),
+          };
+        }
+      }
+
+      if (isPackingManifestSessionExpiredError(message)) {
+        throw error;
+      }
+      if (attempt >= attemptLimit) {
+        break;
+      }
+      log("Packing List query-page navigation failed; retrying.", {
+        attempt,
+        maxAttempts: attemptLimit,
+        message,
+        runId: options.activeRun?.runId || "",
+        scope,
+        url: page.url(),
+      });
+      await sleep(Math.min(900, 250 * attempt));
+    }
+  }
+
+  throw lastError || new Error("PackingManifestView.jsp navigation failed.");
 }
 
 async function openPackingManifestSearchPage(page, packingManifestUrl, config, poNumber = "") {
@@ -2656,21 +3332,21 @@ async function openPackingManifestSearchPage(page, packingManifestUrl, config, p
     await showPackingListAutomationBadge(page, "箱单筛选面板未就绪，快速重新进入查询页", {
       phase: "open-packing-manifest",
     });
+    await navigateToPackingManifestWithRetry({
+      config,
+      page,
+      packingManifestUrl,
+      scope: "filter-panel-not-ready",
+    });
     return;
   }
 
-  const beforeUrl = page.url();
-  await page.goto(packingManifestUrl, {
-    waitUntil: "domcontentloaded",
-    timeout: Math.min(config.navigationTimeoutMs, 15000),
-  }).catch((error) => {
-    const message = error instanceof Error ? error.message : String(error || "");
-    if (!page.isClosed() && isPackingManifestResultsUrl(page.url() || beforeUrl) && isRecoverableNavigationError(message)) {
-      return;
-    }
-    throw error;
+  await navigateToPackingManifestWithRetry({
+    config,
+    page,
+    packingManifestUrl,
+    scope: "po-search-page",
   });
-  await waitForPageSettled(page, config);
   await showPackingListAutomationBadge(page, "箱单查询页已就绪", {
     phase: "packing-manifest-ready",
   });
@@ -2693,11 +3369,12 @@ async function ensurePackingManifestSearchReady(page, packingManifestUrl, config
     if (isPackingManifestViewUrl(page.url()) && !(await isBrowserLoginPage(page))) {
       continue;
     }
-    await page.goto(packingManifestUrl, {
-      waitUntil: "domcontentloaded",
-      timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, 12000),
+    await navigateToPackingManifestWithRetry({
+      config,
+      page,
+      packingManifestUrl,
+      scope: "po-search-ready-retry",
     });
-    await waitForPageSettled(page, config);
   }
   await resolvePackingManifestPoInput(page, config);
   return true;
@@ -3040,6 +3717,11 @@ async function clickExactPackingManifestResultAnchor(page, linkInfo, config) {
 }
 
 async function extractPackingManifestResultLinkInfoFromResponse(response, baseUrl, poNumber = "") {
+  const outcome = await extractPackingManifestSearchOutcomeFromResponse(response, baseUrl, poNumber);
+  return outcome?.linkInfo || null;
+}
+
+export async function extractPackingManifestSearchOutcomeFromResponse(response, baseUrl, poNumber = "") {
   if (!response) return null;
   const variants = await readResponseTextVariants(response);
   const expectedPo = String(poNumber || "").trim();
@@ -3047,11 +3729,24 @@ async function extractPackingManifestResultLinkInfoFromResponse(response, baseUr
     const linkInfo = extractPackingManifestResultLinkInfoFromText(text, baseUrl, expectedPo);
     if (linkInfo?.href) {
       return {
-        ...linkInfo,
-        source: "flex-view-response",
-        flexViewResponseUrl: response.url?.() || "",
+        linkInfo: {
+          ...linkInfo,
+          source: "flex-view-response",
+          flexViewResponseUrl: response.url?.() || "",
+        },
+        resultFreshnessSource: "flex-view-response",
       };
     }
+  }
+  const noResults = variants.some((text) => /\bNo\s+Results\b/i.test(htmlDecode(String(text || ""))));
+  if (noResults) {
+    return {
+      notFound: true,
+      poNumber: expectedPo,
+      reason: "no-results-flex-view-response",
+      resultFreshnessSource: "flex-view-response",
+      source: "no-results-flex-view-response",
+    };
   }
   return null;
 }
@@ -3065,7 +3760,17 @@ async function readResponseTextVariants(response) {
     }
   };
 
-  const buffer = Buffer.from(await response.body());
+  const bodyResult = await waitForAsyncResult(
+    () => response.body(),
+    PACKING_MANIFEST_RESPONSE_BODY_WAIT_MS,
+  );
+  if (bodyResult.timedOut) {
+    return variants;
+  }
+  if (bodyResult.error) {
+    throw bodyResult.error;
+  }
+  const buffer = Buffer.from(bodyResult.value || []);
   push(buffer.toString("utf8"));
   for (const inflate of [inflateSync, unzipSync]) {
     try {
@@ -3103,13 +3808,17 @@ function extractPackingManifestResultLinkInfoFromText(text, baseUrl, poNumber = 
   return null;
 }
 
-function choosePreferredPackingManifestResponseCandidate(text, candidates, poNumber = "") {
+export function choosePreferredPackingManifestResponseCandidate(text, candidates, poNumber = "") {
   const list = Array.from(candidates || []).filter(Boolean);
-  const pendingCandidate = list.find((candidate) => packingManifestCandidateHasStatus(text, candidate, "Pending"));
+  const expectedPo = String(poNumber || "").trim();
+  const matchingCandidates = expectedPo
+    ? list.filter((candidate) => packingManifestCandidateMatchesPo(text, candidate, expectedPo))
+    : list;
+  const pendingCandidate = matchingCandidates.find((candidate) => packingManifestCandidateHasStatus(text, candidate, "Pending"));
   if (pendingCandidate) {
     return pendingCandidate;
   }
-  return list.find((candidate) => packingManifestCandidateMatchesPo(text, candidate, poNumber)) || "";
+  return matchingCandidates[0] || "";
 }
 
 function findPackingManifestPageResolverHref(text) {
@@ -3330,9 +4039,8 @@ async function readPackingManifestSearchOutcome(root, poNumber = "") {
         const rowText = normalizeText(row.textContent || row.innerText);
         const cells = Array.from(row.cells || row.querySelectorAll("td"));
         const status = statusIndex >= 0 ? normalizeText(cells[statusIndex]?.textContent) : "";
-        const pending = isPendingStatus(status);
         const rowMatchesPo = !normalizedPo || rowText.includes(normalizedPo);
-        if (!rowMatchesPo && !(pending && hasCurrentPoInPage)) {
+        if (!rowMatchesPo) {
           return;
         }
         const linkInfo = readLinkInfoFromRow(row, status, rowIndex, isPendingStatus(status)
@@ -3341,7 +4049,7 @@ async function readPackingManifestSearchOutcome(root, poNumber = "") {
         if (linkInfo?.href) {
           candidates.push({
             linkInfo,
-            pending,
+            pending: isPendingStatus(status),
           });
         }
       });
@@ -3609,7 +4317,9 @@ async function openPackingManifestDetail(page, resultLink, config, linkInfo = nu
     const beforeUrl = page.url();
     const detailUrl = new URL(href, beforeUrl).toString();
     await forceNavigatePackingManifestDocumentLink(page, resultLink, detailUrl, config);
-    await page.waitForLoadState("domcontentloaded", { timeout: config.navigationTimeoutMs }).catch(() => {});
+    await page.waitForLoadState("domcontentloaded", {
+      timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, PACKING_MANIFEST_DETAIL_NAVIGATION_WAIT_MS),
+    }).catch(() => {});
     await waitForPageSettled(page, config);
 
     if (await isStillOnPackingManifestResultsPage(page, beforeUrl)) {
@@ -3623,12 +4333,17 @@ async function openPackingManifestDetail(page, resultLink, config, linkInfo = nu
 
   const popupPromise = page.waitForEvent("popup", { timeout: 3000 }).catch(() => null);
   await Promise.all([
-    page.waitForNavigation({ waitUntil: "domcontentloaded", timeout: config.navigationTimeoutMs }).catch(() => null),
+    page.waitForNavigation({
+      waitUntil: "domcontentloaded",
+      timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, PACKING_MANIFEST_DETAIL_NAVIGATION_WAIT_MS),
+    }).catch(() => null),
     clickResultLinkWithFallback(resultLink, config),
   ]);
   const popup = await popupPromise;
   const detailPage = popup || page;
-  await detailPage.waitForLoadState("domcontentloaded", { timeout: config.navigationTimeoutMs }).catch(() => {});
+  await detailPage.waitForLoadState("domcontentloaded", {
+    timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, PACKING_MANIFEST_DETAIL_NAVIGATION_WAIT_MS),
+  }).catch(() => {});
   await waitForPageSettled(detailPage, config);
   if (await isBrowserLoginPage(detailPage)) {
     throw new Error("Infor Nexus 登录会话已失效：打开箱单详情时返回登录页。");
@@ -3653,10 +4368,12 @@ async function openPackingManifestDetailByUrl(page, linkInfo, config) {
   if (isPackingManifestResultsUrl(page.url())) {
     await page.goto(detailUrl, {
       waitUntil: "domcontentloaded",
-      timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, 8000),
+      timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, PACKING_MANIFEST_DETAIL_NAVIGATION_WAIT_MS),
     });
   }
-  await page.waitForLoadState("domcontentloaded", { timeout: config.navigationTimeoutMs }).catch(() => {});
+  await page.waitForLoadState("domcontentloaded", {
+    timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, PACKING_MANIFEST_DETAIL_NAVIGATION_WAIT_MS),
+  }).catch(() => {});
   await waitForPageSettled(page, config);
   if (await isStillOnPackingManifestResultsPage(page, beforeUrl)) {
     throw new Error(`PackingManifest detail link stayed on results page: ${linkInfo?.text || href} -> ${detailUrl}`);
@@ -3701,7 +4418,7 @@ async function forceNavigatePackingManifestDocumentLink(page, resultLink, detail
 
   await page.goto(openedUrl || detailUrl, {
     waitUntil: "domcontentloaded",
-    timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, 8000),
+    timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, PACKING_MANIFEST_DETAIL_NAVIGATION_WAIT_MS),
   });
   await page.waitForURL((url) => !isPackingManifestResultsUrl(url.toString()), {
     timeout: quickTimeout,
@@ -3827,6 +4544,136 @@ function isPackingManifestSessionExpiredError(message) {
     .test(String(message || ""));
 }
 
+export function isRetryablePackingManifestDownloadError(error) {
+  const message = error instanceof Error ? error.message : String(error || "");
+  if (!message || isPackingManifestSessionExpiredError(message)) {
+    return false;
+  }
+  if (/page.*closed|browser.*closed|context.*closed|Target page.*closed/i.test(message)) {
+    return false;
+  }
+  if (/\b(?:401|403)\b|forbidden|permission\s+denied|not\s+authori[sz]ed|access\s+denied|无权限|权限不足/i.test(message)) {
+    return false;
+  }
+  return isRetryableInforNexusError(error)
+    || /approval-|Approve|View PDF|PackingManifest detail page|result.*not.*ready|PDF.*(?:response|download|address|url|timed?\s*out|not.*ready|响应|下载|地址|超时|未就绪)|(?:response|download|address|url|timed?\s*out).*(?:PDF)|不是有效\s*PDF|PDF\s*返回内容不是/i.test(message);
+}
+
+export async function runPackingManifestDownloadWithRetry(operation, options = {}) {
+  if (typeof operation !== "function") {
+    throw new TypeError("Packing Manifest retry operation must be a function.");
+  }
+  const maxAttempts = Math.max(1, Number(options.maxAttempts) || PACKING_MANIFEST_DOWNLOAD_MAX_ATTEMPTS);
+  const isRetryable = typeof options.isRetryable === "function"
+    ? options.isRetryable
+    : isRetryablePackingManifestDownloadError;
+  const sleep = typeof options.sleep === "function" ? options.sleep : delay;
+  let lastError = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const value = await operation({ attempt, lastError });
+      return {
+        value,
+        attemptCount: attempt,
+        retried: attempt > 1,
+        previousError: attempt > 1
+          ? (lastError instanceof Error ? lastError.message : String(lastError || ""))
+          : "",
+      };
+    } catch (error) {
+      lastError = error;
+      if (attempt >= maxAttempts || !isRetryable(error)) {
+        throw error;
+      }
+      await options.onRetry?.({
+        attempt,
+        error,
+        nextAttempt: attempt + 1,
+      });
+      const retryDelayMs = typeof options.retryDelayMs === "function"
+        ? options.retryDelayMs(attempt)
+        : options.retryDelayMs ?? (400 * attempt);
+      await sleep(Math.max(0, Number(retryDelayMs) || 0));
+    }
+  }
+  throw lastError || new Error("Packing List PDF download retry exhausted without an error.");
+}
+
+async function downloadPackingManifestPdfForGroupWithRetry(options) {
+  const retryResult = await runPackingManifestDownloadWithRetry(
+    () => downloadPackingManifestPdfForGroup(options),
+    {
+      maxAttempts: PACKING_MANIFEST_DOWNLOAD_MAX_ATTEMPTS,
+      isRetryable: isRetryablePackingManifestDownloadError,
+      onRetry: async ({ attempt, error, nextAttempt }) => {
+        options?.log?.("Packing List detail approval/PDF step hit a transient error; retrying the same PO once.", {
+          runId: options?.runId || "",
+          no: options?.groupNo || "",
+          poNumber: options?.poNumber || "",
+          failedAttempt: attempt,
+          nextAttempt,
+          message: error instanceof Error ? error.message : String(error || ""),
+        });
+        if (options?.detailUrl && options?.page && !options.page.isClosed?.()) {
+          try {
+            const retryUrl = new URL(options.detailUrl, options.page.url()).toString();
+            await options.page.goto(retryUrl, {
+              waitUntil: "domcontentloaded",
+              timeout: Math.min(
+                Number(options?.config?.navigationTimeoutMs) || 30000,
+                PACKING_MANIFEST_DETAIL_NAVIGATION_WAIT_MS,
+              ),
+            }).catch(() => null);
+            await options.page.waitForTimeout(80).catch(() => {});
+          } catch {
+            // The retry itself will surface a definitive error if the page cannot recover.
+          }
+        }
+      },
+    },
+  );
+  return {
+    ...retryResult.value,
+    downloadAttemptCount: retryResult.attemptCount,
+    downloadRetried: retryResult.retried,
+    downloadPreviousError: retryResult.previousError,
+  };
+}
+
+export async function resolvePackingManifestApproval(options = {}) {
+  const {
+    approvalQueue = null,
+    config = {},
+    detectAlreadyApproved = detectStablePackingManifestAlreadyApproved,
+    ensureApproval = ensurePackingManifestApproval,
+    now = Date.now,
+    page,
+  } = options;
+  const approvalStartedAt = now();
+  const alreadyApprovedState = await detectAlreadyApproved(page);
+  let approvalResult = alreadyApprovedState.alreadyApproved
+    ? {
+      approved: true,
+      clicked: false,
+      alreadyApproved: true,
+      attempts: 0,
+      okClicked: false,
+      okRequired: false,
+      okSource: alreadyApprovedState.source,
+      source: alreadyApprovedState.source || "already-approved",
+    }
+    : null;
+  if (!approvalResult) {
+    approvalResult = approvalQueue?.runExclusive
+      ? await approvalQueue.runExclusive(() => ensureApproval(page, config))
+      : await ensureApproval(page, config);
+  }
+  return {
+    ...approvalResult,
+    approvalDurationMs: Math.max(0, now() - approvalStartedAt),
+  };
+}
+
 async function downloadPackingManifestPdfForGroup(options) {
   const {
     approvalQueue = null,
@@ -3844,11 +4691,40 @@ async function downloadPackingManifestPdfForGroup(options) {
   let downloadPage = page;
   let context = downloadPage.context();
   let popup = null;
+  let closePopupWhenObserved = false;
   const absoluteDetailUrl = detailUrl
     ? new URL(detailUrl, downloadPage.url()).toString()
     : "";
 
   try {
+
+  if (
+    absoluteDetailUrl
+    && isPackingManifestResultsUrl(downloadPage.url())
+    && String(linkInfo?.preferredStatus || "").toLowerCase() !== "pending"
+  ) {
+    const requestStartedAt = Date.now();
+    const approvedRequestResult = await downloadApprovedPackingManifestPdfByDetailRequest({
+      context,
+      detailUrl: absoluteDetailUrl,
+      fileName,
+      filePath,
+      linkInfo,
+      referer: downloadPage.url(),
+    });
+    if (approvedRequestResult) {
+      return withPackingManifestApprovalInfo(approvedRequestResult, {
+        approved: true,
+        alreadyApproved: true,
+        attempts: 0,
+        clicked: false,
+        okClicked: false,
+        okRequired: false,
+        source: "approved-detail-request",
+        approvalDurationMs: Math.max(0, Date.now() - requestStartedAt),
+      });
+    }
+  }
 
   if (absoluteDetailUrl && isPackingManifestResultsUrl(downloadPage.url())) {
     downloadPage = await openPackingManifestDetailByUrl(downloadPage, {
@@ -3863,9 +4739,11 @@ async function downloadPackingManifestPdfForGroup(options) {
     throw new Error(`PackingManifest detail page was not opened; refusing to look for View PDF on the results page: ${absoluteDetailUrl || "missing detail url"}`);
   }
 
-  const approvalResult = approvalQueue?.runExclusive
-    ? await approvalQueue.runExclusive(() => ensurePackingManifestApproval(downloadPage, config))
-    : await ensurePackingManifestApproval(downloadPage, config);
+  const approvalResult = await resolvePackingManifestApproval({
+    approvalQueue,
+    config,
+    page: downloadPage,
+  });
   if (!approvalResult.approved) {
     throw new Error(`箱单详情页未完成可验证的 Approve，已停止下载 PDF。原因：${approvalResult.source || "approval-not-verified"}`);
   }
@@ -3900,57 +4778,89 @@ async function downloadPackingManifestPdfForGroup(options) {
     }
   }
 
-  const pdfResponsePromise = context.waitForEvent("response", (response) => (
+  const mainPdfResponsePromise = downloadPage.waitForResponse((response) => (
     isLikelyPackingManifestPdfResponse(response)
   ), {
-    timeout: Math.min(PACKING_MANIFEST_PDF_WAIT_MS, 8000),
+    timeout: Math.min(PACKING_MANIFEST_PDF_WAIT_MS, 6000),
   }).catch(() => null);
   const mainDownloadPromise = downloadPage.waitForEvent("download", {
-    timeout: Math.min(PACKING_MANIFEST_PDF_WAIT_MS, 8000),
+    timeout: Math.min(PACKING_MANIFEST_PDF_WAIT_MS, 6000),
   }).catch(() => null);
 
   const viewPdfItem = await openPackingManifestViewPdfMenuItem(downloadPage, config);
-  const popupPromise = downloadPage.waitForEvent("popup", { timeout: 8000 }).catch(() => null);
-  await viewPdfItem.click({ timeout: Math.min(config.navigationTimeoutMs, 8000) });
-  popup = await popupPromise;
-  if (popup) {
-    await popup.waitForLoadState("domcontentloaded", { timeout: config.navigationTimeoutMs }).catch(() => {});
-  }
-  const popupDownloadPromise = popup
-    ? popup.waitForEvent("download", { timeout: PACKING_MANIFEST_PDF_WAIT_MS }).catch(() => null)
-    : Promise.resolve(null);
-
-  const earlyDownload = await Promise.race([
-    mainDownloadPromise,
-    popupDownloadPromise,
-    delay(3000).then(() => null),
+  const popupPromise = downloadPage.waitForEvent("popup", { timeout: 6000 })
+    .then((candidate) => {
+      if (candidate) {
+        popup = candidate;
+        if (closePopupWhenObserved && !candidate.isClosed?.()) {
+          candidate.close().catch(() => {});
+        }
+      }
+      return candidate;
+    })
+    .catch(() => null);
+  const popupDownloadPromise = popupPromise.then((candidate) => (
+    candidate
+      ? candidate.waitForEvent("download", { timeout: 6000 }).catch(() => null)
+      : null
+  ));
+  const popupPdfResponsePromise = popupPromise.then((candidate) => (
+    candidate
+      ? candidate.waitForResponse((response) => isLikelyPackingManifestPdfResponse(response), {
+        timeout: Math.min(PACKING_MANIFEST_PDF_WAIT_MS, 6000),
+      }).catch(() => null)
+      : null
+  ));
+  await viewPdfItem.click({ timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, 4000) });
+  popup = await Promise.race([
+    popupPromise,
+    delay(PACKING_MANIFEST_POPUP_FAST_WAIT_MS).then(() => null),
   ]);
-  if (earlyDownload) {
+  if (popup) {
+    await popup.waitForLoadState("domcontentloaded", {
+      timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, 5000),
+    }).catch(() => {});
+  }
+
+  const neverCaptured = new Promise(() => {});
+  const captureWhenPresent = (promise, kind) => promise.then((value) => (
+    value ? { kind, value } : neverCaptured
+  ));
+  const capturedPdf = await Promise.race([
+    captureWhenPresent(mainDownloadPromise, "download"),
+    captureWhenPresent(popupDownloadPromise, "download"),
+    captureWhenPresent(mainPdfResponsePromise, "response"),
+    captureWhenPresent(popupPdfResponsePromise, "response"),
+    delay(6000).then(() => null),
+  ]);
+  if (capturedPdf?.kind === "download") {
     return withPackingManifestApprovalInfo(
-      await saveDownloadAs(earlyDownload, filePath, fileName, "playwright-download"),
+      await saveDownloadAs(capturedPdf.value, filePath, fileName, "playwright-download"),
       approvalResult,
     );
   }
 
-  const response = await Promise.race([
-    pdfResponsePromise,
-    delay(3000).then(() => null),
-  ]);
-  if (response) {
+  if (capturedPdf?.kind === "response") {
     const responseResult = await trySavePackingManifestPdfResponse({
       context,
       fileName,
       filePath,
-      response,
+      response: capturedPdf.value,
     });
     if (responseResult) {
       return withPackingManifestApprovalInfo(responseResult, approvalResult);
     }
   }
 
+  if (!popup) {
+    popup = await Promise.race([
+      popupPromise,
+      delay(80).then(() => null),
+    ]);
+  }
   const pdfViewerPage = popup || downloadPage;
   if (pdfViewerPage) {
-    await waitForPdfViewerSurface(pdfViewerPage, 5000);
+    await waitForPdfViewerSurface(pdfViewerPage, 2000);
     const viewerDownload = await triggerPdfViewerSaveDownload(pdfViewerPage, config);
     if (viewerDownload) {
       return withPackingManifestApprovalInfo(
@@ -3959,7 +4869,7 @@ async function downloadPackingManifestPdfForGroup(options) {
       );
     }
 
-    const embedSrc = await findPdfEmbedSource(pdfViewerPage, 8000);
+    const embedSrc = await findPdfEmbedSource(pdfViewerPage, 2000);
     if (embedSrc && embedSrc !== "about:blank") {
       const pdfUrl = new URL(embedSrc, pdfViewerPage.url()).toString();
       const fetchResult = await fetchAndSavePackingManifestPdfUrl({
@@ -3977,6 +4887,7 @@ async function downloadPackingManifestPdfForGroup(options) {
 
   throw new Error("已点击 View PDF，但未能捕获 PDF 下载、PDF 响应或可保存的 PDF 地址。");
   } finally {
+    closePopupWhenObserved = true;
     if (popup && popup !== downloadPage && !popup.isClosed?.()) {
       await popup.close().catch(() => {});
     }
@@ -3984,7 +4895,9 @@ async function downloadPackingManifestPdfForGroup(options) {
 }
 
 async function ensurePackingManifestApproval(page, config) {
-  const maxAttempts = 3;
+  const maxAttempts = 2;
+  const approvalDeadline = Date.now() + PACKING_MANIFEST_APPROVAL_TOTAL_WAIT_MS;
+  const remainingApprovalMs = () => Math.max(0, approvalDeadline - Date.now());
   let lastResult = {
     approved: false,
     clicked: false,
@@ -3993,12 +4906,12 @@ async function ensurePackingManifestApproval(page, config) {
   let approveClickedOnce = false;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const beforeState = await detectPackingManifestApprovalCompletedWithoutOk(page);
-    if (beforeState.approvedStatusVisible) {
+    const beforeState = await detectStablePackingManifestAlreadyApproved(page);
+    if (beforeState.alreadyApproved) {
       return {
         approved: true,
-        clicked: false,
-        alreadyApproved: true,
+        clicked: approveClickedOnce,
+        alreadyApproved: !approveClickedOnce,
         attempts: attempt,
         okClicked: false,
         okRequired: false,
@@ -4018,7 +4931,32 @@ async function ensurePackingManifestApproval(page, config) {
       };
     }
 
-    const clickResult = await approvePackingManifestDetailIfPresent(page, config);
+    if (remainingApprovalMs() <= 0) {
+      break;
+    }
+    const clickResult = approveClickedOnce
+      ? {
+          clicked: true,
+          found: true,
+          source: "approve-clicked-on-previous-attempt",
+        }
+      : await approvePackingManifestDetailIfPresent(
+        page,
+        config,
+        Math.min(PACKING_MANIFEST_APPROVE_ACTION_WAIT_MS, remainingApprovalMs()),
+      );
+    if (clickResult.alreadyApproved) {
+      return {
+        approved: true,
+        clicked: approveClickedOnce,
+        alreadyApproved: !approveClickedOnce,
+        attempts: attempt,
+        okClicked: false,
+        okRequired: false,
+        okSource: clickResult.source || "already-approved-during-approve-wait",
+        source: clickResult.source || "already-approved-during-approve-wait",
+      };
+    }
     if (!clickResult.clicked) {
       lastResult = {
         approved: false,
@@ -4026,12 +4964,16 @@ async function ensurePackingManifestApproval(page, config) {
         attempts: attempt,
         source: clickResult.source || "approve-click-failed",
       };
-      await delay(Math.min(1200, 300 * attempt));
+      await delay(Math.min(600, 250 * attempt, remainingApprovalMs()));
       continue;
     }
 
     approveClickedOnce = true;
-    const confirmationResult = await confirmPackingManifestApprovalIfNeeded(page, config);
+    const confirmationResult = await confirmPackingManifestApprovalIfNeeded(
+      page,
+      config,
+      Math.min(PACKING_MANIFEST_APPROVAL_CONFIRM_WAIT_MS, remainingApprovalMs()),
+    );
     if (!confirmationResult.ok) {
       lastResult = {
         approved: false,
@@ -4042,11 +4984,15 @@ async function ensurePackingManifestApproval(page, config) {
         okSource: confirmationResult.source || "",
         source: confirmationResult.source || "approve-confirmation-failed",
       };
-      await delay(Math.min(1500, 400 * attempt));
+      await delay(Math.min(700, 300 * attempt, remainingApprovalMs()));
       continue;
     }
 
-    const verifiedState = await waitForPackingManifestApprovalVerified(page, config);
+    const verifiedState = await waitForPackingManifestApprovalVerified(
+      page,
+      config,
+      Math.min(PACKING_MANIFEST_APPROVAL_VERIFY_WAIT_MS, remainingApprovalMs()),
+    );
     if (verifiedState.completed) {
       return {
         approved: true,
@@ -4068,7 +5014,7 @@ async function ensurePackingManifestApproval(page, config) {
       okSource: confirmationResult.source || "",
       source: `approval-postcondition-not-met:${verifiedState.source || "unknown"}`,
     };
-    await delay(Math.min(1500, 400 * attempt));
+    await delay(Math.min(700, 300 * attempt, remainingApprovalMs()));
   }
 
   return lastResult;
@@ -4089,11 +5035,13 @@ export function createPackingManifestApprovalQueue() {
       pendingCount += 1;
       await previous;
       pendingCount = Math.max(0, pendingCount - 1);
+      const startedAt = Date.now();
       try {
         const result = await task();
         return {
           ...result,
-          queueWaitMs: Date.now() - queuedAt,
+          queueWaitMs: startedAt - queuedAt,
+          approvalExecutionMs: Date.now() - startedAt,
         };
       } finally {
         release();
@@ -4105,8 +5053,16 @@ export function createPackingManifestApprovalQueue() {
   };
 }
 
-async function waitForPackingManifestApprovalVerified(page, config) {
-  const timeoutMs = Math.min(Number(config.navigationTimeoutMs) || 30000, 15000);
+async function waitForPackingManifestApprovalVerified(
+  page,
+  config,
+  maxWaitMs = PACKING_MANIFEST_APPROVAL_VERIFY_WAIT_MS,
+) {
+  const timeoutMs = Math.max(0, Math.min(
+    Number(config.navigationTimeoutMs) || 30000,
+    PACKING_MANIFEST_APPROVAL_VERIFY_WAIT_MS,
+    Number(maxWaitMs) || 0,
+  ));
   const deadline = Date.now() + timeoutMs;
   let lastState = {
     completed: false,
@@ -4122,26 +5078,43 @@ async function waitForPackingManifestApprovalVerified(page, config) {
   return lastState;
 }
 
-async function approvePackingManifestDetailIfPresent(page, config) {
+async function approvePackingManifestDetailIfPresent(
+  page,
+  config,
+  maxWaitMs = PACKING_MANIFEST_APPROVE_ACTION_WAIT_MS,
+) {
   if (!page || page.isClosed?.()) {
     return { clicked: false, source: "page-closed" };
   }
 
-  const deadline = Date.now() + Math.min(Number(config.navigationTimeoutMs) || 30000, 10000);
+  const deadline = Date.now() + Math.max(0, Math.min(
+    Number(config.navigationTimeoutMs) || 30000,
+    PACKING_MANIFEST_APPROVE_ACTION_WAIT_MS,
+    Number(maxWaitMs) || 0,
+  ));
   let lastFoundSource = "";
 
   while (Date.now() < deadline) {
+    const completedState = await detectStablePackingManifestAlreadyApproved(page);
+    if (completedState.alreadyApproved) {
+      return {
+        alreadyApproved: true,
+        clicked: false,
+        found: false,
+        source: completedState.source || "already-approved-during-approve-wait",
+      };
+    }
     const roots = [page, ...page.frames()];
     for (const root of roots) {
       const clickResult = await clickPackingManifestApproveButtonInRoot(page, root);
       if (clickResult.clicked) {
         await Promise.race([
           page.waitForLoadState("domcontentloaded", {
-            timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, 5000),
+            timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, 1200),
           }).catch(() => null),
           delay(1200),
         ]);
-        await waitForPageSettled(page, config);
+        await page.waitForTimeout(80).catch(() => {});
         return clickResult;
       }
       if (clickResult.found) {
@@ -4157,13 +5130,21 @@ async function approvePackingManifestDetailIfPresent(page, config) {
   };
 }
 
-async function confirmPackingManifestApprovalIfNeeded(page, config) {
+async function confirmPackingManifestApprovalIfNeeded(
+  page,
+  config,
+  maxWaitMs = PACKING_MANIFEST_APPROVAL_CONFIRM_WAIT_MS,
+) {
   if (!page || page.isClosed?.()) {
     return { ok: false, clicked: false, required: false, source: "page-closed" };
   }
 
   const startedAt = Date.now();
-  const deadline = Date.now() + Math.min(Number(config.navigationTimeoutMs) || 30000, 12000);
+  const deadline = Date.now() + Math.max(0, Math.min(
+    Number(config.navigationTimeoutMs) || 30000,
+    PACKING_MANIFEST_APPROVAL_CONFIRM_WAIT_MS,
+    Number(maxWaitMs) || 0,
+  ));
   let lastFoundSource = "";
 
   while (Date.now() < deadline) {
@@ -4171,7 +5152,11 @@ async function confirmPackingManifestApprovalIfNeeded(page, config) {
     for (const root of roots) {
       const clickResult = await clickPackingManifestApprovalOkButtonInRoot(page, root);
       if (clickResult.clicked) {
-        const settled = await waitForPackingManifestApprovalOkSettled(page, config);
+        const settled = await waitForPackingManifestApprovalOkSettled(
+          page,
+          config,
+          Math.max(0, deadline - Date.now()),
+        );
         if (settled) {
           return {
             ...clickResult,
@@ -4216,19 +5201,55 @@ async function confirmPackingManifestApprovalIfNeeded(page, config) {
   };
 }
 
+export function isPackingManifestApprovalStateAlreadyApproved(state = {}) {
+  return !state.approvalActionVisible
+    && !state.approvalDialogVisible
+    && Boolean(
+      state.approvedStatusVisible
+        || state.reopenActionVisible,
+    );
+}
+
+export function isPackingManifestApprovalStateCompleted(state = {}) {
+  return isPackingManifestApprovalStateAlreadyApproved(state);
+}
+
+async function detectStablePackingManifestAlreadyApproved(page) {
+  const firstState = await detectPackingManifestApprovalCompletedWithoutOk(page);
+  if (!firstState.alreadyApproved) {
+    return firstState;
+  }
+  await delay(PACKING_MANIFEST_ALREADY_APPROVED_STABILITY_MS);
+  const confirmedState = await detectPackingManifestApprovalCompletedWithoutOk(page);
+  if (confirmedState.alreadyApproved) {
+    return confirmedState;
+  }
+  return {
+    ...confirmedState,
+    alreadyApproved: false,
+    completed: false,
+    source: "already-approved-state-not-stable",
+  };
+}
+
 async function detectPackingManifestApprovalCompletedWithoutOk(page) {
   if (!page || page.isClosed?.()) {
-    return { completed: false, source: "page-closed" };
+    return { alreadyApproved: false, completed: false, source: "page-closed" };
   }
 
   const roots = [page, ...page.frames()];
-  let detailReady = false;
-  let approvalActionVisible = false;
-  let approvalDialogVisible = false;
-  let approvedStatusVisible = false;
+  const combinedState = {
+    detailReady: false,
+    approvalActionVisible: false,
+    approvalDialogVisible: false,
+    approvedStatusVisible: false,
+    reopenActionVisible: false,
+    approvalHistoryVisible: false,
+  };
 
   for (const root of roots) {
     const state = await root.evaluate(() => {
+      const normalizeText = (value) => String(value || "").replace(/\s+/g, " ").trim();
       const isVisible = (element) => {
         if (!element) return false;
         const style = window.getComputedStyle(element);
@@ -4240,65 +5261,82 @@ async function detectPackingManifestApprovalCompletedWithoutOk(page) {
           && rect.height > 0;
       };
       const buttons = Array.from(document.querySelectorAll('input[type="button"], input[type="submit"], button'));
-      const approvalVisible = buttons.some((element) => {
-        const value = String(element.value || element.textContent || "").trim().toLowerCase();
-        const onclick = String(element.getAttribute("onclick") || "");
-        const className = String(element.className || "");
+      const approvalCandidates = [
+        ...buttons,
+        ...Array.from(document.querySelectorAll('[role="button"]')),
+      ];
+      const actionElements = [...buttons, ...Array.from(document.querySelectorAll("a"))];
+      const approvalVisible = approvalCandidates.some((element) => {
+        const value = normalizeText(element.value || element.textContent).toLowerCase();
         return value === "approve"
-          && (/signDoc\s*\(/i.test(onclick) || /\bstyledActionButton\b/i.test(className))
           && !element.disabled
           && isVisible(element);
       });
-      const modalRoots = Array.from(document.querySelectorAll(
-        "#MB_windowwrapper, #MB_window, #MB_frame, #MB_content, form#PasswordSignDoc",
-      ));
-      const modalVisible = modalRoots.some((element) => isVisible(element));
-      const genericOkVisible = buttons.some((element) => (
-        String(element.value || element.textContent || "").trim().toLowerCase() === "ok"
+      const reopenVisible = actionElements.some((element) => (
+        normalizeText(element.value || element.textContent).toLowerCase() === "reopen"
         && !element.disabled
         && isVisible(element)
       ));
-      const bodyText = String(document.body?.innerText || "").replace(/\s+/g, " ").trim();
+      const approvalHistory = Array.from(document.querySelectorAll("tr")).some((row) => {
+        const cells = Array.from(row.querySelectorAll("th, td"));
+        return cells.length >= 3
+          && cells.some((cell) => /^Approve$/i.test(normalizeText(cell.textContent)));
+      });
+      const modalSelector = "#MB_windowwrapper, #MB_window, #MB_frame, #MB_content, form#PasswordSignDoc";
+      const modalRoots = Array.from(document.querySelectorAll(modalSelector));
+      const modalVisible = modalRoots.some((element) => isVisible(element));
+      const genericOkVisible = buttons.some((element) => (
+        normalizeText(element.value || element.textContent).toLowerCase() === "ok"
+        && Boolean(element.closest(modalSelector))
+        && !element.disabled
+        && isVisible(element)
+      ));
+      const bodyText = normalizeText(document.body?.innerText);
       const statusApproved = /successfully\s+approved|has\s+been\s+approved|document\s+(?:is|was)\s+approved|status\s*:\s*approved|approved\s+by/i.test(bodyText);
       const pdfActionReady = Boolean(document.querySelector(
         'a[href="javascript:loadPDF();"], a[href*="loadPDF"], button[title*="Print / PDF"], a[title*="Print / PDF"]',
-      ));
+      )) || /Print\s*\/\s*PDF/i.test(bodyText);
       const detailSurfaceReady = pdfActionReady
         || /Packing\s+List|Packing\s+Manifest/i.test(bodyText);
       return {
         approvalVisible,
         approvalDialogVisible: modalVisible || genericOkVisible,
+        approvalHistory,
         detailSurfaceReady,
+        reopenVisible,
         statusApproved,
       };
     }).catch(() => null);
     if (!state) {
       continue;
     }
-    detailReady = detailReady || state.detailSurfaceReady;
-    approvalActionVisible = approvalActionVisible || state.approvalVisible;
-    approvalDialogVisible = approvalDialogVisible || state.approvalDialogVisible;
-    approvedStatusVisible = approvedStatusVisible || state.statusApproved;
+    combinedState.detailReady = combinedState.detailReady || state.detailSurfaceReady;
+    combinedState.approvalActionVisible = combinedState.approvalActionVisible || state.approvalVisible;
+    combinedState.approvalDialogVisible = combinedState.approvalDialogVisible || state.approvalDialogVisible;
+    combinedState.approvedStatusVisible = combinedState.approvedStatusVisible || state.statusApproved;
+    combinedState.reopenActionVisible = combinedState.reopenActionVisible || state.reopenVisible;
+    combinedState.approvalHistoryVisible = combinedState.approvalHistoryVisible || state.approvalHistory;
   }
 
-  const completed = !approvalActionVisible
-    && !approvalDialogVisible
-    && (approvedStatusVisible || detailReady);
+  const alreadyApproved = isPackingManifestApprovalStateAlreadyApproved(combinedState);
+  const completed = isPackingManifestApprovalStateCompleted(combinedState);
   return {
+    ...combinedState,
+    alreadyApproved,
     completed,
-    approvalActionVisible,
-    approvalDialogVisible,
-    approvedStatusVisible,
-    detailReady,
-    source: approvedStatusVisible
+    source: combinedState.approvedStatusVisible
       ? "approval-completed-without-ok:approved-status"
-      : completed
-        ? "approval-completed-without-ok:approve-action-gone"
-        : approvalDialogVisible
+      : combinedState.reopenActionVisible
+        ? "already-approved:reopen-action"
+        : combinedState.approvalDialogVisible
           ? "approval-dialog-visible"
-          : approvalActionVisible
+          : combinedState.approvalActionVisible
             ? "approve-action-still-visible"
-            : "approval-outcome-not-ready",
+            : combinedState.approvalHistoryVisible
+              ? "approval-history-present"
+              : completed
+                ? "approval-completed-without-ok:approve-action-gone"
+                : "approval-outcome-not-ready",
   };
 }
 
@@ -4599,22 +5637,29 @@ async function clickPackingManifestApprovalOkButtonInRoot(page, root) {
   }
 }
 
-async function waitForPackingManifestApprovalOkSettled(page, config) {
+async function waitForPackingManifestApprovalOkSettled(
+  page,
+  config,
+  maxWaitMs = PACKING_MANIFEST_APPROVAL_CONFIRM_WAIT_MS,
+) {
   if (!page || page.isClosed?.()) {
     return false;
   }
 
-  const timeoutMs = Math.min(Number(config.navigationTimeoutMs) || 30000, 30000);
+  const timeoutMs = Math.max(0, Math.min(
+    Number(config.navigationTimeoutMs) || 30000,
+    PACKING_MANIFEST_APPROVAL_CONFIRM_WAIT_MS,
+    Number(maxWaitMs) || 0,
+  ));
+  if (timeoutMs <= 0) {
+    return false;
+  }
   const settled = await Promise.race([
     page.waitForNavigation({ waitUntil: "domcontentloaded", timeout: timeoutMs }).catch(() => null),
     waitForPackingManifestApprovalOkButtonGone(page, timeoutMs).catch(() => null),
     delay(timeoutMs).then(() => false),
   ]);
-  await page.waitForLoadState("domcontentloaded", {
-    timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, 5000),
-  }).catch(() => {});
-  await page.waitForLoadState("networkidle", { timeout: 4000 }).catch(() => {});
-  await page.waitForTimeout(500).catch(() => {});
+  await page.waitForTimeout(120).catch(() => {});
   if (settled === false) {
     return false;
   }
@@ -4622,7 +5667,7 @@ async function waitForPackingManifestApprovalOkSettled(page, config) {
 }
 
 async function waitForPackingManifestApprovalOkButtonGone(page, timeoutMs) {
-  const deadline = Date.now() + Math.max(Number(timeoutMs) || 0, 1000);
+  const deadline = Date.now() + Math.max(Number(timeoutMs) || 0, 0);
   while (Date.now() < deadline) {
     const stillVisible = await hasVisiblePackingManifestApprovalOkButton(page).catch(() => false);
     if (!stillVisible) {
@@ -4680,6 +5725,8 @@ function withPackingManifestApprovalInfo(result, approvalResult) {
     approvalClicked: Boolean(approvalResult?.clicked),
     approvalVerified: Boolean(approvalResult?.approved),
     approvalAttempts: Number(approvalResult?.attempts || 0),
+    approvalDurationMs: Number(approvalResult?.approvalDurationMs || 0),
+    approvalExecutionMs: Number(approvalResult?.approvalExecutionMs || 0),
     approvalQueueWaitMs: Number(approvalResult?.queueWaitMs || 0),
     approvalAlreadyCompleted: Boolean(approvalResult?.alreadyApproved),
     approvalSource: approvalResult?.source || "",
@@ -4687,65 +5734,6 @@ function withPackingManifestApprovalInfo(result, approvalResult) {
     approvalOkRequired: Boolean(approvalResult?.okRequired),
     approvalOkSource: approvalResult?.okSource || "",
   };
-}
-
-async function resolvePackingManifestPdfUrlFromDetailRequest(options) {
-  const {
-    context,
-    detailUrl,
-    referer = "",
-  } = options;
-  const absoluteDetailUrl = String(detailUrl || "").trim();
-  if (!absoluteDetailUrl) {
-    return null;
-  }
-
-  const response = await context.request.get(absoluteDetailUrl, {
-    headers: {
-      Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-      ...(referer ? { Referer: referer } : {}),
-    },
-    timeout: Math.min(PACKING_MANIFEST_PDF_WAIT_MS, 12000),
-  }).catch(() => null);
-  if (!response || !response.ok()) {
-    return null;
-  }
-
-  const html = await response.text().catch(() => "");
-  const pdfUrl = extractPackingManifestPdfUrlFromDetailHtml(html, response.url());
-  if (!pdfUrl) {
-    return null;
-  }
-  return {
-    detailUrl: response.url() || absoluteDetailUrl,
-    pdfUrl,
-    source: "page-resolver-html",
-  };
-}
-
-function extractPackingManifestPdfUrlFromDetailHtml(html, baseUrl) {
-  const variants = [
-    String(html || ""),
-    htmlDecode(String(html || "")),
-    safeDecodeURIComponent(String(html || "")),
-    htmlDecode(safeDecodeURIComponent(String(html || ""))),
-  ].filter(Boolean);
-
-  for (const text of variants) {
-    const directUrlMatch = text.match(/PackingManifestPDF\.jsp\?[^"'<>\\\s]*/i);
-    if (directUrlMatch?.[0]) {
-      return new URL(cleanExtractedHref(directUrlMatch[0]), baseUrl).toString();
-    }
-
-    const documentPdfMatch = text.match(/loadDocumentPDF\s*\(\s*["']PackingManifest["']\s*,\s*["']?(\d{6,})["']?\s*\)/i);
-    if (documentPdfMatch?.[1]) {
-      return new URL(
-        `PackingManifestPDF.jsp?key=${documentPdfMatch[1]}&OrderAssignment=&OrderAssignmentTYPE=`,
-        baseUrl,
-      ).toString();
-    }
-  }
-  return "";
 }
 
 async function resolvePackingManifestPdfUrlFromDetailPage(page) {
@@ -4792,15 +5780,18 @@ async function resolvePackingManifestPdfUrlFromDetailPage(page) {
 }
 
 async function openPackingManifestViewPdfMenuItem(page, config) {
-  const existingItem = await findVisibleViewPdfMenuItem(page);
+  const deadline = Date.now() + 2500;
+  const existingItem = await findVisibleViewPdfMenuItem(page, deadline);
   if (existingItem) {
     return existingItem;
   }
 
   const printPdfButton = page.locator('button[title="Print / PDF"], button').filter({ hasText: /Print\s*\/\s*PDF/i }).first();
-  if (await isLocatorVisible(printPdfButton, 1500)) {
-    await printPdfButton.click({ timeout: Math.min(config.navigationTimeoutMs, 3000) });
-    const viewPdf = await findVisibleViewPdfMenuItem(page);
+  if (await isLocatorVisible(printPdfButton, Math.max(0, Math.min(500, deadline - Date.now())))) {
+    await printPdfButton.click({
+      timeout: Math.max(1, Math.min(Number(config.navigationTimeoutMs) || 30000, 800, deadline - Date.now())),
+    });
+    const viewPdf = await findVisibleViewPdfMenuItem(page, deadline);
     if (viewPdf) {
       return viewPdf;
     }
@@ -4816,14 +5807,18 @@ async function openPackingManifestViewPdfMenuItem(page, config) {
     ];
 
     for (const group of dropdownCandidates) {
+      if (Date.now() >= deadline) break;
       const count = Math.min(await group.count().catch(() => 0), 12);
       for (let index = count - 1; index >= 0; index -= 1) {
+        if (Date.now() >= deadline) break;
         const candidate = group.nth(index);
-        if (!await isLocatorVisible(candidate, 500)) {
+        if (!await isLocatorVisible(candidate, Math.max(0, Math.min(120, deadline - Date.now())))) {
           continue;
         }
-        await candidate.click({ timeout: Math.min(config.navigationTimeoutMs, 3000) }).catch(() => {});
-        const menuItem = await findVisibleViewPdfMenuItem(page);
+        await candidate.click({
+          timeout: Math.max(1, Math.min(Number(config.navigationTimeoutMs) || 30000, 600, deadline - Date.now())),
+        }).catch(() => {});
+        const menuItem = await findVisibleViewPdfMenuItem(page, deadline);
         if (menuItem) {
           return menuItem;
         }
@@ -4834,7 +5829,7 @@ async function openPackingManifestViewPdfMenuItem(page, config) {
   throw new Error("未找到箱单详情页的 View PDF 下拉菜单项。");
 }
 
-async function findVisibleViewPdfMenuItem(page) {
+async function findVisibleViewPdfMenuItem(page, deadline = Date.now() + 1200) {
   for (const root of [page, ...page.frames()]) {
     const candidates = [
       root.locator('a[href="javascript:loadPDF();"]').first(),
@@ -4842,7 +5837,10 @@ async function findVisibleViewPdfMenuItem(page) {
       root.locator('a[role="menuitem"], li[role="none"] a, a').filter({ hasText: /^View PDF$/i }).first(),
     ];
     for (const item of candidates) {
-      if (await isLocatorVisible(item, 800)) {
+      if (Date.now() >= deadline) {
+        return null;
+      }
+      if (await isLocatorVisible(item, Math.max(0, Math.min(150, deadline - Date.now())))) {
         return item;
       }
     }
@@ -4859,6 +5857,7 @@ function isLikelyPackingManifestPdfResponse(response) {
 }
 
 async function clickPdfViewerSaveButton(page, config) {
+  const deadline = Date.now() + 1500;
   const selectors = [
     '[title="Save"]',
     '[aria-label="Save"]',
@@ -4871,9 +5870,14 @@ async function clickPdfViewerSaveButton(page, config) {
     'button:has(svg use[href*="download"])',
   ];
   for (const selector of selectors) {
+    if (Date.now() >= deadline) {
+      break;
+    }
     const locator = page.locator(selector).first();
-    if (await isLocatorVisible(locator, 1000)) {
-      await locator.click({ timeout: Math.min(config.navigationTimeoutMs, 3000) }).catch(() => {});
+    if (await isLocatorVisible(locator, Math.max(0, Math.min(150, deadline - Date.now())))) {
+      await locator.click({
+        timeout: Math.max(1, Math.min(Number(config.navigationTimeoutMs) || 30000, 500, deadline - Date.now())),
+      }).catch(() => {});
       return true;
     }
   }
@@ -4881,15 +5885,16 @@ async function clickPdfViewerSaveButton(page, config) {
 }
 
 async function triggerPdfViewerSaveDownload(page, config) {
+  const deadline = Date.now() + 4500;
   const downloadPromise = page.waitForEvent("download", {
-    timeout: Math.min(PACKING_MANIFEST_PDF_WAIT_MS, 12000),
+    timeout: Math.min(PACKING_MANIFEST_PDF_WAIT_MS, 5000),
   }).catch(() => null);
 
   const clickedSave = await clickPdfViewerSaveButton(page, config);
   if (clickedSave) {
     const download = await Promise.race([
       downloadPromise,
-      delay(1500).then(() => null),
+      delay(Math.max(0, Math.min(1200, deadline - Date.now()))).then(() => null),
     ]);
     if (download) {
       return download;
@@ -4899,24 +5904,30 @@ async function triggerPdfViewerSaveDownload(page, config) {
   await page.keyboard.press("Control+S").catch(() => {});
   let download = await Promise.race([
     downloadPromise,
-    delay(1500).then(() => null),
+    delay(Math.max(0, Math.min(1200, deadline - Date.now()))).then(() => null),
   ]);
   if (download) {
     return download;
   }
 
-  for (const point of await buildPdfViewerSaveClickPoints(page)) {
+  for (const point of (await buildPdfViewerSaveClickPoints(page)).slice(0, 2)) {
+    if (Date.now() >= deadline) {
+      break;
+    }
     await page.mouse.click(point.x, point.y).catch(() => {});
     download = await Promise.race([
       downloadPromise,
-      delay(1200).then(() => null),
+      delay(Math.max(0, Math.min(900, deadline - Date.now()))).then(() => null),
     ]);
     if (download) {
       return download;
     }
   }
 
-  download = await Promise.race([downloadPromise, delay(2500).then(() => null)]);
+  download = await Promise.race([
+    downloadPromise,
+    delay(Math.max(0, deadline - Date.now())).then(() => null),
+  ]);
   return download;
 }
 
@@ -4993,7 +6004,21 @@ async function findPdfEmbedSource(page, timeoutMs = 1000) {
 }
 
 async function saveDownloadAs(download, filePath, fileName, source) {
-  await download.saveAs(filePath);
+  const saveResult = await waitForAsyncResult(
+    () => download.saveAs(filePath),
+    PACKING_MANIFEST_DOWNLOAD_SAVE_WAIT_MS,
+  );
+  if (saveResult.timedOut) {
+    await Promise.race([
+      Promise.resolve().then(() => download.cancel?.()).catch(() => {}),
+      delay(500),
+    ]);
+    await unlink(filePath).catch(() => {});
+    throw new Error(`浏览器保存箱单 PDF 超过 ${PACKING_MANIFEST_DOWNLOAD_SAVE_WAIT_MS}ms，已取消并快速重试：${fileName}`);
+  }
+  if (saveResult.error) {
+    throw saveResult.error;
+  }
   const buffer = await readFile(filePath);
   if (!isPdfBuffer(buffer)) {
     await unlink(filePath).catch(() => {});
@@ -5015,7 +6040,17 @@ async function trySavePackingManifestPdfResponse(options) {
     filePath,
     response,
   } = options;
-  const buffer = await response.body();
+  const bodyResult = await waitForAsyncResult(
+    () => response.body(),
+    PACKING_MANIFEST_RESPONSE_BODY_WAIT_MS,
+  );
+  if (bodyResult.timedOut) {
+    return null;
+  }
+  if (bodyResult.error) {
+    throw bodyResult.error;
+  }
+  const buffer = Buffer.from(bodyResult.value || []);
   if (isPdfBuffer(buffer)) {
     await writeFile(filePath, buffer);
     return {
@@ -5055,12 +6090,22 @@ async function fetchAndSavePackingManifestPdfUrl(options) {
       Accept: "application/pdf,application/octet-stream,*/*",
       ...(referer ? { Referer: referer } : {}),
     },
-    timeout: PACKING_MANIFEST_PDF_WAIT_MS,
+    timeout: Math.min(PACKING_MANIFEST_PDF_WAIT_MS, 8000),
   }).catch(() => null);
   if (!response) {
     return null;
   }
-  const buffer = await response.body();
+  const bodyResult = await waitForAsyncResult(
+    () => response.body(),
+    PACKING_MANIFEST_RESPONSE_BODY_WAIT_MS,
+  );
+  if (bodyResult.timedOut) {
+    return null;
+  }
+  if (bodyResult.error) {
+    throw bodyResult.error;
+  }
+  const buffer = Buffer.from(bodyResult.value || []);
   if (!isPdfBuffer(buffer)) {
     return null;
   }
@@ -5383,55 +6428,78 @@ async function fillPackingManifestPoFilter(page, input, poNumber, config) {
     throw new Error(`箱单 PO Number(s) 输入框填入失败：期望 ${poNumber}，当前为 ${actualValue || "空值"}。`);
   }
 
-  const enterResponsePromise = waitForFlexViewPost(page, Math.min(FLEX_VIEW_POST_WAIT_MS, 1600));
-  await input.press("Enter", {
-    timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, 900),
-  }).catch(() => {});
-  const enterResponse = await Promise.race([
-    enterResponsePromise,
-    delay(350).then(() => null),
-  ]).catch(() => null);
-  const responsePromise = enterResponse
-    ? Promise.resolve(enterResponse)
-    : waitForFlexViewPost(page, Math.min(FLEX_VIEW_POST_WAIT_MS, 4500));
-  let applyClicked = Boolean(enterResponse);
-  let earlyOutcome = null;
-  if (!enterResponse) {
-    try {
-      applyClicked = await clickPackingManifestApplyButton(page, config);
-    } catch (error) {
-      earlyOutcome = await waitForPackingManifestSearchOutcome(page, poNumber, 900).catch(() => null);
-      const hasCurrentChip = await hasPackingManifestPoFilterChip(page, poNumber).catch(() => false);
-      if (earlyOutcome?.notFound || earlyOutcome?.linkInfo?.href || hasCurrentChip) {
-        applyClicked = true;
-      } else {
-        throw error;
+  const resultFingerprintBeforeApply = await readPackingManifestResultsFingerprint(page);
+  const responseState = {
+    outcome: null,
+    response: null,
+  };
+  const responsePromise = waitForFlexViewPost(page, Math.min(FLEX_VIEW_POST_WAIT_MS, 6000))
+    .then(async (response) => {
+      if (response) {
+        responseState.response = response;
+        responseState.outcome = await extractPackingManifestSearchOutcomeFromResponse(
+          response,
+          page.url(),
+          poNumber,
+        ).catch(() => null);
       }
+      return response;
+    });
+  const freshnessOptions = {
+    authoritativeOutcome: () => responseState.outcome,
+    previousResultFingerprint: resultFingerprintBeforeApply,
+  };
+  let applyClicked = false;
+  let earlyOutcome = null;
+  try {
+    applyClicked = await clickPackingManifestApplyButton(page, config);
+  } catch (error) {
+    earlyOutcome = await waitForPackingManifestSearchOutcome(
+      page,
+      poNumber,
+      900,
+      freshnessOptions,
+    ).catch(() => null);
+    const hasCurrentChip = await hasPackingManifestPoFilterChip(page, poNumber).catch(() => false);
+    if (earlyOutcome?.notFound || earlyOutcome?.linkInfo?.href || hasCurrentChip) {
+      applyClicked = true;
+    } else {
+      throw error;
     }
   }
   if (!applyClicked) {
     throw new Error("箱单页面精确 Apply 按钮点击失败。");
   }
-  await dispatchInputEvents(input);
   const firstOutcome = earlyOutcome
-    || await waitForPackingManifestSearchOutcome(page, poNumber, PACKING_MANIFEST_APPLY_RESULT_FAST_WAIT_MS).catch(() => null);
-  const response = await Promise.race([
+    || await waitForPackingManifestSearchOutcome(
+      page,
+      poNumber,
+      PACKING_MANIFEST_APPLY_RESULT_FAST_WAIT_MS,
+      freshnessOptions,
+    ).catch(() => null);
+  const outcome = (firstOutcome?.linkInfo?.href || firstOutcome?.notFound)
+    ? firstOutcome
+    : await waitForPackingManifestSearchOutcome(
+      page,
+      poNumber,
+      PACKING_MANIFEST_RESULT_WAIT_MS,
+      freshnessOptions,
+    ).catch(() => firstOutcome);
+
+  const response = responseState.response || await Promise.race([
     responsePromise,
-    delay(firstOutcome?.pendingApply ? 2400 : 500).then(() => null),
+    delay(80).then(() => null),
   ]).catch(() => null);
   if (response) {
     await waitForPageSettled(page, config);
   }
-  const outcome = (firstOutcome?.linkInfo?.href || firstOutcome?.notFound)
-    ? firstOutcome
-    : await waitForPackingManifestSearchOutcome(page, poNumber, response ? PACKING_MANIFEST_RESULT_WAIT_MS : 1800).catch(() => firstOutcome);
-
-  const responseLinkInfo = await extractPackingManifestResultLinkInfoFromResponse(response, page.url(), poNumber).catch(() => null);
-  const filterApplied = !outcome?.pendingApply
-    && (Boolean(outcome?.notFound)
-      || Boolean(outcome?.linkInfo?.href)
-      || Boolean(responseLinkInfo?.href)
-      || await hasPackingManifestPoFilterChip(page, poNumber));
+  const responseLinkInfo = responseState.outcome?.linkInfo
+    || await extractPackingManifestResultLinkInfoFromResponse(response, page.url(), poNumber).catch(() => null);
+  const filterApplied = Boolean(responseLinkInfo?.href)
+    || (!outcome?.pendingApply
+      && (Boolean(outcome?.notFound)
+        || Boolean(outcome?.linkInfo?.href)
+        || await hasPackingManifestPoFilterChip(page, poNumber)));
 
   return {
     applyClicked,
@@ -5601,14 +6669,101 @@ async function clickExactApplyButtonInDom(page, exactApplySelector) {
   return false;
 }
 
-async function waitForPackingManifestSearchOutcome(page, poNumber, timeoutMs = PACKING_MANIFEST_RESULT_WAIT_MS) {
+export function isPackingManifestSearchResultFresh(options = {}) {
+  const previousFingerprint = String(options.previousResultFingerprint || "");
+  const currentFingerprint = String(options.currentResultFingerprint || "");
+  return Boolean(currentFingerprint && currentFingerprint !== previousFingerprint);
+}
+
+async function readPackingManifestResultsFingerprint(page) {
+  if (!page || page.isClosed?.()) {
+    return "";
+  }
+  const fingerprints = [];
+  const roots = [page, ...page.frames()];
+  for (let index = 0; index < roots.length; index += 1) {
+    const root = roots[index];
+    const fingerprint = await root.evaluate(() => {
+      const active = document.querySelector("#active") || document;
+      const normalizeText = (value) => String(value || "").replace(/\s+/g, " ").trim();
+      const resultTables = Array.from(active.querySelectorAll(".flexresults table"));
+      const fallbackTables = Array.from(active.querySelectorAll("table")).filter((table) => (
+        Boolean(table.querySelector("tr.noresults, a[href*='PageResolver.jsp'][href*='docType=PackingManifest'], a[href*='ManifestFolder?key=']"))
+        || /Packing\s+List\s+Status/i.test(normalizeText(table.textContent))
+      ));
+      const surfaces = resultTables.length > 0
+        ? resultTables
+        : fallbackTables.length > 0
+          ? fallbackTables
+          : Array.from(active.querySelectorAll(".flexresults"));
+      return surfaces.map((surface) => {
+        const clone = surface.cloneNode(true);
+        clone.querySelectorAll?.("#tos-packing-list-auto-download-badge, #tos-packing-list-auto-download-progress")
+          ?.forEach((element) => element.remove());
+        const text = normalizeText(clone.textContent || clone.innerText);
+        const links = Array.from(clone.querySelectorAll?.("a[href]") || [])
+          .map((anchor) => normalizeText(`${anchor.textContent || ""}|${anchor.getAttribute("href") || ""}`))
+          .filter(Boolean);
+        return `${text}::${links.join("|")}`;
+      }).filter(Boolean).join("||");
+    }).catch(() => "");
+    if (fingerprint) {
+      fingerprints.push(`${index}:${fingerprint}`);
+    }
+  }
+  return fingerprints.join("\n--frame--\n");
+}
+
+async function waitForPackingManifestSearchOutcome(
+  page,
+  poNumber,
+  timeoutMs = PACKING_MANIFEST_RESULT_WAIT_MS,
+  options = {},
+) {
   const deadline = Date.now() + Math.max(100, Number(timeoutMs) || PACKING_MANIFEST_RESULT_WAIT_MS);
+  const freshnessRequired = Object.prototype.hasOwnProperty.call(options, "previousResultFingerprint");
+  const previousResultFingerprint = String(options.previousResultFingerprint || "");
+  const readOption = (value, fallback) => {
+    try {
+      return typeof value === "function" ? value() : value;
+    } catch {
+      return fallback;
+    }
+  };
   let lastOutcome = null;
   while (Date.now() < deadline) {
+    const authoritativeOutcome = readOption(options.authoritativeOutcome, null);
+    if (authoritativeOutcome?.notFound || authoritativeOutcome?.linkInfo?.href) {
+      return authoritativeOutcome;
+    }
     for (const root of [page, ...page.frames()]) {
       const outcome = await readPackingManifestSearchOutcome(root, poNumber).catch(() => null);
       if (outcome?.notFound || outcome?.linkInfo?.href) {
-        return outcome;
+        if (!freshnessRequired) {
+          return outcome;
+        }
+        const currentResultFingerprint = await readPackingManifestResultsFingerprint(page);
+        const fresh = isPackingManifestSearchResultFresh({
+          previousResultFingerprint,
+          currentResultFingerprint,
+        });
+        if (fresh) {
+          return {
+            ...outcome,
+            resultFingerprintChanged: Boolean(
+              currentResultFingerprint
+                && currentResultFingerprint !== previousResultFingerprint,
+            ),
+            resultFreshnessSource: "result-fingerprint-changed",
+          };
+        }
+        lastOutcome = {
+          pendingApply: true,
+          poNumber: String(poNumber || "").trim(),
+          reason: "result-not-refreshed",
+          staleOutcomeReason: outcome.reason || outcome.linkInfo?.source || "stale-result",
+        };
+        continue;
       }
       if (outcome?.pendingApply) {
         lastOutcome = outcome;
@@ -5700,6 +6855,26 @@ function delay(timeoutMs) {
   return new Promise((resolve) => {
     setTimeout(resolve, timeoutMs);
   });
+}
+
+async function waitForAsyncResult(operation, timeoutMs) {
+  const operationResult = Promise.resolve()
+    .then(operation)
+    .then(
+      (value) => ({ value, error: null, timedOut: false }),
+      (error) => ({ value: undefined, error, timedOut: false }),
+    );
+  let timeoutId;
+  const timeoutResult = new Promise((resolve) => {
+    timeoutId = setTimeout(() => resolve({
+      value: undefined,
+      error: null,
+      timedOut: true,
+    }), Math.max(0, Number(timeoutMs) || 0));
+  });
+  const result = await Promise.race([operationResult, timeoutResult]);
+  clearTimeout(timeoutId);
+  return result;
 }
 
 function sanitizeFileName(value) {
@@ -5843,15 +7018,34 @@ async function requestWithCookieJar(url, options = {}) {
     headers.Cookie = cookieHeader;
   }
 
-  const response = await fetch(url, {
-    method: options.method || "GET",
-    headers,
-    body: options.body,
-    redirect: options.redirect || "manual",
-    signal: options.signal,
-  });
-  jar?.storeFromHeaders?.(response.headers);
-  return response;
+  const configuredTimeoutMs = Number(options.timeoutMs);
+  const timeoutMs = Number.isFinite(configuredTimeoutMs)
+    ? Math.max(1000, Math.min(10000, configuredTimeoutMs))
+    : PACKING_MANIFEST_HTTP_REQUEST_WAIT_MS;
+  const controller = new AbortController();
+  const abortFromParent = () => controller.abort(options.signal?.reason);
+  if (options.signal?.aborted) {
+    abortFromParent();
+  } else {
+    options.signal?.addEventListener?.("abort", abortFromParent, { once: true });
+  }
+  const timeoutId = setTimeout(() => controller.abort(
+    new Error(`Infor Nexus request timed out after ${timeoutMs}ms`),
+  ), timeoutMs);
+  try {
+    const response = await fetch(url, {
+      method: options.method || "GET",
+      headers,
+      body: options.body,
+      redirect: options.redirect || "manual",
+      signal: controller.signal,
+    });
+    jar?.storeFromHeaders?.(response.headers);
+    return response;
+  } finally {
+    clearTimeout(timeoutId);
+    options.signal?.removeEventListener?.("abort", abortFromParent);
+  }
 }
 
 function createCookieJar() {
