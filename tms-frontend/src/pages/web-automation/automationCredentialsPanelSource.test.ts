@@ -129,6 +129,16 @@ describe('AutomationCredentialsPanel source integration', () => {
     expect(deleteSource).not.toContain('.catch(() => null)')
   })
 
+  it('shows stored password health and preserves an existing password when edit is left blank', () => {
+    expect(accountProfileManagerSource).toContain("if (selectedCredentialStatus.value === 'ready') return '密码已安全保存'")
+    expect(accountProfileManagerSource).toContain("if (selectedCredentialStatus.value === 'unreadable') return '密码无法解密，请编辑并重新保存'")
+    expect(accountProfileManagerSource).toContain("'密码已安全保存，留空表示不修改'")
+    expect(accountProfileManagerSource).toContain("draftPassword.value = ''")
+    expect(accountProfileManagerSource).toContain("editorMode.value === 'edit' && selectedCredentialStatus.value === 'ready'")
+    expect(accountProfileManagerSource).toContain("else cache.resolvedByKey.delete(accountKey)")
+    expect(accountProfileManagerSource).not.toContain("draftPassword.value = props.password ||")
+  })
+
   it('guards account option, apply, and resolve responses with generation snapshots', () => {
     const refreshStart = accountProfileManagerSource.indexOf('async function refresh(')
     const resolveStart = accountProfileManagerSource.indexOf('async function resolveCredentials')

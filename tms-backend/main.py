@@ -44,6 +44,7 @@ from api.draft_packing_compare_api import router as draft_packing_compare_router
 from api.iplex_dual_table_compare_api import router as iplex_dual_table_compare_router
 from api.excel_template_mapper_api import router as excel_template_mapper_router
 from api.task_queue_api import router as task_queue_router
+from utils.credential_crypto import validate_credential_key
 
 
 # 创建 FastAPI 应用
@@ -52,6 +53,11 @@ app = FastAPI(
     description="TMS 自动化工具后端 API 服务",
     version=APP_VERSION
 )
+
+
+@app.on_event("startup")
+async def validate_automation_credential_key_on_startup() -> None:
+    validate_credential_key()
 
 DEFAULT_CORS_ALLOW_ORIGINS = (
     "http://127.0.0.1:5174",

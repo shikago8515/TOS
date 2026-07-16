@@ -1,39 +1,38 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.60",
-  "tag": "v1.0.0-beta.3.60",
-  "gitSha": "758b7b3dd035a694b199b6bb0616bc49f0b14294",
+  "version": "1.0.0-beta.3.61",
+  "tag": "v1.0.0-beta.3.61",
+  "gitSha": "",
   "releaseDate": "2026-07-16",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.60",
+    "version": "1.0.0-beta.3.61",
     "date": "2026-07-16",
-    "noticeId": "2026-07-16-v1.0.0-beta.3.60",
+    "noticeId": "2026-07-16-v1.0.0-beta.3.61",
     "showPopup": false,
     "added": [],
-    "improved": [],
+    "improved": [
+      "自动化凭据密钥改为独立持久化文件，并增加缺失保护、事务式轮换和完整性校验"
+    ],
     "fixed": [
-      "优化Sophia Tina公式报表格式",
-      "修复 Eric SP 表头",
-      "修复 Eric SP 表头"
+      "修复自动化账号密码保存后刷新页面不显示状态的问题；编辑已有账号时密码留空可保持原值"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.60",
-    "version": "1.0.0-beta.3.60",
+    "noticeId": "v1.0.0-beta.3.61",
+    "version": "1.0.0-beta.3.61",
     "releaseDate": "2026-07-16",
     "showPopup": false,
     "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
       {
-        "title": "修复",
+        "title": "改进",
         "icon": "check-circle",
         "items": [
-          "优化Sophia Tina公式报表格式",
-          "修复 Eric SP 表头",
-          "修复 Eric SP 表头"
+          "自动化凭据密钥改为独立持久化文件，并增加缺失保护、事务式轮换和完整性校验",
+          "修复自动化账号密码保存后刷新页面不显示状态的问题；编辑已有账号时密码留空可保持原值"
         ]
       }
     ]

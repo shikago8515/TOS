@@ -551,7 +551,7 @@ def list_automation_credentials(automation_id: str) -> list[dict[str, Any]]:
             cursor.execute(
                 """
                 SELECT account_id AS id, module_id AS automation_id, account_key,
-                       username, created_at, updated_at
+                       username, password_ciphertext, created_at, updated_at
                 FROM tos_login_accounts
                 WHERE module_id = %s AND is_active = 1
                 ORDER BY updated_at DESC, account_key ASC

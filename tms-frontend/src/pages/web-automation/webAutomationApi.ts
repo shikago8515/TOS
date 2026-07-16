@@ -246,6 +246,8 @@ export function getAutomationExecutorStatusMessage(
 export interface ExecutorCredentials {
   ok: boolean
   hasStoredCredentials: boolean
+  credentialStatus?: 'missing' | 'ready' | 'unreadable'
+  passwordAvailable?: boolean
   username: string
   automationId?: string
   sourceAutomationId?: string
@@ -259,6 +261,8 @@ export interface ExecutorCredentialOption {
   sourceAutomationId?: string
   accountKey: string
   hasStoredCredentials: boolean
+  credentialStatus?: 'missing' | 'ready' | 'unreadable'
+  passwordAvailable?: boolean
   username: string
   createdAt?: string
   updatedAt?: string

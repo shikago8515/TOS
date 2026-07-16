@@ -1,5 +1,25 @@
 [
   {
+    "recordKey": "frontend-v1.0.0-beta.3.61-credential-persistence",
+    "version": "1.0.0-beta.3.61",
+    "releaseDate": "2026-07-16",
+    "category": "fixed",
+    "pageName": "网页自动化",
+    "pagePath": "/web-automation",
+    "title": "账号密码保存状态稳定可见",
+    "description": "账号档案不再依赖浏览器内存回显密码；页面刷新或切换后明确显示密码已安全保存、无法解密或尚未保存。编辑已有账号时密码可留空并保留原密文，不会把空值覆盖到数据库。"
+  },
+  {
+    "recordKey": "backend-v1.0.0-beta.3.61-credential-key-rotation",
+    "version": "1.0.0-beta.3.61",
+    "releaseDate": "2026-07-16",
+    "category": "improved",
+    "pageName": "系统安全",
+    "pagePath": "/settings",
+    "title": "自动化凭据密钥改为持久化管理",
+    "description": "生产后端使用独立持久化密钥文件，缺失时拒绝启动，避免容器或版本更新后静默生成新密钥；提供事务式备份、重加密和校验流程，确保既有账号密码无损迁移。"
+  },
+  {
     "recordKey": "frontend-v1.0.0-beta.3.60-concurrent-automation-polling",
     "version": "1.0.0-beta.3.60",
     "releaseDate": "2026-07-16",

@@ -104,7 +104,7 @@ PACKING_LIST_OBJECT_ROOT = "packing-list-auto-download"
 
 class CredentialPayload(BaseModel):
     username: str = Field(min_length=1)
-    password: str = Field(min_length=1)
+    password: str = ""
     accountKey: str = "default"
 
 
@@ -214,14 +214,30 @@ def save_credentials(automation_id: str, payload: CredentialPayload) -> dict[str
     username = payload.username.strip()
     password = payload.password
     account_key = _normalize_account_key(payload.accountKey)
-    if not username or not password:
-        raise HTTPException(status_code=400, detail="请填写当前网站登录账号密码。")
+    if not username:
+        raise HTTPException(status_code=400, detail="请填写当前网站登录账号。")
+
+    password_ciphertext = ""
+    if password:
+        password_ciphertext = encrypt_secret(password)
+    else:
+        existing = get_automation_credentials(automation_id, account_key)
+        if not existing:
+            raise HTTPException(status_code=400, detail="新增账号时必须填写密码。")
+        password_ciphertext = str(existing.get("password_ciphertext") or "")
+        try:
+            decrypt_secret(password_ciphertext)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail="已保存的密码无法解密，请重新输入密码后保存。",
+            ) from exc
 
     row = upsert_automation_credentials(
         automation_id,
         account_key,
         username,
-        encrypt_secret(password),
+        password_ciphertext,
     )
     return _credential_public_payload(automation_id, account_key, row, automation_id)
 
@@ -256,8 +272,8 @@ def resolve_credentials(automation_id: str, accountKey: str = Query("default")) 
         status_code=409,
         detail=(
             "已找到该 Infor Nexus 账号记录，但本机后端无法解密密码。"
-            "请确认本机 tms-backend/config/settings.yaml 中的 security.credential_key "
-            "与保存该密码时使用的后端一致；如果当前连接的是远程数据库，请使用服务器同一套凭据密钥。"
+            "请确认当前后端使用的持久化凭据密钥文件与保存该密码时一致，"
+            "或在账号档案中重新输入密码后保存。"
         ),
     )
 
@@ -1020,12 +1036,15 @@ def _credential_public_payload(
     row: dict[str, Any] | None,
     source_automation_id: str | None = None,
 ) -> dict[str, Any]:
+    credential_status = _credential_status(row)
     return {
         "ok": True,
         "automationId": automation_id,
         "sourceAutomationId": source_automation_id or automation_id,
         "accountKey": account_key,
         "hasStoredCredentials": bool(row),
+        "credentialStatus": credential_status,
+        "passwordAvailable": credential_status == "ready",
         "username": row["username"] if row else "",
     }
 
@@ -1035,15 +1054,28 @@ def _credential_account_payload(
     row: dict[str, Any],
     source_automation_id: str,
 ) -> dict[str, Any]:
+    credential_status = _credential_status(row)
     return {
         "automationId": automation_id,
         "sourceAutomationId": source_automation_id,
         "accountKey": _normalize_account_key(row.get("account_key")),
         "hasStoredCredentials": True,
+        "credentialStatus": credential_status,
+        "passwordAvailable": credential_status == "ready",
         "username": row.get("username", ""),
         "createdAt": _format_datetime(row.get("created_at")),
         "updatedAt": _format_datetime(row.get("updated_at")),
     }
+
+
+def _credential_status(row: dict[str, Any] | None) -> str:
+    if not row:
+        return "missing"
+    try:
+        decrypt_secret(str(row.get("password_ciphertext") or ""))
+    except ValueError:
+        return "unreadable"
+    return "ready"
 
 
 def _get_credentials_with_alias(automation_id: str, account_key: str) -> tuple[dict[str, Any] | None, str]:

@@ -85,4 +85,6 @@ downloads:
 security:
   # Leave blank for local development. The backend will create
   # config/credential.key and use it to encrypt automation passwords.
+  # Production should instead set TOS_CREDENTIAL_KEY_FILE to a persistent,
+  # permission-restricted file and TOS_CREDENTIAL_KEY_REQUIRED=1.
   credential_key: ""

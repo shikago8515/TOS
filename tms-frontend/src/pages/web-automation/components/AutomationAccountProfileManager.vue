@@ -33,7 +33,7 @@
               <span>{{ text('保存名称') }}</span>
               <div class="cap-input-wrap">
                 <AppIcon name="bookmark" />
-                <input v-model.trim="draftName" type="text" class="cap-input" :placeholder="text('例如 user3 / 默认账号')" autocomplete="off" />
+                <input v-model.trim="draftName" type="text" class="cap-input" :disabled="editorMode === 'edit'" :placeholder="text('例如 user3 / 默认账号')" autocomplete="off" />
               </div>
             </label>
             <label class="cap-field">
@@ -47,14 +47,14 @@
               <span>{{ text('Password') }}</span>
               <div class="cap-input-wrap">
                 <AppIcon name="shield-check" />
-                <input v-model="draftPassword" :type="showDraftPassword ? 'text' : 'password'" class="cap-input cap-input--secret" :placeholder="text('请输入密码')" autocomplete="current-password" />
+                <input v-model="draftPassword" :type="showDraftPassword ? 'text' : 'password'" class="cap-input cap-input--secret" :placeholder="text(passwordPlaceholder)" autocomplete="new-password" />
                 <button type="button" class="cap-input-btn" @click="showDraftPassword = !showDraftPassword"><AppIcon name="eye" /></button>
               </div>
             </label>
           </div>
           <footer class="cap-dialog__actions">
             <button type="button" class="cap-btn" :disabled="saving" @click="cancelEditor">{{ text('取消') }}</button>
-            <button type="submit" class="cap-btn cap-btn--primary" :disabled="saving || !draftUsername || !draftPassword">
+            <button type="submit" class="cap-btn cap-btn--primary" :disabled="saving || !canSubmitEditor">
               <AppIcon name="shield-check" />{{ saving ? text('保存中...') : text(editorSubmitLabel) }}
             </button>
           </footer>
@@ -91,6 +91,10 @@
               </div>
             </div>
           </div>
+        </div>
+        <div class="cap-password-status" :class="`cap-password-status--${selectedCredentialStatus}`">
+          <AppIcon :name="selectedCredentialStatus === 'unreadable' ? 'alert-circle' : (selectedCredentialStatus === 'ready' ? 'check-circle' : 'info')" />
+          <span>{{ text(selectedCredentialStatusText) }}</span>
         </div>
       </div>
 
@@ -201,6 +205,27 @@ const hasStoredCredentials = computed(() => Boolean(
     || getCache().resolvedByKey.has(selectedCredentialKey.value),
 ))
 const canEditCurrent = computed(() => Boolean(selectedCredentialOption.value || hasStoredCredentials.value))
+const selectedCredentialStatus = computed<'missing' | 'ready' | 'unreadable'>(() => {
+  if (getCache().resolvedByKey.has(selectedCredentialKey.value)) return 'ready'
+  const status = currentCredentials.value?.credentialStatus || selectedCredentialOption.value?.credentialStatus
+  if (status === 'unreadable') return 'unreadable'
+  return hasStoredCredentials.value ? 'ready' : 'missing'
+})
+const selectedCredentialStatusText = computed(() => {
+  if (selectedCredentialStatus.value === 'ready') return '密码已安全保存'
+  if (selectedCredentialStatus.value === 'unreadable') return '密码无法解密，请编辑并重新保存'
+  return '尚未保存密码'
+})
+const canPreserveDraftPassword = computed(() => editorMode.value === 'edit' && selectedCredentialStatus.value === 'ready')
+const canSubmitEditor = computed(() => Boolean(
+  draftUsername.value && (draftPassword.value || canPreserveDraftPassword.value),
+))
+const passwordPlaceholder = computed(() => {
+  if (editorMode.value !== 'edit') return '请输入密码'
+  return selectedCredentialStatus.value === 'unreadable'
+    ? '原密码无法解密，请重新输入'
+    : '密码已安全保存，留空表示不修改'
+})
 const editorTitle = computed(() => editorMode.value === 'edit' ? '编辑账号档案' : '新增账号档案')
 const editorSubmitLabel = computed(() => editorMode.value === 'edit' ? '保存修改' : '保存账号')
 
@@ -311,7 +336,7 @@ function openEditProfile(): void {
   editorMode.value = 'edit'
   draftName.value = selectedCredentialKey.value
   draftUsername.value = selectedUsernameLabel.value || props.username || ''
-  draftPassword.value = props.password || getCache().resolvedByKey.get(selectedCredentialKey.value)?.password || ''
+  draftPassword.value = ''
   showDraftPassword.value = false
   menuOpen.value = false
   editorOpen.value = true
@@ -332,8 +357,8 @@ async function saveEditor(): Promise<void> {
     ? selectedCredentialKey.value
     : (credentialOptions.value.length === 0 ? 'default' : buildCredentialAccountKey(username))
   const accountKey = normalizeCredentialKey(draftName.value || fallbackKey)
-  if (!username || !password) {
-    emit('notice', { tone: 'warning', message: text('请先填写账号和密码。') })
+  if (!username || (!password && !canPreserveDraftPassword.value)) {
+    emit('notice', { tone: 'warning', message: text('请先填写账号和密码；编辑已有账号时可留空保持原密码。') })
     return
   }
 
@@ -347,18 +372,21 @@ async function saveEditor(): Promise<void> {
     }
     const cache = getCache(automationId)
     cache.credentialsByKey.set(accountKey, saved)
-    const resolved: ResolvedAutomationCredentials = {
+    const resolved: ResolvedAutomationCredentials | null = password ? {
       ok: true,
       automationId,
       accountKey,
       username,
       password,
-    }
-    cache.resolvedByKey.set(accountKey, resolved)
+    } : null
+    if (resolved) cache.resolvedByKey.set(accountKey, resolved)
+    else cache.resolvedByKey.delete(accountKey)
     upsertCredentialOption(cache, {
       automationId,
       accountKey,
       hasStoredCredentials: true,
+      credentialStatus: saved.credentialStatus || 'ready',
+      passwordAvailable: saved.passwordAvailable ?? true,
       username,
       createdAt: saved.createdAt,
       updatedAt: saved.updatedAt,
@@ -373,7 +401,8 @@ async function saveEditor(): Promise<void> {
     const request = startCredentialSelection(automationId, accountKey)
     await refreshCredentialOptions(true, request)
     if (!isCredentialRequestCurrent(request)) return
-    applyResolvedCredential(request, resolved)
+    if (resolved) applyResolvedCredential(request, resolved)
+    else await applyCredentialKey(accountKey, false, request)
   } catch (error) {
     if (props.automationId === automationId) {
       emit('notice', { tone: 'error', message: readErrorMessage(error, text('保存账号档案失败。')) })
@@ -523,6 +552,8 @@ function applyResolvedCredential(
   currentCredentials.value = {
     ok: true,
     hasStoredCredentials: true,
+    credentialStatus: 'ready',
+    passwordAvailable: true,
     username,
     automationId: request.automationId,
     accountKey: request.accountKey,
@@ -780,6 +811,24 @@ defineExpose({
   align-items: stretch;
   gap: 8px;
   min-width: 0;
+}
+
+.cap-password-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 18px;
+  color: var(--cap-muted);
+  font-size: 10px;
+  font-weight: 750;
+
+  &--ready {
+    color: #15803d;
+  }
+
+  &--unreadable {
+    color: #dc2626;
+  }
 }
 
 .cap-profile {
@@ -1121,6 +1170,12 @@ defineExpose({
     border-color: var(--cap-accent);
     background: #fff;
     box-shadow: 0 0 0 3px rgba(14, 165, 233, .12);
+  }
+
+  &:disabled {
+    color: #64748b;
+    background: #eef2f7;
+    cursor: not-allowed;
   }
 
   &--secret {

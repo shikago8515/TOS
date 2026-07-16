@@ -197,6 +197,97 @@ class AutomationStorageTests(unittest.TestCase):
             restore_env(credential_crypto.CREDENTIAL_KEY_FILE_ENV, original_key_file)
             restore_env(credential_crypto.CREDENTIAL_KEY_ENV, original_key)
 
+    def test_required_credential_key_file_is_never_generated_silently(self):
+        original_key_file = os.environ.get(credential_crypto.CREDENTIAL_KEY_FILE_ENV)
+        original_key = os.environ.get(credential_crypto.CREDENTIAL_KEY_ENV)
+        original_required = os.environ.get(credential_crypto.CREDENTIAL_KEY_REQUIRED_ENV)
+        try:
+            os.environ.pop(credential_crypto.CREDENTIAL_KEY_ENV, None)
+            with tempfile.TemporaryDirectory() as temp_dir:
+                key_file = Path(temp_dir) / "missing.key"
+                os.environ[credential_crypto.CREDENTIAL_KEY_FILE_ENV] = str(key_file)
+                os.environ[credential_crypto.CREDENTIAL_KEY_REQUIRED_ENV] = "1"
+
+                with self.assertRaises(FileNotFoundError):
+                    encrypt_secret("must-not-be-written")
+
+                self.assertFalse(key_file.exists())
+        finally:
+            restore_env(credential_crypto.CREDENTIAL_KEY_FILE_ENV, original_key_file)
+            restore_env(credential_crypto.CREDENTIAL_KEY_ENV, original_key)
+            restore_env(credential_crypto.CREDENTIAL_KEY_REQUIRED_ENV, original_required)
+
+    def test_public_credential_payload_reports_safe_password_status_without_plaintext(self):
+        row = {
+            "username": "safe-user",
+            "password_ciphertext": "ciphertext",
+        }
+        with patch.object(automation_storage_api, "decrypt_secret", return_value="plain-password"):
+            payload = automation_storage_api._credential_public_payload(
+                "shipping-automation",
+                "default",
+                row,
+            )
+
+        self.assertEqual(payload["credentialStatus"], "ready")
+        self.assertTrue(payload["passwordAvailable"])
+        self.assertNotIn("password", payload)
+        self.assertNotIn("password_ciphertext", payload)
+
+    def test_public_credential_payload_reports_unreadable_ciphertext(self):
+        row = {
+            "username": "safe-user",
+            "password_ciphertext": "bad-ciphertext",
+        }
+        with patch.object(automation_storage_api, "decrypt_secret", side_effect=ValueError("wrong key")):
+            payload = automation_storage_api._credential_public_payload(
+                "shipping-automation",
+                "default",
+                row,
+            )
+
+        self.assertEqual(payload["credentialStatus"], "unreadable")
+        self.assertFalse(payload["passwordAvailable"])
+
+    def test_saving_existing_profile_with_blank_password_keeps_ciphertext(self):
+        existing = {
+            "username": "old-user",
+            "password_ciphertext": "existing-ciphertext",
+        }
+        saved_row = {
+            "username": "new-user",
+            "password_ciphertext": "existing-ciphertext",
+        }
+        payload = automation_storage_api.CredentialPayload(
+            username="new-user",
+            password="",
+            accountKey="default",
+        )
+        with patch.object(automation_storage_api, "get_automation_credentials", return_value=existing), \
+             patch.object(automation_storage_api, "decrypt_secret", return_value="plain-password"), \
+             patch.object(automation_storage_api, "upsert_automation_credentials", return_value=saved_row) as upsert:
+            response = automation_storage_api.save_credentials("shipping-automation", payload)
+
+        upsert.assert_called_once_with(
+            "shipping-automation",
+            "default",
+            "new-user",
+            "existing-ciphertext",
+        )
+        self.assertEqual(response["credentialStatus"], "ready")
+
+    def test_saving_new_profile_with_blank_password_is_rejected(self):
+        payload = automation_storage_api.CredentialPayload(
+            username="new-user",
+            password="",
+            accountKey="default",
+        )
+        with patch.object(automation_storage_api, "get_automation_credentials", return_value=None):
+            with self.assertRaises(HTTPException) as context:
+                automation_storage_api.save_credentials("shipping-automation", payload)
+
+        self.assertEqual(context.exception.status_code, 400)
+
     def test_xinlongtai_shipping_template_is_registered_from_source_file(self):
         template = next(
             item for item in AUTOMATION_TEMPLATES
