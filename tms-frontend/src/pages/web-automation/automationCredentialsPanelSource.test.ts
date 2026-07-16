@@ -64,6 +64,13 @@ describe('AutomationCredentialsPanel source integration', () => {
     expect(shippingAutomation2Source).toContain('resolveCredentials')
   })
 
+  it('keeps every shared account selector aligned with its action buttons', () => {
+    expect(accountProfileManagerSource).toContain('--cap-label-height: 14px;')
+    expect(accountProfileManagerSource).toContain('align-items: start;')
+    expect(accountProfileManagerSource).toContain('padding-top: calc(var(--cap-label-height) + var(--cap-field-gap));')
+    expect(accountProfileManagerSource).toContain('padding-top: 0;')
+  })
+
   it('keeps released Bulk account profile dropdown above the bulk cards', () => {
     expect(shippingAutomation2Source).toContain('.s2-account-card {\n  position: relative;\n  z-index: 20;')
     expect(shippingAutomation2Source).toContain('.s2-stage {\n  position: relative;\n  z-index: 1;')

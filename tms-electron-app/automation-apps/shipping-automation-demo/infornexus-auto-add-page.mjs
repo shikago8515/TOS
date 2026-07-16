@@ -1,7 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync, renameSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { attachActiveRunBrowserSession } from "./shared/active-run-browser-session.mjs";
 
@@ -28,7 +27,7 @@ export function resolveInfornexusAutoAddDownloadDirectory(configuredDirectory = 
   const configured = String(
     configuredDirectory || process.env.TMS_INFORNEXUS_AUTO_ADD_DOWNLOAD_DIR || "",
   ).trim();
-  return path.resolve(configured || path.join(os.homedir(), "Downloads"));
+  return configured ? path.resolve(configured) : "";
 }
 
 export async function configureInfornexusAutoAddNativeDownloads(context, page, options = {}) {
@@ -41,7 +40,9 @@ export async function configureInfornexusAutoAddNativeDownloads(context, page, o
   const revealFileInFolder = typeof options.revealFileInFolder === "function"
     ? options.revealFileInFolder
     : revealInfornexusAutoAddDownloadInFolder;
-  await mkdir(downloadDirectory, { recursive: true });
+  if (downloadDirectory) {
+    await mkdir(downloadDirectory, { recursive: true });
+  }
 
   if (typeof context.exposeBinding !== "function") {
     throw new Error("Infornexus auto-add download actions require BrowserContext.exposeBinding.");
@@ -97,16 +98,18 @@ export async function configureInfornexusAutoAddNativeDownloads(context, page, o
   const activeDownloads = new Map();
   cdpSession.on("Browser.downloadWillBegin", (event) => {
     const fileName = resolveInfornexusAutoAddDownloadFileName(event);
-    const filePath = path.join(downloadDirectory, fileName);
+    const filePath = downloadDirectory ? path.join(downloadDirectory, fileName) : "";
     let preservedFilePath = "";
 
-    try {
-      preservedFilePath = preserveExistingInfornexusAutoAddDownload(filePath);
-    } catch (error) {
-      log("Unable to preserve an existing Infornexus auto-add download before replacement.", {
-        fileName,
-        error: error instanceof Error ? error.message : String(error),
-      });
+    if (filePath) {
+      try {
+        preservedFilePath = preserveExistingInfornexusAutoAddDownload(filePath);
+      } catch (error) {
+        log("Unable to preserve an existing Infornexus auto-add download before replacement.", {
+          fileName,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
 
     activeDownloads.set(String(event?.guid || ""), {
@@ -116,6 +119,7 @@ export async function configureInfornexusAutoAddNativeDownloads(context, page, o
     log("Infornexus auto-add PDF download started.", {
       fileName,
       filePath,
+      downloadDirectoryMode: downloadDirectory ? "configured" : "browser-default",
       preservedFilePath,
     });
   });
@@ -128,8 +132,25 @@ export async function configureInfornexusAutoAddNativeDownloads(context, page, o
 
     activeDownloads.delete(guid);
     if (event.state === "completed") {
-      completedDownloads.set(download.fileName, download);
-      void showInfornexusAutoAddDownloadNotice(context, page, download, log);
+      const completedFilePath = resolveInfornexusAutoAddCompletedFilePath(
+        event,
+        download,
+        downloadDirectory,
+      );
+      if (completedFilePath) {
+        const completedDownload = {
+          ...download,
+          fileName: path.basename(completedFilePath) || download.fileName,
+          filePath: completedFilePath,
+        };
+        completedDownloads.set(completedDownload.fileName, completedDownload);
+        void showInfornexusAutoAddDownloadNotice(context, page, completedDownload, log);
+      } else {
+        log("Infornexus auto-add PDF completed without an observable local file path.", {
+          fileName: download.fileName,
+          downloadDirectoryMode: "browser-default",
+        });
+      }
     }
     log(
       event.state === "completed"
@@ -137,19 +158,22 @@ export async function configureInfornexusAutoAddNativeDownloads(context, page, o
         : "Infornexus auto-add PDF download was canceled.",
       {
         fileName: download.fileName,
-        filePath: download.filePath,
+        filePath: String(event?.filePath || download.filePath || ""),
         receivedBytes: Number(event?.receivedBytes || 0),
         state: event.state,
       },
     );
   });
 
-  await cdpSession.send("Browser.setDownloadBehavior", {
-    behavior: "allow",
+  const downloadBehavior = {
+    behavior: downloadDirectory ? "allow" : "default",
     browserContextId,
-    downloadPath: downloadDirectory,
     eventsEnabled: true,
-  });
+  };
+  if (downloadDirectory) {
+    downloadBehavior.downloadPath = downloadDirectory;
+  }
+  await cdpSession.send("Browser.setDownloadBehavior", downloadBehavior);
   context.on?.("close", () => {
     cdpSession.detach?.().catch(() => {});
   });
@@ -158,6 +182,7 @@ export async function configureInfornexusAutoAddNativeDownloads(context, page, o
     browserContextId,
     downloadActionBinding: INFORNEXUS_AUTO_ADD_DOWNLOAD_ACTION_BINDING,
     downloadDirectory,
+    downloadDirectoryMode: downloadDirectory ? "configured" : "browser-default",
     mode: "chromium-native",
   };
 }
@@ -620,7 +645,25 @@ function preserveExistingInfornexusAutoAddDownload(filePath) {
   throw new Error(`Unable to preserve existing download after 9999 attempts: ${filePath}`);
 }
 
+function resolveInfornexusAutoAddCompletedFilePath(event, download, downloadDirectory) {
+  const reportedFilePath = String(event?.filePath || "").trim();
+  if (reportedFilePath) {
+    return path.resolve(reportedFilePath);
+  }
+  if (downloadDirectory && download?.fileName) {
+    return path.resolve(downloadDirectory, download.fileName);
+  }
+  return "";
+}
+
 function assertInfornexusAutoAddDownloadPath(filePath, downloadDirectory) {
+  if (!path.isAbsolute(String(filePath || ""))) {
+    throw new Error("Refusing to reveal a download without an absolute local file path.");
+  }
+  if (!downloadDirectory) {
+    return;
+  }
+
   const resolvedDirectory = path.resolve(downloadDirectory);
   const resolvedFilePath = path.resolve(filePath);
   const relativePath = path.relative(resolvedDirectory, resolvedFilePath);

@@ -1,5 +1,35 @@
 [
   {
+    "recordKey": "frontend-v1.0.0-beta.3.61-automation-account-alignment",
+    "version": "1.0.0-beta.3.61",
+    "releaseDate": "2026-07-16",
+    "category": "fixed",
+    "pageName": "网页自动化",
+    "pagePath": "/web-automation",
+    "title": "所有自动化账号框恢复水平对齐",
+    "description": "共享账号组件新增密码保存状态后，账号选择框不再被状态行顶高；选择框与新增、编辑、模板下载等操作按钮保持同一水平线，窄屏仍按上下结构排列。所有使用账号档案的网页自动化模块统一生效。"
+  },
+  {
+    "recordKey": "tc-inv-v1.0.0-beta.3.78-pdf-invoice-number-correction",
+    "version": "1.0.0-beta.3.78",
+    "releaseDate": "2026-07-16",
+    "category": "fixed",
+    "pageName": "VENT+YUEN TAI / XO-Trade Card INV amount",
+    "pagePath": "/web-automation/scenarios/tc-inv-automation",
+    "title": "TC INV PDF 文件名自动恢复完整 Invoice#",
+    "description": "TC INV 与 XO TC INV 下载 PDF 时会优先核对浏览器下载文件名、预览页面、PDF URL 和响应 Content-Disposition 中的真实 Invoice#。当 Excel 值缺少年份段而下载来源包含完整号码时，自动使用完整号码保存 PDF；无法确认时保留原值，不写死年份，也不会拿无关发票号覆盖。修正后的文件名和路径同步写入运行结果与归档记录。"
+  },
+  {
+    "recordKey": "xo-tc-inv-automation-v1.0.0-beta.3.75-concurrent-gateway-retry",
+    "version": "1.0.0-beta.3.75",
+    "releaseDate": "2026-07-16",
+    "category": "improved",
+    "pageName": "XO-Trade Card INV amount",
+    "pagePath": "/web-automation/scenarios/xo-tc-inv-automation",
+    "title": "XO TC INV 支持六并发与 502 未完成队列重试",
+    "description": "XO-Trade Card INV amount 改为同一登录会话下最多 6 个独立页面并发处理；Infor Nexus 出现 500/502/503/504、Cloudflare Bad Gateway、网络中断或页面超时时，当前 Invoice 会放回未完成队列，先继续其他单据，再按退避间隔重试。最终结果保持原 Excel 顺序，已完成单据不会重复执行。"
+  },
+  {
     "recordKey": "frontend-v1.0.0-beta.3.61-credential-persistence",
     "version": "1.0.0-beta.3.61",
     "releaseDate": "2026-07-16",

@@ -706,6 +706,8 @@ defineExpose({
   --cap-muted: var(--muted, var(--mu, #72829d));
   --cap-line: var(--line, var(--br, #e2e8f0));
   --cap-control-height: 40px;
+  --cap-label-height: 14px;
+  --cap-field-gap: 5px;
 }
 
 .cap-btn,
@@ -774,7 +776,7 @@ defineExpose({
 .cap-panel {
   display: grid;
   grid-template-columns: minmax(260px, 1fr) auto;
-  align-items: end;
+  align-items: start;
   gap: 8px;
   padding: 10px;
   border: 1px solid #dbeafe;
@@ -788,21 +790,25 @@ defineExpose({
 
 .cap-actions {
   display: flex;
+  align-self: start;
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
+  padding-top: calc(var(--cap-label-height) + var(--cap-field-gap));
 }
 
 .cap-field {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 5px;
+  gap: var(--cap-field-gap);
 
   > span {
+    min-height: var(--cap-label-height);
     color: var(--cap-ink);
     font-size: 11px;
     font-weight: 800;
+    line-height: var(--cap-label-height);
   }
 }
 
@@ -1240,6 +1246,7 @@ defineExpose({
   .cap-actions {
     flex-direction: column;
     align-items: stretch;
+    padding-top: 0;
   }
 
   .cap-btn {

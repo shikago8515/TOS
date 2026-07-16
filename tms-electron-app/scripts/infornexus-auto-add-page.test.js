@@ -23,7 +23,7 @@ function createLocatorSpyPage() {
   }
 }
 
-test('auto-add Chrome downloads use the real filename and a persistent download directory', async (t) => {
+test('auto-add Chrome downloads use the real filename with an explicit directory override', async (t) => {
   const {
     configureInfornexusAutoAddNativeDownloads,
     resolveInfornexusAutoAddDownloadDirectory,
@@ -85,6 +85,7 @@ test('auto-add Chrome downloads use the real filename and a persistent download 
   })
 
   assert.equal(setup.mode, 'chromium-native')
+  assert.equal(setup.downloadDirectoryMode, 'configured')
   assert.equal(setup.downloadDirectory, resolveInfornexusAutoAddDownloadDirectory(downloadDirectory))
   assert.equal(fs.existsSync(downloadDirectory), true)
   assert.deepEqual(
@@ -137,6 +138,114 @@ test('auto-add Chrome downloads use the real filename and a persistent download 
     }),
     /not available/,
   )
+})
+
+test('auto-add Chrome downloads follow the browser download location and reveal the actual file', async (t) => {
+  const {
+    configureInfornexusAutoAddNativeDownloads,
+    resolveInfornexusAutoAddDownloadDirectory,
+  } = await import(helperModulePath)
+  const previousEnvironmentDirectory = process.env.TMS_INFORNEXUS_AUTO_ADD_DOWNLOAD_DIR
+  delete process.env.TMS_INFORNEXUS_AUTO_ADD_DOWNLOAD_DIR
+
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tos-auto-add-browser-download-'))
+  const browserSelectedDirectory = path.join(tempRoot, 'Desktop')
+  const actualFile = path.join(browserSelectedDirectory, '2026-07-15_581655286774 (1).pdf')
+  fs.mkdirSync(browserSelectedDirectory, { recursive: true })
+  fs.writeFileSync(actualFile, '%PDF-1.4\nbrowser-selected-directory\n%%EOF')
+
+  const cdpHandlers = new Map()
+  const cdpCommands = []
+  const noticeEvaluations = []
+  const revealedFiles = []
+  let exposedBinding = null
+  const fakePage = {
+    async evaluate(_callback, payload) {
+      noticeEvaluations.push(payload)
+    },
+    isClosed() {
+      return false
+    },
+    url() {
+      return 'https://network.infornexus.com/en/trade/BatchPrint'
+    },
+  }
+  const cdpSession = {
+    async detach() {},
+    on(eventName, handler) {
+      cdpHandlers.set(eventName, handler)
+    },
+    async send(method, params) {
+      cdpCommands.push({ method, params })
+      if (method === 'Target.getTargetInfo') {
+        return { targetInfo: { browserContextId: 'browser-context-default-downloads' } }
+      }
+      return {}
+    },
+  }
+  const context = {
+    async exposeBinding(name, handler) {
+      exposedBinding = { name, handler }
+    },
+    async newCDPSession() {
+      return cdpSession
+    },
+    on() {},
+    pages() {
+      return [fakePage]
+    },
+  }
+  t.after(() => {
+    fs.rmSync(tempRoot, { recursive: true, force: true })
+    if (previousEnvironmentDirectory === undefined) {
+      delete process.env.TMS_INFORNEXUS_AUTO_ADD_DOWNLOAD_DIR
+    } else {
+      process.env.TMS_INFORNEXUS_AUTO_ADD_DOWNLOAD_DIR = previousEnvironmentDirectory
+    }
+  })
+
+  const setup = await configureInfornexusAutoAddNativeDownloads(context, fakePage, {
+    async revealFileInFolder(filePath) {
+      revealedFiles.push(filePath)
+    },
+  })
+
+  assert.equal(resolveInfornexusAutoAddDownloadDirectory(), '')
+  assert.equal(setup.downloadDirectory, '')
+  assert.equal(setup.downloadDirectoryMode, 'browser-default')
+  assert.deepEqual(
+    cdpCommands.find((command) => command.method === 'Browser.setDownloadBehavior'),
+    {
+      method: 'Browser.setDownloadBehavior',
+      params: {
+        behavior: 'default',
+        browserContextId: 'browser-context-default-downloads',
+        eventsEnabled: true,
+      },
+    },
+  )
+
+  cdpHandlers.get('Browser.downloadWillBegin')({
+    guid: 'browser-default-download-guid',
+    suggestedFilename: '2026-07-15_581655286774.pdf',
+    url: 'https://network.infornexus.com/DynamicContentServlet/file.pdf?filename=2026-07-15_581655286774.pdf',
+  })
+  cdpHandlers.get('Browser.downloadProgress')({
+    guid: 'browser-default-download-guid',
+    receivedBytes: fs.statSync(actualFile).size,
+    state: 'completed',
+    filePath: actualFile,
+  })
+  await new Promise((resolve) => setImmediate(resolve))
+
+  assert.equal(noticeEvaluations.length, 1)
+  assert.equal(noticeEvaluations[0].fileName, path.basename(actualFile))
+  const revealResult = await exposedBinding.handler({ page: fakePage }, {
+    action: 'show-in-folder',
+    fileName: path.basename(actualFile),
+  })
+  assert.equal(revealResult.ok, true)
+  assert.deepEqual(revealedFiles, [actualFile])
 })
 
 test('auto-add search input locator is scoped to tradecardForm only', async () => {

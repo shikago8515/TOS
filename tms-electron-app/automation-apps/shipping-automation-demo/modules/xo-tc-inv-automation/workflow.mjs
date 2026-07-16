@@ -1,6 +1,9 @@
 import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { closeOwnedPage, fillLocatorAndVerify } from "../shared/idempotent-actions.mjs";
+import { resolveTcInvPdfInvoiceNumber } from "../shared/tc-inv-pdf-name.mjs";
+
+export { resolveTcInvPdfInvoiceNumber } from "../shared/tc-inv-pdf-name.mjs";
 
 const INVOICES_PAGE_PATH = "/en/trade/InvoicesView.jsp";
 const INVOICES_NAV_SELECTOR = "#navmenu__inprogressinvoices";
@@ -25,6 +28,10 @@ const PAGE_SETTLE_EXTRA_WAIT_MS = 250;
 const LOGIN_PAGE_OPEN_RETRY_COUNT = 3;
 const TC_INV_PREVIEW_PDF_WAIT_MS = 20000;
 const NO_INVOICE_RESULTS_PATTERN = /There are no invoices at this time with the specified filters/i;
+const TC_INV_TRANSIENT_RETRY_COUNT = 4;
+const TC_INV_TRANSIENT_RETRY_BASE_DELAY_MS = 5000;
+const TC_INV_TRANSIENT_RETRY_MAX_DELAY_MS = 30000;
+const TC_INV_INVOICE_CONCURRENCY = 6;
 
 export async function runTcInvInvoiceSearchWorkflow(options) {
   const {
@@ -74,9 +81,14 @@ export async function runTcInvInvoiceSearchWorkflow(options) {
   let previewResult = createSkippedPreviewResult("not-reached");
   let currentInvoiceNumber = invoiceNumber;
   const processedInvoiceResults = [];
-  const showTcInvBadge = async (message, details = {}) => {
+  const transientRetryEvents = [];
+  const retryPolicy = resolveTcInvTransientRetryPolicy(config);
+  const invoiceWorkQueue = createTcInvInvoiceWorkQueue(invoiceNumbersToProcess);
+  let processingAttemptCount = 0;
+  let effectiveInvoiceConcurrency = 1;
+  const showTcInvBadge = async (message, details = {}, targetPage = page) => {
     if (typeof showAutomationBadge !== "function") return;
-    await showAutomationBadge(page, {
+    await showAutomationBadge(targetPage, {
       title: "TC INV 自动化",
       message,
       details: {
@@ -113,15 +125,38 @@ export async function runTcInvInvoiceSearchWorkflow(options) {
     latestScreenshotPath = await captureTcInvScreenshot(page, artifactsDir, activeRun.runId, "home");
 
     stage = "打开 Invoices 页面";
-    const navigationMode = await openInvoicesPage(page, config, log, activeRun.runId);
+    const navigationMode = await openInvoicesPageWithTransientRetry(
+      page,
+      config,
+      log,
+      activeRun.runId,
+      retryPolicy,
+    );
     invoicesOpened = true;
     await showTcInvBadge("Invoices 页面已打开", {
       phase: "invoices-ready",
     });
     latestScreenshotPath = await captureTcInvScreenshot(page, artifactsDir, activeRun.runId, "invoices");
 
-    for (let invoiceIndex = 0; invoiceIndex < invoiceNumbersToProcess.length; invoiceIndex += 1) {
-      currentInvoiceNumber = invoiceNumbersToProcess[invoiceIndex];
+    if (retryPolicy.concurrency === 1) {
+      while (invoiceWorkQueue.length > 0) {
+      const selection = takeNextTcInvInvoiceWorkItem(invoiceWorkQueue);
+      if (!selection.workItem) {
+        await waitForTcInvRetryDelay(page, selection.waitMs);
+        continue;
+      }
+
+      const workItem = selection.workItem;
+      const invoiceIndex = workItem.invoiceIndex;
+      const attemptNumber = workItem.attemptNumber;
+      const retryHistory = Array.isArray(workItem.retryHistory) ? [...workItem.retryHistory] : [];
+      currentInvoiceNumber = workItem.invoiceNumber;
+      processingAttemptCount += 1;
+      if (!page || page.isClosed?.()) {
+        page = await context.newPage();
+        page.setDefaultTimeout(config.navigationTimeoutMs);
+        page.setDefaultNavigationTimeout(config.navigationTimeoutMs);
+      }
       const invoiceOrdinal = invoiceIndex + 1;
       const currentPoddDate = workbook.poddDatesByInvoice?.[currentInvoiceNumber] || "";
       const currentInvoiceAdjustments = workbook.adjustmentsByInvoice?.[currentInvoiceNumber] || null;
@@ -132,7 +167,7 @@ export async function runTcInvInvoiceSearchWorkflow(options) {
       previewResult = createSkippedPreviewResult("not-reached");
 
       try {
-        if (invoiceIndex > 0) {
+        if (processingAttemptCount > 1) {
           stage = `返回 Invoices 页面 (${invoiceOrdinal}/${invoiceNumbersToProcess.length})`;
           await showTcInvBadge(`正在返回 Invoices 页面 (${invoiceOrdinal}/${invoiceNumbersToProcess.length})`, {
             phase: "open-invoices",
@@ -187,6 +222,10 @@ export async function runTcInvInvoiceSearchWorkflow(options) {
             ok: true,
             invoiceIndex,
             invoiceNumber: currentInvoiceNumber,
+            attemptCount: attemptNumber,
+            retryCount: Math.max(0, attemptNumber - 1),
+            retryHistory,
+            recoveredAfterRetry: attemptNumber > 1,
             clickedInvoiceText,
             poddDate: currentPoddDate,
             cargoHandoverDateResult,
@@ -243,6 +282,10 @@ export async function runTcInvInvoiceSearchWorkflow(options) {
             ok: true,
             invoiceIndex,
             invoiceNumber: currentInvoiceNumber,
+            attemptCount: attemptNumber,
+            retryCount: Math.max(0, attemptNumber - 1),
+            retryHistory,
+            recoveredAfterRetry: attemptNumber > 1,
             clickedInvoiceText,
             poddDate: currentPoddDate,
             cargoHandoverDateResult,
@@ -305,6 +348,10 @@ export async function runTcInvInvoiceSearchWorkflow(options) {
           ok: true,
           invoiceIndex,
           invoiceNumber: currentInvoiceNumber,
+          attemptCount: attemptNumber,
+          retryCount: Math.max(0, attemptNumber - 1),
+          retryHistory,
+          recoveredAfterRetry: attemptNumber > 1,
           clickedInvoiceText,
           poddDate: currentPoddDate,
           cargoHandoverDateResult,
@@ -357,10 +404,54 @@ export async function runTcInvInvoiceSearchWorkflow(options) {
           };
         }
         latestScreenshotPath = await captureTcInvScreenshot(page, artifactsDir, activeRun.runId, `invoice-error-${invoiceOrdinal}`).catch(() => latestScreenshotPath);
+        const transientFailure = await detectTransientTcInvInvoiceFailure(page, invoiceError, stage);
+        const requeueResult = requeueTransientTcInvInvoice(
+          invoiceWorkQueue,
+          workItem,
+          transientFailure,
+          retryPolicy,
+        );
+        if (requeueResult.requeued) {
+          transientRetryEvents.push(requeueResult.event);
+          await showTcInvBadge(
+            `Invoice ${currentInvoiceNumber} 遇到 Infor Nexus 临时错误，已放回未完成队列`,
+            {
+              phase: "invoice-requeued",
+              currentCount: processedInvoiceResults.length,
+              completedCount: processedInvoiceResults.filter((item) => item.ok).length,
+              failedCount: processedInvoiceResults.filter((item) => !item.ok).length,
+              pendingCount: invoiceWorkQueue.length,
+              invoiceNumber: currentInvoiceNumber,
+              retryAttempt: requeueResult.nextAttemptNumber,
+              retryDelayMs: requeueResult.retryDelayMs,
+            },
+          );
+          log("TC INV transient invoice failure requeued behind unfinished invoices.", {
+            runId: activeRun.runId,
+            invoiceNumber: currentInvoiceNumber,
+            stage,
+            attemptNumber,
+            nextAttemptNumber: requeueResult.nextAttemptNumber,
+            retryDelayMs: requeueResult.retryDelayMs,
+            pendingCount: invoiceWorkQueue.length,
+            reason: transientFailure.reason,
+            statusCode: transientFailure.statusCode,
+            message: invoiceErrorMessage,
+          });
+          continue;
+        }
+        const finalRetryHistory = transientFailure.retryable
+          ? [...retryHistory, requeueResult.event]
+          : retryHistory;
         processedInvoiceResults.push({
           ok: false,
           invoiceIndex,
           invoiceNumber: currentInvoiceNumber,
+          attemptCount: attemptNumber,
+          retryCount: Math.max(0, attemptNumber - 1),
+          retryHistory: finalRetryHistory,
+          retryExhausted: Boolean(transientFailure.retryable),
+          transientFailure,
           clickedInvoiceText,
           poddDate: currentPoddDate,
           cargoHandoverDateResult,
@@ -385,8 +476,40 @@ export async function runTcInvInvoiceSearchWorkflow(options) {
           message: invoiceErrorMessage,
         });
       }
+      }
+    } else {
+      const concurrentResult = await runConcurrentTcInvInvoiceQueue({
+        activeRun,
+        artifactsDir,
+        config,
+        context,
+        downloadPreviewPdf,
+        invoiceWorkQueue,
+        log,
+        mainPage: page,
+        previewPdfDownloadDirectory,
+        processedInvoiceResults,
+        retryPolicy,
+        showTcInvBadge,
+        transientRetryEvents,
+        workbook,
+      });
+      processingAttemptCount = concurrentResult.processingAttemptCount;
+      effectiveInvoiceConcurrency = concurrentResult.concurrency;
+      const latestResult = concurrentResult.latestResult;
+      if (latestResult) {
+        currentInvoiceNumber = latestResult.invoiceNumber || currentInvoiceNumber;
+        clickedInvoiceText = latestResult.clickedInvoiceText || "";
+        cargoHandoverDateResult = latestResult.cargoHandoverDateResult || cargoHandoverDateResult;
+        buildAdjustmentResult = latestResult.buildAdjustmentResult || buildAdjustmentResult;
+        previewResult = latestResult.previewResult || previewResult;
+        latestScreenshotPath = latestResult.latestScreenshotPath || latestScreenshotPath;
+      }
     }
 
+    processedInvoiceResults.sort(
+      (left, right) => Number(left?.invoiceIndex || 0) - Number(right?.invoiceIndex || 0),
+    );
     const invoiceSummary = summarizeInvoiceResults(processedInvoiceResults, invoiceNumbersToProcess.length);
     const previewPdfDownloadSummary = summarizeTcInvPreviewPdfDownloads(processedInvoiceResults, {
       downloadPreviewPdf,
@@ -429,7 +552,7 @@ export async function runTcInvInvoiceSearchWorkflow(options) {
     }
 
     return {
-      ok: true,
+      ok: invoiceSummary.failedInvoiceCount === 0,
       runId: activeRun.runId,
       startedAt,
       generatedAt: new Date().toISOString(),
@@ -449,6 +572,14 @@ export async function runTcInvInvoiceSearchWorkflow(options) {
       failedInvoiceCount: invoiceSummary.failedInvoiceCount,
       hasInvoiceFailures: invoiceSummary.hasInvoiceFailures,
       allInvoicesAttempted: invoiceSummary.allInvoicesAttempted,
+      allInvoicesCompleted: invoiceSummary.failedInvoiceCount === 0
+        && invoiceSummary.completedInvoiceCount === invoiceNumbersToProcess.length,
+      processingAttemptCount,
+      invoiceConcurrency: effectiveInvoiceConcurrency,
+      transientRetryCount: transientRetryEvents.length,
+      retriedInvoiceNumbers: invoiceSummary.retriedInvoiceNumbers,
+      recoveredAfterRetryCount: invoiceSummary.recoveredAfterRetryCount,
+      transientRetryEvents,
       processedInvoiceResults,
       previewPdfDownloadEnabled: previewPdfDownloadSummary.enabled,
       previewPdfDownloadRootDirectory,
@@ -521,6 +652,14 @@ export async function runTcInvInvoiceSearchWorkflow(options) {
       failedInvoiceCount: invoiceSummary.failedInvoiceCount,
       hasInvoiceFailures: invoiceSummary.hasInvoiceFailures,
       allInvoicesAttempted: invoiceSummary.allInvoicesAttempted,
+      allInvoicesCompleted: false,
+      processingAttemptCount,
+      invoiceConcurrency: effectiveInvoiceConcurrency,
+      transientRetryCount: transientRetryEvents.length,
+      retriedInvoiceNumbers: invoiceSummary.retriedInvoiceNumbers,
+      recoveredAfterRetryCount: invoiceSummary.recoveredAfterRetryCount,
+      pendingInvoiceNumbers: invoiceWorkQueue.map((item) => item.invoiceNumber),
+      transientRetryEvents,
       processedInvoiceResults,
       previewPdfDownloadEnabled: previewPdfDownloadSummary.enabled,
       previewPdfDownloadRootDirectory,
@@ -555,6 +694,679 @@ export async function runTcInvInvoiceSearchWorkflow(options) {
   }
 }
 
+export async function runConcurrentTcInvInvoiceQueue(options) {
+  const {
+    activeRun,
+    artifactsDir,
+    config,
+    context,
+    downloadPreviewPdf,
+    invoiceWorkQueue,
+    log,
+    mainPage,
+    previewPdfDownloadDirectory,
+    processInvoiceWorkItem = processTcInvInvoiceWorkItem,
+    processedInvoiceResults,
+    retryPolicy,
+    showTcInvBadge,
+    transientRetryEvents,
+    workbook,
+  } = options;
+  const workerCount = Math.min(
+    Math.max(1, Number(retryPolicy?.concurrency || TC_INV_INVOICE_CONCURRENCY)),
+    Math.max(1, invoiceWorkQueue.length),
+  );
+  const workerPages = [mainPage];
+  let processingAttemptCount = 0;
+  let latestResult = null;
+
+  for (let workerIndex = 1; workerIndex < workerCount; workerIndex += 1) {
+    const workerPage = await context.newPage();
+    workerPage.setDefaultTimeout(config.navigationTimeoutMs);
+    workerPage.setDefaultNavigationTimeout(config.navigationTimeoutMs);
+    workerPages.push(workerPage);
+  }
+
+  const runWorker = async (initialPage, workerIndex) => {
+    let workerPage = initialPage;
+    while (true) {
+      const selection = takeNextTcInvInvoiceWorkItem(invoiceWorkQueue);
+      if (!selection.workItem) {
+        if (invoiceWorkQueue.length === 0) return;
+        await waitForTcInvRetryDelay(workerPage, selection.waitMs);
+        continue;
+      }
+
+      const workItem = selection.workItem;
+      processingAttemptCount += 1;
+      if (!workerPage || workerPage.isClosed?.()) {
+        workerPage = await context.newPage();
+        workerPage.setDefaultTimeout(config.navigationTimeoutMs);
+        workerPage.setDefaultNavigationTimeout(config.navigationTimeoutMs);
+      }
+
+      try {
+        const invoiceResult = await processInvoiceWorkItem({
+          activeRun,
+          artifactsDir,
+          config,
+          downloadPreviewPdf,
+          log,
+          page: workerPage,
+          previewPdfDownloadDirectory,
+          showTcInvBadge,
+          workItem,
+          workbook,
+          workerIndex,
+        });
+        processedInvoiceResults.push(invoiceResult);
+        latestResult = invoiceResult;
+        await showTcInvBadge(`Invoice ${invoiceResult.invoiceNumber} 已完成`, {
+          phase: "invoice-complete",
+          currentCount: processedInvoiceResults.length,
+          completedCount: processedInvoiceResults.filter((item) => item.ok).length,
+          failedCount: processedInvoiceResults.filter((item) => !item.ok).length,
+          pendingCount: invoiceWorkQueue.length,
+          invoiceNumber: invoiceResult.invoiceNumber,
+          workerIndex: workerIndex + 1,
+          workerCount,
+        }, workerPage);
+      } catch (invoiceError) {
+        const state = invoiceError && typeof invoiceError === "object"
+          ? invoiceError.tcInvInvoiceState || {}
+          : {};
+        const invoiceErrorMessage = invoiceError instanceof Error
+          ? invoiceError.message
+          : String(invoiceError || "");
+        const transientFailure = await detectTransientTcInvInvoiceFailure(
+          workerPage,
+          invoiceError,
+          state.stage || "process Invoice",
+        );
+        const requeueResult = requeueTransientTcInvInvoice(
+          invoiceWorkQueue,
+          workItem,
+          transientFailure,
+          retryPolicy,
+        );
+
+        if (requeueResult.requeued) {
+          transientRetryEvents.push(requeueResult.event);
+          await showTcInvBadge(
+            `Invoice ${workItem.invoiceNumber} 遇到临时错误，已放回未完成队列`,
+            {
+              phase: "invoice-requeued",
+              currentCount: processedInvoiceResults.length,
+              completedCount: processedInvoiceResults.filter((item) => item.ok).length,
+              failedCount: processedInvoiceResults.filter((item) => !item.ok).length,
+              pendingCount: invoiceWorkQueue.length,
+              invoiceNumber: workItem.invoiceNumber,
+              retryAttempt: requeueResult.nextAttemptNumber,
+              retryDelayMs: requeueResult.retryDelayMs,
+              workerIndex: workerIndex + 1,
+              workerCount,
+            },
+            workerPage,
+          );
+          log("XO TC INV transient invoice failure requeued behind unfinished invoices.", {
+            runId: activeRun.runId,
+            invoiceNumber: workItem.invoiceNumber,
+            stage: state.stage || "",
+            attemptNumber: workItem.attemptNumber,
+            nextAttemptNumber: requeueResult.nextAttemptNumber,
+            retryDelayMs: requeueResult.retryDelayMs,
+            pendingCount: invoiceWorkQueue.length,
+            reason: transientFailure.reason,
+            statusCode: transientFailure.statusCode,
+            workerIndex: workerIndex + 1,
+            workerCount,
+          });
+          continue;
+        }
+
+        const retryHistory = Array.isArray(workItem.retryHistory) ? [...workItem.retryHistory] : [];
+        if (transientFailure.retryable) retryHistory.push(requeueResult.event);
+        const failedResult = {
+          ok: false,
+          invoiceIndex: workItem.invoiceIndex,
+          invoiceNumber: workItem.invoiceNumber,
+          attemptCount: Math.max(1, Number(workItem.attemptNumber || 1)),
+          retryCount: Math.max(0, Number(workItem.attemptNumber || 1) - 1),
+          retryHistory,
+          retryExhausted: Boolean(transientFailure.retryable),
+          transientFailure,
+          clickedInvoiceText: String(state.clickedInvoiceText || ""),
+          poddDate: String(state.poddDate || workbook.poddDatesByInvoice?.[workItem.invoiceNumber] || ""),
+          cargoHandoverDateResult: state.cargoHandoverDateResult
+            || createSkippedCargoHandoverDateResult("", "failed-before-date"),
+          buildAdjustmentResult: state.buildAdjustmentResult
+            || createSkippedBuildAdjustmentResult("failed-before-build"),
+          previewResult: state.previewResult || createSkippedPreviewResult("failed-before-preview"),
+          errorStage: String(state.stage || "process Invoice"),
+          errorMessage: invoiceErrorMessage,
+          finalUrl: safeTcInvPageUrl(workerPage),
+          latestScreenshotPath: String(state.latestScreenshotPath || ""),
+          workerIndex,
+        };
+        processedInvoiceResults.push(failedResult);
+        latestResult = failedResult;
+        await showTcInvBadge(`Invoice ${workItem.invoiceNumber} 重试后仍失败，已记录并继续`, {
+          phase: "failed",
+          currentCount: processedInvoiceResults.length,
+          completedCount: processedInvoiceResults.filter((item) => item.ok).length,
+          failedCount: processedInvoiceResults.filter((item) => !item.ok).length,
+          pendingCount: invoiceWorkQueue.length,
+          invoiceNumber: workItem.invoiceNumber,
+          workerIndex: workerIndex + 1,
+          workerCount,
+        }, workerPage);
+        log("XO TC INV invoice failed after retries; continuing the batch.", {
+          runId: activeRun.runId,
+          invoiceNumber: workItem.invoiceNumber,
+          stage: failedResult.errorStage,
+          attemptNumber: failedResult.attemptCount,
+          retryExhausted: failedResult.retryExhausted,
+          message: invoiceErrorMessage,
+          workerIndex: workerIndex + 1,
+          workerCount,
+        });
+      }
+    }
+  };
+
+  try {
+    await Promise.all(workerPages.map((workerPage, workerIndex) => runWorker(workerPage, workerIndex)));
+  } finally {
+    await Promise.all(workerPages.slice(1).map((workerPage) => closeOwnedPage(workerPage, mainPage)));
+  }
+
+  processedInvoiceResults.sort(
+    (left, right) => Number(left?.invoiceIndex || 0) - Number(right?.invoiceIndex || 0),
+  );
+
+  return {
+    concurrency: workerCount,
+    latestResult,
+    processingAttemptCount,
+  };
+}
+
+async function processTcInvInvoiceWorkItem(options) {
+  const {
+    activeRun,
+    artifactsDir,
+    config,
+    downloadPreviewPdf,
+    log,
+    page,
+    previewPdfDownloadDirectory,
+    showTcInvBadge,
+    workItem,
+    workbook,
+    workerIndex,
+  } = options;
+  const invoiceIndex = workItem.invoiceIndex;
+  const invoiceNumber = workItem.invoiceNumber;
+  const attemptNumber = Math.max(1, Number(workItem.attemptNumber || 1));
+  const retryHistory = Array.isArray(workItem.retryHistory) ? [...workItem.retryHistory] : [];
+  const invoiceOrdinal = invoiceIndex + 1;
+  const currentPoddDate = workbook.poddDatesByInvoice?.[invoiceNumber] || "";
+  const currentInvoiceAdjustments = workbook.adjustmentsByInvoice?.[invoiceNumber] || null;
+  const noChargeInvoice = isNoChargeInvoiceAdjustment(currentInvoiceAdjustments);
+  const screenshotLabel = (label) => `worker-${workerIndex + 1}-${label}-${invoiceOrdinal}-attempt-${attemptNumber}`;
+  let stage = `open Invoices page (${invoiceOrdinal}/${workbook.invoiceNumbers.length})`;
+  let latestScreenshotPath = "";
+  let clickedInvoiceText = "";
+  let cargoHandoverDateResult = createSkippedCargoHandoverDateResult(currentPoddDate, "not-reached");
+  let buildAdjustmentResult = createSkippedBuildAdjustmentResult("not-reached", currentInvoiceAdjustments);
+  let previewResult = createSkippedPreviewResult("not-reached");
+  const show = (message, details = {}) => showTcInvBadge(message, {
+    ...details,
+    currentCount: invoiceOrdinal,
+    invoiceNumber,
+    retryAttempt: attemptNumber,
+    workerIndex: workerIndex + 1,
+  }, page);
+
+  try {
+    await show(`工作位 ${workerIndex + 1} 正在打开 Invoice ${invoiceNumber}`, {
+      phase: "open-invoices",
+    });
+    await openInvoicesPage(page, config, log, activeRun.runId);
+    latestScreenshotPath = await captureTcInvScreenshot(
+      page,
+      artifactsDir,
+      activeRun.runId,
+      screenshotLabel("invoices"),
+    );
+
+    stage = `search Invoice ${invoiceNumber} (${invoiceOrdinal}/${workbook.invoiceNumbers.length})`;
+    await show(`正在查询 Invoice ${invoiceNumber}`, { phase: "invoice-search" });
+    await applyInvoiceFilter(page, invoiceNumber, config);
+    latestScreenshotPath = await captureTcInvScreenshot(
+      page,
+      artifactsDir,
+      activeRun.runId,
+      screenshotLabel("applied"),
+    );
+
+    stage = `open Invoice ${invoiceNumber} detail (${invoiceOrdinal}/${workbook.invoiceNumbers.length})`;
+    await show(`正在打开 Invoice ${invoiceNumber} 详情页`, { phase: "invoice-detail" });
+    clickedInvoiceText = await openInvoiceDetail(page, invoiceNumber, config);
+    latestScreenshotPath = await captureTcInvScreenshot(
+      page,
+      artifactsDir,
+      activeRun.runId,
+      screenshotLabel("detail"),
+    );
+
+    if (await isInvoicePreviewPage(page)) {
+      previewResult = await buildAlreadyOpenPreviewResult(page, invoiceNumber);
+      cargoHandoverDateResult = createSkippedCargoHandoverDateResult(currentPoddDate, "already-on-preview");
+      buildAdjustmentResult = createSkippedBuildAdjustmentResult(
+        noChargeInvoice ? "no-charge-already-on-validate-page" : "already-on-preview",
+        currentInvoiceAdjustments,
+      );
+      const approveResult = await readPreviewApproveAction(page);
+      if (approveResult.visible) {
+        stage = `recover already validated Invoice ${invoiceNumber}`;
+        previewResult.validateResult = await recoverAlreadyValidatedTcInvPreview({
+          page,
+          config,
+          downloadPreviewPdf,
+          downloadDirectory: previewPdfDownloadDirectory,
+          invoiceNumber,
+          log,
+          runId: activeRun.runId,
+          approveResult,
+        });
+      } else {
+        stage = `validate Invoice ${invoiceNumber} (${invoiceOrdinal}/${workbook.invoiceNumbers.length})`;
+        await show(`正在点击 Invoice ${invoiceNumber} Validate 并下载 PDF`, {
+          phase: "invoice-validate",
+        });
+        previewResult.validateResult = await clickPreviewValidateButton(
+          page,
+          config,
+          log,
+          activeRun.runId,
+          invoiceNumber,
+          { downloadPreviewPdf, previewPdfDownloadDirectory },
+        );
+      }
+    } else if (noChargeInvoice) {
+      stage = `fill date-only Invoice ${invoiceNumber}`;
+      await show(`正在填写空金额 Invoice ${invoiceNumber} 的日期`, { phase: "invoice-date" });
+      cargoHandoverDateResult = await fillOptionalCargoHandoverFcrDate(
+        page,
+        currentPoddDate,
+        config,
+        log,
+        activeRun.runId,
+      );
+      buildAdjustmentResult = createSkippedBuildAdjustmentResult(
+        "no-charge-date-only-skip-build",
+        currentInvoiceAdjustments,
+      );
+      stage = `open date-only Invoice ${invoiceNumber} Preview`;
+      previewResult = await openPreviewStep(page, config, log, activeRun.runId, invoiceNumber);
+      previewResult.noCharge = true;
+      stage = `validate date-only Invoice ${invoiceNumber}`;
+      previewResult.validateResult = await clickPreviewValidateButton(
+        page,
+        config,
+        log,
+        activeRun.runId,
+        invoiceNumber,
+        { downloadPreviewPdf, previewPdfDownloadDirectory },
+      );
+    } else {
+      stage = `fill Cargo handover/FCR date for Invoice ${invoiceNumber}`;
+      await show(`正在处理 Invoice ${invoiceNumber} 的 Cargo handover/FCR date`, {
+        phase: "invoice-date",
+      });
+      cargoHandoverDateResult = await fillOptionalCargoHandoverFcrDate(
+        page,
+        currentPoddDate,
+        config,
+        log,
+        activeRun.runId,
+      );
+      stage = `apply Build charge for Invoice ${invoiceNumber}`;
+      await show(`正在处理 Invoice ${invoiceNumber} 的 Build 费用`, { phase: "invoice-build" });
+      buildAdjustmentResult = await openBuildStepAndApplyAdjustments(
+        page,
+        currentInvoiceAdjustments,
+        config,
+        log,
+        activeRun.runId,
+      );
+      stage = `open Invoice ${invoiceNumber} Preview`;
+      previewResult = await openPreviewStep(page, config, log, activeRun.runId, invoiceNumber);
+      stage = `validate Invoice ${invoiceNumber}`;
+      previewResult.validateResult = await clickPreviewValidateButton(
+        page,
+        config,
+        log,
+        activeRun.runId,
+        invoiceNumber,
+        { downloadPreviewPdf, previewPdfDownloadDirectory },
+      );
+    }
+
+    latestScreenshotPath = await captureTcInvScreenshot(
+      page,
+      artifactsDir,
+      activeRun.runId,
+      screenshotLabel("completed"),
+    );
+    return {
+      ok: true,
+      invoiceIndex,
+      invoiceNumber,
+      attemptCount: attemptNumber,
+      retryCount: Math.max(0, attemptNumber - 1),
+      retryHistory,
+      recoveredAfterRetry: attemptNumber > 1,
+      clickedInvoiceText,
+      poddDate: currentPoddDate,
+      cargoHandoverDateResult,
+      buildAdjustmentResult,
+      previewResult,
+      finalUrl: safeTcInvPageUrl(page),
+      latestScreenshotPath,
+      workerIndex,
+    };
+  } catch (error) {
+    const wrapped = error instanceof Error ? error : new Error(String(error || "Unknown TC INV error"));
+    const validateResultFromError = wrapped.tcInvValidateResult;
+    if (validateResultFromError) {
+      previewResult = {
+        ...previewResult,
+        validateResult: validateResultFromError,
+      };
+    }
+    latestScreenshotPath = await captureTcInvScreenshot(
+      page,
+      artifactsDir,
+      activeRun.runId,
+      screenshotLabel("error"),
+    ).catch(() => latestScreenshotPath);
+    wrapped.tcInvInvoiceState = {
+      stage,
+      clickedInvoiceText,
+      poddDate: currentPoddDate,
+      cargoHandoverDateResult,
+      buildAdjustmentResult,
+      previewResult,
+      latestScreenshotPath,
+    };
+    throw wrapped;
+  }
+}
+
+async function recoverAlreadyValidatedTcInvPreview(options) {
+  const result = {
+    clicked: true,
+    alreadyValidated: true,
+    invoiceNumber: options.invoiceNumber,
+    title: await options.page.title().catch(() => ""),
+    url: safeTcInvPageUrl(options.page),
+    approveResult: options.approveResult,
+  };
+  if (options.downloadPreviewPdf) {
+    result.previewPdfDownloadResult = await downloadTcInvPreviewPdfAfterValidate({
+      page: options.page,
+      popupPage: null,
+      config: options.config,
+      directDownload: null,
+      downloadDirectory: options.downloadDirectory,
+      invoiceNumber: options.invoiceNumber,
+      log: options.log,
+      runId: options.runId,
+    });
+  }
+  return result;
+}
+
+function safeTcInvPageUrl(page) {
+  try {
+    return String(page?.url?.() || "");
+  } catch {
+    return "";
+  }
+}
+
+export function createTcInvInvoiceWorkQueue(invoiceNumbers = []) {
+  return (Array.isArray(invoiceNumbers) ? invoiceNumbers : [])
+    .map((invoiceNumber, invoiceIndex) => ({
+      invoiceIndex,
+      invoiceNumber: String(invoiceNumber || "").trim(),
+      attemptNumber: 1,
+      readyAt: 0,
+      retryHistory: [],
+    }))
+    .filter((item) => item.invoiceNumber);
+}
+
+export function takeNextTcInvInvoiceWorkItem(workQueue, now = Date.now()) {
+  if (!Array.isArray(workQueue) || workQueue.length === 0) {
+    return { workItem: null, waitMs: 0 };
+  }
+
+  const readyIndex = workQueue.findIndex((item) => Number(item?.readyAt || 0) <= now);
+  if (readyIndex >= 0) {
+    const [workItem] = workQueue.splice(readyIndex, 1);
+    return { workItem, waitMs: 0 };
+  }
+
+  const nextReadyAt = Math.min(...workQueue.map((item) => Number(item?.readyAt || now)));
+  return {
+    workItem: null,
+    waitMs: Math.max(0, nextReadyAt - now),
+  };
+}
+
+export function requeueTransientTcInvInvoice(workQueue, workItem, failure, policy = {}, now = Date.now()) {
+  const retryPolicy = resolveTcInvTransientRetryPolicy(policy);
+  const attemptNumber = Math.max(1, Number(workItem?.attemptNumber || 1));
+  const retryCount = Math.max(0, attemptNumber - 1);
+  const retryDelayMs = Math.min(
+    retryPolicy.maxDelayMs,
+    retryPolicy.baseDelayMs * (2 ** retryCount),
+  );
+  const event = {
+    invoiceNumber: String(workItem?.invoiceNumber || ""),
+    invoiceIndex: Number(workItem?.invoiceIndex || 0),
+    attemptNumber,
+    failedAt: new Date(now).toISOString(),
+    retryDelayMs,
+    reason: String(failure?.reason || ""),
+    statusCode: Number(failure?.statusCode || 0),
+    stage: String(failure?.stage || ""),
+    message: String(failure?.message || "").slice(0, 500),
+  };
+
+  if (!failure?.retryable || retryCount >= retryPolicy.maxRetries || !Array.isArray(workQueue)) {
+    return {
+      requeued: false,
+      event,
+      retryDelayMs: 0,
+      nextAttemptNumber: attemptNumber,
+    };
+  }
+
+  workQueue.push({
+    ...workItem,
+    attemptNumber: attemptNumber + 1,
+    readyAt: now + retryDelayMs,
+    retryHistory: [
+      ...(Array.isArray(workItem?.retryHistory) ? workItem.retryHistory : []),
+      event,
+    ],
+  });
+
+  return {
+    requeued: true,
+    event,
+    retryDelayMs,
+    nextAttemptNumber: attemptNumber + 1,
+  };
+}
+
+export async function detectTransientTcInvInvoiceFailure(page, error, stage = "") {
+  const attached = error && typeof error === "object" ? error.tcInvTransientFailure : null;
+  if (attached?.retryable) {
+    return {
+      ...attached,
+      stage: String(attached.stage || stage || ""),
+    };
+  }
+
+  const message = error instanceof Error ? error.message : String(error || "");
+  const pageState = await readTcInvPageFailureState(page);
+  const combined = [message, pageState.title, pageState.bodyText, pageState.url, stage]
+    .filter(Boolean)
+    .join("\n");
+  const nonRetryableBusinessFailure = /no invoices|specified filters|exact match|Excel|Access Code|invalid|incorrect|authentication failed|login failed|Apply.*(?:not found|未找到).*Invoice/i.test(message);
+  const statusMatch = combined.match(/(?:HTTP|status|error\s*code)\s*[:#-]?\s*\b(500|502|503|504|520|521|522|523|524)\b/i)
+    || combined.match(/\b(500|502|503|504|520|521|522|523|524)\b\s*(?:bad\s*gateway|gateway\s*timeout|service\s*unavailable|host\s*error)/i);
+  const statusCode = Number(statusMatch?.[1] || 0);
+  const gatewayFailure = /bad\s*gateway|gateway\s*(?:error|timeout)|cloudflare|host\s*error|web\s*server\s*reported|service\s*unavailable|temporarily\s*unavailable/i.test(combined)
+    || statusCode >= 500;
+  const networkFailure = /ERR_[A-Z0-9_]+|ECONNRESET|ETIMEDOUT|EAI_AGAIN|socket\s*hang\s*up|connection\s*(?:reset|closed)|network\s*error|fetch\s*failed/i.test(combined);
+  const pageClosedFailure = /target\s*page.*closed|page.*has\s*been\s*closed|browser.*closed|context.*closed/i.test(message);
+  const timeoutFailure = /timeout|timed\s*out|waiting\s*for|navigation/i.test(message);
+  const retryable = !nonRetryableBusinessFailure
+    && (gatewayFailure || networkFailure || pageClosedFailure || timeoutFailure);
+  const reason = gatewayFailure
+    ? "infor-nexus-gateway"
+    : networkFailure
+      ? "browser-network"
+      : pageClosedFailure
+        ? "browser-page-closed"
+        : timeoutFailure
+          ? "browser-timeout"
+          : "non-retryable";
+
+  return {
+    retryable,
+    reason,
+    statusCode,
+    stage: String(stage || ""),
+    message: message || (gatewayFailure ? `Infor Nexus temporary gateway error${statusCode ? ` HTTP ${statusCode}` : ""}.` : ""),
+    pageUrl: pageState.url,
+    pageTitle: pageState.title,
+  };
+}
+
+async function readTcInvPageFailureState(page) {
+  if (!page) return { url: "", title: "", bodyText: "" };
+  const url = (() => {
+    try {
+      return String(page.url?.() || "");
+    } catch {
+      return "";
+    }
+  })();
+  const title = typeof page.title === "function"
+    ? await page.title().catch(() => "")
+    : "";
+  const bodyText = typeof page.evaluate === "function"
+    ? await page.evaluate(() => document.body?.innerText || "").catch(() => "")
+    : "";
+  return {
+    url,
+    title: String(title).slice(0, 240),
+    bodyText: String(bodyText).slice(0, 2000),
+  };
+}
+
+async function throwIfTransientTcInvPageFailure(page, stage) {
+  const failure = await detectTransientTcInvInvoiceFailure(page, null, stage);
+  if (!failure.retryable) return;
+  const error = new Error(
+    `Infor Nexus temporary page failure${failure.statusCode ? ` HTTP ${failure.statusCode}` : ""} at ${stage}.`,
+  );
+  error.tcInvTransientFailure = failure;
+  throw error;
+}
+
+export function resolveTcInvTransientRetryPolicy(value = {}) {
+  return {
+    concurrency: resolveBoundedInteger(
+      value?.concurrency ?? value?.tcInvConcurrency,
+      TC_INV_INVOICE_CONCURRENCY,
+      1,
+      TC_INV_INVOICE_CONCURRENCY,
+    ),
+    maxRetries: resolveBoundedInteger(
+      value?.maxRetries ?? value?.tcInvTransientRetryCount,
+      TC_INV_TRANSIENT_RETRY_COUNT,
+      0,
+      8,
+    ),
+    baseDelayMs: resolveBoundedInteger(
+      value?.baseDelayMs ?? value?.tcInvTransientRetryBaseDelayMs,
+      TC_INV_TRANSIENT_RETRY_BASE_DELAY_MS,
+      0,
+      60000,
+    ),
+    maxDelayMs: resolveBoundedInteger(
+      value?.maxDelayMs ?? value?.tcInvTransientRetryMaxDelayMs,
+      TC_INV_TRANSIENT_RETRY_MAX_DELAY_MS,
+      0,
+      120000,
+    ),
+  };
+}
+
+function resolveBoundedInteger(value, fallback, minimum, maximum) {
+  const parsed = Number.parseInt(String(value ?? ""), 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(maximum, Math.max(minimum, parsed));
+}
+
+async function waitForTcInvRetryDelay(page, waitMs) {
+  const delayMs = Math.max(0, Number(waitMs || 0));
+  if (delayMs <= 0) return;
+  if (page && typeof page.waitForTimeout === "function") {
+    await page.waitForTimeout(delayMs).catch(() => {});
+    return;
+  }
+  await new Promise((resolve) => setTimeout(resolve, delayMs));
+}
+
+async function openInvoicesPageWithTransientRetry(page, config, log, runId, policy) {
+  const retryPolicy = resolveTcInvTransientRetryPolicy(policy);
+  let lastError = null;
+  for (let attemptNumber = 1; attemptNumber <= retryPolicy.maxRetries + 1; attemptNumber += 1) {
+    try {
+      return await openInvoicesPage(page, config, log, runId);
+    } catch (error) {
+      lastError = error;
+      const failure = await detectTransientTcInvInvoiceFailure(page, error, "open Invoices page");
+      if (!failure.retryable || attemptNumber > retryPolicy.maxRetries) {
+        throw error;
+      }
+      const retryDelayMs = Math.min(
+        retryPolicy.maxDelayMs,
+        retryPolicy.baseDelayMs * (2 ** (attemptNumber - 1)),
+      );
+      log("TC INV Invoices page temporarily unavailable; retrying before the batch starts.", {
+        runId,
+        attemptNumber,
+        nextAttemptNumber: attemptNumber + 1,
+        retryDelayMs,
+        reason: failure.reason,
+        statusCode: failure.statusCode,
+      });
+      await waitForTcInvRetryDelay(page, retryDelayMs);
+    }
+  }
+  throw lastError || new Error("Infor Nexus Invoices page could not be opened.");
+}
+
 async function openLoginPageWithRetry(page, config, log, runId) {
   let lastErrorMessage = "";
   for (let attempt = 1; attempt <= LOGIN_PAGE_OPEN_RETRY_COUNT; attempt += 1) {
@@ -564,6 +1376,7 @@ async function openLoginPageWithRetry(page, config, log, runId) {
         timeout: config.navigationTimeoutMs,
       });
       await waitForPageSettled(page, config);
+      await throwIfTransientTcInvPageFailure(page, "open login page");
       const browserError = await readBrowserNetworkError(page);
       if (browserError) {
         throw new Error(browserError);
@@ -612,6 +1425,7 @@ async function openInvoicesPage(page, config, log, runId) {
           page.waitForNavigation({ waitUntil: "domcontentloaded", timeout: config.navigationTimeoutMs }).catch(() => null),
           invoicesNavFromApplications.click({ timeout: config.navigationTimeoutMs }),
         ]);
+        await throwIfTransientTcInvPageFailure(page, "open Invoices page from Applications");
         await input.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
         await waitForPageSettled(page, config);
         return "applications-invoices-nav";
@@ -631,6 +1445,7 @@ async function openInvoicesPage(page, config, log, runId) {
         page.waitForNavigation({ waitUntil: "domcontentloaded", timeout: config.navigationTimeoutMs }).catch(() => null),
         nav.click({ timeout: config.navigationTimeoutMs }),
       ]);
+      await throwIfTransientTcInvPageFailure(page, "open Invoices page from navigation");
       await input.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
       await waitForPageSettled(page, config);
       return "nav-click";
@@ -646,6 +1461,7 @@ async function openInvoicesPage(page, config, log, runId) {
     waitUntil: "domcontentloaded",
     timeout: config.navigationTimeoutMs,
   });
+  await throwIfTransientTcInvPageFailure(page, "open Invoices page directly");
   await input.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
   await waitForPageSettled(page, config);
   return "direct-url";
@@ -673,6 +1489,7 @@ async function applyInvoiceFilter(page, invoiceNumber, config) {
     applyButton.click({ timeout: config.navigationTimeoutMs }),
   ]);
   await waitForPageSettled(page, config);
+  await throwIfTransientTcInvPageFailure(page, `apply Invoice filter ${invoiceNumber}`);
 }
 
 async function openInvoiceDetail(page, invoiceNumber, config) {
@@ -707,6 +1524,7 @@ async function openInvoiceDetail(page, invoiceNumber, config) {
     targetLink.click({ timeout: config.navigationTimeoutMs }),
   ]);
   await waitForPageSettled(page, config);
+  await throwIfTransientTcInvPageFailure(page, `open Invoice detail ${invoiceNumber}`);
   return linkText || invoiceNumber;
 }
 
@@ -884,6 +1702,7 @@ async function openBuildStepAndApplyAdjustments(page, invoiceAdjustments, config
     buildStep.click({ timeout: config.navigationTimeoutMs }),
   ]);
   await waitForPageSettled(page, config);
+  await throwIfTransientTcInvPageFailure(page, `open Invoice Preview ${invoiceNumber}`);
 
   const result = {
     opened: true,
@@ -1171,6 +1990,7 @@ async function openPreviewStep(page, config, log, runId, invoiceNumber) {
     previewLink.click({ timeout: Math.min(config.navigationTimeoutMs, 8000) }),
   ]);
   await waitForPageSettled(page, config);
+  await throwIfTransientTcInvPageFailure(page, `validate Invoice ${invoiceNumber}`);
 
   const result = {
     opened: true,
@@ -1320,12 +2140,10 @@ async function downloadTcInvPreviewPdfAfterValidate(options) {
   await mkdir(normalizedDirectory, { recursive: true });
 
   if (directDownload) {
-    const fileName = await nextAvailableTcInvPdfFileName(normalizedDirectory, buildTcInvPreviewPdfFileName(invoiceNumber));
-    const filePath = path.join(normalizedDirectory, fileName);
+    const target = await prepareTcInvPlaywrightDownloadTarget(directDownload, normalizedDirectory, invoiceNumber);
     return saveTcInvPlaywrightDownload(directDownload, {
       downloadSource: "validate-download-event",
-      fileName,
-      filePath,
+      ...target,
       invoiceNumber,
       log,
       runId,
@@ -1339,7 +2157,20 @@ async function downloadTcInvPreviewPdfAfterValidate(options) {
       continue;
     }
 
-    const fileName = await nextAvailableTcInvPdfFileName(normalizedDirectory, buildTcInvPreviewPdfFileName(invoiceNumber));
+    const invoiceNumberSources = [
+      ...(Array.isArray(pdfInfo.invoiceNumberCandidates) ? pdfInfo.invoiceNumberCandidates : []),
+      pdfInfo.context,
+      pdfInfo.pdfUrl,
+      candidatePage.url(),
+    ];
+    const invoiceResolution = resolveTcInvPdfInvoiceNumber({
+      fallbackInvoiceNumber: invoiceNumber,
+      sources: invoiceNumberSources,
+    });
+    const fileName = await nextAvailableTcInvPdfFileName(
+      normalizedDirectory,
+      buildTcInvPreviewPdfFileName(invoiceResolution.invoiceNumber || invoiceNumber),
+    );
     const filePath = path.join(normalizedDirectory, fileName);
     return fetchAndSaveTcInvPreviewPdf({
       context: candidatePage.context(),
@@ -1347,9 +2178,11 @@ async function downloadTcInvPreviewPdfAfterValidate(options) {
       fileName,
       filePath,
       invoiceNumber,
+      invoiceNumberSources,
       log,
       pdfUrl: pdfInfo.pdfUrl,
       referer: candidatePage.url(),
+      resolvedInvoiceNumber: invoiceResolution.invoiceNumber || invoiceNumber,
       runId,
     });
   }
@@ -1360,12 +2193,10 @@ async function downloadTcInvPreviewPdfAfterValidate(options) {
       continue;
     }
 
-    const fileName = await nextAvailableTcInvPdfFileName(normalizedDirectory, buildTcInvPreviewPdfFileName(invoiceNumber));
-    const filePath = path.join(normalizedDirectory, fileName);
+    const target = await prepareTcInvPlaywrightDownloadTarget(clickedDownload, normalizedDirectory, invoiceNumber);
     return saveTcInvPlaywrightDownload(clickedDownload, {
       downloadSource: "preview-download-control",
-      fileName,
-      filePath,
+      ...target,
       invoiceNumber,
       log,
       runId,
@@ -1373,6 +2204,36 @@ async function downloadTcInvPreviewPdfAfterValidate(options) {
   }
 
   throw new Error(`Invoice ${invoiceNumber}: Validate 后没有找到可下载的 TC INV PDF。请确认 Preview 页面是否生成了商业发票 PDF。`);
+}
+
+async function prepareTcInvPlaywrightDownloadTarget(download, downloadDirectory, invoiceNumber) {
+  const suggestedFileName = await readTcInvSuggestedFileName(download);
+  const pdfUrl = typeof download.url === "function" ? String(download.url() || "") : "";
+  const invoiceResolution = resolveTcInvPdfInvoiceNumber({
+    fallbackInvoiceNumber: invoiceNumber,
+    sources: [suggestedFileName, pdfUrl],
+  });
+  const resolvedInvoiceNumber = invoiceResolution.invoiceNumber || invoiceNumber;
+  const fileName = await nextAvailableTcInvPdfFileName(
+    downloadDirectory,
+    buildTcInvPreviewPdfFileName(resolvedInvoiceNumber),
+  );
+  return {
+    fileName,
+    filePath: path.join(downloadDirectory, fileName),
+    invoiceNumberCorrected: invoiceResolution.corrected,
+    pdfUrl,
+    resolvedInvoiceNumber,
+    suggestedFileName,
+  };
+}
+
+async function readTcInvSuggestedFileName(download) {
+  try {
+    return String(await download?.suggestedFilename?.() || "");
+  } catch {
+    return "";
+  }
 }
 
 function uniqueOpenPages(pages) {
@@ -1397,10 +2258,14 @@ async function saveTcInvPlaywrightDownload(download, options) {
     fileName,
     filePath,
     invoiceNumber,
+    invoiceNumberCorrected = false,
     log,
+    pdfUrl = "",
+    resolvedInvoiceNumber = invoiceNumber,
     runId,
+    suggestedFileName: preparedSuggestedFileName = "",
   } = options;
-  const suggestedFileName = await download.suggestedFilename().catch(() => "");
+  const suggestedFileName = preparedSuggestedFileName || await readTcInvSuggestedFileName(download);
   const failure = await download.failure().catch(() => null);
   if (failure) {
     throw new Error(`Invoice ${invoiceNumber}: TC INV PDF 下载失败：${failure}`);
@@ -1417,10 +2282,12 @@ async function saveTcInvPlaywrightDownload(download, options) {
     enabled: true,
     ok: true,
     invoiceNumber,
+    invoiceNumberCorrected,
+    resolvedInvoiceNumber,
     fileName,
     filePath,
     suggestedFileName,
-    pdfUrl: typeof download.url === "function" ? download.url() : "",
+    pdfUrl: pdfUrl || (typeof download.url === "function" ? download.url() : ""),
     downloadSource,
     size: buffer.length,
     savedAt: new Date().toISOString(),
@@ -1535,11 +2402,30 @@ async function findTcInvPreviewPdfInfo(page, invoiceNumber) {
 
     candidates.sort((left, right) => right.score - left.score);
     const seen = new Set();
-    return candidates.find((candidate) => {
+    const bestCandidate = candidates.find((candidate) => {
       if (seen.has(candidate.pdfUrl)) return false;
       seen.add(candidate.pdfUrl);
       return true;
     }) || null;
+    if (!bestCandidate) return null;
+
+    const invoiceCandidateText = [
+      document.title || "",
+      document.body?.innerText?.slice(0, 200000) || "",
+      window.location.href,
+      bestCandidate.context,
+      bestCandidate.pdfUrl,
+    ]
+      .join("\n")
+      .normalize("NFKC")
+      .replace(/[‐‑‒–—−_]+/g, "-");
+    const invoiceNumberCandidates = [...new Set(
+      invoiceCandidateText.match(/\b\d{1,4}(?:-\d{1,8}){3,5}\b/g) || [],
+    )].slice(0, 30);
+    return {
+      ...bestCandidate,
+      invoiceNumberCandidates,
+    };
   }, invoiceNumber).catch(() => null);
 }
 
@@ -1579,9 +2465,11 @@ async function fetchAndSaveTcInvPreviewPdf(options) {
     fileName,
     filePath,
     invoiceNumber,
+    invoiceNumberSources = [],
     log,
     pdfUrl,
     referer = "",
+    resolvedInvoiceNumber = invoiceNumber,
     runId,
   } = options;
   const response = await context.request.get(pdfUrl, {
@@ -1592,18 +2480,35 @@ async function fetchAndSaveTcInvPreviewPdf(options) {
     timeout: TC_INV_PREVIEW_PDF_WAIT_MS,
   });
   const buffer = await response.body();
+  const contentDisposition = readTcInvResponseHeader(response, "content-disposition");
   if (!response.ok() || !isPdfBuffer(buffer)) {
     const preview = Buffer.from(buffer || []).toString("utf8", 0, Math.min(Buffer.from(buffer || []).length, 180));
     throw new Error(`Invoice ${invoiceNumber}: TC INV PDF 下载失败：HTTP ${response.status()}，返回内容不是有效 PDF。${preview}`);
   }
 
-  await writeFile(filePath, buffer);
+  const invoiceResolution = resolveTcInvPdfInvoiceNumber({
+    fallbackInvoiceNumber: invoiceNumber,
+    sources: [contentDisposition, ...invoiceNumberSources, pdfUrl, referer],
+  });
+  const finalInvoiceNumber = invoiceResolution.invoiceNumber || resolvedInvoiceNumber || invoiceNumber;
+  let finalFileName = fileName;
+  let finalFilePath = filePath;
+  if (finalInvoiceNumber !== resolvedInvoiceNumber) {
+    finalFileName = await nextAvailableTcInvPdfFileName(
+      path.dirname(filePath),
+      buildTcInvPreviewPdfFileName(finalInvoiceNumber),
+    );
+    finalFilePath = path.join(path.dirname(filePath), finalFileName);
+  }
+  await writeFile(finalFilePath, buffer);
   const result = {
     enabled: true,
     ok: true,
     invoiceNumber,
-    fileName,
-    filePath,
+    invoiceNumberCorrected: finalInvoiceNumber !== invoiceNumber,
+    resolvedInvoiceNumber: finalInvoiceNumber,
+    fileName: finalFileName,
+    filePath: finalFilePath,
     pdfUrl,
     downloadSource,
     size: buffer.length,
@@ -1614,6 +2519,17 @@ async function fetchAndSaveTcInvPreviewPdf(options) {
     ...result,
   });
   return result;
+}
+
+function readTcInvResponseHeader(response, headerName) {
+  try {
+    const headers = typeof response?.headers === "function" ? response.headers() : {};
+    const target = String(headerName || "").toLowerCase();
+    const entry = Object.entries(headers || {}).find(([name]) => String(name).toLowerCase() === target);
+    return String(entry?.[1] || "");
+  } catch {
+    return "";
+  }
 }
 
 function buildTcInvPreviewPdfFileName(invoiceNumber) {
@@ -1737,6 +2653,9 @@ function summarizeInvoiceResults(processedInvoiceResults, totalInvoiceCount) {
   const failedInvoiceResults = processedInvoiceResults.filter((item) => item?.ok === false);
   const completedInvoiceNumbers = completedInvoiceResults.map((item) => item.invoiceNumber).filter(Boolean);
   const failedInvoiceNumbers = failedInvoiceResults.map((item) => item.invoiceNumber).filter(Boolean);
+  const retriedInvoiceResults = processedInvoiceResults.filter((item) => Number(item?.retryCount || 0) > 0);
+  const retriedInvoiceNumbers = retriedInvoiceResults.map((item) => item.invoiceNumber).filter(Boolean);
+  const recoveredAfterRetryResults = completedInvoiceResults.filter((item) => item?.recoveredAfterRetry);
   return {
     allInvoicesAttempted: processedInvoiceResults.length === totalInvoiceCount,
     attemptedInvoiceCount: processedInvoiceResults.length,
@@ -1747,6 +2666,14 @@ function summarizeInvoiceResults(processedInvoiceResults, totalInvoiceCount) {
     failedInvoiceNumbers,
     failedInvoiceResults,
     hasInvoiceFailures: failedInvoiceResults.length > 0,
+    processingAttemptCount: processedInvoiceResults.reduce(
+      (total, item) => total + Math.max(1, Number(item?.attemptCount || 1)),
+      0,
+    ),
+    retriedInvoiceCount: retriedInvoiceResults.length,
+    retriedInvoiceNumbers,
+    recoveredAfterRetryCount: recoveredAfterRetryResults.length,
+    recoveredAfterRetryNumbers: recoveredAfterRetryResults.map((item) => item.invoiceNumber).filter(Boolean),
     totalInvoiceCount,
   };
 }
@@ -1771,17 +2698,20 @@ function summarizeTcInvPreviewPdfDownloads(processedInvoiceResults, options = {}
 
 function buildTcInvCompletionMessage(summary, previewPdfDownloadSummary = null) {
   const base = `TC INV 自动化已尝试 ${summary.attemptedInvoiceCount}/${summary.totalInvoiceCount} 张 Invoice，完成 ${summary.completedInvoiceCount} 张`;
+  const retryText = summary.recoveredAfterRetryCount > 0
+    ? `，其中 ${summary.recoveredAfterRetryCount} 张由临时错误重试恢复`
+    : "";
   if (summary.failedInvoiceCount > 0) {
     const failedList = summary.failedInvoiceNumbers.join(", ");
-    return `${base}，记录失败 ${summary.failedInvoiceCount} 张${failedList ? `：${failedList}` : ""}。`;
+    return `${base}${retryText}，记录失败 ${summary.failedInvoiceCount} 张${failedList ? `：${failedList}` : ""}。`;
   }
   if (previewPdfDownloadSummary?.enabled) {
     const directory = previewPdfDownloadSummary.downloadDirectory
       ? `，保存目录：${previewPdfDownloadSummary.downloadDirectory}`
       : "";
-    return `${base}，并已进入 Preview、点击 Validate，下载 TC INV PDF ${previewPdfDownloadSummary.downloadedCount} 份${directory}。`;
+    return `${base}${retryText}，并已进入 Preview、点击 Validate，下载 TC INV PDF ${previewPdfDownloadSummary.downloadedCount} 份${directory}。`;
   }
-  return `${base}，并已进入 Preview、点击 Validate。`;
+  return `${base}${retryText}，并已进入 Preview、点击 Validate。`;
 }
 
 async function hasCargoHandoverFcrDateLabel(page) {

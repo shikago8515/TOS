@@ -2,9 +2,17 @@ import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { attachActiveRunBrowserSession } from "../../shared/active-run-browser-session.mjs";
 import { closeOwnedPage, fillLocatorAndVerify } from "../shared/idempotent-actions.mjs";
+import { resolveTcInvPdfInvoiceNumber } from "../shared/tc-inv-pdf-name.mjs";
+
+export { resolveTcInvPdfInvoiceNumber } from "../shared/tc-inv-pdf-name.mjs";
 
 const INVOICES_PAGE_PATH = "/en/trade/InvoicesView.jsp";
 const INVOICES_NAV_SELECTOR = "#navmenu__inprogressinvoices";
+const MODERN_INVOICES_DROPDOWN_SELECTOR = 'svg.icon.primary-icon:has(use[href="#icon-dropdown"])';
+const CLASSIC_VIEW_LABEL = "Go to Classic View";
+const MODERN_INVOICES_DETECTION_WAIT_MS = 8000;
+const CLASSIC_VIEW_SWITCH_WAIT_MS = 12000;
+const CLASSIC_VIEW_CLICKABLE_SELECTOR = "a, button, [role='menuitem'], [role='link'], [role='option'], [tabindex]";
 const INVOICE_FILTER_SELECTOR = 'input[name="InProgressInvoicePageManagerinvoiceFilterInvoice"]';
 const APPLY_BUTTON_SELECTOR = 'input[type="button"][value="Apply"], input.styledActionButton[value="Apply"]';
 const INVOICE_RESULT_LINK_SELECTOR = 'td.listtablecell a[href*="InvoicePageResolver"], a[href*="InvoicePageResolver"][href*="CommercialInvoice"]';
@@ -29,8 +37,9 @@ const LOGIN_PAGE_OPEN_RETRY_COUNT = 3;
 const TC_INV_PREVIEW_PDF_WAIT_MS = 20000;
 const TC_INV_PREVIEW_PDF_FETCH_ATTEMPTS = 3;
 const TC_INV_PREVIEW_PDF_RETRY_DELAY_MS = 800;
-const INLINE_REASON_OPTION_WAIT_MS = 900;
-const REASON_POPUP_WAIT_MS = 1500;
+const INLINE_REASON_OPTION_WAIT_MS = 1200;
+const REASON_POPUP_WAIT_MS = 15000;
+const REASON_OPTION_WAIT_MS = 15000;
 const NO_INVOICE_RESULTS_PATTERN = /There are no invoices at this time with the specified filters/i;
 
 export async function runTcInvInvoiceSearchWorkflow(options) {
@@ -583,6 +592,13 @@ async function openInvoicesPage(page, config, log, runId) {
     return "already-on-invoices";
   }
 
+  if (isInvoicesPageUrl(page.url())) {
+    const classicViewResult = await ensureClassicInvoicesView(page, config, log, runId);
+    if (classicViewResult.switched || await isLocatorVisible(input, 1000)) {
+      return classicViewResult.switched ? "existing-modern-to-classic" : "already-on-invoices";
+    }
+  }
+
   const applicationsNav = page.locator("#navmenu__applications").first();
   if (await isLocatorVisible(applicationsNav, 3000)) {
     try {
@@ -593,9 +609,12 @@ async function openInvoicesPage(page, config, log, runId) {
           page.waitForNavigation({ waitUntil: "domcontentloaded", timeout: config.navigationTimeoutMs }).catch(() => null),
           invoicesNavFromApplications.click({ timeout: config.navigationTimeoutMs }),
         ]);
+        const classicViewResult = await ensureClassicInvoicesView(page, config, log, runId);
         await input.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
         await waitForPageSettled(page, config);
-        return "applications-invoices-nav";
+        return classicViewResult.switched
+          ? "applications-invoices-nav-classic-view"
+          : "applications-invoices-nav";
       }
     } catch (error) {
       log("TC INV Applications -> Invoices nav failed, trying direct Invoices nav.", {
@@ -612,9 +631,10 @@ async function openInvoicesPage(page, config, log, runId) {
         page.waitForNavigation({ waitUntil: "domcontentloaded", timeout: config.navigationTimeoutMs }).catch(() => null),
         nav.click({ timeout: config.navigationTimeoutMs }),
       ]);
+      const classicViewResult = await ensureClassicInvoicesView(page, config, log, runId);
       await input.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
       await waitForPageSettled(page, config);
-      return "nav-click";
+      return classicViewResult.switched ? "nav-click-classic-view" : "nav-click";
     } catch (error) {
       log("TC INV Invoices nav click failed, falling back to direct URL.", {
         runId,
@@ -627,9 +647,234 @@ async function openInvoicesPage(page, config, log, runId) {
     waitUntil: "domcontentloaded",
     timeout: config.navigationTimeoutMs,
   });
+  const classicViewResult = await ensureClassicInvoicesView(page, config, log, runId);
   await input.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
   await waitForPageSettled(page, config);
-  return "direct-url";
+  return classicViewResult.switched ? "direct-url-classic-view" : "direct-url";
+}
+
+export async function ensureClassicInvoicesView(page, config, log = () => {}, runId = "") {
+  const classicInput = page.locator(INVOICE_FILTER_SELECTOR).first();
+  if (await isLocatorVisible(classicInput, 500)) {
+    return { detectedModernView: false, switched: false, mode: "classic-ready" };
+  }
+
+  const timeoutMs = Math.min(
+    Number(config?.navigationTimeoutMs) || MODERN_INVOICES_DETECTION_WAIT_MS,
+    MODERN_INVOICES_DETECTION_WAIT_MS,
+  );
+  const dropdownIcon = page.locator(MODERN_INVOICES_DROPDOWN_SELECTOR).first();
+  let classicViewTarget = await findVisibleClassicViewTarget(page, 0);
+
+  if (!classicViewTarget) {
+    if (!await isLocatorVisible(dropdownIcon, timeoutMs)) {
+      return { detectedModernView: false, switched: false, mode: "modern-view-not-detected" };
+    }
+
+    if (typeof log === "function") {
+      log("TC INV modern Invoices view detected; opening Classic View menu.", {
+        runId,
+        url: page.url(),
+      });
+    }
+
+    try {
+      await dropdownIcon.click({ timeout: Math.min(timeoutMs, 5000) });
+    } catch (error) {
+      const dropdownParent = dropdownIcon.locator("xpath=..");
+      await dropdownParent.click({ timeout: Math.min(timeoutMs, 5000) });
+      if (typeof log === "function") {
+        log("TC INV modern Invoices dropdown required parent click fallback.", {
+          runId,
+          message: error instanceof Error ? error.message : String(error || ""),
+        });
+      }
+    }
+
+    classicViewTarget = await findVisibleClassicViewTarget(page, Math.min(timeoutMs, 5000));
+  }
+
+  if (!classicViewTarget) {
+    throw new Error("Detected the modern Invoices view, but Go to Classic View was not available.");
+  }
+
+  const clickResult = await activateClassicViewTarget(
+    page,
+    classicViewTarget,
+    classicInput,
+    config,
+    log,
+    runId,
+  );
+  if (!clickResult.switched) {
+    throw new Error("Go to Classic View was visible, but the page did not switch to the Classic Invoices view.");
+  }
+
+  await waitForPageSettled(page, config);
+
+  if (typeof log === "function") {
+    log("TC INV switched the modern Invoices page to Classic View.", {
+      runId,
+      url: page.url(),
+      clickStrategy: clickResult.clickStrategy,
+      targetStrategy: clickResult.targetStrategy,
+    });
+  }
+
+  return { detectedModernView: true, switched: true, mode: "classic-view-selected" };
+}
+
+async function findVisibleClassicViewTarget(page, timeoutMs) {
+  const deadline = Date.now() + Math.max(Number(timeoutMs) || 0, 0);
+
+  do {
+    const candidates = [];
+    if (typeof page.getByRole === "function") {
+      candidates.push(
+        { strategy: "role-link", locator: page.getByRole("link", { name: CLASSIC_VIEW_LABEL, exact: true }) },
+        { strategy: "role-menuitem", locator: page.getByRole("menuitem", { name: CLASSIC_VIEW_LABEL, exact: true }) },
+        { strategy: "role-button", locator: page.getByRole("button", { name: CLASSIC_VIEW_LABEL, exact: true }) },
+      );
+    }
+
+    const clickableCandidates = page.locator(CLASSIC_VIEW_CLICKABLE_SELECTOR);
+    if (typeof clickableCandidates?.filter === "function") {
+      candidates.push({
+        strategy: "clickable-text",
+        locator: clickableCandidates.filter({ hasText: /^\s*Go to Classic View\s*$/ }),
+      });
+    }
+
+    candidates.push({
+      strategy: "exact-visible-text",
+      locator: page.getByText(CLASSIC_VIEW_LABEL, { exact: true }),
+      resolveClickableParent: true,
+    });
+
+    for (const candidate of candidates) {
+      const visible = await findFirstVisibleLocator(candidate.locator);
+      if (!visible) continue;
+
+      if (candidate.resolveClickableParent) {
+        const clickableParent = visible.locator(
+          "xpath=ancestor-or-self::*[self::a or self::button or @role='menuitem' or @role='link' or @role='option' or @tabindex][1]",
+        );
+        if (await findFirstVisibleLocator(clickableParent)) {
+          return { locator: clickableParent.first(), strategy: `${candidate.strategy}-parent` };
+        }
+      }
+
+      return { locator: visible, strategy: candidate.strategy };
+    }
+
+    if (Date.now() >= deadline) break;
+    await page.waitForTimeout(Math.min(150, Math.max(deadline - Date.now(), 0))).catch(() => {});
+  } while (Date.now() <= deadline);
+
+  return null;
+}
+
+async function findFirstVisibleLocator(locator) {
+  if (!locator) return null;
+
+  const count = await locator.count().catch(() => 0);
+  for (let index = 0; index < count; index += 1) {
+    const candidate = locator.nth(index);
+    if (await candidate.isVisible().catch(() => false)) {
+      return candidate;
+    }
+  }
+
+  return null;
+}
+
+async function activateClassicViewTarget(page, initialTarget, classicInput, config, log, runId) {
+  const waitMs = Math.min(
+    Number(config?.navigationTimeoutMs) || CLASSIC_VIEW_SWITCH_WAIT_MS,
+    CLASSIC_VIEW_SWITCH_WAIT_MS,
+  );
+  const attempts = ["normal", "dom-dispatch", "force"];
+  let target = initialTarget;
+
+  for (let index = 0; index < attempts.length; index += 1) {
+    const clickStrategy = attempts[index];
+    if (index > 0) {
+      let refreshedTarget = await findVisibleClassicViewTarget(page, 1500);
+      if (!refreshedTarget) {
+        const dropdownIcon = page.locator(MODERN_INVOICES_DROPDOWN_SELECTOR).first();
+        if (await isLocatorVisible(dropdownIcon, 500)) {
+          await dropdownIcon.click({ timeout: 3000 }).catch(async () => {
+            await dropdownIcon.locator("xpath=..").click({ timeout: 3000 });
+          });
+          refreshedTarget = await findVisibleClassicViewTarget(page, 3000);
+        }
+      }
+      target = refreshedTarget || target;
+    }
+
+    try {
+      await target.locator.scrollIntoViewIfNeeded().catch(() => {});
+      if (clickStrategy === "dom-dispatch") {
+        await target.locator.evaluate((element) => {
+          const clickable = element.closest(
+            "a, button, [role='menuitem'], [role='link'], [role='option'], [tabindex]",
+          ) || element;
+          clickable.dispatchEvent(new MouseEvent("click", {
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+            view: window,
+          }));
+        });
+      } else {
+        await target.locator.click({
+          timeout: Math.min(waitMs, 5000),
+          force: clickStrategy === "force",
+        });
+      }
+    } catch (error) {
+      if (typeof log === "function") {
+        log("TC INV Go to Classic View click attempt failed.", {
+          runId,
+          clickStrategy,
+          targetStrategy: target.strategy,
+          message: error instanceof Error ? error.message : String(error || ""),
+        });
+      }
+      continue;
+    }
+
+    if (await isLocatorVisible(classicInput, index === 0 ? waitMs : Math.min(waitMs, 5000))) {
+      return {
+        switched: true,
+        clickStrategy,
+        targetStrategy: target.strategy,
+      };
+    }
+
+    if (typeof log === "function") {
+      log("TC INV Go to Classic View click did not switch the page; retrying.", {
+        runId,
+        clickStrategy,
+        targetStrategy: target.strategy,
+        url: page.url(),
+      });
+    }
+  }
+
+  return {
+    switched: false,
+    clickStrategy: attempts.at(-1),
+    targetStrategy: target?.strategy || "unknown",
+  };
+}
+
+function isInvoicesPageUrl(value) {
+  try {
+    return new URL(String(value || "")).pathname === INVOICES_PAGE_PATH;
+  } catch {
+    return String(value || "").includes(INVOICES_PAGE_PATH);
+  }
 }
 
 async function applyInvoiceFilter(page, invoiceNumber, config) {
@@ -897,6 +1142,14 @@ async function openBuildStepAndApplyAdjustments(page, invoiceAdjustments, config
       recordSelectedAdjustment(result.zeqs);
     }
   } catch (error) {
+    const partialAdjustment = error && typeof error === "object"
+      ? error.tcInvAdjustmentRowResult
+      : null;
+    const partialReasonKey = String(partialAdjustment?.reasonCode || "").trim().toLowerCase();
+    if (partialAdjustment && ["zadd", "zdoc", "zeqs"].includes(partialReasonKey)) {
+      result[partialReasonKey] = partialAdjustment;
+      recordSelectedAdjustment(partialAdjustment);
+    }
     if (error && typeof error === "object") {
       error.tcInvBuildAdjustmentResult = result;
     }
@@ -930,12 +1183,41 @@ export async function applyAdjustmentRow(page, options, config) {
     await selectChargeApplyAs(applyAsSelect, config);
     selected = await readSelectedOption(applyAsSelect);
   }
-  const chargeSelected = selected.value === ADJUSTMENT_APPLY_AS_CHARGE_VALUE || selected.label === "Charge";
+  let chargeSelected = selected.value === ADJUSTMENT_APPLY_AS_CHARGE_VALUE || selected.label === "Charge";
   if (!chargeSelected) {
     throw new Error(`Adjustment row ${rowIndex} Apply As did not select Charge. Current value: ${selected.value || "empty"}, label: ${selected.label || "empty"}.`);
   }
 
-  await openReasonCatalogAndSelectCode(page, adjustmentRow, reasonCode, config);
+  try {
+    await openReasonCatalogAndSelectCode(page, adjustmentRow, reasonCode, config);
+  } catch (error) {
+    if (error && typeof error === "object") {
+      error.tcInvAdjustmentRowResult = {
+        amountInputValue,
+        actualAmount: "",
+        chargeSelected,
+        reason: { code: "", name: "" },
+        reasonCode,
+        requestedRowIndex,
+        rowIndex,
+        selectedLabel: selected.label,
+        selectedValue: selected.value,
+        stage: "select-reason",
+      };
+    }
+    throw error;
+  }
+  // The legacy page can repaint the row after the Reason popup returns. Verify
+  // the visible select again and restore Charge before writing the amount.
+  selected = await readSelectedOption(applyAsSelect);
+  if (selected.value !== ADJUSTMENT_APPLY_AS_CHARGE_VALUE && selected.label !== "Charge") {
+    await selectChargeApplyAs(applyAsSelect, config);
+    selected = await readSelectedOption(applyAsSelect);
+  }
+  chargeSelected = selected.value === ADJUSTMENT_APPLY_AS_CHARGE_VALUE || selected.label === "Charge";
+  if (!chargeSelected) {
+    throw new Error(`Adjustment row ${rowIndex} Apply As reset after Reason selection. Current value: ${selected.value || "empty"}, label: ${selected.label || "empty"}.`);
+  }
   const reason = await readAdjustmentReason(page, rowIndex);
   if (reason.code !== reasonCode) {
     throw new Error(`Adjustment row ${rowIndex} reason did not select ${reasonCode}. Current code: ${reason.code || "empty"}.`);
@@ -978,7 +1260,13 @@ export function chooseAdjustmentRowCandidate(
   usedRowIndexes = new Set(),
   reasonCode = "",
 ) {
-  const unusedCandidates = candidates.filter((candidate) => !usedRowIndexes?.has(candidate.rowIndex));
+  // Infor Nexus reserves physical Adjustment row 1. TC INV charges always
+  // start at row 2 (ZADD=2, ZDOC=3, ZEQS=4), even when row 1 is visible and
+  // appears empty in the DOM.
+  const eligibleCandidates = candidates.filter((candidate) => (
+    candidate.rowIndex >= ZADD_ADJUSTMENT_ROW_INDEX
+  ));
+  const unusedCandidates = eligibleCandidates.filter((candidate) => !usedRowIndexes?.has(candidate.rowIndex));
   const normalizedReasonCode = String(reasonCode || "").trim().toUpperCase();
   const sameReasonCandidate = normalizedReasonCode
     ? unusedCandidates.find((candidate) => (
@@ -988,10 +1276,19 @@ export function chooseAdjustmentRowCandidate(
   if (sameReasonCandidate) return sameReasonCandidate;
 
   const emptyCandidates = unusedCandidates.filter((candidate) => !String(candidate.existingReasonCode || "").trim());
-  const preferredOrdinal = Math.max(preferredRowIndex - ZADD_ADJUSTMENT_ROW_INDEX, 0);
-  const ordinalCandidate = emptyCandidates.find((candidate) => candidate.ordinal === preferredOrdinal);
   const exactCandidate = emptyCandidates.find((candidate) => candidate.rowIndex === preferredRowIndex);
-  return ordinalCandidate || exactCandidate || emptyCandidates[0] || null;
+  if (exactCandidate) return exactCandidate;
+
+  const preferredOrdinal = Math.max(preferredRowIndex - ZADD_ADJUSTMENT_ROW_INDEX, 0);
+  const ordinalCandidate = eligibleCandidates[preferredOrdinal];
+  if (
+    ordinalCandidate
+    && !usedRowIndexes?.has(ordinalCandidate.rowIndex)
+    && !String(ordinalCandidate.existingReasonCode || "").trim()
+  ) {
+    return ordinalCandidate;
+  }
+  return emptyCandidates[0] || null;
 }
 
 export async function resolveAdjustmentRow(
@@ -1012,14 +1309,15 @@ export async function resolveAdjustmentRow(
     const visibleApplyAsSelect = applyAsSelects.nth(ordinal);
     const rowIndex = parseAdjustmentRowIndex(await visibleApplyAsSelect.getAttribute("name"));
     if (rowIndex === null) continue;
-    const applyAsSelect = page.locator(`select[name="CommercialInvoice_adjustment__${rowIndex}_applyAs"]`).first();
     const existingReasonCode = await page
       .locator(`input[name="CommercialInvoice_adjustment__${rowIndex}_reason_code"]`)
       .first()
       .inputValue({ timeout: 250 })
       .catch(() => "");
     candidates.push({
-      applyAsSelect,
+      // Keep the locator that was proven visible. Re-resolving with `.first()`
+      // can select a hidden duplicate control on legacy Infor Nexus pages.
+      applyAsSelect: visibleApplyAsSelect,
       existingReasonCode,
       ordinal,
       rowIndex,
@@ -1047,10 +1345,29 @@ async function selectChargeApplyAs(applyAsSelect, config) {
       timeout: Math.min(config.navigationTimeoutMs, 5000),
     });
   }
-  await applyAsSelect.evaluate((element) => {
-    element.dispatchEvent(new Event("input", { bubbles: true }));
+  // selectOption already emits input/change. A duplicate change event can make
+  // this legacy form asynchronously reset the option back to blank.
+  await waitForDelay(300);
+  let selected = await readSelectedOption(applyAsSelect);
+  if (selected.value === ADJUSTMENT_APPLY_AS_CHARGE_VALUE || selected.label === "Charge") {
+    return;
+  }
+
+  // Last-resort DOM assignment for pages that replace the selected option.
+  // Dispatch exactly one change and verify the visible control stays on Charge.
+  await applyAsSelect.evaluate((element, chargeValue) => {
+    element.value = chargeValue;
+    const chargeOption = Array.from(element.options || []).find((option) => (
+      option.value === chargeValue || String(option.textContent || "").trim() === "Charge"
+    ));
+    if (chargeOption) chargeOption.selected = true;
     element.dispatchEvent(new Event("change", { bubbles: true }));
-  }).catch(() => {});
+  }, ADJUSTMENT_APPLY_AS_CHARGE_VALUE);
+  await waitForDelay(300);
+  selected = await readSelectedOption(applyAsSelect);
+  if (selected.value !== ADJUSTMENT_APPLY_AS_CHARGE_VALUE && selected.label !== "Charge") {
+    throw new Error(`Visible Adjustment Apply As did not retain Charge. Current value: ${selected.value || "empty"}, label: ${selected.label || "empty"}.`);
+  }
 }
 
 async function readSelectedOption(selectLocator) {
@@ -1075,56 +1392,355 @@ async function openReasonCatalogAndSelectCode(page, adjustmentRow, reasonCode, c
   }
 
   const lookup = await resolveAdjustmentReasonLookup(page, adjustmentRow, config);
+  const lookupDescriptor = await lookup.evaluate((element) => {
+    const clickable = element.closest("a, button, input") || element;
+    return {
+      targetTag: String(element.tagName || "").toLowerCase(),
+      clickableTag: String(clickable.tagName || "").toLowerCase(),
+      href: String(clickable.getAttribute?.("href") || "").slice(0, 1200),
+      onclick: String(clickable.getAttribute?.("onclick") || "").slice(0, 600),
+      targetAlt: String(element.getAttribute?.("alt") || ""),
+    };
+  }).catch(() => ({}));
+  let namedWindowSelection = null;
 
-  const popupPromise = page.waitForEvent("popup", { timeout: REASON_POPUP_WAIT_MS }).catch(() => null);
+  const context = typeof page.context === "function" ? page.context() : null;
+  const pagesBeforeLookup = new Set(collectBrowserPages(page));
+  const popupWaitMs = Math.min(
+    Number(config?.navigationTimeoutMs) || REASON_POPUP_WAIT_MS,
+    REASON_POPUP_WAIT_MS,
+  );
+  const popupPromise = page.waitForEvent("popup", { timeout: popupWaitMs }).catch(() => null);
+  const contextPagePromise = context && typeof context.waitForEvent === "function"
+    ? context.waitForEvent("page", { timeout: popupWaitMs }).catch(() => null)
+    : Promise.resolve(null);
+  await lookup.scrollIntoViewIfNeeded().catch(() => {});
   await lookup.click({ timeout: Math.min(config.navigationTimeoutMs, 5000) });
+
+  let popup = await Promise.race([
+    popupPromise,
+    contextPagePromise,
+    waitForReasonCatalogContextPage(page, pagesBeforeLookup, reasonCode, 1000),
+  ]);
 
   // Infor Nexus normally renders this catalog as an in-page modal. Select it
   // immediately instead of always paying the browser-popup timeout first.
-  const selectedInline = await clickReasonCodeInPageOrFrames(page, reasonCode, config, {
-    throwIfMissing: false,
-    timeoutMs: INLINE_REASON_OPTION_WAIT_MS,
-  });
+  const selectedInline = popup
+    ? false
+    : await clickReasonCodeInPageOrFrames(page, reasonCode, config, {
+        throwIfMissing: false,
+        timeoutMs: INLINE_REASON_OPTION_WAIT_MS,
+      });
   if (selectedInline) {
     await finishInlineReasonSelection(page, rowIndex, reasonCode, config);
     return;
   }
 
-  const popup = await popupPromise;
+  // "Select a reason" is a legacy named window. Edge may emit Page.popup,
+  // BrowserContext.page, or neither when it reuses an existing named window.
+  // Race both events with direct polling for the real setReason(...) DOM.
+  // A normal Playwright click can be ignored by this old javascript: link on
+  // some Edge builds. If no popup/modal appeared, invoke the exact DOM click
+  // on the resolved Look anchor once and retain the already-armed listeners.
+  if (!popup) {
+    await lookup.evaluate((element) => {
+      const clickable = element.closest("a, button, input") || element;
+      clickable.click();
+    });
+
+    // Some legacy Edge windows are not exposed as Playwright Page objects.
+    // They are still same-origin named windows, so click the real setReason
+    // anchor through the opener's Window reference and verify the main form.
+    namedWindowSelection = await clickReasonCodeInNamedPopupFromOpener(
+      page,
+      reasonCode,
+      Math.min(popupWaitMs, 5000),
+    );
+    if (namedWindowSelection.clicked) {
+      await waitForAdjustmentReason(page, rowIndex, reasonCode, config);
+      await page.waitForTimeout(80).catch(() => {});
+      return;
+    }
+
+    popup = await Promise.race([
+      popupPromise,
+      contextPagePromise,
+      waitForReasonCatalogContextPage(page, pagesBeforeLookup, reasonCode, popupWaitMs),
+    ]);
+  }
+  if (!popup) {
+    popup = await waitForReasonCatalogContextPage(page, pagesBeforeLookup, reasonCode, popupWaitMs);
+  }
   if (popup) {
     try {
       await popup.waitForLoadState("domcontentloaded", { timeout: Math.min(config.navigationTimeoutMs, 8000) }).catch(() => {});
-      await clickReasonCodeInPageOrFrames(popup, reasonCode, config);
+      await clickReasonCodeInPageOrFrames(popup, reasonCode, config, {
+        timeoutMs: Math.min(
+          Number(config?.navigationTimeoutMs) || REASON_OPTION_WAIT_MS,
+          REASON_OPTION_WAIT_MS,
+        ),
+      });
       await popup.waitForEvent("close", { timeout: 1200 }).catch(() => {});
       await waitForAdjustmentReason(page, rowIndex, reasonCode, config);
       await page.waitForTimeout(80).catch(() => {});
       return;
+    } catch (error) {
+      throw attachReasonLookupDiagnostics(error, lookupDescriptor, namedWindowSelection);
     } finally {
       await closeOwnedPage(popup, page);
     }
   }
 
-  await clickReasonCodeInPageOrFrames(page, reasonCode, config, {
-    timeoutMs: Math.min(config.navigationTimeoutMs, 2500),
-  });
+  try {
+    await clickReasonCodeInPageOrFrames(page, reasonCode, config, {
+      timeoutMs: Math.min(
+        Number(config?.navigationTimeoutMs) || REASON_OPTION_WAIT_MS,
+        REASON_OPTION_WAIT_MS,
+      ),
+    });
+  } catch (error) {
+    throw attachReasonLookupDiagnostics(error, lookupDescriptor, namedWindowSelection);
+  }
   await finishInlineReasonSelection(page, rowIndex, reasonCode, config);
+}
+
+function attachReasonLookupDiagnostics(error, lookupDescriptor, namedWindowSelection) {
+  if (!error || typeof error !== "object") return error;
+  const diagnostics = JSON.stringify({
+    lookup: lookupDescriptor || {},
+    namedWindow: namedWindowSelection || null,
+  }).slice(0, 1800);
+  error.message = `${error.message || error} ReasonLookup=${diagnostics}`;
+  return error;
+}
+
+export async function clickReasonCodeInNamedPopupFromOpener(
+  page,
+  reasonCode,
+  timeoutMs = 5000,
+) {
+  return page.evaluate(async ({ code, waitMs }) => {
+    const delay = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
+    const deadline = Date.now() + Math.max(0, waitMs);
+    const knownNames = new Set([
+      "ReasonCatalogPopUp",
+    ]);
+
+    for (const anchor of document.querySelectorAll('a[href*="ReasonCatalog" i], a[onclick*="ReasonCatalog" i]')) {
+      const script = `${anchor.getAttribute("href") || ""} ${anchor.getAttribute("onclick") || ""}`;
+      for (const match of script.matchAll(/["']([^"']{1,80})["']/g)) {
+        const candidate = String(match[1] || "").trim();
+        if (/reason|catalog|popup/i.test(candidate) && /^[A-Za-z0-9_.:-]+$/.test(candidate)) {
+          knownNames.add(candidate);
+        }
+      }
+    }
+
+    const resolveWindowReferences = () => {
+      const references = [];
+      const seen = new Set();
+      const addReference = (name, reference) => {
+        if (!reference || reference === window || seen.has(reference)) return;
+        try {
+          if (reference.closed) return;
+          seen.add(reference);
+          references.push({ name, reference });
+        } catch {
+          // Ignore inaccessible or already-closing WindowProxy objects.
+        }
+      };
+
+      for (const key of Object.getOwnPropertyNames(window)) {
+        if (!/reason|catalog|popup/i.test(key)) continue;
+        try {
+          addReference(key, window[key]);
+        } catch {
+          // Accessor properties can throw; named window lookup below remains.
+        }
+      }
+      for (const name of knownNames) {
+        try {
+          addReference(name, window.open("", name));
+        } catch {
+          // Popup blocking does not prevent access through existing globals.
+        }
+      }
+      return references;
+    };
+
+    let inspectedWindowNames = [];
+    do {
+      const references = resolveWindowReferences();
+      inspectedWindowNames = references.map((item) => item.name).slice(0, 12);
+      for (const { name, reference } of references) {
+        try {
+          const links = Array.from(reference.document?.querySelectorAll?.(
+            'form[name="tradecardForm"] a[onclick*="setReason("], a[onclick*="setReason("]',
+          ) || []);
+          const link = links.find((candidate) => {
+            const onclick = String(candidate.getAttribute("onclick") || "");
+            const text = String(candidate.textContent || "").trim();
+            return onclick.includes(`setReason('${code}'`)
+              || onclick.includes(`setReason(\"${code}\"`)
+              || text === code;
+          });
+          if (!link) continue;
+          link.click();
+          return {
+            clicked: true,
+            source: "named-window-setReason-link",
+            windowName: name,
+          };
+        } catch {
+          // Keep polling while the same-origin popup finishes loading.
+        }
+      }
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) break;
+      await delay(Math.min(50, remainingMs));
+    } while (Date.now() <= deadline);
+
+    return {
+      clicked: false,
+      source: "named-window-reason-link-not-found",
+      inspectedWindowNames,
+    };
+  }, {
+    code: String(reasonCode || "").trim(),
+    waitMs: Math.max(0, timeoutMs),
+  });
+}
+
+export async function findReasonCatalogContextPage(page, pagesBeforeLookup = new Set(), reasonCode = "") {
+  const knownPages = pagesBeforeLookup instanceof Set
+    ? pagesBeforeLookup
+    : new Set(pagesBeforeLookup || []);
+  const candidates = collectBrowserPages(page)
+    .filter((candidate) => candidate && candidate !== page)
+    .filter((candidate) => typeof candidate.isClosed !== "function" || !candidate.isClosed())
+    .reverse();
+
+  const newlyOpened = candidates.find((candidate) => !knownPages.has(candidate));
+  if (newlyOpened) return newlyOpened;
+
+  // ReasonCatalogPopUp commonly reuses a named browser window. In that case no
+  // new Page/popup event is emitted, so recognize the existing catalog by its
+  // stable URL/title first and by an exact Reason control as a final check.
+  for (const candidate of candidates) {
+    const url = typeof candidate.url === "function" ? candidate.url() : "";
+    let title = "";
+    if (typeof candidate.title === "function") {
+      try {
+        title = await candidate.title();
+      } catch {
+        title = "";
+      }
+    }
+    if (/Reason\s*Catalog|ReasonCatalog|AdjustmentReason/i.test(`${url} ${title}`)) {
+      return candidate;
+    }
+    const reasonFormLink = candidate
+      .locator?.('form[name="tradecardForm"] a[onclick*="setReason("]')
+      .first?.();
+    if (reasonFormLink && await findFirstVisibleLocator(reasonFormLink)) {
+      return candidate;
+    }
+    const selectReasonHeader = candidate.getByText?.(/Select a reason/i, { exact: false })?.first?.();
+    if (selectReasonHeader && await findFirstVisibleLocator(selectReasonHeader)) {
+      return candidate;
+    }
+    if (reasonCode) {
+      const reasonSelector = buildReasonScriptSelector(reasonCode);
+      const reasonControl = await findVisibleReasonCodeControl(
+        candidate,
+        reasonSelector,
+        reasonCode,
+        0,
+      );
+      if (reasonControl) return candidate;
+    }
+  }
+
+  return null;
+}
+
+function collectBrowserPages(page) {
+  const originContext = typeof page?.context === "function" ? page.context() : null;
+  if (!originContext) return [];
+  const browser = typeof originContext.browser === "function" ? originContext.browser() : null;
+  const contexts = browser && typeof browser.contexts === "function"
+    ? browser.contexts()
+    : [originContext];
+  const pages = [];
+  const seen = new Set();
+  for (const context of contexts) {
+    const contextPages = typeof context?.pages === "function" ? context.pages() : [];
+    for (const candidate of contextPages) {
+      if (!candidate || seen.has(candidate)) continue;
+      seen.add(candidate);
+      pages.push(candidate);
+    }
+  }
+  return pages;
+}
+
+export async function waitForReasonCatalogContextPage(
+  page,
+  pagesBeforeLookup = new Set(),
+  reasonCode = "",
+  timeoutMs = REASON_POPUP_WAIT_MS,
+) {
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+  do {
+    const popup = await findReasonCatalogContextPage(page, pagesBeforeLookup, reasonCode);
+    if (popup) return popup;
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) break;
+    await waitForDelay(Math.min(50, remainingMs));
+  } while (Date.now() <= deadline);
+  return null;
 }
 
 async function resolveAdjustmentReasonLookup(page, adjustmentRow, config) {
   const { rowIndex, rowRoot } = adjustmentRow;
-  const exactLookup = page.locator([
-    `a[href*="CommercialInvoice_adjustment__${rowIndex}_reason_code"]`,
-    `a[onclick*="CommercialInvoice_adjustment__${rowIndex}_reason_code"]`,
-    `a[href*="CommercialInvoice_adjustment__${rowIndex}_reason"]`,
-    `a[onclick*="CommercialInvoice_adjustment__${rowIndex}_reason"]`,
+  const rowCatalogLinks = rowRoot.locator([
+    'a[href*="ReasonCatalogPopUp"]',
+    'a[href*="ReasonCatalogPopup"]',
+    'a[href*="ReasonCatalog"]',
+    'a[onclick*="ReasonCatalogPopUp"]',
+    'a[onclick*="ReasonCatalogPopup"]',
+    'a[onclick*="ReasonCatalog"]',
+    'button[onclick*="ReasonCatalog"]',
+    'input[onclick*="ReasonCatalog"]',
+  ].join(", "));
+  const visibleRowCatalogLink = await findFirstVisibleLocator(rowCatalogLinks);
+  if (visibleRowCatalogLink) {
+    return visibleRowCatalogLink;
+  }
+
+  const lookIcon = rowRoot.locator([
+    'img[alt="Look" i]',
+    'img[name="Look" i]',
+    'img[label="Look" i]',
   ].join(", ")).first();
-  if (await isLocatorVisible(exactLookup, Math.min(config.navigationTimeoutMs, 700))) {
-    return exactLookup;
+  if (await isLocatorVisible(lookIcon, Math.min(config.navigationTimeoutMs, 700))) {
+    // Click the exact image the user clicks. The trusted pointer event bubbles
+    // to its legacy javascript: parent anchor and is less prone to popup blocking.
+    return lookIcon;
+  }
+
+  const exactCatalogLookup = page.locator([
+    `a[href*="ReasonCatalogPopUp"][href*="CommercialInvoice_adjustment__${rowIndex}_reason_code"]`,
+    `a[href*="ReasonCatalog"][href*="CommercialInvoice_adjustment__${rowIndex}_reason_code"]`,
+    `a[onclick*="ReasonCatalogPopUp"][onclick*="CommercialInvoice_adjustment__${rowIndex}_reason_code"]`,
+    `a[onclick*="ReasonCatalog"][onclick*="CommercialInvoice_adjustment__${rowIndex}_reason_code"]`,
+  ].join(", "));
+  const visibleExactCatalogLookup = await findFirstVisibleLocator(exactCatalogLookup);
+  if (visibleExactCatalogLookup) {
+    return visibleExactCatalogLookup;
   }
 
   const rowScopedLookups = [
-    rowRoot.locator('a[href*="ReasonCatalog"], a[onclick*="ReasonCatalog"], button[onclick*="ReasonCatalog"], input[onclick*="ReasonCatalog"]').first(),
-    rowRoot.locator('a[href*="reason" i], a[onclick*="reason" i], button[onclick*="reason" i], input[onclick*="reason" i]').first(),
     rowRoot.locator("a, button").filter({ hasText: /^\s*Q=?\s*$/i }).first(),
   ];
   for (const candidate of rowScopedLookups) {
@@ -1147,14 +1763,12 @@ async function finishInlineReasonSelection(page, rowIndex, reasonCode, config) {
 async function clickReasonCodeInPageOrFrames(page, reasonCode, config, options = {}) {
   const {
     throwIfMissing = true,
-    timeoutMs = Math.min(config.navigationTimeoutMs, 5000),
+    timeoutMs = Math.min(
+      Number(config?.navigationTimeoutMs) || REASON_OPTION_WAIT_MS,
+      REASON_OPTION_WAIT_MS,
+    ),
   } = options;
-  const reasonSelector = [
-    `a[onclick*="setReason('${reasonCode}'"]`,
-    `a[href*="setReason('${reasonCode}'"]`,
-    `a[onclick*='setReason("${reasonCode}"']`,
-    `a[href*='setReason("${reasonCode}"']`,
-  ].join(", ");
+  const reasonSelector = buildReasonScriptSelector(reasonCode);
   const pageReasonLink = await findVisibleReasonCodeControl(page, reasonSelector, reasonCode, timeoutMs);
   if (pageReasonLink) {
     await pageReasonLink.click({ timeout: Math.min(config.navigationTimeoutMs, 5000) });
@@ -1169,7 +1783,7 @@ async function clickReasonCodeInPageOrFrames(page, reasonCode, config, options =
       frame,
       reasonSelector,
       reasonCode,
-      Math.min(timeoutMs, 500),
+      Math.min(timeoutMs, 1500),
     );
     if (frameReasonLink) {
       await frameReasonLink.click({ timeout: Math.min(config.navigationTimeoutMs, 5000) });
@@ -1178,27 +1792,125 @@ async function clickReasonCodeInPageOrFrames(page, reasonCode, config, options =
   }
 
   if (!throwIfMissing) return false;
-  throw new Error(`ReasonCatalog option ${reasonCode} was not found.`);
+  const diagnostics = await collectReasonCatalogElementMap(page, reasonCode);
+  throw new Error(
+    `ReasonCatalog option ${reasonCode} was not found after ${timeoutMs}ms.${diagnostics ? ` ${diagnostics}` : ""}`,
+  );
+}
+
+function buildReasonScriptSelector(reasonCode) {
+  return [
+    `a[onclick*="setReason('${reasonCode}'"]`,
+    `a[href*="setReason('${reasonCode}'"]`,
+    `a[onclick*='setReason("${reasonCode}"']`,
+    `a[href*='setReason("${reasonCode}"']`,
+  ].join(", ");
 }
 
 export async function findVisibleReasonCodeControl(root, reasonSelector, reasonCode, timeoutMs) {
+  if (!root) return null;
+
+  const escapedAttributeCode = String(reasonCode || "")
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"');
+  const escapedPatternCode = String(reasonCode || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const descriptiveNamePattern = new RegExp(
+    `(?:^|[\\s([{/:;,\\-–—])${escapedPatternCode}(?=$|[\\s)\\]}:;,/\\-–—])`,
+    "i",
+  );
+  const exactAttributeSelector = [
+    `[data-code="${escapedAttributeCode}"]`,
+    `[data-value="${escapedAttributeCode}"]`,
+    `[aria-label="${escapedAttributeCode}"]`,
+    `[title="${escapedAttributeCode}"]`,
+    `input[value="${escapedAttributeCode}"]`,
+    `button[value="${escapedAttributeCode}"]`,
+  ].join(", ");
   const candidates = [
-    root.locator(reasonSelector).first(),
-    root.getByRole("link", { name: reasonCode, exact: true }).first(),
-    root.getByRole("button", { name: reasonCode, exact: true }).first(),
+    { locator: root.locator(reasonSelector), strategy: "setReason-script" },
+    { locator: root.locator(exactAttributeSelector), strategy: "exact-code-attribute" },
+    { locator: root.getByRole("link", { name: reasonCode, exact: true }), strategy: "exact-link-name" },
+    { locator: root.getByRole("button", { name: reasonCode, exact: true }), strategy: "exact-button-name" },
+    { locator: root.getByRole("option", { name: reasonCode, exact: true }), strategy: "exact-option-name" },
+    { locator: root.getByRole("link", { name: descriptiveNamePattern }), strategy: "descriptive-link-name" },
+    { locator: root.getByRole("button", { name: descriptiveNamePattern }), strategy: "descriptive-button-name" },
+    { locator: root.getByRole("option", { name: descriptiveNamePattern }), strategy: "descriptive-option-name" },
   ];
+
+  if (typeof root.getByText === "function") {
+    candidates.push({
+      locator: root.getByText(reasonCode, { exact: true }),
+      resolveClickableParent: true,
+      strategy: "exact-inner-text",
+    });
+  }
+
+  const clickableControls = root.locator(
+    "a, button, [role='link'], [role='button'], [role='option'], input[type='button'], input[type='submit']",
+  );
+  if (typeof clickableControls?.filter === "function") {
+    candidates.push({
+      locator: clickableControls.filter({ hasText: descriptiveNamePattern }),
+      strategy: "descriptive-clickable-text",
+    });
+  }
+
   const deadline = Date.now() + Math.max(0, timeoutMs);
   do {
     for (const candidate of candidates) {
-      if (await candidate.isVisible().catch(() => false)) {
-        return candidate;
+      const visible = await findFirstVisibleLocator(candidate.locator);
+      if (!visible) continue;
+
+      if (candidate.resolveClickableParent) {
+        const clickableParent = visible.locator(
+          "xpath=ancestor-or-self::*[self::a or self::button or @role='link' or @role='button' or @role='option' or (self::input and (@type='button' or @type='submit'))][1]",
+        );
+        const visibleParent = await findFirstVisibleLocator(clickableParent);
+        if (visibleParent) return visibleParent;
+        continue;
       }
+
+      return visible;
     }
     const remainingMs = deadline - Date.now();
     if (remainingMs <= 0) break;
     await waitForDelay(Math.min(50, remainingMs));
   } while (Date.now() <= deadline);
   return null;
+}
+
+async function collectReasonCatalogElementMap(root, reasonCode) {
+  if (!root || typeof root.evaluate !== "function") return "";
+  const pageUrl = typeof root.url === "function" ? root.url() : "";
+  const map = await root.evaluate((targetCode) => {
+    const isVisible = (element) => {
+      const style = window.getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      return style.display !== "none"
+        && style.visibility !== "hidden"
+        && Number(style.opacity || 1) > 0
+        && rect.width > 0
+        && rect.height > 0;
+    };
+    return Array.from(document.querySelectorAll(
+      "a, button, [role='link'], [role='button'], [role='option'], input[type='button'], input[type='submit']",
+    ))
+      .filter(isVisible)
+      .map((element) => ({
+        tag: element.tagName.toLowerCase(),
+        text: String(element.textContent || element.value || "").replace(/\s+/g, " ").trim().slice(0, 80),
+        href: String(element.getAttribute("href") || "").slice(0, 120),
+        onclick: String(element.getAttribute("onclick") || "").slice(0, 120),
+        role: String(element.getAttribute("role") || ""),
+      }))
+      .filter((item) => (
+        item.text.toUpperCase().includes(String(targetCode || "").toUpperCase())
+        || /reason|close|select/i.test(`${item.text} ${item.href} ${item.onclick}`)
+      ))
+      .slice(0, 8);
+  }, reasonCode).catch(() => []);
+  const summary = JSON.stringify({ url: pageUrl, controls: map });
+  return `ElementMap=${summary.slice(0, 1200)}`;
 }
 
 async function waitForAdjustmentReason(page, rowIndex, reasonCode, config) {
@@ -1441,12 +2153,10 @@ async function downloadTcInvPreviewPdfAfterValidate(options) {
   await mkdir(normalizedDirectory, { recursive: true });
 
   if (directDownload) {
-    const fileName = await nextAvailableTcInvPdfFileName(normalizedDirectory, buildTcInvPreviewPdfFileName(invoiceNumber));
-    const filePath = path.join(normalizedDirectory, fileName);
+    const target = await prepareTcInvPlaywrightDownloadTarget(directDownload, normalizedDirectory, invoiceNumber);
     return saveTcInvPlaywrightDownload(directDownload, {
       downloadSource: "validate-download-event",
-      fileName,
-      filePath,
+      ...target,
       invoiceNumber,
       log,
       runId,
@@ -1460,7 +2170,20 @@ async function downloadTcInvPreviewPdfAfterValidate(options) {
       continue;
     }
 
-    const fileName = await nextAvailableTcInvPdfFileName(normalizedDirectory, buildTcInvPreviewPdfFileName(invoiceNumber));
+    const invoiceNumberSources = [
+      ...(Array.isArray(pdfInfo.invoiceNumberCandidates) ? pdfInfo.invoiceNumberCandidates : []),
+      pdfInfo.context,
+      pdfInfo.pdfUrl,
+      candidatePage.url(),
+    ];
+    const invoiceResolution = resolveTcInvPdfInvoiceNumber({
+      fallbackInvoiceNumber: invoiceNumber,
+      sources: invoiceNumberSources,
+    });
+    const fileName = await nextAvailableTcInvPdfFileName(
+      normalizedDirectory,
+      buildTcInvPreviewPdfFileName(invoiceResolution.invoiceNumber || invoiceNumber),
+    );
     const filePath = path.join(normalizedDirectory, fileName);
     return fetchAndSaveTcInvPreviewPdf({
       context: candidatePage.context(),
@@ -1468,9 +2191,11 @@ async function downloadTcInvPreviewPdfAfterValidate(options) {
       fileName,
       filePath,
       invoiceNumber,
+      invoiceNumberSources,
       log,
       pdfUrl: pdfInfo.pdfUrl,
       referer: candidatePage.url(),
+      resolvedInvoiceNumber: invoiceResolution.invoiceNumber || invoiceNumber,
       runId,
     });
   }
@@ -1481,12 +2206,10 @@ async function downloadTcInvPreviewPdfAfterValidate(options) {
       continue;
     }
 
-    const fileName = await nextAvailableTcInvPdfFileName(normalizedDirectory, buildTcInvPreviewPdfFileName(invoiceNumber));
-    const filePath = path.join(normalizedDirectory, fileName);
+    const target = await prepareTcInvPlaywrightDownloadTarget(clickedDownload, normalizedDirectory, invoiceNumber);
     return saveTcInvPlaywrightDownload(clickedDownload, {
       downloadSource: "preview-download-control",
-      fileName,
-      filePath,
+      ...target,
       invoiceNumber,
       log,
       runId,
@@ -1494,6 +2217,36 @@ async function downloadTcInvPreviewPdfAfterValidate(options) {
   }
 
   throw new Error(`Invoice ${invoiceNumber}: Validate 后没有找到可下载的 TC INV PDF。请确认 Preview 页面是否生成了商业发票 PDF。`);
+}
+
+async function prepareTcInvPlaywrightDownloadTarget(download, downloadDirectory, invoiceNumber) {
+  const suggestedFileName = await readTcInvSuggestedFileName(download);
+  const pdfUrl = typeof download.url === "function" ? String(download.url() || "") : "";
+  const invoiceResolution = resolveTcInvPdfInvoiceNumber({
+    fallbackInvoiceNumber: invoiceNumber,
+    sources: [suggestedFileName, pdfUrl],
+  });
+  const resolvedInvoiceNumber = invoiceResolution.invoiceNumber || invoiceNumber;
+  const fileName = await nextAvailableTcInvPdfFileName(
+    downloadDirectory,
+    buildTcInvPreviewPdfFileName(resolvedInvoiceNumber),
+  );
+  return {
+    fileName,
+    filePath: path.join(downloadDirectory, fileName),
+    invoiceNumberCorrected: invoiceResolution.corrected,
+    pdfUrl,
+    resolvedInvoiceNumber,
+    suggestedFileName,
+  };
+}
+
+async function readTcInvSuggestedFileName(download) {
+  try {
+    return String(await download?.suggestedFilename?.() || "");
+  } catch {
+    return "";
+  }
 }
 
 function uniqueOpenPages(pages) {
@@ -1518,10 +2271,14 @@ async function saveTcInvPlaywrightDownload(download, options) {
     fileName,
     filePath,
     invoiceNumber,
+    invoiceNumberCorrected = false,
     log,
+    pdfUrl = "",
+    resolvedInvoiceNumber = invoiceNumber,
     runId,
+    suggestedFileName: preparedSuggestedFileName = "",
   } = options;
-  const suggestedFileName = await download.suggestedFilename().catch(() => "");
+  const suggestedFileName = preparedSuggestedFileName || await readTcInvSuggestedFileName(download);
   const failure = await download.failure().catch(() => null);
   if (failure) {
     throw new Error(`Invoice ${invoiceNumber}: TC INV PDF 下载失败：${failure}`);
@@ -1538,10 +2295,12 @@ async function saveTcInvPlaywrightDownload(download, options) {
     enabled: true,
     ok: true,
     invoiceNumber,
+    invoiceNumberCorrected,
+    resolvedInvoiceNumber,
     fileName,
     filePath,
     suggestedFileName,
-    pdfUrl: typeof download.url === "function" ? download.url() : "",
+    pdfUrl: pdfUrl || (typeof download.url === "function" ? download.url() : ""),
     downloadSource,
     size: buffer.length,
     savedAt: new Date().toISOString(),
@@ -1656,11 +2415,30 @@ async function findTcInvPreviewPdfInfo(page, invoiceNumber) {
 
     candidates.sort((left, right) => right.score - left.score);
     const seen = new Set();
-    return candidates.find((candidate) => {
+    const bestCandidate = candidates.find((candidate) => {
       if (seen.has(candidate.pdfUrl)) return false;
       seen.add(candidate.pdfUrl);
       return true;
     }) || null;
+    if (!bestCandidate) return null;
+
+    const invoiceCandidateText = [
+      document.title || "",
+      document.body?.innerText?.slice(0, 200000) || "",
+      window.location.href,
+      bestCandidate.context,
+      bestCandidate.pdfUrl,
+    ]
+      .join("\n")
+      .normalize("NFKC")
+      .replace(/[‐‑‒–—−_]+/g, "-");
+    const invoiceNumberCandidates = [...new Set(
+      invoiceCandidateText.match(/\b\d{1,4}(?:-\d{1,8}){3,5}\b/g) || [],
+    )].slice(0, 30);
+    return {
+      ...bestCandidate,
+      invoiceNumberCandidates,
+    };
   }, invoiceNumber).catch(() => null);
 }
 
@@ -1700,9 +2478,11 @@ export async function fetchAndSaveTcInvPreviewPdf(options) {
     fileName,
     filePath,
     invoiceNumber,
+    invoiceNumberSources = [],
     log,
     pdfUrl,
     referer = "",
+    resolvedInvoiceNumber = invoiceNumber,
     maxAttempts = TC_INV_PREVIEW_PDF_FETCH_ATTEMPTS,
     retryDelayMs = TC_INV_PREVIEW_PDF_RETRY_DELAY_MS,
     runId,
@@ -1722,17 +2502,34 @@ export async function fetchAndSaveTcInvPreviewPdf(options) {
     const status = response.status();
     const responseOk = response.ok();
     const buffer = await response.body();
+    const contentDisposition = readTcInvResponseHeader(response, "content-disposition");
     await response.dispose?.().catch(() => {});
     lastStatus = status;
 
     if (responseOk && isPdfBuffer(buffer)) {
-      await writeFile(filePath, buffer);
+      const invoiceResolution = resolveTcInvPdfInvoiceNumber({
+        fallbackInvoiceNumber: invoiceNumber,
+        sources: [contentDisposition, ...invoiceNumberSources, pdfUrl, referer],
+      });
+      const finalInvoiceNumber = invoiceResolution.invoiceNumber || resolvedInvoiceNumber || invoiceNumber;
+      let finalFileName = fileName;
+      let finalFilePath = filePath;
+      if (finalInvoiceNumber !== resolvedInvoiceNumber) {
+        finalFileName = await nextAvailableTcInvPdfFileName(
+          path.dirname(filePath),
+          buildTcInvPreviewPdfFileName(finalInvoiceNumber),
+        );
+        finalFilePath = path.join(path.dirname(filePath), finalFileName);
+      }
+      await writeFile(finalFilePath, buffer);
       const result = {
         enabled: true,
         ok: true,
         invoiceNumber,
-        fileName,
-        filePath,
+        invoiceNumberCorrected: finalInvoiceNumber !== invoiceNumber,
+        resolvedInvoiceNumber: finalInvoiceNumber,
+        fileName: finalFileName,
+        filePath: finalFilePath,
         pdfUrl,
         downloadSource,
         size: buffer.length,
@@ -1763,6 +2560,17 @@ export async function fetchAndSaveTcInvPreviewPdf(options) {
   throw new Error(
     `Invoice ${invoiceNumber}: TC INV PDF 下载失败；Infor Nexus 连续 ${completedAttempts} 次返回 HTTP ${lastStatus}，未生成有效 PDF。`,
   );
+}
+
+function readTcInvResponseHeader(response, headerName) {
+  try {
+    const headers = typeof response?.headers === "function" ? response.headers() : {};
+    const target = String(headerName || "").toLowerCase();
+    const entry = Object.entries(headers || {}).find(([name]) => String(name).toLowerCase() === target);
+    return String(entry?.[1] || "");
+  } catch {
+    return "";
+  }
 }
 
 function waitForDelay(delayMs) {

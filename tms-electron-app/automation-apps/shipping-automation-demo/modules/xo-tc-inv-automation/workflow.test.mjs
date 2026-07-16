@@ -1,7 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { readPreviewApproveAction } from "./workflow.mjs";
+import {
+  createTcInvInvoiceWorkQueue,
+  detectTransientTcInvInvoiceFailure,
+  readPreviewApproveAction,
+  requeueTransientTcInvInvoice,
+  resolveTcInvPdfInvoiceNumber,
+  resolveTcInvTransientRetryPolicy,
+  runConcurrentTcInvInvoiceQueue,
+  takeNextTcInvInvoiceWorkItem,
+} from "./workflow.mjs";
 
 function createLocator(visible, element = {}) {
   return {
@@ -59,4 +68,200 @@ test("records approve only when the real page action is visible", async () => {
     visible: false,
     source: "approve-action-read-failed",
   });
+});
+
+test("detects the Infor Nexus Cloudflare 502 page as a transient invoice failure", async () => {
+  const page = {
+    url() {
+      return "https://network.infornexus.com/en/trade/PageResolver?destination=CommercialInvoice";
+    },
+    async title() {
+      return "network.infornexus.com | 502: Bad gateway";
+    },
+    async evaluate() {
+      return "Bad gateway Error code 502 Browser Working Cloudflare Working Host Error";
+    },
+  };
+
+  const result = await detectTransientTcInvInvoiceFailure(
+    page,
+    new Error("Build step link was not found after applying adjustment rows."),
+    "open Invoice detail INV-502",
+  );
+
+  assert.equal(result.retryable, true);
+  assert.equal(result.reason, "infor-nexus-gateway");
+  assert.equal(result.statusCode, 502);
+});
+
+test("does not requeue a permanent invoice search miss", async () => {
+  const result = await detectTransientTcInvInvoiceFailure(
+    {
+      url() {
+        return "https://network.infornexus.com/en/trade/InvoicesView.jsp";
+      },
+      async title() {
+        return "Invoices";
+      },
+      async evaluate() {
+        return "There are no invoices at this time with the specified filters";
+      },
+    },
+    new Error("Apply returned no invoices for the specified filters"),
+    "search Invoice INV-MISSING",
+  );
+
+  assert.equal(result.retryable, false);
+  assert.equal(result.reason, "non-retryable");
+});
+
+test("puts a transiently failed invoice behind unfinished invoices and retries it later", () => {
+  const queue = createTcInvInvoiceWorkQueue(["INV-A", "INV-B"]);
+  const first = takeNextTcInvInvoiceWorkItem(queue, 1000).workItem;
+  assert.equal(first.invoiceNumber, "INV-A");
+
+  const requeued = requeueTransientTcInvInvoice(
+    queue,
+    first,
+    {
+      retryable: true,
+      reason: "infor-nexus-gateway",
+      statusCode: 502,
+      stage: "open Invoice detail INV-A",
+      message: "Bad gateway",
+    },
+    { maxRetries: 2, baseDelayMs: 5000, maxDelayMs: 30000 },
+    1000,
+  );
+
+  assert.equal(requeued.requeued, true);
+  assert.deepEqual(queue.map((item) => item.invoiceNumber), ["INV-B", "INV-A"]);
+  assert.equal(takeNextTcInvInvoiceWorkItem(queue, 1000).workItem.invoiceNumber, "INV-B");
+
+  const waiting = takeNextTcInvInvoiceWorkItem(queue, 1000);
+  assert.equal(waiting.workItem, null);
+  assert.equal(waiting.waitMs, 5000);
+
+  const retry = takeNextTcInvInvoiceWorkItem(queue, 6000).workItem;
+  assert.equal(retry.invoiceNumber, "INV-A");
+  assert.equal(retry.attemptNumber, 2);
+  assert.equal(retry.retryHistory.length, 1);
+});
+
+test("stops requeueing after the configured transient retry limit", () => {
+  const queue = [];
+  const result = requeueTransientTcInvInvoice(
+    queue,
+    {
+      invoiceIndex: 0,
+      invoiceNumber: "INV-A",
+      attemptNumber: 3,
+      retryHistory: [],
+    },
+    { retryable: true, reason: "infor-nexus-gateway", statusCode: 502 },
+    { maxRetries: 2, baseDelayMs: 0, maxDelayMs: 0 },
+    1000,
+  );
+
+  assert.equal(result.requeued, false);
+  assert.equal(queue.length, 0);
+});
+
+test("processes independent invoices with at most six concurrent browser pages", async () => {
+  const invoiceNumbers = Array.from({ length: 12 }, (_, index) => `INV-${index + 1}`);
+  const queue = createTcInvInvoiceWorkQueue(invoiceNumbers);
+  const processedInvoiceResults = [];
+  const transientRetryEvents = [];
+  let activeCount = 0;
+  let maxActiveCount = 0;
+  let createdPageCount = 0;
+
+  const createWorkerPage = () => ({
+    setDefaultTimeout() {},
+    setDefaultNavigationTimeout() {},
+    isClosed() {
+      return false;
+    },
+    async close() {},
+    async waitForTimeout(waitMs) {
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+    },
+  });
+  const mainPage = createWorkerPage();
+  const context = {
+    async newPage() {
+      createdPageCount += 1;
+      return createWorkerPage();
+    },
+  };
+
+  const result = await runConcurrentTcInvInvoiceQueue({
+    activeRun: { runId: "xo-concurrency-test" },
+    artifactsDir: "",
+    config: { navigationTimeoutMs: 1000 },
+    context,
+    downloadPreviewPdf: false,
+    invoiceWorkQueue: queue,
+    log() {},
+    mainPage,
+    previewPdfDownloadDirectory: "",
+    processedInvoiceResults,
+    processInvoiceWorkItem: async ({ workItem, workerIndex }) => {
+      activeCount += 1;
+      maxActiveCount = Math.max(maxActiveCount, activeCount);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      activeCount -= 1;
+      return {
+        ok: true,
+        invoiceIndex: workItem.invoiceIndex,
+        invoiceNumber: workItem.invoiceNumber,
+        attemptCount: workItem.attemptNumber,
+        retryCount: 0,
+        retryHistory: [],
+        recoveredAfterRetry: false,
+        workerIndex,
+      };
+    },
+    retryPolicy: {
+      concurrency: 6,
+      maxRetries: 2,
+      baseDelayMs: 0,
+      maxDelayMs: 0,
+    },
+    showTcInvBadge: async () => {},
+    transientRetryEvents,
+    workbook: {
+      invoiceNumbers,
+      poddDatesByInvoice: {},
+    },
+  });
+
+  assert.equal(result.concurrency, 6);
+  assert.equal(createdPageCount, 5);
+  assert.equal(maxActiveCount, 6);
+  assert.equal(processedInvoiceResults.length, 12);
+  assert.equal(new Set(processedInvoiceResults.map((item) => item.invoiceNumber)).size, 12);
+  assert.deepEqual(processedInvoiceResults.map((item) => item.invoiceNumber), invoiceNumbers);
+  assert.equal(queue.length, 0);
+});
+
+test("uses six invoice workers by default and never exceeds six", () => {
+  assert.equal(resolveTcInvTransientRetryPolicy({}).concurrency, 6);
+  assert.equal(resolveTcInvTransientRetryPolicy({ tcInvConcurrency: 99 }).concurrency, 6);
+  assert.equal(resolveTcInvTransientRetryPolicy({ tcInvConcurrency: 3 }).concurrency, 3);
+});
+
+test("uses the full XO TC INV number exposed by the PDF download", () => {
+  assert.deepEqual(
+    resolveTcInvPdfInvoiceNumber({
+      fallbackInvoiceNumber: "17-07-1663",
+      sources: ["attachment; filename*=UTF-8''TC_INV_17-07-26-1663.pdf"],
+    }),
+    {
+      inputInvoiceNumber: "17-07-1663",
+      invoiceNumber: "17-07-26-1663",
+      corrected: true,
+      sourceIndex: 0,
+    },
+  );
 });

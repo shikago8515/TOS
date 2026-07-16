@@ -8,21 +8,32 @@ import test from "node:test";
 import {
   applyAdjustmentRow,
   chooseAdjustmentRowCandidate,
+  clickReasonCodeInNamedPopupFromOpener,
+  ensureClassicInvoicesView,
   fetchAndSaveTcInvPreviewPdf,
+  findReasonCatalogContextPage,
   findVisibleReasonCodeControl,
   parseAdjustmentRowIndex,
   readPreviewApproveAction,
+  resolveTcInvPdfInvoiceNumber,
 } from "./workflow.mjs";
 
 const workflowSource = readFileSync(new URL("./workflow.mjs", import.meta.url), "utf8");
 
 function createLocator(visible) {
+  const readVisible = () => (typeof visible === "function" ? visible() : visible);
   return {
     first() {
       return this;
     },
+    nth(index) {
+      return index === 0 ? this : createLocator(false);
+    },
+    async count() {
+      return 1;
+    },
     async isVisible() {
-      return visible;
+      return readVisible();
     },
   };
 }
@@ -39,6 +50,264 @@ function createPage(approveVisible) {
     },
   };
 }
+
+function createInvoicesViewCompatibilityPage({
+  modernView = false,
+  menuInitiallyOpen = false,
+  hiddenTextDuplicate = false,
+  normalClickSwitches = true,
+  normalClickClosesMenu = false,
+  semanticTarget = true,
+} = {}) {
+  const state = {
+    classicReady: !modernView,
+    classicViewClicks: 0,
+    classicViewDomClicks: 0,
+    dropdownClicks: 0,
+    menuOpen: menuInitiallyOpen,
+    requestedSelectors: [],
+  };
+
+  const createStateLocator = (entries = []) => ({
+    first() {
+      return createStateLocator(entries.slice(0, 1));
+    },
+    last() {
+      return createStateLocator(entries.slice(-1));
+    },
+    nth(index) {
+      return createStateLocator(entries.slice(index, index + 1));
+    },
+    filter() {
+      return this;
+    },
+    locator(selector) {
+      if (!selector.startsWith("xpath=")) return this;
+      return createStateLocator(entries.map((entry) => entry.parent || entry));
+    },
+    async count() {
+      return entries.length;
+    },
+    async isVisible() {
+      return entries[0]?.visible?.() === true;
+    },
+    async waitFor() {
+      if (entries[0]?.visible?.() !== true) throw new Error("not visible");
+    },
+    async click(options = {}) {
+      entries[0]?.click?.(options);
+    },
+    async scrollIntoViewIfNeeded() {},
+    async evaluate() {
+      entries[0]?.domClick?.();
+    },
+  });
+
+  const classicInputEntry = {
+    visible: () => state.classicReady,
+  };
+  const dropdownEntry = {
+    visible: () => modernView && !state.classicReady,
+    click: () => {
+      state.dropdownClicks += 1;
+      state.menuOpen = true;
+    },
+  };
+  const classicViewActionEntry = {
+    visible: () => modernView && !state.classicReady && state.menuOpen,
+    click: (options) => {
+      state.classicViewClicks += 1;
+      if (normalClickSwitches || options.force) {
+        state.classicReady = true;
+        state.menuOpen = false;
+      } else if (normalClickClosesMenu) {
+        state.menuOpen = false;
+      }
+    },
+    domClick: () => {
+      state.classicViewDomClicks += 1;
+      state.classicReady = true;
+      state.menuOpen = false;
+    },
+  };
+  const visibleTextEntry = {
+    visible: classicViewActionEntry.visible,
+    parent: classicViewActionEntry,
+  };
+  const hiddenTextEntry = {
+    visible: () => false,
+    parent: classicViewActionEntry,
+  };
+
+  const classicInput = createStateLocator([classicInputEntry]);
+  const dropdown = createStateLocator([dropdownEntry]);
+  const classicViewAction = createStateLocator([classicViewActionEntry]);
+  const classicViewText = createStateLocator(hiddenTextDuplicate
+    ? [visibleTextEntry, hiddenTextEntry]
+    : [visibleTextEntry]);
+  const empty = createStateLocator();
+
+  const page = {
+    getByRole(role, options) {
+      assert.deepEqual(options, { name: "Go to Classic View", exact: true });
+      return semanticTarget && role === "link" ? classicViewAction : empty;
+    },
+    getByText(text, options) {
+      assert.equal(text, "Go to Classic View");
+      assert.deepEqual(options, { exact: true });
+      return classicViewText;
+    },
+    locator(selector) {
+      state.requestedSelectors.push(selector);
+      if (selector.includes("InProgressInvoicePageManagerinvoiceFilterInvoice")) return classicInput;
+      if (selector.includes('use[href="#icon-dropdown"]')) return dropdown;
+      if (selector.includes("[role='menuitem']")) return semanticTarget ? classicViewAction : empty;
+      throw new Error(`Unexpected locator: ${selector}`);
+    },
+    url() {
+      return "https://network.infornexus.com/en/trade/InvoicesView.jsp";
+    },
+    async waitForLoadState() {},
+    async waitForNavigation() {},
+    async waitForTimeout() {},
+  };
+
+  return { page, state };
+}
+
+const classicViewConfig = {
+  navigationTimeoutMs: 1000,
+  postLoginWaitMs: 0,
+};
+
+test("leaves the normal Classic Invoices page unchanged", async () => {
+  const { page, state } = createInvoicesViewCompatibilityPage();
+
+  const result = await ensureClassicInvoicesView(page, classicViewConfig);
+
+  assert.deepEqual(result, {
+    detectedModernView: false,
+    switched: false,
+    mode: "classic-ready",
+  });
+  assert.equal(state.dropdownClicks, 0);
+  assert.equal(state.classicViewClicks, 0);
+});
+
+test("opens the modern Invoices dropdown and selects Go to Classic View", async () => {
+  const { page, state } = createInvoicesViewCompatibilityPage({ modernView: true });
+  const logs = [];
+
+  const result = await ensureClassicInvoicesView(page, classicViewConfig, (...args) => logs.push(args), "run-modern");
+
+  assert.deepEqual(result, {
+    detectedModernView: true,
+    switched: true,
+    mode: "classic-view-selected",
+  });
+  assert.equal(state.dropdownClicks, 1);
+  assert.equal(state.classicViewClicks, 1);
+  assert.equal(state.classicReady, true);
+  assert.ok(state.requestedSelectors.some((selector) => selector.includes('use[href="#icon-dropdown"]')));
+  assert.equal(logs.length, 2);
+});
+
+test("uses an already-open modern Invoices menu without toggling the dropdown", async () => {
+  const { page, state } = createInvoicesViewCompatibilityPage({
+    modernView: true,
+    menuInitiallyOpen: true,
+  });
+
+  const result = await ensureClassicInvoicesView(page, classicViewConfig);
+
+  assert.equal(result.switched, true);
+  assert.equal(state.dropdownClicks, 0);
+  assert.equal(state.classicViewClicks, 1);
+});
+
+test("chooses the visible exact text candidate and clicks its actionable parent", async () => {
+  const { page, state } = createInvoicesViewCompatibilityPage({
+    modernView: true,
+    hiddenTextDuplicate: true,
+    semanticTarget: false,
+  });
+
+  const result = await ensureClassicInvoicesView(page, classicViewConfig);
+
+  assert.equal(result.switched, true);
+  assert.equal(state.dropdownClicks, 1);
+  assert.equal(state.classicViewClicks, 1);
+  assert.equal(state.classicReady, true);
+});
+
+test("retries with a DOM click when a normal click does not switch to Classic View", async () => {
+  const { page, state } = createInvoicesViewCompatibilityPage({
+    modernView: true,
+    normalClickSwitches: false,
+    normalClickClosesMenu: true,
+  });
+
+  const result = await ensureClassicInvoicesView(page, classicViewConfig);
+
+  assert.equal(result.switched, true);
+  assert.equal(state.classicViewClicks, 1);
+  assert.equal(state.classicViewDomClicks, 1);
+  assert.equal(state.dropdownClicks, 2);
+  assert.equal(state.classicReady, true);
+});
+
+test("keeps 500 random Classic and modern Invoices branches independent", async () => {
+  let classicCount = 0;
+  let switchedCount = 0;
+
+  for (let index = 0; index < 500; index += 1) {
+    const modernView = index % 5 === 0 || index % 11 === 0;
+    const { page, state } = createInvoicesViewCompatibilityPage({ modernView });
+    const result = await ensureClassicInvoicesView(page, classicViewConfig);
+
+    if (modernView) {
+      switchedCount += 1;
+      assert.equal(result.switched, true);
+      assert.equal(state.dropdownClicks, 1);
+      assert.equal(state.classicViewClicks, 1);
+    } else {
+      classicCount += 1;
+      assert.equal(result.switched, false);
+      assert.equal(state.dropdownClicks, 0);
+      assert.equal(state.classicViewClicks, 0);
+    }
+  }
+
+  assert.equal(classicCount + switchedCount, 500);
+  assert.equal(switchedCount, 136);
+  assert.equal(classicCount, 364);
+});
+
+test("guards every Invoices navigation outcome with the optional Classic View switch", () => {
+  const functionStart = workflowSource.indexOf("async function openInvoicesPage(");
+  const functionEnd = workflowSource.indexOf("export async function ensureClassicInvoicesView(", functionStart);
+  assert.ok(functionStart >= 0);
+  assert.ok(functionEnd > functionStart);
+
+  const functionSource = workflowSource.slice(functionStart, functionEnd);
+  const switchCalls = functionSource.match(/await ensureClassicInvoicesView\(/g) || [];
+  assert.equal(switchCalls.length, 4);
+  assert.match(functionSource, /existing-modern-to-classic/);
+  assert.match(functionSource, /applications-invoices-nav-classic-view/);
+  assert.match(functionSource, /nav-click-classic-view/);
+  assert.match(functionSource, /direct-url-classic-view/);
+});
+
+test("does not use a full navigation timeout to decide whether Classic View worked", () => {
+  const functionStart = workflowSource.indexOf("export async function ensureClassicInvoicesView(");
+  const functionEnd = workflowSource.indexOf("function isInvoicesPageUrl(", functionStart);
+  const functionSource = workflowSource.slice(functionStart, functionEnd);
+
+  assert.doesNotMatch(functionSource, /waitForNavigation/);
+  assert.match(functionSource, /CLASSIC_VIEW_SWITCH_WAIT_MS/);
+  assert.match(functionSource, /role-link/);
+  assert.match(functionSource, /resolveClickableParent/);
+});
 
 function createAdjustmentAmountPage(definitions) {
   const rows = new Map(definitions.map((definition) => [definition.rowIndex, {
@@ -254,33 +523,36 @@ test("reads 500 independent approve page states without leaking failures", async
   assert.equal(hiddenCount, 240);
 });
 
-test("maps adjustment codes to the actual visible DOM rows", () => {
+test("always starts TC INV charges from physical Adjustment row 2", () => {
   const candidates = [
-    { ordinal: 0, rowIndex: 0 },
-    { ordinal: 1, rowIndex: 1 },
-    { ordinal: 2, rowIndex: 2 },
+    { ordinal: 0, rowIndex: 1 },
+    { ordinal: 1, rowIndex: 2 },
+    { ordinal: 2, rowIndex: 3 },
+    { ordinal: 3, rowIndex: 4 },
   ];
   const usedRowIndexes = new Set();
 
   const zadd = chooseAdjustmentRowCandidate(candidates, 2, usedRowIndexes);
-  assert.equal(zadd.rowIndex, 0);
+  assert.equal(zadd.rowIndex, 2);
   usedRowIndexes.add(zadd.rowIndex);
 
   const zdoc = chooseAdjustmentRowCandidate(candidates, 3, usedRowIndexes);
-  assert.equal(zdoc.rowIndex, 1);
+  assert.equal(zdoc.rowIndex, 3);
   usedRowIndexes.add(zdoc.rowIndex);
 
   const zeqs = chooseAdjustmentRowCandidate(candidates, 4, usedRowIndexes);
-  assert.equal(zeqs.rowIndex, 2);
+  assert.equal(zeqs.rowIndex, 4);
+  assert.equal(usedRowIndexes.has(1), false, "reserved row 1 must never receive a TC INV charge");
   assert.equal(parseAdjustmentRowIndex("CommercialInvoice_adjustment__17_applyAs"), 17);
   assert.equal(parseAdjustmentRowIndex("unexpected-name"), null);
 });
 
 test("writes all three amounts into shifted visible DOM rows", async () => {
   const { page, rows } = createAdjustmentAmountPage([
-    { rowIndex: 0, reasonCode: "ZADD" },
+    { rowIndex: 1, reasonCode: "" },
     { rowIndex: 5, reasonCode: "ZDOC" },
     { rowIndex: 9, reasonCode: "ZEQS" },
+    { rowIndex: 13, reasonCode: "ZADD" },
   ]);
   const usedRowIndexes = new Set();
   const config = { navigationTimeoutMs: 1000 };
@@ -304,20 +576,22 @@ test("writes all three amounts into shifted visible DOM rows", async () => {
     usedRowIndexes,
   }, config);
 
-  assert.deepEqual([zadd.rowIndex, zdoc.rowIndex, zeqs.rowIndex], [0, 5, 9]);
-  assert.equal(rows.get(0).amount, "125.50");
+  assert.deepEqual([zadd.rowIndex, zdoc.rowIndex, zeqs.rowIndex], [13, 5, 9]);
+  assert.equal(rows.get(1).amount, "", "reserved row 1 must remain unchanged");
+  assert.equal(rows.get(13).amount, "125.50");
   assert.equal(rows.get(5).amount, "20.00");
   assert.equal(rows.get(9).amount, "300.25");
-  assert.deepEqual(Array.from(usedRowIndexes), [0, 5, 9]);
+  assert.deepEqual(Array.from(usedRowIndexes), [13, 5, 9]);
 });
 
 test("maps 500 shifted three-charge DOM layouts without row collisions", () => {
   for (let invoiceIndex = 0; invoiceIndex < 500; invoiceIndex += 1) {
     const offset = invoiceIndex % 11;
     const candidates = [
-      { ordinal: 0, rowIndex: offset },
-      { ordinal: 1, rowIndex: offset + 4 },
-      { ordinal: 2, rowIndex: offset + 9 },
+      { ordinal: 0, rowIndex: 1 },
+      { ordinal: 1, rowIndex: offset + 2 },
+      { ordinal: 2, rowIndex: offset + 6 },
+      { ordinal: 3, rowIndex: offset + 11 },
     ];
     const usedRowIndexes = new Set();
     const selectedRows = [2, 3, 4].map((preferredRowIndex) => {
@@ -327,8 +601,9 @@ test("maps 500 shifted three-charge DOM layouts without row collisions", () => {
       return selected.rowIndex;
     });
 
-    assert.deepEqual(selectedRows, [offset, offset + 4, offset + 9]);
+    assert.deepEqual(selectedRows, [offset + 2, offset + 6, offset + 11]);
     assert.equal(usedRowIndexes.size, 3);
+    assert.equal(usedRowIndexes.has(1), false);
   }
 });
 
@@ -365,7 +640,27 @@ test("builds Adjustment ordinals from visible controls only", () => {
   const resolverEnd = workflowSource.indexOf("async function selectChargeApplyAs(", resolverStart);
   const resolverSource = workflowSource.slice(resolverStart, resolverEnd);
   assert.match(resolverSource, /page\.locator\(VISIBLE_ADJUSTMENT_APPLY_AS_SELECTOR\)/);
+  assert.match(resolverSource, /applyAsSelect: visibleApplyAsSelect/);
   assert.doesNotMatch(resolverSource, /applyAsSelect\.isVisible/, "hidden controls must not shift business row ordinals");
+});
+
+test("never mistakes the row-clearing link for the Reason Catalog lookup", () => {
+  const resolverStart = workflowSource.indexOf("async function resolveAdjustmentReasonLookup(");
+  const resolverEnd = workflowSource.indexOf("async function finishInlineReasonSelection(", resolverStart);
+  const resolverSource = workflowSource.slice(resolverStart, resolverEnd);
+
+  assert.match(resolverSource, /ReasonCatalogPopUp/);
+  assert.match(resolverSource, /visibleRowCatalogLink/);
+  assert.doesNotMatch(
+    resolverSource,
+    /a\[href\*="CommercialInvoice_adjustment__/,
+    "a link that merely mentions reason_code may be the destructive row reset action",
+  );
+  assert.doesNotMatch(
+    resolverSource,
+    /a\[href\*="reason" i\]/,
+    "generic reason href matching is unsafe on the legacy Build form",
+  );
 });
 
 test("keeps already-applied ZADD details when a later Adjustment fails", () => {
@@ -379,25 +674,43 @@ test("keeps already-applied ZADD details when a later Adjustment fails", () => {
     /buildAdjustmentResult = buildResultFromError;/,
     "the per-Invoice result must retain the partial Build details",
   );
+  assert.match(
+    workflowSource,
+    /error\.tcInvAdjustmentRowResult = \{/,
+    "a Reason failure must retain the Charge selection and physical row details",
+  );
+  assert.match(
+    workflowSource,
+    /result\[partialReasonKey\] = partialAdjustment;/,
+    "the partial row details must be copied into the per-Invoice result",
+  );
 });
 
-test("selects the inline Adjustment Reason option before awaiting a popup", () => {
+test("keeps the inline Reason fast path while allowing a slow or reused popup", () => {
   const functionStart = workflowSource.indexOf("async function openReasonCatalogAndSelectCode(");
   const functionEnd = workflowSource.indexOf("async function resolveAdjustmentReasonLookup(", functionStart);
   assert.ok(functionStart >= 0, "Adjustment Reason selection function must exist");
   assert.ok(functionEnd > functionStart, "Adjustment Reason lookup resolver must follow selection");
 
   const functionSource = workflowSource.slice(functionStart, functionEnd);
-  const inlineSelectionIndex = functionSource.indexOf(
-    "const selectedInline = await clickReasonCodeInPageOrFrames(page",
-  );
-  const popupAwaitIndex = functionSource.indexOf("const popup = await popupPromise;");
+  const inlineSelectionIndex = functionSource.indexOf("const selectedInline = popup");
+  const popupResolutionIndex = functionSource.indexOf("let popup = await Promise.race([");
   assert.ok(inlineSelectionIndex >= 0, "inline modal selection must be attempted");
   assert.ok(
-    popupAwaitIndex > inlineSelectionIndex,
-    "the fast inline path must run before waiting for a real popup",
+    popupResolutionIndex >= 0 && popupResolutionIndex < inlineSelectionIndex,
+    "a newly opened legacy popup must be captured before checking the main page",
   );
-  assert.doesNotMatch(functionSource, /timeout:\s*3000/, "the old fixed 3-second popup wait must be removed");
+  assert.match(functionSource, /context\.waitForEvent\("page"/);
+  assert.match(functionSource, /waitForReasonCatalogContextPage\(/);
+  assert.match(functionSource, /clickable\.click\(\)/, "the legacy Look link needs a DOM-click fallback");
+  assert.ok(
+    workflowSource.includes('img[alt="Look" i]'),
+    "the real <img alt=Look> control must be resolved inside the selected Adjustment row",
+  );
+
+  const popupWaitMatch = workflowSource.match(/const REASON_POPUP_WAIT_MS = (\d+);/);
+  assert.ok(popupWaitMatch, "the Reason popup wait must be explicit");
+  assert.ok(Number(popupWaitMatch[1]) >= 8000, "slow test workstations need at least an 8-second popup window");
 });
 
 test("recognizes a visible Reason code even when the link script changes", async () => {
@@ -419,6 +732,149 @@ test("recognizes a visible Reason code even when the link script changes", async
     /findVisibleReasonCodeControl\(\s*frame,/,
     "the visible-text fallback must also run inside catalog frames",
   );
+});
+
+test("waits for a delayed descriptive Reason label instead of requiring exact ZADD text", async () => {
+  const hidden = createLocator(false);
+  let descriptiveChecks = 0;
+  const delayedDescriptiveLink = createLocator(() => {
+    descriptiveChecks += 1;
+    return descriptiveChecks >= 3;
+  });
+  const found = await findVisibleReasonCodeControl({
+    locator() {
+      return hidden;
+    },
+    getByRole(role, options) {
+      if (role === "link" && options.name instanceof RegExp) {
+        assert.equal(options.name.test("ZADD - Additional Cost"), true);
+        return delayedDescriptiveLink;
+      }
+      return hidden;
+    },
+  }, "a[onclick*=setReason]", "ZADD", 500);
+
+  assert.equal(found, delayedDescriptiveLink);
+  assert.ok(descriptiveChecks >= 3);
+});
+
+test("recovers a Reason Catalog page when the popup event is missed or a named window is reused", async () => {
+  const newPopup = {
+    isClosed: () => false,
+    url: () => "https://network.infornexus.com/en/trade/ReasonCatalogPopUp.jsp",
+  };
+  const context = {
+    pages: () => [page, newPopup],
+  };
+  const page = {
+    context: () => context,
+  };
+
+  assert.equal(
+    await findReasonCatalogContextPage(page, new Set([page]), "ZADD"),
+    newPopup,
+  );
+
+  const reusedPopup = {
+    isClosed: () => false,
+    title: async () => "Adjustment Reason Catalog",
+    url: () => "about:blank",
+  };
+  context.pages = () => [page, reusedPopup];
+  assert.equal(
+    await findReasonCatalogContextPage(page, new Set([page, reusedPopup]), "ZADD"),
+    reusedPopup,
+  );
+
+  const visibleSetReasonLink = createLocator(true);
+  const domRecognizedPopup = {
+    isClosed: () => false,
+    title: async () => "",
+    url: () => "about:blank",
+    locator(selector) {
+      assert.match(selector, /setReason/);
+      return visibleSetReasonLink;
+    },
+  };
+  context.pages = () => [page, domRecognizedPopup];
+  assert.equal(
+    await findReasonCatalogContextPage(page, new Set([page, domRecognizedPopup]), "ZADD"),
+    domRecognizedPopup,
+    "the actual Select-a-reason form DOM must identify an otherwise unnamed popup",
+  );
+});
+
+test("clicks the real setReason link through an untracked named popup window", async () => {
+  let clicked = false;
+  const reasonLink = {
+    click() {
+      clicked = true;
+    },
+    getAttribute(name) {
+      return name === "onclick" ? "setReason('ZADD', 'Additional charge', '');" : "";
+    },
+    textContent: "ZADD",
+  };
+  const popupWindow = {
+    closed: false,
+    document: {
+      querySelectorAll() {
+        return [reasonLink];
+      },
+    },
+  };
+  const page = {
+    async evaluate(callback, args) {
+      const originalWindow = globalThis.window;
+      const originalDocument = globalThis.document;
+      globalThis.window = {
+        open() {
+          return popupWindow;
+        },
+        setTimeout,
+      };
+      globalThis.document = {
+        querySelectorAll() {
+          return [];
+        },
+      };
+      try {
+        return await callback(args);
+      } finally {
+        globalThis.window = originalWindow;
+        globalThis.document = originalDocument;
+      }
+    },
+  };
+
+  const result = await clickReasonCodeInNamedPopupFromOpener(page, "ZADD", 50);
+  assert.equal(clicked, true);
+  assert.equal(result.clicked, true);
+  assert.equal(result.source, "named-window-setReason-link");
+  assert.equal(result.windowName, "ReasonCatalogPopUp");
+});
+
+test("resolves 300 descriptive ZADD/ZDOC/ZEQS catalog labels", async () => {
+  const hidden = createLocator(false);
+  const visible = createLocator(true);
+
+  for (let index = 0; index < 300; index += 1) {
+    const reasonCode = ["ZADD", "ZDOC", "ZEQS"][index % 3];
+    const label = `${reasonCode} - simulated catalog description ${index}`;
+    const found = await findVisibleReasonCodeControl({
+      locator() {
+        return hidden;
+      },
+      getByRole(role, options) {
+        if (role === "link" && options.name instanceof RegExp && options.name.test(label)) {
+          return visible;
+        }
+        return hidden;
+      },
+    }, "a[onclick*=setReason]", reasonCode, 0);
+
+    assert.equal(found, visible, `catalog label ${index} must remain selectable`);
+  }
 });
 
 test("retries a transient 500 response before saving the TC INV PDF", async () => {
@@ -469,4 +925,66 @@ test("retries a transient 500 response before saving the TC INV PDF", async () =
   } finally {
     await rm(temporaryDirectory, { force: true, recursive: true });
   }
+});
+
+test("restores a missing year segment from the authoritative PDF response filename", async () => {
+  const temporaryDirectory = await mkdtemp(path.join(tmpdir(), "tc-inv-pdf-name-"));
+  const fallbackPath = path.join(temporaryDirectory, "TC INV 17-07-1680.pdf");
+
+  try {
+    const result = await fetchAndSaveTcInvPreviewPdf({
+      context: {
+        request: {
+          async get() {
+            return {
+              async body() {
+                return Buffer.from("%PDF-1.7\nvalid test pdf");
+              },
+              async dispose() {},
+              headers() {
+                return {
+                  "content-disposition": "attachment; filename=TC INV 17-07-26-1680.pdf",
+                };
+              },
+              ok() {
+                return true;
+              },
+              status() {
+                return 200;
+              },
+            };
+          },
+        },
+      },
+      downloadSource: "test",
+      fileName: path.basename(fallbackPath),
+      filePath: fallbackPath,
+      invoiceNumber: "17-07-1680",
+      log() {},
+      pdfUrl: "https://example.invalid/invoice.pdf",
+      runId: "pdf-name-test",
+    });
+
+    assert.equal(result.resolvedInvoiceNumber, "17-07-26-1680");
+    assert.equal(result.invoiceNumberCorrected, true);
+    assert.equal(result.fileName, "TC INV 17-07-26-1680.pdf");
+    assert.match((await readFile(result.filePath)).toString("utf8"), /^%PDF-/);
+  } finally {
+    await rm(temporaryDirectory, { force: true, recursive: true });
+  }
+});
+
+test("does not replace an invoice number with an unrelated full number", () => {
+  assert.deepEqual(
+    resolveTcInvPdfInvoiceNumber({
+      fallbackInvoiceNumber: "17-07-1680",
+      sources: ["TC INV 10-07-26-9999.pdf"],
+    }),
+    {
+      inputInvoiceNumber: "17-07-1680",
+      invoiceNumber: "17-07-1680",
+      corrected: false,
+      sourceIndex: -1,
+    },
+  );
 });
