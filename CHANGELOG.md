@@ -1,3 +1,21 @@
+## [1.0.0-beta.3.60](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.59...v1.0.0-beta.3.60) (2026-07-16)
+
+### Bug Fixes
+
+* 优化Sophia Tina公式报表格式 ([758b7b3](http://172.16.48.208:3001/luenthai-ai/TOS/commit/758b7b3dd035a694b199b6bb0616bc49f0b14294))
+* 修复 Eric SP 表头 ([6d66626](http://172.16.48.208:3001/luenthai-ai/TOS/commit/6d66626887591fde4d825df2eba617c03bfdd764))
+* 修复 Eric SP 表头 ([9a19428](http://172.16.48.208:3001/luenthai-ai/TOS/commit/9a194288d152fb8ec9496ba3f40c63f171fead1c))
+
+## [1.0.0-beta.3.59](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.58...v1.0.0-beta.3.59) (2026-07-15)
+
+### Features
+
+* 添加 Jane 成品表合并 ([04b92cc](http://172.16.48.208:3001/luenthai-ai/TOS/commit/04b92cc30cb02d356bb04766cde4ed5d7c1fd836))
+
+### Bug Fixes
+
+* 防止产品发布降级小助手与自动化模块 [skip ci] ([870620a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/870620a8dfd54dec663aa6de1806c7a09546f606))
+
 ## [1.0.0-beta.3.58](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.57...v1.0.0-beta.3.58) (2026-07-15)
 
 ### Bug Fixes

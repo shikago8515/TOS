@@ -466,6 +466,8 @@ class EricModuleYticSourceTests(unittest.TestCase):
                 self.assertEqual(wb["SP_Extract"]["J3"].value, "=I3-I4")
                 self.assertIsNone(wb["SP_Extract"]["J4"].value)
                 sp_sheet = wb["SP_Extract"]
+                self.assertEqual(sp_sheet["H1"].value, "CONSIGNEE ADDRESS")
+                self.assertEqual(sp_sheet["I1"].value, "*CUSTOMER DELIVERY DATE")
                 highlighted_fill = "FFEBF1DE"
                 for cell_address in ("A2", "L2", "O2", "A3", "L3", "O3"):
                     self.assertEqual(sp_sheet[cell_address].fill.fgColor.rgb, highlighted_fill)

@@ -28,6 +28,28 @@ describe('moduleCatalog', () => {
     expect(invoiceModule?.title.startsWith('IT / ')).toBe(false)
   })
 
+  it('exposes Jane finished goods merge after finished goods generation', () => {
+    const mergeModule = getModuleById('jane-finished-goods-merge')
+    const janeModules = getModulesByGroup('jane')
+    const janeModuleIds = janeModules.map((module) => module.id)
+
+    expect(mergeModule).toMatchObject({
+      group: 'jane',
+      path: '/jane/finished-goods-merge',
+      routeName: 'jane-finished-goods-merge',
+      title: 'Jane / 成品表合并',
+      navLabel: '成品表合并',
+      category: 'excel',
+      stage: 'production',
+    })
+    expect(janeModuleIds.indexOf('jane-finished-goods-merge')).toBeGreaterThan(
+      janeModuleIds.indexOf('jane'),
+    )
+    expect(janeModuleIds.indexOf('jane-finished-goods-merge')).toBeLessThan(
+      janeModuleIds.indexOf('jane-bom-summary'),
+    )
+  })
+
   it('exposes Jason PDF reorder through the canonical route', () => {
     const invoiceModule = getModuleById('jason-pdf-reorder')
 

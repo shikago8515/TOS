@@ -17,6 +17,7 @@ import JasonPdfReorderPage from '../pages/jason-pdf-reorder/JasonPdfReorderPage.
 import JasonResultSetExcelPage from '../pages/jason-result-set-excel/JasonResultSetExcelPage.vue'
 import JaneBomComparePage from '../pages/jane-bom-compare/JaneBomComparePage.vue'
 import JaneBomSummaryPage from '../pages/jane-bom-summary/JaneBomSummaryPage.vue'
+import JaneFinishedGoodsMergePage from '../pages/jane-finished-goods-merge/JaneFinishedGoodsMergePage.vue'
 import JaneInfornexusPage from '../pages/jane-infornexus/JaneInfornexusPage.vue'
 import JaneOutboundComparePage from '../pages/jane-outbound-compare/JaneOutboundComparePage.vue'
 import JanePage from '../pages/jane/JanePage.vue'
@@ -86,6 +87,10 @@ const routeComponents: Partial<Record<string, Component>> = {
     JesscaPackingGoodsDescriptionCheckPage,
   ),
   jane: bindRouteComponentName('jane', JanePage),
+  'jane-finished-goods-merge': bindRouteComponentName(
+    'jane-finished-goods-merge',
+    JaneFinishedGoodsMergePage,
+  ),
   'jane-bom-summary': bindRouteComponentName('jane-bom-summary', JaneBomSummaryPage),
   'jane-bom-compare': bindRouteComponentName('jane-bom-compare', JaneBomComparePage),
   'jane-outbound-compare': bindRouteComponentName('jane-outbound-compare', JaneOutboundComparePage),

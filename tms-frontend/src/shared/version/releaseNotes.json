@@ -1,14 +1,14 @@
 {
-  "version": "1.0.0-beta.3.58",
-  "date": "2026-07-15",
-  "noticeId": "2026-07-15-v1.0.0-beta.3.58",
+  "version": "1.0.0-beta.3.60",
+  "date": "2026-07-16",
+  "noticeId": "2026-07-16-v1.0.0-beta.3.60",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "汇总自动化链路稳定性修复",
-    "补齐小助手自动化运行依赖",
-    "修复 Ticket 归属全量采集与 D 类导出"
+    "优化Sophia Tina公式报表格式",
+    "修复 Eric SP 表头",
+    "修复 Eric SP 表头"
   ],
   "modules": [],
   "sections": []

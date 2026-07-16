@@ -138,6 +138,8 @@ class SophiaTinaModule:
         "xl/slicerCaches/slicerCache1.xml",
     }
     SHIP_METHOD_TOTAL_FILL_RGB = "FFD9D9D9"
+    FORMULA_DEFAULT_ROW_HEIGHT = "18"
+    FORMULA_HEADER_ROW_HEIGHT = "24"
     PIVOT_TEMPLATE_PATH = os.path.abspath(
         os.path.join(os.path.dirname(__file__), "..", "templates", PIVOT_TEMPLATE_FILENAME)
     )
@@ -926,6 +928,7 @@ class SophiaTinaModule:
             '<cols><col min="1" max="1" width="24" customWidth="1"/>'
             '<col min="2" max="2" width="96" customWidth="1"/></cols>',
             freeze_panes=True,
+            auto_filter_ref=f"A1:B{len(rows)}",
         )
 
     def _diagnostics_sheet_xml(self, diagnostics: List[Dict[str, Any]]) -> bytes:
@@ -959,6 +962,7 @@ class SophiaTinaModule:
             '<col min="3" max="3" width="42" customWidth="1"/>'
             '<col min="4" max="4" width="90" customWidth="1"/></cols>',
             freeze_panes=True,
+            auto_filter_ref=f"A1:D{len(rows)}",
         )
 
     def _development_style_qty_sheet_xml(self, development_style_rows: List[Dict[str, Any]]) -> bytes:
@@ -1027,6 +1031,7 @@ class SophiaTinaModule:
             '<cols><col min="1" max="2" width="18" customWidth="1"/>'
             '<col min="3" max="5" width="24" customWidth="1"/></cols>',
             freeze_panes=True,
+            auto_filter_ref=f"A1:E{end_row}",
         )
 
     @staticmethod
@@ -1063,6 +1068,7 @@ class SophiaTinaModule:
             "".join(sheet_rows),
             columns_xml,
             freeze_panes=True,
+            auto_filter_ref=f"A1:{end_column}{end_row}",
         )
 
     def _formula_rows_sheet_xml(
@@ -1616,6 +1622,7 @@ class SophiaTinaModule:
             '<col min="11" max="11" width="3" customWidth="1"/>'
             '<col min="12" max="12" width="20" customWidth="1"/></cols>',
             freeze_panes=True,
+            auto_filter_ref=f"A1:L{end_row}",
         )
 
     def _y2y_formula_sheet_xml(
@@ -1847,6 +1854,7 @@ class SophiaTinaModule:
                 '<col min="9" max="9" width="14" customWidth="1"/>'
                 f'{helper_metric_columns}</cols>',
                 freeze_panes=True,
+                auto_filter_ref=dimension,
                 data_validations_xml=data_validations_xml,
                 drawing_rel_id="rId4",
             ),
@@ -2527,6 +2535,7 @@ class SophiaTinaModule:
             sheet_data.append(self._row_element(self._row_xml(row_index, cells)))
 
         dimension = root.find(f"{{{self.OOXML_MAIN_NS}}}dimension")
+        dimension_ref = None
         if dimension is not None:
             max_row = max(
                 [
@@ -2535,7 +2544,11 @@ class SophiaTinaModule:
                 ]
                 or [start_row + len(summary_rows) - 1]
             )
-            dimension.set("ref", f"A1:F{max_row}")
+            dimension_ref = f"A1:F{max_row}"
+            dimension.set("ref", dimension_ref)
+
+        if dimension_ref is not None:
+            self._apply_existing_worksheet_format(root, dimension_ref)
 
         return self._serialize_spreadsheet_xml(root)
 
@@ -2985,7 +2998,7 @@ class SophiaTinaModule:
             f'xmlns:x14ac="{self.OOXML_X14AC_NS}">'
             f'<dimension ref="{dimension}"/>'
             f'{sheet_views}'
-            '<sheetFormatPr defaultRowHeight="15" x14ac:dyDescent="0.25"/>'
+            f'<sheetFormatPr defaultRowHeight="{self.FORMULA_DEFAULT_ROW_HEIGHT}" x14ac:dyDescent="0.25"/>'
             f'{columns_xml}'
             f'<sheetData>{sheet_data}</sheetData>'
             f'{auto_filter}'
@@ -3004,12 +3017,76 @@ class SophiaTinaModule:
         height: Optional[str] = None,
         custom_height: bool = False,
     ) -> str:
+        if row_idx == 1 and height is None:
+            height = self.FORMULA_HEADER_ROW_HEIGHT
+            custom_height = True
         attrs = [f'r="{row_idx}"', f'spans="1:{len(cells)}"', 'x14ac:dyDescent="0.25"']
         if height:
             attrs.insert(2, f'ht="{height}"')
         if custom_height:
             attrs.insert(3 if height else 2, 'customHeight="1"')
         return f"<row {' '.join(attrs)}>{''.join(cells)}</row>"
+
+    def _apply_existing_worksheet_format(self, root: ElementTree.Element, auto_filter_ref: str) -> None:
+        sheet_views = root.find(f"{{{self.OOXML_MAIN_NS}}}sheetViews")
+        if sheet_views is None:
+            sheet_views = ElementTree.Element(f"{{{self.OOXML_MAIN_NS}}}sheetViews")
+            dimension = root.find(f"{{{self.OOXML_MAIN_NS}}}dimension")
+            insert_at = list(root).index(dimension) + 1 if dimension is not None else 0
+            root.insert(insert_at, sheet_views)
+
+        sheet_view = sheet_views.find(f"{{{self.OOXML_MAIN_NS}}}sheetView")
+        if sheet_view is None:
+            sheet_view = ElementTree.SubElement(sheet_views, f"{{{self.OOXML_MAIN_NS}}}sheetView", {"workbookViewId": "0"})
+
+        for child in list(sheet_view):
+            if child.tag in {
+                f"{{{self.OOXML_MAIN_NS}}}pane",
+                f"{{{self.OOXML_MAIN_NS}}}selection",
+            }:
+                sheet_view.remove(child)
+        sheet_view.insert(
+            0,
+            ElementTree.Element(
+                f"{{{self.OOXML_MAIN_NS}}}pane",
+                {
+                    "ySplit": "1",
+                    "topLeftCell": "A2",
+                    "activePane": "bottomLeft",
+                    "state": "frozen",
+                },
+            ),
+        )
+        sheet_view.insert(
+            1,
+            ElementTree.Element(f"{{{self.OOXML_MAIN_NS}}}selection", {"pane": "bottomLeft"}),
+        )
+
+        sheet_format = root.find(f"{{{self.OOXML_MAIN_NS}}}sheetFormatPr")
+        if sheet_format is None:
+            sheet_format = ElementTree.Element(
+                f"{{{self.OOXML_MAIN_NS}}}sheetFormatPr",
+                {
+                    "defaultRowHeight": self.FORMULA_DEFAULT_ROW_HEIGHT,
+                    f"{{{self.OOXML_X14AC_NS}}}dyDescent": "0.25",
+                },
+            )
+            insert_at = list(root).index(sheet_views) + 1 if sheet_views is not None else 0
+            root.insert(insert_at, sheet_format)
+        else:
+            sheet_format.set("defaultRowHeight", self.FORMULA_DEFAULT_ROW_HEIGHT)
+
+        auto_filter = root.find(f"{{{self.OOXML_MAIN_NS}}}autoFilter")
+        if auto_filter is None:
+            auto_filter = ElementTree.Element(
+                f"{{{self.OOXML_MAIN_NS}}}autoFilter",
+                {"ref": auto_filter_ref},
+            )
+            sheet_data = root.find(f"{{{self.OOXML_MAIN_NS}}}sheetData")
+            insert_at = list(root).index(sheet_data) + 1 if sheet_data is not None else len(list(root))
+            root.insert(insert_at, auto_filter)
+        else:
+            auto_filter.set("ref", auto_filter_ref)
 
     def _date_cell_xml(self, row_idx: int, col_idx: int, value: Any, style_id: int) -> str:
         parsed = self._to_datetime(value)

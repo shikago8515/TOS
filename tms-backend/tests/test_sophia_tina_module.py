@@ -761,6 +761,70 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                 },
             )
 
+    def test_default_formula_workbook_formats_all_generated_sheets(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_path = str(Path(temp_dir) / "sophia_formula_formatted.xlsx")
+            SophiaTinaModule().save_st_result(
+                self._formula_workbook_rows(),
+                output_path,
+                diagnostics=[
+                    {
+                        "level": "WARN",
+                        "type": "FORMAT_CHECK",
+                        "key": "WN-1",
+                        "message": "Formatting regression guard.",
+                    }
+                ],
+                development_style_rows=[
+                    {"Season": "SS24", "Factory": "FACTORY-A", "Development Style Count": 3},
+                    {"Season": "FW24", "Factory": "FACTORY-B", "Development Style Count": 2},
+                ],
+            )
+
+            workbook = load_workbook(output_path, data_only=False)
+            try:
+                visible_sheets = [
+                    "Monthly Summary (By Fty)",
+                    "Seasonal Summary (By Fty)",
+                    "Country Analysis (S)",
+                    "Country Analysis (Y)",
+                    "Y2Y Comparison(Qtty & Value)",
+                    "Fty Order Analysis",
+                    "Ship Method Analysis",
+                    "Development Style Qty",
+                    "S2S Development Analysis",
+                    "Result",
+                    "Rules",
+                    "Diagnostics",
+                ]
+                for sheet_name in visible_sheets:
+                    worksheet = workbook[sheet_name]
+                    self.assertEqual(worksheet.sheet_state, "visible", sheet_name)
+                    self.assertEqual(worksheet.freeze_panes, "A2", sheet_name)
+                    self.assertEqual(worksheet.sheet_format.defaultRowHeight, 18, sheet_name)
+                    self.assertGreaterEqual(worksheet.row_dimensions[1].height or 0, 24, sheet_name)
+                    self.assertGreaterEqual(worksheet.column_dimensions["A"].width or 0, 10, sheet_name)
+
+                filtered_sheets = [sheet for sheet in visible_sheets if sheet != "Result"]
+                for sheet_name in filtered_sheets:
+                    worksheet = workbook[sheet_name]
+                    self.assertEqual(worksheet.auto_filter.ref, worksheet.dimensions, sheet_name)
+
+                self.assertEqual(_table_refs(output_path), ["A1:Q5", "A1:Q5"])
+
+                for sheet_name in [
+                    "Country Analysis Source",
+                    "Ship Method Source",
+                    "S2S Development Source",
+                ]:
+                    worksheet = workbook[sheet_name]
+                    self.assertEqual(worksheet.sheet_state, "hidden", sheet_name)
+                    self.assertEqual(worksheet.freeze_panes, "A2", sheet_name)
+                    self.assertEqual(worksheet.auto_filter.ref, worksheet.dimensions, sheet_name)
+                    self.assertGreaterEqual(worksheet.row_dimensions[1].height or 0, 24, sheet_name)
+            finally:
+                workbook.close()
+
     def test_default_formula_workbook_keeps_y2y_selector_when_result_is_empty(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             output_path = str(Path(temp_dir) / "sophia_formula_empty.xlsx")

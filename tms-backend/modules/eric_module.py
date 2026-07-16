@@ -84,7 +84,7 @@ YTIC_SP_HEADERS = [
     "BILL TO",
     "CONSIGNEE",
     "SHIP TO",
-    "DATE",
+    "CONSIGNEE ADDRESS",
     "*CUSTOMER DELIVERY DATE",
     "",
     "*SHIP MODE",

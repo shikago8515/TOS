@@ -34,6 +34,7 @@ PROCESS_HISTORY_MODULE_ID_ALIASES = {
     "jessca": "excel-jessca",
     "draft-packing-compare": "pdf-draft-packing-compare",
     "jane": "excel-jane",
+    "jane-finished-goods-merge": "excel-jane-finished-goods-merge",
     "jane-bom-compare": "excel-jane-bom-compare",
     "jane-bom-summary": "excel-jane-bom-summary",
     "jane-outbound-compare": "excel-jane-outbound-compare",
