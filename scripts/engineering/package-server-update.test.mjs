@@ -70,6 +70,7 @@ test('server apply script replaces backend data files from the package', async (
 
   assert.match(deployScript, /rm -rf .*tms-backend\/data/)
   assert.match(deployScript, /cp -a "\$SRC\/tms-backend\/data" tms-backend\//)
+  assert.match(deployScript, /cp -a "\$SRC\/tms-backend\/scripts" tms-backend\//)
 })
 
 test('server apply script uses Docker cache by default with an opt-in no-cache rebuild', async () => {
@@ -405,6 +406,7 @@ async function createFixture({
   await writeText(join(root, 'tms-backend', 'requirements.txt'), 'fastapi\n')
   await writeText(join(root, 'tms-backend', 'api', 'module.py'), '# api\n')
   await writeText(join(root, 'tms-backend', 'modules', 'module.py'), '# module\n')
+  await writeText(join(root, 'tms-backend', 'scripts', 'maintenance.py'), '# maintenance\n')
   await writeText(join(root, 'tms-backend', 'templates', 'template.txt'), 'template\n')
   await writeText(join(root, 'tms-backend', 'utils', 'file_utils.py'), '# utils\n')
   await writeJson(join(root, 'tms-backend', 'data', 'release_updates_seed.json'), [])

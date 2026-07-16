@@ -21,6 +21,7 @@ const deployablePaths = [
   'tms-backend/api',
   'tms-backend/data',
   'tms-backend/modules',
+  'tms-backend/scripts',
   'tms-backend/templates',
   'tms-backend/utils',
   'tms-frontend/index.html',
