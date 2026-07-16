@@ -110,13 +110,13 @@
     "description": "Ticket 归属统计新增 D 类 Handle Request 字段提取，与 A/C 结果合并去重后生成同一份 Excel；遇到 SAP Task Center 临时错误页时复用登录态快速刷新和有限重试，连续失败后给出可续跑提示。"
   },
   {
-    "recordKey": "helper-v1.0.0-beta.3.61-all-current-fixes",
-    "version": "1.0.0-beta.3.61",
-    "releaseDate": "2026-07-15",
+    "recordKey": "helper-v1.0.0-beta.3.62-all-current-fixes",
+    "version": "1.0.0-beta.3.62",
+    "releaseDate": "2026-07-16",
     "category": "improved",
     "pageName": "系统设置",
     "pagePath": "/system-settings",
-    "title": "完整小助手 3.61 整合当前全部修复",
+    "title": "完整小助手 3.62 整合当前全部修复",
     "description": "完整离线安装包基于合并后的最新 main 构建，内置 Microsoft/SAP Ticket 3.71、Shipping 3.72、网页控制台与 Dispatch 3.58，并包含 Playwright/XLSX 自带依赖校验、按页面服务器选择可信热更新地址和模块切换后及时重启。同步包含 TC INV 金额与真实 Approve 结果、Ticket A/C/D 全量采集、Auto Add 原生下载及此前所有稳定性修复。"
   },
   {
