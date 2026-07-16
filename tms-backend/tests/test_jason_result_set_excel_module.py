@@ -518,6 +518,60 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
             finally:
                 workbook.close()
 
+    def test_process_uses_source_podd_for_sample_even_when_template_lookup_matches(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_path = Path(temp_dir)
+            source_path = temp_path / "result-set-sample-source-podd.xlsx"
+            template_path = temp_path / "template.xlsx"
+            self._write_result_set_workbook(source_path, not_shipped_count=0)
+
+            source_workbook = openpyxl.load_workbook(source_path)
+            try:
+                source_sheet = source_workbook["Result Set"]
+                self._append_result_set_row(
+                    source_sheet,
+                    po="4501764662",
+                    market_po="4501764662",
+                    working_number="WN000",
+                    article_number="ART001",
+                    gps_customer_number="825059",
+                    assigned_factory="1L8006",
+                    podd=datetime(2026, 6, 22),
+                    order_type="ZSAP",
+                    shipped_status="Not Shipped",
+                    price=120,
+                    adjustments=5,
+                    ordered_quantity=8,
+                    shipped_quantity=0,
+                )
+                source_workbook.save(source_path)
+            finally:
+                source_workbook.close()
+
+            self._write_template_workbook(template_path)
+            module = JasonResultSetExcelModule(template_path=template_path)
+            result = module.process_result_set(
+                result_set_path=source_path,
+                date_from="2026-06-01",
+                date_to="2026-06-30",
+                order_type_filter="sample",
+                output_dir=temp_path,
+            )
+
+            workbook = openpyxl.load_workbook(result["output_path"], data_only=False, keep_links=False)
+            try:
+                summary_sheet = workbook["Sheet1"]
+                target_sheet = workbook["目标表"]
+                self.assertEqual(result["written_row_count"], 1)
+                self.assertEqual(summary_sheet.cell(row=4, column=1).value, "WN000")
+                self.assertEqual(summary_sheet.cell(row=4, column=3).value, "4501764662")
+                self.assertEqual(summary_sheet.cell(row=4, column=7).value.date().isoformat(), "2026-06-22")
+                self.assertEqual(target_sheet.cell(row=3, column=3).value, "WN000")
+                self.assertEqual(target_sheet.cell(row=3, column=6).value, "4501764662")
+                self.assertEqual(target_sheet.cell(row=3, column=10).value.date().isoformat(), "2026-06-22")
+            finally:
+                workbook.close()
+
     def test_process_bulk_filter_uses_bulk_gps_whitelist(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             temp_path = Path(temp_dir)
@@ -637,6 +691,22 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
                 source_sheet = source_workbook["Result Set"]
                 self._append_result_set_row(
                     source_sheet,
+                    po="0900000900",
+                    market_po="0300000900",
+                    working_number="WN000",
+                    article_number="ART001",
+                    gps_customer_number="825066",
+                    assigned_factory="1L8006",
+                    podd=datetime(2026, 8, 15),
+                    order_type="ZGPS",
+                    shipped_status="Not Shipped",
+                    price=120,
+                    adjustments=5,
+                    ordered_quantity=8,
+                    shipped_quantity=0,
+                )
+                self._append_result_set_row(
+                    source_sheet,
                     po="0900001000",
                     market_po="0300001000",
                     working_number="WN010",
@@ -668,13 +738,22 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
             workbook = openpyxl.load_workbook(result["output_path"], data_only=False, keep_links=False)
             try:
                 summary_sheet = workbook["Sheet1"]
-                self.assertEqual(result["written_row_count"], 1)
+                target_sheet = workbook["目标表"]
+                self.assertEqual(result["written_row_count"], 2)
                 self.assertEqual(result["partial_row_count"], 0)
                 self.assertEqual(result["order_type_label"], "BULK, SAMPLE")
                 self.assertEqual(summary_sheet.cell(row=1, column=2).value, "BULK, SAMPLE")
                 self.assertEqual(
-                    [summary_sheet.cell(row=row_index, column=11).value for row_index in range(4, 5)],
-                    ["SAMPLE"],
+                    [summary_sheet.cell(row=row_index, column=11).value for row_index in range(4, 6)],
+                    ["BULK", "SAMPLE"],
+                )
+                self.assertEqual(
+                    [summary_sheet.cell(row=row_index, column=7).value.date().isoformat() for row_index in range(4, 6)],
+                    ["2026-07-10", "2026-07-18"],
+                )
+                self.assertEqual(
+                    [target_sheet.cell(row=row_index, column=10).value.date().isoformat() for row_index in range(3, 5)],
+                    ["2026-07-10", "2026-07-18"],
                 )
             finally:
                 workbook.close()
