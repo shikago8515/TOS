@@ -1,3 +1,17 @@
+## [1.0.0-beta.3.61](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.60...v1.0.0-beta.3.61) (2026-07-16)
+
+### Bug Fixes
+
+* 修复 Jane 成品表合并格式问题 ([95da440](http://172.16.48.208:3001/luenthai-ai/TOS/commit/95da44038cd333d1e2adf28d54bf79d414738d1f))
+* 修复 Jason Result Set Sample MSO 筛选 ([94942c6](http://172.16.48.208:3001/luenthai-ai/TOS/commit/94942c6ff2ccbb184110c7d3e633311e5dd1d830))
+* 修复 Jason Result Set Sample PODD 日期 ([d0de016](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d0de016e969e8bdbf856debc14ab4db92edb7631))
+* 修复Eric核对Shipment Mode回写 ([b9f0769](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b9f076916838819453cd0ecb1ed3374e82f5d3ef))
+* 持久化自动化凭据密钥与保存状态 ([a6d6ff3](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a6d6ff357a20790085fc120a68f8a5f010f5ea0c))
+* 支持 Ticket 与 InforNexus 自动化并行运行 ([66a2ce8](http://172.16.48.208:3001/luenthai-ai/TOS/commit/66a2ce857449178c02ebd3d019e3b3ca5d250af6))
+* 稳定TC INV批处理与自动化账号布局 ([8cee7b0](http://172.16.48.208:3001/luenthai-ai/TOS/commit/8cee7b0ebb0d826a239edb04c2235f019c0be63b))
+* 补充账号档案英文翻译 ([6bffbe9](http://172.16.48.208:3001/luenthai-ai/TOS/commit/6bffbe9d11539685456a160edaefbb3caeae251b))
+* 随服务器包同步后端维护脚本 ([123052f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/123052fe968ca8055d35dbcc82e0f75e9b45e53a))
+
 ## [1.0.0-beta.3.60](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.59...v1.0.0-beta.3.60) (2026-07-16)
 
 ### Bug Fixes

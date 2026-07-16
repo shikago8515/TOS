@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "version": "1.0.0-beta.3.61",
   "tag": "v1.0.0-beta.3.61",
-  "gitSha": "",
+  "gitSha": "8e57c18b26df26c5265ed8857e41909a5826d988",
   "releaseDate": "2026-07-16",
   "channel": "beta.3",
   "releaseNotes": {
@@ -11,11 +11,17 @@
     "noticeId": "2026-07-16-v1.0.0-beta.3.61",
     "showPopup": false,
     "added": [],
-    "improved": [
-      "自动化凭据密钥改为独立持久化文件，并增加缺失保护、事务式轮换和完整性校验"
-    ],
+    "improved": [],
     "fixed": [
-      "修复自动化账号密码保存后刷新页面不显示状态的问题；编辑已有账号时密码留空可保持原值"
+      "补充账号档案英文翻译",
+      "稳定TC INV批处理与自动化账号布局",
+      "修复Eric核对Shipment Mode回写",
+      "修复 Jason Result Set Sample PODD 日期",
+      "修复 Jane 成品表合并格式问题",
+      "随服务器包同步后端维护脚本",
+      "持久化自动化凭据密钥与保存状态",
+      "支持 Ticket 与 InforNexus 自动化并行运行",
+      "修复 Jason Result Set Sample MSO 筛选"
     ],
     "modules": []
   },
@@ -28,11 +34,18 @@
     "title": "本次更新内容",
     "groups": [
       {
-        "title": "改进",
+        "title": "修复",
         "icon": "check-circle",
         "items": [
-          "自动化凭据密钥改为独立持久化文件，并增加缺失保护、事务式轮换和完整性校验",
-          "修复自动化账号密码保存后刷新页面不显示状态的问题；编辑已有账号时密码留空可保持原值"
+          "补充账号档案英文翻译",
+          "稳定TC INV批处理与自动化账号布局",
+          "修复Eric核对Shipment Mode回写",
+          "修复 Jason Result Set Sample PODD 日期",
+          "修复 Jane 成品表合并格式问题",
+          "随服务器包同步后端维护脚本",
+          "持久化自动化凭据密钥与保存状态",
+          "支持 Ticket 与 InforNexus 自动化并行运行",
+          "修复 Jason Result Set Sample MSO 筛选"
         ]
       }
     ]
