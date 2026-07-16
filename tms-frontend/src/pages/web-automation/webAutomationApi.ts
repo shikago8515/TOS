@@ -633,9 +633,19 @@ export async function recordWebAutomationEvent(
 export async function probeLocalExecutorHealth(baseUrl: string): Promise<LocalExecutorHealth> {
   const normalizedUrl = String(baseUrl || '').replace(/\/+$/, '')
   const candidates = [`${normalizedUrl}/api/health`, `${normalizedUrl}/health`]
-  return firstFulfilled(
-    candidates.map((url) => fetchExecutorHealthCandidate(url)),
-  )
+  let lastError: unknown = null
+
+  // Both routes use the same local-launcher connection pool. Probe the legacy
+  // route only on failure so concurrent long-running automations keep capacity.
+  for (const url of candidates) {
+    try {
+      return await fetchExecutorHealthCandidate(url)
+    } catch (error) {
+      lastError = error
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error('Local executor did not respond.')
 }
 
 async function fetchExecutorHealthCandidate(url: string): Promise<LocalExecutorHealth> {
@@ -651,27 +661,6 @@ async function fetchExecutorHealthCandidate(url: string): Promise<LocalExecutorH
       ? payload as Record<string, unknown>
       : {}),
   } as LocalExecutorHealth
-}
-
-async function firstFulfilled<T>(promises: Promise<T>[]): Promise<T> {
-  if (promises.length === 0) {
-    throw new Error('No health check candidates configured.')
-  }
-
-  return new Promise<T>((resolve, reject) => {
-    let rejectedCount = 0
-    let lastError: unknown = null
-
-    for (const promise of promises) {
-      promise.then(resolve).catch((error) => {
-        rejectedCount += 1
-        lastError = error
-        if (rejectedCount === promises.length) {
-          reject(lastError instanceof Error ? lastError : new Error('Local executor did not respond.'))
-        }
-      })
-    }
-  })
 }
 
 function buildCredentialAccountQuery(accountKey?: string): string {

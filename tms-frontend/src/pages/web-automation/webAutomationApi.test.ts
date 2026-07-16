@@ -563,9 +563,8 @@ describe('webAutomationApi', () => {
       expect(health.ok).toBe(true)
       expect(requests).toEqual([
         'http://127.0.0.1:3210/api/apps/shipping-automation-demo/proxy/api/health',
-        'http://127.0.0.1:3210/api/apps/shipping-automation-demo/proxy/health',
       ])
-      expect(timeouts).toEqual([2500, 2500])
+      expect(timeouts).toEqual([2500])
     } finally {
       if (originalWindowDescriptor) {
         Object.defineProperty(globalThis, 'window', originalWindowDescriptor)
@@ -959,6 +958,52 @@ describe('webAutomationApi', () => {
       )
     } finally {
       vi.unstubAllEnvs()
+      if (originalWindowDescriptor) {
+        Object.defineProperty(globalThis, 'window', originalWindowDescriptor)
+      } else {
+        Reflect.deleteProperty(globalThis, 'window')
+      }
+    }
+  })
+
+  it('falls back to the legacy health route only when the primary route fails', async () => {
+    const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window')
+    const requests: string[] = []
+    const timeouts: number[] = []
+    const mockFetch = (async (input: RequestInfo | URL) => {
+      const url = String(input)
+      requests.push(url)
+      if (url.endsWith('/api/health')) {
+        return new Response('', { status: 404 })
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        headers: { 'Content-Type': 'application/json' },
+        status: 200,
+      })
+    }) as typeof window.fetch
+    const mockWindow = {
+      clearTimeout: vi.fn(),
+      fetch: mockFetch,
+      setTimeout: vi.fn((_handler: TimerHandler, timeout?: number) => {
+        timeouts.push(Number(timeout))
+        return 1
+      }),
+    } as unknown as Pick<Window, 'clearTimeout' | 'fetch' | 'setTimeout'>
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: mockWindow,
+    })
+
+    try {
+      const health = await probeLocalExecutorHealth('http://127.0.0.1:3210/api/apps/microsoft-login-n8n-demo/proxy')
+
+      expect(health.ok).toBe(true)
+      expect(requests).toEqual([
+        'http://127.0.0.1:3210/api/apps/microsoft-login-n8n-demo/proxy/api/health',
+        'http://127.0.0.1:3210/api/apps/microsoft-login-n8n-demo/proxy/health',
+      ])
+      expect(timeouts).toEqual([2500, 2500])
+    } finally {
       if (originalWindowDescriptor) {
         Object.defineProperty(globalThis, 'window', originalWindowDescriptor)
       } else {

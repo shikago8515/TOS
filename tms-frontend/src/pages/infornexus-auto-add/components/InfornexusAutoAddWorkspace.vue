@@ -232,7 +232,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AppIcon from '../../../shared/ui/AppIcon.vue'
 import BrowserVisibilitySwitch from '../../../shared/ui/BrowserVisibilitySwitch.vue'
@@ -283,6 +283,7 @@ const executorHealth = ref<LocalExecutorHealth | null>(null)
 const automationTemplates = ref<AutomationTemplate[]>([])
 const launcherReachable = ref(false); const launching = ref(false); const refreshing = ref(false)
 const templateLoading = ref(false); const sending = ref(false); const restoredActiveRun = ref(false)
+const scenarioViewActive = ref(true)
 const message = ref(''); const messageTone = ref<WebAutomationNoticeTone>('info')
 const isHealthLogOpen = ref(false)
 const isDragging = ref(false); const dragDepth = ref(0); const fileInput = ref<HTMLInputElement | null>(null)
@@ -342,7 +343,19 @@ const {
 })
 
 onMounted(() => { void initializeScenario() })
-onBeforeUnmount(() => { stopActiveRunStatePolling() })
+onActivated(() => {
+  scenarioViewActive.value = true
+  void refreshExecutorState(true)
+})
+onDeactivated(() => {
+  scenarioViewActive.value = false
+  // The executor run continues; only this hidden keep-alive page stops polling.
+  stopActiveRunStatePolling()
+})
+onBeforeUnmount(() => {
+  scenarioViewActive.value = false
+  stopActiveRunStatePolling()
+})
 
 async function initializeScenario(): Promise<void> {
   statusLabel.value = '待命'; statusText.value = '等待上传 Excel 并执行 Infornexus 自动搜索添加。'
@@ -421,7 +434,7 @@ function findInfornexusAutoAddActiveRun(health: LocalExecutorHealth | null | und
 }
 
 function startActiveRunStatePolling(): void {
-  if (activeRunStateTimer !== null) return
+  if (!scenarioViewActive.value || activeRunStateTimer !== null) return
   activeRunStateTimer = window.setInterval(() => { void refreshExecutorState(true) }, 3500)
 }
 

@@ -449,7 +449,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'; import { useRoute, useRouter } from 'vue-router'; import AppIcon from '../../shared/ui/AppIcon.vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'; import { useRoute, useRouter } from 'vue-router'; import AppIcon from '../../shared/ui/AppIcon.vue'
 import { ElMessageBox } from 'element-plus'
 import BrowserVisibilitySwitch from '../../shared/ui/BrowserVisibilitySwitch.vue'
 import AutomationAccountProfileManager from './components/AutomationAccountProfileManager.vue'
@@ -473,6 +473,7 @@ const electronSupported = hasElectronAutomationSupport()
 const BROWSER_PROGRESS_OVERLAY_STORAGE_KEY = 'tos.ticketOwner.showBrowserProgressOverlay'
 const activeApp = ref<AutomationAppInfo | null>(null); const executorHealth = ref<LocalExecutorHealth | null>(null); const executorCredentials = ref<ExecutorCredentials | null>(null); const automationTemplates = ref<AutomationTemplate[]>([])
 const launcherReachable = ref(false); const launching = ref(false); const refreshing = ref(false); const templateLoading = ref(false); const sending = ref(false); const restoredActiveRun = ref(false)
+const scenarioViewActive = ref(true)
 type TicketLookupFileKind = 'release' | 'factoryPrice'
 type TicketOwnerCardMode = 'collect' | 'postProcess'
 type CredentialProfileRef = {
@@ -573,7 +574,20 @@ const {
 watch(showBrowserProgressOverlay, (value) => saveBooleanPreference(BROWSER_PROGRESS_OVERLAY_STORAGE_KEY, value))
 
 onMounted(() => { void initializeScenario() })
-onBeforeUnmount(() => { stopTicketOwnerProgress(); stopActiveRunStatePolling() })
+onActivated(() => {
+  scenarioViewActive.value = true
+  void refreshExecutorState(true)
+})
+onDeactivated(() => {
+  scenarioViewActive.value = false
+  // The executor run continues; only this hidden keep-alive page stops polling.
+  stopActiveRunStatePolling()
+})
+onBeforeUnmount(() => {
+  scenarioViewActive.value = false
+  stopTicketOwnerProgress()
+  stopActiveRunStatePolling()
+})
 
 function loadBooleanPreference(key: string, fallback: boolean): boolean {
   if (typeof window === 'undefined') return fallback
@@ -723,7 +737,7 @@ function clearRestoredActiveRunState(): void {
   statusLabel.value = '待命'
 }
 function startActiveRunStatePolling(): void {
-  if (activeRunStateTimer !== null) return
+  if (!scenarioViewActive.value || activeRunStateTimer !== null) return
   activeRunStateTimer = window.setInterval(() => {
     void refreshExecutorState(true)
   }, 1500)

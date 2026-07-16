@@ -20,6 +20,7 @@ const {
   resolveTrustedAutomationModuleManifestUrl,
   shouldAutoStopUnmanagedAutomationApp,
   shouldReuseRunningAutomationApp,
+  stopAutomationApp,
   syncAutomationModules,
 } = require('../automation-launcher/core')
 
@@ -648,6 +649,85 @@ test('automation launcher rejects remote modules without a valid 64-character SH
   } finally {
     await stopTestAutomationProcesses(processMap)
     await server.close()
+  }
+})
+
+test('automation launcher keeps two busy apps running and stops them independently', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tos-launcher-distinct-apps-'))
+  const automationAppRoot = path.join(root, 'automation-apps')
+  const userDataDir = path.join(root, 'user-data')
+  const [ticketPort, autoAddPort] = await Promise.all([getFreePort(), getFreePort()])
+  const processMap = new Map()
+  const apps = [
+    { id: 'ticket-owner-app', port: ticketPort },
+    { id: 'infornexus-auto-add-app', port: autoAddPort },
+  ]
+
+  for (const automationApp of apps) {
+    const appDir = path.join(automationAppRoot, automationApp.id)
+    fs.mkdirSync(path.join(appDir, 'bin'), { recursive: true })
+    fs.writeFileSync(
+      path.join(appDir, 'bin', 'start.js'),
+      [
+        "const http = require('http')",
+        "const appId = process.env.TOS_AUTOMATION_APP_ID",
+        "const port = Number(process.env.TMS_PLAYWRIGHT_PORT)",
+        "const server = http.createServer((req, res) => {",
+        "  if (req.url === '/api/health') {",
+        "    res.writeHead(200, { 'Content-Type': 'application/json' })",
+        "    res.end(JSON.stringify({ ok: true, appId, port, busy: true, activeRunCount: 1 }))",
+        "    return",
+        "  }",
+        "  res.writeHead(404)",
+        "  res.end()",
+        "})",
+        "server.listen(port, '127.0.0.1')",
+        "process.on('SIGTERM', () => server.close(() => process.exit(0)))",
+        "process.on('SIGINT', () => server.close(() => process.exit(0)))",
+      ].join('\n'),
+    )
+  }
+
+  fs.writeFileSync(
+    path.join(automationAppRoot, 'registry.json'),
+    JSON.stringify(apps.map((automationApp) => ({
+      id: automationApp.id,
+      name: automationApp.id,
+      version: '1.0.0',
+      appDir: automationApp.id,
+      entry: 'bin/start.js',
+      defaultPort: automationApp.port,
+    })), null, 2),
+  )
+
+  const options = {
+    automationAppRoot,
+    userDataDir,
+    processMap,
+    processExecPath: process.execPath,
+  }
+
+  try {
+    const [ticketResult, autoAddResult] = await Promise.all([
+      launchAutomationApp('ticket-owner-app', options),
+      launchAutomationApp('infornexus-auto-add-app', options),
+    ])
+
+    assert.equal(ticketResult.success, true)
+    assert.equal(autoAddResult.success, true)
+    assert.notEqual(ticketResult.dataDir, autoAddResult.dataDir)
+    assert.equal(processMap.size, 2)
+    assert.equal(await requestHealthOk(`http://127.0.0.1:${ticketPort}/api/health`), true)
+    assert.equal(await requestHealthOk(`http://127.0.0.1:${autoAddPort}/api/health`), true)
+
+    const stopResult = stopAutomationApp('ticket-owner-app', options)
+    assert.equal(stopResult.success, true)
+    assert.equal(await waitForHealthToStop(`http://127.0.0.1:${ticketPort}/api/health`), true)
+    assert.equal(await requestHealthOk(`http://127.0.0.1:${autoAddPort}/api/health`), true)
+    assert.equal(processMap.has('ticket-owner-app'), false)
+    assert.equal(processMap.has('infornexus-auto-add-app'), true)
+  } finally {
+    await stopTestAutomationProcesses(processMap)
   }
 })
 
@@ -1397,6 +1477,17 @@ async function waitForHealth(url, timeoutMs = 15000) {
   const startedAt = Date.now()
   while (Date.now() - startedAt < timeoutMs) {
     if (await requestHealthOk(url)) {
+      return true
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  return false
+}
+
+async function waitForHealthToStop(url, timeoutMs = 5000) {
+  const startedAt = Date.now()
+  while (Date.now() - startedAt < timeoutMs) {
+    if (!await requestHealthOk(url)) {
       return true
     }
     await new Promise((resolve) => setTimeout(resolve, 100))
