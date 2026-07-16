@@ -6,6 +6,7 @@
   "added": [],
   "improved": [],
   "fixed": [
+    "修复 Ticket 归属统计与 InforNexus 自动搜索添加无法同时运行的问题：页面切换后仅暂停隐藏页面的状态轮询，不停止正在执行的任务，并减少重复健康检查连接",
     "优化Sophia Tina公式报表格式",
     "修复 Eric SP 表头",
     "修复 Eric SP 表头"

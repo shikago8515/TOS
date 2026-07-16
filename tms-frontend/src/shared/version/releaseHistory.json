@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "frontend-v1.0.0-beta.3.60-concurrent-automation-polling",
+    "version": "1.0.0-beta.3.60",
+    "releaseDate": "2026-07-16",
+    "category": "fixed",
+    "pageName": "网页自动化",
+    "pagePath": "/web-automation",
+    "title": "Ticket 与 InforNexus 自动化可独立并行运行",
+    "description": "页面切换后仅暂停隐藏页面的运行状态轮询，不会停止或占用另一模块的执行器；健康检查优先访问标准接口，仅在失败时回退兼容接口，避免两个长任务同时运行时耗尽本地小助手连接。"
+  },
+  {
     "recordKey": "shipping-v1.0.0-beta.3.72-tc-inv-amount-approve-pdf",
     "version": "1.0.0-beta.3.72",
     "releaseDate": "2026-07-15",
