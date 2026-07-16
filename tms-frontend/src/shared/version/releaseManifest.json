@@ -1,44 +1,39 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.59",
-  "tag": "v1.0.0-beta.3.59",
-  "gitSha": "4b7cc933d982674c6e6d7a321e8c7cac8f936d2a",
-  "releaseDate": "2026-07-15",
+  "version": "1.0.0-beta.3.60",
+  "tag": "v1.0.0-beta.3.60",
+  "gitSha": "758b7b3dd035a694b199b6bb0616bc49f0b14294",
+  "releaseDate": "2026-07-16",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.59",
-    "date": "2026-07-15",
-    "noticeId": "2026-07-15-v1.0.0-beta.3.59",
-    "showPopup": true,
-    "added": [
-      "添加 Jane 成品表合并"
-    ],
+    "version": "1.0.0-beta.3.60",
+    "date": "2026-07-16",
+    "noticeId": "2026-07-16-v1.0.0-beta.3.60",
+    "showPopup": false,
+    "added": [],
     "improved": [],
     "fixed": [
-      "防止产品发布降级小助手与自动化模块 [skip ci]"
+      "优化Sophia Tina公式报表格式",
+      "修复 Eric SP 表头",
+      "修复 Eric SP 表头"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.59",
-    "version": "1.0.0-beta.3.59",
-    "releaseDate": "2026-07-15",
-    "showPopup": true,
-    "level": "feature",
+    "noticeId": "v1.0.0-beta.3.60",
+    "version": "1.0.0-beta.3.60",
+    "releaseDate": "2026-07-16",
+    "showPopup": false,
+    "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
-      {
-        "title": "新增",
-        "icon": "sparkles",
-        "items": [
-          "添加 Jane 成品表合并"
-        ]
-      },
       {
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "防止产品发布降级小助手与自动化模块 [skip ci]"
+          "优化Sophia Tina公式报表格式",
+          "修复 Eric SP 表头",
+          "修复 Eric SP 表头"
         ]
       }
     ]
