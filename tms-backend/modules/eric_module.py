@@ -1195,6 +1195,66 @@ class EricModule:
 
         return resolve
 
+    def build_shipment_mode_by_po(
+        self,
+        destination_headers: Sequence[str],
+        destination_rows: Sequence[Sequence[Any]],
+    ) -> Dict[str, str]:
+        header_index = self.index_headers(destination_headers)
+        po_index = header_index.get("CUSTOMER PO NUMBER")
+        if po_index is None:
+            return {}
+
+        ship_mode_index = header_index.get("SHIP MODE")
+        source_ship_mode_index = header_index.get("*SHIP MODE")
+        destination_index = header_index.get("DESTINATION")
+        if destination_index is None:
+            destination_index = header_index.get("*DESTINATION")
+
+        shipment_mode_by_po: Dict[str, str] = {}
+        for row in destination_rows:
+            po_key = self.normalize_po_key(self.row_value(row, po_index))
+            if not po_key or po_key in shipment_mode_by_po:
+                continue
+
+            normalized_mode = ""
+            if ship_mode_index is not None:
+                normalized_mode = self.normalize_ship_mode(
+                    self.row_value(row, ship_mode_index),
+                    self.row_value(row, destination_index) if destination_index is not None else None,
+                )
+            if not normalized_mode and source_ship_mode_index is not None:
+                normalized_mode = self.normalize_ship_mode(
+                    self.row_value(row, source_ship_mode_index),
+                    self.row_value(row, destination_index) if destination_index is not None else None,
+                )
+            if normalized_mode:
+                shipment_mode_by_po[po_key] = normalized_mode
+
+        return shipment_mode_by_po
+
+    def build_final_data_rows_for_reconciliation(
+        self,
+        final_data: Dict[str, Any],
+        ytic_data: Dict[str, Any],
+    ) -> List[List[Any]]:
+        final_headers = final_data["headers"]
+        shipment_mode_by_po = self.build_shipment_mode_by_po(
+            ytic_data["destination_headers"],
+            ytic_data["destination_rows"],
+        )
+        should_override_shipment_mode = "Shipment Mode" in final_headers and bool(shipment_mode_by_po)
+
+        final_rows: List[List[Any]] = []
+        for record in final_data["records"]:
+            export_record = dict(record)
+            if should_override_shipment_mode:
+                po_key = self.normalize_po_key(record.get("PO Number1") or record.get("PO Number"))
+                if po_key in shipment_mode_by_po:
+                    export_record["Shipment Mode"] = shipment_mode_by_po[po_key]
+            final_rows.append([export_record.get(header) for header in final_headers])
+        return final_rows
+
     def write_reconciliation_workbook(
         self,
         output_file: str,
@@ -1257,10 +1317,7 @@ class EricModule:
         )
 
         final_headers = final_data["headers"]
-        final_rows = [
-            [record.get(header) for header in final_headers]
-            for record in final_data["records"]
-        ]
+        final_rows = self.build_final_data_rows_for_reconciliation(final_data, ytic_data)
         self.write_table_sheet(wb, "Final_Data", final_headers, final_rows)
 
         ytic_size_rows = [

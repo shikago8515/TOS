@@ -475,8 +475,8 @@ class JasonResultSetExcelModule:
                 continue
 
             lookup = row_lookup.get((group.working_number, group.article_number)) or article_lookup.get(group.article_number)
-            handover_date = lookup.bulk_handover_date if lookup and lookup.bulk_handover_date else group.podd
-            if not self._is_in_date_filter(handover_date, date_filter):
+            output_podd_date = self._resolve_output_podd_date(group, lookup)
+            if not self._is_in_date_filter(output_podd_date, date_filter):
                 continue
             if lookup is None:
                 counts["unknown_lookup"] += 1
@@ -500,7 +500,7 @@ class JasonResultSetExcelModule:
                     market_po_number=group.market_po_number,
                     gps_customer_number=group.gps_customer_number,
                     customer_warehouse=warehouse_lookup.get(group.gps_customer_number, ""),
-                    bulk_handover_date=handover_date,
+                    bulk_handover_date=output_podd_date,
                     podd=group.podd,
                     ordered_quantity=self._format_quantity(quantity),
                     tms_price=group.price_per_unit,
@@ -515,6 +515,16 @@ class JasonResultSetExcelModule:
             counts["partial" if is_partial else "not_shipped"] += 1
 
         return target_rows, warnings, counts
+
+    @staticmethod
+    def _resolve_output_podd_date(
+        group: ResultSetGroup,
+        lookup: TemplateLookupRow | None,
+    ) -> Any:
+        # Sample 订单以本次 Result Set 的 PODD 为准；Bulk 继续沿用目标模板中的历史日期。
+        if group.order_type_name == "SAMPLE":
+            return group.podd
+        return lookup.bulk_handover_date if lookup and lookup.bulk_handover_date else group.podd
 
     def _resolve_factory_display_name(self, factory_code: str, factory_lookup: dict[str, str]) -> str:
         return self.FACTORY_DISPLAY_NAME_BY_CODE.get(factory_code) or factory_lookup.get(factory_code, "")

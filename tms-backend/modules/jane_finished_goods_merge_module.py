@@ -5,6 +5,9 @@ from __future__ import annotations
 
 import os
 import re
+import tempfile
+import zipfile
+import xml.etree.ElementTree as ET
 from copy import copy
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -39,6 +42,17 @@ class MergeContext:
     merged_sheet_count: int = 0
 
 
+@dataclass(frozen=True)
+class DetailRecord:
+    working_number: str
+    article_number: str
+    podd: Any
+    month_label: str
+    country: str
+    category: str
+    quantity: float
+
+
 class JaneFinishedGoodsMergeModule:
     """把新下单部分表合并到原成品表。"""
 
@@ -48,6 +62,9 @@ class JaneFinishedGoodsMergeModule:
     BATCH_HEADER = "下单批次"
     DATE_CHECK_HEADER = "CRD/PODD一致"
     DUPLICATE_FILL = PatternFill("solid", fgColor="FFC7CE")
+    CATEGORY_HEADERS = ("_Jane_CATEGORY", "_Jane_CA")
+    JANE_PO_HEADER = "_Jane_PO"
+    CATEGORY_ORDER = ["欧美单", "亚洲单", "中国单", "南非单", "其他"]
 
     def __init__(self, today_provider: Callable[[], date] | None = None) -> None:
         self._today_provider = today_provider or date.today
@@ -66,6 +83,11 @@ class JaneFinishedGoodsMergeModule:
     @classmethod
     def _normalize_key(cls, value: Any) -> str:
         return cls._normalize_text(value).upper()
+
+    @classmethod
+    def _normalize_header_key(cls, value: Any) -> str:
+        text = cls._normalize_text(value)
+        return re.sub(r"\s+", "", text).upper()
 
     @classmethod
     def _normalize_po_key(cls, value: Any) -> str:
@@ -150,15 +172,106 @@ class JaneFinishedGoodsMergeModule:
             target_ws.auto_filter.ref = source_ws.auto_filter.ref
         return target_ws
 
+    @staticmethod
+    def _is_pivot_cache_load_error(exc: Exception) -> bool:
+        message = f"{type(exc).__name__}: {exc}"
+        return any(token in message for token in ("pivot", "Pivot", "Nested.from_tree", "CacheDefinition"))
+
+    def _remove_pivot_metadata_from_xml(self, name: str, data: bytes) -> bytes:
+        if name == "[Content_Types].xml":
+            root = ET.fromstring(data)
+            changed = False
+            for child in list(root):
+                part_name = child.attrib.get("PartName", "")
+                if "/pivotCache/" in part_name or "/pivotTables/" in part_name:
+                    root.remove(child)
+                    changed = True
+            return ET.tostring(root, encoding="utf-8", xml_declaration=True) if changed else data
+
+        if name == "xl/workbook.xml":
+            root = ET.fromstring(data)
+            changed = False
+            for child in list(root):
+                if child.tag.endswith("pivotCaches"):
+                    root.remove(child)
+                    changed = True
+            return ET.tostring(root, encoding="utf-8", xml_declaration=True) if changed else data
+
+        if name.endswith(".rels"):
+            root = ET.fromstring(data)
+            changed = False
+            for child in list(root):
+                target = child.attrib.get("Target", "")
+                relationship_type = child.attrib.get("Type", "")
+                if (
+                    "pivotCache" in target
+                    or "pivotTables" in target
+                    or "pivotCacheDefinition" in relationship_type
+                    or "pivotTable" in relationship_type
+                ):
+                    root.remove(child)
+                    changed = True
+            return ET.tostring(root, encoding="utf-8", xml_declaration=True) if changed else data
+
+        if name.startswith("xl/worksheets/") and name.endswith(".xml"):
+            root = ET.fromstring(data)
+            changed = False
+            for child in list(root):
+                if child.tag.endswith("pivotTableDefinition"):
+                    root.remove(child)
+                    changed = True
+            return ET.tostring(root, encoding="utf-8", xml_declaration=True) if changed else data
+
+        return data
+
+    def _copy_without_pivot_metadata(self, source_path: str, temp_dir: str) -> str:
+        sanitized_path = os.path.join(temp_dir, f"pivot_safe_{os.path.basename(source_path)}")
+        with zipfile.ZipFile(source_path, "r") as source_archive, zipfile.ZipFile(
+            sanitized_path,
+            "w",
+            zipfile.ZIP_DEFLATED,
+        ) as target_archive:
+            for item in source_archive.infolist():
+                name = item.filename
+                if name.startswith("xl/pivotCache/") or name.startswith("xl/pivotTables/"):
+                    continue
+                data = source_archive.read(name)
+                if name.endswith(".xml") or name.endswith(".rels"):
+                    try:
+                        data = self._remove_pivot_metadata_from_xml(name, data)
+                    except ET.ParseError:
+                        pass
+                target_archive.writestr(item, data)
+        return sanitized_path
+
+    def _load_workbook(
+        self,
+        workbook_path: str,
+        logs: list[str],
+        workbook_role: str,
+        temp_dir: str,
+    ) -> openpyxl.Workbook:
+        try:
+            return openpyxl.load_workbook(workbook_path)
+        except Exception as exc:
+            if not self._is_pivot_cache_load_error(exc):
+                raise
+            sanitized_path = self._copy_without_pivot_metadata(workbook_path, temp_dir)
+            logs.append(f"{workbook_role} 启用 PivotCache 安全加载，已移除透视表缓存元数据")
+            return openpyxl.load_workbook(sanitized_path)
+
     @classmethod
-    def _find_header_column(cls, ws, header: str) -> int | None:
+    def _find_header_column(cls, ws, header: str | tuple[str, ...]) -> int | None:
+        headers = (header,) if isinstance(header, str) else header
+        normalized_headers = {cls._normalize_header_key(candidate) for candidate in headers}
         for column_index in range(1, ws.max_column + 1):
-            if cls._normalize_text(ws.cell(row=1, column=column_index).value) == header:
+            cell_header = cls._normalize_header_key(ws.cell(row=1, column=column_index).value)
+            if cell_header in normalized_headers:
                 return column_index
         return None
 
     @classmethod
-    def _require_header_column(cls, ws, header: str) -> int:
+    def _require_header_column(cls, ws, header: str | tuple[str, ...]) -> int:
         column_index = cls._find_header_column(ws, header)
         if column_index is None:
             raise ValueError(f"{ws.title} 缺少必要列：{header}")
@@ -184,10 +297,160 @@ class JaneFinishedGoodsMergeModule:
                 sizes[size] = column_index
         return sizes
 
+    def _each_po_total_column(self, ws) -> int:
+        return self._require_header_column(ws, ("EACH PO\nTOTAL QTY", "EACH PO TOTAL QTY"))
+
+    def _find_category_column(self, ws) -> int | None:
+        return self._find_header_column(ws, self.CATEGORY_HEADERS)
+
+    def _category_column(self, ws) -> int:
+        column_index = self._find_category_column(ws)
+        if column_index is None:
+            raise ValueError(f"{ws.title} 缺少必要列：{self.CATEGORY_HEADERS}")
+        return column_index
+
+    def _first_blank_header_column(self, ws, start_column: int) -> int:
+        for column_index in range(start_column, ws.max_column + 1):
+            if not self._normalize_text(ws.cell(row=1, column=column_index).value):
+                return column_index
+        return ws.max_column + 1
+
+    def _ensure_header_column_after(
+        self,
+        ws,
+        header: str,
+        after_column: int,
+        style_column: int,
+    ) -> int:
+        existing_column = self._find_header_column(ws, header)
+        if existing_column:
+            return existing_column
+
+        target_column = self._first_blank_header_column(ws, after_column + 1)
+        if target_column > ws.max_column:
+            ws.insert_cols(target_column)
+        self._copy_column_style(ws, style_column, target_column)
+        ws.cell(row=1, column=target_column, value=header)
+        return target_column
+
+    @staticmethod
+    def _infer_category_from_country(country: str) -> str:
+        normalized_country = country.strip().upper()
+        if not normalized_country:
+            return "其他"
+        if any(token in normalized_country for token in ("CHINA", "HONG KONG", "TAIWAN", "MACAU", "MACAO")):
+            return "中国单"
+        if "SOUTH AFRICA" in normalized_country:
+            return "南非单"
+        asia_tokens = (
+            "JAPAN",
+            "KOREA",
+            "SINGAPORE",
+            "MALAYSIA",
+            "THAILAND",
+            "VIETNAM",
+            "INDONESIA",
+            "PHILIPPINES",
+            "INDIA",
+        )
+        if any(token in normalized_country for token in asia_tokens):
+            return "亚洲单"
+        western_tokens = (
+            "UNITED",
+            "ARGENTINA",
+            "BRAZIL",
+            "CHILE",
+            "COLOMBIA",
+            "GERMANY",
+            "ITALY",
+            "FRANCE",
+            "SPAIN",
+            "MOROCCO",
+            "UKRAINE",
+            "KAZAKHSTAN",
+            "MEXICO",
+            "CANADA",
+            "AUSTRALIA",
+            "NEW ZEALAND",
+        )
+        if any(token in normalized_country for token in western_tokens):
+            return "欧美单"
+        return "其他"
+
+    def _ensure_jane_helper_columns(self, ws, logs: list[str] | None = None) -> tuple[int, int]:
+        each_po_col = self._each_po_total_column(ws)
+        category_col = self._find_category_column(ws)
+        added_headers: list[str] = []
+        if category_col is None:
+            category_col = self._ensure_header_column_after(
+                ws,
+                self.CATEGORY_HEADERS[0],
+                each_po_col,
+                each_po_col,
+            )
+            added_headers.append(self.CATEGORY_HEADERS[0])
+
+        jane_po_col = self._find_header_column(ws, self.JANE_PO_HEADER)
+        if jane_po_col is None:
+            jane_po_col = self._ensure_header_column_after(
+                ws,
+                self.JANE_PO_HEADER,
+                category_col,
+                category_col,
+            )
+            added_headers.append(self.JANE_PO_HEADER)
+
+        current_po = ""
+        current_category = ""
+        for row_index in self._data_rows(ws):
+            po_number = self._normalize_text(ws.cell(row=row_index, column=1).value)
+            if po_number:
+                current_po = po_number
+            if current_po and not self._normalize_text(ws.cell(row=row_index, column=jane_po_col).value):
+                ws.cell(row=row_index, column=jane_po_col, value=current_po)
+
+            category = self._normalize_text(ws.cell(row=row_index, column=category_col).value)
+            if category:
+                current_category = category
+                continue
+            country = self._normalize_text(ws.cell(row=row_index, column=14).value)
+            inferred_category = current_category or self._infer_category_from_country(country)
+            ws.cell(row=row_index, column=category_col, value=inferred_category)
+            current_category = inferred_category
+
+        if logs is not None and added_headers:
+            logs.append(f"{ws.title} 自动补充辅助列：{', '.join(added_headers)}")
+        return category_col, jane_po_col
+
+    def _normalize_detail_column_visibility(self, ws) -> None:
+        po_qty_col = self._find_header_column(ws, "PO QTY")
+        if not po_qty_col:
+            return
+        visible_headers = {
+            self._normalize_header_key("PO QTY"),
+            self._normalize_header_key("EACH PO TOTAL QTY"),
+            self._normalize_header_key(self.BATCH_HEADER),
+            self._normalize_header_key(self.DATE_CHECK_HEADER),
+        }
+        hidden_headers = {
+            self._normalize_header_key(self.JANE_PO_HEADER),
+            *(self._normalize_header_key(header) for header in self.CATEGORY_HEADERS),
+        }
+        for column_index in range(15, po_qty_col + 1):
+            ws.column_dimensions[get_column_letter(column_index)].hidden = False
+        for column_index in range(1, ws.max_column + 1):
+            header_key = self._normalize_header_key(ws.cell(row=1, column=column_index).value)
+            column_letter = get_column_letter(column_index)
+            if header_key in hidden_headers:
+                ws.column_dimensions[column_letter].hidden = True
+            elif header_key in visible_headers:
+                ws.column_dimensions[column_letter].hidden = False
+
     def _copy_column_style(self, ws, source_column: int, target_column: int) -> None:
         source_letter = get_column_letter(source_column)
         target_letter = get_column_letter(target_column)
         ws.column_dimensions[target_letter].width = ws.column_dimensions[source_letter].width
+        ws.column_dimensions[target_letter].hidden = ws.column_dimensions[source_letter].hidden
         for row_index in range(1, ws.max_row + 1):
             self._copy_cell_style(
                 ws.cell(row=row_index, column=source_column),
@@ -222,19 +485,25 @@ class JaneFinishedGoodsMergeModule:
             current_column += 1
 
     def _ensure_batch_columns(self, ws) -> tuple[int, int]:
-        jane_po_col = self._require_header_column(ws, "_Jane_PO")
+        _, jane_po_col = self._ensure_jane_helper_columns(ws)
         existing_batch = self._find_header_column(ws, self.BATCH_HEADER)
         existing_check = self._find_header_column(ws, self.DATE_CHECK_HEADER)
         if existing_batch and existing_check:
             return existing_batch, existing_check
 
-        insert_at = jane_po_col + 1
-        ws.insert_cols(insert_at, 2)
-        self._copy_column_style(ws, jane_po_col, insert_at)
-        self._copy_column_style(ws, jane_po_col, insert_at + 1)
-        ws.cell(row=1, column=insert_at, value=self.BATCH_HEADER)
-        ws.cell(row=1, column=insert_at + 1, value=self.DATE_CHECK_HEADER)
-        return insert_at, insert_at + 1
+        batch_col = existing_batch or self._ensure_header_column_after(
+            ws,
+            self.BATCH_HEADER,
+            jane_po_col,
+            jane_po_col,
+        )
+        check_col = existing_check or self._ensure_header_column_after(
+            ws,
+            self.DATE_CHECK_HEADER,
+            batch_col,
+            batch_col,
+        )
+        return batch_col, check_col
 
     def _data_rows(self, ws) -> range:
         subtotal_row = self._find_subtotal_row(ws)
@@ -279,14 +548,20 @@ class JaneFinishedGoodsMergeModule:
             value = source_ws.cell(row=source_row, column=source_column).value if source_column else None
             target_ws.cell(row=target_row, column=target_column, value=value)
 
-        for header in ["_Jane_CATEGORY", "_Jane_PO"]:
-            source_column = self._require_header_column(source_ws, header)
-            target_column = self._require_header_column(target_ws, header)
-            target_ws.cell(
-                row=target_row,
-                column=target_column,
-                value=source_ws.cell(row=source_row, column=source_column).value,
-            )
+        source_category_col = self._category_column(source_ws)
+        target_category_col = self._category_column(target_ws)
+        target_ws.cell(
+            row=target_row,
+            column=target_category_col,
+            value=source_ws.cell(row=source_row, column=source_category_col).value,
+        )
+        source_jane_po_col = self._require_header_column(source_ws, self.JANE_PO_HEADER)
+        target_jane_po_col = self._require_header_column(target_ws, self.JANE_PO_HEADER)
+        target_ws.cell(
+            row=target_row,
+            column=target_jane_po_col,
+            value=source_ws.cell(row=source_row, column=source_jane_po_col).value,
+        )
 
         for column_index in range(1, target_ws.max_column + 1):
             template_row = max(target_row - 1, 1)
@@ -294,6 +569,9 @@ class JaneFinishedGoodsMergeModule:
                 target_ws.cell(row=template_row, column=column_index),
                 target_ws.cell(row=target_row, column=column_index),
             )
+        template_row_dimension = target_ws.row_dimensions[max(target_row - 1, 1)]
+        target_ws.row_dimensions[target_row].height = template_row_dimension.height
+        target_ws.row_dimensions[target_row].hidden = template_row_dimension.hidden
 
         first_size_letter = get_column_letter(15)
         last_size_letter = get_column_letter(target_po_qty_col - 1)
@@ -325,9 +603,10 @@ class JaneFinishedGoodsMergeModule:
         duplicate_rows: set[int] | None = None,
     ) -> None:
         duplicate_rows = duplicate_rows or set()
+        self._ensure_jane_helper_columns(ws)
         po_qty_col = self._require_header_column(ws, "PO QTY")
-        each_po_total_col = self._require_header_column(ws, "EACH PO\nTOTAL QTY")
-        jane_po_col = self._require_header_column(ws, "_Jane_PO")
+        each_po_total_col = self._each_po_total_column(ws)
+        jane_po_col = self._require_header_column(ws, self.JANE_PO_HEADER)
         batch_col, date_check_col = self._ensure_batch_columns(ws)
         subtotal_row = self._find_subtotal_row(ws)
         first_size_letter = get_column_letter(15)
@@ -479,29 +758,50 @@ class JaneFinishedGoodsMergeModule:
                 )
         return metadata
 
-    def _existing_summary_date_headers(
+    def _summary_date_headers_and_batches(
         self,
         wb: openpyxl.Workbook,
         history_label: str,
         order_label: str,
-    ) -> list[str]:
+    ) -> tuple[list[str], dict[tuple[str, str], dict[str, float]], bool]:
         headers: list[str] = []
+        batches: dict[tuple[str, str], dict[str, float]] = {}
         if self.SUMMARY_SHEET in wb.sheetnames:
             ws = wb[self.SUMMARY_SHEET]
             for column_index in range(8, ws.max_column + 1):
                 value = self._normalize_text(ws.cell(row=2, column=column_index).value)
                 if value:
                     headers.append(value)
+
+            current_working = ""
+            for row_index in range(3, ws.max_row + 1):
+                working = self._normalize_text(ws.cell(row=row_index, column=2).value)
+                if working and working != "TOTAL":
+                    current_working = working
+                article = self._normalize_text(ws.cell(row=row_index, column=3).value)
+                if not current_working or not article:
+                    continue
+                batch_values = batches.setdefault((current_working, article), {})
+                for offset, header in enumerate(headers, 8):
+                    value = ws.cell(row=row_index, column=offset).value
+                    if isinstance(value, (int, float)):
+                        batch_values[header] = batch_values.get(header, 0.0) + float(value)
+
+        has_existing_date_headers = bool(headers)
         if not headers:
             headers.append(history_label)
         if order_label not in headers:
             headers.append(order_label)
-        return headers
+        return headers, batches, has_existing_date_headers
 
     def _collect_summary_rows(
         self,
         wb: openpyxl.Workbook,
         metadata: dict[tuple[str, str], dict[str, str]],
+        preserved_batches: dict[tuple[str, str], dict[str, float]],
+        *,
+        include_existing_detail_batches: bool,
+        order_label: str,
     ) -> dict[str, dict[str, dict[str, Any]]]:
         summary: dict[str, dict[str, dict[str, Any]]] = {}
         for sheet_name in wb.sheetnames:
@@ -525,6 +825,18 @@ class JaneFinishedGoodsMergeModule:
                         "metadata": metadata.get((working, article), {"color": "", "factory": ""}),
                     },
                 )
+                if batch and (include_existing_detail_batches or batch == order_label):
+                    article_entry["batches"][batch] = article_entry["batches"].get(batch, 0) + quantity
+
+        for (working, article), batch_values in preserved_batches.items():
+            article_entry = summary.setdefault(working, {}).setdefault(
+                article,
+                {
+                    "batches": {},
+                    "metadata": metadata.get((working, article), {"color": "", "factory": ""}),
+                },
+            )
+            for batch, quantity in batch_values.items():
                 article_entry["batches"][batch] = article_entry["batches"].get(batch, 0) + quantity
         return summary
 
@@ -533,11 +845,24 @@ class JaneFinishedGoodsMergeModule:
         wb: openpyxl.Workbook,
         date_headers: list[str],
         metadata: dict[tuple[str, str], dict[str, str]],
+        preserved_batches: dict[tuple[str, str], dict[str, float]],
+        *,
+        include_existing_detail_batches: bool,
+        order_label: str,
     ) -> None:
         if self.SUMMARY_SHEET in wb.sheetnames:
-            del wb[self.SUMMARY_SHEET]
-        ws = wb.create_sheet(self.SUMMARY_SHEET, 0)
-        summary = self._collect_summary_rows(wb, metadata)
+            ws = wb[self.SUMMARY_SHEET]
+            if wb.sheetnames.index(self.SUMMARY_SHEET) != 0:
+                wb.move_sheet(ws, offset=-wb.sheetnames.index(self.SUMMARY_SHEET))
+        else:
+            ws = wb.create_sheet(self.SUMMARY_SHEET, 0)
+        summary = self._collect_summary_rows(
+            wb,
+            metadata,
+            preserved_batches,
+            include_existing_detail_batches=include_existing_detail_batches,
+            order_label=order_label,
+        )
 
         thin_black = Side(style="thin", color="000000")
         border = Border(left=thin_black, right=thin_black, top=thin_black, bottom=thin_black)
@@ -546,12 +871,29 @@ class JaneFinishedGoodsMergeModule:
         body_font = Font(name="Arial", size=10)
         qty_font = Font(name="Arial", size=10, bold=True)
         headers = ["Sketch", "Working#", "Article#", "Color", "Factory", "QTY", "Remark", *date_headers]
+        clear_max_row = max(ws.max_row, 3 + sum(len(articles) for articles in summary.values()) + 2)
+        clear_max_col = max(ws.max_column, len(headers))
+        for merged_range in list(ws.merged_cells.ranges):
+            if merged_range.max_row >= 3 and merged_range.min_col <= clear_max_col:
+                ws.unmerge_cells(str(merged_range))
+        for row_index in range(2, clear_max_row + 1):
+            for column_index in range(1, clear_max_col + 1):
+                ws.cell(row=row_index, column=column_index).value = None
+
         for column_index, header in enumerate(headers, 1):
             cell = ws.cell(row=2, column=column_index, value=header)
+            template_column = min(column_index, max(1, ws.max_column))
+            self._copy_cell_style(ws.cell(row=2, column=template_column), cell)
             cell.fill = header_fill
             cell.font = header_font
             cell.border = border
             cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            if column_index >= 8:
+                previous_letter = get_column_letter(max(8, column_index - 1))
+                current_letter = get_column_letter(column_index)
+                ws.column_dimensions[current_letter].width = (
+                    ws.column_dimensions[previous_letter].width or ws.column_dimensions[current_letter].width or 13
+                )
 
         row_index = 3
         for working in sorted(summary, key=self._natural_sort_key):
@@ -582,6 +924,7 @@ class JaneFinishedGoodsMergeModule:
                 ]
                 for column_index, value in enumerate(row_values, 1):
                     cell = ws.cell(row=row_index, column=column_index, value=value)
+                    self._copy_cell_style(ws.cell(row=max(3, min(row_index, clear_max_row)), column=column_index), cell)
                     cell.border = border
                     cell.font = qty_font if column_index == 6 else body_font
                     cell.alignment = Alignment(
@@ -594,6 +937,7 @@ class JaneFinishedGoodsMergeModule:
                 for offset, header in enumerate(date_headers, 8):
                     value = entry["batches"].get(header)
                     cell = ws.cell(row=row_index, column=offset, value=int(value) if value else None)
+                    self._copy_cell_style(ws.cell(row=max(3, min(row_index, clear_max_row)), column=min(offset, clear_max_col)), cell)
                     cell.border = border
                     cell.font = qty_font
                     cell.number_format = "0"
@@ -603,6 +947,7 @@ class JaneFinishedGoodsMergeModule:
             group_end = row_index - 1
             if group_end >= group_start:
                 if group_end > group_start:
+                    ws.merge_cells(start_row=group_start, start_column=1, end_row=group_end, end_column=1)
                     ws.merge_cells(start_row=group_start, start_column=2, end_row=group_end, end_column=2)
                     ws.merge_cells(start_row=group_start, start_column=7, end_row=group_end, end_column=7)
                 ws.cell(row=group_start, column=7, value=f"=SUM(F{group_start}:F{group_end})")
@@ -619,13 +964,290 @@ class JaneFinishedGoodsMergeModule:
         for offset in range(8, len(headers) + 1):
             letter = get_column_letter(offset)
             ws.cell(row=row_index, column=offset, value=f"=SUM({letter}3:{letter}{row_index - 1})")
+            ws.cell(row=row_index, column=offset).number_format = "0"
 
-        widths = {"A": 35, "B": 18, "C": 18, "D": 44, "E": 18, "F": 13, "G": 22}
-        for column_letter, width in widths.items():
-            ws.column_dimensions[column_letter].width = width
+        default_widths = {"A": 35, "B": 18, "C": 18, "D": 44, "E": 18, "F": 13, "G": 22}
+        for column_letter, width in default_widths.items():
+            if ws.column_dimensions[column_letter].width is None:
+                ws.column_dimensions[column_letter].width = width
         for column_index in range(8, len(headers) + 1):
-            ws.column_dimensions[get_column_letter(column_index)].width = 13
+            column_letter = get_column_letter(column_index)
+            if ws.column_dimensions[column_letter].width is None:
+                ws.column_dimensions[column_letter].width = 13
         ws.freeze_panes = "A3"
+
+    @staticmethod
+    def _display_quantity(value: float) -> int | float:
+        return int(value) if float(value).is_integer() else value
+
+    @staticmethod
+    def _month_label(value: Any) -> str:
+        if isinstance(value, datetime):
+            return value.strftime("%b")
+        if isinstance(value, date):
+            return value.strftime("%b")
+        text = str(value).strip() if value is not None else ""
+        for date_format in ("%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y", "%m/%d/%y"):
+            try:
+                return datetime.strptime(text, date_format).strftime("%b")
+            except ValueError:
+                continue
+        return text
+
+    def _podd_sort_key(self, value: Any) -> tuple[int, Any]:
+        if isinstance(value, datetime):
+            return (0, value)
+        if isinstance(value, date):
+            return (0, datetime(value.year, value.month, value.day))
+        return (1, self._natural_sort_key(value))
+
+    def _collect_detail_records(self, wb: openpyxl.Workbook) -> list[DetailRecord]:
+        records: list[DetailRecord] = []
+        for sheet_name in wb.sheetnames:
+            if not self._is_detail_sheet(sheet_name):
+                continue
+            ws = wb[sheet_name]
+            if self._find_header_column(ws, "PO QTY") is None:
+                continue
+            category_col, _ = self._ensure_jane_helper_columns(ws)
+            current_working = sheet_name
+            current_article = ""
+            current_country = ""
+            current_category = ""
+            for row_index in self._data_rows(ws):
+                working = self._normalize_text(ws.cell(row=row_index, column=5).value)
+                article = self._normalize_text(ws.cell(row=row_index, column=6).value)
+                country = self._normalize_text(ws.cell(row=row_index, column=14).value)
+                category = self._normalize_text(ws.cell(row=row_index, column=category_col).value)
+                if working:
+                    current_working = working
+                if article:
+                    current_article = article
+                if country:
+                    current_country = country
+                if category:
+                    current_category = category
+                quantity = self._row_quantity(ws, row_index)
+                if not current_working or not current_article or quantity <= 0:
+                    continue
+                podd = ws.cell(row=row_index, column=8).value
+                records.append(
+                    DetailRecord(
+                        working_number=current_working,
+                        article_number=current_article,
+                        podd=podd,
+                        month_label=self._month_label(podd),
+                        country=current_country or "UNKNOWN",
+                        category=current_category or self._infer_category_from_country(current_country),
+                        quantity=quantity,
+                    )
+                )
+        return records
+
+    def _sheet1_cell(self, ws, row: int, column: int, value: Any, *, template_row: int = 3) -> None:
+        template = ws.cell(row=min(max(template_row, 1), max(ws.max_row, 1)), column=min(column, max(ws.max_column, 1)))
+        cell = ws.cell(row=row, column=column, value=value)
+        self._copy_cell_style(template, cell)
+        if isinstance(value, (int, float)):
+            cell.number_format = "0"
+
+    def _sum_records(self, records: list[DetailRecord]) -> float:
+        return sum(record.quantity for record in records)
+
+    def _write_sheet1_article_podd_block(
+        self,
+        ws,
+        start_row: int,
+        start_col: int,
+        working: str,
+        records: list[DetailRecord],
+    ) -> int:
+        self._sheet1_cell(ws, start_row, start_col, "Row Labels")
+        self._sheet1_cell(ws, start_row, start_col + 1, "Sum of PO QTY")
+        row_index = start_row + 1
+        total = self._sum_records(records)
+        self._sheet1_cell(ws, row_index, start_col, working)
+        self._sheet1_cell(ws, row_index, start_col + 1, self._display_quantity(total))
+        row_index += 1
+        article_groups: dict[str, list[DetailRecord]] = {}
+        for record in records:
+            article_groups.setdefault(record.article_number, []).append(record)
+        for article in sorted(article_groups, key=self._natural_sort_key):
+            article_records = article_groups[article]
+            self._sheet1_cell(ws, row_index, start_col, article)
+            self._sheet1_cell(ws, row_index, start_col + 1, self._display_quantity(self._sum_records(article_records)))
+            row_index += 1
+            podd_groups: dict[Any, float] = {}
+            for record in article_records:
+                podd_groups[record.podd] = podd_groups.get(record.podd, 0.0) + record.quantity
+            for podd in sorted(podd_groups, key=self._podd_sort_key):
+                self._sheet1_cell(ws, row_index, start_col, podd)
+                self._sheet1_cell(ws, row_index, start_col + 1, self._display_quantity(podd_groups[podd]))
+                row_index += 1
+        self._sheet1_cell(ws, row_index, start_col, "Grand Total")
+        self._sheet1_cell(ws, row_index, start_col + 1, self._display_quantity(total))
+        return row_index
+
+    def _write_sheet1_country_block(
+        self,
+        ws,
+        start_row: int,
+        start_col: int,
+        working: str,
+        records: list[DetailRecord],
+    ) -> int:
+        self._sheet1_cell(ws, start_row, start_col, "Row Labels")
+        self._sheet1_cell(ws, start_row, start_col + 1, "Sum of PO QTY")
+        self._sheet1_cell(ws, start_row, start_col + 2, "比例")
+        row_index = start_row + 1
+        total = self._sum_records(records)
+        self._sheet1_cell(ws, row_index, start_col, working)
+        self._sheet1_cell(ws, row_index, start_col + 1, self._display_quantity(total))
+        self._sheet1_cell(ws, row_index, start_col + 2, 1 if total else 0)
+        ws.cell(row=row_index, column=start_col + 2).number_format = "0.00%"
+        row_index += 1
+        country_totals: dict[str, float] = {}
+        for record in records:
+            country_totals[record.country] = country_totals.get(record.country, 0.0) + record.quantity
+        for country in sorted(country_totals, key=self._natural_sort_key):
+            quantity = country_totals[country]
+            self._sheet1_cell(ws, row_index, start_col, country)
+            self._sheet1_cell(ws, row_index, start_col + 1, self._display_quantity(quantity))
+            self._sheet1_cell(ws, row_index, start_col + 2, quantity / total if total else 0)
+            ws.cell(row=row_index, column=start_col + 2).number_format = "0.00%"
+            row_index += 1
+        self._sheet1_cell(ws, row_index, start_col, "Grand Total")
+        self._sheet1_cell(ws, row_index, start_col + 1, self._display_quantity(total))
+        self._sheet1_cell(ws, row_index, start_col + 2, 1 if total else 0)
+        ws.cell(row=row_index, column=start_col + 2).number_format = "0.00%"
+        return row_index
+
+    def _write_sheet1_simple_group_block(
+        self,
+        ws,
+        start_row: int,
+        start_col: int,
+        working: str,
+        records: list[DetailRecord],
+        group_getter: Callable[[DetailRecord], str],
+        *,
+        include_total_row: bool = True,
+    ) -> int:
+        self._sheet1_cell(ws, start_row, start_col, "Row Labels")
+        self._sheet1_cell(ws, start_row, start_col + 1, "Sum of PO QTY")
+        row_index = start_row + 1
+        total = self._sum_records(records)
+        self._sheet1_cell(ws, row_index, start_col, working)
+        self._sheet1_cell(ws, row_index, start_col + 1, self._display_quantity(total))
+        row_index += 1
+        grouped_totals: dict[str, float] = {}
+        for record in records:
+            group = group_getter(record) or "UNKNOWN"
+            grouped_totals[group] = grouped_totals.get(group, 0.0) + record.quantity
+        ordered_groups = sorted(grouped_totals, key=self._natural_sort_key)
+        if set(grouped_totals).issubset(set(self.CATEGORY_ORDER)):
+            ordered_groups = [category for category in self.CATEGORY_ORDER if category in grouped_totals]
+        for group in ordered_groups:
+            self._sheet1_cell(ws, row_index, start_col, group)
+            self._sheet1_cell(ws, row_index, start_col + 1, self._display_quantity(grouped_totals[group]))
+            row_index += 1
+        if include_total_row:
+            self._sheet1_cell(ws, row_index, start_col, "Grand Total")
+            self._sheet1_cell(ws, row_index, start_col + 1, self._display_quantity(total))
+            return row_index
+        return row_index - 1
+
+    def _sync_sheet1(self, wb: openpyxl.Workbook, logs: list[str]) -> None:
+        if "Sheet1" not in wb.sheetnames:
+            return
+        records = self._collect_detail_records(wb)
+        if not records:
+            logs.append("Sheet1 未同步：明细表没有可汇总数量")
+            return
+        ws = wb["Sheet1"]
+        working_groups: dict[str, list[DetailRecord]] = {}
+        for record in records:
+            working_groups.setdefault(record.working_number, []).append(record)
+        workings = sorted(working_groups, key=self._natural_sort_key)
+        block_step = 4
+        max_col = max(ws.max_column, 1 + (len(workings) - 1) * block_step + 3)
+        estimated_rows = max(ws.max_row, 120)
+        for merged_range in list(ws.merged_cells.ranges):
+            if merged_range.max_row >= 3 and merged_range.min_col <= max_col:
+                ws.unmerge_cells(str(merged_range))
+        for row_index in range(3, estimated_rows + 1):
+            for column_index in range(1, max_col + 1):
+                ws.cell(row=row_index, column=column_index).value = None
+
+        article_end = 3
+        for offset, working in enumerate(workings):
+            article_end = max(
+                article_end,
+                self._write_sheet1_article_podd_block(
+                    ws,
+                    3,
+                    1 + offset * block_step,
+                    working,
+                    working_groups[working],
+                ),
+            )
+
+        country_start = article_end + 10
+        country_end = country_start
+        for offset, working in enumerate(workings):
+            country_end = max(
+                country_end,
+                self._write_sheet1_country_block(
+                    ws,
+                    country_start,
+                    1 + offset * block_step,
+                    working,
+                    working_groups[working],
+                ),
+            )
+
+        month_start = country_end + 7
+        month_end = month_start
+        for offset, working in enumerate(workings):
+            month_end = max(
+                month_end,
+                self._write_sheet1_simple_group_block(
+                    ws,
+                    month_start,
+                    1 + offset * block_step,
+                    working,
+                    working_groups[working],
+                    lambda record: record.month_label,
+                ),
+            )
+
+        category_start = month_end + 5
+        category_end = category_start
+        for offset, working in enumerate(workings):
+            start_col = 1 + offset * (block_step + 2)
+            category_end = max(
+                category_end,
+                self._write_sheet1_simple_group_block(
+                    ws,
+                    category_start,
+                    start_col,
+                    working,
+                    working_groups[working],
+                    lambda record: record.category,
+                ),
+            )
+            self._write_sheet1_simple_group_block(
+                ws,
+                category_start,
+                start_col + 3,
+                working,
+                working_groups[working],
+                lambda record: record.article_number,
+                include_total_row=False,
+            )
+
+        ws.auto_filter.ref = None
+        logs.append("Sheet1 已同步更新 Article/PODD、国家占比、月份和分类汇总")
 
     def _write_error_sheet(self, wb: openpyxl.Workbook, issues: list[DuplicatePoIssue]) -> None:
         if self.ERROR_SHEET in wb.sheetnames:
@@ -682,47 +1304,62 @@ class JaneFinishedGoodsMergeModule:
                 order_label=self._order_label(resolved_date),
             )
             ensure_dir(output_dir)
-            original_wb = openpyxl.load_workbook(original_path)
-            new_order_wb = openpyxl.load_workbook(new_order_path)
-            metadata = self._summary_metadata(original_wb, new_order_wb)
-            date_headers = self._existing_summary_date_headers(
-                original_wb,
-                context.history_label,
-                context.order_label,
-            )
-            context.original_po_numbers = self._collect_original_po_numbers(original_wb)
+            with tempfile.TemporaryDirectory() as temp_dir:
+                original_wb = self._load_workbook(original_path, logs, "原表", temp_dir)
+                new_order_wb = self._load_workbook(new_order_path, logs, "新下单表", temp_dir)
+                metadata = self._summary_metadata(original_wb, new_order_wb)
+                date_headers, preserved_batches, has_existing_date_headers = self._summary_date_headers_and_batches(
+                    original_wb,
+                    context.history_label,
+                    context.order_label,
+                )
+                context.original_po_numbers = self._collect_original_po_numbers(original_wb)
 
-            for sheet_name in original_wb.sheetnames:
-                if not self._is_detail_sheet(sheet_name):
-                    continue
-                ws = original_wb[sheet_name]
-                if self._find_header_column(ws, "PO QTY") is None:
-                    continue
-                self._ensure_batch_columns(ws)
-                self._rewrite_detail_formulas_and_labels(ws, context.history_label)
+                for sheet_name in original_wb.sheetnames:
+                    if not self._is_detail_sheet(sheet_name):
+                        continue
+                    ws = original_wb[sheet_name]
+                    if self._find_header_column(ws, "PO QTY") is None:
+                        continue
+                    self._ensure_jane_helper_columns(ws, logs)
+                    self._ensure_batch_columns(ws)
+                    self._rewrite_detail_formulas_and_labels(ws, context.history_label)
 
-            for sheet_name in new_order_wb.sheetnames:
-                if not self._is_detail_sheet(sheet_name):
-                    continue
-                source_ws = new_order_wb[sheet_name]
-                if self._find_header_column(source_ws, "PO QTY") is None:
-                    continue
-                if sheet_name in original_wb.sheetnames:
-                    self._append_rows_to_existing_sheet(original_wb[sheet_name], source_ws, context)
-                else:
-                    cloned_ws = self._clone_sheet(source_ws, original_wb, sheet_name)
-                    self._prepare_new_sheet(cloned_ws, context)
-                    context.new_sheet_count += 1
+                for sheet_name in new_order_wb.sheetnames:
+                    if not self._is_detail_sheet(sheet_name):
+                        continue
+                    source_ws = new_order_wb[sheet_name]
+                    if self._find_header_column(source_ws, "PO QTY") is None:
+                        continue
+                    self._ensure_jane_helper_columns(source_ws, logs)
+                    if sheet_name in original_wb.sheetnames:
+                        self._append_rows_to_existing_sheet(original_wb[sheet_name], source_ws, context)
+                    else:
+                        cloned_ws = self._clone_sheet(source_ws, original_wb, sheet_name)
+                        self._prepare_new_sheet(cloned_ws, context)
+                        context.new_sheet_count += 1
 
-            self._rebuild_summary(original_wb, date_headers, metadata)
-            self._write_error_sheet(original_wb, context.duplicate_issues)
+                self._rebuild_summary(
+                    original_wb,
+                    date_headers,
+                    metadata,
+                    preserved_batches,
+                    include_existing_detail_batches=not has_existing_date_headers,
+                    order_label=context.order_label,
+                )
+                self._sync_sheet1(original_wb, logs)
+                for sheet_name in original_wb.sheetnames:
+                    if not self._is_detail_sheet(sheet_name):
+                        continue
+                    self._normalize_detail_column_visibility(original_wb[sheet_name])
+                self._write_error_sheet(original_wb, context.duplicate_issues)
 
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            output_path = os.path.join(output_dir, f"jane_finished_goods_merge_{timestamp}.xlsx")
-            original_wb.calculation.calcMode = "auto"
-            original_wb.calculation.fullCalcOnLoad = True
-            original_wb.calculation.forceFullCalc = True
-            original_wb.save(output_path)
+                timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                output_path = os.path.join(output_dir, f"jane_finished_goods_merge_{timestamp}.xlsx")
+                original_wb.calculation.calcMode = "auto"
+                original_wb.calculation.fullCalcOnLoad = True
+                original_wb.calculation.forceFullCalc = True
+                original_wb.save(output_path)
 
             duplicate_count = len({issue.po_number for issue in context.duplicate_issues})
             message = "Jane 成品表合并完成"

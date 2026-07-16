@@ -249,6 +249,114 @@ class EricModuleYticSourceTests(unittest.TestCase):
         self.assertEqual(self.module.normalize_ship_mode("By Courier"), "Air Express")
         self.assertEqual(self.module.normalize_ship_mode("By Courier", "Germany"), "Ocean")
 
+    def test_reconciliation_final_data_overrides_shipment_mode_from_check_excel_by_po(self):
+        final_headers = [
+            "PO Number",
+            "Working Number",
+            "Article Number",
+            "PODD",
+            "Shipment Mode",
+            "Gps Customer Number",
+            "Country",
+            "PO Number1",
+            "Article Number1",
+            "Size",
+            "Quantity",
+        ]
+        final_data = {
+            "headers": final_headers,
+            "records": [
+                {
+                    "PO Number": "0902856509",
+                    "Working Number": "F26SMU39",
+                    "Article Number": "LC8156",
+                    "PODD": "09/16/2026",
+                    "Shipment Mode": "Air",
+                    "Gps Customer Number": "823016",
+                    "Country": "KOREA",
+                    "PO Number1": "0902856509",
+                    "Article Number1": "LC8156",
+                    "Size": "XS",
+                    "Quantity": 106,
+                },
+                {
+                    "PO Number": "",
+                    "Working Number": "F26SMU39",
+                    "Article Number": "LC8156",
+                    "PODD": "09/16/2026",
+                    "Shipment Mode": "Air",
+                    "Gps Customer Number": "823016",
+                    "Country": "KOREA",
+                    "PO Number1": "0902856509",
+                    "Article Number1": "LC8156",
+                    "Size": "S",
+                    "Quantity": 420,
+                },
+                {
+                    "PO Number": "0902847925",
+                    "Working Number": "F26SMU39",
+                    "Article Number": "LC8156",
+                    "PODD": "08/15/2026",
+                    "Shipment Mode": "Air",
+                    "Gps Customer Number": "804028",
+                    "Country": "JAPAN",
+                    "PO Number1": "0902847925",
+                    "Article Number1": "LC8156",
+                    "Size": "J/XS",
+                    "Quantity": 118,
+                },
+            ],
+        }
+        ytic_data = {
+            "size_rows": [],
+            "destination_headers": list(YTIC_DESTINATION_HEADERS),
+            "destination_rows": [
+                [
+                    "0902856509",
+                    "LC8156",
+                    "FW26",
+                    "2026",
+                    "TM4",
+                    "Inline Original",
+                    "09/16/2026",
+                    "09/16/2026",
+                    0,
+                    "By Sea",
+                    "Ocean",
+                    "",
+                    "Korea",
+                    "KOREA",
+                    1,
+                    2707,
+                    "XS,S,M,L,XL,2XL,3XL",
+                    "PIECES",
+                ],
+            ],
+            "sp_headers": list(YTIC_SP_HEADERS),
+            "sp_rows": [],
+        }
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_file = os.path.join(temp_dir, "eric_reconcile.xlsx")
+            self.module.write_reconciliation_workbook(
+                output_file,
+                final_data,
+                ytic_data,
+                [],
+                [],
+                [],
+            )
+
+            wb = load_workbook(output_file, read_only=True, data_only=True)
+            try:
+                rows = list(wb["Final_Data"].iter_rows(values_only=True))
+                shipment_mode_index = rows[0].index("Shipment Mode")
+                self.assertEqual(rows[1][shipment_mode_index], "Ocean")
+                self.assertEqual(rows[2][shipment_mode_index], "Ocean")
+                self.assertEqual(rows[3][shipment_mode_index], "Air")
+            finally:
+                wb.close()
+
     def test_reconciliation_workbook_contains_required_sheets_and_text_compare(self):
         final_data = {
             "headers": ["PO Number", "Working Number"],

@@ -2,10 +2,13 @@ import os
 import sys
 import tempfile
 import unittest
+from base64 import b64decode
 from datetime import date
 from typing import Any
+from unittest.mock import patch
 
 import openpyxl
+from openpyxl.drawing.image import Image
 
 
 BACKEND_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -21,7 +24,14 @@ class JaneFinishedGoodsMergeModuleTests(unittest.TestCase):
             today_provider=lambda: date(2026, 7, 15),
         )
 
-    def _append_detail_header(self, ws, sizes: list[tuple[str, str]]) -> None:
+    def _append_detail_header(
+        self,
+        ws,
+        sizes: list[tuple[str, str]],
+        *,
+        include_jane_columns: bool = True,
+        each_po_total_header: str = "EACH PO\nTOTAL QTY",
+    ) -> None:
         headers = [
             "PO Number",
             "Market PO Number",
@@ -46,9 +56,10 @@ class JaneFinishedGoodsMergeModuleTests(unittest.TestCase):
             ws.cell(row=2, column=offset, value=customer_size)
         po_qty_col = 15 + len(sizes)
         ws.cell(row=1, column=po_qty_col, value="PO QTY")
-        ws.cell(row=1, column=po_qty_col + 1, value="EACH PO\nTOTAL QTY")
-        ws.cell(row=1, column=po_qty_col + 2, value="_Jane_CATEGORY")
-        ws.cell(row=1, column=po_qty_col + 3, value="_Jane_PO")
+        ws.cell(row=1, column=po_qty_col + 1, value=each_po_total_header)
+        if include_jane_columns:
+            ws.cell(row=1, column=po_qty_col + 2, value="_Jane_CATEGORY")
+            ws.cell(row=1, column=po_qty_col + 3, value="_Jane_PO")
 
     def _append_detail_row(
         self,
@@ -61,6 +72,7 @@ class JaneFinishedGoodsMergeModuleTests(unittest.TestCase):
         article: str,
         size_values: dict[str, int],
         category: str = "Europe",
+        country: str | None = "UNITED STATES",
     ) -> None:
         row_values: dict[int, Any] = {
             1: po_number,
@@ -76,7 +88,7 @@ class JaneFinishedGoodsMergeModuleTests(unittest.TestCase):
             11: "B3",
             12: "Ocean",
             13: "600000",
-            14: "UNITED STATES",
+            14: country,
         }
         for column_index, value in row_values.items():
             ws.cell(row=row_index, column=column_index, value=value)
@@ -88,8 +100,12 @@ class JaneFinishedGoodsMergeModuleTests(unittest.TestCase):
                 ws.cell(row=row_index, column=column_index, value=size_values[technical_size])
         ws.cell(row=row_index, column=po_qty_col, value=f"=SUM(O{row_index}:{ws.cell(row=1, column=po_qty_col - 1).column_letter}{row_index})")
         ws.cell(row=row_index, column=po_qty_col + 1, value=f"=SUMIFS(${ws.cell(row=1, column=po_qty_col).column_letter}:${ws.cell(row=1, column=po_qty_col).column_letter},${ws.cell(row=1, column=po_qty_col + 3).column_letter}:${ws.cell(row=1, column=po_qty_col + 3).column_letter},${ws.cell(row=1, column=po_qty_col + 3).column_letter}{row_index})")
-        ws.cell(row=row_index, column=po_qty_col + 2, value=category)
-        ws.cell(row=row_index, column=po_qty_col + 3, value=po_number)
+        jane_category_col = self._find_header_column(ws, "_Jane_CATEGORY", required=False)
+        jane_po_col = self._find_header_column(ws, "_Jane_PO", required=False)
+        if jane_category_col:
+            ws.cell(row=row_index, column=jane_category_col, value=category)
+        if jane_po_col:
+            ws.cell(row=row_index, column=jane_po_col, value=po_number)
 
     def _finish_detail_sheet(self, ws, first_data_row: int, last_data_row: int) -> None:
         po_qty_col = self._find_header_column(ws, "PO QTY")
@@ -101,14 +117,25 @@ class JaneFinishedGoodsMergeModuleTests(unittest.TestCase):
         total_row = subtotal_row + 1
         ws.cell(row=total_row, column=1, value="Total")
         ws.cell(row=total_row, column=po_qty_col + 1, value=f"=SUM({ws.cell(row=1, column=po_qty_col + 1).column_letter}{first_data_row}:{ws.cell(row=1, column=po_qty_col + 1).column_letter}{subtotal_row})")
-        ws.auto_filter.ref = f"A1:{ws.cell(row=1, column=po_qty_col + 3).column_letter}{subtotal_row}"
+        ws.auto_filter.ref = f"A1:{ws.cell(row=1, column=ws.max_column).column_letter}{subtotal_row}"
         ws.freeze_panes = "A3"
 
-    def _find_header_column(self, ws, header: str) -> int:
+    def _find_header_column(self, ws, header: str, *, required: bool = True) -> int | None:
         for column_index in range(1, ws.max_column + 1):
             if ws.cell(row=1, column=column_index).value == header:
                 return column_index
+        if not required:
+            return None
         raise AssertionError(f"missing header {header}")
+
+    def _add_test_image(self, ws, folder: str) -> None:
+        image_path = os.path.join(folder, "summary-sketch.png")
+        png_bytes = b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII="
+        )
+        with open(image_path, "wb") as image_file:
+            image_file.write(png_bytes)
+        ws.add_image(Image(image_path), "A3")
 
     def _build_original_workbook(self) -> openpyxl.Workbook:
         wb = openpyxl.Workbook()
@@ -279,6 +306,184 @@ class JaneFinishedGoodsMergeModuleTests(unittest.TestCase):
             error_rows = list(output_wb["错误信息"].iter_rows(values_only=True))
             issue_keys = {(row[0], row[2]) for row in error_rows[1:]}
             self.assertIn(("WN-2", "1001"), issue_keys)
+
+    def test_legacy_original_preserves_summary_and_hides_helper_columns(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            original_wb = openpyxl.Workbook()
+            summary = original_wb.active
+            summary.title = "Summary"
+            summary.append([])
+            summary.append(["Sketch", "Working#", "Article#", "Color", "Factory", "QTY", "Remark", "6/12下单"])
+            summary.append([None, "WN-1", "ART-1", "OLD COLOR", "1L8012", 5, 5, 5])
+            summary.column_dimensions["A"].width = 31
+            summary.merge_cells("B3:B4")
+            summary.merge_cells("G3:G4")
+            self._add_test_image(summary, folder)
+
+            sheet1 = original_wb.create_sheet("Sheet1")
+            sheet1["A1"] = "keep"
+            sheet1["A3"] = "Row Labels"
+            sheet1["B3"] = "Sum of PO QTY"
+            sheet1["A4"] = "WN-1"
+            sheet1["B4"] = 0
+
+            original_detail = original_wb.create_sheet("WN-1")
+            self._append_detail_header(
+                original_detail,
+                [("36", "S")],
+                include_jane_columns=False,
+                each_po_total_header="EACH PO TOTAL QTY",
+            )
+            self._append_detail_row(
+                original_detail,
+                3,
+                po_number="1001",
+                line_item="10",
+                working="WN-1",
+                article="ART-1",
+                size_values={"36": 5},
+            )
+            self._finish_detail_sheet(original_detail, 3, 3)
+
+            original_path = self._save_workbook(original_wb, folder, "legacy-original.xlsx")
+            new_order_path = self._save_workbook(self._build_new_order_workbook(), folder, "new-order.xlsx")
+
+            result = self.module.process_reports(
+                original_path=original_path,
+                new_order_path=new_order_path,
+                output_dir=folder,
+                order_date="2026-06-29",
+            )
+
+            self.assertTrue(result["success"], result["message"])
+            output_wb = openpyxl.load_workbook(result["output_path"], data_only=False)
+
+            output_summary = output_wb["Summary"]
+            self.assertEqual(1, len(output_summary._images))
+            self.assertEqual(31, output_summary.column_dimensions["A"].width)
+            self.assertIn("A3:A4", {str(merged_range) for merged_range in output_summary.merged_cells.ranges})
+            self.assertIn("B3:B4", {str(merged_range) for merged_range in output_summary.merged_cells.ranges})
+            summary_headers = [
+                output_summary.cell(row=2, column=column).value
+                for column in range(1, output_summary.max_column + 1)
+            ]
+            self.assertIn("6/12下单", summary_headers)
+            self.assertIn("6/29下单", summary_headers)
+
+            merged_ws = output_wb["WN-1"]
+            category_col = self._find_header_column(merged_ws, "_Jane_CATEGORY")
+            jane_po_col = self._find_header_column(merged_ws, "_Jane_PO")
+            batch_col = self._find_header_column(merged_ws, self.module.BATCH_HEADER)
+            check_col = self._find_header_column(merged_ws, self.module.DATE_CHECK_HEADER)
+            po_qty_col = self._find_header_column(merged_ws, "PO QTY")
+            each_po_col = self._find_header_column(merged_ws, "EACH PO TOTAL QTY")
+
+            self.assertTrue(merged_ws.column_dimensions[merged_ws.cell(1, category_col).column_letter].hidden)
+            self.assertTrue(merged_ws.column_dimensions[merged_ws.cell(1, jane_po_col).column_letter].hidden)
+            for visible_col in [15, po_qty_col, each_po_col, batch_col, check_col]:
+                self.assertFalse(
+                    merged_ws.column_dimensions[merged_ws.cell(1, visible_col).column_letter].hidden,
+                    f"column {visible_col} should be visible",
+                )
+
+            sheet1 = output_wb["Sheet1"]
+            self.assertEqual("keep", sheet1["A1"].value)
+            self.assertGreater(sheet1["B4"].value, 0)
+
+    def test_legacy_inferred_category_carries_to_blank_country_rows(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            original_wb = openpyxl.Workbook()
+            summary = original_wb.active
+            summary.title = "Summary"
+            summary.append([])
+            summary.append(["Sketch", "Working#", "Article#", "Color", "Factory", "QTY", "Remark"])
+            summary.append([None, "WN-1", "ART-1", "OLD COLOR", "1L8012", 8, 8])
+
+            sheet1 = original_wb.create_sheet("Sheet1")
+            sheet1["A3"] = "Row Labels"
+            sheet1["B3"] = "Sum of PO QTY"
+
+            original_detail = original_wb.create_sheet("WN-1")
+            self._append_detail_header(
+                original_detail,
+                [("36", "S")],
+                include_jane_columns=False,
+                each_po_total_header="EACH PO TOTAL QTY",
+            )
+            self._append_detail_row(
+                original_detail,
+                3,
+                po_number="1001",
+                line_item="10",
+                working="WN-1",
+                article="ART-1",
+                size_values={"36": 5},
+                country="UNITED STATES",
+            )
+            self._append_detail_row(
+                original_detail,
+                4,
+                po_number=None,
+                line_item="20",
+                working="WN-1",
+                article="ART-1",
+                size_values={"36": 3},
+                country=None,
+            )
+            self._finish_detail_sheet(original_detail, 3, 4)
+
+            result = self.module.process_reports(
+                original_path=self._save_workbook(original_wb, folder, "legacy-original.xlsx"),
+                new_order_path=self._save_workbook(self._build_new_order_workbook(), folder, "new-order.xlsx"),
+                output_dir=folder,
+                order_date="2026-06-29",
+            )
+
+            self.assertTrue(result["success"], result["message"])
+            output_wb = openpyxl.load_workbook(result["output_path"], data_only=False)
+            merged_ws = output_wb["WN-1"]
+            category_col = self._find_header_column(merged_ws, "_Jane_CATEGORY")
+            self.assertEqual("欧美单", merged_ws.cell(row=3, column=category_col).value)
+            self.assertEqual("欧美单", merged_ws.cell(row=4, column=category_col).value)
+
+    def test_sheet1_merged_cells_are_unmerged_before_sync(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            original_wb = self._build_original_workbook()
+            sheet1 = original_wb["Sheet1"]
+            sheet1["A3"] = "Row Labels"
+            sheet1["B3"] = "Sum of PO QTY"
+            sheet1["A4"] = "WN-1"
+            sheet1["B4"] = 0
+            sheet1.merge_cells("A4:B4")
+
+            result = self.module.process_reports(
+                original_path=self._save_workbook(original_wb, folder, "original.xlsx"),
+                new_order_path=self._save_workbook(self._build_new_order_workbook(), folder, "new-order.xlsx"),
+                output_dir=folder,
+                order_date="2026-06-29",
+            )
+
+            self.assertTrue(result["success"], result["message"])
+            output_wb = openpyxl.load_workbook(result["output_path"], data_only=False)
+            self.assertNotIn("A4:B4", {str(merged_range) for merged_range in output_wb["Sheet1"].merged_cells.ranges})
+            self.assertGreater(output_wb["Sheet1"]["B4"].value, 0)
+
+    def test_pivot_cache_load_error_uses_safe_loader_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            workbook_path = self._save_workbook(self._build_original_workbook(), folder, "pivot-like.xlsx")
+            logs: list[str] = []
+            with patch("modules.jane_finished_goods_merge_module.openpyxl.load_workbook") as load_workbook:
+                loaded_workbook = object()
+                load_workbook.side_effect = [
+                    TypeError("Nested.from_tree() missing 1 required positional argument: 'node'"),
+                    loaded_workbook,
+                ]
+
+                result = self.module._load_workbook(workbook_path, logs, "original", folder)
+
+            self.assertIs(loaded_workbook, result)
+            self.assertEqual(2, load_workbook.call_count)
+            self.assertTrue(any("PivotCache" in log for log in logs))
 
 
 if __name__ == "__main__":

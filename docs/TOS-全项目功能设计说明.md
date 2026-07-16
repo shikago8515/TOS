@@ -561,7 +561,7 @@ FastAPI 在 `tms-backend/main.py:109-132` 统一挂载路由；`/` 与 `/health`
 
 1. 复制 `jason_result_set_excel_template.xlsx`。
 2. `目标表` 保存目标格式/历史 PODD 日期，`Sheet2` 映射 GPS→Warehouse，`Sheet3` 映射 Factory Code→Display Name。
-3. 固定覆盖两个常用工厂代码；PODD 日期先按 Working+Article，再按 Article 唯一值，最后使用源文件 PODD 并警告。
+3. 固定覆盖两个常用工厂代码；Bulk PODD 日期先按 Working+Article，再按 Article 唯一值，最后使用源文件 PODD 并警告；Sample PODD 日期直接使用源文件 PODD。
 4. `目标表` J1 和 `Sheet1` 摘要日期列表头统一为 `PODD`，不再输出 `Bulk Handover Date`。
 5. 输出 `jason_result_set_excel_{uuid}.xlsx`，Sheet 顺序为 Sheet1 摘要、目标表、Sheet2、Sheet3；目标表含 Purchase/Sales/税额/Adjustment/总计公式。
 
