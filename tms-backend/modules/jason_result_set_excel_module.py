@@ -118,9 +118,14 @@ class JasonResultSetExcelModule:
     BULK_ORDER_TYPES = frozenset({"ZGPS", "ZREG"})
     SAMPLE_ORDER_TYPES = frozenset({"ZSAM", "ZSAN", "ZSAP", "ZSAS"})
     BULK_GPS_CUSTOMER_NUMBERS = frozenset({"825066", "825057", "825254"})
+    SAMPLE_GPS_CUSTOMER_NUMBERS = frozenset({"825059"})
     GPS_CUSTOMER_NUMBERS_BY_ORDER_TYPE = {
         "ZGPS": BULK_GPS_CUSTOMER_NUMBERS,
         "ZREG": BULK_GPS_CUSTOMER_NUMBERS,
+        "ZSAM": SAMPLE_GPS_CUSTOMER_NUMBERS,
+        "ZSAN": SAMPLE_GPS_CUSTOMER_NUMBERS,
+        "ZSAP": SAMPLE_GPS_CUSTOMER_NUMBERS,
+        "ZSAS": SAMPLE_GPS_CUSTOMER_NUMBERS,
     }
     ORDER_TYPE_CODES_BY_FILTER = {
         "bulk": BULK_ORDER_TYPES,
@@ -411,7 +416,7 @@ class JasonResultSetExcelModule:
             if row.order_type not in allowed_order_types:
                 continue
             allowed_gps_customer_numbers = self.GPS_CUSTOMER_NUMBERS_BY_ORDER_TYPE.get(row.order_type)
-            # Bulk 继续按业务仓库白名单过滤；Sample 订单不限制 GPS，避免小样仓库被误排除。
+            # Bulk 保持原业务仓库白名单；Sample 只保留 MSO(825059)。
             if (
                 allowed_gps_customer_numbers is not None
                 and row.gps_customer_number not in allowed_gps_customer_numbers
