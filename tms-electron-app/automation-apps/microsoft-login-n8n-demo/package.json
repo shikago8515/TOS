@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Bundled Microsoft login + n8n + visible browser executor.",
+  "description": "Bundled direct Excel-to-Microsoft/SAP BTP visible browser executor.",
   "scripts": {
     "start": "node bin/start.js"
   },

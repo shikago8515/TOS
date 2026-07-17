@@ -112,16 +112,20 @@ export function applyTicketOwnerExcelLookups({ task, fields, row, lookups }) {
   const workingNumber = normalizeWorkingNumber(nextFields.workingNumber || row?.["Working Number"] || task?.workingNumber);
   const factory = normalizeText(nextFields.factory || nextFields.factoryCode || row?.Factory || task?.factory || task?.factoryCode);
 
-  if (!factory && poNumber) {
+  if (poNumber && (!factory || !workingNumber)) {
     const releaseMatch = lookups.releaseLookup?.byPo?.get(normalizePoKey(poNumber));
     attempts.push({
       type: "release-unrelease",
       key: poNumber,
       found: Boolean(releaseMatch),
     });
-    if (releaseMatch?.factory) {
+    if (releaseMatch?.factory && !factory) {
       nextFields.factory = releaseMatch.factory;
       nextFields.factoryCode = nextFields.factoryCode || releaseMatch.factory;
+      changed = true;
+    }
+    if (releaseMatch?.workingNumber && !workingNumber) {
+      nextFields.workingNumber = releaseMatch.workingNumber;
       changed = true;
     }
   }
@@ -165,11 +169,15 @@ export function enrichTicketOwnerRowWithExcelLookups(row, lookups) {
   let factory = normalizeText(next.Factory);
   let workingNumber = normalizeWorkingNumber(next["Working Number"]);
 
-  if (!factory && poNumber) {
+  if (poNumber && (!factory || !workingNumber)) {
     const releaseMatch = lookups.releaseLookup?.byPo?.get(normalizePoKey(poNumber));
-    if (releaseMatch?.factory) {
+    if (releaseMatch?.factory && !factory) {
       factory = releaseMatch.factory;
       next.Factory = factory;
+    }
+    if (releaseMatch?.workingNumber && !workingNumber) {
+      workingNumber = releaseMatch.workingNumber;
+      next["Working Number"] = workingNumber;
     }
   }
 
@@ -186,23 +194,29 @@ function parseReleaseLookupWorkbooks(xlsx, payloads) {
   const lookup = createEmptyLookup("release-unrelease");
   for (const payload of payloads) {
     for (const sheet of readWorkbookSheets(xlsx, payload)) {
-      const table = findHeaderTable(sheet.rows, ["poNumber", "factory"], 2);
-      if (!table) {
-        lookup.warnings.push(`${payload.fileName || "Release/Unrelease"}:${sheet.name} missing PO/Factory headers`);
+      const table = findHeaderTable(sheet.rows, ["poNumber"], 1);
+      if (!table || (table.columns.factory === undefined && table.columns.workingNumber === undefined)) {
+        lookup.warnings.push(`${payload.fileName || "Release/Unrelease"}:${sheet.name} missing PO and Factory/Working headers`);
         continue;
       }
       for (let index = table.headerRowIndex + 1; index < sheet.rows.length; index += 1) {
         const record = readRecordFromRow(sheet.rows[index], table.columns);
         const poNumber = normalizePoNumber(record.poNumber);
         const factory = normalizeText(record.factory);
-        if (!poNumber || !factory) {
+        const workingNumber = normalizeWorkingNumber(record.workingNumber);
+        if (!poNumber || (!factory && !workingNumber)) {
           continue;
         }
         const poKey = normalizePoKey(poNumber);
-        if (!lookup.byPo.has(poKey)) {
+        const existing = lookup.byPo.get(poKey);
+        if (existing) {
+          existing.factory = existing.factory || factory;
+          existing.workingNumber = existing.workingNumber || workingNumber;
+        } else {
           lookup.byPo.set(poKey, {
             poNumber,
             factory,
+            workingNumber,
             fileName: payload.fileName,
             sheetName: sheet.name,
             rowNumber: index + 1,

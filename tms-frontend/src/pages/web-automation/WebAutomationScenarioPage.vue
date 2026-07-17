@@ -485,7 +485,7 @@ type CredentialNotice = { tone: WebAutomationNoticeTone; message: string }
 
 const message = ref(''); const messageTone = ref<WebAutomationNoticeTone>('info'); const isHealthLogOpen = ref(false); const isDragging = ref(false); const dragDepth = ref(0); const fileInput = ref<HTMLInputElement | null>(null)
 const ticketReleaseFileInput = ref<HTMLInputElement | null>(null); const ticketFactoryPriceFileInput = ref<HTMLInputElement | null>(null); const ticketOwnerResultFileInput = ref<HTMLInputElement | null>(null)
-const selectedFile = ref<File | null>(null); const ticketReleaseFiles = ref<File[]>([]); const ticketFactoryPriceFiles = ref<File[]>([]); const ticketOwnerResultFile = ref<File | null>(null); const ticketLookupDragTarget = ref<TicketLookupFileKind | ''>(''); const ticketLookupDragDepth = ref(0); const ticketOwnerResultDragging = ref(false); const ticketOwnerResultDragDepth = ref(0); const ticketOwnerCardMode = ref<TicketOwnerCardMode>('collect'); const ticketOwnerPostProcessRunning = ref(false); const webhookUrl = ref('http://127.0.0.1:5678/webhook/microsoft-login-excel-demo')
+const selectedFile = ref<File | null>(null); const ticketReleaseFiles = ref<File[]>([]); const ticketFactoryPriceFiles = ref<File[]>([]); const ticketOwnerResultFile = ref<File | null>(null); const ticketLookupDragTarget = ref<TicketLookupFileKind | ''>(''); const ticketLookupDragDepth = ref(0); const ticketOwnerResultDragging = ref(false); const ticketOwnerResultDragDepth = ref(0); const ticketOwnerCardMode = ref<TicketOwnerCardMode>('collect'); const ticketOwnerPostProcessRunning = ref(false)
 const shippingUsername = ref(DSU); const shippingPassword = ref(DSP)
 const microsoftUsername = ref(DMU); const microsoftPassword = ref(DMP)
 const selectedCredentialKey = ref('default')
@@ -998,7 +998,6 @@ function resetTicketOwnerResultDrag(): void { ticketOwnerResultDragDepth.value =
 function formatSize(b: number): string { if (b < 1024) return `${b} B`; if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`; return `${(b / (1024 * 1024)).toFixed(1)} MB` }
 function readFileIdentity(file: File): string { return `${file.name}::${file.size}::${file.lastModified}` }
 function buildFileKey(file: File, index: number): string { return `${readFileIdentity(file)}::${index}` }
-function resetWebhookUrl(): void { webhookUrl.value = entry.value?.webhookUrl || 'http://127.0.0.1:5678/webhook/microsoft-login-excel-demo' }
 async function resolveRunCredentialsPayload(_uv: string, _pv: string): Promise<Record<string, string>> {
   if (!entry.value) return {}
   const resolved = await credentialProfileRef.value?.resolveCredentials()

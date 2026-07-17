@@ -686,7 +686,8 @@ FastAPI 在 `tms-backend/main.py:109-132` 统一挂载路由；`/` 与 `/health`
 
 **入口与数据**
 
-- 当前执行器：`microsoft-login-n8n-demo`，本机端口 3002，经 Launcher 代理。
+- 当前正式链路为“前端直传 Excel → Launcher 代理 → 本机执行器 → Playwright”，不经过 n8n。
+- 执行器兼容 ID 仍为 `microsoft-login-n8n-demo`（历史命名），本机端口 3002，经 Launcher 代理。
 - 输入工作簿有效行要求 `Case Number`、`PO`、`Decision`；Decision 标准化为 Accept/Reject。
 - 输出 result JSON，以及失败行 JSON/CSV/XLSX；按 Case 保存本地 checkpoint。
 
@@ -717,6 +718,8 @@ FastAPI 在 `tms-backend/main.py:109-132` 统一挂载路由；`/` 与 `/health`
 | 21 | 验证 Save | 有失败 mutation、错误 toast，或既无成功请求也无成功提示，均判失败 |
 | 22 | 写入 Case checkpoint | 任一 PO/Save 失败时，本 Case 已选中的 PO 也全部标失败，避免把未持久化状态报成成功 |
 | 23 | 关闭 popup 或重新导航 Task Center | 继续下一个 Case |
+
+当前 Task Type 下拉中已验证的 5 个业务项为 `Handle Request`、`Provide Feedback`、`Provide Final Cost`、`Review Sub-Ticket Resolution`、`Initiate Cancellation Request`；前 4 项选中，最后 1 项取消。`Select All (...)` 是汇总项，自动化会忽略。执行时仍以页面实时枚举结果为准：新增业务项默认选中，只有 `Initiate Cancellation Request` 被明确排除。
 
 ### 19.2 恢复与幂等边界
 

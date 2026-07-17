@@ -1123,9 +1123,6 @@ const staticTextTranslations: Record<string, string> = {
     'Shipping completed, but some Preview PDF downloads failed.',
   'shipping 2 自动化': 'Shipping 2 Automation',
   'released Bulk 自动化': 'Released Bulk Automation',
-  'n8n + Excel 驱动可见浏览器': 'n8n + Excel drives a visible browser',
-  '上传 Excel 后由 n8n webhook 回调本机执行器，启动 Playwright 可见浏览器完成 Microsoft Login 与 SAP BTP 操作。':
-    'After Excel upload, the n8n webhook calls the local executor and starts a visible Playwright browser for Microsoft Login and SAP BTP.',
   'Infor Nexus 运输业务自动化': 'Infor Nexus shipping automation',
   'Infor Nexus 自动化': 'Infor Nexus Automation',
   'Infor Nexus 万代运输业务自动化': 'Infor Nexus Wandai shipping automation',
@@ -1349,16 +1346,7 @@ const staticTextTranslations: Record<string, string> = {
   '选择包含数据的 .xlsx 或 .xls 文件。': 'Choose an .xlsx or .xls file containing data.',
   本地直连执行推荐: 'Local Direct Execution (Recommended)',
   '本地直连执行（推荐）': 'Local Direct Execution (Recommended)',
-  前端直接把Excel发给本机执行器不经过n8n:
-    'The frontend sends Excel directly to the local executor without n8n.',
-  '前端直接把 Excel 发给本机执行器，不经过 n8n。':
-    'The frontend sends Excel directly to the local executor without n8n.',
-  发送至n8n保留: 'Send to n8n (Reserved)',
-  '发送至 n8n（保留）': 'Send to n8n (Reserved)',
-  如需编排通知审批数据库联动可继续走n8n链路:
-    'Use the n8n path when orchestration, notifications, approvals, or database integration are needed.',
-  '如需编排、通知、审批、数据库联动，可继续走 n8n 链路。':
-    'Use the n8n path when orchestration, notifications, approvals, or database integration are needed.',
+  本地直连: 'Local Direct',
   在下方状态区查看执行结果: 'View execution results in the status area below.',
   '在下方状态区查看执行结果。': 'View execution results in the status area below.',
   本机已保存凭据: 'Stored local credentials',
@@ -1409,8 +1397,6 @@ const staticTextTranslations: Record<string, string> = {
     'Uploading Excel and starting Infornexus auto search/add...',
   '正在将 Excel 直接发送给本机执行器并启动浏览器自动化...':
     'Sending Excel directly to the local executor and starting browser automation...',
-  '正在上传文件到 n8n 并启动 Microsoft Login 自动化...':
-    'Uploading the file to n8n and starting Microsoft Login automation...',
   'Shipping 自动化已触发，但未确认全部 PO No 输入完成。':
     'Shipping automation was triggered, but not all PO No entries were confirmed complete.',
   'Infornexus 自动搜索添加已触发，但未确认全部 ID 完成。':

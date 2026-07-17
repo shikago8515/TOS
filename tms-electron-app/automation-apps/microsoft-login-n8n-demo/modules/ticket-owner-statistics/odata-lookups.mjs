@@ -75,7 +75,8 @@ export async function buildTicketOwnerRowsFromTaskCenterTasks(page, tasks, optio
         const directHandleRequestRow = isHandleRequestTask(task)
           ? buildHandleRequestOwnerRowFromTask(task)
           : null;
-        const lookup = directHandleRequestRow
+        const hasDirectHandleRequestPo = Boolean(normalizeText(directHandleRequestRow?.["PO Number"]));
+        const lookup = directHandleRequestRow && hasDirectHandleRequestPo
           ? {
               poNumber: directHandleRequestRow["PO Number"],
               workingNumber: directHandleRequestRow["Working Number"],
@@ -99,14 +100,23 @@ export async function buildTicketOwnerRowsFromTaskCenterTasks(page, tasks, optio
           attempts: lookup.attempts,
         });
 
-        const row = directHandleRequestRow || resolveTicketOwnerRow({
-          caseNumber: base.caseNumber,
-          taskType: base.taskType,
-          request: base.request,
-          poNumber: lookup.poNumber || base.poNumber,
-          workingNumber: lookup.workingNumber || base.workingNumber,
-          factoryCode: lookup.factoryCode || base.factoryCode,
-        });
+        const row = directHandleRequestRow
+          ? resolveTicketOwnerRow({}, {
+              caseNumber: directHandleRequestRow["Case Number"] || base.caseNumber,
+              taskType: "Handle Request",
+              request: directHandleRequestRow.Request || base.request,
+              poNumber: lookup.poNumber || directHandleRequestRow["PO Number"] || base.poNumber,
+              workingNumber: lookup.workingNumber || directHandleRequestRow["Working Number"] || base.workingNumber,
+              factoryCode: lookup.factoryCode || directHandleRequestRow.Factory || base.factoryCode,
+            })
+          : resolveTicketOwnerRow({
+              caseNumber: base.caseNumber,
+              taskType: base.taskType,
+              request: base.request,
+              poNumber: lookup.poNumber || base.poNumber,
+              workingNumber: lookup.workingNumber || base.workingNumber,
+              factoryCode: lookup.factoryCode || base.factoryCode,
+            });
         const missingFields = collectMissingRequiredFields(row);
 
         if (missingFields.length > 0) {
@@ -867,6 +877,19 @@ export function buildHandleRequestOwnerRowFromTask(task = {}) {
     task.requestCandidates?.["Request Area"],
     task.requestArea
   );
+  const poNumber = pickFirstValue(
+    task.poNumber,
+    named["S4 PO No"],
+    named["S4 Market PO No"],
+    named.POContractNumber,
+    named.purchaseOrderNumber,
+    named.marketPurchaseOrderNumber
+  );
+  const workingNumber = pickFirstValue(
+    task.workingNumber,
+    named.workingNumber,
+    named["Working Number"]
+  );
   const factoryCode = pickFirstValue(
     named.factoryCode,
     named.FactoryCode,
@@ -877,9 +900,9 @@ export function buildHandleRequestOwnerRowFromTask(task = {}) {
   return resolveTicketOwnerRow({}, {
     caseNumber,
     taskType: "Handle Request",
-    request: caseNumber ? `Case Number: ${caseNumber}` : "",
-    poNumber: requestArea,
-    workingNumber: "",
+    request: requestArea,
+    poNumber,
+    workingNumber,
     factoryCode,
   });
 }
@@ -1018,13 +1041,14 @@ export function isSupportedTicketOwnerTaskType(taskOrType) {
     normalized.includes("provide feedback") ||
     normalized.includes("review main ticket resolution") ||
     normalized.includes("review sub-ticket resolution") ||
-    normalized.includes("handle request")
+    normalized.includes("handle request") ||
+    normalized.includes("proceed with request")
   );
 }
 
 export function requiresTicketOwnerDetailPage(taskOrType) {
-  // A/C/D all run through the Task Center request queue. No supported type is
-  // forced into My Inbox or an application detail page during a normal run.
+  // A/C/D/F are all collected through the Task Center request/OData queue.
+  // Keep this exported guard explicit so no supported type is routed to a child page.
   return false;
 }
 
@@ -1036,8 +1060,8 @@ export function planTicketOwnerTaskLookups(tasks, options = {}) {
   );
   const allCandidateTasks = sourceTasks.filter((task) => isSupportedTicketOwnerTaskType(task));
   const candidateTasks = allCandidateTasks.slice(0, maxTaskLookupCount);
-  const detailTasks = candidateTasks.filter((task) => requiresTicketOwnerDetailPage(task));
-  const requestTasks = candidateTasks.filter((task) => !requiresTicketOwnerDetailPage(task));
+  const detailTasks = [];
+  const requestTasks = [...candidateTasks];
   const unsupportedTasks = sourceTasks.filter((task) => !isSupportedTicketOwnerTaskType(task));
 
   return {
@@ -1064,7 +1088,7 @@ function isHandleRequestTask(taskOrType) {
 }
 
 function collectMissingRequiredFields(row) {
-  const requiredFields = row?.branchId === "D"
+  const requiredFields = row?.branchId === "D" || row?.branchId === "F"
     ? REQUIRED_OUTPUT_FIELDS.filter((field) => field !== "Working Number")
     : REQUIRED_OUTPUT_FIELDS;
   return requiredFields.filter((field) => !normalizeText(row?.[field]));

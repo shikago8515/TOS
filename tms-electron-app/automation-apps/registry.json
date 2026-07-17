@@ -1,15 +1,15 @@
 [
   {
     "id": "microsoft-login-n8n-demo",
-    "name": "Microsoft Login + n8n Demo",
+    "name": "Microsoft Login / SAP BTP",
     "provider": "Playwright",
     "category": "网页自动化",
-    "version": "1.0.0-beta.3.71",
+    "version": "1.0.0-beta.3.79",
     "appDir": "microsoft-login-n8n-demo",
     "entry": "bin/start.js",
     "includeNodeModules": true,
     "defaultPort": 3002,
-    "description": "原始 demo 执行器：上传 Excel 到 n8n 后，由本机可见浏览器执行 Microsoft Login / SAP BTP 自动化。"
+    "description": "前端直传 Excel 到本机执行器，由可见 Playwright 浏览器执行 Microsoft Login / SAP BTP 自动化。"
   },
   {
     "id": "playwright-console",

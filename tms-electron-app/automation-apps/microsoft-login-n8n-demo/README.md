@@ -1,48 +1,34 @@
-# Microsoft Login n8n Demo
+# Microsoft Login / SAP BTP Direct Executor
 
-This folder contains a dedicated Excel upload + n8n + Windows-visible Playwright demo for Microsoft login automation.
+The production path is fully machine-local and does not use n8n:
 
-Files:
+`TOS frontend -> launcher proxy (3210) -> local executor (3002) -> visible Playwright browser`
 
-- `demo-upload.html`
-  Local upload page for `.xlsx` or `.xls` files.
-- `n8n-webhook-microsoft-login-demo.json`
-  n8n workflow template.
-- `executor.config.json`
-  Non-secret runtime config for the Windows login executor.
-- `server.mjs`
-  Windows-visible Playwright login executor.
-- `start-ms-login-executor.ps1`
-  Starts the executor.
-- `stop-ms-login-executor.ps1`
-  Stops the executor.
+The directory name and app ID `microsoft-login-n8n-demo` are retained only for compatibility with released clients, run history, templates, and hot-update manifests.
 
-Workflow path:
+## Production flow
 
-- `http://127.0.0.1:5678/webhook/microsoft-login-excel-demo`
+1. Open `/#/web-automation/scenarios/microsoft-login-n8n` in TOS.
+2. Select an `.xlsx` or `.xls` workbook and start local direct execution.
+3. The frontend converts the workbook to base64 and posts it to the launcher proxy route ending in `/api/run-login-file`.
+4. The executor validates the request token, parses the workbook with `xlsx`, and reads `Case Number`, `PO`, and `Decision`.
+5. Playwright opens a visible Edge/Chromium window, completes Microsoft login, opens SAP BTP Task Center, and applies the PO decisions.
+6. The executor returns JSON and persists run artifacts and failed-row workbooks.
 
-Executor endpoints:
+## Endpoints
 
-- `GET http://127.0.0.1:3002/health`
-- `POST http://127.0.0.1:3002/run-login`
+- Launcher-proxied health: `GET http://127.0.0.1:3210/api/apps/microsoft-login-n8n-demo/proxy/api/health`
+- Launcher-proxied run: `POST http://127.0.0.1:3210/api/apps/microsoft-login-n8n-demo/proxy/api/run-login-file`
+- Direct executor health: `GET http://127.0.0.1:3002/api/health`
+- Direct executor run: `POST http://127.0.0.1:3002/api/run-login-file`
 
-Flow:
+## Files
 
-1. Upload an Excel file in `demo-upload.html`.
-2. The file is sent to the local n8n webhook.
-3. n8n extracts rows from Excel.
-4. n8n sends the rows to the Windows Playwright executor.
-5. The executor opens a visible Edge browser and performs Microsoft login.
+- `demo-upload.html`: standalone direct-upload diagnostic page.
+- `executor.config.json`: non-secret local executor configuration.
+- `server.mjs`: workbook parsing, Microsoft login, SAP BTP Task Center, and artifact handling.
+- `modules/sap-btp-login/`: direct workbook route registration.
+- `start-ms-login-executor.ps1` / `stop-ms-login-executor.ps1`: local executor lifecycle scripts.
+- `n8n-webhook-microsoft-login-demo.json`: legacy reference only; it is not part of the production click path.
 
-Notes:
-
-- Credentials are managed by the TOS backend database. The executor receives credentials per run and does not read or write `executor.secret.local.json`.
-- If n8n also runs directly on the same Windows host, keep the HTTP Request node pointed at `http://127.0.0.1:3002/run-login`.
-- If n8n runs inside Docker, change that node to `http://host.docker.internal:3002/run-login`.
-
-Current behavior:
-
-- The uploaded Excel rows are passed through and counted.
-- The executor currently focuses on logging in first.
-- After login is stable, the next step can be filling business forms with Excel row data inside the logged-in application.
-- If n8n is hosted on a remote server, the HTTP Request node in the workflow must point to a Windows agent address the server can actually reach.
+Credentials are managed by the TOS backend account profiles and are supplied to the executor per run. The legacy row endpoint `POST /api/run-login` remains available only for compatibility.

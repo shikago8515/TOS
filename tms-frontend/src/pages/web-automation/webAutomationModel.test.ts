@@ -48,4 +48,12 @@ describe('webAutomationModel', () => {
 
     expect(chromeEntries.map((entry) => entry.id)).toEqual(['ticket-owner-statistics'])
   })
+
+  it('describes the Microsoft / SAP workflow as a local direct execution path', () => {
+    const entry = webAutomationEntries.find((item) => item.id === 'microsoft-login-n8n')
+
+    expect(entry?.tags).toContain('本地直连')
+    expect(entry?.tags).not.toContain('n8n')
+    expect(entry?.webhookUrl).toBeUndefined()
+  })
 })

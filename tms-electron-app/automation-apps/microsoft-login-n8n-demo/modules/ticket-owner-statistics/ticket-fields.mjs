@@ -29,12 +29,17 @@ export const TASK_TYPE_BRANCHES = {
   handleRequest: {
     id: "D",
     title: "Handle Request",
-    description: "Handle Request: map Task Center BTP Ticket No to Case Number, output Case Number as Request, and map Request Area to PO Number without opening a detail page.",
+    description: "Handle Request: keep the normalized Case Number, map Request Area to Request, and collect the actual PO Number from the request data or PO table.",
+  },
+  proceedWithRequest: {
+    id: "F",
+    title: "Proceed with Request",
+    description: "Proceed with Request: collect Request, Case Number, PO Number, Factory, and Working Number through the same Task Center request/OData batch as A/C/D.",
   },
   unknown: {
     id: "UNKNOWN",
     title: "Unknown",
-    description: "Task Type was not recognized by the A/B/C/D ticket ownership rules.",
+    description: "Task Type was not recognized by the A/B/C/D/F ticket ownership rules.",
   },
 };
 
@@ -43,6 +48,7 @@ const KNOWN_TASK_TYPES = [
   "Review Main Ticket Resolution",
   "Review Sub-Ticket Resolution",
   "Handle Request",
+  "Proceed with Request",
 ];
 
 const KNOWN_REQUESTS = [
@@ -165,6 +171,10 @@ export function classifyTicketBranch(task, detail = {}) {
     return TASK_TYPE_BRANCHES.handleRequest;
   }
 
+  if (taskType.includes("proceed with request")) {
+    return TASK_TYPE_BRANCHES.proceedWithRequest;
+  }
+
   if (request.includes("additional support on wfm") && poNumber) {
     return TASK_TYPE_BRANCHES.releaseLookup;
   }
@@ -174,7 +184,7 @@ export function classifyTicketBranch(task, detail = {}) {
 
 export function resolveTicketOwnerRow(task, detail = {}) {
   const branch = classifyTicketBranch(task, detail);
-  const caseNumber = normalizeText(detail.caseNumber || task.caseNumber);
+  const caseNumber = normalizeCaseNumber(detail.caseNumber || task.caseNumber);
   const taskType = normalizeText(detail.taskType || task.taskType);
   const request = normalizeText(detail.request || task.request);
   const poNumber = normalizeText(detail.poNumber || task.poNumber);
@@ -190,7 +200,7 @@ export function resolveTicketOwnerRow(task, detail = {}) {
     "Case Number": caseNumber,
     "Task Type": taskType,
     "Request": request,
-    "PO Number": branch.id === "D" ? poNumber : normalizePoNumber(poNumber),
+    "PO Number": normalizePoNumber(poNumber),
     "Working Number": normalizeWorkingNumber(workingNumber),
     Factory: factory,
     Merch: merch,
@@ -198,6 +208,12 @@ export function resolveTicketOwnerRow(task, detail = {}) {
     branchTitle: branch.title,
     sourceNotes: branch.description,
   };
+}
+
+export function normalizeCaseNumber(value) {
+  const normalized = normalizeText(value).replace(/^Case Number\s*:\s*/i, "");
+  const match = normalized.match(CASE_NUMBER_REGEX);
+  return match?.[0] || normalized;
 }
 
 export function toTicketOwnerWorkbookRows(rows) {

@@ -67,7 +67,7 @@
       margin-bottom: 8px;
     }
 
-    input[type="text"], input[type="file"] {
+    input[type="text"], input[type="password"], input[type="file"] {
       width: 100%;
       border: 1px solid var(--line);
       border-radius: 12px;
@@ -143,18 +143,33 @@
 <body>
   <main class="page">
     <section class="hero">
-      <h1>Microsoft Login + n8n Excel Upload</h1>
+      <h1>Microsoft Login / SAP BTP Direct Excel Upload</h1>
       <p>
-        Upload an Excel file, send it to n8n, and let the Windows-visible
-        Playwright executor open Microsoft login automatically.
+        Send an Excel workbook directly to the machine-local executor and let
+        the visible Playwright browser complete the Microsoft and SAP BTP workflow.
       </p>
     </section>
 
     <section class="card">
       <div class="row">
         <div>
-          <label for="webhook-url">Webhook URL</label>
-          <input id="webhook-url" type="text" value="http://127.0.0.1:5678/webhook/microsoft-login-excel-demo">
+          <label for="executor-url">Executor URL</label>
+          <input id="executor-url" type="text" value="http://127.0.0.1:3002/api/run-login-file">
+        </div>
+
+        <div>
+          <label for="executor-token">Executor token</label>
+          <input id="executor-token" type="password" value="local-ms-login-5f1d3d6d4bda4b2db7d54c8ce8c71e91">
+        </div>
+
+        <div>
+          <label for="username">Microsoft username</label>
+          <input id="username" type="text" autocomplete="username">
+        </div>
+
+        <div>
+          <label for="password">Microsoft password</label>
+          <input id="password" type="password" autocomplete="current-password">
         </div>
 
         <div class="dropzone">
@@ -165,8 +180,8 @@
       </div>
 
       <div class="actions">
-        <button id="run-upload" class="btn-primary" type="button">Upload to n8n</button>
-        <button id="use-localhost" class="btn-secondary" type="button">Use local n8n webhook</button>
+        <button id="run-upload" class="btn-primary" type="button">Run local executor</button>
+        <button id="use-localhost" class="btn-secondary" type="button">Use local executor</button>
       </div>
     </section>
 
@@ -182,43 +197,67 @@
   </main>
 
   <script>
-    const DEFAULT_URL = "http://127.0.0.1:5678/webhook/microsoft-login-excel-demo";
+    const DEFAULT_URL = "http://127.0.0.1:3002/api/run-login-file";
     const statusBox = document.getElementById("status");
     const resultBox = document.getElementById("result-json");
     const fileInput = document.getElementById("file-input");
-    const webhookInput = document.getElementById("webhook-url");
+    const executorInput = document.getElementById("executor-url");
+    const tokenInput = document.getElementById("executor-token");
+    const usernameInput = document.getElementById("username");
+    const passwordInput = document.getElementById("password");
+
+    executorInput.value = window.localStorage.getItem("msLoginExecutorUrl") || DEFAULT_URL;
+    usernameInput.value = window.localStorage.getItem("msLoginUsername") || "";
 
     document.getElementById("use-localhost").addEventListener("click", () => {
-      webhookInput.value = DEFAULT_URL;
-      window.localStorage.setItem("msLoginWebhookUrl", DEFAULT_URL);
+      executorInput.value = DEFAULT_URL;
+      window.localStorage.setItem("msLoginExecutorUrl", DEFAULT_URL);
     });
 
     document.getElementById("run-upload").addEventListener("click", async () => {
       const file = fileInput.files[0];
-      const webhookUrl = webhookInput.value.trim();
+      const executorUrl = executorInput.value.trim();
+      const token = tokenInput.value.trim();
+      const username = usernameInput.value.trim();
+      const password = passwordInput.value;
 
       if (!file) {
         setStatus("Please choose an Excel file first.", true);
         return;
       }
 
-      if (!webhookUrl) {
-        setStatus("Webhook URL is required.", true);
+      if (!executorUrl) {
+        setStatus("Executor URL is required.", true);
         return;
       }
 
-      window.localStorage.setItem("msLoginWebhookUrl", webhookUrl);
+      if (!token || !username || !password) {
+        setStatus("Executor token, Microsoft username, and password are required.", true);
+        return;
+      }
 
-      const formData = new FormData();
-      formData.append("file", file);
+      window.localStorage.setItem("msLoginExecutorUrl", executorUrl);
+      window.localStorage.setItem("msLoginUsername", username);
 
-      setStatus("Uploading file to n8n and starting Microsoft login...", false);
+      setStatus("Sending the workbook directly to the local executor...", false);
       resultBox.textContent = "{}";
 
       try {
-        const response = await fetch(webhookUrl, {
+        const fileBase64 = await fileToBase64(file);
+        const response = await fetch(executorUrl, {
           method: "POST",
-          body: formData,
+          headers: {
+            "Content-Type": "application/json",
+            "X-Executor-Token": token,
+          },
+          body: JSON.stringify({
+            fileName: file.name,
+            fileBase64,
+            username,
+            password,
+            token,
+            headless: false,
+          }),
         });
 
         const text = await response.text();
@@ -236,9 +275,19 @@
           setStatus(json.message || "Login did not complete successfully.", true);
         }
       } catch (error) {
-        setStatus(`Upload failed: ${error.message}`, true);
+        setStatus(`Direct execution failed: ${error.message}`, true);
       }
     });
+
+    async function fileToBase64(file) {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const chunkSize = 0x8000;
+      let binary = "";
+      for (let index = 0; index < bytes.length; index += chunkSize) {
+        binary += String.fromCharCode(...bytes.subarray(index, index + chunkSize));
+      }
+      return window.btoa(binary);
+    }
 
     function setStatus(message, isError, isOk = false) {
       statusBox.textContent = message;

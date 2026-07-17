@@ -197,7 +197,7 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
     const detailTaskCenterTasks = (shouldCollectAllDetailTasks
       ? taskCenterTasks
       : routedDetailTasks)
-      .filter((task) => !isHandleRequestTask(task));
+      .filter((task) => !isHandleRequestTask(task) && !isProceedWithRequestTask(task));
     const detailFirstCollection = detailTaskCenterTasks.length > 0
       ? await collectTicketOwnerRowsFromDetailPages(page, detailTaskCenterTasks, {
         ...options,
@@ -239,7 +239,7 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
         detailFirst: detailFirstCollection,
         excelLookup: excelLookups?.summary || null,
         finalTaskCenterUrl: page.url(),
-        message: `已按 ticket 详情页 A/B/C/D 规则生成 ${detailFirstCollection.rows.length} 条 Ticket ownership 记录。`,
+        message: `已按 ticket 详情页 A/B/C/D/F 规则生成 ${detailFirstCollection.rows.length} 条 Ticket ownership 记录。`,
       };
     }
 
@@ -258,6 +258,7 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
         ?? (odataRows.length + odataFailedTickets.length))
         + (shouldCollectAllDetailTasks ? 0 : (detailFirstCollection?.attemptedTicketCount || 0));
       assertHandleRequestCoverage(taskCenterTasks, combinedRows, combinedFailedTickets);
+      assertProceedWithRequestCoverage(taskCenterTasks, combinedRows, combinedFailedTickets);
       await reportTicketOwnerProgress(page, options, {
         phase: "export",
         message: "正在生成 Excel",
@@ -287,7 +288,7 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
         excelLookup: excelLookups?.summary || null,
         finalTaskCenterUrl: page.url(),
         message: detailRows.length > 0
-          ? `已统一采集 A/C/D 三类工单并生成 ${combinedRows.length} 条 Ticket ownership 记录。`
+          ? `已统一采集 A/C/D/F 四类工单并生成 ${combinedRows.length} 条 Ticket ownership 记录。`
           : `已通过 Task Center + OData 请求生成 ${combinedRows.length} 条 Ticket ownership 记录。`,
       };
     }
@@ -341,7 +342,7 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
     while (rows.length < maxTicketCount && processedKeys.size < maxAttemptCount) {
       const visibleTasks = await collectVisibleTaskRows(page, maxAttemptCount * 2);
       const nextTask = visibleTasks.find((task) => {
-        if (!isTicketOwnerCandidate(task) || isHandleRequestTask(task)) {
+        if (!isTicketOwnerCandidate(task) || isHandleRequestTask(task) || isProceedWithRequestTask(task)) {
           return false;
         }
         return !processedKeys.has(buildTaskKey(task));
@@ -387,7 +388,7 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
         }
         await showTicketOwnerProgress(
           openInApp.appPage,
-          "正在采集 A/B/C/D 字段",
+          "正在采集 A/B/C/D/F 字段",
           estimateTicketProgress(rows.length, maxTicketCount) + 4
         );
         const detail = await readTicketDetail(openInApp.appPage, nextTask, timeoutMs, openInApp.detailFrame);
@@ -397,7 +398,7 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
         const missingRequiredFields = collectMissingRequiredOwnerFields(ownerRow);
 
         if (ownerRow.branchId === "UNKNOWN") {
-          throw new Error(`当前 ticket 不属于 A/B/C/D 四类：${summarizeTask(nextTask)}`);
+          throw new Error(`当前 ticket 不属于 A/B/C/D/F 类型：${summarizeTask(nextTask)}`);
         }
         if (missingRequiredFields.length > 0) {
           throw new Error(
@@ -560,6 +561,7 @@ function pickDiagnosticUiLinkTasks(tasks, maxLinks) {
     "review main ticket resolution",
     "review sub-ticket resolution",
     "handle request",
+    "proceed with request",
   ];
 
   for (const taskType of preferred) {
@@ -1301,7 +1303,7 @@ export function assertCandidateTaskCoverage(counts, tasks, lookup) {
   const candidateCount = normalizePositiveInteger(lookup?.candidateTaskCount, 0);
   if (candidateCount < Math.min(filteredCount, discoveredCount)) {
     throw new Error(
-      `Task Center 已读取 ${discoveredCount}/${filteredCount} 条，但只有 ${candidateCount} 条被识别为 A/C/D；` +
+      `Task Center 已读取 ${discoveredCount}/${filteredCount} 条，但只有 ${candidateCount} 条被识别为 A/C/D/F；` +
       "已停止导出，请检查任务类型映射。"
     );
   }
@@ -1322,6 +1324,27 @@ export function assertHandleRequestCoverage(tasks, rows, failedTickets = []) {
   if (exportedCount + failedCount < expectedCount || exportedCount < expectedCount) {
     throw new Error(
       `D 类 Handle Request 共 ${expectedCount} 条，但 Excel 只生成 ${exportedCount} 条` +
+      (failedCount > 0 ? `，另有 ${failedCount} 条失败` : "") +
+      "；已停止把不完整结果标记为成功。"
+    );
+  }
+  return true;
+}
+
+export function assertProceedWithRequestCoverage(tasks, rows, failedTickets = []) {
+  const expectedCount = (Array.isArray(tasks) ? tasks : []).filter((task) => isProceedWithRequestTask(task)).length;
+  if (expectedCount <= 0) {
+    return true;
+  }
+  const exportedCount = (Array.isArray(rows) ? rows : []).filter(
+    (row) => normalizeComparable(row?.["Task Type"]).includes("proceed with request")
+  ).length;
+  const failedCount = (Array.isArray(failedTickets) ? failedTickets : []).filter(
+    (item) => normalizeComparable(item?.taskType).includes("proceed with request")
+  ).length;
+  if (exportedCount + failedCount < expectedCount || exportedCount < expectedCount) {
+    throw new Error(
+      `F 类 Proceed with Request 共 ${expectedCount} 条，但 Excel 只生成 ${exportedCount} 条` +
       (failedCount > 0 ? `，另有 ${failedCount} 条失败` : "") +
       "；已停止把不完整结果标记为成功。"
     );
@@ -1402,7 +1425,9 @@ async function collectTicketOwnerRowsFromDetailPages(page, taskCenterTasks, opti
   const ticketResults = [];
   const failedTickets = [];
   const processedKeys = new Set();
-  const queue = buildDetailTaskQueue(taskCenterTasks, {
+  const requestOnlyFilteredTasks = (Array.isArray(taskCenterTasks) ? taskCenterTasks : [])
+    .filter((task) => !isProceedWithRequestTask(task));
+  const queue = buildDetailTaskQueue(requestOnlyFilteredTasks, {
     sampleAcrossBranches: options.sampleAcrossBranches === true,
   }).slice(0, maxAttemptCount);
   const plannedCount = Math.max(1, Math.min(maxTicketCount, queue.length || maxTicketCount));
@@ -1526,7 +1551,7 @@ async function processTicketOwnerDetailTask(taskCenterPage, task, options = {}) 
       openInApp.appPage,
       options,
       options.progressState,
-      "正在采集 A/B/C/D 字段",
+      "正在采集 A/B/C/D/F 字段",
       4
     );
 
@@ -1538,7 +1563,7 @@ async function processTicketOwnerDetailTask(taskCenterPage, task, options = {}) 
     const missingRequiredFields = collectMissingRequiredOwnerFields(ownerRow);
 
     if (ownerRow.branchId === "UNKNOWN") {
-      throw new Error(`当前 ticket 详情页不属于 A/B/C/D 四类：${summarizeTask(task)}`);
+      throw new Error(`当前 ticket 详情页不属于 A/B/C/D/F 类型：${summarizeTask(task)}`);
     }
     if (missingRequiredFields.length > 0) {
       throw new Error(
@@ -1601,10 +1626,14 @@ function buildDetailTaskQueue(taskCenterTasks, options = {}) {
     ["review main ticket resolution", []],
     ["review sub-ticket resolution", []],
     ["handle request", []],
+    ["proceed with request", []],
     ["other", []],
   ]);
   for (const task of candidates) {
-    const taskType = normalizeComparable(task.taskType || task.subject || "");
+    const taskType = [task.taskType, task.subject, task.text]
+      .map(normalizeComparable)
+      .filter(Boolean)
+      .join(" ");
     const key = taskType.includes("provide feedback")
       ? "provide feedback"
       : taskType.includes("review main ticket resolution")
@@ -1613,7 +1642,9 @@ function buildDetailTaskQueue(taskCenterTasks, options = {}) {
           ? "review sub-ticket resolution"
           : taskType.includes("handle request")
             ? "handle request"
-            : "other";
+            : taskType.includes("proceed with request")
+              ? "proceed with request"
+              : "other";
     buckets.get(key).push(task);
   }
 
@@ -1767,12 +1798,20 @@ function extractTaskTypeFromTaskCell(value) {
   if (normalized.includes("handle request")) {
     return "Handle Request";
   }
+  if (normalized.includes("proceed with request")) {
+    return "Proceed with Request";
+  }
   return "";
 }
 
 function isHandleRequestTask(task) {
   return [task?.taskType, task?.text, task?.subject]
     .some((value) => normalizeComparable(value).includes("handle request"));
+}
+
+function isProceedWithRequestTask(task) {
+  return [task?.taskType, task?.text, task?.subject]
+    .some((value) => normalizeComparable(value).includes("proceed with request"));
 }
 
 export function isTicketOwnerCandidate(task) {
@@ -1787,7 +1826,8 @@ export function isTicketOwnerCandidate(task) {
     taskType.includes("provide feedback") ||
     taskType.includes("review main ticket resolution") ||
     taskType.includes("review sub-ticket resolution") ||
-    isHandleRequestTask(task)
+    isHandleRequestTask(task) ||
+    isProceedWithRequestTask(task)
   );
 }
 
@@ -1966,7 +2006,7 @@ async function findTicketBusinessFrame(page) {
         return false;
       }
 
-      const hasProvideFeedbackObjectPage = Boolean(document.getElementById("__component1---ObjectPage"))
+      const hasRequestObjectPage = Boolean(document.getElementById("__component1---ObjectPage"))
         && /Provide Feedback|PO Information|Working No#|BTP Ticket Number/i.test(bodyText);
       const hasReviewTicketPoDetails = Boolean(
         document.querySelector("[id*='smartTable.PODetails'], [id*='section.PODetails']")
@@ -1980,7 +2020,7 @@ async function findTicketBusinessFrame(page) {
         && Boolean(handleRequestHeader)
         && Boolean(handleRequestArea);
 
-      return hasProvideFeedbackObjectPage || hasReviewTicketPoDetails || hasHandleRequestObjectPage;
+      return hasRequestObjectPage || hasReviewTicketPoDetails || hasHandleRequestObjectPage;
     }).catch((error) => {
       if (isTicketOwnerBrowserInterruption(error, page)) {
         throw error;
@@ -2236,6 +2276,12 @@ export async function extractTicketFieldsFromBusinessFrame(target, task) {
       "RequestArea",
     ]) || readDomTextById("__xmlview3--smartfield.requestArea-text")
       || firstTextByIdSuffix(document, "--smartfield.requestArea-text");
+    const handleRequestPoNumber = [
+      readDomTextById("__field0-__clone41-text"),
+      ...[...document.querySelectorAll(
+        ".sapUiTableCellInner [id^='__field0-'][id$='-text'], .sapUiTableCellInner .sapUiCompSmartFieldValue"
+      )].map((element) => textOf(element)),
+    ].map((value) => firstPo(value)).find(Boolean) || "";
     if (/\bHandle Request\b/i.test(handleRequestTaskType) && (handleRequestHeaderText || handleRequestArea)) {
       const caseNumber = handleRequestHeaderText.match(/\bCase Number\s*:\s*([A-Z0-9-]+)/i)?.[1]
         || handleRequestHeaderText.match(/\b(?:GTS\d{4,}(?:-\d+)?|\d{7,9})\b/i)?.[0]
@@ -2245,8 +2291,8 @@ export async function extractTicketFieldsFromBusinessFrame(target, task) {
         fields: {
           caseNumber,
           taskType: "Handle Request",
-          request: handleRequestHeaderText,
-          poNumber: handleRequestArea,
+          request: handleRequestArea,
+          poNumber: handleRequestPoNumber,
           workingNumber: "",
           factoryCode: "",
         },
@@ -2256,6 +2302,8 @@ export async function extractTicketFieldsFromBusinessFrame(target, task) {
 
     if (objectPage) {
       const objectText = textOf(objectPage);
+      const objectPageTaskType = readDomTextById("__title0-inner")
+        || (objectText.includes("Provide Feedback") ? "Provide Feedback" : "");
       const requestContext = window.sap?.ui?.getCore?.()
         ?.byId?.("__component1---ObjectPage--btpTicketNumberSmartField")
         ?.getBindingContext?.()
@@ -2267,8 +2315,7 @@ export async function extractTicketFieldsFromBusinessFrame(target, task) {
           caseNumber: readControlValue("__component1---ObjectPage--btpTicketNumberSmartField", [
             "BTPTicketNumber",
           ]),
-          taskType: readDomTextById("__title0-inner")
-            || (objectText.includes("Provide Feedback") ? "Provide Feedback" : ""),
+          taskType: objectPageTaskType,
           request: readDomTextById("__component1---ObjectPage--titleExpandedHeading-inner")
             || readDomTextById("__component1---ObjectPage--titleSnappedHeading-inner")
             || requestTypeLabels[requestTypeCode]

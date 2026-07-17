@@ -207,7 +207,7 @@ test('ticket owner stops automatic refresh after the configured retry limit', as
   assert.equal(fixture.events.filter((event) => event === 'goto').length, 1)
 })
 
-test('ticket owner adds Handle Request as D without changing A or C classification', async () => {
+test('ticket owner adds Handle Request as D and Proceed with Request as F without changing A or C', async () => {
   const {
     classifyTicketBranch,
     extractTaskInfoFromText,
@@ -222,10 +222,12 @@ test('ticket owner adds Handle Request as D without changing A or C classificati
   assert.equal(classifyTicketBranch({ taskType: 'Provide Feedback' }).id, 'A')
   assert.equal(classifyTicketBranch({ taskType: 'Review Sub-Ticket Resolution' }).id, 'C')
   assert.equal(classifyTicketBranch({ taskType: 'Handle Request' }).id, 'D')
+  assert.equal(classifyTicketBranch({ taskType: 'Proceed with Request' }).id, 'F')
   assert.equal(isTicketOwnerCandidate({ taskType: 'Provide Feedback' }), true)
   assert.equal(isTicketOwnerCandidate({ taskType: 'Review Sub-Ticket Resolution' }), true)
   assert.equal(isTicketOwnerCandidate({ taskType: 'Handle Request' }), true)
   assert.equal(isTicketOwnerCandidate({ taskType: 'Workflow Task', subject: 'Handle Request' }), true)
+  assert.equal(isTicketOwnerCandidate({ taskType: 'Proceed with Request' }), true)
   assert.equal(isTicketOwnerCandidate({ taskType: 'Initiate Cancellation Request' }), false)
 
   const taskInfo = extractTaskInfoFromText('Handle Request Case Number: GTS86696-4')
@@ -235,15 +237,15 @@ test('ticket owner adds Handle Request as D without changing A or C classificati
   const row = resolveTicketOwnerRow({}, {
     caseNumber: 'GTS86696-4',
     taskType: 'Handle Request',
-    request: 'Case Number: GTS86696-4',
-    poNumber: 'Bulk - PO Adjustments',
+    request: 'Bulk - PO Adjustments',
+    poNumber: '0903206315',
   })
   assert.equal(row.branchId, 'D')
-  assert.equal(row.Request, 'Case Number: GTS86696-4')
-  assert.equal(row['PO Number'], 'Bulk - PO Adjustments')
+  assert.equal(row.Request, 'Bulk - PO Adjustments')
+  assert.equal(row['PO Number'], '0903206315')
 })
 
-test('ticket owner plans A C D as one request batch without routing D to a detail page', async () => {
+test('ticket owner plans A C D F as one request batch without routing D or F to a detail page', async () => {
   const {
     isSupportedTicketOwnerTaskType,
     planTicketOwnerTaskLookups,
@@ -255,6 +257,7 @@ test('ticket owner plans A C D as one request batch without routing D to a detai
     { taskType: 'Provide Feedback', caseNumber: '10713846' },
     { taskType: 'Review Sub-Ticket Resolution', caseNumber: 'GTS86784-8' },
     { taskType: 'Workflow Task', subject: 'GTS86696-3 - Handle Request', caseNumber: 'GTS86696-3' },
+    { taskType: 'Proceed with Request', caseNumber: '10710998' },
     { taskType: 'Initiate Cancellation Request', caseNumber: 'GTS00000-1' },
   ]
 
@@ -264,16 +267,20 @@ test('ticket owner plans A C D as one request batch without routing D to a detai
     '10713846',
     'GTS86784-8',
     'GTS86696-3',
+    '10710998',
   ])
   assert.deepEqual(plan.requestTasks.map((task) => task.caseNumber), [
     '10713846',
     'GTS86784-8',
     'GTS86696-3',
+    '10710998',
   ])
   assert.deepEqual(plan.detailTasks, [])
   assert.deepEqual(plan.unsupportedTasks.map((task) => task.caseNumber), ['GTS00000-1'])
   assert.equal(isSupportedTicketOwnerTaskType('Handle Request'), true)
+  assert.equal(isSupportedTicketOwnerTaskType('Proceed with Request'), true)
   assert.equal(requiresTicketOwnerDetailPage('Handle Request'), false)
+  assert.equal(requiresTicketOwnerDetailPage('Proceed with Request'), false)
   assert.equal(requiresTicketOwnerDetailPage('Provide Feedback'), false)
 })
 
@@ -538,17 +545,19 @@ test('ticket owner replays list pages inside the authenticated Task Center origi
   assert.equal(browserFetchCount, 1)
 })
 
-test('ticket owner refuses to export partial filtered results or missing D rows', async () => {
+test('ticket owner refuses to export partial filtered results or missing D/F rows', async () => {
   const {
     assertCandidateTaskCoverage,
     assertFilteredTaskCoverage,
     assertHandleRequestCoverage,
+    assertProceedWithRequestCoverage,
   } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
   )
   const tasks = [
     { taskType: 'Provide Feedback', caseNumber: '10713846' },
     { taskType: 'Handle Request', caseNumber: 'GTS86696-3' },
+    { taskType: 'Proceed with Request', caseNumber: '10710998' },
   ]
 
   assert.throws(
@@ -567,6 +576,14 @@ test('ticket owner refuses to export partial filtered results or missing D rows'
     { 'Task Type': 'Provide Feedback' },
     { 'Task Type': 'Handle Request' },
   ]), true)
+  assert.throws(
+    () => assertProceedWithRequestCoverage(tasks, [{ 'Task Type': 'Handle Request' }]),
+    /Proceed with Request.*1.*0/
+  )
+  assert.equal(assertProceedWithRequestCoverage(tasks, [
+    { 'Task Type': 'Handle Request' },
+    { 'Task Type': 'Proceed with Request' },
+  ]), true)
 })
 
 test('Handle Request builds the D row directly from the Task Center request payload', async () => {
@@ -581,6 +598,8 @@ test('Handle Request builds the D row directly from the Task Center request payl
     namedCustomAttributes: {
       'BTP Ticket No': 'GTS86696-3',
       'Request Area': 'Bulk - PO Adjustments',
+      'S4 PO No': '0903206315',
+      'Working Number': 'RC2704OW016A',
       'Factory Code': '3LP001',
     },
   })
@@ -588,9 +607,9 @@ test('Handle Request builds the D row directly from the Task Center request payl
   assert.equal(row.branchId, 'D')
   assert.equal(row['Case Number'], 'GTS86696-3')
   assert.equal(row['Task Type'], 'Handle Request')
-  assert.equal(row.Request, 'Case Number: GTS86696-3')
-  assert.equal(row['PO Number'], 'Bulk - PO Adjustments')
-  assert.equal(row['Working Number'], '')
+  assert.equal(row.Request, 'Bulk - PO Adjustments')
+  assert.equal(row['PO Number'], '0903206315')
+  assert.equal(row['Working Number'], 'RC2704OW016A')
   assert.equal(row.Factory, '3LP001')
 })
 
@@ -644,6 +663,40 @@ test('Factory Price maps Merch by Working Number only', async () => {
   assert.equal(notEnriched.Merch, '')
 })
 
+test('Release lookup fills both Factory and Working Number by PO Number', async () => {
+  const {
+    buildTicketOwnerExcelLookups,
+    enrichTicketOwnerRowWithExcelLookups,
+  } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'excel-lookups.mjs')).href
+  )
+  const releaseRows = [
+    ['PO Number', 'Factory', 'Working Number'],
+    ['0903209383', '3LP001', 'RC2704OW016A'],
+  ]
+  const xlsx = {
+    read: () => ({
+      SheetNames: ['Release'],
+      Sheets: { Release: releaseRows },
+    }),
+    utils: {
+      sheet_to_json: (sheet) => sheet,
+    },
+  }
+  const lookups = buildTicketOwnerExcelLookups(xlsx, {
+    releaseLookupFileName: 'Release.xlsx',
+    releaseLookupFileBase64: Buffer.from('release-fixture').toString('base64'),
+  })
+
+  const enriched = enrichTicketOwnerRowWithExcelLookups({
+    'PO Number': '0903209383',
+    'Working Number': '',
+    Factory: '',
+  }, lookups)
+  assert.equal(enriched.Factory, '3LP001')
+  assert.equal(enriched['Working Number'], 'RC2704OW016A')
+})
+
 test('ticket owner merges A C D into one result set and reports D detail progress safely', async () => {
   const {
     mergeTicketOwnerRows,
@@ -687,10 +740,10 @@ test('ticket owner merges A C D into one result set and reports D detail progres
     successCount: 2,
     attemptedCount: 3,
     active: new Map([['d', 'GTS86696-3']]),
-  }, '正在采集 A/B/C/D 字段', 4)
+  }, '正在采集 A/B/C/D/F 字段', 4)
 
   assert.equal(reportedProgress.phase, 'detail-pages')
-  assert.equal(reportedProgress.message, '正在采集 A/B/C/D 字段')
+  assert.equal(reportedProgress.message, '正在采集 A/B/C/D/F 字段')
   assert.deepEqual(reportedProgress.currentTickets, ['GTS86696-3'])
 })
 
@@ -702,6 +755,7 @@ test('Handle Request reads the supplied SAPUI5 page positions', async () => {
     ['__title0-inner', fakeTextElement('Handle Request')],
     ['__xmlview3--header-innerTitle', fakeTextElement('Case Number: GTS86696-4')],
     ['__xmlview3--smartfield.requestArea-text', fakeTextElement('Bulk - PO Adjustments')],
+    ['__field0-__clone41-text', fakeTextElement('0903206315')],
   ])
   const target = {
     evaluate: async (callback) => {
@@ -710,6 +764,7 @@ test('Handle Request reads the supplied SAPUI5 page positions', async () => {
       global.document = {
         getElementById: (id) => elements.get(id) || null,
         querySelector: () => null,
+        querySelectorAll: () => [],
       }
       global.window = {}
       try {
@@ -727,9 +782,9 @@ test('Handle Request reads the supplied SAPUI5 page positions', async () => {
 
   assert.equal(detail.kind, 'handle-request-object-page')
   assert.equal(detail.fields.taskType, 'Handle Request')
-  assert.equal(detail.fields.request, 'Case Number: GTS86696-4')
+  assert.equal(detail.fields.request, 'Bulk - PO Adjustments')
   assert.equal(detail.fields.caseNumber, 'GTS86696-4')
-  assert.equal(detail.fields.poNumber, 'Bulk - PO Adjustments')
+  assert.equal(detail.fields.poNumber, '0903206315')
 })
 
 test('closed browser targets are recognized for authenticated session recovery', async () => {

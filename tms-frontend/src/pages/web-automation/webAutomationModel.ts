@@ -11,7 +11,7 @@ export interface WebAutomationEntry {
   appId: string
   executorBaseUrl: string
   localExecutorToken: string
-  webhookUrl: string
+  webhookUrl?: string
   directRunPath?: string
   requiresExcel?: boolean
   routePath: string
@@ -34,9 +34,8 @@ export const webAutomationEntries: WebAutomationEntry[] = [
     appId: 'microsoft-login-n8n-demo',
     executorBaseUrl: buildAutomationProxyBaseUrl('microsoft-login-n8n-demo'),
     localExecutorToken: 'local-ms-login-5f1d3d6d4bda4b2db7d54c8ce8c71e91',
-    webhookUrl: 'http://127.0.0.1:5678/webhook/microsoft-login-excel-demo',
     routePath: '/web-automation/scenarios/microsoft-login-n8n',
-    tags: ['Excel', 'n8n', 'Playwright'],
+    tags: ['Excel', '本地直连', 'Playwright'],
     status: 'online',
   },
   {
@@ -47,7 +46,6 @@ export const webAutomationEntries: WebAutomationEntry[] = [
     appId: 'microsoft-login-n8n-demo',
     executorBaseUrl: buildAutomationProxyBaseUrl('microsoft-login-n8n-demo'),
     localExecutorToken: 'local-ms-login-5f1d3d6d4bda4b2db7d54c8ce8c71e91',
-    webhookUrl: 'http://127.0.0.1:5678/webhook/microsoft-login-excel-demo',
     directRunPath: '/api/run-ticket-owner-statistics',
     requiresExcel: false,
     routePath: '/web-automation/scenarios/ticket-owner-statistics',

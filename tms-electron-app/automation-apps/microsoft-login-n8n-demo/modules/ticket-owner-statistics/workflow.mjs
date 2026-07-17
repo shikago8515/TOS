@@ -170,6 +170,7 @@ function buildSimulatedTicketOwnerStatistics(body, excelLookups) {
       "Review Main Ticket Resolution",
       "Review Sub-Ticket Resolution",
       "Handle Request",
+      "Proceed with Request",
     ],
     rows,
     ticketResults,
@@ -206,8 +207,16 @@ function defaultSimulatedRows() {
     {
       caseNumber: "GTS86696-4",
       taskType: "Handle Request",
-      request: "Case Number: GTS86696-4",
-      poNumber: "Bulk - PO Adjustments",
+      request: "Bulk - PO Adjustments",
+      poNumber: "0903206315",
+    },
+    {
+      caseNumber: "10710998",
+      taskType: "Proceed with Request",
+      request: "Transport Mode Change",
+      poNumber: "0903209880",
+      workingNumber: "RC2703OM001",
+      factoryCode: "1L8006",
     },
   ];
 }
