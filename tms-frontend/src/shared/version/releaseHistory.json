@@ -20,16 +20,6 @@
     "description": "以北京 3.76 热补丁为必须保留的最新来源，与当前 Git 和本机源码逐文件合并；保留 Proceed with Request（F 类）采集、Handle Request 的真实 PO/Request 映射、Release/Unrelease 对 Factory 与 Working Number 的补全，并将 Excel 上传链路统一为前端直连本机 Playwright 执行器。合并版直接发布为 4.0，同步本机、两台服务器与 Git。"
   },
   {
-    "recordKey": "frontend-v1.0.0-beta.3.61-automation-account-alignment",
-    "version": "1.0.0-beta.3.61",
-    "releaseDate": "2026-07-16",
-    "category": "fixed",
-    "pageName": "网页自动化",
-    "pagePath": "/web-automation",
-    "title": "所有自动化账号框恢复水平对齐",
-    "description": "共享账号组件新增密码保存状态后，账号选择框不再被状态行顶高；选择框与新增、编辑、模板下载等操作按钮保持同一水平线，窄屏仍按上下结构排列。所有使用账号档案的网页自动化模块统一生效。"
-  },
-  {
     "recordKey": "tc-inv-v1.0.0-beta.3.78-pdf-invoice-number-correction",
     "version": "1.0.0-beta.3.78",
     "releaseDate": "2026-07-16",
