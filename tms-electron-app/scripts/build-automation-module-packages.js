@@ -32,7 +32,7 @@ const requiredHelperVersionOverride = String(
   || process.env.TOS_AUTOMATION_MODULE_REQUIRED_HELPER_VERSION
   || '',
 ).trim()
-const zipCompressionLevel = normalizeZipCompressionLevel(
+normalizeZipCompressionLevel(
   options.compressionLevel
   || process.env.TOS_AUTOMATION_MODULE_COMPRESSION_LEVEL
   || '',
@@ -91,13 +91,20 @@ function buildAutomationModulePackage(app) {
   const zipPath = path.join(outputRoot, filename)
   const stagingRoot = path.join(outputRoot, `.staging-${appId}`)
 
-  fs.rmSync(stagingRoot, { recursive: true, force: true })
-  fs.mkdirSync(stagingRoot, { recursive: true })
-  copyFiltered(sourceDir, stagingRoot, {
+  const copyOptions = {
     includeNodeModules: Boolean(app.includeNodeModules),
-  })
-  createZipFromDirectory(stagingRoot, zipPath)
-  fs.rmSync(stagingRoot, { recursive: true, force: true })
+  }
+  if (process.platform === 'win32') {
+    // Archive the stable source tree directly. Copying thousands of dependency files first
+    // can trigger endpoint-security file locks, and PowerShell compression can be terminated.
+    createZipFromDirectory(sourceDir, zipPath, copyOptions)
+  } else {
+    fs.rmSync(stagingRoot, { recursive: true, force: true })
+    fs.mkdirSync(stagingRoot, { recursive: true })
+    copyFiltered(sourceDir, stagingRoot, copyOptions)
+    createZipFromDirectory(stagingRoot, zipPath)
+    fs.rmSync(stagingRoot, { recursive: true, force: true })
+  }
 
   const stat = fs.statSync(zipPath)
   return {
@@ -234,28 +241,31 @@ function readFrontendAutomationEntries(modelPath) {
   return entries
 }
 
-function createZipFromDirectory(sourceDir, zipPath) {
+function createZipFromDirectory(sourceDir, zipPath, copyOptions = {}) {
   fs.rmSync(zipPath, { force: true })
 
   if (process.platform === 'win32') {
-    const result = spawnSync(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-Command',
-        '& { param($sourceDir, $zipPath, $compressionLevel) $args = @{}; if ($compressionLevel) { $args.CompressionLevel = $compressionLevel }; Compress-Archive -Path (Join-Path $sourceDir "*") -DestinationPath $zipPath -Force @args }',
-        sourceDir,
-        zipPath,
-        zipCompressionLevel,
-      ],
-      { encoding: 'utf8' },
-    )
-    if (result.status !== 0) {
-      throw new Error(`Compress-Archive failed: ${result.stderr || result.stdout}`)
+    const archiveEntries = fs.readdirSync(sourceDir, { withFileTypes: true })
+      .filter((item) => !shouldSkipItem(item.name, item.isDirectory(), copyOptions))
+      .map((item) => item.name)
+    const excludeArgs = createTarExcludePatterns(copyOptions)
+      .map((pattern) => `--exclude=${pattern}`)
+    let result = null
+    for (let attempt = 1; attempt <= 6; attempt += 1) {
+      fs.rmSync(zipPath, { force: true })
+      result = spawnSync(
+        'tar.exe',
+        ['-a', '-c', '-f', zipPath, '-C', sourceDir, ...excludeArgs, ...archiveEntries],
+        { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true },
+      )
+      if (result.status === 0 && fs.existsSync(zipPath)) {
+        return
+      }
+      if (attempt < 6) {
+        sleepSync(5000 * attempt)
+      }
     }
-    return
+    throw new Error(`tar.exe zip failed: ${result?.error || result?.stderr || result?.stdout || 'unknown error'}`)
   }
 
   const result = spawnSync('zip', ['-qr', zipPath, '.'], {
@@ -265,6 +275,38 @@ function createZipFromDirectory(sourceDir, zipPath) {
   if (result.status !== 0) {
     throw new Error(`zip failed: ${result.stderr || result.stdout}`)
   }
+}
+
+function createTarExcludePatterns(copyOptions = {}) {
+  const directoryNames = [
+    '.pnpm',
+    'uploads',
+    'runs',
+    'run-artifacts',
+    'playwright-user-data',
+    '__pycache__',
+    '.git',
+  ]
+  if (!copyOptions.includeNodeModules) {
+    directoryNames.unshift('node_modules')
+  }
+  return [
+    ...directoryNames.flatMap((name) => [name, `*/${name}`, `*/${name}/*`]),
+    '*.log',
+    '*.xlsx',
+    '*.xls',
+    '*.csv',
+    '*.local.json',
+    '*.secret.local.json',
+    '*.stdout.json',
+    '*.stderr.json',
+    'executor.secret*',
+    'temp-*',
+  ]
+}
+
+function sleepSync(milliseconds) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds)
 }
 
 function sha256File(filePath) {

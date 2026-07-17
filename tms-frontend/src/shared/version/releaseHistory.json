@@ -1,5 +1,25 @@
 [
   {
+    "recordKey": "microsoft-v1.0.0-beta.4.2-po-decision-verified-batches",
+    "version": "1.0.0-beta.4.2",
+    "releaseDate": "2026-07-17",
+    "category": "fixed",
+    "pageName": "Microsoft Login / SAP BTP",
+    "pagePath": "/web-automation/scenarios/microsoft-login-n8n",
+    "title": "PO Decision 十项批处理与完整回读验证",
+    "description": "按 SAP 当前视口把 PO 划分为每批最多 10 项，末批按实际数量处理；每项只有在真实 Decision 控件回显 Accept 或 Reject 后才记为完成，失败项按上限重试且不重复点击已验证项。保存前扫描完整表格，保存后再次逐项回读，发现遗漏会重新处理；同时修复重复进度卡、批次卡住和首批 9/10 等问题。结果只输出简洁 Excel，按北京时间日期-Case Number-结果.xlsx 命名，零失败时不生成失败表。"
+  },
+  {
+    "recordKey": "automation-module-packager-v1.0.0-beta.4.2-windows-tar",
+    "version": "1.0.0-beta.4.2",
+    "releaseDate": "2026-07-17",
+    "category": "improved",
+    "pageName": "网页自动化小助手",
+    "pagePath": "/settings",
+    "title": "Windows 热更新包改用稳定源码直归档",
+    "description": "自动化模块打包不再调用 PowerShell Compress-Archive，也不再先复制数千个依赖文件到暂存目录；Windows 改用系统 tar.exe 从稳定源码树直接生成标准 ZIP，保留运行产物与本机敏感文件排除规则，并对短暂文件锁执行有上限重试。新增回归测试，防止后续恢复到会被安全策略终止或因文件锁卡住的旧链路。"
+  },
+  {
     "recordKey": "helper-v1.0.0-beta.4.0-complete-source-unification",
     "version": "1.0.0-beta.4.0",
     "releaseDate": "2026-07-17",

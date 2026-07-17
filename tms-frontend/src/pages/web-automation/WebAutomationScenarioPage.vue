@@ -312,11 +312,11 @@
             </div>
 
             <!-- Artifact Downloads -->
-            <div v-if="(isShippingScenario || isTicketOwnerStatisticsScenario) && shippingArtifactLinks?.resultExcelUrl" class="sa-card__ft sa-artifacts" style="border-top: 1px solid #f1f5f9; padding-top: 16px;">
+            <div v-if="(isShippingScenario || isTicketOwnerStatisticsScenario || isSapPoDecisionScenario) && shippingArtifactLinks?.resultExcelUrl" class="sa-card__ft sa-artifacts" style="border-top: 1px solid #f1f5f9; padding-top: 16px;">
               <button class="sa-btn sa-btn--pri" @click="downloadShippingArtifact(shippingArtifactLinks.resultExcelUrl, artifactResultExcelDownloadName)">
                 <AppIcon name="download" />{{ text(artifactResultExcelLabel) }}
               </button>
-              <button v-if="shippingArtifactLinks.failedPoExcelUrl && shippingArtifactLinks.failedRowCount > 0" class="sa-btn" @click="downloadShippingArtifact(shippingArtifactLinks.failedPoExcelUrl, 'shipping-last-failed-po-rows.xlsx')">
+              <button v-if="shippingArtifactLinks.failedPoExcelUrl && shippingArtifactLinks.failedRowCount > 0" class="sa-btn" @click="downloadShippingArtifact(shippingArtifactLinks.failedPoExcelUrl, artifactFailedExcelDownloadName)">
                 <AppIcon name="download" />{{ text('失败明细') }}
               </button>
             </div>
@@ -505,7 +505,7 @@ const ticketOwnerCurrentTickets = computed(() => {
 })
 let ticketOwnerProgressTimer: number | null = null
 let activeRunStateTimer: number | null = null
-type SAL = { resultExcelUrl: string; resultJsonUrl?: string; failedPoExcelUrl?: string; failedPoJsonUrl?: string; failedRowCount: number }
+type SAL = { resultExcelUrl: string; resultJsonUrl?: string; failedPoExcelUrl?: string; failedPoJsonUrl?: string; failedRowCount: number; resultFileName?: string; failedFileName?: string }
 const shippingArtifactLinks = ref<SAL | null>(null)
 const autoDownloadedArtifactKey = ref('')
 
@@ -536,7 +536,12 @@ const directScenarioTitle = computed(() => isInfornexusAutoAddScenario.value ? '
 const directScenarioExcelHint = computed(() => isInfornexusAutoAddScenario.value ? '请把 10 位 ID 放在第二列' : '请包含 PO No 列')
 const directScenarioRunLabel = computed(() => isInfornexusAutoAddScenario.value ? '上传 Excel 并执行' : '上传万代 Excel 并执行 Shipping')
 const artifactResultExcelLabel = computed(() => isTicketOwnerStatisticsScenario.value ? '下载 Ticket ownership Excel' : '下载结果 Excel')
-const artifactResultExcelDownloadName = computed(() => isTicketOwnerStatisticsScenario.value ? 'Ticket ownership.xlsx' : 'shipping-last-result.xlsx')
+const artifactResultExcelDownloadName = computed(() => {
+  if (isTicketOwnerStatisticsScenario.value) return 'Ticket ownership.xlsx'
+  if (isSapPoDecisionScenario.value) return shippingArtifactLinks.value?.resultFileName || 'SAP-BTP-PO-Decision-结果.xlsx'
+  return 'shipping-last-result.xlsx'
+})
+const artifactFailedExcelDownloadName = computed(() => shippingArtifactLinks.value?.failedFileName || (isSapPoDecisionScenario.value ? 'SAP-BTP-PO-Decision-失败数据.xlsx' : 'shipping-last-failed-po-rows.xlsx'))
 const healthRaw = computed(() => executorHealth.value ? JSON.stringify(executorHealth.value, null, 2) : '{}')
 const executorStatusLabel = computed(() => { if (activeApp.value) { const l = text(getAutomationAppStatusLabel(activeApp.value)); if (executorHealth.value?.ok) { const c = Number(executorHealth.value.activeRunCount || 0); return c > 0 ? `${l} / ${c} ${text('个任务')}` : `${l} / ${text('就绪')}` }; if (activeApp.value.running) return `${l} / ${text('未连通')}`; return l }; return executorHealth.value?.ok ? text('就绪') : text('未启动') })
 const inlineStatusClass = computed(() => { if (sending.value || ticketOwnerPostProcessRunning.value) return 'pg-status--info'; if (lastResult.value?.ok) return 'pg-status--ok'; if (lastResult.value && !lastResult.value.ok) return 'pg-status--err'; return '' })
@@ -1029,6 +1034,15 @@ async function finishBackendRunRecord(r: AutomationRunRecord | null, ok: boolean
 async function collectResultFiles(p: Record<string, any> | null): Promise<AutomationRunFileInput[]> {
   const u = p?.artifacts?.downloadUrls
   if (!u || typeof u !== 'object') return []
+  if (isSapPoDecisionScenario.value) {
+    const resultFileName = String(p?.artifacts?.resultFileName || 'SAP-BTP-PO-Decision-结果.xlsx')
+    const failedFileName = String(p?.artifacts?.failedRowsFileName || 'SAP-BTP-PO-Decision-失败数据.xlsx')
+    const files = [
+      bfi(u.resultExcelUrl, 'result_excel', resultFileName),
+      bfi(u.failedRowsExcelUrl, 'failed_rows_excel', failedFileName),
+    ].filter((x): x is AutomationRunFileInput => Boolean(x))
+    return Promise.all(files.map(attachArtifactContent))
+  }
   const resultExcelName = isTicketOwnerStatisticsScenario.value ? 'Ticket ownership.xlsx' : 'shipping-last-result.xlsx'
   const resultJsonName = isTicketOwnerStatisticsScenario.value ? 'ticket-ownership-result.json' : 'shipping-last-result.json'
   const files = [
@@ -1036,9 +1050,6 @@ async function collectResultFiles(p: Record<string, any> | null): Promise<Automa
     bfi(u.resultJsonUrl, 'result_json', resultJsonName),
     bfi(u.failedPoExcelUrl, 'failed_rows_excel', 'shipping-last-failed-po-rows.xlsx'),
     bfi(u.failedPoJsonUrl, 'failed_rows_json', 'shipping-last-failed-po-rows.json'),
-    bfi(u.failedRowsExcelUrl, 'failed_rows_excel', 'SAP-BTP-PO-Decision-失败数据.xlsx'),
-    bfi(u.failedRowsJsonUrl, 'failed_rows_json', 'SAP-BTP-PO-Decision-失败明细.json'),
-    bfi(u.failedRowsCsvUrl, 'failed_rows_csv', 'SAP-BTP-PO-Decision-失败明细.csv'),
   ].filter((x): x is AutomationRunFileInput => Boolean(x))
   return Promise.all(files.map(attachArtifactContent))
 }
@@ -1449,7 +1460,7 @@ function arrayBufferToBase64(b: ArrayBuffer): string { const bytes = new Uint8Ar
 function safeParseJson(r: string): Record<string, any> | null { try { return r ? JSON.parse(r) : null } catch { return null } }
 function buildExecutorResponseMessage(res: Response, raw: string, payload: Record<string, any> | null, fallback = '自动化执行失败。'): string { const rawMessage = typeof payload?.message === 'string' ? payload.message : ''; if (res.status === 404 && /not\s*found/i.test(rawMessage || raw || '')) return '本机执行器缺少当前自动化接口，系统已尝试同步最新自动化逻辑但接口仍不可用。请确认小助手支持自动化模块热更新，并检查服务器 automation-modules 模块包是否已发布。'; if (rawMessage) return formatAutomationExecutorMessage(rawMessage, fallback); if (!payload) return formatAutomationExecutorMessage('JSON.parse: unexpected character at line 1 column 1 of the JSON data', fallback); return formatAutomationExecutorMessage(`HTTP ${res.status}`, fallback) }
 function updateShippingArtifactLinks(p: Record<string, any> | null): void {
-  if (!isShippingScenario.value && !isTicketOwnerStatisticsScenario.value) {
+  if (!isShippingScenario.value && !isTicketOwnerStatisticsScenario.value && !isSapPoDecisionScenario.value) {
     shippingArtifactLinks.value = null
     return
   }
@@ -1462,9 +1473,11 @@ function updateShippingArtifactLinks(p: Record<string, any> | null): void {
   shippingArtifactLinks.value = {
     resultExcelUrl: re,
     resultJsonUrl: buildShippingArtifactUrl(u?.resultJsonUrl) || undefined,
-    failedPoExcelUrl: buildShippingArtifactUrl(u?.failedPoExcelUrl) || undefined,
-    failedPoJsonUrl: buildShippingArtifactUrl(u?.failedPoJsonUrl) || undefined,
+    failedPoExcelUrl: buildShippingArtifactUrl(u?.failedPoExcelUrl || u?.failedRowsExcelUrl) || undefined,
+    failedPoJsonUrl: buildShippingArtifactUrl(u?.failedPoJsonUrl || u?.failedRowsJsonUrl) || undefined,
     failedRowCount: Number(p?.artifacts?.failedRowCount ?? p?.ticketOwnerStatistics?.failedTicketCount ?? 0),
+    resultFileName: String(p?.artifacts?.resultFileName || ''),
+    failedFileName: String(p?.artifacts?.failedRowsFileName || ''),
   }
 }
 function readCompletedRunResultExcelUrl(run: Record<string, any>): string {

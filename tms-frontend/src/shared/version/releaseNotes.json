@@ -4,8 +4,13 @@
   "noticeId": "2026-07-16-v1.0.0-beta.3.61",
   "showPopup": false,
   "added": [],
-  "improved": [],
+  "improved": [
+    "Microsoft/SAP PO Decision 按当前视口每批最多 10 个 PO 批量展开和选择；末批按实际数量处理，失败项有限重试且不重复操作已验证项",
+    "自动化模块 Windows 打包改用系统 tar.exe 直接归档稳定源码树，移除 PowerShell 压缩和大规模暂存复制，规避安全软件终止及文件锁"
+  ],
   "fixed": [
+    "修复 SAP BTP PO Decision 只点开下拉框却未真正选择 Accept/Reject、首批 9/10、第二批卡住等问题；保存前后均扫描完整表格逐项回读，遗漏项自动重试",
+    "修复运行页重复进度卡、成功仍生成失败文件及结果文件冗余问题；结果只保留简洁 Excel，并按北京时间日期-Case Number-结果.xlsx 命名，零失败不生成失败表",
     "发布完整源码小助手 4.0：统一启动器、Node 运行时与全部自动化模块，并保留 Microsoft/SAP 3.76 热补丁中的全部后续修复",
     "统一 Microsoft Login / SAP BTP 模块至 4.0：保留 F 类任务、Handle Request 字段映射和 Excel 查表修复，并将上传链路明确为本机直连 Playwright",
     "修复所有网页自动化模块账号选择框被状态提示顶高的问题，账号框与操作按钮保持同一水平线",

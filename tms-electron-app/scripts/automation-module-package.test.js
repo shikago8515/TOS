@@ -16,6 +16,18 @@ test('automation module packages exclude nested pnpm publish artifacts', () => {
   )
 })
 
+test('Windows module packaging avoids PowerShell compression and staging-copy file locks', () => {
+  const source = fs.readFileSync(
+    path.join(__dirname, 'build-automation-module-packages.js'),
+    'utf8',
+  )
+
+  assert.doesNotMatch(source, /powershell\.exe|Compress-Archive|ExecutionPolicy/)
+  assert.match(source, /createZipFromDirectory\(sourceDir, zipPath, copyOptions\)/)
+  assert.match(source, /'tar\.exe'/)
+  assert.match(source, /for \(let attempt = 1; attempt <= 6; attempt \+= 1\)/)
+})
+
 test('hot-update executors keep shared browser runtime inside each module package', () => {
   const appIds = ['shipping-automation-demo', 'microsoft-login-n8n-demo']
   const sharedFiles = [

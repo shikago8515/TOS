@@ -1,64 +1,149 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { createRequire } from "node:module";
 import test from "node:test";
+import { createRequire } from "node:module";
+import { pathToFileURL } from "node:url";
 
-const executorRoot = path.resolve(
+const projectRoot = path.resolve(".");
+const moduleRoot = path.join(
+  projectRoot,
   "tms-electron-app/automation-apps/microsoft-login-n8n-demo"
 );
-const require = createRequire(path.join(executorRoot, "package.json"));
-const xlsx = require("../playwright-console/node_modules/xlsx");
-
+const runtimeRoot = await mkdtemp(path.join(os.tmpdir(), "sap-btp-artifacts-"));
 process.env.TMS_EXECUTOR_DISABLE_LISTEN = "1";
-const { exportFailedRowsToXlsx } = await import(
-  "../automation-apps/microsoft-login-n8n-demo/server.mjs"
+process.env.TMS_PLAYWRIGHT_DATA_DIR = runtimeRoot;
+
+const server = await import(
+  `${pathToFileURL(path.join(moduleRoot, "server.mjs")).href}?artifact-test=${Date.now()}`
 );
+const requireFromModule = createRequire(path.join(moduleRoot, "package.json"));
+const xlsx = requireFromModule("xlsx");
 
-test("failed workbook keeps the original schema and only includes failed source rows", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "tos-po-decision-artifacts-"));
-  try {
-    const sourceWorkbook = xlsx.utils.book_new();
-    const sourceSheet = xlsx.utils.aoa_to_sheet([
-      ["Case Number", "PO", "Decision"],
-      ["GTS-1", "0000000001", "Reject"],
-      ["GTS-2", "0000000002", "Resolved"],
-      ["GTS-3", "0000000003", "Reject"],
-    ]);
-    sourceSheet["!cols"] = [{ wch: 18 }, { wch: 14 }, { wch: 12 }];
-    sourceSheet["!autofilter"] = { ref: "A1:C4" };
-    xlsx.utils.book_append_sheet(sourceWorkbook, sourceSheet, "Ticket");
-    xlsx.utils.book_append_sheet(
-      sourceWorkbook,
-      xlsx.utils.aoa_to_sheet([["Template Version", "1.0"]]),
-      "Instructions"
-    );
-    const sourceBuffer = xlsx.write(sourceWorkbook, { type: "buffer", bookType: "xlsx" });
-    const outputPath = path.join(tempDir, "failed.xlsx");
+test.after(async () => {
+  await rm(runtimeRoot, { recursive: true, force: true });
+});
 
-    await exportFailedRowsToXlsx(
-      [{ rowIndex: 3 }, { rowIndex: 4 }],
-      outputPath,
-      { fileBase64: sourceBuffer.toString("base64"), sheetName: "Ticket" }
-    );
+test("PO Decision result filename uses Beijing date and the real Case Number", () => {
+  const names = server.buildPoDecisionArtifactNames(
+    [{ caseNumber: "GTS86340-1" }],
+    new Date("2026-07-17T02:00:00.000Z")
+  );
+  assert.equal(names.resultFileName, "2026-07-17-GTS86340-1-结果.xlsx");
+  assert.equal(names.failedFileName, "2026-07-17-GTS86340-1-失败数据.xlsx");
+});
 
-    const output = xlsx.read(await readFile(outputPath), { type: "buffer", cellStyles: true });
-    assert.deepEqual(output.SheetNames, ["Ticket", "Instructions"]);
-    assert.deepEqual(
-      xlsx.utils.sheet_to_json(output.Sheets.Ticket, { header: 1, raw: false }),
-      [
-        ["Case Number", "PO", "Decision"],
-        ["GTS-2", "0000000002", "Resolved"],
-        ["GTS-3", "0000000003", "Reject"],
-      ]
-    );
-    assert.deepEqual(
-      xlsx.utils.sheet_to_json(output.Sheets.Instructions, { header: 1, raw: false }),
-      [["Template Version", "1.0"]]
-    );
-    assert.equal(output.Sheets.Ticket["!autofilter"].ref, "A1:C3");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
+test("a successful run creates one concise result workbook and no failed workbook or JSON", async () => {
+  const caseNumber = "GTS86340-1";
+  const po = "4502136409";
+  const rows = [{
+    __rowNum__: 1,
+    "Case Number": caseNumber,
+    PO: po,
+    Decision: "Accept",
+  }];
+  const readback = {
+    complete: true,
+    pageIdentity: { caseNumberVisible: true },
+    tableInventory: {
+      expectedPoCount: 1,
+      pageParentPoCount: 1,
+      expectedPos: [po],
+      pageParentPos: [po],
+      missingExpectedPos: [],
+      complete: true,
+    },
+  };
+  const result = {
+    ok: true,
+    inputFileName: "input.xlsx",
+    taskCenter: {
+      searchedCases: [{
+        caseNumber,
+        rowResults: [{
+          rowIndex: 2,
+          po,
+          decision: "Accept",
+          ok: true,
+          selectionVerified: true,
+          selectedDecision: "Accept",
+          verificationMode: "decision-input-value",
+          preSaveObservedDecision: "Accept",
+          preSaveReadbackVerified: true,
+          preSaveReadbackAttempts: 2,
+          preSaveRepairAttempts: 1,
+          postSaveObservedDecision: "Accept",
+          postSaveReadbackVerified: true,
+          postSaveReadbackAttempts: 2,
+          postSaveRepairAttempts: 0,
+          attemptCount: 1,
+          retryCount: 0,
+        }],
+        viewportBatchResults: [{
+          batchNumber: 1,
+          totalCount: 1,
+          verifiedCount: 1,
+          expansionVerified: true,
+          selectionComplete: true,
+          complete: true,
+          failedPos: [],
+          preparation: {
+            expansionVerification: {
+              requestedCount: 1,
+              verifiedCount: 1,
+            },
+          },
+        }],
+        preSaveReadback: readback,
+        postSaveReadback: readback,
+        saveResult: { clicked: true, verified: true },
+      }],
+    },
+  };
+
+  const artifacts = await server.persistPoDecisionRunArtifacts(
+    result,
+    rows,
+    "artifact-success-test",
+    { fileName: "input.xlsx" }
+  );
+
+  assert.match(artifacts.resultFileName, /^\d{4}-\d{2}-\d{2}-GTS86340-1-结果\.xlsx$/);
+  assert.equal(artifacts.failedRowCount, 0);
+  assert.equal(artifacts.failedRowsFileName, "");
+  assert.equal(artifacts.downloadUrls.failedRowsExcelUrl, "");
+  assert.equal(Object.keys(artifacts.downloadUrls).some((key) => /json|csv/i.test(key)), false);
+
+  const files = await readdir(path.join(runtimeRoot, "run-artifacts"));
+  assert.deepEqual(files.filter((name) => name.endsWith(".json")), []);
+  assert.deepEqual(files.filter((name) => name.includes("失败数据")), []);
+  assert.deepEqual(files.filter((name) => name.endsWith(".xlsx")), [artifacts.resultFileName]);
+
+  const workbook = xlsx.readFile(artifacts.resultExcelPath);
+  assert.deepEqual(workbook.SheetNames, ["执行结果", "Case汇总", "批次验证"]);
+  const executionRows = xlsx.utils.sheet_to_json(workbook.Sheets["执行结果"], {
+    header: 1,
+    defval: "",
+  });
+  assert.deepEqual(executionRows[0], [
+    "Excel 行号",
+    "Case Number",
+    "PO",
+    "请求 Decision",
+    "点击后回显",
+    "保存前回显",
+    "保存后回显",
+    "最终结果",
+    "重试/补改次数",
+    "说明",
+  ]);
+  assert.equal(executionRows[1][1], caseNumber);
+  assert.equal(String(executionRows[1][2]), po);
+  assert.equal(executionRows[1][7], "成功");
+  assert.equal(executionRows[1][8], 3);
+
+  const resolved = server.resolveArtifactDownload(artifacts.downloadUrls.resultExcelUrl);
+  assert.equal(resolved?.downloadName, artifacts.resultFileName);
+  assert.equal(resolved?.filePath, artifacts.resultExcelPath);
 });

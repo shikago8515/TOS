@@ -12,7 +12,10 @@ import {
   createTicketOwnerStatisticsHandler,
   moduleDefinition as ticketOwnerStatisticsModule,
 } from "./modules/ticket-owner-statistics/index.mjs";
-import { attachActiveRunBrowserSession } from "./shared/active-run-browser-session.mjs";
+import {
+  attachActiveRunBrowserSession,
+  cancelActiveRunBrowserSession,
+} from "./shared/active-run-browser-session.mjs";
 import {
   attachActiveRunMetadata,
   createBrowserRunContext,
@@ -34,6 +37,19 @@ import {
   isPoDecisionCheckpointStateValid,
   markPoDecisionCaseCheckpointComplete,
 } from "./shared/po-decision-batch-checkpoint.mjs";
+import {
+  createPoDecisionViewportBatches,
+  createPoDecisionViewportBatchState,
+  isPoDecisionViewportBatchComplete,
+  listPoDecisionViewportRetryEntries,
+  markPoDecisionViewportEntryProcessing,
+  PO_DECISION_VIEWPORT_BATCH_SIZE,
+  PO_DECISION_VIEWPORT_MAX_ATTEMPTS,
+  recordPoDecisionViewportEntryResult,
+  resolvePoDecisionUiValue,
+  summarizePoDecisionViewportBatch,
+  summarizePoDecisionViewportExpansion,
+} from "./shared/po-decision-viewport-batch.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -212,6 +228,29 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    const runCancelRouteMatch = requestPath.match(/^\/(?:api\/)?runs\/([^/]+)\/cancel$/);
+    if (req.method === "POST" && runCancelRouteMatch) {
+      const runId = decodeURIComponent(runCancelRouteMatch[1]);
+      const body = await readJsonBody(req);
+      const activeRun = getActiveRun(runId);
+      if (!activeRun) {
+        sendJson(res, 404, {
+          ok: false,
+          success: false,
+          runId,
+          message: "Automation run is not active.",
+        });
+        return;
+      }
+
+      const result = await cancelActiveRunBrowserSession(
+        activeRun,
+        String(body.reason || "user-requested")
+      );
+      sendJson(res, result.success ? 200 : 500, result);
+      return;
+    }
+
     const moduleHandler = moduleRouteHandlers.get(requestPath);
     if (req.method === "POST" && moduleHandler) {
       await moduleHandler(req, res);
@@ -339,9 +378,13 @@ async function sendDownload(res, artifact) {
   }
 
   const fileBuffer = await readFile(artifact.filePath);
+  const downloadName = String(artifact.downloadName || "artifact").replace(/["\r\n]/g, "");
+  const asciiFallback = downloadName.replace(/[^\x20-\x7E]/g, "_");
   res.writeHead(200, {
     "Content-Type": artifact.contentType,
-    "Content-Disposition": `attachment; filename="${String(artifact.downloadName || "artifact").replace(/"/g, "")}"`,
+    "Content-Disposition":
+      `attachment; filename="${asciiFallback}"; ` +
+      `filename*=UTF-8''${encodeURIComponent(downloadName)}`,
     "Cache-Control": "no-store",
   });
   res.end(fileBuffer);
@@ -449,6 +492,13 @@ function setActiveRun(run) {
 }
 
 async function persistRunArtifacts(result, rows, runId = "", sourceWorkbook = {}) {
+  if (Array.isArray(result?.taskCenter?.searchedCases)) {
+    return persistPoDecisionRunArtifacts(result, rows, runId, sourceWorkbook);
+  }
+  return persistLegacyRunArtifacts(result, rows, runId, sourceWorkbook);
+}
+
+async function persistLegacyRunArtifacts(result, rows, runId = "", sourceWorkbook = {}) {
   await mkdir(artifactsDir, { recursive: true });
 
   const failedRows = extractFailedRowsForManualFollowUp(result, rows);
@@ -501,14 +551,305 @@ async function persistRunArtifacts(result, rows, runId = "", sourceWorkbook = {}
   };
 }
 
-function resolveArtifactDownload(requestPath) {
+export async function persistPoDecisionRunArtifacts(result, rows, runId = "", sourceWorkbook = {}) {
+  await mkdir(artifactsDir, { recursive: true });
+
+  const failedRows = extractFailedRowsForManualFollowUp(result, rows);
+  const executionRows = buildExecutionRows(result, rows);
+  result.batchSummary = buildBatchSummary(executionRows);
+  result.executionRows = executionRows;
+
+  const safeRunId = String(runId || createRunId("sap-btp-login"))
+    .replace(/[^A-Za-z0-9._-]+/g, "-");
+  const generatedAt = new Date();
+  const artifactNames = buildPoDecisionArtifactNames(executionRows, generatedAt);
+  const resultExcelPath = path.join(artifactsDir, artifactNames.resultFileName);
+  const failedRowsExcelPath = path.join(artifactsDir, artifactNames.failedFileName);
+
+  let resultExcelError = "";
+  try {
+    await exportPoDecisionResultToXlsx(
+      result,
+      executionRows,
+      resultExcelPath,
+      {
+        generatedAt,
+        inputFileName: sourceWorkbook?.fileName || result?.inputFileName || "",
+      }
+    );
+  } catch (error) {
+    resultExcelError = error.message || String(error);
+    log("PO Decision result XLSX export failed.", {
+      resultExcelPath,
+      error: resultExcelError,
+    });
+  }
+
+  let failedRowsExcelError = "";
+  if (failedRows.length > 0) {
+    try {
+      await exportFailedRowsToXlsx(failedRows, failedRowsExcelPath, sourceWorkbook);
+    } catch (error) {
+      failedRowsExcelError = error.message || String(error);
+      log("PO Decision failed rows XLSX export failed.", {
+        failedRowsExcelPath,
+        error: failedRowsExcelError,
+      });
+    }
+  } else {
+    await unlink(failedRowsExcelPath).catch(() => {});
+  }
+
+  return {
+    runId: safeRunId,
+    generatedAt: generatedAt.toISOString(),
+    resultFileName: artifactNames.resultFileName,
+    resultExcelPath: resultExcelError ? "" : resultExcelPath,
+    failedRowsFileName: failedRows.length > 0 ? artifactNames.failedFileName : "",
+    latestFailedXlsxPath:
+      failedRows.length > 0 && !failedRowsExcelError ? failedRowsExcelPath : "",
+    failedRowCount: failedRows.length,
+    resultExcelError,
+    failedRowsExcelError,
+    downloadUrls: {
+      resultExcelUrl: resultExcelError
+        ? ""
+        : `/artifacts/${encodeURIComponent(artifactNames.resultFileName)}`,
+      failedRowsExcelUrl:
+        failedRows.length > 0 && !failedRowsExcelError
+          ? `/artifacts/${encodeURIComponent(artifactNames.failedFileName)}`
+          : "",
+    },
+  };
+}
+
+export function buildPoDecisionArtifactNames(executionRows, generatedAt = new Date()) {
+  const caseNumbers = Array.from(new Set(
+    (Array.isArray(executionRows) ? executionRows : [])
+      .map((row) => String(row?.caseNumber || "").trim())
+      .filter(Boolean)
+  ));
+  const caseLabel = caseNumbers.length === 1
+    ? caseNumbers[0]
+    : caseNumbers.length > 1
+      ? `${caseNumbers[0]}-等${caseNumbers.length}个Case`
+      : "未知Case";
+  const safeCaseLabel = sanitizeArtifactFilePart(caseLabel, "未知Case");
+  const dateStamp = formatBeijingDateStamp(generatedAt);
+  return {
+    resultFileName: `${dateStamp}-${safeCaseLabel}-结果.xlsx`,
+    failedFileName: `${dateStamp}-${safeCaseLabel}-失败数据.xlsx`,
+  };
+}
+
+function sanitizeArtifactFilePart(value, fallback) {
+  const sanitized = String(value || "")
+    .replace(/[<>:"/\\|?*\u0000-\u001F]/g, "-")
+    .replace(/\s+/g, " ")
+    .replace(/[. ]+$/g, "")
+    .trim()
+    .slice(0, 100);
+  return sanitized || fallback;
+}
+
+function formatBeijingDateStamp(value) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(value instanceof Date ? value : new Date(value));
+  const part = (type) => parts.find((item) => item.type === type)?.value || "";
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+function formatBeijingDateTime(value) {
+  return new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  }).format(value instanceof Date ? value : new Date(value));
+}
+
+export async function exportPoDecisionResultToXlsx(
+  result,
+  executionRows,
+  outputXlsxPath,
+  metadata = {}
+) {
+  const workbook = xlsx.utils.book_new();
+  workbook.Props = {
+    Title: "SAP BTP PO Decision 执行结果",
+    Subject: "真实 SAP 页面保存前与保存后 DOM 回显验证",
+    Author: "TOS 本机小助手",
+    CreatedDate: metadata.generatedAt instanceof Date
+      ? metadata.generatedAt
+      : new Date(),
+  };
+
+  const resultHeader = [
+    "Excel 行号",
+    "Case Number",
+    "PO",
+    "请求 Decision",
+    "点击后回显",
+    "保存前回显",
+    "保存后回显",
+    "最终结果",
+    "重试/补改次数",
+    "说明",
+  ];
+  const resultData = [
+    resultHeader,
+    ...(Array.isArray(executionRows) ? executionRows : []).map((row) => [
+      row.rowIndex,
+      row.caseNumber,
+      row.po,
+      row.decision,
+      row.selectedDecision,
+      row.preSaveObservedDecision,
+      row.postSaveObservedDecision,
+      row.status === "success" ? "成功" : row.status === "skipped" ? "检查点跳过" : "失败",
+      Number(row.retryCount || 0) +
+        Math.max(0, Number(row.preSaveReadbackAttempts || 0) - 1) +
+        Math.max(0, Number(row.postSaveReadbackAttempts || 0) - 1) +
+        Number(row.preSaveRepairAttempts || 0) +
+        Number(row.postSaveRepairAttempts || 0),
+      row.reason,
+    ]),
+  ];
+  const resultSheet = xlsx.utils.aoa_to_sheet(resultData);
+  applyWorksheetLayout(resultSheet, [12, 20, 18, 16, 16, 16, 16, 14, 16, 52]);
+  xlsx.utils.book_append_sheet(workbook, resultSheet, "执行结果");
+
+  const searchedCases = Array.isArray(result?.taskCenter?.searchedCases)
+    ? result.taskCenter.searchedCases
+    : [];
+  const generatedAt = metadata.generatedAt instanceof Date
+    ? metadata.generatedAt
+    : new Date();
+  const caseHeader = [
+    "生成时间（北京时间）",
+    "Case Number",
+    "Excel PO 数",
+    "保存前页面 PO 数",
+    "保存后页面 PO 数",
+    "批次数",
+    "每批展开与点击验证",
+    "保存前全部一致",
+    "Save 成功",
+    "保存后全部一致",
+    "结果",
+    "失败 PO",
+  ];
+  const caseData = [
+    caseHeader,
+    ...searchedCases.map((searchedCase) => {
+      const caseRows = Array.isArray(searchedCase?.rowResults)
+        ? searchedCase.rowResults
+        : [];
+      const batches = Array.isArray(searchedCase?.viewportBatchResults)
+        ? searchedCase.viewportBatchResults
+        : [];
+      const resumed = searchedCase?.resumedFromCheckpoint === true;
+      const successCount = caseRows.filter((row) => row?.ok === true).length;
+      const failedPos = caseRows.filter((row) => row?.ok !== true).map((row) => row?.po).filter(Boolean);
+      return [
+        formatBeijingDateTime(generatedAt),
+        searchedCase?.caseNumber || "",
+        caseRows.length,
+        searchedCase?.preSaveReadback?.tableInventory?.pageParentPoCount || 0,
+        searchedCase?.postSaveReadback?.tableInventory?.pageParentPoCount || 0,
+        batches.length,
+        toChineseBoolean(resumed || (batches.length > 0 && batches.every((batch) => batch?.complete === true))),
+        toChineseBoolean(resumed || searchedCase?.preSaveReadback?.complete === true),
+        toChineseBoolean(searchedCase?.saveResult?.verified === true),
+        toChineseBoolean(resumed || searchedCase?.postSaveReadback?.complete === true),
+        successCount === caseRows.length && caseRows.length > 0 ? "成功" : "失败",
+        failedPos.join(", "),
+      ];
+    }),
+  ];
+  const caseSheet = xlsx.utils.aoa_to_sheet(caseData);
+  applyWorksheetLayout(caseSheet, [24, 20, 14, 20, 20, 10, 22, 18, 14, 18, 12, 42]);
+  xlsx.utils.book_append_sheet(workbook, caseSheet, "Case汇总");
+
+  const batchHeader = [
+    "Case Number",
+    "批次",
+    "本批实际 PO 数",
+    "已验证展开数",
+    "已验证 Decision 数",
+    "结果",
+    "失败 PO",
+  ];
+  const batchRows = [];
+  for (const searchedCase of searchedCases) {
+    const batches = Array.isArray(searchedCase?.viewportBatchResults)
+      ? searchedCase.viewportBatchResults
+      : [];
+    for (const batch of batches) {
+      const expansion = batch?.preparation?.expansionVerification || {};
+      batchRows.push([
+        searchedCase?.caseNumber || "",
+        batch?.batchNumber || "",
+        batch?.totalCount || 0,
+        expansion?.verifiedCount || 0,
+        batch?.verifiedCount || 0,
+        batch?.complete === true ? "成功" : "失败",
+        Array.isArray(batch?.failedPos) ? batch.failedPos.join(", ") : "",
+      ]);
+    }
+  }
+  const batchSheet = xlsx.utils.aoa_to_sheet([batchHeader, ...batchRows]);
+  applyWorksheetLayout(batchSheet, [20, 10, 18, 18, 22, 12, 42]);
+  xlsx.utils.book_append_sheet(workbook, batchSheet, "批次验证");
+
+  xlsx.writeFile(workbook, outputXlsxPath, { compression: true, cellStyles: true });
+}
+
+function applyWorksheetLayout(worksheet, widths) {
+  worksheet["!cols"] = widths.map((width) => ({ wch: width }));
+  worksheet["!rows"] = [{ hpt: 24 }];
+  if (worksheet["!ref"]) {
+    const range = xlsx.utils.decode_range(worksheet["!ref"]);
+    worksheet["!autofilter"] = {
+      ref: xlsx.utils.encode_range({
+        s: { r: range.s.r, c: range.s.c },
+        e: { r: range.s.r, c: range.e.c },
+      }),
+    };
+  }
+}
+
+function toChineseBoolean(value) {
+  return value === true ? "是" : "否";
+}
+
+export function resolveArtifactDownload(requestPath) {
   const normalizedPath = String(requestPath || "");
-  const dynamicMatch = normalizedPath.match(/^\/(?:api\/)?artifacts\/([A-Za-z0-9._-]+\.(?:json|xlsx|csv|png))$/);
+  const dynamicMatch = normalizedPath.match(/^\/(?:api\/)?artifacts\/([^/]+)$/);
   if (!dynamicMatch) {
     return null;
   }
 
-  const downloadName = dynamicMatch[1];
+  let downloadName = "";
+  try {
+    downloadName = decodeURIComponent(dynamicMatch[1]);
+  } catch {
+    return null;
+  }
+  if (
+    downloadName !== path.basename(downloadName) ||
+    !/^[^/\\]+\.(?:json|xlsx|csv|png)$/i.test(downloadName)
+  ) {
+    return null;
+  }
   const artifactRoot = path.resolve(artifactsDir);
   const filePath = path.resolve(artifactRoot, downloadName);
   if (!filePath.startsWith(artifactRoot + path.sep)) {
@@ -623,17 +964,50 @@ function buildExecutionRows(result, rows) {
     const rowResult = matched?.rowResult;
     const ok = rowResult?.ok === true;
     const resumedFromCheckpoint = Boolean(rowResult?.resumedFromCheckpoint);
+    const requestedDecision = normalizeDecisionValue(row?.["Decision"] ?? rowResult?.decision);
+    const selectedDecision = resolvePoDecisionUiValue(
+      rowResult?.selectedDecision || rowResult?.poDecision?.decisionSelected || ""
+    );
+    const preSaveObservedDecision = resolvePoDecisionUiValue(
+      rowResult?.preSaveObservedDecision || ""
+    );
+    const postSaveObservedDecision = resolvePoDecisionUiValue(
+      rowResult?.postSaveObservedDecision || ""
+    );
+    const saveVerified = matched?.searchedCase?.saveResult?.verified === true;
     return {
       rowIndex,
       caseNumber: String(row?.["Case Number"] ?? matched?.searchedCase?.caseNumber ?? "").trim(),
       po: normalizePoValue(row?.["PO"] ?? rowResult?.po),
-      decision: normalizeDecisionValue(row?.["Decision"] ?? rowResult?.decision),
+      decision: requestedDecision,
       status: ok ? (resumedFromCheckpoint ? "skipped" : "success") : "failed",
       ok,
-      saved: ok,
+      selectedDecision,
+      selectionVerified: rowResult?.selectionVerified === true || resumedFromCheckpoint,
+      selectionVerificationMode: rowResult?.verificationMode || "",
+      preSaveObservedDecision,
+      preSaveReadbackVerified: rowResult?.preSaveReadbackVerified === true || resumedFromCheckpoint,
+      preSaveVerificationMode: rowResult?.preSaveVerificationMode || "",
+      preSaveDomIdentity: rowResult?.preSaveDomIdentity || null,
+      preSaveReadbackAttempts: Number(rowResult?.preSaveReadbackAttempts || 0),
+      preSaveRepairAttempts: Number(rowResult?.preSaveRepairAttempts || 0),
+      postSaveObservedDecision,
+      postSaveReadbackVerified: rowResult?.postSaveReadbackVerified === true || resumedFromCheckpoint,
+      postSaveVerificationMode: rowResult?.postSaveVerificationMode || "",
+      postSaveDomIdentity: rowResult?.postSaveDomIdentity || null,
+      postSaveReadbackAttempts: Number(rowResult?.postSaveReadbackAttempts || 0),
+      postSaveRepairAttempts: Number(rowResult?.postSaveRepairAttempts || 0),
+      saveVerified,
+      saved: ok && (saveVerified || resumedFromCheckpoint),
+      attemptCount: Number(rowResult?.attemptCount || 0),
+      retryCount: Number(rowResult?.retryCount || 0),
       resumedFromCheckpoint,
       reason: ok
-        ? (resumedFromCheckpoint ? "Previously saved; skipped from checkpoint." : "Saved and verified.")
+        ? (
+            resumedFromCheckpoint
+              ? "此前已保存，本次按检查点跳过。"
+              : "已选择，保存前与保存后均从真实 SAP 页面回读一致。"
+          )
         : summarizeFailureReason(rowResult?.error || result?.message || "This row was not completed."),
     };
   });
@@ -1552,6 +1926,8 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
   let completedRowCount = 0;
   let failedRowCount = 0;
   let resumedCaseCount = 0;
+  let abortRemainingCases = false;
+  let runAbortReason = "";
   for (let index = 0; index < caseGroups.length; index += 1) {
     const group = caseGroups[index];
     const caseSignature = createPoDecisionCaseSignature(group, resolvePoDecisionUiValue);
@@ -1603,102 +1979,397 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
     const orderedEntries = sortCaseGroupEntriesForExecution(group.entries);
     const rowResults = [];
 
-    for (let rowIndex = 0; rowIndex < orderedEntries.length; rowIndex += 1) {
-      const entry = orderedEntries[rowIndex];
-      try {
-        await showRunBadge(`正在处理 Case ${group.caseNumber} / PO ${entry.po}`, {
-          phase: "po-processing",
+    const viewportBatches = createPoDecisionViewportBatches(orderedEntries);
+    const viewportBatchResults = [];
+
+    for (let batchIndex = 0; batchIndex < viewportBatches.length; batchIndex += 1) {
+      const batchEntries = viewportBatches[batchIndex];
+      const batchState = createPoDecisionViewportBatchState(batchEntries, batchIndex);
+      const processedByRowIndex = new Map();
+      let viewportPreparation = null;
+      let viewportPreparationError = null;
+
+      await showRunBadge(
+        `正在一次性展开本屏 ${batchEntries.length} 个 PO（第 ${batchIndex + 1}/${viewportBatches.length} 批）`,
+        {
+          phase: "viewport-batch-expanding",
           caseNumber: group.caseNumber,
-          po: entry.po,
-          decision: entry.decision,
-          currentCount: completedRowCount + failedRowCount + 1,
+          batchNumber: batchIndex + 1,
+          batchCount: viewportBatches.length,
+          batchTotalCount: batchEntries.length,
           totalCount: caseEntries.length,
-        });
-        await showAutomationBadge(openInAppRun.appPage, {
-          title: "SAP BTP PO Decision 自动化",
-          message: `正在处理 Case ${group.caseNumber} / PO ${entry.po}`,
-          details: {
-            phase: "po-processing",
-            caseNumber: group.caseNumber,
-            po: entry.po,
-            decision: entry.decision,
-            currentCount: completedRowCount + failedRowCount + 1,
-            totalCount: caseEntries.length,
-          },
-        });
-        const processed = await processPoEntryWithRecovery(
+        }
+      );
+      try {
+        const prepared = await preparePoDecisionViewportBatchWithRecovery(
           page,
           openInAppRun,
           group.caseNumber,
-          entry,
-          options.navigationTimeoutMs,
-          { restartAtTop: rowIndex === 0 }
+          batchEntries,
+          batchIndex,
+          options.navigationTimeoutMs
         );
-        openInAppRun = processed.openInAppRun;
-        rowResults.push({
-          rowIndex: entry.rowIndex,
-          po: entry.po,
-          decision: entry.decision,
-          ok: true,
-          poDecision: processed.poDecision,
-          recoveredVia: processed.recoveredVia,
-        });
-        completedRowCount += 1;
+        openInAppRun = prepared.openInAppRun;
+        viewportPreparation = prepared.preparation;
         await showAutomationBadge(openInAppRun.appPage, {
           title: "SAP BTP PO Decision 自动化",
-          message: `PO ${entry.po} 已完成`,
+          message: `本屏 ${batchEntries.length} 个 PO 已一次性展开，正在填写 Decision`,
           details: {
-            phase: "po-complete",
+            phase: "viewport-batch-expanded",
             caseNumber: group.caseNumber,
-            po: entry.po,
-            decision: entry.decision,
-            completedCount: completedRowCount,
-            failedCount: failedRowCount,
-            totalCount: caseEntries.length,
+            batchNumber: batchIndex + 1,
+            batchCount: viewportBatches.length,
+            expandedCount: viewportPreparation.expandedCount,
+            batchTotalCount: batchEntries.length,
           },
         });
       } catch (error) {
-        log("PO processing failed after all recovery attempts.", {
+        viewportPreparationError = error;
+        for (const entry of batchEntries) {
+          for (
+            let attempt = 0;
+            attempt < PO_DECISION_VIEWPORT_MAX_ATTEMPTS;
+            attempt += 1
+          ) {
+            markPoDecisionViewportEntryProcessing(batchState, entry);
+            recordPoDecisionViewportEntryResult(batchState, entry, {
+              selectionVerified: false,
+              error: error.message || "The current PO viewport batch could not be expanded.",
+            });
+          }
+        }
+        log("PO Decision viewport could not be expanded atomically after retries.", {
           caseNumber: group.caseNumber,
-          po: entry.po,
-          decision: entry.decision,
-          error: error.message || "PO processing failed.",
-        });
-        rowResults.push({
-          rowIndex: entry.rowIndex,
-          po: entry.po,
-          decision: entry.decision,
-          ok: false,
-          error: error.message || "PO processing failed.",
-        });
-        failedRowCount += 1;
-        await showAutomationBadge(openInAppRun.appPage, {
-          title: "SAP BTP PO Decision 自动化",
-          message: `PO ${entry.po} 处理失败，已记录`,
-          details: {
-            phase: "failed",
-            caseNumber: group.caseNumber,
-            po: entry.po,
-            decision: entry.decision,
-            completedCount: completedRowCount,
-            failedCount: failedRowCount,
-            totalCount: caseEntries.length,
-          },
+          batchNumber: batchIndex + 1,
+          batchCount: viewportBatches.length,
+          poCount: batchEntries.length,
+          error: error.message || "viewport preparation failed",
         });
       }
-      await showRunBadge(`Task Center PO 进度 ${completedRowCount + failedRowCount}/${caseEntries.length}`, {
-        phase: failedRowCount > 0 ? "failed" : "po-progress",
-        caseNumber: group.caseNumber,
-        completedCount: completedRowCount,
-        failedCount: failedRowCount,
-        currentCount: completedRowCount + failedRowCount,
-        totalCount: caseEntries.length,
+
+      if (!viewportPreparationError) {
+        const atomicSelection = await applyPoDecisionViewportBatchAtomically(
+          openInAppRun.appPage,
+          batchEntries,
+          batchIndex
+        );
+        if (atomicSelection?.attempted) {
+          for (const entry of batchEntries) {
+            const outcome = (atomicSelection.outcomes || []).find((item) => {
+              return Number(item.rowIndex) === Number(entry.rowIndex) &&
+                normalizePoValue(item.po) === normalizePoValue(entry.po);
+            });
+            if (!outcome) continue;
+            markPoDecisionViewportEntryProcessing(batchState, entry);
+            const stateEntry = recordPoDecisionViewportEntryResult(batchState, entry, {
+              selectedDecision: outcome.selectedDecision,
+              availableOptions: ["Accept", "Reject"],
+              selectionVerified: outcome.selectionVerified,
+              verificationMode: outcome.verificationMode,
+              error: outcome.error,
+            });
+            if (stateEntry.selectionVerified) {
+              processedByRowIndex.set(Number(entry.rowIndex), {
+                openInAppRun,
+                recoveredVia: null,
+                poDecision: {
+                  po: entry.po,
+                  decisionRequested: entry.decision,
+                  decisionSelected: outcome.selectedDecision,
+                  selectionVerified: true,
+                  verificationMode: outcome.verificationMode,
+                  availableOptions: ["Accept", "Reject"],
+                  editorColumn: "Decision",
+                  rowLevel: "2",
+                  parentExpanded: true,
+                  parentRetainedForViewportBatch: true,
+                  atomicViewportSelection: true,
+                  bindingContextPath: outcome.contextPath,
+                  bindingProperty: outcome.decisionKey,
+                },
+              });
+            }
+          }
+
+          const atomicSummary = summarizePoDecisionViewportBatch(batchState);
+          await showAutomationBadge(openInAppRun.appPage, {
+            title: "SAP BTP PO Decision 自动化",
+            message: atomicSelection.complete
+              ? `本屏 ${atomicSummary.verifiedCount} 个 PO 已一次性修改并回读`
+              : `本屏一次性修改未全部通过，将只重试失败项`,
+            details: {
+              phase: atomicSelection.complete
+                ? "viewport-batch-atomic-verified"
+                : "viewport-batch-atomic-retry",
+              caseNumber: group.caseNumber,
+              batchNumber: batchIndex + 1,
+              batchCount: viewportBatches.length,
+              verifiedCount: atomicSummary.verifiedCount,
+              failedCount: atomicSummary.failedCount,
+              batchTotalCount: batchEntries.length,
+            },
+          });
+        } else {
+          log("PO Decision viewport UI5 ComboBox batch task was unavailable; using exact DOM fallback.", {
+            caseNumber: group.caseNumber,
+            batchNumber: batchIndex + 1,
+            batchCount: viewportBatches.length,
+            missingPos: atomicSelection?.missingPos || [],
+            error: atomicSelection?.error || "",
+          });
+        }
+
+        for (
+          let batchAttempt = 1;
+          batchAttempt <= PO_DECISION_VIEWPORT_MAX_ATTEMPTS;
+          batchAttempt += 1
+          ) {
+            const attemptEntries = listPoDecisionViewportRetryEntries(
+            batchState,
+            batchEntries,
+            PO_DECISION_VIEWPORT_MAX_ATTEMPTS
+          );
+          if (attemptEntries.length === 0) {
+            break;
+          }
+
+          for (let entryOffset = 0; entryOffset < attemptEntries.length; entryOffset += 1) {
+            const entry = attemptEntries[entryOffset];
+            const stateEntry = markPoDecisionViewportEntryProcessing(batchState, entry);
+            const beforeEntrySummary = summarizePoDecisionViewportBatch(batchState);
+            const badgeDetails = {
+              phase: batchAttempt > 1 ? "po-retry" : "po-processing",
+              caseNumber: group.caseNumber,
+              po: entry.po,
+              decision: entry.decision,
+              batchNumber: batchIndex + 1,
+              batchCount: viewportBatches.length,
+              batchAttempt,
+              maxBatchAttempts: PO_DECISION_VIEWPORT_MAX_ATTEMPTS,
+              batchVerifiedCount: beforeEntrySummary.verifiedCount,
+              batchTotalCount: batchEntries.length,
+              currentCount:
+                completedRowCount +
+                failedRowCount +
+                beforeEntrySummary.verifiedCount +
+                1,
+              totalCount: caseEntries.length,
+            };
+            const badgeMessage = batchAttempt > 1
+              ? `正在自动重试 Case ${group.caseNumber} / PO ${entry.po}（第 ${batchAttempt}/${PO_DECISION_VIEWPORT_MAX_ATTEMPTS} 次）`
+              : `正在处理 Case ${group.caseNumber} / PO ${entry.po}（本屏第 ${batchIndex + 1}/${viewportBatches.length} 批）`;
+
+            await showRunBadge(badgeMessage, badgeDetails);
+            await showAutomationBadge(openInAppRun.appPage, {
+              title: "SAP BTP PO Decision 自动化",
+              message: badgeMessage,
+              details: badgeDetails,
+            });
+
+            try {
+              const processed = await processPoEntryWithRecovery(
+                page,
+                openInAppRun,
+                group.caseNumber,
+                entry,
+                options.navigationTimeoutMs,
+                {
+                  maxAttempts: 1,
+                  restartAtTop:
+                    batchIndex === 0 &&
+                    batchAttempt === 1 &&
+                    entryOffset === 0,
+                  collapseParentAfterSelection: false,
+                }
+              );
+              openInAppRun = processed.openInAppRun;
+              const verifiedEntry = recordPoDecisionViewportEntryResult(batchState, entry, {
+                selectedDecision: processed.poDecision.decisionSelected,
+                availableOptions: processed.poDecision.availableOptions,
+                selectionVerified: processed.poDecision.selectionVerified,
+                verificationMode: processed.poDecision.verificationMode,
+              });
+              if (!verifiedEntry.selectionVerified) {
+                throw new Error(verifiedEntry.error || `Decision did not echo for PO ${entry.po}.`);
+              }
+              processedByRowIndex.set(Number(entry.rowIndex), processed);
+              const verifiedSummary = summarizePoDecisionViewportBatch(batchState);
+
+              await showAutomationBadge(openInAppRun.appPage, {
+                title: "SAP BTP PO Decision 自动化",
+                message: `PO ${entry.po} 已选择并回显 ${verifiedEntry.selectedDecision}`,
+                details: {
+                  ...badgeDetails,
+                  phase: "po-verified",
+                  selectedDecision: verifiedEntry.selectedDecision,
+                  selectionVerified: true,
+                  batchVerifiedCount: verifiedSummary.verifiedCount,
+                  currentCount: completedRowCount + verifiedSummary.verifiedCount,
+                },
+              });
+            } catch (error) {
+              const failedEntry = recordPoDecisionViewportEntryResult(batchState, entry, {
+                selectionVerified: false,
+                error: error.message || "PO processing failed.",
+              });
+              const retryScheduled =
+                failedEntry.attempts < PO_DECISION_VIEWPORT_MAX_ATTEMPTS;
+              log("PO Decision viewport item attempt failed.", {
+                caseNumber: group.caseNumber,
+                po: entry.po,
+                decision: entry.decision,
+                batchNumber: batchIndex + 1,
+                attempt: failedEntry.attempts,
+                maxAttempts: PO_DECISION_VIEWPORT_MAX_ATTEMPTS,
+                retryScheduled,
+                error: failedEntry.error,
+              });
+              await showAutomationBadge(openInAppRun.appPage, {
+                title: "SAP BTP PO Decision 自动化",
+                message: retryScheduled
+                  ? `PO ${entry.po} 本次失败，将自动重试`
+                  : `PO ${entry.po} 已达到重试上限`,
+                details: {
+                  ...badgeDetails,
+                  phase: retryScheduled ? "po-retry-scheduled" : "po-retry-exhausted",
+                  attempt: failedEntry.attempts,
+                  retryScheduled,
+                  error: failedEntry.error,
+                },
+              }).catch(() => {});
+            }
+          }
+
+          const attemptSummary = summarizePoDecisionViewportBatch(batchState);
+          await showRunBadge(
+            `Case ${group.caseNumber} 本屏批次 ${batchIndex + 1}/${viewportBatches.length}：` +
+              `${attemptSummary.verifiedCount}/${attemptSummary.totalCount} 已确认`,
+            {
+              phase: attemptSummary.complete ? "viewport-batch-complete" : "viewport-batch-retry",
+              caseNumber: group.caseNumber,
+              batchNumber: batchIndex + 1,
+              batchCount: viewportBatches.length,
+              batchAttempt,
+              ...attemptSummary,
+            }
+          );
+          if (isPoDecisionViewportBatchComplete(batchState)) {
+            break;
+          }
+        }
+      }
+
+      const collapseResult = await collapsePoDecisionViewportBatch(
+        openInAppRun.appPage,
+        batchEntries,
+        Math.min(options.navigationTimeoutMs, 15000)
+      ).catch((error) => ({
+        collapsed: false,
+        error: error.message || "viewport collapse failed",
+      }));
+
+      const selectionSummary = summarizePoDecisionViewportBatch(batchState);
+      const expansionVerified = viewportPreparation?.expansionVerified === true;
+      const batchSummary = {
+        ...selectionSummary,
+        selectionComplete: selectionSummary.complete,
+        expansionVerified,
+        complete: selectionSummary.complete && expansionVerified,
+      };
+      viewportBatchResults.push({
+        ...batchSummary,
+        status: batchSummary.complete ? "complete" : "retry-exhausted",
+        preparation: viewportPreparation,
+        preparationError: viewportPreparationError?.message || "",
+        collapseResult,
+        entries: batchState.entries.map((entry) => ({ ...entry })),
       });
+
+      for (const entry of batchEntries) {
+        const stateEntry = batchState.entries.find((item) => {
+          return item.rowIndex === Number(entry.rowIndex);
+        });
+        const processed = processedByRowIndex.get(Number(entry.rowIndex));
+        if (stateEntry?.selectionVerified && processed) {
+          rowResults.push({
+            rowIndex: entry.rowIndex,
+            po: entry.po,
+            decision: entry.decision,
+            ok: true,
+            selectionVerified: true,
+            selectedDecision: stateEntry.selectedDecision,
+            verificationMode: stateEntry.verificationMode,
+            attemptCount: stateEntry.attempts,
+            retryCount: Math.max(0, stateEntry.attempts - 1),
+            poDecision: processed.poDecision,
+            recoveredVia: processed.recoveredVia,
+          });
+          completedRowCount += 1;
+        } else {
+          rowResults.push({
+            rowIndex: entry.rowIndex,
+            po: entry.po,
+            decision: entry.decision,
+            ok: false,
+            selectionVerified: false,
+            attemptCount: stateEntry?.attempts || 0,
+            retryCount: Math.max(0, (stateEntry?.attempts || 0) - 1),
+            error:
+              `${stateEntry?.error || "Decision was not verified."} ` +
+              `Automatic retry limit: ${PO_DECISION_VIEWPORT_MAX_ATTEMPTS} attempts.`,
+          });
+          failedRowCount += 1;
+        }
+      }
+
+      if (!batchSummary.complete) {
+        const failedPos = batchState.entries
+          .filter((entry) => !entry.selectionVerified)
+          .map((entry) => entry.po);
+        runAbortReason =
+          `Case ${group.caseNumber} viewport batch ${batchIndex + 1}/${viewportBatches.length} ` +
+          `did not complete after ${PO_DECISION_VIEWPORT_MAX_ATTEMPTS} automatic attempts. ` +
+          `Failed POs: ${failedPos.join(", ") || "unknown"}.`;
+        abortRemainingCases = true;
+        log("PO Decision viewport batch exhausted automatic retries; aborting remaining work.", {
+          caseNumber: group.caseNumber,
+          batchNumber: batchIndex + 1,
+          batchCount: viewportBatches.length,
+          failedPos,
+          error: runAbortReason,
+        });
+        const unprocessedCaseEntries = viewportBatches
+          .slice(batchIndex + 1)
+          .flat();
+        for (const entry of unprocessedCaseEntries) {
+          rowResults.push({
+            rowIndex: entry.rowIndex,
+            po: entry.po,
+            decision: entry.decision,
+            ok: false,
+            selectionVerified: false,
+            skipped: true,
+            attemptCount: 0,
+            retryCount: 0,
+            error: `Not executed because ${runAbortReason}`,
+          });
+          failedRowCount += 1;
+        }
+        await showRunBadge(runAbortReason, {
+          phase: "viewport-batch-retry-exhausted",
+          caseNumber: group.caseNumber,
+          batchNumber: batchIndex + 1,
+          batchCount: viewportBatches.length,
+          failedPos,
+          ...batchSummary,
+        });
+        break;
+      }
     }
 
     let caseHasFailures = rowResults.some((rowResult) => !rowResult.ok);
     let caseFailureReason = caseHasFailures
-      ? `Case Number ${group.caseNumber} has failed PO rows, so Save was skipped.`
+      ? runAbortReason || `Case Number ${group.caseNumber} has failed PO rows, so Save was skipped.`
       : "";
     let saveResult = {
       clicked: false,
@@ -1707,41 +2378,176 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
         ? caseFailureReason
         : "No PO rows were processed for this Case Number.",
     };
+    let preSaveReadback = {
+      phase: "pre-save",
+      caseNumber: group.caseNumber,
+      complete: false,
+      skipped: true,
+      reason: caseHasFailures ? caseFailureReason : "Not started.",
+      entries: [],
+    };
+    let postSaveReadback = {
+      phase: "post-save",
+      caseNumber: group.caseNumber,
+      complete: false,
+      skipped: true,
+      reason: "Save has not completed.",
+      entries: [],
+    };
+    const preSaveRepairRounds = [];
+    const postSaveRepairRounds = [];
+
+    if (!caseHasFailures && rowResults.length > 0) {
+      try {
+        for (
+          let verificationRound = 1;
+          verificationRound <= PO_DECISION_VIEWPORT_MAX_ATTEMPTS;
+          verificationRound += 1
+        ) {
+          preSaveReadback = await verifyPoDecisionCaseInBrowser(
+            openInAppRun.appPage,
+            group.caseNumber,
+            orderedEntries,
+            options.navigationTimeoutMs,
+            "pre-save",
+            showRunBadge
+          );
+          preSaveReadback.verificationRound = verificationRound;
+          applyPoDecisionReadbackToRows(rowResults, preSaveReadback, "preSave");
+          if (preSaveReadback.complete) break;
+          if (verificationRound < PO_DECISION_VIEWPORT_MAX_ATTEMPTS) {
+            const repair = await repairPoDecisionReadbackFailures(
+              openInAppRun.appPage,
+              group.caseNumber,
+              orderedEntries,
+              preSaveReadback,
+              options.navigationTimeoutMs,
+              "pre-save",
+              verificationRound,
+              showRunBadge
+            );
+            preSaveRepairRounds.push(repair);
+            applyPoDecisionRepairToRows(rowResults, repair, "preSave");
+          }
+        }
+        preSaveReadback.repairRounds = preSaveRepairRounds;
+        if (!preSaveReadback.complete) {
+          throw new Error(
+            `Case ${group.caseNumber} failed the pre-save browser DOM readback. ` +
+            `Verified ${preSaveReadback.verifiedCount}/${preSaveReadback.totalCount}; ` +
+            `failed POs: ${preSaveReadback.failedPos.join(", ") || "unknown"}.`
+          );
+        }
+      } catch (error) {
+        caseHasFailures = true;
+        caseFailureReason = error.message ||
+          `Case ${group.caseNumber} pre-save browser DOM readback failed.`;
+        saveResult = {
+          clicked: false,
+          skipped: true,
+          verified: false,
+          reason: caseFailureReason,
+        };
+      }
+    }
 
     if (!caseHasFailures && rowResults.length > 0) {
       await showAutomationBadge(openInAppRun.appPage, {
         title: "SAP BTP PO Decision 自动化",
-        message: `Case ${group.caseNumber} 已处理，正在 Save`,
+        message: `Case ${group.caseNumber} 保存前已全部回读一致，正在 Save`,
         details: {
           phase: "save",
           caseNumber: group.caseNumber,
+          preSaveReadbackVerified: true,
           completedCount: completedRowCount,
           failedCount: failedRowCount,
           totalCount: caseEntries.length,
         },
       });
       try {
-        saveResult = await saveOpenInAppChanges(openInAppRun.appPage, options.navigationTimeoutMs);
-        if (!saveResult.verified) {
-          throw new Error(`Case ${group.caseNumber} Save did not reach a verified state.`);
+        let shouldSave = true;
+        let saveAttemptCount = 0;
+        for (
+          let verificationRound = 1;
+          verificationRound <= PO_DECISION_VIEWPORT_MAX_ATTEMPTS;
+          verificationRound += 1
+        ) {
+          if (shouldSave) {
+            saveAttemptCount += 1;
+            const verifiedSave = await saveOpenInAppChanges(
+              openInAppRun.appPage,
+              options.navigationTimeoutMs
+            );
+            if (!verifiedSave.verified) {
+              throw new Error(`Case ${group.caseNumber} Save did not reach a verified state.`);
+            }
+            saveResult = {
+              ...verifiedSave,
+              saveAttemptCount,
+            };
+          }
+          postSaveReadback = await verifyPoDecisionCaseInBrowser(
+            openInAppRun.appPage,
+            group.caseNumber,
+            orderedEntries,
+            options.navigationTimeoutMs,
+            "post-save",
+            showRunBadge
+          );
+          postSaveReadback.verificationRound = verificationRound;
+          applyPoDecisionReadbackToRows(rowResults, postSaveReadback, "postSave");
+          if (postSaveReadback.complete) break;
+          if (verificationRound < PO_DECISION_VIEWPORT_MAX_ATTEMPTS) {
+            const repair = await repairPoDecisionReadbackFailures(
+              openInAppRun.appPage,
+              group.caseNumber,
+              orderedEntries,
+              postSaveReadback,
+              options.navigationTimeoutMs,
+              "post-save",
+              verificationRound,
+              showRunBadge
+            );
+            postSaveRepairRounds.push(repair);
+            applyPoDecisionRepairToRows(rowResults, repair, "postSave");
+            shouldSave = repair.verifiedCount > 0;
+          }
         }
+        postSaveReadback.repairRounds = postSaveRepairRounds;
+        if (!postSaveReadback.complete) {
+          throw new Error(
+            `Case ${group.caseNumber} failed the post-save browser DOM readback. ` +
+            `Verified ${postSaveReadback.verifiedCount}/${postSaveReadback.totalCount}; ` +
+            `failed POs: ${postSaveReadback.failedPos.join(", ") || "unknown"}.`
+          );
+        }
+        saveResult = {
+          ...saveResult,
+          preSaveReadbackVerified: true,
+          postSaveReadbackVerified: true,
+        };
         await persistPoDecisionCaseCheckpoint(checkpointContext, group, saveResult);
       } catch (error) {
         caseHasFailures = true;
         caseFailureReason = error.message || `Case ${group.caseNumber} Save failed.`;
         saveResult = {
-          clicked: true,
-          verified: false,
+          ...saveResult,
+          clicked: saveResult.clicked === true,
+          verified: saveResult.verified === true,
+          preSaveReadbackVerified: preSaveReadback.complete === true,
+          postSaveReadbackVerified: postSaveReadback.complete === true,
           error: caseFailureReason,
         };
       }
       if (!caseHasFailures) {
         await showAutomationBadge(openInAppRun.appPage, {
         title: "SAP BTP PO Decision 自动化",
-        message: `Case ${group.caseNumber} 已 Save`,
+        message: `Case ${group.caseNumber} 已 Save，保存后页面回显全部一致`,
         details: {
           phase: "case-complete",
           caseNumber: group.caseNumber,
+          preSaveReadbackVerified: true,
+          postSaveReadbackVerified: true,
           completedCount: completedRowCount,
           failedCount: failedRowCount,
           totalCount: caseEntries.length,
@@ -1771,8 +2577,41 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
       ...searchResult,
       openInApp: openInAppRun.summary,
       rowResults,
+      viewportBatchResults,
+      preSaveReadback,
+      postSaveReadback,
       saveResult,
     });
+
+    if (abortRemainingCases) {
+      for (let remainingIndex = index + 1; remainingIndex < caseGroups.length; remainingIndex += 1) {
+        const remainingGroup = caseGroups[remainingIndex];
+        const remainingEntries = sortCaseGroupEntriesForExecution(remainingGroup.entries);
+        failedRowCount += remainingEntries.length;
+        searchedCases.push({
+          caseNumber: remainingGroup.caseNumber,
+          skippedDueToBatchFailure: true,
+          rowResults: remainingEntries.map((entry) => ({
+            rowIndex: entry.rowIndex,
+            po: entry.po,
+            decision: entry.decision,
+            ok: false,
+            selectionVerified: false,
+            skipped: true,
+            attemptCount: 0,
+            retryCount: 0,
+            error: `Not executed because ${runAbortReason}`,
+          })),
+          viewportBatchResults: [],
+          saveResult: {
+            clicked: false,
+            skipped: true,
+            reason: runAbortReason,
+          },
+        });
+      }
+      break;
+    }
 
     if (index < caseGroups.length - 1) {
       await restoreTaskCenterAfterOpen(page, openInAppRun, taskCenterUrl, taskCenterLoadTimeoutMs);
@@ -1800,6 +2639,8 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
     resumedCaseCount,
     checkpointPath: checkpointContext.filePath,
     checkpointRetained: failedRowCount > 0,
+    aborted: abortRemainingCases,
+    abortReason: runAbortReason,
     searchedCases,
     finalTaskCenterUrl: page.url(),
   };
@@ -2558,11 +3399,832 @@ async function collectVisibleSaveMessage(page) {
   return { error, success, messages };
 }
 
+async function preparePoDecisionViewportBatchWithRecovery(
+  page,
+  openInAppRun,
+  caseNumber,
+  entries,
+  batchIndex,
+  timeoutMs
+) {
+  const actualEntries = (Array.isArray(entries) ? entries : []).filter((entry) => {
+    return Boolean(normalizePoValue(entry?.po));
+  });
+  if (actualEntries.length === 0) {
+    throw new Error("The current PO viewport batch is empty.");
+  }
+
+  const preparationTimeoutMs = Math.min(
+    60000,
+    Math.max(30000, Number(timeoutMs) || 45000)
+  );
+  let lastError = null;
+
+  for (
+    let attempt = 1;
+    attempt <= PO_DECISION_VIEWPORT_MAX_ATTEMPTS;
+    attempt += 1
+  ) {
+    try {
+      openInAppRun = await ensureOpenInAppRunActive(
+        page,
+        openInAppRun,
+        caseNumber,
+        preparationTimeoutMs
+      );
+      await waitForPoTableData(openInAppRun.appPage, preparationTimeoutMs);
+      const preparation = await expandPoDecisionViewportBatch(
+        openInAppRun.appPage,
+        actualEntries,
+        batchIndex,
+        preparationTimeoutMs
+      );
+
+      const expansionVerification = summarizePoDecisionViewportExpansion(
+        preparation,
+        actualEntries
+      );
+      preparation.attempt = attempt;
+      preparation.expansionVerification = expansionVerification;
+      preparation.expansionVerified = expansionVerification.complete;
+      if (!expansionVerification.complete) {
+        throw new Error(
+          `Atomic PO expansion verification failed: ` +
+          `${expansionVerification.verifiedCount}/${expansionVerification.expectedCount} ` +
+          `PO rows have an exact click outcome; missing ` +
+          `${expansionVerification.missingPos.join(", ") || "none"}; failed ` +
+          `${expansionVerification.failedPos.join(", ") || "none"}.`
+        );
+      }
+
+      log("PO Decision viewport parent rows expanded in one browser task.", {
+        caseNumber,
+        batchNumber: Number(batchIndex || 0) + 1,
+        attempt,
+        requestedCount: preparation.requestedCount,
+        expandedCount: preparation.expandedCount,
+        clickedCount: preparation.clickedCount,
+        alreadyExpandedCount: preparation.alreadyExpandedCount,
+        expansionVerified: preparation.expansionVerified,
+        pos: preparation.expectedPos,
+      });
+      return { openInAppRun, preparation };
+    } catch (error) {
+      lastError = error;
+      const retryScheduled = attempt < PO_DECISION_VIEWPORT_MAX_ATTEMPTS;
+      log("PO Decision viewport atomic expansion attempt failed.", {
+        caseNumber,
+        batchNumber: Number(batchIndex || 0) + 1,
+        actualCount: actualEntries.length,
+        attempt,
+        maxAttempts: PO_DECISION_VIEWPORT_MAX_ATTEMPTS,
+        retryScheduled,
+        error: error.message || "viewport expansion failed",
+      });
+      if (retryScheduled && openInAppRun?.appPage && !isPageClosed(openInAppRun.appPage)) {
+        await closeOpenPoDecisionPopup(openInAppRun.appPage, null).catch(() => {});
+        await collapseAllPoDecisionRows(openInAppRun.appPage).catch(() => {});
+        await pageWait(openInAppRun.appPage, 750);
+      }
+    }
+  }
+
+  throw new Error(
+    `Could not atomically expand the current ${actualEntries.length}-PO viewport batch ` +
+    `after ${PO_DECISION_VIEWPORT_MAX_ATTEMPTS} attempts: ` +
+    `${lastError?.message || "unknown error"}`
+  );
+}
+
+async function applyPoDecisionViewportBatchAtomically(appPage, entries, batchIndex) {
+  const requestedEntries = (Array.isArray(entries) ? entries : [])
+    .map((entry) => ({
+      rowIndex: Number(entry?.rowIndex || 0),
+      po: normalizePoValue(entry?.po),
+      decision: resolvePoDecisionUiValue(entry?.decision),
+    }))
+    .filter((entry) => entry.po && ["Accept", "Reject"].includes(entry.decision));
+  if (requestedEntries.length === 0) {
+    return {
+      attempted: false,
+      complete: false,
+      reason: "empty-batch",
+      outcomes: [],
+    };
+  }
+
+  let bestResult = null;
+  for (let probeAttempt = 1; probeAttempt <= 3; probeAttempt += 1) {
+    for (const target of listSearchTargets(appPage)) {
+      const result = await target.evaluate(async (requested) => {
+        const normalizePo = (value) => {
+          const normalized = String(value ?? "")
+            .trim()
+            .toUpperCase()
+            .replace(/\s+/g, "")
+            .replace(/^O/, "0");
+          return /^\d+(\.0+)?$/.test(normalized)
+            ? normalized.replace(/\.0+$/, "")
+            : normalized;
+        };
+        const normalizeDecision = (value) => {
+          const normalized = String(value ?? "").trim().toLowerCase();
+          if (["accept", "resolve", "resolved"].includes(normalized)) return "Accept";
+          if (normalized === "reject") return "Reject";
+          return String(value ?? "").trim();
+        };
+        const normalizeText = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
+        const waitForRender = async (delayMs = 90) => {
+          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          await new Promise((resolve) => setTimeout(resolve, delayMs));
+        };
+        const readPo = (row) => {
+          const selectors = [
+            "td[data-sap-ui-colid*='POContractNumber'] .sapUiCompSmartFieldValue",
+            "td[data-sap-ui-colid*='POContractNumber'] input",
+            "td[aria-colindex='2'] .sapUiCompSmartFieldValue",
+            "td[aria-colindex='2'] input",
+            "td[data-sap-ui-colid*='POContractNumber']",
+            "td[aria-colindex='2']",
+          ];
+          for (const selector of selectors) {
+            const node = row.querySelector(selector);
+            const value = node && "value" in node ? node.value : node?.textContent;
+            const po = normalizePo(value);
+            if (po) return po;
+          }
+          return normalizePo(row.textContent);
+        };
+        const resolveCombo = (row, core) => {
+          const decisionCell = row.querySelector([
+            "td[data-sap-ui-colid*='decision_ID']",
+            "td[data-sap-ui-colid*='decision']",
+            "[role='gridcell'][data-sap-ui-colid*='decision_ID']",
+            "[role='gridcell'][data-sap-ui-colid*='decision']",
+          ].join(", "));
+          if (!decisionCell) return null;
+          const comboNode = decisionCell.querySelector(".sapMComboBox, .sapMComboBoxBase");
+          const input = decisionCell.querySelector(
+            "input[role='combobox'], input[aria-haspopup='dialog'], input[aria-haspopup='listbox']"
+          );
+          const comboId = comboNode?.id || String(input?.id || "").replace(/-inner$/, "");
+          const combo = comboId && core?.byId ? core.byId(comboId) : null;
+          return combo ? { combo, decisionCell, comboId } : null;
+        };
+        const commitCombo = async (combo, entry, core) => {
+          const items = typeof combo.getItems === "function" ? combo.getItems() : [];
+          const availableOptions = items
+            .map((item) => normalizeText(item?.getText?.()))
+            .filter(Boolean);
+          const selectedItem = items.find((item) => {
+            return normalizeDecision(item?.getText?.()) === entry.decision;
+          });
+          if (!selectedItem) {
+            return {
+              attempted: false,
+              selectionVerified: false,
+              error: `Exact UI5 option ${entry.decision} was not loaded.`,
+              availableOptions,
+            };
+          }
+          if (typeof combo.getEnabled === "function" && combo.getEnabled() === false) {
+            return {
+              attempted: false,
+              selectionVerified: false,
+              error: "Decision ComboBox is disabled.",
+              availableOptions,
+            };
+          }
+
+          const previousDecision = normalizeDecision(
+            combo.getSelectedItem?.()?.getText?.() || combo.getValue?.()
+          );
+          if (typeof combo.setSelectedItem === "function") combo.setSelectedItem(selectedItem);
+          if (typeof combo.setSelectedKey === "function" && typeof selectedItem.getKey === "function") {
+            combo.setSelectedKey(selectedItem.getKey());
+          }
+          if (typeof combo.setValue === "function") combo.setValue(entry.decision);
+          if (typeof combo.fireSelectionChange === "function") {
+            combo.fireSelectionChange({ selectedItem });
+          }
+          if (typeof combo.fireChange === "function") {
+            combo.fireChange({ value: entry.decision, itemPressed: true });
+          }
+          core?.applyChanges?.();
+          await waitForRender(40);
+
+          const controlValue = normalizeText(combo.getValue?.());
+          const selectedItemText = normalizeText(combo.getSelectedItem?.()?.getText?.());
+          const selectedKey = normalizeText(combo.getSelectedKey?.());
+          const valueBinding = combo.getBinding?.("value");
+          const selectedKeyBinding = combo.getBinding?.("selectedKey");
+          const valueBindingValue = normalizeText(valueBinding?.getValue?.());
+          const selectedKeyBindingValue = normalizeText(selectedKeyBinding?.getValue?.());
+          const controlDecision = normalizeDecision(controlValue || selectedItemText);
+          const selectedDecision = normalizeDecision(selectedItemText || controlValue);
+          const bindingDecision = normalizeDecision(valueBindingValue);
+          const bindingVerified = !["Accept", "Reject"].includes(bindingDecision) ||
+            bindingDecision === entry.decision;
+          const context = combo.getBindingContext?.();
+          const selectionVerified = controlDecision === entry.decision &&
+            selectedDecision === entry.decision &&
+            bindingVerified;
+          return {
+            attempted: true,
+            rowIndex: entry.rowIndex,
+            po: entry.po,
+            requestedDecision: entry.decision,
+            previousDecision,
+            selectedDecision,
+            selectionVerified,
+            verificationMode: "ui5-combobox-batch-readback",
+            contextPath: String(context?.getPath?.() || ""),
+            decisionKey: String(valueBinding?.getPath?.() || selectedKeyBinding?.getPath?.() || ""),
+            controlValue,
+            selectedItemText,
+            selectedKey,
+            valueBindingValue,
+            selectedKeyBindingValue,
+            availableOptions,
+            error: selectionVerified
+              ? ""
+              : `UI5 batch readback returned ${selectedDecision || controlValue || "blank"}.`,
+          };
+        };
+        const requestedByPo = new Map(requested.map((entry) => [entry.po, entry]));
+        const core = globalThis.sap?.ui?.getCore?.();
+        const tableNodes = Array.from(document.querySelectorAll(
+          "[id$='--table'].sapUiTable, .sapUiTable"
+        )).filter((tableNode) => {
+          return Boolean(tableNode.querySelector(
+            "[data-sap-ui-colid*='decision_ID'], [data-sap-ui-colid*='decision'], [id*='decision_ID']"
+          ));
+        });
+        for (const tableNode of tableNodes) {
+          const table = tableNode.id && core?.byId ? core.byId(tableNode.id) : null;
+          const binding = table && typeof table.getBinding === "function"
+            ? table.getBinding("rows")
+            : null;
+          if (
+            !table ||
+            !binding ||
+            typeof table.setFirstVisibleRow !== "function" ||
+            typeof table.getFirstVisibleRow !== "function"
+          ) continue;
+
+          const bindingLength = Math.max(0, Number(binding.getLength?.()) || 0);
+          const visibleRowCount = Math.max(1, Number(table.getVisibleRowCount?.()) || 10);
+          const initialFirstVisibleRow = Math.max(0, Number(table.getFirstVisibleRow()) || 0);
+          const scanLimit = Math.min(
+            1500,
+            Math.max(
+              bindingLength + visibleRowCount,
+              initialFirstVisibleRow + requested.length * 2 + visibleRowCount + 2
+            )
+          );
+          const scanStep = Math.max(1, visibleRowCount - 1);
+          const requestedPositions = [initialFirstVisibleRow];
+          for (
+            let position = initialFirstVisibleRow + scanStep;
+            position <= scanLimit;
+            position += scanStep
+          ) {
+            requestedPositions.push(position);
+          }
+          for (
+            let position = Math.max(0, initialFirstVisibleRow - scanStep);
+            position >= 0;
+            position -= scanStep
+          ) {
+            requestedPositions.push(position);
+            if (position === 0) break;
+          }
+          requestedPositions.push(0, scanLimit);
+
+          const outcomesByPo = new Map();
+          const latestErrorsByPo = new Map();
+          const visitedFirstRows = new Set();
+          const appliedScanPositions = [];
+          for (const requestedPosition of requestedPositions) {
+            if (outcomesByPo.size === requested.length) break;
+            table.setFirstVisibleRow(Math.max(0, requestedPosition));
+            core?.applyChanges?.();
+            await waitForRender();
+            const appliedFirstRow = Math.max(0, Number(table.getFirstVisibleRow()) || 0);
+            if (visitedFirstRows.has(appliedFirstRow)) continue;
+            visitedFirstRows.add(appliedFirstRow);
+            appliedScanPositions.push(appliedFirstRow);
+
+            const visibleChildRows = Array.from(
+              tableNode.querySelectorAll("tr[role='row'][aria-level='2']")
+            );
+            for (const row of visibleChildRows) {
+              const po = readPo(row);
+              const entry = requestedByPo.get(po);
+              if (!entry || outcomesByPo.has(po)) continue;
+              const resolved = resolveCombo(row, core);
+              if (!resolved) {
+                latestErrorsByPo.set(po, "Visible child row has no UI5 Decision ComboBox.");
+                continue;
+              }
+              try {
+                const outcome = await commitCombo(resolved.combo, entry, core);
+                if (outcome.selectionVerified) {
+                  outcomesByPo.set(po, outcome);
+                } else {
+                  latestErrorsByPo.set(po, outcome.error || "UI5 batch selection failed.");
+                }
+              } catch (error) {
+                latestErrorsByPo.set(
+                  po,
+                  String(error?.message || error || "UI5 batch selection failed.")
+                );
+              }
+            }
+          }
+
+          const outcomes = requested.map((entry) => {
+            return outcomesByPo.get(entry.po) || {
+              attempted: false,
+              rowIndex: entry.rowIndex,
+              po: entry.po,
+              requestedDecision: entry.decision,
+              selectedDecision: "",
+              selectionVerified: false,
+              verificationMode: "ui5-combobox-batch-readback",
+              contextPath: "",
+              decisionKey: "",
+              error: latestErrorsByPo.get(entry.po) ||
+                "PO child Decision ComboBox was not found during the batch viewport scan.",
+            };
+          });
+          const complete = outcomes.every((outcome) => outcome.selectionVerified);
+          const attempted = outcomes.some((outcome) => outcome.attempted === true);
+          return {
+            supported: true,
+            ready: outcomesByPo.size > 0,
+            attempted,
+            complete,
+            rolledBack: false,
+            tableId: tableNode.id,
+            bindingLength,
+            visibleRowCount,
+            initialFirstVisibleRow,
+            appliedScanPositions,
+            missingPos: outcomes
+              .filter((outcome) => !outcome.selectionVerified)
+              .map((outcome) => outcome.po),
+            outcomes,
+          };
+        }
+        return {
+          supported: false,
+          ready: false,
+          attempted: false,
+          complete: false,
+          missingPos: requested.map((entry) => entry.po),
+          outcomes: [],
+        };
+      }, requestedEntries).catch((error) => ({
+        supported: false,
+        ready: false,
+        attempted: false,
+        complete: false,
+        error: error.message || "atomic UI5 batch selection failed",
+        missingPos: requestedEntries.map((entry) => entry.po),
+        outcomes: [],
+      }));
+
+      if (!bestResult || (result?.outcomes?.length || 0) > (bestResult?.outcomes?.length || 0)) {
+        bestResult = result;
+      }
+      if (result?.attempted || result?.complete) {
+        log("PO Decision viewport values were set in one UI5 ComboBox batch task.", {
+          batchNumber: Number(batchIndex || 0) + 1,
+          actualCount: requestedEntries.length,
+          complete: result.complete === true,
+          verifiedCount: result.outcomes.filter((item) => item.selectionVerified).length,
+          rolledBack: result.rolledBack === true,
+          tableId: result.tableId || "",
+          appliedScanPositions: result.appliedScanPositions || [],
+        });
+        return result;
+      }
+    }
+    if (probeAttempt < 3) {
+      await pageWait(appPage, 350);
+    }
+  }
+
+  return bestResult || {
+    attempted: false,
+    complete: false,
+    reason: "ui5-combobox-batch-unavailable",
+    missingPos: requestedEntries.map((entry) => entry.po),
+    outcomes: [],
+  };
+}
+
+async function expandPoDecisionViewportBatch(appPage, entries, batchIndex, timeoutMs) {
+  const expectedPos = Array.from(new Set(
+    (Array.isArray(entries) ? entries : [])
+      .map((entry) => normalizePoValue(entry?.po))
+      .filter(Boolean)
+  ));
+  if (expectedPos.length === 0) {
+    throw new Error("No valid PO parent rows were supplied for viewport expansion.");
+  }
+  if (expectedPos.length > PO_DECISION_VIEWPORT_BATCH_SIZE) {
+    throw new Error(
+      `Viewport expansion received ${expectedPos.length} POs; maximum is ` +
+      `${PO_DECISION_VIEWPORT_BATCH_SIZE}.`
+    );
+  }
+
+  const collapseBefore = await collapseAllPoDecisionRows(appPage);
+  const requestedFirstVisibleRow = Math.max(
+    0,
+    Number(batchIndex || 0) * PO_DECISION_VIEWPORT_BATCH_SIZE
+  );
+  let position = await positionPoDecisionTableViewport(
+    appPage,
+    requestedFirstVisibleRow
+  );
+  await pageWait(appPage, 500);
+
+  let located = null;
+  const locateTimeoutMs = Math.min(Math.max(Number(timeoutMs) || 30000, 10000), 30000);
+  const locatedTogether = await waitFor(async () => {
+    located = await locateVisiblePoDecisionBatch(appPage, expectedPos);
+    return Boolean(located?.target && located.snapshot.missingPos.length === 0);
+  }, locateTimeoutMs, 250).then(() => true).catch(() => false);
+
+  if (!locatedTogether) {
+    const fullSequence = await collectScrollablePoSequence(appPage, "1").catch(() => []);
+    const expectedIndexes = expectedPos.map((po) => fullSequence.indexOf(po));
+    if (expectedIndexes.every((index) => index >= 0)) {
+      const firstExpectedIndex = Math.min(...expectedIndexes);
+      const lastExpectedIndex = Math.max(...expectedIndexes);
+      const visibleRowCount = Math.max(
+        1,
+        Number(position?.visibleRowCount) || PO_DECISION_VIEWPORT_BATCH_SIZE
+      );
+      if (lastExpectedIndex - firstExpectedIndex < visibleRowCount) {
+        position = await positionPoDecisionTableViewport(appPage, firstExpectedIndex);
+        await pageWait(appPage, 500);
+        located = await locateVisiblePoDecisionBatch(appPage, expectedPos);
+      }
+    }
+  }
+
+  if (!located?.target || located.snapshot.missingPos.length > 0) {
+    throw new Error(
+      `The current viewport did not expose all ${expectedPos.length} expected PO rows together. ` +
+      `Missing: ${located?.snapshot?.missingPos?.join(", ") || expectedPos.join(", ")}. ` +
+      `Visible: ${located?.snapshot?.visiblePos?.join(", ") || "none"}.`
+    );
+  }
+
+  const atomicResult = await located.target.evaluate((requestedPos) => {
+    const normalize = (value) => {
+      const normalized = String(value ?? "")
+        .trim()
+        .toUpperCase()
+        .replace(/\s+/g, "")
+        .replace(/^O/, "0");
+      return /^\d+(\.0+)?$/.test(normalized)
+        ? normalized.replace(/\.0+$/, "")
+        : normalized;
+    };
+    const isVisible = (node) => {
+      if (!node || !(node instanceof Element)) return false;
+      const style = getComputedStyle(node);
+      const rect = node.getBoundingClientRect();
+      return style.display !== "none" &&
+        style.visibility !== "hidden" &&
+        rect.width > 0 &&
+        rect.height > 0;
+    };
+    const readPo = (row) => {
+      const selectors = [
+        "td[data-sap-ui-colid*='POContractNumber'] .sapUiCompSmartFieldValue",
+        "td[data-sap-ui-colid*='POContractNumber'] input",
+        "td[aria-colindex='2'] .sapUiCompSmartFieldValue",
+        "td[aria-colindex='2'] input",
+        "td[data-sap-ui-colid*='POContractNumber']",
+        "td[aria-colindex='2']",
+      ];
+      for (const selector of selectors) {
+        const node = row.querySelector(selector);
+        const value = node && "value" in node ? node.value : node?.textContent;
+        const normalized = normalize(value);
+        if (normalized) return normalized;
+      }
+      const normalizedRow = normalize(row.textContent);
+      return requestedPos.find((po) => normalizedRow.includes(po)) || normalizedRow;
+    };
+
+    const rows = Array.from(document.querySelectorAll("tr[role='row'][aria-level='1']"))
+      .filter(isVisible);
+    const core = globalThis.sap?.ui?.getCore?.();
+    const plans = [];
+    for (const row of rows) {
+      const po = readPo(row);
+      if (!requestedPos.includes(po)) continue;
+      const icon = row.querySelector("span.sapUiTableTreeIcon[role='button']");
+      const rowControl = row.id && core?.byId ? core.byId(row.id) : null;
+      const rowIndex = Number(rowControl?.getIndex?.());
+      plans.push({
+        po,
+        row,
+        icon,
+        rowIndex: Number.isFinite(rowIndex) ? rowIndex : -1,
+        alreadyExpanded: row.getAttribute("aria-expanded") === "true",
+      });
+    }
+
+    const missingPos = requestedPos.filter((po) => !plans.some((plan) => plan.po === po));
+    if (missingPos.length > 0) {
+      return {
+        requestedCount: requestedPos.length,
+        clickedCount: 0,
+        alreadyExpandedCount: 0,
+        handledCount: 0,
+        missingPos,
+        failedPos: [],
+        outcomes: [],
+      };
+    }
+
+    const tableNode = plans[0]?.row?.closest(".sapUiTable") ||
+      document.querySelector("#__xmlview3--table, .sapUiTable");
+    const table = tableNode?.id && core?.byId ? core.byId(tableNode.id) : null;
+    const outcomes = [];
+    const orderedPlans = plans.slice().sort((left, right) => right.rowIndex - left.rowIndex);
+    for (const plan of orderedPlans) {
+      if (plan.alreadyExpanded) {
+        outcomes.push({ po: plan.po, clicked: false, alreadyExpanded: true, method: "already-expanded" });
+        continue;
+      }
+      try {
+        if (table && typeof table.expand === "function" && plan.rowIndex >= 0) {
+          table.expand(plan.rowIndex);
+          outcomes.push({ po: plan.po, clicked: true, alreadyExpanded: false, method: "ui5-expand" });
+        } else if (plan.icon && typeof plan.icon.click === "function") {
+          plan.icon.click();
+          outcomes.push({ po: plan.po, clicked: true, alreadyExpanded: false, method: "tree-icon-click" });
+        } else {
+          outcomes.push({ po: plan.po, clicked: false, alreadyExpanded: false, method: "missing-tree-control", failed: true });
+        }
+      } catch (error) {
+        outcomes.push({
+          po: plan.po,
+          clicked: false,
+          alreadyExpanded: false,
+          method: "expand-error",
+          failed: true,
+          error: String(error?.message || error || "expand failed"),
+        });
+      }
+    }
+
+    const failedPos = outcomes.filter((item) => item.failed).map((item) => item.po);
+    const clickedCount = outcomes.filter((item) => item.clicked).length;
+    const alreadyExpandedCount = outcomes.filter((item) => item.alreadyExpanded).length;
+    return {
+      requestedCount: requestedPos.length,
+      clickedCount,
+      alreadyExpandedCount,
+      handledCount: clickedCount + alreadyExpandedCount,
+      missingPos: [],
+      failedPos,
+      outcomes: requestedPos.map((po) => outcomes.find((item) => item.po === po)),
+    };
+  }, expectedPos);
+
+  if (
+    atomicResult.missingPos.length > 0 ||
+    atomicResult.failedPos.length > 0 ||
+    atomicResult.handledCount !== expectedPos.length
+  ) {
+    throw new Error(
+      `Atomic PO expansion did not handle every actual row. ` +
+      `Handled ${atomicResult.handledCount}/${expectedPos.length}; ` +
+      `missing ${atomicResult.missingPos.join(", ") || "none"}; ` +
+      `failed ${atomicResult.failedPos.join(", ") || "none"}.`
+    );
+  }
+
+  if (atomicResult.clickedCount > 0) {
+    const childRowsAppeared = await waitFor(async () => {
+      return (await countVisibleRowsByLevel(appPage, "2")) > 0;
+    }, Math.min(Math.max(Number(timeoutMs) || 30000, 10000), 30000), 150)
+      .then(() => true)
+      .catch(() => false);
+    if (!childRowsAppeared) {
+      throw new Error(
+        `All ${expectedPos.length} expansion calls were issued, but no PO child row appeared.`
+      );
+    }
+  }
+
+  return {
+    requestedCount: expectedPos.length,
+    expandedCount: atomicResult.handledCount,
+    clickedCount: atomicResult.clickedCount,
+    alreadyExpandedCount: atomicResult.alreadyExpandedCount,
+    expectedPos,
+    clickOutcomes: atomicResult.outcomes,
+    position,
+    collapseBefore,
+    atomicBrowserTask: true,
+  };
+}
+
+async function positionPoDecisionTableViewport(appPage, requestedFirstVisibleRow) {
+  const requested = Math.max(0, Number(requestedFirstVisibleRow) || 0);
+  for (const target of listSearchTargets(appPage)) {
+    const result = await target.evaluate((requestedRow) => {
+      const tableNodes = Array.from(document.querySelectorAll(
+        "#__xmlview3--table, [id$='--table'].sapUiTable, .sapUiTable"
+      ));
+      const core = globalThis.sap?.ui?.getCore?.();
+      for (const tableNode of tableNodes) {
+        const table = tableNode.id && core?.byId ? core.byId(tableNode.id) : null;
+        if (!table || typeof table.setFirstVisibleRow !== "function") continue;
+        const binding = typeof table.getBinding === "function" ? table.getBinding("rows") : null;
+        const totalRowCount = Math.max(0, Number(binding?.getLength?.()) || 0);
+        const visibleRowCount = Math.max(1, Number(table.getVisibleRowCount?.()) || 1);
+        const maxFirstVisibleRow = totalRowCount > 0
+          ? Math.max(0, totalRowCount - visibleRowCount)
+          : requestedRow;
+        const appliedFirstVisibleRow = Math.min(requestedRow, maxFirstVisibleRow);
+        table.setFirstVisibleRow(appliedFirstVisibleRow);
+        return {
+          positioned: true,
+          method: "ui5-setFirstVisibleRow",
+          tableId: tableNode.id,
+          requestedFirstVisibleRow: requestedRow,
+          appliedFirstVisibleRow,
+          totalRowCount,
+          visibleRowCount,
+        };
+      }
+      return null;
+    }, requested).catch(() => null);
+    if (result?.positioned) {
+      return result;
+    }
+  }
+
+  if (requested === 0) {
+    const positioned = await scrollTableToTop(appPage, "1").catch(() => false);
+    if (positioned) {
+      return {
+        positioned: true,
+        method: "scroll-to-top-fallback",
+        requestedFirstVisibleRow: requested,
+        appliedFirstVisibleRow: 0,
+        totalRowCount: 0,
+        visibleRowCount: PO_DECISION_VIEWPORT_BATCH_SIZE,
+      };
+    }
+  }
+  throw new Error(`SAP UI5 PO table could not be positioned at parent row ${requested}.`);
+}
+
+async function locateVisiblePoDecisionBatch(appPage, expectedPos) {
+  const expected = Array.from(new Set(
+    (Array.isArray(expectedPos) ? expectedPos : []).map(normalizePoValue).filter(Boolean)
+  ));
+  let best = {
+    target: null,
+    snapshot: {
+      visiblePos: [],
+      matchedPos: [],
+      missingPos: [...expected],
+    },
+  };
+
+  for (const target of listSearchTargets(appPage)) {
+    const rows = target.locator("tr[role='row'][aria-level='1']");
+    const rowCount = await rows.count().catch(() => 0);
+    const visiblePos = [];
+    for (let index = 0; index < Math.min(rowCount, 40); index += 1) {
+      const row = rows.nth(index);
+      if (!await row.isVisible().catch(() => false)) continue;
+      const po = normalizePoValue(await readPoValueFromRow(row));
+      if (po && !visiblePos.includes(po)) visiblePos.push(po);
+    }
+    const matchedPos = expected.filter((po) => visiblePos.includes(po));
+    const missingPos = expected.filter((po) => !visiblePos.includes(po));
+    if (matchedPos.length > best.snapshot.matchedPos.length) {
+      best = {
+        target,
+        snapshot: { visiblePos, matchedPos, missingPos },
+      };
+    }
+    if (missingPos.length === 0) {
+      return {
+        target,
+        snapshot: { visiblePos, matchedPos, missingPos },
+      };
+    }
+  }
+  return best;
+}
+
+async function collapseAllPoDecisionRows(appPage) {
+  if (!appPage || isPageClosed(appPage)) {
+    return { collapsed: false, reason: "page-closed" };
+  }
+
+  for (const target of listSearchTargets(appPage)) {
+    const result = await target.evaluate(() => {
+      const tableNodes = Array.from(document.querySelectorAll(
+        "#__xmlview3--table, [id$='--table'].sapUiTable, .sapUiTable"
+      ));
+      const core = globalThis.sap?.ui?.getCore?.();
+      for (const tableNode of tableNodes) {
+        const table = tableNode.id && core?.byId ? core.byId(tableNode.id) : null;
+        if (!table || typeof table.collapseAll !== "function") continue;
+        const expandedVisibleCount = document.querySelectorAll(
+          "tr[role='row'][aria-level='1'][aria-expanded='true']"
+        ).length;
+        table.collapseAll();
+        return {
+          collapsed: true,
+          method: "ui5-collapseAll",
+          tableId: tableNode.id,
+          expandedVisibleCount,
+        };
+      }
+      return null;
+    }).catch(() => null);
+    if (result?.collapsed) {
+      await pageWait(appPage, 400);
+      return result;
+    }
+  }
+
+  let clickedCount = 0;
+  for (const target of listSearchTargets(appPage)) {
+    clickedCount += await target.evaluate(() => {
+      const rows = Array.from(document.querySelectorAll(
+        "tr[role='row'][aria-level='1'][aria-expanded='true']"
+      ));
+      const icons = rows
+        .map((row) => row.querySelector("span.sapUiTableTreeIcon[role='button']"))
+        .filter(Boolean)
+        .reverse();
+      for (const icon of icons) icon.click();
+      return icons.length;
+    }).catch(() => 0);
+  }
+  await pageWait(appPage, 400);
+  return {
+    collapsed: clickedCount > 0,
+    method: "visible-tree-icon-fallback",
+    clickedCount,
+  };
+}
+
+async function collapsePoDecisionViewportBatch(appPage, entries, timeoutMs) {
+  const expectedPos = Array.from(new Set(
+    (Array.isArray(entries) ? entries : [])
+      .map((entry) => normalizePoValue(entry?.po))
+      .filter(Boolean)
+  ));
+  const collapseResult = await collapseAllPoDecisionRows(appPage);
+  if (!collapseResult.collapsed) {
+    for (const po of expectedPos) {
+      const parentRow = await findPoRowByLevel(appPage, po, "1", {
+        allowScroll: true,
+        restartAtTop: true,
+      });
+      if (parentRow) {
+        await collapsePoDecisionParentRow(parentRow, Math.min(Number(timeoutMs) || 6000, 6000));
+      }
+    }
+  }
+  await scrollTableToTop(appPage, "1").catch(() => {});
+  return {
+    ...collapseResult,
+    collapsed: true,
+    actualCount: expectedPos.length,
+  };
+}
+
 async function processPoEntryWithRecovery(page, openInAppRun, caseNumber, entry, timeoutMs, options = {}) {
-  const attempts = [
+  const configuredAttempts = [
     { mode: "current", restartAtTop: options.restartAtTop !== false },
     { mode: "current", restartAtTop: true },
   ];
+  const maxAttempts = Math.max(
+    1,
+    Math.min(configuredAttempts.length, Number(options.maxAttempts) || configuredAttempts.length)
+  );
+  const attempts = configuredAttempts.slice(0, maxAttempts);
 
   let lastError = null;
   for (const attempt of attempts) {
@@ -2579,7 +4241,10 @@ async function processPoEntryWithRecovery(page, openInAppRun, caseNumber, entry,
         openInAppRun.appPage,
         entry,
         timeoutMs,
-        { restartAtTop: attempt.restartAtTop }
+        {
+          restartAtTop: attempt.restartAtTop,
+          collapseParentAfterSelection: options.collapseParentAfterSelection !== false,
+        }
       );
 
       return {
@@ -2683,141 +4348,330 @@ async function applyPoDecisionInApp(appPage, entry, timeoutMs, options = {}) {
   }
 
   const treeIcon = parentRow.locator("span.sapUiTableTreeIcon[role='button']").first();
-  const expanded = await parentRow.getAttribute("aria-expanded").catch(() => "");
-  if (expanded !== "true") {
-    await treeIcon.click();
+  let activeDecisionInput = null;
+  let processingError = null;
+  try {
+    const expanded = await parentRow.getAttribute("aria-expanded").catch(() => "");
+    if (expanded !== "true") {
+      await treeIcon.click();
+    }
+
+    await waitFor(async () => {
+      const attr = await parentRow.getAttribute("aria-expanded").catch(() => "");
+      return attr === "true";
+    }, 10000, 250);
+    await pageWait(appPage, 250);
+    await ensurePoDecisionChildEditorInViewport(parentRow, appPage, po);
+
+    if (!initialPoDecisionElementMapCaptured) {
+      await captureAndPersistPoDecisionElementMap(appPage, po, "initial").catch(() => {});
+      initialPoDecisionElementMapCaptured = true;
+    }
+
+    let editor = await waitForPoDecisionEditor(appPage, po, 3500);
+    if (!editor) {
+      const elementMapPath = await captureAndPersistPoDecisionElementMap(appPage, po, "editor-not-found").catch(() => "");
+      const preview = await collectAppTablePreview(appPage);
+      throw new Error(
+        `No enabled Decision editor was found in any visible row for PO ${po}. ` +
+        `Element map: ${elementMapPath || "not written"}. Preview: ${JSON.stringify(preview)}`
+      );
+    }
+
+    let decisionRow = editor.row;
+    let decisionCell = editor.decisionCell;
+    let decisionInput = editor.decisionInput;
+    let decisionArrow = editor.decisionArrow;
+    activeDecisionInput = decisionInput;
+    let ui5Commit = null;
+    for (let directAttempt = 1; directAttempt <= 3; directAttempt += 1) {
+      ui5Commit = await commitPoDecisionUi5Selection(decisionInput, uiDecision, po);
+      if (ui5Commit.verified) break;
+      await pageWait(appPage, 100);
+      const refreshedEditor = await waitForPoDecisionEditor(appPage, po, 1500);
+      if (!refreshedEditor) continue;
+      editor = refreshedEditor;
+      decisionRow = editor.row;
+      decisionCell = editor.decisionCell;
+      decisionInput = editor.decisionInput;
+      decisionArrow = editor.decisionArrow;
+      activeDecisionInput = decisionInput;
+    }
+
+    let optionResult = {
+      selected: ui5Commit?.selectedItemText || ui5Commit?.controlValue || uiDecision,
+      availableOptions: ui5Commit?.availableOptions || [],
+    };
+    let confirmation = ui5Commit?.verified
+      ? {
+          verified: true,
+          observedValue:
+            ui5Commit.selectedItemText || ui5Commit.controlValue || uiDecision,
+          verificationMode: "ui5-combobox-direct-readback",
+          ui5ControlState: ui5Commit,
+        }
+      : null;
+
+    if (!confirmation) {
+      if (await decisionArrow.isVisible().catch(() => false)) {
+        await decisionArrow.click({ timeout: 2500 });
+      } else if (await decisionInput.isVisible().catch(() => false)) {
+        await decisionInput.click({ timeout: 2500 });
+        await decisionInput.press("Alt+ArrowDown").catch(() => {});
+      } else {
+        throw new Error(`Decision editor for PO ${po} has no visible input or dropdown trigger.`);
+      }
+
+      optionResult = await selectExactPoDecisionOption(editor, uiDecision, 6000);
+      ui5Commit = await commitPoDecisionUi5Selection(decisionInput, uiDecision, po);
+      await pageWait(appPage, 250);
+      confirmation = await confirmDecisionValue(
+        decisionInput,
+        decisionCell,
+        uiDecision,
+        5000
+      );
+    }
+    if (!confirmation.verified) {
+      throw new Error(
+        `Decision value ${uiDecision} did not commit for PO ${po}; ` +
+        `the Decision input still shows ${confirmation.observedValue || "blank"}.`
+      );
+    }
+
+    log("PO decision selected and echoed by the Decision control.", {
+      po,
+      decisionRequested: decision,
+      decisionSelected: confirmation.observedValue,
+      editorColumn: editor.columnRole,
+      verificationMode: confirmation.verificationMode,
+    });
+
+    return {
+      po,
+      decisionRequested: decision,
+      decisionSelected: confirmation.observedValue,
+      selectionVerified: true,
+      verificationMode: confirmation.verificationMode,
+      availableOptions: optionResult.availableOptions,
+      editorColumn: editor.columnRole,
+      ui5Commit,
+      rowLevel: editor.rowLevel || await decisionRow.getAttribute("aria-level").catch(() => ""),
+      parentExpanded: true,
+      parentRetainedForViewportBatch: options.collapseParentAfterSelection === false,
+    };
+  } catch (error) {
+    processingError = error;
+    throw error;
+  } finally {
+    await closeOpenPoDecisionPopup(appPage, activeDecisionInput).catch(() => {});
+    if (options.collapseParentAfterSelection !== false) {
+      try {
+        await collapsePoDecisionParentRow(parentRow, 6000);
+      } catch (collapseError) {
+        if (!processingError) {
+          throw collapseError;
+        }
+        log("PO parent row could not be collapsed after a failed selection attempt.", {
+          po,
+          error: collapseError.message || "collapse failed",
+        });
+      }
+    }
   }
-
-  await waitFor(async () => {
-    const attr = await parentRow.getAttribute("aria-expanded").catch(() => "");
-    return attr === "true";
-  }, 10000, 250);
-  await pageWait(appPage, 250);
-
-  if (!initialPoDecisionElementMapCaptured) {
-    await captureAndPersistPoDecisionElementMap(appPage, po, "initial").catch(() => {});
-    initialPoDecisionElementMapCaptured = true;
-  }
-
-  const editor = await waitForPoDecisionEditor(appPage, po, 12000);
-  if (!editor) {
-    const elementMapPath = await captureAndPersistPoDecisionElementMap(appPage, po, "editor-not-found").catch(() => "");
-    const preview = await collectAppTablePreview(appPage);
-    throw new Error(
-      `No enabled Feedback/Decision editor was found in any visible row for PO ${po}. ` +
-      `Element map: ${elementMapPath || "not written"}. Preview: ${JSON.stringify(preview)}`
-    );
-  }
-
-  const { row: decisionRow, decisionCell, decisionInput, decisionArrow } = editor;
-  if (await decisionArrow.isVisible().catch(() => false)) {
-    await decisionArrow.click();
-  } else if (await decisionInput.isVisible().catch(() => false)) {
-    await decisionInput.click();
-    await decisionInput.press("Alt+ArrowDown").catch(() => {});
-  } else {
-    throw new Error(`Feedback/Decision editor for PO ${po} has no visible input or dropdown trigger.`);
-  }
-
-  const optionResult = await selectExactPoDecisionOption(editor, uiDecision, 6000);
-  const verified = await confirmDecisionValue(decisionRow, decisionInput, decisionCell, uiDecision, 5000);
-  if (!verified) {
-    throw new Error(`Feedback/Decision value ${uiDecision} did not commit for PO ${po}.`);
-  }
-
-  log("PO decision selected.", {
-    po,
-    decisionRequested: decision,
-    decisionSelected: uiDecision,
-    editorColumn: editor.columnRole,
-  });
-
-  return {
-    po,
-    decisionRequested: decision,
-    decisionSelected: await decisionInput.inputValue().catch(() => uiDecision),
-    availableOptions: optionResult.availableOptions,
-    editorColumn: editor.columnRole,
-    rowLevel: await decisionRow.getAttribute("aria-level").catch(() => ""),
-    parentExpanded: true,
-  };
 }
 
-async function waitForPoDecisionEditor(appPage, po, timeoutMs) {
+async function ensurePoDecisionChildEditorInViewport(parentRow, appPage, po) {
+  const positioning = await parentRow.evaluate((row) => {
+    const core = globalThis.sap?.ui?.getCore?.();
+    const tableNode = row.closest(".sapUiTable");
+    const table = tableNode?.id && core?.byId ? core.byId(tableNode.id) : null;
+    const rowControl = row.id && core?.byId ? core.byId(row.id) : null;
+    const rowIndex = Number(rowControl?.getIndex?.());
+    if (
+      !table ||
+      typeof table.getFirstVisibleRow !== "function" ||
+      typeof table.getVisibleRowCount !== "function" ||
+      typeof table.setFirstVisibleRow !== "function" ||
+      !Number.isFinite(rowIndex)
+    ) {
+      return { positioned: false, reason: "ui5-table-api-unavailable" };
+    }
+
+    const firstVisibleRow = Math.max(0, Number(table.getFirstVisibleRow()) || 0);
+    const visibleRowCount = Math.max(1, Number(table.getVisibleRowCount()) || 1);
+    const lastVisibleRow = firstVisibleRow + visibleRowCount - 1;
+    if (rowIndex + 1 <= lastVisibleRow) {
+      return {
+        positioned: false,
+        reason: "child-slot-already-visible",
+        rowIndex,
+        firstVisibleRow,
+        visibleRowCount,
+      };
+    }
+
+    const nextFirstVisibleRow = Math.max(0, rowIndex - visibleRowCount + 2);
+    table.setFirstVisibleRow(nextFirstVisibleRow);
+    return {
+      positioned: true,
+      method: "ui5-child-slot-position",
+      rowIndex,
+      firstVisibleRow,
+      nextFirstVisibleRow,
+      visibleRowCount,
+    };
+  }).catch(() => ({ positioned: false, reason: "position-evaluation-failed" }));
+
+  if (positioning.positioned) {
+    await pageWait(appPage, 300);
+    log("PO Decision child row moved into the visible editor viewport.", {
+      po,
+      rowIndex: positioning.rowIndex,
+      from: positioning.firstVisibleRow,
+      to: positioning.nextFirstVisibleRow,
+    });
+  }
+  return positioning;
+}
+
+async function waitForPoDecisionEditor(appPage, po, timeoutMs, options = {}) {
   let editor = null;
   const found = await waitFor(async () => {
-    editor = await findPoDecisionEditor(appPage, po);
+    editor = await findPoDecisionEditor(appPage, po, options);
     return Boolean(editor);
   }, timeoutMs, 250).then(() => true).catch(() => false);
   return found ? editor : null;
 }
 
-async function findPoDecisionEditor(appPage, po) {
+async function findPoDecisionEditor(appPage, po, options = {}) {
   const normalizedPo = normalizePoValue(po);
-  const semanticCellSelector = [
-    "td[data-sap-ui-colid*='feedback_ID']",
-    "td[data-sap-ui-colid*='feedback']",
-    "td[data-sap-ui-colid*='decision_ID']",
-    "td[data-sap-ui-colid*='decision']",
-    "[role='gridcell'][data-sap-ui-colid*='feedback_ID']",
-    "[role='gridcell'][data-sap-ui-colid*='feedback']",
-    "[role='gridcell'][data-sap-ui-colid*='decision_ID']",
-    "[role='gridcell'][data-sap-ui-colid*='decision']",
-  ].join(", ");
-  const decisionInputSelector = [
-    "input[role='combobox']:not([disabled])",
-    "input:not([disabled])[aria-haspopup='dialog']",
-    "input:not([disabled])[aria-haspopup='listbox']",
-  ].join(", ");
-  const decisionArrowSelector = [
-    "span[role='button'][aria-label='Select Options']",
-    "button[aria-label='Select Options']",
-    ".sapMInputBaseIcon[role='button']",
-  ].join(", ");
-
   for (const target of listSearchTargets(appPage)) {
-    const rows = target.locator("tr[role='row']");
-    const rowCount = await rows.count().catch(() => 0);
-    for (let rowIndex = 0; rowIndex < Math.min(rowCount, 120); rowIndex += 1) {
-      const row = rows.nth(rowIndex);
-      if (!await row.isVisible().catch(() => false)) {
-        continue;
+    const snapshot = await target.evaluate(
+      ({ expectedPo, allowDisabled, allowTextOnly, requiredRowLevel }) => {
+        const normalizePo = (value) => {
+          const normalized = String(value ?? "")
+            .trim()
+            .toUpperCase()
+            .replace(/\s+/g, "")
+            .replace(/^O/, "0");
+          return /^\d+(\.0+)?$/.test(normalized)
+            ? normalized.replace(/\.0+$/, "")
+            : normalized;
+        };
+        const normalizeText = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
+        const isVisible = (node) => {
+          if (!(node instanceof Element)) return false;
+          const rect = node.getBoundingClientRect();
+          const style = getComputedStyle(node);
+          return rect.width > 0 && rect.height > 0 &&
+            style.display !== "none" && style.visibility !== "hidden";
+        };
+        const readPo = (row) => {
+          const selectors = [
+            "td[data-sap-ui-colid*='POContractNumber'] .sapUiCompSmartFieldValue",
+            "td[data-sap-ui-colid*='POContractNumber'] input",
+            "td[aria-colindex='2'] .sapUiCompSmartFieldValue",
+            "td[aria-colindex='2'] input",
+          ];
+          for (const selector of selectors) {
+            const node = row.querySelector(selector);
+            const value = node && "value" in node ? node.value : node?.textContent;
+            const normalized = normalizePo(value);
+            if (normalized) return normalized;
+          }
+          return normalizePo(row.textContent);
+        };
+        const rows = Array.from(document.querySelectorAll("tr[role='row']"));
+        for (const row of rows) {
+          if (!row.id || !isVisible(row) || readPo(row) !== expectedPo) continue;
+          const rowLevel = row.getAttribute("aria-level") || "";
+          if (requiredRowLevel && rowLevel !== requiredRowLevel) continue;
+          const semanticCells = Array.from(row.querySelectorAll([
+            "td[data-sap-ui-colid*='decision_ID']",
+            "td[data-sap-ui-colid*='decision']",
+            "[role='gridcell'][data-sap-ui-colid*='decision_ID']",
+            "[role='gridcell'][data-sap-ui-colid*='decision']",
+          ].join(", ")));
+          const cells = semanticCells.length > 0
+            ? semanticCells
+            : Array.from(row.querySelectorAll("td, [role='gridcell']"));
+          for (const decisionCell of cells) {
+            if (!decisionCell.id || !isVisible(decisionCell)) continue;
+            const decisionInput = decisionCell.querySelector(
+              "input[role='combobox'], input[aria-haspopup='dialog'], input[aria-haspopup='listbox']"
+            );
+            const decisionArrow = decisionCell.querySelector([
+              "span[role='button'][aria-label='Select Options']",
+              "button[aria-label='Select Options']",
+              ".sapMInputBaseIcon[role='button']",
+            ].join(", "));
+            const inputUsable = decisionInput && isVisible(decisionInput) && (
+              allowDisabled || (
+                !decisionInput.disabled &&
+                decisionInput.getAttribute("aria-disabled") !== "true"
+              )
+            );
+            const arrowUsable = decisionArrow && isVisible(decisionArrow) && (
+              allowDisabled || decisionArrow.getAttribute("aria-disabled") !== "true"
+            );
+            const columnId = decisionCell.getAttribute("data-sap-ui-colid") || "";
+            const labelledBy = decisionInput?.getAttribute("aria-labelledby") || "";
+            const semanticText = `${columnId} ${labelledBy}`.toLowerCase();
+            const cellText = normalizeText(decisionCell.innerText || decisionCell.textContent);
+            const textOnlyDecision = allowTextOnly && /^(accept|reject)$/i.test(cellText);
+            if (!inputUsable && !arrowUsable && !textOnlyDecision) continue;
+            return {
+              rowId: row.id,
+              rowLevel,
+              decisionCellId: decisionCell.id,
+              decisionInputId: decisionInput?.id || "",
+              decisionArrowId: decisionArrow?.id || "",
+              decisionColumnId: columnId,
+              columnRole: semanticText.includes("decision") ? "Decision" : "PO row combobox",
+              observedPo: readPo(row),
+            };
+          }
+        }
+        return null;
+      },
+      {
+        expectedPo: normalizedPo,
+        allowDisabled: options.allowDisabled === true,
+        allowTextOnly: options.allowTextOnly === true,
+        requiredRowLevel: String(options.requiredRowLevel || ""),
       }
-      const rowPo = normalizePoValue(await readPoValueFromRow(row));
-      if (rowPo !== normalizedPo) {
-        continue;
-      }
+    ).catch(() => null);
+    if (!snapshot) continue;
 
-      let cells = row.locator(semanticCellSelector);
-      const cellCount = await cells.count().catch(() => 0);
-      if (cellCount === 0) {
-        cells = row.locator("td, [role='gridcell']");
-      }
-      const candidateCount = await cells.count().catch(() => 0);
-      for (let cellIndex = 0; cellIndex < Math.min(candidateCount, 12); cellIndex += 1) {
-        const decisionCell = cells.nth(cellIndex);
-        if (!await decisionCell.isVisible().catch(() => false)) {
-          continue;
-        }
-        const decisionInput = decisionCell.locator(decisionInputSelector).first();
-        const decisionArrow = decisionCell.locator(decisionArrowSelector).first();
-        const inputUsable = await decisionInput.isVisible().catch(() => false) &&
-          await decisionInput.isEnabled().catch(() => true);
-        const arrowUsable = await decisionArrow.isVisible().catch(() => false) &&
-          await decisionArrow.isEnabled().catch(() => true);
-        if (inputUsable || arrowUsable) {
-          const columnId = await decisionCell.getAttribute("data-sap-ui-colid").catch(() => "");
-          const labelledBy = await decisionInput.getAttribute("aria-labelledby").catch(() => "");
-          const semanticText = `${columnId || ""} ${labelledBy || ""}`.toLowerCase();
-          const columnRole = semanticText.includes("feedback")
-            ? "Feedback"
-            : semanticText.includes("decision")
-              ? "Decision"
-              : "PO row combobox";
-          return { target, row, decisionCell, decisionInput, decisionArrow, columnRole };
-        }
-      }
-    }
+    const exactIdSelector = (id) => {
+      const escaped = String(id || "")
+        .replace(/\\/g, "\\\\")
+        .replace(/"/g, '\\"');
+      return `[id="${escaped}"]`;
+    };
+    const row = target.locator(exactIdSelector(snapshot.rowId)).first();
+    const decisionCell = target.locator(exactIdSelector(snapshot.decisionCellId)).first();
+    const decisionInput = snapshot.decisionInputId
+      ? target.locator(exactIdSelector(snapshot.decisionInputId)).first()
+      : decisionCell.locator("input[role='combobox'], input[aria-haspopup]").first();
+    const decisionArrow = snapshot.decisionArrowId
+      ? target.locator(exactIdSelector(snapshot.decisionArrowId)).first()
+      : decisionCell.locator(
+          "span[role='button'][aria-label='Select Options'], button[aria-label='Select Options']"
+        ).first();
+    return {
+      target,
+      row,
+      decisionCell,
+      decisionInput,
+      decisionArrow,
+      columnRole: snapshot.columnRole,
+      decisionColumnId: snapshot.decisionColumnId,
+      atomicDomSnapshot: true,
+      observedPo: snapshot.observedPo,
+      rowLevel: snapshot.rowLevel,
+    };
   }
   return null;
 }
@@ -2865,12 +4719,165 @@ async function selectExactPoDecisionOption(editor, desiredValue, timeoutMs) {
   }
   if (!exactOption) {
     throw new Error(
-      `Feedback/Decision option ${desiredValue} was not found. ` +
+      `Decision option ${desiredValue} was not found. ` +
       `Available options: ${availableOptions.join(", ") || "none"}.`
     );
   }
+  await exactOption.scrollIntoViewIfNeeded().catch(() => {});
   await exactOption.click();
-  return { selected: desiredValue, availableOptions };
+
+  let observedValue = "";
+  const committed = await waitFor(async () => {
+    observedValue = normalizeSnippet(await decisionInput.inputValue().catch(() => ""), 120);
+    return resolvePoDecisionUiValue(observedValue) === resolvePoDecisionUiValue(desiredValue);
+  }, timeoutMs, 100).then(() => true).catch(() => false);
+  if (!committed) {
+    throw new Error(
+      `Decision option ${desiredValue} was clicked but did not commit. ` +
+      `Observed Decision value: ${observedValue || "blank"}. ` +
+      `Available options: ${availableOptions.join(", ") || "none"}.`
+    );
+  }
+
+  return { selected: observedValue, availableOptions };
+}
+
+async function commitPoDecisionUi5Selection(decisionInput, desiredValue, expectedPo = "") {
+  if (!decisionInput) {
+    return { supported: false, verified: false, reason: "missing-input" };
+  }
+  return await decisionInput.evaluate((node, payload) => {
+    const expected = payload.expected;
+    const normalize = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
+    const normalizePo = (value) => {
+      const normalized = String(value ?? "")
+        .trim()
+        .toUpperCase()
+        .replace(/\s+/g, "")
+        .replace(/^O/, "0");
+      return /^\d+(\.0+)?$/.test(normalized)
+        ? normalized.replace(/\.0+$/, "")
+        : normalized;
+    };
+    const normalizeDecision = (value) => {
+      const normalized = normalize(value).toLowerCase();
+      if (["accept", "resolve", "resolved"].includes(normalized)) return "Accept";
+      if (normalized === "reject") return "Reject";
+      return normalize(value);
+    };
+    const row = node.closest("tr[role='row']");
+    const poNode = row?.querySelector(
+      "td[data-sap-ui-colid*='POContractNumber'], td[aria-colindex='2']"
+    );
+    const observedPo = normalizePo(
+      poNode && "value" in poNode ? poNode.value : poNode?.textContent
+    );
+    const normalizedExpectedPo = normalizePo(payload.expectedPo);
+    if (normalizedExpectedPo && observedPo !== normalizedExpectedPo) {
+      return {
+        supported: false,
+        verified: false,
+        reason: "virtual-row-po-mismatch",
+        observedPo,
+        expectedPo: normalizedExpectedPo,
+      };
+    }
+    const core = globalThis.sap?.ui?.getCore?.();
+    const comboNode = node.closest(".sapMComboBox, .sapMComboBoxBase");
+    const combo = comboNode?.id && core?.byId ? core.byId(comboNode.id) : null;
+    if (!combo) {
+      return { supported: false, verified: false, reason: "ui5-combobox-not-found" };
+    }
+    const items = typeof combo.getItems === "function" ? combo.getItems() : [];
+    const selectedItem = items.find((item) => {
+      return normalizeDecision(item?.getText?.()) === normalizeDecision(expected);
+    });
+    if (!selectedItem) {
+      return {
+        supported: true,
+        verified: false,
+        reason: "exact-ui5-item-not-found",
+        availableOptions: items.map((item) => normalize(item?.getText?.())).filter(Boolean),
+      };
+    }
+
+    if (typeof combo.setSelectedItem === "function") combo.setSelectedItem(selectedItem);
+    if (typeof combo.setSelectedKey === "function" && typeof selectedItem.getKey === "function") {
+      combo.setSelectedKey(selectedItem.getKey());
+    }
+    if (typeof combo.setValue === "function") combo.setValue(normalize(expected));
+    if (typeof combo.fireSelectionChange === "function") {
+      combo.fireSelectionChange({ selectedItem });
+    }
+    if (typeof combo.fireChange === "function") {
+      combo.fireChange({ value: normalize(expected), itemPressed: true });
+    }
+    core?.applyChanges?.();
+
+    const controlValue = normalize(combo.getValue?.());
+    const selectedItemText = normalize(combo.getSelectedItem?.()?.getText?.());
+    const valueBinding = combo.getBinding?.("value");
+    const valueBindingValue = normalize(valueBinding?.getValue?.());
+    const expectedDecision = normalizeDecision(expected);
+    const controlDecision = normalizeDecision(controlValue || selectedItemText);
+    const selectedDecision = normalizeDecision(selectedItemText || controlValue);
+    const bindingDecision = normalizeDecision(valueBindingValue);
+    const bindingVerified = !["Accept", "Reject"].includes(bindingDecision) ||
+      bindingDecision === expectedDecision;
+    return {
+      supported: true,
+      verified: controlDecision === expectedDecision &&
+        selectedDecision === expectedDecision &&
+        bindingVerified,
+      controlValue,
+      selectedItemText,
+      selectedKey: normalize(combo.getSelectedKey?.()),
+      valueBindingValue,
+      observedPo,
+      availableOptions: items.map((item) => normalize(item?.getText?.())).filter(Boolean),
+    };
+  }, { expected: desiredValue, expectedPo }).catch((error) => ({
+    supported: false,
+    verified: false,
+    reason: error.message || "ui5-commit-evaluation-failed",
+  }));
+}
+
+async function closeOpenPoDecisionPopup(appPage, decisionInput) {
+  if (!decisionInput) {
+    return { closed: false, reason: "no-decision-input" };
+  }
+
+  const expanded = await decisionInput.getAttribute("aria-expanded").catch(() => "");
+  if (expanded !== "true") {
+    return { closed: false, reason: "already-closed" };
+  }
+
+  await decisionInput.press("Escape").catch(() => {});
+  const closed = await waitFor(async () => {
+    return await decisionInput.getAttribute("aria-expanded").catch(() => "") !== "true";
+  }, 2000, 100).then(() => true).catch(() => false);
+  if (!closed) {
+    await appPage.keyboard.press("Escape").catch(() => {});
+  }
+  return { closed: true, reason: closed ? "input-escape" : "page-escape" };
+}
+
+async function collapsePoDecisionParentRow(parentRow, timeoutMs) {
+  const expanded = await parentRow.getAttribute("aria-expanded").catch(() => "");
+  if (expanded !== "true") {
+    return { collapsed: true, alreadyCollapsed: true };
+  }
+
+  const treeIcon = parentRow.locator("span.sapUiTableTreeIcon[role='button']").first();
+  if (!await treeIcon.isVisible().catch(() => false)) {
+    throw new Error("Expanded PO parent row has no visible collapse control.");
+  }
+  await treeIcon.click();
+  await waitFor(async () => {
+    return await parentRow.getAttribute("aria-expanded").catch(() => "") !== "true";
+  }, timeoutMs, 100);
+  return { collapsed: true, alreadyCollapsed: false };
 }
 
 async function waitForChildRow(appPage, parentRow, po, timeoutMs) {
@@ -2892,22 +4899,562 @@ async function waitForChildRow(appPage, parentRow, po, timeoutMs) {
   return null;
 }
 
-async function confirmDecisionValue(childRow, decisionInput, decisionCell, decision, timeoutMs) {
-  return await waitFor(async () => {
-    const inputValue = await decisionInput.inputValue().catch(() => "");
-    if (normalizeDecisionValue(inputValue) === decision) {
+async function confirmDecisionValue(decisionInput, decisionCell, decision, timeoutMs) {
+  const expectedValue = resolvePoDecisionUiValue(decision);
+  let observedValue = "";
+  let verificationMode = "";
+  let ui5ControlState = null;
+  const verified = await waitFor(async () => {
+    const inputValue = normalizeSnippet(await decisionInput.inputValue().catch(() => ""), 120);
+    ui5ControlState = await decisionInput.evaluate((node) => {
+      const normalize = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
+      const core = globalThis.sap?.ui?.getCore?.();
+      const comboNode = node.closest(".sapMComboBox, .sapMComboBoxBase");
+      const combo = comboNode?.id && core?.byId ? core.byId(comboNode.id) : null;
+      if (!combo) return { supported: false };
+      const valueBinding = combo.getBinding?.("value");
+      return {
+        supported: true,
+        controlValue: normalize(combo.getValue?.()),
+        selectedItemText: normalize(combo.getSelectedItem?.()?.getText?.()),
+        selectedKey: normalize(combo.getSelectedKey?.()),
+        valueBindingValue: normalize(valueBinding?.getValue?.()),
+      };
+    }).catch(() => ({ supported: false }));
+    if (ui5ControlState?.supported) {
+      const controlDecision = resolvePoDecisionUiValue(
+        ui5ControlState.controlValue || ui5ControlState.selectedItemText
+      );
+      const selectedDecision = resolvePoDecisionUiValue(
+        ui5ControlState.selectedItemText || ui5ControlState.controlValue
+      );
+      const bindingDecision = resolvePoDecisionUiValue(ui5ControlState.valueBindingValue);
+      const bindingVerified = !["Accept", "Reject"].includes(bindingDecision) ||
+        bindingDecision === expectedValue;
+      observedValue = ui5ControlState.selectedItemText ||
+        ui5ControlState.controlValue || inputValue;
+      if (
+        controlDecision === expectedValue &&
+        selectedDecision === expectedValue &&
+        bindingVerified
+      ) {
+        verificationMode = "ui5-combobox-control-readback";
+        return true;
+      }
+    }
+
+    const cellText = normalizeSnippet(await decisionCell.innerText().catch(() => ""), 120);
+    observedValue = cellText || inputValue;
+    if (resolvePoDecisionUiValue(cellText) === expectedValue) {
+      verificationMode = "decision-cell-text";
       return true;
     }
 
-    const cellText = await decisionCell.innerText().catch(() => "");
-    if (normalizeDecisionValue(cellText) === decision || normalizeDecisionValue(cellText.split(/\s+/).pop()) === decision) {
-      return true;
-    }
-
-    const rowText = await childRow.innerText().catch(() => "");
-    const normalizedRowText = normalizeSnippet(rowText, 300).toLowerCase();
-    return normalizedRowText.includes(decision.toLowerCase());
+    return false;
   }, timeoutMs, 100).then(() => true).catch(() => false);
+
+  return {
+    verified,
+    observedValue,
+    verificationMode,
+    ui5ControlState,
+  };
+}
+
+async function collectPoDecisionPageIdentity(appPage, caseNumber) {
+  const expectedCaseNumber = String(caseNumber || "").trim();
+  const evidence = [];
+  for (const target of listSearchTargets(appPage)) {
+    const targetEvidence = await target.evaluate(
+      ({ expectedCase, overlaySelector }) => {
+        const normalize = (value) => String(value || "").replace(/\s+/g, " ").trim();
+        const headings = Array.from(document.querySelectorAll(
+          "h1, h2, h3, h4, [role='heading'], .sapMTitle"
+        ))
+          .filter((node) => !node.closest(overlaySelector))
+          .map((node) => normalize(node.textContent))
+          .filter(Boolean)
+          .slice(0, 40);
+        const bodyClone = document.body?.cloneNode(true);
+        if (bodyClone instanceof Element) {
+          bodyClone.querySelectorAll(overlaySelector).forEach((node) => node.remove());
+        }
+        const pageText = normalize(bodyClone?.textContent).slice(0, 12000);
+        const exactCasePattern = `Case Number: ${expectedCase}`.toLowerCase();
+        const matchingHeading = headings.find((heading) => {
+          return heading.toLowerCase().includes(expectedCase.toLowerCase());
+        }) || "";
+        return {
+          targetUrl: location.href,
+          matchingHeading,
+          caseNumberVisible: Boolean(
+            expectedCase &&
+            (matchingHeading || pageText.toLowerCase().includes(exactCasePattern))
+          ),
+        };
+      },
+      {
+        expectedCase: expectedCaseNumber,
+        overlaySelector: AUTOMATION_OVERLAY_SELECTOR,
+      }
+    ).catch(() => null);
+    if (targetEvidence) evidence.push(targetEvidence);
+  }
+  const matched = evidence.find((item) => item.caseNumberVisible) || null;
+  return {
+    pageUrl: appPage?.url?.() || "",
+    pageTitle: await safeTitle(appPage),
+    expectedCaseNumber,
+    caseNumberVisible: Boolean(matched),
+    matchingHeading: matched?.matchingHeading || "",
+    matchedTargetUrl: matched?.targetUrl || "",
+    capturedAt: new Date().toISOString(),
+  };
+}
+
+async function collectPoDecisionTableInventory(
+  appPage,
+  expectedPos,
+  options = {}
+) {
+  const normalizedExpectedPos = Array.from(new Set(
+    (Array.isArray(expectedPos) ? expectedPos : [])
+      .map((po) => normalizePoValue(po))
+      .filter(Boolean)
+  ));
+  const pageParentPos = [];
+  const seenPos = new Set();
+  for (const po of Array.isArray(options.seedPos) ? options.seedPos : []) {
+    const normalizedPo = normalizePoValue(po);
+    if (!normalizedPo || seenPos.has(normalizedPo)) continue;
+    seenPos.add(normalizedPo);
+    pageParentPos.push(normalizedPo);
+  }
+
+  const maxAttempts = Math.max(1, Math.min(4, Number(options.maxAttempts) || 1));
+  const retryDelayMs = Math.max(250, Number(options.retryDelayMs) || 900);
+  let collectionAttempts = 0;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    collectionAttempts = attempt;
+    const passPos = await collectScrollablePoSequence(appPage, "1").catch(() => []);
+    for (const po of passPos) {
+      const normalizedPo = normalizePoValue(po);
+      if (!normalizedPo || seenPos.has(normalizedPo)) continue;
+      seenPos.add(normalizedPo);
+      pageParentPos.push(normalizedPo);
+    }
+
+    const missingExpectedPos = normalizedExpectedPos.filter((po) => !seenPos.has(po));
+    if (missingExpectedPos.length === 0) break;
+    if (attempt < maxAttempts) {
+      await pageWait(appPage, retryDelayMs * attempt);
+    }
+  }
+
+  await scrollTableToTop(appPage, "1").catch(() => {});
+  const missingExpectedPos = normalizedExpectedPos.filter((po) => !seenPos.has(po));
+  return {
+    expectedPoCount: normalizedExpectedPos.length,
+    pageParentPoCount: pageParentPos.length,
+    expectedPos: normalizedExpectedPos,
+    pageParentPos,
+    missingExpectedPos,
+    complete: missingExpectedPos.length === 0,
+    collectionAttempts,
+    capturedAt: new Date().toISOString(),
+  };
+}
+
+async function verifyPoDecisionCaseInBrowser(
+  appPage,
+  caseNumber,
+  entries,
+  timeoutMs,
+  phase,
+  showRunBadge = async () => {}
+) {
+  const orderedEntries = sortCaseGroupEntriesForExecution(
+    Array.isArray(entries) ? entries : []
+  );
+  const phaseLabel = phase === "post-save" ? "保存后最终复核" : "保存前复核";
+  const states = orderedEntries.map((entry) => ({
+    rowIndex: Number(entry?.rowIndex || 0),
+    po: normalizePoValue(entry?.po),
+    requestedDecision: resolvePoDecisionUiValue(entry?.decision),
+    observedDecision: "",
+    verified: false,
+    verificationMode: "",
+    attempts: 0,
+    error: "",
+  }));
+  const expectedPos = Array.from(new Set(states.map((state) => state.po).filter(Boolean)));
+  const pageIdentity = await collectPoDecisionPageIdentity(appPage, caseNumber);
+  let tableInventory = await collectPoDecisionTableInventory(
+    appPage,
+    expectedPos,
+    { maxAttempts: 1 }
+  );
+  log("PO Decision full SAP table inventory captured for DOM readback.", {
+    phase,
+    caseNumber,
+    pageUrl: pageIdentity.pageUrl,
+    caseNumberVisible: pageIdentity.caseNumberVisible,
+    expectedPoCount: tableInventory.expectedPoCount,
+    pageParentPoCount: tableInventory.pageParentPoCount,
+    missingExpectedPos: tableInventory.missingExpectedPos,
+  });
+  const stateByKey = new Map(states.map((state) => [
+    `${state.rowIndex}:${state.po}`,
+    state,
+  ]));
+
+  for (
+    let attempt = 1;
+    attempt <= PO_DECISION_VIEWPORT_MAX_ATTEMPTS;
+    attempt += 1
+  ) {
+    const pendingEntries = orderedEntries.filter((entry) => {
+      const state = stateByKey.get(`${Number(entry?.rowIndex || 0)}:${normalizePoValue(entry?.po)}`);
+      return state && !state.verified && state.attempts < PO_DECISION_VIEWPORT_MAX_ATTEMPTS;
+    });
+    if (pendingEntries.length === 0) break;
+
+    for (let entryOffset = 0; entryOffset < pendingEntries.length; entryOffset += 1) {
+      const entry = pendingEntries[entryOffset];
+      const state = stateByKey.get(
+        `${Number(entry?.rowIndex || 0)}:${normalizePoValue(entry?.po)}`
+      );
+      state.attempts += 1;
+      state.error = "";
+      let parentRow = null;
+      let decisionInput = null;
+
+      await showRunBadge(
+        `${phaseLabel} Case ${caseNumber} / PO ${entry.po} ` +
+          `（${states.filter((item) => item.verified).length + 1}/${states.length}）`,
+        {
+          phase: `po-decision-${phase}`,
+          caseNumber,
+          po: entry.po,
+          decision: entry.decision,
+          attempt: state.attempts,
+          maxAttempts: PO_DECISION_VIEWPORT_MAX_ATTEMPTS,
+          verifiedCount: states.filter((item) => item.verified).length,
+          totalCount: states.length,
+        }
+      );
+
+      try {
+        if (!appPage || isPageClosed(appPage)) {
+          throw new Error(`The SAP browser page closed during ${phaseLabel}.`);
+        }
+        await waitForPoTableData(appPage, Math.min(Number(timeoutMs) || 30000, 30000));
+        parentRow = await findPoRowByLevel(appPage, entry.po, "1", {
+          allowScroll: true,
+          restartAtTop: entryOffset === 0,
+        });
+        if (!parentRow) {
+          throw new Error(`PO parent row ${entry.po} was not found during ${phaseLabel}.`);
+        }
+
+        const expanded = await parentRow.getAttribute("aria-expanded").catch(() => "");
+        if (expanded !== "true") {
+          const treeIcon = parentRow.locator(
+            "span.sapUiTableTreeIcon[role='button']"
+          ).first();
+          if (!await treeIcon.isVisible().catch(() => false)) {
+            throw new Error(`PO ${entry.po} has no visible expansion control during ${phaseLabel}.`);
+          }
+          await treeIcon.click();
+        }
+        await waitFor(async () => {
+          return await parentRow.getAttribute("aria-expanded").catch(() => "") === "true";
+        }, 10000, 150);
+        await pageWait(appPage, 250);
+        await ensurePoDecisionChildEditorInViewport(parentRow, appPage, entry.po);
+
+        const editor = await waitForPoDecisionEditor(
+          appPage,
+          entry.po,
+          6000,
+          {
+            allowDisabled: true,
+            allowTextOnly: true,
+            requiredRowLevel: "2",
+          }
+        );
+        if (!editor) {
+          throw new Error(`Decision control for PO ${entry.po} was not readable during ${phaseLabel}.`);
+        }
+        decisionInput = editor.decisionInput;
+        const rowLevel = editor.rowLevel ||
+          await editor.row.getAttribute("aria-level").catch(() => "");
+        const observedPo = normalizePoValue(
+          editor.observedPo || await readPoValueFromRow(editor.row)
+        );
+        const decisionColumnId = editor.decisionColumnId ||
+          await editor.decisionCell
+            .getAttribute("data-sap-ui-colid")
+            .catch(() => "");
+        const decisionAriaColumnIndex = await editor.decisionCell
+          .getAttribute("aria-colindex")
+          .catch(() => "");
+        state.domIdentity = {
+          pageUrl: appPage.url(),
+          rowLevel,
+          observedPo,
+          decisionColumnId,
+          decisionAriaColumnIndex,
+          columnRole: editor.columnRole,
+        };
+        if (rowLevel !== "2") {
+          throw new Error(
+            `PO ${entry.po} Decision was read from row level ${rowLevel || "unknown"}, not child row level 2.`
+          );
+        }
+        if (observedPo !== state.po) {
+          throw new Error(
+            `PO DOM identity mismatch: expected ${state.po}, observed ${observedPo || "blank"}.`
+          );
+        }
+        if (editor.columnRole !== "Decision" || !/decision/i.test(decisionColumnId)) {
+          throw new Error(
+            `PO ${entry.po} value was not read from the semantic Decision column ` +
+            `(column id: ${decisionColumnId || "missing"}).`
+          );
+        }
+        const confirmation = await confirmDecisionValue(
+          decisionInput,
+          editor.decisionCell,
+          entry.decision,
+          5000
+        );
+        state.observedDecision = resolvePoDecisionUiValue(confirmation.observedValue);
+        state.verificationMode = confirmation.verificationMode;
+        state.verified = confirmation.verified === true &&
+          state.observedDecision === state.requestedDecision;
+        if (!state.verified) {
+          throw new Error(
+            `PO ${entry.po} expected ${state.requestedDecision}, but the real SAP page ` +
+            `showed ${state.observedDecision || "blank"} during ${phaseLabel}.`
+          );
+        }
+        state.verifiedAt = new Date().toISOString();
+        log("PO Decision value read back from the real SAP browser DOM.", {
+          phase,
+          caseNumber,
+          po: state.po,
+          expectedDecision: state.requestedDecision,
+          observedDecision: state.observedDecision,
+          verificationMode: state.verificationMode,
+          attempt: state.attempts,
+        });
+      } catch (error) {
+        state.verified = false;
+        state.error = error.message || `${phaseLabel} failed.`;
+        log("PO Decision browser DOM readback attempt failed.", {
+          phase,
+          caseNumber,
+          po: state.po,
+          attempt: state.attempts,
+          maxAttempts: PO_DECISION_VIEWPORT_MAX_ATTEMPTS,
+          retryScheduled: state.attempts < PO_DECISION_VIEWPORT_MAX_ATTEMPTS,
+          error: state.error,
+        });
+      } finally {
+        await closeOpenPoDecisionPopup(appPage, decisionInput).catch(() => {});
+        if (parentRow) {
+          await collapsePoDecisionParentRow(parentRow, 6000).catch(() => {});
+        }
+      }
+    }
+  }
+
+  await collapseAllPoDecisionRows(appPage).catch(() => {});
+  if (!tableInventory.complete) {
+    tableInventory = await collectPoDecisionTableInventory(
+      appPage,
+      expectedPos,
+      {
+        maxAttempts: 3,
+        retryDelayMs: 1200,
+        seedPos: tableInventory.pageParentPos,
+      }
+    );
+    log("PO Decision full SAP table inventory refreshed after row readback.", {
+      phase,
+      caseNumber,
+      expectedPoCount: tableInventory.expectedPoCount,
+      pageParentPoCount: tableInventory.pageParentPoCount,
+      collectionAttempts: tableInventory.collectionAttempts,
+      missingExpectedPos: tableInventory.missingExpectedPos,
+      complete: tableInventory.complete,
+    });
+  }
+  await scrollTableToTop(appPage, "1").catch(() => {});
+  const verifiedCount = states.filter((state) => state.verified).length;
+  const failedEntries = states.filter((state) => !state.verified);
+  const summary = {
+    phase,
+    caseNumber,
+    pageIdentity,
+    tableInventory,
+    totalCount: states.length,
+    verifiedCount,
+    failedCount: failedEntries.length,
+    maxAttempts: PO_DECISION_VIEWPORT_MAX_ATTEMPTS,
+    complete: Boolean(
+      states.length > 0 &&
+      verifiedCount === states.length &&
+      pageIdentity.caseNumberVisible === true &&
+      tableInventory.complete === true
+    ),
+    failedPos: Array.from(new Set([
+      ...failedEntries.map((state) => state.po),
+      ...tableInventory.missingExpectedPos,
+    ])),
+    entries: states,
+  };
+  log("PO Decision case browser DOM readback completed.", summary);
+  return summary;
+}
+
+function applyPoDecisionReadbackToRows(rowResults, readback, fieldPrefix) {
+  const results = Array.isArray(rowResults) ? rowResults : [];
+  for (const verification of Array.isArray(readback?.entries) ? readback.entries : []) {
+    const rowResult = results.find((item) => {
+      return Number(item?.rowIndex || 0) === Number(verification?.rowIndex || 0);
+    });
+    if (!rowResult) continue;
+    rowResult[`${fieldPrefix}ReadbackVerified`] = verification.verified === true;
+    rowResult[`${fieldPrefix}ObservedDecision`] = verification.observedDecision || "";
+    rowResult[`${fieldPrefix}VerificationMode`] = verification.verificationMode || "";
+    rowResult[`${fieldPrefix}ReadbackAttempts`] = Number(verification.attempts || 0);
+    rowResult[`${fieldPrefix}DomIdentity`] = verification.domIdentity || null;
+    if (!verification.verified && verification.error) {
+      rowResult[`${fieldPrefix}ReadbackError`] = verification.error;
+    }
+  }
+}
+
+function listPoDecisionReadbackFailures(readback, sourceEntries) {
+  const failedKeys = new Set(
+    (Array.isArray(readback?.entries) ? readback.entries : [])
+      .filter((entry) => entry?.verified !== true)
+      .map((entry) => `${Number(entry?.rowIndex || 0)}:${normalizePoValue(entry?.po)}`)
+  );
+  for (const po of Array.isArray(readback?.tableInventory?.missingExpectedPos)
+    ? readback.tableInventory.missingExpectedPos
+    : []) {
+    for (const entry of Array.isArray(sourceEntries) ? sourceEntries : []) {
+      if (normalizePoValue(entry?.po) === normalizePoValue(po)) {
+        failedKeys.add(`${Number(entry?.rowIndex || 0)}:${normalizePoValue(entry?.po)}`);
+      }
+    }
+  }
+  return (Array.isArray(sourceEntries) ? sourceEntries : []).filter((entry) => {
+    return failedKeys.has(`${Number(entry?.rowIndex || 0)}:${normalizePoValue(entry?.po)}`);
+  });
+}
+
+async function repairPoDecisionReadbackFailures(
+  appPage,
+  caseNumber,
+  sourceEntries,
+  readback,
+  timeoutMs,
+  phase,
+  repairRound,
+  showRunBadge = async () => {}
+) {
+  const failedEntries = listPoDecisionReadbackFailures(readback, sourceEntries);
+  const outcomes = [];
+  for (let index = 0; index < failedEntries.length; index += 1) {
+    const entry = failedEntries[index];
+    await showRunBadge(
+      `正在补改 Case ${caseNumber} / PO ${entry.po}（第 ${repairRound}/${PO_DECISION_VIEWPORT_MAX_ATTEMPTS} 轮）`,
+      {
+        phase: `po-decision-${phase}-repair`,
+        caseNumber,
+        po: entry.po,
+        decision: entry.decision,
+        repairRound,
+        maxAttempts: PO_DECISION_VIEWPORT_MAX_ATTEMPTS,
+        currentCount: index + 1,
+        totalCount: failedEntries.length,
+      }
+    );
+    try {
+      const poDecision = await applyPoDecisionInApp(
+        appPage,
+        entry,
+        timeoutMs,
+        {
+          restartAtTop: index === 0,
+          collapseParentAfterSelection: true,
+        }
+      );
+      const expectedDecision = resolvePoDecisionUiValue(entry.decision);
+      const observedDecision = resolvePoDecisionUiValue(poDecision?.decisionSelected);
+      const verified = poDecision?.selectionVerified === true &&
+        observedDecision === expectedDecision;
+      if (!verified) {
+        throw new Error(
+          `Repair for PO ${entry.po} did not echo ${expectedDecision}; observed ` +
+          `${observedDecision || "blank"}.`
+        );
+      }
+      outcomes.push({
+        rowIndex: Number(entry?.rowIndex || 0),
+        po: normalizePoValue(entry?.po),
+        requestedDecision: expectedDecision,
+        observedDecision,
+        verified: true,
+        repairRound,
+        repairedAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      outcomes.push({
+        rowIndex: Number(entry?.rowIndex || 0),
+        po: normalizePoValue(entry?.po),
+        requestedDecision: resolvePoDecisionUiValue(entry?.decision),
+        observedDecision: "",
+        verified: false,
+        repairRound,
+        error: error.message || "PO Decision repair failed.",
+      });
+    }
+  }
+  const verifiedCount = outcomes.filter((outcome) => outcome.verified).length;
+  const summary = {
+    phase,
+    repairRound,
+    totalCount: outcomes.length,
+    verifiedCount,
+    failedCount: outcomes.length - verifiedCount,
+    complete: outcomes.length > 0 && verifiedCount === outcomes.length,
+    outcomes,
+  };
+  log("PO Decision failed-only repair round completed.", {
+    caseNumber,
+    ...summary,
+  });
+  return summary;
+}
+
+function applyPoDecisionRepairToRows(rowResults, repair, fieldPrefix) {
+  for (const outcome of Array.isArray(repair?.outcomes) ? repair.outcomes : []) {
+    const rowResult = (Array.isArray(rowResults) ? rowResults : []).find((item) => {
+      return Number(item?.rowIndex || 0) === Number(outcome?.rowIndex || 0);
+    });
+    if (!rowResult) continue;
+    rowResult[`${fieldPrefix}RepairAttempts`] =
+      Number(rowResult[`${fieldPrefix}RepairAttempts`] || 0) + 1;
+    rowResult[`${fieldPrefix}RepairVerified`] = outcome.verified === true;
+    if (!outcome.verified && outcome.error) {
+      rowResult[`${fieldPrefix}RepairError`] = outcome.error;
+    }
+  }
 }
 
 async function captureAndPersistPoDecisionElementMap(page, po, reason) {
@@ -3159,7 +5706,7 @@ async function collectScrollablePoSequence(page, level) {
       stagnantCount = 0;
     }
 
-    if (stagnantCount >= 3) {
+    if (stagnantCount >= 6) {
       break;
     }
 
@@ -3216,6 +5763,93 @@ async function scrollTableDown(page, level) {
 }
 
 async function scrollTableByDelta(page, level, direction) {
+  for (const target of listSearchTargets(page)) {
+    const ui5Result = await target.evaluate((scrollDirection) => {
+      const core = globalThis.sap?.ui?.getCore?.();
+      const tableNodes = Array.from(document.querySelectorAll(
+        "#__xmlview3--table, [id$='--table'].sapUiTable, .sapUiTable"
+      )).filter((tableNode) => {
+        const rect = tableNode.getBoundingClientRect();
+        const style = getComputedStyle(tableNode);
+        const rendered = tableNode.isConnected &&
+          tableNode.getClientRects().length > 0 &&
+          rect.width > 0 &&
+          rect.height > 0 &&
+          style.display !== "none" &&
+          style.visibility !== "hidden";
+        return rendered && Boolean(tableNode.querySelector(
+          "[data-sap-ui-colid*='decision_ID'], [data-sap-ui-colid*='decision'], [id*='decision_ID']"
+        ));
+      });
+      for (const tableNode of tableNodes) {
+        const table = tableNode.id && core?.byId ? core.byId(tableNode.id) : null;
+        if (
+          !table ||
+          typeof table.getFirstVisibleRow !== "function" ||
+          typeof table.setFirstVisibleRow !== "function"
+        ) continue;
+        const previousFirstVisibleRow = Math.max(
+          0,
+          Number(table.getFirstVisibleRow()) || 0
+        );
+        const visibleRowCount = Math.max(
+          1,
+          Number(table.getVisibleRowCount?.()) || 10
+        );
+        const binding = table.getBinding?.("rows") || null;
+        const bindingLength = Math.max(
+          0,
+          Number(binding?.getLength?.()) || 0
+        );
+        let bindingLengthFinal = true;
+        if (typeof binding?.isLengthFinal === "function") {
+          bindingLengthFinal = Boolean(binding.isLengthFinal());
+        }
+        const requestedFirstVisibleRow = previousFirstVisibleRow +
+          Math.max(1, visibleRowCount - 1);
+        let requestedLoad = false;
+        if (
+          scrollDirection === "down" &&
+          !bindingLengthFinal &&
+          requestedFirstVisibleRow + visibleRowCount > bindingLength &&
+          typeof binding?.getContexts === "function"
+        ) {
+          binding.getContexts(requestedFirstVisibleRow, visibleRowCount * 2);
+          requestedLoad = true;
+        }
+        const maxFirstVisibleRow = bindingLengthFinal
+          ? Math.max(0, bindingLength - visibleRowCount)
+          : Math.max(
+              requestedFirstVisibleRow,
+              Math.max(0, bindingLength - visibleRowCount)
+            );
+        const nextFirstVisibleRow = scrollDirection === "top"
+          ? 0
+          : Math.min(
+              maxFirstVisibleRow,
+              requestedFirstVisibleRow
+            );
+        table.setFirstVisibleRow(nextFirstVisibleRow);
+        core?.applyChanges?.();
+        return {
+          handled: true,
+          tableId: tableNode.id,
+          previousFirstVisibleRow,
+          nextFirstVisibleRow,
+          scrolled: nextFirstVisibleRow !== previousFirstVisibleRow,
+          requestedLoad,
+          bindingLength,
+          bindingLengthFinal,
+        };
+      }
+      return { handled: false, scrolled: false };
+    }, direction).catch(() => ({ handled: false, scrolled: false }));
+    if (ui5Result.handled) {
+      await pageWait(page, 350);
+      return ui5Result.scrolled || ui5Result.requestedLoad || direction === "top";
+    }
+  }
+
   const directScrollbarSelectors = [
     "#__xmlview3--table-vsb",
     "[id$='-table-vsb']",
@@ -3482,17 +6116,6 @@ function normalizeDecisionValue(value) {
     return "Reject";
   }
 
-  return String(value ?? "").trim();
-}
-
-function resolvePoDecisionUiValue(value) {
-  const normalized = String(value ?? "").trim().toLowerCase();
-  if (normalized === "reject") {
-    return "Reject";
-  }
-  if (["accept", "resolve", "resolved"].includes(normalized)) {
-    return "Resolved";
-  }
   return String(value ?? "").trim();
 }
 
@@ -4557,12 +7180,12 @@ async function showAutomationBadge(target, options = {}) {
     return;
   }
 
-  const targets = [target];
+  const childFrames = [];
   if (typeof target.frames === "function") {
-    targets.push(...target.frames());
+    const mainFrame = typeof target.mainFrame === "function" ? target.mainFrame() : null;
+    childFrames.push(...target.frames().filter((frame) => frame !== mainFrame));
   }
 
-  const uniqueTargets = Array.from(new Set(targets)).filter((item) => item && typeof item.evaluate === "function");
   const payload = {
     id: "tos-browser-automation-status-badge",
     title: String(options?.title || "TOS 浏览器自动化"),
@@ -4570,7 +7193,17 @@ async function showAutomationBadge(target, options = {}) {
     details: normalizeAutomationBadgeDetails(options?.details),
   };
 
-  await Promise.allSettled(uniqueTargets.map((item) => injectAutomationBadge(item, payload)));
+  // Older builds injected one badge into every iframe, which produced stacked
+  // cards on SAP pages. Remove those stale iframe copies and keep one badge in
+  // the page/frame explicitly supplied by the caller.
+  await Promise.allSettled(
+    Array.from(new Set(childFrames))
+      .filter((item) => item && typeof item.evaluate === "function")
+      .map((item) => item.evaluate(() => {
+        document.getElementById("tos-browser-automation-status-badge")?.remove();
+      }))
+  );
+  await injectAutomationBadge(target, payload);
 }
 
 async function removeAutomationBadge(target) {
@@ -4701,10 +7334,23 @@ async function injectAutomationBadge(target, payload) {
       const current = Number(details?.currentCount || 0);
       const completed = Number(details?.completedCount || 0);
       const failedCount = Number(details?.failedCount || 0);
+      const batchTotal = Number(details?.batchTotalCount || 0);
+      const batchExpanded = Number(details?.expandedCount || 0);
+      const batchVerified = Number(details?.batchVerifiedCount || 0);
+      const batchAttempt = Number(details?.batchAttempt || details?.attempt || 0);
+      const maxBatchAttempts = Number(details?.maxBatchAttempts || 0);
       if (caseNumber) parts.push(`Case ${caseNumber}`);
       if (po) parts.push(`PO ${po}`);
       if (decision) parts.push(`Decision ${decision}`);
       if (workflowMode) parts.push(workflowMode);
+      if (batchTotal > 0 && batchExpanded > 0) {
+        parts.push(`本屏已展开 ${batchExpanded}/${batchTotal}`);
+      } else if (batchTotal > 0 && batchVerified > 0) {
+        parts.push(`本屏已确认 ${batchVerified}/${batchTotal}`);
+      }
+      if (batchAttempt > 1 && maxBatchAttempts > 0) {
+        parts.push(`重试 ${batchAttempt}/${maxBatchAttempts}`);
+      }
       if (total > 0 && current > 0) parts.push(`${current}/${total}`);
       if (completed > 0) parts.push(`完成 ${completed}`);
       if (failedCount > 0) parts.push(`失败 ${failedCount}`);
