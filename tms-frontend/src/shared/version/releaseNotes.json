@@ -1,7 +1,7 @@
 {
-  "version": "1.0.0-beta.3.61",
-  "date": "2026-07-16",
-  "noticeId": "2026-07-16-v1.0.0-beta.3.61",
+  "version": "1.0.0-beta.3.62",
+  "date": "2026-07-17",
+  "noticeId": "2026-07-17-v1.0.0-beta.3.62",
   "showPopup": false,
   "added": [],
   "improved": [
@@ -11,21 +11,9 @@
   "fixed": [
     "修复 SAP BTP PO Decision 只点开下拉框却未真正选择 Accept/Reject、首批 9/10、第二批卡住等问题；保存前后均扫描完整表格逐项回读，遗漏项自动重试",
     "修复运行页重复进度卡、成功仍生成失败文件及结果文件冗余问题；结果只保留简洁 Excel，并按北京时间日期-Case Number-结果.xlsx 命名，零失败不生成失败表",
-    "发布完整源码小助手 4.0：统一启动器、Node 运行时与全部自动化模块，并保留 Microsoft/SAP 3.76 热补丁中的全部后续修复",
-    "统一 Microsoft Login / SAP BTP 模块至 4.0：保留 F 类任务、Handle Request 字段映射和 Excel 查表修复，并将上传链路明确为本机直连 Playwright",
-    "修复所有网页自动化模块账号选择框被状态提示顶高的问题，账号框与操作按钮保持同一水平线",
-    "修复 TC INV 与 XO TC INV 下载 PDF 时文件名可能缺少年份段的问题，改为从下载响应和预览页面校正完整 Invoice#",
-    "修复 Infor Nexus Auto Add 未指定下载目录时无法跟随浏览器默认下载位置并回报真实文件路径的问题",
-    "修复自动化账号密码保存后刷新页面不显示状态的问题；编辑已有账号时密码留空可保持原值",
-    "补充账号档案英文翻译",
-    "稳定TC INV批处理与自动化账号布局",
-    "修复Eric核对Shipment Mode回写",
-    "修复 Jason Result Set Sample PODD 日期",
-    "修复 Jane 成品表合并格式问题",
-    "随服务器包同步后端维护脚本",
-    "持久化自动化凭据密钥与保存状态",
-    "支持 Ticket 与 InforNexus 自动化并行运行",
-    "修复 Jason Result Set Sample MSO 筛选"
+    "去重版本更新默认记录",
+    "兼容内销对账英文表头",
+    "统一 Microsoft SAP 源码小助手 3.79"
   ],
   "modules": [],
   "sections": []

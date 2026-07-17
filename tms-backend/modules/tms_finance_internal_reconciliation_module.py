@@ -114,6 +114,43 @@ class TmsFinanceInternalReconciliationModule:
         "purchase_display": "采购",
         "sales_display": "销售",
     }
+    TARGET_FIELD_HEADER_ALIASES = {
+        "date1": ["Date1"],
+        "sales_invoice": ["Sales invoice", "Sales Invoice"],
+        "date2": ["Date2"],
+        "purchase_invoice": ["Purchase invoice", "Purchase Invoice"],
+        "remark": ["REMARK", "Remark"],
+        "vendor": ["VENDOR", "Factory"],
+        "customer": ["CUSTOMER", "Customer"],
+        "quantity": ["QTY"],
+        "purchase_amount": ["Purchase amount", "Purchase Amount"],
+        "sales_amount": ["Sales amount  with Tax 13%", "Sales Amount with Tax 13%"],
+        "description": ["货描", "Description"],
+        "style": ["WORKING  NO.(款号)", "Working Number"],
+        "order": ["PO ORDER NO.", "PO Number"],
+        "article": ["ARTICLE NO.(货号)", "Article Number"],
+        "customer_no": ["CUSTOMER NO.(客户编码)", "Gps Customer Number"],
+        "customer_order": ["CUSTOMER ORDER NO.(客户订单号)", "Market PO Number"],
+        "delivery_date": ["交期", "PODD"],
+        "mr": ["MR", "TMS Merchandiser"],
+        "commercial_invoice": ["Commercial Invoice"],
+        "promo_fee": ["工厂Promo附加费", "Factory Promo Price Charge"],
+        "purchase_display": ["采购", "Purchase"],
+        "sales_display": ["销售", "Sales"],
+    }
+    SOURCE_FIELD_HEADER_ALIASES = {
+        "style": ["款号", "Working Number"],
+        "article": ["颜色", "Article Number"],
+        "description": ["描述", "Description"],
+        "order": ["订单号", "PO Number"],
+        "customer_order": ["客户订单号", "Market PO Number"],
+        "customer_no": ["客户编号", "Gps Customer Number"],
+        "warehouse": ["客户仓库", "Customer Warehouse"],
+        "delivery_date": ["大货交期", "PODD"],
+        "quantity": ["数量", "Ordered Quantity"],
+        "mr": ["TMS业务", "TMS 业务", "TMS Merchandiser"],
+        "commercial_invoice": ["TMS发票#", "Commercial Invoice"],
+    }
     WRITABLE_FIELDS = [
         "remark",
         "vendor",
@@ -157,6 +194,12 @@ class TmsFinanceInternalReconciliationModule:
         "1L8006": "新龙泰",
         "ELP012": "万代",
         "1L8012": "万代",
+    }
+    FACTORY_CODE_MAP = {
+        "ELP008": "SLT",
+        "1L8006": "SLT",
+        "ELP012": "VENT",
+        "1L8012": "VENT",
     }
     VENDOR_NAME_ALIASES = {
         "丹东新龙太": "新龙泰",
@@ -382,90 +425,99 @@ class TmsFinanceInternalReconciliationModule:
             return None
 
         header_map = self._build_header_map(ws, header_row)
-        required = [
-            "款号",
-            "颜色",
-            "描述",
-            "订单号",
-            "客户订单号",
-            "客户编号",
-            "客户仓库",
-            "大货交期",
-            "数量",
-            "TMS业务",
+        required_fields = [
+            "style",
+            "article",
+            "description",
+            "order",
+            "customer_order",
+            "customer_no",
+            "warehouse",
+            "delivery_date",
+            "quantity",
+            "mr",
         ]
-        if any(self._normalize_header(name) not in header_map for name in required):
+        source_columns = {
+            field: self._find_header_alias_column(
+                header_map,
+                self.SOURCE_FIELD_HEADER_ALIASES[field],
+            )
+            for field in required_fields
+        }
+        if any(column is None for column in source_columns.values()):
             return None
 
         return SourceColumns(
-            style=header_map[self._normalize_header("款号")],
-            article=header_map[self._normalize_header("颜色")],
-            description=header_map[self._normalize_header("描述")],
-            order=header_map[self._normalize_header("订单号")],
-            customer_order=header_map[self._normalize_header("客户订单号")],
-            customer_no=header_map[self._normalize_header("客户编号")],
-            warehouse=header_map[self._normalize_header("客户仓库")],
-            delivery_date=header_map[self._normalize_header("大货交期")],
-            quantity=header_map[self._normalize_header("数量")],
+            style=source_columns["style"],
+            article=source_columns["article"],
+            description=source_columns["description"],
+            order=source_columns["order"],
+            customer_order=source_columns["customer_order"],
+            customer_no=source_columns["customer_no"],
+            warehouse=source_columns["warehouse"],
+            delivery_date=source_columns["delivery_date"],
+            quantity=source_columns["quantity"],
             purchase_amount=self._find_nested_column(
                 ws,
                 header_row,
-                parent_names=["工厂价格"],
-                child_keywords=["PO总金额", "总金额"],
+                parent_names=["工厂价格", "Factory Price"],
+                child_keywords=["PO总金额", "总金额", "PO Total Price"],
                 fallback=14,
             ),
             tms_unit_price=self._find_nested_column(
                 ws,
                 header_row,
-                parent_names=["TMS价格"],
-                child_keywords=["单价"],
+                parent_names=["TMS价格", "TMS Price"],
+                child_keywords=["单价", "Price Per Unit"],
                 fallback=15,
             ),
             promo_fee=self._find_nested_column(
                 ws,
                 header_row,
-                parent_names=["TMS价格"],
-                child_keywords=["VAS/SHAS附加费", "附加费", "Promo"],
+                parent_names=["TMS价格", "TMS Price"],
+                child_keywords=["VAS/SHAS附加费", "附加费", "Promo", "Total Adjustments"],
                 fallback=17,
             ),
             sales_amount=self._find_nested_column(
                 ws,
                 header_row,
-                parent_names=["TMS价格"],
-                child_keywords=["PO总金额", "总金额"],
+                parent_names=["TMS价格", "TMS Price"],
+                child_keywords=["PO总金额", "总金额", "PO Total Price"],
                 fallback=18,
             ),
             vendor_code=self._find_nested_column(
                 ws,
                 header_row,
-                parent_names=["工厂"],
+                parent_names=["工厂", "Factory"],
                 child_keywords=["工厂code", "Code"],
                 fallback=19,
             ),
             vendor_name=self._find_nested_column(
                 ws,
                 header_row,
-                parent_names=["工厂"],
-                child_keywords=["中文", "工厂"],
+                parent_names=["工厂", "Factory"],
+                child_keywords=["中文", "工厂", "Name"],
                 fallback=20,
                 exclude_keywords=["code"],
             ),
-            mr=header_map[self._normalize_header("TMS业务")],
-            commercial_invoice=header_map.get(self._normalize_header("TMS发票#")),
+            mr=source_columns["mr"],
+            commercial_invoice=self._find_header_alias_column(
+                header_map,
+                self.SOURCE_FIELD_HEADER_ALIASES["commercial_invoice"],
+            ),
         )
 
     def _find_header_row(self, ws: Worksheet) -> Optional[int]:
-        required = {
-            self._normalize_header("款号"),
-            self._normalize_header("订单号"),
-            self._normalize_header("数量"),
-        }
         for row_index in range(1, min(ws.max_row, 10) + 1):
             values = {
                 self._normalize_header(ws.cell(row_index, column).value)
                 for column in range(1, ws.max_column + 1)
             }
-            if required.issubset(values):
+            if (
+                self._row_has_header_alias(values, self.SOURCE_FIELD_HEADER_ALIASES["style"])
+                and self._row_has_header_alias(values, self.SOURCE_FIELD_HEADER_ALIASES["order"])
+                and self._row_has_header_alias(values, self.SOURCE_FIELD_HEADER_ALIASES["quantity"])
+            ):
                 return row_index
         return None
 
@@ -476,6 +528,20 @@ class TmsFinanceInternalReconciliationModule:
             if header:
                 mapping[header] = column
         return mapping
+
+    def _find_header_alias_column(
+        self,
+        header_map: Dict[str, int],
+        aliases: List[str],
+    ) -> Optional[int]:
+        for alias in aliases:
+            column = header_map.get(self._normalize_header(alias))
+            if column is not None:
+                return column
+        return None
+
+    def _row_has_header_alias(self, values: set[str], aliases: List[str]) -> bool:
+        return any(self._normalize_header(alias) in values for alias in aliases)
 
     def _find_nested_column(
         self,
@@ -524,6 +590,10 @@ class TmsFinanceInternalReconciliationModule:
             values_ws.cell(row, columns.vendor_code).value,
             values_ws.cell(row, columns.vendor_name).value,
         )
+        factory = self._map_factory(
+            values_ws.cell(row, columns.vendor_code).value,
+            values_ws.cell(row, columns.vendor_name).value,
+        )
         style = self._normalize_style(values_ws.cell(row, columns.style).value)
         order = self._normalize_order(values_ws.cell(row, columns.order).value)
         article = self._clean_text(values_ws.cell(row, columns.article).value)
@@ -538,6 +608,7 @@ class TmsFinanceInternalReconciliationModule:
         values = {
             "remark": remark,
             "vendor": vendor,
+            "factory": factory,
             "customer": "adidas",
             "quantity": quantity,
             "purchase_amount": purchase_amount,
@@ -596,11 +667,10 @@ class TmsFinanceInternalReconciliationModule:
         header_map = self._build_target_header_map(ws)
         missing_headers: List[str] = []
         columns: Dict[str, int] = {}
-        for field, header in self.TARGET_FIELD_HEADERS.items():
-            normalized_header = self._normalize_header(header)
-            column = header_map.get(normalized_header)
+        for field, aliases in self.TARGET_FIELD_HEADER_ALIASES.items():
+            column = self._find_header_alias_column(header_map, aliases)
             if column is None:
-                missing_headers.append(header)
+                missing_headers.append(self.TARGET_FIELD_HEADERS[field])
             else:
                 columns[field] = column
         if missing_headers:
@@ -791,6 +861,9 @@ class TmsFinanceInternalReconciliationModule:
         excluded_columns: set[int],
     ) -> None:
         values = dict(item.values)
+        if self._target_uses_english_factory(ws, target_columns):
+            values["remark"] = self._clean_text(values.get("remark")).upper()
+            values["vendor"] = values.get("factory", values.get("vendor", ""))
         values["purchase_display"] = self._build_invoice_display(
             item.commercial_invoice,
             ws.cell(row, target_columns["purchase_invoice"]).value,
@@ -809,6 +882,10 @@ class TmsFinanceInternalReconciliationModule:
             if field in self.MONEY_FIELDS:
                 cell.number_format = "0.00"
 
+    def _target_uses_english_factory(self, ws: Worksheet, target_columns: Dict[str, int]) -> bool:
+        vendor_header = self._normalize_header(ws.cell(1, target_columns["vendor"]).value)
+        return vendor_header == self._normalize_header("Factory")
+
     def _build_invoice_display(self, commercial_invoice: str, invoice_value: Any) -> str:
         invoice = self._clean_text(invoice_value)
         if not commercial_invoice or not invoice:
@@ -822,6 +899,12 @@ class TmsFinanceInternalReconciliationModule:
             return self.VENDOR_CODE_MAP[code]
         normalized_name = self._normalize_vendor_key(name)
         return self.VENDOR_NAME_ALIASES.get(normalized_name, name or code)
+
+    def _map_factory(self, vendor_code: Any, vendor_name: Any) -> str:
+        code = self._normalize_vendor_key(self._clean_text(vendor_code))
+        if code in self.FACTORY_CODE_MAP:
+            return self.FACTORY_CODE_MAP[code]
+        return self._clean_text(vendor_name) or code
 
     def _is_row_empty(self, ws: Worksheet, row: int) -> bool:
         return all(
