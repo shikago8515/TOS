@@ -1,3 +1,11 @@
+## [1.0.0-beta.3.62](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.61...v1.0.0-beta.3.62) (2026-07-17)
+
+### Bug Fixes
+
+* 兼容内销对账英文表头 ([5a3e40a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/5a3e40acd71c7982cf9e553690ecbc92b1891cde))
+* 去重版本更新默认记录 ([55f10fc](http://172.16.48.208:3001/luenthai-ai/TOS/commit/55f10fce7adbcd7ded7236106a18e6bf33b868d5))
+* 统一 Microsoft SAP 源码小助手 3.79 ([262702f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/262702fda76a67b3c9639a0598e7981656da5414))
+
 ## [1.0.0-beta.3.61](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.60...v1.0.0-beta.3.61) (2026-07-16)
 
 ### Bug Fixes

@@ -1,34 +1,28 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.61",
-  "tag": "v1.0.0-beta.3.61",
-  "gitSha": "8e57c18b26df26c5265ed8857e41909a5826d988",
-  "releaseDate": "2026-07-16",
+  "version": "1.0.0-beta.3.62",
+  "tag": "v1.0.0-beta.3.62",
+  "gitSha": "55f10fce7adbcd7ded7236106a18e6bf33b868d5",
+  "releaseDate": "2026-07-17",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.61",
-    "date": "2026-07-16",
-    "noticeId": "2026-07-16-v1.0.0-beta.3.61",
+    "version": "1.0.0-beta.3.62",
+    "date": "2026-07-17",
+    "noticeId": "2026-07-17-v1.0.0-beta.3.62",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "补充账号档案英文翻译",
-      "稳定TC INV批处理与自动化账号布局",
-      "修复Eric核对Shipment Mode回写",
-      "修复 Jason Result Set Sample PODD 日期",
-      "修复 Jane 成品表合并格式问题",
-      "随服务器包同步后端维护脚本",
-      "持久化自动化凭据密钥与保存状态",
-      "支持 Ticket 与 InforNexus 自动化并行运行",
-      "修复 Jason Result Set Sample MSO 筛选"
+      "去重版本更新默认记录",
+      "兼容内销对账英文表头",
+      "统一 Microsoft SAP 源码小助手 3.79"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.61",
-    "version": "1.0.0-beta.3.61",
-    "releaseDate": "2026-07-16",
+    "noticeId": "v1.0.0-beta.3.62",
+    "version": "1.0.0-beta.3.62",
+    "releaseDate": "2026-07-17",
     "showPopup": false,
     "level": "maintenance",
     "title": "本次更新内容",
@@ -37,15 +31,9 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "补充账号档案英文翻译",
-          "稳定TC INV批处理与自动化账号布局",
-          "修复Eric核对Shipment Mode回写",
-          "修复 Jason Result Set Sample PODD 日期",
-          "修复 Jane 成品表合并格式问题",
-          "随服务器包同步后端维护脚本",
-          "持久化自动化凭据密钥与保存状态",
-          "支持 Ticket 与 InforNexus 自动化并行运行",
-          "修复 Jason Result Set Sample MSO 筛选"
+          "去重版本更新默认记录",
+          "兼容内销对账英文表头",
+          "统一 Microsoft SAP 源码小助手 3.79"
         ]
       }
     ]
