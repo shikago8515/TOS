@@ -42,6 +42,31 @@ TARGET_HEADERS = [
     "销售",
 ]
 
+ENGLISH_TARGET_HEADERS = [
+    "Date1",
+    "Sales Invoice",
+    "Date2",
+    "Purchase Invoice",
+    "Remark",
+    "Factory",
+    "Customer",
+    "QTY",
+    "Purchase Amount",
+    "Sales Amount \nwith Tax 13%",
+    "Description",
+    "Working  Number",
+    "PO Number",
+    "Article Number",
+    "Gps Customer Number",
+    "Market PO Number",
+    "PODD",
+    "TMS Merchandiser",
+    "Commercial Invoice",
+    "Factory Promo Price Charge",
+    "Purchase",
+    "Sales",
+]
+
 
 class TmsFinanceInternalReconciliationModuleTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -277,6 +302,99 @@ class TmsFinanceInternalReconciliationModuleTests(unittest.TestCase):
         workbook.save(path)
         return path
 
+    def _save_english_target_workbook(self, folder: str) -> str:
+        path = os.path.join(folder, "内销对账单英文表头.xlsx")
+        workbook = openpyxl.Workbook()
+        ws = workbook.active
+        ws.title = "未清账"
+        ws.append(ENGLISH_TARGET_HEADERS)
+        ws.append(
+            [
+                "2026-05-01",
+                "25312000000000000001",
+                "2026-05-01",
+                "25912000000000000001",
+                "BULK",
+                "VENT",
+                "adidas",
+                1,
+                1.11,
+                2.22,
+                "历史描述",
+                "HISTORY-EN",
+                "0900000001",
+                "AA0001",
+                "825057",
+                "0300000001",
+                "2026-05-01",
+                "Rosa",
+                "1411250001",
+                "",
+                "#1411250001(25912000000000000001)",
+                "#1411250001(25312000000000000001)",
+            ],
+        )
+        ws.cell(4, 1).value = "Total"
+        ws.cell(4, 8).value = "历史合计"
+        workbook.save(path)
+        return path
+
+    def _append_english_source_headers(self, ws, header_row: int) -> None:
+        ws.cell(header_row, 1).value = "Pack"
+        ws.cell(header_row, 2).value = "Season"
+        ws.cell(header_row, 3).value = "Working Number"
+        ws.cell(header_row, 4).value = "Article Number"
+        ws.cell(header_row, 5).value = "Description"
+        ws.cell(header_row, 6).value = "PO Number"
+        ws.cell(header_row, 7).value = "Market PO Number"
+        ws.cell(header_row, 8).value = "Gps Customer Number"
+        ws.cell(header_row, 9).value = "Customer Warehouse"
+        ws.cell(header_row, 10).value = "PODD"
+        ws.cell(header_row, 11).value = "Ordered Quantity"
+        ws.cell(header_row, 12).value = "Factory Price"
+        ws.cell(header_row + 1, 12).value = "Price Per Unit"
+        ws.cell(header_row + 1, 13).value = "PO Tax"
+        ws.cell(header_row + 1, 14).value = "PO Total Price"
+        ws.cell(header_row, 15).value = "TMS Price"
+        ws.cell(header_row + 1, 15).value = "Price Per Unit"
+        ws.cell(header_row + 1, 16).value = "PO Tax"
+        ws.cell(header_row + 1, 17).value = "Total Adjustments"
+        ws.cell(header_row + 1, 18).value = "PO Total Price"
+        ws.cell(header_row, 19).value = "Factory"
+        ws.cell(header_row + 1, 19).value = "Code"
+        ws.cell(header_row + 1, 20).value = "Name"
+        ws.cell(header_row, 21).value = "Remark"
+        ws.cell(header_row, 22).value = "TMS Merchandiser"
+        ws.cell(header_row, 23).value = "Factory Merchandiser"
+
+    def _save_english_source_workbook(self, folder: str) -> str:
+        path = os.path.join(folder, "Bulk英文表头.xlsx")
+        workbook = openpyxl.Workbook()
+        ws = workbook.active
+        ws.title = "目标表"
+        self._append_english_source_headers(ws, 1)
+        ws.cell(3, 3).value = "F2625W617"
+        ws.cell(3, 4).value = "KQ6747"
+        ws.cell(3, 5).value = "女式梭织上衣"
+        ws.cell(3, 6).value = "0902703006"
+        ws.cell(3, 7).value = "0307316581"
+        ws.cell(3, 8).value = "825066"
+        ws.cell(3, 9).value = "苏州仓"
+        ws.cell(3, 10).value = "2026-08-23"
+        ws.cell(3, 11).value = 10
+        ws.cell(3, 12).value = 9
+        ws.cell(3, 13).value = "=ROUND(0.13*L3*K3,2)"
+        ws.cell(3, 14).value = "=ROUND(L3*K3+M3,2)"
+        ws.cell(3, 15).value = 20
+        ws.cell(3, 16).value = "=ROUND(0.13*(K3*O3+Q3),2)"
+        ws.cell(3, 17).value = 5
+        ws.cell(3, 18).value = "=ROUND(O3*K3+P3+Q3,2)"
+        ws.cell(3, 19).value = "1L8012"
+        ws.cell(3, 20).value = "VENT"
+        ws.cell(3, 22).value = "Caroline"
+        workbook.save(path)
+        return path
+
     def test_appends_missing_rows_from_multiple_sources_without_overwriting_history(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             target_path = self._save_target_workbook(folder)
@@ -456,6 +574,42 @@ class TmsFinanceInternalReconciliationModuleTests(unittest.TestCase):
             self.assertIsNone(ws.cell(209, 22).value)
             self.assertEqual(ws.cell(203, 12).value, "HISTORY203")
             self.assertEqual(ws.cell(203, 5).value, "KEEP")
+
+    def test_appends_rows_from_english_source_headers_to_english_target_headers(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            target_path = self._save_english_target_workbook(folder)
+            source_path = self._save_english_source_workbook(folder)
+
+            result = self.module.process_files([source_path], target_path, folder)
+
+            self.assertTrue(result["success"])
+            self.assertEqual(result["source_row_count"], 1)
+            self.assertEqual(result["updated_count"], 1)
+            self.assertEqual(result["appended_count"], 1)
+            self.assertEqual(result["source_summary"]["bulk_rows"], 1)
+            self.assertEqual(result["source_summary"]["sample_rows"], 0)
+
+            output_wb = openpyxl.load_workbook(result["output_path"], data_only=False)
+            ws = output_wb["未清账"]
+            self.assertEqual(ws.cell(3, 5).value, "BULK")
+            self.assertEqual(ws.cell(3, 6).value, "VENT")
+            self.assertEqual(ws.cell(3, 8).value, 10)
+            self.assertEqual(ws.cell(3, 9).value, 101.7)
+            self.assertEqual(ws.cell(3, 9).number_format, "0.00")
+            self.assertEqual(ws.cell(3, 10).value, 231.65)
+            self.assertEqual(ws.cell(3, 10).number_format, "0.00")
+            self.assertEqual(ws.cell(3, 11).value, "女式梭织上衣")
+            self.assertEqual(ws.cell(3, 12).value, "F2625W617")
+            self.assertEqual(ws.cell(3, 13).value, "0902703006")
+            self.assertEqual(ws.cell(3, 14).value, "KQ6747")
+            self.assertEqual(ws.cell(3, 15).value, "825066")
+            self.assertEqual(ws.cell(3, 16).value, "0307316581")
+            self.assertEqual(ws.cell(3, 17).value, "2026-08-23")
+            self.assertEqual(ws.cell(3, 18).value, "Caroline")
+            self.assertIn(ws.cell(3, 20).value, (None, ""))
+            self.assertIn(ws.cell(3, 21).value, (None, ""))
+            self.assertIn(ws.cell(3, 22).value, (None, ""))
+            self.assertEqual(ws.cell(4, 1).value, "Total")
 
     def test_rejects_invalid_exclude_helper_sheet(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
