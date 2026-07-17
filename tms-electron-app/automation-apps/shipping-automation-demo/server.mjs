@@ -2499,7 +2499,6 @@ async function runInfornexusAutoAddWorkflow(credentials, runContext) {
     const autoAddDownloadSetup = await configureInfornexusAutoAddNativeDownloads(context, page, { log });
     log("Configured native Chrome downloads for Infornexus auto-add.", {
       downloadDirectory: autoAddDownloadSetup.downloadDirectory,
-      downloadDirectoryMode: autoAddDownloadSetup.downloadDirectoryMode,
       mode: autoAddDownloadSetup.mode,
     });
     lifecycle = trackBrowserLifecycle(page, context, browser);

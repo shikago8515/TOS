@@ -6,7 +6,8 @@
   "added": [],
   "improved": [],
   "fixed": [
-    "统一 Microsoft Login / SAP BTP 源码小助手至 3.79：保留 3.76 热补丁中的 F 类任务、Handle Request 字段映射和 Excel 查表修复，并将上传链路明确为本机直连 Playwright",
+    "发布完整源码小助手 4.0：统一启动器、Node 运行时与全部自动化模块，并保留 Microsoft/SAP 3.76 热补丁中的全部后续修复",
+    "统一 Microsoft Login / SAP BTP 模块至 4.0：保留 F 类任务、Handle Request 字段映射和 Excel 查表修复，并将上传链路明确为本机直连 Playwright",
     "修复所有网页自动化模块账号选择框被状态提示顶高的问题，账号框与操作按钮保持同一水平线",
     "修复 TC INV 与 XO TC INV 下载 PDF 时文件名可能缺少年份段的问题，改为从下载响应和预览页面校正完整 Invoice#",
     "修复 Infor Nexus Auto Add 未指定下载目录时无法跟随浏览器默认下载位置并回报真实文件路径的问题",

@@ -1,13 +1,23 @@
 [
   {
-    "recordKey": "microsoft-v1.0.0-beta.3.79-source-helper-unification",
-    "version": "1.0.0-beta.3.79",
+    "recordKey": "helper-v1.0.0-beta.4.0-complete-source-unification",
+    "version": "1.0.0-beta.4.0",
+    "releaseDate": "2026-07-17",
+    "category": "fixed",
+    "pageName": "网页自动化小助手",
+    "pagePath": "/settings",
+    "title": "完整源码小助手统一发布 4.0",
+    "description": "完整打包源码启动器、Node 运行时和全部自动化模块，吸收本机、Git、北京 3.76 热补丁及现有 Shipping 源码中的最新改动；同一 4.0 安装包与 payload 发布到两台服务器，并以同一 Git 提交和本机源码助手运行。"
+  },
+  {
+    "recordKey": "microsoft-v1.0.0-beta.4.0-source-helper-unification",
+    "version": "1.0.0-beta.4.0",
     "releaseDate": "2026-07-17",
     "category": "fixed",
     "pageName": "Microsoft Login / SAP BTP",
     "pagePath": "/web-automation/scenarios/microsoft-login-n8n",
-    "title": "三端统一 Microsoft/SAP 源码小助手",
-    "description": "以北京 3.76 热补丁为必须保留的最新来源，与当前 Git 和本机源码逐文件合并；保留 Proceed with Request（F 类）采集、Handle Request 的真实 PO/Request 映射、Release/Unrelease 对 Factory 与 Working Number 的补全，并将 Excel 上传链路统一为前端直连本机 Playwright 执行器。合并版按防降级规则发布为 3.79，同步本机、两台服务器与 Git。"
+    "title": "Microsoft/SAP 源码模块统一发布 4.0",
+    "description": "以北京 3.76 热补丁为必须保留的最新来源，与当前 Git 和本机源码逐文件合并；保留 Proceed with Request（F 类）采集、Handle Request 的真实 PO/Request 映射、Release/Unrelease 对 Factory 与 Working Number 的补全，并将 Excel 上传链路统一为前端直连本机 Playwright 执行器。合并版直接发布为 4.0，同步本机、两台服务器与 Git。"
   },
   {
     "recordKey": "frontend-v1.0.0-beta.3.61-automation-account-alignment",
