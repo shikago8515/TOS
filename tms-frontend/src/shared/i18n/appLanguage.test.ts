@@ -162,6 +162,28 @@ describe('appLanguage', () => {
     }
   })
 
+  it('translates automation account profile manager dynamic text in English mode', () => {
+    const expectedTranslations = new Map([
+      ['请先填写账号和密码；编辑已有账号时可留空保持原密码。', 'Fill in the account and password first. When editing an existing account, leave the password blank to keep the current password.'],
+      ['密码已安全保存', 'Password saved securely'],
+      ['密码无法解密，请编辑并重新保存', 'Password cannot be decrypted. Edit and save it again.'],
+      ['尚未保存密码', 'No password saved'],
+      ['原密码无法解密，请重新输入', 'Original password cannot be decrypted. Re-enter it.'],
+      ['密码已安全保存，留空表示不修改', 'Password saved securely. Leave blank to keep it unchanged.'],
+      ['编辑账号档案', 'Edit Account Profile'],
+      ['新增账号档案', 'New Account Profile'],
+      ['保存修改', 'Save Changes'],
+      ['保存账号', 'Save Account'],
+    ])
+
+    for (const [phrase, expected] of expectedTranslations) {
+      const translated = translateStaticText(phrase, 'en-US')
+
+      expect(translated).toBe(expected)
+      expect(translated).not.toMatch(/[\u4e00-\u9fff]/)
+    }
+  })
+
   it('translates every static Chinese text() call in English mode', () => {
     const untranslated = collectStaticTextCallsWithChinese()
       .map(({ file, phrase }) => ({
