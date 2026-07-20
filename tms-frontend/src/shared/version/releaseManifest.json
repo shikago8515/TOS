@@ -1,35 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.66",
-  "tag": "v1.0.0-beta.3.66",
-  "gitSha": "3dfd60f0459042736390cbcb0de05bfd133b1b93",
+  "version": "1.0.0-beta.3.67",
+  "tag": "v1.0.0-beta.3.67",
+  "gitSha": "329bce9b660756299df1bb24e4718700c8445f2b",
   "releaseDate": "2026-07-20",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.66",
+    "version": "1.0.0-beta.3.67",
     "date": "2026-07-20",
-    "noticeId": "2026-07-20-v1.0.0-beta.3.66",
+    "noticeId": "2026-07-20-v1.0.0-beta.3.67",
     "showPopup": false,
     "added": [],
-    "improved": [
-      "补齐 Jason Result Set 响应契约 schema"
+    "improved": [],
+    "fixed": [
+      "规范化 Jessca 发票号匹配"
     ],
-    "fixed": [],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.66",
-    "version": "1.0.0-beta.3.66",
+    "noticeId": "v1.0.0-beta.3.67",
+    "version": "1.0.0-beta.3.67",
     "releaseDate": "2026-07-20",
     "showPopup": false,
     "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
       {
-        "title": "优化",
-        "icon": "activity",
+        "title": "修复",
+        "icon": "check-circle",
         "items": [
-          "补齐 Jason Result Set 响应契约 schema"
+          "规范化 Jessca 发票号匹配"
         ]
       }
     ]

@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.67](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.66...v1.0.0-beta.3.67) (2026-07-20)
+
+### Bug Fixes
+
+* 规范化 Jessca 发票号匹配 ([eb37598](http://172.16.48.208:3001/luenthai-ai/TOS/commit/eb37598ab680e965401031b423c793b31cfd8067))
+
 ## [1.0.0-beta.3.66](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.65...v1.0.0-beta.3.66) (2026-07-20)
 
 ## [1.0.0-beta.3.65](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.64...v1.0.0-beta.3.65) (2026-07-20)
