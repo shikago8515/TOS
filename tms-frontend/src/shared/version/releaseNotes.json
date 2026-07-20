@@ -1,12 +1,12 @@
 {
-  "version": "1.0.0-beta.3.64",
+  "version": "1.0.0-beta.3.65",
   "date": "2026-07-20",
-  "noticeId": "2026-07-20-v1.0.0-beta.3.64",
+  "noticeId": "2026-07-20-v1.0.0-beta.3.65",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "支持 Excel 上传 xlsm 文件"
+    "修复 Jessca 发票大写金额识别"
   ],
   "modules": [],
   "sections": []

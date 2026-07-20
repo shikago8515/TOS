@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.64",
-  "tag": "v1.0.0-beta.3.64",
-  "gitSha": "9d782f846cb9ef9d87298e277c4108611270c6c2",
+  "version": "1.0.0-beta.3.65",
+  "tag": "v1.0.0-beta.3.65",
+  "gitSha": "57c8b31b059d8b10d89b938894ed9dfa7f336f4e",
   "releaseDate": "2026-07-20",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.64",
+    "version": "1.0.0-beta.3.65",
     "date": "2026-07-20",
-    "noticeId": "2026-07-20-v1.0.0-beta.3.64",
+    "noticeId": "2026-07-20-v1.0.0-beta.3.65",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "支持 Excel 上传 xlsm 文件"
+      "修复 Jessca 发票大写金额识别"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.64",
-    "version": "1.0.0-beta.3.64",
+    "noticeId": "v1.0.0-beta.3.65",
+    "version": "1.0.0-beta.3.65",
     "releaseDate": "2026-07-20",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "支持 Excel 上传 xlsm 文件"
+          "修复 Jessca 发票大写金额识别"
         ]
       }
     ]
