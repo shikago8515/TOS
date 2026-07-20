@@ -126,6 +126,8 @@ const uploadFields = computed<ExcelFileField[]>(() => [
     label: 'Copy of TMS',
     files: customerFiles.value,
     hint: '上传 1 个 Copy of TMS 文件',
+    accept: '.xls,.xlsx,.xlsm',
+    acceptLabel: '支持 .xls / .xlsx / .xlsm',
     expectedCount: 1,
   },
   {

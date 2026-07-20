@@ -106,12 +106,16 @@ const uploadFields = computed<ExcelFileField[]>(() => [
     label: '发票文件（可多选）',
     files: invoiceFiles.value,
     multiple: true,
+    accept: '.xls,.xlsx,.xlsm',
+    acceptLabel: '支持 .xls / .xlsx / .xlsm',
   },
   {
     id: 'reference',
     label: '参考表文件',
     files: referenceFiles.value,
     expectedCount: 1,
+    accept: '.xls,.xlsx,.xlsm',
+    acceptLabel: '支持 .xls / .xlsx / .xlsm',
   },
   {
     id: 'tc-invoice',

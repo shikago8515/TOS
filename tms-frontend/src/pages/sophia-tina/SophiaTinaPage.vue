@@ -112,6 +112,8 @@ const uploadFields = computed<ExcelFileField[]>(() => [
     files: tmsFiles.value,
     hint: '上传一个或多个 TMS 文件',
     multiple: true,
+    accept: '.xls,.xlsx,.xlsm',
+    acceptLabel: '支持 .xls / .xlsx / .xlsm',
   },
   {
     id: 'tms-price',
@@ -119,6 +121,8 @@ const uploadFields = computed<ExcelFileField[]>(() => [
     files: tmsPriceFiles.value,
     hint: '上传 article-season-cbd-app-hdw 类型文件，用于 Season、Marketing Forecast 和 TMS Price',
     multiple: true,
+    accept: '.xls,.xlsx,.xlsm',
+    acceptLabel: '支持 .xls / .xlsx / .xlsm',
   },
   {
     id: 'price',
@@ -126,6 +130,8 @@ const uploadFields = computed<ExcelFileField[]>(() => [
     files: priceFiles.value,
     hint: '上传一个或多个 Factory Price 文件',
     multiple: true,
+    accept: '.xls,.xlsx,.xlsm',
+    acceptLabel: '支持 .xls / .xlsx / .xlsm',
   },
   {
     id: 'allocation',
@@ -134,6 +140,8 @@ const uploadFields = computed<ExcelFileField[]>(() => [
     hint: '按 PO 覆盖 Result 中的 Factory；未上传时使用 TMS Factory',
     multiple: true,
     required: false,
+    accept: '.xls,.xlsx,.xlsm',
+    acceptLabel: '支持 .xls / .xlsx / .xlsm',
   },
   {
     id: 'shipment-method',
@@ -142,6 +150,8 @@ const uploadFields = computed<ExcelFileField[]>(() => [
     hint: '按 PO 覆盖 Shipment Method、PODD 和 Quantity；未上传时使用 TMS 字段',
     multiple: true,
     required: false,
+    accept: '.xls,.xlsx,.xlsm',
+    acceptLabel: '支持 .xls / .xlsx / .xlsm',
   },
 ])
 
