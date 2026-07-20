@@ -12,7 +12,7 @@
   "staySignedInAction": "no",
   "keepBrowserOpenOnErrorMs": 120000,
   "launchOptions": {
-    "channel": "msedge",
+    "channel": "chrome",
     "args": []
   }
 }

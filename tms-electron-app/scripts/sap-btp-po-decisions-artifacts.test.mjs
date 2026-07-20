@@ -73,10 +73,6 @@ test("a successful run creates one concise result workbook and no failed workboo
           preSaveReadbackVerified: true,
           preSaveReadbackAttempts: 2,
           preSaveRepairAttempts: 1,
-          postSaveObservedDecision: "Accept",
-          postSaveReadbackVerified: true,
-          postSaveReadbackAttempts: 2,
-          postSaveRepairAttempts: 0,
           attemptCount: 1,
           retryCount: 0,
         }],
@@ -96,7 +92,6 @@ test("a successful run creates one concise result workbook and no failed workboo
           },
         }],
         preSaveReadback: readback,
-        postSaveReadback: readback,
         saveResult: { clicked: true, verified: true },
       }],
     },
@@ -121,7 +116,7 @@ test("a successful run creates one concise result workbook and no failed workboo
   assert.deepEqual(files.filter((name) => name.endsWith(".xlsx")), [artifacts.resultFileName]);
 
   const workbook = xlsx.readFile(artifacts.resultExcelPath);
-  assert.deepEqual(workbook.SheetNames, ["执行结果", "Case汇总", "批次验证"]);
+  assert.deepEqual(workbook.SheetNames, ["执行结果"]);
   const executionRows = xlsx.utils.sheet_to_json(workbook.Sheets["执行结果"], {
     header: 1,
     defval: "",
@@ -131,17 +126,17 @@ test("a successful run creates one concise result workbook and no failed workboo
     "Case Number",
     "PO",
     "请求 Decision",
-    "点击后回显",
-    "保存前回显",
-    "保存后回显",
-    "最终结果",
-    "重试/补改次数",
+    "页面回显",
+    "Save",
+    "结果",
+    "重试次数",
     "说明",
   ]);
   assert.equal(executionRows[1][1], caseNumber);
   assert.equal(String(executionRows[1][2]), po);
-  assert.equal(executionRows[1][7], "成功");
-  assert.equal(executionRows[1][8], 3);
+  assert.equal(executionRows[1][5], "成功");
+  assert.equal(executionRows[1][6], "成功");
+  assert.equal(executionRows[1][7], 2);
 
   const resolved = server.resolveArtifactDownload(artifacts.downloadUrls.resultExcelUrl);
   assert.equal(resolved?.downloadName, artifacts.resultFileName);

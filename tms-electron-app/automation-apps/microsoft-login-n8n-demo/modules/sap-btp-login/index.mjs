@@ -1,4 +1,8 @@
 import { createLocalWorkbookRouteHandler } from "../../shared/local-file-runner.mjs";
+import {
+  applyGoogleChromeBrowserMetadata,
+  createGoogleChromeBrowserRunOptions,
+} from "../../shared/google-chrome-browser-policy.mjs";
 
 export const moduleDefinition = {
   id: "sap-btp-login",
@@ -17,7 +21,11 @@ export function createSapBtpLoginHandler(deps) {
 
   return createLocalWorkbookRouteHandler(deps, {
     moduleDefinition,
-    runWorkflow: async ({ activeRun, rows, runOptions }) => deps.runLogin(rows, { ...runOptions, activeRun }),
+    runWorkflow: async ({ activeRun, rows, runOptions }) => {
+      const chromeRunOptions = createGoogleChromeBrowserRunOptions(runOptions);
+      applyGoogleChromeBrowserMetadata(activeRun, chromeRunOptions);
+      return deps.runLogin(rows, { ...chromeRunOptions, activeRun });
+    },
     buildLastRun: ({ result, startedAt }) => ({
       startedAt,
       finishedAt: result.generatedAt,

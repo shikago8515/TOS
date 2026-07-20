@@ -20,6 +20,14 @@ import {
   attachActiveRunMetadata,
   createBrowserRunContext,
 } from "./shared/browser-run-context.mjs";
+import {
+  applyGoogleChromeBrowserMetadata,
+  createGoogleChromeBrowserRunOptions,
+  createGoogleChromeLaunchOptions,
+  GOOGLE_CHROME_BROWSER_CHANNEL,
+  GOOGLE_CHROME_BROWSER_MODE,
+  GOOGLE_CHROME_BROWSER_NAME,
+} from "./shared/google-chrome-browser-policy.mjs";
 import { createBrowserSession } from "./shared/browser-session-factory.mjs";
 import {
   isBrowserTargetClosedError,
@@ -50,6 +58,9 @@ import {
   summarizePoDecisionViewportBatch,
   summarizePoDecisionViewportExpansion,
 } from "./shared/po-decision-viewport-batch.mjs";
+
+const PO_DECISION_READBACK_ATTEMPTS_PER_ROUND = 1;
+const PO_DECISION_READBACK_ROW_LEVELS = Object.freeze(["1", "2"]);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -307,6 +318,7 @@ if (process.env.TMS_EXECUTOR_DISABLE_LISTEN !== "1") {
   server.listen(config.port, config.host, () => {
     log(`Microsoft login executor listening on http://${config.host}:${config.port}`);
     log(`Visible browser mode: ${config.headless ? "off" : "on"}`);
+    log(`Browser policy: Google Chrome (${GOOGLE_CHROME_BROWSER_CHANNEL}, ${GOOGLE_CHROME_BROWSER_MODE})`);
   });
 }
 
@@ -330,7 +342,7 @@ async function loadConfig() {
     port: Number(process.env.TMS_PLAYWRIGHT_PORT || merged.port || 3002),
     token: String(merged.token || ""),
     loginUrl: String(merged.loginUrl || ""),
-    browser: String(merged.browser || "chromium"),
+    browser: GOOGLE_CHROME_BROWSER_NAME,
     headless: Boolean(merged.headless),
     slowMo: Number(merged.slowMo ?? 120),
     navigationTimeoutMs: Number(merged.navigationTimeoutMs ?? 45000),
@@ -340,9 +352,7 @@ async function loadConfig() {
     postLoginWaitMs: Number(merged.postLoginWaitMs ?? 1200),
     staySignedInAction: String(merged.staySignedInAction || "no"),
     keepBrowserOpenOnErrorMs: Number(merged.keepBrowserOpenOnErrorMs ?? 120000),
-    launchOptions: merged.launchOptions && typeof merged.launchOptions === "object"
-      ? merged.launchOptions
-      : {},
+    launchOptions: createGoogleChromeLaunchOptions(merged.launchOptions),
   };
 }
 
@@ -663,21 +673,8 @@ function formatBeijingDateStamp(value) {
   return `${part("year")}-${part("month")}-${part("day")}`;
 }
 
-function formatBeijingDateTime(value) {
-  return new Intl.DateTimeFormat("zh-CN", {
-    timeZone: "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  }).format(value instanceof Date ? value : new Date(value));
-}
-
 export async function exportPoDecisionResultToXlsx(
-  result,
+  _result,
   executionRows,
   outputXlsxPath,
   metadata = {}
@@ -685,7 +682,7 @@ export async function exportPoDecisionResultToXlsx(
   const workbook = xlsx.utils.book_new();
   workbook.Props = {
     Title: "SAP BTP PO Decision 执行结果",
-    Subject: "真实 SAP 页面保存前与保存后 DOM 回显验证",
+    Subject: "真实 SAP 页面保存前 DOM 回显与 Save 结果",
     Author: "TOS 本机小助手",
     CreatedDate: metadata.generatedAt instanceof Date
       ? metadata.generatedAt
@@ -697,11 +694,10 @@ export async function exportPoDecisionResultToXlsx(
     "Case Number",
     "PO",
     "请求 Decision",
-    "点击后回显",
-    "保存前回显",
-    "保存后回显",
-    "最终结果",
-    "重试/补改次数",
+    "页面回显",
+    "Save",
+    "结果",
+    "重试次数",
     "说明",
   ];
   const resultData = [
@@ -711,104 +707,18 @@ export async function exportPoDecisionResultToXlsx(
       row.caseNumber,
       row.po,
       row.decision,
-      row.selectedDecision,
       row.preSaveObservedDecision,
-      row.postSaveObservedDecision,
+      row.saveVerified ? "成功" : "失败",
       row.status === "success" ? "成功" : row.status === "skipped" ? "检查点跳过" : "失败",
       Number(row.retryCount || 0) +
         Math.max(0, Number(row.preSaveReadbackAttempts || 0) - 1) +
-        Math.max(0, Number(row.postSaveReadbackAttempts || 0) - 1) +
-        Number(row.preSaveRepairAttempts || 0) +
-        Number(row.postSaveRepairAttempts || 0),
+        Number(row.preSaveRepairAttempts || 0),
       row.reason,
     ]),
   ];
   const resultSheet = xlsx.utils.aoa_to_sheet(resultData);
-  applyWorksheetLayout(resultSheet, [12, 20, 18, 16, 16, 16, 16, 14, 16, 52]);
+  applyWorksheetLayout(resultSheet, [12, 20, 18, 16, 16, 12, 12, 14, 52]);
   xlsx.utils.book_append_sheet(workbook, resultSheet, "执行结果");
-
-  const searchedCases = Array.isArray(result?.taskCenter?.searchedCases)
-    ? result.taskCenter.searchedCases
-    : [];
-  const generatedAt = metadata.generatedAt instanceof Date
-    ? metadata.generatedAt
-    : new Date();
-  const caseHeader = [
-    "生成时间（北京时间）",
-    "Case Number",
-    "Excel PO 数",
-    "保存前页面 PO 数",
-    "保存后页面 PO 数",
-    "批次数",
-    "每批展开与点击验证",
-    "保存前全部一致",
-    "Save 成功",
-    "保存后全部一致",
-    "结果",
-    "失败 PO",
-  ];
-  const caseData = [
-    caseHeader,
-    ...searchedCases.map((searchedCase) => {
-      const caseRows = Array.isArray(searchedCase?.rowResults)
-        ? searchedCase.rowResults
-        : [];
-      const batches = Array.isArray(searchedCase?.viewportBatchResults)
-        ? searchedCase.viewportBatchResults
-        : [];
-      const resumed = searchedCase?.resumedFromCheckpoint === true;
-      const successCount = caseRows.filter((row) => row?.ok === true).length;
-      const failedPos = caseRows.filter((row) => row?.ok !== true).map((row) => row?.po).filter(Boolean);
-      return [
-        formatBeijingDateTime(generatedAt),
-        searchedCase?.caseNumber || "",
-        caseRows.length,
-        searchedCase?.preSaveReadback?.tableInventory?.pageParentPoCount || 0,
-        searchedCase?.postSaveReadback?.tableInventory?.pageParentPoCount || 0,
-        batches.length,
-        toChineseBoolean(resumed || (batches.length > 0 && batches.every((batch) => batch?.complete === true))),
-        toChineseBoolean(resumed || searchedCase?.preSaveReadback?.complete === true),
-        toChineseBoolean(searchedCase?.saveResult?.verified === true),
-        toChineseBoolean(resumed || searchedCase?.postSaveReadback?.complete === true),
-        successCount === caseRows.length && caseRows.length > 0 ? "成功" : "失败",
-        failedPos.join(", "),
-      ];
-    }),
-  ];
-  const caseSheet = xlsx.utils.aoa_to_sheet(caseData);
-  applyWorksheetLayout(caseSheet, [24, 20, 14, 20, 20, 10, 22, 18, 14, 18, 12, 42]);
-  xlsx.utils.book_append_sheet(workbook, caseSheet, "Case汇总");
-
-  const batchHeader = [
-    "Case Number",
-    "批次",
-    "本批实际 PO 数",
-    "已验证展开数",
-    "已验证 Decision 数",
-    "结果",
-    "失败 PO",
-  ];
-  const batchRows = [];
-  for (const searchedCase of searchedCases) {
-    const batches = Array.isArray(searchedCase?.viewportBatchResults)
-      ? searchedCase.viewportBatchResults
-      : [];
-    for (const batch of batches) {
-      const expansion = batch?.preparation?.expansionVerification || {};
-      batchRows.push([
-        searchedCase?.caseNumber || "",
-        batch?.batchNumber || "",
-        batch?.totalCount || 0,
-        expansion?.verifiedCount || 0,
-        batch?.verifiedCount || 0,
-        batch?.complete === true ? "成功" : "失败",
-        Array.isArray(batch?.failedPos) ? batch.failedPos.join(", ") : "",
-      ]);
-    }
-  }
-  const batchSheet = xlsx.utils.aoa_to_sheet([batchHeader, ...batchRows]);
-  applyWorksheetLayout(batchSheet, [20, 10, 18, 18, 22, 12, 42]);
-  xlsx.utils.book_append_sheet(workbook, batchSheet, "批次验证");
 
   xlsx.writeFile(workbook, outputXlsxPath, { compression: true, cellStyles: true });
 }
@@ -825,10 +735,6 @@ function applyWorksheetLayout(worksheet, widths) {
       }),
     };
   }
-}
-
-function toChineseBoolean(value) {
-  return value === true ? "是" : "否";
 }
 
 export function resolveArtifactDownload(requestPath) {
@@ -971,9 +877,6 @@ function buildExecutionRows(result, rows) {
     const preSaveObservedDecision = resolvePoDecisionUiValue(
       rowResult?.preSaveObservedDecision || ""
     );
-    const postSaveObservedDecision = resolvePoDecisionUiValue(
-      rowResult?.postSaveObservedDecision || ""
-    );
     const saveVerified = matched?.searchedCase?.saveResult?.verified === true;
     return {
       rowIndex,
@@ -991,12 +894,6 @@ function buildExecutionRows(result, rows) {
       preSaveDomIdentity: rowResult?.preSaveDomIdentity || null,
       preSaveReadbackAttempts: Number(rowResult?.preSaveReadbackAttempts || 0),
       preSaveRepairAttempts: Number(rowResult?.preSaveRepairAttempts || 0),
-      postSaveObservedDecision,
-      postSaveReadbackVerified: rowResult?.postSaveReadbackVerified === true || resumedFromCheckpoint,
-      postSaveVerificationMode: rowResult?.postSaveVerificationMode || "",
-      postSaveDomIdentity: rowResult?.postSaveDomIdentity || null,
-      postSaveReadbackAttempts: Number(rowResult?.postSaveReadbackAttempts || 0),
-      postSaveRepairAttempts: Number(rowResult?.postSaveRepairAttempts || 0),
       saveVerified,
       saved: ok && (saveVerified || resumedFromCheckpoint),
       attemptCount: Number(rowResult?.attemptCount || 0),
@@ -1006,7 +903,7 @@ function buildExecutionRows(result, rows) {
         ? (
             resumedFromCheckpoint
               ? "此前已保存，本次按检查点跳过。"
-              : "已选择，保存前与保存后均从真实 SAP 页面回读一致。"
+              : "Save 前已从真实 SAP 页面逐条回读一致，并已确认 Save 成功。"
           )
         : summarizeFailureReason(rowResult?.error || result?.message || "This row was not completed."),
     };
@@ -1243,7 +1140,7 @@ function normalizeRunOptions(body) {
   }
 
   const normalized = {
-    browser: String(body?.browser || config.browser),
+    browser: GOOGLE_CHROME_BROWSER_NAME,
     loginUrl: String(body?.loginUrl || config.loginUrl),
     username,
     password,
@@ -1260,21 +1157,23 @@ function normalizeRunOptions(body) {
       body?.keepBrowserOpenOnErrorMs,
       config.keepBrowserOpenOnErrorMs
     ),
-    launchOptions: {
+    launchOptions: createGoogleChromeLaunchOptions({
       ...(config.launchOptions || {}),
       ...((body?.launchOptions && typeof body.launchOptions === "object")
         ? body.launchOptions
         : {}),
-    },
+    }),
   };
   normalized.browserRunContext = createBrowserRunContext(body, {
     config: normalized,
-    defaultBrowserMode: "local",
+    defaultBrowserMode: GOOGLE_CHROME_BROWSER_MODE,
   });
-  return normalized;
+  return createGoogleChromeBrowserRunOptions(normalized);
 }
 
 async function runLogin(rows, options) {
+  options = createGoogleChromeBrowserRunOptions(options);
+  applyGoogleChromeBrowserMetadata(options.activeRun, options);
   const engine = browserEngines[options.browser] || chromium;
   const launchOptions = {
     headless: options.headless,
@@ -1959,6 +1858,8 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
         currentCount: index + 1,
         totalCount: caseGroups.length,
         completedCount: completedRowCount,
+        progressCompletedCount: completedRowCount,
+        progressTotalCount: caseEntries.length,
       });
       continue;
     }
@@ -1967,6 +1868,8 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
       caseNumber: group.caseNumber,
       currentCount: index + 1,
       totalCount: caseGroups.length,
+      progressCompletedCount: completedRowCount,
+      progressTotalCount: caseEntries.length,
     });
     const searchResult = await searchCaseNumber(page, group.caseNumber);
     let openInAppRun = await openInAppFromSearchResults(page, group.caseNumber, options.navigationTimeoutMs);
@@ -1975,6 +1878,8 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
       caseNumber: group.caseNumber,
       currentCount: index + 1,
       totalCount: caseGroups.length,
+      progressCompletedCount: completedRowCount,
+      progressTotalCount: caseEntries.length,
     });
     const orderedEntries = sortCaseGroupEntriesForExecution(group.entries);
     const rowResults = [];
@@ -1998,6 +1903,8 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
           batchCount: viewportBatches.length,
           batchTotalCount: batchEntries.length,
           totalCount: caseEntries.length,
+          progressCompletedCount: completedRowCount,
+          progressTotalCount: caseEntries.length,
         }
       );
       try {
@@ -2021,6 +1928,8 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
             batchCount: viewportBatches.length,
             expandedCount: viewportPreparation.expandedCount,
             batchTotalCount: batchEntries.length,
+            progressCompletedCount: completedRowCount,
+            progressTotalCount: caseEntries.length,
           },
         });
       } catch (error) {
@@ -2107,6 +2016,8 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
               verifiedCount: atomicSummary.verifiedCount,
               failedCount: atomicSummary.failedCount,
               batchTotalCount: batchEntries.length,
+              progressCompletedCount: completedRowCount + atomicSummary.verifiedCount,
+              progressTotalCount: caseEntries.length,
             },
           });
         } else {
@@ -2154,6 +2065,8 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
                 beforeEntrySummary.verifiedCount +
                 1,
               totalCount: caseEntries.length,
+              progressCompletedCount: completedRowCount + beforeEntrySummary.verifiedCount,
+              progressTotalCount: caseEntries.length,
             };
             const badgeMessage = batchAttempt > 1
               ? `正在自动重试 Case ${group.caseNumber} / PO ${entry.po}（第 ${batchAttempt}/${PO_DECISION_VIEWPORT_MAX_ATTEMPTS} 次）`
@@ -2205,6 +2118,8 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
                   selectionVerified: true,
                   batchVerifiedCount: verifiedSummary.verifiedCount,
                   currentCount: completedRowCount + verifiedSummary.verifiedCount,
+                  progressCompletedCount: completedRowCount + verifiedSummary.verifiedCount,
+                  progressTotalCount: caseEntries.length,
                 },
               });
             } catch (error) {
@@ -2251,6 +2166,8 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
               batchCount: viewportBatches.length,
               batchAttempt,
               ...attemptSummary,
+              progressCompletedCount: completedRowCount + attemptSummary.verifiedCount,
+              progressTotalCount: caseEntries.length,
             }
           );
           if (isPoDecisionViewportBatchComplete(batchState)) {
@@ -2386,16 +2303,7 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
       reason: caseHasFailures ? caseFailureReason : "Not started.",
       entries: [],
     };
-    let postSaveReadback = {
-      phase: "post-save",
-      caseNumber: group.caseNumber,
-      complete: false,
-      skipped: true,
-      reason: "Save has not completed.",
-      entries: [],
-    };
     const preSaveRepairRounds = [];
-    const postSaveRepairRounds = [];
 
     if (!caseHasFailures && rowResults.length > 0) {
       try {
@@ -2465,68 +2373,25 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
         },
       });
       try {
-        let shouldSave = true;
-        let saveAttemptCount = 0;
-        for (
-          let verificationRound = 1;
-          verificationRound <= PO_DECISION_VIEWPORT_MAX_ATTEMPTS;
-          verificationRound += 1
-        ) {
-          if (shouldSave) {
-            saveAttemptCount += 1;
-            const verifiedSave = await saveOpenInAppChanges(
-              openInAppRun.appPage,
-              options.navigationTimeoutMs
-            );
-            if (!verifiedSave.verified) {
-              throw new Error(`Case ${group.caseNumber} Save did not reach a verified state.`);
-            }
-            saveResult = {
-              ...verifiedSave,
-              saveAttemptCount,
-            };
-          }
-          postSaveReadback = await verifyPoDecisionCaseInBrowser(
-            openInAppRun.appPage,
-            group.caseNumber,
-            orderedEntries,
-            options.navigationTimeoutMs,
-            "post-save",
-            showRunBadge
-          );
-          postSaveReadback.verificationRound = verificationRound;
-          applyPoDecisionReadbackToRows(rowResults, postSaveReadback, "postSave");
-          if (postSaveReadback.complete) break;
-          if (verificationRound < PO_DECISION_VIEWPORT_MAX_ATTEMPTS) {
-            const repair = await repairPoDecisionReadbackFailures(
-              openInAppRun.appPage,
-              group.caseNumber,
-              orderedEntries,
-              postSaveReadback,
-              options.navigationTimeoutMs,
-              "post-save",
-              verificationRound,
-              showRunBadge
-            );
-            postSaveRepairRounds.push(repair);
-            applyPoDecisionRepairToRows(rowResults, repair, "postSave");
-            shouldSave = repair.verifiedCount > 0;
-          }
-        }
-        postSaveReadback.repairRounds = postSaveRepairRounds;
-        if (!postSaveReadback.complete) {
-          throw new Error(
-            `Case ${group.caseNumber} failed the post-save browser DOM readback. ` +
-            `Verified ${postSaveReadback.verifiedCount}/${postSaveReadback.totalCount}; ` +
-            `failed POs: ${postSaveReadback.failedPos.join(", ") || "unknown"}.`
-          );
+        const verifiedSave = await saveOpenInAppChanges(
+          openInAppRun.appPage,
+          options.navigationTimeoutMs
+        );
+        if (!verifiedSave.verified) {
+          throw new Error(`Case ${group.caseNumber} Save did not reach a verified state.`);
         }
         saveResult = {
-          ...saveResult,
+          ...verifiedSave,
+          saveAttemptCount: 1,
           preSaveReadbackVerified: true,
-          postSaveReadbackVerified: true,
         };
         await persistPoDecisionCaseCheckpoint(checkpointContext, group, saveResult);
+        log("PO Decision Case completed after pre-save DOM verification and verified Save.", {
+          caseNumber: group.caseNumber,
+          poCount: rowResults.length,
+          saveVerificationMode: saveResult.verificationMode,
+          nextCasePending: index < caseGroups.length - 1,
+        });
       } catch (error) {
         caseHasFailures = true;
         caseFailureReason = error.message || `Case ${group.caseNumber} Save failed.`;
@@ -2535,19 +2400,24 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
           clicked: saveResult.clicked === true,
           verified: saveResult.verified === true,
           preSaveReadbackVerified: preSaveReadback.complete === true,
-          postSaveReadbackVerified: postSaveReadback.complete === true,
           error: caseFailureReason,
         };
       }
       if (!caseHasFailures) {
         await showAutomationBadge(openInAppRun.appPage, {
         title: "SAP BTP PO Decision 自动化",
-        message: `Case ${group.caseNumber} 已 Save，保存后页面回显全部一致`,
+        message: index < caseGroups.length - 1
+          ? `Case ${group.caseNumber} 已 Save，${rowResults.length}/${rowResults.length} 个 PO 已完成，正在进入下一个 Case`
+          : `Case ${group.caseNumber} 已 Save，${rowResults.length}/${rowResults.length} 个 PO 已完成`,
         details: {
           phase: "case-complete",
           caseNumber: group.caseNumber,
           preSaveReadbackVerified: true,
-          postSaveReadbackVerified: true,
+          saveVerified: true,
+          caseCompletedCount: rowResults.length,
+          caseTotalCount: rowResults.length,
+          caseNumberCompletedCount: index + 1,
+          caseNumberTotalCount: caseGroups.length,
           completedCount: completedRowCount,
           failedCount: failedRowCount,
           totalCount: caseEntries.length,
@@ -2579,7 +2449,6 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
       rowResults,
       viewportBatchResults,
       preSaveReadback,
-      postSaveReadback,
       saveResult,
     });
 
@@ -5065,6 +4934,521 @@ async function collectPoDecisionTableInventory(
   };
 }
 
+async function readPoDecisionViewportBatchFromRealDom(
+  appPage,
+  entries,
+  options = {}
+) {
+  const requestedEntries = (Array.isArray(entries) ? entries : [])
+    .map((entry) => ({
+      rowIndex: Number(entry?.rowIndex || 0),
+      po: normalizePoValue(entry?.po),
+      decision: resolvePoDecisionUiValue(entry?.decision),
+    }))
+    .filter((entry) => entry.po && ["Accept", "Reject"].includes(entry.decision));
+  if (requestedEntries.length === 0) {
+    return {
+      supported: true,
+      complete: false,
+      reason: "empty-readback-batch",
+      outcomes: [],
+      missingPos: [],
+      elapsedMs: 0,
+    };
+  }
+  if (requestedEntries.length > PO_DECISION_VIEWPORT_BATCH_SIZE) {
+    throw new Error(
+      `PO Decision DOM readback received ${requestedEntries.length} rows; maximum is ` +
+      `${PO_DECISION_VIEWPORT_BATCH_SIZE}.`
+    );
+  }
+
+  const preferredParentIndex = Math.max(0, Number(options.preferredParentIndex) || 0);
+  const hardTimeoutMs = Math.max(
+    4000,
+    Math.min(15000, Number(options.timeoutMs) || 12000)
+  );
+  let bestResult = null;
+
+  for (const target of listSearchTargets(appPage)) {
+    const result = await target.evaluate(async (payload) => {
+      const {
+        requested,
+        preferredParentIndex: preferredIndex,
+        hardTimeoutMs: deadlineMs,
+        supportedRowLevels,
+      } = payload;
+      const supportedLevels = new Set(
+        Array.isArray(supportedRowLevels) && supportedRowLevels.length > 0
+          ? supportedRowLevels.map((value) => String(value))
+          : ["1", "2"]
+      );
+      const startedAt = Date.now();
+      const deadlineAt = startedAt + deadlineMs;
+      const timedOut = () => Date.now() >= deadlineAt;
+      const normalizePo = (value) => {
+        const normalized = String(value ?? "")
+          .trim()
+          .toUpperCase()
+          .replace(/\s+/g, "")
+          .replace(/^O/, "0");
+        return /^\d+(\.0+)?$/.test(normalized)
+          ? normalized.replace(/\.0+$/, "")
+          : normalized;
+      };
+      const normalizeText = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
+      const normalizeDecision = (value) => {
+        const normalized = normalizeText(value).toLowerCase();
+        if (["accept", "resolve", "resolved"].includes(normalized)) return "Accept";
+        if (normalized === "reject") return "Reject";
+        const hasAccept = /\baccept\b/i.test(normalized);
+        const hasReject = /\breject\b/i.test(normalized);
+        if (hasAccept && !hasReject) return "Accept";
+        if (hasReject && !hasAccept) return "Reject";
+        return normalizeText(value);
+      };
+      const isVisible = (node) => {
+        if (!node || !(node instanceof Element)) return false;
+        const rect = node.getBoundingClientRect();
+        const style = getComputedStyle(node);
+        return node.isConnected &&
+          node.getClientRects().length > 0 &&
+          rect.width > 0 &&
+          rect.height > 0 &&
+          style.display !== "none" &&
+          style.visibility !== "hidden";
+      };
+      const waitForRender = async (delayMs = 45) => {
+        await Promise.race([
+          new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+          new Promise((resolve) => setTimeout(resolve, 250)),
+        ]);
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      };
+      const readPo = (row) => {
+        const selectors = [
+          "td[data-sap-ui-colid*='POContractNumber'] .sapUiCompSmartFieldValue",
+          "td[data-sap-ui-colid*='POContractNumber'] input",
+          "td[aria-colindex='2'] .sapUiCompSmartFieldValue",
+          "td[aria-colindex='2'] input",
+          "td[data-sap-ui-colid*='POContractNumber']",
+          "td[aria-colindex='2']",
+        ];
+        for (const selector of selectors) {
+          const node = row.querySelector(selector);
+          const value = node && "value" in node ? node.value : node?.textContent;
+          const po = normalizePo(value);
+          if (po) return po;
+        }
+        const rowText = normalizeText(row.textContent);
+        return requested.find((entry) => rowText.includes(entry.po))?.po || "";
+      };
+      const decisionOutcomeFromRow = (row, entry, core) => {
+        const decisionCell = row.querySelector([
+          "td[data-sap-ui-colid*='decision_ID']",
+          "td[data-sap-ui-colid*='decision']",
+          "[role='gridcell'][data-sap-ui-colid*='decision_ID']",
+          "[role='gridcell'][data-sap-ui-colid*='decision']",
+        ].join(", "));
+        if (!decisionCell || !isVisible(decisionCell)) {
+          return {
+            rowIndex: entry.rowIndex,
+            po: entry.po,
+            requestedDecision: entry.decision,
+            observedDecision: "",
+            verified: false,
+            verificationMode: "",
+            error: "Visible PO child row has no semantic Decision cell.",
+          };
+        }
+
+        const input = decisionCell.querySelector(
+          "input[role='combobox'], input[aria-haspopup='dialog'], input[aria-haspopup='listbox']"
+        );
+        const comboNode = decisionCell.querySelector(".sapMComboBox, .sapMComboBoxBase");
+        const comboId = comboNode?.id || String(input?.id || "").replace(/-inner$/, "");
+        const combo = comboId && core?.byId ? core.byId(comboId) : null;
+        const inputValue = normalizeText(input && "value" in input ? input.value : "");
+        const cellText = normalizeText(decisionCell.innerText || decisionCell.textContent);
+        const controlValue = normalizeText(combo?.getValue?.());
+        const selectedItemText = normalizeText(combo?.getSelectedItem?.()?.getText?.());
+        const selectedKey = normalizeText(combo?.getSelectedKey?.());
+        const valueBinding = combo?.getBinding?.("value");
+        const selectedKeyBinding = combo?.getBinding?.("selectedKey");
+        const valueBindingValue = normalizeText(valueBinding?.getValue?.());
+        const selectedKeyBindingValue = normalizeText(selectedKeyBinding?.getValue?.());
+        const domInputDecision = normalizeDecision(inputValue);
+        const domCellDecision = normalizeDecision(cellText);
+        const controlDecision = normalizeDecision(selectedItemText || controlValue);
+        const bindingDecision = normalizeDecision(valueBindingValue);
+        const domVerified = [domInputDecision, domCellDecision].includes(entry.decision);
+        const hasControlDecision = ["Accept", "Reject"].includes(controlDecision);
+        const bindingVerified = !["Accept", "Reject"].includes(bindingDecision) ||
+          bindingDecision === entry.decision;
+        const controlVerified = !combo || !hasControlDecision
+          ? domVerified
+          : controlDecision === entry.decision && bindingVerified;
+        const observedDecision = [controlDecision, domInputDecision, domCellDecision]
+          .find((value) => ["Accept", "Reject"].includes(value)) || "";
+        const observedPo = readPo(row);
+        const rowLevel = row.getAttribute("aria-level") || "";
+        const decisionColumnId = decisionCell.getAttribute("data-sap-ui-colid") || "";
+        const decisionAriaColumnIndex = decisionCell.getAttribute("aria-colindex") || "";
+        const semanticDecisionColumn = /decision/i.test(decisionColumnId);
+        const hasEditableDecisionControl = Boolean(input || combo);
+        const supportedRowLevel = supportedLevels.has(rowLevel) && (
+          rowLevel !== "1" || hasEditableDecisionControl
+        );
+        const verified = Boolean(
+          supportedRowLevel &&
+          observedPo === entry.po &&
+          semanticDecisionColumn &&
+          domVerified &&
+          controlVerified &&
+          observedDecision === entry.decision
+        );
+        const context = combo?.getBindingContext?.();
+        let error = "";
+        if (!verified) {
+          if (!supportedRowLevel) {
+            error = rowLevel === "1" && !hasEditableDecisionControl
+              ? "PO parent row has no editable Decision control."
+              : `Decision was read from unsupported row level ${rowLevel || "unknown"}.`;
+          } else if (observedPo !== entry.po) {
+            error = `PO DOM identity mismatch: expected ${entry.po}, observed ${observedPo || "blank"}.`;
+          } else if (!semanticDecisionColumn) {
+            error = `PO ${entry.po} value was not read from the semantic Decision column.`;
+          } else if (!domVerified) {
+            error = `Real DOM showed ${domInputDecision || domCellDecision || "blank"}, expected ${entry.decision}.`;
+          } else {
+            error = `UI5 Decision control showed ${controlDecision || observedDecision || "blank"}, expected ${entry.decision}.`;
+          }
+        }
+        return {
+          rowIndex: entry.rowIndex,
+          po: entry.po,
+          requestedDecision: entry.decision,
+          observedDecision,
+          verified,
+          verificationMode: combo && hasControlDecision
+            ? "ui5-combobox-batch-dom-readback"
+            : "decision-cell-batch-dom-readback",
+          error,
+          domIdentity: {
+            rowId: row.id || "",
+            rowLevel,
+            observedPo,
+            decisionCellId: decisionCell.id || "",
+            decisionInputId: input?.id || "",
+            decisionColumnId,
+            decisionAriaColumnIndex,
+            columnRole: semanticDecisionColumn ? "Decision" : "",
+            hasEditableDecisionControl,
+            inputValue,
+            cellText,
+            controlValue,
+            selectedItemText,
+            selectedKey,
+            valueBindingValue,
+            selectedKeyBindingValue,
+            contextPath: String(context?.getPath?.() || ""),
+            bindingProperty: String(
+              valueBinding?.getPath?.() || selectedKeyBinding?.getPath?.() || ""
+            ),
+          },
+        };
+      };
+      const buildScanPositions = (preferred, maxFirstVisibleRow, step) => {
+        const clamp = (value) => Math.min(
+          maxFirstVisibleRow,
+          Math.max(0, Number(value) || 0)
+        );
+        const positions = [
+          clamp(preferred),
+          clamp(preferred - 1),
+          clamp(preferred + step),
+          maxFirstVisibleRow,
+          0,
+        ];
+        for (let position = 0; position <= maxFirstVisibleRow; position += step) {
+          positions.push(clamp(position));
+        }
+        positions.push(maxFirstVisibleRow);
+        return Array.from(new Set(positions)).slice(0, 24);
+      };
+
+      const core = globalThis.sap?.ui?.getCore?.();
+      const tableNodes = Array.from(document.querySelectorAll(
+        "#__xmlview3--table, [id$='--table'].sapUiTable, .sapUiTable"
+      )).filter((tableNode) => {
+        return isVisible(tableNode) && Boolean(tableNode.querySelector(
+          "[data-sap-ui-colid*='decision_ID'], [data-sap-ui-colid*='decision'], [id*='decision_ID']"
+        ));
+      });
+
+      for (const tableNode of tableNodes) {
+        const table = tableNode.id && core?.byId ? core.byId(tableNode.id) : null;
+        const binding = table?.getBinding?.("rows") || null;
+        if (
+          !table ||
+          !binding ||
+          typeof table.getFirstVisibleRow !== "function" ||
+          typeof table.setFirstVisibleRow !== "function" ||
+          typeof table.expand !== "function" ||
+          typeof table.collapseAll !== "function"
+        ) continue;
+
+        const cleanup = async () => {
+          try {
+            table.collapseAll();
+            core?.applyChanges?.();
+            const currentLength = Math.max(0, Number(binding.getLength?.()) || 0);
+            const currentVisibleCount = Math.max(1, Number(table.getVisibleRowCount?.()) || 10);
+            const currentMaxFirst = Math.max(0, currentLength - currentVisibleCount);
+            table.setFirstVisibleRow(Math.min(currentMaxFirst, Math.max(0, preferredIndex)));
+            core?.applyChanges?.();
+            await waitForRender(25);
+          } catch {
+            // Best-effort cleanup; the Node-side caller also collapses before the next batch.
+          }
+        };
+
+        table.collapseAll();
+        core?.applyChanges?.();
+        await waitForRender(60);
+        const bindingLength = Math.max(0, Number(binding.getLength?.()) || 0);
+        const visibleRowCount = Math.max(1, Number(table.getVisibleRowCount?.()) || 10);
+        const maxFirstVisibleRow = Math.max(0, bindingLength - visibleRowCount);
+        const scanStep = Math.max(1, visibleRowCount - 1);
+        const requestedByPo = new Map(requested.map((entry) => [entry.po, entry]));
+        const parentPlansByPo = new Map();
+        const parentOutcomesByPo = new Map();
+        const scannedParentPositions = [];
+        const visitedParentPositions = new Set();
+        let parentStagnantCount = 0;
+
+        for (const position of buildScanPositions(preferredIndex, maxFirstVisibleRow, scanStep)) {
+          if (timedOut() || parentPlansByPo.size === requested.length) break;
+          table.setFirstVisibleRow(position);
+          core?.applyChanges?.();
+          await waitForRender();
+          const appliedPosition = Math.max(0, Number(table.getFirstVisibleRow()) || 0);
+          if (visitedParentPositions.has(appliedPosition)) {
+            parentStagnantCount += 1;
+            if (parentStagnantCount >= 3 && appliedPosition === maxFirstVisibleRow) break;
+            continue;
+          }
+          parentStagnantCount = 0;
+          visitedParentPositions.add(appliedPosition);
+          scannedParentPositions.push(appliedPosition);
+          const parentRows = Array.from(
+            tableNode.querySelectorAll("tr[role='row'][aria-level='1']")
+          ).filter(isVisible);
+          for (const row of parentRows) {
+            const po = readPo(row);
+            if (!requestedByPo.has(po) || parentPlansByPo.has(po)) continue;
+            const entry = requestedByPo.get(po);
+            const rowControl = row.id && core?.byId ? core.byId(row.id) : null;
+            const rowIndex = Number(rowControl?.getIndex?.());
+            if (!Number.isFinite(rowIndex) || rowIndex < 0) continue;
+            parentPlansByPo.set(po, { po, rowIndex });
+            parentOutcomesByPo.set(po, decisionOutcomeFromRow(row, entry, core));
+          }
+        }
+
+        const missingParentPos = requested
+          .map((entry) => entry.po)
+          .filter((po) => !parentPlansByPo.has(po));
+        if (missingParentPos.length > 0 || timedOut()) {
+          await cleanup();
+          return {
+            supported: true,
+            complete: false,
+            timedOut: timedOut(),
+            reason: timedOut() ? "parent-scan-timeout" : "parent-row-not-found",
+            tableId: tableNode.id,
+            bindingLength,
+            visibleRowCount,
+            preferredParentIndex: preferredIndex,
+            scannedParentPositions,
+            scannedChildPositions: [],
+            missingPos: missingParentPos,
+            outcomes: requested.map((entry) => ({
+              rowIndex: entry.rowIndex,
+              po: entry.po,
+              requestedDecision: entry.decision,
+              observedDecision: "",
+              verified: false,
+              verificationMode: "",
+              error: missingParentPos.includes(entry.po)
+                ? "PO parent row was not found during the bounded batch scan."
+                : "The bounded batch scan timed out before DOM readback.",
+            })),
+            elapsedMs: Date.now() - startedAt,
+          };
+        }
+
+        const outcomesByPo = new Map(parentOutcomesByPo);
+        const orderedPlans = Array.from(parentPlansByPo.values())
+          .filter((plan) => outcomesByPo.get(plan.po)?.verified !== true)
+          .sort((left, right) => right.rowIndex - left.rowIndex);
+        if (orderedPlans.length === 0) {
+          const outcomes = requested.map((entry) => outcomesByPo.get(entry.po));
+          await cleanup();
+          return {
+            supported: true,
+            complete: true,
+            timedOut: false,
+            reason: "parent-decision-controls-verified",
+            tableId: tableNode.id,
+            bindingLength,
+            expandedBindingLength: bindingLength,
+            visibleRowCount,
+            preferredParentIndex: preferredIndex,
+            scannedParentPositions,
+            scannedChildPositions: [],
+            missingPos: [],
+            outcomes,
+            elapsedMs: Date.now() - startedAt,
+          };
+        }
+        for (const plan of orderedPlans) {
+          if (timedOut()) break;
+          table.expand(plan.rowIndex);
+        }
+        core?.applyChanges?.();
+        await waitForRender(80);
+
+        const expandedBindingLength = Math.max(0, Number(binding.getLength?.()) || 0);
+        const expandedMaxFirstVisibleRow = Math.max(
+          0,
+          expandedBindingLength - visibleRowCount
+        );
+        const firstParentIndex = Math.min(...orderedPlans.map((plan) => plan.rowIndex));
+        const childScanStart = Math.min(expandedMaxFirstVisibleRow, firstParentIndex);
+        const childPositions = buildScanPositions(
+          childScanStart,
+          expandedMaxFirstVisibleRow,
+          scanStep
+        );
+        const scannedChildPositions = [];
+        const visitedChildPositions = new Set();
+        let childStagnantCount = 0;
+
+        const allRequestedVerified = () => requested.every((entry) => {
+          return outcomesByPo.get(entry.po)?.verified === true;
+        });
+        for (const position of childPositions) {
+          if (timedOut() || allRequestedVerified()) break;
+          table.setFirstVisibleRow(position);
+          core?.applyChanges?.();
+          await waitForRender();
+          const appliedPosition = Math.max(0, Number(table.getFirstVisibleRow()) || 0);
+          if (visitedChildPositions.has(appliedPosition)) {
+            childStagnantCount += 1;
+            if (childStagnantCount >= 3 && appliedPosition === expandedMaxFirstVisibleRow) break;
+            continue;
+          }
+          childStagnantCount = 0;
+          visitedChildPositions.add(appliedPosition);
+          scannedChildPositions.push(appliedPosition);
+          const childRows = Array.from(
+            tableNode.querySelectorAll("tr[role='row'][aria-level='2']")
+          ).filter(isVisible);
+          for (const row of childRows) {
+            const po = readPo(row);
+            const entry = requestedByPo.get(po);
+            if (!entry) continue;
+            const outcome = decisionOutcomeFromRow(row, entry, core);
+            const previous = outcomesByPo.get(po);
+            if (!previous?.verified || outcome.verified) {
+              outcomesByPo.set(po, outcome);
+            }
+          }
+        }
+
+        const outcomes = requested.map((entry) => {
+          return outcomesByPo.get(entry.po) || {
+            rowIndex: entry.rowIndex,
+            po: entry.po,
+            requestedDecision: entry.decision,
+            observedDecision: "",
+            verified: false,
+            verificationMode: "",
+            error: timedOut()
+              ? "The bounded child-row DOM scan timed out."
+              : "PO child Decision control was not found in the batch DOM scan.",
+          };
+        });
+        const complete = outcomes.every((outcome) => outcome.verified === true);
+        const missingPos = outcomes
+          .filter((outcome) => outcome.verified !== true)
+          .map((outcome) => outcome.po);
+        await cleanup();
+        return {
+          supported: true,
+          complete,
+          timedOut: timedOut(),
+          reason: complete ? "complete" : (timedOut() ? "child-scan-timeout" : "readback-mismatch"),
+          tableId: tableNode.id,
+          bindingLength,
+          expandedBindingLength,
+          visibleRowCount,
+          preferredParentIndex: preferredIndex,
+          scannedParentPositions,
+          scannedChildPositions,
+          missingPos,
+          outcomes,
+          elapsedMs: Date.now() - startedAt,
+        };
+      }
+
+      return {
+        supported: false,
+        complete: false,
+        timedOut: false,
+        reason: "ui5-po-table-unavailable",
+        missingPos: requested.map((entry) => entry.po),
+        outcomes: [],
+        elapsedMs: Date.now() - startedAt,
+      };
+    }, {
+      requested: requestedEntries,
+      preferredParentIndex,
+      hardTimeoutMs,
+      supportedRowLevels: PO_DECISION_READBACK_ROW_LEVELS,
+    }).catch((error) => ({
+      supported: false,
+      complete: false,
+      timedOut: false,
+      reason: "batch-dom-evaluation-failed",
+      error: error.message || "PO Decision batch DOM evaluation failed.",
+      missingPos: requestedEntries.map((entry) => entry.po),
+      outcomes: [],
+      elapsedMs: 0,
+    }));
+
+    if (
+      !bestResult ||
+      (result?.outcomes?.filter((outcome) => outcome.verified).length || 0) >
+        (bestResult?.outcomes?.filter((outcome) => outcome.verified).length || 0)
+    ) {
+      bestResult = result;
+    }
+    if (result?.supported) return result;
+  }
+
+  return bestResult || {
+    supported: false,
+    complete: false,
+    timedOut: false,
+    reason: "batch-dom-readback-unavailable",
+    missingPos: requestedEntries.map((entry) => entry.po),
+    outcomes: [],
+    elapsedMs: 0,
+  };
+}
+
 async function verifyPoDecisionCaseInBrowser(
   appPage,
   caseNumber,
@@ -5076,7 +5460,338 @@ async function verifyPoDecisionCaseInBrowser(
   const orderedEntries = sortCaseGroupEntriesForExecution(
     Array.isArray(entries) ? entries : []
   );
-  const phaseLabel = phase === "post-save" ? "保存后最终复核" : "保存前复核";
+  const phaseLabel = "保存前复核";
+  const states = orderedEntries.map((entry) => ({
+    rowIndex: Number(entry?.rowIndex || 0),
+    po: normalizePoValue(entry?.po),
+    requestedDecision: resolvePoDecisionUiValue(entry?.decision),
+    observedDecision: "",
+    verified: false,
+    verificationMode: "",
+    attempts: 0,
+    error: "",
+  }));
+  const expectedPos = Array.from(new Set(states.map((state) => state.po).filter(Boolean)));
+  const updateProgressBadge = async (message, details = {}) => {
+    const badgeDetails = {
+      phase: `po-decision-${phase}-batch-readback`,
+      caseNumber,
+      readbackMode: "viewport-batch-real-dom",
+      ...details,
+    };
+    await Promise.allSettled([
+      showRunBadge(message, badgeDetails),
+      showAutomationBadge(appPage, {
+        title: "SAP BTP PO Decision 自动化",
+        message,
+        details: badgeDetails,
+      }),
+    ]);
+  };
+
+  await updateProgressBadge(
+    `${phaseLabel} Case ${caseNumber}：正在扫描完整 PO 表格（0/${states.length}）`,
+    {
+      verifiedCount: 0,
+      totalCount: states.length,
+      attempt: 1,
+      maxAttempts: PO_DECISION_READBACK_ATTEMPTS_PER_ROUND,
+    }
+  );
+  const pageIdentity = await collectPoDecisionPageIdentity(appPage, caseNumber);
+  let tableInventory = await collectPoDecisionTableInventory(
+    appPage,
+    expectedPos,
+    { maxAttempts: 1 }
+  );
+  log("PO Decision full SAP table inventory captured for DOM readback.", {
+    phase,
+    caseNumber,
+    pageUrl: pageIdentity.pageUrl,
+    caseNumberVisible: pageIdentity.caseNumberVisible,
+    expectedPoCount: tableInventory.expectedPoCount,
+    pageParentPoCount: tableInventory.pageParentPoCount,
+    missingExpectedPos: tableInventory.missingExpectedPos,
+  });
+
+  const stateKey = (entry) => {
+    return `${Number(entry?.rowIndex || 0)}:${normalizePoValue(entry?.po)}`;
+  };
+  const stateByKey = new Map(states.map((state) => [stateKey(state), state]));
+  const parentIndexByPo = new Map(
+    tableInventory.pageParentPos.map((po, index) => [normalizePoValue(po), index])
+  );
+  const batchRuns = [];
+
+  for (
+    let attempt = 1;
+    attempt <= PO_DECISION_READBACK_ATTEMPTS_PER_ROUND;
+    attempt += 1
+  ) {
+    const pendingEntries = orderedEntries.filter((entry) => {
+      const state = stateByKey.get(stateKey(entry));
+      return state &&
+        !state.verified &&
+        state.attempts < PO_DECISION_READBACK_ATTEMPTS_PER_ROUND;
+    });
+    if (pendingEntries.length === 0) break;
+
+    const readbackBatches = createPoDecisionViewportBatches(pendingEntries);
+    for (let batchOffset = 0; batchOffset < readbackBatches.length; batchOffset += 1) {
+      const batchEntries = readbackBatches[batchOffset];
+      const batchStates = batchEntries
+        .map((entry) => stateByKey.get(stateKey(entry)))
+        .filter(Boolean);
+      for (const state of batchStates) {
+        state.attempts += 1;
+        state.error = "";
+      }
+
+      const verifiedBefore = states.filter((state) => state.verified).length;
+      const knownParentIndexes = batchEntries
+        .map((entry) => parentIndexByPo.get(normalizePoValue(entry?.po)))
+        .filter((index) => Number.isFinite(index));
+      const preferredParentIndex = knownParentIndexes.length > 0
+        ? Math.min(...knownParentIndexes)
+        : batchOffset * PO_DECISION_VIEWPORT_BATCH_SIZE;
+      const overallBatchNumber = Math.floor(
+        preferredParentIndex / PO_DECISION_VIEWPORT_BATCH_SIZE
+      ) + 1;
+      const overallBatchCount = Math.max(
+        1,
+        Math.ceil(states.length / PO_DECISION_VIEWPORT_BATCH_SIZE)
+      );
+      const progressDetails = {
+        attempt,
+        maxAttempts: PO_DECISION_READBACK_ATTEMPTS_PER_ROUND,
+        batchNumber: batchOffset + 1,
+        batchCount: readbackBatches.length,
+        overallBatchNumber,
+        overallBatchCount,
+        batchTotalCount: batchEntries.length,
+        verifiedCount: verifiedBefore,
+        totalCount: states.length,
+        preferredParentIndex,
+      };
+      await updateProgressBadge(
+        `${phaseLabel} Case ${caseNumber}：批量回读 ${verifiedBefore}/${states.length}` +
+          `（第 ${overallBatchNumber}/${overallBatchCount} 批，本批 ${batchEntries.length} 个）`,
+        progressDetails
+      );
+
+      let batchResult;
+      try {
+        if (!appPage || isPageClosed(appPage)) {
+          throw new Error(`The SAP browser page closed during ${phaseLabel}.`);
+        }
+        await waitForPoTableData(appPage, Math.min(Number(timeoutMs) || 30000, 30000));
+        batchResult = await readPoDecisionViewportBatchFromRealDom(
+          appPage,
+          batchEntries,
+          {
+            preferredParentIndex,
+            timeoutMs: Math.min(Math.max(Number(timeoutMs) || 12000, 8000), 12000),
+          }
+        );
+      } catch (error) {
+        batchResult = {
+          supported: false,
+          complete: false,
+          timedOut: false,
+          reason: "batch-readback-threw",
+          error: error.message || `${phaseLabel} batch readback failed.`,
+          outcomes: [],
+          missingPos: batchEntries.map((entry) => normalizePoValue(entry?.po)),
+          elapsedMs: 0,
+        };
+      }
+
+      const outcomesByKey = new Map(
+        (Array.isArray(batchResult?.outcomes) ? batchResult.outcomes : [])
+          .map((outcome) => [stateKey(outcome), outcome])
+      );
+      const outcomesByPo = new Map(
+        (Array.isArray(batchResult?.outcomes) ? batchResult.outcomes : [])
+          .map((outcome) => [normalizePoValue(outcome?.po), outcome])
+      );
+      for (const entry of batchEntries) {
+        const state = stateByKey.get(stateKey(entry));
+        if (!state) continue;
+        const outcome = outcomesByKey.get(stateKey(entry)) ||
+          outcomesByPo.get(normalizePoValue(entry?.po));
+        if (!outcome) {
+          state.verified = false;
+          state.error = batchResult?.error ||
+            `Batch DOM readback did not return PO ${state.po} (${batchResult?.reason || "unknown"}).`;
+          continue;
+        }
+        state.observedDecision = resolvePoDecisionUiValue(outcome.observedDecision);
+        state.verificationMode = String(outcome.verificationMode || "");
+        state.domIdentity = {
+          pageUrl: appPage.url(),
+          ...(outcome.domIdentity || {}),
+        };
+        const verifiedRowLevel = state.domIdentity.rowLevel === "2" ||
+          (
+            state.domIdentity.rowLevel === "1" &&
+            state.domIdentity.hasEditableDecisionControl === true
+          );
+        state.verified = outcome.verified === true &&
+          state.observedDecision === state.requestedDecision &&
+          verifiedRowLevel &&
+          state.domIdentity.observedPo === state.po &&
+          state.domIdentity.columnRole === "Decision";
+        state.error = state.verified
+          ? ""
+          : String(
+              outcome.error ||
+              `PO ${state.po} expected ${state.requestedDecision}, observed ` +
+                `${state.observedDecision || "blank"}.`
+            );
+        if (state.verified) state.verifiedAt = new Date().toISOString();
+      }
+
+      const batchVerifiedCount = batchStates.filter((state) => state.verified).length;
+      const verifiedCount = states.filter((state) => state.verified).length;
+      const failedPos = batchStates
+        .filter((state) => !state.verified)
+        .map((state) => state.po);
+      const batchRun = {
+        phase,
+        attempt,
+        batchNumber: batchOffset + 1,
+        batchCount: readbackBatches.length,
+        overallBatchNumber,
+        overallBatchCount,
+        batchTotalCount: batchEntries.length,
+        batchVerifiedCount,
+        verifiedCount,
+        totalCount: states.length,
+        complete: batchVerifiedCount === batchEntries.length,
+        retryScheduled: failedPos.length > 0 &&
+          attempt < PO_DECISION_READBACK_ATTEMPTS_PER_ROUND,
+        failedPos,
+        timedOut: batchResult?.timedOut === true,
+        reason: batchResult?.reason || "",
+        elapsedMs: Number(batchResult?.elapsedMs || 0),
+        scannedParentPositions: batchResult?.scannedParentPositions || [],
+        scannedChildPositions: batchResult?.scannedChildPositions || [],
+      };
+      batchRuns.push(batchRun);
+      log("PO Decision viewport batch read back from the real SAP browser DOM.", {
+        caseNumber,
+        ...batchRun,
+      });
+
+      const batchComplete = failedPos.length === 0;
+      await updateProgressBadge(
+        batchComplete
+          ? `${phaseLabel} Case ${caseNumber}：已回读 ${verifiedCount}/${states.length}`
+          : `${phaseLabel} Case ${caseNumber}：本批 ${batchVerifiedCount}/${batchEntries.length}，` +
+            `${attempt < PO_DECISION_READBACK_ATTEMPTS_PER_ROUND ? "失败项将自动重试" : "失败项将进入补改"}`,
+        {
+          ...progressDetails,
+          verifiedCount,
+          batchVerifiedCount,
+          failedPos,
+          retryScheduled: attempt < PO_DECISION_READBACK_ATTEMPTS_PER_ROUND,
+          elapsedMs: batchRun.elapsedMs,
+        }
+      );
+    }
+
+    if (states.every((state) => state.verified)) break;
+    if (attempt < PO_DECISION_READBACK_ATTEMPTS_PER_ROUND) {
+      const pendingCount = states.filter((state) => !state.verified).length;
+      await updateProgressBadge(
+        `${phaseLabel} Case ${caseNumber}：${pendingCount} 项未通过，正在自动重试`,
+        {
+          attempt,
+          nextAttempt: attempt + 1,
+          maxAttempts: PO_DECISION_READBACK_ATTEMPTS_PER_ROUND,
+          verifiedCount: states.length - pendingCount,
+          totalCount: states.length,
+        }
+      );
+      await pageWait(appPage, 250);
+    }
+  }
+
+  await collapseAllPoDecisionRows(appPage).catch(() => {});
+  if (!tableInventory.complete) {
+    tableInventory = await collectPoDecisionTableInventory(
+      appPage,
+      expectedPos,
+      {
+        maxAttempts: 3,
+        retryDelayMs: 1200,
+        seedPos: tableInventory.pageParentPos,
+      }
+    );
+    log("PO Decision full SAP table inventory refreshed after row readback.", {
+      phase,
+      caseNumber,
+      expectedPoCount: tableInventory.expectedPoCount,
+      pageParentPoCount: tableInventory.pageParentPoCount,
+      collectionAttempts: tableInventory.collectionAttempts,
+      missingExpectedPos: tableInventory.missingExpectedPos,
+      complete: tableInventory.complete,
+    });
+  }
+  await scrollTableToTop(appPage, "1").catch(() => {});
+  const verifiedCount = states.filter((state) => state.verified).length;
+  const failedEntries = states.filter((state) => !state.verified);
+  const summary = {
+    phase,
+    caseNumber,
+    readbackMode: "viewport-batch-real-dom",
+    pageIdentity,
+    tableInventory,
+    totalCount: states.length,
+    verifiedCount,
+    failedCount: failedEntries.length,
+    maxAttempts: PO_DECISION_READBACK_ATTEMPTS_PER_ROUND,
+    complete: Boolean(
+      states.length > 0 &&
+      verifiedCount === states.length &&
+      pageIdentity.caseNumberVisible === true &&
+      tableInventory.complete === true
+    ),
+    failedPos: Array.from(new Set([
+      ...failedEntries.map((state) => state.po),
+      ...tableInventory.missingExpectedPos,
+    ])),
+    batchRuns,
+    entries: states,
+  };
+  await updateProgressBadge(
+    summary.complete
+      ? `${phaseLabel} Case ${caseNumber}：全部回读完成 ${verifiedCount}/${states.length}`
+      : `${phaseLabel} Case ${caseNumber}：回读 ${verifiedCount}/${states.length}，失败项将自动补改`,
+    {
+      verifiedCount,
+      failedCount: summary.failedCount,
+      totalCount: states.length,
+      complete: summary.complete,
+      failedPos: summary.failedPos,
+    }
+  );
+  log("PO Decision case browser DOM readback completed.", summary);
+  return summary;
+}
+
+async function verifyPoDecisionCaseInBrowserSerialLegacy(
+  appPage,
+  caseNumber,
+  entries,
+  timeoutMs,
+  phase,
+  showRunBadge = async () => {}
+) {
+  const orderedEntries = sortCaseGroupEntriesForExecution(
+    Array.isArray(entries) ? entries : []
+  );
+  const phaseLabel = "保存前复核";
   const states = orderedEntries.map((entry) => ({
     rowIndex: Number(entry?.rowIndex || 0),
     po: normalizePoValue(entry?.po),
@@ -5180,7 +5895,6 @@ async function verifyPoDecisionCaseInBrowser(
           {
             allowDisabled: true,
             allowTextOnly: true,
-            requiredRowLevel: "2",
           }
         );
         if (!editor) {
@@ -5199,6 +5913,8 @@ async function verifyPoDecisionCaseInBrowser(
         const decisionAriaColumnIndex = await editor.decisionCell
           .getAttribute("aria-colindex")
           .catch(() => "");
+        const hasEditableDecisionControl = Boolean(decisionInput) &&
+          await decisionInput.isVisible().catch(() => false);
         state.domIdentity = {
           pageUrl: appPage.url(),
           rowLevel,
@@ -5206,10 +5922,14 @@ async function verifyPoDecisionCaseInBrowser(
           decisionColumnId,
           decisionAriaColumnIndex,
           columnRole: editor.columnRole,
+          hasEditableDecisionControl,
         };
-        if (rowLevel !== "2") {
+        const supportedRowLevel = rowLevel === "2" ||
+          (rowLevel === "1" && hasEditableDecisionControl);
+        if (!supportedRowLevel) {
           throw new Error(
-            `PO ${entry.po} Decision was read from row level ${rowLevel || "unknown"}, not child row level 2.`
+            `PO ${entry.po} Decision was read from unsupported row level ` +
+              `${rowLevel || "unknown"}.`
           );
         }
         if (observedPo !== state.po) {
@@ -7142,6 +7862,8 @@ function buildHealthPayload() {
       automationAppRoot,
       appRoot,
       browser: config.browser,
+      browserChannel: GOOGLE_CHROME_BROWSER_CHANNEL,
+      browserMode: GOOGLE_CHROME_BROWSER_MODE,
       headless: config.headless,
       slowMo: config.slowMo,
       navigationTimeoutMs: config.navigationTimeoutMs,
@@ -7292,13 +8014,30 @@ async function injectAutomationBadge(target, payload) {
       metaNode.setAttribute("data-tos-badge-meta", "true");
       metaNode.style.cssText = "margin-top:5px;font-size:11px;color:#0369a1;word-break:break-word;";
 
-      root.append(titleNode, messageNode, metaNode);
+      const progressNode = document.createElement("div");
+      progressNode.setAttribute("data-tos-badge-progress", "true");
+      progressNode.style.cssText = "display:none;margin-top:8px;";
+
+      const progressLabel = document.createElement("div");
+      progressLabel.setAttribute("data-tos-badge-progress-label", "true");
+      progressLabel.style.cssText = "display:flex;justify-content:space-between;gap:8px;margin-bottom:4px;font-size:12px;font-weight:700;color:#0f172a;";
+
+      const progressTrack = document.createElement("div");
+      progressTrack.style.cssText = "height:6px;overflow:hidden;border-radius:999px;background:#dbeafe;";
+      const progressFill = document.createElement("div");
+      progressFill.setAttribute("data-tos-badge-progress-fill", "true");
+      progressFill.style.cssText = "width:0;height:100%;border-radius:inherit;background:#0ea5e9;transition:width .2s ease;";
+      progressTrack.append(progressFill);
+      progressNode.append(progressLabel, progressTrack);
+
+      root.append(titleNode, messageNode, progressNode, metaNode);
       document.documentElement.appendChild(root);
     }
 
     const phase = asText(details?.phase);
     const failed = phase === "failed" || phase === "error";
-    const complete = phase === "complete" || phase.endsWith("-complete");
+    const complete = details?.complete === true ||
+      phase === "complete" || phase.endsWith("-complete");
     root.style.borderColor = failed ? "#dc2626" : complete ? "#059669" : "#0ea5e9";
     root.style.background = failed ? "#fef2f2" : complete ? "#ecfdf5" : "#f8fafc";
 
@@ -7323,6 +8062,41 @@ async function injectAutomationBadge(target, payload) {
       messageNode.textContent = message || "自动化正在执行";
     }
 
+    let progressNode = root.querySelector("[data-tos-badge-progress]");
+    if (!progressNode) {
+      progressNode = document.createElement("div");
+      progressNode.setAttribute("data-tos-badge-progress", "true");
+      progressNode.style.cssText = "display:none;margin-top:8px;";
+      progressNode.innerHTML = [
+        '<div data-tos-badge-progress-label="true" style="display:flex;justify-content:space-between;gap:8px;margin-bottom:4px;font-size:12px;font-weight:700;color:#0f172a"></div>',
+        '<div style="height:6px;overflow:hidden;border-radius:999px;background:#dbeafe"><div data-tos-badge-progress-fill="true" style="width:0;height:100%;border-radius:inherit;background:#0ea5e9;transition:width .2s ease"></div></div>',
+      ].join("");
+      const meta = root.querySelector("[data-tos-badge-meta]");
+      root.insertBefore(progressNode, meta || null);
+    }
+    const progressTotal = Math.max(0, Number(
+      details?.progressTotalCount ?? details?.totalCount ?? details?.batchTotalCount ?? 0
+    ) || 0);
+    const progressCompleted = Math.max(0, Math.min(progressTotal, Number(
+      details?.progressCompletedCount ?? details?.verifiedCount ??
+      details?.completedCount ?? details?.batchVerifiedCount ?? 0
+    ) || 0));
+    const progressPercent = progressTotal > 0
+      ? Math.max(0, Math.min(100, Math.round((progressCompleted / progressTotal) * 100)))
+      : 0;
+    const progressLabel = progressNode.querySelector("[data-tos-badge-progress-label]");
+    const progressFill = progressNode.querySelector("[data-tos-badge-progress-fill]");
+    progressNode.style.display = progressTotal > 0 ? "block" : "none";
+    if (progressLabel) {
+      progressLabel.textContent = progressTotal > 0
+        ? `当前阶段已完成 ${progressCompleted} / 总数量 ${progressTotal}`
+        : "";
+    }
+    if (progressFill) {
+      progressFill.style.width = `${progressPercent}%`;
+      progressFill.style.background = failed ? "#ef4444" : complete ? "#10b981" : "#0ea5e9";
+    }
+
     const metaNode = root.querySelector("[data-tos-badge-meta]");
     if (metaNode) {
       const parts = [];
@@ -7330,9 +8104,6 @@ async function injectAutomationBadge(target, payload) {
       const po = asText(details?.po);
       const decision = asText(details?.decision);
       const workflowMode = asText(details?.workflowMode);
-      const total = Number(details?.totalCount || 0);
-      const current = Number(details?.currentCount || 0);
-      const completed = Number(details?.completedCount || 0);
       const failedCount = Number(details?.failedCount || 0);
       const batchTotal = Number(details?.batchTotalCount || 0);
       const batchExpanded = Number(details?.expandedCount || 0);
@@ -7351,8 +8122,6 @@ async function injectAutomationBadge(target, payload) {
       if (batchAttempt > 1 && maxBatchAttempts > 0) {
         parts.push(`重试 ${batchAttempt}/${maxBatchAttempts}`);
       }
-      if (total > 0 && current > 0) parts.push(`${current}/${total}`);
-      if (completed > 0) parts.push(`完成 ${completed}`);
       if (failedCount > 0) parts.push(`失败 ${failedCount}`);
       metaNode.textContent = parts.join(" · ");
       metaNode.style.display = parts.length ? "block" : "none";

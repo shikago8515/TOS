@@ -8,11 +8,17 @@ export { resolveTcInvPdfInvoiceNumber } from "../shared/tc-inv-pdf-name.mjs";
 
 const INVOICES_PAGE_PATH = "/en/trade/InvoicesView.jsp";
 const INVOICES_NAV_SELECTOR = "#navmenu__inprogressinvoices";
-const MODERN_INVOICES_DROPDOWN_SELECTOR = 'svg.icon.primary-icon:has(use[href="#icon-dropdown"])';
+const MODERN_INVOICES_DROPDOWN_SELECTOR = [
+  'svg.icon.primary-icon:has(use[href="#icon-dropdown"])',
+  'svg.icon.primary-icon:has(use[href*="icon-dropdown"])',
+  '[aria-haspopup="menu"][aria-label*="Invoices" i]',
+  '[aria-haspopup="listbox"][aria-label*="Invoices" i]',
+].join(", ");
 const CLASSIC_VIEW_LABEL = "Go to Classic View";
 const MODERN_INVOICES_DETECTION_WAIT_MS = 8000;
-const CLASSIC_VIEW_SWITCH_WAIT_MS = 12000;
-const CLASSIC_VIEW_CLICKABLE_SELECTOR = "a, button, [role='menuitem'], [role='link'], [role='option'], [tabindex]";
+const CLASSIC_VIEW_SWITCH_WAIT_MS = 30000;
+const CLASSIC_VIEW_CLICKABLE_SELECTOR = "a, button, li, [role='menuitem'], [role='link'], [role='option'], [role='button'], [onclick], [tabindex]";
+const CLASSIC_VIEW_SWITCH_ERROR_CODE = "TC_INV_CLASSIC_VIEW_SWITCH_FAILED";
 const INVOICE_FILTER_SELECTOR = 'input[name="InProgressInvoicePageManagerinvoiceFilterInvoice"]';
 const APPLY_BUTTON_SELECTOR = 'input[type="button"][value="Apply"], input.styledActionButton[value="Apply"]';
 const INVOICE_RESULT_LINK_SELECTOR = 'td.listtablecell a[href*="InvoicePageResolver"], a[href*="InvoicePageResolver"][href*="CommercialInvoice"]';
@@ -222,6 +228,11 @@ export async function runTcInvInvoiceSearchWorkflow(options) {
             previewPdfDownloadDirectory,
           });
           latestScreenshotPath = await captureTcInvScreenshot(page, artifactsDir, activeRun.runId, `validated-preview-${invoiceOrdinal}`);
+
+          // Keep the existing Preview/PDF chain intact, but never report a
+          // requested fee as successful when this retry could not enter Build.
+          // The check intentionally runs after Validate/PDF handling.
+          assertRequestedTcInvAdjustmentsApplied(currentInvoiceAdjustments, buildAdjustmentResult);
 
           processedInvoiceResults.push({
             ok: true,
@@ -617,6 +628,7 @@ async function openInvoicesPage(page, config, log, runId) {
           : "applications-invoices-nav";
       }
     } catch (error) {
+      if (isClassicViewSwitchError(error)) throw error;
       log("TC INV Applications -> Invoices nav failed, trying direct Invoices nav.", {
         runId,
         message: error instanceof Error ? error.message : String(error || ""),
@@ -636,6 +648,7 @@ async function openInvoicesPage(page, config, log, runId) {
       await waitForPageSettled(page, config);
       return classicViewResult.switched ? "nav-click-classic-view" : "nav-click";
     } catch (error) {
+      if (isClassicViewSwitchError(error)) throw error;
       log("TC INV Invoices nav click failed, falling back to direct URL.", {
         runId,
         message: error instanceof Error ? error.message : String(error || ""),
@@ -691,11 +704,22 @@ export async function ensureClassicInvoicesView(page, config, log = () => {}, ru
       }
     }
 
+    const modernInvoicesElementMap = await collectModernInvoicesElementMap(page);
+    if (typeof log === "function" && modernInvoicesElementMap.length > 0) {
+      log("TC INV modern Invoices Classic View element map.", {
+        runId,
+        url: page.url(),
+        elementMap: JSON.stringify(modernInvoicesElementMap).slice(0, 12000),
+      });
+    }
+
     classicViewTarget = await findVisibleClassicViewTarget(page, Math.min(timeoutMs, 5000));
   }
 
   if (!classicViewTarget) {
-    throw new Error("Detected the modern Invoices view, but Go to Classic View was not available.");
+    throw createClassicViewSwitchError(
+      "Detected the modern Invoices view, but Go to Classic View was not available.",
+    );
   }
 
   const clickResult = await activateClassicViewTarget(
@@ -707,7 +731,9 @@ export async function ensureClassicInvoicesView(page, config, log = () => {}, ru
     runId,
   );
   if (!clickResult.switched) {
-    throw new Error("Go to Classic View was visible, but the page did not switch to the Classic Invoices view.");
+    throw createClassicViewSwitchError(
+      "Go to Classic View was visible, but the page did not switch to the Classic Invoices view.",
+    );
   }
 
   await waitForPageSettled(page, config);
@@ -728,43 +754,51 @@ async function findVisibleClassicViewTarget(page, timeoutMs) {
   const deadline = Date.now() + Math.max(Number(timeoutMs) || 0, 0);
 
   do {
-    const candidates = [];
-    if (typeof page.getByRole === "function") {
-      candidates.push(
-        { strategy: "role-link", locator: page.getByRole("link", { name: CLASSIC_VIEW_LABEL, exact: true }) },
-        { strategy: "role-menuitem", locator: page.getByRole("menuitem", { name: CLASSIC_VIEW_LABEL, exact: true }) },
-        { strategy: "role-button", locator: page.getByRole("button", { name: CLASSIC_VIEW_LABEL, exact: true }) },
-      );
-    }
-
-    const clickableCandidates = page.locator(CLASSIC_VIEW_CLICKABLE_SELECTOR);
-    if (typeof clickableCandidates?.filter === "function") {
-      candidates.push({
-        strategy: "clickable-text",
-        locator: clickableCandidates.filter({ hasText: /^\s*Go to Classic View\s*$/ }),
-      });
-    }
-
-    candidates.push({
-      strategy: "exact-visible-text",
-      locator: page.getByText(CLASSIC_VIEW_LABEL, { exact: true }),
-      resolveClickableParent: true,
-    });
-
-    for (const candidate of candidates) {
-      const visible = await findFirstVisibleLocator(candidate.locator);
-      if (!visible) continue;
-
-      if (candidate.resolveClickableParent) {
-        const clickableParent = visible.locator(
-          "xpath=ancestor-or-self::*[self::a or self::button or @role='menuitem' or @role='link' or @role='option' or @tabindex][1]",
+    for (const context of collectClassicViewSearchContexts(page)) {
+      const candidates = [];
+      if (typeof context.getByRole === "function") {
+        candidates.push(
+          { strategy: "role-link", locator: context.getByRole("link", { name: CLASSIC_VIEW_LABEL, exact: true }) },
+          { strategy: "role-menuitem", locator: context.getByRole("menuitem", { name: CLASSIC_VIEW_LABEL, exact: true }) },
+          { strategy: "role-button", locator: context.getByRole("button", { name: CLASSIC_VIEW_LABEL, exact: true }) },
         );
-        if (await findFirstVisibleLocator(clickableParent)) {
-          return { locator: clickableParent.first(), strategy: `${candidate.strategy}-parent` };
-        }
       }
 
-      return { locator: visible, strategy: candidate.strategy };
+      const clickableCandidates = context.locator?.(CLASSIC_VIEW_CLICKABLE_SELECTOR);
+      if (typeof clickableCandidates?.filter === "function") {
+        candidates.push({
+          strategy: "clickable-text",
+          locator: clickableCandidates.filter({ hasText: /^\s*Go to Classic View\s*$/ }),
+        });
+      }
+
+      if (typeof context.getByText === "function") {
+        candidates.push({
+          strategy: "exact-visible-text",
+          locator: context.getByText(CLASSIC_VIEW_LABEL, { exact: true }),
+          resolveClickableParent: true,
+        });
+      }
+
+      for (const candidate of candidates) {
+        const visible = await findFirstVisibleLocator(candidate.locator);
+        if (!visible) continue;
+
+        if (candidate.resolveClickableParent) {
+          const clickableParent = visible.locator(
+            "xpath=ancestor-or-self::*[self::a or self::button or self::li or @role='menuitem' or @role='link' or @role='option' or @role='button' or @onclick or @tabindex][1]",
+          );
+          if (await findFirstVisibleLocator(clickableParent)) {
+            return {
+              context,
+              locator: clickableParent.first(),
+              strategy: `${candidate.strategy}-parent`,
+            };
+          }
+        }
+
+        return { context, locator: visible, strategy: candidate.strategy };
+      }
     }
 
     if (Date.now() >= deadline) break;
@@ -772,6 +806,18 @@ async function findVisibleClassicViewTarget(page, timeoutMs) {
   } while (Date.now() <= deadline);
 
   return null;
+}
+
+function collectClassicViewSearchContexts(page) {
+  const contexts = [page];
+  if (typeof page?.frames !== "function") return contexts;
+
+  const mainFrame = typeof page.mainFrame === "function" ? page.mainFrame() : null;
+  for (const frame of page.frames()) {
+    if (!frame || frame === mainFrame || contexts.includes(frame)) continue;
+    contexts.push(frame);
+  }
+  return contexts;
 }
 
 async function findFirstVisibleLocator(locator) {
@@ -788,12 +834,98 @@ async function findFirstVisibleLocator(locator) {
   return null;
 }
 
+async function collectModernInvoicesElementMap(page) {
+  const contexts = typeof page?.frames === "function" ? page.frames() : [page];
+  const maps = [];
+
+  for (const context of contexts) {
+    if (!context || typeof context.evaluate !== "function") continue;
+    const controls = await context.evaluate((classicViewLabel) => {
+      const isVisible = (element) => {
+        if (!(element instanceof Element)) return false;
+        const style = window.getComputedStyle(element);
+        const rect = element.getBoundingClientRect();
+        return style.display !== "none"
+          && style.visibility !== "hidden"
+          && Number(style.opacity || 1) > 0
+          && rect.width > 0
+          && rect.height > 0;
+      };
+      const normalizedText = (element) => String(
+        element?.innerText || element?.textContent || element?.getAttribute?.("aria-label") || "",
+      ).replace(/\s+/g, " ").trim();
+      const describe = (element) => {
+        if (!(element instanceof Element)) return null;
+        const attributes = {};
+        for (const attribute of Array.from(element.attributes || [])) {
+          if (
+            /^(?:id|class|role|href|onclick|tabindex|aria-|data-|name|title|type|value)/i.test(attribute.name)
+          ) {
+            attributes[attribute.name] = String(attribute.value || "").slice(0, 300);
+          }
+        }
+        return {
+          tag: element.tagName.toLowerCase(),
+          text: normalizedText(element).slice(0, 180),
+          attributes,
+          outerHTML: String(element.outerHTML || "").replace(/\s+/g, " ").slice(0, 700),
+        };
+      };
+      const visitRoots = [document];
+      const seenRoots = new Set();
+      const allElements = [];
+      while (visitRoots.length > 0) {
+        const root = visitRoots.shift();
+        if (!root || seenRoots.has(root)) continue;
+        seenRoots.add(root);
+        for (const element of Array.from(root.querySelectorAll?.("*") || [])) {
+          allElements.push(element);
+          if (element.shadowRoot) visitRoots.push(element.shadowRoot);
+        }
+      }
+
+      return allElements
+        .filter((element) => {
+          if (!isVisible(element)) return false;
+          const text = normalizedText(element);
+          const href = String(element.getAttribute?.("href") || "");
+          const ariaLabel = String(element.getAttribute?.("aria-label") || "");
+          const useHref = String(element.getAttribute?.("href") || element.getAttribute?.("xlink:href") || "");
+          return text === classicViewLabel
+            || text.includes(classicViewLabel)
+            || /classic\s*view/i.test(`${text} ${href} ${ariaLabel}`)
+            || /icon-dropdown/i.test(useHref);
+        })
+        .slice(0, 16)
+        .map((element) => {
+          const ancestors = [];
+          let current = element;
+          for (let depth = 0; current && depth < 6; depth += 1) {
+            ancestors.push(describe(current));
+            current = current.parentElement || current.getRootNode?.()?.host || null;
+          }
+          return { ancestors };
+        });
+    }, CLASSIC_VIEW_LABEL).catch(() => []);
+
+    if (controls.length > 0) {
+      maps.push({
+        frameName: typeof context.name === "function" ? context.name() : "",
+        frameUrl: typeof context.url === "function" ? context.url() : page.url(),
+        controls,
+      });
+    }
+  }
+
+  return maps;
+}
+
 async function activateClassicViewTarget(page, initialTarget, classicInput, config, log, runId) {
   const waitMs = Math.min(
     Number(config?.navigationTimeoutMs) || CLASSIC_VIEW_SWITCH_WAIT_MS,
     CLASSIC_VIEW_SWITCH_WAIT_MS,
   );
-  const attempts = ["normal", "dom-dispatch", "force"];
+  const attempts = ["normal", "native-click", "mouse", "force"];
   let target = initialTarget;
 
   for (let index = 0; index < attempts.length; index += 1) {
@@ -803,8 +935,8 @@ async function activateClassicViewTarget(page, initialTarget, classicInput, conf
       if (!refreshedTarget) {
         const dropdownIcon = page.locator(MODERN_INVOICES_DROPDOWN_SELECTOR).first();
         if (await isLocatorVisible(dropdownIcon, 500)) {
-          await dropdownIcon.click({ timeout: 3000 }).catch(async () => {
-            await dropdownIcon.locator("xpath=..").click({ timeout: 3000 });
+          await dropdownIcon.click({ timeout: 3000, noWaitAfter: true }).catch(async () => {
+            await dropdownIcon.locator("xpath=..").click({ timeout: 3000, noWaitAfter: true });
           });
           refreshedTarget = await findVisibleClassicViewTarget(page, 3000);
         }
@@ -814,11 +946,15 @@ async function activateClassicViewTarget(page, initialTarget, classicInput, conf
 
     try {
       await target.locator.scrollIntoViewIfNeeded().catch(() => {});
-      if (clickStrategy === "dom-dispatch") {
+      if (clickStrategy === "native-click") {
         await target.locator.evaluate((element) => {
           const clickable = element.closest(
-            "a, button, [role='menuitem'], [role='link'], [role='option'], [tabindex]",
-          ) || element;
+            "a, button, li, [role='menuitem'], [role='link'], [role='option'], [role='button'], [onclick], [tabindex]",
+          ) || element.parentElement || element;
+          if (typeof clickable.click === "function") {
+            clickable.click();
+            return;
+          }
           clickable.dispatchEvent(new MouseEvent("click", {
             bubbles: true,
             cancelable: true,
@@ -826,13 +962,27 @@ async function activateClassicViewTarget(page, initialTarget, classicInput, conf
             view: window,
           }));
         });
+      } else if (clickStrategy === "mouse") {
+        const box = await target.locator.boundingBox();
+        if (!box || !page.mouse || typeof page.mouse.click !== "function") {
+          throw new Error("Go to Classic View did not expose a clickable screen position.");
+        }
+        await page.mouse.click(box.x + (box.width / 2), box.y + (box.height / 2));
       } else {
         await target.locator.click({
           timeout: Math.min(waitMs, 5000),
           force: clickStrategy === "force",
+          noWaitAfter: true,
         });
       }
     } catch (error) {
+      if (await isLocatorVisible(classicInput, Math.min(waitMs, 2000))) {
+        return {
+          switched: true,
+          clickStrategy: `${clickStrategy}-completed-after-click-error`,
+          targetStrategy: target.strategy,
+        };
+      }
       if (typeof log === "function") {
         log("TC INV Go to Classic View click attempt failed.", {
           runId,
@@ -844,7 +994,10 @@ async function activateClassicViewTarget(page, initialTarget, classicInput, conf
       continue;
     }
 
-    if (await isLocatorVisible(classicInput, index === 0 ? waitMs : Math.min(waitMs, 5000))) {
+    const verificationWaitMs = index === attempts.length - 1
+      ? waitMs
+      : Math.min(waitMs, 8000);
+    if (await isLocatorVisible(classicInput, verificationWaitMs)) {
       return {
         switched: true,
         clickStrategy,
@@ -867,6 +1020,16 @@ async function activateClassicViewTarget(page, initialTarget, classicInput, conf
     clickStrategy: attempts.at(-1),
     targetStrategy: target?.strategy || "unknown",
   };
+}
+
+function createClassicViewSwitchError(message) {
+  const error = new Error(message);
+  error.code = CLASSIC_VIEW_SWITCH_ERROR_CODE;
+  return error;
+}
+
+function isClassicViewSwitchError(error) {
+  return error?.code === CLASSIC_VIEW_SWITCH_ERROR_CODE;
 }
 
 function isInvoicesPageUrl(value) {
@@ -1141,6 +1304,8 @@ async function openBuildStepAndApplyAdjustments(page, invoiceAdjustments, config
       }, config);
       recordSelectedAdjustment(result.zeqs);
     }
+
+    assertRequestedTcInvAdjustmentsApplied(invoiceAdjustments, result);
   } catch (error) {
     const partialAdjustment = error && typeof error === "object"
       ? error.tcInvAdjustmentRowResult
@@ -1161,6 +1326,77 @@ async function openBuildStepAndApplyAdjustments(page, invoiceAdjustments, config
     ...result,
   });
   return result;
+}
+
+export function assertRequestedTcInvAdjustmentsApplied(invoiceAdjustments, result) {
+  const requestedRows = [
+    {
+      enabled: invoiceAdjustments?.hasZaddPlusOtherCostAmount,
+      expectedAmount: invoiceAdjustments?.zaddPlusOtherCostInputValue,
+      key: "zadd",
+      reasonCode: "ZADD",
+    },
+    {
+      enabled: invoiceAdjustments?.hasZdocAmount,
+      expectedAmount: invoiceAdjustments?.zdocInputValue,
+      key: "zdoc",
+      reasonCode: "ZDOC",
+    },
+    {
+      enabled: invoiceAdjustments?.hasZeqsAmount,
+      expectedAmount: invoiceAdjustments?.zeqsInputValue,
+      key: "zeqs",
+      reasonCode: "ZEQS",
+    },
+  ].filter((item) => item.enabled);
+
+  for (const requested of requestedRows) {
+    const applied = result?.[requested.key];
+    if (!applied) {
+      throw new Error(
+        `Requested ${requested.reasonCode} charge ${requested.expectedAmount || "(empty)"}, but its Adjustment row was not applied.`,
+      );
+    }
+
+    const isCharge = applied.chargeSelected === true
+      && (applied.selectedValue === ADJUSTMENT_APPLY_AS_CHARGE_VALUE || applied.selectedLabel === "Charge");
+    if (!isCharge) {
+      throw new Error(
+        `Requested ${requested.reasonCode}, but Apply As is not Charge/Fee. Current value: ${applied.selectedValue || "empty"}, label: ${applied.selectedLabel || "empty"}.`,
+      );
+    }
+
+    const actualReasonCode = String(applied.reason?.code || applied.reasonCode || "").trim().toUpperCase();
+    if (actualReasonCode !== requested.reasonCode) {
+      throw new Error(
+        `Requested ${requested.reasonCode}, but the Adjustment Reason is ${actualReasonCode || "empty"}.`,
+      );
+    }
+
+    if (!tcInvAmountsMatch(requested.expectedAmount, applied.actualAmount)) {
+      throw new Error(
+        `Requested ${requested.reasonCode} amount ${requested.expectedAmount}, but the page contains ${applied.actualAmount || "empty"}.`,
+      );
+    }
+  }
+
+  return result;
+}
+
+function tcInvAmountsMatch(expected, actual) {
+  const normalizedExpected = String(expected ?? "").replace(/,/g, "").trim();
+  const normalizedActual = String(actual ?? "").replace(/,/g, "").trim();
+  const expectedNumber = Number(normalizedExpected);
+  const actualNumber = Number(normalizedActual);
+  if (
+    normalizedExpected
+    && normalizedActual
+    && Number.isFinite(expectedNumber)
+    && Number.isFinite(actualNumber)
+  ) {
+    return Math.abs(expectedNumber - actualNumber) < 0.000001;
+  }
+  return normalizedExpected === normalizedActual;
 }
 
 export async function applyAdjustmentRow(page, options, config) {

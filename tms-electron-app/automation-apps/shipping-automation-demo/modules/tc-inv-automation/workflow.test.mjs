@@ -7,6 +7,7 @@ import test from "node:test";
 
 import {
   applyAdjustmentRow,
+  assertRequestedTcInvAdjustmentsApplied,
   chooseAdjustmentRowCandidate,
   clickReasonCodeInNamedPopupFromOpener,
   ensureClassicInvoicesView,
@@ -58,6 +59,7 @@ function createInvoicesViewCompatibilityPage({
   normalClickSwitches = true,
   normalClickClosesMenu = false,
   semanticTarget = true,
+  classicViewInChildFrame = false,
 } = {}) {
   const state = {
     classicReady: !modernView,
@@ -66,6 +68,7 @@ function createInvoicesViewCompatibilityPage({
     dropdownClicks: 0,
     menuOpen: menuInitiallyOpen,
     requestedSelectors: [],
+    classicClickOptions: [],
   };
 
   const createStateLocator = (entries = []) => ({
@@ -117,6 +120,7 @@ function createInvoicesViewCompatibilityPage({
     visible: () => modernView && !state.classicReady && state.menuOpen,
     click: (options) => {
       state.classicViewClicks += 1;
+      state.classicClickOptions.push(options);
       if (normalClickSwitches || options.force) {
         state.classicReady = true;
         state.menuOpen = false;
@@ -147,21 +151,43 @@ function createInvoicesViewCompatibilityPage({
     : [visibleTextEntry]);
   const empty = createStateLocator();
 
-  const page = {
+  const createSearchContext = (exposesClassicView) => ({
     getByRole(role, options) {
       assert.deepEqual(options, { name: "Go to Classic View", exact: true });
-      return semanticTarget && role === "link" ? classicViewAction : empty;
+      return exposesClassicView && semanticTarget && role === "link" ? classicViewAction : empty;
     },
     getByText(text, options) {
       assert.equal(text, "Go to Classic View");
       assert.deepEqual(options, { exact: true });
-      return classicViewText;
+      return exposesClassicView ? classicViewText : empty;
+    },
+    locator(selector) {
+      if (selector.includes("[role='menuitem']")) {
+        return exposesClassicView && semanticTarget ? classicViewAction : empty;
+      }
+      throw new Error(`Unexpected context locator: ${selector}`);
+    },
+  });
+  const mainFrame = {};
+  const childFrame = createSearchContext(classicViewInChildFrame);
+
+  const page = {
+    getByRole(role, options) {
+      assert.deepEqual(options, { name: "Go to Classic View", exact: true });
+      return !classicViewInChildFrame && semanticTarget && role === "link" ? classicViewAction : empty;
+    },
+    getByText(text, options) {
+      assert.equal(text, "Go to Classic View");
+      assert.deepEqual(options, { exact: true });
+      return classicViewInChildFrame ? empty : classicViewText;
     },
     locator(selector) {
       state.requestedSelectors.push(selector);
       if (selector.includes("InProgressInvoicePageManagerinvoiceFilterInvoice")) return classicInput;
       if (selector.includes('use[href="#icon-dropdown"]')) return dropdown;
-      if (selector.includes("[role='menuitem']")) return semanticTarget ? classicViewAction : empty;
+      if (selector.includes("[role='menuitem']")) {
+        return !classicViewInChildFrame && semanticTarget ? classicViewAction : empty;
+      }
       throw new Error(`Unexpected locator: ${selector}`);
     },
     url() {
@@ -170,6 +196,12 @@ function createInvoicesViewCompatibilityPage({
     async waitForLoadState() {},
     async waitForNavigation() {},
     async waitForTimeout() {},
+    frames() {
+      return classicViewInChildFrame ? [mainFrame, childFrame] : [mainFrame];
+    },
+    mainFrame() {
+      return mainFrame;
+    },
   };
 
   return { page, state };
@@ -208,8 +240,23 @@ test("opens the modern Invoices dropdown and selects Go to Classic View", async 
   assert.equal(state.dropdownClicks, 1);
   assert.equal(state.classicViewClicks, 1);
   assert.equal(state.classicReady, true);
+  assert.equal(state.classicClickOptions[0].noWaitAfter, true);
   assert.ok(state.requestedSelectors.some((selector) => selector.includes('use[href="#icon-dropdown"]')));
   assert.equal(logs.length, 2);
+});
+
+test("finds and activates Go to Classic View when the menu is rendered in a child frame", async () => {
+  const { page, state } = createInvoicesViewCompatibilityPage({
+    modernView: true,
+    classicViewInChildFrame: true,
+  });
+
+  const result = await ensureClassicInvoicesView(page, classicViewConfig);
+
+  assert.equal(result.switched, true);
+  assert.equal(state.dropdownClicks, 1);
+  assert.equal(state.classicViewClicks, 1);
+  assert.equal(state.classicReady, true);
 });
 
 test("uses an already-open modern Invoices menu without toggling the dropdown", async () => {
@@ -296,6 +343,11 @@ test("guards every Invoices navigation outcome with the optional Classic View sw
   assert.match(functionSource, /applications-invoices-nav-classic-view/);
   assert.match(functionSource, /nav-click-classic-view/);
   assert.match(functionSource, /direct-url-classic-view/);
+  assert.equal(
+    (functionSource.match(/if \(isClassicViewSwitchError\(error\)\) throw error;/g) || []).length,
+    2,
+    "a failed Classic View switch must not fall through to a refresh of the same modern URL",
+  );
 });
 
 test("does not use a full navigation timeout to decide whether Classic View worked", () => {
@@ -490,6 +542,21 @@ test("keeps PDF download ahead of the reporting-only approve read", () => {
   );
 });
 
+test("downloads an already-open Preview before rejecting requested fees that Build skipped", () => {
+  const branchStart = workflowSource.indexOf("if (await isInvoicePreviewPage(page)) {");
+  const branchEnd = workflowSource.indexOf("continue;", branchStart);
+  assert.ok(branchStart >= 0);
+  assert.ok(branchEnd > branchStart);
+
+  const branchSource = workflowSource.slice(branchStart, branchEnd);
+  const validateIndex = branchSource.indexOf("previewResult.validateResult = await clickPreviewValidateButton(");
+  const feeGuardIndex = branchSource.indexOf(
+    "assertRequestedTcInvAdjustmentsApplied(currentInvoiceAdjustments, buildAdjustmentResult);",
+  );
+  assert.ok(validateIndex >= 0, "the existing Preview Validate/PDF path must remain");
+  assert.ok(feeGuardIndex > validateIndex, "the skipped-fee failure must be raised only after PDF handling");
+});
+
 test("reads 500 independent approve page states without leaking failures", async () => {
   let approvedCount = 0;
   let hiddenCount = 0;
@@ -582,6 +649,83 @@ test("writes all three amounts into shifted visible DOM rows", async () => {
   assert.equal(rows.get(5).amount, "20.00");
   assert.equal(rows.get(9).amount, "300.25");
   assert.deepEqual(Array.from(usedRowIndexes), [13, 5, 9]);
+});
+
+test("selects Charge/Fee on a blank physical row 2 before writing its amount", async () => {
+  const { page, rows } = createAdjustmentAmountPage([
+    {
+      rowIndex: 2,
+      applyAsLabel: "",
+      applyAsValue: "",
+      reasonCode: "ZADD",
+      reasonDescription: "Additional charge",
+    },
+  ]);
+
+  const applied = await applyAdjustmentRow(page, {
+    amountInputValue: "26.82",
+    reasonCode: "ZADD",
+    rowIndex: 2,
+    usedRowIndexes: new Set(),
+  }, { navigationTimeoutMs: 1000 });
+
+  assert.equal(rows.get(2).applyAsValue, "Fee");
+  assert.equal(rows.get(2).applyAsLabel, "Charge");
+  assert.equal(rows.get(2).amount, "26.82");
+  assert.equal(applied.chargeSelected, true);
+});
+
+test("rejects missing Charge categories or amounts and validates 500 complete fee results", () => {
+  const adjustments = {
+    hasZaddPlusOtherCostAmount: true,
+    zaddPlusOtherCostInputValue: "26.82",
+    hasZdocAmount: true,
+    zdocInputValue: "100.00",
+    hasZeqsAmount: false,
+    zeqsInputValue: "",
+  };
+  const buildResult = {
+    zadd: {
+      actualAmount: "26.820",
+      chargeSelected: true,
+      reason: { code: "ZADD" },
+      reasonCode: "ZADD",
+      selectedLabel: "Charge",
+      selectedValue: "Fee",
+    },
+    zdoc: {
+      actualAmount: "100",
+      chargeSelected: true,
+      reason: { code: "ZDOC" },
+      reasonCode: "ZDOC",
+      selectedLabel: "Charge",
+      selectedValue: "Fee",
+    },
+    zeqs: null,
+  };
+
+  for (let index = 0; index < 500; index += 1) {
+    assert.equal(assertRequestedTcInvAdjustmentsApplied(adjustments, buildResult), buildResult);
+  }
+
+  assert.throws(
+    () => assertRequestedTcInvAdjustmentsApplied(adjustments, { ...buildResult, zadd: null }),
+    /ZADD.*was not applied/,
+  );
+  assert.throws(
+    () => assertRequestedTcInvAdjustmentsApplied(adjustments, {
+      ...buildResult,
+      zadd: { ...buildResult.zadd, chargeSelected: false, selectedLabel: "", selectedValue: "" },
+    }),
+    /Apply As is not Charge\/Fee/,
+  );
+  assert.throws(
+    () => assertRequestedTcInvAdjustmentsApplied(adjustments, {
+      ...buildResult,
+      zadd: { ...buildResult.zadd, actualAmount: "" },
+    }),
+    /page contains empty/,
+  );
 });
 
 test("maps 500 shifted three-charge DOM layouts without row collisions", () => {

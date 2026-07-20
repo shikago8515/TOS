@@ -7,6 +7,18 @@ const { pathToFileURL } = require('node:url')
 const appRoot = path.join(__dirname, '..', 'automation-apps', 'microsoft-login-n8n-demo')
 const ticketOwnerRoot = path.join(appRoot, 'modules', 'ticket-owner-statistics')
 
+test('executor defaults and final launch boundary both enforce Google Chrome', () => {
+  const config = JSON.parse(fs.readFileSync(path.join(appRoot, 'executor.config.json'), 'utf8'))
+  const serverSource = fs.readFileSync(path.join(appRoot, 'server.mjs'), 'utf8')
+
+  assert.equal(config.browser, 'chromium')
+  assert.equal(config.launchOptions.channel, 'chrome')
+  assert.match(serverSource, /options = createGoogleChromeBrowserRunOptions\(options\)/)
+  assert.match(serverSource, /applyGoogleChromeBrowserMetadata\(options\.activeRun, options\)/)
+  assert.match(serverSource, /Browser policy: Google Chrome/)
+  assert.doesNotMatch(serverSource, /browser: String\(body\?\.browser \|\| config\.browser\)/)
+})
+
 test('ticket owner workflow preserves the configured browser inspection window', async () => {
   const { runTicketOwnerStatisticsWorkflow } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'workflow.mjs')).href
@@ -31,7 +43,7 @@ test('ticket owner workflow preserves the configured browser inspection window',
   assert.equal(capturedOptions.recoverBrowserSessionOnClose, false)
 })
 
-test('only ticket owner workflow overrides the shared browser channel to Google Chrome', async () => {
+test('the whole Microsoft/SAP module forces Google Chrome for every workflow', async () => {
   const { runTicketOwnerStatisticsWorkflow } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'workflow.mjs')).href
   )
@@ -96,8 +108,12 @@ test('only ticket owner workflow overrides the shared browser channel to Google 
   })
   await sapHandler({ url: '/api/run-login-file' }, {})
 
-  assert.equal(sapOptions.launchOptions.channel, 'msedge')
-  assert.equal(sapOptions.browserRunContext.browserMode, 'embedded_if_available')
+  assert.equal(sapOptions.browser, 'chromium')
+  assert.equal(sapOptions.launchOptions.channel, 'chrome')
+  assert.equal('executablePath' in sapOptions.launchOptions, false)
+  assert.equal(sapOptions.browserRunContext.browserMode, 'local')
+  assert.equal(sapOptions.activeRun.browserChannel, 'chrome')
+  assert.equal(sapOptions.activeRun.browserMode, 'local')
 })
 
 test('ticket owner workflow accepts an explicit zero inspection window', async () => {

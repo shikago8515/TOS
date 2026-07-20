@@ -170,7 +170,7 @@ test('PO decision expands the actual one-to-ten row viewport in one browser task
   assert.match(serverSource, /本屏 \$\{atomicSummary\.verifiedCount\} 个 PO 已一次性修改并回读/)
 })
 
-test('PO decision completes only after full-table pre-save and post-save DOM readback', () => {
+test('PO decision verifies the full table before Save and never starts a post-save batch readback', () => {
   const serverSource = fs.readFileSync(serverPath, 'utf8')
 
   assert.match(serverSource, /collectPoDecisionTableInventory\(/)
@@ -183,18 +183,72 @@ test('PO decision completes only after full-table pre-save and post-save DOM rea
   assert.match(serverSource, /binding\.isLengthFinal\(\)/)
   assert.match(serverSource, /return ui5Result\.scrolled \|\| ui5Result\.requestedLoad \|\| direction === "top"/)
   assert.match(serverSource, /collectPoDecisionPageIdentity\(appPage, caseNumber\)/)
-  assert.match(serverSource, /requiredRowLevel: "2"/)
+  assert.match(serverSource, /const PO_DECISION_READBACK_ROW_LEVELS = Object\.freeze\(\["1", "2"\]\)/)
   assert.match(
     serverSource,
     /const textOnlyDecision = allowTextOnly && \/\^\(accept\|reject\)\$\/i\.test\(cellText\)/
   )
-  assert.match(serverSource, /rowLevel !== "2"/)
+  assert.match(serverSource, /rowLevel !== "1" \|\| hasEditableDecisionControl/)
   assert.match(serverSource, /editor\.columnRole !== "Decision"/)
   assert.match(serverSource, /preSaveReadback = await verifyPoDecisionCaseInBrowser/)
-  assert.match(serverSource, /postSaveReadback = await verifyPoDecisionCaseInBrowser/)
   assert.match(serverSource, /repairPoDecisionReadbackFailures\(/)
-  assert.match(serverSource, /shouldSave = repair\.verifiedCount > 0/)
-  assert.match(serverSource, /postSaveReadbackVerified: true/)
+  assert.match(serverSource, /const verifiedSave = await saveOpenInAppChanges\(/)
+  assert.match(serverSource, /preSaveReadbackVerified: true/)
+  assert.match(serverSource, /PO Decision Case completed after pre-save DOM verification and verified Save/)
+  assert.doesNotMatch(serverSource, /postSaveReadback/)
+  assert.doesNotMatch(serverSource, /"post-save"/)
+})
+
+test('pre-save readback accepts a real editable parent Decision for multi-line POs', () => {
+  const serverSource = fs.readFileSync(serverPath, 'utf8')
+  const activeReadbackSource = serverSource.slice(
+    serverSource.indexOf('async function verifyPoDecisionCaseInBrowser('),
+    serverSource.indexOf('async function verifyPoDecisionCaseInBrowserSerialLegacy(')
+  )
+
+  assert.match(serverSource, /const parentOutcomesByPo = new Map\(\)/)
+  assert.match(serverSource, /parentOutcomesByPo\.set\(po, decisionOutcomeFromRow\(row, entry, core\)\)/)
+  assert.match(serverSource, /const outcomesByPo = new Map\(parentOutcomesByPo\)/)
+  assert.match(serverSource, /reason: "parent-decision-controls-verified"/)
+  assert.match(serverSource, /hasEditableDecisionControl/)
+  assert.match(activeReadbackSource, /state\.domIdentity\.rowLevel === "1" &&\s*state\.domIdentity\.hasEditableDecisionControl === true/)
+  assert.match(serverSource, /const PO_DECISION_READBACK_ATTEMPTS_PER_ROUND = 1/)
+  assert.match(activeReadbackSource, /attempt <= PO_DECISION_READBACK_ATTEMPTS_PER_ROUND/)
+  assert.doesNotMatch(activeReadbackSource, /attempt <= PO_DECISION_VIEWPORT_MAX_ATTEMPTS/)
+})
+
+test('PO decision pre-save readback uses bounded ten-row DOM batches instead of serial end-row scrolling', () => {
+  const serverSource = fs.readFileSync(serverPath, 'utf8')
+  const activeReadbackSource = serverSource.slice(
+    serverSource.indexOf('async function verifyPoDecisionCaseInBrowser('),
+    serverSource.indexOf('async function verifyPoDecisionCaseInBrowserSerialLegacy(')
+  )
+
+  assert.match(serverSource, /async function readPoDecisionViewportBatchFromRealDom\(/)
+  assert.match(serverSource, /requestedEntries\.length > PO_DECISION_VIEWPORT_BATCH_SIZE/)
+  assert.match(serverSource, /Math\.min\(15000, Number\(options\.timeoutMs\) \|\| 12000\)/)
+  assert.match(serverSource, /parentStagnantCount >= 3/)
+  assert.match(serverSource, /childStagnantCount >= 3/)
+  assert.match(serverSource, /ui5-combobox-batch-dom-readback/)
+  assert.match(serverSource, /domVerified &&\s*controlVerified/)
+  assert.match(activeReadbackSource, /createPoDecisionViewportBatches\(pendingEntries\)/)
+  assert.match(activeReadbackSource, /readPoDecisionViewportBatchFromRealDom\(/)
+  assert.match(activeReadbackSource, /viewport-batch-real-dom/)
+  assert.match(activeReadbackSource, /已回读 \$\{verifiedCount\}\/\$\{states\.length\}/)
+  assert.match(activeReadbackSource, /showAutomationBadge\(appPage/)
+  assert.doesNotMatch(activeReadbackSource, /ensurePoDecisionChildEditorInViewport/)
+  assert.doesNotMatch(activeReadbackSource, /for \(let entryOffset = 0;/)
+})
+
+test('each verified Case is checkpointed and the outer loop returns for the next Case', () => {
+  const serverSource = fs.readFileSync(serverPath, 'utf8')
+
+  assert.match(serverSource, /for \(let index = 0; index < caseGroups\.length; index \+= 1\)/)
+  assert.match(serverSource, /persistPoDecisionCaseCheckpoint\(checkpointContext, group, saveResult\)/)
+  assert.match(serverSource, /nextCasePending: index < caseGroups\.length - 1/)
+  assert.match(serverSource, /restoreTaskCenterAfterOpen\(page, openInAppRun, taskCenterUrl, taskCenterLoadTimeoutMs\)/)
+  assert.match(serverSource, /caseNumberCompletedCount: index \+ 1/)
+  assert.match(serverSource, /caseNumberTotalCount: caseGroups\.length/)
 })
 
 test('PO decision exposes Excel-only artifacts and omits empty failed workbooks', () => {
@@ -259,4 +313,10 @@ test('browser progress renders one status card and removes stale iframe copies',
   assert.doesNotMatch(showBadgeSource, /uniqueTargets\.map\(\(item\) => injectAutomationBadge/)
   assert.match(serverSource, /本屏已展开 \$\{batchExpanded\}\/\$\{batchTotal\}/)
   assert.match(serverSource, /batchVerifiedCount: verifiedSummary\.verifiedCount/)
+  assert.match(serverSource, /data-tos-badge-progress-label/)
+  assert.match(serverSource, /data-tos-badge-progress-fill/)
+  assert.match(serverSource, /progressCompletedCount \?\? details\?\.verifiedCount/)
+  assert.match(serverSource, /当前阶段已完成 \$\{progressCompleted\} \/ 总数量 \$\{progressTotal\}/)
+  assert.match(serverSource, /progressCompletedCount: completedRowCount \+ atomicSummary\.verifiedCount/)
+  assert.match(serverSource, /progressTotalCount: caseEntries\.length/)
 })
