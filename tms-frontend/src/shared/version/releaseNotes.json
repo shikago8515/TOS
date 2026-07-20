@@ -1,15 +1,12 @@
 {
-  "version": "1.0.0-beta.3.63",
+  "version": "1.0.0-beta.3.64",
   "date": "2026-07-20",
-  "noticeId": "2026-07-20-v1.0.0-beta.3.63",
+  "noticeId": "2026-07-20-v1.0.0-beta.3.64",
   "showPopup": false,
   "added": [],
-  "improved": [
-    "补齐 Sophia Tina 响应契约 schema"
-  ],
+  "improved": [],
   "fixed": [
-    "同步 SAP 与 TC INV 自动化修复",
-    "完善 SAP PO 决策批处理与热更新打包"
+    "支持 Excel 上传 xlsm 文件"
   ],
   "modules": [],
   "sections": []

@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.64](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.63...v1.0.0-beta.3.64) (2026-07-20)
+
+### Bug Fixes
+
+* 支持 Excel 上传 xlsm 文件 ([707895e](http://172.16.48.208:3001/luenthai-ai/TOS/commit/707895eb2ca07532e7d43c8e3dc11d55c303fee1))
+
 ## [1.0.0-beta.3.63](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.62...v1.0.0-beta.3.63) (2026-07-20)
 
 ### Bug Fixes

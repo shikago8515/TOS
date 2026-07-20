@@ -1,46 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.63",
-  "tag": "v1.0.0-beta.3.63",
-  "gitSha": "3bf834565ebd3ced5e1d738b38297a3d43ae3c35",
+  "version": "1.0.0-beta.3.64",
+  "tag": "v1.0.0-beta.3.64",
+  "gitSha": "9d782f846cb9ef9d87298e277c4108611270c6c2",
   "releaseDate": "2026-07-20",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.63",
+    "version": "1.0.0-beta.3.64",
     "date": "2026-07-20",
-    "noticeId": "2026-07-20-v1.0.0-beta.3.63",
+    "noticeId": "2026-07-20-v1.0.0-beta.3.64",
     "showPopup": false,
     "added": [],
-    "improved": [
-      "补齐 Sophia Tina 响应契约 schema"
-    ],
+    "improved": [],
     "fixed": [
-      "同步 SAP 与 TC INV 自动化修复",
-      "完善 SAP PO 决策批处理与热更新打包"
+      "支持 Excel 上传 xlsm 文件"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.63",
-    "version": "1.0.0-beta.3.63",
+    "noticeId": "v1.0.0-beta.3.64",
+    "version": "1.0.0-beta.3.64",
     "releaseDate": "2026-07-20",
     "showPopup": false,
     "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
       {
-        "title": "优化",
-        "icon": "activity",
-        "items": [
-          "补齐 Sophia Tina 响应契约 schema"
-        ]
-      },
-      {
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "同步 SAP 与 TC INV 自动化修复",
-          "完善 SAP PO 决策批处理与热更新打包"
+          "支持 Excel 上传 xlsm 文件"
         ]
       }
     ]

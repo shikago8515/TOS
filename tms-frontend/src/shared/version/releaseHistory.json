@@ -190,6 +190,16 @@
     "description": "Ticket 归属统计新增 D 类 Handle Request 字段提取，与 A/C 结果合并去重后生成同一份 Excel；遇到 SAP Task Center 临时错误页时复用登录态快速刷新和有限重试，连续失败后给出可续跑提示。"
   },
   {
+    "recordKey": "release-v1.0.0-beta.3.64",
+    "version": "1.0.0-beta.3.64",
+    "releaseDate": "2026-07-20",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.64",
+    "description": "Release v1.0.0-beta.3.64. Channel: beta.3. Commit: 9d782f846cb9ef9d87298e277c4108611270c6c2. Release notes: 支持 Excel 上传 xlsm 文件."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.63",
     "version": "1.0.0-beta.3.63",
     "releaseDate": "2026-07-20",
