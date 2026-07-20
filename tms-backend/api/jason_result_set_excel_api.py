@@ -12,6 +12,7 @@ from uuid import uuid4
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
+from api.jason_result_set_excel_schemas import JasonResultSetExcelProcessResponse
 from modules.jason_result_set_excel_module import JasonResultSetExcelModule
 from utils.excel_result_history import archive_process_output_history
 from utils.excel_upload_backup import ExcelUploadBackupContext
@@ -195,7 +196,7 @@ def _raise_processing_error(exc: Exception) -> NoReturn:
     raise HTTPException(status_code=500, detail=PROCESSING_ERROR_MESSAGE) from exc
 
 
-@router.post("/process")
+@router.post("/process", response_model=JasonResultSetExcelProcessResponse)
 async def process_jason_result_set_excel(
     result_set_file: UploadFile = File(...),
     target_month: Optional[str] = Form(None),
