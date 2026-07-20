@@ -160,6 +160,16 @@
     "description": "Task Center 采集同时累计虚拟滚动页面行和网络请求，并按任务 ID、Case Number 合并，使用页面真实 Task Type 修复缺失的任务定义映射；A 类 Provide Feedback、C 类 Review Sub-Ticket Resolution、D 类 Handle Request 全部进入同一请求队列和同一 Excel。D 类直接使用 BTP Ticket No 与 Request Area，不再打开或认领 My Inbox 子页面；Factory Price 仅按 Working Number / Working# 匹配 Merch。"
   },
   {
+    "recordKey": "release-v1.0.0-beta.3.66",
+    "version": "1.0.0-beta.3.66",
+    "releaseDate": "2026-07-20",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.66",
+    "description": "Release v1.0.0-beta.3.66. Channel: beta.3. Commit: 3dfd60f0459042736390cbcb0de05bfd133b1b93. Release notes: 补齐 Jason Result Set 响应契约 schema."
+  },
+  {
     "recordKey": "shipping-v1.0.0-beta.3.66-packing-list-fast-request-retry-storage",
     "version": "1.0.0-beta.3.66",
     "releaseDate": "2026-07-15",

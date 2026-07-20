@@ -1,13 +1,13 @@
 {
-  "version": "1.0.0-beta.3.65",
+  "version": "1.0.0-beta.3.66",
   "date": "2026-07-20",
-  "noticeId": "2026-07-20-v1.0.0-beta.3.65",
+  "noticeId": "2026-07-20-v1.0.0-beta.3.66",
   "showPopup": false,
   "added": [],
-  "improved": [],
-  "fixed": [
-    "修复 Jessca 发票大写金额识别"
+  "improved": [
+    "补齐 Jason Result Set 响应契约 schema"
   ],
+  "fixed": [],
   "modules": [],
   "sections": []
 }

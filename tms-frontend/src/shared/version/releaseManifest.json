@@ -1,35 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.65",
-  "tag": "v1.0.0-beta.3.65",
-  "gitSha": "57c8b31b059d8b10d89b938894ed9dfa7f336f4e",
+  "version": "1.0.0-beta.3.66",
+  "tag": "v1.0.0-beta.3.66",
+  "gitSha": "3dfd60f0459042736390cbcb0de05bfd133b1b93",
   "releaseDate": "2026-07-20",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.65",
+    "version": "1.0.0-beta.3.66",
     "date": "2026-07-20",
-    "noticeId": "2026-07-20-v1.0.0-beta.3.65",
+    "noticeId": "2026-07-20-v1.0.0-beta.3.66",
     "showPopup": false,
     "added": [],
-    "improved": [],
-    "fixed": [
-      "修复 Jessca 发票大写金额识别"
+    "improved": [
+      "补齐 Jason Result Set 响应契约 schema"
     ],
+    "fixed": [],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.65",
-    "version": "1.0.0-beta.3.65",
+    "noticeId": "v1.0.0-beta.3.66",
+    "version": "1.0.0-beta.3.66",
     "releaseDate": "2026-07-20",
     "showPopup": false,
     "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
       {
-        "title": "修复",
-        "icon": "check-circle",
+        "title": "优化",
+        "icon": "activity",
         "items": [
-          "修复 Jessca 发票大写金额识别"
+          "补齐 Jason Result Set 响应契约 schema"
         ]
       }
     ]
