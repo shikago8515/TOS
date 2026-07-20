@@ -569,7 +569,9 @@ class JesscaModule:
                     "INVOICENO.",
                     "INVOICENUMBER",
                 }:
-                    invoice_number = self._find_next_non_empty_cell_text(adapter, row_idx, col_idx + 1)
+                    invoice_number = self._normalize_invoice_number(
+                        self._find_next_non_empty_cell_text(adapter, row_idx, col_idx + 1)
+                    )
                 elif not invoice_date and label == "DATE":
                     invoice_date = self._normalize_invoice_date(
                         adapter.get_cell_value(row_idx, col_idx + 1)
@@ -592,7 +594,14 @@ class JesscaModule:
             text,
             re.IGNORECASE,
         )
-        return match.group(1).strip() if match else ""
+        return self._normalize_invoice_number(match.group(1)) if match else ""
+
+    @staticmethod
+    def _normalize_invoice_number(value: Any) -> str:
+        text = JesscaModule._normalize_invoice_text(value)
+        if not text:
+            return ""
+        return text.lstrip("`'").strip()
 
     def _extract_inline_invoice_date(self, value: Any, adapter: ExcelRowAdapter) -> str:
         text = self._normalize_invoice_text(value)
@@ -1805,7 +1814,7 @@ class JesscaModule:
 
     @staticmethod
     def _invoice_number_key(value: Any) -> str:
-        return str(value or "").strip().upper()
+        return JesscaModule._normalize_invoice_number(value).upper()
 
     def _pop_matching_tc_group(
         self,
