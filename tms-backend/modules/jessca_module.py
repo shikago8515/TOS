@@ -642,7 +642,13 @@ class JesscaModule:
         return match.group(0).strip()
 
     def _parse_amount_words_text(self, text: str) -> Optional[Decimal]:
-        tokens = re.findall(r"[A-Z]+", str(text or "").upper().replace("-", " "))
+        corrections = {
+            "FORTEEN": "FOURTEEN",
+        }
+        tokens = [
+            corrections.get(token, token)
+            for token in re.findall(r"[A-Z]+", str(text or "").upper().replace("-", " "))
+        ]
         if not tokens:
             return None
 
@@ -687,6 +693,7 @@ class JesscaModule:
                 else:
                     whole_tokens = before_cent
 
+        whole_tokens = self._normalize_amount_whole_tokens(whole_tokens)
         whole_value = self._parse_integer_amount_words(whole_tokens)
         if whole_value is None:
             return None
@@ -698,6 +705,41 @@ class JesscaModule:
                 return None
 
         return (Decimal(whole_value) + (Decimal(cents_value) / Decimal("100"))).quantize(MONEY_QUANT)
+
+    @staticmethod
+    def _normalize_amount_whole_tokens(tokens: List[str]) -> List[str]:
+        unit_tokens = {
+            "ONE",
+            "TWO",
+            "THREE",
+            "FOUR",
+            "FIVE",
+            "SIX",
+            "SEVEN",
+            "EIGHT",
+            "NINE",
+        }
+        tens_tokens = {
+            "TWENTY",
+            "THIRTY",
+            "FORTY",
+            "FOURTY",
+            "FIFTY",
+            "SIXTY",
+            "SEVENTY",
+            "EIGHTY",
+            "NINETY",
+        }
+        # 部分 FTY 发票会把连字符十位数的个位词重复到前面，例如 TWO THIRTY-TWO THOUSAND。
+        if (
+            len(tokens) >= 4
+            and tokens[0] in unit_tokens
+            and tokens[1] in tens_tokens
+            and tokens[2] == tokens[0]
+            and tokens[3] in {"THOUSAND", "MILLION"}
+        ):
+            return tokens[1:]
+        return tokens
 
     @staticmethod
     def _parse_integer_amount_words(tokens: List[str]) -> Optional[int]:

@@ -315,6 +315,22 @@ class JesscaModuleReferenceTableTests(unittest.TestCase):
 
         self.assertEqual(amount, Decimal("113969.60"))
 
+    def test_parse_invoice_amount_words_text_accepts_forteen_typo(self):
+        amount = self.module._parse_amount_words_text(
+            "TOTALLY SAY USD FORTEEN THOUSAND EIGHT HUNDRED SEVENTEEN "
+            "AND CENTS SIXTY ONLY"
+        )
+
+        self.assertEqual(amount, Decimal("14817.60"))
+
+    def test_parse_invoice_amount_words_text_ignores_stray_unit_before_hyphenated_tens(self):
+        amount = self.module._parse_amount_words_text(
+            "TOTALLY SAY USD TWO THIRTY-TWO THOUSAND EIGHT HUNDRED FORTY-TWO "
+            "AND CENTS TWENTY-FIVE ONLY"
+        )
+
+        self.assertEqual(amount, Decimal("32842.25"))
+
     def test_parse_invoice_amount_words_text_accepts_total_say_without_only(self):
         amount = self.module._parse_amount_words_text(
             "TOTAL SAY USD FIVE THOUSAND NINE HUNDRED AND SIXTY SEVEN CENTS FIFTY TWO"
