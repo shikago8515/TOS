@@ -13,6 +13,8 @@ from uuid import uuid4
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
+from api.sophia_tina_schemas import SophiaTinaProcessResponse
+
 # 导入模块
 import sys
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
@@ -118,7 +120,11 @@ def _save_uploads(
     return paths
 
 
-@router.post("/process")
+@router.post(
+    "/process",
+    response_model=SophiaTinaProcessResponse,
+    response_model_exclude_none=True,
+)
 async def process_sophia_tina(
     tms_files: List[UploadFile] = File(...),
     tms_price_files: Optional[List[UploadFile]] = File(None),
