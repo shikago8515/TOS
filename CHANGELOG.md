@@ -1,3 +1,10 @@
+## [1.0.0-beta.3.63](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.62...v1.0.0-beta.3.63) (2026-07-20)
+
+### Bug Fixes
+
+* 同步 SAP 与 TC INV 自动化修复 ([326c55a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/326c55a444133568d90fec1b466584cfdb4a70d1))
+* 完善 SAP PO 决策批处理与热更新打包 ([0f1f613](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0f1f613448d43815e9bbbea2a703a76f36c43ee8))
+
 ## [1.0.0-beta.3.62](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.61...v1.0.0-beta.3.62) (2026-07-17)
 
 ### Bug Fixes

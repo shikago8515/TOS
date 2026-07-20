@@ -1,23 +1,15 @@
 {
-  "version": "1.0.0-beta.3.62",
-  "date": "2026-07-17",
-  "noticeId": "2026-07-17-v1.0.0-beta.3.62",
+  "version": "1.0.0-beta.3.63",
+  "date": "2026-07-20",
+  "noticeId": "2026-07-20-v1.0.0-beta.3.63",
   "showPopup": false,
   "added": [],
   "improved": [
-    "Microsoft Login / SAP BTP 自动化统一使用 Google Chrome 本机浏览器，并在最终启动边界覆盖旧配置中的 Edge、其他渠道和 executablePath",
-    "SAP BTP PO Decision 保存前按真实页面每批最多 10 个 PO 回读，兼容 Decision 位于父行或子行的页面，并显示当前阶段完成数量与总数量",
-    "Microsoft/SAP PO Decision 按当前视口每批最多 10 个 PO 批量展开和选择；末批按实际数量处理，失败项有限重试且不重复操作已验证项",
-    "自动化模块 Windows 打包改用系统 tar.exe 直接归档稳定源码树，移除 PowerShell 压缩和大规模暂存复制，规避安全软件终止及文件锁"
+    "补齐 Sophia Tina 响应契约 schema"
   ],
   "fixed": [
-    "修复 VENT+YUEN TAI Trade Card INV 偶发进入现代 Invoices 页面后无法点击 Go to Classic View，以及费用第二行未选择 Charge、未选择原因或未写入金额却继续执行的问题",
-    "修复多 Contract Line PO 的真实 Decision 控件位于父行时反复扫描的问题；全部 PO 保存前回显一致后只执行一次 Save，成功后写入检查点并进入下一个 Case",
-    "修复 SAP BTP PO Decision 只点开下拉框却未真正选择 Accept/Reject、首批 9/10、第二批卡住等问题；保存前后均扫描完整表格逐项回读，遗漏项自动重试",
-    "修复运行页重复进度卡、成功仍生成失败文件及结果文件冗余问题；结果只保留简洁 Excel，并按北京时间日期-Case Number-结果.xlsx 命名，零失败不生成失败表",
-    "去重版本更新默认记录",
-    "兼容内销对账英文表头",
-    "统一 Microsoft SAP 源码小助手 3.79"
+    "同步 SAP 与 TC INV 自动化修复",
+    "完善 SAP PO 决策批处理与热更新打包"
   ],
   "modules": [],
   "sections": []

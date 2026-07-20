@@ -1,39 +1,46 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.62",
-  "tag": "v1.0.0-beta.3.62",
-  "gitSha": "55f10fce7adbcd7ded7236106a18e6bf33b868d5",
-  "releaseDate": "2026-07-17",
+  "version": "1.0.0-beta.3.63",
+  "tag": "v1.0.0-beta.3.63",
+  "gitSha": "3bf834565ebd3ced5e1d738b38297a3d43ae3c35",
+  "releaseDate": "2026-07-20",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.62",
-    "date": "2026-07-17",
-    "noticeId": "2026-07-17-v1.0.0-beta.3.62",
+    "version": "1.0.0-beta.3.63",
+    "date": "2026-07-20",
+    "noticeId": "2026-07-20-v1.0.0-beta.3.63",
     "showPopup": false,
     "added": [],
-    "improved": [],
+    "improved": [
+      "补齐 Sophia Tina 响应契约 schema"
+    ],
     "fixed": [
-      "去重版本更新默认记录",
-      "兼容内销对账英文表头",
-      "统一 Microsoft SAP 源码小助手 3.79"
+      "同步 SAP 与 TC INV 自动化修复",
+      "完善 SAP PO 决策批处理与热更新打包"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.62",
-    "version": "1.0.0-beta.3.62",
-    "releaseDate": "2026-07-17",
+    "noticeId": "v1.0.0-beta.3.63",
+    "version": "1.0.0-beta.3.63",
+    "releaseDate": "2026-07-20",
     "showPopup": false,
     "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
       {
+        "title": "优化",
+        "icon": "activity",
+        "items": [
+          "补齐 Sophia Tina 响应契约 schema"
+        ]
+      },
+      {
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "去重版本更新默认记录",
-          "兼容内销对账英文表头",
-          "统一 Microsoft SAP 源码小助手 3.79"
+          "同步 SAP 与 TC INV 自动化修复",
+          "完善 SAP PO 决策批处理与热更新打包"
         ]
       }
     ]
