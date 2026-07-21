@@ -2,8 +2,13 @@ import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { closeOwnedPage, fillLocatorAndVerify } from "../shared/idempotent-actions.mjs";
 import { resolveTcInvPdfInvoiceNumber } from "../shared/tc-inv-pdf-name.mjs";
+import {
+  applyAdjustmentRow as applySharedTcInvAdjustmentRow,
+  assertRequestedTcInvAdjustmentsApplied,
+} from "../tc-inv-automation/workflow.mjs";
 
 export { resolveTcInvPdfInvoiceNumber } from "../shared/tc-inv-pdf-name.mjs";
+export { assertRequestedTcInvAdjustmentsApplied };
 
 const INVOICES_PAGE_PATH = "/en/trade/InvoicesView.jsp";
 const INVOICES_NAV_SELECTOR = "#navmenu__inprogressinvoices";
@@ -14,11 +19,9 @@ const CARGO_HANDOVER_DATE_PREFIX = "CommercialInvoice_reference__27_propertyValu
 const CARGO_HANDOVER_DATE_TRIGGER_SELECTOR = `#${CARGO_HANDOVER_DATE_PREFIX}trigger`;
 const CARGO_HANDOVER_DATE_LABEL_PATTERN = /Cargo\s*handover\s*\/\s*FCR\s*date/i;
 const BUILD_STEP_SELECTOR = "span.stepoff";
-const PRIMARY_ADJUSTMENT_APPLY_AS_SELECTOR = "#CommercialInvoice_adjustment__2_applyAs";
-const ANY_ADJUSTMENT_APPLY_AS_SELECTOR = 'select[name^="CommercialInvoice_adjustment__"][name$="_applyAs"]';
-const ADJUSTMENT_APPLY_AS_CHARGE_VALUE = "Fee";
-const ZEQS_ADJUSTMENT_ROW_INDEX = 2;
-const ZEQS_CHARGE_CODE = "ZEQS";
+const ZADD_ADJUSTMENT_ROW_INDEX = 2;
+const ZDOC_ADJUSTMENT_ROW_INDEX = 3;
+const ZEQS_ADJUSTMENT_ROW_INDEX = 4;
 const PREVIEW_STEP_LINK_SELECTOR = 'a[href*="jumpToStep"][href*="Review"]';
 const PREVIEW_VALIDATE_BUTTON_SELECTOR = 'input[type="button"][value="Validate"], input.styledActionButton[value="Validate"], input[onclick*="submitUserAction"][onclick*="validate"]';
 const PREVIEW_APPROVE_BUTTON_SELECTOR = 'input[type="button"][value="Approve"], input[type="submit"][value="Approve"], input.styledActionButton[value="Approve"]';
@@ -32,6 +35,21 @@ const TC_INV_TRANSIENT_RETRY_COUNT = 4;
 const TC_INV_TRANSIENT_RETRY_BASE_DELAY_MS = 5000;
 const TC_INV_TRANSIENT_RETRY_MAX_DELAY_MS = 30000;
 const TC_INV_INVOICE_CONCURRENCY = 6;
+let tcInvAdjustmentCatalogQueueTail = Promise.resolve();
+
+export async function runWithTcInvAdjustmentCatalogLock(action) {
+  const previous = tcInvAdjustmentCatalogQueueTail;
+  let release = () => {};
+  tcInvAdjustmentCatalogQueueTail = new Promise((resolve) => {
+    release = resolve;
+  });
+  await previous;
+  try {
+    return await action();
+  } finally {
+    release();
+  }
+}
 
 export async function runTcInvInvoiceSearchWorkflow(options) {
   const {
@@ -218,6 +236,9 @@ export async function runTcInvInvoiceSearchWorkflow(options) {
           });
           latestScreenshotPath = await captureTcInvScreenshot(page, artifactsDir, activeRun.runId, `validated-preview-${invoiceOrdinal}`);
 
+          // 保留既有 Preview/Validate/PDF 链路，但 Excel 要求加费时不能把跳过 Build 误报为成功。
+          assertRequestedTcInvAdjustmentsApplied(currentInvoiceAdjustments, buildAdjustmentResult);
+
           processedInvoiceResults.push({
             ok: true,
             invoiceIndex,
@@ -320,7 +341,9 @@ export async function runTcInvInvoiceSearchWorkflow(options) {
           currentCount: invoiceOrdinal,
           invoiceNumber: currentInvoiceNumber,
         });
-        buildAdjustmentResult = await openBuildStepAndApplyAdjustments(page, currentInvoiceAdjustments, config, log, activeRun.runId);
+        buildAdjustmentResult = await runWithTcInvAdjustmentCatalogLock(
+          () => openBuildStepAndApplyAdjustments(page, currentInvoiceAdjustments, config, log, activeRun.runId),
+        );
         latestScreenshotPath = await captureTcInvScreenshot(page, artifactsDir, activeRun.runId, `build-charge-${invoiceOrdinal}`);
 
         stage = `打开 Preview (${invoiceOrdinal}/${invoiceNumbersToProcess.length})`;
@@ -368,6 +391,12 @@ export async function runTcInvInvoiceSearchWorkflow(options) {
         });
       } catch (invoiceError) {
         const invoiceErrorMessage = invoiceError instanceof Error ? invoiceError.message : String(invoiceError || "");
+        const buildResultFromError = invoiceError && typeof invoiceError === "object"
+          ? invoiceError.tcInvBuildAdjustmentResult
+          : null;
+        if (buildResultFromError) {
+          buildAdjustmentResult = buildResultFromError;
+        }
         const validateResultFromError = invoiceError && typeof invoiceError === "object"
           ? invoiceError.tcInvValidateResult
           : null;
@@ -994,6 +1023,8 @@ async function processTcInvInvoiceWorkItem(options) {
           { downloadPreviewPdf, previewPdfDownloadDirectory },
         );
       }
+      // 已经停留在 Preview 的票无法补录费用；下载完成后将该票明确记为失败。
+      assertRequestedTcInvAdjustmentsApplied(currentInvoiceAdjustments, buildAdjustmentResult);
     } else if (noChargeInvoice) {
       stage = `fill date-only Invoice ${invoiceNumber}`;
       await show(`正在填写空金额 Invoice ${invoiceNumber} 的日期`, { phase: "invoice-date" });
@@ -1034,12 +1065,14 @@ async function processTcInvInvoiceWorkItem(options) {
       );
       stage = `apply Build charge for Invoice ${invoiceNumber}`;
       await show(`正在处理 Invoice ${invoiceNumber} 的 Build 费用`, { phase: "invoice-build" });
-      buildAdjustmentResult = await openBuildStepAndApplyAdjustments(
-        page,
-        currentInvoiceAdjustments,
-        config,
-        log,
-        activeRun.runId,
+      buildAdjustmentResult = await runWithTcInvAdjustmentCatalogLock(
+        () => openBuildStepAndApplyAdjustments(
+          page,
+          currentInvoiceAdjustments,
+          config,
+          log,
+          activeRun.runId,
+        ),
       );
       stage = `open Invoice ${invoiceNumber} Preview`;
       previewResult = await openPreviewStep(page, config, log, activeRun.runId, invoiceNumber);
@@ -1079,6 +1112,9 @@ async function processTcInvInvoiceWorkItem(options) {
     };
   } catch (error) {
     const wrapped = error instanceof Error ? error : new Error(String(error || "Unknown TC INV error"));
+    if (wrapped.tcInvBuildAdjustmentResult) {
+      buildAdjustmentResult = wrapped.tcInvBuildAdjustmentResult;
+    }
     const validateResultFromError = wrapped.tcInvValidateResult;
     if (validateResultFromError) {
       previewResult = {
@@ -1702,7 +1738,7 @@ async function openBuildStepAndApplyAdjustments(page, invoiceAdjustments, config
     buildStep.click({ timeout: config.navigationTimeoutMs }),
   ]);
   await waitForPageSettled(page, config);
-  await throwIfTransientTcInvPageFailure(page, `open Invoice Preview ${invoiceNumber}`);
+  await throwIfTransientTcInvPageFailure(page, "open Invoice Build");
 
   const result = {
     opened: true,
@@ -1720,246 +1756,67 @@ async function openBuildStepAndApplyAdjustments(page, invoiceAdjustments, config
     throw new Error("Excel did not provide adjustment values for the current Invoice#.");
   }
 
-  const reasonCode = String(invoiceAdjustments.chargeCode || ZEQS_CHARGE_CODE).trim().toUpperCase();
-  if (reasonCode !== ZEQS_CHARGE_CODE) {
-    throw new Error(`XO TC INV only supports ${ZEQS_CHARGE_CODE} adjustment rows. Current charge code: ${reasonCode || "empty"}.`);
-  }
+  const recordSelectedAdjustment = (adjustment) => {
+    if (!adjustment || result.chargeSelected) return;
+    result.chargeSelected = adjustment.chargeSelected;
+    result.selectedLabel = adjustment.selectedLabel;
+    result.selectedValue = adjustment.selectedValue;
+  };
+  const usedAdjustmentRowIndexes = new Set();
 
-  result.zeqs = await applyAdjustmentRow(page, {
-    amountInputValue: invoiceAdjustments.zeqsInputValue || invoiceAdjustments.upchargeInputValue || "0.00",
-    reasonCode: ZEQS_CHARGE_CODE,
-    rowIndex: ZEQS_ADJUSTMENT_ROW_INDEX,
-  }, config);
-  result.chargeSelected = result.zeqs.chargeSelected;
-  result.selectedLabel = result.zeqs.selectedLabel;
-  result.selectedValue = result.zeqs.selectedValue;
+  try {
+    if (invoiceAdjustments.hasZaddPlusOtherCostAmount) {
+      result.zadd = await applySharedTcInvAdjustmentRow(page, {
+        amountInputValue: invoiceAdjustments.zaddPlusOtherCostInputValue,
+        reasonCode: "ZADD",
+        rowIndex: ZADD_ADJUSTMENT_ROW_INDEX,
+        usedRowIndexes: usedAdjustmentRowIndexes,
+      }, config);
+      recordSelectedAdjustment(result.zadd);
+    }
+
+    if (invoiceAdjustments.hasZdocAmount) {
+      result.zdoc = await applySharedTcInvAdjustmentRow(page, {
+        amountInputValue: invoiceAdjustments.zdocInputValue,
+        reasonCode: "ZDOC",
+        rowIndex: ZDOC_ADJUSTMENT_ROW_INDEX,
+        usedRowIndexes: usedAdjustmentRowIndexes,
+      }, config);
+      recordSelectedAdjustment(result.zdoc);
+    }
+
+    if (invoiceAdjustments.hasZeqsAmount) {
+      result.zeqs = await applySharedTcInvAdjustmentRow(page, {
+        amountInputValue: invoiceAdjustments.zeqsInputValue,
+        reasonCode: "ZEQS",
+        rowIndex: ZEQS_ADJUSTMENT_ROW_INDEX,
+        usedRowIndexes: usedAdjustmentRowIndexes,
+      }, config);
+      recordSelectedAdjustment(result.zeqs);
+    }
+
+    // 每种费用都必须同时满足 Charge/Fee、Reason 和金额回读后才允许进入 Preview。
+    assertRequestedTcInvAdjustmentsApplied(invoiceAdjustments, result);
+  } catch (error) {
+    const partialAdjustment = error && typeof error === "object"
+      ? error.tcInvAdjustmentRowResult
+      : null;
+    const partialReasonKey = String(partialAdjustment?.reasonCode || "").trim().toLowerCase();
+    if (partialAdjustment && ["zadd", "zdoc", "zeqs"].includes(partialReasonKey)) {
+      result[partialReasonKey] = partialAdjustment;
+      recordSelectedAdjustment(partialAdjustment);
+    }
+    if (error && typeof error === "object") {
+      error.tcInvBuildAdjustmentResult = result;
+    }
+    throw error;
+  }
 
   log("TC INV Build step adjustment rows applied.", {
     runId,
     ...result,
   });
   return result;
-}
-
-async function applyAdjustmentRow(page, options, config) {
-  const { amountInputValue, reasonCode, rowIndex } = options;
-  const applyAsSelect = await resolveAdjustmentApplyAsSelect(page, config, rowIndex);
-  await selectChargeApplyAs(applyAsSelect, config);
-  const selected = await readSelectedOption(applyAsSelect);
-  const chargeSelected = selected.value === ADJUSTMENT_APPLY_AS_CHARGE_VALUE || selected.label === "Charge";
-  if (!chargeSelected) {
-    throw new Error(`Adjustment row ${rowIndex} Apply As did not select Charge. Current value: ${selected.value || "empty"}, label: ${selected.label || "empty"}.`);
-  }
-
-  await openReasonCatalogAndSelectCode(page, rowIndex, reasonCode, config);
-  const reason = await readAdjustmentReason(page, rowIndex);
-  if (reason.code !== reasonCode) {
-    throw new Error(`Adjustment row ${rowIndex} reason did not select ${reasonCode}. Current code: ${reason.code || "empty"}.`);
-  }
-
-  const amountInput = page.locator(`input[name="CommercialInvoice_adjustment__${rowIndex}_amount_value"]`).first();
-  const amountFill = await fillLocatorAndVerify(amountInput, String(amountInputValue || ""), {
-    label: `Adjustment row ${rowIndex} amount`,
-    timeoutMs: Math.min(config.navigationTimeoutMs, 5000),
-  });
-  const actualAmount = amountFill.actual;
-  if (String(actualAmount).trim() !== String(amountInputValue || "").trim()) {
-    throw new Error(`Adjustment row ${rowIndex} amount did not match. Expected ${amountInputValue}, current ${actualAmount || "empty"}.`);
-  }
-
-  return {
-    amountInputValue,
-    actualAmount,
-    chargeSelected,
-    reason,
-    reasonCode,
-    rowIndex,
-    selectedLabel: selected.label,
-    selectedValue: selected.value,
-  };
-}
-
-async function resolveAdjustmentApplyAsSelect(page, config, rowIndex = ZEQS_ADJUSTMENT_ROW_INDEX) {
-  const primarySelector = rowIndex === ZEQS_ADJUSTMENT_ROW_INDEX
-    ? PRIMARY_ADJUSTMENT_APPLY_AS_SELECTOR
-    : `#CommercialInvoice_adjustment__${rowIndex}_applyAs`;
-  const primary = page.locator(primarySelector).first();
-  if (await isLocatorVisible(primary, Math.min(config.navigationTimeoutMs, 5000))) {
-    return primary;
-  }
-
-  const fallback = page.locator(ANY_ADJUSTMENT_APPLY_AS_SELECTOR).nth(Math.max(rowIndex - ZEQS_ADJUSTMENT_ROW_INDEX, 0));
-  if (await isLocatorVisible(fallback, Math.min(config.navigationTimeoutMs, 5000))) {
-    return fallback;
-  }
-
-  throw new Error(`Adjustment row ${rowIndex} Apply As select was not found on the Build page.`);
-}
-
-async function selectChargeApplyAs(applyAsSelect, config) {
-  try {
-    await applyAsSelect.selectOption({ value: ADJUSTMENT_APPLY_AS_CHARGE_VALUE }, {
-      timeout: Math.min(config.navigationTimeoutMs, 5000),
-    });
-  } catch {
-    await applyAsSelect.selectOption({ label: "Charge" }, {
-      timeout: Math.min(config.navigationTimeoutMs, 5000),
-    });
-  }
-  await applyAsSelect.evaluate((element) => {
-    element.dispatchEvent(new Event("input", { bubbles: true }));
-    element.dispatchEvent(new Event("change", { bubbles: true }));
-  }).catch(() => {});
-}
-
-async function readSelectedOption(selectLocator) {
-  return selectLocator.evaluate((select) => {
-    const selected = select.options?.[select.selectedIndex] || null;
-    return {
-      label: selected?.textContent?.trim() || "",
-      value: selected?.value || select.value || "",
-    };
-  }).catch(() => ({
-    label: "",
-    value: "",
-  }));
-}
-
-async function openReasonCatalogAndSelectCode(page, rowIndex, reasonCode, config) {
-  await closeReasonCatalogModalIfPresent(page, config);
-  const existingReason = await readAdjustmentReason(page, rowIndex);
-  if (existingReason.code === reasonCode) {
-    return;
-  }
-
-  const lookup = page.locator(`a[href*="CommercialInvoice_adjustment__${rowIndex}_reason_code"][href*="ReasonCatalogPopUp"]`).first();
-  if (!await isLocatorVisible(lookup, Math.min(config.navigationTimeoutMs, 5000))) {
-    throw new Error(`Adjustment row ${rowIndex} reason lookup button was not found.`);
-  }
-
-  const popupPromise = page.waitForEvent("popup", { timeout: 3000 }).catch(() => null);
-  await lookup.click({ timeout: Math.min(config.navigationTimeoutMs, 5000) });
-  const popup = await popupPromise;
-
-  if (popup) {
-    try {
-      await popup.waitForLoadState("domcontentloaded", { timeout: Math.min(config.navigationTimeoutMs, 8000) }).catch(() => {});
-      await clickReasonCodeInPageOrFrames(popup, reasonCode, config);
-      await popup.waitForEvent("close", { timeout: 3000 }).catch(() => {});
-      await waitForAdjustmentReason(page, rowIndex, reasonCode, config);
-      await page.waitForTimeout(250).catch(() => {});
-      return;
-    } finally {
-      await closeOwnedPage(popup, page);
-    }
-  }
-
-  await clickReasonCodeInPageOrFrames(page, reasonCode, config);
-  await waitForAdjustmentReason(page, rowIndex, reasonCode, config);
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    if (!await isReasonCatalogModalVisible(page)) {
-      break;
-    }
-    await closeReasonCatalogModalIfPresent(page, config);
-    await page.waitForTimeout(200).catch(() => {});
-  }
-  await page.waitForTimeout(250).catch(() => {});
-}
-
-async function clickReasonCodeInPageOrFrames(page, reasonCode, config) {
-  const reasonSelector = `a[onclick*="setReason('${reasonCode}'"]`;
-  const pageReasonLink = page.locator(reasonSelector).first();
-  if (await isLocatorVisible(pageReasonLink, Math.min(config.navigationTimeoutMs, 5000))) {
-    await pageReasonLink.click({ timeout: Math.min(config.navigationTimeoutMs, 5000) });
-    return true;
-  }
-
-  for (const frame of page.frames()) {
-    const frameReasonLink = frame.locator(reasonSelector).first();
-    if (await isLocatorVisible(frameReasonLink, 1000)) {
-      await frameReasonLink.click({ timeout: Math.min(config.navigationTimeoutMs, 5000) });
-      return true;
-    }
-  }
-
-  throw new Error(`ReasonCatalog option ${reasonCode} was not found.`);
-}
-
-async function waitForAdjustmentReason(page, rowIndex, reasonCode, config) {
-  await page.waitForFunction(
-    ({ index, code }) => {
-      const input = document.querySelector(`input[name="CommercialInvoice_adjustment__${index}_reason_code"]`);
-      return String(input?.value || "").trim() === code;
-    },
-    { index: rowIndex, code: reasonCode },
-    { timeout: Math.min(config.navigationTimeoutMs, 5000) },
-  );
-}
-
-async function closeReasonCatalogModalIfPresent(page, config) {
-  if (!await isReasonCatalogModalVisible(page)) {
-    return false;
-  }
-
-  const modalRoot = page.locator("div, section, dialog").filter({ hasText: /Adjustment Reason/i }).last();
-  const closeCandidates = [
-    modalRoot.getByRole("button", { name: /^Close$/ }).last(),
-    modalRoot.locator("button").filter({ hasText: /^Close$/ }).last(),
-    modalRoot.locator("a").filter({ hasText: /^Close$/ }).last(),
-    modalRoot.locator('[aria-label="Close"], [title="Close"]').first(),
-    modalRoot.locator("text=\u00d7").first(),
-  ];
-
-  for (const candidate of closeCandidates) {
-    if (await isLocatorVisible(candidate, 500)) {
-      await candidate.click({ timeout: Math.min(config.navigationTimeoutMs, 3000) }).catch(() => {});
-      if (await waitForReasonCatalogModalClosed(page)) {
-        return true;
-      }
-    }
-  }
-
-  await page.keyboard.press("Escape").catch(() => {});
-  if (await waitForReasonCatalogModalClosed(page)) {
-    return true;
-  }
-
-  await page.evaluate(() => {
-    for (const element of Array.from(document.querySelectorAll("button, a, span, div"))) {
-      if (/^(\u00d7|Close)$/i.test(String(element.textContent || "").trim())) {
-        element.click();
-        break;
-      }
-    }
-  }).catch(() => {});
-  return waitForReasonCatalogModalClosed(page);
-}
-
-async function isReasonCatalogModalVisible(page) {
-  return page.locator("text=Adjustment Reason").first().isVisible({ timeout: 500 }).catch(() => false);
-}
-
-async function waitForReasonCatalogModalClosed(page) {
-  try {
-    await page.locator("text=Adjustment Reason").first().waitFor({ state: "hidden", timeout: 2500 });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function readAdjustmentReason(page, rowIndex) {
-  return page.evaluate((index) => {
-    const code = document.querySelector(`input[name="CommercialInvoice_adjustment__${index}_reason_code"]`)?.value || "";
-    const description = document.querySelector(`input[name="CommercialInvoice_adjustment__${index}_reason_description"]`)?.value || "";
-    return {
-      code: code.trim(),
-      description: description.trim(),
-    };
-  }, rowIndex).catch(() => ({
-    code: "",
-    description: "",
-  }));
 }
 
 function createSkippedBuildAdjustmentResult(skippedReason, invoiceAdjustments = null) {
@@ -1979,8 +1836,16 @@ function createSkippedBuildAdjustmentResult(skippedReason, invoiceAdjustments = 
 
 function isNoChargeInvoiceAdjustment(invoiceAdjustments) {
   return Boolean(invoiceAdjustments?.noCharge || invoiceAdjustments?.skipBuild)
+    && !invoiceAdjustments?.hasZaddPlusOtherCostAmount
+    && !invoiceAdjustments?.hasZdocAmount
     && !invoiceAdjustments?.hasZeqsAmount
-    && !String(invoiceAdjustments?.zeqsInputValue || invoiceAdjustments?.upchargeInputValue || "").trim();
+    && !String(
+      invoiceAdjustments?.zaddPlusOtherCostInputValue
+      || invoiceAdjustments?.zdocInputValue
+      || invoiceAdjustments?.zeqsInputValue
+      || invoiceAdjustments?.upchargeInputValue
+      || "",
+    ).trim();
 }
 
 async function openPreviewStep(page, config, log, runId, invoiceNumber) {

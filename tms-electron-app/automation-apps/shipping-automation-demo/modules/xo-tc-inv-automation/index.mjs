@@ -53,7 +53,10 @@ export function createXoTcInvAutomation(deps) {
       previewPdfDownloadRootDirectory,
       previewPdfDownloadDirectory,
       chargeCode: firstInvoiceAdjustments?.chargeCode || (firstInvoiceAdjustments?.noCharge ? "" : "ZEQS"),
+      chargeCodes: firstInvoiceAdjustments?.chargeCodes || [],
       noCharge: Boolean(firstInvoiceAdjustments?.noCharge),
+      zaddPlusOtherCost: firstInvoiceAdjustments?.zaddPlusOtherCostInputValue || "",
+      zdoc: firstInvoiceAdjustments?.zdocInputValue || "",
       zeqs: firstInvoiceAdjustments?.zeqsInputValue || "",
       totalInvoiceCount: workbook.invoiceNumbers.length,
       totalRowCount: workbook.rows.length,
@@ -104,8 +107,15 @@ export function createXoTcInvAutomation(deps) {
         failedInvoiceCount: result.failedInvoiceCount,
         failedInvoiceNumbers: result.failedInvoiceNumbers,
         hasInvoiceFailures: result.hasInvoiceFailures,
-        chargeCode: result.buildAdjustmentResult?.zeqs?.reason?.code || firstInvoiceAdjustments?.chargeCode || (firstInvoiceAdjustments?.noCharge ? "" : "ZEQS"),
+        chargeCode: result.buildAdjustmentResult?.zadd?.reason?.code
+          || result.buildAdjustmentResult?.zdoc?.reason?.code
+          || result.buildAdjustmentResult?.zeqs?.reason?.code
+          || firstInvoiceAdjustments?.chargeCode
+          || (firstInvoiceAdjustments?.noCharge ? "" : "ZEQS"),
+        chargeCodes: firstInvoiceAdjustments?.chargeCodes || [],
         noCharge: Boolean(result.buildAdjustmentResult?.noCharge || firstInvoiceAdjustments?.noCharge),
+        zaddPlusOtherCost: result.buildAdjustmentResult?.zadd?.actualAmount || firstInvoiceAdjustments?.zaddPlusOtherCostInputValue || "",
+        zdoc: result.buildAdjustmentResult?.zdoc?.actualAmount || firstInvoiceAdjustments?.zdocInputValue || "",
         zeqs: result.buildAdjustmentResult?.zeqs?.actualAmount || firstInvoiceAdjustments?.zeqsInputValue || "",
         searchedInvoiceNumber: result.searchedInvoiceNumber,
         totalInvoiceCount: workbook.invoiceNumbers.length,

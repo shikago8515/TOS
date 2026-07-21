@@ -11,15 +11,15 @@
 
 - `网页流程自动化（TC INV板块）`
 - 业务归属：Jessica / Shipping
-- XO SOR 数据驱动 Infor Nexus Invoice 的交期、ZEQS 费用、Preview、Validate 和 PDF 下载。
+- XO SOR 数据驱动 Infor Nexus Invoice 的交期、ZADD/ZDOC/ZEQS 费用、Preview、Validate 和 PDF 下载。
 
 ## 当前实现
 
 1. 接收前端上传的 XO TC INV Excel，优先读取 `SOR` Sheet，否则自动寻找表头。
-2. 识别 Invoice、Charge Code、Amount、PODD 和 PO；按 Invoice 聚合，同一 Invoice 只累计 ZEQS 金额。
+2. 识别 Invoice、Charge Code、Amount、PODD 和 PO；按 Invoice 分别聚合 ZADD、ZDOC、ZEQS 金额。
 3. 复用 Shipping 执行器的 Infor Nexus 登录逻辑，进入 Invoices 后逐票搜索并打开精确 Invoice。
 4. 按 PODD 填写 Cargo handover/FCR date 并回读验证。
-5. 有 ZEQS 时进入 Build、选择 Charge/Fee 和 ZEQS Reason、填写合计金额；无 ZEQS 时走 no-charge/skip-build 分支。
+5. 有费用时进入 Build，按页面当前可见的 Adjustment 行打开 Reason Catalog，选择 ZADD、ZDOC 或 ZEQS，再填写并回读各自合计金额；三类费用均为空时才走 no-charge/skip-build 分支。
 6. 打开 Preview 并点击 Validate；启用下载时监听 download、popup 和 response，并用 viewer/embed/fetch 作为 PDF 后备来源。
 7. PDF 下载处理结束后只读检查页面是否出现 Approve。该状态只用于结果 Excel，不点击 Approve，也不参与既有流程成败判断。
 8. 返回 Invoices 处理下一票；单票失败会记录失败信息并继续批次。
@@ -35,7 +35,7 @@
 ## 文件职责
 
 - `index.mjs`：模块入口、路由声明、请求解析和执行器依赖装配。
-- `workbook.mjs`：SOR/表头发现、Invoice/PODD/PO/ZEQS 解析和按 Invoice 聚合。
+- `workbook.mjs`：SOR/表头发现、Invoice/PODD/PO/ZADD/ZDOC/ZEQS 解析和按 Invoice 聚合。
 - `workflow.mjs`：Infor Nexus 登录、逐票查询、交期与费用录入、Preview/Validate、PDF 下载和 Approve 状态读取。
 - `artifacts.mjs`：写入执行结果 JSON、三列结果 Excel、状态样式和失败行统计。
 - `errors.mjs`：XO TC INV 业务错误说明。

@@ -2,15 +2,83 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  assertRequestedTcInvAdjustmentsApplied,
   createTcInvInvoiceWorkQueue,
   detectTransientTcInvInvoiceFailure,
   readPreviewApproveAction,
   requeueTransientTcInvInvoice,
   resolveTcInvPdfInvoiceNumber,
   resolveTcInvTransientRetryPolicy,
+  runWithTcInvAdjustmentCatalogLock,
   runConcurrentTcInvInvoiceQueue,
   takeNextTcInvInvoiceWorkItem,
 } from "./workflow.mjs";
+
+test("requires every requested XO charge type to be selected and read back before Preview", () => {
+  const adjustments = {
+    hasZaddPlusOtherCostAmount: true,
+    zaddPlusOtherCostInputValue: "25.50",
+    hasZdocAmount: true,
+    zdocInputValue: "100.00",
+    hasZeqsAmount: true,
+    zeqsInputValue: "300.25",
+  };
+  const buildResult = {
+    zadd: {
+      actualAmount: "25.5",
+      chargeSelected: true,
+      reason: { code: "ZADD" },
+      selectedLabel: "Charge",
+      selectedValue: "Fee",
+    },
+    zdoc: {
+      actualAmount: "100",
+      chargeSelected: true,
+      reason: { code: "ZDOC" },
+      selectedLabel: "Charge",
+      selectedValue: "Fee",
+    },
+    zeqs: {
+      actualAmount: "300.250",
+      chargeSelected: true,
+      reason: { code: "ZEQS" },
+      selectedLabel: "Charge",
+      selectedValue: "Fee",
+    },
+  };
+
+  assert.equal(assertRequestedTcInvAdjustmentsApplied(adjustments, buildResult), buildResult);
+  assert.throws(
+    () => assertRequestedTcInvAdjustmentsApplied(adjustments, { ...buildResult, zdoc: null }),
+    /ZDOC.*was not applied/,
+  );
+  assert.throws(
+    () => assertRequestedTcInvAdjustmentsApplied(adjustments, {
+      ...buildResult,
+      zadd: { ...buildResult.zadd, actualAmount: "" },
+    }),
+    /ZADD.*page contains empty/,
+  );
+});
+
+test("serializes XO Reason Catalog selection across concurrent invoice workers", async () => {
+  let activeCount = 0;
+  let maxActiveCount = 0;
+  const completed = [];
+
+  await Promise.all(Array.from({ length: 6 }, (_, index) => (
+    runWithTcInvAdjustmentCatalogLock(async () => {
+      activeCount += 1;
+      maxActiveCount = Math.max(maxActiveCount, activeCount);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      completed.push(index);
+      activeCount -= 1;
+    })
+  )));
+
+  assert.equal(maxActiveCount, 1);
+  assert.equal(completed.length, 6);
+});
 
 function createLocator(visible, element = {}) {
   return {
