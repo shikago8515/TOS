@@ -160,6 +160,26 @@
     "description": "Task Center 采集同时累计虚拟滚动页面行和网络请求，并按任务 ID、Case Number 合并，使用页面真实 Task Type 修复缺失的任务定义映射；A 类 Provide Feedback、C 类 Review Sub-Ticket Resolution、D 类 Handle Request 全部进入同一请求队列和同一 Excel。D 类直接使用 BTP Ticket No 与 Request Area，不再打开或认领 My Inbox 子页面；Factory Price 仅按 Working Number / Working# 匹配 Merch。"
   },
   {
+    "recordKey": "release-v1.0.0-beta.3.67",
+    "version": "1.0.0-beta.3.67",
+    "releaseDate": "2026-07-20",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.67",
+    "description": "Release v1.0.0-beta.3.67. Channel: beta.3. Commit: 329bce9b660756299df1bb24e4718700c8445f2b. Release notes: 规范化 Jessca 发票号匹配."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.66",
+    "version": "1.0.0-beta.3.66",
+    "releaseDate": "2026-07-20",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.66",
+    "description": "Release v1.0.0-beta.3.66. Channel: beta.3. Commit: 3dfd60f0459042736390cbcb0de05bfd133b1b93. Release notes: 补齐 Jason Result Set 响应契约 schema."
+  },
+  {
     "recordKey": "shipping-v1.0.0-beta.3.66-packing-list-fast-request-retry-storage",
     "version": "1.0.0-beta.3.66",
     "releaseDate": "2026-07-15",
@@ -180,6 +200,16 @@
     "description": "结果 Excel 统一保留发票号、是否点击 Validate、是否变成 Approve 三列；状态直接读取逐票网页元素，成功显示绿色勾，未出现或读取失败显示红色叉，PDF 下载流程保持不变。"
   },
   {
+    "recordKey": "release-v1.0.0-beta.3.65",
+    "version": "1.0.0-beta.3.65",
+    "releaseDate": "2026-07-20",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.65",
+    "description": "Release v1.0.0-beta.3.65. Channel: beta.3. Commit: 57c8b31b059d8b10d89b938894ed9dfa7f336f4e. Release notes: 修复 Jessca 发票大写金额识别."
+  },
+  {
     "recordKey": "microsoft-v1.0.0-beta.3.65-ticket-owner-handle-request-recovery",
     "version": "1.0.0-beta.3.65",
     "releaseDate": "2026-07-15",
@@ -188,6 +218,26 @@
     "pagePath": "/web-automation/scenarios/ticket-owner-statistics",
     "title": "扩展 Handle Request 并增强 Task Center 恢复",
     "description": "Ticket 归属统计新增 D 类 Handle Request 字段提取，与 A/C 结果合并去重后生成同一份 Excel；遇到 SAP Task Center 临时错误页时复用登录态快速刷新和有限重试，连续失败后给出可续跑提示。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.64",
+    "version": "1.0.0-beta.3.64",
+    "releaseDate": "2026-07-20",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.64",
+    "description": "Release v1.0.0-beta.3.64. Channel: beta.3. Commit: 9d782f846cb9ef9d87298e277c4108611270c6c2. Release notes: 支持 Excel 上传 xlsm 文件."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.63",
+    "version": "1.0.0-beta.3.63",
+    "releaseDate": "2026-07-20",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.63",
+    "description": "Release v1.0.0-beta.3.63. Channel: beta.3. Commit: 3bf834565ebd3ced5e1d738b38297a3d43ae3c35. Release notes: 补齐 Sophia Tina 响应契约 schema；同步 SAP 与 TC INV 自动化修复；完善 SAP PO 决策批处理与热更新打包."
   },
   {
     "recordKey": "release-v1.0.0-beta.3.62",

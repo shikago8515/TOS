@@ -11,6 +11,20 @@ function extractUploadFieldsBlock(source: string): string {
   return match?.[0] ?? ''
 }
 
+function extractUploadFieldBlock(uploadFieldsBlock: string, fieldId: string): string {
+  const marker = `id: '${fieldId}'`
+  const startIndex = uploadFieldsBlock.indexOf(marker)
+  if (startIndex < 0) {
+    return ''
+  }
+
+  const nextFieldIndex = uploadFieldsBlock.indexOf('\n  {', startIndex + marker.length)
+  return uploadFieldsBlock.slice(
+    startIndex,
+    nextFieldIndex >= 0 ? nextFieldIndex : uploadFieldsBlock.length,
+  )
+}
+
 describe('JesscaPage source', () => {
   it('uses the invoice compare title without the Jessica prefix', () => {
     const pageSource = readPageSource()
@@ -29,5 +43,20 @@ describe('JesscaPage source', () => {
     expect(uploadFieldsBlock).toContain("label: 'TC INV PDF（可多选）'")
     expect(uploadFieldsBlock).not.toContain('Packing List PDF')
     expect(uploadFieldsBlock).not.toContain('hint:')
+  })
+
+  it('allows xlsm workbooks for invoice and reference uploads while keeping TC INV as PDF', () => {
+    const uploadFieldsBlock = extractUploadFieldsBlock(readPageSource())
+
+    const invoiceFieldBlock = extractUploadFieldBlock(uploadFieldsBlock, 'invoice')
+    const referenceFieldBlock = extractUploadFieldBlock(uploadFieldsBlock, 'reference')
+    const tcInvoiceFieldBlock = extractUploadFieldBlock(uploadFieldsBlock, 'tc-invoice')
+
+    expect(invoiceFieldBlock).toContain("accept: '.xls,.xlsx,.xlsm'")
+    expect(invoiceFieldBlock).toContain("acceptLabel: '支持 .xls / .xlsx / .xlsm'")
+    expect(referenceFieldBlock).toContain("accept: '.xls,.xlsx,.xlsm'")
+    expect(referenceFieldBlock).toContain("acceptLabel: '支持 .xls / .xlsx / .xlsm'")
+    expect(tcInvoiceFieldBlock).toContain("accept: '.pdf'")
+    expect(tcInvoiceFieldBlock).toContain("acceptLabel: '支持 .pdf'")
   })
 })

@@ -1,3 +1,30 @@
+## [1.0.0-beta.3.67](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.66...v1.0.0-beta.3.67) (2026-07-20)
+
+### Bug Fixes
+
+* 规范化 Jessca 发票号匹配 ([eb37598](http://172.16.48.208:3001/luenthai-ai/TOS/commit/eb37598ab680e965401031b423c793b31cfd8067))
+
+## [1.0.0-beta.3.66](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.65...v1.0.0-beta.3.66) (2026-07-20)
+
+## [1.0.0-beta.3.65](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.64...v1.0.0-beta.3.65) (2026-07-20)
+
+### Bug Fixes
+
+* 修复 Jessca 发票大写金额识别 ([57c8b31](http://172.16.48.208:3001/luenthai-ai/TOS/commit/57c8b31b059d8b10d89b938894ed9dfa7f336f4e))
+
+## [1.0.0-beta.3.64](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.63...v1.0.0-beta.3.64) (2026-07-20)
+
+### Bug Fixes
+
+* 支持 Excel 上传 xlsm 文件 ([707895e](http://172.16.48.208:3001/luenthai-ai/TOS/commit/707895eb2ca07532e7d43c8e3dc11d55c303fee1))
+
+## [1.0.0-beta.3.63](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.62...v1.0.0-beta.3.63) (2026-07-20)
+
+### Bug Fixes
+
+* 同步 SAP 与 TC INV 自动化修复 ([326c55a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/326c55a444133568d90fec1b466584cfdb4a70d1))
+* 完善 SAP PO 决策批处理与热更新打包 ([0f1f613](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0f1f613448d43815e9bbbea2a703a76f36c43ee8))
+
 ## [1.0.0-beta.3.62](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.61...v1.0.0-beta.3.62) (2026-07-17)
 
 ### Bug Fixes

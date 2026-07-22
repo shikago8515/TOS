@@ -569,7 +569,9 @@ class JesscaModule:
                     "INVOICENO.",
                     "INVOICENUMBER",
                 }:
-                    invoice_number = self._find_next_non_empty_cell_text(adapter, row_idx, col_idx + 1)
+                    invoice_number = self._normalize_invoice_number(
+                        self._find_next_non_empty_cell_text(adapter, row_idx, col_idx + 1)
+                    )
                 elif not invoice_date and label == "DATE":
                     invoice_date = self._normalize_invoice_date(
                         adapter.get_cell_value(row_idx, col_idx + 1)
@@ -592,7 +594,14 @@ class JesscaModule:
             text,
             re.IGNORECASE,
         )
-        return match.group(1).strip() if match else ""
+        return self._normalize_invoice_number(match.group(1)) if match else ""
+
+    @staticmethod
+    def _normalize_invoice_number(value: Any) -> str:
+        text = JesscaModule._normalize_invoice_text(value)
+        if not text:
+            return ""
+        return text.lstrip("`'").strip()
 
     def _extract_inline_invoice_date(self, value: Any, adapter: ExcelRowAdapter) -> str:
         text = self._normalize_invoice_text(value)
@@ -642,7 +651,13 @@ class JesscaModule:
         return match.group(0).strip()
 
     def _parse_amount_words_text(self, text: str) -> Optional[Decimal]:
-        tokens = re.findall(r"[A-Z]+", str(text or "").upper().replace("-", " "))
+        corrections = {
+            "FORTEEN": "FOURTEEN",
+        }
+        tokens = [
+            corrections.get(token, token)
+            for token in re.findall(r"[A-Z]+", str(text or "").upper().replace("-", " "))
+        ]
         if not tokens:
             return None
 
@@ -687,6 +702,7 @@ class JesscaModule:
                 else:
                     whole_tokens = before_cent
 
+        whole_tokens = self._normalize_amount_whole_tokens(whole_tokens)
         whole_value = self._parse_integer_amount_words(whole_tokens)
         if whole_value is None:
             return None
@@ -698,6 +714,41 @@ class JesscaModule:
                 return None
 
         return (Decimal(whole_value) + (Decimal(cents_value) / Decimal("100"))).quantize(MONEY_QUANT)
+
+    @staticmethod
+    def _normalize_amount_whole_tokens(tokens: List[str]) -> List[str]:
+        unit_tokens = {
+            "ONE",
+            "TWO",
+            "THREE",
+            "FOUR",
+            "FIVE",
+            "SIX",
+            "SEVEN",
+            "EIGHT",
+            "NINE",
+        }
+        tens_tokens = {
+            "TWENTY",
+            "THIRTY",
+            "FORTY",
+            "FOURTY",
+            "FIFTY",
+            "SIXTY",
+            "SEVENTY",
+            "EIGHTY",
+            "NINETY",
+        }
+        # 部分 FTY 发票会把连字符十位数的个位词重复到前面，例如 TWO THIRTY-TWO THOUSAND。
+        if (
+            len(tokens) >= 4
+            and tokens[0] in unit_tokens
+            and tokens[1] in tens_tokens
+            and tokens[2] == tokens[0]
+            and tokens[3] in {"THOUSAND", "MILLION"}
+        ):
+            return tokens[1:]
+        return tokens
 
     @staticmethod
     def _parse_integer_amount_words(tokens: List[str]) -> Optional[int]:
@@ -1763,7 +1814,7 @@ class JesscaModule:
 
     @staticmethod
     def _invoice_number_key(value: Any) -> str:
-        return str(value or "").strip().upper()
+        return JesscaModule._normalize_invoice_number(value).upper()
 
     def _pop_matching_tc_group(
         self,

@@ -315,6 +315,22 @@ class JesscaModuleReferenceTableTests(unittest.TestCase):
 
         self.assertEqual(amount, Decimal("113969.60"))
 
+    def test_parse_invoice_amount_words_text_accepts_forteen_typo(self):
+        amount = self.module._parse_amount_words_text(
+            "TOTALLY SAY USD FORTEEN THOUSAND EIGHT HUNDRED SEVENTEEN "
+            "AND CENTS SIXTY ONLY"
+        )
+
+        self.assertEqual(amount, Decimal("14817.60"))
+
+    def test_parse_invoice_amount_words_text_ignores_stray_unit_before_hyphenated_tens(self):
+        amount = self.module._parse_amount_words_text(
+            "TOTALLY SAY USD TWO THIRTY-TWO THOUSAND EIGHT HUNDRED FORTY-TWO "
+            "AND CENTS TWENTY-FIVE ONLY"
+        )
+
+        self.assertEqual(amount, Decimal("32842.25"))
+
     def test_parse_invoice_amount_words_text_accepts_total_say_without_only(self):
         amount = self.module._parse_amount_words_text(
             "TOTAL SAY USD FIVE THOUSAND NINE HUNDRED AND SIXTY SEVEN CENTS FIFTY TWO"
@@ -627,6 +643,68 @@ class JesscaModuleReferenceTableTests(unittest.TestCase):
         self.assertEqual(records[0].po_number, "0902187227")
         self.assertEqual(records[0].article, "KV0625")
         self.assertEqual(records[0].style, "AF26INSPW072")
+
+    def test_invoice_number_prefix_is_normalized_before_tc_invoice_grouping(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            invoice_path = os.path.join(temp_dir, "invoice.xlsx")
+            wb = Workbook()
+            ws = wb.active
+            ws["G4"] = "INV NO.:"
+            ws["H4"] = "`10-07-26-0846"
+            ws["G7"] = "DATE:"
+            ws["H7"] = date(2026, 7, 15)
+            ws.append([" PO NO.", "STOCK NO.", "COLOR", "DESCRIPTIONS", None, "QTY(PC)", "UNIT PRICE(PC)", None, "FOB"])
+            ws.append(["MEN'S WOVEN DENIM PANT,MAIN MATERIAL: 100% COTTON"])
+            ws.append(["PO#", "0902769518", None, None, None, 183, "USD", 22.95, "USD", 4199.85])
+            ws.append(["ARTICLE NO.:", "LH3341"])
+            ws.append(["STYLE NO.:", "RC2616OM008"])
+            ws.append(["MADE IN CHINA", None, "Total", None, None, 183, None, None, "USD", 4199.85])
+            ws.append([None, None, "FREIGHT CHARGE", None, None, None, None, None, "USD", 82.35])
+            ws.append([None, None, "FINAL TOTAL", None, None, None, None, None, "USD", 4282.2])
+            wb.save(invoice_path)
+
+            invoice_records = self.module.read_invoice_records(invoice_path)
+            invoice_summary = self.module.read_invoice_summary(invoice_path, invoice_records)
+
+        self.assertEqual(invoice_records[0].invoice_number, "10-07-26-0846")
+        self.assertEqual(invoice_summary.invoice_number, "10-07-26-0846")
+
+        tc_records = [
+            TcInvoiceRecord(
+                source_file="TC Invoice 10-07-26-0846.pdf",
+                invoice_number="10-07-26-0846",
+                po_number="0902769518",
+                market_po="0307405474",
+                working_number="RC2616OM008",
+                article_number="LH3341",
+                quantity=183,
+                price=25.45,
+                total_amount=4657.35,
+                goods_description="MEN'S WOVEN DENIM PANT,MAIN MATERIAL: 100% COTTON",
+            )
+        ]
+        tc_summaries = [
+            TcInvoiceSummary(
+                source_file="TC Invoice 10-07-26-0846.pdf",
+                invoice_number="10-07-26-0846",
+                total_quantity=183,
+                total_po_net_amount=4660.91,
+                additional_charge=82.35,
+                total_vat=0,
+                invoice_total=4743.26,
+            )
+        ]
+
+        detail_rows = self.module.build_tc_invoice_comparison(invoice_records, tc_records)
+        summary_rows = self.module.build_tc_invoice_summary_comparison([invoice_summary], tc_summaries)
+
+        self.assertEqual(len(detail_rows), 1)
+        self.assertEqual(detail_rows[0].status, "一致")
+        self.assertEqual(detail_rows[0].issue_detail, "")
+        self.assertEqual(len(summary_rows), 1)
+        self.assertEqual(summary_rows[0].status, "需核对")
+        self.assertIn("Total Amount", summary_rows[0].issue_detail)
+        self.assertIn("Final Total", summary_rows[0].issue_detail)
 
     def test_parse_tc_invoice_pages_extracts_rows_and_goods_descriptions(self):
         pages = [

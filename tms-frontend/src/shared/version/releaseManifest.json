@@ -1,28 +1,26 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.62",
-  "tag": "v1.0.0-beta.3.62",
-  "gitSha": "55f10fce7adbcd7ded7236106a18e6bf33b868d5",
-  "releaseDate": "2026-07-17",
+  "version": "1.0.0-beta.3.67",
+  "tag": "v1.0.0-beta.3.67",
+  "gitSha": "329bce9b660756299df1bb24e4718700c8445f2b",
+  "releaseDate": "2026-07-20",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.62",
-    "date": "2026-07-17",
-    "noticeId": "2026-07-17-v1.0.0-beta.3.62",
+    "version": "1.0.0-beta.3.67",
+    "date": "2026-07-20",
+    "noticeId": "2026-07-20-v1.0.0-beta.3.67",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "去重版本更新默认记录",
-      "兼容内销对账英文表头",
-      "统一 Microsoft SAP 源码小助手 3.79"
+      "规范化 Jessca 发票号匹配"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.62",
-    "version": "1.0.0-beta.3.62",
-    "releaseDate": "2026-07-17",
+    "noticeId": "v1.0.0-beta.3.67",
+    "version": "1.0.0-beta.3.67",
+    "releaseDate": "2026-07-20",
     "showPopup": false,
     "level": "maintenance",
     "title": "本次更新内容",
@@ -31,9 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "去重版本更新默认记录",
-          "兼容内销对账英文表头",
-          "统一 Microsoft SAP 源码小助手 3.79"
+          "规范化 Jessca 发票号匹配"
         ]
       }
     ]
