@@ -1177,6 +1177,56 @@ const staticTextTranslations: Record<string, string> = {
   '上传 Excel 后按 PO 号查询箱单并发起下载，保存到指定本机目录。':
     'Upload Excel, search packing lists by PO number, start the download, and save files to the selected local folder.',
   'Dispatch 自动化': 'Dispatch Automation',
+  'Excel Dispatch 批量审批': 'Batch Dispatch approval from Excel',
+  '上传 Excel 后按 PO 查询 Dispatch，进入 Preview 并依次点击 Validate、Approve，最终输出处理结果 Excel。':
+    'Upload Excel, find Dispatch records by PO, open Preview, click Validate and Approve, and export the results to Excel.',
+  '批量处理 Dispatch': 'Batch Process Dispatches',
+  '上传 Excel 后按 PO 查询 Dispatch，进入 Preview 并依次点击 Validate、Approve。':
+    'Upload Excel, find Dispatch records by PO, open Preview, and click Validate and Approve in sequence.',
+  '请包含 PO NUMBER 和 inv number 列；PODD DATE 可保留但本流程不会修改内容':
+    'Include PO NUMBER and inv number columns. PODD DATE may remain, but this workflow does not edit any content.',
+  '上传 Excel 并处理 Dispatch': 'Upload Excel and Process Dispatches',
+  '等待上传 Excel 并执行 Dispatch 自动化。': 'Waiting for an Excel upload to run Dispatch automation.',
+  '处理结果 Excel': 'Result Excel',
+  '处理失败单号': 'Failed Dispatch Records',
+  '读取 PO NUMBER 和 inv number，按单号组织待处理清单。':
+    'Read PO NUMBER and inv number and group the processing list by record number.',
+  '进入 Dispatches': 'Open Dispatches',
+  '登录主页后选择 Dispatches，并按 PO 逐个搜索。':
+    'After login, select Dispatches from the home page and search each PO.',
+  'Preview 与审批': 'Preview and Approval',
+  '找到单据后不修改内容，直接进入 Preview，点击 Validate 和 Approve。':
+    'After finding a record, make no edits; open Preview and click Validate and Approve.',
+  '记录每个单号是否点击 Validate、Approve；未搜到的状态保持空白。':
+    'Record whether Validate and Approve were clicked for each record; leave both cells blank when no result is found.',
+  'Excel 已选择，等待执行 Dispatch 自动化。': 'Excel selected. Waiting to run Dispatch automation.',
+  '请先上传 Excel 文件，文件需包含 PO NUMBER 和 inv number 列。':
+    'Upload an Excel file containing PO NUMBER and inv number columns.',
+  '正在上传 Excel，并准备进入 Dispatches 搜索单据...':
+    'Uploading Excel and preparing to search records in Dispatches...',
+  'Dispatch 处理完成。': 'Dispatch processing completed.',
+  '执行器仍在处理 Dispatch 单据，请勿重复启动。':
+    'The executor is still processing Dispatch records. Do not start it again.',
+  '后台 Dispatch 任务已结束，请查看执行记录或重新开始。':
+    'The background Dispatch task has ended. Review the run history or start again.',
+  'Dispatch 自动化模板未上传，请先在 Excel 模板中心上传。':
+    'The Dispatch automation template has not been uploaded. Upload it in the Excel Template Center first.',
+  '没有可继续的 Dispatch 自动化批次。': 'There is no resumable Dispatch automation batch.',
+  '请先选择 Dispatch 自动化 Excel。': 'Select a Dispatch automation Excel file first.',
+  'Dispatch 自动化处理完成。': 'Dispatch automation completed.',
+  'Dispatch 自动化部分完成，可通过断点续跑继续失败单据。':
+    'Dispatch automation partially completed. Resume the batch to retry failed records.',
+  'Dispatch 自动化执行失败。': 'Dispatch automation failed.',
+  '已处理': 'Processed',
+  '下载全部文件': 'Download All Files',
+  '批次完成后，结果 Excel 和 JSON 会自动归档到这里。':
+    'After the batch finishes, the result Excel and JSON files are archived here.',
+  'Dispatch 单据状态': 'Dispatch Record Status',
+  '已处理、失败和待继续一眼可见': 'See processed, failed, and pending records at a glance',
+  '选择任意批次继续处理，不限最近一次。': 'Select any batch to continue processing, not only the latest one.',
+  '执行一次 Dispatch 自动化后，这里会显示可继续和可查看的批次。':
+    'After running Dispatch automation, resumable and viewable batches appear here.',
+  '当前批次没有可继续的 Dispatch 单据。': 'This batch has no Dispatch records left to resume.',
   样品: 'Sample',
   '样品自动化': 'Sample Automation',
   'Infor Nexus 样品自动化': 'Infor Nexus Sample Automation',

@@ -28,8 +28,8 @@ class DispatchPackingListAttemptPayload(BaseModel):
 
 class DispatchPackingListCheckpointFilePayload(BaseModel):
     fileName: str
-    fileRole: str = "packing_list_pdf"
-    contentType: str = "application/pdf"
+    fileRole: str = "result_file"
+    contentType: str = "application/octet-stream"
     contentBase64: str
 
 
@@ -48,7 +48,7 @@ class DispatchPackingListCheckpointPayload(BaseModel):
 class DispatchPackingListInterruptPayload(BaseModel):
     runId: str = ""
     attemptId: str = ""
-    message: str = "当前 Dispatch 箱单批次已中断，可从断点继续。"
+    message: str = "当前 Dispatch 自动化批次已中断，可从断点继续。"
 
 
 def safe_json(value: Any) -> Any:
@@ -131,11 +131,18 @@ def attempt_payload(row: dict[str, Any] | None) -> dict[str, Any] | None:
 def checkpoint_counts(checkpoint: dict[str, Any]) -> dict[str, int]:
     items = [item for item in checkpoint.get("items") or [] if isinstance(item, dict)]
     result = checkpoint.get("result") if isinstance(checkpoint.get("result"), dict) else {}
-    total = int(result.get("totalPackingListCount") or result.get("totalGroupCount") or checkpoint.get("totalCount") or len(items) or 0)
+    total = int(
+        result.get("totalDispatchCount")
+        or result.get("totalPackingListCount")
+        or result.get("totalGroupCount")
+        or checkpoint.get("totalCount")
+        or len(items)
+        or 0
+    )
     completed = sum(1 for item in items if str(item.get("status") or "").lower() == "success")
     failed = sum(1 for item in items if str(item.get("status") or "").lower() in {"failed", "error"})
-    completed = completed or int(result.get("downloadedPackingListCount") or 0)
-    failed = failed or int(result.get("failedPackingListCount") or 0)
+    completed = completed or int(result.get("completedDispatchCount") or result.get("downloadedPackingListCount") or 0)
+    failed = failed or int(result.get("failedDispatchCount") or result.get("failedPackingListCount") or 0)
     return {"total": total, "completed": completed, "failed": failed, "pending": max(0, total - completed - failed)}
 
 
@@ -183,6 +190,9 @@ def merge_checkpoint(existing: dict[str, Any], payload: DispatchPackingListCheck
                 items[number]["storedFiles"] = file_payloads
     if isinstance(payload.result, dict):
         checkpoint["result"] = payload.result
+    file_payloads = [stored_file_payload(row) for row in stored_files]
+    if file_payloads:
+        checkpoint["storedFiles"] = _merge_stored_files(checkpoint.get("storedFiles"), file_payloads)
     checkpoint["items"] = list(items.values())
     checkpoint["groupResults"] = list(groups.values())
     counts = checkpoint_counts(checkpoint)
@@ -201,8 +211,8 @@ def store_checkpoint_file(batch_row: dict[str, Any], payload: DispatchPackingLis
         content = base64.b64decode(file_payload.contentBase64, validate=True)
     except (binascii.Error, ValueError) as exc:
         raise HTTPException(status_code=400, detail="Invalid base64 checkpoint file content.") from exc
-    filename = sanitize_object_segment(file_payload.fileName or "dispatch-packing-list.pdf")
-    file_role = sanitize_object_segment(file_payload.fileRole or "packing_list_pdf").replace("-", "_")
+    filename = sanitize_object_segment(file_payload.fileName or "dispatch-result.bin")
+    file_role = sanitize_object_segment(file_payload.fileRole or "result_file").replace("-", "_")
     bucket = batch_row.get("bucket") or get_minio_bucket(BUCKET_KEY)
     object_prefix = str(batch_row.get("object_prefix") or f"{OBJECT_ROOT}/{date_folder()}/{batch_row['batch_id']}")
     attempt_id = sanitize_object_segment(payload.attemptId or "attempt")
@@ -235,7 +245,7 @@ def stored_file_payload(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def attachment_header(filename: str) -> str:
-    fallback = filename.encode("ascii", errors="ignore").decode("ascii").strip() or "dispatch-packing-list.xlsx"
+    fallback = filename.encode("ascii", errors="ignore").decode("ascii").strip() or "dispatch-result.xlsx"
     return f'attachment; filename="{fallback}"; filename*=UTF-8\'\'{quote(filename, safe="")}'
 
 
@@ -249,3 +259,21 @@ def _merge_by_key(existing: Any, incoming: Any, *keys: str) -> dict[str, dict[st
             if key:
                 merged[key] = {**merged.get(key, {}), **source}
     return merged
+
+
+def _merge_stored_files(existing: Any, incoming: Any) -> list[dict[str, Any]]:
+    merged: dict[str, dict[str, Any]] = {}
+    for collection in (existing or [], incoming or []):
+        for source in collection if isinstance(collection, list) else []:
+            if not isinstance(source, dict):
+                continue
+            key = str(
+                source.get("id")
+                or source.get("downloadPath")
+                or source.get("objectKey")
+                or source.get("originalFilename")
+                or ""
+            ).strip()
+            if key:
+                merged[key] = {**merged.get(key, {}), **source}
+    return list(merged.values())

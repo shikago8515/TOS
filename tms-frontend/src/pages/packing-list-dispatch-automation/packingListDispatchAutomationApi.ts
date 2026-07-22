@@ -24,7 +24,7 @@ export async function createPackingListDispatchBatch(input: {
     formData,
     backendTarget: 'local',
   })
-  if (!payload.batch) throw new Error('Dispatch 箱单批次已创建，但后端未返回批次记录。')
+  if (!payload.batch) throw new Error('Dispatch 自动化批次已创建，但后端未返回批次记录。')
   return payload.batch
 }
 
@@ -62,7 +62,7 @@ export async function createPackingListDispatchAttempt(
     body: { runId: input.runId || '', mode: input.mode || 'continue' },
     backendTarget: 'local',
   })
-  if (!payload.attempt) throw new Error('Dispatch 箱单续跑 attempt 创建失败。')
+  if (!payload.attempt) throw new Error('Dispatch 自动化续跑 attempt 创建失败。')
   return payload.attempt
 }
 
@@ -87,10 +87,10 @@ export async function downloadPackingListDispatchSourceAsBase64(
   batch: PackingListBatchRecord,
 ): Promise<{ fileName: string; fileBase64: string }> {
   const downloadPath = batch.sourceFile?.downloadPath
-  if (!downloadPath) throw new Error('该 Dispatch 箱单批次没有源 Excel，无法继续。')
+  if (!downloadPath) throw new Error('该 Dispatch 自动化批次没有源 Excel，无法继续。')
   const blob = await requestBackendBlob(downloadPath, 'local')
   return {
-    fileName: batch.sourceFile?.originalFilename || batch.sourceFileName || 'dispatch-packing-list.xlsx',
+    fileName: batch.sourceFile?.originalFilename || batch.sourceFileName || 'dispatch-automation.xlsx',
     fileBase64: await blobToBase64(blob),
   }
 }
@@ -102,7 +102,7 @@ function blobToBase64(blob: Blob): Promise<string> {
       const result = String(reader.result || '')
       resolve(result.includes(',') ? result.split(',').pop() || '' : result)
     }
-    reader.onerror = () => reject(reader.error || new Error('读取 Dispatch 箱单源 Excel 失败。'))
+    reader.onerror = () => reject(reader.error || new Error('读取 Dispatch 自动化源 Excel 失败。'))
     reader.readAsDataURL(blob)
   })
 }

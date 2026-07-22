@@ -159,14 +159,14 @@ export const webAutomationEntries: WebAutomationEntry[] = [
   {
     id: 'packing-list-dispatch-automation',
     title: 'Dispatch 自动化',
-    subtitle: 'Excel 箱单批量下载',
-    description: '复制 Packing List 下载链路的独立占位模块，后续补充 Dispatch 业务逻辑。',
+    subtitle: 'Excel Dispatch 批量审批',
+    description: '上传 Excel 后按 PO 查询 Dispatch，进入 Preview 并依次点击 Validate、Approve，最终输出处理结果 Excel。',
     appId: 'dispatch-automation',
     executorBaseUrl: buildAutomationProxyBaseUrl('dispatch-automation'),
     localExecutorToken: 'local-dispatch-automation-3b34a1f7d8c24e2f91a66d0b5ce74f12',
     webhookUrl: 'https://network.infornexus.com',
     routePath: '/web-automation/scenarios/packing-list-dispatch-automation',
-    tags: ['Dispatch', 'Packing List', 'InforNexus'],
+    tags: ['Dispatch', 'Validate', 'Approve', 'InforNexus'],
     status: 'online',
   },
   {

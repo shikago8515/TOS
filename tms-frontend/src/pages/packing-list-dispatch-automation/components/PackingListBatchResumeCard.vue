@@ -30,7 +30,7 @@
       <div class="plr-stat-grid">
         <span>
           <b>{{ counts.completed }}</b>
-          {{ text('已下载') }}
+          {{ text('已处理') }}
         </span>
         <span>
           <b>{{ counts.failed }}</b>
@@ -98,7 +98,7 @@
               <span>{{ batchStatusText }} · {{ batchSummary }}</span>
             </div>
             <div class="plr-batch-modal__stats">
-              <span><b>{{ counts.completed }}</b>{{ text('已下载') }}</span>
+              <span><b>{{ counts.completed }}</b>{{ text('已处理') }}</span>
               <span><b>{{ counts.failed }}</b>{{ text('失败') }}</span>
               <span><b>{{ counts.pending }}</b>{{ text('待继续') }}</span>
             </div>
@@ -107,7 +107,7 @@
           <div class="plr-batch-modal__toolbar">
             <button class="plr-toolbar-btn plr-toolbar-btn--primary" type="button" :disabled="!downloadFiles.length || downloading" @click="downloadAllFiles">
               <AppIcon :name="downloading ? 'loader' : 'download'" :class="{ 'plr-spin': downloading }" />
-              {{ text('全量下载') }}
+              {{ text('下载全部文件') }}
             </button>
             <button class="plr-toolbar-btn" type="button" :disabled="refreshing" @click="emit('refresh')">
               <AppIcon name="refresh-cw" :class="{ 'plr-spin': refreshing }" />
@@ -118,16 +118,16 @@
           <div v-if="!downloadFiles.length" class="plr-batch-modal__empty">
             <AppIcon name="info" />
             <strong>{{ text('当前批次暂无可下载文件') }}</strong>
-            <p>{{ text('每完成一个箱单，文件会自动归档到这里。') }}</p>
+            <p>{{ text('批次完成后，结果 Excel 和 JSON 会自动归档到这里。') }}</p>
           </div>
 
           <div v-else class="plr-batch-modal__content">
             <div v-if="checkpointItems.length" class="plr-modal-section">
               <div class="plr-modal-section__head">
-                <strong>{{ text('箱单状态') }}</strong>
-                <small>{{ text('已下载、失败和待继续一眼可见') }}</small>
+                <strong>{{ text('Dispatch 单据状态') }}</strong>
+                <small>{{ text('已处理、失败和待继续一眼可见') }}</small>
               </div>
-              <div class="plr-checkpoints" :aria-label="text('箱单状态')">
+              <div class="plr-checkpoints" :aria-label="text('Dispatch 单据状态')">
                 <span v-for="item in checkpointItems" :key="item.no" :class="`plr-checkpoint plr-checkpoint--${item.status || 'pending'}`">
                   <b>{{ item.no || '-' }}</b>
                   <small>{{ formatCheckpointStatus(item.status) }}</small>
@@ -168,7 +168,7 @@
               <span><AppIcon name="layers" /></span>
               <div>
                 <h3>{{ text('历史批次') }}</h3>
-                <p>{{ text('选择任意批次继续下载，不限最近一次。') }}</p>
+                <p>{{ text('选择任意批次继续处理，不限最近一次。') }}</p>
               </div>
             </div>
             <button class="plr-batch-modal__close" type="button" :aria-label="text('关闭')" @click="closeHistoryModal">
@@ -186,7 +186,7 @@
           <div v-if="!batches.length && !historyLoading" class="plr-batch-modal__empty">
             <AppIcon name="info" />
             <strong>{{ text('暂无历史批次') }}</strong>
-            <p>{{ text('执行一次自动下载后，这里会显示可继续和可查看的批次。') }}</p>
+            <p>{{ text('执行一次 Dispatch 自动化后，这里会显示可继续和可查看的批次。') }}</p>
           </div>
 
           <div v-else class="plr-history-list">
@@ -324,7 +324,7 @@ const resumeDisabledHint = computed(() => {
   if (canResume.value) return ''
   if (isActuallyRunningBatch.value) return text('当前批次正在执行，停止后才可以继续未完成。')
   if (!props.batch?.resumable) return text('当前批次已完成，不需要续跑。')
-  return text('当前批次没有可继续的箱单。')
+  return text('当前批次没有可继续的 Dispatch 单据。')
 })
 const retryDisabledHint = computed(() => {
   if (canRetryFailed.value) return ''
@@ -427,6 +427,11 @@ function collectBatchDownloadFiles(batch: PackingListBatchRecord | null): BatchD
     }, { label: text('源 Excel'), source: true })
   }
 
+  const resultFiles = Array.isArray(batch.checkpoint?.storedFiles) ? batch.checkpoint.storedFiles : []
+  for (const file of resultFiles) {
+    pushFile(file, { label: formatStoredFileRole(file.fileRole) })
+  }
+
   const items = Array.isArray(batch.checkpoint?.items) ? batch.checkpoint.items : []
   for (const item of items) {
     const itemNo = String(item.no || '').trim()
@@ -441,7 +446,6 @@ function collectBatchDownloadFiles(batch: PackingListBatchRecord | null): BatchD
 function formatStoredFileRole(role: string | undefined): string {
   const normalized = String(role || '').toLowerCase()
   if (normalized.includes('source')) return text('源 Excel')
-  if (normalized.includes('pdf') || normalized.includes('packing')) return text('箱单 PDF')
   if (normalized.includes('json')) return text('结果 JSON')
   if (normalized.includes('excel')) return text('结果 Excel')
   return text('归档文件')
@@ -460,7 +464,7 @@ function formatBatchStatus(status: string): string {
 
 function formatCheckpointStatus(status: string): string {
   const normalized = String(status || '').toLowerCase()
-  if (normalized === 'success') return text('已下载')
+  if (normalized === 'success') return text('已处理')
   if (normalized === 'failed' || normalized === 'error') return text('失败')
   if (normalized === 'running') return text('执行中')
   if (normalized === 'interrupted') return text('已中断')

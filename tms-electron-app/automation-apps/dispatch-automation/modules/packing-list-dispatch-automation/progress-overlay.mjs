@@ -5,9 +5,9 @@ import {
 
 const IDENTITY_ID = "tos-packing-list-dispatch-automation-badge";
 const PROGRESS_ID = "tos-packing-list-dispatch-automation-progress";
-const TITLE = "TOS 自动下载箱单";
+const TITLE = "TOS Dispatch 自动化";
 
-export async function showPackingListAutomationBadge(target, message = "自动下载箱单运行中", details = {}) {
+export async function showPackingListAutomationBadge(target, message = "Dispatch 自动化运行中", details = {}) {
   const normalized = normalizePackingListProgress(message, details);
   await showBrowserIdentityBadge(target, {
     id: IDENTITY_ID,
@@ -38,36 +38,34 @@ function normalizePackingListProgress(message, details = {}) {
   const phase = String(details?.phase || "running");
   const totalCount = toCount(details?.totalCount);
   const completedCount = toCount(details?.completedCount);
-  const successCount = toCount(details?.successCount ?? details?.downloadedCount);
+  const successCount = toCount(details?.successCount ?? details?.completedCount);
   const failedCount = toCount(details?.failedCount);
   const attemptedCount = toCount(details?.attemptedCount);
   const currentNo = String(details?.no || details?.currentNo || "").trim();
   const currentPo = String(details?.poNumber || details?.currentPo || "").trim();
-  const concurrencyCount = toCount(details?.concurrencyCount ?? details?.downloadConcurrency);
   const rawActiveCount = toCount(details?.activeCount) || (currentPo ? 1 : 0);
   const isTerminal = phase === "complete" || phase === "completed" || phase === "failed" || phase === "error";
-  const activeCount = concurrencyCount > 1 && !isTerminal
-    ? Math.max(rawActiveCount, concurrencyCount)
-    : rawActiveCount;
-  const filePath = String(details?.filePath || details?.lastDownloadedFilePath || "").trim();
+  const activeCount = isTerminal ? 0 : rawActiveCount;
   const currentPoIndex = toCount(details?.currentPoIndex);
   const totalPoCount = toCount(details?.totalPoCount);
+  const validateClickedCount = toCount(details?.validateClickedCount);
+  const approveClickedCount = toCount(details?.approveClickedCount);
   const percent = Number.isFinite(Number(details?.percent))
     ? Number(details.percent)
     : estimatePackingListPercent({ phase, completedCount, totalCount });
   const meta = [];
-  if (concurrencyCount > 1) meta.push(`并发 ${concurrencyCount} 路`);
   if (currentPoIndex > 0 && totalPoCount > 0) meta.push(`PO ${currentPoIndex}/${totalPoCount}`);
-  if (filePath) meta.push(`保存 ${filePath}`);
+  if (validateClickedCount > 0) meta.push(`Validate ${validateClickedCount}`);
+  if (approveClickedCount > 0) meta.push(`Approve ${approveClickedCount}`);
   if (Array.isArray(details?.meta)) {
     meta.push(...details.meta
       .map((item) => String(item || "").trim())
-      .filter((item) => item && !/^并发\s/.test(item)));
+      .filter(Boolean));
   }
 
   return {
     phase,
-    message: String(message || "自动下载箱单运行中"),
+    message: String(message || "Dispatch 自动化运行中"),
     identityMessage: identityMessageForPhase(phase, message),
     percent,
     totalCount,
@@ -81,7 +79,6 @@ function normalizePackingListProgress(message, details = {}) {
     meta,
     identityMeta: [
       totalCount > 0 ? `${completedCount}/${totalCount}` : "",
-      concurrencyCount > 1 ? `并发 ${concurrencyCount} 路` : "",
       currentNo ? `NO ${currentNo}` : "",
       currentPo ? `PO ${currentPo}` : "",
     ].filter(Boolean),
@@ -96,14 +93,16 @@ function estimatePackingListPercent({ phase, completedCount, totalCount }) {
   }
   if (/login|home|open/i.test(phase)) return 8;
   if (/search/i.test(phase)) return 18;
-  if (/download/i.test(phase)) return 72;
+  if (/preview/i.test(phase)) return 55;
+  if (/validate/i.test(phase)) return 72;
+  if (/approve/i.test(phase)) return 88;
   return 12;
 }
 
 function identityMessageForPhase(phase, message) {
-  if (phase === "complete" || phase === "completed") return "箱单自动下载完成";
-  if (phase === "failed" || phase === "error") return "箱单自动下载异常";
-  return String(message || "自动下载箱单运行中");
+  if (phase === "complete" || phase === "completed") return "Dispatch 自动化完成";
+  if (phase === "failed" || phase === "error") return "Dispatch 自动化异常";
+  return String(message || "Dispatch 自动化运行中");
 }
 
 function toCount(value) {

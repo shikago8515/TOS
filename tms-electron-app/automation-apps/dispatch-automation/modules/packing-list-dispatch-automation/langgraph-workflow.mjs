@@ -1,17 +1,10 @@
-import {
-  resolvePackingListDownloadConcurrency,
-  runPackingListDispatchAutomationWorkflow,
-} from "./workflow.mjs";
+import { runGoodsDispatchApprovalWorkflow } from "./goods-dispatch-workflow.mjs";
 
 const GRAPH_NAME = "packing-list-dispatch-automation";
 
 export async function runPackingListDispatchAutomationLangGraphWorkflow(options) {
-  const downloadConcurrency = resolvePackingListDownloadConcurrency(options);
   const startedAt = new Date().toISOString();
-  const result = await runPackingListDispatchAutomationWorkflow({
-    ...options,
-    downloadConcurrency,
-  });
+  const result = await runGoodsDispatchApprovalWorkflow(options);
   const finishedAt = new Date().toISOString();
 
   return {
@@ -19,26 +12,25 @@ export async function runPackingListDispatchAutomationLangGraphWorkflow(options)
     langGraph: {
       enabled: true,
       graph: GRAPH_NAME,
-      mode: "concurrent-worker-pool",
+      mode: "sequential-approval",
       status: result.ok ? "success" : "partial",
-      currentNode: "process-groups-concurrently",
+      currentNode: "search-preview-validate-approve",
       startedAt,
       finishedAt,
       durationMs: Math.max(0, new Date(finishedAt).getTime() - new Date(startedAt).getTime()),
       nodeCount: 1,
       processedGroupCount: Array.isArray(result.groupResults) ? result.groupResults.length : 0,
-      downloadConcurrency,
       checkpointEnabled: Boolean(options?.checkpoint?.enabled),
       events: [{
         graph: GRAPH_NAME,
-        node: "process-groups-concurrently",
+        node: "search-preview-validate-approve",
         status: result.ok ? "success" : "partial",
-        message: result.message || `Packing list NO-batch worker pool completed with concurrency ${downloadConcurrency}.`,
+        message: result.message || "Goods Dispatch approval workflow completed.",
         detail: {
-          totalGroupCount: result.totalGroupCount || 0,
-          downloadedPackingListCount: result.downloadedPackingListCount || 0,
-          failedPackingListCount: result.failedPackingListCount || 0,
-          downloadConcurrency,
+          totalDispatchCount: result.totalDispatchCount || 0,
+          validateClickedCount: result.validateClickedCount || 0,
+          approveClickedCount: result.approveClickedCount || 0,
+          failedDispatchCount: result.failedDispatchCount || 0,
         },
         startedAt,
         finishedAt,

@@ -3,8 +3,12 @@
   "date": "2026-07-20",
   "noticeId": "2026-07-20-v1.0.0-beta.3.67",
   "showPopup": false,
-  "added": [],
-  "improved": [],
+  "added": [
+    "Dispatch 自动化支持按 Excel PO 查询单据，并依次执行 Preview、Validate 和 Approve，输出操作结果 Excel。"
+  ],
+  "improved": [
+    "移除 Dispatch 模块的 PDF 下载和本机保存目录设置，上传源文件与结果文件统一归档到 MinIO 供用户下载。"
+  ],
   "fixed": [
     "规范化 Jessca 发票号匹配"
   ],

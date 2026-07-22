@@ -15,9 +15,10 @@ test("Dispatch packing-list is a physical module copy with its own route and che
   const moduleRoot = path.join(dispatchRoot, "modules", "packing-list-dispatch-automation");
   const requiredFiles = [
     "index.mjs",
-    "workflow.mjs",
+    "request-session.mjs",
+    "goods-dispatch-workflow.mjs",
+    "artifacts.mjs",
     "workbook.mjs",
-    "download-directory.mjs",
     "progress-overlay.mjs",
     "langgraph-workflow.mjs",
   ];
@@ -25,10 +26,15 @@ test("Dispatch packing-list is a physical module copy with its own route and che
     assert.equal(fs.existsSync(path.join(moduleRoot, fileName)), true, `${fileName} must exist in the independent module`);
   }
   const indexSource = fs.readFileSync(path.join(moduleRoot, "index.mjs"), "utf8");
-  const workflowSource = fs.readFileSync(path.join(moduleRoot, "workflow.mjs"), "utf8");
+  const workflowSource = fs.readFileSync(path.join(moduleRoot, "goods-dispatch-workflow.mjs"), "utf8");
   assert.match(indexSource, /id: "packing-list-dispatch-automation"/);
   assert.match(indexSource, /\/api\/run-packing-list-dispatch-automation-file/);
   assert.match(workflowSource, /\/api\/automation\/packing-list-dispatch-automation\/batches/);
+  assert.match(workflowSource, /#navmenu__inprogressgoodsdispatch/);
+  assert.doesNotMatch(`${indexSource}\n${workflowSource}`, /\bpdf\b|downloadDirectory|PackingManifestView/i);
+  assert.equal(fs.existsSync(path.join(moduleRoot, "workflow.mjs")), false);
+  assert.equal(fs.existsSync(path.join(moduleRoot, "detail-request.mjs")), false);
+  assert.equal(fs.existsSync(path.join(moduleRoot, "download-directory.mjs")), false);
   assert.doesNotMatch(`${indexSource}\n${workflowSource}`, /modules\/packing-list-auto-download|shipping-automation-demo/);
 });
 

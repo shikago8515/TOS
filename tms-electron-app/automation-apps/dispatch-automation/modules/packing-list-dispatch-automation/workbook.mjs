@@ -62,7 +62,7 @@ export function validatePackingListWorkbookPayload(body, deps) {
   const workbookBuffer = assertWorkbookPayload(body, inputFileName);
   const xlsx = deps.xlsx;
   if (!xlsx?.read || !xlsx?.utils?.sheet_to_json) {
-    const error = new Error("自动下载箱单执行器缺少 Excel 解析能力，请确认 xlsx 依赖已注入。");
+    const error = new Error("Dispatch 自动化执行器缺少 Excel 解析能力，请确认 xlsx 依赖已注入。");
     error.statusCode = 500;
     throw error;
   }
@@ -71,14 +71,14 @@ export function validatePackingListWorkbookPayload(body, deps) {
   try {
     workbook = xlsx.read(workbookBuffer, { type: "buffer" });
   } catch (error) {
-    const parseError = new Error(`自动下载箱单 Excel 解析失败：${error.message || error}`);
+    const parseError = new Error(`Dispatch 自动化 Excel 解析失败：${error.message || error}`);
     parseError.statusCode = 400;
     throw parseError;
   }
 
   const sheetName = resolveWorksheetName(workbook, body?.sheetName);
   if (!sheetName) {
-    const error = new Error("自动下载箱单 Excel 中没有可读取的工作表。请上传包含 PO 号的 .xlsx 或 .xls 文件。");
+    const error = new Error("Dispatch 自动化 Excel 中没有可读取的工作表。请上传包含 PO NUMBER 和 inv number 的 .xlsx 或 .xls 文件。");
     error.statusCode = 400;
     throw error;
   }
@@ -90,21 +90,21 @@ export function validatePackingListWorkbookPayload(body, deps) {
   });
   const rows = normalizeRows(rawRows);
   if (rows.length === 0) {
-    const error = new Error("自动下载箱单 Excel 没有可执行的数据行。请确认文件包含 PO 号。");
+    const error = new Error("Dispatch 自动化 Excel 没有可执行的数据行。请确认文件包含 PO NUMBER 和 inv number。");
     error.statusCode = 400;
     throw error;
   }
 
   const poNumbers = collectPoNumbers(rows);
   if (poNumbers.length === 0) {
-    const error = new Error("自动下载箱单 Excel 未找到 PO No1 / PO Number 列的有效 PO 号。请确认第一行表头包含 PO No1、PO Number、PO# 或 PO号。");
+    const error = new Error("Dispatch 自动化 Excel 未找到 PO NUMBER 列的有效 PO 号。请确认第一行表头包含 PO NUMBER、PO No1、PO# 或 PO号。");
     error.statusCode = 400;
     throw error;
   }
 
   const groups = collectNoGroups(rows);
   if (groups.length === 0) {
-    const error = new Error("自动下载箱单 Excel 未找到 Invoice# 批次。请确认第一行表头包含 Invoice# 或 NO，且至少第一条 PO 行填写了批次号。");
+    const error = new Error("Dispatch 自动化 Excel 未找到 inv number。请确认第一行表头包含 inv number、Invoice# 或 NO，且至少第一条 PO 行填写了单号。");
     error.statusCode = 400;
     throw error;
   }
@@ -126,13 +126,13 @@ function assertWorkbookPayload(body, inputFileName) {
   const fileBase64 = String(body?.fileBase64 || body?.fileContentBase64 || "").trim();
 
   if (!fileBase64) {
-    const error = new Error("请上传自动下载箱单 Excel 文件。");
+    const error = new Error("请上传 Dispatch 自动化 Excel 文件。");
     error.statusCode = 400;
     throw error;
   }
 
   if (inputFileName && !/\.(xlsx|xls)$/i.test(inputFileName)) {
-    const error = new Error("自动下载箱单仅支持 .xlsx 或 .xls 文件。");
+    const error = new Error("Dispatch 自动化仅支持 .xlsx 或 .xls 文件。");
     error.statusCode = 400;
     throw error;
   }
@@ -140,7 +140,7 @@ function assertWorkbookPayload(body, inputFileName) {
   const normalizedBase64 = fileBase64.replace(/^data:.*;base64,/, "");
   const workbookBuffer = Buffer.from(normalizedBase64, "base64");
   if (!workbookBuffer.length) {
-    const error = new Error("自动下载箱单 Excel 文件内容为空，请重新上传。");
+    const error = new Error("Dispatch 自动化 Excel 文件内容为空，请重新上传。");
     error.statusCode = 400;
     throw error;
   }

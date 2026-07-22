@@ -41,14 +41,14 @@ from utils.mysql_store import (
 
 router = APIRouter(
     prefix="/automation/packing-list-dispatch-automation",
-    tags=["Packing List Dispatch Storage"],
+    tags=["Goods Dispatch Approval Storage"],
 )
 
 
 def _require_batch(batch_id: str) -> dict:
     row = get_automation_batch(batch_id)
     if not row or row.get("automation_id") != AUTOMATION_ID:
-        raise HTTPException(status_code=404, detail="Dispatch 箱单批次不存在。")
+        raise HTTPException(status_code=404, detail="Dispatch 自动化批次不存在。")
     return row
 
 
@@ -58,12 +58,12 @@ async def create_batch(
     batch_name: str = Form(""),
     source_file: UploadFile = File(...),
 ) -> dict:
-    filename = sanitize_object_segment(source_file.filename or "dispatch-packing-list.xlsx")
+    filename = sanitize_object_segment(source_file.filename or "dispatch-automation.xlsx")
     if not filename.lower().endswith((".xlsx", ".xls")):
-        raise HTTPException(status_code=400, detail="Dispatch 箱单批次只支持 Excel 文件。")
+        raise HTTPException(status_code=400, detail="Dispatch 自动化批次只支持 Excel 文件。")
     content = await source_file.read()
     if not content:
-        raise HTTPException(status_code=400, detail="Dispatch 箱单源 Excel 为空。")
+        raise HTTPException(status_code=400, detail="Dispatch 自动化源 Excel 为空。")
 
     now = datetime.utcnow()
     batch_id = f"plda-{now.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:8]}"
@@ -95,7 +95,7 @@ async def create_batch(
         "source_file_sha256": stored["sha256"],
         "source_file": source,
         "status": "pending",
-        "message": "Dispatch 箱单批次已创建，等待执行。",
+        "message": "Dispatch 自动化批次已创建，等待执行。",
         "checkpoint": {
             "batchId": batch_id,
             "automationId": AUTOMATION_ID,
@@ -157,12 +157,12 @@ def download_source(batch_id: str):
     bucket = source.get("bucket") or row.get("bucket")
     object_key = source.get("objectKey") or source.get("object_key")
     if not bucket or not object_key:
-        raise HTTPException(status_code=404, detail="Dispatch 箱单批次没有可下载的源 Excel。")
+        raise HTTPException(status_code=404, detail="Dispatch 自动化批次没有可下载的源 Excel。")
     try:
         response = get_object_response(bucket, object_key)
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Dispatch 箱单源 Excel 暂时无法从存储读取。") from exc
-    filename = source.get("originalFilename") or row.get("source_file_name") or "dispatch-packing-list.xlsx"
+        raise HTTPException(status_code=503, detail="Dispatch 自动化源 Excel 暂时无法从存储读取。") from exc
+    filename = source.get("originalFilename") or row.get("source_file_name") or "dispatch-automation.xlsx"
     return StreamingResponse(
         response.stream(32 * 1024),
         media_type=source.get("contentType") or EXCEL_CONTENT_TYPE,
@@ -180,7 +180,7 @@ def create_attempt(batch_id: str, payload: DispatchPackingListAttemptPayload) ->
         "run_id": payload.runId,
         "mode": normalize_resume_mode(payload.mode),
         "status": "running",
-        "message": "Dispatch packing-list attempt started",
+        "message": "Goods Dispatch approval attempt started",
         "started_at": datetime.utcnow(),
     })
     return {"ok": True, "attempt": attempt_payload(attempt), "batch": batch_payload(row)}
@@ -197,7 +197,7 @@ def write_checkpoint(batch_id: str, payload: DispatchPackingListCheckpointPayloa
             "run_id": payload.runId,
             "mode": normalize_resume_mode(payload.mode),
             "status": "running",
-            "message": "Dispatch packing-list attempt started from checkpoint",
+            "message": "Goods Dispatch approval attempt started from checkpoint",
             "started_at": datetime.utcnow(),
         })
     stored_files = [store_checkpoint_file(row, payload, file_payload) for file_payload in payload.files]

@@ -26,7 +26,7 @@
             <AppIcon name="arrow-left" />
           </button>
           <div class="pad-head__icon">
-            <AppIcon name="download-cloud" />
+            <AppIcon name="workflow" />
           </div>
           <div class="pad-head__text">
             <h1>{{ text(entry.title) }}</h1>
@@ -38,7 +38,7 @@
             <span class="pad-pill__dot" />
             {{ executorHealth?.ok ? text('执行器就绪') : text('执行器未连接') }}
           </span>
-          <span class="pad-tag"><AppIcon name="zap" /> Request First</span>
+          <span class="pad-tag"><AppIcon name="zap" /> Browser Approval</span>
         </div>
       </header>
 
@@ -79,10 +79,10 @@
         <main class="pad-main">
           <section class="pad-card pad-card--main">
             <div class="pad-card__head">
-              <div class="pad-card__icon"><AppIcon name="download-cloud" /></div>
+              <div class="pad-card__icon"><AppIcon name="workflow" /></div>
               <div>
-                <strong>{{ text('请求下载箱单 PDF') }}</strong>
-                <small>{{ text('上传 Excel 后按 PO 号查询箱单并发起下载到本机目录。') }}</small>
+                <strong>{{ text('批量处理 Dispatch') }}</strong>
+                <small>{{ text('上传 Excel 后按 PO 查询 Dispatch，进入 Preview 并依次点击 Validate、Approve。') }}</small>
               </div>
               <span class="pad-chip" :class="executorHealth?.ok ? 'pad-chip--ok' : 'pad-chip--warn'">
                 {{ executorHealth?.ok ? text('就绪') : text('等待执行器') }}
@@ -138,7 +138,7 @@
                     <div class="pad-drop__icon"><AppIcon name="upload" /></div>
                     <div class="pad-drop__text">
                       <strong>{{ text('点击或拖入 Excel 文件') }}</strong>
-                      <small>{{ text('请包含 PO NUMBER、inv number 和 PODD DATE 列') }}</small>
+                      <small>{{ text('请包含 PO NUMBER 和 inv number 列；PODD DATE 可保留但本流程不会修改内容') }}</small>
                     </div>
                   </template>
                   <div v-if="isDragging" class="pad-drop__overlay">{{ text('释放以上传文件') }}</div>
@@ -146,65 +146,49 @@
               </div>
             </div>
 
-            <div class="pad-card__body">
-              <label class="pad-field">
-                <span>{{ text('下载保存目录') }}</span>
-                <div class="pad-path">
-                  <div class="pad-input-wrap pad-input-wrap--path">
-                    <AppIcon name="folder" />
-                    <input v-model.trim="saveDirectory" class="pad-input" type="text" :placeholder="text('例如：D:\\Downloads\\InforNexus\\PackingList')" @change="persistDownloadConfig" />
-                  </div>
-                  <button class="pad-btn" type="button" :disabled="directorySelecting" @click="selectSaveDirectory">
-                    <AppIcon :name="directorySelecting ? 'loader' : 'folder'" :class="{ 'pad-spin': directorySelecting }" />
-                    {{ directorySelecting ? text('打开中...') : canSelectDirectory ? text('选择目录') : text('手动填写') }}
-                  </button>
-                </div>
-              </label>
-            </div>
-
             <div class="pad-card__footer">
               <button class="pad-btn pad-btn--run" type="button" :disabled="!canRunPackingListDownload" @click="() => runPackingListAutoDownload()">
-                <AppIcon :name="sending ? 'loader' : 'download-cloud'" :class="{ 'pad-spin': sending }" />
-                {{ sending ? text('执行中...') : text('上传 Excel 并下载箱单 PDF') }}
+                <AppIcon :name="sending ? 'loader' : 'play-circle'" :class="{ 'pad-spin': sending }" />
+                {{ sending ? text('执行中...') : text('上传 Excel 并处理 Dispatch') }}
               </button>
             </div>
 
             <transition name="pad-alert">
               <div v-if="statusText || sending" class="pad-status" :class="inlineStatusClass">
                 <AppIcon :name="statusIconName" :class="{ 'pad-spin': sending }" />
-                <span>{{ text(statusLabel) }} · {{ statusText || text('等待上传 Excel 并填写箱单下载保存目录。') }}</span>
+                <span>{{ text(statusLabel) }} · {{ statusText || text('等待上传 Excel 并执行 Dispatch 自动化。') }}</span>
               </div>
             </transition>
 
             <div v-if="sending && runProgress" class="pad-progress">
               <div class="pad-progress__head">
                 <span>{{ text(progressPhase) }}</span>
-                <b>{{ progressDownloaded }}/{{ progressTotal }}</b>
+                <b>{{ progressProcessed }}/{{ progressTotal }}</b>
               </div>
               <div class="pad-progress__track">
                 <span :style="{ width: `${progressPercentage}%` }" />
               </div>
               <div class="pad-progress__meta">
-                <span>{{ text('已下载') }} {{ progressDownloaded }}</span>
+                <span>{{ text('已处理') }} {{ progressProcessed }}</span>
                 <span>{{ text('失败') }} {{ progressFailed }}</span>
                 <span v-if="progressCurrent">{{ text('当前') }} {{ progressCurrent }}</span>
               </div>
             </div>
 
-            <div v-if="downloadedPdfPaths.length" class="pad-result-paths">
+            <div v-if="resultExcelDownloadUrl" class="pad-result-paths">
               <div class="pad-result-paths__title">
                 <AppIcon name="file-check" />
-                <span>{{ text('已保存 PDF') }}</span>
+                <span>{{ text('处理结果 Excel') }}</span>
               </div>
-              <div v-for="filePath in downloadedPdfPaths" :key="filePath" class="pad-result-path">
-                {{ filePath }}
-              </div>
+              <a class="pad-btn pad-btn--primary" :href="resultExcelDownloadUrl" download>
+                <AppIcon name="download" />{{ text('下载结果 Excel') }}
+              </a>
             </div>
 
             <div v-if="failedPackingListBatches.length" class="pad-result-paths pad-result-paths--failed">
               <div class="pad-result-paths__title">
                 <AppIcon name="alert-circle" />
-                <span>{{ text('未下载成功批次') }}</span>
+                <span>{{ text('处理失败单号') }}</span>
               </div>
               <div v-for="batch in failedPackingListBatches" :key="batch.no" class="pad-result-path">
                 <strong>{{ batch.no || text('未填写 Invoice#') }}</strong>
@@ -381,7 +365,6 @@ import {
 import { getWebAutomationEntry, type WebAutomationEntry, type WebAutomationNoticeTone } from '../../web-automation/webAutomationModel'
 
 const ENTRY_ID = 'packing-list-dispatch-automation'
-const DOWNLOAD_DIR_STORAGE_KEY = 'tos-packing-list-dispatch-automation-directory'
 const PENDING_RUN_STORAGE_KEY = 'tos-packing-list-dispatch-automation-pending-run'
 
 type CredentialProfileRef = {
@@ -407,7 +390,6 @@ const refreshing = ref(false)
 const sending = ref(false)
 const restoredActiveRun = ref(false)
 const templateDownloading = ref(false)
-const directorySelecting = ref(false)
 const message = ref('')
 const messageTone = ref<WebAutomationNoticeTone>('info')
 const isHealthLogOpen = ref(false)
@@ -421,7 +403,6 @@ const selectedCredentialKey = ref('default')
 const hasStoredCredentials = ref(false)
 const credentialProfileRef = ref<CredentialProfileRef | null>(null)
 const showBrowserView = ref(true)
-const saveDirectory = ref('')
 const statusLabel = ref('待命')
 const statusText = ref('')
 const lastResult = ref<PackingListExecutorPayload | null>(null)
@@ -437,10 +418,10 @@ let reconcilingRunRecord = false
 let lastBatchProgressRefreshAt = 0
 
 const steps = [
-  { title: '上传 Excel 文件', desc: '读取 PO NUMBER、inv number 和 PODD DATE 列生成箱单下载清单。' },
-  { title: '选择保存目录', desc: '文件会直接保存到用户电脑指定目录。' },
-  { title: '请求下载优先', desc: '本机执行器优先使用登录态发起箱单下载请求。' },
-  { title: '查看下载结果', desc: '完成数量、失败箱单和保存路径会返回页面。' },
+  { title: '上传 Excel 文件', desc: '读取 PO NUMBER 和 inv number，按单号组织待处理清单。' },
+  { title: '进入 Dispatches', desc: '登录主页后选择 Dispatches，并按 PO 逐个搜索。' },
+  { title: 'Preview 与审批', desc: '找到单据后不修改内容，直接进入 Preview，点击 Validate 和 Approve。' },
+  { title: '下载结果 Excel', desc: '记录每个单号是否点击 Validate、Approve；未搜到的状态保持空白。' },
 ]
 
 const healthRaw = computed(() => executorHealth.value ? JSON.stringify(executorHealth.value, null, 2) : '{}')
@@ -448,16 +429,6 @@ const executorRunUrl = computed(() => {
   const base = String(entry?.executorBaseUrl || '').replace(/\/+$/, '')
   return base ? `${base}/api/run-packing-list-dispatch-automation-file` : ''
 })
-const executorDirectorySelectUrl = computed(() => {
-  const base = String(entry?.executorBaseUrl || '').replace(/\/+$/, '')
-  return base ? `${base}/api/select-download-directory` : ''
-})
-const canSelectDirectory = computed(() => Boolean(window.electronAPI?.selectDirectory || executorDirectorySelectUrl.value))
-const executorSupportsDirectoryPicker = computed(() => Boolean(
-  window.electronAPI?.selectDirectory
-    || executorHealth.value?.capabilities?.packingListAutoDownloadDirectoryPicker
-    || executorHealth.value?.capabilities?.poAutoDownloadDirectoryPicker,
-))
 const showLocalHelperPrompt = computed(() => !electronSupported && !launcherReachable.value)
 const canLaunchActiveApp = computed(() => Boolean(entry?.appId) && !launching.value)
 const canStopActiveApp = computed(() => Boolean(activeApp.value?.running || executorHealth.value?.ok) && !launching.value)
@@ -482,7 +453,7 @@ const statusIconName = computed(() => {
 const progressPhase = computed(() => String(runProgress.value?.phase || '执行中'))
 const progressTotal = computed(() => readProgressTotalCount(runProgress.value))
 const progressCompleted = computed(() => clampProgressCount(readProgressCompletedCount(runProgress.value), progressTotal.value))
-const progressDownloaded = computed(() => clampProgressCount(readProgressDownloadedCount(runProgress.value), progressTotal.value))
+const progressProcessed = computed(() => clampProgressCount(readProgressCompletedCount(runProgress.value), progressTotal.value))
 const progressFailed = computed(() => clampProgressCount(readProgressFailedCount(runProgress.value), progressTotal.value))
 const progressPercentage = computed(() => {
   if (progressTotal.value <= 0) return sending.value ? 6 : 0
@@ -496,15 +467,9 @@ const progressCurrent = computed(() => {
     : []
   return values.map((item: unknown) => String(item || '').trim()).filter(Boolean).slice(0, 3).join('、')
 })
-const downloadedPdfPaths = computed(() => {
-  const paths = [
-    ...extractDownloadedPdfPaths(lastResult.value),
-    ...extractDownloadedPdfPaths(runProgress.value),
-    ...(sending.value ? [] : extractDownloadedPdfPaths(toLocalExecutorRun(executorHealth.value?.lastRun))),
-  ]
-  return Array.from(new Set(paths))
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
-    .slice(0, 8)
+const resultExcelDownloadUrl = computed(() => {
+  const urls = getExecutorArtifactDownloadUrls(lastResult.value)
+  return buildArtifactUrl(urls?.resultExcelUrl)
 })
 const failedPackingListBatches = computed(() => extractFailedPackingListBatches(lastResult.value).slice(0, 30))
 const messageIconName = computed(() => {
@@ -532,7 +497,6 @@ const {
 })
 
 onMounted(() => {
-  restoreDownloadConfig()
   void initializeScenario()
 })
 
@@ -542,21 +506,13 @@ onBeforeUnmount(() => {
 
 async function initializeScenario(): Promise<void> {
   statusLabel.value = '待命'
-  statusText.value = text('等待上传 Excel 并填写箱单下载保存目录。')
+  statusText.value = text('等待上传 Excel 并执行 Dispatch 自动化。')
   await refreshCredentialProfile()
   await refreshExecutorState(true)
   await refreshLatestBatch()
   if (electronSupported && activeApp.value?.available && !isLocalExecutorBusy(executorHealth.value)) {
     await startActiveApp(true)
   }
-}
-
-function restoreDownloadConfig(): void {
-  saveDirectory.value = window.localStorage.getItem(DOWNLOAD_DIR_STORAGE_KEY) || ''
-}
-
-function persistDownloadConfig(): void {
-  window.localStorage.setItem(DOWNLOAD_DIR_STORAGE_KEY, saveDirectory.value.trim())
 }
 
 async function refreshLatestBatch(): Promise<void> {
@@ -722,16 +678,16 @@ function syncActiveRunViewFromHealth(): void {
       const inputFileName = String(activeRun.inputFileName || '').trim()
       statusText.value = inputFileName
         ? isEnglish.value
-          ? `The executor is still downloading ${inputFileName}. Do not start it again.`
-          : `执行器仍在下载 ${inputFileName}，请勿重复启动。`
-        : text('执行器仍在下载箱单 PDF，请勿重复启动。')
+          ? `The executor is still processing ${inputFileName}. Do not start it again.`
+          : `执行器仍在处理 ${inputFileName}，请勿重复启动。`
+        : text('执行器仍在处理 Dispatch 单据，请勿重复启动。')
     }
     startProgressPolling()
     return
   }
   if (!restoredActiveRun.value) return
   clearRestoredActiveRunState()
-  statusText.value = text('后台下载任务已结束，请查看执行记录或重新开始。')
+  statusText.value = text('后台 Dispatch 任务已结束，请查看执行记录或重新开始。')
 }
 
 function clearRestoredActiveRunState(): void {
@@ -773,7 +729,7 @@ async function pollRunProgress(): Promise<void> {
     executorHealth.value = health
     if (restoredActiveRun.value && !findPackingListAutoDownloadActiveRun(health)) {
       clearRestoredActiveRunState()
-      statusText.value = text('后台下载任务已结束，请查看执行记录或重新开始。')
+      statusText.value = text('后台 Dispatch 任务已结束，请查看执行记录或重新开始。')
       return
     }
     const progress = extractRunProgress(findPackingListAutoDownloadActiveRun(health))
@@ -839,21 +795,14 @@ function mergeRunProgressSnapshot(
   if (!isSameRunProgress(previous, next)) return { ...next }
   const merged: PackingListProgress = { ...previous, ...next }
   const total = Math.max(readProgressTotalCount(previous), readProgressTotalCount(next))
-  const completed = Math.max(readProgressCompletedCount(previous), readProgressCompletedCount(next))
-  const downloaded = Math.max(readProgressDownloadedCount(previous), readProgressDownloadedCount(next))
+  const processed = Math.max(readProgressCompletedCount(previous), readProgressCompletedCount(next))
   const failed = Math.max(readProgressFailedCount(previous), readProgressFailedCount(next))
   if (total > 0) {
     merged.totalGroupCount = total
     merged.totalCount = total
   }
-  merged.completedCount = clampProgressCount(completed, total)
-  merged.downloadedCount = clampProgressCount(downloaded, total)
+  merged.processedDispatchCount = clampProgressCount(processed, total)
   merged.failedCount = clampProgressCount(failed, total)
-  const downloadedFilePaths = [
-    ...extractDownloadedPdfPaths(previous),
-    ...extractDownloadedPdfPaths(next),
-  ]
-  if (downloadedFilePaths.length) merged.downloadedFilePaths = Array.from(new Set(downloadedFilePaths))
   if (!Array.isArray(next.currentPackingListNumbers) && Array.isArray(previous.currentPackingListNumbers)) {
     merged.currentPackingListNumbers = previous.currentPackingListNumbers
   }
@@ -882,8 +831,7 @@ function readRunProgressIdentity(progress: PackingListProgress | null | undefine
 function formatRunProgress(progress: PackingListProgress): string {
   const phase = text(String(progress.phase || '执行中'))
   const total = readProgressTotalCount(progress)
-  const completed = clampProgressCount(readProgressCompletedCount(progress), total)
-  const downloaded = clampProgressCount(readProgressDownloadedCount(progress), total)
+  const processed = clampProgressCount(readProgressCompletedCount(progress), total)
   const failed = clampProgressCount(readProgressFailedCount(progress), total)
   const currentValues = Array.isArray(progress.currentPackingListNumbers)
     ? progress.currentPackingListNumbers
@@ -893,8 +841,8 @@ function formatRunProgress(progress: PackingListProgress): string {
   const current = currentValues.map((item: unknown) => String(item || '').trim()).filter(Boolean).slice(0, 3).join(isEnglish.value ? ', ' : '、')
   const countText = total > 0
     ? isEnglish.value
-      ? `Downloaded ${downloaded}/${total}, processed ${completed}/${total}, failed ${failed}`
-      : `已下载 ${downloaded}/${total}，已处理 ${completed}/${total}，失败 ${failed}`
+      ? `Processed ${processed}/${total}, failed ${failed}`
+      : `已处理 ${processed}/${total}，失败 ${failed}`
     : text(String(progress.message || '正在处理'))
   if (!current) return `${phase} · ${countText}`
   return isEnglish.value ? `${phase} · ${countText}, current ${current}` : `${phase} · ${countText}，当前 ${current}`
@@ -902,7 +850,8 @@ function formatRunProgress(progress: PackingListProgress): string {
 
 function readProgressTotalCount(progress: PackingListProgress | null | undefined): number {
   return toProgressCount(
-    progress?.totalGroupCount
+    progress?.totalDispatchCount
+      ?? progress?.totalGroupCount
       ?? progress?.totalPackingListCount
       ?? progress?.totalCount
       ?? progress?.totalInvoiceCount
@@ -914,36 +863,22 @@ function readProgressTotalCount(progress: PackingListProgress | null | undefined
 
 function readProgressCompletedCount(progress: PackingListProgress | null | undefined): number {
   const total = readProgressTotalCount(progress)
-  const completed = toProgressCount(
-    progress?.completedCount
-      ?? progress?.completedPackingListCount
+  const processed = toProgressCount(
+    progress?.processedDispatchCount
       ?? progress?.processedCount
+      ?? progress?.completedCount
+      ?? progress?.completedPackingListCount
       ?? progress?.checkpoint?.completedCount,
   )
-  const processed = Math.max(completed, readProgressDownloadedCount(progress) + readProgressFailedCount(progress))
-  return clampProgressCount(processed, total)
-}
-
-function readProgressDownloadedCount(progress: PackingListProgress | null | undefined): number {
-  const count = toProgressCount(
-    progress?.downloadedCount
-      ?? progress?.successCount
-      ?? progress?.downloadedPackingListCount
-      ?? progress?.downloadedInvoiceCount
-      ?? progress?.downloadedPoCount
-      ?? progress?.completedPoCount
-      ?? progress?.checkpoint?.downloadedCount,
-  )
-  if (count > 0) return count
-  if (Array.isArray(progress?.groupResults)) {
-    return progress.groupResults.filter((item) => Boolean(item.ok)).length
-  }
-  return extractDownloadedPdfPaths(progress).length
+  if (processed > 0) return clampProgressCount(processed, total)
+  if (Array.isArray(progress?.groupResults)) return clampProgressCount(progress.groupResults.length, total)
+  return 0
 }
 
 function readProgressFailedCount(progress: PackingListProgress | null | undefined): number {
   const count = toProgressCount(
-    progress?.failedCount
+    progress?.failedDispatchCount
+      ?? progress?.failedCount
       ?? progress?.failedPackingListCount
       ?? progress?.failedInvoiceCount
       ?? progress?.failedPoCount
@@ -1044,93 +979,6 @@ function bootLocalHelper(): void {
   window.setTimeout(() => { void refreshExecutorState(true) }, 1200)
 }
 
-async function selectSaveDirectory(): Promise<void> {
-  if (directorySelecting.value) return
-  directorySelecting.value = true
-  if (window.electronAPI?.selectDirectory) {
-    try {
-      const result = await window.electronAPI.selectDirectory({
-        title: text('选择箱单下载保存目录'),
-        defaultPath: saveDirectory.value.trim() || undefined,
-      })
-      if (!result.success) {
-        messageTone.value = 'error'
-        message.value = result.error || text('选择目录失败。')
-        return
-      }
-      if (!result.canceled && result.path) {
-        saveDirectory.value = result.path
-        persistDownloadConfig()
-      }
-    } finally {
-      directorySelecting.value = false
-    }
-    return
-  }
-
-  if (!executorDirectorySelectUrl.value) {
-    messageTone.value = 'warning'
-    message.value = text('当前浏览器环境无法打开系统目录选择器，请手动填写完整本机路径。')
-    directorySelecting.value = false
-    return
-  }
-
-  if (!await ensureReady()) {
-    setNotReady()
-    directorySelecting.value = false
-    return
-  }
-
-  if (!executorSupportsDirectoryPicker.value) {
-    messageTone.value = 'warning'
-    message.value = text('本机自动化助手版本落后，请下载并安装最新版后重试。')
-    directorySelecting.value = false
-    return
-  }
-
-  try {
-    messageTone.value = 'info'
-    message.value = text('正在打开本机目录选择器，请留意系统弹窗。')
-    const response = await fetch(executorDirectorySelectUrl.value, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Executor-Token': entry?.localExecutorToken || '',
-      },
-      body: JSON.stringify({
-        token: entry?.localExecutorToken,
-        initialDirectory: saveDirectory.value.trim(),
-      }),
-    })
-    const raw = await response.text()
-    const result = safeParseExecutorJson(raw)
-    if (response.status === 404) {
-      messageTone.value = 'warning'
-      message.value = text('本机自动化助手版本落后，请下载并安装最新版后重试。')
-      return
-    }
-    if (result?.canceled) {
-      messageTone.value = 'info'
-      message.value = text('已取消选择目录。')
-      return
-    }
-    if (!response.ok || !result?.ok || !result.path) {
-      messageTone.value = 'error'
-      message.value = readExecutorResponseText(result) || text('选择目录失败。')
-      return
-    }
-    saveDirectory.value = String(result.path)
-    persistDownloadConfig()
-    messageTone.value = 'success'
-    message.value = text('已选择下载保存目录。')
-  } catch (error) {
-    messageTone.value = 'error'
-    message.value = readErrorMessage(error, text('选择目录失败。'))
-  } finally {
-    directorySelecting.value = false
-  }
-}
-
 async function downloadTemplate(): Promise<void> {
   if (templateDownloading.value) return
   templateDownloading.value = true
@@ -1138,7 +986,7 @@ async function downloadTemplate(): Promise<void> {
     const templates = entry ? await fetchAutomationTemplates(entry.id) : []
     const template = templates[0] || null
     if (!template) {
-      const errorMessage = text('自动下载箱单模板未上传，请先在 Excel 模板中心上传。')
+      const errorMessage = text('Dispatch 自动化模板未上传，请先在 Excel 模板中心上传。')
       messageTone.value = 'warning'
       message.value = errorMessage
       void showAppAlert(errorMessage, { tone: 'warning' })
@@ -1197,7 +1045,7 @@ function setSelectedFile(file: File): void {
   }
   selectedFile.value = file
   statusLabel.value = '待命'
-  statusText.value = text('Excel 已选择，等待下载。')
+  statusText.value = text('Excel 已选择，等待执行 Dispatch 自动化。')
   lastResult.value = null
   lastRawResponse.value = ''
   runProgress.value = null
@@ -1224,10 +1072,7 @@ function validatePackingListDownloadInputs(options: { requireFile?: boolean } = 
     return showRunRequirementDialog('当前入口不存在，请从 Jessica 浏览器自动化菜单重新进入。')
   }
   if (requireFile && !selectedFile.value) {
-    return showRunRequirementDialog('请先上传 Excel 文件，文件需包含 PO NUMBER、inv number 和 PODD DATE 列。')
-  }
-  if (!saveDirectory.value.trim()) {
-    return showRunRequirementDialog('请先选择或填写下载保存目录。')
+    return showRunRequirementDialog('请先上传 Excel 文件，文件需包含 PO NUMBER 和 inv number 列。')
   }
 
   const username = shippingUsername.value.trim()
@@ -1261,10 +1106,9 @@ async function runPackingListAutoDownload(
   }
 
   const file = selectedFile.value
-  persistDownloadConfig()
   sending.value = true
   statusLabel.value = '执行中'
-  statusText.value = text('正在上传 Excel 并发起箱单 PDF 请求下载...')
+  statusText.value = text('正在上传 Excel，并准备进入 Dispatches 搜索单据...')
   lastResult.value = null
   runProgress.value = null
   startProgressPolling()
@@ -1286,8 +1130,6 @@ async function runPackingListAutoDownload(
       fileBase64: batchContext.fileBase64,
       token: currentEntry.localExecutorToken,
       headless: !showBrowserView.value,
-      downloadDirectory: saveDirectory.value.trim(),
-      downloadMode: 'request-first',
       backendBaseUrl: batchContext.backendBaseUrl,
       backendRunId: runRecord?.runId || '',
       batchId: batchContext.batch.batchId,
@@ -1347,16 +1189,16 @@ async function runPackingListAutoDownload(
     }
 
     if (json?.ok) {
-      const completed = Number(json.downloadedPackingListCount ?? json.downloadedInvoiceCount ?? json.downloadedPoCount ?? json.completedPoCount ?? 0)
-      const total = Number(json.totalGroupCount ?? json.totalPackingListCount ?? json.totalInvoiceCount ?? json.totalPoCount ?? 0)
-      const paths = extractDownloadedPdfPaths(json)
-      const pathSuffix = paths[0] ? (isEnglish.value ? ` Saved to: ${paths[0]}` : ` 保存路径：${paths[0]}`) : ''
+      const total = Number(json.totalDispatchCount ?? json.totalGroupCount ?? 0)
+      const validateClicked = Number(json.validateClickedCount ?? 0)
+      const approveClicked = Number(json.approveClickedCount ?? 0)
+      const notFound = Number(json.notFoundDispatchCount ?? 0)
       statusLabel.value = '成功'
       statusText.value = total > 0
         ? isEnglish.value
-          ? `Packing List PDF download complete. Downloaded ${completed}/${total}.${pathSuffix}`
-          : `箱单 PDF 下载完成。已下载 ${completed}/${total} 份箱单。${pathSuffix}`
-        : `${text('箱单 PDF 下载完成。')}${pathSuffix}`
+          ? `Dispatch processing completed for ${total} records. Validate clicked: ${validateClicked}; Approve clicked: ${approveClicked}; not found: ${notFound}.`
+          : `Dispatch 处理完成，共 ${total} 个单号；Validate 已点击 ${validateClicked} 个，Approve 已点击 ${approveClicked} 个，未搜到 ${notFound} 个。`
+        : text('Dispatch 处理完成。')
       lastResult.value = json
       messageTone.value = 'success'
       message.value = text('执行完成。')
@@ -1481,19 +1323,19 @@ async function preparePackingListBatchContext(input: {
   const backendBaseUrl = await getLocalAutomationBackendBaseUrl('/api/automation/packing-list-dispatch-automation/batches')
   const isResumeRun = input.resumeMode === 'continue' || input.resumeMode === 'retry-failed'
   let batch = isResumeRun ? input.batchToResume : null
-  let fileName = input.file?.name || batch?.sourceFileName || 'packing-list.xlsx'
+  let fileName = input.file?.name || batch?.sourceFileName || 'dispatch-automation.xlsx'
   let fileBase64 = ''
 
   if (isResumeRun) {
     if (!batch) {
-      throw new Error(text('没有可继续的自动下载箱单批次。'))
+      throw new Error(text('没有可继续的 Dispatch 自动化批次。'))
     }
     const source = await downloadPackingListDispatchSourceAsBase64(batch)
     fileName = source.fileName
     fileBase64 = source.fileBase64
   } else {
     if (!input.file) {
-      throw new Error(text('请先选择自动下载箱单 Excel。'))
+      throw new Error(text('请先选择 Dispatch 自动化 Excel。'))
     }
     batch = await createPackingListDispatchBatch({
       runId: input.runRecord?.runId || '',
@@ -1548,14 +1390,15 @@ function resolvePackingListRunStatus(ok: boolean, payload: PackingListExecutorPa
 }
 
 function defaultPackingListRunMessage(status: 'success' | 'partial' | 'failed'): string {
-  if (status === 'success') return text('箱单 PDF 下载完成。')
-  if (status === 'partial') return text('箱单 PDF 已部分下载，可通过断点续跑继续未完成批次。')
-  return text('箱单 PDF 下载失败。')
+  if (status === 'success') return text('Dispatch 自动化处理完成。')
+  if (status === 'partial') return text('Dispatch 自动化部分完成，可通过断点续跑继续失败单据。')
+  return text('Dispatch 自动化执行失败。')
 }
 
 function readPackingListCompletedCount(payload: PackingListExecutorPayload | null): number {
   return Number(
-    payload?.downloadedPackingListCount
+    payload?.completedDispatchCount
+      ?? payload?.downloadedPackingListCount
       ?? payload?.completedPackingListCount
       ?? payload?.downloadedInvoiceCount
       ?? payload?.downloadedPoCount
@@ -1567,7 +1410,8 @@ function readPackingListCompletedCount(payload: PackingListExecutorPayload | nul
 
 function readPackingListTotalCount(payload: PackingListExecutorPayload | null): number {
   return Number(
-    payload?.totalGroupCount
+    payload?.totalDispatchCount
+      ?? payload?.totalGroupCount
       ?? payload?.totalPackingListCount
       ?? payload?.totalInvoiceCount
       ?? payload?.totalPoCount
@@ -1578,7 +1422,8 @@ function readPackingListTotalCount(payload: PackingListExecutorPayload | null): 
 
 function readPackingListFailedCount(payload: PackingListExecutorPayload | null): number {
   return Number(
-    payload?.failedPackingListCount
+    payload?.failedDispatchCount
+      ?? payload?.failedPackingListCount
       ?? payload?.failedInvoiceCount
       ?? payload?.failedPoCount
       ?? payload?.checkpoint?.failedCount
@@ -1660,9 +1505,10 @@ async function reconcilePendingRunRecordFromHealth(health: LocalExecutorHealth |
 async function finishRunRecordFromExecutor(runId: string, executorRun: LocalExecutorRun): Promise<void> {
   const ok = Boolean(executorRun.ok)
   const messageText = String(executorRun.message || (ok ? 'completed' : 'failed'))
+  const finalStatus = resolvePackingListRunStatus(ok, executorRun)
   await finishAutomationRunRecord(
     runId,
-    ok ? 'success' : 'failed',
+    finalStatus,
     messageText,
     executorRun,
     collectResultFiles(executorRun),
@@ -1672,21 +1518,13 @@ async function finishRunRecordFromExecutor(runId: string, executorRun: LocalExec
 }
 
 function collectResultFiles(payload: PackingListExecutorPayload | LocalExecutorRun | null): AutomationRunFileInput[] {
+  const artifacts = isJsonRecord(payload?.artifacts) ? payload.artifacts : null
+  if (artifacts?.archivedByCheckpoint === true) return []
   const urls = getExecutorArtifactDownloadUrls(payload)
   if (!urls) return []
   return [
     buildRunFileInput(urls.resultExcelUrl, 'result_excel', 'packing-list-dispatch-automation-result.xlsx'),
     buildRunFileInput(urls.resultJsonUrl, 'result_json', 'packing-list-dispatch-automation-result.json'),
-    buildRunFileInput(
-      urls.failedPackingListExcelUrl || urls.failedPoExcelUrl || urls.failedRowsExcelUrl,
-      'failed_rows_excel',
-      'packing-list-dispatch-automation-failed-rows.xlsx',
-    ),
-    buildRunFileInput(
-      urls.failedPackingListJsonUrl || urls.failedPoJsonUrl || urls.failedRowsJsonUrl,
-      'failed_rows_json',
-      'packing-list-dispatch-automation-failed-rows.json',
-    ),
   ].filter((item): item is AutomationRunFileInput => Boolean(item))
 }
 
@@ -1758,40 +1596,12 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return window.btoa(binary)
 }
 
-function extractDownloadedPdfPaths(payload: PackingListExecutorPayload | PackingListProgress | LocalExecutorRun | null | undefined): string[] {
-  if (!payload || typeof payload !== 'object') return []
-  const values: string[] = []
-  const add = (value: unknown): void => {
-    const normalized = String(value || '').trim()
-    if (normalized && /\.pdf$/i.test(normalized)) values.push(normalized)
-  }
-  const addArray = (items: unknown): void => {
-    if (Array.isArray(items)) items.forEach(add)
-  }
-  addArray(payload.downloadedFilePaths)
-  add(payload.firstDownloadedFilePath)
-  add(payload.lastDownloadedFilePath)
-  add(payload.filePath)
-  const nestedProgress = extractExecutorRunProgress(payload)
-  addArray(nestedProgress?.downloadedFilePaths)
-  add(nestedProgress?.lastDownloadedFilePath)
-  if (Array.isArray(payload.groupResults)) {
-    for (const group of payload.groupResults) {
-      add(group?.filePath)
-      if (Array.isArray(group.attempts)) {
-        for (const attempt of group.attempts) {
-          if (isJsonRecord(attempt)) add(attempt.filePath)
-        }
-      }
-    }
-  }
-  return Array.from(new Set(values))
-}
-
 function extractFailedPackingListBatches(payload: PackingListExecutorPayload | null | undefined): FailedPackingListBatch[] {
   if (!payload || typeof payload !== 'object') return []
-  const source = Array.isArray(payload.failedPackingLists)
-    ? payload.failedPackingLists
+  const source = Array.isArray(payload.failedDispatches)
+    ? payload.failedDispatches
+    : Array.isArray(payload.failedPackingLists)
+      ? payload.failedPackingLists
       : Array.isArray(payload.failedNoBatches)
         ? payload.failedNoBatches
         : []

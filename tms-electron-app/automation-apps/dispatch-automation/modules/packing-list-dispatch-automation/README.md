@@ -1,34 +1,34 @@
-# 自动下载箱单模块
+# Packing List Dispatch Automation
 
-前端入口：`packing-list-dispatch-automation`
+该目录对应前端入口 `packing-list-dispatch-automation`，当前业务含义是 **Goods Dispatch 批量审批**。
 
-前端路由：`/#/web-automation/scenarios/packing-list-dispatch-automation`
+## 当前执行流程
 
-Executor 路由：
+1. 读取 Excel 的 `PO NUMBER` 与 `inv number`，按单号分组。
+2. 使用可见浏览器登录 Infor Nexus 并进入主页。
+3. 点击主页精确菜单 `#navmenu__inprogressgoodsdispatch`，进入 `/en/trade/GoodsDispatchView.jsp`。
+4. 按 PO 搜索；没有结果时，该单的 Validate、Approve 状态保持空白并继续下一单。
+5. 找到结果后进入详情，不修改业务字段，直接进入 Preview。
+6. 依次点击 Validate、Approve，并记录两个按钮是否实际点击。
+7. 输出结果 Excel，字段固定为：`单号`、`是否点击validate`、`是否点击approve`。
 
-- `/run-packing-list-dispatch-automation-file`
-- `/api/run-packing-list-dispatch-automation-file`
+本流程不要求用户选择本机保存目录，也不保存箱单文件。
 
-## 当前边界
+## 文件职责
 
-本模块是 Jessica 浏览器自动化下的独立业务入口，用于后续承载 Infor Nexus 箱单自动下载流程。
+- `index.mjs`：模块入口、运行记录和最终结果归档。
+- `request-session.mjs`：可见浏览器登录会话准备。
+- `goods-dispatch-workflow.mjs`：Dispatch 搜索、Preview、Validate、Approve 和检查点流程。
+- `artifacts.mjs`：生成结果 JSON 与结果 Excel。
+- `langgraph-workflow.mjs`：顺序审批流程的图运行元数据。
+- `workbook.mjs`：Excel 解析与按单号分组。
 
-当前只完成：
+## 存储与续跑
 
-- 独立模块目录和 route 注册。
-- Excel 上传请求校验，并解析 `NO` 批次和 `PO No1` / `PO Number` / `PO#` / `PO号` 等表头。
-- 账号凭据校验复用现有执行器能力。
-- 照搬 Invoice 自动下载的 request-login 方式登录 Infor Nexus，并请求 `Homepage.jsp?nav=Homenav` 主页。
-- 打开 `PackingManifestView.jsp`。
-- 按 `NO` 分组处理；同一 `NO` 下 `PO No1` 逐个搜索，任意一个 PO 搜到 PackingManifest 并下载成功后，该 `NO` 批次即成功并跳到下一个 `NO`。
-- 在 `PO Number(s)` contains 输入框填入 PO，并等待 FlexView POST。
-- 点击 PackingManifest 搜索结果，打开详情页。
-- 点击详情页下拉菜单中的 `View PDF`，捕获 PDF 响应或下载事件，保存为 `Packing list {NO}.pdf`。
-- 运行记录边界和用户可读错误文案。
-
-当前暂不实现：
-
-- 汇总失败清单 Excel 产物。
-- 对 PDF Viewer 工具栏 Save 按钮做坐标级点击；当前优先用浏览器下载事件或 PDF 响应保存，避免依赖浏览器内置工具栏坐标。
-
-后续补充自动化逻辑时，应继续在 `modules/packing-list-dispatch-automation/` 内添加 `workflow`、页面步骤、字段校验和 artifacts，不要把流程写回 `server.mjs`。
+- 自动化 ID：`packing-list-dispatch-automation`
+- 独立 MinIO 配置键：`packing_list_dispatch_automation`
+- 对象前缀：`packing-list-dispatch-automation`
+- 每处理一个单号立即写入一次检查点。
+- `continue` 跳过已成功处理的单号。
+- `retry-failed` 只重试失败单号。
+- 结果 Excel、JSON 在最终检查点归档到 MinIO，并关联当前运行记录。

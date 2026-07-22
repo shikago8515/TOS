@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "dispatch-v1.0.0-beta.4.14-approval-workflow",
+    "version": "1.0.0-beta.4.14",
+    "releaseDate": "2026-07-22",
+    "category": "improved",
+    "pageName": "Dispatch 自动化",
+    "pagePath": "/web-automation/scenarios/packing-list-dispatch-automation",
+    "title": "Dispatch 批量审批改为 Preview、Validate 和 Approve",
+    "description": "上传 Excel 后按 PO 进入 Dispatches 搜索单据；找到记录后不修改内容，直接进入 Preview 并依次点击 Validate、Approve，未搜到时保留空白并继续下一项。模块已彻底移除 PDF 下载和本机保存目录能力，源 Excel、结果 Excel 与运行结果统一归档到 MinIO，用户可从批次记录下载。"
+  },
+  {
     "recordKey": "shipping-v1.0.0-beta.4.14-packing-list-home-retry",
     "version": "1.0.0-beta.4.14",
     "releaseDate": "2026-07-22",

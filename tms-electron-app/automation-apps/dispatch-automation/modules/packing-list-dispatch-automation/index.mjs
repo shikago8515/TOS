@@ -1,11 +1,14 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { persistGoodsDispatchApprovalArtifacts } from "./artifacts.mjs";
 import { formatPackingListDispatchAutomationError } from "./errors.mjs";
+import { persistGoodsDispatchCheckpoint } from "./goods-dispatch-workflow.mjs";
 import { runPackingListDispatchAutomationLangGraphWorkflow } from "./langgraph-workflow.mjs";
-import { preparePackingListRunDownloadDirectory } from "./download-directory.mjs";
 import { validatePackingListWorkbookPayload } from "./workbook.mjs";
 
 export const moduleDefinition = {
   id: "packing-list-dispatch-automation",
-  title: "自动下载箱单",
+  title: "Dispatch 自动化",
   frontendEntryId: "packing-list-dispatch-automation",
   routePaths: ["/run-packing-list-dispatch-automation-file", "/api/run-packing-list-dispatch-automation-file"],
 };
@@ -16,17 +19,12 @@ export function isPackingListDispatchAutomationRoute(requestPath) {
 
 export function createPackingListDispatchAutomation(deps) {
   const {
-    browserEngines,
-    buildVisibleBrowserLaunchOptions,
     config,
-    ensureLoggedIn,
     log,
     normalizeUploadFileName,
     recordCompletedRun,
     registerActiveRun,
     resolveCredentials,
-    safePageTitle,
-    safePageUrl,
     unregisterActiveRun,
   } = deps;
 
@@ -34,20 +32,11 @@ export function createPackingListDispatchAutomation(deps) {
     let inputFileName = "";
     let credentials = null;
     let workbook = null;
-    let selectedDownloadDirectory = "";
-    let downloadDirectory = "";
-    let downloadFolderName = "";
-
     try {
       inputFileName = normalizeUploadFileName(body);
       credentials = resolveCredentials(body);
       workbook = validatePackingListWorkbookPayload(body, deps);
       inputFileName = workbook.inputFileName;
-      selectedDownloadDirectory = resolveDownloadDirectory(body);
-      const preparedDownloadDirectory = await preparePackingListRunDownloadDirectory(selectedDownloadDirectory);
-      selectedDownloadDirectory = preparedDownloadDirectory.selectedDownloadDirectory;
-      downloadDirectory = preparedDownloadDirectory.downloadDirectory;
-      downloadFolderName = preparedDownloadDirectory.downloadFolderName;
     } catch (error) {
       const formatted = formatPackingListDispatchAutomationError(error);
       return {
@@ -60,12 +49,13 @@ export function createPackingListDispatchAutomation(deps) {
           detail: formatted.detail,
           inputMode: "packing-list-dispatch-automation",
           inputFileName,
-          automationImplemented: false,
+          automationImplemented: true,
         },
       };
     }
 
     const headless = resolveRunHeadless(body, config);
+    const checkpoint = normalizeCheckpointConfig(body);
     const activeRun = registerActiveRun({
       action: "run-packing-list-dispatch-automation-file",
       automationId: moduleDefinition.frontendEntryId,
@@ -73,78 +63,98 @@ export function createPackingListDispatchAutomation(deps) {
       headless,
       inputFileName,
       inputMode: "packing-list-dispatch-automation",
-      downloadDirectory,
-      selectedDownloadDirectory,
-      downloadFolderName,
+      totalDispatchCount: workbook.groups.length,
       totalGroupCount: workbook.groups.length,
       totalPoCount: workbook.poNumbers.length,
       progress: {
-        phase: "准备箱单查询",
-        message: `已读取 ${workbook.groups.length} 个 NO 批次、${workbook.poNumbers.length} 个 PO 号，准备打开箱单页面。`,
-        downloadDirectory,
-        selectedDownloadDirectory,
-        downloadFolderName,
+        phase: "准备 Dispatch 自动化",
+        message: `已读取 ${workbook.groups.length} 个单号、${workbook.poNumbers.length} 个 PO，准备进入 Dispatches。`,
         totalCount: workbook.groups.length,
+        totalDispatchCount: workbook.groups.length,
         totalGroupCount: workbook.groups.length,
         totalPoCount: workbook.poNumbers.length,
+        completedCount: 0,
+        failedCount: 0,
+        validateClickedCount: 0,
+        approveClickedCount: 0,
         currentPackingListNumbers: [],
         currentPoNumbers: [],
         updatedAt: new Date().toISOString(),
       },
     });
+    checkpoint.runId = checkpoint.runId || activeRun.runId;
 
     try {
       const result = await runPackingListDispatchAutomationLangGraphWorkflow({
+        ...deps,
         activeRun,
-        browserEngines,
-        buildVisibleBrowserLaunchOptions,
+        checkpoint,
         config,
         credentials,
-        downloadDirectory,
-        downloadConcurrency: body?.downloadConcurrency ?? body?.concurrency,
-        selectedDownloadDirectory,
-        downloadFolderName,
-        ensureLoggedIn,
         headless,
         inputFileName,
-        log,
-        checkpoint: normalizeCheckpointConfig(body, activeRun.runId),
         resumeMode: normalizeResumeMode(body?.resumeMode),
-        safePageTitle,
-        safePageUrl,
         workbook,
       });
+      const artifacts = await persistGoodsDispatchApprovalArtifacts({
+        artifactsDir: resolveArtifactsDir(deps),
+        result,
+        runId: activeRun.runId,
+        xlsx: deps.xlsx,
+      });
+      result.artifacts = artifacts;
+      const checkpointArchive = await persistGoodsDispatchCheckpoint({
+        ...deps,
+        activeRun,
+        checkpoint,
+        resumeMode: normalizeResumeMode(body?.resumeMode),
+      }, {
+        allGroups: workbook.groups,
+        files: artifacts.files,
+        groupResults: result.groupResults,
+        message: result.message,
+        result,
+        status: result.ok ? "success" : "partial",
+      });
+      result.artifacts = {
+        ...artifacts,
+        archivedByCheckpoint: checkpointArchive.ok && checkpointArchive.storedFiles.length >= 2,
+        storedFiles: checkpointArchive.storedFiles,
+      };
+      result.checkpoint = checkpointArchive.batch?.checkpoint || null;
+      result.checkpointArchive = checkpointArchive;
 
       recordCompletedRun({
         runId: activeRun.runId,
         startedAt: activeRun.startedAt,
         finishedAt: result.generatedAt,
         ok: result.ok,
+        status: result.ok ? "success" : "partial",
         finalUrl: result.finalUrl,
         headless,
-        downloadDirectory,
-        selectedDownloadDirectory,
-        downloadFolderName,
         inputFileName,
         inputMode: "packing-list-dispatch-automation",
-        automationImplemented: result.automationImplemented,
+        automationImplemented: true,
+        workflowId: result.workflowId,
+        workflowVersion: result.workflowVersion,
         homeOpened: result.homeOpened,
-        packingManifestOpened: result.packingManifestOpened,
-        poFilterFilled: result.poFilterFilled,
-        flexViewPostObserved: result.flexViewPostObserved,
+        dispatchesOpened: result.dispatchesOpened,
+        dispatchNavClicked: result.dispatchNavClicked,
         authMethod: result.authMethod,
-        searchedPoNumber: result.searchedPoNumber,
-        totalGroupCount: result.totalGroupCount,
-        totalPoCount: result.totalPoCount,
-        downloadedPackingListCount: result.downloadedPackingListCount,
-        failedPackingListCount: result.failedPackingListCount,
-        downloadedFilePaths: result.downloadedFilePaths,
-        firstDownloadedFilePath: result.firstDownloadedFilePath,
+        totalDispatchCount: result.totalDispatchCount,
+        completedDispatchCount: result.completedDispatchCount,
+        failedDispatchCount: result.failedDispatchCount,
+        foundDispatchCount: result.foundDispatchCount,
+        notFoundDispatchCount: result.notFoundDispatchCount,
+        validateClickedCount: result.validateClickedCount,
+        approveClickedCount: result.approveClickedCount,
         groupResults: result.groupResults,
-        progress: result.progress,
-        checkpoint: result.checkpoint || null,
-        resumeMode: result.resumeMode || normalizeResumeMode(body?.resumeMode),
+        artifacts: result.artifacts,
+        progress: activeRun.progress || result.progress,
+        checkpoint: result.checkpoint,
+        resumeMode: result.resumeMode,
         langGraph: result.langGraph || null,
+        message: result.message,
       });
 
       return {
@@ -154,10 +164,21 @@ export function createPackingListDispatchAutomation(deps) {
     } catch (error) {
       const formatted = formatPackingListDispatchAutomationError(error);
       const failedAt = new Date().toISOString();
-      log("Packing List Dispatch automation failed before response.", {
+      log("Goods Dispatch automation failed before response.", {
         runId: activeRun.runId,
         message: formatted.message,
         stage: formatted.stage,
+      });
+      await persistGoodsDispatchCheckpoint({
+        ...deps,
+        activeRun,
+        checkpoint,
+        resumeMode: normalizeResumeMode(body?.resumeMode),
+      }, {
+        allGroups: workbook.groups,
+        groupResults: Array.isArray(activeRun.progress?.groupResults) ? activeRun.progress.groupResults : [],
+        message: formatted.message,
+        status: "interrupted",
       });
       recordCompletedRun({
         runId: activeRun.runId,
@@ -166,16 +187,14 @@ export function createPackingListDispatchAutomation(deps) {
         ok: false,
         status: "failed",
         headless,
-        downloadDirectory,
-        selectedDownloadDirectory,
-        downloadFolderName,
         inputFileName,
         inputMode: "packing-list-dispatch-automation",
-        automationImplemented: false,
+        automationImplemented: true,
         stage: formatted.stage,
         message: formatted.message,
         detail: formatted.detail,
         progress: activeRun.progress || null,
+        checkpoint,
         langGraph: error?.langGraph || activeRun.progress?.langGraph || null,
       });
       return {
@@ -187,13 +206,11 @@ export function createPackingListDispatchAutomation(deps) {
           stage: formatted.stage,
           message: formatted.message,
           detail: formatted.detail,
-          downloadDirectory,
-          selectedDownloadDirectory,
-          downloadFolderName,
           inputFileName,
           inputMode: "packing-list-dispatch-automation",
-          automationImplemented: false,
-          checkpoint: normalizeCheckpointConfig(body, activeRun.runId),
+          automationImplemented: true,
+          checkpoint,
+          progress: activeRun.progress || null,
           langGraph: error?.langGraph || activeRun.progress?.langGraph || null,
         },
       };
@@ -208,6 +225,16 @@ export function createPackingListDispatchAutomation(deps) {
   };
 }
 
+function resolveArtifactsDir(deps) {
+  if (deps.artifactsDir) return path.resolve(deps.artifactsDir);
+  const moduleDirectory = path.dirname(fileURLToPath(import.meta.url));
+  const appRoot = path.resolve(moduleDirectory, "../..");
+  const runtimeDataRoot = process.env.TMS_PLAYWRIGHT_DATA_DIR
+    ? path.resolve(process.env.TMS_PLAYWRIGHT_DATA_DIR)
+    : appRoot;
+  return path.join(runtimeDataRoot, "run-artifacts");
+}
+
 function resolveRunHeadless(body, config) {
   const value = body?.headless;
   if (typeof value === "boolean") return value;
@@ -220,27 +247,12 @@ function resolveRunHeadless(body, config) {
   return Boolean(config.headless);
 }
 
-function resolveDownloadDirectory(body) {
-  const value = String(
-    body?.downloadDirectory
-      || body?.saveDirectory
-      || body?.outputDirectory
-      || "",
-  ).trim();
-  if (!value) {
-    const error = new Error("请先选择箱单 PDF 下载保存目录。");
-    error.statusCode = 400;
-    throw error;
-  }
-  return value;
-}
-
 function normalizeResumeMode(value) {
   const mode = String(value || "").trim().toLowerCase();
   return ["new", "restart", "continue", "retry-failed"].includes(mode) ? mode : "new";
 }
 
-function normalizeCheckpointConfig(body, runId) {
+function normalizeCheckpointConfig(body) {
   const checkpoint = body?.checkpoint && typeof body.checkpoint === "object" ? body.checkpoint : null;
   const batchId = String(body?.batchId || checkpoint?.batchId || "").trim();
   const backendBaseUrl = String(body?.backendBaseUrl || checkpoint?.backendBaseUrl || "").trim();
@@ -248,15 +260,16 @@ function normalizeCheckpointConfig(body, runId) {
     return {
       enabled: false,
       batchId,
-      runId,
+      backendBaseUrl,
+      runId: String(body?.backendRunId || checkpoint?.runId || "").trim(),
     };
   }
   return {
-    enabled: body?.checkpointEnabled !== false,
+    enabled: body?.checkpointEnabled !== false && checkpoint?.enabled !== false,
     backendBaseUrl,
     batchId,
     attemptId: String(body?.attemptId || checkpoint?.attemptId || "").trim(),
-    runId: String(body?.backendRunId || checkpoint?.runId || runId || "").trim(),
+    runId: String(body?.backendRunId || checkpoint?.runId || "").trim(),
     mode: normalizeResumeMode(body?.resumeMode || checkpoint?.mode),
     snapshot: checkpoint?.snapshot && typeof checkpoint.snapshot === "object" ? checkpoint.snapshot : null,
   };

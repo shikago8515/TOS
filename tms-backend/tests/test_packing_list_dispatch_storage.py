@@ -9,6 +9,7 @@ from modules.packing_list_dispatch_storage_module import (
     OBJECT_ROOT,
     DispatchPackingListCheckpointPayload,
     batch_payload,
+    checkpoint_counts,
     merge_checkpoint,
 )
 
@@ -48,6 +49,38 @@ class PackingListDispatchStorageTests(unittest.TestCase):
         })
         self.assertEqual(payload["automationId"], AUTOMATION_ID)
         self.assertEqual(payload["moduleId"], AUTOMATION_ID)
+
+    def test_dispatch_result_counts_use_processed_records(self) -> None:
+        counts = checkpoint_counts({
+            "result": {
+                "totalDispatchCount": 4,
+                "completedDispatchCount": 3,
+                "failedDispatchCount": 1,
+            },
+        })
+        self.assertEqual(counts, {"total": 4, "completed": 3, "failed": 1, "pending": 0})
+
+    def test_final_result_files_are_attached_to_checkpoint(self) -> None:
+        payload = DispatchPackingListCheckpointPayload(
+            runId="run-dispatch-2",
+            attemptId="attempt-dispatch-2",
+            status="success",
+            checkpoint={
+                "items": [{"no": "INV-1", "status": "success"}],
+                "groupResults": [{"no": "INV-1", "ok": True, "found": False}],
+            },
+            result={"totalDispatchCount": 1, "completedDispatchCount": 1, "failedDispatchCount": 0},
+        )
+        checkpoint = merge_checkpoint({}, payload, [{
+            "id": 101,
+            "file_role": "result_excel",
+            "bucket": "dispatch-bucket",
+            "object_key": "dispatch/result.xlsx",
+            "original_filename": "dispatch-result.xlsx",
+        }])
+        self.assertEqual(checkpoint["storedFiles"][0]["fileRole"], "result_excel")
+        self.assertEqual(checkpoint["storedFiles"][0]["downloadPath"], "/api/automation/run-files/101/download")
+        self.assertEqual(checkpoint["status"], "success")
 
 
 if __name__ == "__main__":
