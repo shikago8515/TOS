@@ -6,7 +6,7 @@ import {
 } from "./ticket-fields.mjs";
 
 const RELEVANT_URL_PATTERN = /(task|workflow|inbox|bpm|odata|process|ticket|case|gts|release|unrelease|factory|price|purchase|po|s4|opu|api)/i;
-const RELEVANT_TEXT_PATTERN = /(Provide Feedback|Review Main Ticket Resolution|Review Sub-Ticket Resolution|Handle Request|Proceed with Request|PO Number|Working Number|Case Number|Task Type|Request|Release|Unrelease|Factory Price|S4 PO|BTP Ticket|RC\d{4,})/i;
+const RELEVANT_TEXT_PATTERN = /(Provide Feedback|Review Main Ticket Resolution|Review Sub-Ticket Resolution|Handle Request|Update System and Proceed with Request|Proceed with Request|PO Number|Working Number|Case Number|Task Type|Request|Release|Unrelease|Factory Price|S4 PO|BTP Ticket|RC\d{4,})/i;
 
 export function createTaskCenterRequestRecorder(page, options = {}) {
   const records = [];

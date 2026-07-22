@@ -17,6 +17,8 @@ test("recognizes Infor Nexus and Cloudflare transient gateway responses", () => 
   assert.equal(isRetryableInforNexusHttpStatus(403), false);
   assert.equal(isTransientInforNexusGatewayText("Bad gateway Error code 502 Host Error"), true);
   assert.equal(extractTransientInforNexusGatewayStatus("Bad gateway Error code 502 Host Error"), 502);
+  assert.equal(isTransientInforNexusGatewayText("504 Gateway Time-out"), true);
+  assert.equal(extractTransientInforNexusGatewayStatus("504 Gateway Time-out"), 504);
   assert.equal(isTransientInforNexusGatewayText("Packing List - Preview"), false);
 });
 

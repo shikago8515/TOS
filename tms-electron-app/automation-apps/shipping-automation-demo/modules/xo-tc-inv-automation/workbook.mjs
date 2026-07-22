@@ -1,5 +1,6 @@
 const SUPPORTED_FACTORIES = ["SLT", "VENT", "XO"];
 const ZEQS_CHARGE_CODE = "ZEQS";
+const SUPPORTED_CHARGE_CODES = new Set(["ZADD", "ZDOC", ZEQS_CHARGE_CODE]);
 
 const INVOICE_HEADER_ALIASES = new Set([
   "invoice",
@@ -83,6 +84,8 @@ export function parseTcInvWorkbookPayload(body, deps) {
     error.statusCode = 400;
     throw error;
   }
+
+  assertNoUnsupportedChargeAmounts(normalizedRows);
 
   const adjustmentsByInvoice = collectInvoiceActionsByInvoice(normalizedRows);
   const invoiceNumbers = collectInvoiceNumbers(normalizedRows, adjustmentsByInvoice);
@@ -231,7 +234,7 @@ function normalizeRows(sheetRows, headerInfo) {
     if (normalized.invoiceNumber) {
       activeInvoiceNumber = normalized.invoiceNumber;
       normalized.groupInvoiceNumber = normalized.invoiceNumber;
-    } else if (activeInvoiceNumber && (normalized.hasZeqsAmount || normalized.poNumber || normalized.chargeCode)) {
+    } else if (activeInvoiceNumber && (normalized.hasSupportedChargeAmount || normalized.poNumber || normalized.chargeCode)) {
       normalized.invoiceNumber = activeInvoiceNumber;
       normalized.groupInvoiceNumber = activeInvoiceNumber;
     }
@@ -254,7 +257,10 @@ function normalizeSorRow(rowValues, headerInfo, rowIndex) {
   const amountText = normalizeCellValue(amountRawValue);
   const upchargeAmount = normalizeAmount(amountRawValue);
   const effectiveChargeCode = chargeCode || (amountText ? ZEQS_CHARGE_CODE : "");
+  const isZaddCharge = effectiveChargeCode === "ZADD";
+  const isZdocCharge = effectiveChargeCode === "ZDOC";
   const isZeqsCharge = effectiveChargeCode === ZEQS_CHARGE_CODE;
+  const hasSupportedChargeAmount = SUPPORTED_CHARGE_CODES.has(effectiveChargeCode) && amountText !== "";
   const poddDate = headerInfo.poddColumn >= 0 ? normalizePoddDate(rowValues[headerInfo.poddColumn]) : "";
   const poNumber = headerInfo.poColumn >= 0 ? normalizeCellValue(rowValues[headerInfo.poColumn]) : "";
 
@@ -264,6 +270,10 @@ function normalizeSorRow(rowValues, headerInfo, rowIndex) {
     factory: detectFactory(originalRow),
     groupInvoiceNumber: invoiceNumber,
     hasExplicitInvoiceCell: Boolean(invoiceNumber),
+    hasSupportedChargeAmount,
+    hasUpchargeAmount: amountText !== "",
+    isZaddCharge,
+    isZdocCharge,
     hasZeqsAmount: isZeqsCharge && amountText !== "",
     invoiceNumber,
     invoiceSourceHeader: headerInfo.headers[headerInfo.invoiceColumn] || "",
@@ -277,6 +287,8 @@ function normalizeSorRow(rowValues, headerInfo, rowIndex) {
     upchargeAmount,
     upchargeInputValue: formatCurrencyAmount(upchargeAmount),
     upchargeSourceHeader: headerInfo.headers[headerInfo.amountColumn] || "",
+    zaddAmount: isZaddCharge ? upchargeAmount : 0,
+    zdocAmount: isZdocCharge ? upchargeAmount : 0,
     zeqsAmount: isZeqsCharge ? upchargeAmount : 0,
   };
 }
@@ -325,13 +337,25 @@ function collectInvoiceActionsByInvoice(rows) {
     if (!invoiceNumber) continue;
 
     const group = grouped.get(invoiceNumber) || {
-      amount: 0,
+      zaddAmount: 0,
+      zdocAmount: 0,
+      zeqsAmount: 0,
+      hasZaddAmount: false,
+      hasZdocAmount: false,
       hasZeqsAmount: false,
       poNumbers: [],
       sourceRows: [],
     };
+    if (row.isZaddCharge && row.hasSupportedChargeAmount) {
+      group.zaddAmount = roundCurrency(group.zaddAmount + row.zaddAmount);
+      group.hasZaddAmount = true;
+    }
+    if (row.isZdocCharge && row.hasSupportedChargeAmount) {
+      group.zdocAmount = roundCurrency(group.zdocAmount + row.zdocAmount);
+      group.hasZdocAmount = true;
+    }
     if (row.isZeqsCharge && row.hasZeqsAmount) {
-      group.amount = roundCurrency(group.amount + row.zeqsAmount);
+      group.zeqsAmount = roundCurrency(group.zeqsAmount + row.zeqsAmount);
       group.hasZeqsAmount = true;
     }
     if (row.poNumber) group.poNumbers.push(row.poNumber);
@@ -341,21 +365,55 @@ function collectInvoiceActionsByInvoice(rows) {
 
   const adjustmentsByInvoice = {};
   for (const [invoiceNumber, group] of grouped.entries()) {
+    const hasZaddAmount = Boolean(group.hasZaddAmount);
+    const hasZdocAmount = Boolean(group.hasZdocAmount);
     const hasZeqsAmount = Boolean(group.hasZeqsAmount);
+    const hasAnyChargeAmount = hasZaddAmount || hasZdocAmount || hasZeqsAmount;
+    const chargeCodes = [
+      hasZaddAmount ? "ZADD" : "",
+      hasZdocAmount ? "ZDOC" : "",
+      hasZeqsAmount ? ZEQS_CHARGE_CODE : "",
+    ].filter(Boolean);
+    const totalAmount = roundCurrency(group.zaddAmount + group.zdocAmount + group.zeqsAmount);
     adjustmentsByInvoice[invoiceNumber] = {
-      chargeCode: hasZeqsAmount ? ZEQS_CHARGE_CODE : "",
+      chargeCode: chargeCodes.join(","),
+      chargeCodes,
+      hasAnyChargeAmount,
+      hasZaddAmount,
+      hasZaddPlusOtherCostAmount: hasZaddAmount,
+      hasZdocAmount,
       hasZeqsAmount,
-      noCharge: !hasZeqsAmount,
+      noCharge: !hasAnyChargeAmount,
       poNumbers: Array.from(new Set(group.poNumbers)),
-      skipBuild: !hasZeqsAmount,
+      skipBuild: !hasAnyChargeAmount,
       sourceRows: group.sourceRows,
-      upchargeAmount: group.amount,
-      upchargeInputValue: hasZeqsAmount ? formatCurrencyAmount(group.amount) : "",
-      zeqsAmount: group.amount,
-      zeqsInputValue: hasZeqsAmount ? formatCurrencyAmount(group.amount) : "",
+      upchargeAmount: totalAmount,
+      upchargeInputValue: hasAnyChargeAmount ? formatCurrencyAmount(totalAmount) : "",
+      zaddAmount: group.zaddAmount,
+      zaddPlusOtherCostAmount: group.zaddAmount,
+      zaddPlusOtherCostInputValue: hasZaddAmount ? formatCurrencyAmount(group.zaddAmount) : "",
+      zdocAmount: group.zdocAmount,
+      zdocInputValue: hasZdocAmount ? formatCurrencyAmount(group.zdocAmount) : "",
+      zeqsAmount: group.zeqsAmount,
+      zeqsInputValue: hasZeqsAmount ? formatCurrencyAmount(group.zeqsAmount) : "",
     };
   }
   return adjustmentsByInvoice;
+}
+
+function assertNoUnsupportedChargeAmounts(rows) {
+  const unsupportedChargeCodes = Array.from(new Set(
+    rows
+      .filter((row) => row.hasUpchargeAmount && row.effectiveChargeCode && !SUPPORTED_CHARGE_CODES.has(row.effectiveChargeCode))
+      .map((row) => row.effectiveChargeCode),
+  ));
+  if (unsupportedChargeCodes.length === 0) return;
+
+  const error = new Error(
+    `XO TC INV Excel 存在未支持的费用类型：${unsupportedChargeCodes.join(", ")}。当前支持 ZADD、ZDOC、ZEQS，已停止执行以避免漏加金额。`,
+  );
+  error.statusCode = 400;
+  throw error;
 }
 
 function collectFactories(rows) {
@@ -385,10 +443,10 @@ function buildWorkbookWarnings(factories, invoiceNumbers, rows) {
   const unsupportedChargeCodes = Array.from(new Set(
     rows
       .map((row) => row.effectiveChargeCode)
-      .filter((code) => code && code !== ZEQS_CHARGE_CODE),
+      .filter((code) => code && !SUPPORTED_CHARGE_CODES.has(code)),
   ));
   if (unsupportedChargeCodes.length > 0) {
-    warnings.push(`Ignored non-ZEQS charge code rows: ${unsupportedChargeCodes.join(", ")}.`);
+    warnings.push(`检测到未支持的费用类型：${unsupportedChargeCodes.join(", ")}。`);
   }
   if (invoiceNumbers.length > 1) {
     warnings.push(`Detected ${invoiceNumbers.length} invoices. They will be processed in Excel order.`);
@@ -418,9 +476,13 @@ function normalizeInvoiceNumber(value) {
 }
 
 function normalizeChargeCode(value) {
-  return normalizeCellValue(value)
+  const normalized = normalizeCellValue(value)
     .replace(/[^A-Za-z0-9]+/g, "")
     .toUpperCase();
+  if (normalized.startsWith("ZADD")) return "ZADD";
+  if (normalized.startsWith("ZDOC")) return "ZDOC";
+  if (normalized.startsWith("ZEQS")) return ZEQS_CHARGE_CODE;
+  return normalized;
 }
 
 function normalizeAmount(value) {

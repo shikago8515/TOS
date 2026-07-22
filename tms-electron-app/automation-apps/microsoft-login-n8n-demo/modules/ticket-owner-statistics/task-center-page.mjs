@@ -197,7 +197,11 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
     const detailTaskCenterTasks = (shouldCollectAllDetailTasks
       ? taskCenterTasks
       : routedDetailTasks)
-      .filter((task) => !isHandleRequestTask(task) && !isProceedWithRequestTask(task));
+      .filter((task) => (
+        !isHandleRequestTask(task)
+        && !isProceedWithRequestTask(task)
+        && !isUpdateSystemAndProceedWithRequestTask(task)
+      ));
     const detailFirstCollection = detailTaskCenterTasks.length > 0
       ? await collectTicketOwnerRowsFromDetailPages(page, detailTaskCenterTasks, {
         ...options,
@@ -239,7 +243,7 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
         detailFirst: detailFirstCollection,
         excelLookup: excelLookups?.summary || null,
         finalTaskCenterUrl: page.url(),
-        message: `已按 ticket 详情页 A/B/C/D/F 规则生成 ${detailFirstCollection.rows.length} 条 Ticket ownership 记录。`,
+        message: `已按 ticket 详情页 A/B/C/D/F/G 规则生成 ${detailFirstCollection.rows.length} 条 Ticket ownership 记录。`,
       };
     }
 
@@ -259,6 +263,7 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
         + (shouldCollectAllDetailTasks ? 0 : (detailFirstCollection?.attemptedTicketCount || 0));
       assertHandleRequestCoverage(taskCenterTasks, combinedRows, combinedFailedTickets);
       assertProceedWithRequestCoverage(taskCenterTasks, combinedRows, combinedFailedTickets);
+      assertUpdateSystemAndProceedWithRequestCoverage(taskCenterTasks, combinedRows, combinedFailedTickets);
       await reportTicketOwnerProgress(page, options, {
         phase: "export",
         message: "正在生成 Excel",
@@ -288,7 +293,7 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
         excelLookup: excelLookups?.summary || null,
         finalTaskCenterUrl: page.url(),
         message: detailRows.length > 0
-          ? `已统一采集 A/C/D/F 四类工单并生成 ${combinedRows.length} 条 Ticket ownership 记录。`
+          ? `已统一采集 A/C/D/F/G 五类工单并生成 ${combinedRows.length} 条 Ticket ownership 记录。`
           : `已通过 Task Center + OData 请求生成 ${combinedRows.length} 条 Ticket ownership 记录。`,
       };
     }
@@ -342,7 +347,12 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
     while (rows.length < maxTicketCount && processedKeys.size < maxAttemptCount) {
       const visibleTasks = await collectVisibleTaskRows(page, maxAttemptCount * 2);
       const nextTask = visibleTasks.find((task) => {
-        if (!isTicketOwnerCandidate(task) || isHandleRequestTask(task) || isProceedWithRequestTask(task)) {
+        if (
+          !isTicketOwnerCandidate(task)
+          || isHandleRequestTask(task)
+          || isProceedWithRequestTask(task)
+          || isUpdateSystemAndProceedWithRequestTask(task)
+        ) {
           return false;
         }
         return !processedKeys.has(buildTaskKey(task));
@@ -388,7 +398,7 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
         }
         await showTicketOwnerProgress(
           openInApp.appPage,
-          "正在采集 A/B/C/D/F 字段",
+          "正在采集 A/B/C/D/F/G 字段",
           estimateTicketProgress(rows.length, maxTicketCount) + 4
         );
         const detail = await readTicketDetail(openInApp.appPage, nextTask, timeoutMs, openInApp.detailFrame);
@@ -398,7 +408,7 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
         const missingRequiredFields = collectMissingRequiredOwnerFields(ownerRow);
 
         if (ownerRow.branchId === "UNKNOWN") {
-          throw new Error(`当前 ticket 不属于 A/B/C/D/F 类型：${summarizeTask(nextTask)}`);
+          throw new Error(`当前 ticket 不属于 A/B/C/D/F/G 类型：${summarizeTask(nextTask)}`);
         }
         if (missingRequiredFields.length > 0) {
           throw new Error(
@@ -561,6 +571,7 @@ function pickDiagnosticUiLinkTasks(tasks, maxLinks) {
     "review main ticket resolution",
     "review sub-ticket resolution",
     "handle request",
+    "update system and proceed with request",
     "proceed with request",
   ];
 
@@ -1303,7 +1314,7 @@ export function assertCandidateTaskCoverage(counts, tasks, lookup) {
   const candidateCount = normalizePositiveInteger(lookup?.candidateTaskCount, 0);
   if (candidateCount < Math.min(filteredCount, discoveredCount)) {
     throw new Error(
-      `Task Center 已读取 ${discoveredCount}/${filteredCount} 条，但只有 ${candidateCount} 条被识别为 A/C/D/F；` +
+      `Task Center 已读取 ${discoveredCount}/${filteredCount} 条，但只有 ${candidateCount} 条被识别为 A/C/D/F/G；` +
       "已停止导出，请检查任务类型映射。"
     );
   }
@@ -1337,14 +1348,36 @@ export function assertProceedWithRequestCoverage(tasks, rows, failedTickets = []
     return true;
   }
   const exportedCount = (Array.isArray(rows) ? rows : []).filter(
-    (row) => normalizeComparable(row?.["Task Type"]).includes("proceed with request")
+    (row) => isProceedWithRequestTask({ taskType: row?.["Task Type"] })
   ).length;
   const failedCount = (Array.isArray(failedTickets) ? failedTickets : []).filter(
-    (item) => normalizeComparable(item?.taskType).includes("proceed with request")
+    (item) => isProceedWithRequestTask({ taskType: item?.taskType })
   ).length;
   if (exportedCount + failedCount < expectedCount || exportedCount < expectedCount) {
     throw new Error(
       `F 类 Proceed with Request 共 ${expectedCount} 条，但 Excel 只生成 ${exportedCount} 条` +
+      (failedCount > 0 ? `，另有 ${failedCount} 条失败` : "") +
+      "；已停止把不完整结果标记为成功。"
+    );
+  }
+  return true;
+}
+
+export function assertUpdateSystemAndProceedWithRequestCoverage(tasks, rows, failedTickets = []) {
+  const expectedCount = (Array.isArray(tasks) ? tasks : [])
+    .filter((task) => isUpdateSystemAndProceedWithRequestTask(task)).length;
+  if (expectedCount <= 0) {
+    return true;
+  }
+  const exportedCount = (Array.isArray(rows) ? rows : []).filter(
+    (row) => isUpdateSystemAndProceedWithRequestText(row?.["Task Type"])
+  ).length;
+  const failedCount = (Array.isArray(failedTickets) ? failedTickets : []).filter(
+    (item) => isUpdateSystemAndProceedWithRequestText(item?.taskType)
+  ).length;
+  if (exportedCount + failedCount < expectedCount || exportedCount < expectedCount) {
+    throw new Error(
+      `G 类 Update System and Proceed with Request 共 ${expectedCount} 条，但 Excel 只生成 ${exportedCount} 条` +
       (failedCount > 0 ? `，另有 ${failedCount} 条失败` : "") +
       "；已停止把不完整结果标记为成功。"
     );
@@ -1426,7 +1459,10 @@ async function collectTicketOwnerRowsFromDetailPages(page, taskCenterTasks, opti
   const failedTickets = [];
   const processedKeys = new Set();
   const requestOnlyFilteredTasks = (Array.isArray(taskCenterTasks) ? taskCenterTasks : [])
-    .filter((task) => !isProceedWithRequestTask(task));
+    .filter((task) => (
+      !isProceedWithRequestTask(task)
+      && !isUpdateSystemAndProceedWithRequestTask(task)
+    ));
   const queue = buildDetailTaskQueue(requestOnlyFilteredTasks, {
     sampleAcrossBranches: options.sampleAcrossBranches === true,
   }).slice(0, maxAttemptCount);
@@ -1551,7 +1587,7 @@ async function processTicketOwnerDetailTask(taskCenterPage, task, options = {}) 
       openInApp.appPage,
       options,
       options.progressState,
-      "正在采集 A/B/C/D/F 字段",
+      "正在采集 A/B/C/D/F/G 字段",
       4
     );
 
@@ -1563,7 +1599,7 @@ async function processTicketOwnerDetailTask(taskCenterPage, task, options = {}) 
     const missingRequiredFields = collectMissingRequiredOwnerFields(ownerRow);
 
     if (ownerRow.branchId === "UNKNOWN") {
-      throw new Error(`当前 ticket 详情页不属于 A/B/C/D/F 类型：${summarizeTask(task)}`);
+      throw new Error(`当前 ticket 详情页不属于 A/B/C/D/F/G 类型：${summarizeTask(task)}`);
     }
     if (missingRequiredFields.length > 0) {
       throw new Error(
@@ -1626,6 +1662,7 @@ function buildDetailTaskQueue(taskCenterTasks, options = {}) {
     ["review main ticket resolution", []],
     ["review sub-ticket resolution", []],
     ["handle request", []],
+    ["update system and proceed with request", []],
     ["proceed with request", []],
     ["other", []],
   ]);
@@ -1642,9 +1679,11 @@ function buildDetailTaskQueue(taskCenterTasks, options = {}) {
           ? "review sub-ticket resolution"
           : taskType.includes("handle request")
             ? "handle request"
-            : taskType.includes("proceed with request")
-              ? "proceed with request"
-              : "other";
+            : taskType.includes("update system and proceed with request")
+              ? "update system and proceed with request"
+              : taskType.includes("proceed with request")
+                ? "proceed with request"
+                : "other";
     buckets.get(key).push(task);
   }
 
@@ -1798,7 +1837,10 @@ function extractTaskTypeFromTaskCell(value) {
   if (normalized.includes("handle request")) {
     return "Handle Request";
   }
-  if (normalized.includes("proceed with request")) {
+  if (normalized === "update system and proceed with request") {
+    return "Update System and Proceed with Request";
+  }
+  if (normalized === "proceed with request") {
     return "Proceed with Request";
   }
   return "";
@@ -1810,8 +1852,30 @@ function isHandleRequestTask(task) {
 }
 
 function isProceedWithRequestTask(task) {
-  return [task?.taskType, task?.text, task?.subject]
-    .some((value) => normalizeComparable(value).includes("proceed with request"));
+  const taskType = normalizeComparable(task?.taskType);
+  if (taskType === "update system and proceed with request") {
+    return false;
+  }
+  if (taskType === "proceed with request") {
+    return true;
+  }
+  return [task?.text, task?.subject].some((value) => {
+    const normalized = normalizeComparable(value);
+    return normalized.includes("proceed with request")
+      && !normalized.includes("update system and proceed with request");
+  });
+}
+
+function isUpdateSystemAndProceedWithRequestText(value) {
+  return normalizeComparable(value) === "update system and proceed with request";
+}
+
+function isUpdateSystemAndProceedWithRequestTask(task) {
+  if (isUpdateSystemAndProceedWithRequestText(task?.taskType)) {
+    return true;
+  }
+  return [task?.text, task?.subject]
+    .some((value) => normalizeComparable(value).includes("update system and proceed with request"));
 }
 
 export function isTicketOwnerCandidate(task) {
@@ -1827,6 +1891,7 @@ export function isTicketOwnerCandidate(task) {
     taskType.includes("review main ticket resolution") ||
     taskType.includes("review sub-ticket resolution") ||
     isHandleRequestTask(task) ||
+    isUpdateSystemAndProceedWithRequestTask(task) ||
     isProceedWithRequestTask(task)
   );
 }

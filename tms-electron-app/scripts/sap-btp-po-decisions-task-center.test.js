@@ -22,6 +22,11 @@ const viewportBatchPath = path.join(
   'shared',
   'po-decision-viewport-batch.mjs'
 )
+const caseSearchPolicyPath = path.join(
+  appRoot,
+  'shared',
+  'task-center-case-search-policy.mjs'
+)
 
 test('PO decision Task Center load has a dedicated slow-page timeout', () => {
   const serverSource = fs.readFileSync(serverPath, 'utf8')
@@ -55,6 +60,74 @@ test('Task Center readiness requires the inner worklist and recovers a shell-onl
   assert.match(serverSource, /recoverTaskCenterReadyFromShell/)
   assert.match(serverSource, /page\.reload\(\{/)
   assert.match(serverSource, /task-center-slow-load/)
+})
+
+test('Task Center Case search requires an exact result row and retries only within the bounded limit', async () => {
+  const {
+    evaluateTaskCenterCaseSearch,
+    TASK_CENTER_CASE_SEARCH_MAX_ATTEMPTS,
+    taskCenterRowMatchesCaseNumber,
+  } = await import(pathToFileURL(caseSearchPolicyPath).href)
+
+  assert.equal(TASK_CENTER_CASE_SEARCH_MAX_ATTEMPTS, 3)
+  assert.equal(
+    taskCenterRowMatchesCaseNumber(
+      'Review Sub-Ticket Resolution Case Number: GTS86696-3',
+      'GTS86696-3'
+    ),
+    true
+  )
+  assert.equal(
+    taskCenterRowMatchesCaseNumber(
+      'Review Sub-Ticket Resolution Case Number: GTS86696-30',
+      'GTS86696-3'
+    ),
+    false
+  )
+
+  const firstMiss = evaluateTaskCenterCaseSearch(
+    ['No data'],
+    'GTS86696-3',
+    1,
+    TASK_CENTER_CASE_SEARCH_MAX_ATTEMPTS
+  )
+  assert.equal(firstMiss.pageMatchedCaseNumber, false)
+  assert.equal(firstMiss.retryScheduled, true)
+
+  const finalMiss = evaluateTaskCenterCaseSearch(
+    [],
+    'GTS86696-3',
+    3,
+    TASK_CENTER_CASE_SEARCH_MAX_ATTEMPTS
+  )
+  assert.equal(finalMiss.pageMatchedCaseNumber, false)
+  assert.equal(finalMiss.retryScheduled, false)
+})
+
+test('Open in App keeps the original row-action flow and never opens the Case side panel', () => {
+  const serverSource = fs.readFileSync(serverPath, 'utf8')
+  const openInAppSource = serverSource.slice(
+    serverSource.indexOf('async function openInAppFromSearchResults('),
+    serverSource.indexOf('async function claimTaskIfAvailable(')
+  )
+
+  assert.match(serverSource, /const searchResult = await searchCaseNumber\(page, group\.caseNumber, \{/)
+  assert.match(serverSource, /maxAttempts: TASK_CENTER_CASE_SEARCH_MAX_ATTEMPTS/)
+  assert.match(serverSource, /pageMatchedCaseNumber: evaluation\.pageMatchedCaseNumber/)
+  assert.match(serverSource, /Case Number \$\{caseNumber\} was not found in the Task Center result rows/)
+  assert.match(openInAppSource, /searchResult\?\.pageMatchedCaseNumber !== true/)
+  assert.match(
+    openInAppSource,
+    /const matchedCaseRow = await findTaskCenterCaseRow\(\s*page,\s*caseNumber,\s*searchResult\?\.selectedTaskTypes\s*\)/
+  )
+  assert.match(openInAppSource, /firstUsableLocator\(matchedCaseRow\.row, selector\)/)
+  assert.match(openInAppSource, /matchedCaseRow\.row\.hover\(\)/)
+  assert.doesNotMatch(openInAppSource, /matchedCaseRow\.row\.click\(\)/)
+  assert.match(openInAppSource, /responseOptionsButtonMenu/)
+  assert.match(openInAppSource, /captureAndPersistTaskCenterCaseActionMap/)
+  assert.match(openInAppSource, /firstVisibleTarget\(page, openInAppMenuItemSelectors\)/)
+  assert.match(openInAppSource, /在应用中打开/)
+  assert.doesNotMatch(openInAppSource, /:has-text\(\"Open\"\)/)
 })
 
 test('PO decision selects every Task Type except Initiate Cancellation Request', async () => {
@@ -93,14 +166,18 @@ test('PO decision selects every Task Type except Initiate Cancellation Request',
 test('PO decision claims the task and resolves only the real Decision editor by PO semantics', () => {
   const serverSource = fs.readFileSync(serverPath, 'utf8')
   const viewportBatchSource = fs.readFileSync(viewportBatchPath, 'utf8')
+  const decisionEditorSource = serverSource.slice(
+    serverSource.indexOf('async function findPoDecisionEditor('),
+    serverSource.indexOf('async function selectExactPoDecisionOption(')
+  )
 
   assert.match(
     serverSource,
     /const claimResult = await claimTaskIfAvailable\(resolvedOpen\.appPage, timeoutMs\)/
   )
   assert.match(serverSource, /async function findPoDecisionEditor\(appPage, po, options = \{\}\)/)
-  assert.match(serverSource, /data-sap-ui-colid\*='decision_ID'/)
-  assert.doesNotMatch(serverSource, /data-sap-ui-colid\*='feedback_ID'/)
+  assert.match(decisionEditorSource, /data-sap-ui-colid\*='decision_ID'/)
+  assert.doesNotMatch(decisionEditorSource, /data-sap-ui-colid\*='feedback_ID'/)
   assert.match(serverSource, /selectExactPoDecisionOption\(editor, uiDecision, 6000\)/)
   assert.match(serverSource, /\$\{comboBoxId\}-popup-list-listUl/)
   assert.match(viewportBatchSource, /\["accept", "resolve", "resolved"\]/)
@@ -190,7 +267,9 @@ test('PO decision verifies the full table before Save and never starts a post-sa
   )
   assert.match(serverSource, /rowLevel !== "1" \|\| hasEditableDecisionControl/)
   assert.match(serverSource, /editor\.columnRole !== "Decision"/)
-  assert.match(serverSource, /preSaveReadback = await verifyPoDecisionCaseInBrowser/)
+  assert.match(serverSource, /preSaveReadback = handleRequestFeedbackFlow/)
+  assert.match(serverSource, /\? await verifyHandleRequestFeedbackCaseInBrowser/)
+  assert.match(serverSource, /: await verifyPoDecisionCaseInBrowser/)
   assert.match(serverSource, /repairPoDecisionReadbackFailures\(/)
   assert.match(serverSource, /const verifiedSave = await saveOpenInAppChanges\(/)
   assert.match(serverSource, /preSaveReadbackVerified: true/)

@@ -38,6 +38,17 @@ import {
   PO_DECISION_EXCLUDED_TASK_TYPE,
 } from "./shared/task-type-selection-policy.mjs";
 import {
+  evaluateTaskCenterCaseSearch,
+  TASK_CENTER_CASE_SEARCH_MAX_ATTEMPTS,
+  taskCenterRowMatchesCaseNumber,
+} from "./shared/task-center-case-search-policy.mjs";
+import {
+  extractTaskCenterTaskType,
+  PO_DECISION_TASK_INTERACTION_MODES,
+  resolvePoDecisionTaskProfile,
+  resolvePoDecisionTaskUiValue,
+} from "./shared/po-decision-task-profile.mjs";
+import {
   createPoDecisionBatchFingerprint,
   createPoDecisionCaseSignature,
   createPoDecisionCheckpointState,
@@ -61,6 +72,11 @@ import {
 
 const PO_DECISION_READBACK_ATTEMPTS_PER_ROUND = 1;
 const PO_DECISION_READBACK_ROW_LEVELS = Object.freeze(["1", "2"]);
+const TASK_CENTER_RESULT_ROW_SELECTORS = Object.freeze([
+  "tr[role='row'][aria-level='1']",
+  "[id*='inboxTable'] tr[role='row']",
+  "tbody tr[role='row']",
+]);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -871,12 +887,20 @@ function buildExecutionRows(result, rows) {
     const ok = rowResult?.ok === true;
     const resumedFromCheckpoint = Boolean(rowResult?.resumedFromCheckpoint);
     const requestedDecision = normalizeDecisionValue(row?.["Decision"] ?? rowResult?.decision);
-    const selectedDecision = resolvePoDecisionUiValue(
-      rowResult?.selectedDecision || rowResult?.poDecision?.decisionSelected || ""
-    );
-    const preSaveObservedDecision = resolvePoDecisionUiValue(
-      rowResult?.preSaveObservedDecision || ""
-    );
+    const preservesActualFeedbackValue = rowResult?.targetColumn === "Feedback";
+    const selectedDecision = preservesActualFeedbackValue
+      ? String(
+          rowResult?.selectedUiValue ||
+            rowResult?.selectedDecision ||
+            rowResult?.poDecision?.decisionSelected ||
+            ""
+        ).trim()
+      : resolvePoDecisionUiValue(
+          rowResult?.selectedDecision || rowResult?.poDecision?.decisionSelected || ""
+        );
+    const preSaveObservedDecision = preservesActualFeedbackValue
+      ? String(rowResult?.preSaveObservedDecision || "").trim()
+      : resolvePoDecisionUiValue(rowResult?.preSaveObservedDecision || "");
     const saveVerified = matched?.searchedCase?.saveResult?.verified === true;
     return {
       rowIndex,
@@ -1871,11 +1895,23 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
       progressCompletedCount: completedRowCount,
       progressTotalCount: caseEntries.length,
     });
-    const searchResult = await searchCaseNumber(page, group.caseNumber);
-    let openInAppRun = await openInAppFromSearchResults(page, group.caseNumber, options.navigationTimeoutMs);
+    const searchResult = await searchCaseNumber(page, group.caseNumber, {
+      maxAttempts: TASK_CENTER_CASE_SEARCH_MAX_ATTEMPTS,
+      selectedTaskTypes,
+      showRunBadge,
+      timeoutMs: taskCenterLoadTimeoutMs,
+    });
+    let openInAppRun = await openInAppFromSearchResults(
+      page,
+      group.caseNumber,
+      options.navigationTimeoutMs,
+      searchResult
+    );
     await showRunBadge(`Case ${group.caseNumber} 已打开 Open in App`, {
       phase: "open-in-app",
       caseNumber: group.caseNumber,
+      taskType: openInAppRun.taskType,
+      interactionMode: openInAppRun.taskProfile?.interactionMode,
       currentCount: index + 1,
       totalCount: caseGroups.length,
       progressCompletedCount: completedRowCount,
@@ -1883,11 +1919,38 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
     });
     const orderedEntries = sortCaseGroupEntriesForExecution(group.entries);
     const rowResults = [];
-
-    const viewportBatches = createPoDecisionViewportBatches(orderedEntries);
     const viewportBatchResults = [];
+    const taskProfile = openInAppRun.taskProfile || resolvePoDecisionTaskProfile(
+      openInAppRun.taskType || searchResult.taskType
+    );
+    const handleRequestFeedbackFlow = taskProfile.interactionMode ===
+      PO_DECISION_TASK_INTERACTION_MODES.HANDLE_REQUEST_FEEDBACK_PARENT_ROW;
 
-    for (let batchIndex = 0; batchIndex < viewportBatches.length; batchIndex += 1) {
+    if (handleRequestFeedbackFlow) {
+      const handleRequestResult = await processHandleRequestFeedbackCase(
+        page,
+        openInAppRun,
+        group.caseNumber,
+        orderedEntries,
+        options.navigationTimeoutMs,
+        {
+          showRunBadge,
+          completedRowCount,
+          totalRowCount: caseEntries.length,
+        }
+      );
+      openInAppRun = handleRequestResult.openInAppRun;
+      rowResults.push(...handleRequestResult.rowResults);
+      viewportBatchResults.push(...handleRequestResult.viewportBatchResults);
+      completedRowCount += handleRequestResult.completedCount;
+      failedRowCount += handleRequestResult.failedCount;
+      if (!handleRequestResult.complete) {
+        runAbortReason = handleRequestResult.abortReason;
+        abortRemainingCases = true;
+      }
+    } else {
+      const viewportBatches = createPoDecisionViewportBatches(orderedEntries);
+      for (let batchIndex = 0; batchIndex < viewportBatches.length; batchIndex += 1) {
       const batchEntries = viewportBatches[batchIndex];
       const batchState = createPoDecisionViewportBatchState(batchEntries, batchIndex);
       const processedByRowIndex = new Map();
@@ -2282,6 +2345,7 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
         });
         break;
       }
+      }
     }
 
     let caseHasFailures = rowResults.some((rowResult) => !rowResult.ok);
@@ -2312,28 +2376,50 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
           verificationRound <= PO_DECISION_VIEWPORT_MAX_ATTEMPTS;
           verificationRound += 1
         ) {
-          preSaveReadback = await verifyPoDecisionCaseInBrowser(
-            openInAppRun.appPage,
-            group.caseNumber,
-            orderedEntries,
-            options.navigationTimeoutMs,
-            "pre-save",
-            showRunBadge
-          );
+          preSaveReadback = handleRequestFeedbackFlow
+            ? await verifyHandleRequestFeedbackCaseInBrowser(
+                openInAppRun.appPage,
+                group.caseNumber,
+                orderedEntries,
+                options.navigationTimeoutMs,
+                "pre-save",
+                showRunBadge,
+                taskProfile
+              )
+            : await verifyPoDecisionCaseInBrowser(
+                openInAppRun.appPage,
+                group.caseNumber,
+                orderedEntries,
+                options.navigationTimeoutMs,
+                "pre-save",
+                showRunBadge
+              );
           preSaveReadback.verificationRound = verificationRound;
           applyPoDecisionReadbackToRows(rowResults, preSaveReadback, "preSave");
           if (preSaveReadback.complete) break;
           if (verificationRound < PO_DECISION_VIEWPORT_MAX_ATTEMPTS) {
-            const repair = await repairPoDecisionReadbackFailures(
-              openInAppRun.appPage,
-              group.caseNumber,
-              orderedEntries,
-              preSaveReadback,
-              options.navigationTimeoutMs,
-              "pre-save",
-              verificationRound,
-              showRunBadge
-            );
+            const repair = handleRequestFeedbackFlow
+              ? await repairHandleRequestFeedbackReadbackFailures(
+                  openInAppRun.appPage,
+                  group.caseNumber,
+                  orderedEntries,
+                  preSaveReadback,
+                  options.navigationTimeoutMs,
+                  "pre-save",
+                  verificationRound,
+                  showRunBadge,
+                  taskProfile
+                )
+              : await repairPoDecisionReadbackFailures(
+                  openInAppRun.appPage,
+                  group.caseNumber,
+                  orderedEntries,
+                  preSaveReadback,
+                  options.navigationTimeoutMs,
+                  "pre-save",
+                  verificationRound,
+                  showRunBadge
+                );
             preSaveRepairRounds.push(repair);
             applyPoDecisionRepairToRows(rowResults, repair, "preSave");
           }
@@ -2445,6 +2531,8 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
 
     searchedCases.push({
       ...searchResult,
+      taskType: taskProfile.taskType,
+      interactionMode: taskProfile.interactionMode,
       openInApp: openInAppRun.summary,
       rowResults,
       viewportBatchResults,
@@ -2818,10 +2906,16 @@ async function selectLastTaskTypeOptions(page, count) {
   return selectionPlan.select;
 }
 
-async function openInAppFromSearchResults(page, caseNumber, timeoutMs) {
+async function openInAppFromSearchResults(
+  page,
+  caseNumber,
+  timeoutMs,
+  searchResult = null
+) {
   const actionMenuButtonSelectors = [
     "button[id*='responseOptionsButtonMenu'][id$='-arrowButton']",
     "[id*='responseOptionsButtonMenu'] button[aria-label='Open Menu']",
+    "[id*='responseOptionsButtonMenu'][role='button'][aria-haspopup='menu']",
     "button[title='Open Menu'][aria-haspopup='menu']",
     "button[aria-label='Open Menu'][aria-haspopup='menu']",
   ];
@@ -2829,29 +2923,148 @@ async function openInAppFromSearchResults(page, caseNumber, timeoutMs) {
     "li.sapMMenuItem:has-text(\"Open in App\")",
     "[role='menuitem']:has-text(\"Open in App\")",
     ".sapMMenuItemText:text-is(\"Open in App\")",
-    "li.sapMMenuItem:has-text(\"Open\")",
-    "[role='menuitem']:has-text(\"Open\")",
+    "li.sapMMenuItem:has-text(\"在应用中打开\")",
+    "[role='menuitem']:has-text(\"在应用中打开\")",
+    ".sapMMenuItemText:text-is(\"在应用中打开\")",
   ];
 
+  if (searchResult?.pageMatchedCaseNumber !== true) {
+    throw new Error(
+      `Case Number ${caseNumber} was not verified in the Task Center result rows, ` +
+      "so Open in App was not attempted."
+    );
+  }
+
   await waitForNoBlockingLayer(page, Math.min(timeoutMs, 12000));
-  await waitForAny(page, actionMenuButtonSelectors, timeoutMs);
+  const matchedCaseRow = await findTaskCenterCaseRow(
+    page,
+    caseNumber,
+    searchResult?.selectedTaskTypes
+  );
+  if (!matchedCaseRow) {
+    const elementMapPath = await captureAndPersistTaskCenterCaseActionMap(
+      page,
+      caseNumber,
+      "matched-case-row-disappeared"
+    ).catch(() => "");
+    throw new Error(
+      `Case Number ${caseNumber} disappeared from the Task Center result rows before ` +
+      `Open in App could be selected.` +
+      `${elementMapPath ? ` Diagnostic element map: ${elementMapPath}.` : ""}`
+    );
+  }
+
+  const taskType = matchedCaseRow.taskType || String(searchResult?.taskType || "").trim();
+  if (!taskType) {
+    const elementMapPath = await captureAndPersistTaskCenterCaseActionMap(
+      page,
+      caseNumber,
+      "task-type-not-resolved-before-open-in-app"
+    ).catch(() => "");
+    throw new Error(
+      `Case Number ${caseNumber} was found, but its Task Type was blank immediately ` +
+        `before Open in App. The child-page flow was not started.` +
+        `${elementMapPath ? ` Diagnostic element map: ${elementMapPath}.` : ""}`
+    );
+  }
+  const taskProfile = resolvePoDecisionTaskProfile(taskType);
+  log("Task Center Task Type resolved before Open in App.", {
+    caseNumber,
+    taskType,
+    taskTypeResolvedBeforeOpenInApp: true,
+    interactionMode: taskProfile.interactionMode,
+    columnRole: taskProfile.columnRole,
+    rowLevel: taskProfile.rowLevel,
+    requiresParentExpansion: taskProfile.requiresParentExpansion,
+  });
+
+  await matchedCaseRow.row.scrollIntoViewIfNeeded().catch(() => {});
+  await matchedCaseRow.row.hover().catch(() => {});
+
+  const findInMatchedCaseRow = async (selectors) => {
+    for (const selector of selectors) {
+      const locator = await firstUsableLocator(matchedCaseRow.row, selector);
+      if (locator) {
+        return {
+          target: matchedCaseRow.target,
+          selector,
+          locator,
+        };
+      }
+    }
+    return null;
+  };
+
+  let actionMenuTarget = null;
+  for (let attempt = 1; attempt <= 2 && !actionMenuTarget; attempt += 1) {
+    await waitFor(async () => {
+      actionMenuTarget = await findInMatchedCaseRow(actionMenuButtonSelectors);
+      return Boolean(actionMenuTarget);
+    }, Math.min(timeoutMs, 15000), 250).catch(() => {});
+    if (!actionMenuTarget && attempt < 2) {
+      await matchedCaseRow.row.scrollIntoViewIfNeeded().catch(() => {});
+      await matchedCaseRow.row.hover().catch(() => {});
+      await pageWait(page, 350);
+    }
+  }
+
+  if (!actionMenuTarget) {
+    const debugInfo = await collectOpenInAppMenuDebug(page, caseNumber);
+    const elementMapPath = await captureAndPersistTaskCenterCaseActionMap(
+      page,
+      caseNumber,
+      "case-action-menu-not-found"
+    ).catch(() => "");
+    log("Matched Task Center Case has no dedicated response action menu.", {
+      caseNumber,
+      debugInfo,
+      elementMapPath,
+    });
+    throw new Error(
+      `Case Number ${caseNumber} was found, but its dedicated task action menu was not ` +
+      `available after 2 automatic attempts.` +
+      `${elementMapPath ? ` Diagnostic element map: ${elementMapPath}.` : ""}`
+    );
+  }
+
   let menuReady = false;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
+  let openInAppTarget = null;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
     await waitForNoBlockingLayer(page, Math.min(timeoutMs, 12000));
-    await clickFirstVisible(page, actionMenuButtonSelectors);
-    menuReady = await waitForAny(page, openInAppMenuItemSelectors, 6000).then(() => true).catch(() => false);
+    actionMenuTarget = await findInMatchedCaseRow(actionMenuButtonSelectors);
+    if (!actionMenuTarget) break;
+    await resolveMatchLocator(actionMenuTarget).click();
+    await waitFor(async () => {
+      openInAppTarget = await firstVisibleTarget(page, openInAppMenuItemSelectors);
+      return Boolean(openInAppTarget);
+    }, 6000, 200).catch(() => {});
+    menuReady = Boolean(openInAppTarget);
     if (menuReady) {
       break;
     }
     await page.keyboard.press("Escape").catch(() => {});
-    await pageWait(page, 250);
+    await matchedCaseRow.row.hover().catch(() => {});
+    await pageWait(page, 350);
   }
 
   const context = page.context();
-  const openInAppTarget = await firstVisibleTarget(page, openInAppMenuItemSelectors);
   if (!openInAppTarget) {
-    const debugInfo = await collectOpenInAppMenuDebug(page);
-    throw new Error(`Open in App menu item did not become visible. Debug: ${JSON.stringify(debugInfo)}`);
+    const debugInfo = await collectOpenInAppMenuDebug(page, caseNumber);
+    const elementMapPath = await captureAndPersistTaskCenterCaseActionMap(
+      page,
+      caseNumber,
+      "open-in-app-menu-item-not-found"
+    ).catch(() => "");
+    log("Dedicated Case action menu did not expose Open in App.", {
+      caseNumber,
+      debugInfo,
+      elementMapPath,
+    });
+    throw new Error(
+      `Case Number ${caseNumber} was found, but its dedicated action menu did not expose ` +
+      `Open in App after 3 automatic attempts.` +
+      `${elementMapPath ? ` Diagnostic element map: ${elementMapPath}.` : ""}`
+    );
   }
 
   const optionRoot = await resolveMenuItemRoot(
@@ -2863,6 +3076,8 @@ async function openInAppFromSearchResults(page, caseNumber, timeoutMs) {
   const beforePages = context.pages().filter((candidate) => !candidate.isClosed());
   log("Clicking Open in App.", {
     caseNumber,
+    taskType,
+    taskTypeResolvedBeforeOpenInApp: true,
     beforeUrl,
     contextPages: beforePages.map((candidate) => candidate.url()),
   });
@@ -2885,12 +3100,17 @@ async function openInAppFromSearchResults(page, caseNumber, timeoutMs) {
     details: {
       phase: "open-in-app",
       caseNumber,
+      taskType,
+      interactionMode: taskProfile.interactionMode,
     },
   });
 
   if (resolvedOpen.openedIn === "popup") {
     const summary = {
       caseNumber,
+      taskType,
+      taskTypeResolvedBeforeOpenInApp: true,
+      interactionMode: taskProfile.interactionMode,
       selectedAction: "Open in App",
       openedIn: "popup",
       finalUrl: resolvedOpen.appPage.url(),
@@ -2902,12 +3122,17 @@ async function openInAppFromSearchResults(page, caseNumber, timeoutMs) {
       summary,
       appPage: resolvedOpen.appPage,
       openedIn: "popup",
+      taskType,
+      taskProfile,
     };
   }
 
   const openedIn = resolvedOpen.appPage.url() !== beforeUrl ? "same_page_navigation" : "same_page";
   const summary = {
     caseNumber,
+    taskType,
+    taskTypeResolvedBeforeOpenInApp: true,
+    interactionMode: taskProfile.interactionMode,
     selectedAction: "Open in App",
     openedIn,
     finalUrl: resolvedOpen.appPage.url(),
@@ -2919,6 +3144,8 @@ async function openInAppFromSearchResults(page, caseNumber, timeoutMs) {
     summary,
     appPage: resolvedOpen.appPage,
     openedIn,
+    taskType,
+    taskProfile,
   };
 }
 
@@ -3030,12 +3257,13 @@ async function waitForOpenInAppTarget(page, beforePages, beforeUrl, timeoutMs) {
   };
 }
 
-async function collectOpenInAppMenuDebug(page) {
+async function collectOpenInAppMenuDebug(page, caseNumber = "") {
   const menuItemSelectors = [
     "li.sapMMenuItem",
     "[role='menuitem']",
   ];
   const visibleMenuTexts = [];
+  const visibleActionButtons = [];
 
   for (const target of listSearchTargets(page)) {
     const items = target.locator(menuItemSelectors.join(", "));
@@ -3052,14 +3280,152 @@ async function collectOpenInAppMenuDebug(page) {
         visibleMenuTexts.push(text);
       }
     }
+
+    const actionButtons = target.locator(
+      "[id*='responseOptionsButtonMenu'], " +
+      "button[title='Open Menu'][aria-haspopup='menu'], " +
+      "button[aria-label='Open Menu'][aria-haspopup='menu']"
+    );
+    const actionButtonCount = await actionButtons.count().catch(() => 0);
+    for (let index = 0; index < Math.min(actionButtonCount, 12); index += 1) {
+      const button = actionButtons.nth(index);
+      if (!await button.isVisible().catch(() => false)) continue;
+      visibleActionButtons.push({
+        id: await button.getAttribute("id").catch(() => ""),
+        title: await button.getAttribute("title").catch(() => ""),
+        ariaLabel: await button.getAttribute("aria-label").catch(() => ""),
+        text: normalizeSnippet(await button.innerText().catch(() => ""), 120),
+        frameUrl: readTargetUrl(target),
+      });
+    }
   }
 
+  const caseRowTexts = await collectTaskCenterRowTexts(page);
   return {
     url: page.url(),
     title: await safeTitle(page),
+    caseNumber,
+    caseRowMatched: caseRowTexts.some((rowText) => {
+      return taskCenterRowMatchesCaseNumber(rowText, caseNumber);
+    }),
+    caseRowTexts,
+    visibleActionButtons,
     visibleMenuTexts,
+    allBodyTextSnippet: await readAllBodySnippet(page, 1200),
     bodyTextSnippet: await readBodySnippet(page),
   };
+}
+
+async function captureAndPersistTaskCenterCaseActionMap(page, caseNumber, reason) {
+  const elementMap = {
+    capturedAt: new Date().toISOString(),
+    reason,
+    caseNumber,
+    pageUrl: page.url(),
+    title: await safeTitle(page),
+    targets: [],
+  };
+
+  for (const target of listSearchTargets(page)) {
+    const targetMap = await target.evaluate(
+      ({ expectedCaseNumber, rowSelectors }) => {
+        const normalize = (value) => String(value ?? "")
+          .replace(/\u00ad/g, "")
+          .replace(/\s+/g, " ")
+          .trim();
+        const normalizedExpected = normalize(expectedCaseNumber).toUpperCase();
+        const isVisible = (node) => {
+          if (!node || !(node instanceof Element)) return false;
+          const rect = node.getBoundingClientRect();
+          const style = getComputedStyle(node);
+          return node.isConnected &&
+            node.getClientRects().length > 0 &&
+            rect.width > 0 &&
+            rect.height > 0 &&
+            style.display !== "none" &&
+            style.visibility !== "hidden";
+        };
+        const describe = (node) => ({
+          tagName: node.tagName,
+          id: node.id || "",
+          className: typeof node.className === "string" ? node.className : "",
+          role: node.getAttribute("role") || "",
+          ariaLabel: node.getAttribute("aria-label") || "",
+          title: node.getAttribute("title") || "",
+          text: normalize(node.innerText || node.textContent).slice(0, 500),
+          visible: isVisible(node),
+          outerHTML: String(node.outerHTML || "").slice(0, 1800),
+        });
+        const unique = (nodes) => Array.from(new Set(nodes));
+        const rows = unique(rowSelectors.flatMap((selector) => {
+          return Array.from(document.querySelectorAll(selector));
+        })).filter(isVisible);
+        const describedRows = rows.map(describe);
+        const matchingRows = describedRows.filter((row) => {
+          return row.text.toUpperCase().includes(normalizedExpected);
+        });
+        const actionButtons = Array.from(document.querySelectorAll([
+          "[id*='responseOptionsButtonMenu']",
+          "button[title='Open Menu'][aria-haspopup='menu']",
+          "button[aria-label='Open Menu'][aria-haspopup='menu']",
+        ].join(", "))).filter(isVisible).map(describe);
+        const menuItems = Array.from(document.querySelectorAll(
+          "li.sapMMenuItem, [role='menuitem']"
+        )).filter(isVisible).map(describe);
+        const emptyStates = Array.from(document.querySelectorAll([
+          ".sapMListNoData",
+          ".sapMTableNoData",
+          "[id*='noData']",
+          "[id*='noItems']",
+        ].join(", "))).filter(isVisible).map(describe);
+        return {
+          matchingRows,
+          visibleRows: describedRows.slice(0, 20),
+          actionButtons,
+          menuItems,
+          emptyStates,
+          bodyTextSnippet: normalize(document.body?.innerText || "").slice(0, 1400),
+        };
+      },
+      {
+        expectedCaseNumber: caseNumber,
+        rowSelectors: TASK_CENTER_RESULT_ROW_SELECTORS,
+      }
+    ).catch(() => ({
+      matchingRows: [],
+      visibleRows: [],
+      actionButtons: [],
+      menuItems: [],
+      emptyStates: [],
+      bodyTextSnippet: "",
+    }));
+    elementMap.targets.push({
+      frameUrl: readTargetUrl(target),
+      ...targetMap,
+    });
+  }
+
+  await mkdir(artifactsDir, { recursive: true });
+  const safeCaseNumber = String(caseNumber || "unknown")
+    .replace(/[^A-Za-z0-9._-]+/g, "-");
+  const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const filePath = path.join(
+    artifactsDir,
+    `${timestamp}-task-center-case-action-map-${safeCaseNumber}.json`
+  );
+  const latestPath = path.join(
+    artifactsDir,
+    "last-task-center-case-action-map.json"
+  );
+  const serialized = JSON.stringify(elementMap, null, 2);
+  await writeFile(filePath, serialized, "utf8");
+  await writeFile(latestPath, serialized, "utf8");
+  log("Captured Task Center Case action element map.", {
+    caseNumber,
+    reason,
+    filePath,
+  });
+  return filePath;
 }
 
 async function restoreTaskCenterAfterOpen(page, openInAppRun, taskCenterUrl, timeoutMs) {
@@ -4137,6 +4503,570 @@ async function processPoEntryWithRecovery(page, openInAppRun, caseNumber, entry,
   throw lastError ?? new Error(`PO processing failed for ${entry.po}.`);
 }
 
+async function processHandleRequestFeedbackCase(
+  page,
+  openInAppRun,
+  caseNumber,
+  entries,
+  timeoutMs,
+  options = {}
+) {
+  const showRunBadge = typeof options.showRunBadge === "function"
+    ? options.showRunBadge
+    : async () => {};
+  const sourceEntries = Array.isArray(entries) ? entries : [];
+  const viewportBatches = createPoDecisionViewportBatches(sourceEntries);
+  const rowResults = [];
+  const viewportBatchResults = [];
+  let completedCount = 0;
+  let failedCount = 0;
+  let abortReason = "";
+
+  for (let batchIndex = 0; batchIndex < viewportBatches.length; batchIndex += 1) {
+    const batchEntries = viewportBatches[batchIndex];
+    const batchState = createPoDecisionViewportBatchState(batchEntries, batchIndex);
+    const processedByRowIndex = new Map();
+
+    for (
+      let batchAttempt = 1;
+      batchAttempt <= PO_DECISION_VIEWPORT_MAX_ATTEMPTS;
+      batchAttempt += 1
+    ) {
+      const attemptEntries = listPoDecisionViewportRetryEntries(
+        batchState,
+        batchEntries,
+        PO_DECISION_VIEWPORT_MAX_ATTEMPTS
+      );
+      if (attemptEntries.length === 0) break;
+
+      for (let entryOffset = 0; entryOffset < attemptEntries.length; entryOffset += 1) {
+        const entry = attemptEntries[entryOffset];
+        const stateEntry = markPoDecisionViewportEntryProcessing(batchState, entry);
+        const expectedFeedback = resolvePoDecisionTaskUiValue(
+          openInAppRun.taskType,
+          entry.decision
+        );
+        const progressBefore = summarizePoDecisionViewportBatch(batchState);
+        const badgeMessage = batchAttempt > 1
+          ? `正在重试 Handle Request / PO ${entry.po} 的 Feedback（${batchAttempt}/${PO_DECISION_VIEWPORT_MAX_ATTEMPTS}）`
+          : `正在处理 Handle Request / PO ${entry.po} 的 Feedback`;
+        const badgeDetails = {
+          phase: batchAttempt > 1
+            ? "handle-request-feedback-retry"
+            : "handle-request-feedback-processing",
+          caseNumber,
+          taskType: openInAppRun.taskType,
+          interactionMode:
+            PO_DECISION_TASK_INTERACTION_MODES.HANDLE_REQUEST_FEEDBACK_PARENT_ROW,
+          po: entry.po,
+          requestedDecision: entry.decision,
+          expectedFeedback,
+          batchNumber: batchIndex + 1,
+          batchCount: viewportBatches.length,
+          batchAttempt,
+          maxBatchAttempts: PO_DECISION_VIEWPORT_MAX_ATTEMPTS,
+          batchVerifiedCount: progressBefore.verifiedCount,
+          batchTotalCount: batchEntries.length,
+          progressCompletedCount:
+            Number(options.completedRowCount || 0) + completedCount + progressBefore.verifiedCount,
+          progressTotalCount: Number(options.totalRowCount || sourceEntries.length),
+        };
+        await showRunBadge(badgeMessage, badgeDetails);
+        await showAutomationBadge(openInAppRun.appPage, {
+          title: "SAP BTP PO Decision 自动化",
+          message: badgeMessage,
+          details: badgeDetails,
+        });
+
+        try {
+          const processed = await processHandleRequestFeedbackEntryWithRecovery(
+            page,
+            openInAppRun,
+            caseNumber,
+            entry,
+            timeoutMs,
+            {
+              taskType: openInAppRun.taskType,
+              maxAttempts: 1,
+              restartAtTop:
+                batchIndex === 0 && batchAttempt === 1 && entryOffset === 0,
+            }
+          );
+          openInAppRun = processed.openInAppRun;
+          const verifiedEntry = recordPoDecisionViewportEntryResult(batchState, entry, {
+            selectedDecision: processed.poDecision.decisionSelected,
+            availableOptions: processed.poDecision.availableOptions,
+            selectionVerified: processed.poDecision.selectionVerified,
+            verificationMode: processed.poDecision.verificationMode,
+          });
+          if (!verifiedEntry.selectionVerified) {
+            throw new Error(
+              verifiedEntry.error ||
+                `Feedback did not echo ${expectedFeedback} for PO ${entry.po}.`
+            );
+          }
+          processedByRowIndex.set(Number(entry.rowIndex), processed);
+          const verifiedSummary = summarizePoDecisionViewportBatch(batchState);
+          await showAutomationBadge(openInAppRun.appPage, {
+            title: "SAP BTP PO Decision 自动化",
+            message: `PO ${entry.po} 的 Feedback 已选择并回显 ${processed.poDecision.decisionSelected}`,
+            details: {
+              ...badgeDetails,
+              phase: "handle-request-feedback-verified",
+              selectedFeedback: processed.poDecision.decisionSelected,
+              selectionVerified: true,
+              batchVerifiedCount: verifiedSummary.verifiedCount,
+              progressCompletedCount:
+                Number(options.completedRowCount || 0) + completedCount + verifiedSummary.verifiedCount,
+            },
+          });
+        } catch (error) {
+          const failedEntry = recordPoDecisionViewportEntryResult(batchState, entry, {
+            selectionVerified: false,
+            error: error.message || "Handle Request Feedback processing failed.",
+          });
+          const retryScheduled = failedEntry.attempts < PO_DECISION_VIEWPORT_MAX_ATTEMPTS;
+          log("Handle Request Feedback item attempt failed.", {
+            caseNumber,
+            po: entry.po,
+            requestedDecision: entry.decision,
+            expectedFeedback,
+            attempt: failedEntry.attempts,
+            maxAttempts: PO_DECISION_VIEWPORT_MAX_ATTEMPTS,
+            retryScheduled,
+            error: failedEntry.error,
+          });
+          await showAutomationBadge(openInAppRun.appPage, {
+            title: "SAP BTP PO Decision 自动化",
+            message: retryScheduled
+              ? `PO ${entry.po} 的 Feedback 本次失败，将自动重试`
+              : `PO ${entry.po} 的 Feedback 已达到重试上限`,
+            details: {
+              ...badgeDetails,
+              phase: retryScheduled
+                ? "handle-request-feedback-retry-scheduled"
+                : "handle-request-feedback-retry-exhausted",
+              retryScheduled,
+              error: failedEntry.error,
+            },
+          }).catch(() => {});
+        }
+      }
+
+      const attemptSummary = summarizePoDecisionViewportBatch(batchState);
+      await showRunBadge(
+        `Handle Request Case ${caseNumber}：本批 ${attemptSummary.verifiedCount}/${attemptSummary.totalCount} 已确认`,
+        {
+          phase: attemptSummary.complete
+            ? "handle-request-feedback-batch-complete"
+            : "handle-request-feedback-batch-retry",
+          caseNumber,
+          taskType: openInAppRun.taskType,
+          batchAttempt,
+          ...attemptSummary,
+          progressCompletedCount:
+            Number(options.completedRowCount || 0) + completedCount + attemptSummary.verifiedCount,
+          progressTotalCount: Number(options.totalRowCount || sourceEntries.length),
+        }
+      );
+      if (isPoDecisionViewportBatchComplete(batchState)) break;
+    }
+
+    const batchSummary = summarizePoDecisionViewportBatch(batchState);
+    viewportBatchResults.push({
+      ...batchSummary,
+      status: batchSummary.complete ? "complete" : "retry-exhausted",
+      taskType: openInAppRun.taskType,
+      interactionMode:
+        PO_DECISION_TASK_INTERACTION_MODES.HANDLE_REQUEST_FEEDBACK_PARENT_ROW,
+      targetColumn: "Feedback",
+      rowLevel: "1",
+      parentExpansionRequired: false,
+      entries: batchState.entries.map((entry) => ({ ...entry })),
+    });
+
+    for (const entry of batchEntries) {
+      const stateEntry = batchState.entries.find((item) => {
+        return item.rowIndex === Number(entry.rowIndex);
+      });
+      const processed = processedByRowIndex.get(Number(entry.rowIndex));
+      if (stateEntry?.selectionVerified && processed) {
+        rowResults.push({
+          rowIndex: entry.rowIndex,
+          po: entry.po,
+          decision: entry.decision,
+          taskType: openInAppRun.taskType,
+          interactionMode:
+            PO_DECISION_TASK_INTERACTION_MODES.HANDLE_REQUEST_FEEDBACK_PARENT_ROW,
+          targetColumn: "Feedback",
+          ok: true,
+          selectionVerified: true,
+          selectedDecision: processed.poDecision.decisionSelected,
+          selectedUiValue: processed.poDecision.decisionSelected,
+          verificationMode: processed.poDecision.verificationMode,
+          attemptCount: stateEntry.attempts,
+          retryCount: Math.max(0, stateEntry.attempts - 1),
+          poDecision: processed.poDecision,
+          recoveredVia: processed.recoveredVia,
+        });
+        completedCount += 1;
+      } else {
+        rowResults.push({
+          rowIndex: entry.rowIndex,
+          po: entry.po,
+          decision: entry.decision,
+          taskType: openInAppRun.taskType,
+          interactionMode:
+            PO_DECISION_TASK_INTERACTION_MODES.HANDLE_REQUEST_FEEDBACK_PARENT_ROW,
+          targetColumn: "Feedback",
+          ok: false,
+          selectionVerified: false,
+          attemptCount: stateEntry?.attempts || 0,
+          retryCount: Math.max(0, (stateEntry?.attempts || 0) - 1),
+          error:
+            `${stateEntry?.error || "Feedback was not verified."} ` +
+            `Automatic retry limit: ${PO_DECISION_VIEWPORT_MAX_ATTEMPTS} attempts.`,
+        });
+        failedCount += 1;
+      }
+    }
+
+    if (!batchSummary.complete) {
+      const failedPos = batchState.entries
+        .filter((entry) => !entry.selectionVerified)
+        .map((entry) => entry.po);
+      abortReason =
+        `Handle Request Case ${caseNumber} Feedback batch ${batchIndex + 1}/${viewportBatches.length} ` +
+        `did not complete after ${PO_DECISION_VIEWPORT_MAX_ATTEMPTS} automatic attempts. ` +
+        `Failed POs: ${failedPos.join(", ") || "unknown"}.`;
+      const remainingEntries = viewportBatches.slice(batchIndex + 1).flat();
+      for (const entry of remainingEntries) {
+        rowResults.push({
+          rowIndex: entry.rowIndex,
+          po: entry.po,
+          decision: entry.decision,
+          taskType: openInAppRun.taskType,
+          interactionMode:
+            PO_DECISION_TASK_INTERACTION_MODES.HANDLE_REQUEST_FEEDBACK_PARENT_ROW,
+          targetColumn: "Feedback",
+          ok: false,
+          selectionVerified: false,
+          skipped: true,
+          attemptCount: 0,
+          retryCount: 0,
+          error: `Not executed because ${abortReason}`,
+        });
+        failedCount += 1;
+      }
+      await showRunBadge(abortReason, {
+        phase: "handle-request-feedback-retry-exhausted",
+        caseNumber,
+        failedPos,
+        ...batchSummary,
+      });
+      break;
+    }
+  }
+
+  return {
+    openInAppRun,
+    rowResults,
+    viewportBatchResults,
+    completedCount,
+    failedCount,
+    complete: !abortReason && rowResults.length === sourceEntries.length &&
+      rowResults.every((rowResult) => rowResult.ok),
+    abortReason,
+  };
+}
+
+async function processHandleRequestFeedbackEntryWithRecovery(
+  page,
+  openInAppRun,
+  caseNumber,
+  entry,
+  timeoutMs,
+  options = {}
+) {
+  const configuredAttempts = [
+    { restartAtTop: options.restartAtTop !== false },
+    { restartAtTop: true },
+  ];
+  const maxAttempts = Math.max(
+    1,
+    Math.min(configuredAttempts.length, Number(options.maxAttempts) || configuredAttempts.length)
+  );
+  let lastError = null;
+
+  for (const attempt of configuredAttempts.slice(0, maxAttempts)) {
+    try {
+      openInAppRun = await ensureOpenInAppRunActive(
+        page,
+        openInAppRun,
+        caseNumber,
+        timeoutMs
+      );
+      openInAppRun.taskType = openInAppRun.taskType || options.taskType;
+      openInAppRun.taskProfile = openInAppRun.taskProfile ||
+        resolvePoDecisionTaskProfile(openInAppRun.taskType);
+      await waitForPoTableData(openInAppRun.appPage, Math.min(timeoutMs, 25000));
+      const poDecision = await applyHandleRequestFeedbackInApp(
+        openInAppRun.appPage,
+        entry,
+        timeoutMs,
+        {
+          taskType: openInAppRun.taskType,
+          restartAtTop: attempt.restartAtTop,
+        }
+      );
+      return { openInAppRun, poDecision, recoveredVia: null };
+    } catch (error) {
+      lastError = error;
+      log("Handle Request Feedback processing attempt failed.", {
+        caseNumber,
+        po: entry.po,
+        requestedDecision: entry.decision,
+        taskType: options.taskType,
+        restartAtTop: attempt.restartAtTop,
+        error: error.message || "Handle Request Feedback processing failed.",
+      });
+    }
+  }
+
+  throw lastError ?? new Error(`Handle Request Feedback processing failed for ${entry.po}.`);
+}
+
+async function applyHandleRequestFeedbackInApp(appPage, entry, timeoutMs, options = {}) {
+  const po = normalizePoValue(entry?.po);
+  const decision = entry?.decision;
+  const taskType = String(options.taskType || "Handle Request").trim();
+  const feedbackValue = resolvePoDecisionTaskUiValue(taskType, decision);
+  if (!po || !["Reject", "Resolved"].includes(feedbackValue)) {
+    throw new Error(
+      `Handle Request requires PO plus Feedback Reject/Resolved; received PO ${po || "blank"} ` +
+        `and Decision ${String(decision || "blank")}.`
+    );
+  }
+
+  await waitFor(async () => {
+    return (await countVisibleRowsByLevel(appPage, "1")) > 0;
+  }, Math.min(timeoutMs, 30000), 250);
+  const parentRow = await findPoRowByLevel(appPage, po, "1", {
+    allowScroll: true,
+    restartAtTop: options.restartAtTop !== false,
+  });
+  if (!parentRow) {
+    const preview = await collectAppTablePreview(appPage);
+    throw new Error(
+      `Handle Request parent PO row was not found for ${po}. Preview: ${JSON.stringify(preview)}`
+    );
+  }
+
+  let editor = await findHandleRequestFeedbackEditor(appPage, po);
+  if (!editor) {
+    const elementMapPath = await captureAndPersistPoDecisionElementMap(
+      appPage,
+      po,
+      "handle-request-feedback-editor-not-found"
+    ).catch(() => "");
+    throw new Error(
+      `No enabled Feedback editor was found on the Handle Request parent row for PO ${po}. ` +
+        `Element map: ${elementMapPath || "not written"}.`
+    );
+  }
+
+  let activeInput = editor.decisionInput;
+  try {
+    let ui5Commit = null;
+    for (let directAttempt = 1; directAttempt <= 3; directAttempt += 1) {
+      ui5Commit = await commitPoDecisionUi5Selection(activeInput, feedbackValue, po);
+      if (ui5Commit.verified) break;
+      await pageWait(appPage, 100);
+      const refreshedEditor = await findHandleRequestFeedbackEditor(appPage, po);
+      if (!refreshedEditor) continue;
+      editor = refreshedEditor;
+      activeInput = editor.decisionInput;
+    }
+
+    let optionResult = {
+      selected: ui5Commit?.selectedItemText || ui5Commit?.controlValue || feedbackValue,
+      availableOptions: ui5Commit?.availableOptions || [],
+    };
+    let confirmation = ui5Commit?.verified
+      ? {
+          verified: true,
+          observedValue:
+            ui5Commit.selectedItemText || ui5Commit.controlValue || feedbackValue,
+          verificationMode: "ui5-feedback-combobox-direct-readback",
+          ui5ControlState: ui5Commit,
+        }
+      : null;
+
+    if (!confirmation) {
+      if (await editor.decisionArrow.isVisible().catch(() => false)) {
+        await editor.decisionArrow.click({ timeout: 2500 });
+      } else if (await activeInput.isVisible().catch(() => false)) {
+        await activeInput.click({ timeout: 2500 });
+        await activeInput.press("Alt+ArrowDown").catch(() => {});
+      } else {
+        throw new Error(`Feedback editor for PO ${po} has no visible dropdown trigger.`);
+      }
+      optionResult = await selectExactPoDecisionOption(editor, feedbackValue, 6000);
+      ui5Commit = await commitPoDecisionUi5Selection(activeInput, feedbackValue, po);
+      await pageWait(appPage, 200);
+      confirmation = await confirmDecisionValue(
+        activeInput,
+        editor.decisionCell,
+        feedbackValue,
+        5000
+      );
+    }
+    if (!confirmation.verified) {
+      throw new Error(
+        `Feedback value ${feedbackValue} did not commit for PO ${po}; observed ` +
+          `${confirmation.observedValue || "blank"}.`
+      );
+    }
+
+    const actualFeedback = String(confirmation.observedValue || feedbackValue).trim();
+    log("Handle Request Feedback selected and echoed from the parent PO row.", {
+      po,
+      taskType,
+      decisionRequested: decision,
+      feedbackRequested: feedbackValue,
+      feedbackSelected: actualFeedback,
+      editorColumn: editor.columnRole,
+      rowLevel: editor.rowLevel,
+      verificationMode: confirmation.verificationMode,
+    });
+    return {
+      po,
+      taskType,
+      decisionRequested: decision,
+      requestedUiValue: feedbackValue,
+      decisionSelected: actualFeedback,
+      selectedFeedback: actualFeedback,
+      selectionVerified: true,
+      verificationMode: confirmation.verificationMode,
+      availableOptions: optionResult.availableOptions,
+      editorColumn: editor.columnRole,
+      ui5Commit,
+      rowLevel: editor.rowLevel,
+      parentExpanded: false,
+      parentExpansionRequired: false,
+    };
+  } finally {
+    await closeOpenPoDecisionPopup(appPage, activeInput).catch(() => {});
+  }
+}
+
+async function findHandleRequestFeedbackEditor(appPage, po) {
+  const normalizedPo = normalizePoValue(po);
+  for (const target of listSearchTargets(appPage)) {
+    const snapshot = await target.evaluate((expectedPo) => {
+      const normalizePo = (value) => {
+        const normalized = String(value ?? "")
+          .trim()
+          .toUpperCase()
+          .replace(/\s+/g, "")
+          .replace(/^O/, "0");
+        return /^\d+(\.0+)?$/.test(normalized)
+          ? normalized.replace(/\.0+$/, "")
+          : normalized;
+      };
+      const isVisible = (node) => {
+        if (!(node instanceof Element)) return false;
+        const rect = node.getBoundingClientRect();
+        const style = getComputedStyle(node);
+        return node.isConnected && node.getClientRects().length > 0 &&
+          rect.width > 0 && rect.height > 0 &&
+          style.display !== "none" && style.visibility !== "hidden";
+      };
+      const readPo = (row) => {
+        const node = row.querySelector(
+          "td[data-sap-ui-colid*='POContractNumber'] .sapUiCompSmartFieldValue, " +
+          "td[data-sap-ui-colid*='POContractNumber'] input, " +
+          "td[aria-colindex='2'] .sapUiCompSmartFieldValue, " +
+          "td[aria-colindex='2'] input"
+        );
+        return normalizePo(node && "value" in node ? node.value : node?.textContent);
+      };
+      const rows = Array.from(document.querySelectorAll("tr[role='row'][aria-level='1']"));
+      for (const row of rows) {
+        if (!row.id || !isVisible(row) || readPo(row) !== expectedPo) continue;
+        const feedbackCell = row.querySelector([
+          "td[data-sap-ui-colid*='feedback_ID']",
+          "td[data-sap-ui-colid*='feedback']",
+          "[role='gridcell'][data-sap-ui-colid*='feedback_ID']",
+          "[role='gridcell'][data-sap-ui-colid*='feedback']",
+        ].join(", "));
+        if (!feedbackCell?.id || !isVisible(feedbackCell)) continue;
+        const feedbackInput = feedbackCell.querySelector(
+          "input[role='combobox'][aria-labelledby*='feedback_ID'], " +
+          "input[role='combobox'][aria-haspopup='dialog'], " +
+          "input[role='combobox'][aria-haspopup='listbox']"
+        );
+        const feedbackArrow = feedbackCell.querySelector(
+          "span[role='button'][aria-label='Select Options'], " +
+          "button[aria-label='Select Options'], " +
+          ".sapMInputBaseIcon[role='button']"
+        );
+        const columnId = feedbackCell.getAttribute("data-sap-ui-colid") || "";
+        const labelledBy = feedbackInput?.getAttribute("aria-labelledby") || "";
+        const semanticFeedback = /feedback/i.test(`${columnId} ${labelledBy}`);
+        const inputUsable = feedbackInput && isVisible(feedbackInput) &&
+          !feedbackInput.disabled && feedbackInput.getAttribute("aria-disabled") !== "true";
+        const arrowUsable = feedbackArrow && isVisible(feedbackArrow) &&
+          feedbackArrow.getAttribute("aria-disabled") !== "true";
+        if (!semanticFeedback || (!inputUsable && !arrowUsable)) continue;
+        return {
+          rowId: row.id,
+          rowLevel: row.getAttribute("aria-level") || "",
+          feedbackCellId: feedbackCell.id,
+          feedbackInputId: feedbackInput?.id || "",
+          feedbackArrowId: feedbackArrow?.id || "",
+          feedbackColumnId: columnId,
+          observedPo: readPo(row),
+        };
+      }
+      return null;
+    }, normalizedPo).catch(() => null);
+    if (!snapshot) continue;
+
+    const exactIdSelector = (id) => {
+      const escaped = String(id || "")
+        .replace(/\\/g, "\\\\")
+        .replace(/"/g, '\\"');
+      return `[id="${escaped}"]`;
+    };
+    const row = target.locator(exactIdSelector(snapshot.rowId)).first();
+    const decisionCell = target.locator(
+      exactIdSelector(snapshot.feedbackCellId)
+    ).first();
+    const decisionInput = snapshot.feedbackInputId
+      ? target.locator(exactIdSelector(snapshot.feedbackInputId)).first()
+      : decisionCell.locator("input[role='combobox']").first();
+    const decisionArrow = snapshot.feedbackArrowId
+      ? target.locator(exactIdSelector(snapshot.feedbackArrowId)).first()
+      : decisionCell.locator(
+          "span[role='button'][aria-label='Select Options'], button[aria-label='Select Options']"
+        ).first();
+    return {
+      target,
+      row,
+      decisionCell,
+      decisionInput,
+      decisionArrow,
+      columnRole: "Feedback",
+      decisionColumnId: snapshot.feedbackColumnId,
+      observedPo: snapshot.observedPo,
+      rowLevel: snapshot.rowLevel,
+      atomicDomSnapshot: true,
+    };
+  }
+  return null;
+}
+
 async function closeOpenInAppRun(openInAppRun) {
   if (!openInAppRun?.appPage || isPageClosed(openInAppRun.appPage)) {
     return;
@@ -4582,7 +5512,7 @@ async function selectExactPoDecisionOption(editor, desiredValue, timeoutMs) {
     if (optionText) {
       availableOptions.push(optionText);
     }
-    if (optionText.toLowerCase() === desiredValue.toLowerCase()) {
+    if (optionTextsEqualIgnoreCase(optionText, desiredValue)) {
       exactOption = option;
     }
   }
@@ -5447,6 +6377,631 @@ async function readPoDecisionViewportBatchFromRealDom(
     outcomes: [],
     elapsedMs: 0,
   };
+}
+
+async function readHandleRequestFeedbackBatchFromRealDom(
+  appPage,
+  entries,
+  options = {}
+) {
+  const taskType = String(options.taskType || "Handle Request").trim();
+  const requestedEntries = (Array.isArray(entries) ? entries : [])
+    .map((entry) => ({
+      rowIndex: Number(entry?.rowIndex || 0),
+      po: normalizePoValue(entry?.po),
+      requestedDecision: String(entry?.decision || "").trim(),
+      expectedFeedback: resolvePoDecisionTaskUiValue(taskType, entry?.decision),
+    }))
+    .filter((entry) => entry.po && ["Reject", "Resolved"].includes(entry.expectedFeedback));
+  if (requestedEntries.length === 0) {
+    return {
+      supported: true,
+      complete: false,
+      reason: "empty-handle-request-feedback-readback-batch",
+      outcomes: [],
+      missingPos: [],
+      elapsedMs: 0,
+    };
+  }
+  if (requestedEntries.length > PO_DECISION_VIEWPORT_BATCH_SIZE) {
+    throw new Error(
+      `Handle Request Feedback readback received ${requestedEntries.length} rows; maximum is ` +
+        `${PO_DECISION_VIEWPORT_BATCH_SIZE}.`
+    );
+  }
+
+  const preferredParentIndex = Math.max(0, Number(options.preferredParentIndex) || 0);
+  const hardTimeoutMs = Math.max(
+    4000,
+    Math.min(15000, Number(options.timeoutMs) || 12000)
+  );
+  let bestResult = null;
+
+  for (const target of listSearchTargets(appPage)) {
+    const result = await target.evaluate(async (payload) => {
+      const { requested, preferredParentIndex: preferredIndex, hardTimeoutMs: deadlineMs } = payload;
+      const startedAt = Date.now();
+      const deadlineAt = startedAt + deadlineMs;
+      const timedOut = () => Date.now() >= deadlineAt;
+      const normalizePo = (value) => {
+        const normalized = String(value ?? "")
+          .trim()
+          .toUpperCase()
+          .replace(/\s+/g, "")
+          .replace(/^O/, "0");
+        return /^\d+(\.0+)?$/.test(normalized)
+          ? normalized.replace(/\.0+$/, "")
+          : normalized;
+      };
+      const normalizeText = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
+      const normalizeFeedback = (value) => {
+        const normalized = normalizeText(value).toLocaleLowerCase("en-US");
+        if (["accept", "resolve", "resolved"].includes(normalized)) return "Resolved";
+        if (normalized === "reject") return "Reject";
+        return normalizeText(value);
+      };
+      const isVisible = (node) => {
+        if (!node || !(node instanceof Element)) return false;
+        const rect = node.getBoundingClientRect();
+        const style = getComputedStyle(node);
+        return node.isConnected && node.getClientRects().length > 0 &&
+          rect.width > 0 && rect.height > 0 &&
+          style.display !== "none" && style.visibility !== "hidden";
+      };
+      const waitForRender = async (delayMs = 45) => {
+        await Promise.race([
+          new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+          new Promise((resolve) => setTimeout(resolve, 250)),
+        ]);
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      };
+      const readPo = (row) => {
+        const selectors = [
+          "td[data-sap-ui-colid*='POContractNumber'] .sapUiCompSmartFieldValue",
+          "td[data-sap-ui-colid*='POContractNumber'] input",
+          "td[aria-colindex='2'] .sapUiCompSmartFieldValue",
+          "td[aria-colindex='2'] input",
+        ];
+        for (const selector of selectors) {
+          const node = row.querySelector(selector);
+          const po = normalizePo(node && "value" in node ? node.value : node?.textContent);
+          if (po) return po;
+        }
+        return "";
+      };
+      const feedbackOutcomeFromRow = (row, entry, core) => {
+        const feedbackCell = row.querySelector([
+          "td[data-sap-ui-colid*='feedback_ID']",
+          "td[data-sap-ui-colid*='feedback']",
+          "[role='gridcell'][data-sap-ui-colid*='feedback_ID']",
+          "[role='gridcell'][data-sap-ui-colid*='feedback']",
+        ].join(", "));
+        if (!feedbackCell || !isVisible(feedbackCell)) {
+          return {
+            rowIndex: entry.rowIndex,
+            po: entry.po,
+            requestedDecision: entry.requestedDecision,
+            requestedUiValue: entry.expectedFeedback,
+            observedDecision: "",
+            verified: false,
+            verificationMode: "",
+            error: "Visible Handle Request parent row has no semantic Feedback cell.",
+          };
+        }
+
+        const input = feedbackCell.querySelector(
+          "input[role='combobox'][aria-labelledby*='feedback_ID'], " +
+          "input[role='combobox'][aria-haspopup='dialog'], " +
+          "input[role='combobox'][aria-haspopup='listbox']"
+        );
+        const comboNode = feedbackCell.querySelector(".sapMComboBox, .sapMComboBoxBase");
+        const comboId = comboNode?.id || String(input?.id || "").replace(/-inner$/, "");
+        const combo = comboId && core?.byId ? core.byId(comboId) : null;
+        const inputValue = normalizeText(input && "value" in input ? input.value : "");
+        const cellText = normalizeText(feedbackCell.innerText || feedbackCell.textContent);
+        const controlValue = normalizeText(combo?.getValue?.());
+        const selectedItemText = normalizeText(combo?.getSelectedItem?.()?.getText?.());
+        const selectedKey = normalizeText(combo?.getSelectedKey?.());
+        const valueBinding = combo?.getBinding?.("value");
+        const selectedKeyBinding = combo?.getBinding?.("selectedKey");
+        const valueBindingValue = normalizeText(valueBinding?.getValue?.());
+        const selectedKeyBindingValue = normalizeText(selectedKeyBinding?.getValue?.());
+        const candidates = [selectedItemText, controlValue, inputValue, cellText]
+          .filter(Boolean);
+        const actualFeedbackText = candidates.find((value) => {
+          return ["Reject", "Resolved"].includes(normalizeFeedback(value));
+        }) || "";
+        const observedFeedback = normalizeFeedback(actualFeedbackText);
+        const bindingFeedback = normalizeFeedback(valueBindingValue);
+        const bindingVerified = !["Reject", "Resolved"].includes(bindingFeedback) ||
+          bindingFeedback === entry.expectedFeedback;
+        const observedPo = readPo(row);
+        const rowLevel = row.getAttribute("aria-level") || "";
+        const feedbackColumnId = feedbackCell.getAttribute("data-sap-ui-colid") || "";
+        const labelledBy = input?.getAttribute("aria-labelledby") || "";
+        const semanticFeedbackColumn = /feedback/i.test(`${feedbackColumnId} ${labelledBy}`);
+        const hasEditableFeedbackControl = Boolean(input || combo);
+        const verified = Boolean(
+          rowLevel === "1" &&
+          observedPo === entry.po &&
+          semanticFeedbackColumn &&
+          hasEditableFeedbackControl &&
+          observedFeedback === entry.expectedFeedback &&
+          bindingVerified
+        );
+        const context = combo?.getBindingContext?.();
+        let error = "";
+        if (!verified) {
+          if (rowLevel !== "1") {
+            error = `Feedback was read from row level ${rowLevel || "unknown"}, expected parent level 1.`;
+          } else if (observedPo !== entry.po) {
+            error = `PO DOM identity mismatch: expected ${entry.po}, observed ${observedPo || "blank"}.`;
+          } else if (!semanticFeedbackColumn) {
+            error = `PO ${entry.po} value was not read from the semantic Feedback column.`;
+          } else if (!hasEditableFeedbackControl) {
+            error = `PO ${entry.po} parent Feedback control was not editable.`;
+          } else {
+            error = `Real Feedback DOM showed ${actualFeedbackText || "blank"}, expected ${entry.expectedFeedback}.`;
+          }
+        }
+        return {
+          rowIndex: entry.rowIndex,
+          po: entry.po,
+          requestedDecision: entry.requestedDecision,
+          requestedUiValue: entry.expectedFeedback,
+          observedDecision: actualFeedbackText,
+          observedUiValue: actualFeedbackText,
+          normalizedObservedValue: observedFeedback,
+          verified,
+          verificationMode: combo
+            ? "ui5-feedback-parent-batch-dom-readback"
+            : "feedback-parent-cell-batch-dom-readback",
+          error,
+          domIdentity: {
+            rowId: row.id || "",
+            rowLevel,
+            observedPo,
+            feedbackCellId: feedbackCell.id || "",
+            feedbackInputId: input?.id || "",
+            feedbackColumnId,
+            columnRole: semanticFeedbackColumn ? "Feedback" : "",
+            hasEditableDecisionControl: hasEditableFeedbackControl,
+            hasEditableFeedbackControl,
+            inputValue,
+            cellText,
+            controlValue,
+            selectedItemText,
+            selectedKey,
+            valueBindingValue,
+            selectedKeyBindingValue,
+            contextPath: String(context?.getPath?.() || ""),
+            bindingProperty: String(
+              valueBinding?.getPath?.() || selectedKeyBinding?.getPath?.() || ""
+            ),
+          },
+        };
+      };
+
+      const core = globalThis.sap?.ui?.getCore?.();
+      const tableNodes = Array.from(document.querySelectorAll(
+        "#__xmlview3--table, [id$='--table'].sapUiTable, .sapUiTable"
+      )).filter((tableNode) => {
+        return isVisible(tableNode) && Boolean(tableNode.querySelector(
+          "[data-sap-ui-colid*='feedback_ID'], [data-sap-ui-colid*='feedback'], [id*='feedback_ID']"
+        ));
+      });
+
+      for (const tableNode of tableNodes) {
+        const table = tableNode.id && core?.byId ? core.byId(tableNode.id) : null;
+        const binding = table?.getBinding?.("rows") || null;
+        if (
+          !table ||
+          !binding ||
+          typeof table.getFirstVisibleRow !== "function" ||
+          typeof table.setFirstVisibleRow !== "function"
+        ) continue;
+
+        const bindingLength = Math.max(0, Number(binding.getLength?.()) || 0);
+        const visibleRowCount = Math.max(1, Number(table.getVisibleRowCount?.()) || 10);
+        const maxFirstVisibleRow = Math.max(0, bindingLength - visibleRowCount);
+        const scanStep = Math.max(1, visibleRowCount - 1);
+        const clamp = (value) => Math.min(maxFirstVisibleRow, Math.max(0, Number(value) || 0));
+        const scanPositions = [clamp(preferredIndex), 0];
+        for (let position = 0; position <= maxFirstVisibleRow; position += scanStep) {
+          scanPositions.push(clamp(position));
+        }
+        scanPositions.push(maxFirstVisibleRow);
+        const uniquePositions = Array.from(new Set(scanPositions)).slice(0, 200);
+        const requestedByPo = new Map(requested.map((entry) => [entry.po, entry]));
+        const outcomesByPo = new Map();
+        const scannedParentPositions = [];
+
+        for (const position of uniquePositions) {
+          if (outcomesByPo.size === requested.length || timedOut()) break;
+          table.setFirstVisibleRow(position);
+          core?.applyChanges?.();
+          await waitForRender();
+          const appliedPosition = Math.max(0, Number(table.getFirstVisibleRow()) || 0);
+          scannedParentPositions.push(appliedPosition);
+          const rows = Array.from(
+            tableNode.querySelectorAll("tr[role='row'][aria-level='1']")
+          );
+          for (const row of rows) {
+            const po = readPo(row);
+            const entry = requestedByPo.get(po);
+            if (!entry || outcomesByPo.has(po)) continue;
+            outcomesByPo.set(po, feedbackOutcomeFromRow(row, entry, core));
+          }
+        }
+
+        table.setFirstVisibleRow(0);
+        core?.applyChanges?.();
+        await waitForRender(25);
+        const outcomes = requested.map((entry) => {
+          return outcomesByPo.get(entry.po) || {
+            rowIndex: entry.rowIndex,
+            po: entry.po,
+            requestedDecision: entry.requestedDecision,
+            requestedUiValue: entry.expectedFeedback,
+            observedDecision: "",
+            verified: false,
+            verificationMode: "",
+            error: `Handle Request parent Feedback row was not found for PO ${entry.po}.`,
+          };
+        });
+        return {
+          supported: true,
+          complete: outcomes.every((outcome) => outcome.verified),
+          timedOut: timedOut(),
+          reason: outcomes.every((outcome) => outcome.verified)
+            ? "parent-feedback-controls-verified"
+            : "parent-feedback-controls-incomplete",
+          tableId: tableNode.id,
+          bindingLength,
+          visibleRowCount,
+          scannedParentPositions: Array.from(new Set(scannedParentPositions)),
+          outcomes,
+          missingPos: outcomes.filter((outcome) => !outcome.verified).map((outcome) => outcome.po),
+          elapsedMs: Date.now() - startedAt,
+        };
+      }
+
+      return {
+        supported: false,
+        complete: false,
+        timedOut: false,
+        reason: "feedback-table-unavailable",
+        outcomes: [],
+        missingPos: requested.map((entry) => entry.po),
+        elapsedMs: Date.now() - startedAt,
+      };
+    }, {
+      requested: requestedEntries,
+      preferredParentIndex,
+      hardTimeoutMs,
+    }).catch((error) => ({
+      supported: false,
+      complete: false,
+      timedOut: false,
+      reason: "handle-request-feedback-readback-threw",
+      error: error.message || "Handle Request Feedback readback failed.",
+      outcomes: [],
+      missingPos: requestedEntries.map((entry) => entry.po),
+      elapsedMs: 0,
+    }));
+    if (!bestResult || (result?.outcomes?.length || 0) > (bestResult?.outcomes?.length || 0)) {
+      bestResult = result;
+    }
+    if (result?.complete || (result?.outcomes?.length || 0) === requestedEntries.length) {
+      return result;
+    }
+  }
+
+  return bestResult || {
+    supported: false,
+    complete: false,
+    timedOut: false,
+    reason: "handle-request-feedback-readback-unavailable",
+    outcomes: [],
+    missingPos: requestedEntries.map((entry) => entry.po),
+    elapsedMs: 0,
+  };
+}
+
+async function verifyHandleRequestFeedbackCaseInBrowser(
+  appPage,
+  caseNumber,
+  entries,
+  timeoutMs,
+  phase = "pre-save",
+  showRunBadge = async () => {},
+  taskProfile = resolvePoDecisionTaskProfile("Handle Request")
+) {
+  const orderedEntries = sortCaseGroupEntriesForExecution(entries);
+  const states = orderedEntries.map((entry) => ({
+    rowIndex: Number(entry?.rowIndex || 0),
+    po: normalizePoValue(entry?.po),
+    requestedDecision: String(entry?.decision || "").trim(),
+    requestedUiValue: resolvePoDecisionTaskUiValue(taskProfile.taskType, entry?.decision),
+    observedDecision: "",
+    verified: false,
+    attempts: 0,
+    verificationMode: "",
+    domIdentity: null,
+    error: "",
+  }));
+  const expectedPos = states.map((state) => state.po);
+  const phaseLabel = phase === "pre-save" ? "保存前复核" : "页面复核";
+  const updateProgressBadge = async (message, details = {}) => {
+    const payload = {
+      phase: `handle-request-feedback-${phase}-readback`,
+      caseNumber,
+      taskType: taskProfile.taskType,
+      interactionMode: taskProfile.interactionMode,
+      progressCompletedCount: Number(details.verifiedCount || 0),
+      progressTotalCount: states.length,
+      ...details,
+    };
+    await showRunBadge(message, payload).catch(() => {});
+    await showAutomationBadge(appPage, {
+      title: "SAP BTP PO Decision 自动化",
+      message,
+      details: payload,
+    }).catch(() => {});
+  };
+
+  const pageIdentity = await collectPoDecisionPageIdentity(appPage, caseNumber);
+  const tableInventory = await collectPoDecisionTableInventory(
+    appPage,
+    expectedPos,
+    { maxAttempts: 3, retryDelayMs: 500 }
+  );
+  const parentIndexByPo = new Map(
+    tableInventory.pageParentPos.map((po, index) => [normalizePoValue(po), index])
+  );
+  const stateByKey = new Map(states.map((state) => [
+    `${state.rowIndex}:${state.po}`,
+    state,
+  ]));
+  const batches = createPoDecisionViewportBatches(orderedEntries);
+  const batchRuns = [];
+
+  for (let batchIndex = 0; batchIndex < batches.length; batchIndex += 1) {
+    const batchEntries = batches[batchIndex];
+    const knownIndexes = batchEntries
+      .map((entry) => parentIndexByPo.get(normalizePoValue(entry?.po)))
+      .filter((index) => Number.isFinite(index));
+    const preferredParentIndex = knownIndexes.length > 0
+      ? Math.min(...knownIndexes)
+      : batchIndex * PO_DECISION_VIEWPORT_BATCH_SIZE;
+    const verifiedBefore = states.filter((state) => state.verified).length;
+    await updateProgressBadge(
+      `${phaseLabel} Handle Request Case ${caseNumber}：Feedback ${verifiedBefore}/${states.length}` +
+        `（第 ${batchIndex + 1}/${batches.length} 批）`,
+      {
+        verifiedCount: verifiedBefore,
+        batchNumber: batchIndex + 1,
+        batchCount: batches.length,
+        batchTotalCount: batchEntries.length,
+      }
+    );
+
+    for (const entry of batchEntries) {
+      const state = stateByKey.get(`${Number(entry?.rowIndex || 0)}:${normalizePoValue(entry?.po)}`);
+      if (state) state.attempts += 1;
+    }
+    const batchResult = await readHandleRequestFeedbackBatchFromRealDom(
+      appPage,
+      batchEntries,
+      {
+        taskType: taskProfile.taskType,
+        preferredParentIndex,
+        timeoutMs: Math.min(Math.max(Number(timeoutMs) || 12000, 8000), 12000),
+      }
+    );
+    const outcomesByKey = new Map(
+      (Array.isArray(batchResult?.outcomes) ? batchResult.outcomes : [])
+        .map((outcome) => [
+          `${Number(outcome?.rowIndex || 0)}:${normalizePoValue(outcome?.po)}`,
+          outcome,
+        ])
+    );
+    for (const entry of batchEntries) {
+      const key = `${Number(entry?.rowIndex || 0)}:${normalizePoValue(entry?.po)}`;
+      const state = stateByKey.get(key);
+      const outcome = outcomesByKey.get(key);
+      if (!state) continue;
+      if (!outcome) {
+        state.error = batchResult?.error ||
+          `Feedback DOM readback did not return PO ${state.po}.`;
+        continue;
+      }
+      state.observedDecision = String(outcome.observedDecision || "").trim();
+      state.verificationMode = String(outcome.verificationMode || "");
+      state.domIdentity = {
+        pageUrl: appPage.url(),
+        ...(outcome.domIdentity || {}),
+      };
+      const normalizedObserved = resolvePoDecisionTaskUiValue(
+        taskProfile.taskType,
+        state.observedDecision
+      );
+      state.verified = outcome.verified === true &&
+        normalizedObserved === state.requestedUiValue &&
+        state.domIdentity.observedPo === state.po &&
+        state.domIdentity.rowLevel === "1" &&
+        state.domIdentity.columnRole === "Feedback" &&
+        state.domIdentity.hasEditableFeedbackControl === true;
+      state.error = state.verified
+        ? ""
+        : String(
+            outcome.error ||
+              `PO ${state.po} expected Feedback ${state.requestedUiValue}, observed ` +
+                `${state.observedDecision || "blank"}.`
+          );
+      if (state.verified) state.verifiedAt = new Date().toISOString();
+    }
+
+    const batchStates = batchEntries
+      .map((entry) => stateByKey.get(
+        `${Number(entry?.rowIndex || 0)}:${normalizePoValue(entry?.po)}`
+      ))
+      .filter(Boolean);
+    const batchVerifiedCount = batchStates.filter((state) => state.verified).length;
+    const failedPos = batchStates.filter((state) => !state.verified).map((state) => state.po);
+    batchRuns.push({
+      phase,
+      batchNumber: batchIndex + 1,
+      batchCount: batches.length,
+      batchTotalCount: batchEntries.length,
+      batchVerifiedCount,
+      complete: failedPos.length === 0,
+      failedPos,
+      timedOut: batchResult?.timedOut === true,
+      reason: batchResult?.reason || "",
+      elapsedMs: Number(batchResult?.elapsedMs || 0),
+      scannedParentPositions: batchResult?.scannedParentPositions || [],
+    });
+  }
+
+  await scrollTableToTop(appPage, "1").catch(() => {});
+  const verifiedCount = states.filter((state) => state.verified).length;
+  const failedEntries = states.filter((state) => !state.verified);
+  const summary = {
+    phase,
+    caseNumber,
+    taskType: taskProfile.taskType,
+    interactionMode: taskProfile.interactionMode,
+    targetColumn: "Feedback",
+    readbackMode: "handle-request-parent-feedback-real-dom",
+    pageIdentity,
+    tableInventory,
+    totalCount: states.length,
+    verifiedCount,
+    failedCount: failedEntries.length,
+    maxAttempts: 1,
+    complete: Boolean(
+      states.length > 0 &&
+      verifiedCount === states.length &&
+      pageIdentity.caseNumberVisible === true &&
+      tableInventory.complete === true
+    ),
+    failedPos: Array.from(new Set([
+      ...failedEntries.map((state) => state.po),
+      ...tableInventory.missingExpectedPos,
+    ])),
+    batchRuns,
+    entries: states,
+  };
+  await updateProgressBadge(
+    summary.complete
+      ? `${phaseLabel} Handle Request Case ${caseNumber}：Feedback 全部回读 ${verifiedCount}/${states.length}`
+      : `${phaseLabel} Handle Request Case ${caseNumber}：Feedback 回读 ${verifiedCount}/${states.length}，失败项将补改`,
+    {
+      verifiedCount,
+      failedCount: summary.failedCount,
+      complete: summary.complete,
+      failedPos: summary.failedPos,
+    }
+  );
+  log("Handle Request Feedback case browser DOM readback completed.", summary);
+  return summary;
+}
+
+async function repairHandleRequestFeedbackReadbackFailures(
+  appPage,
+  caseNumber,
+  sourceEntries,
+  readback,
+  timeoutMs,
+  phase,
+  repairRound,
+  showRunBadge = async () => {},
+  taskProfile = resolvePoDecisionTaskProfile("Handle Request")
+) {
+  const failedEntries = listPoDecisionReadbackFailures(readback, sourceEntries);
+  const outcomes = [];
+  for (let index = 0; index < failedEntries.length; index += 1) {
+    const entry = failedEntries[index];
+    const expectedFeedback = resolvePoDecisionTaskUiValue(
+      taskProfile.taskType,
+      entry.decision
+    );
+    await showRunBadge(
+      `正在补改 Handle Request Case ${caseNumber} / PO ${entry.po} 的 Feedback` +
+        `（第 ${repairRound}/${PO_DECISION_VIEWPORT_MAX_ATTEMPTS} 轮）`,
+      {
+        phase: `handle-request-feedback-${phase}-repair`,
+        caseNumber,
+        taskType: taskProfile.taskType,
+        po: entry.po,
+        expectedFeedback,
+        repairRound,
+        maxAttempts: PO_DECISION_VIEWPORT_MAX_ATTEMPTS,
+        currentCount: index + 1,
+        totalCount: failedEntries.length,
+      }
+    );
+    try {
+      const poDecision = await applyHandleRequestFeedbackInApp(
+        appPage,
+        entry,
+        timeoutMs,
+        {
+          taskType: taskProfile.taskType,
+          restartAtTop: index === 0,
+        }
+      );
+      const actualFeedback = String(poDecision?.decisionSelected || "").trim();
+      const verified = poDecision?.selectionVerified === true &&
+        resolvePoDecisionTaskUiValue(taskProfile.taskType, actualFeedback) ===
+          expectedFeedback;
+      if (!verified) {
+        throw new Error(
+          `Feedback repair for PO ${entry.po} did not echo ${expectedFeedback}; observed ` +
+            `${actualFeedback || "blank"}.`
+        );
+      }
+      outcomes.push({
+        rowIndex: Number(entry?.rowIndex || 0),
+        po: normalizePoValue(entry?.po),
+        requestedDecision: String(entry?.decision || "").trim(),
+        requestedUiValue: expectedFeedback,
+        observedDecision: actualFeedback,
+        verified: true,
+        repairRound,
+        repairedAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      outcomes.push({
+        rowIndex: Number(entry?.rowIndex || 0),
+        po: normalizePoValue(entry?.po),
+        requestedDecision: String(entry?.decision || "").trim(),
+        requestedUiValue: expectedFeedback,
+        observedDecision: "",
+        verified: false,
+        repairRound,
+        error: error.message || "Handle Request Feedback repair failed.",
+      });
+    }
+  }
+  const verifiedCount = outcomes.filter((outcome) => outcome.verified).length;
+  const summary = {
+    phase,
+    taskType: taskProfile.taskType,
+    interactionMode: taskProfile.interactionMode,
+    repairRound,
+    totalCount: outcomes.length,
+    verifiedCount,
+    failedCount: outcomes.length - verifiedCount,
+    complete: outcomes.length > 0 && verifiedCount === outcomes.length,
+    outcomes,
+  };
+  log("Handle Request Feedback failed-only repair round completed.", {
+    caseNumber,
+    ...summary,
+  });
+  return summary;
 }
 
 async function verifyPoDecisionCaseInBrowser(
@@ -6839,6 +8394,12 @@ function normalizeDecisionValue(value) {
   return String(value ?? "").trim();
 }
 
+function optionTextsEqualIgnoreCase(left, right) {
+  const normalize = (value) => normalizeSnippet(value, 160)
+    .toLocaleLowerCase("en-US");
+  return Boolean(normalize(left)) && normalize(left) === normalize(right);
+}
+
 function normalizePoValue(value) {
   const normalized = String(value ?? "")
     .trim()
@@ -7059,7 +8620,125 @@ async function isTaskTypeOptionLocatorSelected(optionRoot) {
   }).catch(() => false);
 }
 
-async function searchCaseNumber(page, caseNumber) {
+async function searchCaseNumber(page, caseNumber, options = {}) {
+  const maxAttempts = Math.max(
+    1,
+    Math.min(
+      5,
+      Number(options.maxAttempts) || TASK_CENTER_CASE_SEARCH_MAX_ATTEMPTS
+    )
+  );
+  const timeoutMs = normalizeTaskCenterLoadTimeoutMs(
+    options.timeoutMs || DEFAULT_TASK_CENTER_LOAD_TIMEOUT_MS
+  );
+  const selectedTaskTypes = Array.isArray(options.selectedTaskTypes)
+    ? options.selectedTaskTypes.map((value) => String(value || "").trim()).filter(Boolean)
+    : [];
+  const showRunBadge = typeof options.showRunBadge === "function"
+    ? options.showRunBadge
+    : async () => {};
+  let lastResult = null;
+  let lastError = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    if (attempt > 1) {
+      await showRunBadge(
+        `Case ${caseNumber} 未在结果中出现，正在自动重试搜索（${attempt}/${maxAttempts}）`,
+        {
+          phase: "case-search-retry",
+          caseNumber,
+          attempt,
+          maxAttempts,
+          selectedTaskTypes,
+        }
+      );
+      await page.keyboard.press("Escape").catch(() => {});
+      await waitForTaskCenterReady(page, timeoutMs);
+      if (attempt === maxAttempts) {
+        await configureTaskCenterFilter(page, timeoutMs);
+      }
+      await pageWait(page, 650);
+    }
+
+    let singleAttemptResult = null;
+    try {
+      singleAttemptResult = await searchCaseNumberOnce(page, caseNumber);
+      lastError = null;
+    } catch (error) {
+      lastError = error;
+      singleAttemptResult = {
+        caseNumber,
+        searchBoxValue: "",
+        pageTextSnippet: "",
+        searchError: error.message || "Task Center search attempt failed.",
+      };
+    }
+
+    const rowTexts = await collectTaskCenterRowTexts(page);
+    const evaluation = evaluateTaskCenterCaseSearch(
+      rowTexts,
+      caseNumber,
+      attempt,
+      maxAttempts
+    );
+    const taskType = extractTaskCenterTaskType(
+      evaluation.matchingRowText,
+      caseNumber,
+      selectedTaskTypes
+    );
+    lastResult = {
+      ...singleAttemptResult,
+      ...evaluation,
+      selectedTaskTypes,
+      taskType,
+      taskTypeResolvedBeforeOpenInApp: Boolean(taskType),
+    };
+    log("Task Center Case search attempt completed.", {
+      caseNumber,
+      attempt,
+      maxAttempts,
+      pageMatchedCaseNumber: evaluation.pageMatchedCaseNumber,
+      retryScheduled: evaluation.retryScheduled,
+      rowCount: evaluation.rowCount,
+      matchingRowText: evaluation.matchingRowText,
+      taskType,
+      searchError: singleAttemptResult.searchError || "",
+    });
+
+    if (evaluation.pageMatchedCaseNumber && taskType) {
+      return lastResult;
+    }
+    if (attempt < maxAttempts) {
+      await pageWait(page, 750);
+    }
+  }
+
+  const typeResolutionFailed = Boolean(
+    lastResult?.pageMatchedCaseNumber && !lastResult?.taskType
+  );
+  const elementMapPath = await captureAndPersistTaskCenterCaseActionMap(
+    page,
+    caseNumber,
+    typeResolutionFailed ? "task-type-not-resolved" : "case-not-found"
+  ).catch(() => "");
+  const lastSearchError = lastError?.message || lastResult?.searchError || "";
+  if (typeResolutionFailed) {
+    throw new Error(
+      `Case Number ${caseNumber} was found, but its Task Type could not be resolved ` +
+        `from the exact Task Center result row before Open in App.` +
+        `${elementMapPath ? ` Diagnostic element map: ${elementMapPath}.` : ""}`
+    );
+  }
+  throw new Error(
+    `Case Number ${caseNumber} was not found in the Task Center result rows after ` +
+      `${maxAttempts} automatic searches. Verify that the task is assigned to the current ` +
+      `account and belongs to one of the selected Task Types.` +
+      `${lastSearchError ? ` Last search error: ${lastSearchError}.` : ""}` +
+      `${elementMapPath ? ` Diagnostic element map: ${elementMapPath}.` : ""}`
+  );
+}
+
+async function searchCaseNumberOnce(page, caseNumber) {
   const inputSelectors = [
     "#application-taskcenter-display-component---inboxTable--searchField-I",
     "[id$='searchField-I']",
@@ -7120,10 +8799,14 @@ async function searchCaseNumber(page, caseNumber) {
   await waitForNoBlockingLayer(page, 12000);
 
   const bodyText = await page.locator("body").innerText().catch(() => "");
+  const visibleRowTexts = await collectTaskCenterRowTexts(page);
   return {
     caseNumber,
     searchBoxValue: await input.inputValue().catch(() => caseNumber),
-    pageMatchedCaseNumber: (await collectTaskCenterRowTexts(page)).some((rowText) => rowText.includes(caseNumber)),
+    pageMatchedCaseNumber: visibleRowTexts.some((rowText) => {
+      return taskCenterRowMatchesCaseNumber(rowText, caseNumber);
+    }),
+    visibleRowTexts,
     pageTextSnippet: normalizeSnippet(bodyText, 300),
   };
 }
@@ -7158,18 +8841,13 @@ async function waitForTaskCenterSearchResults(page, caseNumber, previousVisibleR
 }
 
 async function collectTaskCenterRowTexts(page) {
-  const rowSelectors = [
-    "tr[role='row'][aria-level='1']",
-    "[id*='inboxTable'] tr[role='row']",
-    "tbody tr[role='row']",
-  ];
   const rowTexts = [];
 
   for (const target of listSearchTargets(page)) {
-    for (const selector of rowSelectors) {
+    for (const selector of TASK_CENTER_RESULT_ROW_SELECTORS) {
       const rows = target.locator(selector);
       const count = await rows.count().catch(() => 0);
-      for (let index = 0; index < Math.min(count, 12); index += 1) {
+      for (let index = 0; index < Math.min(count, 50); index += 1) {
         const row = rows.nth(index);
         const visible = await row.isVisible().catch(() => false);
         if (!visible) {
@@ -7185,6 +8863,31 @@ async function collectTaskCenterRowTexts(page) {
   }
 
   return rowTexts;
+}
+
+async function findTaskCenterCaseRow(page, caseNumber, knownTaskTypes = []) {
+  for (const target of listSearchTargets(page)) {
+    for (const selector of TASK_CENTER_RESULT_ROW_SELECTORS) {
+      const rows = target.locator(selector);
+      const count = await rows.count().catch(() => 0);
+      for (let index = 0; index < Math.min(count, 50); index += 1) {
+        const row = rows.nth(index);
+        if (!await row.isVisible().catch(() => false)) continue;
+        const rowText = normalizeSnippet(await row.innerText().catch(() => ""), 500);
+        if (!taskCenterRowMatchesCaseNumber(rowText, caseNumber)) continue;
+        return {
+          target,
+          selector,
+          row,
+          rowIndex: index,
+          rowId: await row.getAttribute("id").catch(() => ""),
+          rowText,
+          taskType: extractTaskCenterTaskType(rowText, caseNumber, knownTaskTypes),
+        };
+      }
+    }
+  }
+  return null;
 }
 
 async function waitForNoBlockingLayer(page, timeoutMs) {

@@ -24,14 +24,15 @@ Workflow:
 1. Open Google Chrome and log in to Microsoft / SAP BTP.
 2. Open Task Center, record its request traffic, and accumulate every virtual-scroll page row until the filtered list is complete.
 3. In Task Type, select every option except `Initiate Cancellation Request`, then click `Go`.
-4. Merge request tasks with the accumulated Task Center rows by task ID / Case Number. Page-row Task Type values repair missing task-definition mappings, so every filtered A/C/D/F item enters the same request/OData queue.
-5. Resolve fields with the A/B/C/D/F rules:
+4. Merge request tasks with the accumulated Task Center rows by task ID / Case Number. Page-row Task Type values repair missing task-definition mappings, so every filtered A/C/D/F/G item enters the same request/OData queue.
+5. Resolve fields with the A/B/C/D/F/G rules:
    - A: `Provide Feedback`.
    - B: `Review Main Ticket Resolution`; leave detail-only fields blank until a live B page is available.
    - C: `Review Sub-Ticket Resolution`; use optional lookup workbooks when provided.
    - D: `Handle Request`; strip the `Case Number:` label, map `Request Area` to `Request`, and collect the actual PO from request/OData data or the first PO table value. It stays on the request/OData path.
    - F: `Proceed with Request`; read Request, Case Number, PO Number, Factory, and Working Number from intercepted Task Center request attributes and OData, without opening a child page.
-6. Merge and deduplicate A/C/D/F rows, then generate and download one `Ticket ownership.xlsx`.
+   - G: `Update System and Proceed with Request`; read Request, Case Number, PO Number, Factory, and Working Number from the same intercepted Task Center request attributes and OData batch, without opening a child page.
+6. Merge and deduplicate A/C/D/F/G rows, then generate and download one `Ticket ownership.xlsx`.
 
 Transient Task Center recovery:
 
@@ -65,7 +66,7 @@ Files:
 - `workflow.mjs`: login handoff, collection, and artifact orchestration.
 - `request-first.mjs`: Task Center request recorder and request-response field extraction.
 - `task-center-page.mjs`: SAP BTP Task Center browser operations.
-- `ticket-fields.mjs`: A/B/C/D/F classification and field extraction.
+- `ticket-fields.mjs`: A/B/C/D/F/G classification and field extraction.
 - `excel-lookups.mjs`: optional Release / Unrelease and Factory Price workbook lookup rules.
 - `artifacts.mjs`: `Ticket ownership.xlsx` and JSON artifact generation.
 

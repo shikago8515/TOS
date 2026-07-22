@@ -24,8 +24,28 @@ const detailRequestPath = path.join(
   'packing-list-auto-download',
   'detail-request.mjs',
 )
+const errorsPath = path.join(
+  __dirname,
+  '..',
+  'automation-apps',
+  'shipping-automation-demo',
+  'modules',
+  'packing-list-auto-download',
+  'errors.mjs',
+)
+const moduleIndexPath = path.join(
+  __dirname,
+  '..',
+  'automation-apps',
+  'shipping-automation-demo',
+  'modules',
+  'packing-list-auto-download',
+  'index.mjs',
+)
 let workflowModulePromise = null
 let detailRequestModulePromise = null
+let errorsModulePromise = null
+let moduleIndexPromise = null
 
 function loadWorkflowModule() {
   workflowModulePromise ||= import(pathToFileURL(workflowPath).href)
@@ -35,6 +55,16 @@ function loadWorkflowModule() {
 function loadDetailRequestModule() {
   detailRequestModulePromise ||= import(pathToFileURL(detailRequestPath).href)
   return detailRequestModulePromise
+}
+
+function loadErrorsModule() {
+  errorsModulePromise ||= import(pathToFileURL(errorsPath).href)
+  return errorsModulePromise
+}
+
+function loadModuleIndex() {
+  moduleIndexPromise ||= import(pathToFileURL(moduleIndexPath).href)
+  return moduleIndexPromise
 }
 
 function createNavigationPage({ failFirst = false, recoverReadyAfterTimeout = false } = {}) {
@@ -74,6 +104,107 @@ function createNavigationPage({ failFirst = false, recoverReadyAfterTimeout = fa
     get gotoCalls() { return gotoCalls },
   }
 }
+
+function createHomeNavigationPage({ commitTargetOnFailure = false, failureCount = 0 } = {}) {
+  const targetUrl = 'https://network.infornexus.com/en/trade/Homepage.jsp?nav=Homenav'
+  const gotoTimeouts = []
+  let currentUrl = 'about:blank'
+  let gotoCalls = 0
+  const page = {
+    goto: async (url, options) => {
+      gotoCalls += 1
+      gotoTimeouts.push(options.timeout)
+      if (gotoCalls <= failureCount) {
+        currentUrl = commitTargetOnFailure ? targetUrl : 'about:blank'
+        throw new Error(`page.goto: Timeout ${options.timeout}ms exceeded`)
+      }
+      currentUrl = url
+    },
+    isClosed: () => false,
+    url: () => currentUrl,
+  }
+  return {
+    page,
+    targetUrl,
+    gotoTimeouts,
+    get gotoCalls() { return gotoCalls },
+  }
+}
+
+test('Infor home navigation allows twelve seconds and retries internally once', async () => {
+  const { navigateToInforHomeWithRetry } = await loadWorkflowModule()
+  const harness = createHomeNavigationPage({ failureCount: 1 })
+  const sleepCalls = []
+
+  const result = await navigateToInforHomeWithRetry({
+    config: { navigationTimeoutMs: 45000 },
+    homeUrl: harness.targetUrl,
+    page: harness.page,
+    sleep: async (timeoutMs) => sleepCalls.push(timeoutMs),
+  })
+
+  assert.equal(result.attempts, 2)
+  assert.equal(result.recoveredAfterTimeout, false)
+  assert.equal(harness.gotoCalls, 2)
+  assert.deepEqual(harness.gotoTimeouts, [12000, 12000])
+  assert.deepEqual(sleepCalls, [350])
+})
+
+test('Infor home timeout continues immediately when navigation already committed', async () => {
+  const { navigateToInforHomeWithRetry } = await loadWorkflowModule()
+  const harness = createHomeNavigationPage({ commitTargetOnFailure: true, failureCount: 1 })
+  let sleepCalls = 0
+
+  const result = await navigateToInforHomeWithRetry({
+    config: { navigationTimeoutMs: 45000 },
+    homeUrl: harness.targetUrl,
+    page: harness.page,
+    sleep: async () => { sleepCalls += 1 },
+  })
+
+  assert.equal(result.attempts, 1)
+  assert.equal(result.recoveredAfterTimeout, true)
+  assert.equal(harness.gotoCalls, 1)
+  assert.equal(sleepCalls, 0)
+})
+
+test('exhausted Infor home retries remain resumable and use accurate failure copy', async () => {
+  const { navigateToInforHomeWithRetry } = await loadWorkflowModule()
+  const { formatPackingListAutoDownloadError } = await loadErrorsModule()
+  const { resolvePackingListFailureCheckpointStatus } = await loadModuleIndex()
+  const harness = createHomeNavigationPage({ failureCount: 2 })
+  let capturedError = null
+
+  await assert.rejects(
+    navigateToInforHomeWithRetry({
+      config: { navigationTimeoutMs: 45000 },
+      homeUrl: harness.targetUrl,
+      page: harness.page,
+      sleep: async () => {},
+    }),
+    (error) => {
+      capturedError = error
+      return true
+    },
+  )
+
+  assert.equal(harness.gotoCalls, 2)
+  assert.equal(capturedError.checkpointStatus, 'interrupted')
+  assert.equal(resolvePackingListFailureCheckpointStatus(capturedError), 'interrupted')
+  const formatted = formatPackingListAutoDownloadError(capturedError)
+  assert.equal(formatted.statusCode, 504)
+  assert.equal(formatted.stage, '打开 Infor Nexus 首页')
+  assert.match(formatted.message, /单次等待 12 秒，已自动重试 2 次/)
+  assert.doesNotMatch(formatted.message, /Call log|\u001b|\[2m|\[22m/)
+  assert.doesNotMatch(formatted.detail, /仍需继续|仍需补充/)
+
+  const formattedAnsiError = formatPackingListAutoDownloadError(new Error(
+    '\u001b[2mpage.goto: Timeout 12000ms exceeded.\nCall log:\n  - navigating to "https://network.infornexus.com/en/trade/Homepage.jsp?nav=Homenav"\u001b[22m',
+  ))
+  assert.equal(formattedAnsiError.stage, '打开 Infor Nexus 首页')
+  assert.match(formattedAnsiError.message, /当前批次断点已保存/)
+  assert.doesNotMatch(formattedAnsiError.message, /Call log|\u001b|\[2m|\[22m/)
+})
 
 test('PackingManifest navigation retries after 6 seconds instead of inheriting the 45-second default', async () => {
   const { navigateToPackingManifestWithRetry } = await loadWorkflowModule()
@@ -364,7 +495,8 @@ test('PDF download is request-first and browser fallback events stay bound to th
 
 test('critical browser waits are capped and approval has a twelve-second total budget', () => {
   assert.doesNotMatch(workflowSource, /timeout:\s*config\.navigationTimeoutMs/)
-  assert.match(workflowSource, /PACKING_MANIFEST_BOOTSTRAP_NAVIGATION_WAIT_MS = 8000/)
+  assert.match(workflowSource, /PACKING_MANIFEST_BOOTSTRAP_NAVIGATION_WAIT_MS = 12000/)
+  assert.match(workflowSource, /PACKING_MANIFEST_BOOTSTRAP_MAX_ATTEMPTS = 2/)
   assert.match(workflowSource, /PACKING_MANIFEST_DETAIL_NAVIGATION_WAIT_MS = 6000/)
   assert.match(workflowSource, /PACKING_MANIFEST_APPROVAL_TOTAL_WAIT_MS = 12000/)
   assert.match(workflowSource, /const maxAttempts = 2;\s*const approvalDeadline/)

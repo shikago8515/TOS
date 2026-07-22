@@ -204,6 +204,120 @@ test('Wandai and Xinlongtai recover a transient Infor Nexus gateway page without
   )
 })
 
+test('Xinlongtai retries a stalled Create Shipment inside the existing business step only', () => {
+  const prepareSection = getFunctionSection(
+    'prepareCreateShipmentSelectionWithRetry',
+    'submitCreateShipmentWithRetry',
+  )
+  const submitSection = getFunctionSection(
+    'submitCreateShipmentWithRetry',
+    'downloadCreateShipmentPreviewPdfSafely',
+  )
+
+  assert.match(serverSource, /const CREATE_SHIPMENT_PREPARE_ATTEMPTS = 3/)
+  assert.match(serverSource, /const CREATE_SHIPMENT_SUBMIT_ATTEMPTS = 3/)
+  assert.match(prepareSection, /prepareCreateShipmentSelectionWithRetry/)
+  assert.match(prepareSection, /recoverInforNexusPackByScanPage/)
+  assert.match(prepareSection, /!isBusinessDataEmptyError\(error\)/)
+  assert.match(submitSection, /isCreateShipmentSummaryReady\(page\)/)
+  assert.match(submitSection, /isCreateShipmentNoCommitError\(error\)/)
+  assert.match(submitSection, /getCreateShipmentWorkspace\(page\)/)
+  assert.equal(
+    (submitSection.match(/clickCreateShipmentWorkspaceButton/g) || []).length,
+    1,
+    'the bounded retry loop should own the existing Create Shipment click without adding a second business branch',
+  )
+})
+
+test('Create Shipment repairs a matched row whose checkbox state does not settle', () => {
+  const selectionSection = getFunctionSection(
+    'selectCreateShipmentGridRows',
+    'clickCreateShipmentWorkspaceButton',
+  )
+  const prepareSection = getFunctionSection(
+    'prepareCreateShipmentSelectionWithRetry',
+    'submitCreateShipmentWithRetry',
+  )
+
+  assert.match(serverSource, /const CREATE_SHIPMENT_ROW_SELECTION_TIMEOUT_MS = 20000/)
+  assert.match(selectionSection, /tr\.x-grid3-row:visible/)
+  assert.match(selectionSection, /scrollIntoViewIfNeeded/)
+  assert.match(selectionSection, /let readbackPlan = await getCreateShipmentGridSelectionPlanExact/)
+  assert.match(selectionSection, /retryChecker\.evaluate/)
+  assert.match(selectionSection, /INFORNEXUS_CREATE_SHIPMENT_SELECTION_INCOMPLETE/)
+  assert.doesNotMatch(selectionSection, /grid rows were not fully selected/)
+  assert.ok(
+    selectionSection.indexOf('missingTargetPairCount')
+      < selectionSection.indexOf('INFORNEXUS_CREATE_SHIPMENT_SELECTION_INCOMPLETE'),
+    'only genuinely missing PO/equipment pairs should be classified as business-data-empty',
+  )
+  assert.match(prepareSection, /!isBusinessDataEmptyError\(error\)/)
+})
+
+test('Infor Nexus 504 pages refresh and resume the current Shipment Scan or Summary page', () => {
+  const packByScanRecoverySection = getFunctionSection(
+    'recoverInforNexusPackByScanPage',
+    'recoverCreateShipmentSummaryPage',
+  )
+  const summaryRecoverySection = getFunctionSection(
+    'recoverCreateShipmentSummaryPage',
+    'recoverCreateShipmentPreviewPage',
+  )
+  const shipmentGridSection = getFunctionSection(
+    'waitForShipmentGridRows',
+    'selectShipmentGridRows',
+  )
+  const createGridSection = getFunctionSection(
+    'waitForCreateShipmentGridRows',
+    'selectCreateShipmentGridRows',
+  )
+  const summaryWaitSection = getFunctionSection(
+    'waitForCreateShipmentNextStep',
+    'applyCreateShipmentIssueDate',
+  )
+
+  assert.match(packByScanRecoverySection, /page\.reload\(/)
+  assert.match(packByScanRecoverySection, /page\.goto\(packByScanUrl/)
+  assert.match(packByScanRecoverySection, /isRetryableInforNexusHttpStatus\(responseStatus\)/)
+  assert.match(summaryRecoverySection, /page\.reload\(/)
+  assert.match(summaryRecoverySection, /CREATE_SHIPMENT_SUMMARY_PAGE_RECOVERY_ATTEMPTS/)
+  assert.match(summaryRecoverySection, /isCreateShipmentSummaryReady\(page\)/)
+  assert.match(shipmentGridSection, /inspectInforNexusTransientGatewayPage\(page\)/)
+  assert.match(createGridSection, /inspectInforNexusTransientGatewayPage\(page\)/)
+  assert.match(summaryWaitSection, /buildInforNexusGatewayPageError/)
+})
+
+test('Create Shipment verifies and repairs required fields before Preview', () => {
+  const processSection = getFunctionSection(
+    'processCreateShipmentEquipmentId',
+    'downloadCreateShipmentPreviewPdfSafely',
+  )
+  const invoiceSection = getFunctionSection(
+    'applyCreateShipmentInvoiceNumber',
+    'applyCreateShipmentShipmentDate',
+  )
+  const criticalFieldsSection = getFunctionSection(
+    'verifyAndRepairCreateShipmentCriticalFields',
+    'applyCreateShipmentDateByDateCode',
+  )
+
+  assert.match(serverSource, /const CREATE_SHIPMENT_CRITICAL_FIELD_FILL_ATTEMPTS = 3/)
+  assert.match(processSection, /runStage\("critical-fields-verify"/)
+  assert.match(processSection, /stageResult\.recovered = true/)
+  assert.match(invoiceSection, /fillLocatorAndVerify/)
+  assert.match(invoiceSection, /verifyLocatorValueStable/)
+  assert.match(invoiceSection, /readCreateShipmentInputByLabel/)
+  assert.match(criticalFieldsSection, /"Issue Date"/)
+  assert.match(criticalFieldsSection, /"Invoice Number"/)
+  assert.match(criticalFieldsSection, /"Origin Declaration"/)
+  assert.match(criticalFieldsSection, /"Ex-Factory Date"/)
+  assert.ok(
+    processSection.indexOf('runStage("critical-fields-verify"')
+      < processSection.indexOf('runStage("preview-open"'),
+    'required-field verification must complete before Preview opens',
+  )
+})
+
 test('Create Shipment keeps the browser badge populated throughout Preview PDF download', () => {
   const safeDownloadSection = getFunctionSection(
     'downloadCreateShipmentPreviewPdfSafely',

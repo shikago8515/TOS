@@ -1042,12 +1042,13 @@ export function isSupportedTicketOwnerTaskType(taskOrType) {
     normalized.includes("review main ticket resolution") ||
     normalized.includes("review sub-ticket resolution") ||
     normalized.includes("handle request") ||
+    normalized.includes("update system and proceed with request") ||
     normalized.includes("proceed with request")
   );
 }
 
 export function requiresTicketOwnerDetailPage(taskOrType) {
-  // A/C/D/F are all collected through the Task Center request/OData queue.
+  // A/C/D/F/G are all collected through the Task Center request/OData queue.
   // Keep this exported guard explicit so no supported type is routed to a child page.
   return false;
 }
@@ -1088,7 +1089,7 @@ function isHandleRequestTask(taskOrType) {
 }
 
 function collectMissingRequiredFields(row) {
-  const requiredFields = row?.branchId === "D" || row?.branchId === "F"
+  const requiredFields = row?.branchId === "D" || row?.branchId === "F" || row?.branchId === "G"
     ? REQUIRED_OUTPUT_FIELDS.filter((field) => field !== "Working Number")
     : REQUIRED_OUTPUT_FIELDS;
   return requiredFields.filter((field) => !normalizeText(row?.[field]));

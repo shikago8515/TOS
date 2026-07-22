@@ -36,10 +36,15 @@ export const TASK_TYPE_BRANCHES = {
     title: "Proceed with Request",
     description: "Proceed with Request: collect Request, Case Number, PO Number, Factory, and Working Number through the same Task Center request/OData batch as A/C/D.",
   },
+  updateSystemAndProceedWithRequest: {
+    id: "G",
+    title: "Update System and Proceed with Request",
+    description: "Update System and Proceed with Request: collect Request, Case Number, PO Number, Factory, and Working Number through the same Task Center request/OData batch as A/C/D/F.",
+  },
   unknown: {
     id: "UNKNOWN",
     title: "Unknown",
-    description: "Task Type was not recognized by the A/B/C/D/F ticket ownership rules.",
+    description: "Task Type was not recognized by the A/B/C/D/F/G ticket ownership rules.",
   },
 };
 
@@ -48,6 +53,8 @@ const KNOWN_TASK_TYPES = [
   "Review Main Ticket Resolution",
   "Review Sub-Ticket Resolution",
   "Handle Request",
+  // Keep the longer G label before F because it contains "Proceed with Request".
+  "Update System and Proceed with Request",
   "Proceed with Request",
 ];
 
@@ -171,7 +178,11 @@ export function classifyTicketBranch(task, detail = {}) {
     return TASK_TYPE_BRANCHES.handleRequest;
   }
 
-  if (taskType.includes("proceed with request")) {
+  if (taskType === "update system and proceed with request") {
+    return TASK_TYPE_BRANCHES.updateSystemAndProceedWithRequest;
+  }
+
+  if (taskType === "proceed with request") {
     return TASK_TYPE_BRANCHES.proceedWithRequest;
   }
 

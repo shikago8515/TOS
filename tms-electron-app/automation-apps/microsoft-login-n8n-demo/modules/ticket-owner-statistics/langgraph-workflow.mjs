@@ -699,6 +699,7 @@ function buildSimulatedTicketOwnerStatistics(body, excelLookups) {
       "Review Sub-Ticket Resolution",
       "Handle Request",
       "Proceed with Request",
+      "Update System and Proceed with Request",
     ],
     rows,
     ticketResults,
@@ -745,6 +746,14 @@ function defaultSimulatedRows() {
       poNumber: "0903209880",
       workingNumber: "RC2703OM001",
       factoryCode: "1L8006",
+    },
+    {
+      caseNumber: "10710841",
+      taskType: "Update System and Proceed with Request",
+      request: "Partial Shipment",
+      poNumber: "0902793115",
+      workingNumber: "RC2606OW000",
+      factoryCode: "3LP001",
     },
   ];
 }

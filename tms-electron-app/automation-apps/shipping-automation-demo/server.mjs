@@ -44,7 +44,10 @@ import {
   assertValidXinlongtaiWorkbookRows,
   parseXinlongtaiBusinessDate,
 } from "./xinlongtai-workbook-validation.mjs";
-import { fillLocatorAndVerify } from "./modules/shared/idempotent-actions.mjs";
+import {
+  fillLocatorAndVerify,
+  verifyLocatorValueStable,
+} from "./modules/shared/idempotent-actions.mjs";
 import {
   extractTransientInforNexusGatewayStatus,
   getInforNexusRetryDelayMs,
@@ -82,10 +85,16 @@ const SHIPMENT_TRANSIENT_DIALOG_WAIT_MS = 1500;
 const XINLONGTAI_PREVIEW_PDF_WAIT_MS = 20000;
 const CREATE_SHIPMENT_GRID_WAIT_MS = 20000;
 const CREATE_SHIPMENT_GRID_NO_DATA_THRESHOLD_MS = 8000;
+const CREATE_SHIPMENT_PREPARE_ATTEMPTS = 3;
+const CREATE_SHIPMENT_ROW_SELECTION_TIMEOUT_MS = 20000;
+const CREATE_SHIPMENT_SUBMIT_ATTEMPTS = 3;
+const CREATE_SHIPMENT_SUMMARY_PAGE_RECOVERY_ATTEMPTS = 4;
+const CREATE_SHIPMENT_CRITICAL_FIELD_FILL_ATTEMPTS = 3;
 const CREATE_SHIPMENT_ORIGIN_DECLARATION_FILL_ATTEMPTS = 3;
 const CREATE_SHIPMENT_PREVIEW_PDF_DOWNLOAD_ATTEMPTS = 3;
 const CREATE_SHIPMENT_PREVIEW_PDF_FETCH_ATTEMPTS = 4;
 const CREATE_SHIPMENT_PREVIEW_PAGE_RECOVERY_ATTEMPTS = 4;
+const CREATE_SHIPMENT_NO_COMMIT_ERROR_PATTERN = /an error occurred processing your last task[\s\S]*updates have not been committed[\s\S]*attempt to repeat/i;
 const SHIPMENT_GRID_SELECT_ALL_MENU_TIMEOUT_MS = 3500;
 const execFileAsync = promisify(execFile);
 
@@ -2881,13 +2890,10 @@ async function runShippingWorkflow(credentials, runContext) {
       await showRunBadge("正在打开 Print-Scan-Ship / Shipment Scan", {
         phase: "open-shipment-scan",
       });
-      await clickLocator(page.locator("#navmenu__applications"), "Applications");
-      await clickLocator(
-        page.locator("#navmenu__inprogressmanifestsprintscanship"),
-        "Print-Scan-Ship",
-      );
-      await page.waitForURL(/\/en\/trade\/PackByScan/, { timeout: config.navigationTimeoutMs });
-      await page.waitForTimeout(config.postLoginWaitMs);
+      await openPrintScanShipPageWithRetry(page, {
+        context: "open Shipment Scan",
+        onProgress: showRunBadge,
+      });
       await showRunBadge("Shipment Scan 已打开", {
         phase: "shipment-scan-ready",
       });
@@ -4184,6 +4190,14 @@ function isRetryableShipmentPoStage(stage) {
 
 async function recoverShipmentPoAttempt(page, metadata = {}) {
   const poNo = String(metadata?.poNo || "").trim();
+  const gatewayInfo = await inspectInforNexusTransientGatewayPage(page);
+  if (gatewayInfo) {
+    await recoverInforNexusPackByScanPage(page, {
+      context: `Shipment Scan PO ${poNo} gateway recovery`,
+      forceReload: true,
+      gatewayInfo,
+    });
+  }
   const dismissedMessages = await dismissShipmentTransientMessageDialogs(page, {
     context: `recover Shipment Scan PO ${poNo}`,
     maxDialogs: 3,
@@ -4469,6 +4483,10 @@ async function waitForShipmentGridRows(page, poNo, shipmentScanAction = "Remove/
   let filterDialogResubmitCount = 0;
 
   while (Date.now() - startedAt < timeoutMs) {
+    const gatewayInfo = await inspectInforNexusTransientGatewayPage(page);
+    if (gatewayInfo) {
+      throw buildInforNexusGatewayPageError(`Shipment Scan PO ${poNo}`, gatewayInfo);
+    }
     const dismissedDialogs = await dismissShipmentTransientMessageDialogs(page, {
       context: `waiting for Shipment Scan PO ${poNo} rows`,
       maxDialogs: 2,
@@ -5282,19 +5300,12 @@ async function processCreateShipmentEquipmentId(page, createShipmentBatch, optio
     throw new Error(`Create Shipment ${normalizedChangeEquipmentId}: target PO rows are empty.`);
   }
 
-  const dialog = await openCreateShipmentDialog(page);
-  await clearCreateShipmentPoNumber(dialog);
-  await fillCreateShipmentBrowseDays(dialog, "601");
-  await fillCreateShipmentEquipmentId(dialog, normalizedChangeEquipmentId);
-  await clickDialogOk(dialog, "Create Shipment Filter");
-  await page.waitForTimeout(250);
-  await waitForCreateShipmentGridRows(page, createShipmentBatch);
-  const selectionSummary = await selectCreateShipmentGridRows(page, createShipmentBatch);
-  if (!selectionSummary?.selectedTargetRowCount) {
-    throw new Error(`Create Shipment ${normalizedChangeEquipmentId}: no matching rows were selected for the requested PO/equipment pairs.`);
-  }
-  const previousUrl = safePageUrl(page);
-  await clickCreateShipmentWorkspaceButton(page, createShipmentBatch, selectionSummary);
+  const preparationResult = await prepareCreateShipmentSelectionWithRetry(
+    page,
+    createShipmentBatch,
+    { onProgress: options?.onPreviewPdfProgress },
+  );
+  const selectionSummary = preparationResult.selectionSummary;
   const stageResults = [];
   const runStage = async (stage, operation) => {
     try {
@@ -5316,7 +5327,9 @@ async function processCreateShipmentEquipmentId(page, createShipmentBatch, optio
   };
 
   const summaryStage = await runStage("summary-ready", () => (
-    waitForCreateShipmentNextStep(page, createShipmentBatch, previousUrl)
+    submitCreateShipmentWithRetry(page, createShipmentBatch, selectionSummary, {
+      onProgress: options?.onPreviewPdfProgress,
+    })
   ));
   const fieldTimeoutMs = summaryStage.ok
     ? config.navigationTimeoutMs
@@ -5324,14 +5337,41 @@ async function processCreateShipmentEquipmentId(page, createShipmentBatch, optio
   await runStage("issue-date", () => applyCreateShipmentIssueDate(page, createShipmentBatch, {
     timeoutMs: fieldTimeoutMs,
   }));
-  await runStage("invoice-number", () => applyCreateShipmentInvoiceNumber(page, createShipmentBatch));
+  await runStage("invoice-number", () => applyCreateShipmentInvoiceNumber(page, createShipmentBatch, {
+    timeoutMs: fieldTimeoutMs,
+  }));
   const originDeclarationStage = await runStage("origin-declaration", () => (
     applyCreateShipmentOriginDeclaration(page, createShipmentBatch)
   ));
-  const originDeclarationFillResult = originDeclarationStage.value || null;
+  let originDeclarationFillResult = originDeclarationStage.value || null;
   await runStage("shipment-date", () => applyCreateShipmentShipmentDate(page, createShipmentBatch, {
     timeoutMs: fieldTimeoutMs,
   }));
+  if (summaryStage.ok) {
+    const criticalFieldsStage = await runStage("critical-fields-verify", () => (
+      verifyAndRepairCreateShipmentCriticalFields(page, createShipmentBatch, {
+        timeoutMs: fieldTimeoutMs,
+      })
+    ));
+    if (criticalFieldsStage.ok) {
+      originDeclarationFillResult = criticalFieldsStage.value?.originDeclarationFillResult
+        || originDeclarationFillResult;
+      const repairedStages = new Set([
+        "issue-date",
+        "invoice-number",
+        "origin-declaration",
+        "shipment-date",
+      ]);
+      for (const stageResult of stageResults) {
+        if (repairedStages.has(stageResult.stage) && !stageResult.ok) {
+          stageResult.recovered = true;
+          stageResult.originalError = stageResult.error;
+          stageResult.ok = true;
+          stageResult.error = "";
+        }
+      }
+    }
+  }
   await closeCreateShipmentPreviewPdfModal(page).catch(() => {});
   const previewStage = await runStage("preview-open", async () => {
     await clickCreateShipmentPreviewStep(page, createShipmentBatch, {
@@ -5391,6 +5431,194 @@ async function processCreateShipmentEquipmentId(page, createShipmentBatch, optio
     originDeclarationFillResult,
     previewPdfDownloadResult,
   };
+}
+
+async function prepareCreateShipmentSelectionWithRetry(page, createShipmentBatch, options = {}) {
+  const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
+  let lastError = null;
+
+  for (let attempt = 1; attempt <= CREATE_SHIPMENT_PREPARE_ATTEMPTS; attempt += 1) {
+    try {
+      const dialog = await openCreateShipmentDialog(page);
+      await clearCreateShipmentPoNumber(dialog);
+      await fillCreateShipmentBrowseDays(dialog, "601");
+      await fillCreateShipmentEquipmentId(dialog, changeEquipmentId);
+      await clickDialogOk(dialog, "Create Shipment Filter");
+      await page.waitForTimeout(250);
+      await waitForCreateShipmentGridRows(page, createShipmentBatch);
+      const selectionSummary = await selectCreateShipmentGridRows(page, createShipmentBatch);
+      if (!selectionSummary?.selectedTargetRowCount) {
+        throw new Error(`Create Shipment ${changeEquipmentId}: no matching rows were selected for the requested PO/equipment pairs.`);
+      }
+      return {
+        selectionSummary,
+        attemptCount: attempt,
+        recoveryCount: attempt - 1,
+      };
+    } catch (error) {
+      lastError = error;
+      const canRetry = attempt < CREATE_SHIPMENT_PREPARE_ATTEMPTS
+        && !isBusinessDataEmptyError(error)
+        && !isClosedTargetError(error);
+      log("Create Shipment query/selection attempt failed.", {
+        changeEquipmentId,
+        poNos: createShipmentBatch?.poNos || [],
+        attempt,
+        maxAttempts: CREATE_SHIPMENT_PREPARE_ATTEMPTS,
+        canRetry,
+        error: error instanceof Error ? error.message : String(error || ""),
+        url: safePageUrl(page),
+      });
+      if (!canRetry) {
+        throw error;
+      }
+
+      const gatewayInfo = await inspectInforNexusTransientGatewayPage(page);
+      await notifyCreateShipmentPreviewPdfProgress(
+        options,
+        `Create Shipment 设备 ${changeEquipmentId} 查询无响应，正在刷新后重试（${attempt + 1}/${CREATE_SHIPMENT_PREPARE_ATTEMPTS}）`,
+        {
+          phase: "create-shipment-query-retry",
+          changeEquipmentId,
+          failedAttempt: attempt,
+          nextAttempt: attempt + 1,
+          maxAttempts: CREATE_SHIPMENT_PREPARE_ATTEMPTS,
+          status: Number(gatewayInfo?.status || 0),
+        },
+      );
+      await recoverInforNexusPackByScanPage(page, {
+        context: `Create Shipment ${changeEquipmentId} query retry`,
+        forceReload: true,
+        gatewayInfo,
+      });
+    }
+  }
+
+  throw lastError || new Error(`Create Shipment ${changeEquipmentId}: query/selection failed after retry.`);
+}
+
+async function submitCreateShipmentWithRetry(page, createShipmentBatch, initialSelectionSummary, options = {}) {
+  const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
+  let selectionSummary = initialSelectionSummary;
+  let lastError = null;
+  let refreshBeforeRetry = false;
+
+  for (let attempt = 1; attempt <= CREATE_SHIPMENT_SUBMIT_ATTEMPTS; attempt += 1) {
+    if (await isCreateShipmentSummaryReady(page)) {
+      createShipmentBatch.summaryPageUrl = safePageUrl(page);
+      return {
+        attemptCount: Math.max(1, attempt - 1),
+        recoveryCount: Math.max(0, attempt - 2),
+        recoveredWithoutResubmit: true,
+      };
+    }
+
+    if (attempt > 1) {
+      const workspaceVisible = !refreshBeforeRetry
+        && await getCreateShipmentWorkspace(page).isVisible().catch(() => false);
+      if (workspaceVisible && !refreshBeforeRetry) {
+        selectionSummary = await selectCreateShipmentGridRows(page, createShipmentBatch);
+      } else {
+        await recoverInforNexusPackByScanPage(page, {
+          context: `Create Shipment ${changeEquipmentId} submit retry`,
+          forceReload: true,
+        });
+        const preparationResult = await prepareCreateShipmentSelectionWithRetry(
+          page,
+          createShipmentBatch,
+          options,
+        );
+        selectionSummary = preparationResult.selectionSummary;
+      }
+      refreshBeforeRetry = false;
+    }
+
+    const previousUrl = safePageUrl(page);
+    try {
+      await clickCreateShipmentWorkspaceButton(page, createShipmentBatch, selectionSummary);
+      await waitForCreateShipmentNextStep(page, createShipmentBatch, previousUrl);
+      return {
+        attemptCount: attempt,
+        recoveryCount: attempt - 1,
+        recoveredWithoutResubmit: false,
+      };
+    } catch (error) {
+      lastError = error;
+      if (await isCreateShipmentSummaryReady(page)) {
+        createShipmentBatch.summaryPageUrl = safePageUrl(page);
+        return {
+          attemptCount: attempt,
+          recoveryCount: attempt - 1,
+          recoveredWithoutResubmit: true,
+        };
+      }
+
+      const currentUrl = safePageUrl(page);
+      const gatewayInfo = error?.gatewayInfo || await inspectInforNexusTransientGatewayPage(page);
+      const errorText = String(error?.message || error || "");
+      const summaryTimeout = /Summary page did not finish loading/i.test(errorText);
+      const noCommitError = isCreateShipmentNoCommitError(error);
+      if (isCreateShipmentPreviewPageUrl(currentUrl) && (gatewayInfo || summaryTimeout || noCommitError)) {
+        await recoverCreateShipmentSummaryPage(page, createShipmentBatch, {
+          gatewayInfo,
+          onProgress: options?.onProgress,
+        });
+        return {
+          attemptCount: attempt,
+          recoveryCount: attempt,
+          recoveredWithoutResubmit: true,
+        };
+      }
+
+      const workspaceVisible = await getCreateShipmentWorkspace(page).isVisible().catch(() => false);
+      const submitUiStall = workspaceVisible && /(?:Create Shipment.*(?:button|click)|locator.*(?:timeout|click)|click.*failed)/i.test(errorText);
+      const canRetry = attempt < CREATE_SHIPMENT_SUBMIT_ATTEMPTS
+        && !isClosedTargetError(error)
+        && (noCommitError || summaryTimeout || submitUiStall || Boolean(gatewayInfo))
+        && (workspaceVisible || !isCreateShipmentPreviewPageUrl(currentUrl));
+      log("Create Shipment submission attempt failed.", {
+        changeEquipmentId,
+        poNos: createShipmentBatch?.poNos || [],
+        attempt,
+        maxAttempts: CREATE_SHIPMENT_SUBMIT_ATTEMPTS,
+        canRetry,
+        noCommitError,
+        summaryTimeout,
+        submitUiStall,
+        gatewayStatus: Number(gatewayInfo?.status || 0),
+        workspaceVisible,
+        currentUrl,
+        error: error instanceof Error ? error.message : String(error || ""),
+      });
+      if (!canRetry) {
+        throw error;
+      }
+
+      refreshBeforeRetry = Boolean(gatewayInfo) || (summaryTimeout && !noCommitError);
+
+      await notifyCreateShipmentPreviewPdfProgress(
+        options,
+        `Create Shipment 设备 ${changeEquipmentId} 页面无进展，正在重试（${attempt + 1}/${CREATE_SHIPMENT_SUBMIT_ATTEMPTS}）`,
+        {
+          phase: "create-shipment-submit-retry",
+          changeEquipmentId,
+          failedAttempt: attempt,
+          nextAttempt: attempt + 1,
+          maxAttempts: CREATE_SHIPMENT_SUBMIT_ATTEMPTS,
+          status: Number(gatewayInfo?.status || 0),
+        },
+      );
+      await delayMsWithPage(page, getInforNexusRetryDelayMs(attempt));
+    }
+  }
+
+  throw lastError || new Error(`Create Shipment ${changeEquipmentId}: submission failed after retry.`);
+}
+
+function isCreateShipmentNoCommitError(error) {
+  return CREATE_SHIPMENT_NO_COMMIT_ERROR_PATTERN.test(
+    error instanceof Error ? error.message : String(error || ""),
+  );
 }
 
 async function downloadCreateShipmentPreviewPdfSafely(page, createShipmentBatch, options = {}) {
@@ -5862,6 +6090,10 @@ async function waitForCreateShipmentGridRows(page, createShipmentBatch) {
   );
 
   while (Date.now() - startedAt < timeoutMs) {
+    const gatewayInfo = await inspectInforNexusTransientGatewayPage(page);
+    if (gatewayInfo) {
+      throw buildInforNexusGatewayPageError(`Create Shipment ${changeEquipmentId} query`, gatewayInfo);
+    }
     const dismissedDialogs = await dismissShipmentTransientMessageDialogs(page, {
       context: `waiting for Create Shipment equipment ${changeEquipmentId} rows`,
       maxDialogs: 1,
@@ -5989,7 +6221,7 @@ async function waitForCreateShipmentGridRows(page, createShipmentBatch) {
 
 async function selectCreateShipmentGridRows(page, createShipmentBatch) {
   const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
-  const timeoutMs = Math.min(config.navigationTimeoutMs, 10000);
+  const timeoutMs = Math.min(config.navigationTimeoutMs, CREATE_SHIPMENT_ROW_SELECTION_TIMEOUT_MS);
   const startedAt = Date.now();
   let lastPlan = null;
   const grid = getCreateShipmentGrid(page);
@@ -6034,24 +6266,65 @@ async function selectCreateShipmentGridRows(page, createShipmentBatch) {
       ? plan.actions.find((item) => Boolean(item && item.needsToggle))
       : null;
     if (nextAction) {
-      const checker = grid.locator("div.x-grid3-row-checker").nth(nextAction.index);
-      await checker.waitFor({ state: "visible", timeout: 2000 }).catch(() => {});
+      const visibleRows = grid.locator("tr.x-grid3-row:visible");
+      const row = visibleRows.nth(nextAction.index);
+      const checker = row.locator("div.x-grid3-row-checker").first();
+      await row.scrollIntoViewIfNeeded().catch(() => {});
+      await checker.waitFor({ state: "visible", timeout: 2000 });
       await forceClickLocator(
         checker,
         `Create Shipment row checker ${nextAction.poNo || nextAction.equipmentNumber || nextAction.index}`,
       );
-      await page.waitForTimeout(300);
+      await page.waitForTimeout(450);
+
+      let readbackPlan = await getCreateShipmentGridSelectionPlanExact(page, createShipmentBatch);
+      if (Number(readbackPlan?.pendingToggleCount || 0) >= Number(plan.pendingToggleCount || 0)) {
+        const retryRow = grid.locator("tr.x-grid3-row:visible").nth(nextAction.index);
+        const retryChecker = retryRow.locator("div.x-grid3-row-checker").first();
+        await retryRow.scrollIntoViewIfNeeded().catch(() => {});
+        await retryChecker.evaluate((node) => {
+          const fireMouse = (type) => node.dispatchEvent(new MouseEvent(type, {
+            bubbles: true,
+            cancelable: true,
+            view: window,
+          }));
+          ["mouseover", "mouseenter", "mousedown", "mouseup", "click"].forEach(fireMouse);
+        });
+        await page.waitForTimeout(450);
+        readbackPlan = await getCreateShipmentGridSelectionPlanExact(page, createShipmentBatch);
+      }
+      lastPlan = readbackPlan;
       continue;
     }
 
     await page.waitForTimeout(250);
   }
 
-  throw buildCreateShipmentBusinessDataEmptyError(
-    changeEquipmentId,
-    lastPlan,
-    "grid rows were not fully selected",
+  if (!lastPlan || Number(lastPlan.missingTargetPairCount || 0) > 0) {
+    throw buildCreateShipmentBusinessDataEmptyError(
+      changeEquipmentId,
+      lastPlan,
+      "not all requested PO/equipment pairs were present in the grid",
+    );
+  }
+
+  const pendingRows = (Array.isArray(lastPlan.actions) ? lastPlan.actions : [])
+    .filter((item) => Boolean(item?.needsToggle))
+    .map((item) => String(item?.poNo || item?.equipmentNumber || "").trim())
+    .filter(Boolean)
+    .slice(0, 8);
+  const selectionError = new Error(
+    "Create Shipment " + changeEquipmentId
+      + ": \u5df2\u67e5\u8be2\u5230 " + Number(lastPlan.matchedTargetRowCount || 0) + " \u884c\uff0c\u4f46\u4ecd\u6709 "
+      + Number(lastPlan.pendingToggleCount || 0)
+      + " \u884c\u590d\u9009\u6846\u72b6\u6001\u672a\u7a33\u5b9a\u751f\u6548"
+      + (pendingRows.length ? "\uff08" + pendingRows.join(", ") + "\uff09" : "")
+      + "\u3002\u7cfb\u7edf\u672a\u63d0\u4ea4\u8be5\u6279\u6b21\uff0c\u51c6\u5907\u5237\u65b0\u540e\u91cd\u8bd5\u3002",
   );
+  selectionError.code = "INFORNEXUS_CREATE_SHIPMENT_SELECTION_INCOMPLETE";
+  selectionError.retryable = true;
+  selectionError.selectionState = lastPlan;
+  throw selectionError;
 }
 
 async function clickCreateShipmentWorkspaceButton(page, createShipmentBatch, selectionSummary) {
@@ -6132,6 +6405,10 @@ async function waitForCreateShipmentNextStep(page, createShipmentBatch, previous
   let loggedWorkspaceTransition = false;
 
   while (Date.now() - startedAt < timeoutMs) {
+    const gatewayInfo = await inspectInforNexusTransientGatewayPage(page);
+    if (gatewayInfo) {
+      throw buildInforNexusGatewayPageError(`Create Shipment ${changeEquipmentId} Summary`, gatewayInfo);
+    }
     await dismissShipmentTransientMessageDialogs(page, {
       context: `waiting for Create Shipment equipment ${changeEquipmentId} next page`,
       maxDialogs: 1,
@@ -6140,10 +6417,29 @@ async function waitForCreateShipmentNextStep(page, createShipmentBatch, previous
     const errorText = await getVisibleDialogErrorText(page);
     if (errorText) {
       await dismissVisibleMessageDialog(page).catch(() => false);
+      if (CREATE_SHIPMENT_NO_COMMIT_ERROR_PATTERN.test(errorText)) {
+        await page.waitForTimeout(350).catch(() => {});
+        if (await isCreateShipmentSummaryReady(page)) {
+          createShipmentBatch.summaryPageUrl = safePageUrl(page);
+          log("Create Shipment no-commit notice dismissed; Summary form is available and will be refilled.", {
+            changeEquipmentId,
+            currentUrl: safePageUrl(page),
+            errorText,
+          });
+          return;
+        }
+        const noCommitError = new Error(`Create Shipment ${changeEquipmentId}: ${errorText}`);
+        noCommitError.retryable = true;
+        noCommitError.noCommit = true;
+        throw noCommitError;
+      }
       throw new Error(`Create Shipment ${changeEquipmentId}: ${errorText}`);
     }
 
     const currentUrl = safePageUrl(page);
+    if (isCreateShipmentPreviewPageUrl(currentUrl)) {
+      createShipmentBatch.summaryPageUrl = currentUrl;
+    }
     if (previousUrl && currentUrl && currentUrl !== previousUrl && !loggedUrlTransition) {
       log("Create Shipment moved to next page.", {
         changeEquipmentId,
@@ -6155,6 +6451,7 @@ async function waitForCreateShipmentNextStep(page, createShipmentBatch, previous
 
     const summaryReady = await isCreateShipmentSummaryReady(page);
     if (summaryReady) {
+      createShipmentBatch.summaryPageUrl = currentUrl;
       log("Create Shipment summary form ready.", {
         changeEquipmentId,
         previousUrl,
@@ -6263,7 +6560,7 @@ async function applyCreateShipmentIssueDate(page, createShipmentBatch, options =
   });
 }
 
-async function applyCreateShipmentInvoiceNumber(page, createShipmentBatch) {
+async function applyCreateShipmentInvoiceNumber(page, createShipmentBatch, options = {}) {
   const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
   if (createShipmentBatch?.invoiceNumberConflict) {
     throw new Error(`Create Shipment ${changeEquipmentId}: multiple Invoice Number values were found for the same change equipment ID.`);
@@ -6277,26 +6574,94 @@ async function applyCreateShipmentInvoiceNumber(page, createShipmentBatch) {
   const invoiceInput = page
     .locator("#PackingManifest_shipmentDetail__1_invoiceNumber, input[name=\"PackingManifest_shipmentDetail__1_invoiceNumber\"]")
     .first();
-  const filledBySelector = await isLocatorVisible(invoiceInput, 1500).then(async (visible) => {
-    if (!visible) return false;
-    await fillLocatorAndVerify(invoiceInput, invoiceNumber, {
-      label: "Create Shipment Invoice Number",
-      timeoutMs: config.navigationTimeoutMs,
-    });
-    return true;
-  }).catch(() => false);
-  const filled = filledBySelector
-    || await fillCreateShipmentInputByLabel(page, ["Invoice Number"], invoiceNumber);
-  if (!filled) {
-    throw new Error(`Create Shipment ${changeEquipmentId}: Invoice Number input was not found on Summary page.`);
-  }
-  await page.waitForTimeout(200).catch(() => {});
+  const timeoutMs = Math.max(1000, Number(options?.timeoutMs || config.navigationTimeoutMs || 45000));
+  let lastActual = "";
+  let lastError = null;
 
-  log("Applied Create Shipment Invoice Number.", {
-    changeEquipmentId,
-    invoiceNumber,
-    invoiceNumberSource: createShipmentBatch?.invoiceNumberSource || "",
-  });
+  for (let attempt = 1; attempt <= CREATE_SHIPMENT_CRITICAL_FIELD_FILL_ATTEMPTS; attempt += 1) {
+    const exactInputVisible = await isLocatorVisible(invoiceInput, 1500).catch(() => false);
+    if (exactInputVisible) {
+      try {
+        await fillLocatorAndVerify(invoiceInput, invoiceNumber, {
+          attempts: 1,
+          stableReads: 2,
+          label: "Create Shipment Invoice Number",
+          timeoutMs,
+        });
+        await verifyLocatorValueStable(invoiceInput, invoiceNumber, {
+          stableReads: 2,
+          readAttempts: 4,
+          label: "Create Shipment Invoice Number",
+          timeoutMs,
+        });
+        lastActual = await invoiceInput.inputValue().catch(() => "");
+        log("Applied and verified Create Shipment Invoice Number.", {
+          changeEquipmentId,
+          invoiceNumber,
+          invoiceNumberSource: createShipmentBatch?.invoiceNumberSource || "",
+          attempt,
+          selectorSource: "exact",
+        });
+        return {
+          applied: true,
+          verified: true,
+          attempt,
+          actual: lastActual,
+        };
+      } catch (error) {
+        lastError = error;
+        lastActual = await invoiceInput.inputValue().catch(() => lastActual);
+      }
+    }
+
+    try {
+      const filledByLabel = await fillCreateShipmentInputByLabel(
+        page,
+        ["Invoice Number"],
+        invoiceNumber,
+      );
+      if (filledByLabel) {
+        const firstRead = await readCreateShipmentInputByLabel(page, ["Invoice Number"]);
+        await page.waitForTimeout(220).catch(() => {});
+        const secondRead = await readCreateShipmentInputByLabel(page, ["Invoice Number"]);
+        lastActual = secondRead || firstRead;
+        if (firstRead.trim() === invoiceNumber && secondRead.trim() === invoiceNumber) {
+          log("Applied and verified Create Shipment Invoice Number.", {
+            changeEquipmentId,
+            invoiceNumber,
+            invoiceNumberSource: createShipmentBatch?.invoiceNumberSource || "",
+            attempt,
+            selectorSource: "label",
+          });
+          return {
+            applied: true,
+            verified: true,
+            attempt,
+            actual: secondRead,
+          };
+        }
+      }
+    } catch (error) {
+      lastError = error;
+    }
+
+    log("Create Shipment Invoice Number verification failed; retrying.", {
+      changeEquipmentId,
+      invoiceNumber,
+      actual: lastActual,
+      attempt,
+      maxAttempts: CREATE_SHIPMENT_CRITICAL_FIELD_FILL_ATTEMPTS,
+      error: lastError instanceof Error ? lastError.message : String(lastError || ""),
+    });
+    await page.waitForTimeout(250).catch(() => {});
+  }
+
+  const detail = lastError instanceof Error && lastError.message
+    ? ` ${lastError.message}`
+    : "";
+  throw new Error(
+    `Create Shipment ${changeEquipmentId}: Invoice Number did not retain the expected value after ${CREATE_SHIPMENT_CRITICAL_FIELD_FILL_ATTEMPTS} attempts. Expected "${invoiceNumber}", current "${lastActual}".${detail}`,
+  );
 }
 
 async function applyCreateShipmentShipmentDate(page, createShipmentBatch, options = {}) {
@@ -6310,15 +6675,19 @@ async function applyCreateShipmentShipmentDate(page, createShipmentBatch, option
   if (await isLocatorVisible(trigger, 1200).catch(() => false)) {
     await trigger.scrollIntoViewIfNeeded().catch(() => {});
   }
-  const exactDateResult = await applyCreateShipmentDateByDateCode(page, "EXFACTORY", issueDateParts);
-  if (exactDateResult.found && !exactDateResult.applied) {
-    throw new Error(
-      `Create Shipment ${changeEquipmentId}: Ex-Factory Date controls were found but not fully written. `
-      + `Expected ${issueDateParts.normalized}; actual month/day/year `
-      + `${exactDateResult.monthValue || "empty"}/${exactDateResult.dayValue || "empty"}/${exactDateResult.yearValue || "empty"}.`,
+  let exactDateResult = await applyCreateShipmentDateByDateCode(page, "EXFACTORY", issueDateParts);
+  let exactDateAppliedStable = false;
+  if (exactDateResult.applied) {
+    await page.waitForTimeout(250).catch(() => {});
+    const stableExactDateResult = await applyCreateShipmentDateByDateCode(
+      page,
+      "EXFACTORY",
+      issueDateParts,
     );
+    exactDateAppliedStable = Boolean(stableExactDateResult.applied);
+    exactDateResult = stableExactDateResult.found ? stableExactDateResult : exactDateResult;
   }
-  const applied = exactDateResult.applied || await applyCreateShipmentDateWithRetry(page, {
+  const applied = exactDateAppliedStable || await applyCreateShipmentDateWithRetry(page, {
     selectors: {
       month: [
         "#PackingManifest_shipmentDetail__1_shipmentDate__1_eventDateTimeInTZ_month",
@@ -6341,7 +6710,10 @@ async function applyCreateShipmentShipmentDate(page, createShipmentBatch, option
     timeoutMs: options?.timeoutMs || config.navigationTimeoutMs,
   });
   if (!applied) {
-    throw new Error(`Create Shipment ${changeEquipmentId}: Ex-Factory Date controls were not found on Summary page.`);
+    const exactDetail = exactDateResult.found
+      ? ` Expected ${issueDateParts.normalized}; actual month/day/year ${exactDateResult.monthValue || "empty"}/${exactDateResult.dayValue || "empty"}/${exactDateResult.yearValue || "empty"}.`
+      : "";
+    throw new Error(`Create Shipment ${changeEquipmentId}: Ex-Factory Date was not retained on Summary page.${exactDetail}`);
   }
   await page.waitForTimeout(250).catch(() => {});
 
@@ -6349,8 +6721,85 @@ async function applyCreateShipmentShipmentDate(page, createShipmentBatch, option
     changeEquipmentId,
     shipmentDate: issueDateParts.normalized,
     shipmentDateSource: createShipmentBatch?.issueDateSource || "",
-    selectorSource: exactDateResult.applied ? "date-code-EXFACTORY" : "selector-or-label-fallback",
+    selectorSource: exactDateAppliedStable ? "date-code-EXFACTORY" : "selector-or-label-fallback",
   });
+}
+
+async function verifyAndRepairCreateShipmentCriticalFields(page, createShipmentBatch, options = {}) {
+  const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
+  const timeoutMs = Math.max(
+    1000,
+    Math.min(12000, Number(options?.timeoutMs || config.navigationTimeoutMs || 12000)),
+  );
+  let lastFailures = [];
+  let originDeclarationFillResult = null;
+
+  for (let attempt = 1; attempt <= CREATE_SHIPMENT_CRITICAL_FIELD_FILL_ATTEMPTS; attempt += 1) {
+    const gatewayInfo = await inspectInforNexusTransientGatewayPage(page);
+    if (gatewayInfo) {
+      await recoverCreateShipmentSummaryPage(page, createShipmentBatch, { gatewayInfo });
+    }
+
+    const failures = [];
+    const runField = async (field, operation) => {
+      try {
+        return await operation();
+      } catch (error) {
+        failures.push({
+          field,
+          error: error instanceof Error ? error.message : String(error || `${field} failed.`),
+        });
+        return null;
+      }
+    };
+
+    await runField("Issue Date", () => applyCreateShipmentIssueDate(page, createShipmentBatch, {
+      timeoutMs,
+    }));
+    await runField("Invoice Number", () => applyCreateShipmentInvoiceNumber(page, createShipmentBatch, {
+      timeoutMs,
+    }));
+    originDeclarationFillResult = await runField(
+      "Origin Declaration",
+      () => applyCreateShipmentOriginDeclaration(page, createShipmentBatch),
+    );
+    await runField("Ex-Factory Date", () => applyCreateShipmentShipmentDate(page, createShipmentBatch, {
+      timeoutMs,
+    }));
+
+    if (failures.length === 0) {
+      await page.waitForTimeout(300).catch(() => {});
+      await applyCreateShipmentInvoiceNumber(page, createShipmentBatch, { timeoutMs });
+      log("Verified all Create Shipment critical fields before Preview.", {
+        changeEquipmentId,
+        attempt,
+        invoiceNumber: String(createShipmentBatch?.invoiceNumber || ""),
+        issueDate: String(createShipmentBatch?.issueDate || ""),
+        originDeclarationEnabled: Boolean(createShipmentBatch?.fillOriginDeclaration),
+      });
+      return {
+        verified: true,
+        attempt,
+        originDeclarationFillResult,
+      };
+    }
+
+    lastFailures = failures;
+    log("Create Shipment critical field verification failed; retrying the missing fields.", {
+      changeEquipmentId,
+      attempt,
+      maxAttempts: CREATE_SHIPMENT_CRITICAL_FIELD_FILL_ATTEMPTS,
+      failures,
+    });
+    if (attempt < CREATE_SHIPMENT_CRITICAL_FIELD_FILL_ATTEMPTS) {
+      await page.waitForTimeout(350).catch(() => {});
+    }
+  }
+
+  throw new Error(
+    `Create Shipment ${changeEquipmentId}: required fields were not retained after ${CREATE_SHIPMENT_CRITICAL_FIELD_FILL_ATTEMPTS} verification attempts. `
+    + lastFailures.map((item) => `${item.field}: ${item.error}`).join("; "),
+  );
 }
 
 async function applyCreateShipmentDateByDateCode(page, dateCode, issueDateParts) {
@@ -6560,6 +7009,8 @@ function getCreateShipmentIssueDateSelectors() {
 async function applyCreateShipmentDateWithRetry(page, options) {
   const timeoutMs = Math.max(1000, Number(options?.timeoutMs || config.navigationTimeoutMs || 45000));
   const startedAt = Date.now();
+  const requiredStablePasses = Math.max(2, Number(options?.stablePasses || 2));
+  let stablePasses = 0;
 
   while (Date.now() - startedAt < timeoutMs) {
     const applied = await applyCreateShipmentDateBySelectors(
@@ -6572,7 +7023,12 @@ async function applyCreateShipmentDateWithRetry(page, options) {
       options?.issueDateParts,
     );
     if (applied) {
-      return true;
+      stablePasses += 1;
+      if (stablePasses >= requiredStablePasses) {
+        return true;
+      }
+    } else {
+      stablePasses = 0;
     }
     await page.waitForTimeout(250).catch(() => {});
   }
@@ -6883,7 +7339,15 @@ async function fillCreateShipmentInputByLabel(page, labels, value) {
       return false;
     }
     input.focus();
-    input.value = rawValue;
+    const inputPrototype = input instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype;
+    const valueSetter = Object.getOwnPropertyDescriptor(inputPrototype, "value")?.set;
+    if (valueSetter) {
+      valueSetter.call(input, rawValue);
+    } else {
+      input.value = rawValue;
+    }
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.dispatchEvent(new Event("change", { bubbles: true }));
     input.blur();
@@ -6924,6 +7388,50 @@ async function fillCreateShipmentInputByLabel(page, labels, value) {
         && rect.height > 0;
     }
   }, { labels, value }).catch(() => false);
+}
+
+async function readCreateShipmentInputByLabel(page, labels) {
+  return page.evaluate((rawLabels) => {
+    const normalize = (input) => String(input || "").replace(/\s+/g, " ").trim().toLowerCase();
+    const targets = rawLabels.map(normalize).filter(Boolean);
+    const isVisible = (element) => {
+      if (!element) return false;
+      const style = window.getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      return style.display !== "none"
+        && style.visibility !== "hidden"
+        && rect.width > 0
+        && rect.height > 0;
+    };
+    const labels = Array.from(document.querySelectorAll("label,td,th,span,font,div"));
+    const label = labels.find((element) => (
+      isVisible(element)
+      && targets.some((target) => normalize(element.textContent) === target)
+    )) || labels.find((element) => {
+      if (!isVisible(element)) return false;
+      const text = normalize(element.textContent);
+      return targets.some((target) => text.includes(target) && text.length <= target.length + 8);
+    });
+    if (!label) {
+      return "";
+    }
+
+    const labelRect = label.getBoundingClientRect();
+    const selector = 'input:not([type="hidden"]), textarea';
+    const sameLineInput = Array.from(document.querySelectorAll(selector))
+      .filter(isVisible)
+      .filter((control) => {
+        const rect = control.getBoundingClientRect();
+        return rect.top <= labelRect.bottom + 34
+          && rect.bottom >= labelRect.top - 18
+          && rect.left > labelRect.left;
+      })
+      .sort((left, right) => left.getBoundingClientRect().left - right.getBoundingClientRect().left)[0];
+    const rowInput = label.closest("tr")
+      ? Array.from(label.closest("tr").querySelectorAll(selector)).find(isVisible)
+      : null;
+    return String((sameLineInput || rowInput)?.value || "");
+  }, labels).catch(() => "");
 }
 
 async function applyCreateShipmentOriginDeclaration(page, createShipmentBatch) {
@@ -7199,6 +7707,285 @@ async function inspectInforNexusTransientGatewayPage(page) {
     bodyPreview: bodyText.replace(/\s+/g, " ").trim().slice(0, 240),
     url: safePageUrl(page),
   };
+}
+
+function buildInforNexusGatewayPageError(context, gatewayInfo = {}) {
+  const status = Number(gatewayInfo?.status || 0);
+  const error = new Error(
+    `${String(context || "Infor Nexus page").trim()}: transient Infor Nexus gateway response${status ? ` (HTTP ${status})` : ""}.`,
+  );
+  error.retryable = true;
+  error.httpStatus = status;
+  error.gatewayInfo = gatewayInfo;
+  return error;
+}
+
+function getInforNexusPackByScanUrl() {
+  try {
+    return new URL("/en/trade/PackByScan", String(config.loginUrl || "https://network.infornexus.com")).toString();
+  } catch {
+    return "https://network.infornexus.com/en/trade/PackByScan";
+  }
+}
+
+async function openPrintScanShipPageWithRetry(page, options = {}) {
+  const context = String(options?.context || "open Print-Scan-Ship").trim();
+  try {
+    await clickLocator(page.locator("#navmenu__applications").first(), "Applications");
+    await clickLocator(
+      page.locator("#navmenu__inprogressmanifestsprintscanship").first(),
+      "Print-Scan-Ship",
+    );
+    await page.waitForURL(/\/en\/trade\/PackByScan/, { timeout: config.navigationTimeoutMs });
+    const gatewayInfo = await inspectInforNexusTransientGatewayPage(page);
+    if (gatewayInfo) {
+      throw buildInforNexusGatewayPageError(context, gatewayInfo);
+    }
+    const sideLink = page.locator([
+      'div.sidepanellinks a[href="#Shipment%20Scan"]',
+      'div.sidepanellinks a[href="#Create%20Shipment"]',
+      'div.sidepanellinks a[href="#Create Shipment"]',
+    ].join(", ")).first();
+    await sideLink.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
+    await page.waitForTimeout(config.postLoginWaitMs).catch(() => {});
+    return {
+      recovered: false,
+      url: safePageUrl(page),
+    };
+  } catch (error) {
+    if (isClosedTargetError(error)) {
+      throw error;
+    }
+    const gatewayInfo = error?.gatewayInfo || await inspectInforNexusTransientGatewayPage(page);
+    log("Opening Print-Scan-Ship failed; refreshing the business page.", {
+      context,
+      gatewayStatus: Number(gatewayInfo?.status || 0),
+      error: error instanceof Error ? error.message : String(error || ""),
+      currentUrl: safePageUrl(page),
+    });
+    await Promise.resolve(options?.onProgress?.(
+      "Infor Nexus 页面暂时无响应，正在刷新 Print-Scan-Ship 后继续",
+      {
+        phase: "page-recovery",
+        status: Number(gatewayInfo?.status || 0),
+      },
+    )).catch(() => {});
+    const recoveryResult = await recoverInforNexusPackByScanPage(page, {
+      context,
+      forceReload: true,
+      gatewayInfo,
+    });
+    await page.waitForTimeout(config.postLoginWaitMs).catch(() => {});
+    return recoveryResult;
+  }
+}
+
+async function recoverInforNexusPackByScanPage(page, options = {}) {
+  const context = String(options?.context || "Infor Nexus PackByScan recovery").trim();
+  const packByScanUrl = getInforNexusPackByScanUrl();
+  let lastError = null;
+  let lastGateway = options?.gatewayInfo || await inspectInforNexusTransientGatewayPage(page);
+
+  for (let attempt = 1; attempt <= CREATE_SHIPMENT_SUMMARY_PAGE_RECOVERY_ATTEMPTS; attempt += 1) {
+    const retryDelayMs = attempt === 1 ? 0 : getInforNexusRetryDelayMs(attempt - 1);
+    if (retryDelayMs > 0) {
+      await delayMsWithPage(page, retryDelayMs);
+    }
+
+    try {
+      const currentUrl = safePageUrl(page);
+      const canReloadCurrentPage = /\/en\/trade\/PackByScan/i.test(currentUrl);
+      const response = canReloadCurrentPage && options?.forceReload
+        ? await page.reload({
+          waitUntil: "domcontentloaded",
+          timeout: Math.min(config.navigationTimeoutMs, 12000),
+        })
+        : await page.goto(packByScanUrl, {
+          waitUntil: "domcontentloaded",
+          timeout: Math.min(config.navigationTimeoutMs, 12000),
+        });
+      await page.waitForTimeout(450).catch(() => {});
+      const responseStatus = Number(response?.status?.() || 0);
+      const gatewayInfo = await inspectInforNexusTransientGatewayPage(page);
+      if (isRetryableInforNexusHttpStatus(responseStatus) || gatewayInfo) {
+        lastGateway = gatewayInfo || {
+          status: responseStatus,
+          title: await safePageTitle(page),
+          bodyPreview: "",
+          url: safePageUrl(page),
+        };
+        lastError = buildInforNexusGatewayPageError(context, lastGateway);
+        log("Infor Nexus PackByScan refresh still returned a transient response.", {
+          context,
+          attempt,
+          maxAttempts: CREATE_SHIPMENT_SUMMARY_PAGE_RECOVERY_ATTEMPTS,
+          httpStatus: Number(lastGateway?.status || responseStatus || 0),
+          currentUrl: safePageUrl(page),
+        });
+        continue;
+      }
+
+      const sideLink = page.locator([
+        'div.sidepanellinks a[href="#Shipment%20Scan"]',
+        'div.sidepanellinks a[href="#Create%20Shipment"]',
+        'div.sidepanellinks a[href="#Create Shipment"]',
+      ].join(", ")).first();
+      await sideLink.waitFor({
+        state: "visible",
+        timeout: Math.min(config.navigationTimeoutMs, 10000),
+      });
+      await showAutomationBadge(page, {
+        title: "Shipping 自动化",
+        message: `${context} 页面已刷新，继续原流程`,
+        details: {
+          phase: "page-recovered",
+        },
+      });
+      log("Recovered Infor Nexus PackByScan page.", {
+        context,
+        attempt,
+        currentUrl: safePageUrl(page),
+      });
+      return {
+        recovered: true,
+        attempt,
+        url: safePageUrl(page),
+      };
+    } catch (error) {
+      lastError = error;
+      if (isClosedTargetError(error)) {
+        throw error;
+      }
+      log("Infor Nexus PackByScan refresh attempt failed.", {
+        context,
+        attempt,
+        maxAttempts: CREATE_SHIPMENT_SUMMARY_PAGE_RECOVERY_ATTEMPTS,
+        error: error instanceof Error ? error.message : String(error || ""),
+      });
+    }
+  }
+
+  const status = Number(lastGateway?.status || 0);
+  const detail = lastError instanceof Error ? lastError.message : String(lastError || "");
+  throw new Error(
+    `${context}: Infor Nexus page remained unavailable after ${CREATE_SHIPMENT_SUMMARY_PAGE_RECOVERY_ATTEMPTS} refresh attempts${status ? ` (HTTP ${status})` : ""}. ${detail}`.trim(),
+  );
+}
+
+async function recoverCreateShipmentSummaryPage(page, createShipmentBatch, options = {}) {
+  const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
+  const currentUrl = safePageUrl(page);
+  const summaryUrl = [
+    options?.summaryUrl,
+    createShipmentBatch?.summaryPageUrl,
+    currentUrl,
+  ].map((item) => String(item || "").trim()).find(isCreateShipmentPreviewPageUrl) || "";
+  if (!summaryUrl) {
+    throw new Error(`Create Shipment ${changeEquipmentId}: Summary page cannot be refreshed because its URL is missing.`);
+  }
+  createShipmentBatch.summaryPageUrl = summaryUrl;
+
+  let lastError = null;
+  let lastGateway = options?.gatewayInfo || await inspectInforNexusTransientGatewayPage(page);
+  for (let attempt = 1; attempt <= CREATE_SHIPMENT_SUMMARY_PAGE_RECOVERY_ATTEMPTS; attempt += 1) {
+    const retryDelayMs = attempt === 1 ? 0 : getInforNexusRetryDelayMs(attempt - 1);
+    await notifyCreateShipmentPreviewPdfProgress(
+      options,
+      `Create Shipment 设备 ${changeEquipmentId} 页面暂时不可用，正在刷新恢复（${attempt}/${CREATE_SHIPMENT_SUMMARY_PAGE_RECOVERY_ATTEMPTS}）`,
+      {
+        phase: "create-shipment-summary-recovery",
+        changeEquipmentId,
+        recoveryAttempt: attempt,
+        maxRecoveryAttempts: CREATE_SHIPMENT_SUMMARY_PAGE_RECOVERY_ATTEMPTS,
+        retryDelayMs,
+        status: Number(lastGateway?.status || 0),
+      },
+    );
+    if (retryDelayMs > 0) {
+      await delayMsWithPage(page, retryDelayMs);
+    }
+
+    try {
+      const response = safePageUrl(page) === summaryUrl
+        ? await page.reload({
+          waitUntil: "domcontentloaded",
+          timeout: Math.min(config.navigationTimeoutMs, 12000),
+        })
+        : await page.goto(summaryUrl, {
+          waitUntil: "domcontentloaded",
+          timeout: Math.min(config.navigationTimeoutMs, 12000),
+        });
+      const responseStatus = Number(response?.status?.() || 0);
+      const readyStartedAt = Date.now();
+      let gatewayInfo = null;
+      while (Date.now() - readyStartedAt < 8000) {
+        gatewayInfo = await inspectInforNexusTransientGatewayPage(page);
+        if (gatewayInfo) {
+          break;
+        }
+        const errorText = await getVisibleDialogErrorText(page);
+        if (errorText && CREATE_SHIPMENT_NO_COMMIT_ERROR_PATTERN.test(errorText)) {
+          await dismissVisibleMessageDialog(page).catch(() => false);
+        }
+        if (await isCreateShipmentSummaryReady(page)) {
+          createShipmentBatch.summaryPageUrl = safePageUrl(page);
+          await notifyCreateShipmentPreviewPdfProgress(
+            options,
+            `Create Shipment 设备 ${changeEquipmentId} 页面已恢复，正在核对并补填资料`,
+            {
+              phase: "create-shipment-summary-recovered",
+              changeEquipmentId,
+              recoveryAttempt: attempt,
+            },
+          );
+          log("Recovered Create Shipment Summary page after refresh.", {
+            changeEquipmentId,
+            summaryUrl,
+            attempt,
+          });
+          return {
+            recovered: true,
+            summaryUrl,
+            recoveryAttempt: attempt,
+          };
+        }
+        await page.waitForTimeout(250).catch(() => {});
+      }
+
+      if (isRetryableInforNexusHttpStatus(responseStatus) || gatewayInfo) {
+        lastGateway = gatewayInfo || {
+          status: responseStatus,
+          title: await safePageTitle(page),
+          bodyPreview: "",
+          url: safePageUrl(page),
+        };
+        lastError = buildInforNexusGatewayPageError(
+          `Create Shipment ${changeEquipmentId} Summary`,
+          lastGateway,
+        );
+        continue;
+      }
+      lastError = new Error(`Create Shipment ${changeEquipmentId}: Summary controls were not ready after refresh.`);
+    } catch (error) {
+      lastError = error;
+      if (isClosedTargetError(error)) {
+        throw error;
+      }
+      if (!isRetryableInforNexusError(error) && !/Summary controls were not ready/i.test(String(error?.message || ""))) {
+        log("Create Shipment Summary refresh failed; retrying the refresh only.", {
+          changeEquipmentId,
+          attempt,
+          error: error instanceof Error ? error.message : String(error || ""),
+        });
+      }
+    }
+  }
+
+  const status = Number(lastGateway?.status || 0);
+  const detail = lastError instanceof Error ? lastError.message : String(lastError || "");
+  throw new Error(
+    `Create Shipment ${changeEquipmentId}: Summary page remained unavailable after ${CREATE_SHIPMENT_SUMMARY_PAGE_RECOVERY_ATTEMPTS} refresh attempts${status ? ` (HTTP ${status})` : ""}. ${detail}`.trim(),
+  );
 }
 
 function isCreateShipmentPreviewPageUrl(value) {
@@ -8517,17 +9304,9 @@ function isPdfBuffer(buffer) {
 async function reopenPrintScanShipForNextCreateShipmentBatch(page, currentBatch, nextBatch) {
   const currentEquipmentId = String(currentBatch?.changeEquipmentId || "").trim();
   const nextEquipmentId = String(nextBatch?.changeEquipmentId || "").trim();
-  const applicationsLink = page.locator("#navmenu__applications").first();
-  const printScanShipLink = page.locator("#navmenu__inprogressmanifestsprintscanship").first();
-  const createShipmentLink = page
-    .locator('div.sidepanellinks a[href="#Create%20Shipment"], div.sidepanellinks a[href="#Create Shipment"]')
-    .first();
-
-  await clickLocator(applicationsLink, "Applications");
-  await clickLocator(printScanShipLink, "Print-Scan-Ship");
-  await page.waitForURL(/\/en\/trade\/PackByScan/, { timeout: config.navigationTimeoutMs }).catch(() => {});
-  await createShipmentLink.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
-  await page.waitForTimeout(config.postLoginWaitMs).catch(() => {});
+  await openPrintScanShipPageWithRetry(page, {
+    context: `next Create Shipment ${nextEquipmentId}`,
+  });
 
   log("Reopened Print-Scan-Ship for next Create Shipment batch.", {
     currentEquipmentId,

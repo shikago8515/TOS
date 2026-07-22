@@ -20,7 +20,9 @@ const PACKING_MANIFEST_RESULT_WAIT_MS = 4500;
 const PACKING_MANIFEST_APPLY_RESULT_FAST_WAIT_MS = 900;
 const PACKING_MANIFEST_PDF_WAIT_MS = 8000;
 const PACKING_MANIFEST_DETAIL_NAVIGATION_WAIT_MS = 6000;
-const PACKING_MANIFEST_BOOTSTRAP_NAVIGATION_WAIT_MS = 8000;
+const PACKING_MANIFEST_BOOTSTRAP_NAVIGATION_WAIT_MS = 12000;
+const PACKING_MANIFEST_BOOTSTRAP_MAX_ATTEMPTS = 2;
+const PACKING_MANIFEST_BOOTSTRAP_RETRY_DELAY_MS = 350;
 const PACKING_MANIFEST_DOWNLOAD_MAX_ATTEMPTS = 2;
 const PACKING_MANIFEST_GROUP_MAX_ATTEMPTS = 2;
 const PACKING_MANIFEST_ALREADY_APPROVED_STABILITY_MS = 250;
@@ -397,9 +399,13 @@ export async function openPackingListAutoDownloadBrowserSession(options) {
       currentPackingListNumbers: [groups[0]?.no || ""].filter(Boolean),
       currentPoNumbers: groups[0]?.poNumbers?.slice(0, 1) || [],
     });
-    await page.goto(homeUrl, {
-      waitUntil: "domcontentloaded",
-      timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, PACKING_MANIFEST_BOOTSTRAP_NAVIGATION_WAIT_MS),
+    await navigateToInforHomeWithRetry({
+      activeRun,
+      config,
+      homeUrl,
+      log,
+      page,
+      scope: "session-initial-home",
     });
     await waitForPageSettled(page, config);
     await showPackingListAutomationBadge(page, "正在确认 Infor Nexus 登录状态", {
@@ -431,9 +437,13 @@ export async function openPackingListAutoDownloadBrowserSession(options) {
       if (config.postLoginWaitMs > 0) {
         await page.waitForTimeout(Math.min(config.postLoginWaitMs, 150)).catch(() => {});
       }
-      await page.goto(homeUrl, {
-        waitUntil: "domcontentloaded",
-        timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, PACKING_MANIFEST_BOOTSTRAP_NAVIGATION_WAIT_MS),
+      await navigateToInforHomeWithRetry({
+        activeRun,
+        config,
+        homeUrl,
+        log,
+        page,
+        scope: "session-post-login-home",
       });
       await waitForPageSettled(page, config);
       await navigateToPackingManifestWithRetry({
@@ -1406,9 +1416,13 @@ async function openPackingManifestAndDownloadGroups(options) {
       currentPackingListNumbers: [groups[0]?.no || ""].filter(Boolean),
       currentPoNumbers: groups[0]?.poNumbers?.slice(0, 1) || [],
     });
-    await page.goto(homeUrl, {
-      waitUntil: "domcontentloaded",
-      timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, PACKING_MANIFEST_BOOTSTRAP_NAVIGATION_WAIT_MS),
+    await navigateToInforHomeWithRetry({
+      activeRun,
+      config,
+      homeUrl,
+      log,
+      page,
+      scope: "run-initial-home",
     });
     await waitForPageSettled(page, config);
     await showPackingListAutomationBadge(page, "正在确认 Infor Nexus 登录状态", {
@@ -1440,9 +1454,13 @@ async function openPackingManifestAndDownloadGroups(options) {
       if (config.postLoginWaitMs > 0) {
         await page.waitForTimeout(Math.min(config.postLoginWaitMs, 150)).catch(() => {});
       }
-      await page.goto(homeUrl, {
-        waitUntil: "domcontentloaded",
-        timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, PACKING_MANIFEST_BOOTSTRAP_NAVIGATION_WAIT_MS),
+      await navigateToInforHomeWithRetry({
+        activeRun,
+        config,
+        homeUrl,
+        log,
+        page,
+        scope: "run-post-login-home",
       });
       await waitForPageSettled(page, config);
       await navigateToPackingManifestWithRetry({
@@ -3225,6 +3243,95 @@ async function resetPackingManifestSearchPageAfterFailedAttempt(options) {
     scope: "reset-after-failed-po",
   });
   return true;
+}
+
+export async function navigateToInforHomeWithRetry(options = {}) {
+  const {
+    config = {},
+    homeUrl,
+    log = () => {},
+    maxAttempts = PACKING_MANIFEST_BOOTSTRAP_MAX_ATTEMPTS,
+    page,
+    scope = "open-home",
+    sleep = delay,
+  } = options;
+  const attemptLimit = Math.max(1, Math.min(3, Number(maxAttempts) || PACKING_MANIFEST_BOOTSTRAP_MAX_ATTEMPTS));
+  const configuredAttemptTimeoutMs = Number(config.packingManifestBootstrapNavigationAttemptTimeoutMs);
+  const defaultAttemptTimeoutMs = Math.min(
+    Number(config.navigationTimeoutMs) || 30000,
+    PACKING_MANIFEST_BOOTSTRAP_NAVIGATION_WAIT_MS,
+  );
+  const timeoutMs = Number.isFinite(configuredAttemptTimeoutMs)
+    ? Math.max(2500, Math.min(15000, configuredAttemptTimeoutMs))
+    : defaultAttemptTimeoutMs;
+  let lastError = null;
+
+  for (let attempt = 1; attempt <= attemptLimit; attempt += 1) {
+    try {
+      await page.goto(homeUrl, {
+        waitUntil: "domcontentloaded",
+        timeout: timeoutMs,
+      });
+      return {
+        attempts: attempt,
+        recoveredAfterTimeout: false,
+        url: page.url(),
+      };
+    } catch (error) {
+      lastError = error;
+      const currentUrl = String(page?.url?.() || "");
+      if (isCommittedInforNexusNavigation(currentUrl, homeUrl)) {
+        log("Packing List Infor home navigation timed out after the route committed; continuing.", {
+          attempt,
+          runId: options.activeRun?.runId || "",
+          scope,
+          timeoutMs,
+          url: currentUrl,
+        });
+        return {
+          attempts: attempt,
+          recoveredAfterTimeout: true,
+          url: currentUrl,
+        };
+      }
+      if (page?.isClosed?.()) {
+        throw error;
+      }
+      if (attempt >= attemptLimit) {
+        break;
+      }
+      log("Packing List Infor home navigation failed; retrying with a short delay.", {
+        attempt,
+        maxAttempts: attemptLimit,
+        message: error instanceof Error ? error.message : String(error || ""),
+        runId: options.activeRun?.runId || "",
+        scope,
+        timeoutMs,
+        url: currentUrl,
+      });
+      await sleep(Math.min(1000, PACKING_MANIFEST_BOOTSTRAP_RETRY_DELAY_MS * attempt));
+    }
+  }
+
+  const terminalError = lastError instanceof Error
+    ? lastError
+    : new Error(String(lastError || "Infor Nexus home navigation failed."));
+  terminalError.retryable = true;
+  terminalError.checkpointStatus = "interrupted";
+  terminalError.stage = "open-home";
+  throw terminalError;
+}
+
+function isCommittedInforNexusNavigation(currentUrl, targetUrl) {
+  try {
+    const current = new URL(String(currentUrl || ""));
+    const target = new URL(String(targetUrl || ""));
+    return current.origin === target.origin
+      && /^https?:$/i.test(current.protocol)
+      && current.pathname !== "/";
+  } catch {
+    return false;
+  }
 }
 
 export async function navigateToPackingManifestWithRetry(options) {

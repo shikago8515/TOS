@@ -1,5 +1,25 @@
 [
   {
+    "recordKey": "microsoft-v1.0.0-beta.4.9-handle-request-feedback",
+    "version": "1.0.0-beta.4.9",
+    "releaseDate": "2026-07-20",
+    "category": "fixed",
+    "pageName": "Microsoft Login / SAP BTP",
+    "pagePath": "/web-automation/scenarios/microsoft-login-n8n",
+    "title": "Handle Request 按任务类型操作 Feedback",
+    "description": "进入子页面前先从精确匹配的 Case 结果行读取 Task Type。Handle Request 任务不展开 PO 父行，而是在 aria-level=1 的真实 PO 行按 PO 精确匹配 Feedback 下拉框：Excel 的 Accept、Resolve、Resolved 对应页面 Resolved，Reject 对应 Reject；下拉选项采用忽略大小写的精确匹配并保留页面真实回显值。失败项执行有界重试，保存前逐项回读；其他 Task Type 继续原有的展开子行并修改 Decision 流程。"
+  },
+  {
+    "recordKey": "microsoft-v1.0.0-beta.4.8-case-search-open-in-app",
+    "version": "1.0.0-beta.4.8",
+    "releaseDate": "2026-07-20",
+    "category": "fixed",
+    "pageName": "Microsoft Login / SAP BTP",
+    "pagePath": "/web-automation/scenarios/microsoft-login-n8n",
+    "title": "Case 搜索与 Open in App 精确绑定修复",
+    "description": "修复 Task Center 搜索无结果时仍继续点击页面通用 Open Menu，最终误报 Open in App 不可见的问题。现在每次搜索都必须在真实结果行中精确匹配 Case Number；未匹配时自动执行最多三次有界重试，并在最后一轮重新应用 Task Type。匹配成功后严格保留原流程：悬停该 Case 结果行，点击行内 responseOptionsButtonMenu，再点击精确的 Open in App／在应用中打开进入子页面；禁止点击 Case 行本身，因此不会误开右侧详情栏，也不再使用页面级通用菜单兜底。若任务不存在或当前账号无权打开，会给出明确原因并保存紧凑诊断元素图。"
+  },
+  {
     "recordKey": "tc-inv-v1.0.0-beta.4.7-classic-view-charge-integrity",
     "version": "1.0.0-beta.4.7",
     "releaseDate": "2026-07-20",

@@ -206,6 +206,7 @@ export function createPackingListAutoDownloadAutomation(deps) {
       };
     } catch (error) {
       const formatted = formatPackingListAutoDownloadError(error);
+      const checkpointStatus = resolvePackingListFailureCheckpointStatus(error);
       const failedAt = new Date().toISOString();
       log("Packing List auto download failed before response.", {
         runId: activeRun.runId,
@@ -217,14 +218,14 @@ export function createPackingListAutoDownloadAutomation(deps) {
         startedAt: activeRun.startedAt,
         finishedAt: failedAt,
         ok: false,
-        status: "failed",
+        status: checkpointStatus,
         headless,
         downloadDirectory,
         selectedDownloadDirectory,
         downloadFolderName,
         inputFileName,
         inputMode: "packing-list-auto-download",
-        automationImplemented: false,
+        automationImplemented: true,
         stage: formatted.stage,
         message: formatted.message,
         detail: formatted.detail,
@@ -248,7 +249,9 @@ export function createPackingListAutoDownloadAutomation(deps) {
         downloadFolderName,
         inputFileName,
         inputMode: "packing-list-auto-download",
-        automationImplemented: false,
+        automationImplemented: true,
+        status: checkpointStatus,
+        resumable: checkpointStatus === "interrupted",
         checkpoint: normalizeCheckpointConfig(body, activeRun.runId),
         langGraph: error?.langGraph || activeRun.progress?.langGraph || null,
       };
@@ -261,7 +264,7 @@ export function createPackingListAutoDownloadAutomation(deps) {
         allGroups: workbook?.groups || [],
         groupResults: [],
         result: failureBody,
-        status: "failed",
+        status: checkpointStatus,
         message: formatted.message,
       });
       failureBody.checkpointPersistence = checkpointPersistence;
@@ -281,6 +284,10 @@ export function createPackingListAutoDownloadAutomation(deps) {
     handleRequest,
     moduleDefinition,
   };
+}
+
+export function resolvePackingListFailureCheckpointStatus(error) {
+  return error?.checkpointStatus === "interrupted" ? "interrupted" : "failed";
 }
 
 function resolveRunHeadless(body, config) {
