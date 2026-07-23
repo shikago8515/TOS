@@ -11,6 +11,8 @@ test("sample-only workbook mapping reads No. of Carton without changing the shar
     {
       poNo: "0902806223",
       cartons: "",
+      issueDate: "2026-07-23",
+      invoiceNumber: "INV-1111",
       originalRow: {
         "Purchase Order": "0902806223",
         "Change Equipment ID": "1111",
@@ -29,6 +31,8 @@ test("sample-only workbook mapping reads No. of Carton without changing the shar
   ]);
 
   assert.deepEqual(rows.map((row) => row.cartons), ["3", ""]);
+  assert.equal(rows[0].issueDate, "2026-07-23");
+  assert.equal(rows[0].invoiceNumber, "INV-1111");
 });
 
 test("PDF summary request keeps its own input mode and local checkpoint context", () => {

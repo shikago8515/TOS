@@ -1,18 +1,19 @@
 {
   "version": "1.0.0-beta.3.67",
-  "date": "2026-07-20",
-  "noticeId": "2026-07-20-v1.0.0-beta.3.67",
+  "date": "2026-07-23",
+  "noticeId": "2026-07-23-v1.0.0-beta.3.67-sample-pdf-review",
   "showPopup": false,
   "added": [
     "Dispatch 自动化支持按 Excel PO 查询单据，并依次执行 Preview、Validate 和 Approve，输出操作结果 Excel。",
-    "样品自动化新增独立 VENT 基线页面与执行器，支持批量识别 Shipping Order PDF、人工确认三列汇总并执行 Shipping。"
+    "样品自动化新增独立 VENT 基线页面与执行器，支持一次追加或拖入最多 100 份 Shipping Order PDF；按每份 PDF 中非空箱数行划分批次，Change Equipment ID 从 1111 连续递增。"
   ],
   "improved": [
     "移除 Dispatch 模块的 PDF 下载和本机保存目录设置，上传源文件与结果文件统一归档到 MinIO 供用户下载。",
-    "样品自动化的源 PDF、确认后 Excel、批次进度和断点状态使用独立 MinIO 存储边界，并保留旧执行接口兼容。"
+    "样品自动化在确认弹窗中按批次填写 PODD DATE 和 inv number，校验通过后才生成并存档 Purchase Order、Change Equipment ID、No. of Carton、PODD DATE、inv number 五列 Excel；识别进度由后端真实阶段驱动。"
   ],
   "fixed": [
-    "规范化 Jessca 发票号匹配"
+    "规范化 Jessca 发票号匹配",
+    "修复 PDF 多选后只保留一份、文件列表超出屏幕以及确认弹窗关闭后批次草稿丢失的问题。"
   ],
   "modules": [],
   "sections": []

@@ -1,5 +1,25 @@
 [
   {
+    "recordKey": "helper-v1.0.0-beta.4.1-sample-pdf-batch-review",
+    "version": "1.0.0-beta.4.1",
+    "releaseDate": "2026-07-23",
+    "category": "improved",
+    "pageName": "网页自动化小助手",
+    "pagePath": "/settings",
+    "title": "完整源码小助手 4.1 同步样品 PDF 批次确认流程",
+    "description": "完整打包 Node 运行时、Infor Nexus Bridge、启动器和全部自动化模块；样品自动化使用独立业务目录，新增多 PDF 队列、真实识别进度、按批次补齐 PODD DATE 与 inv number、五列 Excel 归档及断点状态，原 VENT Shipping 链路保持不变。"
+  },
+  {
+    "recordKey": "sample-automation-v1.0.0-beta.4.15-five-column-pdf-review",
+    "version": "1.0.0-beta.4.15",
+    "releaseDate": "2026-07-23",
+    "category": "improved",
+    "pageName": "样品自动化",
+    "pagePath": "/web-automation/scenarios/dispatch-automation",
+    "title": "多 PDF 识别改为按批次确认并生成五列 Excel",
+    "description": "支持重复选择或拖入最多 100 份 Shipping Order PDF，并以真实后端阶段显示识别进度。每份 PDF 内非空 No. of Carton 行开始新批次，Change Equipment ID 从 1111 连续递增；用户按批次只需填写一次 PODD DATE 和 inv number，校验通过后生成并归档 Purchase Order、Change Equipment ID、No. of Carton、PODD DATE、inv number 五列 Excel，再交给样品独立执行链路。"
+  },
+  {
     "recordKey": "sample-automation-v1.0.0-beta.4.14-independent-vent-pdf-flow",
     "version": "1.0.0-beta.4.14",
     "releaseDate": "2026-07-23",

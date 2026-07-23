@@ -7,10 +7,13 @@ import {
 } from '../../shared/api/backendClient'
 import {
   confirmSampleAutomationPdfSummary,
+  collectSamplePdfBatchDrafts,
   extractSampleAutomationPdfs,
+  findSamplePdfBatchFieldIssues,
   findSamplePdfCartonTotalMismatches,
   hasBlockingSamplePdfIssues,
   recalculateSamplePdfRows,
+  updateSamplePdfBatchField,
   type SamplePdfSourceSummary,
   type SamplePdfSummaryRow,
 } from './sampleAutomationPdfApi'
@@ -90,6 +93,48 @@ describe('sampleAutomationPdfApi', () => {
     expect(edited.map((item) => item.changeEquipmentId)).toEqual(['1111', '1112', '1113'])
   })
 
+  it('edits PODD DATE and inv number once per batch and propagates them to every PO row', () => {
+    let rows = recalculateSamplePdfRows([
+      row('source-a', '0902806223', '3'),
+      row('source-a', '0902806246', ''),
+      row('source-a', '0902806254', '2'),
+    ])
+    rows = updateSamplePdfBatchField(rows, '1111', 'poddDate', '2026-07-23')
+    rows = updateSamplePdfBatchField(rows, '1111', 'invoiceNumber', 'INV-1111')
+    rows = updateSamplePdfBatchField(rows, '1112', 'poddDate', '2026-07-24')
+    rows = updateSamplePdfBatchField(rows, '1112', 'invoiceNumber', 'INV-1112')
+
+    expect(rows.map((item) => [item.poddDate, item.invoiceNumber])).toEqual([
+      ['2026-07-23', 'INV-1111'],
+      ['2026-07-23', 'INV-1111'],
+      ['2026-07-24', 'INV-1112'],
+    ])
+    expect(collectSamplePdfBatchDrafts(rows).map((batch) => ({
+      id: batch.changeEquipmentId,
+      rowCount: batch.rowCount,
+      invoiceNumber: batch.invoiceNumber,
+    }))).toEqual([
+      { id: '1111', rowCount: 2, invoiceNumber: 'INV-1111' },
+      { id: '1112', rowCount: 1, invoiceNumber: 'INV-1112' },
+    ])
+    expect(findSamplePdfBatchFieldIssues(rows)).toEqual([])
+  })
+
+  it('blocks missing or invalid batch date and invoice inputs', () => {
+    let rows = recalculateSamplePdfRows([row('source-a', '0902806223', '3')])
+    expect(findSamplePdfBatchFieldIssues(rows).map((item) => item.field)).toEqual([
+      'poddDate', 'invoiceNumber',
+    ])
+
+    rows = updateSamplePdfBatchField(rows, '1111', 'poddDate', '2026-02-30')
+    rows = updateSamplePdfBatchField(rows, '1111', 'invoiceNumber', 'INV-1111')
+    expect(findSamplePdfBatchFieldIssues(rows)).toEqual([{
+      changeEquipmentId: '1111',
+      field: 'poddDate',
+      message: '请输入有效日期。',
+    }])
+  })
+
   it('blocks a PDF whose first detail row has no carton marker', () => {
     const rows = recalculateSamplePdfRows([
       row('source-a', '0902806223', ''),
@@ -127,6 +172,8 @@ function row(sourceId: string, purchaseOrder: string, noOfCarton: string): Sampl
     purchaseOrder,
     changeEquipmentId: '',
     noOfCarton,
+    poddDate: '',
+    invoiceNumber: '',
     sourceId,
     sourceFile: `${sourceId}.pdf`,
     sourcePage: 1,

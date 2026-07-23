@@ -7,6 +7,7 @@ from openpyxl import load_workbook
 
 from modules.sample_automation_pdf_module import (
     SUMMARY_HEADERS,
+    SampleAutomationPdfError,
     assign_change_equipment_ids,
     build_confirmed_workbook_bytes,
     extract_rows_from_table,
@@ -85,6 +86,8 @@ class SampleAutomationPdfModuleTests(unittest.TestCase):
                 "purchaseOrder": "4501900001",
                 "changeEquipmentId": "9999",
                 "noOfCarton": "3",
+                "poddDate": "2026-07-23",
+                "invoiceNumber": "INV-1111",
             },
             {
                 "rowId": "a-2",
@@ -94,26 +97,65 @@ class SampleAutomationPdfModuleTests(unittest.TestCase):
                 "purchaseOrder": "4501900002",
                 "changeEquipmentId": "9998",
                 "noOfCarton": "",
+                "poddDate": "",
+                "invoiceNumber": "",
             },
         ])
         self.assertEqual([row["changeEquipmentId"] for row in rows], ["1111", "1111"])
+        self.assertEqual([row["poddDate"] for row in rows], ["2026-07-23", "2026-07-23"])
+        self.assertEqual([row["invoiceNumber"] for row in rows], ["INV-1111", "INV-1111"])
 
-    def test_workbook_contains_only_the_three_execution_columns(self) -> None:
+    def test_confirm_requires_one_date_and_invoice_number_per_batch(self) -> None:
+        with self.assertRaises(SampleAutomationPdfError) as context:
+            validate_confirmed_rows([{
+                "rowId": "a-1",
+                "sourceId": "pdf-a",
+                "sourceFile": "a.pdf",
+                "sourcePage": 1,
+                "purchaseOrder": "4501900001",
+                "noOfCarton": "3",
+            }])
+
+        messages = [message for detail in context.exception.details for message in detail["messages"]]
+        self.assertTrue(any("PODD DATE" in message for message in messages))
+        self.assertTrue(any("inv number" in message for message in messages))
+
+    def test_confirm_rejects_invalid_calendar_date(self) -> None:
+        with self.assertRaises(SampleAutomationPdfError) as context:
+            validate_confirmed_rows([{
+                "rowId": "a-1",
+                "sourceId": "pdf-a",
+                "sourceFile": "a.pdf",
+                "sourcePage": 1,
+                "purchaseOrder": "4501900001",
+                "noOfCarton": "3",
+                "poddDate": "2026-02-30",
+                "invoiceNumber": "INV-1111",
+            }])
+
+        self.assertIn("YYYY-MM-DD", str(context.exception.details))
+
+    def test_workbook_contains_the_five_execution_columns(self) -> None:
         content = build_confirmed_workbook_bytes([
             {
                 "purchaseOrder": "0902806223",
                 "changeEquipmentId": "1111",
                 "noOfCarton": "3",
+                "poddDate": "2026-07-23",
+                "invoiceNumber": "INV-1111",
             },
         ])
         workbook = load_workbook(BytesIO(content), data_only=False)
         worksheet = workbook["PDF Summary"]
         self.assertEqual(tuple(cell.value for cell in worksheet[1]), SUMMARY_HEADERS)
-        self.assertEqual(worksheet.max_column, 3)
+        self.assertEqual(worksheet.max_column, 5)
         self.assertEqual(worksheet["A2"].value, 902806223)
         self.assertEqual(worksheet["A2"].number_format, "0000000000")
         self.assertEqual(worksheet["B2"].value, "1111")
         self.assertEqual(worksheet["C2"].value, 3)
+        self.assertEqual(worksheet["D2"].value.date().isoformat(), "2026-07-23")
+        self.assertEqual(worksheet["D2"].number_format, "yyyy-mm-dd")
+        self.assertEqual(worksheet["E2"].value, "INV-1111")
 
 
 if __name__ == "__main__":

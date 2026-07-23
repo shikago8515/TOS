@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from datetime import date
 from io import BytesIO
 from typing import Any, Iterable
 
@@ -21,6 +22,8 @@ SUMMARY_HEADERS = (
     "Purchase Order",
     "Change Equipment ID",
     "No. of Carton",
+    "PODD DATE",
+    "inv number",
 )
 
 _PURCHASE_ORDER_HEADERS = {
@@ -242,6 +245,8 @@ def extract_rows_from_table(
             "purchaseOrder": purchase_order,
             "changeEquipmentId": "",
             "noOfCarton": no_of_carton,
+            "poddDate": "",
+            "invoiceNumber": "",
             "sourceId": source_id,
             "sourceFile": source_file,
             "sourcePage": source_page,
@@ -291,6 +296,8 @@ def validate_confirmed_rows(rows: Any) -> list[dict[str, Any]]:
             "purchaseOrder": purchase_order,
             "changeEquipmentId": "",
             "noOfCarton": no_of_carton,
+            "poddDate": _normalize_free_text(raw_row.get("poddDate") or raw_row.get("PODD DATE")),
+            "invoiceNumber": _normalize_free_text(raw_row.get("invoiceNumber") or raw_row.get("inv number")),
             "sourceId": str(raw_row.get("sourceId") or ""),
             "sourceFile": str(raw_row.get("sourceFile") or ""),
             "sourcePage": int(raw_row.get("sourcePage") or 0),
@@ -312,9 +319,81 @@ def validate_confirmed_rows(rows: Any) -> list[dict[str, Any]]:
                 "sourceFile": row["sourceFile"],
                 "messages": [issue["message"] for issue in blocking],
             })
+
+    batches: dict[str, list[tuple[int, dict[str, Any]]]] = {}
+    for index, row in enumerate(normalized_rows, start=1):
+        equipment_id = str(row.get("changeEquipmentId") or "")
+        if equipment_id:
+            batches.setdefault(equipment_id, []).append((index, row))
+
+    for equipment_id, batch_rows in batches.items():
+        first_row_index, first_row = batch_rows[0]
+        podd_dates = list(dict.fromkeys(
+            row["poddDate"] for _, row in batch_rows if row.get("poddDate")
+        ))
+        invoice_numbers = list(dict.fromkeys(
+            row["invoiceNumber"] for _, row in batch_rows if row.get("invoiceNumber")
+        ))
+
+        if not podd_dates:
+            errors.append({
+                "row": first_row_index,
+                "sourceFile": first_row["sourceFile"],
+                "changeEquipmentId": equipment_id,
+                "field": "poddDate",
+                "messages": [f"批次 {equipment_id} 的 PODD DATE 不能为空。"],
+            })
+        elif any(not _is_valid_iso_date(value) for value in podd_dates):
+            errors.append({
+                "row": first_row_index,
+                "sourceFile": first_row["sourceFile"],
+                "changeEquipmentId": equipment_id,
+                "field": "poddDate",
+                "messages": [f"批次 {equipment_id} 的 PODD DATE 必须是有效的 YYYY-MM-DD 日期。"],
+            })
+        elif len(podd_dates) > 1:
+            errors.append({
+                "row": first_row_index,
+                "sourceFile": first_row["sourceFile"],
+                "changeEquipmentId": equipment_id,
+                "field": "poddDate",
+                "messages": [f"批次 {equipment_id} 存在多个不同的 PODD DATE。"],
+            })
+        else:
+            for _, row in batch_rows:
+                row["poddDate"] = podd_dates[0]
+
+        if not invoice_numbers:
+            errors.append({
+                "row": first_row_index,
+                "sourceFile": first_row["sourceFile"],
+                "changeEquipmentId": equipment_id,
+                "field": "invoiceNumber",
+                "messages": [f"批次 {equipment_id} 的 inv number 不能为空。"],
+            })
+        elif any(len(value) > 100 for value in invoice_numbers):
+            errors.append({
+                "row": first_row_index,
+                "sourceFile": first_row["sourceFile"],
+                "changeEquipmentId": equipment_id,
+                "field": "invoiceNumber",
+                "messages": [f"批次 {equipment_id} 的 inv number 不能超过 100 个字符。"],
+            })
+        elif len(invoice_numbers) > 1:
+            errors.append({
+                "row": first_row_index,
+                "sourceFile": first_row["sourceFile"],
+                "changeEquipmentId": equipment_id,
+                "field": "invoiceNumber",
+                "messages": [f"批次 {equipment_id} 存在多个不同的 inv number。"],
+            })
+        else:
+            for _, row in batch_rows:
+                row["invoiceNumber"] = invoice_numbers[0]
+
     if errors:
         raise SampleAutomationPdfError(
-            "确认结果仍有必填项或格式错误，请在弹窗中修正后再执行。",
+            "确认结果仍有必填项、批次信息或格式错误，请在弹窗中修正后再执行。",
             details=errors,
         )
     return normalized_rows
@@ -413,10 +492,14 @@ def build_confirmed_workbook_bytes(rows: list[dict[str, Any]]) -> bytes:
     for row in rows:
         carton = row.get("noOfCarton", "")
         purchase_order = str(row.get("purchaseOrder") or "")
+        podd_date = str(row.get("poddDate") or "")
+        podd_date_value: date | str = date.fromisoformat(podd_date) if _is_valid_iso_date(podd_date) else podd_date
         worksheet.append([
             int(purchase_order) if re.fullmatch(r"\d{10}", purchase_order) else purchase_order,
             str(row.get("changeEquipmentId") or ""),
             int(carton) if str(carton).isdigit() else "",
+            podd_date_value,
+            str(row.get("invoiceNumber") or ""),
         ])
 
     header_fill = PatternFill("solid", fgColor="0F6CBD")
@@ -432,18 +515,25 @@ def build_confirmed_workbook_bytes(rows: list[dict[str, Any]]) -> bytes:
     for row_number in range(2, worksheet.max_row + 1):
         worksheet.cell(row_number, 1).number_format = "0000000000"
         worksheet.cell(row_number, 2).number_format = "@"
+        worksheet.cell(row_number, 4).number_format = "yyyy-mm-dd"
+        worksheet.cell(row_number, 5).number_format = "@"
+        worksheet.cell(row_number, 5).data_type = "s"
         worksheet.cell(row_number, 1).alignment = Alignment(horizontal="left")
         worksheet.cell(row_number, 2).alignment = Alignment(horizontal="left")
         worksheet.cell(row_number, 3).alignment = Alignment(horizontal="right")
+        worksheet.cell(row_number, 4).alignment = Alignment(horizontal="center")
+        worksheet.cell(row_number, 5).alignment = Alignment(horizontal="left")
         if row_number % 2 == 0:
-            for column in range(1, 4):
+            for column in range(1, 6):
                 worksheet.cell(row_number, column).fill = PatternFill("solid", fgColor="F4F8FC")
 
     worksheet.column_dimensions["A"].width = 20
     worksheet.column_dimensions["B"].width = 22
     worksheet.column_dimensions["C"].width = 18
+    worksheet.column_dimensions["D"].width = 16
+    worksheet.column_dimensions["E"].width = 24
     if worksheet.max_row >= 2:
-        table = Table(displayName="SamplePdfSummaryTable", ref=f"A1:C{worksheet.max_row}")
+        table = Table(displayName="SamplePdfSummaryTable", ref=f"A1:E{worksheet.max_row}")
         table.tableStyleInfo = TableStyleInfo(
             name="TableStyleMedium2",
             showFirstColumn=False,
@@ -484,6 +574,20 @@ def _normalize_carton(value: Any) -> str:
     if re.fullmatch(r"\d+\.0+", normalized):
         return normalized.split(".", 1)[0]
     return normalized
+
+
+def _normalize_free_text(value: Any) -> str:
+    return re.sub(r"\s+", " ", str(value or "")).strip()
+
+
+def _is_valid_iso_date(value: str) -> bool:
+    normalized = str(value or "").strip()
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", normalized):
+        return False
+    try:
+        return date.fromisoformat(normalized).isoformat() == normalized
+    except ValueError:
+        return False
 
 
 def _extract_total_cartons(page_text: str) -> int | None:

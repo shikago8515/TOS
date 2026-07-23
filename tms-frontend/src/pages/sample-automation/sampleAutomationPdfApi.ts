@@ -18,6 +18,8 @@ export interface SamplePdfSummaryRow {
   purchaseOrder: string
   changeEquipmentId: string
   noOfCarton: string
+  poddDate: string
+  invoiceNumber: string
   sourceId: string
   sourceFile: string
   sourcePage: number
@@ -25,6 +27,22 @@ export interface SamplePdfSummaryRow {
   sourceSequence?: number
   issues: SamplePdfIssue[]
   needsReview: boolean
+}
+
+export type SamplePdfBatchField = 'poddDate' | 'invoiceNumber'
+
+export interface SamplePdfBatchDraft {
+  changeEquipmentId: string
+  poddDate: string
+  invoiceNumber: string
+  rowCount: number
+  sourceFiles: string[]
+}
+
+export interface SamplePdfBatchFieldIssue {
+  changeEquipmentId: string
+  field: SamplePdfBatchField
+  message: string
 }
 
 export interface SamplePdfSourceSummary {
@@ -192,6 +210,8 @@ export function recalculateSamplePdfRows(
 
     row.purchaseOrder = String(row.purchaseOrder || '').replace(/\s+/g, '')
     row.noOfCarton = String(row.noOfCarton || '').replace(/[\s,]+/g, '')
+    row.poddDate = String(row.poddDate || '').trim()
+    row.invoiceNumber = String(row.invoiceNumber || '').replace(/\s+/g, ' ').trim()
     if (row.noOfCarton) {
       currentEquipmentId = String(nextId)
       nextId += 1
@@ -241,6 +261,79 @@ export function recalculateSamplePdfRows(
   return recalculated
 }
 
+export function collectSamplePdfBatchDrafts(rows: SamplePdfSummaryRow[]): SamplePdfBatchDraft[] {
+  const batches = new Map<string, SamplePdfBatchDraft>()
+  rows.forEach((row) => {
+    const changeEquipmentId = String(row.changeEquipmentId || '').trim()
+    if (!changeEquipmentId) return
+    let batch = batches.get(changeEquipmentId)
+    if (!batch) {
+      batch = {
+        changeEquipmentId,
+        poddDate: '',
+        invoiceNumber: '',
+        rowCount: 0,
+        sourceFiles: [],
+      }
+      batches.set(changeEquipmentId, batch)
+    }
+    batch.rowCount += 1
+    const poddDate = String(row.poddDate || '').trim()
+    const invoiceNumber = String(row.invoiceNumber || '').replace(/\s+/g, ' ').trim()
+    if (!batch.poddDate && poddDate) batch.poddDate = poddDate
+    if (!batch.invoiceNumber && invoiceNumber) batch.invoiceNumber = invoiceNumber
+    if (row.sourceFile && !batch.sourceFiles.includes(row.sourceFile)) batch.sourceFiles.push(row.sourceFile)
+  })
+  return [...batches.values()]
+}
+
+export function updateSamplePdfBatchField(
+  rows: SamplePdfSummaryRow[],
+  changeEquipmentId: string,
+  field: SamplePdfBatchField,
+  value: string,
+): SamplePdfSummaryRow[] {
+  return rows.map((row) => ({
+    ...row,
+    [field]: row.changeEquipmentId === changeEquipmentId ? value : row[field],
+    issues: row.issues.map((item) => ({ ...item })),
+  }))
+}
+
+export function findSamplePdfBatchFieldIssues(
+  rows: SamplePdfSummaryRow[],
+): SamplePdfBatchFieldIssue[] {
+  const groupedRows = new Map<string, SamplePdfSummaryRow[]>()
+  rows.forEach((row) => {
+    const changeEquipmentId = String(row.changeEquipmentId || '').trim()
+    if (!changeEquipmentId) return
+    groupedRows.set(changeEquipmentId, [...(groupedRows.get(changeEquipmentId) || []), row])
+  })
+
+  return [...groupedRows.entries()].flatMap(([changeEquipmentId, batchRows]) => {
+    const issues: SamplePdfBatchFieldIssue[] = []
+    const poddDates = uniqueNonEmpty(batchRows.map((row) => row.poddDate))
+    const invoiceNumbers = uniqueNonEmpty(batchRows.map((row) => row.invoiceNumber), true)
+
+    if (!poddDates.length) {
+      issues.push({ changeEquipmentId, field: 'poddDate', message: '请选择 PODD DATE。' })
+    } else if (poddDates.some((value) => !isValidIsoDate(value))) {
+      issues.push({ changeEquipmentId, field: 'poddDate', message: '请输入有效日期。' })
+    } else if (poddDates.length > 1) {
+      issues.push({ changeEquipmentId, field: 'poddDate', message: '同一批次存在不同日期。' })
+    }
+
+    if (!invoiceNumbers.length) {
+      issues.push({ changeEquipmentId, field: 'invoiceNumber', message: '请输入 inv number。' })
+    } else if (invoiceNumbers.some((value) => value.length > 100)) {
+      issues.push({ changeEquipmentId, field: 'invoiceNumber', message: 'inv number 不能超过 100 个字符。' })
+    } else if (invoiceNumbers.length > 1) {
+      issues.push({ changeEquipmentId, field: 'invoiceNumber', message: '同一批次存在不同 inv number。' })
+    }
+    return issues
+  })
+}
+
 export function hasBlockingSamplePdfIssues(rows: SamplePdfSummaryRow[]): boolean {
   return rows.length === 0 || rows.some((row) => row.issues.some((issueItem) => issueItem.severity === 'error'))
 }
@@ -270,8 +363,23 @@ export function findSamplePdfCartonTotalMismatches(
 function cloneRow(row: SamplePdfSummaryRow): SamplePdfSummaryRow {
   return {
     ...row,
+    poddDate: String(row.poddDate || ''),
+    invoiceNumber: String(row.invoiceNumber || ''),
     issues: Array.isArray(row.issues) ? row.issues.map((item) => ({ ...item })) : [],
   }
+}
+
+function uniqueNonEmpty(values: unknown[], collapseWhitespace = false): string[] {
+  return [...new Set(values.map((value) => {
+    const normalized = String(value || '').trim()
+    return collapseWhitespace ? normalized.replace(/\s+/g, ' ') : normalized
+  }).filter(Boolean))]
+}
+
+function isValidIsoDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
+  const parsed = new Date(`${value}T00:00:00Z`)
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
 }
 
 function isDynamicIssue(code: string): boolean {
@@ -287,4 +395,51 @@ function isDynamicIssue(code: string): boolean {
 
 function issue(field: string, code: string, message: string): SamplePdfIssue {
   return { field, code, severity: 'error', message }
+}
+
+export const SAMPLE_PDF_REVIEW_DRAFT_STORAGE_KEY = 'tos-sample-pdf-review-draft-v1'
+
+export interface SamplePdfReviewDraftStorage {
+  resetToken: number
+  rows: SamplePdfSummaryRow[]
+  sources: SamplePdfSourceSummary[]
+  activeView: 'batches' | 'rows' | 'preview'
+  selectedEquipmentIds: string[]
+  bulkPoddDate: string
+  bulkInvoiceNumber: string
+  updatedAt: number
+}
+
+export function loadSamplePdfReviewDraft(): SamplePdfReviewDraftStorage | null {
+  try {
+    const raw = window.localStorage.getItem(SAMPLE_PDF_REVIEW_DRAFT_STORAGE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as SamplePdfReviewDraftStorage
+    if (parsed && Array.isArray(parsed.rows) && parsed.rows.length > 0) {
+      return parsed
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return null
+}
+
+export function saveSamplePdfReviewDraft(draft: Omit<SamplePdfReviewDraftStorage, 'updatedAt'>): void {
+  try {
+    const payload: SamplePdfReviewDraftStorage = {
+      ...draft,
+      updatedAt: Date.now(),
+    }
+    window.localStorage.setItem(SAMPLE_PDF_REVIEW_DRAFT_STORAGE_KEY, JSON.stringify(payload))
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearSamplePdfReviewDraft(): void {
+  try {
+    window.localStorage.removeItem(SAMPLE_PDF_REVIEW_DRAFT_STORAGE_KEY)
+  } catch {
+    // Ignore storage errors
+  }
 }

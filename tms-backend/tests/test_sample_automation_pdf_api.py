@@ -30,7 +30,7 @@ class SampleAutomationPdfApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(f"{root}/batches/{{batch_id}}/checkpoint", paths)
         self.assertIn(f"{root}/batches/{{batch_id}}/interrupt", paths)
 
-    async def test_confirm_revalidates_source_shape_and_returns_archived_three_column_workbook(self) -> None:
+    async def test_confirm_revalidates_source_shape_and_returns_archived_five_column_workbook(self) -> None:
         extraction = _source_extraction()
         uploads = [{
             "fileName": "SO 660.pdf",
@@ -82,6 +82,8 @@ class SampleAutomationPdfApiTests(unittest.IsolatedAsyncioTestCase):
                     "purchaseOrder": "0902806223",
                     "changeEquipmentId": "9999",
                     "noOfCarton": "3",
+                    "poddDate": "2026-07-23",
+                    "invoiceNumber": "INV-1111",
                 }]),
                 pdf_files=[],
             )
@@ -90,14 +92,18 @@ class SampleAutomationPdfApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["changeEquipmentIds"], ["1111"])
         workbook = load_workbook(BytesIO(base64.b64decode(payload["fileBase64"])))
         worksheet = workbook["PDF Summary"]
-        self.assertEqual(worksheet.max_column, 3)
+        self.assertEqual(worksheet.max_column, 5)
         self.assertEqual(tuple(cell.value for cell in worksheet[1]), (
             "Purchase Order",
             "Change Equipment ID",
             "No. of Carton",
+            "PODD DATE",
+            "inv number",
         ))
         self.assertEqual(worksheet["A2"].number_format, "0000000000")
         self.assertEqual(worksheet["B2"].value, "1111")
+        self.assertEqual(worksheet["D2"].value.date().isoformat(), "2026-07-23")
+        self.assertEqual(worksheet["E2"].value, "INV-1111")
 
     async def test_confirm_rejects_added_removed_or_reordered_source_rows(self) -> None:
         extraction = _source_extraction()
@@ -113,6 +119,8 @@ class SampleAutomationPdfApiTests(unittest.IsolatedAsyncioTestCase):
                     rows_json=json.dumps([{
                         **extraction["rows"][0],
                         "rowId": "forged-row",
+                        "poddDate": "2026-07-23",
+                        "invoiceNumber": "INV-1111",
                     }]),
                     pdf_files=[],
                 )
@@ -133,6 +141,8 @@ class SampleAutomationPdfApiTests(unittest.IsolatedAsyncioTestCase):
                     rows_json=json.dumps([{
                         **extraction["rows"][0],
                         "noOfCarton": "2",
+                        "poddDate": "2026-07-23",
+                        "invoiceNumber": "INV-1111",
                     }]),
                     pdf_files=[],
                 )

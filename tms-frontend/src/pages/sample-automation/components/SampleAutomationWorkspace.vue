@@ -184,17 +184,34 @@
                 >
                   <input ref="pdfFileInput" type="file" accept=".pdf,application/pdf" multiple @click.stop @change="handlePdfFileSelect" />
                   <template v-if="selectedPdfFiles.length">
-                    <div class="sa-drop__ico sa-drop__ico--ok"><AppIcon name="layers" /></div>
-                    <div class="sa-drop__info">
-                      <b>已选择 {{ selectedPdfFiles.length }} 份 PDF</b>
-                      <small>{{ formatSize(selectedPdfTotalSize) }} · 顺序决定 1111、1112… 的编号顺序</small>
+                    <div class="sa-pdf-queue-summary">
+                      <div class="sa-pdf-queue-summary__icon"><AppIcon name="layers" /></div>
+                      <div class="sa-pdf-queue-summary__copy">
+                        <span>PDF QUEUE</span>
+                        <b>已加入 {{ selectedPdfFiles.length }} 份文件</b>
+                        <small>{{ formatSize(selectedPdfTotalSize) }} · 顺序决定 1111、1112… 的批次编号</small>
+                      </div>
+                      <span class="sa-pdf-queue-summary__add">＋ 点击继续追加</span>
                     </div>
-                    <button class="sa-drop__x" type="button" @click.stop="clearPdfFiles"><AppIcon name="stop-circle" /></button>
-                    <div class="sa-pdf-files" @click.stop>
-                      <div v-for="(pdfFile, index) in selectedPdfFiles" :key="`${pdfFile.name}-${pdfFile.lastModified}-${index}`" class="sa-pdf-file">
+                    <button class="sa-pdf-clear" type="button" aria-label="清空全部 PDF" @click.stop="clearPdfFiles">
+                      <AppIcon name="x" /><span>清空</span>
+                    </button>
+                    <div class="sa-pdf-files" role="list" aria-label="待识别 PDF 队列" @click.stop>
+                      <div
+                        v-for="(pdfFile, index) in selectedPdfFiles"
+                        :key="`${pdfFile.name}-${pdfFile.lastModified}-${index}`"
+                        class="sa-pdf-file"
+                        role="listitem"
+                      >
                         <span class="sa-pdf-file__order">{{ index + 1 }}</span>
-                        <strong :title="pdfFile.name">{{ pdfFile.name }}</strong>
-                        <small>{{ formatSize(pdfFile.size) }}</small>
+                        <div class="sa-pdf-file__copy">
+                          <strong :title="pdfFile.name">{{ pdfFile.name }}</strong>
+                          <small>{{ formatSize(pdfFile.size) }}</small>
+                        </div>
+                        <span class="sa-pdf-file__type">PDF</span>
+                        <button type="button" :aria-label="`移除 ${pdfFile.name}`" @click.stop="removePdfFile(index)">
+                          <AppIcon name="x" />
+                        </button>
                       </div>
                     </div>
                   </template>
@@ -223,9 +240,23 @@
                 </button>
               </template>
               <template v-else>
-                <button class="sa-btn sa-btn--execute" :disabled="!canExtractPdfSummary" @click="extractPdfSummaryForReview">
-                  <AppIcon :name="pdfExtracting ? 'loader' : 'file-search'" :class="{ 'sa-spin': pdfExtracting }" />
-                  {{ pdfExtracting ? `正在识别 PDF ${pdfUploadProgress}%` : pdfSummaryRows.length ? '重新识别并预览' : '识别 PDF 并预览' }}
+                <button
+                  class="sa-btn sa-btn--execute sa-pdf-action"
+                  :class="{ 'sa-btn--working': pdfExtracting }"
+                  :disabled="!canExtractPdfSummary"
+                  @click="extractPdfSummaryForReview"
+                >
+                  <span
+                    v-if="pdfExtracting"
+                    class="sa-pdf-action__progress"
+                    :class="{ 'sa-pdf-action__progress--parsing': pdfExtractionPhase === 'parsing' }"
+                    :style="pdfExtractionPhase === 'uploading' ? { width: `${pdfUploadProgress}%` } : undefined"
+                    aria-hidden="true"
+                  />
+                  <span class="sa-pdf-action__content">
+                    <AppIcon :name="pdfExtracting ? 'loader' : 'file-search'" :class="{ 'sa-spin': pdfExtracting }" />
+                    {{ pdfExtractionButtonLabel }}
+                  </span>
                 </button>
                 <button v-if="pdfSummaryRows.length" class="sa-btn sa-btn--review" type="button" :disabled="sending" @click="pdfReviewOpen = true">
                   <AppIcon name="grid" />查看上次识别结果（{{ pdfSummaryRows.length }} 行 / {{ pdfBatchCount }} 批）
@@ -356,6 +387,7 @@
       :open="pdfReviewOpen"
       :rows="pdfSummaryRows"
       :sources="pdfSummarySources"
+      :reset-token="pdfExtractionResetKey"
       :busy="pdfConfirming || sending"
       :busy-label="pdfConfirming ? '正在生成并存档 Excel...' : '正在执行自动化...'"
       @close="pdfReviewOpen = false"
@@ -405,12 +437,18 @@ import {
   confirmSampleAutomationPdfSummary,
   downloadSampleAutomationPdfWorkbook,
   extractSampleAutomationPdfs,
+  findSamplePdfBatchFieldIssues,
   interruptSampleAutomationPdfBatch,
+  loadSamplePdfReviewDraft,
   recalculateSamplePdfRows,
   type SamplePdfConfirmResponse,
   type SamplePdfSourceSummary,
   type SamplePdfSummaryRow,
 } from '../sampleAutomationPdfApi'
+import {
+  mergeSamplePdfFiles,
+  SAMPLE_PDF_FILE_LIMIT,
+} from '../sampleAutomationPdfFiles'
 import type { AutomationAppInfo } from '../../../types/electronApi'
 import type { AutomationRunFileInput, AutomationRunRecord, AutomationTemplate, LocalExecutorHealth } from '../../web-automation/webAutomationApi'
 import {
@@ -450,6 +488,7 @@ type CredentialProfileState = { hasStoredCredentials: boolean; username: string;
 type CredentialNotice = { tone: WebAutomationNoticeTone; message: string }
 type StartupStage = 'idle' | 'launcher' | 'launch' | 'health' | 'business' | 'run' | 'done'
 type SampleInputMode = 'excel' | 'pdf'
+type SamplePdfExtractionPhase = 'idle' | 'uploading' | 'parsing'
 type AutomationStartupProgressStep = { key: string; label: string }
 type PreviewPdfResultStatus = 'success' | 'failed' | 'skipped'
 type PreviewPdfResultItem = {
@@ -484,7 +523,9 @@ const selectedPdfFiles = ref<File[]>([])
 const pdfExtracting = ref(false)
 const pdfConfirming = ref(false)
 const pdfUploadProgress = ref(0)
+const pdfExtractionPhase = ref<SamplePdfExtractionPhase>('idle')
 const pdfReviewOpen = ref(false)
+const pdfExtractionResetKey = ref(0)
 const pdfSummaryRows = ref<SamplePdfSummaryRow[]>([])
 const pdfSummarySources = ref<SamplePdfSourceSummary[]>([])
 const confirmedPdfWorkbookDownloadPath = ref('')
@@ -520,7 +561,7 @@ const steps = [
   { title: '输入账号密码', desc: '使用 Infor Nexus 登录账号密码。' },
   { title: '启动本地执行器', desc: '网页端和 EXE 同套启动器。' },
   { title: '打开 Shipment Scan', desc: '进入 Applications > Print-Scan-Ship > Shipment Scan。' },
-  { title: '确认输入并执行', desc: 'Excel 可直接执行；PDF 先识别、人工确认，再生成三列 Excel。' },
+  { title: '确认输入并执行', desc: 'PDF 识别后按批次补齐日期与发票号，再生成五列 Excel。' },
 ]
 
 const healthRaw = computed(() => executorHealth.value ? JSON.stringify(executorHealth.value, null, 2) : '{}')
@@ -540,6 +581,11 @@ const canSelectPreviewPdfDirectory = computed(() => Boolean(window.electronAPI?.
 const executorSupportsPreviewPdfDirectoryPicker = computed(() => Boolean(window.electronAPI?.selectDirectory || executorHealth.value?.capabilities?.shippingPreviewPdfDirectoryPicker))
 const canRunShippingAutomation = computed(() => !sending.value)
 const canExtractPdfSummary = computed(() => selectedPdfFiles.value.length > 0 && !pdfExtracting.value && !pdfConfirming.value && !sending.value)
+const pdfExtractionButtonLabel = computed(() => {
+  if (!pdfExtracting.value) return pdfSummaryRows.value.length ? '重新识别并预览' : '识别 PDF 并预览'
+  if (pdfExtractionPhase.value === 'uploading') return `正在上传 PDF ${pdfUploadProgress.value}%`
+  return `正在解析 ${selectedPdfFiles.value.length} 份 PDF...`
+})
 const selectedPdfTotalSize = computed(() => selectedPdfFiles.value.reduce((total, file) => total + file.size, 0))
 const pdfBatchCount = computed(() => new Set(pdfSummaryRows.value.map((row) => row.changeEquipmentId).filter(Boolean)).size)
 const messageIconName = computed(() => { if (messageTone.value === 'success') return 'check-circle'; if (messageTone.value === 'error') return 'alert-circle'; if (messageTone.value === 'warning') return 'info'; return 'activity' })
@@ -659,6 +705,12 @@ function stopStartupProgressTimer(): void {
 async function initializeScenario(): Promise<void> {
   statusLabel.value = '待命'; statusText.value = '等待上传万代 Excel 并执行 Shipping。'
   restorePreviewPdfDirectory()
+  const savedDraft = loadSamplePdfReviewDraft()
+  if (savedDraft && savedDraft.rows.length > 0) {
+    pdfSummaryRows.value = savedDraft.rows
+    pdfSummarySources.value = savedDraft.sources || []
+    pdfExtractionResetKey.value = savedDraft.resetToken || 0
+  }
   await refreshAutomationTemplates(); await refreshCredentialProfile(); await refreshExecutorState(true)
   if (electronSupported && activeApp.value?.available && !isLocalExecutorBusy(executorHealth.value)) await startActiveApp(true)
 }
@@ -923,13 +975,13 @@ async function stopActiveApp(): Promise<void> {
 
 function setInputMode(mode: SampleInputMode): void { inputMode.value = mode; resetDragging(); message.value = '' }
 function handleFileSelect(e: Event): void { const f = getExcelFile((e.target as HTMLInputElement).files); if (f) setSelectedFile(f) }
-function handlePdfFileSelect(e: Event): void { setSelectedPdfFiles(getPdfFiles((e.target as HTMLInputElement).files)) }
+function handlePdfFileSelect(e: Event): void { appendSelectedPdfFiles((e.target as HTMLInputElement).files) }
 function handleDragEnter(e: DragEvent): void { if (!hasDraggedFiles(e) || isInternalDragMove(e)) return; dragDepth.value += 1; isDragging.value = true }
 function handleDragOver(e: DragEvent): void { if (!hasDraggedFiles(e)) return; if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; isDragging.value = true }
 function handleDragLeave(e: DragEvent): void { if (isInternalDragMove(e)) return; dragDepth.value = Math.max(0, dragDepth.value - 1); if (dragDepth.value === 0) isDragging.value = false }
 function handleDrop(e: DragEvent): void {
   resetDragging()
-  if (inputMode.value === 'pdf') { setSelectedPdfFiles(getPdfFiles(e.dataTransfer?.files)); return }
+  if (inputMode.value === 'pdf') { appendSelectedPdfFiles(e.dataTransfer?.files); return }
   const f = getExcelFile(e.dataTransfer?.files)
   if (f) setSelectedFile(f)
 }
@@ -938,39 +990,46 @@ function openPdfFilePicker(): void { pdfFileInput.value?.click() }
 function clearFile(): void { selectedFile.value = null; resetDragging(); if (fileInput.value) fileInput.value.value = '' }
 function clearPdfFiles(): void {
   selectedPdfFiles.value = []
-  pdfSummaryRows.value = []
-  pdfSummarySources.value = []
-  pdfReviewOpen.value = false
+  resetPdfDerivedState()
   resetDragging()
   if (pdfFileInput.value) pdfFileInput.value.value = ''
 }
-function setSelectedFile(file: File): void { if (!isExcelFile(file)) { messageTone.value = 'warning'; message.value = text('请上传 .xlsx 或 .xls 文件。'); return }; selectedFile.value = file; message.value = '' }
-function setSelectedPdfFiles(files: File[]): void {
-  if (!files.length) return
-  selectedPdfFiles.value = files
+function removePdfFile(index: number): void {
+  if (index < 0 || index >= selectedPdfFiles.value.length) return
+  selectedPdfFiles.value = selectedPdfFiles.value.filter((_, fileIndex) => fileIndex !== index)
+  resetPdfDerivedState()
+  message.value = ''
+  if (pdfFileInput.value) pdfFileInput.value.value = ''
+}
+function resetPdfDerivedState(): void {
   pdfSummaryRows.value = []
   pdfSummarySources.value = []
   pdfReviewOpen.value = false
   confirmedPdfWorkbookDownloadPath.value = ''
   confirmedPdfWorkbookName.value = ''
-  message.value = ''
+  pdfExtractionPhase.value = 'idle'
+}
+function setSelectedFile(file: File): void { if (!isExcelFile(file)) { messageTone.value = 'warning'; message.value = text('请上传 .xlsx 或 .xls 文件。'); return }; selectedFile.value = file; message.value = '' }
+function appendSelectedPdfFiles(fileList: FileList | null | undefined): void {
+  const incomingFiles = fileList ? Array.from(fileList) : []
+  const pdfFiles = incomingFiles.filter(isPdfFile)
+  const invalidCount = incomingFiles.length - pdfFiles.length
+  const merged = mergeSamplePdfFiles(selectedPdfFiles.value, pdfFiles)
+
+  if (merged.addedCount > 0) {
+    selectedPdfFiles.value = merged.files
+    resetPdfDerivedState()
+  }
+
+  const notices: string[] = []
+  if (invalidCount > 0) notices.push(`已忽略 ${invalidCount} 个非 PDF 文件。`)
+  if (merged.duplicateCount > 0) notices.push(`已忽略 ${merged.duplicateCount} 个重复 PDF。`)
+  if (merged.overflowCount > 0) notices.push(`单次最多上传 ${SAMPLE_PDF_FILE_LIMIT} 份 PDF。`)
+  messageTone.value = notices.length ? 'warning' : 'info'
+  message.value = notices.join(' ')
   if (pdfFileInput.value) pdfFileInput.value.value = ''
 }
 function getExcelFile(files: FileList | null | undefined): File | null { const list = files ? Array.from(files) : []; const f = list.find(isExcelFile) || null; if (!f && list.length > 0) { messageTone.value = 'warning'; message.value = text('请上传 .xlsx 或 .xls 文件。') }; return f }
-function getPdfFiles(files: FileList | null | undefined): File[] {
-  const list = files ? Array.from(files) : []
-  const pdfs = list.filter(isPdfFile)
-  if (list.length > 0 && pdfs.length !== list.length) {
-    messageTone.value = 'warning'
-    message.value = text('只支持 PDF；已忽略其他文件。')
-  }
-  if (pdfs.length > 100) {
-    messageTone.value = 'warning'
-    message.value = text('单次最多选择 100 份 PDF。')
-    return []
-  }
-  return pdfs
-}
 function isExcelFile(file: File): boolean { return /\.(xlsx|xls)$/i.test(file.name) }
 function isPdfFile(file: File): boolean { return /\.pdf$/i.test(file.name) }
 function hasDraggedFiles(e: DragEvent): boolean { return Array.from(e.dataTransfer?.types || []).includes('Files') }
@@ -1214,14 +1273,21 @@ async function extractPdfSummaryForReview(): Promise<void> {
   if (!selectedPdfFiles.value.length) { showRunRequirementDialog('请先选择至少一份 Shipping Order PDF。'); return }
   pdfExtracting.value = true
   pdfUploadProgress.value = 0
+  pdfExtractionPhase.value = 'uploading'
   statusLabel.value = '识别中'
-  statusText.value = `正在识别 ${selectedPdfFiles.value.length} 份 PDF...`
+  statusText.value = `正在上传 ${selectedPdfFiles.value.length} 份 PDF...`
   lastResult.value = null
   message.value = ''
   try {
     const result = await extractSampleAutomationPdfs(selectedPdfFiles.value, (percentage) => {
-      pdfUploadProgress.value = percentage
+      const normalized = Math.max(0, Math.min(100, Math.round(percentage)))
+      pdfUploadProgress.value = normalized
+      if (normalized >= 100) {
+        pdfExtractionPhase.value = 'parsing'
+        statusText.value = `上传完成，正在解析 ${selectedPdfFiles.value.length} 份 PDF 表格...`
+      }
     })
+    pdfExtractionResetKey.value = Date.now()
     pdfSummaryRows.value = recalculateSamplePdfRows(result.rows)
     pdfSummarySources.value = result.sources
     pdfReviewOpen.value = true
@@ -1243,6 +1309,7 @@ async function extractPdfSummaryForReview(): Promise<void> {
   } finally {
     pdfExtracting.value = false
     pdfUploadProgress.value = 0
+    pdfExtractionPhase.value = 'idle'
   }
 }
 
@@ -1266,6 +1333,9 @@ function validatePdfShippingInputs(rows: SamplePdfSummaryRow[]): boolean {
   if (!rows.length) return showRunRequirementDialog('请先识别 PDF 并核对汇总结果。')
   if (rows.some((row) => row.issues.some((issueItem) => issueItem.severity === 'error'))) {
     return showRunRequirementDialog('识别结果仍有格式错误，请先在弹窗中修正。')
+  }
+  if (findSamplePdfBatchFieldIssues(rows).length) {
+    return showRunRequirementDialog('请先为每个批次补齐有效的 PODD DATE 和 inv number。')
   }
   return validateSharedShippingInputs()
 }
@@ -1293,7 +1363,7 @@ async function runConfirmedPdfSummary(editedRows: SamplePdfSummaryRow[]): Promis
   beginStartupProgress('business')
   startActiveRunStatePolling()
   statusLabel.value = '存档中'
-  statusText.value = '正在生成三列 Excel，并存档源 PDF...'
+  statusText.value = '正在生成五列 Excel，并存档源 PDF...'
   lastResult.value = null
   shippingArtifactLinks.value = null
   previewPdfSavedPaths.value = []
@@ -1325,7 +1395,7 @@ async function runConfirmedPdfSummary(editedRows: SamplePdfSummaryRow[]): Promis
     pdfConfirming.value = false
     pdfReviewOpen.value = false
     statusLabel.value = '执行中'
-    statusText.value = `三列 Excel 已存档，正在执行 ${confirmed.rowCount} 行 / ${confirmed.batchCount} 批...`
+    statusText.value = `五列 Excel 已存档，正在执行 ${confirmed.rowCount} 行 / ${confirmed.batchCount} 批...`
 
     const response = await fetch(shippingExecutorRunUrl.value, {
       method: 'POST',
@@ -1602,9 +1672,18 @@ function goBack(): void { if (window.history.length > 1) router.back(); else voi
 /* ═══ BODY: LEFT + RIGHT DOCK ═══ */
 .sa-body {
   display: grid; grid-template-columns: 1fr 260px; gap: 14px;
-  flex: 1; min-height: 0;
+  flex: 1; min-height: 0; overflow: hidden;
 }
-.sa-left { display: flex; flex-direction: column; gap: 12px; min-height: 0; min-width: 0; }
+.sa-left {
+  display: flex; flex-direction: column; gap: 12px; min-height: 0; min-width: 0;
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable;
+  padding-right: 4px; padding-bottom: 12px;
+
+  > * { flex-shrink: 0; }
+  &::-webkit-scrollbar { width: 6px; }
+  &::-webkit-scrollbar-track { background: transparent; }
+  &::-webkit-scrollbar-thumb { border-radius: 99px; background: #cbd5e1; }
+}
 
 /* ═══ MAIN CARD ═══ */
 .sa-card {
@@ -1777,36 +1856,144 @@ function goBack(): void { if (window.history.length > 1) router.back(); else voi
   min-height: 118px;
 
   &.sa-drop--on {
-    padding-bottom: 12px;
+    min-height: 0;
+    align-items: stretch;
+    padding: 12px;
     border-color: #7dd3fc;
     background: #f0f9ff;
   }
 }
 
+.sa-pdf-queue-summary {
+  width: 100%;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding-right: 70px;
+  text-align: left;
+}
+
+.sa-pdf-queue-summary__icon {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: #d1fae5;
+  color: #047857;
+
+  :deep(.app-icon) { font-size: 17px; }
+}
+
+.sa-pdf-queue-summary__copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+
+  span {
+    color: #0284c7;
+    font-family: 'Cascadia Code', Consolas, monospace;
+    font-size: 8px;
+    font-weight: 800;
+    letter-spacing: .08em;
+  }
+
+  b { color: #1e293b; font-size: 11px; text-align: left; }
+  small { overflow: hidden; color: #64748b; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+}
+
+.sa-pdf-queue-summary__add {
+  padding: 5px 8px;
+  border: 1px solid #bae6fd;
+  border-radius: 7px;
+  background: #fff;
+  color: #0369a1;
+  font-size: 9px;
+  font-weight: 750;
+  white-space: nowrap;
+}
+
+.sa-pdf-clear {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 7px;
+  border: 1px solid #fecaca;
+  border-radius: 7px;
+  background: #fff;
+  color: #dc2626;
+  font-size: 9px;
+  font-weight: 700;
+  cursor: pointer;
+
+  :deep(.app-icon) { font-size: 9px; }
+  &:hover { background: #fef2f2; border-color: #f87171; }
+}
+
 .sa-pdf-files {
-  width: min(620px, 100%);
-  max-height: 132px;
-  overflow: auto;
+  width: 100%;
+  max-height: 134px;
+  overflow-y: auto;
+  overflow-x: hidden;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 5px;
-  margin-top: 4px;
-  padding: 6px;
-  border: 1px solid #dbeafe;
-  border-radius: 9px;
-  background: rgba(255, 255, 255, .82);
+  align-content: start;
+  gap: 6px;
+  margin-top: 2px;
+  padding: 7px;
+  border: 1px solid #cfe5f5;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, .9);
+  scrollbar-gutter: stable;
+
+  &::-webkit-scrollbar { width: 5px; }
+  &::-webkit-scrollbar-track { background: transparent; }
+  &::-webkit-scrollbar-thumb { border-radius: 99px; background: #bae6fd; }
 }
 
 .sa-pdf-file {
   min-width: 0;
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 6px;
-  padding: 6px 7px;
-  border-radius: 7px;
+  padding: 6px;
+  border: 1px solid #e6eef6;
+  border-radius: 8px;
   background: #f8fbff;
   text-align: left;
+  transition: border-color .16s ease, background .16s ease;
+
+  &:hover { border-color: #bae6fd; background: #f0f9ff; }
+
+  button {
+    width: 20px;
+    height: 20px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: #94a3b8;
+    cursor: pointer;
+
+    &:hover { background: #fee2e2; color: #dc2626; }
+    :deep(.app-icon) { font-size: 10px; }
+  }
+}
+
+.sa-pdf-file__copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 
   strong {
     overflow: hidden;
@@ -1816,7 +2003,17 @@ function goBack(): void { if (window.history.length > 1) router.back(); else voi
     white-space: nowrap;
   }
 
-  small { color: #94a3b8; font-size: 9px; white-space: nowrap; }
+  small { color: #94a3b8; font-size: 8px; white-space: nowrap; }
+}
+
+.sa-pdf-file__type {
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: #e0f2fe;
+  color: #0369a1;
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 7px;
+  font-weight: 800;
 }
 
 .sa-pdf-file__order {
@@ -2033,6 +2230,38 @@ function goBack(): void { if (window.history.length > 1) router.back(); else voi
   }
 }
 
+.sa-pdf-action {
+  position: relative;
+  overflow: hidden;
+
+  &.sa-btn--working:disabled { opacity: 1; }
+}
+
+.sa-pdf-action__content {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.sa-pdf-action__progress {
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  bottom: 0;
+  height: 4px;
+  border-radius: 0 99px 99px 0;
+  background: rgba(255, 255, 255, .9);
+  transition: width .14s linear;
+
+  &--parsing {
+    width: 28%;
+    animation: sa-real-progress 1.1s ease-in-out infinite;
+  }
+}
+
 /* ═══ CHIPS ═══ */
 .sa-chip {
   display: inline-flex; align-items: center; gap: 4px;
@@ -2069,10 +2298,23 @@ function goBack(): void { if (window.history.length > 1) router.back(); else voi
 @keyframes sa-float { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
 @keyframes sa-pulse { 0% { box-shadow: 0 0 0 0 rgba(16,185,129,.35); } 70% { box-shadow: 0 0 0 4px rgba(16,185,129,0); } 100% { box-shadow: 0 0 0 0 rgba(16,185,129,0); } }
 @keyframes sa-dashPulse { from { opacity: .7; } to { opacity: 1; border-color: #38bdf8; } }
+@keyframes sa-real-progress {
+  0% { left: -28%; }
+  55% { left: 44%; }
+  100% { left: 100%; }
+}
 
 /* ═══ RESPONSIVE ═══ */
 @media (max-width: 1200px) { .sa-body { grid-template-columns: 1fr 220px; } }
-@media (max-width: 960px) { .sa-body { grid-template-columns: 1fr; } .sa-dock { flex-direction: row; } .sa-dock-card { flex: 1; &--flex { flex: 1; } } .sa-pdf-files { grid-template-columns: 1fr; } }
+@media (max-width: 960px) {
+  .sa-body { grid-template-columns: 1fr; overflow-y: auto; }
+  .sa-left { overflow: visible; padding-right: 0; }
+  .sa-dock { flex-direction: row; }
+  .sa-dock-card { flex: 1; &--flex { flex: 1; } }
+  .sa-pdf-files { grid-template-columns: 1fr; }
+  .sa-pdf-queue-summary { grid-template-columns: auto minmax(0, 1fr); }
+  .sa-pdf-queue-summary__add { display: none; }
+}
 
 /* 执行器控制双列格栅 */
 .sa-btn-grid {

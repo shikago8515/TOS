@@ -192,6 +192,8 @@ async def confirm_pdf_summary(
             "purchaseOrder": row["purchaseOrder"],
             "changeEquipmentId": row["changeEquipmentId"],
             "noOfCarton": row["noOfCarton"],
+            "poddDate": row["poddDate"],
+            "invoiceNumber": row["invoiceNumber"],
             "sourceId": row["sourceId"],
             "sourceFile": row["sourceFile"],
             "sourcePage": row["sourcePage"],
