@@ -311,6 +311,20 @@ class AutomationStorageTests(unittest.TestCase):
         self.assertEqual(template["display_name"], "万代 Shipping 自动化 Excel 模板")
         self.assertGreater(len(content), 0)
 
+    def test_sample_automation_starts_from_an_independent_vent_template_record(self):
+        vent_template = next(
+            item for item in AUTOMATION_TEMPLATES
+            if item["module_id"] == "shipping-automation"
+        )
+        sample_template = next(
+            item for item in AUTOMATION_TEMPLATES
+            if item["module_id"] == "dispatch-automation"
+        )
+
+        self.assertEqual(sample_template["template_key"], "default")
+        self.assertEqual(sample_template["source_path"], vent_template["source_path"])
+        self.assertEqual(read_template_content(sample_template), read_template_content(vent_template))
+
     def test_template_download_header_supports_chinese_filename(self):
         header = _attachment_content_disposition("新龙泰-shipping-自动化模板.XLS")
 

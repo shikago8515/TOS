@@ -6,6 +6,8 @@ export const moduleDefinition = Object.freeze({
   title: "样品自动化",
   frontendEntryId: SAMPLE_AUTOMATION_ID,
   routePaths: Object.freeze([
+    "/run-sample-automation-file",
+    "/api/run-sample-automation-file",
     "/run-dispatch-automation-file",
     "/api/run-dispatch-automation-file",
   ]),

@@ -31,6 +31,14 @@ AUTOMATION_TEMPLATES: list[dict[str, Any]] = [
         "content_type": CONTENT_TYPE,
     },
     {
+        "module_id": "dispatch-automation",
+        "template_key": "default",
+        "display_name": "样品自动化 VENT 基线 Excel 模板",
+        "filename": "万代-shipping-自动化模板.xlsx",
+        "source_path": "templates/automation/wandai-shipping-automation-template.xlsx",
+        "content_type": CONTENT_TYPE,
+    },
+    {
         "module_id": "xinlongtai-shipping-automation",
         "template_key": "default",
         "display_name": "新龙泰 Shipping 自动化 Excel 模板",

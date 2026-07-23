@@ -40,33 +40,66 @@ test("Dispatch packing-list is a physical module copy with its own route and che
 
 test("Sample automation is registered from its own multi-file module instead of the Shipping compatibility branch", () => {
   const moduleRoot = path.join(dispatchRoot, "modules", "sample-automation");
-  for (const fileName of ["index.mjs", "module-definition.mjs", "request.mjs", "workflow.mjs", "result.mjs"]) {
+  const moduleFiles = [
+    "index.mjs",
+    "module-definition.mjs",
+    "request.mjs",
+    "workflow.mjs",
+    "core-workflow.mjs",
+    "result.mjs",
+    "README.md",
+  ];
+  for (const fileName of moduleFiles) {
     assert.equal(fs.existsSync(path.join(moduleRoot, fileName)), true, `${fileName} must exist in the sample module`);
   }
   const serverSource = fs.readFileSync(path.join(dispatchRoot, "server.mjs"), "utf8");
-  const moduleSource = ["index.mjs", "module-definition.mjs", "request.mjs", "workflow.mjs", "result.mjs"]
+  const moduleSource = moduleFiles
+    .filter((fileName) => fileName !== "README.md")
     .map((fileName) => fs.readFileSync(path.join(moduleRoot, fileName), "utf8"))
     .join("\n");
+  const coreSource = fs.readFileSync(path.join(moduleRoot, "core-workflow.mjs"), "utf8");
   assert.match(serverSource, /from "\.\/modules\/sample-automation\/index\.mjs"/);
   assert.match(serverSource, /isSampleAutomationRoute\(requestPath\)/);
   assert.doesNotMatch(serverSource, /isDispatchShippingFileRequest/);
+  assert.doesNotMatch(serverSource, /function runSampleAutomationFile|function extractSamplePoRows|function persistSampleRunArtifacts/);
+  assert.match(coreSource, /export async function runSampleAutomationCoreWorkflow/);
+  assert.match(coreSource, /const SAMPLE_SHIPMENT_SCAN_ACTION = "Assign Equipment ID"/);
+  assert.doesNotMatch(coreSource, /runShippingWorkflow|shipping2|releasedBulk|unreleasedBulk|xinlongtai/i);
   assert.doesNotMatch(moduleSource, /shipping-automation-demo|\.\.\/\.\.\/\.\.\/shipping-automation/);
 });
 
 test("Sample automation uses direct authenticated Preview PDF download with visible browser progress", () => {
   const serverSource = fs.readFileSync(path.join(dispatchRoot, "server.mjs"), "utf8");
+  const coreSource = fs.readFileSync(
+    path.join(dispatchRoot, "modules", "sample-automation", "core-workflow.mjs"),
+    "utf8",
+  );
   const directRequestIndex = serverSource.indexOf('source: "preview-page-direct-request"');
   const toolbarFallbackIndex = serverSource.indexOf("downloadCreateShipmentPreviewPdfFromToolbar", directRequestIndex);
 
-  assert.match(serverSource, /automationBadgeTitle: "\\u6837\\u54c1\\u81ea\\u52a8\\u5316"/);
-  assert.match(serverSource, /preferDirectPreviewPdfRequest: true/);
-  assert.match(serverSource, /batch\.preferDirectPreviewPdfRequest = Boolean\(runContext\?\.preferDirectPreviewPdfRequest\)/);
+  assert.match(coreSource, /const SAMPLE_AUTOMATION_BADGE_TITLE = "样品自动化"/);
+  assert.match(coreSource, /batch\.preferDirectPreviewPdfRequest = Boolean\(downloadPreviewPdf\)/);
   assert.match(serverSource, /source: "preview-page-direct-request"/);
   assert.ok(directRequestIndex >= 0 && toolbarFallbackIndex > directRequestIndex);
-  assert.match(serverSource, /phase: "preview-pdf-download"/);
+  assert.match(coreSource, /phase: "preview-pdf-download"/);
   assert.match(serverSource, /"preview-pdf-download": 96/);
   assert.match(serverSource, /\\u6b63\\u5728\\u4e0b\\u8f7d Preview PDF/);
   assert.match(serverSource, /Preview PDF \\u4e0b\\u8f7d\\u6210\\u529f/);
+});
+
+test("Sample frontend is a physical VENT baseline copy wired to the sample route", () => {
+  const samplePage = read("../tms-frontend/src/pages/sample-automation/SampleAutomationPage.vue");
+  const sampleWorkspace = read("../tms-frontend/src/pages/sample-automation/components/SampleAutomationWorkspace.vue");
+
+  assert.match(samplePage, /\.\/components\/SampleAutomationWorkspace\.vue/);
+  assert.match(sampleWorkspace, /上传 Excel，或从多份 Shipping Order PDF 识别后执行/);
+  assert.match(sampleWorkspace, /上传万代 Excel 并执行 Shipping/);
+  assert.match(sampleWorkspace, /PDF 批量识别/);
+  assert.match(sampleWorkspace, /confirmSampleAutomationPdfSummary/);
+  assert.match(sampleWorkspace, /D:\\\\Downloads\\\\InforNexus\\\\VENT/);
+  assert.match(sampleWorkspace, /\/api\/run-sample-automation-file/);
+  assert.match(sampleWorkspace, /const SAMPLE_ENTRY_ID = 'dispatch-automation'/);
+  assert.doesNotMatch(sampleWorkspace, /\.\.\/shipping-automation|ShippingAutomationWorkspace/);
 });
 
 test("Dispatch frontend and storage use only Dispatch-specific executor and batch identifiers", () => {

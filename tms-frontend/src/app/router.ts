@@ -23,7 +23,7 @@ import JaneOutboundComparePage from '../pages/jane-outbound-compare/JaneOutbound
 import JanePage from '../pages/jane/JanePage.vue'
 import JaneSapPage from '../pages/jane-sap/JaneSapPage.vue'
 import JesscaPage from '../pages/jessca/JesscaPage.vue'
-import DispatchAutomationPage from '../pages/dispatch-automation/DispatchAutomationPage.vue'
+import SampleAutomationPage from '../pages/sample-automation/SampleAutomationPage.vue'
 import JesscaTcInvTemplatePage from '../pages/jessca-tc-inv-template/JesscaTcInvTemplatePage.vue'
 import PackingListAutoDownloadPage from '../pages/packing-list-auto-download/PackingListAutoDownloadPage.vue'
 import PackingListDispatchAutomationPage from '../pages/packing-list-dispatch-automation/PackingListAutoDownloadPage.vue'
@@ -136,7 +136,7 @@ const routeComponents: Partial<Record<string, Component>> = {
   ),
   'web-automation-scenario-dispatch-automation': bindRouteComponentName(
     'web-automation-scenario-dispatch-automation',
-    DispatchAutomationPage,
+    SampleAutomationPage,
   ),
   'draft-packing-compare': bindRouteComponentName('draft-packing-compare', DraftPackingComparePage),
   'tms-finance-internal-reconciliation': bindRouteComponentName(
@@ -257,7 +257,7 @@ const scenarioRoutes: RouteRecordRaw[] = [
   {
     path: '/web-automation/scenarios/dispatch-automation',
     name: 'web-automation-scenario-dispatch-automation',
-    component: DispatchAutomationPage,
+    component: SampleAutomationPage,
     meta: {
       title: '样品自动化',
     },

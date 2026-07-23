@@ -131,4 +131,6 @@ Test-Path "$target\resources\automation-apps\shipping-automation-demo\server.mjs
 - `modules/packing-list-auto-download/`：Packing List 下载，对应 `/api/run-packing-list-auto-download-file`。
 - `modules/dispatch-automation/`：Dispatch 自动化，对应 `/api/run-dispatch-automation-file`。
 
+`automation-apps/dispatch-automation/modules/sample-automation/` 是样品自动化的独立业务目录，当前以 VENT Infor Nexus 自动化为功能基线，对应 `/api/run-sample-automation-file`。前端物理副本位于 `tms-frontend/src/pages/sample-automation/`。后续样品流程微调只改这两个样品目录，不回写 VENT 的 `shipping-automation` 页面或 `shipping-automation-demo` 执行器。
+
 修改这些模块时需要同步核对前端入口、`tms-electron-app/automation-apps/registry.json`、运行记录写入、直连 fetch 白名单和模块 README。服务器 Docker Compose 发布包不包含这些桌面自动化模块，相关修复需要走 Electron/automation helper 交付链路。

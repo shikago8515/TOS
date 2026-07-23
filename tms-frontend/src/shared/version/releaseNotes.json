@@ -4,10 +4,12 @@
   "noticeId": "2026-07-20-v1.0.0-beta.3.67",
   "showPopup": false,
   "added": [
-    "Dispatch 自动化支持按 Excel PO 查询单据，并依次执行 Preview、Validate 和 Approve，输出操作结果 Excel。"
+    "Dispatch 自动化支持按 Excel PO 查询单据，并依次执行 Preview、Validate 和 Approve，输出操作结果 Excel。",
+    "样品自动化新增独立 VENT 基线页面与执行器，支持批量识别 Shipping Order PDF、人工确认三列汇总并执行 Shipping。"
   ],
   "improved": [
-    "移除 Dispatch 模块的 PDF 下载和本机保存目录设置，上传源文件与结果文件统一归档到 MinIO 供用户下载。"
+    "移除 Dispatch 模块的 PDF 下载和本机保存目录设置，上传源文件与结果文件统一归档到 MinIO 供用户下载。",
+    "样品自动化的源 PDF、确认后 Excel、批次进度和断点状态使用独立 MinIO 存储边界，并保留旧执行接口兼容。"
   ],
   "fixed": [
     "规范化 Jessca 发票号匹配"

@@ -172,14 +172,14 @@ export const webAutomationEntries: WebAutomationEntry[] = [
   {
     id: 'dispatch-automation',
     title: '样品自动化',
-    subtitle: 'Infor Nexus 样品自动化',
-    description: '独立执行 Infor Nexus 样品自动化，业务链路沿用现有 Dispatch 执行器。',
+    subtitle: 'Infor Nexus 自动化',
+    description: '独立复制 VENT 的 Infor Nexus 流程，支持 Excel 直传或多份 Shipping Order PDF 识别、确认并执行。',
     appId: 'dispatch-automation',
     executorBaseUrl: buildAutomationProxyBaseUrl('dispatch-automation'),
     localExecutorToken: 'local-dispatch-automation-3b34a1f7d8c24e2f91a66d0b5ce74f12',
     webhookUrl: 'https://network.infornexus.com',
     routePath: '/web-automation/scenarios/dispatch-automation',
-    tags: ['样品', 'InforNexus'],
+    tags: ['样品', 'Shipping', 'InforNexus'],
     status: 'online',
   },
   {

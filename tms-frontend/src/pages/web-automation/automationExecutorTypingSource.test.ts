@@ -13,7 +13,7 @@ const guardedProductionFiles = [
   './composables/useAutomationStartupProgress.ts',
   '../packing-list-auto-download/components/PackingListAutoDownloadWorkspace.vue',
   '../shipping-automation/components/ShippingAutomationWorkspace.vue',
-  '../dispatch-automation/components/DispatchAutomationWorkspace.vue',
+  '../sample-automation/components/SampleAutomationWorkspace.vue',
   '../xinlongtai-shipping-automation/components/XinlongtaiShippingAutomationWorkspace.vue',
   '../po-auto-download/components/PoAutoDownloadWorkspace.vue',
   '../tc-inv-automation/TcInvAutomationPage.vue',

@@ -498,6 +498,13 @@ export function readResponseMessage(
       return detail
     }
 
+    if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
+      const message = (detail as { message?: unknown }).message
+      if (typeof message === 'string' && message.trim()) {
+        return message.trim()
+      }
+    }
+
     if (Array.isArray(detail)) {
       const messages = detail
         .map((entry) => formatValidationDetail(entry))

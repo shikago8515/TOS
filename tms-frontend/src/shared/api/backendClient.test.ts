@@ -227,6 +227,15 @@ describe('backendClient', () => {
     ).toBe('缺少必传字段 price_files')
   })
 
+  it('reads a structured FastAPI detail message', () => {
+    expect(readResponseMessage({
+      detail: {
+        message: '部分 PDF 无法可靠识别。',
+        details: [{ fileName: 'SO 001.pdf' }],
+      },
+    })).toBe('部分 PDF 无法可靠识别。')
+  })
+
   it('turns FastAPI API 404 into an actionable backend compatibility message', () => {
     expect(
       readResponseMessage(

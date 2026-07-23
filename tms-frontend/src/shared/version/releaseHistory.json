@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "sample-automation-v1.0.0-beta.4.14-independent-vent-pdf-flow",
+    "version": "1.0.0-beta.4.14",
+    "releaseDate": "2026-07-23",
+    "category": "added",
+    "pageName": "样品自动化",
+    "pagePath": "/web-automation/scenarios/dispatch-automation",
+    "title": "样品自动化建立独立 VENT 基线与 PDF 汇总流程",
+    "description": "样品自动化改为独立前端页面和独立执行器业务目录，不再复用旧 Dispatch 页面。用户可直接上传 Excel，或批量上传 Shipping Order PDF，识别 Purchase Order、Change Equipment ID 和 No. of Carton 后人工确认，再执行 Shipping；源 PDF、确认后 Excel、批次进度和断点状态统一归档到样品自动化专用 MinIO 存储边界。"
+  },
+  {
     "recordKey": "dispatch-v1.0.0-beta.4.14-approval-workflow",
     "version": "1.0.0-beta.4.14",
     "releaseDate": "2026-07-22",

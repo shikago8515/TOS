@@ -233,18 +233,53 @@ const packingListDispatchAutomation = createPackingListDispatchAutomation({
   xlsx,
 });
 const sampleAutomation = createSampleAutomation({
-  createSamplePreviewPdfRunDirectory,
-  extractSamplePoRows,
+  addInforNexusExtensionArgs,
+  artifactsDir,
+  browserEngines,
+  buildAutomationProgress,
+  buildCartonRangeCheckForFailure,
+  buildVisibleBrowserLaunchOptions,
+  canUseInforNexusExtensionLaunch,
+  classifyPoFailureStep,
+  clickLocator,
+  collectCreateShipmentBatches,
+  collectCreateShipmentPreviewPdfDownloads,
+  collectCreateShipmentPreviewPdfFailures,
+  collectInforNexusNativeHostRegistrations,
+  config,
+  countBusinessDataEmptyResults,
+  countCreateShipmentPreviewPdfSkipped,
+  createShippingPreviewPdfRunDirectory,
+  dismissBrowserPasswordManagerPrompt,
+  ensureLoggedIn,
+  extractPoRowsFromWorkbookPayload,
+  formatShippingAutomationResultMessage,
+  hasPageLifecycleEnded,
+  inforNexusExtensionId: INFOR_NEXUS_EXTENSION_ID,
+  isClosedTargetError,
+  log,
+  mergeIgnoreDefaultArgs,
   normalizeUploadFileName,
-  persistSampleRunArtifacts,
+  normalizeRunError,
+  persistRunArtifacts,
+  prepareForNextShipmentPoIteration,
+  processCreateShipmentEquipmentId,
+  processShipmentPoRow,
   recordCompletedRun,
   registerActiveRun,
+  reopenPrintScanShipForNextCreateShipmentBatch,
   resolveCredentials,
+  resolveInforNexusBrowserProfileDir,
   resolveRunHeadless,
-  resolveSamplePreviewPdfDownloadDirectory,
-  runSampleAutomationFile,
-  shouldDownloadSamplePreviewPdf,
+  resolveShippingPreviewPdfDownloadDirectory,
+  safePageTitle,
+  safePageUrl,
+  shouldDownloadPreviewPdf,
+  showAutomationBadge,
+  summarizeCartonRangeChecks,
+  trackBrowserLifecycle,
   unregisterActiveRun: (runId) => activeRuns.delete(runId),
+  updateActiveRun,
 });
 const server = http.createServer(async (req, res) => {
   try {
@@ -3350,46 +3385,6 @@ async function ensureLoggedIn(page, credentials) {
     elapsedMs: Date.now() - startedAt,
     finalUrl: safePageUrl(page),
   });
-}
-
-async function runSampleAutomationFile(credentials, poRows, inputFileName, runId, options = {}) {
-  return runShippingWorkflow(credentials, {
-    runId,
-    poRows,
-    inputFileName,
-    fillPoNumbers: true,
-    headless: options?.headless,
-    targetPage: "shipment-scan",
-    shipmentScanAction: "assign-equipment-id",
-    automationBadgeTitle: "\u6837\u54c1\u81ea\u52a8\u5316",
-    preferDirectPreviewPdfRequest: true,
-    fillOriginDeclaration: false,
-    downloadPreviewPdf: Boolean(options?.downloadPreviewPdf),
-    previewPdfDownloadRootDirectory: options?.previewPdfDownloadRootDirectory,
-    previewPdfDownloadDirectory: options?.previewPdfDownloadDirectory,
-  });
-}
-
-function extractSamplePoRows(body) {
-  return extractPoRowsFromWorkbookPayload(body, {
-    isXinlongtaiWorkbook: false,
-  });
-}
-
-function shouldDownloadSamplePreviewPdf(body) {
-  return shouldDownloadPreviewPdf(body);
-}
-
-function resolveSamplePreviewPdfDownloadDirectory(body) {
-  return resolveShippingPreviewPdfDownloadDirectory(body, "SAMPLE");
-}
-
-function createSamplePreviewPdfRunDirectory(rootDirectory) {
-  return createShippingPreviewPdfRunDirectory(rootDirectory, "SAMPLE");
-}
-
-async function persistSampleRunArtifacts(result, poRows, runId) {
-  return persistRunArtifacts(result, poRows, runId);
 }
 
 async function dismissBrowserPasswordManagerPrompt(page) {

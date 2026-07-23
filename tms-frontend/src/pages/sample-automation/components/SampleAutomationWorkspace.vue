@@ -74,7 +74,7 @@
               <div class="sa-card__hd-ico"><AppIcon name="play-circle" /></div>
               <div class="sa-card__hd-info">
                 <strong>{{ text('登录并打开 Shipment Scan') }}</strong>
-                <small>{{ text('上传 Dispatch PO No Excel 执行批量录入') }}</small>
+                <small>{{ text('上传 Excel，或从多份 Shipping Order PDF 识别后执行') }}</small>
               </div>
               <span v-if="executorHealth?.ok" class="sa-chip sa-chip--ok">{{ text('就绪') }}</span>
               <span v-else class="sa-chip sa-chip--warn">{{ text('等待执行器') }}</span>
@@ -110,7 +110,7 @@
                       v-model.trim="previewPdfSaveDirectory"
                       class="sa-input"
                       type="text"
-                      :placeholder="text('例如：D:\\Downloads\\InforNexus\\Dispatch')"
+                      :placeholder="text('例如：D:\\Downloads\\InforNexus\\VENT')"
                       @change="persistPreviewPdfDirectory"
                     />
                   </div>
@@ -122,37 +122,115 @@
               </label>
             </div>
 
-            <!-- File Dropzone -->
+            <!-- Input source -->
             <div class="sa-card__bd">
-              <label class="sa-field"><span>{{ text('Excel 文件') }}</span></label>
-              <div class="sa-drop" :class="{ 'sa-drop--on': selectedFile, 'sa-drop--over': isDragging }"
-                @click="openFilePicker" @dragenter.prevent="handleDragEnter" @dragover.prevent="handleDragOver" @dragleave.prevent="handleDragLeave" @drop.prevent="handleDrop">
-                <input ref="fileInput" type="file" accept=".xlsx,.xls" @click.stop @change="handleFileSelect" />
-                <template v-if="selectedFile">
-                  <div class="sa-drop__ico sa-drop__ico--ok"><AppIcon name="check-circle" /></div>
-                  <div class="sa-drop__info">
-                    <b>{{ selectedFile.name }}</b>
-                    <small>{{ formatSize(selectedFile.size) }}</small>
-                  </div>
-                  <button class="sa-drop__x" @click.stop="clearFile"><AppIcon name="stop-circle" /></button>
-                </template>
-                <template v-else>
-                  <div class="sa-drop__ico sa-drop__ico--float"><AppIcon name="upload" /></div>
-                  <div class="sa-drop__info">
-                    <b>{{ text('点击或拖入 Excel 文件') }}</b>
-                    <small>{{ text('请包含 PO No 列') }}</small>
-                  </div>
-                </template>
-                <div v-if="isDragging" class="sa-drop__overlay">{{ text('释放以上传文件') }}</div>
+              <div class="sa-input-mode" role="tablist" aria-label="输入文件类型">
+                <button
+                  type="button"
+                  role="tab"
+                  :aria-selected="inputMode === 'excel'"
+                  :class="{ 'sa-input-mode__button--active': inputMode === 'excel' }"
+                  @click="setInputMode('excel')"
+                >
+                  <AppIcon name="files" />Excel 直接上传
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  :aria-selected="inputMode === 'pdf'"
+                  :class="{ 'sa-input-mode__button--active': inputMode === 'pdf' }"
+                  @click="setInputMode('pdf')"
+                >
+                  <AppIcon name="layers" />PDF 批量识别
+                </button>
               </div>
+
+              <template v-if="inputMode === 'excel'">
+                <label class="sa-field"><span>{{ text('Excel 文件') }}</span></label>
+                <div class="sa-drop" :class="{ 'sa-drop--on': selectedFile, 'sa-drop--over': isDragging }"
+                  @click="openFilePicker" @dragenter.prevent="handleDragEnter" @dragover.prevent="handleDragOver" @dragleave.prevent="handleDragLeave" @drop.prevent="handleDrop">
+                  <input ref="fileInput" type="file" accept=".xlsx,.xls" @click.stop @change="handleFileSelect" />
+                  <template v-if="selectedFile">
+                    <div class="sa-drop__ico sa-drop__ico--ok"><AppIcon name="check-circle" /></div>
+                    <div class="sa-drop__info">
+                      <b>{{ selectedFile.name }}</b>
+                      <small>{{ formatSize(selectedFile.size) }}</small>
+                    </div>
+                    <button class="sa-drop__x" @click.stop="clearFile"><AppIcon name="stop-circle" /></button>
+                  </template>
+                  <template v-else>
+                    <div class="sa-drop__ico sa-drop__ico--float"><AppIcon name="upload" /></div>
+                    <div class="sa-drop__info">
+                      <b>{{ text('点击或拖入 Excel 文件') }}</b>
+                      <small>{{ text('请包含 PO No 列') }}</small>
+                    </div>
+                  </template>
+                  <div v-if="isDragging" class="sa-drop__overlay">{{ text('释放以上传文件') }}</div>
+                </div>
+              </template>
+
+              <template v-else>
+                <label class="sa-field">
+                  <span>{{ text('Shipping Order PDF（可多选）') }}</span>
+                </label>
+                <div
+                  class="sa-drop sa-drop--pdf"
+                  :class="{ 'sa-drop--on': selectedPdfFiles.length, 'sa-drop--over': isDragging }"
+                  @click="openPdfFilePicker"
+                  @dragenter.prevent="handleDragEnter"
+                  @dragover.prevent="handleDragOver"
+                  @dragleave.prevent="handleDragLeave"
+                  @drop.prevent="handleDrop"
+                >
+                  <input ref="pdfFileInput" type="file" accept=".pdf,application/pdf" multiple @click.stop @change="handlePdfFileSelect" />
+                  <template v-if="selectedPdfFiles.length">
+                    <div class="sa-drop__ico sa-drop__ico--ok"><AppIcon name="layers" /></div>
+                    <div class="sa-drop__info">
+                      <b>已选择 {{ selectedPdfFiles.length }} 份 PDF</b>
+                      <small>{{ formatSize(selectedPdfTotalSize) }} · 顺序决定 1111、1112… 的编号顺序</small>
+                    </div>
+                    <button class="sa-drop__x" type="button" @click.stop="clearPdfFiles"><AppIcon name="stop-circle" /></button>
+                    <div class="sa-pdf-files" @click.stop>
+                      <div v-for="(pdfFile, index) in selectedPdfFiles" :key="`${pdfFile.name}-${pdfFile.lastModified}-${index}`" class="sa-pdf-file">
+                        <span class="sa-pdf-file__order">{{ index + 1 }}</span>
+                        <strong :title="pdfFile.name">{{ pdfFile.name }}</strong>
+                        <small>{{ formatSize(pdfFile.size) }}</small>
+                      </div>
+                    </div>
+                  </template>
+                  <template v-else>
+                    <div class="sa-drop__ico sa-drop__ico--float"><AppIcon name="upload" /></div>
+                    <div class="sa-drop__info">
+                      <b>{{ text('点击或拖入一份或多份 PDF') }}</b>
+                      <small>{{ text('系统只提取 Purchase Order 和 No. of Carton') }}</small>
+                    </div>
+                  </template>
+                  <div v-if="isDragging" class="sa-drop__overlay">{{ text('释放以上传 PDF') }}</div>
+                </div>
+                <div class="sa-pdf-rule">
+                  <AppIcon name="info" />
+                  <span>每个 PDF 内，箱数非空的一行开始一个新批次；后续空白行沿用该批次。</span>
+                </div>
+              </template>
             </div>
 
             <!-- Execute -->
             <div class="sa-card__ft">
-              <button class="sa-btn sa-btn--execute" :disabled="!canRunShippingAutomation" @click="runShipping">
-                <AppIcon :name="sending ? 'loader' : 'play-circle'" :class="{ 'sa-spin': sending }" />
-                {{ sending ? text('执行中...') : text('上传 Dispatch Excel 并执行自动化') }}
-              </button>
+              <template v-if="inputMode === 'excel'">
+                <button class="sa-btn sa-btn--execute" :disabled="!canRunShippingAutomation" @click="runShipping">
+                  <AppIcon :name="sending ? 'loader' : 'play-circle'" :class="{ 'sa-spin': sending }" />
+                  {{ sending ? text('执行中...') : text('上传万代 Excel 并执行 Shipping') }}
+                </button>
+              </template>
+              <template v-else>
+                <button class="sa-btn sa-btn--execute" :disabled="!canExtractPdfSummary" @click="extractPdfSummaryForReview">
+                  <AppIcon :name="pdfExtracting ? 'loader' : 'file-search'" :class="{ 'sa-spin': pdfExtracting }" />
+                  {{ pdfExtracting ? `正在识别 PDF ${pdfUploadProgress}%` : pdfSummaryRows.length ? '重新识别并预览' : '识别 PDF 并预览' }}
+                </button>
+                <button v-if="pdfSummaryRows.length" class="sa-btn sa-btn--review" type="button" :disabled="sending" @click="pdfReviewOpen = true">
+                  <AppIcon name="grid" />查看上次识别结果（{{ pdfSummaryRows.length }} 行 / {{ pdfBatchCount }} 批）
+                </button>
+              </template>
             </div>
 
             <!-- Inline Status -->
@@ -163,14 +241,17 @@
             </transition>
 
             <!-- Artifact Downloads -->
-            <div v-if="shippingArtifactLinks?.resultExcelUrl" class="sa-card__ft sa-artifacts">
-              <button class="sa-btn sa-btn--pri" @click="downloadShippingArtifact(shippingArtifactLinks.resultExcelUrl, 'dispatch-last-result.xlsx')">
+            <div v-if="shippingArtifactLinks?.resultExcelUrl || confirmedPdfWorkbookDownloadPath" class="sa-card__ft sa-artifacts">
+              <button v-if="confirmedPdfWorkbookDownloadPath" class="sa-btn sa-btn--pri" @click="downloadConfirmedPdfWorkbook">
+                <AppIcon name="download" />PDF 汇总 Excel
+              </button>
+              <button v-if="shippingArtifactLinks?.resultExcelUrl" class="sa-btn sa-btn--pri" @click="downloadShippingArtifact(shippingArtifactLinks.resultExcelUrl, 'shipping-last-result.xlsx')">
                 <AppIcon name="download" />{{ text('结果 Excel') }}
               </button>
-              <button v-if="shippingArtifactLinks.failedPoExcelUrl && shippingArtifactLinks.failedRowCount > 0" class="sa-btn" @click="downloadShippingArtifact(shippingArtifactLinks.failedPoExcelUrl, 'dispatch-last-failed-po-rows.xlsx')">
+              <button v-if="shippingArtifactLinks?.failedPoExcelUrl && shippingArtifactLinks.failedRowCount > 0" class="sa-btn" @click="downloadShippingArtifact(shippingArtifactLinks.failedPoExcelUrl, 'shipping-last-failed-po-rows.xlsx')">
                 <AppIcon name="download" />{{ text('失败明细') }}
               </button>
-              <button v-if="shippingArtifactLinks.cartonRangeCheckExcelUrl" class="sa-btn" @click="downloadShippingArtifact(shippingArtifactLinks.cartonRangeCheckExcelUrl, 'dispatch-last-carton-range-check.xlsx')">
+              <button v-if="shippingArtifactLinks?.cartonRangeCheckExcelUrl" class="sa-btn" @click="downloadShippingArtifact(shippingArtifactLinks.cartonRangeCheckExcelUrl, 'shipping-last-carton-range-check.xlsx')">
                 <AppIcon name="download" />{{ text('箱数校验') }}
               </button>
             </div>
@@ -271,6 +352,16 @@
       </div>
     </template>
 
+    <SamplePdfReviewDialog
+      :open="pdfReviewOpen"
+      :rows="pdfSummaryRows"
+      :sources="pdfSummarySources"
+      :busy="pdfConfirming || sending"
+      :busy-label="pdfConfirming ? '正在生成并存档 Excel...' : '正在执行自动化...'"
+      @close="pdfReviewOpen = false"
+      @confirm="runConfirmedPdfSummary"
+    />
+
     <!-- Health Log Drawer Overlay -->
     <transition name="sa-drawer-fade">
       <div v-if="isHealthLogOpen" class="sa-drawer-overlay" @click="isHealthLogOpen = false" />
@@ -309,6 +400,17 @@ import { showAppAlert } from '../../../shared/ui/appAlert'
 import AutomationStartupProgress from '../../web-automation/components/AutomationStartupProgress.vue'
 import AutomationAccountProfileManager from '../../web-automation/components/AutomationAccountProfileManager.vue'
 import AutomationRunHistoryPanel from '../../web-automation/components/AutomationRunHistoryPanel.vue'
+import SamplePdfReviewDialog from './SamplePdfReviewDialog.vue'
+import {
+  confirmSampleAutomationPdfSummary,
+  downloadSampleAutomationPdfWorkbook,
+  extractSampleAutomationPdfs,
+  interruptSampleAutomationPdfBatch,
+  recalculateSamplePdfRows,
+  type SamplePdfConfirmResponse,
+  type SamplePdfSourceSummary,
+  type SamplePdfSummaryRow,
+} from '../sampleAutomationPdfApi'
 import type { AutomationAppInfo } from '../../../types/electronApi'
 import type { AutomationRunFileInput, AutomationRunRecord, AutomationTemplate, LocalExecutorHealth } from '../../web-automation/webAutomationApi'
 import {
@@ -317,6 +419,7 @@ import {
   findLocalExecutorActiveRun,
   getAutomationExecutorStatusMessage,
   getAutomationHelperUpdateMessage,
+  getLocalAutomationBackendBaseUrl,
   hasElectronAutomationSupport, isLocalExecutorBusy, launchAutomationConsole, openAutomationHelperDownload,
   primeLocalAutomationLauncherBoot, probeLocalAutomationLauncherHealthPayload, probeLocalExecutorHealth,
   recordWebAutomationEvent, stopAutomationConsole,
@@ -336,8 +439,8 @@ import { formatAutomationExecutorMessage, shouldShowAutomationErrorDialog, showA
 import { DEFAULT_INFOR_NEXUS_USERNAME, normalizeInforNexusUsername } from '../../web-automation/webAutomationCredentials'
 import { getAutomationAppStatusLabel, getWebAutomationEntry, type WebAutomationEntry, type WebAutomationNoticeTone } from '../../web-automation/webAutomationModel'
 
-const DISPATCH_ENTRY_ID = 'dispatch-automation'
-const PREVIEW_PDF_DIR_STORAGE_KEY = 'tos-dispatch-preview-pdf-directory'
+const SAMPLE_ENTRY_ID = 'dispatch-automation'
+const PREVIEW_PDF_DIR_STORAGE_KEY = 'tos-sample-preview-pdf-directory'
 
 type CredentialProfileRef = {
   refresh: (accountKey?: string) => Promise<void>
@@ -346,6 +449,7 @@ type CredentialProfileRef = {
 type CredentialProfileState = { hasStoredCredentials: boolean; username: string; accountKey: string }
 type CredentialNotice = { tone: WebAutomationNoticeTone; message: string }
 type StartupStage = 'idle' | 'launcher' | 'launch' | 'health' | 'business' | 'run' | 'done'
+type SampleInputMode = 'excel' | 'pdf'
 type AutomationStartupProgressStep = { key: string; label: string }
 type PreviewPdfResultStatus = 'success' | 'failed' | 'skipped'
 type PreviewPdfResultItem = {
@@ -362,7 +466,7 @@ type PreviewPdfResultItem = {
 type PreviewPdfResultSummary = { total: number; success: number; failed: number; skipped: number }
 
 const router = useRouter(); const { text } = useAppLanguage()
-const entry = getWebAutomationEntry(DISPATCH_ENTRY_ID)
+const entry = getWebAutomationEntry(SAMPLE_ENTRY_ID)
 const electronSupported = hasElectronAutomationSupport()
 
 const activeApp = ref<AutomationAppInfo | null>(null)
@@ -373,8 +477,18 @@ const templateLoading = ref(false); const sending = ref(false); const restoredAc
 const directorySelecting = ref(false)
 const message = ref(''); const messageTone = ref<WebAutomationNoticeTone>('info')
 const isHealthLogOpen = ref(false)
-const isDragging = ref(false); const dragDepth = ref(0); const fileInput = ref<HTMLInputElement | null>(null)
+const isDragging = ref(false); const dragDepth = ref(0); const fileInput = ref<HTMLInputElement | null>(null); const pdfFileInput = ref<HTMLInputElement | null>(null)
+const inputMode = ref<SampleInputMode>('excel')
 const selectedFile = ref<File | null>(null)
+const selectedPdfFiles = ref<File[]>([])
+const pdfExtracting = ref(false)
+const pdfConfirming = ref(false)
+const pdfUploadProgress = ref(0)
+const pdfReviewOpen = ref(false)
+const pdfSummaryRows = ref<SamplePdfSummaryRow[]>([])
+const pdfSummarySources = ref<SamplePdfSourceSummary[]>([])
+const confirmedPdfWorkbookDownloadPath = ref('')
+const confirmedPdfWorkbookName = ref('')
 const shippingUsername = ref(DEFAULT_INFOR_NEXUS_USERNAME); const shippingPassword = ref('')
 const selectedCredentialKey = ref('default')
 const hasStoredCredentials = ref(false)
@@ -406,7 +520,7 @@ const steps = [
   { title: '输入账号密码', desc: '使用 Infor Nexus 登录账号密码。' },
   { title: '启动本地执行器', desc: '网页端和 EXE 同套启动器。' },
   { title: '打开 Shipment Scan', desc: '进入 Applications > Print-Scan-Ship > Shipment Scan。' },
-  { title: '上传 Excel 执行', desc: '上传 Dispatch PO No Excel 执行批量录入。' },
+  { title: '确认输入并执行', desc: 'Excel 可直接执行；PDF 先识别、人工确认，再生成三列 Excel。' },
 ]
 
 const healthRaw = computed(() => executorHealth.value ? JSON.stringify(executorHealth.value, null, 2) : '{}')
@@ -420,11 +534,14 @@ const canStopActiveApp = computed(() => Boolean(activeApp.value?.running || exec
 const showLocalHelperPrompt = computed(() => !electronSupported && !launcherReachable.value)
 const primaryTemplate = computed(() => automationTemplates.value[0] || null)
 const templateButtonLabel = computed(() => { if (templateLoading.value) return text('模板加载中...'); return primaryTemplate.value ? text('下载 Excel 模板') : text('暂无模板') })
-const shippingExecutorRunUrl = computed(() => { const b = String(entry?.executorBaseUrl || '').replace(/\/+$/, ''); return b ? `${b}/api/run-dispatch-automation-file` : '' })
+const shippingExecutorRunUrl = computed(() => { const b = String(entry?.executorBaseUrl || '').replace(/\/+$/, ''); return b ? `${b}/api/run-sample-automation-file` : '' })
 const previewPdfDirectorySelectUrl = computed(() => { const b = String(entry?.executorBaseUrl || '').replace(/\/+$/, ''); return b ? `${b}/api/select-shipping-pdf-directory` : '' })
 const canSelectPreviewPdfDirectory = computed(() => Boolean(window.electronAPI?.selectDirectory || previewPdfDirectorySelectUrl.value))
 const executorSupportsPreviewPdfDirectoryPicker = computed(() => Boolean(window.electronAPI?.selectDirectory || executorHealth.value?.capabilities?.shippingPreviewPdfDirectoryPicker))
 const canRunShippingAutomation = computed(() => !sending.value)
+const canExtractPdfSummary = computed(() => selectedPdfFiles.value.length > 0 && !pdfExtracting.value && !pdfConfirming.value && !sending.value)
+const selectedPdfTotalSize = computed(() => selectedPdfFiles.value.reduce((total, file) => total + file.size, 0))
+const pdfBatchCount = computed(() => new Set(pdfSummaryRows.value.map((row) => row.changeEquipmentId).filter(Boolean)).size)
 const messageIconName = computed(() => { if (messageTone.value === 'success') return 'check-circle'; if (messageTone.value === 'error') return 'alert-circle'; if (messageTone.value === 'warning') return 'info'; return 'activity' })
 const activeShippingRun = computed(() => findShippingActiveRun(executorHealth.value))
 const previewPdfResultSummary = computed(() => summarizePreviewPdfResults(previewPdfResults.value))
@@ -540,7 +657,7 @@ function stopStartupProgressTimer(): void {
 }
 
 async function initializeScenario(): Promise<void> {
-  statusLabel.value = '待命'; statusText.value = '等待上传 Dispatch Excel 并执行自动化。'
+  statusLabel.value = '待命'; statusText.value = '等待上传万代 Excel 并执行 Shipping。'
   restorePreviewPdfDirectory()
   await refreshAutomationTemplates(); await refreshCredentialProfile(); await refreshExecutorState(true)
   if (electronSupported && activeApp.value?.available && !isLocalExecutorBusy(executorHealth.value)) await startActiveApp(true)
@@ -605,7 +722,7 @@ function syncActiveRunViewFromHealth(): void {
     lastResult.value = null
     statusLabel.value = '执行中'
     const inputFileName = String(activeRun.inputFileName || '').trim()
-    statusText.value = inputFileName ? `执行器仍在处理 ${inputFileName}，请勿重复启动。` : text('样品自动化仍在后台运行，请勿重复启动。')
+    statusText.value = inputFileName ? `执行器仍在处理 ${inputFileName}，请勿重复启动。` : text('万代 Shipping 自动化仍在后台运行，请勿重复启动。')
     startActiveRunStatePolling()
     return
   }
@@ -616,7 +733,7 @@ function syncActiveRunViewFromHealth(): void {
 }
 
 function findShippingActiveRun(health: LocalExecutorHealth | null | undefined): LocalExecutorRun | null {
-  return findLocalExecutorActiveRun(health, (run) => String(run.action || '').trim() === 'run-dispatch-automation-file')
+  return findLocalExecutorActiveRun(health, (run) => String(run.action || '').trim() === 'run-sample-automation-file')
 }
 
 function startActiveRunStatePolling(): void {
@@ -692,7 +809,7 @@ async function selectPreviewPdfDirectory(): Promise<void> {
   if (window.electronAPI?.selectDirectory) {
     try {
       const result = await window.electronAPI.selectDirectory({
-        title: text('选择 Dispatch Preview PDF 保存目录'),
+        title: text('选择 VENT Preview PDF 保存目录'),
         defaultPath: previewPdfSaveDirectory.value.trim() || undefined,
       })
       if (!result.success) {
@@ -734,7 +851,7 @@ async function selectPreviewPdfDirectory(): Promise<void> {
 
   try {
     messageTone.value = 'info'
-    message.value = text('正在打开 Dispatch Preview PDF 保存目录选择器，请留意系统弹窗。')
+    message.value = text('正在打开 VENT Preview PDF 保存目录选择器，请留意系统弹窗。')
     const response = await fetch(previewPdfDirectorySelectUrl.value, {
       method: 'POST',
       headers: {
@@ -750,7 +867,7 @@ async function selectPreviewPdfDirectory(): Promise<void> {
     const result = safeParseExecutorJson(raw)
     if (response.status === 404) {
       messageTone.value = 'warning'
-      message.value = text('本机自动化助手缺少 Dispatch 目录选择接口，请同步最新自动化模块后重试，或手动填写完整本机路径。')
+      message.value = text('本机自动化助手缺少 VENT 目录选择接口，请同步最新自动化模块后重试，或手动填写完整本机路径。')
       return
     }
     if (result?.canceled) {
@@ -804,16 +921,58 @@ async function stopActiveApp(): Promise<void> {
   } catch (e) { messageTone.value = 'error'; message.value = readErrorMessage(e, text('停止失败')) }
 }
 
+function setInputMode(mode: SampleInputMode): void { inputMode.value = mode; resetDragging(); message.value = '' }
 function handleFileSelect(e: Event): void { const f = getExcelFile((e.target as HTMLInputElement).files); if (f) setSelectedFile(f) }
+function handlePdfFileSelect(e: Event): void { setSelectedPdfFiles(getPdfFiles((e.target as HTMLInputElement).files)) }
 function handleDragEnter(e: DragEvent): void { if (!hasDraggedFiles(e) || isInternalDragMove(e)) return; dragDepth.value += 1; isDragging.value = true }
 function handleDragOver(e: DragEvent): void { if (!hasDraggedFiles(e)) return; if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; isDragging.value = true }
 function handleDragLeave(e: DragEvent): void { if (isInternalDragMove(e)) return; dragDepth.value = Math.max(0, dragDepth.value - 1); if (dragDepth.value === 0) isDragging.value = false }
-function handleDrop(e: DragEvent): void { resetDragging(); const f = getExcelFile(e.dataTransfer?.files); if (f) setSelectedFile(f) }
+function handleDrop(e: DragEvent): void {
+  resetDragging()
+  if (inputMode.value === 'pdf') { setSelectedPdfFiles(getPdfFiles(e.dataTransfer?.files)); return }
+  const f = getExcelFile(e.dataTransfer?.files)
+  if (f) setSelectedFile(f)
+}
 function openFilePicker(): void { fileInput.value?.click() }
+function openPdfFilePicker(): void { pdfFileInput.value?.click() }
 function clearFile(): void { selectedFile.value = null; resetDragging(); if (fileInput.value) fileInput.value.value = '' }
+function clearPdfFiles(): void {
+  selectedPdfFiles.value = []
+  pdfSummaryRows.value = []
+  pdfSummarySources.value = []
+  pdfReviewOpen.value = false
+  resetDragging()
+  if (pdfFileInput.value) pdfFileInput.value.value = ''
+}
 function setSelectedFile(file: File): void { if (!isExcelFile(file)) { messageTone.value = 'warning'; message.value = text('请上传 .xlsx 或 .xls 文件。'); return }; selectedFile.value = file; message.value = '' }
+function setSelectedPdfFiles(files: File[]): void {
+  if (!files.length) return
+  selectedPdfFiles.value = files
+  pdfSummaryRows.value = []
+  pdfSummarySources.value = []
+  pdfReviewOpen.value = false
+  confirmedPdfWorkbookDownloadPath.value = ''
+  confirmedPdfWorkbookName.value = ''
+  message.value = ''
+  if (pdfFileInput.value) pdfFileInput.value.value = ''
+}
 function getExcelFile(files: FileList | null | undefined): File | null { const list = files ? Array.from(files) : []; const f = list.find(isExcelFile) || null; if (!f && list.length > 0) { messageTone.value = 'warning'; message.value = text('请上传 .xlsx 或 .xls 文件。') }; return f }
+function getPdfFiles(files: FileList | null | undefined): File[] {
+  const list = files ? Array.from(files) : []
+  const pdfs = list.filter(isPdfFile)
+  if (list.length > 0 && pdfs.length !== list.length) {
+    messageTone.value = 'warning'
+    message.value = text('只支持 PDF；已忽略其他文件。')
+  }
+  if (pdfs.length > 100) {
+    messageTone.value = 'warning'
+    message.value = text('单次最多选择 100 份 PDF。')
+    return []
+  }
+  return pdfs
+}
 function isExcelFile(file: File): boolean { return /\.(xlsx|xls)$/i.test(file.name) }
+function isPdfFile(file: File): boolean { return /\.pdf$/i.test(file.name) }
 function hasDraggedFiles(e: DragEvent): boolean { return Array.from(e.dataTransfer?.types || []).includes('Files') }
 function isInternalDragMove(e: DragEvent): boolean { const current = e.currentTarget; const related = e.relatedTarget; return current instanceof Node && related instanceof Node && current.contains(related) }
 function resetDragging(): void { dragDepth.value = 0; isDragging.value = false }
@@ -831,16 +990,16 @@ async function resolveRunCredentialsPayload(): Promise<Record<string, string>> {
 }
 
 function readErrorMessage(e: unknown, fb: string): string { return e instanceof Error && e.message ? e.message : fb }
-async function createBackendRunRecord(f: File): Promise<AutomationRunRecord | null> { if (!entry) return null; return createAutomationRunRecord(entry.id, f, entry.title) }
-async function finishBackendRunRecord(r: AutomationRunRecord | null, ok: boolean, msg: string, p: ExecutorResponsePayload | null): Promise<void> { if (!r?.runId) return; await finishAutomationRunRecord(r.runId, ok ? 'success' : 'failed', msg || (ok ? 'completed' : 'failed'), p, collectResultFiles(p)) }
+async function createBackendRunRecord(f: File | null, backendBaseUrl = ''): Promise<AutomationRunRecord | null> { if (!entry) return null; return createAutomationRunRecord(entry.id, f, entry.title, { backendBaseUrl }) }
+async function finishBackendRunRecord(r: AutomationRunRecord | null, ok: boolean, msg: string, p: ExecutorResponsePayload | null, backendBaseUrl = ''): Promise<void> { if (!r?.runId) return; await finishAutomationRunRecord(r.runId, ok ? 'success' : 'failed', msg || (ok ? 'completed' : 'failed'), p, collectResultFiles(p), { backendBaseUrl }) }
 function collectResultFiles(p: ExecutorResponsePayload | null): AutomationRunFileInput[] {
   const u = getExecutorArtifactDownloadUrls(p); if (!u) return []
   return [
-    bfi(u.resultExcelUrl, 'result_excel', 'dispatch-last-result.xlsx'),
-    bfi(u.resultJsonUrl, 'result_json', 'dispatch-last-result.json'),
-    bfi(u.failedPoExcelUrl, 'failed_rows_excel', 'dispatch-last-failed-po-rows.xlsx'),
-    bfi(u.failedPoJsonUrl, 'failed_rows_json', 'dispatch-last-failed-po-rows.json'),
-    bfi(u.cartonRangeCheckExcelUrl || u.latestCartonRangeCheckExcelUrl, 'carton_range_check_excel', 'dispatch-last-carton-range-check.xlsx'),
+    bfi(u.resultExcelUrl, 'result_excel', 'shipping-last-result.xlsx'),
+    bfi(u.resultJsonUrl, 'result_json', 'shipping-last-result.json'),
+    bfi(u.failedPoExcelUrl, 'failed_rows_excel', 'shipping-last-failed-po-rows.xlsx'),
+    bfi(u.failedPoJsonUrl, 'failed_rows_json', 'shipping-last-failed-po-rows.json'),
+    bfi(u.cartonRangeCheckExcelUrl || u.latestCartonRangeCheckExcelUrl, 'carton_range_check_excel', 'shipping-last-carton-range-check.xlsx'),
     ...collectPreviewPdfArchiveFiles(p),
   ].filter((x): x is AutomationRunFileInput => Boolean(x))
 }
@@ -1050,15 +1209,232 @@ function showRunRequirementDialog(rawMessage: string): false {
   return false
 }
 
-function validateShippingInputs(): boolean {
+async function extractPdfSummaryForReview(): Promise<void> {
+  if (pdfExtracting.value || pdfConfirming.value || sending.value) return
+  if (!selectedPdfFiles.value.length) { showRunRequirementDialog('请先选择至少一份 Shipping Order PDF。'); return }
+  pdfExtracting.value = true
+  pdfUploadProgress.value = 0
+  statusLabel.value = '识别中'
+  statusText.value = `正在识别 ${selectedPdfFiles.value.length} 份 PDF...`
+  lastResult.value = null
+  message.value = ''
+  try {
+    const result = await extractSampleAutomationPdfs(selectedPdfFiles.value, (percentage) => {
+      pdfUploadProgress.value = percentage
+    })
+    pdfSummaryRows.value = recalculateSamplePdfRows(result.rows)
+    pdfSummarySources.value = result.sources
+    pdfReviewOpen.value = true
+    statusLabel.value = '待确认'
+    statusText.value = `已识别 ${result.summary.rowCount} 行，共 ${result.summary.batchCount} 个批次。请在弹窗中核对。`
+    lastResult.value = { ok: true, message: statusText.value }
+    messageTone.value = result.summary.needsReviewCount > 0 ? 'warning' : 'success'
+    message.value = result.summary.needsReviewCount > 0
+      ? text(`已识别完成，有 ${result.summary.needsReviewCount} 行需要核对。`)
+      : text('PDF 识别完成，请核对后确认执行。')
+  } catch (error) {
+    const errorMessage = readErrorMessage(error, 'PDF 识别失败。')
+    statusLabel.value = '识别失败'
+    statusText.value = errorMessage
+    lastResult.value = { ok: false, message: errorMessage }
+    messageTone.value = 'error'
+    message.value = errorMessage
+    void showAppAlert(errorMessage, { tone: 'error' })
+  } finally {
+    pdfExtracting.value = false
+    pdfUploadProgress.value = 0
+  }
+}
+
+function validateSharedShippingInputs(): boolean {
   if (!entry) return showRunRequirementDialog('当前入口不存在，请返回 Eric - Infornexus 页面重新进入。')
-  if (!selectedFile.value) return showRunRequirementDialog('请先上传 Excel 文件，文件需包含 PO No 列。')
   if (!previewPdfSaveDirectory.value.trim()) return showRunRequirementDialog('请先选择或填写 Preview PDF 保存目录。')
   const username = formatInforNexusUserIdForDisplay(shippingUsername.value)
   const password = shippingPassword.value.trim()
   if (password && !username) return showRunRequirementDialog('请先填写 User ID。')
   if (!password && !hasStoredCredentials.value) return showRunRequirementDialog('请先填写并保存 Infor Nexus 登录账号密码。')
   return true
+}
+
+function validateShippingInputs(): boolean {
+  if (!selectedFile.value) return showRunRequirementDialog('请先上传 Excel 文件，文件需包含 PO No 列。')
+  return validateSharedShippingInputs()
+}
+
+function validatePdfShippingInputs(rows: SamplePdfSummaryRow[]): boolean {
+  if (!selectedPdfFiles.value.length) return showRunRequirementDialog('请先选择至少一份 Shipping Order PDF。')
+  if (!rows.length) return showRunRequirementDialog('请先识别 PDF 并核对汇总结果。')
+  if (rows.some((row) => row.issues.some((issueItem) => issueItem.severity === 'error'))) {
+    return showRunRequirementDialog('识别结果仍有格式错误，请先在弹窗中修正。')
+  }
+  return validateSharedShippingInputs()
+}
+
+async function runConfirmedPdfSummary(editedRows: SamplePdfSummaryRow[]): Promise<void> {
+  if (pdfConfirming.value || sending.value) return
+  const rows = recalculateSamplePdfRows(editedRows)
+  pdfSummaryRows.value = rows
+  if (!validatePdfShippingInputs(rows)) return
+  const currentEntry = entry
+  if (!currentEntry) return
+
+  let credentials: Record<string, string>
+  try {
+    credentials = await resolveRunCredentialsPayload()
+  } catch (error) {
+    showRunRequirementDialog(readErrorMessage(error, '请先保存 Infor Nexus 登录账号密码。'))
+    return
+  }
+  if (!(await ensureReady())) { setNotReady(); void showAppAlert(statusText.value, { tone: 'warning' }); return }
+
+  persistPreviewPdfDirectory()
+  pdfConfirming.value = true
+  sending.value = true
+  beginStartupProgress('business')
+  startActiveRunStatePolling()
+  statusLabel.value = '存档中'
+  statusText.value = '正在生成三列 Excel，并存档源 PDF...'
+  lastResult.value = null
+  shippingArtifactLinks.value = null
+  previewPdfSavedPaths.value = []
+  previewPdfResults.value = []
+  previewPdfResultMessage.value = ''
+  lastRawResponse.value = ''
+  message.value = ''
+
+  let backendBaseUrl = ''
+  let runRecord: AutomationRunRecord | null = null
+  let confirmed: SamplePdfConfirmResponse | null = null
+  let executorResponseReceived = false
+  let runRecordFinished = false
+  try {
+    backendBaseUrl = await getLocalAutomationBackendBaseUrl('/api/automation/dispatch-automation/pdf-summary/confirm')
+    runRecord = await createBackendRunRecord(null, backendBaseUrl)
+    confirmed = await confirmSampleAutomationPdfSummary({
+      files: selectedPdfFiles.value,
+      rows,
+      runId: runRecord?.runId,
+      batchName: selectedPdfFiles.value.length === 1
+        ? selectedPdfFiles.value[0]?.name
+        : `${selectedPdfFiles.value.length} PDFs - ${new Date().toLocaleString('zh-CN')}`,
+      onProgress: (percentage) => { pdfUploadProgress.value = percentage },
+    })
+    pdfSummaryRows.value = recalculateSamplePdfRows(confirmed.rows)
+    confirmedPdfWorkbookDownloadPath.value = confirmed.downloadPath
+    confirmedPdfWorkbookName.value = confirmed.fileName
+    pdfConfirming.value = false
+    pdfReviewOpen.value = false
+    statusLabel.value = '执行中'
+    statusText.value = `三列 Excel 已存档，正在执行 ${confirmed.rowCount} 行 / ${confirmed.batchCount} 批...`
+
+    const response = await fetch(shippingExecutorRunUrl.value, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Executor-Token': currentEntry.localExecutorToken,
+      },
+      body: JSON.stringify({
+        fileName: confirmed.fileName,
+        fileBase64: confirmed.fileBase64,
+        token: currentEntry.localExecutorToken,
+        headless: !showBrowserView.value,
+        ...credentials,
+        automationId: currentEntry.id,
+        inputMode: 'pdf-summary',
+        shipmentScanAction: 'assign-equipment-id',
+        downloadPreviewPdf: true,
+        previewPdfDownloadDirectory: previewPdfSaveDirectory.value.trim(),
+        checkpointEnabled: true,
+        backendBaseUrl,
+        backendRunId: runRecord?.runId || '',
+        batchId: confirmed.batch.batchId,
+        attemptId: confirmed.attempt.attemptId,
+        resumeMode: 'new',
+      }),
+    })
+    executorResponseReceived = true
+    const raw = await response.text()
+    lastRawResponse.value = raw
+    const payload = safeParseExecutorJson(raw)
+    const executorMessage = readExecutorResponseText(payload)
+    updateShippingArtifactLinks(payload)
+    previewPdfSavedPaths.value = collectPreviewPdfSavedPaths(payload)
+    previewPdfResults.value = collectPreviewPdfResults(payload)
+    previewPdfResultMessage.value = buildPreviewPdfResultMessage(payload, previewPdfResults.value)
+    await finishBackendRunRecord(runRecord, response.ok && Boolean(payload?.ok), executorMessage, payload, backendBaseUrl)
+    runRecordFinished = true
+
+    if (!response.ok) {
+      const failureMessage = buildExecutorResponseMessage(response, raw, payload)
+      if (shouldShowAutomationErrorDialog(executorMessage || failureMessage)) showAutomationErrorDialog(failureMessage)
+      statusLabel.value = '失败'
+      statusText.value = failureMessage
+      lastResult.value = { ok: false, message: failureMessage }
+      messageTone.value = 'error'
+      message.value = failureMessage
+      return
+    }
+    if (!payload) throw new Error('无法解析响应。')
+    if (payload.ok && payload.shipmentScanOpened) {
+      const pdfResultSummary = previewPdfResultSummary.value
+      const previewText = formatPreviewPdfRunStatus(pdfResultSummary)
+      statusText.value = `已完成 ${payload.completedPoCount ?? 0}/${payload.totalPoCount ?? '?'} 个 PO，共 ${confirmed.batchCount} 批。${previewText}`
+      if (pdfResultSummary.failed > 0) {
+        statusLabel.value = '未完成'
+        lastResult.value = { ok: false, message: statusText.value }
+        messageTone.value = 'warning'
+        message.value = text('Shipping 已完成，但 Preview PDF 下载有失败。')
+        return
+      }
+      statusLabel.value = '成功'
+      lastResult.value = { ok: true, message: executorMessage || undefined }
+      messageTone.value = 'success'
+      message.value = text('PDF 汇总已存档，自动化执行完成。')
+      return
+    }
+    statusLabel.value = '未完成'
+    statusText.value = executorMessage || '未确认完成。'
+    lastResult.value = { ok: false, message: executorMessage || undefined }
+    messageTone.value = 'warning'
+    message.value = text('已触发，结果未确认。')
+  } catch (error) {
+    const errorMessage = formatAutomationExecutorMessage(readErrorMessage(error, '网络错误'), 'PDF 汇总或自动化执行异常。')
+    if (confirmed && !executorResponseReceived) {
+      await interruptSampleAutomationPdfBatch({
+        batchId: confirmed.batch.batchId,
+        runId: runRecord?.runId,
+        attemptId: confirmed.attempt.attemptId,
+        message: errorMessage,
+      }).catch(() => null)
+    }
+    if (runRecord && !runRecordFinished) {
+      await finishBackendRunRecord(runRecord, false, errorMessage, null, backendBaseUrl).catch(() => {})
+    }
+    statusLabel.value = '异常'
+    statusText.value = errorMessage
+    lastResult.value = { ok: false, message: errorMessage }
+    messageTone.value = 'error'
+    message.value = errorMessage
+  } finally {
+    pdfConfirming.value = false
+    pdfUploadProgress.value = 0
+    sending.value = false
+    await refreshExecutorState(true).catch(() => {})
+  }
+}
+
+async function downloadConfirmedPdfWorkbook(): Promise<void> {
+  if (!confirmedPdfWorkbookDownloadPath.value) return
+  try {
+    await downloadSampleAutomationPdfWorkbook(
+      confirmedPdfWorkbookDownloadPath.value,
+      confirmedPdfWorkbookName.value,
+    )
+  } catch (error) {
+    const errorMessage = readErrorMessage(error, 'PDF 汇总 Excel 下载失败。')
+    messageTone.value = 'error'
+    message.value = errorMessage
+  }
 }
 
 async function runShipping(): Promise<void> {
@@ -1084,7 +1460,7 @@ async function runShipping(): Promise<void> {
         statusLabel.value = '未完成'
         lastResult.value = { ok: false, message: statusText.value }
         messageTone.value = 'warning'
-        message.value = text('样品自动化已完成，但 Preview PDF 下载有失败。')
+        message.value = text('Shipping 已完成，但 Preview PDF 下载有失败。')
         return
       }
       statusLabel.value = '成功'; lastResult.value = { ok: true, message: executorMessage || undefined }; messageTone.value = 'success'; message.value = text('执行完成。'); return
@@ -1259,6 +1635,40 @@ function goBack(): void { if (window.history.length > 1) router.back(); else voi
   > span { font-size: 11px; font-weight: 600; color: var(--ink); }
 }
 
+.sa-input-mode {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid #dbe6f0;
+  border-radius: 11px;
+  background: #f1f5f9;
+
+  button {
+    height: 34px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: #64748b;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background .18s ease, color .18s ease, box-shadow .18s ease;
+
+    :deep(.app-icon) { font-size: 13px; }
+  }
+
+  .sa-input-mode__button--active {
+    background: #fff;
+    color: #0369a1;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, .08);
+  }
+}
+
 .sa-path {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -1361,6 +1771,79 @@ function goBack(): void { if (window.history.length > 1) router.back(); else voi
     font-size: 13px;
     color: var(--a);
   }
+}
+
+.sa-drop--pdf {
+  min-height: 118px;
+
+  &.sa-drop--on {
+    padding-bottom: 12px;
+    border-color: #7dd3fc;
+    background: #f0f9ff;
+  }
+}
+
+.sa-pdf-files {
+  width: min(620px, 100%);
+  max-height: 132px;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  margin-top: 4px;
+  padding: 6px;
+  border: 1px solid #dbeafe;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, .82);
+}
+
+.sa-pdf-file {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 7px;
+  border-radius: 7px;
+  background: #f8fbff;
+  text-align: left;
+
+  strong {
+    overflow: hidden;
+    color: #334155;
+    font-size: 10px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  small { color: #94a3b8; font-size: 9px; white-space: nowrap; }
+}
+
+.sa-pdf-file__order {
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  background: #e0f2fe;
+  color: #0369a1;
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 9px;
+  font-weight: 800;
+}
+
+.sa-pdf-rule {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px dashed #a7f3d0;
+  border-radius: 9px;
+  background: #f0fdf4;
+  color: #047857;
+  font-size: 10px;
+
+  :deep(.app-icon) { flex-shrink: 0; font-size: 12px; }
 }
 
 .sa-pdf-results__head {
@@ -1542,6 +2025,12 @@ function goBack(): void { if (window.history.length > 1) router.back(); else voi
     :deep(.app-icon) { font-size: 14px; }
     &:hover:not(:disabled) { background: linear-gradient(135deg, var(--a), var(--ag)); filter: brightness(1.06); box-shadow: 0 5px 20px rgba(14,165,233,.35); }
   }
+  &--review {
+    width: 100%;
+    border-color: #bae6fd;
+    background: #f0f9ff;
+    color: #0369a1;
+  }
 }
 
 /* ═══ CHIPS ═══ */
@@ -1583,7 +2072,7 @@ function goBack(): void { if (window.history.length > 1) router.back(); else voi
 
 /* ═══ RESPONSIVE ═══ */
 @media (max-width: 1200px) { .sa-body { grid-template-columns: 1fr 220px; } }
-@media (max-width: 960px) { .sa-body { grid-template-columns: 1fr; } .sa-dock { flex-direction: row; } .sa-dock-card { flex: 1; &--flex { flex: 1; } } }
+@media (max-width: 960px) { .sa-body { grid-template-columns: 1fr; } .sa-dock { flex-direction: row; } .sa-dock-card { flex: 1; &--flex { flex: 1; } } .sa-pdf-files { grid-template-columns: 1fr; } }
 
 /* 执行器控制双列格栅 */
 .sa-btn-grid {

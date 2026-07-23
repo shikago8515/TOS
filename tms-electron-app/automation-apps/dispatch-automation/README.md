@@ -8,6 +8,7 @@ Direct local executor for the `shipping自动化` scene.
 
 - `GET http://127.0.0.1:3003/health`
 - `POST http://127.0.0.1:3003/api/open-shipment-scan`
+- `POST http://127.0.0.1:3003/api/run-sample-automation-file`
 - `POST http://127.0.0.1:3003/api/run-dispatch-automation-file`
 - `POST http://127.0.0.1:3003/api/run-po-auto-download-file`
 
@@ -23,7 +24,8 @@ Direct local executor for the `shipping自动化` scene.
 
 The executor logs into Infor Nexus, opens `Applications -> Print-Scan-Ship`, and then opens `Shipment Scan`.
 
-`/api/run-dispatch-automation-file` accepts the same credentials plus:
+`/api/run-sample-automation-file` accepts the same credentials plus. The legacy
+`/api/run-dispatch-automation-file` route remains as a compatibility alias:
 
 ```json
 {
