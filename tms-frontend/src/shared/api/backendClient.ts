@@ -116,6 +116,10 @@ function readLocalBrowserBackendUrl(): string {
     return configuredUrl.trim().replace(/\/$/, '')
   }
 
+  if (window.location?.pathname?.startsWith('/tos')) {
+    return '/tos/desktop-api'
+  }
+
   return localDevBackendUrl
 }
 

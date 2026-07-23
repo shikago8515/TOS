@@ -17,7 +17,7 @@
     "pageName": "样品自动化",
     "pagePath": "/web-automation/scenarios/dispatch-automation",
     "title": "多 PDF 识别改为按批次确认并生成五列 Excel",
-    "description": "支持重复选择或拖入最多 100 份 Shipping Order PDF，并以真实后端阶段显示识别进度。每份 PDF 内非空 No. of Carton 行开始新批次，Change Equipment ID 从 1111 连续递增；用户按批次只需填写一次 PODD DATE 和 inv number，校验通过后生成并归档 Purchase Order、Change Equipment ID、No. of Carton、PODD DATE、inv number 五列 Excel，再交给样品独立执行链路。"
+    "description": "支持重复选择或拖入最多 100 份 Shipping Order PDF，并以真实后端阶段显示识别进度。每份 PDF 内非空 No. of Carton 行开始新批次，Change Equipment ID 从 1111 连续递增；用户按批次只需填写一次 PODD DATE 和 inv number，校验通过后生成并归档 Purchase Order、Change Equipment ID、No. of Carton、PODD DATE、inv number 五列 Excel，再交给样品独立执行链路。服务器网页下的本机目标会解析为同源 /tos/desktop-api，避免请求用户电脑 127.0.0.1 被 CORS 拦截；Electron 与本地开发仍使用本机后端。"
   },
   {
     "recordKey": "sample-automation-v1.0.0-beta.4.14-independent-vent-pdf-flow",

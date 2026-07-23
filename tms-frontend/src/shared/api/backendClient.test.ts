@@ -104,6 +104,31 @@ describe('backendClient', () => {
     await expect(getBackendBaseUrl()).resolves.toBe('/tos/desktop-api')
   })
 
+  it('uses the same-origin TOS desktop API for explicit local requests under /tos', async () => {
+    stubWindow(undefined, '/tos/#/web-automation/scenarios/dispatch-automation')
+
+    await expect(
+      getBackendBaseUrl('local', '/api/automation/dispatch-automation/pdf-summary/extract'),
+    ).resolves.toBe('/tos/desktop-api')
+  })
+
+  it('keeps explicit local requests on the local Python backend outside /tos', async () => {
+    stubWindow(undefined, '/')
+
+    await expect(
+      getBackendBaseUrl('local', '/api/automation/dispatch-automation/pdf-summary/extract'),
+    ).resolves.toBe('http://127.0.0.1:8000')
+  })
+
+  it('honors an explicit local backend URL when the app is served under /tos', async () => {
+    vi.stubEnv('VITE_LOCAL_BACKEND_URL', 'http://127.0.0.1:8123/')
+    stubWindow(undefined, '/tos/#/web-automation/scenarios/dispatch-automation')
+
+    await expect(
+      getBackendBaseUrl('local', '/api/automation/dispatch-automation/pdf-summary/extract'),
+    ).resolves.toBe('http://127.0.0.1:8123')
+  })
+
   it('keeps shared release updates on the local backend in hybrid browser mode by default', async () => {
     vi.stubEnv('VITE_BACKEND_ROUTING_MODE', 'hybrid')
     vi.stubEnv('VITE_REMOTE_BACKEND_URL', 'https://ai.tomwell.net:56130/tos/desktop-api/')
