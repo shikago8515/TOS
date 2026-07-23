@@ -20,6 +20,18 @@ const REQUIRED_OUTPUT_FIELDS = [
 ];
 const DEFAULT_REQUEST_LOOKUP_CONCURRENCY = 6;
 const MAX_REQUEST_LOOKUP_CONCURRENCY = 6;
+export const SUPPORTED_TICKET_OWNER_TASK_TYPES = Object.freeze([
+  "Provide Feedback",
+  "Review Main Ticket Resolution",
+  "Review Sub-Ticket Resolution",
+  "Handle Request",
+  "Update System and Proceed with Request",
+  "Proceed with Request",
+]);
+export const SELECTED_TICKET_OWNER_TASK_TYPES = Object.freeze([
+  ...SUPPORTED_TICKET_OWNER_TASK_TYPES,
+  "Provide Information",
+]);
 
 export async function buildTicketOwnerRowsFromTaskCenterTasks(page, tasks, options = {}) {
   const maxTicketCount = normalizePositiveInteger(options.maxTicketCount, 200);
@@ -185,6 +197,8 @@ export async function buildTicketOwnerRowsFromTaskCenterTasks(page, tasks, optio
     candidateTaskCount: taskPlan.candidateTasks.length,
     detailTasks: taskPlan.detailTasks,
     deferredTaskCount: taskPlan.deferredTaskCount,
+    unsupportedTaskCount: taskPlan.unsupportedTasks.length,
+    unsupportedTasks: taskPlan.unsupportedTasks.map(summarizeUnsupportedTask),
     plannedCount,
     skippedCount: notQueuedCount,
     concurrencyCount: workerCount,
@@ -1036,14 +1050,42 @@ function normalizeODataValue(value) {
 }
 
 export function isSupportedTicketOwnerTaskType(taskOrType) {
-  const normalized = taskTypeSearchText(taskOrType);
-  return (
-    normalized.includes("provide feedback") ||
-    normalized.includes("review main ticket resolution") ||
-    normalized.includes("review sub-ticket resolution") ||
-    normalized.includes("handle request") ||
-    normalized.includes("update system and proceed with request") ||
-    normalized.includes("proceed with request")
+  if (!taskOrType || typeof taskOrType !== "object") {
+    return isSupportedTicketOwnerTaskTypeOption(taskOrType);
+  }
+
+  const explicitTaskType = normalizeText(taskOrType.taskType);
+  if (isSupportedTicketOwnerTaskTypeOption(explicitTaskType)) {
+    return true;
+  }
+  if (explicitTaskType && normalizeText(explicitTaskType).toLowerCase() !== "workflow task") {
+    return false;
+  }
+
+  return [taskOrType.subject, taskOrType.text].some((value) => {
+    const normalized = normalizeText(value).toLowerCase();
+    return SUPPORTED_TICKET_OWNER_TASK_TYPES.some((taskType) => {
+      const expected = taskType.toLowerCase();
+      const expectedWithApp = `${expected} sap build process automation`;
+      return normalized === expected
+        || normalized === expectedWithApp
+        || normalized.endsWith(` - ${expected}`)
+        || normalized.endsWith(` - ${expectedWithApp}`);
+    });
+  });
+}
+
+export function isSupportedTicketOwnerTaskTypeOption(value) {
+  const normalized = normalizeText(value).toLowerCase();
+  return SUPPORTED_TICKET_OWNER_TASK_TYPES.some(
+    (taskType) => normalized === taskType.toLowerCase()
+  );
+}
+
+export function isSelectedTicketOwnerTaskTypeOption(value) {
+  const normalized = normalizeText(value).toLowerCase();
+  return SELECTED_TICKET_OWNER_TASK_TYPES.some(
+    (taskType) => normalized === taskType.toLowerCase()
   );
 }
 
@@ -1082,6 +1124,14 @@ function taskTypeSearchText(taskOrType) {
       .join(" ");
   }
   return normalizeText(taskOrType).toLowerCase();
+}
+
+function summarizeUnsupportedTask(task = {}) {
+  return {
+    caseNumber: normalizeODataValue(task.caseNumber),
+    taskType: normalizeODataValue(task.taskType),
+    subject: normalizeODataValue(task.subject || task.text).slice(0, 240),
+  };
 }
 
 function isHandleRequestTask(taskOrType) {

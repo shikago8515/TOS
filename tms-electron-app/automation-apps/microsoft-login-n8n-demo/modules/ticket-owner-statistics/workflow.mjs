@@ -122,6 +122,7 @@ function buildTicketOwnerStatisticsPayload(collection) {
     failedTickets: collection.failedTickets || [],
     requestFirst: collection.requestFirst || null,
     odataLookup: collection.odataLookup || null,
+    candidateCoverage: collection.candidateCoverage || null,
     excelLookup: collection.excelLookup || null,
     uiLinkDiagnostics: collection.uiLinkDiagnostics || [],
     expectedOutput: "Ticket ownership.xlsx",

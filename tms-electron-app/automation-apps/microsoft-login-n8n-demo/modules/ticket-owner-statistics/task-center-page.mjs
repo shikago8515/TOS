@@ -16,6 +16,8 @@ import {
 } from "./ticket-fields.mjs";
 import {
   buildTicketOwnerRowsFromTaskCenterTasks,
+  isSelectedTicketOwnerTaskTypeOption,
+  isSupportedTicketOwnerTaskType,
   lookupTicketOwnerFields,
 } from "./odata-lookups.mjs";
 import {
@@ -159,7 +161,7 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
         workflowTaskOnly: options.diagnoseWorkflowTaskOnly === true,
       })
       : null;
-    assertCandidateTaskCoverage(taskListCounts, taskCenterTasks, odataLookup);
+    const candidateCoverage = assertCandidateTaskCoverage(taskListCounts, taskCenterTasks, odataLookup);
 
     let uiLinkDiagnostics = [];
     if (options.diagnoseOnly && options.diagnoseOpenUiLinks) {
@@ -180,6 +182,7 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
         failedTickets: [],
         requestFirst: requestDiagnostics,
         odataLookup,
+        candidateCoverage,
         uiLinkDiagnostics,
         appSourceDiagnostics,
         requestCandidates: requestCandidates.slice(0, 30),
@@ -198,7 +201,8 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
       ? taskCenterTasks
       : routedDetailTasks)
       .filter((task) => (
-        !isHandleRequestTask(task)
+        isTicketOwnerCandidate(task)
+        && !isHandleRequestTask(task)
         && !isProceedWithRequestTask(task)
         && !isUpdateSystemAndProceedWithRequestTask(task)
       ));
@@ -240,10 +244,14 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
         failedTickets: [],
         requestFirst: requestDiagnostics,
         odataLookup,
+        candidateCoverage,
         detailFirst: detailFirstCollection,
         excelLookup: excelLookups?.summary || null,
         finalTaskCenterUrl: page.url(),
-        message: `已按 ticket 详情页 A/B/C/D/F/G 规则生成 ${detailFirstCollection.rows.length} 条 Ticket ownership 记录。`,
+        message: withIgnoredTaskMessage(
+          `已按 ticket 详情页 A/B/C/D/F/G 规则生成 ${detailFirstCollection.rows.length} 条 Ticket ownership 记录。`,
+          candidateCoverage
+        ),
       };
     }
 
@@ -289,12 +297,13 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
         failedTickets: combinedFailedTickets,
         requestFirst: requestDiagnostics,
         odataLookup,
+        candidateCoverage,
         detailFirst: detailFirstCollection,
         excelLookup: excelLookups?.summary || null,
         finalTaskCenterUrl: page.url(),
-        message: detailRows.length > 0
+        message: withIgnoredTaskMessage(detailRows.length > 0
           ? `已统一采集 A/C/D/F/G 五类工单并生成 ${combinedRows.length} 条 Ticket ownership 记录。`
-          : `已通过 Task Center + OData 请求生成 ${combinedRows.length} 条 Ticket ownership 记录。`,
+          : `已通过 Task Center + OData 请求生成 ${combinedRows.length} 条 Ticket ownership 记录。`, candidateCoverage),
       };
     }
 
@@ -330,9 +339,13 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
         })),
         failedTickets: [],
         requestFirst: requestDiagnostics,
+        candidateCoverage,
         excelLookup: excelLookups?.summary || null,
         finalTaskCenterUrl: page.url(),
-        message: `已通过请求优先模式生成 ${requestRows.length} 条 Ticket ownership 记录。`,
+        message: withIgnoredTaskMessage(
+          `已通过请求优先模式生成 ${requestRows.length} 条 Ticket ownership 记录。`,
+          candidateCoverage
+        ),
       };
     }
 
@@ -477,13 +490,14 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
       ticketResults,
       failedTickets,
       requestFirst: requestDiagnostics,
+      candidateCoverage,
       excelLookup: excelLookups?.summary || null,
       finalTaskCenterUrl: page.url(),
-      message: rows.length > 0
+      message: withIgnoredTaskMessage(rows.length > 0
         ? `已生成 ${rows.length} 条 Ticket ownership 记录。`
         : failedTickets.length > 0
           ? `已尝试 ${failedTickets.length} 条 ticket，但都缺少生成 Ticket ownership 所需的关键字段。`
-          : "没有采集到可生成 Ticket ownership 的 ticket。",
+          : "没有采集到可生成 Ticket ownership 的 ticket。", candidateCoverage),
     };
   } catch (error) {
     await reportTicketOwnerProgress(page, options, {
@@ -499,7 +513,10 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
 
 function extractCompleteRowsFromRequestRecords(records, maxTicketCount) {
   return extractTicketOwnerRowsFromRequestRecords(records)
-    .filter((candidate) => candidate.missingFields.length === 0)
+    .filter((candidate) => (
+      candidate.missingFields.length === 0
+      && candidate.row?.branchId !== "UNKNOWN"
+    ))
     .map((candidate) => candidate.row)
     .slice(0, maxTicketCount);
 }
@@ -1056,7 +1073,7 @@ async function configureTicketOwnerTaskTypeFilter(page, timeoutMs) {
       continue;
     }
 
-    const shouldSelect = !isExcludedTaskType(optionText);
+    const shouldSelect = isSelectedTicketOwnerTaskTypeOption(optionText);
     const changed = await setTaskTypeOptionSelected(page, optionText, shouldSelect, timeoutMs);
     if (shouldSelect && changed !== false) {
       selectedTaskTypes.push(optionText);
@@ -1307,18 +1324,46 @@ export function assertFilteredTaskCoverage(counts, tasks) {
 
 export function assertCandidateTaskCoverage(counts, tasks, lookup) {
   const filteredCount = normalizePositiveInteger(counts?.filteredCount, 0);
-  if (filteredCount <= 0 || !lookup) {
-    return true;
-  }
   const discoveredCount = Array.isArray(tasks) ? tasks.length : 0;
   const candidateCount = normalizePositiveInteger(lookup?.candidateTaskCount, 0);
-  if (candidateCount < Math.min(filteredCount, discoveredCount)) {
-    throw new Error(
-      `Task Center 已读取 ${discoveredCount}/${filteredCount} 条，但只有 ${candidateCount} 条被识别为 A/C/D/F/G；` +
-      "已停止导出，请检查任务类型映射。"
-    );
-  }
-  return true;
+  const unsupportedTasks = Array.isArray(lookup?.unsupportedTasks)
+    ? lookup.unsupportedTasks
+    : (Array.isArray(tasks) ? tasks : [])
+      .filter((task) => !isTicketOwnerCandidate(task))
+      .map((task) => ({
+        caseNumber: normalizeText(task?.caseNumber),
+        taskType: normalizeText(task?.taskType),
+        subject: normalizeText(task?.subject || task?.text).slice(0, 240),
+      }));
+  const ignoredTaskCount = normalizePositiveInteger(
+    lookup?.unsupportedTaskCount,
+    unsupportedTasks.length
+  );
+  const ignoredTaskTypes = [...new Set(
+    unsupportedTasks
+      .map((task) => normalizeText(task?.taskType || task?.subject))
+      .filter(Boolean)
+  )];
+
+  return {
+    complete: true,
+    filteredCount,
+    discoveredCount,
+    candidateCount,
+    ignoredTaskCount,
+    ignoredTaskTypes,
+    ignoredTasks: unsupportedTasks.slice(0, 30),
+    warning: ignoredTaskCount > 0
+      ? `已忽略 ${ignoredTaskCount} 条不属于当前支持类型的任务，不影响其余工单导出。`
+      : "",
+  };
+}
+
+function withIgnoredTaskMessage(message, coverage) {
+  const ignoredTaskCount = normalizePositiveInteger(coverage?.ignoredTaskCount, 0);
+  return ignoredTaskCount > 0
+    ? `${message} 另有 ${ignoredTaskCount} 条不属于当前支持类型，已忽略。`
+    : message;
 }
 
 export function assertHandleRequestCoverage(tasks, rows, failedTickets = []) {
@@ -1879,21 +1924,14 @@ function isUpdateSystemAndProceedWithRequestTask(task) {
 }
 
 export function isTicketOwnerCandidate(task) {
-  const taskType = normalizeComparable(task.taskType || task.text);
+  const taskType = normalizeComparable(task.taskType || task.subject || task.text);
   if (!taskType) {
     return false;
   }
   if (isExcludedTaskType(taskType)) {
     return false;
   }
-  return (
-    taskType.includes("provide feedback") ||
-    taskType.includes("review main ticket resolution") ||
-    taskType.includes("review sub-ticket resolution") ||
-    isHandleRequestTask(task) ||
-    isUpdateSystemAndProceedWithRequestTask(task) ||
-    isProceedWithRequestTask(task)
-  );
+  return isSupportedTicketOwnerTaskType(task);
 }
 
 async function focusTaskRow(page, task) {

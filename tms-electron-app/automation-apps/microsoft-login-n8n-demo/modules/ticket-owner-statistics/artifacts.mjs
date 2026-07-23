@@ -4,7 +4,18 @@ import path from "node:path";
 import { TICKET_OWNER_COLUMNS, toTicketOwnerWorkbookRows } from "./ticket-fields.mjs";
 
 const WORKSHEET_NAME = "Ticket ownership";
+const SUMMARY_WORKSHEET_NAME = "执行汇总";
 const WORKBOOK_FILE_NAME = "Ticket ownership.xlsx";
+const TASK_TYPE_IMPLEMENTATION_STATUS = Object.freeze([
+  { taskType: "Provide Feedback", status: "已做" },
+  { taskType: "Review Main Ticket Resolution", status: "未做" },
+  { taskType: "Review Sub-Ticket Resolution", status: "已做" },
+  { taskType: "Handle Request", status: "已做" },
+  { taskType: "Provide Final Cost", status: "未做" },
+  { taskType: "Proceed with Request", status: "已做" },
+  { taskType: "Update System and Proceed with Request", status: "已做" },
+  { taskType: "Provide Information", status: "未做" },
+]);
 
 export async function persistTicketOwnerStatisticsArtifacts(deps, result) {
   if (!deps?.artifactsDir) {
@@ -32,8 +43,8 @@ export async function persistTicketOwnerStatisticsArtifacts(deps, result) {
   };
   await writeFileAsync(resultJsonPath, JSON.stringify(payload, null, 2), "utf8");
   await writeFileAsync(latestResultJsonPath, JSON.stringify(payload, null, 2), "utf8");
-  writeTicketOwnerWorkbook(deps.xlsx, resultExcelPath, result.rows);
-  writeTicketOwnerWorkbook(deps.xlsx, latestResultExcelPath, result.rows);
+  writeTicketOwnerWorkbook(deps.xlsx, resultExcelPath, result.rows, result);
+  writeTicketOwnerWorkbook(deps.xlsx, latestResultExcelPath, result.rows, result);
 
   return {
     runId,
@@ -52,12 +63,49 @@ export async function persistTicketOwnerStatisticsArtifacts(deps, result) {
   };
 }
 
-export function writeTicketOwnerWorkbook(xlsx, outputXlsxPath, rows) {
+export function writeTicketOwnerWorkbook(xlsx, outputXlsxPath, rows, result = {}) {
   const workbookRows = toTicketOwnerWorkbookRows(rows);
-  writeStyledTicketOwnerWorkbook(outputXlsxPath, workbookRows);
+  const executionSummary = buildTicketOwnerExecutionSummary(result, workbookRows);
+  writeStyledTicketOwnerWorkbook(outputXlsxPath, workbookRows, executionSummary);
 }
 
-function writeStyledTicketOwnerWorkbook(outputXlsxPath, workbookRows) {
+export function buildTicketOwnerExecutionSummary(result = {}, workbookRows = []) {
+  const exportedTicketCount = Array.isArray(workbookRows) ? workbookRows.length : 0;
+  const filteredTicketCount = firstNonNegativeInteger(
+    result?.candidateCoverage?.filteredCount,
+    result?.odataLookup?.filteredTotalCount,
+    result?.filteredTotalCount
+  );
+  const discoveredTicketCount = firstNonNegativeInteger(
+    result?.candidateCoverage?.discoveredCount,
+    result?.odataLookup?.discoveredTaskCount,
+    result?.discoveredTaskCount
+  );
+  const failedTicketCount = firstNonNegativeInteger(result?.failedTicketCount) || 0;
+  const ignoredTaskCount = firstNonNegativeInteger(
+    result?.candidateCoverage?.ignoredTaskCount,
+    result?.odataLookup?.unsupportedTaskCount
+  ) || 0;
+  const systemTicketCount = filteredTicketCount ?? Math.max(
+    discoveredTicketCount ?? 0,
+    exportedTicketCount + failedTicketCount + ignoredTaskCount
+  );
+  const selectedTaskTypes = [...new Set(
+    (Array.isArray(result?.selectedTaskTypes) ? result.selectedTaskTypes : [])
+      .map((value) => String(value || "").trim())
+      .filter(Boolean)
+  )];
+
+  return {
+    systemTicketCount,
+    exportedTicketCount,
+    notExportedTicketCount: Math.max(0, systemTicketCount - exportedTicketCount),
+    selectedTaskTypes,
+    implementationStatus: TASK_TYPE_IMPLEMENTATION_STATUS.map((item) => ({ ...item })),
+  };
+}
+
+function writeStyledTicketOwnerWorkbook(outputXlsxPath, workbookRows, executionSummary) {
   const maxRow = Math.max(workbookRows.length + 1, 1);
   const tableRef = `A1:G${maxRow}`;
   const files = new Map([
@@ -69,6 +117,7 @@ function writeStyledTicketOwnerWorkbook(outputXlsxPath, workbookRows) {
     ["xl/_rels/workbook.xml.rels", buildWorkbookRelsXml()],
     ["xl/styles.xml", buildStylesXml()],
     ["xl/worksheets/sheet1.xml", buildWorksheetXml(workbookRows, tableRef)],
+    ["xl/worksheets/sheet2.xml", buildSummaryWorksheetXml(executionSummary)],
     ["xl/worksheets/_rels/sheet1.xml.rels", buildSheetRelsXml()],
     ["xl/tables/table1.xml", buildTableXml(tableRef)],
   ]);
@@ -114,6 +163,109 @@ function buildWorksheetXml(rows, tableRef) {
 </worksheet>`);
 }
 
+function buildSummaryWorksheetXml(summary) {
+  const selectedTaskTypes = summary.selectedTaskTypes.length > 0
+    ? summary.selectedTaskTypes
+    : ["未记录"];
+  const selectedStartRow = 7;
+  const selectedRows = selectedTaskTypes.map((taskType, index) => {
+    const rowNumber = selectedStartRow + index;
+    return `<row r="${rowNumber}" ht="21" customHeight="1">` +
+      inlineStringCell(`A${rowNumber}`, taskType, 13) +
+      inlineStringCell(`F${rowNumber}`, taskType === "未记录" ? "未记录" : "已勾选", taskType === "未记录" ? 15 : 16) +
+      "</row>";
+  });
+  const designSectionRow = selectedStartRow + selectedTaskTypes.length + 1;
+  const designHeaderRow = designSectionRow + 1;
+  const designStartRow = designHeaderRow + 1;
+  const designRows = summary.implementationStatus.map((item, index) => {
+    const rowNumber = designStartRow + index;
+    const statusStyle = item.status === "已做" ? 14 : 15;
+    return `<row r="${rowNumber}" ht="21" customHeight="1">` +
+      inlineStringCell(`A${rowNumber}`, item.taskType, 13) +
+      inlineStringCell(`F${rowNumber}`, item.status, statusStyle) +
+      "</row>";
+  });
+  const lastRow = designStartRow + summary.implementationStatus.length - 1;
+  const mergedRanges = [
+    "A1:F1",
+    "A2:B2",
+    "A3:B3",
+    "C2:D2",
+    "C3:D3",
+    "E2:F2",
+    "E3:F3",
+    "A5:F5",
+    "A6:E6",
+    ...selectedTaskTypes.map((_, index) => {
+      const rowNumber = selectedStartRow + index;
+      return `A${rowNumber}:E${rowNumber}`;
+    }),
+    `A${designSectionRow}:F${designSectionRow}`,
+    `A${designHeaderRow}:E${designHeaderRow}`,
+    ...summary.implementationStatus.map((_, index) => {
+      const rowNumber = designStartRow + index;
+      return `A${rowNumber}:E${rowNumber}`;
+    }),
+  ];
+
+  const rows = [
+    `<row r="1" ht="30" customHeight="1">${inlineStringCell("A1", "Ticket 导出执行汇总", 4)}</row>`,
+    `<row r="2" ht="22" customHeight="1">` +
+      inlineStringCell("A2", "系统筛选 Ticket", 5) +
+      inlineStringCell("C2", "成功导出", 7) +
+      inlineStringCell("E2", "未导出", 9) +
+      "</row>",
+    `<row r="3" ht="34" customHeight="1">` +
+      numberCell("A3", summary.systemTicketCount, 6) +
+      numberCell("C3", summary.exportedTicketCount, 8) +
+      formulaNumberCell("E3", "MAX(0,A3-C3)", summary.notExportedTicketCount, 10) +
+      "</row>",
+    `<row r="5" ht="24" customHeight="1">${inlineStringCell("A5", "本次筛选下拉框", 11)}</row>`,
+    `<row r="6" ht="21" customHeight="1">` +
+      inlineStringCell("A6", "Task Type", 12) +
+      inlineStringCell("F6", "本次状态", 12) +
+      "</row>",
+    ...selectedRows,
+    `<row r="${designSectionRow}" ht="24" customHeight="1">${inlineStringCell(`A${designSectionRow}`, "代码设计类型", 11)}</row>`,
+    `<row r="${designHeaderRow}" ht="21" customHeight="1">` +
+      inlineStringCell(`A${designHeaderRow}`, "Task Type", 12) +
+      inlineStringCell(`F${designHeaderRow}`, "完成状态", 12) +
+      "</row>",
+    ...designRows,
+  ].join("");
+  const mergeCells = mergedRanges.map((ref) => `<mergeCell ref="${ref}"/>`).join("");
+
+  return xmlDocument(`
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <dimension ref="A1:F${lastRow}"/>
+  <sheetViews>
+    <sheetView workbookViewId="0" showGridLines="0">
+      <selection activeCell="A1" sqref="A1"/>
+    </sheetView>
+  </sheetViews>
+  <sheetFormatPr defaultRowHeight="15"/>
+  <cols>
+    <col min="1" max="5" width="14" customWidth="1"/>
+    <col min="6" max="6" width="16" customWidth="1"/>
+  </cols>
+  <sheetData>${rows}</sheetData>
+  <mergeCells count="${mergedRanges.length}">${mergeCells}</mergeCells>
+</worksheet>`);
+}
+
+function inlineStringCell(reference, value, styleIndex) {
+  return `<c r="${reference}" t="inlineStr" s="${styleIndex}"><is><t>${xmlEscape(value)}</t></is></c>`;
+}
+
+function numberCell(reference, value, styleIndex) {
+  return `<c r="${reference}" t="n" s="${styleIndex}"><v>${Number(value) || 0}</v></c>`;
+}
+
+function formulaNumberCell(reference, formula, value, styleIndex) {
+  return `<c r="${reference}" s="${styleIndex}"><f>${xmlEscape(formula)}</f><v>${Number(value) || 0}</v></c>`;
+}
+
 function buildTableXml(ref) {
   const tableColumns = TICKET_OWNER_COLUMNS.map((name, index) => (
     `<tableColumn id="${index + 1}" name="${xmlEscape(name)}"/>`
@@ -129,18 +281,33 @@ function buildTableXml(ref) {
 function buildStylesXml() {
   return xmlDocument(`
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <fonts count="2">
+  <fonts count="5">
     <font><sz val="11"/><color theme="1"/><name val="Calibri"/><family val="2"/></font>
     <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/><family val="2"/></font>
+    <font><b/><sz val="16"/><color rgb="FFFFFFFF"/><name val="Calibri"/><family val="2"/></font>
+    <font><b/><sz val="20"/><color rgb="FF1F1F1F"/><name val="Calibri"/><family val="2"/></font>
+    <font><b/><sz val="11"/><color rgb="FF1F1F1F"/><name val="Calibri"/><family val="2"/></font>
   </fonts>
-  <fills count="5">
+  <fills count="17">
     <fill><patternFill patternType="none"/></fill>
     <fill><patternFill patternType="gray125"/></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FF5B9BD5"/><bgColor indexed="64"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFDDEBF7"/><bgColor indexed="64"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFFFFFFF"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF1F4E78"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF5B9BD5"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFD9EAF7"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF70AD47"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFE2F0D9"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFED7D31"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFCE4D6"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF2F75B5"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF4472C4"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFE2F0D9"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFFE699"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFDDEBF7"/><bgColor indexed="64"/></patternFill></fill>
   </fills>
-  <borders count="2">
+  <borders count="3">
     <border><left/><right/><top/><bottom/><diagonal/></border>
     <border>
       <left style="thin"><color rgb="FF000000"/></left>
@@ -149,13 +316,33 @@ function buildStylesXml() {
       <bottom style="thin"><color rgb="FF000000"/></bottom>
       <diagonal/>
     </border>
+    <border>
+      <left style="thin"><color rgb="FFD9E2F3"/></left>
+      <right style="thin"><color rgb="FFD9E2F3"/></right>
+      <top style="thin"><color rgb="FFD9E2F3"/></top>
+      <bottom style="thin"><color rgb="FFD9E2F3"/></bottom>
+      <diagonal/>
+    </border>
   </borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="4">
+  <cellXfs count="17">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
     <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="49" fontId="0" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="49" fontId="0" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="5" borderId="0" xfId="0" applyFont="1" applyFill="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="1" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="3" fontId="3" fillId="7" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="1" fillId="8" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="3" fontId="3" fillId="9" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="1" fillId="10" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="3" fontId="3" fillId="11" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="1" fillId="12" borderId="0" xfId="0" applyFont="1" applyFill="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="1" fillId="13" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="49" fontId="0" fillId="4" borderId="2" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="14" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="15" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="16" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
   <dxfs count="0"/>
@@ -174,6 +361,7 @@ function buildContentTypesXml() {
   <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
   <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
   <Override PartName="/xl/tables/table1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/>
+  <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
 </Types>`);
 }
 
@@ -190,7 +378,8 @@ function buildWorkbookRelsXml() {
   return xmlDocument(`
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
-  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
 </Relationships>`);
 }
 
@@ -205,7 +394,11 @@ function buildWorkbookXml() {
   return xmlDocument(`
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <bookViews><workbookView xWindow="0" yWindow="0" windowWidth="16000" windowHeight="9000"/></bookViews>
-  <sheets><sheet name="${xmlEscape(WORKSHEET_NAME)}" sheetId="1" r:id="rId1"/></sheets>
+  <sheets>
+    <sheet name="${xmlEscape(WORKSHEET_NAME)}" sheetId="1" r:id="rId1"/>
+    <sheet name="${xmlEscape(SUMMARY_WORKSHEET_NAME)}" sheetId="2" r:id="rId2"/>
+  </sheets>
+  <calcPr calcId="191029" fullCalcOnLoad="1"/>
 </workbook>`);
 }
 
@@ -215,8 +408,8 @@ function buildAppXml() {
   <Application>TOS Automation</Application>
   <DocSecurity>0</DocSecurity>
   <ScaleCrop>false</ScaleCrop>
-  <HeadingPairs><vt:vector size="2" baseType="variant"><vt:variant><vt:lpstr>Worksheets</vt:lpstr></vt:variant><vt:variant><vt:i4>1</vt:i4></vt:variant></vt:vector></HeadingPairs>
-  <TitlesOfParts><vt:vector size="1" baseType="lpstr"><vt:lpstr>${xmlEscape(WORKSHEET_NAME)}</vt:lpstr></vt:vector></TitlesOfParts>
+  <HeadingPairs><vt:vector size="2" baseType="variant"><vt:variant><vt:lpstr>Worksheets</vt:lpstr></vt:variant><vt:variant><vt:i4>2</vt:i4></vt:variant></vt:vector></HeadingPairs>
+  <TitlesOfParts><vt:vector size="2" baseType="lpstr"><vt:lpstr>${xmlEscape(WORKSHEET_NAME)}</vt:lpstr><vt:lpstr>${xmlEscape(SUMMARY_WORKSHEET_NAME)}</vt:lpstr></vt:vector></TitlesOfParts>
 </Properties>`);
 }
 
@@ -329,6 +522,16 @@ function xmlEscape(value) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+function firstNonNegativeInteger(...values) {
+  for (const value of values) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      return Math.floor(parsed);
+    }
+  }
+  return null;
 }
 
 function createRunId(prefix) {

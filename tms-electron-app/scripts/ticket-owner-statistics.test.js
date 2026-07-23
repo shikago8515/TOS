@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 const test = require('node:test')
 const { pathToFileURL } = require('node:url')
@@ -139,6 +140,61 @@ test('ticket owner workflow accepts an explicit zero inspection window', async (
   assert.equal(capturedOptions.keepBrowserOpenOnErrorMs, 0)
 })
 
+test('ticket owner workbook adds a compact execution summary sheet', async () => {
+  const {
+    buildTicketOwnerExecutionSummary,
+    writeTicketOwnerWorkbook,
+  } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'artifacts.mjs')).href
+  )
+  const rows = [{
+    'Case Number': '10710841',
+    'Task Type': 'Update System and Proceed with Request',
+    Request: 'Partial Shipment',
+    'PO Number': '0902793115',
+    'Working Number': 'RC2606OW000',
+    Factory: '3LP001',
+    Merch: 'Diana',
+  }]
+  const result = {
+    selectedTaskTypes: [
+      'Provide Feedback',
+      'Provide Information',
+    ],
+    candidateCoverage: {
+      filteredCount: 2,
+      discoveredCount: 2,
+      ignoredTaskCount: 1,
+    },
+    failedTicketCount: 0,
+  }
+  const summary = buildTicketOwnerExecutionSummary(result, rows)
+
+  assert.equal(summary.systemTicketCount, 2)
+  assert.equal(summary.exportedTicketCount, 1)
+  assert.equal(summary.notExportedTicketCount, 1)
+  assert.deepEqual(summary.selectedTaskTypes, ['Provide Feedback', 'Provide Information'])
+  assert.deepEqual(
+    summary.implementationStatus.find((item) => item.taskType === 'Provide Information'),
+    { taskType: 'Provide Information', status: '未做' }
+  )
+
+  const outputPath = path.join(
+    os.tmpdir(),
+    `ticket-owner-summary-${process.pid}-${Date.now()}.xlsx`
+  )
+  try {
+    writeTicketOwnerWorkbook({}, outputPath, rows, result)
+    const workbookBytes = fs.readFileSync(outputPath)
+    assert.equal(workbookBytes.subarray(0, 2).toString('ascii'), 'PK')
+    assert.equal(workbookBytes.includes(Buffer.from('执行汇总')), true)
+    assert.equal(workbookBytes.includes(Buffer.from('Provide Information')), true)
+    assert.equal(workbookBytes.includes(Buffer.from('MAX(0,A3-C3)')), true)
+  } finally {
+    fs.rmSync(outputPath, { force: true })
+  }
+})
+
 test('ticket owner Task Center route opens directly from Shell-home', async () => {
   const { buildTaskCenterUrl, openTaskCenter } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
@@ -248,6 +304,8 @@ test('ticket owner adds Handle Request as D, Proceed with Request as F, and Upda
   assert.equal(isTicketOwnerCandidate({ taskType: 'Proceed with Request' }), true)
   assert.equal(isTicketOwnerCandidate({ taskType: 'Update System and Proceed with Request' }), true)
   assert.equal(isTicketOwnerCandidate({ taskType: 'Initiate Cancellation Request' }), false)
+  assert.equal(isTicketOwnerCandidate({ taskType: 'Provide Information' }), false)
+  assert.equal(isTicketOwnerCandidate({ taskType: 'Provide Feedback Information' }), false)
 
   const taskInfo = extractTaskInfoFromText('Handle Request Case Number: GTS86696-4')
   assert.equal(taskInfo.taskType, 'Handle Request')
@@ -272,7 +330,9 @@ test('ticket owner adds Handle Request as D, Proceed with Request as F, and Upda
 
 test('ticket owner plans A C D F G as one request batch without routing D F or G to a detail page', async () => {
   const {
+    isSelectedTicketOwnerTaskTypeOption,
     isSupportedTicketOwnerTaskType,
+    isSupportedTicketOwnerTaskTypeOption,
     planTicketOwnerTaskLookups,
     requiresTicketOwnerDetailPage,
   } = await import(
@@ -285,6 +345,7 @@ test('ticket owner plans A C D F G as one request batch without routing D F or G
     { taskType: 'Proceed with Request', caseNumber: '10710998' },
     { taskType: 'Update System and Proceed with Request', caseNumber: '10710841' },
     { taskType: 'Initiate Cancellation Request', caseNumber: 'GTS00000-1' },
+    { taskType: 'Provide Information', caseNumber: '10719999' },
   ]
 
   const plan = planTicketOwnerTaskLookups(tasks, { maxTaskLookupCount: 20 })
@@ -304,10 +365,17 @@ test('ticket owner plans A C D F G as one request batch without routing D F or G
     '10710841',
   ])
   assert.deepEqual(plan.detailTasks, [])
-  assert.deepEqual(plan.unsupportedTasks.map((task) => task.caseNumber), ['GTS00000-1'])
+  assert.deepEqual(plan.unsupportedTasks.map((task) => task.caseNumber), ['GTS00000-1', '10719999'])
   assert.equal(isSupportedTicketOwnerTaskType('Handle Request'), true)
   assert.equal(isSupportedTicketOwnerTaskType('Proceed with Request'), true)
   assert.equal(isSupportedTicketOwnerTaskType('Update System and Proceed with Request'), true)
+  assert.equal(isSupportedTicketOwnerTaskType('Provide Information'), false)
+  assert.equal(isSupportedTicketOwnerTaskTypeOption('Provide Feedback'), true)
+  assert.equal(isSupportedTicketOwnerTaskTypeOption('Provide Information'), false)
+  assert.equal(isSupportedTicketOwnerTaskTypeOption('Provide Feedback Information'), false)
+  assert.equal(isSelectedTicketOwnerTaskTypeOption('Provide Feedback'), true)
+  assert.equal(isSelectedTicketOwnerTaskTypeOption('Provide Information'), true)
+  assert.equal(isSelectedTicketOwnerTaskTypeOption('Provide Feedback Information'), false)
   assert.equal(requiresTicketOwnerDetailPage('Handle Request'), false)
   assert.equal(requiresTicketOwnerDetailPage('Proceed with Request'), false)
   assert.equal(requiresTicketOwnerDetailPage('Update System and Proceed with Request'), false)
@@ -575,7 +643,7 @@ test('ticket owner replays list pages inside the authenticated Task Center origi
   assert.equal(browserFetchCount, 1)
 })
 
-test('ticket owner refuses to export partial filtered results or missing D/F/G rows', async () => {
+test('ticket owner ignores unsupported task types but still refuses partial reads or missing D/F/G rows', async () => {
   const {
     assertCandidateTaskCoverage,
     assertFilteredTaskCoverage,
@@ -596,10 +664,24 @@ test('ticket owner refuses to export partial filtered results or missing D/F/G r
     () => assertFilteredTaskCoverage({ filteredCount: 73 }, new Array(47).fill({ taskType: 'Provide Feedback' })),
     /73.*47/
   )
-  assert.throws(
-    () => assertCandidateTaskCoverage({ filteredCount: 2 }, tasks, { candidateTaskCount: 1 }),
-    /2.*1.*A\/C\/D/
+  const candidateCoverage = assertCandidateTaskCoverage(
+    { filteredCount: 5 },
+    [...tasks, { taskType: 'Provide Information', caseNumber: '10719999' }],
+    {
+      candidateTaskCount: 4,
+      unsupportedTaskCount: 1,
+      unsupportedTasks: [{
+        caseNumber: '10719999',
+        taskType: 'Provide Information',
+        subject: '10719999 - Provide Information',
+      }],
+    }
   )
+  assert.equal(candidateCoverage.complete, true)
+  assert.equal(candidateCoverage.candidateCount, 4)
+  assert.equal(candidateCoverage.ignoredTaskCount, 1)
+  assert.deepEqual(candidateCoverage.ignoredTaskTypes, ['Provide Information'])
+  assert.match(candidateCoverage.warning, /已忽略 1 条/)
   assert.throws(
     () => assertHandleRequestCoverage(tasks, [{ 'Task Type': 'Provide Feedback' }]),
     /Handle Request.*1.*0/
@@ -658,23 +740,34 @@ test('Handle Request builds the D row directly from the Task Center request payl
   assert.equal(row.Factory, '3LP001')
 })
 
-test('Update System and Proceed with Request builds the G row in the shared request batch', async () => {
+test('Update System and Proceed with Request builds G while Provide Information is ignored', async () => {
   const { buildTicketOwnerRowsFromTaskCenterTasks } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'odata-lookups.mjs')).href
   )
 
-  const result = await buildTicketOwnerRowsFromTaskCenterTasks(null, [{
-    subject: '10710841 - Update System and Proceed with Request',
-    caseNumber: '10710841',
-    taskType: 'Update System and Proceed with Request',
-    namedCustomAttributes: {
-      'BTP Ticket No': '10710841',
-      'Type Of Process': 'Partial Shipment',
-      'S4 PO No': '0902793115',
-      'Working Number': 'RC2606OW000',
-      'Factory Code': '3LP001',
+  const result = await buildTicketOwnerRowsFromTaskCenterTasks(null, [
+    {
+      subject: '10710841 - Update System and Proceed with Request',
+      caseNumber: '10710841',
+      taskType: 'Update System and Proceed with Request',
+      namedCustomAttributes: {
+        'BTP Ticket No': '10710841',
+        'Type Of Process': 'Partial Shipment',
+        'S4 PO No': '0902793115',
+        'Working Number': 'RC2606OW000',
+        'Factory Code': '3LP001',
+      },
     },
-  }], {
+    {
+      subject: '10719999 - Provide Information',
+      caseNumber: '10719999',
+      taskType: 'Provide Information',
+      namedCustomAttributes: {
+        'BTP Ticket No': '10719999',
+        'S4 PO No': '0902000000',
+      },
+    },
+  ], {
     maxTicketCount: 5,
     maxTaskLookupCount: 5,
   })
@@ -682,6 +775,10 @@ test('Update System and Proceed with Request builds the G row in the shared requ
   assert.equal(result.rows.length, 1)
   assert.equal(result.detailTasks.length, 0)
   assert.equal(result.failedTicketCount, 0)
+  assert.equal(result.attemptedTicketCount, 1)
+  assert.equal(result.unsupportedTaskCount, 1)
+  assert.equal(result.skippedCount, 1)
+  assert.equal(result.unsupportedTasks[0].taskType, 'Provide Information')
   assert.equal(result.rows[0].branchId, 'G')
   assert.equal(result.rows[0]['Case Number'], '10710841')
   assert.equal(result.rows[0]['Task Type'], 'Update System and Proceed with Request')

@@ -23,8 +23,8 @@ Workflow:
 
 1. Open Google Chrome and log in to Microsoft / SAP BTP.
 2. Open Task Center, record its request traffic, and accumulate every virtual-scroll page row until the filtered list is complete.
-3. In Task Type, select every option except `Initiate Cancellation Request`, then click `Go`.
-4. Merge request tasks with the accumulated Task Center rows by task ID / Case Number. Page-row Task Type values repair missing task-definition mappings, so every filtered A/C/D/F/G item enters the same request/OData queue.
+3. In Task Type, select only the explicitly designed types, including `Provide Information`, then click `Go`. Future unknown Task Types are left unchecked.
+4. Merge request tasks with the accumulated Task Center rows by task ID / Case Number. Page-row Task Type values repair missing task-definition mappings, so every supported A/C/D/F/G item enters the same request/OData queue. Selected but unimplemented types such as `Provide Information` are counted and reported as ignored; they are not crawled and never block export.
 5. Resolve fields with the A/B/C/D/F/G rules:
    - A: `Provide Feedback`.
    - B: `Review Main Ticket Resolution`; leave detail-only fields blank until a live B page is available.
@@ -33,6 +33,7 @@ Workflow:
    - F: `Proceed with Request`; read Request, Case Number, PO Number, Factory, and Working Number from intercepted Task Center request attributes and OData, without opening a child page.
    - G: `Update System and Proceed with Request`; read Request, Case Number, PO Number, Factory, and Working Number from the same intercepted Task Center request attributes and OData batch, without opening a child page.
 6. Merge and deduplicate A/C/D/F/G rows, then generate and download one `Ticket ownership.xlsx`.
+7. Add a compact `执行汇总` worksheet with the filtered system count, exported count, not-exported count, the Task Types selected in this run, and the designed type implementation status.
 
 Transient Task Center recovery:
 
@@ -58,6 +59,11 @@ Output columns:
 - `Working Number`
 - `Factory`
 - `Merch`
+
+Output worksheets:
+
+- `Ticket ownership`: exported ticket rows.
+- `执行汇总`: three colored count cards plus the actual dropdown selections and implementation status. `Provide Information` is selected but remains `未做`, so it contributes to the not-exported count without entering the crawl queue.
 
 Files:
 
