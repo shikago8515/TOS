@@ -135,7 +135,7 @@ class SampleAutomationPdfModuleTests(unittest.TestCase):
 
         self.assertIn("YYYY-MM-DD", str(context.exception.details))
 
-    def test_workbook_contains_the_five_execution_columns(self) -> None:
+    def test_workbook_matches_the_five_column_vent_template(self) -> None:
         content = build_confirmed_workbook_bytes([
             {
                 "purchaseOrder": "0902806223",
@@ -149,13 +149,33 @@ class SampleAutomationPdfModuleTests(unittest.TestCase):
         worksheet = workbook["PDF Summary"]
         self.assertEqual(tuple(cell.value for cell in worksheet[1]), SUMMARY_HEADERS)
         self.assertEqual(worksheet.max_column, 5)
-        self.assertEqual(worksheet["A2"].value, 902806223)
-        self.assertEqual(worksheet["A2"].number_format, "0000000000")
-        self.assertEqual(worksheet["B2"].value, "1111")
+        self.assertEqual(worksheet["A2"].value, 1111)
+        self.assertEqual(worksheet["B2"].value, "0902806223")
         self.assertEqual(worksheet["C2"].value, 3)
         self.assertEqual(worksheet["D2"].value.date().isoformat(), "2026-07-23")
-        self.assertEqual(worksheet["D2"].number_format, "yyyy-mm-dd")
+        self.assertEqual(worksheet["D2"].number_format, "yyyy/m/d")
         self.assertEqual(worksheet["E2"].value, "INV-1111")
+        self.assertEqual(worksheet["A1"].font.name, "Verdana")
+        self.assertEqual(worksheet["A1"].font.sz, 14)
+        self.assertTrue(worksheet["A1"].font.bold)
+        self.assertEqual(worksheet["A1"].fill.fgColor.rgb[-6:], "3D95FF")
+        self.assertEqual(worksheet["A1"].alignment.horizontal, "left")
+        self.assertEqual(worksheet.row_dimensions[1].height, 48)
+        self.assertEqual(worksheet["A2"].font.name, "Verdana")
+        self.assertEqual(worksheet["A2"].font.sz, 8)
+        self.assertEqual(worksheet["A2"].fill.fgColor.rgb[-6:], "FFFFFF")
+        self.assertEqual(worksheet["A2"].border.left.color.rgb[-6:], "0144D0")
+        self.assertEqual(worksheet["A2"].alignment.horizontal, "center")
+        self.assertTrue(worksheet["E2"].alignment.wrap_text)
+        self.assertEqual(worksheet.row_dimensions[2].height, 20.1)
+        self.assertAlmostEqual(worksheet.column_dimensions["A"].width, 44.1363636363636)
+        self.assertAlmostEqual(worksheet.column_dimensions["B"].width, 14.7090909090909)
+        self.assertAlmostEqual(worksheet.column_dimensions["C"].width, 14.2818181818182)
+        self.assertAlmostEqual(worksheet.column_dimensions["D"].width, 21.5727272727273)
+        self.assertAlmostEqual(worksheet.column_dimensions["E"].width, 23.0)
+        self.assertIsNone(worksheet.freeze_panes)
+        self.assertTrue(worksheet.sheet_view.showGridLines)
+        self.assertEqual(len(worksheet.tables), 0)
 
 
 if __name__ == "__main__":

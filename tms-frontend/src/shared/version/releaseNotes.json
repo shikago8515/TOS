@@ -9,7 +9,7 @@
   ],
   "improved": [
     "移除 Dispatch 模块的 PDF 下载和本机保存目录设置，上传源文件与结果文件统一归档到 MinIO 供用户下载。",
-    "样品自动化在确认弹窗中按批次填写 PODD DATE 和 inv number，校验通过后才生成并存档 Purchase Order、Change Equipment ID、No. of Carton、PODD DATE、inv number 五列 Excel；识别进度由后端真实阶段驱动。"
+    "样品自动化在确认弹窗中按批次填写 PODD DATE 和 inv number，校验通过后按 VENT 模板生成 change equipment ID、PO NUMBER、cartons、PODD DATE、inv number 五列 Excel；Purchase Order 与 No. of Carton 会分别映射为 PO NUMBER 与 cartons，模板缺失的 QTY 不生成。Excel 使用日期加模块名命名，同日重复时依次追加 -1、-2，并将同一份文件同时用于 MinIO 存档与本机执行。"
   ],
   "fixed": [
     "规范化 Jessca 发票号匹配",

@@ -10,7 +10,6 @@ from typing import Any, Iterable
 import pdfplumber
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-from openpyxl.worksheet.table import Table, TableStyleInfo
 
 
 AUTOMATION_ID = "dispatch-automation"
@@ -19,9 +18,9 @@ OBJECT_ROOT = "dispatch-automation"
 EXCEL_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 PDF_CONTENT_TYPE = "application/pdf"
 SUMMARY_HEADERS = (
-    "Purchase Order",
-    "Change Equipment ID",
-    "No. of Carton",
+    "change equipment ID",
+    "PO NUMBER",
+    "cartons",
     "PODD DATE",
     "inv number",
 )
@@ -485,63 +484,67 @@ def build_confirmed_workbook_bytes(rows: list[dict[str, Any]]) -> bytes:
     workbook = Workbook()
     worksheet = workbook.active
     worksheet.title = "PDF Summary"
-    worksheet.sheet_view.showGridLines = False
-    worksheet.freeze_panes = "A2"
+    worksheet.sheet_view.showGridLines = True
     worksheet.append(list(SUMMARY_HEADERS))
 
     for row in rows:
         carton = row.get("noOfCarton", "")
         purchase_order = str(row.get("purchaseOrder") or "")
+        change_equipment_id = str(row.get("changeEquipmentId") or "")
         podd_date = str(row.get("poddDate") or "")
         podd_date_value: date | str = date.fromisoformat(podd_date) if _is_valid_iso_date(podd_date) else podd_date
         worksheet.append([
-            int(purchase_order) if re.fullmatch(r"\d{10}", purchase_order) else purchase_order,
-            str(row.get("changeEquipmentId") or ""),
+            int(change_equipment_id) if change_equipment_id.isdigit() else change_equipment_id,
+            purchase_order,
             int(carton) if str(carton).isdigit() else "",
             podd_date_value,
             str(row.get("invoiceNumber") or ""),
         ])
 
-    header_fill = PatternFill("solid", fgColor="0F6CBD")
-    header_font = Font(color="FFFFFF", bold=True)
-    thin_border = Border(bottom=Side(style="thin", color="B8C7D9"))
+    header_fill = PatternFill("solid", fgColor="3D95FF")
+    header_font = Font(name="Verdana", size=14, color="FFFFFF", bold=True)
+    header_side = Side(style="thin", color="000000")
+    header_border = Border(
+        left=header_side,
+        right=header_side,
+        top=header_side,
+        bottom=header_side,
+    )
     for cell in worksheet[1]:
         cell.fill = header_fill
         cell.font = header_font
-        cell.alignment = Alignment(horizontal="center", vertical="center")
-        cell.border = thin_border
-    worksheet.row_dimensions[1].height = 24
+        cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=False)
+        cell.border = header_border
+    worksheet.row_dimensions[1].height = 48
 
+    body_fill = PatternFill("solid", fgColor="FFFFFF")
+    body_font = Font(name="Verdana", size=8, color="000000")
+    body_side = Side(style="thin", color="0144D0")
+    body_border = Border(
+        left=body_side,
+        right=body_side,
+        top=body_side,
+        bottom=body_side,
+    )
     for row_number in range(2, worksheet.max_row + 1):
-        worksheet.cell(row_number, 1).number_format = "0000000000"
-        worksheet.cell(row_number, 2).number_format = "@"
-        worksheet.cell(row_number, 4).number_format = "yyyy-mm-dd"
-        worksheet.cell(row_number, 5).number_format = "@"
-        worksheet.cell(row_number, 5).data_type = "s"
-        worksheet.cell(row_number, 1).alignment = Alignment(horizontal="left")
-        worksheet.cell(row_number, 2).alignment = Alignment(horizontal="left")
-        worksheet.cell(row_number, 3).alignment = Alignment(horizontal="right")
-        worksheet.cell(row_number, 4).alignment = Alignment(horizontal="center")
-        worksheet.cell(row_number, 5).alignment = Alignment(horizontal="left")
-        if row_number % 2 == 0:
-            for column in range(1, 6):
-                worksheet.cell(row_number, column).fill = PatternFill("solid", fgColor="F4F8FC")
+        worksheet.row_dimensions[row_number].height = 20.1
+        for column in range(1, 6):
+            cell = worksheet.cell(row_number, column)
+            cell.fill = body_fill
+            cell.font = body_font
+            cell.border = body_border
+            cell.alignment = Alignment(
+                horizontal="center",
+                vertical="center",
+                wrap_text=column == 5,
+            )
+        worksheet.cell(row_number, 4).number_format = "yyyy/m/d"
 
-    worksheet.column_dimensions["A"].width = 20
-    worksheet.column_dimensions["B"].width = 22
-    worksheet.column_dimensions["C"].width = 18
-    worksheet.column_dimensions["D"].width = 16
-    worksheet.column_dimensions["E"].width = 24
-    if worksheet.max_row >= 2:
-        table = Table(displayName="SamplePdfSummaryTable", ref=f"A1:E{worksheet.max_row}")
-        table.tableStyleInfo = TableStyleInfo(
-            name="TableStyleMedium2",
-            showFirstColumn=False,
-            showLastColumn=False,
-            showRowStripes=True,
-            showColumnStripes=False,
-        )
-        worksheet.add_table(table)
+    worksheet.column_dimensions["A"].width = 44.1363636363636
+    worksheet.column_dimensions["B"].width = 14.7090909090909
+    worksheet.column_dimensions["C"].width = 14.2818181818182
+    worksheet.column_dimensions["D"].width = 21.5727272727273
+    worksheet.column_dimensions["E"].width = 23.0
 
     output = BytesIO()
     workbook.save(output)

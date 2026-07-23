@@ -506,7 +506,7 @@
                       <thead>
                         <tr>
                           <th class="excel-th excel-th--eq">change equipment ID</th>
-                          <th class="excel-th excel-th--po">PO NUM</th>
+                          <th class="excel-th excel-th--po">PO NUMBER</th>
                           <th class="excel-th excel-th--carton">cartons</th>
                           <th class="excel-th excel-th--date">PODD DATE</th>
                           <th class="excel-th excel-th--inv">inv number</th>
@@ -528,7 +528,7 @@
                             />
                           </td>
 
-                          <!-- 2. PO NUM -->
+                          <!-- 2. PO NUMBER -->
                           <td class="excel-td excel-td--po" :class="{ 'has-error': fieldHasError(row, 'purchaseOrder') }">
                             <input
                               class="excel-cell-input"

@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
+from urllib.parse import quote
 from uuid import uuid4
 
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
@@ -133,7 +135,17 @@ async def confirm_pdf_summary(
     now_beijing = datetime.now(BEIJING_TZ)
     batch_id = f"sample-pdf-{now_utc.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:8]}"
     attempt_id = f"sample-attempt-{now_utc.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:8]}"
-    workbook_name = f"sample-automation-pdf-summary-{now_beijing.strftime('%Y%m%d-%H%M%S')}.xlsx"
+    workbook_name = _next_daily_workbook_name(
+        now_beijing,
+        [
+            row.get("source_file_name", "")
+            for row in list_automation_batches(
+                AUTOMATION_ID,
+                limit=100,
+                include_payloads=False,
+            )
+        ],
+    )
     bucket = get_minio_bucket(BUCKET_KEY)
     object_prefix = f"{OBJECT_ROOT}/{now_beijing.strftime('%Y-%m-%d')}/{batch_id}"
 
@@ -590,7 +602,25 @@ def _validate_confirmed_carton_totals(
 
 def _attachment_header(filename: str) -> str:
     safe_name = sanitize_object_segment(filename or "sample-automation.xlsx")
-    return f'attachment; filename="{safe_name}"'
+    encoded_name = quote(safe_name)
+    return f'attachment; filename="sample-automation.xlsx"; filename*=UTF-8\'\'{encoded_name}'
+
+
+def _next_daily_workbook_name(
+    now_beijing: datetime,
+    existing_names: list[str],
+) -> str:
+    stem = f"{now_beijing.strftime('%Y-%m-%d')}-样品自动化"
+    pattern = re.compile(rf"^{re.escape(stem)}(?:-(\d+))?\.xlsx$", re.IGNORECASE)
+    suffixes: list[int] = []
+    for raw_name in existing_names:
+        match = pattern.fullmatch(str(raw_name or "").strip())
+        if not match:
+            continue
+        suffixes.append(int(match.group(1) or 0))
+    if not suffixes:
+        return f"{stem}.xlsx"
+    return f"{stem}-{max(suffixes) + 1}.xlsx"
 
 
 def _utc_now() -> datetime:

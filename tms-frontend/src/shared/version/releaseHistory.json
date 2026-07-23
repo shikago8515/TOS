@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "sample-automation-v1.0.0-beta.4.16-vent-template-workbook",
+    "version": "1.0.0-beta.4.16",
+    "releaseDate": "2026-07-23",
+    "category": "improved",
+    "pageName": "样品自动化",
+    "pagePath": "/web-automation/scenarios/dispatch-automation",
+    "title": "PDF 汇总 Excel 对齐 VENT 模板字段与样式",
+    "description": "PDF 识别后的 Purchase Order 与 No. of Carton 分别映射为 PO NUMBER 与 cartons，最终按 change equipment ID、PO NUMBER、cartons、PODD DATE、inv number 顺序生成五列 Excel；模板缺失的 QTY 不生成。表头、字体、颜色、边框、列宽、行高和日期格式与参考 VENT 模板一致，PO 前导零保持不变。文件按 YYYY-MM-DD-样品自动化.xlsx 命名，同日重复时依次追加 -1、-2；MinIO 存档与本机执行使用同一份确认文件。"
+  },
+  {
     "recordKey": "helper-v1.0.0-beta.4.1-sample-pdf-batch-review",
     "version": "1.0.0-beta.4.1",
     "releaseDate": "2026-07-23",
