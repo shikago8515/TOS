@@ -1,66 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.68",
-  "tag": "v1.0.0-beta.3.68",
-  "gitSha": "9e72f2ccf2edfb16460567cfb499789498726481",
+  "version": "1.0.0-beta.3.69",
+  "tag": "v1.0.0-beta.3.69",
+  "gitSha": "e2e7abe51a1a10c402ed4ee858df1a28e918d9a3",
   "releaseDate": "2026-07-24",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.68",
+    "version": "1.0.0-beta.3.69",
     "date": "2026-07-24",
-    "noticeId": "2026-07-24-v1.0.0-beta.3.68",
-    "showPopup": true,
-    "added": [
-      "对齐样品自动化 VENT 模板 Excel",
-      "完善样品自动化多 PDF 批次确认流程",
-      "同步样品自动化独立 VENT 链路",
-      "更新 Dispatch 批量审批自动化",
-      "同步自动化小助手最新执行逻辑"
-    ],
+    "noticeId": "2026-07-24-v1.0.0-beta.3.69",
+    "showPopup": false,
+    "added": [],
     "improved": [],
     "fixed": [
-      "同步样品自动化合并门禁",
-      "统一 Excel 表头诊断与测试隔离",
-      "完整导出 ticket 多 PO 数据",
-      "严格优先处理 Pending 箱单结果",
-      "修复 Eric 目的地日期核对逻辑",
-      "忽略未实现 ticket 类型并增加导出汇总",
-      "修复服务器网页样品 PDF 后端路由",
-      "完善 XO TC INV 多费用回显校验"
+      "修复 Eric Destination Extract PODD 输出"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.68",
-    "version": "1.0.0-beta.3.68",
+    "noticeId": "v1.0.0-beta.3.69",
+    "version": "1.0.0-beta.3.69",
     "releaseDate": "2026-07-24",
-    "showPopup": true,
-    "level": "feature",
+    "showPopup": false,
+    "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
-      {
-        "title": "新增",
-        "icon": "sparkles",
-        "items": [
-          "对齐样品自动化 VENT 模板 Excel",
-          "完善样品自动化多 PDF 批次确认流程",
-          "同步样品自动化独立 VENT 链路",
-          "更新 Dispatch 批量审批自动化",
-          "同步自动化小助手最新执行逻辑"
-        ]
-      },
       {
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "同步样品自动化合并门禁",
-          "统一 Excel 表头诊断与测试隔离",
-          "完整导出 ticket 多 PO 数据",
-          "严格优先处理 Pending 箱单结果",
-          "修复 Eric 目的地日期核对逻辑",
-          "忽略未实现 ticket 类型并增加导出汇总",
-          "修复服务器网页样品 PDF 后端路由",
-          "完善 XO TC INV 多费用回显校验"
+          "修复 Eric Destination Extract PODD 输出"
         ]
       }
     ]

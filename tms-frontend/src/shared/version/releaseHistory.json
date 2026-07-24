@@ -250,6 +250,16 @@
     "description": "复用已登录的 Task Center 请求，兼容 skip 分页与累计 top 两种租户行为，加载筛选后的全部任务并校验结果完整性；Handle Request 作为 D 类直接从请求数据生成，与 A、C 类合并去重后输出，关闭浏览器或任务缺失时不再导出不完整结果。"
   },
   {
+    "recordKey": "release-v1.0.0-beta.3.69",
+    "version": "1.0.0-beta.3.69",
+    "releaseDate": "2026-07-24",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.69",
+    "description": "Release v1.0.0-beta.3.69. Channel: beta.3. Commit: e2e7abe51a1a10c402ed4ee858df1a28e918d9a3. Release notes: 修复 Eric Destination Extract PODD 输出."
+  },
+  {
     "recordKey": "microsoft-v1.0.0-beta.3.69-self-contained-runtime",
     "version": "1.0.0-beta.3.69",
     "releaseDate": "2026-07-15",

@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.69](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.68...v1.0.0-beta.3.69) (2026-07-24)
+
+### Bug Fixes
+
+* 修复 Eric Destination Extract PODD 输出 ([e2e7abe](http://172.16.48.208:3001/luenthai-ai/TOS/commit/e2e7abe51a1a10c402ed4ee858df1a28e918d9a3))
+
 ## [1.0.0-beta.3.68](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.67...v1.0.0-beta.3.68) (2026-07-24)
 
 ### Features
