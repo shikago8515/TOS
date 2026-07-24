@@ -351,6 +351,120 @@ test('FlexView response candidate must belong to the requested PO', async () => 
   )
 })
 
+test('same PO strictly prefers the Pending row when Pending and Active coexist', async () => {
+  const {
+    choosePreferredPackingManifestResponseCandidate,
+    choosePreferredPackingManifestRowCandidate,
+    extractPackingManifestSearchOutcomeFromResponse,
+  } = await loadWorkflowModule()
+  const poNumber = '0902793109'
+  const activeCandidate = 'PageResolver.jsp?pageResolverType=OrdersViewDocumentResolver&folderId=584176996069&docType=PackingManifest'
+  const pendingCandidate = 'PageResolver.jsp?pageResolverType=OrdersViewDocumentResolver&folderId=584311266374&docType=PackingManifest'
+  const adjacentResponseText = [
+    `${activeCandidate} 0902793078, ${poNumber}, 0902793346 Active`,
+    `${pendingCandidate} ${poNumber} Pending`,
+  ].join(' ')
+  const tableResponseText = [
+    `<tr><td><a href="${activeCandidate}">584176996069</a></td><td>0902793078, ${poNumber}, 0902793346</td><td>Active</td></tr>`,
+    `<tr><td><a href="${pendingCandidate}">584311266374</a></td><td>${poNumber}</td><td>Pending</td></tr>`,
+  ].join('')
+  const screenshotOrderResponseText = [
+    `<tr><td><a href="${pendingCandidate}">584311266374</a></td><td>${poNumber}</td><td>Pending</td></tr>`,
+    `<tr><td><a href="${activeCandidate}">584176996069</a></td><td>0902793078, ${poNumber}, 0902793346</td><td>Active</td></tr>`,
+  ].join('')
+
+  assert.equal(
+    choosePreferredPackingManifestResponseCandidate(
+      adjacentResponseText,
+      [activeCandidate, pendingCandidate],
+      poNumber,
+    ),
+    pendingCandidate,
+  )
+  assert.equal(
+    choosePreferredPackingManifestResponseCandidate(
+      screenshotOrderResponseText,
+      [pendingCandidate, activeCandidate],
+      poNumber,
+    ),
+    pendingCandidate,
+  )
+  assert.equal(
+    choosePreferredPackingManifestResponseCandidate(
+      tableResponseText,
+      [activeCandidate, pendingCandidate],
+      poNumber,
+    ),
+    pendingCandidate,
+  )
+  const responseOutcome = await extractPackingManifestSearchOutcomeFromResponse({
+    body: async () => Buffer.from(tableResponseText),
+    url: () => 'https://network.infornexus.com/remotes/f2.bridge/inline.gtnexus.trade.flexView',
+  }, 'https://network.infornexus.com/en/trade/PackingManifestView.jsp', poNumber)
+  assert.equal(responseOutcome.linkInfo.text, '584311266374')
+  assert.equal(responseOutcome.linkInfo.status, 'Pending')
+  assert.equal(responseOutcome.linkInfo.preferredStatus, 'Pending')
+  assert.equal(responseOutcome.linkInfo.responseCandidateCount, 2)
+  assert.equal(responseOutcome.linkInfo.requiresDomConfirmation, true)
+
+  const activeRow = {
+    status: 'Active',
+    poNumbers: ['0902793078', poNumber, '0902793346'],
+    linkInfo: { href: `https://network.infornexus.com/en/trade/${activeCandidate}` },
+  }
+  const pendingRow = {
+    status: 'Pending',
+    poNumbers: [poNumber],
+    linkInfo: { href: `https://network.infornexus.com/en/trade/${pendingCandidate}` },
+  }
+  assert.equal(
+    choosePreferredPackingManifestRowCandidate([activeRow, pendingRow], poNumber),
+    pendingRow,
+  )
+  assert.equal(
+    choosePreferredPackingManifestRowCandidate([pendingRow, activeRow], poNumber),
+    pendingRow,
+  )
+  assert.equal(
+    choosePreferredPackingManifestRowCandidate([
+      activeRow,
+      {
+        status: '',
+        poNumbers: [poNumber],
+        linkInfo: { href: 'https://network.infornexus.com/en/trade/unresolved-result' },
+      },
+    ], poNumber),
+    null,
+  )
+})
+
+test('an Active row still runs when it is the only result for the requested PO', async () => {
+  const {
+    choosePreferredPackingManifestResponseCandidate,
+    choosePreferredPackingManifestRowCandidate,
+  } = await loadWorkflowModule()
+  const poNumber = '0902793109'
+  const activeCandidate = 'PageResolver.jsp?pageResolverType=OrdersViewDocumentResolver&folderId=584176996069&docType=PackingManifest'
+  const activeRow = {
+    status: 'Active',
+    poNumbers: ['0902793078', poNumber, '0902793346'],
+    linkInfo: { href: `https://network.infornexus.com/en/trade/${activeCandidate}` },
+  }
+
+  assert.equal(
+    choosePreferredPackingManifestResponseCandidate(
+      `${activeCandidate} 0902793078, ${poNumber}, 0902793346 Active`,
+      [activeCandidate],
+      poNumber,
+    ),
+    activeCandidate,
+  )
+  assert.equal(
+    choosePreferredPackingManifestRowCandidate([activeRow], poNumber),
+    activeRow,
+  )
+})
+
 test('transient detail, approval and PDF errors retry once and then recover', async () => {
   const { runPackingManifestDownloadWithRetry } = await loadWorkflowModule()
   let attempts = 0

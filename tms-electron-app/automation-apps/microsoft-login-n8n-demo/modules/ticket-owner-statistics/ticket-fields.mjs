@@ -41,10 +41,15 @@ export const TASK_TYPE_BRANCHES = {
     title: "Update System and Proceed with Request",
     description: "Update System and Proceed with Request: collect Request, Case Number, PO Number, Factory, and Working Number through the same Task Center request/OData batch as A/C/D/F.",
   },
+  provideInformation: {
+    id: "H",
+    title: "Provide Information",
+    description: "Provide Information: strip the Case Number label, map Request Area to Request, and emit one row for every unique PO returned by the same Task Center request/OData batch as A/C/D/F/G.",
+  },
   unknown: {
     id: "UNKNOWN",
     title: "Unknown",
-    description: "Task Type was not recognized by the A/B/C/D/F/G ticket ownership rules.",
+    description: "Task Type was not recognized by the A/B/C/D/F/G/H ticket ownership rules.",
   },
 };
 
@@ -56,6 +61,7 @@ const KNOWN_TASK_TYPES = [
   // Keep the longer G label before F because it contains "Proceed with Request".
   "Update System and Proceed with Request",
   "Proceed with Request",
+  "Provide Information",
 ];
 
 const KNOWN_REQUESTS = [
@@ -64,6 +70,7 @@ const KNOWN_REQUESTS = [
   "Advance Shipment Notification (ASN)",
   "aSL Finance - GR/IR/Customer Invoice Cancellation",
   "Clarify Quantity / Cost",
+  "Bulk - Delivery",
   "Delivery",
   "Documentation",
   "Labelling & Packaging",
@@ -107,23 +114,27 @@ export function extractTaskInfoFromText(text, cells = []) {
   const normalizedCells = Array.isArray(cells)
     ? cells.map(normalizeText).filter(Boolean)
     : [];
+  const poItems = extractTicketPoItemsFromText(text);
 
   return {
     caseNumber: extractCaseNumber(normalizedText, normalizedCells),
     taskType: extractKnownValue(normalizedText, normalizedCells, KNOWN_TASK_TYPES),
     request: extractKnownValue(normalizedText, normalizedCells, KNOWN_REQUESTS),
-    poNumber: extractPoNumber(normalizedText),
+    poNumber: poItems[0]?.poNumber || extractPoNumber(normalizedText),
+    poNumbers: poItems.map((item) => item.poNumber),
+    poItems,
     workingNumber: extractWorkingNumber(normalizedText),
   };
 }
 
 export function extractTicketFieldsFromText(text, fallback = {}) {
   const normalizedText = normalizeText(text);
+  const poItems = extractTicketPoItemsFromText(text);
   const poNumber = extractByLabels(normalizedText, [
     "PO Number",
     "PO No",
     "Purchase Order",
-  ]) || extractPoNumber(normalizedText);
+  ]) || poItems[0]?.poNumber || extractPoNumber(normalizedText);
 
   const workingNumber = extractByLabels(normalizedText, [
     "Working Number",
@@ -148,6 +159,16 @@ export function extractTicketFieldsFromText(text, fallback = {}) {
       || fallback.request
       || "",
     poNumber: poNumber || fallback.poNumber || "",
+    poNumbers: poItems.map((item) => item.poNumber),
+    poItems: poItems.length > 0 ? poItems : normalizeTicketPoItems(
+      fallback.poItems,
+      fallback.poNumbers,
+      {
+        poNumber: fallback.poNumber,
+        workingNumber: fallback.workingNumber,
+        factoryCode: fallback.factoryCode || fallback.factory,
+      }
+    ),
     workingNumber: workingNumber || fallback.workingNumber || "",
     releaseLookupWorkingNumber: poNumber
       ? extractWorkingNumberNearPo(normalizedText, poNumber)
@@ -186,6 +207,10 @@ export function classifyTicketBranch(task, detail = {}) {
     return TASK_TYPE_BRANCHES.proceedWithRequest;
   }
 
+  if (taskType === "provide information") {
+    return TASK_TYPE_BRANCHES.provideInformation;
+  }
+
   if (request.includes("additional support on wfm") && poNumber) {
     return TASK_TYPE_BRANCHES.releaseLookup;
   }
@@ -219,6 +244,147 @@ export function resolveTicketOwnerRow(task, detail = {}) {
     branchTitle: branch.title,
     sourceNotes: branch.description,
   };
+}
+
+export function resolveTicketOwnerRows(task, detail = {}) {
+  const poItems = normalizeTicketPoItems(
+    detail.poItems,
+    detail.poNumbers,
+    task?.poItems,
+    task?.poNumbers,
+    {
+      poNumber: detail.poNumber || task?.poNumber,
+      workingNumber: detail.workingNumber || task?.workingNumber,
+      factoryCode: detail.factoryCode || detail.factory || task?.factoryCode || task?.factory,
+      merch: detail.merch || task?.merch,
+    }
+  );
+  if (poItems.length === 0) {
+    return [resolveTicketOwnerRow(task, detail)];
+  }
+
+  const scalarPoNumber = normalizePoNumber(detail.poNumber || task?.poNumber);
+  const multiplePoNumbers = poItems.length > 1;
+  return poItems.map((item) => {
+    const scalarBelongsToItem = !multiplePoNumbers || (
+      scalarPoNumber && scalarPoNumber === item.poNumber
+    );
+    return resolveTicketOwnerRow(task, {
+      ...detail,
+      poNumber: item.poNumber,
+      workingNumber: item.workingNumber || (scalarBelongsToItem
+        ? (detail.workingNumber || task?.workingNumber)
+        : ""),
+      factoryCode: item.factoryCode || item.factory || (scalarBelongsToItem
+        ? (detail.factoryCode || detail.factory || task?.factoryCode || task?.factory)
+        : ""),
+      factory: item.factory || item.factoryCode || (scalarBelongsToItem
+        ? (detail.factory || detail.factoryCode || task?.factory || task?.factoryCode)
+        : ""),
+      merch: item.merch || (scalarBelongsToItem ? (detail.merch || task?.merch) : ""),
+    });
+  });
+}
+
+export function normalizeTicketPoItems(...sources) {
+  const byPo = new Map();
+  const visitedObjects = new WeakSet();
+
+  const addItem = (poNumber, values = {}) => {
+    const normalizedPo = normalizePoNumber(poNumber);
+    if (!normalizedPo) {
+      return;
+    }
+    const existing = byPo.get(normalizedPo) || {
+      poNumber: normalizedPo,
+      workingNumber: "",
+      factoryCode: "",
+      factory: "",
+      merch: "",
+    };
+    const next = {
+      ...existing,
+      workingNumber: existing.workingNumber || normalizeWorkingNumber(values.workingNumber),
+      factoryCode: existing.factoryCode || normalizeText(values.factoryCode || values.factory),
+      factory: existing.factory || normalizeText(values.factory || values.factoryCode),
+      merch: existing.merch || normalizeText(values.merch),
+    };
+    byPo.set(normalizedPo, next);
+  };
+
+  const visit = (source) => {
+    if (source == null || source === "") {
+      return;
+    }
+    if (Array.isArray(source)) {
+      source.forEach(visit);
+      return;
+    }
+    if (typeof source !== "object") {
+      extractPoNumbers(source).forEach((poNumber) => addItem(poNumber));
+      return;
+    }
+    if (visitedObjects.has(source)) {
+      return;
+    }
+    visitedObjects.add(source);
+
+    const nestedItems = [
+      source.poItems,
+      source.poNumbers,
+      source.items,
+      source.Items,
+      source.to_Items,
+      source.PODetails,
+      source.poDetails,
+      source.ProcessRequests_Items,
+      source.ProcessRequests_Details_AggregationTree,
+      source.MainAndSubProcessRequestItems,
+      source.results,
+      source.value,
+      source.d,
+      source.d?.results,
+      ...Object.values(source).filter((value) => value && typeof value === "object"),
+    ].filter((value, index, values) => (
+      value != null
+      && value !== source
+      && values.indexOf(value) === index
+    ));
+    const rawPoValues = [
+      source.poNumber,
+      source["PO Number"],
+      source.POContractNumber,
+      source.purchaseOrderNumber,
+      source.marketPurchaseOrderNumber,
+      source.purchaseOrderOrMarketPurchaseOrderNumber,
+      source.s4PONumber,
+      source.s4marketPoNumber,
+      source.contractNumber,
+      source.legacyPONumber,
+    ];
+    const poNumbers = [...new Set(rawPoValues.flatMap(extractPoNumbers))];
+    for (const poNumber of poNumbers) {
+      addItem(poNumber, poNumbers.length === 1 ? {
+        workingNumber: source.workingNumber || source.WorkingNumber,
+        factoryCode: source.factoryCode || source.FactoryCode || source.factory || source.Factory,
+        factory: source.factory || source.Factory || source.factoryCode || source.FactoryCode,
+        merch: source.merch || source.Merch,
+      } : {});
+    }
+    nestedItems.forEach(visit);
+  };
+
+  sources.forEach(visit);
+  return Array.from(byPo.values());
+}
+
+export function extractPoNumbers(value) {
+  PO_NUMBER_REGEX.lastIndex = 0;
+  return [...new Set(
+    [...String(value ?? "").matchAll(PO_NUMBER_REGEX)]
+      .map((match) => normalizePoNumber(match[0]))
+      .filter(Boolean)
+  )];
 }
 
 export function normalizeCaseNumber(value) {
@@ -280,11 +446,7 @@ function extractKnownValue(text, cells, candidates) {
 }
 
 function extractPoNumber(text) {
-  PO_NUMBER_REGEX.lastIndex = 0;
-  const matches = [...String(text || "").matchAll(PO_NUMBER_REGEX)]
-    .map((match) => match[0])
-    .filter((value) => value.length >= 9);
-  return matches[0] || "";
+  return extractPoNumbers(text)[0] || "";
 }
 
 function extractWorkingNumber(text) {
@@ -321,6 +483,13 @@ function extractWorkingNumberNearPo(text, poNumber) {
 
   const nearby = text.slice(Math.max(0, index - 180), index + 240);
   return extractWorkingNumber(nearby);
+}
+
+function extractTicketPoItemsFromText(text) {
+  return extractPoNumbers(text).map((poNumber) => ({
+    poNumber,
+    workingNumber: extractWorkingNumberNearPo(String(text || ""), poNumber),
+  }));
 }
 
 function extractByLabels(text, labels) {

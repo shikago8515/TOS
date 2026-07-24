@@ -849,7 +849,7 @@ export async function openPackingListPoSearchResultAttempt(options) {
     session.page = page;
   }
 
-  const preferredResultLinkInfo = fillResult.responseLinkInfo || fillResult.searchOutcome?.linkInfo;
+  const preferredResultLinkInfo = fillResult.searchOutcome?.linkInfo || fillResult.responseLinkInfo;
   let openResult = !fillResult.responseLinkInfo?.href && fillResult.searchOutcome?.notFound
     ? {
         page,
@@ -2300,7 +2300,7 @@ async function processPackingManifestGroup(options) {
           pageRef,
         });
       }
-      const preferredResultLinkInfo = fillResult.responseLinkInfo || fillResult.searchOutcome?.linkInfo;
+      const preferredResultLinkInfo = fillResult.searchOutcome?.linkInfo || fillResult.responseLinkInfo;
       let openResult = !fillResult.responseLinkInfo?.href && fillResult.searchOutcome?.notFound
         ? {
             page,
@@ -3664,8 +3664,16 @@ async function resolvePackingManifestResultLinkInfo(page, poNumber, config) {
   return null;
 }
 
-async function waitForPendingPackingManifestDomLinkInfo(page, poNumber = "", timeoutMs = 900) {
-  const deadline = Date.now() + timeoutMs;
+async function waitForPreferredPackingManifestDomLinkInfo(
+  page,
+  poNumber = "",
+  timeoutMs = 1500,
+  expectedCandidateCount = 0,
+) {
+  const deadline = Date.now() + Math.max(200, Number(timeoutMs) || 1500);
+  const requiredCount = Math.max(0, Number(expectedCandidateCount) || 0);
+  let stableSignature = "";
+  let stableSince = 0;
   while (Date.now() < deadline) {
     if (page.isClosed()) {
       return null;
@@ -3673,11 +3681,26 @@ async function waitForPendingPackingManifestDomLinkInfo(page, poNumber = "", tim
     for (const root of [page, ...page.frames()]) {
       const outcome = await readPackingManifestSearchOutcome(root, poNumber).catch(() => null);
       const linkInfo = outcome?.linkInfo;
-      if (linkInfo?.href && linkInfo.preferredStatus === "Pending") {
+      const candidateCount = Math.max(0, Number(outcome?.matchingCandidateCount) || 0);
+      if (!linkInfo?.href || (requiredCount > 1 && candidateCount < requiredCount)) {
+        continue;
+      }
+      const signature = [
+        linkInfo.href,
+        linkInfo.status || "",
+        candidateCount,
+        outcome?.pendingCandidateCount || 0,
+      ].join("|");
+      if (signature !== stableSignature) {
+        stableSignature = signature;
+        stableSince = Date.now();
+        continue;
+      }
+      if (Date.now() - stableSince >= 120) {
         return linkInfo;
       }
     }
-    await page.waitForTimeout(100).catch(() => {});
+    await page.waitForTimeout(60).catch(() => {});
   }
   return null;
 }
@@ -3695,16 +3718,37 @@ async function openFirstPackingManifestSearchResult(page, responseLinkInfo, conf
       }
     : null;
   if (responseLink?.href) {
-    if (responseLink.preferredStatus === "Pending") {
+    const responseCandidateCount = Math.max(1, Number(responseLink.responseCandidateCount) || 1);
+    const requiresDomConfirmation = Boolean(responseLink.requiresDomConfirmation)
+      || responseCandidateCount > 1;
+    if (requiresDomConfirmation) {
+      const preferredDomLink = await waitForPreferredPackingManifestDomLinkInfo(
+        page,
+        poNumber,
+        Math.min(Number(config.navigationTimeoutMs) || 30000, 1800),
+        responseCandidateCount,
+      ).catch(() => null);
+      return {
+        page,
+        linkInfo: preferredDomLink?.href ? preferredDomLink : null,
+        reason: preferredDomLink?.href ? "" : "multiple-results-dom-confirmation-failed",
+      };
+    }
+    if (/^(Pending|Active)$/i.test(String(responseLink.status || ""))) {
       return {
         page,
         linkInfo: responseLink,
       };
     }
-    const pendingDomLink = await waitForPendingPackingManifestDomLinkInfo(page, poNumber, 900).catch(() => null);
+    const preferredDomLink = await waitForPreferredPackingManifestDomLinkInfo(
+      page,
+      poNumber,
+      700,
+      1,
+    ).catch(() => null);
     return {
       page,
-      linkInfo: pendingDomLink?.href ? pendingDomLink : responseLink,
+      linkInfo: preferredDomLink?.href ? preferredDomLink : responseLink,
     };
   }
 
@@ -3899,33 +3943,63 @@ function extractPackingManifestResultLinkInfoFromText(text, baseUrl, poNumber = 
 
   for (const variant of variants) {
     const hrefs = findPackingManifestPageResolverHrefs(variant);
-    const href = choosePreferredPackingManifestResponseCandidate(variant, hrefs, poNumber);
-    if (href) {
-      return buildPackingManifestLinkInfoFromHref(href, baseUrl, "response-href");
+    const selection = selectPreferredPackingManifestResponseCandidate(variant, hrefs, poNumber);
+    if (selection.candidate) {
+      return buildPackingManifestLinkInfoFromHref(selection.candidate, baseUrl, "response-href", {
+        status: selection.status,
+        preferredStatus: /^Pending$/i.test(selection.status) ? "Pending" : "",
+        responseCandidateCount: selection.candidateCount,
+        requiresDomConfirmation: selection.candidateCount > 1,
+      });
     }
   }
 
   for (const variant of variants) {
-    const folderId = choosePreferredPackingManifestResponseCandidate(variant, findPackingManifestFolderIds(variant), poNumber);
-    if (folderId) {
-      const href = `PageResolver.jsp?pageResolverType=OrdersViewDocumentResolver&folderId=${folderId}&docType=PackingManifest`;
-      return buildPackingManifestLinkInfoFromHref(href, baseUrl, "response-folder-id");
+    const folderIds = findPackingManifestFolderIds(variant);
+    const selection = selectPreferredPackingManifestResponseCandidate(variant, folderIds, poNumber);
+    if (selection.candidate) {
+      const href = `PageResolver.jsp?pageResolverType=OrdersViewDocumentResolver&folderId=${selection.candidate}&docType=PackingManifest`;
+      return buildPackingManifestLinkInfoFromHref(href, baseUrl, "response-folder-id", {
+        status: selection.status,
+        preferredStatus: /^Pending$/i.test(selection.status) ? "Pending" : "",
+        responseCandidateCount: selection.candidateCount,
+        requiresDomConfirmation: selection.candidateCount > 1,
+      });
     }
   }
   return null;
 }
 
 export function choosePreferredPackingManifestResponseCandidate(text, candidates, poNumber = "") {
-  const list = Array.from(candidates || []).filter(Boolean);
+  return selectPreferredPackingManifestResponseCandidate(text, candidates, poNumber).candidate;
+}
+
+function selectPreferredPackingManifestResponseCandidate(text, candidates, poNumber = "") {
+  const records = buildPackingManifestResponseCandidateRecords(text, candidates);
   const expectedPo = String(poNumber || "").trim();
   const matchingCandidates = expectedPo
-    ? list.filter((candidate) => packingManifestCandidateMatchesPo(text, candidate, expectedPo))
-    : list;
-  const pendingCandidate = matchingCandidates.find((candidate) => packingManifestCandidateHasStatus(text, candidate, "Pending"));
+    ? records.filter((record) => packingManifestCandidateMatchesPo(record.context, expectedPo))
+    : records;
+  const pendingCandidate = matchingCandidates.find((record) => /^Pending$/i.test(record.status));
   if (pendingCandidate) {
-    return pendingCandidate;
+    return {
+      candidate: pendingCandidate.candidate,
+      candidateCount: matchingCandidates.length,
+      status: "Pending",
+    };
   }
-  return matchingCandidates[0] || "";
+  if (matchingCandidates.length === 1) {
+    return {
+      candidate: matchingCandidates[0].candidate,
+      candidateCount: 1,
+      status: matchingCandidates[0].status,
+    };
+  }
+  return {
+    candidate: "",
+    candidateCount: matchingCandidates.length,
+    status: "",
+  };
 }
 
 function findPackingManifestPageResolverHref(text) {
@@ -3979,49 +4053,52 @@ function findPackingManifestFolderIds(text) {
   return folderIds;
 }
 
-function packingManifestCandidateHasStatus(text, candidate, status) {
-  const expectedStatus = String(status || "").trim();
-  if (!expectedStatus) return false;
+function buildPackingManifestResponseCandidateRecords(text, candidates) {
   const haystack = String(text || "");
-  const values = [candidate];
-  const folderId = extractFolderIdFromPackingManifestCandidate(candidate);
-  if (folderId) {
-    values.push(folderId);
-  }
-  const statusPattern = new RegExp(`\\b${escapeRegExp(expectedStatus)}\\b`, "i");
-  for (const value of values.filter(Boolean)) {
+  const lowerHaystack = haystack.toLowerCase();
+  const list = Array.from(new Set(Array.from(candidates || []).filter(Boolean)));
+  const positioned = list.map((candidate, order) => {
+    const value = String(candidate);
     let index = haystack.indexOf(value);
-    while (index >= 0) {
-      const context = haystack.slice(Math.max(0, index - 1600), index + value.length + 2200);
-      if (statusPattern.test(context)) {
-        return true;
-      }
-      index = haystack.indexOf(value, index + value.length);
+    if (index < 0) {
+      const folderId = extractFolderIdFromPackingManifestCandidate(value);
+      index = folderId ? haystack.indexOf(folderId) : -1;
     }
-  }
-  return false;
+    return {
+      candidate,
+      index,
+      order,
+    };
+  }).filter((record) => record.index >= 0)
+    .sort((left, right) => (left.index - right.index) || (left.order - right.order));
+
+  return positioned.map((record, index) => {
+    const nextIndex = positioned[index + 1]?.index ?? haystack.length;
+    const rowStart = lowerHaystack.lastIndexOf("<tr", record.index);
+    const rowEndStart = lowerHaystack.indexOf("</tr", record.index);
+    const rowEnd = rowEndStart >= 0 ? lowerHaystack.indexOf(">", rowEndStart) + 1 : -1;
+    const hasEnclosingRow = rowStart >= 0
+      && rowEnd > record.index
+      && (index === 0 || rowStart >= positioned[index - 1].index);
+    const context = hasEnclosingRow
+      ? haystack.slice(rowStart, rowEnd)
+      : haystack.slice(record.index, Math.min(nextIndex, record.index + 1200));
+    const statuses = Array.from(context.matchAll(/\b(Pending|Active)\b/gi))
+      .map((match) => /^Pending$/i.test(match[1]) ? "Pending" : "Active");
+    const uniqueStatuses = Array.from(new Set(statuses));
+    return {
+      ...record,
+      context,
+      status: uniqueStatuses.length === 1 ? uniqueStatuses[0] : "",
+    };
+  });
 }
 
-function packingManifestCandidateMatchesPo(text, candidate, poNumber = "") {
+function packingManifestCandidateMatchesPo(text, poNumber = "") {
   const expectedPo = String(poNumber || "").trim();
   if (!expectedPo) return true;
-  const haystack = String(text || "");
-  const values = [candidate];
-  const folderId = extractFolderIdFromPackingManifestCandidate(candidate);
-  if (folderId) {
-    values.push(folderId);
-  }
-  for (const value of values.filter(Boolean)) {
-    let index = haystack.indexOf(value);
-    while (index >= 0) {
-      const context = haystack.slice(Math.max(0, index - 1200), index + value.length + 1800);
-      if (context.includes(expectedPo)) {
-        return true;
-      }
-      index = haystack.indexOf(value, index + value.length);
-    }
-  }
-  return false;
+  const exactPoPattern = new RegExp(`(^|[^0-9A-Za-z])${escapeRegExp(expectedPo)}(?=$|[^0-9A-Za-z])`);
+  return exactPoPattern.test(String(text || ""));
 }
 
 function extractFolderIdFromPackingManifestCandidate(candidate) {
@@ -4034,7 +4111,7 @@ function extractFolderIdFromPackingManifestCandidate(candidate) {
   }
 }
 
-function buildPackingManifestLinkInfoFromHref(href, baseUrl, source) {
+function buildPackingManifestLinkInfoFromHref(href, baseUrl, source, metadata = {}) {
   const rawHref = cleanExtractedHref(href);
   const absoluteHref = new URL(rawHref, baseUrl || "https://network.infornexus.com/en/trade/PackingManifestView.jsp").toString();
   const folderId = new URL(absoluteHref).searchParams.get("folderId") || "";
@@ -4044,6 +4121,7 @@ function buildPackingManifestLinkInfoFromHref(href, baseUrl, source) {
     text: folderId,
     className: "",
     source,
+    ...metadata,
   };
 }
 
@@ -4073,7 +4151,7 @@ async function readPackingManifestLinkFromActiveDom(root, poNumber = "") {
 }
 
 async function readPackingManifestSearchOutcome(root, poNumber = "") {
-  return root.evaluate((searchedPoNumber) => {
+  const outcome = await root.evaluate((searchedPoNumber) => {
     const active = document.querySelector("#active") || document;
     const normalizedPo = String(searchedPoNumber || "").trim();
     const normalizeText = (value) => String(value || "").replace(/\s+/g, " ").trim();
@@ -4087,6 +4165,7 @@ async function readPackingManifestSearchOutcome(root, poNumber = "") {
       || bodyText.includes(`PO Number(s) contains ${normalizedPo}`)
       || bodyText.includes(`PO Number(s) contains ${normalizedPo} `);
     const isPendingStatus = (value) => /^Pending$/i.test(normalizeText(value));
+    const isRecognizedStatus = (value) => /^(Pending|Active)$/i.test(normalizeText(value));
     const isPageResolverAnchor = (anchor) => {
       const href = `${anchor.getAttribute("href") || ""} ${anchor.href || ""}`;
       const linkText = normalizeText(anchor.textContent);
@@ -4136,17 +4215,24 @@ async function readPackingManifestSearchOutcome(root, poNumber = "") {
     };
     const tables = Array.from(active.querySelectorAll(".flexresults table, table"));
     for (const table of tables) {
-      const headers = Array.from(table.querySelectorAll("thead th")).map((header) => normalizeText(
+      const headerElements = Array.from(table.querySelectorAll("thead th"));
+      const headers = headerElements.map((header) => normalizeText(
         header.querySelector(".header-text")?.textContent || header.textContent || header.innerText,
       ));
       const statusIndex = headers.findIndex((text) => /^Packing List Status$/i.test(text));
+      const poIndex = headers.findIndex((text) => /^PO Number\(s\)$/i.test(text));
       const rows = Array.from(table.querySelectorAll("tbody tr")).filter((row) => !row.classList.contains("noresults"));
       const candidates = [];
       rows.forEach((row, rowIndex) => {
         const rowText = normalizeText(row.textContent || row.innerText);
         const cells = Array.from(row.cells || row.querySelectorAll("td"));
-        const status = statusIndex >= 0 ? normalizeText(cells[statusIndex]?.textContent) : "";
-        const rowMatchesPo = !normalizedPo || rowText.includes(normalizedPo);
+        const indexedStatus = statusIndex >= 0 ? normalizeText(cells[statusIndex]?.textContent) : "";
+        const status = isRecognizedStatus(indexedStatus)
+          ? indexedStatus
+          : normalizeText(cells.find((cell) => isRecognizedStatus(cell.textContent))?.textContent);
+        const poCellText = poIndex >= 0 ? normalizeText(cells[poIndex]?.textContent) : rowText;
+        const poNumbers = Array.from(new Set(poCellText.match(/[A-Za-z0-9][A-Za-z0-9_-]*/g) || []));
+        const rowMatchesPo = !normalizedPo || poNumbers.includes(normalizedPo);
         if (!rowMatchesPo) {
           return;
         }
@@ -4157,20 +4243,30 @@ async function readPackingManifestSearchOutcome(root, poNumber = "") {
           candidates.push({
             linkInfo,
             pending: isPendingStatus(status),
+            poNumbers,
+            rowText,
+            status: normalizeText(status),
           });
         }
       });
-      const preferred = candidates.find((item) => item.pending) || candidates[0];
-      if (preferred?.linkInfo?.href) {
+      if (candidates.length > 0) {
         return {
-          linkInfo: preferred.linkInfo,
+          rowCandidates: candidates,
         };
       }
     }
 
-    const firstCell = active.querySelector("td.preserveLineBreaks.first-cell-content") || active;
-    const anchors = Array.from(firstCell.querySelectorAll("a[href]"));
-    const pageResolverAnchor = anchors.find(isPageResolverAnchor);
+    const anchors = Array.from(active.querySelectorAll("a[href]"));
+    const pageResolverAnchors = anchors.filter(isPageResolverAnchor);
+    if (pageResolverAnchors.length > 1) {
+      return {
+        pendingApply: true,
+        reason: "multiple-results-status-unresolved",
+        matchingCandidateCount: pageResolverAnchors.length,
+        poNumber: normalizedPo,
+      };
+    }
+    const pageResolverAnchor = pageResolverAnchors[0];
     if (pageResolverAnchor) {
       if (normalizedPo && !activeText.includes(normalizedPo)) {
         return {
@@ -4182,13 +4278,23 @@ async function readPackingManifestSearchOutcome(root, poNumber = "") {
       }
       return {
         linkInfo: buildPageResolverLinkInfo(pageResolverAnchor, "page-resolver-dom-outcome", "", -1),
+        matchingCandidateCount: 1,
       };
     }
 
-    const folderAnchor = anchors.find((anchor) => {
+    const folderAnchors = anchors.filter((anchor) => {
       const href = `${anchor.getAttribute("href") || ""} ${anchor.href || ""}`;
       return href.includes("ManifestFolder?key=");
     });
+    if (folderAnchors.length > 1) {
+      return {
+        pendingApply: true,
+        reason: "multiple-folder-results-status-unresolved",
+        matchingCandidateCount: folderAnchors.length,
+        poNumber: normalizedPo,
+      };
+    }
+    const folderAnchor = folderAnchors[0];
     const folderLinkInfo = buildFolderLinkInfo(folderAnchor, "manifest-folder-dom-outcome", "", -1);
     if (folderLinkInfo?.href) {
       if (normalizedPo && !activeText.includes(normalizedPo)) {
@@ -4201,6 +4307,7 @@ async function readPackingManifestSearchOutcome(root, poNumber = "") {
       }
       return {
         linkInfo: folderLinkInfo,
+        matchingCandidateCount: 1,
       };
     }
 
@@ -4233,6 +4340,54 @@ async function readPackingManifestSearchOutcome(root, poNumber = "") {
       poNumber: normalizedPo,
     };
   }, poNumber);
+
+  if (!Array.isArray(outcome?.rowCandidates)) {
+    return outcome;
+  }
+  const preferred = choosePreferredPackingManifestRowCandidate(outcome.rowCandidates, poNumber);
+  const matchingCandidateCount = outcome.rowCandidates.length;
+  const pendingCandidateCount = outcome.rowCandidates.filter((candidate) => /^Pending$/i.test(candidate.status)).length;
+  const recognizedStatusCount = outcome.rowCandidates.filter((candidate) => /^(Pending|Active)$/i.test(candidate.status)).length;
+  if (!preferred?.linkInfo?.href) {
+    return {
+      pendingApply: true,
+      reason: "result-status-not-ready",
+      matchingCandidateCount,
+      pendingCandidateCount,
+      recognizedStatusCount,
+      poNumber: String(poNumber || "").trim(),
+    };
+  }
+  return {
+    linkInfo: preferred.linkInfo,
+    matchingCandidateCount,
+    pendingCandidateCount,
+    recognizedStatusCount,
+    resultStatuses: outcome.rowCandidates.map((candidate) => candidate.status).filter(Boolean),
+  };
+}
+
+export function choosePreferredPackingManifestRowCandidate(candidates, poNumber = "") {
+  const list = Array.from(candidates || []).filter((candidate) => candidate?.linkInfo?.href);
+  const expectedPo = String(poNumber || "").trim();
+  const matching = expectedPo
+    ? list.filter((candidate) => {
+        const poNumbers = Array.isArray(candidate.poNumbers) ? candidate.poNumbers.map(String) : [];
+        if (poNumbers.length > 0) {
+          return poNumbers.includes(expectedPo);
+        }
+        const exactPoPattern = new RegExp(`(^|[^0-9A-Za-z])${escapeRegExp(expectedPo)}(?=$|[^0-9A-Za-z])`);
+        return exactPoPattern.test(String(candidate.rowText || ""));
+      })
+    : list;
+  const pending = matching.find((candidate) => /^Pending$/i.test(String(candidate.status || "").trim()));
+  if (pending) {
+    return pending;
+  }
+  if (matching.length > 1 && matching.some((candidate) => !/^(Pending|Active)$/i.test(String(candidate.status || "").trim()))) {
+    return null;
+  }
+  return matching[0] || null;
 }
 
 function isPackingManifestFilterStillPending(fillResult) {
@@ -6838,15 +6993,62 @@ async function waitForPackingManifestSearchOutcome(
     }
   };
   let lastOutcome = null;
+  let expectedCandidateCount = 0;
+  let stableDomSignature = "";
+  let stableDomSince = 0;
   while (Date.now() < deadline) {
     const authoritativeOutcome = readOption(options.authoritativeOutcome, null);
-    if (authoritativeOutcome?.notFound || authoritativeOutcome?.linkInfo?.href) {
+    expectedCandidateCount = Math.max(
+      expectedCandidateCount,
+      Number(authoritativeOutcome?.responseCandidateCount) || 0,
+      Number(authoritativeOutcome?.linkInfo?.responseCandidateCount) || 0,
+    );
+    if (authoritativeOutcome?.notFound) {
+      return authoritativeOutcome;
+    }
+    if (
+      authoritativeOutcome?.linkInfo?.href
+      && !authoritativeOutcome.linkInfo.requiresDomConfirmation
+      && expectedCandidateCount <= 1
+    ) {
       return authoritativeOutcome;
     }
     for (const root of [page, ...page.frames()]) {
       const outcome = await readPackingManifestSearchOutcome(root, poNumber).catch(() => null);
       if (outcome?.notFound || outcome?.linkInfo?.href) {
+        if (
+          outcome?.linkInfo?.href
+          && expectedCandidateCount > 1
+          && Number(outcome?.matchingCandidateCount || 0) < expectedCandidateCount
+        ) {
+          lastOutcome = {
+            pendingApply: true,
+            poNumber: String(poNumber || "").trim(),
+            reason: "waiting-for-all-result-rows",
+            expectedCandidateCount,
+            matchingCandidateCount: Number(outcome?.matchingCandidateCount || 0),
+          };
+          continue;
+        }
         if (!freshnessRequired) {
+          if (outcome?.linkInfo?.href) {
+            const signature = [
+              outcome.linkInfo.href,
+              outcome.linkInfo.status || "",
+              outcome.matchingCandidateCount || 0,
+              outcome.pendingCandidateCount || 0,
+            ].join("|");
+            if (signature !== stableDomSignature) {
+              stableDomSignature = signature;
+              stableDomSince = Date.now();
+              lastOutcome = outcome;
+              continue;
+            }
+            if (Date.now() - stableDomSince < 120) {
+              lastOutcome = outcome;
+              continue;
+            }
+          }
           return outcome;
         }
         const currentResultFingerprint = await readPackingManifestResultsFingerprint(page);
@@ -6855,6 +7057,23 @@ async function waitForPackingManifestSearchOutcome(
           currentResultFingerprint,
         });
         if (fresh) {
+          const signature = [
+            outcome.linkInfo?.href || "no-results",
+            outcome.linkInfo?.status || "",
+            outcome.matchingCandidateCount || 0,
+            outcome.pendingCandidateCount || 0,
+            currentResultFingerprint,
+          ].join("|");
+          if (outcome?.linkInfo?.href && signature !== stableDomSignature) {
+            stableDomSignature = signature;
+            stableDomSince = Date.now();
+            lastOutcome = outcome;
+            continue;
+          }
+          if (outcome?.linkInfo?.href && Date.now() - stableDomSince < 120) {
+            lastOutcome = outcome;
+            continue;
+          }
           return {
             ...outcome,
             resultFingerprintChanged: Boolean(

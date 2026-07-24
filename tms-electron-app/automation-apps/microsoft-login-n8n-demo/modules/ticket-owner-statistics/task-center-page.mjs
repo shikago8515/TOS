@@ -11,8 +11,10 @@ import {
   extractTaskInfoFromText,
   extractTicketFieldsFromText,
   normalizeComparable,
+  normalizeTicketPoItems,
   normalizeText,
   resolveTicketOwnerRow,
+  resolveTicketOwnerRows,
 } from "./ticket-fields.mjs";
 import {
   buildTicketOwnerRowsFromTaskCenterTasks,
@@ -203,6 +205,7 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
       .filter((task) => (
         isTicketOwnerCandidate(task)
         && !isHandleRequestTask(task)
+        && !isProvideInformationTask(task)
         && !isProceedWithRequestTask(task)
         && !isUpdateSystemAndProceedWithRequestTask(task)
       ));
@@ -249,7 +252,7 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
         excelLookup: excelLookups?.summary || null,
         finalTaskCenterUrl: page.url(),
         message: withIgnoredTaskMessage(
-          `已按 ticket 详情页 A/B/C/D/F/G 规则生成 ${detailFirstCollection.rows.length} 条 Ticket ownership 记录。`,
+          `已按 ticket 详情页 A/B/C/D/F/G/H 规则生成 ${detailFirstCollection.rows.length} 条 Ticket ownership 记录。`,
           candidateCoverage
         ),
       };
@@ -272,6 +275,7 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
       assertHandleRequestCoverage(taskCenterTasks, combinedRows, combinedFailedTickets);
       assertProceedWithRequestCoverage(taskCenterTasks, combinedRows, combinedFailedTickets);
       assertUpdateSystemAndProceedWithRequestCoverage(taskCenterTasks, combinedRows, combinedFailedTickets);
+      assertProvideInformationCoverage(taskCenterTasks, combinedRows, combinedFailedTickets);
       await reportTicketOwnerProgress(page, options, {
         phase: "export",
         message: "正在生成 Excel",
@@ -302,7 +306,7 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
         excelLookup: excelLookups?.summary || null,
         finalTaskCenterUrl: page.url(),
         message: withIgnoredTaskMessage(detailRows.length > 0
-          ? `已统一采集 A/C/D/F/G 五类工单并生成 ${combinedRows.length} 条 Ticket ownership 记录。`
+          ? `已统一采集 A/C/D/F/G/H 六类工单并生成 ${combinedRows.length} 条 Ticket ownership 记录。`
           : `已通过 Task Center + OData 请求生成 ${combinedRows.length} 条 Ticket ownership 记录。`, candidateCoverage),
       };
     }
@@ -357,12 +361,13 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
     const processedKeys = new Set();
     let exhaustedVisibleRows = false;
 
-    while (rows.length < maxTicketCount && processedKeys.size < maxAttemptCount) {
+    while (processedKeys.size < Math.min(maxTicketCount, maxAttemptCount)) {
       const visibleTasks = await collectVisibleTaskRows(page, maxAttemptCount * 2);
       const nextTask = visibleTasks.find((task) => {
         if (
           !isTicketOwnerCandidate(task)
           || isHandleRequestTask(task)
+          || isProvideInformationTask(task)
           || isProceedWithRequestTask(task)
           || isUpdateSystemAndProceedWithRequestTask(task)
         ) {
@@ -411,46 +416,50 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
         }
         await showTicketOwnerProgress(
           openInApp.appPage,
-          "正在采集 A/B/C/D/F/G 字段",
+          "正在采集 A/B/C/D/F/G/H 字段",
           estimateTicketProgress(rows.length, maxTicketCount) + 4
         );
         const detail = await readTicketDetail(openInApp.appPage, nextTask, timeoutMs, openInApp.detailFrame);
-        const resolved = await resolveOwnerRowFromDetailPage(openInApp.appPage, nextTask, detail, { excelLookups });
-        const ownerRow = resolved.row;
-        ownerRow.warnings = collectOwnerRowWarnings(ownerRow);
-        const missingRequiredFields = collectMissingRequiredOwnerFields(ownerRow);
-
-        if (ownerRow.branchId === "UNKNOWN") {
-          throw new Error(`当前 ticket 不属于 A/B/C/D/F/G 类型：${summarizeTask(nextTask)}`);
+        const resolved = await resolveOwnerRowsFromDetailPage(openInApp.appPage, nextTask, detail, { excelLookups });
+        const ownerRows = resolved.rows;
+        if (ownerRows.some((ownerRow) => ownerRow.branchId === "UNKNOWN")) {
+          throw new Error(`当前 ticket 不属于 A/B/C/D/F/G/H 类型：${summarizeTask(nextTask)}`);
         }
-        if (missingRequiredFields.length > 0) {
+        const incompleteRows = ownerRows
+          .map((ownerRow) => ({
+            ownerRow,
+            missingRequiredFields: collectMissingRequiredOwnerFields(ownerRow),
+          }))
+          .filter((item) => item.missingRequiredFields.length > 0);
+        if (incompleteRows.length > 0) {
           throw new Error(
-            `ticket 明细缺少关键字段：${missingRequiredFields.join(", ")}。` +
+            `ticket 明细存在 ${incompleteRows.length} 个 PO 行缺少关键字段：` +
+            `${[...new Set(incompleteRows.flatMap((item) => item.missingRequiredFields))].join(", ")}。` +
             `当前页面片段：${detail.rawTextSnippet.slice(0, 500)}`
           );
         }
 
-        rows.push(ownerRow);
+        rows.push(...ownerRows);
         await showTicketOwnerProgress(
           page,
           `已完成 ${rows.length} 条，正在继续下一条`,
           estimateTicketProgress(rows.length, maxTicketCount)
         );
-        ticketResults.push({
-          ok: true,
-          taskKey,
-          branchId: ownerRow.branchId,
-          caseNumber: ownerRow["Case Number"],
-          taskType: ownerRow["Task Type"],
-          request: ownerRow.Request,
-          poNumber: ownerRow["PO Number"],
-          workingNumber: ownerRow["Working Number"],
-          warnings: ownerRow.warnings,
-          claim,
-          openInApp: openInApp.summary,
-          detailTextSnippet: detail.rawTextSnippet,
-          lookupAttempts: resolved.lookup?.attempts || [],
-        });
+        ticketResults.push(...ownerRows.map((ownerRow) => ({
+            ok: true,
+            taskKey: `${taskKey}|${ownerRow["PO Number"]}`,
+            branchId: ownerRow.branchId,
+            caseNumber: ownerRow["Case Number"],
+            taskType: ownerRow["Task Type"],
+            request: ownerRow.Request,
+            poNumber: ownerRow["PO Number"],
+            workingNumber: ownerRow["Working Number"],
+            warnings: ownerRow.warnings,
+            claim,
+            openInApp: openInApp.summary,
+            detailTextSnippet: detail.rawTextSnippet,
+            lookupAttempts: resolved.lookup?.attempts || [],
+          })));
 
         await restoreTaskCenter(page, openInApp, taskCenterUrl, timeoutMs);
       } catch (error) {
@@ -512,13 +521,30 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
 }
 
 function extractCompleteRowsFromRequestRecords(records, maxTicketCount) {
-  return extractTicketOwnerRowsFromRequestRecords(records)
+  const rows = extractTicketOwnerRowsFromRequestRecords(records)
     .filter((candidate) => (
       candidate.missingFields.length === 0
       && candidate.row?.branchId !== "UNKNOWN"
     ))
-    .map((candidate) => candidate.row)
-    .slice(0, maxTicketCount);
+    .map((candidate) => candidate.row);
+  const allowedTasks = new Set();
+  for (const row of rows) {
+    const key = [
+      normalizeComparable(row?.["Case Number"]),
+      normalizeComparable(row?.["Task Type"]),
+    ].join("|");
+    if (allowedTasks.has(key)) {
+      continue;
+    }
+    if (allowedTasks.size >= maxTicketCount) {
+      break;
+    }
+    allowedTasks.add(key);
+  }
+  return rows.filter((row) => allowedTasks.has([
+    normalizeComparable(row?.["Case Number"]),
+    normalizeComparable(row?.["Task Type"]),
+  ].join("|")));
 }
 
 async function inspectTaskUiLinks(page, records, options, timeoutMs) {
@@ -1367,67 +1393,94 @@ function withIgnoredTaskMessage(message, coverage) {
 }
 
 export function assertHandleRequestCoverage(tasks, rows, failedTickets = []) {
-  const expectedCount = (Array.isArray(tasks) ? tasks : []).filter((task) => isHandleRequestTask(task)).length;
-  if (expectedCount <= 0) {
-    return true;
-  }
-  const exportedCount = (Array.isArray(rows) ? rows : []).filter(
-    (row) => normalizeComparable(row?.["Task Type"]).includes("handle request")
-  ).length;
-  const failedCount = (Array.isArray(failedTickets) ? failedTickets : []).filter(
-    (item) => normalizeComparable(item?.taskType).includes("handle request")
-  ).length;
-  if (exportedCount + failedCount < expectedCount || exportedCount < expectedCount) {
-    throw new Error(
-      `D 类 Handle Request 共 ${expectedCount} 条，但 Excel 只生成 ${exportedCount} 条` +
-      (failedCount > 0 ? `，另有 ${failedCount} 条失败` : "") +
-      "；已停止把不完整结果标记为成功。"
-    );
-  }
-  return true;
+  return assertTaskTypeCoverage({
+    tasks,
+    rows,
+    failedTickets,
+    matchesTask: (task) => isHandleRequestTask(task),
+    matchesRow: (item) => normalizeComparable(item?.taskType || item?.["Task Type"]).includes("handle request"),
+    label: "D 类 Handle Request",
+  });
 }
 
 export function assertProceedWithRequestCoverage(tasks, rows, failedTickets = []) {
-  const expectedCount = (Array.isArray(tasks) ? tasks : []).filter((task) => isProceedWithRequestTask(task)).length;
+  return assertTaskTypeCoverage({
+    tasks,
+    rows,
+    failedTickets,
+    matchesTask: (task) => isProceedWithRequestTask(task),
+    matchesRow: (item) => isProceedWithRequestTask({
+      taskType: item?.taskType || item?.["Task Type"],
+    }),
+    label: "F 类 Proceed with Request",
+  });
+}
+
+export function assertUpdateSystemAndProceedWithRequestCoverage(tasks, rows, failedTickets = []) {
+  return assertTaskTypeCoverage({
+    tasks,
+    rows,
+    failedTickets,
+    matchesTask: (task) => isUpdateSystemAndProceedWithRequestTask(task),
+    matchesRow: (item) => isUpdateSystemAndProceedWithRequestText(
+      item?.taskType || item?.["Task Type"]
+    ),
+    label: "G 类 Update System and Proceed with Request",
+  });
+}
+
+export function assertProvideInformationCoverage(tasks, rows, failedTickets = []) {
+  return assertTaskTypeCoverage({
+    tasks,
+    rows,
+    failedTickets,
+    matchesTask: (task) => isProvideInformationTask(task),
+    matchesRow: (item) => isProvideInformationTask({
+      taskType: item?.taskType || item?.["Task Type"],
+    }),
+    label: "H 类 Provide Information",
+  });
+}
+
+function assertTaskTypeCoverage(options = {}) {
+  const expectedTasks = (Array.isArray(options.tasks) ? options.tasks : [])
+    .filter((task) => options.matchesTask?.(task));
+  const expectedKeys = new Set(expectedTasks.map((task, index) => (
+    buildTaskCoverageKey(task) || `expected-${index + 1}`
+  )));
+  const expectedCount = expectedKeys.size;
   if (expectedCount <= 0) {
     return true;
   }
-  const exportedCount = (Array.isArray(rows) ? rows : []).filter(
-    (row) => isProceedWithRequestTask({ taskType: row?.["Task Type"] })
-  ).length;
-  const failedCount = (Array.isArray(failedTickets) ? failedTickets : []).filter(
-    (item) => isProceedWithRequestTask({ taskType: item?.taskType })
-  ).length;
-  if (exportedCount + failedCount < expectedCount || exportedCount < expectedCount) {
+  const exportedKeys = new Set(
+    (Array.isArray(options.rows) ? options.rows : [])
+      .filter((row) => options.matchesRow?.(row))
+      .map(buildTaskCoverageKey)
+      .filter(Boolean)
+  );
+  const failedKeys = new Set(
+    (Array.isArray(options.failedTickets) ? options.failedTickets : [])
+      .filter((item) => options.matchesRow?.(item))
+      .map(buildTaskCoverageKey)
+      .filter(Boolean)
+  );
+  const missingKeys = [...expectedKeys].filter((key) => !exportedKeys.has(key));
+  if (missingKeys.length > 0) {
     throw new Error(
-      `F 类 Proceed with Request 共 ${expectedCount} 条，但 Excel 只生成 ${exportedCount} 条` +
-      (failedCount > 0 ? `，另有 ${failedCount} 条失败` : "") +
+      `${options.label || "目标 Task Type"} 共 ${expectedCount} 条，但 Excel 只生成 ${exportedKeys.size} 条 ticket` +
+      (failedKeys.size > 0 ? `，另有 ${failedKeys.size} 条失败` : "") +
       "；已停止把不完整结果标记为成功。"
     );
   }
   return true;
 }
 
-export function assertUpdateSystemAndProceedWithRequestCoverage(tasks, rows, failedTickets = []) {
-  const expectedCount = (Array.isArray(tasks) ? tasks : [])
-    .filter((task) => isUpdateSystemAndProceedWithRequestTask(task)).length;
-  if (expectedCount <= 0) {
-    return true;
-  }
-  const exportedCount = (Array.isArray(rows) ? rows : []).filter(
-    (row) => isUpdateSystemAndProceedWithRequestText(row?.["Task Type"])
-  ).length;
-  const failedCount = (Array.isArray(failedTickets) ? failedTickets : []).filter(
-    (item) => isUpdateSystemAndProceedWithRequestText(item?.taskType)
-  ).length;
-  if (exportedCount + failedCount < expectedCount || exportedCount < expectedCount) {
-    throw new Error(
-      `G 类 Update System and Proceed with Request 共 ${expectedCount} 条，但 Excel 只生成 ${exportedCount} 条` +
-      (failedCount > 0 ? `，另有 ${failedCount} 条失败` : "") +
-      "；已停止把不完整结果标记为成功。"
-    );
-  }
-  return true;
+function buildTaskCoverageKey(item) {
+  return normalizeComparable(
+    item?.caseNumber
+    || item?.["Case Number"]
+    || extractTaskInfoFromText(item?.subject || item?.text || "").caseNumber
+  );
 }
 
 export function mergeTaskCenterTasks(...taskGroups) {
@@ -1505,12 +1558,13 @@ async function collectTicketOwnerRowsFromDetailPages(page, taskCenterTasks, opti
   const processedKeys = new Set();
   const requestOnlyFilteredTasks = (Array.isArray(taskCenterTasks) ? taskCenterTasks : [])
     .filter((task) => (
-      !isProceedWithRequestTask(task)
+      !isProvideInformationTask(task)
+      && !isProceedWithRequestTask(task)
       && !isUpdateSystemAndProceedWithRequestTask(task)
     ));
   const queue = buildDetailTaskQueue(requestOnlyFilteredTasks, {
     sampleAcrossBranches: options.sampleAcrossBranches === true,
-  }).slice(0, maxAttemptCount);
+  }).slice(0, Math.min(maxAttemptCount, maxTicketCount));
   const plannedCount = Math.max(1, Math.min(maxTicketCount, queue.length || maxTicketCount));
   const skippedCount = Math.max(0, (Array.isArray(taskCenterTasks) ? taskCenterTasks.length : 0) - queue.length);
   const progressState = {
@@ -1533,7 +1587,7 @@ async function collectTicketOwnerRowsFromDetailPages(page, taskCenterTasks, opti
   await emitDetailProgress(page, options, progressState, "正在准备详情页队列", 18);
 
   async function worker(workerIndex) {
-    while (rows.length < maxTicketCount && processedKeys.size < maxAttemptCount) {
+    while (processedKeys.size < queue.length && processedKeys.size < maxAttemptCount) {
       const task = queue[nextIndex];
       nextIndex += 1;
       if (!task) {
@@ -1561,15 +1615,13 @@ async function collectTicketOwnerRowsFromDetailPages(page, taskCenterTasks, opti
       progressState.active.delete(taskKey);
 
       if (result.ok) {
-        if (rows.length < maxTicketCount) {
-          rows.push(result.ownerRow);
-          ticketResults.push(result.ticketResult);
-        }
+        rows.push(...result.ownerRows);
+        ticketResults.push(...result.ticketResults);
       } else {
         failedTickets.push(result.failedTicket);
       }
-      progressState.completedCount = rows.length;
-      progressState.successCount = rows.length;
+      progressState.completedCount = Math.min(plannedCount, progressState.completedCount + 1);
+      progressState.successCount += result.ok ? 1 : 0;
       progressState.failedCount = 0;
       progressState.diagnosticFailedCount = failedTickets.length;
 
@@ -1577,7 +1629,7 @@ async function collectTicketOwnerRowsFromDetailPages(page, taskCenterTasks, opti
         page,
         options,
         progressState,
-        rows.length >= maxTicketCount ? "已达到目标数量，正在整理结果" : "当前工单已处理，继续下一条",
+        progressState.completedCount >= plannedCount ? "已达到目标数量，正在整理结果" : "当前工单已处理，继续下一条",
         estimateTicketProgress(progressState.completedCount, plannedCount)
       );
     }
@@ -1632,34 +1684,39 @@ async function processTicketOwnerDetailTask(taskCenterPage, task, options = {}) 
       openInApp.appPage,
       options,
       options.progressState,
-      "正在采集 A/B/C/D/F/G 字段",
+      "正在采集 A/B/C/D/F/G/H 字段",
       4
     );
 
     const detail = await readTicketDetail(openInApp.appPage, task, timeoutMs, openInApp.detailFrame);
-    const resolved = await resolveOwnerRowFromDetailPage(openInApp.appPage, task, detail, {
+    const resolved = await resolveOwnerRowsFromDetailPage(openInApp.appPage, task, detail, {
       excelLookups: options.excelLookups || null,
     });
-    const ownerRow = resolved.row;
-    const missingRequiredFields = collectMissingRequiredOwnerFields(ownerRow);
-
-    if (ownerRow.branchId === "UNKNOWN") {
-      throw new Error(`当前 ticket 详情页不属于 A/B/C/D/F/G 类型：${summarizeTask(task)}`);
+    const ownerRows = resolved.rows;
+    if (ownerRows.some((ownerRow) => ownerRow.branchId === "UNKNOWN")) {
+      throw new Error(`当前 ticket 详情页不属于 A/B/C/D/F/G/H 类型：${summarizeTask(task)}`);
     }
-    if (missingRequiredFields.length > 0) {
+    const incompleteRows = ownerRows
+      .map((ownerRow) => ({
+        ownerRow,
+        missingRequiredFields: collectMissingRequiredOwnerFields(ownerRow),
+      }))
+      .filter((item) => item.missingRequiredFields.length > 0);
+    if (incompleteRows.length > 0) {
       throw new Error(
-        `ticket 明细缺少关键字段：${missingRequiredFields.join(", ")}。` +
+        `ticket 明细存在 ${incompleteRows.length} 个 PO 行缺少关键字段：` +
+        `${[...new Set(incompleteRows.flatMap((item) => item.missingRequiredFields))].join(", ")}。` +
         `当前页面片段：${detail.rawTextSnippet.slice(0, 500)}`
       );
     }
 
     return {
       ok: true,
-      ownerRow,
-      ticketResult: {
+      ownerRows,
+      ticketResults: ownerRows.map((ownerRow) => ({
         ok: true,
         detailFirst: true,
-        taskKey,
+        taskKey: `${taskKey}|${ownerRow["PO Number"]}`,
         branchId: ownerRow.branchId,
         caseNumber: ownerRow["Case Number"],
         taskType: ownerRow["Task Type"],
@@ -1672,7 +1729,7 @@ async function processTicketOwnerDetailTask(taskCenterPage, task, options = {}) 
         openInApp: openInApp.summary,
         detailTextSnippet: detail.rawTextSnippet,
         lookupAttempts: resolved.lookup?.attempts || [],
-      },
+      })),
     };
   } catch (error) {
     if (isTicketOwnerBrowserInterruption(error, taskCenterPage)) {
@@ -1760,19 +1817,24 @@ export async function reportTicketOwnerDetailPageProgress(target, options = {}, 
 
 export function mergeTicketOwnerRows(...rowGroups) {
   const rows = [];
-  const seen = new Set();
+  const keyToIndex = new Map();
   for (const group of rowGroups) {
     for (const row of Array.isArray(group) ? group : []) {
       const key = [
         row?.["Case Number"],
         row?.["Task Type"],
         row?.["PO Number"],
-        row?.["Working Number"],
       ].map((value) => normalizeComparable(value)).join("|");
-      if (seen.has(key)) {
+      if (keyToIndex.has(key)) {
+        const existing = rows[keyToIndex.get(key)];
+        for (const [field, value] of Object.entries(row || {})) {
+          if (!normalizeText(existing?.[field]) && normalizeText(value)) {
+            existing[field] = value;
+          }
+        }
         continue;
       }
-      seen.add(key);
+      keyToIndex.set(key, rows.length);
       rows.push(row);
     }
   }
@@ -1789,53 +1851,69 @@ async function openTaskCenterTaskLink(page, uiLink, timeoutMs) {
   return taskPage;
 }
 
-async function resolveOwnerRowFromDetailPage(page, task, detail, options = {}) {
+async function resolveOwnerRowsFromDetailPage(page, task, detail, options = {}) {
   let fields = { ...(detail.fields || {}) };
-  let row = resolveTicketOwnerRow(task, fields);
-  let excelLookup = applyTicketOwnerExcelLookups({
-    task,
-    fields,
-    row,
-    lookups: options.excelLookups || null,
-  });
-  if (excelLookup.changed) {
-    fields = excelLookup.fields;
-    row = resolveTicketOwnerRow(task, fields);
-  }
   let lookup = null;
-  if (!row["PO Number"] || !row["Working Number"]) {
+  if (page && typeof page.evaluate === "function") {
     lookup = await lookupTicketOwnerFields(page, task, fields);
+    const poItems = normalizeTicketPoItems(
+      fields.poItems,
+      fields.poNumbers,
+      lookup.poItems,
+      {
+        poNumber: fields.poNumber || lookup.poNumber,
+        workingNumber: fields.workingNumber || lookup.workingNumber,
+        factoryCode: fields.factoryCode || fields.factory || lookup.factoryCode,
+      }
+    );
     fields = {
       ...fields,
-      poNumber: fields.poNumber || lookup.poNumber || "",
-      workingNumber: fields.workingNumber || lookup.workingNumber || "",
+      poItems,
+      poNumbers: poItems.map((item) => item.poNumber),
+      poNumber: poItems[0]?.poNumber || fields.poNumber || lookup.poNumber || "",
+      workingNumber: fields.workingNumber || lookup.workingNumber || poItems[0]?.workingNumber || "",
       releaseLookupWorkingNumber: fields.releaseLookupWorkingNumber || lookup.workingNumber || "",
+      factoryCode: fields.factoryCode || fields.factory || lookup.factoryCode || poItems[0]?.factoryCode || "",
     };
-    row = resolveTicketOwnerRow(task, fields);
-    excelLookup = applyTicketOwnerExcelLookups({
+  }
+
+  const excelAttempts = [];
+  const rows = resolveTicketOwnerRows(task, fields).map((row) => {
+    const rowFields = {
+      ...fields,
+      poNumber: row["PO Number"],
+      workingNumber: row["Working Number"],
+      factoryCode: row.Factory,
+      factory: row.Factory,
+      merch: row.Merch,
+    };
+    const excelLookup = applyTicketOwnerExcelLookups({
       task,
-      fields,
+      fields: rowFields,
       row,
       lookups: options.excelLookups || null,
     });
+    excelAttempts.push(...(excelLookup.attempts || []));
     if (excelLookup.changed) {
-      fields = excelLookup.fields;
-      row = resolveTicketOwnerRow(task, fields);
+      return resolveTicketOwnerRow(task, excelLookup.fields);
     }
-  }
-  const excelAttempts = excelLookup.attempts || [];
+    return row;
+  });
+
   if (excelAttempts.length > 0) {
     lookup = {
       ...(lookup || {}),
-      source: excelLookup.source || lookup?.source || "excel-lookups",
+      source: lookup?.source || "excel-lookups",
       attempts: [
         ...excelAttempts,
         ...(lookup?.attempts || []),
       ],
     };
   }
-  row.warnings = collectOwnerRowWarnings(row);
-  return { row, fields, lookup };
+  for (const row of rows) {
+    row.warnings = collectOwnerRowWarnings(row);
+  }
+  return { rows, row: rows[0] || resolveTicketOwnerRow(task, fields), fields, lookup };
 }
 
 async function closeDetailPages(taskCenterPage, taskPage, openInApp) {
@@ -1888,12 +1966,31 @@ function extractTaskTypeFromTaskCell(value) {
   if (normalized === "proceed with request") {
     return "Proceed with Request";
   }
+  if (normalized === "provide information") {
+    return "Provide Information";
+  }
   return "";
 }
 
 function isHandleRequestTask(task) {
   return [task?.taskType, task?.text, task?.subject]
     .some((value) => normalizeComparable(value).includes("handle request"));
+}
+
+function isProvideInformationTask(task) {
+  const taskType = normalizeComparable(task?.taskType);
+  if (taskType === "provide information") {
+    return true;
+  }
+  if (taskType && taskType !== "workflow task") {
+    return false;
+  }
+  return [task?.text, task?.subject].some((value) => {
+    const normalized = normalizeComparable(value);
+    return normalized === "provide information"
+      || normalized.endsWith(" - provide information")
+      || normalized.endsWith(" - provide information sap build process automation");
+  });
 }
 
 function isProceedWithRequestTask(task) {
@@ -2109,21 +2206,24 @@ async function findTicketBusinessFrame(page) {
         return false;
       }
 
-      const hasRequestObjectPage = Boolean(document.getElementById("__component1---ObjectPage"))
-        && /Provide Feedback|PO Information|Working No#|BTP Ticket Number/i.test(bodyText);
+      const hasRequestObjectPage = Boolean(
+        document.getElementById("__component1---ObjectPage")
+        || document.getElementById("__component0---ObjectPage")
+        || document.querySelector("[id$='---ObjectPage']")
+      ) && /Provide Feedback|Proceed with Request|PO Information|Working No#|BTP Ticket Number/i.test(bodyText);
       const hasReviewTicketPoDetails = Boolean(
         document.querySelector("[id*='smartTable.PODetails'], [id*='section.PODetails']")
       ) && /Review (Main|Sub)-Ticket Resolution|PO Details|PO \/ Contract No#/i.test(bodyText);
-      const handleRequestTaskType = textOf(document.getElementById("__title0-inner"));
-      const handleRequestHeader = document.getElementById("__xmlview3--header-innerTitle")
+      const requestAreaTaskType = textOf(document.getElementById("__title0-inner"));
+      const requestAreaHeader = document.getElementById("__xmlview3--header-innerTitle")
         || document.querySelector("[id$='--header-innerTitle']");
-      const handleRequestArea = document.getElementById("__xmlview3--smartfield.requestArea-text")
+      const requestArea = document.getElementById("__xmlview3--smartfield.requestArea-text")
         || document.querySelector("[id$='--smartfield.requestArea-text']");
-      const hasHandleRequestObjectPage = /\bHandle Request\b/i.test(handleRequestTaskType)
-        && Boolean(handleRequestHeader)
-        && Boolean(handleRequestArea);
+      const hasRequestAreaObjectPage = /^(Handle Request|Provide Information)$/i.test(requestAreaTaskType)
+        && Boolean(requestAreaHeader)
+        && Boolean(requestArea);
 
-      return hasRequestObjectPage || hasReviewTicketPoDetails || hasHandleRequestObjectPage;
+      return hasRequestObjectPage || hasReviewTicketPoDetails || hasRequestAreaObjectPage;
     }).catch((error) => {
       if (isTicketOwnerBrowserInterruption(error, page)) {
         throw error;
@@ -2148,6 +2248,7 @@ async function waitForOpenInAppReady(page, timeoutMs) {
       lowered.includes("review main ticket resolution") ||
       lowered.includes("review sub-ticket resolution") ||
       lowered.includes("handle request") ||
+      lowered.includes("provide information") ||
       lowered.includes("po number") ||
       lowered.includes("working number") ||
       lowered.includes("object status") ||
@@ -2371,68 +2472,96 @@ export async function extractTicketFieldsFromBusinessFrame(target, task) {
       TMC: "Transport Mode Change",
       MOT: "Transport Mode Change",
     };
-    const handleRequestTaskType = readDomTextById("__title0-inner");
-    const handleRequestHeaderText = readDomTextById("__xmlview3--header-innerTitle")
+    const requestAreaTaskType = readDomTextById("__title0-inner");
+    const requestAreaHeaderText = readDomTextById("__xmlview3--header-innerTitle")
       || firstTextByIdSuffix(document, "--header-innerTitle");
-    const handleRequestArea = readControlValue("__xmlview3--smartfield.requestArea", [
+    const requestArea = readControlValue("__xmlview3--smartfield.requestArea", [
       "requestArea",
       "RequestArea",
     ]) || readDomTextById("__xmlview3--smartfield.requestArea-text")
       || firstTextByIdSuffix(document, "--smartfield.requestArea-text");
-    const handleRequestPoNumber = [
+    const requestAreaPoItems = [...new Set([
       readDomTextById("__field0-__clone41-text"),
       ...[...document.querySelectorAll(
         ".sapUiTableCellInner [id^='__field0-'][id$='-text'], .sapUiTableCellInner .sapUiCompSmartFieldValue"
       )].map((element) => textOf(element)),
-    ].map((value) => firstPo(value)).find(Boolean) || "";
-    if (/\bHandle Request\b/i.test(handleRequestTaskType) && (handleRequestHeaderText || handleRequestArea)) {
-      const caseNumber = handleRequestHeaderText.match(/\bCase Number\s*:\s*([A-Z0-9-]+)/i)?.[1]
-        || handleRequestHeaderText.match(/\b(?:GTS\d{4,}(?:-\d+)?|\d{7,9})\b/i)?.[0]
+    ].flatMap((value) => String(value || "").match(/\b(?:0\d{8,11}|[1-9]\d{8,11})\b/g) || []))]
+      .map((poNumber) => ({ poNumber }));
+    const requestAreaPoNumber = requestAreaPoItems[0]?.poNumber || "";
+    const normalizedRequestAreaTaskType = /^(Handle Request|Provide Information)$/i
+      .exec(requestAreaTaskType)?.[1] || "";
+    if (normalizedRequestAreaTaskType && (requestAreaHeaderText || requestArea)) {
+      const caseNumber = requestAreaHeaderText.match(/\bCase Number\s*:\s*([A-Z0-9-]+)/i)?.[1]
+        || requestAreaHeaderText.match(/\b(?:GTS\d{4,}(?:-\d+)?|\d{7,9})\b/i)?.[0]
         || "";
       return {
-        kind: "handle-request-object-page",
+        kind: normalizedRequestAreaTaskType.toLowerCase() === "provide information"
+          ? "provide-information-object-page"
+          : "handle-request-object-page",
         fields: {
           caseNumber,
-          taskType: "Handle Request",
-          request: handleRequestArea,
-          poNumber: handleRequestPoNumber,
+          taskType: normalizedRequestAreaTaskType,
+          request: requestArea,
+          poNumber: requestAreaPoNumber,
+          poItems: requestAreaPoItems,
           workingNumber: "",
           factoryCode: "",
         },
       };
     }
-    const objectPage = document.getElementById("__component1---ObjectPage");
+    const objectPage = document.getElementById("__component1---ObjectPage")
+      || document.getElementById("__component0---ObjectPage")
+      || document.querySelector("[id$='---ObjectPage']");
 
     if (objectPage) {
       const objectText = textOf(objectPage);
       const objectPageTaskType = readDomTextById("__title0-inner")
-        || (objectText.includes("Provide Feedback") ? "Provide Feedback" : "");
+        || [
+          "Update System and Proceed with Request",
+          "Proceed with Request",
+          "Provide Feedback",
+        ].find((value) => objectText.includes(value))
+        || "";
       const requestContext = window.sap?.ui?.getCore?.()
         ?.byId?.("__component1---ObjectPage--btpTicketNumberSmartField")
         ?.getBindingContext?.()
         ?.getObject?.();
       const requestTypeCode = cleanValue(requestContext?.requestTypeCode).toUpperCase();
+      const objectPagePoItems = [...new Set([
+        readControlValue("__component1---ObjectPage--purchaseOrderNumberSmartField", [
+          "purchaseOrderNumber",
+        ]),
+        ...[...objectPage.querySelectorAll(
+          "[id*='purchaseOrderNumberSmartField'], [data-sap-ui-colid*='POContractNumber']"
+        )].flatMap((element) => (
+          textOf(element).match(/\b(?:0\d{8,11}|[1-9]\d{8,11})\b/g) || []
+        )),
+      ].flatMap((value) => String(value || "").match(/\b(?:0\d{8,11}|[1-9]\d{8,11})\b/g) || []))]
+        .map((poNumber) => ({ poNumber }));
       return {
-        kind: "provide-feedback-object-page",
+        kind: objectPageTaskType === "Provide Feedback"
+          ? "provide-feedback-object-page"
+          : "request-object-page",
         fields: {
           caseNumber: readControlValue("__component1---ObjectPage--btpTicketNumberSmartField", [
             "BTPTicketNumber",
-          ]),
+          ]) || firstTextByIdSuffix(document, "--btpTicketNumberSmartField-text"),
           taskType: objectPageTaskType,
           request: readDomTextById("__component1---ObjectPage--titleExpandedHeading-inner")
             || readDomTextById("__component1---ObjectPage--titleSnappedHeading-inner")
+            || firstTextByIdSuffix(document, "--titleExpandedHeading-inner")
+            || firstTextByIdSuffix(document, "--titleSnappedHeading-inner")
             || requestTypeLabels[requestTypeCode]
             || cleanValue(requestContext?.requestCategoryLabel)
             || cleanValue(requestContext?.RequestReasonLabel),
-          poNumber: readControlValue("__component1---ObjectPage--purchaseOrderNumberSmartField", [
-            "purchaseOrderNumber",
-          ]),
+          poNumber: objectPagePoItems[0]?.poNumber || "",
+          poItems: objectPagePoItems,
           workingNumber: readControlValue("__component1---ObjectPage--workingNumberSmartField", [
             "workingNumber",
-          ]),
+          ]) || firstTextByIdSuffix(document, "--workingNumberSmartField-text"),
           factoryCode: readControlValue("__component1---ObjectPage--factoryCodeSmartField", [
             "factoryCode",
-          ]),
+          ]) || firstTextByIdSuffix(document, "--factoryCodeSmartField-text"),
         },
       };
     }
@@ -2445,6 +2574,7 @@ export async function extractTicketFieldsFromBusinessFrame(target, task) {
     let poNumber = "";
     let workingNumber = "";
     let factoryCode = "";
+    const poItems = [];
 
     if (poDetails) {
       const headers = [...poDetails.querySelectorAll("th, td[role='columnheader'], [role='columnheader']")]
@@ -2463,19 +2593,27 @@ export async function extractTicketFieldsFromBusinessFrame(target, task) {
 
         const cells = [...row.querySelectorAll("td, [role='gridcell'], .sapMListTblCell")]
           .map((cell) => textOf(cell));
-        if (poIndex >= 0 && cells[poIndex]) {
-          poNumber = firstPo(cells[poIndex]);
-        }
-        poNumber = poNumber || firstPo(cells.join(" ")) || firstPo(rowText);
+        const rowPoNumber = (poIndex >= 0 && cells[poIndex])
+          ? firstPo(cells[poIndex])
+          : (firstPo(cells.join(" ")) || firstPo(rowText));
+        poNumber = poNumber || rowPoNumber;
+        let rowWorkingNumber = "";
         if (workingIndex >= 0 && cells[workingIndex]) {
-          workingNumber = firstWorking(cells[workingIndex]);
+          rowWorkingNumber = firstWorking(cells[workingIndex]);
         }
+        rowWorkingNumber = rowWorkingNumber || firstWorking(rowText);
+        workingNumber = workingNumber || rowWorkingNumber;
+        let rowFactoryCode = "";
         if (factoryIndex >= 0 && cells[factoryIndex]) {
-          factoryCode = cleanValue(cells[factoryIndex]);
+          rowFactoryCode = cleanValue(cells[factoryIndex]);
         }
-        workingNumber = workingNumber || firstWorking(rowText);
-        if (poNumber || workingNumber) {
-          break;
+        factoryCode = factoryCode || rowFactoryCode;
+        if (rowPoNumber) {
+          poItems.push({
+            poNumber: rowPoNumber,
+            workingNumber: rowWorkingNumber,
+            factoryCode: rowFactoryCode,
+          });
         }
       }
 
@@ -2505,6 +2643,7 @@ export async function extractTicketFieldsFromBusinessFrame(target, task) {
         request: extractAfterLabel(rootText, "Request Area", requestLabels)
           || extractAfterLabel(rootText, "Request Category", requestLabels),
         poNumber,
+        poItems,
         workingNumber,
         factoryCode,
       },
@@ -2519,6 +2658,7 @@ export async function extractTicketFieldsFromBusinessFrame(target, task) {
       taskType: fields.taskType || task?.taskType || "",
       request: fields.request || "",
       poNumber: fields.poNumber || "",
+      poItems: Array.isArray(fields.poItems) ? fields.poItems : [],
       workingNumber: fields.workingNumber || "",
       factoryCode: fields.factoryCode || "",
       factory: fields.factory || fields.factoryCode || "",
@@ -2530,6 +2670,15 @@ export async function extractTicketFieldsFromBusinessFrame(target, task) {
 function mergeTicketFields(baseFields, preferredFields) {
   const merged = { ...(baseFields || {}) };
   for (const [key, value] of Object.entries(preferredFields || {})) {
+    if (key === "poItems" || key === "poNumbers") {
+      const poItems = normalizeTicketPoItems(merged.poItems, merged.poNumbers, value);
+      if (poItems.length > 0) {
+        merged.poItems = poItems;
+        merged.poNumbers = poItems.map((item) => item.poNumber);
+        merged.poNumber = poItems[0].poNumber;
+      }
+      continue;
+    }
     const normalized = normalizeText(value);
     if (normalized) {
       merged[key] = normalized;

@@ -24,16 +24,39 @@ Workflow:
 1. Open Google Chrome and log in to Microsoft / SAP BTP.
 2. Open Task Center, record its request traffic, and accumulate every virtual-scroll page row until the filtered list is complete.
 3. In Task Type, select only the explicitly designed types, including `Provide Information`, then click `Go`. Future unknown Task Types are left unchecked.
-4. Merge request tasks with the accumulated Task Center rows by task ID / Case Number. Page-row Task Type values repair missing task-definition mappings, so every supported A/C/D/F/G item enters the same request/OData queue. Selected but unimplemented types such as `Provide Information` are counted and reported as ignored; they are not crawled and never block export.
-5. Resolve fields with the A/B/C/D/F/G rules:
+4. Merge request tasks with the accumulated Task Center rows by task ID / Case Number. Page-row Task Type values repair missing task-definition mappings, so every supported A/C/D/F/G/H item enters the same request/OData queue. Future unknown types are counted and reported as ignored; they are not crawled and never block export.
+5. Resolve fields with the A/B/C/D/F/G/H rules:
    - A: `Provide Feedback`.
    - B: `Review Main Ticket Resolution`; leave detail-only fields blank until a live B page is available.
    - C: `Review Sub-Ticket Resolution`; use optional lookup workbooks when provided.
-   - D: `Handle Request`; strip the `Case Number:` label, map `Request Area` to `Request`, and collect the actual PO from request/OData data or the first PO table value. It stays on the request/OData path.
+   - D: `Handle Request`; strip the `Case Number:` label, map `Request Area` to `Request`, and collect every actual PO from request/OData data or the PO table. It stays on the request/OData path.
    - F: `Proceed with Request`; read Request, Case Number, PO Number, Factory, and Working Number from intercepted Task Center request attributes and OData, without opening a child page.
    - G: `Update System and Proceed with Request`; read Request, Case Number, PO Number, Factory, and Working Number from the same intercepted Task Center request attributes and OData batch, without opening a child page.
-6. Merge and deduplicate A/C/D/F/G rows, then generate and download one `Ticket ownership.xlsx`.
+   - H: `Provide Information`; strip the `Case Number:` label, map `Request Area` to `Request`, collect every PO table value, and use the same Task Center request/OData batch without opening a child page. Factory and Working Number may remain blank when no lookup data exists.
+6. Merge and deduplicate A/C/D/F/G/H rows, then generate and download one `Ticket ownership.xlsx`.
 7. Add a compact `执行汇总` worksheet with the filtered system count, exported count, not-exported count, the Task Types selected in this run, and the designed type implementation status.
+
+Multi-PO output invariant:
+
+- This rule applies to every current and future Task Type, regardless of whether its data comes from Task Center requests, OData, or a detail-page DOM fallback.
+- One Task Center task / Case with `N` unique PO Numbers must produce exactly `N` `Ticket ownership` rows.
+- Prefer authenticated simulated OData requests over opening object pages. Read the complete PO collection for the Case, not only the head-level scalar PO field.
+- Current verified collection sources are the expanded `ProcessRequests_Head/Items` navigation collection for request tasks and `ProcessRequests_Details_AggregationTree` or `MainAndSubProcessRequestItems` `d.results` collections for review tasks. The normalizer also recursively discovers future navigation-field names when their records contain a recognized PO field.
+- Follow every OData `__next` / `@odata.nextLink` page (or bounded `$skip` fallback) before marking the Case complete. If collection pagination fails or repeats, fail only that Case and continue the batch instead of silently exporting a partial Case.
+- Repeat Case Number, Task Type, and Request on every PO row. Resolve Working Number, Factory, and Merch separately for that row's PO.
+- Normalize and deduplicate by PO Number inside one task, but never collapse different POs into the first PO and never stop a table scan after the first matching row.
+- A missing Working Number, Factory, or Merch must not remove an otherwise valid Case + Task Type + Request + PO row. Optional Release / Unrelease and Factory Price files enrich each PO row independently.
+- `maxTicketCount` limits Task Center tasks, not PO output rows. Once a task starts, all of its PO rows are emitted even when the final Excel row count exceeds that task limit.
+- Checkpoints and resume identities include PO Number so multiple PO rows belonging to the same Case cannot overwrite or restore one another.
+- The execution summary counts exported tickets by unique Case Number + Task Type; the `Ticket ownership` worksheet row count may be larger because one ticket can contain multiple POs.
+
+Checklist for every newly added Task Type:
+
+1. Add exact Task Type detection and the correct request/OData or detail-page route.
+2. Identify the response's PO collection navigation field and prove that all pages are consumed; never infer completeness from a scalar head field.
+3. Return a `poItems` collection containing every PO, plus row-specific Working Number and Factory when available.
+4. Pass `poItems` through the shared row expander; do not select `items[0]`, `find(Boolean)`, or break after the first PO.
+5. Add a regression fixture with at least three POs plus a paginated/nextLink fixture, and assert one Excel row per PO with existing Task Types unchanged.
 
 Transient Task Center recovery:
 
@@ -63,7 +86,7 @@ Output columns:
 Output worksheets:
 
 - `Ticket ownership`: exported ticket rows.
-- `执行汇总`: three colored count cards plus the actual dropdown selections and implementation status. `Provide Information` is selected but remains `未做`, so it contributes to the not-exported count without entering the crawl queue.
+- `执行汇总`: three colored count cards plus the actual dropdown selections and implementation status. `Provide Information` is selected and reported as `已做`.
 
 Files:
 
@@ -72,7 +95,7 @@ Files:
 - `workflow.mjs`: login handoff, collection, and artifact orchestration.
 - `request-first.mjs`: Task Center request recorder and request-response field extraction.
 - `task-center-page.mjs`: SAP BTP Task Center browser operations.
-- `ticket-fields.mjs`: A/B/C/D/F/G classification and field extraction.
+- `ticket-fields.mjs`: A/B/C/D/F/G/H classification and field extraction.
 - `excel-lookups.mjs`: optional Release / Unrelease and Factory Price workbook lookup rules.
 - `artifacts.mjs`: `Ticket ownership.xlsx` and JSON artifact generation.
 
