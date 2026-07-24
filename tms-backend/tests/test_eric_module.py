@@ -594,6 +594,7 @@ class EricModuleYticSourceTests(unittest.TestCase):
                     value = destination_sheet[cell_address].value
                     return value.date() if hasattr(value, "date") else value
 
+                self.assertEqual(destination_sheet["H1"].value, "PODD")
                 self.assertEqual(read_date("G2"), date(2026, 10, 7))
                 self.assertEqual(read_date("H2"), date(2026, 9, 30))
                 self.assertEqual(destination_sheet["I2"].value, '=IF(OR(G2="",H2=""),"",G2-H2)')
@@ -602,7 +603,9 @@ class EricModuleYticSourceTests(unittest.TestCase):
                 self.assertEqual(destination_sheet["I3"].value, '=IF(OR(G3="",H3=""),"",G3-H3)')
                 self.assertEqual(read_date("G4"), date(2026, 10, 7))
                 self.assertIsNone(destination_sheet["H4"].value)
+                self.assertNotEqual(destination_sheet["H4"].value, "#N/A")
                 self.assertEqual(destination_sheet["I4"].value, '=IF(OR(G4="",H4=""),"",G4-H4)')
+                self.assertNotEqual(destination_sheet["I4"].value, "#N/A")
                 self.assertIs(wb["Destination_Extract"]["O2"].value, True)
                 self.assertIs(wb["Destination_Extract"]["O3"].value, False)
                 self.assertEqual(wb["SP_Extract"]["J3"].value, "=I3-I4")
