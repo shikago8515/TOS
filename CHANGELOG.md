@@ -1,3 +1,24 @@
+## [1.0.0-beta.3.68](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.67...v1.0.0-beta.3.68) (2026-07-24)
+
+### Features
+
+* 同步样品自动化独立 VENT 链路 ([7e86e92](http://172.16.48.208:3001/luenthai-ai/TOS/commit/7e86e929320f8e9d201d1f2dfb81462ac47362ce))
+* 同步自动化小助手最新执行逻辑 ([342c8af](http://172.16.48.208:3001/luenthai-ai/TOS/commit/342c8af623097a1c33530bd7d93042e9293a050e))
+* 完善样品自动化多 PDF 批次确认流程 ([5a94509](http://172.16.48.208:3001/luenthai-ai/TOS/commit/5a94509677111d0f19b9a782a46adebaea23916b))
+* 对齐样品自动化 VENT 模板 Excel ([9a9365f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/9a9365f92fefa8e95d79dc02d4ab58fe4808da36))
+* 更新 Dispatch 批量审批自动化 ([0cbebbd](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0cbebbdf6432bef01798d7bdcfcf491ed5c9550a))
+
+### Bug Fixes
+
+* 严格优先处理 Pending 箱单结果 ([e0e8b81](http://172.16.48.208:3001/luenthai-ai/TOS/commit/e0e8b811d2d149606324c60ed2a75213ebae0725))
+* 修复 Eric 目的地日期核对逻辑 ([effa2b9](http://172.16.48.208:3001/luenthai-ai/TOS/commit/effa2b93a8a9b3b47d48f0940e7228be8454a027))
+* 修复服务器网页样品 PDF 后端路由 ([e98857a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/e98857ad4de3a6b703f4e3133e5942afc999208a))
+* 同步样品自动化合并门禁 ([9068c67](http://172.16.48.208:3001/luenthai-ai/TOS/commit/9068c67f38d877e55cc22855303848f9e9ef4b4e))
+* 完善 XO TC INV 多费用回显校验 ([b210280](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b2102807fa31d6a939ca15a115006604a07cc9aa))
+* 完整导出 ticket 多 PO 数据 ([fa7a44b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/fa7a44b509143b17723e5da3abcef4812c156d9c))
+* 忽略未实现 ticket 类型并增加导出汇总 ([c93409b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c93409bbf2c94d3769be473b60ac9a0952dc9488))
+* 统一 Excel 表头诊断与测试隔离 ([cdba626](http://172.16.48.208:3001/luenthai-ai/TOS/commit/cdba62684602a9fb76390fba4e2e105a8f651a19))
+
 ## [1.0.0-beta.3.67](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.66...v1.0.0-beta.3.67) (2026-07-20)
 
 ### Bug Fixes

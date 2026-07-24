@@ -260,6 +260,16 @@
     "description": "Microsoft/SAP Ticket 模块优先加载自身打包的 Playwright 与 XLSX，并仅在旧包兼容场景回退到共享执行器依赖；3.59 小助手同步 3.69 热模块后即可恢复启动，无需等待重新安装。"
   },
   {
+    "recordKey": "release-v1.0.0-beta.3.68",
+    "version": "1.0.0-beta.3.68",
+    "releaseDate": "2026-07-24",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.68",
+    "description": "Release v1.0.0-beta.3.68. Channel: beta.3. Commit: 9e72f2ccf2edfb16460567cfb499789498726481. Release notes: 对齐样品自动化 VENT 模板 Excel；完善样品自动化多 PDF 批次确认流程；同步样品自动化独立 VENT 链路."
+  },
+  {
     "recordKey": "microsoft-v1.0.0-beta.3.68-ticket-owner-full-filtered-queue",
     "version": "1.0.0-beta.3.68",
     "releaseDate": "2026-07-15",
