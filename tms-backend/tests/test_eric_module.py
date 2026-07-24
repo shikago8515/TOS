@@ -2,6 +2,7 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import date
 
 from openpyxl import load_workbook
 
@@ -359,12 +360,32 @@ class EricModuleYticSourceTests(unittest.TestCase):
 
     def test_reconciliation_workbook_contains_required_sheets_and_text_compare(self):
         final_data = {
-            "headers": ["PO Number", "Working Number"],
+            "headers": ["PO Number", "Working Number", "PODD", "PO Number1"],
             "records": [
-                {"PO Number": "0902792931", "Working Number": "RC2606OW000"},
-                {"PO Number": "", "Working Number": "RC2606OW000"},
-                {"PO Number": "0902775685", "Working Number": "RC2606OW000"},
-                {"PO Number": "0902773420", "Working Number": "RC2606OW000"},
+                {
+                    "PO Number": "0902792931",
+                    "Working Number": "RC2606OW000",
+                    "PODD": date(2026, 9, 30),
+                    "PO Number1": "0902792931",
+                },
+                {
+                    "PO Number": "",
+                    "Working Number": "RC2606OW000",
+                    "PODD": date(2026, 9, 30),
+                    "PO Number1": "0902792931",
+                },
+                {
+                    "PO Number": "0902775685",
+                    "Working Number": "RC2606OW000",
+                    "PODD": date(2026, 10, 31),
+                    "PO Number1": "0902775685",
+                },
+                {
+                    "PO Number": "0902773420",
+                    "Working Number": "RC2606OW000",
+                    "PODD": date(2026, 11, 7),
+                    "PO Number1": "0902773420",
+                },
             ],
         }
         ytic_data = {
@@ -378,8 +399,8 @@ class EricModuleYticSourceTests(unittest.TestCase):
                     "2026",
                     "TM4",
                     "ISC",
-                    46218,
-                    46218,
+                    date(2026, 10, 7),
+                    date(2026, 10, 7),
                     0,
                     "By Sea",
                     "Ocean",
@@ -398,8 +419,8 @@ class EricModuleYticSourceTests(unittest.TestCase):
                     "2026",
                     "TM4",
                     "ISC",
-                    46218,
-                    46228,
+                    date(2026, 10, 15),
+                    date(2026, 10, 15),
                     10,
                     "By Sea",
                     "Ocean",
@@ -418,8 +439,8 @@ class EricModuleYticSourceTests(unittest.TestCase):
                     "2026",
                     "TM4",
                     "ISC",
-                    46218,
-                    46218,
+                    date(2026, 10, 7),
+                    date(2026, 10, 7),
                     0,
                     "By Sea",
                     "Ocean",
@@ -567,8 +588,21 @@ class EricModuleYticSourceTests(unittest.TestCase):
                 self.assertEqual(wb["Size_Check"].freeze_panes, "A2")
                 self.assertEqual(wb["Destination_Extract"].freeze_panes, "C2")
                 self.assertEqual(wb["SP_Extract"].freeze_panes, "C2")
-                self.assertEqual(wb["Destination_Extract"]["I2"].value, "=H2-G2")
-                self.assertEqual(wb["Destination_Extract"]["I3"].value, "=H3-G3")
+                destination_sheet = wb["Destination_Extract"]
+
+                def read_date(cell_address):
+                    value = destination_sheet[cell_address].value
+                    return value.date() if hasattr(value, "date") else value
+
+                self.assertEqual(read_date("G2"), date(2026, 10, 7))
+                self.assertEqual(read_date("H2"), date(2026, 9, 30))
+                self.assertEqual(destination_sheet["I2"].value, '=IF(OR(G2="",H2=""),"",G2-H2)')
+                self.assertEqual(read_date("G3"), date(2026, 10, 15))
+                self.assertEqual(read_date("H3"), date(2026, 10, 31))
+                self.assertEqual(destination_sheet["I3"].value, '=IF(OR(G3="",H3=""),"",G3-H3)')
+                self.assertEqual(read_date("G4"), date(2026, 10, 7))
+                self.assertIsNone(destination_sheet["H4"].value)
+                self.assertEqual(destination_sheet["I4"].value, '=IF(OR(G4="",H4=""),"",G4-H4)')
                 self.assertIs(wb["Destination_Extract"]["O2"].value, True)
                 self.assertIs(wb["Destination_Extract"]["O3"].value, False)
                 self.assertEqual(wb["SP_Extract"]["J3"].value, "=I3-I4")

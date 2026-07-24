@@ -1255,6 +1255,67 @@ class EricModule:
             final_rows.append([export_record.get(header) for header in final_headers])
         return final_rows
 
+    def build_final_podd_by_po(self, final_data: Dict[str, Any]) -> Dict[str, Any]:
+        podd_by_po: Dict[str, Any] = {}
+        for record in final_data.get("records", []):
+            po_key = self.normalize_po_key(record.get("PO Number1") or record.get("PO Number"))
+            if not po_key or po_key in podd_by_po:
+                continue
+            podd = self.normalize_date_output_value(record.get("PODD"))
+            if podd in (None, ""):
+                continue
+            podd_by_po[po_key] = podd
+        return podd_by_po
+
+    def build_destination_rows_for_reconciliation(
+        self,
+        final_data: Dict[str, Any],
+        ytic_data: Dict[str, Any],
+    ) -> List[List[Any]]:
+        destination_headers = ytic_data["destination_headers"]
+        header_index = self.index_headers(destination_headers)
+        po_index = header_index.get("CUSTOMER PO NUMBER")
+        customer_date_index = header_index.get("*CUSTOMER DELIVERY DATE")
+        delivery_date_index = header_index.get("DELIVERY DATE")
+        date_margin_index = header_index.get("DATE MARGIN")
+        destination_count_index = header_index.get("DESTINATION COUNT")
+        podd_by_po = self.build_final_podd_by_po(final_data)
+
+        destination_rows: List[List[Any]] = []
+        for row_index, row in enumerate(ytic_data["destination_rows"], start=2):
+            export_row = list(row)
+            if delivery_date_index is not None:
+                while len(export_row) <= delivery_date_index:
+                    export_row.append(None)
+                po_key = (
+                    self.normalize_po_key(self.row_value(export_row, po_index))
+                    if po_index is not None
+                    else ""
+                )
+                export_row[delivery_date_index] = podd_by_po.get(po_key)
+            if (
+                customer_date_index is not None
+                and delivery_date_index is not None
+                and date_margin_index is not None
+            ):
+                while len(export_row) <= date_margin_index:
+                    export_row.append(None)
+                customer_date_cell = f"{get_column_letter(customer_date_index + 1)}{row_index}"
+                delivery_date_cell = f"{get_column_letter(delivery_date_index + 1)}{row_index}"
+                export_row[date_margin_index] = (
+                    f'=IF(OR({customer_date_cell}="",{delivery_date_cell}=""),"",'
+                    f"{customer_date_cell}-{delivery_date_cell})"
+                )
+            if destination_count_index is not None:
+                while len(export_row) <= destination_count_index:
+                    export_row.append(None)
+                if export_row[destination_count_index] not in (None, ""):
+                    export_row[destination_count_index] = self.normalize_destination_count_flag(
+                        export_row[destination_count_index]
+                    )
+            destination_rows.append(export_row)
+        return destination_rows
+
     def write_reconciliation_workbook(
         self,
         output_file: str,
@@ -1338,16 +1399,7 @@ class EricModule:
             ["PO NO", "COLOR", "SIZE", "QTY", "Actual QTY", "QTY Margin", "Status"],
             ytic_size_rows,
         )
-        ytic_destination_rows = []
-        for row_index, row in enumerate(ytic_data["destination_rows"], start=2):
-            export_row = list(row)
-            if len(export_row) > 8 and export_row[8] not in (None, ""):
-                # I 列日期差值由后面的 DELIVERY DATE 减前面的 *CUSTOMER DELIVERY DATE。
-                export_row[8] = f"=H{row_index}-G{row_index}"
-            if len(export_row) > 14 and export_row[14] not in (None, ""):
-                # O 列用 Excel 布尔值表达目的地是否匹配。
-                export_row[14] = self.normalize_destination_count_flag(export_row[14])
-            ytic_destination_rows.append(export_row)
+        ytic_destination_rows = self.build_destination_rows_for_reconciliation(final_data, ytic_data)
         self.write_table_sheet(
             wb,
             "Destination_Extract",
