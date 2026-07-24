@@ -203,6 +203,55 @@ class JaneOutboundCompareModuleTests(unittest.TestCase):
                 [ws.cell(row=row, column=source_col).value for row in range(2, ws.max_row + 1)],
             )
 
+    def test_reads_outbound_and_tms_from_candidate_sheets_with_spaced_headers(self):
+        with tempfile.TemporaryDirectory() as folder:
+            outbound_path = self._save_outbound_workbook(folder)
+            tms_path = self._save_tms_workbook(folder)
+
+            outbound_wb = openpyxl.load_workbook(outbound_path)
+            cover = outbound_wb.create_sheet("Cover", 0)
+            cover.append(["Style Number"])
+            outbound_ws = outbound_wb["OUTBOUND"]
+            outbound_ws.cell(row=1, column=1, value="Style\nNumber")
+            outbound_ws.cell(row=1, column=5, value="Outbound\xa0Quantity (in Units)")
+            outbound_ws.cell(row=1, column=7, value="PO\nNumber")
+            outbound_wb.active = 0
+            outbound_wb.save(outbound_path)
+
+            tms_wb = openpyxl.load_workbook(tms_path)
+            tms_ws = tms_wb["Result Set"]
+            tms_ws.title = "Data"
+            tms_ws.cell(row=1, column=3, value="PO\nNumber")
+            tms_ws.cell(row=1, column=4, value="PO Line\xa0Item #")
+            tms_ws.cell(row=1, column=8, value="Ordered   Quantity")
+            cover = tms_wb.create_sheet("Cover", 0)
+            cover.append(["Factory"])
+            tms_wb.active = 0
+            tms_wb.save(tms_path)
+
+            result = self.module.process_reports(outbound_path, tms_path, folder)
+
+            self.assertTrue(result["success"], result["message"])
+            self.assertEqual(result["checked_row_count"], 2)
+            self.assertEqual(result["missing_outbound_row_count"], 1)
+
+    def test_reports_outbound_filename_sheet_and_missing_headers(self):
+        with tempfile.TemporaryDirectory() as folder:
+            outbound_path = os.path.join(folder, "T1 OUTBOUND.xlsx")
+            wb = openpyxl.Workbook()
+            ws = wb.active
+            ws.title = "OUTBOUND"
+            ws.append(["Not Style Number"])
+            wb.save(outbound_path)
+            tms_path = self._save_tms_workbook(folder)
+
+            result = self.module.process_reports(outbound_path, tms_path, folder)
+
+            self.assertFalse(result["success"])
+            self.assertIn("T1 OUTBOUND.xlsx", result["message"])
+            self.assertIn("OUTBOUND", result["message"])
+            self.assertIn("Style Number", result["message"])
+
 
 if __name__ == "__main__":
     unittest.main()

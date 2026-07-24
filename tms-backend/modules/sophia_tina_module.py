@@ -24,6 +24,7 @@ from xml.sax.saxutils import escape
 import sys
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 from utils.file_utils import ensure_dir, create_thin_border
+from utils.excel_header_detection import HeaderDetectionError, normalize_alnum_header, scan_rows_for_header
 
 
 PIVOT_TEMPLATE_FILENAME = "sophia_tina_pivot_template.xlsx"
@@ -4509,9 +4510,18 @@ class SophiaTinaModule:
                     # Factory Price 文件可能把辅助 sheet 放在最前面，需按必需字段选择第一个有效 sheet。
                     raw_sheets = pd.read_excel(file_path, sheet_name=None, header=None)
                     selected_df: Optional[pd.DataFrame] = None
+                    diagnostics: List[str] = []
                     for sheet_name, raw_df in raw_sheets.items():
                         header_row_index = self._detect_header_row(raw_df, required_aliases)
                         if header_row_index is None:
+                            diagnostics.append(
+                                self._detected_header_diagnostic(
+                                    raw_df,
+                                    required_aliases,
+                                    file_name,
+                                    sheet_name,
+                                )
+                            )
                             continue
                         selected_df = self._build_detected_header_dataframe(raw_df, header_row_index)
                         dfs.append(selected_df)
@@ -4521,13 +4531,16 @@ class SophiaTinaModule:
                         )
                         break
                     if selected_df is None:
-                        logs.append(f"  ⚠️ 未找到标题行：{file_name}")
+                        logs.append(f"  ⚠️ 未找到标题行：{'；'.join(diagnostics)}")
                     continue
 
                 raw_df = pd.read_excel(file_path, header=None)
                 header_row_index = self._detect_header_row(raw_df, required_aliases)
                 if header_row_index is None:
-                    logs.append(f"  ⚠️ 未找到标题行：{file_name}")
+                    logs.append(
+                        "  ⚠️ 未找到标题行："
+                        + self._detected_header_diagnostic(raw_df, required_aliases, file_name, "Sheet1")
+                    )
                     continue
                 df = self._build_detected_header_dataframe(raw_df, header_row_index)
                 dfs.append(df)
@@ -4554,18 +4567,39 @@ class SophiaTinaModule:
         return df.dropna(how='all')
 
     def _detect_header_row(self, raw_df: pd.DataFrame, required_aliases: List[List[str]]) -> Optional[int]:
-        for row_index in range(min(len(raw_df), 12)):
-            normalized_headers = {
-                self._normalize_header(value)
-                for value in raw_df.iloc[row_index].tolist()
-                if not self._is_blank(value)
-            }
-            if all(
-                any(self._normalize_header(alias) in normalized_headers for alias in aliases)
-                for aliases in required_aliases
-            ):
-                return row_index
-        return None
+        rows = raw_df.values.tolist()
+        try:
+            result = scan_rows_for_header(
+                rows,
+                required_aliases,
+                sheet_name="Sheet1",
+                max_scan_rows=80,
+                normalizer=normalize_alnum_header,
+            )
+            return result.header_row - 1
+        except HeaderDetectionError:
+            return None
+
+    def _detected_header_diagnostic(
+        self,
+        raw_df: pd.DataFrame,
+        required_aliases: List[List[str]],
+        file_name: str,
+        sheet_name: str,
+    ) -> str:
+        try:
+            scan_rows_for_header(
+                raw_df.values.tolist(),
+                required_aliases,
+                sheet_name=sheet_name,
+                file_label=file_name,
+                role_label="标题行",
+                max_scan_rows=80,
+                normalizer=normalize_alnum_header,
+            )
+        except HeaderDetectionError as exc:
+            return str(exc)
+        return f"{file_name} / {sheet_name}: 表头完整但未读取到数据"
 
     @classmethod
     def _to_datetime(cls, value: Any) -> Optional[datetime]:

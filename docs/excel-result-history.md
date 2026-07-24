@@ -7,6 +7,7 @@
 - 当前处理结果下载保持兼容：各模块继续保留旧 `/download/{filename}` 接口。
 - 历史结果下载走服务器持久化：结果文件进服务器 MinIO `tos-results` bucket，索引写入 MySQL `tos_activity_files`。
 - 本地后端不默认连接本机 MinIO，也不保存服务器 MinIO 密钥。
+- 项目后端单元测试和 CI 通过 `TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE=true` 跳过本地归档尝试，不要求开发机或 runner 提供 MinIO。
 - 前端不接触归档 token、MinIO access key/secret 或 MySQL 连接串。
 
 ## 数据流
@@ -74,11 +75,18 @@ TOS_PROCESS_HISTORY_ARCHIVE_URL=https://ai.tomwell.net:56130/tos/desktop-api/api
 TOS_PROCESS_HISTORY_ARCHIVE_TOKEN=<shared-write-token>
 ```
 
+本地单元测试 / CI：
+
+```text
+TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE=true
+```
+
 注意：
 
 - token 值只能放在环境变量、服务器私有配置或已忽略的本机私有配置中。
 - 不要提交 `settings.yaml`、`.env.server`、MinIO 密钥、MySQL 密码或归档 token。
 - 不要把 token 写入命令历史、remote URL、日志或提交信息。
+- `TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE` 只用于本地测试隔离；服务器真实归档仍应使用远程归档接口或服务器侧受控 MinIO/MySQL 配置。
 
 ## 前端规则
 
@@ -89,7 +97,8 @@ TOS_PROCESS_HISTORY_ARCHIVE_TOKEN=<shared-write-token>
 
 ## 失败策略
 
-- 未配置 `TOS_PROCESS_HISTORY_ARCHIVE_URL` 或 `TOS_PROCESS_HISTORY_ARCHIVE_TOKEN`：不尝试连接本机 MinIO，返回 `history_warnings`。
+- 本地/CI 设置 `TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE=true` 且未配置远程归档：不尝试连接本机 MinIO，返回 `history_warnings`。
+- 服务器侧本地归档依赖受控 MinIO/MySQL 配置；不可用时返回 `history_warnings`，不要求普通开发机模拟该环境。
 - 服务器归档接口未部署、token 不匹配、服务器 MinIO/MySQL 不可用：当前 Excel 处理不失败，当前结果仍可通过旧“下载结果”下载。
 - 旧记录不会自动补历史结果文件；需要功能上线并配置服务器归档后重新处理一次，才会生成可下载历史 Excel。
 

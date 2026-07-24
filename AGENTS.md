@@ -163,13 +163,15 @@
 1. 保持现有 FastAPI API 兼容，除非用户明确要求 breaking change。
 2. 每个业务模块保持 `api/{module}_api.py` + `modules/{module}_module.py` 的边界。
 3. Excel 处理逻辑放在 `tms-backend/modules/`；API 层负责上传、下载、参数校验和响应封装。
-4. 所有上传文件名和下载文件名必须做 basename、扩展名和目录边界校验，避免路径遍历。
-5. 不新增 `HTTPException(status_code=500, detail=str(e))` 这类内部异常直出。对用户返回脱敏消息，内部细节写入受控日志或诊断信息。
-6. CORS 默认只允许本地前端来源；服务器或特殊部署必须通过 `TMS_CORS_ALLOW_ORIGINS` 显式配置允许来源。禁止恢复 `allow_origins=["*"]` + `allow_credentials=True`，除非先完成 Electron、浏览器和服务器暴露面的风险评估。
-7. Excel 处理结果历史归档统一走 `tms-backend/utils/excel_result_history.py`。本地后端不得默认直连本机 MinIO 保存历史结果；需要服务器持久化时，通过 `TOS_PROCESS_HISTORY_ARCHIVE_URL` + `TOS_PROCESS_HISTORY_ARCHIVE_TOKEN` 调用服务器 `/api/process-history/result-files`，由服务器后端写 `tos-results` 和 MySQL。
-8. 历史结果归档失败不得阻断当前 Excel 处理；当前结果仍保留旧 `/download/{filename}` 下载能力，响应中用 `history_warnings` 提示历史归档缺失。
-9. `TOS_PROCESS_HISTORY_WRITE_TOKEN`、`TOS_PROCESS_HISTORY_ARCHIVE_TOKEN`、MinIO access key/secret 和 MySQL 密码只能通过环境变量或已忽略的私有配置注入，禁止写入仓库、日志、remote URL 或提交信息。
-10. 后端依赖当前使用 `requirements.txt`，不要为普通任务强制迁移到 `pyproject.toml`。
+4. 固定业务模板的 Excel 表头和 Sheet 定位优先复用 `tms-backend/utils/excel_header_detection.py`；解析失败时，用户可见诊断应包含文件名、候选 Sheet 信息和缺失字段，避免只报“未找到表头”。
+5. 用户显式选择 Sheet、表头行或字段映射的通用工具必须尊重用户配置；这类工具只增强文件名、选中 Sheet、可用 Sheet、越界范围和缺失字段诊断，不自动改选其他 Sheet。
+6. 所有上传文件名和下载文件名必须做 basename、扩展名和目录边界校验，避免路径遍历。
+7. 不新增 `HTTPException(status_code=500, detail=str(e))` 这类内部异常直出。对用户返回脱敏消息，内部细节写入受控日志或诊断信息。
+8. CORS 默认只允许本地前端来源；服务器或特殊部署必须通过 `TMS_CORS_ALLOW_ORIGINS` 显式配置允许来源。禁止恢复 `allow_origins=["*"]` + `allow_credentials=True`，除非先完成 Electron、浏览器和服务器暴露面的风险评估。
+9. Excel 处理结果历史归档统一走 `tms-backend/utils/excel_result_history.py`。本地后端不得默认直连本机 MinIO 保存历史结果；需要服务器持久化时，通过 `TOS_PROCESS_HISTORY_ARCHIVE_URL` + `TOS_PROCESS_HISTORY_ARCHIVE_TOKEN` 调用服务器 `/api/process-history/result-files`，由服务器后端写 `tos-results` 和 MySQL。
+10. 历史结果归档失败不得阻断当前 Excel 处理；当前结果仍保留旧 `/download/{filename}` 下载能力，响应中用 `history_warnings` 提示历史归档缺失。
+11. `TOS_PROCESS_HISTORY_WRITE_TOKEN`、`TOS_PROCESS_HISTORY_ARCHIVE_TOKEN`、MinIO access key/secret 和 MySQL 密码只能通过环境变量或已忽略的私有配置注入，禁止写入仓库、日志、remote URL 或提交信息。
+12. 后端依赖当前使用 `requirements.txt`，不要为普通任务强制迁移到 `pyproject.toml`。
 
 ## 版本更新记录边界
 
@@ -245,7 +247,7 @@ npm run server:package
 6. 主线推送被拒绝或发现远端 `main` 前进时，先 `fetch` 并检查新增提交影响面。如果远端新增提交与当前改动无文件交集，且不涉及公共 API、发布、部署、下载、版本、认证等高风险区域，只需重新合并后运行针对性检查和 `git diff --check`；如果新增提交触及高风险区域或与当前改动文件有交集，运行相关专项测试。远端频繁前进时，不应每合并一次都重复全量运行，除非新增提交改变了高风险边界。
 7. 正式大版本、Windows 桌面打包发布、自动更新或安装器链路改动，按发布敏感规则运行 `npm run check` 或发布专项验证。
 8. 若 `npm run check:quick` 超过 12-15 分钟或长时间无新输出，应先确认当前子命令、进程状态和最后一个测试栈，再定位慢测试、网络重试或重复覆盖，不得直接判断为死锁，也不得简单删除安全、契约、发布或部署关键测试。
-9. 后端全量测试中的旧 Excel API 可能仍触发同步历史归档，并在本机 `127.0.0.1:9000` 不可用时等待 MinIO 重试；这类等待属于外部服务重试，不代表通用 Excel Outbox 请求仍被归档阻塞。开发阶段先运行相关模块专项测试，完整门禁仍由可控测试环境或 Gitea CI 完成。
+9. 项目后端检查入口必须通过 `python -m unittest discover -s tests -t . -v` 加载 `tms-backend/tests/__init__.py`，由其设置 `TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE=true`；普通本地/CI unittest 不依赖本机 MinIO。需要验证真实历史归档时，单独配置服务器归档接口或受控的服务器本地 MinIO/MySQL 集成环境。
 10. 若因确认外部服务重试而中止全量检查，必须明确报告“全量检查未完成”、已通过范围和中止位置；修复或补测后只重跑失败/受影响专项，未取得完整结果前不得声称 `check:quick` 或 `check` 已通过。
 
 Gitea 检查环境会先在 runner 的仓库工作区创建 `.venv`，通过该虚拟环境运行 `npm run ci:install` 安装依赖，并复用同一 `.venv` 运行 `npm run check` 做远端完整检查。CI 系统包需包含 `nodejs`、`npm`、Python venv 支持，以及 Electron 自动化脚本测试使用的 `zip`、`unzip`、`lsof`。Alpine CI 只为脚本级检查跳过 `rapidocr` 和 `onnxruntime` 这组可选 OCR engine runtime，正式后端 `requirements.txt` 仍保留完整依赖。远端检查不得顺手加入 `pack`、`build:win`、发布清单写入、上传或正式发布步骤；历史旧远端工作流不作为当前发布路径。
@@ -269,7 +271,7 @@ npm run preview
 
 ```powershell
 cd tms-backend
-python -m unittest discover tests/ -v
+python -m unittest discover -s tests -t . -v
 python -m compileall .
 ```
 

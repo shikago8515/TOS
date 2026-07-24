@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | `npm run check:quick` | 快速检查 | 工程脚本测试、前端 `lint`、前端 `typecheck`、前端 `test`、后端 `unittest`、Electron script tests |
 | `npm run check:frontend` | 前端完整检查 | `npm run lint`、`npm run typecheck`、`npm run test`、`npm run build` |
-| `npm run check:backend` | 后端完整检查 | `python -m unittest discover tests/ -v`、`python -m compileall .` |
+| `npm run check:backend` | 后端完整检查 | `python -m unittest discover -s tests -t . -v`、`python -m compileall .` |
 | `npm run check:electron` | Electron 脚本测试 | 自动发现 `tms-electron-app/scripts/*.test.js` 并运行 `node --test` |
 | `npm run check:changed:dry-run` | 变更范围检查预览 | 基于 `gitea/main...HEAD`、staged、working tree 和 untracked 文件打印建议检查，不执行命令 |
 | `npm run check:changed` | 变更范围检查 | 执行 `check:changed:dry-run` 建议的最小检查集；能映射到专项门禁时不升级到 `npm run check:quick` |
@@ -45,7 +45,7 @@
 - 合并或推送 Gitea `main` 前：确认当前 commit 已按 `check:changed` 建议完成一次本地检查；同一 commit 合并进本地 `main` 后不重复跑相同检查。只有远端新增提交与当前改动有交集、触及核心边界，或 `check:changed` 明确升级时，才补跑专项检查或 `npm run check:quick`。Gitea `main` push 后远端仍运行完整检查。
 - 正式大版本、Windows 打包发布、自动更新或安装器链路：运行 `npm run check` 或 `AGENTS.md` 要求的发布专项验证。
 - `npm run check:quick` 若超过 12-15 分钟或长时间无新输出，应先确认当前测试、进程栈和网络重试，不直接判断为死锁，也不移除安全、契约、发布、部署关键测试。
-- 部分旧 Excel API 测试会同步等待本机 `127.0.0.1:9000` 的 MinIO 归档重试；这与通用 Excel Outbox 的异步归档路径无关。中止全量检查时必须报告未完成范围，再重跑受影响专项。
+- 项目后端检查入口通过 `python -m unittest discover -s tests -t . -v` 加载 `tms-backend/tests/__init__.py`，由其设置 `TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE=true`；普通本地/CI unittest 不依赖本机 MinIO。真实历史归档只在显式配置服务器归档接口或受控 MinIO/MySQL 集成环境时验证。
 
 ## 开发入口
 

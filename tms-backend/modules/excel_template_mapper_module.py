@@ -15,6 +15,8 @@ import openpyxl
 import xlrd
 from openpyxl.utils import get_column_letter
 
+from utils.excel_header_detection import format_available_sheets
+
 
 @dataclass(frozen=True)
 class ExcelTemplateFieldMapping:
@@ -56,12 +58,13 @@ class ExcelTemplateMapperModule:
         sheet_name: str | None = None,
         header_row: int = 1,
     ) -> dict[str, Any]:
+        file_label = Path(workbook_path).name
         sheets = self._read_workbook(workbook_path)
         if not sheets:
-            raise ValueError("工作簿中没有可读取的 sheet")
+            raise ValueError(f"{file_label}: 工作簿中没有可读取的 sheet")
 
-        selected = self._select_sheet(sheets, sheet_name)
-        self._validate_row_index(header_row, selected.max_row, "表头行")
+        selected = self._select_sheet(sheets, sheet_name, file_label=file_label)
+        self._validate_row_index(header_row, selected.max_row, "表头行", file_label=file_label, sheet_name=selected.name)
         header_values = selected.rows[header_row - 1] if header_row <= len(selected.rows) else []
         sample_values = selected.rows[header_row] if header_row < len(selected.rows) else []
 
@@ -102,9 +105,27 @@ class ExcelTemplateMapperModule:
         output_dir: str | os.PathLike[str],
     ) -> dict[str, Any]:
         self._validate_config(config)
-        source_sheet = self._select_sheet(self._read_workbook(source_path), config.source_sheet_name)
-        self._validate_row_index(config.source_header_row, source_sheet.max_row, "源文件表头行")
-        self._validate_row_index(config.source_data_start_row, source_sheet.max_row, "源文件数据起始行")
+        source_label = Path(source_path).name
+        template_label = Path(template_path).name
+        source_sheet = self._select_sheet(
+            self._read_workbook(source_path),
+            config.source_sheet_name,
+            file_label=source_label,
+        )
+        self._validate_row_index(
+            config.source_header_row,
+            source_sheet.max_row,
+            "源文件表头行",
+            file_label=source_label,
+            sheet_name=source_sheet.name,
+        )
+        self._validate_row_index(
+            config.source_data_start_row,
+            source_sheet.max_row,
+            "源文件数据起始行",
+            file_label=source_label,
+            sheet_name=source_sheet.name,
+        )
 
         unmapped_required_fields = self._unmapped_required_fields(config.mappings)
         if unmapped_required_fields:
@@ -113,9 +134,18 @@ class ExcelTemplateMapperModule:
         template_workbook = openpyxl.load_workbook(template_path)
         try:
             if config.template_sheet_name not in template_workbook.sheetnames:
-                raise ValueError(f"未找到模板 sheet：{config.template_sheet_name}")
+                raise ValueError(
+                    f"{template_label}: 未找到模板 sheet：{config.template_sheet_name}；"
+                    f"{format_available_sheets(template_label, template_workbook.sheetnames)}"
+                )
             template_sheet = template_workbook[config.template_sheet_name]
-            self._validate_row_index(config.template_header_row, template_sheet.max_row, "模板表头行")
+            self._validate_row_index(
+                config.template_header_row,
+                template_sheet.max_row,
+                "模板表头行",
+                file_label=template_label,
+                sheet_name=template_sheet.title,
+            )
             self._validate_template_start_row(config.template_data_start_row)
 
             source_rows = self._source_data_rows(source_sheet, config.source_data_start_row)
@@ -189,17 +219,31 @@ class ExcelTemplateMapperModule:
             return xlrd.xldate.xldate_as_datetime(value, datemode)
         return value
 
-    def _select_sheet(self, sheets: Sequence[SheetData], sheet_name: str | None) -> SheetData:
+    def _select_sheet(self, sheets: Sequence[SheetData], sheet_name: str | None, *, file_label: str) -> SheetData:
         if sheet_name:
             for sheet in sheets:
                 if sheet.name == sheet_name:
                     return sheet
-            raise ValueError(f"未找到 sheet：{sheet_name}")
+            raise ValueError(
+                f"{file_label}: 未找到 sheet：{sheet_name}；"
+                f"{format_available_sheets(file_label, [sheet.name for sheet in sheets])}"
+            )
         return sheets[0]
 
-    def _validate_row_index(self, row_index: int, max_row: int, label: str) -> None:
+    def _validate_row_index(
+        self,
+        row_index: int,
+        max_row: int,
+        label: str,
+        *,
+        file_label: str | None = None,
+        sheet_name: str | None = None,
+    ) -> None:
         if row_index < 1 or row_index > max(max_row, 1):
-            raise ValueError(f"{label}无效")
+            location = ""
+            if file_label and sheet_name:
+                location = f"{file_label} / {sheet_name}: "
+            raise ValueError(f"{location}{label}无效；可用行范围 1-{max(max_row, 1)}")
 
     def _validate_template_start_row(self, row_index: int) -> None:
         if row_index < 1:

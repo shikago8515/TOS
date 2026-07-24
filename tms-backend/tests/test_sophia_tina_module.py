@@ -587,6 +587,53 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
     def setUp(self):
         self.module = SophiaTinaModule(preserve_native_pivots=True)
 
+    def test_detected_header_reader_scans_later_rows_and_candidate_sheets(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = os.path.join(temp_dir, "factory-price.xlsx")
+            workbook = Workbook()
+            cover = workbook.active
+            cover.title = "Cover"
+            cover.append(["Working Number"])
+            data_ws = workbook.create_sheet("Data")
+            data_ws.cell(40, 1).value = "Working\nNumber"
+            data_ws.cell(40, 2).value = "Article\xa0Number"
+            data_ws.cell(40, 3).value = "Factory Price(USD)"
+            data_ws.cell(41, 1).value = "WN-1"
+            data_ws.cell(41, 2).value = "ART-1"
+            data_ws.cell(41, 3).value = 10
+            workbook.save(path)
+
+            df, logs = self.module.read_excel_files_with_detected_header(
+                [path],
+                [["Working Number"], ["Article Number"], ["Factory Price(USD)"]],
+                scan_all_sheets=True,
+            )
+
+            self.assertIsNotNone(df)
+            self.assertEqual(len(df), 1)
+            self.assertTrue(any("Data" in item and "标题行 40" in item for item in logs))
+
+    def test_detected_header_reader_reports_file_sheet_and_missing_headers(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = os.path.join(temp_dir, "bad-price.xlsx")
+            workbook = Workbook()
+            ws = workbook.active
+            ws.title = "Data"
+            ws.append(["Working Number"])
+            workbook.save(path)
+
+            df, logs = self.module.read_excel_files_with_detected_header(
+                [path],
+                [["Working Number"], ["Article Number"], ["Factory Price(USD)"]],
+                scan_all_sheets=True,
+            )
+
+            self.assertIsNone(df)
+            joined_logs = "\n".join(logs)
+            self.assertIn("bad-price.xlsx", joined_logs)
+            self.assertIn("Data", joined_logs)
+            self.assertIn("Article Number", joined_logs)
+
     @staticmethod
     def _formula_result_row(
         season: str,

@@ -27,6 +27,7 @@ RESULT_HISTORY_WARNING = "处理结果历史文件暂时无法保存，当前结
 REMOTE_ARCHIVE_URL_ENV = "TOS_PROCESS_HISTORY_ARCHIVE_URL"
 REMOTE_ARCHIVE_TOKEN_ENV = "TOS_PROCESS_HISTORY_ARCHIVE_TOKEN"
 SERVER_WRITE_TOKEN_ENV = "TOS_PROCESS_HISTORY_WRITE_TOKEN"
+DISABLE_LOCAL_ARCHIVE_ENV = "TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE"
 REMOTE_HISTORY_BACKEND_TARGET = "remote"
 LOCAL_HISTORY_BACKEND_TARGET = "local"
 
@@ -183,6 +184,8 @@ def archive_excel_result_history(
     remote_url = os.environ.get(REMOTE_ARCHIVE_URL_ENV, "").strip()
     remote_token = os.environ.get(REMOTE_ARCHIVE_TOKEN_ENV, "").strip()
     if not remote_url or not remote_token:
+        if _local_archive_disabled():
+            return {"historyWarnings": [RESULT_HISTORY_WARNING]}
         try:
             return store_excel_result_history(
                 file_path,
@@ -224,6 +227,10 @@ def archive_excel_result_history(
             exc_info=True,
         )
         return {"historyWarnings": [RESULT_HISTORY_WARNING]}
+
+
+def _local_archive_disabled() -> bool:
+    return os.environ.get(DISABLE_LOCAL_ARCHIVE_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def archive_excel_result_history_remotely(

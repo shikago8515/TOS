@@ -129,8 +129,44 @@ class ExcelTemplateMapperModuleTests(unittest.TestCase):
             self._write_source_workbook(source_path)
 
             module = ExcelTemplateMapperModule()
-            with self.assertRaisesRegex(ValueError, "Missing"):
+            with self.assertRaisesRegex(ValueError, "Missing") as context:
                 module.inspect_workbook(source_path, sheet_name="Missing", header_row=1)
+
+        message = str(context.exception)
+        self.assertIn("source.xlsx", message)
+        self.assertIn("Source", message)
+        self.assertIn("可用 sheet", message)
+
+    def test_process_rejects_missing_template_sheet_with_available_sheets(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source_path = Path(temp_dir) / "source.xlsx"
+            template_path = Path(temp_dir) / "template.xlsx"
+            self._write_source_workbook(source_path)
+            self._write_template_workbook(template_path)
+
+            module = ExcelTemplateMapperModule()
+            with self.assertRaisesRegex(ValueError, "MissingTemplate") as context:
+                module.process_files(
+                    source_path=source_path,
+                    template_path=template_path,
+                    config=ExcelTemplateMapperConfig(
+                        source_sheet_name="Source",
+                        template_sheet_name="MissingTemplate",
+                        source_header_row=1,
+                        source_data_start_row=2,
+                        template_header_row=1,
+                        template_data_start_row=2,
+                        mappings=[
+                            ExcelTemplateFieldMapping(target_column=1, source_column=1, target_header="Order"),
+                        ],
+                    ),
+                    output_dir=temp_dir,
+                )
+
+        message = str(context.exception)
+        self.assertIn("template.xlsx", message)
+        self.assertIn("Template", message)
+        self.assertIn("可用 sheet", message)
 
     def _write_source_workbook(self, path: Path) -> None:
         workbook = openpyxl.Workbook()

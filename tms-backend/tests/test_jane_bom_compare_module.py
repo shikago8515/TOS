@@ -403,6 +403,46 @@ class JaneBomCompareModuleTests(unittest.TestCase):
             self.assertEqual(ws.cell(row=2, column=correct_supplier_col).value, "1SB001")
             self.assertIn("Seller Facility ID", ws.cell(row=2, column=detail_col).value)
 
+    def test_reads_raw_bom_from_non_active_sheet_with_spaced_headers(self):
+        with tempfile.TemporaryDirectory() as folder:
+            production_path = self._save_production_workbook(folder)
+            bom_path = self._save_raw_bom_workbook(folder)
+
+            wb = openpyxl.load_workbook(bom_path)
+            cover = wb.create_sheet("Cover", 0)
+            cover["B1"] = "RC2610OW005H2H"
+            cover["B3"] = "SS26"
+            cover["B5"] = "Cover Factory"
+            data_ws = wb["LD1803-3LP001"]
+            data_ws.cell(row=10, column=4, value=" Part\xa0Group # ")
+            data_ws.cell(row=10, column=5, value="Material\nReference   #")
+            data_ws.cell(row=10, column=7, value="Group Code\nSupplier")
+            data_ws.cell(row=10, column=16, value=" Color ")
+            wb.active = 0
+            wb.save(bom_path)
+
+            result = self.module.process_reports(production_path, [bom_path], folder)
+
+            self.assertTrue(result["success"], result["message"])
+            self.assertEqual(result["bom_material_row_count"], 2)
+
+    def test_reports_production_filename_sheet_and_missing_headers(self):
+        with tempfile.TemporaryDirectory() as folder:
+            production_path = os.path.join(folder, "T1 PRODUCTION.xlsx")
+            wb = openpyxl.Workbook()
+            ws = wb.active
+            ws.title = "PRODUCTION"
+            ws.append(["Not Style ID"])
+            wb.save(production_path)
+            bom_summary_path = self._save_bom_summary_workbook(folder)
+
+            result = self.module.process_reports(production_path, bom_summary_path, folder)
+
+            self.assertFalse(result["success"])
+            self.assertIn("T1 PRODUCTION.xlsx", result["message"])
+            self.assertIn("PRODUCTION", result["message"])
+            self.assertIn("Style ID", result["message"])
+
 
 if __name__ == "__main__":
     unittest.main()

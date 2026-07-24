@@ -166,6 +166,24 @@ class ExcelResultHistoryTests(unittest.TestCase):
         self.assertEqual(result["resultDownloadBackendTarget"], "local")
         store_history.assert_called_once()
 
+    def test_archive_helper_can_disable_local_archive_attempt_for_tests(self) -> None:
+        history = self._load_history_module()
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source_path = Path(temp_dir) / "result.xlsx"
+            source_path.write_bytes(b"result workbook")
+            with patch.dict(os.environ, {"TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE": "true"}, clear=True), \
+                 patch.object(history, "store_excel_result_history") as store_history:
+                result = history.archive_excel_result_history(
+                    file_path=source_path,
+                    module_id="jane",
+                    request_id="req-disabled",
+                    original_filename="result.xlsx",
+                )
+
+        self.assertEqual(result["historyWarnings"], [history.RESULT_HISTORY_WARNING])
+        store_history.assert_not_called()
+
     def test_archive_helper_stores_result_locally_when_server_write_token_is_configured(self) -> None:
         history = self._load_history_module()
 
@@ -284,7 +302,7 @@ class ExcelResultHistoryTests(unittest.TestCase):
             output_path = Path(temp_dir) / "jane-result.xlsx"
             output_path.write_bytes(b"result workbook")
 
-            with patch.dict(os.environ, {}, clear=True), \
+            with patch.dict(os.environ, {"TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE": "true"}, clear=True), \
                  patch.object(jane_api, "copy_upload_to_path"), \
                  patch.object(jane_api.jane_module, "process_reports", return_value={
                      "success": True,

@@ -16,6 +16,8 @@ import xlrd
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
+from utils.excel_header_detection import format_available_sheets
+
 
 @dataclass(frozen=True)
 class IplexDualTableCompareConfig:
@@ -63,12 +65,13 @@ class IplexDualTableCompareModule:
         sheet_name: str | None = None,
         header_row: int = 1,
     ) -> dict[str, Any]:
+        file_label = Path(workbook_path).name
         sheets = self._read_workbook(workbook_path)
         if not sheets:
-            raise ValueError("工作簿中没有可读取的 sheet")
+            raise ValueError(f"{file_label}: 工作簿中没有可读取的 sheet")
 
-        selected = self._select_sheet(sheets, sheet_name)
-        self._validate_row_index(header_row, selected.max_row, "表头行")
+        selected = self._select_sheet(sheets, sheet_name, file_label=file_label)
+        self._validate_row_index(header_row, selected.max_row, "表头行", file_label=file_label, sheet_name=selected.name)
         header_values = selected.rows[header_row - 1] if header_row <= len(selected.rows) else []
         sample_values = (
             selected.rows[header_row]
@@ -111,9 +114,19 @@ class IplexDualTableCompareModule:
         config: IplexDualTableCompareConfig,
         output_dir: str | os.PathLike[str],
     ) -> dict[str, Any]:
-        main_sheet = self._select_sheet(self._read_workbook(main_path), config.main_sheet_name)
-        lookup_sheet = self._select_sheet(self._read_workbook(lookup_path), config.lookup_sheet_name)
-        self._validate_config(config, main_sheet, lookup_sheet)
+        main_label = Path(main_path).name
+        lookup_label = Path(lookup_path).name
+        main_sheet = self._select_sheet(
+            self._read_workbook(main_path),
+            config.main_sheet_name,
+            file_label=main_label,
+        )
+        lookup_sheet = self._select_sheet(
+            self._read_workbook(lookup_path),
+            config.lookup_sheet_name,
+            file_label=lookup_label,
+        )
+        self._validate_config(config, main_sheet, lookup_sheet, main_label=main_label, lookup_label=lookup_label)
 
         output_workbook = openpyxl.Workbook()
         exception_sheet = output_workbook.active
@@ -246,12 +259,15 @@ class IplexDualTableCompareModule:
             return xlrd.xldate.xldate_as_datetime(value, datemode)
         return value
 
-    def _select_sheet(self, sheets: Sequence[SheetData], sheet_name: str | None) -> SheetData:
+    def _select_sheet(self, sheets: Sequence[SheetData], sheet_name: str | None, *, file_label: str) -> SheetData:
         if sheet_name:
             for sheet in sheets:
                 if sheet.name == sheet_name:
                     return sheet
-            raise ValueError(f"未找到 sheet：{sheet_name}")
+            raise ValueError(
+                f"{file_label}: 未找到 sheet：{sheet_name}；"
+                f"{format_available_sheets(file_label, [sheet.name for sheet in sheets])}"
+            )
         return sheets[0]
 
     def _validate_config(
@@ -259,23 +275,49 @@ class IplexDualTableCompareModule:
         config: IplexDualTableCompareConfig,
         main_sheet: SheetData,
         lookup_sheet: SheetData,
+        *,
+        main_label: str,
+        lookup_label: str,
     ) -> None:
-        self._validate_row_index(config.main_header_row, main_sheet.max_row, "主表表头行")
-        self._validate_row_index(config.lookup_header_row, lookup_sheet.max_row, "查找表表头行")
-        for label, column, max_column in (
-            ("主表关键列", config.main_key_column, main_sheet.max_column),
-            ("查找表关键列", config.lookup_key_column, lookup_sheet.max_column),
-            ("主表 4 位数值列", config.four_digit_main_column, main_sheet.max_column),
-            ("查找表 4 位数值列", config.four_digit_lookup_column, lookup_sheet.max_column),
-            ("主表 2 位数值列", config.two_digit_main_column, main_sheet.max_column),
-            ("查找表 2 位数值列", config.two_digit_lookup_column, lookup_sheet.max_column),
+        self._validate_row_index(
+            config.main_header_row,
+            main_sheet.max_row,
+            "主表表头行",
+            file_label=main_label,
+            sheet_name=main_sheet.name,
+        )
+        self._validate_row_index(
+            config.lookup_header_row,
+            lookup_sheet.max_row,
+            "查找表表头行",
+            file_label=lookup_label,
+            sheet_name=lookup_sheet.name,
+        )
+        for label, column, max_column, file_label, sheet_name in (
+            ("主表关键列", config.main_key_column, main_sheet.max_column, main_label, main_sheet.name),
+            ("查找表关键列", config.lookup_key_column, lookup_sheet.max_column, lookup_label, lookup_sheet.name),
+            ("主表 4 位数值列", config.four_digit_main_column, main_sheet.max_column, main_label, main_sheet.name),
+            ("查找表 4 位数值列", config.four_digit_lookup_column, lookup_sheet.max_column, lookup_label, lookup_sheet.name),
+            ("主表 2 位数值列", config.two_digit_main_column, main_sheet.max_column, main_label, main_sheet.name),
+            ("查找表 2 位数值列", config.two_digit_lookup_column, lookup_sheet.max_column, lookup_label, lookup_sheet.name),
         ):
             if column < 1 or column > max_column:
-                raise ValueError(f"{label} 超出可用列范围")
+                raise ValueError(f"{file_label} / {sheet_name}: {label} 超出可用列范围；可用列范围 1-{max_column}")
 
-    def _validate_row_index(self, row_index: int, max_row: int, label: str) -> None:
+    def _validate_row_index(
+        self,
+        row_index: int,
+        max_row: int,
+        label: str,
+        *,
+        file_label: str | None = None,
+        sheet_name: str | None = None,
+    ) -> None:
         if row_index < 1 or row_index > max(max_row, 1):
-            raise ValueError(f"{label} 超出可用行范围")
+            location = ""
+            if file_label and sheet_name:
+                location = f"{file_label} / {sheet_name}: "
+            raise ValueError(f"{location}{label} 超出可用行范围；可用行范围 1-{max(max_row, 1)}")
 
     def _write_main_values(
         self,

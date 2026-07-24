@@ -8,11 +8,14 @@ Jane BOM 汇总模块。
 
 import os
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Sequence, Tuple
 
 import openpyxl
 from openpyxl.styles import Font, PatternFill
+from openpyxl.workbook.workbook import Workbook
+from openpyxl.worksheet.worksheet import Worksheet
 
+from utils.excel_header_detection import locate_openpyxl_header, normalize_whitespace_header
 from utils.file_utils import ensure_dir
 
 
@@ -41,6 +44,21 @@ class JaneBomSummaryModule:
         "season": "Season",
         "working number": "Working Number",
     }
+    BOM_REQUIRED_COLUMNS = (
+        "Part Group #",
+        "Material Reference #",
+        "Material Name",
+        "Group Code Supplier",
+        "Supplier Name",
+        "Material Description",
+        "Color",
+    )
+    BOM_HEADER_SCAN_ROWS = 80
+    BOM_METADATA_FIELDS = (
+        ("Working #", "B1"),
+        ("Season", "B3"),
+        ("Factory", "B5"),
+    )
     MAIN_COMPONENT_SECTION = "MAIN COMPONENT"
 
     @staticmethod
@@ -55,19 +73,6 @@ class JaneBomSummaryModule:
     @classmethod
     def _normalize_key(cls, value: Any) -> str:
         return cls._normalize_text(value).upper()
-
-    @classmethod
-    def _find_header_row(cls, ws, required_columns: Sequence[str], max_scan_rows: int = 30) -> Tuple[int, Dict[str, int]]:
-        required = {column.lower(): column for column in required_columns}
-        for row_index in range(1, min(ws.max_row, max_scan_rows) + 1):
-            columns: Dict[str, int] = {}
-            for column_index in range(1, ws.max_column + 1):
-                value = cls._normalize_text(ws.cell(row=row_index, column=column_index).value).lower()
-                if value:
-                    columns[value] = column_index
-            if all(column in columns for column in required):
-                return row_index, columns
-        raise ValueError(f"未找到表头：{', '.join(required_columns)}")
 
     @classmethod
     def _parse_article_from_group(cls, value: Any) -> str:
@@ -90,29 +95,67 @@ class JaneBomSummaryModule:
 
     def _read_pack_lookup(self, pack_path: str, logs: List[str]) -> Dict[Tuple[str, str], str]:
         wb = openpyxl.load_workbook(pack_path, data_only=True)
-        ws = wb.active
-        header_row, header_columns = self._find_header_row(ws, self.REQUIRED_PACK_COLUMNS.values(), max_scan_rows=10)
+        try:
+            header_result = locate_openpyxl_header(
+                wb,
+                self.REQUIRED_PACK_COLUMNS.values(),
+                file_label=os.path.basename(pack_path),
+                role_label="Pack",
+                max_scan_rows=10,
+            )
+            ws = wb[header_result.sheet_name]
+            header_row = header_result.header_row
+            header_columns = header_result.columns
 
-        pack_col = header_columns["pack"]
-        season_col = header_columns["season"]
-        working_col = header_columns["working number"]
-        lookup: Dict[Tuple[str, str], str] = {}
+            pack_col = header_columns["pack"]
+            season_col = header_columns["season"]
+            working_col = header_columns["working number"]
+            lookup: Dict[Tuple[str, str], str] = {}
 
-        for row_index in range(header_row + 1, ws.max_row + 1):
-            pack = self._normalize_text(ws.cell(row=row_index, column=pack_col).value)
-            season = self._normalize_key(ws.cell(row=row_index, column=season_col).value)
-            working = self._normalize_key(ws.cell(row=row_index, column=working_col).value)
-            if not working or not season:
-                continue
+            for row_index in range(header_row + 1, ws.max_row + 1):
+                pack = self._normalize_text(ws.cell(row=row_index, column=pack_col).value)
+                season = self._normalize_key(ws.cell(row=row_index, column=season_col).value)
+                working = self._normalize_key(ws.cell(row=row_index, column=working_col).value)
+                if not working or not season:
+                    continue
 
-            key = (working, season)
-            existing = lookup.get(key)
-            if existing and existing != pack:
-                raise ValueError(f"Pack 表存在重复映射：{working} + {season} -> {existing} / {pack}")
-            lookup[key] = pack
+                key = (working, season)
+                existing = lookup.get(key)
+                if existing and existing != pack:
+                    raise ValueError(f"Pack 表存在重复映射：{working} + {season} -> {existing} / {pack}")
+                lookup[key] = pack
+        finally:
+            wb.close()
 
         logs.append(f"Pack 映射读取完成：{len(lookup)} 个 Working Number + Season")
         return lookup
+
+    @classmethod
+    def _read_bom_metadata(cls, ws: Worksheet) -> Tuple[str, str, str]:
+        return (
+            cls._normalize_text(ws["B1"].value),
+            cls._normalize_text(ws["B3"].value),
+            cls._normalize_text(ws["B5"].value),
+        )
+
+    @classmethod
+    def _missing_bom_metadata_fields(cls, ws: Worksheet) -> List[str]:
+        return [
+            field_name
+            for field_name, cell_coordinate in cls.BOM_METADATA_FIELDS
+            if not cls._normalize_text(ws[cell_coordinate].value)
+        ]
+
+    def _locate_bom_sheet(self, wb: Workbook, bom_filename: str) -> Tuple[Worksheet, int, Dict[str, int]]:
+        header_result = locate_openpyxl_header(
+            wb,
+            self.BOM_REQUIRED_COLUMNS,
+            file_label=bom_filename,
+            role_label="BOM",
+            max_scan_rows=self.BOM_HEADER_SCAN_ROWS,
+            metadata_missing_reader=self._missing_bom_metadata_fields,
+        )
+        return wb[header_result.sheet_name], header_result.header_row, header_result.columns
 
     def _parse_bom_rows(
         self,
@@ -120,84 +163,83 @@ class JaneBomSummaryModule:
         pack_lookup: Dict[Tuple[str, str], str],
         logs: List[str],
     ) -> List[Dict[str, Any]]:
+        bom_filename = os.path.basename(bom_path)
         wb = openpyxl.load_workbook(bom_path, data_only=False)
-        ws = wb.active
+        try:
+            ws, header_row, header_columns = self._locate_bom_sheet(wb, bom_filename)
 
-        working = self._normalize_text(ws["B1"].value)
-        season = self._normalize_text(ws["B3"].value)
-        factory = self._normalize_text(ws["B5"].value)
-        if not working or not season or not factory:
-            raise ValueError(f"{os.path.basename(bom_path)} 缺少 Working #、Season 或 Factory")
+            working, season, factory = self._read_bom_metadata(ws)
+            if not working or not season or not factory:
+                raise ValueError(f"{bom_filename} / {ws.title} 缺少 Working #、Season 或 Factory")
 
-        header_row, header_columns = self._find_header_row(
-            ws,
-            [
-                "Part Group #",
-                "Material Reference #",
-                "Material Name",
-                "Group Code Supplier",
-                "Supplier Name",
-                "Material Description",
-                "Color",
-            ],
-        )
-
-        article_columns: List[Tuple[int, str]] = []
-        for column_index in range(1, ws.max_column + 1):
-            header = self._normalize_text(ws.cell(row=header_row, column=column_index).value)
-            if header.lower() != "color":
-                continue
-            article = self._parse_article_from_group(ws.cell(row=header_row - 1, column=column_index).value)
-            if article:
-                article_columns.append((column_index, article))
-
-        if not article_columns:
-            raise ValueError(f"{os.path.basename(bom_path)} 未识别到 Article/Color 列")
-
-        pack = pack_lookup.get((self._normalize_key(working), self._normalize_key(season)), "")
-        if not pack:
-            logs.append(f"WARN: {os.path.basename(bom_path)} 未匹配到 Pack：{working} + {season}")
-
-        rows: List[Dict[str, Any]] = []
-        current_section = ""
-        for row_index in range(header_row + 1, ws.max_row + 1):
-            part_name = self._normalize_text(ws.cell(row=row_index, column=2).value)
-            part_group = self._normalize_text(ws.cell(row=row_index, column=header_columns["part group #"]).value)
-            material_ref = self._normalize_text(ws.cell(row=row_index, column=header_columns["material reference #"]).value)
-
-            # BOM 的 section 行只有 Part Name，没有 Part Group / Material Reference。
-            if part_name and not part_group and not material_ref:
-                current_section = part_name.upper()
-                continue
-
-            if current_section != self.MAIN_COMPONENT_SECTION or not material_ref:
-                continue
-
-            base_row = {
-                "Pack": pack,
-                "Working #": working,
-                "Season": season,
-                "Factory": factory,
-                "Part Group #": part_group,
-                "Material Reference #": material_ref,
-                "Material Name": self._normalize_text(ws.cell(row=row_index, column=header_columns["material name"]).value),
-                "Group Code Supplier": self._normalize_text(ws.cell(row=row_index, column=header_columns["group code supplier"]).value),
-                "Supplier Name": self._normalize_text(ws.cell(row=row_index, column=header_columns["supplier name"]).value),
-                "Material Description": self._normalize_text(ws.cell(row=row_index, column=header_columns["material description"]).value),
-            }
-
-            for color_column, article in article_columns:
-                color = self._normalize_text(ws.cell(row=row_index, column=color_column).value)
-                if not color:
+            article_columns: List[Tuple[int, str]] = []
+            for column_index in range(1, ws.max_column + 1):
+                header = normalize_whitespace_header(ws.cell(row=header_row, column=column_index).value)
+                if header != "color":
                     continue
-                rows.append({
-                    **base_row,
-                    "Articles": article,
-                    "Color": color,
-                })
+                article = self._parse_article_from_group(ws.cell(row=header_row - 1, column=column_index).value)
+                if article:
+                    article_columns.append((column_index, article))
 
-        logs.append(f"{os.path.basename(bom_path)} 解析完成：{len(rows)} 行")
-        return rows
+            if not article_columns:
+                raise ValueError(f"{bom_filename} / {ws.title} 未识别到 Article/Color 列")
+
+            pack = pack_lookup.get((self._normalize_key(working), self._normalize_key(season)), "")
+            if not pack:
+                logs.append(f"WARN: {bom_filename} 未匹配到 Pack：{working} + {season}")
+
+            rows: List[Dict[str, Any]] = []
+            current_section = ""
+            for row_index in range(header_row + 1, ws.max_row + 1):
+                part_name = self._normalize_text(ws.cell(row=row_index, column=2).value)
+                part_group = self._normalize_text(ws.cell(row=row_index, column=header_columns["part group #"]).value)
+                material_ref = self._normalize_text(
+                    ws.cell(row=row_index, column=header_columns["material reference #"]).value
+                )
+
+                # BOM 的 section 行只有 Part Name，没有 Part Group / Material Reference。
+                if part_name and not part_group and not material_ref:
+                    current_section = part_name.upper()
+                    continue
+
+                if current_section != self.MAIN_COMPONENT_SECTION or not material_ref:
+                    continue
+
+                base_row = {
+                    "Pack": pack,
+                    "Working #": working,
+                    "Season": season,
+                    "Factory": factory,
+                    "Part Group #": part_group,
+                    "Material Reference #": material_ref,
+                    "Material Name": self._normalize_text(
+                        ws.cell(row=row_index, column=header_columns["material name"]).value
+                    ),
+                    "Group Code Supplier": self._normalize_text(
+                        ws.cell(row=row_index, column=header_columns["group code supplier"]).value
+                    ),
+                    "Supplier Name": self._normalize_text(
+                        ws.cell(row=row_index, column=header_columns["supplier name"]).value
+                    ),
+                    "Material Description": self._normalize_text(
+                        ws.cell(row=row_index, column=header_columns["material description"]).value
+                    ),
+                }
+
+                for color_column, article in article_columns:
+                    color = self._normalize_text(ws.cell(row=row_index, column=color_column).value)
+                    if not color:
+                        continue
+                    rows.append({
+                        **base_row,
+                        "Articles": article,
+                        "Color": color,
+                    })
+
+            logs.append(f"{bom_filename} ({ws.title}) 解析完成：{len(rows)} 行")
+            return rows
+        finally:
+            wb.close()
 
     def _create_output_workbook(self, rows: List[Dict[str, Any]]) -> openpyxl.Workbook:
         wb = openpyxl.Workbook()
