@@ -6,7 +6,6 @@ TMS 财务 - Work Sales 数据写入模块。
 from __future__ import annotations
 
 import os
-import re
 from copy import copy
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -19,6 +18,13 @@ import xlrd
 from openpyxl.formula.translate import Translator
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
+
+from utils.excel_header_detection import (
+    HeaderDetectionError,
+    locate_openpyxl_header,
+    normalize_compact_header,
+    scan_rows_for_header,
+)
 
 
 RowFingerprint = Tuple[str, ...]
@@ -85,6 +91,17 @@ class TmsFinanceWorkSalesModule:
     SALES_STATUS = "Issued VAT inv."
     PURCHASE_STATUS = "received VAT inv."
     SALES_TRAILING_ROWS = 4
+    HEADER_SCAN_ROWS = 80
+    BULK_SALES_REQUIRED_HEADER_ALIASES = [
+        ["SALES INVOICE NUMBER", "INVOICE NUMBER"],
+        ["STYLE NUMBER"],
+        ["BUYER UNIT PX", "BUYER  UNIT PX"],
+        ["FACTORY UNIT PX", "FACTORY  UNIT PX"],
+        ["SHIP QTY", "SHIP QUANTITY"],
+        ["*SALES INVOICE AMT (NET)", "SALES INVOICE AMT (NET)"],
+        ["PUR INVOICE AMOUNT", "PURCHASE INVOICE AMOUNT"],
+        ["HANDOVER DATE"],
+    ]
 
     def process_files(
         self,
@@ -189,16 +206,21 @@ class TmsFinanceWorkSalesModule:
         raise ValueError("BULK Sales 导出表仅支持 .xls / .xlsx / .xlsm")
 
     def _extract_openpyxl_bulk_sales_rows(self, workbook_path: str) -> List[BulkSalesRow]:
-        workbook = openpyxl.load_workbook(workbook_path, data_only=True, read_only=True)
+        workbook = openpyxl.load_workbook(workbook_path, data_only=True, read_only=False)
         try:
-            ws = workbook[workbook.sheetnames[0]]
-            header_map = self._build_header_map_from_reader(
-                ws.max_column,
-                lambda column: ws.cell(1, column).value,
+            header_result = locate_openpyxl_header(
+                workbook,
+                self.BULK_SALES_REQUIRED_HEADER_ALIASES,
+                file_label=os.path.basename(workbook_path),
+                role_label="BULK Sales",
+                max_scan_rows=self.HEADER_SCAN_ROWS,
+                normalizer=normalize_compact_header,
             )
+            ws = workbook[header_result.sheet_name]
+            header_map = header_result.columns
             columns = self._build_bulk_sales_columns(header_map)
             rows: List[BulkSalesRow] = []
-            for row_index in range(2, ws.max_row + 1):
+            for row_index in range(header_result.header_row + 1, ws.max_row + 1):
                 row = self._build_bulk_sales_row(
                     ws.title,
                     row_index,
@@ -214,28 +236,44 @@ class TmsFinanceWorkSalesModule:
     def _extract_xls_bulk_sales_rows(self, workbook_path: str) -> List[BulkSalesRow]:
         book = xlrd.open_workbook(workbook_path, on_demand=True)
         try:
-            sheet = book.sheet_by_index(0)
-            header_map = self._build_header_map_from_reader(
-                sheet.ncols,
-                lambda column: sheet.cell_value(0, column - 1),
-            )
-            columns = self._build_bulk_sales_columns(header_map)
-            rows: List[BulkSalesRow] = []
-            for row_index in range(2, sheet.nrows + 1):
-                row = self._build_bulk_sales_row(
-                    sheet.name,
-                    row_index,
-                    columns,
-                    lambda column, current_row=row_index: self._read_xls_cell(
-                        sheet,
-                        current_row,
-                        column,
-                        book.datemode,
-                    ),
-                )
-                if row is not None:
-                    rows.append(row)
-            return rows
+            diagnostics: List[str] = []
+            for sheet in book.sheets():
+                scan_rows = [
+                    [sheet.cell_value(row_index, column_index) for column_index in range(sheet.ncols)]
+                    for row_index in range(min(sheet.nrows, self.HEADER_SCAN_ROWS))
+                ]
+                try:
+                    header_result = scan_rows_for_header(
+                        scan_rows,
+                        self.BULK_SALES_REQUIRED_HEADER_ALIASES,
+                        sheet_name=sheet.name,
+                        file_label=os.path.basename(workbook_path),
+                        role_label="BULK Sales",
+                        max_scan_rows=self.HEADER_SCAN_ROWS,
+                        normalizer=normalize_compact_header,
+                    )
+                except HeaderDetectionError as exc:
+                    diagnostics.append(str(exc))
+                    continue
+
+                columns = self._build_bulk_sales_columns(header_result.columns)
+                rows: List[BulkSalesRow] = []
+                for row_index in range(header_result.header_row + 1, sheet.nrows + 1):
+                    row = self._build_bulk_sales_row(
+                        sheet.name,
+                        row_index,
+                        columns,
+                        lambda column, current_row=row_index: self._read_xls_cell(
+                            sheet,
+                            current_row,
+                            column,
+                            book.datemode,
+                        ),
+                    )
+                    if row is not None:
+                        rows.append(row)
+                return rows
+            raise ValueError("；".join(diagnostics))
         finally:
             book.release_resources()
 
@@ -858,7 +896,7 @@ class TmsFinanceWorkSalesModule:
         raise ValueError(f"缺少必需字段：{' / '.join(aliases)}")
 
     def _normalize_header(self, value: Any) -> str:
-        return re.sub(r"[\s*]+", "", self._clean_text(value)).upper()
+        return normalize_compact_header(value)
 
     def _read_xls_cell(
         self,

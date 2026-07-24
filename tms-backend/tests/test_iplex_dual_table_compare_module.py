@@ -39,6 +39,20 @@ class IplexDualTableCompareModuleTests(unittest.TestCase):
         self.assertEqual(lookup_inspection["selected_sheet"]["headers"][2]["index"], 3)
         self.assertEqual(lookup_inspection["selected_sheet"]["headers"][2]["label"], "BUYER ORDER NO.")
 
+    def test_inspect_missing_sheet_reports_file_and_available_sheets(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            main_path = Path(temp_dir) / "main.xlsx"
+            self._write_main_xlsx(main_path)
+
+            module = IplexDualTableCompareModule()
+            with self.assertRaisesRegex(ValueError, "Missing") as context:
+                module.inspect_workbook(str(main_path), sheet_name="Missing", header_row=1)
+
+        message = str(context.exception)
+        self.assertIn("main.xlsx", message)
+        self.assertIn("Main", message)
+        self.assertIn("可用 sheet", message)
+
     def test_process_writes_formula_columns_helper_sheet_filter_and_freeze_panes(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             main_path = Path(temp_dir) / "main.xlsx"

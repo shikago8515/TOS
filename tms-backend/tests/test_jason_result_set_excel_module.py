@@ -1075,6 +1075,57 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
                     output_dir=temp_path,
                 )
 
+    def test_process_reads_result_set_from_candidate_sheet(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_path = Path(temp_dir)
+            source_path = temp_path / "candidate-sheet.xlsx"
+            template_path = temp_path / "template.xlsx"
+            self._write_result_set_workbook(source_path, not_shipped_count=1)
+            self._write_template_workbook(template_path)
+
+            workbook = openpyxl.load_workbook(source_path)
+            workbook["Result Set"].title = "Data"
+            cover = workbook.create_sheet("Cover", 0)
+            cover.append(["PO Number"])
+            workbook.active = 0
+            workbook.save(source_path)
+
+            module = JasonResultSetExcelModule(template_path=template_path)
+            result = module.process_result_set(
+                result_set_path=source_path,
+                target_month="2026-07",
+                output_dir=temp_path,
+            )
+
+            self.assertTrue(result["success"])
+            self.assertEqual(result["written_row_count"], 1)
+
+    def test_missing_required_result_set_columns_reports_file_and_sheet(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_path = Path(temp_dir)
+            source_path = temp_path / "missing-columns.xlsx"
+            template_path = temp_path / "template.xlsx"
+            workbook = openpyxl.Workbook()
+            sheet = workbook.active
+            sheet.title = "Data"
+            sheet.append(["PO Number", "Order Type"])
+            sheet.append(["0900000000", "ZGPS"])
+            workbook.save(source_path)
+            self._write_template_workbook(template_path)
+
+            module = JasonResultSetExcelModule(template_path=template_path)
+            with self.assertRaises(ValueError) as ctx:
+                module.process_result_set(
+                    result_set_path=source_path,
+                    target_month="2026-07",
+                    output_dir=temp_path,
+                )
+
+            message = str(ctx.exception)
+            self.assertIn("missing-columns.xlsx", message)
+            self.assertIn("Data", message)
+            self.assertIn("Working Number", message)
+
     def _write_result_set_workbook(
         self,
         path: Path,

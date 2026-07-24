@@ -242,8 +242,15 @@ class TmsFinanceInternalReconciliationModule:
         target_columns = self._resolve_target_columns(target_ws)
         exclusion_config = self._parse_exclusion_config(target_wb, target_ws)
         source_rows: List[ExtractedRow] = []
+        source_diagnostics: List[str] = []
         for source_path in source_path_list:
-            source_rows.extend(self._extract_source_rows(source_path))
+            extracted_rows = self._extract_source_rows(source_path)
+            if not extracted_rows:
+                source_diagnostics.extend(self._build_source_workbook_diagnostics(source_path))
+            source_rows.extend(extracted_rows)
+        if not source_rows:
+            details = "；".join(source_diagnostics) if source_diagnostics else "没有可诊断的来源 sheet"
+            raise ValueError(f"来源文件未读取到有效明细；{details}")
 
         first_blank_row = self._find_first_empty_row(target_ws)
         target_row_count = max(first_blank_row - 2, 0)
@@ -418,6 +425,51 @@ class TmsFinanceInternalReconciliationModule:
                 row_index += 1
 
         return rows
+
+    def _build_source_workbook_diagnostics(self, workbook_path: str) -> List[str]:
+        workbook = self._load_workbook(workbook_path, data_only=True)
+        diagnostics: List[str] = []
+        file_name = os.path.basename(workbook_path)
+        try:
+            visible_sheets = [ws for ws in workbook.worksheets if ws.sheet_state == "visible"]
+            if not visible_sheets:
+                return [f"{file_name}: 没有可见 sheet"]
+
+            for ws in visible_sheets[:10]:
+                header_row = self._find_header_row(ws)
+                if header_row is None:
+                    diagnostics.append(f"{file_name} / {ws.title}: 未找到基础表头 款号/订单号/数量")
+                    continue
+                missing_fields = self._missing_source_header_fields(ws, header_row)
+                if missing_fields:
+                    diagnostics.append(f"{file_name} / {ws.title}: 缺少表头 {', '.join(missing_fields)}")
+                else:
+                    diagnostics.append(f"{file_name} / {ws.title}: 表头完整但未读取到业务明细")
+            if len(visible_sheets) > 10:
+                diagnostics.append(f"{file_name}: 仅显示前 10 个候选 sheet")
+        finally:
+            workbook.close()
+        return diagnostics
+
+    def _missing_source_header_fields(self, ws: Worksheet, header_row: int) -> List[str]:
+        header_map = self._build_header_map(ws, header_row)
+        required_fields = [
+            "style",
+            "article",
+            "description",
+            "order",
+            "customer_order",
+            "customer_no",
+            "warehouse",
+            "delivery_date",
+            "quantity",
+            "mr",
+        ]
+        missing_fields: List[str] = []
+        for field in required_fields:
+            if self._find_header_alias_column(header_map, self.SOURCE_FIELD_HEADER_ALIASES[field]) is None:
+                missing_fields.append(self.SOURCE_FIELD_HEADER_ALIASES[field][0])
+        return missing_fields
 
     def _find_source_columns(self, ws: Worksheet) -> Optional[SourceColumns]:
         header_row = self._find_header_row(ws)

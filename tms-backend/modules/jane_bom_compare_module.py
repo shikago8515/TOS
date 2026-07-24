@@ -16,6 +16,11 @@ import openpyxl
 from openpyxl.styles import PatternFill
 from openpyxl.utils import get_column_letter
 
+from utils.excel_header_detection import (
+    locate_openpyxl_header,
+    normalize_whitespace_header,
+    scan_openpyxl_sheet_for_header,
+)
 from utils.file_utils import ensure_dir
 
 
@@ -74,6 +79,7 @@ class JaneBomCompareModule:
         "Group Code Supplier",
         "Color",
     ]
+    HEADER_SCAN_ROWS = 80
     DIAGNOSTIC_HEADERS = [
         ("check result", "Check Result"),
         ("mismatch source", "Mismatch Source"),
@@ -114,18 +120,12 @@ class JaneBomCompareModule:
         required_columns: Sequence[str],
         max_scan_rows: int = 30,
     ) -> Tuple[int, Dict[str, int]]:
-        required = [column.lower() for column in required_columns]
-        for row_index in range(1, min(ws.max_row, max_scan_rows) + 1):
-            columns: Dict[str, int] = {}
-            for column_index in range(1, ws.max_column + 1):
-                value = cls._normalize_text(
-                    ws.cell(row=row_index, column=column_index).value,
-                ).lower()
-                if value:
-                    columns[value] = column_index
-            if all(column in columns for column in required):
-                return row_index, columns
-        raise ValueError(f"未找到表头：{', '.join(required_columns)}")
+        result = scan_openpyxl_sheet_for_header(
+            ws,
+            required_columns,
+            max_scan_rows=max_scan_rows,
+        )
+        return result.header_row, result.columns
 
     @classmethod
     def _parse_factory_code(cls, value: Any) -> str:
@@ -147,66 +147,139 @@ class JaneBomCompareModule:
             return ""
         return self._normalize_text(ws.cell(row=row_index, column=column_index).value)
 
+    def _missing_raw_bom_metadata_fields(self, ws) -> List[str]:
+        if self._parse_factory_code(ws["B5"].value):
+            return []
+        return ["Factory"]
+
     def _read_bom_materials(self, bom_path: str) -> List[BomMaterial]:
+        bom_filename = os.path.basename(bom_path)
         wb = openpyxl.load_workbook(bom_path, data_only=False)
-        ws = wb.active
-
-        working = self._normalize_text(ws["B1"].value)
-        season = self._normalize_text(ws["B3"].value)
-        factory = self._parse_factory_code(ws["B5"].value)
-        if not factory:
-            raise ValueError(f"{os.path.basename(bom_path)} 缺少 Factory")
-
-        header_row, header_columns = self._find_header_row(
-            ws,
-            self.REQUIRED_BOM_COLUMNS,
-        )
-        article_columns: List[Tuple[int, str]] = []
-        for column_index in range(1, ws.max_column + 1):
-            header = self._normalize_text(ws.cell(row=header_row, column=column_index).value)
-            if header.lower() != "color":
-                continue
-            article = self._parse_article_from_group(
-                ws.cell(row=header_row - 1, column=column_index).value,
+        try:
+            header_result = locate_openpyxl_header(
+                wb,
+                self.REQUIRED_BOM_COLUMNS,
+                file_label=bom_filename,
+                role_label="BOM",
+                max_scan_rows=self.HEADER_SCAN_ROWS,
+                metadata_missing_reader=self._missing_raw_bom_metadata_fields,
             )
-            if article:
-                article_columns.append((column_index, article))
+            ws = wb[header_result.sheet_name]
+            header_row = header_result.header_row
+            header_columns = header_result.columns
 
-        if not article_columns:
-            raise ValueError(f"{os.path.basename(bom_path)} 未识别到 Article/Color 列")
+            working = self._normalize_text(ws["B1"].value)
+            season = self._normalize_text(ws["B3"].value)
+            factory = self._parse_factory_code(ws["B5"].value)
+            if not factory:
+                raise ValueError(f"{bom_filename} / {ws.title} 缺少 Factory")
 
-        rows: List[BomMaterial] = []
-        seen: Set[Tuple[str, str, str]] = set()
-        current_section = ""
-        main_component_started = False
-        for row_index in range(header_row + 1, ws.max_row + 1):
-            part_name = self._normalize_text(ws.cell(row=row_index, column=2).value)
-            part_group = self._normalize_text(
-                ws.cell(row=row_index, column=header_columns["part group #"]).value,
+            article_columns: List[Tuple[int, str]] = []
+            for column_index in range(1, ws.max_column + 1):
+                header = normalize_whitespace_header(ws.cell(row=header_row, column=column_index).value)
+                if header != "color":
+                    continue
+                article = self._parse_article_from_group(
+                    ws.cell(row=header_row - 1, column=column_index).value,
+                )
+                if article:
+                    article_columns.append((column_index, article))
+
+            if not article_columns:
+                raise ValueError(f"{bom_filename} / {ws.title} 未识别到 Article/Color 列")
+
+            rows: List[BomMaterial] = []
+            seen: Set[Tuple[str, str, str]] = set()
+            current_section = ""
+            main_component_started = False
+            for row_index in range(header_row + 1, ws.max_row + 1):
+                part_name = self._normalize_text(ws.cell(row=row_index, column=2).value)
+                part_group = self._normalize_text(
+                    ws.cell(row=row_index, column=header_columns["part group #"]).value,
+                )
+                material_ref = self._normalize_text(
+                    ws.cell(row=row_index, column=header_columns["material reference #"]).value,
+                )
+
+                # BOM 的分段行通常只有 Part Name，没有 Part Group / Material Reference。
+                if part_name and not part_group and not material_ref:
+                    next_section = part_name.upper()
+                    if main_component_started and next_section != self.MAIN_COMPONENT_SECTION:
+                        break
+                    current_section = next_section
+                    if current_section == self.MAIN_COMPONENT_SECTION:
+                        main_component_started = True
+                    continue
+
+                if current_section != self.MAIN_COMPONENT_SECTION or not material_ref:
+                    continue
+
+                group_code_supplier = self._normalize_text(
+                    ws.cell(row=row_index, column=header_columns["group code supplier"]).value,
+                )
+                for color_column, article in article_columns:
+                    color = self._normalize_text(ws.cell(row=row_index, column=color_column).value)
+                    if not color:
+                        continue
+
+                    key = (
+                        self._normalize_key(article),
+                        self._normalize_key(factory),
+                        self._normalize_key(material_ref),
+                    )
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    rows.append(
+                        BomMaterial(
+                            article=article,
+                            factory=factory,
+                            material_ref=material_ref,
+                            group_code_supplier=group_code_supplier,
+                            color=color,
+                            working=working,
+                            season=season,
+                            source_file=bom_filename,
+                            source_row=row_index,
+                        ),
+                    )
+
+            return rows
+        finally:
+            wb.close()
+
+    def _read_bom_summary_materials(self, bom_summary_path: str) -> List[BomMaterial]:
+        bom_summary_filename = os.path.basename(bom_summary_path)
+        wb = openpyxl.load_workbook(bom_summary_path, data_only=True)
+        try:
+            header_result = locate_openpyxl_header(
+                wb,
+                self.REQUIRED_BOM_SUMMARY_COLUMNS,
+                file_label=bom_summary_filename,
+                role_label="BOM汇总",
+                preferred_sheet_names=["Sheet1"],
+                max_scan_rows=self.HEADER_SCAN_ROWS,
             )
-            material_ref = self._normalize_text(
-                ws.cell(row=row_index, column=header_columns["material reference #"]).value,
-            )
+            ws = wb[header_result.sheet_name]
+            header_row = header_result.header_row
+            header_columns = header_result.columns
 
-            # BOM 的分段行通常只有 Part Name，没有 Part Group / Material Reference。
-            if part_name and not part_group and not material_ref:
-                next_section = part_name.upper()
-                if main_component_started and next_section != self.MAIN_COMPONENT_SECTION:
-                    break
-                current_section = next_section
-                if current_section == self.MAIN_COMPONENT_SECTION:
-                    main_component_started = True
-                continue
-
-            if current_section != self.MAIN_COMPONENT_SECTION or not material_ref:
-                continue
-
-            group_code_supplier = self._normalize_text(
-                ws.cell(row=row_index, column=header_columns["group code supplier"]).value,
-            )
-            for color_column, article in article_columns:
-                color = self._normalize_text(ws.cell(row=row_index, column=color_column).value)
-                if not color:
+            rows: List[BomMaterial] = []
+            seen: Set[Tuple[str, str, str]] = set()
+            for row_index in range(header_row + 1, ws.max_row + 1):
+                article = self._normalize_text(
+                    ws.cell(row=row_index, column=header_columns["articles"]).value,
+                )
+                factory = self._parse_factory_code(
+                    ws.cell(row=row_index, column=header_columns["factory"]).value,
+                )
+                material_ref = self._normalize_text(
+                    ws.cell(row=row_index, column=header_columns["material reference #"]).value,
+                )
+                color = self._normalize_text(
+                    ws.cell(row=row_index, column=header_columns["color"]).value,
+                )
+                if not article or not factory or not material_ref:
                     continue
 
                 key = (
@@ -222,72 +295,23 @@ class JaneBomCompareModule:
                         article=article,
                         factory=factory,
                         material_ref=material_ref,
-                        group_code_supplier=group_code_supplier,
+                        group_code_supplier=self._read_optional_cell_text(
+                            ws,
+                            row_index,
+                            header_columns,
+                            "group code supplier",
+                        ),
                         color=color,
-                        working=working,
-                        season=season,
-                        source_file=os.path.basename(bom_path),
+                        working=self._read_optional_cell_text(ws, row_index, header_columns, "working #"),
+                        season=self._read_optional_cell_text(ws, row_index, header_columns, "season"),
+                        source_file=bom_summary_filename,
                         source_row=row_index,
                     ),
                 )
 
-        return rows
-
-    def _read_bom_summary_materials(self, bom_summary_path: str) -> List[BomMaterial]:
-        wb = openpyxl.load_workbook(bom_summary_path, data_only=True)
-        ws = wb.active
-        header_row, header_columns = self._find_header_row(
-            ws,
-            self.REQUIRED_BOM_SUMMARY_COLUMNS,
-            max_scan_rows=10,
-        )
-
-        rows: List[BomMaterial] = []
-        seen: Set[Tuple[str, str, str]] = set()
-        for row_index in range(header_row + 1, ws.max_row + 1):
-            article = self._normalize_text(
-                ws.cell(row=row_index, column=header_columns["articles"]).value,
-            )
-            factory = self._parse_factory_code(
-                ws.cell(row=row_index, column=header_columns["factory"]).value,
-            )
-            material_ref = self._normalize_text(
-                ws.cell(row=row_index, column=header_columns["material reference #"]).value,
-            )
-            color = self._normalize_text(
-                ws.cell(row=row_index, column=header_columns["color"]).value,
-            )
-            if not article or not factory or not material_ref:
-                continue
-
-            key = (
-                self._normalize_key(article),
-                self._normalize_key(factory),
-                self._normalize_key(material_ref),
-            )
-            if key in seen:
-                continue
-            seen.add(key)
-            rows.append(
-                BomMaterial(
-                    article=article,
-                    factory=factory,
-                    material_ref=material_ref,
-                    group_code_supplier=self._read_optional_cell_text(
-                        ws,
-                        row_index,
-                        header_columns,
-                        "group code supplier",
-                    ),
-                    color=color,
-                    working=self._read_optional_cell_text(ws, row_index, header_columns, "working #"),
-                    season=self._read_optional_cell_text(ws, row_index, header_columns, "season"),
-                    source_file=os.path.basename(bom_summary_path),
-                    source_row=row_index,
-                ),
-            )
-
-        return rows
+            return rows
+        finally:
+            wb.close()
 
     def _copy_row(
         self,
@@ -860,16 +884,17 @@ class JaneBomCompareModule:
 
             ensure_dir(output_dir)
             production_wb = openpyxl.load_workbook(production_path)
-            production_ws = (
-                production_wb["PRODUCTION"]
-                if "PRODUCTION" in production_wb.sheetnames
-                else production_wb.active
-            )
-            header_row, columns = self._find_header_row(
-                production_ws,
+            production_header = locate_openpyxl_header(
+                production_wb,
                 self.REQUIRED_PRODUCTION_COLUMNS,
-                max_scan_rows=10,
+                file_label=os.path.basename(production_path),
+                role_label="T1 PRODUCTION",
+                preferred_sheet_names=["PRODUCTION"],
+                max_scan_rows=self.HEADER_SCAN_ROWS,
             )
+            production_ws = production_wb[production_header.sheet_name]
+            header_row = production_header.header_row
+            columns = production_header.columns
             self._prepare_output_columns(production_ws, header_row, columns)
             max_column = production_ws.max_column
             self._clear_data_fills(production_ws, header_row, max_column)

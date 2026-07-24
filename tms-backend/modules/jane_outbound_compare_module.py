@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 import openpyxl
 from openpyxl.styles import PatternFill
 
+from utils.excel_header_detection import locate_openpyxl_header, scan_openpyxl_sheet_for_header
 from utils.file_utils import ensure_dir
 
 
@@ -56,6 +57,7 @@ class JaneOutboundCompareModule:
         "PODD",
         "Ordered Quantity",
     ]
+    HEADER_SCAN_ROWS = 80
     DIAGNOSTIC_HEADERS = [
         ("check result", "Check Result"),
         ("mismatch source", "Mismatch Source"),
@@ -115,18 +117,12 @@ class JaneOutboundCompareModule:
         required_columns: Sequence[str],
         max_scan_rows: int = 20,
     ) -> Tuple[int, Dict[str, int]]:
-        required = [column.lower() for column in required_columns]
-        for row_index in range(1, min(ws.max_row, max_scan_rows) + 1):
-            columns: Dict[str, int] = {}
-            for column_index in range(1, ws.max_column + 1):
-                value = cls._normalize_text(
-                    ws.cell(row=row_index, column=column_index).value,
-                ).lower()
-                if value and value not in columns:
-                    columns[value] = column_index
-            if all(column in columns for column in required):
-                return row_index, columns
-        raise ValueError(f"未找到表头：{', '.join(required_columns)}")
+        result = scan_openpyxl_sheet_for_header(
+            ws,
+            required_columns,
+            max_scan_rows=max_scan_rows,
+        )
+        return result.header_row, result.columns
 
     def _mark_red(self, cell) -> None:
         cell.fill = copy.copy(self.RED_FILL)
@@ -265,31 +261,43 @@ class JaneOutboundCompareModule:
 
     def _read_tms_rows(self, tms_path: str) -> List[TmsOutboundRow]:
         wb = openpyxl.load_workbook(tms_path, data_only=True)
-        ws = wb["Result Set"] if "Result Set" in wb.sheetnames else wb.active
-        header_row, columns = self._find_header_row(ws, self.REQUIRED_TMS_COLUMNS)
-
-        rows: List[TmsOutboundRow] = []
-        for row_index in range(header_row + 1, ws.max_row + 1):
-            style = self._normalize_text(ws.cell(row=row_index, column=columns["article number"]).value)
-            po_number = self._normalize_text(ws.cell(row=row_index, column=columns["po number"]).value)
-            line_number = self._normalize_text(ws.cell(row=row_index, column=columns["po line item #"]).value)
-            factory = self._normalize_text(ws.cell(row=row_index, column=columns["factory"]).value)
-            working_number = self._normalize_text(ws.cell(row=row_index, column=columns["working number"]).value)
-            if not any([style, po_number, line_number, factory, working_number]):
-                continue
-            rows.append(
-                TmsOutboundRow(
-                    row_index=row_index,
-                    style=style,
-                    po_number=po_number,
-                    line_number=line_number,
-                    factory=factory,
-                    working_number=working_number,
-                    podd=ws.cell(row=row_index, column=columns["podd"]).value,
-                    ordered_quantity=ws.cell(row=row_index, column=columns["ordered quantity"]).value,
-                ),
+        try:
+            header_result = locate_openpyxl_header(
+                wb,
+                self.REQUIRED_TMS_COLUMNS,
+                file_label=os.path.basename(tms_path),
+                role_label="Copy of TMS",
+                preferred_sheet_names=["Result Set"],
+                max_scan_rows=self.HEADER_SCAN_ROWS,
             )
-        return rows
+            ws = wb[header_result.sheet_name]
+            header_row = header_result.header_row
+            columns = header_result.columns
+
+            rows: List[TmsOutboundRow] = []
+            for row_index in range(header_row + 1, ws.max_row + 1):
+                style = self._normalize_text(ws.cell(row=row_index, column=columns["article number"]).value)
+                po_number = self._normalize_text(ws.cell(row=row_index, column=columns["po number"]).value)
+                line_number = self._normalize_text(ws.cell(row=row_index, column=columns["po line item #"]).value)
+                factory = self._normalize_text(ws.cell(row=row_index, column=columns["factory"]).value)
+                working_number = self._normalize_text(ws.cell(row=row_index, column=columns["working number"]).value)
+                if not any([style, po_number, line_number, factory, working_number]):
+                    continue
+                rows.append(
+                    TmsOutboundRow(
+                        row_index=row_index,
+                        style=style,
+                        po_number=po_number,
+                        line_number=line_number,
+                        factory=factory,
+                        working_number=working_number,
+                        podd=ws.cell(row=row_index, column=columns["podd"]).value,
+                        ordered_quantity=ws.cell(row=row_index, column=columns["ordered quantity"]).value,
+                    ),
+                )
+            return rows
+        finally:
+            wb.close()
 
     def _row_key(self, style: Any, po_number: Any, line_number: Any, factory: Any) -> Tuple[str, str, str, str]:
         return (
@@ -378,8 +386,17 @@ class JaneOutboundCompareModule:
         try:
             ensure_dir(output_dir)
             wb = openpyxl.load_workbook(outbound_path)
-            ws = wb["OUTBOUND"] if "OUTBOUND" in wb.sheetnames else wb.active
-            header_row, columns = self._find_header_row(ws, self.REQUIRED_OUTBOUND_COLUMNS)
+            outbound_header = locate_openpyxl_header(
+                wb,
+                self.REQUIRED_OUTBOUND_COLUMNS,
+                file_label=os.path.basename(outbound_path),
+                role_label="T1 OUTBOUND",
+                preferred_sheet_names=["OUTBOUND"],
+                max_scan_rows=self.HEADER_SCAN_ROWS,
+            )
+            ws = wb[outbound_header.sheet_name]
+            header_row = outbound_header.header_row
+            columns = outbound_header.columns
             self._prepare_output_columns(ws, header_row, columns)
             max_column = ws.max_column
             self._clear_data_fills(ws, header_row, max_column)

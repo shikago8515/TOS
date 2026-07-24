@@ -575,6 +575,25 @@ class TmsFinanceInternalReconciliationModuleTests(unittest.TestCase):
             self.assertEqual(ws.cell(203, 12).value, "HISTORY203")
             self.assertEqual(ws.cell(203, 5).value, "KEEP")
 
+    def test_reports_source_file_sheet_and_missing_headers_when_no_source_rows(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            target_path = self._save_target_workbook(folder)
+            source_path = os.path.join(folder, "bad-source.xlsx")
+            workbook = openpyxl.Workbook()
+            ws = workbook.active
+            ws.title = "5月"
+            ws.append(["Pack", "Season", "订单号"])
+            workbook.save(source_path)
+
+            with self.assertRaises(ValueError) as ctx:
+                self.module.process_files([source_path], target_path, folder)
+
+            message = str(ctx.exception)
+            self.assertIn("bad-source.xlsx", message)
+            self.assertIn("5月", message)
+            self.assertIn("款号", message)
+            self.assertIn("数量", message)
+
     def test_appends_rows_from_english_source_headers_to_english_target_headers(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             target_path = self._save_english_target_workbook(folder)

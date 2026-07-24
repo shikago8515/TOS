@@ -10,16 +10,6 @@
     "description": "PDF 识别后的 Purchase Order 与 No. of Carton 分别映射为 PO NUMBER 与 cartons，最终按 change equipment ID、PO NUMBER、cartons、PODD DATE、inv number 顺序生成五列 Excel；模板缺失的 QTY 不生成。表头、字体、颜色、边框、列宽、行高和日期格式与参考 VENT 模板一致，PO 前导零保持不变。文件按 YYYY-MM-DD-样品自动化.xlsx 命名，同日重复时依次追加 -1、-2；MinIO 存档与本机执行使用同一份确认文件。"
   },
   {
-    "recordKey": "helper-v1.0.0-beta.4.1-sample-pdf-batch-review",
-    "version": "1.0.0-beta.4.1",
-    "releaseDate": "2026-07-23",
-    "category": "improved",
-    "pageName": "网页自动化小助手",
-    "pagePath": "/settings",
-    "title": "完整源码小助手 4.1 同步样品 PDF 批次确认流程",
-    "description": "完整打包 Node 运行时、Infor Nexus Bridge、启动器和全部自动化模块；样品自动化使用独立业务目录，新增多 PDF 队列、真实识别进度、按批次补齐 PODD DATE 与 inv number、五列 Excel 归档及断点状态，原 VENT Shipping 链路保持不变。"
-  },
-  {
     "recordKey": "sample-automation-v1.0.0-beta.4.15-five-column-pdf-review",
     "version": "1.0.0-beta.4.15",
     "releaseDate": "2026-07-23",
@@ -178,6 +168,16 @@
     "pagePath": "/settings",
     "title": "Windows 热更新包改用稳定源码直归档",
     "description": "自动化模块打包不再调用 PowerShell Compress-Archive，也不再先复制数千个依赖文件到暂存目录；Windows 改用系统 tar.exe 从稳定源码树直接生成标准 ZIP，保留运行产物与本机敏感文件排除规则，并对短暂文件锁执行有上限重试。新增回归测试，防止后续恢复到会被安全策略终止或因文件锁卡住的旧链路。"
+  },
+  {
+    "recordKey": "helper-v1.0.0-beta.4.1-sample-pdf-batch-review",
+    "version": "1.0.0-beta.4.1",
+    "releaseDate": "2026-07-23",
+    "category": "improved",
+    "pageName": "网页自动化小助手",
+    "pagePath": "/settings",
+    "title": "完整源码小助手 4.1 同步样品 PDF 批次确认流程",
+    "description": "完整打包 Node 运行时、Infor Nexus Bridge、启动器和全部自动化模块；样品自动化使用独立业务目录，新增多 PDF 队列、真实识别进度、按批次补齐 PODD DATE 与 inv number、五列 Excel 归档及断点状态，原 VENT Shipping 链路保持不变。"
   },
   {
     "recordKey": "helper-v1.0.0-beta.4.0-complete-source-unification",

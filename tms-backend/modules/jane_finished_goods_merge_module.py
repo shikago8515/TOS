@@ -151,6 +151,7 @@ class JaneFinishedGoodsMergeModule:
 
     def _clone_sheet(self, source_ws, target_wb: openpyxl.Workbook, title: str):
         target_ws = target_wb.create_sheet(title)
+        self._copy_sheet_source_context(source_ws, target_ws)
         for row in source_ws.iter_rows():
             for source_cell in row:
                 target_cell = target_ws.cell(
@@ -274,8 +275,49 @@ class JaneFinishedGoodsMergeModule:
     def _require_header_column(cls, ws, header: str | tuple[str, ...]) -> int:
         column_index = cls._find_header_column(ws, header)
         if column_index is None:
-            raise ValueError(f"{ws.title} 缺少必要列：{header}")
+            raise ValueError(
+                f"{cls._worksheet_context(ws)} 缺少必要列：{cls._format_header_candidates(header)}；"
+                f"当前第1行列：{cls._header_preview(ws)}"
+            )
         return column_index
+
+    @classmethod
+    def _annotate_workbook_sheets(cls, wb: openpyxl.Workbook, workbook_path: str, workbook_role: str) -> None:
+        file_label = os.path.basename(workbook_path)
+        for ws in wb.worksheets:
+            setattr(ws, "_tos_source_file_label", file_label)
+            setattr(ws, "_tos_source_workbook_role", workbook_role)
+
+    @classmethod
+    def _copy_sheet_source_context(cls, source_ws, target_ws) -> None:
+        for attr_name in ("_tos_source_file_label", "_tos_source_workbook_role"):
+            if hasattr(source_ws, attr_name):
+                setattr(target_ws, attr_name, getattr(source_ws, attr_name))
+
+    @classmethod
+    def _worksheet_context(cls, ws) -> str:
+        file_label = getattr(ws, "_tos_source_file_label", "")
+        workbook_role = getattr(ws, "_tos_source_workbook_role", "")
+        prefix = f"{workbook_role} " if workbook_role else ""
+        if file_label:
+            return f"{prefix}{file_label} / {ws.title}"
+        return ws.title
+
+    @classmethod
+    def _format_header_candidates(cls, header: str | tuple[str, ...]) -> str:
+        headers = (header,) if isinstance(header, str) else header
+        return " / ".join(re.sub(r"\s+", " ", str(candidate)).strip() for candidate in headers)
+
+    @classmethod
+    def _header_preview(cls, ws, limit: int = 20) -> str:
+        headers: list[str] = []
+        for column_index in range(1, ws.max_column + 1):
+            header_text = cls._normalize_text(ws.cell(row=1, column=column_index).value)
+            if header_text:
+                headers.append(header_text.replace("\n", " "))
+            if len(headers) >= limit:
+                break
+        return ", ".join(headers) if headers else "无"
 
     @classmethod
     def _find_subtotal_row(cls, ws) -> int:
@@ -306,7 +348,10 @@ class JaneFinishedGoodsMergeModule:
     def _category_column(self, ws) -> int:
         column_index = self._find_category_column(ws)
         if column_index is None:
-            raise ValueError(f"{ws.title} 缺少必要列：{self.CATEGORY_HEADERS}")
+            raise ValueError(
+                f"{self._worksheet_context(ws)} 缺少必要列：{self._format_header_candidates(self.CATEGORY_HEADERS)}；"
+                f"当前第1行列：{self._header_preview(ws)}"
+            )
         return column_index
 
     def _first_blank_header_column(self, ws, start_column: int) -> int:
@@ -1307,6 +1352,8 @@ class JaneFinishedGoodsMergeModule:
             with tempfile.TemporaryDirectory() as temp_dir:
                 original_wb = self._load_workbook(original_path, logs, "原表", temp_dir)
                 new_order_wb = self._load_workbook(new_order_path, logs, "新下单表", temp_dir)
+                self._annotate_workbook_sheets(original_wb, original_path, "原表")
+                self._annotate_workbook_sheets(new_order_wb, new_order_path, "新下单表")
                 metadata = self._summary_metadata(original_wb, new_order_wb)
                 date_headers, preserved_batches, has_existing_date_headers = self._summary_date_headers_and_batches(
                     original_wb,

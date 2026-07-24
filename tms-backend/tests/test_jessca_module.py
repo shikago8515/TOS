@@ -86,6 +86,22 @@ class JesscaModuleReferenceTableTests(unittest.TestCase):
         self.assertEqual(result_df.loc[1, "核对状态"], "价格不一致")
         self.assertEqual(result_df.loc[1, "发票价格"], 88.0)
 
+    def test_process_invoices_missing_reference_columns_reports_file_sheet_and_columns(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            ref_path = os.path.join(temp_dir, "reference.xlsx")
+            pd.DataFrame([{"Article NO.": "ART-1", "Price": 12.34}]).to_excel(
+                ref_path,
+                sheet_name="Reference",
+                index=False,
+            )
+
+            result = self.module.process_invoices([], ref_path, output_dir=temp_dir)
+
+        self.assertFalse(result["success"])
+        self.assertIn("reference.xlsx / Reference", result["message"])
+        self.assertIn("style", result["message"])
+        self.assertIn("当前列", result["message"])
+
     def test_update_reference_table_classifies_two_field_diagnostics(self):
         ref_df = self._build_reference_df()
         invoice_data = {
