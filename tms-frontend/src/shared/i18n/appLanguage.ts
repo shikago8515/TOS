@@ -1180,6 +1180,8 @@ const staticTextTranslations: Record<string, string> = {
   'Excel Dispatch 批量审批': 'Batch Dispatch approval from Excel',
   '上传 Excel 后按 PO 查询 Dispatch，进入 Preview 并依次点击 Validate、Approve，最终输出处理结果 Excel。':
     'Upload Excel, find Dispatch records by PO, open Preview, click Validate and Approve, and export the results to Excel.',
+  '独立复制 VENT 的 Infor Nexus 流程，支持 Excel 直传或多份 Shipping Order PDF 识别、确认并执行。':
+    'An independent copy of the VENT Infor Nexus flow that supports direct Excel upload or extraction, review, and execution from multiple Shipping Order PDFs.',
   '批量处理 Dispatch': 'Batch Process Dispatches',
   '上传 Excel 后按 PO 查询 Dispatch，进入 Preview 并依次点击 Validate、Approve。':
     'Upload Excel, find Dispatch records by PO, open Preview, and click Validate and Approve in sequence.',
@@ -1446,6 +1448,17 @@ const staticTextTranslations: Record<string, string> = {
   等待文件上传并发送: 'Waiting for file upload and send.',
   '等待文件上传并发送。': 'Waiting for file upload and send.',
   '等待上传 Excel，并执行 Shipping 自动化。': 'Waiting for Excel upload and Shipping automation.',
+  '上传 Excel，或从多份 Shipping Order PDF 识别后执行':
+    'Upload Excel, or extract from multiple Shipping Order PDFs before running.',
+  'Shipping Order PDF（可多选）': 'Shipping Order PDF (multiple files allowed)',
+  '点击或拖入一份或多份 PDF': 'Click or drop one or more PDFs',
+  '系统只提取 Purchase Order 和 No. of Carton':
+    'The system only extracts Purchase Order and No. of Carton.',
+  '释放以上传 PDF': 'Release to upload PDFs',
+  'PDF 识别完成，请核对后确认执行。':
+    'PDF extraction is complete. Review it before confirming the run.',
+  'PDF 汇总已存档，自动化执行完成。':
+    'The PDF summary has been archived and automation is complete.',
   '等待上传 Excel，并执行 Infornexus 自动搜索添加。':
     'Waiting for Excel upload and Infornexus auto search/add.',
   '等待上传 Excel 并启动 Microsoft Login 自动化。':

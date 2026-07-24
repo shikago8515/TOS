@@ -96,5 +96,6 @@ test("critical production form workflows require post-fill readback", async () =
   assert.match(releasedSource, /verifyReleasedBulkRowValues/);
   assert.match(unreleasedSource, /verifyUnreleasedBulkRowValues/);
   assert.match(tcSource, /fillLocatorAndVerify\(amountInput/);
-  assert.match(xoSource, /fillLocatorAndVerify\(amountInput/);
+  assert.match(xoSource, /applyAdjustmentRow as applySharedTcInvAdjustmentRow/);
+  assert.match(xoSource, /applySharedTcInvAdjustmentRow\(page,/);
 });
