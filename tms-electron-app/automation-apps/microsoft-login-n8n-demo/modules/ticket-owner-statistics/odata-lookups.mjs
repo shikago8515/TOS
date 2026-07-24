@@ -1,6 +1,8 @@
 import {
+  normalizeTicketPoItems,
   normalizeText,
   resolveTicketOwnerRow,
+  resolveTicketOwnerRows,
 } from "./ticket-fields.mjs";
 import { isBrowserTargetClosedError } from "../../shared/browser-session-recovery.mjs";
 
@@ -20,6 +22,8 @@ const REQUIRED_OUTPUT_FIELDS = [
 ];
 const DEFAULT_REQUEST_LOOKUP_CONCURRENCY = 6;
 const MAX_REQUEST_LOOKUP_CONCURRENCY = 6;
+const DEFAULT_ODATA_PAGE_SIZE = 200;
+const MAX_ODATA_COLLECTION_PAGES = 50;
 export const SUPPORTED_TICKET_OWNER_TASK_TYPES = Object.freeze([
   "Provide Feedback",
   "Review Main Ticket Resolution",
@@ -27,10 +31,10 @@ export const SUPPORTED_TICKET_OWNER_TASK_TYPES = Object.freeze([
   "Handle Request",
   "Update System and Proceed with Request",
   "Proceed with Request",
+  "Provide Information",
 ]);
 export const SELECTED_TICKET_OWNER_TASK_TYPES = Object.freeze([
   ...SUPPORTED_TICKET_OWNER_TASK_TYPES,
-  "Provide Information",
 ]);
 
 export async function buildTicketOwnerRowsFromTaskCenterTasks(page, tasks, options = {}) {
@@ -52,12 +56,14 @@ export async function buildTicketOwnerRowsFromTaskCenterTasks(page, tasks, optio
   const filteredTotalCount = normalizePositiveInteger(options.filteredTotalCount, 0);
   const sourceTasks = Array.isArray(tasks) ? tasks : [];
   const taskPlan = planTicketOwnerTaskLookups(sourceTasks, { maxTaskLookupCount });
-  const supportedTasks = taskPlan.requestTasks;
-  const plannedCount = Math.max(1, Math.min(maxTicketCount, taskPlan.candidateTasks.length || expectedTicketCount));
+  const supportedTasks = taskPlan.requestTasks.slice(0, maxTicketCount);
+  const plannedCount = Math.max(1, supportedTasks.length || Math.min(maxTicketCount, expectedTicketCount));
   const notQueuedCount = taskPlan.unsupportedTasks.length;
   const activeTasks = new Map();
   const workerCount = Math.max(1, Math.min(requestLookupConcurrency, supportedTasks.length || 1));
   let attemptedCount = 0;
+  let completedTaskCount = 0;
+  let successfulTaskCount = 0;
   let nextIndex = 0;
   let stopRequested = false;
 
@@ -65,7 +71,7 @@ export async function buildTicketOwnerRowsFromTaskCenterTasks(page, tasks, optio
 
   async function worker(workerIndex) {
     while (!stopRequested) {
-      if (rows.length >= maxTicketCount || lookupDiagnostics.length >= maxTaskLookupCount) {
+      if (lookupDiagnostics.length >= maxTaskLookupCount) {
         stopRequested = true;
         return;
       }
@@ -80,78 +86,104 @@ export async function buildTicketOwnerRowsFromTaskCenterTasks(page, tasks, optio
       const sequence = attemptedCount;
       const base = taskToBaseFields(task);
       const activeKey = `${workerIndex}-${sequence}`;
+      let taskSucceeded = false;
       activeTasks.set(activeKey, base.caseNumber || base.subject || `worker-${workerIndex + 1}`);
-      await reportLookupState(`正在请求第 ${sequence} 个工单数据`, estimateLookupProgress(rows.length, plannedCount));
+      await reportLookupState(
+        `正在请求第 ${sequence} 个工单数据`,
+        estimateLookupProgress(completedTaskCount, plannedCount)
+      );
 
       try {
-        const directHandleRequestRow = isHandleRequestTask(task)
+        const directRequestAreaRow = isHandleRequestTask(task)
           ? buildHandleRequestOwnerRowFromTask(task)
-          : null;
-        const hasDirectHandleRequestPo = Boolean(normalizeText(directHandleRequestRow?.["PO Number"]));
-        const lookup = directHandleRequestRow && hasDirectHandleRequestPo
+          : (isProvideInformationTask(task) ? buildProvideInformationOwnerRowFromTask(task) : null);
+        const directRequestAreaSource = directRequestAreaRow?.branchId === "H"
+          ? "task-center-request:provide-information"
+          : "task-center-request:handle-request";
+        const canQueryOData = Boolean(page && typeof page.evaluate === "function");
+        const lookup = directRequestAreaRow && !canQueryOData
           ? {
-              poNumber: directHandleRequestRow["PO Number"],
-              workingNumber: directHandleRequestRow["Working Number"],
-              factoryCode: directHandleRequestRow.Factory,
+              poNumber: directRequestAreaRow["PO Number"],
+              workingNumber: directRequestAreaRow["Working Number"],
+              factoryCode: directRequestAreaRow.Factory,
+              poItems: normalizeTicketPoItems(directRequestAreaRow, base.poItems),
               requestId: base.requestId,
               userTaskId: base.userTaskId,
-              source: "task-center-request:handle-request",
+              source: directRequestAreaSource,
               attempts: [],
             }
           : await resolveTicketLookup(page, base, task, lookupCache, options);
-        lookupDiagnostics.push({
+        const lookupDiagnostic = {
           caseNumber: base.caseNumber,
           taskType: base.taskType,
           poNumber: base.poNumber,
           resolvedPoNumber: lookup.poNumber,
           workingNumber: lookup.workingNumber,
           factoryCode: lookup.factoryCode,
+          resolvedPoNumbers: normalizeTicketPoItems(
+            lookup.poItems,
+            {
+              poNumber: lookup.poNumber,
+              workingNumber: lookup.workingNumber,
+              factoryCode: lookup.factoryCode,
+            }
+          ).map((item) => item.poNumber),
           requestId: lookup.requestId,
           userTaskId: lookup.userTaskId,
           source: lookup.source,
           attempts: lookup.attempts,
+        };
+        lookupDiagnostics.push(lookupDiagnostic);
+
+        const poItems = normalizeTicketPoItems(
+          lookup.poItems,
+          {
+            poNumber: lookup.poNumber,
+            workingNumber: lookup.workingNumber,
+            factoryCode: lookup.factoryCode,
+          },
+          directRequestAreaRow,
+          base.poItems,
+          {
+            poNumber: base.poNumber,
+            workingNumber: base.workingNumber,
+            factoryCode: base.factoryCode,
+          }
+        );
+        const taskRows = resolveTicketOwnerRows({}, {
+          caseNumber: directRequestAreaRow?.["Case Number"] || base.caseNumber,
+          taskType: directRequestAreaRow?.["Task Type"] || base.taskType,
+          request: directRequestAreaRow?.Request || base.request,
+          poItems,
+          poNumber: poItems[0]?.poNumber || lookup.poNumber || directRequestAreaRow?.["PO Number"] || base.poNumber,
+          workingNumber: lookup.workingNumber || directRequestAreaRow?.["Working Number"] || base.workingNumber,
+          factoryCode: lookup.factoryCode || directRequestAreaRow?.Factory || base.factoryCode,
         });
+        let exportedTaskRowCount = 0;
 
-        const row = directHandleRequestRow
-          ? resolveTicketOwnerRow({}, {
-              caseNumber: directHandleRequestRow["Case Number"] || base.caseNumber,
-              taskType: "Handle Request",
-              request: directHandleRequestRow.Request || base.request,
-              poNumber: lookup.poNumber || directHandleRequestRow["PO Number"] || base.poNumber,
-              workingNumber: lookup.workingNumber || directHandleRequestRow["Working Number"] || base.workingNumber,
-              factoryCode: lookup.factoryCode || directHandleRequestRow.Factory || base.factoryCode,
-            })
-          : resolveTicketOwnerRow({
-              caseNumber: base.caseNumber,
-              taskType: base.taskType,
-              request: base.request,
-              poNumber: lookup.poNumber || base.poNumber,
-              workingNumber: lookup.workingNumber || base.workingNumber,
-              factoryCode: lookup.factoryCode || base.factoryCode,
+        for (const row of taskRows) {
+          const missingFields = collectMissingRequiredFields(row);
+          if (missingFields.length > 0) {
+            failedTickets.push({
+              ok: false,
+              requestFirst: true,
+              caseNumber: row["Case Number"] || base.caseNumber,
+              taskType: row["Task Type"] || base.taskType,
+              request: row.Request || base.request,
+              poNumber: row["PO Number"],
+              missingFields,
+              message: `request-first OData lookup missing: ${missingFields.join(", ")}`,
             });
-        const missingFields = collectMissingRequiredFields(row);
+            continue;
+          }
 
-        if (missingFields.length > 0) {
-          failedTickets.push({
-            ok: false,
-            requestFirst: true,
-            caseNumber: base.caseNumber,
-            taskType: base.taskType,
-            request: base.request,
-            poNumber: lookup.poNumber || base.poNumber,
-            missingFields,
-            message: `request-first OData lookup missing: ${missingFields.join(", ")}`,
-          });
-          continue;
-        }
-
-        if (rows.length < maxTicketCount) {
           rows.push(row);
+          exportedTaskRowCount += 1;
           ticketResults.push({
             ok: true,
             requestFirst: true,
             odataLookup: true,
-            taskKey: `${base.caseNumber}|${base.taskType}|${lookup.poNumber || base.poNumber}`,
+            taskKey: `${row["Case Number"]}|${row["Task Type"]}|${row["PO Number"]}`,
             branchId: row.branchId,
             caseNumber: row["Case Number"],
             taskType: row["Task Type"],
@@ -162,6 +194,12 @@ export async function buildTicketOwnerRowsFromTaskCenterTasks(page, tasks, optio
             warnings: [],
           });
         }
+        if (poItems.length > 0 && exportedTaskRowCount !== poItems.length) {
+          lookupDiagnostic.poExpansionIncomplete = true;
+          lookupDiagnostic.expectedPoRowCount = poItems.length;
+          lookupDiagnostic.exportedPoRowCount = exportedTaskRowCount;
+        }
+        taskSucceeded = exportedTaskRowCount > 0;
       } catch (error) {
         if (isTicketOwnerLookupInterruption(error, page)) {
           stopRequested = true;
@@ -178,8 +216,15 @@ export async function buildTicketOwnerRowsFromTaskCenterTasks(page, tasks, optio
           message: error?.message || "request-first OData lookup failed",
         });
       } finally {
+        completedTaskCount += 1;
+        if (taskSucceeded) {
+          successfulTaskCount += 1;
+        }
         activeTasks.delete(activeKey);
-        await reportLookupState("已获取当前工单数据，继续下一条", estimateLookupProgress(rows.length, plannedCount));
+        await reportLookupState(
+          "已获取当前工单数据，继续下一条",
+          estimateLookupProgress(completedTaskCount, plannedCount)
+        );
       }
     }
   }
@@ -216,9 +261,9 @@ export async function buildTicketOwnerRowsFromTaskCenterTasks(page, tasks, optio
       discoveredTaskCount: sourceTasks.length,
       plannedCount,
       skippedCount: notQueuedCount,
-      completedCount: rows.length,
-      successCount: rows.length,
-      failedCount: failedTickets.length,
+      completedCount: completedTaskCount,
+      successCount: successfulTaskCount,
+      failedCount: Math.max(0, completedTaskCount - successfulTaskCount),
       attemptedCount,
       activeCount: activeTasks.size,
       concurrencyCount: workerCount,
@@ -241,16 +286,18 @@ async function buildTicketOwnerRowsFromTaskCenterTasksLegacy(page, tasks, option
   const lookupDiagnostics = [];
   const expectedTicketCount = normalizePositiveInteger(options.expectedTicketCount, maxTicketCount);
   let attemptedCount = 0;
+  let completedTaskCount = 0;
+  let successfulTaskCount = 0;
 
   for (const task of Array.isArray(tasks) ? tasks : []) {
-    if (rows.length >= maxTicketCount) {
-      break;
-    }
     if (lookupDiagnostics.length >= maxTaskLookupCount) {
       break;
     }
     if (!isSupportedTicketOwnerTaskType(task) || requiresTicketOwnerDetailPage(task)) {
       continue;
+    }
+    if (attemptedCount >= maxTicketCount) {
+      break;
     }
 
     attemptedCount += 1;
@@ -258,14 +305,14 @@ async function buildTicketOwnerRowsFromTaskCenterTasksLegacy(page, tasks, option
     await reportLookupProgress(options, {
       phase: "request-lookup",
       message: `正在请求第 ${attemptedCount} 个工单数据`,
-      percent: estimateLookupProgress(rows.length, expectedTicketCount),
+      percent: estimateLookupProgress(completedTaskCount, expectedTicketCount),
       totalCount: expectedTicketCount,
-      completedCount: rows.length,
-      successCount: rows.length,
-      failedCount: failedTickets.length,
+      completedCount: completedTaskCount,
+      successCount: successfulTaskCount,
+      failedCount: Math.max(0, completedTaskCount - successfulTaskCount),
       attemptedCount,
       activeCount: 1,
-      pendingCount: Math.max(0, expectedTicketCount - rows.length),
+      pendingCount: Math.max(0, expectedTicketCount - attemptedCount),
       currentTickets: [base.caseNumber].filter(Boolean),
     });
     const lookup = await resolveTicketLookup(page, base, task, lookupCache, options);
@@ -276,74 +323,74 @@ async function buildTicketOwnerRowsFromTaskCenterTasksLegacy(page, tasks, option
       resolvedPoNumber: lookup.poNumber,
       workingNumber: lookup.workingNumber,
       factoryCode: lookup.factoryCode,
+      resolvedPoNumbers: normalizeTicketPoItems(lookup.poItems, lookup)
+        .map((item) => item.poNumber),
       requestId: lookup.requestId,
       userTaskId: lookup.userTaskId,
       source: lookup.source,
       attempts: lookup.attempts,
     });
 
-    const row = resolveTicketOwnerRow({
+    const taskRows = resolveTicketOwnerRows({
       caseNumber: base.caseNumber,
       taskType: base.taskType,
       request: base.request,
       poNumber: lookup.poNumber || base.poNumber,
       workingNumber: lookup.workingNumber || base.workingNumber,
       factoryCode: lookup.factoryCode || base.factoryCode,
+      poItems: normalizeTicketPoItems(lookup.poItems, base.poItems, lookup),
     });
-    const missingFields = collectMissingRequiredFields(row);
+    let exportedTaskRowCount = 0;
+    for (const row of taskRows) {
+      const missingFields = collectMissingRequiredFields(row);
+      if (missingFields.length > 0) {
+        failedTickets.push({
+          ok: false,
+          requestFirst: true,
+          caseNumber: row["Case Number"] || base.caseNumber,
+          taskType: row["Task Type"] || base.taskType,
+          request: row.Request || base.request,
+          poNumber: row["PO Number"],
+          missingFields,
+          message: `request-first OData lookup missing: ${missingFields.join(", ")}`,
+        });
+        continue;
+      }
 
-    if (missingFields.length > 0) {
-      failedTickets.push({
-        ok: false,
+      rows.push(row);
+      exportedTaskRowCount += 1;
+      ticketResults.push({
+        ok: true,
         requestFirst: true,
-        caseNumber: base.caseNumber,
-        taskType: base.taskType,
-        request: base.request,
-        poNumber: lookup.poNumber || base.poNumber,
-        missingFields,
-        message: `request-first OData lookup missing: ${missingFields.join(", ")}`,
+        odataLookup: true,
+        taskKey: `${row["Case Number"]}|${row["Task Type"]}|${row["PO Number"]}`,
+        branchId: row.branchId,
+        caseNumber: row["Case Number"],
+        taskType: row["Task Type"],
+        request: row.Request,
+        poNumber: row["PO Number"],
+        workingNumber: row["Working Number"],
+        source: lookup.source,
+        warnings: [],
       });
-      await reportLookupProgress(options, {
-        phase: "request-lookup",
-        message: "当前工单请求数据不完整，继续下一条",
-        percent: estimateLookupProgress(rows.length, expectedTicketCount),
-        totalCount: expectedTicketCount,
-        completedCount: rows.length,
-        successCount: rows.length,
-        failedCount: failedTickets.length,
-        attemptedCount,
-        activeCount: 0,
-        pendingCount: Math.max(0, expectedTicketCount - rows.length),
-      });
-      continue;
     }
-
-    rows.push(row);
-    ticketResults.push({
-      ok: true,
-      requestFirst: true,
-      odataLookup: true,
-      taskKey: `${base.caseNumber}|${base.taskType}|${lookup.poNumber || base.poNumber}`,
-      branchId: row.branchId,
-      caseNumber: row["Case Number"],
-      taskType: row["Task Type"],
-      request: row.Request,
-      poNumber: row["PO Number"],
-      workingNumber: row["Working Number"],
-      source: lookup.source,
-      warnings: [],
-    });
+    completedTaskCount += 1;
+    if (exportedTaskRowCount > 0) {
+      successfulTaskCount += 1;
+    }
     await reportLookupProgress(options, {
       phase: "request-lookup",
-      message: "已获取当前工单数据",
-      percent: estimateLookupProgress(rows.length, expectedTicketCount),
+      message: exportedTaskRowCount > 0
+        ? "已获取当前工单数据"
+        : "当前工单请求数据不完整，继续下一条",
+      percent: estimateLookupProgress(completedTaskCount, expectedTicketCount),
       totalCount: expectedTicketCount,
-      completedCount: rows.length,
-      successCount: rows.length,
-      failedCount: failedTickets.length,
+      completedCount: completedTaskCount,
+      successCount: successfulTaskCount,
+      failedCount: Math.max(0, completedTaskCount - successfulTaskCount),
       attemptedCount,
       activeCount: 0,
-      pendingCount: Math.max(0, expectedTicketCount - rows.length),
+      pendingCount: Math.max(0, expectedTicketCount - attemptedCount),
     });
   }
 
@@ -357,8 +404,9 @@ async function buildTicketOwnerRowsFromTaskCenterTasksLegacy(page, tasks, option
 
 export async function lookupTicketOwnerFields(page, task, detail = {}, options = {}) {
   const cache = new Map();
+  const taskBase = taskToBaseFields(task || {});
   const base = {
-    ...taskToBaseFields(task || {}),
+    ...taskBase,
     caseNumber: pickFirstValue(detail.caseNumber, task?.caseNumber),
     taskType: pickFirstValue(detail.taskType, task?.taskType),
     requestId: pickFirstValue(detail.requestId, task?.requestId),
@@ -367,13 +415,29 @@ export async function lookupTicketOwnerFields(page, task, detail = {}, options =
     poNumber: pickFirstValue(detail.poNumber, task?.poNumber),
     workingNumber: pickFirstValue(detail.workingNumber, task?.workingNumber),
     factoryCode: pickFirstValue(detail.factoryCode, detail.factory, task?.factoryCode, task?.factory),
+    poItems: normalizeTicketPoItems(
+      detail.poItems,
+      detail.poNumbers,
+      taskBase.poItems,
+      {
+        poNumber: pickFirstValue(detail.poNumber, task?.poNumber),
+        workingNumber: pickFirstValue(detail.workingNumber, task?.workingNumber),
+        factoryCode: pickFirstValue(detail.factoryCode, detail.factory, task?.factoryCode, task?.factory),
+      }
+    ),
   };
   const lookup = await resolveTicketLookup(page, base, task || {}, cache, options);
   return lookup;
 }
 
 async function resolveTicketLookup(page, base, task, cache, options = {}) {
-  const cacheKey = [base.caseNumber, base.poNumber].map(normalizeText).join("|");
+  const cacheKey = [
+    base.caseNumber,
+    base.taskType,
+    base.requestId,
+    base.userTaskId,
+    base.poNumber,
+  ].map(normalizeText).join("|");
   if (cache.has(cacheKey)) {
     return cache.get(cacheKey);
   }
@@ -382,9 +446,34 @@ async function resolveTicketLookup(page, base, task, cache, options = {}) {
   let poNumber = base.poNumber;
   let workingNumber = base.workingNumber;
   let factoryCode = base.factoryCode;
+  let poItems = normalizeTicketPoItems(
+    base.poItems,
+    {
+      poNumber,
+      workingNumber,
+      factoryCode,
+    }
+  );
   let source = "";
   let requestId = base.requestId;
   let userTaskId = base.userTaskId;
+  let resolvedRequestPoItems = false;
+
+  if (!page || typeof page.evaluate !== "function") {
+    const selected = pickLookupItemByPo(poItems, poNumber) || poItems[0] || null;
+    const result = {
+      poNumber: selected?.poNumber || poNumber,
+      workingNumber: selected?.workingNumber || workingNumber,
+      factoryCode: selected?.factoryCode || factoryCode,
+      poItems,
+      requestId,
+      userTaskId,
+      source,
+      attempts,
+    };
+    cache.set(cacheKey, result);
+    return result;
+  }
 
   if (!requestId) {
     const workflowLookup = await lookupWorkflowContextByTask(page, task, attempts);
@@ -398,6 +487,7 @@ async function resolveTicketLookup(page, base, task, cache, options = {}) {
       poNumber,
       workingNumber,
       factoryCode,
+      poItems,
       requestId,
       userTaskId,
       source,
@@ -409,31 +499,58 @@ async function resolveTicketLookup(page, base, task, cache, options = {}) {
 
   if (requestId) {
     const requestLookup = await lookupDecisionRequestItems(page, requestId, userTaskId, poNumber, attempts);
-    poNumber = requestLookup.poNumber || poNumber;
-    workingNumber = requestLookup.workingNumber || workingNumber;
-    factoryCode = requestLookup.factoryCode || factoryCode;
+    resolvedRequestPoItems = normalizeTicketPoItems(requestLookup.poItems).length > 0;
+    poItems = normalizeTicketPoItems(poItems, requestLookup.poItems, requestLookup);
+    const selected = pickLookupItemByPo(poItems, poNumber) || poItems[0] || null;
+    poNumber = selected?.poNumber || requestLookup.poNumber || poNumber;
+    workingNumber = selected?.workingNumber || requestLookup.workingNumber || workingNumber;
+    factoryCode = selected?.factoryCode || requestLookup.factoryCode || factoryCode;
     source = requestLookup.source || source;
   }
 
-  if (!poNumber && base.caseNumber) {
+  if (base.caseNumber && (!resolvedRequestPoItems || poItems.length <= 1)) {
     const ticketLookup = await lookupTicketPoAndWorkingNumber(page, base.caseNumber, attempts);
-    poNumber = ticketLookup.poNumber || poNumber;
-    workingNumber = ticketLookup.workingNumber || workingNumber;
-    factoryCode = ticketLookup.factoryCode || factoryCode;
+    poItems = normalizeTicketPoItems(poItems, ticketLookup.poItems, ticketLookup);
+    const selected = pickLookupItemByPo(poItems, poNumber) || poItems[0] || null;
+    poNumber = selected?.poNumber || ticketLookup.poNumber || poNumber;
+    workingNumber = selected?.workingNumber || ticketLookup.workingNumber || workingNumber;
+    factoryCode = selected?.factoryCode || ticketLookup.factoryCode || factoryCode;
     source = ticketLookup.source || source;
   }
 
-  if (poNumber && (!workingNumber || !factoryCode)) {
-    const poLookup = await lookupWorkingNumberByPo(page, poNumber, attempts);
-    workingNumber = poLookup.workingNumber || workingNumber;
-    factoryCode = poLookup.factoryCode || factoryCode;
-    source = poLookup.source || source;
+  const enrichedPoItems = [];
+  for (const item of normalizeTicketPoItems(
+    poItems,
+    {
+      poNumber,
+      workingNumber,
+      factoryCode,
+    }
+  )) {
+    if (item.poNumber && (!item.workingNumber || !item.factoryCode)) {
+      const poLookup = await lookupWorkingNumberByPo(page, item.poNumber, attempts);
+      enrichedPoItems.push({
+        ...item,
+        workingNumber: item.workingNumber || poLookup.workingNumber,
+        factoryCode: item.factoryCode || poLookup.factoryCode,
+        factory: item.factory || poLookup.factoryCode,
+      });
+      source = poLookup.source || source;
+    } else {
+      enrichedPoItems.push(item);
+    }
   }
+  poItems = normalizeTicketPoItems(enrichedPoItems);
+  const selected = pickLookupItemByPo(poItems, poNumber) || poItems[0] || null;
+  poNumber = selected?.poNumber || poNumber;
+  workingNumber = selected?.workingNumber || workingNumber;
+  factoryCode = selected?.factoryCode || factoryCode;
 
   const result = {
     poNumber,
     workingNumber,
     factoryCode,
+    poItems,
     requestId,
     userTaskId,
     source,
@@ -475,6 +592,8 @@ async function lookupTicketPoAndWorkingNumber(page, caseNumber, attempts) {
   return {
     poNumber: "",
     workingNumber: "",
+    factoryCode: "",
+    poItems: [],
     source: "",
   };
 }
@@ -535,50 +654,33 @@ async function lookupDecisionRequestItems(page, requestId, userTaskId, preferred
   });
   attempts.push(summarizeODataAttempt("decision-head", "ProcessRequests_Head", requestId, response));
   const head = firstODataResult(response);
-  const items = extractODataResults(head?.Items || head?.to_Items || response?.json?.d?.Items);
-  const selected = pickItemByPo(items, preferredPoNumber) || items[0] || null;
-  const poNumber = pickFirstValue(
-    selected?.POContractNumber,
-    selected?.s4PONumber,
-    selected?.s4marketPoNumber,
-    selected?.purchaseOrderNumber,
-    selected?.marketPurchaseOrderNumber,
-    head?.POContractNumber
+  const items = await collectLinkedODataCollection(
+    page,
+    head?.Items || head?.to_Items || response?.json?.d?.Items,
+    attempts,
+    {
+      phase: "decision-head-items",
+      entitySet: "ProcessRequests_Head/Items",
+      filter: requestId,
+    }
   );
-  const workingNumber = pickFirstValue(
-    selected?.workingNumber,
-    selected?.WorkingNumber,
-    head?.workingNumber
+  const expandedPoItems = normalizeTicketPoItems(
+    items,
+    {
+      poNumber: head?.POContractNumber,
+      workingNumber: head?.workingNumber,
+      factoryCode: head?.factoryCode || head?.FactoryCode,
+    }
   );
-  const factoryCode = pickFirstValue(
-    selected?.factoryCode,
-    selected?.FactoryCode,
-    head?.factoryCode,
-    head?.FactoryCode
-  );
-  if (poNumber || workingNumber || factoryCode) {
-    return {
-      poNumber,
-      workingNumber,
-      factoryCode,
-      source: "ProcessRequests_Head/Items",
-    };
-  }
-
-  const itemResponse = await odataGet(page, DECISIONS_SERVICE_BASE, "ProcessRequests_Items", {
-    "$filter": `RequestID eq guid'${escapeODataString(requestId)}'`,
-    "$select": "RequestID,POContractNumber,POContractItem,workingNumber,factoryCode",
-    "$top": "20",
-    userTaskId,
-  });
-  attempts.push(summarizeODataAttempt("decision-items", "ProcessRequests_Items", requestId, itemResponse));
-  const item = pickItemByPo(extractODataResults(itemResponse?.json), preferredPoNumber)
-    || firstODataResult(itemResponse);
+  const item = pickLookupItemByPo(expandedPoItems, preferredPoNumber)
+    || expandedPoItems[0]
+    || null;
   return {
-    poNumber: pickFirstValue(item?.POContractNumber, item?.s4PONumber, item?.s4marketPoNumber),
-    workingNumber: pickFirstValue(item?.workingNumber, item?.WorkingNumber),
-    factoryCode: pickFirstValue(item?.factoryCode, item?.FactoryCode),
-    source: item ? "ProcessRequests_Items" : "",
+    poNumber: item?.poNumber || "",
+    workingNumber: item?.workingNumber || "",
+    factoryCode: item?.factoryCode || "",
+    poItems: expandedPoItems,
+    source: item ? (items.length > 0 ? "ProcessRequests_Head/Items" : "ProcessRequests_Head") : "",
   };
 }
 
@@ -607,27 +709,27 @@ async function lookupRequestDetails(page, requestId, mainRequestId, attempts) {
     for (const entity of entities) {
       for (const field of ["RequestID", "mainRequestID"]) {
         const filter = `${field} eq guid'${escapeODataString(id)}'`;
-        const response = await odataGet(page, MAIN_SERVICE_BASE, entity.entitySet, {
+        const collection = await odataGetAllResults(page, MAIN_SERVICE_BASE, entity.entitySet, {
           "$filter": filter,
           "$select": entity.select,
-          "$top": "10",
+          "$top": String(DEFAULT_ODATA_PAGE_SIZE),
         });
-        attempts.push(summarizeODataAttempt("request-detail", entity.entitySet, filter, response));
-        const item = firstODataResult(response);
-        const poNumber = pickFirstValue(
-          item?.POContractNumber,
-          item?.s4PONumber,
-          item?.marketPurchaseOrderNumber,
-          item?.s4marketPoNumber,
-          item?.contractNumber
-        );
-        const workingNumber = normalizeODataValue(item?.workingNumber);
-        const factoryCode = pickFirstValue(item?.factoryCode, item?.FactoryCode);
-        if (poNumber || workingNumber || factoryCode) {
+        collection.responses.forEach((response, index) => {
+          attempts.push(summarizeODataAttempt(
+            "request-detail",
+            entity.entitySet,
+            `${filter};page=${index + 1}`,
+            response
+          ));
+        });
+        const poItems = normalizeTicketPoItems(collection.items);
+        if (poItems.length > 0) {
+          const item = poItems[0];
           return {
-            poNumber,
-            workingNumber,
-            factoryCode,
+            poNumber: item.poNumber,
+            workingNumber: item.workingNumber,
+            factoryCode: item.factoryCode,
+            poItems,
             source: `${entity.entitySet}:${field}`,
           };
         }
@@ -639,6 +741,7 @@ async function lookupRequestDetails(page, requestId, mainRequestId, attempts) {
     poNumber: "",
     workingNumber: "",
     factoryCode: "",
+    poItems: [],
     source: "",
   };
 }
@@ -711,6 +814,115 @@ async function lookupWorkingNumberByPo(page, poNumber, attempts) {
     factoryCode: "",
     source: "",
   };
+}
+
+async function odataGetAllResults(page, basePath, entitySet, params = {}) {
+  const pageSize = Math.max(
+    1,
+    Math.min(DEFAULT_ODATA_PAGE_SIZE, Number(params["$top"]) || DEFAULT_ODATA_PAGE_SIZE)
+  );
+  const baseSkip = Math.max(0, Number(params["$skip"]) || 0);
+  const responses = [];
+  const items = [];
+  const seenNextLinks = new Set();
+  const seenPageSignatures = new Set();
+  let response = await odataGet(page, basePath, entitySet, {
+    ...params,
+    "$top": String(pageSize),
+    "$skip": String(baseSkip),
+  });
+  let pageIndex = 0;
+  let explicitSkip = baseSkip;
+
+  while (pageIndex < MAX_ODATA_COLLECTION_PAGES) {
+    responses.push(response);
+    if (!response?.ok) {
+      if (pageIndex === 0) {
+        return { items: [], responses, complete: false };
+      }
+      throw new Error(
+        `OData pagination failed for ${entitySet} after ${items.length} records: HTTP ${response?.status || 0}`
+      );
+    }
+
+    const pageItems = extractODataResults(response.json);
+    const signature = createODataPageSignature(pageItems);
+    if (signature && seenPageSignatures.has(signature)) {
+      throw new Error(
+        `OData pagination did not advance for ${entitySet}; refusing to export a partial Case.`
+      );
+    }
+    if (signature) {
+      seenPageSignatures.add(signature);
+    }
+    items.push(...pageItems);
+    pageIndex += 1;
+
+    const nextLink = extractODataNextLink(response.json);
+    if (nextLink) {
+      if (seenNextLinks.has(nextLink)) {
+        throw new Error(
+          `OData pagination repeated the same next link for ${entitySet}; refusing partial data.`
+        );
+      }
+      seenNextLinks.add(nextLink);
+      response = await odataGetPath(page, nextLink);
+      continue;
+    }
+
+    if (pageItems.length < pageSize) {
+      return { items, responses, complete: true };
+    }
+
+    explicitSkip += pageItems.length;
+    response = await odataGet(page, basePath, entitySet, {
+      ...params,
+      "$top": String(pageSize),
+      "$skip": String(explicitSkip),
+    });
+  }
+
+  throw new Error(
+    `OData pagination exceeded ${MAX_ODATA_COLLECTION_PAGES} pages for ${entitySet}; refusing partial data.`
+  );
+}
+
+async function collectLinkedODataCollection(page, initialCollection, attempts, context = {}) {
+  const items = [...extractODataResults(initialCollection)];
+  const seenNextLinks = new Set();
+  let nextLink = extractODataNextLink(initialCollection);
+  let pageIndex = 1;
+
+  while (nextLink) {
+    if (pageIndex >= MAX_ODATA_COLLECTION_PAGES) {
+      throw new Error(
+        `OData expanded collection exceeded ${MAX_ODATA_COLLECTION_PAGES} pages for ${context.entitySet || "Items"}.`
+      );
+    }
+    if (seenNextLinks.has(nextLink)) {
+      throw new Error(
+        `OData expanded collection repeated a next link for ${context.entitySet || "Items"}; refusing partial data.`
+      );
+    }
+    seenNextLinks.add(nextLink);
+    const response = await odataGetPath(page, nextLink);
+    attempts.push(summarizeODataAttempt(
+      context.phase || "odata-linked-page",
+      context.entitySet || "Items",
+      `${context.filter || ""};page=${pageIndex + 1}`,
+      response
+    ));
+    if (!response?.ok) {
+      throw new Error(
+        `OData expanded collection failed for ${context.entitySet || "Items"} after ${items.length} records.`
+      );
+    }
+    items.push(...extractODataResults(response.json));
+    nextLink = extractODataNextLink(response.json);
+    pageIndex += 1;
+  }
+
+  return items;
 }
 
 async function odataGet(page, basePath, entitySet, params = {}) {
@@ -847,6 +1059,40 @@ function extractODataResults(json) {
   return [];
 }
 
+function extractODataNextLink(json) {
+  if (!json || typeof json !== "object") {
+    return "";
+  }
+  return normalizeText(
+    json["@odata.nextLink"]
+      || json["odata.nextLink"]
+      || json.__next
+      || json.d?.["@odata.nextLink"]
+      || json.d?.["odata.nextLink"]
+      || json.d?.__next
+  );
+}
+
+function createODataPageSignature(items) {
+  if (!Array.isArray(items) || items.length === 0) {
+    return "";
+  }
+  const summarize = (item) => [
+    item?.RequestID,
+    item?.mainRequestID,
+    item?.BTPTicketNumber,
+    item?.POContractNumber,
+    item?.purchaseOrderNumber,
+    item?.marketPurchaseOrderNumber,
+    item?.workingNumber,
+  ].map(normalizeODataValue).join("|");
+  return [
+    items.length,
+    summarize(items[0]),
+    summarize(items[items.length - 1]),
+  ].join("::");
+}
+
 function summarizeODataAttempt(kind, entitySet, filter, response) {
   const first = firstODataResult(response) || {};
   return {
@@ -865,25 +1111,46 @@ function summarizeODataAttempt(kind, entitySet, filter, response) {
 
 function taskToBaseFields(task) {
   const named = task.namedCustomAttributes || {};
+  const poItems = normalizeTicketPoItems(
+    task.poItems,
+    task.poNumbers,
+    Object.values(task.poCandidates || {}),
+    task.poNumber,
+    named["S4 PO No"],
+    named["S4 Market PO No"],
+    named.POContractNumber,
+    named.purchaseOrderNumber,
+    named.marketPurchaseOrderNumber
+  );
   return {
     caseNumber: normalizeODataValue(task.caseNumber || named["BTP Ticket No"]),
     taskType: normalizeODataValue(task.taskType),
     requestId: pickFirstValue(named.workflowId, named.WorkflowId, named.RequestID, named.requestId),
     userTaskId: extractTaskInstanceId(task),
     request: resolveRequestValue(task),
-    poNumber: pickFirstValue(
+    poNumber: poItems[0]?.poNumber || pickFirstValue(
+      task.poNumber,
       named["S4 PO No"],
       named["S4 Market PO No"],
       named.POContractNumber,
       named.purchaseOrderNumber,
       named.marketPurchaseOrderNumber
     ),
+    poItems,
     workingNumber: pickFirstValue(named.workingNumber, named["Working Number"]),
     factoryCode: pickFirstValue(named.factoryCode, named.FactoryCode, named.Factory, named["Factory Code"]),
   };
 }
 
 export function buildHandleRequestOwnerRowFromTask(task = {}) {
+  return buildRequestAreaOwnerRowFromTask(task, "Handle Request");
+}
+
+export function buildProvideInformationOwnerRowFromTask(task = {}) {
+  return buildRequestAreaOwnerRowFromTask(task, "Provide Information");
+}
+
+function buildRequestAreaOwnerRowFromTask(task, taskType) {
   const named = task.namedCustomAttributes || {};
   const caseNumber = pickFirstValue(task.caseNumber, named["BTP Ticket No"]);
   const requestArea = pickFirstValue(
@@ -913,7 +1180,7 @@ export function buildHandleRequestOwnerRowFromTask(task = {}) {
 
   return resolveTicketOwnerRow({}, {
     caseNumber,
-    taskType: "Handle Request",
+    taskType,
     request: requestArea,
     poNumber,
     workingNumber,
@@ -1009,13 +1276,14 @@ function safeDecodeURIComponent(value) {
   }
 }
 
-function pickItemByPo(items, preferredPoNumber) {
+function pickLookupItemByPo(items, preferredPoNumber) {
   const normalizedPo = normalizeODataValue(preferredPoNumber);
   if (!normalizedPo || !Array.isArray(items)) {
     return null;
   }
   return items.find((item) => {
     return [
+      item?.poNumber,
       item?.POContractNumber,
       item?.s4PONumber,
       item?.s4marketPoNumber,
@@ -1090,7 +1358,7 @@ export function isSelectedTicketOwnerTaskTypeOption(value) {
 }
 
 export function requiresTicketOwnerDetailPage(taskOrType) {
-  // A/C/D/F/G are all collected through the Task Center request/OData queue.
+  // A/C/D/F/G/H are all collected through the Task Center request/OData queue.
   // Keep this exported guard explicit so no supported type is routed to a child page.
   return false;
 }
@@ -1138,10 +1406,29 @@ function isHandleRequestTask(taskOrType) {
   return taskTypeSearchText(taskOrType).includes("handle request");
 }
 
+function isProvideInformationTask(taskOrType) {
+  if (!taskOrType || typeof taskOrType !== "object") {
+    return normalizeText(taskOrType).toLowerCase() === "provide information";
+  }
+  const explicitTaskType = normalizeText(taskOrType.taskType).toLowerCase();
+  if (explicitTaskType === "provide information") {
+    return true;
+  }
+  if (explicitTaskType && explicitTaskType !== "workflow task") {
+    return false;
+  }
+  return [taskOrType.subject, taskOrType.text].some((value) => {
+    const normalized = normalizeText(value).toLowerCase();
+    return normalized === "provide information"
+      || normalized.endsWith(" - provide information")
+      || normalized.endsWith(" - provide information sap build process automation");
+  });
+}
+
 function collectMissingRequiredFields(row) {
-  const requiredFields = row?.branchId === "D" || row?.branchId === "F" || row?.branchId === "G"
-    ? REQUIRED_OUTPUT_FIELDS.filter((field) => field !== "Working Number")
-    : REQUIRED_OUTPUT_FIELDS;
+  // PO row cardinality is authoritative: keep every discovered PO row even
+  // when Working Number must remain blank because no lookup source was uploaded.
+  const requiredFields = REQUIRED_OUTPUT_FIELDS.filter((field) => field !== "Working Number");
   return requiredFields.filter((field) => !normalizeText(row?.[field]));
 }
 

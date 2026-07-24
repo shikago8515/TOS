@@ -14,7 +14,7 @@ const TASK_TYPE_IMPLEMENTATION_STATUS = Object.freeze([
   { taskType: "Provide Final Cost", status: "未做" },
   { taskType: "Proceed with Request", status: "已做" },
   { taskType: "Update System and Proceed with Request", status: "已做" },
-  { taskType: "Provide Information", status: "未做" },
+  { taskType: "Provide Information", status: "已做" },
 ]);
 
 export async function persistTicketOwnerStatisticsArtifacts(deps, result) {
@@ -70,7 +70,15 @@ export function writeTicketOwnerWorkbook(xlsx, outputXlsxPath, rows, result = {}
 }
 
 export function buildTicketOwnerExecutionSummary(result = {}, workbookRows = []) {
-  const exportedTicketCount = Array.isArray(workbookRows) ? workbookRows.length : 0;
+  const normalizedWorkbookRows = Array.isArray(workbookRows) ? workbookRows : [];
+  const exportedRowCount = normalizedWorkbookRows.length;
+  const exportedTicketCount = new Set(
+    normalizedWorkbookRows.map((row, index) => {
+      const caseNumber = String(row?.["Case Number"] || "").trim().toLowerCase();
+      const taskType = String(row?.["Task Type"] || "").trim().toLowerCase();
+      return caseNumber && taskType ? `${caseNumber}|${taskType}` : `row-${index + 1}`;
+    })
+  ).size;
   const filteredTicketCount = firstNonNegativeInteger(
     result?.candidateCoverage?.filteredCount,
     result?.odataLookup?.filteredTotalCount,
@@ -99,6 +107,7 @@ export function buildTicketOwnerExecutionSummary(result = {}, workbookRows = [])
   return {
     systemTicketCount,
     exportedTicketCount,
+    exportedRowCount,
     notExportedTicketCount: Math.max(0, systemTicketCount - exportedTicketCount),
     selectedTaskTypes,
     implementationStatus: TASK_TYPE_IMPLEMENTATION_STATUS.map((item) => ({ ...item })),

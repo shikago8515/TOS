@@ -2,11 +2,11 @@ import {
   extractTaskInfoFromText,
   extractTicketFieldsFromText,
   normalizeText,
-  resolveTicketOwnerRow,
+  resolveTicketOwnerRows,
 } from "./ticket-fields.mjs";
 
 const RELEVANT_URL_PATTERN = /(task|workflow|inbox|bpm|odata|process|ticket|case|gts|release|unrelease|factory|price|purchase|po|s4|opu|api)/i;
-const RELEVANT_TEXT_PATTERN = /(Provide Feedback|Review Main Ticket Resolution|Review Sub-Ticket Resolution|Handle Request|Update System and Proceed with Request|Proceed with Request|PO Number|Working Number|Case Number|Task Type|Request|Release|Unrelease|Factory Price|S4 PO|BTP Ticket|RC\d{4,})/i;
+const RELEVANT_TEXT_PATTERN = /(Provide Feedback|Review Main Ticket Resolution|Review Sub-Ticket Resolution|Handle Request|Update System and Proceed with Request|Proceed with Request|Provide Information|PO Number|Working Number|Case Number|Task Type|Request|Release|Unrelease|Factory Price|S4 PO|BTP Ticket|RC\d{4,})/i;
 
 export function createTaskCenterRequestRecorder(page, options = {}) {
   const records = [];
@@ -80,28 +80,29 @@ export function extractTicketOwnerRowsFromRequestRecords(records) {
     for (const item of sourceItems) {
       const task = extractTaskInfoFromText(item.text);
       const detail = extractTicketFieldsFromText(item.text, task);
-      const row = resolveTicketOwnerRow(task, detail);
-      const key = [
-        row["Case Number"],
-        row["Task Type"],
-        row.Request,
-        row["PO Number"],
-        row["Working Number"],
-      ].join("|");
+      for (const row of resolveTicketOwnerRows(task, detail)) {
+        const key = [
+          row["Case Number"],
+          row["Task Type"],
+          row.Request,
+          row["PO Number"],
+          row["Working Number"],
+        ].join("|");
 
-      if (seen.has(key) || !row["Task Type"]) {
-        continue;
+        if (seen.has(key) || !row["Task Type"]) {
+          continue;
+        }
+
+        seen.add(key);
+        candidates.push({
+          row,
+          sourceUrl: record.url,
+          sourcePath: item.path,
+          completeness: scoreRowCompleteness(row),
+          missingFields: collectMissingFields(row),
+          sourceSnippet: item.text.slice(0, 800),
+        });
       }
-
-      seen.add(key);
-      candidates.push({
-        row,
-        sourceUrl: record.url,
-        sourcePath: item.path,
-        completeness: scoreRowCompleteness(row),
-        missingFields: collectMissingFields(row),
-        sourceSnippet: item.text.slice(0, 800),
-      });
     }
   }
 
@@ -908,7 +909,6 @@ function collectMissingFields(row) {
     "Task Type",
     "Request",
     "PO Number",
-    "Working Number",
   ].filter((field) => !normalizeText(row?.[field]));
 }
 

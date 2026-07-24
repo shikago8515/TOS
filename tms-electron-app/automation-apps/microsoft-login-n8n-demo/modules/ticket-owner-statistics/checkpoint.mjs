@@ -334,7 +334,7 @@ export function getTicketOwnerResumeBaseline(snapshot = {}) {
 
 function buildResumeProcessedKey(item) {
   if (item.caseNumber && item.taskType) {
-    return [item.caseNumber, item.taskType].filter(Boolean).join("|");
+    return [item.caseNumber, item.taskType, item.poNumber].filter(Boolean).join("|");
   }
   return firstText(item.caseNumber, item.itemKey, item.taskKey);
 }
@@ -349,7 +349,7 @@ function normalizeTicketResultItem(result) {
   const workingNumber = firstText(result.workingNumber, row["Working Number"]);
   const factory = firstText(result.factory, result.factoryCode, row.Factory, row.factory);
   const merch = firstText(result.merch, result.merchandiser, row.Merch, row.merch);
-  const businessKey = [caseNumber, taskType, poNumber, workingNumber].filter(Boolean).join("|")
+  const businessKey = [caseNumber, taskType, poNumber].filter(Boolean).join("|")
     || [caseNumber, taskType, request].filter(Boolean).join("|");
   const itemKey = firstText(
     businessKey,
@@ -394,14 +394,20 @@ function findSnapshotItem(snapshot, candidate) {
 }
 
 function buildSnapshotMatchKeys(item) {
-  return [
+  const preciseKeys = [
     item.itemKey,
     item.taskKey,
-    [item.caseNumber, item.taskType].filter(Boolean).join("|"),
-    [item.caseNumber, item.taskType, item.request].filter(Boolean).join("|"),
+    [item.caseNumber, item.taskType, item.poNumber].filter(Boolean).join("|"),
     [item.caseNumber, item.taskType, item.request, item.poNumber].filter(Boolean).join("|"),
     [item.caseNumber, item.taskType, item.request, item.poNumber, item.workingNumber].filter(Boolean).join("|"),
-  ].map((value) => firstText(value)).filter(Boolean);
+  ];
+  if (!item.poNumber) {
+    preciseKeys.push(
+      [item.caseNumber, item.taskType].filter(Boolean).join("|"),
+      [item.caseNumber, item.taskType, item.request].filter(Boolean).join("|")
+    );
+  }
+  return preciseKeys.map((value) => firstText(value)).filter(Boolean);
 }
 
 function isSameTicketIdentity(item, candidate) {
@@ -412,7 +418,16 @@ function isSameTicketIdentity(item, candidate) {
     return false;
   }
   if (item.taskType && candidate.taskType) {
-    return normalizeIdentity(item.taskType) === normalizeIdentity(candidate.taskType);
+    if (normalizeIdentity(item.taskType) !== normalizeIdentity(candidate.taskType)) {
+      return false;
+    }
+  }
+  if (item.poNumber || candidate.poNumber) {
+    return Boolean(
+      item.poNumber &&
+      candidate.poNumber &&
+      normalizeIdentity(item.poNumber) === normalizeIdentity(candidate.poNumber)
+    );
   }
   return true;
 }

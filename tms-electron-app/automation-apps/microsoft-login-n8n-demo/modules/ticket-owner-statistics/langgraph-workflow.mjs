@@ -1,6 +1,6 @@
 import { persistTicketOwnerStatisticsArtifacts } from "./artifacts.mjs";
 import { collectTicketOwnerStatistics } from "./task-center-page.mjs";
-import { resolveTicketOwnerRow } from "./ticket-fields.mjs";
+import { resolveTicketOwnerRows } from "./ticket-fields.mjs";
 import {
   buildTicketOwnerExcelLookups,
   enrichTicketOwnerRowsWithExcelLookups,
@@ -661,7 +661,7 @@ function buildSimulatedTicketOwnerStatistics(body, excelLookups) {
     ? body.simulatedRows
     : defaultSimulatedRows();
   const rows = enrichTicketOwnerRowsWithExcelLookups(
-    simulatedRows.map((item) => resolveTicketOwnerRow(item.task || item, item.detail || item)),
+    simulatedRows.flatMap((item) => resolveTicketOwnerRows(item.task || item, item.detail || item)),
     excelLookups
   );
   const ticketResults = rows.map((row, index) => ({
@@ -700,6 +700,7 @@ function buildSimulatedTicketOwnerStatistics(body, excelLookups) {
       "Handle Request",
       "Proceed with Request",
       "Update System and Proceed with Request",
+      "Provide Information",
     ],
     rows,
     ticketResults,
@@ -754,6 +755,18 @@ function defaultSimulatedRows() {
       poNumber: "0902793115",
       workingNumber: "RC2606OW000",
       factoryCode: "3LP001",
+    },
+    {
+      caseNumber: "GTS87595-6",
+      taskType: "Provide Information",
+      request: "Bulk - Delivery",
+      poItems: [
+        { poNumber: "0902600165" },
+        { poNumber: "0902600170" },
+        { poNumber: "0902600171" },
+        { poNumber: "0902600180" },
+        { poNumber: "0902600183" },
+      ],
     },
   ];
 }
