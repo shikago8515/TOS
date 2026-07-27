@@ -103,6 +103,7 @@ class JaneOutboundCompareModule:
         text = cls._normalize_text(value)
         if not text:
             return ""
+        # TMS 和 T1 导出的日期格式不完全一致，统一成 ISO 字符串后比较，避免格式差异误报。
         for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d", "%m/%d/%Y", "%d.%m.%Y"):
             try:
                 return datetime.strptime(text, fmt).date().isoformat()
@@ -262,6 +263,7 @@ class JaneOutboundCompareModule:
     def _read_tms_rows(self, tms_path: str) -> List[TmsOutboundRow]:
         wb = openpyxl.load_workbook(tms_path, data_only=True)
         try:
+            # Copy of TMS 通常来自 Result Set sheet，但用户可能复制/重命名，按表头扫描做兼容。
             header_result = locate_openpyxl_header(
                 wb,
                 self.REQUIRED_TMS_COLUMNS,
@@ -386,6 +388,7 @@ class JaneOutboundCompareModule:
         try:
             ensure_dir(output_dir)
             wb = openpyxl.load_workbook(outbound_path)
+            # T1 OUTBOUND 优先读取 OUTBOUND sheet；若模板插入说明页，仍按必需列定位实际数据页。
             outbound_header = locate_openpyxl_header(
                 wb,
                 self.REQUIRED_OUTBOUND_COLUMNS,
@@ -471,6 +474,7 @@ class JaneOutboundCompareModule:
                 matched_row_count += 1
                 expected_date = self._normalize_date(tms_row.podd)
                 actual_date = self._normalize_date(ws.cell(row=row_index, column=date_col).value)
+                # 差异项直接写回 OUTBOUND 行，方便用户在原表语境下修正；Issues sheet 只做汇总索引。
                 if actual_date != expected_date:
                     self._mark_red(ws.cell(row=row_index, column=date_col))
                     ws.cell(row=row_index, column=columns["correct podd"], value=expected_date)

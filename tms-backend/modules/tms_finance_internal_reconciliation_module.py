@@ -151,6 +151,18 @@ class TmsFinanceInternalReconciliationModule:
         "mr": ["TMS业务", "TMS 业务", "TMS Merchandiser"],
         "commercial_invoice": ["TMS发票#", "Commercial Invoice"],
     }
+    SOURCE_REQUIRED_FIELDS = (
+        "style",
+        "article",
+        "description",
+        "order",
+        "customer_order",
+        "customer_no",
+        "warehouse",
+        "delivery_date",
+        "quantity",
+        "mr",
+    )
     WRITABLE_FIELDS = [
         "remark",
         "vendor",
@@ -392,6 +404,8 @@ class TmsFinanceInternalReconciliationModule:
         )
 
     def _extract_source_rows(self, workbook_path: str) -> List[ExtractedRow]:
+        # 同时打开值工作簿和公式工作簿：金额列有时只有公式没有缓存值，
+        # 需要用公式结构判断是否可以按业务规则重新计算。
         values_wb = self._load_workbook(workbook_path, data_only=True)
         formula_wb = self._load_workbook(workbook_path, data_only=False)
         rows: List[ExtractedRow] = []
@@ -431,6 +445,7 @@ class TmsFinanceInternalReconciliationModule:
         diagnostics: List[str] = []
         file_name = os.path.basename(workbook_path)
         try:
+            # 来源文件读取不到明细时，返回候选 sheet 和缺失表头，避免用户只看到泛化失败。
             visible_sheets = [ws for ws in workbook.worksheets if ws.sheet_state == "visible"]
             if not visible_sheets:
                 return [f"{file_name}: 没有可见 sheet"]
@@ -453,20 +468,8 @@ class TmsFinanceInternalReconciliationModule:
 
     def _missing_source_header_fields(self, ws: Worksheet, header_row: int) -> List[str]:
         header_map = self._build_header_map(ws, header_row)
-        required_fields = [
-            "style",
-            "article",
-            "description",
-            "order",
-            "customer_order",
-            "customer_no",
-            "warehouse",
-            "delivery_date",
-            "quantity",
-            "mr",
-        ]
         missing_fields: List[str] = []
-        for field in required_fields:
+        for field in self.SOURCE_REQUIRED_FIELDS:
             if self._find_header_alias_column(header_map, self.SOURCE_FIELD_HEADER_ALIASES[field]) is None:
                 missing_fields.append(self.SOURCE_FIELD_HEADER_ALIASES[field][0])
         return missing_fields
@@ -477,24 +480,12 @@ class TmsFinanceInternalReconciliationModule:
             return None
 
         header_map = self._build_header_map(ws, header_row)
-        required_fields = [
-            "style",
-            "article",
-            "description",
-            "order",
-            "customer_order",
-            "customer_no",
-            "warehouse",
-            "delivery_date",
-            "quantity",
-            "mr",
-        ]
         source_columns = {
             field: self._find_header_alias_column(
                 header_map,
                 self.SOURCE_FIELD_HEADER_ALIASES[field],
             )
-            for field in required_fields
+            for field in self.SOURCE_REQUIRED_FIELDS
         }
         if any(column is None for column in source_columns.values()):
             return None
@@ -560,6 +551,8 @@ class TmsFinanceInternalReconciliationModule:
         )
 
     def _find_header_row(self, ws: Worksheet) -> Optional[int]:
+        # Sample/Bulk 来源表前几行可能是标题或说明；只在前 10 行内扫描关键列，
+        # 避免把明细中的同名文本误判成表头。
         for row_index in range(1, min(ws.max_row, 10) + 1):
             values = {
                 self._normalize_header(ws.cell(row_index, column).value)
@@ -610,6 +603,8 @@ class TmsFinanceInternalReconciliationModule:
         exclude_set = [self._normalize_header(name) for name in (exclude_keywords or [])]
         current_parent = ""
         for column in range(1, ws.max_column + 1):
+            # 来源表金额区是两层表头；旧模板列位稳定但标题可能细微变化，
+            # 所以先按父/子表头定位，失败时再使用历史固定列作为兼容兜底。
             parent = self._normalize_header(ws.cell(header_row, column).value)
             if parent:
                 current_parent = parent
@@ -690,6 +685,7 @@ class TmsFinanceInternalReconciliationModule:
         if amount is not None:
             return self._money_for_response(amount)
 
+        # 旧来源文件可能没有缓存 PO 总金额，只保留数量和单价；按 13% 税率重算，保证可写入。
         quantity = self._decimal_or_zero(ws.cell(row, columns.quantity).value)
         unit_price = self._decimal_or_zero(ws.cell(row, 12).value)
         tax = self._round_money(quantity * unit_price * Decimal("0.13"))
@@ -706,6 +702,8 @@ class TmsFinanceInternalReconciliationModule:
         if amount is not None:
             return self._money_for_response(amount)
 
+        # 销售金额若只有公式没有缓存值，只在公式仍存在时按同一业务口径重算，
+        # 避免把真实缺失金额静默补成 0。
         quantity = self._decimal_or_zero(values_ws.cell(row, columns.quantity).value)
         unit_price = self._decimal_or_zero(values_ws.cell(row, columns.tms_unit_price).value)
         promo_fee = self._decimal_or_zero(values_ws.cell(row, columns.promo_fee).value)
@@ -742,6 +740,7 @@ class TmsFinanceInternalReconciliationModule:
         workbook: openpyxl.Workbook,
         target_ws: Worksheet,
     ) -> ExclusionConfig:
+        # 排除 sheet 是可选增强配置；缺失时不阻断处理，只在响应里给出诊断提示。
         if self.EXCLUSION_SHEET_NAME not in workbook.sheetnames:
             return ExclusionConfig(
                 rows=set(),
@@ -877,6 +876,7 @@ class TmsFinanceInternalReconciliationModule:
             return
         append_end_row = append_start_row + append_count - 1
         for row in range(append_start_row, append_end_row + 1):
+            # 目标模板可能在空白区下面预留公式或历史行；追加前先插行，避免覆盖用户已有内容。
             if not self._is_row_empty(ws, row):
                 ws.insert_rows(append_start_row, append_count)
                 return

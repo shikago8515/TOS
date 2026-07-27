@@ -116,6 +116,7 @@ class JaneFinishedGoodsMergeModule:
 
     def _resolve_order_date(self, order_date: str | None) -> date:
         if not order_date or not order_date.strip():
+            # 前端未传下单日期时沿用当天，保持旧入口“一键合并”的默认行为。
             return self._today_provider()
         try:
             return datetime.strptime(order_date.strip(), "%Y-%m-%d").date()
@@ -227,6 +228,8 @@ class JaneFinishedGoodsMergeModule:
 
     def _copy_without_pivot_metadata(self, source_path: str, temp_dir: str) -> str:
         sanitized_path = os.path.join(temp_dir, f"pivot_safe_{os.path.basename(source_path)}")
+        # 部分历史成品表含损坏/外链 PivotCache，openpyxl 会加载失败；复制一份临时安全文件，
+        # 只移除透视表缓存元数据，不改用户原始上传文件。
         with zipfile.ZipFile(source_path, "r") as source_archive, zipfile.ZipFile(
             sanitized_path,
             "w",
@@ -257,6 +260,7 @@ class JaneFinishedGoodsMergeModule:
         except Exception as exc:
             if not self._is_pivot_cache_load_error(exc):
                 raise
+            # PivotCache 异常只影响加载，不影响本次合并所需明细数据；降级为安全加载。
             sanitized_path = self._copy_without_pivot_metadata(workbook_path, temp_dir)
             logs.append(f"{workbook_role} 启用 PivotCache 安全加载，已移除透视表缓存元数据")
             return openpyxl.load_workbook(sanitized_path)
@@ -681,6 +685,7 @@ class JaneFinishedGoodsMergeModule:
                 if not self._normalize_text(ws.cell(row=row_index, column=batch_col).value):
                     ws.cell(row=row_index, column=batch_col, value=default_batch_label)
                 current_batch = self._normalize_text(ws.cell(row=row_index, column=batch_col).value)
+                # G/H 日期校验列保持公式，让用户打开 Excel 后仍能看到每行日期是否一致。
                 ws.cell(row=row_index, column=date_check_col, value=f'=IF(G{row_index}=H{row_index},"y","n")')
 
             if not self._normalize_text(ws.cell(row=row_index, column=batch_col).value) and current_batch:
@@ -813,6 +818,7 @@ class JaneFinishedGoodsMergeModule:
         batches: dict[tuple[str, str], dict[str, float]] = {}
         if self.SUMMARY_SHEET in wb.sheetnames:
             ws = wb[self.SUMMARY_SHEET]
+            # Summary 第 8 列以后是历史下单批次，合并时必须保留旧批次再追加本次日期列。
             for column_index in range(8, ws.max_column + 1):
                 value = self._normalize_text(ws.cell(row=2, column=column_index).value)
                 if value:
@@ -901,6 +907,7 @@ class JaneFinishedGoodsMergeModule:
                 wb.move_sheet(ws, offset=-wb.sheetnames.index(self.SUMMARY_SHEET))
         else:
             ws = wb.create_sheet(self.SUMMARY_SHEET, 0)
+        # Summary 会重建展示区，但旧日期批次由 preserved_batches 写回，避免历史数量丢失。
         summary = self._collect_summary_rows(
             wb,
             metadata,
@@ -1032,6 +1039,7 @@ class JaneFinishedGoodsMergeModule:
         if isinstance(value, date):
             return value.strftime("%b")
         text = str(value).strip() if value is not None else ""
+        # PODD 可能来自 openpyxl 日期对象，也可能来自用户编辑后的文本日期，统一转月份标签。
         for date_format in ("%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y", "%m/%d/%y"):
             try:
                 return datetime.strptime(text, date_format).strftime("%b")
@@ -1055,6 +1063,7 @@ class JaneFinishedGoodsMergeModule:
             if self._find_header_column(ws, "PO QTY") is None:
                 continue
             category_col, _ = self._ensure_jane_helper_columns(ws)
+            # 明细 sheet 中 Working/Article/Country 常通过合并单元格展示，向下继承最近非空值。
             current_working = sheet_name
             current_article = ""
             current_country = ""

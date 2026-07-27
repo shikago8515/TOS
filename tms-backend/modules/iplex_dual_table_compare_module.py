@@ -133,6 +133,7 @@ class IplexDualTableCompareModule:
         exception_sheet.title = self.EXCEPTION_SHEET_NAME
         result_sheet = output_workbook.create_sheet(self._safe_sheet_title(main_sheet.name))
         helper_sheet = output_workbook.create_sheet(self.HELPER_SHEET_NAME)
+        # 查找表写入隐藏 helper sheet，结果列继续用 Excel 公式，方便用户打开文件后复核计算来源。
         helper_sheet.sheet_state = "hidden"
 
         main_max_column = main_sheet.max_column
@@ -160,6 +161,7 @@ class IplexDualTableCompareModule:
             key_ref = f"{get_column_letter(config.main_key_column)}{row_index}"
             four_main_ref = f"{get_column_letter(config.four_digit_main_column)}{row_index}"
             two_main_ref = f"{get_column_letter(config.two_digit_main_column)}{row_index}"
+            # 输出保留公式而不是写死差值，用户在 Excel 中调整查找数据后仍能重新计算。
             result_sheet.cell(row_index, four_result_column).value = (
                 f"=ROUND({four_main_ref}-VLOOKUP({key_ref},{helper_range},2,FALSE),4)"
             )
@@ -255,11 +257,13 @@ class IplexDualTableCompareModule:
 
     def _read_xls_cell(self, sheet: xlrd.sheet.Sheet, row_index: int, column_index: int, datemode: int) -> Any:
         value = sheet.cell_value(row_index, column_index)
+        # `.xls` 日期是序列号，先转为 datetime，后续写入 `.xlsx` 时才能套用日期格式。
         if sheet.cell_type(row_index, column_index) == xlrd.XL_CELL_DATE:
             return xlrd.xldate.xldate_as_datetime(value, datemode)
         return value
 
     def _select_sheet(self, sheets: Sequence[SheetData], sheet_name: str | None, *, file_label: str) -> SheetData:
+        # iPlex 是用户配置型工具；显式传入 sheet 时不做 fallback，避免误核对错误 sheet。
         if sheet_name:
             for sheet in sheets:
                 if sheet.name == sheet_name:
@@ -510,11 +514,7 @@ class IplexDualTableCompareModule:
         lookup_sheet: SheetData,
         config: IplexDualTableCompareConfig,
     ) -> dict[str, int]:
-        lookup_map: dict[str, list[Any]] = {}
-        for row in lookup_sheet.rows[config.lookup_header_row:]:
-            key = self._normalize_key(self._read_cell(row, config.lookup_key_column))
-            if key and key not in lookup_map:
-                lookup_map[key] = row
+        lookup_map = self._build_lookup_row_map(lookup_sheet, config)
 
         matched_count = 0
         main_row_count = 0
@@ -559,11 +559,7 @@ class IplexDualTableCompareModule:
         lookup_sheet: SheetData,
         config: IplexDualTableCompareConfig,
     ) -> list[dict[str, Any]]:
-        lookup_map: dict[str, list[Any]] = {}
-        for row in lookup_sheet.rows[config.lookup_header_row:]:
-            key = self._normalize_key(self._read_cell(row, config.lookup_key_column))
-            if key and key not in lookup_map:
-                lookup_map[key] = row
+        lookup_map = self._build_lookup_row_map(lookup_sheet, config)
 
         preview_rows: list[dict[str, Any]] = []
         for row_index, row in enumerate(main_sheet.rows[config.main_header_row:], start=config.main_header_row + 1):
@@ -624,12 +620,26 @@ class IplexDualTableCompareModule:
 
         return preview_rows
 
+    def _build_lookup_row_map(
+        self,
+        lookup_sheet: SheetData,
+        config: IplexDualTableCompareConfig,
+    ) -> dict[str, list[Any]]:
+        lookup_map: dict[str, list[Any]] = {}
+        for row in lookup_sheet.rows[config.lookup_header_row:]:
+            key = self._normalize_key(self._read_cell(row, config.lookup_key_column))
+            # 查找表重复 key 时沿用首条记录，和原 VLOOKUP 行为一致。
+            if key and key not in lookup_map:
+                lookup_map[key] = row
+        return lookup_map
+
     def _rounded_difference(self, left: Any, right: Any, digits: int) -> Decimal | None:
         left_decimal = self._to_decimal(left)
         right_decimal = self._to_decimal(right)
         if left_decimal is None or right_decimal is None:
             return None
 
+        # 预览统计按结果列展示精度判断差异，避免 Excel 公式四舍五入后与接口摘要不一致。
         quant = Decimal("1").scaleb(-digits)
         return (left_decimal - right_decimal).quantize(quant, rounding=ROUND_HALF_UP)
 
