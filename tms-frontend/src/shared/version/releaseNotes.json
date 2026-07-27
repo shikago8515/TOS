@@ -1,11 +1,13 @@
 {
-  "version": "1.0.0-beta.3.71",
+  "version": "1.0.0-beta.3.72",
   "date": "2026-07-27",
-  "noticeId": "2026-07-27-v1.0.0-beta.3.71",
-  "showPopup": false,
-  "added": [],
+  "noticeId": "2026-07-27-v1.0.0-beta.3.72",
+  "showPopup": true,
+  "added": [
+    "SAP Proceed 改用四并发模拟请求"
+  ],
   "improved": [
-    "精简 Excel 处理模块并补充注释"
+    "复用前端 Excel 历史下载逻辑"
   ],
   "fixed": [],
   "modules": [],

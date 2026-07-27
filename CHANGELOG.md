@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.72](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.71...v1.0.0-beta.3.72) (2026-07-27)
+
+### Features
+
+* SAP Proceed 改用四并发模拟请求 ([0c11ee5](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0c11ee55c4d8ca1bc632b57d83257ad2f4116926))
+
 ## [1.0.0-beta.3.71](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.70...v1.0.0-beta.3.71) (2026-07-27)
 
 ## [1.0.0-beta.3.70](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.69...v1.0.0-beta.3.70) (2026-07-27)

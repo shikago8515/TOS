@@ -1,35 +1,44 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.71",
-  "tag": "v1.0.0-beta.3.71",
-  "gitSha": "2f286c48bf418275fd6004215f6cd44adcab290e",
+  "version": "1.0.0-beta.3.72",
+  "tag": "v1.0.0-beta.3.72",
+  "gitSha": "dec9507cf3cc7a2b985b8bfcefbfbeff0b921441",
   "releaseDate": "2026-07-27",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.71",
+    "version": "1.0.0-beta.3.72",
     "date": "2026-07-27",
-    "noticeId": "2026-07-27-v1.0.0-beta.3.71",
-    "showPopup": false,
-    "added": [],
+    "noticeId": "2026-07-27-v1.0.0-beta.3.72",
+    "showPopup": true,
+    "added": [
+      "SAP Proceed 改用四并发模拟请求"
+    ],
     "improved": [
-      "精简 Excel 处理模块并补充注释"
+      "复用前端 Excel 历史下载逻辑"
     ],
     "fixed": [],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.71",
-    "version": "1.0.0-beta.3.71",
+    "noticeId": "v1.0.0-beta.3.72",
+    "version": "1.0.0-beta.3.72",
     "releaseDate": "2026-07-27",
-    "showPopup": false,
-    "level": "maintenance",
+    "showPopup": true,
+    "level": "feature",
     "title": "本次更新内容",
     "groups": [
+      {
+        "title": "新增",
+        "icon": "sparkles",
+        "items": [
+          "SAP Proceed 改用四并发模拟请求"
+        ]
+      },
       {
         "title": "优化",
         "icon": "activity",
         "items": [
-          "精简 Excel 处理模块并补充注释"
+          "复用前端 Excel 历史下载逻辑"
         ]
       }
     ]
