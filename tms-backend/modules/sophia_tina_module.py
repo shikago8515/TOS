@@ -43,6 +43,7 @@ def _unique_existing_order(paths: List[str]) -> List[str]:
 
 def _candidate_pivot_template_paths() -> List[str]:
     paths: List[str] = []
+    # 模板既要支持源码运行，也要支持 PyInstaller runtime；按优先级列候选路径，不把路径写死。
     override_path = os.environ.get("TOS_SOPHIA_TINA_TEMPLATE_PATH")
     if override_path:
         paths.append(override_path)
@@ -305,6 +306,7 @@ class SophiaTinaModule:
     ) -> None:
         """Write editable Result data into the native PivotTable template."""
         sorted_results = self._sorted_result_rows(results)
+        # 原生 PivotCache 依赖 Table1 的 source range；Result 行数变化时必须同步表范围。
         table_ref = f"A1:Q{max(len(sorted_results) + 1, 2)}"
         replacements = self._build_pivot_template_replacements(
             sorted_results,
@@ -315,6 +317,7 @@ class SophiaTinaModule:
         )
         skip_entries = {"xl/calcChain.xml", *self.Y2Y_SLICER_TEMPLATE_ENTRIES}
         if not self.preserve_native_pivots:
+            # 兼容无原生 PivotTable 的回退模式时，移除旧 pivot 关系，避免 Excel 打开时报修复。
             with zipfile.ZipFile(template_path, "r") as archive:
                 skip_entries.update(
                     name
@@ -331,6 +334,7 @@ class SophiaTinaModule:
         table_ref: str,
         template_path: str,
     ) -> Dict[str, Optional[bytes]]:
+        # openpyxl 不能可靠保留/创建原生 PivotTable，这里直接替换 OOXML 片段以保留模板的数据透视表。
         with zipfile.ZipFile(template_path, "r") as archive:
             styles_xml, style_ids = self._updated_styles_xml(archive.read("xl/styles.xml"))
             if not self.preserve_native_pivots:
@@ -859,6 +863,7 @@ class SophiaTinaModule:
                         )
                     )
                 elif header in {"CRD", "PODD"}:
+                    # 日期写成 Excel serial，PivotTable 和筛选器才能按日期而不是文本排序。
                     cells.append(self._date_cell_xml(row_idx, col_idx, result.get(header), style_id))
                 else:
                     cells.append(self._cell_xml(row_idx, col_idx, result.get(header), style_id))
@@ -5065,6 +5070,7 @@ class SophiaTinaModule:
             log(f"✅ TMS Price 文件读取完成，共 {len(tms_price_df)} 行数据")
 
             log("\n📖 正在读取 Factory Price 文件...")
+            # Factory Price 经常插入说明行或拆到非首个 sheet，按必需列扫描以兼容旧模板。
             price_df, price_logs = self.read_excel_files_with_detected_header(
                 price_paths,
                 [["Season"], ["Working Number"], ["Article Number"], ["Factory"], ["Factory Price"]],
@@ -5100,6 +5106,7 @@ class SophiaTinaModule:
             shipment_df: Optional[pd.DataFrame] = None
             if shipment_method_paths:
                 log("\n📖 正在读取 Shipment Method 文件...")
+                # Shipment Method 文件的表头来自外部导出，列名存在大小写/汇总名前缀差异，按别名组识别。
                 shipment_df, shipment_logs = self.read_excel_files_with_detected_header(
                     shipment_method_paths,
                     [["purchasingdocument"], ["shippinginstruction_desc"], ["po_delivery_date"], ["pord_order_qty", "Sum of pord_order_qty"]],
@@ -5459,6 +5466,8 @@ class SophiaTinaModule:
                 matched_price_rule = "Season + Working Number + Factory"
                 conflict_values = factory_conflict_groups.get(factory_lookup_key)
                 if price_record is None and factory_key != source_factory_key:
+                    # Allocation Factory 覆盖目标工厂，但旧 Factory Price 可能仍只按 TMS 原工厂维护价格。
+                    # 先用 Allocation 匹配，失败再回源工厂，避免把历史价格表误判为缺价。
                     source_factory_lookup_key = self._make_factory_group_key(
                         season_value,
                         working_key,

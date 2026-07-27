@@ -224,6 +224,7 @@ class EricModule:
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             if DATE_SERIAL_MIN <= float(value) <= DATE_SERIAL_MAX:
                 try:
+                    # Excel 日期序列号按 1899-12-30 epoch 转换，避免输出 PODD/Date Margin 时显示裸数字。
                     excel_epoch = datetime(1899, 12, 30)
                     return (excel_epoch + timedelta(days=float(value))).date()
                 except Exception:
@@ -237,6 +238,7 @@ class EricModule:
                 numeric_value = float(text)
                 if DATE_SERIAL_MIN <= numeric_value <= DATE_SERIAL_MAX:
                     try:
+                        # 某些导出会把日期序列号存成文本，这里与数值日期走同一套转换。
                         excel_epoch = datetime(1899, 12, 30)
                         return (excel_epoch + timedelta(days=numeric_value)).date()
                     except Exception:
@@ -491,6 +493,7 @@ class EricModule:
         header_index = 0
         for index, row in enumerate(rows):
             if EricModule.is_meaningful_row(row):
+                # YTIC 原始表前面可能有空行，首个有效行才是实际表头。
                 header_index = index
                 break
 
@@ -523,6 +526,7 @@ class EricModule:
         if text in {"BY AIR", "AIR"}:
             return "Air"
         if text in {"BY COURIER", "COURIER", "AIR EXPRESS"}:
+            # Germany 的 courier 在历史业务口径中归 Ocean，其它目的地仍归 Air Express。
             if EricModule.normalize_text_key(destination) == "GERMANY":
                 return "Ocean"
             return "Air Express"
@@ -539,6 +543,7 @@ class EricModule:
         if extension == ".xls":
             if xlrd is None:
                 raise ValueError("后端缺少 xlrd，无法读取 .xls 文件")
+            # .xls 读取保持原始值，后续日期输出统一走 normalize_date_output_value 处理。
             book = xlrd.open_workbook(file_path, on_demand=True)
             try:
                 return {
@@ -612,6 +617,7 @@ class EricModule:
         }
 
     def find_ytic_blocks(self, rows: SheetRows) -> List[Tuple[int, int]]:
+        # YTIC 明细按 PO 标题行分块；每个块内再找 Destination / Shipment 等小表。
         starts = [
             index
             for index, row in enumerate(rows[1:], 1)
@@ -652,6 +658,7 @@ class EricModule:
     ) -> Optional[Tuple[int, Dict[str, int]]]:
         required_set = {item.upper() for item in required}
         for row_index in range(start, min(end, len(rows))):
+            # 同一 PO 块内小节顺序会变，按必需表头集合定位，而不是固定行号。
             header_map = {
                 self.normalize_text_key(value): col_index
                 for col_index, value in enumerate(rows[row_index])
@@ -682,6 +689,7 @@ class EricModule:
             margin = float(left) - float(right)
             return int(margin) if margin.is_integer() else margin
 
+        # Date Margin 既要兼容 Excel 序列号，也要兼容文本日期；无法识别时保持空白，避免误导。
         left_date = EricModule.normalize_date_output_value(left)
         right_date = EricModule.normalize_date_output_value(right)
         if isinstance(left_date, (datetime, date)) and isinstance(right_date, (datetime, date)):
@@ -1219,6 +1227,7 @@ class EricModule:
 
             normalized_mode = ""
             if ship_mode_index is not None:
+                # 重复 PO 保留首条 shipment mode，保持与后续按 PO 填充的历史结果一致。
                 normalized_mode = self.normalize_ship_mode(
                     self.row_value(row, ship_mode_index),
                     self.row_value(row, destination_index) if destination_index is not None else None,

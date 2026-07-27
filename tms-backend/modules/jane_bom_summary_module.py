@@ -96,6 +96,7 @@ class JaneBomSummaryModule:
     def _read_pack_lookup(self, pack_path: str, logs: List[str]) -> Dict[Tuple[str, str], str]:
         wb = openpyxl.load_workbook(pack_path, data_only=True)
         try:
+            # Pack 文件的 sheet 名不稳定，按关键列扫描表头，比固定读取第一个 sheet 更安全。
             header_result = locate_openpyxl_header(
                 wb,
                 self.REQUIRED_PACK_COLUMNS.values(),
@@ -147,6 +148,8 @@ class JaneBomSummaryModule:
         ]
 
     def _locate_bom_sheet(self, wb: Workbook, bom_filename: str) -> Tuple[Worksheet, int, Dict[str, int]]:
+        # BOM 表头位置随供应商模板浮动，同时 B1/B3/B5 是业务必需元数据；
+        # 一起参与诊断，方便用户定位是表头问题还是固定单元格缺失。
         header_result = locate_openpyxl_header(
             wb,
             self.BOM_REQUIRED_COLUMNS,
@@ -177,6 +180,7 @@ class JaneBomSummaryModule:
                 header = normalize_whitespace_header(ws.cell(row=header_row, column=column_index).value)
                 if header != "color":
                     continue
+                # 每个 Color 列上一行写的是对应 Article，BOM 汇总需要按 Article + Color 展开多行。
                 article = self._parse_article_from_group(ws.cell(row=header_row - 1, column=column_index).value)
                 if article:
                     article_columns.append((column_index, article))
@@ -186,6 +190,7 @@ class JaneBomSummaryModule:
 
             pack = pack_lookup.get((self._normalize_key(working), self._normalize_key(season)), "")
             if not pack:
+                # Pack 缺失只影响辅助字段，不影响 MAIN COMPONENT 明细核对，因此降级为 warning。
                 logs.append(f"WARN: {bom_filename} 未匹配到 Pack：{working} + {season}")
 
             rows: List[Dict[str, Any]] = []

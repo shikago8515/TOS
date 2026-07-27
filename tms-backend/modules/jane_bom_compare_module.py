@@ -156,6 +156,7 @@ class JaneBomCompareModule:
         bom_filename = os.path.basename(bom_path)
         wb = openpyxl.load_workbook(bom_path, data_only=False)
         try:
+            # 原始 BOM 可能包含封面或多个业务 sheet，按 MAIN COMPONENT 所需列定位实际表头。
             header_result = locate_openpyxl_header(
                 wb,
                 self.REQUIRED_BOM_COLUMNS,
@@ -179,6 +180,7 @@ class JaneBomCompareModule:
                 header = normalize_whitespace_header(ws.cell(row=header_row, column=column_index).value)
                 if header != "color":
                     continue
+                # Color 表头上一行携带 Article；一个物料行可能要按多个 Article/Color 展开核对。
                 article = self._parse_article_from_group(
                     ws.cell(row=header_row - 1, column=column_index).value,
                 )
@@ -252,6 +254,7 @@ class JaneBomCompareModule:
         bom_summary_filename = os.path.basename(bom_summary_path)
         wb = openpyxl.load_workbook(bom_summary_path, data_only=True)
         try:
+            # 汇总文件优先读取历史输出 Sheet1，但仍通过表头扫描兼容用户重命名或插入说明行。
             header_result = locate_openpyxl_header(
                 wb,
                 self.REQUIRED_BOM_SUMMARY_COLUMNS,
@@ -884,6 +887,7 @@ class JaneBomCompareModule:
 
             ensure_dir(output_dir)
             production_wb = openpyxl.load_workbook(production_path)
+            # T1 PRODUCTION 默认在 PRODUCTION sheet；若用户复制成新 sheet，仍按表头兜底定位。
             production_header = locate_openpyxl_header(
                 production_wb,
                 self.REQUIRED_PRODUCTION_COLUMNS,

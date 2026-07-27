@@ -248,6 +248,8 @@ class JasonResultSetExcelModule:
         if not self.template_path.exists():
             raise ValueError("Jason Result Set Excel 模板不存在")
 
+        # 模板里的目标表、lookup sheet 和公式样式都是业务交付格式的一部分，
+        # 这里只读取并复用模板结构，避免生成结果时破坏旧下载文件的列位和公式。
         workbook = openpyxl.load_workbook(self.template_path, data_only=False, keep_links=False)
         if "目标表" not in workbook.sheetnames:
             workbook.close()
@@ -324,6 +326,7 @@ class JasonResultSetExcelModule:
                 continue
             if not working_number or not article_number:
                 continue
+            # 目标模板尾行可能是公式汇总行；它不是历史订单 lookup，不能参与 Bulk 日期回填。
             if str(po_number).startswith("="):
                 continue
 
@@ -338,6 +341,8 @@ class JasonResultSetExcelModule:
     def _read_result_set_rows(self, result_set_path: str | Path) -> list[ResultSetRow]:
         workbook = openpyxl.load_workbook(result_set_path, data_only=True, read_only=True, keep_links=False)
         try:
+            # Result Set 导出可能包含说明行或隐藏 sheet，先扫描真实表头再读取，
+            # 这样新旧导出模板只要列名不变就能继续兼容。
             header_result = locate_openpyxl_header(
                 workbook,
                 self.REQUIRED_COLUMNS,
@@ -437,7 +442,7 @@ class JasonResultSetExcelModule:
             if row.order_type not in allowed_order_types:
                 continue
             allowed_gps_customer_numbers = self.GPS_CUSTOMER_NUMBERS_BY_ORDER_TYPE.get(row.order_type)
-            # Bulk 保持原业务仓库白名单；Sample 只保留 MSO(825059)。
+            # Bulk 继续沿用历史 GPS 白名单；Sample 规则独立，避免 bulk_sample 混合模式误筛有效样品单。
             if (
                 allowed_gps_customer_numbers is not None
                 and row.gps_customer_number not in allowed_gps_customer_numbers
@@ -886,6 +891,8 @@ class JasonResultSetExcelModule:
 
     @staticmethod
     def _coerce_float(value: Any) -> float:
+        # Excel 数字列可能被导出为带逗号的文本；金额和数量统一在这里兜底转换，
+        # 避免单个异常单元格阻断整份 Result Set。
         if value in (None, ""):
             return 0.0
         try:
