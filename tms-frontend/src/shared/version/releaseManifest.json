@@ -1,44 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.72",
-  "tag": "v1.0.0-beta.3.72",
-  "gitSha": "dec9507cf3cc7a2b985b8bfcefbfbeff0b921441",
+  "version": "1.0.0-beta.3.73",
+  "tag": "v1.0.0-beta.3.73",
+  "gitSha": "34085e2595ac8a599169c97136ea2929e54ac74a",
   "releaseDate": "2026-07-27",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.72",
+    "version": "1.0.0-beta.3.73",
     "date": "2026-07-27",
-    "noticeId": "2026-07-27-v1.0.0-beta.3.72",
-    "showPopup": true,
-    "added": [
-      "SAP Proceed 改用四并发模拟请求"
-    ],
+    "noticeId": "2026-07-27-v1.0.0-beta.3.73",
+    "showPopup": false,
+    "added": [],
     "improved": [
-      "复用前端 Excel 历史下载逻辑"
+      "拆分 Sophia Tina 报表处理流程"
     ],
     "fixed": [],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.72",
-    "version": "1.0.0-beta.3.72",
+    "noticeId": "v1.0.0-beta.3.73",
+    "version": "1.0.0-beta.3.73",
     "releaseDate": "2026-07-27",
-    "showPopup": true,
-    "level": "feature",
+    "showPopup": false,
+    "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
-      {
-        "title": "新增",
-        "icon": "sparkles",
-        "items": [
-          "SAP Proceed 改用四并发模拟请求"
-        ]
-      },
       {
         "title": "优化",
         "icon": "activity",
         "items": [
-          "复用前端 Excel 历史下载逻辑"
+          "拆分 Sophia Tina 报表处理流程"
         ]
       }
     ]

@@ -220,6 +220,16 @@
     "description": "XO-Trade Card INV amount 改为同一登录会话下最多 6 个独立页面并发处理；Infor Nexus 出现 500/502/503/504、Cloudflare Bad Gateway、网络中断或页面超时时，当前 Invoice 会放回未完成队列，先继续其他单据，再按退避间隔重试。最终结果保持原 Excel 顺序，已完成单据不会重复执行。"
   },
   {
+    "recordKey": "release-v1.0.0-beta.3.73",
+    "version": "1.0.0-beta.3.73",
+    "releaseDate": "2026-07-27",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.73",
+    "description": "Release v1.0.0-beta.3.73. Channel: beta.3. Commit: 34085e2595ac8a599169c97136ea2929e54ac74a. Release notes: 拆分 Sophia Tina 报表处理流程."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.72",
     "version": "1.0.0-beta.3.72",
     "releaseDate": "2026-07-27",

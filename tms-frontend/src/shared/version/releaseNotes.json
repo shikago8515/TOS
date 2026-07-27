@@ -1,13 +1,11 @@
 {
-  "version": "1.0.0-beta.3.72",
+  "version": "1.0.0-beta.3.73",
   "date": "2026-07-27",
-  "noticeId": "2026-07-27-v1.0.0-beta.3.72",
-  "showPopup": true,
-  "added": [
-    "SAP Proceed 改用四并发模拟请求"
-  ],
+  "noticeId": "2026-07-27-v1.0.0-beta.3.73",
+  "showPopup": false,
+  "added": [],
   "improved": [
-    "复用前端 Excel 历史下载逻辑"
+    "拆分 Sophia Tina 报表处理流程"
   ],
   "fixed": [],
   "modules": [],
