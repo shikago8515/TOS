@@ -46,23 +46,13 @@ import {
   serializeInputFiles,
 } from '../../shared/files/fileGroups'
 import { useAppLanguage } from '../../shared/i18n/appLanguage'
-import {
-  appendModuleHistory,
-  clearModuleHistory,
-  downloadCurrentProcessResult,
-  loadModuleHistory,
-  readProcessHistoryMetadata,
-  type BackendProcessHistoryMetadata,
-  type ProcessHistoryRecord,
-  type ProcessHistoryStatus,
-  type ProcessSummaryItem,
-} from '../../shared/process/processHistory'
-import { useProcessHistoryResultPageLink } from '../../shared/process/useProcessHistoryResultPageLink'
+import { type ProcessSummaryItem } from '../../shared/process/processHistory'
 import {
   buildExcelFileGroups,
   ExcelProcessPageShell,
   ExcelResultNotice,
   ExcelUploadSection,
+  useExcelProcessHistory,
   type ExcelFileField,
   type ExcelNoticeTone,
   type ExcelPageStat,
@@ -78,8 +68,6 @@ import {
   jesscaPackingGoodsDescriptionCheckModuleName,
 } from './jesscaPackingGoodsDescriptionCheckModel'
 
-type CurrentResultDownloadMetadata = ReturnType<typeof readProcessHistoryMetadata>
-
 const packingFiles = ref<File[]>([])
 const processing = ref(false)
 const progress = ref(0)
@@ -87,21 +75,28 @@ const message = ref('')
 const success = ref(false)
 const resultFile = ref('')
 const summaryItems = ref<ProcessSummaryItem[]>([])
-const resultWarnings = ref<string[]>([])
-const downloadError = ref('')
-const currentResultDownload = ref<CurrentResultDownloadMetadata>({})
-const historyRecords = ref<ProcessHistoryRecord[]>(
-  loadModuleHistory(jesscaPackingGoodsDescriptionCheckModuleId),
-)
 const messageTone = ref<ExcelNoticeTone>('info')
 const { text } = useAppLanguage()
 
 const {
+  downloadError,
+  historyWarnings: resultWarnings,
+  historyRecords,
   historyResultToolbarTitle,
   openHistoryResultPage,
-} = useProcessHistoryResultPageLink({
+  resetResultTracking,
+  downloadCurrentResult,
+  recordHistory,
+  clearHistory,
+} = useExcelProcessHistory({
   moduleId: jesscaPackingGoodsDescriptionCheckModuleId,
+  moduleName: jesscaPackingGoodsDescriptionCheckModuleName,
   processing,
+  legacyDownloadPath: (filename) =>
+    `/api/jessca/packing-goods-description-check/download/${encodeURIComponent(filename)}`,
+  fallbackFilename: 'packing_goods_description_check.xlsx',
+  defaultSuccessMessage: '检测完成',
+  defaultErrorMessage: '检测失败',
 })
 
 const uploadFields = computed<ExcelFileField[]>(() => [
@@ -186,9 +181,7 @@ async function startProcess(): Promise<void> {
     messageTone.value = 'warning'
     message.value = '请先上传 Packing List PDF，再开始检测。'
     success.value = false
-    downloadError.value = ''
-    currentResultDownload.value = {}
-    resultWarnings.value = []
+    resetResultTracking()
     return
   }
 
@@ -198,12 +191,10 @@ async function startProcess(): Promise<void> {
   processing.value = true
   progress.value = 0
   message.value = ''
-  downloadError.value = ''
   success.value = false
   resultFile.value = ''
-  currentResultDownload.value = {}
   summaryItems.value = []
-  resultWarnings.value = []
+  resetResultTracking()
 
   try {
     const response = await processJesscaPackingGoodsDescriptionCheck(
@@ -220,7 +211,15 @@ async function startProcess(): Promise<void> {
     messageTone.value = response.success ? 'success' : 'error'
     message.value = response.error ? `${response.message} - ${response.error}` : response.message
     summaryItems.value = buildJesscaPackingGoodsDescriptionCheckSummary(response)
-    recordHistory(response.success ? 'success' : 'error', startedAt, inputFiles, response)
+    recordHistory({
+      status: response.success ? 'success' : 'error',
+      startedAt,
+      inputFiles,
+      metadata: response,
+      message: message.value,
+      outputFile: resultFile.value,
+      summary: summaryItems.value,
+    })
   } catch (error) {
     success.value = false
     messageTone.value = 'error'
@@ -232,27 +231,22 @@ async function startProcess(): Promise<void> {
         note: '可导出诊断包发给开发排查',
       },
     ]
-    recordHistory('error', startedAt, inputFiles)
+    recordHistory({
+      status: 'error',
+      startedAt,
+      inputFiles,
+      message: message.value,
+      outputFile: resultFile.value,
+      summary: summaryItems.value,
+    })
   } finally {
     processing.value = false
   }
 }
 
 async function downloadResult(): Promise<void> {
-  downloadError.value = ''
-
-  try {
-    await downloadCurrentProcessResult({
-      outputFile: resultFile.value,
-      resultDownloadPath: currentResultDownload.value.resultDownloadPath,
-      resultDownloadBackendTarget: currentResultDownload.value.resultDownloadBackendTarget,
-      resultFile: currentResultDownload.value.resultFile,
-      legacyDownloadPath: (filename) =>
-        `/api/jessca/packing-goods-description-check/download/${encodeURIComponent(filename)}`,
-      fallbackFilename: 'packing_goods_description_check.xlsx',
-    })
-  } catch (error) {
-    downloadError.value = readErrorMessage(error, '下载结果失败，请稍后重试')
+  const downloaded = await downloadCurrentResult(resultFile.value)
+  if (!downloaded) {
     messageTone.value = 'error'
   }
 }
@@ -262,43 +256,11 @@ function resetForm(): void {
   processing.value = false
   progress.value = 0
   message.value = ''
-  downloadError.value = ''
   success.value = false
   resultFile.value = ''
-  currentResultDownload.value = {}
   summaryItems.value = []
-  resultWarnings.value = []
   messageTone.value = 'info'
-}
-
-function recordHistory(
-  status: ProcessHistoryStatus,
-  startedAt: number,
-  inputFiles: string[],
-  metadata: BackendProcessHistoryMetadata = {},
-): void {
-  const historyMetadata = readProcessHistoryMetadata(metadata)
-  currentResultDownload.value = historyMetadata
-  resultWarnings.value = [
-    ...resultWarnings.value,
-    ...(historyMetadata.historyWarnings ?? []),
-  ]
-  historyRecords.value = appendModuleHistory({
-    ...historyMetadata,
-    moduleId: jesscaPackingGoodsDescriptionCheckModuleId,
-    moduleName: jesscaPackingGoodsDescriptionCheckModuleName,
-    status,
-    durationMs: Date.now() - startedAt,
-    message: message.value || (status === 'success' ? '检测完成' : '检测失败'),
-    inputFiles,
-    outputFile: resultFile.value,
-    summary: summaryItems.value,
-  })
-}
-
-function clearHistory(): void {
-  clearModuleHistory(jesscaPackingGoodsDescriptionCheckModuleId)
-  historyRecords.value = []
+  resetResultTracking()
 }
 </script>
 

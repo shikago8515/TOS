@@ -45,24 +45,14 @@ import {
   areRequiredFilesReady,
   serializeInputFiles,
 } from '../../shared/files/fileGroups'
-import {
-  appendModuleHistory,
-  downloadCurrentProcessResult,
-  clearModuleHistory,
-  loadModuleHistory,
-  readProcessHistoryMetadata,
-  type BackendProcessHistoryMetadata,
-  type ProcessHistoryRecord,
-  type ProcessHistoryStatus,
-  type ProcessSummaryItem,
-} from '../../shared/process/processHistory'
-import { useProcessHistoryResultPageLink } from '../../shared/process/useProcessHistoryResultPageLink'
 import { useAppLanguage } from '../../shared/i18n/appLanguage'
+import { type ProcessSummaryItem } from '../../shared/process/processHistory'
 import {
   buildExcelFileGroups,
   ExcelProcessPageShell,
   ExcelResultNotice,
   ExcelUploadSection,
+  useExcelProcessHistory,
   type ExcelFileField,
   type ExcelNoticeTone,
   type ExcelPageStat,
@@ -80,8 +70,6 @@ import {
   janeBomSummaryModuleName,
 } from './janeBomSummaryModel'
 
-type CurrentResultDownloadMetadata = ReturnType<typeof readProcessHistoryMetadata>
-
 const bomFiles = ref<File[]>([])
 const packFiles = ref<File[]>([])
 const processing = ref(false)
@@ -90,20 +78,24 @@ const message = ref('')
 const success = ref(false)
 const resultFile = ref('')
 const summaryItems = ref<ProcessSummaryItem[]>([])
-const historyWarnings = ref<string[]>([])
-const downloadError = ref('')
-const currentResultDownload = ref<CurrentResultDownloadMetadata>({})
-const historyRecords = ref<ProcessHistoryRecord[]>(
-  loadModuleHistory(janeBomSummaryModuleId),
-)
 const { text } = useAppLanguage()
 
 const {
+  downloadError,
+  historyWarnings,
+  historyRecords,
   historyResultToolbarTitle,
   openHistoryResultPage,
-} = useProcessHistoryResultPageLink({
+  resetResultTracking,
+  downloadCurrentResult,
+  recordHistory,
+  clearHistory,
+} = useExcelProcessHistory({
   moduleId: janeBomSummaryModuleId,
+  moduleName: janeBomSummaryModuleName,
   processing,
+  legacyDownloadPath: (filename) => `/api/jane-bom-summary/download/${encodeURIComponent(filename)}`,
+  fallbackFilename: 'jane_bom_summary.xlsx',
 })
 
 const uploadFields = computed<ExcelFileField[]>(() => [
@@ -203,9 +195,7 @@ async function startProcess(): Promise<void> {
   if (!canProcess.value || !packFiles.value[0]) {
     message.value = '请先按预检查提示补齐文件'
     success.value = false
-    downloadError.value = ''
-    currentResultDownload.value = {}
-    historyWarnings.value = []
+    resetResultTracking()
     return
   }
 
@@ -215,12 +205,10 @@ async function startProcess(): Promise<void> {
   processing.value = true
   progress.value = 0
   message.value = ''
-  downloadError.value = ''
   success.value = false
   resultFile.value = ''
-  currentResultDownload.value = {}
   summaryItems.value = []
-  historyWarnings.value = []
+  resetResultTracking()
 
   try {
     const response = await processJaneBomSummaryFiles(
@@ -242,7 +230,15 @@ async function startProcess(): Promise<void> {
       bom: bomFiles.value.length,
       pack: packFiles.value.length,
     })
-    recordHistory(response.success ? 'success' : 'error', startedAt, inputFiles, response)
+    recordHistory({
+      status: response.success ? 'success' : 'error',
+      startedAt,
+      inputFiles,
+      metadata: response,
+      message: message.value,
+      outputFile: resultFile.value,
+      summary: summaryItems.value,
+    })
   } catch (error) {
     success.value = false
     message.value = readErrorMessage(error, '处理失败，请重试')
@@ -253,27 +249,21 @@ async function startProcess(): Promise<void> {
         note: '可导出诊断包发给开发排查',
       },
     ]
-    recordHistory('error', startedAt, inputFiles)
+    recordHistory({
+      status: 'error',
+      startedAt,
+      inputFiles,
+      message: message.value,
+      outputFile: resultFile.value,
+      summary: summaryItems.value,
+    })
   } finally {
     processing.value = false
   }
 }
 
 async function downloadResult(): Promise<void> {
-  downloadError.value = ''
-
-  try {
-    await downloadCurrentProcessResult({
-      outputFile: resultFile.value,
-      resultDownloadPath: currentResultDownload.value.resultDownloadPath,
-      resultDownloadBackendTarget: currentResultDownload.value.resultDownloadBackendTarget,
-      resultFile: currentResultDownload.value.resultFile,
-      legacyDownloadPath: (filename) => `/api/jane-bom-summary/download/${encodeURIComponent(filename)}`,
-      fallbackFilename: 'jane_bom_summary.xlsx',
-    })
-  } catch (error) {
-    downloadError.value = readErrorMessage(error, '下载结果失败，请稍后重试')
-  }
+  await downloadCurrentResult(resultFile.value)
 }
 
 function resetForm(): void {
@@ -282,39 +272,10 @@ function resetForm(): void {
   processing.value = false
   progress.value = 0
   message.value = ''
-  downloadError.value = ''
   success.value = false
   resultFile.value = ''
-  currentResultDownload.value = {}
   summaryItems.value = []
-  historyWarnings.value = []
-}
-
-function recordHistory(
-  status: ProcessHistoryStatus,
-  startedAt: number,
-  inputFiles: string[],
-  metadata: BackendProcessHistoryMetadata = {},
-): void {
-  const historyMetadata = readProcessHistoryMetadata(metadata)
-  currentResultDownload.value = historyMetadata
-  historyWarnings.value = historyMetadata.historyWarnings ?? []
-  historyRecords.value = appendModuleHistory({
-    ...historyMetadata,
-    moduleId: janeBomSummaryModuleId,
-    moduleName: janeBomSummaryModuleName,
-    status,
-    durationMs: Date.now() - startedAt,
-    message: message.value || (status === 'success' ? '处理完成' : '处理失败'),
-    inputFiles,
-    outputFile: resultFile.value,
-    summary: summaryItems.value,
-  })
-}
-
-function clearHistory(): void {
-  clearModuleHistory(janeBomSummaryModuleId)
-  historyRecords.value = []
+  resetResultTracking()
 }
 </script>
 
