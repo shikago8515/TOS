@@ -250,6 +250,16 @@
     "description": "复用已登录的 Task Center 请求，兼容 skip 分页与累计 top 两种租户行为，加载筛选后的全部任务并校验结果完整性；Handle Request 作为 D 类直接从请求数据生成，与 A、C 类合并去重后输出，关闭浏览器或任务缺失时不再导出不完整结果。"
   },
   {
+    "recordKey": "release-v1.0.0-beta.3.70",
+    "version": "1.0.0-beta.3.70",
+    "releaseDate": "2026-07-27",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.70",
+    "description": "Release v1.0.0-beta.3.70. Channel: beta.3. Commit: 2892ed20ab6e15034281d3ae19a0e1c4192959a7. Release notes: 新增 SAP Proceed with Request Case 级处理."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.69",
     "version": "1.0.0-beta.3.69",
     "releaseDate": "2026-07-24",

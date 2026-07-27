@@ -1,35 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.69",
-  "tag": "v1.0.0-beta.3.69",
-  "gitSha": "e2e7abe51a1a10c402ed4ee858df1a28e918d9a3",
-  "releaseDate": "2026-07-24",
+  "version": "1.0.0-beta.3.70",
+  "tag": "v1.0.0-beta.3.70",
+  "gitSha": "2892ed20ab6e15034281d3ae19a0e1c4192959a7",
+  "releaseDate": "2026-07-27",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.69",
-    "date": "2026-07-24",
-    "noticeId": "2026-07-24-v1.0.0-beta.3.69",
-    "showPopup": false,
-    "added": [],
-    "improved": [],
-    "fixed": [
-      "修复 Eric Destination Extract PODD 输出"
+    "version": "1.0.0-beta.3.70",
+    "date": "2026-07-27",
+    "noticeId": "2026-07-27-v1.0.0-beta.3.70",
+    "showPopup": true,
+    "added": [
+      "新增 SAP Proceed with Request Case 级处理"
     ],
+    "improved": [],
+    "fixed": [],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.69",
-    "version": "1.0.0-beta.3.69",
-    "releaseDate": "2026-07-24",
-    "showPopup": false,
-    "level": "maintenance",
+    "noticeId": "v1.0.0-beta.3.70",
+    "version": "1.0.0-beta.3.70",
+    "releaseDate": "2026-07-27",
+    "showPopup": true,
+    "level": "feature",
     "title": "本次更新内容",
     "groups": [
       {
-        "title": "修复",
-        "icon": "check-circle",
+        "title": "新增",
+        "icon": "sparkles",
         "items": [
-          "修复 Eric Destination Extract PODD 输出"
+          "新增 SAP Proceed with Request Case 级处理"
         ]
       }
     ]

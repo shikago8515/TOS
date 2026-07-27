@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.70](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.69...v1.0.0-beta.3.70) (2026-07-27)
+
+### Features
+
+* 新增 SAP Proceed with Request Case 级处理 ([00dd4ee](http://172.16.48.208:3001/luenthai-ai/TOS/commit/00dd4ee583d40b3ff181b45d81608dcb4bce88ee))
+
 ## [1.0.0-beta.3.69](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.68...v1.0.0-beta.3.69) (2026-07-24)
 
 ### Bug Fixes
