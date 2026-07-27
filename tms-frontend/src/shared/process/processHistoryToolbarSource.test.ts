@@ -26,7 +26,7 @@ describe('Excel process history toolbar actions', () => {
     const source = readSource(relativePath)
 
     expect(source).toContain("id: 'download-history-result'")
-    expect(source).toContain('useProcessHistoryResultPageLink')
+    expect(source).toMatch(/useProcessHistoryResultPageLink|useExcelProcessHistory/u)
     expect(source).toContain('openHistoryResultPage')
     expect(source).not.toContain('downloadLatestHistoryResult')
     expect(source).not.toContain('latestHistoryResultRecord')

@@ -46,23 +46,13 @@ import {
   serializeInputFiles,
 } from '../../shared/files/fileGroups'
 import { useAppLanguage } from '../../shared/i18n/appLanguage'
-import {
-  appendModuleHistory,
-  clearModuleHistory,
-  downloadCurrentProcessResult,
-  loadModuleHistory,
-  readProcessHistoryMetadata,
-  type BackendProcessHistoryMetadata,
-  type ProcessHistoryRecord,
-  type ProcessHistoryStatus,
-  type ProcessSummaryItem,
-} from '../../shared/process/processHistory'
-import { useProcessHistoryResultPageLink } from '../../shared/process/useProcessHistoryResultPageLink'
+import { type ProcessSummaryItem } from '../../shared/process/processHistory'
 import {
   buildExcelFileGroups,
   ExcelProcessPageShell,
   ExcelResultNotice,
   ExcelUploadSection,
+  useExcelProcessHistory,
   type ExcelFileField,
   type ExcelNoticeTone,
   type ExcelPageStat,
@@ -78,8 +68,6 @@ import {
   jesscaTcInvTemplateModuleName,
 } from './jesscaTcInvTemplateModel'
 
-type CurrentResultDownloadMetadata = ReturnType<typeof readProcessHistoryMetadata>
-
 const tcInvoiceFiles = ref<File[]>([])
 const processing = ref(false)
 const progress = ref(0)
@@ -87,21 +75,27 @@ const message = ref('')
 const success = ref(false)
 const resultFile = ref('')
 const summaryItems = ref<ProcessSummaryItem[]>([])
-const resultWarnings = ref<string[]>([])
-const downloadError = ref('')
-const currentResultDownload = ref<CurrentResultDownloadMetadata>({})
-const historyRecords = ref<ProcessHistoryRecord[]>(
-  loadModuleHistory(jesscaTcInvTemplateModuleId),
-)
 const messageTone = ref<ExcelNoticeTone>('info')
 const { text } = useAppLanguage()
 
 const {
+  downloadError,
+  historyWarnings: resultWarnings,
+  historyRecords,
   historyResultToolbarTitle,
   openHistoryResultPage,
-} = useProcessHistoryResultPageLink({
+  resetResultTracking,
+  downloadCurrentResult,
+  recordHistory,
+  clearHistory,
+} = useExcelProcessHistory({
   moduleId: jesscaTcInvTemplateModuleId,
+  moduleName: jesscaTcInvTemplateModuleName,
   processing,
+  legacyDownloadPath: (filename) => `/api/jessca/download/${encodeURIComponent(filename)}`,
+  fallbackFilename: 'tms_invoice.xlsx',
+  defaultSuccessMessage: '生成完成',
+  defaultErrorMessage: '生成失败',
 })
 
 const uploadFields = computed<ExcelFileField[]>(() => [
@@ -188,9 +182,7 @@ async function startProcess(): Promise<void> {
     messageTone.value = 'warning'
     message.value = '请先上传 1 个 TC INV PDF，再开始生成。'
     success.value = false
-    downloadError.value = ''
-    currentResultDownload.value = {}
-    resultWarnings.value = []
+    resetResultTracking()
     return
   }
 
@@ -200,12 +192,10 @@ async function startProcess(): Promise<void> {
   processing.value = true
   progress.value = 0
   message.value = ''
-  downloadError.value = ''
   success.value = false
   resultFile.value = ''
-  currentResultDownload.value = {}
   summaryItems.value = []
-  resultWarnings.value = []
+  resetResultTracking()
 
   try {
     const response = await processJesscaTcInvTemplate(
@@ -220,8 +210,16 @@ async function startProcess(): Promise<void> {
     messageTone.value = response.success ? 'success' : 'error'
     message.value = response.error ? `${response.message} - ${response.error}` : response.message
     summaryItems.value = buildJesscaTcInvTemplateSummary(response)
-    resultWarnings.value = response.warnings ?? []
-    recordHistory(response.success ? 'success' : 'error', startedAt, inputFiles, response)
+    recordHistory({
+      status: response.success ? 'success' : 'error',
+      startedAt,
+      inputFiles,
+      metadata: response,
+      visibleWarnings: response.warnings ?? [],
+      message: message.value,
+      outputFile: resultFile.value,
+      summary: summaryItems.value,
+    })
   } catch (error) {
     success.value = false
     messageTone.value = 'error'
@@ -233,26 +231,22 @@ async function startProcess(): Promise<void> {
         note: '可导出诊断包发给开发排查',
       },
     ]
-    recordHistory('error', startedAt, inputFiles)
+    recordHistory({
+      status: 'error',
+      startedAt,
+      inputFiles,
+      message: message.value,
+      outputFile: resultFile.value,
+      summary: summaryItems.value,
+    })
   } finally {
     processing.value = false
   }
 }
 
 async function downloadResult(): Promise<void> {
-  downloadError.value = ''
-
-  try {
-    await downloadCurrentProcessResult({
-      outputFile: resultFile.value,
-      resultDownloadPath: currentResultDownload.value.resultDownloadPath,
-      resultDownloadBackendTarget: currentResultDownload.value.resultDownloadBackendTarget,
-      resultFile: currentResultDownload.value.resultFile,
-      legacyDownloadPath: (filename) => `/api/jessca/download/${encodeURIComponent(filename)}`,
-      fallbackFilename: 'tms_invoice.xlsx',
-    })
-  } catch (error) {
-    downloadError.value = readErrorMessage(error, '下载结果失败，请稍后重试')
+  const downloaded = await downloadCurrentResult(resultFile.value)
+  if (!downloaded) {
     messageTone.value = 'error'
   }
 }
@@ -262,43 +256,11 @@ function resetForm(): void {
   processing.value = false
   progress.value = 0
   message.value = ''
-  downloadError.value = ''
   success.value = false
   resultFile.value = ''
-  currentResultDownload.value = {}
   summaryItems.value = []
-  resultWarnings.value = []
   messageTone.value = 'info'
-}
-
-function recordHistory(
-  status: ProcessHistoryStatus,
-  startedAt: number,
-  inputFiles: string[],
-  metadata: BackendProcessHistoryMetadata = {},
-): void {
-  const historyMetadata = readProcessHistoryMetadata(metadata)
-  currentResultDownload.value = historyMetadata
-  resultWarnings.value = [
-    ...resultWarnings.value,
-    ...(historyMetadata.historyWarnings ?? []),
-  ]
-  historyRecords.value = appendModuleHistory({
-    ...historyMetadata,
-    moduleId: jesscaTcInvTemplateModuleId,
-    moduleName: jesscaTcInvTemplateModuleName,
-    status,
-    durationMs: Date.now() - startedAt,
-    message: message.value || (status === 'success' ? '生成完成' : '生成失败'),
-    inputFiles,
-    outputFile: resultFile.value,
-    summary: summaryItems.value,
-  })
-}
-
-function clearHistory(): void {
-  clearModuleHistory(jesscaTcInvTemplateModuleId)
-  historyRecords.value = []
+  resetResultTracking()
 }
 </script>
 

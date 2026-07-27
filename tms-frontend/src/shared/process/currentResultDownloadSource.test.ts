@@ -11,6 +11,8 @@ const currentResultPages = [
   '../../pages/jane-bom-compare/JaneBomComparePage.vue',
   '../../pages/jane-bom-summary/JaneBomSummaryPage.vue',
   '../../pages/jane-outbound-compare/JaneOutboundComparePage.vue',
+  '../../pages/jessca-packing-goods-description-check/JesscaPackingGoodsDescriptionCheckPage.vue',
+  '../../pages/jessca-tc-inv-template/JesscaTcInvTemplatePage.vue',
   '../../pages/jessca/JesscaPage.vue',
   '../../pages/sophia-tina/SophiaTinaPage.vue',
   '../../pages/tms-finance-internal-reconciliation/TmsFinanceInternalReconciliationPage.vue',
@@ -20,9 +22,26 @@ function readPageSource(path: string): string {
   return readFileSync(new URL(path, import.meta.url), 'utf8')
 }
 
+function readSharedHistoryComposableSource(): string {
+  return readFileSync(
+    new URL('../ui/excel-process/useExcelProcessHistory.ts', import.meta.url),
+    'utf8',
+  )
+}
+
 describe('current result download source', () => {
   it.each(currentResultPages)('%s uses the shared current-result download helper', (path) => {
     const source = readPageSource(path)
+
+    if (source.includes('useExcelProcessHistory')) {
+      const sharedSource = readSharedHistoryComposableSource()
+
+      expect(source).toContain('downloadCurrentResult')
+      expect(sharedSource).toContain('downloadCurrentProcessResult')
+      expect(sharedSource).toContain('currentResultDownload')
+      expect(sharedSource).toContain('resultDownloadPath')
+      return
+    }
 
     expect(source).toContain('downloadCurrentProcessResult')
     expect(source).toContain('currentResultDownload')
