@@ -1,12 +1,12 @@
 {
-  "version": "1.0.0-beta.3.70",
+  "version": "1.0.0-beta.3.71",
   "date": "2026-07-27",
-  "noticeId": "2026-07-27-v1.0.0-beta.3.70",
-  "showPopup": true,
-  "added": [
-    "新增 SAP Proceed with Request Case 级处理"
+  "noticeId": "2026-07-27-v1.0.0-beta.3.71",
+  "showPopup": false,
+  "added": [],
+  "improved": [
+    "精简 Excel 处理模块并补充注释"
   ],
-  "improved": [],
   "fixed": [],
   "modules": [],
   "sections": []

@@ -240,6 +240,16 @@
     "description": "仅为 Auto Add 的 Chrome 上下文配置持久下载目录，下载文件直接使用网页提供的真实名称；其他自动化模块、浏览器保留策略和既有执行链路保持不变。"
   },
   {
+    "recordKey": "release-v1.0.0-beta.3.71",
+    "version": "1.0.0-beta.3.71",
+    "releaseDate": "2026-07-27",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.71",
+    "description": "Release v1.0.0-beta.3.71. Channel: beta.3. Commit: 2f286c48bf418275fd6004215f6cd44adcab290e. Release notes: 精简 Excel 处理模块并补充注释."
+  },
+  {
     "recordKey": "microsoft-v1.0.0-beta.3.71-ticket-owner-full-filtered-queue",
     "version": "1.0.0-beta.3.71",
     "releaseDate": "2026-07-15",
