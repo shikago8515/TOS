@@ -9,6 +9,10 @@ import {
   moduleDefinition as sapBtpLoginModule,
 } from "./modules/sap-btp-login/index.mjs";
 import {
+  normalizeSapBtpTaskWorkbookRows,
+  validateSapBtpCaseEntriesForTaskProfile,
+} from "./modules/sap-btp-login/workbook.mjs";
+import {
   createTicketOwnerStatisticsHandler,
   moduleDefinition as ticketOwnerStatisticsModule,
 } from "./modules/ticket-owner-statistics/index.mjs";
@@ -72,6 +76,7 @@ import {
 
 const PO_DECISION_READBACK_ATTEMPTS_PER_ROUND = 1;
 const PO_DECISION_READBACK_ROW_LEVELS = Object.freeze(["1", "2"]);
+const PROCEED_WITH_REQUEST_MAX_ATTEMPTS = 3;
 const TASK_CENTER_RESULT_ROW_SELECTORS = Object.freeze([
   "tr[role='row'][aria-level='1']",
   "[id*='inboxTable'] tr[role='row']",
@@ -805,15 +810,7 @@ function buildCredentialsPayload() {
 
 function extractFailedRowsForManualFollowUp(result, rows) {
   const uploadedRows = Array.isArray(rows) ? rows : [];
-  const completeUploadedRows = uploadedRows
-    .map((row, index) => ({
-      rowIndex: resolveSourceRowIndex(row, index),
-      caseNumber: String(row?.["Case Number"] ?? "").trim(),
-      po: normalizePoValue(row?.["PO"]),
-      decision: normalizeDecisionValue(row?.["Decision"]),
-      originalRow: row,
-    }))
-    .filter((entry) => entry.caseNumber && entry.po && entry.decision);
+  const uploadedCaseRows = normalizeSapBtpTaskWorkbookRows(uploadedRows);
 
   const resolvedMap = new Map();
   const failedRows = [];
@@ -832,7 +829,7 @@ function extractFailedRowsForManualFollowUp(result, rows) {
 
       resolvedMap.set(key, rowResult);
       if (!rowResult.ok) {
-        const sourceRow = completeUploadedRows.find((item) => item.rowIndex === key);
+        const sourceRow = uploadedCaseRows.find((item) => item.rowIndex === key);
         failedRows.push({
           rowIndex: key,
           caseNumber: sourceRow?.caseNumber ?? searchedCase?.caseNumber ?? "",
@@ -844,7 +841,7 @@ function extractFailedRowsForManualFollowUp(result, rows) {
     }
   }
 
-  for (const entry of completeUploadedRows) {
+  for (const entry of uploadedCaseRows) {
     if (resolvedMap.has(entry.rowIndex)) {
       continue;
     }
@@ -1813,18 +1810,11 @@ function detectLoginSuccess(pageState) {
 }
 
 async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async () => {}) {
-  const caseEntries = rows
-    .map((row, index) => ({
-      rowIndex: resolveSourceRowIndex(row, index),
-      caseNumber: String(row?.["Case Number"] ?? "").trim(),
-      po: normalizePoValue(row?.["PO"]),
-      decision: normalizeDecisionValue(row?.["Decision"]),
-    }))
-    .filter((entry) => entry.caseNumber && entry.po && entry.decision)
+  const caseEntries = normalizeSapBtpTaskWorkbookRows(rows)
     .sort(compareCaseEntryExecutionOrder);
 
   if (caseEntries.length === 0) {
-    throw new Error("No complete rows with 'Case Number', 'PO', and 'Decision' were found in the uploaded Excel data.");
+    throw new Error("No rows with 'Case Number' were found in the uploaded Excel data.");
   }
 
   const caseGroups = groupPoDecisionEntries(caseEntries);
@@ -1925,8 +1915,68 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
     );
     const handleRequestFeedbackFlow = taskProfile.interactionMode ===
       PO_DECISION_TASK_INTERACTION_MODES.HANDLE_REQUEST_FEEDBACK_PARENT_ROW;
+    const proceedWithRequestFlow = taskProfile.interactionMode ===
+      PO_DECISION_TASK_INTERACTION_MODES.PROCEED_WITH_REQUEST_CONFIRMATION;
+    const caseInputValidation = validateSapBtpCaseEntriesForTaskProfile(
+      orderedEntries,
+      taskProfile
+    );
+    let caseInputValidationError = "";
+    let proceedWithRequestResult = null;
 
-    if (handleRequestFeedbackFlow) {
+    if (!caseInputValidation.ok) {
+      caseInputValidationError = caseInputValidation.error;
+      const validationDetails = {
+        phase: "case-input-invalid",
+        caseNumber: group.caseNumber,
+        taskType: taskProfile.taskType,
+        interactionMode: taskProfile.interactionMode,
+        missingRows: caseInputValidation.missingRows,
+        progressCompletedCount: completedRowCount,
+        progressTotalCount: caseEntries.length,
+      };
+      rowResults.push(...orderedEntries.map((entry) => ({
+        rowIndex: entry.rowIndex,
+        po: entry.po,
+        decision: entry.decision,
+        taskType: taskProfile.taskType,
+        interactionMode: taskProfile.interactionMode,
+        targetColumn: taskProfile.columnRole,
+        ok: false,
+        selectionVerified: false,
+        skipped: true,
+        attemptCount: 0,
+        retryCount: 0,
+        error: caseInputValidationError,
+      })));
+      failedRowCount += orderedEntries.length;
+      await showRunBadge(
+        `Case ${group.caseNumber} 的 Excel 字段不完整，已跳过并继续下一个 Case`,
+        validationDetails
+      );
+      await showAutomationBadge(openInAppRun.appPage, {
+        title: "SAP BTP PO Decision 自动化",
+        message: `Case ${group.caseNumber} 的 Excel 字段不完整，已跳过`,
+        details: validationDetails,
+      }).catch(() => {});
+    } else if (proceedWithRequestFlow) {
+      proceedWithRequestResult = await processProceedWithRequestCase(
+        openInAppRun,
+        group.caseNumber,
+        orderedEntries,
+        options.navigationTimeoutMs,
+        {
+          showRunBadge,
+          completedRowCount,
+          totalRowCount: caseEntries.length,
+          taskProfile,
+        }
+      );
+      rowResults.push(...proceedWithRequestResult.rowResults);
+      viewportBatchResults.push(proceedWithRequestResult.actionResult);
+      completedRowCount += proceedWithRequestResult.completedCount;
+      failedRowCount += proceedWithRequestResult.failedCount;
+    } else if (handleRequestFeedbackFlow) {
       const handleRequestResult = await processHandleRequestFeedbackCase(
         page,
         openInAppRun,
@@ -2350,7 +2400,9 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
 
     let caseHasFailures = rowResults.some((rowResult) => !rowResult.ok);
     let caseFailureReason = caseHasFailures
-      ? runAbortReason || `Case Number ${group.caseNumber} has failed PO rows, so Save was skipped.`
+      ? caseInputValidationError ||
+        runAbortReason ||
+        `Case Number ${group.caseNumber} has failed PO rows, so Save was skipped.`
       : "";
     let saveResult = {
       clicked: false,
@@ -2369,7 +2421,77 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
     };
     const preSaveRepairRounds = [];
 
-    if (!caseHasFailures && rowResults.length > 0) {
+    if (proceedWithRequestFlow && !caseHasFailures && proceedWithRequestResult?.complete) {
+      try {
+        preSaveReadback = {
+          phase: "case-action-confirmed",
+          caseNumber: group.caseNumber,
+          complete: true,
+          skipped: true,
+          reason: "Proceed with Request finished after the final OK dialog was dismissed.",
+          entries: rowResults.map((rowResult) => ({
+            rowIndex: rowResult.rowIndex,
+            po: rowResult.po,
+            verified: rowResult.ok === true,
+            interactionMode: taskProfile.interactionMode,
+            actualUiValue: rowResult.selectedUiValue,
+          })),
+        };
+        saveResult = {
+          ...proceedWithRequestResult.completionResult,
+          clicked: true,
+          skipped: false,
+          verified: true,
+          preSaveReadbackVerified: true,
+        };
+        await persistPoDecisionCaseCheckpoint(checkpointContext, group, saveResult);
+        await showRunBadge(
+          index < caseGroups.length - 1
+            ? `Case ${group.caseNumber} 已完成 Proceed with Request，正在进入下一个 Case`
+            : `Case ${group.caseNumber} 已完成 Proceed with Request`,
+          {
+            phase: "case-complete",
+            caseNumber: group.caseNumber,
+            taskType: taskProfile.taskType,
+            interactionMode: taskProfile.interactionMode,
+            caseCompletedCount: rowResults.length,
+            caseTotalCount: rowResults.length,
+            caseNumberCompletedCount: index + 1,
+            caseNumberTotalCount: caseGroups.length,
+            completedCount: completedRowCount,
+            failedCount: failedRowCount,
+            totalCount: caseEntries.length,
+            progressCompletedCount: completedRowCount,
+            progressTotalCount: caseEntries.length,
+          }
+        );
+        await showAutomationBadge(openInAppRun.appPage, {
+          title: "SAP BTP PO Decision 自动化",
+          message: `Case ${group.caseNumber} 已完成 Proceed with Request`,
+          details: {
+            phase: "case-complete",
+            caseNumber: group.caseNumber,
+            taskType: taskProfile.taskType,
+            interactionMode: taskProfile.interactionMode,
+            completedCount: completedRowCount,
+            failedCount: failedRowCount,
+            totalCount: caseEntries.length,
+          },
+        }).catch(() => {});
+      } catch (error) {
+        caseHasFailures = true;
+        caseFailureReason = error.message ||
+          `Case ${group.caseNumber} Proceed with Request checkpoint failed.`;
+        saveResult = {
+          ...saveResult,
+          clicked: true,
+          verified: false,
+          error: caseFailureReason,
+        };
+      }
+    }
+
+    if (!proceedWithRequestFlow && !caseHasFailures && rowResults.length > 0) {
       try {
         for (
           let verificationRound = 1;
@@ -2445,7 +2567,7 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
       }
     }
 
-    if (!caseHasFailures && rowResults.length > 0) {
+    if (!proceedWithRequestFlow && !caseHasFailures && rowResults.length > 0) {
       await showAutomationBadge(openInAppRun.appPage, {
         title: "SAP BTP PO Decision 自动化",
         message: `Case ${group.caseNumber} 保存前已全部回读一致，正在 Save`,
@@ -4501,6 +4623,351 @@ async function processPoEntryWithRecovery(page, openInAppRun, caseNumber, entry,
   }
 
   throw lastError ?? new Error(`PO processing failed for ${entry.po}.`);
+}
+
+async function processProceedWithRequestCase(
+  openInAppRun,
+  caseNumber,
+  entries,
+  timeoutMs,
+  options = {}
+) {
+  const taskProfile = options.taskProfile || openInAppRun.taskProfile ||
+    resolvePoDecisionTaskProfile(openInAppRun.taskType);
+  const actionSteps = Array.isArray(taskProfile.actionSteps)
+    ? taskProfile.actionSteps
+    : [];
+  const showRunBadge = typeof options.showRunBadge === "function"
+    ? options.showRunBadge
+    : async () => {};
+  const normalizedEntries = Array.isArray(entries) ? entries : [];
+  const attemptErrors = [];
+
+  if (
+    taskProfile.interactionMode !==
+      PO_DECISION_TASK_INTERACTION_MODES.PROCEED_WITH_REQUEST_CONFIRMATION ||
+    actionSteps.length !== 3
+  ) {
+    const error = new Error(
+      `Task Type ${taskProfile.taskType || openInAppRun.taskType || "unknown"} ` +
+        "does not define the required Proceed with Request action sequence."
+    );
+    return buildProceedWithRequestCaseFailure(
+      openInAppRun,
+      caseNumber,
+      normalizedEntries,
+      taskProfile,
+      [error.message]
+    );
+  }
+
+  for (
+    let attempt = 1;
+    attempt <= PROCEED_WITH_REQUEST_MAX_ATTEMPTS;
+    attempt += 1
+  ) {
+    try {
+      const actionSequence = await executeProceedWithRequestActionSequence(
+        openInAppRun.appPage,
+        caseNumber,
+        taskProfile,
+        actionSteps,
+        timeoutMs,
+        {
+          attempt,
+          showRunBadge,
+          completedRowCount: Number(options.completedRowCount || 0),
+          totalRowCount: Number(options.totalRowCount || normalizedEntries.length),
+        }
+      );
+      const rowResults = normalizedEntries.map((entry) => ({
+        rowIndex: entry.rowIndex,
+        po: entry.po,
+        decision: entry.decision,
+        taskType: taskProfile.taskType,
+        interactionMode: taskProfile.interactionMode,
+        targetColumn: taskProfile.columnRole,
+        ok: true,
+        selectionVerified: true,
+        selectedDecision: "Proceed with Request",
+        selectedUiValue: "OK",
+        actualUiValue: "OK",
+        verificationMode: actionSequence.verificationMode,
+        attemptCount: attempt,
+        retryCount: Math.max(0, attempt - 1),
+      }));
+      return {
+        complete: true,
+        openInAppRun,
+        rowResults,
+        completedCount: rowResults.length,
+        failedCount: 0,
+        completionResult: {
+          clicked: true,
+          verified: true,
+          verificationMode: actionSequence.verificationMode,
+          actionSequence: actionSequence.completedSteps,
+          attemptCount: attempt,
+        },
+        actionResult: {
+          status: "complete",
+          taskType: taskProfile.taskType,
+          interactionMode: taskProfile.interactionMode,
+          targetColumn: taskProfile.columnRole,
+          parentExpansionRequired: false,
+          attemptCount: attempt,
+          maxAttempts: PROCEED_WITH_REQUEST_MAX_ATTEMPTS,
+          completedSteps: actionSequence.completedSteps,
+          finalDialogDismissed: true,
+          entries: rowResults.map((row) => ({
+            rowIndex: row.rowIndex,
+            po: row.po,
+            verified: true,
+          })),
+        },
+      };
+    } catch (error) {
+      const errorMessage = error.message || "Proceed with Request action failed.";
+      attemptErrors.push(errorMessage);
+      const retryScheduled = attempt < PROCEED_WITH_REQUEST_MAX_ATTEMPTS;
+      log("Proceed with Request action attempt failed.", {
+        caseNumber,
+        taskType: taskProfile.taskType,
+        attempt,
+        maxAttempts: PROCEED_WITH_REQUEST_MAX_ATTEMPTS,
+        retryScheduled,
+        error: errorMessage,
+      });
+      const retryMessage = retryScheduled
+        ? `Case ${caseNumber} 的 Proceed with Request 第 ${attempt} 次失败，将自动重试`
+        : `Case ${caseNumber} 的 Proceed with Request 已达到重试上限`;
+      const retryDetails = {
+        phase: retryScheduled
+          ? "proceed-with-request-retry-scheduled"
+          : "proceed-with-request-retry-exhausted",
+        caseNumber,
+        taskType: taskProfile.taskType,
+        interactionMode: taskProfile.interactionMode,
+        attempt,
+        maxAttempts: PROCEED_WITH_REQUEST_MAX_ATTEMPTS,
+        retryScheduled,
+        error: errorMessage,
+        progressCompletedCount: Number(options.completedRowCount || 0),
+        progressTotalCount: Number(options.totalRowCount || normalizedEntries.length),
+      };
+      await showRunBadge(retryMessage, retryDetails).catch(() => {});
+      await showAutomationBadge(openInAppRun.appPage, {
+        title: "SAP BTP PO Decision 自动化",
+        message: retryMessage,
+        details: retryDetails,
+      }).catch(() => {});
+      if (retryScheduled) {
+        await pageWait(openInAppRun.appPage, 800);
+      }
+    }
+  }
+
+  return buildProceedWithRequestCaseFailure(
+    openInAppRun,
+    caseNumber,
+    normalizedEntries,
+    taskProfile,
+    attemptErrors
+  );
+}
+
+async function executeProceedWithRequestActionSequence(
+  appPage,
+  caseNumber,
+  taskProfile,
+  actionSteps,
+  timeoutMs,
+  options = {}
+) {
+  const showRunBadge = typeof options.showRunBadge === "function"
+    ? options.showRunBadge
+    : async () => {};
+  const initialWaitMs = Math.max(
+    Number(actionSteps[0]?.waitTimeoutMs || 0),
+    Math.min(Math.max(Number(timeoutMs) || 0, 30000), 120000)
+  );
+  const visibleStep = await waitForVisibleTaskProfileActionStep(
+    appPage,
+    actionSteps,
+    initialWaitMs
+  );
+  const completedSteps = actionSteps
+    .slice(0, visibleStep.stepIndex)
+    .map((step) => ({
+      id: step.id,
+      text: step.text,
+      resumed: true,
+    }));
+
+  for (
+    let stepIndex = visibleStep.stepIndex;
+    stepIndex < actionSteps.length;
+    stepIndex += 1
+  ) {
+    const step = actionSteps[stepIndex];
+    const stepWaitMs = Math.max(
+      10000,
+      Math.min(Number(step.waitTimeoutMs || timeoutMs || 45000), 120000)
+    );
+    const match = stepIndex === visibleStep.stepIndex
+      ? visibleStep.match
+      : await waitForExactTaskProfileActionStep(appPage, step, stepWaitMs);
+    const message = step.progressMessage ||
+      `正在执行 ${taskProfile.taskType}：${step.text}`;
+    const progressDetails = {
+      phase: `proceed-with-request-${step.id}`,
+      caseNumber,
+      taskType: taskProfile.taskType,
+      interactionMode: taskProfile.interactionMode,
+      actionStep: step.id,
+      actionStepNumber: stepIndex + 1,
+      actionStepCount: actionSteps.length,
+      attempt: Number(options.attempt || 1),
+      maxAttempts: PROCEED_WITH_REQUEST_MAX_ATTEMPTS,
+      progressCompletedCount: Number(options.completedRowCount || 0),
+      progressTotalCount: Number(options.totalRowCount || 0),
+    };
+    await showRunBadge(message, progressDetails).catch(() => {});
+    await showAutomationBadge(appPage, {
+      title: "SAP BTP PO Decision 自动化",
+      message,
+      details: progressDetails,
+    });
+    await match.locator.click({ timeout: Math.min(stepWaitMs, 30000) });
+    completedSteps.push({
+      id: step.id,
+      text: step.text,
+      selector: match.selector,
+      targetUrl: readTargetUrl(match.target),
+    });
+
+    const nextStep = actionSteps[stepIndex + 1];
+    if (nextStep) {
+      await waitForExactTaskProfileActionStep(
+        appPage,
+        nextStep,
+        Math.max(10000, Math.min(Number(nextStep.waitTimeoutMs || timeoutMs), 120000))
+      );
+    } else {
+      await waitForTaskProfileActionStepHidden(appPage, step, 30000);
+    }
+  }
+
+  return {
+    completed: true,
+    completedSteps,
+    finalDialogDismissed: true,
+    verificationMode: "proceed-with-request-final-ok-dismissed",
+  };
+}
+
+async function waitForVisibleTaskProfileActionStep(appPage, actionSteps, timeoutMs) {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    if (isPageClosed(appPage)) {
+      throw new Error("Proceed with Request page was closed before the action completed.");
+    }
+    for (let index = actionSteps.length - 1; index >= 0; index -= 1) {
+      const step = actionSteps[index];
+      const match = await findExactVisibleTextTarget(
+        appPage,
+        step.selectors,
+        step.text
+      );
+      if (match) {
+        return { stepIndex: index, step, match };
+      }
+    }
+    await pageWait(appPage, 250);
+  }
+  throw new Error(
+    `Timed out waiting for Proceed with Request action steps: ` +
+      `${actionSteps.map((step) => step.text).join(" -> ")}.`
+  );
+}
+
+async function waitForExactTaskProfileActionStep(appPage, step, timeoutMs) {
+  const result = await waitForVisibleTaskProfileActionStep(
+    appPage,
+    [step],
+    timeoutMs
+  );
+  return result.match;
+}
+
+async function waitForTaskProfileActionStepHidden(appPage, step, timeoutMs) {
+  await waitFor(async () => {
+    if (isPageClosed(appPage)) {
+      return true;
+    }
+    return !(await findExactVisibleTextTarget(
+      appPage,
+      step.selectors,
+      step.text
+    ));
+  }, timeoutMs, 250);
+}
+
+function buildProceedWithRequestCaseFailure(
+  openInAppRun,
+  caseNumber,
+  entries,
+  taskProfile,
+  attemptErrors
+) {
+  const errorMessage =
+    attemptErrors[attemptErrors.length - 1] ||
+    `Case ${caseNumber} Proceed with Request failed.`;
+  const rowResults = entries.map((entry) => ({
+    rowIndex: entry.rowIndex,
+    po: entry.po,
+    decision: entry.decision,
+    taskType: taskProfile.taskType,
+    interactionMode: taskProfile.interactionMode,
+    targetColumn: taskProfile.columnRole,
+    ok: false,
+    selectionVerified: false,
+    attemptCount: attemptErrors.length,
+    retryCount: Math.max(0, attemptErrors.length - 1),
+    error:
+      `${errorMessage} Automatic retry limit: ` +
+      `${PROCEED_WITH_REQUEST_MAX_ATTEMPTS} attempts.`,
+  }));
+  return {
+    complete: false,
+    openInAppRun,
+    rowResults,
+    completedCount: 0,
+    failedCount: rowResults.length,
+    completionResult: {
+      clicked: false,
+      verified: false,
+      verificationMode: "proceed-with-request-not-confirmed",
+      attemptCount: attemptErrors.length,
+      errors: [...attemptErrors],
+    },
+    actionResult: {
+      status: "retry-exhausted",
+      taskType: taskProfile.taskType,
+      interactionMode: taskProfile.interactionMode,
+      targetColumn: taskProfile.columnRole,
+      parentExpansionRequired: false,
+      attemptCount: attemptErrors.length,
+      maxAttempts: PROCEED_WITH_REQUEST_MAX_ATTEMPTS,
+      errors: [...attemptErrors],
+      entries: rowResults.map((row) => ({
+        rowIndex: row.rowIndex,
+        po: row.po,
+        verified: false,
+        error: row.error,
+      })),
+    },
+  };
 }
 
 async function processHandleRequestFeedbackCase(

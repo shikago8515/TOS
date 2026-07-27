@@ -11,8 +11,8 @@ The directory name and app ID `microsoft-login-n8n-demo` are retained only for c
 1. Open `/#/web-automation/scenarios/microsoft-login-n8n` in TOS.
 2. Select an `.xlsx` or `.xls` workbook and start local direct execution.
 3. The frontend converts the workbook to base64 and posts it to the launcher proxy route ending in `/api/run-login-file`.
-4. The executor validates the request token, parses the workbook with `xlsx`, and reads `Case Number`, `PO`, and `Decision`.
-5. Playwright opens a visible Edge/Chromium window, completes Microsoft login, opens SAP BTP Task Center, and applies the PO decisions.
+4. The executor validates the request token, parses the workbook with `xlsx`, and always reads `Case Number`. `Proceed with Request` tasks may contain only `Case Number` or `Case Number` plus `PO`; other task types still require both `PO` and `Decision`.
+5. Playwright opens a visible Google Chrome window, completes Microsoft login, opens SAP BTP Task Center, and applies the Task Type-specific action.
 6. The executor returns JSON and persists run artifacts and failed-row workbooks.
 
 ## Endpoints

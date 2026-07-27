@@ -18,8 +18,8 @@ Boundary:
 
 Expected workbook:
 
-- `Case Number`
-- `PO`
-- `Decision`
+- `Case Number` is always required.
+- `Proceed with Request` may use only `Case Number`, or `Case Number` plus an optional `PO`.
+- Other Task Types keep the existing `Case Number` + `PO` + `Decision` contract.
 
 The legacy n8n row endpoint, `POST /api/run-login`, remains in `server.mjs` for compatibility.

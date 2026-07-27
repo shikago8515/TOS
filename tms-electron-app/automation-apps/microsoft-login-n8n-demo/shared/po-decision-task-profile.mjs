@@ -1,9 +1,64 @@
 export const HANDLE_REQUEST_TASK_TYPE = "Handle Request";
+export const PROCEED_WITH_REQUEST_TASK_TYPE = "Proceed with Request";
 
 export const PO_DECISION_TASK_INTERACTION_MODES = Object.freeze({
   DECISION_CHILD_ROW: "decision-child-row",
   HANDLE_REQUEST_FEEDBACK_PARENT_ROW: "handle-request-feedback-parent-row",
+  PROCEED_WITH_REQUEST_CONFIRMATION: "proceed-with-request-confirmation",
 });
+
+const PROCEED_WITH_REQUEST_ACTION_STEPS = Object.freeze([
+  Object.freeze({
+    id: "open-confirmation",
+    text: "Proceed With Request",
+    progressMessage: "正在点击 Proceed With Request",
+    waitTimeoutMs: 60000,
+    selectors: Object.freeze([
+      '[id="__button16-content"]',
+      '[id="__button16-inner"]',
+      '[id="__button16"]',
+      "span.sapMBtnContent:has(> bdi)",
+      "span.sapMBtnInner:has(bdi)",
+      "button:has(bdi)",
+      "[role='button']:has(bdi)",
+    ]),
+  }),
+  Object.freeze({
+    id: "confirm-request",
+    text: "Proceed with Request",
+    progressMessage: "正在确认 Proceed with Request",
+    waitTimeoutMs: 60000,
+    selectors: Object.freeze([
+      '[id="__component1---ObjectPage--dialogButtonSubmit-content"]',
+      '[id="__component1---ObjectPage--dialogButtonSubmit-inner"]',
+      '[id="__component1---ObjectPage--dialogButtonSubmit"]',
+      '[id$="--dialogButtonSubmit-content"]',
+      '[id$="--dialogButtonSubmit-inner"]',
+      '[id$="--dialogButtonSubmit"]',
+      ".sapMDialog span.sapMBtnContent:has(> bdi)",
+      ".sapMDialog span.sapMBtnInner:has(bdi)",
+      ".sapMDialog button:has(bdi)",
+      ".sapMDialog [role='button']:has(bdi)",
+    ]),
+  }),
+  Object.freeze({
+    id: "acknowledge-completion",
+    text: "OK",
+    progressMessage: "请求正在提交，等待完成提示",
+    waitTimeoutMs: 120000,
+    selectors: Object.freeze([
+      '[id="__mbox-btn-0-content"]',
+      '[id="__mbox-btn-0-inner"]',
+      '[id="__mbox-btn-0"]',
+      '[id^="__mbox-btn-"][id$="-content"]',
+      '[id^="__mbox-btn-"][id$="-inner"]',
+      ".sapMDialog span.sapMBtnContent:has(> bdi)",
+      ".sapMDialog span.sapMBtnInner:has(bdi)",
+      ".sapMDialog button:has(bdi)",
+      ".sapMDialog [role='button']:has(bdi)",
+    ]),
+  }),
+]);
 
 export function normalizeTaskCenterTaskType(value) {
   return String(value ?? "").replace(/\s+/g, " ").trim();
@@ -45,6 +100,8 @@ export function resolvePoDecisionTaskProfile(taskType) {
   const normalizedTaskType = normalizeTaskCenterTaskType(taskType);
   const isHandleRequest = normalizedTaskType.toLowerCase() ===
     HANDLE_REQUEST_TASK_TYPE.toLowerCase();
+  const isProceedWithRequest = normalizedTaskType.toLowerCase() ===
+    PROCEED_WITH_REQUEST_TASK_TYPE.toLowerCase();
 
   if (isHandleRequest) {
     return {
@@ -56,6 +113,20 @@ export function resolvePoDecisionTaskProfile(taskType) {
       rowLevel: "1",
       requiresParentExpansion: false,
       availableOptions: ["Reject", "Resolved"],
+    };
+  }
+
+  if (isProceedWithRequest) {
+    return {
+      taskType: PROCEED_WITH_REQUEST_TASK_TYPE,
+      interactionMode:
+        PO_DECISION_TASK_INTERACTION_MODES.PROCEED_WITH_REQUEST_CONFIRMATION,
+      columnRole: "Case Action",
+      columnIdHint: "dialogButtonSubmit",
+      rowLevel: "",
+      requiresParentExpansion: false,
+      availableOptions: ["Proceed With Request", "Proceed with Request", "OK"],
+      actionSteps: PROCEED_WITH_REQUEST_ACTION_STEPS,
     };
   }
 
