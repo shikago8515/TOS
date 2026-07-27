@@ -47,6 +47,10 @@ const commandGroups = {
       '--test',
       'scripts/engineering/run-changed-checks.test.mjs',
     ]),
+    command('run-checks-test', '.', process.execPath, [
+      '--test',
+      'scripts/engineering/run-checks.test.mjs',
+    ]),
     command('restart-local-backend-test', '.', process.execPath, [
       '--test',
       'scripts/engineering/restart-local-backend.test.mjs',
@@ -80,11 +84,11 @@ const commandGroups = {
     command('frontend:test', 'tms-frontend', npmCommand.executable, [...npmCommand.args, 'run', 'test'], npmCommand.shell),
   ],
   backendFull: [
-    command('backend:unittest', 'tms-backend', pythonBin, ['-m', 'unittest', 'discover', 'tests/', '-v']),
+    command('backend:unittest', 'tms-backend', pythonBin, ['-m', 'unittest', 'discover', '-s', 'tests', '-t', '.', '-v']),
     command('backend:compileall', 'tms-backend', pythonBin, ['-m', 'compileall', '.']),
   ],
   backendQuick: [
-    command('backend:unittest', 'tms-backend', pythonBin, ['-m', 'unittest', 'discover', 'tests/', '-v']),
+    command('backend:unittest', 'tms-backend', pythonBin, ['-m', 'unittest', 'discover', '-s', 'tests', '-t', '.', '-v']),
   ],
   electron: [
     command('electron:scripts-test', 'tms-electron-app', process.execPath, [

@@ -473,6 +473,54 @@ class TmsFinanceWorkSalesModuleTests(unittest.TestCase):
             finally:
                 output_wb.close()
 
+    def test_reads_bulk_sales_from_candidate_sheet_and_header_row(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bulk_path = os.path.join(tmpdir, "bulk sales.xlsx")
+            turnover_path = os.path.join(tmpdir, "turnover.xlsx")
+            self._create_bulk_sales_workbook(bulk_path, _bulk_rows())
+            self._create_empty_turnover_template(turnover_path)
+
+            workbook = openpyxl.load_workbook(bulk_path)
+            workbook["Sheet1"].title = "BULK DATA"
+            data_ws = workbook["BULK DATA"]
+            data_ws.insert_rows(1, 39)
+            cover = workbook.create_sheet("Cover", 0)
+            cover.append(["STYLE NUMBER"])
+            workbook.active = 0
+            workbook.save(bulk_path)
+
+            result = self.module.process_files(
+                bulk_sales_path=bulk_path,
+                turnover_path=turnover_path,
+                output_dir=tmpdir,
+            )
+
+            self.assertTrue(result["success"])
+            self.assertEqual(result["source_row_count"], 8)
+
+    def test_missing_bulk_sales_columns_reports_file_and_sheet(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            bulk_path = os.path.join(tmpdir, "bad bulk.xlsx")
+            turnover_path = os.path.join(tmpdir, "turnover.xlsx")
+            workbook = openpyxl.Workbook()
+            ws = workbook.active
+            ws.title = "BULK DATA"
+            ws.append(["STYLE NUMBER", "SHIP QTY"])
+            workbook.save(bulk_path)
+            self._create_empty_turnover_template(turnover_path)
+
+            with self.assertRaises(ValueError) as ctx:
+                self.module.process_files(
+                    bulk_sales_path=bulk_path,
+                    turnover_path=turnover_path,
+                    output_dir=tmpdir,
+                )
+
+            message = str(ctx.exception)
+            self.assertIn("bad bulk.xlsx", message)
+            self.assertIn("BULK DATA", message)
+            self.assertIn("SALES INVOICE NUMBER", message)
+
     def test_replaces_existing_turnover_details_instead_of_appending(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             bulk_path = os.path.join(tmpdir, "bulk sales.xlsx")

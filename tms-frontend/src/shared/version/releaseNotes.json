@@ -1,20 +1,12 @@
 {
-  "version": "1.0.0-beta.3.67",
-  "date": "2026-07-23",
-  "noticeId": "2026-07-23-v1.0.0-beta.3.67-sample-pdf-review",
+  "version": "1.0.0-beta.3.69",
+  "date": "2026-07-24",
+  "noticeId": "2026-07-24-v1.0.0-beta.3.69",
   "showPopup": false,
-  "added": [
-    "Dispatch 自动化支持按 Excel PO 查询单据，并依次执行 Preview、Validate 和 Approve，输出操作结果 Excel。",
-    "样品自动化新增独立 VENT 基线页面与执行器，支持一次追加或拖入最多 100 份 Shipping Order PDF；按每份 PDF 中非空箱数行划分批次，Change Equipment ID 从 1111 连续递增。"
-  ],
-  "improved": [
-    "移除 Dispatch 模块的 PDF 下载和本机保存目录设置，上传源文件与结果文件统一归档到 MinIO 供用户下载。",
-    "样品自动化在确认弹窗中按批次填写 PODD DATE 和 inv number，校验通过后按 VENT 模板生成 change equipment ID、PO NUMBER、cartons、PODD DATE、inv number 五列 Excel；Purchase Order 与 No. of Carton 会分别映射为 PO NUMBER 与 cartons，模板缺失的 QTY 不生成。Excel 使用日期加模块名命名，同日重复时依次追加 -1、-2，并将同一份文件同时用于 MinIO 存档与本机执行。"
-  ],
+  "added": [],
+  "improved": [],
   "fixed": [
-    "规范化 Jessca 发票号匹配",
-    "修复 PDF 多选后只保留一份、文件列表超出屏幕以及确认弹窗关闭后批次草稿丢失的问题。",
-    "修复从服务器网页使用样品 PDF 识别时错误请求用户电脑 127.0.0.1、导致 CORS 拦截的问题；/tos 网页现在统一使用同源后端，Electron 和本地开发环境保持原路由。"
+    "修复 Eric Destination Extract PODD 输出"
   ],
   "modules": [],
   "sections": []

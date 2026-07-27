@@ -283,9 +283,14 @@ FastAPI 在 `tms-backend/main.py:109-132` 统一挂载路由；`/` 与 `/health`
 - 归档故障不会推翻已经成功的业务计算，只返回 archive warning。
 - 该体系与浏览器自动化的 Runs/Files/Batches 分开。
 
-关键源码：`tms-backend/utils/excel_upload_backup.py`、`tms-backend/utils/excel_result_history.py:83-375`、`tms-backend/api/process_history_api.py`。
+### 8.3 Excel 表头定位与诊断
 
-### 8.3 模板来源
+- 固定业务模板的后端解析优先使用统一表头检测能力，支持跨候选 Sheet 扫描，并规范化首尾空白、换行、NBSP、多空格和大小写。
+- 表头或 Sheet 定位失败时，错误诊断应包含文件名、候选 Sheet 信息和缺失字段；用户显式选择 Sheet/表头/字段映射的通用工具只增强诊断，不自动改选其他 Sheet。
+
+关键源码：`tms-backend/utils/excel_upload_backup.py`、`tms-backend/utils/excel_result_history.py:83-375`、`tms-backend/utils/excel_header_detection.py`、`tms-backend/api/process_history_api.py`。
+
+### 8.4 模板来源
 
 项目同时存在三类模板源：
 

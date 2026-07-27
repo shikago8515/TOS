@@ -64,7 +64,7 @@ YTIC_DESTINATION_HEADERS = [
     "TMS OFFICE",
     "DISTRIBUTOR DIVISION",
     "*CUSTOMER DELIVERY DATE",
-    "DELIVERY DATE",
+    "PODD",
     "DATE MARGIN",
     "*SHIP MODE",
     "SHIP MODE",
@@ -1276,7 +1276,9 @@ class EricModule:
         header_index = self.index_headers(destination_headers)
         po_index = header_index.get("CUSTOMER PO NUMBER")
         customer_date_index = header_index.get("*CUSTOMER DELIVERY DATE")
-        delivery_date_index = header_index.get("DELIVERY DATE")
+        podd_index = header_index.get("PODD")
+        if podd_index is None:
+            podd_index = header_index.get("DELIVERY DATE")
         date_margin_index = header_index.get("DATE MARGIN")
         destination_count_index = header_index.get("DESTINATION COUNT")
         podd_by_po = self.build_final_podd_by_po(final_data)
@@ -1284,27 +1286,27 @@ class EricModule:
         destination_rows: List[List[Any]] = []
         for row_index, row in enumerate(ytic_data["destination_rows"], start=2):
             export_row = list(row)
-            if delivery_date_index is not None:
-                while len(export_row) <= delivery_date_index:
+            if podd_index is not None:
+                while len(export_row) <= podd_index:
                     export_row.append(None)
                 po_key = (
                     self.normalize_po_key(self.row_value(export_row, po_index))
                     if po_index is not None
                     else ""
                 )
-                export_row[delivery_date_index] = podd_by_po.get(po_key)
+                export_row[podd_index] = podd_by_po.get(po_key)
             if (
                 customer_date_index is not None
-                and delivery_date_index is not None
+                and podd_index is not None
                 and date_margin_index is not None
             ):
                 while len(export_row) <= date_margin_index:
                     export_row.append(None)
                 customer_date_cell = f"{get_column_letter(customer_date_index + 1)}{row_index}"
-                delivery_date_cell = f"{get_column_letter(delivery_date_index + 1)}{row_index}"
+                podd_cell = f"{get_column_letter(podd_index + 1)}{row_index}"
                 export_row[date_margin_index] = (
-                    f'=IF(OR({customer_date_cell}="",{delivery_date_cell}=""),"",'
-                    f"{customer_date_cell}-{delivery_date_cell})"
+                    f'=IF(OR({customer_date_cell}="",{podd_cell}=""),"",'
+                    f"{customer_date_cell}-{podd_cell})"
                 )
             if destination_count_index is not None:
                 while len(export_row) <= destination_count_index:

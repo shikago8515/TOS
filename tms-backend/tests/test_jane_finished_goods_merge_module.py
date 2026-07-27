@@ -307,6 +307,26 @@ class JaneFinishedGoodsMergeModuleTests(unittest.TestCase):
             issue_keys = {(row[0], row[2]) for row in error_rows[1:]}
             self.assertIn(("WN-2", "1001"), issue_keys)
 
+    def test_missing_detail_header_reports_file_sheet_and_current_headers(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            original_path = self._save_workbook(self._build_original_workbook(), folder, "original.xlsx")
+            new_order_wb = self._build_new_order_workbook()
+            detail = new_order_wb["WN-1"]
+            each_po_col = self._find_header_column(detail, "EACH PO\nTOTAL QTY")
+            detail.cell(row=1, column=each_po_col, value="BAD TOTAL HEADER")
+            new_order_path = self._save_workbook(new_order_wb, folder, "new-order.xlsx")
+
+            result = self.module.process_reports(
+                original_path=original_path,
+                new_order_path=new_order_path,
+                output_dir=folder,
+            )
+
+        self.assertFalse(result["success"])
+        self.assertIn("new-order.xlsx / WN-1", result["message"])
+        self.assertIn("EACH PO TOTAL QTY", result["message"])
+        self.assertIn("当前第1行列", result["message"])
+
     def test_legacy_original_preserves_summary_and_hides_helper_columns(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             original_wb = openpyxl.Workbook()

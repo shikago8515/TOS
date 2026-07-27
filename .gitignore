@@ -26,6 +26,7 @@ tms-electron-app/external-apps/**/*
 !tms-electron-app/external-apps/*/README.md
 tms-backend/build/
 tms-backend/backend-data-test/
+tms-backend/.test-object-storage/
 
 # Runtime data
 uploads/

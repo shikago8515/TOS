@@ -1068,6 +1068,30 @@ class JesscaModule:
         text = re.sub(r"\s+", " ", text)
         return text
 
+    @staticmethod
+    def _read_reference_dataframe(ref_path: str) -> pd.DataFrame:
+        with pd.ExcelFile(ref_path) as excel_file:
+            sheet_name = excel_file.sheet_names[0] if excel_file.sheet_names else "Sheet1"
+            ref_df = pd.read_excel(excel_file, sheet_name=sheet_name)
+        ref_df.attrs["source_file"] = os.path.basename(ref_path)
+        ref_df.attrs["sheet_name"] = sheet_name
+        return ref_df
+
+    @staticmethod
+    def _reference_dataframe_location(ref_df: pd.DataFrame) -> str:
+        source_file = ref_df.attrs.get("source_file")
+        sheet_name = ref_df.attrs.get("sheet_name")
+        if source_file and sheet_name:
+            return f"{source_file} / {sheet_name}: "
+        return ""
+
+    @staticmethod
+    def _reference_column_preview(ref_df: pd.DataFrame, limit: int = 20) -> str:
+        columns = [str(column) for column in ref_df.columns]
+        preview = columns[:limit]
+        suffix = f" ... 共 {len(columns)} 列" if len(columns) > limit else ""
+        return ", ".join(preview) + suffix if preview else "无"
+
     @classmethod
     def _resolve_reference_columns(cls, ref_df: pd.DataFrame) -> Dict[str, Any]:
         # 参考表来自手工维护模板，大小写和空格不稳定，必须先归一化再定位关键列。
@@ -1092,10 +1116,11 @@ class JesscaModule:
         missing_fields = [field for field in ("article", "style", "price") if field not in resolved]
         if missing_fields:
             raise ValueError(
-                "参考表缺少必要列："
+                cls._reference_dataframe_location(ref_df)
+                + "参考表缺少必要列："
                 + ", ".join(missing_fields)
                 + "；当前列："
-                + ", ".join(str(column) for column in ref_df.columns)
+                + cls._reference_column_preview(ref_df)
             )
 
         return resolved
@@ -4076,7 +4101,7 @@ class JesscaModule:
 
             # 读取参考表
             log("\n📖 正在读取参考表...")
-            ref_df = pd.read_excel(ref_path)
+            ref_df = self._read_reference_dataframe(ref_path)
             log(f"✅ 参考表读取完成，共 {len(ref_df)} 行数据")
 
             all_invoice_data: Dict[Tuple[str, str], Dict[str, float]] = {}

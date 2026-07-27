@@ -1,5 +1,105 @@
 [
   {
+    "recordKey": "sample-automation-v1.0.0-beta.4.16-vent-template-workbook",
+    "version": "1.0.0-beta.4.16",
+    "releaseDate": "2026-07-23",
+    "category": "improved",
+    "pageName": "样品自动化",
+    "pagePath": "/web-automation/scenarios/dispatch-automation",
+    "title": "PDF 汇总 Excel 对齐 VENT 模板字段与样式",
+    "description": "PDF 识别后的 Purchase Order 与 No. of Carton 分别映射为 PO NUMBER 与 cartons，最终按 change equipment ID、PO NUMBER、cartons、PODD DATE、inv number 顺序生成五列 Excel；模板缺失的 QTY 不生成。表头、字体、颜色、边框、列宽、行高和日期格式与参考 VENT 模板一致，PO 前导零保持不变。文件按 YYYY-MM-DD-样品自动化.xlsx 命名，同日重复时依次追加 -1、-2；MinIO 存档与本机执行使用同一份确认文件。"
+  },
+  {
+    "recordKey": "sample-automation-v1.0.0-beta.4.15-five-column-pdf-review",
+    "version": "1.0.0-beta.4.15",
+    "releaseDate": "2026-07-23",
+    "category": "improved",
+    "pageName": "样品自动化",
+    "pagePath": "/web-automation/scenarios/dispatch-automation",
+    "title": "多 PDF 识别改为按批次确认并生成五列 Excel",
+    "description": "支持重复选择或拖入最多 100 份 Shipping Order PDF，并以真实后端阶段显示识别进度。每份 PDF 内非空 No. of Carton 行开始新批次，Change Equipment ID 从 1111 连续递增；用户按批次只需填写一次 PODD DATE 和 inv number，校验通过后生成并归档 Purchase Order、Change Equipment ID、No. of Carton、PODD DATE、inv number 五列 Excel，再交给样品独立执行链路。服务器网页下的本机目标会解析为同源 /tos/desktop-api，避免请求用户电脑 127.0.0.1 被 CORS 拦截；Electron 与本地开发仍使用本机后端。"
+  },
+  {
+    "recordKey": "sample-automation-v1.0.0-beta.4.14-independent-vent-pdf-flow",
+    "version": "1.0.0-beta.4.14",
+    "releaseDate": "2026-07-23",
+    "category": "added",
+    "pageName": "样品自动化",
+    "pagePath": "/web-automation/scenarios/dispatch-automation",
+    "title": "样品自动化建立独立 VENT 基线与 PDF 汇总流程",
+    "description": "样品自动化改为独立前端页面和独立执行器业务目录，不再复用旧 Dispatch 页面。用户可直接上传 Excel，或批量上传 Shipping Order PDF，识别 Purchase Order、Change Equipment ID 和 No. of Carton 后人工确认，再执行 Shipping；源 PDF、确认后 Excel、批次进度和断点状态统一归档到样品自动化专用 MinIO 存储边界。"
+  },
+  {
+    "recordKey": "dispatch-v1.0.0-beta.4.14-approval-workflow",
+    "version": "1.0.0-beta.4.14",
+    "releaseDate": "2026-07-22",
+    "category": "improved",
+    "pageName": "Dispatch 自动化",
+    "pagePath": "/web-automation/scenarios/packing-list-dispatch-automation",
+    "title": "Dispatch 批量审批改为 Preview、Validate 和 Approve",
+    "description": "上传 Excel 后按 PO 进入 Dispatches 搜索单据；找到记录后不修改内容，直接进入 Preview 并依次点击 Validate、Approve，未搜到时保留空白并继续下一项。模块已彻底移除 PDF 下载和本机保存目录能力，源 Excel、结果 Excel 与运行结果统一归档到 MinIO，用户可从批次记录下载。"
+  },
+  {
+    "recordKey": "shipping-v1.0.0-beta.4.14-packing-list-home-retry",
+    "version": "1.0.0-beta.4.14",
+    "releaseDate": "2026-07-22",
+    "category": "fixed",
+    "pageName": "Packing List 下载",
+    "pagePath": "/web-automation/scenarios/packing-list-auto-download",
+    "title": "箱单首页加载增加短重试与可续传错误提示",
+    "description": "打开 Infor Nexus 首页时单次等待调整为 12 秒并最多内部重试两次；若路由已经成功提交则立即继续，避免仅因 DOMContentLoaded 延迟而整批失败。重试耗尽后保存断点并保留未执行箱单，弹窗过滤 Playwright 终端控制符和 Call log，改为明确中文原因。"
+  },
+  {
+    "recordKey": "shipping-v1.0.0-beta.4.13-create-shipment-summary-recovery",
+    "version": "1.0.0-beta.4.13",
+    "releaseDate": "2026-07-22",
+    "category": "fixed",
+    "pageName": "Shipping 自动化",
+    "pagePath": "/web-automation/scenarios/shipping-automation",
+    "title": "Create Shipment 与 Summary 页面恢复链路增强",
+    "description": "Create Shipment 完成后等待真实 Summary 表单并重试识别 Issue Date；单个阶段异常时保留已完成步骤继续处理 Invoice、Preview 和 PDF。兼容 Infor Nexus 504 页面恢复、必填字段回读修复，以及 Preview PDF 登录态请求优先下载，降低页面短暂卡顿造成的整单失败。"
+  },
+  {
+    "recordKey": "xo-tc-inv-v1.0.0-beta.4.12-multi-charge-readback",
+    "version": "1.0.0-beta.4.12",
+    "releaseDate": "2026-07-22",
+    "category": "fixed",
+    "pageName": "XO-Trade Card INV amount",
+    "pagePath": "/web-automation/scenarios/xo-tc-inv-automation",
+    "title": "XO TC INV 多费用聚合与逐项回显校验",
+    "description": "同一发票的 ZADD、ZDOC、ZEQS 费用分别聚合并逐项写入，Preview 前必须确认每个请求费用的类别、原因和金额均已真实回显；存在非空且不支持的费用时在浏览器执行前明确失败，防止遗漏费用却误报成功。"
+  },
+  {
+    "recordKey": "microsoft-v1.0.0-beta.4.10-ticket-owner-complete-batch",
+    "version": "1.0.0-beta.4.10",
+    "releaseDate": "2026-07-22",
+    "category": "improved",
+    "pageName": "Ticket 归属统计",
+    "pagePath": "/web-automation/scenarios/ticket-owner-statistics",
+    "title": "Ticket 归属统计统一采集 D、F、G 类型任务",
+    "description": "Task Center 将 Handle Request、Proceed with Request 和 Update System 与原有任务合并为同一请求批次，补齐分页、任务类型和字段映射；关闭页面或会话失效时执行有界恢复，结果不完整时拒绝导出，避免遗漏任务仍生成成功文件。"
+  },
+  {
+    "recordKey": "microsoft-v1.0.0-beta.4.9-handle-request-feedback",
+    "version": "1.0.0-beta.4.9",
+    "releaseDate": "2026-07-20",
+    "category": "fixed",
+    "pageName": "Microsoft Login / SAP BTP",
+    "pagePath": "/web-automation/scenarios/microsoft-login-n8n",
+    "title": "Handle Request 按任务类型操作 Feedback",
+    "description": "进入子页面前先从精确匹配的 Case 结果行读取 Task Type。Handle Request 任务不展开 PO 父行，而是在 aria-level=1 的真实 PO 行按 PO 精确匹配 Feedback 下拉框：Excel 的 Accept、Resolve、Resolved 对应页面 Resolved，Reject 对应 Reject；下拉选项采用忽略大小写的精确匹配并保留页面真实回显值。失败项执行有界重试，保存前逐项回读；其他 Task Type 继续原有的展开子行并修改 Decision 流程。"
+  },
+  {
+    "recordKey": "microsoft-v1.0.0-beta.4.8-case-search-open-in-app",
+    "version": "1.0.0-beta.4.8",
+    "releaseDate": "2026-07-20",
+    "category": "fixed",
+    "pageName": "Microsoft Login / SAP BTP",
+    "pagePath": "/web-automation/scenarios/microsoft-login-n8n",
+    "title": "Case 搜索与 Open in App 精确绑定修复",
+    "description": "修复 Task Center 搜索无结果时仍继续点击页面通用 Open Menu，最终误报 Open in App 不可见的问题。现在每次搜索都必须在真实结果行中精确匹配 Case Number；未匹配时自动执行最多三次有界重试，并在最后一轮重新应用 Task Type。匹配成功后严格保留原流程：悬停该 Case 结果行，点击行内 responseOptionsButtonMenu，再点击精确的 Open in App／在应用中打开进入子页面；禁止点击 Case 行本身，因此不会误开右侧详情栏，也不再使用页面级通用菜单兜底。若任务不存在或当前账号无权打开，会给出明确原因并保存紧凑诊断元素图。"
+  },
+  {
     "recordKey": "tc-inv-v1.0.0-beta.4.7-classic-view-charge-integrity",
     "version": "1.0.0-beta.4.7",
     "releaseDate": "2026-07-20",
@@ -68,6 +168,16 @@
     "pagePath": "/settings",
     "title": "Windows 热更新包改用稳定源码直归档",
     "description": "自动化模块打包不再调用 PowerShell Compress-Archive，也不再先复制数千个依赖文件到暂存目录；Windows 改用系统 tar.exe 从稳定源码树直接生成标准 ZIP，保留运行产物与本机敏感文件排除规则，并对短暂文件锁执行有上限重试。新增回归测试，防止后续恢复到会被安全策略终止或因文件锁卡住的旧链路。"
+  },
+  {
+    "recordKey": "helper-v1.0.0-beta.4.1-sample-pdf-batch-review",
+    "version": "1.0.0-beta.4.1",
+    "releaseDate": "2026-07-23",
+    "category": "improved",
+    "pageName": "网页自动化小助手",
+    "pagePath": "/settings",
+    "title": "完整源码小助手 4.1 同步样品 PDF 批次确认流程",
+    "description": "完整打包 Node 运行时、Infor Nexus Bridge、启动器和全部自动化模块；样品自动化使用独立业务目录，新增多 PDF 队列、真实识别进度、按批次补齐 PODD DATE 与 inv number、五列 Excel 归档及断点状态，原 VENT Shipping 链路保持不变。"
   },
   {
     "recordKey": "helper-v1.0.0-beta.4.0-complete-source-unification",
@@ -140,6 +250,16 @@
     "description": "复用已登录的 Task Center 请求，兼容 skip 分页与累计 top 两种租户行为，加载筛选后的全部任务并校验结果完整性；Handle Request 作为 D 类直接从请求数据生成，与 A、C 类合并去重后输出，关闭浏览器或任务缺失时不再导出不完整结果。"
   },
   {
+    "recordKey": "release-v1.0.0-beta.3.69",
+    "version": "1.0.0-beta.3.69",
+    "releaseDate": "2026-07-24",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.69",
+    "description": "Release v1.0.0-beta.3.69. Channel: beta.3. Commit: e2e7abe51a1a10c402ed4ee858df1a28e918d9a3. Release notes: 修复 Eric Destination Extract PODD 输出."
+  },
+  {
     "recordKey": "microsoft-v1.0.0-beta.3.69-self-contained-runtime",
     "version": "1.0.0-beta.3.69",
     "releaseDate": "2026-07-15",
@@ -148,6 +268,16 @@
     "pagePath": "/web-automation/scenarios/ticket-owner-statistics",
     "title": "Ticket 热模块改为自带 Playwright 与 XLSX",
     "description": "Microsoft/SAP Ticket 模块优先加载自身打包的 Playwright 与 XLSX，并仅在旧包兼容场景回退到共享执行器依赖；3.59 小助手同步 3.69 热模块后即可恢复启动，无需等待重新安装。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.68",
+    "version": "1.0.0-beta.3.68",
+    "releaseDate": "2026-07-24",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.68",
+    "description": "Release v1.0.0-beta.3.68. Channel: beta.3. Commit: 9e72f2ccf2edfb16460567cfb499789498726481. Release notes: 对齐样品自动化 VENT 模板 Excel；完善样品自动化多 PDF 批次确认流程；同步样品自动化独立 VENT 链路."
   },
   {
     "recordKey": "microsoft-v1.0.0-beta.3.68-ticket-owner-full-filtered-queue",

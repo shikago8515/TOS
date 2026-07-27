@@ -17,9 +17,11 @@ http://127.0.0.1:8000
 ## Commands
 
 ```powershell
-python -m unittest discover tests/ -v
+python -m unittest discover -s tests -t . -v
 python -m compileall .
 ```
+
+上述 unittest 入口会加载 `tests/__init__.py` 并设置 `TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE=true`，普通本地测试不需要本机 MinIO；真实历史归档请在服务器或受控集成环境中配置归档接口、MinIO 和 MySQL 后单独验证。
 
 日常工程检查优先从仓库根目录运行：
 
@@ -74,6 +76,12 @@ npm run check:backend
 - `remote` 模式通过 `TOS_EXCEL_SMART_ARCHIVE_BASE_URL` 和 `TOS_EXCEL_SMART_ARCHIVE_TOKEN` 配置目标。缺少任一配置时任务进入 `waiting_config`，不会尝试连接本机 MinIO。Token 必须与目标服务器的 `TOS_PROCESS_HISTORY_WRITE_TOKEN` 匹配，且只能通过环境变量或已忽略的私有配置注入。
 - `TOS_EXCEL_SMART_OUTBOX_MAX_BYTES` 控制未完成 payload 的逻辑容量上限，默认 `10737418240`（10 GiB）。容量不足只产生归档警告，不阻断当前结果下载。
 - `GET /api/excel-template-mapper/archive-jobs/{request_id}` 查询归档状态；`POST /api/excel-template-mapper/archive-jobs/{request_id}/retry` 手工重试未完成任务。当前结果始终保留 `/api/excel-template-mapper/download/{filename}` 兜底下载路径。
+
+## Excel 表头定位与诊断
+
+- 固定业务模板模块优先复用 `utils/excel_header_detection.py`，统一处理首尾空白、换行、NBSP、多空格和大小写差异。
+- 这类模块可以按“首选 Sheet、active Sheet、其他可见 Sheet、hidden Sheet 兜底”的顺序扫描候选 Sheet，并在失败时返回文件名、候选 Sheet、缺失字段和最接近候选。
+- 用户显式配置 Sheet、表头行或字段映射的工具只增强错误信息，不自动切换用户选择。
 
 ## 版本接口口径
 

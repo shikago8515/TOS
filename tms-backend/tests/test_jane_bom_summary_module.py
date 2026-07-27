@@ -39,6 +39,8 @@ class JaneBomSummaryModuleTests(unittest.TestCase):
         left_article="LD1813",
         right_article="LD1812",
         material_descriptions=None,
+        header_row=10,
+        headers=None,
     ):
         path = os.path.join(folder, filename)
         wb = openpyxl.Workbook()
@@ -51,10 +53,11 @@ class JaneBomSummaryModuleTests(unittest.TestCase):
         ws["B3"] = season
         ws["A5"] = "Factory"
         ws["B5"] = factory
-        ws["P9"] = f"DEFAULT GROUP - BLACK | {left_article} | IN RANGE"
-        ws["R9"] = f"DEFAULT GROUP - CRYSTAL SKY S26 | {right_article} | IN RANGE"
+        article_group_row = header_row - 1
+        ws.cell(row=article_group_row, column=16, value=f"DEFAULT GROUP - BLACK | {left_article} | IN RANGE")
+        ws.cell(row=article_group_row, column=18, value=f"DEFAULT GROUP - CRYSTAL SKY S26 | {right_article} | IN RANGE")
 
-        headers = [
+        headers = headers or [
             "Variation",
             "Part Name",
             "Part ID",
@@ -75,9 +78,9 @@ class JaneBomSummaryModuleTests(unittest.TestCase):
             "Color",
         ]
         for column_index, value in enumerate(headers, start=1):
-            ws.cell(row=10, column=column_index, value=value)
+            ws.cell(row=header_row, column=column_index, value=value)
 
-        ws["B11"] = "MAIN COMPONENT"
+        ws.cell(row=header_row + 1, column=2, value="MAIN COMPONENT")
         descriptions = material_descriptions or ["97%POLYESTER"]
         for index, material_description in enumerate(descriptions, start=1):
             material_ref = f"7002017{index}"
@@ -101,7 +104,7 @@ class JaneBomSummaryModuleTests(unittest.TestCase):
                 "",
                 "AE65 CRYSTAL SKY S26",
             ])
-        trim_row = 12 + len(descriptions)
+        trim_row = header_row + 2 + len(descriptions)
         ws.cell(row=trim_row, column=2, value="TRIM")
         ws.append([
             "",
@@ -256,6 +259,91 @@ class JaneBomSummaryModuleTests(unittest.TestCase):
             self.assertEqual(highlight_by_description[None], {True})
             self.assertEqual(highlight_by_description["100% COTTON"], {False})
             self.assertEqual(highlight_by_description["contains recycled yarn"], {False})
+
+    def test_reads_bom_table_from_non_active_sheet(self):
+        with tempfile.TemporaryDirectory() as folder:
+            pack_path = self._save_pack_workbook(folder)
+            bom_path = self._save_bom_workbook(folder, "BOM-second-sheet.xlsx")
+
+            wb = openpyxl.load_workbook(bom_path)
+            cover = wb.create_sheet("Cover", 0)
+            cover["A1"] = "Working #"
+            cover["B1"] = "RC2610OW007H2H"
+            cover["A3"] = "Season"
+            cover["B3"] = "SS26"
+            cover["A5"] = "Factory"
+            cover["B5"] = "Cover Factory"
+            wb.active = 0
+            wb.save(bom_path)
+
+            result = self.module.process_reports([bom_path], pack_path, folder)
+
+            self.assertTrue(result["success"], result["message"])
+            self.assertEqual(result["row_count"], 2)
+
+    def test_detects_bom_header_after_default_scan_window(self):
+        with tempfile.TemporaryDirectory() as folder:
+            pack_path = self._save_pack_workbook(folder)
+            bom_path = self._save_bom_workbook(folder, "BOM-header-row-40.xlsx", header_row=40)
+
+            result = self.module.process_reports([bom_path], pack_path, folder)
+
+            self.assertTrue(result["success"], result["message"])
+            self.assertEqual(result["row_count"], 2)
+
+    def test_normalizes_bom_header_whitespace(self):
+        with tempfile.TemporaryDirectory() as folder:
+            pack_path = self._save_pack_workbook(folder)
+            headers = [
+                "Variation",
+                "Part Name",
+                "Part ID",
+                " Part\xa0Group # ",
+                "Material\nReference   #",
+                "Material   Name",
+                "Group Code\nSupplier",
+                " Supplier\xa0Name ",
+                "Supplier Material ID",
+                "Supplier Material Name",
+                "Material   Description",
+                "Material Supplier Lifecycle",
+                "Material Lifecycle Validate",
+                "Part Remark",
+                "Color Layer Name",
+                " Color ",
+                "Color Treatments",
+                "Color",
+            ]
+            bom_path = self._save_bom_workbook(folder, "BOM-spaced-headers.xlsx", headers=headers)
+
+            result = self.module.process_reports([bom_path], pack_path, folder)
+
+            self.assertTrue(result["success"], result["message"])
+            self.assertEqual(result["row_count"], 2)
+
+    def test_reports_filename_and_missing_headers_when_bom_header_absent(self):
+        with tempfile.TemporaryDirectory() as folder:
+            pack_path = self._save_pack_workbook(folder)
+            bom_path = os.path.join(folder, "BOM-missing-header.xlsx")
+            wb = openpyxl.Workbook()
+            ws = wb.active
+            ws.title = "Bad"
+            ws["A1"] = "Working #"
+            ws["B1"] = "RC2610OW007H2H"
+            ws["A3"] = "Season"
+            ws["B3"] = "SS26"
+            ws["A5"] = "Factory"
+            ws["B5"] = "1L8006 | DANDONG SLT GARMENT INDUSTRY | B"
+            ws["A10"] = "Not a BOM header"
+            wb.save(bom_path)
+
+            result = self.module.process_reports([bom_path], pack_path, folder)
+
+            self.assertFalse(result["success"])
+            self.assertIn("BOM-missing-header.xlsx", result["message"])
+            self.assertIn("Bad", result["message"])
+            self.assertIn("Part Group #", result["message"])
+            self.assertIn("Material Reference #", result["message"])
 
     def test_rejects_ambiguous_pack_mapping(self):
         with tempfile.TemporaryDirectory() as folder:

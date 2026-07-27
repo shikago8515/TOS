@@ -11,6 +11,8 @@ from uuid import uuid4
 import openpyxl
 from openpyxl.styles import Font, PatternFill
 
+from utils.excel_header_detection import locate_openpyxl_header, normalize_whitespace_header
+
 
 @dataclass(frozen=True)
 class ResultSetRow:
@@ -115,6 +117,7 @@ class JasonResultSetExcelModule:
         "Shipped Status",
         "Order Type",
     ]
+    HEADER_SCAN_ROWS = 80
     BULK_ORDER_TYPES = frozenset({"ZGPS", "ZREG"})
     SAMPLE_ORDER_TYPES = frozenset({"ZSAM", "ZSAN", "ZSAP", "ZSAS"})
     BULK_GPS_CUSTOMER_NUMBERS = frozenset({"825066", "825057", "825254"})
@@ -335,13 +338,28 @@ class JasonResultSetExcelModule:
     def _read_result_set_rows(self, result_set_path: str | Path) -> list[ResultSetRow]:
         workbook = openpyxl.load_workbook(result_set_path, data_only=True, read_only=True, keep_links=False)
         try:
-            sheet = workbook["Result Set"] if "Result Set" in workbook.sheetnames else workbook.worksheets[0]
+            header_result = locate_openpyxl_header(
+                workbook,
+                self.REQUIRED_COLUMNS,
+                file_label=Path(result_set_path).name,
+                role_label="Result Set",
+                preferred_sheet_names=["Result Set"],
+                max_scan_rows=self.HEADER_SCAN_ROWS,
+            )
+            sheet = workbook[header_result.sheet_name]
             # 部分 adidas 导出文件会把 worksheet dimension 写成 A1，需重置后才能流式读到真实列和行。
             if hasattr(sheet, "reset_dimensions"):
                 sheet.reset_dimensions()
-            header_values = next(sheet.iter_rows(min_row=1, max_row=1, values_only=True), None)
+            header_values = next(
+                sheet.iter_rows(
+                    min_row=header_result.header_row,
+                    max_row=header_result.header_row,
+                    values_only=True,
+                ),
+                None,
+            )
             if not header_values:
-                raise ValueError("Result Set 表头为空")
+                raise ValueError(f"{Path(result_set_path).name} / {sheet.title} Result Set 表头为空")
             headers = {
                 self._normalize_header(value): index
                 for index, value in enumerate(header_values)
@@ -353,10 +371,13 @@ class JasonResultSetExcelModule:
                 if self._normalize_header(column_name) not in headers
             ]
             if missing_columns:
-                raise ValueError(f"Result Set 缺少必需列：{', '.join(missing_columns)}")
+                raise ValueError(
+                    f"{Path(result_set_path).name} / {sheet.title} Result Set 缺少必需列："
+                    + ", ".join(missing_columns)
+                )
 
             rows: list[ResultSetRow] = []
-            for values in sheet.iter_rows(min_row=2, values_only=True):
+            for values in sheet.iter_rows(min_row=header_result.header_row + 1, values_only=True):
                 if not any(value not in (None, "") for value in values):
                     continue
                 rows.append(self._parse_result_set_row(values, headers))
@@ -878,7 +899,7 @@ class JasonResultSetExcelModule:
 
     @staticmethod
     def _normalize_header(value: Any) -> str:
-        return str(value or "").strip().lower()
+        return normalize_whitespace_header(value)
 
     @staticmethod
     def _normalize_text(value: Any) -> str:
