@@ -131,6 +131,7 @@ class ExcelTemplateMapperModule:
         if unmapped_required_fields:
             raise ValueError(f"必填模板字段未匹配：{', '.join(unmapped_required_fields)}")
 
+        # 模板 workbook 需要保留原有公式、样式和未映射区域，因此这里不使用 data_only。
         template_workbook = openpyxl.load_workbook(template_path)
         try:
             if config.template_sheet_name not in template_workbook.sheetnames:
@@ -215,11 +216,13 @@ class ExcelTemplateMapperModule:
 
     def _read_xls_cell(self, sheet: xlrd.sheet.Sheet, row_index: int, column_index: int, datemode: int) -> Any:
         value = sheet.cell_value(row_index, column_index)
+        # .xls 日期以序列号保存；预览和写入前统一转成 datetime，避免用户看到裸序列号。
         if sheet.cell_type(row_index, column_index) == xlrd.XL_CELL_DATE:
             return xlrd.xldate.xldate_as_datetime(value, datemode)
         return value
 
     def _select_sheet(self, sheets: Sequence[SheetData], sheet_name: str | None, *, file_label: str) -> SheetData:
+        # 通用映射工具必须尊重用户选择的 sheet；名称不存在时只报可选项，不自动改选其他 sheet。
         if sheet_name:
             for sheet in sheets:
                 if sheet.name == sheet_name:
@@ -292,6 +295,7 @@ class ExcelTemplateMapperModule:
             target_row = config.template_data_start_row + row_offset
             self._copy_template_row_style(template_sheet, config.template_data_start_row, target_row)
             for mapping in config.mappings:
+                # source_column < 1 表示用户未映射的非必填字段，保持模板单元格原值。
                 if mapping.source_column < 1:
                     continue
                 template_sheet.cell(row=target_row, column=mapping.target_column).value = self._read_cell(
@@ -302,6 +306,7 @@ class ExcelTemplateMapperModule:
     def _copy_template_row_style(self, worksheet: Any, template_row: int, target_row: int) -> None:
         if target_row == template_row:
             return
+        # 扩展写入行时沿用模板起始行格式，保证用户定制的边框、数字格式和日期格式不丢失。
         for column_index in range(1, worksheet.max_column + 1):
             source_cell = worksheet.cell(row=template_row, column=column_index)
             target_cell = worksheet.cell(row=target_row, column=column_index)

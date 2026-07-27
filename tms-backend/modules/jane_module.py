@@ -156,6 +156,7 @@ class JaneModule:
         try:
             return float(value)
         except (TypeError, ValueError):
+            # TMS 数量列有时带千分位逗号，统计前统一去逗号转数字。
             text = str(value).strip().replace(',', '')
             try:
                 return float(text)
@@ -186,6 +187,7 @@ class JaneModule:
                 continue
 
             if canonical_column not in normalized.columns:
+                # 旧导出列名不同但含义一致，复制到内部标准列名，后续处理只看 canonical 字段。
                 normalized[canonical_column] = normalized[source_column]
             else:
                 empty_mask = normalized[canonical_column].apply(
@@ -248,6 +250,7 @@ class JaneModule:
     def _safe_sheet_name(value: Any, used_names: Optional[Set[str]] = None) -> str:
         used_names = used_names if used_names is not None else set()
         text = str(value).strip() or 'Sheet'
+        # Excel sheet 名不能包含这些字符且最长 31 位；统一清洗，避免生成文件无法打开。
         for char in ['\\', '/', '*', '?', ':', '[', ']']:
             text = text.replace(char, '-')
         text = text[:31] or 'Sheet'
@@ -480,6 +483,7 @@ class JaneModule:
                     category = manual_category
                     source = 'country CATEGORY'
                 else:
+                    # country.xlsx 的人工分类写错时，不直接失败，回到国家/REGION 规则并记录 warning。
                     category = self.get_category(destination, region)
                     source = 'fallback'
                     invalid_manual_categories.append(
@@ -573,6 +577,7 @@ class JaneModule:
                 matched_rows += 1
                 category = country_info.get('category', self.DEFAULT_CATEGORY)
             else:
+                # country.xlsx 找不到客户号时，优先用 TMS 自带目的地/区域兜底，降低单个维护缺失的影响。
                 destination = row[destination_col] if destination_col else ''
                 region = row[region_col] if region_col else ''
                 if self._normalize_text(destination) or self._normalize_text(region):
@@ -1010,6 +1015,7 @@ class JaneModule:
         default_sheet = wb.active
         wb.remove(default_sheet)
 
+        # Working Number 会成为 sheet 名；用集合记录已用名，防止清洗后重名覆盖。
         used_sheet_names = {'Summary'}
         thin_black = Side(style='thin', color='000000')
         border = Border(left=thin_black, right=thin_black, top=thin_black, bottom=thin_black)
@@ -1650,6 +1656,7 @@ class JaneModule:
             detail_article_letter = None
             detail_po_qty_letter = None
             if detail_sheet_name:
+                # Summary 的数量优先引用明细 sheet 公式列，避免用户后续调整明细时汇总不联动。
                 detail_article_col, detail_po_qty_col = self._find_detail_formula_columns(wb[detail_sheet_name])
                 if detail_article_col and detail_po_qty_col:
                     detail_formula_ref = self._quote_sheet_name(detail_sheet_name)

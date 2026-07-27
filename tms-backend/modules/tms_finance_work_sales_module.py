@@ -125,22 +125,10 @@ class TmsFinanceWorkSalesModule:
 
         workbook = openpyxl.load_workbook(turnover_path, data_only=False)
         try:
-            if self._has_split_turnover_template(workbook):
-                cleared_sales_count, cleared_purchase_count = (
-                    self._rebuild_split_turnover_details(
-                        workbook,
-                        source_rows,
-                    )
-                )
-            elif self.DETAIL_SHEET_NAME in workbook.sheetnames:
-                ws = workbook[self.DETAIL_SHEET_NAME]
-                cleared_sales_count, cleared_purchase_count = self._rebuild_turnover_details(
-                    ws,
-                    source_rows,
-                )
-            else:
-                raise ValueError("TURNOVER 文件缺少 Turnover Details 或 Sales/Purchase Details Sheet")
-
+            cleared_sales_count, cleared_purchase_count = self._rebuild_turnover_workbook(
+                workbook,
+                source_rows,
+            )
             output_filename = f"{self.OUTPUT_PREFIX}_{uuid4().hex}.xlsx"
             output_path = os.path.join(output_root, output_filename)
             workbook.save(output_path)
@@ -205,9 +193,23 @@ class TmsFinanceWorkSalesModule:
             return self._extract_openpyxl_bulk_sales_rows(workbook_path)
         raise ValueError("BULK Sales 导出表仅支持 .xls / .xlsx / .xlsm")
 
+    def _rebuild_turnover_workbook(
+        self,
+        workbook: openpyxl.Workbook,
+        source_rows: List[BulkSalesRow],
+    ) -> Tuple[int, int]:
+        # TURNOVER 模板线上同时存在旧版单 Sheet 和新版 Sales/Purchase 双 Sheet；
+        # 这里集中分流，避免入口函数直接承载模板兼容分支。
+        if self._has_split_turnover_template(workbook):
+            return self._rebuild_split_turnover_details(workbook, source_rows)
+        if self.DETAIL_SHEET_NAME in workbook.sheetnames:
+            return self._rebuild_turnover_details(workbook[self.DETAIL_SHEET_NAME], source_rows)
+        raise ValueError("TURNOVER 文件缺少 Turnover Details 或 Sales/Purchase Details Sheet")
+
     def _extract_openpyxl_bulk_sales_rows(self, workbook_path: str) -> List[BulkSalesRow]:
         workbook = openpyxl.load_workbook(workbook_path, data_only=True, read_only=False)
         try:
+            # BULK Sales 导出表头位置不固定，统一走表头扫描以兼容空行、说明行和列名轻微差异。
             header_result = locate_openpyxl_header(
                 workbook,
                 self.BULK_SALES_REQUIRED_HEADER_ALIASES,
@@ -238,6 +240,7 @@ class TmsFinanceWorkSalesModule:
         try:
             diagnostics: List[str] = []
             for sheet in book.sheets():
+                # .xls 不能使用 openpyxl，按 Sheet 逐个扫描表头；所有失败诊断保留到最终报错中。
                 scan_rows = [
                     [sheet.cell_value(row_index, column_index) for column_index in range(sheet.ncols)]
                     for row_index in range(min(sheet.nrows, self.HEADER_SCAN_ROWS))
@@ -308,6 +311,7 @@ class TmsFinanceWorkSalesModule:
         invoice = self._clean_text(read_cell(columns.invoice))
         style = self._clean_text(read_cell(columns.style))
         quantity = read_cell(columns.quantity)
+        # 空行直接跳过；缺少 Invoice 或 Style 的半残行不进入目标模板，避免生成不可追溯明细。
         if not (invoice or style or self._clean_text(quantity)):
             return None
         if not invoice or not style:
@@ -473,6 +477,8 @@ class TmsFinanceWorkSalesModule:
         ws: Worksheet,
         source_rows: List[BulkSalesRow],
     ) -> Tuple[int, int]:
+        # 旧模板把 Sales 和 Purchase 放在同一个 Turnover Details Sheet；
+        # 先计算现有明细行数量，再按来源行数重建区域，保留原模板小计和税额公式结构。
         sales_header_row = self._find_sales_header_row(ws)
         purchase_header_row = self._find_purchase_header_row(ws)
         sales_columns = self._build_turnover_columns(ws, sales_header_row, self.SALES_SECTION)
@@ -591,7 +597,8 @@ class TmsFinanceWorkSalesModule:
             purchase_columns,
         )
 
-        # 新版模板把 Sales/Purchase 拆到两个 Sheet，B1 是月份标识；只清理明细区，保留表头和月份。
+        # 新版模板把 Sales/Purchase 拆到两个 Sheet，B1 是月份标识；
+        # 只清理第 3 行开始的明细区，保留表头、月份和模板级样式。
         self._clear_split_detail_rows(sales_ws)
         self._clear_split_detail_rows(purchase_ws)
 

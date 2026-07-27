@@ -1,13 +1,13 @@
 {
-  "version": "1.0.0-beta.3.69",
-  "date": "2026-07-24",
-  "noticeId": "2026-07-24-v1.0.0-beta.3.69",
+  "version": "1.0.0-beta.3.71",
+  "date": "2026-07-27",
+  "noticeId": "2026-07-27-v1.0.0-beta.3.71",
   "showPopup": false,
   "added": [],
-  "improved": [],
-  "fixed": [
-    "修复 Eric Destination Extract PODD 输出"
+  "improved": [
+    "精简 Excel 处理模块并补充注释"
   ],
+  "fixed": [],
   "modules": [],
   "sections": []
 }

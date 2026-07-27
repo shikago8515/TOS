@@ -282,6 +282,7 @@ class JesscaModule:
     def read_invoice_records(self, invoice_path: str) -> List[InvoiceRecord]:
         """读取发票完整明细，统一处理 .xls 和 .xlsx 格式。"""
 
+        # FTY 发票历史上同时存在 .xls 和 .xlsx，统一包成 adapter，避免解析逻辑按格式分叉。
         if invoice_path.lower().endswith('.xls'):
             wb = xlrd.open_workbook(invoice_path)
             ws = wb.sheet_by_index(0)
@@ -317,6 +318,7 @@ class JesscaModule:
 
         invoice_file = os.path.basename(invoice_path)
         try:
+            # 合计和英文大写金额可能出现在非首个 sheet，逐 sheet 扫描比固定 active sheet 更兼容。
             if invoice_path.lower().endswith('.xls'):
                 wb = xlrd.open_workbook(invoice_path, formatting_info=False)
                 sheet_adapters = [
@@ -335,6 +337,7 @@ class JesscaModule:
                     wb.close()
             return self._parse_invoice_summary(sheet_adapters, invoice_file)
         except Exception:
+            # 合计区解析失败不应阻断价格核对，降级使用已解析明细汇总并保留旧调用行为。
             return self._build_invoice_summary_from_records(invoice_file, invoice_records or [])
 
     def _parse_invoice_data(self, adapter: ExcelRowAdapter) -> List[Dict[str, Any]]:
@@ -372,6 +375,7 @@ class JesscaModule:
                 invoice_number = current_invoice_number
 
             for row_idx in range(adapter.get_row_count()):
+                # 发票底部合计标签可能被拆到多个单元格，先整行归一化后再判断业务标签。
                 row_texts = [
                     self._normalize_invoice_text(adapter.get_cell_value(row_idx, col_idx))
                     for col_idx in range(adapter.get_col_count(row_idx))
@@ -634,6 +638,7 @@ class JesscaModule:
         normalized = re.sub(r"\s+", " ", str(text or "").strip())
         if not normalized:
             return ""
+        # 客户发票的英文金额存在 SAY...ONLY 和 SAY USD...CENTS 两种写法，需要分别兼容。
         match = re.search(
             r"\b(?:TOTAL(?:LY)?\s+)?SAY\b.*?\bONLY\b",
             normalized,
@@ -652,6 +657,7 @@ class JesscaModule:
 
     def _parse_amount_words_text(self, text: str) -> Optional[Decimal]:
         corrections = {
+            # 历史发票存在拼写错误，但金额核对仍需按业务原意解析。
             "FORTEEN": "FOURTEEN",
         }
         tokens = [
@@ -1002,6 +1008,7 @@ class JesscaModule:
         seen = set()
         ordered_cols: List[int] = []
         max_cols = adapter.get_col_count(row_idx)
+        # 先用附近表头定位数量列；找不到时保留旧模板默认第 6 列兜底。
         for col_idx in quantity_cols + [5]:
             if 0 <= col_idx < max_cols and col_idx not in seen:
                 ordered_cols.append(col_idx)
@@ -1027,6 +1034,7 @@ class JesscaModule:
         seen = set()
         ordered_cols: List[int] = []
         max_cols = adapter.get_col_count(row_idx)
+        # Unit Price 在部分模板中会跨列显示，加入相邻列候选并保留旧默认第 8 列。
         for col_idx in price_cols + [7]:
             if 0 <= col_idx < max_cols and col_idx not in seen:
                 ordered_cols.append(col_idx)
@@ -1046,7 +1054,7 @@ class JesscaModule:
             if not cell_val_clean:
                 return None
 
-            # 尝试直接转换
+            # 先尝试直接转换；失败时再从带币种/单位的文本中提取数字。
             try:
                 return float(cell_val_clean)
             except ValueError:
@@ -1071,6 +1079,7 @@ class JesscaModule:
     @staticmethod
     def _read_reference_dataframe(ref_path: str) -> pd.DataFrame:
         with pd.ExcelFile(ref_path) as excel_file:
+            # 参考表历史上是单 sheet 工作簿；记录实际 sheet 名用于后续错误诊断。
             sheet_name = excel_file.sheet_names[0] if excel_file.sheet_names else "Sheet1"
             ref_df = pd.read_excel(excel_file, sheet_name=sheet_name)
         ref_df.attrs["source_file"] = os.path.basename(ref_path)
@@ -2247,6 +2256,7 @@ class JesscaModule:
     ) -> List[PackingComparisonRow]:
         """按 PO + Article + Style/Working No 核对发票源文件与 Packing List PDF。"""
 
+        # Packing List 是可选输入；有上传时作为第三方依据补充缺失/数量/日期诊断。
         packing_by_key: Dict[Tuple[str, str, str], PackingListRecord] = {
             self._packing_key(record.po_number, record.article_number, record.working_number): record
             for record in packing_records
@@ -3668,6 +3678,7 @@ class JesscaModule:
 
     @staticmethod
     def _preferred_summary_amount(summary: TcSummaryComparisonRow, side: str) -> Optional[float]:
+        # FTY 侧优先 Final Total，TC 侧优先 PDF Invoice Total；缺失时回退到明细合计，保持旧报表口径。
         if side == "fty":
             return summary.fty_final_total_amount if summary.fty_final_total_amount is not None else summary.fty_total_amount
         return summary.tc_invoice_total if summary.tc_invoice_total is not None else summary.tc_total_po_net_amount
