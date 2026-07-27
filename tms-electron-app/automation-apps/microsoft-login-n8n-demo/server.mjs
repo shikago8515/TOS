@@ -13,6 +13,12 @@ import {
   validateSapBtpCaseEntriesForTaskProfile,
 } from "./modules/sap-btp-login/workbook.mjs";
 import {
+  executeProceedWithRequestCasesByApi,
+  PROCEED_WITH_REQUEST_CONCURRENCY,
+  PROCEED_WITH_REQUEST_EXECUTION_MODE,
+  PROCEED_WITH_REQUEST_TASK_TYPE,
+} from "./modules/sap-btp-login/proceed-with-request-api.mjs";
+import {
   createTicketOwnerStatisticsHandler,
   moduleDefinition as ticketOwnerStatisticsModule,
 } from "./modules/ticket-owner-statistics/index.mjs";
@@ -1819,21 +1825,52 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
 
   const caseGroups = groupPoDecisionEntries(caseEntries);
   const checkpointContext = await loadPoDecisionBatchCheckpoint(caseEntries);
-
-  await showRunBadge("正在打开 Task Center", {
-    phase: "open-task-center",
-    totalCount: caseEntries.length,
+  const pendingCaseGroups = caseGroups.filter((group) => {
+    const caseSignature = createPoDecisionCaseSignature(group, resolvePoDecisionUiValue);
+    return checkpointContext.state.completedCases?.[group.caseNumber]?.signature !==
+      caseSignature;
   });
+  const proceedWithRequestApiBatch = await executeProceedWithRequestCasesByApi(
+    page,
+    pendingCaseGroups,
+    {
+      concurrency: PROCEED_WITH_REQUEST_CONCURRENCY,
+      onProgress: async (progress) => {
+        await showRunBadge(progress.message, {
+          ...progress,
+          concurrencyCount: PROCEED_WITH_REQUEST_CONCURRENCY,
+          caseNumberCompletedCount: progress.completedCount,
+          caseNumberTotalCount: progress.matchedCount || 0,
+          progressCompletedCount: progress.completedCount,
+          progressTotalCount: progress.matchedCount || 0,
+        });
+      },
+    }
+  );
+  const proceedWithRequestApiResults = new Map(
+    proceedWithRequestApiBatch.results.map((result) => [result.caseNumber, result])
+  );
+  const taskCenterRequired = pendingCaseGroups.some(
+    (group) => !proceedWithRequestApiResults.has(group.caseNumber)
+  );
   const taskCenterLoadTimeoutMs = normalizeTaskCenterLoadTimeoutMs(
     options.taskCenterLoadTimeoutMs
   );
-  await openTaskCenter(page, taskCenterLoadTimeoutMs);
-  const selectedTaskTypes = await configureTaskCenterFilter(page, taskCenterLoadTimeoutMs);
-  await showRunBadge("Task Center 已就绪，正在准备搜索 Case", {
-    phase: "task-center-ready",
-    totalCount: caseEntries.length,
-  });
-  const taskCenterUrl = page.url();
+  let selectedTaskTypes = [];
+  let taskCenterUrl = page.url();
+  if (taskCenterRequired) {
+    await showRunBadge("正在打开 Task Center", {
+      phase: "open-task-center",
+      totalCount: caseEntries.length,
+    });
+    await openTaskCenter(page, taskCenterLoadTimeoutMs);
+    selectedTaskTypes = await configureTaskCenterFilter(page, taskCenterLoadTimeoutMs);
+    await showRunBadge("Task Center 已就绪，正在准备搜索 Case", {
+      phase: "task-center-ready",
+      totalCount: caseEntries.length,
+    });
+    taskCenterUrl = page.url();
+  }
 
   const searchedCases = [];
   let completedRowCount = 0;
@@ -1877,6 +1914,47 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
       });
       continue;
     }
+    const proceedWithRequestApiResult = proceedWithRequestApiResults.get(
+      group.caseNumber
+    );
+    if (proceedWithRequestApiResult) {
+      const directCaseResult = buildProceedWithRequestApiCaseResult(
+        group,
+        proceedWithRequestApiResult
+      );
+      if (proceedWithRequestApiResult.ok) {
+        completedRowCount += group.entries.length;
+        await persistPoDecisionCaseCheckpoint(
+          checkpointContext,
+          group,
+          directCaseResult.saveResult
+        );
+      } else {
+        failedRowCount += group.entries.length;
+      }
+      searchedCases.push(directCaseResult);
+      await showRunBadge(
+        proceedWithRequestApiResult.ok
+          ? `Case ${group.caseNumber} 已通过模拟请求完成`
+          : `Case ${group.caseNumber} 模拟请求失败`,
+        {
+          phase: proceedWithRequestApiResult.ok
+            ? "proceed-request-api-case-complete"
+            : "proceed-request-api-case-failed",
+          caseNumber: group.caseNumber,
+          taskType: PROCEED_WITH_REQUEST_TASK_TYPE,
+          executionMode: PROCEED_WITH_REQUEST_EXECUTION_MODE,
+          concurrencyCount: PROCEED_WITH_REQUEST_CONCURRENCY,
+          completedCount: completedRowCount,
+          failedCount: failedRowCount,
+          totalCount: caseEntries.length,
+          progressCompletedCount: completedRowCount + failedRowCount,
+          progressTotalCount: caseEntries.length,
+          error: proceedWithRequestApiResult.error || "",
+        }
+      );
+      continue;
+    }
     await showRunBadge(`正在搜索 Case ${group.caseNumber}`, {
       phase: "case-search",
       caseNumber: group.caseNumber,
@@ -1891,6 +1969,62 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
       showRunBadge,
       timeoutMs: taskCenterLoadTimeoutMs,
     });
+    const searchedTaskProfile = resolvePoDecisionTaskProfile(searchResult.taskType);
+    if (
+      searchedTaskProfile.interactionMode ===
+      PO_DECISION_TASK_INTERACTION_MODES.PROCEED_WITH_REQUEST_CONFIRMATION
+    ) {
+      const error =
+        `Case ${group.caseNumber} 已识别为 Proceed with Request，` +
+        "但后台任务接口没有返回可安全提交的任务；系统不会打开子页面或回退到弹窗点击。";
+      const orderedEntries = sortCaseGroupEntriesForExecution(group.entries);
+      failedRowCount += orderedEntries.length;
+      searchedCases.push({
+        ...searchResult,
+        taskType: PROCEED_WITH_REQUEST_TASK_TYPE,
+        interactionMode:
+          PO_DECISION_TASK_INTERACTION_MODES.PROCEED_WITH_REQUEST_CONFIRMATION,
+        executionMode: PROCEED_WITH_REQUEST_EXECUTION_MODE,
+        openInApp: {
+          opened: false,
+          skipped: true,
+          reason: error,
+        },
+        rowResults: orderedEntries.map((entry) => ({
+          rowIndex: entry.rowIndex,
+          po: entry.po,
+          decision: entry.decision,
+          taskType: PROCEED_WITH_REQUEST_TASK_TYPE,
+          interactionMode:
+            PO_DECISION_TASK_INTERACTION_MODES.PROCEED_WITH_REQUEST_CONFIRMATION,
+          executionMode: PROCEED_WITH_REQUEST_EXECUTION_MODE,
+          ok: false,
+          selectionVerified: false,
+          skipped: true,
+          attemptCount: 0,
+          retryCount: 0,
+          error,
+        })),
+        viewportBatchResults: [],
+        saveResult: {
+          clicked: false,
+          skipped: true,
+          submitted: false,
+          verified: false,
+          executionMode: PROCEED_WITH_REQUEST_EXECUTION_MODE,
+          error,
+        },
+      });
+      await showRunBadge(error, {
+        phase: "proceed-request-api-task-unavailable",
+        caseNumber: group.caseNumber,
+        failedCount: failedRowCount,
+        totalCount: caseEntries.length,
+        progressCompletedCount: completedRowCount + failedRowCount,
+        progressTotalCount: caseEntries.length,
+      });
+      continue;
+    }
     let openInAppRun = await openInAppFromSearchResults(
       page,
       group.caseNumber,
@@ -1960,22 +2094,25 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
         details: validationDetails,
       }).catch(() => {});
     } else if (proceedWithRequestFlow) {
-      proceedWithRequestResult = await processProceedWithRequestCase(
-        openInAppRun,
-        group.caseNumber,
-        orderedEntries,
-        options.navigationTimeoutMs,
-        {
-          showRunBadge,
-          completedRowCount,
-          totalRowCount: caseEntries.length,
-          taskProfile,
-        }
-      );
-      rowResults.push(...proceedWithRequestResult.rowResults);
-      viewportBatchResults.push(proceedWithRequestResult.actionResult);
-      completedRowCount += proceedWithRequestResult.completedCount;
-      failedRowCount += proceedWithRequestResult.failedCount;
+      caseInputValidationError =
+        `Case ${group.caseNumber} 的 Proceed with Request 不允许回退到页面按钮；` +
+        "本次未发送任何动作请求。";
+      rowResults.push(...orderedEntries.map((entry) => ({
+        rowIndex: entry.rowIndex,
+        po: entry.po,
+        decision: entry.decision,
+        taskType: taskProfile.taskType,
+        interactionMode: taskProfile.interactionMode,
+        executionMode: PROCEED_WITH_REQUEST_EXECUTION_MODE,
+        targetColumn: taskProfile.columnRole,
+        ok: false,
+        selectionVerified: false,
+        skipped: true,
+        attemptCount: 0,
+        retryCount: 0,
+        error: caseInputValidationError,
+      })));
+      failedRowCount += orderedEntries.length;
     } else if (handleRequestFeedbackFlow) {
       const handleRequestResult = await processHandleRequestFeedbackCase(
         page,
@@ -2665,6 +2802,58 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
     if (abortRemainingCases) {
       for (let remainingIndex = index + 1; remainingIndex < caseGroups.length; remainingIndex += 1) {
         const remainingGroup = caseGroups[remainingIndex];
+        const remainingCheckpoint = checkpointContext.state.completedCases?.[
+          remainingGroup.caseNumber
+        ];
+        const remainingSignature = createPoDecisionCaseSignature(
+          remainingGroup,
+          resolvePoDecisionUiValue
+        );
+        if (remainingCheckpoint?.signature === remainingSignature) {
+          completedRowCount += remainingGroup.entries.length;
+          resumedCaseCount += 1;
+          searchedCases.push({
+            caseNumber: remainingGroup.caseNumber,
+            resumedFromCheckpoint: true,
+            rowResults: remainingGroup.entries.map((entry) => ({
+              rowIndex: entry.rowIndex,
+              po: entry.po,
+              decision: entry.decision,
+              ok: true,
+              resumedFromCheckpoint: true,
+            })),
+            saveResult: {
+              clicked: false,
+              skipped: true,
+              verified: true,
+              reason:
+                "Case was already completed for the same workbook fingerprint.",
+              completedAt: remainingCheckpoint.completedAt,
+            },
+          });
+          continue;
+        }
+        const remainingApiResult = proceedWithRequestApiResults.get(
+          remainingGroup.caseNumber
+        );
+        if (remainingApiResult) {
+          const directCaseResult = buildProceedWithRequestApiCaseResult(
+            remainingGroup,
+            remainingApiResult
+          );
+          if (remainingApiResult.ok) {
+            completedRowCount += remainingGroup.entries.length;
+            await persistPoDecisionCaseCheckpoint(
+              checkpointContext,
+              remainingGroup,
+              directCaseResult.saveResult
+            );
+          } else {
+            failedRowCount += remainingGroup.entries.length;
+          }
+          searchedCases.push(directCaseResult);
+          continue;
+        }
         const remainingEntries = sortCaseGroupEntriesForExecution(remainingGroup.entries);
         failedRowCount += remainingEntries.length;
         searchedCases.push({
@@ -2692,7 +2881,20 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
       break;
     }
 
-    if (index < caseGroups.length - 1) {
+    const hasRemainingTaskCenterCase = caseGroups
+      .slice(index + 1)
+      .some((remainingGroup) => {
+        const remainingSignature = createPoDecisionCaseSignature(
+          remainingGroup,
+          resolvePoDecisionUiValue
+        );
+        const completedCheckpoint = checkpointContext.state.completedCases?.[
+          remainingGroup.caseNumber
+        ];
+        return completedCheckpoint?.signature !== remainingSignature &&
+          !proceedWithRequestApiResults.has(remainingGroup.caseNumber);
+      });
+    if (hasRemainingTaskCenterCase) {
       await restoreTaskCenterAfterOpen(page, openInAppRun, taskCenterUrl, taskCenterLoadTimeoutMs);
     }
   }
@@ -2709,7 +2911,7 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
   }
 
   return {
-    taskCenterOpened: true,
+    taskCenterOpened: taskCenterRequired,
     selectedTaskTypes,
     searchedCaseCount: caseEntries.length,
     searchedCaseGroupCount: caseGroups.length,
@@ -2755,6 +2957,68 @@ async function persistPoDecisionCaseCheckpoint(context, group, saveResult) {
     completedCaseCount: Object.keys(context.state.completedCases).length,
     checkpointPath: context.filePath,
   });
+}
+
+function buildProceedWithRequestApiCaseResult(group, apiResult) {
+  const entries = sortCaseGroupEntriesForExecution(group.entries);
+  const ok = apiResult?.ok === true;
+  const error = String(apiResult?.error || "");
+  return {
+    caseNumber: group.caseNumber,
+    found: true,
+    source: "task-center-api",
+    taskType: PROCEED_WITH_REQUEST_TASK_TYPE,
+    interactionMode:
+      PO_DECISION_TASK_INTERACTION_MODES.PROCEED_WITH_REQUEST_CONFIRMATION,
+    executionMode: PROCEED_WITH_REQUEST_EXECUTION_MODE,
+    taskId: apiResult?.taskId || "",
+    requestId: apiResult?.requestId || "",
+    openInApp: {
+      opened: false,
+      skipped: true,
+      reason: "Proceed with Request was submitted directly through the SAP OData action.",
+    },
+    rowResults: entries.map((entry) => ({
+      rowIndex: entry.rowIndex,
+      po: entry.po,
+      decision: entry.decision,
+      taskType: PROCEED_WITH_REQUEST_TASK_TYPE,
+      interactionMode:
+        PO_DECISION_TASK_INTERACTION_MODES.PROCEED_WITH_REQUEST_CONFIRMATION,
+      executionMode: PROCEED_WITH_REQUEST_EXECUTION_MODE,
+      targetColumn: "Case Action",
+      ok,
+      selectionVerified: ok,
+      skipped: false,
+      attemptCount: apiResult?.attemptCount || 0,
+      retryCount: apiResult?.retryCount || 0,
+      error,
+    })),
+    viewportBatchResults: [],
+    preSaveReadback: {
+      phase: "proceed-request-api-verification",
+      caseNumber: group.caseNumber,
+      complete: ok,
+      skipped: true,
+      reason: ok
+        ? "The workflow task status changed after the OData action."
+        : error,
+      entries: [],
+    },
+    saveResult: {
+      clicked: false,
+      skipped: false,
+      submitted: apiResult?.accepted === true,
+      verified: ok,
+      verificationMode: apiResult?.verificationMode ||
+        "proceed-with-request-odata-action",
+      executionMode: PROCEED_WITH_REQUEST_EXECUTION_MODE,
+      httpStatus: apiResult?.httpStatus || 0,
+      finalTaskStatus: apiResult?.finalTaskStatus || "",
+      error,
+    },
+    apiResult,
+  };
 }
 
 async function clearPoDecisionBatchCheckpoint(context) {

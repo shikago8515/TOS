@@ -12,8 +12,9 @@ The directory name and app ID `microsoft-login-n8n-demo` are retained only for c
 2. Select an `.xlsx` or `.xls` workbook and start local direct execution.
 3. The frontend converts the workbook to base64 and posts it to the launcher proxy route ending in `/api/run-login-file`.
 4. The executor validates the request token, parses the workbook with `xlsx`, and always reads `Case Number`. `Proceed with Request` tasks may contain only `Case Number` or `Case Number` plus `PO`; other task types still require both `PO` and `Decision`.
-5. Playwright opens a visible Google Chrome window, completes Microsoft login, opens SAP BTP Task Center, and applies the Task Type-specific action.
-6. The executor returns JSON and persists run artifacts and failed-row workbooks.
+5. Playwright opens a visible Google Chrome window and completes Microsoft login. For `Proceed with Request`, the executor resolves the exact active task and business `RequestID`, then calls the SAP OData action directly with at most four Cases in flight. It does not open the child page or wait for the two confirmation dialogs and final `OK`. The upper-left browser status card shows the active Case numbers and completed/success/failed counts.
+6. `Review Sub-Ticket Resolution` and other Decision-based task types keep the existing Task Center child-page flow and continue to require `PO` plus `Decision`.
+7. The executor returns JSON and persists run artifacts and failed-row workbooks.
 
 ## Endpoints
 
@@ -27,7 +28,8 @@ The directory name and app ID `microsoft-login-n8n-demo` are retained only for c
 - `demo-upload.html`: standalone direct-upload diagnostic page.
 - `executor.config.json`: non-secret local executor configuration.
 - `server.mjs`: workbook parsing, Microsoft login, SAP BTP Task Center, and artifact handling.
-- `modules/sap-btp-login/`: direct workbook route registration.
+- `modules/sap-btp-login/proceed-with-request-api.mjs`: authenticated Task Center/OData lookup, validation, CSRF handling, four-worker Case queue, and completion verification.
+- `modules/sap-btp-login/`: direct workbook route registration and task-specific workbook validation.
 - `start-ms-login-executor.ps1` / `stop-ms-login-executor.ps1`: local executor lifecycle scripts.
 - `n8n-webhook-microsoft-login-demo.json`: legacy reference only; it is not part of the production click path.
 
