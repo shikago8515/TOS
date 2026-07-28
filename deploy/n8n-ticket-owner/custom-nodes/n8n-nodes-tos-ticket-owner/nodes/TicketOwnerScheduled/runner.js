@@ -1,0 +1,351 @@
+"use strict";
+
+const { spawn } = require("node:child_process");
+const { mkdir, writeFile } = require("node:fs/promises");
+const path = require("node:path");
+
+
+async function runScheduledTicketJob({ jobId, log = () => {} }) {
+  const config = readConfig();
+  let resolvedJobId = String(jobId || "").trim();
+  let child = null;
+  try {
+    if (!resolvedJobId) {
+      const claimed = await claimBackendJob(config);
+      resolvedJobId = String(claimed.job?.jobId || "").trim();
+      if (!resolvedJobId) {
+        return {
+          ok: true,
+          skipped: true,
+          status: "idle",
+          message: claimed.message || "当前没有到期任务。",
+        };
+      }
+    }
+
+    const jobPayload = await readBackendJobPayload(config, resolvedJobId);
+    await prepareExecutorConfig(config);
+    child = startExecutor(config, log);
+    await waitForExecutor(config, child);
+    const executorPayload = {
+      ...(jobPayload.payload || {}),
+      backendBaseUrl: config.backendBaseUrl,
+      checkpoint: {
+        ...(jobPayload.payload?.checkpoint || {}),
+        backendBaseUrl: config.backendBaseUrl,
+      },
+    };
+    const response = await fetchWithTimeout(
+      `${config.executorUrl}/api/run-ticket-owner-statistics`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Executor-Token": config.internalExecutorToken,
+        },
+        body: JSON.stringify(executorPayload),
+      },
+      config.executionTimeoutMs
+    );
+    const raw = await response.text();
+    const result = sanitizeExecutorResult(
+      parseExecutorResult(raw, response.status)
+    );
+    const completion = await completeBackendJob(config, resolvedJobId, result);
+    return {
+      ok: completion.ok,
+      jobId: resolvedJobId,
+      runId: jobPayload.runId || "",
+      status: completion.job?.status || (result.ok ? "success" : "failed"),
+      message: completion.job?.message || result.message || "",
+      rowCount: Number(completion.job?.resultSummary?.rowCount || 0),
+      failedTicketCount: Number(completion.job?.resultSummary?.failedTicketCount || 0),
+      files: (completion.files || []).map((file) => ({
+        fileRole: file.fileRole,
+        fileName: file.originalFilename || file.fileName || "",
+        downloadPath: file.downloadPath || "",
+      })),
+    };
+  } catch (error) {
+    if (resolvedJobId) {
+      await completeBackendJob(config, resolvedJobId, {
+        ok: false,
+        loginSuccess: false,
+        message: error?.message || "服务器定时采集失败。",
+        scheduledNodeFailure: true,
+      }).catch(() => {});
+    }
+    throw error;
+  } finally {
+    await stopExecutor(child);
+  }
+}
+
+
+function readConfig() {
+  const backendBaseUrl = normalizeBaseUrl(
+    process.env.TOS_BACKEND_INTERNAL_URL || "http://host.docker.internal/tos/desktop-api"
+  );
+  const schedulerToken = String(process.env.TOS_N8N_SERVICE_TOKEN || "").trim();
+  const internalExecutorToken = String(process.env.TOS_INTERNAL_EXECUTOR_TOKEN || "").trim();
+  const executorRoot = path.resolve(
+    process.env.TOS_TICKET_EXECUTOR_ROOT ||
+    "/opt/tos/tms-electron-app/automation-apps/microsoft-login-n8n-demo"
+  );
+  const dataRoot = path.resolve(process.env.TOS_TICKET_EXECUTOR_DATA_DIR || "/data/executor");
+  const port = toPositiveInteger(process.env.TOS_INTERNAL_EXECUTOR_PORT, 3102);
+  if (!schedulerToken || !internalExecutorToken) {
+    throw new Error("n8n Ticket Playwright secrets are not configured.");
+  }
+  return {
+    backendBaseUrl,
+    schedulerToken,
+    internalExecutorToken,
+    executorRoot,
+    dataRoot,
+    port,
+    executionTimeoutMs: toBoundedPositiveInteger(
+      process.env.TOS_TICKET_EXECUTION_TIMEOUT_MS,
+      3600000,
+      4000000
+    ),
+    executorUrl: `http://127.0.0.1:${port}`,
+    loginUrl: String(process.env.TOS_TICKET_LOGIN_URL || "").trim(),
+  };
+}
+
+
+async function prepareExecutorConfig(config) {
+  await mkdir(config.dataRoot, { recursive: true });
+  const payload = {
+    host: "127.0.0.1",
+    port: config.port,
+    token: config.internalExecutorToken,
+    ...(config.loginUrl ? { loginUrl: config.loginUrl } : {}),
+    browser: "chromium",
+    headless: true,
+    slowMo: 0,
+    navigationTimeoutMs: 300000,
+    taskCenterLoadTimeoutMs: 300000,
+    postLoginWaitMs: 1200,
+    staySignedInAction: "no",
+    keepBrowserOpenOnErrorMs: 0,
+    launchOptions: {
+      executablePath: String(
+        process.env.TOS_CHROMIUM_EXECUTABLE_PATH || "/usr/bin/chromium"
+      ).trim(),
+      args: [
+        "--disable-dev-shm-usage",
+        "--disable-gpu",
+      ],
+    },
+  };
+  await writeFile(
+    path.join(config.dataRoot, "executor.config.local.json"),
+    `${JSON.stringify(payload, null, 2)}\n`,
+    "utf8"
+  );
+}
+
+
+function startExecutor(config, log) {
+  const entry = path.join(config.executorRoot, "server.mjs");
+  const child = spawn(process.execPath, [entry], {
+    cwd: config.executorRoot,
+    env: {
+      ...process.env,
+      TMS_PLAYWRIGHT_HOST: "127.0.0.1",
+      TMS_PLAYWRIGHT_PORT: String(config.port),
+      TMS_PLAYWRIGHT_DATA_DIR: config.dataRoot,
+      TMS_AUTOMATION_APP_ID: "ticket-owner-scheduled-n8n",
+      TMS_AUTOMATION_MODULE_SOURCE: "n8n-playwright-node",
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  child.stdout?.on("data", (chunk) => log(`[ticket-playwright] ${String(chunk).trimEnd()}`));
+  child.stderr?.on("data", (chunk) => log(`[ticket-playwright] ${String(chunk).trimEnd()}`));
+  child.once("error", (error) => {
+    child.startError = error;
+    log(`[ticket-playwright] failed to start: ${error?.message || error}`);
+  });
+  return child;
+}
+
+
+async function waitForExecutor(config, child) {
+  const deadline = Date.now() + 60000;
+  while (Date.now() < deadline) {
+    if (child?.startError) throw child.startError;
+    if (child?.exitCode !== null) {
+      throw new Error(`n8n 内部 Playwright 执行器提前退出（exit ${child.exitCode}）。`);
+    }
+    try {
+      const health = await fetchJson(`${config.executorUrl}/api/health`, {}, 3000);
+      if (health?.ok) return;
+    } catch {
+      // The child process is still starting.
+    }
+    await delay(750);
+  }
+  throw new Error("n8n 内部 Playwright 执行器启动超时。");
+}
+
+
+async function claimBackendJob(config) {
+  return await fetchJson(
+    `${config.backendBaseUrl}/api/automation/ticket-owner-statistics/scheduler/jobs/claim`,
+    {
+      method: "POST",
+      headers: {
+        "X-TOS-Scheduler-Token": config.schedulerToken,
+      },
+    },
+    30000
+  );
+}
+
+
+async function readBackendJobPayload(config, jobId) {
+  return await fetchJson(
+    `${config.backendBaseUrl}/api/automation/ticket-owner-statistics/scheduler/jobs/${encodeURIComponent(jobId)}/payload`,
+    {
+      method: "GET",
+      headers: {
+        "X-TOS-Scheduler-Token": config.schedulerToken,
+      },
+    },
+    30000
+  );
+}
+
+
+async function completeBackendJob(config, jobId, result) {
+  return await fetchJson(
+    `${config.backendBaseUrl}/api/automation/ticket-owner-statistics/scheduler/jobs/${encodeURIComponent(jobId)}/complete`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-TOS-Scheduler-Token": config.schedulerToken,
+      },
+      body: JSON.stringify({ result }),
+    },
+    120000
+  );
+}
+
+
+async function stopExecutor(child) {
+  if (!child || child.exitCode !== null) return;
+  child.kill("SIGTERM");
+  await waitForChildExit(child, 5000);
+  if (child.exitCode === null) {
+    child.kill("SIGKILL");
+    await waitForChildExit(child, 2000);
+  }
+}
+
+
+function waitForChildExit(child, timeoutMs) {
+  if (!child || child.exitCode !== null) return Promise.resolve();
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.off("exit", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    child.once("exit", finish);
+  });
+}
+
+
+function parseExecutorResult(raw, status) {
+  try {
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {
+      ok: false,
+      loginSuccess: false,
+      message: `Playwright executor returned invalid JSON (HTTP ${status}).`,
+    };
+  }
+}
+
+
+function sanitizeExecutorResult(value) {
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeExecutorResult(item));
+  }
+  if (!value || typeof value !== "object") return value;
+
+  const sanitized = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (/(password|secret|token|cookie)/i.test(key)) continue;
+    sanitized[key] = sanitizeExecutorResult(item);
+  }
+  return sanitized;
+}
+
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 30000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+
+async function fetchJson(url, options = {}, timeoutMs = 30000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let response;
+  try {
+    response = await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+  const raw = await response.text();
+  let payload = {};
+  try {
+    payload = raw ? JSON.parse(raw) : {};
+  } catch {
+    payload = {};
+  }
+  if (!response.ok) {
+    throw new Error(String(payload.detail || payload.message || `HTTP ${response.status}`));
+  }
+  return payload;
+}
+
+
+function normalizeBaseUrl(value) {
+  return String(value || "").trim().replace(/\/+$/, "");
+}
+
+
+function toPositiveInteger(value, fallback) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+}
+
+
+function toBoundedPositiveInteger(value, fallback, maximum) {
+  return Math.min(toPositiveInteger(value, fallback), maximum);
+}
+
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+
+module.exports = {
+  runScheduledTicketJob,
+};

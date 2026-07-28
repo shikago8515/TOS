@@ -30,7 +30,7 @@ const backendApiNotFoundMessage = '当前后端版本缺少此接口，请重启
 const backendConnectionErrorMessage = '无法连接 TOS 后端服务。可能是后端未启动、端口被占用、数据库连接失败，或业务平台正在切换服务模式；请稍后重试或重启业务平台。'
 const backendVersionMismatchPrefix = '当前后端版本未更新'
 const localDevBackendUrl = 'http://127.0.0.1:8000'
-const remoteBackendUrl = 'http://172.16.8.13:80/tos/desktop-api'
+const remoteBackendUrl = 'http://218.240.184.58/tos/desktop-api'
 
 let backendStartPromise: Promise<string | undefined> | null = null
 
@@ -38,12 +38,12 @@ export async function getBackendBaseUrl(
   backendTarget: BackendTarget = 'default',
   path = '',
 ): Promise<string> {
-  if (isHermesTosEmbedded()) {
-    return getLocalBackendBaseUrl()
-  }
-
   if (backendTarget === 'remote') {
     return readRemoteBrowserBackendUrl(path)
+  }
+
+  if (isHermesTosEmbedded()) {
+    return getLocalBackendBaseUrl()
   }
 
   if (backendTarget === 'local') {

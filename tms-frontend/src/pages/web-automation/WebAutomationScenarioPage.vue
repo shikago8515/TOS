@@ -102,6 +102,12 @@
                   <AppIcon name="sparkles" />{{ text('补全结果表') }}
                 </button>
               </div>
+              <TicketOwnerSchedulePanel
+                v-if="isTicketOwnerStatisticsScenario"
+                :selected-account-key="selectedCredentialKey"
+                :selected-account-username="microsoftUsername"
+                :saved-accounts="credentialAccountOptions"
+              />
             </div>
 
             <!-- Credentials -->
@@ -134,6 +140,7 @@
                 :extra-action-disabled="templateLoading || !primaryTemplate"
                 :extra-action-loading="templateLoading"
                 @state="handleCredentialState"
+                @options="handleCredentialOptions"
                 @notice="handleCredentialNotice"
                 @extra-action="downloadPrimaryTemplate"
               />
@@ -455,9 +462,10 @@ import BrowserVisibilitySwitch from '../../shared/ui/BrowserVisibilitySwitch.vue
 import AutomationAccountProfileManager from './components/AutomationAccountProfileManager.vue'
 import AutomationStartupProgress from './components/AutomationStartupProgress.vue'
 import AutomationRunHistoryPanel from './components/AutomationRunHistoryPanel.vue'
+import TicketOwnerSchedulePanel from './components/TicketOwnerSchedulePanel.vue'
 import { downloadUrlAsFile } from '../../shared/api/backendClient'
 import { showAppAlert } from '../../shared/ui/appAlert'
-import type { AutomationAppInfo } from '../../types/electronApi'; import type { AutomationRunFileInput, AutomationRunFileRecord, AutomationRunRecord, AutomationTemplate, ExecutorCredentials, LocalExecutorHealth } from './webAutomationApi'
+import type { AutomationAppInfo } from '../../types/electronApi'; import type { AutomationRunFileInput, AutomationRunFileRecord, AutomationRunRecord, AutomationTemplate, ExecutorCredentialOption, ExecutorCredentials, LocalExecutorHealth } from './webAutomationApi'
 import { buildAutomationRunFileDownloadUrl, createAutomationRunRecord, downloadAutomationTemplate, fetchAutomationTemplates, fetchExecutorCredentials, openAutomationHelperDownload, fetchAutomationApps, finishAutomationRunRecord, getAutomationExecutorStatusMessage, getAutomationHelperUpdateMessage, hasElectronAutomationSupport, launchAutomationConsole, primeLocalAutomationLauncherBoot, probeLocalAutomationLauncherHealthPayload, probeLocalExecutorHealth, recordWebAutomationEvent, stopAutomationConsole } from './webAutomationApi'
 import { attachAutomationBrowserContext } from './automationBrowserContext'
 import { formatAutomationExecutorMessage, shouldShowAutomationErrorDialog, showAutomationErrorDialog } from './webAutomationErrors'
@@ -489,6 +497,7 @@ const selectedFile = ref<File | null>(null); const ticketReleaseFiles = ref<File
 const shippingUsername = ref(DSU); const shippingPassword = ref(DSP)
 const microsoftUsername = ref(DMU); const microsoftPassword = ref(DMP)
 const selectedCredentialKey = ref('default')
+const credentialAccountOptions = ref<ExecutorCredentialOption[]>([])
 const credentialProfileRef = ref<CredentialProfileRef | null>(null)
 const showBrowserView = ref(true)
 const showBrowserProgressOverlay = ref(loadBooleanPreference(BROWSER_PROGRESS_OVERLAY_STORAGE_KEY, true))
@@ -619,7 +628,10 @@ async function initializeScenario(): Promise<void> {
   if (isShippingScenario.value) { shippingUsername.value = shippingUsername.value || DSU; shippingPassword.value = shippingPassword.value || DSP; statusLabel.value = '待命'; statusText.value = '等待上传万代 Excel 并执行 Shipping。' }
   else if (isInfornexusAutoAddScenario.value) { shippingUsername.value = shippingUsername.value || DSU; shippingPassword.value = shippingPassword.value || DSP; statusLabel.value = '待命'; statusText.value = '等待上传 Excel 并执行 Infornexus 自动搜索添加。' }
   else if (isMicrosoftScenario.value) { microsoftUsername.value = microsoftUsername.value || DMU; microsoftPassword.value = microsoftPassword.value || DMP; statusLabel.value = '待命'; statusText.value = isTicketOwnerStatisticsScenario.value ? '等待启动浏览器采集并生成 Ticket ownership Excel。' : '等待上传 Excel 并执行。' }
-  await refreshAutomationTemplates(); await refreshExecutorCredentials(); await refreshExecutorState(true)
+  if (isTicketOwnerStatisticsScenario.value) automationTemplates.value = []
+  else await refreshAutomationTemplates()
+  await refreshExecutorCredentials()
+  await refreshExecutorState(true)
   if (electronSupported && entry.value && activeApp.value?.available && !executorHealth.value?.ok && !isExecutorBusy()) await startActiveApp(true)
 }
 async function refreshExecutorState(silent: boolean): Promise<void> {
@@ -906,6 +918,9 @@ function handleCredentialState(state: CredentialProfileState): void {
 function handleCredentialNotice(notice: CredentialNotice): void {
   messageTone.value = notice.tone
   message.value = notice.message
+}
+function handleCredentialOptions(options: ExecutorCredentialOption[]): void {
+  credentialAccountOptions.value = options.map((option) => ({ ...option }))
 }
 async function refreshAutomationTemplates(): Promise<void> { if (!entry.value) return; templateLoading.value = true; try { automationTemplates.value = await fetchAutomationTemplates(entry.value.id) } catch { automationTemplates.value = [] } finally { templateLoading.value = false } }
 async function downloadPrimaryTemplate(): Promise<void> { try { await downloadAutomationTemplate(primaryTemplate.value); messageTone.value = 'success'; message.value = text('模板下载已开始。') } catch (e) { const m = readErrorMessage(e, text('模板下载失败。')); messageTone.value = 'warning'; message.value = m; void showAppAlert(m, { tone: 'warning' }) } }
