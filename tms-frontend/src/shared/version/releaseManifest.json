@@ -1,35 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.75",
-  "tag": "v1.0.0-beta.3.75",
-  "gitSha": "103d631ed313e1e23f0189bf40bb8b40c41f42d8",
+  "version": "1.0.0-beta.3.76",
+  "tag": "v1.0.0-beta.3.76",
+  "gitSha": "50529ca0196eff7d2e289ea462e37e55a31bdd4e",
   "releaseDate": "2026-07-28",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.75",
+    "version": "1.0.0-beta.3.76",
     "date": "2026-07-28",
-    "noticeId": "2026-07-28-v1.0.0-beta.3.75",
+    "noticeId": "2026-07-28-v1.0.0-beta.3.76",
     "showPopup": false,
     "added": [],
-    "improved": [
-      "拆分 Jane Excel 处理模块"
+    "improved": [],
+    "fixed": [
+      "修复 Jane 带点尺码分组"
     ],
-    "fixed": [],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.75",
-    "version": "1.0.0-beta.3.75",
+    "noticeId": "v1.0.0-beta.3.76",
+    "version": "1.0.0-beta.3.76",
     "releaseDate": "2026-07-28",
     "showPopup": false,
     "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
       {
-        "title": "优化",
-        "icon": "activity",
+        "title": "修复",
+        "icon": "check-circle",
         "items": [
-          "拆分 Jane Excel 处理模块"
+          "修复 Jane 带点尺码分组"
         ]
       }
     ]

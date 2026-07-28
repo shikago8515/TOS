@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.76](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.75...v1.0.0-beta.3.76) (2026-07-28)
+
+### Bug Fixes
+
+* 修复 Jane 带点尺码分组 ([50529ca](http://172.16.48.208:3001/luenthai-ai/TOS/commit/50529ca0196eff7d2e289ea462e37e55a31bdd4e))
+
 ## [1.0.0-beta.3.75](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.74...v1.0.0-beta.3.75) (2026-07-28)
 
 ## [1.0.0-beta.3.74](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.73...v1.0.0-beta.3.74) (2026-07-28)

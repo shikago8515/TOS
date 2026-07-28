@@ -210,6 +210,16 @@
     "description": "TC INV 与 XO TC INV 下载 PDF 时会优先核对浏览器下载文件名、预览页面、PDF URL 和响应 Content-Disposition 中的真实 Invoice#。当 Excel 值缺少年份段而下载来源包含完整号码时，自动使用完整号码保存 PDF；无法确认时保留原值，不写死年份，也不会拿无关发票号覆盖。修正后的文件名和路径同步写入运行结果与归档记录。"
   },
   {
+    "recordKey": "release-v1.0.0-beta.3.76",
+    "version": "1.0.0-beta.3.76",
+    "releaseDate": "2026-07-28",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.76",
+    "description": "Release v1.0.0-beta.3.76. Channel: beta.3. Commit: 50529ca0196eff7d2e289ea462e37e55a31bdd4e. Release notes: 修复 Jane 带点尺码分组."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.75",
     "version": "1.0.0-beta.3.75",
     "releaseDate": "2026-07-28",

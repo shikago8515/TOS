@@ -1,13 +1,13 @@
 {
-  "version": "1.0.0-beta.3.75",
+  "version": "1.0.0-beta.3.76",
   "date": "2026-07-28",
-  "noticeId": "2026-07-28-v1.0.0-beta.3.75",
+  "noticeId": "2026-07-28-v1.0.0-beta.3.76",
   "showPopup": false,
   "added": [],
-  "improved": [
-    "拆分 Jane Excel 处理模块"
+  "improved": [],
+  "fixed": [
+    "修复 Jane 带点尺码分组"
   ],
-  "fixed": [],
   "modules": [],
   "sections": []
 }
