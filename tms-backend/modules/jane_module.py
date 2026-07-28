@@ -112,6 +112,11 @@ class JaneModule:
         return text
 
     @classmethod
+    def _is_dotted_numeric_size(cls, value: Any) -> bool:
+        text = cls._normalize_size(value)
+        return bool(re.fullmatch(r'\d+\.', text))
+
+    @classmethod
     def _customer_size_section_variant(cls, value: Any) -> str:
         text = cls._normalize_size(value)
         has_quote_suffix = text[-1:] in cls.CUSTOMER_SIZE_QUOTE_SUFFIXES
@@ -224,9 +229,11 @@ class JaneModule:
         text = cls._normalize_size(value)
         if text.isdigit():
             return (0, int(text), text)
+        if cls._is_dotted_numeric_size(text):
+            return (1, int(text[:-1]), text)
         if len(text) > 1 and text[0].upper() == 'A' and text[1:].isdigit():
-            return (1, int(text[1:]), text)
-        return (2, 0, text)
+            return (2, int(text[1:]), text)
+        return (3, 0, text)
 
     @classmethod
     def _natural_text_sort_key(cls, value: Any) -> Tuple[Tuple[int, Any], ...]:
@@ -1046,6 +1053,8 @@ class JaneModule:
             return 'A'
         if tech_size.isdigit():
             return 'NUM'
+        if self._is_dotted_numeric_size(tech_size):
+            return 'NUM_DOTTED'
         return tech_size[:1] or 'OTHER'
 
     def _auto_detail_numeric_sort_key(self, value: Any) -> Tuple[int, Any]:
@@ -1138,7 +1147,7 @@ class JaneModule:
             ]
             group['size_order'] = sorted(group['sizes'].keys(), key=self._sort_size_key)
 
-        family_order = {'NUM': 0, 'OTHER': 1, 'A': 2}
+        family_order = {'NUM': 0, 'NUM_DOTTED': 1, 'OTHER': 2, 'A': 3}
         customer_family_order = {'STD': 0, 'TALL': 1, 'A': 2, 'J': 3}
         return sorted(
             groups,
