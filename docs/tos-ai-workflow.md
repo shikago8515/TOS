@@ -44,6 +44,8 @@ git rebase gitea/main
 
 改动必须聚焦当前需求，遵循 `AGENTS.md` 的模块边界和验证要求。
 
+如果改动会改变模块入口、工程命令、验证分层、发布/部署流程、长期维护边界或用户可见文档地图，必须同步更新项目级规则和说明文档。常见同步对象包括 `AGENTS.md`、根 `README.md`、子项目 README、`docs/engineering-entrypoints.md`、`docs/engineering-closure-roadmap.md` 和本工作流文档；不要只改源码或只改单份说明。
+
 按范围运行最接近的检查，日常开发不默认把 `npm run check:quick` 当成所有小改的起步门禁：
 
 - 不确定检查范围时，先运行 `npm run check:changed:dry-run` 查看建议；确认无误后运行 `npm run check:changed` 执行。

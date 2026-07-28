@@ -38,6 +38,7 @@ npm run check:backend
 | Jessca Packing Goods Description Check | `api/jessca_packing_goods_description_api.py` | `modules/jessca_packing_goods_description_module.py` |
 | Sophia/Tina | `api/sophia_tina_api.py` | `modules/sophia_tina_module.py` |
 | Jane | `api/jane_api.py` | `modules/jane_module.py` |
+| Jane Finished Goods Merge | `api/jane_finished_goods_merge_api.py` | `modules/jane_finished_goods_merge_module.py` |
 | Jane BOM Summary | `api/jane_bom_summary_api.py` | `modules/jane_bom_summary_module.py` |
 | Jane PRODUCTION Compare | `api/jane_bom_compare_api.py` | `modules/jane_bom_compare_module.py` |
 | Jane Outbound Compare | `api/jane_outbound_compare_api.py` | `modules/jane_outbound_compare_module.py` |
@@ -59,6 +60,7 @@ npm run check:backend
 - Automation module hot updates use `/api/system/config/automation-modules` and `/api/system/config/automation-modules/{module_id}/download`; the manifest and zip packages are stored in MinIO under the downloads bucket.
 - Jessca TC INV 生成 TMS Invoice 使用 `/api/jessca/tc-inv-template/process`，结果仍通过 `/api/jessca/download/{filename}` 下载。
 - Jessca Packing List Goods Description 检测使用 `/api/jessca/packing-goods-description-check/process` 和 `/api/jessca/packing-goods-description-check/download/{filename}`。
+- Jane 成品表合并使用 `/api/jane-finished-goods-merge/process` 和 `/api/jane-finished-goods-merge/download/{filename}`，处理历史 module id 为 `excel-jane-finished-goods-merge`。
 - Jason 的 canonical API prefix 是 `/api/jason/pdf-reorder/*`。
 - 旧 `/api/it-invoice-pdf-reorder/*` 和 legacy `/api/preview-invoice`、`/api/preview-po`、`/api/extract-numbers`、`/api/process` 继续保留兼容。
 - Jason Result Set Excel 的 API prefix 是 `/api/jason/result-set-excel/*`。
@@ -94,6 +96,7 @@ npm run check:backend
 
 - 保持现有 FastAPI path、method、form field、下载 URL 和 JSON 字段兼容，除非任务明确要求 breaking change。
 - Jason 模块已先行补充 Pydantic response models；其他高频模块按工程化路线图逐步 schema 化。
+- Excel 业务模块治理按模块推进；Sophia/Tina、Jessca 主流程和 Jane 主流程已完成首轮低风险 helper 拆分与关键中文注释补强，后续继续处理其他模块时仍保持 API、下载 URL 和历史 module id 兼容。
 - 文件上传和下载路径必须继续使用现有 basename、扩展名和目录边界校验工具，避免路径遍历。
 - CORS 默认只允许本地前端来源 `http://127.0.0.1:5174` 和 `http://localhost:5174`；服务器或特殊部署通过 `TMS_CORS_ALLOW_ORIGINS` 显式配置允许来源。不要恢复 `allow_origins=["*"]` + `allow_credentials=True`。
 

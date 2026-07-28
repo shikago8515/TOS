@@ -15,7 +15,8 @@
 1. 本文件是 AI 代码助手的执行约束，不是通用编程教材；只记录会影响任务执行、工程边界、安全、验证和交付的硬规则。
 2. 通用建议必须写成可执行、可检查的项目规则。例如不要只写“代码简洁”，应明确“不做无关重构”“复用现有 API 层”“按改动范围运行检查”。
 3. 更细的实现说明放在对应文档：前端规范见 `docs/frontend-engineering-standards.md`，后端模块与接口说明见 `tms-backend/README.md`，Electron 打包和发布说明见 `tms-electron-app/README.md`，命令矩阵见 `docs/engineering-entrypoints.md`，完整 AI 工作流见 `docs/tos-ai-workflow.md`。
-4. 若本文件与更细文档冲突，先以当前源码、`package.json` scripts 和本文件的安全/发布/Git 边界为准，再修正文档漂移。
+4. 更新模块入口、工程入口、验证分层、发布流程或长期维护边界时，必须同步更新对应说明文档和文档地图，避免 `README.md`、子项目 README、`docs/engineering-entrypoints.md`、`docs/tos-ai-workflow.md` 与源码漂移。
+5. 若本文件与更细文档冲突，先以当前源码、`package.json` scripts 和本文件的安全/发布/Git 边界为准，再修正文档漂移。
 
 ## 项目事实
 
@@ -107,6 +108,7 @@
 
 1. Jane 相关前端源码主要位于：
    - `tms-frontend/src/pages/jane/`
+   - `tms-frontend/src/pages/jane-finished-goods-merge/`
    - `tms-frontend/src/pages/jane-sap/`
    - `tms-frontend/src/pages/jane-infornexus/`
    - `tms-frontend/src/pages/jane-bom-compare/`
@@ -115,16 +117,19 @@
    - `tms-frontend/src/shared/styles/jane-page.scss`
 2. Jane 相关后端源码主要位于：
    - `tms-backend/api/jane_api.py`
+   - `tms-backend/api/jane_finished_goods_merge_api.py`
    - `tms-backend/api/jane_bom_compare_api.py`
    - `tms-backend/api/jane_bom_summary_api.py`
    - `tms-backend/api/jane_outbound_compare_api.py`
    - `tms-backend/modules/jane_module.py`
+   - `tms-backend/modules/jane_finished_goods_merge_module.py`
    - `tms-backend/modules/jane_bom_compare_module.py`
    - `tms-backend/modules/jane_bom_summary_module.py`
    - `tms-backend/modules/jane_outbound_compare_module.py`
-3. Jane SAP 与 Jane Infornexus 是 Jane 组内浏览器自动化入口；`/#/jane-infornexus` 是 released Bulk 自动化的 canonical 侧边栏入口，页面复用 `shipping-automation-2` 执行器能力，旧 `/web-automation/scenarios/shipping-automation-2` 只按现有兼容路径维护，不作为新扩展入口。
-4. 优化 Jane 模块时先核对现有页面、API 模块和后端处理模块的契约；不要只改单端并假设另一端兼容。
-5. Jane 前端 UI 调整必须保持现有产品体验和共享样式一致，避免重新设计导航模型或视觉语言。
+3. Jane 成品表合并入口是 `/#/jane/finished-goods-merge`，前端位于 `tms-frontend/src/pages/jane-finished-goods-merge/`，后端 API prefix 是 `/api/jane-finished-goods-merge/*`；修改上传字段、合并结果、下载路径或历史 module id 时运行 `python -m unittest tests.test_jane_finished_goods_merge_module tests.test_jane_finished_goods_merge_api -v`，并同步核对前端页面模型测试。
+4. Jane SAP 与 Jane Infornexus 是 Jane 组内浏览器自动化入口；`/#/jane-infornexus` 是 released Bulk 自动化的 canonical 侧边栏入口，页面复用 `shipping-automation-2` 执行器能力，旧 `/web-automation/scenarios/shipping-automation-2` 只按现有兼容路径维护，不作为新扩展入口。
+5. 优化 Jane 模块时先核对现有页面、API 模块和后端处理模块的契约；不要只改单端并假设另一端兼容。
+6. Jane 前端 UI 调整必须保持现有产品体验和共享样式一致，避免重新设计导航模型或视觉语言。
 
 ## Jason 模块边界
 

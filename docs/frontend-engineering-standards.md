@@ -11,7 +11,8 @@ the frontend-specific implementation standard.
 - `tms-frontend/src` is the rebuild workspace.
 - Do not redesign pages while rebuilding them.
 - Keep Electron packaging wired to `tms-frontend/dist` after parity checks pass.
-- Do not merge AI-generated frontend changes directly to `main`.
+- AI-generated frontend changes must use a `codex/<topic>` branch and the Gitea
+  `main` merge flow; do not edit on `main` and push directly.
 
 ## Structure
 
@@ -68,6 +69,9 @@ the frontend-specific implementation standard.
   summary conversion, and process-history module ids.
 - Shared upload, precheck, result, diagnostics, process history, and file-list
   behavior belongs in `src/shared/ui` or `src/shared/process`.
+- Excel-processing toolbar actions and process-history download behavior belong
+  in `src/shared/ui/excel-process`; pages should only supply module ids,
+  business labels, request parameters, and legacy download fallbacks.
 - Do not create a page-local duplicate of an existing shared component unless
   the business behavior is materially different and the reason is documented in
   the change summary.

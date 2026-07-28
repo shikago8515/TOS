@@ -97,7 +97,7 @@ npm run build
 
 ```powershell
 cd tms-backend
-python -m unittest discover tests/ -v
+python -m unittest discover -s tests -t . -v
 python -m compileall .
 ```
 
@@ -114,6 +114,7 @@ npm run build:win
 
 - 开发任务先读取项目级 `AGENTS.md`，再按当前源码和 `package.json` scripts 核实。
 - 完整工作流以 `docs/tos-ai-workflow.md` 为准；新任务从最新 `gitea/main` 创建 `codex/<topic>` 分支。
+- 更新模块入口、工程入口、验证分层、发布流程或长期维护边界时，同步更新 `AGENTS.md`、相关 README、`docs/engineering-entrypoints.md` 和 `docs/tos-ai-workflow.md`，不要只改源码或只改单份说明。
 - 搜索默认排除 `node_modules`、`dist`、`build`、恢复基线、归档目录和运行数据目录。
 - 前端新增或调整页面时同步 `src/domain/moduleCatalog.ts`、`src/app/routeCatalog.ts`、`src/app/router.ts`。
 - 当前模块入口以 `tms-frontend/src/domain/moduleCatalog.ts` 为准；旧 `/browser-plugins`、`/jessica-infornexus` 仅作为兼容重定向保留，不作为新功能入口。
@@ -123,6 +124,6 @@ npm run build:win
 
 ## 后续重点
 
-1. 按 `docs/engineering-closure-roadmap.md` 继续收口后端 response schema、桌面后端契约和系统接口说明。
-2. 单独收紧 Electron 外部 URL 打开策略、CORS 本地 allowlist 和本地 executor token 配置。
-3. 补齐发布验收 smoke，覆盖关键业务页面、版本更新记录和 TOS 桌面下载入口。
+1. 按 `docs/engineering-closure-roadmap.md` 继续逐模块收口 Excel 后端长函数、response schema、桌面后端契约和系统接口说明。
+2. 单独收紧 Electron 外部 URL 打开策略、CORS 本地 allowlist 和本地 executor token 配置；自动化重复副本治理单独立项，不夹在普通重构里做。
+3. 补齐发布验收 smoke，覆盖关键业务页面、版本更新记录、处理历史下载和 TOS 桌面下载入口。
