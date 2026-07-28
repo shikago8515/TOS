@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.74",
-  "tag": "v1.0.0-beta.3.74",
-  "gitSha": "f492feb339a8c89913dbf87d6b0225d9e5b295de",
+  "version": "1.0.0-beta.3.75",
+  "tag": "v1.0.0-beta.3.75",
+  "gitSha": "103d631ed313e1e23f0189bf40bb8b40c41f42d8",
   "releaseDate": "2026-07-28",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.74",
+    "version": "1.0.0-beta.3.75",
     "date": "2026-07-28",
-    "noticeId": "2026-07-28-v1.0.0-beta.3.74",
+    "noticeId": "2026-07-28-v1.0.0-beta.3.75",
     "showPopup": false,
     "added": [],
     "improved": [
-      "拆分 Jessca 发票处理流程"
+      "拆分 Jane Excel 处理模块"
     ],
     "fixed": [],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.74",
-    "version": "1.0.0-beta.3.74",
+    "noticeId": "v1.0.0-beta.3.75",
+    "version": "1.0.0-beta.3.75",
     "releaseDate": "2026-07-28",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "优化",
         "icon": "activity",
         "items": [
-          "拆分 Jessca 发票处理流程"
+          "拆分 Jane Excel 处理模块"
         ]
       }
     ]

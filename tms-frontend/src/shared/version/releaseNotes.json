@@ -1,11 +1,11 @@
 {
-  "version": "1.0.0-beta.3.74",
+  "version": "1.0.0-beta.3.75",
   "date": "2026-07-28",
-  "noticeId": "2026-07-28-v1.0.0-beta.3.74",
+  "noticeId": "2026-07-28-v1.0.0-beta.3.75",
   "showPopup": false,
   "added": [],
   "improved": [
-    "拆分 Jessca 发票处理流程"
+    "拆分 Jane Excel 处理模块"
   ],
   "fixed": [],
   "modules": [],
