@@ -1,13 +1,13 @@
 {
-  "version": "1.0.0-beta.3.77",
+  "version": "1.0.0-beta.3.78",
   "date": "2026-07-28",
-  "noticeId": "2026-07-28-v1.0.0-beta.3.77",
-  "showPopup": false,
-  "added": [],
-  "improved": [],
-  "fixed": [
-    "更新 Jane 成品表上传文件名称"
+  "noticeId": "2026-07-28-v1.0.0-beta.3.78",
+  "showPopup": true,
+  "added": [
+    "新增 Ticket 归属服务器定时采集"
   ],
+  "improved": [],
+  "fixed": [],
   "modules": [],
   "sections": []
 }

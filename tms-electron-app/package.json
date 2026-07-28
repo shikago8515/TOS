@@ -1,6 +1,6 @@
 {
   "name": "tms-integration-tool",
-  "version": "1.0.0-beta.3.77",
+  "version": "1.0.0-beta.3.78",
   "description": "TOS integration tool",
   "main": "main-simple.js",
   "scripts": {

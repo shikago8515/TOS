@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.78](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.77...v1.0.0-beta.3.78) (2026-07-28)
+
+### Features
+
+* 新增 Ticket 归属服务器定时采集 ([a2c9441](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a2c9441465e026c7823166a74a17c1c32a550557))
+
 ## [1.0.0-beta.3.77](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.76...v1.0.0-beta.3.77) (2026-07-28)
 
 ### Bug Fixes
