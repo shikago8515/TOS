@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.76",
-  "tag": "v1.0.0-beta.3.76",
-  "gitSha": "50529ca0196eff7d2e289ea462e37e55a31bdd4e",
+  "version": "1.0.0-beta.3.77",
+  "tag": "v1.0.0-beta.3.77",
+  "gitSha": "559c5bde89d8fd4f05def14cbbaff655f2d4dea1",
   "releaseDate": "2026-07-28",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.76",
+    "version": "1.0.0-beta.3.77",
     "date": "2026-07-28",
-    "noticeId": "2026-07-28-v1.0.0-beta.3.76",
+    "noticeId": "2026-07-28-v1.0.0-beta.3.77",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "修复 Jane 带点尺码分组"
+      "更新 Jane 成品表上传文件名称"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.76",
-    "version": "1.0.0-beta.3.76",
+    "noticeId": "v1.0.0-beta.3.77",
+    "version": "1.0.0-beta.3.77",
     "releaseDate": "2026-07-28",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "修复 Jane 带点尺码分组"
+          "更新 Jane 成品表上传文件名称"
         ]
       }
     ]

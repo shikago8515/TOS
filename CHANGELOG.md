@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.77](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.76...v1.0.0-beta.3.77) (2026-07-28)
+
+### Bug Fixes
+
+* 更新 Jane 成品表上传文件名称 ([559c5bd](http://172.16.48.208:3001/luenthai-ai/TOS/commit/559c5bde89d8fd4f05def14cbbaff655f2d4dea1))
+
 ## [1.0.0-beta.3.76](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.75...v1.0.0-beta.3.76) (2026-07-28)
 
 ### Bug Fixes

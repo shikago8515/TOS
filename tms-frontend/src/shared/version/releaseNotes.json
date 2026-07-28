@@ -1,12 +1,12 @@
 {
-  "version": "1.0.0-beta.3.76",
+  "version": "1.0.0-beta.3.77",
   "date": "2026-07-28",
-  "noticeId": "2026-07-28-v1.0.0-beta.3.76",
+  "noticeId": "2026-07-28-v1.0.0-beta.3.77",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "修复 Jane 带点尺码分组"
+    "更新 Jane 成品表上传文件名称"
   ],
   "modules": [],
   "sections": []
