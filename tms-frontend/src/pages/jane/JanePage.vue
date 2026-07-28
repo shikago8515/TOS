@@ -1,7 +1,7 @@
 <template>
   <ExcelProcessPageShell
     title="成品表生成"
-    subtitle="Copy of TMS + 国家区域统计 → 标准成品表"
+    subtitle="Release/Unrelease + 国家区域统计 → 标准成品表"
     :stats="pageStats"
     :toolbar-status="toolbarStatus"
     :actions="toolbarActions"
@@ -123,9 +123,9 @@ const {
 const uploadFields = computed<ExcelFileField[]>(() => [
   {
     id: 'customer',
-    label: 'Copy of TMS',
+    label: 'Release/Unrelease',
     files: customerFiles.value,
-    hint: '上传 1 个 Copy of TMS 文件',
+    hint: '上传 1 个 Release/Unrelease 文件',
     accept: '.xls,.xlsx,.xlsm',
     acceptLabel: '支持 .xls / .xlsx / .xlsm',
     expectedCount: 1,

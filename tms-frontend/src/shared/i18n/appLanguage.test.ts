@@ -198,7 +198,7 @@ describe('appLanguage', () => {
 
   it('translates second-batch business page text in English mode', () => {
     const phrases = [
-      'Copy of TMS + 国家区域统计 → 标准成品表',
+      'Release/Unrelease + 国家区域统计 → 标准成品表',
       '上传国家/区域统计文件',
       'BOM汇总',
       '多 BOM 文件 + Pack 映射 → MAIN COMPONENT 汇总',

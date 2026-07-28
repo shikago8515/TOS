@@ -112,10 +112,10 @@ const guides: Record<FileRequirementOwner, FileRequirementGuideModel> = {
     ],
   },
   Jane: {
-    summary: 'Copy of TMS 生成标准成品表',
+    summary: 'Release/Unrelease 生成标准成品表',
     files: [
       {
-        name: 'Copy of TMS',
+        name: 'Release/Unrelease',
         detail: '只上传 1 个，支持 .xls / .xlsx',
         required: true,
       },

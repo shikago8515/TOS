@@ -16,7 +16,7 @@ export function buildJaneSummary(
 ): ProcessSummaryItem[] {
   return [
     {
-      label: 'Copy of TMS',
+      label: 'Release/Unrelease',
       value: String(input.customerFileCount),
     },
     {
