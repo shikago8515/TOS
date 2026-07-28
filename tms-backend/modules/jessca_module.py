@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-from typing import DefaultDict, List, Dict, Tuple, Any, Optional, Set
+from typing import Callable, DefaultDict, List, Dict, Tuple, Any, Optional, Set
 
 # 导入工具模块
 import sys
@@ -227,6 +227,28 @@ class TcSummaryComparisonRow:
     source_tc_pdf: str
     fty_equivalent_sea_freight: Optional[float] = None
     tc_equivalent_sea_freight: Optional[float] = None
+
+
+@dataclass(frozen=True)
+class InvoiceBatchReadResult:
+    """批量读取 FTY 发票后的中间结果，只在 process_invoices 内部流程传递。"""
+
+    all_invoice_data: Dict[Tuple[str, str], Dict[str, float]]
+    all_invoice_records: List[InvoiceRecord]
+    invoice_summaries: List[InvoiceSummaryRecord]
+    invoice_file_names: List[str]
+    invoice_file_paths: List[str]
+    total_items_count: int
+
+
+@dataclass(frozen=True)
+class TcInvoiceComparisonContext:
+    """TC INV PDF 与 FTY 发票核对后的中间结果。"""
+
+    comparison_rows: Optional[List[TcComparisonRow]]
+    summary_rows: Optional[List[TcSummaryComparisonRow]]
+    confirmed_invoice_keys: Set[Tuple[str, str, str, int]]
+    stats: Dict[str, int]
 
 
 @dataclass(frozen=True)
@@ -4070,22 +4092,12 @@ class JesscaModule:
             adjusted_width = min(max(max_length + 2, min_width), max_width)
             ws.column_dimensions[column_letter].width = adjusted_width
 
-    def process_invoices(
-        self,
-        invoice_paths: List[str],
-        ref_path: str,
-        output_dir: str = None,
-        packing_path: Optional[str] = None,
-        packing_paths: Optional[List[str]] = None,
-        tc_invoice_path: Optional[str] = None,
-        tc_invoice_paths: Optional[List[str]] = None,
-    ) -> Dict[str, Any]:
-        """主处理流程"""
-
-        result = {
+    @staticmethod
+    def _initial_process_result(invoice_count: int) -> Dict[str, Any]:
+        return {
             'success': False,
             'message': '',
-            'invoice_count': len(invoice_paths),
+            'invoice_count': invoice_count,
             'total_items': 0,
             'matches': {'一致': 0, '不一致': 0, '未找到': 0},
             'diagnostics': {},
@@ -4102,6 +4114,204 @@ class JesscaModule:
             'logs': []
         }
 
+    def _read_invoice_batch(
+        self,
+        invoice_paths: List[str],
+        log: Callable[[str], None],
+    ) -> InvoiceBatchReadResult:
+        all_invoice_data: Dict[Tuple[str, str], Dict[str, float]] = {}
+        all_invoice_records: List[InvoiceRecord] = []
+        invoice_summaries: List[InvoiceSummaryRecord] = []
+        invoice_file_names: List[str] = []
+        invoice_file_paths: List[str] = []
+        total_items_count = 0
+
+        log(f"\n{'='*80}")
+        log(f"开始处理 {len(invoice_paths)} 张发票...")
+        log(f"{'='*80}")
+
+        for idx, invoice_path in enumerate(invoice_paths, 1):
+            invoice_filename = os.path.basename(invoice_path)
+            invoice_file_names.append(invoice_filename)
+            invoice_file_paths.append(invoice_path)
+
+            log(f"\n[{idx}/{len(invoice_paths)}] 处理发票：{invoice_filename}")
+
+            try:
+                invoice_records = self.read_invoice_records(invoice_path)
+                invoice_summaries.append(self.read_invoice_summary(invoice_path, invoice_records))
+                invoice_data = [
+                    {
+                        'article': record.article,
+                        'style': record.style,
+                        'price': record.price,
+                    }
+                    for record in invoice_records
+                ]
+
+                if len(invoice_data) == 0:
+                    log(f"⚠️ 未在发票中识别到有效商品数据，跳过")
+                    continue
+
+                log(f"✅ 成功读取 {len(invoice_data)} 个商品")
+                total_items_count += len(invoice_data)
+                all_invoice_records.extend(invoice_records)
+
+                for item in invoice_data:
+                    key = (item['article'], item['style'])
+                    if key not in all_invoice_data:
+                        all_invoice_data[key] = {}
+
+                    all_invoice_data[key][invoice_filename] = item['price']
+
+                    if len(invoice_data) <= 10:
+                        log(f"  - {item['article']}/{item['style']}: {item['price']:.2f}")
+
+                if len(invoice_data) > 10:
+                    log(f"  ... (还有 {len(invoice_data)-10} 个商品)")
+
+            except Exception as e:
+                log(f"❌ 处理发票 {invoice_filename} 时出错：{str(e)}")
+                import traceback
+                log(traceback.format_exc())
+
+        return InvoiceBatchReadResult(
+            all_invoice_data=all_invoice_data,
+            all_invoice_records=all_invoice_records,
+            invoice_summaries=invoice_summaries,
+            invoice_file_names=invoice_file_names,
+            invoice_file_paths=invoice_file_paths,
+            total_items_count=total_items_count,
+        )
+
+    def _build_amount_words_stats(
+        self,
+        invoice_summaries: List[InvoiceSummaryRecord],
+    ) -> Tuple[List[AmountWordsComparisonRow], Dict[str, int]]:
+        amount_words_rows = self.build_invoice_amount_words_comparison(invoice_summaries)
+        matched_count = sum(1 for row in amount_words_rows if row.status == STATUS_MATCHED)
+        total_count = len(amount_words_rows)
+        return amount_words_rows, {
+            'amount_words_count': total_count,
+            'amount_words_matched_count': matched_count,
+            'amount_words_issue_count': total_count - matched_count,
+        }
+
+    @staticmethod
+    def _resolve_tc_invoice_paths(
+        packing_path: Optional[str],
+        packing_paths: Optional[List[str]],
+        tc_invoice_path: Optional[str],
+        tc_invoice_paths: Optional[List[str]],
+    ) -> List[str]:
+        effective_tc_paths = tc_invoice_paths if tc_invoice_paths is not None else (
+            [tc_invoice_path] if tc_invoice_path else []
+        )
+        if not effective_tc_paths:
+            # 旧前端曾把 TC INV PDF 通过 packing 参数传进来；这里保留 fallback，避免历史调用直接失效。
+            effective_tc_paths = packing_paths if packing_paths is not None else (
+                [packing_path] if packing_path else []
+            )
+        return effective_tc_paths
+
+    def _build_tc_invoice_comparison_context(
+        self,
+        effective_tc_paths: List[str],
+        invoice_summaries: List[InvoiceSummaryRecord],
+        all_invoice_records: List[InvoiceRecord],
+        log: Callable[[str], None],
+    ) -> TcInvoiceComparisonContext:
+        if not effective_tc_paths:
+            return TcInvoiceComparisonContext(
+                comparison_rows=None,
+                summary_rows=None,
+                confirmed_invoice_keys=set(),
+                stats={
+                    'tc_count': 0,
+                    'tc_matched_count': 0,
+                    'tc_issue_count': 0,
+                    'tc_summary_count': 0,
+                    'tc_summary_issue_count': 0,
+                    'tc_total_issue_count': 0,
+                },
+            )
+
+        log(f"\n📄 正在读取 {len(effective_tc_paths)} 个 TC INV PDF...")
+        tc_records: List[TcInvoiceRecord] = []
+        tc_summaries: List[TcInvoiceSummary] = []
+        for index, current_tc_path in enumerate(effective_tc_paths, start=1):
+            tc_filename = os.path.basename(current_tc_path)
+            log(f"[{index}/{len(effective_tc_paths)}] 读取 TC INV：{tc_filename}")
+            current_tc_records = self.read_tc_invoice_records(current_tc_path)
+            tc_records.extend(current_tc_records)
+            tc_summaries.append(self.read_tc_invoice_summary(current_tc_path, current_tc_records))
+
+        suppress_tc_amount_differences = self._should_suppress_tc_amount_differences(
+            invoice_summaries,
+            tc_summaries,
+        )
+        comparison_rows = self.build_tc_invoice_comparison(
+            all_invoice_records,
+            tc_records,
+            suppress_amount_differences=suppress_tc_amount_differences,
+        )
+        summary_rows = self.build_tc_invoice_summary_comparison(
+            invoice_summaries,
+            tc_summaries,
+        )
+        confirmed_invoice_keys = self._build_tc_confirmed_invoice_keys(
+            all_invoice_records,
+            tc_records,
+            suppress_amount_differences=suppress_tc_amount_differences,
+        )
+        matched_count = sum(1 for row in comparison_rows if row.status == "一致")
+        summary_issue_count = sum(1 for row in summary_rows if row.status != "一致")
+        issue_count = len(comparison_rows) - matched_count
+
+        return TcInvoiceComparisonContext(
+            comparison_rows=comparison_rows,
+            summary_rows=summary_rows,
+            confirmed_invoice_keys=confirmed_invoice_keys,
+            stats={
+                'tc_count': len(comparison_rows),
+                'tc_matched_count': matched_count,
+                'tc_issue_count': issue_count,
+                'tc_summary_count': len(summary_rows),
+                'tc_summary_issue_count': summary_issue_count,
+                'tc_total_issue_count': issue_count + summary_issue_count,
+            },
+        )
+
+    @staticmethod
+    def _apply_save_result_stats(result: Dict[str, Any], save_result: Dict[str, Any]) -> None:
+        result['diagnostics'] = save_result.get('diagnostics', {})
+        for field in (
+            'amount_words_count',
+            'amount_words_matched_count',
+            'amount_words_issue_count',
+            'tc_count',
+            'tc_matched_count',
+            'tc_issue_count',
+            'tc_summary_count',
+            'tc_summary_issue_count',
+            'tc_total_issue_count',
+        ):
+            result[field] = save_result.get(field, result[field])
+
+    def process_invoices(
+        self,
+        invoice_paths: List[str],
+        ref_path: str,
+        output_dir: str = None,
+        packing_path: Optional[str] = None,
+        packing_paths: Optional[List[str]] = None,
+        tc_invoice_path: Optional[str] = None,
+        tc_invoice_paths: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """主处理流程"""
+
+        result = self._initial_process_result(len(invoice_paths))
+
         def log(msg: str):
             result['logs'].append(msg)
 
@@ -4115,62 +4325,13 @@ class JesscaModule:
             ref_df = self._read_reference_dataframe(ref_path)
             log(f"✅ 参考表读取完成，共 {len(ref_df)} 行数据")
 
-            all_invoice_data: Dict[Tuple[str, str], Dict[str, float]] = {}
-            all_invoice_records: List[InvoiceRecord] = []
-            invoice_summaries: List[InvoiceSummaryRecord] = []
-            invoice_file_names: List[str] = []
-            invoice_file_paths: List[str] = []
-
-            log(f"\n{'='*80}")
-            log(f"开始处理 {len(invoice_paths)} 张发票...")
-            log(f"{'='*80}")
-
-            total_items_count = 0
-
-            for idx, invoice_path in enumerate(invoice_paths, 1):
-                invoice_filename = os.path.basename(invoice_path)
-                invoice_file_names.append(invoice_filename)
-                invoice_file_paths.append(invoice_path)
-
-                log(f"\n[{idx}/{len(invoice_paths)}] 处理发票：{invoice_filename}")
-
-                try:
-                    invoice_records = self.read_invoice_records(invoice_path)
-                    invoice_summaries.append(self.read_invoice_summary(invoice_path, invoice_records))
-                    invoice_data = [
-                        {
-                            'article': record.article,
-                            'style': record.style,
-                            'price': record.price,
-                        }
-                        for record in invoice_records
-                    ]
-
-                    if len(invoice_data) == 0:
-                        log(f"⚠️ 未在发票中识别到有效商品数据，跳过")
-                        continue
-
-                    log(f"✅ 成功读取 {len(invoice_data)} 个商品")
-                    total_items_count += len(invoice_data)
-                    all_invoice_records.extend(invoice_records)
-
-                    for item in invoice_data:
-                        key = (item['article'], item['style'])
-                        if key not in all_invoice_data:
-                            all_invoice_data[key] = {}
-
-                        all_invoice_data[key][invoice_filename] = item['price']
-
-                        if len(invoice_data) <= 10:
-                            log(f"  - {item['article']}/{item['style']}: {item['price']:.2f}")
-
-                    if len(invoice_data) > 10:
-                        log(f"  ... (还有 {len(invoice_data)-10} 个商品)")
-
-                except Exception as e:
-                    log(f"❌ 处理发票 {invoice_filename} 时出错：{str(e)}")
-                    import traceback
-                    log(traceback.format_exc())
+            invoice_batch = self._read_invoice_batch(invoice_paths, log)
+            all_invoice_data = invoice_batch.all_invoice_data
+            all_invoice_records = invoice_batch.all_invoice_records
+            invoice_summaries = invoice_batch.invoice_summaries
+            invoice_file_names = invoice_batch.invoice_file_names
+            invoice_file_paths = invoice_batch.invoice_file_paths
+            total_items_count = invoice_batch.total_items_count
 
             log(f"\n{'='*80}")
             log(f"开始合并结果到参考表...")
@@ -4190,64 +4351,31 @@ class JesscaModule:
                 output_dir = os.path.dirname(ref_path)
 
             ensure_dir(output_dir)
-            amount_words_rows = self.build_invoice_amount_words_comparison(invoice_summaries)
-            result['amount_words_count'] = len(amount_words_rows)
-            result['amount_words_matched_count'] = sum(
-                1 for row in amount_words_rows if row.status == STATUS_MATCHED
-            )
-            result['amount_words_issue_count'] = (
-                result['amount_words_count'] - result['amount_words_matched_count']
-            )
+            amount_words_rows, amount_words_stats = self._build_amount_words_stats(invoice_summaries)
+            result.update(amount_words_stats)
             log(
                 "✅ 大写金额核对完成："
                 f"共 {result['amount_words_count']} 条，"
                 f"异常 {result['amount_words_issue_count']} 条"
             )
 
-            tc_comparison_rows: Optional[List[TcComparisonRow]] = None
-            tc_summary_rows: Optional[List[TcSummaryComparisonRow]] = None
-            tc_confirmed_invoice_keys: Set[Tuple[str, str, str, int]] = set()
-            effective_tc_paths = tc_invoice_paths if tc_invoice_paths is not None else (
-                [tc_invoice_path] if tc_invoice_path else []
+            effective_tc_paths = self._resolve_tc_invoice_paths(
+                packing_path,
+                packing_paths,
+                tc_invoice_path,
+                tc_invoice_paths,
             )
-            if not effective_tc_paths:
-                effective_tc_paths = packing_paths if packing_paths is not None else (
-                    [packing_path] if packing_path else []
-                )
+            tc_context = self._build_tc_invoice_comparison_context(
+                effective_tc_paths,
+                invoice_summaries,
+                all_invoice_records,
+                log,
+            )
+            result.update(tc_context.stats)
+            tc_comparison_rows = tc_context.comparison_rows
+            tc_summary_rows = tc_context.summary_rows
+            tc_confirmed_invoice_keys = tc_context.confirmed_invoice_keys
             if effective_tc_paths:
-                log(f"\n📄 正在读取 {len(effective_tc_paths)} 个 TC INV PDF...")
-                tc_records: List[TcInvoiceRecord] = []
-                tc_summaries: List[TcInvoiceSummary] = []
-                for index, current_tc_path in enumerate(effective_tc_paths, start=1):
-                    tc_filename = os.path.basename(current_tc_path)
-                    log(f"[{index}/{len(effective_tc_paths)}] 读取 TC INV：{tc_filename}")
-                    current_tc_records = self.read_tc_invoice_records(current_tc_path)
-                    tc_records.extend(current_tc_records)
-                    tc_summaries.append(self.read_tc_invoice_summary(current_tc_path, current_tc_records))
-                suppress_tc_amount_differences = self._should_suppress_tc_amount_differences(
-                    invoice_summaries,
-                    tc_summaries,
-                )
-                tc_comparison_rows = self.build_tc_invoice_comparison(
-                    all_invoice_records,
-                    tc_records,
-                    suppress_amount_differences=suppress_tc_amount_differences,
-                )
-                tc_summary_rows = self.build_tc_invoice_summary_comparison(
-                    invoice_summaries,
-                    tc_summaries,
-                )
-                tc_confirmed_invoice_keys = self._build_tc_confirmed_invoice_keys(
-                    all_invoice_records,
-                    tc_records,
-                    suppress_amount_differences=suppress_tc_amount_differences,
-                )
-                result['tc_count'] = len(tc_comparison_rows)
-                result['tc_matched_count'] = sum(1 for row in tc_comparison_rows if row.status == "一致")
-                result['tc_issue_count'] = result['tc_count'] - result['tc_matched_count']
-                result['tc_summary_count'] = len(tc_summary_rows)
-                result['tc_summary_issue_count'] = sum(1 for row in tc_summary_rows if row.status != "一致")
-                result['tc_total_issue_count'] = result['tc_issue_count'] + result['tc_summary_issue_count']
                 log(
                     "✅ TC INV 核对完成："
                     f"明细 {result['tc_count']} 行，"
@@ -4287,31 +4415,7 @@ class JesscaModule:
 
             result['output_path'] = output_path
             result['save_result'] = save_result
-            result['diagnostics'] = save_result.get('diagnostics', {})
-            result['amount_words_count'] = save_result.get(
-                'amount_words_count',
-                result['amount_words_count'],
-            )
-            result['amount_words_matched_count'] = save_result.get(
-                'amount_words_matched_count',
-                result['amount_words_matched_count'],
-            )
-            result['amount_words_issue_count'] = save_result.get(
-                'amount_words_issue_count',
-                result['amount_words_issue_count'],
-            )
-            result['tc_count'] = save_result.get('tc_count', result['tc_count'])
-            result['tc_matched_count'] = save_result.get('tc_matched_count', result['tc_matched_count'])
-            result['tc_issue_count'] = save_result.get('tc_issue_count', result['tc_issue_count'])
-            result['tc_summary_count'] = save_result.get('tc_summary_count', result['tc_summary_count'])
-            result['tc_summary_issue_count'] = save_result.get(
-                'tc_summary_issue_count',
-                result['tc_summary_issue_count'],
-            )
-            result['tc_total_issue_count'] = save_result.get(
-                'tc_total_issue_count',
-                result['tc_total_issue_count'],
-            )
+            self._apply_save_result_stats(result, save_result)
 
             log(f"\n{'='*80}")
             log(f"✅ 批量核对完成！")
