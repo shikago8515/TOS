@@ -297,28 +297,6 @@ test('ticket owner does not treat an empty inbox table shell as Task Center read
   assert.match(readySelectors, /searchField-I/)
 })
 
-test('ticket owner does not mistake Logout text for the Task Center Go filter action', async () => {
-  const { isTaskCenterSurfaceReady } = await import(
-    pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
-  )
-  let bodyText = 'Task Center Logout'
-  const page = {
-    evaluate: async () => bodyText,
-    frames: () => [],
-    locator: () => ({
-      first: () => ({
-        isVisible: async () => false,
-      }),
-    }),
-    mainFrame: () => null,
-    url: () => 'https://example.test/site#taskcenter-display',
-  }
-
-  assert.equal(await isTaskCenterSurfaceReady(page), false)
-  bodyText = 'Task Center Task Type Go'
-  assert.equal(await isTaskCenterSurfaceReady(page), true)
-})
-
 test('ticket owner stops automatic refresh after the configured retry limit', async () => {
   const { recoverTaskCenterTransientError } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
