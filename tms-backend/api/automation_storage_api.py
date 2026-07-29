@@ -5,7 +5,7 @@ import binascii
 from io import BytesIO
 import json
 import logging
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import quote
 from uuid import uuid4
@@ -31,13 +31,11 @@ from utils.minio_storage import (
     sha256_bytes,
 )
 from utils.mysql_store import (
-    count_automation_runs,
     create_automation_batch,
     create_automation_batch_attempt,
     create_automation_run,
     delete_automation_batch,
     delete_automation_credentials,
-    delete_automation_run,
     delete_excel_template,
     get_automation_batch,
     get_automation_batch_attempt,
@@ -48,8 +46,6 @@ from utils.mysql_store import (
     insert_automation_run_file,
     list_automation_batches,
     list_automation_credentials,
-    list_automation_run_files,
-    list_automation_runs,
     list_excel_templates,
     update_automation_batch_attempt,
     update_automation_batch_checkpoint,
@@ -905,96 +901,6 @@ async def finish_run(run_id: str, payload: RunUpdatePayload) -> dict[str, Any]:
         "run": _run_payload(row),
         "files": [_run_file_payload(file_row) for file_row in files],
         "warnings": warnings,
-    }
-
-
-@router.delete("/runs/{run_id}")
-def delete_run(run_id: str) -> dict[str, Any]:
-    if not get_automation_run(run_id):
-        raise HTTPException(status_code=404, detail="Automation run was not found.")
-    deleted = delete_automation_run(run_id)
-    return {
-        "ok": True,
-        **deleted,
-    }
-
-
-@router.get("/runs")
-def read_runs(
-    automationId: str | None = Query(None),
-    moduleId: str | None = Query(None),
-    status: str | None = Query(None),
-    keyword: str | None = Query(None),
-    dateFrom: str | None = Query(None),
-    dateTo: str | None = Query(None),
-    page: int = Query(1, ge=1),
-    pageSize: int = Query(30, ge=1, le=100),
-    limit: int | None = Query(None, ge=1, le=100),
-) -> dict[str, Any]:
-    try:
-        started_from, started_to = _parse_beijing_date_range(dateFrom, dateTo)
-        effective_page_size = limit or pageSize
-        offset = (page - 1) * effective_page_size
-        total = count_automation_runs(
-            automationId,
-            module_id=moduleId,
-            status=status,
-            keyword=keyword,
-            started_from=started_from,
-            started_to=started_to,
-        )
-        runs = [
-            _run_payload(row)
-            for row in list_automation_runs(
-                automationId,
-                effective_page_size,
-                module_id=moduleId,
-                status=status,
-                keyword=keyword,
-                started_from=started_from,
-                started_to=started_to,
-                offset=offset,
-            )
-        ]
-    except HTTPException:
-        raise
-    except Exception as exc:
-        logger.exception("Failed to read automation run records.")
-        raise HTTPException(
-            status_code=503,
-            detail="无法读取自动化执行记录：远程 MySQL 数据库暂时不可用或连接被服务器断开。请确认 172.16.48.208 的 MySQL 服务正常后重试。",
-        ) from exc
-    return {
-        "ok": True,
-        "runs": runs,
-        "pagination": {
-            "page": page,
-            "pageSize": effective_page_size,
-            "total": total,
-        },
-    }
-
-
-@router.get("/runs/{run_id}")
-def read_run_detail(run_id: str) -> dict[str, Any]:
-    row = get_automation_run(run_id)
-    if not row:
-        raise HTTPException(status_code=404, detail="Automation run was not found.")
-    return {
-        "ok": True,
-        "run": _run_payload(row),
-        "files": [_run_file_payload(file_row) for file_row in list_automation_run_files(run_id)],
-    }
-
-
-@router.get("/runs/{run_id}/files")
-def read_run_files(run_id: str) -> dict[str, Any]:
-    if not get_automation_run(run_id):
-        raise HTTPException(status_code=404, detail="Automation run was not found.")
-    return {
-        "ok": True,
-        "runId": run_id,
-        "files": [_run_file_payload(row) for row in list_automation_run_files(run_id)],
     }
 
 
@@ -2027,34 +1933,6 @@ def _safe_json_loads(value: Any) -> Any:
         return json.loads(value)
     except json.JSONDecodeError:
         return None
-
-
-def _parse_beijing_date_range(date_from: str | None, date_to: str | None) -> tuple[datetime | None, datetime | None]:
-    start_date = _parse_date_only(date_from)
-    end_date = _parse_date_only(date_to)
-    started_from = _beijing_date_to_utc_naive(start_date) if start_date else None
-    if end_date:
-        started_to = _beijing_date_to_utc_naive(end_date + timedelta(days=1))
-    elif start_date:
-        started_to = _beijing_date_to_utc_naive(start_date + timedelta(days=1))
-    else:
-        started_to = None
-    return started_from, started_to
-
-
-def _parse_date_only(value: str | None):
-    raw = str(value or "").strip()
-    if not raw:
-        return None
-    try:
-        return datetime.strptime(raw[:10], "%Y-%m-%d").date()
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail="日期筛选格式应为 YYYY-MM-DD。") from exc
-
-
-def _beijing_date_to_utc_naive(value) -> datetime:
-    beijing_dt = datetime.combine(value, time.min, tzinfo=BEIJING_TZ)
-    return beijing_dt.astimezone(timezone.utc).replace(tzinfo=None)
 
 
 def _format_datetime(value: Any) -> str:

@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 
-import AutomationRunsPage from '../pages/automation-runs/AutomationRunsPage.vue'
 import AutomationTemplatesPage from '../pages/automation-templates/AutomationTemplatesPage.vue'
+import DownloadCenterPage from '../pages/download-center/DownloadCenterPage.vue'
 import DraftPackingComparePage from '../pages/draft-packing-compare/DraftPackingComparePage.vue'
 import ExcelTemplateMapperTestPage from '../pages/excel-template-mapper-test/ExcelTemplateMapperTestPage.vue'
 import IplexDualTableComparePage from '../pages/iplex-dual-table-compare/IplexDualTableComparePage.vue'
@@ -268,14 +268,16 @@ describe('router', () => {
     expect(route?.components?.default).not.toBe(RoutePlaceholder)
   })
 
-  it('routes automation run records and template management to real page components', async () => {
+  it('routes the unified download center and template management to real page components', async () => {
     const { router } = await import('./router')
     const runsRoute = router.getRoutes().find((entry) => entry.path === '/automation-runs')
+    const downloadCenterRoute = router.getRoutes().find((entry) => entry.path === '/download-center')
     const templatesRoute = router.getRoutes().find((entry) => entry.path === '/automation-templates')
 
-    expect(runsRoute?.name).toBe('automation-runs')
-    expect(runsRoute?.components?.default).toBe(AutomationRunsPage)
-    expect(runsRoute?.components?.default).not.toBe(RoutePlaceholder)
+    expect(runsRoute).toBeUndefined()
+    expect(downloadCenterRoute?.name).toBe('download-center')
+    expect(downloadCenterRoute?.components?.default).toBe(DownloadCenterPage)
+    expect(downloadCenterRoute?.components?.default).not.toBe(RoutePlaceholder)
     expect(templatesRoute?.name).toBe('automation-templates')
     expect(templatesRoute?.components?.default).toBe(AutomationTemplatesPage)
     expect(templatesRoute?.components?.default).not.toBe(RoutePlaceholder)

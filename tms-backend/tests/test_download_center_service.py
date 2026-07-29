@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+import unittest
+from datetime import datetime
+from unittest.mock import patch
+
+from modules.download_center_service import repository, service
+
+
+class DownloadCenterServiceTests(unittest.TestCase):
+    def test_build_filters_normalizes_status_and_beijing_date_range(self) -> None:
+        filters = service.build_filters(
+            module_id=" shipping ",
+            status="interrupted",
+            date_from="2026-07-29",
+            date_to="2026-07-29",
+        )
+
+        self.assertEqual(filters.module_id, "shipping")
+        self.assertEqual(filters.status_values, ("interrupted", "canceled", "cancelled"))
+        self.assertEqual(filters.created_from, datetime(2026, 7, 28, 16, 0, 0))
+        self.assertEqual(filters.created_to, datetime(2026, 7, 29, 16, 0, 0))
+
+    def test_activity_payload_preserves_partial_success_and_counts(self) -> None:
+        payload = service.activity_payload(
+            {
+                "activity_id": "run-1",
+                "module_id": "shipping",
+                "module_name": "验货报告下载",
+                "activity_type": "automation",
+                "activity_name": "自动下载",
+                "status": "partial",
+                "started_at": datetime(2026, 7, 29, 1, 0, 0),
+                "finished_at": datetime(2026, 7, 29, 1, 0, 2),
+                "file_count": 3,
+                "downloadable_file_count": 2,
+                "total_file_size": 1024,
+            }
+        )
+
+        self.assertEqual(payload["status"], "partial")
+        self.assertEqual(payload["statusLabel"], "部分成功")
+        self.assertEqual(payload["durationMs"], 2000)
+        self.assertEqual(payload["fileCount"], 3)
+        self.assertEqual(payload["downloadableFileCount"], 2)
+
+    def test_file_payload_exposes_download_center_path_and_screenshot_type(self) -> None:
+        payload = service.file_payload(
+            {
+                "file_id": 18,
+                "activity_id": "run-18",
+                "module_id": "shipping",
+                "activity_name": "自动下载",
+                "activity_type": "automation",
+                "status": "failed",
+                "file_name": "error-shot.PNG",
+                "content_type": "image/png",
+                "file_size": 120,
+                "storage_provider": "minio",
+                "bucket": "tos-results",
+                "object_key": "shipping/run-18/error-shot.PNG",
+            }
+        )
+
+        self.assertEqual(payload["fileType"], "图片")
+        self.assertEqual(payload["downloadPath"], "/api/download-center/files/18/download")
+        self.assertEqual(payload["status"], "failed")
+
+    def test_file_where_only_returns_downloadable_objects_and_uses_parameters(self) -> None:
+        filters = repository.DownloadCenterFilters(
+            keyword="report",
+            file_type="PDF",
+            status_values=("success", "completed"),
+        )
+
+        where_clause, params = repository._build_file_where(filters)
+
+        self.assertIn("af.bucket <> ''", where_clause)
+        self.assertIn("af.object_key <> ''", where_clause)
+        self.assertIn("LOWER(ar.status) IN", where_clause)
+        self.assertNotIn("report", where_clause)
+        self.assertEqual(params[:2], ["success", "completed"])
+        self.assertEqual(params[-1], "%.pdf")
+
+    @patch("modules.download_center_service.service.repository.list_activities")
+    @patch("modules.download_center_service.service.repository.count_activities")
+    def test_activity_page_uses_server_side_pagination(
+        self,
+        count_activities,
+        list_activities,
+    ) -> None:
+        count_activities.return_value = 24
+        list_activities.return_value = []
+        filters = repository.DownloadCenterFilters()
+
+        payload = service.get_activity_page(filters, page=2, page_size=10)
+
+        list_activities.assert_called_once_with(filters, limit=10, offset=10)
+        self.assertEqual(payload["pagination"], {"page": 2, "pageSize": 10, "total": 24})
+
+
+if __name__ == "__main__":
+    unittest.main()

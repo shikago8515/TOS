@@ -1035,112 +1035,6 @@ export async function finishAutomationRunRecord(
   }
 }
 
-export async function fetchAutomationRuns(params: {
-  automationId?: string
-  moduleId?: string
-  status?: string
-  keyword?: string
-  dateFrom?: string
-  dateTo?: string
-  page?: number
-  pageSize?: number
-  backendTarget?: BackendTarget
-  backendBaseUrl?: string
-} = {}): Promise<{ runs: AutomationRunRecord[]; pagination: { page: number; pageSize: number; total: number } }> {
-  const query = new URLSearchParams()
-  if (params.automationId) query.set('automationId', params.automationId)
-  if (params.moduleId) query.set('moduleId', params.moduleId)
-  if (params.status) query.set('status', params.status)
-  if (params.keyword) query.set('keyword', params.keyword)
-  if (params.dateFrom) query.set('dateFrom', params.dateFrom)
-  if (params.dateTo) query.set('dateTo', params.dateTo)
-  query.set('page', String(params.page || 1))
-  query.set('pageSize', String(params.pageSize || 30))
-
-  const payload = await requestBackendJson<{
-    runs?: AutomationRunRecord[]
-    pagination?: { page?: number; pageSize?: number; total?: number }
-  }>({
-    path: `/api/automation/runs?${query.toString()}`,
-    backendTarget: params.backendTarget,
-    baseUrl: params.backendBaseUrl,
-  })
-  return {
-    runs: Array.isArray(payload.runs) ? payload.runs : [],
-    pagination: {
-      page: Number(payload.pagination?.page || params.page || 1),
-      pageSize: Number(payload.pagination?.pageSize || params.pageSize || 30),
-      total: Number(payload.pagination?.total || 0),
-    },
-  }
-}
-
-export async function fetchAutomationRunDetail(runId: string, options: { backendTarget?: BackendTarget } = {}): Promise<{
-  run: AutomationRunRecord
-  files: AutomationRunFileRecord[]
-}> {
-  const payload = await requestBackendJson<{
-    run?: AutomationRunRecord
-    files?: AutomationRunFileRecord[]
-  }>({
-    path: `/api/automation/runs/${encodeURIComponent(runId)}`,
-    backendTarget: options.backendTarget,
-  })
-  if (!payload.run) {
-    throw new Error('执行记录不存在。')
-  }
-  return {
-    run: payload.run,
-    files: Array.isArray(payload.files) ? payload.files : [],
-  }
-}
-
-export async function fetchAutomationRunFiles(runId: string, options: { backendTarget?: BackendTarget } = {}): Promise<AutomationRunFileRecord[]> {
-  const payload = await requestBackendJson<{ files?: AutomationRunFileRecord[] }>({
-    path: `/api/automation/runs/${encodeURIComponent(runId)}/files`,
-    backendTarget: options.backendTarget,
-  })
-  return Array.isArray(payload.files) ? payload.files : []
-}
-
-export async function deleteAutomationRunRecord(runId: string, options: { backendTarget?: BackendTarget } = {}): Promise<void> {
-  await requestBackendJson<{ ok?: boolean }>({
-    method: 'DELETE',
-    path: `/api/automation/runs/${encodeURIComponent(runId)}`,
-    backendTarget: options.backendTarget,
-  })
-}
-
-export function buildAutomationRunFileDownloadUrl(file: AutomationRunFileRecord, backendTarget?: BackendTarget): Promise<string> {
-  return buildBackendDownloadUrl(file.downloadPath, backendTarget)
-}
-
-export async function downloadAutomationRunFile(file: AutomationRunFileRecord, backendTarget?: BackendTarget): Promise<void> {
-  const url = await buildAutomationRunFileDownloadUrl(file, backendTarget)
-  let response: Response
-  try {
-    response = await fetch(url, { method: 'GET' })
-  } catch (_error) {
-    throw new Error('无法连接后端服务，执行文件下载失败。请确认本地后端或服务器后端正在运行。')
-  }
-
-  if (!response.ok) {
-    const rawText = await response.text().catch(() => '')
-    throw new Error(readAutomationRunFileDownloadErrorMessage(rawText, response.status, file.downloadPath))
-  }
-
-  const blob = await response.blob()
-  const objectUrl = URL.createObjectURL(blob)
-  const anchor = document.createElement('a')
-  anchor.href = objectUrl
-  anchor.rel = 'noopener'
-  anchor.download = readAutomationRunFileDownloadFilename(response, file)
-  document.body.append(anchor)
-  anchor.click()
-  anchor.remove()
-  URL.revokeObjectURL(objectUrl)
-}
-
 export async function downloadAutomationStoredFile(file: AutomationStoredFileDownloadRef, options: { backendBaseUrl?: string } = {}): Promise<void> {
   const downloadPath = String(file.downloadPath || '').trim()
   if (!downloadPath) {
@@ -1317,10 +1211,6 @@ function readAutomationRunFileDownloadErrorMessage(rawText: string, status: numb
   return plainText
     ? `执行文件下载失败：${plainText}`
     : `执行文件下载失败（HTTP ${status || '未知'}）。`
-}
-
-function readAutomationRunFileDownloadFilename(response: Response, file: AutomationRunFileRecord): string {
-  return readAutomationStoredFileDownloadFilename(response, file)
 }
 
 function readAutomationStoredFileDownloadFilename(response: Response, file: AutomationStoredFileDownloadRef): string {

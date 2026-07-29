@@ -419,24 +419,20 @@ describe('moduleCatalog', () => {
     expect(moduleIds).not.toContain('infornexus')
   })
 
-  it('exposes automation run records and template management under general tools', () => {
-    const runModule = tosModules.find((module) => module.id === 'automation-runs')
+  it('removes the standalone automation archive and keeps template management under general tools', () => {
+    const runModule = tosModules.find((module) => String(module.id) === 'automation-runs')
     const templateModule = tosModules.find((module) => module.id === 'automation-templates')
     const generalToolIds = getModulesByGroup('general-tools').map((module) => module.id)
 
-    expect(runModule).toMatchObject({
-      path: '/automation-runs',
-      routeName: 'automation-runs',
-      category: 'system',
-      stage: 'production',
-    })
+    expect(runModule).toBeUndefined()
     expect(templateModule).toMatchObject({
       path: '/automation-templates',
       routeName: 'automation-templates',
       category: 'system',
       stage: 'production',
     })
-    expect(generalToolIds).toEqual(expect.arrayContaining(['automation-runs', 'automation-templates']))
+    expect(generalToolIds).toContain('automation-templates')
+    expect(generalToolIds).not.toContain('automation-runs')
   })
 
   it('exposes generic Excel processing under general tools without changing its route id', () => {

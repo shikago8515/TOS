@@ -47,7 +47,7 @@ http://127.0.0.1:5174
 
 - `/api/release-updates*`
 - `/api/automation/templates*`
-- 首页看板读取的自动化运行记录：`/api/automation/runs*`
+- 下载中心执行记录、筛选项、汇总与文件列表：`/api/download-center/*`
 - 首页看板读取的处理历史：`/api/process-history/records*`
 - 历史结果文件下载：`/api/process-history/files/*`
 
@@ -57,7 +57,7 @@ http://127.0.0.1:5174
 - PDF 处理接口
 - 浏览器自动化执行接口
 - Desktop Utility / PackByScan 等依赖本机环境的接口
-- 自动化运行记录创建、完成写入和运行文件下载
+- 自动化运行记录创建、完成写入和旧文件链接兼容下载
 - 当前处理结果下载：各 Excel 模块旧 `/download/{filename}` 接口
 
 Excel 处理结果历史归档：

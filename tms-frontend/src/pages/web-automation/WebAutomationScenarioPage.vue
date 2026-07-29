@@ -370,7 +370,7 @@
             </div>
           </div>
 
-          <AutomationRunHistoryPanel
+          <DownloadCenterModuleHistoryPanel
             :automation-id="entry.id"
             :refresh-signal="runHistoryRefreshSignal"
             :enable-failed-rows-retry="isSapPoDecisionScenario"
@@ -415,12 +415,13 @@ import { ElMessageBox } from 'element-plus'
 import BrowserVisibilitySwitch from '../../shared/ui/BrowserVisibilitySwitch.vue'
 import AutomationAccountProfileManager from './components/AutomationAccountProfileManager.vue'
 import AutomationStartupProgress from './components/AutomationStartupProgress.vue'
-import AutomationRunHistoryPanel from './components/AutomationRunHistoryPanel.vue'
+import DownloadCenterModuleHistoryPanel from '../download-center/components/DownloadCenterModuleHistoryPanel.vue'
 import TicketOwnerSchedulePanel from './components/TicketOwnerSchedulePanel.vue'
 import { downloadUrlAsFile } from '../../shared/api/backendClient'
 import { showAppAlert } from '../../shared/ui/appAlert'
 import type { AutomationAppInfo } from '../../types/electronApi'; import type { AutomationRunFileInput, AutomationRunFileRecord, AutomationRunRecord, AutomationTemplate, ExecutorCredentialOption, ExecutorCredentials, LocalExecutorHealth } from './webAutomationApi'
-import { buildAutomationRunFileDownloadUrl, createAutomationRunRecord, downloadAutomationTemplate, fetchAutomationTemplates, fetchExecutorCredentials, openAutomationHelperDownload, fetchAutomationApps, finishAutomationRunRecord, getAutomationExecutorStatusMessage, getAutomationHelperUpdateMessage, hasElectronAutomationSupport, launchAutomationConsole, primeLocalAutomationLauncherBoot, probeLocalAutomationLauncherHealthPayload, probeLocalExecutorHealth, recordWebAutomationEvent, stopAutomationConsole } from './webAutomationApi'
+import { createAutomationRunRecord, downloadAutomationTemplate, fetchAutomationTemplates, fetchExecutorCredentials, openAutomationHelperDownload, fetchAutomationApps, finishAutomationRunRecord, getAutomationExecutorStatusMessage, getAutomationHelperUpdateMessage, hasElectronAutomationSupport, launchAutomationConsole, primeLocalAutomationLauncherBoot, probeLocalAutomationLauncherHealthPayload, probeLocalExecutorHealth, recordWebAutomationEvent, stopAutomationConsole } from './webAutomationApi'
+import { buildDownloadCenterFileUrl as buildAutomationRunFileDownloadUrl } from '../download-center/downloadCenterApi'
 import { attachAutomationBrowserContext } from './automationBrowserContext'
 import { formatAutomationExecutorMessage, shouldShowAutomationErrorDialog, showAutomationErrorDialog } from './webAutomationErrors'
 import { useAutomationStartupProgress } from './composables/useAutomationStartupProgress'

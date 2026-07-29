@@ -52,6 +52,7 @@ npm run check:backend
 | TMS Finance Work Sales | `api/tms_finance_work_sales_api.py` | `modules/tms_finance_work_sales_module.py` |
 | Automation Storage | `api/automation_storage_api.py` | `utils/mysql_store.py`, `utils/minio_storage.py` |
 | Process History | `api/process_history_api.py` | `utils/mysql_store.py`, `utils/minio_storage.py` |
+| Download Center | `modules/download_center_service/api.py` | `modules/download_center_service/service.py`, `modules/download_center_service/repository.py` |
 | System Config / Downloads | `api/system_config_api.py` | `utils/settings.py`, `utils/minio_storage.py`, `utils/automation_module_manifest.py` |
 | Release Updates | `api/release_updates_api.py` | `utils/mysql_store.py` |
 
@@ -68,6 +69,7 @@ npm run check:backend
 - 原模板映射能力继续兼容：`POST /inspect`、`POST /process` 和 `/download/{filename}` 的请求参数、下载路径及 module id `excel-template-mapper-test` 不变。智能分发的源文件和结果文件先进入本地持久化 Outbox，再由单 Worker 后台归档；`POST /dispatch` 不等待远程 MinIO/MySQL。归档和本地处理历史使用所确认的真实业务 module id，不合并或重写现有业务模块。
 - 系统配置下载接口包含自动化助手、TOS 轻量在线安装器、完整安装包、payload 和 PO 自动下载模板下载路径，例如 `/api/system/config/tos-desktop/download`、`/api/system/config/tos-desktop-full/download` 与 `/api/system/config/po-auto-download/template/download`。
 - `/api/process-history/*` 提供 Excel 处理历史记录、历史结果归档和历史文件下载；通用 Excel 智能归档的远程模式调用 `/api/process-history/source-files` 和 `/api/process-history/result-files`，不直连服务器 MySQL 或 MinIO。其他 Excel 模块继续使用原有归档链路。
+- `/api/download-center/*` 统一读取 `tos_activity_records` 和 `tos_activity_files`，同时展示 Excel 处理与浏览器自动化的全部执行记录，并只在文件视图展示已写入 MinIO/对象存储的可下载文件。自动化创建、完成和断点续跑仍使用原写入接口，不复制历史数据。
 - `/api/release-updates` 提供版本更新记录读取和部署同步写入；响应顶层 `version` 始终是当前后端 `APP_VERSION`，不得由历史记录排序或最大版本推导。服务器 MySQL `tos_release_records` 是记录主源，本地默认 seed `data/release_updates_seed.json` 需要通过 `npm run release:updates:pull` 与 `tms-frontend/src/shared/version/releaseHistory.json` 保持一致。
 - 自动化凭据接口 `/api/automation/credentials/{automation_id}` 负责保存 Infor Nexus 等登录凭据；`po-auto-download/default` 使用同一张 `tos_login_accounts` 表，前端只回显账号，执行时通过 resolve 接口取加密密码。
 

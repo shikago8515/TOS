@@ -11,7 +11,7 @@
             <p>{{ text('展示自动化记录和本地 Excel 处理历史。') }}</p>
           </div>
         </div>
-        <RouterLink class="hd-panel-link" to="/automation-runs">
+        <RouterLink class="hd-panel-link" to="/download-center?view=activities">
           {{ text('查看更多') }}
           <el-icon style="font-size:12px"><ArrowRight /></el-icon>
         </RouterLink>

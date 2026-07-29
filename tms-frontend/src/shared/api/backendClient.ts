@@ -161,6 +161,12 @@ function shouldUseRemoteBackendByDefault(path: string): boolean {
     || normalizedPath === '/api/process-history/records'
     || normalizedPath.startsWith('/api/process-history/records/')
     || normalizedPath.startsWith('/api/process-history/files/')
+    || normalizedPath === '/api/download-center/summary'
+    || normalizedPath === '/api/download-center/filters'
+    || normalizedPath === '/api/download-center/activities'
+    || normalizedPath.startsWith('/api/download-center/activities/')
+    || normalizedPath === '/api/download-center/files'
+    || normalizedPath.startsWith('/api/download-center/files/')
     || normalizedPath === '/api/system/config/installer-versions'
     || normalizedPath === '/api/system/config/automation-helper/download'
     || normalizedPath === '/api/system/config/automation-helper/payload'
@@ -174,6 +180,7 @@ function shouldUseRemoteBackendByDefault(path: string): boolean {
 function shouldPreferRemoteDownloadBeforeLocalBackend(path: string): boolean {
   const normalizedPath = normalizeApiPath(path)
   return normalizedPath.startsWith('/api/process-history/files/')
+    || normalizedPath.startsWith('/api/download-center/files/')
     || normalizedPath.startsWith('/api/automation/templates/')
     || normalizedPath === '/api/system/config/automation-helper/download'
     || normalizedPath === '/api/system/config/automation-helper/payload'

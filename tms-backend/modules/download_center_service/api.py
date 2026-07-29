@@ -1,0 +1,145 @@
+from __future__ import annotations
+
+import logging
+from urllib.parse import quote
+
+from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import StreamingResponse
+from starlette.background import BackgroundTask
+
+from modules.download_center_service import repository, service
+from utils.minio_storage import get_object_response
+
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/download-center", tags=["Download Center"])
+
+
+@router.get("/summary")
+def read_summary() -> dict[str, object]:
+    try:
+        return {"ok": True, "summary": service.get_summary()}
+    except Exception as exc:
+        logger.exception("Failed to read download center summary.")
+        raise HTTPException(status_code=503, detail="下载中心汇总数据暂时无法读取，请稍后重试。") from exc
+
+
+@router.get("/filters")
+def read_filters() -> dict[str, object]:
+    try:
+        return {"ok": True, "filters": service.get_filter_options()}
+    except Exception as exc:
+        logger.exception("Failed to read download center filters.")
+        raise HTTPException(status_code=503, detail="下载中心筛选项暂时无法读取，请稍后重试。") from exc
+
+
+@router.get("/activities")
+def read_activities(
+    moduleId: str | None = Query(None),
+    activityType: str | None = Query(None),
+    status: str | None = Query(None),
+    keyword: str | None = Query(None),
+    sourceSystem: str | None = Query(None),
+    dateFrom: str | None = Query(None),
+    dateTo: str | None = Query(None),
+    page: int = Query(1, ge=1),
+    pageSize: int = Query(20, ge=1, le=100),
+) -> dict[str, object]:
+    try:
+        filters = service.build_filters(
+            module_id=moduleId,
+            activity_type=activityType,
+            status=status,
+            keyword=keyword,
+            source_system=sourceSystem,
+            date_from=dateFrom,
+            date_to=dateTo,
+        )
+        return {"ok": True, **service.get_activity_page(filters, page=page, page_size=pageSize)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="日期筛选格式应为 YYYY-MM-DD。") from exc
+    except Exception as exc:
+        logger.exception("Failed to read download center activities.")
+        raise HTTPException(status_code=503, detail="执行记录暂时无法读取，请稍后重试。") from exc
+
+
+@router.get("/activities/{activity_id}")
+def read_activity_detail(activity_id: str) -> dict[str, object]:
+    normalized_activity_id = str(activity_id or "").strip()
+    if not normalized_activity_id:
+        raise HTTPException(status_code=400, detail="执行记录编号不能为空。")
+    try:
+        detail = service.get_activity_detail(normalized_activity_id)
+    except Exception as exc:
+        logger.exception("Failed to read download center activity detail: activity_id=%s", normalized_activity_id)
+        raise HTTPException(status_code=503, detail="执行详情暂时无法读取，请稍后重试。") from exc
+    if not detail:
+        raise HTTPException(status_code=404, detail="执行记录不存在。")
+    return {"ok": True, **detail}
+
+
+@router.get("/files")
+def read_files(
+    moduleId: str | None = Query(None),
+    activityType: str | None = Query(None),
+    fileType: str | None = Query(None),
+    status: str | None = Query(None),
+    sourceSystem: str | None = Query(None),
+    storageProvider: str | None = Query(None),
+    keyword: str | None = Query(None),
+    dateFrom: str | None = Query(None),
+    dateTo: str | None = Query(None),
+    page: int = Query(1, ge=1),
+    pageSize: int = Query(20, ge=1, le=100),
+) -> dict[str, object]:
+    try:
+        filters = service.build_filters(
+            module_id=moduleId,
+            activity_type=activityType,
+            file_type=fileType,
+            status=status,
+            source_system=sourceSystem,
+            storage_provider=storageProvider,
+            keyword=keyword,
+            date_from=dateFrom,
+            date_to=dateTo,
+        )
+        return {"ok": True, **service.get_file_page(filters, page=page, page_size=pageSize)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="日期筛选格式应为 YYYY-MM-DD。") from exc
+    except Exception as exc:
+        logger.exception("Failed to read download center files.")
+        raise HTTPException(status_code=503, detail="可下载文件暂时无法读取，请稍后重试。") from exc
+
+
+@router.get("/files/{file_id}/download")
+def download_file(file_id: int) -> StreamingResponse:
+    row = repository.get_file(file_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="下载文件不存在或已被清理。")
+    try:
+        response = get_object_response(str(row.get("bucket") or ""), str(row.get("object_key") or ""))
+    except Exception as exc:
+        logger.exception(
+            "Failed to download center file: file_id=%s activity_id=%s",
+            file_id,
+            row.get("activity_id"),
+        )
+        raise HTTPException(status_code=503, detail="文件暂时无法下载，请稍后重试或联系管理员检查MinIO。") from exc
+
+    filename = str(row.get("file_name") or f"download-{file_id}")
+    ascii_filename = filename.encode("ascii", errors="ignore").decode("ascii").strip() or f"download-{file_id}"
+    headers = {
+        "Content-Disposition": (
+            f'attachment; filename="{ascii_filename}"; filename*=UTF-8\'\'{quote(filename, safe="")}'
+        ),
+        "Cache-Control": "no-store",
+    }
+    close_callback = getattr(response, "close", None)
+    background = BackgroundTask(close_callback) if callable(close_callback) else None
+    return StreamingResponse(
+        response.stream(32 * 1024),
+        media_type=str(row.get("content_type") or "application/octet-stream"),
+        headers=headers,
+        background=background,
+    )

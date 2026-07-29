@@ -126,7 +126,7 @@ TOS 已从单页 Excel 工具发展为一个“桌面端业务处理与浏览器
 | Jane 自动化 | SAP `/jane-sap` | 生产 | 聚合导航壳：复用 Microsoft/SAP PO Decision 与 Ticket Owner 场景，无独立执行链 |
 | Jane 自动化 | InforNexus `/jane-infornexus` | 生产 | 聚合导航壳：复用 Released/Unreleased Bulk 场景，无独立执行链 |
 | 通用工具 | adidas Materials `/adidas-materials` | 生产 | 拉起外部 Edge/Chrome，采集 ACP Materials 接口，分批保存 JSON/CSV/XLSX |
-| 运维 | 自动化执行记录 `/automation-runs` | 生产 | 按模块/状态筛选、分页、详情、错误、产物下载和记录删除 |
+| 运维 | 下载中心 `/download-center` | 生产 | “全部执行记录”统一展示 Excel 与自动化任务状态；“可下载文件”统一展示已归档的 Excel、PDF、截图等产物 |
 | 运维 | 自动化模板 `/automation-templates` | 生产 | 按模块/template_key 上传、改名、启停、下载和逻辑删除模板 |
 | 运维 | 系统设置 `/settings` | 生产 | 版本、运行环境、语言、后端状态、桌面/Helper/模块安装器下载与更新 |
 
@@ -180,7 +180,8 @@ FastAPI 在 `tms-backend/main.py:109-132` 统一挂载路由；`/` 与 `/health`
 |---|---|
 | `/api/automation/credentials/*` | 自动化账号列表、读取、加密保存、删除、解析明文给本机执行器 |
 | `/api/automation/templates/*` | 模板列表、上传、修改、停用、下载 |
-| `/api/automation/runs/*` | 创建/更新/删除/查询运行记录，列出和下载运行文件 |
+| `/api/automation/runs`、`/api/automation/runs/{id}` | 创建和完成自动化运行记录；不再承担历史列表、详情和删除 |
+| `/api/download-center/*` | 统一查询 Excel/自动化执行记录、详情、筛选项、汇总指标和可下载文件 |
 | `/api/automation/packing-list-auto-download/batches/*` | batch、latest/detail、source、attempt、checkpoint、interrupt |
 | `/api/automation/ticket-owner-statistics/batches/*` | attempt、checkpoint、interrupt、delete；当前缺正式 batch create |
 | `/api/draft-packing-compare/*` | 产地证/Packing 处理与下载 |

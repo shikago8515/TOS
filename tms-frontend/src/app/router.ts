@@ -4,7 +4,6 @@ import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-rou
 import { nprogress } from '../utils/nprogress'
 import { getDocumentTitle, tosRouteDefinitions, tosRouteRedirects } from './routeCatalog'
 import AdidasMaterialsPage from '../pages/adidas-materials/AdidasMaterialsPage.vue'
-import AutomationRunsPage from '../pages/automation-runs/AutomationRunsPage.vue'
 import AutomationTemplatesPage from '../pages/automation-templates/AutomationTemplatesPage.vue'
 import DraftPackingComparePage from '../pages/draft-packing-compare/DraftPackingComparePage.vue'
 import DownloadCenterPage from '../pages/download-center/DownloadCenterPage.vue'
@@ -161,7 +160,6 @@ const routeComponents: Partial<Record<string, Component>> = {
   'sophia-tina': bindRouteComponentName('sophia-tina', SophiaTinaPage),
   'web-automation': bindRouteComponentName('web-automation', WebAutomationPage),
   'adidas-materials': bindRouteComponentName('adidas-materials', AdidasMaterialsPage),
-  'automation-runs': bindRouteComponentName('automation-runs', AutomationRunsPage),
   'automation-templates': bindRouteComponentName('automation-templates', AutomationTemplatesPage),
   settings: bindRouteComponentName('settings', SettingsPage),
 }

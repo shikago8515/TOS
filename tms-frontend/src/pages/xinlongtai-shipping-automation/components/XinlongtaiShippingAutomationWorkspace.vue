@@ -261,7 +261,7 @@
             </div>
           </div>
 
-          <AutomationRunHistoryPanel :automation-id="entry.id" :refresh-signal="lastRawResponse" />
+          <DownloadCenterModuleHistoryPanel :automation-id="entry.id" :refresh-signal="lastRawResponse" />
 
           <!-- Raw Response -->
           <details v-if="lastRawResponse" class="sa-dock-card">
@@ -313,7 +313,7 @@ import { showAppAlert } from '../../../shared/ui/appAlert'
 import { useAppLanguage } from '../../../shared/i18n/appLanguage'
 import AutomationStartupProgress from '../../web-automation/components/AutomationStartupProgress.vue'
 import AutomationAccountProfileManager from '../../web-automation/components/AutomationAccountProfileManager.vue'
-import AutomationRunHistoryPanel from '../../web-automation/components/AutomationRunHistoryPanel.vue'
+import DownloadCenterModuleHistoryPanel from '../../download-center/components/DownloadCenterModuleHistoryPanel.vue'
 import type { AutomationAppInfo } from '../../../types/electronApi'
 import type { AutomationRunFileInput, AutomationRunRecord, AutomationTemplate, LocalExecutorHealth } from '../../web-automation/webAutomationApi'
 import {

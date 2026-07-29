@@ -87,7 +87,7 @@ npm run preview
 - `/jane-infornexus`
 - `/eric-infornexus`
 - `/adidas-materials`
-- `/automation-runs`
+- `/download-center`
 - `/automation-templates`
 - `/settings`
 - `/release-updates`

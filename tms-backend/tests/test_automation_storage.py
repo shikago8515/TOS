@@ -49,38 +49,6 @@ class AutomationStorageTests(unittest.TestCase):
         self.assertNotIn("CREATE TABLE IF NOT EXISTS automation_runs", schema_text)
         self.assertNotIn("CREATE TABLE IF NOT EXISTS excel_templates", schema_text)
 
-    def test_list_automation_runs_uses_lightweight_columns(self):
-        executed_sql: list[str] = []
-
-        class CursorContext:
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *_args):
-                return False
-
-            def execute(self, sql, _params=()):
-                executed_sql.append(sql)
-
-            def fetchall(self):
-                return []
-
-        class ConnectionContext:
-            def __enter__(self):
-                return SimpleNamespace(cursor=lambda: CursorContext())
-
-            def __exit__(self, *_args):
-                return False
-
-        with patch.object(mysql_store, "ensure_schema"), \
-             patch.object(mysql_store, "mysql_connection", return_value=ConnectionContext()):
-            rows = mysql_store.list_automation_runs(limit=80)
-
-        self.assertEqual(rows, [])
-        self.assertEqual(len(executed_sql), 1)
-        self.assertNotIn("result_json", executed_sql[0].lower())
-        self.assertIn("started_at", executed_sql[0].lower())
-
     def test_list_automation_batches_can_use_lightweight_columns(self):
         executed_sql: list[str] = []
 

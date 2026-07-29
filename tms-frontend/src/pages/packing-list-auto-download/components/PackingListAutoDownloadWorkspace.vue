@@ -240,7 +240,7 @@
             </div>
           </section>
 
-          <AutomationRunHistoryPanel :automation-id="entry.id" :refresh-signal="historyRefreshSignal" />
+          <DownloadCenterModuleHistoryPanel :automation-id="entry.id" :refresh-signal="historyRefreshSignal" />
 
           <PackingListBatchResumeCard
             :batch="latestBatch"
@@ -307,10 +307,11 @@ import BrowserVisibilitySwitch from '../../../shared/ui/BrowserVisibilitySwitch.
 import { showAppAlert } from '../../../shared/ui/appAlert'
 import AutomationStartupProgress from '../../web-automation/components/AutomationStartupProgress.vue'
 import AutomationAccountProfileManager from '../../web-automation/components/AutomationAccountProfileManager.vue'
-import AutomationRunHistoryPanel from '../../web-automation/components/AutomationRunHistoryPanel.vue'
+import DownloadCenterModuleHistoryPanel from '../../download-center/components/DownloadCenterModuleHistoryPanel.vue'
 import PackingListBatchResumeCard from './PackingListBatchResumeCard.vue'
 import type { AutomationAppInfo } from '../../../types/electronApi'
 import type { AutomationRunFileInput, AutomationRunRecord, LocalExecutorHealth, PackingListBatchRecord } from '../../web-automation/webAutomationApi'
+import { fetchAutomationRunsFromDownloadCenter as fetchAutomationRuns } from '../../download-center/downloadCenterApi'
 import {
   createAutomationRunRecord,
   createPackingListAutoDownloadAttempt,
@@ -318,7 +319,6 @@ import {
   downloadAutomationTemplate,
   downloadPackingListBatchSourceAsBase64,
   fetchAutomationApps,
-  fetchAutomationRuns,
   fetchAutomationTemplates,
   fetchPackingListAutoDownloadBatch,
   fetchPackingListAutoDownloadBatches,

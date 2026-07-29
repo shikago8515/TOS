@@ -43,6 +43,8 @@
 </template>
 
 <script setup lang="ts">
+defineOptions({ name: 'DownloadCenterHistoryDrawerShell' })
+
 import { onBeforeUnmount, onDeactivated, ref } from 'vue'
 import AppIcon from '../../../shared/ui/AppIcon.vue'
 

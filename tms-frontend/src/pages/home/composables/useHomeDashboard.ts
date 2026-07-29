@@ -14,10 +14,8 @@ import {
   loadModuleHistory,
   type ProcessHistoryRecord,
 } from '../../../shared/process/processHistory'
-import {
-  fetchAutomationRuns,
-  type AutomationRunRecord,
-} from '../../web-automation/webAutomationApi'
+import { fetchAutomationRunsFromDownloadCenter as fetchAutomationRuns } from '../../download-center/downloadCenterApi'
+import type { AutomationRunRecord } from '../../web-automation/webAutomationApi'
 import {
   findHomeModuleByActivityId,
   findHomePersonByModuleId,
@@ -222,8 +220,8 @@ export function useHomeDashboard() {
 
   const serviceStatusRows = computed<HomeServiceStatusRow[]>(() => [
     {
-      key: 'automation-runs',
-      title: text('自动化执行记录'),
+      key: 'download-center',
+      title: text('下载中心执行记录'),
       detail: loadError.value || `${automationRuns.value.length} ${text('条最近记录')}`,
       status: loadError.value ? text('读取失败') : text('可读取'),
       tone: loadError.value ? 'warning' : 'success',
@@ -311,7 +309,7 @@ export function useHomeDashboard() {
       personId: person?.id || 'general-tools',
       personLabel: person ? getHomePersonLabel(person, isEnglish.value) : text('通用工具'),
       moduleLabel: module ? getHomeModuleLabel(module, isEnglish.value) : run.runName || run.automationId,
-      path: module?.path || '/automation-runs',
+      path: module?.path || '/download-center?view=activities',
       status,
       statusLabel: activityStatusLabel(status),
       message: run.message || run.runName || '',

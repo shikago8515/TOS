@@ -55,7 +55,7 @@
 - `/tms-finance-work-sales`
 - `/excel-template-mapper-test`
 - `/adidas-materials`
-- `/automation-runs`
+- `/download-center`
 - `/automation-templates`
 - `/settings`
 - `/release-updates`

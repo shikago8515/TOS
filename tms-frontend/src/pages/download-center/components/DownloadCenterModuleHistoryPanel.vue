@@ -1,5 +1,5 @@
 <template>
-  <AutomationRunHistoryDrawerShell
+  <DownloadCenterHistoryDrawerShell
     :open="drawerOpen"
     :trigger-title="text('执行记录')"
     :trigger-summary="triggerSummary"
@@ -57,25 +57,16 @@
             </span>
             <em>{{ run.finishedAt ? text('完成') : text('详情') }}</em>
             </button>
-            <button
-              class="run-history-row__delete"
-              type="button"
-              :disabled="deletingRunId === run.runId"
-              :title="text('删除执行记录')"
-              @click.stop="deleteRun(run)"
-            >
-              <AppIcon :name="deletingRunId === run.runId ? 'loader' : 'trash'" :class="{ spin: deletingRunId === run.runId }" />
-            </button>
           </div>
         </div>
         <div v-else class="run-history-empty">
           {{ loading ? text('正在读取执行记录...') : text('暂无执行记录') }}
         </div>
     </template>
-  </AutomationRunHistoryDrawerShell>
+  </DownloadCenterHistoryDrawerShell>
 
   <Teleport to="body">
-    <AutomationRunFilesModal
+    <DownloadCenterRunFilesModal
       :open="filesModalOpen"
       :files="files"
       :loading="detailLoading"
@@ -90,19 +81,18 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
-import { ElMessageBox } from 'element-plus'
 import AppIcon from '../../../shared/ui/AppIcon.vue'
 import { useAppLanguage } from '../../../shared/i18n/appLanguage'
-import { showAppAlert } from '../../../shared/ui/appAlert'
-import AutomationRunFilesModal from '../../automation-runs/components/AutomationRunFilesModal.vue'
-import AutomationRunHistoryDrawerShell from './AutomationRunHistoryDrawerShell.vue'
+import DownloadCenterRunFilesModal from './DownloadCenterRunFilesModal.vue'
 import {
-  deleteAutomationRunRecord,
-  fetchAutomationRunDetail,
-  fetchAutomationRuns,
+  fetchAutomationRunDetailFromDownloadCenter as fetchAutomationRunDetail,
+  fetchAutomationRunsFromDownloadCenter as fetchAutomationRuns,
+} from '../downloadCenterApi'
+import DownloadCenterHistoryDrawerShell from './DownloadCenterHistoryDrawerShell.vue'
+import {
   type AutomationRunFileRecord,
   type AutomationRunRecord,
-} from '../webAutomationApi'
+} from '../../web-automation/webAutomationApi'
 
 const props = withDefaults(defineProps<{
   automationId: string
@@ -130,7 +120,6 @@ const files = ref<AutomationRunFileRecord[]>([])
 const filesModalOpen = ref(false)
 const expandedRunId = ref('')
 const selectedRun = ref<AutomationRunRecord | null>(null)
-const deletingRunId = ref('')
 const dateFrom = ref('')
 const dateTo = ref('')
 
@@ -260,54 +249,9 @@ function retryFailedRows(): void {
   resetOverlayState()
 }
 
-async function deleteRun(run: AutomationRunRecord): Promise<void> {
-  if (deletingRunId.value) return
-  const confirmed = await confirmDeleteRun()
-  if (!confirmed) return
-  deletingRunId.value = run.runId
-  try {
-    await deleteAutomationRunRecord(run.runId)
-    runs.value = runs.value.filter((item) => item.runId !== run.runId)
-    if (expandedRunId.value === run.runId) {
-      expandedRunId.value = ''
-      selectedRun.value = null
-      files.value = []
-    }
-    void showAppAlert(text('执行记录已删除。'), {
-      tone: 'success',
-      compact: true,
-      autoCloseMs: 1000,
-    })
-  } catch (error) {
-    void showAppAlert(text(readErrorMessage(error, '删除执行记录失败。')), { tone: 'warning' })
-  } finally {
-    deletingRunId.value = ''
-    void loadRuns()
-  }
-}
-
-async function confirmDeleteRun(): Promise<boolean> {
-  try {
-    await ElMessageBox.confirm(
-      text('确认删除这条执行记录？'),
-      text('删除执行记录'),
-      {
-        confirmButtonText: text('确认删除'),
-        cancelButtonText: text('取消'),
-        type: 'warning',
-        closeOnClickModal: false,
-        distinguishCancelAndClose: true,
-      },
-    )
-    return true
-  } catch {
-    return false
-  }
-}
-
 function openAllRuns(): void {
   closeDrawer()
-  void router.push({ path: '/automation-runs', query: { automationId: props.automationId } })
+  void router.push({ path: '/download-center', query: { view: 'activities', moduleId: props.automationId } })
 }
 
 function statusLabel(status: string): string {
@@ -346,10 +290,6 @@ function normalizeBackendDate(value: string): string {
   if (!trimmed) return trimmed
   if (/[zZ]$|[+-]\d{2}:?\d{2}$/.test(trimmed)) return trimmed
   return `${trimmed}Z`
-}
-
-function readErrorMessage(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback
 }
 
 </script>
@@ -395,25 +335,6 @@ function readErrorMessage(error: unknown, fallback: string): string {
   color: inherit;
   text-align: left;
   cursor: pointer;
-}
-.run-history-row__delete {
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  margin-right: 5px;
-  border: 0;
-  border-radius: calc(var(--history-radius) - 3px);
-  background: transparent;
-  color: var(--history-danger);
-  cursor: pointer;
-}
-.run-history-row__delete:hover:not(:disabled) {
-  background: #fef2f2;
-}
-.run-history-row__delete:disabled {
-  opacity: .5;
-  cursor: wait;
 }
 .run-history-row__status {
   width: 8px;

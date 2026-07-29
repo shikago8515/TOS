@@ -80,7 +80,8 @@ import AppIcon from '../../../shared/ui/AppIcon.vue'
 import { showAppAlert } from '../../../shared/ui/appAlert'
 import { useAppLanguage } from '../../../shared/i18n/appLanguage'
 import type { BackendTarget } from '../../../shared/api/backendClient'
-import { downloadAutomationRunFile, type AutomationRunFileRecord } from '../../web-automation/webAutomationApi'
+import type { AutomationRunFileRecord } from '../../web-automation/webAutomationApi'
+import { downloadDownloadCenterFile } from '../downloadCenterApi'
 
 const props = withDefaults(defineProps<{
   open: boolean
@@ -164,7 +165,7 @@ async function downloadFiles(files: AutomationRunFileRecord[]): Promise<void> {
   let downloaded = 0
   try {
     for (const file of files) {
-      await downloadAutomationRunFile(file, props.backendTarget)
+      await downloadDownloadCenterFile(file, props.backendTarget)
       downloaded += 1
       await new Promise((resolve) => window.setTimeout(resolve, 140))
     }
@@ -196,12 +197,7 @@ function fileRoleLabel(role: string): string {
 }
 
 function isUserDownloadableFile(file: AutomationRunFileRecord): boolean {
-  const role = String(file.fileRole || '').trim().toLowerCase()
-  const filename = String(file.originalFilename || '').trim().toLowerCase()
-  if (!role && !filename) return false
-  if (role.endsWith('_json') || filename.endsWith('.json')) return false
-  if (role === 'log' || role === 'screenshot') return false
-  return true
+  return Boolean(String(file.downloadPath || '').trim())
 }
 
 function formatSize(size: number): string {

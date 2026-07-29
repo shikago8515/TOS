@@ -278,20 +278,6 @@
                   class="profile-menu-item"
                   type="button"
                   role="menuitem"
-                  @click="openAutomationRunsPage"
-                >
-                  <span class="profile-menu-icon">
-                    <AppIcon name="database" />
-                  </span>
-                  <span>
-                    <strong>{{ text('自动化执行档案') }}</strong>
-                    <small>{{ text('查看执行批次、结果文件和失败说明') }}</small>
-                  </span>
-                </button>
-                <button
-                  class="profile-menu-item"
-                  type="button"
-                  role="menuitem"
                   @click="openAutomationTemplatesPage"
                 >
                   <span class="profile-menu-icon">
@@ -517,7 +503,6 @@ const {
   languageOptions,
   languageTooltip,
   openDownloadCenterPage,
-  openAutomationRunsPage,
   openAutomationTemplatesPage,
   openReleaseUpdatesPage,
   openSettingsPage,
