@@ -1,5 +1,25 @@
 [
   {
+    "recordKey": "download-center-v1.0.0-beta.3.79-batch-download",
+    "version": "1.0.0-beta.3.79",
+    "releaseDate": "2026-07-29",
+    "category": "added",
+    "pageName": "下载中心",
+    "pagePath": "/download-center?view=files",
+    "title": "文件列表与执行详情支持多选批量下载",
+    "description": "可下载文件视图增加逐项勾选、全选当前页、清空选择和一键批量下载，批量操作集中显示在视图切换栏右侧；执行详情中的关联文件也支持多选和全选。后端从 MinIO 读取选中文件并生成 ZIP，自动处理重名文件，单次最多下载 100 个文件。"
+  },
+  {
+    "recordKey": "download-center-v1.0.0-beta.3.79-run-history-migration",
+    "version": "1.0.0-beta.3.79",
+    "releaseDate": "2026-07-29",
+    "category": "fixed",
+    "pageName": "下载中心",
+    "pagePath": "/download-center?view=activities",
+    "title": "旧执行档案标签自动迁移到下载中心",
+    "description": "旧的自动化执行档案入口统一跳转到下载中心全部执行记录，已经保存在本机的旧标签会在加载时自动转换并去重，避免首次点击只刷新页面却不切换视图。执行详情同时改为单视图响应式布局，在不同屏幕尺寸下优先保持内容完整可见。"
+  },
+  {
     "recordKey": "automation-helper-v1.0.0-beta.4.4-ticket-owner-desktop-restore",
     "version": "1.0.0-beta.4.4",
     "releaseDate": "2026-07-29",

@@ -38,11 +38,43 @@
           <strong>{{ summary.downloadableFiles.toLocaleString() }}</strong>
         </button>
       </div>
-      <p>
+      <p v-if="activeView === 'activities'">
         {{ text(activeView === 'activities'
           ? '查看运行中、失败、中断、部分成功及已完成的全部任务'
           : '只展示已经生成并可从文件存储下载的 Excel、PDF、截图等文件') }}
       </p>
+      <div v-else class="dc-batchbar">
+        <label>
+          <input
+            type="checkbox"
+            :checked="allPageFilesSelected"
+            :indeterminate="somePageFilesSelected"
+            :disabled="files.length === 0 || loading"
+            @change="handlePageSelectionChange"
+          />
+          <span>{{ text('全选当前页') }}</span>
+        </label>
+        <span class="dc-batchbar__count">
+          {{ text('已选择') }} <strong>{{ selectedFileIds.length }}</strong> {{ text('个文件') }}
+        </span>
+        <button
+          class="dc-batchbar__clear"
+          type="button"
+          :disabled="selectedFileIds.length === 0"
+          @click="clearPageSelection"
+        >
+          {{ text('清空选择') }}
+        </button>
+        <button
+          class="dc-batchbar__download"
+          type="button"
+          :disabled="selectedFileIds.length === 0 || batchDownloading"
+          @click="downloadSelectedFiles"
+        >
+          <AppIcon name="download-cloud" />
+          {{ text(batchDownloading ? '打包中' : '批量下载') }}
+        </button>
+      </div>
     </div>
 
     <form class="dc-filters" @submit.prevent="applySearch">
@@ -222,7 +254,7 @@
         </tbody>
       </table>
 
-      <table v-else class="dc-table">
+      <table v-else class="dc-table dc-file-table">
         <thead>
           <tr>
             <th>{{ text('功能模块') }}</th>
@@ -240,9 +272,18 @@
         <tbody>
           <tr v-for="file in files" :key="file.id">
             <td>
-              <div class="dc-module">
-                <span class="dc-module__icon dc-module__icon--blue"><AppIcon name="package" /></span>
-                <span>{{ file.moduleName || file.moduleId || '—' }}</span>
+              <div class="dc-file-select-cell">
+                <input
+                  v-model="selectedFileIds"
+                  class="dc-select-checkbox"
+                  type="checkbox"
+                  :value="file.id"
+                  :aria-label="`${text('选择文件')} ${file.fileName}`"
+                />
+                <div class="dc-module">
+                  <span class="dc-module__icon dc-module__icon--blue"><AppIcon name="package" /></span>
+                  <span>{{ file.moduleName || file.moduleId || '—' }}</span>
+                </div>
               </div>
             </td>
             <td>{{ file.activityName || '—' }}</td>
@@ -313,41 +354,127 @@
     <ElDialog
       v-model="detailVisible"
       :title="text('执行详情')"
-      width="760px"
+      width="min(1120px, calc(100vw - 40px))"
+      modal-class="dc-detail-overlay"
+      align-center
       destroy-on-close
       class="dc-detail-dialog"
+      @closed="clearDetailSelection"
     >
       <div v-if="detailLoading" class="dc-dialog-loading">{{ text('正在读取执行详情…') }}</div>
       <div v-else-if="selectedActivity" class="dc-detail">
-        <dl>
-          <div><dt>{{ text('执行编号') }}</dt><dd>{{ selectedActivity.id }}</dd></div>
-          <div><dt>{{ text('功能模块') }}</dt><dd>{{ selectedActivity.moduleName || selectedActivity.moduleId }}</dd></div>
-          <div><dt>{{ text('任务名称') }}</dt><dd>{{ selectedActivity.activityName || '—' }}</dd></div>
-          <div><dt>{{ text('执行状态') }}</dt><dd>{{ text(selectedActivity.statusLabel) }}</dd></div>
-          <div><dt>{{ text('开始时间') }}</dt><dd>{{ selectedActivity.startedAtBeijing || '—' }}</dd></div>
-          <div><dt>{{ text('结束时间') }}</dt><dd>{{ selectedActivity.finishedAtBeijing || '—' }}</dd></div>
-        </dl>
-        <section class="dc-detail__message">
-          <strong>{{ text('执行信息') }}</strong>
-          <p>{{ selectedActivity.message || text('暂无说明') }}</p>
-          <code v-if="selectedActivity.technicalMessage">{{ selectedActivity.technicalMessage }}</code>
+        <section class="dc-detail__overview">
+          <header class="dc-detail__hero">
+            <span class="dc-detail__hero-icon">
+              <AppIcon name="package" />
+            </span>
+            <div>
+              <small>{{ text('任务名称') }}</small>
+              <strong :title="selectedActivity.activityName || ''">
+                {{ selectedActivity.activityName || '—' }}
+              </strong>
+              <span>{{ selectedActivity.moduleName || selectedActivity.moduleId || '—' }}</span>
+            </div>
+            <span class="dc-status" :class="`dc-status--${selectedActivity.status}`">
+              <AppIcon :name="statusIcon(selectedActivity.status)" />
+              {{ text(selectedActivity.statusLabel || statusLabel(selectedActivity.status)) }}
+            </span>
+          </header>
+
+          <dl class="dc-detail__facts">
+            <div class="dc-detail__fact--wide">
+              <dt>{{ text('执行编号') }}</dt>
+              <dd :title="selectedActivity.id">{{ selectedActivity.id }}</dd>
+            </div>
+            <div>
+              <dt>{{ text('开始时间') }}</dt>
+              <dd>{{ selectedActivity.startedAtBeijing || '—' }}</dd>
+            </div>
+            <div>
+              <dt>{{ text('结束时间') }}</dt>
+              <dd>{{ selectedActivity.finishedAtBeijing || '—' }}</dd>
+            </div>
+            <div>
+              <dt>{{ text('耗时') }}</dt>
+              <dd>{{ formatDuration(selectedActivity.durationMs) }}</dd>
+            </div>
+            <div>
+              <dt>{{ text('关联文件') }}</dt>
+              <dd>{{ detailFiles.length }} {{ text('个文件') }}</dd>
+            </div>
+          </dl>
+
+          <section class="dc-detail__message">
+            <header>
+              <span><AppIcon name="info" /></span>
+              <strong>{{ text('执行信息') }}</strong>
+            </header>
+            <p>{{ selectedActivity.message || text('暂无说明') }}</p>
+            <details v-if="hasDistinctTechnicalMessage" class="dc-detail__technical">
+              <summary>{{ text('技术详情') }}</summary>
+              <code>{{ selectedActivity.technicalMessage }}</code>
+            </details>
+          </section>
         </section>
+
         <section class="dc-detail__files">
           <header>
-            <strong>{{ text('关联文件') }}</strong>
-            <span>{{ detailFiles.length }}</span>
+            <div class="dc-detail__files-title">
+              <strong>{{ text('关联文件') }}</strong>
+              <small>{{ text('本次执行生成的可下载文件') }}</small>
+            </div>
+            <div v-if="detailFiles.length > 0" class="dc-detail__file-actions">
+              <label>
+                <input
+                  type="checkbox"
+                  :checked="allDetailFilesSelected"
+                  :indeterminate="someDetailFilesSelected"
+                  @change="handleDetailSelectionChange"
+                />
+                <span>{{ text('全选') }}</span>
+              </label>
+              <span>{{ selectedDetailFileIds.length }}/{{ detailFiles.length }}</span>
+              <button
+                type="button"
+                :disabled="selectedDetailFileIds.length === 0 || detailBatchDownloading"
+                @click="downloadSelectedDetailFiles"
+              >
+                <AppIcon name="download-cloud" />
+                {{ text(detailBatchDownloading ? '打包中' : '批量下载') }}
+              </button>
+            </div>
           </header>
           <div v-if="detailFiles.length === 0" class="dc-detail__empty">{{ text('本次执行没有生成可下载文件') }}</div>
-          <article v-for="file in detailFiles" :key="file.id">
-            <div>
-              <strong>{{ file.fileName }}</strong>
-              <small>{{ text(file.fileType) }} · {{ formatFileSize(file.fileSize) }}</small>
-            </div>
-            <button type="button" @click="downloadFile(file)">
-              <AppIcon name="download" />
-              {{ text('下载') }}
-            </button>
-          </article>
+          <div v-else class="dc-detail__file-list">
+            <article v-for="file in detailFiles" :key="file.id">
+              <input
+                v-model="selectedDetailFileIds"
+                class="dc-select-checkbox"
+                type="checkbox"
+                :value="file.id"
+                :aria-label="`${text('选择文件')} ${file.fileName}`"
+              />
+              <span
+                class="dc-detail__file-icon"
+                :class="`dc-detail__file-icon--${fileTypeKey(file.fileType)}`"
+              >
+                <AppIcon name="files" />
+              </span>
+              <div>
+                <strong :title="file.fileName">{{ file.fileName }}</strong>
+                <small>{{ text(file.fileType) }} · {{ formatFileSize(file.fileSize) }}</small>
+              </div>
+              <button
+                type="button"
+                :disabled="downloadingFileId === file.id"
+                :aria-label="`${text('下载')} ${file.fileName}`"
+                @click="downloadFile(file)"
+              >
+                <AppIcon name="download" />
+                {{ text('下载') }}
+              </button>
+            </article>
+          </div>
         </section>
       </div>
     </ElDialog>
@@ -364,12 +491,13 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElDatePicker, ElDialog, ElOption, ElSelect } from 'element-plus'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 
 import AppIcon from '../../shared/ui/AppIcon.vue'
 import { useAppLanguage } from '../../shared/i18n/appLanguage'
 import {
   downloadDownloadCenterFile,
+  downloadDownloadCenterFiles,
   fetchDownloadCenterActivities,
   fetchDownloadCenterActivityDetail,
   fetchDownloadCenterFiles,
@@ -388,7 +516,6 @@ type MetricTone = 'orange' | 'blue' | 'green' | 'purple' | 'danger'
 
 const { text } = useAppLanguage()
 const route = useRoute()
-const router = useRouter()
 const activeView = ref<DownloadCenterView>(route.query.view === 'activities' ? 'activities' : 'files')
 const loading = ref(false)
 const errorMessage = ref('')
@@ -397,10 +524,14 @@ const files = ref<DownloadCenterFile[]>([])
 const currentPage = ref(1)
 const pageSize = ref(20)
 const downloadingFileId = ref<number | null>(null)
+const selectedFileIds = ref<number[]>([])
+const batchDownloading = ref(false)
 const detailVisible = ref(false)
 const detailLoading = ref(false)
 const selectedActivity = ref<DownloadCenterActivity | null>(null)
 const detailFiles = ref<DownloadCenterFile[]>([])
+const selectedDetailFileIds = ref<number[]>([])
+const detailBatchDownloading = ref(false)
 const actionNotice = ref('')
 const noticeTone = ref<'info' | 'error'>('info')
 let noticeTimer: ReturnType<typeof setTimeout> | null = null
@@ -451,16 +582,47 @@ const dateRange = computed<[string, string] | null>({
   },
 })
 const pageCount = computed(() => Math.max(1, Math.ceil(pagination.total / pageSize.value)))
+const hasDistinctTechnicalMessage = computed(() => {
+  const technicalMessage = selectedActivity.value?.technicalMessage?.trim() || ''
+  const displayMessage = selectedActivity.value?.message?.trim() || ''
+  return Boolean(technicalMessage && technicalMessage !== displayMessage)
+})
+const selectedFileIdSet = computed(() => new Set(selectedFileIds.value))
+const allPageFilesSelected = computed(() => (
+  files.value.length > 0 && files.value.every((file) => selectedFileIdSet.value.has(file.id))
+))
+const somePageFilesSelected = computed(() => (
+  files.value.some((file) => selectedFileIdSet.value.has(file.id)) && !allPageFilesSelected.value
+))
+const selectedDetailFileIdSet = computed(() => new Set(selectedDetailFileIds.value))
+const allDetailFilesSelected = computed(() => (
+  detailFiles.value.length > 0
+  && detailFiles.value.every((file) => selectedDetailFileIdSet.value.has(file.id))
+))
+const someDetailFilesSelected = computed(() => (
+  detailFiles.value.some((file) => selectedDetailFileIdSet.value.has(file.id))
+  && !allDetailFilesSelected.value
+))
 
 onMounted(async () => {
   await Promise.all([loadSummary(), loadFilterOptions()])
   await loadCurrentPage()
 })
 
-watch([activeView, currentPage, pageSize], async ([nextView], [previousView]) => {
-  if (nextView !== previousView) currentPage.value = 1
-  await loadCurrentPage()
-})
+watch(
+  [activeView, currentPage, pageSize],
+  async ([nextView, nextPage, nextPageSize], [previousView, previousPage, previousPageSize]) => {
+    if (nextView !== previousView) {
+      clearPageSelection()
+      if (currentPage.value !== 1) {
+        currentPage.value = 1
+        return
+      }
+    }
+    if (nextPage !== previousPage || nextPageSize !== previousPageSize) clearPageSelection()
+    await loadCurrentPage()
+  },
+)
 
 async function loadSummary(): Promise<void> {
   try {
@@ -516,10 +678,10 @@ async function loadCurrentPage(): Promise<void> {
 function setActiveView(view: DownloadCenterView): void {
   if (activeView.value === view) return
   activeView.value = view
-  void router.replace({ query: { ...route.query, view } })
 }
 
 function applySearch(): void {
+  clearPageSelection()
   if (currentPage.value !== 1) {
     currentPage.value = 1
     return
@@ -547,6 +709,7 @@ async function openActivity(record: DownloadCenterActivity): Promise<void> {
   detailLoading.value = true
   selectedActivity.value = record
   detailFiles.value = []
+  clearDetailSelection()
   try {
     const payload = await fetchDownloadCenterActivityDetail(record.id)
     selectedActivity.value = payload.record
@@ -567,6 +730,54 @@ async function downloadFile(file: DownloadCenterFile): Promise<void> {
     showNotice(readError(error, '文件下载失败。'), 'error')
   } finally {
     downloadingFileId.value = null
+  }
+}
+
+function handlePageSelectionChange(event: Event): void {
+  const checked = (event.currentTarget as HTMLInputElement).checked
+  selectedFileIds.value = checked ? files.value.map((file) => file.id) : []
+}
+
+function clearPageSelection(): void {
+  selectedFileIds.value = []
+}
+
+async function downloadSelectedFiles(): Promise<void> {
+  if (selectedFileIds.value.length === 0) return
+  batchDownloading.value = true
+  try {
+    const selectedCount = selectedFileIds.value.length
+    await downloadDownloadCenterFiles(selectedFileIds.value)
+    showNotice(`${selectedCount} ${text('个文件已开始打包下载')}`)
+    clearPageSelection()
+  } catch (error) {
+    showNotice(readError(error, '批量下载失败。'), 'error')
+  } finally {
+    batchDownloading.value = false
+  }
+}
+
+function handleDetailSelectionChange(event: Event): void {
+  const checked = (event.currentTarget as HTMLInputElement).checked
+  selectedDetailFileIds.value = checked ? detailFiles.value.map((file) => file.id) : []
+}
+
+function clearDetailSelection(): void {
+  selectedDetailFileIds.value = []
+}
+
+async function downloadSelectedDetailFiles(): Promise<void> {
+  if (selectedDetailFileIds.value.length === 0) return
+  detailBatchDownloading.value = true
+  try {
+    const selectedCount = selectedDetailFileIds.value.length
+    await downloadDownloadCenterFiles(selectedDetailFileIds.value)
+    showNotice(`${selectedCount} ${text('个文件已开始打包下载')}`)
+    clearDetailSelection()
+  } catch (error) {
+    showNotice(readError(error, '批量下载失败。'), 'error')
+  } finally {
+    detailBatchDownloading.value = false
   }
 }
 
@@ -806,7 +1017,16 @@ function readError(error: unknown, fallback: string): string {
 .dc-element-select,
 .dc-date-picker { width: 100% !important; }
 
+:deep(.dc-date-picker.el-date-editor) {
+  width: 100% !important;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
 .dc-filter-actions {
+  position: relative;
+  z-index: 1;
   display: grid;
   min-width: 0;
   grid-column: -3 / -1;
@@ -843,6 +1063,57 @@ function readError(error: unknown, fallback: string): string {
 .dc-feedback button { margin-left: auto; border: 0; background: transparent; color: inherit; cursor: pointer; font-weight: 800; }
 
 .dc-table-shell { position: relative; min-width: 0; min-height: 0; overflow: auto; }
+.dc-batchbar {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 9px;
+  margin-left: auto;
+  color: #667085;
+  font-size: 11px;
+}
+.dc-batchbar label,
+.dc-detail__file-actions label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #475569;
+  cursor: pointer;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.dc-select-checkbox,
+.dc-batchbar input,
+.dc-detail__file-actions input {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  margin: 0;
+  accent-color: var(--dc-accent);
+  cursor: pointer;
+}
+.dc-batchbar__count { white-space: nowrap; }
+.dc-batchbar__count strong { color: var(--dc-accent-strong); font-size: 13px; }
+.dc-batchbar button {
+  display: inline-flex;
+  height: 32px;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border-radius: 7px;
+  padding: 0 12px;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 800;
+}
+.dc-batchbar button:disabled { cursor: not-allowed; opacity: 0.45; }
+.dc-batchbar__clear { border: 1px solid #dce3ec; background: #fff; color: #667085; }
+.dc-batchbar__download {
+  border: 1px solid var(--dc-accent);
+  background: var(--dc-accent);
+  color: #fff;
+}
 .dc-table { width: 100%; min-width: 1120px; border-collapse: collapse; table-layout: fixed; }
 .dc-table th {
   position: sticky;
@@ -879,6 +1150,13 @@ function readError(error: unknown, fallback: string): string {
 
 .dc-module,
 .dc-file-name { display: flex; min-width: 0; align-items: center; gap: 8px; }
+.dc-file-select-cell {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
 .dc-module span:last-child,
 .dc-file-name span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dc-module__icon,
@@ -1010,27 +1288,406 @@ function readError(error: unknown, fallback: string): string {
 }
 .dc-pagination > button:disabled { cursor: not-allowed; opacity: 0.4; }
 
-.dc-dialog-loading,
-.dc-detail__empty { padding: 36px; color: #98a2b3; text-align: center; }
-.dc-detail { display: grid; gap: 16px; }
-.dc-detail dl {
+:global(.dc-detail-overlay) {
+  overflow: hidden;
+}
+
+:global(.dc-detail-overlay .el-overlay-dialog) {
+  overflow: hidden;
+  box-sizing: border-box;
+  padding: 16px;
+}
+
+:global(.dc-detail-overlay .dc-detail-dialog) {
+  display: grid;
+  width: min(1120px, calc(100vw - 40px)) !important;
+  height: min(760px, calc(100dvh - 32px));
+  max-width: 1120px;
+  max-height: calc(100dvh - 32px);
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: hidden;
+  margin: 0;
+  border-radius: 16px;
+  box-shadow: 0 24px 72px rgba(24, 39, 70, 0.22);
+}
+
+:global(.dc-detail-dialog .el-dialog__header) {
+  display: flex;
+  min-height: 58px;
+  align-items: center;
+  border-bottom: 1px solid #e8edf4;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 22px;
+}
+
+:global(.dc-detail-dialog .el-dialog__title) {
+  color: #25324b;
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+:global(.dc-detail-dialog .el-dialog__headerbtn) {
+  top: 9px;
+  right: 10px;
+}
+
+:global(.dc-detail-dialog .el-dialog__body) {
+  min-height: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+  padding: 18px 20px 20px;
+}
+
+.dc-dialog-loading {
+  display: grid;
+  height: 100%;
+  min-height: 240px;
+  place-items: center;
+  color: #98a2b3;
+  text-align: center;
+}
+
+.dc-detail {
+  display: grid;
+  height: 100%;
+  min-height: 0;
+  grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr);
+  gap: 16px;
+  overflow: hidden;
+}
+
+.dc-detail__overview {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 12px;
+  overflow: hidden;
+}
+
+.dc-detail__hero {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: 42px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid #ffe0d1;
+  border-radius: 12px;
+  padding: 13px 14px;
+  background: linear-gradient(135deg, #fff8f4 0%, #fffdfb 100%);
+}
+
+.dc-detail__hero-icon {
+  display: inline-grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border-radius: 11px;
+  background: #ffeadf;
+  color: var(--dc-accent-strong);
+}
+
+.dc-detail__hero > div {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.dc-detail__hero small,
+.dc-detail__hero span:not(.dc-status) {
+  overflow: hidden;
+  color: #8b96a8;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dc-detail__hero strong {
+  overflow: hidden;
+  color: #25324b;
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dc-detail__facts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px 22px;
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid #e8edf4;
+  border-radius: 12px;
   margin: 0;
+  background: #e8edf4;
 }
-.dc-detail dl div { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 8px; }
-.dc-detail dt { color: #98a2b3; font-size: 12px; }
-.dc-detail dd { overflow-wrap: anywhere; margin: 0; color: #344054; font-size: 12px; font-weight: 700; }
+
+.dc-detail__facts > div {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+  padding: 10px 12px;
+  background: #fff;
+}
+
+.dc-detail__facts .dc-detail__fact--wide {
+  grid-column: 1 / -1;
+}
+
+.dc-detail__facts dt {
+  color: #98a2b3;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.dc-detail__facts dd {
+  overflow: hidden;
+  margin: 0;
+  color: #344054;
+  font-size: 12px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .dc-detail__message,
-.dc-detail__files { border: 1px solid #e8edf4; border-radius: 10px; padding: 13px; }
-.dc-detail__message p { margin: 8px 0 0; color: #536078; white-space: pre-wrap; }
-.dc-detail__message code { display: block; max-height: 120px; overflow: auto; margin-top: 9px; border-radius: 7px; padding: 9px; background: #f7f8fa; color: #b42318; white-space: pre-wrap; }
-.dc-detail__files header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
-.dc-detail__files article { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid #eef2f6; padding: 9px 0; }
-.dc-detail__files article div { display: grid; min-width: 0; gap: 3px; }
-.dc-detail__files article strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dc-detail__files article small { color: #98a2b3; }
+.dc-detail__files {
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid #e8edf4;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.dc-detail__message {
+  overflow: auto;
+  padding: 13px 14px;
+  scrollbar-gutter: stable;
+}
+
+.dc-detail__message > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dc-detail__message > header span {
+  display: inline-grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border-radius: 7px;
+  background: #eef6ff;
+  color: #3b82f6;
+}
+
+.dc-detail__message > header strong {
+  color: #344054;
+  font-size: 13px;
+}
+
+.dc-detail__message p {
+  margin: 10px 0 0;
+  color: #536078;
+  font-size: 12px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+}
+
+.dc-detail__technical {
+  margin-top: 10px;
+  border-top: 1px dashed #dce3ec;
+  padding-top: 9px;
+}
+
+.dc-detail__technical summary {
+  width: fit-content;
+  color: #b45309;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.dc-detail__technical code {
+  display: block;
+  max-height: 110px;
+  overflow: auto;
+  margin-top: 8px;
+  border-radius: 8px;
+  padding: 9px;
+  background: #fff7ed;
+  color: #9a3412;
+  font-size: 11px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+.dc-detail__files {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: hidden;
+  padding: 14px;
+}
+
+.dc-detail__files > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 2px 12px;
+}
+
+.dc-detail__files-title {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.dc-detail__files > header strong {
+  color: #344054;
+  font-size: 14px;
+}
+
+.dc-detail__files > header small {
+  color: #98a2b3;
+  font-size: 10px;
+}
+
+.dc-detail__files > header > span {
+  display: inline-grid;
+  min-width: 28px;
+  height: 24px;
+  place-items: center;
+  border-radius: 12px;
+  padding: 0 7px;
+  background: #f4efff;
+  color: #7c5ce5;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.dc-detail__file-actions {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.dc-detail__file-actions > span {
+  color: #7c5ce5;
+  font-size: 10px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.dc-detail__file-actions > button {
+  height: 30px;
+  border-color: #ffd2bd;
+  padding: 0 9px;
+  color: var(--dc-accent-strong);
+  white-space: nowrap;
+}
+
+.dc-detail__file-actions > button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.dc-detail__empty {
+  display: grid;
+  min-height: 180px;
+  place-items: center;
+  padding: 24px;
+  color: #98a2b3;
+  text-align: center;
+}
+
+.dc-detail__file-list {
+  display: grid;
+  min-height: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: minmax(54px, auto);
+  align-content: start;
+  gap: 8px;
+  overflow-y: auto;
+  padding: 2px 4px 2px 2px;
+  scrollbar-gutter: stable;
+}
+
+.dc-detail__file-list article {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: 16px 32px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid #edf1f6;
+  border-radius: 10px;
+  padding: 8px;
+  background: #fbfcfe;
+}
+
+.dc-detail__file-list article:hover {
+  border-color: #ffd8c5;
+  background: #fffaf7;
+}
+
+.dc-detail__file-icon {
+  display: inline-grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border-radius: 8px;
+  background: #eef2f7;
+  color: #64748b;
+}
+
+.dc-detail__file-icon--excel,
+.dc-detail__file-icon--csv { background: #e9f8ef; color: #17884a; }
+.dc-detail__file-icon--pdf { background: #fff0ef; color: #d9363e; }
+.dc-detail__file-icon--image { background: #f4efff; color: #7c5ce5; }
+.dc-detail__file-icon--zip { background: #fff5df; color: #b56c00; }
+
+.dc-detail__file-list article > div {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.dc-detail__file-list article strong {
+  overflow: hidden;
+  color: #475569;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dc-detail__file-list article small {
+  color: #98a2b3;
+  font-size: 10px;
+}
+
+.dc-detail__file-list button {
+  display: inline-flex;
+  height: 30px;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  border: 1px solid #ffd2bd;
+  border-radius: 7px;
+  padding: 0 8px;
+  background: #fff;
+  color: var(--dc-accent-strong);
+  cursor: pointer;
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.dc-detail__file-list button:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
 
 .dc-toast {
   position: absolute;
@@ -1064,10 +1721,72 @@ function readError(error: unknown, fallback: string): string {
   .dc-metric { border-right: 0; padding: 0; }
   .dc-viewbar { align-items: flex-start; flex-direction: column; padding: 12px 14px 0; }
   .dc-viewbar p { white-space: normal; }
+  .dc-batchbar { width: 100%; justify-content: flex-start; flex-wrap: wrap; margin-left: 0; }
   .dc-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 12px 14px 14px; }
   .dc-field--keyword,
   .dc-field--date { grid-column: 1 / -1; }
   .dc-table-shell { min-height: 420px; }
   .dc-footer { padding: 0 14px; }
+}
+
+@media (max-width: 820px) {
+  :global(.dc-detail-overlay .el-overlay-dialog) { padding: 8px; }
+  :global(.dc-detail-overlay .dc-detail-dialog) {
+    width: calc(100vw - 16px) !important;
+    height: calc(100dvh - 16px);
+    max-height: calc(100dvh - 16px);
+  }
+  :global(.dc-detail-dialog .el-dialog__body) { padding: 12px; }
+  .dc-detail {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(240px, 1fr);
+    overflow-y: auto;
+    padding-right: 2px;
+    scrollbar-gutter: stable;
+  }
+  .dc-detail__overview { overflow: visible; }
+  .dc-detail__message { max-height: 150px; }
+  .dc-detail__files {
+    min-height: 0;
+    grid-template-rows: auto auto;
+    overflow: visible;
+  }
+  .dc-detail__file-list { overflow: visible; }
+}
+
+@media (max-width: 560px) {
+  :global(.dc-detail-dialog .el-dialog__header) {
+    min-height: 52px;
+    padding: 0 16px;
+  }
+  .dc-detail__hero {
+    grid-template-columns: 38px minmax(0, 1fr);
+    padding: 11px;
+  }
+  .dc-detail__hero-icon { width: 38px; height: 38px; }
+  .dc-detail__hero .dc-status { grid-column: 2; justify-self: start; }
+  .dc-detail__facts { grid-template-columns: 1fr; }
+  .dc-detail__facts .dc-detail__fact--wide { grid-column: auto; }
+  .dc-detail__files > header { align-items: flex-start; flex-direction: column; }
+  .dc-detail__file-actions { width: 100%; justify-content: flex-start; }
+  .dc-detail__file-list { grid-template-columns: 1fr; }
+}
+
+@media (max-height: 720px) and (min-width: 821px) {
+  :global(.dc-detail-overlay .el-overlay-dialog) { padding: 8px; }
+  :global(.dc-detail-overlay .dc-detail-dialog) {
+    height: calc(100dvh - 16px);
+    max-height: calc(100dvh - 16px);
+  }
+  :global(.dc-detail-dialog .el-dialog__body) { padding: 12px 14px 14px; }
+  .dc-detail { gap: 10px; }
+  .dc-detail__overview { gap: 8px; }
+  .dc-detail__hero { padding: 9px 11px; }
+  .dc-detail__facts > div { padding: 7px 10px; }
+  .dc-detail__message { padding: 10px 12px; }
+  .dc-detail__files { padding: 10px; }
+  .dc-detail__files > header { padding-bottom: 8px; }
+  .dc-detail__file-list { grid-auto-rows: minmax(48px, auto); gap: 6px; }
+  .dc-detail__file-list article { padding: 6px 7px; }
 }
 </style>

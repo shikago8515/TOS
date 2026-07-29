@@ -274,7 +274,7 @@ describe('router', () => {
     const downloadCenterRoute = router.getRoutes().find((entry) => entry.path === '/download-center')
     const templatesRoute = router.getRoutes().find((entry) => entry.path === '/automation-templates')
 
-    expect(runsRoute).toBeUndefined()
+    expect(runsRoute?.redirect).toBe('/download-center?view=activities')
     expect(downloadCenterRoute?.name).toBe('download-center')
     expect(downloadCenterRoute?.components?.default).toBe(DownloadCenterPage)
     expect(downloadCenterRoute?.components?.default).not.toBe(RoutePlaceholder)

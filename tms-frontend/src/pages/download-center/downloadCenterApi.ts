@@ -220,11 +220,48 @@ export async function downloadDownloadCenterFile(
   backendTarget: BackendTarget = 'remote',
 ): Promise<void> {
   const blob = await requestBackendBlob(file.downloadPath, backendTarget)
+  triggerBlobDownload(blob, file.fileName || file.originalFilename || 'download')
+}
+
+export async function downloadDownloadCenterFiles(
+  fileIds: number[],
+  backendTarget: BackendTarget = 'remote',
+): Promise<void> {
+  const normalizedIds = [...new Set(
+    fileIds.map((fileId) => Number(fileId)).filter((fileId) => Number.isInteger(fileId) && fileId > 0),
+  )]
+  if (normalizedIds.length === 0) {
+    throw new Error('请至少选择一个文件。')
+  }
+  if (normalizedIds.length > 100) {
+    throw new Error('单次最多批量下载 100 个文件。')
+  }
+
+  const query = new URLSearchParams()
+  normalizedIds.forEach((fileId) => query.append('fileIds', String(fileId)))
+  const blob = await requestBackendBlob(
+    `/api/download-center/files/batch-download?${query.toString()}`,
+    backendTarget,
+  )
+  const now = new Date()
+  const timestamp = [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, '0'),
+    String(now.getDate()).padStart(2, '0'),
+    '-',
+    String(now.getHours()).padStart(2, '0'),
+    String(now.getMinutes()).padStart(2, '0'),
+    String(now.getSeconds()).padStart(2, '0'),
+  ].join('')
+  triggerBlobDownload(blob, `TOS-download-center-${timestamp}.zip`)
+}
+
+function triggerBlobDownload(blob: Blob, filename: string): void {
   const objectUrl = URL.createObjectURL(blob)
   const anchor = document.createElement('a')
   anchor.href = objectUrl
   anchor.rel = 'noopener'
-  anchor.download = file.fileName || file.originalFilename || 'download'
+  anchor.download = filename
   document.body.append(anchor)
   anchor.click()
   anchor.remove()

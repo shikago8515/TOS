@@ -295,6 +295,51 @@ def get_file(file_id: int) -> dict[str, Any] | None:
             return cursor.fetchone()
 
 
+def get_files(file_ids: list[int]) -> list[dict[str, Any]]:
+    """一次读取批量下载所需的文件和对象存储定位信息。"""
+
+    normalized_ids = list(dict.fromkeys(int(file_id) for file_id in file_ids if int(file_id) > 0))
+    if not normalized_ids:
+        return []
+    if len(normalized_ids) > 100:
+        raise ValueError("单次最多批量下载 100 个文件。")
+
+    ensure_schema()
+    placeholders = ", ".join(["%s"] * len(normalized_ids))
+    with mysql_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"""
+                SELECT af.file_id,
+                       af.activity_id,
+                       af.file_role,
+                       af.file_role_label,
+                       af.storage_provider,
+                       af.bucket,
+                       af.object_key,
+                       af.file_name,
+                       af.content_type,
+                       af.file_size,
+                       af.sha256,
+                       af.created_at AS file_created_at,
+                       ar.module_id,
+                       ar.activity_type,
+                       ar.activity_name,
+                       ar.status,
+                       ar.source_system
+                FROM tos_activity_files af
+                INNER JOIN tos_activity_records ar ON ar.activity_id = af.activity_id
+                WHERE af.file_id IN ({placeholders})
+                  AND af.bucket IS NOT NULL
+                  AND af.bucket <> ''
+                  AND af.object_key IS NOT NULL
+                  AND af.object_key <> ''
+                """,
+                tuple(normalized_ids),
+            )
+            return cursor.fetchall() or []
+
+
 def read_summary(*, today_from: datetime, today_to: datetime) -> dict[str, Any]:
     """读取下载中心顶部汇总指标。"""
 

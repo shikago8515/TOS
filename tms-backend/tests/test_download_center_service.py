@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import io
 import unittest
+import zipfile
 from datetime import datetime
 from unittest.mock import patch
 
-from modules.download_center_service import repository, service
+from modules.download_center_service import archive, repository, service
 
 
 class DownloadCenterServiceTests(unittest.TestCase):
@@ -97,6 +99,68 @@ class DownloadCenterServiceTests(unittest.TestCase):
 
         list_activities.assert_called_once_with(filters, limit=10, offset=10)
         self.assertEqual(payload["pagination"], {"page": 2, "pageSize": 10, "total": 24})
+
+    @patch("modules.download_center_service.service.repository.get_files")
+    def test_batch_files_preserve_selection_order_and_reject_missing_files(self, get_files) -> None:
+        get_files.return_value = [
+            {"file_id": 9, "file_name": "nine.pdf"},
+            {"file_id": 4, "file_name": "four.xlsx"},
+        ]
+
+        rows = service.get_batch_files([4, 9, 4])
+
+        get_files.assert_called_once_with([4, 9])
+        self.assertEqual([row["file_id"] for row in rows], [4, 9])
+
+        get_files.return_value = [{"file_id": 4, "file_name": "four.xlsx"}]
+        with self.assertRaisesRegex(LookupError, "9"):
+            service.get_batch_files([4, 9])
+
+    def test_batch_archive_sanitizes_and_deduplicates_member_names(self) -> None:
+        class FakeObjectResponse:
+            def __init__(self, content: bytes) -> None:
+                self.content = content
+                self.closed = False
+
+            def stream(self, _chunk_size: int):
+                yield self.content
+
+            def close(self) -> None:
+                self.closed = True
+
+        responses: list[FakeObjectResponse] = []
+
+        def load_object(_bucket: str, object_key: str) -> FakeObjectResponse:
+            response = FakeObjectResponse(object_key.encode("utf-8"))
+            responses.append(response)
+            return response
+
+        archive_file = archive.build_batch_archive(
+            [
+                {
+                    "file_id": 1,
+                    "bucket": "tos-results",
+                    "object_key": "one",
+                    "file_name": "../Report.xlsx",
+                },
+                {
+                    "file_id": 2,
+                    "bucket": "tos-results",
+                    "object_key": "two",
+                    "file_name": "report.XLSX",
+                },
+            ],
+            object_loader=load_object,
+        )
+        try:
+            with zipfile.ZipFile(io.BytesIO(archive_file.read())) as result:
+                self.assertEqual(result.namelist(), ["Report.xlsx", "report (2).XLSX"])
+                self.assertEqual(result.read("Report.xlsx"), b"one")
+                self.assertEqual(result.read("report (2).XLSX"), b"two")
+        finally:
+            archive_file.close()
+
+        self.assertTrue(all(response.closed for response in responses))
 
 
 if __name__ == "__main__":

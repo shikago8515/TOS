@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  downloadDownloadCenterFiles,
   fetchAutomationRunsFromDownloadCenter,
   fetchDownloadCenterActivities,
   fetchDownloadCenterFiles,
@@ -8,14 +9,21 @@ import {
 
 const originalFetch = globalThis.fetch
 const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window')
+const originalDocumentDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'document')
 
 afterEach(() => {
   globalThis.fetch = originalFetch
   vi.unstubAllEnvs()
+  vi.restoreAllMocks()
   if (originalWindowDescriptor) {
     Object.defineProperty(globalThis, 'window', originalWindowDescriptor)
   } else {
     Reflect.deleteProperty(globalThis, 'window')
+  }
+  if (originalDocumentDescriptor) {
+    Object.defineProperty(globalThis, 'document', originalDocumentDescriptor)
+  } else {
+    Reflect.deleteProperty(globalThis, 'document')
   }
 })
 
@@ -92,13 +100,40 @@ describe('downloadCenterApi', () => {
     expect(requests[0]).toContain('moduleId=packing-list-auto-download')
     expect(requests[0]).toContain('activityType=automation')
   })
+
+  it('downloads selected files through one batch archive request', async () => {
+    const requests: string[] = []
+    const anchor = { href: '', rel: '', download: '', click: vi.fn(), remove: vi.fn() }
+    prepareRemoteBackend()
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      value: {
+        body: { append: vi.fn() },
+        createElement: vi.fn(() => anchor),
+      },
+    })
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      requests.push(String(input))
+      return new Response(new Blob(['zip-content'], { type: 'application/zip' }), { status: 200 })
+    }) as typeof fetch
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:download-center')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
+
+    await downloadDownloadCenterFiles([12, 9, 12])
+
+    expect(requests[0]).toContain('/api/download-center/files/batch-download?')
+    expect(requests[0]).toContain('fileIds=12')
+    expect(requests[0]).toContain('fileIds=9')
+    expect(anchor.download).toMatch(/^TOS-download-center-\d{8}-\d{6}\.zip$/)
+    expect(anchor.click).toHaveBeenCalledOnce()
+  })
 })
 
 function prepareRemoteBackend(): void {
   vi.stubEnv('VITE_REMOTE_BACKEND_URL', 'https://tos.example.test/desktop-api/')
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
-    value: { location: { pathname: '/' } },
+    value: { location: { pathname: '/' }, setTimeout: globalThis.setTimeout },
   })
 }
 

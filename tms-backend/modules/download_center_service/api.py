@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
 
-from modules.download_center_service import repository, service
+from modules.download_center_service import archive, repository, service
 from utils.minio_storage import get_object_response
 
 
@@ -142,4 +143,47 @@ def download_file(file_id: int) -> StreamingResponse:
         media_type=str(row.get("content_type") or "application/octet-stream"),
         headers=headers,
         background=background,
+    )
+
+
+@router.get("/files/batch-download")
+def download_files(
+    fileIds: list[int] = Query(...),
+) -> StreamingResponse:
+    try:
+        rows = service.get_batch_files(fileIds)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    try:
+        archive_file = archive.build_batch_archive(rows, object_loader=get_object_response)
+    except Exception as exc:
+        logger.exception("Failed to build download center batch archive: file_ids=%s", fileIds)
+        raise HTTPException(
+            status_code=503,
+            detail="批量下载文件暂时无法读取，请稍后重试或联系管理员检查 MinIO。",
+        ) from exc
+
+    filename = f"TOS-download-center-{datetime.now().strftime('%Y%m%d-%H%M%S')}.zip"
+    headers = {
+        "Content-Disposition": (
+            f'attachment; filename="{filename}"; filename*=UTF-8\'\'{quote(filename, safe="")}'
+        ),
+        "Cache-Control": "no-store",
+    }
+
+    def read_archive():
+        while True:
+            chunk = archive_file.read(64 * 1024)
+            if not chunk:
+                break
+            yield chunk
+
+    return StreamingResponse(
+        read_archive(),
+        media_type="application/zip",
+        headers=headers,
+        background=BackgroundTask(archive_file.close),
     )

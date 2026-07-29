@@ -128,6 +128,24 @@ def get_file_page(
     }
 
 
+def get_batch_files(file_ids: list[int]) -> list[dict[str, Any]]:
+    """校验批量下载文件并按用户勾选顺序返回对象存储记录。"""
+
+    normalized_ids = list(dict.fromkeys(int(file_id) for file_id in file_ids if int(file_id) > 0))
+    if not normalized_ids:
+        raise ValueError("请至少选择一个文件。")
+    if len(normalized_ids) > 100:
+        raise ValueError("单次最多批量下载 100 个文件。")
+
+    rows = repository.get_files(normalized_ids)
+    rows_by_id = {int(row.get("file_id") or 0): row for row in rows}
+    missing_ids = [file_id for file_id in normalized_ids if file_id not in rows_by_id]
+    if missing_ids:
+        missing_text = "、".join(str(file_id) for file_id in missing_ids[:10])
+        raise LookupError(f"文件不存在、已清理或不可下载：{missing_text}")
+    return [rows_by_id[file_id] for file_id in normalized_ids]
+
+
 def activity_payload(row: dict[str, Any], *, include_payloads: bool = False) -> dict[str, Any]:
     """把数据库执行记录转换为稳定前端契约。"""
 

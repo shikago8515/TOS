@@ -4,6 +4,8 @@ import { CACHE_PREFIX, HOME_URL, loadJsonFromStorage, saveJsonToStorage } from '
 import { useKeepAliveStore } from './keepAliveStore'
 
 const TABS_STORAGE_KEY = `${CACHE_PREFIX}tabs`
+const LEGACY_AUTOMATION_RUNS_PATH = '/automation-runs'
+const DOWNLOAD_CENTER_ACTIVITIES_PATH = '/download-center?view=activities'
 
 export type RouteCacheFlag = '0' | '1'
 
@@ -26,6 +28,21 @@ function isRouteTab(value: unknown): value is RouteTab {
 }
 
 function normalizeTab(tab: RouteTab): RouteTab {
+  if (
+    tab.path === LEGACY_AUTOMATION_RUNS_PATH
+    || tab.path.startsWith(`${LEGACY_AUTOMATION_RUNS_PATH}?`)
+  ) {
+    return {
+      ...tab,
+      icon: 'download-center',
+      title: '下载中心',
+      path: DOWNLOAD_CENTER_ACTIVITIES_PATH,
+      name: 'download-center',
+      isKeepAlive: '1',
+      isAffix: '0',
+    }
+  }
+
   return {
     ...tab,
     isAffix: tab.path === HOME_URL ? '1' : tab.isAffix,
@@ -33,9 +50,33 @@ function normalizeTab(tab: RouteTab): RouteTab {
   }
 }
 
+export function normalizeStoredRouteTabs(value: unknown): RouteTab[] {
+  if (!Array.isArray(value)) {
+    return []
+  }
+
+  const uniqueTabs = new Map<string, RouteTab>()
+  for (const item of value) {
+    if (!isRouteTab(item)) {
+      continue
+    }
+
+    const tab = normalizeTab(item)
+    const existing = uniqueTabs.get(tab.path)
+    uniqueTabs.set(tab.path, existing
+      ? {
+          ...existing,
+          ...tab,
+          isAffix: existing.isAffix === '1' || tab.isAffix === '1' ? '1' : '0',
+        }
+      : tab)
+  }
+
+  return Array.from(uniqueTabs.values())
+}
+
 function loadTabs(): RouteTab[] {
-  const tabs = loadJsonFromStorage<RouteTab[]>(TABS_STORAGE_KEY, [])
-  return Array.isArray(tabs) ? tabs.filter(isRouteTab).map(normalizeTab) : []
+  return normalizeStoredRouteTabs(loadJsonFromStorage<RouteTab[]>(TABS_STORAGE_KEY, []))
 }
 
 export const useTabsStore = defineStore('tabs', {

@@ -631,6 +631,7 @@ export const routeRedirects = [
   { from: '/it-invoice-pdf-reorder', to: '/jason/pdf-reorder' },
   { from: '/jessica-infornexus', to: '/eric-infornexus' },
   { from: '/browser-plugins', to: '/eric-infornexus' },
+  { from: '/automation-runs', to: '/download-center?view=activities' },
 ] as const
 
 export function getModulesByGroup(group: TosModuleGroup): TosModuleDefinition[] {
