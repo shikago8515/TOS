@@ -8,6 +8,12 @@ services:
         NODE_VERSION: "22.23.1"
     image: tos-ticket-n8n-playwright:2.30.5
     container_name: tos-ticket-n8n
+    entrypoint:
+      - tini
+      - --
+    command:
+      - n8n
+      - start
     restart: unless-stopped
     read_only: true
     pids_limit: 768
