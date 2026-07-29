@@ -159,6 +159,7 @@ function shouldSkipItem(name, isDirectory, copyOptions = {}) {
       'runs',
       'run-artifacts',
       'playwright-user-data',
+      'browser-sessions',
       '__pycache__',
       '.git',
     ].includes(lowerName)
@@ -284,6 +285,7 @@ function createTarExcludePatterns(copyOptions = {}) {
     'runs',
     'run-artifacts',
     'playwright-user-data',
+    'browser-sessions',
     '__pycache__',
     '.git',
   ]

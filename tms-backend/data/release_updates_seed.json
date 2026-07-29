@@ -1,5 +1,25 @@
 [
   {
+    "recordKey": "automation-helper-v1.0.0-beta.4.3-full-automation-bundle",
+    "version": "1.0.0-beta.4.3",
+    "releaseDate": "2026-07-29",
+    "category": "improved",
+    "pageName": "本机自动化助手",
+    "pagePath": "/settings",
+    "title": "发布包含全部最新自动化逻辑的完整小助手",
+    "description": "完整安装包从已与远程 Git 对齐的主开发目录构建，内嵌启动器、模块注册表和全部自动化应用源码。内置模块版本不低于两台服务器现有热更新版本，并包含样品自动化隔离、验货报告自动下载、TC INV、XO TC INV 与 Ticket Owner 等当前最新逻辑；离线安装时直接使用安装包内嵌 payload，不依赖二次下载。"
+  },
+  {
+    "recordKey": "automation-helper-v1.0.0-beta.4.2-executor-app-isolation",
+    "version": "1.0.0-beta.4.2",
+    "releaseDate": "2026-07-29",
+    "category": "fixed",
+    "pageName": "本机自动化助手",
+    "pagePath": "/web-automation/scenarios/dispatch-automation",
+    "title": "共用 3003 端口的自动化模块增加身份隔离",
+    "description": "小助手代理在健康检查、启动、停止、取消和业务请求前强制核对 appId。样品自动化与 YUEN TAI 等模块即使共用本机 3003 端口，也不会再互相识别为就绪或把请求转发给错误模块；其他模块正在执行时只提示占用并等待，绝不终止现有任务。"
+  },
+  {
     "recordKey": "sample-automation-v1.0.0-beta.4.16-vent-template-workbook",
     "version": "1.0.0-beta.4.16",
     "releaseDate": "2026-07-23",

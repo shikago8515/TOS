@@ -136,6 +136,7 @@
           "!**/runs/**/*",
           "!**/run-artifacts/**/*",
           "!**/playwright-user-data/**/*",
+          "!**/browser-sessions/**/*",
           "!**/*.log",
           "!**/*.stdout.json",
           "!**/*.stderr.json",

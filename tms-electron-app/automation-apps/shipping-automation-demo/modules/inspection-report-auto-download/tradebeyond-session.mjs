@@ -1,0 +1,858 @@
+import { createHash } from "node:crypto";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
+import path from "node:path";
+
+export const TRADEBEYOND_ORIGIN = "https://adidas.tradebeyond.com";
+export const DEFAULT_TRADEBEYOND_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+
+const MODULE_ID = "inspection-report-auto-download";
+const SESSION_METADATA_VERSION = 2;
+const HEADLESS_LOGIN_METHOD = "headless-chromium-login";
+const HEADLESS_PROFILE_METHOD = "headless-chromium-profile";
+const SUPPORTED_SESSION_METHODS = new Set([
+  HEADLESS_LOGIN_METHOD,
+  HEADLESS_PROFILE_METHOD,
+]);
+const LOGIN_PAGE_PATTERN = /\/cas\/login(?:[/?#]|$)/i;
+const OAUTH_TOKEN_PATH_PATTERN = /\/oauth2\/token(?:[/?#]|$)/i;
+const OFFICIAL_LOGIN_API_PATH = "/api/auth/login";
+const TOKEN_EXPIRY_SKEW_MS = 60 * 1000;
+const DEFAULT_BROWSER_LOGIN_TIMEOUT_MS = 60_000;
+const DEFAULT_AUTH_VALIDATION_TIMEOUT_MS = 15_000;
+const DEFAULT_CAPTURED_TOKEN_TTL_MS = 15 * 60 * 1000;
+const LEGACY_REQUEST_AUTH_FILE = "request-auth.json";
+
+export function createTradeBeyondSessionManager(options = {}) {
+  const runtimeDataRoot = path.resolve(String(options.runtimeDataRoot || process.cwd()));
+  const sessionRoot = path.join(runtimeDataRoot, "browser-sessions", MODULE_ID);
+  const metadataPath = path.join(sessionRoot, "session-metadata.json");
+  const legacyRequestAuthPath = path.join(sessionRoot, LEGACY_REQUEST_AUTH_FILE);
+  const config = options.config || {};
+  const log = typeof options.log === "function" ? options.log : () => {};
+  const baseUrl = normalizeTradeBeyondBaseUrl(config.inspectionReportBaseUrl);
+  const ttlMs = normalizePositiveNumber(
+    config.inspectionReportSessionTtlMs,
+    DEFAULT_TRADEBEYOND_SESSION_TTL_MS,
+  );
+  const authorizationCache = new Map();
+  let legacyCleanupPromise = null;
+  let operationChain = Promise.resolve();
+
+  async function removeLegacyRequestAuth() {
+    if (!legacyCleanupPromise) {
+      legacyCleanupPromise = unlink(legacyRequestAuthPath).catch((error) => {
+        if (error?.code !== "ENOENT") throw error;
+      });
+    }
+    await legacyCleanupPromise;
+  }
+
+  async function getStatus() {
+    await removeLegacyRequestAuth();
+    const metadata = await readSessionMetadata(metadataPath);
+    return buildPublicSessionStatus(metadata, {
+      baseUrl,
+      now: Date.now(),
+      ttlMs,
+    });
+  }
+
+  async function login(input = {}) {
+    const operation = operationChain.then(
+      () => loginInternal(input),
+      () => loginInternal(input),
+    );
+    operationChain = operation.catch(() => undefined);
+    return operation;
+  }
+
+  async function loginInternal(input) {
+    await removeLegacyRequestAuth();
+    const credentials = normalizeCredentials(input.credentials);
+    const before = await getStatus();
+    const beforeMetadata = await readSessionMetadata(metadataPath);
+    const identity = resolveSessionIdentity(credentials, beforeMetadata);
+    const hadUsableCache = isAuthorizationUsable(
+      authorizationCache.get(identity.profileId),
+      Date.now(),
+    );
+
+    try {
+      const authorization = await ensureAuthorization({
+        credentials,
+        identity,
+        metadata: beforeMetadata,
+      });
+      const reused = hadUsableCache
+        || (
+          before.fresh
+          && beforeMetadata?.profileId === identity.profileId
+          && authorization.authMethod === HEADLESS_PROFILE_METHOD
+        );
+      const metadata = await writeCurrentSessionMetadata({
+        authMethod: authorization.authMethod,
+        identity,
+      });
+      return buildLoginResult(metadata, {
+        baseUrl,
+        method: authorization.authMethod,
+        reused,
+        ttlMs,
+      });
+    } catch (error) {
+      if (error instanceof Error) error.message = safeErrorMessage(error);
+      log("TradeBeyond headless browser login failed.", {
+        code: String(error?.code || ""),
+        error: safeErrorMessage(error),
+        moduleId: MODULE_ID,
+      });
+      throw error;
+    }
+  }
+
+  async function getRequestAuthorization(input = {}) {
+    const operation = operationChain.then(
+      () => getRequestAuthorizationInternal(input),
+      () => getRequestAuthorizationInternal(input),
+    );
+    operationChain = operation.catch(() => undefined);
+    return operation;
+  }
+
+  async function getRequestAuthorizationInternal(input) {
+    await removeLegacyRequestAuth();
+    const credentials = normalizeCredentials(input.credentials);
+    const metadata = await readSessionMetadata(metadataPath);
+    const identity = resolveSessionIdentity(credentials, metadata);
+    const authorization = await ensureAuthorization({
+      credentials,
+      forceBrowserRefresh: input.forceBrowserRefresh === true,
+      identity,
+      metadata,
+    });
+    await writeCurrentSessionMetadata({
+      authMethod: authorization.authMethod,
+      identity,
+    });
+    return {
+      authMethod: authorization.authMethod,
+      expiresAt: authorization.expiresAt,
+      headers: {
+        Accept: "application/json, text/plain, */*",
+        Authorization: `Bearer ${authorization.accessToken}`,
+      },
+      persistentProfileDir: authorization.persistentProfileDir,
+      siteOrigin: new URL(baseUrl).origin,
+    };
+  }
+
+  async function ensureAuthorization({
+    credentials,
+    forceBrowserRefresh = false,
+    identity,
+    metadata,
+  }) {
+    const cached = authorizationCache.get(identity.profileId);
+    if (!forceBrowserRefresh && isAuthorizationUsable(cached, Date.now())) {
+      return cached;
+    }
+    authorizationCache.delete(identity.profileId);
+
+    const persistentProfileDir = path.join(sessionRoot, identity.profileId);
+    const authorization = await acquireTradeBeyondAuthorizationWithHeadlessBrowser({
+      baseUrl,
+      browserEngines: options.browserEngines,
+      buildVisibleBrowserLaunchOptions: options.buildVisibleBrowserLaunchOptions,
+      config,
+      createBrowserSession: options.createBrowserSession,
+      credentials,
+      fetchImpl: options.fetchImpl,
+      identity,
+      log,
+      metadata,
+      persistentProfileDir,
+    });
+    authorization.persistentProfileDir = persistentProfileDir;
+    authorizationCache.set(identity.profileId, authorization);
+    return authorization;
+  }
+
+  async function writeCurrentSessionMetadata({ authMethod, identity }) {
+    const now = Date.now();
+    return writeSessionMetadata(metadataPath, {
+      authenticatedAt: new Date(now).toISOString(),
+      expiresAt: new Date(now + ttlMs).toISOString(),
+      lastValidatedAt: new Date(now).toISOString(),
+      method: authMethod,
+      profileId: identity.profileId,
+      siteOrigin: new URL(baseUrl).origin,
+      usernameHash: identity.usernameHash,
+    });
+  }
+
+  return {
+    baseUrl,
+    getRequestAuthorization,
+    getStatus,
+    login,
+    metadataPath,
+    sessionRoot,
+    ttlMs,
+  };
+}
+
+export async function acquireTradeBeyondAuthorizationWithHeadlessBrowser(options = {}) {
+  if (typeof options.createBrowserSession !== "function") {
+    const error = new Error("当前小助手缺少 Chromium 会话工厂，无法静默登录 TradeBeyond。");
+    error.code = "TRADEBEYOND_HEADLESS_BROWSER_UNAVAILABLE";
+    error.statusCode = 503;
+    throw error;
+  }
+
+  const timeoutMs = normalizePositiveNumber(
+    options.config?.inspectionReportLoginBrowserTimeoutMs
+      ?? options.config?.navigationTimeoutMs,
+    DEFAULT_BROWSER_LOGIN_TIMEOUT_MS,
+  );
+  const browserSession = await options.createBrowserSession({
+    browserEngines: options.browserEngines,
+    buildVisibleBrowserLaunchOptions: options.buildVisibleBrowserLaunchOptions,
+    config: {
+      ...options.config,
+      browser: "chromium",
+      headless: true,
+    },
+    contextOptions: {
+      acceptDownloads: true,
+      viewport: { width: 1440, height: 1000 },
+    },
+    launchOptions: {
+      ...(options.config?.launchOptions || {}),
+      headless: true,
+    },
+    log: options.log,
+    persistentProfileDir: options.persistentProfileDir,
+    purpose: "inspection-report-tradebeyond-headless-login",
+    runContext: {
+      automationId: MODULE_ID,
+      browserMode: "local",
+      headless: true,
+      moduleId: MODULE_ID,
+    },
+  });
+
+  const context = browserSession?.context;
+  const page = browserSession?.page;
+  if (!context || !page) {
+    await browserSession?.close?.().catch(() => undefined);
+    throw new Error("静默 Chromium 会话启动失败。");
+  }
+
+  const capture = createTradeBeyondAuthorizationCapture(context, {
+    baseUrl: options.baseUrl,
+  });
+  let submittedCredentials = false;
+
+  try {
+    await page.goto(options.baseUrl, {
+      timeout: timeoutMs,
+      waitUntil: "domcontentloaded",
+    });
+    const loginResult = await driveTradeBeyondAuthorization(page, capture, {
+      baseUrl: options.baseUrl,
+      credentials: options.credentials,
+      fetchImpl: options.fetchImpl,
+      timeoutMs,
+      validationTimeoutMs: normalizePositiveNumber(
+        options.config?.inspectionReportLoginRequestTimeoutMs,
+        DEFAULT_AUTH_VALIDATION_TIMEOUT_MS,
+      ),
+    });
+    submittedCredentials = loginResult.submittedCredentials;
+    return {
+      ...loginResult.authorization,
+      authMethod: submittedCredentials ? HEADLESS_LOGIN_METHOD : HEADLESS_PROFILE_METHOD,
+    };
+  } catch (error) {
+    if (error instanceof Error) error.message = safeErrorMessage(error);
+    throw error;
+  } finally {
+    capture.dispose();
+    await browserSession.close().catch(() => undefined);
+  }
+}
+
+export function createTradeBeyondAuthorizationCapture(context, options = {}) {
+  const expectedOrigin = new URL(normalizeTradeBeyondBaseUrl(options.baseUrl)).origin;
+  const diagnostics = [];
+  let authorization = null;
+  let authorizationSequence = 0;
+  let resolveAuthorization;
+  let authorizationPromiseResolved = false;
+  const authorizationPromise = new Promise((resolve) => {
+    resolveAuthorization = resolve;
+  });
+
+  function accept(candidate) {
+    if (!candidate?.accessToken) return;
+    authorization = {
+      accessToken: candidate.accessToken,
+      authMethod: HEADLESS_PROFILE_METHOD,
+      capturedAt: new Date().toISOString(),
+      expiresAt: candidate.expiresAt || resolveJwtExpiry(candidate.accessToken, candidate.payload),
+    };
+    authorizationSequence += 1;
+    if (!authorizationPromiseResolved) {
+      authorizationPromiseResolved = true;
+      resolveAuthorization(authorization);
+    }
+  }
+
+  async function onRequest(request) {
+    try {
+      const url = new URL(request.url());
+      if (url.origin !== expectedOrigin || OAUTH_TOKEN_PATH_PATTERN.test(url.pathname)) return;
+      const headers = typeof request.allHeaders === "function"
+        ? await request.allHeaders()
+        : request.headers();
+      const match = /^Bearer\s+(.+)$/i.exec(String(headers?.authorization || ""));
+      if (!match) return;
+      accept({
+        accessToken: match[1].trim(),
+        payload: null,
+      });
+    } catch {
+      // Ignore unrelated or incomplete requests.
+    }
+  }
+
+  async function onResponse(response) {
+    try {
+      const url = new URL(response.url());
+      const isOfficialAuthorizationResponse = OAUTH_TOKEN_PATH_PATTERN.test(url.pathname)
+        || url.pathname === OFFICIAL_LOGIN_API_PATH;
+      if (url.origin !== expectedOrigin || !isOfficialAuthorizationResponse) {
+        return;
+      }
+      const payload = await response.json().catch(() => null);
+      const tokenPayload = findAccessTokenPayload(payload);
+      const status = response.status();
+      diagnostics.push({
+        hasAccessToken: Boolean(tokenPayload),
+        keys: payload && typeof payload === "object"
+          ? Object.keys(payload).slice(0, 20)
+          : [],
+        path: url.pathname,
+        status,
+      });
+      if (status < 200 || status >= 300) return;
+      const accessToken = String(
+        tokenPayload?.access_token
+          || tokenPayload?.accessToken
+          || "",
+      ).trim();
+      if (!accessToken) return;
+      accept({
+        accessToken,
+        payload: tokenPayload,
+      });
+    } catch {
+      // The API request listener remains available as the fallback.
+    }
+  }
+
+  context.on("request", onRequest);
+  context.on("response", onResponse);
+
+  return {
+    diagnostics,
+    dispose() {
+      context.off?.("request", onRequest);
+      context.off?.("response", onResponse);
+    },
+    get current() {
+      return authorization;
+    },
+    get sequence() {
+      return authorizationSequence;
+    },
+    promise: authorizationPromise,
+  };
+}
+
+async function submitTradeBeyondOfficialLogin(page, options) {
+  const usernameInput = page.locator("#username-input, input[name='username']").first();
+  const passwordInput = page.locator("#password-input, input[name='password']").first();
+  const checkUserButton = page.locator("#check-user-button").first();
+  const loginButton = page.locator("#login-button").first();
+
+  await usernameInput.waitFor({
+    state: "visible",
+    timeout: Math.min(options.timeoutMs, 15_000),
+  });
+  await usernameInput.fill(options.credentials.username);
+
+  if (await checkUserButton.isVisible().catch(() => false)) {
+    await clickTradeBeyondLoginControl(checkUserButton, "账号确认");
+  }
+
+  await waitForPasswordOrUnsupportedLogin(page, {
+    passwordInput,
+    timeoutMs: Math.min(options.timeoutMs, 20_000),
+  });
+  await passwordInput.fill(options.credentials.password);
+  await loginButton.waitFor({
+    state: "visible",
+    timeout: Math.min(options.timeoutMs, 10_000),
+  });
+  await clickTradeBeyondLoginControl(loginButton, "登录");
+}
+
+async function clickTradeBeyondLoginControl(locator, label) {
+  try {
+    await locator.click({
+      noWaitAfter: true,
+      timeout: 6_000,
+    });
+    return;
+  } catch (clickError) {
+    try {
+      await locator.evaluate((element) => {
+        element.click();
+      });
+      return;
+    } catch (domClickError) {
+      const error = new Error(
+        `TradeBeyond ${label}按钮点击失败：${String(domClickError?.message || clickError?.message || "页面控件不可用")}`,
+      );
+      error.cause = domClickError || clickError;
+      throw error;
+    }
+  }
+}
+
+async function waitForPasswordOrUnsupportedLogin(page, options) {
+  const deadline = Date.now() + options.timeoutMs;
+  while (Date.now() < deadline) {
+    if (await options.passwordInput.isVisible().catch(() => false)) return;
+    if (await isMfaPromptVisible(page)) throw createUnsupportedMfaError();
+    if (!isTradeBeyondLoginUrl(page.url())) {
+      throw createUnsupportedSsoError(page.url());
+    }
+    const loginError = await readVisibleLoginError(page);
+    if (loginError) throw createLoginRejectedError(loginError);
+    await page.waitForTimeout(200);
+  }
+  throw createLoginRejectedError("账号检查没有进入密码输入步骤。");
+}
+
+async function driveTradeBeyondAuthorization(page, capture, options) {
+  const startedAt = Date.now();
+  const deadline = startedAt + options.timeoutMs;
+  let reloadedAuthenticatedPage = false;
+  let submittedCredentials = false;
+  let validatedAuthorizationSequence = 0;
+  let latestValidationError = null;
+
+  while (Date.now() < deadline) {
+    const pageUrl = page.url();
+    if (
+      capture.current
+      && capture.sequence > validatedAuthorizationSequence
+    ) {
+      const candidate = capture.current;
+      validatedAuthorizationSequence = capture.sequence;
+      if (isAuthorizationUsable(candidate, Date.now())) {
+        try {
+          await validateTradeBeyondAuthorization(candidate, {
+            baseUrl: options.baseUrl,
+            fetchImpl: options.fetchImpl,
+            timeoutMs: options.validationTimeoutMs,
+          });
+          return {
+            authorization: candidate,
+            submittedCredentials,
+          };
+        } catch (error) {
+          latestValidationError = error;
+          if (
+            error?.code !== "TRADEBEYOND_AUTH_VALIDATION_FAILED"
+            || error?.statusCode !== 401
+          ) {
+            throw error;
+          }
+        }
+      }
+    }
+
+    if (await isMfaPromptVisible(page)) throw createUnsupportedMfaError();
+    if (isTradeBeyondLoginUrl(pageUrl)) {
+      if (!submittedCredentials) {
+        assertCredentials(options.credentials);
+        await submitTradeBeyondOfficialLogin(page, {
+          credentials: options.credentials,
+          timeoutMs: Math.max(1, deadline - Date.now()),
+        });
+        submittedCredentials = true;
+        continue;
+      }
+      const loginError = await readVisibleLoginError(page);
+      if (loginError) throw createLoginRejectedError(loginError);
+    } else if (!isTradeBeyondOrigin(pageUrl, options.baseUrl)) {
+      throw createUnsupportedSsoError(pageUrl);
+    }
+
+    if (
+      !capture.current
+      && !reloadedAuthenticatedPage
+      && isFinalTradeBeyondAuthenticatedUrl(pageUrl)
+      && Date.now() - startedAt >= 15_000
+    ) {
+      reloadedAuthenticatedPage = true;
+      await page.reload({
+        timeout: Math.min(Math.max(1, deadline - Date.now()), 30_000),
+        waitUntil: "domcontentloaded",
+      }).catch(() => undefined);
+    }
+    await page.waitForTimeout(200);
+  }
+
+  if (isTradeBeyondLoginUrl(page.url())) {
+    const loginError = await readVisibleLoginError(page);
+    throw createLoginRejectedError(
+      loginError || "官方登录页未完成账号密码登录。",
+    );
+  }
+  if (latestValidationError) throw latestValidationError;
+
+  const error = new Error(
+    "TradeBeyond 已进入系统页面，但小助手未捕获到可用的用户会话，请重试登录。",
+  );
+  error.code = "TRADEBEYOND_HEADLESS_AUTH_CAPTURE_TIMEOUT";
+  error.statusCode = 504;
+  throw error;
+}
+
+function findAccessTokenPayload(value, depth = 0) {
+  if (!value || typeof value !== "object" || depth > 4) return null;
+  if (
+    typeof value.access_token === "string"
+    || typeof value.accessToken === "string"
+  ) {
+    return value;
+  }
+  const preferredKeys = [
+    "data",
+    "result",
+    "payload",
+    "userInfo",
+    "user_info",
+    "authentication",
+    "authorization",
+  ];
+  for (const key of preferredKeys) {
+    const nested = findAccessTokenPayload(value[key], depth + 1);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+async function validateTradeBeyondAuthorization(authorization, options) {
+  const fetchImpl = options.fetchImpl || globalThis.fetch;
+  if (typeof fetchImpl !== "function") {
+    throw new Error("当前小助手缺少 HTTP 请求能力，无法验证 TradeBeyond 会话。");
+  }
+  const url = new URL("/api/inspectReport/view/inspectReportView", options.baseUrl);
+  url.searchParams.set("isResponsibleByMe", "false");
+  url.searchParams.set("showFavoriteState", "true");
+  url.searchParams.set("page", "1");
+  url.searchParams.set("pageSize", "1");
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs);
+  let response;
+  try {
+    response = await fetchImpl(url, {
+      headers: {
+        Accept: "application/json, text/plain, */*",
+        Authorization: `Bearer ${authorization.accessToken}`,
+      },
+      redirect: "manual",
+      signal: controller.signal,
+    });
+  } catch (error) {
+    if (error?.name === "AbortError") {
+      const timeoutError = new Error("TradeBeyond 会话验证超时。");
+      timeoutError.code = "TRADEBEYOND_AUTH_VALIDATION_TIMEOUT";
+      timeoutError.statusCode = 504;
+      throw timeoutError;
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (!response.ok) {
+    const error = new Error(`TradeBeyond 用户会话验证失败：HTTP ${response.status}。`);
+    error.code = "TRADEBEYOND_AUTH_VALIDATION_FAILED";
+    error.statusCode = response.status === 401 || response.status === 403 ? 401 : 502;
+    throw error;
+  }
+}
+
+export function isFinalTradeBeyondAuthenticatedUrl(value) {
+  try {
+    const url = new URL(String(value || ""));
+    if (url.origin !== TRADEBEYOND_ORIGIN) return false;
+    if (LOGIN_PAGE_PATTERN.test(url.pathname)) return false;
+    if (/^\/redirect\/?$/i.test(url.pathname)) return false;
+    if (url.pathname === "/") return true;
+    return /^\/(?:home|listing|document|document-review)(?:[/?#]|$)/i.test(
+      `${url.pathname}${url.search}${url.hash}`,
+    );
+  } catch {
+    return false;
+  }
+}
+
+function resolveSessionIdentity(credentials, metadata) {
+  const normalizedUsername = normalizeUsername(credentials.username);
+  if (normalizedUsername) {
+    const usernameHash = hashUsername(normalizedUsername);
+    return {
+      profileId: `profile-${usernameHash.slice(0, 24)}`,
+      usernameHash,
+    };
+  }
+  if (
+    isCurrentSessionMetadata(metadata)
+    && /^profile-[a-f0-9]{24}$/.test(String(metadata.profileId || ""))
+    && /^[a-f0-9]{64}$/.test(String(metadata.usernameHash || ""))
+  ) {
+    return {
+      profileId: metadata.profileId,
+      usernameHash: metadata.usernameHash,
+    };
+  }
+  const error = new Error("请先选择账号并登录 TradeBeyond。");
+  error.code = "TRADEBEYOND_CREDENTIALS_REQUIRED";
+  error.statusCode = 400;
+  throw error;
+}
+
+function hashUsername(value) {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+function normalizeUsername(value) {
+  return String(value || "").trim().toLowerCase();
+}
+
+function isAuthorizationUsable(authorization, now) {
+  if (!authorization?.accessToken) return false;
+  const expiresAtMs = Date.parse(String(authorization.expiresAt || ""));
+  return Number.isFinite(expiresAtMs) && expiresAtMs > now + TOKEN_EXPIRY_SKEW_MS;
+}
+
+function resolveJwtExpiry(accessToken, payload) {
+  try {
+    const encodedPayload = String(accessToken).split(".")[1] || "";
+    const normalized = encodedPayload.replace(/-/g, "+").replace(/_/g, "/");
+    const decoded = JSON.parse(Buffer.from(normalized, "base64").toString("utf8"));
+    const expiresAt = Number(decoded?.exp) * 1000;
+    if (Number.isFinite(expiresAt)) {
+      return new Date(expiresAt).toISOString();
+    }
+  } catch {
+    // Fall through to expires_in or the conservative short cache duration.
+  }
+  const expiresInSeconds = Number(payload?.expires_in);
+  const fallbackMs = Number.isFinite(expiresInSeconds) && expiresInSeconds > 0
+    ? expiresInSeconds * 1000
+    : DEFAULT_CAPTURED_TOKEN_TTL_MS;
+  return new Date(Date.now() + fallbackMs).toISOString();
+}
+
+function isTradeBeyondLoginUrl(value) {
+  try {
+    const url = new URL(String(value || ""));
+    return url.origin === TRADEBEYOND_ORIGIN && LOGIN_PAGE_PATTERN.test(url.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function isTradeBeyondOrigin(value, baseUrl) {
+  try {
+    return new URL(String(value || "")).origin === new URL(baseUrl).origin;
+  } catch {
+    return false;
+  }
+}
+
+async function isMfaPromptVisible(page) {
+  return page.locator("#facode-input, input[name='facode']").first()
+    .isVisible()
+    .catch(() => false);
+}
+
+async function readVisibleLoginError(page) {
+  const locator = page.locator(
+    "#form-error:not(.hidden):visible, .alert-danger:visible, .error:visible, .errors:visible, [role='alert']:visible",
+  ).first();
+  if (!await locator.isVisible().catch(() => false)) return "";
+  return String(await locator.innerText().catch(() => "")).replace(/\s+/g, " ").trim();
+}
+
+function createUnsupportedMfaError() {
+  const error = new Error(
+    "TradeBeyond 当前账号要求验证码或 MFA，静默浏览器无法进行人工验证。",
+  );
+  error.code = "TRADEBEYOND_MFA_REQUIRED";
+  error.statusCode = 409;
+  return error;
+}
+
+function createUnsupportedSsoError(url) {
+  const error = new Error(
+    `TradeBeyond 当前账号进入了外部 SSO 登录，静默账号密码登录不适用。当前地址：${redactUrl(url)}`,
+  );
+  error.code = "TRADEBEYOND_SSO_REQUIRED";
+  error.statusCode = 409;
+  return error;
+}
+
+function createLoginRejectedError(detail) {
+  const suffix = String(detail || "").trim();
+  const error = new Error(
+    suffix
+      ? `TradeBeyond 登录失败，请检查账号或密码。${suffix}`
+      : "TradeBeyond 登录失败，请检查账号或密码。",
+  );
+  error.code = "TRADEBEYOND_LOGIN_REJECTED";
+  error.statusCode = 401;
+  return error;
+}
+
+async function readSessionMetadata(metadataPath) {
+  try {
+    const payload = JSON.parse(await readFile(metadataPath, "utf8"));
+    return payload && typeof payload === "object" ? payload : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeSessionMetadata(metadataPath, metadata) {
+  await mkdir(path.dirname(metadataPath), { recursive: true });
+  const safeMetadata = {
+    version: SESSION_METADATA_VERSION,
+    authenticatedAt: String(metadata.authenticatedAt || ""),
+    expiresAt: String(metadata.expiresAt || ""),
+    lastValidatedAt: String(metadata.lastValidatedAt || ""),
+    method: String(metadata.method || ""),
+    profileId: String(metadata.profileId || ""),
+    siteOrigin: String(metadata.siteOrigin || ""),
+    usernameHash: String(metadata.usernameHash || ""),
+  };
+  const temporaryPath = `${metadataPath}.${process.pid}.${Date.now()}.tmp`;
+  await writeFile(temporaryPath, `${JSON.stringify(safeMetadata, null, 2)}\n`, "utf8");
+  await rename(temporaryPath, metadataPath);
+  return safeMetadata;
+}
+
+function isCurrentSessionMetadata(metadata) {
+  return metadata?.version === SESSION_METADATA_VERSION
+    && SUPPORTED_SESSION_METHODS.has(String(metadata?.method || ""));
+}
+
+function buildPublicSessionStatus(metadata, options) {
+  const current = isCurrentSessionMetadata(metadata);
+  const authenticatedAtMs = Date.parse(String(metadata?.authenticatedAt || ""));
+  const expiresAtMs = Date.parse(String(metadata?.expiresAt || ""));
+  const fresh = current
+    && Number.isFinite(authenticatedAtMs)
+    && options.now - authenticatedAtMs >= 0
+    && options.now - authenticatedAtMs < options.ttlMs
+    && (!Number.isFinite(expiresAtMs) || expiresAtMs > options.now);
+  return {
+    authenticatedAt: current && Number.isFinite(authenticatedAtMs)
+      ? new Date(authenticatedAtMs).toISOString()
+      : "",
+    available: current,
+    browserVisible: false,
+    expiresAt: current && Number.isFinite(expiresAtMs)
+      ? new Date(expiresAtMs).toISOString()
+      : "",
+    fresh,
+    headlessBrowserLoginConfigured: true,
+    lastValidatedAt: current ? String(metadata?.lastValidatedAt || "") : "",
+    method: current ? String(metadata?.method || "") : "",
+    moduleId: MODULE_ID,
+    requestLoginConfigured: true,
+    scope: "shared-on-this-executor",
+    siteOrigin: new URL(options.baseUrl).origin,
+    ttlHours: Math.round(options.ttlMs / 3_600_000),
+  };
+}
+
+function buildLoginResult(metadata, options) {
+  return {
+    ...buildPublicSessionStatus(metadata, {
+      baseUrl: options.baseUrl,
+      now: Date.now(),
+      ttlMs: options.ttlMs,
+    }),
+    authMethod: options.method,
+    message: options.reused
+      ? "TradeBeyond 静默登录会话仍然有效，已直接复用。"
+      : "TradeBeyond 静默登录成功。",
+    ok: true,
+    reused: Boolean(options.reused),
+  };
+}
+
+function normalizeCredentials(value) {
+  return {
+    password: String(value?.password || ""),
+    username: String(value?.username || "").trim(),
+  };
+}
+
+function assertCredentials(credentials) {
+  if (!credentials?.username || !credentials?.password) {
+    const error = new Error("TradeBeyond 登录会话已失效，请重新选择账号并登录。");
+    error.code = "TRADEBEYOND_CREDENTIALS_REQUIRED";
+    error.statusCode = 400;
+    throw error;
+  }
+}
+
+function normalizeTradeBeyondBaseUrl(value) {
+  try {
+    const url = new URL(String(value || TRADEBEYOND_ORIGIN));
+    if (url.protocol !== "https:" || url.origin !== TRADEBEYOND_ORIGIN) {
+      throw new Error("TradeBeyond origin mismatch");
+    }
+    return `${url.origin}/`;
+  } catch {
+    return `${TRADEBEYOND_ORIGIN}/`;
+  }
+}
+
+function normalizePositiveNumber(value, fallback) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function redactUrl(value) {
+  return String(value || "")
+    .replace(/([?&]ticket=)[^&\s"'`)]+/gi, "$1<redacted>");
+}
+
+function safeErrorMessage(error) {
+  return redactUrl(error instanceof Error ? error.message : error)
+    .replace(/(Authorization:\s*Basic\s+)[A-Za-z0-9+/=._-]+/gi, "$1<redacted>")
+    .replace(/(Authorization:\s*Bearer\s+)[A-Za-z0-9+/=._-]+/gi, "$1<redacted>")
+    .replace(/(["']?(?:access_token|refresh_token)["']?\s*[:=]\s*["'])[^"']+/gi, "$1<redacted>");
+}

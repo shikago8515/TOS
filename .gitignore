@@ -38,6 +38,7 @@ tms-backend/it_invoice_pdf_reorder/runtime/jobs/
 .local-launcher-data/
 .tmp-automation-status/
 playwright-user-data/
+browser-sessions/
 backend-data/
 browser-plugin-profiles/
 *.stdout.json
@@ -69,3 +70,11 @@ Thumbs.db
 .coverage
 coverage/
 *.log
+outputs/
+tmp/
+backups/
+.codex-tmp/
+.tmp-btp-media/
+.remote-audit/
+.local-helper-test/
+.local-launcher-test/

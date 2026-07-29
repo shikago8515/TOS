@@ -12,6 +12,7 @@ import {
   runWithTcInvAdjustmentCatalogLock,
   runConcurrentTcInvInvoiceQueue,
   takeNextTcInvInvoiceWorkItem,
+  waitForPreviewApproveAction,
 } from "./workflow.mjs";
 
 test("requires every requested XO charge type to be selected and read back before Preview", () => {
@@ -81,12 +82,13 @@ test("serializes XO Reason Catalog selection across concurrent invoice workers",
 });
 
 function createLocator(visible, element = {}) {
+  const readVisible = () => (typeof visible === "function" ? visible() : visible);
   return {
     first() {
       return this;
     },
     async isVisible() {
-      return visible;
+      return readVisible();
     },
     async evaluate() {
       return element;
@@ -136,6 +138,23 @@ test("records approve only when the real page action is visible", async () => {
     visible: false,
     source: "approve-action-read-failed",
   });
+});
+
+test("waits for the Preview page to expose Approve after PDF download", async () => {
+  let visibilityChecks = 0;
+  const page = createPage(() => {
+    visibilityChecks += 1;
+    return visibilityChecks >= 3;
+  });
+
+  const result = await waitForPreviewApproveAction(page, {
+    timeoutMs: 100,
+    pollIntervalMs: 20,
+  });
+
+  assert.equal(result.becameApprove, true);
+  assert.equal(result.visible, true);
+  assert.ok(visibilityChecks >= 3);
 });
 
 test("detects the Infor Nexus Cloudflare 502 page as a transient invoice failure", async () => {
@@ -235,7 +254,7 @@ test("stops requeueing after the configured transient retry limit", () => {
   assert.equal(queue.length, 0);
 });
 
-test("processes independent invoices with at most six concurrent browser pages", async () => {
+test("processes independent invoices with at most three concurrent browser pages", async () => {
   const invoiceNumbers = Array.from({ length: 12 }, (_, index) => `INV-${index + 1}`);
   const queue = createTcInvInvoiceWorkQueue(invoiceNumbers);
   const processedInvoiceResults = [];
@@ -291,7 +310,7 @@ test("processes independent invoices with at most six concurrent browser pages",
       };
     },
     retryPolicy: {
-      concurrency: 6,
+      concurrency: 3,
       maxRetries: 2,
       baseDelayMs: 0,
       maxDelayMs: 0,
@@ -304,18 +323,18 @@ test("processes independent invoices with at most six concurrent browser pages",
     },
   });
 
-  assert.equal(result.concurrency, 6);
-  assert.equal(createdPageCount, 5);
-  assert.equal(maxActiveCount, 6);
+  assert.equal(result.concurrency, 3);
+  assert.equal(createdPageCount, 2);
+  assert.equal(maxActiveCount, 3);
   assert.equal(processedInvoiceResults.length, 12);
   assert.equal(new Set(processedInvoiceResults.map((item) => item.invoiceNumber)).size, 12);
   assert.deepEqual(processedInvoiceResults.map((item) => item.invoiceNumber), invoiceNumbers);
   assert.equal(queue.length, 0);
 });
 
-test("uses six invoice workers by default and never exceeds six", () => {
-  assert.equal(resolveTcInvTransientRetryPolicy({}).concurrency, 6);
-  assert.equal(resolveTcInvTransientRetryPolicy({ tcInvConcurrency: 99 }).concurrency, 6);
+test("uses three invoice workers by default and never exceeds three", () => {
+  assert.equal(resolveTcInvTransientRetryPolicy({}).concurrency, 3);
+  assert.equal(resolveTcInvTransientRetryPolicy({ tcInvConcurrency: 99 }).concurrency, 3);
   assert.equal(resolveTcInvTransientRetryPolicy({ tcInvConcurrency: 3 }).concurrency, 3);
 });
 

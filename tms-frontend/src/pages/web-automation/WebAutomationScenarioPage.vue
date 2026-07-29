@@ -20,7 +20,6 @@
       <!-- ═══ HERO HEADER ═══ -->
       <header class="sa-hd">
         <div class="sa-hd__left">
-          <button class="sa-back-btn" @click="goBack"><AppIcon name="arrow-left" /></button>
           <div class="sa-hd__icon"><AppIcon :name="heroIcon" /></div>
           <div class="sa-hd__text">
             <h1>{{ text(entry.title) }}</h1>
@@ -378,51 +377,6 @@
             @retry-failed="retryFailedBatch"
           />
 
-          <!-- Steps -->
-          <div class="sa-dock-card sa-dock-card--flex">
-            <div class="sa-dock__hd">
-              <AppIcon name="workflow" class="sa-dock__hd-icon" />
-              <span>{{ text('操作流程') }}</span>
-            </div>
-            <div class="sa-dock__bd sa-steps">
-              <template v-if="isShippingScenario">
-                <div v-for="(s, i) in shippingSteps" :key="i" class="sa-step">
-                  <b class="sa-step__n">{{ i + 1 }}</b>
-                  <div class="sa-step__text">
-                    <em>{{ text(s.title) }}</em>
-                    <small>{{ text(s.desc) }}</small>
-                  </div>
-                </div>
-              </template>
-              <template v-else-if="isInfornexusAutoAddScenario">
-                <div v-for="(s, i) in infornexusAutoAddSteps" :key="i" class="sa-step">
-                  <b class="sa-step__n">{{ i + 1 }}</b>
-                  <div class="sa-step__text">
-                    <em>{{ text(s.title) }}</em>
-                    <small>{{ text(s.desc) }}</small>
-                  </div>
-                </div>
-              </template>
-              <template v-else-if="isTicketOwnerStatisticsScenario">
-                <div v-for="(s, i) in ticketOwnerStatisticsSteps" :key="i" class="sa-step">
-                  <b class="sa-step__n">{{ i + 1 }}</b>
-                  <div class="sa-step__text">
-                    <em>{{ text(s.title) }}</em>
-                    <small>{{ text(s.desc) }}</small>
-                  </div>
-                </div>
-              </template>
-              <template v-else>
-                <div v-for="(s, i) in defaultSteps" :key="i" class="sa-step">
-                  <b class="sa-step__n">{{ i + 1 }}</b>
-                  <div class="sa-step__text">
-                    <em>{{ text(s.title) }}</em>
-                    <small>{{ text(s.desc) }}</small>
-                  </div>
-                </div>
-              </template>
-            </div>
-          </div>
         </aside>
       </div>
     </template>
@@ -517,11 +471,6 @@ let activeRunStateTimer: number | null = null
 type SAL = { resultExcelUrl: string; resultJsonUrl?: string; failedPoExcelUrl?: string; failedPoJsonUrl?: string; failedRowCount: number; resultFileName?: string; failedFileName?: string }
 const shippingArtifactLinks = ref<SAL | null>(null)
 const autoDownloadedArtifactKey = ref('')
-
-const shippingSteps = [{ title: '输入账号密码', desc: '使用 Infor Nexus 登录账号密码。' },{ title: '启动本地执行器', desc: '网页端和 EXE 同套启动器。' },{ title: '打开 Shipment Scan', desc: '进入 Applications > Print-Scan-Ship > Shipment Scan。' },{ title: '上传 Excel 执行', desc: '上传万代 PO No Excel 执行批量录入。' }]
-const infornexusAutoAddSteps = [{ title: '上传 Excel 文件', desc: '读取第二列 10 位 ID。' },{ title: '启动执行器', desc: '启动可见浏览器登录 Infor Nexus。' },{ title: '自动搜索添加', desc: '按 Excel 顺序逐个搜索、勾选并添加。' },{ title: '查看结果', desc: '完成数量和失败明细在下方返回。' }]
-const ticketOwnerStatisticsSteps = [{ title: '启动执行器', desc: '使用可见浏览器登录 Microsoft / SAP BTP。' },{ title: '打开 Task Center', desc: '筛选除 Initiate Cancellation Request 外的 Task Type。' },{ title: '采集 A/B/C/D', desc: 'Claim 后 Open in App，按四类规则提取字段。' },{ title: '下载 Excel', desc: '生成 Ticket ownership.xlsx。' }]
-const defaultSteps = [{ title: '上传 Excel 文件', desc: '选择 .xlsx 或 .xls 文件。' },{ title: '本地直连执行', desc: 'Excel 直发本机执行器。' },{ title: '查看结果', desc: '在下方状态区查看执行结果。' }]
 
 const entry = computed(() => getWebAutomationEntry(String(route.params.scenarioId || '')))
 const isShippingScenario = computed(() => entry.value?.id === 'shipping-automation')

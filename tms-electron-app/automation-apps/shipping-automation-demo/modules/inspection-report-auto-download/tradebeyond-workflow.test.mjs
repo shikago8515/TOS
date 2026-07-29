@@ -1,0 +1,239 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import {
+  buildTradeBeyondInspectionReportListUrl,
+  buildTradeBeyondInspectionReportQueryUrl,
+  extractTradeBeyondInspectionReportRecords,
+  installTradeBeyondBearerRoute,
+  isTradeBeyondWorkflowInterruption,
+  parseTradeBeyondJsonText,
+  resolveInspectionReportDownloadConcurrency,
+} from "./tradebeyond-workflow.mjs";
+import {
+  formatInspectionReportRunFolderName,
+  prepareInspectionReportRunDownloadDirectory,
+} from "./download-directory.mjs";
+import {
+  normalizeManualPoNumbers,
+  validateInspectionReportWorkbookPayload,
+} from "./workbook.mjs";
+
+assert.equal(resolveInspectionReportDownloadConcurrency({}), 6);
+assert.equal(resolveInspectionReportDownloadConcurrency({ downloadConcurrency: 1 }), 1);
+assert.equal(resolveInspectionReportDownloadConcurrency({ downloadConcurrency: 4.9 }), 4);
+assert.equal(resolveInspectionReportDownloadConcurrency({ downloadConcurrency: 99 }), 6);
+assert.equal(resolveInspectionReportDownloadConcurrency({ downloadConcurrency: "invalid" }), 6);
+assert.equal(
+  isTradeBeyondWorkflowInterruption(new Error("Target page, context or browser has been closed")),
+  true,
+);
+assert.equal(isTradeBeyondWorkflowInterruption(new Error("Session Expired")), true);
+assert.equal(isTradeBeyondWorkflowInterruption(new Error("report not found")), false);
+
+const queryUrl = new URL(buildTradeBeyondInspectionReportQueryUrl("0902769037"));
+assert.equal(queryUrl.origin, "https://adidas.tradebeyond.com");
+assert.equal(queryUrl.pathname, "/api/inspectReport/view/inspectReportView");
+assert.equal(queryUrl.searchParams.get("cbxql"), "CF_InspectReport_custAggregate8~0902769037");
+assert.equal(queryUrl.searchParams.get("pageSize"), "50");
+const listUrl = new URL(buildTradeBeyondInspectionReportListUrl({ pageSize: 100 }));
+assert.equal(listUrl.pathname, "/api/inspectReport/view/inspectReportView");
+assert.equal(listUrl.searchParams.get("cbxql"), null);
+assert.equal(listUrl.searchParams.get("pageSize"), "100");
+
+assert.deepEqual(
+  parseTradeBeyondJsonText(
+    "\uFEFF{\"records\":[{\"inspectReportNo\":\"QCR2607-401900\"}]}",
+    "text/plain;charset=UTF-8",
+  ),
+  { records: [{ inspectReportNo: "QCR2607-401900" }] },
+);
+assert.throws(
+  () => parseTradeBeyondJsonText("<html>not json</html>", "text/plain"),
+  /未返回 JSON/,
+);
+
+let registeredRoutePattern = "";
+let registeredRouteHandler = null;
+await installTradeBeyondBearerRoute({
+  route: async (pattern, handler) => {
+    registeredRoutePattern = pattern;
+    registeredRouteHandler = handler;
+  },
+}, {
+  authorization: {
+    headers: {
+      Authorization: "Bearer request-login-token",
+    },
+  },
+  baseUrl: "https://adidas.tradebeyond.com",
+});
+assert.equal(registeredRoutePattern, "https://adidas.tradebeyond.com/**");
+let continuedHeaders = null;
+await registeredRouteHandler({
+  continue: async ({ headers }) => {
+    continuedHeaders = headers;
+  },
+  request: () => ({
+    allHeaders: async () => ({ accept: "text/html" }),
+  }),
+});
+assert.equal(continuedHeaders.Authorization, "Bearer request-login-token");
+assert.equal(continuedHeaders.accept, "text/html");
+
+assert.deepEqual(
+  extractTradeBeyondInspectionReportRecords({
+    content: [
+      { inspectReportNo: "QCR2607-401811", version: 2 },
+      { href: "/document/quality/inspectReport/QCR2607-401807/3" },
+      { inspectReportNo: "QCR2607-401811", version: 2 },
+    ],
+  }),
+  [
+    { reportNo: "QCR2607-401811", version: 2 },
+    { reportNo: "QCR2607-401807", version: 3 },
+  ],
+);
+
+assert.deepEqual(
+  extractTradeBeyondInspectionReportRecords({
+    columns: [
+      { id: "inspectReportNo" },
+      { id: "version" },
+      { id: "CF_InspectReport_custAggregate8" },
+      { id: "reportDate" },
+    ],
+    records: [
+      ["QCR2607-401900", 2, "0902769037, 0902768928", "07/28/2026"],
+    ],
+  }),
+  [{
+    reportNo: "QCR2607-401900",
+    version: 2,
+    poNumbers: ["0902769037", "0902768928"],
+    reportDate: "2026-07-28",
+  }],
+);
+
+assert.equal(
+  formatInspectionReportRunFolderName(new Date("2026-07-28T02:00:00.000Z")),
+  "2026-07-28-report",
+);
+
+const tempRoot = await mkdtemp(path.join(os.tmpdir(), "tos-tradebeyond-workflow-"));
+try {
+  const first = await prepareInspectionReportRunDownloadDirectory(tempRoot, {
+    folderBaseName: "2026-07-28-report",
+  });
+  const second = await prepareInspectionReportRunDownloadDirectory(tempRoot, {
+    folderBaseName: "2026-07-28-report",
+  });
+  assert.equal(first.downloadFolderName, "2026-07-28-report");
+  assert.equal(second.downloadFolderName, "2026-07-28-report-1");
+} finally {
+  await rm(tempRoot, { recursive: true, force: true });
+}
+
+const workbook = validateInspectionReportWorkbookPayload({
+  fileBase64: Buffer.from("fake workbook").toString("base64"),
+  fileName: "po-list.xlsx",
+}, {
+  normalizeUploadFileName: (body) => body.fileName,
+  xlsx: {
+    read: () => ({
+      SheetNames: ["PO"],
+      Sheets: { PO: {} },
+    }),
+    utils: {
+      sheet_to_json: () => [
+        { "PO Number": "0902769037" },
+        { "PO Number": "0902768928, 0902599923" },
+        { "PO Number": "0902769037" },
+      ],
+    },
+  },
+});
+assert.deepEqual(workbook.poNumbers, ["0902769037", "0902768928", "0902599923"]);
+assert.deepEqual(
+  workbook.groups.map((group) => ({ no: group.no, poNumbers: group.poNumbers })),
+  [
+    { no: "0902769037", poNumbers: ["0902769037"] },
+    { no: "0902768928", poNumbers: ["0902768928"] },
+    { no: "0902599923", poNumbers: ["0902599923"] },
+  ],
+);
+
+assert.deepEqual(
+  normalizeManualPoNumbers("0902769037\n0902768928, 0902769037；0902599923"),
+  ["0902769037", "0902768928", "0902599923"],
+);
+
+const manualOnly = validateInspectionReportWorkbookPayload({
+  poNumbers: ["0902769037", "0902768928", "0902769037"],
+}, {
+  normalizeUploadFileName: (body) => body.fileName || "",
+  xlsx: {},
+});
+assert.equal(manualOnly.inputFileName, "manual-po-list.json");
+assert.deepEqual(manualOnly.poNumbers, ["0902769037", "0902768928"]);
+assert.deepEqual(manualOnly.groups.map((group) => group.no), ["0902769037", "0902768928"]);
+
+assert.throws(
+  () => validateInspectionReportWorkbookPayload({
+    inputSourceMode: "manual-po",
+    fileBase64: Buffer.from("hidden workbook").toString("base64"),
+    fileName: "hidden.xlsx",
+    poNumbers: ["0902769037"],
+  }, {
+    normalizeUploadFileName: (body) => body.fileName || "",
+    xlsx: {},
+  }),
+  (error) => error?.statusCode === 400 && /Excel/.test(error.message),
+);
+
+assert.throws(
+  () => validateInspectionReportWorkbookPayload({
+    inputSourceMode: "excel",
+    fileBase64: Buffer.from("hidden workbook").toString("base64"),
+    fileName: "po-list.xlsx",
+    poNumbers: ["0902769037"],
+  }, {
+    normalizeUploadFileName: (body) => body.fileName || "",
+    xlsx: {},
+  }),
+  (error) => error?.statusCode === 400 && /Excel/.test(error.message),
+);
+
+const reportDateOnly = validateInspectionReportWorkbookPayload({
+  inputSourceMode: "report-date",
+  reportDateFrom: "2026-07-24",
+  reportDateTo: "2026-07-28",
+}, {
+  normalizeUploadFileName: () => "",
+  xlsx: {},
+});
+assert.equal(reportDateOnly.inputSourceMode, "report-date");
+assert.equal(reportDateOnly.reportDateFrom, "2026-07-24");
+assert.equal(reportDateOnly.reportDateTo, "2026-07-28");
+assert.deepEqual(reportDateOnly.groups, []);
+
+const workflowSource = await readFile(new URL("./tradebeyond-workflow.mjs", import.meta.url), "utf8");
+assert.doesNotMatch(workflowSource, /headless:\s*false/);
+assert.match(workflowSource, /launchOptions:\s*\{\s*headless:\s*true\s*\}/);
+assert.match(workflowSource, /Report Date/);
+assert.doesNotMatch(workflowSource, /forceBrowserFallback|openHiddenBrowserRequestFallback/);
+assert.doesNotMatch(workflowSource, /\.screenshot\s*\(/);
+assert.match(workflowSource, /installTradeBeyondBearerRoute/);
+assert.ok(
+  workflowSource.indexOf("await Promise.all(Array.from({ length: workerCount }, () => runWorker()))")
+    < workflowSource.indexOf("await renderPreparedInspectionReportGroups"),
+  "all request workers must finish before the hidden Preview Report renderer starts",
+);
+assert.ok(
+  workflowSource.indexOf("delete groupResult.pendingReports;")
+    < workflowSource.indexOf("await options.onGroupFinished?.(groupResult);"),
+  "each PO must be finalized before its durable checkpoint callback runs",
+);
+
+console.log("inspection-report-auto-download TradeBeyond workflow tests passed");

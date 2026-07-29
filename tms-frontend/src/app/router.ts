@@ -7,6 +7,7 @@ import AdidasMaterialsPage from '../pages/adidas-materials/AdidasMaterialsPage.v
 import AutomationRunsPage from '../pages/automation-runs/AutomationRunsPage.vue'
 import AutomationTemplatesPage from '../pages/automation-templates/AutomationTemplatesPage.vue'
 import DraftPackingComparePage from '../pages/draft-packing-compare/DraftPackingComparePage.vue'
+import DownloadCenterPage from '../pages/download-center/DownloadCenterPage.vue'
 import EricPage from '../pages/eric/EricPage.vue'
 import ExcelTemplateMapperTestPage from '../pages/excel-template-mapper-test/ExcelTemplateMapperTestPage.vue'
 import HomePage from '../pages/home/HomePage.vue'
@@ -26,6 +27,7 @@ import JesscaPage from '../pages/jessca/JesscaPage.vue'
 import SampleAutomationPage from '../pages/sample-automation/SampleAutomationPage.vue'
 import JesscaTcInvTemplatePage from '../pages/jessca-tc-inv-template/JesscaTcInvTemplatePage.vue'
 import PackingListAutoDownloadPage from '../pages/packing-list-auto-download/PackingListAutoDownloadPage.vue'
+import InspectionReportAutoDownloadPage from '../pages/inspection-report-auto-download/PackingListAutoDownloadPage.vue'
 import PackingListDispatchAutomationPage from '../pages/packing-list-dispatch-automation/PackingListAutoDownloadPage.vue'
 import RoutePlaceholder from '../pages/RoutePlaceholder.vue'
 import ReleaseUpdatesPage from '../pages/release-updates/ReleaseUpdatesPage.vue'
@@ -129,6 +131,10 @@ const routeComponents: Partial<Record<string, Component>> = {
   'web-automation-scenario-packing-list-auto-download': bindRouteComponentName(
     'web-automation-scenario-packing-list-auto-download',
     PackingListAutoDownloadPage,
+  ),
+  'web-automation-scenario-inspection-report-auto-download': bindRouteComponentName(
+    'web-automation-scenario-inspection-report-auto-download',
+    InspectionReportAutoDownloadPage,
   ),
   'web-automation-scenario-packing-list-dispatch-automation': bindRouteComponentName(
     'web-automation-scenario-packing-list-dispatch-automation',
@@ -247,6 +253,14 @@ const scenarioRoutes: RouteRecordRaw[] = [
     },
   },
   {
+    path: '/web-automation/scenarios/inspection-report-auto-download',
+    name: 'web-automation-scenario-inspection-report-auto-download',
+    component: InspectionReportAutoDownloadPage,
+    meta: {
+      title: '验货报告下载',
+    },
+  },
+  {
     path: '/web-automation/scenarios/packing-list-dispatch-automation',
     name: 'web-automation-scenario-packing-list-dispatch-automation',
     component: PackingListDispatchAutomationPage,
@@ -273,6 +287,14 @@ const scenarioRoutes: RouteRecordRaw[] = [
 ]
 
 const utilityRoutes: RouteRecordRaw[] = [
+  {
+    path: '/download-center',
+    name: 'download-center',
+    component: DownloadCenterPage,
+    meta: {
+      title: '下载中心',
+    },
+  },
   {
     path: '/release-updates',
     name: 'release-updates',

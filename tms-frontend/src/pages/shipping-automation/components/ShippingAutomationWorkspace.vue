@@ -20,7 +20,6 @@
       <!-- ═══ HERO HEADER ═══ -->
       <header class="sa-hd">
         <div class="sa-hd__left">
-          <button class="sa-back-btn" @click="goBack"><AppIcon name="arrow-left" /></button>
           <div class="sa-hd__icon"><AppIcon name="package" /></div>
           <div class="sa-hd__text">
             <h1>{{ text(entry.title) }}</h1>
@@ -241,23 +240,6 @@
 
           <AutomationRunHistoryPanel :automation-id="entry.id" :refresh-signal="lastRawResponse" />
 
-          <!-- Steps -->
-          <div class="sa-dock-card sa-dock-card--flex">
-            <div class="sa-dock__hd">
-              <AppIcon name="workflow" class="sa-dock__hd-icon" />
-              <span>{{ text('操作流程') }}</span>
-            </div>
-            <div class="sa-dock__bd sa-steps">
-              <div v-for="(s, i) in steps" :key="i" class="sa-step">
-                <b class="sa-step__n">{{ i + 1 }}</b>
-                <div class="sa-step__text">
-                  <em>{{ text(s.title) }}</em>
-                  <small>{{ text(s.desc) }}</small>
-                </div>
-              </div>
-            </div>
-          </div>
-
           <!-- Raw Response -->
           <details v-if="lastRawResponse" class="sa-dock-card">
             <summary class="sa-dock__hd sa-dock__hd--summary">
@@ -400,13 +382,6 @@ const startupProgressSteps: AutomationStartupProgressStep[] = [
   { key: 'health', label: '等待执行器就绪' },
   { key: 'business', label: '打开 Infor Nexus' },
   { key: 'run', label: '处理 Excel 任务' },
-]
-
-const steps = [
-  { title: '输入账号密码', desc: '使用 Infor Nexus 登录账号密码。' },
-  { title: '启动本地执行器', desc: '网页端和 EXE 同套启动器。' },
-  { title: '打开 Shipment Scan', desc: '进入 Applications > Print-Scan-Ship > Shipment Scan。' },
-  { title: '上传 Excel 执行', desc: '上传万代 PO No Excel 执行批量录入。' },
 ]
 
 const healthRaw = computed(() => executorHealth.value ? JSON.stringify(executorHealth.value, null, 2) : '{}')

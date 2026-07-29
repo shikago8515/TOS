@@ -32,6 +32,7 @@ const templateModuleDefinitions = [
   { id: 'infornexus-auto-add', templateTypes: defaultTemplateTypes },
   { id: 'po-auto-download', templateTypes: defaultTemplateTypes },
   { id: 'packing-list-auto-download', templateTypes: defaultTemplateTypes },
+  { id: 'inspection-report-auto-download', templateTypes: defaultTemplateTypes },
   { id: 'packing-list-dispatch-automation', templateTypes: defaultTemplateTypes },
   { id: 'dispatch-automation', templateTypes: defaultTemplateTypes },
   { id: 'excel-template-mapper-test', label: '通用 Excel 映射测试', templateTypes: defaultTemplateTypes },

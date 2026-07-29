@@ -156,6 +156,8 @@ function shouldUseRemoteBackendByDefault(path: string): boolean {
     || normalizedPath.startsWith('/api/automation/templates/')
     || normalizedPath === '/api/automation/packing-list-auto-download/batches'
     || normalizedPath.startsWith('/api/automation/packing-list-auto-download/batches/')
+    || normalizedPath === '/api/automation/inspection-report-auto-download/batches'
+    || normalizedPath.startsWith('/api/automation/inspection-report-auto-download/batches/')
     || normalizedPath === '/api/process-history/records'
     || normalizedPath.startsWith('/api/process-history/records/')
     || normalizedPath.startsWith('/api/process-history/files/')
@@ -342,8 +344,9 @@ export async function downloadUrlAsFile(
 export async function requestBackendBlob(
   path: string,
   backendTarget: BackendTarget = 'default',
+  explicitBaseUrl = '',
 ): Promise<Blob> {
-  const baseUrl = await getBackendBaseUrl(backendTarget, path)
+  const baseUrl = explicitBaseUrl || await getBackendBaseUrl(backendTarget, path)
   let response: Response
   try {
     response = await fetch(buildBackendUrl(baseUrl, path), { method: 'GET' })

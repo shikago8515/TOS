@@ -30,11 +30,13 @@ const PAGE_NETWORK_IDLE_WAIT_MS = 2500;
 const PAGE_SETTLE_EXTRA_WAIT_MS = 250;
 const LOGIN_PAGE_OPEN_RETRY_COUNT = 3;
 const TC_INV_PREVIEW_PDF_WAIT_MS = 20000;
+const PREVIEW_APPROVE_WAIT_MS = 12000;
+const PREVIEW_APPROVE_POLL_INTERVAL_MS = 250;
 const NO_INVOICE_RESULTS_PATTERN = /There are no invoices at this time with the specified filters/i;
 const TC_INV_TRANSIENT_RETRY_COUNT = 4;
 const TC_INV_TRANSIENT_RETRY_BASE_DELAY_MS = 5000;
 const TC_INV_TRANSIENT_RETRY_MAX_DELAY_MS = 30000;
-const TC_INV_INVOICE_CONCURRENCY = 6;
+const TC_INV_INVOICE_CONCURRENCY = 3;
 let tcInvAdjustmentCatalogQueueTail = Promise.resolve();
 
 export async function runWithTcInvAdjustmentCatalogLock(action) {
@@ -847,6 +849,7 @@ export async function runConcurrentTcInvInvoiceQueue(options) {
             pendingCount: invoiceWorkQueue.length,
             reason: transientFailure.reason,
             statusCode: transientFailure.statusCode,
+            message: invoiceErrorMessage.slice(0, 1000),
             workerIndex: workerIndex + 1,
             workerCount,
           });
@@ -1923,7 +1926,7 @@ async function clickPreviewValidateButton(page, config, log, runId, invoiceNumbe
     }
 
     // Approve 只用于结果 Excel；必须在原 PDF 下载完成后读取，且不参与流程成败判断。
-    result.approveResult = await readPreviewApproveAction(page);
+    result.approveResult = await waitForPreviewApproveAction(page);
 
     log("TC INV Preview Validate clicked.", {
       runId,
@@ -1984,6 +1987,31 @@ export async function readPreviewApproveAction(page) {
       source: "approve-action-read-failed",
     };
   }
+}
+
+export async function waitForPreviewApproveAction(page, options = {}) {
+  const timeoutMs = Math.max(
+    0,
+    Number(options?.timeoutMs ?? PREVIEW_APPROVE_WAIT_MS) || 0,
+  );
+  const pollIntervalMs = Math.max(
+    20,
+    Number(options?.pollIntervalMs ?? PREVIEW_APPROVE_POLL_INTERVAL_MS) || PREVIEW_APPROVE_POLL_INTERVAL_MS,
+  );
+  const deadline = Date.now() + timeoutMs;
+  let result = await readPreviewApproveAction(page);
+
+  while (
+    !result.visible
+    && result.source !== "approve-action-read-failed"
+    && Date.now() < deadline
+  ) {
+    const remainingMs = deadline - Date.now();
+    await page.waitForTimeout(Math.min(pollIntervalMs, remainingMs)).catch(() => {});
+    result = await readPreviewApproveAction(page);
+  }
+
+  return result;
 }
 
 async function downloadTcInvPreviewPdfAfterValidate(options) {

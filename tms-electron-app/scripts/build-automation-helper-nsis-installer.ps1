@@ -45,7 +45,8 @@ function Copy-AutomationAppsPayload([string]$Source, [string]$Destination) {
     "uploads",
     "runs",
     "run-artifacts",
-    "playwright-user-data"
+    "playwright-user-data",
+    "browser-sessions"
   )
   $excludeFiles = @(
     "*.log",
@@ -931,7 +932,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 Require-Path $CleanupExePath "automation helper cleanup exe"
 
-$runtimeDirs = @("uploads", "runs", "run-artifacts", "playwright-user-data", "tests")
+$runtimeDirs = @("uploads", "runs", "run-artifacts", "playwright-user-data", "browser-sessions", "tests")
 Get-ChildItem -LiteralPath $PayloadRoot -Recurse -Directory -Force |
   Where-Object { $runtimeDirs -contains $_.Name } |
   Sort-Object FullName -Descending |

@@ -62,7 +62,14 @@ class JasonResultSetExcelApiTests(unittest.TestCase):
         self.assertEqual(payload["written_row_count"], 1)
         self.assertEqual(payload["output_file"].split(".")[-1], "xlsx")
         self.assertEqual(payload["requestId"], payload["request_id"])
-        self.assertIn("/api/jason/result-set-excel/download/", payload["resultDownloadPath"])
+        self.assertTrue(
+            payload["resultDownloadPath"].startswith(
+                (
+                    "/api/process-history/files/",
+                    "/api/jason/result-set-excel/download/",
+                )
+            )
+        )
 
         download = self.client.get(payload["resultDownloadPath"])
         self.assertEqual(download.status_code, 200)

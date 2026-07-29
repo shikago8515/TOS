@@ -15,6 +15,7 @@ import ReleaseUpdatesPage from '../pages/release-updates/ReleaseUpdatesPage.vue'
 import ProcessHistoryResultsPage from '../pages/process-history/ProcessHistoryResultsPage.vue'
 import SampleAutomationPage from '../pages/sample-automation/SampleAutomationPage.vue'
 import PackingListAutoDownloadPage from '../pages/packing-list-auto-download/PackingListAutoDownloadPage.vue'
+import InspectionReportAutoDownloadPage from '../pages/inspection-report-auto-download/PackingListAutoDownloadPage.vue'
 import PackingListDispatchAutomationPage from '../pages/packing-list-dispatch-automation/PackingListAutoDownloadPage.vue'
 import PoAutoDownloadPage from '../pages/po-auto-download/PoAutoDownloadPage.vue'
 import ShippingAutomationPage from '../pages/shipping-automation/ShippingAutomationPage.vue'
@@ -132,6 +133,17 @@ describe('router', () => {
     expect(route?.name).toBe('web-automation-scenario-packing-list-auto-download')
     expect(route?.components?.default).toBe(PackingListAutoDownloadPage)
     expect(route?.components?.default).not.toBe(RoutePlaceholder)
+  })
+
+  it('routes inspection report download to its independent copied page component', async () => {
+    const { router } = await import('./router')
+    const route = router
+      .getRoutes()
+      .find((entry) => entry.path === '/web-automation/scenarios/inspection-report-auto-download')
+
+    expect(route?.name).toBe('web-automation-scenario-inspection-report-auto-download')
+    expect(route?.components?.default).toBe(InspectionReportAutoDownloadPage)
+    expect(route?.components?.default).not.toBe(PackingListAutoDownloadPage)
   })
 
   it('routes the copied Dispatch placeholder to its standalone packing list page component', async () => {
