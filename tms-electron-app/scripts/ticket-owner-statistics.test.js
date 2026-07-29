@@ -283,6 +283,20 @@ test('ticket owner detects the SAP temporary error page and reloads before conti
   assert.equal(fixture.state(), 'ready')
 })
 
+test('ticket owner does not treat an empty inbox table shell as Task Center ready', () => {
+  const source = fs.readFileSync(
+    path.join(ticketOwnerRoot, 'task-center-page.mjs'),
+    'utf8'
+  )
+  const readySelectors = source.match(
+    /const TASK_CENTER_READY_SELECTORS = \[(?<selectors>[\s\S]*?)\];/
+  )?.groups?.selectors || ''
+
+  assert.doesNotMatch(readySelectors, /\[id\*=['"]inboxTable['"]\]/)
+  assert.match(readySelectors, /taskDefinitionFilter-arrow/)
+  assert.match(readySelectors, /searchField-I/)
+})
+
 test('ticket owner stops automatic refresh after the configured retry limit', async () => {
   const { recoverTaskCenterTransientError } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
