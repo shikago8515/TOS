@@ -2087,6 +2087,7 @@ const staticTextTranslations: Record<string, string> = {
   已最新: 'Latest',
   待切换: 'Pending Switch',
   受限: 'Blocked',
+  其他模块占用: 'Occupied by another module',
   '检查并热更新功能模块': 'Check and Hot Update Modules',
   '热更新中...': 'Hot Updating...',
   热更新中: 'Hot Updating',
