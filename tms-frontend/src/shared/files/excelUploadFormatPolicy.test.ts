@@ -6,6 +6,8 @@ const sourceFiles = [
   'pages/automation-templates/AutomationTemplatesPage.vue',
   'pages/eric/EricPage.vue',
   'pages/infornexus-auto-add/components/InfornexusAutoAddWorkspace.vue',
+  'pages/inspection-report-auto-download/components/PackingListAutoDownloadWorkspace/index.vue',
+  'pages/inspection-report-auto-download/components/PackingListAutoDownloadWorkspace/PackingListExcelUpload.vue',
   'pages/jane/JanePage.vue',
   'pages/jane-bom-compare/JaneBomComparePage.vue',
   'pages/jane-bom-summary/JaneBomSummaryPage.vue',
