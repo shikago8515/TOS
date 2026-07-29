@@ -135,13 +135,15 @@
         />
       </fieldset>
 
-      <button class="dc-button dc-button--secondary" type="button" @click="resetFilters">
-        {{ text('重置') }}
-      </button>
-      <button class="dc-button dc-button--primary" type="submit">
-        <AppIcon name="file-search" />
-        {{ text('搜索') }}
-      </button>
+      <div class="dc-filter-actions">
+        <button class="dc-button dc-button--secondary" type="button" @click="resetFilters">
+          {{ text('重置') }}
+        </button>
+        <button class="dc-button dc-button--primary" type="submit">
+          <AppIcon name="file-search" />
+          {{ text('搜索') }}
+        </button>
+      </div>
     </form>
 
     <div v-if="errorMessage" class="dc-feedback dc-feedback--error" role="alert">
@@ -762,7 +764,7 @@ function readError(error: unknown, fallback: string): string {
 
 .dc-filters {
   display: grid;
-  grid-template-columns: minmax(210px, 1.35fr) repeat(5, minmax(124px, 0.75fr)) minmax(232px, 1.15fr) auto auto;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: 10px;
   align-items: end;
   border-bottom: 1px solid var(--dc-line);
@@ -783,6 +785,8 @@ function readError(error: unknown, fallback: string): string {
 
 .dc-field span,
 .dc-field legend { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dc-field--keyword,
+.dc-field--date { grid-column: span 2; }
 .dc-field small { color: #9aa4b5; font-size: 10px; font-weight: 500; }
 .dc-control { position: relative; display: flex; min-width: 0; }
 .dc-control input {
@@ -802,8 +806,17 @@ function readError(error: unknown, fallback: string): string {
 .dc-element-select,
 .dc-date-picker { width: 100% !important; }
 
+.dc-filter-actions {
+  display: grid;
+  min-width: 0;
+  grid-column: -3 / -1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
 .dc-button {
   display: inline-flex;
+  width: 100%;
   height: 34px;
   align-items: center;
   justify-content: center;
@@ -1043,8 +1056,6 @@ function readError(error: unknown, fallback: string): string {
 
 @media (max-width: 1500px) {
   .dc-filters { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .dc-field--keyword,
-  .dc-field--date { grid-column: span 2; }
 }
 
 @media (max-width: 1000px) {

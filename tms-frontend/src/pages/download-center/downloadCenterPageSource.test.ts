@@ -19,4 +19,10 @@ describe('DownloadCenterPage source', () => {
     expect(source).toContain('fetchDownloadCenterActivityDetail')
     expect(source).toContain('downloadDownloadCenterFile')
   })
+
+  it('keeps reset and search controls together in the responsive filter grid', () => {
+    expect(source).toContain('class="dc-filter-actions"')
+    expect(source).toContain('grid-template-columns: repeat(12, minmax(0, 1fr))')
+    expect(source).toContain('grid-column: -3 / -1')
+  })
 })
