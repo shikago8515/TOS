@@ -72,6 +72,35 @@ test("container patches Task Center readiness without changing the desktop helpe
   assert.match(dockerfile, /patch-ticket-owner-task-center\.mjs/);
 });
 
+test("container disables only the isolated executor HTTP request timeout", async () => {
+  const deploymentRoot = path.resolve(__dirname, "..", "..", "..", "..");
+  const repositoryRoot = path.resolve(deploymentRoot, "..", "..");
+  const patchPath = path.join(
+    deploymentRoot,
+    "patches",
+    "patch-n8n-executor-server-timeout.mjs"
+  );
+  const sourcePath = path.join(
+    repositoryRoot,
+    "tms-electron-app",
+    "automation-apps",
+    "microsoft-login-n8n-demo",
+    "server.mjs"
+  );
+  const dockerfile = await readFile(
+    path.join(deploymentRoot, "Dockerfile.n8n-playwright"),
+    "utf8"
+  );
+  const original = await readFile(sourcePath, "utf8");
+  const { patchExecutorServerTimeout } = await import(pathToFileURL(patchPath).href);
+  const patched = patchExecutorServerTimeout(original);
+
+  assert.doesNotMatch(original, /server\.requestTimeout = 0;/);
+  assert.match(patched, /server\.requestTimeout = 0;/);
+  assert.equal(patchExecutorServerTimeout(patched), patched);
+  assert.match(dockerfile, /patch-n8n-executor-server-timeout\.mjs/);
+});
+
 
 test("workflow timeout leaves room for executor startup, archive, and cleanup", async () => {
   const deploymentRoot = path.resolve(__dirname, "..", "..", "..", "..");
