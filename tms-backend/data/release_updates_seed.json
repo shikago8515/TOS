@@ -150,6 +150,16 @@
     "description": "保存前与保存后的最终回读不再逐个 PO 从表格顶部滚动、展开和折叠，而是按当前视图最多 10 项批量定位父行、读取真实子行 Decision DOM 与 UI5 控件并建立逐项状态。末行扫描增加停滞检测和 12 秒硬时限，失败项自动重试；浏览器进度卡实时显示已回读数量，避免在最后一行长时间无变化。"
   },
   {
+    "recordKey": "automation-helper-v1.0.0-beta.4.2-executor-app-isolation",
+    "version": "1.0.0-beta.4.2",
+    "releaseDate": "2026-07-29",
+    "category": "fixed",
+    "pageName": "本机自动化助手",
+    "pagePath": "/web-automation/scenarios/dispatch-automation",
+    "title": "共用 3003 端口的自动化模块增加身份隔离",
+    "description": "小助手代理在健康检查、启动、停止、取消和业务请求前强制核对 appId。样品自动化与 YUEN TAI 等模块即使共用本机 3003 端口，也不会再互相识别为就绪或把请求转发给错误模块；其他模块正在执行时只提示占用并等待，绝不终止现有任务。"
+  },
+  {
     "recordKey": "microsoft-v1.0.0-beta.4.2-po-decision-verified-batches",
     "version": "1.0.0-beta.4.2",
     "releaseDate": "2026-07-17",
