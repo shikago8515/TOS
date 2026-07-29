@@ -1,35 +1,37 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.78",
-  "tag": "v1.0.0-beta.3.78",
-  "gitSha": "a2c9441465e026c7823166a74a17c1c32a550557",
-  "releaseDate": "2026-07-28",
+  "version": "1.0.0-beta.3.79",
+  "tag": "v1.0.0-beta.3.79",
+  "gitSha": "b551cea247c399813c6df1f0349fbaa611e6f2d4",
+  "releaseDate": "2026-07-29",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.78",
-    "date": "2026-07-28",
-    "noticeId": "2026-07-28-v1.0.0-beta.3.78",
-    "showPopup": true,
-    "added": [
-      "新增 Ticket 归属服务器定时采集"
-    ],
+    "version": "1.0.0-beta.3.79",
+    "date": "2026-07-29",
+    "noticeId": "2026-07-29-v1.0.0-beta.3.79",
+    "showPopup": false,
+    "added": [],
     "improved": [],
-    "fixed": [],
+    "fixed": [
+      "收紧定时采集容器文件权限",
+      "隔离定时采集浏览器进程环境"
+    ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.78",
-    "version": "1.0.0-beta.3.78",
-    "releaseDate": "2026-07-28",
-    "showPopup": true,
-    "level": "feature",
+    "noticeId": "v1.0.0-beta.3.79",
+    "version": "1.0.0-beta.3.79",
+    "releaseDate": "2026-07-29",
+    "showPopup": false,
+    "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
       {
-        "title": "新增",
-        "icon": "sparkles",
+        "title": "修复",
+        "icon": "check-circle",
         "items": [
-          "新增 Ticket 归属服务器定时采集"
+          "收紧定时采集容器文件权限",
+          "隔离定时采集浏览器进程环境"
         ]
       }
     ]

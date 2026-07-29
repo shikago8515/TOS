@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "automation-helper-v1.0.0-beta.4.2-executor-app-isolation",
+    "version": "1.0.0-beta.4.2",
+    "releaseDate": "2026-07-29",
+    "category": "fixed",
+    "pageName": "本机自动化助手",
+    "pagePath": "/web-automation/scenarios/dispatch-automation",
+    "title": "共用 3003 端口的自动化模块增加身份隔离",
+    "description": "小助手代理在健康检查、启动、停止、取消和业务请求前强制核对 appId。样品自动化与 YUEN TAI 等模块即使共用本机 3003 端口，也不会再互相识别为就绪或把请求转发给错误模块；其他模块正在执行时只提示占用并等待，绝不终止现有任务。"
+  },
+  {
     "recordKey": "sample-automation-v1.0.0-beta.4.16-vent-template-workbook",
     "version": "1.0.0-beta.4.16",
     "releaseDate": "2026-07-23",
@@ -198,6 +208,16 @@
     "pagePath": "/web-automation/scenarios/microsoft-login-n8n",
     "title": "Microsoft/SAP 源码模块统一发布 4.0",
     "description": "以北京 3.76 热补丁为必须保留的最新来源，与当前 Git 和本机源码逐文件合并；保留 Proceed with Request（F 类）采集、Handle Request 的真实 PO/Request 映射、Release/Unrelease 对 Factory 与 Working Number 的补全，并将 Excel 上传链路统一为前端直连本机 Playwright 执行器。合并版直接发布为 4.0，同步本机、两台服务器与 Git。"
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.79",
+    "version": "1.0.0-beta.3.79",
+    "releaseDate": "2026-07-29",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.79",
+    "description": "Release v1.0.0-beta.3.79. Channel: beta.3. Commit: b551cea247c399813c6df1f0349fbaa611e6f2d4. Release notes: 收紧定时采集容器文件权限；隔离定时采集浏览器进程环境."
   },
   {
     "recordKey": "release-v1.0.0-beta.3.78",
