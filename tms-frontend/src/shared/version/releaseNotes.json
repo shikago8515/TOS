@@ -1,13 +1,14 @@
 {
-  "version": "1.0.0-beta.3.78",
-  "date": "2026-07-28",
-  "noticeId": "2026-07-28-v1.0.0-beta.3.78",
-  "showPopup": true,
-  "added": [
-    "新增 Ticket 归属服务器定时采集"
-  ],
+  "version": "1.0.0-beta.3.79",
+  "date": "2026-07-29",
+  "noticeId": "2026-07-29-v1.0.0-beta.3.79",
+  "showPopup": false,
+  "added": [],
   "improved": [],
-  "fixed": [],
+  "fixed": [
+    "收紧定时采集容器文件权限",
+    "隔离定时采集浏览器进程环境"
+  ],
   "modules": [],
   "sections": []
 }

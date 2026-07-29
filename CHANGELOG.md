@@ -1,3 +1,10 @@
+## [1.0.0-beta.3.79](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.78...v1.0.0-beta.3.79) (2026-07-29)
+
+### Bug Fixes
+
+* 收紧定时采集容器文件权限 ([b551cea](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b551cea247c399813c6df1f0349fbaa611e6f2d4))
+* 隔离定时采集浏览器进程环境 ([3a46fad](http://172.16.48.208:3001/luenthai-ai/TOS/commit/3a46fad3777561cfac6d37954a57e6cf023ef8c1))
+
 ## [1.0.0-beta.3.78](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.77...v1.0.0-beta.3.78) (2026-07-28)
 
 ### Features
