@@ -63,8 +63,12 @@ export interface InforNexusDesktopBridgeHealth {
 export interface LocalExecutorHealth {
   ok: boolean
   starting?: boolean
+  code?: string
   message?: string
   appId?: string
+  requestedAppId?: string
+  runningAppId?: string
+  port?: number
   url?: string
   version?: string
   helperVersion?: string

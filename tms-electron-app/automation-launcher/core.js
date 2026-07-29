@@ -225,6 +225,64 @@ async function requestAutomationAppHealth(automationApp, timeoutMs = 1500) {
   return Boolean(await requestAutomationAppHealthPayload(automationApp, timeoutMs))
 }
 
+function getAutomationAppHealthIdentity(health) {
+  return String(
+    health?.appId
+    || health?.automationAppId
+    || health?.config?.appId
+    || '',
+  ).trim()
+}
+
+function isAutomationAppHealthForApp(automationApp, health) {
+  if (!automationApp || !health || health.ok !== true) {
+    return false
+  }
+
+  const expectedAppId = String(automationApp.id || '').trim()
+  const runningAppId = getAutomationAppHealthIdentity(health)
+  if (runningAppId) {
+    return runningAppId === expectedAppId
+  }
+
+  const expectedPort = Number(automationApp.port || automationApp.defaultPort || 0)
+  const requiresExplicitIdentity = (
+    expectedPort === 3003
+    && ['shipping-automation-demo', 'dispatch-automation'].includes(expectedAppId)
+  )
+  return !requiresExplicitIdentity
+}
+
+function getAutomationAppIdentityConflict(automationApp, health) {
+  if (!health || health.ok !== true || isAutomationAppHealthForApp(automationApp, health)) {
+    return null
+  }
+
+  const requestedAppId = String(automationApp?.id || '').trim()
+  const runningAppId = getAutomationAppHealthIdentity(health) || 'unknown'
+  const port = Number(
+    health?.port
+    || health?.config?.port
+    || automationApp?.port
+    || automationApp?.defaultPort
+    || 0,
+  )
+  const busy = isAutomationAppBusy(health)
+
+  return {
+    code: busy ? 'AUTOMATION_APP_PORT_BUSY' : 'AUTOMATION_APP_PORT_OCCUPIED',
+    requestedAppId,
+    runningAppId,
+    port,
+    busy,
+    activeRunCount: Number(health?.activeRunCount || health?.activeRuns?.length || (health?.activeRun ? 1 : 0)),
+    activeRun: health?.activeRun || null,
+    message: busy
+      ? `端口 ${port || 'unknown'} 正被自动化执行器 ${runningAppId} 使用并有任务运行，无法启动 ${requestedAppId}。请等待当前任务结束后重试。`
+      : `端口 ${port || 'unknown'} 当前由自动化执行器 ${runningAppId} 占用，需要先安全切换到 ${requestedAppId}。`,
+  }
+}
+
 async function getAutomationApps(options) {
   const registry = loadAutomationAppRegistry(options.automationAppRoot)
   const processMap = options.processMap || new Map()
@@ -238,8 +296,9 @@ async function getAutomationApps(options) {
     const cached = options.preferBundled ? null : readCachedAutomationModule(automationApp, options)
     const selected = chooseNewestAutomationApp(bundled, cached)
     const tracked = processMap.get(automationApp.id)
-    const running = (tracked && tracked.child && !tracked.child.killed)
-      || await requestAutomationAppHealth(selected, 500)
+    const trackedRunning = Boolean(tracked && tracked.child && !tracked.child.killed)
+    const runningHealth = trackedRunning ? null : await requestAutomationAppHealthPayload(selected, 500)
+    const running = trackedRunning || isAutomationAppHealthForApp(selected, runningHealth)
 
     return {
       id: selected.id,
@@ -266,7 +325,8 @@ async function getAutomationApps(options) {
 async function waitForAutomationApp(automationApp, timeoutMs = 60000) {
   const startedAt = Date.now()
   while (Date.now() - startedAt < timeoutMs) {
-    if (await requestAutomationAppHealth(automationApp, 1000)) {
+    const health = await requestAutomationAppHealthPayload(automationApp, 1000)
+    if (isAutomationAppHealthForApp(automationApp, health)) {
       return true
     }
     await new Promise((resolve) => setTimeout(resolve, 500))
@@ -322,6 +382,16 @@ async function launchAutomationAppUnlocked(appId, options) {
   }
 
   let runningHealth = await requestAutomationAppHealthPayload(automationApp)
+  const identityConflict = getAutomationAppIdentityConflict(automationApp, runningHealth)
+  if (identityConflict?.busy) {
+    return {
+      success: false,
+      error: identityConflict.message,
+      ...identityConflict,
+      appId,
+      url: automationApp.url,
+    }
+  }
   const trackedBeforeHealthCheck = processMap.get(appId)
   const runningProcessIsManaged = Boolean(
     trackedBeforeHealthCheck?.child
@@ -582,6 +652,17 @@ async function cancelAutomationRun(appId, runId, options = {}) {
       message: 'Automation app is not running.',
     }
   }
+  const identityConflict = getAutomationAppIdentityConflict(automationApp, health)
+  if (identityConflict) {
+    return {
+      ok: false,
+      success: false,
+      error: identityConflict.message,
+      ...identityConflict,
+      appId: id,
+      runId: targetRunId,
+    }
+  }
 
   try {
     const payload = await requestJsonWithBody(
@@ -629,12 +710,8 @@ function shouldReuseRunningAutomationApp(automationApp, health, options = {}) {
     expectedPort === 3003
     && ['shipping-automation-demo', 'dispatch-automation'].includes(String(automationApp.id || ''))
   )
-  if (isFixedInforNexusExecutor) {
-    const runningAppId = String(health?.appId || health?.automationAppId || health?.config?.appId || '').trim()
-    const runningPort = Number(health?.port || health?.config?.port || 0)
-    if (runningAppId !== automationApp.id || (runningPort > 0 && runningPort !== 3003)) {
-      return false
-    }
+  if (isFixedInforNexusExecutor && !isAutomationAppHealthForApp(automationApp, health)) {
+    return false
   }
 
   if ((automationApp.moduleSource || automationApp.source) !== 'remote-cache') {
@@ -1642,6 +1719,8 @@ module.exports = {
   cancelAutomationRun,
   compareVersionStrings,
   getAutomationAppById,
+  getAutomationAppHealthIdentity,
+  getAutomationAppIdentityConflict,
   getAutomationAppPath,
   getAutomationAppUrl,
   getAutomationApps,
@@ -1649,6 +1728,7 @@ module.exports = {
   getAutomationModuleCacheRoot,
   isRunningAutomationAppOutdated,
   isAutomationAppBusy,
+  isAutomationAppHealthForApp,
   isValidPackageSha256,
   launchAutomationApp,
   loadAutomationAppRegistry,
