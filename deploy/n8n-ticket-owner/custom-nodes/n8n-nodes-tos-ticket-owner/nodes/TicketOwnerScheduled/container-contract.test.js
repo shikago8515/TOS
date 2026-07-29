@@ -23,6 +23,12 @@ test("container exposes Debian Chromium through Playwright's Chrome channel path
     /ln -s \/usr\/bin\/chromium \/opt\/google\/chrome\/chrome/
   );
   assert.match(dockerfile, /test -x \/opt\/google\/chrome\/chrome/);
+  assert.doesNotMatch(
+    dockerfile,
+    /chown -R node:node [^\n]*\/opt\/(?:tos|n8n-custom-nodes)/,
+    "read-only application trees must not be recursively copied into a new ownership layer"
+  );
+  assert.match(dockerfile, /chown -R node:node \/home\/node \/data/);
 });
 
 
