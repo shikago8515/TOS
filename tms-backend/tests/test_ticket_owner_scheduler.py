@@ -18,6 +18,7 @@ from api.ticket_owner_scheduler_api import (
     _schedule_belongs_to,
     finish_ticket_owner_schedule_job,
     read_ticket_owner_schedule_job_payload,
+    run_ticket_owner_schedule_now,
     ScheduledJobCompletePayload,
 )
 from utils.ticket_owner_schedule_store import (
@@ -25,6 +26,7 @@ from utils.ticket_owner_schedule_store import (
     begin_ticket_owner_job_completion,
     claim_due_ticket_owner_job,
     compute_next_run_at,
+    queue_ticket_owner_job,
 )
 
 
@@ -275,6 +277,96 @@ class TicketOwnerSchedulerTests(unittest.TestCase):
         self.assertIn("tos_automation_batches", statements)
         self.assertIn("tos_activity_records", statements)
         self.assertIn("'finalizing'", statements)
+
+    def test_manual_run_is_queued_without_changing_schedule_enabled_state(self):
+        cursor = MagicMock()
+        cursor.fetchone.side_effect = [
+            {"schedule_id": "schedule-1"},
+            None,
+            {"latest_scheduled_for": None},
+        ]
+        queued_job = {
+            "job_id": "job-manual",
+            "schedule_id": "schedule-1",
+            "status": "queued",
+        }
+        with (
+            patch("utils.ticket_owner_schedule_store.ensure_ticket_owner_schedule_schema"),
+            patch(
+                "utils.ticket_owner_schedule_store.mysql_connection",
+                return_value=_mysql_context(cursor),
+            ),
+            patch(
+                "utils.ticket_owner_schedule_store.get_ticket_owner_job",
+                return_value=queued_job,
+            ),
+        ):
+            result = queue_ticket_owner_job(
+                "schedule-1",
+                now=datetime(2026, 7, 29, 1, 2, 3, tzinfo=timezone.utc),
+            )
+
+        self.assertEqual(result, queued_job)
+        statements = "\n".join(str(call.args[0]) for call in cursor.execute.call_args_list)
+        self.assertIn("'queued'", statements)
+        self.assertIn("last_job_id", statements)
+        self.assertNotIn("SET enabled", statements)
+
+    def test_scheduler_claims_manual_queue_before_due_schedule(self):
+        cursor = MagicMock()
+        cursor.fetchone.return_value = {"job_id": "job-manual"}
+        claimed_job = {
+            "job_id": "job-manual",
+            "schedule_id": "schedule-1",
+            "status": "claimed",
+        }
+        with (
+            patch("utils.ticket_owner_schedule_store.ensure_ticket_owner_schedule_schema"),
+            patch("utils.ticket_owner_schedule_store.ensure_automation_schema"),
+            patch(
+                "utils.ticket_owner_schedule_store.mysql_connection",
+                return_value=_mysql_context(cursor),
+            ),
+            patch(
+                "utils.ticket_owner_schedule_store.get_ticket_owner_job",
+                return_value=claimed_job,
+            ),
+        ):
+            result = claim_due_ticket_owner_job(
+                now=datetime(2026, 7, 29, 1, 3, tzinfo=timezone.utc),
+            )
+
+        self.assertEqual(result, claimed_job)
+        statements = "\n".join(str(call.args[0]) for call in cursor.execute.call_args_list)
+        self.assertIn("j.status = 'queued'", statements)
+        self.assertIn("status = 'claimed'", statements)
+        self.assertNotIn("next_run_at <=", statements)
+
+    def test_run_now_endpoint_queues_owned_schedule(self):
+        queued_job = {
+            "job_id": "job-manual",
+            "schedule_id": "schedule-1",
+            "schedule_name": "Ticket 归属",
+            "status": "queued",
+        }
+        with (
+            patch(
+                "api.ticket_owner_scheduler_api._get_owned_schedule",
+                return_value={"schedule_id": "schedule-1", "account_key": "default"},
+            ),
+            patch("api.ticket_owner_scheduler_api._assert_account_ready") as account_ready,
+            patch(
+                "api.ticket_owner_scheduler_api.queue_ticket_owner_job",
+                return_value=queued_job,
+            ) as queue_job,
+        ):
+            response = run_ticket_owner_schedule_now("schedule-1", _request())
+
+        self.assertTrue(response["ok"])
+        self.assertEqual(response["job"]["jobId"], "job-manual")
+        self.assertEqual(response["job"]["status"], "queued")
+        account_ready.assert_called_once_with("default")
+        queue_job.assert_called_once_with("schedule-1")
 
     def test_job_payload_uses_transient_credentials_and_checkpoint_ids(self):
         job = {

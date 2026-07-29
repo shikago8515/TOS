@@ -37,6 +37,7 @@ from utils.ticket_owner_schedule_store import (
     list_ticket_owner_jobs,
     list_ticket_owner_schedules,
     mark_ticket_owner_job_running,
+    queue_ticket_owner_job,
     update_ticket_owner_schedule,
 )
 
@@ -144,6 +145,28 @@ def remove_ticket_owner_schedule(
         "ok": True,
         "scheduleId": schedule_id,
         "deleted": delete_ticket_owner_schedule(schedule_id),
+    }
+
+
+@router.post("/schedules/{schedule_id}/run-now")
+def run_ticket_owner_schedule_now(
+    schedule_id: str,
+    request: Request,
+) -> dict[str, Any]:
+    owner_key = _require_ui_owner(request)
+    schedule = _get_owned_schedule(schedule_id, owner_key)
+    _assert_account_ready(str(schedule.get("account_key") or "default"))
+    job = queue_ticket_owner_job(schedule_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="定时任务不存在或已删除。")
+    return {
+        "ok": True,
+        "job": _job_payload(job),
+        "message": (
+            "任务已经在执行，请在历史结果中查看进度。"
+            if str(job.get("status") or "").lower() in {"claimed", "running", "finalizing"}
+            else "已提交立即执行，n8n 服务器将在一分钟内开始采集。"
+        ),
     }
 
 

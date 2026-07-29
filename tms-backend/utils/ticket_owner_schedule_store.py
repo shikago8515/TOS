@@ -263,6 +263,97 @@ def list_ticket_owner_schedules(*, include_disabled: bool = True) -> list[dict[s
     return [_normalize_schedule_row(row) or {} for row in (rows or [])]
 
 
+def queue_ticket_owner_job(
+    schedule_id: str,
+    *,
+    now: datetime | None = None,
+) -> dict[str, Any] | None:
+    """Queue one manual run without changing the schedule's enabled state."""
+    ensure_ticket_owner_schedule_schema()
+    now_utc = _as_naive_utc(_as_aware_utc(now or datetime.now(UTC))).replace(microsecond=0)
+    existing_job_id = ""
+    job_id = ""
+    with mysql_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT schedule_id
+                FROM tos_ticket_owner_schedules
+                WHERE schedule_id = %s
+                  AND deleted_at IS NULL
+                LIMIT 1
+                FOR UPDATE
+                """,
+                (schedule_id,),
+            )
+            if not cursor.fetchone():
+                connection.commit()
+                return None
+
+            cursor.execute(
+                """
+                SELECT job_id
+                FROM tos_ticket_owner_schedule_jobs
+                WHERE schedule_id = %s
+                  AND status IN ('queued', 'claimed', 'running', 'finalizing')
+                ORDER BY created_at DESC
+                LIMIT 1
+                FOR UPDATE
+                """,
+                (schedule_id,),
+            )
+            active_job = cursor.fetchone()
+            if active_job:
+                existing_job_id = str(active_job.get("job_id") or "")
+            else:
+                cursor.execute(
+                    """
+                    SELECT MAX(scheduled_for) AS latest_scheduled_for
+                    FROM tos_ticket_owner_schedule_jobs
+                    WHERE schedule_id = %s
+                    """,
+                    (schedule_id,),
+                )
+                latest_row = cursor.fetchone() or {}
+                latest_scheduled_for = latest_row.get("latest_scheduled_for")
+                scheduled_for = now_utc
+                if isinstance(latest_scheduled_for, datetime) and latest_scheduled_for >= scheduled_for:
+                    scheduled_for = latest_scheduled_for + timedelta(seconds=1)
+
+                job_id = f"ticket-job-{uuid4().hex[:20]}"
+                run_id = f"{now_utc.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:10]}"
+                batch_id = f"ticket-manual-{now_utc.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:8]}"
+                attempt_id = f"tos-attempt-{now_utc.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:8]}"
+                cursor.execute(
+                    """
+                    INSERT INTO tos_ticket_owner_schedule_jobs
+                      (job_id, schedule_id, run_id, batch_id, attempt_id, status,
+                       scheduled_for, message)
+                    VALUES (%s, %s, %s, %s, %s, 'queued', %s, %s)
+                    """,
+                    (
+                        job_id,
+                        schedule_id,
+                        run_id,
+                        batch_id,
+                        attempt_id,
+                        scheduled_for,
+                        "已手动提交，等待 n8n 服务器领取执行。",
+                    ),
+                )
+                cursor.execute(
+                    """
+                    UPDATE tos_ticket_owner_schedules
+                    SET last_job_id = %s,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE schedule_id = %s
+                    """,
+                    (job_id, schedule_id),
+                )
+        connection.commit()
+    return get_ticket_owner_job(existing_job_id or job_id)
+
+
 def claim_due_ticket_owner_job(*, now: datetime | None = None) -> dict[str, Any] | None:
     ensure_ticket_owner_schedule_schema()
     ensure_automation_schema()
@@ -277,7 +368,7 @@ def claim_due_ticket_owner_job(*, now: datetime | None = None) -> dict[str, Any]
                     message = '任务超过 6 小时仍未完成，已由调度器标记失败。',
                     finished_at = %s,
                     updated_at = CURRENT_TIMESTAMP
-                WHERE status IN ('claimed', 'running', 'finalizing')
+                WHERE status IN ('queued', 'claimed', 'running', 'finalizing')
                   AND COALESCE(started_at, claimed_at, created_at) < %s
                 """,
                 (now_utc, stale_before),
@@ -333,6 +424,40 @@ def claim_due_ticket_owner_job(*, now: datetime | None = None) -> dict[str, Any]
                 """,
                 (stale_message, stale_message, now_utc, now_utc),
             )
+            cursor.execute(
+                """
+                SELECT j.job_id
+                FROM tos_ticket_owner_schedule_jobs j
+                JOIN tos_ticket_owner_schedules s ON s.schedule_id = j.schedule_id
+                WHERE j.status = 'queued'
+                  AND s.deleted_at IS NULL
+                ORDER BY j.scheduled_for ASC, j.created_at ASC
+                LIMIT 1
+                FOR UPDATE
+                """
+            )
+            queued_job = cursor.fetchone()
+            if queued_job:
+                queued_job_id = str(queued_job.get("job_id") or "")
+                cursor.execute(
+                    """
+                    UPDATE tos_ticket_owner_schedule_jobs
+                    SET status = 'claimed',
+                        claimed_at = %s,
+                        message = %s,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE job_id = %s
+                      AND status = 'queued'
+                    """,
+                    (
+                        now_utc,
+                        "n8n 已领取手动任务，等待服务器浏览器执行。",
+                        queued_job_id,
+                    ),
+                )
+                connection.commit()
+                return get_ticket_owner_job(queued_job_id)
+
             cursor.execute(
                 """
                 SELECT *
