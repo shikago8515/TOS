@@ -112,6 +112,11 @@ class JaneModule:
         return text
 
     @classmethod
+    def _is_dotted_numeric_size(cls, value: Any) -> bool:
+        text = cls._normalize_size(value)
+        return bool(re.fullmatch(r'\d+\.', text))
+
+    @classmethod
     def _customer_size_section_variant(cls, value: Any) -> str:
         text = cls._normalize_size(value)
         has_quote_suffix = text[-1:] in cls.CUSTOMER_SIZE_QUOTE_SUFFIXES
@@ -224,9 +229,11 @@ class JaneModule:
         text = cls._normalize_size(value)
         if text.isdigit():
             return (0, int(text), text)
+        if cls._is_dotted_numeric_size(text):
+            return (1, int(text[:-1]), text)
         if len(text) > 1 and text[0].upper() == 'A' and text[1:].isdigit():
-            return (1, int(text[1:]), text)
-        return (2, 0, text)
+            return (2, int(text[1:]), text)
+        return (3, 0, text)
 
     @classmethod
     def _natural_text_sort_key(cls, value: Any) -> Tuple[Tuple[int, Any], ...]:
@@ -997,6 +1004,273 @@ class JaneModule:
                     f"模板工作表 {wn_str} 缺少 TMS Technical Size 对应的 sourcing size 列：{sample}"
                 )
 
+    @staticmethod
+    def _clean_excel_value(value: Any) -> Any:
+        if value is None:
+            return None
+        try:
+            if pd.isna(value):
+                return None
+        except (TypeError, ValueError):
+            pass
+        return value
+
+    def _resolve_auto_destination(
+        self,
+        row: pd.Series,
+        destination_col: Optional[str],
+        country_lookup: Dict[str, Dict[str, str]],
+    ) -> str:
+        customer_no = self._normalize_customer_no(row.get('Gps Customer Number'))
+        tms_destination = self._normalize_text(row.get(destination_col)) if destination_col else ''
+        if tms_destination:
+            return tms_destination.upper()
+        # TMS 目的地为空时才回退 Country 表，避免外部映射覆盖源文件已有目的地。
+        country_info = country_lookup.get(customer_no, {})
+        country_destination = self._normalize_text(country_info.get('destination'))
+        return country_destination.upper() if country_destination else ''
+
+    def _resolve_auto_category(
+        self,
+        row: pd.Series,
+        destination_col: Optional[str],
+        region_col: Optional[str],
+        country_lookup: Dict[str, Dict[str, str]],
+    ) -> str:
+        customer_no = self._normalize_customer_no(row.get('Gps Customer Number'))
+        country_info = country_lookup.get(customer_no)
+        if country_info:
+            return country_info.get('category', self.DEFAULT_CATEGORY)
+        destination = row.get(destination_col) if destination_col else ''
+        region = row.get(region_col) if region_col else ''
+        if self._normalize_text(destination) or self._normalize_text(region):
+            return self.get_category(destination, region)
+        return self.DEFAULT_CATEGORY
+
+    def _auto_size_family(self, row: pd.Series) -> str:
+        tech_size = self._normalize_size(row.get('Technical Size')).upper()
+        if tech_size.startswith('A') and tech_size[1:].isdigit():
+            return 'A'
+        if tech_size.isdigit():
+            return 'NUM'
+        if self._is_dotted_numeric_size(tech_size):
+            return 'NUM_DOTTED'
+        return tech_size[:1] or 'OTHER'
+
+    def _auto_detail_numeric_sort_key(self, value: Any) -> Tuple[int, Any]:
+        number = self._normalize_int(value)
+        if number is not None:
+            return (0, number)
+        return (1, self._normalize_text(value).upper())
+
+    def _build_auto_workbook_groups(
+        self,
+        df_wn: pd.DataFrame,
+        customer_size_col: Optional[str],
+        destination_col: Optional[str],
+        country_lookup: Dict[str, Dict[str, str]],
+    ) -> List[Dict[str, Any]]:
+        """按尺码结构聚类；特殊目的地可按国家独立成段。
+
+        只要 Technical Size 对应的 Customer Size 不冲突，就认为属于同一段。
+        例如德国/澳洲的 28-52 标准码会合并；Canada Tall 和 Japan A 码会拆开。
+        韩国单的尺码映射会与标准码冲突，业务要求同一 Working Number 内独立成一段。
+        """
+
+        groups: List[Dict[str, Any]] = []
+        for _, source_row in df_wn.iterrows():
+            tech_size = self._normalize_size(source_row.get('Technical Size'))
+            if not tech_size:
+                continue
+            customer_size = (
+                self._normalize_size(source_row.get(customer_size_col))
+                if customer_size_col else ''
+            ) or tech_size
+            family = (
+                self._auto_size_family(source_row),
+                self._customer_size_family(customer_size),
+            )
+            customer_size_variant = self._customer_size_section_variant(customer_size)
+            destination = self._resolve_auto_destination(
+                source_row,
+                destination_col,
+                country_lookup,
+            )
+            if destination in self.DEDICATED_DESTINATION_GROUPS:
+                group_key: Tuple[str, ...] = ('DESTINATION', destination)
+                allow_customer_size_conflict = True
+            else:
+                group_key = ('SIZE', family[0], family[1], customer_size_variant)
+                allow_customer_size_conflict = False
+
+            target_group = None
+            for group in groups:
+                if group['group_key'] != group_key:
+                    continue
+                existing_customer_size = group['sizes'].get(tech_size)
+                if (
+                    not allow_customer_size_conflict
+                    and existing_customer_size is not None
+                    and existing_customer_size != customer_size
+                ):
+                    continue
+                target_group = group
+                break
+
+            if target_group is None:
+                target_group = {
+                    'group_key': group_key,
+                    'family': family,
+                    'first_index': len(groups),
+                    'rows': [],
+                    'sizes': {},
+                }
+                groups.append(target_group)
+
+            target_group['rows'].append(source_row)
+            target_group['sizes'].setdefault(tech_size, customer_size)
+
+        for group in groups:
+            group['rows'] = [
+                row
+                for _, row in sorted(
+                    enumerate(group['rows']),
+                    key=lambda item: (
+                        self._resolve_auto_destination(item[1], destination_col, country_lookup),
+                        self._normalize_customer_no(item[1].get('Gps Customer Number')),
+                        self._normalize_text(item[1].get('Article Number')).upper(),
+                        self._auto_detail_numeric_sort_key(item[1].get('PO Number')),
+                        self._auto_detail_numeric_sort_key(item[1].get('PO Line Item #')),
+                        item[0],
+                    )
+                )
+            ]
+            group['size_order'] = sorted(group['sizes'].keys(), key=self._sort_size_key)
+
+        family_order = {'NUM': 0, 'NUM_DOTTED': 1, 'OTHER': 2, 'A': 3}
+        customer_family_order = {'STD': 0, 'TALL': 1, 'A': 2, 'J': 3}
+        return sorted(
+            groups,
+            key=lambda group: (
+                family_order.get(group['family'][0], 1),
+                customer_family_order.get(group['family'][1], 9),
+                group['first_index']
+            )
+        )
+
+    @staticmethod
+    def _write_auto_base_header(
+        ws: openpyxl.worksheet.worksheet.Worksheet,
+        base_columns: List[Tuple[str, str]],
+        destination_header_col: int,
+        size_start_col: int,
+        max_size_slots: int,
+        header_fill: PatternFill,
+        size_fill: PatternFill,
+        border: Border,
+    ) -> Tuple[int, int]:
+        po_qty_col = size_start_col + max_size_slots
+        each_po_total_col = po_qty_col + 1
+        for col_idx, (header, _) in enumerate(base_columns, 1):
+            cell = ws.cell(row=1, column=col_idx, value=header)
+            cell.font = Font(bold=True, color='000000')
+            cell.fill = header_fill
+            cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+            cell.border = border
+
+        for row_idx, label in [(1, 'sourcing size'), (2, 'customer size')]:
+            cell = ws.cell(row=row_idx, column=destination_header_col, value=label)
+            cell.font = Font(bold=True)
+            cell.fill = size_fill
+            cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+            cell.border = border
+
+        for col_idx in range(size_start_col, each_po_total_col + 1):
+            for row_idx in [1, 2]:
+                cell = ws.cell(row=row_idx, column=col_idx)
+                cell.fill = size_fill
+                cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+                cell.border = border
+                if row_idx == 1:
+                    cell.font = Font(bold=True)
+        ws.cell(row=1, column=po_qty_col, value='PO QTY')
+        ws.cell(row=1, column=each_po_total_col, value='EACH PO\nTOTAL QTY')
+        return po_qty_col, each_po_total_col
+
+    @staticmethod
+    def _write_auto_size_header(
+        ws: openpyxl.worksheet.worksheet.Worksheet,
+        row_idx: int,
+        group: Dict[str, Any],
+        destination_header_col: int,
+        size_start_col: int,
+        po_qty_col: int,
+        each_po_total_col: int,
+        size_fill: PatternFill,
+        border: Border,
+    ) -> None:
+        source_row = row_idx
+        customer_row = row_idx + 1
+        ws.cell(row=source_row, column=destination_header_col, value='sourcing size')
+        ws.cell(row=customer_row, column=destination_header_col, value='customer size')
+        for target_row in [source_row, customer_row]:
+            for col_idx in range(destination_header_col, each_po_total_col + 1):
+                cell = ws.cell(row=target_row, column=col_idx)
+                cell.fill = size_fill
+                cell.border = border
+                cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+                cell.font = Font(bold=True)
+
+        for offset, tech_size in enumerate(group['size_order']):
+            col_idx = size_start_col + offset
+            ws.cell(row=source_row, column=col_idx, value=tech_size)
+            ws.cell(row=customer_row, column=col_idx, value=group['sizes'].get(tech_size, tech_size))
+        ws.cell(row=source_row, column=po_qty_col, value='PO QTY')
+
+    @staticmethod
+    def _write_auto_subtotal_row(
+        ws: openpyxl.worksheet.worksheet.Worksheet,
+        row_idx: int,
+        destination_header_col: int,
+        size_start_col: int,
+        po_qty_col: int,
+        each_po_total_col: int,
+        data_start_row: int,
+        data_end_row: int,
+        subtotal_fill: PatternFill,
+        border: Border,
+    ) -> None:
+        for col_idx in range(destination_header_col, po_qty_col + 1):
+            cell = ws.cell(row=row_idx, column=col_idx)
+            cell.fill = subtotal_fill
+            cell.border = border
+            cell.alignment = Alignment(horizontal='center', vertical='center')
+        ws.cell(row=row_idx, column=destination_header_col, value='Sub. Total ')
+        ws.cell(row=row_idx, column=destination_header_col).font = Font(bold=True)
+
+        for col_idx in range(size_start_col, po_qty_col):
+            col_letter = openpyxl.utils.get_column_letter(col_idx)
+            formula = (
+                f"=SUM({col_letter}{data_start_row}:{col_letter}{data_end_row})"
+                if data_end_row >= data_start_row else 0
+            )
+            cell = ws.cell(row=row_idx, column=col_idx, value=formula)
+            cell.number_format = '0'
+
+        po_qty_letter = openpyxl.utils.get_column_letter(po_qty_col)
+        po_qty_formula = (
+            f"=SUM({po_qty_letter}{data_start_row}:{po_qty_letter}{data_end_row})"
+            if data_end_row >= data_start_row else 0
+        )
+        ws.cell(
+            row=row_idx,
+            column=po_qty_col,
+            value=po_qty_formula
+        )
+        ws.cell(row=row_idx, column=po_qty_col).font = Font(bold=True)
+        ws.cell(row=row_idx, column=po_qty_col).number_format = '0'
+        ws.cell(row=row_idx, column=each_po_total_col).border = border
+
     def create_auto_workbook(
         self,
         df: pd.DataFrame,
@@ -1057,235 +1331,9 @@ class JaneModule:
         region_col = self._find_column(df, ['REGION', 'Region', 'region'])
         customer_size_col = self._find_column(df, ['Customer Size', 'Customer size'])
 
-        def clean_excel_value(value: Any) -> Any:
-            if value is None:
-                return None
-            try:
-                if pd.isna(value):
-                    return None
-            except (TypeError, ValueError):
-                pass
-            return value
-
-        def resolve_destination(row: pd.Series) -> str:
-            customer_no = self._normalize_customer_no(row.get('Gps Customer Number'))
-            tms_destination = self._normalize_text(row.get(destination_col)) if destination_col else ''
-            if tms_destination:
-                return tms_destination.upper()
-            country_info = country_lookup.get(customer_no, {})
-            country_destination = self._normalize_text(country_info.get('destination'))
-            return country_destination.upper() if country_destination else ''
-
-        def resolve_category(row: pd.Series) -> str:
-            customer_no = self._normalize_customer_no(row.get('Gps Customer Number'))
-            country_info = country_lookup.get(customer_no)
-            if country_info:
-                return country_info.get('category', self.DEFAULT_CATEGORY)
-            destination = row.get(destination_col) if destination_col else ''
-            region = row.get(region_col) if region_col else ''
-            if self._normalize_text(destination) or self._normalize_text(region):
-                return self.get_category(destination, region)
-            return self.DEFAULT_CATEGORY
-
         def fill_for_category(category: str) -> PatternFill:
             color = category_fills.get(category, category_fills[self.DEFAULT_CATEGORY])
             return PatternFill(start_color=color, end_color=color, fill_type='solid')
-
-        def size_family(row: pd.Series) -> str:
-            tech_size = self._normalize_size(row.get('Technical Size')).upper()
-            if tech_size.startswith('A') and tech_size[1:].isdigit():
-                return 'A'
-            if tech_size.isdigit():
-                return 'NUM'
-            return tech_size[:1] or 'OTHER'
-
-        def detail_sort_text(value: Any) -> str:
-            return self._normalize_text(value).upper()
-
-        def detail_numeric_sort_key(value: Any) -> Tuple[int, Any]:
-            number = self._normalize_int(value)
-            if number is not None:
-                return (0, number)
-            return (1, detail_sort_text(value))
-
-        def build_groups(df_wn: pd.DataFrame) -> List[Dict[str, Any]]:
-            """按尺码结构聚类；特殊目的地可按国家独立成段。
-
-            只要 Technical Size 对应的 Customer Size 不冲突，就认为属于同一段。
-            例如德国/澳洲的 28-52 标准码会合并；Canada Tall 和 Japan A 码会拆开。
-            韩国单的尺码映射会与标准码冲突，业务要求同一 Working Number 内独立成一段。
-            """
-
-            groups: List[Dict[str, Any]] = []
-            for _, source_row in df_wn.iterrows():
-                tech_size = self._normalize_size(source_row.get('Technical Size'))
-                if not tech_size:
-                    continue
-                customer_size = (
-                    self._normalize_size(source_row.get(customer_size_col))
-                    if customer_size_col else ''
-                ) or tech_size
-                family = (
-                    size_family(source_row),
-                    self._customer_size_family(customer_size),
-                )
-                customer_size_variant = self._customer_size_section_variant(customer_size)
-                destination = resolve_destination(source_row)
-                if destination in self.DEDICATED_DESTINATION_GROUPS:
-                    group_key: Tuple[str, ...] = ('DESTINATION', destination)
-                    allow_customer_size_conflict = True
-                else:
-                    group_key = ('SIZE', family[0], family[1], customer_size_variant)
-                    allow_customer_size_conflict = False
-
-                target_group = None
-                for group in groups:
-                    if group['group_key'] != group_key:
-                        continue
-                    existing_customer_size = group['sizes'].get(tech_size)
-                    if (
-                        not allow_customer_size_conflict
-                        and existing_customer_size is not None
-                        and existing_customer_size != customer_size
-                    ):
-                        continue
-                    target_group = group
-                    break
-
-                if target_group is None:
-                    target_group = {
-                        'group_key': group_key,
-                        'family': family,
-                        'first_index': len(groups),
-                        'rows': [],
-                        'sizes': {},
-                    }
-                    groups.append(target_group)
-
-                target_group['rows'].append(source_row)
-                target_group['sizes'].setdefault(tech_size, customer_size)
-
-            for group in groups:
-                group['rows'] = [
-                    row
-                    for _, row in sorted(
-                        enumerate(group['rows']),
-                        key=lambda item: (
-                            resolve_destination(item[1]),
-                            self._normalize_customer_no(item[1].get('Gps Customer Number')),
-                            detail_sort_text(item[1].get('Article Number')),
-                            detail_numeric_sort_key(item[1].get('PO Number')),
-                            detail_numeric_sort_key(item[1].get('PO Line Item #')),
-                            item[0],
-                        )
-                    )
-                ]
-                group['size_order'] = sorted(group['sizes'].keys(), key=self._sort_size_key)
-
-            family_order = {'NUM': 0, 'OTHER': 1, 'A': 2}
-            customer_family_order = {'STD': 0, 'TALL': 1, 'A': 2, 'J': 3}
-            return sorted(
-                groups,
-                key=lambda group: (
-                    family_order.get(group['family'][0], 1),
-                    customer_family_order.get(group['family'][1], 9),
-                    group['first_index']
-                )
-            )
-
-        def write_base_header(ws: openpyxl.worksheet.worksheet.Worksheet, max_size_slots: int) -> Tuple[int, int]:
-            po_qty_col = size_start_col + max_size_slots
-            each_po_total_col = po_qty_col + 1
-            for col_idx, (header, _) in enumerate(base_columns, 1):
-                cell = ws.cell(row=1, column=col_idx, value=header)
-                cell.font = Font(bold=True, color='000000')
-                cell.fill = header_fill
-                cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
-                cell.border = border
-
-            for row_idx, label in [(1, 'sourcing size'), (2, 'customer size')]:
-                cell = ws.cell(row=row_idx, column=destination_header_col, value=label)
-                cell.font = Font(bold=True)
-                cell.fill = size_fill
-                cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
-                cell.border = border
-
-            for col_idx in range(size_start_col, each_po_total_col + 1):
-                for row_idx in [1, 2]:
-                    cell = ws.cell(row=row_idx, column=col_idx)
-                    cell.fill = size_fill
-                    cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
-                    cell.border = border
-                    if row_idx == 1:
-                        cell.font = Font(bold=True)
-            ws.cell(row=1, column=po_qty_col, value='PO QTY')
-            ws.cell(row=1, column=each_po_total_col, value='EACH PO\nTOTAL QTY')
-            return po_qty_col, each_po_total_col
-
-        def write_size_header(
-            ws: openpyxl.worksheet.worksheet.Worksheet,
-            row_idx: int,
-            group: Dict[str, Any],
-            po_qty_col: int,
-            each_po_total_col: int
-        ) -> None:
-            source_row = row_idx
-            customer_row = row_idx + 1
-            ws.cell(row=source_row, column=destination_header_col, value='sourcing size')
-            ws.cell(row=customer_row, column=destination_header_col, value='customer size')
-            for target_row in [source_row, customer_row]:
-                for col_idx in range(destination_header_col, each_po_total_col + 1):
-                    cell = ws.cell(row=target_row, column=col_idx)
-                    cell.fill = size_fill
-                    cell.border = border
-                    cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
-                    cell.font = Font(bold=True)
-
-            for offset, tech_size in enumerate(group['size_order']):
-                col_idx = size_start_col + offset
-                ws.cell(row=source_row, column=col_idx, value=tech_size)
-                ws.cell(row=customer_row, column=col_idx, value=group['sizes'].get(tech_size, tech_size))
-            ws.cell(row=source_row, column=po_qty_col, value='PO QTY')
-
-        def write_subtotal_row(
-            ws: openpyxl.worksheet.worksheet.Worksheet,
-            row_idx: int,
-            group: Dict[str, Any],
-            po_qty_col: int,
-            each_po_total_col: int,
-            data_start_row: int,
-            data_end_row: int
-        ) -> None:
-            for col_idx in range(destination_header_col, po_qty_col + 1):
-                cell = ws.cell(row=row_idx, column=col_idx)
-                cell.fill = subtotal_fill
-                cell.border = border
-                cell.alignment = Alignment(horizontal='center', vertical='center')
-            ws.cell(row=row_idx, column=destination_header_col, value='Sub. Total ')
-            ws.cell(row=row_idx, column=destination_header_col).font = Font(bold=True)
-
-            for col_idx in range(size_start_col, po_qty_col):
-                col_letter = openpyxl.utils.get_column_letter(col_idx)
-                formula = (
-                    f"=SUM({col_letter}{data_start_row}:{col_letter}{data_end_row})"
-                    if data_end_row >= data_start_row else 0
-                )
-                cell = ws.cell(row=row_idx, column=col_idx, value=formula)
-                cell.number_format = '0'
-
-            po_qty_letter = openpyxl.utils.get_column_letter(po_qty_col)
-            po_qty_formula = (
-                f"=SUM({po_qty_letter}{data_start_row}:{po_qty_letter}{data_end_row})"
-                if data_end_row >= data_start_row else 0
-            )
-            ws.cell(
-                row=row_idx,
-                column=po_qty_col,
-                value=po_qty_formula
-            )
-            ws.cell(row=row_idx, column=po_qty_col).font = Font(bold=True)
-            ws.cell(row=row_idx, column=po_qty_col).number_format = '0'
-            ws.cell(row=row_idx, column=each_po_total_col).border = border
 
         for working_num in working_order:
             wn_str = self._normalize_text(working_num)
@@ -1294,9 +1342,23 @@ class JaneModule:
                 continue
 
             ws = wb.create_sheet(self._safe_sheet_name(wn_str, used_sheet_names))
-            groups = build_groups(df_wn)
+            groups = self._build_auto_workbook_groups(
+                df_wn,
+                customer_size_col,
+                destination_col,
+                country_lookup,
+            )
             max_size_slots = max((len(group['size_order']) for group in groups), default=1)
-            po_qty_col, each_po_total_col = write_base_header(ws, max_size_slots)
+            po_qty_col, each_po_total_col = self._write_auto_base_header(
+                ws,
+                base_columns,
+                destination_header_col,
+                size_start_col,
+                max_size_slots,
+                header_fill,
+                size_fill,
+                border,
+            )
             category_helper_col = each_po_total_col + 1
             po_helper_col = each_po_total_col + 2
             po_qty_letter = openpyxl.utils.get_column_letter(po_qty_col)
@@ -1308,21 +1370,33 @@ class JaneModule:
             ws.column_dimensions[category_helper_letter].hidden = True
             ws.column_dimensions[po_helper_letter].hidden = True
             if groups:
-                write_size_header(ws, 1, groups[0], po_qty_col, each_po_total_col)
-
-            po_totals: Dict[int, float] = {}
-            for _, row in df_wn.iterrows():
-                po_num = self._normalize_int(row.get('PO Number'))
-                if po_num is None:
-                    continue
-                po_totals[po_num] = po_totals.get(po_num, 0) + self._to_number(row.get('Ordered Quantity'))
+                self._write_auto_size_header(
+                    ws,
+                    1,
+                    groups[0],
+                    destination_header_col,
+                    size_start_col,
+                    po_qty_col,
+                    each_po_total_col,
+                    size_fill,
+                    border,
+                )
 
             current_row = 3
             seen_po: Set[int] = set()
-            grand_total = 0.0
             for group_index, group in enumerate(groups):
                 if group_index > 0:
-                    write_size_header(ws, current_row, group, po_qty_col, each_po_total_col)
+                    self._write_auto_size_header(
+                        ws,
+                        current_row,
+                        group,
+                        destination_header_col,
+                        size_start_col,
+                        po_qty_col,
+                        each_po_total_col,
+                        size_fill,
+                        border,
+                    )
                     current_row += 2
 
                 size_to_col = {
@@ -1333,11 +1407,20 @@ class JaneModule:
                 for source_row in group['rows']:
                     po_num = self._normalize_int(source_row.get('PO Number'))
                     po_seen = po_num is not None and po_num in seen_po
-                    destination = resolve_destination(source_row)
-                    category = resolve_category(source_row)
+                    destination = self._resolve_auto_destination(
+                        source_row,
+                        destination_col,
+                        country_lookup,
+                    )
+                    category = self._resolve_auto_category(
+                        source_row,
+                        destination_col,
+                        region_col,
+                        country_lookup,
+                    )
                     destination_fill = fill_for_category(category) if destination else dest_fill
                     for col_idx, (_, source_col) in enumerate(base_columns, 1):
-                        value = clean_excel_value(source_row.get(source_col))
+                        value = self._clean_excel_value(source_row.get(source_col))
                         if col_idx in [1, 2] and po_seen:
                             value = None
                         elif source_col in identifier_widths:
@@ -1363,7 +1446,6 @@ class JaneModule:
 
                     tech_size = self._normalize_size(source_row.get('Technical Size'))
                     qty = self._to_number(source_row.get('Ordered Quantity'))
-                    row_total = qty
                     target_col = size_to_col.get(tech_size)
                     if target_col is not None:
                         ws.cell(row=current_row, column=target_col, value=qty)
@@ -1393,17 +1475,19 @@ class JaneModule:
                         ws.cell(row=current_row, column=each_po_total_col).number_format = '0'
                         seen_po.add(po_num)
 
-                    grand_total += row_total
                     current_row += 1
 
-                write_subtotal_row(
+                self._write_auto_subtotal_row(
                     ws,
                     current_row,
-                    group,
+                    destination_header_col,
+                    size_start_col,
                     po_qty_col,
                     each_po_total_col,
                     group_data_start_row,
-                    current_row - 1
+                    current_row - 1,
+                    subtotal_fill,
+                    border,
                 )
                 current_row += 1
 

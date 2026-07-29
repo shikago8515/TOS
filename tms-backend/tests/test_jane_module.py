@@ -378,6 +378,81 @@ class JaneModuleWorkbookTests(unittest.TestCase):
         self.assertEqual([1, 2, 3, 4, 5, 6, 7], plain_section["column_totals"])
         self.assertEqual([21, 22, 23, 24, 25, 26, 27], quoted_section["column_totals"])
 
+    def test_dotted_numeric_sizes_stay_distinct_and_share_one_section(self) -> None:
+        size_pairs = [
+            ("38", "38.", "2XS"),
+            ("42", "42.", "XS"),
+            ("46", "46.", "S"),
+            ("50", "50.", "M"),
+            ("54", "54.", "L"),
+            ("58", "58.", "XL"),
+            ("62", "62.", "2XL"),
+        ]
+        rows: List[Dict[str, Any]] = []
+        for index, (plain_size, dotted_size, customer_size) in enumerate(size_pairs, 1):
+            plain_row = self._tms_row(
+                "SS27H20",
+                "LE7952",
+                "GERMANY",
+                "400130",
+                101,
+                index * 10,
+                index,
+            )
+            plain_row["Technical Size"] = plain_size
+            plain_row["Customer Size"] = customer_size
+            rows.append(plain_row)
+
+            dotted_row = self._tms_row(
+                "SS27H20",
+                "LE7952",
+                "GERMANY",
+                "400130",
+                202,
+                index * 10,
+                index + 20,
+            )
+            dotted_row["Technical Size"] = dotted_size
+            dotted_row["Customer Size"] = customer_size
+            rows.append(dotted_row)
+
+        wb = self.module.create_auto_workbook(pd.DataFrame(rows), ["SS27H20"], {}, [])
+        ws = wb["SS27H20"]
+        destination_col = 14
+        size_start_col = 15
+        sections: List[Dict[str, List[str]]] = []
+        for header_row in range(1, ws.max_row + 1):
+            if ws.cell(row=header_row, column=destination_col).value != "sourcing size":
+                continue
+
+            sizes: List[str] = []
+            customer_sizes: List[str] = []
+            col_idx = size_start_col
+            while col_idx <= ws.max_column:
+                header = ws.cell(row=header_row, column=col_idx).value
+                if header == "PO QTY":
+                    break
+                if header:
+                    sizes.append(str(header))
+                    customer_sizes.append(str(ws.cell(row=header_row + 1, column=col_idx).value))
+                col_idx += 1
+            sections.append({"sizes": sizes, "customer_sizes": customer_sizes})
+
+        self.assertEqual(2, len(sections), sections)
+        sections_by_sizes = {
+            tuple(section["sizes"]): section
+            for section in sections
+        }
+        expected_customer_sizes = ["2XS", "XS", "S", "M", "L", "XL", "2XL"]
+        self.assertEqual(
+            expected_customer_sizes,
+            sections_by_sizes[("38", "42", "46", "50", "54", "58", "62")]["customer_sizes"],
+        )
+        self.assertEqual(
+            expected_customer_sizes,
+            sections_by_sizes[("38.", "42.", "46.", "50.", "54.", "58.", "62.")]["customer_sizes"],
+        )
+
     def test_south_africa_is_merged_into_europe_category(self) -> None:
         rows = [
             self._tms_row("WN-001", "ART-1", "SOUTH AFRICA", "1001", 101, 10, 400),

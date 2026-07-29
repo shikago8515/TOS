@@ -35,6 +35,9 @@ RUN sed -i \
     && python3 -m pip uninstall -y setuptools \
     && apt-get purge -y --auto-remove build-essential curl xz-utils \
     && (id -u node >/dev/null 2>&1 || useradd --create-home --uid 1000 --shell /bin/bash node) \
+    && mkdir -p /opt/google/chrome \
+    && ln -s /usr/bin/chromium /opt/google/chrome/chrome \
+    && test -x /opt/google/chrome/chrome \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /opt/tos
@@ -60,7 +63,9 @@ COPY deploy/n8n-ticket-owner/custom-nodes \
      /opt/n8n-custom-nodes
 
 RUN mkdir -p /home/node/.n8n /data/executor \
-    && chown -R node:node /home/node /data /opt/tos /opt/n8n-custom-nodes
+    && chown -R node:node /home/node /data \
+    && test -r /opt/tos/tms-electron-app/automation-apps/microsoft-login-n8n-demo/server.mjs \
+    && test -r /opt/n8n-custom-nodes/n8n-nodes-tos-ticket-owner/package.json
 
 USER node
 

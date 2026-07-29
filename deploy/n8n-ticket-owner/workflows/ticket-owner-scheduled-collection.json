@@ -24,6 +24,17 @@
     },
     {
       "parameters": {},
+      "id": "manual-execution-trigger",
+      "name": "手动执行入口",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -520,
+        320
+      ]
+    },
+    {
+      "parameters": {},
       "id": "run-server-ticket-worker",
       "name": "领取任务并执行 Playwright",
       "type": "CUSTOM.ticketOwnerScheduled",
@@ -45,6 +56,17 @@
           }
         ]
       ]
+    },
+    "手动执行入口": {
+      "main": [
+        [
+          {
+            "node": "领取任务并执行 Playwright",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "active": false,
@@ -53,7 +75,7 @@
     "saveDataErrorExecution": "none",
     "saveDataSuccessExecution": "none",
     "saveManualExecutions": false,
-    "executionTimeout": 3700,
+    "executionTimeout": 4500,
     "timezone": "Asia/Shanghai"
   },
   "versionId": "0e84d6d2-bf22-4b11-8c82-9ea998a1f813",

@@ -36,7 +36,7 @@ describe('JanePage history archive warning source', () => {
 })
 
 describe('JanePage upload fields source', () => {
-  it('allows xlsm workbooks for Copy of TMS while keeping country.xlsx locked to xlsx', () => {
+  it('allows xlsm workbooks for Release/Unrelease while keeping country.xlsx locked to xlsx', () => {
     const uploadFieldsBlock = extractUploadFieldsBlock(readPageSource())
     const customerFieldBlock = extractUploadFieldBlock(uploadFieldsBlock, 'customer')
     const countryFieldBlock = extractUploadFieldBlock(uploadFieldsBlock, 'country')

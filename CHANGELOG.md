@@ -1,3 +1,40 @@
+## [1.0.0-beta.3.79](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.78...v1.0.0-beta.3.79) (2026-07-29)
+
+### Bug Fixes
+
+* 收紧定时采集容器文件权限 ([b551cea](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b551cea247c399813c6df1f0349fbaa611e6f2d4))
+* 隔离定时采集浏览器进程环境 ([3a46fad](http://172.16.48.208:3001/luenthai-ai/TOS/commit/3a46fad3777561cfac6d37954a57e6cf023ef8c1))
+
+## [1.0.0-beta.3.78](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.77...v1.0.0-beta.3.78) (2026-07-28)
+
+### Features
+
+* 新增 Ticket 归属服务器定时采集 ([a2c9441](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a2c9441465e026c7823166a74a17c1c32a550557))
+
+## [1.0.0-beta.3.77](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.76...v1.0.0-beta.3.77) (2026-07-28)
+
+### Bug Fixes
+
+* 更新 Jane 成品表上传文件名称 ([559c5bd](http://172.16.48.208:3001/luenthai-ai/TOS/commit/559c5bde89d8fd4f05def14cbbaff655f2d4dea1))
+
+## [1.0.0-beta.3.76](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.75...v1.0.0-beta.3.76) (2026-07-28)
+
+### Bug Fixes
+
+* 修复 Jane 带点尺码分组 ([50529ca](http://172.16.48.208:3001/luenthai-ai/TOS/commit/50529ca0196eff7d2e289ea462e37e55a31bdd4e))
+
+## [1.0.0-beta.3.75](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.74...v1.0.0-beta.3.75) (2026-07-28)
+
+## [1.0.0-beta.3.74](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.73...v1.0.0-beta.3.74) (2026-07-28)
+
+## [1.0.0-beta.3.73](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.72...v1.0.0-beta.3.73) (2026-07-27)
+
+## [1.0.0-beta.3.72](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.71...v1.0.0-beta.3.72) (2026-07-27)
+
+### Features
+
+* SAP Proceed 改用四并发模拟请求 ([0c11ee5](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0c11ee55c4d8ca1bc632b57d83257ad2f4116926))
+
 ## [1.0.0-beta.3.71](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.70...v1.0.0-beta.3.71) (2026-07-27)
 
 ## [1.0.0-beta.3.70](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.69...v1.0.0-beta.3.70) (2026-07-27)

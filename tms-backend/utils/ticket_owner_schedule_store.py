@@ -7,6 +7,7 @@ from typing import Any
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+from utils.mysql_store import ensure_schema as ensure_automation_schema
 from utils.mysql_store import mysql_connection
 
 
@@ -264,6 +265,7 @@ def list_ticket_owner_schedules(*, include_disabled: bool = True) -> list[dict[s
 
 def claim_due_ticket_owner_job(*, now: datetime | None = None) -> dict[str, Any] | None:
     ensure_ticket_owner_schedule_schema()
+    ensure_automation_schema()
     now_utc = _as_naive_utc(_as_aware_utc(now or datetime.now(UTC)))
     stale_before = now_utc - timedelta(hours=6)
     with mysql_connection() as connection:
@@ -275,10 +277,61 @@ def claim_due_ticket_owner_job(*, now: datetime | None = None) -> dict[str, Any]
                     message = '任务超过 6 小时仍未完成，已由调度器标记失败。',
                     finished_at = %s,
                     updated_at = CURRENT_TIMESTAMP
-                WHERE status IN ('claimed', 'running')
+                WHERE status IN ('claimed', 'running', 'finalizing')
                   AND COALESCE(started_at, claimed_at, created_at) < %s
                 """,
                 (now_utc, stale_before),
+            )
+            stale_message = "任务超过 6 小时仍未完成，已由调度器标记失败。"
+            cursor.execute(
+                """
+                UPDATE tos_automation_batch_attempts a
+                JOIN tos_ticket_owner_schedule_jobs j ON j.attempt_id = a.attempt_id
+                SET a.status = 'failed',
+                    a.message = %s,
+                    a.finished_at = %s,
+                    a.updated_at = CURRENT_TIMESTAMP
+                WHERE j.status = 'failed'
+                  AND j.finished_at = %s
+                """,
+                (stale_message, now_utc, now_utc),
+            )
+            cursor.execute(
+                """
+                UPDATE tos_automation_batches b
+                JOIN tos_ticket_owner_schedule_jobs j ON j.batch_id = b.batch_id
+                SET b.status = 'failed',
+                    b.message = %s,
+                    b.checkpoint_json = CASE
+                      WHEN JSON_VALID(b.checkpoint_json)
+                        THEN JSON_SET(
+                          b.checkpoint_json,
+                          '$.status', 'failed',
+                          '$.message', %s
+                        )
+                      ELSE JSON_OBJECT('status', 'failed', 'message', %s)
+                    END,
+                    b.updated_at = CURRENT_TIMESTAMP
+                WHERE j.status = 'failed'
+                  AND j.finished_at = %s
+                """,
+                (stale_message, stale_message, stale_message, now_utc),
+            )
+            cursor.execute(
+                """
+                UPDATE tos_activity_records r
+                JOIN tos_ticket_owner_schedule_jobs j ON j.run_id = r.activity_id
+                SET r.status = 'failed',
+                    r.status_label = '失败',
+                    r.message = %s,
+                    r.technical_message = %s,
+                    r.finished_at = %s,
+                    r.updated_at = CURRENT_TIMESTAMP
+                WHERE r.activity_type = 'automation'
+                  AND j.status = 'failed'
+                  AND j.finished_at = %s
+                """,
+                (stale_message, stale_message, now_utc, now_utc),
             )
             cursor.execute(
                 """
@@ -305,7 +358,11 @@ def claim_due_ticket_owner_job(*, now: datetime | None = None) -> dict[str, Any]
             run_id = f"{now_utc.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:10]}"
             batch_id = f"ticket-scheduled-{now_utc.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:8]}"
             attempt_id = f"tos-attempt-{now_utc.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:8]}"
-            next_run_at = compute_next_run_at(normalized_schedule, after=_as_aware_utc(scheduled_for))
+            # Skip historical catch-up loops. One overdue occurrence is claimed,
+            # then the schedule advances from "now" when that is later than the
+            # original due time.
+            advance_after = _schedule_advance_reference(scheduled_for, now_utc)
+            next_run_at = compute_next_run_at(normalized_schedule, after=advance_after)
 
             cursor.execute(
                 """
@@ -374,7 +431,8 @@ def list_ticket_owner_jobs(*, schedule_id: str | None = None, limit: int = 50) -
         with connection.cursor() as cursor:
             cursor.execute(
                 f"""
-                SELECT j.*, s.schedule_name, s.account_key, s.timezone_name
+                SELECT j.*, s.schedule_name, s.account_key, s.timezone_name,
+                       s.options_json
                 FROM tos_ticket_owner_schedule_jobs j
                 LEFT JOIN tos_ticket_owner_schedules s ON s.schedule_id = j.schedule_id
                 {where}
@@ -394,6 +452,27 @@ def mark_ticket_owner_job_running(job_id: str, message: str = "") -> dict[str, A
         message=message or "服务器浏览器正在采集 Ticket ownership 数据。",
         started_at=datetime.utcnow(),
     )
+
+
+def begin_ticket_owner_job_completion(job_id: str) -> bool:
+    """Atomically acquire the one-writer completion lease for a job."""
+    ensure_ticket_owner_schedule_schema()
+    with mysql_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                UPDATE tos_ticket_owner_schedule_jobs
+                SET status = 'finalizing',
+                    message = '采集已结束，正在归档结果文件。',
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE job_id = %s
+                  AND status IN ('claimed', 'running')
+                """,
+                (job_id,),
+            )
+            acquired = cursor.rowcount > 0
+        connection.commit()
+    return acquired
 
 
 def complete_ticket_owner_job(
@@ -434,6 +513,7 @@ def _update_ticket_owner_job(
                     finished_at = COALESCE(%s, finished_at),
                     updated_at = CURRENT_TIMESTAMP
                 WHERE job_id = %s
+                  AND status NOT IN ('success', 'partial', 'failed', 'interrupted')
                 """,
                 (
                     status,
@@ -521,6 +601,13 @@ def _as_aware_utc(value: datetime) -> datetime:
 
 def _as_naive_utc(value: datetime) -> datetime:
     return _as_aware_utc(value).replace(tzinfo=None)
+
+
+def _schedule_advance_reference(scheduled_for: datetime, now_utc: datetime) -> datetime:
+    return max(
+        _as_aware_utc(scheduled_for),
+        _as_aware_utc(now_utc),
+    )
 
 
 def _safe_json_dict(value: Any) -> dict[str, Any]:

@@ -4,6 +4,24 @@ const { spawn } = require("node:child_process");
 const { mkdir, writeFile } = require("node:fs/promises");
 const path = require("node:path");
 
+const EXECUTOR_INHERITED_ENV_KEYS = Object.freeze([
+  "PATH",
+  "HOME",
+  "LANG",
+  "LANGUAGE",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TZ",
+  "TMPDIR",
+  "TMP",
+  "TEMP",
+  "XDG_CACHE_HOME",
+  "XDG_CONFIG_HOME",
+  "PLAYWRIGHT_BROWSERS_PATH",
+  "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD",
+  "TOS_CHROMIUM_EXECUTABLE_PATH",
+]);
+
 
 async function runScheduledTicketJob({ jobId, log = () => {} }) {
   const config = readConfig();
@@ -26,7 +44,7 @@ async function runScheduledTicketJob({ jobId, log = () => {} }) {
     const jobPayload = await readBackendJobPayload(config, resolvedJobId);
     await prepareExecutorConfig(config);
     child = startExecutor(config, log);
-    await waitForExecutor(config);
+    await waitForExecutor(config, child);
     const executorPayload = {
       ...(jobPayload.payload || {}),
       backendBaseUrl: config.backendBaseUrl,
@@ -35,7 +53,7 @@ async function runScheduledTicketJob({ jobId, log = () => {} }) {
         backendBaseUrl: config.backendBaseUrl,
       },
     };
-    const response = await fetch(
+    const response = await fetchWithTimeout(
       `${config.executorUrl}/api/run-ticket-owner-statistics`,
       {
         method: "POST",
@@ -44,10 +62,13 @@ async function runScheduledTicketJob({ jobId, log = () => {} }) {
           "X-Executor-Token": config.internalExecutorToken,
         },
         body: JSON.stringify(executorPayload),
-      }
+      },
+      config.executionTimeoutMs
     );
     const raw = await response.text();
-    const result = parseExecutorResult(raw, response.status);
+    const result = sanitizeExecutorResult(
+      parseExecutorResult(raw, response.status)
+    );
     const completion = await completeBackendJob(config, resolvedJobId, result);
     return {
       ok: completion.ok,
@@ -101,6 +122,11 @@ function readConfig() {
     executorRoot,
     dataRoot,
     port,
+    executionTimeoutMs: toBoundedPositiveInteger(
+      process.env.TOS_TICKET_EXECUTION_TIMEOUT_MS,
+      3600000,
+      4000000
+    ),
     executorUrl: `http://127.0.0.1:${port}`,
     loginUrl: String(process.env.TOS_TICKET_LOGIN_URL || "").trim(),
   };
@@ -144,25 +170,47 @@ function startExecutor(config, log) {
   const entry = path.join(config.executorRoot, "server.mjs");
   const child = spawn(process.execPath, [entry], {
     cwd: config.executorRoot,
-    env: {
-      ...process.env,
-      TMS_PLAYWRIGHT_HOST: "127.0.0.1",
-      TMS_PLAYWRIGHT_PORT: String(config.port),
-      TMS_PLAYWRIGHT_DATA_DIR: config.dataRoot,
-      TMS_AUTOMATION_APP_ID: "ticket-owner-scheduled-n8n",
-      TMS_AUTOMATION_MODULE_SOURCE: "n8n-playwright-node",
-    },
+    env: buildExecutorEnvironment(config),
     stdio: ["ignore", "pipe", "pipe"],
   });
   child.stdout?.on("data", (chunk) => log(`[ticket-playwright] ${String(chunk).trimEnd()}`));
   child.stderr?.on("data", (chunk) => log(`[ticket-playwright] ${String(chunk).trimEnd()}`));
+  child.once("error", (error) => {
+    child.startError = error;
+    log(`[ticket-playwright] failed to start: ${error?.message || error}`);
+  });
   return child;
 }
 
 
-async function waitForExecutor(config) {
+function buildExecutorEnvironment(config) {
+  // Do not expose n8n credentials, database settings, or service tokens to the
+  // browser child process. Authentication is delivered through its private
+  // runtime config and one job payload instead.
+  const environment = {};
+  for (const key of EXECUTOR_INHERITED_ENV_KEYS) {
+    if (process.env[key] !== undefined) {
+      environment[key] = String(process.env[key]);
+    }
+  }
+  return {
+    ...environment,
+    TMS_PLAYWRIGHT_HOST: "127.0.0.1",
+    TMS_PLAYWRIGHT_PORT: String(config.port),
+    TMS_PLAYWRIGHT_DATA_DIR: config.dataRoot,
+    TOS_AUTOMATION_APP_ID: "ticket-owner-scheduled-n8n",
+    TOS_AUTOMATION_MODULE_SOURCE: "n8n-playwright-node",
+  };
+}
+
+
+async function waitForExecutor(config, child) {
   const deadline = Date.now() + 60000;
   while (Date.now() < deadline) {
+    if (child?.startError) throw child.startError;
+    if (child?.exitCode !== null) {
+      throw new Error(`n8n 内部 Playwright 执行器提前退出（exit ${child.exitCode}）。`);
+    }
     try {
       const health = await fetchJson(`${config.executorUrl}/api/health`, {}, 3000);
       if (health?.ok) return;
@@ -220,15 +268,30 @@ async function completeBackendJob(config, jobId, result) {
 
 
 async function stopExecutor(child) {
-  if (!child || child.killed || child.exitCode !== null) return;
+  if (!child || child.exitCode !== null) return;
   child.kill("SIGTERM");
-  await Promise.race([
-    new Promise((resolve) => child.once("exit", resolve)),
-    delay(5000),
-  ]);
-  if (child.exitCode === null && !child.killed) {
+  await waitForChildExit(child, 5000);
+  if (child.exitCode === null) {
     child.kill("SIGKILL");
+    await waitForChildExit(child, 2000);
   }
+}
+
+
+function waitForChildExit(child, timeoutMs) {
+  if (!child || child.exitCode !== null) return Promise.resolve();
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      child.off("exit", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, timeoutMs);
+    child.once("exit", finish);
+  });
 }
 
 
@@ -241,6 +304,32 @@ function parseExecutorResult(raw, status) {
       loginSuccess: false,
       message: `Playwright executor returned invalid JSON (HTTP ${status}).`,
     };
+  }
+}
+
+
+function sanitizeExecutorResult(value) {
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeExecutorResult(item));
+  }
+  if (!value || typeof value !== "object") return value;
+
+  const sanitized = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (/(password|secret|token|cookie)/i.test(key)) continue;
+    sanitized[key] = sanitizeExecutorResult(item);
+  }
+  return sanitized;
+}
+
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 30000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -276,6 +365,11 @@ function normalizeBaseUrl(value) {
 function toPositiveInteger(value, fallback) {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+}
+
+
+function toBoundedPositiveInteger(value, fallback, maximum) {
+  return Math.min(toPositiveInteger(value, fallback), maximum);
 }
 
 

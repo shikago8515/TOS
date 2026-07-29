@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import hmac
+import hashlib
+import json
 import os
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from api.automation_storage_api import RunUpdatePayload, finish_run
@@ -15,11 +17,16 @@ from utils.mysql_store import (
     create_automation_batch,
     create_automation_batch_attempt,
     create_automation_run,
+    get_automation_batch,
+    get_automation_batch_attempt,
     get_automation_credentials,
     list_automation_run_files,
+    update_automation_batch_attempt,
+    update_automation_batch_checkpoint,
     update_automation_run,
 )
 from utils.ticket_owner_schedule_store import (
+    begin_ticket_owner_job_completion,
     claim_due_ticket_owner_job,
     complete_ticket_owner_job,
     compute_next_run_at,
@@ -40,6 +47,8 @@ router = APIRouter(
 )
 UTC = timezone.utc
 BEIJING_TZ = timezone(timedelta(hours=8))
+TERMINAL_JOB_STATUSES = frozenset({"success", "partial", "failed", "interrupted"})
+SCHEDULE_OWNER_OPTION = "_schedulerOwner"
 TICKET_OWNER_AUTOMATION_ID = "ticket-owner-statistics"
 TICKET_OWNER_BUCKET_KEY = "ticket_owner_statistics"
 TICKET_OWNER_OBJECT_ROOT = "ticket-owner-statistics"
@@ -70,8 +79,13 @@ class ScheduledJobCompletePayload(BaseModel):
 
 
 @router.get("/schedules")
-def read_ticket_owner_schedules() -> dict[str, Any]:
-    schedules = [_schedule_payload(row) for row in list_ticket_owner_schedules()]
+def read_ticket_owner_schedules(request: Request) -> dict[str, Any]:
+    owner_key = _require_ui_owner(request)
+    schedules = [
+        _schedule_payload(row)
+        for row in list_ticket_owner_schedules()
+        if _schedule_belongs_to(row, owner_key)
+    ]
     return {
         "ok": True,
         "schedules": schedules,
@@ -79,8 +93,13 @@ def read_ticket_owner_schedules() -> dict[str, Any]:
 
 
 @router.post("/schedules")
-def add_ticket_owner_schedule(payload: TicketOwnerSchedulePayload) -> dict[str, Any]:
+def add_ticket_owner_schedule(
+    payload: TicketOwnerSchedulePayload,
+    request: Request,
+) -> dict[str, Any]:
+    owner_key = _require_ui_owner(request)
     normalized = _normalize_schedule_payload(payload)
+    normalized["options"][SCHEDULE_OWNER_OPTION] = owner_key
     _assert_account_ready(normalized["account_key"])
     try:
         normalized["next_run_at"] = compute_next_run_at(normalized)
@@ -97,10 +116,12 @@ def add_ticket_owner_schedule(payload: TicketOwnerSchedulePayload) -> dict[str, 
 def edit_ticket_owner_schedule(
     schedule_id: str,
     payload: TicketOwnerSchedulePayload,
+    request: Request,
 ) -> dict[str, Any]:
-    if not get_ticket_owner_schedule(schedule_id):
-        raise HTTPException(status_code=404, detail="定时计划不存在。")
+    owner_key = _require_ui_owner(request)
+    _get_owned_schedule(schedule_id, owner_key)
     normalized = _normalize_schedule_payload(payload)
+    normalized["options"][SCHEDULE_OWNER_OPTION] = owner_key
     _assert_account_ready(normalized["account_key"])
     try:
         row = update_ticket_owner_schedule(schedule_id, normalized)
@@ -113,9 +134,12 @@ def edit_ticket_owner_schedule(
 
 
 @router.delete("/schedules/{schedule_id}")
-def remove_ticket_owner_schedule(schedule_id: str) -> dict[str, Any]:
-    if not get_ticket_owner_schedule(schedule_id):
-        raise HTTPException(status_code=404, detail="定时计划不存在。")
+def remove_ticket_owner_schedule(
+    schedule_id: str,
+    request: Request,
+) -> dict[str, Any]:
+    owner_key = _require_ui_owner(request)
+    _get_owned_schedule(schedule_id, owner_key)
     return {
         "ok": True,
         "scheduleId": schedule_id,
@@ -125,13 +149,19 @@ def remove_ticket_owner_schedule(schedule_id: str) -> dict[str, Any]:
 
 @router.get("/jobs")
 def read_ticket_owner_schedule_jobs(
+    request: Request,
     scheduleId: str | None = Query(None),
     limit: int = Query(50, ge=1, le=200),
 ) -> dict[str, Any]:
+    owner_key = _require_ui_owner(request)
+    if scheduleId:
+        _get_owned_schedule(scheduleId, owner_key)
     jobs = [
         _job_payload(row, include_files=True)
-        for row in list_ticket_owner_jobs(schedule_id=scheduleId, limit=limit)
+        for row in list_ticket_owner_jobs(schedule_id=scheduleId, limit=200)
+        if _schedule_belongs_to(row, owner_key)
     ]
+    jobs = jobs[:limit]
     return {
         "ok": True,
         "jobs": jobs,
@@ -154,10 +184,17 @@ def claim_ticket_owner_schedule_job(
     try:
         _create_job_run_records(job)
     except Exception as exc:
+        failed_message = f"创建服务器运行记录失败：{_exception_message(exc, '未知存储错误')}"
+        _finalize_job_records(
+            job,
+            status="failed",
+            message=failed_message,
+            result={"phase": "create-run-record", "message": failed_message},
+        )
         complete_ticket_owner_job(
             job["job_id"],
             status="failed",
-            message=f"创建服务器运行记录失败：{exc}",
+            message=failed_message,
             result_summary={"phase": "create-run-record"},
         )
         raise
@@ -180,7 +217,23 @@ def read_ticket_owner_schedule_job_payload(
     if str(job.get("status") or "").lower() not in {"claimed", "running"}:
         raise HTTPException(status_code=409, detail="定时任务当前状态不允许执行。")
 
-    username, password, source_module_id = _resolve_credentials(job.get("account_key") or "default")
+    try:
+        username, password, source_module_id = _resolve_credentials(job.get("account_key") or "default")
+    except Exception as exc:
+        message = _exception_message(exc, "读取账号档案失败，定时任务无法开始。")
+        _finalize_job_records(
+            job,
+            status="failed",
+            message=message,
+            result={"phase": "resolve-credentials", "error": message},
+        )
+        complete_ticket_owner_job(
+            job_id,
+            status="failed",
+            message=message,
+            result_summary={"phase": "resolve-credentials"},
+        )
+        raise
     mark_ticket_owner_job_running(
         job_id,
         "北京服务器浏览器已领取任务，正在登录 Microsoft / SAP BTP。",
@@ -213,7 +266,7 @@ def read_ticket_owner_schedule_job_payload(
                 "mode": "new",
                 "snapshot": {},
             },
-            **(job.get("options") or {}),
+            **_execution_options(job.get("options")),
         },
         "credentialSourceModuleId": source_module_id,
     }
@@ -229,6 +282,13 @@ async def finish_ticket_owner_schedule_job(
     job = get_ticket_owner_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="定时任务不存在。")
+    if str(job.get("status") or "").lower() in TERMINAL_JOB_STATUSES:
+        return _terminal_job_response(job)
+    if not begin_ticket_owner_job_completion(job_id):
+        current = get_ticket_owner_job(job_id)
+        if current and str(current.get("status") or "").lower() in TERMINAL_JOB_STATUSES:
+            return _terminal_job_response(current)
+        raise HTTPException(status_code=409, detail="该定时任务正在归档，请稍后刷新。")
 
     result = payload.result if isinstance(payload.result, dict) else {}
     summary = _result_summary(result)
@@ -265,16 +325,74 @@ async def finish_ticket_owner_schedule_job(
                 resultFiles=[],
             )
             run_result = await finish_run(job["run_id"], run_payload)
+        archived_files = list_automation_run_files(job["run_id"])
+        archived_roles = {
+            str(item.get("file_role") or "")
+            for item in archived_files
+        }
+        required_roles = _required_archive_roles(status)
+        warnings = [
+            str(item).strip()
+            for item in (run_result.get("warnings") or [])
+            if str(item).strip()
+        ]
+        missing_roles = sorted(required_roles - archived_roles)
+        if warnings or missing_roles:
+            details: list[str] = []
+            if missing_roles:
+                details.append(f"缺少归档文件：{', '.join(missing_roles)}")
+            if warnings:
+                details.append("；".join(warnings))
+            raise RuntimeError("；".join(details) or "结果文件归档不完整。")
     except Exception as exc:
-        failed_message = f"结果归档失败：{exc}"
+        failed_message = f"结果归档失败：{_exception_message(exc, '未知归档错误')}"
+        failure_summary = {**summary, "archiveFailed": True}
+        _finalize_job_records(
+            job,
+            status="failed",
+            message=failed_message,
+            result={
+                "phase": "archive-results",
+                "summary": failure_summary,
+                "message": failed_message,
+            },
+        )
         complete_ticket_owner_job(
             job_id,
             status="failed",
             message=failed_message,
-            result_summary={**summary, "archiveFailed": True},
+            result_summary=failure_summary,
         )
-        raise
+        raise HTTPException(status_code=503, detail=failed_message) from exc
 
+    try:
+        _finalize_job_records(
+            job,
+            status=status,
+            message=message,
+            result=result,
+            strict=True,
+        )
+    except Exception as exc:
+        failed_message = f"运行记录收尾失败：{_exception_message(exc, '未知存储错误')}"
+        failure_summary = {**summary, "finalizeFailed": True}
+        _finalize_job_records(
+            job,
+            status="failed",
+            message=failed_message,
+            result={
+                "phase": "finalize-records",
+                "summary": failure_summary,
+                "message": failed_message,
+            },
+        )
+        complete_ticket_owner_job(
+            job_id,
+            status="failed",
+            message=failed_message,
+            result_summary=failure_summary,
+        )
+        raise HTTPException(status_code=503, detail=failed_message) from exc
     updated_job = complete_ticket_owner_job(
         job_id,
         status=status,
@@ -295,7 +413,6 @@ def _create_job_run_records(job: dict[str, Any]) -> None:
     run_id = str(job["run_id"])
     batch_id = str(job["batch_id"])
     attempt_id = str(job["attempt_id"])
-    scheduled_for = job.get("scheduled_for") or datetime.utcnow()
     schedule_name = str(job.get("schedule_name") or "Ticket ownership 定时任务")
     create_automation_run({
         "run_id": run_id,
@@ -306,7 +423,9 @@ def _create_job_run_records(job: dict[str, Any]) -> None:
         "message": "n8n 已触发北京服务器 Ticket ownership 定时采集。",
         "started_at": datetime.utcnow(),
     })
-    date_folder = _as_beijing(scheduled_for).strftime("%Y-%m-%d")
+    # Missed schedules may carry an old scheduled_for value. Storage is grouped
+    # by the actual Beijing execution day, never by the historical due date.
+    date_folder = _as_beijing(datetime.utcnow()).strftime("%Y-%m-%d")
     object_prefix = f"{TICKET_OWNER_OBJECT_ROOT}/{date_folder}/{batch_id}"
     create_automation_batch({
         "batch_id": batch_id,
@@ -399,6 +518,199 @@ def _authorize_scheduler(provided: str) -> None:
         raise HTTPException(status_code=503, detail="服务器尚未配置 n8n 调度服务令牌。")
     if not provided or not hmac.compare_digest(provided, expected):
         raise HTTPException(status_code=401, detail="无效的 n8n 调度服务令牌。")
+
+
+def _require_ui_owner(request: Request) -> str:
+    """Resolve an optional trusted proxy identity without a browser secret.
+
+    TOS does not currently have a backend-wide user session contract. Therefore
+    identity headers are ignored unless the deployment explicitly confirms that
+    its reverse proxy overwrites them and enables the opt-in environment flag.
+    The default matches the existing automation-credentials API boundary and
+    keeps current desktop/public UI requests compatible.
+    """
+    trust_proxy_identity = (
+        str(os.environ.get("TOS_TICKET_SCHEDULER_TRUST_PROXY_IDENTITY") or "")
+        .strip()
+        .casefold()
+        in {"1", "true", "yes", "on"}
+    )
+    client_host = str(getattr(request.client, "host", "") or "").strip().casefold()
+    if not trust_proxy_identity:
+        return "local-desktop" if client_host in {"127.0.0.1", "::1", "localhost"} else "shared-desktop"
+
+    identity = next((
+        str(request.headers.get(header) or "").strip()
+        for header in (
+            "Remote-User",
+            "Remote-Email",
+            "X-Forwarded-User",
+            "X-Authenticated-User",
+        )
+        if str(request.headers.get(header) or "").strip()
+    ), "")
+    if identity:
+        digest = hashlib.sha256(identity.casefold().encode("utf-8")).hexdigest()
+        return f"proxy:{digest}"
+
+    if client_host in {"127.0.0.1", "::1", "localhost"}:
+        return "local-desktop"
+
+    raise HTTPException(
+        status_code=401,
+        detail="定时采集页面需要通过已登录的 TOS 入口访问。",
+    )
+
+
+def _get_owned_schedule(schedule_id: str, owner_key: str) -> dict[str, Any]:
+    row = get_ticket_owner_schedule(schedule_id)
+    if not row or not _schedule_belongs_to(row, owner_key):
+        # Do not reveal whether another user's schedule exists.
+        raise HTTPException(status_code=404, detail="定时计划不存在。")
+    return row
+
+
+def _schedule_belongs_to(row: dict[str, Any], owner_key: str) -> bool:
+    options = row.get("options") if isinstance(row.get("options"), dict) else {}
+    stored_owner = str(options.get(SCHEDULE_OWNER_OPTION) or "").strip()
+    if stored_owner:
+        return hmac.compare_digest(stored_owner, owner_key)
+    # Legacy owner-less rows follow the pre-auth shared/local access boundary.
+    return owner_key in {"local-desktop", "shared-desktop"}
+
+
+def _execution_options(value: Any) -> dict[str, Any]:
+    options = value if isinstance(value, dict) else {}
+    return {
+        key: item
+        for key, item in options.items()
+        if isinstance(key, str) and not key.startswith("_")
+    }
+
+
+def _terminal_job_response(job: dict[str, Any]) -> dict[str, Any]:
+    status = str(job.get("status") or "").lower()
+    job_response = _job_payload(job, include_files=True)
+    return {
+        "ok": status in {"success", "partial"},
+        "job": job_response,
+        "run": None,
+        "files": job_response.get("files", []),
+        "warnings": [],
+        "idempotent": True,
+    }
+
+
+def _required_archive_roles(status: str) -> set[str]:
+    if status in {"success", "partial"}:
+        return {"result_excel", "result_json"}
+    return {"result_json"}
+
+
+def _finalize_job_records(
+    job: dict[str, Any],
+    *,
+    status: str,
+    message: str,
+    result: dict[str, Any],
+    strict: bool = False,
+) -> None:
+    """Keep run, batch and attempt terminal states aligned with the job."""
+    errors: list[str] = []
+    finished_at = datetime.utcnow()
+    summary = _result_summary(result) if isinstance(result, dict) else {}
+    batch_status = status if status in TERMINAL_JOB_STATUSES else "failed"
+
+    run_id = str(job.get("run_id") or "").strip()
+    if run_id:
+        try:
+            update_automation_run(run_id, status, message, result, finished_at)
+        except Exception as exc:  # pragma: no cover - exercised via strict caller
+            errors.append(f"run: {exc}")
+
+    batch_id = str(job.get("batch_id") or "").strip()
+    if batch_id:
+        try:
+            batch = get_automation_batch(batch_id)
+            if batch:
+                checkpoint = _safe_json_dict(batch.get("checkpoint_json"))
+                attempted_tickets = int(summary.get("attemptedTicketCount") or 0)
+                failed_tickets = int(summary.get("failedTicketCount") or 0)
+                completed_tickets = (
+                    max(attempted_tickets - failed_tickets, 0)
+                    if attempted_tickets
+                    else int(summary.get("rowCount") or 0)
+                )
+                total = max(
+                    int(batch.get("total_count") or 0),
+                    attempted_tickets,
+                    completed_tickets + failed_tickets,
+                )
+                completed = max(
+                    int(batch.get("completed_count") or 0),
+                    completed_tickets,
+                )
+                failed = max(
+                    int(batch.get("failed_count") or 0),
+                    failed_tickets,
+                )
+                pending = max(total - completed - failed, 0)
+                checkpoint.update({
+                    "status": batch_status,
+                    "message": message,
+                    "resultSummary": summary,
+                    "finishedAt": finished_at.isoformat(),
+                    "updatedAt": finished_at.isoformat(),
+                })
+                update_automation_batch_checkpoint(batch_id, {
+                    "run_id": run_id,
+                    "status": batch_status,
+                    "message": message,
+                    "total_count": total,
+                    "completed_count": completed,
+                    "failed_count": failed,
+                    "pending_count": pending,
+                    "checkpoint": checkpoint,
+                    "object_prefix": (
+                        f"{TICKET_OWNER_OBJECT_ROOT}/"
+                        f"{_as_beijing(finished_at).strftime('%Y-%m-%d')}/"
+                        f"{batch_id}"
+                    ),
+                })
+        except Exception as exc:  # pragma: no cover - exercised via strict caller
+            errors.append(f"batch: {exc}")
+
+    attempt_id = str(job.get("attempt_id") or "").strip()
+    if attempt_id:
+        try:
+            if get_automation_batch_attempt(attempt_id):
+                update_automation_batch_attempt(attempt_id, {
+                    "status": batch_status,
+                    "message": message,
+                    "result": result,
+                    "finished_at": finished_at,
+                })
+        except Exception as exc:  # pragma: no cover - exercised via strict caller
+            errors.append(f"attempt: {exc}")
+
+    if strict and errors:
+        raise RuntimeError("；".join(errors))
+
+
+def _exception_message(exc: Exception, fallback: str) -> str:
+    if isinstance(exc, HTTPException):
+        return str(exc.detail or fallback)
+    return str(exc).strip() or fallback
+
+
+def _safe_json_dict(value: Any) -> dict[str, Any]:
+    if isinstance(value, dict):
+        return dict(value)
+    try:
+        parsed = json.loads(value or "{}")
+    except (TypeError, json.JSONDecodeError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
 
 
 def _sanitize_options(options: dict[str, Any]) -> dict[str, Any]:

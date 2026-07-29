@@ -868,6 +868,9 @@ function handleCredentialNotice(notice: CredentialNotice): void {
   messageTone.value = notice.tone
   message.value = notice.message
 }
+function handleCredentialOptions(options: ExecutorCredentialOption[]): void {
+  credentialAccountOptions.value = options.map((option) => ({ ...option }))
+}
 async function refreshAutomationTemplates(): Promise<void> { if (!entry.value) return; templateLoading.value = true; try { automationTemplates.value = await fetchAutomationTemplates(entry.value.id) } catch { automationTemplates.value = [] } finally { templateLoading.value = false } }
 async function downloadPrimaryTemplate(): Promise<void> { try { await downloadAutomationTemplate(primaryTemplate.value); messageTone.value = 'success'; message.value = text('模板下载已开始。') } catch (e) { const m = readErrorMessage(e, text('模板下载失败。')); messageTone.value = 'warning'; message.value = m; void showAppAlert(m, { tone: 'warning' }) } }
 function downloadAutomationHelper(): void { void openAutomationHelperDownload() }
@@ -1440,9 +1443,6 @@ function updateShippingArtifactLinks(p: Record<string, any> | null): void {
     resultFileName: String(p?.artifacts?.resultFileName || ''),
     failedFileName: String(p?.artifacts?.failedRowsFileName || ''),
   }
-}
-function handleCredentialOptions(options: ExecutorCredentialOption[]): void {
-  credentialAccountOptions.value = options.map((option) => ({ ...option }))
 }
 function readCompletedRunResultExcelUrl(run: Record<string, any>): string {
   return readCompletedRunArtifactUrl(run, 'resultExcelUrl')

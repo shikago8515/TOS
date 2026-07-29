@@ -1218,6 +1218,7 @@ def update_automation_batch_checkpoint(
                     failed_count = %s,
                     pending_count = %s,
                     checkpoint_json = %s,
+                    object_prefix = COALESCE(NULLIF(%s, ''), object_prefix),
                     updated_at = CURRENT_TIMESTAMP
                 WHERE batch_id = %s
                 """,
@@ -1230,6 +1231,7 @@ def update_automation_batch_checkpoint(
                     int(updates.get("failed_count") or 0),
                     int(updates.get("pending_count") or 0),
                     checkpoint_json,
+                    updates.get("object_prefix", ""),
                     batch_id,
                 ),
             )

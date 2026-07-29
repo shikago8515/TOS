@@ -5018,6 +5018,599 @@ class SophiaTinaModule:
             cls._clean_key(article_num).upper(),
         )
 
+    @staticmethod
+    def _add_diagnostic(
+        diagnostics: List[Dict[str, Any]],
+        seen_diagnostics: Set[Tuple[str, str, str]],
+        level: str,
+        diag_type: str,
+        key: str,
+        message: str,
+    ) -> None:
+        # 同一个问题只写一次，避免 Diagnostics 被明细行重复撑大。
+        dedupe_key = (diag_type, key, message)
+        if dedupe_key in seen_diagnostics:
+            return
+        seen_diagnostics.add(dedupe_key)
+        diagnostics.append({
+            "level": level,
+            "type": diag_type,
+            "key": key,
+            "message": message,
+        })
+
+    def _resolve_process_columns(
+        self,
+        tms_df: pd.DataFrame,
+        tms_price_df: pd.DataFrame,
+        price_df: pd.DataFrame,
+    ) -> Tuple[Dict[str, Optional[str]], Dict[str, Optional[str]], Dict[str, Optional[str]]]:
+        # 这里继续按业务别名而不是固定列序定位，兼容历史导出文件的列名大小写和说明文字差异。
+        tms_columns = {
+            "factory": self._require_column(tms_df, ["Factory"], "TMS"),
+            "po": self._find_column(tms_df, ["PO Number"]),
+            "working": self._require_column(tms_df, ["Working Number"], "TMS"),
+            "article": self._require_column(tms_df, ["Article Number"], "TMS"),
+            "article_name": self._require_column(tms_df, ["Article Description"], "TMS"),
+            "crd": self._require_column(tms_df, ["Customer Request Date (CRD)"], "TMS"),
+            "podd": self._require_column(tms_df, ["PODD"], "TMS"),
+            "shipment": self._find_column(tms_df, ["Shipment Method", "Shipment Mode", "Shipment Method/Shipment Mode"]),
+            "gps": self._require_column(tms_df, ["Gps Customer Number"], "TMS"),
+            "country": self._require_column(tms_df, ["Country/Region"], "TMS"),
+            "quantity": self._require_column(tms_df, ["Ordered Quantity"], "TMS"),
+        }
+        tms_price_columns = {
+            "working": self._require_column(tms_price_df, ["Working Number (M)"], "TMS Price"),
+            "article": self._require_column(tms_price_df, ["Article Number (A)"], "TMS Price"),
+            "season": self._require_column(tms_price_df, ["Season (M)"], "TMS Price"),
+            "marketing_forecast": self._require_column(tms_price_df, ["Marketing Forecast (M)"], "TMS Price"),
+            "milestone": self._require_column(tms_price_df, ["Milestone (C)"], "TMS Price"),
+            "tms_price": self._require_column(tms_price_df, ["Intl. FOB (C)"], "TMS Price"),
+            "factory_group": self._find_column(tms_price_df, ["Factory Group Code (MF)"]),
+        }
+        price_columns = {
+            "pack": self._find_column(price_df, ["Pack"]),
+            "season": self._require_column(price_df, ["Season"], "Factory Price"),
+            "working": self._require_column(price_df, ["Working Number"], "Factory Price"),
+            "article": self._require_column(price_df, ["Article Number"], "Factory Price"),
+            "factory": self._require_column(price_df, ["Factory"], "Factory Price"),
+            "factory_price": self._require_column(price_df, ["Factory Price"], "Factory Price"),
+            "tms_price": self._find_column(price_df, ["TMS Price"]),
+        }
+        return tms_columns, tms_price_columns, price_columns
+
+    def _build_tms_detail_groups(
+        self,
+        tms_df: pd.DataFrame,
+        tms_columns: Dict[str, Optional[str]],
+    ) -> Tuple[Set[str], Set[Tuple[str, str]], Dict[Tuple[str, ...], Dict[str, Any]], Dict[str, Set[Tuple[str, ...]]]]:
+        working_numbers: Set[str] = set()
+        used_article_keys: Set[Tuple[str, str]] = set()
+        tms_groups: Dict[Tuple[str, ...], Dict[str, Any]] = {}
+        po_combo_keys: Dict[str, Set[Tuple[str, ...]]] = defaultdict(set)
+
+        for _, row in tms_df.iterrows():
+            working_num = self._clean_text(row[tms_columns["working"]])
+            article_num = self._clean_text(row[tms_columns["article"]])
+            if not working_num or not article_num:
+                continue
+
+            po_number = self._clean_text(row[tms_columns["po"]]) if tms_columns["po"] else ""
+            source_factory = self._clean_text(row[tms_columns["factory"]])
+            shipment_method = self._clean_text(row[tms_columns["shipment"]]) if tms_columns["shipment"] else ""
+            working_numbers.add(working_num.upper())
+            used_article_keys.add((working_num.upper(), article_num.upper()))
+            group_values = {
+                '_po_number': po_number,
+                '_source_factory': source_factory,
+                'Factory': source_factory,
+                'Working Number': working_num,
+                'Article Number': article_num,
+                'Article Name': self._clean_text(row[tms_columns["article_name"]]),
+                'CRD': self._clean_output_value(row[tms_columns["crd"]]),
+                'PODD': self._clean_output_value(row[tms_columns["podd"]]),
+                'Shipment Method': shipment_method,
+                'Gps Customer Number': self._clean_text(row[tms_columns["gps"]]),
+                'Country/Region': self._clean_text(row[tms_columns["country"]]),
+            }
+            key = tuple([
+                self._group_key_value(po_number),
+                self._group_key_value(source_factory),
+                self._group_key_value(working_num),
+                self._group_key_value(article_num),
+                self._group_key_value(row[tms_columns["article_name"]]),
+                self._group_key_value(row[tms_columns["crd"]]),
+                self._group_key_value(row[tms_columns["podd"]]),
+                self._group_key_value(shipment_method),
+                self._group_key_value(row[tms_columns["gps"]]),
+                self._group_key_value(row[tms_columns["country"]]),
+            ])
+            if key not in tms_groups:
+                tms_groups[key] = {
+                    **group_values,
+                    'Quantity': 0.0,
+                }
+            combo_key = (
+                self._group_key_value(source_factory),
+                self._group_key_value(working_num),
+                self._group_key_value(article_num),
+                self._group_key_value(row[tms_columns["gps"]]),
+                self._group_key_value(row[tms_columns["country"]]),
+            )
+            if po_number:
+                po_combo_keys[po_number.upper()].add(combo_key)
+            qty = self._optional_float(row[tms_columns["quantity"]]) or 0.0
+            tms_groups[key]['Quantity'] += qty
+
+        return working_numbers, used_article_keys, tms_groups, po_combo_keys
+
+    def _build_allocation_lookup(
+        self,
+        allocation_df: Optional[pd.DataFrame],
+        diagnostics: List[Dict[str, Any]],
+        seen_diagnostics: Set[Tuple[str, str, str]],
+    ) -> Dict[str, str]:
+        allocation_lookup: Dict[str, str] = {}
+        if allocation_df is None:
+            return allocation_lookup
+
+        allocation_po_col = self._require_column(allocation_df, ["PO"], "Allocation Factory")
+        allocation_col = self._require_column(allocation_df, ["Allocation"], "Allocation Factory")
+        allocation_conflicts: Dict[str, Set[str]] = defaultdict(set)
+        for _, row in allocation_df.iterrows():
+            po_key = self._clean_key(row[allocation_po_col]).upper()
+            allocation_value = self._clean_text(row[allocation_col])
+            if not po_key or not allocation_value:
+                continue
+            allocation_conflicts[po_key].add(allocation_value)
+            if po_key not in allocation_lookup:
+                allocation_lookup[po_key] = allocation_value
+        for po_key, values in allocation_conflicts.items():
+            if len(values) > 1:
+                self._add_diagnostic(
+                    diagnostics,
+                    seen_diagnostics,
+                    "WARN",
+                    "ALLOCATION_PO_CONFLICT",
+                    po_key,
+                    f"Allocation Factory 同一个 PO 存在多个 Allocation：{sorted(values)}；Result 使用首个值。",
+                )
+
+        return allocation_lookup
+
+    def _build_shipment_lookup(self, shipment_df: Optional[pd.DataFrame]) -> Dict[str, List[Dict[str, Any]]]:
+        shipment_lookup: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+        if shipment_df is None:
+            return shipment_lookup
+
+        shipment_po_col = self._require_column(shipment_df, ["purchasingdocument"], "Shipment Method")
+        shipment_method_col = self._require_column(shipment_df, ["shippinginstruction_desc"], "Shipment Method")
+        shipment_podd_col = self._require_column(shipment_df, ["po_delivery_date"], "Shipment Method")
+        shipment_qty_col = self._require_column(
+            shipment_df,
+            ["pord_order_qty", "Sum of pord_order_qty"],
+            "Shipment Method",
+        )
+        for _, row in shipment_df.iterrows():
+            po_key = self._clean_key(row[shipment_po_col]).upper()
+            if not po_key:
+                continue
+            shipment_lookup[po_key].append({
+                "Shipment Method": self._clean_text(row[shipment_method_col]),
+                "PODD": self._clean_output_value(row[shipment_podd_col]),
+                "Quantity": self._optional_float(row[shipment_qty_col]),
+            })
+
+        return shipment_lookup
+
+    def _expand_tms_groups_with_shipment(
+        self,
+        tms_groups: Dict[Tuple[str, ...], Dict[str, Any]],
+        shipment_lookup: Dict[str, List[Dict[str, Any]]],
+        po_combo_keys: Dict[str, Set[Tuple[str, ...]]],
+        diagnostics: List[Dict[str, Any]],
+        seen_diagnostics: Set[Tuple[str, str, str]],
+    ) -> List[Dict[str, Any]]:
+        expanded_groups: List[Dict[str, Any]] = []
+        for group in tms_groups.values():
+            po_key = self._clean_key(group.get("_po_number")).upper()
+            shipment_records = shipment_lookup.get(po_key, [])
+            if shipment_records and len(po_combo_keys.get(po_key, set())) <= 1:
+                for shipment_record in shipment_records:
+                    next_group = dict(group)
+                    next_group["Shipment Method"] = shipment_record["Shipment Method"]
+                    next_group["PODD"] = shipment_record["PODD"]
+                    if shipment_record["Quantity"] is not None:
+                        next_group["Quantity"] = shipment_record["Quantity"]
+                    expanded_groups.append(next_group)
+            else:
+                if shipment_records and len(po_combo_keys.get(po_key, set())) > 1:
+                    self._add_diagnostic(
+                        diagnostics,
+                        seen_diagnostics,
+                        "WARN",
+                        "SHIPMENT_PO_MULTI_COMBO",
+                        po_key,
+                        "Shipment Method 表有该 PO，但 TMS 中同一 PO 对应多个 Article/客户组合；已保留 TMS 原数量，未按 Shipment 拆分。",
+                    )
+                expanded_groups.append(group)
+
+        return expanded_groups
+
+    def _build_article_lookup(
+        self,
+        tms_price_df: pd.DataFrame,
+        tms_price_columns: Dict[str, Optional[str]],
+        used_article_keys: Set[Tuple[str, str]],
+        diagnostics: List[Dict[str, Any]],
+        seen_diagnostics: Set[Tuple[str, str, str]],
+    ) -> Tuple[Dict[Tuple[str, str], Dict[str, Any]], Dict[Tuple[str, str], Set[str]]]:
+        article_candidates: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+        development_working_by_season_factory: Dict[Tuple[str, str], Set[str]] = defaultdict(set)
+        for _, row in tms_price_df.iterrows():
+            key = self._make_article_key(row[tms_price_columns["working"]], row[tms_price_columns["article"]])
+            if not key[0] or not key[1]:
+                continue
+            article_candidates.setdefault(key, []).append({
+                'season': self._clean_text(row[tms_price_columns["season"]]),
+                'marketing_forecast': self._clean_output_value(row[tms_price_columns["marketing_forecast"]]),
+                'tms_price': self._optional_float(row[tms_price_columns["tms_price"]]),
+                'milestone': self._clean_text(row[tms_price_columns["milestone"]]),
+                'rank': self._article_priority_rank(row[tms_price_columns["milestone"]]),
+            })
+            factory_group_col = tms_price_columns.get("factory_group")
+            if factory_group_col:
+                season = self._clean_text(row[tms_price_columns["season"]])
+                factory_group = self._clean_text(row[factory_group_col])
+                working = self._clean_text(row[tms_price_columns["working"]])
+                if season and factory_group and working:
+                    development_working_by_season_factory[(season, factory_group)].add(working)
+
+        article_lookup: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        for key, candidates in article_candidates.items():
+            # 同一个 Article 可能有多条 Milestone 成本，Result 必须按既定业务优先级稳定取值。
+            selected = self._select_article_candidate(candidates)
+            article_lookup[key] = selected
+            if len(candidates) > 1 and key in used_article_keys:
+                milestones = sorted({item['milestone'] for item in candidates if item['milestone']})
+                self._add_diagnostic(
+                    diagnostics,
+                    seen_diagnostics,
+                    "INFO",
+                    "ARTICLE_PRIORITY",
+                    " / ".join(key),
+                    f"Article 存在 {len(candidates)} 条成本记录，已按 Final > P2 > P1 > PREC 选择 {selected['milestone']}；候选 Milestone：{milestones}。",
+                )
+
+        return article_lookup, development_working_by_season_factory
+
+    def _build_price_lookup_context(
+        self,
+        price_df: pd.DataFrame,
+        price_columns: Dict[str, Optional[str]],
+        pack_df: Optional[pd.DataFrame],
+        development_working_by_season_factory: Dict[Tuple[str, str], Set[str]],
+    ) -> Tuple[
+        Dict[Tuple[str, str], Any],
+        Dict[str, Set[Any]],
+        Dict[Tuple[str, str, str], Dict[str, Any]],
+        Dict[Tuple[str, str], Dict[str, Any]],
+        Dict[Tuple[str, str, str], Set[Any]],
+        Dict[Tuple[str, str], Set[Any]],
+        List[Dict[str, Any]],
+    ]:
+        pack_lookup: Dict[Tuple[str, str], Any] = {}
+        pack_by_working: Dict[str, Set[Any]] = {}
+        price_group_records: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = defaultdict(list)
+        price_factory_records: Dict[Tuple[str, str], List[Dict[str, Any]]] = defaultdict(list)
+        for _, row in price_df.iterrows():
+            working_key = self._clean_key(row[price_columns["working"]]).upper()
+            season_key = self._clean_key(row[price_columns["season"]]).upper()
+            factory_key = self._clean_key(row[price_columns["factory"]]).upper()
+            article_key = self._clean_key(row[price_columns["article"]]).upper()
+            factory_price = self._optional_float(row[price_columns["factory_price"]])
+            tms_price_fallback = (
+                self._optional_float(row[price_columns["tms_price"]])
+                if price_columns.get("tms_price")
+                else None
+            )
+            pack_value = (
+                self._clean_output_value(row[price_columns["pack"]])
+                if price_columns.get("pack")
+                else ""
+            )
+            if not working_key:
+                continue
+            pack_by_working.setdefault(working_key, set()).add(pack_value)
+            if season_key and (working_key, season_key) not in pack_lookup:
+                pack_lookup[(working_key, season_key)] = pack_value
+            if factory_price is None:
+                continue
+            price_record = {
+                "pack": pack_value,
+                "factory_price": factory_price,
+                "tms_price": tms_price_fallback,
+                "factory": factory_key,
+                "article": article_key,
+            }
+            if factory_key:
+                price_factory_records[(working_key, factory_key)].append(price_record)
+            group_key = self._make_factory_group_key(season_key, working_key, factory_key)
+            if not all(group_key):
+                continue
+            price_group_records[group_key].append(price_record)
+
+        if pack_df is not None:
+            pack_working_col = self._find_column(pack_df, ["Working Number"])
+            pack_season_col = self._find_column(pack_df, ["Season"])
+            pack_col = self._find_column(pack_df, ["Pack"])
+            if pack_working_col and pack_season_col and pack_col:
+                # 兼容旧流程里单独上传的 Pack 表：只补充缺失映射，不覆盖 Factory Price 已带出的 Pack。
+                for _, row in pack_df.iterrows():
+                    working_key = self._clean_key(row[pack_working_col]).upper()
+                    season_key = self._clean_key(row[pack_season_col]).upper()
+                    pack_value = self._clean_output_value(row[pack_col])
+                    if not working_key:
+                        continue
+                    pack_by_working.setdefault(working_key, set()).add(pack_value)
+                    if season_key and (working_key, season_key) not in pack_lookup:
+                        pack_lookup[(working_key, season_key)] = pack_value
+
+        price_group_lookup = {
+            key: records[0]
+            for key, records in price_group_records.items()
+        }
+        price_factory_lookup = {
+            key: records[0]
+            for key, records in price_factory_records.items()
+        }
+        factory_conflict_groups = {
+            key: {record["factory_price"] for record in records}
+            for key, records in price_group_records.items()
+            if len({record["factory_price"] for record in records}) > 1
+        }
+        factory_fallback_conflict_groups = {
+            key: {record["factory_price"] for record in records}
+            for key, records in price_factory_records.items()
+            if len({record["factory_price"] for record in records}) > 1
+        }
+        development_style_rows = [
+            {
+                "Season": season,
+                "Factory": factory,
+                "Development Style Count": len(workings),
+            }
+            for (season, factory), workings in sorted(
+                development_working_by_season_factory.items(),
+                key=lambda item: self._season_factory_sort_key(item[0]),
+            )
+        ]
+
+        return (
+            pack_lookup,
+            pack_by_working,
+            price_group_lookup,
+            price_factory_lookup,
+            factory_conflict_groups,
+            factory_fallback_conflict_groups,
+            development_style_rows,
+        )
+
+    def _build_result_rows(
+        self,
+        expanded_groups: List[Dict[str, Any]],
+        allocation_lookup: Dict[str, str],
+        article_lookup: Dict[Tuple[str, str], Dict[str, Any]],
+        pack_lookup: Dict[Tuple[str, str], Any],
+        pack_by_working: Dict[str, Set[Any]],
+        price_group_lookup: Dict[Tuple[str, str, str], Dict[str, Any]],
+        price_factory_lookup: Dict[Tuple[str, str], Dict[str, Any]],
+        factory_conflict_groups: Dict[Tuple[str, str, str], Set[Any]],
+        factory_fallback_conflict_groups: Dict[Tuple[str, str], Set[Any]],
+        diagnostics: List[Dict[str, Any]],
+        seen_diagnostics: Set[Tuple[str, str, str]],
+    ) -> Tuple[List[Dict[str, Any]], Dict[str, int]]:
+        results: List[Dict[str, Any]] = []
+        missing_article_count = 0
+        missing_pack_count = 0
+        ambiguous_pack_count = 0
+        missing_factory_prices = 0
+        missing_tms_prices = 0
+        highlighted_factory_conflicts = 0
+
+        for group in expanded_groups:
+            working_key = self._clean_key(group['Working Number']).upper()
+            article_key = self._clean_key(group['Article Number']).upper()
+            source_factory_key = self._clean_key(group['_source_factory']).upper()
+            po_key = self._clean_key(group.get('_po_number')).upper()
+            output_factory = allocation_lookup.get(po_key, group['Factory'])
+            factory_key = self._clean_key(output_factory).upper()
+            article_data = article_lookup.get((working_key, article_key))
+
+            season_value = article_data.get('season') if article_data else ""
+            marketing_forecast = article_data.get('marketing_forecast') if article_data else ""
+            tms_price = article_data.get('tms_price') if article_data else None
+            missing_article = article_data is None
+            if missing_article:
+                missing_article_count += 1
+                self._add_diagnostic(
+                    diagnostics,
+                    seen_diagnostics,
+                    "WARN",
+                    "ARTICLE_MISSING",
+                    f"{working_key} / {article_key}",
+                    "TMS 明细未在 Article 表匹配到 Working Number (M) + Article Number (A)。",
+                )
+
+            season_key = self._clean_key(season_value).upper()
+            pack_value = pack_lookup.get((working_key, season_key))
+            missing_pack = False
+            ambiguous_pack = False
+
+            factory_lookup_key = self._make_factory_group_key(season_value, working_key, factory_key)
+            price_record = price_group_lookup.get(factory_lookup_key)
+            matched_price_key: Tuple[str, ...] = factory_lookup_key
+            matched_price_rule = "Season + Working Number + Factory"
+            conflict_values = factory_conflict_groups.get(factory_lookup_key)
+            if price_record is None and factory_key != source_factory_key:
+                # Allocation Factory 覆盖目标工厂，但旧 Factory Price 可能仍只按 TMS 原工厂维护价格。
+                # 先用 Allocation 匹配，失败再回源工厂，避免把历史价格表误判为缺价。
+                source_factory_lookup_key = self._make_factory_group_key(
+                    season_value,
+                    working_key,
+                    source_factory_key,
+                )
+                price_record = price_group_lookup.get(source_factory_lookup_key)
+                if price_record is not None:
+                    matched_price_key = source_factory_lookup_key
+                    matched_price_rule = "Season + Working Number + Factory"
+                    conflict_values = factory_conflict_groups.get(source_factory_lookup_key)
+                    self._add_diagnostic(
+                        diagnostics,
+                        seen_diagnostics,
+                        "INFO",
+                        "FACTORY_PRICE_SOURCE_FACTORY_FALLBACK",
+                        f"{po_key or 'NO_PO'} / {working_key} / {article_key}",
+                        "Allocation 覆盖后的 Factory 未匹配到价格，已按 TMS 原 Factory 匹配 Factory Price。",
+                    )
+            if price_record is None:
+                factory_fallback_key = (working_key, factory_key)
+                price_record = price_factory_lookup.get(factory_fallback_key)
+                if price_record is not None:
+                    matched_price_key = factory_fallback_key
+                    matched_price_rule = "Working Number + Factory"
+                    conflict_values = factory_fallback_conflict_groups.get(factory_fallback_key)
+            if price_record is None and factory_key != source_factory_key:
+                source_factory_fallback_key = (working_key, source_factory_key)
+                price_record = price_factory_lookup.get(source_factory_fallback_key)
+                if price_record is not None:
+                    matched_price_key = source_factory_fallback_key
+                    matched_price_rule = "Working Number + Factory"
+                    conflict_values = factory_fallback_conflict_groups.get(source_factory_fallback_key)
+                    self._add_diagnostic(
+                        diagnostics,
+                        seen_diagnostics,
+                        "INFO",
+                        "FACTORY_PRICE_SOURCE_FACTORY_FALLBACK",
+                        f"{po_key or 'NO_PO'} / {working_key} / {article_key}",
+                        "Allocation 覆盖后的 Factory 未匹配到价格，已按 TMS 原 Factory + Working Number 匹配 Factory Price。",
+                    )
+            factory_price_conflict = bool(conflict_values)
+            if factory_price_conflict:
+                highlighted_factory_conflicts += 1
+                self._add_diagnostic(
+                    diagnostics,
+                    seen_diagnostics,
+                    "WARN",
+                    "FACTORY_PRICE_CONFLICT",
+                    " / ".join(matched_price_key),
+                    f"Factory Price 表同一个 {matched_price_rule} 存在多个 Factory Price：{sorted(conflict_values)}；Result 已填写第一个匹配价格并高亮对应价格单元格。",
+                )
+            factory_price = price_record.get("factory_price") if price_record else None
+            if price_record and price_record.get("pack"):
+                pack_value = price_record["pack"]
+            if not pack_value:
+                fallback_packs = {pack for pack in pack_by_working.get(working_key, set()) if pack}
+                if len(fallback_packs) == 1:
+                    pack_value = next(iter(fallback_packs))
+                elif len(fallback_packs) > 1:
+                    ambiguous_pack = True
+                    ambiguous_pack_count += 1
+                    self._add_diagnostic(
+                        diagnostics,
+                        seen_diagnostics,
+                        "WARN",
+                        "PACK_AMBIGUOUS",
+                        f"{working_key} / {season_key or 'NO_SEASON'}",
+                        f"Pack 表同一个 Working Number 有多个 Pack，无法在缺少 Season 精确匹配时兜底：{sorted(fallback_packs)}。",
+                    )
+                else:
+                    missing_pack = True
+                    missing_pack_count += 1
+                    self._add_diagnostic(
+                        diagnostics,
+                        seen_diagnostics,
+                        "WARN",
+                        "PACK_MISSING",
+                        f"{working_key} / {season_key or 'NO_SEASON'}",
+                        "Pack 表未匹配到 Working Number + Season、命中的 Factory Price 记录 Pack，或唯一 Working Number 兜底值。",
+                    )
+            missing_factory_price = factory_price is None
+            if missing_factory_price:
+                missing_factory_prices += 1
+                self._add_diagnostic(
+                    diagnostics,
+                    seen_diagnostics,
+                    "WARN",
+                    "FACTORY_PRICE_MISSING",
+                    " / ".join(factory_lookup_key),
+                    "Factory Price 表未按 Season + Working Number + Factory 或 Working Number + Factory 匹配到价格。",
+                )
+
+            if tms_price is None:
+                if price_record and price_record.get("tms_price") is not None:
+                    tms_price = price_record["tms_price"]
+                    self._add_diagnostic(
+                        diagnostics,
+                        seen_diagnostics,
+                        "INFO",
+                        "TMS_PRICE_FACTORY_PRICE_FALLBACK",
+                        f"{working_key} / {article_key}",
+                        "TMS Price 文件未匹配到 Intl. FOB (C)，已使用 Factory Price 表中的 TMS Price。",
+                    )
+            if tms_price is None:
+                missing_tms_prices += 1
+                self._add_diagnostic(
+                    diagnostics,
+                    seen_diagnostics,
+                    "WARN",
+                    "TMS_PRICE_MISSING",
+                    f"{working_key} / {article_key}",
+                    "TMS Price 文件未匹配到可用 Intl. FOB (C)，TMS Price 与 TMS Amount 留空。",
+                )
+
+            quantity = group['Quantity']
+            factory_amount = factory_price * quantity if factory_price is not None else None
+            tms_amount = tms_price * quantity if tms_price is not None else None
+
+            results.append({
+                'Pack': pack_value or "",
+                'Season': season_value or "",
+                'Factory': output_factory,
+                'Working Number': group['Working Number'],
+                'Article Number': group['Article Number'],
+                'Article Name': group['Article Name'],
+                'CRD': group['CRD'],
+                'PODD': group['PODD'],
+                'Gps Customer Number': group['Gps Customer Number'],
+                'Country/Region': group['Country/Region'],
+                'Shipment Method': group['Shipment Method'],
+                'Marketing Forecast(M)': marketing_forecast,
+                'Quantity': quantity,
+                'Factory Price(USD)': factory_price,
+                'Factory Amount(USD)': factory_amount,
+                'TMS Price(USD)': tms_price,
+                'TMS Amount(USD)': tms_amount,
+                '_factory_amount_value': factory_amount,
+                '_tms_amount_value': tms_amount,
+                '_factory_price_conflict': factory_price_conflict,
+                '_missing_factory_price': missing_factory_price,
+                '_missing_tms_price': tms_price is None,
+                '_missing_article': missing_article,
+                '_missing_pack': missing_pack,
+                '_ambiguous_pack': ambiguous_pack,
+            })
+
+        stats = {
+            "missing_article_count": missing_article_count,
+            "missing_pack_count": missing_pack_count,
+            "ambiguous_pack_count": ambiguous_pack_count,
+            "missing_factory_prices": missing_factory_prices,
+            "missing_tms_prices": missing_tms_prices,
+            "highlighted_factory_conflicts": highlighted_factory_conflicts,
+        }
+        return results, stats
+
     def process_reports(
         self,
         tms_paths: List[str],
@@ -5118,37 +5711,11 @@ class SophiaTinaModule:
             # 检查必要列
             log(f"\n🔍 正在检查必要的列...")
             try:
-                tms_columns = {
-                    "factory": self._require_column(tms_df, ["Factory"], "TMS"),
-                    "po": self._find_column(tms_df, ["PO Number"]),
-                    "working": self._require_column(tms_df, ["Working Number"], "TMS"),
-                    "article": self._require_column(tms_df, ["Article Number"], "TMS"),
-                    "article_name": self._require_column(tms_df, ["Article Description"], "TMS"),
-                    "crd": self._require_column(tms_df, ["Customer Request Date (CRD)"], "TMS"),
-                    "podd": self._require_column(tms_df, ["PODD"], "TMS"),
-                    "shipment": self._find_column(tms_df, ["Shipment Method", "Shipment Mode", "Shipment Method/Shipment Mode"]),
-                    "gps": self._require_column(tms_df, ["Gps Customer Number"], "TMS"),
-                    "country": self._require_column(tms_df, ["Country/Region"], "TMS"),
-                    "quantity": self._require_column(tms_df, ["Ordered Quantity"], "TMS"),
-                }
-                tms_price_columns = {
-                    "working": self._require_column(tms_price_df, ["Working Number (M)"], "TMS Price"),
-                    "article": self._require_column(tms_price_df, ["Article Number (A)"], "TMS Price"),
-                    "season": self._require_column(tms_price_df, ["Season (M)"], "TMS Price"),
-                    "marketing_forecast": self._require_column(tms_price_df, ["Marketing Forecast (M)"], "TMS Price"),
-                    "milestone": self._require_column(tms_price_df, ["Milestone (C)"], "TMS Price"),
-                    "tms_price": self._require_column(tms_price_df, ["Intl. FOB (C)"], "TMS Price"),
-                    "factory_group": self._find_column(tms_price_df, ["Factory Group Code (MF)"]),
-                }
-                price_columns = {
-                    "pack": self._find_column(price_df, ["Pack"]),
-                    "season": self._require_column(price_df, ["Season"], "Factory Price"),
-                    "working": self._require_column(price_df, ["Working Number"], "Factory Price"),
-                    "article": self._require_column(price_df, ["Article Number"], "Factory Price"),
-                    "factory": self._require_column(price_df, ["Factory"], "Factory Price"),
-                    "factory_price": self._require_column(price_df, ["Factory Price"], "Factory Price"),
-                    "tms_price": self._find_column(price_df, ["TMS Price"]),
-                }
+                tms_columns, tms_price_columns, price_columns = self._resolve_process_columns(
+                    tms_df,
+                    tms_price_df,
+                    price_df,
+                )
             except ValueError as exc:
                 msg = "缺少必要的列：\n" + str(exc)
                 log(f"❌ {msg}")
@@ -5163,440 +5730,75 @@ class SophiaTinaModule:
             diagnostics: List[Dict[str, Any]] = []
             seen_diagnostics: Set[Tuple[str, str, str]] = set()
 
-            def add_diagnostic(level: str, diag_type: str, key: str, message: str) -> None:
-                # 同一个问题只写一次，避免 Diagnostics 被明细行重复撑大。
-                dedupe_key = (diag_type, key, message)
-                if dedupe_key in seen_diagnostics:
-                    return
-                seen_diagnostics.add(dedupe_key)
-                diagnostics.append({
-                    "level": level,
-                    "type": diag_type,
-                    "key": key,
-                    "message": message,
-                })
-
-            working_numbers: Set[str] = set()
-            used_article_keys: Set[Tuple[str, str]] = set()
-            tms_groups: Dict[Tuple[str, ...], Dict[str, Any]] = {}
-            po_combo_keys: Dict[str, Set[Tuple[str, ...]]] = defaultdict(set)
-
-            for _, row in tms_df.iterrows():
-                working_num = self._clean_text(row[tms_columns["working"]])
-                article_num = self._clean_text(row[tms_columns["article"]])
-                if not working_num or not article_num:
-                    continue
-
-                po_number = self._clean_text(row[tms_columns["po"]]) if tms_columns["po"] else ""
-                source_factory = self._clean_text(row[tms_columns["factory"]])
-                shipment_method = self._clean_text(row[tms_columns["shipment"]]) if tms_columns["shipment"] else ""
-                working_numbers.add(working_num.upper())
-                used_article_keys.add((working_num.upper(), article_num.upper()))
-                group_values = {
-                    '_po_number': po_number,
-                    '_source_factory': source_factory,
-                    'Factory': source_factory,
-                    'Working Number': working_num,
-                    'Article Number': article_num,
-                    'Article Name': self._clean_text(row[tms_columns["article_name"]]),
-                    'CRD': self._clean_output_value(row[tms_columns["crd"]]),
-                    'PODD': self._clean_output_value(row[tms_columns["podd"]]),
-                    'Shipment Method': shipment_method,
-                    'Gps Customer Number': self._clean_text(row[tms_columns["gps"]]),
-                    'Country/Region': self._clean_text(row[tms_columns["country"]]),
-                }
-                key = tuple([
-                    self._group_key_value(po_number),
-                    self._group_key_value(source_factory),
-                    self._group_key_value(working_num),
-                    self._group_key_value(article_num),
-                    self._group_key_value(row[tms_columns["article_name"]]),
-                    self._group_key_value(row[tms_columns["crd"]]),
-                    self._group_key_value(row[tms_columns["podd"]]),
-                    self._group_key_value(shipment_method),
-                    self._group_key_value(row[tms_columns["gps"]]),
-                    self._group_key_value(row[tms_columns["country"]]),
-                ])
-                if key not in tms_groups:
-                    tms_groups[key] = {
-                        **group_values,
-                        'Quantity': 0.0,
-                    }
-                combo_key = (
-                    self._group_key_value(source_factory),
-                    self._group_key_value(working_num),
-                    self._group_key_value(article_num),
-                    self._group_key_value(row[tms_columns["gps"]]),
-                    self._group_key_value(row[tms_columns["country"]]),
-                )
-                if po_number:
-                    po_combo_keys[po_number.upper()].add(combo_key)
-                qty = self._optional_float(row[tms_columns["quantity"]]) or 0.0
-                tms_groups[key]['Quantity'] += qty
+            working_numbers, used_article_keys, tms_groups, po_combo_keys = self._build_tms_detail_groups(
+                tms_df,
+                tms_columns,
+            )
 
             log(f"✅ TMS 明细汇总完成：{len(tms_groups)} 行，{len(working_numbers)} 个 Working Number")
 
-            allocation_lookup: Dict[str, str] = {}
-            if allocation_df is not None:
-                allocation_po_col = self._require_column(allocation_df, ["PO"], "Allocation Factory")
-                allocation_col = self._require_column(allocation_df, ["Allocation"], "Allocation Factory")
-                allocation_conflicts: Dict[str, Set[str]] = defaultdict(set)
-                for _, row in allocation_df.iterrows():
-                    po_key = self._clean_key(row[allocation_po_col]).upper()
-                    allocation_value = self._clean_text(row[allocation_col])
-                    if not po_key or not allocation_value:
-                        continue
-                    allocation_conflicts[po_key].add(allocation_value)
-                    if po_key not in allocation_lookup:
-                        allocation_lookup[po_key] = allocation_value
-                for po_key, values in allocation_conflicts.items():
-                    if len(values) > 1:
-                        add_diagnostic(
-                            "WARN",
-                            "ALLOCATION_PO_CONFLICT",
-                            po_key,
-                            f"Allocation Factory 同一个 PO 存在多个 Allocation：{sorted(values)}；Result 使用首个值。",
-                        )
-
-            shipment_lookup: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
-            if shipment_df is not None:
-                shipment_po_col = self._require_column(shipment_df, ["purchasingdocument"], "Shipment Method")
-                shipment_method_col = self._require_column(shipment_df, ["shippinginstruction_desc"], "Shipment Method")
-                shipment_podd_col = self._require_column(shipment_df, ["po_delivery_date"], "Shipment Method")
-                shipment_qty_col = self._require_column(
-                    shipment_df,
-                    ["pord_order_qty", "Sum of pord_order_qty"],
-                    "Shipment Method",
-                )
-                for _, row in shipment_df.iterrows():
-                    po_key = self._clean_key(row[shipment_po_col]).upper()
-                    if not po_key:
-                        continue
-                    shipment_lookup[po_key].append({
-                        "Shipment Method": self._clean_text(row[shipment_method_col]),
-                        "PODD": self._clean_output_value(row[shipment_podd_col]),
-                        "Quantity": self._optional_float(row[shipment_qty_col]),
-                    })
-
-            expanded_groups: List[Dict[str, Any]] = []
-            for group in tms_groups.values():
-                po_key = self._clean_key(group.get("_po_number")).upper()
-                shipment_records = shipment_lookup.get(po_key, [])
-                if shipment_records and len(po_combo_keys.get(po_key, set())) <= 1:
-                    for shipment_record in shipment_records:
-                        next_group = dict(group)
-                        next_group["Shipment Method"] = shipment_record["Shipment Method"]
-                        next_group["PODD"] = shipment_record["PODD"]
-                        if shipment_record["Quantity"] is not None:
-                            next_group["Quantity"] = shipment_record["Quantity"]
-                        expanded_groups.append(next_group)
-                else:
-                    if shipment_records and len(po_combo_keys.get(po_key, set())) > 1:
-                        add_diagnostic(
-                            "WARN",
-                            "SHIPMENT_PO_MULTI_COMBO",
-                            po_key,
-                            "Shipment Method 表有该 PO，但 TMS 中同一 PO 对应多个 Article/客户组合；已保留 TMS 原数量，未按 Shipment 拆分。",
-                        )
-                    expanded_groups.append(group)
+            allocation_lookup = self._build_allocation_lookup(
+                allocation_df,
+                diagnostics,
+                seen_diagnostics,
+            )
+            shipment_lookup = self._build_shipment_lookup(shipment_df)
+            expanded_groups = self._expand_tms_groups_with_shipment(
+                tms_groups,
+                shipment_lookup,
+                po_combo_keys,
+                diagnostics,
+                seen_diagnostics,
+            )
 
             log("📊 正在构建 TMS Price / Factory Price / Pack 查找字典...")
 
-            article_candidates: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
-            development_working_by_season_factory: Dict[Tuple[str, str], Set[str]] = defaultdict(set)
-            for _, row in tms_price_df.iterrows():
-                key = self._make_article_key(row[tms_price_columns["working"]], row[tms_price_columns["article"]])
-                if not key[0] or not key[1]:
-                    continue
-                article_candidates.setdefault(key, []).append({
-                    'season': self._clean_text(row[tms_price_columns["season"]]),
-                    'marketing_forecast': self._clean_output_value(row[tms_price_columns["marketing_forecast"]]),
-                    'tms_price': self._optional_float(row[tms_price_columns["tms_price"]]),
-                    'milestone': self._clean_text(row[tms_price_columns["milestone"]]),
-                    'rank': self._article_priority_rank(row[tms_price_columns["milestone"]]),
-                })
-                factory_group_col = tms_price_columns.get("factory_group")
-                if factory_group_col:
-                    season = self._clean_text(row[tms_price_columns["season"]])
-                    factory_group = self._clean_text(row[factory_group_col])
-                    working = self._clean_text(row[tms_price_columns["working"]])
-                    if season and factory_group and working:
-                        development_working_by_season_factory[(season, factory_group)].add(working)
+            article_lookup, development_working_by_season_factory = self._build_article_lookup(
+                tms_price_df,
+                tms_price_columns,
+                used_article_keys,
+                diagnostics,
+                seen_diagnostics,
+            )
 
-            article_lookup: Dict[Tuple[str, str], Dict[str, Any]] = {}
-            for key, candidates in article_candidates.items():
-                selected = self._select_article_candidate(candidates)
-                article_lookup[key] = selected
-                if len(candidates) > 1 and key in used_article_keys:
-                    milestones = sorted({item['milestone'] for item in candidates if item['milestone']})
-                    add_diagnostic(
-                        "INFO",
-                        "ARTICLE_PRIORITY",
-                        " / ".join(key),
-                        f"Article 存在 {len(candidates)} 条成本记录，已按 Final > P2 > P1 > PREC 选择 {selected['milestone']}；候选 Milestone：{milestones}。",
-                    )
-
-            pack_lookup: Dict[Tuple[str, str], Any] = {}
-            pack_by_working: Dict[str, Set[Any]] = {}
-            price_group_records: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = defaultdict(list)
-            price_factory_records: Dict[Tuple[str, str], List[Dict[str, Any]]] = defaultdict(list)
-            for _, row in price_df.iterrows():
-                working_key = self._clean_key(row[price_columns["working"]]).upper()
-                season_key = self._clean_key(row[price_columns["season"]]).upper()
-                factory_key = self._clean_key(row[price_columns["factory"]]).upper()
-                article_key = self._clean_key(row[price_columns["article"]]).upper()
-                factory_price = self._optional_float(row[price_columns["factory_price"]])
-                tms_price_fallback = (
-                    self._optional_float(row[price_columns["tms_price"]])
-                    if price_columns.get("tms_price")
-                    else None
-                )
-                pack_value = (
-                    self._clean_output_value(row[price_columns["pack"]])
-                    if price_columns.get("pack")
-                    else ""
-                )
-                if not working_key:
-                    continue
-                pack_by_working.setdefault(working_key, set()).add(pack_value)
-                if season_key and (working_key, season_key) not in pack_lookup:
-                    pack_lookup[(working_key, season_key)] = pack_value
-                if factory_price is None:
-                    continue
-                price_record = {
-                    "pack": pack_value,
-                    "factory_price": factory_price,
-                    "tms_price": tms_price_fallback,
-                    "factory": factory_key,
-                    "article": article_key,
-                }
-                if factory_key:
-                    price_factory_records[(working_key, factory_key)].append(price_record)
-                group_key = self._make_factory_group_key(season_key, working_key, factory_key)
-                if not all(group_key):
-                    continue
-                price_group_records[group_key].append(price_record)
-
-            if pack_df is not None:
-                pack_working_col = self._find_column(pack_df, ["Working Number"])
-                pack_season_col = self._find_column(pack_df, ["Season"])
-                pack_col = self._find_column(pack_df, ["Pack"])
-                if pack_working_col and pack_season_col and pack_col:
-                    for _, row in pack_df.iterrows():
-                        working_key = self._clean_key(row[pack_working_col]).upper()
-                        season_key = self._clean_key(row[pack_season_col]).upper()
-                        pack_value = self._clean_output_value(row[pack_col])
-                        if not working_key:
-                            continue
-                        pack_by_working.setdefault(working_key, set()).add(pack_value)
-                        if season_key and (working_key, season_key) not in pack_lookup:
-                            pack_lookup[(working_key, season_key)] = pack_value
-
-            price_group_lookup = {
-                key: records[0]
-                for key, records in price_group_records.items()
-            }
-            price_factory_lookup = {
-                key: records[0]
-                for key, records in price_factory_records.items()
-            }
-            factory_conflict_groups = {
-                key: {record["factory_price"] for record in records}
-                for key, records in price_group_records.items()
-                if len({record["factory_price"] for record in records}) > 1
-            }
-            factory_fallback_conflict_groups = {
-                key: {record["factory_price"] for record in records}
-                for key, records in price_factory_records.items()
-                if len({record["factory_price"] for record in records}) > 1
-            }
-            development_style_rows = [
-                {
-                    "Season": season,
-                    "Factory": factory,
-                    "Development Style Count": len(workings),
-                }
-                for (season, factory), workings in sorted(
-                    development_working_by_season_factory.items(),
-                    key=lambda item: self._season_factory_sort_key(item[0]),
-                )
-            ]
+            (
+                pack_lookup,
+                pack_by_working,
+                price_group_lookup,
+                price_factory_lookup,
+                factory_conflict_groups,
+                factory_fallback_conflict_groups,
+                development_style_rows,
+            ) = self._build_price_lookup_context(
+                price_df,
+                price_columns,
+                pack_df,
+                development_working_by_season_factory,
+            )
 
             log(f"✅ TMS Price 匹配键：{len(article_lookup)}；Factory Price 匹配键：{len(price_group_lookup)}；Pack 匹配键：{len(pack_lookup)}")
 
             log(f"\n📊 正在生成 17 列 Result 数据...")
-            results: List[Dict[str, Any]] = []
-            missing_article_count = 0
-            missing_pack_count = 0
-            ambiguous_pack_count = 0
-            missing_factory_prices = 0
-            missing_tms_prices = 0
-            highlighted_factory_conflicts = 0
+            results, result_stats = self._build_result_rows(
+                expanded_groups,
+                allocation_lookup,
+                article_lookup,
+                pack_lookup,
+                pack_by_working,
+                price_group_lookup,
+                price_factory_lookup,
+                factory_conflict_groups,
+                factory_fallback_conflict_groups,
+                diagnostics,
+                seen_diagnostics,
+            )
 
-            for group in expanded_groups:
-                working_key = self._clean_key(group['Working Number']).upper()
-                article_key = self._clean_key(group['Article Number']).upper()
-                source_factory_key = self._clean_key(group['_source_factory']).upper()
-                po_key = self._clean_key(group.get('_po_number')).upper()
-                output_factory = allocation_lookup.get(po_key, group['Factory'])
-                factory_key = self._clean_key(output_factory).upper()
-                article_data = article_lookup.get((working_key, article_key))
-
-                season_value = article_data.get('season') if article_data else ""
-                marketing_forecast = article_data.get('marketing_forecast') if article_data else ""
-                tms_price = article_data.get('tms_price') if article_data else None
-                missing_article = article_data is None
-                if missing_article:
-                    missing_article_count += 1
-                    add_diagnostic(
-                        "WARN",
-                        "ARTICLE_MISSING",
-                        f"{working_key} / {article_key}",
-                        "TMS 明细未在 Article 表匹配到 Working Number (M) + Article Number (A)。",
-                    )
-
-                season_key = self._clean_key(season_value).upper()
-                pack_value = pack_lookup.get((working_key, season_key))
-                missing_pack = False
-                ambiguous_pack = False
-
-                factory_lookup_key = self._make_factory_group_key(season_value, working_key, factory_key)
-                price_record = price_group_lookup.get(factory_lookup_key)
-                matched_price_key: Tuple[str, ...] = factory_lookup_key
-                matched_price_rule = "Season + Working Number + Factory"
-                conflict_values = factory_conflict_groups.get(factory_lookup_key)
-                if price_record is None and factory_key != source_factory_key:
-                    # Allocation Factory 覆盖目标工厂，但旧 Factory Price 可能仍只按 TMS 原工厂维护价格。
-                    # 先用 Allocation 匹配，失败再回源工厂，避免把历史价格表误判为缺价。
-                    source_factory_lookup_key = self._make_factory_group_key(
-                        season_value,
-                        working_key,
-                        source_factory_key,
-                    )
-                    price_record = price_group_lookup.get(source_factory_lookup_key)
-                    if price_record is not None:
-                        matched_price_key = source_factory_lookup_key
-                        matched_price_rule = "Season + Working Number + Factory"
-                        conflict_values = factory_conflict_groups.get(source_factory_lookup_key)
-                        add_diagnostic(
-                            "INFO",
-                            "FACTORY_PRICE_SOURCE_FACTORY_FALLBACK",
-                            f"{po_key or 'NO_PO'} / {working_key} / {article_key}",
-                            "Allocation 覆盖后的 Factory 未匹配到价格，已按 TMS 原 Factory 匹配 Factory Price。",
-                        )
-                if price_record is None:
-                    factory_fallback_key = (working_key, factory_key)
-                    price_record = price_factory_lookup.get(factory_fallback_key)
-                    if price_record is not None:
-                        matched_price_key = factory_fallback_key
-                        matched_price_rule = "Working Number + Factory"
-                        conflict_values = factory_fallback_conflict_groups.get(factory_fallback_key)
-                if price_record is None and factory_key != source_factory_key:
-                    source_factory_fallback_key = (working_key, source_factory_key)
-                    price_record = price_factory_lookup.get(source_factory_fallback_key)
-                    if price_record is not None:
-                        matched_price_key = source_factory_fallback_key
-                        matched_price_rule = "Working Number + Factory"
-                        conflict_values = factory_fallback_conflict_groups.get(source_factory_fallback_key)
-                        add_diagnostic(
-                            "INFO",
-                            "FACTORY_PRICE_SOURCE_FACTORY_FALLBACK",
-                            f"{po_key or 'NO_PO'} / {working_key} / {article_key}",
-                            "Allocation 覆盖后的 Factory 未匹配到价格，已按 TMS 原 Factory + Working Number 匹配 Factory Price。",
-                        )
-                factory_price_conflict = bool(conflict_values)
-                if factory_price_conflict:
-                    highlighted_factory_conflicts += 1
-                    add_diagnostic(
-                        "WARN",
-                        "FACTORY_PRICE_CONFLICT",
-                        " / ".join(matched_price_key),
-                        f"Factory Price 表同一个 {matched_price_rule} 存在多个 Factory Price：{sorted(conflict_values)}；Result 已填写第一个匹配价格并高亮对应价格单元格。",
-                    )
-                factory_price = price_record.get("factory_price") if price_record else None
-                if price_record and price_record.get("pack"):
-                    pack_value = price_record["pack"]
-                if not pack_value:
-                    fallback_packs = {pack for pack in pack_by_working.get(working_key, set()) if pack}
-                    if len(fallback_packs) == 1:
-                        pack_value = next(iter(fallback_packs))
-                    elif len(fallback_packs) > 1:
-                        ambiguous_pack = True
-                        ambiguous_pack_count += 1
-                        add_diagnostic(
-                            "WARN",
-                            "PACK_AMBIGUOUS",
-                            f"{working_key} / {season_key or 'NO_SEASON'}",
-                            f"Pack 表同一个 Working Number 有多个 Pack，无法在缺少 Season 精确匹配时兜底：{sorted(fallback_packs)}。",
-                        )
-                    else:
-                        missing_pack = True
-                        missing_pack_count += 1
-                        add_diagnostic(
-                            "WARN",
-                            "PACK_MISSING",
-                            f"{working_key} / {season_key or 'NO_SEASON'}",
-                            "Pack 表未匹配到 Working Number + Season、命中的 Factory Price 记录 Pack，或唯一 Working Number 兜底值。",
-                        )
-                missing_factory_price = factory_price is None
-                if missing_factory_price:
-                    missing_factory_prices += 1
-                    add_diagnostic(
-                        "WARN",
-                        "FACTORY_PRICE_MISSING",
-                        " / ".join(factory_lookup_key),
-                        "Factory Price 表未按 Season + Working Number + Factory 或 Working Number + Factory 匹配到价格。",
-                    )
-
-                if tms_price is None:
-                    if price_record and price_record.get("tms_price") is not None:
-                        tms_price = price_record["tms_price"]
-                        add_diagnostic(
-                            "INFO",
-                            "TMS_PRICE_FACTORY_PRICE_FALLBACK",
-                            f"{working_key} / {article_key}",
-                            "TMS Price 文件未匹配到 Intl. FOB (C)，已使用 Factory Price 表中的 TMS Price。",
-                        )
-                if tms_price is None:
-                    missing_tms_prices += 1
-                    add_diagnostic(
-                        "WARN",
-                        "TMS_PRICE_MISSING",
-                        f"{working_key} / {article_key}",
-                        "TMS Price 文件未匹配到可用 Intl. FOB (C)，TMS Price 与 TMS Amount 留空。",
-                    )
-
-                quantity = group['Quantity']
-                factory_amount = factory_price * quantity if factory_price is not None else None
-                tms_amount = tms_price * quantity if tms_price is not None else None
-
-                results.append({
-                    'Pack': pack_value or "",
-                    'Season': season_value or "",
-                    'Factory': output_factory,
-                    'Working Number': group['Working Number'],
-                    'Article Number': group['Article Number'],
-                    'Article Name': group['Article Name'],
-                    'CRD': group['CRD'],
-                    'PODD': group['PODD'],
-                    'Gps Customer Number': group['Gps Customer Number'],
-                    'Country/Region': group['Country/Region'],
-                    'Shipment Method': group['Shipment Method'],
-                    'Marketing Forecast(M)': marketing_forecast,
-                    'Quantity': quantity,
-                    'Factory Price(USD)': factory_price,
-                    'Factory Amount(USD)': factory_amount,
-                    'TMS Price(USD)': tms_price,
-                    'TMS Amount(USD)': tms_amount,
-                    '_factory_amount_value': factory_amount,
-                    '_tms_amount_value': tms_amount,
-                    '_factory_price_conflict': factory_price_conflict,
-                    '_missing_factory_price': missing_factory_price,
-                    '_missing_tms_price': tms_price is None,
-                    '_missing_article': missing_article,
-                    '_missing_pack': missing_pack,
-                    '_ambiguous_pack': ambiguous_pack,
-                })
+            missing_article_count = result_stats["missing_article_count"]
+            missing_pack_count = result_stats["missing_pack_count"]
+            ambiguous_pack_count = result_stats["ambiguous_pack_count"]
+            missing_factory_prices = result_stats["missing_factory_prices"]
+            missing_tms_prices = result_stats["missing_tms_prices"]
+            highlighted_factory_conflicts = result_stats["highlighted_factory_conflicts"]
 
             log(f"\n✅ 共生成 {len(results)} 条 Result 明细记录")
             if missing_article_count:

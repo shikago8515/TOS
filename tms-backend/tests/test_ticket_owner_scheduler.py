@@ -1,7 +1,62 @@
 import unittest
 from datetime import datetime, timezone
+from unittest.mock import AsyncMock, MagicMock, patch
 
-from utils.ticket_owner_schedule_store import compute_next_run_at
+from fastapi import HTTPException
+from starlette.requests import Request
+
+from api.ticket_owner_scheduler_api import (
+    SCHEDULE_OWNER_OPTION,
+    TicketOwnerSchedulePayload,
+    _authorize_scheduler,
+    _finalize_job_records,
+    _normalize_schedule_payload,
+    _required_archive_roles,
+    _require_ui_owner,
+    _result_status,
+    _result_summary,
+    _schedule_belongs_to,
+    finish_ticket_owner_schedule_job,
+    read_ticket_owner_schedule_job_payload,
+    ScheduledJobCompletePayload,
+)
+from utils.ticket_owner_schedule_store import (
+    _schedule_advance_reference,
+    begin_ticket_owner_job_completion,
+    claim_due_ticket_owner_job,
+    compute_next_run_at,
+)
+
+
+def _request(
+    *,
+    client_host: str = "127.0.0.1",
+    headers: dict[str, str] | None = None,
+) -> Request:
+    encoded_headers = [
+        (key.lower().encode("latin-1"), value.encode("latin-1"))
+        for key, value in (headers or {}).items()
+    ]
+    return Request({
+        "type": "http",
+        "method": "GET",
+        "path": "/",
+        "headers": encoded_headers,
+        "client": (client_host, 12345),
+        "server": ("testserver", 80),
+        "scheme": "http",
+        "query_string": b"",
+    })
+
+
+def _mysql_context(cursor: MagicMock) -> MagicMock:
+    cursor_context = MagicMock()
+    cursor_context.__enter__.return_value = cursor
+    connection = MagicMock()
+    connection.cursor.return_value = cursor_context
+    connection_context = MagicMock()
+    connection_context.__enter__.return_value = connection
+    return connection_context
 
 
 class TicketOwnerSchedulerTests(unittest.TestCase):
@@ -54,6 +109,14 @@ class TicketOwnerSchedulerTests(unittest.TestCase):
 
         self.assertEqual(next_run, datetime(2026, 7, 28, 5, 42))
 
+    def test_overdue_schedule_advances_from_now_instead_of_backfilling(self):
+        reference = _schedule_advance_reference(
+            datetime(2026, 7, 20, 1, 30),
+            datetime(2026, 7, 28, 5, 0),
+        )
+
+        self.assertEqual(reference, datetime(2026, 7, 28, 5, 0, tzinfo=timezone.utc))
+
     def test_unknown_cadence_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "Unsupported schedule cadence"):
             compute_next_run_at(
@@ -64,6 +127,425 @@ class TicketOwnerSchedulerTests(unittest.TestCase):
                 },
                 after=datetime(2026, 7, 28, tzinfo=timezone.utc),
             )
+
+    def test_schedule_options_are_allowlisted(self):
+        normalized = _normalize_schedule_payload(TicketOwnerSchedulePayload(
+            scheduleName="工作日 Ticket",
+            accountKey="default",
+            cadence="weekly",
+            runTime="09:15",
+            weekdays=[5, 1, 5],
+            options={
+                "navigationTimeoutMs": 120000,
+                "releaseLookupFiles": [],
+                "username": "must-not-pass",
+                "password": "must-not-pass",
+                "executorToken": "must-not-pass",
+            },
+        ))
+
+        self.assertEqual(normalized["weekdays"], [1, 5])
+        self.assertEqual(normalized["options"], {
+            "navigationTimeoutMs": 120000,
+            "releaseLookupFiles": [],
+        })
+
+    def test_scheduler_token_is_required_and_compared(self):
+        with patch.dict("os.environ", {"TOS_N8N_SERVICE_TOKEN": "expected-token"}, clear=False):
+            _authorize_scheduler("expected-token")
+            with self.assertRaises(HTTPException) as context:
+                _authorize_scheduler("wrong-token")
+        self.assertEqual(context.exception.status_code, 401)
+
+    def test_ui_owner_uses_proxy_identity_without_exposing_a_browser_secret(self):
+        with patch.dict(
+            "os.environ",
+            {"TOS_TICKET_SCHEDULER_TRUST_PROXY_IDENTITY": "1"},
+            clear=False,
+        ):
+            first = _require_ui_owner(_request(
+                client_host="172.18.0.4",
+                headers={"Remote-User": "Jane@example.com"},
+            ))
+            second = _require_ui_owner(_request(
+                client_host="172.18.0.8",
+                headers={"X-Forwarded-User": "jane@example.com"},
+            ))
+
+        self.assertEqual(first, second)
+        self.assertTrue(first.startswith("proxy:"))
+        self.assertNotIn("jane", first)
+
+    def test_ui_owner_defaults_to_existing_shared_boundary(self):
+        with patch.dict(
+            "os.environ",
+            {"TOS_TICKET_SCHEDULER_TRUST_PROXY_IDENTITY": ""},
+            clear=False,
+        ):
+            self.assertEqual(_require_ui_owner(_request()), "local-desktop")
+            self.assertEqual(
+                _require_ui_owner(_request(client_host="203.0.113.10")),
+                "shared-desktop",
+            )
+
+    def test_opted_in_proxy_identity_rejects_missing_remote_user(self):
+        with (
+            patch.dict(
+                "os.environ",
+                {"TOS_TICKET_SCHEDULER_TRUST_PROXY_IDENTITY": "1"},
+                clear=False,
+            ),
+            self.assertRaises(HTTPException) as context,
+        ):
+            _require_ui_owner(_request(client_host="203.0.113.10"))
+        self.assertEqual(context.exception.status_code, 401)
+
+    def test_schedule_owner_scope_hides_other_users_and_legacy_remote_rows(self):
+        with patch.dict(
+            "os.environ",
+            {"TOS_TICKET_SCHEDULER_TRUST_PROXY_IDENTITY": "1"},
+            clear=False,
+        ):
+            jane = _require_ui_owner(_request(
+                client_host="172.18.0.4",
+                headers={"Remote-User": "jane@example.com"},
+            ))
+            eric = _require_ui_owner(_request(
+                client_host="172.18.0.4",
+                headers={"Remote-User": "eric@example.com"},
+            ))
+
+        self.assertTrue(_schedule_belongs_to(
+            {"options": {SCHEDULE_OWNER_OPTION: jane}},
+            jane,
+        ))
+        self.assertFalse(_schedule_belongs_to(
+            {"options": {SCHEDULE_OWNER_OPTION: jane}},
+            eric,
+        ))
+        self.assertFalse(_schedule_belongs_to({"options": {}}, jane))
+        self.assertTrue(_schedule_belongs_to({"options": {}}, "local-desktop"))
+        self.assertTrue(_schedule_belongs_to({"options": {}}, "shared-desktop"))
+
+    def test_archive_role_requirements_prevent_success_without_excel(self):
+        self.assertEqual(
+            _required_archive_roles("success"),
+            {"result_excel", "result_json"},
+        )
+        self.assertEqual(_required_archive_roles("failed"), {"result_json"})
+
+    def test_completion_lease_is_acquired_atomically(self):
+        cursor = MagicMock()
+        cursor.rowcount = 1
+        with (
+            patch("utils.ticket_owner_schedule_store.ensure_ticket_owner_schedule_schema"),
+            patch(
+                "utils.ticket_owner_schedule_store.mysql_connection",
+                return_value=_mysql_context(cursor),
+            ),
+        ):
+            acquired = begin_ticket_owner_job_completion("job-1")
+
+        self.assertTrue(acquired)
+        sql = cursor.execute.call_args.args[0]
+        self.assertIn("status = 'finalizing'", sql)
+        self.assertIn("status IN ('claimed', 'running')", sql)
+
+    def test_stale_cleanup_updates_job_run_batch_and_attempt(self):
+        cursor = MagicMock()
+        cursor.fetchone.return_value = None
+        with (
+            patch("utils.ticket_owner_schedule_store.ensure_ticket_owner_schedule_schema"),
+            patch("utils.ticket_owner_schedule_store.ensure_automation_schema"),
+            patch(
+                "utils.ticket_owner_schedule_store.mysql_connection",
+                return_value=_mysql_context(cursor),
+            ),
+        ):
+            claimed = claim_due_ticket_owner_job(
+                now=datetime(2026, 7, 28, 5, 0, tzinfo=timezone.utc),
+            )
+
+        self.assertIsNone(claimed)
+        statements = "\n".join(
+            str(call.args[0])
+            for call in cursor.execute.call_args_list
+        )
+        self.assertIn("tos_automation_batch_attempts", statements)
+        self.assertIn("tos_automation_batches", statements)
+        self.assertIn("tos_activity_records", statements)
+        self.assertIn("'finalizing'", statements)
+
+    def test_job_payload_uses_transient_credentials_and_checkpoint_ids(self):
+        job = {
+            "job_id": "ticket-job-test",
+            "run_id": "run-test",
+            "batch_id": "batch-test",
+            "attempt_id": "attempt-test",
+            "status": "claimed",
+            "max_ticket_count": 50,
+            "detail_concurrency": 4,
+            "request_first": True,
+            "account_key": "default",
+            "options": {},
+        }
+        with (
+            patch.dict("os.environ", {"TOS_N8N_SERVICE_TOKEN": "scheduler-token"}, clear=False),
+            patch("api.ticket_owner_scheduler_api.get_ticket_owner_job", return_value=job),
+            patch(
+                "api.ticket_owner_scheduler_api._resolve_credentials",
+                return_value=("ticket.user@example.com", "transient-password", "ticket-owner-statistics"),
+            ),
+            patch("api.ticket_owner_scheduler_api.mark_ticket_owner_job_running") as mark_running,
+        ):
+            response = read_ticket_owner_schedule_job_payload(
+                "ticket-job-test",
+                x_tos_scheduler_token="scheduler-token",
+            )
+
+        payload = response["payload"]
+        self.assertEqual(payload["username"], "ticket.user@example.com")
+        self.assertEqual(payload["password"], "transient-password")
+        self.assertTrue(payload["headless"])
+        self.assertEqual(payload["backendRunId"], "run-test")
+        self.assertEqual(payload["checkpoint"]["batchId"], "batch-test")
+        self.assertEqual(payload["checkpoint"]["attemptId"], "attempt-test")
+        mark_running.assert_called_once()
+
+    def test_executor_result_maps_to_success_partial_and_failed(self):
+        success = {
+            "ok": True,
+            "loginSuccess": True,
+            "ticketOwnerStatistics": {
+                "rowCount": 3,
+                "failedTicketCount": 0,
+                "attemptedTicketCount": 3,
+            },
+        }
+        partial = {
+            "ok": False,
+            "loginSuccess": True,
+            "ticketOwnerStatistics": {
+                "rowCount": 2,
+                "failedTicketCount": 1,
+                "attemptedTicketCount": 3,
+            },
+        }
+        failed = {"ok": False, "loginSuccess": False}
+
+        self.assertEqual(_result_status(success, _result_summary(success)), "success")
+        self.assertEqual(_result_status(partial, _result_summary(partial)), "partial")
+        self.assertEqual(_result_status(failed, _result_summary(failed)), "failed")
+
+    def test_finalize_aligns_run_batch_attempt_and_completion_day_prefix(self):
+        job = {
+            "run_id": "run-test",
+            "batch_id": "batch-test",
+            "attempt_id": "attempt-test",
+        }
+        result = {
+            "ok": True,
+            "loginSuccess": True,
+            "ticketOwnerStatistics": {
+                "rowCount": 4,
+                "failedTicketCount": 1,
+                "attemptedTicketCount": 5,
+            },
+        }
+        batch = {
+            "batch_id": "batch-test",
+            "checkpoint_json": "{}",
+            "total_count": 0,
+            "completed_count": 0,
+            "failed_count": 0,
+        }
+        with (
+            patch("api.ticket_owner_scheduler_api.update_automation_run") as update_run,
+            patch("api.ticket_owner_scheduler_api.get_automation_batch", return_value=batch),
+            patch("api.ticket_owner_scheduler_api.update_automation_batch_checkpoint") as update_batch,
+            patch("api.ticket_owner_scheduler_api.get_automation_batch_attempt", return_value={"attempt_id": "attempt-test"}),
+            patch("api.ticket_owner_scheduler_api.update_automation_batch_attempt") as update_attempt,
+        ):
+            _finalize_job_records(
+                job,
+                status="partial",
+                message="部分完成",
+                result=result,
+                strict=True,
+            )
+
+        update_run.assert_called_once()
+        batch_update = update_batch.call_args.args[1]
+        self.assertEqual(batch_update["status"], "partial")
+        self.assertEqual(batch_update["total_count"], 5)
+        self.assertEqual(batch_update["completed_count"], 4)
+        self.assertEqual(batch_update["failed_count"], 1)
+        self.assertTrue(batch_update["object_prefix"].endswith("/batch-test"))
+        self.assertIn("ticket-owner-statistics/", batch_update["object_prefix"])
+        self.assertEqual(update_attempt.call_args.args[1]["status"], "partial")
+
+
+class TicketOwnerSchedulerCompletionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_completion_archives_excel_json_and_exposes_timed_job_files(self):
+        job = {
+            "job_id": "ticket-job-test",
+            "schedule_id": "schedule-test",
+            "schedule_name": "工作日 Ticket",
+            "run_id": "run-test",
+            "batch_id": "batch-test",
+            "attempt_id": "attempt-test",
+            "status": "running",
+            "scheduled_for": datetime(2026, 7, 28, 1, 30),
+        }
+        result = {
+            "ok": True,
+            "loginSuccess": True,
+            "ticketOwnerStatistics": {
+                "rowCount": 2,
+                "failedTicketCount": 0,
+                "attemptedTicketCount": 2,
+            },
+            "rows": [
+                {"Case Number": "GTS-1", "Task Type": "Provide Feedback"},
+                {"Case Number": "GTS-2", "Task Type": "Handle Request"},
+            ],
+        }
+        stored_files = [
+            {
+                "id": 11,
+                "file_role": "result_excel",
+                "original_filename": "Ticket ownership.xlsx",
+                "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "file_size": 2048,
+            },
+            {
+                "id": 12,
+                "file_role": "result_json",
+                "original_filename": "result.json",
+                "content_type": "application/json",
+                "file_size": 1024,
+            },
+        ]
+        finish_run_mock = AsyncMock(return_value={
+            "run": {"run_id": "run-test", "status": "success"},
+            "files": [],
+            "warnings": [],
+        })
+        with (
+            patch.dict("os.environ", {"TOS_N8N_SERVICE_TOKEN": "scheduler-token"}, clear=False),
+            patch("api.ticket_owner_scheduler_api.get_ticket_owner_job", return_value=job),
+            patch("api.ticket_owner_scheduler_api.begin_ticket_owner_job_completion", return_value=True),
+            patch(
+                "api.ticket_owner_scheduler_api.list_automation_run_files",
+                side_effect=[[], stored_files, stored_files],
+            ),
+            patch("api.ticket_owner_scheduler_api.finish_run", finish_run_mock),
+            patch("api.ticket_owner_scheduler_api._finalize_job_records") as finalize_records,
+            patch(
+                "api.ticket_owner_scheduler_api.complete_ticket_owner_job",
+                return_value={**job, "status": "success", "message": "定时采集完成。", "result_summary": {
+                    "rowCount": 2,
+                    "failedTicketCount": 0,
+                }},
+            ),
+        ):
+            response = await finish_ticket_owner_schedule_job(
+                "ticket-job-test",
+                ScheduledJobCompletePayload(result=result),
+                x_tos_scheduler_token="scheduler-token",
+            )
+
+        self.assertTrue(response["ok"])
+        self.assertEqual(response["job"]["scheduledForBeijing"], "2026-07-28T09:30:00+08:00")
+        self.assertEqual(
+            [item["fileRole"] for item in response["files"]],
+            ["result_excel", "result_json"],
+        )
+        self.assertEqual(
+            response["files"][0]["downloadPath"],
+            "/api/automation/run-files/11/download",
+        )
+        finish_run_mock.assert_awaited_once()
+        archived_payload = finish_run_mock.await_args.args[1]
+        self.assertEqual(archived_payload.status, "success")
+        self.assertEqual(archived_payload.result["rows"], result["rows"])
+        finalize_records.assert_called_once()
+        self.assertTrue(finalize_records.call_args.kwargs["strict"])
+
+    async def test_terminal_completion_retry_is_idempotent(self):
+        job = {
+            "job_id": "ticket-job-test",
+            "run_id": "run-test",
+            "batch_id": "batch-test",
+            "attempt_id": "attempt-test",
+            "status": "success",
+            "message": "完成",
+            "result_summary": {"rowCount": 2},
+        }
+        with (
+            patch.dict("os.environ", {"TOS_N8N_SERVICE_TOKEN": "scheduler-token"}, clear=False),
+            patch("api.ticket_owner_scheduler_api.get_ticket_owner_job", return_value=job),
+            patch("api.ticket_owner_scheduler_api.list_automation_run_files", return_value=[]),
+            patch("api.ticket_owner_scheduler_api.begin_ticket_owner_job_completion") as begin_completion,
+            patch("api.ticket_owner_scheduler_api.finish_run", AsyncMock()) as finish_run_mock,
+        ):
+            response = await finish_ticket_owner_schedule_job(
+                "ticket-job-test",
+                ScheduledJobCompletePayload(result={"ok": False}),
+                x_tos_scheduler_token="scheduler-token",
+            )
+
+        self.assertTrue(response["ok"])
+        self.assertTrue(response["idempotent"])
+        begin_completion.assert_not_called()
+        finish_run_mock.assert_not_awaited()
+
+    async def test_archive_warning_fails_job_instead_of_reporting_success(self):
+        job = {
+            "job_id": "ticket-job-test",
+            "run_id": "run-test",
+            "batch_id": "batch-test",
+            "attempt_id": "attempt-test",
+            "status": "running",
+        }
+        result = {
+            "ok": True,
+            "loginSuccess": True,
+            "rows": [{"Case Number": "GTS-1"}],
+            "ticketOwnerStatistics": {
+                "rowCount": 1,
+                "failedTicketCount": 0,
+                "attemptedTicketCount": 1,
+            },
+        }
+        finish_run_mock = AsyncMock(return_value={
+            "run": {"run_id": "run-test", "status": "success"},
+            "files": [],
+            "warnings": ["Excel archive failed"],
+        })
+        with (
+            patch.dict("os.environ", {"TOS_N8N_SERVICE_TOKEN": "scheduler-token"}, clear=False),
+            patch("api.ticket_owner_scheduler_api.get_ticket_owner_job", return_value=job),
+            patch("api.ticket_owner_scheduler_api.begin_ticket_owner_job_completion", return_value=True),
+            patch("api.ticket_owner_scheduler_api.list_automation_run_files", side_effect=[[], []]),
+            patch("api.ticket_owner_scheduler_api.finish_run", finish_run_mock),
+            patch("api.ticket_owner_scheduler_api._finalize_job_records") as finalize_records,
+            patch(
+                "api.ticket_owner_scheduler_api.complete_ticket_owner_job",
+                return_value={**job, "status": "failed"},
+            ) as complete_job,
+        ):
+            with self.assertRaises(HTTPException) as context:
+                await finish_ticket_owner_schedule_job(
+                    "ticket-job-test",
+                    ScheduledJobCompletePayload(result=result),
+                    x_tos_scheduler_token="scheduler-token",
+                )
+
+        self.assertEqual(context.exception.status_code, 503)
+        self.assertIn("结果归档失败", str(context.exception.detail))
+        self.assertEqual(finalize_records.call_args.kwargs["status"], "failed")
+        self.assertEqual(complete_job.call_args.kwargs["status"], "failed")
 
 
 if __name__ == "__main__":

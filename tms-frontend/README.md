@@ -61,6 +61,7 @@ npm run preview
 - `/jessca/packing-goods-description-check`
 - `/sophia-tina`
 - `/jane`
+- `/jane/finished-goods-merge`
 - `/jane-bom-summary`
 - `/jane-bom-compare`
 - `/jane-outbound-compare`

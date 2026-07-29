@@ -4,6 +4,10 @@
   "description": "TOS Ticket ownership scheduled Playwright node",
   "license": "UNLICENSED",
   "main": "index.js",
+  "scripts": {
+    "check": "node --check nodes/TicketOwnerScheduled/runner.js && node --check nodes/TicketOwnerScheduled/TicketOwnerScheduled.node.js",
+    "test": "node --test nodes/TicketOwnerScheduled/*.test.js"
+  },
   "keywords": [
     "n8n-community-node-package"
   ],

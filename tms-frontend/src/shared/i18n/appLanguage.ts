@@ -1689,13 +1689,13 @@ const staticTextTranslations: Record<string, string> = {
   必传就绪: 'Required ready',
   '输出合并后的 Sophia & Tina 分析报表。': 'Exports the merged Sophia & Tina analysis report.',
   '上传客户文件和 country.xlsx 后自动生成标准成品表。':
-    'Upload Copy of TMS and country.xlsx to generate the standard finished goods sheet.',
-  '上传 Copy of TMS 和 country.xlsx 后自动生成标准成品表。':
-    'Upload Copy of TMS and country.xlsx to generate the standard finished goods sheet.',
-  'Copy of TMS + 国家区域统计 → 标准成品表':
-    'Copy of TMS + Country/Region Statistics -> Standard Finished Goods Sheet',
-  '上传 1 个客户原始文件。': 'Upload one Copy of TMS file.',
-  '上传 1 个 Copy of TMS 文件。': 'Upload one Copy of TMS file.',
+    'Upload Release/Unrelease and country.xlsx to generate the standard finished goods sheet.',
+  '上传 Release/Unrelease 和 country.xlsx 后自动生成标准成品表。':
+    'Upload Release/Unrelease and country.xlsx to generate the standard finished goods sheet.',
+  'Release/Unrelease + 国家区域统计 → 标准成品表':
+    'Release/Unrelease + Country/Region Statistics -> Standard Finished Goods Sheet',
+  '上传 1 个客户原始文件。': 'Upload one Release/Unrelease file.',
+  '上传 1 个 Release/Unrelease 文件。': 'Upload one Release/Unrelease file.',
   上传国家区域统计文件: 'Upload the country/region statistics file',
   '上传国家/区域统计文件': 'Upload the country/region statistics file',
   '上传用于国家/区域单别统计的 country.xlsx。':
@@ -1704,8 +1704,8 @@ const staticTextTranslations: Record<string, string> = {
   多个WorkingNumber用英文逗号分隔: 'Separate multiple Working Numbers with commas',
   '多个 Working Number 用英文逗号分隔': 'Separate multiple Working Numbers with commas',
   多个值用英文逗号分隔: 'Separate multiple values with commas',
-  客户文件生成标准成品表: 'Generate standard finished goods sheet from Copy of TMS',
-  'Copy of TMS 生成标准成品表': 'Generate standard finished goods sheet from Copy of TMS',
+  客户文件生成标准成品表: 'Generate standard finished goods sheet from Release/Unrelease',
+  'Release/Unrelease 生成标准成品表': 'Generate standard finished goods sheet from Release/Unrelease',
   '只上传 1 个，支持 .xls / .xlsx': 'Upload exactly 1 file, supports .xls / .xlsx',
   '只上传 1 个，仅支持 .xlsx': 'Upload exactly 1 file, supports .xlsx only',
   'Working Number 筛选为可选项，多个值用英文逗号分隔。':

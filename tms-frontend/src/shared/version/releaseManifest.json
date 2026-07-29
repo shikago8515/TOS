@@ -1,35 +1,37 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.71",
-  "tag": "v1.0.0-beta.3.71",
-  "gitSha": "2f286c48bf418275fd6004215f6cd44adcab290e",
-  "releaseDate": "2026-07-27",
+  "version": "1.0.0-beta.3.79",
+  "tag": "v1.0.0-beta.3.79",
+  "gitSha": "b551cea247c399813c6df1f0349fbaa611e6f2d4",
+  "releaseDate": "2026-07-29",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.71",
-    "date": "2026-07-27",
-    "noticeId": "2026-07-27-v1.0.0-beta.3.71",
+    "version": "1.0.0-beta.3.79",
+    "date": "2026-07-29",
+    "noticeId": "2026-07-29-v1.0.0-beta.3.79",
     "showPopup": false,
     "added": [],
-    "improved": [
-      "精简 Excel 处理模块并补充注释"
+    "improved": [],
+    "fixed": [
+      "收紧定时采集容器文件权限",
+      "隔离定时采集浏览器进程环境"
     ],
-    "fixed": [],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.71",
-    "version": "1.0.0-beta.3.71",
-    "releaseDate": "2026-07-27",
+    "noticeId": "v1.0.0-beta.3.79",
+    "version": "1.0.0-beta.3.79",
+    "releaseDate": "2026-07-29",
     "showPopup": false,
     "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
       {
-        "title": "优化",
-        "icon": "activity",
+        "title": "修复",
+        "icon": "check-circle",
         "items": [
-          "精简 Excel 处理模块并补充注释"
+          "收紧定时采集容器文件权限",
+          "隔离定时采集浏览器进程环境"
         ]
       }
     ]

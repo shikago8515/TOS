@@ -1,13 +1,15 @@
 {
-  "version": "1.0.0-beta.3.71",
-  "date": "2026-07-27",
-  "noticeId": "2026-07-27-v1.0.0-beta.3.71",
+  "version": "1.0.0-beta.3.79",
+  "date": "2026-07-29",
+  "noticeId": "2026-07-29-v1.0.0-beta.3.79",
   "showPopup": false,
   "added": [],
-  "improved": [
-    "精简 Excel 处理模块并补充注释"
+  "improved": [],
+  "fixed": [
+    "隔离共用端口的不同自动化执行器，避免跨模块误转发、误停止和误执行",
+    "收紧定时采集容器文件权限",
+    "隔离定时采集浏览器进程环境"
   ],
-  "fixed": [],
   "modules": [],
   "sections": []
 }
