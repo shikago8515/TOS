@@ -83,6 +83,27 @@ test("container patches Task Center request-first fallback without changing the 
     /const requestRows = requestFirst && !n8nDirectTaskCollection\?\.tasks\?\.length/,
     "direct Task Center records must not be passed to the generic cross-object row guesser"
   );
+  assert.match(
+    patched,
+    /if \(requestFirst && taskListCounts\.filteredCount > 0 && !n8nDirectTaskCollection\?\.tasks\?\.length\)/,
+    "direct task summaries must not be overwritten by the legacy hydration pass"
+  );
+  assert.match(
+    patched,
+    /const shouldCollectAllDetailTasks = !n8nDirectTaskCollection\?\.tasks\?\.length && \(/,
+    "server direct mode must never claim or open task child pages"
+  );
+  assert.match(patched, /function n8nBuildDirectTaskRows/);
+  assert.match(patched, /normalizeTicketPoItems\(/);
+  assert.match(
+    patched,
+    /const combinedRows = mergeTicketOwnerRows\(odataRows, detailRows, n8nDirectRows\)/
+  );
+  assert.match(patched, /function n8nFilterRecoveredFailedTickets/);
+  assert.match(
+    patched,
+    /direct Task Center request returned no exportable rows; skipped child-page fallback/
+  );
   assert.match(patched, /\.map\(n8nNormalizeDirectTaskSummary\)/);
   assert.match(patched, /function n8nNormalizeDirectTaskSummary/);
   assert.match(
@@ -111,6 +132,17 @@ test("container patches Task Center request-first fallback without changing the 
     .replace(
       /function n8nNormalizeDirectTaskSummary[\s\S]*?(?=function n8nNormalizeTaskCollection)/,
       ""
+    )
+    .replace(
+      "    if (requestFirst && taskListCounts.filteredCount > 0 && !n8nDirectTaskCollection?.tasks?.length) {",
+      "    if (requestFirst && taskListCounts.filteredCount > 0) {"
+    )
+    .replace(
+      /    const shouldCollectAllDetailTasks = !n8nDirectTaskCollection\?\.tasks\?\.length && \(\r?\n      options\.detailFirst === true\r?\n      \|\| \(options\.detailFirst !== false && !hasODataRows\)\r?\n    \);/,
+      [
+        "    const shouldCollectAllDetailTasks = options.detailFirst === true",
+        "      || (options.detailFirst !== false && !hasODataRows);",
+      ].join("\n")
     );
   const upgraded = patchTaskCenterSource(legacyPatched);
   assert.match(upgraded, /\.map\(n8nNormalizeDirectTaskSummary\)/);
@@ -118,6 +150,14 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(
     upgraded,
     /const requestRows = requestFirst && !n8nDirectTaskCollection\?\.tasks\?\.length/
+  );
+  assert.match(
+    upgraded,
+    /if \(requestFirst && taskListCounts\.filteredCount > 0 && !n8nDirectTaskCollection\?\.tasks\?\.length\)/
+  );
+  assert.match(
+    upgraded,
+    /const shouldCollectAllDetailTasks = !n8nDirectTaskCollection\?\.tasks\?\.length && \(/
   );
   assert.equal(patchTaskCenterSource(upgraded), upgraded);
   assert.match(dockerfile, /patch-ticket-owner-task-center\.mjs/);

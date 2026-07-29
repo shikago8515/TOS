@@ -161,6 +161,71 @@ export function patchTaskCenterSource(input) {
     throw new Error("n8n Task Center patch: list count initialization was not found.");
   }
 
+  const hydrationMarker =
+    "    if (requestFirst && taskListCounts.filteredCount > 0) {";
+  const directHydrationMarker =
+    "    if (requestFirst && taskListCounts.filteredCount > 0 && !n8nDirectTaskCollection?.tasks?.length) {";
+  if (source.includes(hydrationMarker)) {
+    source = source.replace(hydrationMarker, directHydrationMarker);
+  } else if (!source.includes(directHydrationMarker)) {
+    throw new Error("n8n Task Center patch: task hydration guard was not found.");
+  }
+
+  const detailFallbackPattern =
+    /    const shouldCollectAllDetailTasks = options\.detailFirst === true\r?\n      \|\| \(options\.detailFirst !== false && !hasODataRows\);/;
+  const directDetailFallbackBlock = [
+    "    const shouldCollectAllDetailTasks = !n8nDirectTaskCollection?.tasks?.length && (",
+    "      options.detailFirst === true",
+    "      || (options.detailFirst !== false && !hasODataRows)",
+    "    );",
+  ].join(lineEnding);
+  if (detailFallbackPattern.test(source)) {
+    source = source.replace(detailFallbackPattern, directDetailFallbackBlock);
+  } else if (!source.includes("const shouldCollectAllDetailTasks = !n8nDirectTaskCollection?.tasks?.length && (")) {
+    throw new Error("n8n Task Center patch: detail fallback guard was not found.");
+  }
+
+  const combinedRowsMarker =
+    "    const combinedRows = mergeTicketOwnerRows(odataRows, detailRows);";
+  const directCombinedRowsBlock = [
+    "    const n8nDirectRows = n8nDirectTaskCollection?.tasks?.length",
+    "      ? n8nBuildDirectTaskRows(n8nDirectTaskCollection.tasks, maxTicketCount)",
+    "      : [];",
+    "    const combinedRows = mergeTicketOwnerRows(odataRows, detailRows, n8nDirectRows);",
+  ].join(lineEnding);
+  if (source.includes(combinedRowsMarker)) {
+    source = source.replace(combinedRowsMarker, directCombinedRowsBlock);
+  } else if (!source.includes("const n8nDirectRows = n8nDirectTaskCollection?.tasks?.length")) {
+    throw new Error("n8n Task Center patch: direct row merge point was not found.");
+  }
+
+  const failedTicketsMarker =
+    "      const odataFailedTickets = odataLookup?.failedTickets || [];";
+  const directFailedTicketsBlock = [
+    "      const odataFailedTickets = n8nFilterRecoveredFailedTickets(",
+    "        odataLookup?.failedTickets || [],",
+    "        n8nDirectRows",
+    "      );",
+  ].join(lineEnding);
+  if (source.includes(failedTicketsMarker)) {
+    source = source.replace(failedTicketsMarker, directFailedTicketsBlock);
+  } else if (!source.includes("const odataFailedTickets = n8nFilterRecoveredFailedTickets(")) {
+    throw new Error("n8n Task Center patch: recovered failure filter point was not found.");
+  }
+
+  const enrichedCombinedRowsMarker =
+    "        rows: enrichTicketOwnerRowsWithExcelLookups(combinedRows, excelLookups),";
+  const directCombinedRowsResult = [
+    "        rows: n8nDirectTaskCollection?.tasks?.length",
+    "          ? combinedRows",
+    "          : enrichTicketOwnerRowsWithExcelLookups(combinedRows, excelLookups),",
+  ].join(lineEnding);
+  if (source.includes(enrichedCombinedRowsMarker)) {
+    source = source.replace(enrichedCombinedRowsMarker, directCombinedRowsResult);
+  } else if (!source.includes("rows: n8nDirectTaskCollection?.tasks?.length")) {
+    throw new Error("n8n Task Center patch: n8n-only Excel enrichment guard was not found.");
+  }
+
   const requestRowsPattern =
     /    const requestRows = requestFirst\r?\n      \? extractCompleteRowsFromRequestRecords\(requestRecorder\.records, maxTicketCount\)\r?\n      : \[\];/;
   const directRequestRowsBlock = [
@@ -172,6 +237,41 @@ export function patchTaskCenterSource(input) {
     source = source.replace(requestRowsPattern, directRequestRowsBlock);
   } else if (!source.includes("const requestRows = requestFirst && !n8nDirectTaskCollection?.tasks?.length")) {
     throw new Error("n8n Task Center patch: request-row fallback insertion point was not found.");
+  }
+
+  const browserFallbackMarker = "    const taskCenterUrl = page.url();";
+  if (!source.includes("direct Task Center request returned no exportable rows")) {
+    if (!source.includes(browserFallbackMarker)) {
+      throw new Error("n8n Task Center patch: browser fallback return point was not found.");
+    }
+    const directEmptyResultBlock = [
+      "    if (n8nDirectTaskCollection?.tasks?.length) {",
+      "      const directFailedTickets = n8nFilterRecoveredFailedTickets(",
+      "        odataLookup?.failedTickets || [],",
+      "        []",
+      "      );",
+      "      requestDiagnostics = requestRecorder?.summarize?.() || summarizeTaskCenterRequestRecords([]);",
+      "      return {",
+      "        ok: true,",
+      "        rowCount: 0,",
+      "        failedTicketCount: directFailedTickets.length,",
+      "        attemptedTicketCount: odataLookup?.attemptedTicketCount || 0,",
+      "        selectedTaskTypes,",
+      "        rows: [],",
+      "        ticketResults: odataLookup?.ticketResults || [],",
+      "        failedTickets: directFailedTickets,",
+      "        requestFirst: requestDiagnostics,",
+      "        odataLookup,",
+      "        candidateCoverage,",
+      "        excelLookup: null,",
+      "        finalTaskCenterUrl: page.url(),",
+      '        message: "direct Task Center request returned no exportable rows; skipped child-page fallback.",',
+      "      };",
+      "    }",
+      "",
+      browserFallbackMarker,
+    ].join(lineEnding);
+    source = source.replace(browserFallbackMarker, directEmptyResultBlock);
   }
 
   const helperMarker = "async function openN8nTaskCenterRoute";
@@ -449,6 +549,91 @@ export function patchTaskCenterSource(input) {
       source.slice(0, normalizeCollectionAt) +
       directTaskNormalizerBlock +
       source.slice(normalizeCollectionAt);
+  }
+
+  if (!source.includes("function n8nBuildDirectTaskRows")) {
+    const directRowHelperMarker = "function n8nNormalizeTaskCollection(payload) {";
+    const directRowHelperAt = source.indexOf(directRowHelperMarker);
+    if (directRowHelperAt < 0) {
+      throw new Error("n8n Task Center patch: direct row helper insertion point was not found.");
+    }
+    const directRowHelperBlock = [
+      "function n8nBuildDirectTaskRows(tasks, maxTicketCount) {",
+      "  const maxRows = normalizePositiveInteger(maxTicketCount, 200);",
+      "  const rows = [];",
+      "  for (const task of Array.isArray(tasks) ? tasks : []) {",
+      "    const named = task?.namedCustomAttributes || {};",
+      "    const request = n8nNonNullText(",
+      "      task?.request",
+      '      || named["Type Of Process"]',
+      '      || named["Request Area"]',
+      '      || named["Request Category"]',
+      "    );",
+      "    const poItems = normalizeTicketPoItems(",
+      "      task?.poItems,",
+      "      task?.poNumbers,",
+      "      {",
+      "        poNumber: task?.poNumber,",
+      "        workingNumber: task?.workingNumber,",
+      "        factoryCode: task?.factoryCode || task?.factory,",
+      "      }",
+      "    );",
+      "    const taskRows = resolveTicketOwnerRows(task, {",
+      "      caseNumber: task?.caseNumber,",
+      "      taskType: task?.taskType,",
+      "      request,",
+      "      poItems,",
+      "      poNumber: poItems[0]?.poNumber || task?.poNumber || \"\",",
+      "      workingNumber: task?.workingNumber || poItems[0]?.workingNumber || \"\",",
+      "      factoryCode: task?.factoryCode || task?.factory || poItems[0]?.factoryCode || \"\",",
+      "    });",
+      "    for (const row of taskRows) {",
+      "      if (",
+      '        !normalizeText(row?.["Case Number"])',
+      '        || !normalizeText(row?.["Task Type"])',
+      "        || !normalizeText(row?.Request)",
+      '        || !normalizeText(row?.["PO Number"])',
+      "      ) {",
+      "        continue;",
+      "      }",
+      "      rows.push(row);",
+      "      if (rows.length >= maxRows) {",
+      "        return mergeTicketOwnerRows(rows).slice(0, maxRows);",
+      "      }",
+      "    }",
+      "  }",
+      "  return mergeTicketOwnerRows(rows).slice(0, maxRows);",
+      "}",
+      "",
+      "function n8nFilterRecoveredFailedTickets(failedTickets, directRows) {",
+      "  const directRowKeys = new Set();",
+      "  const directTaskKeys = new Set();",
+      "  for (const row of Array.isArray(directRows) ? directRows : []) {",
+      "    const taskKey = [row?.[\"Case Number\"], row?.[\"Task Type\"]]",
+      "      .map((value) => normalizeComparable(value))",
+      '      .join("|");',
+      "    const rowKey = [taskKey, normalizeComparable(row?.[\"PO Number\"])]",
+      '      .join("|");',
+      "    directTaskKeys.add(taskKey);",
+      "    directRowKeys.add(rowKey);",
+      "  }",
+      "  return (Array.isArray(failedTickets) ? failedTickets : []).filter((failure) => {",
+      "    const taskKey = [failure?.caseNumber, failure?.taskType]",
+      "      .map((value) => normalizeComparable(value))",
+      '      .join("|");',
+      "    const poNumber = normalizeComparable(failure?.poNumber);",
+      "    if (poNumber) {",
+      '      return !directRowKeys.has(`${taskKey}|${poNumber}`);',
+      "    }",
+      "    return !directTaskKeys.has(taskKey);",
+      "  });",
+      "}",
+      "",
+    ].join(lineEnding);
+    source =
+      source.slice(0, directRowHelperAt) +
+      directRowHelperBlock +
+      source.slice(directRowHelperAt);
   }
 
   return source;
