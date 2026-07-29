@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const { readFile } = require("node:fs/promises");
 const path = require("node:path");
 const test = require("node:test");
+const { pathToFileURL } = require("node:url");
 
 
 test("container exposes Debian Chromium through Playwright's Chrome channel path", async () => {
@@ -29,6 +30,75 @@ test("container exposes Debian Chromium through Playwright's Chrome channel path
     "read-only application trees must not be recursively copied into a new ownership layer"
   );
   assert.match(dockerfile, /chown -R node:node \/home\/node \/data/);
+});
+
+test("container patches Task Center readiness without changing the desktop helper source", async () => {
+  const deploymentRoot = path.resolve(__dirname, "..", "..", "..", "..");
+  const repositoryRoot = path.resolve(deploymentRoot, "..", "..");
+  const patchPath = path.join(
+    deploymentRoot,
+    "patches",
+    "patch-ticket-owner-task-center.mjs"
+  );
+  const sourcePath = path.join(
+    repositoryRoot,
+    "tms-electron-app",
+    "automation-apps",
+    "microsoft-login-n8n-demo",
+    "modules",
+    "ticket-owner-statistics",
+    "task-center-page.mjs"
+  );
+  const dockerfile = await readFile(
+    path.join(deploymentRoot, "Dockerfile.n8n-playwright"),
+    "utf8"
+  );
+  const original = await readFile(sourcePath, "utf8");
+  const { patchTaskCenterSource } = await import(pathToFileURL(patchPath).href);
+  const patched = patchTaskCenterSource(original);
+  const originalReadyBlock = original.match(
+    /const TASK_CENTER_READY_SELECTORS = \[(?<selectors>[\s\S]*?)\];/
+  )?.groups?.selectors || "";
+  const patchedReadyBlock = patched.match(
+    /const TASK_CENTER_READY_SELECTORS = \[(?<selectors>[\s\S]*?)\];/
+  )?.groups?.selectors || "";
+
+  assert.match(originalReadyBlock, /\[id\*=['"]inboxTable['"]\]/);
+  assert.match(original, /lowered\.includes\("go"\)/);
+  assert.doesNotMatch(patchedReadyBlock, /\[id\*=['"]inboxTable['"]\]/);
+  assert.match(patched, /\/\\bgo\\b\/i\.test\(bodyText\)/);
+  assert.match(patched, /!await anyVisible\(page, filterArrowSelectors\)/);
+  assert.equal(patchTaskCenterSource(patched), patched);
+  assert.match(dockerfile, /patch-ticket-owner-task-center\.mjs/);
+});
+
+test("container disables only the isolated executor HTTP request timeout", async () => {
+  const deploymentRoot = path.resolve(__dirname, "..", "..", "..", "..");
+  const repositoryRoot = path.resolve(deploymentRoot, "..", "..");
+  const patchPath = path.join(
+    deploymentRoot,
+    "patches",
+    "patch-n8n-executor-server-timeout.mjs"
+  );
+  const sourcePath = path.join(
+    repositoryRoot,
+    "tms-electron-app",
+    "automation-apps",
+    "microsoft-login-n8n-demo",
+    "server.mjs"
+  );
+  const dockerfile = await readFile(
+    path.join(deploymentRoot, "Dockerfile.n8n-playwright"),
+    "utf8"
+  );
+  const original = await readFile(sourcePath, "utf8");
+  const { patchExecutorServerTimeout } = await import(pathToFileURL(patchPath).href);
+  const patched = patchExecutorServerTimeout(original);
+
+  assert.doesNotMatch(original, /server\.requestTimeout = 0;/);
+  assert.match(patched, /server\.requestTimeout = 0;/);
+  assert.equal(patchExecutorServerTimeout(patched), patched);
+  assert.match(dockerfile, /patch-n8n-executor-server-timeout\.mjs/);
 });
 
 

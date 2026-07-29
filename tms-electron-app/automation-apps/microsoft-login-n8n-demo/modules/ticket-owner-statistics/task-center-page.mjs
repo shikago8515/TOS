@@ -52,6 +52,7 @@ const TASK_CENTER_READY_SELECTORS = [
   "#application-taskcenter-display-component---inboxTable--searchField-I",
   "[id$='taskDefinitionFilter-arrow']",
   "[id$='searchField-I']",
+  "[id*='inboxTable']",
   "text=Task Type",
   "button:has-text(\"Go\")",
 ];
@@ -1135,21 +1136,6 @@ async function openTaskTypePopup(page, timeoutMs) {
     "input[aria-label*='Task Type']",
     "xpath=//*[normalize-space()='Task Type']/following::*[@role='combobox' or self::input or contains(@class,'sapMInputBase')][1]",
   ];
-
-  if (
-    !await anyVisible(page, filterArrowSelectors) &&
-    !await anyVisible(page, filterFieldSelectors)
-  ) {
-    await waitForAny(
-      page,
-      [...filterArrowSelectors, ...filterFieldSelectors],
-      normalizeBrowserPageTimeoutMs(timeoutMs)
-    ).catch((error) => {
-      if (isTicketOwnerBrowserInterruption(error, page)) {
-        throw error;
-      }
-    });
-  }
 
   if (await anyVisible(page, filterArrowSelectors)) {
     await clickFirstVisible(page, filterArrowSelectors);
@@ -2887,7 +2873,7 @@ async function isPotentialOpenInAppSurface(page) {
   return lowered.includes("my inbox");
 }
 
-export async function isTaskCenterSurfaceReady(page) {
+async function isTaskCenterSurfaceReady(page) {
   if (!page.url().includes("taskcenter-display")) {
     return false;
   }
@@ -2901,7 +2887,7 @@ export async function isTaskCenterSurfaceReady(page) {
   const hasTaskTypeColumn = lowered.includes("task type");
   const hasRows = await anyVisible(page, [TASK_ROW_SELECTOR]).catch(() => false);
   const hasAction = lowered.includes("claim") || lowered.includes("release");
-  const hasFilterControls = /\bgo\b/i.test(bodyText) || lowered.includes("adapt filters");
+  const hasFilterControls = lowered.includes("go") || lowered.includes("adapt filters");
   return hasTaskCenterTitle && (
     hasFilterControls ||
     hasTaskTable ||
