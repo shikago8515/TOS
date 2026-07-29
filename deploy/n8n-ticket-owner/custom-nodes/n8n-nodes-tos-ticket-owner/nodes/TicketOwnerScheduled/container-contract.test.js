@@ -78,6 +78,21 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(patched, /credentials: "include"/);
   assert.match(patched, /n8nDirectTaskCollection\.allTasks/);
   assert.match(patched, /SELECTED_TICKET_OWNER_TASK_TYPES/);
+  assert.match(
+    patched,
+    /const requestRows = requestFirst && !n8nDirectTaskCollection\?\.tasks\?\.length/,
+    "direct Task Center records must not be passed to the generic cross-object row guesser"
+  );
+  assert.match(patched, /\.map\(n8nNormalizeDirectTaskSummary\)/);
+  assert.match(patched, /function n8nNormalizeDirectTaskSummary/);
+  assert.match(
+    patched,
+    /directFieldType && n8nIsPurchaseOrderNumber\(codes\.string7\)/,
+    "A/F/G PO values must be bound to their own task instead of inferred from unrelated numeric attributes"
+  );
+  assert.match(patched, /return \/\^\\d\{10\}\$\//);
+  assert.match(patched, /named\["Type Of Process"\] = requestValue/);
+  assert.match(patched, /named\["Request Area"\] = requestValue/);
   assert.equal(patchTaskCenterSource(patched), patched);
   assert.match(dockerfile, /patch-ticket-owner-task-center\.mjs/);
 });
