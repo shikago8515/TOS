@@ -52,6 +52,7 @@ const TASK_CENTER_READY_SELECTORS = [
   "#application-taskcenter-display-component---inboxTable--searchField-I",
   "[id$='taskDefinitionFilter-arrow']",
   "[id$='searchField-I']",
+  "[id*='inboxTable']",
   "text=Task Type",
   "button:has-text(\"Go\")",
 ];

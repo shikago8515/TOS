@@ -7,7 +7,53 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 
-const { runScheduledTicketJob } = require("./runner");
+const { _fetchWithTimeout, runScheduledTicketJob } = require("./runner");
+
+
+test("long executor request uses the explicit timeout instead of fetch header limits", async () => {
+  const server = http.createServer((_request, response) => {
+    setTimeout(() => {
+      response.writeHead(200, { "Content-Type": "application/json" });
+      response.end(JSON.stringify({ ok: true }));
+    }, 80);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+
+  try {
+    const response = await _fetchWithTimeout(
+      `http://127.0.0.1:${address.port}/slow`,
+      { method: "POST", body: "{}" },
+      500
+    );
+    assert.equal(response.status, 200);
+    assert.deepEqual(JSON.parse(await response.text()), { ok: true });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+
+test("long executor request still honors its configured timeout", async () => {
+  const server = http.createServer((_request, response) => {
+    setTimeout(() => response.end("{}"), 200);
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+
+  try {
+    await assert.rejects(
+      _fetchWithTimeout(
+        `http://127.0.0.1:${address.port}/timeout`,
+        { method: "POST", body: "{}" },
+        30
+      ),
+      /timed out after 30 ms/
+    );
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
 
 
 test("returns idle without starting Playwright when no schedule is due", async () => {

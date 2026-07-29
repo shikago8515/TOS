@@ -2,6 +2,8 @@
 
 const { spawn } = require("node:child_process");
 const { mkdir, writeFile } = require("node:fs/promises");
+const http = require("node:http");
+const https = require("node:https");
 const path = require("node:path");
 
 const EXECUTOR_INHERITED_ENV_KEYS = Object.freeze([
@@ -324,13 +326,62 @@ function sanitizeExecutorResult(value) {
 
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = 30000) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetch(url, { ...options, signal: controller.signal });
-  } finally {
-    clearTimeout(timer);
-  }
+  const target = new URL(url);
+  const transport = target.protocol === "https:" ? https : http;
+  const effectiveTimeoutMs = toPositiveInteger(timeoutMs, 30000);
+
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (callback, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      options.signal?.removeEventListener?.("abort", abortRequest);
+      callback(value);
+    };
+    const fail = (error) => finish(reject, error);
+    const request = transport.request(
+      target,
+      {
+        method: options.method || "GET",
+        headers: options.headers || {},
+        agent: false,
+      },
+      (incoming) => {
+        const chunks = [];
+        incoming.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+        incoming.on("aborted", () => {
+          fail(new Error(`Executor response was interrupted for ${target.origin}.`));
+        });
+        incoming.on("error", fail);
+        incoming.on("end", () => {
+          const raw = Buffer.concat(chunks).toString("utf8");
+          const status = Number(incoming.statusCode || 0);
+          finish(resolve, {
+            ok: status >= 200 && status < 300,
+            status,
+            headers: incoming.headers,
+            text: async () => raw,
+          });
+        });
+      }
+    );
+    const abortRequest = () => {
+      request.destroy(new Error(`Executor request was aborted for ${target.origin}.`));
+    };
+    const timer = setTimeout(() => {
+      request.destroy(
+        new Error(`Executor request timed out after ${effectiveTimeoutMs} ms.`)
+      );
+    }, effectiveTimeoutMs);
+
+    request.on("error", fail);
+    options.signal?.addEventListener?.("abort", abortRequest, { once: true });
+    if (options.body !== undefined && options.body !== null) {
+      request.write(options.body);
+    }
+    request.end();
+  });
 }
 
 
@@ -379,5 +430,6 @@ function delay(ms) {
 
 
 module.exports = {
+  _fetchWithTimeout: fetchWithTimeout,
   runScheduledTicketJob,
 };
