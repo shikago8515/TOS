@@ -36,15 +36,14 @@ describe('JanePage history archive warning source', () => {
 })
 
 describe('JanePage upload fields source', () => {
-  it('allows xlsm workbooks for Release/Unrelease while keeping country.xlsx locked to xlsx', () => {
+  it('uses the shared three-format Excel policy for Release/Unrelease and country workbooks', () => {
     const uploadFieldsBlock = extractUploadFieldsBlock(readPageSource())
     const customerFieldBlock = extractUploadFieldBlock(uploadFieldsBlock, 'customer')
     const countryFieldBlock = extractUploadFieldBlock(uploadFieldsBlock, 'country')
 
-    expect(customerFieldBlock).toContain("accept: '.xls,.xlsx,.xlsm'")
-    expect(customerFieldBlock).toContain("acceptLabel: '支持 .xls / .xlsx / .xlsm'")
-    expect(countryFieldBlock).toContain("accept: '.xlsx'")
-    expect(countryFieldBlock).toContain("acceptLabel: '支持 .xlsx'")
-    expect(countryFieldBlock).not.toContain('.xlsm')
+    expect(customerFieldBlock).toContain('accept: EXCEL_ACCEPT_ALL_FORMATS')
+    expect(customerFieldBlock).toContain('acceptLabel: EXCEL_ACCEPT_ALL_FORMATS_LABEL')
+    expect(countryFieldBlock).toContain('accept: EXCEL_ACCEPT_ALL_FORMATS')
+    expect(countryFieldBlock).toContain('acceptLabel: EXCEL_ACCEPT_ALL_FORMATS_LABEL')
   })
 })

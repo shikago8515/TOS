@@ -57,6 +57,10 @@
 
 <script setup lang="ts">
 import { ref } from 'vue'
+import {
+  EXCEL_ACCEPT_ALL_FORMATS,
+  EXCEL_ACCEPT_ALL_FORMATS_LABEL,
+} from '../files/excelFormats'
 import { filterAcceptedFiles } from '../files/fileAcceptance'
 import { formatFileSize } from '../files/fileGroups'
 import { useAppLanguage } from '../i18n/appLanguage'
@@ -77,8 +81,8 @@ const props = withDefaults(
     hint: '',
     multiple: false,
     required: true,
-    accept: '.xlsx,.xls',
-    acceptLabel: '支持 .xls / .xlsx',
+    accept: EXCEL_ACCEPT_ALL_FORMATS,
+    acceptLabel: EXCEL_ACCEPT_ALL_FORMATS_LABEL,
   },
 )
 

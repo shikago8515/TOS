@@ -95,6 +95,10 @@ import {
   serializeInputFiles,
 } from '../../shared/files/fileGroups'
 import {
+  EXCEL_ACCEPT_ALL_FORMATS,
+  EXCEL_ACCEPT_ALL_FORMATS_LABEL,
+} from '../../shared/files/excelFormats'
+import {
   appendModuleHistory,
   clearModuleHistory,
   downloadCurrentProcessResult,
@@ -172,9 +176,9 @@ const uploadFields = computed<ExcelFileField[]>(() => [
     id: 'result-set',
     label: 'To ERIC Result Set',
     files: resultSetFiles.value,
-    hint: '上传 1 个 .xlsx / .xlsm 文件',
-    accept: '.xlsx,.xlsm',
-    acceptLabel: '支持 .xlsx / .xlsm',
+    hint: '上传 1 个 Excel 文件',
+    accept: EXCEL_ACCEPT_ALL_FORMATS,
+    acceptLabel: EXCEL_ACCEPT_ALL_FORMATS_LABEL,
     expectedCount: 1,
   },
 ])

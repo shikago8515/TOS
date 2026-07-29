@@ -95,7 +95,7 @@
             <input
               ref="fileInput"
               type="file"
-              accept=".xlsx,.xls,.xlsm"
+              accept=".xls,.xlsx,.xlsm"
               @change="handleFileChange"
             />
           </label>

@@ -197,6 +197,10 @@ import {
   serializeInputFiles,
 } from '../../shared/files/fileGroups'
 import {
+  EXCEL_ACCEPT_ALL_FORMATS,
+  EXCEL_ACCEPT_ALL_FORMATS_LABEL,
+} from '../../shared/files/excelFormats'
+import {
   appendModuleHistory,
   downloadCurrentProcessResult,
   clearModuleHistory,
@@ -299,16 +303,16 @@ const uploadFields = computed<ExcelFileField[]>(() => [
     id: 'source',
     label: '用户源 Excel',
     files: sourceFiles.value,
-    accept: '.xls,.xlsx,.xlsm',
-    acceptLabel: '支持 .xls / .xlsx / .xlsm',
+    accept: EXCEL_ACCEPT_ALL_FORMATS,
+    acceptLabel: EXCEL_ACCEPT_ALL_FORMATS_LABEL,
     expectedCount: 1,
   },
   {
     id: 'template',
     label: '标准模板 Excel',
     files: templateFiles.value,
-    accept: '.xlsx,.xlsm',
-    acceptLabel: '建议 .xlsx / .xlsm',
+    accept: EXCEL_ACCEPT_ALL_FORMATS,
+    acceptLabel: EXCEL_ACCEPT_ALL_FORMATS_LABEL,
     expectedCount: 1,
     required: selectedTemplateId.value === 0,
   },

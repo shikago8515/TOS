@@ -43,6 +43,7 @@ from modules.excel_smart_dispatch.archive_outbox import (
     ExcelSmartArchiveWorker,
 )
 from modules.excel_smart_dispatch.archive_uploader import ExcelSmartArchiveUploader
+from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
 from utils.excel_result_history import archive_process_output_history
 from utils.excel_upload_backup import (
     ExcelUploadBackupContext,
@@ -64,7 +65,6 @@ excel_template_mapper_module = ExcelTemplateMapperModule()
 logger = logging.getLogger(__name__)
 
 MODULE_ID = "excel-template-mapper-test"
-ALLOWED_EXCEL_EXTENSIONS = {".xls", ".xlsx", ".xlsm"}
 PROCESSING_ERROR_MESSAGE = "处理失败，请查看诊断日志或稍后重试"
 
 BACKEND_DATA_DIR = Path(

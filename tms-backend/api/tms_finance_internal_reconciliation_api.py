@@ -18,6 +18,7 @@ from api.tms_finance_schemas import TmsFinanceInternalReconciliationProcessRespo
 from modules.tms_finance_internal_reconciliation_module import (
     TmsFinanceInternalReconciliationModule,
 )
+from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
 from utils.excel_result_history import archive_process_output_history
 from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import (
@@ -37,7 +38,6 @@ router = APIRouter(
 tms_finance_module = TmsFinanceInternalReconciliationModule()
 logger = logging.getLogger(__name__)
 
-ALLOWED_EXCEL_EXTENSIONS = {".xlsx", ".xlsm"}
 MODULE_ID = "tms-finance-internal-reconciliation"
 PROCESSING_ERROR_MESSAGE = "处理失败，请查看诊断日志或稍后重试"
 

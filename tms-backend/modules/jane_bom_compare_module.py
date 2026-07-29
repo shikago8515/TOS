@@ -21,6 +21,7 @@ from utils.excel_header_detection import (
     normalize_whitespace_header,
     scan_openpyxl_sheet_for_header,
 )
+from utils.excel_legacy_conversion import ensure_openpyxl_workbook_path
 from utils.file_utils import ensure_dir
 
 
@@ -152,9 +153,17 @@ class JaneBomCompareModule:
             return []
         return ["Factory"]
 
-    def _read_bom_materials(self, bom_path: str) -> List[BomMaterial]:
+    def _read_bom_materials(self, bom_path: str, logs: Optional[List[str]] = None) -> List[BomMaterial]:
         bom_filename = os.path.basename(bom_path)
-        wb = openpyxl.load_workbook(bom_path, data_only=False)
+        prepared_bom_path = os.fspath(
+            ensure_openpyxl_workbook_path(
+                bom_path,
+                os.path.dirname(os.path.abspath(bom_path)),
+                role_label="BOM",
+                warnings=logs,
+            ),
+        )
+        wb = openpyxl.load_workbook(prepared_bom_path, data_only=False)
         try:
             # 原始 BOM 可能包含封面或多个业务 sheet，按 MAIN COMPONENT 所需列定位实际表头。
             header_result = locate_openpyxl_header(
@@ -250,9 +259,17 @@ class JaneBomCompareModule:
         finally:
             wb.close()
 
-    def _read_bom_summary_materials(self, bom_summary_path: str) -> List[BomMaterial]:
+    def _read_bom_summary_materials(self, bom_summary_path: str, logs: Optional[List[str]] = None) -> List[BomMaterial]:
         bom_summary_filename = os.path.basename(bom_summary_path)
-        wb = openpyxl.load_workbook(bom_summary_path, data_only=True)
+        prepared_bom_summary_path = os.fspath(
+            ensure_openpyxl_workbook_path(
+                bom_summary_path,
+                os.path.dirname(os.path.abspath(bom_summary_path)),
+                role_label="BOM汇总",
+                warnings=logs,
+            ),
+        )
+        wb = openpyxl.load_workbook(prepared_bom_summary_path, data_only=True)
         try:
             # 汇总文件优先读取历史输出 Sheet1，但仍通过表头扫描兼容用户重命名或插入说明行。
             header_result = locate_openpyxl_header(
@@ -495,9 +512,9 @@ class JaneBomCompareModule:
         bom_material_row_count = 0
         for bom_path in bom_paths:
             bom_materials = (
-                self._read_bom_summary_materials(bom_path)
+                self._read_bom_summary_materials(bom_path, logs)
                 if is_summary_input
-                else self._read_bom_materials(bom_path)
+                else self._read_bom_materials(bom_path, logs)
             )
             source_row_count = len({material.source_row for material in bom_materials})
             bom_material_row_count += source_row_count
@@ -886,7 +903,15 @@ class JaneBomCompareModule:
                 }
 
             ensure_dir(output_dir)
-            production_wb = openpyxl.load_workbook(production_path)
+            prepared_production_path = os.fspath(
+                ensure_openpyxl_workbook_path(
+                    production_path,
+                    output_dir,
+                    role_label="T1 PRODUCTION",
+                    warnings=logs,
+                ),
+            )
+            production_wb = openpyxl.load_workbook(prepared_production_path)
             # T1 PRODUCTION 默认在 PRODUCTION sheet；若用户复制成新 sheet，仍按表头兜底定位。
             production_header = locate_openpyxl_header(
                 production_wb,

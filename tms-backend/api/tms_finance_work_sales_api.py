@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse
 
 from api.tms_finance_schemas import TmsFinanceWorkSalesProcessResponse
 from modules.tms_finance_work_sales_module import TmsFinanceWorkSalesModule
+from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
 from utils.excel_result_history import archive_process_output_history
 from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import (
@@ -35,8 +36,8 @@ router = APIRouter(
 tms_finance_work_sales_module = TmsFinanceWorkSalesModule()
 logger = logging.getLogger(__name__)
 
-ALLOWED_BULK_SALES_EXTENSIONS = {".xls", ".xlsx", ".xlsm"}
-ALLOWED_TURNOVER_EXTENSIONS = {".xlsx", ".xlsm"}
+ALLOWED_BULK_SALES_EXTENSIONS = ALLOWED_EXCEL_EXTENSIONS
+ALLOWED_TURNOVER_EXTENSIONS = ALLOWED_EXCEL_EXTENSIONS
 MODULE_ID = "tms-finance-work-sales"
 PROCESSING_ERROR_MESSAGE = "处理失败，请查看诊断日志或稍后重试"
 

@@ -19,6 +19,7 @@ from api.sophia_tina_schemas import SophiaTinaProcessResponse
 import sys
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 from modules.sophia_tina_module import SophiaTinaModule
+from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
 from utils.excel_result_history import archive_process_output_history
 from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import (
@@ -35,7 +36,6 @@ router = APIRouter(prefix="/sophia-tina", tags=["Sophia & Tina"])
 st_module = SophiaTinaModule()
 logger = logging.getLogger(__name__)
 
-ALLOWED_EXCEL_EXTENSIONS = {".xlsx", ".xlsm", ".xls"}
 MODULE_ID = "sophia-tina"
 PROCESSING_ERROR_MESSAGE = "处理失败，请查看诊断日志或稍后重试"
 

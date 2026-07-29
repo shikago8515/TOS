@@ -88,8 +88,8 @@ const automationValidationErrorRules: AutomationValidationErrorRule[] = [
     message: '上传的 Excel 文件内容为空。请重新选择填写后的模板文件。',
   },
   {
-    pattern: /Uploaded file must be an \.xlsx or \.xls workbook/i,
-    message: '上传文件格式不正确。请上传 .xlsx 或 .xls 格式的 Excel 文件。',
+    pattern: /Uploaded file must be an \.xls, \.xlsx or \.xlsm workbook|Uploaded file must be an \.xlsx, \.xlsm or \.xls workbook|Uploaded file must be an \.xlsx or \.xls workbook/i,
+    message: '上传文件格式不正确。请上传 .xls / .xlsx / .xlsm 格式的 Excel 文件。',
   },
   {
     pattern: /Failed to parse uploaded workbook/i,

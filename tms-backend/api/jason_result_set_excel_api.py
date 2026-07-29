@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse
 
 from api.jason_result_set_excel_schemas import JasonResultSetExcelProcessResponse
 from modules.jason_result_set_excel_module import JasonResultSetExcelModule
+from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
 from utils.excel_result_history import archive_process_output_history
 from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import (
@@ -29,7 +30,6 @@ router = APIRouter(prefix="/jason/result-set-excel", tags=["Jason Result Set Exc
 jason_result_set_excel_module = JasonResultSetExcelModule()
 logger = logging.getLogger(__name__)
 
-ALLOWED_EXCEL_EXTENSIONS = {".xlsx", ".xlsm"}
 MODULE_ID = "jason-result-set-excel"
 PROCESSING_ERROR_MESSAGE = "处理失败，请查看诊断日志或稍后重试"
 

@@ -46,6 +46,10 @@ import {
   areRequiredFilesReady,
   serializeInputFiles,
 } from '../../shared/files/fileGroups'
+import {
+  EXCEL_ACCEPT_ALL_FORMATS,
+  EXCEL_ACCEPT_ALL_FORMATS_LABEL,
+} from '../../shared/files/excelFormats'
 import { useAppLanguage } from '../../shared/i18n/appLanguage'
 import { type ProcessSummaryItem } from '../../shared/process/processHistory'
 import {
@@ -105,8 +109,8 @@ const uploadFields = computed<ExcelFileField[]>(() => [
     label: 'T1 OUTBOUND 文件',
     files: outboundFiles.value,
     hint: '输出会保留原表样式并标红差异',
-    accept: '.xlsx,.xlsm',
-    acceptLabel: '支持 .xlsx / .xlsm',
+    accept: EXCEL_ACCEPT_ALL_FORMATS,
+    acceptLabel: EXCEL_ACCEPT_ALL_FORMATS_LABEL,
     expectedCount: 1,
   },
   {
@@ -114,8 +118,8 @@ const uploadFields = computed<ExcelFileField[]>(() => [
     label: 'Copy of TMS',
     files: tmsFiles.value,
     hint: '包含 Result Set 的 TMS 报表',
-    accept: '.xlsx,.xlsm',
-    acceptLabel: '支持 .xlsx / .xlsm',
+    accept: EXCEL_ACCEPT_ALL_FORMATS,
+    acceptLabel: EXCEL_ACCEPT_ALL_FORMATS_LABEL,
     expectedCount: 1,
   },
 ])

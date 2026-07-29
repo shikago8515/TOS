@@ -12,7 +12,7 @@ export const shippingAutomation2Steps = [
   },
   {
     title: '上传 Excel',
-    desc: '每个区域独立选择自己的 .xlsx 或 .xls 文件。',
+    desc: '每个区域独立选择自己的 .xls / .xlsx / .xlsm 文件。',
   },
   {
     title: '进入对应 Bulk 页面',

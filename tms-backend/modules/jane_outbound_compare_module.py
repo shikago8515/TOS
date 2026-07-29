@@ -16,6 +16,7 @@ import openpyxl
 from openpyxl.styles import PatternFill
 
 from utils.excel_header_detection import locate_openpyxl_header, scan_openpyxl_sheet_for_header
+from utils.excel_legacy_conversion import ensure_openpyxl_workbook_path
 from utils.file_utils import ensure_dir
 
 
@@ -260,8 +261,16 @@ class JaneOutboundCompareModule:
         if tms_row_index:
             ws.cell(row=row_index, column=columns["copy of tms source row"], value=tms_row_index)
 
-    def _read_tms_rows(self, tms_path: str) -> List[TmsOutboundRow]:
-        wb = openpyxl.load_workbook(tms_path, data_only=True)
+    def _read_tms_rows(self, tms_path: str, logs: Optional[List[str]] = None) -> List[TmsOutboundRow]:
+        prepared_tms_path = os.fspath(
+            ensure_openpyxl_workbook_path(
+                tms_path,
+                os.path.dirname(os.path.abspath(tms_path)),
+                role_label="Copy of TMS",
+                warnings=logs,
+            ),
+        )
+        wb = openpyxl.load_workbook(prepared_tms_path, data_only=True)
         try:
             # Copy of TMS 通常来自 Result Set sheet，但用户可能复制/重命名，按表头扫描做兼容。
             header_result = locate_openpyxl_header(
@@ -387,7 +396,15 @@ class JaneOutboundCompareModule:
         logs: List[str] = []
         try:
             ensure_dir(output_dir)
-            wb = openpyxl.load_workbook(outbound_path)
+            prepared_outbound_path = os.fspath(
+                ensure_openpyxl_workbook_path(
+                    outbound_path,
+                    output_dir,
+                    role_label="T1 OUTBOUND",
+                    warnings=logs,
+                ),
+            )
+            wb = openpyxl.load_workbook(prepared_outbound_path)
             # T1 OUTBOUND 优先读取 OUTBOUND sheet；若模板插入说明页，仍按必需列定位实际数据页。
             outbound_header = locate_openpyxl_header(
                 wb,
@@ -404,7 +421,7 @@ class JaneOutboundCompareModule:
             max_column = ws.max_column
             self._clear_data_fills(ws, header_row, max_column)
 
-            tms_rows = self._read_tms_rows(tms_path)
+            tms_rows = self._read_tms_rows(tms_path, logs)
             tms_by_key = {
                 self._row_key(row.style, row.po_number, row.line_number, row.factory): row
                 for row in tms_rows

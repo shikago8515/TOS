@@ -57,6 +57,10 @@
 import { computed, ref } from 'vue'
 
 import { readErrorMessage } from '../../shared/api/backendClient'
+import {
+  EXCEL_ACCEPT_ALL_FORMATS,
+  EXCEL_ACCEPT_ALL_FORMATS_LABEL,
+} from '../../shared/files/excelFormats'
 import { serializeInputFiles } from '../../shared/files/fileGroups'
 import { useAppLanguage } from '../../shared/i18n/appLanguage'
 import {
@@ -130,16 +134,16 @@ const uploadFields = computed<ExcelFileField[]>(() => [
     id: 'pack',
     label: 'Size Breakdown Excel',
     files: packFiles.value,
-    accept: '.xlsx,.xlsm',
-    acceptLabel: '支持 .xlsx / .xlsm',
+    accept: EXCEL_ACCEPT_ALL_FORMATS,
+    acceptLabel: EXCEL_ACCEPT_ALL_FORMATS_LABEL,
     expectedCount: 1,
   },
   {
     id: 'ytic',
     label: 'Check Excel',
     files: yticFiles.value,
-    accept: '.xls,.xlsx,.xlsm',
-    acceptLabel: '支持 .xls / .xlsx / .xlsm',
+    accept: EXCEL_ACCEPT_ALL_FORMATS,
+    acceptLabel: EXCEL_ACCEPT_ALL_FORMATS_LABEL,
     expectedCount: 1,
   },
 ])
@@ -254,7 +258,7 @@ function updateUploadFiles(fieldId: string, files: File[]): void {
 }
 
 function isPackFile(file: File): boolean {
-  return /\.(xlsx|xlsm)$/i.test(file.name)
+  return /\.(xls|xlsx|xlsm)$/i.test(file.name)
 }
 
 function isYticFile(file: File): boolean {
@@ -287,7 +291,7 @@ function failValidation(nextMessage: string): boolean {
 
 function validatePack(): boolean {
   if (!packFile.value) return failValidation('请上传 Pack Size breakdown 文件')
-  if (!isPackFile(packFile.value)) return failValidation('Pack Size breakdown 仅支持 .xlsx / .xlsm')
+  if (!isPackFile(packFile.value)) return failValidation('Pack Size breakdown 仅支持 .xls / .xlsx / .xlsm')
   return true
 }
 

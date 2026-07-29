@@ -103,7 +103,7 @@
               </label>
               <div class="iaa-drop" :class="{ 'iaa-drop--on': selectedFile, 'iaa-drop--over': isDragging }"
                 @click="openFilePicker" @dragenter.prevent="handleDragEnter" @dragover.prevent="handleDragOver" @dragleave.prevent="handleDragLeave" @drop.prevent="handleDrop">
-                <input ref="fileInput" type="file" accept=".xlsx,.xls" @click.stop @change="handleFileSelect" />
+                <input ref="fileInput" type="file" accept=".xls,.xlsx,.xlsm" @click.stop @change="handleFileSelect" />
                 <template v-if="selectedFile">
                   <div class="iaa-drop__ico iaa-drop__ico--ok"><AppIcon name="check-circle" /></div>
                   <div class="iaa-drop__info">
@@ -533,9 +533,9 @@ function handleDragLeave(e: DragEvent): void { if (isInternalDragMove(e)) return
 function handleDrop(e: DragEvent): void { resetDragging(); const f = getExcelFile(e.dataTransfer?.files); if (f) setSelectedFile(f) }
 function openFilePicker(): void { fileInput.value?.click() }
 function clearFile(): void { selectedFile.value = null; resetDragging(); if (fileInput.value) fileInput.value.value = '' }
-function setSelectedFile(file: File): void { if (!isExcelFile(file)) { messageTone.value = 'warning'; message.value = text('请上传 .xlsx 或 .xls 文件。'); return }; selectedFile.value = file; message.value = '' }
-function getExcelFile(files: FileList | null | undefined): File | null { const list = files ? Array.from(files) : []; const f = list.find(isExcelFile) || null; if (!f && list.length > 0) { messageTone.value = 'warning'; message.value = text('请上传 .xlsx 或 .xls 文件。') }; return f }
-function isExcelFile(file: File): boolean { return /\.(xlsx|xls)$/i.test(file.name) }
+function setSelectedFile(file: File): void { if (!isExcelFile(file)) { messageTone.value = 'warning'; message.value = text('请上传 .xls / .xlsx / .xlsm 文件。'); return }; selectedFile.value = file; message.value = '' }
+function getExcelFile(files: FileList | null | undefined): File | null { const list = files ? Array.from(files) : []; const f = list.find(isExcelFile) || null; if (!f && list.length > 0) { messageTone.value = 'warning'; message.value = text('请上传 .xls / .xlsx / .xlsm 文件。') }; return f }
+function isExcelFile(file: File): boolean { return /\.(xls|xlsx|xlsm)$/i.test(file.name) }
 function hasDraggedFiles(e: DragEvent): boolean { return Array.from(e.dataTransfer?.types || []).includes('Files') }
 function isInternalDragMove(e: DragEvent): boolean { const current = e.currentTarget; const related = e.relatedTarget; return current instanceof Node && related instanceof Node && current.contains(related) }
 function resetDragging(): void { dragDepth.value = 0; isDragging.value = false }

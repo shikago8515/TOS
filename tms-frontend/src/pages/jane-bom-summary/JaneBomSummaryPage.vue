@@ -45,6 +45,10 @@ import {
   areRequiredFilesReady,
   serializeInputFiles,
 } from '../../shared/files/fileGroups'
+import {
+  EXCEL_ACCEPT_ALL_FORMATS,
+  EXCEL_ACCEPT_ALL_FORMATS_LABEL,
+} from '../../shared/files/excelFormats'
 import { useAppLanguage } from '../../shared/i18n/appLanguage'
 import { type ProcessSummaryItem } from '../../shared/process/processHistory'
 import {
@@ -103,18 +107,18 @@ const uploadFields = computed<ExcelFileField[]>(() => [
     id: 'bom',
     label: 'BOM 文件（可多选）',
     files: bomFiles.value,
-    hint: '支持 .xlsx / .xlsm',
+    hint: EXCEL_ACCEPT_ALL_FORMATS_LABEL,
     multiple: true,
-    accept: '.xlsx,.xlsm',
-    acceptLabel: '支持 .xlsx / .xlsm',
+    accept: EXCEL_ACCEPT_ALL_FORMATS,
+    acceptLabel: EXCEL_ACCEPT_ALL_FORMATS_LABEL,
   },
   {
     id: 'pack',
     label: 'Pack.xlsx',
     files: packFiles.value,
     hint: '包含 Pack、Season、Working Number',
-    accept: '.xlsx,.xlsm',
-    acceptLabel: '支持 .xlsx / .xlsm',
+    accept: EXCEL_ACCEPT_ALL_FORMATS,
+    acceptLabel: EXCEL_ACCEPT_ALL_FORMATS_LABEL,
     expectedCount: 1,
   },
 ])

@@ -717,8 +717,8 @@ export function createPoAutoDownloadAutomation(deps) {
     }
 
     const inputFileName = normalizeUploadFileName(body);
-    if (inputFileName && !/\.(xlsx|xls)$/i.test(inputFileName)) {
-      const error = new Error("Uploaded file must be an .xlsx or .xls workbook.");
+    if (inputFileName && !/\.(xls|xlsx|xlsm)$/i.test(inputFileName)) {
+      const error = new Error("Uploaded file must be an .xls, .xlsx or .xlsm workbook.");
       error.statusCode = 400;
       throw error;
     }

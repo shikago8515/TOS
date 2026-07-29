@@ -149,7 +149,7 @@
                 <label class="sa-field"><span>{{ text('Excel 文件') }}</span></label>
                 <div class="sa-drop" :class="{ 'sa-drop--on': selectedFile, 'sa-drop--over': isDragging }"
                   @click="openFilePicker" @dragenter.prevent="handleDragEnter" @dragover.prevent="handleDragOver" @dragleave.prevent="handleDragLeave" @drop.prevent="handleDrop">
-                  <input ref="fileInput" type="file" accept=".xlsx,.xls" @click.stop @change="handleFileSelect" />
+                  <input ref="fileInput" type="file" accept=".xls,.xlsx,.xlsm" @click.stop @change="handleFileSelect" />
                   <template v-if="selectedFile">
                     <div class="sa-drop__ico sa-drop__ico--ok"><AppIcon name="check-circle" /></div>
                     <div class="sa-drop__info">
@@ -1009,7 +1009,7 @@ function resetPdfDerivedState(): void {
   confirmedPdfWorkbookName.value = ''
   pdfExtractionPhase.value = 'idle'
 }
-function setSelectedFile(file: File): void { if (!isExcelFile(file)) { messageTone.value = 'warning'; message.value = text('请上传 .xlsx 或 .xls 文件。'); return }; selectedFile.value = file; message.value = '' }
+function setSelectedFile(file: File): void { if (!isExcelFile(file)) { messageTone.value = 'warning'; message.value = text('请上传 .xls / .xlsx / .xlsm 文件。'); return }; selectedFile.value = file; message.value = '' }
 function appendSelectedPdfFiles(fileList: FileList | null | undefined): void {
   const incomingFiles = fileList ? Array.from(fileList) : []
   const pdfFiles = incomingFiles.filter(isPdfFile)
@@ -1029,8 +1029,8 @@ function appendSelectedPdfFiles(fileList: FileList | null | undefined): void {
   message.value = notices.join(' ')
   if (pdfFileInput.value) pdfFileInput.value.value = ''
 }
-function getExcelFile(files: FileList | null | undefined): File | null { const list = files ? Array.from(files) : []; const f = list.find(isExcelFile) || null; if (!f && list.length > 0) { messageTone.value = 'warning'; message.value = text('请上传 .xlsx 或 .xls 文件。') }; return f }
-function isExcelFile(file: File): boolean { return /\.(xlsx|xls)$/i.test(file.name) }
+function getExcelFile(files: FileList | null | undefined): File | null { const list = files ? Array.from(files) : []; const f = list.find(isExcelFile) || null; if (!f && list.length > 0) { messageTone.value = 'warning'; message.value = text('请上传 .xls / .xlsx / .xlsm 文件。') }; return f }
+function isExcelFile(file: File): boolean { return /\.(xls|xlsx|xlsm)$/i.test(file.name) }
 function isPdfFile(file: File): boolean { return /\.pdf$/i.test(file.name) }
 function hasDraggedFiles(e: DragEvent): boolean { return Array.from(e.dataTransfer?.types || []).includes('Files') }
 function isInternalDragMove(e: DragEvent): boolean { const current = e.currentTarget; const related = e.relatedTarget; return current instanceof Node && related instanceof Node && current.contains(related) }

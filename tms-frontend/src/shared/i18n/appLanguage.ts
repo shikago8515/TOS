@@ -395,7 +395,7 @@ const staticTextTranslations: Record<string, string> = {
   '默认模板': 'Default Template',
   'Released Bulk 模板': 'Released Bulk Template',
   'Unreleased Bulk 模板': 'Unreleased Bulk Template',
-  '请上传 .xlsx 或 .xls 文件。': 'Upload a .xlsx or .xls file.',
+  '请上传 .xls / .xlsx / .xlsm 文件。': 'Upload a .xls / .xlsx / .xlsm file.',
   '未检测到本机自动化助手': 'Local automation helper not detected',
   '未检测到本机自动化助手。': 'Local automation helper not detected.',
   '已触发，结果未确认。': 'Triggered; result not confirmed.',
@@ -734,12 +734,10 @@ const staticTextTranslations: Record<string, string> = {
   追加行: 'Appended Rows',
   结果指标: 'Result Metrics',
   '支持 .xls / .xlsx': 'Supports .xls / .xlsx',
-  '支持 .xlsx': 'Supports .xlsx',
   '支持 .pdf': 'Supports .pdf',
-  '支持 .xlsx / .xlsm': 'Supports .xlsx / .xlsm',
   '支持 .xls / .xlsx / .xlsm': 'Supports .xls / .xlsx / .xlsm',
   '可多选，支持 .xls / .xlsx': 'Multiple files allowed. Supports .xls / .xlsx',
-  '可多选，支持 .xlsx / .xlsm': 'Multiple files allowed. Supports .xlsx / .xlsm',
+  '可多选，支持 .xls / .xlsx / .xlsm': 'Multiple files allowed. Supports .xls / .xlsx / .xlsm',
   点击或拖入文件: 'Click or drop files',
   移除文件: 'Remove file',
   必传文件未上传: 'Required file is missing',
@@ -772,7 +770,7 @@ const staticTextTranslations: Record<string, string> = {
   暂无处理记录: 'No processing records',
   下载历史结果: 'Download History Results',
   'To ERIC Result Set -> test 目标表': 'To ERIC Result Set -> test target workbook',
-  '上传 1 个 .xlsx / .xlsm 文件': 'Upload one .xlsx / .xlsm file',
+  '上传 1 个 Excel 文件': 'Upload one Excel file',
   请选择有效目标月份: 'Select a valid target month',
   请选择有效日期范围: 'Select a valid date range',
   '查看近30天已归档的历史结果': 'View archived results from the last 30 days',
@@ -1095,14 +1093,14 @@ const staticTextTranslations: Record<string, string> = {
   已生成结果表: 'Generated result workbook',
   '拖入或选择第一次生成的 Ticket ownership 表':
     'Drop or choose the first generated Ticket ownership workbook',
-  '支持 .xlsx / .xls / .json；再配合下方辅助表补全 Factory / Merch':
-    'Supports .xlsx / .xls / .json; then use the helper tables below to complete Factory / Merch.',
+  '支持 .xls / .xlsx / .xlsm / .json；再配合下方辅助表补全 Factory / Merch':
+    'Supports .xls / .xlsx / .xlsm / .json; then use the helper tables below to complete Factory / Merch.',
   释放以上传结果表: 'Release to upload the result workbook',
   '适合先不上传辅助表完成浏览器采集，再查看结果并上传辅助表进行二次补全。':
     'Use this to run browser collection without helper tables first, then review the result and upload helper tables for a second completion pass.',
   '补全中...': 'Completing...',
   '生成补全后的 Excel': 'Generate Completed Excel',
-  '请上传 .xlsx / .xls / .json 结果表。': 'Upload an .xlsx / .xls / .json result workbook.',
+  '请上传 .xls / .xlsx / .xlsm / .json 结果表。': 'Upload a .xls / .xlsx / .xlsm / .json result workbook.',
   '补全 Excel 已生成。': 'Completed Excel has been generated.',
   '新龙泰-shipping 自动化': 'Xinlongtai Shipping Automation',
   'Preview PDF 保存目录': 'Preview PDF Save Folder',
@@ -1313,7 +1311,7 @@ const staticTextTranslations: Record<string, string> = {
   '本机自动化助手版本落后，请下载并安装最新版后重试。':
     'The local automation helper is out of date. Download and install the latest version, then try again.',
   '已选择下载保存目录。': 'Download folder selected.',
-  '请选择 .xlsx 或 .xls 文件。': 'Choose an .xlsx or .xls file.',
+  '请选择 .xls / .xlsx / .xlsm 文件。': 'Choose a .xls / .xlsx / .xlsm file.',
   'Excel 已选择，等待下载。': 'Excel selected, waiting to download.',
   '请先填写下载保存目录。': 'Enter the download folder first.',
   '正在上传 Excel 并发起 PO 请求下载...': 'Uploading Excel and starting PO request downloads...',
@@ -1533,7 +1531,10 @@ const staticTextTranslations: Record<string, string> = {
   'Excel 输入与启动': 'Excel Input and Launch',
   选择Excel文件: 'Choose Excel File',
   '选择 Excel 文件': 'Choose Excel File',
-  '支持 .xlsx / .xls': 'Supports .xlsx / .xls',
+  '支持 .xls / .xlsx / .xlsm 格式': 'Supports .xls / .xlsx / .xlsm formats',
+  '选择 .xls / .xlsx / .xlsm 文件。': 'Choose a .xls / .xlsx / .xlsm file.',
+  '每个区域独立选择自己的 .xls / .xlsx / .xlsm 文件。':
+    'Choose a separate .xls / .xlsx / .xlsm file for each region.',
   等待选择Excel文件: 'Waiting for Excel file selection.',
   '等待选择 Excel 文件。': 'Waiting for Excel file selection.',
   执行器未就绪请先启动执行器: 'The executor is not ready. Start it first.',
@@ -1615,7 +1616,7 @@ const staticTextTranslations: Record<string, string> = {
   客户文件生成标准成品表: 'Generate standard finished goods sheet from Release/Unrelease',
   'Release/Unrelease 生成标准成品表': 'Generate standard finished goods sheet from Release/Unrelease',
   '只上传 1 个，支持 .xls / .xlsx': 'Upload exactly 1 file, supports .xls / .xlsx',
-  '只上传 1 个，仅支持 .xlsx': 'Upload exactly 1 file, supports .xlsx only',
+  '只上传 1 个，支持 .xls / .xlsx / .xlsm': 'Upload exactly 1 file. Supports .xls / .xlsx / .xlsm',
   'Working Number 筛选为可选项，多个值用英文逗号分隔。':
     'Working Number filter is optional. Separate multiple values with commas.',
   '输出标准成品表和对应统计结果。': 'Exports the standard finished goods sheet and statistics.',
@@ -1624,7 +1625,7 @@ const staticTextTranslations: Record<string, string> = {
   BOM汇总: 'BOM Summary',
   '多 BOM 文件 + Pack 映射 → MAIN COMPONENT 汇总':
     'Multiple BOM Files + Pack Mapping -> MAIN COMPONENT Summary',
-  '上传一个或多个 BOM 文件，支持 .xlsx / .xlsm。': 'Upload one or more BOM files. Supports .xlsx / .xlsm.',
+  '上传一个或多个 BOM 文件，支持 .xls / .xlsx / .xlsm。': 'Upload one or more BOM files. Supports .xls / .xlsx / .xlsm.',
   '上传包含 Pack、Season、Working Number 的 Pack 文件。':
     'Upload a Pack file containing Pack, Season, and Working Number.',
   'BOM MAIN COMPONENT 汇总': 'BOM MAIN COMPONENT Summary',
@@ -1655,7 +1656,6 @@ const staticTextTranslations: Record<string, string> = {
   'T1 PRODUCTION 与 BOM 面料核对': 'T1 PRODUCTION and BOM Material Check',
   'T1 PRODUCTION 与 BOM汇总 PRODUCTION核对':
     'T1 PRODUCTION and BOM Summary PRODUCTION Compare',
-  '只上传 1 个，支持 .xlsx / .xlsm': 'Upload exactly 1 file, supports .xlsx / .xlsm',
   '按 Style ID + Recording Facility ID 匹配 BOM 的 Article + Factory。':
     'Match BOM Article + Factory by Style ID + Recording Facility ID.',
   '按 Style ID + Recording Facility ID 匹配 BOM汇总 的 Articles + Factory。':
@@ -1698,7 +1698,7 @@ const staticTextTranslations: Record<string, string> = {
     'Export Summary, Size_Check, PO_Check, and audit detail sheets.',
   请上传PackSizebreakdown文件: 'Upload a Pack Size breakdown file',
   '请上传 Pack Size breakdown 文件': 'Upload a Pack Size breakdown file',
-  'Pack Size breakdown 仅支持 .xlsx / .xlsm': 'Pack Size breakdown only supports .xlsx / .xlsm',
+  'Pack Size breakdown 仅支持 .xls / .xlsx / .xlsm': 'Pack Size breakdown only supports .xls / .xlsx / .xlsm',
   请上传YTICcheck文件: 'Upload a YTIC check file',
   '请上传 YTIC check 文件': 'Upload a YTIC check file',
   'YTIC check 仅支持 .xls / .xlsx / .xlsm': 'YTIC check only supports .xls / .xlsx / .xlsm',

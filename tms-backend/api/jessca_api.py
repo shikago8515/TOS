@@ -20,6 +20,7 @@ sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 from api.jessca_schemas import JesscaProcessResponse, JesscaTcInvTemplateResponse
 from modules.jessca_module import JesscaModule
 from modules.jessca_tc_inv_template_module import JesscaTcInvTemplateModule
+from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
 from utils.excel_result_history import archive_process_output_history
 from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import (
@@ -37,7 +38,6 @@ jessca_module = JesscaModule()
 jessca_tc_inv_template_module = JesscaTcInvTemplateModule()
 logger = logging.getLogger(__name__)
 
-ALLOWED_EXCEL_EXTENSIONS = {".xlsx", ".xlsm", ".xls"}
 ALLOWED_PDF_EXTENSIONS = {".pdf"}
 MODULE_ID = "jessca"
 TC_INV_TEMPLATE_MODULE_ID = "jessca-tc-inv-template"

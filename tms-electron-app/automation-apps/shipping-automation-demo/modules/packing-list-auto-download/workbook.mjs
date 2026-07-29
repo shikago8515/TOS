@@ -78,7 +78,7 @@ export function validatePackingListWorkbookPayload(body, deps) {
 
   const sheetName = resolveWorksheetName(workbook, body?.sheetName);
   if (!sheetName) {
-    const error = new Error("自动下载箱单 Excel 中没有可读取的工作表。请上传包含 PO 号的 .xlsx 或 .xls 文件。");
+    const error = new Error("自动下载箱单 Excel 中没有可读取的工作表。请上传包含 PO 号的 .xls / .xlsx / .xlsm 文件。");
     error.statusCode = 400;
     throw error;
   }
@@ -131,8 +131,8 @@ function assertWorkbookPayload(body, inputFileName) {
     throw error;
   }
 
-  if (inputFileName && !/\.(xlsx|xls)$/i.test(inputFileName)) {
-    const error = new Error("自动下载箱单仅支持 .xlsx 或 .xls 文件。");
+  if (inputFileName && !/\.(xls|xlsx|xlsm)$/i.test(inputFileName)) {
+    const error = new Error("自动下载箱单仅支持 .xls / .xlsx / .xlsm 文件。");
     error.statusCode = 400;
     throw error;
   }
