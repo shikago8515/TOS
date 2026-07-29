@@ -76,7 +76,7 @@ if ((-not (Test-Path -LiteralPath $payloadTosExe)) -and (Test-Path -LiteralPath 
 Require-Path $payloadTosExe "TOS executable"
 Require-Path (Join-Path $PayloadRoot "resources\app.asar") "TOS app.asar"
 
-$runtimeDirs = @("uploads", "runs", "run-artifacts", "playwright-user-data", "tests")
+$runtimeDirs = @("uploads", "runs", "run-artifacts", "playwright-user-data", "browser-sessions", "tests")
 Get-ChildItem -LiteralPath $PayloadRoot -Recurse -Directory -Force |
   Where-Object { $runtimeDirs -contains $_.Name } |
   Sort-Object FullName -Descending |

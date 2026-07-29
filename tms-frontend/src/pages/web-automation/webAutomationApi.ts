@@ -63,8 +63,12 @@ export interface InforNexusDesktopBridgeHealth {
 export interface LocalExecutorHealth {
   ok: boolean
   starting?: boolean
+  code?: string
   message?: string
   appId?: string
+  requestedAppId?: string
+  runningAppId?: string
+  port?: number
   url?: string
   version?: string
   helperVersion?: string
@@ -385,7 +389,15 @@ export interface PackingListBatchRecord {
     fileSize?: number
     sha256?: string
     downloadPath?: string
+    sourceType?: string
+    sourceMode?: string
+    manualPoNumbers?: string[]
+    reportDateFrom?: string
+    reportDateTo?: string
   }
+  sourceMode?: string
+  reportDateFrom?: string
+  reportDateTo?: string
   totalCount: number
   completedCount: number
   failedCount: number

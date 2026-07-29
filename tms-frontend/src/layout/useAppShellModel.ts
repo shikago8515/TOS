@@ -373,6 +373,11 @@ export function useAppShellModel() {
     void router.push('/settings')
   }
 
+  function openDownloadCenterPage(): void {
+    closeProfileMenu()
+    void router.push('/download-center')
+  }
+
   function openAutomationRunsPage(): void {
     closeProfileMenu()
     void router.push('/automation-runs')
@@ -552,6 +557,7 @@ export function useAppShellModel() {
       'dispatch-automation': 'send',
       'po-auto-download': 'download-cloud',
       'packing-list-auto-download': 'download-cloud',
+      'inspection-report-auto-download': 'download-cloud',
       'packing-list-dispatch-automation': 'send',
       'draft-packing-compare': 'file-search',
       'web-automation': 'workflow',
@@ -666,6 +672,7 @@ export function useAppShellModel() {
     isSidebarHidden,
     languageOptions,
     languageTooltip,
+    openDownloadCenterPage,
     openAutomationRunsPage,
     openAutomationTemplatesPage,
     openReleaseUpdatesPage,

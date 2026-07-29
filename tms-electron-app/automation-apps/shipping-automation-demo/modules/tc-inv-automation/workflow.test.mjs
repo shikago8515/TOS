@@ -847,6 +847,11 @@ test("keeps the inline Reason fast path while allowing a slow or reused popup", 
   assert.match(functionSource, /context\.waitForEvent\("page"/);
   assert.match(functionSource, /waitForReasonCatalogContextPage\(/);
   assert.match(functionSource, /clickable\.click\(\)/, "the legacy Look link needs a DOM-click fallback");
+  assert.equal(
+    (functionSource.match(/await finishInlineReasonSelection\(/g) || []).length,
+    4,
+    "all inline, named-window, popup and page-fallback Reason branches must verify that the modal closed",
+  );
   assert.ok(
     workflowSource.includes('img[alt="Look" i]'),
     "the real <img alt=Look> control must be resolved inside the selected Adjustment row",
@@ -855,6 +860,15 @@ test("keeps the inline Reason fast path while allowing a slow or reused popup", 
   const popupWaitMatch = workflowSource.match(/const REASON_POPUP_WAIT_MS = (\d+);/);
   assert.ok(popupWaitMatch, "the Reason popup wait must be explicit");
   assert.ok(Number(popupWaitMatch[1]) >= 8000, "slow test workstations need at least an 8-second popup window");
+});
+
+test("does not continue after a selected Reason leaves the modal open", () => {
+  const functionStart = workflowSource.indexOf("async function finishInlineReasonSelection(");
+  const functionEnd = workflowSource.indexOf("async function clickReasonCodeInPageOrFrames(", functionStart);
+  const functionSource = workflowSource.slice(functionStart, functionEnd);
+
+  assert.match(functionSource, /const modalClosed = await closeReasonCatalogModalIfPresent/);
+  assert.match(functionSource, /弹窗没有关闭，已停止后续点击以避免操作错页/);
 });
 
 test("recognizes a visible Reason code even when the link script changes", async () => {

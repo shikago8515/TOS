@@ -15,6 +15,18 @@
       ]
     },
     {
+      "module": "inspection-report-auto-download",
+      "displayName": "Jessica / 验货报告下载",
+      "route": "/web-automation/scenarios/inspection-report-auto-download",
+      "aliases": [
+        "验货报告下载",
+        "自动下载验货报告",
+        "inspection report download",
+        "inspection report auto download",
+        "Jessica Inspection Report"
+      ]
+    },
+    {
       "module": "po-auto-download",
       "displayName": "Jessica / Invoice 下载",
       "route": "/web-automation/scenarios/po-auto-download",

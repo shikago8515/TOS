@@ -22,9 +22,6 @@
     <template v-else>
       <header class="pad-head">
         <div class="pad-head__left">
-          <button class="pad-back" type="button" @click="goBack">
-            <AppIcon name="arrow-left" />
-          </button>
           <div class="pad-head__icon">
             <AppIcon name="download-cloud" />
           </div>
@@ -260,22 +257,6 @@
             @notice="handleBatchFileNotice"
           />
 
-          <section class="pad-dock-card pad-dock-card--grow">
-            <div class="pad-dock-card__head">
-              <AppIcon name="workflow" />
-              <span>{{ text('操作流程') }}</span>
-            </div>
-            <div class="pad-steps">
-              <div v-for="(step, index) in steps" :key="step.title" class="pad-step">
-                <b>{{ index + 1 }}</b>
-                <div>
-                  <strong>{{ text(step.title) }}</strong>
-                  <small>{{ text(step.desc) }}</small>
-                </div>
-              </div>
-            </div>
-          </section>
-
           <details v-if="lastRawResponse" class="pad-dock-card">
             <summary class="pad-dock-card__head pad-dock-card__head--summary">
               <AppIcon name="code" />
@@ -434,13 +415,6 @@ let progressTimer: number | null = null
 let reconcilingRunRecord = false
 let lastBatchProgressRefreshAt = 0
 let pinnedStorageBackendBaseUrl = ''
-
-const steps = [
-  { title: '上传 Excel 文件', desc: '读取 PO NUMBER、inv number 和 PODD DATE 列生成箱单下载清单。' },
-  { title: '选择保存目录', desc: '文件会直接保存到用户电脑指定目录。' },
-  { title: '请求下载优先', desc: '本机执行器优先使用登录态发起箱单下载请求。' },
-  { title: '查看下载结果', desc: '完成数量、失败箱单和保存路径会返回页面。' },
-]
 
 const healthRaw = computed(() => executorHealth.value ? JSON.stringify(executorHealth.value, null, 2) : '{}')
 const executorRunUrl = computed(() => {

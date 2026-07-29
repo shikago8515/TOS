@@ -173,6 +173,15 @@ DEFAULT_TOS_MODULES: tuple[dict[str, Any], ...] = (
         "page_path": "/web-automation/scenarios/packing-list-auto-download",
     },
     {
+        "module_id": "inspection-report-auto-download",
+        "owner_key": "jessica",
+        "owner_name": "Jessica",
+        "module_name": "验货报告下载",
+        "module_name_en": "Inspection Report Auto Download",
+        "module_type": "browser-automation",
+        "page_path": "/web-automation/scenarios/inspection-report-auto-download",
+    },
+    {
         "module_id": "packing-list-dispatch-automation",
         "owner_key": "jessica",
         "owner_name": "Jessica",
@@ -1154,16 +1163,19 @@ def list_automation_batches(
     *,
     status: str | None = None,
     limit: int = 20,
+    offset: int = 0,
     include_payloads: bool = True,
 ) -> list[dict[str, Any]]:
     ensure_schema()
     safe_limit = max(1, min(int(limit or 20), 100))
+    safe_offset = max(0, int(offset or 0))
     conditions = ["automation_id = %s"]
     params: list[Any] = [automation_id]
     if status:
         conditions.append("status = %s")
         params.append(status)
     params.append(safe_limit)
+    params.append(safe_offset)
     payload_columns = "source_file_json, checkpoint_json," if include_payloads else ""
     def _read() -> list[dict[str, Any]]:
         with mysql_connection() as connection:
@@ -1177,7 +1189,7 @@ def list_automation_batches(
                     FROM tos_automation_batches
                     WHERE {' AND '.join(conditions)}
                     ORDER BY updated_at DESC, created_at DESC
-                    LIMIT %s
+                    LIMIT %s OFFSET %s
                     """,
                     tuple(params),
                 )

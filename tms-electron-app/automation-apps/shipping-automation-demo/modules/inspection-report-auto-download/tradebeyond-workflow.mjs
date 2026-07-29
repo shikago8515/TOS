@@ -1,0 +1,1398 @@
+import { access, mkdir, readFile, stat, unlink } from "node:fs/promises";
+import path from "node:path";
+
+import { attachActiveRunBrowserSession } from "../../shared/active-run-browser-session.mjs";
+import {
+  persistInspectionReportAutoDownloadCheckpoint,
+  prepareInspectionReportAutoDownloadRun,
+} from "./workflow.mjs";
+
+const TRADEBEYOND_ORIGIN = "https://adidas.tradebeyond.com";
+const INSPECTION_REPORT_LIST_API_PATH = "/api/inspectReport/view/inspectReportView";
+const INSPECTION_REPORT_DETAIL_API_PATH = "/api/inspect_reports";
+const INSPECTION_REPORT_PREVIEW_PATH = "/document-review/quality/inspectReport";
+const VPO_FILTER_FIELD = "CF_InspectReport_custAggregate8";
+const DEFAULT_DOWNLOAD_CONCURRENCY = 6;
+const MIN_DOWNLOAD_CONCURRENCY = 1;
+const MAX_DOWNLOAD_CONCURRENCY = 6;
+const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
+const DEFAULT_PREVIEW_TIMEOUT_MS = 60000;
+const MIN_PDF_BYTES = 1024;
+const MAX_LIST_PAGES = 500;
+
+export function resolveInspectionReportDownloadConcurrency(options = {}) {
+  const raw = options.downloadConcurrency
+    ?? options.concurrency
+    ?? options.config?.inspectionReportDownloadConcurrency
+    ?? options.config?.inspectionReportConcurrency
+    ?? DEFAULT_DOWNLOAD_CONCURRENCY;
+  const value = Number(raw);
+  if (!Number.isFinite(value)) return DEFAULT_DOWNLOAD_CONCURRENCY;
+  return Math.max(
+    MIN_DOWNLOAD_CONCURRENCY,
+    Math.min(MAX_DOWNLOAD_CONCURRENCY, Math.floor(value)),
+  );
+}
+
+export function buildTradeBeyondInspectionReportQueryUrl(poNumber, options = {}) {
+  const url = new URL(buildTradeBeyondInspectionReportListUrl(options));
+  url.searchParams.set("cbxql", `${VPO_FILTER_FIELD}~${String(poNumber || "").trim()}`);
+  return url.toString();
+}
+
+export function buildTradeBeyondInspectionReportListUrl(options = {}) {
+  const origin = normalizeTradeBeyondOrigin(options.baseUrl);
+  const url = new URL(INSPECTION_REPORT_LIST_API_PATH, origin);
+  url.searchParams.set("isResponsibleByMe", "false");
+  url.searchParams.set("showFavoriteState", "true");
+  url.searchParams.set("page", String(options.page || 1));
+  url.searchParams.set("pageSize", String(options.pageSize || 50));
+  return url.toString();
+}
+
+export function buildTradeBeyondInspectionReportDetailUrl(reportNo, version, options = {}) {
+  const origin = normalizeTradeBeyondOrigin(options.baseUrl);
+  const safeVersion = Math.max(1, Number(version) || 2);
+  return new URL(
+    `${INSPECTION_REPORT_DETAIL_API_PATH}/${encodeURIComponent(String(reportNo || "").trim())}/${safeVersion}`,
+    origin,
+  ).toString();
+}
+
+export function extractTradeBeyondInspectionReportRecords(payload) {
+  const candidates = [];
+  const visited = new Set();
+
+  if (Array.isArray(payload?.columns) && Array.isArray(payload?.records)) {
+    const columnIds = payload.columns.map((column) => String(
+      column?.id || column?.field || column?.name || "",
+    ));
+    for (const row of payload.records) {
+      if (!Array.isArray(row)) continue;
+      const record = Object.fromEntries(columnIds.map((id, index) => [id, row[index]]));
+      const reportNo = readReportNumber(record);
+      if (reportNo) {
+        candidates.push(buildInspectionReportRecordCandidate(record, reportNo));
+      }
+    }
+  }
+
+  function visit(value, depth = 0) {
+    if (depth > 10 || value == null) return;
+    if (typeof value === "string") {
+      const hrefMatch = value.match(/\/document\/quality\/inspectReport\/([^/?#]+)\/(\d+)/i);
+      if (hrefMatch) {
+        candidates.push({
+          reportNo: decodeURIComponent(hrefMatch[1]),
+          version: Number(hrefMatch[2]) || 0,
+        });
+      }
+      return;
+    }
+    if (typeof value !== "object" || visited.has(value)) return;
+    visited.add(value);
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item, depth + 1);
+      return;
+    }
+    const reportNo = readReportNumber(value);
+    if (reportNo) {
+      candidates.push(buildInspectionReportRecordCandidate(value, reportNo));
+    }
+    for (const nested of Object.values(value)) visit(nested, depth + 1);
+  }
+
+  visit(payload);
+  if (!candidates.length) {
+    for (const match of safeJsonStringify(payload).matchAll(/\bQCR[A-Z0-9-]+\b/gi)) {
+      candidates.push({ reportNo: match[0], version: 0 });
+    }
+  }
+
+  const recordsByNumber = new Map();
+  for (const candidate of candidates) {
+    const reportNo = String(candidate.reportNo || "").trim();
+    if (!reportNo) continue;
+    const key = reportNo.toUpperCase();
+    const previous = recordsByNumber.get(key) || {};
+    const poNumbers = Array.from(new Set([
+      ...(previous.poNumbers || []),
+      ...(candidate.poNumbers || []),
+    ]));
+    const normalized = {
+      reportNo,
+      version: Math.max(
+        0,
+        Number(candidate.version) || 0,
+        Number(previous.version) || 0,
+      ),
+    };
+    if (poNumbers.length) normalized.poNumbers = poNumbers;
+    const reportDate = String(candidate.reportDate || previous.reportDate || "").trim();
+    if (reportDate) normalized.reportDate = reportDate;
+    recordsByNumber.set(key, normalized);
+  }
+  return Array.from(recordsByNumber.values());
+}
+
+export async function runInspectionReportAutoDownloadWorkflow(options) {
+  const downloadConcurrency = resolveInspectionReportDownloadConcurrency(options);
+  const baseUrl = normalizeTradeBeyondOrigin(options.config?.inspectionReportBaseUrl);
+  const sessionManager = options.tradeBeyondSessionManager;
+  const activeRun = options.activeRun;
+  const log = typeof options.log === "function" ? options.log : () => {};
+  const fetchImpl = options.fetchImpl || globalThis.fetch;
+  const inputSourceMode = String(options.workbook?.inputSourceMode || "").trim();
+  const reportDateMode = inputSourceMode === "report-date";
+
+  if (typeof sessionManager?.getRequestAuthorization !== "function") {
+    throw new Error("TradeBeyond 静默浏览器会话管理器未注入。");
+  }
+  if (typeof fetchImpl !== "function") {
+    throw new Error("当前执行器缺少 fetch，无法查询 TradeBeyond 验货报告。");
+  }
+
+  await mkdir(options.downloadDirectory, { recursive: true });
+  setRunProgress(activeRun, {
+    phase: "静默浏览器登录",
+    message: "正在通过本机隐藏 Chromium 获取 TradeBeyond 官方登录会话。",
+    downloadConcurrency,
+    totalCount: 0,
+    totalGroupCount: 0,
+    totalPoCount: 0,
+    pendingGroupCount: 0,
+    skippedGroupCount: 0,
+  });
+
+  let authorization;
+  let authMethod = "headless-chromium-login";
+
+  try {
+    authorization = await sessionManager.getRequestAuthorization({
+      credentials: options.credentials,
+      forceBrowserRefresh: true,
+    });
+    authMethod = authorization.authMethod || "headless-chromium-login";
+
+    let dateDiscovery = null;
+    if (reportDateMode) {
+      setRunProgress(activeRun, {
+        phase: "纯请求日期查询",
+        message: `正在通过 HTTP 请求读取 Report Date > ${options.workbook.reportDateFrom} 的验货报告。`,
+        authMethod,
+        browserFallbackUsed: false,
+        browserVisible: false,
+        downloadConcurrency,
+      });
+      dateDiscovery = await discoverInspectionReportsAfterReportDate({
+        authorization,
+        baseUrl,
+        config: options.config,
+        downloadConcurrency,
+        fetchImpl,
+        reportDateFrom: options.workbook.reportDateFrom,
+        reportDateTo: options.workbook.reportDateTo,
+      });
+      options.workbook = {
+        ...options.workbook,
+        groups: dateDiscovery.groups,
+        poNumbers: dateDiscovery.poNumbers,
+      };
+    }
+
+    const prepared = await prepareInspectionReportAutoDownloadRun(options);
+    const allGroups = prepared.allGroups;
+    const runnableGroups = prepared.groups;
+
+    setRunProgress(activeRun, {
+      phase: "纯请求查询",
+      message: reportDateMode
+        ? `Report Date 请求查询完成，共发现 ${allGroups.length} 个 PO/报告分组；正在以 ${downloadConcurrency} 路 HTTP 请求读取详情。`
+        : `认证完成，正在以 ${downloadConcurrency} 路 HTTP 请求查询验货报告。`,
+      authMethod,
+      browserFallbackUsed: false,
+      downloadConcurrency,
+      totalCount: allGroups.length,
+      totalGroupCount: allGroups.length,
+      totalPoCount: prepared.totalPoNumbers.length,
+      pendingGroupCount: runnableGroups.length,
+      skippedGroupCount: prepared.skippedGroupResults.length,
+    });
+
+    const startedAt = new Date().toISOString();
+    const liveResults = [];
+    const workerCount = Math.max(1, Math.min(downloadConcurrency, runnableGroups.length || 1));
+    let nextIndex = 0;
+    let completedCount = prepared.skippedGroupResults.length;
+    let preparedCount = prepared.skippedGroupResults.filter((item) => item.ok).length;
+    let failedCount = prepared.skippedGroupResults.filter((item) => !item.ok).length;
+    const currentPoNumbers = new Set();
+    const checkpointFailures = [];
+    const finalizedGroupNumbers = new Set();
+
+    const persistFinalizedGroup = async (groupResult) => {
+      const groupNumber = String(groupResult?.no || "").trim();
+      if (!groupNumber || finalizedGroupNumbers.has(groupNumber)) return;
+      finalizedGroupNumbers.add(groupNumber);
+      const finalizedGroupResults = liveResults.filter((item) => (
+        finalizedGroupNumbers.has(String(item?.no || "").trim())
+      ));
+      const checkpointResult = await persistInspectionReportAutoDownloadCheckpoint(options, {
+        allGroups,
+        groupResult,
+        groupResults: [
+          ...prepared.skippedGroupResults,
+          ...finalizedGroupResults,
+        ],
+        status: "running",
+        message: groupResult.ok
+          ? `PO ${groupResult.poNumber} 验货报告 PDF 已保存。`
+          : `PO ${groupResult.poNumber} 验货报告未下载成功。`,
+      });
+      if (!checkpointResult.ok && !checkpointResult.skipped) {
+        checkpointFailures.push(checkpointResult.error || "checkpoint persistence failed");
+      }
+    };
+
+    const runWorker = async () => {
+      while (true) {
+        const groupIndex = nextIndex;
+        nextIndex += 1;
+        if (groupIndex >= runnableGroups.length) return;
+        const group = runnableGroups[groupIndex];
+        const poNumber = String(group?.poNumber || group?.poNumbers?.[0] || group?.no || "").trim();
+        currentPoNumbers.add(poNumber);
+        setRunProgress(activeRun, {
+          phase: "纯请求查询",
+          message: `正在通过 HTTP 请求查询 PO ${poNumber} 的报告列表和详情。`,
+          currentInspectionReportNumbers: [],
+          currentPoNumbers: Array.from(currentPoNumbers),
+          activeCount: currentPoNumbers.size,
+          attemptedCount: completedCount + currentPoNumbers.size,
+          completedCount,
+          downloadedCount: prepared.skippedGroupResults.filter((item) => item.ok).length,
+          preparedCount,
+          failedCount,
+        });
+
+        let groupResult;
+        try {
+          groupResult = await prepareTradeBeyondInspectionReportsForPo({
+            authorization,
+            baseUrl,
+            config: options.config,
+            downloadDirectory: options.downloadDirectory,
+            fetchImpl,
+            group,
+            poNumber,
+          });
+        } catch (error) {
+          groupResult = buildFailedPoResult(group, poNumber, error);
+        }
+
+        liveResults.push(groupResult);
+        if (!groupResult.ok) {
+          await persistFinalizedGroup(groupResult);
+        }
+        completedCount += 1;
+        if (groupResult.ok) preparedCount += 1;
+        else failedCount += 1;
+        currentPoNumbers.delete(poNumber);
+
+        setRunProgress(activeRun, {
+          phase: "纯请求查询",
+          message: groupResult.ok
+            ? `PO ${poNumber} 请求查询完成，等待后台生成 ${groupResult.pendingReports?.length || 0} 份 PDF。`
+            : `PO ${poNumber} 请求查询失败：${groupResult.error}`,
+          browserFallbackUsed: false,
+          currentInspectionReportNumbers: groupResult.reportNumbers || [],
+          currentPoNumbers: Array.from(currentPoNumbers),
+          activeCount: currentPoNumbers.size,
+          attemptedCount: completedCount,
+          completedCount,
+          downloadedCount: prepared.skippedGroupResults.filter((item) => item.ok).length,
+          preparedCount,
+          failedCount,
+        });
+      }
+    };
+
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+
+    try {
+      await renderPreparedInspectionReportGroups({
+        ...options,
+        activeRun,
+        authorization,
+        baseUrl,
+        groupResults: liveResults,
+        log,
+        onGroupFinished: persistFinalizedGroup,
+        sessionManager,
+        workerCount,
+      });
+    } catch (error) {
+      if (isTradeBeyondWorkflowInterruption(error)) {
+        const interruptedError = markTradeBeyondWorkflowInterrupted(
+          error,
+          "headless-preview-render",
+        );
+        interruptedError.inspectionReportCheckpoint = {
+          allGroups,
+          groupResults: [
+            ...prepared.skippedGroupResults,
+            ...liveResults.filter((item) => (
+              finalizedGroupNumbers.has(String(item?.no || "").trim())
+            )),
+          ],
+        };
+        throw interruptedError;
+      }
+      for (const groupResult of liveResults) {
+        if (!groupResult.ok || !groupResult.pendingReports?.length) continue;
+        groupResult.ok = false;
+        groupResult.error = `后台生成 PDF 失败：${safeErrorMessage(error)}`;
+        groupResult.fileResults = [];
+        delete groupResult.pendingReports;
+      }
+    }
+
+    for (const groupResult of liveResults) {
+      await persistFinalizedGroup(groupResult);
+    }
+
+    const groupResults = [...prepared.skippedGroupResults, ...liveResults];
+    const downloadedFilePaths = collectDownloadedFilePaths(groupResults);
+    const downloadedInspectionReportCount = groupResults.filter((item) => item.ok).length;
+    const failedInspectionReports = groupResults
+      .filter((item) => !item.ok)
+      .map(normalizeFailedPoResult);
+    const failedInspectionReportCount = failedInspectionReports.length;
+    const terminalStatus = failedInspectionReportCount === 0
+      ? "success"
+      : downloadedInspectionReportCount > 0
+        ? "partial"
+        : "failed";
+    const result = {
+      ok: terminalStatus === "success",
+      status: terminalStatus,
+      statusCode: failedInspectionReportCount === 0 ? 200 : 207,
+      runId: activeRun?.runId,
+      generatedAt: new Date().toISOString(),
+      stage: "TradeBeyond 静默登录、HTTP 查询与后台原页 PDF",
+      message: terminalStatus === "success"
+        ? `验货报告下载完成：${downloadedInspectionReportCount}/${allGroups.length} 个 PO 成功，共生成 ${downloadedFilePaths.length} 份 PDF。`
+        : terminalStatus === "partial"
+          ? `验货报告部分完成：${downloadedInspectionReportCount}/${allGroups.length} 个 PO 成功，${failedInspectionReportCount} 个 PO 未找到或生成失败。`
+          : `验货报告下载失败：${failedInspectionReportCount}/${allGroups.length} 个 PO 未找到或生成失败。`,
+      detail: "登录、筛选、VPO 查询和报告详情全部通过 HTTP 请求完成；最后才启动隐藏 Chromium，使用同一 Bearer 授权打开 TradeBeyond 原始 Preview Report 页面并生成 PDF。",
+      inputFileName: options.inputFileName,
+      inputMode: "inspection-report-auto-download",
+      inputSourceMode,
+      reportDateFrom: reportDateMode ? options.workbook.reportDateFrom : "",
+      reportDateTo: reportDateMode ? options.workbook.reportDateTo : "",
+      automationImplemented: true,
+      authMethod,
+      browserFallbackUsed: false,
+      browserUsedFor: "headless-login-and-preview-render",
+      browserVisible: false,
+      headlessBrowserUsed: true,
+      downloadConcurrency: workerCount,
+      downloadDirectory: options.downloadDirectory,
+      selectedDownloadDirectory: options.selectedDownloadDirectory || options.downloadDirectory,
+      downloadFolderName: options.downloadFolderName || path.basename(options.downloadDirectory),
+      downloadImplemented: true,
+      headlessBrowserLogin: true,
+      requestFirst: false,
+      requestOnly: false,
+      requestMethod: "GET",
+      requestPath: INSPECTION_REPORT_LIST_API_PATH,
+      requestDetailPath: INSPECTION_REPORT_DETAIL_API_PATH,
+      requestFilterField: VPO_FILTER_FIELD,
+      reportDateRequestUrl: dateDiscovery?.redactedQueryUrl || "",
+      reportDateDiscoveryCount: dateDiscovery?.records.length || 0,
+      requestRecoveryReasons: [],
+      totalGroupCount: allGroups.length,
+      totalPoCount: allGroups.length,
+      totalInspectionReportCount: allGroups.length,
+      downloadedInspectionReportCount,
+      downloadedPoCount: downloadedInspectionReportCount,
+      completedPoCount: downloadedInspectionReportCount,
+      failedInspectionReportCount,
+      failedPoCount: failedInspectionReportCount,
+      failedInspectionReports,
+      failedNoBatches: failedInspectionReports,
+      downloadedFileCount: downloadedFilePaths.length,
+      downloadedFilePaths,
+      firstDownloadedFilePath: downloadedFilePaths[0] || "",
+      groupResults,
+      poNumbers: prepared.totalPoNumbers,
+      checkpoint: options.checkpoint || null,
+      resumeMode: prepared.resumePlan.mode || options.resumeMode || "new",
+      skippedInspectionReportCount: prepared.skippedGroupResults.length,
+      checkpointWarnings: Array.from(new Set(checkpointFailures)),
+      startedAt,
+      progress: activeRun?.progress || null,
+    };
+
+    setRunProgress(activeRun, {
+      phase: terminalStatus,
+      message: result.message,
+      activeCount: 0,
+      attemptedCount: allGroups.length,
+      completedCount: allGroups.length,
+      downloadedCount: downloadedInspectionReportCount,
+      failedCount: failedInspectionReportCount,
+      browserFallbackUsed: false,
+      currentInspectionReportNumbers: [],
+      currentPoNumbers: [],
+      downloadedFilePaths,
+      percent: 100,
+    });
+
+    const finalCheckpoint = await persistInspectionReportAutoDownloadCheckpoint(options, {
+      allGroups,
+      groupResults,
+      result,
+      status: terminalStatus,
+      message: result.message,
+    });
+    result.checkpointPersistence = finalCheckpoint;
+    result.checkpointPersisted = finalCheckpoint.ok;
+    if (!finalCheckpoint.ok && !finalCheckpoint.skipped) {
+      result.ok = false;
+      result.statusCode = 207;
+      result.checkpointPersistenceError = finalCheckpoint.error || "checkpoint persistence failed";
+      result.message = `${result.message} 本机 PDF 已保留，但 MinIO/断点归档未全部写入，请从批次记录重试。`;
+    }
+    result.progress = activeRun?.progress || result.progress;
+    return result;
+  } finally {
+    log("TradeBeyond request phase finished; hidden Chromium is limited to PDF rendering.", {
+      runId: activeRun?.runId,
+    });
+  }
+}
+
+async function prepareTradeBeyondInspectionReportsForPo(options) {
+  const authorization = options.authorization;
+  let records;
+  let discoverySource = "tradebeyond-list-api";
+  const preloadedRecords = Array.isArray(options.group?.preloadedRecords)
+    ? options.group.preloadedRecords
+    : [];
+  if (preloadedRecords.length) {
+    records = preloadedRecords;
+    discoverySource = "report-date-filter-list-api";
+  } else {
+    records = await queryAllTradeBeyondInspectionReports({
+      ...options,
+      headers: authorization.headers,
+    });
+  }
+
+  if (!records.length) {
+    const error = new Error(`PO ${options.poNumber} 在 Inspection Reports 的 VPOs 列未找到报告。`);
+    error.code = "TRADEBEYOND_REPORT_NOT_FOUND";
+    error.noResults = true;
+    throw error;
+  }
+
+  const pendingReports = [];
+  for (const record of records) {
+    await fetchInspectionReportDetail({
+      ...options,
+      headers: authorization.headers,
+      record,
+    });
+    pendingReports.push({
+      detailUrl: buildTradeBeyondInspectionReportDetailUrl(
+        record.reportNo,
+        record.version || 2,
+        { baseUrl: options.baseUrl },
+      ),
+      reportNo: record.reportNo,
+      version: record.version || 2,
+    });
+  }
+
+  return {
+    no: options.group?.no || options.poNumber,
+    poNumber: options.poNumber,
+    poNumbers: Array.isArray(options.group?.poNumbers) && options.group.poNumbers.length
+      ? options.group.poNumbers
+      : [options.poNumber],
+    successfulPoNumber: options.poNumber,
+    ok: true,
+    discoverySource,
+    queryMethod: "GET",
+    queryUrl: preloadedRecords.length
+      ? ""
+      : redactTradeBeyondQueryUrl(
+        buildTradeBeyondInspectionReportQueryUrl(options.poNumber, { baseUrl: options.baseUrl }),
+      ),
+    reportNumbers: records.map((record) => record.reportNo),
+    pendingReports,
+    fileResults: [],
+    fileName: "",
+    filePath: "",
+    downloadSource: "",
+    attempts: [{
+      ok: true,
+      poNumber: options.poNumber,
+      reportCount: records.length,
+      reportNumbers: records.map((record) => record.reportNo),
+      step: "request-list-and-detail",
+    }],
+  };
+}
+
+async function renderPreparedInspectionReportGroups(options) {
+  const renderableGroups = options.groupResults.filter(
+    (groupResult) => groupResult.ok && groupResult.pendingReports?.length,
+  );
+  if (!renderableGroups.length) return;
+  if (typeof options.createBrowserSession !== "function") {
+    throw new Error("缺少隐藏 Chromium 会话工厂，无法按原始 Preview Report 页面生成 PDF。");
+  }
+
+  const browserSession = await options.createBrowserSession({
+    browserEngines: options.browserEngines,
+    buildVisibleBrowserLaunchOptions: options.buildVisibleBrowserLaunchOptions,
+    config: {
+      ...options.config,
+      browser: "chromium",
+    },
+    contextOptions: {
+      acceptDownloads: true,
+      serviceWorkers: "block",
+      viewport: { width: 1440, height: 1100 },
+    },
+    launchOptions: { headless: true },
+    log: options.log,
+    persistentProfileDir: options.authorization?.persistentProfileDir,
+    purpose: "inspection-report-hidden-preview-pdf",
+    runContext: {
+      automationId: "inspection-report-auto-download",
+      browserMode: "local",
+      headless: true,
+      moduleId: "inspection-report-auto-download",
+      runId: options.activeRun?.runId,
+    },
+  });
+  await installTradeBeyondBearerRoute(browserSession.context, {
+    authorization: options.authorization,
+    baseUrl: options.baseUrl,
+  });
+  attachActiveRunBrowserSession(options.activeRun, {
+    browser: browserSession.browser,
+    browserSession,
+    context: browserSession.context,
+    page: browserSession.page,
+  });
+
+  setRunProgress(options.activeRun, {
+    phase: "后台生成原页 PDF",
+    message: "纯请求查询已完成，正在通过单一官网会话顺序打印 Preview Report。",
+    activeCount: 0,
+    browserVisible: false,
+    headlessBrowserUsed: true,
+    preparedCount: renderableGroups.length,
+  });
+
+  // TradeBeyond refreshes the same account cookies whenever a Preview page
+  // boots. Opening several pages in parallel races refresh-token rotation and
+  // makes otherwise valid pages show "Session Expired". Keep HTTP discovery at
+  // the configured six-way concurrency, but serialize the official Preview UI.
+  const pageCount = 1;
+  const pages = [browserSession.page];
+  while (pages.length < pageCount) {
+    pages.push(await browserSession.context.newPage());
+  }
+  let nextIndex = 0;
+  let renderedCount = 0;
+  let failedCount = options.groupResults.filter((item) => !item.ok).length;
+  const currentPoNumbers = new Set();
+
+  const runWorker = async (page) => {
+    while (true) {
+      const groupIndex = nextIndex;
+      nextIndex += 1;
+      if (groupIndex >= renderableGroups.length) return;
+      const groupResult = renderableGroups[groupIndex];
+      const poNumber = groupResult.poNumber;
+      currentPoNumbers.add(poNumber);
+      setRunProgress(options.activeRun, {
+        phase: "后台生成原页 PDF",
+        message: `正在后台打开 PO ${poNumber} 的原始 Preview Report 并打印 PDF；不会显示浏览器窗口。`,
+        activeCount: currentPoNumbers.size,
+        browserVisible: false,
+        currentInspectionReportNumbers: groupResult.reportNumbers || [],
+        currentPoNumbers: Array.from(currentPoNumbers),
+        headlessBrowserUsed: true,
+        renderedCount,
+      });
+
+      const fileResults = [];
+      try {
+        for (let reportIndex = 0; reportIndex < groupResult.pendingReports.length; reportIndex += 1) {
+          const report = groupResult.pendingReports[reportIndex];
+          const fileName = buildInspectionReportPdfFileName(poNumber, reportIndex);
+          const filePath = await resolveUnusedFilePath(options.downloadDirectory, fileName);
+          await renderTradeBeyondInspectionReportPdf({
+            baseUrl: options.baseUrl,
+            config: options.config,
+            filePath,
+            page,
+            poNumber,
+            reportNo: report.reportNo,
+            version: report.version || 2,
+          });
+          const fileStat = await stat(filePath);
+          fileResults.push({
+            downloadSource: "tradebeyond-original-preview-headless-pdf",
+            fileName: path.basename(filePath),
+            filePath,
+            reportNo: report.reportNo,
+            size: fileStat.size,
+            version: report.version || 2,
+          });
+        }
+        groupResult.fileResults = fileResults;
+        groupResult.fileName = fileResults[0]?.fileName || "";
+        groupResult.filePath = fileResults[0]?.filePath || "";
+        groupResult.downloadSource = fileResults[0]?.downloadSource || "";
+        groupResult.attempts = [
+          ...(groupResult.attempts || []),
+          {
+            ok: true,
+            poNumber,
+            reportCount: fileResults.length,
+            reportNumbers: fileResults.map((item) => item.reportNo),
+            step: "headless-original-preview-print",
+          },
+        ];
+        renderedCount += 1;
+      } catch (error) {
+        await Promise.all(
+          fileResults.map((fileResult) => unlink(fileResult.filePath).catch(() => undefined)),
+        );
+        fileResults.length = 0;
+        if (isTradeBeyondWorkflowInterruption(error, page)) {
+          throw markTradeBeyondWorkflowInterrupted(error, "headless-preview-render");
+        }
+        groupResult.ok = false;
+        groupResult.error = `后台打印 Preview Report 失败：${safeErrorMessage(error)}`;
+        groupResult.fileResults = fileResults;
+        groupResult.attempts = [
+          ...(groupResult.attempts || []),
+          {
+            error: groupResult.error,
+            ok: false,
+            poNumber,
+            step: "headless-original-preview-print",
+          },
+        ];
+        failedCount += 1;
+      } finally {
+        delete groupResult.pendingReports;
+        currentPoNumbers.delete(poNumber);
+      }
+
+      setRunProgress(options.activeRun, {
+        phase: "后台生成原页 PDF",
+        message: groupResult.ok
+          ? `PO ${poNumber} 已在后台生成 ${fileResults.length} 份 PDF。`
+          : `PO ${poNumber} 后台生成失败：${groupResult.error}`,
+        activeCount: currentPoNumbers.size,
+        browserVisible: false,
+        currentPoNumbers: Array.from(currentPoNumbers),
+        downloadedCount: renderedCount,
+        downloadedFilePaths: collectDownloadedFilePaths(options.groupResults),
+        failedCount,
+        headlessBrowserUsed: true,
+        renderedCount,
+      });
+      await options.onGroupFinished?.(groupResult);
+    }
+  };
+
+  try {
+    await Promise.all(pages.map((page) => runWorker(page)));
+  } finally {
+    await browserSession.close().catch(() => undefined);
+  }
+}
+
+export function isTradeBeyondWorkflowInterruption(error, page = null) {
+  if (error?.checkpointStatus === "interrupted") return true;
+  if (page?.isClosed?.()) return true;
+  const message = error instanceof Error ? error.message : String(error || "");
+  return /Session Expired|session\s*(?:has\s*)?expired|会话.*(?:过期|失效)|page.*closed|browser.*closed|context.*closed|Target page.*closed|Target page, context or browser has been closed|ECONNRESET|socket hang up|connection.*(?:closed|reset)|executor.*(?:disconnect|stop)|aborted/i
+    .test(message);
+}
+
+function markTradeBeyondWorkflowInterrupted(error, stage) {
+  const terminalError = error instanceof Error
+    ? error
+    : new Error(String(error || "TradeBeyond automation was interrupted."));
+  terminalError.checkpointStatus = "interrupted";
+  terminalError.stage = terminalError.stage || stage;
+  return terminalError;
+}
+
+export async function installTradeBeyondBearerRoute(context, options) {
+  const authorization = String(
+    options.authorization?.headers?.Authorization
+      || options.authorization?.headers?.authorization
+      || "",
+  ).trim();
+  if (!/^Bearer\s+\S+/i.test(authorization)) {
+    throw new Error("隐藏 Chromium 缺少官方登录会话生成的 Bearer 授权。");
+  }
+  const siteOrigin = new URL(options.baseUrl).origin;
+  await context.route(`${siteOrigin}/**`, async (route) => {
+    const request = route.request();
+    const headers = await request.allHeaders();
+    await route.continue({
+      headers: {
+        ...headers,
+        Authorization: authorization,
+      },
+    });
+  });
+}
+
+async function renderTradeBeyondInspectionReportPdf(options) {
+  const previewUrl = new URL(
+    `${INSPECTION_REPORT_PREVIEW_PATH}/${encodeURIComponent(options.reportNo)}/${encodeURIComponent(options.version || 2)}`,
+    options.baseUrl,
+  ).toString();
+  // page.pdf() leaves the reused page in print media. TradeBeyond hides its
+  // footer (including the official Print action) in that mode, so restore the
+  // normal screen media before loading the next report.
+  await options.page.emulateMedia({ media: "screen" });
+  const navigationResponse = await options.page.goto(previewUrl, {
+    waitUntil: "domcontentloaded",
+    timeout: navigationTimeout(options.config),
+  });
+  if (/\/cas\/login(?:[/?#]|$)/i.test(options.page.url())) {
+    throw new Error("隐藏 Chromium 的 TradeBeyond 会话已失效。");
+  }
+  try {
+    await options.page.waitForFunction(
+      () => {
+        const bodyText = document.body?.innerText || "";
+        return Boolean(
+          document.querySelector("app-review-report main.section-container app-dynamic-report")
+          || bodyText.includes("Session Expired")
+          || bodyText.includes("Error loading inspection report"),
+        );
+      },
+      undefined,
+      { timeout: previewTimeout(options.config) },
+    );
+    const previewState = await options.page.evaluate(() => {
+      const bodyText = document.body?.innerText || "";
+      if (bodyText.includes("Session Expired")) return "session-expired";
+      if (bodyText.includes("Error loading inspection report")) return "load-error";
+      return document.querySelector("app-review-report main.section-container app-dynamic-report")
+        ? "ready"
+        : "unknown";
+    });
+    if (previewState === "session-expired") {
+      throw new Error("TradeBeyond Preview Report 会话已过期。");
+    }
+    if (previewState === "load-error") {
+      throw new Error("TradeBeyond Preview Report 返回 Error loading inspection report。");
+    }
+    if (previewState !== "ready") {
+      throw new Error("TradeBeyond Preview Report 未进入可打印状态。");
+    }
+    if (/^\d{6,}$/.test(String(options.poNumber || ""))) {
+      const poNumberVisible = await options.page.evaluate(
+        (poNumber) => (document.body?.innerText || "").includes(poNumber),
+        options.poNumber,
+      );
+      if (!poNumberVisible) {
+        throw new Error(`Preview Report 未显示目标 PO ${options.poNumber}。`);
+      }
+    }
+  } catch (error) {
+    const diagnostics = await collectSafePreviewDiagnostics(
+      options.page,
+      navigationResponse?.status?.(),
+      options.reportNo,
+    );
+    throw new Error(
+      `Preview Report 页面未呈现报告内容；安全诊断：${JSON.stringify(diagnostics)}；`
+      + `原始错误：${safeErrorMessage(error)}`,
+    );
+  }
+  await options.page.waitForLoadState("networkidle", { timeout: 15000 }).catch(() => undefined);
+  await loadLazyInspectionReportImages(options.page);
+  await prepareTradeBeyondInspectionReportForPrint(options.page, options.config);
+  await options.page.evaluate(async () => {
+    if (document.fonts?.ready) await document.fonts.ready;
+  });
+  await options.page.emulateMedia({ media: "print" });
+  await options.page.pdf({
+    path: options.filePath,
+    format: "A4",
+    printBackground: true,
+    preferCSSPageSize: true,
+    tagged: true,
+  });
+  const fileStat = await stat(options.filePath);
+  const pdfHeader = await readFile(options.filePath).then((buffer) => buffer.subarray(0, 5).toString("ascii"));
+  if (fileStat.size < MIN_PDF_BYTES || pdfHeader !== "%PDF-") {
+    throw new Error(`PO ${options.poNumber} 生成的 PDF 内容为空或不完整。`);
+  }
+}
+
+async function prepareTradeBeyondInspectionReportForPrint(page, config) {
+  await page.evaluate(() => {
+    window.__tosInspectionReportPrintReady = false;
+    window.print = () => {
+      window.__tosInspectionReportPrintReady = true;
+    };
+  });
+  const printButtons = page.getByRole("button", { name: "Print", exact: true });
+  await printButtons.waitFor({
+    state: "visible",
+    timeout: Math.min(previewTimeout(config), 30_000),
+  });
+  if (await printButtons.count() !== 1) {
+    throw new Error("TradeBeyond Preview Report 的 Print 按钮不存在或不唯一。");
+  }
+  const printLabel = String(await printButtons.innerText()).trim();
+  if (printLabel !== "Print") {
+    throw new Error("TradeBeyond Preview Report 的打印入口发生变化。");
+  }
+  await printButtons.click();
+  await page.waitForFunction(
+    () => window.__tosInspectionReportPrintReady === true,
+    undefined,
+    { timeout: Math.min(previewTimeout(config), 30_000) },
+  );
+}
+
+async function collectSafePreviewDiagnostics(page, navigationStatus, reportNo) {
+  return page.evaluate(({ status, expectedReportNo }) => {
+    const bodyText = document.body?.innerText || "";
+    return {
+      navigationStatus: Number(status || 0),
+      readyState: document.readyState,
+      bodyTextLength: bodyText.length,
+      reportNumberVisible: bodyText.includes(expectedReportNo),
+      mainCount: document.querySelectorAll("main").length,
+      appRootCount: document.querySelectorAll("app-root").length,
+      routerOutletCount: document.querySelectorAll("router-outlet").length,
+      iframeCount: document.querySelectorAll("iframe").length,
+      dynamicReportCount: document.querySelectorAll("app-dynamic-report").length,
+      printButtonCount: Array.from(document.querySelectorAll("button"))
+        .filter((button) => String(button.textContent || "").trim() === "Print")
+        .length,
+      sessionExpiredVisible: bodyText.includes("Session Expired"),
+      loadErrorVisible: bodyText.includes("Error loading inspection report"),
+    };
+  }, {
+    expectedReportNo: reportNo,
+    status: navigationStatus,
+  }).catch(() => ({
+    navigationStatus: Number(navigationStatus || 0),
+    diagnosticCaptureFailed: true,
+  }));
+}
+
+async function loadLazyInspectionReportImages(page) {
+  await page.evaluate(async () => {
+    const step = Math.max(600, Math.floor(window.innerHeight * 0.8));
+    const maxY = Math.max(document.body.scrollHeight, document.documentElement.scrollHeight);
+    for (let y = 0; y <= maxY; y += step) {
+      window.scrollTo(0, y);
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    }
+    window.scrollTo(0, 0);
+  });
+  await page.waitForFunction(
+    () => Array.from(document.images).every((image) => image.complete),
+    undefined,
+    { timeout: 20000 },
+  ).catch(() => undefined);
+}
+
+async function discoverInspectionReportsAfterReportDate(options) {
+  const request = {
+    headers: {},
+    method: "GET",
+    url: buildTradeBeyondInspectionReportListUrl({
+      baseUrl: options.baseUrl,
+      page: 1,
+      pageSize: 100,
+    }),
+  };
+  const allRecords = await queryAllTradeBeyondInspectionReportsFromCapturedRequest({
+    capturedRequest: request,
+    config: options.config,
+    downloadConcurrency: options.downloadConcurrency,
+    fetchImpl: options.fetchImpl,
+    headers: options.authorization?.headers,
+  });
+  const records = allRecords.filter((record) => (
+    record.reportDate
+      && record.reportDate > options.reportDateFrom
+      && (!options.reportDateTo || record.reportDate <= options.reportDateTo)
+  ));
+  if (!records.length) {
+    const error = new Error(`Report Date 大于 ${options.reportDateFrom} 的筛选结果中没有验货报告。`);
+    error.code = "TRADEBEYOND_REPORT_DATE_NO_RESULTS";
+    error.noResults = true;
+    throw error;
+  }
+
+  const groupsByKey = new Map();
+  for (const record of records) {
+    const poNumbers = Array.isArray(record.poNumbers)
+      ? record.poNumbers.map((value) => String(value || "").trim()).filter(Boolean)
+      : [];
+    const groupKey = poNumbers[0] || record.reportNo;
+    const existing = groupsByKey.get(groupKey) || {
+      no: groupKey,
+      poNumber: groupKey,
+      poNumbers: poNumbers.length ? poNumbers : [groupKey],
+      rows: [],
+      preloadedRecords: [],
+    };
+    existing.poNumbers = Array.from(new Set([...existing.poNumbers, ...poNumbers]));
+    existing.preloadedRecords.push(record);
+    groupsByKey.set(groupKey, existing);
+  }
+  const groups = Array.from(groupsByKey.values());
+  return {
+    capturedRequest: request,
+    groups,
+    poNumbers: groups.map((group) => group.poNumber),
+    records,
+    redactedQueryUrl: redactTradeBeyondQueryUrl(request.url),
+  };
+}
+
+async function queryAllTradeBeyondInspectionReportsFromCapturedRequest(options) {
+  const pageSize = 100;
+  const fetchPage = async (pageNumber) => {
+    const url = new URL(options.capturedRequest.url);
+    url.searchParams.set("page", String(pageNumber));
+    url.searchParams.set("pageSize", String(pageSize));
+    return fetchTradeBeyondJson(url.toString(), {
+      config: options.config,
+      fetchImpl: options.fetchImpl,
+      headers: options.headers,
+    });
+  };
+
+  const firstPayload = await fetchPage(1);
+  const totalPage = Math.min(
+    MAX_LIST_PAGES,
+    Math.max(1, Number(firstPayload?.totalPage) || 1),
+  );
+  const payloads = new Array(totalPage);
+  payloads[0] = firstPayload;
+  let nextPage = 2;
+  const workerCount = Math.max(
+    1,
+    Math.min(
+      resolveInspectionReportDownloadConcurrency({
+        downloadConcurrency: options.downloadConcurrency,
+      }),
+      totalPage - 1 || 1,
+    ),
+  );
+  const runWorker = async () => {
+    while (true) {
+      const pageNumber = nextPage;
+      nextPage += 1;
+      if (pageNumber > totalPage) return;
+      payloads[pageNumber - 1] = await fetchPage(pageNumber);
+    }
+  };
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+
+  const recordsByNumber = new Map();
+  for (const payload of payloads) {
+    for (const record of extractTradeBeyondInspectionReportRecords(payload)) {
+      const key = record.reportNo.toUpperCase();
+      const previous = recordsByNumber.get(key);
+      if (!previous) {
+        recordsByNumber.set(key, record);
+        continue;
+      }
+      recordsByNumber.set(key, {
+        ...previous,
+        ...record,
+        poNumbers: Array.from(new Set([
+          ...(previous.poNumbers || []),
+          ...(record.poNumbers || []),
+        ])),
+      });
+    }
+  }
+  return Array.from(recordsByNumber.values());
+}
+
+async function queryAllTradeBeyondInspectionReports(options) {
+  const records = [];
+  const seen = new Set();
+  for (let pageNumber = 1; pageNumber <= MAX_LIST_PAGES; pageNumber += 1) {
+    const pageSize = Number(options.pageSize || 50);
+    const queryUrl = buildTradeBeyondInspectionReportQueryUrl(options.poNumber, {
+      baseUrl: options.baseUrl,
+      page: pageNumber,
+      pageSize,
+    });
+    const payload = await fetchTradeBeyondJson(queryUrl, {
+      config: options.config,
+      fetchImpl: options.fetchImpl,
+      headers: options.headers,
+    });
+    const pageRecords = extractTradeBeyondInspectionReportRecords(payload);
+    let addedCount = 0;
+    for (const record of pageRecords) {
+      const key = record.reportNo.toUpperCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      records.push(record);
+      addedCount += 1;
+    }
+    const totalPage = Math.max(0, Number(payload?.totalPage) || 0);
+    if (
+      (totalPage && pageNumber >= totalPage)
+      || pageRecords.length < pageSize
+      || addedCount === 0
+    ) {
+      break;
+    }
+  }
+  return records;
+}
+
+async function fetchInspectionReportDetail(options) {
+  const url = buildTradeBeyondInspectionReportDetailUrl(
+    options.record.reportNo,
+    options.record.version || 2,
+    { baseUrl: options.baseUrl },
+  );
+  return fetchTradeBeyondJson(url, {
+    config: options.config,
+    fetchImpl: options.fetchImpl,
+    headers: options.headers,
+  });
+}
+
+async function fetchTradeBeyondJson(url, options) {
+  const response = await fetchWithTimeout(url, {
+    fetchImpl: options.fetchImpl,
+    headers: {
+      Accept: "application/json, text/plain, */*",
+      ...options.headers,
+    },
+    requestTimeoutMs: requestTimeout(options.config),
+  });
+  if (response.status === 401 || response.status === 403) {
+    const error = new Error("TradeBeyond 请求令牌已失效。");
+    error.code = "TRADEBEYOND_REQUEST_AUTH_EXPIRED";
+    throw error;
+  }
+  if (!response.ok) {
+    throw new Error(`TradeBeyond 请求失败：HTTP ${response.status}。`);
+  }
+  const contentType = String(response.headers.get("content-type") || "");
+  const rawText = await response.text();
+  return parseTradeBeyondJsonText(rawText, contentType);
+}
+
+async function fetchWithTimeout(url, options) {
+  const timeoutMs = Math.max(1000, Number(options.requestTimeoutMs) || DEFAULT_REQUEST_TIMEOUT_MS);
+  let lastError = null;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await options.fetchImpl(url, {
+        headers: options.headers,
+        method: options.method || "GET",
+        redirect: options.redirect || "follow",
+        signal: controller.signal,
+      });
+    } catch (error) {
+      if (controller.signal.aborted) {
+        throw new Error(`TradeBeyond 请求超时（${timeoutMs}ms）。`);
+      }
+      lastError = error;
+      if (attempt < 3) {
+        await new Promise((resolve) => setTimeout(resolve, attempt * 250));
+      }
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+  const reason = String(lastError?.cause?.code || lastError?.code || lastError?.message || "")
+    .replace(/\s+/g, " ")
+    .trim();
+  throw new Error(`TradeBeyond 请求网络失败${reason ? `（${reason}）` : ""}。`);
+}
+
+export function parseTradeBeyondJsonText(rawText, contentType = "") {
+  const text = String(rawText || "").replace(/^\uFEFF/, "").trim();
+  let payload = null;
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    const normalizedContentType = String(contentType || "").trim();
+    throw new Error(
+      /json/i.test(normalizedContentType)
+        ? "TradeBeyond 请求返回了无效 JSON。"
+        : `TradeBeyond 请求未返回 JSON（${normalizedContentType || "unknown content type"}）。`,
+    );
+  }
+  if (payload == null || typeof payload !== "object") {
+    throw new Error("TradeBeyond 请求返回了无效 JSON。");
+  }
+  return payload;
+}
+
+function buildInspectionReportRecordCandidate(value, reportNo) {
+  const candidate = {
+    reportNo,
+    version: readReportVersion(value),
+  };
+  const poNumbers = readInspectionReportPoNumbers(value);
+  if (poNumbers.length) candidate.poNumbers = poNumbers;
+  const reportDate = readInspectionReportDate(value);
+  if (reportDate) candidate.reportDate = reportDate;
+  return candidate;
+}
+
+function readInspectionReportPoNumbers(value) {
+  const poValues = [];
+  for (const [key, nested] of Object.entries(value || {})) {
+    const normalizedKey = String(key || "").replace(/[^a-z0-9]/gi, "").toLowerCase();
+    if (
+      normalizedKey === VPO_FILTER_FIELD.replace(/[^a-z0-9]/gi, "").toLowerCase()
+      || normalizedKey.includes("custaggregate8")
+      || ["vpo", "vpos", "pono", "ponumber", "purchaseorder", "purchaseorderno"].includes(normalizedKey)
+    ) {
+      poValues.push(nested);
+    }
+  }
+  const numbers = [];
+  const seen = new Set();
+  const visit = (nested, depth = 0) => {
+    if (depth > 5 || nested == null) return;
+    if (Array.isArray(nested)) {
+      nested.forEach((item) => visit(item, depth + 1));
+      return;
+    }
+    if (typeof nested === "object") {
+      Object.values(nested).forEach((item) => visit(item, depth + 1));
+      return;
+    }
+    for (const match of String(nested).matchAll(/\b\d{5,24}\b/g)) {
+      const poNumber = match[0];
+      if (seen.has(poNumber)) continue;
+      seen.add(poNumber);
+      numbers.push(poNumber);
+    }
+  };
+  poValues.forEach((nested) => visit(nested));
+  return numbers;
+}
+
+function readInspectionReportDate(value) {
+  for (const [key, nested] of Object.entries(value || {})) {
+    const normalizedKey = String(key || "").replace(/[^a-z0-9]/gi, "").toLowerCase();
+    if (!["reportdate", "inspectreportdate", "inspectionreportdate"].includes(normalizedKey)) {
+      continue;
+    }
+    const raw = String(nested || "").trim();
+    const isoMatch = raw.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
+    if (isoMatch) return `${isoMatch[1]}-${isoMatch[2]}-${isoMatch[3]}`;
+    const usMatch = raw.match(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/);
+    if (usMatch) {
+      return `${usMatch[3]}-${usMatch[1].padStart(2, "0")}-${usMatch[2].padStart(2, "0")}`;
+    }
+  }
+  return "";
+}
+
+function readReportNumber(value) {
+  for (const key of [
+    "inspectReportNo",
+    "inspectionReportNo",
+    "reportNo",
+    "refNo",
+    "referenceNo",
+    "documentNo",
+  ]) {
+    const candidate = String(value?.[key] || "").trim();
+    if (/^QCR[A-Z0-9-]+$/i.test(candidate)) return candidate;
+  }
+  for (const nested of Object.values(value || {})) {
+    if (typeof nested !== "string") continue;
+    const match = nested.match(/\bQCR[A-Z0-9-]+\b/i);
+    if (match) return match[0];
+  }
+  return "";
+}
+
+function readReportVersion(value) {
+  for (const key of ["version", "docVersion", "currentVersion", "ver"]) {
+    const parsed = Number(value?.[key]);
+    if (Number.isFinite(parsed) && parsed > 0) return Math.floor(parsed);
+  }
+  for (const nested of Object.values(value || {})) {
+    if (typeof nested !== "string") continue;
+    const hrefMatch = nested.match(/\/document\/quality\/inspectReport\/[^/?#]+\/(\d+)/i);
+    if (hrefMatch) return Number(hrefMatch[1]) || 0;
+  }
+  return 0;
+}
+
+function normalizeTradeBeyondOrigin(value) {
+  const raw = String(value || TRADEBEYOND_ORIGIN).trim();
+  const url = new URL(raw || TRADEBEYOND_ORIGIN);
+  if (url.protocol !== "https:" || url.hostname !== "adidas.tradebeyond.com") {
+    throw new Error("验货报告模块只允许访问 https://adidas.tradebeyond.com。");
+  }
+  return url.origin;
+}
+
+function navigationTimeout(config = {}) {
+  const value = Number(config.navigationTimeoutMs);
+  return Number.isFinite(value) ? Math.max(10000, value) : 45000;
+}
+
+function requestTimeout(config = {}) {
+  const value = Number(config.inspectionReportRequestTimeoutMs);
+  return Number.isFinite(value) ? Math.max(5000, value) : DEFAULT_REQUEST_TIMEOUT_MS;
+}
+
+function previewTimeout(config = {}) {
+  const value = Number(config.inspectionReportPreviewTimeoutMs);
+  return Number.isFinite(value) ? Math.max(15000, value) : DEFAULT_PREVIEW_TIMEOUT_MS;
+}
+
+function buildInspectionReportPdfFileName(poNumber, index) {
+  const safePoNumber = sanitizeFileName(poNumber) || "PO";
+  return index === 0 ? `${safePoNumber}.pdf` : `${safePoNumber}-${index}.pdf`;
+}
+
+async function resolveUnusedFilePath(downloadDirectory, requestedFileName) {
+  const parsed = path.parse(requestedFileName);
+  for (let index = 0; index < 1000; index += 1) {
+    const fileName = index === 0
+      ? requestedFileName
+      : `${parsed.name}-${index}${parsed.ext || ".pdf"}`;
+    const filePath = path.join(downloadDirectory, fileName);
+    if (!await pathExists(filePath)) return filePath;
+  }
+  throw new Error(`无法在 ${downloadDirectory} 中创建唯一的 PDF 文件名。`);
+}
+
+async function pathExists(filePath) {
+  try {
+    await access(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeFileName(value) {
+  return String(value || "")
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_")
+    .replace(/[.\s]+$/g, "")
+    .trim()
+    .slice(0, 160);
+}
+
+function collectDownloadedFilePaths(groupResults) {
+  const paths = [];
+  for (const result of groupResults || []) {
+    if (!result?.ok) continue;
+    if (Array.isArray(result.fileResults)) {
+      for (const file of result.fileResults) {
+        if (file?.filePath) paths.push(file.filePath);
+      }
+    } else if (result.filePath) {
+      paths.push(result.filePath);
+    }
+  }
+  return Array.from(new Set(paths));
+}
+
+function buildFailedPoResult(group, poNumber, error) {
+  const message = safeErrorMessage(error) || "验货报告下载失败。";
+  return {
+    no: group?.no || poNumber,
+    poNumber,
+    poNumbers: Array.isArray(group?.poNumbers) && group.poNumbers.length
+      ? group.poNumbers
+      : [poNumber],
+    ok: false,
+    error: message,
+    noResults: Boolean(error?.noResults),
+    reportNumbers: [],
+    fileResults: [],
+    attempts: [{
+      error: message,
+      noResults: Boolean(error?.noResults),
+      ok: false,
+      poNumber,
+      step: "request-list-detail-and-headless-preview-print",
+    }],
+  };
+}
+
+function normalizeFailedPoResult(result) {
+  return {
+    no: result?.no || result?.poNumber || "",
+    poNumber: result?.poNumber || result?.poNumbers?.[0] || "",
+    poNumbers: result?.poNumbers || [],
+    failedPoNumbers: result?.poNumbers || [],
+    error: result?.error || "验货报告下载失败。",
+    noResults: Boolean(result?.noResults),
+    attempts: result?.attempts || [],
+  };
+}
+
+function redactTradeBeyondQueryUrl(value) {
+  try {
+    const url = new URL(value);
+    return `${url.origin}${url.pathname}?${url.searchParams.toString()}`;
+  } catch {
+    return "";
+  }
+}
+
+function safeJsonStringify(value) {
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return "";
+  }
+}
+
+function safeErrorMessage(error) {
+  return error instanceof Error ? error.message : String(error || "");
+}
+
+function setRunProgress(activeRun, patch) {
+  if (!activeRun || typeof activeRun !== "object") return;
+  activeRun.progress = {
+    ...(activeRun.progress || {}),
+    ...patch,
+    runId: activeRun.runId,
+    updatedAt: new Date().toISOString(),
+  };
+}

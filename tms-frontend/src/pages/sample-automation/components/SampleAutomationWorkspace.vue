@@ -20,7 +20,6 @@
       <!-- ═══ HERO HEADER ═══ -->
       <header class="sa-hd">
         <div class="sa-hd__left">
-          <button class="sa-back-btn" @click="goBack"><AppIcon name="arrow-left" /></button>
           <div class="sa-hd__icon"><AppIcon name="package" /></div>
           <div class="sa-hd__text">
             <h1>{{ text(entry.title) }}</h1>
@@ -353,23 +352,6 @@
 
           <AutomationRunHistoryPanel :automation-id="entry.id" :refresh-signal="lastRawResponse" />
 
-          <!-- Steps -->
-          <div class="sa-dock-card sa-dock-card--flex">
-            <div class="sa-dock__hd">
-              <AppIcon name="workflow" class="sa-dock__hd-icon" />
-              <span>{{ text('操作流程') }}</span>
-            </div>
-            <div class="sa-dock__bd sa-steps">
-              <div v-for="(s, i) in steps" :key="i" class="sa-step">
-                <b class="sa-step__n">{{ i + 1 }}</b>
-                <div class="sa-step__text">
-                  <em>{{ text(s.title) }}</em>
-                  <small>{{ text(s.desc) }}</small>
-                </div>
-              </div>
-            </div>
-          </div>
-
           <!-- Raw Response -->
           <details v-if="lastRawResponse" class="sa-dock-card">
             <summary class="sa-dock__hd sa-dock__hd--summary">
@@ -557,21 +539,30 @@ const startupProgressSteps: AutomationStartupProgressStep[] = [
   { key: 'run', label: '处理 Excel 任务' },
 ]
 
-const steps = [
-  { title: '输入账号密码', desc: '使用 Infor Nexus 登录账号密码。' },
-  { title: '启动本地执行器', desc: '网页端和 EXE 同套启动器。' },
-  { title: '打开 Shipment Scan', desc: '进入 Applications > Print-Scan-Ship > Shipment Scan。' },
-  { title: '确认输入并执行', desc: 'PDF 识别后按批次补齐日期与发票号，再生成五列 Excel。' },
-]
-
 const healthRaw = computed(() => executorHealth.value ? JSON.stringify(executorHealth.value, null, 2) : '{}')
+function readExecutorHealthAppId(health: LocalExecutorHealth | null | undefined): string {
+  return String(health?.appId || health?.runningAppId || health?.config?.appId || '').trim()
+}
+function executorHealthMatchesEntry(health: LocalExecutorHealth | null | undefined): boolean {
+  if (!entry || health?.ok !== true) return false
+  return readExecutorHealthAppId(health) === String(entry.appId || '').trim()
+}
+function readExecutorIsolationMessage(health: LocalExecutorHealth | null | undefined): string {
+  const messageText = String(health?.message || '').trim()
+  if (messageText) return messageText
+  const runningAppId = String(health?.runningAppId || '').trim()
+  if (runningAppId) return `本机执行器正在运行其他自动化模块（${runningAppId}）。请等待当前任务结束后重试。`
+  return ''
+}
 const executorStatusLabel = computed(() => {
-  if (activeApp.value) { const l = text(getAutomationAppStatusLabel(activeApp.value)); if (executorHealth.value?.ok) { const c = Number(executorHealth.value.activeRunCount || 0); return c > 0 ? `${l} / ${c} ${text('个任务')}` : `${l} / ${text('就绪')}` }; if (activeApp.value.running) return `${l} / ${text('未连通')}`; return l }; return executorHealth.value?.ok ? text('就绪') : text('未启动')
+  const runningAppId = String(executorHealth.value?.runningAppId || '').trim()
+  if (runningAppId) return `${text('其他模块占用')} / ${runningAppId}`
+  if (activeApp.value) { const l = text(getAutomationAppStatusLabel(activeApp.value)); if (executorHealthMatchesEntry(executorHealth.value)) { const c = Number(executorHealth.value?.activeRunCount || 0); return c > 0 ? `${l} / ${c} ${text('个任务')}` : `${l} / ${text('就绪')}` }; if (activeApp.value.running) return `${l} / ${text('未连通')}`; return l }; return executorHealthMatchesEntry(executorHealth.value) ? text('就绪') : text('未启动')
 })
 const inlineStatusClass = computed(() => { if (sending.value) return 'sa-status--info'; if (lastResult.value?.ok) return 'sa-status--ok'; if (lastResult.value && !lastResult.value.ok) return 'sa-status--err'; return '' })
 const statusIconName = computed(() => { if (sending.value) return 'loader'; if (lastResult.value?.ok) return 'check-circle'; if (lastResult.value && !lastResult.value.ok) return 'alert-circle'; return 'activity' })
 const canLaunchActiveApp = computed(() => Boolean(entry?.appId) && !launching.value)
-const canStopActiveApp = computed(() => Boolean(activeApp.value?.running || executorHealth.value?.ok) && !launching.value)
+const canStopActiveApp = computed(() => Boolean(activeApp.value?.running && executorHealthMatchesEntry(executorHealth.value)) && !launching.value)
 const showLocalHelperPrompt = computed(() => !electronSupported && !launcherReachable.value)
 const primaryTemplate = computed(() => automationTemplates.value[0] || null)
 const templateButtonLabel = computed(() => { if (templateLoading.value) return text('模板加载中...'); return primaryTemplate.value ? text('下载 Excel 模板') : text('暂无模板') })
@@ -723,7 +714,7 @@ async function refreshExecutorState(silent: boolean): Promise<void> {
     if (electronSupported) { try { const apps = await fetchAutomationApps(); activeApp.value = apps.find((a) => a.id === entry?.appId) ?? fb } catch { activeApp.value = fb } } else { activeApp.value = fb }
     if (!electronSupported && !launcherReachable.value) { executorHealth.value = null; activeApp.value = fb; clearRestoredActiveRunState(); if (!silent) { messageTone.value = 'warning'; message.value = text('未检测到本机自动化助手。') }; return }
     executorHealth.value = await probeLocalExecutorHealth(entry.executorBaseUrl); await refreshCredentialProfile()
-    if (activeApp.value) activeApp.value = { ...activeApp.value, running: Boolean(executorHealth.value.ok) }
+    if (activeApp.value) activeApp.value = { ...activeApp.value, running: executorHealthMatchesEntry(executorHealth.value) }
     syncActiveRunViewFromHealth()
     const launcherHelperVersion = String(launcherHealth?.helperVersion || launcherHealth?.version || '').trim()
     const updateMessage = getAutomationExecutorStatusMessage(executorHealth.value)
@@ -744,9 +735,15 @@ async function waitForExecutorHealthReady(timeoutMs = 90000): Promise<boolean> {
   while (Date.now() - startedAt < timeoutMs) {
     try {
       executorHealth.value = await probeLocalExecutorHealth(entry.executorBaseUrl)
-      if (activeApp.value) activeApp.value = { ...activeApp.value, running: true }
+      const identityMatches = executorHealthMatchesEntry(executorHealth.value)
+      if (activeApp.value) activeApp.value = { ...activeApp.value, running: identityMatches }
       syncActiveRunViewFromHealth()
-      if (!executorHealth.value?.ok) {
+      if (!identityMatches) {
+        const isolationMessage = readExecutorIsolationMessage(executorHealth.value)
+        if (isolationMessage) {
+          lastError = isolationMessage
+          return false
+        }
         await new Promise((resolve) => window.setTimeout(resolve, 600))
         continue
       }
@@ -960,7 +957,7 @@ async function startActiveApp(silent: boolean): Promise<void> {
     if (!silent) { messageTone.value = 'success'; message.value = r.alreadyRunning ? text('执行器已在运行。') : text('执行器已启动。') }
   } catch (e) {
     const m = readErrorMessage(e, text('启动失败')); await recordWebAutomationEvent('launch-exception', { appId: entry.appId, entryId: entry.id, error: m })
-    if (!silent) { messageTone.value = 'error'; message.value = m }
+    messageTone.value = 'warning'; message.value = m
   } finally { launching.value = false }
 }
 
@@ -1540,8 +1537,8 @@ async function runShipping(): Promise<void> {
   finally { sending.value = false; await refreshExecutorState(true).catch(() => {}) }
 }
 
-function setNotReady(): void { statusLabel.value = '未就绪'; statusText.value = '本机执行器尚未就绪。'; lastResult.value = { ok: false, message: 'Executor is not ready.' }; messageTone.value = 'warning'; message.value = text('本机执行器未就绪。') }
-async function ensureReady(): Promise<boolean> { if (entry && activeApp.value?.available && !isLocalExecutorBusy(executorHealth.value)) await startActiveApp(true); else if (!executorHealth.value?.ok) await startActiveApp(true); await refreshExecutorState(true).catch(() => {}); return Boolean(executorHealth.value?.ok) }
+function setNotReady(): void { const detail = readExecutorIsolationMessage(executorHealth.value) || '本机执行器尚未就绪。'; statusLabel.value = '未就绪'; statusText.value = detail; lastResult.value = { ok: false, message: detail }; messageTone.value = 'warning'; message.value = text(detail) }
+async function ensureReady(): Promise<boolean> { if (executorHealthMatchesEntry(executorHealth.value)) return true; if (entry && activeApp.value?.available && !isLocalExecutorBusy(executorHealth.value)) await startActiveApp(true); else if (!executorHealthMatchesEntry(executorHealth.value)) await startActiveApp(true); await refreshExecutorState(true).catch(() => {}); return executorHealthMatchesEntry(executorHealth.value) }
 async function fileToBase64(f: File): Promise<string> { const b = await f.arrayBuffer(); return arrayBufferToBase64(b) }
 function arrayBufferToBase64(b: ArrayBuffer): string { const bytes = new Uint8Array(b); const cs = 0x8000; let bin = ''; for (let i = 0; i < bytes.length; i += cs) { const chunk = bytes.subarray(i, i + cs); bin += String.fromCharCode(...chunk) }; return window.btoa(bin) }
 function buildExecutorResponseMessage(res: Response, raw: string, payload: ExecutorResponsePayload | null, fallback = '自动化执行失败。'): string { const rawMessage = readExecutorResponseText(payload); if (res.status === 404 && /not\s*found/i.test(rawMessage || raw || '')) return '本机执行器缺少当前自动化接口，系统已同步最新自动化逻辑但接口仍不可用。请确认服务器 automation-modules 模块包已发布，或重启本机自动化执行器后再试。'; if (rawMessage) return formatAutomationExecutorMessage(rawMessage, fallback); if (!payload) return formatAutomationExecutorMessage('JSON.parse: unexpected character at line 1 column 1 of the JSON data', fallback); return formatAutomationExecutorMessage(`HTTP ${res.status}`, fallback) }

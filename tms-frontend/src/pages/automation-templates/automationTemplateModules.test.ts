@@ -19,6 +19,7 @@ describe('automationTemplateModules', () => {
       'infornexus-auto-add',
       'po-auto-download',
       'packing-list-auto-download',
+      'inspection-report-auto-download',
       'packing-list-dispatch-automation',
       'dispatch-automation',
       'excel-template-mapper-test',

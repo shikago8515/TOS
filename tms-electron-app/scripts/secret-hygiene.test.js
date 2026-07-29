@@ -33,6 +33,7 @@ test('excludes local automation secrets from packaged Electron resources', () =>
   assert(automationAppsResource.filter.includes('!**/*.secret.local.json'))
   assert(automationAppsResource.filter.includes('!**/*.local.json'))
   assert(automationAppsResource.filter.includes('!**/executor.secret*.json'))
+  assert(automationAppsResource.filter.includes('!**/browser-sessions/**/*'))
 })
 
 test('does not prefill automation scenario passwords in frontend source', () => {
@@ -48,12 +49,14 @@ test('filters local automation runtime data during package resource sync', () =>
 
   fs.mkdirSync(path.join(sourceRoot, 'demo-app', 'bin'), { recursive: true })
   fs.mkdirSync(path.join(sourceRoot, 'demo-app', 'run-artifacts'), { recursive: true })
+  fs.mkdirSync(path.join(sourceRoot, 'demo-app', 'browser-sessions'), { recursive: true })
   fs.writeFileSync(path.join(sourceRoot, 'demo-app', 'package.json'), '{}')
   fs.writeFileSync(path.join(sourceRoot, 'demo-app', 'bin', 'start.js'), '')
   fs.writeFileSync(path.join(sourceRoot, 'demo-app', 'executor.config.json'), '{}')
   fs.writeFileSync(path.join(sourceRoot, 'demo-app', 'executor.secret.local.json'), '{"password":"secret"}')
   fs.writeFileSync(path.join(sourceRoot, 'demo-app', 'direct-upload.stdout.json'), '{}')
   fs.writeFileSync(path.join(sourceRoot, 'demo-app', 'run-artifacts', 'last-result.json'), '{}')
+  fs.writeFileSync(path.join(sourceRoot, 'demo-app', 'browser-sessions', 'request-auth.json'), '{"refreshToken":"secret"}')
 
   copyDirectoryFiltered(sourceRoot, targetRoot)
 
@@ -63,5 +66,6 @@ test('filters local automation runtime data during package resource sync', () =>
   assert.equal(fs.existsSync(path.join(targetRoot, 'demo-app', 'executor.secret.local.json')), false)
   assert.equal(fs.existsSync(path.join(targetRoot, 'demo-app', 'direct-upload.stdout.json')), false)
   assert.equal(fs.existsSync(path.join(targetRoot, 'demo-app', 'run-artifacts')), false)
+  assert.equal(fs.existsSync(path.join(targetRoot, 'demo-app', 'browser-sessions')), false)
   assert.deepEqual(findIncompleteFilteredFiles(sourceRoot, targetRoot), [])
 })

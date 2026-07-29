@@ -1,5 +1,9 @@
 ﻿<template>
-  <div class="app-layout" :class="{ 'sidebar-hidden': isSidebarHidden }">
+  <div
+    class="app-layout"
+    :class="{ 'sidebar-hidden': isSidebarHidden, 'sidebar-resizing': isSidebarResizing }"
+    :style="{ '--sidebar-width': `${sidebarWidth}px` }"
+  >
     <aside class="side-nav" :class="{ 'is-open': !isSidebarHidden }">
       <div class="brand">
         <div class="brand-mark">
@@ -103,6 +107,24 @@
             </transition>
           </template>
         </nav>
+      </div>
+
+      <div
+        v-if="!isMobile"
+        class="sidebar-resize-handle"
+        role="separator"
+        tabindex="0"
+        aria-orientation="vertical"
+        :aria-label="text('调整左侧导航宽度')"
+        :aria-valuemin="SIDEBAR_MIN_WIDTH"
+        :aria-valuemax="SIDEBAR_MAX_WIDTH"
+        :aria-valuenow="sidebarWidth"
+        :title="text('拖拽调整左侧导航宽度，双击恢复默认')"
+        @pointerdown="startSidebarResize"
+        @keydown="handleSidebarResizeKeydown"
+        @dblclick="resetSidebarWidth"
+      >
+        <span />
       </div>
     </aside>
 
@@ -242,6 +264,20 @@
                   class="profile-menu-item"
                   type="button"
                   role="menuitem"
+                  @click="openDownloadCenterPage"
+                >
+                  <span class="profile-menu-icon">
+                    <AppIcon name="download-cloud" />
+                  </span>
+                  <span>
+                    <strong>{{ text('下载中心') }}</strong>
+                    <small>{{ text('集中查看与下载自动化结果文件') }}</small>
+                  </span>
+                </button>
+                <button
+                  class="profile-menu-item"
+                  type="button"
+                  role="menuitem"
                   @click="openAutomationRunsPage"
                 >
                   <span class="profile-menu-icon">
@@ -357,7 +393,7 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, ref } from 'vue'
+import { nextTick, onBeforeUnmount, ref } from 'vue'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
 import { ElDropdown, ElDropdownItem, ElDropdownMenu, ElIcon, ElTooltip } from 'element-plus'
 import { Moon, Sunny } from '@element-plus/icons-vue'
@@ -370,6 +406,73 @@ import { useAppShellModel } from './useAppShellModel'
 const route = useRoute()
 const keepAliveStore = useKeepAliveStore()
 const isRouterShow = ref(true)
+const SIDEBAR_WIDTH_STORAGE_KEY = 'tos.app-shell.sidebar-width'
+const SIDEBAR_DEFAULT_WIDTH = 216
+const SIDEBAR_MIN_WIDTH = 184
+const SIDEBAR_MAX_WIDTH = 320
+const sidebarWidth = ref(readStoredSidebarWidth())
+const isSidebarResizing = ref(false)
+
+function clampSidebarWidth(value: number): number {
+  return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, Math.round(value)))
+}
+
+function readStoredSidebarWidth(): number {
+  if (typeof window === 'undefined') return SIDEBAR_DEFAULT_WIDTH
+  const storedValue = Number(window.localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY))
+  return Number.isFinite(storedValue)
+    ? clampSidebarWidth(storedValue)
+    : SIDEBAR_DEFAULT_WIDTH
+}
+
+function persistSidebarWidth(): void {
+  if (typeof window === 'undefined') return
+  window.localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(sidebarWidth.value))
+}
+
+function startSidebarResize(event: PointerEvent): void {
+  if (event.button !== 0) return
+  event.preventDefault()
+  isSidebarResizing.value = true
+  window.addEventListener('pointermove', handleSidebarResizeMove)
+  window.addEventListener('pointerup', stopSidebarResize)
+}
+
+function handleSidebarResizeMove(event: PointerEvent): void {
+  if (!isSidebarResizing.value) return
+  sidebarWidth.value = clampSidebarWidth(event.clientX)
+}
+
+function stopSidebarResize(): void {
+  if (!isSidebarResizing.value) return
+  isSidebarResizing.value = false
+  window.removeEventListener('pointermove', handleSidebarResizeMove)
+  window.removeEventListener('pointerup', stopSidebarResize)
+  persistSidebarWidth()
+}
+
+function handleSidebarResizeKeydown(event: KeyboardEvent): void {
+  let nextWidth = sidebarWidth.value
+  if (event.key === 'ArrowLeft') nextWidth -= 8
+  else if (event.key === 'ArrowRight') nextWidth += 8
+  else if (event.key === 'Home') nextWidth = SIDEBAR_MIN_WIDTH
+  else if (event.key === 'End') nextWidth = SIDEBAR_MAX_WIDTH
+  else return
+
+  event.preventDefault()
+  sidebarWidth.value = clampSidebarWidth(nextWidth)
+  persistSidebarWidth()
+}
+
+function resetSidebarWidth(): void {
+  sidebarWidth.value = SIDEBAR_DEFAULT_WIDTH
+  persistSidebarWidth()
+}
+
+onBeforeUnmount(() => {
+  window.removeEventListener('pointermove', handleSidebarResizeMove)
+  window.removeEventListener('pointerup', stopSidebarResize)
+})
 
 async function refreshRouteView(tab?: RouteTab): Promise<void> {
   const keepAliveName = tab?.name || route.meta.keepAliveName || (typeof route.name === 'string' ? route.name : '')
@@ -413,6 +516,7 @@ const {
   isSidebarHidden,
   languageOptions,
   languageTooltip,
+  openDownloadCenterPage,
   openAutomationRunsPage,
   openAutomationTemplatesPage,
   openReleaseUpdatesPage,
@@ -442,7 +546,7 @@ const {
 
 <style scoped>
 .app-layout {
-  --sidebar-width: 232px;
+  --sidebar-width: 216px;
   --topbar-height: 78px;
   height: 100vh;
   width: 100%;
@@ -1581,7 +1685,7 @@ const {
 
 /* Shell visual system: teal / slate workstation */
 .app-layout {
-  --sidebar-width: 260px;
+  --sidebar-width: 216px;
   --topbar-height: 64px;
   --color-primary: #0f766e;
   --color-primary-strong: #0d9488;
@@ -1622,6 +1726,65 @@ const {
   transform: none;
   transition: opacity 0.24s ease, border-color 0.24s ease;
   z-index: 40;
+}
+
+.sidebar-resize-handle {
+  position: absolute;
+  z-index: 45;
+  top: 0;
+  right: -5px;
+  bottom: 0;
+  width: 10px;
+  border: 0;
+  outline: none;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.sidebar-resize-handle::before {
+  position: absolute;
+  top: 50%;
+  right: 3px;
+  width: 2px;
+  height: 52px;
+  border-radius: 999px;
+  background: transparent;
+  content: '';
+  transform: translateY(-50%);
+  transition: width 0.16s ease, background 0.16s ease;
+}
+
+.sidebar-resize-handle span {
+  position: absolute;
+  top: 50%;
+  right: 1px;
+  width: 6px;
+  height: 32px;
+  border: 1px solid #d9e2ec;
+  border-radius: 999px;
+  background: #fff;
+  opacity: 0;
+  transform: translateY(-50%);
+  transition: opacity 0.16s ease;
+}
+
+.sidebar-resize-handle:hover::before,
+.sidebar-resize-handle:focus-visible::before,
+.sidebar-resizing .sidebar-resize-handle::before {
+  width: 3px;
+  background: var(--color-primary);
+}
+
+.sidebar-resize-handle:hover span,
+.sidebar-resize-handle:focus-visible span,
+.sidebar-resizing .sidebar-resize-handle span {
+  opacity: 1;
+}
+
+.app-layout.sidebar-resizing,
+.app-layout.sidebar-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
 }
 
 .sidebar-hidden .side-nav {
@@ -2263,6 +2426,10 @@ const {
   }
 
   .topbar-pill {
+    display: none;
+  }
+
+  .sidebar-resize-handle {
     display: none;
   }
 

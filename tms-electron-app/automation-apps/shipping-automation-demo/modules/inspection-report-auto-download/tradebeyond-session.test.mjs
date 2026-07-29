@@ -1,0 +1,454 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import {
+  createTradeBeyondAuthorizationCapture,
+  createTradeBeyondSessionManager,
+} from "./tradebeyond-session.mjs";
+
+const ORIGIN = "https://adidas.tradebeyond.com";
+
+function buildJwt(expiresAtMs = Date.now() + 30 * 60 * 1000) {
+  const payload = Buffer.from(JSON.stringify({
+    exp: Math.floor(expiresAtMs / 1000),
+  })).toString("base64url");
+  return `header.${payload}.signature`;
+}
+
+function createAuthorizedRequest(accessToken) {
+  return {
+    async allHeaders() {
+      return { authorization: `Bearer ${accessToken}` };
+    },
+    url() {
+      return `${ORIGIN}/api/users`;
+    },
+  };
+}
+
+function createFakeBrowserFactory(options = {}) {
+  const launches = [];
+  const token = options.token || buildJwt();
+  let launchCount = 0;
+
+  async function createBrowserSession(launchOptions) {
+    launches.push(launchOptions);
+    launchCount += 1;
+    const context = new EventEmitter();
+    let currentUrl = options.startAuthenticated
+      ? `${ORIGIN}/`
+      : options.delayedCasRedirect
+        ? `${ORIGIN}/`
+        : `${ORIGIN}/cas/login?service=${encodeURIComponent(`${ORIGIN}/redirect`)}`;
+    let pendingCasRedirect = Boolean(options.delayedCasRedirect);
+    let passwordVisible = false;
+    let closed = false;
+    const filled = {};
+
+    function emitAuthorization() {
+      queueMicrotask(() => context.emit("request", createAuthorizedRequest(token)));
+    }
+
+    const page = {
+      async goto() {
+        if (options.startAuthenticated) emitAuthorization();
+        if (options.initialUnauthenticatedProbe) {
+          queueMicrotask(() => context.emit("response", {
+            async json() {
+              return { error: "unauthenticated" };
+            },
+            status() {
+              return 401;
+            },
+            url() {
+              return `${ORIGIN}/api/auth/login`;
+            },
+          }));
+        }
+      },
+      locator(selector) {
+        function applyClick() {
+          if (selector.includes("check-user-button")) {
+            passwordVisible = true;
+          }
+          if (selector.includes("login-button")) {
+            currentUrl = `${ORIGIN}/`;
+            emitAuthorization();
+          }
+        }
+
+        const locator = {
+          async click() {
+            if (options.interceptedClicks) throw new Error("element is covered");
+            applyClick();
+          },
+          async evaluate(callback) {
+            callback({
+              click: applyClick,
+            });
+          },
+          async fill(value) {
+            filled[selector] = value;
+          },
+          first() {
+            return locator;
+          },
+          async innerText() {
+            return "";
+          },
+          async isVisible() {
+            if (selector.includes("facode") || selector.includes("alert")) return false;
+            if (selector.includes("username")) return currentUrl.includes("/cas/login");
+            if (selector.includes("password")) return passwordVisible;
+            if (selector.includes("check-user-button")) return currentUrl.includes("/cas/login");
+            if (selector.includes("login-button")) return passwordVisible;
+            return false;
+          },
+          async waitFor() {
+            if (!await locator.isVisible()) throw new Error(`not visible: ${selector}`);
+          },
+        };
+        return locator;
+      },
+      async reload() {
+        emitAuthorization();
+      },
+      url() {
+        return currentUrl;
+      },
+      async waitForTimeout() {
+        if (pendingCasRedirect) {
+          pendingCasRedirect = false;
+          currentUrl = `${ORIGIN}/cas/login?service=${encodeURIComponent(`${ORIGIN}/redirect`)}`;
+        }
+        await new Promise((resolve) => setImmediate(resolve));
+      },
+    };
+
+    return {
+      context,
+      page,
+      async close() {
+        closed = true;
+      },
+      get closed() {
+        return closed;
+      },
+      filled,
+    };
+  }
+
+  return {
+    createBrowserSession,
+    get launchCount() {
+      return launchCount;
+    },
+    launches,
+  };
+}
+
+function createValidationFetch(observedUrls = []) {
+  return async (url, options) => {
+    observedUrls.push(String(url));
+    assert.match(String(options?.headers?.Authorization || ""), /^Bearer\s+\S+$/);
+    return {
+      ok: true,
+      status: 200,
+    };
+  };
+}
+
+test("captures the official token response without exposing the refresh token", async () => {
+  const context = new EventEmitter();
+  const capture = createTradeBeyondAuthorizationCapture(context, { baseUrl: ORIGIN });
+  const token = buildJwt();
+
+  context.emit("response", {
+    async json() {
+      return {
+        access_token: token,
+        expires_in: 1800,
+        refresh_token: "must-not-leave-browser-profile",
+      };
+    },
+    status() {
+      return 200;
+    },
+    url() {
+      return `${ORIGIN}/oauth2/token`;
+    },
+  });
+
+  const authorization = await capture.promise;
+  assert.equal(authorization.accessToken, token);
+  assert.equal("refreshToken" in authorization, false);
+  capture.dispose();
+});
+
+test("captures a Bearer header emitted by the authenticated official page", async () => {
+  const context = new EventEmitter();
+  const capture = createTradeBeyondAuthorizationCapture(context, { baseUrl: ORIGIN });
+  const token = buildJwt();
+
+  context.emit("request", createAuthorizedRequest(token));
+  const authorization = await capture.promise;
+  assert.equal(authorization.accessToken, token);
+  capture.dispose();
+});
+
+test("records an official login rejection without retaining its response body", async () => {
+  const context = new EventEmitter();
+  const capture = createTradeBeyondAuthorizationCapture(context, { baseUrl: ORIGIN });
+
+  context.emit("response", {
+    async json() {
+      return {
+        error: "invalid credentials",
+        password: "must-not-be-retained",
+      };
+    },
+    status() {
+      return 401;
+    },
+    url() {
+      return `${ORIGIN}/api/auth/login`;
+    },
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(capture.diagnostics, [{
+    hasAccessToken: false,
+    keys: ["error", "password"],
+    path: "/api/auth/login",
+    status: 401,
+  }]);
+  assert.doesNotMatch(JSON.stringify(capture.diagnostics), /must-not-be-retained/);
+  capture.dispose();
+});
+
+test("waits for the app shell to redirect to CAS before submitting credentials", async () => {
+  const runtimeDataRoot = await mkdtemp(path.join(os.tmpdir(), "tos-tradebeyond-delayed-cas-"));
+  const browserFactory = createFakeBrowserFactory({
+    delayedCasRedirect: true,
+    initialUnauthenticatedProbe: true,
+  });
+
+  try {
+    const manager = createTradeBeyondSessionManager({
+      browserEngines: { chromium: {} },
+      config: {
+        inspectionReportLoginBrowserTimeoutMs: 2_000,
+      },
+      createBrowserSession: browserFactory.createBrowserSession,
+      fetchImpl: createValidationFetch(),
+      runtimeDataRoot,
+    });
+    const result = await manager.login({
+      credentials: {
+        password: "local-test-password",
+        username: "account@example.com",
+      },
+    });
+
+    assert.equal(result.ok, true);
+    assert.equal(result.authMethod, "headless-chromium-login");
+    assert.equal(browserFactory.launchCount, 1);
+  } finally {
+    await rm(runtimeDataRoot, { force: true, recursive: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test("falls back to a DOM click when the official login control is covered", async () => {
+  const runtimeDataRoot = await mkdtemp(path.join(os.tmpdir(), "tos-tradebeyond-dom-click-"));
+  const browserFactory = createFakeBrowserFactory({
+    interceptedClicks: true,
+  });
+
+  try {
+    const manager = createTradeBeyondSessionManager({
+      browserEngines: { chromium: {} },
+      config: {
+        inspectionReportLoginBrowserTimeoutMs: 2_000,
+      },
+      createBrowserSession: browserFactory.createBrowserSession,
+      fetchImpl: createValidationFetch(),
+      runtimeDataRoot,
+    });
+    const result = await manager.login({
+      credentials: {
+        password: "local-test-password",
+        username: "account@example.com",
+      },
+    });
+
+    assert.equal(result.ok, true);
+    assert.equal(result.authMethod, "headless-chromium-login");
+  } finally {
+    await rm(runtimeDataRoot, { force: true, recursive: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test("session manager always uses a local headless persistent browser and caches only in memory", async () => {
+  const runtimeDataRoot = await mkdtemp(path.join(os.tmpdir(), "tos-tradebeyond-headless-"));
+  const browserFactory = createFakeBrowserFactory();
+  const observedUrls = [];
+  const legacyAuthPath = path.join(
+    runtimeDataRoot,
+    "browser-sessions",
+    "inspection-report-auto-download",
+    "request-auth.json",
+  );
+  await mkdir(path.dirname(legacyAuthPath), { recursive: true });
+  await writeFile(legacyAuthPath, JSON.stringify({ accessToken: "legacy" }), "utf8");
+
+  try {
+    const manager = createTradeBeyondSessionManager({
+      browserEngines: { chromium: {} },
+      buildVisibleBrowserLaunchOptions: (value) => value,
+      config: {
+        browser: "chromium",
+        launchOptions: { channel: "msedge" },
+      },
+      createBrowserSession: browserFactory.createBrowserSession,
+      fetchImpl: createValidationFetch(observedUrls),
+      runtimeDataRoot,
+    });
+
+    const loginResult = await manager.login({
+      credentials: {
+        password: "local-test-password",
+        username: "account@example.com",
+      },
+      headless: false,
+    });
+    const authorization = await manager.getRequestAuthorization({
+      credentials: {
+        password: "local-test-password",
+        username: "account@example.com",
+      },
+    });
+
+    assert.equal(loginResult.ok, true);
+    assert.equal(loginResult.browserVisible, false);
+    assert.equal(browserFactory.launchCount, 1);
+    assert.equal(browserFactory.launches[0].launchOptions.headless, true);
+    assert.equal(browserFactory.launches[0].runContext.browserMode, "local");
+    assert.equal(browserFactory.launches[0].runContext.headless, true);
+    assert.match(browserFactory.launches[0].persistentProfileDir, /profile-[a-f0-9]{24}$/);
+    assert.doesNotMatch(browserFactory.launches[0].persistentProfileDir, /account/i);
+    assert.match(authorization.headers.Authorization, /^Bearer\s+\S+$/);
+    assert.equal(observedUrls.length, 1);
+
+    await assert.rejects(readFile(legacyAuthPath, "utf8"), { code: "ENOENT" });
+    const metadata = await readFile(manager.metadataPath, "utf8");
+    assert.doesNotMatch(metadata, /local-test-password/);
+    assert.doesNotMatch(metadata, /account@example\.com/);
+    assert.doesNotMatch(metadata, /accessToken|refreshToken|Bearer/);
+  } finally {
+    await rm(runtimeDataRoot, { force: true, recursive: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test("a workflow can refresh the hidden browser profile before opening Preview Report", async () => {
+  const runtimeDataRoot = await mkdtemp(path.join(os.tmpdir(), "tos-tradebeyond-refresh-"));
+  const browserFactory = createFakeBrowserFactory();
+  try {
+    const manager = createTradeBeyondSessionManager({
+      browserEngines: { chromium: {} },
+      config: {},
+      createBrowserSession: browserFactory.createBrowserSession,
+      fetchImpl: createValidationFetch(),
+      runtimeDataRoot,
+    });
+    const credentials = {
+      password: "local-test-password",
+      username: "account@example.com",
+    };
+
+    await manager.getRequestAuthorization({ credentials });
+    await manager.getRequestAuthorization({
+      credentials,
+      forceBrowserRefresh: true,
+    });
+
+    assert.equal(browserFactory.launchCount, 2);
+  } finally {
+    await rm(runtimeDataRoot, { force: true, recursive: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test("a restarted helper reopens the headless profile without requiring credentials", async () => {
+  const runtimeDataRoot = await mkdtemp(path.join(os.tmpdir(), "tos-tradebeyond-profile-"));
+  try {
+    const firstBrowserFactory = createFakeBrowserFactory();
+    const firstManager = createTradeBeyondSessionManager({
+      browserEngines: { chromium: {} },
+      config: {},
+      createBrowserSession: firstBrowserFactory.createBrowserSession,
+      fetchImpl: createValidationFetch(),
+      runtimeDataRoot,
+    });
+    await firstManager.login({
+      credentials: {
+        password: "password",
+        username: "account@example.com",
+      },
+    });
+
+    const secondBrowserFactory = createFakeBrowserFactory({ startAuthenticated: true });
+    const secondManager = createTradeBeyondSessionManager({
+      browserEngines: { chromium: {} },
+      config: {},
+      createBrowserSession: secondBrowserFactory.createBrowserSession,
+      fetchImpl: createValidationFetch(),
+      runtimeDataRoot,
+    });
+    const status = await secondManager.getStatus();
+    const authorization = await secondManager.getRequestAuthorization({
+      credentials: {},
+    });
+
+    assert.equal(status.fresh, true);
+    assert.equal(secondBrowserFactory.launchCount, 1);
+    assert.equal(authorization.authMethod, "headless-chromium-profile");
+  } finally {
+    await rm(runtimeDataRoot, { force: true, recursive: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test("legacy metadata is not accepted as a current headless session", async () => {
+  const runtimeDataRoot = await mkdtemp(path.join(os.tmpdir(), "tos-tradebeyond-legacy-"));
+  const metadataPath = path.join(
+    runtimeDataRoot,
+    "browser-sessions",
+    "inspection-report-auto-download",
+    "session-metadata.json",
+  );
+  await mkdir(path.dirname(metadataPath), { recursive: true });
+  await writeFile(metadataPath, JSON.stringify({
+    version: 1,
+    authenticatedAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    method: "request-login",
+  }), "utf8");
+
+  try {
+    const manager = createTradeBeyondSessionManager({
+      config: {},
+      runtimeDataRoot,
+    });
+    const status = await manager.getStatus();
+    assert.equal(status.available, false);
+    assert.equal(status.fresh, false);
+    await assert.rejects(
+      manager.getRequestAuthorization({ credentials: {} }),
+      /请先选择账号并登录/,
+    );
+  } finally {
+    await rm(runtimeDataRoot, { force: true, recursive: true, maxRetries: 5, retryDelay: 50 });
+  }
+});

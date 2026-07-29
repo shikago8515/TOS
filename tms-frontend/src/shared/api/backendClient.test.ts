@@ -12,6 +12,7 @@ import {
   postFormData,
   readErrorMessage,
   readResponseMessage,
+  requestBackendBlob,
   requestBackendJson,
 } from './backendClient'
 
@@ -56,7 +57,7 @@ describe('backendClient', () => {
 
     await expect(
       buildBackendDownloadUrl('/api/system/config/tos-desktop-full/download'),
-    ).resolves.toBe('http://172.16.8.13:80/tos/desktop-api/api/system/config/tos-desktop-full/download')
+    ).resolves.toBe('http://218.240.184.58/tos/desktop-api/api/system/config/tos-desktop-full/download')
     expect(startBackendServer).not.toHaveBeenCalled()
   })
 
@@ -64,6 +65,23 @@ describe('backendClient', () => {
     stubWindow()
 
     await expect(getBackendBaseUrl()).resolves.toBe('http://127.0.0.1:8000')
+  })
+
+  it('honors an explicit Beijing remote target inside the Hermes desktop shell', async () => {
+    vi.stubEnv('VITE_REMOTE_BACKEND_URL', 'http://218.240.184.58/tos/desktop-api/')
+    vi.stubGlobal('window', {
+      location: {
+        pathname: '/',
+        protocol: 'hermes-tos:',
+      },
+    })
+
+    await expect(
+      getBackendBaseUrl(
+        'remote',
+        '/api/automation/ticket-owner-statistics/scheduler/schedules',
+      ),
+    ).resolves.toBe('http://218.240.184.58/tos/desktop-api')
   })
 
   it('prefers the configured backend URL in browser mode', async () => {
@@ -230,6 +248,29 @@ describe('backendClient', () => {
     expect(fetchMock).toHaveBeenCalledWith(
       'https://ai.tomwell.net:56130/tos/desktop-api/api/jane/process',
       expect.objectContaining({ method: 'GET' }),
+    )
+  })
+
+  it('pins blob downloads to the explicitly selected storage backend', async () => {
+    stubWindow()
+    const blob = new Blob(['source workbook'])
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      blob: vi.fn().mockResolvedValue(blob),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(
+      requestBackendBlob(
+        '/api/automation/inspection-report-auto-download/batches/irad-1/source/download',
+        'default',
+        'http://218.240.184.58/tos/desktop-api',
+      ),
+    ).resolves.toBe(blob)
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://218.240.184.58/tos/desktop-api/api/automation/inspection-report-auto-download/batches/irad-1/source/download',
+      { method: 'GET' },
     )
   })
 

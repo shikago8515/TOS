@@ -1,0 +1,64 @@
+{
+  "id": "ticket-owner-scheduled-collection",
+  "name": "TOS - Ticket ownership 定时采集",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "每分钟检查到期计划",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -520,
+        180
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "run-server-ticket-worker",
+      "name": "领取任务并执行 Playwright",
+      "type": "CUSTOM.ticketOwnerScheduled",
+      "typeVersion": 1,
+      "position": [
+        -220,
+        180
+      ]
+    }
+  ],
+  "connections": {
+    "每分钟检查到期计划": {
+      "main": [
+        [
+          {
+            "node": "领取任务并执行 Playwright",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "executionTimeout": 3700,
+    "timezone": "Asia/Shanghai"
+  },
+  "versionId": "0e84d6d2-bf22-4b11-8c82-9ea998a1f813",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

@@ -172,6 +172,7 @@ const emit = defineEmits<{
   'update:username': [value: string]
   'update:password': [value: string]
   state: [value: ProfileState]
+  options: [value: ExecutorCredentialOption[]]
   notice: [value: { tone: NoticeTone; message: string }]
   extraAction: []
 }>()
@@ -191,6 +192,10 @@ const showDraftPassword = ref(false)
 const pendingDeleteKey = ref('')
 const saving = ref(false)
 const clearing = ref(false)
+
+watch(credentialOptions, (options) => {
+  emit('options', options.map((option) => ({ ...option })))
+}, { deep: true, immediate: true })
 
 const selectedCredentialOption = computed(() => (
   credentialOptions.value.find((option) => normalizeCredentialKey(option.accountKey) === selectedCredentialKey.value) || null

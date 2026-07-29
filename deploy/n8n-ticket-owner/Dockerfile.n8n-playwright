@@ -1,0 +1,76 @@
+FROM tos-tos-backend:latest
+
+ARG N8N_VERSION=2.30.5
+ARG NODE_VERSION=22.23.1
+ENV DEBIAN_FRONTEND=noninteractive \
+    PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
+    SETUPTOOLS_USE_DISTUTILS=local \
+    npm_config_nodedir=/usr/local
+
+USER root
+
+RUN sed -i \
+      's#http://deb.debian.org/debian#https://mirrors.aliyun.com/debian#g' \
+      /etc/apt/sources.list.d/debian.sources \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+      build-essential \
+      ca-certificates \
+      chromium \
+      curl \
+      tini \
+      xz-utils \
+    && curl -fsSL \
+      "https://registry.npmmirror.com/-/binary/node/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
+      -o /tmp/node.tar.xz \
+    && tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 \
+    && rm -f /tmp/node.tar.xz \
+    && npm config set registry https://registry.npmmirror.com \
+    && python3 -m pip install \
+      --no-cache-dir \
+      --index-url https://mirrors.aliyun.com/pypi/simple \
+      "setuptools==75.8.2" \
+    && npm install --global "n8n@${N8N_VERSION}" \
+    && npm cache clean --force \
+    && python3 -m pip uninstall -y setuptools \
+    && apt-get purge -y --auto-remove build-essential curl xz-utils \
+    && (id -u node >/dev/null 2>&1 || useradd --create-home --uid 1000 --shell /bin/bash node) \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /opt/tos
+
+COPY tms-electron-app/automation-apps/microsoft-login-n8n-demo/package.json \
+     tms-electron-app/automation-apps/microsoft-login-n8n-demo/package-lock.json \
+     ./tms-electron-app/automation-apps/microsoft-login-n8n-demo/
+
+RUN cd tms-electron-app/automation-apps/microsoft-login-n8n-demo \
+    && npm ci --omit=dev
+
+COPY tms-electron-app/automation-apps/microsoft-login-n8n-demo/server.mjs \
+     tms-electron-app/automation-apps/microsoft-login-n8n-demo/demo-upload.html \
+     tms-electron-app/automation-apps/microsoft-login-n8n-demo/executor.config.json \
+     ./tms-electron-app/automation-apps/microsoft-login-n8n-demo/
+COPY tms-electron-app/automation-apps/microsoft-login-n8n-demo/bin \
+     ./tms-electron-app/automation-apps/microsoft-login-n8n-demo/bin
+COPY tms-electron-app/automation-apps/microsoft-login-n8n-demo/modules \
+     ./tms-electron-app/automation-apps/microsoft-login-n8n-demo/modules
+COPY tms-electron-app/automation-apps/microsoft-login-n8n-demo/shared \
+     ./tms-electron-app/automation-apps/microsoft-login-n8n-demo/shared
+COPY deploy/n8n-ticket-owner/custom-nodes \
+     /opt/n8n-custom-nodes
+
+RUN mkdir -p /home/node/.n8n /data/executor \
+    && chown -R node:node /home/node /data /opt/tos /opt/n8n-custom-nodes
+
+USER node
+
+ENV HOME=/home/node \
+    N8N_CUSTOM_EXTENSIONS=/opt/n8n-custom-nodes/n8n-nodes-tos-ticket-owner \
+    TOS_TICKET_EXECUTOR_ROOT=/opt/tos/tms-electron-app/automation-apps/microsoft-login-n8n-demo \
+    TOS_TICKET_EXECUTOR_DATA_DIR=/data/executor \
+    TOS_INTERNAL_EXECUTOR_PORT=3102
+
+EXPOSE 5678
+
+ENTRYPOINT ["tini", "--"]
+CMD ["n8n", "start"]

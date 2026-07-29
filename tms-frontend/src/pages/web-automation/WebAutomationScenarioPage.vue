@@ -20,7 +20,6 @@
       <!-- ═══ HERO HEADER ═══ -->
       <header class="sa-hd">
         <div class="sa-hd__left">
-          <button class="sa-back-btn" @click="goBack"><AppIcon name="arrow-left" /></button>
           <div class="sa-hd__icon"><AppIcon :name="heroIcon" /></div>
           <div class="sa-hd__text">
             <h1>{{ text(entry.title) }}</h1>
@@ -102,6 +101,12 @@
                   <AppIcon name="sparkles" />{{ text('补全结果表') }}
                 </button>
               </div>
+              <TicketOwnerSchedulePanel
+                v-if="isTicketOwnerStatisticsScenario"
+                :selected-account-key="selectedCredentialKey"
+                :selected-account-username="microsoftUsername"
+                :saved-accounts="credentialAccountOptions"
+              />
             </div>
 
             <!-- Credentials -->
@@ -134,6 +139,7 @@
                 :extra-action-disabled="templateLoading || !primaryTemplate"
                 :extra-action-loading="templateLoading"
                 @state="handleCredentialState"
+                @options="handleCredentialOptions"
                 @notice="handleCredentialNotice"
                 @extra-action="downloadPrimaryTemplate"
               />
@@ -371,51 +377,6 @@
             @retry-failed="retryFailedBatch"
           />
 
-          <!-- Steps -->
-          <div class="sa-dock-card sa-dock-card--flex">
-            <div class="sa-dock__hd">
-              <AppIcon name="workflow" class="sa-dock__hd-icon" />
-              <span>{{ text('操作流程') }}</span>
-            </div>
-            <div class="sa-dock__bd sa-steps">
-              <template v-if="isShippingScenario">
-                <div v-for="(s, i) in shippingSteps" :key="i" class="sa-step">
-                  <b class="sa-step__n">{{ i + 1 }}</b>
-                  <div class="sa-step__text">
-                    <em>{{ text(s.title) }}</em>
-                    <small>{{ text(s.desc) }}</small>
-                  </div>
-                </div>
-              </template>
-              <template v-else-if="isInfornexusAutoAddScenario">
-                <div v-for="(s, i) in infornexusAutoAddSteps" :key="i" class="sa-step">
-                  <b class="sa-step__n">{{ i + 1 }}</b>
-                  <div class="sa-step__text">
-                    <em>{{ text(s.title) }}</em>
-                    <small>{{ text(s.desc) }}</small>
-                  </div>
-                </div>
-              </template>
-              <template v-else-if="isTicketOwnerStatisticsScenario">
-                <div v-for="(s, i) in ticketOwnerStatisticsSteps" :key="i" class="sa-step">
-                  <b class="sa-step__n">{{ i + 1 }}</b>
-                  <div class="sa-step__text">
-                    <em>{{ text(s.title) }}</em>
-                    <small>{{ text(s.desc) }}</small>
-                  </div>
-                </div>
-              </template>
-              <template v-else>
-                <div v-for="(s, i) in defaultSteps" :key="i" class="sa-step">
-                  <b class="sa-step__n">{{ i + 1 }}</b>
-                  <div class="sa-step__text">
-                    <em>{{ text(s.title) }}</em>
-                    <small>{{ text(s.desc) }}</small>
-                  </div>
-                </div>
-              </template>
-            </div>
-          </div>
         </aside>
       </div>
     </template>
@@ -455,9 +416,10 @@ import BrowserVisibilitySwitch from '../../shared/ui/BrowserVisibilitySwitch.vue
 import AutomationAccountProfileManager from './components/AutomationAccountProfileManager.vue'
 import AutomationStartupProgress from './components/AutomationStartupProgress.vue'
 import AutomationRunHistoryPanel from './components/AutomationRunHistoryPanel.vue'
+import TicketOwnerSchedulePanel from './components/TicketOwnerSchedulePanel.vue'
 import { downloadUrlAsFile } from '../../shared/api/backendClient'
 import { showAppAlert } from '../../shared/ui/appAlert'
-import type { AutomationAppInfo } from '../../types/electronApi'; import type { AutomationRunFileInput, AutomationRunFileRecord, AutomationRunRecord, AutomationTemplate, ExecutorCredentials, LocalExecutorHealth } from './webAutomationApi'
+import type { AutomationAppInfo } from '../../types/electronApi'; import type { AutomationRunFileInput, AutomationRunFileRecord, AutomationRunRecord, AutomationTemplate, ExecutorCredentialOption, ExecutorCredentials, LocalExecutorHealth } from './webAutomationApi'
 import { buildAutomationRunFileDownloadUrl, createAutomationRunRecord, downloadAutomationTemplate, fetchAutomationTemplates, fetchExecutorCredentials, openAutomationHelperDownload, fetchAutomationApps, finishAutomationRunRecord, getAutomationExecutorStatusMessage, getAutomationHelperUpdateMessage, hasElectronAutomationSupport, launchAutomationConsole, primeLocalAutomationLauncherBoot, probeLocalAutomationLauncherHealthPayload, probeLocalExecutorHealth, recordWebAutomationEvent, stopAutomationConsole } from './webAutomationApi'
 import { attachAutomationBrowserContext } from './automationBrowserContext'
 import { formatAutomationExecutorMessage, shouldShowAutomationErrorDialog, showAutomationErrorDialog } from './webAutomationErrors'
@@ -489,6 +451,7 @@ const selectedFile = ref<File | null>(null); const ticketReleaseFiles = ref<File
 const shippingUsername = ref(DSU); const shippingPassword = ref(DSP)
 const microsoftUsername = ref(DMU); const microsoftPassword = ref(DMP)
 const selectedCredentialKey = ref('default')
+const credentialAccountOptions = ref<ExecutorCredentialOption[]>([])
 const credentialProfileRef = ref<CredentialProfileRef | null>(null)
 const showBrowserView = ref(true)
 const showBrowserProgressOverlay = ref(loadBooleanPreference(BROWSER_PROGRESS_OVERLAY_STORAGE_KEY, true))
@@ -508,11 +471,6 @@ let activeRunStateTimer: number | null = null
 type SAL = { resultExcelUrl: string; resultJsonUrl?: string; failedPoExcelUrl?: string; failedPoJsonUrl?: string; failedRowCount: number; resultFileName?: string; failedFileName?: string }
 const shippingArtifactLinks = ref<SAL | null>(null)
 const autoDownloadedArtifactKey = ref('')
-
-const shippingSteps = [{ title: '输入账号密码', desc: '使用 Infor Nexus 登录账号密码。' },{ title: '启动本地执行器', desc: '网页端和 EXE 同套启动器。' },{ title: '打开 Shipment Scan', desc: '进入 Applications > Print-Scan-Ship > Shipment Scan。' },{ title: '上传 Excel 执行', desc: '上传万代 PO No Excel 执行批量录入。' }]
-const infornexusAutoAddSteps = [{ title: '上传 Excel 文件', desc: '读取第二列 10 位 ID。' },{ title: '启动执行器', desc: '启动可见浏览器登录 Infor Nexus。' },{ title: '自动搜索添加', desc: '按 Excel 顺序逐个搜索、勾选并添加。' },{ title: '查看结果', desc: '完成数量和失败明细在下方返回。' }]
-const ticketOwnerStatisticsSteps = [{ title: '启动执行器', desc: '使用可见浏览器登录 Microsoft / SAP BTP。' },{ title: '打开 Task Center', desc: '筛选除 Initiate Cancellation Request 外的 Task Type。' },{ title: '采集 A/B/C/D', desc: 'Claim 后 Open in App，按四类规则提取字段。' },{ title: '下载 Excel', desc: '生成 Ticket ownership.xlsx。' }]
-const defaultSteps = [{ title: '上传 Excel 文件', desc: '选择 .xlsx 或 .xls 文件。' },{ title: '本地直连执行', desc: 'Excel 直发本机执行器。' },{ title: '查看结果', desc: '在下方状态区查看执行结果。' }]
 
 const entry = computed(() => getWebAutomationEntry(String(route.params.scenarioId || '')))
 const isShippingScenario = computed(() => entry.value?.id === 'shipping-automation')
@@ -619,7 +577,10 @@ async function initializeScenario(): Promise<void> {
   if (isShippingScenario.value) { shippingUsername.value = shippingUsername.value || DSU; shippingPassword.value = shippingPassword.value || DSP; statusLabel.value = '待命'; statusText.value = '等待上传万代 Excel 并执行 Shipping。' }
   else if (isInfornexusAutoAddScenario.value) { shippingUsername.value = shippingUsername.value || DSU; shippingPassword.value = shippingPassword.value || DSP; statusLabel.value = '待命'; statusText.value = '等待上传 Excel 并执行 Infornexus 自动搜索添加。' }
   else if (isMicrosoftScenario.value) { microsoftUsername.value = microsoftUsername.value || DMU; microsoftPassword.value = microsoftPassword.value || DMP; statusLabel.value = '待命'; statusText.value = isTicketOwnerStatisticsScenario.value ? '等待启动浏览器采集并生成 Ticket ownership Excel。' : '等待上传 Excel 并执行。' }
-  await refreshAutomationTemplates(); await refreshExecutorCredentials(); await refreshExecutorState(true)
+  if (isTicketOwnerStatisticsScenario.value) automationTemplates.value = []
+  else await refreshAutomationTemplates()
+  await refreshExecutorCredentials()
+  await refreshExecutorState(true)
   if (electronSupported && entry.value && activeApp.value?.available && !executorHealth.value?.ok && !isExecutorBusy()) await startActiveApp(true)
 }
 async function refreshExecutorState(silent: boolean): Promise<void> {
@@ -1479,6 +1440,9 @@ function updateShippingArtifactLinks(p: Record<string, any> | null): void {
     resultFileName: String(p?.artifacts?.resultFileName || ''),
     failedFileName: String(p?.artifacts?.failedRowsFileName || ''),
   }
+}
+function handleCredentialOptions(options: ExecutorCredentialOption[]): void {
+  credentialAccountOptions.value = options.map((option) => ({ ...option }))
 }
 function readCompletedRunResultExcelUrl(run: Record<string, any>): string {
   return readCompletedRunArtifactUrl(run, 'resultExcelUrl')

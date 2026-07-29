@@ -20,7 +20,6 @@
       <!-- ═══ HERO HEADER ═══ -->
       <header class="iaa-hd">
         <div class="iaa-hd__left">
-          <button class="iaa-back-btn" @click="goBack"><AppIcon name="arrow-left" /></button>
           <div class="iaa-hd__icon"><AppIcon name="globe-search" /></div>
           <div class="iaa-hd__text">
             <h1>{{ text(entry.title) }}</h1>
@@ -173,23 +172,6 @@
 
           <AutomationRunHistoryPanel :automation-id="entry.id" :refresh-signal="lastRawResponse" />
 
-          <!-- Steps -->
-          <div class="iaa-dock-card iaa-dock-card--flex">
-            <div class="iaa-dock__hd">
-              <AppIcon name="workflow" class="iaa-dock__hd-icon" />
-              <span>{{ text('操作流程') }}</span>
-            </div>
-            <div class="iaa-dock__bd iaa-steps">
-              <div v-for="(s, i) in steps" :key="i" class="iaa-step">
-                <b class="iaa-step__n">{{ i + 1 }}</b>
-                <div class="iaa-step__text">
-                  <em>{{ text(s.title) }}</em>
-                  <small>{{ text(s.desc) }}</small>
-                </div>
-              </div>
-            </div>
-          </div>
-
           <!-- Raw Response -->
           <details v-if="lastRawResponse" class="iaa-dock-card">
             <summary class="iaa-dock__hd iaa-dock__hd--summary">
@@ -296,13 +278,6 @@ const showBrowserView = ref(true)
 const statusText = ref(''); const statusLabel = ref('待命')
 const lastResult = ref<{ ok: boolean; message?: string } | null>(null); const lastRawResponse = ref('')
 let activeRunStateTimer: number | null = null
-
-const steps = [
-  { title: '上传 Excel 文件', desc: '读取第二列 10 位 ID。' },
-  { title: '启动执行器', desc: '启动可见浏览器登录 Infor Nexus。' },
-  { title: '自动搜索添加', desc: '按 Excel 顺序逐个搜索、勾选并添加。' },
-  { title: '查看结果', desc: '完成数量和失败明细在下方返回。' },
-]
 
 const healthRaw = computed(() => executorHealth.value ? JSON.stringify(executorHealth.value, null, 2) : '{}')
 const executorStatusLabel = computed(() => {
