@@ -8,7 +8,7 @@ class TicketOwnerScheduled {
     this.description = {
       displayName: "TOS Ticket ownership Playwright",
       name: "ticketOwnerScheduled",
-      icon: "fa:ticket",
+      icon: "fa:play",
       group: ["transform"],
       version: 1,
       subtitle: "={{ $parameter.jobId }}",

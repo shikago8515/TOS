@@ -46,7 +46,7 @@ test("workflow timeout leaves room for executor startup, archive, and cleanup", 
 
   const nodeTypes = new Set(workflow.nodes.map((node) => node.type));
   assert.ok(nodeTypes.has("n8n-nodes-base.scheduleTrigger"));
-  assert.ok(nodeTypes.has("n8n-nodes-base.executeWorkflowTrigger"));
+  assert.ok(nodeTypes.has("n8n-nodes-base.manualTrigger"));
   assert.equal(
     workflow.connections["手动执行入口"].main[0][0].node,
     "领取任务并执行 Playwright"
