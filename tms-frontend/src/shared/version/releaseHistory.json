@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "automation-helper-v1.0.0-beta.4.4-ticket-owner-desktop-restore",
+    "version": "1.0.0-beta.4.4",
+    "releaseDate": "2026-07-29",
+    "category": "fixed",
+    "pageName": "本机自动化助手",
+    "pagePath": "/web-automation/scenarios/ticket-owner-statistics",
+    "title": "恢复本机 Ticket 归属自动化原有页面就绪逻辑",
+    "description": "完整小助手恢复 Ticket 归属自动化在本机可见浏览器中的原有 Task Center 页面判断与筛选流程，移除此前为服务器 n8n 无界面环境加入的共用逻辑改动。服务器定时采集所需的额外等待与空外壳识别仅保留在 n8n Docker 构建补丁中，不再影响本机小助手。"
+  },
+  {
     "recordKey": "automation-helper-v1.0.0-beta.4.3-full-automation-bundle",
     "version": "1.0.0-beta.4.3",
     "releaseDate": "2026-07-29",
