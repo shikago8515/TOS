@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "automation-helper-v1.0.0-beta.4.3-full-automation-bundle",
+    "version": "1.0.0-beta.4.3",
+    "releaseDate": "2026-07-29",
+    "category": "improved",
+    "pageName": "本机自动化助手",
+    "pagePath": "/settings",
+    "title": "发布包含全部最新自动化逻辑的完整小助手",
+    "description": "完整安装包从已与远程 Git 对齐的主开发目录构建，内嵌启动器、模块注册表和全部自动化应用源码。内置模块版本不低于两台服务器现有热更新版本，并包含样品自动化隔离、验货报告自动下载、TC INV、XO TC INV 与 Ticket Owner 等当前最新逻辑；离线安装时直接使用安装包内嵌 payload，不依赖二次下载。"
+  },
+  {
     "recordKey": "automation-helper-v1.0.0-beta.4.2-executor-app-isolation",
     "version": "1.0.0-beta.4.2",
     "releaseDate": "2026-07-29",
