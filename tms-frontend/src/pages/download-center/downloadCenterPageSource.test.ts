@@ -53,4 +53,11 @@ describe('DownloadCenterPage source', () => {
     expect(source).toContain('全选当前页')
     expect(source).toContain('批量下载')
   })
+  it('uses the TOS teal palette only for the view bar and search actions', () => {
+    expect(source).toContain('--dc-toolbar-accent: #0d9488')
+    expect(source).toContain('.dc-view-tabs button.active')
+    expect(source).toContain('.dc-batchbar__download')
+    expect(source).toContain('.dc-filter-actions .dc-button--primary')
+    expect(source).toContain('--dc-accent: #ff5a12')
+  })
 })
