@@ -326,31 +326,6 @@
         </div>
 
         <div class="history-layout">
-          <aside class="history-side">
-            <section class="panel history-summary">
-              <header class="builder-card__header">
-                <span><AppIcon name="bar-chart" /></span>
-                <div>
-                  <h3>本页概览</h3>
-                  <p>最近 {{ jobs.length }} 次定时执行</p>
-                </div>
-              </header>
-              <div class="history-summary__body">
-                <div><span>成功完成</span><strong>{{ successfulJobCount }}</strong></div>
-                <div><span>部分完成</span><strong>{{ partialJobCount }}</strong></div>
-                <div><span>执行失败</span><strong class="danger-text">{{ failedJobCount }}</strong></div>
-              </div>
-            </section>
-
-            <section class="panel history-help">
-              <AppIcon name="info" />
-              <div>
-                <strong>结果文件在哪里？</strong>
-                <p>任务完成后，可直接在右侧记录中下载 Excel 或 JSON。</p>
-              </div>
-            </section>
-          </aside>
-
           <section class="panel result-panel">
             <header class="panel__header">
               <div>
@@ -404,41 +379,59 @@
             </div>
           </section>
 
-          <aside class="panel latest-card">
-            <header class="builder-card__header">
-              <span><AppIcon name="files" /></span>
-              <div>
-                <h3>最近一次结果</h3>
-                <p>快速查看最新执行情况</p>
+          <aside class="history-side">
+            <section class="panel history-summary">
+              <header class="builder-card__header">
+                <span><AppIcon name="bar-chart" /></span>
+                <div>
+                  <h3>本页概览</h3>
+                  <p>最近 {{ jobs.length }} 次定时执行</p>
+                </div>
+              </header>
+              <div class="history-summary__body">
+                <div><span>成功完成</span><strong>{{ successfulJobCount }}</strong></div>
+                <div><span>部分完成</span><strong>{{ partialJobCount }}</strong></div>
+                <div><span>执行失败</span><strong class="danger-text">{{ failedJobCount }}</strong></div>
               </div>
-            </header>
-            <div v-if="latestJob" class="latest-card__body">
-              <span class="status-badge" :class="`status-badge--${statusKey(latestJob.status)}`">
-                {{ statusLabel(latestJob.status) }}
-              </span>
-              <strong>{{ latestJob.scheduleName || 'Ticket 归属定时任务' }}</strong>
-              <small>{{ formatDate(latestJob.scheduledForBeijing || latestJob.scheduledFor) }}</small>
-              <dl>
-                <div><dt>导出明细</dt><dd>{{ numberValue(latestJob.resultSummary?.rowCount) }}</dd></div>
-                <div><dt>未完成</dt><dd>{{ numberValue(latestJob.resultSummary?.failedTicketCount) }}</dd></div>
-              </dl>
-              <div class="file-actions file-actions--column">
-                <button
-                  v-for="file in visibleFiles(latestJob.files)"
-                  :key="file.id"
-                  type="button"
-                  @click="downloadFile(file)"
-                >
-                  <AppIcon name="download" />
-                  {{ fileActionLabel(file) }}
-                </button>
-                <span v-if="!visibleFiles(latestJob.files).length">暂无结果文件</span>
+            </section>
+
+            <section class="panel latest-card">
+              <header class="builder-card__header">
+                <span><AppIcon name="files" /></span>
+                <div>
+                  <h3>最近一次结果</h3>
+                  <p>快速查看最新执行情况</p>
+                </div>
+              </header>
+              <div v-if="latestJob" class="latest-card__body">
+                <span class="status-badge" :class="`status-badge--${statusKey(latestJob.status)}`">
+                  {{ statusLabel(latestJob.status) }}
+                </span>
+                <strong>{{ latestJob.scheduleName || 'Ticket 归属定时任务' }}</strong>
+                <small>{{ formatDate(latestJob.scheduledForBeijing || latestJob.scheduledFor) }}</small>
+                <dl>
+                  <div><dt>导出明细</dt><dd>{{ numberValue(latestJob.resultSummary?.rowCount) }}</dd></div>
+                  <div><dt>未完成</dt><dd>{{ numberValue(latestJob.resultSummary?.failedTicketCount) }}</dd></div>
+                </dl>
+                <div class="file-actions file-actions--column">
+                  <button
+                    v-for="file in visibleFiles(latestJob.files)"
+                    :key="file.id"
+                    type="button"
+                    @click="downloadFile(file)"
+                  >
+                    <AppIcon name="download" />
+                    {{ fileActionLabel(file) }}
+                  </button>
+                  <span v-if="!visibleFiles(latestJob.files).length">暂无结果文件</span>
+                </div>
               </div>
-            </div>
-            <div v-else class="empty-state empty-state--latest">
-              <AppIcon name="files" />
-              <span>暂无结果</span>
-            </div>
+              <div v-else class="empty-state empty-state--latest">
+                <AppIcon name="files" />
+                <span>暂无结果</span>
+              </div>
+            </section>
+
           </aside>
         </div>
       </template>
@@ -1323,11 +1316,27 @@ function defaultForm(): ScheduleForm {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+  align-items: start;
+}
+
+.inline-fields > .field {
+  display: grid;
+  grid-template-rows: 18px 40px;
+  gap: 6px;
+  align-content: start;
+}
+
+.inline-fields > .field > span {
+  align-items: center;
+  margin-bottom: 0;
+  line-height: 18px;
 }
 
 .input-with-unit {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
+  height: 40px;
+  box-sizing: border-box;
   overflow: hidden;
   border: 1px solid #d8dee8;
   border-radius: 8px;
@@ -1622,14 +1631,15 @@ function defaultForm(): ScheduleForm {
 
 .history-layout {
   display: grid;
-  grid-template-columns: minmax(200px, 0.72fr) minmax(460px, 2fr) minmax(230px, 0.85fr);
-  gap: 16px;
-  align-items: start;
+  grid-template-columns: minmax(430px, 1.28fr) minmax(300px, 0.72fr);
+  gap: 14px;
+  align-items: stretch;
 }
 
 .history-side {
   display: grid;
   gap: 14px;
+  align-content: start;
 }
 
 .history-summary__body {
@@ -1659,32 +1669,6 @@ function defaultForm(): ScheduleForm {
 
 .danger-text {
   color: #d3545b !important;
-}
-
-.history-help {
-  display: flex;
-  gap: 9px;
-  align-items: flex-start;
-  padding: 13px;
-  color: #68778b;
-}
-
-.history-help > :deep(svg) {
-  flex: 0 0 auto;
-  margin-top: 2px;
-  color: #0ea5e9;
-}
-
-.history-help strong {
-  display: block;
-  font-size: 11px;
-}
-
-.history-help p {
-  margin: 4px 0 0;
-  color: #94a0b0;
-  font-size: 10px;
-  line-height: 1.55;
 }
 
 .history-list {
@@ -2216,19 +2200,49 @@ function defaultForm(): ScheduleForm {
   width: 100%;
 }
 
-.scheduler-time-picker.el-date-editor {
+.inline-fields .scheduler-select,
+.inline-fields .scheduler-time-picker,
+.inline-fields .scheduler-number {
+  height: 40px;
+  align-self: start;
+}
+
+:global(.scheduler-dialog .scheduler-time-picker.el-date-editor) {
+  --el-input-height: 40px;
   width: 100%;
+  height: 40px !important;
 }
 
 .scheduler-select :deep(.el-select__wrapper),
 .scheduler-input :deep(.el-input__wrapper),
 .scheduler-time-picker :deep(.el-input__wrapper),
 .scheduler-number :deep(.el-input__wrapper) {
+  height: 40px;
+  box-sizing: border-box;
   min-height: 40px;
   border-radius: 9px;
   background: #fff;
   box-shadow: 0 0 0 1px #d8dee8 inset;
   transition: box-shadow 0.16s ease;
+}
+
+:global(.scheduler-dialog .inline-fields .scheduler-select .el-select__wrapper),
+:global(.scheduler-dialog .inline-fields .scheduler-time-picker .el-input__wrapper) {
+  height: 40px !important;
+  min-height: 40px !important;
+  max-height: 40px;
+  box-sizing: border-box;
+  align-items: center;
+  padding-block: 0;
+}
+
+:global(.scheduler-dialog .inline-fields .scheduler-select .el-select__selection),
+:global(.scheduler-dialog .inline-fields .scheduler-time-picker .el-input__prefix),
+:global(.scheduler-dialog .inline-fields .scheduler-time-picker .el-input__prefix-inner),
+:global(.scheduler-dialog .inline-fields .scheduler-time-picker .el-input__suffix),
+:global(.scheduler-dialog .inline-fields .scheduler-time-picker .el-input__suffix-inner) {
+  height: 100%;
+  align-items: center;
 }
 
 .scheduler-select :deep(.el-select__wrapper:hover),
@@ -2547,7 +2561,15 @@ function defaultForm(): ScheduleForm {
 }
 
 .result-panel {
+  display: flex;
+  height: 100%;
   min-height: 190px;
+  flex-direction: column;
+}
+
+.result-panel > .empty-state--history,
+.result-panel > .history-list {
+  flex: 1 1 auto;
 }
 
 .result-table-wrap {
@@ -2685,14 +2707,6 @@ function defaultForm(): ScheduleForm {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .history-layout {
-    grid-template-columns: minmax(190px, 0.7fr) minmax(430px, 1.5fr);
-  }
-
-  .latest-card {
-    grid-column: 1 / -1;
-  }
-
   .workspace-grid {
     grid-template-columns: 1fr;
   }
@@ -2706,10 +2720,6 @@ function defaultForm(): ScheduleForm {
 
   .schedule-builder__right {
     grid-template-columns: 1fr;
-  }
-
-  .latest-card {
-    grid-column: auto;
   }
 
   .setup-steps {

@@ -22,9 +22,6 @@
     <template v-else>
       <header class="pad-head">
         <div class="pad-head__left">
-          <button class="pad-back" type="button" @click="goBack">
-            <AppIcon name="arrow-left" />
-          </button>
           <div class="pad-head__icon">
             <AppIcon name="download-cloud" />
           </div>
@@ -228,22 +225,6 @@
             <span>{{ text('失败明细') }}</span>
             <b>{{ failureDetails.length }}</b>
           </button>
-
-          <section class="pad-dock-card pad-dock-card--grow">
-            <div class="pad-dock-card__head">
-              <AppIcon name="workflow" />
-              <span>{{ text('操作流程') }}</span>
-            </div>
-            <div class="pad-steps">
-              <div v-for="(step, index) in steps" :key="step.title" class="pad-step">
-                <b>{{ index + 1 }}</b>
-                <div>
-                  <strong>{{ text(step.title) }}</strong>
-                  <small>{{ text(step.desc) }}</small>
-                </div>
-              </div>
-            </div>
-          </section>
 
           <details v-if="lastRawResponse" class="pad-dock-card">
             <summary class="pad-dock-card__head pad-dock-card__head--summary">
@@ -465,13 +446,6 @@ const failureDetails = ref<InvoiceFailureDetail[]>([])
 const resultFileLinks = ref<ResultFileLinks>({})
 const lastShownResultDialogRunKey = ref('')
 let progressTimer: number | null = null
-
-const steps = [
-  { title: '上传 Excel 文件', desc: '读取 INVOICE NUMBER 和 STATUS 列生成下载清单。' },
-  { title: '选择保存目录', desc: '文件会直接保存到用户电脑指定目录。' },
-  { title: '请求下载优先', desc: '本机执行器优先使用登录态发起下载请求。' },
-  { title: '查看下载结果', desc: '完成数量、失败 Invoice 和保存路径会返回页面。' },
-]
 
 const healthRaw = computed(() => executorHealth.value ? JSON.stringify(executorHealth.value, null, 2) : '{}')
 const executorRunUrl = computed(() => {

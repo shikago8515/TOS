@@ -22,9 +22,6 @@
     <template v-else>
       <header class="pad-head">
         <div class="pad-head__left">
-          <button class="pad-back" type="button" @click="goBack">
-            <AppIcon name="arrow-left" />
-          </button>
           <div class="pad-head__icon">
             <AppIcon name="workflow" />
           </div>
@@ -244,22 +241,6 @@
             @notice="handleBatchFileNotice"
           />
 
-          <section class="pad-dock-card pad-dock-card--grow">
-            <div class="pad-dock-card__head">
-              <AppIcon name="workflow" />
-              <span>{{ text('操作流程') }}</span>
-            </div>
-            <div class="pad-steps">
-              <div v-for="(step, index) in steps" :key="step.title" class="pad-step">
-                <b>{{ index + 1 }}</b>
-                <div>
-                  <strong>{{ text(step.title) }}</strong>
-                  <small>{{ text(step.desc) }}</small>
-                </div>
-              </div>
-            </div>
-          </section>
-
           <details v-if="lastRawResponse" class="pad-dock-card">
             <summary class="pad-dock-card__head pad-dock-card__head--summary">
               <AppIcon name="code" />
@@ -416,13 +397,6 @@ const batchHistoryLoading = ref(false)
 let progressTimer: number | null = null
 let reconcilingRunRecord = false
 let lastBatchProgressRefreshAt = 0
-
-const steps = [
-  { title: '上传 Excel 文件', desc: '读取 PO NUMBER 和 inv number，按单号组织待处理清单。' },
-  { title: '进入 Dispatches', desc: '登录主页后选择 Dispatches，并按 PO 逐个搜索。' },
-  { title: 'Preview 与审批', desc: '找到单据后不修改内容，直接进入 Preview，点击 Validate 和 Approve。' },
-  { title: '下载结果 Excel', desc: '记录每个单号是否点击 Validate、Approve；未搜到的状态保持空白。' },
-]
 
 const healthRaw = computed(() => executorHealth.value ? JSON.stringify(executorHealth.value, null, 2) : '{}')
 const executorRunUrl = computed(() => {

@@ -21,7 +21,6 @@
       <!-- ═══ HERO HEADER ═══ -->
       <header class="s2-hd">
         <div class="s2-hd__left">
-          <button class="s2-back-btn" @click="goBack"><AppIcon name="arrow-left" /></button>
           <div class="s2-hd__icon"><AppIcon name="package" /></div>
           <div class="s2-hd__text">
             <h1>{{ text(entry.title) }}</h1>

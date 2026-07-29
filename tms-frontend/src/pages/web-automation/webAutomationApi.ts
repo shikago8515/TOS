@@ -389,7 +389,15 @@ export interface PackingListBatchRecord {
     fileSize?: number
     sha256?: string
     downloadPath?: string
+    sourceType?: string
+    sourceMode?: string
+    manualPoNumbers?: string[]
+    reportDateFrom?: string
+    reportDateTo?: string
   }
+  sourceMode?: string
+  reportDateFrom?: string
+  reportDateTo?: string
   totalCount: number
   completedCount: number
   failedCount: number

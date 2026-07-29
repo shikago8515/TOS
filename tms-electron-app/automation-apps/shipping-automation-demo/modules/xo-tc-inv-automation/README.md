@@ -25,6 +25,13 @@
 8. 返回 Invoices 处理下一票；单票失败会记录失败信息并继续批次。
 9. 输出 JSON、结果 Excel、Preview PDF 和必要的页面截图。
 
+## 可靠性策略
+
+- Invoice 默认最多使用 3 个并发工作位；Adjustment Reason Catalog 仍强制串行，避免旧式命名窗口跨工作位复用。
+- Reason 回写后必须确认 `Adjustment Reason` 弹窗已经关闭；弹窗残留时停止后续点击并进入单票重试，避免操作错页。
+- Preview PDF 下载成功后最长等待 12 秒读取 Approve，减少页面状态更新较慢造成的结果误判。
+- 浏览器内进度浮窗只展示状态，不接收鼠标事件，不会遮挡 Infor Nexus 页面控件。
+
 ## 结果 Excel
 
 - Sheet 固定为 `结果`，冻结首行并按全部目标 Invoice 输出。

@@ -20,7 +20,6 @@
       <!-- ═══ HERO HEADER ═══ -->
       <header class="sa-hd">
         <div class="sa-hd__left">
-          <button class="sa-back-btn" @click="goBack"><AppIcon name="arrow-left" /></button>
           <div class="sa-hd__icon"><AppIcon :name="heroIcon" /></div>
           <div class="sa-hd__text">
             <h1>{{ text(entry.title) }}</h1>
@@ -378,51 +377,6 @@
             @retry-failed="retryFailedBatch"
           />
 
-          <!-- Steps -->
-          <div class="sa-dock-card sa-dock-card--flex">
-            <div class="sa-dock__hd">
-              <AppIcon name="workflow" class="sa-dock__hd-icon" />
-              <span>{{ text('操作流程') }}</span>
-            </div>
-            <div class="sa-dock__bd sa-steps">
-              <template v-if="isShippingScenario">
-                <div v-for="(s, i) in shippingSteps" :key="i" class="sa-step">
-                  <b class="sa-step__n">{{ i + 1 }}</b>
-                  <div class="sa-step__text">
-                    <em>{{ text(s.title) }}</em>
-                    <small>{{ text(s.desc) }}</small>
-                  </div>
-                </div>
-              </template>
-              <template v-else-if="isInfornexusAutoAddScenario">
-                <div v-for="(s, i) in infornexusAutoAddSteps" :key="i" class="sa-step">
-                  <b class="sa-step__n">{{ i + 1 }}</b>
-                  <div class="sa-step__text">
-                    <em>{{ text(s.title) }}</em>
-                    <small>{{ text(s.desc) }}</small>
-                  </div>
-                </div>
-              </template>
-              <template v-else-if="isTicketOwnerStatisticsScenario">
-                <div v-for="(s, i) in ticketOwnerStatisticsSteps" :key="i" class="sa-step">
-                  <b class="sa-step__n">{{ i + 1 }}</b>
-                  <div class="sa-step__text">
-                    <em>{{ text(s.title) }}</em>
-                    <small>{{ text(s.desc) }}</small>
-                  </div>
-                </div>
-              </template>
-              <template v-else>
-                <div v-for="(s, i) in defaultSteps" :key="i" class="sa-step">
-                  <b class="sa-step__n">{{ i + 1 }}</b>
-                  <div class="sa-step__text">
-                    <em>{{ text(s.title) }}</em>
-                    <small>{{ text(s.desc) }}</small>
-                  </div>
-                </div>
-              </template>
-            </div>
-          </div>
         </aside>
       </div>
     </template>

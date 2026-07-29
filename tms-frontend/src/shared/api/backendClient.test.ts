@@ -12,6 +12,7 @@ import {
   postFormData,
   readErrorMessage,
   readResponseMessage,
+  requestBackendBlob,
   requestBackendJson,
 } from './backendClient'
 
@@ -247,6 +248,29 @@ describe('backendClient', () => {
     expect(fetchMock).toHaveBeenCalledWith(
       'https://ai.tomwell.net:56130/tos/desktop-api/api/jane/process',
       expect.objectContaining({ method: 'GET' }),
+    )
+  })
+
+  it('pins blob downloads to the explicitly selected storage backend', async () => {
+    stubWindow()
+    const blob = new Blob(['source workbook'])
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      blob: vi.fn().mockResolvedValue(blob),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(
+      requestBackendBlob(
+        '/api/automation/inspection-report-auto-download/batches/irad-1/source/download',
+        'default',
+        'http://218.240.184.58/tos/desktop-api',
+      ),
+    ).resolves.toBe(blob)
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://218.240.184.58/tos/desktop-api/api/automation/inspection-report-auto-download/batches/irad-1/source/download',
+      { method: 'GET' },
     )
   })
 

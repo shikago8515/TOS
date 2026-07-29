@@ -1,0 +1,422 @@
+from __future__ import annotations
+
+import base64
+import unittest
+from datetime import datetime
+from unittest.mock import MagicMock, patch
+
+from api.inspection_report_storage_api import (
+    _normalize_manual_po_numbers,
+    _normalize_report_date,
+    _normalize_source_mode,
+    create_attempt,
+    router,
+)
+from modules.inspection_report_storage_module import (
+    AUTOMATION_ID,
+    BUCKET_KEY,
+    OBJECT_ROOT,
+    InspectionReportAttemptPayload,
+    InspectionReportCheckpointFilePayload,
+    InspectionReportCheckpointPayload,
+    batch_payload,
+    build_restart_checkpoint,
+    create_restart_attempt_and_reset_batch,
+    merge_checkpoint,
+    normalize_batch_status,
+    store_checkpoint_file,
+)
+
+
+class InspectionReportStorageContractTest(unittest.TestCase):
+    def test_uses_independent_module_and_storage_names(self) -> None:
+        self.assertEqual(AUTOMATION_ID, "inspection-report-auto-download")
+        self.assertEqual(BUCKET_KEY, "inspection_report_auto_download")
+        self.assertEqual(OBJECT_ROOT, "inspection-report-auto-download")
+
+    def test_exposes_complete_batch_lifecycle_routes(self) -> None:
+        paths = {route.path for route in router.routes}
+
+        self.assertIn("/automation/inspection-report-auto-download/batches", paths)
+        self.assertIn("/automation/inspection-report-auto-download/batches/latest", paths)
+        self.assertIn("/automation/inspection-report-auto-download/batches/{batch_id}", paths)
+        self.assertIn(
+            "/automation/inspection-report-auto-download/batches/{batch_id}/source/download",
+            paths,
+        )
+        self.assertIn(
+            "/automation/inspection-report-auto-download/batches/{batch_id}/attempts",
+            paths,
+        )
+        self.assertIn(
+            "/automation/inspection-report-auto-download/batches/{batch_id}/checkpoint",
+            paths,
+        )
+        self.assertIn(
+            "/automation/inspection-report-auto-download/batches/{batch_id}/interrupt",
+            paths,
+        )
+
+    def test_source_only_batch_is_not_resumable(self) -> None:
+        payload = batch_payload({
+            "batch_id": "irad-20260728090000-abcdef12",
+            "automation_id": AUTOMATION_ID,
+            "module_id": AUTOMATION_ID,
+            "status": "pending",
+            "total_count": 0,
+            "completed_count": 0,
+            "failed_count": 0,
+            "pending_count": 0,
+        })
+
+        self.assertIsNotNone(payload)
+        self.assertFalse(payload["resumable"])
+
+    def test_manual_po_source_is_split_and_deduplicated(self) -> None:
+        self.assertEqual(
+            _normalize_manual_po_numbers('["0902769037", "0902768928", "0902769037"]'),
+            ["0902769037", "0902768928"],
+        )
+        self.assertEqual(
+            _normalize_manual_po_numbers("0902769037, 0902768928；0902599923"),
+            ["0902769037", "0902768928", "0902599923"],
+        )
+
+    def test_report_date_source_metadata_is_exposed(self) -> None:
+        payload = batch_payload({
+            "batch_id": "irad-20260728090000-date0001",
+            "automation_id": AUTOMATION_ID,
+            "module_id": AUTOMATION_ID,
+            "status": "pending",
+            "source_file_json": (
+                '{"sourceMode":"report-date","sourceType":"report-date",'
+                '"reportDateFrom":"2026-07-24","reportDateTo":"2026-07-28"}'
+            ),
+            "total_count": 0,
+            "completed_count": 0,
+            "failed_count": 0,
+            "pending_count": 0,
+        })
+
+        self.assertEqual(payload["sourceMode"], "report-date")
+        self.assertEqual(payload["reportDateFrom"], "2026-07-24")
+        self.assertEqual(payload["reportDateTo"], "2026-07-28")
+
+    def test_report_date_input_normalization(self) -> None:
+        self.assertEqual(_normalize_source_mode("date"), "report-date")
+        self.assertEqual(_normalize_source_mode("manual-po-list"), "manual-po")
+        self.assertEqual(_normalize_report_date("2026-07-28", "开始日期"), "2026-07-28")
+
+    def test_failed_batch_with_completed_items_is_partial(self) -> None:
+        self.assertEqual(
+            normalize_batch_status(
+                "failed",
+                {"total": 3, "completed": 1, "failed": 1, "pending": 1},
+            ),
+            "partial",
+        )
+        self.assertEqual(
+            normalize_batch_status(
+                "failed",
+                {"total": 3, "completed": 0, "failed": 1, "pending": 2},
+            ),
+            "failed",
+        )
+
+    def test_checkpoint_pdf_uses_stable_idempotent_object_key(self) -> None:
+        content = b"%PDF-1.7\ninspection report"
+        payload = InspectionReportCheckpointPayload(
+            runId="run-1",
+            attemptId="attempt-1",
+            files=[],
+        )
+        file_payload = InspectionReportCheckpointFilePayload(
+            fileName="0902769037.pdf",
+            fileRole="inspection_report_pdf",
+            contentType="application/pdf",
+            contentBase64=base64.b64encode(content).decode("ascii"),
+            idempotencyKey="inspection-report-0902769037-QCR2607-1",
+        )
+        batch = {
+            "batch_id": "irad-1",
+            "run_id": "run-1",
+            "bucket": "tos-inspection-report-auto-download",
+            "object_prefix": "inspection-report-auto-download/2026-07-29/irad-1",
+        }
+        object_keys: list[str] = []
+
+        def fake_put_object_bytes(**kwargs):
+            object_keys.append(kwargs["object_key"])
+            return {"file_size": len(kwargs["content"]), "sha256": "a" * 64}
+
+        def fake_insert_automation_run_file(row):
+            return {**row, "id": 1}
+
+        with (
+            patch(
+                "modules.inspection_report_storage_module.put_object_bytes",
+                side_effect=fake_put_object_bytes,
+            ),
+            patch(
+                "modules.inspection_report_storage_module.insert_automation_run_file",
+                side_effect=fake_insert_automation_run_file,
+            ),
+        ):
+            first = store_checkpoint_file(batch, payload, file_payload)
+            second = store_checkpoint_file(batch, payload, file_payload)
+
+        self.assertEqual(object_keys[0], object_keys[1])
+        self.assertIn(
+            "/attempt-1/inspection_report_pdf/inspection-report-0902769037-QCR2607-1-",
+            object_keys[0],
+        )
+        self.assertEqual(first["object_key"], second["object_key"])
+
+    def test_pending_snapshot_does_not_erase_completed_item(self) -> None:
+        existing = {
+            "items": [
+                {"no": "0902769037", "status": "success", "message": "stored"},
+                {"no": "0902768928", "status": "failed", "message": "retry"},
+            ],
+            "groupResults": [],
+        }
+        payload = InspectionReportCheckpointPayload(
+            mode="continue",
+            status="interrupted",
+            checkpoint={
+                "items": [
+                    {"no": "0902769037", "status": "pending", "message": ""},
+                    {"no": "0902768928", "status": "pending", "message": ""},
+                ],
+            },
+        )
+
+        merged = merge_checkpoint(existing, payload, [])
+        by_number = {item["no"]: item for item in merged["items"]}
+
+        self.assertEqual(by_number["0902769037"]["status"], "success")
+        self.assertEqual(by_number["0902769037"]["message"], "stored")
+        self.assertEqual(by_number["0902768928"]["status"], "pending")
+
+    def test_pre_discovery_failure_does_not_shrink_date_batch(self) -> None:
+        existing = {
+            "status": "interrupted",
+            "totalCount": 15,
+            "completedCount": 2,
+            "failedCount": 0,
+            "pendingCount": 13,
+            "items": [
+                {"no": "PO-001", "status": "success"},
+                {"no": "PO-002", "status": "success"},
+            ],
+            "groupResults": [
+                {"no": "PO-001", "ok": True},
+                {"no": "PO-002", "ok": True},
+            ],
+        }
+        payload = InspectionReportCheckpointPayload(
+            mode="continue",
+            status="failed",
+            message="fetch failed",
+            checkpoint={
+                "totalCount": 2,
+                "completedCount": 2,
+                "failedCount": 0,
+                "pendingCount": 0,
+                "items": [
+                    {"no": "PO-001", "status": "success"},
+                    {"no": "PO-002", "status": "success"},
+                ],
+                "groupResults": [
+                    {"no": "PO-001", "ok": True},
+                    {"no": "PO-002", "ok": True},
+                ],
+                "result": {
+                    "ok": False,
+                    "message": "fetch failed",
+                    "totalInspectionReportCount": 2,
+                    "completedInspectionReportCount": 2,
+                },
+            },
+            result={
+                "ok": False,
+                "message": "fetch failed",
+                "totalInspectionReportCount": 2,
+                "completedInspectionReportCount": 2,
+            },
+        )
+
+        merged = merge_checkpoint(existing, payload, [])
+
+        self.assertEqual(merged["status"], "partial")
+        self.assertEqual(merged["totalCount"], 15)
+        self.assertEqual(merged["completedCount"], 2)
+        self.assertEqual(merged["failedCount"], 0)
+        self.assertEqual(merged["pendingCount"], 13)
+        self.assertEqual(len(merged["items"]), 2)
+        self.assertEqual(len(merged["groupResults"]), 2)
+
+    def test_restart_checkpoint_clears_business_completion_and_preserves_archives(self) -> None:
+        restarted_at = datetime(2026, 7, 29, 9, 30, 0)
+        checkpoint = build_restart_checkpoint(
+            {
+                "batch_id": "irad-restart",
+                "run_id": "run-001",
+                "total_count": 2,
+                "checkpoint_json": {
+                    "batchId": "irad-restart",
+                    "status": "partial",
+                    "completedCount": 1,
+                    "failedCount": 1,
+                    "pendingCount": 0,
+                    "items": [
+                        {
+                            "no": "PO-001",
+                            "status": "success",
+                            "poNumbers": ["PO-001"],
+                            "storedFiles": [{"downloadPath": "/api/files/1"}],
+                        },
+                        {
+                            "no": "PO-002",
+                            "status": "failed",
+                            "poNumbers": ["PO-002"],
+                            "message": "failed",
+                        },
+                    ],
+                    "groupResults": [{"no": "PO-001", "ok": True}],
+                    "result": {"ok": False},
+                    "storedFiles": [{"downloadPath": "/api/files/1"}],
+                },
+            },
+            attempt_id="attempt-restart",
+            restarted_at=restarted_at,
+        )
+
+        self.assertEqual(checkpoint["attemptId"], "attempt-restart")
+        self.assertEqual(checkpoint["mode"], "restart")
+        self.assertEqual(checkpoint["status"], "running")
+        self.assertEqual(checkpoint["completedCount"], 0)
+        self.assertEqual(checkpoint["failedCount"], 0)
+        self.assertEqual(checkpoint["pendingCount"], 2)
+        self.assertEqual(checkpoint["groupResults"], [])
+        self.assertNotIn("result", checkpoint)
+        self.assertEqual(
+            [(item["no"], item["status"]) for item in checkpoint["items"]],
+            [("PO-001", "pending"), ("PO-002", "pending")],
+        )
+        self.assertTrue(all("storedFiles" not in item for item in checkpoint["items"]))
+        self.assertEqual(checkpoint["storedFiles"], [{"downloadPath": "/api/files/1"}])
+        self.assertEqual(checkpoint["restartedAt"], restarted_at.isoformat())
+
+    @patch("modules.inspection_report_storage_module.get_automation_batch_attempt")
+    @patch("modules.inspection_report_storage_module.get_automation_batch")
+    @patch("modules.inspection_report_storage_module.mysql_connection")
+    @patch("modules.inspection_report_storage_module.ensure_schema")
+    def test_restart_attempt_and_batch_reset_share_one_transaction(
+        self,
+        ensure_schema_mock,
+        mysql_connection_mock,
+        get_batch_mock,
+        get_attempt_mock,
+    ) -> None:
+        connection = MagicMock()
+        cursor = MagicMock()
+        mysql_connection_mock.return_value.__enter__.return_value = connection
+        connection.cursor.return_value.__enter__.return_value = cursor
+        cursor.fetchone.return_value = {
+            "batch_id": "irad-restart",
+            "automation_id": AUTOMATION_ID,
+            "run_id": "run-001",
+            "total_count": 2,
+            "checkpoint_json": {
+                "items": [
+                    {"no": "PO-001", "status": "success"},
+                    {"no": "PO-002", "status": "failed"},
+                ],
+            },
+        }
+        get_batch_mock.return_value = {"batch_id": "irad-restart"}
+        get_attempt_mock.return_value = {"attempt_id": "attempt-restart"}
+
+        batch, attempt = create_restart_attempt_and_reset_batch(
+            "irad-restart",
+            attempt_id="attempt-restart",
+            run_id="run-001",
+            started_at=datetime(2026, 7, 29, 9, 30, 0),
+        )
+
+        ensure_schema_mock.assert_called_once_with()
+        mysql_connection_mock.assert_called_once_with()
+        self.assertEqual(cursor.execute.call_count, 4)
+        executed_sql = [" ".join(call.args[0].split()) for call in cursor.execute.call_args_list]
+        self.assertIn("FOR UPDATE", executed_sql[0])
+        self.assertIn("UPDATE tos_automation_batch_attempts", executed_sql[1])
+        self.assertIn("status = 'interrupted'", executed_sql[1])
+        self.assertIn("INSERT INTO tos_automation_batch_attempts", executed_sql[2])
+        self.assertIn("UPDATE tos_automation_batches", executed_sql[3])
+        connection.commit.assert_called_once_with()
+        connection.rollback.assert_not_called()
+        self.assertEqual(batch["batch_id"], "irad-restart")
+        self.assertEqual(attempt["attempt_id"], "attempt-restart")
+
+    @patch("api.inspection_report_storage_api.create_restart_attempt_and_reset_batch")
+    @patch("api.inspection_report_storage_api._require_batch")
+    def test_restart_attempt_reuses_batch_and_returns_reset_state(
+        self,
+        require_batch,
+        restart_attempt,
+    ) -> None:
+        require_batch.return_value = {
+            "batch_id": "irad-restart",
+            "automation_id": AUTOMATION_ID,
+        }
+        restart_attempt.return_value = (
+            {
+                "batch_id": "irad-restart",
+                "automation_id": AUTOMATION_ID,
+                "module_id": AUTOMATION_ID,
+                "run_id": "run-001",
+                "status": "running",
+                "total_count": 2,
+                "completed_count": 0,
+                "failed_count": 0,
+                "pending_count": 2,
+                "checkpoint_json": {
+                    "attemptId": "attempt-restart",
+                    "mode": "restart",
+                    "status": "running",
+                    "items": [
+                        {"no": "PO-001", "status": "pending"},
+                        {"no": "PO-002", "status": "pending"},
+                    ],
+                },
+            },
+            {
+                "attempt_id": "attempt-restart",
+                "batch_id": "irad-restart",
+                "run_id": "run-001",
+                "mode": "restart",
+                "status": "running",
+            },
+        )
+
+        result = create_attempt(
+            "irad-restart",
+            InspectionReportAttemptPayload(runId="run-001", mode="restart"),
+        )
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["batch"]["batchId"], "irad-restart")
+        self.assertEqual(result["batch"]["completedCount"], 0)
+        self.assertEqual(result["batch"]["pendingCount"], 2)
+        self.assertEqual(result["attempt"]["attemptId"], "attempt-restart")
+        self.assertEqual(result["attempt"]["mode"], "restart")
+        restart_attempt.assert_called_once()
+        call = restart_attempt.call_args
+        self.assertEqual(call.args[0], "irad-restart")
+        self.assertEqual(call.kwargs["run_id"], "run-001")
+        self.assertTrue(call.kwargs["attempt_id"].startswith("irad-attempt-"))
+
+
+if __name__ == "__main__":
+    unittest.main()

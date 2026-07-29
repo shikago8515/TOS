@@ -1621,7 +1621,12 @@ async function readSelectedOption(selectLocator) {
 
 async function openReasonCatalogAndSelectCode(page, adjustmentRow, reasonCode, config) {
   const { rowIndex } = adjustmentRow;
-  await closeReasonCatalogModalIfPresent(page, config);
+  if (await isReasonCatalogModalVisible(page)) {
+    const staleModalClosed = await closeReasonCatalogModalIfPresent(page, config);
+    if (!staleModalClosed) {
+      throw new Error("上一次 Adjustment Reason 弹窗仍然打开，无法安全选择新的费用原因。");
+    }
+  }
   const existingReason = await readAdjustmentReason(page, rowIndex);
   if (existingReason.code === reasonCode) {
     return;
@@ -1693,8 +1698,7 @@ async function openReasonCatalogAndSelectCode(page, adjustmentRow, reasonCode, c
       Math.min(popupWaitMs, 5000),
     );
     if (namedWindowSelection.clicked) {
-      await waitForAdjustmentReason(page, rowIndex, reasonCode, config);
-      await page.waitForTimeout(80).catch(() => {});
+      await finishInlineReasonSelection(page, rowIndex, reasonCode, config);
       return;
     }
 
@@ -1717,8 +1721,7 @@ async function openReasonCatalogAndSelectCode(page, adjustmentRow, reasonCode, c
         ),
       });
       await popup.waitForEvent("close", { timeout: 1200 }).catch(() => {});
-      await waitForAdjustmentReason(page, rowIndex, reasonCode, config);
-      await page.waitForTimeout(80).catch(() => {});
+      await finishInlineReasonSelection(page, rowIndex, reasonCode, config);
       return;
     } catch (error) {
       throw attachReasonLookupDiagnostics(error, lookupDescriptor, namedWindowSelection);
@@ -1991,7 +1994,10 @@ async function resolveAdjustmentReasonLookup(page, adjustmentRow, config) {
 async function finishInlineReasonSelection(page, rowIndex, reasonCode, config) {
   await waitForAdjustmentReason(page, rowIndex, reasonCode, config);
   if (await isReasonCatalogModalVisible(page)) {
-    await closeReasonCatalogModalIfPresent(page, config);
+    const modalClosed = await closeReasonCatalogModalIfPresent(page, config);
+    if (!modalClosed) {
+      throw new Error(`Adjustment Reason ${reasonCode} 已回写，但弹窗没有关闭，已停止后续点击以避免操作错页。`);
+    }
   }
   await page.waitForTimeout(80).catch(() => {});
 }
@@ -2165,7 +2171,18 @@ async function closeReasonCatalogModalIfPresent(page, config) {
     return false;
   }
 
-  const modalRoot = page.locator("div, section, dialog").filter({ hasText: /Adjustment Reason/i }).last();
+  const modalRootCandidates = [
+    page.locator(".modal-wrapper").filter({ hasText: /Adjustment Reason/i }).last(),
+    page.locator('[role="dialog"], dialog').filter({ hasText: /Adjustment Reason/i }).last(),
+    page.locator("div, section").filter({ hasText: /Adjustment Reason/i }).last(),
+  ];
+  let modalRoot = modalRootCandidates[modalRootCandidates.length - 1];
+  for (const candidate of modalRootCandidates) {
+    if (await isLocatorVisible(candidate, 250)) {
+      modalRoot = candidate;
+      break;
+    }
+  }
   const closeCandidates = [
     modalRoot.getByRole("button", { name: /^Close$/ }).last(),
     modalRoot.locator("button").filter({ hasText: /^Close$/ }).last(),
@@ -2176,36 +2193,65 @@ async function closeReasonCatalogModalIfPresent(page, config) {
 
   for (const candidate of closeCandidates) {
     if (await isLocatorVisible(candidate, 500)) {
-      await candidate.click({ timeout: Math.min(config.navigationTimeoutMs, 3000) }).catch(() => {});
-      if (await waitForReasonCatalogModalClosed(page)) {
+      await candidate.click({
+        force: true,
+        timeout: Math.min(config.navigationTimeoutMs, 3000),
+      }).catch(() => {});
+      if (await waitForReasonCatalogModalClosed(
+        page,
+        Math.min(config.navigationTimeoutMs, 3000),
+      )) {
         return true;
       }
     }
   }
 
   await page.keyboard.press("Escape").catch(() => {});
-  if (await waitForReasonCatalogModalClosed(page)) {
+  if (await waitForReasonCatalogModalClosed(
+    page,
+    Math.min(config.navigationTimeoutMs, 3000),
+  )) {
     return true;
   }
 
   await page.evaluate(() => {
+    const modalRoots = Array.from(document.querySelectorAll(
+      ".modal-wrapper, [role='dialog'], dialog",
+    )).filter((element) => /Adjustment Reason/i.test(String(element.textContent || "")));
+    const searchRoots = modalRoots.length > 0 ? modalRoots : [document];
+    for (const searchRoot of searchRoots) {
+      const elements = Array.from(searchRoot.querySelectorAll("button, a, span, div"));
+      const element = elements.find((candidate) => (
+        /^(\u00d7|Close)$/i.test(String(candidate.textContent || "").trim())
+      ));
+      if (element) {
+        element.click();
+        return;
+      }
+    }
     for (const element of Array.from(document.querySelectorAll("button, a, span, div"))) {
       if (/^(\u00d7|Close)$/i.test(String(element.textContent || "").trim())) {
         element.click();
-        break;
+        return;
       }
     }
   }).catch(() => {});
-  return waitForReasonCatalogModalClosed(page);
+  return waitForReasonCatalogModalClosed(
+    page,
+    Math.min(config.navigationTimeoutMs, 3000),
+  );
 }
 
 async function isReasonCatalogModalVisible(page) {
   return page.locator("text=Adjustment Reason").first().isVisible().catch(() => false);
 }
 
-async function waitForReasonCatalogModalClosed(page) {
+async function waitForReasonCatalogModalClosed(page, timeoutMs = 3000) {
   try {
-    await page.locator("text=Adjustment Reason").first().waitFor({ state: "hidden", timeout: 1000 });
+    await page.locator("text=Adjustment Reason").first().waitFor({
+      state: "hidden",
+      timeout: timeoutMs,
+    });
     return true;
   } catch {
     return false;

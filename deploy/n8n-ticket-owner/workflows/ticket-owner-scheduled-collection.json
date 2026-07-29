@@ -26,8 +26,8 @@
       "parameters": {},
       "id": "manual-execution-trigger",
       "name": "手动执行入口",
-      "type": "n8n-nodes-base.executeWorkflowTrigger",
-      "typeVersion": 1.1,
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
       "position": [
         -520,
         320

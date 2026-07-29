@@ -37,6 +37,13 @@ import {
   isPackingListAutoDownloadRoute,
 } from "./modules/packing-list-auto-download/index.mjs";
 import {
+  createInspectionReportAutoDownloadAutomation,
+  isInspectionReportAutoDownloadRoute,
+  isInspectionReportSessionLoginRoute,
+  isInspectionReportSessionStatusRoute,
+} from "./modules/inspection-report-auto-download/index.mjs";
+import { createTradeBeyondSessionManager } from "./modules/inspection-report-auto-download/tradebeyond-session.mjs";
+import {
   createDispatchAutomation,
   isDispatchAutomationRoute,
 } from "./modules/dispatch-automation/index.mjs";
@@ -263,6 +270,31 @@ const packingListAutoDownloadAutomation = createPackingListAutoDownloadAutomatio
   unregisterActiveRun: (runId) => activeRuns.delete(runId),
   xlsx,
 });
+const tradeBeyondSessionManager = createTradeBeyondSessionManager({
+  browserEngines,
+  buildVisibleBrowserLaunchOptions,
+  config,
+  createBrowserSession,
+  log,
+  runtimeDataRoot,
+});
+const inspectionReportAutoDownloadAutomation = createInspectionReportAutoDownloadAutomation({
+  browserEngines,
+  buildVisibleBrowserLaunchOptions,
+  config,
+  createBrowserSession,
+  ensureLoggedIn,
+  log,
+  normalizeUploadFileName,
+  recordCompletedRun,
+  registerActiveRun,
+  resolveCredentials,
+  safePageTitle,
+  safePageUrl,
+  tradeBeyondSessionManager,
+  unregisterActiveRun: (runId) => activeRuns.delete(runId),
+  xlsx,
+});
 const dispatchAutomation = createDispatchAutomation({
   browserEngines,
   buildVisibleBrowserLaunchOptions,
@@ -377,6 +409,29 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       authorize(req, body);
       const result = await packingListAutoDownloadAutomation.handleRequest(body);
+      sendJson(res, result.statusCode, result.body);
+      return;
+    }
+
+    if (req.method === "POST" && isInspectionReportAutoDownloadRoute(requestPath)) {
+      const body = await readJsonBody(req);
+      authorize(req, body);
+      const result = await inspectionReportAutoDownloadAutomation.handleRequest(body);
+      sendJson(res, result.statusCode, result.body);
+      return;
+    }
+
+    if (req.method === "GET" && isInspectionReportSessionStatusRoute(requestPath)) {
+      authorize(req, {});
+      const result = await inspectionReportAutoDownloadAutomation.handleSessionStatus();
+      sendJson(res, result.statusCode, result.body);
+      return;
+    }
+
+    if (req.method === "POST" && isInspectionReportSessionLoginRoute(requestPath)) {
+      const body = await readJsonBody(req);
+      authorize(req, body);
+      const result = await inspectionReportAutoDownloadAutomation.handleSessionLogin(body);
       sendJson(res, result.statusCode, result.body);
       return;
     }
@@ -703,7 +758,6 @@ async function loadConfig() {
       ...(override.launchOptions && typeof override.launchOptions === "object" ? override.launchOptions : {}),
     },
   };
-
   return {
     host: String(process.env.TMS_PLAYWRIGHT_HOST || merged.host || "127.0.0.1"),
     port: Number(process.env.TMS_PLAYWRIGHT_PORT || merged.port || 3003),
@@ -717,6 +771,18 @@ async function loadConfig() {
     postLoginWaitMs: Number(merged.postLoginWaitMs ?? 500),
     keepBrowserOpenOnSuccessMs: Number(merged.keepBrowserOpenOnSuccessMs ?? 2000),
     keepBrowserOpenOnErrorMs: Number(merged.keepBrowserOpenOnErrorMs ?? 2000),
+    inspectionReportBaseUrl: String(
+      merged.inspectionReportBaseUrl || "https://adidas.tradebeyond.com",
+    ),
+    inspectionReportLoginBrowserTimeoutMs: Number(
+      merged.inspectionReportLoginBrowserTimeoutMs ?? 60000,
+    ),
+    inspectionReportSessionTtlMs: Number(
+      merged.inspectionReportSessionTtlMs ?? 24 * 60 * 60 * 1000,
+    ),
+    inspectionReportLoginRequestTimeoutMs: Number(
+      merged.inspectionReportLoginRequestTimeoutMs ?? 15000,
+    ),
     inforNexusExtensionPath: resolveInforNexusExtensionPath(merged.inforNexusExtensionPath),
     launchOptions: merged.launchOptions && typeof merged.launchOptions === "object"
       ? merged.launchOptions
@@ -813,6 +879,10 @@ function buildHealthPayload() {
       xoTcInvPreviewPdfDirectoryPicker: true,
       packingListAutoDownload: true,
       packingListAutoDownloadDirectoryPicker: true,
+      inspectionReportAutoDownload: true,
+      inspectionReportAutoDownloadDirectoryPicker: true,
+      inspectionReportTradeBeyondHeadlessLogin: true,
+      inspectionReportTradeBeyondSharedSession: true,
       dispatchAutomation: true,
       shippingPreviewPdfDownload: true,
       shippingPreviewPdfDirectoryPicker: true,
@@ -835,6 +905,9 @@ function buildHealthPayload() {
       postLoginWaitMs: config.postLoginWaitMs,
       keepBrowserOpenOnSuccessMs: config.keepBrowserOpenOnSuccessMs,
       keepBrowserOpenOnErrorMs: config.keepBrowserOpenOnErrorMs,
+      inspectionReportBaseUrl: config.inspectionReportBaseUrl,
+      inspectionReportLoginBrowserTimeoutMs: config.inspectionReportLoginBrowserTimeoutMs,
+      inspectionReportSessionTtlMs: config.inspectionReportSessionTtlMs,
       inforNexusExtensionPath: config.inforNexusExtensionPath,
       launchOptions: config.launchOptions,
       credentialsSource: "tos-backend-database",
@@ -12150,12 +12223,12 @@ async function injectAutomationBadge(target, payload) {
         "font-family:Segoe UI,Microsoft YaHei,Arial,sans-serif",
         "font-size:13px",
         "line-height:1.35",
-        "pointer-events:auto",
+        "pointer-events:none",
       ].join(";");
 
       const titleNode = document.createElement("div");
       titleNode.setAttribute("data-tos-badge-drag-handle", "true");
-      titleNode.style.cssText = "display:flex;align-items:center;gap:8px;font-size:14px;font-weight:800;margin-bottom:5px;cursor:move;user-select:none;";
+      titleNode.style.cssText = "display:flex;align-items:center;gap:8px;font-size:14px;font-weight:800;margin-bottom:5px;user-select:none;";
 
       const dot = document.createElement("span");
       dot.setAttribute("data-tos-badge-dot", "true");
@@ -12200,44 +12273,7 @@ async function injectAutomationBadge(target, payload) {
       document.documentElement.appendChild(root);
     }
 
-    root.style.pointerEvents = "auto";
-    const dragHandle = root.querySelector("[data-tos-badge-drag-handle]");
-    if (dragHandle && root.getAttribute("data-tos-badge-drag-bound") !== "true") {
-      root.setAttribute("data-tos-badge-drag-bound", "true");
-      dragHandle.addEventListener("pointerdown", (event) => {
-        if (event.button !== 0) return;
-        const rect = root.getBoundingClientRect();
-        const startX = event.clientX;
-        const startY = event.clientY;
-        const startLeft = rect.left;
-        const startTop = rect.top;
-        root.style.right = "auto";
-        root.style.bottom = "auto";
-        root.style.left = `${startLeft}px`;
-        root.style.top = `${startTop}px`;
-
-        const move = (moveEvent) => {
-          const maxLeft = Math.max(8, window.innerWidth - root.offsetWidth - 8);
-          const maxTop = Math.max(8, window.innerHeight - root.offsetHeight - 8);
-          const nextLeft = Math.min(Math.max(8, startLeft + moveEvent.clientX - startX), maxLeft);
-          const nextTop = Math.min(Math.max(8, startTop + moveEvent.clientY - startY), maxTop);
-          root.style.left = `${nextLeft}px`;
-          root.style.top = `${nextTop}px`;
-        };
-
-        const stop = () => {
-          document.removeEventListener("pointermove", move, true);
-          document.removeEventListener("pointerup", stop, true);
-          document.removeEventListener("pointercancel", stop, true);
-        };
-
-        document.addEventListener("pointermove", move, true);
-        document.addEventListener("pointerup", stop, true);
-        document.addEventListener("pointercancel", stop, true);
-        dragHandle.setPointerCapture?.(event.pointerId);
-        event.preventDefault();
-      });
-    }
+    root.style.pointerEvents = "none";
 
     const phase = asText(details?.phase);
     const failed = phase === "failed" || phase === "error";

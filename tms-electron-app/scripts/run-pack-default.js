@@ -167,7 +167,8 @@ function shouldSkipRuntimeResource(relativePath, isDirectory, options = {}) {
     parts.includes('uploads') ||
     parts.includes('runs') ||
     parts.includes('run-artifacts') ||
-    parts.includes('playwright-user-data')
+    parts.includes('playwright-user-data') ||
+    parts.includes('browser-sessions')
   ) {
     return true
   }
@@ -215,6 +216,7 @@ function copyDirectoryFilteredWithRobocopy(sourceDir, targetDir, options = {}) {
     'runs',
     'run-artifacts',
     'playwright-user-data',
+    'browser-sessions',
     '/XF',
     '*.log',
     '*.stdout.json',

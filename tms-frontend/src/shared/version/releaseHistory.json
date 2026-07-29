@@ -140,6 +140,16 @@
     "description": "每个 Case Number 的全部 PO 在 Save 前按真实 SAP DOM 完整回读并自动补改，全部一致后只执行一次 Save，并通过成功写请求或页面成功消息确认保存。移除 Save 后重复扫描全部 PO 的错误流程；保存成功即写入 Case 检查点并返回 Task Center 处理下一个 Case。进度卡同时显示当前 Case 的 PO 完成数、Case 完成数和整份 Excel 总进度，结果文件精简为单个执行结果工作表。"
   },
   {
+    "recordKey": "automation-helper-v1.0.0-beta.4.3-full-automation-bundle",
+    "version": "1.0.0-beta.4.3",
+    "releaseDate": "2026-07-29",
+    "category": "improved",
+    "pageName": "本机自动化助手",
+    "pagePath": "/settings",
+    "title": "发布包含全部最新自动化逻辑的完整小助手",
+    "description": "完整安装包从已与远程 Git 对齐的主开发目录构建，内嵌启动器、模块注册表和全部自动化应用源码。内置模块版本不低于两台服务器现有热更新版本，并包含样品自动化隔离、验货报告自动下载、TC INV、XO TC INV 与 Ticket Owner 等当前最新逻辑；离线安装时直接使用安装包内嵌 payload，不依赖二次下载。"
+  },
+  {
     "recordKey": "microsoft-v1.0.0-beta.4.3-batched-dom-readback",
     "version": "1.0.0-beta.4.3",
     "releaseDate": "2026-07-17",

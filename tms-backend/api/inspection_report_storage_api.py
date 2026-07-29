@@ -1,0 +1,406 @@
+from __future__ import annotations
+
+import json
+import re
+from datetime import date, datetime
+from uuid import uuid4
+
+from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import StreamingResponse
+
+from modules.inspection_report_storage_module import (
+    AUTOMATION_ID,
+    BUCKET_KEY,
+    EXCEL_CONTENT_TYPE,
+    OBJECT_ROOT,
+    InspectionReportAttemptPayload,
+    InspectionReportCheckpointPayload,
+    InspectionReportInterruptPayload,
+    attachment_header,
+    attempt_payload,
+    batch_payload,
+    create_restart_attempt_and_reset_batch,
+    checkpoint_counts,
+    date_folder,
+    merge_checkpoint,
+    normalize_batch_status,
+    normalize_resume_mode,
+    safe_json,
+    store_checkpoint_file,
+    stored_file_payload,
+)
+from utils.minio_storage import get_minio_bucket, get_object_response, put_object_bytes, sanitize_object_segment
+from utils.mysql_store import (
+    create_automation_batch,
+    create_automation_batch_attempt,
+    get_automation_batch,
+    get_automation_batch_attempt,
+    insert_automation_run_file,
+    list_automation_batches,
+    update_automation_batch_attempt,
+    update_automation_batch_checkpoint,
+)
+
+
+router = APIRouter(
+    prefix="/automation/inspection-report-auto-download",
+    tags=["Inspection Report Download Storage"],
+)
+
+
+def _require_batch(batch_id: str) -> dict:
+    row = get_automation_batch(batch_id)
+    if not row or row.get("automation_id") != AUTOMATION_ID:
+        raise HTTPException(status_code=404, detail="Inspection Report 自动化批次不存在。")
+    return row
+
+
+@router.post("/batches")
+async def create_batch(
+    run_id: str = Form(""),
+    batch_name: str = Form(""),
+    po_numbers: str = Form(""),
+    source_mode: str = Form(""),
+    report_date_from: str = Form(""),
+    report_date_to: str = Form(""),
+    source_file: UploadFile | None = File(None),
+) -> dict:
+    manual_po_numbers = _normalize_manual_po_numbers(po_numbers)
+    normalized_source_mode = _normalize_source_mode(source_mode)
+    normalized_report_date_from = _normalize_report_date(report_date_from, "开始日期")
+    normalized_report_date_to = _normalize_report_date(report_date_to, "结束日期")
+
+    if normalized_source_mode == "report-date":
+        if source_file is not None or manual_po_numbers:
+            raise HTTPException(status_code=400, detail="按 Report Date 下载不能同时上传 Excel 或输入 PO。")
+        if not normalized_report_date_from:
+            raise HTTPException(status_code=400, detail="请选择 Report Date 开始日期。")
+        normalized_report_date_to = normalized_report_date_to or date.today().isoformat()
+        if normalized_report_date_from > normalized_report_date_to:
+            raise HTTPException(status_code=400, detail="Report Date 开始日期不能晚于结束日期。")
+        filename = "report-date-query.json"
+        content = json.dumps(
+            {
+                "sourceMode": "report-date",
+                "reportDateFrom": normalized_report_date_from,
+                "reportDateTo": normalized_report_date_to,
+                "operator": "greater-than",
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        content_type = "application/json"
+        source_type = "report-date"
+    elif source_file is not None:
+        if normalized_source_mode == "manual-po":
+            raise HTTPException(status_code=400, detail="手动 PO 模式不能同时上传 Excel 文件。")
+        if normalized_source_mode == "excel" and manual_po_numbers:
+            raise HTTPException(status_code=400, detail="Excel 模式不能同时提交手动 PO。")
+        filename = sanitize_object_segment(source_file.filename or "inspection-report.xlsx")
+        if not filename.lower().endswith((".xlsx", ".xls")):
+            raise HTTPException(status_code=400, detail="Inspection Report 自动化批次只支持 Excel 文件。")
+        content = await source_file.read()
+        if not content:
+            raise HTTPException(status_code=400, detail="Inspection Report 自动化源 Excel 为空。")
+        content_type = source_file.content_type or EXCEL_CONTENT_TYPE
+        source_type = "manual-and-excel" if manual_po_numbers else "excel"
+    else:
+        if normalized_source_mode == "excel":
+            raise HTTPException(status_code=400, detail="Excel 模式必须上传包含 PO 列的 Excel 文件。")
+        if not manual_po_numbers:
+            raise HTTPException(status_code=400, detail="请手动输入至少一个 PO，或上传包含 PO 的 Excel 文件。")
+        filename = "manual-po-list.json"
+        content = json.dumps(
+            {"poNumbers": manual_po_numbers},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        content_type = "application/json"
+        source_type = "manual-po"
+
+    now = datetime.utcnow()
+    batch_id = f"irad-{now.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:8]}"
+    bucket = get_minio_bucket(BUCKET_KEY)
+    object_prefix = f"{OBJECT_ROOT}/{date_folder(now)}/{batch_id}"
+    object_key = f"{object_prefix}/source/{filename}"
+    stored = put_object_bytes(
+        bucket=bucket,
+        object_key=object_key,
+        content=content,
+        content_type=content_type,
+    )
+    source = {
+        "bucket": bucket,
+        "objectKey": object_key,
+        "originalFilename": filename,
+        "contentType": content_type,
+        "fileSize": stored["file_size"],
+        "sha256": stored["sha256"],
+        "sourceType": source_type,
+        "sourceMode": source_type,
+        "manualPoNumbers": manual_po_numbers,
+        "reportDateFrom": normalized_report_date_from,
+        "reportDateTo": normalized_report_date_to,
+        "downloadPath": f"/api/automation/inspection-report-auto-download/batches/{batch_id}/source/download",
+    }
+    row = create_automation_batch({
+        "batch_id": batch_id,
+        "automation_id": AUTOMATION_ID,
+        "module_id": AUTOMATION_ID,
+        "run_id": run_id,
+        "batch_name": batch_name or filename,
+        "source_file_name": filename,
+        "source_file_sha256": stored["sha256"],
+        "source_file": source,
+        "status": "pending",
+        "message": "Inspection Report 自动化批次已创建，等待执行。",
+        "checkpoint": {
+            "batchId": batch_id,
+            "automationId": AUTOMATION_ID,
+            "status": "pending",
+            "items": [],
+            "groupResults": [],
+            "createdAt": now.isoformat(),
+            "updatedAt": now.isoformat(),
+        },
+        "bucket": bucket,
+        "object_prefix": object_prefix,
+    })
+    file_row = None
+    if run_id:
+        file_role = {
+            "excel": "source_excel",
+            "manual-and-excel": "source_excel",
+            "manual-po": "source_po_list",
+            "report-date": "source_report_date_query",
+        }.get(source_type, "source_input")
+        file_row = insert_automation_run_file({
+            "run_id": run_id,
+            "file_role": file_role,
+            "bucket": bucket,
+            "object_key": object_key,
+            "original_filename": filename,
+            "content_type": content_type,
+            "file_size": stored["file_size"],
+            "sha256": stored["sha256"],
+        })
+    return {
+        "ok": True,
+        "batch": batch_payload(row),
+        "sourceFile": source,
+        "file": stored_file_payload(file_row) if file_row else None,
+    }
+
+
+def _normalize_manual_po_numbers(value: str) -> list[str]:
+    raw = str(value or "").strip()
+    if not raw:
+        return []
+    try:
+        decoded = json.loads(raw)
+    except (TypeError, ValueError):
+        decoded = raw
+    sources = decoded if isinstance(decoded, list) else [decoded]
+    result: list[str] = []
+    seen: set[str] = set()
+    for source in sources:
+        for item in re.split(r"[\s,，;；|]+", str(source or "")):
+            po_number = item.strip()
+            if not po_number or po_number in seen:
+                continue
+            if len(po_number) > 100:
+                raise HTTPException(status_code=400, detail="手动输入的 PO 长度不能超过 100 个字符。")
+            seen.add(po_number)
+            result.append(po_number)
+            if len(result) > 5000:
+                raise HTTPException(status_code=400, detail="单个批次最多允许 5000 个 PO。")
+    return result
+
+
+def _normalize_source_mode(value: str) -> str:
+    normalized = str(value or "").strip().lower().replace("_", "-")
+    aliases = {
+        "manual": "manual-po",
+        "manual-po-list": "manual-po",
+        "po": "manual-po",
+        "date": "report-date",
+        "reportdate": "report-date",
+        "excel-and-manual": "manual-and-excel",
+    }
+    normalized = aliases.get(normalized, normalized)
+    return normalized if normalized in {"manual-po", "excel", "manual-and-excel", "report-date"} else ""
+
+
+def _normalize_report_date(value: str, label: str) -> str:
+    normalized = str(value or "").strip()
+    if not normalized:
+        return ""
+    try:
+        parsed = date.fromisoformat(normalized)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Report Date {label}格式必须为 YYYY-MM-DD。") from exc
+    return parsed.isoformat()
+
+
+@router.get("/batches")
+def list_batches(
+    limit: int = Query(10, ge=1, le=100),
+    offset: int = Query(0, ge=0, le=100000),
+) -> dict:
+    return {
+        "ok": True,
+        "batches": [
+            batch_payload(row)
+            for row in list_automation_batches(AUTOMATION_ID, limit=limit, offset=offset)
+        ],
+    }
+
+
+@router.get("/batches/latest")
+def read_latest_batch() -> dict:
+    rows = list_automation_batches(AUTOMATION_ID, limit=20)
+    selected = next((row for row in rows if batch_payload(row).get("resumable")), None)
+    if selected:
+        selected = get_automation_batch(selected["batch_id"]) or selected
+    return {"ok": True, "batch": batch_payload(selected)}
+
+
+@router.get("/batches/{batch_id}")
+def read_batch(batch_id: str) -> dict:
+    return {"ok": True, "batch": batch_payload(_require_batch(batch_id))}
+
+
+@router.get("/batches/{batch_id}/source/download")
+def download_source(batch_id: str):
+    row = _require_batch(batch_id)
+    source = safe_json(row.get("source_file_json")) or {}
+    bucket = source.get("bucket") or row.get("bucket")
+    object_key = source.get("objectKey") or source.get("object_key")
+    if not bucket or not object_key:
+        raise HTTPException(status_code=404, detail="Inspection Report 自动化批次没有可下载的源 Excel。")
+    try:
+        response = get_object_response(bucket, object_key)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Inspection Report 自动化源 Excel 暂时无法从存储读取。") from exc
+    filename = source.get("originalFilename") or row.get("source_file_name") or "inspection-report.xlsx"
+    return StreamingResponse(
+        response.stream(32 * 1024),
+        media_type=source.get("contentType") or EXCEL_CONTENT_TYPE,
+        headers={"Content-Disposition": attachment_header(filename), "Cache-Control": "no-store"},
+        background=None,
+    )
+
+
+@router.post("/batches/{batch_id}/attempts")
+def create_attempt(batch_id: str, payload: InspectionReportAttemptPayload) -> dict:
+    row = _require_batch(batch_id)
+    mode = normalize_resume_mode(payload.mode)
+    attempt_id = f"irad-attempt-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:8]}"
+    if mode == "restart":
+        restarted_batch, attempt = create_restart_attempt_and_reset_batch(
+            batch_id,
+            attempt_id=attempt_id,
+            run_id=payload.runId,
+            started_at=datetime.utcnow(),
+        )
+        return {
+            "ok": True,
+            "attempt": attempt_payload(attempt),
+            "batch": batch_payload(restarted_batch),
+        }
+
+    attempt = create_automation_batch_attempt({
+        "attempt_id": attempt_id,
+        "batch_id": batch_id,
+        "run_id": payload.runId,
+        "mode": mode,
+        "status": "running",
+        "message": "Inspection Report download attempt started",
+        "started_at": datetime.utcnow(),
+    })
+    return {"ok": True, "attempt": attempt_payload(attempt), "batch": batch_payload(row)}
+
+
+@router.post("/batches/{batch_id}/checkpoint")
+def write_checkpoint(batch_id: str, payload: InspectionReportCheckpointPayload) -> dict:
+    row = _require_batch(batch_id)
+    bound_run_id = str(row.get("run_id") or "").strip()
+    requested_run_id = payload.runId.strip()
+    if bound_run_id and requested_run_id and bound_run_id != requested_run_id:
+        raise HTTPException(status_code=409, detail="Checkpoint runId does not belong to this batch.")
+
+    attempt_id = payload.attemptId.strip()
+    attempt_row = get_automation_batch_attempt(attempt_id) if attempt_id else None
+    if attempt_row and str(attempt_row.get("batch_id") or "").strip() != batch_id:
+        raise HTTPException(status_code=409, detail="Checkpoint attemptId does not belong to this batch.")
+    if attempt_id and not attempt_row:
+        create_automation_batch_attempt({
+            "attempt_id": attempt_id,
+            "batch_id": batch_id,
+            "run_id": payload.runId,
+            "mode": normalize_resume_mode(payload.mode),
+            "status": "running",
+            "message": "Inspection Report download attempt started from checkpoint",
+            "started_at": datetime.utcnow(),
+        })
+    stored_files = [store_checkpoint_file(row, payload, file_payload) for file_payload in payload.files]
+    checkpoint = merge_checkpoint(safe_json(row.get("checkpoint_json")) or {}, payload, stored_files)
+    counts = checkpoint_counts(checkpoint)
+    status = normalize_batch_status(payload.status, counts)
+    updated = update_automation_batch_checkpoint(batch_id, {
+        "run_id": payload.runId,
+        "status": status,
+        "message": payload.message or checkpoint.get("message", ""),
+        "total_count": counts["total"],
+        "completed_count": counts["completed"],
+        "failed_count": counts["failed"],
+        "pending_count": counts["pending"],
+        "checkpoint": checkpoint,
+    })
+    if attempt_id:
+        update_automation_batch_attempt(attempt_id, {
+            "status": status if status in {"success", "failed", "partial", "interrupted"} else "running",
+            "message": payload.message or checkpoint.get("message", ""),
+            "result": payload.result or {"checkpoint": checkpoint},
+            "finished_at": datetime.utcnow() if status in {"success", "failed", "partial", "interrupted"} else None,
+        })
+    return {
+        "ok": True,
+        "batch": batch_payload(updated or row),
+        "storedFiles": [stored_file_payload(file_row) for file_row in stored_files],
+    }
+
+
+@router.post("/batches/{batch_id}/interrupt")
+def interrupt_batch(batch_id: str, payload: InspectionReportInterruptPayload) -> dict:
+    row = _require_batch(batch_id)
+    if str(row.get("status") or "").lower() in {"success", "failed", "partial", "interrupted"}:
+        return {"ok": True, "batch": batch_payload(row), "changed": False}
+    message = payload.message or "当前验货报告下载批次已中断，可从断点继续。"
+    checkpoint = {
+        **(safe_json(row.get("checkpoint_json")) or {}),
+        "status": "interrupted",
+        "message": message,
+        "interruptedAt": datetime.utcnow().isoformat(),
+        "updatedAt": datetime.utcnow().isoformat(),
+    }
+    counts = checkpoint_counts(checkpoint)
+    updated = update_automation_batch_checkpoint(batch_id, {
+        "run_id": payload.runId or row.get("run_id", ""),
+        "status": "interrupted",
+        "message": message,
+        "total_count": counts["total"] or int(row.get("total_count") or 0),
+        "completed_count": counts["completed"] or int(row.get("completed_count") or 0),
+        "failed_count": counts["failed"] or int(row.get("failed_count") or 0),
+        "pending_count": counts["pending"] or int(row.get("pending_count") or 0),
+        "checkpoint": checkpoint,
+    })
+    attempt_id = payload.attemptId.strip() or str(checkpoint.get("attemptId") or "").strip()
+    if attempt_id:
+        update_automation_batch_attempt(attempt_id, {
+            "status": "interrupted",
+            "message": message,
+            "result": {"checkpoint": checkpoint},
+            "finished_at": datetime.utcnow(),
+        })
+    return {"ok": True, "batch": batch_payload(updated or row), "changed": True}

@@ -225,7 +225,7 @@ if ($LASTEXITCODE -ne 0) {
 }
 Require-Path $LauncherExePath "automation helper launcher exe"
 
-$runtimeDirs = @("uploads", "runs", "run-artifacts", "playwright-user-data", "tests")
+$runtimeDirs = @("uploads", "runs", "run-artifacts", "playwright-user-data", "browser-sessions", "tests")
 Get-ChildItem -LiteralPath $PayloadRoot -Recurse -Directory -Force |
   Where-Object { $runtimeDirs -contains $_.Name } |
   Sort-Object FullName -Descending |
