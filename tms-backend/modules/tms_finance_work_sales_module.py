@@ -25,6 +25,7 @@ from utils.excel_header_detection import (
     normalize_compact_header,
     scan_rows_for_header,
 )
+from utils.excel_legacy_conversion import ensure_openpyxl_workbook_path
 
 
 RowFingerprint = Tuple[str, ...]
@@ -123,7 +124,14 @@ class TmsFinanceWorkSalesModule:
         if not source_rows:
             raise ValueError("BULK Sales 导出表未读取到有效明细")
 
-        workbook = openpyxl.load_workbook(turnover_path, data_only=False)
+        prepared_turnover_path = os.fspath(
+            ensure_openpyxl_workbook_path(
+                turnover_path,
+                output_root,
+                role_label="TURNOVER",
+            ),
+        )
+        workbook = openpyxl.load_workbook(prepared_turnover_path, data_only=False)
         try:
             cleared_sales_count, cleared_purchase_count = self._rebuild_turnover_workbook(
                 workbook,

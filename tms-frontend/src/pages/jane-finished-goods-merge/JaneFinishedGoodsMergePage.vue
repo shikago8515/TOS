@@ -61,6 +61,10 @@ import {
   areRequiredFilesReady,
   serializeInputFiles,
 } from '../../shared/files/fileGroups'
+import {
+  EXCEL_ACCEPT_ALL_FORMATS,
+  EXCEL_ACCEPT_ALL_FORMATS_LABEL,
+} from '../../shared/files/excelFormats'
 import { useAppLanguage } from '../../shared/i18n/appLanguage'
 import {
   appendModuleHistory,
@@ -127,18 +131,18 @@ const uploadFields = computed<ExcelFileField[]>(() => [
     id: 'original',
     label: '原成品表',
     files: originalFiles.value,
-    hint: '上传 1 个原始成品表 .xlsx 文件',
-    accept: '.xlsx,.xlsm',
-    acceptLabel: '支持 .xlsx / .xlsm',
+    hint: '上传 1 个原始成品表 Excel 文件',
+    accept: EXCEL_ACCEPT_ALL_FORMATS,
+    acceptLabel: EXCEL_ACCEPT_ALL_FORMATS_LABEL,
     expectedCount: 1,
   },
   {
     id: 'new-order',
     label: '新下单部分表',
     files: newOrderFiles.value,
-    hint: '上传 1 个新下单部分 .xlsx 文件',
-    accept: '.xlsx,.xlsm',
-    acceptLabel: '支持 .xlsx / .xlsm',
+    hint: '上传 1 个新下单部分 Excel 文件',
+    accept: EXCEL_ACCEPT_ALL_FORMATS,
+    acceptLabel: EXCEL_ACCEPT_ALL_FORMATS_LABEL,
     expectedCount: 1,
   },
 ])

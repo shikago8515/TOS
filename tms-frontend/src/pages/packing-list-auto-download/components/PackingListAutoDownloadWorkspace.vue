@@ -120,7 +120,7 @@
                   @dragleave.prevent="handleDragLeave"
                   @drop.prevent="handleDrop"
                 >
-                  <input ref="fileInput" type="file" accept=".xlsx,.xls" @click.stop @change="handleFileSelect" />
+                  <input ref="fileInput" type="file" accept=".xls,.xlsx,.xlsm" @click.stop @change="handleFileSelect" />
                   <template v-if="selectedFile">
                     <div class="pad-drop__icon pad-drop__icon--ok"><AppIcon name="check-circle" /></div>
                     <div class="pad-drop__text">
@@ -1180,9 +1180,9 @@ function handleDrop(event: DragEvent): void {
 }
 
 function setSelectedFile(file: File): void {
-  if (!/\.(xlsx|xls)$/i.test(file.name)) {
+  if (!/\.(xls|xlsx|xlsm)$/i.test(file.name)) {
     messageTone.value = 'warning'
-    message.value = text('请选择 .xlsx 或 .xls 文件。')
+    message.value = text('请选择 .xls / .xlsx / .xlsm 文件。')
     return
   }
   selectedFile.value = file

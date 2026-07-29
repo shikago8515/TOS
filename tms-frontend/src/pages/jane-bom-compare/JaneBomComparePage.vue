@@ -46,6 +46,10 @@ import {
   areRequiredFilesReady,
   serializeInputFiles,
 } from '../../shared/files/fileGroups'
+import {
+  EXCEL_ACCEPT_ALL_FORMATS,
+  EXCEL_ACCEPT_ALL_FORMATS_LABEL,
+} from '../../shared/files/excelFormats'
 import { useAppLanguage } from '../../shared/i18n/appLanguage'
 import { type ProcessSummaryItem } from '../../shared/process/processHistory'
 import {
@@ -105,8 +109,8 @@ const uploadFields = computed<ExcelFileField[]>(() => [
     label: 'T1 PRODUCTION 文件',
     files: productionFiles.value,
     hint: '检查 C-D-E-F、材料多缺、Supplier、颜色并计算料率',
-    accept: '.xlsx,.xlsm',
-    acceptLabel: '支持 .xlsx / .xlsm',
+    accept: EXCEL_ACCEPT_ALL_FORMATS,
+    acceptLabel: EXCEL_ACCEPT_ALL_FORMATS_LABEL,
     expectedCount: 1,
   },
   {
@@ -114,8 +118,8 @@ const uploadFields = computed<ExcelFileField[]>(() => [
     label: 'BOM汇总 文件',
     files: bomSummaryFiles.value,
     hint: 'BOM汇总 生成的材料清单',
-    accept: '.xlsx,.xlsm',
-    acceptLabel: '支持 .xlsx / .xlsm',
+    accept: EXCEL_ACCEPT_ALL_FORMATS,
+    acceptLabel: EXCEL_ACCEPT_ALL_FORMATS_LABEL,
     expectedCount: 1,
   },
 ])

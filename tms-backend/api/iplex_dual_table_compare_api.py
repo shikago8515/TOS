@@ -21,6 +21,7 @@ from modules.iplex_dual_table_compare_module import (
     IplexDualTableCompareConfig,
     IplexDualTableCompareModule,
 )
+from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
 from utils.excel_result_history import archive_process_output_history
 from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import (
@@ -37,7 +38,6 @@ router = APIRouter(prefix="/iplex/dual-table-compare", tags=["iPlex 双表核对
 iplex_dual_table_compare_module = IplexDualTableCompareModule()
 logger = logging.getLogger(__name__)
 
-ALLOWED_EXCEL_EXTENSIONS = {".xls", ".xlsx", ".xlsm"}
 MODULE_ID = "iplex-dual-table-compare"
 PROCESSING_ERROR_MESSAGE = "处理失败，请查看诊断日志或稍后重试"
 

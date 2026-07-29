@@ -20,6 +20,7 @@ from api.jane_schemas import JaneProcessResponse
 import sys
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 from modules.jane_module import JaneModule
+from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
 from utils.excel_result_history import (
     archive_excel_result_history,
     process_history_response_fields,
@@ -39,7 +40,6 @@ router = APIRouter(prefix="/jane", tags=["Jane"])
 jane_module = JaneModule()
 logger = logging.getLogger(__name__)
 
-ALLOWED_EXCEL_EXTENSIONS = {".xlsx", ".xlsm", ".xls"}
 MODULE_ID = "jane"
 PROCESSING_ERROR_MESSAGE = "处理失败，请查看诊断日志或稍后重试"
 

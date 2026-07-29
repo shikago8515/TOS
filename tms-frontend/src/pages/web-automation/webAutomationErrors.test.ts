@@ -34,7 +34,11 @@ describe('webAutomationErrors', () => {
     ],
     [
       'Uploaded file must be an .xlsx or .xls workbook.',
-      '上传文件格式不正确。请上传 .xlsx 或 .xls 格式的 Excel 文件。',
+      '上传文件格式不正确。请上传 .xls / .xlsx / .xlsm 格式的 Excel 文件。',
+    ],
+    [
+      'Uploaded file must be an .xls, .xlsx or .xlsm workbook.',
+      '上传文件格式不正确。请上传 .xls / .xlsx / .xlsm 格式的 Excel 文件。',
     ],
     [
       'Failed to parse uploaded workbook: invalid zip file',

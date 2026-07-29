@@ -17,6 +17,7 @@ import openpyxl
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
+from utils.excel_legacy_conversion import ensure_openpyxl_workbook_path
 from utils.file_utils import ensure_dir
 
 
@@ -255,14 +256,22 @@ class JaneFinishedGoodsMergeModule:
         workbook_role: str,
         temp_dir: str,
     ) -> openpyxl.Workbook:
+        prepared_path = os.fspath(
+            ensure_openpyxl_workbook_path(
+                workbook_path,
+                temp_dir,
+                role_label=workbook_role,
+                warnings=logs,
+            ),
+        )
         try:
-            return openpyxl.load_workbook(workbook_path)
+            return openpyxl.load_workbook(prepared_path)
         except Exception as exc:
             if not self._is_pivot_cache_load_error(exc):
                 raise
             # PivotCache 异常只影响加载，不影响本次合并所需明细数据；降级为安全加载。
-            sanitized_path = self._copy_without_pivot_metadata(workbook_path, temp_dir)
             logs.append(f"{workbook_role} 启用 PivotCache 安全加载，已移除透视表缓存元数据")
+            sanitized_path = self._copy_without_pivot_metadata(prepared_path, temp_dir)
             return openpyxl.load_workbook(sanitized_path)
 
     @classmethod

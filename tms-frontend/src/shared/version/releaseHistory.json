@@ -180,6 +180,16 @@
     "description": "Microsoft Login / SAP BTP 模块的所有可见浏览器运行统一强制使用 Playwright Chromium 的 Google Chrome 渠道，并固定为本机外部浏览器模式。即使旧的本机配置或前端请求仍传入 Edge、其他浏览器或 executablePath，执行器也会在最终启动边界覆盖为 channel: chrome；健康状态与启动日志同步回显 Chrome 策略。"
   },
   {
+    "recordKey": "automation-helper-v1.0.0-beta.4.4-ticket-owner-desktop-restore",
+    "version": "1.0.0-beta.4.4",
+    "releaseDate": "2026-07-29",
+    "category": "fixed",
+    "pageName": "本机自动化助手",
+    "pagePath": "/web-automation/scenarios/ticket-owner-statistics",
+    "title": "恢复本机 Ticket 归属自动化原有页面就绪逻辑",
+    "description": "完整小助手恢复 Ticket 归属自动化在本机可见浏览器中的原有 Task Center 页面判断与筛选流程，移除此前为服务器 n8n 无界面环境加入的共用逻辑改动。服务器定时采集所需的额外等待与空外壳识别仅保留在 n8n Docker 构建补丁中，不再影响本机小助手。"
+  },
+  {
     "recordKey": "microsoft-v1.0.0-beta.4.4-save-once-next-case",
     "version": "1.0.0-beta.4.4",
     "releaseDate": "2026-07-17",
@@ -190,6 +200,16 @@
     "description": "每个 Case Number 的全部 PO 在 Save 前按真实 SAP DOM 完整回读并自动补改，全部一致后只执行一次 Save，并通过成功写请求或页面成功消息确认保存。移除 Save 后重复扫描全部 PO 的错误流程；保存成功即写入 Case 检查点并返回 Task Center 处理下一个 Case。进度卡同时显示当前 Case 的 PO 完成数、Case 完成数和整份 Excel 总进度，结果文件精简为单个执行结果工作表。"
   },
   {
+    "recordKey": "automation-helper-v1.0.0-beta.4.3-full-automation-bundle",
+    "version": "1.0.0-beta.4.3",
+    "releaseDate": "2026-07-29",
+    "category": "improved",
+    "pageName": "本机自动化助手",
+    "pagePath": "/settings",
+    "title": "发布包含全部最新自动化逻辑的完整小助手",
+    "description": "完整安装包从已与远程 Git 对齐的主开发目录构建，内嵌启动器、模块注册表和全部自动化应用源码。内置模块版本不低于两台服务器现有热更新版本，并包含样品自动化隔离、验货报告自动下载、TC INV、XO TC INV 与 Ticket Owner 等当前最新逻辑；离线安装时直接使用安装包内嵌 payload，不依赖二次下载。"
+  },
+  {
     "recordKey": "microsoft-v1.0.0-beta.4.3-batched-dom-readback",
     "version": "1.0.0-beta.4.3",
     "releaseDate": "2026-07-17",
@@ -198,6 +218,16 @@
     "pagePath": "/web-automation/scenarios/microsoft-login-n8n",
     "title": "PO Decision 最终回读改为十项批量校验",
     "description": "保存前与保存后的最终回读不再逐个 PO 从表格顶部滚动、展开和折叠，而是按当前视图最多 10 项批量定位父行、读取真实子行 Decision DOM 与 UI5 控件并建立逐项状态。末行扫描增加停滞检测和 12 秒硬时限，失败项自动重试；浏览器进度卡实时显示已回读数量，避免在最后一行长时间无变化。"
+  },
+  {
+    "recordKey": "automation-helper-v1.0.0-beta.4.2-executor-app-isolation",
+    "version": "1.0.0-beta.4.2",
+    "releaseDate": "2026-07-29",
+    "category": "fixed",
+    "pageName": "本机自动化助手",
+    "pagePath": "/web-automation/scenarios/dispatch-automation",
+    "title": "共用 3003 端口的自动化模块增加身份隔离",
+    "description": "小助手代理在健康检查、启动、停止、取消和业务请求前强制核对 appId。样品自动化与 YUEN TAI 等模块即使共用本机 3003 端口，也不会再互相识别为就绪或把请求转发给错误模块；其他模块正在执行时只提示占用并等待，绝不终止现有任务。"
   },
   {
     "recordKey": "microsoft-v1.0.0-beta.4.2-po-decision-verified-batches",

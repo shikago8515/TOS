@@ -1481,7 +1481,7 @@ async function injectInfornexusAutoAddContinuationPanel(page) {
     actions.style.cssText = "display:flex;gap:8px;align-items:center;";
     const input = document.createElement("input");
     input.type = "file";
-    input.accept = ".xlsx,.xls";
+    input.accept = ".xls,.xlsx,.xlsm";
     input.style.display = "none";
     const button = document.createElement("button");
     button.type = "button";
@@ -1569,8 +1569,8 @@ async function injectInfornexusAutoAddContinuationPanel(page) {
       const file = input.files && input.files[0];
       input.value = "";
       if (!file) return;
-      if (!/\.(xlsx|xls)$/i.test(file.name)) {
-        setState("error", "请选择 .xlsx 或 .xls 文件。");
+      if (!/\.(xls|xlsx|xlsm)$/i.test(file.name)) {
+        setState("error", "请选择 .xls / .xlsx / .xlsm 文件。");
         return;
       }
       if (typeof window[bindingName] !== "function") {
@@ -10112,8 +10112,8 @@ function assertWorkbookPayload(body) {
   }
 
   const inputFileName = normalizeUploadFileName(body);
-  if (inputFileName && !/\.(xlsx|xls)$/i.test(inputFileName)) {
-    const error = new Error("Uploaded file must be an .xlsx or .xls workbook.");
+  if (inputFileName && !/\.(xls|xlsx|xlsm)$/i.test(inputFileName)) {
+    const error = new Error("Uploaded file must be an .xls, .xlsx or .xlsm workbook.");
     error.statusCode = 400;
     throw error;
   }

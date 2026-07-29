@@ -11,6 +11,7 @@ from uuid import uuid4
 import openpyxl
 from openpyxl.styles import Font, PatternFill
 
+from utils.excel_legacy_conversion import ensure_openpyxl_workbook_path
 from utils.excel_header_detection import locate_openpyxl_header, normalize_whitespace_header
 
 
@@ -206,13 +207,15 @@ class JasonResultSetExcelModule:
         allowed_order_types = self.ORDER_TYPE_CODES_BY_FILTER[normalized_order_type_filter]
         order_type_label = self.ORDER_TYPE_LABEL_BY_FILTER[normalized_order_type_filter]
         template_context = self._load_template_context()
-        rows = self._read_result_set_rows(result_set_path)
+        conversion_warnings: list[str] = []
+        rows = self._read_result_set_rows(result_set_path, warnings=conversion_warnings)
         target_rows, warnings, counts = self._build_target_rows(
             rows,
             date_filter=resolved_date_filter,
             allowed_order_types=allowed_order_types,
             template_context=template_context,
         )
+        warnings = [*conversion_warnings, *warnings]
 
         output_path = Path(output_dir) / f"jason_result_set_excel_{uuid4().hex}.xlsx"
         self._write_output_workbook(
@@ -338,8 +341,24 @@ class JasonResultSetExcelModule:
 
         return row_lookup, article_lookup
 
-    def _read_result_set_rows(self, result_set_path: str | Path) -> list[ResultSetRow]:
-        workbook = openpyxl.load_workbook(result_set_path, data_only=True, read_only=True, keep_links=False)
+    def _read_result_set_rows(
+        self,
+        result_set_path: str | Path,
+        *,
+        warnings: list[str] | None = None,
+    ) -> list[ResultSetRow]:
+        prepared_result_set_path = ensure_openpyxl_workbook_path(
+            result_set_path,
+            Path(result_set_path).parent,
+            role_label="Result Set",
+            warnings=warnings,
+        )
+        workbook = openpyxl.load_workbook(
+            prepared_result_set_path,
+            data_only=True,
+            read_only=True,
+            keep_links=False,
+        )
         try:
             # Result Set 导出可能包含说明行或隐藏 sheet，先扫描真实表头再读取，
             # 这样新旧导出模板只要列名不变就能继续兼容。

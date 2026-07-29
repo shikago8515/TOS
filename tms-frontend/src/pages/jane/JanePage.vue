@@ -60,6 +60,10 @@ import {
   serializeInputFiles,
 } from '../../shared/files/fileGroups'
 import {
+  EXCEL_ACCEPT_ALL_FORMATS,
+  EXCEL_ACCEPT_ALL_FORMATS_LABEL,
+} from '../../shared/files/excelFormats'
+import {
   appendModuleHistory,
   downloadCurrentProcessResult,
   clearModuleHistory,
@@ -126,8 +130,8 @@ const uploadFields = computed<ExcelFileField[]>(() => [
     label: 'Release/Unrelease',
     files: customerFiles.value,
     hint: '上传 1 个 Release/Unrelease 文件',
-    accept: '.xls,.xlsx,.xlsm',
-    acceptLabel: '支持 .xls / .xlsx / .xlsm',
+    accept: EXCEL_ACCEPT_ALL_FORMATS,
+    acceptLabel: EXCEL_ACCEPT_ALL_FORMATS_LABEL,
     expectedCount: 1,
   },
   {
@@ -135,8 +139,8 @@ const uploadFields = computed<ExcelFileField[]>(() => [
     label: 'country.xlsx',
     files: countryFiles.value,
     hint: '上传国家/区域统计文件',
-    accept: '.xlsx',
-    acceptLabel: '支持 .xlsx',
+    accept: EXCEL_ACCEPT_ALL_FORMATS,
+    acceptLabel: EXCEL_ACCEPT_ALL_FORMATS_LABEL,
     expectedCount: 1,
   },
 ])

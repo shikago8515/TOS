@@ -75,7 +75,7 @@ export function parseTcInvWorkbookPayload(body, deps) {
 
   const sheetName = resolveWorksheetName(workbook, body?.sheetName);
   if (!sheetName) {
-    const error = new Error("TC INV Excel 中没有可读取的工作表。请上传包含出货明细的 .xlsx 或 .xls 文件。");
+    const error = new Error("TC INV Excel 中没有可读取的工作表。请上传包含出货明细的 .xls / .xlsx / .xlsm 文件。");
     error.statusCode = 400;
     throw error;
   }
@@ -130,8 +130,8 @@ function assertWorkbookPayload(body) {
   }
 
   const inputFileName = String(body?.fileName || body?.filename || "").trim();
-  if (inputFileName && !/\.(xlsx|xls)$/i.test(inputFileName)) {
-    const error = new Error("TC INV 自动化仅支持 .xlsx 或 .xls 文件。");
+  if (inputFileName && !/\.(xls|xlsx|xlsm)$/i.test(inputFileName)) {
+    const error = new Error("TC INV 自动化仅支持 .xls / .xlsx / .xlsm 文件。");
     error.statusCode = 400;
     throw error;
   }

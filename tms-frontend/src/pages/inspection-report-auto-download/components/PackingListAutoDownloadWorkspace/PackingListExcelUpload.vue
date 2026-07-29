@@ -19,7 +19,7 @@
       class="pad-excel-upload"
       drag
       action="#"
-      accept=".xlsx,.xls"
+      :accept="EXCEL_ACCEPT_ALL_FORMATS"
       :auto-upload="false"
       :disabled="disabled"
       :limit="1"
@@ -66,6 +66,7 @@ import {
   type UploadRawFile,
 } from 'element-plus'
 import { ref } from 'vue'
+import { EXCEL_ACCEPT_ALL_FORMATS, EXCEL_FILE_NAME_PATTERN } from '../../../../shared/files/excelFormats'
 import { useAppLanguage } from '../../../../shared/i18n/appLanguage'
 import AppIcon from '../../../../shared/ui/AppIcon.vue'
 
@@ -88,7 +89,7 @@ const uploadRef = ref<UploadInstance>()
 function handleChange(uploadFile: UploadFile): void {
   const file = uploadFile.raw
   if (!file) return
-  if (!/\.(xlsx|xls)$/i.test(file.name)) {
+  if (!EXCEL_FILE_NAME_PATTERN.test(file.name)) {
     uploadRef.value?.clearFiles()
     emit('invalid')
     return

@@ -108,7 +108,7 @@
                 </button>
                 <div class="s2-drop" :class="{ 's2-drop--on': bulk.file, 's2-drop--over': bulk.dragging }"
                   @click="openBulkFilePicker(bulk.id)" @dragenter.prevent="handleBulkDragEnter(bulk.id, $event)" @dragover.prevent="handleBulkDragOver(bulk.id, $event)" @dragleave.prevent="handleBulkDragLeave(bulk.id, $event)" @drop.prevent="handleBulkDrop(bulk.id, $event)">
-                  <input :ref="(el) => setBulkFileInputRef(bulk.id, el)" type="file" accept=".xlsx,.xls" @click.stop @change="handleBulkFileSelect(bulk.id, $event)" />
+                  <input :ref="(el) => setBulkFileInputRef(bulk.id, el)" type="file" accept=".xls,.xlsx,.xlsm" @click.stop @change="handleBulkFileSelect(bulk.id, $event)" />
                   <template v-if="bulk.file">
                     <div class="s2-drop__ico s2-drop__ico--ok"><AppIcon name="check-circle" /></div>
                     <div class="s2-drop__info"><b>{{ bulk.file.name }}</b><small>{{ formatSize(bulk.file.size) }}</small></div>
@@ -116,7 +116,7 @@
                   </template>
                   <template v-else>
                     <div class="s2-drop__ico s2-drop__ico--float"><AppIcon name="upload" /></div>
-                    <div class="s2-drop__info"><b>{{ text('拖拽或点击选择 Excel 文件') }}</b><small>.xlsx / .xls</small></div>
+                    <div class="s2-drop__info"><b>{{ text('拖拽或点击选择 Excel 文件') }}</b><small>.xls / .xlsx / .xlsm</small></div>
                   </template>
                   <div v-if="bulk.dragging" class="s2-drop__overlay">{{ text('释放以上传') }}</div>
                 </div>
@@ -461,12 +461,12 @@ function handleBulkDragEnter(id: BulkId, e: DragEvent): void { if (!hasDraggedFi
 function handleBulkDragOver(id: BulkId, e: DragEvent): void { if (!hasDraggedFiles(e)) return; if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; setBulkDragging(id, true) }
 function handleBulkDragLeave(id: BulkId, e: DragEvent): void { if (isInternalDragMove(e)) return; const b = getBulk(id); if (!b) return; b.dragDepth = Math.max(0, b.dragDepth - 1); if (b.dragDepth === 0) b.dragging = false }
 function handleBulkDrop(id: BulkId, e: DragEvent): void { resetBulkDragging(id); const f = getBulkExcelFile(e.dataTransfer?.files); if (f) setBulkFile(id, f) }
-function setBulkFile(id: BulkId, file: File): void { if (!isExcelFile(file)) { messageTone.value = 'warning'; message.value = text('请上传 .xlsx 或 .xls 文件。'); return }; const b = getBulk(id); if (!b) return; b.file = file; b.result = null; b.tone = 'info'; b.statusText = `${file.name} 已选择，等待启动。`; message.value = '' }
+function setBulkFile(id: BulkId, file: File): void { if (!isExcelFile(file)) { messageTone.value = 'warning'; message.value = text('请上传 .xls / .xlsx / .xlsm 文件。'); return }; const b = getBulk(id); if (!b) return; b.file = file; b.result = null; b.tone = 'info'; b.statusText = `${file.name} 已选择，等待启动。`; message.value = '' }
 function setBulkDragging(id: BulkId, v: boolean): void { const b = getBulk(id); if (b) b.dragging = v }
 function resetBulkDragging(id: BulkId): void { const b = getBulk(id); if (!b) return; b.dragDepth = 0; b.dragging = false }
 function clearBulkFile(id: BulkId): void { const b = getBulk(id); if (!b) return; b.file = null; resetBulkDragging(id); b.running = false; b.result = null; b.tone = 'idle'; b.statusText = '等待选择 Excel 文件。'; const inp = bulkFileInputs.get(id); if (inp) inp.value = '' }
-function getBulkExcelFile(files: FileList | null | undefined): File | null { const list = files ? Array.from(files) : []; const f = list.find(isExcelFile) || null; if (!f && list.length > 0) { messageTone.value = 'warning'; message.value = text('请上传 .xlsx 或 .xls 文件。') }; return f }
-function isExcelFile(file: File): boolean { return /\.(xlsx|xls)$/i.test(file.name) }
+function getBulkExcelFile(files: FileList | null | undefined): File | null { const list = files ? Array.from(files) : []; const f = list.find(isExcelFile) || null; if (!f && list.length > 0) { messageTone.value = 'warning'; message.value = text('请上传 .xls / .xlsx / .xlsm 文件。') }; return f }
+function isExcelFile(file: File): boolean { return /\.(xls|xlsx|xlsm)$/i.test(file.name) }
 function hasDraggedFiles(e: DragEvent): boolean { return Array.from(e.dataTransfer?.types || []).includes('Files') }
 function isInternalDragMove(e: DragEvent): boolean { const current = e.currentTarget; const related = e.relatedTarget; return current instanceof Node && related instanceof Node && current.contains(related) }
 async function createBulkRunRecord(b: BulkState): Promise<AutomationRunRecord | null> { if (!entry || !b.file) return null; return createAutomationRunRecord(entry.id, b.file, `${entry.title} ${b.label}`) }

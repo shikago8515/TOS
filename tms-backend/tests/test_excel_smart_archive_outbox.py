@@ -48,7 +48,7 @@ class FailingUploader:
 
 class ExcelSmartArchiveOutboxTests(unittest.TestCase):
     def test_enqueue_uses_relative_manifest_and_copy_fallback(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             root = Path(temp_dir) / "outbox"
             source = Path(temp_dir) / "source.xlsx"
             source.write_bytes(b"excel-content")
@@ -76,7 +76,7 @@ class ExcelSmartArchiveOutboxTests(unittest.TestCase):
             self.assertEqual((task_dir / "payload.xlsx").read_bytes(), b"excel-content")
 
     def test_worker_processes_result_before_source_and_removes_completed_payloads(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             root = Path(temp_dir) / "outbox"
             source = Path(temp_dir) / "source.xlsx"
             result_file = Path(temp_dir) / "result.xlsx"
@@ -116,7 +116,7 @@ class ExcelSmartArchiveOutboxTests(unittest.TestCase):
             self.assertEqual(payloads, [])
 
     def test_restart_recovers_interrupted_processing_task(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             root = Path(temp_dir) / "outbox"
             source = Path(temp_dir) / "source.xlsx"
             source.write_bytes(b"source")
@@ -143,7 +143,7 @@ class ExcelSmartArchiveOutboxTests(unittest.TestCase):
             self.assertEqual(restarted.get_request_status("9" * 32)["status"], "queued")
 
     def test_cleanup_removes_only_expired_completed_manifests(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             root = Path(temp_dir) / "outbox"
             source = Path(temp_dir) / "source.xlsx"
             source.write_bytes(b"source")
@@ -190,7 +190,7 @@ class ExcelSmartArchiveOutboxTests(unittest.TestCase):
             self.assertTrue(pending_dir.exists())
 
     def test_remote_mode_without_config_waits_without_calling_uploader(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             source = Path(temp_dir) / "source.xlsx"
             source.write_bytes(b"source")
             outbox = ExcelSmartArchiveOutbox(Path(temp_dir) / "outbox")
@@ -215,7 +215,7 @@ class ExcelSmartArchiveOutboxTests(unittest.TestCase):
             self.assertEqual(uploader.artifact_types, [])
 
     def test_transient_error_waits_and_manual_retry_only_resets_incomplete_tasks(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             source = Path(temp_dir) / "source.xlsx"
             source.write_bytes(b"source")
             outbox = ExcelSmartArchiveOutbox(Path(temp_dir) / "outbox")
@@ -243,7 +243,7 @@ class ExcelSmartArchiveOutboxTests(unittest.TestCase):
             self.assertEqual(retried["attempts"], 1)
 
     def test_permanent_error_is_exposed_as_failed_without_internal_details(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             source = Path(temp_dir) / "source.xlsx"
             source.write_bytes(b"source")
             outbox = ExcelSmartArchiveOutbox(Path(temp_dir) / "outbox")
@@ -268,7 +268,7 @@ class ExcelSmartArchiveOutboxTests(unittest.TestCase):
             self.assertNotIn("secret", json.dumps(status, ensure_ascii=False))
 
     def test_outbox_rejects_invalid_identifiers_and_capacity_overflow(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             source = Path(temp_dir) / "source.xlsx"
             source.write_bytes(b"12345")
             outbox = ExcelSmartArchiveOutbox(Path(temp_dir) / "outbox", max_bytes=4)
@@ -291,7 +291,7 @@ class ExcelSmartArchiveOutboxTests(unittest.TestCase):
                 )
 
     def test_remote_uploader_posts_source_to_site_server_with_archive_key(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             payload_path = Path(temp_dir) / "payload.xlsx"
             payload_path.write_bytes(b"source")
             task = {
@@ -332,7 +332,7 @@ class ExcelSmartArchiveOutboxTests(unittest.TestCase):
         self.assertEqual(result, {})
 
     def test_remote_uploader_classifies_auth_failure_as_permanent(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             payload_path = Path(temp_dir) / "payload.xlsx"
             payload_path.write_bytes(b"result")
             task = {
@@ -358,7 +358,7 @@ class ExcelSmartArchiveOutboxTests(unittest.TestCase):
                     uploader.upload(task, payload_path)
 
     def test_local_uploader_uses_idempotent_context_and_returns_download_metadata(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp_dir:
             payload_path = Path(temp_dir) / "payload.xlsx"
             payload_path.write_bytes(b"result")
             task = {

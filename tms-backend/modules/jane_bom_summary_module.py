@@ -15,6 +15,7 @@ from openpyxl.styles import Font, PatternFill
 from openpyxl.workbook.workbook import Workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
+from utils.excel_legacy_conversion import ensure_openpyxl_workbook_path
 from utils.excel_header_detection import locate_openpyxl_header, normalize_whitespace_header
 from utils.file_utils import ensure_dir
 
@@ -94,7 +95,15 @@ class JaneBomSummaryModule:
         return not any(word in description for word in cls.MATERIAL_DESCRIPTION_REQUIRED_WORDS)
 
     def _read_pack_lookup(self, pack_path: str, logs: List[str]) -> Dict[Tuple[str, str], str]:
-        wb = openpyxl.load_workbook(pack_path, data_only=True)
+        prepared_pack_path = os.fspath(
+            ensure_openpyxl_workbook_path(
+                pack_path,
+                os.path.dirname(os.path.abspath(pack_path)),
+                role_label="Pack",
+                warnings=logs,
+            ),
+        )
+        wb = openpyxl.load_workbook(prepared_pack_path, data_only=True)
         try:
             # Pack 文件的 sheet 名不稳定，按关键列扫描表头，比固定读取第一个 sheet 更安全。
             header_result = locate_openpyxl_header(
@@ -167,7 +176,15 @@ class JaneBomSummaryModule:
         logs: List[str],
     ) -> List[Dict[str, Any]]:
         bom_filename = os.path.basename(bom_path)
-        wb = openpyxl.load_workbook(bom_path, data_only=False)
+        prepared_bom_path = os.fspath(
+            ensure_openpyxl_workbook_path(
+                bom_path,
+                os.path.dirname(os.path.abspath(bom_path)),
+                role_label="BOM",
+                warnings=logs,
+            ),
+        )
+        wb = openpyxl.load_workbook(prepared_bom_path, data_only=False)
         try:
             ws, header_row, header_columns = self._locate_bom_sheet(wb, bom_filename)
 

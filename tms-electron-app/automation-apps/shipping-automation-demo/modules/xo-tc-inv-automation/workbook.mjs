@@ -123,8 +123,8 @@ function assertWorkbookPayload(body) {
   }
 
   const inputFileName = String(body?.fileName || body?.filename || "").trim();
-  if (inputFileName && !/\.(xlsx|xls)$/i.test(inputFileName)) {
-    const error = new Error("XO TC INV automation only supports .xlsx or .xls files.");
+  if (inputFileName && !/\.(xls|xlsx|xlsm)$/i.test(inputFileName)) {
+    const error = new Error("XO TC INV automation only supports .xls / .xlsx / .xlsm files.");
     error.statusCode = 400;
     throw error;
   }

@@ -305,6 +305,7 @@
 import { ElAlert, ElButton, ElInput } from 'element-plus'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { EXCEL_FILE_NAME_PATTERN } from '../../../../shared/files/excelFormats'
 import { useAppLanguage } from '../../../../shared/i18n/appLanguage'
 import AppIcon from '../../../../shared/ui/AppIcon.vue'
 import { showAppAlert } from '../../../../shared/ui/appAlert'
@@ -1271,9 +1272,9 @@ async function downloadTemplate(): Promise<void> {
 }
 
 function setSelectedFile(file: File): void {
-  if (!/\.(xlsx|xls)$/i.test(file.name)) {
+  if (!EXCEL_FILE_NAME_PATTERN.test(file.name)) {
     messageTone.value = 'warning'
-    message.value = text('请选择 .xlsx 或 .xls 文件。')
+    message.value = text('请选择 .xls / .xlsx / .xlsm 文件。')
     return
   }
   selectedFile.value = file
@@ -1289,7 +1290,7 @@ function clearFile(): void {
 
 function handleInvalidExcelFile(): void {
   messageTone.value = 'warning'
-  message.value = text('请选择 .xlsx 或 .xls 文件。')
+  message.value = text('请选择 .xls / .xlsx / .xlsm 文件。')
 }
 
 function normalizeManualPoInput(value: string): string[] {

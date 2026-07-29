@@ -15,6 +15,7 @@ from starlette.concurrency import run_in_threadpool
 
 from api.jane_schemas import JaneBomSummaryProcessResponse
 from modules.jane_bom_summary_module import JaneBomSummaryModule
+from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
 from utils.excel_result_history import archive_process_output_history
 from utils.excel_upload_backup import ExcelUploadBackupContext
 from utils.file_utils import copy_upload_to_path
@@ -25,8 +26,6 @@ jane_bom_summary_module = JaneBomSummaryModule()
 logger = logging.getLogger(__name__)
 PROCESSING_ERROR_MESSAGE = "处理失败，请查看诊断日志或稍后重试"
 MODULE_ID = "jane-bom-summary"
-
-ALLOWED_EXCEL_EXTENSIONS = {".xlsx", ".xlsm"}
 
 UPLOAD_DIR = os.path.join(
     os.environ.get("TMS_BACKEND_DATA_DIR", os.path.join(os.path.dirname(__file__), "..")),

@@ -63,7 +63,7 @@ describe('appLanguage', () => {
       '释放文件',
       '不支持的文件格式：demo.txt',
       '只上传 1 个，支持 .xls / .xlsx',
-      '只上传 1 个，仅支持 .xlsx',
+      '只上传 1 个，支持 .xls / .xlsx / .xlsm',
       '只上传 1 个，需包含 Result Set',
       '文件上传',
       '处理进度',

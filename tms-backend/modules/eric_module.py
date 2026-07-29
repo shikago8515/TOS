@@ -21,6 +21,8 @@ from openpyxl.styles import Font, PatternFill
 from openpyxl.styles import numbers
 from openpyxl.utils import get_column_letter
 
+from utils.excel_legacy_conversion import ensure_openpyxl_workbook_path
+
 try:
     import xlrd
 except ImportError:  # pragma: no cover - backend requirements include xlrd
@@ -295,9 +297,27 @@ class EricModule:
             return None
         return value
 
+    @staticmethod
+    def prepare_openpyxl_input(input_file: str, temp_dir: str, role_label: str) -> str:
+        warnings: list[str] = []
+        prepared_path = ensure_openpyxl_workbook_path(
+            input_file,
+            temp_dir,
+            role_label=role_label,
+            warnings=warnings,
+        )
+        for warning in warnings:
+            print(f"WARN: {warning}")
+        return os.fspath(prepared_path)
+
     def add_and_fill_columns(self, input_file: str, output_file: str) -> str:
         print("[1/3] \u6dfb\u52a0 PO Number1 / Article Number1\uff0c\u5e76\u5411\u4e0b\u586b\u5145 PO Number1")
-        wb = load_workbook(input_file)
+        prepared_input_file = self.prepare_openpyxl_input(
+            input_file,
+            os.path.dirname(output_file),
+            "Pack Size breakdown",
+        )
+        wb = load_workbook(prepared_input_file)
 
         for sheet_name in wb.sheetnames:
             ws = wb[sheet_name]

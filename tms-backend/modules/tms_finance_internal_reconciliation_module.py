@@ -18,6 +18,8 @@ import openpyxl
 from openpyxl.utils.cell import column_index_from_string
 from openpyxl.worksheet.worksheet import Worksheet
 
+from utils.excel_legacy_conversion import ensure_openpyxl_workbook_path
+
 
 BusinessKey = Tuple[str, str, str, str]
 RowFingerprint = Tuple[str, ...]
@@ -396,8 +398,15 @@ class TmsFinanceInternalReconciliationModule:
         return os.fspath(value)
 
     def _load_workbook(self, workbook_path: str, *, data_only: bool = False) -> openpyxl.Workbook:
+        prepared_workbook_path = os.fspath(
+            ensure_openpyxl_workbook_path(
+                workbook_path,
+                os.path.dirname(os.path.abspath(workbook_path)),
+                role_label="TMS Finance Excel",
+            ),
+        )
         return openpyxl.load_workbook(
-            workbook_path,
+            prepared_workbook_path,
             data_only=data_only,
             read_only=False,
             keep_vba=workbook_path.lower().endswith(".xlsm"),

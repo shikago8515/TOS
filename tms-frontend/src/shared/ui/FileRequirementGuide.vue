@@ -23,6 +23,7 @@
 </template>
 
 <script setup lang="ts">
+import { EXCEL_ACCEPT_ALL_FORMATS_LABEL } from '../files/excelFormats'
 import { useAppLanguage } from '../i18n/appLanguage'
 
 type FileRequirementOwner =
@@ -55,6 +56,8 @@ const props = withDefaults(
 
 const compact = props.mode === 'compact'
 const { text } = useAppLanguage()
+const singleExcelDetail = `只上传 1 个，${EXCEL_ACCEPT_ALL_FORMATS_LABEL}`
+const multipleExcelDetail = `可多选，${EXCEL_ACCEPT_ALL_FORMATS_LABEL}`
 
 const guides: Record<FileRequirementOwner, FileRequirementGuideModel> = {
   Jessca: {
@@ -62,12 +65,12 @@ const guides: Record<FileRequirementOwner, FileRequirementGuideModel> = {
     files: [
       {
         name: '发票文件',
-        detail: '可多选，支持 .xls / .xlsx',
+        detail: multipleExcelDetail,
         required: true,
       },
       {
         name: '参考表文件',
-        detail: '只上传 1 个，支持 .xls / .xlsx',
+        detail: singleExcelDetail,
         required: true,
       },
     ],
@@ -81,27 +84,27 @@ const guides: Record<FileRequirementOwner, FileRequirementGuideModel> = {
     files: [
       {
         name: 'TMS 文件',
-        detail: '可多选，支持 .xls / .xlsx',
+        detail: multipleExcelDetail,
         required: true,
       },
       {
         name: 'TMS Price 文件',
-        detail: '可多选，支持 .xls / .xlsx',
+        detail: multipleExcelDetail,
         required: true,
       },
       {
         name: 'Factory Price 文件',
-        detail: '可多选，支持 .xls / .xlsx',
+        detail: multipleExcelDetail,
         required: true,
       },
       {
         name: 'Allocation Factory 文件',
-        detail: '可多选，支持 .xls / .xlsx',
+        detail: multipleExcelDetail,
         required: false,
       },
       {
         name: 'Shipment Method 文件',
-        detail: '可多选，支持 .xls / .xlsx',
+        detail: multipleExcelDetail,
         required: false,
       },
     ],
@@ -116,12 +119,12 @@ const guides: Record<FileRequirementOwner, FileRequirementGuideModel> = {
     files: [
       {
         name: 'Release/Unrelease',
-        detail: '只上传 1 个，支持 .xls / .xlsx',
+        detail: singleExcelDetail,
         required: true,
       },
       {
         name: 'country.xlsx',
-        detail: '只上传 1 个，仅支持 .xlsx',
+        detail: singleExcelDetail,
         required: true,
       },
     ],
@@ -135,7 +138,7 @@ const guides: Record<FileRequirementOwner, FileRequirementGuideModel> = {
     files: [
       {
         name: 'BOM 文件',
-        detail: '可多选，支持 .xlsx / .xlsm',
+        detail: multipleExcelDetail,
         required: true,
       },
       {
@@ -154,12 +157,12 @@ const guides: Record<FileRequirementOwner, FileRequirementGuideModel> = {
     files: [
       {
         name: 'T1 PRODUCTION 文件',
-        detail: '只上传 1 个，支持 .xlsx / .xlsm',
+        detail: singleExcelDetail,
         required: true,
       },
       {
         name: 'BOM汇总 文件',
-        detail: '只上传 1 个，支持 .xlsx / .xlsm',
+        detail: singleExcelDetail,
         required: true,
       },
     ],
@@ -174,7 +177,7 @@ const guides: Record<FileRequirementOwner, FileRequirementGuideModel> = {
     files: [
       {
         name: 'T1 OUTBOUND 文件',
-        detail: '只上传 1 个，支持 .xlsx / .xlsm',
+        detail: singleExcelDetail,
         required: true,
       },
       {

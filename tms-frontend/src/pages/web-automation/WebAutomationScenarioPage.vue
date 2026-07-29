@@ -150,7 +150,7 @@
               <label class="sa-field"><span>{{ text('Excel 文件') }}</span></label>
               <div class="sa-drop" :class="{ 'sa-drop--on': selectedFile, 'sa-drop--over': isDragging }"
                 @click="openFilePicker" @dragenter.prevent="handleDragEnter" @dragover.prevent="handleDragOver" @dragleave.prevent="handleDragLeave" @drop.prevent="handleDrop">
-                <input ref="fileInput" type="file" accept=".xlsx,.xls" @click.stop @change="handleFileSelect" />
+                <input ref="fileInput" type="file" accept=".xls,.xlsx,.xlsm" @click.stop @change="handleFileSelect" />
                 <template v-if="selectedFile">
                   <div class="sa-drop__ico sa-drop__ico--ok"><AppIcon name="check-circle" /></div>
                   <div class="sa-drop__info">
@@ -163,7 +163,7 @@
                   <div class="sa-drop__ico sa-drop__ico--float"><AppIcon name="upload" /></div>
                   <div class="sa-drop__info">
                     <b>{{ text('点击或拖入 Excel 文件') }}</b>
-                    <small>{{ text(isInfornexusDirectScenario ? directScenarioExcelHint : '支持 .xlsx / .xls 格式') }}</small>
+                    <small>{{ text(isInfornexusDirectScenario ? directScenarioExcelHint : '支持 .xls / .xlsx / .xlsm 格式') }}</small>
                   </div>
                 </template>
                 <div v-if="isDragging" class="sa-drop__overlay">{{ text('释放以上传文件') }}</div>
@@ -183,7 +183,7 @@
                 @dragleave.prevent="handleTicketOwnerResultDragLeave"
                 @drop.prevent="handleTicketOwnerResultDrop"
               >
-                <input ref="ticketOwnerResultFileInput" type="file" accept=".xlsx,.xls,.json" @click.stop @change="handleTicketOwnerResultFileSelect" />
+                <input ref="ticketOwnerResultFileInput" type="file" accept=".xls,.xlsx,.xlsm,.json" @click.stop @change="handleTicketOwnerResultFileSelect" />
                 <template v-if="ticketOwnerResultFile">
                   <div class="sa-drop__ico sa-drop__ico--ok"><AppIcon name="check-circle" /></div>
                   <div class="sa-drop__info">
@@ -196,7 +196,7 @@
                   <div class="sa-drop__ico sa-drop__ico--float"><AppIcon name="upload" /></div>
                   <div class="sa-drop__info">
                     <b>{{ text('拖入或选择第一次生成的 Ticket ownership 表') }}</b>
-                    <small>{{ text('支持 .xlsx / .xls / .json；再配合下方辅助表补全 Factory / Merch') }}</small>
+                    <small>{{ text('支持 .xls / .xlsx / .xlsm / .json；再配合下方辅助表补全 Factory / Merch') }}</small>
                   </div>
                 </template>
                 <div v-if="ticketOwnerResultDragging" class="sa-drop__overlay">{{ text('释放以上传结果表') }}</div>
@@ -220,7 +220,7 @@
                 @dragleave.prevent="handleTicketLookupDragLeave"
                 @drop.prevent="handleTicketLookupDrop('release', $event)"
               >
-                <input ref="ticketReleaseFileInput" class="sa-lookup-file__input" type="file" accept=".xlsx,.xls" multiple @click.stop @change="handleTicketReleaseFileSelect" />
+                <input ref="ticketReleaseFileInput" class="sa-lookup-file__input" type="file" accept=".xls,.xlsx,.xlsm" multiple @click.stop @change="handleTicketReleaseFileSelect" />
                 <AppIcon name="files" class="sa-lookup-file__icon" />
                 <div class="sa-lookup-file__body">
                   <b>{{ text('Release / Unrelease 表') }}</b>
@@ -251,7 +251,7 @@
                 @dragleave.prevent="handleTicketLookupDragLeave"
                 @drop.prevent="handleTicketLookupDrop('factoryPrice', $event)"
               >
-                <input ref="ticketFactoryPriceFileInput" class="sa-lookup-file__input" type="file" accept=".xlsx,.xls" multiple @click.stop @change="handleTicketFactoryPriceFileSelect" />
+                <input ref="ticketFactoryPriceFileInput" class="sa-lookup-file__input" type="file" accept=".xls,.xlsx,.xlsm" multiple @click.stop @change="handleTicketFactoryPriceFileSelect" />
                 <AppIcon name="files" class="sa-lookup-file__icon" />
                 <div class="sa-lookup-file__body">
                   <b>{{ text('Factory Price 表') }}</b>
@@ -472,6 +472,11 @@ let activeRunStateTimer: number | null = null
 type SAL = { resultExcelUrl: string; resultJsonUrl?: string; failedPoExcelUrl?: string; failedPoJsonUrl?: string; failedRowCount: number; resultFileName?: string; failedFileName?: string }
 const shippingArtifactLinks = ref<SAL | null>(null)
 const autoDownloadedArtifactKey = ref('')
+
+const shippingSteps = [{ title: '输入账号密码', desc: '使用 Infor Nexus 登录账号密码。' },{ title: '启动本地执行器', desc: '网页端和 EXE 同套启动器。' },{ title: '打开 Shipment Scan', desc: '进入 Applications > Print-Scan-Ship > Shipment Scan。' },{ title: '上传 Excel 执行', desc: '上传万代 PO No Excel 执行批量录入。' }]
+const infornexusAutoAddSteps = [{ title: '上传 Excel 文件', desc: '读取第二列 10 位 ID。' },{ title: '启动执行器', desc: '启动可见浏览器登录 Infor Nexus。' },{ title: '自动搜索添加', desc: '按 Excel 顺序逐个搜索、勾选并添加。' },{ title: '查看结果', desc: '完成数量和失败明细在下方返回。' }]
+const ticketOwnerStatisticsSteps = [{ title: '启动执行器', desc: '使用可见浏览器登录 Microsoft / SAP BTP。' },{ title: '打开 Task Center', desc: '筛选除 Initiate Cancellation Request 外的 Task Type。' },{ title: '采集 A/B/C/D', desc: 'Claim 后 Open in App，按四类规则提取字段。' },{ title: '下载 Excel', desc: '生成 Ticket ownership.xlsx。' }]
+const defaultSteps = [{ title: '上传 Excel 文件', desc: '选择 .xls / .xlsx / .xlsm 文件。' },{ title: '本地直连执行', desc: 'Excel 直发本机执行器。' },{ title: '查看结果', desc: '在下方状态区查看执行结果。' }]
 
 const entry = computed(() => getWebAutomationEntry(String(route.params.scenarioId || '')))
 const isShippingScenario = computed(() => entry.value?.id === 'shipping-automation')
@@ -942,24 +947,24 @@ function removeTicketReleaseFile(index: number): void { ticketReleaseFiles.value
 function removeTicketFactoryPriceFile(index: number): void { ticketFactoryPriceFiles.value.splice(index, 1) }
 function clearTicketReleaseFiles(): void { ticketReleaseFiles.value = []; if (ticketReleaseFileInput.value) ticketReleaseFileInput.value.value = '' }
 function clearTicketFactoryPriceFiles(): void { ticketFactoryPriceFiles.value = []; if (ticketFactoryPriceFileInput.value) ticketFactoryPriceFileInput.value.value = '' }
-function setSelectedFile(file: File): void { if (!isExcelFile(file)) { messageTone.value = 'warning'; message.value = text('请上传 .xlsx 或 .xls 文件。'); return }; selectedFile.value = file; message.value = '' }
-function getExcelFile(files: FileList | null | undefined): File | null { const list = files ? Array.from(files) : []; const f = list.find(isExcelFile) || null; if (!f && list.length > 0) { messageTone.value = 'warning'; message.value = text('请上传 .xlsx 或 .xls 文件。') }; return f }
-function setTicketOwnerResultFile(file: File): void { if (!isTicketOwnerResultFile(file)) { messageTone.value = 'warning'; message.value = text('请上传 .xlsx / .xls / .json 结果表。'); return }; ticketOwnerResultFile.value = file; message.value = '' }
-function getTicketOwnerResultFile(files: FileList | null | undefined): File | null { const list = files ? Array.from(files) : []; const f = list.find(isTicketOwnerResultFile) || null; if (!f && list.length > 0) { messageTone.value = 'warning'; message.value = text('请上传 .xlsx / .xls / .json 结果表。') }; return f }
+function setSelectedFile(file: File): void { if (!isExcelFile(file)) { messageTone.value = 'warning'; message.value = text('请上传 .xls / .xlsx / .xlsm 文件。'); return }; selectedFile.value = file; message.value = '' }
+function getExcelFile(files: FileList | null | undefined): File | null { const list = files ? Array.from(files) : []; const f = list.find(isExcelFile) || null; if (!f && list.length > 0) { messageTone.value = 'warning'; message.value = text('请上传 .xls / .xlsx / .xlsm 文件。') }; return f }
+function setTicketOwnerResultFile(file: File): void { if (!isTicketOwnerResultFile(file)) { messageTone.value = 'warning'; message.value = text('请上传 .xls / .xlsx / .xlsm / .json 结果表。'); return }; ticketOwnerResultFile.value = file; message.value = '' }
+function getTicketOwnerResultFile(files: FileList | null | undefined): File | null { const list = files ? Array.from(files) : []; const f = list.find(isTicketOwnerResultFile) || null; if (!f && list.length > 0) { messageTone.value = 'warning'; message.value = text('请上传 .xls / .xlsx / .xlsm / .json 结果表。') }; return f }
 function getExcelFiles(files: FileList | File[] | null | undefined): File[] {
   const list = files ? Array.from(files) : []
   const excelFiles = list.filter(isExcelFile)
   if (!excelFiles.length && list.length > 0) {
     messageTone.value = 'warning'
-    message.value = text('请上传 .xlsx 或 .xls 文件。')
+    message.value = text('请上传 .xls / .xlsx / .xlsm 文件。')
   } else if (excelFiles.length < list.length) {
     messageTone.value = 'warning'
     message.value = text('已跳过非 Excel 文件。')
   }
   return excelFiles
 }
-function isExcelFile(file: File): boolean { return /\.(xlsx|xls)$/i.test(file.name) }
-function isTicketOwnerResultFile(file: File): boolean { return /\.(xlsx|xls|json)$/i.test(file.name) }
+function isExcelFile(file: File): boolean { return /\.(xls|xlsx|xlsm)$/i.test(file.name) }
+function isTicketOwnerResultFile(file: File): boolean { return /\.(xls|xlsx|xlsm|json)$/i.test(file.name) }
 function hasDraggedFiles(e: DragEvent): boolean { return Array.from(e.dataTransfer?.types || []).includes('Files') }
 function isInternalDragMove(e: DragEvent): boolean { const current = e.currentTarget; const related = e.relatedTarget; return current instanceof Node && related instanceof Node && current.contains(related) }
 function resetDragging(): void { dragDepth.value = 0; isDragging.value = false }

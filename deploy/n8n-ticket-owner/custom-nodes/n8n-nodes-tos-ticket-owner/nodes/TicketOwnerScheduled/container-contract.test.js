@@ -32,7 +32,7 @@ test("container exposes Debian Chromium through Playwright's Chrome channel path
   assert.match(dockerfile, /chown -R node:node \/home\/node \/data/);
 });
 
-test("container patches Task Center readiness without changing the desktop helper source", async () => {
+test("container patches Task Center request-first fallback without changing the desktop helper source", async () => {
   const deploymentRoot = path.resolve(__dirname, "..", "..", "..", "..");
   const repositoryRoot = path.resolve(deploymentRoot, "..", "..");
   const patchPath = path.join(
@@ -68,6 +68,16 @@ test("container patches Task Center readiness without changing the desktop helpe
   assert.doesNotMatch(patchedReadyBlock, /\[id\*=['"]inboxTable['"]\]/);
   assert.match(patched, /\/\\bgo\\b\/i\.test\(bodyText\)/);
   assert.match(patched, /!await anyVisible\(page, filterArrowSelectors\)/);
+  assert.doesNotMatch(original, /N8N_DIRECT_TASKS_PATH/);
+  assert.doesNotMatch(original, /collectN8nDirectTaskCenterTasks/);
+  assert.match(
+    patched,
+    /\/comsapbpminbox-service\.comsapbpmtcinbox\/task-center-service\/v1\/tasks/
+  );
+  assert.match(patched, /async function collectN8nDirectTaskCenterTasks/);
+  assert.match(patched, /credentials: "include"/);
+  assert.match(patched, /n8nDirectTaskCollection\.allTasks/);
+  assert.match(patched, /SELECTED_TICKET_OWNER_TASK_TYPES/);
   assert.equal(patchTaskCenterSource(patched), patched);
   assert.match(dockerfile, /patch-ticket-owner-task-center\.mjs/);
 });
