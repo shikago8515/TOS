@@ -94,6 +94,32 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(patched, /named\["Type Of Process"\] = requestValue/);
   assert.match(patched, /named\["Request Area"\] = requestValue/);
   assert.equal(patchTaskCenterSource(patched), patched);
+
+  const legacyPatched = patched
+    .replace(
+      /    const requestRows = requestFirst && !n8nDirectTaskCollection\?\.tasks\?\.length\r?\n      \? extractCompleteRowsFromRequestRecords\(requestRecorder\.records, maxTicketCount\)\r?\n      : \[\];/,
+      [
+        "    const requestRows = requestFirst",
+        "      ? extractCompleteRowsFromRequestRecords(requestRecorder.records, maxTicketCount)",
+        "      : [];",
+      ].join("\n")
+    )
+    .replace(
+      /  const allTasks = extractTaskCenterTasksFromRequestRecords\(\[record\]\)\r?\n    \.map\(n8nNormalizeDirectTaskSummary\);/,
+      "  const allTasks = extractTaskCenterTasksFromRequestRecords([record]);"
+    )
+    .replace(
+      /function n8nNormalizeDirectTaskSummary[\s\S]*?(?=function n8nNormalizeTaskCollection)/,
+      ""
+    );
+  const upgraded = patchTaskCenterSource(legacyPatched);
+  assert.match(upgraded, /\.map\(n8nNormalizeDirectTaskSummary\)/);
+  assert.match(upgraded, /function n8nNormalizeDirectTaskSummary/);
+  assert.match(
+    upgraded,
+    /const requestRows = requestFirst && !n8nDirectTaskCollection\?\.tasks\?\.length/
+  );
+  assert.equal(patchTaskCenterSource(upgraded), upgraded);
   assert.match(dockerfile, /patch-ticket-owner-task-center\.mjs/);
 });
 

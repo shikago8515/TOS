@@ -161,18 +161,15 @@ export function patchTaskCenterSource(input) {
     throw new Error("n8n Task Center patch: list count initialization was not found.");
   }
 
-  const requestRowsMarker = [
-    "    const requestRows = requestFirst",
-    "      ? extractCompleteRowsFromRequestRecords(requestRecorder.records, maxTicketCount)",
-    "      : [];",
-  ].join(lineEnding);
+  const requestRowsPattern =
+    /    const requestRows = requestFirst\r?\n      \? extractCompleteRowsFromRequestRecords\(requestRecorder\.records, maxTicketCount\)\r?\n      : \[\];/;
   const directRequestRowsBlock = [
     "    const requestRows = requestFirst && !n8nDirectTaskCollection?.tasks?.length",
     "      ? extractCompleteRowsFromRequestRecords(requestRecorder.records, maxTicketCount)",
     "      : [];",
   ].join(lineEnding);
-  if (source.includes(requestRowsMarker)) {
-    source = source.replace(requestRowsMarker, directRequestRowsBlock);
+  if (requestRowsPattern.test(source)) {
+    source = source.replace(requestRowsPattern, directRequestRowsBlock);
   } else if (!source.includes("const requestRows = requestFirst && !n8nDirectTaskCollection?.tasks?.length")) {
     throw new Error("n8n Task Center patch: request-row fallback insertion point was not found.");
   }
@@ -364,6 +361,94 @@ export function patchTaskCenterSource(input) {
       source.slice(0, helperInsertionAt) +
       helperBlock +
       source.slice(helperInsertionAt);
+  }
+
+  const legacyAllTasksLine =
+    "  const allTasks = extractTaskCenterTasksFromRequestRecords([record]);";
+  const normalizedAllTasksLines = [
+    "  const allTasks = extractTaskCenterTasksFromRequestRecords([record])",
+    "    .map(n8nNormalizeDirectTaskSummary);",
+  ].join(lineEnding);
+  if (source.includes(legacyAllTasksLine)) {
+    source = source.replace(legacyAllTasksLine, normalizedAllTasksLines);
+  } else if (!source.includes(".map(n8nNormalizeDirectTaskSummary);")) {
+    throw new Error("n8n Task Center patch: direct task normalization point was not found.");
+  }
+
+  if (!source.includes("function n8nNormalizeDirectTaskSummary")) {
+    const normalizeCollectionMarker = "function n8nNormalizeTaskCollection(payload) {";
+    const normalizeCollectionAt = source.indexOf(normalizeCollectionMarker);
+    if (normalizeCollectionAt < 0) {
+      throw new Error("n8n Task Center patch: task collection normalizer insertion point was not found.");
+    }
+    const directTaskNormalizerBlock = [
+      "function n8nNormalizeDirectTaskSummary(task = {}) {",
+      "  const taskType = normalizeText(task.taskType);",
+      "  const normalizedTaskType = taskType.toLowerCase();",
+      "  const codes = task.customCodeValues || {};",
+      "  const named = { ...(task.namedCustomAttributes || {}) };",
+      "  const requestValue = n8nNonNullText(codes.string2);",
+      "  const directFieldType = [",
+      '    "provide feedback",',
+      '    "proceed with request",',
+      '    "update system and proceed with request",',
+      "  ].includes(normalizedTaskType);",
+      "  const requestAreaType = [",
+      '    "review sub-ticket resolution",',
+      '    "handle request",',
+      '    "provide information",',
+      "  ].includes(normalizedTaskType);",
+      "",
+      "  if (requestValue && directFieldType && !named[\"Type Of Process\"]) {",
+      '    named["Type Of Process"] = requestValue;',
+      "  }",
+      "  if (requestValue && requestAreaType && !named[\"Request Area\"]) {",
+      '    named["Request Area"] = requestValue;',
+      "  }",
+      "",
+      "  const poNumber = directFieldType && n8nIsPurchaseOrderNumber(codes.string7)",
+      "    ? n8nNonNullText(codes.string7)",
+      '    : "";',
+      "  if (poNumber && !named[\"S4 PO No\"]) {",
+      '    named["S4 PO No"] = poNumber;',
+      "  }",
+      "",
+      "  const factoryCode = directFieldType && n8nIsFactoryCode(codes.string10)",
+      "    ? n8nNonNullText(codes.string10)",
+      '    : "";',
+      "  if (factoryCode && !named[\"Factory Code\"]) {",
+      '    named["Factory Code"] = factoryCode;',
+      "  }",
+      "",
+      "  return {",
+      "    ...task,",
+      "    request: requestValue || task.request || \"\",",
+      "    poNumber: poNumber || task.poNumber || \"\",",
+      "    poNumbers: poNumber ? [poNumber] : (task.poNumbers || []),",
+      "    factoryCode: factoryCode || task.factoryCode || \"\",",
+      "    namedCustomAttributes: named,",
+      "  };",
+      "}",
+      "",
+      "function n8nNonNullText(value) {",
+      "  const text = normalizeText(value);",
+      '  return text && text.toLowerCase() !== "null" ? text : "";',
+      "}",
+      "",
+      "function n8nIsPurchaseOrderNumber(value) {",
+      "  return /^\\d{10}$/.test(n8nNonNullText(value));",
+      "}",
+      "",
+      "function n8nIsFactoryCode(value) {",
+      "  const text = n8nNonNullText(value);",
+      "  return /[a-z]/i.test(text) && /\\d/.test(text) && text.length <= 20;",
+      "}",
+      "",
+    ].join(lineEnding);
+    source =
+      source.slice(0, normalizeCollectionAt) +
+      directTaskNormalizerBlock +
+      source.slice(normalizeCollectionAt);
   }
 
   return source;
