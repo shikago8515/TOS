@@ -11,7 +11,9 @@ const {
   cancelAutomationRun,
   getAutomationApps,
   getAutomationAppById,
+  getAutomationAppIdentityConflict,
   isAutomationAppBusy,
+  isAutomationAppHealthForApp,
   isRunningAutomationAppOutdated,
   launchAutomationApp,
   loadAutomationAppRegistry,
@@ -618,6 +620,15 @@ async function proxyAutomationAppRequest(appId, proxyPath, clientReq, clientRes)
   if (isHealthProxyPath(proxyPath)) {
     const health = await requestAutomationAppHealthPayload(automationApp, 700)
     if (health) {
+      const identityConflict = getAutomationAppIdentityConflict(automationApp, health)
+      if (identityConflict) {
+        sendJson(clientRes, 200, {
+          ok: false,
+          appId,
+          ...identityConflict,
+        })
+        return
+      }
       const versionMismatch = isRunningAutomationAppOutdated(automationApp, health)
       if (versionMismatch) {
         const runningVersion = readRunningAutomationAppVersion(health)
@@ -654,8 +665,16 @@ async function proxyAutomationAppRequest(appId, proxyPath, clientReq, clientRes)
     const forceUpdate = isRunningAutomationAppOutdated(automationApp, runningHealth)
     const launchResult = await launchAutomationApp(appId, { ...sharedOptions, forceUpdate })
     if (!launchResult.success) {
-      sendJson(clientRes, 503, {
+      sendJson(clientRes, launchResult.code === 'AUTOMATION_APP_PORT_BUSY' ? 409 : 503, {
         ok: false,
+        code: launchResult.code,
+        appId,
+        requestedAppId: launchResult.requestedAppId,
+        runningAppId: launchResult.runningAppId,
+        port: launchResult.port,
+        busy: launchResult.busy,
+        activeRunCount: launchResult.activeRunCount,
+        activeRun: launchResult.activeRun,
         message: launchResult.error || `Automation app did not start: ${appId}`,
         logPath: launchResult.logPath,
       })
@@ -673,6 +692,20 @@ async function proxyAutomationAppRequest(appId, proxyPath, clientReq, clientRes)
       }
     }
     automationApp = getAutomationAppById(appId, sharedOptions) || automationApp
+    const readyHealth = await requestAutomationAppHealthPayload(automationApp, 700)
+    if (!isAutomationAppHealthForApp(automationApp, readyHealth)) {
+      const identityConflict = getAutomationAppIdentityConflict(automationApp, readyHealth)
+      sendJson(clientRes, 409, {
+        ok: false,
+        appId,
+        ...(identityConflict || {
+          code: 'AUTOMATION_APP_NOT_READY',
+          requestedAppId: appId,
+          message: `Automation app is not ready: ${appId}`,
+        }),
+      })
+      return
+    }
   }
 
   const targetUrl = new URL(automationApp.url)

@@ -12,7 +12,9 @@ const {
   cancelAutomationRun,
   DEFAULT_AUTOMATION_MODULE_MANIFEST_URL,
   getAutomationAppById,
+  getAutomationAppIdentityConflict,
   getAutomationApps,
+  isAutomationAppHealthForApp,
   isRunningAutomationAppOutdated,
   isValidPackageSha256,
   launchAutomationApp,
@@ -151,6 +153,51 @@ test('automation launcher does not reuse an unidentified process on fixed port 3
     ok: true,
     appId: 'shipping-automation-demo',
     port: 3003,
+  }), true)
+})
+
+test('automation launcher isolates apps that share fixed port 3003 by app id', () => {
+  const dispatchApp = {
+    id: 'dispatch-automation',
+    defaultPort: 3003,
+  }
+  const shippingHealth = {
+    ok: true,
+    appId: 'shipping-automation-demo',
+    port: 3003,
+    busy: true,
+    activeRunCount: 1,
+    activeRun: {
+      action: 'run-xinlongtai-shipping-file',
+    },
+  }
+
+  assert.equal(isAutomationAppHealthForApp(dispatchApp, shippingHealth), false)
+  assert.equal(isAutomationAppHealthForApp(dispatchApp, {
+    ...shippingHealth,
+    appId: 'dispatch-automation',
+  }), true)
+  assert.equal(isAutomationAppHealthForApp(dispatchApp, {
+    ok: true,
+    port: 3003,
+  }), false)
+
+  const conflict = getAutomationAppIdentityConflict(dispatchApp, shippingHealth)
+  assert.equal(conflict.code, 'AUTOMATION_APP_PORT_BUSY')
+  assert.equal(conflict.requestedAppId, 'dispatch-automation')
+  assert.equal(conflict.runningAppId, 'shipping-automation-demo')
+  assert.equal(conflict.port, 3003)
+  assert.equal(conflict.busy, true)
+  assert.equal(conflict.activeRun.action, 'run-xinlongtai-shipping-file')
+})
+
+test('automation launcher preserves unidentified health compatibility on non-shared ports', () => {
+  assert.equal(isAutomationAppHealthForApp({
+    id: 'other-helper',
+    defaultPort: 3004,
+  }, {
+    ok: true,
+    port: 3004,
   }), true)
 })
 
