@@ -24,6 +24,17 @@
     },
     {
       "parameters": {},
+      "id": "manual-execution-trigger",
+      "name": "手动执行入口",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -520,
+        320
+      ]
+    },
+    {
+      "parameters": {},
       "id": "run-server-ticket-worker",
       "name": "领取任务并执行 Playwright",
       "type": "CUSTOM.ticketOwnerScheduled",
@@ -36,6 +47,17 @@
   ],
   "connections": {
     "每分钟检查到期计划": {
+      "main": [
+        [
+          {
+            "node": "领取任务并执行 Playwright",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "手动执行入口": {
       "main": [
         [
           {
