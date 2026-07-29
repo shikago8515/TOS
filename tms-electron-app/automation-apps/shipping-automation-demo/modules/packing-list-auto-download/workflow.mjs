@@ -9,37 +9,41 @@ import { showPackingListAutomationBadge } from "./progress-overlay.mjs";
 import { attachActiveRunBrowserSession } from "../../shared/active-run-browser-session.mjs";
 import { fillLocatorAndVerify, verifyLocatorValueStable } from "../shared/idempotent-actions.mjs";
 import { isRetryableInforNexusError } from "../shared/infornexus-transient-recovery.mjs";
+import { extendPackingListWait } from "./timing.mjs";
 
 const DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36 Edg/149.0.0.0";
 const INFORNEXUS_LOGIN_PATH = "/en/trade/login.jsp";
 const INFORNEXUS_HOME_PATH = "/en/trade/Homepage.jsp?nav=Homenav";
 const PACKING_MANIFEST_VIEW_PATH = "/en/trade/PackingManifestView.jsp";
 const FLEX_VIEW_RPC_PATH = "/remotes/f2.bridge/inline.gtnexus.trade.flexView";
-const FLEX_VIEW_POST_WAIT_MS = 15000;
-const PACKING_MANIFEST_RESULT_WAIT_MS = 4500;
-const PACKING_MANIFEST_APPLY_RESULT_FAST_WAIT_MS = 900;
-const PACKING_MANIFEST_PDF_WAIT_MS = 8000;
-const PACKING_MANIFEST_DETAIL_NAVIGATION_WAIT_MS = 6000;
-const PACKING_MANIFEST_BOOTSTRAP_NAVIGATION_WAIT_MS = 12000;
+const FLEX_VIEW_POST_WAIT_MS = extendPackingListWait(15000);
+const PACKING_MANIFEST_RESULT_WAIT_MS = extendPackingListWait(4500);
+const PACKING_MANIFEST_APPLY_RESULT_FAST_WAIT_MS = extendPackingListWait(900);
+const PACKING_MANIFEST_PDF_WAIT_MS = extendPackingListWait(8000);
+const PACKING_MANIFEST_DETAIL_NAVIGATION_WAIT_MS = extendPackingListWait(6000);
+const PACKING_MANIFEST_BOOTSTRAP_NAVIGATION_WAIT_MS = extendPackingListWait(12000);
 const PACKING_MANIFEST_BOOTSTRAP_MAX_ATTEMPTS = 2;
-const PACKING_MANIFEST_BOOTSTRAP_RETRY_DELAY_MS = 350;
+const PACKING_MANIFEST_BOOTSTRAP_RETRY_DELAY_MS = extendPackingListWait(350);
 const PACKING_MANIFEST_DOWNLOAD_MAX_ATTEMPTS = 2;
 const PACKING_MANIFEST_GROUP_MAX_ATTEMPTS = 2;
-const PACKING_MANIFEST_ALREADY_APPROVED_STABILITY_MS = 250;
-const PACKING_MANIFEST_POPUP_FAST_WAIT_MS = 1500;
-const PACKING_MANIFEST_APPROVAL_TOTAL_WAIT_MS = 12000;
-const PACKING_MANIFEST_APPROVE_ACTION_WAIT_MS = 4000;
-const PACKING_MANIFEST_APPROVAL_CONFIRM_WAIT_MS = 4500;
-const PACKING_MANIFEST_APPROVAL_VERIFY_WAIT_MS = 3500;
-const PACKING_MANIFEST_RESPONSE_BODY_WAIT_MS = 6000;
-const PACKING_MANIFEST_DOWNLOAD_SAVE_WAIT_MS = 8000;
-const PACKING_MANIFEST_HTTP_REQUEST_WAIT_MS = 6000;
+const PACKING_MANIFEST_ALREADY_APPROVED_STABILITY_MS = extendPackingListWait(250);
+const PACKING_MANIFEST_POPUP_FAST_WAIT_MS = extendPackingListWait(1500);
+const PACKING_MANIFEST_APPROVAL_TOTAL_WAIT_MS = extendPackingListWait(12000);
+const PACKING_MANIFEST_APPROVE_ACTION_WAIT_MS = extendPackingListWait(4000);
+const PACKING_MANIFEST_APPROVAL_CONFIRM_WAIT_MS = extendPackingListWait(4500);
+const PACKING_MANIFEST_APPROVAL_VERIFY_WAIT_MS = extendPackingListWait(3500);
+const PACKING_MANIFEST_RESPONSE_BODY_WAIT_MS = extendPackingListWait(6000);
+const PACKING_MANIFEST_DOWNLOAD_SAVE_WAIT_MS = extendPackingListWait(8000);
+const PACKING_MANIFEST_HTTP_REQUEST_WAIT_MS = extendPackingListWait(6000);
 const PACKING_LIST_CHECKPOINT_MAX_ATTEMPTS = 3;
-const PACKING_LIST_CHECKPOINT_RETRY_DELAYS_MS = [250, 750];
-const PACKING_LIST_CHECKPOINT_REQUEST_WAIT_MS = 4000;
-const DEFAULT_PACKING_LIST_DOWNLOAD_CONCURRENCY = 6;
-const MIN_PACKING_LIST_DOWNLOAD_CONCURRENCY = 3;
-const MAX_PACKING_LIST_DOWNLOAD_CONCURRENCY = 6;
+const PACKING_LIST_CHECKPOINT_RETRY_DELAYS_MS = [
+  extendPackingListWait(250),
+  extendPackingListWait(750),
+];
+const PACKING_LIST_CHECKPOINT_REQUEST_WAIT_MS = extendPackingListWait(4000);
+const DEFAULT_PACKING_LIST_DOWNLOAD_CONCURRENCY = 4;
+const MIN_PACKING_LIST_DOWNLOAD_CONCURRENCY = 4;
+const MAX_PACKING_LIST_DOWNLOAD_CONCURRENCY = 4;
 const packingListCheckpointPersistenceStates = new Map();
 
 export function resolvePackingListDownloadConcurrency(options = {}) {
@@ -435,7 +439,7 @@ export async function openPackingListAutoDownloadBrowserSession(options) {
       await ensureLoggedIn(page, credentials);
       browserLoginCompleted = true;
       if (config.postLoginWaitMs > 0) {
-        await page.waitForTimeout(Math.min(config.postLoginWaitMs, 150)).catch(() => {});
+        await page.waitForTimeout(extendPackingListWait(Math.min(config.postLoginWaitMs, 150))).catch(() => {});
       }
       await navigateToInforHomeWithRetry({
         activeRun,
@@ -493,7 +497,7 @@ export async function openPackingListAutoDownloadBrowserSession(options) {
         await ensureLoggedIn(page, credentials);
         browserLoginCompleted = true;
         if (config.postLoginWaitMs > 0) {
-          await page.waitForTimeout(Math.min(config.postLoginWaitMs, 150)).catch(() => {});
+          await page.waitForTimeout(extendPackingListWait(Math.min(config.postLoginWaitMs, 150))).catch(() => {});
         }
       }
       await navigateToPackingManifestWithRetry({
@@ -541,7 +545,7 @@ export async function openPackingListAutoDownloadBrowserSession(options) {
       message: error instanceof Error ? error.message : String(error || "Packing list automation interrupted."),
     });
     if (page && config.keepBrowserOpenOnErrorMs > 0) {
-      await page.waitForTimeout(config.keepBrowserOpenOnErrorMs).catch(() => {});
+      await page.waitForTimeout(extendPackingListWait(config.keepBrowserOpenOnErrorMs)).catch(() => {});
     }
     if (browserSession && typeof browserSession.close === "function") {
       await browserSession.close();
@@ -1233,7 +1237,7 @@ export async function finalizePackingListAutoDownloadBrowserSession(options) {
   });
 
   if (config.keepBrowserOpenOnSuccessMs > 0) {
-    await finalPage.waitForTimeout(config.keepBrowserOpenOnSuccessMs).catch(() => {});
+    await finalPage.waitForTimeout(extendPackingListWait(config.keepBrowserOpenOnSuccessMs)).catch(() => {});
   }
 
   return {
@@ -1452,7 +1456,7 @@ async function openPackingManifestAndDownloadGroups(options) {
       await ensureLoggedIn(page, credentials);
       browserLoginCompleted = true;
       if (config.postLoginWaitMs > 0) {
-        await page.waitForTimeout(Math.min(config.postLoginWaitMs, 150)).catch(() => {});
+        await page.waitForTimeout(extendPackingListWait(Math.min(config.postLoginWaitMs, 150))).catch(() => {});
       }
       await navigateToInforHomeWithRetry({
         activeRun,
@@ -1510,7 +1514,7 @@ async function openPackingManifestAndDownloadGroups(options) {
         await ensureLoggedIn(page, credentials);
         browserLoginCompleted = true;
         if (config.postLoginWaitMs > 0) {
-          await page.waitForTimeout(Math.min(config.postLoginWaitMs, 150)).catch(() => {});
+          await page.waitForTimeout(extendPackingListWait(Math.min(config.postLoginWaitMs, 150))).catch(() => {});
         }
       }
       await navigateToPackingManifestWithRetry({
@@ -1624,7 +1628,7 @@ async function openPackingManifestAndDownloadGroups(options) {
     });
 
     if (config.keepBrowserOpenOnSuccessMs > 0) {
-      await page.waitForTimeout(config.keepBrowserOpenOnSuccessMs).catch(() => {});
+      await page.waitForTimeout(extendPackingListWait(config.keepBrowserOpenOnSuccessMs)).catch(() => {});
     }
 
     return {
@@ -1646,7 +1650,7 @@ async function openPackingManifestAndDownloadGroups(options) {
       message: error instanceof Error ? error.message : String(error || "Packing list automation interrupted."),
     });
     if (page && config.keepBrowserOpenOnErrorMs > 0) {
-      await page.waitForTimeout(config.keepBrowserOpenOnErrorMs).catch(() => {});
+      await page.waitForTimeout(extendPackingListWait(config.keepBrowserOpenOnErrorMs)).catch(() => {});
     }
     throw error;
   } finally {
@@ -3428,7 +3432,7 @@ async function openPackingManifestSearchPage(page, packingManifestUrl, config, p
       return;
     }
     if (await openPackingManifestFilterPanel(page)) {
-      await page.waitForTimeout(120).catch(() => {});
+      await page.waitForTimeout(extendPackingListWait(120)).catch(() => {});
       if (await hasReadyPackingManifestPoInput(page)) {
         await showPackingListAutomationBadge(page, "箱单查询页已就绪", {
           phase: "packing-manifest-ready",
@@ -3469,7 +3473,7 @@ async function ensurePackingManifestSearchReady(page, packingManifestUrl, config
       return true;
     }
     await openPackingManifestFilterPanel(page);
-    await page.waitForTimeout(150).catch(() => {});
+    await page.waitForTimeout(extendPackingListWait(150)).catch(() => {});
     if (await hasReadyPackingManifestPoInput(page)) {
       return true;
     }
@@ -3569,7 +3573,7 @@ async function clearMismatchedPackingManifestPoFilterChip(page, poNumber) {
     }, expected).catch(() => false);
     if (didClear) {
       cleared = true;
-      await page.waitForTimeout(180).catch(() => {});
+      await page.waitForTimeout(extendPackingListWait(180)).catch(() => {});
       break;
     }
   }
@@ -3645,7 +3649,7 @@ async function resolvePackingManifestResultLink(page, poNumber, config) {
         }
       }
     }
-    await page.waitForTimeout(200).catch(() => {});
+    await page.waitForTimeout(extendPackingListWait(200)).catch(() => {});
   }
   return null;
 }
@@ -3659,7 +3663,7 @@ async function resolvePackingManifestResultLinkInfo(page, poNumber, config) {
         return linkInfo;
       }
     }
-    await page.waitForTimeout(200).catch(() => {});
+    await page.waitForTimeout(extendPackingListWait(200)).catch(() => {});
   }
   return null;
 }
@@ -3667,7 +3671,7 @@ async function resolvePackingManifestResultLinkInfo(page, poNumber, config) {
 async function waitForPreferredPackingManifestDomLinkInfo(
   page,
   poNumber = "",
-  timeoutMs = 1500,
+  timeoutMs = extendPackingListWait(1500),
   expectedCandidateCount = 0,
 ) {
   const deadline = Date.now() + Math.max(200, Number(timeoutMs) || 1500);
@@ -3700,7 +3704,7 @@ async function waitForPreferredPackingManifestDomLinkInfo(
         return linkInfo;
       }
     }
-    await page.waitForTimeout(60).catch(() => {});
+    await page.waitForTimeout(extendPackingListWait(60)).catch(() => {});
   }
   return null;
 }
@@ -3725,7 +3729,7 @@ async function openFirstPackingManifestSearchResult(page, responseLinkInfo, conf
       const preferredDomLink = await waitForPreferredPackingManifestDomLinkInfo(
         page,
         poNumber,
-        Math.min(Number(config.navigationTimeoutMs) || 30000, 1800),
+        Math.min(Number(config.navigationTimeoutMs) || 30000, extendPackingListWait(1800)),
         responseCandidateCount,
       ).catch(() => null);
       return {
@@ -3815,7 +3819,7 @@ async function waitForAndNavigatePackingManifestResultInPage(page, config, poNum
       break;
     }
 
-    await page.waitForTimeout(150).catch(() => {});
+    await page.waitForTimeout(extendPackingListWait(150)).catch(() => {});
   }
 
   if (linkInfo?.notFound) {
@@ -3853,13 +3857,15 @@ async function clickExactPackingManifestResultAnchor(page, linkInfo, config) {
     const count = await anchors.count().catch(() => 0);
     for (let index = 0; index < count; index += 1) {
       const anchor = anchors.nth(index);
-      const text = await anchor.innerText({ timeout: 300 }).catch(() => "");
+      const text = await anchor.innerText({
+        timeout: extendPackingListWait(300),
+      }).catch(() => "");
       const normalizedText = String(text || "").replace(/\s+/g, " ").trim();
       if (hrefFolderId && normalizedText && normalizedText !== hrefFolderId) {
         continue;
       }
       await anchor.click({
-        timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, 3000),
+        timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, extendPackingListWait(3000)),
       });
       return true;
     }
@@ -4593,7 +4599,9 @@ async function openPackingManifestDetail(page, resultLink, config, linkInfo = nu
     return page;
   }
 
-  const popupPromise = page.waitForEvent("popup", { timeout: 3000 }).catch(() => null);
+  const popupPromise = page.waitForEvent("popup", {
+    timeout: extendPackingListWait(3000),
+  }).catch(() => null);
   await Promise.all([
     page.waitForNavigation({
       waitUntil: "domcontentloaded",
@@ -4621,7 +4629,7 @@ async function openPackingManifestDetailByUrl(page, linkInfo, config) {
   const beforeUrl = page.url();
   const detailUrl = new URL(href, beforeUrl).toString();
   const urlChangePromise = page.waitForURL((url) => !isPackingManifestResultsUrl(url.toString()), {
-    timeout: 2000,
+    timeout: extendPackingListWait(2000),
   }).catch(() => null);
   await page.evaluate((url) => {
     window.location.assign(url);
@@ -4647,8 +4655,10 @@ async function openPackingManifestDetailByUrl(page, linkInfo, config) {
 }
 
 async function forceNavigatePackingManifestDocumentLink(page, resultLink, detailUrl, config) {
-  const quickTimeout = 2000;
-  await resultLink.scrollIntoViewIfNeeded({ timeout: 1000 }).catch(() => {});
+  const quickTimeout = extendPackingListWait(2000);
+  await resultLink.scrollIntoViewIfNeeded({
+    timeout: extendPackingListWait(1000),
+  }).catch(() => {});
 
   const urlChangePromise = page.waitForURL((url) => !isPackingManifestResultsUrl(url.toString()), {
     timeout: quickTimeout,
@@ -4689,8 +4699,10 @@ async function forceNavigatePackingManifestDocumentLink(page, resultLink, detail
 }
 
 async function clickPackingManifestDocumentLink(page, resultLink, href, linkText, config) {
-  const timeout = Math.min(config.navigationTimeoutMs, 8000);
-  await resultLink.scrollIntoViewIfNeeded({ timeout: 3000 }).catch(() => {});
+  const timeout = Math.min(config.navigationTimeoutMs, extendPackingListWait(8000));
+  await resultLink.scrollIntoViewIfNeeded({
+    timeout: extendPackingListWait(3000),
+  }).catch(() => {});
 
   try {
     await resultLink.click({ timeout });
@@ -4755,7 +4767,9 @@ async function clickPackingManifestDocumentLink(page, resultLink, href, linkText
 
 async function clickResultLinkWithFallback(resultLink, config) {
   try {
-    await resultLink.click({ timeout: Math.min(config.navigationTimeoutMs, 8000) });
+    await resultLink.click({
+      timeout: Math.min(config.navigationTimeoutMs, extendPackingListWait(8000)),
+    });
     return;
   } catch {
     await resultLink.evaluate((element) => {
@@ -4886,7 +4900,7 @@ async function downloadPackingManifestPdfForGroupWithRetry(options) {
                 PACKING_MANIFEST_DETAIL_NAVIGATION_WAIT_MS,
               ),
             }).catch(() => null);
-            await options.page.waitForTimeout(80).catch(() => {});
+            await options.page.waitForTimeout(extendPackingListWait(80)).catch(() => {});
           } catch {
             // The retry itself will surface a definitive error if the page cannot recover.
           }
@@ -5043,14 +5057,16 @@ async function downloadPackingManifestPdfForGroup(options) {
   const mainPdfResponsePromise = downloadPage.waitForResponse((response) => (
     isLikelyPackingManifestPdfResponse(response)
   ), {
-    timeout: Math.min(PACKING_MANIFEST_PDF_WAIT_MS, 6000),
+    timeout: Math.min(PACKING_MANIFEST_PDF_WAIT_MS, extendPackingListWait(6000)),
   }).catch(() => null);
   const mainDownloadPromise = downloadPage.waitForEvent("download", {
-    timeout: Math.min(PACKING_MANIFEST_PDF_WAIT_MS, 6000),
+    timeout: Math.min(PACKING_MANIFEST_PDF_WAIT_MS, extendPackingListWait(6000)),
   }).catch(() => null);
 
   const viewPdfItem = await openPackingManifestViewPdfMenuItem(downloadPage, config);
-  const popupPromise = downloadPage.waitForEvent("popup", { timeout: 6000 })
+  const popupPromise = downloadPage.waitForEvent("popup", {
+    timeout: extendPackingListWait(6000),
+  })
     .then((candidate) => {
       if (candidate) {
         popup = candidate;
@@ -5063,24 +5079,28 @@ async function downloadPackingManifestPdfForGroup(options) {
     .catch(() => null);
   const popupDownloadPromise = popupPromise.then((candidate) => (
     candidate
-      ? candidate.waitForEvent("download", { timeout: 6000 }).catch(() => null)
+      ? candidate.waitForEvent("download", {
+          timeout: extendPackingListWait(6000),
+        }).catch(() => null)
       : null
   ));
   const popupPdfResponsePromise = popupPromise.then((candidate) => (
     candidate
       ? candidate.waitForResponse((response) => isLikelyPackingManifestPdfResponse(response), {
-        timeout: Math.min(PACKING_MANIFEST_PDF_WAIT_MS, 6000),
+        timeout: Math.min(PACKING_MANIFEST_PDF_WAIT_MS, extendPackingListWait(6000)),
       }).catch(() => null)
       : null
   ));
-  await viewPdfItem.click({ timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, 4000) });
+  await viewPdfItem.click({
+    timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, extendPackingListWait(4000)),
+  });
   popup = await Promise.race([
     popupPromise,
     delay(PACKING_MANIFEST_POPUP_FAST_WAIT_MS).then(() => null),
   ]);
   if (popup) {
     await popup.waitForLoadState("domcontentloaded", {
-      timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, 5000),
+      timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, extendPackingListWait(5000)),
     }).catch(() => {});
   }
 
@@ -5093,7 +5113,7 @@ async function downloadPackingManifestPdfForGroup(options) {
     captureWhenPresent(popupDownloadPromise, "download"),
     captureWhenPresent(mainPdfResponsePromise, "response"),
     captureWhenPresent(popupPdfResponsePromise, "response"),
-    delay(6000).then(() => null),
+    delay(extendPackingListWait(6000)).then(() => null),
   ]);
   if (capturedPdf?.kind === "download") {
     return withPackingManifestApprovalInfo(
@@ -5117,7 +5137,7 @@ async function downloadPackingManifestPdfForGroup(options) {
   if (!popup) {
     popup = await Promise.race([
       popupPromise,
-      delay(80).then(() => null),
+      delay(extendPackingListWait(80)).then(() => null),
     ]);
   }
   const pdfViewerPage = popup || downloadPage;
@@ -5226,7 +5246,11 @@ async function ensurePackingManifestApproval(page, config) {
         attempts: attempt,
         source: clickResult.source || "approve-click-failed",
       };
-      await delay(Math.min(600, 250 * attempt, remainingApprovalMs()));
+      await delay(Math.min(
+        extendPackingListWait(600),
+        extendPackingListWait(250 * attempt),
+        remainingApprovalMs(),
+      ));
       continue;
     }
 
@@ -5246,7 +5270,11 @@ async function ensurePackingManifestApproval(page, config) {
         okSource: confirmationResult.source || "",
         source: confirmationResult.source || "approve-confirmation-failed",
       };
-      await delay(Math.min(700, 300 * attempt, remainingApprovalMs()));
+      await delay(Math.min(
+        extendPackingListWait(700),
+        extendPackingListWait(300 * attempt),
+        remainingApprovalMs(),
+      ));
       continue;
     }
 
@@ -5276,7 +5304,11 @@ async function ensurePackingManifestApproval(page, config) {
       okSource: confirmationResult.source || "",
       source: `approval-postcondition-not-met:${verifiedState.source || "unknown"}`,
     };
-    await delay(Math.min(700, 300 * attempt, remainingApprovalMs()));
+    await delay(Math.min(
+      extendPackingListWait(700),
+      extendPackingListWait(300 * attempt),
+      remainingApprovalMs(),
+    ));
   }
 
   return lastResult;
@@ -5335,7 +5367,7 @@ async function waitForPackingManifestApprovalVerified(
     if (lastState.completed) {
       return lastState;
     }
-    await delay(250);
+    await delay(extendPackingListWait(250));
   }
   return lastState;
 }
@@ -5372,18 +5404,21 @@ async function approvePackingManifestDetailIfPresent(
       if (clickResult.clicked) {
         await Promise.race([
           page.waitForLoadState("domcontentloaded", {
-            timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, 1200),
+            timeout: Math.min(
+              Number(config.navigationTimeoutMs) || 30000,
+              extendPackingListWait(1200),
+            ),
           }).catch(() => null),
-          delay(1200),
+          delay(extendPackingListWait(1200)),
         ]);
-        await page.waitForTimeout(80).catch(() => {});
+        await page.waitForTimeout(extendPackingListWait(80)).catch(() => {});
         return clickResult;
       }
       if (clickResult.found) {
         lastFoundSource = clickResult.source || "approve-button-found-not-clicked";
       }
     }
-    await delay(250);
+    await delay(extendPackingListWait(250));
   }
 
   return {
@@ -5452,7 +5487,7 @@ async function confirmPackingManifestApprovalIfNeeded(
         };
       }
     }
-    await delay(250);
+    await delay(extendPackingListWait(250));
   }
 
   return {
@@ -5630,14 +5665,20 @@ async function clickPackingManifestApproveButtonInRoot(page, root) {
       const count = Math.min(await candidate.locator.count().catch(() => 0), 8);
       for (let index = 0; index < count; index += 1) {
         const locator = candidate.locator.nth(index);
-        const visible = await locator.isVisible({ timeout: 300 }).catch(() => false);
-        const enabled = await locator.isEnabled({ timeout: 300 }).catch(() => false);
+        const visible = await locator.isVisible({
+          timeout: extendPackingListWait(300),
+        }).catch(() => false);
+        const enabled = await locator.isEnabled({
+          timeout: extendPackingListWait(300),
+        }).catch(() => false);
         if (!visible || !enabled) {
           continue;
         }
         try {
-          await locator.scrollIntoViewIfNeeded({ timeout: 1000 }).catch(() => {});
-          await locator.click({ timeout: 3500 });
+          await locator.scrollIntoViewIfNeeded({
+            timeout: extendPackingListWait(1000),
+          }).catch(() => {});
+          await locator.click({ timeout: extendPackingListWait(3500) });
           return {
             clicked: true,
             found: true,
@@ -5750,8 +5791,13 @@ async function clickPackingManifestApprovalOkButtonInRoot(page, root) {
         continue;
       }
       try {
-        await locator.scrollIntoViewIfNeeded({ timeout: 800 }).catch(() => {});
-        await locator.click({ timeout: 1800, force: true });
+        await locator.scrollIntoViewIfNeeded({
+          timeout: extendPackingListWait(800),
+        }).catch(() => {});
+        await locator.click({
+          timeout: extendPackingListWait(1800),
+          force: true,
+        });
         return {
           clicked: true,
           found: true,
@@ -5921,7 +5967,7 @@ async function waitForPackingManifestApprovalOkSettled(
     waitForPackingManifestApprovalOkButtonGone(page, timeoutMs).catch(() => null),
     delay(timeoutMs).then(() => false),
   ]);
-  await page.waitForTimeout(120).catch(() => {});
+  await page.waitForTimeout(extendPackingListWait(120)).catch(() => {});
   if (settled === false) {
     return false;
   }
@@ -5935,7 +5981,7 @@ async function waitForPackingManifestApprovalOkButtonGone(page, timeoutMs) {
     if (!stillVisible) {
       return true;
     }
-    await delay(250);
+    await delay(extendPackingListWait(250));
   }
   return false;
 }
@@ -6042,16 +6088,26 @@ async function resolvePackingManifestPdfUrlFromDetailPage(page) {
 }
 
 async function openPackingManifestViewPdfMenuItem(page, config) {
-  const deadline = Date.now() + 2500;
+  const deadline = Date.now() + extendPackingListWait(2500);
   const existingItem = await findVisibleViewPdfMenuItem(page, deadline);
   if (existingItem) {
     return existingItem;
   }
 
   const printPdfButton = page.locator('button[title="Print / PDF"], button').filter({ hasText: /Print\s*\/\s*PDF/i }).first();
-  if (await isLocatorVisible(printPdfButton, Math.max(0, Math.min(500, deadline - Date.now())))) {
+  if (await isLocatorVisible(
+    printPdfButton,
+    Math.max(0, Math.min(extendPackingListWait(500), deadline - Date.now())),
+  )) {
     await printPdfButton.click({
-      timeout: Math.max(1, Math.min(Number(config.navigationTimeoutMs) || 30000, 800, deadline - Date.now())),
+      timeout: Math.max(
+        1,
+        Math.min(
+          Number(config.navigationTimeoutMs) || 30000,
+          extendPackingListWait(800),
+          deadline - Date.now(),
+        ),
+      ),
     });
     const viewPdf = await findVisibleViewPdfMenuItem(page, deadline);
     if (viewPdf) {
@@ -6074,11 +6130,21 @@ async function openPackingManifestViewPdfMenuItem(page, config) {
       for (let index = count - 1; index >= 0; index -= 1) {
         if (Date.now() >= deadline) break;
         const candidate = group.nth(index);
-        if (!await isLocatorVisible(candidate, Math.max(0, Math.min(120, deadline - Date.now())))) {
+        if (!await isLocatorVisible(
+          candidate,
+          Math.max(0, Math.min(extendPackingListWait(120), deadline - Date.now())),
+        )) {
           continue;
         }
         await candidate.click({
-          timeout: Math.max(1, Math.min(Number(config.navigationTimeoutMs) || 30000, 600, deadline - Date.now())),
+          timeout: Math.max(
+            1,
+            Math.min(
+              Number(config.navigationTimeoutMs) || 30000,
+              extendPackingListWait(600),
+              deadline - Date.now(),
+            ),
+          ),
         }).catch(() => {});
         const menuItem = await findVisibleViewPdfMenuItem(page, deadline);
         if (menuItem) {
@@ -6091,7 +6157,10 @@ async function openPackingManifestViewPdfMenuItem(page, config) {
   throw new Error("未找到箱单详情页的 View PDF 下拉菜单项。");
 }
 
-async function findVisibleViewPdfMenuItem(page, deadline = Date.now() + 1200) {
+async function findVisibleViewPdfMenuItem(
+  page,
+  deadline = Date.now() + extendPackingListWait(1200),
+) {
   for (const root of [page, ...page.frames()]) {
     const candidates = [
       root.locator('a[href="javascript:loadPDF();"]').first(),
@@ -6102,7 +6171,10 @@ async function findVisibleViewPdfMenuItem(page, deadline = Date.now() + 1200) {
       if (Date.now() >= deadline) {
         return null;
       }
-      if (await isLocatorVisible(item, Math.max(0, Math.min(150, deadline - Date.now())))) {
+      if (await isLocatorVisible(
+        item,
+        Math.max(0, Math.min(extendPackingListWait(150), deadline - Date.now())),
+      )) {
         return item;
       }
     }
@@ -6119,7 +6191,7 @@ function isLikelyPackingManifestPdfResponse(response) {
 }
 
 async function clickPdfViewerSaveButton(page, config) {
-  const deadline = Date.now() + 1500;
+  const deadline = Date.now() + extendPackingListWait(1500);
   const selectors = [
     '[title="Save"]',
     '[aria-label="Save"]',
@@ -6136,9 +6208,19 @@ async function clickPdfViewerSaveButton(page, config) {
       break;
     }
     const locator = page.locator(selector).first();
-    if (await isLocatorVisible(locator, Math.max(0, Math.min(150, deadline - Date.now())))) {
+    if (await isLocatorVisible(
+      locator,
+      Math.max(0, Math.min(extendPackingListWait(150), deadline - Date.now())),
+    )) {
       await locator.click({
-        timeout: Math.max(1, Math.min(Number(config.navigationTimeoutMs) || 30000, 500, deadline - Date.now())),
+        timeout: Math.max(
+          1,
+          Math.min(
+            Number(config.navigationTimeoutMs) || 30000,
+            extendPackingListWait(500),
+            deadline - Date.now(),
+          ),
+        ),
       }).catch(() => {});
       return true;
     }
@@ -6147,16 +6229,16 @@ async function clickPdfViewerSaveButton(page, config) {
 }
 
 async function triggerPdfViewerSaveDownload(page, config) {
-  const deadline = Date.now() + 4500;
+  const deadline = Date.now() + extendPackingListWait(4500);
   const downloadPromise = page.waitForEvent("download", {
-    timeout: Math.min(PACKING_MANIFEST_PDF_WAIT_MS, 5000),
+    timeout: Math.min(PACKING_MANIFEST_PDF_WAIT_MS, extendPackingListWait(5000)),
   }).catch(() => null);
 
   const clickedSave = await clickPdfViewerSaveButton(page, config);
   if (clickedSave) {
     const download = await Promise.race([
       downloadPromise,
-      delay(Math.max(0, Math.min(1200, deadline - Date.now()))).then(() => null),
+      delay(Math.max(0, Math.min(extendPackingListWait(1200), deadline - Date.now()))).then(() => null),
     ]);
     if (download) {
       return download;
@@ -6166,7 +6248,7 @@ async function triggerPdfViewerSaveDownload(page, config) {
   await page.keyboard.press("Control+S").catch(() => {});
   let download = await Promise.race([
     downloadPromise,
-    delay(Math.max(0, Math.min(1200, deadline - Date.now()))).then(() => null),
+    delay(Math.max(0, Math.min(extendPackingListWait(1200), deadline - Date.now()))).then(() => null),
   ]);
   if (download) {
     return download;
@@ -6179,7 +6261,7 @@ async function triggerPdfViewerSaveDownload(page, config) {
     await page.mouse.click(point.x, point.y).catch(() => {});
     download = await Promise.race([
       downloadPromise,
-      delay(Math.max(0, Math.min(900, deadline - Date.now()))).then(() => null),
+      delay(Math.max(0, Math.min(extendPackingListWait(900), deadline - Date.now()))).then(() => null),
     ]);
     if (download) {
       return download;
@@ -6204,7 +6286,7 @@ async function waitForPdfViewerSurface(page, timeoutMs) {
     if (hasViewer) {
       return true;
     }
-    await page.waitForTimeout(250).catch(() => {});
+    await page.waitForTimeout(extendPackingListWait(250)).catch(() => {});
   }
   return false;
 }
@@ -6250,17 +6332,17 @@ async function buildPdfViewerSaveClickPoints(page) {
   return points;
 }
 
-async function findPdfEmbedSource(page, timeoutMs = 1000) {
+async function findPdfEmbedSource(page, timeoutMs = extendPackingListWait(1000)) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const src = await page.locator('embed[type="application/pdf"], iframe[src*=".pdf"], iframe[src*="pdf"]')
       .first()
-      .getAttribute("src", { timeout: 500 })
+      .getAttribute("src", { timeout: extendPackingListWait(500) })
       .catch(() => "");
     if (src && src !== "about:blank") {
       return src;
     }
-    await page.waitForTimeout(300).catch(() => {});
+    await page.waitForTimeout(extendPackingListWait(300)).catch(() => {});
   }
   return "";
 }
@@ -6273,7 +6355,7 @@ async function saveDownloadAs(download, filePath, fileName, source) {
   if (saveResult.timedOut) {
     await Promise.race([
       Promise.resolve().then(() => download.cancel?.()).catch(() => {}),
-      delay(500),
+      delay(extendPackingListWait(500)),
     ]);
     await unlink(filePath).catch(() => {});
     throw new Error(`浏览器保存箱单 PDF 超过 ${PACKING_MANIFEST_DOWNLOAD_SAVE_WAIT_MS}ms，已取消并快速重试：${fileName}`);
@@ -6352,7 +6434,7 @@ async function fetchAndSavePackingManifestPdfUrl(options) {
       Accept: "application/pdf,application/octet-stream,*/*",
       ...(referer ? { Referer: referer } : {}),
     },
-    timeout: Math.min(PACKING_MANIFEST_PDF_WAIT_MS, 8000),
+    timeout: Math.min(PACKING_MANIFEST_PDF_WAIT_MS, extendPackingListWait(8000)),
   }).catch(() => null);
   if (!response) {
     return null;
@@ -6538,7 +6620,8 @@ async function addRequestSessionCookiesToContext(context, requestSession, loginO
 }
 
 async function resolvePackingManifestPoInput(page, config) {
-  const deadline = Date.now() + Math.min(Number(config.navigationTimeoutMs) || 30000, 4500);
+  const deadline = Date.now()
+    + Math.min(Number(config.navigationTimeoutMs) || 30000, extendPackingListWait(4500));
   let lastError = "";
 
   while (Date.now() < deadline) {
@@ -6553,7 +6636,7 @@ async function resolvePackingManifestPoInput(page, config) {
         lastError = error instanceof Error ? error.message : String(error || "");
       }
     }
-    await page.waitForTimeout(100).catch(() => {});
+    await page.waitForTimeout(extendPackingListWait(100)).catch(() => {});
   }
 
   throw new Error(`未找到箱单页面的 PO Number(s) contains 输入框。${lastError ? `最后一次等待信息：${lastError}` : ""}`);
@@ -6634,24 +6717,29 @@ async function locatePackingManifestPoInputInFilterPanel(root) {
     return null;
   }
   const locator = root.locator(`input[data-tos-packing-list-po-input="${token}"]`).first();
-  await locator.waitFor({ state: "visible", timeout: 300 });
+  await locator.waitFor({
+    state: "visible",
+    timeout: extendPackingListWait(300),
+  });
   return locator;
 }
 
 async function fillPackingManifestPoFilter(page, input, poNumber, config) {
-  await input.click({ timeout: Math.min(config.navigationTimeoutMs, 900) }).catch(() => {});
+  await input.click({
+    timeout: Math.min(config.navigationTimeoutMs, extendPackingListWait(900)),
+  }).catch(() => {});
   await input.press(process.platform === "darwin" ? "Meta+A" : "Control+A", {
-    timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, 800),
+    timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, extendPackingListWait(800)),
   }).catch(() => {});
   await input.press("Backspace", {
-    timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, 800),
+    timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, extendPackingListWait(800)),
   }).catch(() => {});
   await input.type(poNumber, {
     delay: 8,
-    timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, 1800),
+    timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, extendPackingListWait(1800)),
   }).catch(async () => {
     await input.fill(poNumber, {
-      timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, 1200),
+      timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, extendPackingListWait(1200)),
     });
   }).catch(async () => {
     await input.evaluate((element, value) => {
@@ -6662,27 +6750,27 @@ async function fillPackingManifestPoFilter(page, input, poNumber, config) {
       element.dispatchEvent(new Event("input", { bubbles: true }));
       element.dispatchEvent(new Event("change", { bubbles: true }));
       element.blur();
-    }, poNumber, { timeout: 1200 });
+    }, poNumber, { timeout: extendPackingListWait(1200) });
   });
   await dispatchInputEvents(input);
   await commitPackingManifestPoInput(input, page);
 
   const poValue = await verifyLocatorValueStable(input, poNumber, {
     label: `Packing List PO Number(s) ${poNumber}`,
-    settleMs: 80,
-    timeoutMs: 800,
+    settleMs: extendPackingListWait(80),
+    timeoutMs: extendPackingListWait(800),
   }).catch(async () => {
     await fillLocatorAndVerify(input, poNumber, {
       label: `Packing List PO Number(s) ${poNumber}`,
-      settleMs: 80,
-      timeoutMs: Math.min(Number(config.navigationTimeoutMs) || 30000, 1800),
+      settleMs: extendPackingListWait(80),
+      timeoutMs: Math.min(Number(config.navigationTimeoutMs) || 30000, extendPackingListWait(1800)),
     });
     await dispatchInputEvents(input);
     await commitPackingManifestPoInput(input, page);
     return verifyLocatorValueStable(input, poNumber, {
       label: `Packing List PO Number(s) ${poNumber}`,
-      settleMs: 80,
-      timeoutMs: 800,
+      settleMs: extendPackingListWait(80),
+      timeoutMs: extendPackingListWait(800),
     });
   });
   const actualValue = poValue.actual;
@@ -6695,7 +6783,10 @@ async function fillPackingManifestPoFilter(page, input, poNumber, config) {
     outcome: null,
     response: null,
   };
-  const responsePromise = waitForFlexViewPost(page, Math.min(FLEX_VIEW_POST_WAIT_MS, 6000))
+  const responsePromise = waitForFlexViewPost(
+    page,
+    Math.min(FLEX_VIEW_POST_WAIT_MS, extendPackingListWait(6000)),
+  )
     .then(async (response) => {
       if (response) {
         responseState.response = response;
@@ -6750,7 +6841,7 @@ async function fillPackingManifestPoFilter(page, input, poNumber, config) {
 
   const response = responseState.response || await Promise.race([
     responsePromise,
-    delay(80).then(() => null),
+    delay(extendPackingListWait(80)).then(() => null),
   ]).catch(() => null);
   if (response) {
     await waitForPageSettled(page, config);
@@ -6782,7 +6873,8 @@ async function clickPackingManifestApplyButton(page, config) {
     return true;
   }
 
-  const deadline = Date.now() + Math.min(Number(config.navigationTimeoutMs) || 30000, 1200);
+  const deadline = Date.now()
+    + Math.min(Number(config.navigationTimeoutMs) || 30000, extendPackingListWait(1200));
   let lastError = "";
   while (Date.now() < deadline) {
     for (const root of [page, ...page.frames()]) {
@@ -6793,7 +6885,7 @@ async function clickPackingManifestApplyButton(page, config) {
         try {
           await applyButton.click({
             force: true,
-            timeout: 350,
+            timeout: extendPackingListWait(350),
           });
           return true;
         } catch (error) {
@@ -6807,7 +6899,7 @@ async function clickPackingManifestApplyButton(page, config) {
         try {
           await applyButton.click({
             force: true,
-            timeout: 500,
+            timeout: extendPackingListWait(500),
           });
           return true;
         } catch (error) {
@@ -6818,14 +6910,14 @@ async function clickPackingManifestApplyButton(page, config) {
       try {
         await applyText.click({
           force: true,
-          timeout: 500,
+          timeout: extendPackingListWait(500),
         });
         return true;
       } catch (error) {
         lastError = error instanceof Error ? error.message : String(error || "");
       }
     }
-    await page.waitForTimeout(80).catch(() => {});
+    await page.waitForTimeout(extendPackingListWait(80)).catch(() => {});
   }
   throw new Error(`未找到箱单页面精确 Apply 按钮：button.btn.btn-primary[title='Apply'][data-buttonname='constraintApplyButton']。${lastError ? `最后一次等待信息：${lastError}` : ""}`);
 }
@@ -7095,7 +7187,7 @@ async function waitForPackingManifestSearchOutcome(
         lastOutcome = outcome;
       }
     }
-    await page.waitForTimeout(60).catch(() => {});
+    await page.waitForTimeout(extendPackingListWait(60)).catch(() => {});
   }
   return lastOutcome;
 }
@@ -7105,7 +7197,9 @@ async function hasPackingManifestPoFilterChip(page, poNumber) {
   if (!expected) return false;
   const pattern = new RegExp(`PO\\s*Number\\(s\\)\\s*contains\\s*${escapeRegExp(expected)}`, "i");
   for (const root of [page, ...page.frames()]) {
-    const text = await root.locator("body").first().innerText({ timeout: 500 }).catch(() => "");
+    const text = await root.locator("body").first().innerText({
+      timeout: extendPackingListWait(500),
+    }).catch(() => "");
     if (text.includes(expected) && pattern.test(text)) {
       return true;
     }
@@ -7120,16 +7214,16 @@ async function dispatchInputEvents(input) {
     element.dispatchEvent(new KeyboardEvent("keyup", { key: "0", bubbles: true, cancelable: true }));
     element.dispatchEvent(new Event("change", { bubbles: true }));
     element.dispatchEvent(new FocusEvent("blur", { bubbles: true }));
-  }, undefined, { timeout: 600 }).catch(() => {});
+  }, undefined, { timeout: extendPackingListWait(600) }).catch(() => {});
 }
 
 async function commitPackingManifestPoInput(input, page) {
-  await input.press("Tab", { timeout: 800 }).catch(async () => {
+  await input.press("Tab", { timeout: extendPackingListWait(800) }).catch(async () => {
     await input.evaluate((element) => {
       element.blur();
-    }, undefined, { timeout: 600 }).catch(() => {});
+    }, undefined, { timeout: extendPackingListWait(600) }).catch(() => {});
   });
-  await page.waitForTimeout(80).catch(() => {});
+  await page.waitForTimeout(extendPackingListWait(80)).catch(() => {});
 }
 
 function waitForFlexViewPost(page, timeoutMs) {
@@ -7143,9 +7237,9 @@ function waitForFlexViewPost(page, timeoutMs) {
 
 async function waitForPageSettled(page, config) {
   await page.waitForLoadState("domcontentloaded", {
-    timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, 5000),
+    timeout: Math.min(Number(config.navigationTimeoutMs) || 30000, extendPackingListWait(5000)),
   }).catch(() => {});
-  await page.waitForTimeout(80).catch(() => {});
+  await page.waitForTimeout(extendPackingListWait(80)).catch(() => {});
 }
 
 async function isBrowserLoginPage(page) {

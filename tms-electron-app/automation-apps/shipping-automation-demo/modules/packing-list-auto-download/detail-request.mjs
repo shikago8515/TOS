@@ -1,8 +1,9 @@
 import { writeFile } from "node:fs/promises";
+import { extendPackingListWait } from "./timing.mjs";
 
-const PACKING_MANIFEST_PDF_WAIT_MS = 8000;
-const PACKING_MANIFEST_DETAIL_REQUEST_WAIT_MS = 3000;
-const PACKING_MANIFEST_RESPONSE_BODY_WAIT_MS = 6000;
+const PACKING_MANIFEST_PDF_WAIT_MS = extendPackingListWait(8000);
+const PACKING_MANIFEST_DETAIL_REQUEST_WAIT_MS = extendPackingListWait(3000);
+const PACKING_MANIFEST_RESPONSE_BODY_WAIT_MS = extendPackingListWait(6000);
 
 export async function downloadApprovedPackingManifestPdfByDetailRequest(options) {
   const detailRequestResult = await resolvePackingManifestPdfUrlFromDetailRequest({
