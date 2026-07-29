@@ -59,6 +59,7 @@ services:
     volumes:
       - tos-ticket-n8n-data:/home/node/.n8n
       - ./workflows:/workflows:ro
+      - ./custom-nodes/n8n-nodes-tos-ticket-owner/nodes/TicketOwnerScheduled/runner.js:/opt/n8n-custom-nodes/n8n-nodes-tos-ticket-owner/nodes/TicketOwnerScheduled/runner.js:ro
     tmpfs:
       - /tmp:rw,nosuid,nodev,size=768m
       - /data/executor:rw,nosuid,nodev,size=1g,uid=1000,gid=1000,mode=0700
