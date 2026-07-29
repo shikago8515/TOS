@@ -4,6 +4,24 @@ const { spawn } = require("node:child_process");
 const { mkdir, writeFile } = require("node:fs/promises");
 const path = require("node:path");
 
+const EXECUTOR_INHERITED_ENV_KEYS = Object.freeze([
+  "PATH",
+  "HOME",
+  "LANG",
+  "LANGUAGE",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TZ",
+  "TMPDIR",
+  "TMP",
+  "TEMP",
+  "XDG_CACHE_HOME",
+  "XDG_CONFIG_HOME",
+  "PLAYWRIGHT_BROWSERS_PATH",
+  "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD",
+  "TOS_CHROMIUM_EXECUTABLE_PATH",
+]);
+
 
 async function runScheduledTicketJob({ jobId, log = () => {} }) {
   const config = readConfig();
@@ -152,14 +170,7 @@ function startExecutor(config, log) {
   const entry = path.join(config.executorRoot, "server.mjs");
   const child = spawn(process.execPath, [entry], {
     cwd: config.executorRoot,
-    env: {
-      ...process.env,
-      TMS_PLAYWRIGHT_HOST: "127.0.0.1",
-      TMS_PLAYWRIGHT_PORT: String(config.port),
-      TMS_PLAYWRIGHT_DATA_DIR: config.dataRoot,
-      TMS_AUTOMATION_APP_ID: "ticket-owner-scheduled-n8n",
-      TMS_AUTOMATION_MODULE_SOURCE: "n8n-playwright-node",
-    },
+    env: buildExecutorEnvironment(config),
     stdio: ["ignore", "pipe", "pipe"],
   });
   child.stdout?.on("data", (chunk) => log(`[ticket-playwright] ${String(chunk).trimEnd()}`));
@@ -169,6 +180,27 @@ function startExecutor(config, log) {
     log(`[ticket-playwright] failed to start: ${error?.message || error}`);
   });
   return child;
+}
+
+
+function buildExecutorEnvironment(config) {
+  // Do not expose n8n credentials, database settings, or service tokens to the
+  // browser child process. Authentication is delivered through its private
+  // runtime config and one job payload instead.
+  const environment = {};
+  for (const key of EXECUTOR_INHERITED_ENV_KEYS) {
+    if (process.env[key] !== undefined) {
+      environment[key] = String(process.env[key]);
+    }
+  }
+  return {
+    ...environment,
+    TMS_PLAYWRIGHT_HOST: "127.0.0.1",
+    TMS_PLAYWRIGHT_PORT: String(config.port),
+    TMS_PLAYWRIGHT_DATA_DIR: config.dataRoot,
+    TOS_AUTOMATION_APP_ID: "ticket-owner-scheduled-n8n",
+    TOS_AUTOMATION_MODULE_SOURCE: "n8n-playwright-node",
+  };
 }
 
 

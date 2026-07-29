@@ -135,6 +135,14 @@ test("claims a due job, runs the isolated executor, archives the result, and sto
   process.env.TOS_TICKET_EXECUTOR_ROOT = executorRoot;
   process.env.TOS_TICKET_EXECUTOR_DATA_DIR = dataRoot;
   process.env.TOS_INTERNAL_EXECUTOR_PORT = String(executorPort);
+  process.env.N8N_ENCRYPTION_KEY = "must-not-reach-executor";
+  process.env.N8N_USER_MANAGEMENT_JWT_SECRET = "must-not-reach-executor";
+  process.env.AWS_SECRET_ACCESS_KEY = "must-not-reach-executor";
+  process.env.PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1";
+  process.env.TOS_CHROMIUM_EXECUTABLE_PATH = "/safe/chromium";
+  process.env.HOME = tempRoot;
+  process.env.LANG = "C.UTF-8";
+  process.env.TZ = "Asia/Shanghai";
 
   try {
     const result = await runScheduledTicketJob({});
@@ -173,6 +181,26 @@ test("claims a due job, runs the isolated executor, archives the result, and sto
     assert.equal(executorConfig.headless, true);
     assert.equal(executorConfig.username, undefined);
     assert.equal(executorConfig.password, undefined);
+    const executorEnvironment = JSON.parse(
+      await readFile(path.join(dataRoot, "executor.environment.json"), "utf8")
+    );
+    assert.equal(executorEnvironment.N8N_ENCRYPTION_KEY, undefined);
+    assert.equal(executorEnvironment.N8N_USER_MANAGEMENT_JWT_SECRET, undefined);
+    assert.equal(executorEnvironment.AWS_SECRET_ACCESS_KEY, undefined);
+    assert.equal(executorEnvironment.TOS_N8N_SERVICE_TOKEN, undefined);
+    assert.equal(executorEnvironment.TOS_INTERNAL_EXECUTOR_TOKEN, undefined);
+    assert.equal(executorEnvironment.TOS_BACKEND_INTERNAL_URL, undefined);
+    assert.equal(executorEnvironment.PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD, "1");
+    assert.equal(executorEnvironment.TOS_CHROMIUM_EXECUTABLE_PATH, "/safe/chromium");
+    assert.equal(executorEnvironment.PATH, process.env.PATH);
+    assert.equal(executorEnvironment.HOME, tempRoot);
+    assert.equal(executorEnvironment.LANG, "C.UTF-8");
+    assert.equal(executorEnvironment.TZ, "Asia/Shanghai");
+    assert.equal(executorEnvironment.TMS_PLAYWRIGHT_HOST, "127.0.0.1");
+    assert.equal(executorEnvironment.TMS_PLAYWRIGHT_PORT, String(executorPort));
+    assert.equal(executorEnvironment.TMS_PLAYWRIGHT_DATA_DIR, dataRoot);
+    assert.equal(executorEnvironment.TOS_AUTOMATION_APP_ID, "ticket-owner-scheduled-n8n");
+    assert.equal(executorEnvironment.TOS_AUTOMATION_MODULE_SOURCE, "n8n-playwright-node");
     await assertPortClosed(executorPort);
   } finally {
     restoreTestEnv(previous);
@@ -199,6 +227,14 @@ function readTestEnv() {
     "TOS_TICKET_EXECUTOR_ROOT",
     "TOS_TICKET_EXECUTOR_DATA_DIR",
     "TOS_INTERNAL_EXECUTOR_PORT",
+    "N8N_ENCRYPTION_KEY",
+    "N8N_USER_MANAGEMENT_JWT_SECRET",
+    "AWS_SECRET_ACCESS_KEY",
+    "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD",
+    "TOS_CHROMIUM_EXECUTABLE_PATH",
+    "HOME",
+    "LANG",
+    "TZ",
   ];
   return Object.fromEntries(keys.map((key) => [key, process.env[key]]));
 }
@@ -251,9 +287,20 @@ async function assertPortClosed(port) {
 function fakeExecutorSource() {
   return `
 import http from "node:http";
+import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
 
 const port = Number(process.env.TMS_PLAYWRIGHT_PORT);
-const token = String(process.env.TOS_INTERNAL_EXECUTOR_TOKEN || "");
+const dataRoot = String(process.env.TMS_PLAYWRIGHT_DATA_DIR || "");
+const config = JSON.parse(
+  readFileSync(path.join(dataRoot, "executor.config.local.json"), "utf8")
+);
+const token = String(config.token || "");
+writeFileSync(
+  path.join(dataRoot, "executor.environment.json"),
+  JSON.stringify(process.env),
+  "utf8"
+);
 const server = http.createServer(async (request, response) => {
   if (request.method === "GET" && request.url === "/api/health") {
     response.writeHead(200, { "Content-Type": "application/json" });
