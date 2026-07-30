@@ -12,7 +12,10 @@ async function demo(page, username, password, microsoftEmailSelectors, microsoft
   }
 
   await page.waitForLoadState("domcontentloaded").catch(() => {});
-  await page.fill("input[name='passwd']", password);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    await page.fill("input[name='passwd']", password);
+    await clickFirstVisible(page, ["#idSIButton9", "input[type='submit']"]);
+  }
 }
 
 async function fillAdidasLoginIfPresent(page, username, password, options, selectors) {
@@ -68,7 +71,7 @@ test("n8n login patch retries inputs that Microsoft replaces during rendering", 
   );
   assert.match(
     patched,
-    /fillLoginInputWithRetry\(page, microsoftPasswordSelectors, password, 30000\)/
+    /microsoftPasswordSelectors,\s+password,\s+30000,\s+\[\],\s+\["#idSIButton9"/
   );
   assert.match(
     patched,
@@ -76,7 +79,7 @@ test("n8n login patch retries inputs that Microsoft replaces during rendering", 
   );
   assert.match(
     patched,
-    /fillLoginInputWithRetry\(page, passwordSelectors, password, 30000\)/
+    /passwordSelectors,\s+password,\s+30000,\s+\[\],\s+submitButtonSelectors/
   );
   assert.doesNotMatch(patched, /resolveMatchLocator\(email\)\.fill/);
   assert.match(patched, /if \(emailFilled\) \{/);
@@ -85,6 +88,7 @@ test("n8n login patch retries inputs that Microsoft replaces during rendering", 
     /anyVisible\(page, \["input\[name='loginfmt'\]", "input\[name='passwd'\]"\]\)/
   );
   assert.match(patched, /inputValue\(\{ timeout: 1000 \}\)/);
+  assert.match(patched, /firstUsableLocator\(liveMatch\.target, selector\)/);
 });
 
 test("n8n login patch is idempotent", () => {
@@ -104,6 +108,7 @@ test("n8n login patch falls through to password when the email input becomes sta
     "anyVisible",
     "firstVisibleTarget",
     "resolveMatchLocator",
+    "firstUsableLocator",
     "clickFirstVisible",
     "pageWait",
     "isVisible",
@@ -131,6 +136,7 @@ test("n8n login patch falls through to password when the email input becomes sta
         return "user@example.com";
       },
     }),
+    async () => ({ click: async () => {} }),
     async () => {},
     async () => {},
     async () => false,
@@ -180,7 +186,7 @@ test("n8n login patch upgrades the previous deployed retry helper", () => {
   const upgraded = patchLoginInputRetrySource(legacy);
   assert.match(upgraded, /skipSelectors = \[\]/);
   assert.match(upgraded, /if \(emailFilled\) \{/);
-  assert.match(upgraded, /passwordSelectors\s+\);/);
+  assert.match(upgraded, /submitButtonSelectors\s+\);/);
   assert.equal(patchLoginInputRetrySource(upgraded), upgraded);
 });
 
@@ -198,5 +204,6 @@ test("n8n login patch upgrades the password-transition image with live readback"
     upgraded,
     /anyVisible\(page, \["input\[name='loginfmt'\]", "input\[name='passwd'\]"\]\)/
   );
+  assert.match(upgraded, /submitSelectors = \[\]/);
   assert.equal(patchLoginInputRetrySource(upgraded), upgraded);
 });

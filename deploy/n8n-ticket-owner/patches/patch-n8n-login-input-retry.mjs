@@ -10,7 +10,8 @@ const HELPER = `async function fillLoginInputWithRetry(
   selectors,
   value,
   timeoutMs = 30000,
-  skipSelectors = []
+  skipSelectors = [],
+  submitSelectors = []
 ) {
   const deadline = Date.now() + Math.max(5000, Math.min(Number(timeoutMs) || 30000, 60000));
   let lastError = null;
@@ -36,7 +37,21 @@ const HELPER = `async function fillLoginInputWithRetry(
           ? await resolveMatchLocator(liveMatch).inputValue({ timeout: 1000 }).catch(() => "")
           : "";
         if (liveValue === String(value)) {
-          return true;
+          if (Array.isArray(submitSelectors) && submitSelectors.length > 0) {
+            let submitted = false;
+            for (const selector of submitSelectors) {
+              const submit = await firstUsableLocator(liveMatch.target, selector);
+              if (submit) {
+                await submit.click();
+                submitted = true;
+                break;
+              }
+            }
+            if (!submitted) {
+              throw new Error("Login input was confirmed but its submit control was not found.");
+            }
+          }
+          return liveMatch;
         }
         lastError = new Error("Login input was replaced before its value could be confirmed.");
       } catch (error) {
@@ -63,36 +78,48 @@ const MICROSOFT_EMAIL_BLOCK = `  if (await isVisible(page, "input[name='loginfmt
       microsoftEmailSelectors,
       username,
       30000,
-      microsoftPasswordSelectors
+      microsoftPasswordSelectors,
+      ["#idSIButton9", "input[type='submit']"]
     );
     if (microsoftEmailFilled) {
-      await clickFirstVisible(page, ["#idSIButton9", "input[type='submit']"]);
       await retryTransientAccountLookup(page);
     }
   }`;
 
-const ADIDAS_EMAIL_BLOCK = `    if (await anyVisible(page, ["input[name='loginfmt']", "input[name='passwd']"])) {
-      break;
-    }
-
-    const email = await firstVisibleTarget(page, emailSelectors);
+const ADIDAS_EMAIL_BLOCK = `    const email = await firstVisibleTarget(page, emailSelectors);
     if (email) {
       const emailFilled = await fillLoginInputWithRetry(
         page,
         emailSelectors,
         username,
         30000,
-        passwordSelectors
+        passwordSelectors,
+        nextButtonSelectors
       );
       if (emailFilled) {
-        await clickFirstVisible(page, nextButtonSelectors).catch(async () => {
-          await page.keyboard.press("Enter").catch(() => {});
-        });
         handled = true;
         await page.waitForLoadState("domcontentloaded").catch(() => {});
         await pageWait(page, 800);
         continue;
       }
+    }
+
+`;
+
+const ADIDAS_PASSWORD_BLOCK = `    const passwordInput = await firstVisibleTarget(page, passwordSelectors);
+    if (passwordInput) {
+      await fillLoginInputWithRetry(
+        page,
+        passwordSelectors,
+        password,
+        30000,
+        [],
+        submitButtonSelectors
+      );
+      handled = true;
+      await page.waitForLoadState("domcontentloaded").catch(() => {});
+      await pageWait(page, 1000);
+      continue;
     }
 
 `;
@@ -111,6 +138,7 @@ export function patchLoginInputRetrySource(input) {
   } else if (
     !source.includes("skipSelectors = []")
     || !source.includes("Login input was replaced before its value could be confirmed.")
+    || !source.includes("submitSelectors = []")
   ) {
     source = source.replace(
       /async function fillLoginInputWithRetry[\s\S]*?(?=async function fillAdidasLoginIfPresent)/,
@@ -124,11 +152,20 @@ export function patchLoginInputRetrySource(input) {
     MICROSOFT_EMAIL_BLOCK,
     "Microsoft email branch"
   );
-  source = replaceRequired(
+  source = replacePatternRequired(
     source,
-    'await page.fill("input[name=\'passwd\']", password);',
-    "await fillLoginInputWithRetry(page, microsoftPasswordSelectors, password, 30000);",
-    "Microsoft password fill"
+    /    (?:await page\.fill\("input\[name='passwd'\]", password\);|await fillLoginInputWithRetry\(page, microsoftPasswordSelectors, password, 30000\);)\r?\n    await clickFirstVisible\(page, \["#idSIButton9", "input\[type='submit'\]"\]\);/,
+    [
+      "    await fillLoginInputWithRetry(",
+      "      page,",
+      "      microsoftPasswordSelectors,",
+      "      password,",
+      "      30000,",
+      "      [],",
+      "      [\"#idSIButton9\", \"input[type='submit']\"]",
+      "    );",
+    ].join("\n"),
+    "Microsoft password branch"
   );
   source = replacePatternRequired(
     source,
@@ -136,11 +173,23 @@ export function patchLoginInputRetrySource(input) {
     ADIDAS_EMAIL_BLOCK,
     "enterprise email branch"
   );
-  source = replaceRequired(
+  const microsoftGuard = `    if (await anyVisible(page, ["input[name='loginfmt']", "input[name='passwd']"])) {
+      break;
+    }
+
+`;
+  if (!source.includes(microsoftGuard)) {
+    const emailMarker = "    const email = await firstVisibleTarget(page, emailSelectors);";
+    if (!source.includes(emailMarker)) {
+      throw new Error("n8n login patch: enterprise Microsoft guard insertion point was not found.");
+    }
+    source = source.replace(emailMarker, microsoftGuard + emailMarker);
+  }
+  source = replacePatternRequired(
     source,
-    "await resolveMatchLocator(passwordInput).fill(password);",
-    "await fillLoginInputWithRetry(page, passwordSelectors, password, 30000);",
-    "enterprise password fill"
+    /    const passwordInput = await firstVisibleTarget\(page, passwordSelectors\);\r?\n    if \(passwordInput\) \{[\s\S]*?\n    \}\r?\n\r?\n(?=    break;)/,
+    ADIDAS_PASSWORD_BLOCK,
+    "enterprise password branch"
   );
 
   return source;
