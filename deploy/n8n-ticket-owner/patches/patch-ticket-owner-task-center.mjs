@@ -193,7 +193,10 @@ export function patchTaskCenterSource(input) {
     "    const combinedRows = mergeTicketOwnerRows(odataRows, detailRows);";
   const directCombinedRowsBlock = [
     "    const n8nDirectRows = n8nDirectTaskCollection?.tasks?.length",
-    "      ? n8nBuildDirectTaskRows(n8nDirectTaskCollection.tasks, maxTicketCount)",
+    "      ? n8nBuildDirectTaskRows(",
+    "          taskCenterTasks.filter((task) => isTicketOwnerCandidate(task)),",
+    "          maxTicketCount",
+    "        )",
     "      : [];",
     "    const combinedRows = mergeTicketOwnerRows(odataRows, detailRows, n8nDirectRows);",
   ].join(lineEnding);
@@ -840,6 +843,14 @@ export function patchTaskCenterSource(input) {
   ).join(
     "  const poNumbers = n8nCollectPurchaseOrderNumbers(named, codes);"
   );
+  source = source.split(
+    "      ? n8nBuildDirectTaskRows(n8nDirectTaskCollection.tasks, maxTicketCount)"
+  ).join([
+    "      ? n8nBuildDirectTaskRows(",
+    "          taskCenterTasks.filter((task) => isTicketOwnerCandidate(task)),",
+    "          maxTicketCount",
+    "        )",
+  ].join(lineEnding));
 
   source = source
     .replace(

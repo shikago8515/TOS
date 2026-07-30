@@ -124,6 +124,15 @@ test("container patches Task Center request-first fallback without changing the 
     patched,
     /const combinedRows = mergeTicketOwnerRows\(odataRows, detailRows, n8nDirectRows\)/
   );
+  assert.match(
+    patched,
+    /n8nBuildDirectTaskRows\(\s*taskCenterTasks\.filter\(\(task\) => isTicketOwnerCandidate\(task\)\),\s*maxTicketCount\s*\)/,
+    "direct rows must use the canonical fully merged Task Center tasks, not the early direct snapshot"
+  );
+  assert.doesNotMatch(
+    patched,
+    /n8nBuildDirectTaskRows\(n8nDirectTaskCollection\.tasks, maxTicketCount\)/
+  );
   assert.match(patched, /function n8nFilterRecoveredFailedTickets/);
   assert.match(
     patched,
@@ -461,6 +470,9 @@ test("server direct adapter decodes the real G-task field layout from SAP defini
   const { extractTaskCenterTasksFromRequestRecords } = await import(pathToFileURL(
     path.join(moduleRoot, "request-first.mjs")
   ).href);
+  const ticketFields = await import(pathToFileURL(
+    path.join(moduleRoot, "ticket-fields.mjs")
+  ).href);
   const original = await readFile(sourcePath, "utf8");
   const patched = patchTaskCenterSource(original);
   const definitionWaitSource = patched.match(
@@ -538,6 +550,34 @@ test("server direct adapter decodes the real G-task field layout from SAP defini
   assert.equal(normalized.poNumber, "0902892250");
   assert.equal(normalized.factoryCode, "3LP001");
   assert.notEqual(normalized.poNumber, "0000000071");
+
+  const directRowsSource = patched.match(
+    /function n8nBuildDirectTaskRows[\s\S]*?(?=function n8nFilterRecoveredFailedTickets)/
+  )?.[0] || "";
+  const { n8nBuildDirectTaskRows } = new Function(
+    "normalizePositiveInteger",
+    "normalizeTicketPoItems",
+    "resolveTicketOwnerRows",
+    "normalizeText",
+    "mergeTicketOwnerRows",
+    "n8nNonNullText",
+    `${directRowsSource}\nreturn { n8nBuildDirectTaskRows };`
+  )(
+    (value, fallback) => {
+      const number = Number(value);
+      return Number.isFinite(number) && number > 0 ? Math.floor(number) : fallback;
+    },
+    ticketFields.normalizeTicketPoItems,
+    ticketFields.resolveTicketOwnerRows,
+    ticketFields.normalizeText,
+    (rows) => rows,
+    (value) => String(value ?? "").trim()
+  );
+  const [directRow] = n8nBuildDirectTaskRows([normalized], 5);
+  assert.equal(directRow["Case Number"], "10692729");
+  assert.equal(directRow.Request, "Early/Hold Shipment");
+  assert.equal(directRow["PO Number"], "0902892250");
+  assert.equal(directRow.Factory, "3LP001");
 });
 
 test("container disables only the isolated executor HTTP request timeout", async () => {
