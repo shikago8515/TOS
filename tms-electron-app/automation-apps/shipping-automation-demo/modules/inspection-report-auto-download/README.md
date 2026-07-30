@@ -26,7 +26,7 @@
 3. 小助手仅在内存中复用官网生成的短期 Bearer；刷新状态留在本机 Chromium Profile。
 4. 以固定 6 路并发请求 `/api/inspectReport/view/inspectReportView`。
 5. 请求 `/api/inspect_reports/{reportNo}/{version}` 获取报告详情。
-6. 使用隐藏 Chromium 打开原始 Preview Report 页面并打印 PDF。
+6. 按页面设置的并发数启动 1–6 个相互隔离的隐藏 Chromium 上下文，每一路独立打开原始 Preview Report 页面并打印 PDF；单路失败时只重建该路并重试。
 
 该链路不需要 OAuth Basic，不调用 TOS 服务器交换 Token。账号之间使用不可逆哈希隔离 Profile，账号密码、Ticket、Bearer 和浏览器 Profile 都不会写入 MySQL、MinIO、检查点、安装包或前端响应。
 

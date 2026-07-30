@@ -17,6 +17,7 @@ const MIN_DOWNLOAD_CONCURRENCY = 1;
 const MAX_DOWNLOAD_CONCURRENCY = 6;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
 const DEFAULT_PREVIEW_TIMEOUT_MS = 60000;
+const DEFAULT_PREVIEW_RENDER_ATTEMPTS = 2;
 const MIN_PDF_BYTES = 1024;
 const MAX_LIST_PAGES = 500;
 
@@ -32,6 +33,34 @@ export function resolveInspectionReportDownloadConcurrency(options = {}) {
     MIN_DOWNLOAD_CONCURRENCY,
     Math.min(MAX_DOWNLOAD_CONCURRENCY, Math.floor(value)),
   );
+}
+
+export function resolveInspectionReportPdfWorkerCount(options = {}) {
+  const groupCount = Math.max(0, Math.floor(Number(options.groupCount) || 0));
+  if (!groupCount) return 0;
+  return Math.min(
+    resolveInspectionReportDownloadConcurrency({
+      downloadConcurrency: options.workerCount ?? options.downloadConcurrency,
+    }),
+    groupCount,
+  );
+}
+
+export async function runInspectionReportPdfWorkerPool(options = {}) {
+  const items = Array.isArray(options.items) ? options.items : [];
+  const workers = Array.isArray(options.workers) ? options.workers : [];
+  if (typeof options.processItem !== "function") {
+    throw new TypeError("processItem must be a function.");
+  }
+  let nextIndex = 0;
+  await Promise.all(workers.map(async (worker) => {
+    while (worker?.available !== false) {
+      const itemIndex = nextIndex;
+      nextIndex += 1;
+      if (itemIndex >= items.length) return;
+      await options.processItem(worker, items[itemIndex], itemIndex);
+    }
+  }));
 }
 
 export function buildTradeBeyondInspectionReportQueryUrl(poNumber, options = {}) {
@@ -592,10 +621,6 @@ async function renderPreparedInspectionReportGroups(options) {
       runId: options.activeRun?.runId,
     },
   });
-  await installTradeBeyondBearerRoute(browserSession.context, {
-    authorization: options.authorization,
-    baseUrl: options.baseUrl,
-  });
   attachActiveRunBrowserSession(options.activeRun, {
     browser: browserSession.browser,
     browserSession,
@@ -603,137 +628,256 @@ async function renderPreparedInspectionReportGroups(options) {
     page: browserSession.page,
   });
 
-  setRunProgress(options.activeRun, {
-    phase: "后台生成原页 PDF",
-    message: "纯请求查询已完成，正在通过单一官网会话顺序打印 Preview Report。",
-    activeCount: 0,
-    browserVisible: false,
-    headlessBrowserUsed: true,
-    preparedCount: renderableGroups.length,
+  const workerCount = resolveInspectionReportPdfWorkerCount({
+    groupCount: renderableGroups.length,
+    workerCount: options.workerCount,
   });
-
-  // TradeBeyond refreshes the same account cookies whenever a Preview page
-  // boots. Opening several pages in parallel races refresh-token rotation and
-  // makes otherwise valid pages show "Session Expired". Keep HTTP discovery at
-  // the configured six-way concurrency, but serialize the official Preview UI.
-  const pageCount = 1;
-  const pages = [browserSession.page];
-  while (pages.length < pageCount) {
-    pages.push(await browserSession.context.newPage());
-  }
-  let nextIndex = 0;
-  let renderedCount = 0;
-  let failedCount = options.groupResults.filter((item) => !item.ok).length;
-  const currentPoNumbers = new Set();
-
-  const runWorker = async (page) => {
-    while (true) {
-      const groupIndex = nextIndex;
-      nextIndex += 1;
-      if (groupIndex >= renderableGroups.length) return;
-      const groupResult = renderableGroups[groupIndex];
-      const poNumber = groupResult.poNumber;
-      currentPoNumbers.add(poNumber);
-      setRunProgress(options.activeRun, {
-        phase: "后台生成原页 PDF",
-        message: `正在后台打开 PO ${poNumber} 的原始 Preview Report 并打印 PDF；不会显示浏览器窗口。`,
-        activeCount: currentPoNumbers.size,
-        browserVisible: false,
-        currentInspectionReportNumbers: groupResult.reportNumbers || [],
-        currentPoNumbers: Array.from(currentPoNumbers),
-        headlessBrowserUsed: true,
-        renderedCount,
-      });
-
-      const fileResults = [];
-      try {
-        for (let reportIndex = 0; reportIndex < groupResult.pendingReports.length; reportIndex += 1) {
-          const report = groupResult.pendingReports[reportIndex];
-          const fileName = buildInspectionReportPdfFileName(poNumber, reportIndex);
-          const filePath = await resolveUnusedFilePath(options.downloadDirectory, fileName);
-          await renderTradeBeyondInspectionReportPdf({
-            baseUrl: options.baseUrl,
-            config: options.config,
-            filePath,
-            page,
-            poNumber,
-            reportNo: report.reportNo,
-            version: report.version || 2,
-          });
-          const fileStat = await stat(filePath);
-          fileResults.push({
-            downloadSource: "tradebeyond-original-preview-headless-pdf",
-            fileName: path.basename(filePath),
-            filePath,
-            reportNo: report.reportNo,
-            size: fileStat.size,
-            version: report.version || 2,
-          });
-        }
-        groupResult.fileResults = fileResults;
-        groupResult.fileName = fileResults[0]?.fileName || "";
-        groupResult.filePath = fileResults[0]?.filePath || "";
-        groupResult.downloadSource = fileResults[0]?.downloadSource || "";
-        groupResult.attempts = [
-          ...(groupResult.attempts || []),
-          {
-            ok: true,
-            poNumber,
-            reportCount: fileResults.length,
-            reportNumbers: fileResults.map((item) => item.reportNo),
-            step: "headless-original-preview-print",
-          },
-        ];
-        renderedCount += 1;
-      } catch (error) {
-        await Promise.all(
-          fileResults.map((fileResult) => unlink(fileResult.filePath).catch(() => undefined)),
-        );
-        fileResults.length = 0;
-        if (isTradeBeyondWorkflowInterruption(error, page)) {
-          throw markTradeBeyondWorkflowInterrupted(error, "headless-preview-render");
-        }
-        groupResult.ok = false;
-        groupResult.error = `后台打印 Preview Report 失败：${safeErrorMessage(error)}`;
-        groupResult.fileResults = fileResults;
-        groupResult.attempts = [
-          ...(groupResult.attempts || []),
-          {
-            error: groupResult.error,
-            ok: false,
-            poNumber,
-            step: "headless-original-preview-print",
-          },
-        ];
-        failedCount += 1;
-      } finally {
-        delete groupResult.pendingReports;
-        currentPoNumbers.delete(poNumber);
-      }
-
-      setRunProgress(options.activeRun, {
-        phase: "后台生成原页 PDF",
-        message: groupResult.ok
-          ? `PO ${poNumber} 已在后台生成 ${fileResults.length} 份 PDF。`
-          : `PO ${poNumber} 后台生成失败：${groupResult.error}`,
-        activeCount: currentPoNumbers.size,
-        browserVisible: false,
-        currentPoNumbers: Array.from(currentPoNumbers),
-        downloadedCount: renderedCount,
-        downloadedFilePaths: collectDownloadedFilePaths(options.groupResults),
-        failedCount,
-        headlessBrowserUsed: true,
-        renderedCount,
-      });
-      await options.onGroupFinished?.(groupResult);
-    }
+  const renderContextOptions = {
+    acceptDownloads: true,
+    serviceWorkers: "block",
+    viewport: { width: 1440, height: 1100 },
   };
-
+  const renderWorkers = [];
   try {
-    await Promise.all(pages.map((page) => runWorker(page)));
+    await installTradeBeyondBearerRoute(browserSession.context, {
+      authorization: options.authorization,
+      baseUrl: options.baseUrl,
+    });
+    if (!browserSession.browser || typeof browserSession.browser.newContext !== "function") {
+      throw new Error("当前隐藏 Chromium 不支持隔离上下文，无法启动并发 PDF worker。");
+    }
+    const storageState = await browserSession.context
+      .storageState({ indexedDB: true })
+      .catch(() => browserSession.context.storageState());
+    for (let workerIndex = 0; workerIndex < workerCount; workerIndex += 1) {
+      renderWorkers.push(await createInspectionReportRenderWorker({
+        authorization: options.authorization,
+        baseUrl: options.baseUrl,
+        browser: browserSession.browser,
+        contextOptions: renderContextOptions,
+        storageState,
+        workerIndex,
+      }));
+    }
+
+    setRunProgress(options.activeRun, {
+      phase: "后台生成原页 PDF",
+      message: `纯请求查询已完成，正在通过 ${workerCount} 路隔离的隐藏 Chromium 并发打印 Preview Report。`,
+      activeCount: 0,
+      browserVisible: false,
+      downloadConcurrency: workerCount,
+      headlessBrowserUsed: true,
+      preparedCount: renderableGroups.length,
+    });
+
+    let renderedCount = 0;
+    let failedCount = options.groupResults.filter((item) => !item.ok).length;
+    const currentPoNumbers = new Set();
+    const currentReportNumbersByWorker = new Map();
+    const collectCurrentReportNumbers = () => Array.from(currentReportNumbersByWorker.values())
+      .flat()
+      .filter(Boolean);
+
+    const runGroup = async (worker, groupResult) => {
+        const poNumber = groupResult.poNumber;
+        currentPoNumbers.add(poNumber);
+        currentReportNumbersByWorker.set(worker.workerIndex, groupResult.reportNumbers || []);
+        setRunProgress(options.activeRun, {
+          phase: "后台生成原页 PDF",
+          message: `正在以 ${workerCount} 路并发生成 PDF；当前处理 ${currentPoNumbers.size} 个 PO。`,
+          activeCount: currentPoNumbers.size,
+          browserVisible: false,
+          currentInspectionReportNumbers: collectCurrentReportNumbers(),
+          currentPoNumbers: Array.from(currentPoNumbers),
+          downloadConcurrency: workerCount,
+          headlessBrowserUsed: true,
+          renderedCount,
+        });
+
+        const fileResults = [];
+        try {
+          for (let reportIndex = 0; reportIndex < groupResult.pendingReports.length; reportIndex += 1) {
+            const report = groupResult.pendingReports[reportIndex];
+            const fileName = buildInspectionReportPdfFileName(poNumber, reportIndex);
+            const filePath = await resolveUnusedFilePath(options.downloadDirectory, fileName);
+            await renderTradeBeyondInspectionReportPdfWithRetry({
+              activeRun: options.activeRun,
+              authorization: options.authorization,
+              baseUrl: options.baseUrl,
+              browser: browserSession.browser,
+              config: options.config,
+              contextOptions: renderContextOptions,
+              filePath,
+              log: options.log,
+              poNumber,
+              reportNo: report.reportNo,
+              storageState,
+              version: report.version || 2,
+              worker,
+            });
+            const fileStat = await stat(filePath);
+            fileResults.push({
+              downloadSource: "tradebeyond-original-preview-headless-pdf",
+              fileName: path.basename(filePath),
+              filePath,
+              reportNo: report.reportNo,
+              size: fileStat.size,
+              version: report.version || 2,
+            });
+          }
+          groupResult.fileResults = fileResults;
+          groupResult.fileName = fileResults[0]?.fileName || "";
+          groupResult.filePath = fileResults[0]?.filePath || "";
+          groupResult.downloadSource = fileResults[0]?.downloadSource || "";
+          groupResult.attempts = [
+            ...(groupResult.attempts || []),
+            {
+              ok: true,
+              poNumber,
+              reportCount: fileResults.length,
+              reportNumbers: fileResults.map((item) => item.reportNo),
+              step: "headless-original-preview-print",
+            },
+          ];
+          renderedCount += 1;
+        } catch (error) {
+          await Promise.all(
+            fileResults.map((fileResult) => unlink(fileResult.filePath).catch(() => undefined)),
+          );
+          fileResults.length = 0;
+          if (isTradeBeyondRunTerminated(error, browserSession.browser)) {
+            throw markTradeBeyondWorkflowInterrupted(error, "headless-preview-render");
+          }
+          groupResult.ok = false;
+          groupResult.error = `后台打印 Preview Report 失败：${safeErrorMessage(error)}`;
+          groupResult.fileResults = fileResults;
+          groupResult.attempts = [
+            ...(groupResult.attempts || []),
+            {
+              error: groupResult.error,
+              ok: false,
+              poNumber,
+              step: "headless-original-preview-print",
+            },
+          ];
+          failedCount += 1;
+        } finally {
+          delete groupResult.pendingReports;
+          currentPoNumbers.delete(poNumber);
+          currentReportNumbersByWorker.delete(worker.workerIndex);
+        }
+
+        setRunProgress(options.activeRun, {
+          phase: "后台生成原页 PDF",
+          message: groupResult.ok
+            ? `PO ${poNumber} 已在后台生成 ${fileResults.length} 份 PDF。`
+            : `PO ${poNumber} 后台生成失败：${groupResult.error}`,
+          activeCount: currentPoNumbers.size,
+          browserVisible: false,
+          currentInspectionReportNumbers: collectCurrentReportNumbers(),
+          currentPoNumbers: Array.from(currentPoNumbers),
+          downloadedCount: renderedCount,
+          downloadedFilePaths: collectDownloadedFilePaths(options.groupResults),
+          downloadConcurrency: workerCount,
+          failedCount,
+          headlessBrowserUsed: true,
+          renderedCount,
+        });
+      await options.onGroupFinished?.(groupResult);
+    };
+
+    await runInspectionReportPdfWorkerPool({
+      items: renderableGroups,
+      processItem: runGroup,
+      workers: renderWorkers,
+    });
   } finally {
+    await Promise.all(
+      renderWorkers.map((worker) => worker.context?.close().catch(() => undefined)),
+    );
     await browserSession.close().catch(() => undefined);
   }
+}
+
+async function createInspectionReportRenderWorker(options) {
+  const context = await options.browser.newContext({
+    ...options.contextOptions,
+    storageState: options.storageState,
+  });
+  try {
+    await installTradeBeyondBearerRoute(context, {
+      authorization: options.authorization,
+      baseUrl: options.baseUrl,
+    });
+    return {
+      available: true,
+      context,
+      page: await context.newPage(),
+      workerIndex: options.workerIndex,
+    };
+  } catch (error) {
+    await context.close().catch(() => undefined);
+    throw error;
+  }
+}
+
+async function renderTradeBeyondInspectionReportPdfWithRetry(options) {
+  let lastError = null;
+  for (let attempt = 1; attempt <= DEFAULT_PREVIEW_RENDER_ATTEMPTS; attempt += 1) {
+    try {
+      await renderTradeBeyondInspectionReportPdf({
+        baseUrl: options.baseUrl,
+        config: options.config,
+        filePath: options.filePath,
+        page: options.worker.page,
+        poNumber: options.poNumber,
+        reportNo: options.reportNo,
+        version: options.version,
+      });
+      return;
+    } catch (error) {
+      lastError = error;
+      await unlink(options.filePath).catch(() => undefined);
+      if (
+        attempt >= DEFAULT_PREVIEW_RENDER_ATTEMPTS
+        || isTradeBeyondRunTerminated(error, options.browser)
+      ) {
+        throw error;
+      }
+      setRunProgress(options.activeRun, {
+        message: `PDF worker ${options.worker.workerIndex + 1} 正在重试报告 ${options.reportNo}。`,
+      });
+      options.log?.("Retrying one isolated TradeBeyond Preview Report worker.", {
+        attempt,
+        reportNo: options.reportNo,
+        worker: options.worker.workerIndex + 1,
+      });
+      await options.worker.context.close().catch(() => undefined);
+      try {
+        const replacement = await createInspectionReportRenderWorker({
+          authorization: options.authorization,
+          baseUrl: options.baseUrl,
+          browser: options.browser,
+          contextOptions: options.contextOptions,
+          storageState: options.storageState,
+          workerIndex: options.worker.workerIndex,
+        });
+        options.worker.context = replacement.context;
+        options.worker.page = replacement.page;
+      } catch (replacementError) {
+        options.worker.available = false;
+        throw replacementError;
+      }
+    }
+  }
+  throw lastError;
+}
+
+function isTradeBeyondRunTerminated(error, browser) {
+  if (error?.checkpointStatus === "interrupted") return true;
+  if (browser?.isConnected?.() === false) return true;
+  const message = error instanceof Error ? error.message : String(error || "");
+  return /browser.*closed|executor.*(?:disconnect|stop)|aborted/i.test(message);
 }
 
 export function isTradeBeyondWorkflowInterruption(error, page = null) {

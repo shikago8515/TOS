@@ -10,6 +10,8 @@ import {
   isTradeBeyondWorkflowInterruption,
   parseTradeBeyondJsonText,
   resolveInspectionReportDownloadConcurrency,
+  resolveInspectionReportPdfWorkerCount,
+  runInspectionReportPdfWorkerPool,
 } from "./tradebeyond-workflow.mjs";
 import {
   formatInspectionReportRunFolderName,
@@ -25,6 +27,32 @@ assert.equal(resolveInspectionReportDownloadConcurrency({ downloadConcurrency: 1
 assert.equal(resolveInspectionReportDownloadConcurrency({ downloadConcurrency: 4.9 }), 4);
 assert.equal(resolveInspectionReportDownloadConcurrency({ downloadConcurrency: 99 }), 6);
 assert.equal(resolveInspectionReportDownloadConcurrency({ downloadConcurrency: "invalid" }), 6);
+assert.equal(resolveInspectionReportPdfWorkerCount({ groupCount: 22, workerCount: 6 }), 6);
+assert.equal(resolveInspectionReportPdfWorkerCount({ groupCount: 3, workerCount: 6 }), 3);
+assert.equal(resolveInspectionReportPdfWorkerCount({ groupCount: 0, workerCount: 6 }), 0);
+assert.equal(resolveInspectionReportPdfWorkerCount({ groupCount: 22, workerCount: 2 }), 2);
+let activePdfWorkers = 0;
+let maximumActivePdfWorkers = 0;
+const processedPdfItems = [];
+await runInspectionReportPdfWorkerPool({
+  items: Array.from({ length: 18 }, (_, index) => index),
+  workers: Array.from({ length: 6 }, (_, workerIndex) => ({
+    available: true,
+    workerIndex,
+  })),
+  processItem: async (worker, item) => {
+    activePdfWorkers += 1;
+    maximumActivePdfWorkers = Math.max(maximumActivePdfWorkers, activePdfWorkers);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    processedPdfItems.push([worker.workerIndex, item]);
+    activePdfWorkers -= 1;
+  },
+});
+assert.equal(maximumActivePdfWorkers, 6);
+assert.deepEqual(
+  processedPdfItems.map(([, item]) => item).sort((left, right) => left - right),
+  Array.from({ length: 18 }, (_, index) => index),
+);
 assert.equal(
   isTradeBeyondWorkflowInterruption(new Error("Target page, context or browser has been closed")),
   true,
@@ -225,6 +253,9 @@ assert.match(workflowSource, /Report Date/);
 assert.doesNotMatch(workflowSource, /forceBrowserFallback|openHiddenBrowserRequestFallback/);
 assert.doesNotMatch(workflowSource, /\.screenshot\s*\(/);
 assert.match(workflowSource, /installTradeBeyondBearerRoute/);
+assert.doesNotMatch(workflowSource, /const pageCount = 1/);
+assert.match(workflowSource, /runInspectionReportPdfWorkerPool/);
+assert.match(workflowSource, /browser\.newContext/);
 assert.ok(
   workflowSource.indexOf("await Promise.all(Array.from({ length: workerCount }, () => runWorker()))")
     < workflowSource.indexOf("await renderPreparedInspectionReportGroups"),
