@@ -80,6 +80,11 @@ test("n8n login patch retries inputs that Microsoft replaces during rendering", 
   );
   assert.doesNotMatch(patched, /resolveMatchLocator\(email\)\.fill/);
   assert.match(patched, /if \(emailFilled\) \{/);
+  assert.match(
+    patched,
+    /anyVisible\(page, \["input\[name='loginfmt'\]", "input\[name='passwd'\]"\]\)/
+  );
+  assert.match(patched, /inputValue\(\{ timeout: 1000 \}\)/);
 });
 
 test("n8n login patch is idempotent", () => {
@@ -117,9 +122,13 @@ test("n8n login patch falls through to password when the email input becomes sta
     (match) => ({
       async fill(value) {
         fills.push({ kind: match.kind, value });
+      },
+      async inputValue() {
         if (match.kind === "password") {
           passwordAvailable = false;
+          return "secret";
         }
+        return "user@example.com";
       },
     }),
     async () => {},
@@ -172,5 +181,22 @@ test("n8n login patch upgrades the previous deployed retry helper", () => {
   assert.match(upgraded, /skipSelectors = \[\]/);
   assert.match(upgraded, /if \(emailFilled\) \{/);
   assert.match(upgraded, /passwordSelectors\s+\);/);
+  assert.equal(patchLoginInputRetrySource(upgraded), upgraded);
+});
+
+test("n8n login patch upgrades the password-transition image with live readback", () => {
+  const current = patchLoginInputRetrySource(SOURCE);
+  const previousImageSource = current.replace(
+    /        await pageWait\(page, 100\);[\s\S]*?        lastError = new Error\("Login input was replaced before its value could be confirmed\."\);/,
+    "        return true;"
+  );
+
+  assert.doesNotMatch(previousImageSource, /inputValue\(\{ timeout: 1000 \}\)/);
+  const upgraded = patchLoginInputRetrySource(previousImageSource);
+  assert.match(upgraded, /inputValue\(\{ timeout: 1000 \}\)/);
+  assert.match(
+    upgraded,
+    /anyVisible\(page, \["input\[name='loginfmt'\]", "input\[name='passwd'\]"\]\)/
+  );
   assert.equal(patchLoginInputRetrySource(upgraded), upgraded);
 });

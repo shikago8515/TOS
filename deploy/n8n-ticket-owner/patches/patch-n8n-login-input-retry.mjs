@@ -30,7 +30,15 @@ const HELPER = `async function fillLoginInputWithRetry(
     if (match) {
       try {
         await resolveMatchLocator(match).fill(value, { timeout: 3000 });
-        return true;
+        await pageWait(page, 100);
+        const liveMatch = await firstVisibleTarget(page, selectors);
+        const liveValue = liveMatch
+          ? await resolveMatchLocator(liveMatch).inputValue({ timeout: 1000 }).catch(() => "")
+          : "";
+        if (liveValue === String(value)) {
+          return true;
+        }
+        lastError = new Error("Login input was replaced before its value could be confirmed.");
       } catch (error) {
         lastError = error;
         if (/target page.*closed|browser has been closed|context has been closed/i.test(String(error?.message || ""))) {
@@ -63,7 +71,11 @@ const MICROSOFT_EMAIL_BLOCK = `  if (await isVisible(page, "input[name='loginfmt
     }
   }`;
 
-const ADIDAS_EMAIL_BLOCK = `    const email = await firstVisibleTarget(page, emailSelectors);
+const ADIDAS_EMAIL_BLOCK = `    if (await anyVisible(page, ["input[name='loginfmt']", "input[name='passwd']"])) {
+      break;
+    }
+
+    const email = await firstVisibleTarget(page, emailSelectors);
     if (email) {
       const emailFilled = await fillLoginInputWithRetry(
         page,
@@ -96,7 +108,10 @@ export function patchLoginInputRetrySource(input) {
       throw new Error("n8n login patch: login helper insertion point was not found.");
     }
     source = source.slice(0, insertionAt) + HELPER + source.slice(insertionAt);
-  } else if (!source.includes("skipSelectors = []")) {
+  } else if (
+    !source.includes("skipSelectors = []")
+    || !source.includes("Login input was replaced before its value could be confirmed.")
+  ) {
     source = source.replace(
       /async function fillLoginInputWithRetry[\s\S]*?(?=async function fillAdidasLoginIfPresent)/,
       HELPER
