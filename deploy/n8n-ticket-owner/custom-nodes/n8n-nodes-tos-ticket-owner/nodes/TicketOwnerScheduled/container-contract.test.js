@@ -80,6 +80,16 @@ test("container patches Task Center request-first fallback without changing the 
   );
   assert.match(patched, /async function collectN8nDirectTaskCenterTasks/);
   assert.match(patched, /credentials: "include"/);
+  assert.match(
+    patched,
+    /definitionRecords: requestRecorder\?\.records \|\| \[\]/,
+    "the server adapter must reuse the Task Center field definitions captured by the desktop workflow"
+  );
+  assert.match(
+    patched,
+    /extractTaskCenterTasksFromRequestRecords\(\[\.\.\.definitionRecords, record\]\)/,
+    "direct tasks must be decoded with their SAP task-definition field names"
+  );
   assert.match(patched, /n8nDirectTaskCollection\.allTasks/);
   assert.match(patched, /SELECTED_TICKET_OWNER_TASK_TYPES/);
   assert.deepEqual(SELECTED_TICKET_OWNER_TASK_TYPES, [
@@ -149,6 +159,16 @@ test("container patches Task Center request-first fallback without changing the 
   );
   assert.match(patched, /named\["Type Of Process"\] = requestValue/);
   assert.match(patched, /named\["Request Area"\] = requestValue/);
+  assert.match(
+    patched,
+    /named\["Type Of Process"\][\s\S]*named\["Request Area"\][\s\S]*named\["Request Category"\][\s\S]*codes\.string2/,
+    "semantic task-definition fields must take precedence over type-specific string slots"
+  );
+  assert.match(
+    patched,
+    /const factoryCode = n8nNonNullText\(named\["Factory Code"\]\)/,
+    "Factory must come from the explicit SAP field name when it is available"
+  );
   assert.doesNotMatch(
     patched.match(/function n8nBuildDirectTaskRows[\s\S]*?(?=function n8nFilterRecoveredFailedTickets)/)?.[0] || "",
     /\|\| !normalizeText\(row\?\.Request\)/,
@@ -160,6 +180,84 @@ test("container patches Task Center request-first fallback without changing the 
     "an absent or incomplete task type must not abort export of the remaining rows"
   );
   assert.equal(patchTaskCenterSource(patched), patched);
+
+  const previousDefinitionBlindAdapter = patched
+    .replace(
+      [
+        "        maxTaskCount: maxAttemptCount,",
+        "        requestTimeoutMs: Math.min(45000, normalizeBrowserPageTimeoutMs(timeoutMs)),",
+        "        definitionRecords: requestRecorder?.records || [],",
+        "      });",
+      ].join(patched.includes("\r\n") ? "\r\n" : "\n"),
+      [
+        "        maxTaskCount: maxAttemptCount,",
+        "        requestTimeoutMs: Math.min(45000, normalizeBrowserPageTimeoutMs(timeoutMs)),",
+        "      });",
+      ].join(patched.includes("\r\n") ? "\r\n" : "\n")
+    )
+    .replace(
+      [
+        "  const definitionRecords = (Array.isArray(options.definitionRecords)",
+        "    ? options.definitionRecords",
+        "    : [])",
+        "    .filter((item) => !String(item?.url || \"\").includes(N8N_DIRECT_TASKS_PATH));",
+      ].join(patched.includes("\r\n") ? "\r\n" : "\n"),
+      ""
+    )
+    .replace(
+      "  const allTasks = extractTaskCenterTasksFromRequestRecords([...definitionRecords, record])",
+      "  const allTasks = extractTaskCenterTasksFromRequestRecords([record])"
+    )
+    .replace(
+      [
+        "  const requestValue = n8nNonNullText(",
+        '    named["Type Of Process"]',
+        '    || named["Request Area"]',
+        '    || named["Request Category"]',
+        "    || codes.string2",
+        "  );",
+      ].join(patched.includes("\r\n") ? "\r\n" : "\n"),
+      "  const requestValue = n8nNonNullText(codes.string2);"
+    )
+    .replace(
+      [
+        '  const workingNumber = n8nNonNullText(named["Working Number"])',
+        "    || n8nFindWorkingNumber(codes);",
+      ].join(patched.includes("\r\n") ? "\r\n" : "\n"),
+      "  const workingNumber = n8nFindWorkingNumber(codes);"
+    )
+    .replace(
+      [
+        '  const factoryCode = n8nNonNullText(named["Factory Code"])',
+        "    || (directFieldType && n8nIsFactoryCode(codes.string10)",
+        "      ? n8nNonNullText(codes.string10)",
+        '      : "");',
+      ].join(patched.includes("\r\n") ? "\r\n" : "\n"),
+      [
+        "  const factoryCode = directFieldType && n8nIsFactoryCode(codes.string10)",
+        "    ? n8nNonNullText(codes.string10)",
+        '    : "";',
+      ].join(patched.includes("\r\n") ? "\r\n" : "\n")
+    );
+  const upgradedDefinitionAwareAdapter = patchTaskCenterSource(
+    previousDefinitionBlindAdapter
+  );
+  assert.match(
+    upgradedDefinitionAwareAdapter,
+    /definitionRecords: requestRecorder\?\.records \|\| \[\]/
+  );
+  assert.match(
+    upgradedDefinitionAwareAdapter,
+    /extractTaskCenterTasksFromRequestRecords\(\[\.\.\.definitionRecords, record\]\)/
+  );
+  assert.match(
+    upgradedDefinitionAwareAdapter,
+    /const factoryCode = n8nNonNullText\(named\["Factory Code"\]\)/
+  );
+  assert.equal(
+    patchTaskCenterSource(upgradedDefinitionAwareAdapter),
+    upgradedDefinitionAwareAdapter
+  );
 
   const legacyPatched = patched
     .replace(
@@ -327,6 +425,89 @@ test("container patches Task Center request-first fallback without changing the 
   assert.doesNotMatch(upgradedDirectAdapter, /slice\(0, maxRows\)/);
   assert.equal(patchTaskCenterSource(upgradedDirectAdapter), upgradedDirectAdapter);
   assert.match(dockerfile, /patch-ticket-owner-task-center\.mjs/);
+});
+
+test("server direct adapter decodes the real G-task field layout from SAP definitions", async () => {
+  const deploymentRoot = path.resolve(__dirname, "..", "..", "..", "..");
+  const repositoryRoot = path.resolve(deploymentRoot, "..", "..");
+  const patchPath = path.join(
+    deploymentRoot,
+    "patches",
+    "patch-ticket-owner-task-center.mjs"
+  );
+  const moduleRoot = path.join(
+    repositoryRoot,
+    "tms-electron-app",
+    "automation-apps",
+    "microsoft-login-n8n-demo",
+    "modules",
+    "ticket-owner-statistics"
+  );
+  const sourcePath = path.join(moduleRoot, "task-center-page.mjs");
+  const { patchTaskCenterSource } = await import(pathToFileURL(patchPath).href);
+  const { extractTaskCenterTasksFromRequestRecords } = await import(pathToFileURL(
+    path.join(moduleRoot, "request-first.mjs")
+  ).href);
+  const original = await readFile(sourcePath, "utf8");
+  const patched = patchTaskCenterSource(original);
+  const definitionId =
+    "urn:sap.odm.bpm.taskdefinition:WorkflowService:test:tenant:28";
+  const definitionRecord = {
+    url: "https://sap.example.test/taskDefinitions",
+    json: [{
+      name: "Update System and Proceed with Request",
+      localId: "28",
+      definitionId,
+      customAttributes: [
+        { code: "string1", name: "Type Of Process", type: "STRING" },
+        { code: "string6", name: "S4 PO No", type: "STRING" },
+        { code: "string7", name: "S4 Market PO No", type: "STRING" },
+        { code: "string9", name: "Factory Code", type: "STRING" },
+        { code: "string10", name: "LO Office", type: "STRING" },
+      ],
+    }],
+  };
+  const taskRecord = {
+    url: "https://sap.example.test/task-center-service/v1/tasks",
+    json: {
+      value: [{
+        urn: "urn:sap.odm.bpm.task:test-g",
+        definitionId,
+        subject: "10692729 - Update System and Proceed with Request",
+        status: "READY",
+        customAttributes: {
+          string1: "Early/Hold Shipment",
+          string6: "0902892250",
+          string7: null,
+          string9: "3LP001",
+          string10: "0000000071",
+        },
+      }],
+    },
+  };
+  const [task] = extractTaskCenterTasksFromRequestRecords([
+    definitionRecord,
+    taskRecord,
+  ]);
+  assert.equal(task.namedCustomAttributes["Type Of Process"], "Early/Hold Shipment");
+  assert.equal(task.namedCustomAttributes["S4 PO No"], "0902892250");
+  assert.equal(task.namedCustomAttributes["Factory Code"], "3LP001");
+  assert.equal(task.namedCustomAttributes["LO Office"], "0000000071");
+
+  const adapterSource = patched.match(
+    /function n8nNormalizeDirectTaskSummary[\s\S]*?(?=function n8nNormalizeTaskCollection)/
+  )?.[0] || "";
+  const { n8nNormalizeDirectTaskSummary } = new Function(
+    "normalizeText",
+    `${adapterSource}\nreturn { n8nNormalizeDirectTaskSummary };`
+  )((value) => String(value ?? "").trim());
+  const normalized = n8nNormalizeDirectTaskSummary(task);
+
+  assert.equal(normalized.request, "Early/Hold Shipment");
+  assert.deepEqual(normalized.poNumbers, ["0902892250"]);
+  assert.equal(normalized.poNumber, "0902892250");
+  assert.equal(normalized.factoryCode, "3LP001");
+  assert.notEqual(normalized.poNumber, "0000000071");
 });
 
 test("container disables only the isolated executor HTTP request timeout", async () => {

@@ -108,6 +108,7 @@ export function patchTaskCenterSource(input) {
     "      n8nDirectTaskCollection = await collectN8nDirectTaskCenterTasks(page, {",
     "        maxTaskCount: maxAttemptCount,",
     "        requestTimeoutMs: Math.min(45000, normalizeBrowserPageTimeoutMs(timeoutMs)),",
+    "        definitionRecords: requestRecorder?.records || [],",
     "      });",
     "    } catch (error) {",
     "      n8nDirectTaskError = error;",
@@ -313,6 +314,10 @@ export function patchTaskCenterSource(input) {
       "async function collectN8nDirectTaskCenterTasks(page, options = {}) {",
       "  const maxTaskCount = normalizePositiveInteger(options.maxTaskCount, 200);",
       "  const requestTimeoutMs = Math.max(5000, Number(options.requestTimeoutMs) || 30000);",
+      "  const definitionRecords = (Array.isArray(options.definitionRecords)",
+      "    ? options.definitionRecords",
+      "    : [])",
+      "    .filter((item) => !String(item?.url || \"\").includes(N8N_DIRECT_TASKS_PATH));",
       "  const maxPages = Math.max(1, Math.min(50, Math.ceil(maxTaskCount / N8N_DIRECT_TASK_PAGE_SIZE)));",
       "  const rawTasks = [];",
       "  let firstResponseUrl = \"\";",
@@ -382,7 +387,7 @@ export function patchTaskCenterSource(input) {
       "    json: { value: rawTasks.slice(0, maxTaskCount) },",
       '    error: "",',
       "  };",
-      "  const allTasks = extractTaskCenterTasksFromRequestRecords([record])",
+      "  const allTasks = extractTaskCenterTasksFromRequestRecords([...definitionRecords, record])",
       "    .map(n8nNormalizeDirectTaskSummary);",
       "  const tasks = allTasks.filter((task) => isTicketOwnerCandidate(task));",
       "  if (!allTasks.length) {",
@@ -401,7 +406,12 @@ export function patchTaskCenterSource(input) {
       "  const normalizedTaskType = taskType.toLowerCase();",
       "  const codes = task.customCodeValues || {};",
       "  const named = { ...(task.namedCustomAttributes || {}) };",
-      "  const requestValue = n8nNonNullText(codes.string2);",
+      "  const requestValue = n8nNonNullText(",
+      '    named["Type Of Process"]',
+      '    || named["Request Area"]',
+      '    || named["Request Category"]',
+      "    || codes.string2",
+      "  );",
       "  const directFieldType = [",
       '    "provide feedback",',
       '    "proceed with request",',
@@ -426,14 +436,16 @@ export function patchTaskCenterSource(input) {
       '    named["S4 PO No"] = poNumber;',
       "  }",
       "",
-      "  const workingNumber = n8nFindWorkingNumber(codes);",
+      '  const workingNumber = n8nNonNullText(named["Working Number"])',
+      "    || n8nFindWorkingNumber(codes);",
       "  if (workingNumber && !named[\"Working Number\"]) {",
       '    named["Working Number"] = workingNumber;',
       "  }",
       "",
-      "  const factoryCode = directFieldType && n8nIsFactoryCode(codes.string10)",
-      "    ? n8nNonNullText(codes.string10)",
-      '    : "";',
+      '  const factoryCode = n8nNonNullText(named["Factory Code"])',
+      "    || (directFieldType && n8nIsFactoryCode(codes.string10)",
+      "      ? n8nNonNullText(codes.string10)",
+      '      : "");',
       "  if (factoryCode && !named[\"Factory Code\"]) {",
       '    named["Factory Code"] = factoryCode;',
       "  }",
@@ -829,6 +841,78 @@ export function patchTaskCenterSource(input) {
       "  return mergeTicketOwnerRows(rows).slice(0, maxRows);",
       "  return mergeTicketOwnerRows(rows);"
     );
+
+  const legacyDirectCollectionCall = [
+    "        maxTaskCount: maxAttemptCount,",
+    "        requestTimeoutMs: Math.min(45000, normalizeBrowserPageTimeoutMs(timeoutMs)),",
+    "      });",
+  ].join(lineEnding);
+  const definitionAwareDirectCollectionCall = [
+    "        maxTaskCount: maxAttemptCount,",
+    "        requestTimeoutMs: Math.min(45000, normalizeBrowserPageTimeoutMs(timeoutMs)),",
+    "        definitionRecords: requestRecorder?.records || [],",
+    "      });",
+  ].join(lineEnding);
+  source = source.split(legacyDirectCollectionCall).join(definitionAwareDirectCollectionCall);
+
+  const legacyDirectCollectorHeader = [
+    "async function collectN8nDirectTaskCenterTasks(page, options = {}) {",
+    "  const maxTaskCount = normalizePositiveInteger(options.maxTaskCount, 200);",
+    "  const requestTimeoutMs = Math.max(5000, Number(options.requestTimeoutMs) || 30000);",
+  ].join(lineEnding);
+  const definitionAwareDirectCollectorHeader = [
+    "async function collectN8nDirectTaskCenterTasks(page, options = {}) {",
+    "  const maxTaskCount = normalizePositiveInteger(options.maxTaskCount, 200);",
+    "  const requestTimeoutMs = Math.max(5000, Number(options.requestTimeoutMs) || 30000);",
+    "  const definitionRecords = (Array.isArray(options.definitionRecords)",
+    "    ? options.definitionRecords",
+    "    : [])",
+    "    .filter((item) => !String(item?.url || \"\").includes(N8N_DIRECT_TASKS_PATH));",
+  ].join(lineEnding);
+  if (!source.includes(
+    "  const definitionRecords = (Array.isArray(options.definitionRecords)"
+  )) {
+    source = source
+      .split(legacyDirectCollectorHeader)
+      .join(definitionAwareDirectCollectorHeader);
+  }
+  source = source.split(
+    "  const allTasks = extractTaskCenterTasksFromRequestRecords([record])"
+  ).join(
+    "  const allTasks = extractTaskCenterTasksFromRequestRecords([...definitionRecords, record])"
+  );
+
+  const legacyDirectRequestValue =
+    "  const requestValue = n8nNonNullText(codes.string2);";
+  const definitionAwareDirectRequestValue = [
+    "  const requestValue = n8nNonNullText(",
+    '    named["Type Of Process"]',
+    '    || named["Request Area"]',
+    '    || named["Request Category"]',
+    "    || codes.string2",
+    "  );",
+  ].join(lineEnding);
+  source = source.split(legacyDirectRequestValue).join(definitionAwareDirectRequestValue);
+
+  source = source.split(
+    "  const workingNumber = n8nFindWorkingNumber(codes);"
+  ).join([
+    '  const workingNumber = n8nNonNullText(named["Working Number"])',
+    "    || n8nFindWorkingNumber(codes);",
+  ].join(lineEnding));
+
+  const legacyDirectFactoryValue = [
+    "  const factoryCode = directFieldType && n8nIsFactoryCode(codes.string10)",
+    "    ? n8nNonNullText(codes.string10)",
+    '    : "";',
+  ].join(lineEnding);
+  const definitionAwareDirectFactoryValue = [
+    '  const factoryCode = n8nNonNullText(named["Factory Code"])',
+    "    || (directFieldType && n8nIsFactoryCode(codes.string10)",
+    "      ? n8nNonNullText(codes.string10)",
+    '      : "");',
+  ].join(lineEnding);
+  source = source.split(legacyDirectFactoryValue).join(definitionAwareDirectFactoryValue);
 
   return source;
 }
