@@ -411,12 +411,18 @@ export function patchLoginInputRetrySource(input) {
       "sanitized login diagnostics capture"
     );
   }
-  source = replaceAllRequired(
-    source,
-    "      visibleError: finalState.visibleError,\n      rowsPreview: rows.slice(0, 3),",
-    "      visibleError: finalState.visibleError,\n      loginDiagnostics: finalState.n8nLoginDiagnostics,\n      rowsPreview: rows.slice(0, 3),",
-    "sanitized login diagnostics result"
-  );
+  if (!source.includes("loginDiagnostics: finalState.n8nLoginDiagnostics")) {
+    const beforeDiagnosticsResult = source;
+    source = source.replace(
+      /^([ \t]+)visibleError: finalState\.visibleError,\r?\n\1rowsPreview: rows\.slice\(0, 3\),/gm,
+      "$1visibleError: finalState.visibleError,\n"
+        + "$1loginDiagnostics: finalState.n8nLoginDiagnostics,\n"
+        + "$1rowsPreview: rows.slice(0, 3),"
+    );
+    if (source === beforeDiagnosticsResult) {
+      throw new Error("n8n login patch: sanitized login diagnostics result was not found.");
+    }
+  }
 
   return source;
 }
@@ -449,16 +455,6 @@ function replaceAnyPatternRequired(source, patterns, after, label) {
     if (pattern.test(source)) {
       return source.replace(pattern, after);
     }
-  }
-  throw new Error(`n8n login patch: ${label} was not found.`);
-}
-
-function replaceAllRequired(source, before, after, label) {
-  if (source.includes(before)) {
-    return source.split(before).join(after);
-  }
-  if (source.includes(after)) {
-    return source;
   }
   throw new Error(`n8n login patch: ${label} was not found.`);
 }

@@ -190,6 +190,13 @@ test("n8n login patch is idempotent", () => {
   assert.equal(patchLoginInputRetrySource(once), once);
 });
 
+test("n8n login patch preserves diagnostics when the deployed source uses CRLF", () => {
+  const crlfSource = SOURCE.replace(/\n/g, "\r\n");
+  const patched = patchLoginInputRetrySource(crlfSource);
+  assert.match(patched, /loginDiagnostics: finalState\.n8nLoginDiagnostics/);
+  assert.equal(patchLoginInputRetrySource(patched), patched);
+});
+
 test("n8n login patch upgrades the previously deployed single-transition image", () => {
   const current = patchLoginInputRetrySource(SOURCE);
   const previousPostEmailBlock = `  await waitForAny(page, [
