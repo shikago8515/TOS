@@ -32,6 +32,7 @@ function createAuthorizedRequest(accessToken) {
 
 function createFakeBrowserFactory(options = {}) {
   const launches = [];
+  const sessions = [];
   const token = options.token || buildJwt();
   let launchCount = 0;
 
@@ -46,6 +47,7 @@ function createFakeBrowserFactory(options = {}) {
         : `${ORIGIN}/cas/login?service=${encodeURIComponent(`${ORIGIN}/redirect`)}`;
     let pendingCasRedirect = Boolean(options.delayedCasRedirect);
     let passwordVisible = false;
+    const mfaVisible = Boolean(options.mfaOnHeadless && launchOptions.launchOptions?.headless);
     let closed = false;
     const filled = {};
 
@@ -101,7 +103,8 @@ function createFakeBrowserFactory(options = {}) {
             return "";
           },
           async isVisible() {
-            if (selector.includes("facode") || selector.includes("alert")) return false;
+            if (selector.includes("facode")) return mfaVisible;
+            if (selector.includes("alert")) return false;
             if (selector.includes("username")) return currentUrl.includes("/cas/login");
             if (selector.includes("password")) return passwordVisible;
             if (selector.includes("check-user-button")) return currentUrl.includes("/cas/login");
@@ -129,7 +132,7 @@ function createFakeBrowserFactory(options = {}) {
       },
     };
 
-    return {
+    const session = {
       context,
       page,
       async close() {
@@ -140,6 +143,8 @@ function createFakeBrowserFactory(options = {}) {
       },
       filled,
     };
+    sessions.push(session);
+    return session;
   }
 
   return {
@@ -148,6 +153,7 @@ function createFakeBrowserFactory(options = {}) {
       return launchCount;
     },
     launches,
+    sessions,
   };
 }
 
@@ -292,7 +298,7 @@ test("falls back to a DOM click when the official login control is covered", asy
   }
 });
 
-test("session manager always uses a local headless persistent browser and caches only in memory", async () => {
+test("an explicit browser login uses a visible persistent browser and caches only in memory", async () => {
   const runtimeDataRoot = await mkdtemp(path.join(os.tmpdir(), "tos-tradebeyond-headless-"));
   const browserFactory = createFakeBrowserFactory();
   const observedUrls = [];
@@ -333,11 +339,13 @@ test("session manager always uses a local headless persistent browser and caches
     });
 
     assert.equal(loginResult.ok, true);
+    assert.equal(loginResult.authMethod, "visible-chromium-login");
     assert.equal(loginResult.browserVisible, false);
     assert.equal(browserFactory.launchCount, 1);
-    assert.equal(browserFactory.launches[0].launchOptions.headless, true);
+    assert.equal(browserFactory.launches[0].launchOptions.headless, false);
     assert.equal(browserFactory.launches[0].runContext.browserMode, "local");
-    assert.equal(browserFactory.launches[0].runContext.headless, true);
+    assert.equal(browserFactory.launches[0].runContext.headless, false);
+    assert.equal(browserFactory.sessions[0].closed, true);
     assert.match(browserFactory.launches[0].persistentProfileDir, /profile-[a-f0-9]{24}$/);
     assert.doesNotMatch(browserFactory.launches[0].persistentProfileDir, /account/i);
     assert.match(authorization.headers.Authorization, /^Bearer\s+\S+$/);
@@ -376,6 +384,43 @@ test("a workflow can refresh the hidden browser profile before opening Preview R
     });
 
     assert.equal(browserFactory.launchCount, 2);
+  } finally {
+    await rm(runtimeDataRoot, { force: true, recursive: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test("MFA in the hidden browser falls back to a visible login and closes it after success", async () => {
+  const runtimeDataRoot = await mkdtemp(path.join(os.tmpdir(), "tos-tradebeyond-visible-fallback-"));
+  const browserFactory = createFakeBrowserFactory({ mfaOnHeadless: true });
+  const interactiveEvents = [];
+  try {
+    const manager = createTradeBeyondSessionManager({
+      browserEngines: { chromium: {} },
+      config: {
+        inspectionReportLoginBrowserTimeoutMs: 2_000,
+        inspectionReportVisibleLoginBrowserTimeoutMs: 2_000,
+      },
+      createBrowserSession: browserFactory.createBrowserSession,
+      fetchImpl: createValidationFetch(),
+      runtimeDataRoot,
+    });
+    const authorization = await manager.getRequestAuthorization({
+      credentials: {
+        password: "local-test-password",
+        username: "account@example.com",
+      },
+      forceBrowserRefresh: true,
+      onInteractiveLogin(event) {
+        interactiveEvents.push(event);
+      },
+    });
+
+    assert.equal(browserFactory.launchCount, 2);
+    assert.equal(browserFactory.launches[0].launchOptions.headless, true);
+    assert.equal(browserFactory.launches[1].launchOptions.headless, false);
+    assert.equal(browserFactory.sessions.every((session) => session.closed), true);
+    assert.equal(authorization.authMethod, "visible-chromium-login");
+    assert.deepEqual(interactiveEvents, [{ code: "TRADEBEYOND_MFA_REQUIRED" }]);
   } finally {
     await rm(runtimeDataRoot, { force: true, recursive: true, maxRetries: 5, retryDelay: 50 });
   }

@@ -1153,6 +1153,194 @@
   }
 }
 
+/* Inspection report login and running-state refinements. */
+.pad[data-workspace="inspection-report-auto-download"] .pad-card__body--account {
+  gap: 10px;
+  background:
+    linear-gradient(180deg, rgba(240, 253, 250, 0.45), rgba(255, 255, 255, 0) 72px),
+    var(--surface);
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-session-note {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  min-height: 52px;
+  margin: 0;
+  padding: 9px 11px;
+  border: 1px solid #f3d6a2;
+  border-radius: 10px;
+  color: #92400e;
+  background: #fffaf0;
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-session-note > .app-icon {
+  width: 18px;
+  height: 18px;
+  justify-self: center;
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-session-note > span,
+.pad[data-workspace="inspection-report-auto-download"] .pad-session-note strong,
+.pad[data-workspace="inspection-report-auto-download"] .pad-session-note small {
+  display: block;
+  min-width: 0;
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-session-note strong {
+  color: inherit;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-session-note small {
+  margin-top: 2px;
+  color: #9a6a30;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-session-note--ready {
+  border-color: #b7d4d2;
+  color: var(--teal-dark);
+  background: var(--teal-soft);
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-session-note--ready small {
+  color: #4f7f7b;
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-po-editor {
+  display: grid;
+  gap: 8px;
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-po-input,
+.pad[data-workspace="inspection-report-auto-download"] .pad-po-input :deep(.el-textarea__inner) {
+  height: 112px;
+  min-height: 112px !important;
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-po-input :deep(.el-textarea__inner) {
+  padding: 10px 12px 28px;
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-po-summary {
+  position: static;
+  display: grid;
+  gap: 7px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-muted);
+  font-size: 10px;
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-po-summary > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-po-summary > span svg {
+  display: block;
+  flex: 0 0 auto;
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-po-chips {
+  max-height: 58px;
+  overflow: auto;
+  padding-bottom: 1px;
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-po-counter {
+  top: 88px;
+  right: 12px;
+  bottom: auto;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.88);
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-progress {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 13px 20px 15px;
+  border-top: 1px solid var(--line);
+  background: #f8fbfb;
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-progress__head,
+.pad[data-workspace="inspection-report-auto-download"] .pad-progress__meta {
+  display: flex;
+  align-items: center;
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-progress__head {
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-progress__head b {
+  color: var(--teal-dark);
+  font-variant-numeric: tabular-nums;
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-progress__track {
+  height: 7px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #dbe7e5;
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-progress__track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #0f766e, #2aa79d);
+  transition: width 240ms var(--ease-out);
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-progress__meta {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-progress__meta > span {
+  padding: 4px 8px;
+  border: 1px solid #dce8e7;
+  border-radius: 999px;
+  color: #54706e;
+  background: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+@media (min-width: 1101px) {
+  .pad[data-workspace="inspection-report-auto-download"] .pad-dock {
+    position: sticky;
+    top: 12px;
+  }
+}
+
+@media (max-width: 680px) {
+  .pad[data-workspace="inspection-report-auto-download"] .pad-session-note {
+    grid-template-columns: 24px minmax(0, 1fr);
+  }
+
+  .pad[data-workspace="inspection-report-auto-download"] .pad-progress {
+    padding-right: 15px;
+    padding-left: 15px;
+  }
+}
+
 /* Compact PDF result tray: show the common folder once and keep file rows scannable. */
 .pad[data-workspace="inspection-report-auto-download"] .pad-result-paths--success {
   margin: 0 20px 12px;
@@ -2319,12 +2507,16 @@ html.dark .pad[data-workspace="inspection-report-auto-download"] .pad-result-pat
 }
 
 .pad[data-workspace="inspection-report-auto-download"] .pad-po-editor {
-  position: relative;
+  position: static;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
 }
 
 .pad[data-workspace="inspection-report-auto-download"] .pad-po-input {
-  height: 88px;
-  min-height: 88px;
+  width: 100%;
+  height: 112px;
+  min-height: 112px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -2332,9 +2524,9 @@ html.dark .pad[data-workspace="inspection-report-auto-download"] .pad-result-pat
 }
 
 .pad[data-workspace="inspection-report-auto-download"] .pad-po-input :deep(.el-textarea__inner) {
-  height: 88px;
-  min-height: 88px !important;
-  padding: 10px 12px 40px;
+  height: 112px;
+  min-height: 112px !important;
+  padding: 10px 12px;
   border-radius: 8px;
   color: var(--ink);
   background: var(--surface);
@@ -2348,24 +2540,29 @@ html.dark .pad[data-workspace="inspection-report-auto-download"] .pad-result-pat
 }
 
 .pad[data-workspace="inspection-report-auto-download"] .pad-po-summary {
-  position: absolute;
-  right: 74px;
-  bottom: 27px;
-  left: 12px;
-  padding: 0;
-  border: 0;
-  background: transparent;
+  position: static;
+  inset: auto;
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-muted);
   font-size: 10px;
 }
 
 .pad[data-workspace="inspection-report-auto-download"] .pad-po-summary > span svg {
-  display: none;
+  display: block;
 }
 
 .pad[data-workspace="inspection-report-auto-download"] .pad-po-counter {
-  position: absolute;
-  right: 12px;
-  bottom: 10px;
+  position: static;
+  inset: auto;
+  justify-self: end;
+  margin-top: -3px;
+  padding: 0;
+  background: transparent;
   color: var(--muted);
   font-size: 10px;
 }

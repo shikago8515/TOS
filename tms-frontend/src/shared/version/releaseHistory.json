@@ -1,5 +1,25 @@
 [
   {
+    "recordKey": "shipping-v1.0.0-beta.4.21-inspection-report-visible-login-fallback",
+    "version": "1.0.0-beta.4.21",
+    "releaseDate": "2026-07-30",
+    "category": "fixed",
+    "pageName": "验货报告下载",
+    "pagePath": "/web-automation/scenarios/inspection-report-auto-download",
+    "title": "TradeBeyond 交互登录自动回退",
+    "description": "验货报告下载继续优先使用请求和静默会话；当 TradeBeyond 要求验证码、MFA 或 SSO 人工确认时，不再直接返回 409，而是自动打开带 TOS 标识的可见 Chromium 登录窗口。登录成功后窗口自动关闭，授权在本机内存和持久浏览器档案中安全复用，24 小时共享给该模块的其他用户任务。"
+  },
+  {
+    "recordKey": "shipping-v1.0.0-beta.4.21-inspection-report-workspace-layout",
+    "version": "1.0.0-beta.4.21",
+    "releaseDate": "2026-07-30",
+    "category": "improved",
+    "pageName": "验货报告下载",
+    "pagePath": "/web-automation/scenarios/inspection-report-auto-download",
+    "title": "优化验货报告下载工作区布局",
+    "description": "账号区补充共享会话状态和首次登录说明；手动 PO 编辑区改为独立摘要、标签与计数布局，避免文字和滚动条重叠；执行进度改为阶段、数量、进度条和并发信息的统一展示，右侧执行器与断点面板在桌面端保持吸附，在窄屏自动转为单列。"
+  },
+  {
     "recordKey": "download-center-v1.0.0-beta.3.79-batch-download",
     "version": "1.0.0-beta.3.79",
     "releaseDate": "2026-07-29",

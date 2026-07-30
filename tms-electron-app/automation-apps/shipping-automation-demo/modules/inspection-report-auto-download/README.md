@@ -17,12 +17,12 @@
 
 执行器会为每个 PO 建立下载任务。手动 PO 会随批次源数据写入本模块自己的 MinIO/MySQL 记录，支持中断续跑。
 
-## 静默浏览器登录链路
+## 请求优先与浏览器登录兜底
 
-登录和下载全程不显示浏览器窗口：
+正常登录和下载不显示浏览器窗口；账号要求验证码、MFA 或外部 SSO 时，自动打开可见浏览器供用户完成登录，成功后保存共享会话并关闭窗口：
 
 1. 小助手为账号启动本机持久化的 headless Chromium。
-2. 浏览器在 TradeBeyond 官方 CAS 页面完成账号密码登录。
+2. 浏览器在 TradeBeyond 官方 CAS 页面完成账号密码登录；需要人工验证时切换到可见窗口。
 3. 小助手仅在内存中复用官网生成的短期 Bearer；刷新状态留在本机 Chromium Profile。
 4. 以固定 6 路并发请求 `/api/inspectReport/view/inspectReportView`。
 5. 请求 `/api/inspect_reports/{reportNo}/{version}` 获取报告详情。

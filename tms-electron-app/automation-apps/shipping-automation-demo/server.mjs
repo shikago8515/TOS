@@ -777,6 +777,9 @@ async function loadConfig() {
     inspectionReportLoginBrowserTimeoutMs: Number(
       merged.inspectionReportLoginBrowserTimeoutMs ?? 60000,
     ),
+    inspectionReportVisibleLoginBrowserTimeoutMs: Number(
+      merged.inspectionReportVisibleLoginBrowserTimeoutMs ?? 5 * 60 * 1000,
+    ),
     inspectionReportSessionTtlMs: Number(
       merged.inspectionReportSessionTtlMs ?? 24 * 60 * 60 * 1000,
     ),
@@ -882,6 +885,7 @@ function buildHealthPayload() {
       inspectionReportAutoDownload: true,
       inspectionReportAutoDownloadDirectoryPicker: true,
       inspectionReportTradeBeyondHeadlessLogin: true,
+      inspectionReportTradeBeyondVisibleLoginFallback: true,
       inspectionReportTradeBeyondSharedSession: true,
       dispatchAutomation: true,
       shippingPreviewPdfDownload: true,
@@ -907,6 +911,7 @@ function buildHealthPayload() {
       keepBrowserOpenOnErrorMs: config.keepBrowserOpenOnErrorMs,
       inspectionReportBaseUrl: config.inspectionReportBaseUrl,
       inspectionReportLoginBrowserTimeoutMs: config.inspectionReportLoginBrowserTimeoutMs,
+      inspectionReportVisibleLoginBrowserTimeoutMs: config.inspectionReportVisibleLoginBrowserTimeoutMs,
       inspectionReportSessionTtlMs: config.inspectionReportSessionTtlMs,
       inforNexusExtensionPath: config.inforNexusExtensionPath,
       launchOptions: config.launchOptions,

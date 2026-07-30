@@ -6,6 +6,7 @@
   "inspectionReportBaseUrl": "https://adidas.tradebeyond.com",
   "inspectionReportSessionTtlMs": 86400000,
   "inspectionReportLoginBrowserTimeoutMs": 60000,
+  "inspectionReportVisibleLoginBrowserTimeoutMs": 300000,
   "inspectionReportLoginRequestTimeoutMs": 15000,
   "inspectionReportRequestTimeoutMs": 30000,
   "inspectionReportPreviewTimeoutMs": 60000,

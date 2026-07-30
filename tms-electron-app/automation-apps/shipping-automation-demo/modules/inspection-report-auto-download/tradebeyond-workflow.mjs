@@ -171,6 +171,18 @@ export async function runInspectionReportAutoDownloadWorkflow(options) {
     authorization = await sessionManager.getRequestAuthorization({
       credentials: options.credentials,
       forceBrowserRefresh: true,
+      onInteractiveLogin: () => {
+        setRunProgress(activeRun, {
+          phase: "浏览器登录",
+          message: "TradeBeyond 需要验证码或 MFA，请在已打开的浏览器中完成登录；成功后窗口会自动关闭。",
+          downloadConcurrency,
+          totalCount: 0,
+          totalGroupCount: 0,
+          totalPoCount: 0,
+          pendingGroupCount: 0,
+          skippedGroupCount: 0,
+        });
+      },
     });
     authMethod = authorization.authMethod || "headless-chromium-login";
 

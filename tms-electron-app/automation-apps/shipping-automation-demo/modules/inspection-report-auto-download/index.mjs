@@ -77,7 +77,7 @@ export function createInspectionReportAutoDownloadAutomation(deps) {
       const credentials = await resolveTradeBeyondCredentials(body);
       const session = await tradeBeyondSessionManager.login({
         credentials,
-        headless: resolveRunHeadless(body, config),
+        interactive: true,
       });
       return {
         statusCode: 200,

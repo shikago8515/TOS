@@ -82,7 +82,7 @@
                 v-model:password="shippingPassword"
                 :automation-id="entry.id"
                 :default-username="DEFAULT_TRADEBEYOND_USERNAME"
-                :extra-action-label="'登录'"
+                :extra-action-label="'浏览器登录'"
                 :extra-action-icon="'shield-check'"
                 :extra-action-disabled="sessionPreparing || !executorHealth?.ok"
                 :extra-action-loading="sessionPreparing"
@@ -90,6 +90,20 @@
                 @notice="handleCredentialNotice"
                 @extra-action="prepareTradeBeyondSharedSession"
               />
+              <div
+                class="pad-session-note"
+                :class="{ 'pad-session-note--ready': sharedSession?.fresh }"
+              >
+                <AppIcon :name="sharedSession?.fresh ? 'check-circle' : 'shield-check'" />
+                <span>
+                  <strong>{{ text(sharedSession?.fresh ? '共享会话已就绪' : '首次运行需要浏览器登录') }}</strong>
+                  <small>
+                    {{ text(sharedSession?.fresh
+                      ? '本机 24 小时内优先复用当前会话；下载过程仍在后台静默运行。'
+                      : '遇到验证码或 MFA 时会打开浏览器，请完成登录；成功后窗口自动关闭。') }}
+                  </small>
+                </span>
+              </div>
             </div>
 
             <div class="pad-card__body pad-card__body--source">
@@ -784,7 +798,7 @@ async function prepareTradeBeyondSharedSession(): Promise<void> {
 
   sessionPreparing.value = true
   messageTone.value = 'info'
-  message.value = text('正在登录 TradeBeyond，请稍候。')
+  message.value = text('正在打开 TradeBeyond 登录浏览器；请完成登录，成功后窗口会自动关闭。')
   try {
     const credentials = await buildCredentialPayload()
     const response = await fetch(executorSessionLoginUrl.value, {
@@ -795,7 +809,7 @@ async function prepareTradeBeyondSharedSession(): Promise<void> {
       },
       body: JSON.stringify({
         token: entry.localExecutorToken,
-        headless: true,
+        interactive: true,
         ...credentials,
       }),
     })

@@ -1202,6 +1202,15 @@ const staticTextTranslations: Record<string, string> = {
   '读取 TradeBeyond 共享会话状态失败。': 'Failed to read the shared TradeBeyond session status.',
   '请先启动本机自动化执行器。': 'Start the local automation executor first.',
   '正在登录 TradeBeyond，请稍候。': 'Signing in to TradeBeyond...',
+  浏览器登录: 'Browser sign-in',
+  共享会话已就绪: 'Shared session ready',
+  首次运行需要浏览器登录: 'Browser sign-in required for the first run',
+  '本机 24 小时内优先复用当前会话；下载过程仍在后台静默运行。':
+    'This device reuses the current session for up to 24 hours; downloads continue silently in the background.',
+  '遇到验证码或 MFA 时会打开浏览器，请完成登录；成功后窗口自动关闭。':
+    'A browser opens when verification or MFA is required. Complete sign-in and the window will close automatically.',
+  '正在打开 TradeBeyond 登录浏览器；请完成登录，成功后窗口会自动关闭。':
+    'Opening the TradeBeyond sign-in browser. Complete sign-in and the window will close automatically.',
   'TradeBeyond 登录失败。': 'TradeBeyond sign-in failed.',
   '执行器仍在下载验货报告 PDF，请勿重复启动。':
     'The executor is still downloading inspection report PDFs. Do not start it again.',
