@@ -157,6 +157,49 @@ const MICROSOFT_EMAIL_BLOCK = `  if (await firstVisibleTarget(page, microsoftEma
     }
   }`;
 
+const MICROSOFT_POST_EMAIL_BLOCK = `  for (let transitionAttempt = 0; transitionAttempt < 4; transitionAttempt += 1) {
+    await page.waitForLoadState("domcontentloaded").catch(() => {});
+    await waitForAny(page, [
+      ...microsoftEmailSelectors,
+      ...microsoftPasswordSelectors,
+      ...adidasPasswordSelectors,
+      "#passwordError",
+      "#usernameError",
+      "#KmsiDescription",
+      ...microsoftAccountPickerSelectors,
+      ...signedInSelectors,
+    ], options.navigationTimeoutMs);
+
+    await selectMicrosoftAccountIfPresent(page, username, options);
+
+    if (await firstVisibleTarget(page, microsoftEmailSelectors)) {
+      await fillLoginInputWithRetry(
+        page,
+        microsoftEmailSelectors,
+        username,
+        30000,
+        microsoftPasswordSelectors,
+        ["#idSIButton9", "input[type='submit']"]
+      );
+      continue;
+    }
+
+    if (await anyVisible(page, [
+      ...microsoftPasswordSelectors,
+      ...adidasPasswordSelectors,
+      "#passwordError",
+      "#usernameError",
+      "#KmsiDescription",
+      ...signedInSelectors,
+    ])) {
+      break;
+    }
+
+    await pageWait(page, 400);
+  }
+
+  await handleStaySignedInPrompt(page, options);`;
+
 const ADIDAS_EMAIL_BLOCK = `    const email = await firstVisibleTarget(page, emailSelectors);
     if (email) {
       const emailFilled = await fillLoginInputWithRetry(
@@ -216,28 +259,19 @@ export function patchLoginInputRetrySource(input) {
   ];`,
     "interactive enterprise password selectors"
   );
-  source = replacePatternRequired(
-    source,
-    /    "input\[name='passwd'\]",\r?\n    \.\.\.adidasPasswordSelectors,/,
-    `    ...microsoftPasswordSelectors,
+  if (!/\.\.\.microsoftPasswordSelectors,\r?\n\s+\.\.\.adidasPasswordSelectors,/.test(source)) {
+    source = replacePatternRequired(
+      source,
+      /    "input\[name='passwd'\]",\r?\n    \.\.\.adidasPasswordSelectors,/,
+      `    ...microsoftPasswordSelectors,
     ...adidasPasswordSelectors,`,
-    "Microsoft password wait selector"
-  );
+      "Microsoft password wait selector"
+    );
+  }
   source = replacePatternRequired(
     source,
     /  await waitForAny\(page, \[\r?\n    \.\.\.microsoftPasswordSelectors,\r?\n    \.\.\.adidasPasswordSelectors,\r?\n    "#passwordError",\r?\n    "#usernameError",\r?\n    "#idRichContext_DisplaySign",\r?\n    "#KmsiDescription",\r?\n    "#idBtn_Back",\r?\n    \.\.\.signedInSelectors,\r?\n  \], options\.navigationTimeoutMs\);\r?\n\r?\n  await handleStaySignedInPrompt\(page, options\);/,
-    `  await waitForAny(page, [
-    ...microsoftPasswordSelectors,
-    ...adidasPasswordSelectors,
-    "#passwordError",
-    "#usernameError",
-    "#KmsiDescription",
-    ...microsoftAccountPickerSelectors,
-    ...signedInSelectors,
-  ], options.navigationTimeoutMs);
-
-  await selectMicrosoftAccountIfPresent(page, username, options);
-  await handleStaySignedInPrompt(page, options);`,
+    MICROSOFT_POST_EMAIL_BLOCK,
     "Microsoft post-email state wait"
   );
 

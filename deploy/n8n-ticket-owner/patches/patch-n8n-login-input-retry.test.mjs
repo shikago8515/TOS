@@ -108,7 +108,11 @@ test("n8n login patch retries inputs that Microsoft replaces during rendering", 
   );
   assert.match(
     patched,
-    /await waitForAny\(page, \[\s+\.\.\.microsoftPasswordSelectors,\s+\.\.\.adidasPasswordSelectors/
+    /for \(let transitionAttempt = 0; transitionAttempt < 4; transitionAttempt \+= 1\)/
+  );
+  assert.match(
+    patched,
+    /await waitForAny\(page, \[\s+\.\.\.microsoftEmailSelectors,\s+\.\.\.microsoftPasswordSelectors/
   );
   assert.match(
     patched,
@@ -117,6 +121,14 @@ test("n8n login patch retries inputs that Microsoft replaces during rendering", 
   assert.doesNotMatch(
     patched,
     /"#usernameError",\s+"#idRichContext_DisplaySign",\s+"#KmsiDescription"/
+  );
+  assert.match(
+    patched,
+    /selectMicrosoftAccountIfPresent\(page, username, options\);\s+if \(await firstVisibleTarget\(page, microsoftEmailSelectors\)\)/
+  );
+  assert.match(
+    patched,
+    /microsoftEmailSelectors,\s+username,\s+30000,\s+microsoftPasswordSelectors,\s+\["#idSIButton9"/
   );
   assert.match(
     patched,
