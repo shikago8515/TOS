@@ -1049,6 +1049,19 @@ class AutomationStorageTests(unittest.TestCase):
         }
         result = {
             "ok": True,
+            "workflowResult": {
+                "failedTicketCount": 1,
+                "selectedTaskTypes": [
+                    "Provide Feedback",
+                    "Handle Request",
+                    "Provide Information",
+                ],
+                "candidateCoverage": {
+                    "filteredCount": 5,
+                    "discoveredCount": 8,
+                    "ignoredTaskCount": 3,
+                },
+            },
             "rows": [{
                 "Case Number": "10682971",
                 "Task Type": "Provide Feedback",
@@ -1117,6 +1130,19 @@ class AutomationStorageTests(unittest.TestCase):
         self.assertEqual(sheet["A1"].fill.fgColor.rgb, "FF5B9BD5")
         self.assertEqual(sheet["A2"].fill.fgColor.rgb, "FFDDEBF7")
         self.assertEqual(sheet.auto_filter.ref, "A1:G2")
+        summary_sheet = workbook["执行汇总"]
+        self.assertEqual(summary_sheet["A1"].value, "Ticket 导出执行汇总")
+        self.assertEqual(summary_sheet["A3"].value, 5)
+        self.assertEqual(summary_sheet["C3"].value, 1)
+        self.assertEqual(summary_sheet["E3"].value, 4)
+        self.assertEqual(summary_sheet["A7"].value, "Provide Feedback")
+        self.assertEqual(summary_sheet["F7"].value, "已勾选")
+        self.assertEqual(summary_sheet["A9"].value, "Provide Information")
+        self.assertEqual(summary_sheet["F9"].value, "已勾选")
+        self.assertEqual(summary_sheet["A13"].value, "Provide Feedback")
+        self.assertEqual(summary_sheet["F13"].value, "已做")
+        self.assertEqual(summary_sheet["A14"].value, "Review Main Ticket Resolution")
+        self.assertEqual(summary_sheet["F14"].value, "未做")
         workbook.close()
 
     def test_ticket_owner_result_excel_uses_workflow_result_rows(self):
@@ -1140,11 +1166,15 @@ class AutomationStorageTests(unittest.TestCase):
 
         self.assertIsNotNone(rows)
         self.assertEqual(rows[0]["Case Number"], "GTS82967-1")
-        content = automation_storage_api._build_ticket_owner_workbook_bytes(rows)
+        content = automation_storage_api._build_ticket_owner_workbook_bytes(rows, result)
         workbook = load_workbook(BytesIO(content))
         sheet = workbook["Ticket ownership"]
         self.assertEqual(sheet["A2"].value, "GTS82967-1")
         self.assertEqual(sheet["G2"].value, "Maggie")
+        summary_sheet = workbook["执行汇总"]
+        self.assertEqual(summary_sheet["A3"].value, 1)
+        self.assertEqual(summary_sheet["C3"].value, 1)
+        self.assertEqual(summary_sheet["E3"].value, 0)
         workbook.close()
 
     def test_ticket_owner_checkpoint_interruption_and_resume_flow(self):

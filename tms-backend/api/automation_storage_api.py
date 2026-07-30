@@ -93,6 +93,16 @@ TICKET_OWNER_COLUMNS = (
     "Merch",
 )
 TICKET_OWNER_EXCEL_NAME = "Ticket ownership.xlsx"
+TICKET_OWNER_TASK_TYPE_IMPLEMENTATION_STATUS = (
+    ("Provide Feedback", "已做"),
+    ("Review Main Ticket Resolution", "未做"),
+    ("Review Sub-Ticket Resolution", "已做"),
+    ("Handle Request", "已做"),
+    ("Provide Final Cost", "未做"),
+    ("Proceed with Request", "已做"),
+    ("Update System and Proceed with Request", "已做"),
+    ("Provide Information", "已做"),
+)
 EXCEL_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 PACKING_LIST_AUTOMATION_ID = "packing-list-auto-download"
 PACKING_LIST_BUCKET_KEY = "packing_list_auto_download"
@@ -1548,7 +1558,7 @@ def _try_store_ticket_owner_excel(
         return None
 
     try:
-        content = _build_ticket_owner_workbook_bytes(rows)
+        content = _build_ticket_owner_workbook_bytes(rows, result)
         return _store_result_file_bytes(
             run_id=run_id,
             automation_id=automation_id,
@@ -1842,7 +1852,7 @@ def _store_result_file_content(run_id: str, automation_id: str, file_payload: Ru
     })
 
 
-def _build_ticket_owner_workbook_bytes(rows: list[Any]) -> bytes:
+def _build_ticket_owner_workbook_bytes(rows: list[Any], result: Any = None) -> bytes:
     workbook = Workbook()
     worksheet = workbook.active
     worksheet.title = "Ticket ownership"
@@ -1891,10 +1901,215 @@ def _build_ticket_owner_workbook_bytes(rows: list[Any]) -> bytes:
         )
         worksheet.add_table(table)
 
+    _append_ticket_owner_summary_worksheet(
+        workbook,
+        _build_ticket_owner_execution_summary(result, rows),
+    )
+
     stream = BytesIO()
     workbook.save(stream)
     workbook.close()
     return stream.getvalue()
+
+
+def _build_ticket_owner_execution_summary(result: Any, rows: list[Any]) -> dict[str, Any]:
+    summary_result = result if isinstance(result, dict) else {}
+    workflow_result = summary_result.get("workflowResult")
+    if isinstance(workflow_result, dict):
+        summary_result = workflow_result
+
+    exported_ticket_keys: set[str] = set()
+    for row_index, source_row in enumerate(rows):
+        normalized_row = _normalize_ticket_owner_row(source_row)
+        case_number = normalized_row["Case Number"].lower()
+        task_type = normalized_row["Task Type"].lower()
+        exported_ticket_keys.add(
+            f"{case_number}|{task_type}"
+            if case_number and task_type
+            else f"row-{row_index + 1}"
+        )
+
+    candidate_coverage = summary_result.get("candidateCoverage")
+    if not isinstance(candidate_coverage, dict):
+        candidate_coverage = {}
+    odata_lookup = summary_result.get("odataLookup")
+    if not isinstance(odata_lookup, dict):
+        odata_lookup = {}
+
+    exported_ticket_count = len(exported_ticket_keys)
+    filtered_ticket_count = _first_non_negative_integer(
+        candidate_coverage.get("filteredCount"),
+        odata_lookup.get("filteredTotalCount"),
+        summary_result.get("filteredTotalCount"),
+    )
+    discovered_ticket_count = _first_non_negative_integer(
+        candidate_coverage.get("discoveredCount"),
+        odata_lookup.get("discoveredTaskCount"),
+        summary_result.get("discoveredTaskCount"),
+    )
+    failed_ticket_count = _first_non_negative_integer(
+        summary_result.get("failedTicketCount"),
+    ) or 0
+    ignored_task_count = _first_non_negative_integer(
+        candidate_coverage.get("ignoredTaskCount"),
+        odata_lookup.get("unsupportedTaskCount"),
+    ) or 0
+    system_ticket_count = (
+        filtered_ticket_count
+        if filtered_ticket_count is not None
+        else max(
+            discovered_ticket_count or 0,
+            exported_ticket_count + failed_ticket_count + ignored_task_count,
+        )
+    )
+
+    selected_task_types: list[str] = []
+    seen_task_types: set[str] = set()
+    raw_selected_task_types = summary_result.get("selectedTaskTypes")
+    if isinstance(raw_selected_task_types, list):
+        for value in raw_selected_task_types:
+            task_type = _normalize_ticket_owner_cell(value)
+            if task_type and task_type not in seen_task_types:
+                seen_task_types.add(task_type)
+                selected_task_types.append(task_type)
+
+    return {
+        "systemTicketCount": system_ticket_count,
+        "exportedTicketCount": exported_ticket_count,
+        "exportedRowCount": len(rows),
+        "notExportedTicketCount": max(0, system_ticket_count - exported_ticket_count),
+        "selectedTaskTypes": selected_task_types,
+        "implementationStatus": TICKET_OWNER_TASK_TYPE_IMPLEMENTATION_STATUS,
+    }
+
+
+def _append_ticket_owner_summary_worksheet(workbook: Workbook, summary: dict[str, Any]) -> None:
+    worksheet = workbook.create_sheet("执行汇总")
+    worksheet.sheet_view.showGridLines = False
+    worksheet.freeze_panes = "A2"
+
+    title_fill = PatternFill("solid", fgColor="FF1F4E78")
+    blue_fill = PatternFill("solid", fgColor="FFD9EAF7")
+    green_fill = PatternFill("solid", fgColor="FFE2F0D9")
+    amber_fill = PatternFill("solid", fgColor="FFFCE4D6")
+    section_fill = PatternFill("solid", fgColor="FFDDEBF7")
+    done_fill = PatternFill("solid", fgColor="FFE2F0D9")
+    pending_fill = PatternFill("solid", fgColor="FFFFE699")
+    white_font = Font(bold=True, color="FFFFFFFF", size=16)
+    section_font = Font(bold=True, color="FF1F1F1F")
+    count_font = Font(bold=True, color="FF1F1F1F", size=18)
+    center = Alignment(horizontal="center", vertical="center")
+    left = Alignment(horizontal="left", vertical="center")
+
+    worksheet.merge_cells("A1:F1")
+    worksheet["A1"] = "Ticket 导出执行汇总"
+    worksheet["A1"].fill = title_fill
+    worksheet["A1"].font = white_font
+    worksheet["A1"].alignment = left
+    worksheet.row_dimensions[1].height = 30
+
+    metric_cards = (
+        ("A2:B2", "A3:B3", "系统筛选 Ticket", summary["systemTicketCount"], blue_fill),
+        ("C2:D2", "C3:D3", "成功导出", summary["exportedTicketCount"], green_fill),
+        ("E2:F2", "E3:F3", "未导出", summary["notExportedTicketCount"], amber_fill),
+    )
+    for label_range, value_range, label, value, fill in metric_cards:
+        worksheet.merge_cells(label_range)
+        worksheet.merge_cells(value_range)
+        label_cell = worksheet[label_range.split(":")[0]]
+        value_cell = worksheet[value_range.split(":")[0]]
+        label_cell.value = label
+        value_cell.value = value
+        for merged_range in (label_range, value_range):
+            for row in worksheet[merged_range]:
+                for cell in row:
+                    cell.fill = fill
+                    cell.alignment = center
+        label_cell.font = section_font
+        value_cell.font = count_font
+    worksheet.row_dimensions[2].height = 22
+    worksheet.row_dimensions[3].height = 34
+
+    selected_task_types = summary["selectedTaskTypes"] or ["未记录"]
+    selected_section_row = 5
+    selected_header_row = 6
+    selected_start_row = 7
+    worksheet.merge_cells(start_row=selected_section_row, start_column=1, end_row=selected_section_row, end_column=6)
+    worksheet.cell(selected_section_row, 1, "本次筛选下拉框")
+    worksheet.merge_cells(start_row=selected_header_row, start_column=1, end_row=selected_header_row, end_column=5)
+    worksheet.cell(selected_header_row, 1, "Task Type")
+    worksheet.cell(selected_header_row, 6, "本次状态")
+    _style_ticket_owner_summary_row(worksheet, selected_section_row, section_fill, section_font, left)
+    _style_ticket_owner_summary_row(worksheet, selected_header_row, section_fill, section_font, center)
+
+    for offset, task_type in enumerate(selected_task_types):
+        row_number = selected_start_row + offset
+        worksheet.merge_cells(start_row=row_number, start_column=1, end_row=row_number, end_column=5)
+        worksheet.cell(row_number, 1, task_type)
+        worksheet.cell(row_number, 6, "已勾选" if task_type != "未记录" else "未记录")
+        _style_ticket_owner_summary_row(
+            worksheet,
+            row_number,
+            green_fill if task_type != "未记录" else amber_fill,
+            None,
+            left,
+        )
+
+    design_section_row = selected_start_row + len(selected_task_types) + 1
+    design_header_row = design_section_row + 1
+    design_start_row = design_header_row + 1
+    worksheet.merge_cells(start_row=design_section_row, start_column=1, end_row=design_section_row, end_column=6)
+    worksheet.cell(design_section_row, 1, "代码设计类型")
+    worksheet.merge_cells(start_row=design_header_row, start_column=1, end_row=design_header_row, end_column=5)
+    worksheet.cell(design_header_row, 1, "Task Type")
+    worksheet.cell(design_header_row, 6, "完成状态")
+    _style_ticket_owner_summary_row(worksheet, design_section_row, section_fill, section_font, left)
+    _style_ticket_owner_summary_row(worksheet, design_header_row, section_fill, section_font, center)
+
+    for offset, (task_type, status) in enumerate(summary["implementationStatus"]):
+        row_number = design_start_row + offset
+        worksheet.merge_cells(start_row=row_number, start_column=1, end_row=row_number, end_column=5)
+        worksheet.cell(row_number, 1, task_type)
+        worksheet.cell(row_number, 6, status)
+        _style_ticket_owner_summary_row(
+            worksheet,
+            row_number,
+            done_fill if status == "已做" else pending_fill,
+            None,
+            left,
+        )
+
+    for column_index in range(1, 6):
+        worksheet.column_dimensions[get_column_letter(column_index)].width = 14
+    worksheet.column_dimensions["F"].width = 16
+
+
+def _style_ticket_owner_summary_row(
+    worksheet: Any,
+    row_number: int,
+    fill: PatternFill,
+    font: Font | None,
+    alignment: Alignment,
+) -> None:
+    worksheet.row_dimensions[row_number].height = 21
+    for cell in worksheet[row_number][:6]:
+        cell.fill = fill
+        cell.alignment = alignment
+        if font is not None:
+            cell.font = font
+
+
+def _first_non_negative_integer(*values: Any) -> int | None:
+    for value in values:
+        if isinstance(value, bool):
+            continue
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            continue
+        if number >= 0:
+            return number
+    return None
 
 
 def _extract_ticket_owner_rows(result: Any) -> list[Any] | None:
