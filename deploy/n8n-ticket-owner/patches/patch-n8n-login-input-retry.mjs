@@ -5,11 +5,24 @@ import path from "node:path";
 const DEFAULT_TARGET =
   "/opt/tos/tms-electron-app/automation-apps/microsoft-login-n8n-demo/server.mjs";
 
-const HELPER = `async function fillLoginInputWithRetry(page, selectors, value, timeoutMs = 30000) {
+const HELPER = `async function fillLoginInputWithRetry(
+  page,
+  selectors,
+  value,
+  timeoutMs = 30000,
+  skipSelectors = []
+) {
   const deadline = Date.now() + Math.max(5000, Math.min(Number(timeoutMs) || 30000, 60000));
   let lastError = null;
 
   while (Date.now() < deadline) {
+    if (
+      Array.isArray(skipSelectors)
+      && skipSelectors.length > 0
+      && await anyVisible(page, skipSelectors).catch(() => false)
+    ) {
+      return false;
+    }
     const match = await firstVisibleTarget(page, selectors).catch((error) => {
       lastError = error;
       return null;
@@ -17,7 +30,15 @@ const HELPER = `async function fillLoginInputWithRetry(page, selectors, value, t
     if (match) {
       try {
         await resolveMatchLocator(match).fill(value, { timeout: 3000 });
-        return;
+        await pageWait(page, 100);
+        const liveMatch = await firstVisibleTarget(page, selectors);
+        const liveValue = liveMatch
+          ? await resolveMatchLocator(liveMatch).inputValue({ timeout: 1000 }).catch(() => "")
+          : "";
+        if (liveValue === String(value)) {
+          return true;
+        }
+        lastError = new Error("Login input was replaced before its value could be confirmed.");
       } catch (error) {
         lastError = error;
         if (/target page.*closed|browser has been closed|context has been closed/i.test(String(error?.message || ""))) {
@@ -36,6 +57,46 @@ const HELPER = `async function fillLoginInputWithRetry(page, selectors, value, t
 
 `;
 
+const MICROSOFT_EMAIL_BLOCK = `  if (await isVisible(page, "input[name='loginfmt']")) {
+    const microsoftEmailFilled = await fillLoginInputWithRetry(
+      page,
+      microsoftEmailSelectors,
+      username,
+      30000,
+      microsoftPasswordSelectors
+    );
+    if (microsoftEmailFilled) {
+      await clickFirstVisible(page, ["#idSIButton9", "input[type='submit']"]);
+      await retryTransientAccountLookup(page);
+    }
+  }`;
+
+const ADIDAS_EMAIL_BLOCK = `    if (await anyVisible(page, ["input[name='loginfmt']", "input[name='passwd']"])) {
+      break;
+    }
+
+    const email = await firstVisibleTarget(page, emailSelectors);
+    if (email) {
+      const emailFilled = await fillLoginInputWithRetry(
+        page,
+        emailSelectors,
+        username,
+        30000,
+        passwordSelectors
+      );
+      if (emailFilled) {
+        await clickFirstVisible(page, nextButtonSelectors).catch(async () => {
+          await page.keyboard.press("Enter").catch(() => {});
+        });
+        handled = true;
+        await page.waitForLoadState("domcontentloaded").catch(() => {});
+        await pageWait(page, 800);
+        continue;
+      }
+    }
+
+`;
+
 export function patchLoginInputRetrySource(input) {
   let source = String(input || "");
 
@@ -47,13 +108,21 @@ export function patchLoginInputRetrySource(input) {
       throw new Error("n8n login patch: login helper insertion point was not found.");
     }
     source = source.slice(0, insertionAt) + HELPER + source.slice(insertionAt);
+  } else if (
+    !source.includes("skipSelectors = []")
+    || !source.includes("Login input was replaced before its value could be confirmed.")
+  ) {
+    source = source.replace(
+      /async function fillLoginInputWithRetry[\s\S]*?(?=async function fillAdidasLoginIfPresent)/,
+      HELPER
+    );
   }
 
-  source = replaceRequired(
+  source = replacePatternRequired(
     source,
-    'await page.fill("input[name=\'loginfmt\']", username);',
-    "await fillLoginInputWithRetry(page, microsoftEmailSelectors, username, 30000);",
-    "Microsoft email fill"
+    /  if \(await isVisible\(page, "input\[name='loginfmt'\]"\)\) \{[\s\S]*?\n  \}(?=\r?\n\r?\n  await page\.waitForLoadState)/,
+    MICROSOFT_EMAIL_BLOCK,
+    "Microsoft email branch"
   );
   source = replaceRequired(
     source,
@@ -61,11 +130,11 @@ export function patchLoginInputRetrySource(input) {
     "await fillLoginInputWithRetry(page, microsoftPasswordSelectors, password, 30000);",
     "Microsoft password fill"
   );
-  source = replaceRequired(
+  source = replacePatternRequired(
     source,
-    "await resolveMatchLocator(email).fill(username);",
-    "await fillLoginInputWithRetry(page, emailSelectors, username, 30000);",
-    "enterprise email fill"
+    /    const email = await firstVisibleTarget\(page, emailSelectors\);\r?\n    if \(email\) \{[\s\S]*?\n    \}\r?\n\r?\n(?=    const passwordInput = await firstVisibleTarget\(page, passwordSelectors\);)/,
+    ADIDAS_EMAIL_BLOCK,
+    "enterprise email branch"
   );
   source = replaceRequired(
     source,
@@ -83,6 +152,16 @@ function replaceRequired(source, before, after, label) {
   }
   if (source.includes(after)) {
     return source;
+  }
+  throw new Error(`n8n login patch: ${label} was not found.`);
+}
+
+function replacePatternRequired(source, pattern, after, label) {
+  if (source.includes(after)) {
+    return source;
+  }
+  if (pattern.test(source)) {
+    return source.replace(pattern, after);
   }
   throw new Error(`n8n login patch: ${label} was not found.`);
 }
