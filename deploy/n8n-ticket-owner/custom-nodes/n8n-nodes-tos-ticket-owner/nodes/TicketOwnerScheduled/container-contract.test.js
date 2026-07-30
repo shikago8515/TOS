@@ -139,6 +139,11 @@ test("container patches Task Center request-first fallback without changing the 
   );
   assert.match(patched, /named\["Type Of Process"\] = requestValue/);
   assert.match(patched, /named\["Request Area"\] = requestValue/);
+  assert.doesNotMatch(
+    patched,
+    /assert(?:HandleRequest|ProceedWithRequest|UpdateSystemAndProceedWithRequest|ProvideInformation)Coverage\(taskCenterTasks, combinedRows, combinedFailedTickets\)/,
+    "an absent or incomplete task type must not abort export of the remaining rows"
+  );
   assert.equal(patchTaskCenterSource(patched), patched);
 
   const legacyPatched = patched

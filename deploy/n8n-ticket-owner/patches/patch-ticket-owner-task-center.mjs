@@ -239,6 +239,16 @@ export function patchTaskCenterSource(input) {
     throw new Error("n8n Task Center patch: request-row fallback insertion point was not found.");
   }
 
+  const strictCoverageCalls = [
+    "      assertHandleRequestCoverage(taskCenterTasks, combinedRows, combinedFailedTickets);",
+    "      assertProceedWithRequestCoverage(taskCenterTasks, combinedRows, combinedFailedTickets);",
+    "      assertUpdateSystemAndProceedWithRequestCoverage(taskCenterTasks, combinedRows, combinedFailedTickets);",
+    "      assertProvideInformationCoverage(taskCenterTasks, combinedRows, combinedFailedTickets);",
+  ];
+  for (const strictCoverageCall of strictCoverageCalls) {
+    source = source.split(strictCoverageCall).join("");
+  }
+
   const browserFallbackMarker = "    const taskCenterUrl = page.url();";
   if (!source.includes("direct Task Center request returned no exportable rows")) {
     if (!source.includes(browserFallbackMarker)) {
