@@ -121,13 +121,13 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(patched, /function n8nNormalizeDirectTaskSummary/);
   assert.match(
     patched,
-    /const poNumbers = n8nCollectPurchaseOrderNumbers\(codes\)/,
-    "every supported type must bind strict PO values from its own Task Center task"
+    /const poNumbers = n8nCollectPurchaseOrderNumbers\(named, codes\)/,
+    "every supported type must bind explicit named PO values from its own Task Center task"
   );
   assert.match(
     patched,
-    /const poNumber = n8nNonNullText\(codes\.string7\);\r?\n  return n8nIsPurchaseOrderNumber\(poNumber\) \? \[poNumber\] : \[\];/,
-    "only the documented PO custom attribute may seed the per-task PO list"
+    /named\["S4 PO No"\],[\s\S]*named\["S4 Market PO No"\],[\s\S]*named\["PO Number"\],[\s\S]*codes\.string7/,
+    "task-definition field names must select the PO without treating LO Office as a PO"
   );
   assert.doesNotMatch(
     patched,
@@ -210,9 +210,14 @@ test("container patches Task Center request-first fallback without changing the 
   const broadCollectorAdapter = patched
     .replace(
       [
-        "function n8nCollectPurchaseOrderNumbers(codes = {}) {",
-        "  const poNumber = n8nNonNullText(codes.string7);",
-        "  return n8nIsPurchaseOrderNumber(poNumber) ? [poNumber] : [];",
+        "function n8nCollectPurchaseOrderNumbers(named = {}, codes = {}) {",
+        "  const values = [",
+        '    named["S4 PO No"],',
+        '    named["S4 Market PO No"],',
+        '    named["PO Number"],',
+        "    codes.string7,",
+        "  ].map(n8nNonNullText);",
+        "  return [...new Set(values.filter(n8nIsPurchaseOrderNumber))];",
         "}",
       ].join(patchedEol),
       [
@@ -257,7 +262,7 @@ test("container patches Task Center request-first fallback without changing the 
   const previousDirectAdapter = patched
     .replace(
       [
-        "  const poNumbers = n8nCollectPurchaseOrderNumbers(codes);",
+        "  const poNumbers = n8nCollectPurchaseOrderNumbers(named, codes);",
         '  const poNumber = poNumbers[0] || "";',
         "  if (poNumber && !named[\"S4 PO No\"]) {",
         '    named["S4 PO No"] = poNumber;',
@@ -313,7 +318,9 @@ test("container patches Task Center request-first fallback without changing the 
       "  return mergeTicketOwnerRows(rows).slice(0, maxRows);"
     );
   const upgradedDirectAdapter = patchTaskCenterSource(previousDirectAdapter);
-  assert.match(upgradedDirectAdapter, /const poNumbers = n8nCollectPurchaseOrderNumbers\(codes\)/);
+  assert.match(upgradedDirectAdapter, /const poNumbers = n8nCollectPurchaseOrderNumbers\(named, codes\)/);
+  assert.match(upgradedDirectAdapter, /named\["S4 PO No"\]/);
+  assert.match(upgradedDirectAdapter, /named\["S4 Market PO No"\]/);
   assert.match(upgradedDirectAdapter, /function n8nFindWorkingNumber/);
   assert.match(upgradedDirectAdapter, /workingNumber: workingNumber \|\| task\.workingNumber \|\| ""/);
   assert.match(upgradedDirectAdapter, /\.slice\(0, maxTasks\)/);

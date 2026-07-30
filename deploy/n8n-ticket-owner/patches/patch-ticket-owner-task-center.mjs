@@ -420,7 +420,7 @@ export function patchTaskCenterSource(input) {
       '    named["Request Area"] = requestValue;',
       "  }",
       "",
-      "  const poNumbers = n8nCollectPurchaseOrderNumbers(codes);",
+      "  const poNumbers = n8nCollectPurchaseOrderNumbers(named, codes);",
       '  const poNumber = poNumbers[0] || "";',
       "  if (poNumber && !named[\"S4 PO No\"]) {",
       '    named["S4 PO No"] = poNumber;',
@@ -458,9 +458,14 @@ export function patchTaskCenterSource(input) {
       "  return /^\\d{10}$/.test(n8nNonNullText(value));",
       "}",
       "",
-      "function n8nCollectPurchaseOrderNumbers(codes = {}) {",
-      "  const poNumber = n8nNonNullText(codes.string7);",
-      "  return n8nIsPurchaseOrderNumber(poNumber) ? [poNumber] : [];",
+      "function n8nCollectPurchaseOrderNumbers(named = {}, codes = {}) {",
+      "  const values = [",
+      '    named["S4 PO No"],',
+      '    named["S4 Market PO No"],',
+      '    named["PO Number"],',
+      "    codes.string7,",
+      "  ].map(n8nNonNullText);",
+      "  return [...new Set(values.filter(n8nIsPurchaseOrderNumber))];",
       "}",
       "",
       "function n8nFindWorkingNumber(codes = {}) {",
@@ -532,7 +537,7 @@ export function patchTaskCenterSource(input) {
       '    named["Request Area"] = requestValue;',
       "  }",
       "",
-      "  const poNumbers = n8nCollectPurchaseOrderNumbers(codes);",
+      "  const poNumbers = n8nCollectPurchaseOrderNumbers(named, codes);",
       '  const poNumber = poNumbers[0] || "";',
       "  if (poNumber && !named[\"S4 PO No\"]) {",
       '    named["S4 PO No"] = poNumber;',
@@ -570,9 +575,14 @@ export function patchTaskCenterSource(input) {
       "  return /^\\d{10}$/.test(n8nNonNullText(value));",
       "}",
       "",
-      "function n8nCollectPurchaseOrderNumbers(codes = {}) {",
-      "  const poNumber = n8nNonNullText(codes.string7);",
-      "  return n8nIsPurchaseOrderNumber(poNumber) ? [poNumber] : [];",
+      "function n8nCollectPurchaseOrderNumbers(named = {}, codes = {}) {",
+      "  const values = [",
+      '    named["S4 PO No"],',
+      '    named["S4 Market PO No"],',
+      '    named["PO Number"],',
+      "    codes.string7,",
+      "  ].map(n8nNonNullText);",
+      "  return [...new Set(values.filter(n8nIsPurchaseOrderNumber))];",
       "}",
       "",
       "function n8nFindWorkingNumber(codes = {}) {",
@@ -701,7 +711,7 @@ export function patchTaskCenterSource(input) {
     "  }",
   ].join(lineEnding);
   const currentDirectPoBlock = [
-    "  const poNumbers = n8nCollectPurchaseOrderNumbers(codes);",
+    "  const poNumbers = n8nCollectPurchaseOrderNumbers(named, codes);",
     '  const poNumber = poNumbers[0] || "";',
     "  if (poNumber && !named[\"S4 PO No\"]) {",
     '    named["S4 PO No"] = poNumber;',
@@ -737,9 +747,14 @@ export function patchTaskCenterSource(input) {
     "  return /^\\d{10}$/.test(n8nNonNullText(value));",
     "}",
     "",
-    "function n8nCollectPurchaseOrderNumbers(codes = {}) {",
-    "  const poNumber = n8nNonNullText(codes.string7);",
-    "  return n8nIsPurchaseOrderNumber(poNumber) ? [poNumber] : [];",
+    "function n8nCollectPurchaseOrderNumbers(named = {}, codes = {}) {",
+    "  const values = [",
+    '    named["S4 PO No"],',
+    '    named["S4 Market PO No"],',
+    '    named["PO Number"],',
+    "    codes.string7,",
+    "  ].map(n8nNonNullText);",
+    "  return [...new Set(values.filter(n8nIsPurchaseOrderNumber))];",
     "}",
     "",
     "function n8nFindWorkingNumber(codes = {}) {",
@@ -769,7 +784,26 @@ export function patchTaskCenterSource(input) {
     "  return n8nIsPurchaseOrderNumber(poNumber) ? [poNumber] : [];",
     "}",
   ].join(lineEnding);
-  source = source.split(broadPoCollector).join(strictPoCollector);
+  const namedPoCollector = [
+    "function n8nCollectPurchaseOrderNumbers(named = {}, codes = {}) {",
+    "  const values = [",
+    '    named["S4 PO No"],',
+    '    named["S4 Market PO No"],',
+    '    named["PO Number"],',
+    "    codes.string7,",
+    "  ].map(n8nNonNullText);",
+    "  return [...new Set(values.filter(n8nIsPurchaseOrderNumber))];",
+    "}",
+  ].join(lineEnding);
+  source = source
+    .split(broadPoCollector).join(namedPoCollector)
+    .split(strictPoCollector).join(namedPoCollector);
+
+  source = source.split(
+    "  const poNumbers = n8nCollectPurchaseOrderNumbers(codes);"
+  ).join(
+    "  const poNumbers = n8nCollectPurchaseOrderNumbers(named, codes);"
+  );
 
   source = source
     .replace(
