@@ -108,7 +108,10 @@ export function patchTaskCenterSource(input) {
     "      n8nDirectTaskCollection = await collectN8nDirectTaskCenterTasks(page, {",
     "        maxTaskCount: maxAttemptCount,",
     "        requestTimeoutMs: Math.min(45000, normalizeBrowserPageTimeoutMs(timeoutMs)),",
-    "        definitionRecords: requestRecorder?.records || [],",
+    "        definitionRecords: await n8nWaitForTaskDefinitionRecords(",
+    "          requestRecorder,",
+    "          Math.min(10000, normalizeBrowserPageTimeoutMs(timeoutMs))",
+    "        ),",
     "      });",
     "    } catch (error) {",
     "      n8nDirectTaskError = error;",
@@ -309,6 +312,27 @@ export function patchTaskCenterSource(input) {
       "    });",
       "  }",
       "  await pageWait(page, 1500);",
+      "}",
+      "",
+      "async function n8nWaitForTaskDefinitionRecords(requestRecorder, timeoutMs = 10000) {",
+      "  const records = Array.isArray(requestRecorder?.records)",
+      "    ? requestRecorder.records",
+      "    : [];",
+      "  const waitMs = Math.max(0, Math.min(10000, Number(timeoutMs) || 0));",
+      "  const deadline = Date.now() + waitMs;",
+      "  while (Date.now() <= deadline) {",
+      "    if (records.some((item) => (",
+      "      item?.json",
+      "      && String(item?.url || \"\").includes(\"/taskDefinitions\")",
+      "    ))) {",
+      "      return records;",
+      "    }",
+      "    if (Date.now() >= deadline) {",
+      "      break;",
+      "    }",
+      "    await new Promise((resolve) => setTimeout(resolve, 200));",
+      "  }",
+      "  return records;",
       "}",
       "",
       "async function collectN8nDirectTaskCenterTasks(page, options = {}) {",
@@ -850,10 +874,57 @@ export function patchTaskCenterSource(input) {
   const definitionAwareDirectCollectionCall = [
     "        maxTaskCount: maxAttemptCount,",
     "        requestTimeoutMs: Math.min(45000, normalizeBrowserPageTimeoutMs(timeoutMs)),",
-    "        definitionRecords: requestRecorder?.records || [],",
+    "        definitionRecords: await n8nWaitForTaskDefinitionRecords(",
+    "          requestRecorder,",
+    "          Math.min(10000, normalizeBrowserPageTimeoutMs(timeoutMs))",
+    "        ),",
     "      });",
   ].join(lineEnding);
   source = source.split(legacyDirectCollectionCall).join(definitionAwareDirectCollectionCall);
+  source = source.split(
+    "        definitionRecords: requestRecorder?.records || [],"
+  ).join([
+    "        definitionRecords: await n8nWaitForTaskDefinitionRecords(",
+    "          requestRecorder,",
+    "          Math.min(10000, normalizeBrowserPageTimeoutMs(timeoutMs))",
+    "        ),",
+  ].join(lineEnding));
+
+  if (!source.includes("async function n8nWaitForTaskDefinitionRecords(")) {
+    const directCollectorMarker =
+      "async function collectN8nDirectTaskCenterTasks(page, options = {}) {";
+    const directCollectorAt = source.indexOf(directCollectorMarker);
+    if (directCollectorAt < 0) {
+      throw new Error("n8n Task Center patch: definition wait insertion point was not found.");
+    }
+    const definitionWaitHelper = [
+      "async function n8nWaitForTaskDefinitionRecords(requestRecorder, timeoutMs = 10000) {",
+      "  const records = Array.isArray(requestRecorder?.records)",
+      "    ? requestRecorder.records",
+      "    : [];",
+      "  const waitMs = Math.max(0, Math.min(10000, Number(timeoutMs) || 0));",
+      "  const deadline = Date.now() + waitMs;",
+      "  while (Date.now() <= deadline) {",
+      "    if (records.some((item) => (",
+      "      item?.json",
+      "      && String(item?.url || \"\").includes(\"/taskDefinitions\")",
+      "    ))) {",
+      "      return records;",
+      "    }",
+      "    if (Date.now() >= deadline) {",
+      "      break;",
+      "    }",
+      "    await new Promise((resolve) => setTimeout(resolve, 200));",
+      "  }",
+      "  return records;",
+      "}",
+      "",
+    ].join(lineEnding);
+    source =
+      source.slice(0, directCollectorAt) +
+      definitionWaitHelper +
+      source.slice(directCollectorAt);
+  }
 
   const legacyDirectCollectorHeader = [
     "async function collectN8nDirectTaskCenterTasks(page, options = {}) {",

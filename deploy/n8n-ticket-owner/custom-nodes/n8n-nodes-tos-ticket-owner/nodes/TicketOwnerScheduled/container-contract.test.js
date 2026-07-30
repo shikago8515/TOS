@@ -82,9 +82,11 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(patched, /credentials: "include"/);
   assert.match(
     patched,
-    /definitionRecords: requestRecorder\?\.records \|\| \[\]/,
-    "the server adapter must reuse the Task Center field definitions captured by the desktop workflow"
+    /definitionRecords: await n8nWaitForTaskDefinitionRecords\(/,
+    "the server adapter must wait for and reuse the Task Center field definitions captured by the desktop workflow"
   );
+  assert.match(patched, /async function n8nWaitForTaskDefinitionRecords/);
+  assert.match(patched, /includes\("\/taskDefinitions"\)/);
   assert.match(
     patched,
     /extractTaskCenterTasksFromRequestRecords\(\[\.\.\.definitionRecords, record\]\)/,
@@ -186,7 +188,10 @@ test("container patches Task Center request-first fallback without changing the 
       [
         "        maxTaskCount: maxAttemptCount,",
         "        requestTimeoutMs: Math.min(45000, normalizeBrowserPageTimeoutMs(timeoutMs)),",
-        "        definitionRecords: requestRecorder?.records || [],",
+        "        definitionRecords: await n8nWaitForTaskDefinitionRecords(",
+        "          requestRecorder,",
+        "          Math.min(10000, normalizeBrowserPageTimeoutMs(timeoutMs))",
+        "        ),",
         "      });",
       ].join(patched.includes("\r\n") ? "\r\n" : "\n"),
       [
@@ -194,6 +199,10 @@ test("container patches Task Center request-first fallback without changing the 
         "        requestTimeoutMs: Math.min(45000, normalizeBrowserPageTimeoutMs(timeoutMs)),",
         "      });",
       ].join(patched.includes("\r\n") ? "\r\n" : "\n")
+    )
+    .replace(
+      /async function n8nWaitForTaskDefinitionRecords[\s\S]*?(?=async function collectN8nDirectTaskCenterTasks)/,
+      ""
     )
     .replace(
       [
@@ -244,7 +253,11 @@ test("container patches Task Center request-first fallback without changing the 
   );
   assert.match(
     upgradedDefinitionAwareAdapter,
-    /definitionRecords: requestRecorder\?\.records \|\| \[\]/
+    /definitionRecords: await n8nWaitForTaskDefinitionRecords\(/
+  );
+  assert.match(
+    upgradedDefinitionAwareAdapter,
+    /async function n8nWaitForTaskDefinitionRecords/
   );
   assert.match(
     upgradedDefinitionAwareAdapter,
@@ -450,6 +463,23 @@ test("server direct adapter decodes the real G-task field layout from SAP defini
   ).href);
   const original = await readFile(sourcePath, "utf8");
   const patched = patchTaskCenterSource(original);
+  const definitionWaitSource = patched.match(
+    /async function n8nWaitForTaskDefinitionRecords[\s\S]*?(?=async function collectN8nDirectTaskCenterTasks)/
+  )?.[0] || "";
+  const { n8nWaitForTaskDefinitionRecords } = new Function(
+    `${definitionWaitSource}\nreturn { n8nWaitForTaskDefinitionRecords };`
+  )();
+  const delayedRecorder = { records: [] };
+  setTimeout(() => {
+    delayedRecorder.records.push({
+      url: "https://sap.example.test/taskDefinitions",
+      json: [{ name: "Update System and Proceed with Request" }],
+    });
+  }, 20);
+  const waitedRecords = await n8nWaitForTaskDefinitionRecords(delayedRecorder, 500);
+  assert.equal(waitedRecords, delayedRecorder.records);
+  assert.equal(waitedRecords.length, 1);
+
   const definitionId =
     "urn:sap.odm.bpm.taskdefinition:WorkflowService:test:tenant:28";
   const definitionRecord = {
