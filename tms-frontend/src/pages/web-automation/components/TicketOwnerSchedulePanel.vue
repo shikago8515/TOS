@@ -286,6 +286,18 @@
                       </div>
                     </dl>
                     <footer>
+                      <button
+                        class="run-now"
+                        type="button"
+                        :disabled="triggeringScheduleId === schedule.scheduleId || isScheduleRunning(schedule.scheduleId)"
+                        @click="triggerScheduleNow(schedule)"
+                      >
+                        <AppIcon
+                          :name="triggeringScheduleId === schedule.scheduleId || isScheduleRunning(schedule.scheduleId) ? 'loader' : 'zap'"
+                          :class="{ spin: triggeringScheduleId === schedule.scheduleId || isScheduleRunning(schedule.scheduleId) }"
+                        />
+                        {{ isScheduleRunning(schedule.scheduleId) ? '执行中' : '立即触发' }}
+                      </button>
                       <button type="button" @click="editSchedule(schedule)">编辑</button>
                       <button type="button" @click="toggleSchedule(schedule)">{{ schedule.enabled ? '暂停' : '启用' }}</button>
                       <button class="danger" type="button" @click="deleteSchedule(schedule)">删除</button>
@@ -510,6 +522,7 @@ type ResultFile = {
 
 type ScheduleJob = {
   jobId: string
+  scheduleId: string
   scheduleName: string
   status: string
   message: string
@@ -549,6 +562,7 @@ const saving = ref(false)
 const notice = ref('')
 const noticeTone = ref<'success' | 'warning'>('success')
 const editingScheduleId = ref('')
+const triggeringScheduleId = ref('')
 const accounts = ref<Account[]>([])
 const schedules = ref<Schedule[]>([])
 const jobs = ref<ScheduleJob[]>([])
@@ -556,6 +570,7 @@ const form = reactive<ScheduleForm>(defaultForm())
 let dialogTrigger: HTMLElement | null = null
 let previousBodyOverflow = ''
 let bodyScrollLocked = false
+let triggeredJobPollTimer: number | null = null
 const weekdayOptions = [
   { value: 1, label: '周一' },
   { value: 2, label: '周二' },
@@ -671,6 +686,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleWindowKeydown)
+  stopTriggeredJobPolling()
   unlockBodyScroll()
 })
 
@@ -696,6 +712,7 @@ function openScheduleDialog(view: 'schedule' | 'history', event?: MouseEvent): v
 function closeScheduleDialog(): void {
   if (!dialogOpen.value) return
   dialogOpen.value = false
+  stopTriggeredJobPolling()
   unlockBodyScroll()
   const restoreTarget = dialogTrigger
   dialogTrigger = null
@@ -830,6 +847,69 @@ async function saveSchedule(): Promise<void> {
   }
 }
 
+async function triggerScheduleNow(schedule: Schedule): Promise<void> {
+  if (triggeringScheduleId.value || isScheduleRunning(schedule.scheduleId)) {
+    activeView.value = 'history'
+    setNotice('该任务已经在执行，请在历史结果中查看进度。', 'success')
+    return
+  }
+  triggeringScheduleId.value = schedule.scheduleId
+  notice.value = ''
+  try {
+    const payload = await requestBackendJson<{ job: ScheduleJob; message?: string }>({
+      method: 'POST',
+      path: `${API_ROOT}/schedules/${encodeURIComponent(schedule.scheduleId)}/run-now`,
+      backendTarget: 'remote',
+    })
+    activeView.value = 'history'
+    await refreshAll()
+    setNotice(payload.message || '已提交立即执行，服务器将在一分钟内开始采集。', 'success')
+    startTriggeredJobPolling(payload.job?.jobId || '')
+  } catch (error) {
+    setNotice(readErrorMessage(error, '立即触发失败。'), 'warning')
+  } finally {
+    triggeringScheduleId.value = ''
+  }
+}
+
+function isScheduleRunning(scheduleId: string): boolean {
+  return jobs.value.some((job) => (
+    job.scheduleId === scheduleId
+    && ['queued', 'claimed', 'running', 'finalizing'].includes(statusKey(job.status))
+  ))
+}
+
+function startTriggeredJobPolling(jobId: string): void {
+  stopTriggeredJobPolling()
+  if (!jobId) return
+  const poll = async (): Promise<void> => {
+    if (!dialogOpen.value) return
+    await refreshAll()
+    const job = jobs.value.find((item) => item.jobId === jobId)
+    if (job && ['success', 'partial', 'failed', 'interrupted'].includes(statusKey(job.status))) {
+      setNotice(
+        ['success', 'partial'].includes(statusKey(job.status))
+          ? '服务器采集已完成，可在历史结果中下载文件。'
+          : (job.message || '服务器采集失败，请查看历史结果。'),
+        ['success', 'partial'].includes(statusKey(job.status)) ? 'success' : 'warning',
+      )
+      return
+    }
+    triggeredJobPollTimer = window.setTimeout(() => {
+      void poll()
+    }, 5000)
+  }
+  triggeredJobPollTimer = window.setTimeout(() => {
+    void poll()
+  }, 2000)
+}
+
+function stopTriggeredJobPolling(): void {
+  if (triggeredJobPollTimer === null) return
+  window.clearTimeout(triggeredJobPollTimer)
+  triggeredJobPollTimer = null
+}
+
 function editSchedule(schedule: Schedule): void {
   editingScheduleId.value = schedule.scheduleId
   Object.assign(form, {
@@ -945,18 +1025,21 @@ function friendlyAccountLabel(accountKey: string, username?: string): string {
 
 function statusLabel(status: string): string {
   const labels: Record<string, string> = {
+    queued: '等待执行',
     claimed: '等待开始',
     running: '正在采集',
+    finalizing: '正在保存结果',
     success: '已完成',
     partial: '部分完成',
     failed: '执行失败',
+    interrupted: '执行中断',
   }
   return labels[statusKey(status)] || status || '—'
 }
 
 function statusKey(status: string): string {
   const normalized = String(status || '').toLowerCase()
-  return ['claimed', 'running', 'success', 'partial', 'failed'].includes(normalized)
+  return ['queued', 'claimed', 'running', 'finalizing', 'success', 'partial', 'failed', 'interrupted'].includes(normalized)
     ? normalized
     : 'claimed'
 }
@@ -2522,6 +2605,29 @@ function defaultForm(): ScheduleForm {
   font-size: 11px;
 }
 
+.plan-item footer .run-now {
+  display: inline-flex;
+  height: 28px;
+  gap: 5px;
+  align-items: center;
+  border: 1px solid #7dd3fc;
+  border-radius: 7px;
+  background: #f0f9ff;
+  padding: 0 9px;
+  color: #0369a1;
+  font-weight: 700;
+}
+
+.plan-item footer .run-now:hover:not(:disabled) {
+  border-color: #38bdf8;
+  background: #e0f2fe;
+}
+
+.plan-item footer .run-now:disabled {
+  cursor: wait;
+  opacity: 0.68;
+}
+
 .plan-item footer .danger {
   color: #d54f54;
 }
@@ -2640,9 +2746,15 @@ function defaultForm(): ScheduleForm {
   color: #2774d5;
 }
 
+.status-badge--queued,
 .status-badge--claimed {
   background: #f0f2f5;
   color: #687487;
+}
+
+.status-badge--finalizing {
+  background: #eefbf6;
+  color: #20865b;
 }
 
 .file-actions {

@@ -161,6 +161,71 @@ export function patchTaskCenterSource(input) {
     throw new Error("n8n Task Center patch: list count initialization was not found.");
   }
 
+  const hydrationMarker =
+    "    if (requestFirst && taskListCounts.filteredCount > 0) {";
+  const directHydrationMarker =
+    "    if (requestFirst && taskListCounts.filteredCount > 0 && !n8nDirectTaskCollection?.tasks?.length) {";
+  if (source.includes(hydrationMarker)) {
+    source = source.replace(hydrationMarker, directHydrationMarker);
+  } else if (!source.includes(directHydrationMarker)) {
+    throw new Error("n8n Task Center patch: task hydration guard was not found.");
+  }
+
+  const detailFallbackPattern =
+    /    const shouldCollectAllDetailTasks = options\.detailFirst === true\r?\n      \|\| \(options\.detailFirst !== false && !hasODataRows\);/;
+  const directDetailFallbackBlock = [
+    "    const shouldCollectAllDetailTasks = !n8nDirectTaskCollection?.tasks?.length && (",
+    "      options.detailFirst === true",
+    "      || (options.detailFirst !== false && !hasODataRows)",
+    "    );",
+  ].join(lineEnding);
+  if (detailFallbackPattern.test(source)) {
+    source = source.replace(detailFallbackPattern, directDetailFallbackBlock);
+  } else if (!source.includes("const shouldCollectAllDetailTasks = !n8nDirectTaskCollection?.tasks?.length && (")) {
+    throw new Error("n8n Task Center patch: detail fallback guard was not found.");
+  }
+
+  const combinedRowsMarker =
+    "    const combinedRows = mergeTicketOwnerRows(odataRows, detailRows);";
+  const directCombinedRowsBlock = [
+    "    const n8nDirectRows = n8nDirectTaskCollection?.tasks?.length",
+    "      ? n8nBuildDirectTaskRows(n8nDirectTaskCollection.tasks, maxTicketCount)",
+    "      : [];",
+    "    const combinedRows = mergeTicketOwnerRows(odataRows, detailRows, n8nDirectRows);",
+  ].join(lineEnding);
+  if (source.includes(combinedRowsMarker)) {
+    source = source.replace(combinedRowsMarker, directCombinedRowsBlock);
+  } else if (!source.includes("const n8nDirectRows = n8nDirectTaskCollection?.tasks?.length")) {
+    throw new Error("n8n Task Center patch: direct row merge point was not found.");
+  }
+
+  const failedTicketsMarker =
+    "      const odataFailedTickets = odataLookup?.failedTickets || [];";
+  const directFailedTicketsBlock = [
+    "      const odataFailedTickets = n8nFilterRecoveredFailedTickets(",
+    "        odataLookup?.failedTickets || [],",
+    "        n8nDirectRows",
+    "      );",
+  ].join(lineEnding);
+  if (source.includes(failedTicketsMarker)) {
+    source = source.replace(failedTicketsMarker, directFailedTicketsBlock);
+  } else if (!source.includes("const odataFailedTickets = n8nFilterRecoveredFailedTickets(")) {
+    throw new Error("n8n Task Center patch: recovered failure filter point was not found.");
+  }
+
+  const enrichedCombinedRowsMarker =
+    "        rows: enrichTicketOwnerRowsWithExcelLookups(combinedRows, excelLookups),";
+  const directCombinedRowsResult = [
+    "        rows: n8nDirectTaskCollection?.tasks?.length",
+    "          ? combinedRows",
+    "          : enrichTicketOwnerRowsWithExcelLookups(combinedRows, excelLookups),",
+  ].join(lineEnding);
+  if (source.includes(enrichedCombinedRowsMarker)) {
+    source = source.replace(enrichedCombinedRowsMarker, directCombinedRowsResult);
+  } else if (!source.includes("rows: n8nDirectTaskCollection?.tasks?.length")) {
+    throw new Error("n8n Task Center patch: n8n-only Excel enrichment guard was not found.");
+  }
+
   const requestRowsPattern =
     /    const requestRows = requestFirst\r?\n      \? extractCompleteRowsFromRequestRecords\(requestRecorder\.records, maxTicketCount\)\r?\n      : \[\];/;
   const directRequestRowsBlock = [
@@ -172,6 +237,41 @@ export function patchTaskCenterSource(input) {
     source = source.replace(requestRowsPattern, directRequestRowsBlock);
   } else if (!source.includes("const requestRows = requestFirst && !n8nDirectTaskCollection?.tasks?.length")) {
     throw new Error("n8n Task Center patch: request-row fallback insertion point was not found.");
+  }
+
+  const browserFallbackMarker = "    const taskCenterUrl = page.url();";
+  if (!source.includes("direct Task Center request returned no exportable rows")) {
+    if (!source.includes(browserFallbackMarker)) {
+      throw new Error("n8n Task Center patch: browser fallback return point was not found.");
+    }
+    const directEmptyResultBlock = [
+      "    if (n8nDirectTaskCollection?.tasks?.length) {",
+      "      const directFailedTickets = n8nFilterRecoveredFailedTickets(",
+      "        odataLookup?.failedTickets || [],",
+      "        []",
+      "      );",
+      "      requestDiagnostics = requestRecorder?.summarize?.() || summarizeTaskCenterRequestRecords([]);",
+      "      return {",
+      "        ok: true,",
+      "        rowCount: 0,",
+      "        failedTicketCount: directFailedTickets.length,",
+      "        attemptedTicketCount: odataLookup?.attemptedTicketCount || 0,",
+      "        selectedTaskTypes,",
+      "        rows: [],",
+      "        ticketResults: odataLookup?.ticketResults || [],",
+      "        failedTickets: directFailedTickets,",
+      "        requestFirst: requestDiagnostics,",
+      "        odataLookup,",
+      "        candidateCoverage,",
+      "        excelLookup: null,",
+      "        finalTaskCenterUrl: page.url(),",
+      '        message: "direct Task Center request returned no exportable rows; skipped child-page fallback.",',
+      "      };",
+      "    }",
+      "",
+      browserFallbackMarker,
+    ].join(lineEnding);
+    source = source.replace(browserFallbackMarker, directEmptyResultBlock);
   }
 
   const helperMarker = "async function openN8nTaskCenterRoute";
@@ -310,11 +410,15 @@ export function patchTaskCenterSource(input) {
       '    named["Request Area"] = requestValue;',
       "  }",
       "",
-      "  const poNumber = directFieldType && n8nIsPurchaseOrderNumber(codes.string7)",
-      "    ? n8nNonNullText(codes.string7)",
-      '    : "";',
+      "  const poNumbers = n8nCollectPurchaseOrderNumbers(codes);",
+      '  const poNumber = poNumbers[0] || "";',
       "  if (poNumber && !named[\"S4 PO No\"]) {",
       '    named["S4 PO No"] = poNumber;',
+      "  }",
+      "",
+      "  const workingNumber = n8nFindWorkingNumber(codes);",
+      "  if (workingNumber && !named[\"Working Number\"]) {",
+      '    named["Working Number"] = workingNumber;',
       "  }",
       "",
       "  const factoryCode = directFieldType && n8nIsFactoryCode(codes.string10)",
@@ -328,7 +432,8 @@ export function patchTaskCenterSource(input) {
       "    ...task,",
       "    request: requestValue || task.request || \"\",",
       "    poNumber: poNumber || task.poNumber || \"\",",
-      "    poNumbers: poNumber ? [poNumber] : (task.poNumbers || []),",
+      "    poNumbers: poNumbers.length ? poNumbers : (task.poNumbers || []),",
+      "    workingNumber: workingNumber || task.workingNumber || \"\",",
       "    factoryCode: factoryCode || task.factoryCode || \"\",",
       "    namedCustomAttributes: named,",
       "  };",
@@ -341,6 +446,18 @@ export function patchTaskCenterSource(input) {
       "",
       "function n8nIsPurchaseOrderNumber(value) {",
       "  return /^\\d{10}$/.test(n8nNonNullText(value));",
+      "}",
+      "",
+      "function n8nCollectPurchaseOrderNumbers(codes = {}) {",
+      "  const preferred = n8nNonNullText(codes.string7);",
+      "  const values = [preferred, ...Object.values(codes).map(n8nNonNullText)];",
+      "  return [...new Set(values.filter(n8nIsPurchaseOrderNumber))];",
+      "}",
+      "",
+      "function n8nFindWorkingNumber(codes = {}) {",
+      "  return Object.values(codes)",
+      "    .map(n8nNonNullText)",
+      "    .find((value) => /^RC[A-Z0-9]{6,}$/i.test(value)) || \"\";",
       "}",
       "",
       "function n8nIsFactoryCode(value) {",
@@ -406,11 +523,15 @@ export function patchTaskCenterSource(input) {
       '    named["Request Area"] = requestValue;',
       "  }",
       "",
-      "  const poNumber = directFieldType && n8nIsPurchaseOrderNumber(codes.string7)",
-      "    ? n8nNonNullText(codes.string7)",
-      '    : "";',
+      "  const poNumbers = n8nCollectPurchaseOrderNumbers(codes);",
+      '  const poNumber = poNumbers[0] || "";',
       "  if (poNumber && !named[\"S4 PO No\"]) {",
       '    named["S4 PO No"] = poNumber;',
+      "  }",
+      "",
+      "  const workingNumber = n8nFindWorkingNumber(codes);",
+      "  if (workingNumber && !named[\"Working Number\"]) {",
+      '    named["Working Number"] = workingNumber;',
       "  }",
       "",
       "  const factoryCode = directFieldType && n8nIsFactoryCode(codes.string10)",
@@ -424,7 +545,8 @@ export function patchTaskCenterSource(input) {
       "    ...task,",
       "    request: requestValue || task.request || \"\",",
       "    poNumber: poNumber || task.poNumber || \"\",",
-      "    poNumbers: poNumber ? [poNumber] : (task.poNumbers || []),",
+      "    poNumbers: poNumbers.length ? poNumbers : (task.poNumbers || []),",
+      "    workingNumber: workingNumber || task.workingNumber || \"\",",
       "    factoryCode: factoryCode || task.factoryCode || \"\",",
       "    namedCustomAttributes: named,",
       "  };",
@@ -439,6 +561,18 @@ export function patchTaskCenterSource(input) {
       "  return /^\\d{10}$/.test(n8nNonNullText(value));",
       "}",
       "",
+      "function n8nCollectPurchaseOrderNumbers(codes = {}) {",
+      "  const preferred = n8nNonNullText(codes.string7);",
+      "  const values = [preferred, ...Object.values(codes).map(n8nNonNullText)];",
+      "  return [...new Set(values.filter(n8nIsPurchaseOrderNumber))];",
+      "}",
+      "",
+      "function n8nFindWorkingNumber(codes = {}) {",
+      "  return Object.values(codes)",
+      "    .map(n8nNonNullText)",
+      "    .find((value) => /^RC[A-Z0-9]{6,}$/i.test(value)) || \"\";",
+      "}",
+      "",
       "function n8nIsFactoryCode(value) {",
       "  const text = n8nNonNullText(value);",
       "  return /[a-z]/i.test(text) && /\\d/.test(text) && text.length <= 20;",
@@ -450,6 +584,180 @@ export function patchTaskCenterSource(input) {
       directTaskNormalizerBlock +
       source.slice(normalizeCollectionAt);
   }
+
+  if (!source.includes("function n8nBuildDirectTaskRows")) {
+    const directRowHelperMarker = "function n8nNormalizeTaskCollection(payload) {";
+    const directRowHelperAt = source.indexOf(directRowHelperMarker);
+    if (directRowHelperAt < 0) {
+      throw new Error("n8n Task Center patch: direct row helper insertion point was not found.");
+    }
+    const directRowHelperBlock = [
+      "function n8nBuildDirectTaskRows(tasks, maxTicketCount) {",
+      "  const maxTasks = normalizePositiveInteger(maxTicketCount, 200);",
+      "  const rows = [];",
+      "  const selectedTasks = (Array.isArray(tasks) ? tasks : []).slice(0, maxTasks);",
+      "  for (const task of selectedTasks) {",
+      "    const named = task?.namedCustomAttributes || {};",
+      "    const request = n8nNonNullText(",
+      "      task?.request",
+      '      || named["Type Of Process"]',
+      '      || named["Request Area"]',
+      '      || named["Request Category"]',
+      "    );",
+      "    const poItems = normalizeTicketPoItems(",
+      "      task?.poItems,",
+      "      task?.poNumbers,",
+      "      {",
+      "        poNumber: task?.poNumber,",
+      "        workingNumber: task?.workingNumber,",
+      "        factoryCode: task?.factoryCode || task?.factory,",
+      "      }",
+      "    );",
+      "    const taskRows = resolveTicketOwnerRows(task, {",
+      "      caseNumber: task?.caseNumber,",
+      "      taskType: task?.taskType,",
+      "      request,",
+      "      poItems,",
+      "      poNumber: poItems[0]?.poNumber || task?.poNumber || \"\",",
+      "      workingNumber: task?.workingNumber || poItems[0]?.workingNumber || \"\",",
+      "      factoryCode: task?.factoryCode || task?.factory || poItems[0]?.factoryCode || \"\",",
+      "    });",
+      "    for (const row of taskRows) {",
+      "      if (",
+      '        !normalizeText(row?.["Case Number"])',
+      '        || !normalizeText(row?.["Task Type"])',
+      "        || !normalizeText(row?.Request)",
+      '        || !normalizeText(row?.["PO Number"])',
+      "      ) {",
+      "        continue;",
+      "      }",
+      "      rows.push(row);",
+      "    }",
+      "  }",
+      "  return mergeTicketOwnerRows(rows);",
+      "}",
+      "",
+      "function n8nFilterRecoveredFailedTickets(failedTickets, directRows) {",
+      "  const directRowKeys = new Set();",
+      "  const directTaskKeys = new Set();",
+      "  for (const row of Array.isArray(directRows) ? directRows : []) {",
+      "    const taskKey = [row?.[\"Case Number\"], row?.[\"Task Type\"]]",
+      "      .map((value) => normalizeComparable(value))",
+      '      .join("|");',
+      "    const rowKey = [taskKey, normalizeComparable(row?.[\"PO Number\"])]",
+      '      .join("|");',
+      "    directTaskKeys.add(taskKey);",
+      "    directRowKeys.add(rowKey);",
+      "  }",
+      "  return (Array.isArray(failedTickets) ? failedTickets : []).filter((failure) => {",
+      "    const taskKey = [failure?.caseNumber, failure?.taskType]",
+      "      .map((value) => normalizeComparable(value))",
+      '      .join("|");',
+      "    const poNumber = normalizeComparable(failure?.poNumber);",
+      "    if (poNumber) {",
+      '      return !directRowKeys.has(`${taskKey}|${poNumber}`);',
+      "    }",
+      "    return !directTaskKeys.has(taskKey);",
+      "  });",
+      "}",
+      "",
+    ].join(lineEnding);
+    source =
+      source.slice(0, directRowHelperAt) +
+      directRowHelperBlock +
+      source.slice(directRowHelperAt);
+  }
+
+  const legacyDirectPoBlock = [
+    "  const poNumber = directFieldType && n8nIsPurchaseOrderNumber(codes.string7)",
+    "    ? n8nNonNullText(codes.string7)",
+    '    : "";',
+    "  if (poNumber && !named[\"S4 PO No\"]) {",
+    '    named["S4 PO No"] = poNumber;',
+    "  }",
+  ].join(lineEnding);
+  const currentDirectPoBlock = [
+    "  const poNumbers = n8nCollectPurchaseOrderNumbers(codes);",
+    '  const poNumber = poNumbers[0] || "";',
+    "  if (poNumber && !named[\"S4 PO No\"]) {",
+    '    named["S4 PO No"] = poNumber;',
+    "  }",
+    "",
+    "  const workingNumber = n8nFindWorkingNumber(codes);",
+    "  if (workingNumber && !named[\"Working Number\"]) {",
+    '    named["Working Number"] = workingNumber;',
+    "  }",
+  ].join(lineEnding);
+  source = source.split(legacyDirectPoBlock).join(currentDirectPoBlock);
+
+  const legacyDirectReturn = [
+    "    poNumbers: poNumber ? [poNumber] : (task.poNumbers || []),",
+    "    factoryCode: factoryCode || task.factoryCode || \"\",",
+  ].join(lineEnding);
+  const currentDirectReturn = [
+    "    poNumbers: poNumbers.length ? poNumbers : (task.poNumbers || []),",
+    "    workingNumber: workingNumber || task.workingNumber || \"\",",
+    "    factoryCode: factoryCode || task.factoryCode || \"\",",
+  ].join(lineEnding);
+  source = source.split(legacyDirectReturn).join(currentDirectReturn);
+
+  const legacyFormatHelpers = [
+    "function n8nIsPurchaseOrderNumber(value) {",
+    "  return /^\\d{10}$/.test(n8nNonNullText(value));",
+    "}",
+    "",
+    "function n8nIsFactoryCode(value) {",
+  ].join(lineEnding);
+  const currentFormatHelpers = [
+    "function n8nIsPurchaseOrderNumber(value) {",
+    "  return /^\\d{10}$/.test(n8nNonNullText(value));",
+    "}",
+    "",
+    "function n8nCollectPurchaseOrderNumbers(codes = {}) {",
+    "  const preferred = n8nNonNullText(codes.string7);",
+    "  const values = [preferred, ...Object.values(codes).map(n8nNonNullText)];",
+    "  return [...new Set(values.filter(n8nIsPurchaseOrderNumber))];",
+    "}",
+    "",
+    "function n8nFindWorkingNumber(codes = {}) {",
+    "  return Object.values(codes)",
+    "    .map(n8nNonNullText)",
+    "    .find((value) => /^RC[A-Z0-9]{6,}$/i.test(value)) || \"\";",
+    "}",
+    "",
+    "function n8nIsFactoryCode(value) {",
+  ].join(lineEnding);
+  if (!source.includes("function n8nCollectPurchaseOrderNumbers")) {
+    if (!source.includes(legacyFormatHelpers)) {
+      throw new Error("n8n Task Center patch: PO/Working formatter upgrade point was not found.");
+    }
+    source = source.replace(legacyFormatHelpers, currentFormatHelpers);
+  }
+
+  source = source
+    .replace(
+      "  const maxRows = normalizePositiveInteger(maxTicketCount, 200);",
+      "  const maxTasks = normalizePositiveInteger(maxTicketCount, 200);"
+    )
+    .replace(
+      "  for (const task of Array.isArray(tasks) ? tasks : []) {",
+      [
+        "  const selectedTasks = (Array.isArray(tasks) ? tasks : []).slice(0, maxTasks);",
+        "  for (const task of selectedTasks) {",
+      ].join(lineEnding)
+    )
+    .replace(
+      [
+        "      if (rows.length >= maxRows) {",
+        "        return mergeTicketOwnerRows(rows).slice(0, maxRows);",
+        "      }",
+      ].join(lineEnding),
+      ""
+    )
+    .replace(
+      "  return mergeTicketOwnerRows(rows).slice(0, maxRows);",
+      "  return mergeTicketOwnerRows(rows);"
+    );
 
   return source;
 }

@@ -1,0 +1,23 @@
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+
+const source = readFileSync(
+  new URL('./components/TicketOwnerSchedulePanel.vue', import.meta.url),
+  'utf8',
+)
+
+describe('TicketOwnerSchedulePanel immediate execution', () => {
+  it('queues a selected schedule through the remote scheduler API', () => {
+    expect(source).toContain('立即触发')
+    expect(source).toContain('/run-now`')
+    expect(source).toContain("backendTarget: 'remote'")
+    expect(source).toContain('startTriggeredJobPolling')
+  })
+
+  it('shows manual jobs in the same history view as scheduled jobs', () => {
+    expect(source).toContain("activeView.value = 'history'")
+    expect(source).toContain("queued: '等待执行'")
+    expect(source).toContain("finalizing: '正在保存结果'")
+    expect(source).toContain('服务器采集已完成，可在历史结果中下载文件。')
+  })
+})
