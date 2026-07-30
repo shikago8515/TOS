@@ -6,7 +6,7 @@ services:
       args:
         N8N_VERSION: "2.30.5"
         NODE_VERSION: "22.23.1"
-    image: tos-ticket-n8n-playwright:2.30.5-3a3890e
+    image: tos-ticket-n8n-playwright:2.30.5-9d8e318
     container_name: tos-ticket-n8n
     entrypoint:
       - tini
