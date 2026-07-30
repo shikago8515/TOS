@@ -21,7 +21,15 @@ async function demo(page, username, password, microsoftEmailSelectors) {
   await waitForAny(page, [
     "input[name='passwd']",
     ...adidasPasswordSelectors,
-  ]);
+    "#passwordError",
+    "#usernameError",
+    "#idRichContext_DisplaySign",
+    "#KmsiDescription",
+    "#idBtn_Back",
+    ...signedInSelectors,
+  ], options.navigationTimeoutMs);
+
+  await handleStaySignedInPrompt(page, options);
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (!(await isVisible(page, "input[name='passwd']"))) {
       break;
@@ -101,6 +109,14 @@ test("n8n login patch retries inputs that Microsoft replaces during rendering", 
   assert.match(
     patched,
     /await waitForAny\(page, \[\s+\.\.\.microsoftPasswordSelectors,\s+\.\.\.adidasPasswordSelectors/
+  );
+  assert.match(
+    patched,
+    /"#KmsiDescription",\s+\.\.\.microsoftAccountPickerSelectors,\s+\.\.\.signedInSelectors/
+  );
+  assert.doesNotMatch(
+    patched,
+    /"#usernameError",\s+"#idRichContext_DisplaySign",\s+"#KmsiDescription"/
   );
   assert.match(
     patched,

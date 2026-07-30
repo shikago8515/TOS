@@ -223,6 +223,23 @@ export function patchLoginInputRetrySource(input) {
     ...adidasPasswordSelectors,`,
     "Microsoft password wait selector"
   );
+  source = replacePatternRequired(
+    source,
+    /  await waitForAny\(page, \[\r?\n    \.\.\.microsoftPasswordSelectors,\r?\n    \.\.\.adidasPasswordSelectors,\r?\n    "#passwordError",\r?\n    "#usernameError",\r?\n    "#idRichContext_DisplaySign",\r?\n    "#KmsiDescription",\r?\n    "#idBtn_Back",\r?\n    \.\.\.signedInSelectors,\r?\n  \], options\.navigationTimeoutMs\);\r?\n\r?\n  await handleStaySignedInPrompt\(page, options\);/,
+    `  await waitForAny(page, [
+    ...microsoftPasswordSelectors,
+    ...adidasPasswordSelectors,
+    "#passwordError",
+    "#usernameError",
+    "#KmsiDescription",
+    ...microsoftAccountPickerSelectors,
+    ...signedInSelectors,
+  ], options.navigationTimeoutMs);
+
+  await selectMicrosoftAccountIfPresent(page, username, options);
+  await handleStaySignedInPrompt(page, options);`,
+    "Microsoft post-email state wait"
+  );
 
   const helperMarker = "async function fillLoginInputWithRetry(";
   if (!source.includes(helperMarker)) {
