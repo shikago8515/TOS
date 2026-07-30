@@ -3,10 +3,13 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
+  buildInspectionReportPdfOptions,
+  buildInspectionReportVersionCandidates,
   buildTradeBeyondInspectionReportListUrl,
   buildTradeBeyondInspectionReportQueryUrl,
   extractTradeBeyondInspectionReportRecords,
   installTradeBeyondBearerRoute,
+  isInspectionReportPreviewVersionError,
   isRecoverableInspectionReportDetailError,
   isTradeBeyondWorkflowInterruption,
   parseTradeBeyondJsonText,
@@ -33,6 +36,29 @@ assert.equal(resolveInspectionReportPdfWorkerCount({ groupCount: 22, workerCount
 assert.equal(resolveInspectionReportPdfWorkerCount({ groupCount: 3, workerCount: 6 }), 3);
 assert.equal(resolveInspectionReportPdfWorkerCount({ groupCount: 0, workerCount: 6 }), 0);
 assert.equal(resolveInspectionReportPdfWorkerCount({ groupCount: 22, workerCount: 2 }), 2);
+assert.deepEqual(buildInspectionReportVersionCandidates(2), [2]);
+assert.deepEqual(
+  buildInspectionReportVersionCandidates(2, true),
+  [2, 1, 3, 4, 5, 6, 7, 8, 9, 10],
+);
+assert.equal(isInspectionReportPreviewVersionError({
+  code: "TRADEBEYOND_PREVIEW_LOAD_ERROR",
+}), true);
+assert.equal(isInspectionReportPreviewVersionError(new Error("transient network error")), false);
+assert.deepEqual(buildInspectionReportPdfOptions("result.pdf"), {
+  path: "result.pdf",
+  format: "A4",
+  printBackground: true,
+  preferCSSPageSize: false,
+  tagged: true,
+  scale: 0.94,
+  margin: {
+    top: "8mm",
+    right: "8mm",
+    bottom: "8mm",
+    left: "8mm",
+  },
+});
 let activePdfWorkers = 0;
 let maximumActivePdfWorkers = 0;
 const processedPdfItems = [];
@@ -99,6 +125,7 @@ const detailNotFoundRecovery = await prepareTradeBeyondInspectionReportsForPo({
 });
 assert.equal(detailNotFoundRecovery.ok, true);
 assert.equal(detailNotFoundRecovery.pendingReports.length, 1);
+assert.equal(detailNotFoundRecovery.pendingReports[0].detailPreflightRecovered, true);
 assert.equal(detailNotFoundRecovery.attempts[0].detailRecoveryCount, 1);
 assert.match(detailNotFoundRecovery.requestRecoveryReasons[0], /HTTP 404/);
 
