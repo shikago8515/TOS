@@ -459,9 +459,8 @@ export function patchTaskCenterSource(input) {
       "}",
       "",
       "function n8nCollectPurchaseOrderNumbers(codes = {}) {",
-      "  const preferred = n8nNonNullText(codes.string7);",
-      "  const values = [preferred, ...Object.values(codes).map(n8nNonNullText)];",
-      "  return [...new Set(values.filter(n8nIsPurchaseOrderNumber))];",
+      "  const poNumber = n8nNonNullText(codes.string7);",
+      "  return n8nIsPurchaseOrderNumber(poNumber) ? [poNumber] : [];",
       "}",
       "",
       "function n8nFindWorkingNumber(codes = {}) {",
@@ -572,9 +571,8 @@ export function patchTaskCenterSource(input) {
       "}",
       "",
       "function n8nCollectPurchaseOrderNumbers(codes = {}) {",
-      "  const preferred = n8nNonNullText(codes.string7);",
-      "  const values = [preferred, ...Object.values(codes).map(n8nNonNullText)];",
-      "  return [...new Set(values.filter(n8nIsPurchaseOrderNumber))];",
+      "  const poNumber = n8nNonNullText(codes.string7);",
+      "  return n8nIsPurchaseOrderNumber(poNumber) ? [poNumber] : [];",
       "}",
       "",
       "function n8nFindWorkingNumber(codes = {}) {",
@@ -636,7 +634,6 @@ export function patchTaskCenterSource(input) {
       "      if (",
       '        !normalizeText(row?.["Case Number"])',
       '        || !normalizeText(row?.["Task Type"])',
-      "        || !normalizeText(row?.Request)",
       '        || !normalizeText(row?.["PO Number"])',
       "      ) {",
       "        continue;",
@@ -677,6 +674,23 @@ export function patchTaskCenterSource(input) {
       directRowHelperBlock +
       source.slice(directRowHelperAt);
   }
+
+  const strictDirectRowFilter = [
+    "      if (",
+    '        !normalizeText(row?.["Case Number"])',
+    '        || !normalizeText(row?.["Task Type"])',
+    "        || !normalizeText(row?.Request)",
+    '        || !normalizeText(row?.["PO Number"])',
+    "      ) {",
+  ].join(lineEnding);
+  const tolerantDirectRowFilter = [
+    "      if (",
+    '        !normalizeText(row?.["Case Number"])',
+    '        || !normalizeText(row?.["Task Type"])',
+    '        || !normalizeText(row?.["PO Number"])',
+    "      ) {",
+  ].join(lineEnding);
+  source = source.split(strictDirectRowFilter).join(tolerantDirectRowFilter);
 
   const legacyDirectPoBlock = [
     "  const poNumber = directFieldType && n8nIsPurchaseOrderNumber(codes.string7)",
@@ -724,9 +738,8 @@ export function patchTaskCenterSource(input) {
     "}",
     "",
     "function n8nCollectPurchaseOrderNumbers(codes = {}) {",
-    "  const preferred = n8nNonNullText(codes.string7);",
-    "  const values = [preferred, ...Object.values(codes).map(n8nNonNullText)];",
-    "  return [...new Set(values.filter(n8nIsPurchaseOrderNumber))];",
+    "  const poNumber = n8nNonNullText(codes.string7);",
+    "  return n8nIsPurchaseOrderNumber(poNumber) ? [poNumber] : [];",
     "}",
     "",
     "function n8nFindWorkingNumber(codes = {}) {",
@@ -743,6 +756,20 @@ export function patchTaskCenterSource(input) {
     }
     source = source.replace(legacyFormatHelpers, currentFormatHelpers);
   }
+  const broadPoCollector = [
+    "function n8nCollectPurchaseOrderNumbers(codes = {}) {",
+    "  const preferred = n8nNonNullText(codes.string7);",
+    "  const values = [preferred, ...Object.values(codes).map(n8nNonNullText)];",
+    "  return [...new Set(values.filter(n8nIsPurchaseOrderNumber))];",
+    "}",
+  ].join(lineEnding);
+  const strictPoCollector = [
+    "function n8nCollectPurchaseOrderNumbers(codes = {}) {",
+    "  const poNumber = n8nNonNullText(codes.string7);",
+    "  return n8nIsPurchaseOrderNumber(poNumber) ? [poNumber] : [];",
+    "}",
+  ].join(lineEnding);
+  source = source.split(broadPoCollector).join(strictPoCollector);
 
   source = source
     .replace(

@@ -124,6 +124,16 @@ test("container patches Task Center request-first fallback without changing the 
     /const poNumbers = n8nCollectPurchaseOrderNumbers\(codes\)/,
     "every supported type must bind strict PO values from its own Task Center task"
   );
+  assert.match(
+    patched,
+    /const poNumber = n8nNonNullText\(codes\.string7\);\r?\n  return n8nIsPurchaseOrderNumber\(poNumber\) \? \[poNumber\] : \[\];/,
+    "only the documented PO custom attribute may seed the per-task PO list"
+  );
+  assert.doesNotMatch(
+    patched,
+    /const values = \[preferred, \.\.\.Object\.values\(codes\)/,
+    "unrelated ten-digit custom attributes must never be guessed as extra POs"
+  );
   assert.match(patched, /return \/\^\\d\{10\}\$\//);
   assert.match(patched, /function n8nFindWorkingNumber/);
   assert.match(patched, /named\["Working Number"\] = workingNumber/);
@@ -139,6 +149,11 @@ test("container patches Task Center request-first fallback without changing the 
   );
   assert.match(patched, /named\["Type Of Process"\] = requestValue/);
   assert.match(patched, /named\["Request Area"\] = requestValue/);
+  assert.doesNotMatch(
+    patched.match(/function n8nBuildDirectTaskRows[\s\S]*?(?=function n8nFilterRecoveredFailedTickets)/)?.[0] || "",
+    /\|\| !normalizeText\(row\?\.Request\)/,
+    "a missing Request value must not discard an otherwise explicit ticket/PO row"
+  );
   assert.doesNotMatch(
     patched,
     /assert(?:HandleRequest|ProceedWithRequest|UpdateSystemAndProceedWithRequest|ProvideInformation)Coverage\(taskCenterTasks, combinedRows, combinedFailedTickets\)/,
@@ -192,6 +207,53 @@ test("container patches Task Center request-first fallback without changing the 
   assert.equal(patchTaskCenterSource(upgraded), upgraded);
 
   const patchedEol = patched.includes("\r\n") ? "\r\n" : "\n";
+  const broadCollectorAdapter = patched
+    .replace(
+      [
+        "function n8nCollectPurchaseOrderNumbers(codes = {}) {",
+        "  const poNumber = n8nNonNullText(codes.string7);",
+        "  return n8nIsPurchaseOrderNumber(poNumber) ? [poNumber] : [];",
+        "}",
+      ].join(patchedEol),
+      [
+        "function n8nCollectPurchaseOrderNumbers(codes = {}) {",
+        "  const preferred = n8nNonNullText(codes.string7);",
+        "  const values = [preferred, ...Object.values(codes).map(n8nNonNullText)];",
+        "  return [...new Set(values.filter(n8nIsPurchaseOrderNumber))];",
+        "}",
+      ].join(patchedEol)
+    )
+    .replace(
+      [
+        "      if (",
+        '        !normalizeText(row?.["Case Number"])',
+        '        || !normalizeText(row?.["Task Type"])',
+        '        || !normalizeText(row?.["PO Number"])',
+        "      ) {",
+      ].join(patchedEol),
+      [
+        "      if (",
+        '        !normalizeText(row?.["Case Number"])',
+        '        || !normalizeText(row?.["Task Type"])',
+        "        || !normalizeText(row?.Request)",
+        '        || !normalizeText(row?.["PO Number"])',
+        "      ) {",
+      ].join(patchedEol)
+    );
+  const upgradedBroadCollectorAdapter = patchTaskCenterSource(broadCollectorAdapter);
+  assert.doesNotMatch(
+    upgradedBroadCollectorAdapter,
+    /const values = \[preferred, \.\.\.Object\.values\(codes\)/
+  );
+  assert.doesNotMatch(
+    upgradedBroadCollectorAdapter.match(/function n8nBuildDirectTaskRows[\s\S]*?(?=function n8nFilterRecoveredFailedTickets)/)?.[0] || "",
+    /\|\| !normalizeText\(row\?\.Request\)/
+  );
+  assert.equal(
+    patchTaskCenterSource(upgradedBroadCollectorAdapter),
+    upgradedBroadCollectorAdapter
+  );
+
   const previousDirectAdapter = patched
     .replace(
       [
