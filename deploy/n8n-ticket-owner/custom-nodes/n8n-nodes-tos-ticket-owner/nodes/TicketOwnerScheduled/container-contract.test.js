@@ -55,6 +55,10 @@ test("container patches Task Center request-first fallback without changing the 
   );
   const original = await readFile(sourcePath, "utf8");
   const { patchTaskCenterSource } = await import(pathToFileURL(patchPath).href);
+  const { SELECTED_TICKET_OWNER_TASK_TYPES } = await import(pathToFileURL(path.join(
+    path.dirname(sourcePath),
+    "odata-lookups.mjs"
+  )).href);
   const patched = patchTaskCenterSource(original);
   const originalReadyBlock = original.match(
     /const TASK_CENTER_READY_SELECTORS = \[(?<selectors>[\s\S]*?)\];/
@@ -78,6 +82,15 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(patched, /credentials: "include"/);
   assert.match(patched, /n8nDirectTaskCollection\.allTasks/);
   assert.match(patched, /SELECTED_TICKET_OWNER_TASK_TYPES/);
+  assert.deepEqual(SELECTED_TICKET_OWNER_TASK_TYPES, [
+    "Provide Feedback",
+    "Review Main Ticket Resolution",
+    "Review Sub-Ticket Resolution",
+    "Handle Request",
+    "Update System and Proceed with Request",
+    "Proceed with Request",
+    "Provide Information",
+  ]);
   assert.match(
     patched,
     /const requestRows = requestFirst && !n8nDirectTaskCollection\?\.tasks\?\.length/,
@@ -108,10 +121,22 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(patched, /function n8nNormalizeDirectTaskSummary/);
   assert.match(
     patched,
-    /directFieldType && n8nIsPurchaseOrderNumber\(codes\.string7\)/,
-    "A/F/G PO values must be bound to their own task instead of inferred from unrelated numeric attributes"
+    /const poNumbers = n8nCollectPurchaseOrderNumbers\(codes\)/,
+    "every supported type must bind strict PO values from its own Task Center task"
   );
   assert.match(patched, /return \/\^\\d\{10\}\$\//);
+  assert.match(patched, /function n8nFindWorkingNumber/);
+  assert.match(patched, /named\["Working Number"\] = workingNumber/);
+  assert.match(
+    patched,
+    /const selectedTasks = \(Array\.isArray\(tasks\) \? tasks : \[\]\)\.slice\(0, maxTasks\)/,
+    "the ticket limit applies to tasks, not to expanded PO rows"
+  );
+  assert.doesNotMatch(
+    patched,
+    /mergeTicketOwnerRows\(rows\)\.slice\(0, maxRows\)/,
+    "one ticket with multiple POs must keep every PO row"
+  );
   assert.match(patched, /named\["Type Of Process"\] = requestValue/);
   assert.match(patched, /named\["Request Area"\] = requestValue/);
   assert.equal(patchTaskCenterSource(patched), patched);
@@ -160,6 +185,73 @@ test("container patches Task Center request-first fallback without changing the 
     /const shouldCollectAllDetailTasks = !n8nDirectTaskCollection\?\.tasks\?\.length && \(/
   );
   assert.equal(patchTaskCenterSource(upgraded), upgraded);
+
+  const patchedEol = patched.includes("\r\n") ? "\r\n" : "\n";
+  const previousDirectAdapter = patched
+    .replace(
+      [
+        "  const poNumbers = n8nCollectPurchaseOrderNumbers(codes);",
+        '  const poNumber = poNumbers[0] || "";',
+        "  if (poNumber && !named[\"S4 PO No\"]) {",
+        '    named["S4 PO No"] = poNumber;',
+        "  }",
+        "",
+        "  const workingNumber = n8nFindWorkingNumber(codes);",
+        "  if (workingNumber && !named[\"Working Number\"]) {",
+        '    named["Working Number"] = workingNumber;',
+        "  }",
+      ].join(patchedEol),
+      [
+        "  const poNumber = directFieldType && n8nIsPurchaseOrderNumber(codes.string7)",
+        "    ? n8nNonNullText(codes.string7)",
+        '    : "";',
+        "  if (poNumber && !named[\"S4 PO No\"]) {",
+        '    named["S4 PO No"] = poNumber;',
+        "  }",
+      ].join(patchedEol)
+    )
+    .replace(
+      [
+        "    poNumbers: poNumbers.length ? poNumbers : (task.poNumbers || []),",
+        "    workingNumber: workingNumber || task.workingNumber || \"\",",
+      ].join(patchedEol),
+      "    poNumbers: poNumber ? [poNumber] : (task.poNumbers || []),"
+    )
+    .replace(
+      /function n8nCollectPurchaseOrderNumbers[\s\S]*?(?=function n8nIsFactoryCode)/,
+      ""
+    )
+    .replace(
+      "  const maxTasks = normalizePositiveInteger(maxTicketCount, 200);",
+      "  const maxRows = normalizePositiveInteger(maxTicketCount, 200);"
+    )
+    .replace(
+      [
+        "  const selectedTasks = (Array.isArray(tasks) ? tasks : []).slice(0, maxTasks);",
+        "  for (const task of selectedTasks) {",
+      ].join(patchedEol),
+      "  for (const task of Array.isArray(tasks) ? tasks : []) {"
+    )
+    .replace(
+      "      rows.push(row);",
+      [
+        "      rows.push(row);",
+        "      if (rows.length >= maxRows) {",
+        "        return mergeTicketOwnerRows(rows).slice(0, maxRows);",
+        "      }",
+      ].join(patchedEol)
+    )
+    .replace(
+      "  return mergeTicketOwnerRows(rows);",
+      "  return mergeTicketOwnerRows(rows).slice(0, maxRows);"
+    );
+  const upgradedDirectAdapter = patchTaskCenterSource(previousDirectAdapter);
+  assert.match(upgradedDirectAdapter, /const poNumbers = n8nCollectPurchaseOrderNumbers\(codes\)/);
+  assert.match(upgradedDirectAdapter, /function n8nFindWorkingNumber/);
+  assert.match(upgradedDirectAdapter, /workingNumber: workingNumber \|\| task\.workingNumber \|\| ""/);
+  assert.match(upgradedDirectAdapter, /\.slice\(0, maxTasks\)/);
+  assert.doesNotMatch(upgradedDirectAdapter, /slice\(0, maxRows\)/);
+  assert.equal(patchTaskCenterSource(upgradedDirectAdapter), upgradedDirectAdapter);
   assert.match(dockerfile, /patch-ticket-owner-task-center\.mjs/);
 });
 

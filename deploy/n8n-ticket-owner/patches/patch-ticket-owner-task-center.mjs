@@ -410,11 +410,15 @@ export function patchTaskCenterSource(input) {
       '    named["Request Area"] = requestValue;',
       "  }",
       "",
-      "  const poNumber = directFieldType && n8nIsPurchaseOrderNumber(codes.string7)",
-      "    ? n8nNonNullText(codes.string7)",
-      '    : "";',
+      "  const poNumbers = n8nCollectPurchaseOrderNumbers(codes);",
+      '  const poNumber = poNumbers[0] || "";',
       "  if (poNumber && !named[\"S4 PO No\"]) {",
       '    named["S4 PO No"] = poNumber;',
+      "  }",
+      "",
+      "  const workingNumber = n8nFindWorkingNumber(codes);",
+      "  if (workingNumber && !named[\"Working Number\"]) {",
+      '    named["Working Number"] = workingNumber;',
       "  }",
       "",
       "  const factoryCode = directFieldType && n8nIsFactoryCode(codes.string10)",
@@ -428,7 +432,8 @@ export function patchTaskCenterSource(input) {
       "    ...task,",
       "    request: requestValue || task.request || \"\",",
       "    poNumber: poNumber || task.poNumber || \"\",",
-      "    poNumbers: poNumber ? [poNumber] : (task.poNumbers || []),",
+      "    poNumbers: poNumbers.length ? poNumbers : (task.poNumbers || []),",
+      "    workingNumber: workingNumber || task.workingNumber || \"\",",
       "    factoryCode: factoryCode || task.factoryCode || \"\",",
       "    namedCustomAttributes: named,",
       "  };",
@@ -441,6 +446,18 @@ export function patchTaskCenterSource(input) {
       "",
       "function n8nIsPurchaseOrderNumber(value) {",
       "  return /^\\d{10}$/.test(n8nNonNullText(value));",
+      "}",
+      "",
+      "function n8nCollectPurchaseOrderNumbers(codes = {}) {",
+      "  const preferred = n8nNonNullText(codes.string7);",
+      "  const values = [preferred, ...Object.values(codes).map(n8nNonNullText)];",
+      "  return [...new Set(values.filter(n8nIsPurchaseOrderNumber))];",
+      "}",
+      "",
+      "function n8nFindWorkingNumber(codes = {}) {",
+      "  return Object.values(codes)",
+      "    .map(n8nNonNullText)",
+      "    .find((value) => /^RC[A-Z0-9]{6,}$/i.test(value)) || \"\";",
       "}",
       "",
       "function n8nIsFactoryCode(value) {",
@@ -506,11 +523,15 @@ export function patchTaskCenterSource(input) {
       '    named["Request Area"] = requestValue;',
       "  }",
       "",
-      "  const poNumber = directFieldType && n8nIsPurchaseOrderNumber(codes.string7)",
-      "    ? n8nNonNullText(codes.string7)",
-      '    : "";',
+      "  const poNumbers = n8nCollectPurchaseOrderNumbers(codes);",
+      '  const poNumber = poNumbers[0] || "";',
       "  if (poNumber && !named[\"S4 PO No\"]) {",
       '    named["S4 PO No"] = poNumber;',
+      "  }",
+      "",
+      "  const workingNumber = n8nFindWorkingNumber(codes);",
+      "  if (workingNumber && !named[\"Working Number\"]) {",
+      '    named["Working Number"] = workingNumber;',
       "  }",
       "",
       "  const factoryCode = directFieldType && n8nIsFactoryCode(codes.string10)",
@@ -524,7 +545,8 @@ export function patchTaskCenterSource(input) {
       "    ...task,",
       "    request: requestValue || task.request || \"\",",
       "    poNumber: poNumber || task.poNumber || \"\",",
-      "    poNumbers: poNumber ? [poNumber] : (task.poNumbers || []),",
+      "    poNumbers: poNumbers.length ? poNumbers : (task.poNumbers || []),",
+      "    workingNumber: workingNumber || task.workingNumber || \"\",",
       "    factoryCode: factoryCode || task.factoryCode || \"\",",
       "    namedCustomAttributes: named,",
       "  };",
@@ -537,6 +559,18 @@ export function patchTaskCenterSource(input) {
       "",
       "function n8nIsPurchaseOrderNumber(value) {",
       "  return /^\\d{10}$/.test(n8nNonNullText(value));",
+      "}",
+      "",
+      "function n8nCollectPurchaseOrderNumbers(codes = {}) {",
+      "  const preferred = n8nNonNullText(codes.string7);",
+      "  const values = [preferred, ...Object.values(codes).map(n8nNonNullText)];",
+      "  return [...new Set(values.filter(n8nIsPurchaseOrderNumber))];",
+      "}",
+      "",
+      "function n8nFindWorkingNumber(codes = {}) {",
+      "  return Object.values(codes)",
+      "    .map(n8nNonNullText)",
+      "    .find((value) => /^RC[A-Z0-9]{6,}$/i.test(value)) || \"\";",
       "}",
       "",
       "function n8nIsFactoryCode(value) {",
@@ -559,9 +593,10 @@ export function patchTaskCenterSource(input) {
     }
     const directRowHelperBlock = [
       "function n8nBuildDirectTaskRows(tasks, maxTicketCount) {",
-      "  const maxRows = normalizePositiveInteger(maxTicketCount, 200);",
+      "  const maxTasks = normalizePositiveInteger(maxTicketCount, 200);",
       "  const rows = [];",
-      "  for (const task of Array.isArray(tasks) ? tasks : []) {",
+      "  const selectedTasks = (Array.isArray(tasks) ? tasks : []).slice(0, maxTasks);",
+      "  for (const task of selectedTasks) {",
       "    const named = task?.namedCustomAttributes || {};",
       "    const request = n8nNonNullText(",
       "      task?.request",
@@ -597,12 +632,9 @@ export function patchTaskCenterSource(input) {
       "        continue;",
       "      }",
       "      rows.push(row);",
-      "      if (rows.length >= maxRows) {",
-      "        return mergeTicketOwnerRows(rows).slice(0, maxRows);",
-      "      }",
       "    }",
       "  }",
-      "  return mergeTicketOwnerRows(rows).slice(0, maxRows);",
+      "  return mergeTicketOwnerRows(rows);",
       "}",
       "",
       "function n8nFilterRecoveredFailedTickets(failedTickets, directRows) {",
@@ -635,6 +667,97 @@ export function patchTaskCenterSource(input) {
       directRowHelperBlock +
       source.slice(directRowHelperAt);
   }
+
+  const legacyDirectPoBlock = [
+    "  const poNumber = directFieldType && n8nIsPurchaseOrderNumber(codes.string7)",
+    "    ? n8nNonNullText(codes.string7)",
+    '    : "";',
+    "  if (poNumber && !named[\"S4 PO No\"]) {",
+    '    named["S4 PO No"] = poNumber;',
+    "  }",
+  ].join(lineEnding);
+  const currentDirectPoBlock = [
+    "  const poNumbers = n8nCollectPurchaseOrderNumbers(codes);",
+    '  const poNumber = poNumbers[0] || "";',
+    "  if (poNumber && !named[\"S4 PO No\"]) {",
+    '    named["S4 PO No"] = poNumber;',
+    "  }",
+    "",
+    "  const workingNumber = n8nFindWorkingNumber(codes);",
+    "  if (workingNumber && !named[\"Working Number\"]) {",
+    '    named["Working Number"] = workingNumber;',
+    "  }",
+  ].join(lineEnding);
+  source = source.split(legacyDirectPoBlock).join(currentDirectPoBlock);
+
+  const legacyDirectReturn = [
+    "    poNumbers: poNumber ? [poNumber] : (task.poNumbers || []),",
+    "    factoryCode: factoryCode || task.factoryCode || \"\",",
+  ].join(lineEnding);
+  const currentDirectReturn = [
+    "    poNumbers: poNumbers.length ? poNumbers : (task.poNumbers || []),",
+    "    workingNumber: workingNumber || task.workingNumber || \"\",",
+    "    factoryCode: factoryCode || task.factoryCode || \"\",",
+  ].join(lineEnding);
+  source = source.split(legacyDirectReturn).join(currentDirectReturn);
+
+  const legacyFormatHelpers = [
+    "function n8nIsPurchaseOrderNumber(value) {",
+    "  return /^\\d{10}$/.test(n8nNonNullText(value));",
+    "}",
+    "",
+    "function n8nIsFactoryCode(value) {",
+  ].join(lineEnding);
+  const currentFormatHelpers = [
+    "function n8nIsPurchaseOrderNumber(value) {",
+    "  return /^\\d{10}$/.test(n8nNonNullText(value));",
+    "}",
+    "",
+    "function n8nCollectPurchaseOrderNumbers(codes = {}) {",
+    "  const preferred = n8nNonNullText(codes.string7);",
+    "  const values = [preferred, ...Object.values(codes).map(n8nNonNullText)];",
+    "  return [...new Set(values.filter(n8nIsPurchaseOrderNumber))];",
+    "}",
+    "",
+    "function n8nFindWorkingNumber(codes = {}) {",
+    "  return Object.values(codes)",
+    "    .map(n8nNonNullText)",
+    "    .find((value) => /^RC[A-Z0-9]{6,}$/i.test(value)) || \"\";",
+    "}",
+    "",
+    "function n8nIsFactoryCode(value) {",
+  ].join(lineEnding);
+  if (!source.includes("function n8nCollectPurchaseOrderNumbers")) {
+    if (!source.includes(legacyFormatHelpers)) {
+      throw new Error("n8n Task Center patch: PO/Working formatter upgrade point was not found.");
+    }
+    source = source.replace(legacyFormatHelpers, currentFormatHelpers);
+  }
+
+  source = source
+    .replace(
+      "  const maxRows = normalizePositiveInteger(maxTicketCount, 200);",
+      "  const maxTasks = normalizePositiveInteger(maxTicketCount, 200);"
+    )
+    .replace(
+      "  for (const task of Array.isArray(tasks) ? tasks : []) {",
+      [
+        "  const selectedTasks = (Array.isArray(tasks) ? tasks : []).slice(0, maxTasks);",
+        "  for (const task of selectedTasks) {",
+      ].join(lineEnding)
+    )
+    .replace(
+      [
+        "      if (rows.length >= maxRows) {",
+        "        return mergeTicketOwnerRows(rows).slice(0, maxRows);",
+        "      }",
+      ].join(lineEnding),
+      ""
+    )
+    .replace(
+      "  return mergeTicketOwnerRows(rows).slice(0, maxRows);",
+      "  return mergeTicketOwnerRows(rows);"
+    );
 
   return source;
 }
