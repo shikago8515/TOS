@@ -20,6 +20,7 @@ from utils.mysql_store import (
     upsert_release_announcement,
     upsert_release_update_record,
 )
+from utils.time_serialization import format_database_timestamp
 
 
 router = APIRouter(prefix="/release-updates", tags=["Release Updates"])
@@ -291,6 +292,14 @@ def _validate_release_update_write_token(token: str | None) -> None:
 
 
 def _record_payload(row: dict[str, Any]) -> dict[str, Any]:
+    created_at, _created_at_beijing = format_database_timestamp(
+        row.get("created_at_epoch"),
+        row.get("created_at"),
+    )
+    updated_at, _updated_at_beijing = format_database_timestamp(
+        row.get("updated_at_epoch"),
+        row.get("updated_at"),
+    )
     return {
         "id": row["id"],
         "recordKey": row["record_key"],
@@ -302,8 +311,8 @@ def _record_payload(row: dict[str, Any]) -> dict[str, Any]:
         "title": row.get("title", ""),
         "description": row.get("description", ""),
         "createdBy": row.get("created_by", ""),
-        "createdAt": _format_datetime(row.get("created_at")),
-        "updatedAt": _format_datetime(row.get("updated_at")),
+        "createdAt": created_at,
+        "updatedAt": updated_at,
     }
 
 
@@ -348,11 +357,5 @@ def _parse_announcement_groups(value: Any) -> list[dict[str, Any]]:
 
 def _format_date(value: Any) -> str:
     if isinstance(value, date):
-        return value.isoformat()
-    return str(value or "")
-
-
-def _format_datetime(value: Any) -> str:
-    if hasattr(value, "isoformat"):
         return value.isoformat()
     return str(value or "")

@@ -241,13 +241,34 @@
 
             <div v-if="failedPackingListBatches.length" class="pad-result-paths pad-result-paths--failed">
               <div class="pad-result-paths__title">
-                <AppIcon name="alert-circle" />
+                <span class="pad-result-paths__title-icon pad-result-paths__title-icon--failed">
+                  <AppIcon name="alert-circle" />
+                </span>
                 <span>{{ text('未下载成功批次') }}</span>
+                <span class="pad-result-paths__count pad-result-paths__count--failed">
+                  {{ failedPackingListBatches.length }}
+                </span>
               </div>
-              <div v-for="batch in failedPackingListBatches" :key="batch.no" class="pad-result-path">
-                <strong>{{ text('PO') }} {{ batch.no || '-' }}</strong>
-                <span>{{ text('PO') }}: {{ batch.poNumbers.join(', ') || '-' }}</span>
-                <small v-if="batch.error">{{ batch.error }}</small>
+              <div class="pad-result-paths__list pad-result-paths__list--failed">
+                <div
+                  v-for="batch in failedPackingListBatches"
+                  :key="batch.no"
+                  class="pad-result-path pad-result-path--failed"
+                >
+                  <span class="pad-result-path__icon pad-result-path__icon--failed">
+                    <AppIcon name="alert-circle" />
+                  </span>
+                  <span class="pad-result-path__content">
+                    <strong>{{ text('PO') }} {{ batch.no || '-' }}</strong>
+                    <span
+                      v-if="batch.poNumbers.length > 1 || batch.poNumbers[0] !== batch.no"
+                      class="pad-result-path__related"
+                    >
+                      {{ text('PO') }}: {{ batch.poNumbers.join(', ') || '-' }}
+                    </span>
+                    <small v-if="batch.error" class="pad-result-path__error">{{ batch.error }}</small>
+                  </span>
+                </div>
               </div>
             </div>
           </section>

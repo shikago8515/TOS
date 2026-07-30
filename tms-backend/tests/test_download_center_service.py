@@ -34,6 +34,10 @@ class DownloadCenterServiceTests(unittest.TestCase):
                 "status": "partial",
                 "started_at": datetime(2026, 7, 29, 1, 0, 0),
                 "finished_at": datetime(2026, 7, 29, 1, 0, 2),
+                "updated_at": datetime(2026, 7, 29, 10, 0, 2),
+                "updated_at_epoch": int(
+                    datetime(2026, 7, 29, 2, 0, 2, tzinfo=timezone.utc).timestamp()
+                ),
                 "file_count": 3,
                 "downloadable_file_count": 2,
                 "total_file_size": 1024,
@@ -45,6 +49,8 @@ class DownloadCenterServiceTests(unittest.TestCase):
         self.assertEqual(payload["durationMs"], 2000)
         self.assertEqual(payload["fileCount"], 3)
         self.assertEqual(payload["downloadableFileCount"], 2)
+        self.assertEqual(payload["updatedAt"], "2026-07-29T02:00:02Z")
+        self.assertEqual(payload["updatedAtBeijing"], "2026-07-29 10:00:02")
 
     def test_file_payload_exposes_download_center_path_and_screenshot_type(self) -> None:
         created_at_utc = datetime(2026, 7, 30, 2, 34, 45, tzinfo=timezone.utc)

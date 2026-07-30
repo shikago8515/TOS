@@ -542,7 +542,9 @@ def get_automation_credentials(automation_id: str, account_key: str = "default")
                 """
                 SELECT account_id AS id, module_id AS automation_id, account_key,
                        username, password_ciphertext,
-                       created_at, updated_at
+                       created_at, updated_at,
+                       UNIX_TIMESTAMP(created_at) AS created_at_epoch,
+                       UNIX_TIMESTAMP(updated_at) AS updated_at_epoch
                 FROM tos_login_accounts
                 WHERE module_id = %s AND account_key = %s AND is_active = 1
                 LIMIT 1
@@ -560,7 +562,9 @@ def list_automation_credentials(automation_id: str) -> list[dict[str, Any]]:
             cursor.execute(
                 """
                 SELECT account_id AS id, module_id AS automation_id, account_key,
-                       username, password_ciphertext, created_at, updated_at
+                       username, password_ciphertext, created_at, updated_at,
+                       UNIX_TIMESTAMP(created_at) AS created_at_epoch,
+                       UNIX_TIMESTAMP(updated_at) AS updated_at_epoch
                 FROM tos_login_accounts
                 WHERE module_id = %s AND is_active = 1
                 ORDER BY updated_at DESC, account_key ASC
@@ -612,7 +616,9 @@ def list_excel_templates(
                 SELECT template_id AS id, module_id, template_key,
                        template_name AS display_name, bucket, object_key,
                        file_name AS original_filename, content_type, file_size, sha256,
-                       is_active, created_at, updated_at
+                       is_active, created_at, updated_at,
+                       UNIX_TIMESTAMP(created_at) AS created_at_epoch,
+                       UNIX_TIMESTAMP(updated_at) AS updated_at_epoch
                 FROM tos_module_templates
                 {where_clause}
                 ORDER BY module_id ASC, display_name ASC, id ASC
@@ -634,7 +640,9 @@ def get_excel_template(template_id: int, *, include_inactive: bool = False) -> d
                 SELECT template_id AS id, module_id, template_key,
                        template_name AS display_name, bucket, object_key,
                        file_name AS original_filename, content_type, file_size, sha256,
-                       is_active, created_at, updated_at
+                       is_active, created_at, updated_at,
+                       UNIX_TIMESTAMP(created_at) AS created_at_epoch,
+                       UNIX_TIMESTAMP(updated_at) AS updated_at_epoch
                 FROM tos_module_templates
                 WHERE template_id = %s {active_clause}
                 LIMIT 1
@@ -683,7 +691,9 @@ def upsert_excel_template(template: dict[str, Any]) -> dict[str, Any]:
                 SELECT template_id AS id, module_id, template_key,
                        template_name AS display_name, bucket, object_key,
                        file_name AS original_filename, content_type, file_size, sha256,
-                       is_active, created_at, updated_at
+                       is_active, created_at, updated_at,
+                       UNIX_TIMESTAMP(created_at) AS created_at_epoch,
+                       UNIX_TIMESTAMP(updated_at) AS updated_at_epoch
                 FROM tos_module_templates
                 WHERE module_id = %s AND template_key = %s
                 LIMIT 1
@@ -796,7 +806,8 @@ def get_automation_run(run_id: str) -> dict[str, Any] | None:
                     """
                     SELECT activity_id AS run_id, module_id AS automation_id, module_id,
                            activity_name AS run_name, status, message,
-                           result_json, started_at, finished_at, created_at, updated_at
+                           result_json, started_at, finished_at, created_at, updated_at,
+                           UNIX_TIMESTAMP(updated_at) AS updated_at_epoch
                     FROM tos_activity_records
                     WHERE activity_id = %s AND activity_type = 'automation'
                     LIMIT 1
@@ -902,7 +913,8 @@ def insert_automation_run_file(file_record: dict[str, Any]) -> dict[str, Any]:
                 """
                 SELECT file_id AS id, activity_id AS run_id, file_role,
                        bucket, object_key, file_name AS original_filename,
-                       content_type, file_size, sha256, created_at
+                       content_type, file_size, sha256, created_at,
+                       UNIX_TIMESTAMP(created_at) AS created_at_epoch
                 FROM tos_activity_files
                 WHERE file_id = %s
                 LIMIT 1
@@ -982,7 +994,9 @@ def get_automation_batch(batch_id: str) -> dict[str, Any] | None:
                     SELECT batch_id, automation_id, module_id, run_id, batch_name,
                            source_file_name, source_file_sha256, source_file_json,
                            status, message, total_count, completed_count, failed_count, pending_count,
-                           checkpoint_json, bucket, object_prefix, created_at, updated_at
+                           checkpoint_json, bucket, object_prefix, created_at, updated_at,
+                           UNIX_TIMESTAMP(created_at) AS created_at_epoch,
+                           UNIX_TIMESTAMP(updated_at) AS updated_at_epoch
                     FROM tos_automation_batches
                     WHERE batch_id = %s
                     LIMIT 1
@@ -1038,7 +1052,9 @@ def list_automation_batches(
                     SELECT batch_id, automation_id, module_id, run_id, batch_name,
                            source_file_name, source_file_sha256, {payload_columns}
                            status, message, total_count, completed_count, failed_count, pending_count,
-                           bucket, object_prefix, created_at, updated_at
+                           bucket, object_prefix, created_at, updated_at,
+                           UNIX_TIMESTAMP(created_at) AS created_at_epoch,
+                           UNIX_TIMESTAMP(updated_at) AS updated_at_epoch
                     FROM tos_automation_batches
                     WHERE {' AND '.join(conditions)}
                     ORDER BY updated_at DESC, created_at DESC
@@ -1168,7 +1184,9 @@ def get_automation_batch_attempt(attempt_id: str) -> dict[str, Any] | None:
                 cursor.execute(
                     """
                     SELECT attempt_id, batch_id, run_id, mode, status, message,
-                           result_json, started_at, finished_at, created_at, updated_at
+                           result_json, started_at, finished_at, created_at, updated_at,
+                           UNIX_TIMESTAMP(created_at) AS created_at_epoch,
+                           UNIX_TIMESTAMP(updated_at) AS updated_at_epoch
                     FROM tos_automation_batch_attempts
                     WHERE attempt_id = %s
                     LIMIT 1
@@ -1451,7 +1469,8 @@ def insert_excel_upload_backup(backup: dict[str, Any]) -> dict[str, Any]:
                 """
                 SELECT file_id AS id, activity_id AS request_id, file_role,
                        bucket, object_key, file_name AS original_filename,
-                       content_type, file_size, sha256, created_at
+                       content_type, file_size, sha256, created_at,
+                       UNIX_TIMESTAMP(created_at) AS created_at_epoch
                 FROM tos_activity_files
                 WHERE file_id = %s
                 LIMIT 1
@@ -1515,7 +1534,8 @@ def upsert_excel_upload_backup(backup: dict[str, Any]) -> dict[str, Any]:
                 """
                 SELECT file_id AS id, activity_id AS request_id, file_role,
                        bucket, object_key, file_name AS original_filename,
-                       content_type, file_size, sha256, created_at
+                       content_type, file_size, sha256, created_at,
+                       UNIX_TIMESTAMP(created_at) AS created_at_epoch
                 FROM tos_activity_files
                 WHERE file_id = %s
                 LIMIT 1
@@ -1579,7 +1599,8 @@ def insert_process_result_file(file_record: dict[str, Any]) -> dict[str, Any]:
                 """
                 SELECT file_id AS id, activity_id AS request_id, file_role,
                        bucket, object_key, file_name AS original_filename,
-                       content_type, file_size, sha256, created_at
+                       content_type, file_size, sha256, created_at,
+                       UNIX_TIMESTAMP(created_at) AS created_at_epoch
                 FROM tos_activity_files
                 WHERE file_id = %s
                 LIMIT 1
@@ -1625,7 +1646,8 @@ def list_automation_run_files(run_id: str) -> list[dict[str, Any]]:
                     """
                     SELECT file_id AS id, activity_id AS run_id, file_role,
                            bucket, object_key, file_name AS original_filename,
-                           content_type, file_size, sha256, created_at
+                           content_type, file_size, sha256, created_at,
+                           UNIX_TIMESTAMP(created_at) AS created_at_epoch
                     FROM tos_activity_files
                     WHERE activity_id = %s
                     ORDER BY created_at ASC, id ASC
@@ -1648,7 +1670,8 @@ def get_automation_run_file(file_id: int) -> dict[str, Any] | None:
                     """
                     SELECT file_id AS id, activity_id AS run_id, file_role,
                            bucket, object_key, file_name AS original_filename,
-                           content_type, file_size, sha256, created_at
+                           content_type, file_size, sha256, created_at,
+                           UNIX_TIMESTAMP(created_at) AS created_at_epoch
                     FROM tos_activity_files
                     WHERE file_id = %s
                     LIMIT 1
@@ -1669,7 +1692,9 @@ def list_release_update_records(limit: int = 100) -> list[dict[str, Any]]:
                 """
                 SELECT release_id AS id, release_key AS record_key,
                        release_version AS version, release_date, change_type AS category, page_name,
-                       page_path, title, description, created_by, created_at, updated_at
+                       page_path, title, description, created_by, created_at, updated_at,
+                       UNIX_TIMESTAMP(created_at) AS created_at_epoch,
+                       UNIX_TIMESTAMP(updated_at) AS updated_at_epoch
                 FROM tos_release_records
                 WHERE NOT (
                   release_key LIKE 'git-%%'
@@ -1729,7 +1754,9 @@ def get_release_update_record(record_key: str) -> dict[str, Any] | None:
                 """
                 SELECT release_id AS id, release_key AS record_key,
                        release_version AS version, release_date, change_type AS category, page_name,
-                       page_path, title, description, created_by, created_at, updated_at
+                       page_path, title, description, created_by, created_at, updated_at,
+                       UNIX_TIMESTAMP(created_at) AS created_at_epoch,
+                       UNIX_TIMESTAMP(updated_at) AS updated_at_epoch
                 FROM tos_release_records
                 WHERE release_key = %s
                 LIMIT 1
@@ -1747,7 +1774,9 @@ def get_latest_release_announcement() -> dict[str, Any] | None:
             cursor.execute(
                 """
                 SELECT id, notice_id, version, release_date, show_popup, level,
-                       title, groups_json, created_by, created_at, updated_at
+                       title, groups_json, created_by, created_at, updated_at,
+                       UNIX_TIMESTAMP(created_at) AS created_at_epoch,
+                       UNIX_TIMESTAMP(updated_at) AS updated_at_epoch
                 FROM release_announcements
                 ORDER BY release_date DESC, id DESC
                 LIMIT 1
@@ -1764,7 +1793,9 @@ def get_release_announcement(notice_id: str) -> dict[str, Any] | None:
             cursor.execute(
                 """
                 SELECT id, notice_id, version, release_date, show_popup, level,
-                       title, groups_json, created_by, created_at, updated_at
+                       title, groups_json, created_by, created_at, updated_at,
+                       UNIX_TIMESTAMP(created_at) AS created_at_epoch,
+                       UNIX_TIMESTAMP(updated_at) AS updated_at_epoch
                 FROM release_announcements
                 WHERE notice_id = %s
                 LIMIT 1

@@ -7,8 +7,10 @@ import {
   buildTradeBeyondInspectionReportQueryUrl,
   extractTradeBeyondInspectionReportRecords,
   installTradeBeyondBearerRoute,
+  isRecoverableInspectionReportDetailError,
   isTradeBeyondWorkflowInterruption,
   parseTradeBeyondJsonText,
+  prepareTradeBeyondInspectionReportsForPo,
   resolveInspectionReportDownloadConcurrency,
   resolveInspectionReportPdfWorkerCount,
   runInspectionReportPdfWorkerPool,
@@ -59,6 +61,46 @@ assert.equal(
 );
 assert.equal(isTradeBeyondWorkflowInterruption(new Error("Session Expired")), true);
 assert.equal(isTradeBeyondWorkflowInterruption(new Error("report not found")), false);
+assert.equal(isRecoverableInspectionReportDetailError({ statusCode: 404 }), true);
+assert.equal(
+  isRecoverableInspectionReportDetailError({
+    code: "TRADEBEYOND_REQUEST_HTTP_ERROR",
+    message: "TradeBeyond 请求失败：HTTP 404。",
+  }),
+  true,
+);
+assert.equal(isRecoverableInspectionReportDetailError({ statusCode: 500 }), false);
+
+const detailNotFoundRecovery = await prepareTradeBeyondInspectionReportsForPo({
+  authorization: {
+    headers: {
+      Authorization: "Bearer test-token",
+    },
+  },
+  baseUrl: "https://adidas.tradebeyond.com",
+  config: {},
+  fetchImpl: async () => ({
+    headers: {
+      get: () => "application/json",
+    },
+    ok: false,
+    status: 404,
+    text: async () => "{\"message\":\"not found\"}",
+  }),
+  group: {
+    no: "0902892577",
+    poNumbers: ["0902892577"],
+    preloadedRecords: [{
+      reportNo: "QCR2607-401999",
+      version: 2,
+    }],
+  },
+  poNumber: "0902892577",
+});
+assert.equal(detailNotFoundRecovery.ok, true);
+assert.equal(detailNotFoundRecovery.pendingReports.length, 1);
+assert.equal(detailNotFoundRecovery.attempts[0].detailRecoveryCount, 1);
+assert.match(detailNotFoundRecovery.requestRecoveryReasons[0], /HTTP 404/);
 
 const queryUrl = new URL(buildTradeBeyondInspectionReportQueryUrl("0902769037"));
 assert.equal(queryUrl.origin, "https://adidas.tradebeyond.com");

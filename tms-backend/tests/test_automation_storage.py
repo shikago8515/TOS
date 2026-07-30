@@ -4,7 +4,7 @@ import json
 import tempfile
 import unittest
 from contextlib import ExitStack
-from datetime import datetime
+from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -1444,6 +1444,12 @@ class AutomationStorageTests(unittest.TestCase):
             "is_active": 0,
             "created_at": datetime(2026, 6, 26, 8, 0, 0),
             "updated_at": datetime(2026, 6, 26, 9, 0, 0),
+            "created_at_epoch": int(
+                datetime(2026, 6, 26, 0, 0, 0, tzinfo=timezone.utc).timestamp()
+            ),
+            "updated_at_epoch": int(
+                datetime(2026, 6, 26, 1, 0, 0, tzinfo=timezone.utc).timestamp()
+            ),
         }
 
         payload = _template_payload(row)
@@ -1451,7 +1457,8 @@ class AutomationStorageTests(unittest.TestCase):
         self.assertEqual(payload["id"], 7)
         self.assertFalse(payload["isActive"])
         self.assertEqual(payload["downloadPath"], "/api/automation/templates/7/download")
-        self.assertIn("2026-06-26", payload["updatedAt"])
+        self.assertEqual(payload["updatedAt"], "2026-06-26T01:00:00Z")
+        self.assertEqual(payload["updatedAtBeijing"], "2026-06-26 09:00:00")
 
     def test_run_file_payload_exposes_download_path(self):
         row = {
@@ -1465,6 +1472,9 @@ class AutomationStorageTests(unittest.TestCase):
             "file_size": 4096,
             "sha256": "b" * 64,
             "created_at": datetime(2026, 6, 26, 10, 0, 0),
+            "created_at_epoch": int(
+                datetime(2026, 6, 26, 2, 0, 0, tzinfo=timezone.utc).timestamp()
+            ),
         }
 
         payload = _run_file_payload(row)
@@ -1472,6 +1482,8 @@ class AutomationStorageTests(unittest.TestCase):
         self.assertEqual(payload["id"], 11)
         self.assertEqual(payload["fileRole"], "result_excel")
         self.assertEqual(payload["downloadPath"], "/api/automation/run-files/11/download")
+        self.assertEqual(payload["createdAt"], "2026-06-26T02:00:00Z")
+        self.assertEqual(payload["createdAtBeijing"], "2026-06-26 10:00:00")
 
     def test_read_templates_can_list_all_modules_for_management(self):
         rows = [

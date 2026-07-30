@@ -440,7 +440,10 @@ function templateTypeLabel(moduleId: string, templateKey: string): string {
 function formatDate(value?: string): string {
   if (!value) return '-'
   const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(isEnglish.value ? 'en-US' : 'zh-CN', { hour12: false })
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(isEnglish.value ? 'en-US' : 'zh-CN', {
+    hour12: false,
+    timeZone: 'Asia/Shanghai',
+  })
 }
 function formatSize(size: number): string {
   if (!size) return '0 B'

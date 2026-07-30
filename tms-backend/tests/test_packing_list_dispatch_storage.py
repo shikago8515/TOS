@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from datetime import datetime, timezone
 
 from api.packing_list_dispatch_storage_api import router
 from modules.packing_list_dispatch_storage_module import (
@@ -46,9 +47,19 @@ class PackingListDispatchStorageTests(unittest.TestCase):
             "status": "pending",
             "checkpoint_json": "{}",
             "source_file_json": "{}",
+            "created_at": datetime(2026, 7, 30, 10, 0, 0),
+            "updated_at": datetime(2026, 7, 30, 10, 5, 0),
+            "created_at_epoch": int(
+                datetime(2026, 7, 30, 2, 0, 0, tzinfo=timezone.utc).timestamp()
+            ),
+            "updated_at_epoch": int(
+                datetime(2026, 7, 30, 2, 5, 0, tzinfo=timezone.utc).timestamp()
+            ),
         })
         self.assertEqual(payload["automationId"], AUTOMATION_ID)
         self.assertEqual(payload["moduleId"], AUTOMATION_ID)
+        self.assertEqual(payload["createdAt"], "2026-07-30T02:00:00Z")
+        self.assertEqual(payload["updatedAtBeijing"], "2026-07-30 10:05:00")
 
     def test_dispatch_result_counts_use_processed_records(self) -> None:
         counts = checkpoint_counts({

@@ -258,6 +258,8 @@ export interface ExecutorCredentials {
   accountKey?: string
   createdAt?: string
   updatedAt?: string
+  createdAtBeijing?: string
+  updatedAtBeijing?: string
 }
 
 export interface ExecutorCredentialOption {
@@ -270,6 +272,8 @@ export interface ExecutorCredentialOption {
   username: string
   createdAt?: string
   updatedAt?: string
+  createdAtBeijing?: string
+  updatedAtBeijing?: string
 }
 
 export interface ResolvedAutomationCredentials {
@@ -293,6 +297,8 @@ export interface AutomationTemplate {
   downloadPath: string
   createdAt?: string
   updatedAt?: string
+  createdAtBeijing?: string
+  updatedAtBeijing?: string
 }
 
 export interface AutomationRunRecord {
@@ -325,6 +331,7 @@ export interface AutomationRunFileRecord {
   fileSize: number
   sha256: string
   createdAt: string
+  createdAtBeijing?: string
   downloadPath: string
 }
 
@@ -408,6 +415,8 @@ export interface PackingListBatchRecord {
   resumable: boolean
   createdAt?: string
   updatedAt?: string
+  createdAtBeijing?: string
+  updatedAtBeijing?: string
 }
 
 export interface PackingListBatchAttempt {
@@ -419,6 +428,12 @@ export interface PackingListBatchAttempt {
   message: string
   startedAt?: string
   finishedAt?: string
+  createdAt?: string
+  updatedAt?: string
+  startedAtBeijing?: string
+  finishedAtBeijing?: string
+  createdAtBeijing?: string
+  updatedAtBeijing?: string
 }
 
 export type AutomationHelperPanelOpenResult =

@@ -53,6 +53,7 @@ export interface DownloadCenterActivity {
   startedAtBeijing: string
   finishedAtBeijing: string
   createdAtBeijing: string
+  updatedAtBeijing: string
   sourceSystem: string
   fileCount: number
   downloadableFileCount: number
@@ -318,6 +319,7 @@ export function toAutomationRunRecord(record: DownloadCenterActivity): Automatio
     startedAtBeijing: record.startedAtBeijing,
     finishedAtBeijing: record.finishedAtBeijing,
     createdAtBeijing: record.createdAtBeijing,
+    updatedAtBeijing: record.updatedAtBeijing,
     durationSeconds: record.durationMs > 0 ? record.durationMs / 1000 : null,
   }
 }
@@ -334,6 +336,7 @@ export function toAutomationRunFileRecord(file: DownloadCenterFile): AutomationR
     fileSize: file.fileSize,
     sha256: file.sha256,
     createdAt: file.createdAt,
+    createdAtBeijing: file.createdAtBeijing,
     downloadPath: file.downloadPath,
   }
 }

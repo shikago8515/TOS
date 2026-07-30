@@ -6,6 +6,7 @@ from typing import Any
 
 from modules.download_center_service import repository
 from modules.download_center_service.repository import DownloadCenterFilters
+from utils.time_serialization import format_database_timestamp
 
 
 BEIJING_TZ = timezone(timedelta(hours=8))
@@ -152,6 +153,10 @@ def activity_payload(row: dict[str, Any], *, include_payloads: bool = False) -> 
     status = normalize_status(row.get("status"))
     started_at = row.get("started_at")
     finished_at = row.get("finished_at")
+    updated_at, updated_at_beijing = format_database_timestamp(
+        row.get("updated_at_epoch"),
+        row.get("updated_at"),
+    )
     payload = {
         "id": str(row.get("activity_id") or ""),
         "moduleId": str(row.get("module_id") or ""),
@@ -168,10 +173,11 @@ def activity_payload(row: dict[str, Any], *, include_payloads: bool = False) -> 
         "startedAt": format_datetime(started_at),
         "finishedAt": format_datetime(finished_at),
         "createdAt": format_datetime(row.get("created_at")),
-        "updatedAt": format_datetime(row.get("updated_at")),
+        "updatedAt": updated_at,
         "startedAtBeijing": format_beijing_datetime(started_at),
         "finishedAtBeijing": format_beijing_datetime(finished_at),
         "createdAtBeijing": format_beijing_datetime(row.get("created_at")),
+        "updatedAtBeijing": updated_at_beijing,
         "sourceSystem": str(row.get("source_system") or ""),
         "fileCount": int(row.get("file_count") or 0),
         "downloadableFileCount": int(row.get("downloadable_file_count") or 0),

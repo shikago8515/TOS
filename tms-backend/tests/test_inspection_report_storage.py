@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import base64
 import unittest
-from datetime import datetime
+from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 from api.inspection_report_storage_api import (
@@ -83,6 +83,8 @@ class InspectionReportStorageContractTest(unittest.TestCase):
         )
 
     def test_report_date_source_metadata_is_exposed(self) -> None:
+        created_at_utc = datetime(2026, 7, 30, 2, 34, 45, tzinfo=timezone.utc)
+        updated_at_utc = datetime(2026, 7, 30, 3, 46, 0, tzinfo=timezone.utc)
         payload = batch_payload({
             "batch_id": "irad-20260728090000-date0001",
             "automation_id": AUTOMATION_ID,
@@ -96,11 +98,19 @@ class InspectionReportStorageContractTest(unittest.TestCase):
             "completed_count": 0,
             "failed_count": 0,
             "pending_count": 0,
+            "created_at": datetime(2026, 7, 30, 10, 34, 45),
+            "updated_at": datetime(2026, 7, 30, 11, 46, 0),
+            "created_at_epoch": int(created_at_utc.timestamp()),
+            "updated_at_epoch": int(updated_at_utc.timestamp()),
         })
 
         self.assertEqual(payload["sourceMode"], "report-date")
         self.assertEqual(payload["reportDateFrom"], "2026-07-24")
         self.assertEqual(payload["reportDateTo"], "2026-07-28")
+        self.assertEqual(payload["createdAt"], "2026-07-30T02:34:45Z")
+        self.assertEqual(payload["updatedAt"], "2026-07-30T03:46:00Z")
+        self.assertEqual(payload["createdAtBeijing"], "2026-07-30 10:34:45")
+        self.assertEqual(payload["updatedAtBeijing"], "2026-07-30 11:46:00")
 
     def test_report_date_input_normalization(self) -> None:
         self.assertEqual(_normalize_source_mode("date"), "report-date")

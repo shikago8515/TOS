@@ -53,6 +53,7 @@ def list_activities(
                        ar.finished_at,
                        ar.created_at,
                        ar.updated_at,
+                       UNIX_TIMESTAMP(ar.updated_at) AS updated_at_epoch,
                        ar.source_system,
                        COALESCE(NULLIF(tm.module_name, ''), NULLIF(ar.activity_name, ''), ar.module_id)
                          AS module_name,
@@ -127,6 +128,7 @@ def get_activity(activity_id: str) -> dict[str, Any] | None:
                        ar.finished_at,
                        ar.created_at,
                        ar.updated_at,
+                       UNIX_TIMESTAMP(ar.updated_at) AS updated_at_epoch,
                        ar.source_system,
                        COALESCE(NULLIF(tm.module_name, ''), NULLIF(ar.activity_name, ''), ar.module_id)
                          AS module_name,

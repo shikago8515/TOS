@@ -12,6 +12,11 @@ from pydantic import BaseModel, Field
 
 from utils.minio_storage import get_minio_bucket, put_object_bytes, sanitize_object_segment
 from utils.mysql_store import insert_automation_run_file
+from utils.time_serialization import (
+    format_beijing_datetime,
+    format_database_timestamp,
+    format_utc_datetime,
+)
 
 
 AUTOMATION_ID = "packing-list-dispatch-automation"
@@ -63,7 +68,7 @@ def safe_json(value: Any) -> Any:
 
 
 def format_datetime(value: Any) -> str:
-    return value.isoformat() if isinstance(value, datetime) else str(value or "")
+    return format_utc_datetime(value)
 
 
 def date_folder(value: datetime | None = None) -> str:
@@ -83,6 +88,14 @@ def batch_payload(row: dict[str, Any] | None) -> dict[str, Any] | None:
         return None
     checkpoint = safe_json(row.get("checkpoint_json")) or {}
     source_file = safe_json(row.get("source_file_json")) or {}
+    created_at, created_at_beijing = format_database_timestamp(
+        row.get("created_at_epoch"),
+        row.get("created_at"),
+    )
+    updated_at, updated_at_beijing = format_database_timestamp(
+        row.get("updated_at_epoch"),
+        row.get("updated_at"),
+    )
     total = int(row.get("total_count") or 0)
     completed = int(row.get("completed_count") or 0)
     return {
@@ -105,14 +118,26 @@ def batch_payload(row: dict[str, Any] | None) -> dict[str, Any] | None:
         "objectPrefix": row.get("object_prefix", ""),
         "resumable": str(row.get("status") or "").lower() not in {"success", "completed"}
         and (total == 0 or completed < total),
-        "createdAt": format_datetime(row.get("created_at")),
-        "updatedAt": format_datetime(row.get("updated_at")),
+        "createdAt": created_at,
+        "updatedAt": updated_at,
+        "createdAtBeijing": created_at_beijing,
+        "updatedAtBeijing": updated_at_beijing,
     }
 
 
 def attempt_payload(row: dict[str, Any] | None) -> dict[str, Any] | None:
     if not row:
         return None
+    started_at = row.get("started_at")
+    finished_at = row.get("finished_at")
+    created_at, created_at_beijing = format_database_timestamp(
+        row.get("created_at_epoch"),
+        row.get("created_at"),
+    )
+    updated_at, updated_at_beijing = format_database_timestamp(
+        row.get("updated_at_epoch"),
+        row.get("updated_at"),
+    )
     return {
         "attemptId": row["attempt_id"],
         "batchId": row["batch_id"],
@@ -121,10 +146,14 @@ def attempt_payload(row: dict[str, Any] | None) -> dict[str, Any] | None:
         "status": row.get("status", ""),
         "message": row.get("message", ""),
         "result": safe_json(row.get("result_json")) or {},
-        "startedAt": format_datetime(row.get("started_at")),
-        "finishedAt": format_datetime(row.get("finished_at")),
-        "createdAt": format_datetime(row.get("created_at")),
-        "updatedAt": format_datetime(row.get("updated_at")),
+        "startedAt": format_datetime(started_at),
+        "finishedAt": format_datetime(finished_at),
+        "createdAt": created_at,
+        "updatedAt": updated_at,
+        "startedAtBeijing": format_beijing_datetime(started_at),
+        "finishedAtBeijing": format_beijing_datetime(finished_at),
+        "createdAtBeijing": created_at_beijing,
+        "updatedAtBeijing": updated_at_beijing,
     }
 
 

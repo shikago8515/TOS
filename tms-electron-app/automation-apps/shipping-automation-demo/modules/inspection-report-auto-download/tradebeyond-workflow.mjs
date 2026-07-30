@@ -325,6 +325,7 @@ export async function runInspectionReportAutoDownloadWorkflow(options) {
             downloadDirectory: options.downloadDirectory,
             fetchImpl,
             group,
+            log,
             poNumber,
           });
         } catch (error) {
@@ -408,6 +409,11 @@ export async function runInspectionReportAutoDownloadWorkflow(options) {
     const failedInspectionReports = groupResults
       .filter((item) => !item.ok)
       .map(normalizeFailedPoResult);
+    const requestRecoveryReasons = Array.from(new Set(
+      groupResults.flatMap((item) => (
+        Array.isArray(item?.requestRecoveryReasons) ? item.requestRecoveryReasons : []
+      )),
+    ));
     const failedInspectionReportCount = failedInspectionReports.length;
     const terminalStatus = failedInspectionReportCount === 0
       ? "success"
@@ -452,7 +458,7 @@ export async function runInspectionReportAutoDownloadWorkflow(options) {
       requestFilterField: VPO_FILTER_FIELD,
       reportDateRequestUrl: dateDiscovery?.redactedQueryUrl || "",
       reportDateDiscoveryCount: dateDiscovery?.records.length || 0,
-      requestRecoveryReasons: [],
+      requestRecoveryReasons,
       totalGroupCount: allGroups.length,
       totalPoCount: allGroups.length,
       totalInspectionReportCount: allGroups.length,
@@ -515,7 +521,7 @@ export async function runInspectionReportAutoDownloadWorkflow(options) {
   }
 }
 
-async function prepareTradeBeyondInspectionReportsForPo(options) {
+export async function prepareTradeBeyondInspectionReportsForPo(options) {
   const authorization = options.authorization;
   let records;
   let discoverySource = "tradebeyond-list-api";
@@ -540,12 +546,23 @@ async function prepareTradeBeyondInspectionReportsForPo(options) {
   }
 
   const pendingReports = [];
+  const requestRecoveryReasons = [];
   for (const record of records) {
-    await fetchInspectionReportDetail({
-      ...options,
-      headers: authorization.headers,
-      record,
-    });
+    try {
+      await fetchInspectionReportDetail({
+        ...options,
+        headers: authorization.headers,
+        record,
+      });
+    } catch (error) {
+      if (!isRecoverableInspectionReportDetailError(error)) throw error;
+      const recoveryReason = `Inspection Report ${record.reportNo} 详情接口返回 HTTP 404，已继续使用 Preview Report 原始页面生成 PDF。`;
+      requestRecoveryReasons.push(recoveryReason);
+      options.log?.("Inspection report detail preflight returned 404; continuing with Preview Report.", {
+        poNumber: options.poNumber,
+        reportNo: record.reportNo,
+      });
+    }
     pendingReports.push({
       detailUrl: buildTradeBeyondInspectionReportDetailUrl(
         record.reportNo,
@@ -574,6 +591,7 @@ async function prepareTradeBeyondInspectionReportsForPo(options) {
       ),
     reportNumbers: records.map((record) => record.reportNo),
     pendingReports,
+    requestRecoveryReasons,
     fileResults: [],
     fileName: "",
     filePath: "",
@@ -583,9 +601,17 @@ async function prepareTradeBeyondInspectionReportsForPo(options) {
       poNumber: options.poNumber,
       reportCount: records.length,
       reportNumbers: records.map((record) => record.reportNo),
+      detailRecoveryCount: requestRecoveryReasons.length,
       step: "request-list-and-detail",
     }],
   };
+}
+
+export function isRecoverableInspectionReportDetailError(error) {
+  const statusCode = Number(error?.statusCode ?? error?.status);
+  if (statusCode === 404) return true;
+  if (error?.code !== "TRADEBEYOND_REQUEST_HTTP_ERROR") return false;
+  return /\bHTTP\s*404\b/i.test(String(error?.message || ""));
 }
 
 async function renderPreparedInspectionReportGroups(options) {
@@ -1260,7 +1286,10 @@ async function fetchTradeBeyondJson(url, options) {
     throw error;
   }
   if (!response.ok) {
-    throw new Error(`TradeBeyond 请求失败：HTTP ${response.status}。`);
+    const error = new Error(`TradeBeyond 请求失败：HTTP ${response.status}。`);
+    error.code = "TRADEBEYOND_REQUEST_HTTP_ERROR";
+    error.statusCode = response.status;
+    throw error;
   }
   const contentType = String(response.headers.get("content-type") || "");
   const rawText = await response.text();

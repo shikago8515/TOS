@@ -1439,10 +1439,10 @@
   display: grid;
   grid-template-columns: 23px minmax(0, 1fr);
   align-items: center;
-  gap: 7px;
-  min-height: 34px;
+  gap: 8px;
+  min-height: 38px;
   margin: 0;
-  padding: 5px 7px;
+  padding: 7px 11px 7px 9px;
   border: 1px solid #e6e9ef;
   border-radius: 7px;
   color: #334155;
@@ -1499,6 +1499,90 @@
   line-height: 1.2;
 }
 
+.pad[data-workspace="inspection-report-auto-download"] .pad-result-paths--failed {
+  margin: 0 20px 18px;
+  padding: 10px;
+  border: 1px solid #fecaca;
+  border-left: 3px solid #dc2626;
+  border-radius: 8px;
+  color: #451a1a;
+  background: #fff;
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-result-paths--failed .pad-result-paths__title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 28px;
+  margin: 0 0 7px;
+  color: #991b1b;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-result-paths__title-icon--failed,
+.pad[data-workspace="inspection-report-auto-download"] .pad-result-path__icon--failed {
+  color: #dc2626;
+  background: #fef2f2;
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-result-paths__count--failed {
+  border-color: #fecaca;
+  color: #b91c1c;
+  background: #fff;
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-result-paths__list--failed {
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 6px;
+  max-height: 176px;
+  padding: 1px 6px 1px 1px;
+  scrollbar-color: #fca5a5 transparent;
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-result-path--failed {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  align-items: start;
+  gap: 9px;
+  min-width: 0;
+  margin: 0;
+  padding: 9px 12px 10px 9px;
+  border: 1px solid #e5e7eb;
+  border-radius: 7px;
+  color: #334155;
+  background: #fff;
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-result-path--failed .pad-result-path__content strong {
+  color: #7f1d1d;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-result-path__related {
+  display: block;
+  margin-top: 3px;
+  color: #64748b;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-result-path__error {
+  display: block;
+  margin-top: 4px;
+  overflow: visible;
+  color: #b91c1c;
+  font-family: var(--font-sans);
+  font-size: 10px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: normal;
+}
+
 html.dark .pad[data-workspace="inspection-report-auto-download"] .pad-result-paths--success {
   border-color: #513326;
   background: #1c1714;
@@ -1521,8 +1605,50 @@ html.dark .pad[data-workspace="inspection-report-auto-download"] .pad-result-pat
   background: #211d1a;
 }
 
+html.dark .pad[data-workspace="inspection-report-auto-download"] .pad-result-paths--failed {
+  border-color: #7f1d1d;
+  border-left-color: #ef4444;
+  color: #fecaca;
+  background: #1f1717;
+}
+
+html.dark .pad[data-workspace="inspection-report-auto-download"] .pad-result-paths--failed .pad-result-paths__title {
+  color: #fca5a5;
+}
+
+html.dark .pad[data-workspace="inspection-report-auto-download"] .pad-result-paths__title-icon--failed,
+html.dark .pad[data-workspace="inspection-report-auto-download"] .pad-result-path__icon--failed {
+  color: #f87171;
+  background: rgba(127, 29, 29, .35);
+}
+
+html.dark .pad[data-workspace="inspection-report-auto-download"] .pad-result-paths__count--failed {
+  border-color: #7f1d1d;
+  color: #fca5a5;
+  background: #271717;
+}
+
+html.dark .pad[data-workspace="inspection-report-auto-download"] .pad-result-path--failed {
+  border-color: #4b2b2b;
+  color: #e5e7eb;
+  background: #241b1b;
+}
+
+html.dark .pad[data-workspace="inspection-report-auto-download"] .pad-result-path--failed .pad-result-path__content strong {
+  color: #fecaca;
+}
+
+html.dark .pad[data-workspace="inspection-report-auto-download"] .pad-result-path__related {
+  color: #a8b0bd;
+}
+
+html.dark .pad[data-workspace="inspection-report-auto-download"] .pad-result-path__error {
+  color: #fca5a5;
+}
+
 @media (max-width: 680px) {
-  .pad[data-workspace="inspection-report-auto-download"] .pad-result-paths--success {
+  .pad[data-workspace="inspection-report-auto-download"] .pad-result-paths--success,
+  .pad[data-workspace="inspection-report-auto-download"] .pad-result-paths--failed {
     margin-right: 12px;
     margin-left: 12px;
   }

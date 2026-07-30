@@ -54,6 +54,11 @@ from utils.mysql_store import (
     upsert_automation_credentials,
     upsert_excel_template,
 )
+from utils.time_serialization import (
+    format_beijing_datetime,
+    format_database_timestamp,
+    format_utc_datetime,
+)
 
 
 router = APIRouter(prefix="/automation", tags=["Automation Storage"])
@@ -972,6 +977,14 @@ def _credential_account_payload(
     source_automation_id: str,
 ) -> dict[str, Any]:
     credential_status = _credential_status(row)
+    created_at, created_at_beijing = format_database_timestamp(
+        row.get("created_at_epoch"),
+        row.get("created_at"),
+    )
+    updated_at, updated_at_beijing = format_database_timestamp(
+        row.get("updated_at_epoch"),
+        row.get("updated_at"),
+    )
     return {
         "automationId": automation_id,
         "sourceAutomationId": source_automation_id,
@@ -980,8 +993,10 @@ def _credential_account_payload(
         "credentialStatus": credential_status,
         "passwordAvailable": credential_status == "ready",
         "username": row.get("username", ""),
-        "createdAt": _format_datetime(row.get("created_at")),
-        "updatedAt": _format_datetime(row.get("updated_at")),
+        "createdAt": created_at,
+        "updatedAt": updated_at,
+        "createdAtBeijing": created_at_beijing,
+        "updatedAtBeijing": updated_at_beijing,
     }
 
 
@@ -1039,6 +1054,14 @@ def _credential_lookup_ids(automation_id: str) -> list[str]:
 
 
 def _template_payload(row: dict[str, Any]) -> dict[str, Any]:
+    created_at, created_at_beijing = format_database_timestamp(
+        row.get("created_at_epoch"),
+        row.get("created_at"),
+    )
+    updated_at, updated_at_beijing = format_database_timestamp(
+        row.get("updated_at_epoch"),
+        row.get("updated_at"),
+    )
     return {
         "id": row["id"],
         "moduleId": row["module_id"],
@@ -1050,8 +1073,10 @@ def _template_payload(row: dict[str, Any]) -> dict[str, Any]:
         "sha256": row.get("sha256", ""),
         "isActive": bool(row.get("is_active", 1)),
         "downloadPath": f"/api/automation/templates/{row['id']}/download",
-        "createdAt": _format_datetime(row.get("created_at")),
-        "updatedAt": _format_datetime(row.get("updated_at")),
+        "createdAt": created_at,
+        "updatedAt": updated_at,
+        "createdAtBeijing": created_at_beijing,
+        "updatedAtBeijing": updated_at_beijing,
     }
 
 
@@ -1067,6 +1092,10 @@ def _run_payload(row: dict[str, Any]) -> dict[str, Any]:
     finished_at = row.get("finished_at")
     created_at = row.get("created_at")
     updated_at = row.get("updated_at")
+    updated_at_utc, updated_at_beijing = format_database_timestamp(
+        row.get("updated_at_epoch"),
+        updated_at,
+    )
     return {
         "runId": row["run_id"],
         "automationId": row["automation_id"],
@@ -1078,16 +1107,20 @@ def _run_payload(row: dict[str, Any]) -> dict[str, Any]:
         "startedAt": _format_datetime(started_at),
         "finishedAt": _format_datetime(finished_at),
         "createdAt": _format_datetime(created_at),
-        "updatedAt": _format_datetime(updated_at),
+        "updatedAt": updated_at_utc,
         "startedAtBeijing": _format_beijing_datetime(started_at),
         "finishedAtBeijing": _format_beijing_datetime(finished_at),
         "createdAtBeijing": _format_beijing_datetime(created_at),
-        "updatedAtBeijing": _format_beijing_datetime(updated_at),
+        "updatedAtBeijing": updated_at_beijing,
         "durationSeconds": _duration_seconds(started_at, finished_at),
     }
 
 
 def _run_file_payload(row: dict[str, Any]) -> dict[str, Any]:
+    created_at, created_at_beijing = format_database_timestamp(
+        row.get("created_at_epoch"),
+        row.get("created_at"),
+    )
     return {
         "id": row["id"],
         "runId": row["run_id"],
@@ -1098,7 +1131,8 @@ def _run_file_payload(row: dict[str, Any]) -> dict[str, Any]:
         "contentType": row.get("content_type", ""),
         "fileSize": row.get("file_size", 0),
         "sha256": row.get("sha256", ""),
-        "createdAt": _format_datetime(row.get("created_at")),
+        "createdAt": created_at,
+        "createdAtBeijing": created_at_beijing,
         "downloadPath": f"/api/automation/run-files/{row['id']}/download",
     }
 
@@ -1108,6 +1142,14 @@ def _packing_list_batch_payload(row: dict[str, Any] | None) -> dict[str, Any] | 
         return None
     checkpoint = _safe_json_loads(row.get("checkpoint_json")) or {}
     source_file = _safe_json_loads(row.get("source_file_json")) or {}
+    created_at, created_at_beijing = format_database_timestamp(
+        row.get("created_at_epoch"),
+        row.get("created_at"),
+    )
+    updated_at, updated_at_beijing = format_database_timestamp(
+        row.get("updated_at_epoch"),
+        row.get("updated_at"),
+    )
     return {
         "batchId": row["batch_id"],
         "automationId": row.get("automation_id", PACKING_LIST_AUTOMATION_ID),
@@ -1127,14 +1169,26 @@ def _packing_list_batch_payload(row: dict[str, Any] | None) -> dict[str, Any] | 
         "bucket": row.get("bucket", ""),
         "objectPrefix": row.get("object_prefix", ""),
         "resumable": _is_resumable_batch(row),
-        "createdAt": _format_datetime(row.get("created_at")),
-        "updatedAt": _format_datetime(row.get("updated_at")),
+        "createdAt": created_at,
+        "updatedAt": updated_at,
+        "createdAtBeijing": created_at_beijing,
+        "updatedAtBeijing": updated_at_beijing,
     }
 
 
 def _packing_list_attempt_payload(row: dict[str, Any] | None) -> dict[str, Any] | None:
     if not row:
         return None
+    started_at = row.get("started_at")
+    finished_at = row.get("finished_at")
+    created_at, created_at_beijing = format_database_timestamp(
+        row.get("created_at_epoch"),
+        row.get("created_at"),
+    )
+    updated_at, updated_at_beijing = format_database_timestamp(
+        row.get("updated_at_epoch"),
+        row.get("updated_at"),
+    )
     return {
         "attemptId": row["attempt_id"],
         "batchId": row["batch_id"],
@@ -1143,10 +1197,14 @@ def _packing_list_attempt_payload(row: dict[str, Any] | None) -> dict[str, Any] 
         "status": row.get("status", ""),
         "message": row.get("message", ""),
         "result": _safe_json_loads(row.get("result_json")) or {},
-        "startedAt": _format_datetime(row.get("started_at")),
-        "finishedAt": _format_datetime(row.get("finished_at")),
-        "createdAt": _format_datetime(row.get("created_at")),
-        "updatedAt": _format_datetime(row.get("updated_at")),
+        "startedAt": _format_datetime(started_at),
+        "finishedAt": _format_datetime(finished_at),
+        "createdAt": created_at,
+        "updatedAt": updated_at,
+        "startedAtBeijing": _format_beijing_datetime(started_at),
+        "finishedAtBeijing": _format_beijing_datetime(finished_at),
+        "createdAtBeijing": created_at_beijing,
+        "updatedAtBeijing": updated_at_beijing,
     }
 
 
@@ -2151,18 +2209,11 @@ def _safe_json_loads(value: Any) -> Any:
 
 
 def _format_datetime(value: Any) -> str:
-    if hasattr(value, "isoformat"):
-        return value.isoformat()
-    return str(value or "")
+    return format_utc_datetime(value)
 
 
 def _format_beijing_datetime(value: Any) -> str:
-    if not isinstance(value, datetime):
-        return str(value or "")
-    source = value
-    if source.tzinfo is None:
-        source = source.replace(tzinfo=timezone.utc)
-    return source.astimezone(BEIJING_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    return format_beijing_datetime(value)
 
 
 def _duration_seconds(started_at: Any, finished_at: Any) -> int | None:
