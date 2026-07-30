@@ -103,7 +103,13 @@ test("n8n login patch retries inputs that Microsoft replaces during rendering", 
     /anyVisible\(page, \["input\[name='loginfmt'\]", "input\[name='passwd'\]"\]\)/
   );
   assert.match(patched, /inputValue\(\{ timeout: 1000 \}\)/);
-  assert.match(patched, /firstUsableLocator\(liveMatch\.target, selector\)/);
+  assert.match(patched, /firstUsableLocator\(match\.target, match\.selector\)/);
+  assert.match(patched, /pressSequentially\(String\(value\)/);
+  assert.match(patched, /transitionDeadline = Date\.now\(\) \+ 5000/);
+  assert.doesNotMatch(
+    patched,
+    /if \(microsoftEmailFilled\) \{\s+await retryTransientAccountLookup\(page\)/
+  );
   assert.match(patched, /firstVisibleTarget\(page, microsoftEmailSelectors\)/);
   assert.match(patched, /firstVisibleTarget\(page, microsoftPasswordSelectors\)/);
   assert.doesNotMatch(
@@ -124,6 +130,7 @@ test("n8n login patch falls through to password when the email input becomes sta
   const fills = [];
   let passwordAvailable = true;
   let targetReads = 0;
+  const passwordTarget = { kind: "password-target" };
 
   const factory = new Function(
     "anyVisible",
@@ -141,23 +148,37 @@ test("n8n login patch falls through to password when the email input becomes sta
     async (_page, selectors) => {
       targetReads += 1;
       assert.ok(targetReads < 20, "login retry should not spin after the password page appears");
-      if (selectors === emailSelectors) return { kind: "email" };
-      if (selectors === passwordSelectors && passwordAvailable) return { kind: "password" };
+      if (selectors === emailSelectors) {
+        return { kind: "email", target: { kind: "email-target" }, selector: "input[type='email']" };
+      }
+      if (selectors === passwordSelectors && passwordAvailable) {
+        return {
+          kind: "password",
+          target: passwordTarget,
+          selector: "input[type='password']",
+        };
+      }
       return null;
     },
     (match) => ({
       async fill(value) {
         fills.push({ kind: match.kind, value });
       },
-      async inputValue() {
-        if (match.kind === "password") {
-          passwordAvailable = false;
-          return "secret";
-        }
-        return "user@example.com";
-      },
+      async click() {},
+      async pressSequentially() {},
     }),
-    async () => ({ click: async () => {} }),
+    async (target, selector) => {
+      if (target === passwordTarget && selector === "input[type='password']") {
+        if (!passwordAvailable) return null;
+        return {
+          async inputValue() {
+            passwordAvailable = false;
+            return "secret";
+          },
+        };
+      }
+      return { click: async () => {} };
+    },
     async () => {},
     async () => {},
     async () => false,

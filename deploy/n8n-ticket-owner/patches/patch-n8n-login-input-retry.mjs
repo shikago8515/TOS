@@ -15,6 +15,7 @@ const HELPER = `async function fillLoginInputWithRetry(
 ) {
   const deadline = Date.now() + Math.max(5000, Math.min(Number(timeoutMs) || 30000, 60000));
   let lastError = null;
+  let inputAttempt = 0;
 
   while (Date.now() < deadline) {
     if (
@@ -30,17 +31,25 @@ const HELPER = `async function fillLoginInputWithRetry(
     });
     if (match) {
       try {
-        await resolveMatchLocator(match).fill(value, { timeout: 3000 });
+        const input = resolveMatchLocator(match);
+        if (inputAttempt === 0) {
+          await input.fill(value, { timeout: 3000 });
+        } else {
+          await input.click({ timeout: 3000 });
+          await input.fill("", { timeout: 3000 });
+          await input.pressSequentially(String(value), { delay: 35, timeout: 10000 });
+        }
+        inputAttempt += 1;
         await pageWait(page, 100);
-        const liveMatch = await firstVisibleTarget(page, selectors);
-        const liveValue = liveMatch
-          ? await resolveMatchLocator(liveMatch).inputValue({ timeout: 1000 }).catch(() => "")
+        const liveLocator = await firstUsableLocator(match.target, match.selector);
+        const liveValue = liveLocator
+          ? await liveLocator.inputValue({ timeout: 1000 }).catch(() => "")
           : "";
         if (liveValue === String(value)) {
           if (Array.isArray(submitSelectors) && submitSelectors.length > 0) {
             let submitted = false;
             for (const selector of submitSelectors) {
-              const submit = await firstUsableLocator(liveMatch.target, selector);
+              const submit = await firstUsableLocator(match.target, selector);
               if (submit) {
                 await submit.click();
                 submitted = true;
@@ -50,8 +59,52 @@ const HELPER = `async function fillLoginInputWithRetry(
             if (!submitted) {
               throw new Error("Login input was confirmed but its submit control was not found.");
             }
+            const transitionDeadline = Date.now() + 5000;
+            while (Date.now() < transitionDeadline) {
+              if (
+                Array.isArray(skipSelectors)
+                && skipSelectors.length > 0
+                && await anyVisible(page, skipSelectors).catch(() => false)
+              ) {
+                return match;
+              }
+              const remainingInput = await firstUsableLocator(match.target, match.selector);
+              if (!remainingInput) {
+                return match;
+              }
+              const remainingValue = await remainingInput
+                .inputValue({ timeout: 1000 })
+                .catch(() => "");
+              if (remainingValue !== String(value)) {
+                lastError = new Error(
+                  "Login page replaced or cleared the submitted input before navigation completed."
+                );
+                break;
+              }
+              const validationError = await firstUsableLocator(
+                match.target,
+                "#usernameError, #passwordError, [role='alert']"
+              );
+              const validationText = validationError
+                ? String(await validationError.textContent().catch(() => "")).trim()
+                : "";
+              if (validationText) {
+                const validationFailure = new Error("Login page rejected the submitted input.");
+                if (!Array.isArray(skipSelectors) || skipSelectors.length === 0) {
+                  throw validationFailure;
+                }
+                lastError = validationFailure;
+                break;
+              }
+              await pageWait(page, 150);
+            }
+            if (inputAttempt >= 3) {
+              throw lastError || new Error("Login page did not advance after three submissions.");
+            }
+            await pageWait(page, 250);
+            continue;
           }
-          return liveMatch;
+          return match;
         }
         lastError = new Error("Login input was replaced before its value could be confirmed.");
       } catch (error) {
@@ -82,7 +135,7 @@ const MICROSOFT_EMAIL_BLOCK = `  if (await firstVisibleTarget(page, microsoftEma
       ["#idSIButton9", "input[type='submit']"]
     );
     if (microsoftEmailFilled) {
-      await retryTransientAccountLookup(page);
+      await page.waitForLoadState("domcontentloaded").catch(() => {});
     }
   }`;
 
