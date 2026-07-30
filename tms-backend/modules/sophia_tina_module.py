@@ -84,6 +84,7 @@ class SophiaTinaModule:
         'Gps Customer Number',
         'Country/Region',
         'Shipment Method',
+        'Freight Pay Method',
         'Marketing Forecast(M)',
         'Quantity',
         'Factory Price(USD)',
@@ -126,6 +127,8 @@ class SophiaTinaModule:
     COUNTRY_SUMMARY_TEXT_STYLE = 9
     COUNTRY_SUMMARY_PERCENT_STYLE = 10
     COUNTRY_SUMMARY_CURRENCY_STYLE = 11
+    COUNTRY_SUMMARY_LIGHT_FILL_RGB = "FFF2F2F2"
+    COUNTRY_SUMMARY_GRAY_FILL_RGB = "FFD9D9D9"
     HELPER_WORKSHEETS = [
         ("xl/worksheets/sheet13.xml", COUNTRY_SOURCE_SHEET, "rId22", "18"),
         ("xl/worksheets/sheet14.xml", SHIP_METHOD_SOURCE_SHEET, "rId23", "19"),
@@ -307,7 +310,8 @@ class SophiaTinaModule:
         """Write editable Result data into the native PivotTable template."""
         sorted_results = self._sorted_result_rows(results)
         # 原生 PivotCache 依赖 Table1 的 source range；Result 行数变化时必须同步表范围。
-        table_ref = f"A1:Q{max(len(sorted_results) + 1, 2)}"
+        result_end_column = openpyxl.utils.get_column_letter(len(self.RESULT_HEADERS))
+        table_ref = f"A1:{result_end_column}{max(len(sorted_results) + 1, 2)}"
         replacements = self._build_pivot_template_replacements(
             sorted_results,
             diagnostics,
@@ -359,7 +363,7 @@ class SophiaTinaModule:
             result_factory_shared_items = self._result_factory_shared_items(results)
             y2y_right_pivot_ref = self._y2y_right_pivot_location_ref(y2y_years)
             country_ref = f"A1:J{max(len(country_rows) + 1, 1)}"
-            ship_method_ref = f"A1:H{max(len(ship_method_rows) + 1, 1)}"
+            ship_method_ref = f"A1:I{max(len(ship_method_rows) + 1, 1)}"
             s2s_ref = f"A1:E{max(len(s2s_rows) + 1, 1)}"
             s2s_pivot_ref = f"A1:E{max(len(s2s_display_rows) + 1, 1)}"
 
@@ -370,12 +374,14 @@ class SophiaTinaModule:
                     results,
                     1,
                     "Season",
+                    style_ids,
                 ),
                 "xl/worksheets/sheet4.xml": self._updated_country_summary_sheet_xml(
                     archive.read("xl/worksheets/sheet4.xml"),
                     results,
                     1,
                     "Year",
+                    style_ids,
                 ),
                 "xl/worksheets/sheet7.xml": self._ship_method_analysis_sheet_xml(results, style_ids),
                 "xl/worksheets/_rels/sheet3.xml.rels": self._without_pivot_table_relationship(
@@ -387,7 +393,7 @@ class SophiaTinaModule:
                 "xl/worksheets/_rels/sheet7.xml.rels": self._without_pivot_table_relationship(
                     archive.read("xl/worksheets/_rels/sheet7.xml.rels")
                 ),
-                "xl/worksheets/sheet8.xml": self._development_style_qty_sheet_xml(development_style_rows),
+                "xl/worksheets/sheet8.xml": self._development_style_qty_sheet_xml(development_style_rows, style_ids),
                 "xl/worksheets/sheet9.xml": self._with_pivot_table_definition(
                     self._s2s_development_analysis_sheet_xml(s2s_rows),
                     "rId1",
@@ -418,14 +424,15 @@ class SophiaTinaModule:
                         "Years",
                         "PODD",
                         "Shipment Method",
+                        "Freight Pay Method",
                         "Quantity",
                         "Quantity (%)",
                         "TMS Amount (USD)",
                         "TMS Amount (%)",
                     ],
                     ship_method_rows,
-                    '<cols><col min="1" max="4" width="18" customWidth="1"/>'
-                    '<col min="5" max="8" width="18" customWidth="1"/></cols>',
+                    '<cols><col min="1" max="5" width="18" customWidth="1"/>'
+                    '<col min="6" max="9" width="18" customWidth="1"/></cols>',
                 ),
                 "xl/worksheets/sheet15.xml": self._s2s_development_source_sheet_xml(s2s_rows),
             }
@@ -449,6 +456,7 @@ class SophiaTinaModule:
                     ("Years", "0"),
                     ("PODD", "0"),
                     ("Shipment Method", "0"),
+                    ("Freight Pay Method", "0"),
                     ("Quantity", "3"),
                     ("Quantity (%)", "10"),
                     ("TMS Amount (USD)", "166"),
@@ -489,14 +497,14 @@ class SophiaTinaModule:
             replacements["xl/pivotTables/pivotTable1.xml"] = self._updated_pivot_table_xml(
                 archive.read("xl/pivotTables/pivotTable1.xml"),
                 "279",
-                [17, 7, 2],
+                [18, 7, 2],
                 [-2],
                 [
-                    ("Quantity (Y)", 12, None, "3"),
-                    ("Factory Amount (USD)", 14, None, "44"),
-                    ("TMS Amount (USD)", 16, None, "44"),
+                    ("Quantity (Y)", 13, None, "3"),
+                    ("Factory Amount (USD)", 15, None, "44"),
+                    ("TMS Amount (USD)", 17, None, "44"),
                 ],
-                18,
+                19,
             )
             replacements["xl/pivotTables/pivotTable2.xml"] = self._updated_pivot_table_xml(
                 archive.read("xl/pivotTables/pivotTable2.xml"),
@@ -504,11 +512,11 @@ class SophiaTinaModule:
                 [1, 2],
                 [-2],
                 [
-                    ("Quantity (Y)", 12, None, "3"),
-                    ("Factory Amount (USD)", 14, None, "167"),
-                    ("TMS Amount (USD)", 16, None, "167"),
+                    ("Quantity (Y)", 13, None, "3"),
+                    ("Factory Amount (USD)", 15, None, "167"),
+                    ("TMS Amount (USD)", 17, None, "167"),
                 ],
-                20,
+                21,
             )
             replacements["xl/pivotTables/pivotTable3.xml"] = self._updated_pivot_table_xml(
                 archive.read("xl/pivotTables/pivotTable3.xml"),
@@ -575,13 +583,13 @@ class SophiaTinaModule:
                 [2, 7],
                 [-2],
                 [
-                    ("Quantity (Y)", 12, None, "3"),
-                    ("Average Fty px (USD)", 18, None, "44"),
-                    ("Factory Amount (USD)", 14, None, "44"),
-                    ("Average TMS px (USD)", 19, None, "44"),
-                    ("TMS Amount (USD)", 16, None, "44"),
+                    ("Quantity (Y)", 13, None, "3"),
+                    ("Average Fty px (USD)", 19, None, "44"),
+                    ("Factory Amount (USD)", 15, None, "44"),
+                    ("Average TMS px (USD)", 20, None, "44"),
+                    ("TMS Amount (USD)", 17, None, "44"),
                 ],
-                20,
+                21,
             )
             replacements["xl/charts/chart1.xml"] = self._y2y_quantity_chart_xml(
                 y2y_years,
@@ -654,7 +662,7 @@ class SophiaTinaModule:
             include_first_year=True,
         )
         y2y_qty_percent_chart_values = self._y2y_qty_percent_chart_values(y2y_percent_rows)
-        y2y_sheet_xml, y2y_helper_start_row = self._y2y_formula_sheet_xml(results, y2y_years)
+        y2y_sheet_xml, y2y_helper_start_row = self._y2y_formula_sheet_xml(results, y2y_years, style_ids)
         factories = sorted({self._clean_text(row.get("Factory")) for row in results if self._clean_text(row.get("Factory"))})
         factory_list_end_row = len(factories) + 2
 
@@ -677,15 +685,15 @@ class SophiaTinaModule:
             "xl/worksheets/sheet1.xml": self._monthly_formula_sheet_xml(results, style_ids),
             "xl/worksheets/sheet2.xml": self._seasonal_formula_sheet_xml(results, style_ids),
             "xl/worksheets/sheet3.xml": self._updated_country_summary_sheet_xml(
-                archive.read("xl/worksheets/sheet3.xml"), results, 1, "Season"
+                archive.read("xl/worksheets/sheet3.xml"), results, 1, "Season", style_ids
             ),
             "xl/worksheets/sheet4.xml": self._updated_country_summary_sheet_xml(
-                archive.read("xl/worksheets/sheet4.xml"), results, 1, "Year"
+                archive.read("xl/worksheets/sheet4.xml"), results, 1, "Year", style_ids
             ),
             "xl/worksheets/sheet5.xml": y2y_sheet_xml,
             "xl/worksheets/sheet6.xml": self._factory_order_formula_sheet_xml(results, style_ids),
             "xl/worksheets/sheet7.xml": self._ship_method_analysis_sheet_xml(results, style_ids),
-            "xl/worksheets/sheet8.xml": self._development_style_qty_sheet_xml(development_style_rows),
+            "xl/worksheets/sheet8.xml": self._development_style_qty_sheet_xml(development_style_rows, style_ids),
             "xl/worksheets/sheet9.xml": self._s2s_formula_analysis_sheet_xml(s2s_rows, style_ids),
             "xl/worksheets/sheet10.xml": self._result_sheet_xml(
                 results,
@@ -705,14 +713,15 @@ class SophiaTinaModule:
                     "Years",
                     "PODD",
                     "Shipment Method",
+                    "Freight Pay Method",
                     "Quantity",
                     "Quantity (%)",
                     "TMS Amount (USD)",
                     "TMS Amount (%)",
                 ],
                 ship_method_rows,
-                '<cols><col min="1" max="4" width="18" customWidth="1"/>'
-                '<col min="5" max="8" width="18" customWidth="1"/></cols>',
+                '<cols><col min="1" max="5" width="18" customWidth="1"/>'
+                '<col min="6" max="9" width="18" customWidth="1"/></cols>',
             ),
             "xl/worksheets/sheet15.xml": self._s2s_development_source_sheet_xml(
                 s2s_rows,
@@ -823,6 +832,10 @@ class SophiaTinaModule:
         style_ids: Dict[str, int],
         structured_formulas: bool = False,
     ) -> bytes:
+        result_column_letters = {
+            header: openpyxl.utils.get_column_letter(index)
+            for index, header in enumerate(self.RESULT_HEADERS, 1)
+        }
         rows = [self._row_xml(1, [
             self._cell_xml(1, col_idx, header, self._result_header_style(col_idx))
             for col_idx, header in enumerate(self.RESULT_HEADERS, 1)
@@ -844,7 +857,10 @@ class SophiaTinaModule:
                             formula=(
                                 self._result_table_product_formula("Factory Price(USD)")
                                 if structured_formulas
-                                else f"N{row_idx}*M{row_idx}"
+                                else (
+                                    f"{result_column_letters['Factory Price(USD)']}{row_idx}*"
+                                    f"{result_column_letters['Quantity']}{row_idx}"
+                                )
                             ),
                         )
                     )
@@ -858,7 +874,10 @@ class SophiaTinaModule:
                             formula=(
                                 self._result_table_product_formula("TMS Price(USD)")
                                 if structured_formulas
-                                else f"P{row_idx}*M{row_idx}"
+                                else (
+                                    f"{result_column_letters['TMS Price(USD)']}{row_idx}*"
+                                    f"{result_column_letters['Quantity']}{row_idx}"
+                                )
                             ),
                         )
                     )
@@ -880,10 +899,10 @@ class SophiaTinaModule:
             '<col min="6" max="6" width="31" customWidth="1"/>'
             '<col min="7" max="8" width="21" customWidth="1"/>'
             '<col min="9" max="9" width="23.28515625" customWidth="1"/>'
-            '<col min="10" max="11" width="22" customWidth="1"/>'
-            '<col min="12" max="12" width="23.42578125" customWidth="1"/>'
-            '<col min="13" max="13" width="12" customWidth="1"/>'
-            '<col min="14" max="17" width="18" customWidth="1"/>'
+            '<col min="10" max="12" width="22" customWidth="1"/>'
+            '<col min="13" max="13" width="23.42578125" customWidth="1"/>'
+            '<col min="14" max="14" width="12" customWidth="1"/>'
+            '<col min="15" max="18" width="18" customWidth="1"/>'
             '</cols>'
         )
         return self._worksheet_xml(
@@ -915,6 +934,7 @@ class SophiaTinaModule:
             ["Gps Customer Number", "Released / Unreleased Gps Customer Number."],
             ["Country/Region", "Released / Unreleased Country/Region."],
             ["Shipment Method", "Shipment Method shippinginstruction_desc when split; otherwise TMS shipment field."],
+            ["Freight Pay Method", "Released / Unreleased Freight Pay Method."],
             ["Marketing Forecast(M)", "TMS Price Marketing Forecast (M)."],
             ["Quantity", "Shipment Method pord_order_qty when single-combo split; otherwise TMS Ordered Quantity."],
             ["Factory Price(USD)", "Factory Price by Season + Working Number + Factory, fallback to Working Number + Factory; when multiple prices exist, keep the first matched value and highlight it."],
@@ -971,12 +991,19 @@ class SophiaTinaModule:
             auto_filter_ref=f"A1:D{len(rows)}",
         )
 
-    def _development_style_qty_sheet_xml(self, development_style_rows: List[Dict[str, Any]]) -> bytes:
+    def _development_style_qty_sheet_xml(
+        self,
+        development_style_rows: List[Dict[str, Any]],
+        style_ids: Optional[Dict[str, int]] = None,
+    ) -> bytes:
+        text_style_id = self._style_id(style_ids, "formula_text", 5)
+        quantity_style_id = self._style_id(style_ids, "formula_quantity", text_style_id)
         return self._simple_sheet_xml(
             ["Season", "Factory", "Development Style Count"],
             self._development_style_qty_rows(development_style_rows),
             '<cols><col min="1" max="2" width="18" customWidth="1"/>'
             '<col min="3" max="3" width="26" customWidth="1"/></cols>',
+            data_style_ids=[text_style_id, text_style_id, quantity_style_id],
         )
 
     def _s2s_development_source_sheet_xml(
@@ -1053,6 +1080,7 @@ class SophiaTinaModule:
         headers: List[str],
         rows: List[List[Any]],
         columns_xml: str,
+        data_style_ids: Optional[List[int]] = None,
     ) -> bytes:
         sheet_rows = [
             self._row_xml(
@@ -1062,7 +1090,14 @@ class SophiaTinaModule:
         ]
         for row_idx, row in enumerate(rows, 2):
             cells = [
-                self._cell_xml(row_idx, col_idx, value, 5)
+                self._cell_xml(
+                    row_idx,
+                    col_idx,
+                    value,
+                    data_style_ids[col_idx - 1]
+                    if data_style_ids and col_idx <= len(data_style_ids)
+                    else 5,
+                )
                 for col_idx, value in enumerate(row, 1)
             ]
             sheet_rows.append(self._row_xml(row_idx, cells))
@@ -1121,14 +1156,23 @@ class SophiaTinaModule:
         column_count: int,
         currency_columns: Set[int],
         percent_columns: Optional[Set[int]] = None,
+        quantity_columns: Optional[Set[int]] = None,
+        style_ids: Optional[Dict[str, int]] = None,
     ) -> List[int]:
         percent_columns = percent_columns or set()
+        quantity_columns = quantity_columns or set()
+        text_style = self._style_id(style_ids, "formula_text", self.COUNTRY_SUMMARY_TEXT_STYLE)
+        quantity_style = self._style_id(style_ids, "formula_quantity", text_style)
+        percent_style = self._style_id(style_ids, "formula_percent", self.COUNTRY_SUMMARY_PERCENT_STYLE)
+        currency_style = self._style_id(style_ids, "formula_currency", self.COUNTRY_SUMMARY_CURRENCY_STYLE)
         return [
-            self.COUNTRY_SUMMARY_PERCENT_STYLE
+            percent_style
             if column_index in percent_columns
-            else self.COUNTRY_SUMMARY_CURRENCY_STYLE
+            else currency_style
             if column_index in currency_columns
-            else self.COUNTRY_SUMMARY_TEXT_STYLE
+            else quantity_style
+            if column_index in quantity_columns
+            else text_style
             for column_index in range(1, column_count + 1)
         ]
 
@@ -1138,14 +1182,34 @@ class SophiaTinaModule:
         currency_columns: Set[int],
         style_ids: Dict[str, int],
         percent_columns: Optional[Set[int]] = None,
+        quantity_columns: Optional[Set[int]] = None,
     ) -> List[int]:
         percent_columns = percent_columns or set()
+        quantity_columns = quantity_columns or set()
+        text_style = self._style_id(
+            style_ids,
+            "formula_total_text",
+            self._style_id(style_ids, "ship_method_total_text", self.COUNTRY_SUMMARY_TEXT_STYLE),
+        )
+        quantity_style = self._style_id(style_ids, "formula_total_quantity", text_style)
+        percent_style = self._style_id(
+            style_ids,
+            "formula_total_percent",
+            self._style_id(style_ids, "ship_method_total_percent", self.COUNTRY_SUMMARY_PERCENT_STYLE),
+        )
+        currency_style = self._style_id(
+            style_ids,
+            "formula_total_currency",
+            self._style_id(style_ids, "ship_method_total_currency", self.COUNTRY_SUMMARY_CURRENCY_STYLE),
+        )
         return [
-            style_ids["ship_method_total_percent"]
+            percent_style
             if column_index in percent_columns
-            else style_ids["ship_method_total_currency"]
+            else currency_style
             if column_index in currency_columns
-            else style_ids["ship_method_total_text"]
+            else quantity_style
+            if column_index in quantity_columns
+            else text_style
             for column_index in range(1, column_count + 1)
         ]
 
@@ -1189,9 +1253,8 @@ class SophiaTinaModule:
             self._add_metrics(grand_total, result)
 
         rows: List[Dict[str, Any]] = []
-        detail_styles = self._formula_detail_style_ids(6, {5, 6})
-        total_styles = self._formula_total_style_ids(6, {5, 6}, style_ids)
-        displayed_year: Optional[int] = None
+        detail_styles = self._formula_detail_style_ids(6, {5, 6}, quantity_columns={4}, style_ids=style_ids)
+        total_styles = self._formula_total_style_ids(6, {5, 6}, style_ids, quantity_columns={4})
         for year, month in sorted(month_totals, key=self._year_month_sort_key):
             factories = sorted(
                 factory
@@ -1206,8 +1269,8 @@ class SophiaTinaModule:
                 ]
                 rows.append({
                     "values": [
-                        year if displayed_year != year and factory_index == 0 else None,
-                        datetime(2000, month, 1).strftime("%b") if factory_index == 0 else None,
+                        year,
+                        datetime(2000, month, 1).strftime("%b"),
                         factory,
                         metrics["quantity"],
                         metrics["factory_amount"],
@@ -1223,12 +1286,11 @@ class SophiaTinaModule:
                     ],
                     "style_ids": detail_styles,
                 })
-            displayed_year = year
             totals = month_totals[(year, month)]
             month_criteria = self._period_date_criteria(year, month)
             rows.append({
                 "values": [
-                    None,
+                    year,
                     f"{datetime(2000, month, 1).strftime('%b')} Total",
                     None,
                     totals["quantity"],
@@ -1289,8 +1351,8 @@ class SophiaTinaModule:
             self._add_metrics(grand_total, result)
 
         rows: List[Dict[str, Any]] = []
-        detail_styles = self._formula_detail_style_ids(5, {4, 5})
-        total_styles = self._formula_total_style_ids(5, {4, 5}, style_ids)
+        detail_styles = self._formula_detail_style_ids(5, {4, 5}, quantity_columns={3}, style_ids=style_ids)
+        total_styles = self._formula_total_style_ids(5, {4, 5}, style_ids, quantity_columns={3})
         for season in sorted(season_totals, key=self._season_sort_key):
             season_label = season or "(blank)"
             factories = sorted(factory for group_season, factory in groups if group_season == season)
@@ -1302,7 +1364,7 @@ class SophiaTinaModule:
                 ]
                 rows.append({
                     "values": [
-                        season_label if factory_index == 0 else None,
+                        season_label,
                         factory,
                         metrics["quantity"],
                         metrics["factory_amount"],
@@ -1379,8 +1441,8 @@ class SophiaTinaModule:
             self._add_metrics(grand_total, result)
 
         rows: List[Dict[str, Any]] = []
-        detail_styles = self._formula_detail_style_ids(6, {3, 4, 5, 6})
-        total_styles = self._formula_total_style_ids(6, {3, 4, 5, 6}, style_ids)
+        detail_styles = self._formula_detail_style_ids(6, {3, 4, 5, 6}, quantity_columns={2}, style_ids=style_ids)
+        total_styles = self._formula_total_style_ids(6, {3, 4, 5, 6}, style_ids, quantity_columns={2})
         for factory in sorted(factory_totals):
             metrics = factory_totals[factory]
             row_index = len(rows) + 2
@@ -1476,8 +1538,8 @@ class SophiaTinaModule:
                 grouped[self._clean_text(source_row[0])].append(source_row)
 
         rows: List[Dict[str, Any]] = []
-        detail_styles = self._formula_detail_style_ids(5, set())
-        total_styles = self._formula_total_style_ids(5, set(), style_ids)
+        detail_styles = self._formula_detail_style_ids(5, set(), quantity_columns={3, 4, 5}, style_ids=style_ids)
+        total_styles = self._formula_total_style_ids(5, set(), style_ids, quantity_columns={3, 4, 5})
         season_total_rows: List[int] = []
         for season in sorted(grouped, key=self._season_sort_key):
             season_label = season or "(blank)"
@@ -1494,7 +1556,7 @@ class SophiaTinaModule:
                 bulk_quantity = self._optional_float(source_row[4]) or 0.0
                 rows.append({
                     "values": [
-                        season_label if factory_index == 0 else None,
+                        season_label,
                         factory,
                         development_count,
                         bulk_count,
@@ -1635,6 +1697,7 @@ class SophiaTinaModule:
         self,
         results: List[Dict[str, Any]],
         years: List[int],
+        style_ids: Optional[Dict[str, int]] = None,
     ) -> Tuple[bytes, int]:
         monthly_metrics: Dict[Tuple[int, int], Dict[str, float]] = defaultdict(self._empty_metrics)
         yearly_metrics: Dict[int, Dict[str, float]] = defaultdict(self._empty_metrics)
@@ -1648,6 +1711,21 @@ class SophiaTinaModule:
             self._add_metrics(grand_total, result)
 
         headers = ["Years", "PODD", "Quantity (Y)", "Y2Y - Qty", "TMS Amount (USD)", "Y2Y - Amount"]
+        text_style = self._style_id(style_ids, "formula_text", self.COUNTRY_SUMMARY_TEXT_STYLE)
+        quantity_style = self._style_id(style_ids, "formula_quantity", text_style)
+        percent_style = self._style_id(style_ids, "formula_percent", self.COUNTRY_SUMMARY_PERCENT_STYLE)
+        currency_style = self._style_id(style_ids, "formula_currency", self.COUNTRY_SUMMARY_CURRENCY_STYLE)
+        total_styles = self._formula_total_style_ids(
+            6,
+            {5},
+            style_ids or {
+                "ship_method_total_text": self.COUNTRY_SUMMARY_TEXT_STYLE,
+                "ship_method_total_percent": self.COUNTRY_SUMMARY_PERCENT_STYLE,
+                "ship_method_total_currency": self.COUNTRY_SUMMARY_CURRENCY_STYLE,
+            },
+            {4, 6},
+            {3},
+        )
         sheet_rows = [
             self._row_xml(
                 1,
@@ -1675,29 +1753,29 @@ class SophiaTinaModule:
                     else None
                 )
                 cells = [
-                    self._cell_xml(row_index, 1, year if month_index == 0 else None, self.COUNTRY_SUMMARY_TEXT_STYLE),
-                    self._cell_xml(row_index, 2, datetime(2000, month, 1).strftime("%b"), self.COUNTRY_SUMMARY_TEXT_STYLE),
-                    self._cell_xml(row_index, 3, metrics["quantity"], self.COUNTRY_SUMMARY_TEXT_STYLE, formula=quantity_formula),
+                    self._cell_xml(row_index, 1, year, text_style),
+                    self._cell_xml(row_index, 2, datetime(2000, month, 1).strftime("%b"), text_style),
+                    self._cell_xml(row_index, 3, metrics["quantity"], quantity_style, formula=quantity_formula),
                     self._cell_xml(
                         row_index,
                         4,
                         quantity_y2y,
-                        self.COUNTRY_SUMMARY_PERCENT_STYLE,
+                        percent_style,
                         formula=f'IFERROR((C{row_index}-{previous_quantity_formula})/{previous_quantity_formula},"")',
                     ),
-                    self._cell_xml(row_index, 5, metrics["tms_amount"], self.COUNTRY_SUMMARY_CURRENCY_STYLE, formula=amount_formula),
+                    self._cell_xml(row_index, 5, metrics["tms_amount"], currency_style, formula=amount_formula),
                     self._cell_xml(
                         row_index,
                         6,
                         amount_y2y,
-                        self.COUNTRY_SUMMARY_PERCENT_STYLE,
+                        percent_style,
                         formula=f'IFERROR((E{row_index}-{previous_amount_formula})/{previous_amount_formula},"")',
                     ),
                 ]
                 if row_index == 2:
                     cells.extend([
                         self._cell_xml(row_index, 8, "Factory", 4),
-                        self._cell_xml(row_index, 9, "All", self.COUNTRY_SUMMARY_TEXT_STYLE),
+                        self._cell_xml(row_index, 9, "All", text_style),
                     ])
                 sheet_rows.append(self._row_xml(row_index, cells))
                 row_index += 1
@@ -1718,12 +1796,7 @@ class SophiaTinaModule:
                 if previous_metrics and previous_metrics["tms_amount"]
                 else None
             )
-            total_styles = self._formula_total_style_ids(6, {5}, {
-                "ship_method_total_text": self.COUNTRY_SUMMARY_TEXT_STYLE,
-                "ship_method_total_percent": self.COUNTRY_SUMMARY_PERCENT_STYLE,
-                "ship_method_total_currency": self.COUNTRY_SUMMARY_CURRENCY_STYLE,
-            }, {4, 6})
-            values = [f"{year} Total", None, metrics["quantity"], quantity_y2y, metrics["tms_amount"], amount_y2y]
+            values = [f"{year} Total", "Total", metrics["quantity"], quantity_y2y, metrics["tms_amount"], amount_y2y]
             formulas = [
                 None,
                 None,
@@ -1742,7 +1815,7 @@ class SophiaTinaModule:
             row_index += 1
 
         if years:
-            values = ["Grand Total", None, grand_total["quantity"], None, grand_total["tms_amount"], None]
+            values = ["Grand Total", "Total", grand_total["quantity"], None, grand_total["tms_amount"], None]
             formulas = [
                 None,
                 None,
@@ -1758,7 +1831,7 @@ class SophiaTinaModule:
                         row_index,
                         col_idx,
                         value,
-                        self.COUNTRY_SUMMARY_CURRENCY_STYLE if col_idx == 5 else self.COUNTRY_SUMMARY_TEXT_STYLE,
+                        total_styles[col_idx - 1],
                         formula=formulas[col_idx - 1],
                     )
                     for col_idx, value in enumerate(values, 1)
@@ -1771,10 +1844,11 @@ class SophiaTinaModule:
                 2,
                 [
                     self._cell_xml(2, 8, "Factory", 4),
-                    self._cell_xml(2, 9, "All", self.COUNTRY_SUMMARY_TEXT_STYLE),
+                    self._cell_xml(2, 9, "All", text_style),
                 ],
             ))
 
+        visible_table_end_row = row_index - 1
         helper_start_row = max(41, row_index + 2)
         helper_end_column = 9 + max(len(years) * 4, 1)
         helper_year_header_row = helper_start_row - 2
@@ -1796,7 +1870,7 @@ class SophiaTinaModule:
         sheet_rows.append(self._row_xml(helper_metric_header_row, metric_header_cells))
         for month in range(1, 13):
             helper_row = helper_start_row + month - 1
-            cells = [self._cell_xml(helper_row, 9, f"{month}\u6708", self.COUNTRY_SUMMARY_TEXT_STYLE)]
+            cells = [self._cell_xml(helper_row, 9, f"{month}\u6708", text_style)]
             for year_index, year in enumerate(years):
                 base_column = 10 + year_index * 4
                 metrics = monthly_metrics.get((year, month), self._empty_metrics())
@@ -1830,10 +1904,10 @@ class SophiaTinaModule:
                         f"{previous_amount_column}{helper_row},NA())"
                     )
                 cells.extend([
-                    self._cell_xml(helper_row, base_column, metrics["quantity"], self.COUNTRY_SUMMARY_TEXT_STYLE, formula=quantity_formula),
-                    self._cell_xml(helper_row, base_column + 1, quantity_y2y, self.COUNTRY_SUMMARY_PERCENT_STYLE, formula=quantity_y2y_formula),
-                    self._cell_xml(helper_row, base_column + 2, metrics["tms_amount"], self.COUNTRY_SUMMARY_CURRENCY_STYLE, formula=amount_formula),
-                    self._cell_xml(helper_row, base_column + 3, amount_y2y, self.COUNTRY_SUMMARY_PERCENT_STYLE, formula=amount_y2y_formula),
+                    self._cell_xml(helper_row, base_column, metrics["quantity"], quantity_style, formula=quantity_formula),
+                    self._cell_xml(helper_row, base_column + 1, quantity_y2y, percent_style, formula=quantity_y2y_formula),
+                    self._cell_xml(helper_row, base_column + 2, metrics["tms_amount"], currency_style, formula=amount_formula),
+                    self._cell_xml(helper_row, base_column + 3, amount_y2y, percent_style, formula=amount_y2y_formula),
                 ])
             sheet_rows.append(self._row_xml(helper_row, cells))
 
@@ -1850,17 +1924,23 @@ class SophiaTinaModule:
             if helper_end_column >= 10
             else ""
         )
+        conditional_formatting_xml = self._y2y_conditional_formatting_xml(visible_table_end_row, style_ids)
         return (
             self._worksheet_xml(
                 dimension,
                 "".join(sheet_rows),
-                '<cols><col min="1" max="2" width="14" customWidth="1"/>'
-                '<col min="3" max="6" width="20" customWidth="1"/>'
+                '<cols><col min="1" max="1" width="14" customWidth="1"/>'
+                '<col min="2" max="2" width="14" customWidth="1"/>'
+                '<col min="3" max="3" width="20" customWidth="1"/>'
+                '<col min="4" max="4" width="20" customWidth="1"/>'
+                '<col min="5" max="5" width="20" customWidth="1"/>'
+                '<col min="6" max="6" width="20" customWidth="1"/>'
                 '<col min="8" max="8" width="14" customWidth="1"/>'
                 '<col min="9" max="9" width="14" customWidth="1"/>'
                 f'{helper_metric_columns}</cols>',
                 freeze_panes=True,
                 auto_filter_ref=dimension,
+                conditional_formatting_xml=conditional_formatting_xml,
                 data_validations_xml=data_validations_xml,
                 drawing_rel_id="rId4",
             ),
@@ -1884,6 +1964,26 @@ class SophiaTinaModule:
             [*criteria, ("Factory", "$I$2")],
         )
         return f'IF($I$2="All",{all_factories},{selected_factory})'
+
+    def _y2y_conditional_formatting_xml(
+        self,
+        visible_table_end_row: int,
+        style_ids: Optional[Dict[str, int]],
+    ) -> str:
+        if visible_table_end_row < 2:
+            return ""
+
+        positive_dxf_id = self._style_id(style_ids, "y2y_positive_dxf", 0)
+        negative_dxf_id = self._style_id(style_ids, "y2y_negative_dxf", 0)
+        sqref = f"D2:D{visible_table_end_row} F2:F{visible_table_end_row}"
+        return (
+            f'<conditionalFormatting sqref="{sqref}">'
+            f'<cfRule type="cellIs" priority="1" operator="greaterThan" dxfId="{positive_dxf_id}">'
+            '<formula>0</formula></cfRule>'
+            f'<cfRule type="cellIs" priority="2" operator="lessThan" dxfId="{negative_dxf_id}">'
+            '<formula>0</formula></cfRule>'
+            '</conditionalFormatting>'
+        )
 
     def _country_analysis_source_rows(self, results: List[Dict[str, Any]]) -> List[List[Any]]:
         season_totals: Dict[Tuple[str, str], Dict[str, float]] = defaultdict(self._empty_metrics)
@@ -1940,7 +2040,7 @@ class SophiaTinaModule:
         return rows
 
     def _ship_method_source_rows(self, results: List[Dict[str, Any]]) -> List[List[Any]]:
-        metrics: Dict[Tuple[str, int, int, str], Dict[str, float]] = defaultdict(self._empty_metrics)
+        metrics: Dict[Tuple[str, int, int, str, str], Dict[str, float]] = defaultdict(self._empty_metrics)
         monthly_totals: Dict[Tuple[str, int, int], Dict[str, float]] = defaultdict(self._empty_metrics)
 
         for row in results:
@@ -1949,13 +2049,14 @@ class SophiaTinaModule:
                 continue
             factory = self._clean_text(row.get("Factory"))
             shipment_method = self._clean_text(row.get("Shipment Method"))
-            key = (factory, podd.year, podd.month, shipment_method)
+            freight_pay_method = self._clean_text(row.get("Freight Pay Method"))
+            key = (factory, podd.year, podd.month, shipment_method, freight_pay_method)
             total_key = (factory, podd.year, podd.month)
             self._add_metrics(metrics[key], row)
             self._add_metrics(monthly_totals[total_key], row)
 
         rows: List[List[Any]] = []
-        for (factory, year, month, shipment_method), values in sorted(
+        for (factory, year, month, shipment_method, freight_pay_method), values in sorted(
             metrics.items(),
             key=lambda item: self._ship_method_sort_key(item[0]),
         ):
@@ -1967,6 +2068,7 @@ class SophiaTinaModule:
                 year,
                 datetime(2000, month, 1).strftime("%b"),
                 shipment_method,
+                freight_pay_method,
                 values["quantity"],
                 values["quantity"] / quantity_total if quantity_total else 0,
                 values["tms_amount"],
@@ -1984,6 +2086,7 @@ class SophiaTinaModule:
             "Years",
             "PODD",
             "Shipment Method",
+            "Freight Pay Method",
             "Quantity (Y)",
             "Quantity (%)",
             "TMS Amount (USD)",
@@ -2013,14 +2116,14 @@ class SophiaTinaModule:
             sheet_rows.append(self._row_xml(row_idx, cells))
 
         end_row = max(len(summary_rows) + 1, 1)
-        dimension = f"A1:H{end_row}"
+        dimension = f"A1:I{end_row}"
         return self._worksheet_xml(
             dimension,
             "".join(sheet_rows),
             '<cols><col min="1" max="1" width="18" customWidth="1"/>'
             '<col min="2" max="2" width="12" customWidth="1"/>'
-            '<col min="3" max="4" width="18" customWidth="1"/>'
-            '<col min="5" max="8" width="18" customWidth="1"/></cols>',
+            '<col min="3" max="5" width="18" customWidth="1"/>'
+            '<col min="6" max="9" width="18" customWidth="1"/></cols>',
             freeze_panes=True,
             auto_filter_ref=dimension,
         )
@@ -2030,7 +2133,7 @@ class SophiaTinaModule:
         results: List[Dict[str, Any]],
         style_ids: Optional[Dict[str, int]] = None,
     ) -> List[Dict[str, Any]]:
-        detail_metrics: Dict[Tuple[str, int, int, str], Dict[str, float]] = defaultdict(self._empty_metrics)
+        detail_metrics: Dict[Tuple[str, int, int, str, str], Dict[str, float]] = defaultdict(self._empty_metrics)
         monthly_totals: Dict[Tuple[str, int, int], Dict[str, float]] = defaultdict(self._empty_metrics)
         yearly_totals: Dict[Tuple[str, int], Dict[str, float]] = defaultdict(self._empty_metrics)
         factory_totals: Dict[str, Dict[str, float]] = defaultdict(self._empty_metrics)
@@ -2041,7 +2144,8 @@ class SophiaTinaModule:
                 continue
             factory = self._clean_text(row.get("Factory"))
             shipment_method = self._clean_text(row.get("Shipment Method"))
-            detail_key = (factory, podd.year, podd.month, shipment_method)
+            freight_pay_method = self._clean_text(row.get("Freight Pay Method"))
+            detail_key = (factory, podd.year, podd.month, shipment_method, freight_pay_method)
             month_key = (factory, podd.year, podd.month)
             year_key = (factory, podd.year)
             self._add_metrics(detail_metrics[detail_key], row)
@@ -2053,7 +2157,7 @@ class SophiaTinaModule:
         previous_month_key: Optional[Tuple[str, int, int]] = None
         previous_year_key: Optional[Tuple[str, int]] = None
         previous_factory: Optional[str] = None
-        for factory, year, month, shipment_method in sorted(
+        for factory, year, month, shipment_method, freight_pay_method in sorted(
             detail_metrics,
             key=self._ship_method_analysis_sort_key,
         ):
@@ -2109,16 +2213,18 @@ class SophiaTinaModule:
                     style_ids,
                 ))
             detail_row_index = len(rows) + 2
-            metrics = detail_metrics[(factory, year, month, shipment_method)]
+            metrics = detail_metrics[(factory, year, month, shipment_method, freight_pay_method)]
             month_total = monthly_totals[month_key]
             rows.append(self._ship_method_detail_row(
                 factory,
                 year,
                 month,
                 shipment_method,
+                freight_pay_method,
                 metrics,
                 month_total,
                 detail_row_index,
+                style_ids,
             ))
             previous_month_key = month_key
             previous_year_key = year_key
@@ -2154,9 +2260,11 @@ class SophiaTinaModule:
         year: int,
         month: int,
         shipment_method: str,
+        freight_pay_method: str,
         metrics: Dict[str, float],
         month_total: Dict[str, float],
         row_index: int,
+        style_ids: Optional[Dict[str, int]] = None,
     ) -> Dict[str, Any]:
         quantity = metrics["quantity"]
         tms_amount = metrics["tms_amount"]
@@ -2166,6 +2274,7 @@ class SophiaTinaModule:
                 year,
                 datetime(2000, month, 1).strftime("%b"),
                 shipment_method,
+                freight_pay_method,
                 quantity,
                 quantity / month_total["quantity"] if month_total["quantity"] else 0,
                 tms_amount,
@@ -2176,12 +2285,13 @@ class SophiaTinaModule:
                 None,
                 None,
                 None,
-                self._ship_method_month_sumifs_formula("M", row_index, include_method=True),
-                self._ship_method_month_percentage_formula("M", "E", row_index),
-                self._ship_method_month_sumifs_formula("Q", row_index, include_method=True),
-                self._ship_method_month_percentage_formula("Q", "G", row_index),
+                None,
+                self._ship_method_month_sumifs_formula("N", row_index, include_method=True),
+                self._ship_method_month_percentage_formula("N", "F", row_index),
+                self._ship_method_month_sumifs_formula("R", row_index, include_method=True),
+                self._ship_method_month_percentage_formula("R", "H", row_index),
             ],
-            "style_ids": self._ship_method_style_ids(),
+            "style_ids": self._ship_method_style_ids(style_ids),
         }
 
     def _ship_method_total_row(
@@ -2203,6 +2313,7 @@ class SophiaTinaModule:
                 year,
                 f"{datetime(2000, month, 1).strftime('%b')} Total",
                 None,
+                None,
                 quantity,
                 quantity / year_total["quantity"] if year_total["quantity"] else 0,
                 tms_amount,
@@ -2213,10 +2324,11 @@ class SophiaTinaModule:
                 None,
                 None,
                 None,
-                self._ship_method_month_sumifs_formula("M", row_index, include_method=False),
-                self._ship_method_year_percentage_formula("M", "E", row_index),
-                self._ship_method_month_sumifs_formula("Q", row_index, include_method=False),
-                self._ship_method_year_percentage_formula("Q", "G", row_index),
+                None,
+                self._ship_method_month_sumifs_formula("N", row_index, include_method=False),
+                self._ship_method_year_percentage_formula("N", "F", row_index),
+                self._ship_method_month_sumifs_formula("R", row_index, include_method=False),
+                self._ship_method_year_percentage_formula("R", "H", row_index),
             ],
             "style_ids": self._ship_method_total_style_ids(style_ids),
         }
@@ -2237,6 +2349,7 @@ class SophiaTinaModule:
                 f"{year} Total",
                 None,
                 None,
+                None,
                 quantity,
                 1 if quantity else 0,
                 tms_amount,
@@ -2247,10 +2360,11 @@ class SophiaTinaModule:
                 None,
                 None,
                 None,
-                self._ship_method_year_sumifs_formula("M", row_index, year),
-                self._ship_method_year_percentage_formula("M", "E", row_index, year),
-                self._ship_method_year_sumifs_formula("Q", row_index, year),
-                self._ship_method_year_percentage_formula("Q", "G", row_index, year),
+                None,
+                self._ship_method_year_sumifs_formula("N", row_index, year),
+                self._ship_method_year_percentage_formula("N", "F", row_index, year),
+                self._ship_method_year_sumifs_formula("R", row_index, year),
+                self._ship_method_year_percentage_formula("R", "H", row_index, year),
             ],
             "style_ids": self._ship_method_total_style_ids(style_ids),
         }
@@ -2270,6 +2384,7 @@ class SophiaTinaModule:
                 None,
                 None,
                 None,
+                None,
                 quantity,
                 1 if quantity else 0,
                 tms_amount,
@@ -2280,38 +2395,61 @@ class SophiaTinaModule:
                 None,
                 None,
                 None,
-                self._ship_method_factory_sumifs_formula("M", row_index),
-                self._ship_method_factory_percentage_formula("M", "E", row_index),
-                self._ship_method_factory_sumifs_formula("Q", row_index),
-                self._ship_method_factory_percentage_formula("Q", "G", row_index),
+                None,
+                self._ship_method_factory_sumifs_formula("N", row_index),
+                self._ship_method_factory_percentage_formula("N", "F", row_index),
+                self._ship_method_factory_sumifs_formula("R", row_index),
+                self._ship_method_factory_percentage_formula("R", "H", row_index),
             ],
             "style_ids": self._ship_method_total_style_ids(style_ids),
         }
 
-    def _ship_method_style_ids(self) -> List[int]:
+    def _ship_method_style_ids(self, style_ids: Optional[Dict[str, int]] = None) -> List[int]:
+        text_style = self._style_id(style_ids, "formula_text", self.COUNTRY_SUMMARY_TEXT_STYLE)
+        quantity_style = self._style_id(style_ids, "formula_quantity", text_style)
+        percent_style = self._style_id(style_ids, "formula_percent", self.COUNTRY_SUMMARY_PERCENT_STYLE)
+        currency_style = self._style_id(style_ids, "formula_currency", self.COUNTRY_SUMMARY_CURRENCY_STYLE)
         return [
-            self.COUNTRY_SUMMARY_TEXT_STYLE,
-            self.COUNTRY_SUMMARY_TEXT_STYLE,
-            self.COUNTRY_SUMMARY_TEXT_STYLE,
-            self.COUNTRY_SUMMARY_TEXT_STYLE,
-            self.COUNTRY_SUMMARY_TEXT_STYLE,
-            self.COUNTRY_SUMMARY_PERCENT_STYLE,
-            self.COUNTRY_SUMMARY_CURRENCY_STYLE,
-            self.COUNTRY_SUMMARY_PERCENT_STYLE,
+            text_style,
+            text_style,
+            text_style,
+            text_style,
+            text_style,
+            quantity_style,
+            percent_style,
+            currency_style,
+            percent_style,
         ]
 
     def _ship_method_total_style_ids(self, style_ids: Optional[Dict[str, int]]) -> List[int]:
         if not style_ids:
             return self._ship_method_style_ids()
+        text_style = self._style_id(
+            style_ids,
+            "formula_total_text",
+            self._style_id(style_ids, "ship_method_total_text", self.COUNTRY_SUMMARY_TEXT_STYLE),
+        )
+        quantity_style = self._style_id(style_ids, "formula_total_quantity", text_style)
+        percent_style = self._style_id(
+            style_ids,
+            "formula_total_percent",
+            self._style_id(style_ids, "ship_method_total_percent", self.COUNTRY_SUMMARY_PERCENT_STYLE),
+        )
+        currency_style = self._style_id(
+            style_ids,
+            "formula_total_currency",
+            self._style_id(style_ids, "ship_method_total_currency", self.COUNTRY_SUMMARY_CURRENCY_STYLE),
+        )
         return [
-            style_ids["ship_method_total_text"],
-            style_ids["ship_method_total_text"],
-            style_ids["ship_method_total_text"],
-            style_ids["ship_method_total_text"],
-            style_ids["ship_method_total_text"],
-            style_ids["ship_method_total_percent"],
-            style_ids["ship_method_total_currency"],
-            style_ids["ship_method_total_percent"],
+            text_style,
+            text_style,
+            text_style,
+            text_style,
+            text_style,
+            quantity_style,
+            percent_style,
+            currency_style,
+            percent_style,
         ]
 
     @staticmethod
@@ -2332,8 +2470,9 @@ class SophiaTinaModule:
             ]
             if include_method:
                 legacy_criteria.append(f"Result!$K:$K,$D{row_index}")
+                legacy_criteria.append(f"Result!$L:$L,$E{row_index}")
             return f"SUMIFS(Result!${metric_column}:${metric_column},{','.join(legacy_criteria)})"
-        metric_header = "Quantity" if metric_column == "M" else "TMS Amount(USD)"
+        metric_header = self._ship_method_metric_header(metric_column)
         criteria: List[Tuple[str, str]] = [
             ("Factory", f"$A{row_index}"),
             ("PODD", f'">="&{month_start}'),
@@ -2341,6 +2480,7 @@ class SophiaTinaModule:
         ]
         if include_method:
             criteria.append(("Shipment Method", f"$D{row_index}"))
+            criteria.append(("Freight Pay Method", f"$E{row_index}"))
         return self._table_sumifs_formula(metric_header, criteria)
 
     def _ship_method_year_sumifs_formula(self, metric_column: str, row_index: int, year: Optional[int] = None) -> str:
@@ -2352,7 +2492,7 @@ class SophiaTinaModule:
                 f'Result!$H:$H,">="&{start_date},'
                 f'Result!$H:$H,"<"&{end_date})'
             )
-        metric_header = "Quantity" if metric_column == "M" else "TMS Amount(USD)"
+        metric_header = self._ship_method_metric_header(metric_column)
         return self._table_sumifs_formula(
             metric_header,
             [
@@ -2384,7 +2524,7 @@ class SophiaTinaModule:
         factory_criteria = self._ship_method_factory_criteria_formula(row_index)
         if self.preserve_native_pivots:
             return f"SUMIFS(Result!${metric_column}:${metric_column},Result!$C:$C,{factory_criteria})"
-        metric_header = "Quantity" if metric_column == "M" else "TMS Amount(USD)"
+        metric_header = self._ship_method_metric_header(metric_column)
         return self._table_sumifs_formula(
             metric_header,
             [("Factory", factory_criteria)],
@@ -2398,6 +2538,10 @@ class SophiaTinaModule:
     ) -> str:
         denominator = self._ship_method_factory_sumifs_formula(metric_column, row_index)
         return f"IFERROR({value_column}{row_index}/{denominator},0)"
+
+    @staticmethod
+    def _ship_method_metric_header(metric_column: str) -> str:
+        return "Quantity" if metric_column in {"M", "N"} else "TMS Amount(USD)"
 
 
     def _s2s_development_source_rows(
@@ -2470,20 +2614,18 @@ class SophiaTinaModule:
             season_development_count = 0
             season_bulk_count = 0
             season_bulk_quantity = 0.0
-            first_factory_for_season = True
             for row in sorted(grouped[season], key=lambda item: self._clean_text(item[1])):
                 factory = self._clean_text(row[1])
                 development_count = int(self._optional_float(row[2]) or 0)
                 bulk_count = int(self._optional_float(row[3]) or 0)
                 bulk_quantity = self._optional_float(row[4]) or 0.0
                 display_rows.append([
-                    season_label if first_factory_for_season else "",
+                    season_label,
                     factory,
                     development_count,
                     bulk_count,
                     bulk_quantity,
                 ])
-                first_factory_for_season = False
                 season_development_count += development_count
                 season_bulk_count += bulk_count
                 season_bulk_quantity += bulk_quantity
@@ -2515,6 +2657,7 @@ class SophiaTinaModule:
         results: List[Dict[str, Any]],
         start_row: int,
         period_kind: str,
+        style_ids: Optional[Dict[str, int]] = None,
     ) -> bytes:
         root = ElementTree.fromstring(xml_bytes)
         sheet_data = root.find(f"{{{self.OOXML_MAIN_NS}}}sheetData")
@@ -2527,13 +2670,13 @@ class SophiaTinaModule:
         summary_rows = self._country_summary_block_rows(results, period_kind, start_row)
         for offset, (row_kind, values, formulas) in enumerate(summary_rows):
             row_index = start_row + offset
-            style_ids = self._country_summary_style_ids(row_kind)
+            row_style_ids = self._country_summary_style_ids(row_kind, style_ids)
             cells = [
                 self._cell_xml(
                     row_index,
                     column_index,
                     value,
-                    style_ids[column_index - 1],
+                    row_style_ids[column_index - 1],
                     formula=formulas[column_index - 1],
                 )
                 for column_index, value in enumerate(values, 1)
@@ -2555,6 +2698,7 @@ class SophiaTinaModule:
 
         if dimension_ref is not None:
             self._apply_existing_worksheet_format(root, dimension_ref)
+            self._set_country_summary_column_widths(root)
 
         return self._serialize_spreadsheet_xml(root)
 
@@ -2905,14 +3049,34 @@ class SophiaTinaModule:
         return (year, month, cls._clean_text(factory))
 
     @classmethod
-    def _ship_method_sort_key(cls, key: Tuple[str, int, int, str]) -> Tuple[int, int, str, str]:
-        factory, year, month, shipment_method = key
-        return (year, month, cls._clean_text(factory), cls._clean_text(shipment_method))
+    def _ship_method_sort_key(cls, key: Tuple[Any, ...]) -> Tuple[int, int, str, str, str]:
+        factory, year, month, shipment_method, freight_pay_method = cls._unpack_ship_method_key(key)
+        return (
+            year,
+            month,
+            cls._clean_text(factory),
+            cls._clean_text(shipment_method),
+            cls._clean_text(freight_pay_method),
+        )
 
     @classmethod
-    def _ship_method_analysis_sort_key(cls, key: Tuple[str, int, int, str]) -> Tuple[str, int, int, str]:
-        factory, year, month, shipment_method = key
-        return (cls._clean_text(factory), year, month, cls._clean_text(shipment_method))
+    def _ship_method_analysis_sort_key(cls, key: Tuple[Any, ...]) -> Tuple[str, int, int, str, str]:
+        factory, year, month, shipment_method, freight_pay_method = cls._unpack_ship_method_key(key)
+        return (
+            cls._clean_text(factory),
+            year,
+            month,
+            cls._clean_text(shipment_method),
+            cls._clean_text(freight_pay_method),
+        )
+
+    @staticmethod
+    def _unpack_ship_method_key(key: Tuple[Any, ...]) -> Tuple[str, int, int, str, str]:
+        if len(key) == 4:
+            factory, year, month, shipment_method = key
+            return factory, year, month, shipment_method, ""
+        factory, year, month, shipment_method, freight_pay_method = key
+        return factory, year, month, shipment_method, freight_pay_method
 
     def _country_summary_tms_amount(self, row: Dict[str, Any]) -> float:
         tms_amount = self._optional_float(row.get("_tms_amount_value"))
@@ -2920,37 +3084,55 @@ class SophiaTinaModule:
             tms_amount = self._optional_float(row.get("TMS Amount(USD)"))
         return tms_amount or 0.0
 
-    def _country_summary_style_ids(self, row_kind: str) -> List[Optional[int]]:
+    def _country_summary_style_ids(
+        self,
+        row_kind: str,
+        style_ids: Optional[Dict[str, int]] = None,
+    ) -> List[Optional[int]]:
         if row_kind == "spacer":
             return [None] * 6
         if row_kind == "header":
             return [self.COUNTRY_SUMMARY_HEADER_STYLE] * 6
+        light_text = self._style_id(style_ids, "country_light_text", self.COUNTRY_SUMMARY_TEXT_STYLE)
+        light_quantity = self._style_id(style_ids, "country_light_quantity", light_text)
+        light_currency = self._style_id(style_ids, "country_light_currency", self.COUNTRY_SUMMARY_CURRENCY_STYLE)
+        gray_text = self._style_id(style_ids, "country_gray_text", self.COUNTRY_SUMMARY_TEXT_STYLE)
+        gray_percent = self._style_id(style_ids, "country_gray_percent", self.COUNTRY_SUMMARY_PERCENT_STYLE)
+        if row_kind == "qty":
+            return [
+                light_text,
+                light_text,
+                light_quantity,
+                light_quantity,
+                light_quantity,
+                light_quantity,
+            ]
         if row_kind == "qty_pct":
             return [
-                self.COUNTRY_SUMMARY_TEXT_STYLE,
-                self.COUNTRY_SUMMARY_TEXT_STYLE,
-                self.COUNTRY_SUMMARY_PERCENT_STYLE,
-                self.COUNTRY_SUMMARY_PERCENT_STYLE,
-                self.COUNTRY_SUMMARY_PERCENT_STYLE,
-                self.COUNTRY_SUMMARY_PERCENT_STYLE,
+                gray_text,
+                gray_text,
+                gray_percent,
+                gray_percent,
+                gray_percent,
+                gray_percent,
             ]
         if row_kind == "value":
             return [
-                self.COUNTRY_SUMMARY_TEXT_STYLE,
-                self.COUNTRY_SUMMARY_TEXT_STYLE,
-                self.COUNTRY_SUMMARY_CURRENCY_STYLE,
-                self.COUNTRY_SUMMARY_CURRENCY_STYLE,
-                self.COUNTRY_SUMMARY_CURRENCY_STYLE,
-                self.COUNTRY_SUMMARY_CURRENCY_STYLE,
+                light_text,
+                light_text,
+                light_currency,
+                light_currency,
+                light_currency,
+                light_currency,
             ]
         if row_kind == "value_pct":
             return [
-                self.COUNTRY_SUMMARY_TEXT_STYLE,
-                self.COUNTRY_SUMMARY_TEXT_STYLE,
-                self.COUNTRY_SUMMARY_PERCENT_STYLE,
-                self.COUNTRY_SUMMARY_PERCENT_STYLE,
-                self.COUNTRY_SUMMARY_PERCENT_STYLE,
-                self.COUNTRY_SUMMARY_TEXT_STYLE,
+                gray_text,
+                gray_text,
+                gray_percent,
+                gray_percent,
+                gray_percent,
+                gray_text,
             ]
         return [self.COUNTRY_SUMMARY_TEXT_STYLE] * 6
 
@@ -2978,6 +3160,7 @@ class SophiaTinaModule:
         freeze_panes: bool = False,
         table_rel_id: Optional[str] = None,
         auto_filter_ref: Optional[str] = None,
+        conditional_formatting_xml: str = "",
         data_validations_xml: str = "",
         drawing_rel_id: Optional[str] = None,
     ) -> bytes:
@@ -3008,6 +3191,7 @@ class SophiaTinaModule:
             f'{columns_xml}'
             f'<sheetData>{sheet_data}</sheetData>'
             f'{auto_filter}'
+            f'{conditional_formatting_xml}'
             f'{data_validations_xml}'
             '<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>'
             f'{drawing}'
@@ -3094,6 +3278,26 @@ class SophiaTinaModule:
         else:
             auto_filter.set("ref", auto_filter_ref)
 
+    def _set_country_summary_column_widths(self, root: ElementTree.Element) -> None:
+        columns = root.find(f"{{{self.OOXML_MAIN_NS}}}cols")
+        if columns is None:
+            columns = ElementTree.Element(f"{{{self.OOXML_MAIN_NS}}}cols")
+            sheet_data = root.find(f"{{{self.OOXML_MAIN_NS}}}sheetData")
+            insert_at = list(root).index(sheet_data) if sheet_data is not None else len(list(root))
+            root.insert(insert_at, columns)
+        for column in list(columns):
+            columns.remove(column)
+        for column_index, width in [(1, "18"), (2, "18"), (3, "20"), (4, "20"), (5, "20"), (6, "20")]:
+            columns.append(ElementTree.Element(
+                f"{{{self.OOXML_MAIN_NS}}}col",
+                {
+                    "min": str(column_index),
+                    "max": str(column_index),
+                    "width": width,
+                    "customWidth": "1",
+                },
+            ))
+
     def _date_cell_xml(self, row_idx: int, col_idx: int, value: Any, style_id: int) -> str:
         parsed = self._to_datetime(value)
         if parsed is None:
@@ -3140,10 +3344,16 @@ class SophiaTinaModule:
         return format(float(value), ".15g")
 
     @staticmethod
+    def _style_id(style_ids: Optional[Dict[str, int]], key: str, fallback: int) -> int:
+        if not style_ids:
+            return fallback
+        return style_ids.get(key, fallback)
+
+    @staticmethod
     def _result_header_style(col_idx: int) -> int:
         if col_idx == 1:
             return 32
-        if col_idx == 17:
+        if col_idx == 18:
             return 34
         return 33
 
@@ -3153,9 +3363,9 @@ class SophiaTinaModule:
             return 35
         if col_idx in {7, 8}:
             return 37
-        if col_idx in {14, 15, 16}:
+        if col_idx in {15, 16, 17}:
             return 39
-        if col_idx == 17:
+        if col_idx == 18:
             return 40
         return 36
 
@@ -3164,38 +3374,117 @@ class SophiaTinaModule:
         fills = root.find(f"{{{self.OOXML_MAIN_NS}}}fills")
         cell_xfs = root.find(f"{{{self.OOXML_MAIN_NS}}}cellXfs")
         if fills is None or cell_xfs is None:
-            return xml_bytes, {"factory_price_conflict": self._result_data_style(14)}
+            return xml_bytes, {
+                "factory_price_conflict": self._result_data_style(15),
+                "y2y_positive_dxf": 0,
+                "y2y_negative_dxf": 0,
+            }
 
         conflict_fill_id = self._find_or_append_solid_fill(fills, "FFFFF2CC")
-        normal_price_style = cell_xfs[self._result_data_style(14)]
+        normal_price_style = cell_xfs[self._result_data_style(15)]
         conflict_style_id = self._find_or_append_style_with_fill(
             cell_xfs,
             normal_price_style,
             conflict_fill_id,
         )
+        formula_text_style_id = self._find_or_append_centered_style(
+            cell_xfs,
+            cell_xfs[self.COUNTRY_SUMMARY_TEXT_STYLE],
+        )
+        formula_quantity_style_id = self._find_or_append_centered_style(
+            cell_xfs,
+            cell_xfs[self.COUNTRY_SUMMARY_TEXT_STYLE],
+            num_fmt_id="3",
+        )
+        formula_percent_style_id = self._find_or_append_centered_style(
+            cell_xfs,
+            cell_xfs[self.COUNTRY_SUMMARY_PERCENT_STYLE],
+        )
+        formula_currency_style_id = self._find_or_append_centered_style(
+            cell_xfs,
+            cell_xfs[self.COUNTRY_SUMMARY_CURRENCY_STYLE],
+        )
+        country_light_fill_id = self._find_or_append_solid_fill(fills, self.COUNTRY_SUMMARY_LIGHT_FILL_RGB)
+        country_gray_fill_id = self._find_or_append_solid_fill(fills, self.COUNTRY_SUMMARY_GRAY_FILL_RGB)
+        country_light_text_style_id = self._find_or_append_style_with_fill(
+            cell_xfs,
+            cell_xfs[formula_text_style_id],
+            country_light_fill_id,
+        )
+        country_light_quantity_style_id = self._find_or_append_style_with_fill(
+            cell_xfs,
+            cell_xfs[formula_quantity_style_id],
+            country_light_fill_id,
+        )
+        country_light_currency_style_id = self._find_or_append_style_with_fill(
+            cell_xfs,
+            cell_xfs[formula_currency_style_id],
+            country_light_fill_id,
+        )
+        country_gray_text_style_id = self._find_or_append_style_with_fill(
+            cell_xfs,
+            cell_xfs[formula_text_style_id],
+            country_gray_fill_id,
+        )
+        country_gray_percent_style_id = self._find_or_append_style_with_fill(
+            cell_xfs,
+            cell_xfs[formula_percent_style_id],
+            country_gray_fill_id,
+        )
         ship_total_fill_id = self._find_or_append_solid_fill(fills, self.SHIP_METHOD_TOTAL_FILL_RGB)
         ship_total_text_style_id = self._find_or_append_style_with_fill(
             cell_xfs,
-            cell_xfs[self.COUNTRY_SUMMARY_TEXT_STYLE],
+            cell_xfs[formula_text_style_id],
+            ship_total_fill_id,
+        )
+        ship_total_quantity_style_id = self._find_or_append_style_with_fill(
+            cell_xfs,
+            cell_xfs[formula_quantity_style_id],
             ship_total_fill_id,
         )
         ship_total_percent_style_id = self._find_or_append_style_with_fill(
             cell_xfs,
-            cell_xfs[self.COUNTRY_SUMMARY_PERCENT_STYLE],
+            cell_xfs[formula_percent_style_id],
             ship_total_fill_id,
         )
         ship_total_currency_style_id = self._find_or_append_style_with_fill(
             cell_xfs,
-            cell_xfs[self.COUNTRY_SUMMARY_CURRENCY_STYLE],
+            cell_xfs[formula_currency_style_id],
             ship_total_fill_id,
+        )
+        y2y_positive_dxf_id = self._find_or_append_conditional_format_dxf(
+            root,
+            fill_rgb="FFC6EFCE",
+            font_rgb="FF006100",
+        )
+        y2y_negative_dxf_id = self._find_or_append_conditional_format_dxf(
+            root,
+            fill_rgb="FFFFC7CE",
+            font_rgb="FF9C0006",
         )
         fills.set("count", str(len(list(fills))))
         cell_xfs.set("count", str(len(list(cell_xfs))))
         return self._serialize_spreadsheet_xml(root), {
             "factory_price_conflict": conflict_style_id,
+            "formula_text": formula_text_style_id,
+            "formula_quantity": formula_quantity_style_id,
+            "formula_percent": formula_percent_style_id,
+            "formula_currency": formula_currency_style_id,
+            "formula_total_text": ship_total_text_style_id,
+            "formula_total_quantity": ship_total_quantity_style_id,
+            "formula_total_percent": ship_total_percent_style_id,
+            "formula_total_currency": ship_total_currency_style_id,
+            "country_light_text": country_light_text_style_id,
+            "country_light_quantity": country_light_quantity_style_id,
+            "country_light_currency": country_light_currency_style_id,
+            "country_gray_text": country_gray_text_style_id,
+            "country_gray_percent": country_gray_percent_style_id,
             "ship_method_total_text": ship_total_text_style_id,
+            "ship_method_total_quantity": ship_total_quantity_style_id,
             "ship_method_total_percent": ship_total_percent_style_id,
             "ship_method_total_currency": ship_total_currency_style_id,
+            "y2y_positive_dxf": y2y_positive_dxf_id,
+            "y2y_negative_dxf": y2y_negative_dxf_id,
         }
 
     def _find_or_append_solid_fill(self, fills: ElementTree.Element, rgb: str) -> int:
@@ -3211,6 +3500,38 @@ class SophiaTinaModule:
         fills.append(fill)
         return len(list(fills)) - 1
 
+    def _find_or_append_conditional_format_dxf(
+        self,
+        root: ElementTree.Element,
+        fill_rgb: str,
+        font_rgb: str,
+    ) -> int:
+        dxfs = root.find(f"{{{self.OOXML_MAIN_NS}}}dxfs")
+        if dxfs is None:
+            dxfs = ElementTree.Element(f"{{{self.OOXML_MAIN_NS}}}dxfs", {"count": "0"})
+            table_styles = root.find(f"{{{self.OOXML_MAIN_NS}}}tableStyles")
+            if table_styles is not None:
+                root.insert(list(root).index(table_styles), dxfs)
+            else:
+                root.append(dxfs)
+
+        dxf = ElementTree.Element(f"{{{self.OOXML_MAIN_NS}}}dxf")
+        font = ElementTree.SubElement(dxf, f"{{{self.OOXML_MAIN_NS}}}font")
+        ElementTree.SubElement(font, f"{{{self.OOXML_MAIN_NS}}}color", {"rgb": font_rgb})
+        fill = ElementTree.SubElement(dxf, f"{{{self.OOXML_MAIN_NS}}}fill")
+        pattern = ElementTree.SubElement(fill, f"{{{self.OOXML_MAIN_NS}}}patternFill", {"patternType": "solid"})
+        ElementTree.SubElement(pattern, f"{{{self.OOXML_MAIN_NS}}}fgColor", {"rgb": fill_rgb})
+        ElementTree.SubElement(pattern, f"{{{self.OOXML_MAIN_NS}}}bgColor", {"rgb": fill_rgb})
+
+        target_key = self._style_identity(dxf)
+        for index, existing_dxf in enumerate(list(dxfs)):
+            if self._style_identity(existing_dxf) == target_key:
+                return index
+
+        dxfs.append(dxf)
+        dxfs.set("count", str(len(list(dxfs))))
+        return len(list(dxfs)) - 1
+
     def _find_or_append_style_with_fill(
         self,
         cell_xfs: ElementTree.Element,
@@ -3220,15 +3541,56 @@ class SophiaTinaModule:
         base_attrib = dict(base_style.attrib)
         base_attrib["fillId"] = str(fill_id)
         base_attrib["applyFill"] = "1"
-        for index, style in enumerate(list(cell_xfs)):
-            if dict(style.attrib) == base_attrib:
-                return index
-
         style = ElementTree.Element(f"{{{self.OOXML_MAIN_NS}}}xf", base_attrib)
         for child in list(base_style):
             style.append(ElementTree.fromstring(ElementTree.tostring(child)))
+        target_key = self._style_identity(style)
+        for index, existing_style in enumerate(list(cell_xfs)):
+            if self._style_identity(existing_style) == target_key:
+                return index
         cell_xfs.append(style)
         return len(list(cell_xfs)) - 1
+
+    def _find_or_append_centered_style(
+        self,
+        cell_xfs: ElementTree.Element,
+        base_style: ElementTree.Element,
+        num_fmt_id: Optional[str] = None,
+    ) -> int:
+        base_attrib = dict(base_style.attrib)
+        if num_fmt_id is not None:
+            base_attrib["numFmtId"] = num_fmt_id
+            base_attrib["applyNumberFormat"] = "1"
+        base_attrib["applyAlignment"] = "1"
+
+        style = ElementTree.Element(f"{{{self.OOXML_MAIN_NS}}}xf", base_attrib)
+        has_alignment = False
+        for child in list(base_style):
+            cloned_child = ElementTree.fromstring(ElementTree.tostring(child))
+            if cloned_child.tag == f"{{{self.OOXML_MAIN_NS}}}alignment":
+                cloned_child.set("horizontal", "center")
+                cloned_child.set("vertical", "center")
+                has_alignment = True
+            style.append(cloned_child)
+        if not has_alignment:
+            style.append(ElementTree.Element(
+                f"{{{self.OOXML_MAIN_NS}}}alignment",
+                {"horizontal": "center", "vertical": "center"},
+            ))
+
+        target_key = self._style_identity(style)
+        for index, existing_style in enumerate(list(cell_xfs)):
+            if self._style_identity(existing_style) == target_key:
+                return index
+        cell_xfs.append(style)
+        return len(list(cell_xfs)) - 1
+
+    @staticmethod
+    def _style_identity(style: ElementTree.Element) -> Tuple[Dict[str, str], Tuple[bytes, ...]]:
+        return (
+            dict(style.attrib),
+            tuple(ElementTree.tostring(child) for child in list(style)),
+        )
 
     def _updated_table_xml(
         self,
@@ -3241,22 +3603,29 @@ class SophiaTinaModule:
         auto_filter = root.find(f"{{{self.OOXML_MAIN_NS}}}autoFilter")
         if auto_filter is not None:
             auto_filter.set("ref", table_ref)
-        if calculated_columns:
-            table_columns = root.find(f"{{{self.OOXML_MAIN_NS}}}tableColumns")
-            if table_columns is not None:
-                for table_column in table_columns.findall(f"{{{self.OOXML_MAIN_NS}}}tableColumn"):
-                    formula_text = calculated_columns.get(table_column.attrib.get("name", ""))
-                    if formula_text is None:
-                        continue
-                    for existing_formula in list(
-                        table_column.findall(f"{{{self.OOXML_MAIN_NS}}}calculatedColumnFormula")
-                    ):
-                        table_column.remove(existing_formula)
-                    formula = ElementTree.Element(
-                        f"{{{self.OOXML_MAIN_NS}}}calculatedColumnFormula"
-                    )
-                    formula.text = formula_text
-                    table_column.insert(0, formula)
+        table_columns = root.find(f"{{{self.OOXML_MAIN_NS}}}tableColumns")
+        if table_columns is None:
+            table_columns = ElementTree.Element(f"{{{self.OOXML_MAIN_NS}}}tableColumns")
+            table_style = root.find(f"{{{self.OOXML_MAIN_NS}}}tableStyleInfo")
+            insert_at = list(root).index(table_style) if table_style is not None else len(list(root))
+            root.insert(insert_at, table_columns)
+        for table_column in list(table_columns):
+            table_columns.remove(table_column)
+        calculated_columns = calculated_columns or {}
+        for column_index, header in enumerate(self.RESULT_HEADERS, 1):
+            table_column = ElementTree.SubElement(
+                table_columns,
+                f"{{{self.OOXML_MAIN_NS}}}tableColumn",
+                {"id": str(column_index), "name": header},
+            )
+            formula_text = calculated_columns.get(header)
+            if formula_text is not None:
+                formula = ElementTree.SubElement(
+                    table_column,
+                    f"{{{self.OOXML_MAIN_NS}}}calculatedColumnFormula",
+                )
+                formula.text = formula_text
+        table_columns.set("count", str(len(self.RESULT_HEADERS)))
         return self._serialize_spreadsheet_xml(root)
 
     def _updated_pivot_cache_xml(
@@ -3275,10 +3644,35 @@ class SophiaTinaModule:
         if source is not None:
             source.set("sheet", "Result")
             source.set("ref", table_ref)
+        self._sync_result_pivot_cache_fields(root)
         self._reset_pivot_cache_shared_items(root, factory_shared_items)
         if pivot_cache_extension_id is not None or clear_pivot_cache_extension_id:
             self._set_pivot_cache_extension_id(root, pivot_cache_extension_id)
         return self._serialize_spreadsheet_xml(root)
+
+    def _sync_result_pivot_cache_fields(self, root: ElementTree.Element) -> None:
+        cache_fields = root.find(f"{{{self.OOXML_MAIN_NS}}}cacheFields")
+        if cache_fields is None:
+            return
+        field_nodes = cache_fields.findall(f"{{{self.OOXML_MAIN_NS}}}cacheField")
+        field_names = [node.attrib.get("name", "") for node in field_nodes]
+        if "Freight Pay Method" in field_names:
+            return
+        try:
+            insert_at = field_names.index("Shipment Method") + 1
+        except ValueError:
+            return
+        freight_field = ElementTree.Element(
+            f"{{{self.OOXML_MAIN_NS}}}cacheField",
+            {"name": "Freight Pay Method", "numFmtId": "0"},
+        )
+        ElementTree.SubElement(
+            freight_field,
+            f"{{{self.OOXML_MAIN_NS}}}sharedItems",
+            {"count": "0"},
+        )
+        cache_fields.insert(insert_at, freight_field)
+        cache_fields.set("count", str(len(list(cache_fields))))
 
     def _set_pivot_cache_extension_id(
         self,
@@ -3507,13 +3901,13 @@ class SophiaTinaModule:
             location.set("ref", location_ref)
 
         self._replace_pivot_child(root, "pivotFields", self._pivot_fields_element(
-            18,
+            19,
             [7],
-            [17],
-            [12, 16],
+            [18],
+            [13, 17],
         ))
         self._replace_pivot_child(root, "rowFields", self._pivot_axis_fields_element("rowFields", [7]))
-        self._replace_pivot_child(root, "colFields", self._pivot_axis_fields_element("colFields", [17, -2]))
+        self._replace_pivot_child(root, "colFields", self._pivot_axis_fields_element("colFields", [18, -2]))
         self._replace_pivot_child(root, "dataFields", self._y2y_chart_data_fields_element())
         self._remove_pivot_runtime_children(root)
         return self._serialize_spreadsheet_xml(root)
@@ -3522,12 +3916,12 @@ class SophiaTinaModule:
         root = ElementTree.fromstring(xml_bytes)
         root.set("cacheId", "214")
         self._replace_pivot_child(root, "pivotFields", self._pivot_fields_element(
-            18,
-            [17, 7],
+            19,
+            [18, 7],
             [],
-            [12, 16],
+            [13, 17],
         ))
-        self._replace_pivot_child(root, "rowFields", self._pivot_axis_fields_element("rowFields", [17, 7]))
+        self._replace_pivot_child(root, "rowFields", self._pivot_axis_fields_element("rowFields", [18, 7]))
         self._replace_pivot_child(root, "colFields", self._pivot_axis_fields_element("colFields", [-2]))
         self._replace_pivot_child(root, "dataFields", self._y2y_chart_data_fields_element())
         self._remove_pivot_runtime_children(root)
@@ -3538,32 +3932,32 @@ class SophiaTinaModule:
         ElementTree.SubElement(
             root,
             f"{{{self.OOXML_MAIN_NS}}}dataField",
-            {"name": "Quantity (Y)", "fld": "12", "numFmtId": "3"},
+            {"name": "Quantity (Y)", "fld": "13", "numFmtId": "3"},
         )
         ElementTree.SubElement(
             root,
             f"{{{self.OOXML_MAIN_NS}}}dataField",
             {
                 "name": "Y2Y - Qty",
-                "fld": "12",
+                "fld": "13",
                 "showDataAs": "percentDiff",
-                "baseField": "17",
+                "baseField": "18",
                 "numFmtId": "9",
             },
         )
         ElementTree.SubElement(
             root,
             f"{{{self.OOXML_MAIN_NS}}}dataField",
-            {"name": "TMS Amount (USD)", "fld": "16", "numFmtId": "166"},
+            {"name": "TMS Amount (USD)", "fld": "17", "numFmtId": "166"},
         )
         ElementTree.SubElement(
             root,
             f"{{{self.OOXML_MAIN_NS}}}dataField",
             {
                 "name": "Y2Y - Amount",
-                "fld": "16",
+                "fld": "17",
                 "showDataAs": "percentDiff",
-                "baseField": "17",
+                "baseField": "18",
                 "numFmtId": "9",
             },
         )
@@ -4392,6 +4786,7 @@ class SophiaTinaModule:
             ["Gps Customer Number", "Released / Unreleased 表 AB 列 Gps Customer Number。"],
             ["Country/Region", "Released / Unreleased 表 AC 列 Country/Region。"],
             ["Shipment Method", "未上传 Shipment Method 文件时使用 Released / Unreleased 表 Shipment Method/Shipment Mode；上传后按 PO 覆盖。"],
+            ["Freight Pay Method", "Released / Unreleased 表 Freight Pay Method。"],
             ["Marketing Forecast(M)", "TMS Price 表 Marketing Forecast (M)。"],
             ["Quantity", "默认按 Result 明细维度汇总 Released / Unreleased 表 Ordered Quantity；上传 Shipment Method 后，单一业务组合 PO 按 pord_order_qty 拆分。"],
             ["Factory Price(USD)", "Factory Price 表 G 列，优先按 Season + Working Number + Factory 匹配，失败后按 Working Number + Factory 兜底；多价格时保留首个匹配值并高亮。"],
@@ -4886,7 +5281,17 @@ class SophiaTinaModule:
         ws = wb.create_sheet("Ship Method Analysis")
         self._append_summary_table(
             ws,
-            ["Factory", "Years", "PODD", "Shipment Method", "Quantity (Y)", "Quantity (%)", "TMS Amount (USD)", "TMS Amount (%)"],
+            [
+                "Factory",
+                "Years",
+                "PODD",
+                "Shipment Method",
+                "Freight Pay Method",
+                "Quantity (Y)",
+                "Quantity (%)",
+                "TMS Amount (USD)",
+                "TMS Amount (%)",
+            ],
             rows,
             thin_border,
         )
@@ -5055,6 +5460,7 @@ class SophiaTinaModule:
             "crd": self._require_column(tms_df, ["Customer Request Date (CRD)"], "TMS"),
             "podd": self._require_column(tms_df, ["PODD"], "TMS"),
             "shipment": self._find_column(tms_df, ["Shipment Method", "Shipment Mode", "Shipment Method/Shipment Mode"]),
+            "freight_pay_method": self._find_column(tms_df, ["Freight Pay Method"]),
             "gps": self._require_column(tms_df, ["Gps Customer Number"], "TMS"),
             "country": self._require_column(tms_df, ["Country/Region"], "TMS"),
             "quantity": self._require_column(tms_df, ["Ordered Quantity"], "TMS"),
@@ -5098,6 +5504,11 @@ class SophiaTinaModule:
             po_number = self._clean_text(row[tms_columns["po"]]) if tms_columns["po"] else ""
             source_factory = self._clean_text(row[tms_columns["factory"]])
             shipment_method = self._clean_text(row[tms_columns["shipment"]]) if tms_columns["shipment"] else ""
+            freight_pay_method = (
+                self._clean_text(row[tms_columns["freight_pay_method"]])
+                if tms_columns["freight_pay_method"]
+                else ""
+            )
             working_numbers.add(working_num.upper())
             used_article_keys.add((working_num.upper(), article_num.upper()))
             group_values = {
@@ -5110,6 +5521,7 @@ class SophiaTinaModule:
                 'CRD': self._clean_output_value(row[tms_columns["crd"]]),
                 'PODD': self._clean_output_value(row[tms_columns["podd"]]),
                 'Shipment Method': shipment_method,
+                'Freight Pay Method': freight_pay_method,
                 'Gps Customer Number': self._clean_text(row[tms_columns["gps"]]),
                 'Country/Region': self._clean_text(row[tms_columns["country"]]),
             }
@@ -5122,6 +5534,7 @@ class SophiaTinaModule:
                 self._group_key_value(row[tms_columns["crd"]]),
                 self._group_key_value(row[tms_columns["podd"]]),
                 self._group_key_value(shipment_method),
+                self._group_key_value(freight_pay_method),
                 self._group_key_value(row[tms_columns["gps"]]),
                 self._group_key_value(row[tms_columns["country"]]),
             ])
@@ -5585,6 +5998,7 @@ class SophiaTinaModule:
                 'Gps Customer Number': group['Gps Customer Number'],
                 'Country/Region': group['Country/Region'],
                 'Shipment Method': group['Shipment Method'],
+                'Freight Pay Method': group.get('Freight Pay Method', ""),
                 'Marketing Forecast(M)': marketing_forecast,
                 'Quantity': quantity,
                 'Factory Price(USD)': factory_price,
@@ -5778,7 +6192,7 @@ class SophiaTinaModule:
 
             log(f"✅ TMS Price 匹配键：{len(article_lookup)}；Factory Price 匹配键：{len(price_group_lookup)}；Pack 匹配键：{len(pack_lookup)}")
 
-            log(f"\n📊 正在生成 17 列 Result 数据...")
+            log(f"\n📊 正在生成 {len(self.RESULT_HEADERS)} 列 Result 数据...")
             results, result_stats = self._build_result_rows(
                 expanded_groups,
                 allocation_lookup,

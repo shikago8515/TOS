@@ -227,6 +227,29 @@ def _worksheet_data_validations(path: str, entry: str) -> list[tuple[str, str]]:
     return validations
 
 
+def _worksheet_conditional_formatting_rules(path: str, entry: str) -> list[tuple[str, str, str | None, str | None, tuple[str, ...]]]:
+    namespace = {"main": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    with zipfile.ZipFile(path) as archive:
+        root = ElementTree.fromstring(archive.read(entry))
+
+    rules: list[tuple[str, str, str | None, str | None, tuple[str, ...]]] = []
+    for conditional_formatting in root.findall(".//main:conditionalFormatting", namespace):
+        sqref = conditional_formatting.attrib.get("sqref", "")
+        for rule in conditional_formatting.findall("main:cfRule", namespace):
+            formulas = tuple(
+                formula.text or ""
+                for formula in rule.findall("main:formula", namespace)
+            )
+            rules.append((
+                sqref,
+                rule.attrib.get("type", ""),
+                rule.attrib.get("operator"),
+                rule.attrib.get("dxfId"),
+                formulas,
+            ))
+    return rules
+
+
 def _workbook_defined_names(path: str) -> dict[str, str]:
     namespace = {"main": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
     with zipfile.ZipFile(path) as archive:
@@ -645,6 +668,7 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
         tms_price: float = 12.0,
         country: str = "CHINA",
         shipment_method: str = "Ocean",
+        freight_pay_method: str = "Collect",
     ) -> dict[str, object]:
         return {
             "Pack": "",
@@ -658,6 +682,7 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             "Gps Customer Number": "GPS",
             "Country/Region": country,
             "Shipment Method": shipment_method,
+            "Freight Pay Method": freight_pay_method,
             "Marketing Forecast(M)": quantity,
             "Quantity": quantity,
             "Factory Price(USD)": factory_price,
@@ -763,7 +788,7 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                 "xl/worksheets/sheet4.xml": "C2",
                 "xl/worksheets/sheet5.xml": "C2",
                 "xl/worksheets/sheet6.xml": "B2",
-                "xl/worksheets/sheet7.xml": "E2",
+                "xl/worksheets/sheet7.xml": "F2",
                 "xl/worksheets/sheet9.xml": "C2",
             }
             for entry, cell_ref in expected_formula_cells.items():
@@ -772,12 +797,12 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
 
             result_formulas = _worksheet_formula_cells(output_path, "xl/worksheets/sheet10.xml")
             self.assertEqual(
-                result_formulas["O2"][0],
+                result_formulas["P2"][0],
                 "Table1[[#This Row],[Factory Price(USD)]]*"
                 "Table1[[#This Row],[Quantity]]",
             )
             self.assertEqual(
-                result_formulas["Q2"][0],
+                result_formulas["R2"][0],
                 "Table1[[#This Row],[TMS Price(USD)]]*"
                 "Table1[[#This Row],[Quantity]]",
             )
@@ -857,7 +882,7 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                     worksheet = workbook[sheet_name]
                     self.assertEqual(worksheet.auto_filter.ref, worksheet.dimensions, sheet_name)
 
-                self.assertEqual(_table_refs(output_path), ["A1:Q5", "A1:Q5"])
+                self.assertEqual(_table_refs(output_path), ["A1:R5", "A1:R5"])
 
                 for sheet_name in [
                     "Country Analysis Source",
@@ -869,15 +894,155 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                     self.assertEqual(worksheet.freeze_panes, "A2", sheet_name)
                     self.assertEqual(worksheet.auto_filter.ref, worksheet.dimensions, sheet_name)
                     self.assertGreaterEqual(worksheet.row_dimensions[1].height or 0, 24, sheet_name)
+
+                monthly_ws = workbook["Monthly Summary (By Fty)"]
+                for row_index in range(2, monthly_ws.max_row):
+                    self.assertIsNotNone(monthly_ws.cell(row_index, 1).value, f"row {row_index} Years")
+                    self.assertIsNotNone(monthly_ws.cell(row_index, 2).value, f"row {row_index} PODD")
+
+                seasonal_ws = workbook["Seasonal Summary (By Fty)"]
+                for row_index in range(2, seasonal_ws.max_row + 1):
+                    self.assertIsNotNone(seasonal_ws.cell(row_index, 1).value, f"row {row_index} Season")
+
+                y2y_ws = workbook["Y2Y Comparison(Qtty & Value)"]
+                y2y_visible_end_row = 1
+                for row_index in range(2, y2y_ws.max_row + 1):
+                    if all(y2y_ws.cell(row_index, column_index).value is None for column_index in range(1, 7)):
+                        break
+                    y2y_visible_end_row = row_index
+                    self.assertIsNotNone(y2y_ws.cell(row_index, 1).value, f"row {row_index} Years")
+                    self.assertIsNotNone(y2y_ws.cell(row_index, 2).value, f"row {row_index} PODD")
+                    self.assertEqual(y2y_ws.cell(row_index, 3).number_format, "#,##0", f"row {row_index} Quantity")
+
+                for column_letter, expected_width in {
+                    "A": 14,
+                    "B": 14,
+                    "C": 20,
+                    "D": 20,
+                    "E": 20,
+                    "F": 20,
+                    "H": 14,
+                    "I": 14,
+                }.items():
+                    self.assertEqual(
+                        y2y_ws.column_dimensions[column_letter].width,
+                        expected_width,
+                        f"Y2Y Comparison(Qtty & Value)!{column_letter}",
+                    )
+
+                for row_index in range(2, y2y_visible_end_row + 1):
+                    if "Total" not in str(y2y_ws.cell(row_index, 1).value):
+                        continue
+                    for column_index in range(1, 7):
+                        cell = y2y_ws.cell(row_index, column_index)
+                        self.assertEqual(cell.fill.fgColor.rgb, "FFD9D9D9", cell.coordinate)
+
+                quantity_format_cells = [
+                    ("Monthly Summary (By Fty)", "D2"),
+                    ("Seasonal Summary (By Fty)", "C2"),
+                    ("Y2Y Comparison(Qtty & Value)", "C2"),
+                    ("Fty Order Analysis", "B2"),
+                    ("Ship Method Analysis", "F2"),
+                    ("Development Style Qty", "C2"),
+                    ("S2S Development Analysis", "E2"),
+                ]
+                for sheet_name, cell_ref in quantity_format_cells:
+                    worksheet = workbook[sheet_name]
+                    cell = worksheet[cell_ref]
+                    self.assertEqual(cell.number_format, "#,##0", f"{sheet_name}!{cell_ref}")
+
+                fty_order_ws = workbook["Fty Order Analysis"]
+                for row_index in range(2, fty_order_ws.max_row + 1):
+                    quantity_cell = fty_order_ws.cell(row_index, 2)
+                    if quantity_cell.value is None:
+                        continue
+                    self.assertEqual(quantity_cell.number_format, "#,##0", quantity_cell.coordinate)
+
+                s2s_ws = workbook["S2S Development Analysis"]
+                for row_index in range(2, s2s_ws.max_row + 1):
+                    if all(s2s_ws.cell(row_index, column_index).value is None for column_index in range(1, 6)):
+                        continue
+                    self.assertIsNotNone(s2s_ws.cell(row_index, 1).value, f"row {row_index} Season")
+
+                centered_ranges = {
+                    "Monthly Summary (By Fty)": ("A", "F"),
+                    "Seasonal Summary (By Fty)": ("A", "E"),
+                    "Y2Y Comparison(Qtty & Value)": ("A", "F"),
+                    "Fty Order Analysis": ("A", "F"),
+                    "Ship Method Analysis": ("A", "I"),
+                    "Development Style Qty": ("A", "C"),
+                    "S2S Development Analysis": ("A", "E"),
+                }
+                for sheet_name, (start_column, end_column) in centered_ranges.items():
+                    worksheet = workbook[sheet_name]
+                    for row in worksheet[f"{start_column}2:{end_column}{worksheet.max_row}"]:
+                        for cell in row:
+                            if cell.value is None:
+                                continue
+                            self.assertEqual(cell.alignment.horizontal, "center", f"{sheet_name}!{cell.coordinate}")
+                            self.assertEqual(cell.alignment.vertical, "center", f"{sheet_name}!{cell.coordinate}")
+
+                for sheet_name in ["Country Analysis (S)", "Country Analysis (Y)"]:
+                    worksheet = workbook[sheet_name]
+                    self.assertEqual(worksheet.column_dimensions["A"].width, 18, sheet_name)
+                    self.assertEqual(worksheet.column_dimensions["B"].width, 18, sheet_name)
+                    for column_letter in ["C", "D", "E", "F"]:
+                        self.assertEqual(worksheet.column_dimensions[column_letter].width, 20, sheet_name)
+
+                    expected_metric_fills = {
+                        "Qty(pcs)": "FFF2F2F2",
+                        "Qty percentage": "FFD9D9D9",
+                        "Value(usd)": "FFF2F2F2",
+                        "Value percentage": "FFD9D9D9",
+                    }
+                    for row_index in range(1, worksheet.max_row + 1):
+                        row_label = worksheet.cell(row_index, 1).value
+                        if row_label not in expected_metric_fills:
+                            continue
+                        expected_fill = expected_metric_fills[row_label]
+                        for column_index in range(1, 7):
+                            cell = worksheet.cell(row_index, column_index)
+                            self.assertEqual(cell.fill.fgColor.rgb, expected_fill, f"{sheet_name}!{cell.coordinate}")
+                            self.assertEqual(cell.alignment.horizontal, "center", f"{sheet_name}!{cell.coordinate}")
+                            self.assertEqual(cell.alignment.vertical, "center", f"{sheet_name}!{cell.coordinate}")
+                            if row_label == "Qty(pcs)" and column_index >= 3:
+                                self.assertEqual(cell.number_format, "#,##0", f"{sheet_name}!{cell.coordinate}")
             finally:
                 workbook.close()
+
+            y2y_conditional_rules = _worksheet_conditional_formatting_rules(
+                output_path,
+                "xl/worksheets/sheet5.xml",
+            )
+            self.assertTrue(
+                any(
+                    sqref == f"D2:D{y2y_visible_end_row} F2:F{y2y_visible_end_row}"
+                    and rule_type == "cellIs"
+                    and operator == "greaterThan"
+                    and dxf_id is not None
+                    and formulas == ("0",)
+                    for sqref, rule_type, operator, dxf_id, formulas in y2y_conditional_rules
+                ),
+                y2y_conditional_rules,
+            )
+            self.assertTrue(
+                any(
+                    sqref == f"D2:D{y2y_visible_end_row} F2:F{y2y_visible_end_row}"
+                    and rule_type == "cellIs"
+                    and operator == "lessThan"
+                    and dxf_id is not None
+                    and formulas == ("0",)
+                    for sqref, rule_type, operator, dxf_id, formulas in y2y_conditional_rules
+                ),
+                y2y_conditional_rules,
+            )
 
     def test_default_formula_workbook_keeps_y2y_selector_when_result_is_empty(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             output_path = str(Path(temp_dir) / "sophia_formula_empty.xlsx")
             SophiaTinaModule().save_st_result([], output_path)
 
-            self.assertEqual(_table_refs(output_path), ["A1:Q2", "A1:Q2"])
+            self.assertEqual(_table_refs(output_path), ["A1:R2", "A1:R2"])
             display_rows = _worksheet_display_rows(output_path, "xl/worksheets/sheet5.xml")
             self.assertEqual(display_rows[1][7:9], ["Factory", "All"])
             self.assertEqual(
@@ -960,14 +1125,14 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             workbook = load_workbook(output_path, data_only=False, read_only=True)
             try:
                 self.assertEqual(
-                    workbook["Result"]["O2"].value,
+                    workbook["Result"]["P2"].value,
                     "=Table1[[#This Row],[Factory Price(USD)]]*"
                     "Table1[[#This Row],[Quantity]]",
                 )
             finally:
                 workbook.close()
 
-            self.assertEqual(_table_refs(output_path), ["A1:Q2", "A1:Q2"])
+            self.assertEqual(_table_refs(output_path), ["A1:R2", "A1:R2"])
             names = _workbook_zip_entries(output_path, "")
             self.assertFalse(any("pivot" in name.lower() for name in names))
             self.assertFalse(any("slicer" in name.lower() for name in names))
@@ -993,8 +1158,16 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             formulas = _worksheet_formula_cells(output_path, "xl/worksheets/sheet5.xml")
             self.assertIn('$I$2="All"', formulas["C2"][0])
             self.assertIn("Table1[Factory]", formulas["C2"][0])
+            self.assertIn('$I$2="All"', formulas["D2"][0])
+            self.assertIn("Table1[Factory]", formulas["D2"][0])
+            self.assertIn('$I$2="All"', formulas["E2"][0])
+            self.assertIn("Table1[Factory]", formulas["E2"][0])
+            self.assertIn('$I$2="All"', formulas["F2"][0])
+            self.assertIn("Table1[Factory]", formulas["F2"][0])
             self.assertIn("Table1[Quantity]", formulas["J41"][0])
             self.assertIn("Table1[Factory]", formulas["J41"][0])
+            self.assertIn("Table1[Quantity]", formulas["N41"][0])
+            self.assertIn("Table1[Factory]", formulas["N41"][0])
             self.assertEqual(formulas["K41"][0], "NA()")
             self.assertIn("NA()", formulas["O41"][0])
 
@@ -1213,7 +1386,7 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             rows,
             [
                 ["SS24", "1L8006", 33, 2, 27084],
-                ["", "1L8012", 0, 1, 100],
+                ["SS24", "1L8012", 0, 1, 100],
                 ["SS24 Total", "", 33, 3, 27184],
                 ["SS25", "1L8006", 32, 4, 78584],
                 ["SS25 Total", "", 32, 4, 78584],
@@ -1429,7 +1602,7 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             )
             self.assertEqual(
                 {source for _, sheet_name, source in _pivot_cache_sources(result["output_path"]) if sheet_name == "Result"},
-                {"A1:Q6"},
+                {"A1:R6"},
             )
             self.assertEqual(set(_pivot_cache_refresh_values(result["output_path"])), {"1"})
 
@@ -1794,12 +1967,15 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
         s2s_source_rows = self.module._s2s_development_source_rows(results, development_style_rows)
         self.assertEqual([(row[0], row[1]) for row in s2s_source_rows], expected_season_factory_pairs)
         s2s_display_rows = self.module._s2s_development_analysis_display_rows(s2s_source_rows)
+        ordered_s2s_seasons: list[str] = []
+        for row in s2s_display_rows:
+            season = row[0]
+            if not season or season == "Grand Total" or str(season).endswith(" Total"):
+                continue
+            if season not in ordered_s2s_seasons:
+                ordered_s2s_seasons.append(season)
         self.assertEqual(
-            [
-                row[0]
-                for row in s2s_display_rows
-                if row[0] and row[0] != "Grand Total" and not str(row[0]).endswith(" Total")
-            ],
+            ordered_s2s_seasons,
             ["SS24", "FW24", "SS25", "FW25", "SS26", "FW26", "HOLIDAY", "(blank)"],
         )
 
@@ -2521,28 +2697,7 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             try:
                 headers = [cell.value for cell in ws[1]]
                 column_by_name = {name: index + 1 for index, name in enumerate(headers)}
-                self.assertEqual(
-                    headers,
-                    [
-                        "Pack",
-                        "Season",
-                        "Factory",
-                        "Working Number",
-                        "Article Number",
-                        "Article Name",
-                        "CRD",
-                        "PODD",
-                        "Gps Customer Number",
-                        "Country/Region",
-                        "Shipment Method",
-                        "Marketing Forecast(M)",
-                        "Quantity",
-                        "Factory Price(USD)",
-                        "Factory Amount(USD)",
-                        "TMS Price(USD)",
-                        "TMS Amount(USD)",
-                    ],
-                )
+                self.assertEqual(headers, self.module.RESULT_HEADERS)
                 rows_by_working = {
                     ws.cell(row=row_index, column=column_by_name["Working Number"]).value: row_index
                     for row_index in range(2, ws.max_row + 1)
@@ -2555,7 +2710,7 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     ws.cell(final_row, column=column_by_name["TMS Amount(USD)"]).value,
-                    "=P2*M2",
+                    "=Q2*N2",
                 )
                 self.assertEqual(ws.cell(final_row, column=column_by_name["Pack"]).value, "PACK-SS26")
 
@@ -2566,7 +2721,7 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     ws.cell(p2_row, column=column_by_name["TMS Amount(USD)"]).value,
-                    "=P3*M3",
+                    "=Q3*N3",
                 )
 
                 p1_row = rows_by_working["WN-P1"]
@@ -2576,7 +2731,7 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     ws.cell(p1_row, column=column_by_name["TMS Amount(USD)"]).value,
-                    "=P4*M4",
+                    "=Q4*N4",
                 )
 
                 prec_row = rows_by_working["WN-PREC"]
@@ -2586,7 +2741,7 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     ws.cell(prec_row, column=column_by_name["TMS Amount(USD)"]).value,
-                    "=P5*M5",
+                    "=Q5*N5",
                 )
             finally:
                 wb.close()
@@ -2607,6 +2762,7 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                         "Customer Request Date (CRD)": "2026-01-01",
                         "PODD": "2026-03-05",
                         "Shipment Method": "Air",
+                        "Freight Pay Method": "Collect",
                         "Gps Customer Number": "GPS-AIR",
                         "Country/Region": "CHINA",
                         "Ordered Quantity": 10,
@@ -2620,6 +2776,7 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                         "Customer Request Date (CRD)": "2026-01-02",
                         "PODD": "2026-03-10",
                         "Shipment Method": "Ocean",
+                        "Freight Pay Method": "Prepaid",
                         "Gps Customer Number": "GPS-OCEAN-MAR",
                         "Country/Region": "UNITED STATES",
                         "Ordered Quantity": 30,
@@ -2633,6 +2790,7 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                         "Customer Request Date (CRD)": "2026-01-03",
                         "PODD": "2026-04-01",
                         "Shipment Method": "Ocean",
+                        "Freight Pay Method": "Prepaid",
                         "Gps Customer Number": "GPS-OCEAN-APR",
                         "Country/Region": "BRAZIL",
                         "Ordered Quantity": 60,
@@ -2646,6 +2804,7 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                         "Customer Request Date (CRD)": "2026-01-04",
                         "PODD": "2027-01-10",
                         "Shipment Method": "Ocean",
+                        "Freight Pay Method": "Collect",
                         "Gps Customer Number": "GPS-OCEAN-2027",
                         "Country/Region": "BRAZIL",
                         "Ordered Quantity": 5,
@@ -2659,6 +2818,7 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                         "Customer Request Date (CRD)": "2026-01-05",
                         "PODD": "2026-02-15",
                         "Shipment Method": "Truck",
+                        "Freight Pay Method": "Collect",
                         "Gps Customer Number": "GPS-TRUCK-B",
                         "Country/Region": "UNITED STATES",
                         "Ordered Quantity": 20,
@@ -2781,7 +2941,20 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             try:
                 ws = wb["Ship Method Analysis"]
                 cached_ws = cached_wb["Ship Method Analysis"]
-                headers = [ws.cell(1, column).value for column in range(1, 9)]
+                result_headers = [wb["Result"].cell(1, column).value for column in range(1, 19)]
+                self.assertEqual(result_headers[10:14], [
+                    "Shipment Method",
+                    "Freight Pay Method",
+                    "Marketing Forecast(M)",
+                    "Quantity",
+                ])
+                result_header_index = {header: index + 1 for index, header in enumerate(result_headers)}
+                self.assertEqual(
+                    wb["Result"].cell(2, result_header_index["Freight Pay Method"]).value,
+                    "Collect",
+                )
+
+                headers = [ws.cell(1, column).value for column in range(1, 10)]
                 self.assertEqual(
                     headers,
                     [
@@ -2789,6 +2962,7 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                         "Years",
                         "PODD",
                         "Shipment Method",
+                        "Freight Pay Method",
                         "Quantity (Y)",
                         "Quantity (%)",
                         "TMS Amount (USD)",
@@ -2797,93 +2971,95 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                 )
 
                 self.assertEqual(
-                    [ws.cell(2, column).value for column in range(1, 5)],
-                    ["FACTORY-A", 2026, "Mar", "Air"],
+                    [ws.cell(2, column).value for column in range(1, 6)],
+                    ["FACTORY-A", 2026, "Mar", "Air", "Collect"],
                 )
                 self.assertEqual(
-                    [ws.cell(4, column).value for column in range(1, 5)],
-                    ["FACTORY-A", 2026, "Mar Total", None],
+                    [ws.cell(4, column).value for column in range(1, 6)],
+                    ["FACTORY-A", 2026, "Mar Total", None, None],
                 )
                 self.assertEqual(
-                    [ws.cell(6, column).value for column in range(1, 5)],
-                    ["FACTORY-A", 2026, "Apr Total", None],
+                    [ws.cell(6, column).value for column in range(1, 6)],
+                    ["FACTORY-A", 2026, "Apr Total", None, None],
                 )
                 self.assertEqual(
-                    [ws.cell(7, column).value for column in range(1, 5)],
-                    ["FACTORY-A", "2026 Total", None, None],
+                    [ws.cell(7, column).value for column in range(1, 6)],
+                    ["FACTORY-A", "2026 Total", None, None, None],
                 )
                 self.assertEqual(
-                    [ws.cell(8, column).value for column in range(1, 5)],
-                    ["FACTORY-A", 2027, "Jan", "Ocean"],
+                    [ws.cell(8, column).value for column in range(1, 6)],
+                    ["FACTORY-A", 2027, "Jan", "Ocean", "Collect"],
                 )
                 self.assertEqual(
-                    [ws.cell(10, column).value for column in range(1, 5)],
-                    ["FACTORY-A", "2027 Total", None, None],
+                    [ws.cell(10, column).value for column in range(1, 6)],
+                    ["FACTORY-A", "2027 Total", None, None, None],
                 )
                 self.assertEqual(
-                    [ws.cell(11, column).value for column in range(1, 5)],
-                    ["FACTORY-A Total", None, None, None],
+                    [ws.cell(11, column).value for column in range(1, 6)],
+                    ["FACTORY-A Total", None, None, None, None],
                 )
                 self.assertEqual(
-                    [ws.cell(14, column).value for column in range(1, 5)],
-                    ["FACTORY-B", "2026 Total", None, None],
+                    [ws.cell(14, column).value for column in range(1, 6)],
+                    ["FACTORY-B", "2026 Total", None, None, None],
                 )
                 self.assertEqual(
-                    [ws.cell(15, column).value for column in range(1, 5)],
-                    ["FACTORY-B Total", None, None, None],
+                    [ws.cell(15, column).value for column in range(1, 6)],
+                    ["FACTORY-B Total", None, None, None, None],
                 )
-                self.assertAlmostEqual(cached_ws["F2"].value, 10 / 40)
-                self.assertAlmostEqual(cached_ws["H2"].value, 40 / 100)
-                self.assertAlmostEqual(cached_ws["F4"].value, 40 / 100)
-                self.assertAlmostEqual(cached_ws["H4"].value, 100 / 160)
-                self.assertEqual(cached_ws["E7"].value, 100)
-                self.assertEqual(cached_ws["F7"].value, 1)
-                self.assertEqual(cached_ws["G7"].value, 160)
-                self.assertEqual(cached_ws["H7"].value, 1)
-                self.assertEqual(cached_ws["E10"].value, 5)
-                self.assertEqual(cached_ws["F10"].value, 1)
-                self.assertEqual(cached_ws["G10"].value, 15)
-                self.assertEqual(cached_ws["H10"].value, 1)
-                self.assertEqual(cached_ws["E11"].value, 105)
-                self.assertEqual(cached_ws["F11"].value, 1)
-                self.assertEqual(cached_ws["G11"].value, 175)
-                self.assertEqual(cached_ws["H11"].value, 1)
-                self.assertEqual(cached_ws["E14"].value, 20)
-                self.assertEqual(cached_ws["F14"].value, 1)
-                self.assertEqual(cached_ws["G14"].value, 100)
-                self.assertEqual(cached_ws["H14"].value, 1)
-                self.assertEqual(cached_ws["E15"].value, 20)
-                self.assertEqual(cached_ws["F15"].value, 1)
-                self.assertEqual(cached_ws["G15"].value, 100)
-                self.assertEqual(cached_ws["H15"].value, 1)
-                self.assertIn("SUMIFS(Result!$M:$M", ws["F2"].value)
-                self.assertIn("SUMIFS(Result!$M:$M", ws["F4"].value)
-                self.assertIn("SUMIFS(Result!$M:$M", ws["E7"].value)
-                self.assertIn("SUMIFS(Result!$M:$M", ws["E10"].value)
-                self.assertIn("SUMIFS(Result!$M:$M", ws["E11"].value)
-                self.assertIn("SUMIFS(Result!$Q:$Q", ws["H2"].value)
-                self.assertIn("SUMIFS(Result!$Q:$Q", ws["H4"].value)
-                self.assertIn("SUMIFS(Result!$Q:$Q", ws["G7"].value)
-                self.assertIn("SUMIFS(Result!$Q:$Q", ws["G10"].value)
-                self.assertIn("SUMIFS(Result!$Q:$Q", ws["G11"].value)
-                self.assertIn("IFERROR", ws["F7"].value)
-                self.assertIn("IFERROR", ws["F10"].value)
-                self.assertIn("IFERROR", ws["F11"].value)
-                self.assertIn("IFERROR", ws["H11"].value)
-                self.assertNotRegex(ws["E7"].value, r"^=E\d+(?:\+E\d+)*$")
-                self.assertNotRegex(ws["G7"].value, r"^=G\d+(?:\+G\d+)*$")
-                self.assertNotRegex(ws["E10"].value, r"^=E\d+(?:\+E\d+)*$")
-                self.assertNotRegex(ws["G10"].value, r"^=G\d+(?:\+G\d+)*$")
-                self.assertNotRegex(ws["E11"].value, r"^=E\d+(?:\+E\d+)*$")
-                self.assertNotRegex(ws["G11"].value, r"^=G\d+(?:\+G\d+)*$")
+                self.assertAlmostEqual(cached_ws["G2"].value, 10 / 40)
+                self.assertAlmostEqual(cached_ws["I2"].value, 40 / 100)
+                self.assertAlmostEqual(cached_ws["G4"].value, 40 / 100)
+                self.assertAlmostEqual(cached_ws["I4"].value, 100 / 160)
+                self.assertEqual(cached_ws["F7"].value, 100)
+                self.assertEqual(cached_ws["G7"].value, 1)
+                self.assertEqual(cached_ws["H7"].value, 160)
+                self.assertEqual(cached_ws["I7"].value, 1)
+                self.assertEqual(cached_ws["F10"].value, 5)
+                self.assertEqual(cached_ws["G10"].value, 1)
+                self.assertEqual(cached_ws["H10"].value, 15)
+                self.assertEqual(cached_ws["I10"].value, 1)
+                self.assertEqual(cached_ws["F11"].value, 105)
+                self.assertEqual(cached_ws["G11"].value, 1)
+                self.assertEqual(cached_ws["H11"].value, 175)
+                self.assertEqual(cached_ws["I11"].value, 1)
+                self.assertEqual(cached_ws["F14"].value, 20)
+                self.assertEqual(cached_ws["G14"].value, 1)
+                self.assertEqual(cached_ws["H14"].value, 100)
+                self.assertEqual(cached_ws["I14"].value, 1)
+                self.assertEqual(cached_ws["F15"].value, 20)
+                self.assertEqual(cached_ws["G15"].value, 1)
+                self.assertEqual(cached_ws["H15"].value, 100)
+                self.assertEqual(cached_ws["I15"].value, 1)
+                self.assertIn("SUMIFS(Result!$N:$N", ws["G2"].value)
+                self.assertIn("Result!$L:$L,$E2", ws["F2"].value)
+                self.assertIn("SUMIFS(Result!$N:$N", ws["G4"].value)
+                self.assertIn("SUMIFS(Result!$N:$N", ws["F7"].value)
+                self.assertIn("SUMIFS(Result!$N:$N", ws["F10"].value)
+                self.assertIn("SUMIFS(Result!$N:$N", ws["F11"].value)
+                self.assertIn("SUMIFS(Result!$R:$R", ws["I2"].value)
+                self.assertIn("Result!$L:$L,$E2", ws["H2"].value)
+                self.assertIn("SUMIFS(Result!$R:$R", ws["I4"].value)
+                self.assertIn("SUMIFS(Result!$R:$R", ws["H7"].value)
+                self.assertIn("SUMIFS(Result!$R:$R", ws["H10"].value)
+                self.assertIn("SUMIFS(Result!$R:$R", ws["H11"].value)
+                self.assertIn("IFERROR", ws["G7"].value)
+                self.assertIn("IFERROR", ws["G10"].value)
+                self.assertIn("IFERROR", ws["G11"].value)
+                self.assertIn("IFERROR", ws["I11"].value)
+                self.assertNotRegex(ws["F7"].value, r"^=F\d+(?:\+F\d+)*$")
+                self.assertNotRegex(ws["H7"].value, r"^=H\d+(?:\+H\d+)*$")
+                self.assertNotRegex(ws["F10"].value, r"^=F\d+(?:\+F\d+)*$")
+                self.assertNotRegex(ws["H10"].value, r"^=H\d+(?:\+H\d+)*$")
+                self.assertNotRegex(ws["F11"].value, r"^=F\d+(?:\+F\d+)*$")
+                self.assertNotRegex(ws["H11"].value, r"^=H\d+(?:\+H\d+)*$")
                 self.assertNotIn(
                     "SUBTOTAL",
-                    ws["F2"].value
-                    + ws["F4"].value
-                    + ws["H2"].value
-                    + ws["H4"].value
-                    + ws["E7"].value
-                    + ws["G7"].value,
+                    ws["G2"].value
+                    + ws["G4"].value
+                    + ws["I2"].value
+                    + ws["I4"].value
+                    + ws["F7"].value
+                    + ws["H7"].value,
                 )
                 self.assertEqual(ws["A2"].fill.fgColor.rgb, "00000000")
                 self.assertEqual(ws["A4"].fill.fgColor.rgb, "FFD9D9D9")
@@ -3099,8 +3275,8 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                 self.assertEqual([row["Quantity"] for row in po2_rows], [12, 8])
                 self.assertEqual({row["Shipment Method"] for row in po2_rows}, {"Ocean"})
 
-                self.assertEqual(ws["O2"].value, "=N2*M2")
-                self.assertEqual(ws["Q2"].value, "=P2*M2")
+                self.assertEqual(ws["P2"].value, "=O2*N2")
+                self.assertEqual(ws["R2"].value, "=Q2*N2")
 
                 diagnostics = wb["Diagnostics"]
                 diagnostics_text = "\n".join(
@@ -3116,10 +3292,10 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             self.assertTrue(
                 _workbook_zip_entries(result["output_path"], "xl/pivotCache/pivotCacheDefinition")
             )
-            self.assertEqual(_table_refs(result["output_path"]), ["A1:Q5", "A1:Q5"])
+            self.assertEqual(_table_refs(result["output_path"]), ["A1:R5", "A1:R5"])
             self.assertEqual(
                 {source for _, sheet_name, source in _pivot_cache_sources(result["output_path"]) if sheet_name == "Result"},
-                {"A1:Q5"},
+                {"A1:R5"},
             )
             self.assertEqual(set(_pivot_cache_refresh_values(result["output_path"])), {"1"})
             self.assertEqual(set(_pivot_cache_record_counts(result["output_path"])), {"0"})
