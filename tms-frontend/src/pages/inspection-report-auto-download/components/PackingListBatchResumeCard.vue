@@ -23,22 +23,22 @@
         </span>
         <span class="plr-batch__meta">
           <span>{{ progress }}%</span>
-          <span>{{ downloadFiles.length }} {{ text('个文件') }}</span>
+          <span>{{ pdfFileCount }} {{ text('份 PDF') }}</span>
         </span>
       </button>
 
       <div class="plr-stat-grid">
         <span>
-          <b>{{ counts.completed }}</b>
-          {{ text('已下载') }}
+          <b>{{ pdfFileCount }}</b>
+          {{ text('PDF 文件') }}
         </span>
         <span>
           <b>{{ counts.failed }}</b>
-          {{ text('失败') }}
+          {{ text('失败 PO') }}
         </span>
         <span>
           <b>{{ counts.pending }}</b>
-          {{ text('待继续') }}
+          {{ text('待处理 PO') }}
         </span>
       </div>
 
@@ -103,9 +103,9 @@
               <span>{{ batchStatusText }} · {{ batchSummary }}</span>
             </div>
             <div class="plr-batch-modal__stats">
-              <span><b>{{ counts.completed }}</b>{{ text('已下载') }}</span>
-              <span><b>{{ counts.failed }}</b>{{ text('失败') }}</span>
-              <span><b>{{ counts.pending }}</b>{{ text('待继续') }}</span>
+              <span><b>{{ counts.completed }}</b>{{ text('完成 PO') }}</span>
+              <span><b>{{ counts.failed }}</b>{{ text('失败 PO') }}</span>
+              <span><b>{{ counts.pending }}</b>{{ text('待处理 PO') }}</span>
             </div>
           </div>
 
@@ -309,6 +309,7 @@ type BatchDownloadFile = PackingListStoredFile & {
 const props = defineProps<{
   batch: PackingListBatchRecord | null
   batches: PackingListBatchRecord[]
+  liveProgress?: Record<string, unknown> | null
   sending: boolean
   refreshing: boolean
   historyLoading: boolean
@@ -344,14 +345,28 @@ const checkpointItems = computed(() => {
 const counts = computed(() => {
   const batch = props.batch
   if (!batch) return { total: 0, completed: 0, failed: 0, pending: 0 }
-  const rawTotal = Number(batch.totalCount || batch.checkpoint?.totalCount || 0)
-  const rawCompleted = Number(batch.completedCount || batch.checkpoint?.completedCount || 0)
-  const rawFailed = Number(batch.failedCount || batch.checkpoint?.failedCount || 0)
+  const liveProgress = props.executorActive ? props.liveProgress : null
+  const rawTotal = Math.max(
+    readNonNegativeNumber(batch.totalCount || batch.checkpoint?.totalCount),
+    readNonNegativeNumber(liveProgress?.totalGroupCount || liveProgress?.totalCount),
+  )
+  const rawCompleted = Math.max(
+    readNonNegativeNumber(batch.completedCount || batch.checkpoint?.completedCount),
+    readNonNegativeNumber(
+      liveProgress?.downloadedCount
+        || liveProgress?.downloadedInspectionReportCount
+        || liveProgress?.downloadedPoCount,
+    ),
+  )
+  const rawFailed = Math.max(
+    readNonNegativeNumber(batch.failedCount || batch.checkpoint?.failedCount),
+    readNonNegativeNumber(liveProgress?.failedCount || liveProgress?.failedInspectionReportCount),
+  )
   const total = Number.isFinite(rawTotal) && rawTotal > 0 ? rawTotal : 0
-  const completed = Number.isFinite(rawCompleted) && rawCompleted > 0 ? rawCompleted : 0
-  const failed = Number.isFinite(rawFailed) && rawFailed > 0 ? rawFailed : 0
+  const completed = Math.min(total || rawCompleted, Number.isFinite(rawCompleted) && rawCompleted > 0 ? rawCompleted : 0)
+  const failed = Math.min(Math.max(0, total - completed), Number.isFinite(rawFailed) && rawFailed > 0 ? rawFailed : 0)
   const pendingValue = Number(batch.pendingCount || batch.checkpoint?.pendingCount || 0)
-  const pending = Number.isFinite(pendingValue) && pendingValue > 0
+  const pending = !props.executorActive && Number.isFinite(pendingValue) && pendingValue > 0
     ? pendingValue
     : Math.max(0, total - completed - failed)
   return { total, completed, failed, pending }
@@ -364,8 +379,8 @@ const progress = computed(() => {
 
 const batchSummary = computed(() => {
   const { total, completed, failed, pending } = counts.value
-  if (isEnglish.value) return `Completed ${completed}/${total || '-'}, failed ${failed}, pending ${pending}`
-  return `已完成 ${completed}/${total || '-'}，失败 ${failed}，待继续 ${pending}`
+  if (isEnglish.value) return `PO completed ${completed}/${total || '-'}, failed ${failed}, pending ${pending}`
+  return `PO 已完成 ${completed}/${total || '-'}，失败 ${failed}，待处理 ${pending}`
 })
 
 const modalSubtitle = computed(() => {
@@ -374,7 +389,18 @@ const modalSubtitle = computed(() => {
   return `${downloadFiles.value.length} 个文件可下载`
 })
 
+const livePdfPathCount = computed(() => {
+  const paths = Array.isArray(props.liveProgress?.downloadedFilePaths)
+    ? props.liveProgress.downloadedFilePaths
+    : []
+  return new Set(
+    paths
+      .map((value) => String(value || '').trim())
+      .filter((value) => /\.pdf$/i.test(value)),
+  ).size
+})
 const downloadFiles = computed(() => collectBatchDownloadFiles(props.batch))
+const pdfFileCount = computed(() => Math.max(downloadFiles.value.length, livePdfPathCount.value))
 const filteredBatches = computed(() => props.batches.filter((batch) => {
   const sourceMode = resolveBatchSourceMode(batch)
   if (historySourceFilter.value !== 'all' && sourceMode !== historySourceFilter.value) {
@@ -517,7 +543,7 @@ function collectBatchDownloadFiles(batch: PackingListBatchRecord | null): BatchD
   const seen = new Set<string>()
   const pushFile = (file: PackingListStoredFile | null | undefined, input: { label: string; itemNo?: string; source?: boolean }) => {
     const downloadPath = String(file?.downloadPath || '').trim()
-    if (!downloadPath || seen.has(downloadPath)) return
+    if (!downloadPath || seen.has(downloadPath) || !isInspectionReportPdf(file)) return
     seen.add(downloadPath)
     files.push({
       ...file,
@@ -526,22 +552,6 @@ function collectBatchDownloadFiles(batch: PackingListBatchRecord | null): BatchD
       label: input.label,
       itemNo: input.itemNo,
       source: input.source,
-    })
-  }
-
-  if (batch.sourceFile?.downloadPath) {
-    const sourceMode = resolveBatchSourceMode(batch)
-    pushFile({
-      fileRole: sourceMode === 'report-date' ? 'source_report_date_query' : 'source_excel',
-      originalFilename: batch.sourceFile.originalFilename || batch.sourceFileName || batch.batchName,
-      downloadPath: batch.sourceFile.downloadPath,
-    }, {
-      label: sourceMode === 'report-date'
-        ? text('日期筛选条件')
-        : sourceMode === 'manual-po'
-          ? text('手动 PO 清单')
-          : text('源 Excel'),
-      source: true,
     })
   }
 
@@ -558,6 +568,30 @@ function collectBatchDownloadFiles(batch: PackingListBatchRecord | null): BatchD
     pushFile(file, { label: formatStoredFileRole(file.fileRole) })
   }
   return files
+}
+
+function isInspectionReportPdf(file: PackingListStoredFile | null | undefined): boolean {
+  const fileRecord = file as PackingListStoredFile & {
+    contentType?: string
+    fileName?: string
+  }
+  const fileRole = String(fileRecord?.fileRole || '').toLowerCase()
+  const contentType = String(fileRecord?.contentType || '').toLowerCase()
+  const fileName = String(
+    fileRecord?.originalFilename
+      || fileRecord?.fileName
+      || fileRecord?.downloadPath
+      || '',
+  )
+  return fileRole.includes('inspection_report_pdf')
+    || fileRole.includes('inspection') && fileRole.includes('pdf')
+    || contentType === 'application/pdf'
+    || /\.pdf(?:$|[?#])/i.test(fileName)
+}
+
+function readNonNegativeNumber(value: unknown): number {
+  const parsed = Number(value)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0
 }
 
 function formatStoredFileRole(role: string | undefined): string {

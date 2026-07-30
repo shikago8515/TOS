@@ -195,14 +195,15 @@
             <div v-if="sending && runProgress" class="pad-progress">
               <div class="pad-progress__head">
                 <span>{{ text(progressPhase) }}</span>
-                <b>{{ progressDownloaded }}/{{ progressTotal }}</b>
+                <b>{{ text('PO') }} {{ progressDisplayCompleted }}/{{ progressTotal }}</b>
               </div>
               <div class="pad-progress__track">
                 <span :style="{ width: `${progressPercentage}%` }" />
               </div>
               <div class="pad-progress__meta">
-                <span>{{ text('已下载') }} {{ progressDownloaded }}</span>
-                <span>{{ text('失败') }} {{ progressFailed }}</span>
+                <span>{{ text('已保存 PDF') }} {{ progressPdfFileCount }}</span>
+                <span>{{ text('已完成 PO') }} {{ progressDownloaded }}</span>
+                <span>{{ text('失败 PO') }} {{ progressFailed }}</span>
                 <span>{{ text('并发') }} {{ Number(runProgress.downloadConcurrency || downloadConcurrency) }} {{ text('路') }}</span>
                 <span v-if="progressCurrent">{{ text('当前') }} {{ progressCurrent }}</span>
               </div>
@@ -270,6 +271,7 @@
           <PackingListBatchResumeCard
             :batch="latestBatch"
             :batches="batchHistory"
+            :live-progress="runProgress"
             :sending="sending"
             :refreshing="batchRefreshing"
             :history-loading="batchHistoryLoading"
@@ -508,9 +510,16 @@ const progressTotal = computed(() => readProgressTotalCount(runProgress.value))
 const progressCompleted = computed(() => clampProgressCount(readProgressCompletedCount(runProgress.value), progressTotal.value))
 const progressDownloaded = computed(() => clampProgressCount(readProgressDownloadedCount(runProgress.value), progressTotal.value))
 const progressFailed = computed(() => clampProgressCount(readProgressFailedCount(runProgress.value), progressTotal.value))
+const progressPdfFileCount = computed(() => extractDownloadedPdfPaths(runProgress.value).length)
+const progressIsPdfPhase = computed(() => /PDF|打印|生成原页/i.test(progressPhase.value))
+const progressDisplayCompleted = computed(() => (
+  progressIsPdfPhase.value
+    ? Math.min(progressTotal.value, progressDownloaded.value + progressFailed.value)
+    : progressCompleted.value
+))
 const progressPercentage = computed(() => {
   if (progressTotal.value <= 0) return sending.value ? 6 : 0
-  return Math.min(100, Math.max(4, Math.round((progressCompleted.value / progressTotal.value) * 100)))
+  return Math.min(100, Math.max(4, Math.round((progressDisplayCompleted.value / progressTotal.value) * 100)))
 })
 const progressCurrent = computed(() => {
   const values = Array.isArray(runProgress.value?.currentInspectionReportNumbers)
@@ -531,7 +540,6 @@ const downloadedPdfPaths = computed(() => {
   ]
   return Array.from(new Set(paths))
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }))
-    .slice(0, 8)
 })
 const downloadedPdfItems = computed(() => downloadedPdfPaths.value.map((filePath) => {
   const normalizedPath = filePath.replace(/\//g, '\\')

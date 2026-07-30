@@ -1,5 +1,15 @@
 [
   {
+    "recordKey": "shipping-v1.0.0-beta.4.21-inspection-report-pdf-counts",
+    "version": "1.0.0-beta.4.21",
+    "releaseDate": "2026-07-30",
+    "category": "fixed",
+    "pageName": "验货报告下载",
+    "pagePath": "/web-automation/scenarios/inspection-report-auto-download",
+    "title": "区分 PO 进度与实际 PDF 文件数",
+    "description": "一个 PO 命中 N 个验货报告时仍完整下载 N 份 PDF。运行进度按已完成 PO 数展示，同时单独统计本机实际保存 PDF 数和 MinIO 可下载 PDF 数；右侧文件数不再包含 manual-po-list.json 或源 Excel，并取消结果区最多只显示 8 份 PDF 的限制。"
+  },
+  {
     "recordKey": "shipping-v1.0.0-beta.4.21-inspection-report-visible-login-fallback",
     "version": "1.0.0-beta.4.21",
     "releaseDate": "2026-07-30",
