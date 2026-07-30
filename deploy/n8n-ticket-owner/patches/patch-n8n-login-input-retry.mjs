@@ -141,6 +141,40 @@ const HELPER = `async function fillLoginInputWithRetry(
   throw new Error("Login input disappeared before it could be filled.");
 }
 
+async function captureN8nLoginDiagnostics(page) {
+  if (!page) {
+    return { controls: [] };
+  }
+
+  const controls = [];
+  const targets = listSearchTargets(page);
+  for (let targetIndex = 0; targetIndex < targets.length; targetIndex += 1) {
+    const locator = targets[targetIndex].locator("input, button, [role='button']");
+    const count = await locator.count().catch(() => 0);
+    for (let controlIndex = 0; controlIndex < Math.min(count, 50); controlIndex += 1) {
+      const control = locator.nth(controlIndex);
+      controls.push({
+        targetIndex,
+        tag: await control.evaluate((node) => node.tagName.toLowerCase()).catch(() => ""),
+        id: await control.getAttribute("id").catch(() => ""),
+        name: await control.getAttribute("name").catch(() => ""),
+        type: await control.getAttribute("type").catch(() => ""),
+        role: await control.getAttribute("role").catch(() => ""),
+        ariaHidden: await control.getAttribute("aria-hidden").catch(() => ""),
+        tabIndex: await control.getAttribute("tabindex").catch(() => ""),
+        autoComplete: await control.getAttribute("autocomplete").catch(() => ""),
+        visible: await control.isVisible().catch(() => false),
+        enabled: await control.isEnabled().catch(() => false),
+      });
+    }
+  }
+
+  return {
+    targetCount: targets.length,
+    controls,
+  };
+}
+
 `;
 
 const MICROSOFT_EMAIL_BLOCK = `  if (await firstVisibleTarget(page, microsoftEmailSelectors)) {
@@ -292,6 +326,7 @@ export function patchLoginInputRetrySource(input) {
     || !source.includes("submitSelectors = []")
     || !source.includes("transitionDeadline = Date.now() + 5000")
     || !source.includes("pressSequentially(String(value)")
+    || !source.includes("captureN8nLoginDiagnostics(page)")
   ) {
     source = source.replace(
       /async function fillLoginInputWithRetry[\s\S]*?(?=async function fillAdidasLoginIfPresent)/,
@@ -368,6 +403,20 @@ export function patchLoginInputRetrySource(input) {
     "const loginfmtVisible = Boolean(await firstVisibleTarget(page, [\"input[name='loginfmt']\"]));",
     "transient email visibility"
   );
+  if (!source.includes("n8nLoginDiagnostics: await captureN8nLoginDiagnostics(page)")) {
+    source = replaceRequired(
+      source,
+      "    mfaVisible: (await isVisible(page, \"input[name='otc']\")) || (await isVisible(page, \"#idTxtBx_SAOTCC_OTC\")),",
+      "    mfaVisible: (await isVisible(page, \"input[name='otc']\")) || (await isVisible(page, \"#idTxtBx_SAOTCC_OTC\")),\n    n8nLoginDiagnostics: await captureN8nLoginDiagnostics(page),",
+      "sanitized login diagnostics capture"
+    );
+  }
+  source = replaceAllRequired(
+    source,
+    "      visibleError: finalState.visibleError,\n      rowsPreview: rows.slice(0, 3),",
+    "      visibleError: finalState.visibleError,\n      loginDiagnostics: finalState.n8nLoginDiagnostics,\n      rowsPreview: rows.slice(0, 3),",
+    "sanitized login diagnostics result"
+  );
 
   return source;
 }
@@ -400,6 +449,16 @@ function replaceAnyPatternRequired(source, patterns, after, label) {
     if (pattern.test(source)) {
       return source.replace(pattern, after);
     }
+  }
+  throw new Error(`n8n login patch: ${label} was not found.`);
+}
+
+function replaceAllRequired(source, before, after, label) {
+  if (source.includes(before)) {
+    return source.split(before).join(after);
+  }
+  if (source.includes(after)) {
+    return source;
   }
   throw new Error(`n8n login patch: ${label} was not found.`);
 }

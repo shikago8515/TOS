@@ -93,6 +93,19 @@ async function retryTransientAccountLookup(page) {
   const loginfmtVisible = await isVisible(page, "input[name='loginfmt']");
   return loginfmtVisible;
 }
+
+async function capturePageState(page) {
+  return {
+    mfaVisible: (await isVisible(page, "input[name='otc']")) || (await isVisible(page, "#idTxtBx_SAOTCC_OTC")),
+  };
+}
+
+function buildResult(finalState, rows) {
+  return {
+      visibleError: finalState.visibleError,
+      rowsPreview: rows.slice(0, 3),
+  };
+}
 `;
 
 test("n8n login patch retries inputs that Microsoft replaces during rendering", () => {
@@ -166,6 +179,10 @@ test("n8n login patch retries inputs that Microsoft replaces during rendering", 
     patched,
     /isVisible\(page, "input\[name='(?:loginfmt|passwd)'\]"\)/
   );
+  assert.match(patched, /async function captureN8nLoginDiagnostics\(page\)/);
+  assert.match(patched, /n8nLoginDiagnostics: await captureN8nLoginDiagnostics\(page\)/);
+  assert.match(patched, /loginDiagnostics: finalState\.n8nLoginDiagnostics/);
+  assert.doesNotMatch(patched, /inputValue\(\).*loginDiagnostics/);
 });
 
 test("n8n login patch is idempotent", () => {
