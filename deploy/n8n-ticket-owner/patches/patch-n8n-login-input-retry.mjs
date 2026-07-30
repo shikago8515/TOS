@@ -70,7 +70,22 @@ const HELPER = `async function fillLoginInputWithRetry(
               }
               const remainingInput = await firstUsableLocator(match.target, match.selector);
               if (!remainingInput) {
-                return match;
+                await pageWait(page, 1200);
+                if (
+                  Array.isArray(skipSelectors)
+                  && skipSelectors.length > 0
+                  && await anyVisible(page, skipSelectors).catch(() => false)
+                ) {
+                  return match;
+                }
+                const replacementInput = await firstVisibleTarget(page, selectors);
+                if (!replacementInput) {
+                  return match;
+                }
+                lastError = new Error(
+                  "Login page returned to the same input after the submitted element was replaced."
+                );
+                break;
               }
               const remainingValue = await remainingInput
                 .inputValue({ timeout: 1000 })
@@ -81,10 +96,13 @@ const HELPER = `async function fillLoginInputWithRetry(
                 );
                 break;
               }
-              const validationError = await firstUsableLocator(
-                match.target,
-                "#usernameError, #passwordError, [role='alert']"
+              const validationMatch = await firstVisibleTarget(
+                page,
+                ["#usernameError", "#passwordError", "[role='alert']"]
               );
+              const validationError = validationMatch
+                ? resolveMatchLocator(validationMatch)
+                : null;
               const validationText = validationError
                 ? String(await validationError.textContent().catch(() => "")).trim()
                 : "";
@@ -192,6 +210,8 @@ export function patchLoginInputRetrySource(input) {
     !source.includes("skipSelectors = []")
     || !source.includes("Login input was replaced before its value could be confirmed.")
     || !source.includes("submitSelectors = []")
+    || !source.includes("transitionDeadline = Date.now() + 5000")
+    || !source.includes("pressSequentially(String(value)")
   ) {
     source = source.replace(
       /async function fillLoginInputWithRetry[\s\S]*?(?=async function fillAdidasLoginIfPresent)/,

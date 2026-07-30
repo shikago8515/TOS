@@ -249,3 +249,18 @@ test("n8n login patch upgrades the password-transition image with live readback"
   assert.match(upgraded, /submitSelectors = \[\]/);
   assert.equal(patchLoginInputRetrySource(upgraded), upgraded);
 });
+
+test("n8n login patch replaces the previously deployed helper with the state machine", () => {
+  const current = patchLoginInputRetrySource(SOURCE);
+  const previousImageSource = current.replace(
+    "const transitionDeadline = Date.now() + 5000;",
+    "const legacyTransitionDeadline = Date.now() + 5000;"
+  );
+
+  assert.doesNotMatch(previousImageSource, /const transitionDeadline = Date\.now\(\) \+ 5000/);
+  const upgraded = patchLoginInputRetrySource(previousImageSource);
+  assert.match(upgraded, /const transitionDeadline = Date\.now\(\) \+ 5000/);
+  assert.doesNotMatch(upgraded, /legacyTransitionDeadline/);
+  assert.match(upgraded, /pressSequentially\(String\(value\)/);
+  assert.equal(patchLoginInputRetrySource(upgraded), upgraded);
+});
