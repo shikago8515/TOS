@@ -4,7 +4,8 @@ import test from "node:test";
 import { patchLoginInputRetrySource } from "./patch-n8n-login-input-retry.mjs";
 
 const SOURCE = `
-async function demo(page, username, password, microsoftEmailSelectors, microsoftPasswordSelectors) {
+async function demo(page, username, password, microsoftEmailSelectors, adidasPasswordSelectors) {
+  const microsoftPasswordSelectors = ["input[name='passwd']"];
   if (await isVisible(page, "input[name='loginfmt']")) {
     await page.fill("input[name='loginfmt']", username);
     await clickFirstVisible(page, ["#idSIButton9", "input[type='submit']"]);
@@ -12,6 +13,10 @@ async function demo(page, username, password, microsoftEmailSelectors, microsoft
   }
 
   await page.waitForLoadState("domcontentloaded").catch(() => {});
+  await waitForAny(page, [
+    "input[name='passwd']",
+    ...adidasPasswordSelectors,
+  ]);
   for (let attempt = 0; attempt < 2; attempt += 1) {
     if (!(await isVisible(page, "input[name='passwd']"))) {
       break;
@@ -80,6 +85,14 @@ async function retryTransientAccountLookup(page) {
 test("n8n login patch retries inputs that Microsoft replaces during rendering", () => {
   const patched = patchLoginInputRetrySource(SOURCE);
   assert.match(patched, /skipSelectors = \[\]/);
+  assert.match(
+    patched,
+    /input\[name='passwd'\]:not\(\[aria-hidden='true'\]\):not\(\[tabindex='-1'\]\):not\(\.moveOffScreen\)/
+  );
+  assert.match(
+    patched,
+    /await waitForAny\(page, \[\s+\.\.\.microsoftPasswordSelectors,\s+\.\.\.adidasPasswordSelectors/
+  );
   assert.match(
     patched,
     /microsoftEmailSelectors,\s+username,\s+30000,\s+microsoftPasswordSelectors/

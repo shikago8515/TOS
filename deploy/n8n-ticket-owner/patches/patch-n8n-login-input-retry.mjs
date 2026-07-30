@@ -198,6 +198,22 @@ const ADIDAS_PASSWORD_BLOCK = `    const passwordInput = await firstVisibleTarge
 export function patchLoginInputRetrySource(input) {
   let source = String(input || "");
 
+  source = replaceRequired(
+    source,
+    `const microsoftPasswordSelectors = ["input[name='passwd']"];`,
+    `const microsoftPasswordSelectors = [
+    "input[name='passwd']:not([aria-hidden='true']):not([tabindex='-1']):not(.moveOffScreen)",
+  ];`,
+    "interactive Microsoft password selector"
+  );
+  source = replacePatternRequired(
+    source,
+    /    "input\[name='passwd'\]",\r?\n    \.\.\.adidasPasswordSelectors,/,
+    `    ...microsoftPasswordSelectors,
+    ...adidasPasswordSelectors,`,
+    "Microsoft password wait selector"
+  );
+
   const helperMarker = "async function fillLoginInputWithRetry(";
   if (!source.includes(helperMarker)) {
     const insertionMarker = "async function fillAdidasLoginIfPresent(";
