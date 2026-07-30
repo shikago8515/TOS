@@ -194,6 +194,10 @@ def file_payload(
     file_id = int(row.get("file_id") or row.get("id") or 0)
     filename = str(row.get("file_name") or row.get("original_filename") or "")
     status = normalize_status(activity.get("status"))
+    created_at, created_at_beijing = format_file_created_at(
+        row.get("file_created_epoch"),
+        row.get("file_created_at") or row.get("created_at"),
+    )
     return {
         "id": file_id,
         "activityId": str(row.get("activity_id") or activity.get("activity_id") or ""),
@@ -213,8 +217,8 @@ def file_payload(
         "fileType": detect_file_type(filename, row.get("content_type")),
         "fileSize": int(row.get("file_size") or 0),
         "sha256": str(row.get("sha256") or ""),
-        "createdAt": format_datetime(row.get("file_created_at") or row.get("created_at")),
-        "createdAtBeijing": format_beijing_datetime(row.get("file_created_at") or row.get("created_at")),
+        "createdAt": created_at,
+        "createdAtBeijing": created_at_beijing,
         "sourceSystem": str(activity.get("source_system") or ""),
         "storageProvider": str(row.get("storage_provider") or ""),
         "downloadPath": (
@@ -326,6 +330,17 @@ def format_beijing_datetime(value: Any) -> str:
         return str(value or "")
     source = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
     return source.astimezone(BEIJING_TZ).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def format_file_created_at(epoch_value: Any, fallback_value: Any) -> tuple[str, str]:
+    try:
+        source = datetime.fromtimestamp(float(epoch_value), timezone.utc)
+    except (TypeError, ValueError, OSError, OverflowError):
+        return format_datetime(fallback_value), format_beijing_datetime(fallback_value)
+    return (
+        source.isoformat().replace("+00:00", "Z"),
+        source.astimezone(BEIJING_TZ).strftime("%Y-%m-%d %H:%M:%S"),
+    )
 
 
 def duration_ms(started_at: Any, finished_at: Any) -> int:

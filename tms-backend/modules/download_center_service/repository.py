@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from utils.mysql_store import ensure_schema, mysql_connection
@@ -176,7 +176,8 @@ def list_activity_files(activity_id: str) -> list[dict[str, Any]]:
                        af.content_type,
                        af.file_size,
                        af.sha256,
-                       af.created_at
+                       af.created_at,
+                       UNIX_TIMESTAMP(af.created_at) AS file_created_epoch
                 FROM tos_activity_files af
                 WHERE af.activity_id = %s
                 ORDER BY af.created_at ASC, af.file_id ASC
@@ -215,6 +216,7 @@ def list_files(
                        af.file_size,
                        af.sha256,
                        af.created_at AS file_created_at,
+                       UNIX_TIMESTAMP(af.created_at) AS file_created_epoch,
                        ar.module_id,
                        ar.person_id,
                        ar.activity_type,
@@ -280,6 +282,7 @@ def get_file(file_id: int) -> dict[str, Any] | None:
                        af.file_size,
                        af.sha256,
                        af.created_at AS file_created_at,
+                       UNIX_TIMESTAMP(af.created_at) AS file_created_epoch,
                        ar.module_id,
                        ar.activity_type,
                        ar.activity_name,
@@ -322,6 +325,7 @@ def get_files(file_ids: list[int]) -> list[dict[str, Any]]:
                        af.file_size,
                        af.sha256,
                        af.created_at AS file_created_at,
+                       UNIX_TIMESTAMP(af.created_at) AS file_created_epoch,
                        ar.module_id,
                        ar.activity_type,
                        ar.activity_name,
@@ -516,12 +520,17 @@ def _build_file_where(filters: DownloadCenterFilters) -> tuple[str, list[Any]]:
             conditions.append(file_type_sql)
             params.extend(file_type_params)
     if filters.created_from:
-        conditions.append("af.created_at >= %s")
-        params.append(filters.created_from)
+        conditions.append("af.created_at >= FROM_UNIXTIME(%s)")
+        params.append(_datetime_to_epoch(filters.created_from))
     if filters.created_to:
-        conditions.append("af.created_at < %s")
-        params.append(filters.created_to)
+        conditions.append("af.created_at < FROM_UNIXTIME(%s)")
+        params.append(_datetime_to_epoch(filters.created_to))
     return f"WHERE {' AND '.join(conditions)}", params
+
+
+def _datetime_to_epoch(value: datetime) -> int:
+    source = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+    return int(source.timestamp())
 
 
 def _file_type_condition(file_type: str) -> tuple[str, list[Any]]:

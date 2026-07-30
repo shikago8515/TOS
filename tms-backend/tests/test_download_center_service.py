@@ -3,7 +3,7 @@ from __future__ import annotations
 import io
 import unittest
 import zipfile
-from datetime import datetime
+from datetime import datetime, timezone
 from unittest.mock import patch
 
 from modules.download_center_service import archive, repository, service
@@ -47,6 +47,7 @@ class DownloadCenterServiceTests(unittest.TestCase):
         self.assertEqual(payload["downloadableFileCount"], 2)
 
     def test_file_payload_exposes_download_center_path_and_screenshot_type(self) -> None:
+        created_at_utc = datetime(2026, 7, 30, 2, 34, 45, tzinfo=timezone.utc)
         payload = service.file_payload(
             {
                 "file_id": 18,
@@ -61,18 +62,24 @@ class DownloadCenterServiceTests(unittest.TestCase):
                 "storage_provider": "minio",
                 "bucket": "tos-results",
                 "object_key": "shipping/run-18/error-shot.PNG",
+                "file_created_at": datetime(2026, 7, 30, 10, 34, 45),
+                "file_created_epoch": int(created_at_utc.timestamp()),
             }
         )
 
         self.assertEqual(payload["fileType"], "图片")
         self.assertEqual(payload["downloadPath"], "/api/download-center/files/18/download")
         self.assertEqual(payload["status"], "failed")
+        self.assertEqual(payload["createdAt"], "2026-07-30T02:34:45Z")
+        self.assertEqual(payload["createdAtBeijing"], "2026-07-30 10:34:45")
 
     def test_file_where_only_returns_downloadable_objects_and_uses_parameters(self) -> None:
         filters = repository.DownloadCenterFilters(
             keyword="report",
             file_type="PDF",
             status_values=("success", "completed"),
+            created_from=datetime(2026, 7, 29, 16, 0, 0),
+            created_to=datetime(2026, 7, 30, 16, 0, 0),
         )
 
         where_clause, params = repository._build_file_where(filters)
@@ -81,8 +88,11 @@ class DownloadCenterServiceTests(unittest.TestCase):
         self.assertIn("af.object_key <> ''", where_clause)
         self.assertIn("LOWER(ar.status) IN", where_clause)
         self.assertNotIn("report", where_clause)
+        self.assertIn("af.created_at >= FROM_UNIXTIME(%s)", where_clause)
+        self.assertIn("af.created_at < FROM_UNIXTIME(%s)", where_clause)
         self.assertEqual(params[:2], ["success", "completed"])
-        self.assertEqual(params[-1], "%.pdf")
+        self.assertEqual(params[-3], "%.pdf")
+        self.assertEqual(params[-2:], [1785340800, 1785427200])
 
     @patch("modules.download_center_service.service.repository.list_activities")
     @patch("modules.download_center_service.service.repository.count_activities")
