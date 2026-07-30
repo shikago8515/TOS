@@ -181,6 +181,84 @@ test("container patches Task Center request-first fallback without changing the 
   );
   assert.equal(patchTaskCenterSource(patched), patched);
 
+  const previousDefinitionBlindAdapter = patched
+    .replace(
+      [
+        "        maxTaskCount: maxAttemptCount,",
+        "        requestTimeoutMs: Math.min(45000, normalizeBrowserPageTimeoutMs(timeoutMs)),",
+        "        definitionRecords: requestRecorder?.records || [],",
+        "      });",
+      ].join(patched.includes("\r\n") ? "\r\n" : "\n"),
+      [
+        "        maxTaskCount: maxAttemptCount,",
+        "        requestTimeoutMs: Math.min(45000, normalizeBrowserPageTimeoutMs(timeoutMs)),",
+        "      });",
+      ].join(patched.includes("\r\n") ? "\r\n" : "\n")
+    )
+    .replace(
+      [
+        "  const definitionRecords = (Array.isArray(options.definitionRecords)",
+        "    ? options.definitionRecords",
+        "    : [])",
+        "    .filter((item) => !String(item?.url || \"\").includes(N8N_DIRECT_TASKS_PATH));",
+      ].join(patched.includes("\r\n") ? "\r\n" : "\n"),
+      ""
+    )
+    .replace(
+      "  const allTasks = extractTaskCenterTasksFromRequestRecords([...definitionRecords, record])",
+      "  const allTasks = extractTaskCenterTasksFromRequestRecords([record])"
+    )
+    .replace(
+      [
+        "  const requestValue = n8nNonNullText(",
+        '    named["Type Of Process"]',
+        '    || named["Request Area"]',
+        '    || named["Request Category"]',
+        "    || codes.string2",
+        "  );",
+      ].join(patched.includes("\r\n") ? "\r\n" : "\n"),
+      "  const requestValue = n8nNonNullText(codes.string2);"
+    )
+    .replace(
+      [
+        '  const workingNumber = n8nNonNullText(named["Working Number"])',
+        "    || n8nFindWorkingNumber(codes);",
+      ].join(patched.includes("\r\n") ? "\r\n" : "\n"),
+      "  const workingNumber = n8nFindWorkingNumber(codes);"
+    )
+    .replace(
+      [
+        '  const factoryCode = n8nNonNullText(named["Factory Code"])',
+        "    || (directFieldType && n8nIsFactoryCode(codes.string10)",
+        "      ? n8nNonNullText(codes.string10)",
+        '      : "");',
+      ].join(patched.includes("\r\n") ? "\r\n" : "\n"),
+      [
+        "  const factoryCode = directFieldType && n8nIsFactoryCode(codes.string10)",
+        "    ? n8nNonNullText(codes.string10)",
+        '    : "";',
+      ].join(patched.includes("\r\n") ? "\r\n" : "\n")
+    );
+  const upgradedDefinitionAwareAdapter = patchTaskCenterSource(
+    previousDefinitionBlindAdapter
+  );
+  assert.match(
+    upgradedDefinitionAwareAdapter,
+    /definitionRecords: requestRecorder\?\.records \|\| \[\]/
+  );
+  assert.match(
+    upgradedDefinitionAwareAdapter,
+    /extractTaskCenterTasksFromRequestRecords\(\[\.\.\.definitionRecords, record\]\)/
+  );
+  assert.match(
+    upgradedDefinitionAwareAdapter,
+    /const factoryCode = n8nNonNullText\(named\["Factory Code"\]\)/
+  );
+  assert.equal(
+    patchTaskCenterSource(upgradedDefinitionAwareAdapter),
+    upgradedDefinitionAwareAdapter
+  );
+
   const legacyPatched = patched
     .replace(
       /    const requestRows = requestFirst && !n8nDirectTaskCollection\?\.tasks\?\.length\r?\n      \? extractCompleteRowsFromRequestRecords\(requestRecorder\.records, maxTicketCount\)\r?\n      : \[\];/,
