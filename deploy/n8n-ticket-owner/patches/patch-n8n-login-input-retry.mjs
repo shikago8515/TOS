@@ -72,7 +72,7 @@ const HELPER = `async function fillLoginInputWithRetry(
 
 `;
 
-const MICROSOFT_EMAIL_BLOCK = `  if (await isVisible(page, "input[name='loginfmt']")) {
+const MICROSOFT_EMAIL_BLOCK = `  if (await firstVisibleTarget(page, microsoftEmailSelectors)) {
     const microsoftEmailFilled = await fillLoginInputWithRetry(
       page,
       microsoftEmailSelectors,
@@ -148,9 +148,15 @@ export function patchLoginInputRetrySource(input) {
 
   source = replacePatternRequired(
     source,
-    /  if \(await isVisible\(page, "input\[name='loginfmt'\]"\)\) \{[\s\S]*?\n  \}(?=\r?\n\r?\n  await page\.waitForLoadState)/,
+    /  if \(await (?:isVisible\(page, "input\[name='loginfmt'\]"\)|firstVisibleTarget\(page, microsoftEmailSelectors\))\) \{[\s\S]*?\n  \}(?=\r?\n\r?\n  await page\.waitForLoadState)/,
     MICROSOFT_EMAIL_BLOCK,
     "Microsoft email branch"
+  );
+  source = replaceRequired(
+    source,
+    'if (!(await isVisible(page, "input[name=\'passwd\']")))',
+    "if (!(await firstVisibleTarget(page, microsoftPasswordSelectors)))",
+    "Microsoft password visibility"
   );
   source = replacePatternRequired(
     source,
@@ -166,6 +172,12 @@ export function patchLoginInputRetrySource(input) {
       "    );",
     ].join("\n"),
     "Microsoft password branch"
+  );
+  source = replaceRequired(
+    source,
+    'const stillOnPasswordPage = await isVisible(page, "input[name=\'passwd\']");',
+    "const stillOnPasswordPage = Boolean(await firstVisibleTarget(page, microsoftPasswordSelectors));",
+    "Microsoft password readback visibility"
   );
   source = replacePatternRequired(
     source,
@@ -190,6 +202,18 @@ export function patchLoginInputRetrySource(input) {
     /    const passwordInput = await firstVisibleTarget\(page, passwordSelectors\);\r?\n    if \(passwordInput\) \{[\s\S]*?\n    \}\r?\n\r?\n(?=    break;)/,
     ADIDAS_PASSWORD_BLOCK,
     "enterprise password branch"
+  );
+  source = replaceRequired(
+    source,
+    'if (await isVisible(page, "input[name=\'passwd\']")) {',
+    "if (await firstVisibleTarget(page, [\"input[name='passwd']\"])) {",
+    "transient password visibility"
+  );
+  source = replaceRequired(
+    source,
+    'const loginfmtVisible = await isVisible(page, "input[name=\'loginfmt\']");',
+    "const loginfmtVisible = Boolean(await firstVisibleTarget(page, [\"input[name='loginfmt']\"]));",
+    "transient email visibility"
   );
 
   return source;

@@ -13,8 +13,15 @@ async function demo(page, username, password, microsoftEmailSelectors, microsoft
 
   await page.waitForLoadState("domcontentloaded").catch(() => {});
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (!(await isVisible(page, "input[name='passwd']"))) {
+      break;
+    }
     await page.fill("input[name='passwd']", password);
     await clickFirstVisible(page, ["#idSIButton9", "input[type='submit']"]);
+    const stillOnPasswordPage = await isVisible(page, "input[name='passwd']");
+    if (!stillOnPasswordPage) {
+      break;
+    }
   }
 }
 
@@ -60,6 +67,14 @@ async function fillAdidasLoginIfPresent(page, username, password, options, selec
 
   return handled;
 }
+
+async function retryTransientAccountLookup(page) {
+  if (await isVisible(page, "input[name='passwd']")) {
+    return;
+  }
+  const loginfmtVisible = await isVisible(page, "input[name='loginfmt']");
+  return loginfmtVisible;
+}
 `;
 
 test("n8n login patch retries inputs that Microsoft replaces during rendering", () => {
@@ -89,6 +104,12 @@ test("n8n login patch retries inputs that Microsoft replaces during rendering", 
   );
   assert.match(patched, /inputValue\(\{ timeout: 1000 \}\)/);
   assert.match(patched, /firstUsableLocator\(liveMatch\.target, selector\)/);
+  assert.match(patched, /firstVisibleTarget\(page, microsoftEmailSelectors\)/);
+  assert.match(patched, /firstVisibleTarget\(page, microsoftPasswordSelectors\)/);
+  assert.doesNotMatch(
+    patched,
+    /isVisible\(page, "input\[name='(?:loginfmt|passwd)'\]"\)/
+  );
 });
 
 test("n8n login patch is idempotent", () => {
