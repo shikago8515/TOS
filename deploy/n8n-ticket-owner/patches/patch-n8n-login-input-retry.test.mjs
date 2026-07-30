@@ -4,8 +4,13 @@ import test from "node:test";
 import { patchLoginInputRetrySource } from "./patch-n8n-login-input-retry.mjs";
 
 const SOURCE = `
-async function demo(page, username, password, microsoftEmailSelectors, adidasPasswordSelectors) {
+async function demo(page, username, password, microsoftEmailSelectors) {
   const microsoftPasswordSelectors = ["input[name='passwd']"];
+  const adidasPasswordSelectors = [
+    "input[type='password']",
+    "input[name='password']",
+    "input[id*='password']",
+  ];
   if (await isVisible(page, "input[name='loginfmt']")) {
     await page.fill("input[name='loginfmt']", username);
     await clickFirstVisible(page, ["#idSIButton9", "input[type='submit']"]);
@@ -88,6 +93,10 @@ test("n8n login patch retries inputs that Microsoft replaces during rendering", 
   assert.match(
     patched,
     /input\[name='passwd'\]:not\(\[aria-hidden='true'\]\):not\(\[tabindex='-1'\]\):not\(\.moveOffScreen\)/
+  );
+  assert.match(
+    patched,
+    /input\[type='password'\]:not\(\[aria-hidden='true'\]\):not\(\[tabindex='-1'\]\):not\(\.moveOffScreen\)/
   );
   assert.match(
     patched,

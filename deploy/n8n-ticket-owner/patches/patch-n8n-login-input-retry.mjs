@@ -208,6 +208,16 @@ export function patchLoginInputRetrySource(input) {
   );
   source = replacePatternRequired(
     source,
+    /  const adidasPasswordSelectors = \[\r?\n    "input\[type='password'\]",\r?\n    "input\[name='password'\]",\r?\n    "input\[id\*='password'\]",\r?\n  \];/,
+    `  const adidasPasswordSelectors = [
+    "input[type='password']:not([aria-hidden='true']):not([tabindex='-1']):not(.moveOffScreen)",
+    "input[name='password']:not([aria-hidden='true']):not([tabindex='-1']):not(.moveOffScreen)",
+    "input[id*='password']:not([aria-hidden='true']):not([tabindex='-1']):not(.moveOffScreen)",
+  ];`,
+    "interactive enterprise password selectors"
+  );
+  source = replacePatternRequired(
+    source,
     /    "input\[name='passwd'\]",\r?\n    \.\.\.adidasPasswordSelectors,/,
     `    ...microsoftPasswordSelectors,
     ...adidasPasswordSelectors,`,
