@@ -173,6 +173,35 @@ test("n8n login patch is idempotent", () => {
   assert.equal(patchLoginInputRetrySource(once), once);
 });
 
+test("n8n login patch upgrades the previously deployed single-transition image", () => {
+  const current = patchLoginInputRetrySource(SOURCE);
+  const previousPostEmailBlock = `  await waitForAny(page, [
+    ...microsoftPasswordSelectors,
+    ...adidasPasswordSelectors,
+    "#passwordError",
+    "#usernameError",
+    "#KmsiDescription",
+    ...microsoftAccountPickerSelectors,
+    ...signedInSelectors,
+  ], options.navigationTimeoutMs);
+
+  await selectMicrosoftAccountIfPresent(page, username, options);
+  await handleStaySignedInPrompt(page, options);`;
+  const previousImageSource = current.replace(
+    /  for \(let transitionAttempt = 0; transitionAttempt < 4; transitionAttempt \+= 1\) \{[\s\S]*?  await handleStaySignedInPrompt\(page, options\);/,
+    previousPostEmailBlock
+  );
+
+  assert.doesNotMatch(previousImageSource, /transitionAttempt < 4/);
+  const upgraded = patchLoginInputRetrySource(previousImageSource);
+  assert.match(upgraded, /transitionAttempt < 4/);
+  assert.match(
+    upgraded,
+    /selectMicrosoftAccountIfPresent\(page, username, options\);\s+if \(await firstVisibleTarget\(page, microsoftEmailSelectors\)\)/
+  );
+  assert.equal(patchLoginInputRetrySource(upgraded), upgraded);
+});
+
 test("n8n login patch falls through to password when the email input becomes stale", async () => {
   const patched = patchLoginInputRetrySource(SOURCE);
   const emailSelectors = ["input[type='email']"];

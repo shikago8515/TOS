@@ -268,9 +268,12 @@ export function patchLoginInputRetrySource(input) {
       "Microsoft password wait selector"
     );
   }
-  source = replacePatternRequired(
+  source = replaceAnyPatternRequired(
     source,
-    /  await waitForAny\(page, \[\r?\n    \.\.\.microsoftPasswordSelectors,\r?\n    \.\.\.adidasPasswordSelectors,\r?\n    "#passwordError",\r?\n    "#usernameError",\r?\n    "#idRichContext_DisplaySign",\r?\n    "#KmsiDescription",\r?\n    "#idBtn_Back",\r?\n    \.\.\.signedInSelectors,\r?\n  \], options\.navigationTimeoutMs\);\r?\n\r?\n  await handleStaySignedInPrompt\(page, options\);/,
+    [
+      /  await waitForAny\(page, \[\r?\n    \.\.\.microsoftPasswordSelectors,\r?\n    \.\.\.adidasPasswordSelectors,\r?\n    "#passwordError",\r?\n    "#usernameError",\r?\n    "#idRichContext_DisplaySign",\r?\n    "#KmsiDescription",\r?\n    "#idBtn_Back",\r?\n    \.\.\.signedInSelectors,\r?\n  \], options\.navigationTimeoutMs\);\r?\n\r?\n  await handleStaySignedInPrompt\(page, options\);/,
+      /  await waitForAny\(page, \[\r?\n    \.\.\.microsoftPasswordSelectors,\r?\n    \.\.\.adidasPasswordSelectors,\r?\n    "#passwordError",\r?\n    "#usernameError",\r?\n    "#KmsiDescription",\r?\n    \.\.\.microsoftAccountPickerSelectors,\r?\n    \.\.\.signedInSelectors,\r?\n  \], options\.navigationTimeoutMs\);\r?\n\r?\n  await selectMicrosoftAccountIfPresent\(page, username, options\);\r?\n  await handleStaySignedInPrompt\(page, options\);/,
+    ],
     MICROSOFT_POST_EMAIL_BLOCK,
     "Microsoft post-email state wait"
   );
@@ -385,6 +388,18 @@ function replacePatternRequired(source, pattern, after, label) {
   }
   if (pattern.test(source)) {
     return source.replace(pattern, after);
+  }
+  throw new Error(`n8n login patch: ${label} was not found.`);
+}
+
+function replaceAnyPatternRequired(source, patterns, after, label) {
+  if (source.includes(after)) {
+    return source;
+  }
+  for (const pattern of patterns) {
+    if (pattern.test(source)) {
+      return source.replace(pattern, after);
+    }
   }
   throw new Error(`n8n login patch: ${label} was not found.`);
 }
