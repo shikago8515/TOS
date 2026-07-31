@@ -147,13 +147,18 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(patched, /function n8nNormalizeDirectTaskSummary/);
   assert.match(
     patched,
-    /const poNumbers = n8nCollectPurchaseOrderNumbers\(named, codes\)/,
+    /const poNumbers = n8nCollectPurchaseOrderNumbers\(named, layout\.poValues\)/,
     "every supported type must bind explicit named PO values from its own Task Center task"
   );
   assert.match(
     patched,
-    /named\["S4 PO No"\],[\s\S]*named\["S4 Market PO No"\],[\s\S]*named\["PO Number"\],[\s\S]*codes\.string7/,
+    /named\["S4 PO No"\],[\s\S]*named\["S4 Market PO No"\],[\s\S]*named\["PO Number"\],[\s\S]*\.\.\.explicitPoValues/,
     "task-definition field names must select the PO without treating LO Office as a PO"
+  );
+  assert.match(
+    patched,
+    /"proceed with request"[\s\S]*request: codes\.string1,[\s\S]*poValues: \[codes\.string6, codes\.string7\],[\s\S]*factory: codes\.string9/,
+    "F/G/C raw fields must follow their explicit Task Center layout when definitions arrive late"
   );
   assert.doesNotMatch(
     patched,
@@ -177,7 +182,7 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(patched, /named\["Request Area"\] = requestValue/);
   assert.match(
     patched,
-    /named\["Type Of Process"\][\s\S]*named\["Request Area"\][\s\S]*named\["Request Category"\][\s\S]*codes\.string2/,
+    /named\["Type Of Process"\][\s\S]*named\["Request Area"\][\s\S]*named\["Request Category"\][\s\S]*named\["Task Of Process"\][\s\S]*layout\.request/,
     "semantic task-definition fields must take precedence over type-specific string slots"
   );
   assert.match(
@@ -443,7 +448,11 @@ test("container patches Task Center request-first fallback without changing the 
       "  return mergeTicketOwnerRows(rows).slice(0, maxRows);"
     );
   const upgradedDirectAdapter = patchTaskCenterSource(previousDirectAdapter);
-  assert.match(upgradedDirectAdapter, /const poNumbers = n8nCollectPurchaseOrderNumbers\(named, codes\)/);
+  assert.match(
+    upgradedDirectAdapter,
+    /const poNumbers = n8nCollectPurchaseOrderNumbers\(named, layout\.poValues\)/
+  );
+  assert.match(upgradedDirectAdapter, /function n8nResolveDirectTaskFieldLayout/);
   assert.match(upgradedDirectAdapter, /named\["S4 PO No"\]/);
   assert.match(upgradedDirectAdapter, /named\["S4 Market PO No"\]/);
   assert.match(upgradedDirectAdapter, /function n8nFindWorkingNumber/);
@@ -556,6 +565,33 @@ test("server direct adapter decodes the real G-task field layout from SAP defini
   assert.equal(normalized.factoryCode, "3LP001");
   assert.notEqual(normalized.poNumber, "0000000071");
 
+  const rawProceedWithRequest = n8nNormalizeDirectTaskSummary({
+    caseNumber: "10728494",
+    taskType: "Proceed with Request",
+    customCodeValues: {
+      string1: "Transport Mode Change",
+      string3: "Proceed with Request",
+      string4: "10728494",
+      string6: "0902792779",
+      string7: "null",
+      string9: "3LP001",
+      string10: "0000000071",
+    },
+    namedCustomAttributes: {
+      string1: "Transport Mode Change",
+      string3: "Proceed with Request",
+      string4: "10728494",
+      string6: "0902792779",
+      string7: "null",
+      string9: "3LP001",
+      string10: "0000000071",
+    },
+  });
+  assert.equal(rawProceedWithRequest.request, "Transport Mode Change");
+  assert.deepEqual(rawProceedWithRequest.poNumbers, ["0902792779"]);
+  assert.equal(rawProceedWithRequest.factoryCode, "3LP001");
+  assert.notEqual(rawProceedWithRequest.poNumber, "0000000071");
+
   const directRowsSource = patched.match(
     /function n8nBuildDirectTaskRows[\s\S]*?(?=function n8nFilterRecoveredFailedTickets)/
   )?.[0] || "";
@@ -583,6 +619,12 @@ test("server direct adapter decodes the real G-task field layout from SAP defini
   assert.equal(directRow.Request, "Early/Hold Shipment");
   assert.equal(directRow["PO Number"], "0902892250");
   assert.equal(directRow.Factory, "3LP001");
+
+  const [rawProceedWithRequestRow] = n8nBuildDirectTaskRows([rawProceedWithRequest], 5);
+  assert.equal(rawProceedWithRequestRow["Case Number"], "10728494");
+  assert.equal(rawProceedWithRequestRow.Request, "Transport Mode Change");
+  assert.equal(rawProceedWithRequestRow["PO Number"], "0902792779");
+  assert.equal(rawProceedWithRequestRow.Factory, "3LP001");
 });
 
 test("container disables only the isolated executor HTTP request timeout", async () => {
