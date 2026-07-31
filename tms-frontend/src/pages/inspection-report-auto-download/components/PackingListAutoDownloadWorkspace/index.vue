@@ -84,7 +84,7 @@
                 :default-username="DEFAULT_TRADEBEYOND_USERNAME"
                 :extra-action-label="'浏览器登录'"
                 :extra-action-icon="'shield-check'"
-                :extra-action-disabled="sessionPreparing || !executorHealth?.ok"
+                :extra-action-disabled="sessionPreparing"
                 :extra-action-loading="sessionPreparing"
                 @state="handleCredentialState"
                 @notice="handleCredentialNotice"
@@ -96,11 +96,19 @@
               >
                 <AppIcon :name="sharedSession?.fresh ? 'check-circle' : 'shield-check'" />
                 <span>
-                  <strong>{{ text(sharedSession?.fresh ? '共享会话已就绪' : '首次运行需要浏览器登录') }}</strong>
+                  <strong>
+                    {{ text(sharedSession?.fresh
+                      ? '共享会话已就绪'
+                      : executorHealth?.ok
+                        ? '浏览器登录尚未建立'
+                        : '连接助手后检查登录状态') }}
+                  </strong>
                   <small>
                     {{ text(sharedSession?.fresh
                       ? '本机 24 小时内优先复用当前会话；下载过程仍在后台静默运行。'
-                      : '遇到验证码或 MFA 时会打开浏览器，请完成登录；成功后窗口自动关闭。') }}
+                      : executorHealth?.ok
+                        ? '遇到验证码或 MFA 时会打开浏览器，请完成登录；成功后窗口自动关闭。'
+                        : '当前无法读取本机会话；连接助手后会自动检查，不代表登录已经失效。') }}
                   </small>
                 </span>
               </div>
@@ -819,16 +827,15 @@ async function refreshTradeBeyondSessionStatus(silent = false): Promise<void> {
 
 async function prepareTradeBeyondSharedSession(): Promise<void> {
   if (!entry || sessionPreparing.value) return
-  if (!executorHealth.value?.ok || !executorSessionLoginUrl.value) {
-    messageTone.value = 'warning'
-    message.value = text('请先启动本机自动化执行器。')
-    return
-  }
 
   sessionPreparing.value = true
-  messageTone.value = 'info'
-  message.value = text('正在打开 TradeBeyond 登录浏览器；请完成登录，成功后窗口会自动关闭。')
   try {
+    messageTone.value = 'info'
+    message.value = text('正在启动本机自动化助手和验货报告执行器…')
+    if (!await ensureReady() || !executorSessionLoginUrl.value) {
+      throw new Error(text('未能启动本机自动化助手或验货报告执行器。请确认已安装最新版 TOS 自动化助手后重试。'))
+    }
+    message.value = text('正在打开 TradeBeyond 登录浏览器；请完成登录，成功后窗口会自动关闭。')
     const credentials = await buildCredentialPayload()
     const response = await fetch(executorSessionLoginUrl.value, {
       method: 'POST',
@@ -1144,11 +1151,18 @@ function handleBatchFileNotice(notice: { tone: 'success' | 'error'; message: str
 
 async function startActiveApp(silent: boolean): Promise<void> {
   if (!entry || launching.value) return
+  if (!electronSupported && !launcherReachable.value) {
+    primeLocalAutomationLauncherBoot()
+  }
   launching.value = true
   try {
     const result = await launchAutomationConsole(entry.appId)
     if (!result.success) {
       throw new Error(result.error || 'Launch failed.')
+    }
+    const executorReady = await waitForExecutorHealthReady(30_000)
+    if (!executorReady) {
+      throw new Error(text('执行器已启动，但健康检查暂时未连上。请点刷新，或稍后重试。'))
     }
     if (!silent) {
       messageTone.value = 'success'
@@ -1163,6 +1177,32 @@ async function startActiveApp(silent: boolean): Promise<void> {
     launching.value = false
     await refreshExecutorState(true).catch(() => {})
   }
+}
+
+async function waitForExecutorHealthReady(timeoutMs: number): Promise<boolean> {
+  if (!entry) return false
+  const startedAt = Date.now()
+  let lastError = ''
+  while (Date.now() - startedAt < timeoutMs) {
+    try {
+      executorHealth.value = await probeLocalExecutorHealth(entry.executorBaseUrl)
+      if (executorHealth.value?.ok) {
+        launcherReachable.value = true
+        if (activeApp.value) activeApp.value = { ...activeApp.value, running: true }
+        return true
+      }
+    } catch (error) {
+      lastError = readErrorMessage(error, 'executor health probe failed')
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 500))
+  }
+  await recordWebAutomationEvent('inspection-report-executor-health-wait-timeout', {
+    appId: entry.appId,
+    entryId: entry.id,
+    executorBaseUrl: entry.executorBaseUrl,
+    error: lastError,
+  })
+  return false
 }
 
 async function stopActiveApp(): Promise<void> {

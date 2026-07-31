@@ -1205,6 +1205,22 @@ const staticTextTranslations: Record<string, string> = {
   浏览器登录: 'Browser sign-in',
   共享会话已就绪: 'Shared session ready',
   首次运行需要浏览器登录: 'Browser sign-in required for the first run',
+  浏览器登录尚未建立: 'Browser sign-in has not been established',
+  连接助手后检查登录状态: 'Connect the helper to check sign-in status',
+  '当前无法读取本机会话；连接助手后会自动检查，不代表登录已经失效。':
+    'The local session cannot be checked while the helper is disconnected. It will be checked automatically after reconnecting; this does not mean the sign-in has expired.',
+  '正在启动本机自动化助手和验货报告执行器…':
+    'Starting the local automation helper and inspection report executor…',
+  '未能启动本机自动化助手或验货报告执行器。请确认已安装最新版 TOS 自动化助手后重试。':
+    'The local automation helper or inspection report executor could not be started. Install the latest TOS Automation Helper and try again.',
+  '执行器已启动，但健康检查暂时未连上。请点刷新，或稍后重试。':
+    'The executor started, but its health check is not reachable yet. Refresh or try again shortly.',
+  '已完成 PO': 'Completed POs',
+  '完成 PO': 'Completed POs',
+  '失败 PO': 'Failed POs',
+  '待处理 PO': 'Pending POs',
+  '份 PDF': 'PDF files',
+  'PDF 文件': 'PDF files',
   '本机 24 小时内优先复用当前会话；下载过程仍在后台静默运行。':
     'This device reuses the current session for up to 24 hours; downloads continue silently in the background.',
   '遇到验证码或 MFA 时会打开浏览器，请完成登录；成功后窗口自动关闭。':
