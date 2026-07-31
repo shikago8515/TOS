@@ -2,15 +2,21 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import {
+  buildInspectionReportChromeLaunchOptions,
+  INSPECTION_REPORT_BROWSER_ENGINE,
+} from "./browser-launch.mjs";
+
 export const TRADEBEYOND_ORIGIN = "https://adidas.tradebeyond.com";
 export const DEFAULT_TRADEBEYOND_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 
 const MODULE_ID = "inspection-report-auto-download";
-const SESSION_METADATA_VERSION = 2;
-const HEADLESS_LOGIN_METHOD = "headless-chromium-login";
-const HEADLESS_PROFILE_METHOD = "headless-chromium-profile";
-const VISIBLE_LOGIN_METHOD = "visible-chromium-login";
-const VISIBLE_PROFILE_METHOD = "visible-chromium-profile";
+const SESSION_METADATA_VERSION = 3;
+const PROFILE_ID_PATTERN = /^profile-chrome-[a-f0-9]{24}$/;
+const HEADLESS_LOGIN_METHOD = "headless-chrome-login";
+const HEADLESS_PROFILE_METHOD = "headless-chrome-profile";
+const VISIBLE_LOGIN_METHOD = "visible-chrome-login";
+const VISIBLE_PROFILE_METHOD = "visible-chrome-profile";
 const SUPPORTED_SESSION_METHODS = new Set([
   HEADLESS_LOGIN_METHOD,
   HEADLESS_PROFILE_METHOD,
@@ -276,17 +282,16 @@ export async function acquireTradeBeyondAuthorizationWithHeadlessBrowser(options
     buildVisibleBrowserLaunchOptions: options.buildVisibleBrowserLaunchOptions,
     config: {
       ...options.config,
-      browser: "chromium",
+      browser: INSPECTION_REPORT_BROWSER_ENGINE,
       headless: !interactive,
     },
     contextOptions: {
       acceptDownloads: true,
       viewport: { width: 1440, height: 1000 },
     },
-    launchOptions: {
-      ...(options.config?.launchOptions || {}),
+    launchOptions: buildInspectionReportChromeLaunchOptions(options.config?.launchOptions, {
       headless: !interactive,
-    },
+    }),
     log: options.log,
     persistentProfileDir: options.persistentProfileDir,
     purpose: interactive
@@ -722,13 +727,13 @@ function resolveSessionIdentity(credentials, metadata) {
   if (normalizedUsername) {
     const usernameHash = hashUsername(normalizedUsername);
     return {
-      profileId: `profile-${usernameHash.slice(0, 24)}`,
+      profileId: `profile-chrome-${usernameHash.slice(0, 24)}`,
       usernameHash,
     };
   }
   if (
     isCurrentSessionMetadata(metadata)
-    && /^profile-[a-f0-9]{24}$/.test(String(metadata.profileId || ""))
+    && PROFILE_ID_PATTERN.test(String(metadata.profileId || ""))
     && /^[a-f0-9]{64}$/.test(String(metadata.usernameHash || ""))
   ) {
     return {

@@ -6,6 +6,10 @@ import {
   persistInspectionReportAutoDownloadCheckpoint,
   prepareInspectionReportAutoDownloadRun,
 } from "./workflow.mjs";
+import {
+  buildInspectionReportChromeLaunchOptions,
+  INSPECTION_REPORT_BROWSER_ENGINE,
+} from "./browser-launch.mjs";
 
 const TRADEBEYOND_ORIGIN = "https://adidas.tradebeyond.com";
 const INSPECTION_REPORT_LIST_API_PATH = "/api/inspectReport/view/inspectReportView";
@@ -283,7 +287,7 @@ export async function runInspectionReportAutoDownloadWorkflow(options) {
   });
 
   let authorization;
-  let authMethod = "headless-chromium-login";
+  let authMethod = "headless-chrome-login";
 
   try {
     authorization = await sessionManager.getRequestAuthorization({
@@ -302,7 +306,7 @@ export async function runInspectionReportAutoDownloadWorkflow(options) {
         });
       },
     });
-    authMethod = authorization.authMethod || "headless-chromium-login";
+    authMethod = authorization.authMethod || "headless-chrome-login";
 
     let dateDiscovery = null;
     if (reportDateMode) {
@@ -742,14 +746,14 @@ async function renderPreparedInspectionReportGroups(options) {
     buildVisibleBrowserLaunchOptions: options.buildVisibleBrowserLaunchOptions,
     config: {
       ...options.config,
-      browser: "chromium",
+      browser: INSPECTION_REPORT_BROWSER_ENGINE,
     },
     contextOptions: {
       acceptDownloads: true,
       serviceWorkers: "block",
       viewport: { width: 1440, height: 1100 },
     },
-    launchOptions: { headless: true },
+    launchOptions: buildInspectionReportChromeLaunchOptions({}, { headless: true }),
     log: options.log,
     persistentProfileDir: options.authorization?.persistentProfileDir,
     purpose: "inspection-report-hidden-preview-pdf",

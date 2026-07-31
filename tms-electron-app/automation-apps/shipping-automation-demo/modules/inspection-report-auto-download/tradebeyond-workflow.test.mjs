@@ -24,6 +24,11 @@ import {
   prepareInspectionReportRunDownloadDirectory,
 } from "./download-directory.mjs";
 import {
+  buildInspectionReportChromeLaunchOptions,
+  INSPECTION_REPORT_BROWSER_CHANNEL,
+  INSPECTION_REPORT_BROWSER_ENGINE,
+} from "./browser-launch.mjs";
+import {
   normalizeManualPoNumbers,
   validateInspectionReportWorkbookPayload,
 } from "./workbook.mjs";
@@ -37,6 +42,19 @@ assert.equal(resolveInspectionReportPdfWorkerCount({ groupCount: 22, workerCount
 assert.equal(resolveInspectionReportPdfWorkerCount({ groupCount: 3, workerCount: 6 }), 3);
 assert.equal(resolveInspectionReportPdfWorkerCount({ groupCount: 0, workerCount: 6 }), 0);
 assert.equal(resolveInspectionReportPdfWorkerCount({ groupCount: 22, workerCount: 2 }), 2);
+assert.equal(INSPECTION_REPORT_BROWSER_ENGINE, "chromium");
+assert.equal(INSPECTION_REPORT_BROWSER_CHANNEL, "chrome");
+assert.deepEqual(
+  buildInspectionReportChromeLaunchOptions(
+    { args: ["--disable-gpu"], channel: "msedge" },
+    { headless: true },
+  ),
+  {
+    args: ["--disable-gpu"],
+    channel: "chrome",
+    headless: true,
+  },
+);
 assert.deepEqual(buildInspectionReportVersionCandidates(2), [2]);
 assert.deepEqual(
   buildInspectionReportVersionCandidates(2, true),
@@ -436,7 +454,10 @@ assert.deepEqual(reportDateOnly.groups, []);
 
 const workflowSource = await readFile(new URL("./tradebeyond-workflow.mjs", import.meta.url), "utf8");
 assert.doesNotMatch(workflowSource, /headless:\s*false/);
-assert.match(workflowSource, /launchOptions:\s*\{\s*headless:\s*true\s*\}/);
+assert.match(
+  workflowSource,
+  /launchOptions:\s*buildInspectionReportChromeLaunchOptions\(\{\},\s*\{\s*headless:\s*true\s*\}\)/,
+);
 assert.match(workflowSource, /Report Date/);
 assert.doesNotMatch(workflowSource, /forceBrowserFallback|openHiddenBrowserRequestFallback/);
 assert.doesNotMatch(workflowSource, /\.screenshot\s*\(/);

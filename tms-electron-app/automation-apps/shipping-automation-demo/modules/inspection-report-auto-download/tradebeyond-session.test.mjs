@@ -261,7 +261,7 @@ test("waits for the app shell to redirect to CAS before submitting credentials",
     });
 
     assert.equal(result.ok, true);
-    assert.equal(result.authMethod, "headless-chromium-login");
+    assert.equal(result.authMethod, "headless-chrome-login");
     assert.equal(browserFactory.launchCount, 1);
   } finally {
     await rm(runtimeDataRoot, { force: true, recursive: true, maxRetries: 5, retryDelay: 50 });
@@ -292,7 +292,7 @@ test("falls back to a DOM click when the official login control is covered", asy
     });
 
     assert.equal(result.ok, true);
-    assert.equal(result.authMethod, "headless-chromium-login");
+    assert.equal(result.authMethod, "headless-chrome-login");
   } finally {
     await rm(runtimeDataRoot, { force: true, recursive: true, maxRetries: 5, retryDelay: 50 });
   }
@@ -339,14 +339,15 @@ test("an explicit browser login uses a visible persistent browser and caches onl
     });
 
     assert.equal(loginResult.ok, true);
-    assert.equal(loginResult.authMethod, "visible-chromium-login");
+    assert.equal(loginResult.authMethod, "visible-chrome-login");
     assert.equal(loginResult.browserVisible, false);
     assert.equal(browserFactory.launchCount, 1);
     assert.equal(browserFactory.launches[0].launchOptions.headless, false);
+    assert.equal(browserFactory.launches[0].launchOptions.channel, "chrome");
     assert.equal(browserFactory.launches[0].runContext.browserMode, "local");
     assert.equal(browserFactory.launches[0].runContext.headless, false);
     assert.equal(browserFactory.sessions[0].closed, true);
-    assert.match(browserFactory.launches[0].persistentProfileDir, /profile-[a-f0-9]{24}$/);
+    assert.match(browserFactory.launches[0].persistentProfileDir, /profile-chrome-[a-f0-9]{24}$/);
     assert.doesNotMatch(browserFactory.launches[0].persistentProfileDir, /account/i);
     assert.match(authorization.headers.Authorization, /^Bearer\s+\S+$/);
     assert.equal(observedUrls.length, 1);
@@ -419,7 +420,7 @@ test("MFA in the hidden browser falls back to a visible login and closes it afte
     assert.equal(browserFactory.launches[0].launchOptions.headless, true);
     assert.equal(browserFactory.launches[1].launchOptions.headless, false);
     assert.equal(browserFactory.sessions.every((session) => session.closed), true);
-    assert.equal(authorization.authMethod, "visible-chromium-login");
+    assert.equal(authorization.authMethod, "visible-chrome-login");
     assert.deepEqual(interactiveEvents, [{ code: "TRADEBEYOND_MFA_REQUIRED" }]);
   } finally {
     await rm(runtimeDataRoot, { force: true, recursive: true, maxRetries: 5, retryDelay: 50 });
@@ -459,7 +460,7 @@ test("a restarted helper reopens the headless profile without requiring credenti
 
     assert.equal(status.fresh, true);
     assert.equal(secondBrowserFactory.launchCount, 1);
-    assert.equal(authorization.authMethod, "headless-chromium-profile");
+    assert.equal(authorization.authMethod, "headless-chrome-profile");
   } finally {
     await rm(runtimeDataRoot, { force: true, recursive: true, maxRetries: 5, retryDelay: 50 });
   }
