@@ -19,7 +19,7 @@ const HELPER = `async function fillLoginInputWithRetry(
 
   while (Date.now() < deadline) {
     const skipMatch = Array.isArray(skipSelectors) && skipSelectors.length > 0
-      ? await firstStableVisibleTarget(page, skipSelectors).catch(() => null)
+      ? await firstStableVisibleTarget(page, skipSelectors, 400, selectors).catch(() => null)
       : null;
     if (skipMatch) {
       recordN8nLoginTrace(page, "next-state-visible-before-fill", {
@@ -85,7 +85,7 @@ const HELPER = `async function fillLoginInputWithRetry(
               transitionCheck += 1
             ) {
               const transitionMatch = Array.isArray(skipSelectors) && skipSelectors.length > 0
-                ? await firstStableVisibleTarget(page, skipSelectors).catch(() => null)
+                ? await firstStableVisibleTarget(page, skipSelectors, 400, selectors).catch(() => null)
                 : null;
               if (transitionMatch) {
                 recordN8nLoginTrace(page, "next-state-visible", {
@@ -109,7 +109,7 @@ const HELPER = `async function fillLoginInputWithRetry(
                 ) {
                   const replacementTransitionMatch =
                     Array.isArray(skipSelectors) && skipSelectors.length > 0
-                      ? await firstStableVisibleTarget(page, skipSelectors).catch(() => null)
+                      ? await firstStableVisibleTarget(page, skipSelectors, 400, selectors).catch(() => null)
                       : null;
                   if (replacementTransitionMatch) {
                     recordN8nLoginTrace(page, "next-state-visible", {
@@ -191,13 +191,29 @@ const HELPER = `async function fillLoginInputWithRetry(
   throw new Error("Login input disappeared before it could be filled.");
 }
 
-async function firstStableVisibleTarget(page, selectors, stableMs = 400) {
+async function firstStableVisibleTarget(
+  page,
+  selectors,
+  stableMs = 400,
+  absentSelectors = []
+) {
   const firstMatch = await firstVisibleTarget(page, selectors).catch(() => null);
   if (!firstMatch) {
     return null;
   }
   await pageWait(page, Math.max(200, Math.min(Number(stableMs) || 400, 1000)));
-  return await firstVisibleTarget(page, [firstMatch.selector]).catch(() => null);
+  const stableMatch = await firstVisibleTarget(page, [firstMatch.selector]).catch(() => null);
+  if (!stableMatch) {
+    return null;
+  }
+  if (
+    Array.isArray(absentSelectors)
+    && absentSelectors.length > 0
+    && await firstVisibleTarget(page, absentSelectors).catch(() => null)
+  ) {
+    return null;
+  }
+  return stableMatch;
 }
 
 function recordN8nLoginTrace(page, event, details = {}) {
@@ -419,7 +435,7 @@ export function patchLoginInputRetrySource(input) {
     || !source.includes("replacementCheck < 16 && Date.now() < replacementDeadline")
     || !source.includes('recordN8nLoginTrace(page, "submitted-with-enter"')
     || !source.includes('recordN8nLoginTrace(page, "next-state-visible-before-fill"')
-    || !source.includes("async function firstStableVisibleTarget(page, selectors, stableMs = 400)")
+    || !source.includes("absentSelectors = []")
     || !source.includes("pressSequentially(String(value)")
     || !source.includes("captureN8nLoginDiagnostics(page)")
   ) {
