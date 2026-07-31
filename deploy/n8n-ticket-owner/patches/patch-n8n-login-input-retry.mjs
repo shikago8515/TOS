@@ -378,6 +378,22 @@ const ADIDAS_PASSWORD_BLOCK = `    const passwordInput = await firstVisibleTarge
 export function patchLoginInputRetrySource(input) {
   let source = String(input || "");
 
+  const legacyMicrosoftEmailSelectors =
+    `const microsoftEmailSelectors = ["input[name='loginfmt']"];`;
+  const interactiveMicrosoftEmailSelectors = `const microsoftEmailSelectors = [
+    "input[name='loginfmt']:not([aria-hidden='true']):not([tabindex='-1']):not(.moveOffScreen)",
+  ];`;
+  if (source.includes(legacyMicrosoftEmailSelectors)) {
+    source = source.replace(
+      legacyMicrosoftEmailSelectors,
+      interactiveMicrosoftEmailSelectors
+    );
+  } else if (
+    source.includes("async function fillMicrosoftLogin")
+    && !source.includes(interactiveMicrosoftEmailSelectors)
+  ) {
+    throw new Error("n8n login patch: interactive Microsoft email selector was not found.");
+  }
   source = replaceRequired(
     source,
     `const microsoftPasswordSelectors = ["input[name='passwd']"];`,
@@ -484,11 +500,22 @@ export function patchLoginInputRetrySource(input) {
     ADIDAS_EMAIL_BLOCK,
     "enterprise email branch"
   );
-  const microsoftGuard = `    if (await anyVisible(page, ["input[name='loginfmt']", "input[name='passwd']"])) {
+  const legacyMicrosoftGuard = `    if (await anyVisible(page, ["input[name='loginfmt']", "input[name='passwd']"])) {
       break;
     }
 
 `;
+  const microsoftGuard = `    if (await anyVisible(page, [
+      "input[name='loginfmt']:not([aria-hidden='true']):not([tabindex='-1']):not(.moveOffScreen)",
+      "input[name='passwd']:not([aria-hidden='true']):not([tabindex='-1']):not(.moveOffScreen)",
+    ])) {
+      break;
+    }
+
+`;
+  if (source.includes(legacyMicrosoftGuard)) {
+    source = source.replace(legacyMicrosoftGuard, microsoftGuard);
+  }
   if (!source.includes(microsoftGuard)) {
     const emailMarker = "    const email = await firstVisibleTarget(page, emailSelectors);";
     if (!source.includes(emailMarker)) {
@@ -508,10 +535,13 @@ export function patchLoginInputRetrySource(input) {
     "if (await firstVisibleTarget(page, [\"input[name='passwd']\"])) {",
     "transient password visibility"
   );
-  source = replaceRequired(
+  source = replaceAnyPatternRequired(
     source,
-    'const loginfmtVisible = await isVisible(page, "input[name=\'loginfmt\']");',
-    "const loginfmtVisible = Boolean(await firstVisibleTarget(page, [\"input[name='loginfmt']\"]));",
+    [
+      /const loginfmtVisible = await isVisible\(page, "input\[name='loginfmt'\]"\);/,
+      /const loginfmtVisible = Boolean\(await firstVisibleTarget\(page, \["input\[name='loginfmt'\]"\]\)\);/,
+    ],
+    "const loginfmtVisible = Boolean(await firstVisibleTarget(page, [\"input[name='loginfmt']:not([aria-hidden='true']):not([tabindex='-1']):not(.moveOffScreen)\"]));",
     "transient email visibility"
   );
   if (!source.includes("n8nLoginDiagnostics: await captureN8nLoginDiagnostics(page)")) {
