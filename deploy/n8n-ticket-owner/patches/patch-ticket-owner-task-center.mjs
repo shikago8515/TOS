@@ -355,7 +355,7 @@ export function patchTaskCenterSource(input) {
       "    ? options.definitionRecords",
       "    : [])",
       "    .filter((item) => !String(item?.url || \"\").includes(N8N_DIRECT_TASKS_PATH));",
-      "  const maxPages = Math.max(1, Math.min(50, Math.ceil(maxTaskCount / N8N_DIRECT_TASK_PAGE_SIZE)));",
+      "  const maxPages = Math.max(1, Math.ceil(maxTaskCount / N8N_DIRECT_TASK_PAGE_SIZE));",
       "  const rawTasks = [];",
       "  let firstResponseUrl = \"\";",
       "",
@@ -1151,6 +1151,12 @@ export function patchTaskCenterSource(input) {
   source = source.replace(taskSummaryHelpersPattern, canonicalTaskSummaryHelpers);
 
   source = source
+    .split(
+      "Math.max(1, Math.min(50, Math.ceil(maxTaskCount / N8N_DIRECT_TASK_PAGE_SIZE)))"
+    )
+    .join(
+      "Math.max(1, Math.ceil(maxTaskCount / N8N_DIRECT_TASK_PAGE_SIZE))"
+    )
     .split("Math.min(20000, normalizeBrowserPageTimeoutMs(timeoutMs))")
     .join("Math.min(300000, normalizeBrowserPageTimeoutMs(timeoutMs))")
     .split("Math.min(45000, normalizeBrowserPageTimeoutMs(timeoutMs))")

@@ -29,7 +29,7 @@ SCHEDULE_SCHEMA_DDL = (
       weekdays_json TEXT NULL,
       timezone_name VARCHAR(64) NOT NULL DEFAULT 'Asia/Shanghai',
       enabled TINYINT(1) NOT NULL DEFAULT 1,
-      max_ticket_count INT NOT NULL DEFAULT 200,
+      max_ticket_count INT NOT NULL DEFAULT 0,
       detail_concurrency INT NOT NULL DEFAULT 6,
       request_first TINYINT(1) NOT NULL DEFAULT 1,
       options_json LONGTEXT NULL,
@@ -146,7 +146,7 @@ def create_ticket_owner_schedule(payload: dict[str, Any]) -> dict[str, Any]:
                     weekdays_json,
                     payload.get("timezone_name") or "Asia/Shanghai",
                     1 if payload.get("enabled", True) else 0,
-                    int(payload.get("max_ticket_count") or 200),
+                    _normalize_ticket_limit(payload.get("max_ticket_count")),
                     int(payload.get("detail_concurrency") or 6),
                     1 if payload.get("request_first", True) else 0,
                     options_json,
@@ -199,7 +199,7 @@ def update_ticket_owner_schedule(schedule_id: str, payload: dict[str, Any]) -> d
                     json.dumps(sorted(_normalize_weekdays(merged.get("weekdays"))), ensure_ascii=False),
                     merged.get("timezone_name") or "Asia/Shanghai",
                     1 if merged.get("enabled", True) else 0,
-                    int(merged.get("max_ticket_count") or 200),
+                    _normalize_ticket_limit(merged.get("max_ticket_count")),
                     int(merged.get("detail_concurrency") or 6),
                     1 if merged.get("request_first", True) else 0,
                     json.dumps(merged.get("options") or {}, ensure_ascii=False),
@@ -679,6 +679,14 @@ def _normalize_job_row(row: dict[str, Any] | None) -> dict[str, Any] | None:
     if "request_first" in normalized:
         normalized["request_first"] = bool(normalized.get("request_first"))
     return normalized
+
+
+def _normalize_ticket_limit(value: Any) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return max(0, parsed)
 
 
 def _normalize_weekdays(value: Any) -> set[int]:

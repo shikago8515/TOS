@@ -10,6 +10,7 @@ const test = require("node:test");
 const {
   _fetchWithTimeout,
   _isTransientBrowserResult,
+  _normalizeTicketLimitForExecutor,
   runScheduledTicketJob,
 } = require("./runner");
 
@@ -74,6 +75,13 @@ test("retries only transient browser and network failures", () => {
     message: "request-first OData lookup missing: Request, PO Number",
   }), false);
   assert.equal(_isTransientBrowserResult({ ok: true }), false);
+});
+
+
+test("zero ticket limit means all Task Center tasks without a configured cap", () => {
+  assert.equal(_normalizeTicketLimitForExecutor(0), Number.MAX_SAFE_INTEGER);
+  assert.equal(_normalizeTicketLimitForExecutor(undefined), Number.MAX_SAFE_INTEGER);
+  assert.equal(_normalizeTicketLimitForExecutor(250), 250);
 });
 
 

@@ -68,7 +68,8 @@ class TicketOwnerSchedulePayload(BaseModel):
     weekdays: list[int] = Field(default_factory=lambda: [1, 2, 3, 4, 5])
     timezone: str = "Asia/Shanghai"
     enabled: bool = True
-    maxTicketCount: int = Field(default=200, ge=1, le=2000)
+    # 0 means "no configured cap": collect every task returned by Task Center.
+    maxTicketCount: int = Field(default=0, ge=0)
     detailConcurrency: int = Field(default=6, ge=1, le=12)
     requestFirst: bool = True
     options: dict[str, Any] = Field(default_factory=dict)
@@ -273,7 +274,7 @@ def read_ticket_owner_schedule_job_payload(
             "headless": True,
             "showBrowserProgressOverlay": False,
             "keepBrowserOpenOnErrorMs": 0,
-            "maxTicketCount": int(job.get("max_ticket_count") or 200),
+            "maxTicketCount": _normalize_ticket_limit(job.get("max_ticket_count")),
             "detailConcurrency": int(job.get("detail_concurrency") or 6),
             "requestFirst": bool(job.get("request_first", True)),
             "backendRunId": job["run_id"],
@@ -785,6 +786,14 @@ def _default_completion_message(status: str, summary: dict[str, Any]) -> str:
     return "定时采集失败，未生成可用的 Ticket ownership 记录。"
 
 
+def _normalize_ticket_limit(value: Any) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return 0
+    return max(0, parsed)
+
+
 def _schedule_payload(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "scheduleId": row.get("schedule_id", ""),
@@ -796,7 +805,7 @@ def _schedule_payload(row: dict[str, Any]) -> dict[str, Any]:
         "weekdays": row.get("weekdays") or [],
         "timezone": row.get("timezone_name") or "Asia/Shanghai",
         "enabled": bool(row.get("enabled")),
-        "maxTicketCount": int(row.get("max_ticket_count") or 200),
+        "maxTicketCount": _normalize_ticket_limit(row.get("max_ticket_count")),
         "detailConcurrency": int(row.get("detail_concurrency") or 6),
         "requestFirst": bool(row.get("request_first", True)),
         "nextRunAt": _utc_iso(row.get("next_run_at")),

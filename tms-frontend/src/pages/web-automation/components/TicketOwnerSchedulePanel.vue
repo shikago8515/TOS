@@ -920,7 +920,7 @@ function editSchedule(schedule: Schedule): void {
     intervalMinutes: schedule.intervalMinutes || 60,
     weekdays: [...(schedule.weekdays || [1, 2, 3, 4, 5])],
     enabled: schedule.enabled,
-    maxTicketCount: schedule.maxTicketCount || 200,
+    maxTicketCount: schedule.maxTicketCount ?? 0,
     detailConcurrency: schedule.detailConcurrency || 6,
   })
 }
@@ -1087,7 +1087,7 @@ function defaultForm(): ScheduleForm {
     intervalMinutes: 60,
     weekdays: [1, 2, 3, 4, 5],
     enabled: true,
-    maxTicketCount: 200,
+    maxTicketCount: 0,
     detailConcurrency: 6,
   }
 }

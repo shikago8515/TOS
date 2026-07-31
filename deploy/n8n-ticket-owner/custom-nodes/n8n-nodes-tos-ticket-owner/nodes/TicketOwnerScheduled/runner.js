@@ -25,6 +25,7 @@ const EXECUTOR_INHERITED_ENV_KEYS = Object.freeze([
 ]);
 const MAX_TRANSIENT_BROWSER_ATTEMPTS = 3;
 const TRANSIENT_BROWSER_RETRY_DELAY_MS = 2000;
+const UNLIMITED_TICKET_COUNT = Number.MAX_SAFE_INTEGER;
 
 
 async function runScheduledTicketJob({ jobId, log = () => {} }) {
@@ -51,6 +52,9 @@ async function runScheduledTicketJob({ jobId, log = () => {} }) {
     await waitForExecutor(config, child);
     const executorPayload = {
       ...(jobPayload.payload || {}),
+      maxTicketCount: normalizeTicketLimitForExecutor(
+        jobPayload.payload?.maxTicketCount
+      ),
       backendBaseUrl: config.backendBaseUrl,
       checkpoint: {
         ...(jobPayload.payload?.checkpoint || {}),
@@ -461,6 +465,14 @@ function toBoundedPositiveInteger(value, fallback, maximum) {
 }
 
 
+function normalizeTicketLimitForExecutor(value) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0
+    ? Math.floor(parsed)
+    : UNLIMITED_TICKET_COUNT;
+}
+
+
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -469,5 +481,6 @@ function delay(ms) {
 module.exports = {
   _fetchWithTimeout: fetchWithTimeout,
   _isTransientBrowserResult: isTransientBrowserResult,
+  _normalizeTicketLimitForExecutor: normalizeTicketLimitForExecutor,
   runScheduledTicketJob,
 };

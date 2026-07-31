@@ -22,6 +22,7 @@ from api.ticket_owner_scheduler_api import (
     ScheduledJobCompletePayload,
 )
 from utils.ticket_owner_schedule_store import (
+    _normalize_ticket_limit as normalize_stored_ticket_limit,
     _schedule_advance_reference,
     begin_ticket_owner_job_completion,
     claim_due_ticket_owner_job,
@@ -62,6 +63,11 @@ def _mysql_context(cursor: MagicMock) -> MagicMock:
 
 
 class TicketOwnerSchedulerTests(unittest.TestCase):
+    def test_zero_ticket_limit_is_preserved_as_unlimited(self):
+        self.assertEqual(normalize_stored_ticket_limit(0), 0)
+        self.assertEqual(normalize_stored_ticket_limit(None), 0)
+        self.assertEqual(normalize_stored_ticket_limit(250), 250)
+
     def test_daily_schedule_uses_beijing_time_and_returns_utc(self):
         next_run = compute_next_run_at(
             {
@@ -375,7 +381,7 @@ class TicketOwnerSchedulerTests(unittest.TestCase):
             "batch_id": "batch-test",
             "attempt_id": "attempt-test",
             "status": "claimed",
-            "max_ticket_count": 50,
+            "max_ticket_count": 0,
             "detail_concurrency": 4,
             "request_first": True,
             "account_key": "default",
@@ -399,6 +405,7 @@ class TicketOwnerSchedulerTests(unittest.TestCase):
         self.assertEqual(payload["username"], "ticket.user@example.com")
         self.assertEqual(payload["password"], "transient-password")
         self.assertTrue(payload["headless"])
+        self.assertEqual(payload["maxTicketCount"], 0)
         self.assertEqual(payload["backendRunId"], "run-test")
         self.assertEqual(payload["checkpoint"]["batchId"], "batch-test")
         self.assertEqual(payload["checkpoint"]["attemptId"], "attempt-test")
