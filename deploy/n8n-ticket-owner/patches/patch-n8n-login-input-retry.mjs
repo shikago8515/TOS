@@ -46,42 +46,81 @@ const HELPER = `async function fillLoginInputWithRetry(
           ? await liveLocator.inputValue({ timeout: 1000 }).catch(() => "")
           : "";
         if (liveValue === String(value)) {
+          recordN8nLoginTrace(page, "input-confirmed", { inputAttempt });
           if (Array.isArray(submitSelectors) && submitSelectors.length > 0) {
             let submitted = false;
-            for (const selector of submitSelectors) {
-              const submit = await firstUsableLocator(match.target, selector);
-              if (submit) {
-                await submit.click();
+            if (inputAttempt > 1 && liveLocator && typeof liveLocator.press === "function") {
+              try {
+                await liveLocator.press("Enter", { timeout: 3000 });
                 submitted = true;
-                break;
+                recordN8nLoginTrace(page, "submitted-with-enter", { inputAttempt });
+              } catch (error) {
+                lastError = error;
+              }
+            }
+            if (!submitted) {
+              for (const selector of submitSelectors) {
+                const submit = await firstUsableLocator(match.target, selector);
+                if (submit) {
+                  await submit.click();
+                  submitted = true;
+                  recordN8nLoginTrace(page, "submitted-with-button", {
+                    inputAttempt,
+                    selector,
+                  });
+                  break;
+                }
               }
             }
             if (!submitted) {
               throw new Error("Login input was confirmed but its submit control was not found.");
             }
             const transitionDeadline = Date.now() + 5000;
-            while (Date.now() < transitionDeadline) {
+            for (
+              let transitionCheck = 0;
+              transitionCheck < 20 && Date.now() < transitionDeadline;
+              transitionCheck += 1
+            ) {
               if (
                 Array.isArray(skipSelectors)
                 && skipSelectors.length > 0
                 && await anyVisible(page, skipSelectors).catch(() => false)
               ) {
+                recordN8nLoginTrace(page, "next-state-visible", { inputAttempt });
                 return match;
               }
               const remainingInput = await firstUsableLocator(match.target, match.selector);
               if (!remainingInput) {
-                await pageWait(page, 1200);
-                if (
-                  Array.isArray(skipSelectors)
-                  && skipSelectors.length > 0
-                  && await anyVisible(page, skipSelectors).catch(() => false)
+                recordN8nLoginTrace(page, "submitted-input-disappeared", { inputAttempt });
+                if (!Array.isArray(skipSelectors) || skipSelectors.length === 0) {
+                  return match;
+                }
+                const replacementDeadline = Math.min(transitionDeadline, Date.now() + 4000);
+                let replacementInput = null;
+                for (
+                  let replacementCheck = 0;
+                  replacementCheck < 16 && Date.now() < replacementDeadline;
+                  replacementCheck += 1
                 ) {
-                  return match;
+                  if (
+                    Array.isArray(skipSelectors)
+                    && skipSelectors.length > 0
+                    && await anyVisible(page, skipSelectors).catch(() => false)
+                  ) {
+                    recordN8nLoginTrace(page, "next-state-visible", { inputAttempt });
+                    return match;
+                  }
+                  replacementInput = await firstVisibleTarget(page, selectors);
+                  if (replacementInput) {
+                    break;
+                  }
+                  await pageWait(page, 250);
                 }
-                const replacementInput = await firstVisibleTarget(page, selectors);
                 if (!replacementInput) {
+                  recordN8nLoginTrace(page, "submitted-input-stayed-absent", { inputAttempt });
                   return match;
                 }
+                recordN8nLoginTrace(page, "submitted-input-reappeared", { inputAttempt });
                 lastError = new Error(
                   "Login page returned to the same input after the submitted element was replaced."
                 );
@@ -91,6 +130,7 @@ const HELPER = `async function fillLoginInputWithRetry(
                 .inputValue({ timeout: 1000 })
                 .catch(() => "");
               if (remainingValue !== String(value)) {
+                recordN8nLoginTrace(page, "submitted-input-replaced-or-cleared", { inputAttempt });
                 lastError = new Error(
                   "Login page replaced or cleared the submitted input before navigation completed."
                 );
@@ -107,6 +147,7 @@ const HELPER = `async function fillLoginInputWithRetry(
                 ? String(await validationError.textContent().catch(() => "")).trim()
                 : "";
               if (validationText) {
+                recordN8nLoginTrace(page, "login-validation-error", { inputAttempt });
                 const validationFailure = new Error("Login page rejected the submitted input.");
                 if (!Array.isArray(skipSelectors) || skipSelectors.length === 0) {
                   throw validationFailure;
@@ -114,7 +155,8 @@ const HELPER = `async function fillLoginInputWithRetry(
                 lastError = validationFailure;
                 break;
               }
-              await pageWait(page, 150);
+              lastError = new Error("Login page stayed on the same input after submission.");
+              await pageWait(page, 250);
             }
             if (inputAttempt >= 3) {
               throw lastError || new Error("Login page did not advance after three submissions.");
@@ -139,6 +181,21 @@ const HELPER = `async function fillLoginInputWithRetry(
     throw lastError;
   }
   throw new Error("Login input disappeared before it could be filled.");
+}
+
+function recordN8nLoginTrace(page, event, details = {}) {
+  if (!page || !event) {
+    return;
+  }
+  const trace = Array.isArray(page.__tosN8nLoginTrace)
+    ? page.__tosN8nLoginTrace
+    : [];
+  trace.push({
+    event: String(event),
+    inputAttempt: Number(details.inputAttempt) || 0,
+    selector: String(details.selector || ""),
+  });
+  page.__tosN8nLoginTrace = trace.slice(-30);
 }
 
 async function captureN8nLoginDiagnostics(page) {
@@ -172,6 +229,9 @@ async function captureN8nLoginDiagnostics(page) {
   return {
     targetCount: targets.length,
     controls,
+    trace: Array.isArray(page.__tosN8nLoginTrace)
+      ? page.__tosN8nLoginTrace.slice(-30)
+      : [],
   };
 }
 
@@ -183,7 +243,13 @@ const MICROSOFT_EMAIL_BLOCK = `  if (await firstVisibleTarget(page, microsoftEma
       microsoftEmailSelectors,
       username,
       30000,
-      microsoftPasswordSelectors,
+      [
+        ...microsoftPasswordSelectors,
+        ...adidasPasswordSelectors,
+        ...microsoftAccountPickerSelectors,
+        "#KmsiDescription",
+        ...signedInSelectors,
+      ],
       ["#idSIButton9", "input[type='submit']"]
     );
     if (microsoftEmailFilled) {
@@ -212,7 +278,13 @@ const MICROSOFT_POST_EMAIL_BLOCK = `  for (let transitionAttempt = 0; transition
         microsoftEmailSelectors,
         username,
         30000,
-        microsoftPasswordSelectors,
+        [
+          ...microsoftPasswordSelectors,
+          ...adidasPasswordSelectors,
+          ...microsoftAccountPickerSelectors,
+          "#KmsiDescription",
+          ...signedInSelectors,
+        ],
         ["#idSIButton9", "input[type='submit']"]
       );
       continue;
@@ -307,6 +379,7 @@ export function patchLoginInputRetrySource(input) {
     [
       /  await waitForAny\(page, \[\r?\n    \.\.\.microsoftPasswordSelectors,\r?\n    \.\.\.adidasPasswordSelectors,\r?\n    "#passwordError",\r?\n    "#usernameError",\r?\n    "#idRichContext_DisplaySign",\r?\n    "#KmsiDescription",\r?\n    "#idBtn_Back",\r?\n    \.\.\.signedInSelectors,\r?\n  \], options\.navigationTimeoutMs\);\r?\n\r?\n  await handleStaySignedInPrompt\(page, options\);/,
       /  await waitForAny\(page, \[\r?\n    \.\.\.microsoftPasswordSelectors,\r?\n    \.\.\.adidasPasswordSelectors,\r?\n    "#passwordError",\r?\n    "#usernameError",\r?\n    "#KmsiDescription",\r?\n    \.\.\.microsoftAccountPickerSelectors,\r?\n    \.\.\.signedInSelectors,\r?\n  \], options\.navigationTimeoutMs\);\r?\n\r?\n  await selectMicrosoftAccountIfPresent\(page, username, options\);\r?\n  await handleStaySignedInPrompt\(page, options\);/,
+      /  for \(let transitionAttempt = 0; transitionAttempt < 4; transitionAttempt \+= 1\) \{[\s\S]*?\r?\n  await handleStaySignedInPrompt\(page, options\);/,
     ],
     MICROSOFT_POST_EMAIL_BLOCK,
     "Microsoft post-email state wait"
@@ -325,6 +398,11 @@ export function patchLoginInputRetrySource(input) {
     || !source.includes("Login input was replaced before its value could be confirmed.")
     || !source.includes("submitSelectors = []")
     || !source.includes("transitionDeadline = Date.now() + 5000")
+    || !source.includes("transitionCheck < 20 && Date.now() < transitionDeadline")
+    || !source.includes("if (!Array.isArray(skipSelectors) || skipSelectors.length === 0)")
+    || !source.includes("replacementDeadline = Math.min(transitionDeadline, Date.now() + 4000)")
+    || !source.includes("replacementCheck < 16 && Date.now() < replacementDeadline")
+    || !source.includes('recordN8nLoginTrace(page, "submitted-with-enter"')
     || !source.includes("pressSequentially(String(value)")
     || !source.includes("captureN8nLoginDiagnostics(page)")
   ) {
