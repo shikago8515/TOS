@@ -1150,6 +1150,18 @@ export function patchTaskCenterSource(input) {
   }
   source = source.replace(taskSummaryHelpersPattern, canonicalTaskSummaryHelpers);
 
+  source = source
+    .split("Math.min(20000, normalizeBrowserPageTimeoutMs(timeoutMs))")
+    .join("Math.min(300000, normalizeBrowserPageTimeoutMs(timeoutMs))")
+    .split("Math.min(45000, normalizeBrowserPageTimeoutMs(timeoutMs))")
+    .join("Math.min(300000, normalizeBrowserPageTimeoutMs(timeoutMs))")
+    .split("Math.min(10000, normalizeBrowserPageTimeoutMs(timeoutMs))")
+    .join("Math.min(300000, normalizeBrowserPageTimeoutMs(timeoutMs))")
+    .split("async function n8nWaitForTaskDefinitionRecords(requestRecorder, timeoutMs = 10000)")
+    .join("async function n8nWaitForTaskDefinitionRecords(requestRecorder, timeoutMs = 300000)")
+    .split("Math.min(10000, Number(timeoutMs) || 0)")
+    .join("Math.min(300000, Number(timeoutMs) || 0)");
+
   return source;
 }
 

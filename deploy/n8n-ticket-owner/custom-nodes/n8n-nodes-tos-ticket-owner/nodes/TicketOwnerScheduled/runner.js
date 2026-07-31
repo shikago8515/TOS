@@ -23,6 +23,8 @@ const EXECUTOR_INHERITED_ENV_KEYS = Object.freeze([
   "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD",
   "TOS_CHROMIUM_EXECUTABLE_PATH",
 ]);
+const MAX_TRANSIENT_BROWSER_ATTEMPTS = 3;
+const TRANSIENT_BROWSER_RETRY_DELAY_MS = 2000;
 
 
 async function runScheduledTicketJob({ jobId, log = () => {} }) {
@@ -55,22 +57,44 @@ async function runScheduledTicketJob({ jobId, log = () => {} }) {
         backendBaseUrl: config.backendBaseUrl,
       },
     };
-    const response = await fetchWithTimeout(
-      `${config.executorUrl}/api/run-ticket-owner-statistics`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Executor-Token": config.internalExecutorToken,
+    let result = null;
+    for (
+      let browserAttempt = 1;
+      browserAttempt <= MAX_TRANSIENT_BROWSER_ATTEMPTS;
+      browserAttempt += 1
+    ) {
+      const response = await fetchWithTimeout(
+        `${config.executorUrl}/api/run-ticket-owner-statistics`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Executor-Token": config.internalExecutorToken,
+          },
+          body: JSON.stringify(executorPayload),
         },
-        body: JSON.stringify(executorPayload),
-      },
-      config.executionTimeoutMs
-    );
-    const raw = await response.text();
-    const result = sanitizeExecutorResult(
-      parseExecutorResult(raw, response.status)
-    );
+        config.executionTimeoutMs
+      );
+      const raw = await response.text();
+      result = sanitizeExecutorResult(
+        parseExecutorResult(raw, response.status)
+      );
+      if (
+        !isTransientBrowserResult(result)
+        || browserAttempt >= MAX_TRANSIENT_BROWSER_ATTEMPTS
+      ) {
+        break;
+      }
+      log(
+        `[ticket-playwright] transient browser failure; rebuilding session `
+        + `(${browserAttempt}/${MAX_TRANSIENT_BROWSER_ATTEMPTS})`
+      );
+      await stopExecutor(child);
+      child = null;
+      await delay(TRANSIENT_BROWSER_RETRY_DELAY_MS);
+      child = startExecutor(config, log);
+      await waitForExecutor(config, child);
+    }
     const completion = await completeBackendJob(config, resolvedJobId, result);
     return {
       ok: completion.ok,
@@ -324,6 +348,19 @@ function sanitizeExecutorResult(value) {
   return sanitized;
 }
 
+function isTransientBrowserResult(result) {
+  if (!result || result.ok === true) return false;
+  const diagnostics = [
+    result.message,
+    result.finalUrl,
+    result.title,
+    result.pageTextSnippet,
+    result.visibleError,
+  ].map((value) => String(value || "")).join("\n");
+  return /chrome-error:\/\/|ERR_(?:TIMED_OUT|CONNECTION_|NETWORK_CHANGED|NAME_NOT_RESOLVED)|site can.?t be reached|took too long to respond|timed out after \d+\s*ms/i
+    .test(diagnostics);
+}
+
 
 async function fetchWithTimeout(url, options = {}, timeoutMs = 30000) {
   const target = new URL(url);
@@ -431,5 +468,6 @@ function delay(ms) {
 
 module.exports = {
   _fetchWithTimeout: fetchWithTimeout,
+  _isTransientBrowserResult: isTransientBrowserResult,
   runScheduledTicketJob,
 };
