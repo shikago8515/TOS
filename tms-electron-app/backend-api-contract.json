@@ -2,6 +2,8 @@
   "requiredOpenapiPaths": [
     "/api/automation/dispatch-automation/pdf-summary/confirm",
     "/api/automation/dispatch-automation/pdf-summary/extract",
+    "/api/download-center/filters",
+    "/api/download-center/summary",
     "/api/draft-packing-compare/download/{filename}",
     "/api/draft-packing-compare/process",
     "/api/eric/download/{filename}",
