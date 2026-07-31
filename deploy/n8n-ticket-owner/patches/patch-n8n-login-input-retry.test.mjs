@@ -171,6 +171,7 @@ test("n8n login patch retries inputs that Microsoft replaces during rendering", 
   assert.match(patched, /inputAttempt > 1 && liveLocator/);
   assert.match(patched, /recordN8nLoginTrace\(page, "submitted-with-enter"/);
   assert.match(patched, /trace: Array\.isArray\(page\.__tosN8nLoginTrace\)/);
+  assert.match(patched, /async function firstStableVisibleTarget\(page, selectors, stableMs = 400\)/);
   assert.doesNotMatch(
     patched,
     /if \(microsoftEmailFilled\) \{\s+await retryTransientAccountLookup\(page\)/
@@ -282,7 +283,13 @@ test("n8n login patch falls through to password when the email input becomes sta
       if (selectors === emailSelectors && !loginComplete) {
         return { kind: "email", target: { kind: "email-target" }, selector: "input[type='email']" };
       }
-      if (selectors === passwordSelectors && passwordAvailable) {
+      if (
+        (
+          selectors === passwordSelectors
+          || selectors?.[0] === "input[type='password']"
+        )
+        && passwordAvailable
+      ) {
         return {
           kind: "password",
           target: passwordTarget,
@@ -343,6 +350,7 @@ test("n8n login patch falls back to Enter when Microsoft ignores the first butto
   const target = { kind: "login-target" };
   let advanced = false;
   let fillCount = 0;
+  let transientPasswordReads = 0;
 
   const locator = {
     async fill() {
@@ -373,7 +381,23 @@ test("n8n login patch falls back to Enter when Microsoft ignores the first butto
       if (selectors === inputSelectors && !advanced) {
         return { target, selector: "input[type='email']" };
       }
-      if (selectors === nextSelectors && advanced) {
+      if (
+        (
+          selectors === nextSelectors
+          || selectors?.[0] === "input[type='password']"
+        )
+        && advanced
+      ) {
+        return { target, selector: "input[type='password']" };
+      }
+      if (
+        (
+          selectors === nextSelectors
+          || selectors?.[0] === "input[type='password']"
+        )
+        && transientPasswordReads > 0
+      ) {
+        transientPasswordReads -= 1;
         return { target, selector: "input[type='password']" };
       }
       return null;
@@ -382,7 +406,11 @@ test("n8n login patch falls back to Enter when Microsoft ignores the first butto
     async (_target, selector) => (
       selector === "input[type='email']"
         ? locator
-        : { click: async () => {} }
+        : {
+            click: async () => {
+              transientPasswordReads = 1;
+            },
+          }
     ),
     async () => {}
   );
