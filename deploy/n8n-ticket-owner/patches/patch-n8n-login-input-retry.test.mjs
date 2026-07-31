@@ -171,7 +171,8 @@ test("n8n login patch retries inputs that Microsoft replaces during rendering", 
   assert.match(patched, /inputAttempt > 1 && liveLocator/);
   assert.match(patched, /recordN8nLoginTrace\(page, "submitted-with-enter"/);
   assert.match(patched, /trace: Array\.isArray\(page\.__tosN8nLoginTrace\)/);
-  assert.match(patched, /async function firstStableVisibleTarget\(page, selectors, stableMs = 400\)/);
+  assert.match(patched, /absentSelectors = \[\]/);
+  assert.match(patched, /firstVisibleTarget\(page, absentSelectors\)/);
   assert.doesNotMatch(
     patched,
     /if \(microsoftEmailFilled\) \{\s+await retryTransientAccountLookup\(page\)/
@@ -280,7 +281,7 @@ test("n8n login patch falls through to password when the email input becomes sta
     async (_page, selectors) => {
       targetReads += 1;
       assert.ok(targetReads < 20, "login retry should not spin after the password page appears");
-      if (selectors === emailSelectors && !loginComplete) {
+      if (selectors === emailSelectors && !passwordAvailable && !loginComplete) {
         return { kind: "email", target: { kind: "email-target" }, selector: "input[type='email']" };
       }
       if (
