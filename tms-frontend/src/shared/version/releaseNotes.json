@@ -1,12 +1,12 @@
 {
-  "version": "1.0.0-beta.3.81",
+  "version": "1.0.0-beta.3.82",
   "date": "2026-07-31",
-  "noticeId": "2026-07-31-v1.0.0-beta.3.81",
+  "noticeId": "2026-07-31-v1.0.0-beta.3.82",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "修复 Jason Result Set 输出字体颜色"
+    "collect all scheduled ticket tasks"
   ],
   "modules": [],
   "sections": []

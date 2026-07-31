@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.82](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.81...v1.0.0-beta.3.82) (2026-07-31)
+
+### Bug Fixes
+
+* **n8n:** collect all scheduled ticket tasks ([e8a7a94](http://172.16.48.208:3001/luenthai-ai/TOS/commit/e8a7a9448c661223d3cb8d6b7592329da5fc2dea))
+
 ## [1.0.0-beta.3.81](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.80...v1.0.0-beta.3.81) (2026-07-31)
 
 ### Bug Fixes

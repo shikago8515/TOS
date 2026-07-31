@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.81",
-  "tag": "v1.0.0-beta.3.81",
-  "gitSha": "1e69982ba4966ad8976ad61772291ccd34caabba",
+  "version": "1.0.0-beta.3.82",
+  "tag": "v1.0.0-beta.3.82",
+  "gitSha": "e8a7a9448c661223d3cb8d6b7592329da5fc2dea",
   "releaseDate": "2026-07-31",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.81",
+    "version": "1.0.0-beta.3.82",
     "date": "2026-07-31",
-    "noticeId": "2026-07-31-v1.0.0-beta.3.81",
+    "noticeId": "2026-07-31-v1.0.0-beta.3.82",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "修复 Jason Result Set 输出字体颜色"
+      "collect all scheduled ticket tasks"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.81",
-    "version": "1.0.0-beta.3.81",
+    "noticeId": "v1.0.0-beta.3.82",
+    "version": "1.0.0-beta.3.82",
     "releaseDate": "2026-07-31",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "修复 Jason Result Set 输出字体颜色"
+          "collect all scheduled ticket tasks"
         ]
       }
     ]
