@@ -98,6 +98,9 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
             self.assertEqual(summary_sheet.cell(row=4, column=9).value, 5)
             self.assertEqual(summary_sheet.cell(row=4, column=10).value, 10)
             self.assertEqual(summary_sheet.cell(row=4, column=11).value, "BULK")
+            self._assert_cell_font_is_black(summary_sheet.cell(row=4, column=1))
+            self._assert_cell_font_is_black(summary_sheet.cell(row=4, column=7))
+            self._assert_cell_font_is_black(summary_sheet.cell(row=4, column=10))
             self.assertEqual(summary_sheet.column_dimensions["A"].width, 14)
             self.assertEqual(summary_sheet.column_dimensions["C"].width, 14)
             self.assertEqual(summary_sheet.column_dimensions["D"].width, 16)
@@ -131,6 +134,9 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
             self.assertEqual(sheet.cell(row=3, column=20).value, "SLT")
             self.assertIsNone(sheet.cell(row=3, column=22).value)
             self.assertIsNone(sheet.cell(row=3, column=23).value)
+            self._assert_cell_font_is_black(sheet.cell(row=3, column=3))
+            self._assert_cell_font_is_black(sheet.cell(row=3, column=10))
+            self._assert_cell_font_is_black(sheet.cell(row=3, column=18))
 
             self.assertEqual(sheet.cell(row=61, column=3).value, "WN058")
             self.assertEqual(sheet.cell(row=61, column=6).value, "0900000058")
@@ -152,6 +158,8 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
             self.assertEqual(sheet.cell(row=62, column=13).value, "=SUM(M3:M61)")
             self.assertEqual(sheet.cell(row=62, column=14).value, "=SUM(N3:N61)")
             self.assertEqual(sheet.cell(row=62, column=18).value, "=SUM(R3:R61)")
+            self._assert_cell_font_is_black(sheet.cell(row=62, column=6))
+            self._assert_cell_font_is_black(sheet.cell(row=62, column=18))
             for column_index in range(1, 24):
                 self.assertIsNone(sheet.cell(row=62, column=column_index).fill.fill_type)
             self.assertEqual({str(range_ref) for range_ref in sheet.merged_cells.ranges}, EXPECTED_HEADER_MERGES)
@@ -1458,6 +1466,7 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
                 fill_type="solid",
                 fgColor="D9EAF7",
             )
+            target.cell(row=3, column=column_index).font = openpyxl.styles.Font(color="FFFF0000")
         target["S1"].fill = openpyxl.styles.PatternFill(fill_type="solid", fgColor="F4C7A1")
         target["S2"].fill = openpyxl.styles.PatternFill(fill_type="solid", fgColor="D9E6EF")
         target["T2"].fill = openpyxl.styles.PatternFill(fill_type="solid", fgColor="D9E6EF")
@@ -1477,6 +1486,11 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
         factory.append(["Assigned Factory", "Name"])
         factory.append(["1L8006", "丹东新龙太"])
         workbook.save(path)
+
+    def _assert_cell_font_is_black(self, cell: openpyxl.cell.cell.Cell) -> None:
+        self.assertIsNotNone(cell.font.color, f"{cell.coordinate} should have explicit black font")
+        self.assertEqual(cell.font.color.type, "rgb", f"{cell.coordinate} should use RGB font color")
+        self.assertEqual(cell.font.color.rgb, "FF000000", f"{cell.coordinate} should use black font")
 
 
 if __name__ == "__main__":
