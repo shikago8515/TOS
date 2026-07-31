@@ -6,6 +6,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 from modules.download_center_service import archive, repository, service
@@ -14,6 +15,12 @@ from utils.minio_storage import get_object_response
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/download-center", tags=["Download Center"])
+
+
+class BatchDownloadRequest(BaseModel):
+    """批量下载请求体，避免大量文件编号造成 GET 查询串过长。"""
+
+    fileIds: list[int] = Field(default_factory=list)
 
 
 @router.get("/summary")
@@ -113,6 +120,20 @@ def read_files(
         raise HTTPException(status_code=503, detail="可下载文件暂时无法读取，请稍后重试。") from exc
 
 
+@router.post("/files/batch-download")
+def download_files(request: BatchDownloadRequest) -> StreamingResponse:
+    return _build_batch_download_response(request.fileIds)
+
+
+@router.get("/files/batch-download")
+def download_files_legacy(
+    fileIds: list[int] = Query(...),
+) -> StreamingResponse:
+    """兼容尚未刷新到新版前端的批量下载请求。"""
+
+    return _build_batch_download_response(fileIds)
+
+
 @router.get("/files/{file_id}/download")
 def download_file(file_id: int) -> StreamingResponse:
     row = repository.get_file(file_id)
@@ -146,12 +167,9 @@ def download_file(file_id: int) -> StreamingResponse:
     )
 
 
-@router.get("/files/batch-download")
-def download_files(
-    fileIds: list[int] = Query(...),
-) -> StreamingResponse:
+def _build_batch_download_response(file_ids: list[int]) -> StreamingResponse:
     try:
-        rows = service.get_batch_files(fileIds)
+        rows = service.get_batch_files(file_ids)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except LookupError as exc:
@@ -160,7 +178,7 @@ def download_files(
     try:
         archive_file = archive.build_batch_archive(rows, object_loader=get_object_response)
     except Exception as exc:
-        logger.exception("Failed to build download center batch archive: file_ids=%s", fileIds)
+        logger.exception("Failed to build download center batch archive: file_ids=%s", file_ids)
         raise HTTPException(
             status_code=503,
             detail="批量下载文件暂时无法读取，请稍后重试或联系管理员检查 MinIO。",

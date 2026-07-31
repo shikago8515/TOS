@@ -11,6 +11,7 @@ import type {
 
 export type DownloadCenterStatus = 'running' | 'success' | 'partial' | 'failed' | 'interrupted'
 export type DownloadCenterView = 'activities' | 'files'
+export const MAX_BATCH_DOWNLOAD_FILES = 1000
 
 export interface DownloadCenterSummary {
   totalActivities: number
@@ -234,15 +235,18 @@ export async function downloadDownloadCenterFiles(
   if (normalizedIds.length === 0) {
     throw new Error('请至少选择一个文件。')
   }
-  if (normalizedIds.length > 100) {
-    throw new Error('单次最多批量下载 100 个文件。')
+  if (normalizedIds.length > MAX_BATCH_DOWNLOAD_FILES) {
+    throw new Error(`单次最多批量下载 ${MAX_BATCH_DOWNLOAD_FILES} 个文件。`)
   }
 
-  const query = new URLSearchParams()
-  normalizedIds.forEach((fileId) => query.append('fileIds', String(fileId)))
   const blob = await requestBackendBlob(
-    `/api/download-center/files/batch-download?${query.toString()}`,
+    '/api/download-center/files/batch-download',
     backendTarget,
+    '',
+    {
+      method: 'POST',
+      body: { fileIds: normalizedIds },
+    },
   )
   const now = new Date()
   const timestamp = [

@@ -19,6 +19,11 @@ export interface JsonRequestOptions {
   baseUrl?: string
 }
 
+export interface BlobRequestOptions {
+  method?: string
+  body?: unknown
+}
+
 export type BackendTarget = 'default' | 'local' | 'remote'
 
 export interface ResponseMessageContext {
@@ -352,11 +357,18 @@ export async function requestBackendBlob(
   path: string,
   backendTarget: BackendTarget = 'default',
   explicitBaseUrl = '',
+  options: BlobRequestOptions = {},
 ): Promise<Blob> {
   const baseUrl = explicitBaseUrl || await getBackendBaseUrl(backendTarget, path)
+  const method = String(options.method || 'GET').toUpperCase()
+  const requestOptions: RequestInit = { method }
+  if (options.body !== undefined) {
+    requestOptions.headers = { 'Content-Type': 'application/json' }
+    requestOptions.body = JSON.stringify(options.body)
+  }
   let response: Response
   try {
-    response = await fetch(buildBackendUrl(baseUrl, path), { method: 'GET' })
+    response = await fetch(buildBackendUrl(baseUrl, path), requestOptions)
   } catch (_error) {
     throw new Error(backendConnectionErrorMessage)
   }

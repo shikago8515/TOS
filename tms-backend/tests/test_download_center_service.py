@@ -6,10 +6,27 @@ import zipfile
 from datetime import datetime, timezone
 from unittest.mock import patch
 
-from modules.download_center_service import archive, repository, service
+from modules.download_center_service import api, archive, repository, service
 
 
 class DownloadCenterServiceTests(unittest.TestCase):
+    def test_batch_download_post_route_precedes_dynamic_file_route(self) -> None:
+        route_entries = [
+            (route.path, set(route.methods or set()))
+            for route in api.router.routes
+        ]
+        post_index = route_entries.index((
+            "/download-center/files/batch-download",
+            {"POST"},
+        ))
+        dynamic_index = next(
+            index
+            for index, (path, methods) in enumerate(route_entries)
+            if path == "/download-center/files/{file_id}/download" and "GET" in methods
+        )
+
+        self.assertLess(post_index, dynamic_index)
+
     def test_build_filters_normalizes_status_and_beijing_date_range(self) -> None:
         filters = service.build_filters(
             module_id=" shipping ",
@@ -131,6 +148,25 @@ class DownloadCenterServiceTests(unittest.TestCase):
         get_files.return_value = [{"file_id": 4, "file_name": "four.xlsx"}]
         with self.assertRaisesRegex(LookupError, "9"):
             service.get_batch_files([4, 9])
+
+    @patch("modules.download_center_service.service.repository.get_files")
+    def test_batch_files_support_more_than_one_hundred_files(self, get_files) -> None:
+        selected_ids = list(range(1, 440))
+        get_files.return_value = [
+            {"file_id": file_id, "file_name": f"{file_id}.pdf"}
+            for file_id in selected_ids
+        ]
+
+        rows = service.get_batch_files(selected_ids)
+
+        get_files.assert_called_once_with(selected_ids)
+        self.assertEqual(len(rows), 439)
+        self.assertEqual(rows[0]["file_id"], 1)
+        self.assertEqual(rows[-1]["file_id"], 439)
+
+    def test_batch_files_reject_more_than_one_thousand_files(self) -> None:
+        with self.assertRaisesRegex(ValueError, "1000"):
+            service.get_batch_files(list(range(1, 1002)))
 
     def test_batch_archive_sanitizes_and_deduplicates_member_names(self) -> None:
         class FakeObjectResponse:

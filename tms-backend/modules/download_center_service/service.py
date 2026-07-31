@@ -11,6 +11,7 @@ from utils.time_serialization import format_database_timestamp
 
 BEIJING_TZ = timezone(timedelta(hours=8))
 FILE_TYPE_OPTIONS = ("Excel", "PDF", "CSV", "ZIP", "图片", "JSON")
+MAX_BATCH_DOWNLOAD_FILES = 1000
 
 
 def build_filters(
@@ -135,8 +136,8 @@ def get_batch_files(file_ids: list[int]) -> list[dict[str, Any]]:
     normalized_ids = list(dict.fromkeys(int(file_id) for file_id in file_ids if int(file_id) > 0))
     if not normalized_ids:
         raise ValueError("请至少选择一个文件。")
-    if len(normalized_ids) > 100:
-        raise ValueError("单次最多批量下载 100 个文件。")
+    if len(normalized_ids) > MAX_BATCH_DOWNLOAD_FILES:
+        raise ValueError(f"单次最多批量下载 {MAX_BATCH_DOWNLOAD_FILES} 个文件。")
 
     rows = repository.get_files(normalized_ids)
     rows_by_id = {int(row.get("file_id") or 0): row for row in rows}

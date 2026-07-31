@@ -306,8 +306,8 @@ def get_files(file_ids: list[int]) -> list[dict[str, Any]]:
     normalized_ids = list(dict.fromkeys(int(file_id) for file_id in file_ids if int(file_id) > 0))
     if not normalized_ids:
         return []
-    if len(normalized_ids) > 100:
-        raise ValueError("单次最多批量下载 100 个文件。")
+    if len(normalized_ids) > 1000:
+        raise ValueError("单次最多批量下载 1000 个文件。")
 
     ensure_schema()
     placeholders = ", ".join(["%s"] * len(normalized_ids))

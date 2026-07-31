@@ -102,7 +102,7 @@ describe('downloadCenterApi', () => {
   })
 
   it('downloads selected files through one batch archive request', async () => {
-    const requests: string[] = []
+    const requests: Array<{ input: string; init?: RequestInit }> = []
     const anchor = { href: '', rel: '', download: '', click: vi.fn(), remove: vi.fn() }
     prepareRemoteBackend()
     Object.defineProperty(globalThis, 'document', {
@@ -112,18 +112,21 @@ describe('downloadCenterApi', () => {
         createElement: vi.fn(() => anchor),
       },
     })
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
-      requests.push(String(input))
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push({ input: String(input), init })
       return new Response(new Blob(['zip-content'], { type: 'application/zip' }), { status: 200 })
     }) as typeof fetch
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:download-center')
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
 
-    await downloadDownloadCenterFiles([12, 9, 12])
+    const selectedIds = Array.from({ length: 439 }, (_, index) => index + 1)
+    await downloadDownloadCenterFiles([...selectedIds, 12])
 
-    expect(requests[0]).toContain('/api/download-center/files/batch-download?')
-    expect(requests[0]).toContain('fileIds=12')
-    expect(requests[0]).toContain('fileIds=9')
+    expect(requests[0]?.input).toContain('/api/download-center/files/batch-download')
+    expect(requests[0]?.input).not.toContain('fileIds=')
+    expect(requests[0]?.init?.method).toBe('POST')
+    expect(requests[0]?.init?.headers).toEqual({ 'Content-Type': 'application/json' })
+    expect(JSON.parse(String(requests[0]?.init?.body))).toEqual({ fileIds: selectedIds })
     expect(anchor.download).toMatch(/^TOS-download-center-\d{8}-\d{6}\.zip$/)
     expect(anchor.click).toHaveBeenCalledOnce()
   })
