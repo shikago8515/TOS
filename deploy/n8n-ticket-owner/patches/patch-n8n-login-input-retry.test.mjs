@@ -113,6 +113,10 @@ test("n8n login patch retries inputs that Microsoft replaces during rendering", 
   assert.match(patched, /skipSelectors = \[\]/);
   assert.match(
     patched,
+    /input\[name='loginfmt'\]:not\(\[aria-hidden='true'\]\):not\(\[tabindex='-1'\]\):not\(\.moveOffScreen\)/
+  );
+  assert.match(
+    patched,
     /input\[name='passwd'\]:not\(\[aria-hidden='true'\]\):not\(\[tabindex='-1'\]\):not\(\.moveOffScreen\)/
   );
   assert.match(
@@ -159,7 +163,7 @@ test("n8n login patch retries inputs that Microsoft replaces during rendering", 
   assert.match(patched, /if \(emailFilled\) \{/);
   assert.match(
     patched,
-    /anyVisible\(page, \["input\[name='loginfmt'\]", "input\[name='passwd'\]"\]\)/
+    /anyVisible\(page, \[\s+"input\[name='loginfmt'\]:not[\s\S]*?"input\[name='passwd'\]:not/
   );
   assert.match(patched, /inputValue\(\{ timeout: 1000 \}\)/);
   assert.match(patched, /firstUsableLocator\(match\.target, match\.selector\)/);
@@ -483,7 +487,7 @@ test("n8n login patch upgrades the password-transition image with live readback"
   assert.match(upgraded, /inputValue\(\{ timeout: 1000 \}\)/);
   assert.match(
     upgraded,
-    /anyVisible\(page, \["input\[name='loginfmt'\]", "input\[name='passwd'\]"\]\)/
+    /anyVisible\(page, \[\s+"input\[name='loginfmt'\]:not[\s\S]*?"input\[name='passwd'\]:not/
   );
   assert.match(upgraded, /submitSelectors = \[\]/);
   assert.equal(patchLoginInputRetrySource(upgraded), upgraded);
