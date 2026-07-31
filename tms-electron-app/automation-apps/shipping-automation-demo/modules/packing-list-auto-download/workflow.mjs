@@ -3377,20 +3377,45 @@ export async function navigateToPackingManifestWithRetry(options) {
         throw error;
       }
 
+      const sameTargetNavigationInterrupted = isSameTargetNavigationInterruptedError(
+        message,
+        packingManifestUrl,
+      );
+      if (sameTargetNavigationInterrupted) {
+        // Infor Nexus can issue its own redirect to PackingManifestView.jsp while
+        // Playwright is still awaiting the explicit goto. Let that navigation
+        // commit instead of starting another goto that interrupts it again.
+        if (typeof page.waitForURL === "function") {
+          await page.waitForURL(
+            (url) => isSameNavigationTarget(url.toString(), packingManifestUrl),
+            {
+              timeout: Math.min(timeoutMs, extendPackingListWait(3000)),
+              waitUntil: "commit",
+            },
+          ).catch(() => null);
+        }
+        await waitForPageSettled(page, config);
+      }
+
       // Infor Nexus sometimes keeps loading secondary resources after the
       // document and PO filter are already usable. A Playwright navigation
       // timeout in that state is not a business failure.
       if (isPackingManifestViewUrl(page.url()) && !(await isBrowserLoginPage(page))) {
-        if (await hasReadyPackingManifestPoInput(page).catch(() => false)) {
-          log("Packing List navigation timed out after the query page became ready; continuing.", {
+        const filterReady = await hasReadyPackingManifestPoInput(page).catch(() => false);
+        if (filterReady || sameTargetNavigationInterrupted) {
+          log("Packing List query-page navigation committed after a transient navigation error; continuing.", {
             attempt,
+            filterReady,
+            interruptedBySameTarget: sameTargetNavigationInterrupted,
+            message,
             runId: options.activeRun?.runId || "",
             scope,
             url: page.url(),
           });
           return {
             attempts: attempt,
-            recoveredAfterTimeout: true,
+            recoveredAfterNavigationInterruption: sameTargetNavigationInterrupted,
+            recoveredAfterTimeout: /timeout/i.test(message),
             url: page.url(),
           };
         }
@@ -4808,6 +4833,29 @@ function isPackingManifestResultsUrl(value) {
 
 function isPackingManifestViewUrl(value) {
   return String(value || "").includes("/PackingManifestView.jsp");
+}
+
+function isSameTargetNavigationInterruptedError(message, targetUrl) {
+  const match = String(message || "").match(
+    /Navigation to "([^"]+)" is interrupted by another navigation to "([^"]+)"/i,
+  );
+  return Boolean(
+    match
+      && isSameNavigationTarget(match[1], match[2])
+      && isSameNavigationTarget(match[2], targetUrl),
+  );
+}
+
+function isSameNavigationTarget(left, right) {
+  try {
+    const leftUrl = new URL(String(left || ""));
+    const rightUrl = new URL(String(right || ""));
+    leftUrl.hash = "";
+    rightUrl.hash = "";
+    return leftUrl.toString() === rightUrl.toString();
+  } catch {
+    return String(left || "").trim() === String(right || "").trim();
+  }
 }
 
 function isRecoverableNavigationError(message) {

@@ -370,15 +370,23 @@ def _nonnegative_int(value: Any) -> int:
         return 0
 
 
-def checkpoint_counts(checkpoint: dict[str, Any]) -> dict[str, int]:
+def checkpoint_identity_total(checkpoint: dict[str, Any]) -> int:
     items = [item for item in checkpoint.get("items") or [] if isinstance(item, dict)]
+    groups = [group for group in checkpoint.get("groupResults") or [] if isinstance(group, dict)]
     result = checkpoint.get("result") if isinstance(checkpoint.get("result"), dict) else {}
-    total = max(
+    return max(
         _nonnegative_int(result.get("totalInspectionReportCount")),
         _nonnegative_int(result.get("totalGroupCount")),
         _nonnegative_int(checkpoint.get("totalCount")),
         len(items),
+        len(groups),
     )
+
+
+def checkpoint_counts(checkpoint: dict[str, Any]) -> dict[str, int]:
+    items = [item for item in checkpoint.get("items") or [] if isinstance(item, dict)]
+    result = checkpoint.get("result") if isinstance(checkpoint.get("result"), dict) else {}
+    total = checkpoint_identity_total(checkpoint)
     completed = max(
         sum(1 for item in items if str(item.get("status") or "").lower() == "success"),
         _nonnegative_int(checkpoint.get("completedCount")),
@@ -410,7 +418,18 @@ def normalize_batch_status(status: str, counts: dict[str, int]) -> str:
 def merge_checkpoint(existing: dict[str, Any], payload: InspectionReportCheckpointPayload, stored_files: list[dict[str, Any]]) -> dict[str, Any]:
     incoming = payload.checkpoint if isinstance(payload.checkpoint, dict) else {}
     mode = normalize_resume_mode(payload.mode or incoming.get("mode", ""))
-    existing_total = checkpoint_counts(existing)["total"] if mode != "restart" else 0
+    # 只用身份集合/显式总数延续批次规模，不能用 completed + failed 反推。
+    # 后者可能混入上一轮 result 的失败数，使每张重试成功单都把总数再加一。
+    existing_total = checkpoint_identity_total(existing) if mode != "restart" else 0
+    payload_status = str(payload.status or "").strip().lower()
+    current_result = (
+        payload.result
+        if isinstance(payload.result, dict)
+        else incoming.get("result")
+        if isinstance(incoming.get("result"), dict)
+        else None
+    )
+    terminal_recount = payload_status in {"success", "partial"} and isinstance(current_result, dict)
     now = datetime.utcnow().isoformat()
     checkpoint = {
         **existing,
@@ -451,13 +470,26 @@ def merge_checkpoint(existing: dict[str, Any], payload: InspectionReportCheckpoi
         checkpoint["storedFiles"] = _merge_stored_files(checkpoint.get("storedFiles"), file_payloads)
     checkpoint["items"] = list(items.values())
     checkpoint["groupResults"] = list(groups.values())
-    if mode != "restart":
+    if terminal_recount:
+        checkpoint["totalCount"] = max(
+            _nonnegative_int(incoming.get("totalCount")),
+            _nonnegative_int(current_result.get("totalInspectionReportCount")),
+            _nonnegative_int(current_result.get("totalGroupCount")),
+            len(checkpoint["items"]),
+            len(checkpoint["groupResults"]),
+        )
+    elif mode != "restart":
         checkpoint["totalCount"] = max(
             existing_total,
             _nonnegative_int(checkpoint.get("totalCount")),
             len(checkpoint["items"]),
         )
-    counts = checkpoint_counts(checkpoint)
+    count_source = checkpoint
+    if current_result is None:
+        # 增量重试期间 checkpoint 会保留上一轮 result 供历史查看，但旧 result
+        # 中的失败数不能参与当前计数，否则“失败转成功”会把 totalCount 越加越大。
+        count_source = {**checkpoint, "result": {}}
+    counts = checkpoint_counts(count_source)
     checkpoint.update({
         "totalCount": counts["total"],
         "completedCount": counts["completed"],

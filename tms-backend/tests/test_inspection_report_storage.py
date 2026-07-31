@@ -266,6 +266,173 @@ class InspectionReportStorageContractTest(unittest.TestCase):
         self.assertEqual(len(merged["items"]), 2)
         self.assertEqual(len(merged["groupResults"]), 2)
 
+    def test_incremental_retry_ignores_stale_previous_result_counts(self) -> None:
+        existing = {
+            "status": "partial",
+            "totalCount": 3,
+            "completedCount": 1,
+            "failedCount": 2,
+            "pendingCount": 0,
+            "items": [
+                {"no": "QCR-001", "status": "success"},
+                {"no": "QCR-002", "status": "failed"},
+                {"no": "QCR-003", "status": "failed"},
+            ],
+            "groupResults": [
+                {"no": "QCR-001", "ok": True},
+                {"no": "QCR-002", "ok": False},
+                {"no": "QCR-003", "ok": False},
+            ],
+            "result": {
+                "totalInspectionReportCount": 3,
+                "downloadedInspectionReportCount": 1,
+                "failedInspectionReportCount": 2,
+            },
+        }
+        payload = InspectionReportCheckpointPayload(
+            mode="retry-failed",
+            status="running",
+            checkpoint={
+                "totalCount": 3,
+                "completedCount": 2,
+                "failedCount": 1,
+                "pendingCount": 0,
+                "items": [{"no": "QCR-002", "status": "success"}],
+                "groupResults": [{"no": "QCR-002", "ok": True}],
+            },
+            groupResult={"no": "QCR-002", "ok": True},
+        )
+
+        merged = merge_checkpoint(existing, payload, [])
+
+        self.assertEqual(merged["totalCount"], 3)
+        self.assertEqual(merged["completedCount"], 2)
+        self.assertEqual(merged["failedCount"], 1)
+        self.assertEqual(merged["pendingCount"], 0)
+        self.assertEqual(merged["result"]["failedInspectionReportCount"], 2)
+
+    def test_terminal_retry_repairs_previously_inflated_total(self) -> None:
+        existing = {
+            "status": "running",
+            "totalCount": 317,
+            "completedCount": 280,
+            "failedCount": 37,
+            "pendingCount": 0,
+            "items": [
+                {"no": "QCR-001", "status": "success"},
+                {"no": "QCR-002", "status": "success"},
+                {"no": "QCR-003", "status": "failed"},
+            ],
+            "groupResults": [
+                {"no": "QCR-001", "ok": True},
+                {"no": "QCR-002", "ok": True},
+                {"no": "QCR-003", "ok": False},
+            ],
+            "result": {
+                "totalInspectionReportCount": 3,
+                "downloadedInspectionReportCount": 1,
+                "failedInspectionReportCount": 2,
+            },
+        }
+        final_result = {
+            "totalInspectionReportCount": 3,
+            "downloadedInspectionReportCount": 2,
+            "failedInspectionReportCount": 1,
+        }
+        payload = InspectionReportCheckpointPayload(
+            mode="retry-failed",
+            status="partial",
+            checkpoint={
+                "totalCount": 3,
+                "completedCount": 2,
+                "failedCount": 1,
+                "pendingCount": 0,
+                "items": existing["items"],
+                "groupResults": existing["groupResults"],
+            },
+            result=final_result,
+        )
+
+        merged = merge_checkpoint(existing, payload, [])
+
+        self.assertEqual(merged["totalCount"], 3)
+        self.assertEqual(merged["completedCount"], 2)
+        self.assertEqual(merged["failedCount"], 1)
+        self.assertEqual(merged["pendingCount"], 0)
+        self.assertEqual(merged["status"], "partial")
+
+    def test_290_item_retry_batch_never_inflates_to_317(self) -> None:
+        successful_numbers = [f"QCR-{index:03d}" for index in range(1, 254)]
+        failed_numbers = [f"QCR-{index:03d}" for index in range(254, 291)]
+        existing = {
+            "status": "partial",
+            "totalCount": 290,
+            "completedCount": 253,
+            "failedCount": 37,
+            "pendingCount": 0,
+            "items": [
+                *[{"no": number, "status": "success"} for number in successful_numbers],
+                *[{"no": number, "status": "failed"} for number in failed_numbers],
+            ],
+            "groupResults": [
+                *[{"no": number, "ok": True} for number in successful_numbers],
+                *[{"no": number, "ok": False} for number in failed_numbers],
+            ],
+            "result": {
+                "totalInspectionReportCount": 290,
+                "downloadedInspectionReportCount": 253,
+                "failedInspectionReportCount": 37,
+            },
+        }
+
+        for recovered_count, number in enumerate(failed_numbers[:27], start=1):
+            existing = merge_checkpoint(
+                existing,
+                InspectionReportCheckpointPayload(
+                    mode="retry-failed",
+                    status="running",
+                    checkpoint={
+                        "totalCount": 290,
+                        "completedCount": 253 + recovered_count,
+                        "failedCount": 37 - recovered_count,
+                        "pendingCount": 0,
+                        "items": [{"no": number, "status": "success"}],
+                        "groupResults": [{"no": number, "ok": True}],
+                    },
+                    groupResult={"no": number, "ok": True},
+                ),
+                [],
+            )
+            self.assertEqual(existing["totalCount"], 290)
+
+        final_result = {
+            "totalInspectionReportCount": 278,
+            "downloadedInspectionReportCount": 268,
+            "failedInspectionReportCount": 10,
+        }
+        merged = merge_checkpoint(
+            existing,
+            InspectionReportCheckpointPayload(
+                mode="retry-failed",
+                status="partial",
+                checkpoint={
+                    "totalCount": 290,
+                    "completedCount": 280,
+                    "failedCount": 10,
+                    "pendingCount": 0,
+                    "items": existing["items"],
+                    "groupResults": existing["groupResults"],
+                },
+                result=final_result,
+            ),
+            [],
+        )
+
+        self.assertEqual(merged["totalCount"], 290)
+        self.assertEqual(merged["completedCount"], 280)
+        self.assertEqual(merged["failedCount"], 10)
+        self.assertEqual(merged["pendingCount"], 0)
+
     def test_restart_checkpoint_clears_business_completion_and_preserves_archives(self) -> None:
         restarted_at = datetime(2026, 7, 29, 9, 30, 0)
         checkpoint = build_restart_checkpoint(
