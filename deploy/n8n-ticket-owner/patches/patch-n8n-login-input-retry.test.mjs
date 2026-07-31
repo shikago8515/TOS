@@ -165,8 +165,12 @@ test("n8n login patch retries inputs that Microsoft replaces during rendering", 
   assert.match(patched, /firstUsableLocator\(match\.target, match\.selector\)/);
   assert.match(patched, /pressSequentially\(String\(value\)/);
   assert.match(patched, /transitionDeadline = Date\.now\(\) \+ 5000/);
+  assert.match(patched, /transitionCheck < 20 && Date\.now\(\) < transitionDeadline/);
   assert.match(patched, /replacementDeadline = Math\.min\(transitionDeadline, Date\.now\(\) \+ 4000\)/);
   assert.match(patched, /replacementCheck < 16 && Date\.now\(\) < replacementDeadline/);
+  assert.match(patched, /inputAttempt > 1 && liveLocator/);
+  assert.match(patched, /recordN8nLoginTrace\(page, "submitted-with-enter"/);
+  assert.match(patched, /trace: Array\.isArray\(page\.__tosN8nLoginTrace\)/);
   assert.doesNotMatch(
     patched,
     /if \(microsoftEmailFilled\) \{\s+await retryTransientAccountLookup\(page\)/
@@ -325,6 +329,78 @@ test("n8n login patch falls through to password when the email input becomes sta
 
   assert.equal(handled, true);
   assert.deepEqual(fills, [{ kind: "password", value: "secret" }]);
+});
+
+test("n8n login patch falls back to Enter when Microsoft ignores the first button submission", async () => {
+  const patched = patchLoginInputRetrySource(SOURCE);
+  const inputSelectors = ["input[type='email']"];
+  const nextSelectors = ["input[type='password']"];
+  const target = { kind: "login-target" };
+  let advanced = false;
+  let fillCount = 0;
+
+  const locator = {
+    async fill() {
+      fillCount += 1;
+    },
+    async click() {},
+    async pressSequentially() {},
+    async press(key) {
+      if (key === "Enter") {
+        advanced = true;
+      }
+    },
+    async inputValue() {
+      return "user@example.com";
+    },
+  };
+  const factory = new Function(
+    "anyVisible",
+    "firstVisibleTarget",
+    "resolveMatchLocator",
+    "firstUsableLocator",
+    "pageWait",
+    `${patched}; return fillLoginInputWithRetry;`
+  );
+  const fillLoginInputWithRetry = factory(
+    async (_page, selectors) => selectors === nextSelectors && advanced,
+    async (_page, selectors) => {
+      if (selectors === inputSelectors && !advanced) {
+        return { target, selector: "input[type='email']" };
+      }
+      return null;
+    },
+    () => locator,
+    async (_target, selector) => (
+      selector === "input[type='email']"
+        ? locator
+        : { click: async () => {} }
+    ),
+    async () => {}
+  );
+  const page = {};
+
+  await fillLoginInputWithRetry(
+    page,
+    inputSelectors,
+    "user@example.com",
+    30000,
+    nextSelectors,
+    ["#idSIButton9"]
+  );
+
+  assert.equal(advanced, true);
+  assert.equal(fillCount, 2);
+  assert.deepEqual(
+    page.__tosN8nLoginTrace.map((item) => item.event),
+    [
+      "input-confirmed",
+      "submitted-with-button",
+      "input-confirmed",
+      "submitted-with-enter",
+      "next-state-visible",
+    ]
+  );
 });
 
 test("n8n login patch upgrades the previous deployed retry helper", () => {
