@@ -141,7 +141,7 @@ test("n8n login patch retries inputs that Microsoft replaces during rendering", 
   );
   assert.match(
     patched,
-    /microsoftEmailSelectors,\s+username,\s+30000,\s+\[\s+\.\.\.microsoftPasswordSelectors,\s+\.\.\.adidasPasswordSelectors,\s+\.\.\.microsoftAccountPickerSelectors/
+    /microsoftEmailSelectors,\s+username,\s+30000,\s+\[\s+\.\.\.microsoftPasswordSelectors,\s+\.\.\.adidasPasswordSelectors,\s+"#KmsiDescription"/
   );
   assert.match(
     patched,
@@ -259,6 +259,7 @@ test("n8n login patch falls through to password when the email input becomes sta
   const passwordSelectors = ["input[type='password']"];
   const fills = [];
   let passwordAvailable = true;
+  let loginComplete = false;
   let targetReads = 0;
   const passwordTarget = { kind: "password-target" };
 
@@ -278,7 +279,7 @@ test("n8n login patch falls through to password when the email input becomes sta
     async (_page, selectors) => {
       targetReads += 1;
       assert.ok(targetReads < 20, "login retry should not spin after the password page appears");
-      if (selectors === emailSelectors) {
+      if (selectors === emailSelectors && !loginComplete) {
         return { kind: "email", target: { kind: "email-target" }, selector: "input[type='email']" };
       }
       if (selectors === passwordSelectors && passwordAvailable) {
@@ -307,7 +308,11 @@ test("n8n login patch falls through to password when the email input becomes sta
           },
         };
       }
-      return { click: async () => {} };
+      return {
+        click: async () => {
+          loginComplete = true;
+        },
+      };
     },
     async () => {},
     async () => {},
@@ -367,6 +372,9 @@ test("n8n login patch falls back to Enter when Microsoft ignores the first butto
     async (_page, selectors) => {
       if (selectors === inputSelectors && !advanced) {
         return { target, selector: "input[type='email']" };
+      }
+      if (selectors === nextSelectors && advanced) {
+        return { target, selector: "input[type='password']" };
       }
       return null;
     },

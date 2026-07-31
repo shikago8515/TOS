@@ -18,11 +18,14 @@ const HELPER = `async function fillLoginInputWithRetry(
   let inputAttempt = 0;
 
   while (Date.now() < deadline) {
-    if (
-      Array.isArray(skipSelectors)
-      && skipSelectors.length > 0
-      && await anyVisible(page, skipSelectors).catch(() => false)
-    ) {
+    const skipMatch = Array.isArray(skipSelectors) && skipSelectors.length > 0
+      ? await firstVisibleTarget(page, skipSelectors).catch(() => null)
+      : null;
+    if (skipMatch) {
+      recordN8nLoginTrace(page, "next-state-visible-before-fill", {
+        inputAttempt,
+        selector: skipMatch.selector,
+      });
       return false;
     }
     const match = await firstVisibleTarget(page, selectors).catch((error) => {
@@ -81,12 +84,14 @@ const HELPER = `async function fillLoginInputWithRetry(
               transitionCheck < 20 && Date.now() < transitionDeadline;
               transitionCheck += 1
             ) {
-              if (
-                Array.isArray(skipSelectors)
-                && skipSelectors.length > 0
-                && await anyVisible(page, skipSelectors).catch(() => false)
-              ) {
-                recordN8nLoginTrace(page, "next-state-visible", { inputAttempt });
+              const transitionMatch = Array.isArray(skipSelectors) && skipSelectors.length > 0
+                ? await firstVisibleTarget(page, skipSelectors).catch(() => null)
+                : null;
+              if (transitionMatch) {
+                recordN8nLoginTrace(page, "next-state-visible", {
+                  inputAttempt,
+                  selector: transitionMatch.selector,
+                });
                 return match;
               }
               const remainingInput = await firstUsableLocator(match.target, match.selector);
@@ -102,12 +107,15 @@ const HELPER = `async function fillLoginInputWithRetry(
                   replacementCheck < 16 && Date.now() < replacementDeadline;
                   replacementCheck += 1
                 ) {
-                  if (
-                    Array.isArray(skipSelectors)
-                    && skipSelectors.length > 0
-                    && await anyVisible(page, skipSelectors).catch(() => false)
-                  ) {
-                    recordN8nLoginTrace(page, "next-state-visible", { inputAttempt });
+                  const replacementTransitionMatch =
+                    Array.isArray(skipSelectors) && skipSelectors.length > 0
+                      ? await firstVisibleTarget(page, skipSelectors).catch(() => null)
+                      : null;
+                  if (replacementTransitionMatch) {
+                    recordN8nLoginTrace(page, "next-state-visible", {
+                      inputAttempt,
+                      selector: replacementTransitionMatch.selector,
+                    });
                     return match;
                   }
                   replacementInput = await firstVisibleTarget(page, selectors);
@@ -246,7 +254,6 @@ const MICROSOFT_EMAIL_BLOCK = `  if (await firstVisibleTarget(page, microsoftEma
       [
         ...microsoftPasswordSelectors,
         ...adidasPasswordSelectors,
-        ...microsoftAccountPickerSelectors,
         "#KmsiDescription",
         ...signedInSelectors,
       ],
@@ -281,7 +288,6 @@ const MICROSOFT_POST_EMAIL_BLOCK = `  for (let transitionAttempt = 0; transition
         [
           ...microsoftPasswordSelectors,
           ...adidasPasswordSelectors,
-          ...microsoftAccountPickerSelectors,
           "#KmsiDescription",
           ...signedInSelectors,
         ],
@@ -403,6 +409,7 @@ export function patchLoginInputRetrySource(input) {
     || !source.includes("replacementDeadline = Math.min(transitionDeadline, Date.now() + 4000)")
     || !source.includes("replacementCheck < 16 && Date.now() < replacementDeadline")
     || !source.includes('recordN8nLoginTrace(page, "submitted-with-enter"')
+    || !source.includes('recordN8nLoginTrace(page, "next-state-visible-before-fill"')
     || !source.includes("pressSequentially(String(value)")
     || !source.includes("captureN8nLoginDiagnostics(page)")
   ) {
