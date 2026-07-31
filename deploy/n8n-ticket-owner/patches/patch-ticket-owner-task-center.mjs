@@ -192,9 +192,17 @@ export function patchTaskCenterSource(input) {
   const combinedRowsMarker =
     "    const combinedRows = mergeTicketOwnerRows(odataRows, detailRows);";
   const directCombinedRowsBlock = [
+    "    const n8nCanonicalTaskCenterTasks = n8nDirectTaskCollection?.tasks?.length",
+    "      ? mergeTaskCenterTasks(",
+    "          n8nDirectTaskCollection.tasks,",
+    "          taskCenterTasks,",
+    "          extractTaskCenterTasksFromRequestRecords(requestRecorder.records)",
+    "            .map(n8nNormalizeDirectTaskSummary)",
+    "        )",
+    "      : [];",
     "    const n8nDirectRows = n8nDirectTaskCollection?.tasks?.length",
     "      ? n8nBuildDirectTaskRows(",
-    "          taskCenterTasks.filter((task) => isTicketOwnerCandidate(task)),",
+    "          n8nCanonicalTaskCenterTasks.filter((task) => isTicketOwnerCandidate(task)),",
     "          maxTicketCount",
     "        )",
     "      : [];",
@@ -202,7 +210,9 @@ export function patchTaskCenterSource(input) {
   ].join(lineEnding);
   if (source.includes(combinedRowsMarker)) {
     source = source.replace(combinedRowsMarker, directCombinedRowsBlock);
-  } else if (!source.includes("const n8nDirectRows = n8nDirectTaskCollection?.tasks?.length")) {
+  } else if (
+    !source.includes("const n8nDirectRows = n8nDirectTaskCollection?.tasks?.length")
+  ) {
     throw new Error("n8n Task Center patch: direct row merge point was not found.");
   }
 
@@ -843,14 +853,26 @@ export function patchTaskCenterSource(input) {
   ).join(
     "  const poNumbers = n8nCollectPurchaseOrderNumbers(named, codes);"
   );
-  source = source.split(
-    "      ? n8nBuildDirectTaskRows(n8nDirectTaskCollection.tasks, maxTicketCount)"
-  ).join([
+  const earlyDirectRowsBlock = [
+    "    const n8nDirectRows = n8nDirectTaskCollection?.tasks?.length",
+    "      ? n8nBuildDirectTaskRows(n8nDirectTaskCollection.tasks, maxTicketCount)",
+    "      : [];",
+  ].join(lineEnding);
+  const previouslyCanonicalDirectRowsBlock = [
+    "    const n8nDirectRows = n8nDirectTaskCollection?.tasks?.length",
     "      ? n8nBuildDirectTaskRows(",
     "          taskCenterTasks.filter((task) => isTicketOwnerCandidate(task)),",
     "          maxTicketCount",
     "        )",
-  ].join(lineEnding));
+    "      : [];",
+  ].join(lineEnding);
+  source = source
+    .split(earlyDirectRowsBlock).join(directCombinedRowsBlock.split(
+      `    const combinedRows = mergeTicketOwnerRows(odataRows, detailRows, n8nDirectRows);`
+    )[0].trimEnd())
+    .split(previouslyCanonicalDirectRowsBlock).join(directCombinedRowsBlock.split(
+      `    const combinedRows = mergeTicketOwnerRows(odataRows, detailRows, n8nDirectRows);`
+    )[0].trimEnd());
 
   source = source
     .replace(

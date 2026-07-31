@@ -126,8 +126,13 @@ test("container patches Task Center request-first fallback without changing the 
   );
   assert.match(
     patched,
-    /n8nBuildDirectTaskRows\(\s*taskCenterTasks\.filter\(\(task\) => isTicketOwnerCandidate\(task\)\),\s*maxTicketCount\s*\)/,
-    "direct rows must use the canonical fully merged Task Center tasks, not the early direct snapshot"
+    /const n8nCanonicalTaskCenterTasks = n8nDirectTaskCollection\?\.tasks\?\.length[\s\S]*extractTaskCenterTasksFromRequestRecords\(requestRecorder\.records\)[\s\S]*\.map\(n8nNormalizeDirectTaskSummary\)/,
+    "direct rows must decode the final Task Center records after field definitions arrive"
+  );
+  assert.match(
+    patched,
+    /n8nBuildDirectTaskRows\(\s*n8nCanonicalTaskCenterTasks\.filter\(\(task\) => isTicketOwnerCandidate\(task\)\),\s*maxTicketCount\s*\)/,
+    "direct rows must use the final definition-aware canonical tasks"
   );
   assert.doesNotMatch(
     patched,
