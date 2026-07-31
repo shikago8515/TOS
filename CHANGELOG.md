@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.81](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.80...v1.0.0-beta.3.81) (2026-07-31)
+
+### Bug Fixes
+
+* 修复 Jason Result Set 输出字体颜色 ([a7e0b1b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a7e0b1ba1599cc6ddda0c16d24c0639d2524e8d8))
+
 ## [1.0.0-beta.3.80](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.79...v1.0.0-beta.3.80) (2026-07-31)
 
 ### Features
