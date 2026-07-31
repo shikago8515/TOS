@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 
 import {
+  activateReasonCatalogLookup,
   applyAdjustmentRow,
   assertRequestedTcInvAdjustmentsApplied,
   chooseAdjustmentRowCandidate,
@@ -828,6 +829,77 @@ test("keeps already-applied ZADD details when a later Adjustment fails", () => {
     /result\[partialReasonKey\] = partialAdjustment;/,
     "the partial row details must be copied into the per-Invoice result",
   );
+});
+
+test("falls back to the resolved Reason anchor when the Infor footer intercepts the click", async () => {
+  let nativeClickCount = 0;
+  let scrollOptions = null;
+  const clickable = {
+    click() {
+      nativeClickCount += 1;
+    },
+  };
+  const target = {
+    closest() {
+      return clickable;
+    },
+    scrollIntoView(options) {
+      scrollOptions = options;
+    },
+  };
+  const lookup = {
+    async click() {
+      throw new Error("#global-site-footer subtree intercepts pointer events");
+    },
+    async evaluate(callback) {
+      return callback(target);
+    },
+  };
+
+  const result = await activateReasonCatalogLookup(lookup, 50);
+
+  assert.deepEqual(scrollOptions, {
+    block: "center",
+    inline: "nearest",
+  });
+  assert.equal(nativeClickCount, 1);
+  assert.deepEqual(result, {
+    activated: true,
+    source: "dom-click-fallback",
+  });
+});
+
+test("keeps the trusted Reason lookup click when the control is not covered", async () => {
+  let playwrightClickCount = 0;
+  let nativeClickCount = 0;
+  const target = {
+    closest() {
+      return {
+        click() {
+          nativeClickCount += 1;
+        },
+      };
+    },
+    scrollIntoView() {},
+  };
+  const lookup = {
+    async click(options) {
+      assert.deepEqual(options, { timeout: 50 });
+      playwrightClickCount += 1;
+    },
+    async evaluate(callback) {
+      return callback(target);
+    },
+  };
+
+  const result = await activateReasonCatalogLookup(lookup, 50);
+
+  assert.equal(playwrightClickCount, 1);
+  assert.equal(nativeClickCount, 0);
+  assert.deepEqual(result, {
+    activated: true,
+    source: "playwright-click",
+  });
 });
 
 test("keeps the inline Reason fast path while allowing a slow or reused popup", () => {

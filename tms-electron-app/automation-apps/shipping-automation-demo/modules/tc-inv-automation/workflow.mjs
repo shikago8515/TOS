@@ -1619,6 +1619,42 @@ async function readSelectedOption(selectLocator) {
   }));
 }
 
+export async function activateReasonCatalogLookup(lookup, timeoutMs = 5000) {
+  // `scrollIntoViewIfNeeded()` can leave the legacy Look link underneath the
+  // fixed Infor Nexus footer. Centering the control avoids that interception
+  // on long Build pages with multiple Adjustment rows.
+  await lookup.evaluate((element) => {
+    element.scrollIntoView?.({
+      block: "center",
+      inline: "nearest",
+    });
+  }).catch(() => {});
+
+  try {
+    await lookup.click({ timeout: Math.max(1, Number(timeoutMs) || 5000) });
+    return {
+      activated: true,
+      source: "playwright-click",
+    };
+  } catch (clickError) {
+    // The real logs show `#global-site-footer` and `.bottomnavgradient`
+    // intercepting the trusted click. Invoke the exact resolved anchor once
+    // so the Reason workflow can continue, while the already-armed popup and
+    // BrowserContext listeners still capture either legacy window variant.
+    const domClicked = await lookup.evaluate((element) => {
+      const clickable = element.closest?.("a, button, input") || element;
+      if (typeof clickable?.click !== "function") return false;
+      clickable.click();
+      return true;
+    }).catch(() => false);
+    if (!domClicked) throw clickError;
+    return {
+      activated: true,
+      source: "dom-click-fallback",
+    };
+  }
+}
+
 async function openReasonCatalogAndSelectCode(page, adjustmentRow, reasonCode, config) {
   const { rowIndex } = adjustmentRow;
   if (await isReasonCatalogModalVisible(page)) {
@@ -1655,8 +1691,10 @@ async function openReasonCatalogAndSelectCode(page, adjustmentRow, reasonCode, c
   const contextPagePromise = context && typeof context.waitForEvent === "function"
     ? context.waitForEvent("page", { timeout: popupWaitMs }).catch(() => null)
     : Promise.resolve(null);
-  await lookup.scrollIntoViewIfNeeded().catch(() => {});
-  await lookup.click({ timeout: Math.min(config.navigationTimeoutMs, 5000) });
+  await activateReasonCatalogLookup(
+    lookup,
+    Math.min(config.navigationTimeoutMs, 5000),
+  );
 
   let popup = await Promise.race([
     popupPromise,
