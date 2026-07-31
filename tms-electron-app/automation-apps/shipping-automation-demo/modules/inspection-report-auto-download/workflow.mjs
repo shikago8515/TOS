@@ -130,6 +130,12 @@ function buildResumePlan({ checkpoint, groups, mode }) {
     if (!no) return true;
     if (normalizedMode === "retry-failed") return failedNos.has(no);
     return !successfulNos.has(no);
+  }).map((group) => {
+    const no = String(group?.no || "").trim();
+    const resumeGroupResult = resultByNo.get(no);
+    return resumeGroupResult && !resumeGroupResult.ok
+      ? { ...group, resumeGroupResult }
+      : group;
   });
 
   return {
@@ -202,8 +208,7 @@ async function persistCheckpointNow({
       const signature = buildResultSignature(pendingGroupResult);
       const pdfKeys = buildPdfKeys(pendingGroupResult);
       const needsPdf = Boolean(
-        pendingGroupResult?.ok
-          && pdfKeys.length > 0
+        pdfKeys.length > 0
           && !pendingGroupResult?.resumedFromCheckpoint
           && pdfKeys.some((key) => !state.persistedPdfKeys.has(key)),
       );
@@ -355,6 +360,11 @@ function buildResultSignature(groupResult) {
         }))
       : [],
     ok: Boolean(groupResult?.ok),
+    retryPending: Boolean(groupResult?.retryPending),
+    retryQueueAttempts: Number(groupResult?.retryQueueAttempts || 0),
+    pendingReportNumbers: Array.isArray(groupResult?.pendingReports)
+      ? groupResult.pendingReports.map((item) => item?.reportNo || "").filter(Boolean)
+      : [],
     successfulPoNumber: groupResult?.successfulPoNumber || "",
   });
 }
@@ -374,7 +384,7 @@ function buildIncrementalSnapshot(fullCheckpoint, groupResult) {
   );
   const item = sourceItem || {
     no,
-    status: groupResult?.ok ? "success" : "failed",
+    status: groupResult?.retryPending ? "pending" : (groupResult?.ok ? "success" : "failed"),
     message: groupResult?.error || "",
     poNumbers: groupResult?.poNumbers || [],
   };
@@ -576,7 +586,7 @@ function buildCheckpointSnapshot({
     }
     itemByNo.set(no, {
       no,
-      status: groupResult.ok ? "success" : "failed",
+      status: groupResult.retryPending ? "pending" : (groupResult.ok ? "success" : "failed"),
       message: groupResult.error || "",
       poNumbers: groupResult.poNumbers || group?.poNumbers || [],
       successfulPoNumber: groupResult.successfulPoNumber || "",
@@ -640,17 +650,15 @@ function nonnegativeInteger(value) {
 async function buildCheckpointFiles(input = {}, options = {}) {
   const files = [];
   const groupResult = input.groupResult;
-  const fileResults = groupResult?.ok
-    ? (
-        Array.isArray(groupResult.fileResults) && groupResult.fileResults.length > 0
-          ? groupResult.fileResults
-          : [{
-              fileName: groupResult.fileName,
-              filePath: groupResult.filePath,
-              reportNo: groupResult.reportNumbers?.[0] || "",
-            }]
-      )
-    : [];
+  const fileResults = Array.isArray(groupResult?.fileResults) && groupResult.fileResults.length > 0
+    ? groupResult.fileResults
+    : groupResult?.ok
+      ? [{
+          fileName: groupResult.fileName,
+          filePath: groupResult.filePath,
+          reportNo: groupResult.reportNumbers?.[0] || "",
+        }]
+      : [];
 
   for (let index = 0; index < fileResults.length; index += 1) {
     const fileResult = fileResults[index];

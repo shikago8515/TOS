@@ -9,7 +9,9 @@ import { persistInspectionReportAutoDownloadCheckpoint } from "./workflow.mjs";
 test("persists each completed PO once and keeps an interrupted summary resumable", async () => {
   const tempDirectory = await mkdtemp(path.join(os.tmpdir(), "tos-irad-checkpoint-"));
   const pdfPath = path.join(tempDirectory, "0902769037.pdf");
+  const partialPdfPath = path.join(tempDirectory, "0902768928.pdf");
   await writeFile(pdfPath, Buffer.from("%PDF-1.7\ncheckpoint test PDF", "ascii"));
+  await writeFile(partialPdfPath, Buffer.from("%PDF-1.7\npartial checkpoint PDF", "ascii"));
   const requests = [];
   const checkpointFetch = async (_url, init) => {
     const payload = JSON.parse(init.body);
@@ -93,9 +95,45 @@ test("persists each completed PO once and keeps an interrupted summary resumable
     assert.equal(duplicate.writes, 0);
     assert.equal(requests.length, 1);
 
+    const partialGroup = {
+      no: "0902768928",
+      ok: false,
+      poNumber: "0902768928",
+      poNumbers: ["0902768928"],
+      retryPending: true,
+      fileResults: [{
+        fileName: path.basename(partialPdfPath),
+        filePath: partialPdfPath,
+        reportNo: "QCR2607-2",
+        size: 32,
+      }],
+      pendingReports: [{
+        reportNo: "QCR2607-3",
+        version: 2,
+      }],
+    };
+    const partial = await persistInspectionReportAutoDownloadCheckpoint(options, {
+      allGroups,
+      groupResult: partialGroup,
+      groupResults: [completedGroup, partialGroup],
+      status: "running",
+      message: "second PO waiting for retry",
+    });
+    assert.equal(partial.ok, true);
+    assert.equal(requests.length, 2);
+    assert.equal(requests[1].files.length, 1);
+    assert.equal(
+      requests[1].files[0].idempotencyKey,
+      "inspection-report-0902768928-QCR2607-2",
+    );
+    assert.equal(requests[1].checkpoint.completedCount, 1);
+    assert.equal(requests[1].checkpoint.failedCount, 0);
+    assert.equal(requests[1].checkpoint.pendingCount, 1);
+    assert.equal(requests[1].checkpoint.items[0].status, "pending");
+
     const interrupted = await persistInspectionReportAutoDownloadCheckpoint(options, {
       allGroups,
-      groupResults: [completedGroup],
+      groupResults: [completedGroup, partialGroup],
       result: {
         ok: false,
         status: "interrupted",
@@ -107,11 +145,11 @@ test("persists each completed PO once and keeps an interrupted summary resumable
       message: "browser closed",
     });
     assert.equal(interrupted.ok, true);
-    assert.equal(requests.length, 2);
-    assert.equal(requests[1].status, "interrupted");
-    assert.equal(requests[1].checkpoint.completedCount, 1);
-    assert.equal(requests[1].checkpoint.pendingCount, 1);
-    assert.equal(requests[1].files[0].idempotencyKey, "final-result");
+    assert.equal(requests.length, 3);
+    assert.equal(requests[2].status, "interrupted");
+    assert.equal(requests[2].checkpoint.completedCount, 1);
+    assert.equal(requests[2].checkpoint.pendingCount, 1);
+    assert.equal(requests[2].files[0].idempotencyKey, "final-result");
   } finally {
     await rm(tempDirectory, {
       force: true,

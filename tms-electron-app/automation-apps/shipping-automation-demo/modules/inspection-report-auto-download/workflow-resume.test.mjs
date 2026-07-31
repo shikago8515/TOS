@@ -57,6 +57,49 @@ const retryFailed = await prepareWithMode("retry-failed");
 assert.deepEqual(retryFailed.result.groups.map((item) => item.no), ["NO-002"]);
 assert.deepEqual(retryFailed.result.poNumbers, ["PO-002"]);
 assert.equal(retryFailed.result.skippedGroupResults.length, 1);
+assert.equal(retryFailed.result.groups[0].resumeGroupResult.no, "NO-002");
+
+const partialCheckpoint = {
+  mode: "continue",
+  items: [
+    { no: "NO-001", status: "success" },
+    { no: "NO-002", status: "pending" },
+    { no: "NO-003", status: "pending" },
+  ],
+  groupResults: [
+    { no: "NO-001", ok: true, filePath: "Packing list NO-001.pdf" },
+    {
+      no: "NO-002",
+      ok: false,
+      retryPending: true,
+      fileResults: [{
+        filePath: "PO-002.pdf",
+        reportNo: "QCR-PO-002-A",
+      }],
+      pendingReports: [{
+        reportNo: "QCR-PO-002-B",
+        version: 2,
+      }],
+    },
+  ],
+};
+const partialDownloadDirectory = await mkdtemp(path.join(os.tmpdir(), "tos-irad-partial-resume-"));
+try {
+  const partialResume = await prepareInspectionReportAutoDownloadRun({
+    activeRun: { runId: "run-partial" },
+    checkpoint: { snapshot: partialCheckpoint },
+    downloadDirectory: partialDownloadDirectory,
+    resumeMode: "continue",
+    workbook,
+  });
+  assert.deepEqual(partialResume.groups.map((item) => item.no), ["NO-002", "NO-003"]);
+  assert.deepEqual(
+    partialResume.groups[0].resumeGroupResult.fileResults.map((item) => item.reportNo),
+    ["QCR-PO-002-A"],
+  );
+} finally {
+  await rm(partialDownloadDirectory, { recursive: true, force: true });
+}
 
 const restarted = await prepareWithMode("restart");
 assert.deepEqual(restarted.result.groups.map((item) => item.no), ["NO-001", "NO-002", "NO-003"]);

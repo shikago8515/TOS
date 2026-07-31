@@ -18,6 +18,7 @@ const MAX_DOWNLOAD_CONCURRENCY = 6;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
 const DEFAULT_PREVIEW_TIMEOUT_MS = 60000;
 const DEFAULT_PREVIEW_RENDER_ATTEMPTS = 2;
+const DEFAULT_FAILED_QUEUE_RETRY_DELAY_MS = 750;
 const MAX_PREVIEW_VERSION_FALLBACK = 10;
 const MIN_PDF_BYTES = 1024;
 const MAX_LIST_PAGES = 500;
@@ -88,6 +89,67 @@ export async function runInspectionReportPdfWorkerPool(options = {}) {
       await options.processItem(worker, items[itemIndex], itemIndex);
     }
   }));
+}
+
+export async function runInspectionReportRetryQueue(options = {}) {
+  const items = Array.isArray(options.items) ? options.items : [];
+  const workers = Array.isArray(options.workers) ? options.workers : [];
+  if (typeof options.processItem !== "function") {
+    throw new TypeError("processItem must be a function.");
+  }
+  const retryDelayMs = Math.max(
+    0,
+    Number(options.retryDelayMs ?? DEFAULT_FAILED_QUEUE_RETRY_DELAY_MS) || 0,
+  );
+  let round = 0;
+  let queue = items.map((item) => ({
+    item,
+    retryAttempt: 0,
+  }));
+
+  while (queue.length > 0) {
+    const availableWorkers = workers.filter((worker) => worker?.available !== false);
+    if (!availableWorkers.length) {
+      throw new Error("所有 Preview Report PDF worker 均不可用，待重试队列无法继续。");
+    }
+
+    round += 1;
+    const currentRound = queue;
+    const retryEntries = new Array(currentRound.length);
+    const processedIndexes = new Set();
+    await runInspectionReportPdfWorkerPool({
+      items: currentRound,
+      workers: availableWorkers,
+      processItem: async (worker, entry, itemIndex) => {
+        processedIndexes.add(itemIndex);
+        const outcome = await options.processItem(worker, entry.item, {
+          itemIndex,
+          retryAttempt: entry.retryAttempt,
+          round,
+        });
+        if (outcome?.retry) {
+          retryEntries[itemIndex] = {
+            item: entry.item,
+            retryAttempt: entry.retryAttempt + 1,
+          };
+        }
+      },
+    });
+
+    for (let itemIndex = 0; itemIndex < currentRound.length; itemIndex += 1) {
+      if (processedIndexes.has(itemIndex)) continue;
+      retryEntries[itemIndex] = currentRound[itemIndex];
+    }
+    queue = retryEntries.filter(Boolean);
+    await options.onRoundFinished?.({
+      completedCount: currentRound.length - queue.length,
+      retryCount: queue.length,
+      round,
+    });
+    if (queue.length > 0 && retryDelayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+    }
+  }
 }
 
 export function buildTradeBeyondInspectionReportQueryUrl(poNumber, options = {}) {
@@ -297,25 +359,30 @@ export async function runInspectionReportAutoDownloadWorkflow(options) {
     const currentPoNumbers = new Set();
     const checkpointFailures = [];
     const finalizedGroupNumbers = new Set();
+    const checkpointedGroupNumbers = new Set();
 
-    const persistFinalizedGroup = async (groupResult) => {
+    const persistGroupCheckpoint = async (groupResult) => {
       const groupNumber = String(groupResult?.no || "").trim();
-      if (!groupNumber || finalizedGroupNumbers.has(groupNumber)) return;
-      finalizedGroupNumbers.add(groupNumber);
-      const finalizedGroupResults = liveResults.filter((item) => (
-        finalizedGroupNumbers.has(String(item?.no || "").trim())
+      const retryPending = Boolean(groupResult?.retryPending);
+      if (!groupNumber || (!retryPending && finalizedGroupNumbers.has(groupNumber))) return;
+      checkpointedGroupNumbers.add(groupNumber);
+      if (!retryPending) finalizedGroupNumbers.add(groupNumber);
+      const checkpointedGroupResults = liveResults.filter((item) => (
+        checkpointedGroupNumbers.has(String(item?.no || "").trim())
       ));
       const checkpointResult = await persistInspectionReportAutoDownloadCheckpoint(options, {
         allGroups,
         groupResult,
         groupResults: [
           ...prepared.skippedGroupResults,
-          ...finalizedGroupResults,
+          ...checkpointedGroupResults,
         ],
         status: "running",
         message: groupResult.ok
           ? `PO ${groupResult.poNumber} 验货报告 PDF 已保存。`
-          : `PO ${groupResult.poNumber} 验货报告未下载成功。`,
+          : retryPending
+            ? `PO ${groupResult.poNumber} 失败报告已进入待重试队列。`
+            : `PO ${groupResult.poNumber} 验货报告未下载成功。`,
       });
       if (!checkpointResult.ok && !checkpointResult.skipped) {
         checkpointFailures.push(checkpointResult.error || "checkpoint persistence failed");
@@ -361,7 +428,7 @@ export async function runInspectionReportAutoDownloadWorkflow(options) {
 
         liveResults.push(groupResult);
         if (!groupResult.ok) {
-          await persistFinalizedGroup(groupResult);
+          await persistGroupCheckpoint(groupResult);
         }
         completedCount += 1;
         if (groupResult.ok) preparedCount += 1;
@@ -396,7 +463,7 @@ export async function runInspectionReportAutoDownloadWorkflow(options) {
         baseUrl,
         groupResults: liveResults,
         log,
-        onGroupFinished: persistFinalizedGroup,
+        onGroupFinished: persistGroupCheckpoint,
         sessionManager,
         workerCount,
       });
@@ -411,7 +478,7 @@ export async function runInspectionReportAutoDownloadWorkflow(options) {
           groupResults: [
             ...prepared.skippedGroupResults,
             ...liveResults.filter((item) => (
-              finalizedGroupNumbers.has(String(item?.no || "").trim())
+              checkpointedGroupNumbers.has(String(item?.no || "").trim())
             )),
           ],
         };
@@ -427,7 +494,7 @@ export async function runInspectionReportAutoDownloadWorkflow(options) {
     }
 
     for (const groupResult of liveResults) {
-      await persistFinalizedGroup(groupResult);
+      await persistGroupCheckpoint(groupResult);
     }
 
     const groupResults = [...prepared.skippedGroupResults, ...liveResults];
@@ -550,6 +617,16 @@ export async function runInspectionReportAutoDownloadWorkflow(options) {
 
 export async function prepareTradeBeyondInspectionReportsForPo(options) {
   const authorization = options.authorization;
+  const resumeGroupResult = (
+    options.group?.resumeGroupResult
+    && typeof options.group.resumeGroupResult === "object"
+  ) ? options.group.resumeGroupResult : null;
+  const resumedFileResults = Array.isArray(resumeGroupResult?.fileResults)
+    ? resumeGroupResult.fileResults.filter((item) => item?.reportNo && item?.filePath)
+    : [];
+  const resumedReportNumbers = new Set(
+    resumedFileResults.map((item) => String(item.reportNo || "").trim()).filter(Boolean),
+  );
   let records;
   let discoverySource = "tradebeyond-list-api";
   const preloadedRecords = Array.isArray(options.group?.preloadedRecords)
@@ -573,8 +650,11 @@ export async function prepareTradeBeyondInspectionReportsForPo(options) {
   }
 
   const pendingReports = [];
-  const requestRecoveryReasons = [];
+  const requestRecoveryReasons = Array.isArray(resumeGroupResult?.requestRecoveryReasons)
+    ? [...resumeGroupResult.requestRecoveryReasons]
+    : [];
   for (const record of records) {
+    if (resumedReportNumbers.has(String(record.reportNo || "").trim())) continue;
     let detailPreflightRecovered = false;
     try {
       await fetchInspectionReportDetail({
@@ -622,18 +702,22 @@ export async function prepareTradeBeyondInspectionReportsForPo(options) {
     reportNumbers: records.map((record) => record.reportNo),
     pendingReports,
     requestRecoveryReasons,
-    fileResults: [],
-    fileName: "",
-    filePath: "",
-    downloadSource: "",
-    attempts: [{
-      ok: true,
-      poNumber: options.poNumber,
-      reportCount: records.length,
-      reportNumbers: records.map((record) => record.reportNo),
-      detailRecoveryCount: requestRecoveryReasons.length,
-      step: "request-list-and-detail",
-    }],
+    fileResults: resumedFileResults,
+    fileName: resumedFileResults[0]?.fileName || "",
+    filePath: resumedFileResults[0]?.filePath || "",
+    downloadSource: resumedFileResults[0]?.downloadSource || "",
+    attempts: [
+      ...(Array.isArray(resumeGroupResult?.attempts) ? resumeGroupResult.attempts : []),
+      {
+        ok: true,
+        poNumber: options.poNumber,
+        reportCount: records.length,
+        reportNumbers: records.map((record) => record.reportNo),
+        resumedReportCount: resumedFileResults.length,
+        detailRecoveryCount: requestRecoveryReasons.length,
+        step: "request-list-and-detail",
+      },
+    ],
   };
 }
 
@@ -734,10 +818,13 @@ async function renderPreparedInspectionReportGroups(options) {
       .flat()
       .filter(Boolean);
 
-    const runGroup = async (worker, groupResult) => {
+    const runGroup = async (worker, groupResult, queueState = {}) => {
         const poNumber = groupResult.poNumber;
         currentPoNumbers.add(poNumber);
-        currentReportNumbersByWorker.set(worker.workerIndex, groupResult.reportNumbers || []);
+        currentReportNumbersByWorker.set(
+          worker.workerIndex,
+          groupResult.pendingReports?.map((item) => item.reportNo) || [],
+        );
         setRunProgress(options.activeRun, {
           phase: "后台生成原页 PDF",
           message: `正在以 ${workerCount} 路并发生成 PDF；当前处理 ${currentPoNumbers.size} 个 PO。`,
@@ -750,8 +837,14 @@ async function renderPreparedInspectionReportGroups(options) {
           renderedCount,
         });
 
-        const fileResults = [];
+        const startingFileResultCount = Array.isArray(groupResult.fileResults)
+          ? groupResult.fileResults.length
+          : 0;
+        const fileResults = Array.isArray(groupResult.fileResults)
+          ? [...groupResult.fileResults]
+          : [];
         const failedReportResults = [];
+        const retryReports = [];
         try {
           for (let reportIndex = 0; reportIndex < groupResult.pendingReports.length; reportIndex += 1) {
             const report = groupResult.pendingReports[reportIndex];
@@ -792,6 +885,7 @@ async function renderPreparedInspectionReportGroups(options) {
                 reportNo: report.reportNo,
                 version: report.version || 2,
               });
+              retryReports.push(report);
             }
           }
 
@@ -802,6 +896,10 @@ async function renderPreparedInspectionReportGroups(options) {
           groupResult.failedReportResults = failedReportResults;
           groupResult.ok = failedReportResults.length === 0;
           if (groupResult.ok) {
+            groupResult.error = "";
+            groupResult.retryPending = false;
+            groupResult.retryQueueAttempts = Number(queueState.retryAttempt || 0);
+            delete groupResult.pendingReports;
             groupResult.attempts = [
               ...(groupResult.attempts || []),
               {
@@ -815,7 +913,10 @@ async function renderPreparedInspectionReportGroups(options) {
             renderedCount += 1;
           } else {
             const failedReportNumbers = failedReportResults.map((item) => item.reportNo).join("、");
-            groupResult.error = `后台打印部分 Preview Report 失败：${failedReportNumbers}`;
+            groupResult.error = `后台打印部分 Preview Report 失败，已加入待重试队列：${failedReportNumbers}`;
+            groupResult.pendingReports = retryReports;
+            groupResult.retryPending = true;
+            groupResult.retryQueueAttempts = Number(queueState.retryAttempt || 0) + 1;
             groupResult.attempts = [
               ...(groupResult.attempts || []),
               {
@@ -828,10 +929,8 @@ async function renderPreparedInspectionReportGroups(options) {
                 step: "headless-original-preview-print",
               },
             ];
-            failedCount += 1;
           }
         } finally {
-          delete groupResult.pendingReports;
           currentPoNumbers.delete(poNumber);
           currentReportNumbersByWorker.delete(worker.workerIndex);
         }
@@ -840,7 +939,7 @@ async function renderPreparedInspectionReportGroups(options) {
           phase: "后台生成原页 PDF",
           message: groupResult.ok
             ? `PO ${poNumber} 已在后台生成 ${fileResults.length} 份 PDF。`
-            : `PO ${poNumber} 后台生成失败：${groupResult.error}`,
+            : `PO ${poNumber} 本轮生成失败，已排到首轮任务之后继续重试：${groupResult.error}`,
           activeCount: currentPoNumbers.size,
           browserVisible: false,
           currentInspectionReportNumbers: collectCurrentReportNumbers(),
@@ -851,14 +950,34 @@ async function renderPreparedInspectionReportGroups(options) {
           failedCount,
           headlessBrowserUsed: true,
           renderedCount,
+          retryQueueCount: groupResult.ok ? 0 : 1,
         });
-      await options.onGroupFinished?.(groupResult);
+      if (
+        groupResult.ok
+        || Number(queueState.retryAttempt || 0) === 0
+        || fileResults.length > startingFileResultCount
+      ) {
+        await options.onGroupFinished?.(groupResult);
+      }
+      return { retry: Boolean(groupResult.retryPending) };
     };
 
-    await runInspectionReportPdfWorkerPool({
+    await runInspectionReportRetryQueue({
       items: renderableGroups,
       processItem: runGroup,
+      retryDelayMs: options.config?.inspectionReportFailedQueueRetryDelayMs,
       workers: renderWorkers,
+      onRoundFinished: ({ retryCount, round }) => {
+        setRunProgress(options.activeRun, {
+          phase: "后台生成原页 PDF",
+          message: retryCount > 0
+            ? `首轮/第 ${round} 轮已完成，${retryCount} 个失败 PO 已进入下一轮待重试队列。`
+            : `第 ${round} 轮 PDF 队列已完成，待重试队列为空。`,
+          downloadConcurrency: workerCount,
+          failedCount,
+          retryQueueCount: retryCount,
+        });
+      },
     });
   } finally {
     await Promise.all(
@@ -979,7 +1098,8 @@ function isTradeBeyondRunTerminated(error, browser) {
   if (error?.checkpointStatus === "interrupted") return true;
   if (browser?.isConnected?.() === false) return true;
   const message = error instanceof Error ? error.message : String(error || "");
-  return /browser.*closed|executor.*(?:disconnect|stop)|aborted/i.test(message);
+  return /Session Expired|session\s*(?:has\s*)?expired|会话.*(?:过期|失效)|browser.*closed|executor.*(?:disconnect|stop)|aborted/i
+    .test(message);
 }
 
 export function isTradeBeyondWorkflowInterruption(error, page = null) {

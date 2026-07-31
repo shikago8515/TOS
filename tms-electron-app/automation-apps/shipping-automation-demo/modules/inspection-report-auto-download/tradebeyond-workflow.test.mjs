@@ -17,6 +17,7 @@ import {
   resolveInspectionReportDownloadConcurrency,
   resolveInspectionReportPdfWorkerCount,
   runInspectionReportPdfWorkerPool,
+  runInspectionReportRetryQueue,
 } from "./tradebeyond-workflow.mjs";
 import {
   formatInspectionReportRunFolderName,
@@ -81,6 +82,70 @@ assert.deepEqual(
   processedPdfItems.map(([, item]) => item).sort((left, right) => left - right),
   Array.from({ length: 18 }, (_, index) => index),
 );
+const retryQueueAttempts = new Map();
+let initialQueueCompletedCount = 0;
+let retryStartedBeforeInitialQueueFinished = false;
+await runInspectionReportRetryQueue({
+  items: ["normal-1", "retry-twice", "normal-2", "retry-once"],
+  workers: Array.from({ length: 2 }, (_, workerIndex) => ({
+    available: true,
+    workerIndex,
+  })),
+  retryDelayMs: 0,
+  processItem: async (_worker, item, queueState) => {
+    if (queueState.retryAttempt > 0 && initialQueueCompletedCount < 4) {
+      retryStartedBeforeInitialQueueFinished = true;
+    }
+    retryQueueAttempts.set(item, (retryQueueAttempts.get(item) || 0) + 1);
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    if (queueState.retryAttempt === 0) initialQueueCompletedCount += 1;
+    const requiredAttempts = item === "retry-twice"
+      ? 3
+      : item === "retry-once"
+        ? 2
+        : 1;
+    return {
+      retry: retryQueueAttempts.get(item) < requiredAttempts,
+    };
+  },
+});
+assert.equal(retryStartedBeforeInitialQueueFinished, false);
+assert.deepEqual(Object.fromEntries(retryQueueAttempts), {
+  "normal-1": 1,
+  "retry-twice": 3,
+  "normal-2": 1,
+  "retry-once": 2,
+});
+const stressItems = Array.from({ length: 500 }, (_, index) => index);
+const stressAttempts = new Map();
+let activeStressWorkers = 0;
+let maximumActiveStressWorkers = 0;
+await runInspectionReportRetryQueue({
+  items: stressItems,
+  workers: Array.from({ length: 6 }, (_, workerIndex) => ({
+    available: true,
+    workerIndex,
+  })),
+  retryDelayMs: 0,
+  processItem: async (_worker, item) => {
+    activeStressWorkers += 1;
+    maximumActiveStressWorkers = Math.max(maximumActiveStressWorkers, activeStressWorkers);
+    const attempt = (stressAttempts.get(item) || 0) + 1;
+    stressAttempts.set(item, attempt);
+    await new Promise((resolve) => setImmediate(resolve));
+    activeStressWorkers -= 1;
+    const requiredAttempts = item % 29 === 0 ? 3 : item % 7 === 0 ? 2 : 1;
+    return { retry: attempt < requiredAttempts };
+  },
+});
+assert.equal(maximumActiveStressWorkers, 6);
+assert.equal(stressAttempts.size, 500);
+assert.equal(
+  Array.from(stressAttempts).every(([item, attempt]) => (
+    attempt === (item % 29 === 0 ? 3 : item % 7 === 0 ? 2 : 1)
+  )),
+  true,
+);
 assert.equal(
   isTradeBeyondWorkflowInterruption(new Error("Target page, context or browser has been closed")),
   true,
@@ -128,6 +193,60 @@ assert.equal(detailNotFoundRecovery.pendingReports.length, 1);
 assert.equal(detailNotFoundRecovery.pendingReports[0].detailPreflightRecovered, true);
 assert.equal(detailNotFoundRecovery.attempts[0].detailRecoveryCount, 1);
 assert.match(detailNotFoundRecovery.requestRecoveryReasons[0], /HTTP 404/);
+
+let resumedDetailRequestCount = 0;
+const resumedPartialGroup = await prepareTradeBeyondInspectionReportsForPo({
+  authorization: {
+    headers: {
+      Authorization: "Bearer test-token",
+    },
+  },
+  baseUrl: "https://adidas.tradebeyond.com",
+  config: {},
+  fetchImpl: async () => {
+    resumedDetailRequestCount += 1;
+    return {
+      headers: {
+        get: () => "application/json",
+      },
+      ok: true,
+      status: 200,
+      text: async () => "{}",
+    };
+  },
+  group: {
+    no: "0902892577",
+    poNumbers: ["0902892577"],
+    preloadedRecords: [
+      { reportNo: "QCR2607-401998", version: 2 },
+      { reportNo: "QCR2607-401999", version: 2 },
+    ],
+    resumeGroupResult: {
+      no: "0902892577",
+      ok: false,
+      retryPending: true,
+      fileResults: [{
+        downloadSource: "tradebeyond-original-preview-headless-pdf",
+        fileName: "0902892577.pdf",
+        filePath: "D:\\Downloads\\0902892577.pdf",
+        reportNo: "QCR2607-401998",
+        size: 2048,
+        version: 2,
+      }],
+    },
+  },
+  poNumber: "0902892577",
+});
+assert.equal(resumedDetailRequestCount, 1);
+assert.deepEqual(
+  resumedPartialGroup.pendingReports.map((item) => item.reportNo),
+  ["QCR2607-401999"],
+);
+assert.deepEqual(
+  resumedPartialGroup.fileResults.map((item) => item.reportNo),
+  ["QCR2607-401998"],
+);
+assert.equal(resumedPartialGroup.attempts.at(-1).resumedReportCount, 1);
 
 const queryUrl = new URL(buildTradeBeyondInspectionReportQueryUrl("0902769037"));
 assert.equal(queryUrl.origin, "https://adidas.tradebeyond.com");
