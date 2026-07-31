@@ -145,6 +145,7 @@ class JasonResultSetExcelModule:
         **{order_type: "BULK" for order_type in BULK_ORDER_TYPES},
         **{order_type: "SAMPLE" for order_type in SAMPLE_ORDER_TYPES},
     }
+    OUTPUT_FONT_COLOR = "FF000000"
     FACTORY_DISPLAY_NAME_BY_CODE = {
         "1L8006": "SLT",
         "1L8012": "VENT",
@@ -606,6 +607,7 @@ class JasonResultSetExcelModule:
         for row_offset, target_row in enumerate(target_rows, start=3):
             self._apply_row_style(target_sheet, row_offset, style_templates)
             self._clear_non_price_data_row_fill(target_sheet, row_offset)
+            self._apply_row_font_color(target_sheet, row_offset, 1, 23)
             values = [
                 target_row.pack,
                 target_row.season,
@@ -637,6 +639,7 @@ class JasonResultSetExcelModule:
         total_row = 3 + len(target_rows)
         self._apply_row_style(target_sheet, total_row, style_templates)
         self._clear_row_fill(target_sheet, total_row)
+        self._apply_row_font_color(target_sheet, total_row, 1, 23)
         last_data_row = total_row - 1
         if target_rows:
             target_sheet.cell(row=total_row, column=6).value = f"=COUNTA(F3:F{last_data_row})"
@@ -666,10 +669,11 @@ class JasonResultSetExcelModule:
 
         sheet.cell(row=1, column=1).value = "Order Type"
         sheet.cell(row=1, column=2).value = order_type_label
+        self._apply_row_font_color(sheet, 1, 1, 2)
         for column_index, header in enumerate(self.SHEET1_HEADERS, start=1):
             cell = sheet.cell(row=3, column=column_index)
             cell.value = header
-            cell.font = Font(bold=True)
+            cell.font = Font(bold=True, color=self.OUTPUT_FONT_COLOR)
 
         for row_index, target_row in enumerate(target_rows, start=4):
             values = [
@@ -686,14 +690,16 @@ class JasonResultSetExcelModule:
                 target_row.order_type_name,
             ]
             for column_index, value in enumerate(values, start=1):
-                sheet.cell(row=row_index, column=column_index).value = value
+                cell = sheet.cell(row=row_index, column=column_index)
+                cell.value = value
+                self._apply_cell_font_color(cell)
 
         last_detail_row = 3 + len(target_rows)
         total_row = last_detail_row + 1
         sheet.cell(row=total_row, column=1).value = "Grand Total"
-        sheet.cell(row=total_row, column=1).font = Font(bold=True)
+        sheet.cell(row=total_row, column=1).font = Font(bold=True, color=self.OUTPUT_FONT_COLOR)
         sheet.cell(row=total_row, column=10).value = sum(row.ordered_quantity or 0 for row in target_rows)
-        sheet.cell(row=total_row, column=10).font = Font(bold=True)
+        sheet.cell(row=total_row, column=10).font = Font(bold=True, color=self.OUTPUT_FONT_COLOR)
 
         sheet.auto_filter.ref = f"A3:K{last_detail_row}"
         for row_index in range(4, total_row):
@@ -706,6 +712,21 @@ class JasonResultSetExcelModule:
     def _apply_sheet1_column_widths(self, sheet: openpyxl.worksheet.worksheet.Worksheet) -> None:
         for column_letter, width in self.SHEET1_COLUMN_WIDTHS.items():
             sheet.column_dimensions[column_letter].width = width
+
+    def _apply_row_font_color(
+        self,
+        sheet: openpyxl.worksheet.worksheet.Worksheet,
+        row_index: int,
+        start_column: int,
+        end_column: int,
+    ) -> None:
+        for column_index in range(start_column, end_column + 1):
+            self._apply_cell_font_color(sheet.cell(row=row_index, column=column_index))
+
+    def _apply_cell_font_color(self, cell: openpyxl.cell.cell.Cell) -> None:
+        font = copy(cell.font)
+        font.color = self.OUTPUT_FONT_COLOR
+        cell.font = font
 
     def _ensure_target_header_merges(
         self,
