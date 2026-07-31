@@ -289,7 +289,7 @@ const MICROSOFT_EMAIL_BLOCK = `  if (await firstVisibleTarget(page, microsoftEma
     }
   }`;
 
-const MICROSOFT_POST_EMAIL_BLOCK = `  for (let transitionAttempt = 0; transitionAttempt < 4; transitionAttempt += 1) {
+const MICROSOFT_POST_EMAIL_BLOCK = `  for (let transitionAttempt = 0; transitionAttempt < 6; transitionAttempt += 1) {
     await page.waitForLoadState("domcontentloaded").catch(() => {});
     await waitForAny(page, [
       ...microsoftEmailSelectors,
@@ -321,8 +321,26 @@ const MICROSOFT_POST_EMAIL_BLOCK = `  for (let transitionAttempt = 0; transition
       continue;
     }
 
+    if (await firstVisibleTarget(page, microsoftPasswordSelectors)) {
+      const microsoftPasswordFilled = await fillLoginInputWithRetry(
+        page,
+        microsoftPasswordSelectors,
+        password,
+        30000,
+        [
+          ...microsoftEmailSelectors,
+          "#KmsiDescription",
+          ...signedInSelectors,
+        ],
+        ["#idSIButton9", "input[type='submit']"]
+      );
+      if (microsoftPasswordFilled) {
+        await page.waitForLoadState("domcontentloaded").catch(() => {});
+      }
+      continue;
+    }
+
     if (await anyVisible(page, [
-      ...microsoftPasswordSelectors,
       ...adidasPasswordSelectors,
       "#passwordError",
       "#usernameError",

@@ -125,7 +125,7 @@ test("n8n login patch retries inputs that Microsoft replaces during rendering", 
   );
   assert.match(
     patched,
-    /for \(let transitionAttempt = 0; transitionAttempt < 4; transitionAttempt \+= 1\)/
+    /for \(let transitionAttempt = 0; transitionAttempt < 6; transitionAttempt \+= 1\)/
   );
   assert.match(
     patched,
@@ -150,6 +150,14 @@ test("n8n login patch retries inputs that Microsoft replaces during rendering", 
   assert.match(
     patched,
     /microsoftPasswordSelectors,\s+password,\s+30000,\s+\[\],\s+\["#idSIButton9"/
+  );
+  assert.match(
+    patched,
+    /if \(await firstVisibleTarget\(page, microsoftPasswordSelectors\)\) \{\s+const microsoftPasswordFilled = await fillLoginInputWithRetry\(\s+page,\s+microsoftPasswordSelectors,\s+password,\s+30000,\s+\[\s+\.\.\.microsoftEmailSelectors,\s+"#KmsiDescription"/
+  );
+  assert.match(
+    patched,
+    /if \(microsoftPasswordFilled\) \{\s+await page\.waitForLoadState\("domcontentloaded"\)\.catch\(\(\) => \{\}\);\s+\}\s+continue;/
   );
   assert.match(
     patched,
@@ -251,7 +259,7 @@ test("n8n login patch upgrades the previously deployed single-transition image",
 
   assert.doesNotMatch(previousImageSource, /transitionAttempt < 4/);
   const upgraded = patchLoginInputRetrySource(previousImageSource);
-  assert.match(upgraded, /transitionAttempt < 4/);
+  assert.match(upgraded, /transitionAttempt < 6/);
   assert.match(
     upgraded,
     /selectMicrosoftAccountIfPresent\(page, username, options\);\s+if \(await firstVisibleTarget\(page, microsoftEmailSelectors\)\)/
