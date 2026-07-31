@@ -93,11 +93,16 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
             self.assertEqual(sheet.cell(row=1, column=10).value, "PODD")
             self.assertEqual(summary_sheet.cell(row=4, column=1).value, "WN000")
             self.assertEqual(summary_sheet.cell(row=4, column=3).value, "0900000000")
-            self.assertEqual(summary_sheet.cell(row=4, column=7).value.date().isoformat(), "2026-07-10")
+            self.assertEqual(summary_sheet.cell(row=4, column=7).value.date().isoformat(), "2026-07-15")
             self.assertEqual(summary_sheet.cell(row=4, column=8).value, 120)
             self.assertEqual(summary_sheet.cell(row=4, column=9).value, 5)
             self.assertEqual(summary_sheet.cell(row=4, column=10).value, 10)
             self.assertEqual(summary_sheet.cell(row=4, column=11).value, "BULK")
+            self.assertEqual(summary_sheet.column_dimensions["A"].width, 14)
+            self.assertEqual(summary_sheet.column_dimensions["C"].width, 14)
+            self.assertEqual(summary_sheet.column_dimensions["D"].width, 16)
+            self.assertEqual(summary_sheet.column_dimensions["G"].width, 12)
+            self.assertEqual(summary_sheet.column_dimensions["J"].width, 16)
             self.assertEqual(summary_sheet.cell(row=62, column=1).value, "WN058")
             self.assertEqual(summary_sheet.cell(row=62, column=3).value, "0900000058")
             self.assertEqual(summary_sheet.cell(row=62, column=7).value.date().isoformat(), "2026-07-15")
@@ -114,7 +119,7 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
             self.assertIsNone(sheet.cell(row=3, column=5).value)
             self.assertEqual(sheet.cell(row=3, column=6).value, "0900000000")
             self.assertEqual(sheet.cell(row=3, column=9).value, "苏州仓")
-            self.assertEqual(sheet.cell(row=3, column=10).value.date().isoformat(), "2026-07-10")
+            self.assertEqual(sheet.cell(row=3, column=10).value.date().isoformat(), "2026-07-15")
             self.assertEqual(sheet.cell(row=3, column=11).value, 10)
             self.assertIsNone(sheet.cell(row=3, column=12).value)
             self.assertEqual(sheet.cell(row=3, column=13).value, "=ROUND(0.13*L3*K3,2)")
@@ -250,7 +255,7 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
             finally:
                 workbook.close()
 
-    def test_process_filters_by_output_bulk_handover_date_not_source_podd(self) -> None:
+    def test_process_filters_and_writes_bulk_rows_by_source_podd_even_when_template_lookup_matches(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             temp_path = Path(temp_dir)
             source_path = temp_path / "result-set-handover-filter.xlsx"
@@ -292,10 +297,12 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
 
             workbook = openpyxl.load_workbook(result["output_path"], data_only=False, keep_links=False)
             try:
-                self.assertEqual(result["written_row_count"], 0)
+                target_sheet = workbook.worksheets[0]
+                summary_sheet = workbook["Sheet1"]
+                self.assertEqual(result["written_row_count"], 1)
                 self.assertEqual(result["partial_row_count"], 0)
-                self.assertEqual(workbook.worksheets[0].max_row, 3)
-                self.assertEqual(workbook["Sheet1"].cell(row=4, column=1).value, "Grand Total")
+                self.assertEqual(target_sheet.cell(row=3, column=10).value.date().isoformat(), "2026-08-15")
+                self.assertEqual(summary_sheet.cell(row=4, column=7).value.date().isoformat(), "2026-08-15")
             finally:
                 workbook.close()
 
@@ -394,8 +401,8 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
                 target_sheet = workbook.worksheets[0]
                 summary_sheet = workbook["Sheet1"]
                 self.assertEqual(result["written_row_count"], 2)
-                self.assertEqual(target_sheet.cell(row=3, column=10).value.date().isoformat(), "2026-07-10")
-                self.assertEqual(summary_sheet.cell(row=4, column=7).value.date().isoformat(), "2026-07-10")
+                self.assertEqual(target_sheet.cell(row=3, column=10).value.date().isoformat(), "2026-08-15")
+                self.assertEqual(summary_sheet.cell(row=4, column=7).value.date().isoformat(), "2026-08-15")
             finally:
                 workbook.close()
 
@@ -646,6 +653,22 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
                     ordered_quantity=8,
                     shipped_quantity=0,
                 )
+                self._append_result_set_row(
+                    source_sheet,
+                    po="0900001104",
+                    market_po="0300001104",
+                    working_number="WN114",
+                    article_number="ART001",
+                    gps_customer_number="825056",
+                    assigned_factory="1L8006",
+                    podd=datetime(2026, 7, 18),
+                    order_type="ZGPS",
+                    shipped_status="Not Shipped",
+                    price=120,
+                    adjustments=5,
+                    ordered_quantity=8,
+                    shipped_quantity=0,
+                )
                 source_workbook.save(source_path)
             finally:
                 source_workbook.close()
@@ -663,18 +686,18 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
             workbook = openpyxl.load_workbook(result["output_path"], data_only=False, keep_links=False)
             try:
                 summary_sheet = workbook["Sheet1"]
-                self.assertEqual(result["written_row_count"], 2)
+                self.assertEqual(result["written_row_count"], 4)
                 self.assertEqual(
-                    [summary_sheet.cell(row=row_index, column=1).value for row_index in range(4, 6)],
-                    ["WN110", "WN111"],
+                    [summary_sheet.cell(row=row_index, column=1).value for row_index in range(4, 8)],
+                    ["WN110", "WN111", "WN113", "WN114"],
                 )
                 self.assertEqual(
-                    [summary_sheet.cell(row=row_index, column=5).value for row_index in range(4, 6)],
-                    ["825066", "825057"],
+                    [summary_sheet.cell(row=row_index, column=5).value for row_index in range(4, 8)],
+                    ["825066", "825057", "825054", "825056"],
                 )
                 self.assertEqual(
-                    [summary_sheet.cell(row=row_index, column=11).value for row_index in range(4, 6)],
-                    ["BULK", "BULK"],
+                    [summary_sheet.cell(row=row_index, column=11).value for row_index in range(4, 8)],
+                    ["BULK", "BULK", "BULK", "BULK"],
                 )
             finally:
                 workbook.close()
@@ -739,21 +762,21 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
             try:
                 summary_sheet = workbook["Sheet1"]
                 target_sheet = workbook["目标表"]
-                self.assertEqual(result["written_row_count"], 2)
+                self.assertEqual(result["written_row_count"], 1)
                 self.assertEqual(result["partial_row_count"], 0)
                 self.assertEqual(result["order_type_label"], "BULK, SAMPLE")
                 self.assertEqual(summary_sheet.cell(row=1, column=2).value, "BULK, SAMPLE")
                 self.assertEqual(
-                    [summary_sheet.cell(row=row_index, column=11).value for row_index in range(4, 6)],
-                    ["BULK", "SAMPLE"],
+                    [summary_sheet.cell(row=row_index, column=11).value for row_index in range(4, 5)],
+                    ["SAMPLE"],
                 )
                 self.assertEqual(
-                    [summary_sheet.cell(row=row_index, column=7).value.date().isoformat() for row_index in range(4, 6)],
-                    ["2026-07-10", "2026-07-18"],
+                    [summary_sheet.cell(row=row_index, column=7).value.date().isoformat() for row_index in range(4, 5)],
+                    ["2026-07-18"],
                 )
                 self.assertEqual(
-                    [target_sheet.cell(row=row_index, column=10).value.date().isoformat() for row_index in range(3, 5)],
-                    ["2026-07-10", "2026-07-18"],
+                    [target_sheet.cell(row=row_index, column=10).value.date().isoformat() for row_index in range(3, 4)],
+                    ["2026-07-18"],
                 )
             finally:
                 workbook.close()
@@ -926,7 +949,7 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
                 summary_sheet = workbook["Sheet1"]
                 self.assertEqual(result["written_row_count"], 2)
                 self.assertEqual(summary_sheet.cell(row=4, column=1).value, "WN005")
-                self.assertEqual(summary_sheet.cell(row=4, column=7).value.date().isoformat(), "2026-07-10")
+                self.assertEqual(summary_sheet.cell(row=4, column=7).value.date().isoformat(), "2026-05-09")
             finally:
                 workbook.close()
 
@@ -1022,7 +1045,7 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
             try:
                 sheet = workbook["目标表"]
                 summary_sheet = workbook["Sheet1"]
-                self.assertEqual(result["written_row_count"], 2)
+                self.assertEqual(result["written_row_count"], 3)
                 self.assertEqual(
                     [
                         (
@@ -1030,10 +1053,11 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
                             sheet.cell(row=row_index, column=6).value,
                             sheet.cell(row=row_index, column=4).value,
                         )
-                        for row_index in range(3, 5)
+                        for row_index in range(3, 6)
                     ],
                     [
                         ("WN050", "0900009998", "ART001"),
+                        ("WN100", "0900000001", "ART999"),
                         ("WN100", "0900000002", "ART001"),
                     ],
                 )
@@ -1044,10 +1068,11 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
                             summary_sheet.cell(row=row_index, column=3).value,
                             summary_sheet.cell(row=row_index, column=2).value,
                         )
-                        for row_index in range(4, 6)
+                        for row_index in range(4, 7)
                     ],
                     [
                         ("WN050", "0900009998", "ART001"),
+                        ("WN100", "0900000001", "ART999"),
                         ("WN100", "0900000002", "ART001"),
                     ],
                 )

@@ -121,7 +121,7 @@ class JasonResultSetExcelModule:
     HEADER_SCAN_ROWS = 80
     BULK_ORDER_TYPES = frozenset({"ZGPS", "ZREG"})
     SAMPLE_ORDER_TYPES = frozenset({"ZSAM", "ZSAN", "ZSAP", "ZSAS"})
-    BULK_GPS_CUSTOMER_NUMBERS = frozenset({"825066", "825057", "825254"})
+    BULK_GPS_CUSTOMER_NUMBERS = frozenset({"825066", "825057", "825254", "825054", "825056"})
     SAMPLE_GPS_CUSTOMER_NUMBERS = frozenset({"825059"})
     GPS_CUSTOMER_NUMBERS_BY_ORDER_TYPE = {
         "ZGPS": BULK_GPS_CUSTOMER_NUMBERS,
@@ -184,6 +184,19 @@ class JasonResultSetExcelModule:
         "Sum of Ordered Quantity",
         "Desc.",
     )
+    SHEET1_COLUMN_WIDTHS = {
+        "A": 14,
+        "B": 14,
+        "C": 14,
+        "D": 16,
+        "E": 14,
+        "F": 12,
+        "G": 12,
+        "H": 12,
+        "I": 14,
+        "J": 16,
+        "K": 10,
+    }
 
     def __init__(self, template_path: str | Path | None = None) -> None:
         self.template_path = Path(template_path) if template_path is not None else self._default_template_path()
@@ -520,7 +533,7 @@ class JasonResultSetExcelModule:
                 continue
 
             lookup = row_lookup.get((group.working_number, group.article_number)) or article_lookup.get(group.article_number)
-            output_podd_date = self._resolve_output_podd_date(group, lookup)
+            output_podd_date = self._resolve_output_podd_date(group)
             if not self._is_in_date_filter(output_podd_date, date_filter):
                 continue
             if lookup is None:
@@ -562,14 +575,9 @@ class JasonResultSetExcelModule:
         return target_rows, warnings, counts
 
     @staticmethod
-    def _resolve_output_podd_date(
-        group: ResultSetGroup,
-        lookup: TemplateLookupRow | None,
-    ) -> Any:
-        # Sample 订单以本次 Result Set 的 PODD 为准；Bulk 继续沿用目标模板中的历史日期。
-        if group.order_type_name == "SAMPLE":
-            return group.podd
-        return lookup.bulk_handover_date if lookup and lookup.bulk_handover_date else group.podd
+    def _resolve_output_podd_date(group: ResultSetGroup) -> Any:
+        # 业务手动透视表按本次 Result Set 的 PODD 选单，Bulk/Sample 输出也保持同一日期口径。
+        return group.podd
 
     def _resolve_factory_display_name(self, factory_code: str, factory_lookup: dict[str, str]) -> str:
         return self.FACTORY_DISPLAY_NAME_BY_CODE.get(factory_code) or factory_lookup.get(factory_code, "")
@@ -654,6 +662,7 @@ class JasonResultSetExcelModule:
         if "Sheet1" in workbook.sheetnames:
             del workbook["Sheet1"]
         sheet = workbook.create_sheet("Sheet1", 0)
+        self._apply_sheet1_column_widths(sheet)
 
         sheet.cell(row=1, column=1).value = "Order Type"
         sheet.cell(row=1, column=2).value = order_type_label
@@ -693,6 +702,10 @@ class JasonResultSetExcelModule:
             sheet.cell(row=row_index, column=9).number_format = "#,##0.00"
             sheet.cell(row=row_index, column=10).number_format = "#,##0"
         sheet.cell(row=total_row, column=10).number_format = "#,##0"
+
+    def _apply_sheet1_column_widths(self, sheet: openpyxl.worksheet.worksheet.Worksheet) -> None:
+        for column_letter, width in self.SHEET1_COLUMN_WIDTHS.items():
+            sheet.column_dimensions[column_letter].width = width
 
     def _ensure_target_header_merges(
         self,
