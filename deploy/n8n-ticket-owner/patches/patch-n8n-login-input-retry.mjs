@@ -70,15 +70,29 @@ const HELPER = `async function fillLoginInputWithRetry(
               }
               const remainingInput = await firstUsableLocator(match.target, match.selector);
               if (!remainingInput) {
-                await pageWait(page, 1200);
-                if (
-                  Array.isArray(skipSelectors)
-                  && skipSelectors.length > 0
-                  && await anyVisible(page, skipSelectors).catch(() => false)
-                ) {
+                if (!Array.isArray(skipSelectors) || skipSelectors.length === 0) {
                   return match;
                 }
-                const replacementInput = await firstVisibleTarget(page, selectors);
+                const replacementDeadline = Math.min(transitionDeadline, Date.now() + 4000);
+                let replacementInput = null;
+                for (
+                  let replacementCheck = 0;
+                  replacementCheck < 16 && Date.now() < replacementDeadline;
+                  replacementCheck += 1
+                ) {
+                  if (
+                    Array.isArray(skipSelectors)
+                    && skipSelectors.length > 0
+                    && await anyVisible(page, skipSelectors).catch(() => false)
+                  ) {
+                    return match;
+                  }
+                  replacementInput = await firstVisibleTarget(page, selectors);
+                  if (replacementInput) {
+                    break;
+                  }
+                  await pageWait(page, 250);
+                }
                 if (!replacementInput) {
                   return match;
                 }
@@ -183,7 +197,13 @@ const MICROSOFT_EMAIL_BLOCK = `  if (await firstVisibleTarget(page, microsoftEma
       microsoftEmailSelectors,
       username,
       30000,
-      microsoftPasswordSelectors,
+      [
+        ...microsoftPasswordSelectors,
+        ...adidasPasswordSelectors,
+        ...microsoftAccountPickerSelectors,
+        "#KmsiDescription",
+        ...signedInSelectors,
+      ],
       ["#idSIButton9", "input[type='submit']"]
     );
     if (microsoftEmailFilled) {
@@ -212,7 +232,13 @@ const MICROSOFT_POST_EMAIL_BLOCK = `  for (let transitionAttempt = 0; transition
         microsoftEmailSelectors,
         username,
         30000,
-        microsoftPasswordSelectors,
+        [
+          ...microsoftPasswordSelectors,
+          ...adidasPasswordSelectors,
+          ...microsoftAccountPickerSelectors,
+          "#KmsiDescription",
+          ...signedInSelectors,
+        ],
         ["#idSIButton9", "input[type='submit']"]
       );
       continue;
@@ -307,6 +333,7 @@ export function patchLoginInputRetrySource(input) {
     [
       /  await waitForAny\(page, \[\r?\n    \.\.\.microsoftPasswordSelectors,\r?\n    \.\.\.adidasPasswordSelectors,\r?\n    "#passwordError",\r?\n    "#usernameError",\r?\n    "#idRichContext_DisplaySign",\r?\n    "#KmsiDescription",\r?\n    "#idBtn_Back",\r?\n    \.\.\.signedInSelectors,\r?\n  \], options\.navigationTimeoutMs\);\r?\n\r?\n  await handleStaySignedInPrompt\(page, options\);/,
       /  await waitForAny\(page, \[\r?\n    \.\.\.microsoftPasswordSelectors,\r?\n    \.\.\.adidasPasswordSelectors,\r?\n    "#passwordError",\r?\n    "#usernameError",\r?\n    "#KmsiDescription",\r?\n    \.\.\.microsoftAccountPickerSelectors,\r?\n    \.\.\.signedInSelectors,\r?\n  \], options\.navigationTimeoutMs\);\r?\n\r?\n  await selectMicrosoftAccountIfPresent\(page, username, options\);\r?\n  await handleStaySignedInPrompt\(page, options\);/,
+      /  for \(let transitionAttempt = 0; transitionAttempt < 4; transitionAttempt \+= 1\) \{[\s\S]*?\r?\n  await handleStaySignedInPrompt\(page, options\);/,
     ],
     MICROSOFT_POST_EMAIL_BLOCK,
     "Microsoft post-email state wait"
@@ -325,6 +352,9 @@ export function patchLoginInputRetrySource(input) {
     || !source.includes("Login input was replaced before its value could be confirmed.")
     || !source.includes("submitSelectors = []")
     || !source.includes("transitionDeadline = Date.now() + 5000")
+    || !source.includes("if (!Array.isArray(skipSelectors) || skipSelectors.length === 0)")
+    || !source.includes("replacementDeadline = Math.min(transitionDeadline, Date.now() + 4000)")
+    || !source.includes("replacementCheck < 16 && Date.now() < replacementDeadline")
     || !source.includes("pressSequentially(String(value)")
     || !source.includes("captureN8nLoginDiagnostics(page)")
   ) {

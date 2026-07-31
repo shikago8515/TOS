@@ -141,11 +141,7 @@ test("n8n login patch retries inputs that Microsoft replaces during rendering", 
   );
   assert.match(
     patched,
-    /microsoftEmailSelectors,\s+username,\s+30000,\s+microsoftPasswordSelectors,\s+\["#idSIButton9"/
-  );
-  assert.match(
-    patched,
-    /microsoftEmailSelectors,\s+username,\s+30000,\s+microsoftPasswordSelectors/
+    /microsoftEmailSelectors,\s+username,\s+30000,\s+\[\s+\.\.\.microsoftPasswordSelectors,\s+\.\.\.adidasPasswordSelectors,\s+\.\.\.microsoftAccountPickerSelectors/
   );
   assert.match(
     patched,
@@ -169,6 +165,8 @@ test("n8n login patch retries inputs that Microsoft replaces during rendering", 
   assert.match(patched, /firstUsableLocator\(match\.target, match\.selector\)/);
   assert.match(patched, /pressSequentially\(String\(value\)/);
   assert.match(patched, /transitionDeadline = Date\.now\(\) \+ 5000/);
+  assert.match(patched, /replacementDeadline = Math\.min\(transitionDeadline, Date\.now\(\) \+ 4000\)/);
+  assert.match(patched, /replacementCheck < 16 && Date\.now\(\) < replacementDeadline/);
   assert.doesNotMatch(
     patched,
     /if \(microsoftEmailFilled\) \{\s+await retryTransientAccountLookup\(page\)/
@@ -195,6 +193,31 @@ test("n8n login patch preserves diagnostics when the deployed source uses CRLF",
   const patched = patchLoginInputRetrySource(crlfSource);
   assert.match(patched, /loginDiagnostics: finalState\.n8nLoginDiagnostics/);
   assert.equal(patchLoginInputRetrySource(patched), patched);
+});
+
+test("n8n login patch upgrades the deployed transition loop that accepted transient disappearance", () => {
+  const current = patchLoginInputRetrySource(SOURCE);
+  const previousImageSource = current
+    .replace(
+      "const replacementDeadline = Math.min(transitionDeadline, Date.now() + 4000);",
+      "const legacyReplacementDeadline = transitionDeadline;"
+    )
+    .replace(
+      /(\s+)30000,\s+\[\s+\.\.\.microsoftPasswordSelectors,\s+\.\.\.adidasPasswordSelectors,\s+\.\.\.microsoftAccountPickerSelectors,\s+"#KmsiDescription",\s+\.\.\.signedInSelectors,\s+\],/g,
+      "$130000,\n$1microsoftPasswordSelectors,"
+    );
+
+  assert.doesNotMatch(previousImageSource, /replacementDeadline = Math\.min/);
+  const upgraded = patchLoginInputRetrySource(previousImageSource);
+  assert.match(
+    upgraded,
+    /replacementDeadline = Math\.min\(transitionDeadline, Date\.now\(\) \+ 4000\)/
+  );
+  assert.match(
+    upgraded,
+    /microsoftEmailSelectors,\s+username,\s+30000,\s+\[\s+\.\.\.microsoftPasswordSelectors,\s+\.\.\.adidasPasswordSelectors/
+  );
+  assert.equal(patchLoginInputRetrySource(upgraded), upgraded);
 });
 
 test("n8n login patch upgrades the previously deployed single-transition image", () => {
