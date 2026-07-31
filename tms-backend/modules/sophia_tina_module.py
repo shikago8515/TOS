@@ -9,6 +9,7 @@ Sophia & Tina 报表生成模块
 import os
 import openpyxl
 import pandas as pd
+import subprocess
 import tempfile
 import zipfile
 from collections import defaultdict
@@ -129,6 +130,7 @@ class SophiaTinaModule:
     COUNTRY_SUMMARY_CURRENCY_STYLE = 11
     COUNTRY_SUMMARY_LIGHT_FILL_RGB = "FFF2F2F2"
     COUNTRY_SUMMARY_GRAY_FILL_RGB = "FFD9D9D9"
+    MONTHLY_YEAR_TOTAL_FILL_RGB = "FFBFBFBF"
     HELPER_WORKSHEETS = [
         ("xl/worksheets/sheet13.xml", COUNTRY_SOURCE_SHEET, "rId22", "18"),
         ("xl/worksheets/sheet14.xml", SHIP_METHOD_SOURCE_SHEET, "rId23", "19"),
@@ -138,19 +140,45 @@ class SophiaTinaModule:
     S2S_PIVOT_CACHE_ID = "501"
     RESULT_PIVOT_CACHE_EXTENSION_ID = "7"
     Y2Y_PIVOT_CACHE_EXTENSION_ID = "6"
+    Y2Y_CHART_SOURCE_START_COLUMN = "H"
+    Y2Y_CHART_SOURCE_START_ROW = 41
+    Y2Y_CHART_PIVOT_START_ROW = 38
+    Y2Y_CHART_PIVOT_END_ROW = 52
     Y2Y_SLICER_TEMPLATE_ENTRIES = {
         "xl/slicers/slicer1.xml",
         "xl/slicerCaches/slicerCache1.xml",
     }
+    Y2Y_NATIVE_TEMPLATE_ENTRIES = {
+        "xl/pivotTables/pivotTable5.xml",
+        "xl/pivotTables/pivotTable6.xml",
+        "xl/pivotTables/_rels/pivotTable5.xml.rels",
+        "xl/pivotTables/_rels/pivotTable6.xml.rels",
+        "xl/pivotCache/pivotCacheDefinition1.xml",
+        "xl/pivotCache/pivotCacheRecords1.xml",
+        "xl/pivotCache/_rels/pivotCacheDefinition1.xml.rels",
+        *Y2Y_SLICER_TEMPLATE_ENTRIES,
+    }
     SHIP_METHOD_TOTAL_FILL_RGB = "FFD9D9D9"
+    SHIP_METHOD_GROUP_TOTAL_FILL_RGB = "FFBFBFBF"
+    SHIP_METHOD_FACTORY_TOTAL_FILL_RGB = "FFA6A6A6"
     FORMULA_DEFAULT_ROW_HEIGHT = "18"
     FORMULA_HEADER_ROW_HEIGHT = "24"
     PIVOT_TEMPLATE_PATH = os.path.abspath(
         os.path.join(os.path.dirname(__file__), "..", "templates", PIVOT_TEMPLATE_FILENAME)
     )
 
-    def __init__(self, preserve_native_pivots: bool = False) -> None:
+    def __init__(
+        self,
+        preserve_native_pivots: bool = False,
+        excel_normalize: Optional[bool] = None,
+    ) -> None:
         self.preserve_native_pivots = preserve_native_pivots
+        self.excel_normalize = (
+            self._default_excel_normalize_enabled()
+            if excel_normalize is None
+            else excel_normalize
+        )
+        self.last_excel_normalize_warning: Optional[str] = None
 
     def read_excel_files(self, file_list: List[str]) -> Optional[pd.DataFrame]:
         """读取多个Excel文件并合并数据"""
@@ -197,6 +225,7 @@ class SophiaTinaModule:
             development_style_rows or [],
             template_path,
         )
+        self.last_excel_normalize_warning = self._normalize_generated_workbook_with_excel(output_path)
         return
 
         wb = openpyxl.Workbook()
@@ -319,7 +348,9 @@ class SophiaTinaModule:
             table_ref,
             template_path,
         )
-        skip_entries = {"xl/calcChain.xml", *self.Y2Y_SLICER_TEMPLATE_ENTRIES}
+        # 旧静态 Y2Y 表方案保留供回退：默认输出跳过模板里的 Y2Y slicer。
+        # skip_entries = {"xl/calcChain.xml", *self.Y2Y_SLICER_TEMPLATE_ENTRIES}
+        skip_entries = {"xl/calcChain.xml"}
         if not self.preserve_native_pivots:
             # 兼容无原生 PivotTable 的回退模式时，移除旧 pivot 关系，避免 Excel 打开时报修复。
             with zipfile.ZipFile(template_path, "r") as archive:
@@ -327,6 +358,7 @@ class SophiaTinaModule:
                     name
                     for name in archive.namelist()
                     if name.startswith(("xl/pivotTables/", "xl/pivotCache/", "pivotCache/"))
+                    and name not in self.Y2Y_NATIVE_TEMPLATE_ENTRIES
                 )
         self._replace_xlsx_entries(template_path, output_path, replacements, skip_entries)
 
@@ -440,13 +472,18 @@ class SophiaTinaModule:
                 archive.read("xl/tables/table1.xml"),
                 table_ref,
             )
-            replacements["xl/workbook.xml"] = self._updated_workbook_xml(archive.read("xl/workbook.xml"))
+            replacements["xl/workbook.xml"] = self._updated_workbook_xml(
+                archive.read("xl/workbook.xml"),
+                preserve_y2y_slicer=True,
+            )
             replacements["xl/_rels/workbook.xml.rels"] = self._updated_workbook_relationships(
-                archive.read("xl/_rels/workbook.xml.rels")
+                archive.read("xl/_rels/workbook.xml.rels"),
+                preserve_y2y_slicer=True,
             )
             replacements["[Content_Types].xml"] = self._updated_content_types(
                 archive.read("[Content_Types].xml"),
                 include_y2y_qty_percent_chart,
+                preserve_y2y_slicer=True,
             )
             replacements["xl/pivotCache/pivotCacheDefinition3.xml"] = self._pivot_cache_definition_xml(
                 self.SHIP_METHOD_SOURCE_SHEET,
@@ -602,16 +639,35 @@ class SophiaTinaModule:
                 )
             else:
                 replacements["xl/charts/chart2.xml"] = None
+            # 旧静态 Y2Y 表方案保留供回退：sheet5 会写入静态辅助数据并移除 slicer。
+            # replacements["xl/worksheets/sheet5.xml"] = self._updated_y2y_sheet_without_slicer_xml(
+            #     archive.read("xl/worksheets/sheet5.xml"),
+            #     y2y_qty_percent_chart_rows,
+            # )
             replacements["xl/worksheets/sheet5.xml"] = self._updated_y2y_sheet_without_slicer_xml(
                 archive.read("xl/worksheets/sheet5.xml"),
-                y2y_qty_percent_chart_rows,
+                [],
+                preserve_slicer=True,
+                style_ids=style_ids,
             )
+            # 旧静态 Y2Y 表方案保留供回退：sheet5 rels 会删除 slicer 关系。
+            # replacements["xl/worksheets/_rels/sheet5.xml.rels"] = (
+            #     self._updated_y2y_sheet_relationships_without_slicer_xml(
+            #         archive.read("xl/worksheets/_rels/sheet5.xml.rels")
+            #     )
+            # )
             replacements["xl/worksheets/_rels/sheet5.xml.rels"] = self._updated_y2y_sheet_relationships_without_slicer_xml(
-                archive.read("xl/worksheets/_rels/sheet5.xml.rels")
+                archive.read("xl/worksheets/_rels/sheet5.xml.rels"),
+                preserve_slicer=True,
+            )
+            replacements["xl/slicerCaches/slicerCache1.xml"] = self._updated_y2y_slicer_cache_xml(
+                archive.read("xl/slicerCaches/slicerCache1.xml"),
+                result_factory_shared_items,
             )
             replacements["xl/drawings/drawing1.xml"] = self._updated_y2y_drawing_xml(
                 archive.read("xl/drawings/drawing1.xml"),
                 include_y2y_qty_percent_chart,
+                preserve_slicer=True,
             )
             replacements["xl/drawings/_rels/drawing1.xml.rels"] = self._updated_y2y_drawing_relationships_xml(
                 archive.read("xl/drawings/_rels/drawing1.xml.rels"),
@@ -624,9 +680,9 @@ class SophiaTinaModule:
                         pivot_cache_extension_id: Optional[str] = None
                         clear_pivot_cache_extension_id = False
                         if name == "xl/pivotCache/pivotCacheDefinition1.xml":
-                            pivot_cache_extension_id = self.RESULT_PIVOT_CACHE_EXTENSION_ID
-                        elif name == "xl/pivotCache/pivotCacheDefinition4.xml":
                             pivot_cache_extension_id = self.Y2Y_PIVOT_CACHE_EXTENSION_ID
+                        elif name == "xl/pivotCache/pivotCacheDefinition4.xml":
+                            pivot_cache_extension_id = self.RESULT_PIVOT_CACHE_EXTENSION_ID
                         replacements[name] = self._updated_pivot_cache_xml(
                             archive.read(name),
                             table_ref,
@@ -654,31 +710,60 @@ class SophiaTinaModule:
         ship_method_rows = self._ship_method_source_rows(results)
         s2s_rows = self._s2s_development_source_rows(results, development_style_rows)
         y2y_years = self._y2y_years(results)
-        include_y2y_qty_percent_chart = True
+        include_y2y_qty_percent_chart = len(y2y_years) >= 2
         y2y_quantity_chart_values = self._y2y_quantity_chart_values(results, y2y_years)
         y2y_percent_rows = self._y2y_qty_percent_chart_source_rows(
             results,
             y2y_years,
-            include_first_year=True,
         )
         y2y_qty_percent_chart_values = self._y2y_qty_percent_chart_values(y2y_percent_rows)
-        y2y_sheet_xml, y2y_helper_start_row = self._y2y_formula_sheet_xml(results, y2y_years, style_ids)
+        # 旧静态 Y2Y 表方案保留供回退：生成 sheet5 的普通公式表，并把 Y2Y Qty % 数据写到 T/U 辅助区。
+        # include_y2y_qty_percent_chart = True
+        # y2y_percent_rows = self._y2y_qty_percent_chart_source_rows(
+        #     results,
+        #     y2y_years,
+        #     include_first_year=True,
+        # )
+        # y2y_sheet_xml, y2y_helper_start_row = self._y2y_formula_sheet_xml(
+        #     results,
+        #     y2y_years,
+        #     style_ids,
+        # )
+        y2y_helper_start_row = self.Y2Y_CHART_SOURCE_START_ROW
+        y2y_right_pivot_ref = self._y2y_right_pivot_location_ref(y2y_years)
+        result_factory_shared_items = self._result_factory_shared_items(results)
         factories = sorted({self._clean_text(row.get("Factory")) for row in results if self._clean_text(row.get("Factory"))})
         factory_list_end_row = len(factories) + 2
 
         workbook_xml = self._updated_formula_workbook_xml(
             self._updated_workbook_xml(archive.read("xl/workbook.xml")),
             factory_list_end_row,
+            native_y2y=True,
         )
-        workbook_relationships = self._without_native_pivot_relationships(
-            self._updated_workbook_relationships(archive.read("xl/_rels/workbook.xml.rels"))
+        workbook_relationships = self._formula_workbook_relationships_with_y2y_native(
+            self._updated_workbook_relationships(
+                archive.read("xl/_rels/workbook.xml.rels"),
+                preserve_y2y_slicer=True,
+            )
         )
-        content_types = self._without_native_pivot_content_types(
+        # 旧静态 Y2Y 表方案保留供回退：默认输出移除所有原生 PivotTable / Slicer 关系。
+        # workbook_relationships = self._without_native_pivot_relationships(
+        #     self._updated_workbook_relationships(archive.read("xl/_rels/workbook.xml.rels"))
+        # )
+        content_types = self._formula_content_types_with_y2y_native(
             self._updated_content_types(
                 archive.read("[Content_Types].xml"),
                 include_y2y_qty_percent_chart,
+                preserve_y2y_slicer=True,
             )
         )
+        # 旧静态 Y2Y 表方案保留供回退：默认输出移除所有原生 PivotTable / Slicer content type。
+        # content_types = self._without_native_pivot_content_types(
+        #     self._updated_content_types(
+        #         archive.read("[Content_Types].xml"),
+        #         include_y2y_qty_percent_chart,
+        #     )
+        # )
 
         replacements: Dict[str, Optional[bytes]] = {
             "xl/styles.xml": styles_xml,
@@ -690,7 +775,14 @@ class SophiaTinaModule:
             "xl/worksheets/sheet4.xml": self._updated_country_summary_sheet_xml(
                 archive.read("xl/worksheets/sheet4.xml"), results, 1, "Year", style_ids
             ),
-            "xl/worksheets/sheet5.xml": y2y_sheet_xml,
+            # 旧静态 Y2Y 表方案保留供回退：
+            # "xl/worksheets/sheet5.xml": y2y_sheet_xml,
+            "xl/worksheets/sheet5.xml": self._updated_y2y_sheet_without_slicer_xml(
+                archive.read("xl/worksheets/sheet5.xml"),
+                [],
+                preserve_slicer=True,
+                style_ids=style_ids,
+            ),
             "xl/worksheets/sheet6.xml": self._factory_order_formula_sheet_xml(results, style_ids),
             "xl/worksheets/sheet7.xml": self._ship_method_analysis_sheet_xml(results, style_ids),
             "xl/worksheets/sheet8.xml": self._development_style_qty_sheet_xml(development_style_rows, style_ids),
@@ -753,20 +845,47 @@ class SophiaTinaModule:
             ),
             "xl/charts/chart2.xml": (
                 self._y2y_line_chart_xml(
-                    years=y2y_years,
+                    # 旧静态辅助区写法保留供回退：
+                    # years=y2y_years,
+                    # start_year_index=0,
+                    # category_column="T",
+                    # value_start_column="U",
+                    years=y2y_years[1:],
                     title="Y2Y Qty %",
                     series_label="Y2Y - Qty",
                     value_offset=1,
                     value_number_format="0%",
-                    start_year_index=0,
-                    category_column="I",
+                    start_year_index=1,
+                    category_column=self.Y2Y_CHART_SOURCE_START_COLUMN,
                     value_cache=y2y_qty_percent_chart_values,
                     start_row=y2y_helper_start_row,
                 )
+                if include_y2y_qty_percent_chart
+                else None
+            ),
+            "xl/pivotCache/pivotCacheDefinition1.xml": self._updated_pivot_cache_xml(
+                archive.read("xl/pivotCache/pivotCacheDefinition1.xml"),
+                table_ref,
+                result_factory_shared_items,
+                self.Y2Y_PIVOT_CACHE_EXTENSION_ID,
+            ),
+            "xl/pivotCache/pivotCacheRecords1.xml": self._empty_pivot_cache_records_xml(),
+            "xl/pivotCache/_rels/pivotCacheDefinition1.xml.rels": self._pivot_cache_relationship_xml(1),
+            "xl/pivotTables/pivotTable5.xml": self._y2y_chart_data_pivot_table_xml(
+                archive.read("xl/pivotTables/pivotTable5.xml"),
+                y2y_right_pivot_ref,
+            ),
+            "xl/pivotTables/pivotTable6.xml": self._y2y_summary_pivot_table_xml(
+                archive.read("xl/pivotTables/pivotTable6.xml")
+            ),
+            "xl/slicerCaches/slicerCache1.xml": self._updated_y2y_slicer_cache_xml(
+                archive.read("xl/slicerCaches/slicerCache1.xml"),
+                result_factory_shared_items,
             ),
             "xl/drawings/drawing1.xml": self._updated_y2y_drawing_xml(
                 archive.read("xl/drawings/drawing1.xml"),
                 include_y2y_qty_percent_chart,
+                preserve_slicer=True,
             ),
             "xl/drawings/_rels/drawing1.xml.rels": self._updated_y2y_drawing_relationships_xml(
                 archive.read("xl/drawings/_rels/drawing1.xml.rels"),
@@ -780,12 +899,16 @@ class SophiaTinaModule:
                 continue
             relationship_xml = archive.read(relationship_name)
             if sheet_index == 5:
-                relationship_xml = self._updated_y2y_sheet_relationships_without_slicer_xml(
-                    relationship_xml
+                # 旧静态 Y2Y 表方案保留供回退：
+                # replacements[relationship_name] = self._updated_y2y_sheet_relationships_without_slicer_xml(
+                #     relationship_xml
+                # )
+                replacements[relationship_name] = self._updated_y2y_sheet_relationships_without_slicer_xml(
+                    relationship_xml,
+                    preserve_slicer=True,
                 )
-            replacements[relationship_name] = self._without_native_pivot_relationships(
-                relationship_xml
-            )
+                continue
+            replacements[relationship_name] = self._without_native_pivot_relationships(relationship_xml)
         return replacements
 
     @staticmethod
@@ -824,6 +947,108 @@ class SophiaTinaModule:
             if os.path.exists(temp_path):
                 os.remove(temp_path)
             raise
+
+    @staticmethod
+    def _default_excel_normalize_enabled() -> bool:
+        env_value = os.environ.get("TOS_SOPHIA_TINA_EXCEL_NORMALIZE")
+        if env_value is not None:
+            return env_value.strip().lower() in {"1", "true", "yes", "on"}
+        if os.name != "nt":
+            return False
+        # 单元测试默认不启动桌面 Excel；真实本地报表生成可以用 Excel 重写透视缓存。
+        return "unittest" not in sys.modules
+
+    @staticmethod
+    def _excel_normalize_script() -> str:
+        return r"""
+$ErrorActionPreference = 'Stop'
+$src = $env:TOS_SOPHIA_TINA_NORMALIZE_SOURCE
+$out = $env:TOS_SOPHIA_TINA_NORMALIZE_OUTPUT
+$excel = $null
+$workbook = $null
+$y2ySheet = $null
+try {
+  $excel = New-Object -ComObject Excel.Application
+  $excel.Visible = $false
+  $excel.DisplayAlerts = $false
+  $excel.EnableEvents = $false
+  $excel.AskToUpdateLinks = $false
+  $workbook = $excel.Workbooks.Open($src, 0, $false, 5, '', '', $true, 2, '', $false, $false, $null, $false, $true, 0)
+  $y2ySheet = $workbook.Worksheets.Item("Y2Y Comparison(Qtty & Value)")
+  $y2ySheet.UsedRange.HorizontalAlignment = -4108
+  $y2ySheet.UsedRange.VerticalAlignment = -4108
+  $workbook.SaveAs($out, 51)
+} finally {
+  if ($workbook -ne $null) { $workbook.Close($false) | Out-Null }
+  if ($y2ySheet -ne $null) { [Runtime.InteropServices.Marshal]::ReleaseComObject($y2ySheet) | Out-Null }
+  if ($excel -ne $null) { $excel.Quit() | Out-Null }
+  if ($workbook -ne $null) { [Runtime.InteropServices.Marshal]::ReleaseComObject($workbook) | Out-Null }
+  if ($excel -ne $null) { [Runtime.InteropServices.Marshal]::ReleaseComObject($excel) | Out-Null }
+  [GC]::Collect()
+  [GC]::WaitForPendingFinalizers()
+}
+"""
+
+    def _normalize_generated_workbook_with_excel(self, output_path: str) -> Optional[str]:
+        if not self.excel_normalize:
+            return None
+        if os.name != "nt":
+            return None
+
+        absolute_output_path = os.path.abspath(output_path)
+        output_dir = os.path.dirname(absolute_output_path) or "."
+        try:
+            handle, normalized_path = tempfile.mkstemp(
+                prefix="~sophia_excel_normalized_",
+                suffix=".xlsx",
+                dir=output_dir,
+            )
+            os.close(handle)
+            os.remove(normalized_path)
+        except OSError as exc:
+            return f"Excel normalize skipped: cannot create temporary workbook ({exc})"
+
+        script = self._excel_normalize_script()
+        env = os.environ.copy()
+        env["TOS_SOPHIA_TINA_NORMALIZE_SOURCE"] = absolute_output_path
+        env["TOS_SOPHIA_TINA_NORMALIZE_OUTPUT"] = normalized_path
+        try:
+            completed = subprocess.run(
+                [
+                    "powershell.exe",
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-STA",
+                    "-Command",
+                    script,
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            if os.path.exists(normalized_path):
+                os.remove(normalized_path)
+            return f"Excel normalize skipped: {exc}"
+
+        if completed.returncode != 0 or not os.path.exists(normalized_path):
+            if os.path.exists(normalized_path):
+                os.remove(normalized_path)
+            detail = (completed.stderr or completed.stdout or "").strip()
+            return f"Excel normalize skipped: {detail or 'Excel COM save failed'}"
+
+        try:
+            os.replace(normalized_path, absolute_output_path)
+        except OSError as exc:
+            if os.path.exists(normalized_path):
+                os.remove(normalized_path)
+            return f"Excel normalize skipped: cannot replace workbook ({exc})"
+        return None
 
     def _result_sheet_xml(
         self,
@@ -1022,20 +1247,19 @@ class SophiaTinaModule:
             cells = [
                 self._cell_xml(row_idx, 1, row[0], 5),
                 self._cell_xml(row_idx, 2, row[1], 5),
-                self._cell_xml(row_idx, 3, row[2], 5, formula=self._s2s_development_count_formula(row_idx)),
+                self._cell_xml(
+                    row_idx,
+                    3,
+                    row[2],
+                    5,
+                    formula=self._s2s_development_count_formula(row_idx),
+                ),
                 self._cell_xml(
                     row_idx,
                     4,
                     row[3],
                     5,
-                    formula=(
-                        self._s2s_distinct_working_formula(
-                            self._clean_text(row[0]),
-                            self._clean_text(row[1]),
-                        )
-                        if include_result_formulas
-                        else None
-                    ),
+                    formula=None,
                 ),
                 self._cell_xml(
                     row_idx,
@@ -1069,11 +1293,16 @@ class SophiaTinaModule:
 
     @staticmethod
     def _s2s_development_count_formula(row_idx: int) -> str:
-        return (
+        sumifs_formula = (
             "SUMIFS('Development Style Qty'!$C:$C,"
             f"'Development Style Qty'!$A:$A,A{row_idx},"
             f"'Development Style Qty'!$B:$B,B{row_idx})"
         )
+        return f'IF({sumifs_formula}=0,"",{sumifs_formula})'
+
+    @staticmethod
+    def _blank_if_zero_formula(formula: str) -> str:
+        return f'IF({formula}=0,"",{formula})'
 
     def _simple_sheet_xml(
         self,
@@ -1213,6 +1442,43 @@ class SophiaTinaModule:
             for column_index in range(1, column_count + 1)
         ]
 
+    def _formula_group_total_style_ids(
+        self,
+        column_count: int,
+        currency_columns: Set[int],
+        style_ids: Dict[str, int],
+        percent_columns: Optional[Set[int]] = None,
+        quantity_columns: Optional[Set[int]] = None,
+    ) -> List[int]:
+        percent_columns = percent_columns or set()
+        quantity_columns = quantity_columns or set()
+        text_style = self._style_id(
+            style_ids,
+            "formula_group_total_text",
+            self._style_id(style_ids, "formula_total_text", self.COUNTRY_SUMMARY_TEXT_STYLE),
+        )
+        quantity_style = self._style_id(style_ids, "formula_group_total_quantity", text_style)
+        percent_style = self._style_id(
+            style_ids,
+            "formula_group_total_percent",
+            self._style_id(style_ids, "formula_total_percent", self.COUNTRY_SUMMARY_PERCENT_STYLE),
+        )
+        currency_style = self._style_id(
+            style_ids,
+            "formula_group_total_currency",
+            self._style_id(style_ids, "formula_total_currency", self.COUNTRY_SUMMARY_CURRENCY_STYLE),
+        )
+        return [
+            percent_style
+            if column_index in percent_columns
+            else currency_style
+            if column_index in currency_columns
+            else quantity_style
+            if column_index in quantity_columns
+            else text_style
+            for column_index in range(1, column_count + 1)
+        ]
+
     @staticmethod
     def _table_sumifs_formula(metric_header: str, criteria: List[Tuple[str, str]]) -> str:
         arguments = [f"Table1[{metric_header}]"]
@@ -1242,7 +1508,6 @@ class SophiaTinaModule:
     ) -> bytes:
         groups: Dict[Tuple[int, int, str], Dict[str, float]] = defaultdict(self._empty_metrics)
         month_totals: Dict[Tuple[int, int], Dict[str, float]] = defaultdict(self._empty_metrics)
-        grand_total = self._empty_metrics()
         for result in results:
             podd = self._to_datetime(result.get("PODD"))
             if podd is None:
@@ -1250,84 +1515,93 @@ class SophiaTinaModule:
             factory = self._clean_text(result.get("Factory"))
             self._add_metrics(groups[(podd.year, podd.month, factory)], result)
             self._add_metrics(month_totals[(podd.year, podd.month)], result)
-            self._add_metrics(grand_total, result)
 
         rows: List[Dict[str, Any]] = []
         detail_styles = self._formula_detail_style_ids(6, {5, 6}, quantity_columns={4}, style_ids=style_ids)
         total_styles = self._formula_total_style_ids(6, {5, 6}, style_ids, quantity_columns={4})
-        for year, month in sorted(month_totals, key=self._year_month_sort_key):
-            factories = sorted(
-                factory
-                for group_year, group_month, factory in groups
-                if group_year == year and group_month == month
-            )
-            for factory_index, factory in enumerate(factories):
-                metrics = groups[(year, month, factory)]
-                criteria = [
-                    *self._period_date_criteria(year, month),
-                    ("Factory", self._excel_formula_string(factory)),
-                ]
+        monthly_total_styles = [detail_styles[0], *total_styles[1:]]
+        yearly_total_styles = self._monthly_year_total_style_ids(style_ids)
+        years = sorted({year for year, _month in month_totals})
+        for year in years:
+            year_total = self._empty_metrics()
+            for group_year, month in sorted(month_totals, key=self._year_month_sort_key):
+                if group_year != year:
+                    continue
+                month_total_metrics = month_totals[(group_year, month)]
+                for metric_name in ("quantity", "factory_amount", "tms_amount"):
+                    year_total[metric_name] += month_total_metrics[metric_name]
+                factories = sorted(
+                    factory
+                    for group_factory_year, group_month, factory in groups
+                    if group_factory_year == year and group_month == month
+                )
+                for factory_index, factory in enumerate(factories):
+                    metrics = groups[(year, month, factory)]
+                    criteria = [
+                        *self._period_date_criteria(year, month),
+                        ("Factory", self._excel_formula_string(factory)),
+                    ]
+                    rows.append({
+                        "values": [
+                            year,
+                            datetime(2000, month, 1).strftime("%b"),
+                            factory,
+                            metrics["quantity"],
+                            metrics["factory_amount"],
+                            metrics["tms_amount"],
+                        ],
+                        "formulas": [
+                            None,
+                            None,
+                            None,
+                            self._table_sumifs_formula("Quantity", criteria),
+                            self._table_sumifs_formula("Factory Amount(USD)", criteria),
+                            self._table_sumifs_formula("TMS Amount(USD)", criteria),
+                        ],
+                        "style_ids": detail_styles,
+                    })
+                totals = month_totals[(year, month)]
+                month_criteria = self._period_date_criteria(year, month)
                 rows.append({
                     "values": [
                         year,
-                        datetime(2000, month, 1).strftime("%b"),
-                        factory,
-                        metrics["quantity"],
-                        metrics["factory_amount"],
-                        metrics["tms_amount"],
+                        f"{datetime(2000, month, 1).strftime('%b')} Total",
+                        None,
+                        totals["quantity"],
+                        totals["factory_amount"],
+                        totals["tms_amount"],
                     ],
                     "formulas": [
                         None,
                         None,
                         None,
-                        self._table_sumifs_formula("Quantity", criteria),
-                        self._table_sumifs_formula("Factory Amount(USD)", criteria),
-                        self._table_sumifs_formula("TMS Amount(USD)", criteria),
+                        self._table_sumifs_formula("Quantity", month_criteria),
+                        self._table_sumifs_formula("Factory Amount(USD)", month_criteria),
+                        self._table_sumifs_formula("TMS Amount(USD)", month_criteria),
                     ],
-                    "style_ids": detail_styles,
+                    "style_ids": monthly_total_styles,
                 })
-            totals = month_totals[(year, month)]
-            month_criteria = self._period_date_criteria(year, month)
+            year_criteria = self._period_date_criteria(year)
             rows.append({
                 "values": [
-                    year,
-                    f"{datetime(2000, month, 1).strftime('%b')} Total",
+                    f"{year} Total",
                     None,
-                    totals["quantity"],
-                    totals["factory_amount"],
-                    totals["tms_amount"],
+                    None,
+                    year_total["quantity"],
+                    year_total["factory_amount"],
+                    year_total["tms_amount"],
                 ],
                 "formulas": [
                     None,
                     None,
                     None,
-                    self._table_sumifs_formula("Quantity", month_criteria),
-                    self._table_sumifs_formula("Factory Amount(USD)", month_criteria),
-                    self._table_sumifs_formula("TMS Amount(USD)", month_criteria),
+                    self._table_sumifs_formula("Quantity", year_criteria),
+                    self._table_sumifs_formula("Factory Amount(USD)", year_criteria),
+                    self._table_sumifs_formula("TMS Amount(USD)", year_criteria),
                 ],
-                "style_ids": total_styles,
+                "style_ids": yearly_total_styles,
             })
 
-        if month_totals:
-            rows.append({
-                "values": [
-                    "Grand Total",
-                    None,
-                    None,
-                    grand_total["quantity"],
-                    grand_total["factory_amount"],
-                    grand_total["tms_amount"],
-                ],
-                "formulas": [
-                    None,
-                    None,
-                    None,
-                    self._table_sum_formula("Quantity"),
-                    self._table_sum_formula("Factory Amount(USD)"),
-                    self._table_sum_formula("TMS Amount(USD)"),
-                ],
-                "style_ids": total_styles,
-            })
         return self._formula_rows_sheet_xml(
             ["Years", "PODD", "Factory", "Quantity (Y)", "Factory Amount (USD)", "TMS Amount (USD)"],
             rows,
@@ -1335,20 +1609,24 @@ class SophiaTinaModule:
             '<col min="4" max="6" width="22" customWidth="1"/></cols>',
         )
 
+    def _monthly_year_total_style_ids(self, style_ids: Dict[str, int]) -> List[int]:
+        text_style = self._style_id(style_ids, "monthly_year_total_text", self.COUNTRY_SUMMARY_TEXT_STYLE)
+        quantity_style = self._style_id(style_ids, "monthly_year_total_quantity", text_style)
+        currency_style = self._style_id(style_ids, "monthly_year_total_currency", text_style)
+        return [text_style, text_style, text_style, quantity_style, currency_style, currency_style]
+
     def _seasonal_formula_sheet_xml(
         self,
         results: List[Dict[str, Any]],
         style_ids: Dict[str, int],
-    ) -> bytes:
+        ) -> bytes:
         groups: Dict[Tuple[str, str], Dict[str, float]] = defaultdict(self._empty_metrics)
         season_totals: Dict[str, Dict[str, float]] = defaultdict(self._empty_metrics)
-        grand_total = self._empty_metrics()
         for result in results:
             season = self._clean_text(result.get("Season"))
             factory = self._clean_text(result.get("Factory"))
             self._add_metrics(groups[(season, factory)], result)
             self._add_metrics(season_totals[season], result)
-            self._add_metrics(grand_total, result)
 
         rows: List[Dict[str, Any]] = []
         detail_styles = self._formula_detail_style_ids(5, {4, 5}, quantity_columns={3}, style_ids=style_ids)
@@ -1398,24 +1676,6 @@ class SophiaTinaModule:
                 ],
                 "style_ids": total_styles,
             })
-        if season_totals:
-            rows.append({
-                "values": [
-                    "Grand Total",
-                    None,
-                    grand_total["quantity"],
-                    grand_total["factory_amount"],
-                    grand_total["tms_amount"],
-                ],
-                "formulas": [
-                    None,
-                    None,
-                    self._table_sum_formula("Quantity"),
-                    self._table_sum_formula("Factory Amount(USD)"),
-                    self._table_sum_formula("TMS Amount(USD)"),
-                ],
-                "style_ids": total_styles,
-            })
         return self._formula_rows_sheet_xml(
             ["Season", "Factory", "Quantity (Y)", "Factory Amount (USD)", "TMS Amount (USD)"],
             rows,
@@ -1427,10 +1687,9 @@ class SophiaTinaModule:
         self,
         results: List[Dict[str, Any]],
         style_ids: Dict[str, int],
-    ) -> bytes:
+        ) -> bytes:
         factory_totals: Dict[str, Dict[str, float]] = defaultdict(self._empty_metrics)
         year_totals: Dict[Tuple[str, int], Dict[str, float]] = defaultdict(self._empty_metrics)
-        grand_total = self._empty_metrics()
         for result in results:
             podd = self._to_datetime(result.get("PODD"))
             if podd is None:
@@ -1438,7 +1697,6 @@ class SophiaTinaModule:
             factory = self._clean_text(result.get("Factory"))
             self._add_metrics(factory_totals[factory], result)
             self._add_metrics(year_totals[(factory, podd.year)], result)
-            self._add_metrics(grand_total, result)
 
         rows: List[Dict[str, Any]] = []
         detail_styles = self._formula_detail_style_ids(6, {3, 4, 5, 6}, quantity_columns={2}, style_ids=style_ids)
@@ -1492,27 +1750,6 @@ class SophiaTinaModule:
                     ],
                     "style_ids": detail_styles,
                 })
-        if factory_totals:
-            row_index = len(rows) + 2
-            rows.append({
-                "values": [
-                    "Grand Total",
-                    grand_total["quantity"],
-                    grand_total["factory_amount"] / grand_total["quantity"] if grand_total["quantity"] else 0,
-                    grand_total["factory_amount"],
-                    grand_total["tms_amount"] / grand_total["quantity"] if grand_total["quantity"] else 0,
-                    grand_total["tms_amount"],
-                ],
-                "formulas": [
-                    None,
-                    self._table_sum_formula("Quantity"),
-                    f"IFERROR(D{row_index}/B{row_index},0)",
-                    self._table_sum_formula("Factory Amount(USD)"),
-                    f"IFERROR(F{row_index}/B{row_index},0)",
-                    self._table_sum_formula("TMS Amount(USD)"),
-                ],
-                "style_ids": total_styles,
-            })
         return self._formula_rows_sheet_xml(
             [
                 "Row Labels",
@@ -1532,6 +1769,18 @@ class SophiaTinaModule:
         source_rows: List[List[Any]],
         style_ids: Dict[str, int],
     ) -> bytes:
+        return self._formula_rows_sheet_xml(
+            ["Season", "Factory", "Development Style Count", "Bulk Style Count", "Bulk Qty (pcs)"],
+            self._s2s_development_formula_rows(source_rows, style_ids),
+            '<cols><col min="1" max="2" width="18" customWidth="1"/>'
+            '<col min="3" max="5" width="24" customWidth="1"/></cols>',
+        )
+
+    def _s2s_development_formula_rows(
+        self,
+        source_rows: List[List[Any]],
+        style_ids: Optional[Dict[str, int]] = None,
+    ) -> List[Dict[str, Any]]:
         grouped: Dict[str, List[List[Any]]] = defaultdict(list)
         for source_row in source_rows:
             if len(source_row) >= 5:
@@ -1540,33 +1789,33 @@ class SophiaTinaModule:
         rows: List[Dict[str, Any]] = []
         detail_styles = self._formula_detail_style_ids(5, set(), quantity_columns={3, 4, 5}, style_ids=style_ids)
         total_styles = self._formula_total_style_ids(5, set(), style_ids, quantity_columns={3, 4, 5})
+        grand_total_styles = self._formula_group_total_style_ids(5, set(), style_ids, quantity_columns={3, 4, 5})
         season_total_rows: List[int] = []
         for season in sorted(grouped, key=self._season_sort_key):
             season_label = season or "(blank)"
             detail_start_row = len(rows) + 2
-            season_development_count = 0
             season_bulk_count = 0
             season_bulk_quantity = 0.0
             for factory_index, source_row in enumerate(
                 sorted(grouped[season], key=lambda item: self._clean_text(item[1]))
             ):
                 factory = self._clean_text(source_row[1])
-                development_count = int(self._optional_float(source_row[2]) or 0)
                 bulk_count = int(self._optional_float(source_row[3]) or 0)
                 bulk_quantity = self._optional_float(source_row[4]) or 0.0
+                detail_row_index = len(rows) + 2
                 rows.append({
                     "values": [
                         season_label,
                         factory,
-                        development_count,
+                        source_row[2],
                         bulk_count,
                         bulk_quantity,
                     ],
                     "formulas": [
                         None,
                         None,
-                        self._s2s_development_formula(season, factory),
-                        self._s2s_distinct_working_formula(season, factory),
+                        self._s2s_development_count_formula(detail_row_index),
+                        None,
                         self._table_sumifs_formula(
                             "Quantity",
                             [
@@ -1577,7 +1826,6 @@ class SophiaTinaModule:
                     ],
                     "style_ids": detail_styles,
                 })
-                season_development_count += development_count
                 season_bulk_count += bulk_count
                 season_bulk_quantity += bulk_quantity
             detail_end_row = len(rows) + 1
@@ -1587,14 +1835,14 @@ class SophiaTinaModule:
                 "values": [
                     f"{season_label} Total",
                     None,
-                    season_development_count,
+                    None,
                     season_bulk_count,
                     season_bulk_quantity,
                 ],
                 "formulas": [
                     None,
                     None,
-                    f"SUM(C{detail_start_row}:C{detail_end_row})",
+                    self._blank_if_zero_formula(f"SUM(C{detail_start_row}:C{detail_end_row})"),
                     f"SUM(D{detail_start_row}:D{detail_end_row})",
                     f"SUM(E{detail_start_row}:E{detail_end_row})",
                 ],
@@ -1606,25 +1854,20 @@ class SophiaTinaModule:
                 "values": [
                     "Grand Total",
                     None,
-                    sum(int(self._optional_float(row[2]) or 0) for row in source_rows),
+                    None,
                     sum(int(self._optional_float(row[3]) or 0) for row in source_rows),
                     sum(self._optional_float(row[4]) or 0.0 for row in source_rows),
                 ],
                 "formulas": [
                     None,
                     None,
-                    f"SUM({','.join(f'C{row}' for row in season_total_rows)})",
+                    self._blank_if_zero_formula(f"SUM({','.join(f'C{row}' for row in season_total_rows)})"),
                     f"SUM({','.join(f'D{row}' for row in season_total_rows)})",
                     f"SUM({','.join(f'E{row}' for row in season_total_rows)})",
                 ],
-                "style_ids": total_styles,
+                "style_ids": grand_total_styles,
             })
-        return self._formula_rows_sheet_xml(
-            ["Season", "Factory", "Development Style Count", "Bulk Style Count", "Bulk Qty (pcs)"],
-            rows,
-            '<cols><col min="1" max="2" width="18" customWidth="1"/>'
-            '<col min="3" max="5" width="24" customWidth="1"/></cols>',
-        )
+        return rows
 
     def _s2s_development_formula(self, season: str, factory: str) -> str:
         return (
@@ -2366,7 +2609,7 @@ class SophiaTinaModule:
                 self._ship_method_year_sumifs_formula("R", row_index, year),
                 self._ship_method_year_percentage_formula("R", "H", row_index, year),
             ],
-            "style_ids": self._ship_method_total_style_ids(style_ids),
+            "style_ids": self._ship_method_year_total_style_ids(style_ids),
         }
 
     def _ship_method_factory_total_row(
@@ -2401,7 +2644,7 @@ class SophiaTinaModule:
                 self._ship_method_factory_sumifs_formula("R", row_index),
                 self._ship_method_factory_percentage_formula("R", "H", row_index),
             ],
-            "style_ids": self._ship_method_total_style_ids(style_ids),
+            "style_ids": self._ship_method_group_total_style_ids(style_ids),
         }
 
     def _ship_method_style_ids(self, style_ids: Optional[Dict[str, int]] = None) -> List[int]:
@@ -2422,8 +2665,9 @@ class SophiaTinaModule:
         ]
 
     def _ship_method_total_style_ids(self, style_ids: Optional[Dict[str, int]]) -> List[int]:
+        regular_styles = self._ship_method_style_ids(style_ids)
         if not style_ids:
-            return self._ship_method_style_ids()
+            return regular_styles
         text_style = self._style_id(
             style_ids,
             "formula_total_text",
@@ -2439,6 +2683,71 @@ class SophiaTinaModule:
             style_ids,
             "formula_total_currency",
             self._style_id(style_ids, "ship_method_total_currency", self.COUNTRY_SUMMARY_CURRENCY_STYLE),
+        )
+        total_styles = [
+            text_style,
+            text_style,
+            text_style,
+            text_style,
+            text_style,
+            quantity_style,
+            percent_style,
+            currency_style,
+            percent_style,
+        ]
+        return regular_styles[:2] + total_styles[2:]
+
+    def _ship_method_year_total_style_ids(self, style_ids: Optional[Dict[str, int]]) -> List[int]:
+        regular_styles = self._ship_method_style_ids(style_ids)
+        if not style_ids:
+            return regular_styles
+        text_style = self._style_id(
+            style_ids,
+            "ship_method_group_total_text",
+            self._style_id(style_ids, "formula_total_text", self.COUNTRY_SUMMARY_TEXT_STYLE),
+        )
+        quantity_style = self._style_id(style_ids, "ship_method_group_total_quantity", text_style)
+        percent_style = self._style_id(
+            style_ids,
+            "ship_method_group_total_percent",
+            self._style_id(style_ids, "formula_total_percent", self.COUNTRY_SUMMARY_PERCENT_STYLE),
+        )
+        currency_style = self._style_id(
+            style_ids,
+            "ship_method_group_total_currency",
+            self._style_id(style_ids, "formula_total_currency", self.COUNTRY_SUMMARY_CURRENCY_STYLE),
+        )
+        year_total_styles = [
+            text_style,
+            text_style,
+            text_style,
+            text_style,
+            text_style,
+            quantity_style,
+            percent_style,
+            currency_style,
+            percent_style,
+        ]
+        return regular_styles[:1] + year_total_styles[1:]
+
+    def _ship_method_group_total_style_ids(self, style_ids: Optional[Dict[str, int]]) -> List[int]:
+        if not style_ids:
+            return self._ship_method_style_ids()
+        text_style = self._style_id(
+            style_ids,
+            "ship_method_factory_total_text",
+            self._style_id(style_ids, "ship_method_group_total_text", self.COUNTRY_SUMMARY_TEXT_STYLE),
+        )
+        quantity_style = self._style_id(style_ids, "ship_method_factory_total_quantity", text_style)
+        percent_style = self._style_id(
+            style_ids,
+            "ship_method_factory_total_percent",
+            self._style_id(style_ids, "ship_method_group_total_percent", self.COUNTRY_SUMMARY_PERCENT_STYLE),
+        )
+        currency_style = self._style_id(
+            style_ids,
+            "ship_method_factory_total_currency",
+            self._style_id(style_ids, "ship_method_group_total_currency", self.COUNTRY_SUMMARY_CURRENCY_STYLE),
         )
         return [
             text_style,
@@ -2565,7 +2874,7 @@ class SophiaTinaModule:
             rows.append([
                 season,
                 factory,
-                development_totals.get((season, factory), 0),
+                None,
                 len(bulk_styles[(season, factory)]),
                 quantities[(season, factory)],
             ])
@@ -2573,7 +2882,7 @@ class SophiaTinaModule:
 
     def _development_style_qty_rows(self, development_style_rows: List[Dict[str, Any]]) -> List[List[Any]]:
         return [
-            [season, factory, count]
+            [season, factory, None]
             for (season, factory), count in sorted(
                 self._development_style_totals(development_style_rows).items(),
                 key=lambda item: self._season_factory_sort_key(item[0]),
@@ -2591,9 +2900,9 @@ class SophiaTinaModule:
         return totals
 
     def _s2s_development_analysis_sheet_xml(self, source_rows: List[List[Any]]) -> bytes:
-        return self._simple_sheet_xml(
+        return self._formula_rows_sheet_xml(
             ["Season", "Factory", "Development Style Count", "Bulk Style Count", "Bulk Qty (pcs)"],
-            self._s2s_development_analysis_display_rows(source_rows),
+            self._s2s_development_formula_rows(source_rows),
             '<cols><col min="1" max="2" width="18" customWidth="1"/>'
             '<col min="3" max="5" width="24" customWidth="1"/></cols>',
         )
@@ -2606,38 +2915,33 @@ class SophiaTinaModule:
             grouped[self._clean_text(row[0])].append(row)
 
         display_rows: List[List[Any]] = []
-        grand_development_count = 0
         grand_bulk_count = 0
         grand_bulk_quantity = 0.0
         for season in sorted(grouped, key=self._season_sort_key):
             season_label = season or "(blank)"
-            season_development_count = 0
             season_bulk_count = 0
             season_bulk_quantity = 0.0
             for row in sorted(grouped[season], key=lambda item: self._clean_text(item[1])):
                 factory = self._clean_text(row[1])
-                development_count = int(self._optional_float(row[2]) or 0)
                 bulk_count = int(self._optional_float(row[3]) or 0)
                 bulk_quantity = self._optional_float(row[4]) or 0.0
                 display_rows.append([
                     season_label,
                     factory,
-                    development_count,
+                    None,
                     bulk_count,
                     bulk_quantity,
                 ])
-                season_development_count += development_count
                 season_bulk_count += bulk_count
                 season_bulk_quantity += bulk_quantity
 
             display_rows.append([
                 f"{season_label} Total",
                 "",
-                season_development_count,
+                None,
                 season_bulk_count,
                 season_bulk_quantity,
             ])
-            grand_development_count += season_development_count
             grand_bulk_count += season_bulk_count
             grand_bulk_quantity += season_bulk_quantity
 
@@ -2645,7 +2949,7 @@ class SophiaTinaModule:
             display_rows.append([
                 "Grand Total",
                 "",
-                grand_development_count,
+                None,
                 grand_bulk_count,
                 grand_bulk_quantity,
             ])
@@ -2681,7 +2985,16 @@ class SophiaTinaModule:
                 )
                 for column_index, value in enumerate(values, 1)
             ]
-            sheet_data.append(self._row_element(self._row_xml(row_index, cells)))
+            sheet_data.append(
+                self._row_element(
+                    self._row_xml(
+                        row_index,
+                        cells,
+                        height=self.FORMULA_DEFAULT_ROW_HEIGHT,
+                        custom_height=True,
+                    )
+                )
+            )
 
         dimension = root.find(f"{{{self.OOXML_MAIN_NS}}}dimension")
         dimension_ref = None
@@ -3005,13 +3318,17 @@ class SophiaTinaModule:
     def _y2y_month_labels() -> List[str]:
         return [f"{month}\u6708" for month in range(1, 13)]
 
-    @staticmethod
-    def _y2y_right_pivot_location_ref(years: List[int]) -> str:
+    @classmethod
+    def _y2y_right_pivot_location_ref(cls, years: List[int]) -> str:
         year_count = max(len(years), 1)
+        start_column_index = openpyxl.utils.column_index_from_string(cls.Y2Y_CHART_SOURCE_START_COLUMN)
         end_column = openpyxl.utils.get_column_letter(
-            openpyxl.utils.column_index_from_string("I") + year_count * 4
+            start_column_index + year_count * 4
         )
-        return f"I38:{end_column}52"
+        return (
+            f"{cls.Y2Y_CHART_SOURCE_START_COLUMN}{cls.Y2Y_CHART_PIVOT_START_ROW}:"
+            f"{end_column}{cls.Y2Y_CHART_PIVOT_END_ROW}"
+        )
 
     @classmethod
     def _season_sort_key(cls, value: Any) -> Tuple[int, int, int, str]:
@@ -3092,7 +3409,7 @@ class SophiaTinaModule:
         if row_kind == "spacer":
             return [None] * 6
         if row_kind == "header":
-            return [self.COUNTRY_SUMMARY_HEADER_STYLE] * 6
+            return [self._style_id(style_ids, "country_header", self.COUNTRY_SUMMARY_HEADER_STYLE)] * 6
         light_text = self._style_id(style_ids, "country_light_text", self.COUNTRY_SUMMARY_TEXT_STYLE)
         light_quantity = self._style_id(style_ids, "country_light_quantity", light_text)
         light_currency = self._style_id(style_ids, "country_light_currency", self.COUNTRY_SUMMARY_CURRENCY_STYLE)
@@ -3404,6 +3721,10 @@ class SophiaTinaModule:
             cell_xfs,
             cell_xfs[self.COUNTRY_SUMMARY_CURRENCY_STYLE],
         )
+        country_header_style_id = self._find_or_append_centered_style(
+            cell_xfs,
+            cell_xfs[self.COUNTRY_SUMMARY_HEADER_STYLE],
+        )
         country_light_fill_id = self._find_or_append_solid_fill(fills, self.COUNTRY_SUMMARY_LIGHT_FILL_RGB)
         country_gray_fill_id = self._find_or_append_solid_fill(fills, self.COUNTRY_SUMMARY_GRAY_FILL_RGB)
         country_light_text_style_id = self._find_or_append_style_with_fill(
@@ -3431,6 +3752,22 @@ class SophiaTinaModule:
             cell_xfs[formula_percent_style_id],
             country_gray_fill_id,
         )
+        monthly_year_total_fill_id = self._find_or_append_solid_fill(fills, self.MONTHLY_YEAR_TOTAL_FILL_RGB)
+        monthly_year_total_text_style_id = self._find_or_append_style_with_fill(
+            cell_xfs,
+            cell_xfs[formula_text_style_id],
+            monthly_year_total_fill_id,
+        )
+        monthly_year_total_quantity_style_id = self._find_or_append_style_with_fill(
+            cell_xfs,
+            cell_xfs[formula_quantity_style_id],
+            monthly_year_total_fill_id,
+        )
+        monthly_year_total_currency_style_id = self._find_or_append_style_with_fill(
+            cell_xfs,
+            cell_xfs[formula_currency_style_id],
+            monthly_year_total_fill_id,
+        )
         ship_total_fill_id = self._find_or_append_solid_fill(fills, self.SHIP_METHOD_TOTAL_FILL_RGB)
         ship_total_text_style_id = self._find_or_append_style_with_fill(
             cell_xfs,
@@ -3452,6 +3789,48 @@ class SophiaTinaModule:
             cell_xfs[formula_currency_style_id],
             ship_total_fill_id,
         )
+        ship_group_total_fill_id = self._find_or_append_solid_fill(fills, self.SHIP_METHOD_GROUP_TOTAL_FILL_RGB)
+        ship_group_total_text_style_id = self._find_or_append_style_with_fill(
+            cell_xfs,
+            cell_xfs[formula_text_style_id],
+            ship_group_total_fill_id,
+        )
+        ship_group_total_quantity_style_id = self._find_or_append_style_with_fill(
+            cell_xfs,
+            cell_xfs[formula_quantity_style_id],
+            ship_group_total_fill_id,
+        )
+        ship_group_total_percent_style_id = self._find_or_append_style_with_fill(
+            cell_xfs,
+            cell_xfs[formula_percent_style_id],
+            ship_group_total_fill_id,
+        )
+        ship_group_total_currency_style_id = self._find_or_append_style_with_fill(
+            cell_xfs,
+            cell_xfs[formula_currency_style_id],
+            ship_group_total_fill_id,
+        )
+        ship_factory_total_fill_id = self._find_or_append_solid_fill(fills, self.SHIP_METHOD_FACTORY_TOTAL_FILL_RGB)
+        ship_factory_total_text_style_id = self._find_or_append_style_with_fill(
+            cell_xfs,
+            cell_xfs[formula_text_style_id],
+            ship_factory_total_fill_id,
+        )
+        ship_factory_total_quantity_style_id = self._find_or_append_style_with_fill(
+            cell_xfs,
+            cell_xfs[formula_quantity_style_id],
+            ship_factory_total_fill_id,
+        )
+        ship_factory_total_percent_style_id = self._find_or_append_style_with_fill(
+            cell_xfs,
+            cell_xfs[formula_percent_style_id],
+            ship_factory_total_fill_id,
+        )
+        ship_factory_total_currency_style_id = self._find_or_append_style_with_fill(
+            cell_xfs,
+            cell_xfs[formula_currency_style_id],
+            ship_factory_total_fill_id,
+        )
         y2y_positive_dxf_id = self._find_or_append_conditional_format_dxf(
             root,
             fill_rgb="FFC6EFCE",
@@ -3462,30 +3841,52 @@ class SophiaTinaModule:
             fill_rgb="FFFFC7CE",
             font_rgb="FF9C0006",
         )
+        centered_style_ids = {
+            f"centered_{style_index}": self._find_or_append_centered_style(cell_xfs, style)
+            for style_index, style in enumerate(list(cell_xfs))
+        }
         fills.set("count", str(len(list(fills))))
         cell_xfs.set("count", str(len(list(cell_xfs))))
-        return self._serialize_spreadsheet_xml(root), {
+        style_map = {
             "factory_price_conflict": conflict_style_id,
             "formula_text": formula_text_style_id,
             "formula_quantity": formula_quantity_style_id,
             "formula_percent": formula_percent_style_id,
             "formula_currency": formula_currency_style_id,
+            "country_header": country_header_style_id,
             "formula_total_text": ship_total_text_style_id,
             "formula_total_quantity": ship_total_quantity_style_id,
             "formula_total_percent": ship_total_percent_style_id,
             "formula_total_currency": ship_total_currency_style_id,
+            "formula_group_total_text": ship_group_total_text_style_id,
+            "formula_group_total_quantity": ship_group_total_quantity_style_id,
+            "formula_group_total_percent": ship_group_total_percent_style_id,
+            "formula_group_total_currency": ship_group_total_currency_style_id,
             "country_light_text": country_light_text_style_id,
             "country_light_quantity": country_light_quantity_style_id,
             "country_light_currency": country_light_currency_style_id,
             "country_gray_text": country_gray_text_style_id,
             "country_gray_percent": country_gray_percent_style_id,
+            "monthly_year_total_text": monthly_year_total_text_style_id,
+            "monthly_year_total_quantity": monthly_year_total_quantity_style_id,
+            "monthly_year_total_currency": monthly_year_total_currency_style_id,
             "ship_method_total_text": ship_total_text_style_id,
             "ship_method_total_quantity": ship_total_quantity_style_id,
             "ship_method_total_percent": ship_total_percent_style_id,
             "ship_method_total_currency": ship_total_currency_style_id,
+            "ship_method_group_total_text": ship_group_total_text_style_id,
+            "ship_method_group_total_quantity": ship_group_total_quantity_style_id,
+            "ship_method_group_total_percent": ship_group_total_percent_style_id,
+            "ship_method_group_total_currency": ship_group_total_currency_style_id,
+            "ship_method_factory_total_text": ship_factory_total_text_style_id,
+            "ship_method_factory_total_quantity": ship_factory_total_quantity_style_id,
+            "ship_method_factory_total_percent": ship_factory_total_percent_style_id,
+            "ship_method_factory_total_currency": ship_factory_total_currency_style_id,
             "y2y_positive_dxf": y2y_positive_dxf_id,
             "y2y_negative_dxf": y2y_negative_dxf_id,
         }
+        style_map.update(centered_style_ids)
+        return self._serialize_spreadsheet_xml(root), style_map
 
     def _find_or_append_solid_fill(self, fills: ElementTree.Element, rgb: str) -> int:
         for index, fill in enumerate(list(fills)):
@@ -3942,6 +4343,7 @@ class SophiaTinaModule:
                 "fld": "13",
                 "showDataAs": "percentDiff",
                 "baseField": "18",
+                "baseItem": "1048828",
                 "numFmtId": "9",
             },
         )
@@ -3958,6 +4360,7 @@ class SophiaTinaModule:
                 "fld": "17",
                 "showDataAs": "percentDiff",
                 "baseField": "18",
+                "baseItem": "1048828",
                 "numFmtId": "9",
             },
         )
@@ -3980,8 +4383,8 @@ class SophiaTinaModule:
             series_label="Y2Y - Qty",
             value_offset=1,
             value_number_format="0%",
-            category_column="T",
-            value_start_column="U",
+            start_year_index=1,
+            category_column=self.Y2Y_CHART_SOURCE_START_COLUMN,
             value_cache=value_cache,
         )
 
@@ -3996,7 +4399,7 @@ class SophiaTinaModule:
         start_row: int = 41,
     ) -> bytes:
         end_row = start_row + 11
-        category_ref = self._y2y_chart_range("I", start_row, end_row)
+        category_ref = self._y2y_chart_range(self.Y2Y_CHART_SOURCE_START_COLUMN, start_row, end_row)
         category_cache = self._y2y_month_labels()
         series = [
             self._chart_series_xml(
@@ -4056,7 +4459,7 @@ class SophiaTinaModule:
         value_offset: int,
         value_number_format: str,
         start_year_index: int = 0,
-        category_column: str = "I",
+        category_column: str = Y2Y_CHART_SOURCE_START_COLUMN,
         value_start_column: Optional[str] = None,
         value_cache: Optional[List[List[Any]]] = None,
         start_row: int = 41,
@@ -4123,9 +4526,9 @@ class SophiaTinaModule:
         )
         return xml.encode("utf-8")
 
-    @staticmethod
-    def _y2y_chart_value_column(year_index: int, metric_offset: int) -> str:
-        base_index = openpyxl.utils.column_index_from_string("J")
+    @classmethod
+    def _y2y_chart_value_column(cls, year_index: int, metric_offset: int) -> str:
+        base_index = openpyxl.utils.column_index_from_string(cls.Y2Y_CHART_SOURCE_START_COLUMN) + 1
         return openpyxl.utils.get_column_letter(base_index + year_index * 4 + metric_offset)
 
     @staticmethod
@@ -4176,9 +4579,15 @@ class SophiaTinaModule:
             f'<c:ptCount val="{len(values)}"/>{"".join(points)}</c:numCache>'
         )
 
-    def _updated_y2y_drawing_xml(self, xml_bytes: bytes, include_qty_percent_chart: bool) -> bytes:
+    def _updated_y2y_drawing_xml(
+        self,
+        xml_bytes: bytes,
+        include_qty_percent_chart: bool,
+        preserve_slicer: bool = False,
+    ) -> bytes:
         root = ElementTree.fromstring(xml_bytes)
-        self._remove_drawing_slicer_anchors(root)
+        if not preserve_slicer:
+            self._remove_drawing_slicer_anchors(root)
         self._ensure_y2y_chart_anchor(root, "Chart 1", "rId1", 9, 1, 17, 16, shape_id="2")
         if include_qty_percent_chart:
             self._ensure_y2y_chart_anchor(root, "Chart 2", "rId2", 9, 18, 17, 33, shape_id="4")
@@ -4201,10 +4610,14 @@ class SophiaTinaModule:
         self,
         xml_bytes: bytes,
         qty_percent_chart_rows: List[List[Any]],
+        preserve_slicer: bool = False,
+        style_ids: Optional[Dict[str, int]] = None,
     ) -> bytes:
         root = ElementTree.fromstring(xml_bytes)
+        self._apply_y2y_native_sheet_format(root, style_ids)
+        self._move_y2y_helper_cells_to_chart_source(root)
         ext_list = root.find(f"{{{self.OOXML_MAIN_NS}}}extLst")
-        if ext_list is not None:
+        if ext_list is not None and not preserve_slicer:
             for extension in list(ext_list):
                 slicer_list = extension.find(f".//{{{self.OOXML_X14_NS}}}slicerList")
                 if slicer_list is not None:
@@ -4214,6 +4627,157 @@ class SophiaTinaModule:
         if qty_percent_chart_rows:
             self._write_y2y_qty_percent_chart_source(root, qty_percent_chart_rows)
         return self._serialize_spreadsheet_xml(root)
+
+    def _move_y2y_helper_cells_to_chart_source(self, root: ElementTree.Element) -> None:
+        sheet_data = root.find(f"{{{self.OOXML_MAIN_NS}}}sheetData")
+        if sheet_data is None:
+            return
+        source_start_col = openpyxl.utils.column_index_from_string("AA")
+        source_end_col = openpyxl.utils.column_index_from_string("AT")
+        target_start_col = openpyxl.utils.column_index_from_string(self.Y2Y_CHART_SOURCE_START_COLUMN)
+        target_end_col = target_start_col + (source_end_col - source_start_col)
+        for row in sheet_data.findall(f"{{{self.OOXML_MAIN_NS}}}row"):
+            row_index = self._worksheet_row_number(row)
+            if row_index is None:
+                continue
+            if 38 <= row_index <= 53:
+                moved_cells: List[ElementTree.Element] = []
+                for cell in list(row.findall(f"{{{self.OOXML_MAIN_NS}}}c")):
+                    ref = cell.attrib.get("r", "")
+                    source_col_letters = "".join(char for char in ref if char.isalpha())
+                    if not source_col_letters:
+                        continue
+                    source_col = openpyxl.utils.column_index_from_string(source_col_letters)
+                    if source_start_col <= source_col <= source_end_col:
+                        target_col = target_start_col + source_col - source_start_col
+                        moved_cell = ElementTree.fromstring(ElementTree.tostring(cell, encoding="utf-8"))
+                        moved_cell.set("r", f"{openpyxl.utils.get_column_letter(target_col)}{row_index}")
+                        moved_cells.append(moved_cell)
+                self._remove_cells_in_range(row, target_start_col, target_end_col)
+                self._remove_cells_in_range(row, source_start_col, source_end_col)
+                for moved_cell in moved_cells:
+                    row.append(moved_cell)
+                self._sort_row_cells(row)
+            if 20 <= row_index <= 34:
+                self._remove_cells_in_range(
+                    row,
+                    openpyxl.utils.column_index_from_string("I"),
+                    openpyxl.utils.column_index_from_string("U"),
+                )
+            if row_index == 68:
+                self._remove_cells_in_range(
+                    row,
+                    openpyxl.utils.column_index_from_string("D"),
+                    openpyxl.utils.column_index_from_string("D"),
+                )
+
+    def _apply_y2y_native_sheet_format(
+        self,
+        root: ElementTree.Element,
+        style_ids: Optional[Dict[str, int]] = None,
+    ) -> None:
+        sheet_views = root.find(f"{{{self.OOXML_MAIN_NS}}}sheetViews")
+        if sheet_views is None:
+            sheet_views = ElementTree.Element(f"{{{self.OOXML_MAIN_NS}}}sheetViews")
+            dimension = root.find(f"{{{self.OOXML_MAIN_NS}}}dimension")
+            insert_at = list(root).index(dimension) + 1 if dimension is not None else 0
+            root.insert(insert_at, sheet_views)
+        sheet_view = sheet_views.find(f"{{{self.OOXML_MAIN_NS}}}sheetView")
+        if sheet_view is None:
+            sheet_view = ElementTree.SubElement(sheet_views, f"{{{self.OOXML_MAIN_NS}}}sheetView", {"workbookViewId": "0"})
+        for child in list(sheet_view):
+            if child.tag in {
+                f"{{{self.OOXML_MAIN_NS}}}pane",
+                f"{{{self.OOXML_MAIN_NS}}}selection",
+            }:
+                sheet_view.remove(child)
+        sheet_view.insert(
+            0,
+            ElementTree.Element(
+                f"{{{self.OOXML_MAIN_NS}}}pane",
+                {
+                    "ySplit": "1",
+                    "topLeftCell": "A2",
+                    "activePane": "bottomLeft",
+                    "state": "frozen",
+                },
+            ),
+        )
+        sheet_view.insert(
+            1,
+            ElementTree.Element(f"{{{self.OOXML_MAIN_NS}}}selection", {"pane": "bottomLeft"}),
+        )
+
+        sheet_format = root.find(f"{{{self.OOXML_MAIN_NS}}}sheetFormatPr")
+        if sheet_format is None:
+            sheet_format = ElementTree.Element(
+                f"{{{self.OOXML_MAIN_NS}}}sheetFormatPr",
+                {
+                    "defaultRowHeight": self.FORMULA_DEFAULT_ROW_HEIGHT,
+                    f"{{{self.OOXML_X14AC_NS}}}dyDescent": "0.25",
+                },
+            )
+            insert_at = list(root).index(sheet_views) + 1
+            root.insert(insert_at, sheet_format)
+        else:
+            sheet_format.set("defaultRowHeight", self.FORMULA_DEFAULT_ROW_HEIGHT)
+
+        sheet_data = root.find(f"{{{self.OOXML_MAIN_NS}}}sheetData")
+        if sheet_data is None:
+            return
+        first_row = self._find_or_create_sheet_row(sheet_data, 1)
+        first_row.set("ht", self.FORMULA_HEADER_ROW_HEIGHT)
+        first_row.set("customHeight", "1")
+
+        columns = root.find(f"{{{self.OOXML_MAIN_NS}}}cols")
+        if columns is None:
+            columns = ElementTree.Element(f"{{{self.OOXML_MAIN_NS}}}cols")
+            root.insert(list(root).index(sheet_data), columns)
+        for column in list(columns):
+            columns.remove(column)
+        helper_start_column = openpyxl.utils.column_index_from_string(self.Y2Y_CHART_SOURCE_START_COLUMN)
+        y2y_column_widths = {
+            **{column_index: "20" for column_index in range(3, 7)},
+            **{column_index: "18" for column_index in range(helper_start_column, helper_start_column + 20)},
+            1: "14",
+            2: "14",
+            7: "3",
+        }
+        if helper_start_column > 8:
+            y2y_column_widths[8] = "14"
+        if helper_start_column > 9:
+            y2y_column_widths[9] = "14"
+        for column_index in sorted(y2y_column_widths):
+            columns.append(ElementTree.Element(
+                f"{{{self.OOXML_MAIN_NS}}}col",
+                {
+                    "min": str(column_index),
+                    "max": str(column_index),
+                    "width": y2y_column_widths[column_index],
+                    "customWidth": "1",
+                },
+            ))
+
+        if not style_ids:
+            return
+        for row in sheet_data.findall(f"{{{self.OOXML_MAIN_NS}}}row"):
+            row_index = self._worksheet_row_number(row)
+            if row_index == 1:
+                continue
+            for cell in row.findall(f"{{{self.OOXML_MAIN_NS}}}c"):
+                ref = cell.attrib.get("r", "")
+                column_letters = "".join(char for char in ref if char.isalpha())
+                if not column_letters:
+                    continue
+                column_index = openpyxl.utils.column_index_from_string(column_letters)
+                if column_index < 1 or column_index > 25:
+                    continue
+                current_style_id = cell.attrib.get("s", "0")
+                if not current_style_id.isdigit():
+                    continue
+                centered_style_id = style_ids.get(f"centered_{int(current_style_id)}")
+                if centered_style_id is not None:
+                    cell.set("s", str(centered_style_id))
 
     def _write_y2y_qty_percent_chart_source(
         self,
@@ -4289,14 +4853,45 @@ class SophiaTinaModule:
         new_end_row = max(current_row, end_row)
         dimension.set("ref", f"A1:{openpyxl.utils.get_column_letter(new_end_col)}{new_end_row}")
 
-    def _updated_y2y_sheet_relationships_without_slicer_xml(self, xml_bytes: bytes) -> bytes:
+    def _updated_y2y_sheet_relationships_without_slicer_xml(
+        self,
+        xml_bytes: bytes,
+        preserve_slicer: bool = False,
+    ) -> bytes:
         root = ElementTree.fromstring(xml_bytes)
         for relationship in list(root):
             relationship_type = relationship.attrib.get("Type", "")
             target = relationship.attrib.get("Target", "")
-            if relationship_type.endswith("/slicer") or target.endswith("/slicers/slicer1.xml"):
+            if (
+                not preserve_slicer
+                and (relationship_type.endswith("/slicer") or target.endswith("/slicers/slicer1.xml"))
+            ):
                 root.remove(relationship)
         return self._serialize_package_relationships_xml(root)
+
+    def _updated_y2y_slicer_cache_xml(
+        self,
+        xml_bytes: bytes,
+        factory_shared_items: List[Optional[str]],
+    ) -> bytes:
+        # WPS 对 slicer cache 的命名空间前缀比 Excel 更敏感；按模板的默认命名空间格式输出。
+        item_count = len(factory_shared_items)
+        items_xml = "".join(f'<i x="{index}" s="1"/>' for index in range(item_count))
+        return (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+            f'<slicerCacheDefinition xmlns="{self.OOXML_X14_NS}" '
+            f'xmlns:mc="{self.OOXML_MC_NS}" mc:Ignorable="x" '
+            f'xmlns:x="{self.OOXML_MAIN_NS}" '
+            'name="Slicer_Factory" sourceName="Factory">'
+            '<pivotTables>'
+            '<pivotTable tabId="8" name="PivotTable15"/>'
+            '<pivotTable tabId="8" name="PivotTable16"/>'
+            '</pivotTables>'
+            f'<data><tabular pivotCacheId="{self.Y2Y_PIVOT_CACHE_EXTENSION_ID}">'
+            f'<items count="{item_count}">{items_xml}</items>'
+            '</tabular></data>'
+            '</slicerCacheDefinition>'
+        ).encode("utf-8")
 
     def _ensure_y2y_chart_anchor(
         self,
@@ -4451,7 +5046,7 @@ class SophiaTinaModule:
         xml = f"{xml[:insert_at]} {declaration}{xml[insert_at:]}"
         return xml.encode("utf-8")
 
-    def _updated_workbook_xml(self, xml_bytes: bytes) -> bytes:
+    def _updated_workbook_xml(self, xml_bytes: bytes, preserve_y2y_slicer: bool = False) -> bytes:
         root = ElementTree.fromstring(xml_bytes)
         root.attrib.pop(f"{{{self.OOXML_MC_NS}}}Ignorable", None)
         for child in list(root):
@@ -4461,7 +5056,7 @@ class SophiaTinaModule:
         if ext_list is not None:
             for extension in list(ext_list):
                 slicer_caches = extension.find(f".//{{{self.OOXML_X14_NS}}}slicerCaches")
-                if slicer_caches is not None:
+                if slicer_caches is not None and not preserve_y2y_slicer:
                     ext_list.remove(extension)
             if not list(ext_list):
                 root.remove(ext_list)
@@ -4515,12 +5110,31 @@ class SophiaTinaModule:
         calc_pr.set("calcMode", "auto")
         calc_pr.set("fullCalcOnLoad", "1")
         calc_pr.set("forceFullCalc", "1")
+        if preserve_y2y_slicer:
+            self._ensure_workbook_slicer_cache_extension(root)
         return self._serialize_workbook_xml(root)
 
-    def _updated_formula_workbook_xml(self, xml_bytes: bytes, factory_list_end_row: int) -> bytes:
+    def _updated_formula_workbook_xml(
+        self,
+        xml_bytes: bytes,
+        factory_list_end_row: int,
+        native_y2y: bool = False,
+    ) -> bytes:
         root = ElementTree.fromstring(xml_bytes)
         pivot_caches = root.find(f"{{{self.OOXML_MAIN_NS}}}pivotCaches")
-        if pivot_caches is not None:
+        if native_y2y:
+            if pivot_caches is not None:
+                root.remove(pivot_caches)
+            pivot_caches = ElementTree.Element(f"{{{self.OOXML_MAIN_NS}}}pivotCaches")
+            calc_pr = root.find(f"{{{self.OOXML_MAIN_NS}}}calcPr")
+            insert_at = list(root).index(calc_pr) if calc_pr is not None else len(list(root))
+            root.insert(insert_at, pivot_caches)
+            ElementTree.SubElement(
+                pivot_caches,
+                f"{{{self.OOXML_MAIN_NS}}}pivotCache",
+                {"cacheId": "214", f"{{{self.OOXML_REL_NS}}}id": "rId13"},
+            )
+        elif pivot_caches is not None:
             root.remove(pivot_caches)
 
         defined_names = root.find(f"{{{self.OOXML_MAIN_NS}}}definedNames")
@@ -4539,28 +5153,84 @@ class SophiaTinaModule:
             defined_name_name = defined_name.attrib.get("name", "")
             if (
                 defined_name_name in stale_defined_names
-                or defined_name_name.startswith("Slicer_")
+                or (not native_y2y and defined_name_name.startswith("Slicer_"))
             ):
                 defined_names.remove(defined_name)
-        factory_name = ElementTree.SubElement(
-            defined_names,
-            f"{{{self.OOXML_MAIN_NS}}}definedName",
-            {"name": "Y2YFactoryList"},
-        )
-        factory_name.text = (
-            f"'{self.COUNTRY_SOURCE_SHEET}'!$L$2:$L${max(factory_list_end_row, 2)}"
-        )
+        if native_y2y:
+            self._ensure_defined_name(defined_names, "Slicer_Factory", "#N/A")
+            self._ensure_workbook_slicer_cache_extension(root)
+        else:
+            factory_name = ElementTree.SubElement(
+                defined_names,
+                f"{{{self.OOXML_MAIN_NS}}}definedName",
+                {"name": "Y2YFactoryList"},
+            )
+            factory_name.text = (
+                f"'{self.COUNTRY_SOURCE_SHEET}'!$L$2:$L${max(factory_list_end_row, 2)}"
+            )
         return self._serialize_workbook_xml(root)
 
-    def _updated_workbook_relationships(self, xml_bytes: bytes) -> bytes:
+    def _ensure_defined_name(self, defined_names: ElementTree.Element, name: str, text: str) -> None:
+        for defined_name in defined_names.findall(f"{{{self.OOXML_MAIN_NS}}}definedName"):
+            if defined_name.attrib.get("name") == name:
+                defined_name.text = text
+                return
+        defined_name = ElementTree.SubElement(
+            defined_names,
+            f"{{{self.OOXML_MAIN_NS}}}definedName",
+            {"name": name},
+        )
+        defined_name.text = text
+
+    def _ensure_workbook_slicer_cache_extension(self, root: ElementTree.Element) -> None:
+        ext_list = root.find(f"{{{self.OOXML_MAIN_NS}}}extLst")
+        if ext_list is None:
+            ext_list = ElementTree.SubElement(root, f"{{{self.OOXML_MAIN_NS}}}extLst")
+
+        for extension in ext_list.findall(f"{{{self.OOXML_MAIN_NS}}}ext"):
+            slicer_caches = extension.find(f".//{{{self.OOXML_X14_NS}}}slicerCaches")
+            if slicer_caches is None:
+                continue
+            existing = slicer_caches.find(f"{{{self.OOXML_X14_NS}}}slicerCache")
+            if existing is None:
+                ElementTree.SubElement(
+                    slicer_caches,
+                    f"{{{self.OOXML_X14_NS}}}slicerCache",
+                    {f"{{{self.OOXML_REL_NS}}}id": "rId17"},
+                )
+            else:
+                existing.set(f"{{{self.OOXML_REL_NS}}}id", "rId17")
+            return
+
+        extension = ElementTree.SubElement(
+            ext_list,
+            f"{{{self.OOXML_MAIN_NS}}}ext",
+            {"uri": "{BBE1A952-AA13-448e-AADC-164F8A28A991}"},
+        )
+        slicer_caches = ElementTree.SubElement(
+            extension,
+            f"{{{self.OOXML_X14_NS}}}slicerCaches",
+        )
+        ElementTree.SubElement(
+            slicer_caches,
+            f"{{{self.OOXML_X14_NS}}}slicerCache",
+            {f"{{{self.OOXML_REL_NS}}}id": "rId17"},
+        )
+
+    def _updated_workbook_relationships(self, xml_bytes: bytes, preserve_y2y_slicer: bool = False) -> bytes:
         root = ElementTree.fromstring(xml_bytes)
         for relationship in list(root):
             relationship_type = relationship.attrib.get("Type", "")
             target = relationship.attrib.get("Target", "")
             if (
                 relationship_type.endswith("/calcChain")
-                or relationship_type.endswith("/slicerCache")
-                or target.endswith("slicerCaches/slicerCache1.xml")
+                or (
+                    not preserve_y2y_slicer
+                    and (
+                        relationship_type.endswith("/slicerCache")
+                        or target.endswith("slicerCaches/slicerCache1.xml")
+                    )
+                )
             ):
                 root.remove(relationship)
 
@@ -4587,17 +5257,69 @@ class SophiaTinaModule:
                         "Target": f"pivotCache/pivotCacheDefinition{cache_index}.xml",
                     },
                 )
+        if preserve_y2y_slicer and "rId17" not in existing_ids:
+            ElementTree.SubElement(
+                root,
+                f"{{{self.OPC_RELATIONSHIPS_NS}}}Relationship",
+                {
+                    "Id": "rId17",
+                    "Type": "http://schemas.microsoft.com/office/2007/relationships/slicerCache",
+                    "Target": "slicerCaches/slicerCache1.xml",
+                },
+            )
         return self._serialize_package_relationships_xml(root)
 
-    def _updated_content_types(self, xml_bytes: bytes, include_y2y_qty_percent_chart: bool) -> bytes:
+    def _formula_workbook_relationships_with_y2y_native(self, xml_bytes: bytes) -> bytes:
+        root = ElementTree.fromstring(xml_bytes)
+        for relationship in list(root):
+            relationship_type = relationship.attrib.get("Type", "")
+            target = relationship.attrib.get("Target", "")
+            if relationship_type.endswith("/pivotCacheDefinition") and target != "pivotCache/pivotCacheDefinition1.xml":
+                root.remove(relationship)
+            elif relationship_type.endswith("/slicerCache") and target != "slicerCaches/slicerCache1.xml":
+                root.remove(relationship)
+
+        existing_ids = {relationship.attrib.get("Id") for relationship in root}
+        if "rId13" not in existing_ids:
+            ElementTree.SubElement(
+                root,
+                f"{{{self.OPC_RELATIONSHIPS_NS}}}Relationship",
+                {
+                    "Id": "rId13",
+                    "Type": "http://schemas.openxmlformats.org/officeDocument/2006/relationships/pivotCacheDefinition",
+                    "Target": "pivotCache/pivotCacheDefinition1.xml",
+                },
+            )
+        if "rId17" not in existing_ids:
+            ElementTree.SubElement(
+                root,
+                f"{{{self.OPC_RELATIONSHIPS_NS}}}Relationship",
+                {
+                    "Id": "rId17",
+                    "Type": "http://schemas.microsoft.com/office/2007/relationships/slicerCache",
+                    "Target": "slicerCaches/slicerCache1.xml",
+                },
+            )
+        return self._serialize_package_relationships_xml(root)
+
+    def _updated_content_types(
+        self,
+        xml_bytes: bytes,
+        include_y2y_qty_percent_chart: bool,
+        preserve_y2y_slicer: bool = False,
+    ) -> bytes:
         root = ElementTree.fromstring(xml_bytes)
         for child in list(root):
-            if child.attrib.get("PartName") in {
+            removable_parts = {
                 "/xl/calcChain.xml",
-                "/xl/slicers/slicer1.xml",
-                "/xl/slicerCaches/slicerCache1.xml",
                 *(() if include_y2y_qty_percent_chart else ("/xl/charts/chart2.xml",)),
-            }:
+            }
+            if not preserve_y2y_slicer:
+                removable_parts.update({
+                    "/xl/slicers/slicer1.xml",
+                    "/xl/slicerCaches/slicerCache1.xml",
+                })
+            if child.attrib.get("PartName") in removable_parts:
                 root.remove(child)
 
         for sheet_path, _, _, _ in self.HELPER_WORKSHEETS:
@@ -4623,6 +5345,31 @@ class SophiaTinaModule:
                 "/xl/charts/chart2.xml",
                 "application/vnd.openxmlformats-officedocument.drawingml.chart+xml",
             )
+        return self._serialize_content_types_xml(root)
+
+    def _formula_content_types_with_y2y_native(self, xml_bytes: bytes) -> bytes:
+        root = ElementTree.fromstring(self._without_native_pivot_content_types(xml_bytes))
+        for part_name, content_type in (
+            (
+                "/xl/pivotCache/pivotCacheDefinition1.xml",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheDefinition+xml",
+            ),
+            (
+                "/xl/pivotCache/pivotCacheRecords1.xml",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotCacheRecords+xml",
+            ),
+            (
+                "/xl/pivotTables/pivotTable5.xml",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotTable+xml",
+            ),
+            (
+                "/xl/pivotTables/pivotTable6.xml",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.pivotTable+xml",
+            ),
+            ("/xl/slicers/slicer1.xml", "application/vnd.ms-excel.slicer+xml"),
+            ("/xl/slicerCaches/slicerCache1.xml", "application/vnd.ms-excel.slicerCache+xml"),
+        ):
+            self._ensure_content_type_override(root, part_name, content_type)
         return self._serialize_content_types_xml(root)
 
     def _ensure_content_type_override(
@@ -5706,6 +6453,7 @@ class SophiaTinaModule:
     ) -> Tuple[
         Dict[Tuple[str, str], Any],
         Dict[str, Set[Any]],
+        Dict[str, Set[str]],
         Dict[Tuple[str, str, str], Dict[str, Any]],
         Dict[Tuple[str, str], Dict[str, Any]],
         Dict[Tuple[str, str, str], Set[Any]],
@@ -5714,6 +6462,7 @@ class SophiaTinaModule:
     ]:
         pack_lookup: Dict[Tuple[str, str], Any] = {}
         pack_by_working: Dict[str, Set[Any]] = {}
+        season_by_working: Dict[str, Set[str]] = {}
         price_group_records: Dict[Tuple[str, str, str], List[Dict[str, Any]]] = defaultdict(list)
         price_factory_records: Dict[Tuple[str, str], List[Dict[str, Any]]] = defaultdict(list)
         for _, row in price_df.iterrows():
@@ -5734,6 +6483,8 @@ class SophiaTinaModule:
             )
             if not working_key:
                 continue
+            if season_key:
+                season_by_working.setdefault(working_key, set()).add(season_key)
             pack_by_working.setdefault(working_key, set()).add(pack_value)
             if season_key and (working_key, season_key) not in pack_lookup:
                 pack_lookup[(working_key, season_key)] = pack_value
@@ -5802,6 +6553,7 @@ class SophiaTinaModule:
         return (
             pack_lookup,
             pack_by_working,
+            season_by_working,
             price_group_lookup,
             price_factory_lookup,
             factory_conflict_groups,
@@ -5816,6 +6568,7 @@ class SophiaTinaModule:
         article_lookup: Dict[Tuple[str, str], Dict[str, Any]],
         pack_lookup: Dict[Tuple[str, str], Any],
         pack_by_working: Dict[str, Set[Any]],
+        season_by_working: Dict[str, Set[str]],
         price_group_lookup: Dict[Tuple[str, str, str], Dict[str, Any]],
         price_factory_lookup: Dict[Tuple[str, str], Dict[str, Any]],
         factory_conflict_groups: Dict[Tuple[str, str, str], Set[Any]],
@@ -5854,6 +6607,28 @@ class SophiaTinaModule:
                     f"{working_key} / {article_key}",
                     "TMS 明细未在 Article 表匹配到 Working Number (M) + Article Number (A)。",
                 )
+
+            if not season_value:
+                fallback_seasons = {season for season in season_by_working.get(working_key, set()) if season}
+                if len(fallback_seasons) == 1:
+                    season_value = next(iter(fallback_seasons))
+                    self._add_diagnostic(
+                        diagnostics,
+                        seen_diagnostics,
+                        "INFO",
+                        "SEASON_FACTORY_PRICE_FALLBACK",
+                        working_key,
+                        "TMS Price 未匹配到 Season，已使用 Factory Price 表中同一 Working Number 的唯一 Season 兜底。",
+                    )
+                elif len(fallback_seasons) > 1:
+                    self._add_diagnostic(
+                        diagnostics,
+                        seen_diagnostics,
+                        "WARN",
+                        "SEASON_AMBIGUOUS",
+                        working_key,
+                        f"Factory Price 表中同一 Working Number 存在多个 Season，无法兜底：{sorted(fallback_seasons)}。",
+                    )
 
             season_key = self._clean_key(season_value).upper()
             pack_value = pack_lookup.get((working_key, season_key))
@@ -6178,6 +6953,7 @@ class SophiaTinaModule:
             (
                 pack_lookup,
                 pack_by_working,
+                season_by_working,
                 price_group_lookup,
                 price_factory_lookup,
                 factory_conflict_groups,
@@ -6199,6 +6975,7 @@ class SophiaTinaModule:
                 article_lookup,
                 pack_lookup,
                 pack_by_working,
+                season_by_working,
                 price_group_lookup,
                 price_factory_lookup,
                 factory_conflict_groups,
@@ -6255,6 +7032,8 @@ class SophiaTinaModule:
             log(f"✅ 报表生成完成！")
             log(f"{'='*80}")
             log(f"结果文件：{output_path}")
+            if self.last_excel_normalize_warning:
+                log(f"⚠️ {self.last_excel_normalize_warning}")
 
             result['success'] = True
             result['message'] = f"Sophia & Tina 报表生成完成，共生成 {len(results)} 条 Result 明细记录"

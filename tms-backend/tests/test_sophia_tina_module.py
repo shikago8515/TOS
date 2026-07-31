@@ -5,6 +5,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 from xml.etree import ElementTree
 
 import pandas as pd
@@ -270,6 +271,16 @@ def _pivot_data_field_names(path: str, entry: str) -> list[str | None]:
         root = ElementTree.fromstring(archive.read(entry))
     return [
         field.attrib.get("name")
+        for field in root.findall(".//main:dataFields/main:dataField", namespace)
+    ]
+
+
+def _pivot_data_field_attributes(path: str, entry: str) -> list[dict[str, str]]:
+    namespace = {"main": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    with zipfile.ZipFile(path) as archive:
+        root = ElementTree.fromstring(archive.read(entry))
+    return [
+        dict(field.attrib)
         for field in root.findall(".//main:dataFields/main:dataField", namespace)
     ]
 
@@ -707,7 +718,7 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             self._formula_result_row("SS25", "2025-01-10", "FACTORY-A", "WN-3", 200),
         ]
 
-    def test_default_output_removes_native_pivots_for_excel_compatibility(self):
+    def test_default_output_keeps_only_y2y_native_pivots_for_slicer_linkage(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             module = SophiaTinaModule()
             output_path = str(Path(temp_dir) / "sophia_tina_excel_compatible.xlsx")
@@ -735,38 +746,97 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
 
             with zipfile.ZipFile(output_path) as archive:
                 names = set(archive.namelist())
-                self.assertFalse(
-                    any(
-                        name.startswith(("xl/pivotTables/", "xl/pivotCache/", "pivotCache/"))
+                self.assertEqual(
+                    sorted(
+                        name
                         for name in names
-                    )
+                        if name.startswith(("xl/pivotTables/", "xl/pivotCache/", "pivotCache/"))
+                    ),
+                    [
+                        "xl/pivotCache/_rels/pivotCacheDefinition1.xml.rels",
+                        "xl/pivotCache/pivotCacheDefinition1.xml",
+                        "xl/pivotCache/pivotCacheRecords1.xml",
+                        "xl/pivotTables/_rels/pivotTable5.xml.rels",
+                        "xl/pivotTables/_rels/pivotTable6.xml.rels",
+                        "xl/pivotTables/pivotTable5.xml",
+                        "xl/pivotTables/pivotTable6.xml",
+                    ],
                 )
                 self.assertIn("xl/charts/chart1.xml", names)
+                self.assertIn("xl/slicers/slicer1.xml", names)
+                self.assertIn("xl/slicerCaches/slicerCache1.xml", names)
 
                 content_types_xml = archive.read("[Content_Types].xml").decode("utf-8")
                 self.assertIn(
                     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">',
                     content_types_xml,
                 )
-                self.assertNotIn("pivot", content_types_xml)
+                self.assertIn("/xl/pivotTables/pivotTable5.xml", content_types_xml)
+                self.assertIn("/xl/pivotTables/pivotTable6.xml", content_types_xml)
+                self.assertIn("/xl/slicers/slicer1.xml", content_types_xml)
+                self.assertIn("/xl/slicerCaches/slicerCache1.xml", content_types_xml)
+                self.assertNotIn("/xl/pivotTables/pivotTable1.xml", content_types_xml)
 
                 workbook_xml = archive.read("xl/workbook.xml").decode("utf-8")
-                self.assertNotIn("pivotCaches", workbook_xml)
+                self.assertIn('cacheId="214"', workbook_xml)
+                self.assertIn('r:id="rId17"', workbook_xml)
+                self.assertNotIn('cacheId="274"', workbook_xml)
+                self.assertNotIn('cacheId="279"', workbook_xml)
 
                 relationship_xml = "\n".join(
                     archive.read(name).decode("utf-8")
                     for name in names
                     if name.endswith(".rels")
                 )
-                self.assertNotIn("/pivotTable", relationship_xml)
-                self.assertNotIn("/pivotCacheDefinition", relationship_xml)
+                self.assertIn("/pivotTable", relationship_xml)
+                self.assertIn("pivotCacheDefinition1.xml", relationship_xml)
+                self.assertIn("slicerCache", relationship_xml)
+                self.assertNotIn("pivotCacheDefinition2.xml", relationship_xml)
 
-                worksheet_xml = "\n".join(
-                    archive.read(name).decode("utf-8")
-                    for name in names
-                    if name.startswith("xl/worksheets/sheet") and name.endswith(".xml")
+                self.assertIn(
+                    "http://schemas.microsoft.com/office/2007/relationships/slicer",
+                    _worksheet_relationship_types(output_path, "xl/worksheets/_rels/sheet5.xml.rels"),
                 )
-                self.assertNotIn("pivotTableParts", worksheet_xml)
+
+    def test_save_st_result_runs_excel_normalize_when_enabled(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            module = SophiaTinaModule(excel_normalize=True)
+            output_path = str(Path(temp_dir) / "sophia_tina_excel_normalize.xlsx")
+            result_row = {header: None for header in module.RESULT_HEADERS}
+            result_row.update(
+                {
+                    "Pack": "SS26 5.0 PACK",
+                    "Season": "SS26",
+                    "Factory": "3LP001",
+                    "Working Number": "RC26100W002",
+                    "Article Number": "KX1871",
+                    "Article Name": "POLO SHIRT BROWN",
+                    "CRD": "2026-02-15",
+                    "PODD": "2026-03-31",
+                    "Country/Region": "UNITED STATES",
+                    "Quantity": 100,
+                    "Factory Price(USD)": 9.5,
+                    "Factory Amount(USD)": 950,
+                    "TMS Price(USD)": 10.55,
+                    "TMS Amount(USD)": 1055,
+                }
+            )
+
+            with mock.patch.object(
+                module,
+                "_normalize_generated_workbook_with_excel",
+                return_value=None,
+            ) as normalize:
+                module.save_st_result([result_row], output_path)
+
+            normalize.assert_called_once_with(output_path)
+
+    def test_excel_normalize_script_centers_y2y_used_range(self):
+        script = SophiaTinaModule._excel_normalize_script()
+
+        self.assertIn('$y2ySheet = $workbook.Worksheets.Item("Y2Y Comparison(Qtty & Value)")', script)
+        self.assertIn("$y2ySheet.UsedRange.HorizontalAlignment = -4108", script)
+        self.assertIn("$y2ySheet.UsedRange.VerticalAlignment = -4108", script)
 
     def test_default_output_writes_formula_driven_plain_analysis_sheets(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -786,7 +856,6 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                 "xl/worksheets/sheet2.xml": "C2",
                 "xl/worksheets/sheet3.xml": "C2",
                 "xl/worksheets/sheet4.xml": "C2",
-                "xl/worksheets/sheet5.xml": "C2",
                 "xl/worksheets/sheet6.xml": "B2",
                 "xl/worksheets/sheet7.xml": "F2",
                 "xl/worksheets/sheet9.xml": "C2",
@@ -794,6 +863,7 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             for entry, cell_ref in expected_formula_cells.items():
                 formulas = _worksheet_formula_cells(output_path, entry)
                 self.assertIn(cell_ref, formulas, entry)
+            self.assertIn("E2", _worksheet_formula_cells(output_path, "xl/worksheets/sheet9.xml"))
 
             result_formulas = _worksheet_formula_cells(output_path, "xl/worksheets/sheet10.xml")
             self.assertEqual(
@@ -874,10 +944,15 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                     self.assertEqual(worksheet.sheet_state, "visible", sheet_name)
                     self.assertEqual(worksheet.freeze_panes, "A2", sheet_name)
                     self.assertEqual(worksheet.sheet_format.defaultRowHeight, 18, sheet_name)
-                    self.assertGreaterEqual(worksheet.row_dimensions[1].height or 0, 24, sheet_name)
+                    if sheet_name not in {"Country Analysis (S)", "Country Analysis (Y)"}:
+                        self.assertGreaterEqual(worksheet.row_dimensions[1].height or 0, 24, sheet_name)
                     self.assertGreaterEqual(worksheet.column_dimensions["A"].width or 0, 10, sheet_name)
 
-                filtered_sheets = [sheet for sheet in visible_sheets if sheet != "Result"]
+                filtered_sheets = [
+                    sheet
+                    for sheet in visible_sheets
+                    if sheet not in {"Result", "Y2Y Comparison(Qtty & Value)"}
+                ]
                 for sheet_name in filtered_sheets:
                     worksheet = workbook[sheet_name]
                     self.assertEqual(worksheet.auto_filter.ref, worksheet.dimensions, sheet_name)
@@ -896,23 +971,46 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                     self.assertGreaterEqual(worksheet.row_dimensions[1].height or 0, 24, sheet_name)
 
                 monthly_ws = workbook["Monthly Summary (By Fty)"]
-                for row_index in range(2, monthly_ws.max_row):
+                for row_index in range(2, monthly_ws.max_row + 1):
                     self.assertIsNotNone(monthly_ws.cell(row_index, 1).value, f"row {row_index} Years")
+                    year_label = monthly_ws.cell(row_index, 1).value
+                    if isinstance(year_label, str) and year_label.endswith(" Total"):
+                        continue
                     self.assertIsNotNone(monthly_ws.cell(row_index, 2).value, f"row {row_index} PODD")
+                self.assertEqual(monthly_ws.max_row, 10)
+                self.assertEqual(monthly_ws.cell(5, 1).value, 2024)
+                self.assertEqual(monthly_ws.cell(6, 2).value, "Feb Total")
+                self.assertEqual(monthly_ws.cell(7, 1).value, "2024 Total")
+                self.assertEqual(monthly_ws.cell(9, 2).value, "Jan Total")
+                self.assertEqual(monthly_ws.cell(10, 1).value, "2025 Total")
+                monthly_values = [
+                    cell.value
+                    for row in monthly_ws.iter_rows(min_row=2, max_row=monthly_ws.max_row, max_col=2)
+                    for cell in row
+                ]
+                self.assertNotIn("Grand Total", monthly_values)
+                self.assertEqual(monthly_ws.cell(4, 1).fill.fgColor.rgb, "00000000")
+                self.assertEqual(monthly_ws.cell(6, 1).fill.fgColor.rgb, "00000000")
+                for column_index in range(2, 7):
+                    self.assertEqual(monthly_ws.cell(4, column_index).fill.fgColor.rgb, "FFD9D9D9")
+                    self.assertEqual(monthly_ws.cell(6, column_index).fill.fgColor.rgb, "FFD9D9D9")
+                    self.assertEqual(monthly_ws.cell(9, column_index).fill.fgColor.rgb, "FFD9D9D9")
+                for column_index in range(1, 7):
+                    self.assertEqual(monthly_ws.cell(7, column_index).fill.fgColor.rgb, "FFBFBFBF")
+                    self.assertEqual(monthly_ws.cell(10, column_index).fill.fgColor.rgb, "FFBFBFBF")
 
                 seasonal_ws = workbook["Seasonal Summary (By Fty)"]
                 for row_index in range(2, seasonal_ws.max_row + 1):
                     self.assertIsNotNone(seasonal_ws.cell(row_index, 1).value, f"row {row_index} Season")
+                seasonal_values = [
+                    cell.value
+                    for row in seasonal_ws.iter_rows(min_row=2, max_row=seasonal_ws.max_row, max_col=2)
+                    for cell in row
+                ]
+                self.assertNotIn("Grand Total", seasonal_values)
 
                 y2y_ws = workbook["Y2Y Comparison(Qtty & Value)"]
-                y2y_visible_end_row = 1
-                for row_index in range(2, y2y_ws.max_row + 1):
-                    if all(y2y_ws.cell(row_index, column_index).value is None for column_index in range(1, 7)):
-                        break
-                    y2y_visible_end_row = row_index
-                    self.assertIsNotNone(y2y_ws.cell(row_index, 1).value, f"row {row_index} Years")
-                    self.assertIsNotNone(y2y_ws.cell(row_index, 2).value, f"row {row_index} PODD")
-                    self.assertEqual(y2y_ws.cell(row_index, 3).number_format, "#,##0", f"row {row_index} Quantity")
+                self.assertEqual(y2y_ws.cell(2, 3).number_format, "#,##0", "Y2Y Quantity")
 
                 for column_letter, expected_width in {
                     "A": 14,
@@ -921,21 +1019,14 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                     "D": 20,
                     "E": 20,
                     "F": 20,
-                    "H": 14,
-                    "I": 14,
+                    "H": 18,
+                    "I": 18,
                 }.items():
                     self.assertEqual(
                         y2y_ws.column_dimensions[column_letter].width,
                         expected_width,
                         f"Y2Y Comparison(Qtty & Value)!{column_letter}",
                     )
-
-                for row_index in range(2, y2y_visible_end_row + 1):
-                    if "Total" not in str(y2y_ws.cell(row_index, 1).value):
-                        continue
-                    for column_index in range(1, 7):
-                        cell = y2y_ws.cell(row_index, column_index)
-                        self.assertEqual(cell.fill.fgColor.rgb, "FFD9D9D9", cell.coordinate)
 
                 quantity_format_cells = [
                     ("Monthly Summary (By Fty)", "D2"),
@@ -957,12 +1048,32 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                     if quantity_cell.value is None:
                         continue
                     self.assertEqual(quantity_cell.number_format, "#,##0", quantity_cell.coordinate)
+                fty_order_values = [
+                    cell.value
+                    for row in fty_order_ws.iter_rows(min_row=2, max_row=fty_order_ws.max_row, max_col=1)
+                    for cell in row
+                ]
+                self.assertNotIn("Grand Total", fty_order_values)
 
                 s2s_ws = workbook["S2S Development Analysis"]
                 for row_index in range(2, s2s_ws.max_row + 1):
                     if all(s2s_ws.cell(row_index, column_index).value is None for column_index in range(1, 6)):
                         continue
                     self.assertIsNotNone(s2s_ws.cell(row_index, 1).value, f"row {row_index} Season")
+                s2s_season_total_row = next(
+                    row_index
+                    for row_index in range(2, s2s_ws.max_row + 1)
+                    if str(s2s_ws.cell(row_index, 1).value).endswith(" Total")
+                    and s2s_ws.cell(row_index, 1).value != "Grand Total"
+                )
+                s2s_grand_total_row = next(
+                    row_index
+                    for row_index in range(2, s2s_ws.max_row + 1)
+                    if s2s_ws.cell(row_index, 1).value == "Grand Total"
+                )
+                for column_index in range(1, 6):
+                    self.assertEqual(s2s_ws.cell(s2s_season_total_row, column_index).fill.fgColor.rgb, "FFD9D9D9")
+                    self.assertEqual(s2s_ws.cell(s2s_grand_total_row, column_index).fill.fgColor.rgb, "FFBFBFBF")
 
                 centered_ranges = {
                     "Monthly Summary (By Fty)": ("A", "F"),
@@ -988,6 +1099,18 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                     self.assertEqual(worksheet.column_dimensions["B"].width, 18, sheet_name)
                     for column_letter in ["C", "D", "E", "F"]:
                         self.assertEqual(worksheet.column_dimensions[column_letter].width, 20, sheet_name)
+                    for row_index in range(1, worksheet.max_row + 1):
+                        self.assertEqual(
+                            worksheet.row_dimensions[row_index].height,
+                            float(SophiaTinaModule.FORMULA_DEFAULT_ROW_HEIGHT),
+                            f"{sheet_name}!{row_index}",
+                        )
+                    for row in worksheet[f"A1:F{worksheet.max_row}"]:
+                        for cell in row:
+                            if cell.value is None:
+                                continue
+                            self.assertEqual(cell.alignment.horizontal, "center", f"{sheet_name}!{cell.coordinate}")
+                            self.assertEqual(cell.alignment.vertical, "center", f"{sheet_name}!{cell.coordinate}")
 
                     expected_metric_fills = {
                         "Qty(pcs)": "FFF2F2F2",
@@ -1002,63 +1125,51 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                         expected_fill = expected_metric_fills[row_label]
                         for column_index in range(1, 7):
                             cell = worksheet.cell(row_index, column_index)
+                            if cell.value is not None:
+                                self.assertEqual(cell.alignment.horizontal, "center", f"{sheet_name}!{cell.coordinate}")
+                                self.assertEqual(cell.alignment.vertical, "center", f"{sheet_name}!{cell.coordinate}")
                             self.assertEqual(cell.fill.fgColor.rgb, expected_fill, f"{sheet_name}!{cell.coordinate}")
-                            self.assertEqual(cell.alignment.horizontal, "center", f"{sheet_name}!{cell.coordinate}")
-                            self.assertEqual(cell.alignment.vertical, "center", f"{sheet_name}!{cell.coordinate}")
                             if row_label == "Qty(pcs)" and column_index >= 3:
                                 self.assertEqual(cell.number_format, "#,##0", f"{sheet_name}!{cell.coordinate}")
             finally:
                 workbook.close()
 
-            y2y_conditional_rules = _worksheet_conditional_formatting_rules(
-                output_path,
-                "xl/worksheets/sheet5.xml",
+            self.assertEqual(
+                _slicer_pivot_table_names(output_path, "xl/slicerCaches/slicerCache1.xml"),
+                ["PivotTable15", "PivotTable16"],
             )
-            self.assertTrue(
-                any(
-                    sqref == f"D2:D{y2y_visible_end_row} F2:F{y2y_visible_end_row}"
-                    and rule_type == "cellIs"
-                    and operator == "greaterThan"
-                    and dxf_id is not None
-                    and formulas == ("0",)
-                    for sqref, rule_type, operator, dxf_id, formulas in y2y_conditional_rules
-                ),
-                y2y_conditional_rules,
+            slicer_cache_xml = _zip_entry_text(output_path, "xl/slicerCaches/slicerCache1.xml")
+            self.assertIn(
+                '<slicerCacheDefinition xmlns="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"',
+                slicer_cache_xml,
             )
-            self.assertTrue(
-                any(
-                    sqref == f"D2:D{y2y_visible_end_row} F2:F{y2y_visible_end_row}"
-                    and rule_type == "cellIs"
-                    and operator == "lessThan"
-                    and dxf_id is not None
-                    and formulas == ("0",)
-                    for sqref, rule_type, operator, dxf_id, formulas in y2y_conditional_rules
-                ),
-                y2y_conditional_rules,
+            self.assertIn("<pivotTables>", slicer_cache_xml)
+            self.assertNotIn("<x14:slicerCacheDefinition", slicer_cache_xml)
+            self.assertEqual(_slicer_tabular_cache_ids(output_path, "xl/slicerCaches/slicerCache1.xml"), {"6"})
+            self.assertIn(
+                "http://schemas.microsoft.com/office/2007/relationships/slicer",
+                _worksheet_relationship_types(output_path, "xl/worksheets/_rels/sheet5.xml.rels"),
             )
 
-    def test_default_formula_workbook_keeps_y2y_selector_when_result_is_empty(self):
+    def test_default_formula_workbook_keeps_y2y_native_slicer_when_result_is_empty(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             output_path = str(Path(temp_dir) / "sophia_formula_empty.xlsx")
             SophiaTinaModule().save_st_result([], output_path)
 
             self.assertEqual(_table_refs(output_path), ["A1:R2", "A1:R2"])
-            display_rows = _worksheet_display_rows(output_path, "xl/worksheets/sheet5.xml")
-            self.assertEqual(display_rows[1][7:9], ["Factory", "All"])
             self.assertEqual(
                 _worksheet_data_validations(output_path, "xl/worksheets/sheet5.xml"),
-                [("I2", "Y2YFactoryList")],
+                [],
             )
+            self.assertEqual(_workbook_defined_names(output_path).get("Slicer_Factory"), "#N/A")
             self.assertEqual(
-                _workbook_defined_names(output_path)["Y2YFactoryList"],
-                "'Country Analysis Source'!$L$2:$L$2",
+                _slicer_pivot_table_names(output_path, "xl/slicerCaches/slicerCache1.xml"),
+                ["PivotTable15", "PivotTable16"],
             )
+            self.assertEqual(_slicer_tabular_cache_ids(output_path, "xl/slicerCaches/slicerCache1.xml"), {"6"})
+            self.assertEqual(_slicer_item_counts(output_path, "xl/slicerCaches/slicerCache1.xml"), [("1", 1)])
             self.assertIn("xl/charts/chart1.xml", _workbook_zip_entries(output_path, "xl/charts/"))
-            self.assertIn("xl/charts/chart2.xml", _workbook_zip_entries(output_path, "xl/charts/"))
-            self.assertEqual(
-                _chart_type_counts(output_path, "xl/charts/chart2.xml"),
-                {"lineChart": 1, "barChart": 0},
-            )
+            self.assertNotIn("xl/charts/chart2.xml", _workbook_zip_entries(output_path, "xl/charts/"))
 
     def test_process_reports_default_path_generates_formula_workbook(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -1134,76 +1245,102 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
 
             self.assertEqual(_table_refs(output_path), ["A1:R2", "A1:R2"])
             names = _workbook_zip_entries(output_path, "")
-            self.assertFalse(any("pivot" in name.lower() for name in names))
-            self.assertFalse(any("slicer" in name.lower() for name in names))
-            self.assertEqual(set(_workbook_defined_names(output_path)), {"Y2YFactoryList"})
+            self.assertEqual(
+                sorted(name for name in names if name.startswith("xl/pivotTables/")),
+                [
+                    "xl/pivotTables/_rels/pivotTable5.xml.rels",
+                    "xl/pivotTables/_rels/pivotTable6.xml.rels",
+                    "xl/pivotTables/pivotTable5.xml",
+                    "xl/pivotTables/pivotTable6.xml",
+                ],
+            )
+            self.assertTrue(_workbook_zip_entries(output_path, "xl/slicers/"))
+            self.assertTrue(_workbook_zip_entries(output_path, "xl/slicerCaches/"))
+            self.assertEqual(set(_workbook_defined_names(output_path)), {"Slicer_Factory"})
             self.assertTrue(_workbook_zip_entries(output_path, "xl/charts/chart1.xml"))
 
-    def test_default_y2y_uses_factory_dropdown_and_formula_chart_sources(self):
+    def test_default_y2y_uses_native_slicer_and_pivot_chart_sources(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             output_path = str(Path(temp_dir) / "sophia_formula_charts.xlsx")
             SophiaTinaModule().save_st_result(self._formula_workbook_rows(), output_path)
 
-            display_rows = _worksheet_display_rows(output_path, "xl/worksheets/sheet5.xml")
-            self.assertEqual(display_rows[1][7:9], ["Factory", "All"])
             self.assertEqual(
                 _worksheet_data_validations(output_path, "xl/worksheets/sheet5.xml"),
-                [("I2", "Y2YFactoryList")],
+                [],
             )
             defined_names = _workbook_defined_names(output_path)
-            self.assertIn("Y2YFactoryList", defined_names)
-            self.assertIn("'Country Analysis Source'!$L$2:$L$4", defined_names["Y2YFactoryList"])
-            self.assertEqual(set(defined_names), {"Y2YFactoryList"})
+            self.assertEqual(set(defined_names), {"Slicer_Factory"})
+            self.assertEqual(defined_names["Slicer_Factory"], "#N/A")
 
-            formulas = _worksheet_formula_cells(output_path, "xl/worksheets/sheet5.xml")
-            self.assertIn('$I$2="All"', formulas["C2"][0])
-            self.assertIn("Table1[Factory]", formulas["C2"][0])
-            self.assertIn('$I$2="All"', formulas["D2"][0])
-            self.assertIn("Table1[Factory]", formulas["D2"][0])
-            self.assertIn('$I$2="All"', formulas["E2"][0])
-            self.assertIn("Table1[Factory]", formulas["E2"][0])
-            self.assertIn('$I$2="All"', formulas["F2"][0])
-            self.assertIn("Table1[Factory]", formulas["F2"][0])
-            self.assertIn("Table1[Quantity]", formulas["J41"][0])
-            self.assertIn("Table1[Factory]", formulas["J41"][0])
-            self.assertIn("Table1[Quantity]", formulas["N41"][0])
-            self.assertIn("Table1[Factory]", formulas["N41"][0])
-            self.assertEqual(formulas["K41"][0], "NA()")
-            self.assertIn("NA()", formulas["O41"][0])
-
-            workbook = load_workbook(output_path, read_only=True, data_only=False)
+            workbook = load_workbook(output_path, read_only=False, data_only=False)
             try:
                 y2y_ws = workbook["Y2Y Comparison(Qtty & Value)"]
-                self.assertEqual(y2y_ws["I39"].value, "Years")
-                self.assertEqual(y2y_ws["J39"].value, 2024)
-                self.assertEqual(y2y_ws["N39"].value, 2025)
-                self.assertEqual(y2y_ws["I40"].value, "PODD")
-                self.assertEqual(
-                    [y2y_ws.cell(row=40, column=column).value for column in range(10, 14)],
-                    ["Quantity (Y)", "Y2Y - Qty", "TMS Amount (USD)", "Y2Y - Amount"],
-                )
+                self.assertEqual(y2y_ws.freeze_panes, "A2")
+                self.assertEqual(y2y_ws.sheet_format.defaultRowHeight, 18)
+                self.assertEqual(y2y_ws.column_dimensions["C"].width, 20)
+                self.assertEqual(y2y_ws.column_dimensions["I"].width, 18)
+                self.assertIsNone(y2y_ws["D68"].value)
+                visible_static_helper_values = [
+                    y2y_ws.cell(row, column).value
+                    for row in range(20, 35)
+                    for column in range(9, 22)
+                    if y2y_ws.cell(row, column).value not in (None, "")
+                ]
+                self.assertEqual(visible_static_helper_values, [])
+                old_helper_values = [
+                    y2y_ws.cell(row, column).value
+                    for row in range(38, 54)
+                    for column in range(27, 47)
+                    if y2y_ws.cell(row, column).value not in (None, "")
+                ]
+                self.assertEqual(old_helper_values, [])
             finally:
                 workbook.close()
 
+            self.assertEqual(
+                _slicer_pivot_table_names(output_path, "xl/slicerCaches/slicerCache1.xml"),
+                ["PivotTable15", "PivotTable16"],
+            )
+            self.assertEqual(
+                _pivot_location_ref(output_path, "xl/pivotTables/pivotTable5.xml"),
+                "H38:P52",
+            )
+            self.assertEqual(_slicer_tabular_cache_ids(output_path, "xl/slicerCaches/slicerCache1.xml"), {"6"})
+            self.assertEqual(_slicer_item_counts(output_path, "xl/slicerCaches/slicerCache1.xml"), [("2", 2)])
+            self.assertEqual(_slicer_item_indices(output_path, "xl/slicerCaches/slicerCache1.xml"), ["0", "1"])
+            self.assertEqual(
+                _cache_field_shared_strings(output_path, "xl/pivotCache/pivotCacheDefinition1.xml", "Factory"),
+                ["FACTORY-A", "FACTORY-B"],
+            )
+            for pivot_entry in ("xl/pivotTables/pivotTable5.xml", "xl/pivotTables/pivotTable6.xml"):
+                percent_diff_fields = [
+                    attributes
+                    for attributes in _pivot_data_field_attributes(output_path, pivot_entry)
+                    if attributes.get("showDataAs") == "percentDiff"
+                ]
+                self.assertEqual(
+                    [(field.get("baseField"), field.get("baseItem")) for field in percent_diff_fields],
+                    [("18", "1048828"), ("18", "1048828")],
+                    pivot_entry,
+                )
             self.assertEqual(_chart_type_counts(output_path, "xl/charts/chart1.xml"), {"lineChart": 0, "barChart": 1})
             self.assertEqual(_chart_type_counts(output_path, "xl/charts/chart2.xml"), {"lineChart": 1, "barChart": 0})
             self.assertEqual(
                 [value_ref for _, refs in _chart_series(output_path, "xl/charts/chart1.xml") for value_ref in refs],
                 [
-                    "'Y2Y Comparison(Qtty & Value)'!$J$41:$J$52",
-                    "'Y2Y Comparison(Qtty & Value)'!$N$41:$N$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$M$41:$M$52",
                 ],
             )
             self.assertEqual(
                 [value_ref for _, refs in _chart_series(output_path, "xl/charts/chart2.xml") for value_ref in refs],
                 [
-                    "'Y2Y Comparison(Qtty & Value)'!$K$41:$K$52",
-                    "'Y2Y Comparison(Qtty & Value)'!$O$41:$O$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$N$41:$N$52",
                 ],
             )
             self.assertEqual(
                 _chart_category_refs(output_path, "xl/charts/chart2.xml"),
-                ["'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52"] * 2,
+                ["'Y2Y Comparison(Qtty & Value)'!$H$41:$H$52"],
             )
             chart2_xml = _zip_entry_text(output_path, "xl/charts/chart2.xml")
             self.assertNotIn("TMS Amount (USD)", chart2_xml)
@@ -1214,10 +1351,10 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                 _drawing_anchor_markers(output_path, "xl/drawings/drawing1.xml")["Chart 2"],
                 {"from": (9, 18), "to": (17, 33)},
             )
-            self.assertFalse(_workbook_zip_entries(output_path, "xl/slicers/"))
-            self.assertFalse(_workbook_zip_entries(output_path, "xl/slicerCaches/"))
+            self.assertTrue(_workbook_zip_entries(output_path, "xl/slicers/"))
+            self.assertTrue(_workbook_zip_entries(output_path, "xl/slicerCaches/"))
 
-    def test_default_y2y_single_year_keeps_qty_percent_chart_and_helper_headers(self):
+    def test_default_y2y_single_year_keeps_native_slicer_without_qty_percent_chart(self):
         single_year_rows = [
             self._formula_result_row("SS26", "2026-03-01", "FACTORY-A", "WN-1", 21378),
             self._formula_result_row("SS26", "2026-04-01", "FACTORY-A", "WN-2", 9573),
@@ -1230,62 +1367,63 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             SophiaTinaModule().save_st_result(single_year_rows, output_path)
 
             self.assertEqual(_chart_type_counts(output_path, "xl/charts/chart1.xml"), {"lineChart": 0, "barChart": 1})
-            self.assertEqual(_chart_type_counts(output_path, "xl/charts/chart2.xml"), {"lineChart": 1, "barChart": 0})
             self.assertEqual(
                 [name for name, _ in _chart_series(output_path, "xl/charts/chart1.xml")],
                 ["2026 - Quantity (Y)"],
             )
             self.assertEqual(
-                [name for name, _ in _chart_series(output_path, "xl/charts/chart2.xml")],
-                ["2026 - Y2Y - Qty"],
-            )
-            self.assertEqual(
                 [value_ref for _, refs in _chart_series(output_path, "xl/charts/chart1.xml") for value_ref in refs],
-                ["'Y2Y Comparison(Qtty & Value)'!$J$41:$J$52"],
-            )
-            self.assertEqual(
-                [value_ref for _, refs in _chart_series(output_path, "xl/charts/chart2.xml") for value_ref in refs],
-                ["'Y2Y Comparison(Qtty & Value)'!$K$41:$K$52"],
+                ["'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52"],
             )
             self.assertEqual(
                 _chart_category_refs(output_path, "xl/charts/chart1.xml"),
-                ["'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52"],
-            )
-            self.assertEqual(
-                _chart_category_refs(output_path, "xl/charts/chart2.xml"),
-                ["'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52"],
+                ["'Y2Y Comparison(Qtty & Value)'!$H$41:$H$52"],
             )
             chart1_xml = _zip_entry_text(output_path, "xl/charts/chart1.xml")
-            chart2_xml = _zip_entry_text(output_path, "xl/charts/chart2.xml")
             for forbidden_label in ("TMS Amount (USD)", "Y2Y - Amount"):
                 self.assertNotIn(forbidden_label, chart1_xml)
-                self.assertNotIn(forbidden_label, chart2_xml)
-            self.assertIn("../charts/chart2.xml", _relationship_targets(output_path, "xl/drawings/_rels/drawing1.xml.rels"))
-            self.assertIn("/xl/charts/chart2.xml", _zip_entry_text(output_path, "[Content_Types].xml"))
+            self.assertNotIn("../charts/chart2.xml", _relationship_targets(output_path, "xl/drawings/_rels/drawing1.xml.rels"))
+            self.assertNotIn("/xl/charts/chart2.xml", _zip_entry_text(output_path, "[Content_Types].xml"))
             self.assertEqual(
                 _drawing_anchor_markers(output_path, "xl/drawings/drawing1.xml"),
                 {
                     "Chart 1": {"from": (9, 1), "to": (17, 16)},
-                    "Chart 2": {"from": (9, 18), "to": (17, 33)},
+                    "Factory": {"from": (6, 1), "to": (8, 7)},
                 },
             )
+            self.assertEqual(
+                _slicer_pivot_table_names(output_path, "xl/slicerCaches/slicerCache1.xml"),
+                ["PivotTable15", "PivotTable16"],
+            )
 
-            workbook = load_workbook(output_path, read_only=True, data_only=False)
+            workbook = load_workbook(output_path, read_only=False, data_only=False)
             try:
                 y2y_ws = workbook["Y2Y Comparison(Qtty & Value)"]
-                self.assertEqual(y2y_ws["I39"].value, "Years")
-                self.assertEqual(y2y_ws["J39"].value, 2026)
-                self.assertEqual(y2y_ws["I40"].value, "PODD")
-                self.assertEqual(
-                    [y2y_ws.cell(row=40, column=column).value for column in range(10, 14)],
-                    ["Quantity (Y)", "Y2Y - Qty", "TMS Amount (USD)", "Y2Y - Amount"],
-                )
-                self.assertEqual(y2y_ws["I41"].value, "1月")
-                self.assertEqual(y2y_ws["K41"].value, "=NA()")
+                self.assertEqual(y2y_ws.freeze_panes, "A2")
+                self.assertEqual(y2y_ws.column_dimensions["I"].width, 18)
+                self.assertIsNone(y2y_ws["D68"].value)
+                visible_static_helper_values = [
+                    y2y_ws.cell(row, column).value
+                    for row in range(20, 35)
+                    for column in range(9, 22)
+                    if y2y_ws.cell(row, column).value not in (None, "")
+                ]
+                self.assertEqual(visible_static_helper_values, [])
+                old_helper_values = [
+                    y2y_ws.cell(row, column).value
+                    for row in range(38, 54)
+                    for column in range(27, 47)
+                    if y2y_ws.cell(row, column).value not in (None, "")
+                ]
+                self.assertEqual(old_helper_values, [])
             finally:
                 workbook.close()
+            self.assertEqual(
+                _pivot_location_ref(output_path, "xl/pivotTables/pivotTable5.xml"),
+                "H38:L52",
+            )
 
-    def test_default_s2s_formulas_cache_distinct_working_numbers_and_totals(self):
+    def test_default_s2s_writes_stable_distinct_working_numbers_and_total_formulas(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             output_path = str(Path(temp_dir) / "sophia_formula_s2s.xlsx")
             SophiaTinaModule().save_st_result(
@@ -1297,19 +1435,35 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             )
 
             formulas = _worksheet_formula_cells(output_path, "xl/worksheets/sheet9.xml")
+            self.assertIn("C2", formulas)
             self.assertIn("SUMIFS('Development Style Qty'!$C:$C", formulas["C2"][0])
-            self.assertIn("SUMPRODUCT", formulas["D2"][0])
-            self.assertIn("COUNTIFS", formulas["D2"][0])
-            self.assertIn("Table1[Working Number]", formulas["D2"][0])
+            self.assertIn("'Development Style Qty'!$A:$A,A2", formulas["C2"][0])
+            self.assertIn("'Development Style Qty'!$B:$B,B2", formulas["C2"][0])
+            self.assertEqual(formulas["C3"][0], 'IF(SUM(C2:C2)=0,"",SUM(C2:C2))')
+            self.assertIn("SUMIFS('Development Style Qty'!$C:$C", formulas["C4"][0])
+            self.assertEqual(formulas["C5"][0], 'IF(SUM(C4:C4)=0,"",SUM(C4:C4))')
+            self.assertIn("SUMIFS('Development Style Qty'!$C:$C", formulas["C6"][0])
+            self.assertEqual(formulas["C7"][0], 'IF(SUM(C6:C6)=0,"",SUM(C6:C6))')
+            self.assertEqual(formulas["C8"][0], 'IF(SUM(C3,C5,C7)=0,"",SUM(C3,C5,C7))')
+            self.assertNotIn("D2", formulas)
             self.assertIn("SUMIFS(Table1[Quantity]", formulas["E2"][0])
-            self.assertEqual(float(formulas["C2"][1] or 0), 3)
-            self.assertEqual(float(formulas["D2"][1] or 0), 1)
             self.assertEqual(float(formulas["E2"][1] or 0), 150)
 
             display_rows = _worksheet_display_rows(output_path, "xl/worksheets/sheet9.xml")
+            self.assertIn("SUMIFS('Development Style Qty'!$C:$C", display_rows[1][2])
+            self.assertEqual(display_rows[1][3], 1)
+
+            source_formulas = _worksheet_formula_cells(output_path, "xl/worksheets/sheet15.xml")
+            self.assertIn("C2", source_formulas)
+            self.assertIn("SUMIFS('Development Style Qty'!$C:$C", source_formulas["C2"][0])
+            self.assertNotIn("D2", source_formulas)
+            source_rows = _worksheet_display_rows(output_path, "xl/worksheets/sheet15.xml")
+            self.assertIn("SUMIFS('Development Style Qty'!$C:$C", source_rows[1][2])
+            self.assertEqual(source_rows[1][3], 1)
+
             ss24_total_row = next(index + 1 for index, row in enumerate(display_rows) if row[0] == "SS24 Total")
             grand_total_row = next(index + 1 for index, row in enumerate(display_rows) if row[0] == "Grand Total")
-            for column in "CDE":
+            for column in "DE":
                 self.assertIn(f"{column}{ss24_total_row}", formulas)
                 self.assertIn(f"{column}{grand_total_row}", formulas)
 
@@ -1343,9 +1497,9 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                 for row in range(2, ws.max_row + 1)
             ],
             [
-                ["SS26", "1L8006", 20],
-                ["FW26", "1L8006", 50],
-                ["FW26", "1L8012", 30],
+                ["SS26", "1L8006", None],
+                ["FW26", "1L8006", None],
+                ["FW26", "1L8012", None],
             ],
         )
 
@@ -1366,9 +1520,9 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
         self.assertEqual(
             rows,
             [
-                ["SS26", "1L8006", 50, 2, 17],
-                ["SS26", "1L9999", 20, 0, 0],
-                ["FW26", "1L8012", 0, 1, 7],
+                ["SS26", "1L8006", None, 2, 17],
+                ["SS26", "1L9999", None, 0, 0],
+                ["FW26", "1L8012", None, 1, 7],
             ],
         )
 
@@ -1385,14 +1539,14 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
         self.assertEqual(
             rows,
             [
-                ["SS24", "1L8006", 33, 2, 27084],
-                ["SS24", "1L8012", 0, 1, 100],
-                ["SS24 Total", "", 33, 3, 27184],
-                ["SS25", "1L8006", 32, 4, 78584],
-                ["SS25 Total", "", 32, 4, 78584],
-                ["FW25", "1L8012", 19, 2, 100],
-                ["FW25 Total", "", 19, 2, 100],
-                ["Grand Total", "", 84, 9, 105868],
+                ["SS24", "1L8006", None, 2, 27084],
+                ["SS24", "1L8012", None, 1, 100],
+                ["SS24 Total", "", None, 3, 27184],
+                ["SS25", "1L8006", None, 4, 78584],
+                ["SS25 Total", "", None, 4, 78584],
+                ["FW25", "1L8012", None, 2, 100],
+                ["FW25 Total", "", None, 2, 100],
+                ["Grand Total", "", None, 9, 105868],
             ],
         )
 
@@ -2085,7 +2239,7 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
 
             self.assertEqual(
                 _pivot_location_ref(output_path, "xl/pivotTables/pivotTable5.xml"),
-                "I38:U52",
+                "H38:T52",
             )
             self.assertEqual(
                 _pivot_data_field_names(output_path, "xl/pivotTables/pivotTable5.xml"),
@@ -2115,14 +2269,14 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             self.assertEqual(
                 chart1_value_refs,
                 [
-                    "'Y2Y Comparison(Qtty & Value)'!$J$41:$J$52",
-                    "'Y2Y Comparison(Qtty & Value)'!$N$41:$N$52",
-                    "'Y2Y Comparison(Qtty & Value)'!$R$41:$R$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$M$41:$M$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$Q$41:$Q$52",
                 ],
             )
             self.assertEqual(
                 _chart_category_refs(output_path, "xl/charts/chart1.xml"),
-                ["'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52"] * 3,
+                ["'Y2Y Comparison(Qtty & Value)'!$H$41:$H$52"] * 3,
             )
             self.assertEqual(
                 [name for name, _ in _chart_series(output_path, "xl/charts/chart2.xml")],
@@ -2146,13 +2300,13 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             self.assertEqual(
                 chart2_value_refs,
                 [
-                    "'Y2Y Comparison(Qtty & Value)'!$U$41:$U$52",
-                    "'Y2Y Comparison(Qtty & Value)'!$V$41:$V$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$N$41:$N$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$R$41:$R$52",
                 ],
             )
             self.assertEqual(
                 _chart_category_refs(output_path, "xl/charts/chart2.xml"),
-                ["'Y2Y Comparison(Qtty & Value)'!$T$41:$T$52"] * 2,
+                ["'Y2Y Comparison(Qtty & Value)'!$H$41:$H$52"] * 2,
             )
             chart1_xml = _zip_entry_text(output_path, "xl/charts/chart1.xml")
             chart2_xml = _zip_entry_text(output_path, "xl/charts/chart2.xml")
@@ -2236,15 +2390,15 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                 _cache_field_child_names(output_path, "xl/pivotCache/pivotCacheDefinition4.xml", "PODD"),
                 ["sharedItems", "fieldGroup"],
             )
-            self.assertFalse(_workbook_zip_entries(output_path, "xl/slicers/"))
-            self.assertFalse(_workbook_zip_entries(output_path, "xl/slicerCaches/"))
-            self.assertNotIn(
-                "6",
-                _pivot_cache_extension_ids_for_entry(output_path, "xl/pivotCache/pivotCacheDefinition1.xml"),
-            )
             self.assertEqual(
                 _pivot_cache_extension_ids_for_entry(output_path, "xl/pivotCache/pivotCacheDefinition1.xml"),
-                {"7"},
+                {"6"},
+            )
+            self.assertTrue(_workbook_zip_entries(output_path, "xl/slicers/"))
+            self.assertTrue(_workbook_zip_entries(output_path, "xl/slicerCaches/"))
+            self.assertEqual(
+                _slicer_pivot_table_names(output_path, "xl/slicerCaches/slicerCache1.xml"),
+                ["PivotTable15", "PivotTable16"],
             )
             self.assertEqual(
                 _cache_field_shared_strings(output_path, "xl/pivotCache/pivotCacheDefinition1.xml", "Factory"),
@@ -2373,7 +2527,7 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                 fallback_row = rows_by_working["WN-FALLBACK"]
                 self.assertEqual(
                     result_ws.cell(fallback_row, column=column_by_name["Season"]).value,
-                    None,
+                    "SS26",
                 )
                 self.assertEqual(
                     result_ws.cell(fallback_row, column=column_by_name["Pack"]).value,
@@ -2403,6 +2557,10 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                     5.0,
                 )
                 self.assertEqual(
+                    result_ws.cell(conflict_row, column=column_by_name["Season"]).value,
+                    None,
+                )
+                self.assertEqual(
                     result_ws.cell(conflict_row, column=column_by_name["Pack"]).value,
                     "PACK-CONFLICT-A",
                 )
@@ -2421,6 +2579,10 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                     None,
                 )
                 self.assertEqual(
+                    result_ws.cell(no_pack_row, column=column_by_name["Season"]).value,
+                    None,
+                )
+                self.assertEqual(
                     result_ws.cell(no_pack_row, column=column_by_name["Factory Price(USD)"]).value,
                     None,
                 )
@@ -2431,6 +2593,7 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                     for row in range(2, diagnostics.max_row + 1)
                 )
                 self.assertIn("FACTORY_PRICE_CONFLICT", diagnostics_text)
+                self.assertIn("SEASON_FACTORY_PRICE_FALLBACK", diagnostics_text)
                 self.assertIn("PACK_MISSING", diagnostics_text)
             finally:
                 wb.close()
@@ -3062,10 +3225,18 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                     + ws["H7"].value,
                 )
                 self.assertEqual(ws["A2"].fill.fgColor.rgb, "00000000")
-                self.assertEqual(ws["A4"].fill.fgColor.rgb, "FFD9D9D9")
-                self.assertEqual(ws["A7"].fill.fgColor.rgb, "FFD9D9D9")
-                self.assertEqual(ws["A11"].fill.fgColor.rgb, "FFD9D9D9")
-                self.assertEqual(ws["A15"].fill.fgColor.rgb, "FFD9D9D9")
+                for row_index in (4, 6):
+                    for column_index in range(1, 3):
+                        self.assertEqual(ws.cell(row_index, column_index).fill.fgColor.rgb, "00000000")
+                    for column_index in range(3, 10):
+                        self.assertEqual(ws.cell(row_index, column_index).fill.fgColor.rgb, "FFD9D9D9")
+                for row_index in (7, 10, 14):
+                    self.assertEqual(ws.cell(row_index, 1).fill.fgColor.rgb, "00000000")
+                    for column_index in range(2, 10):
+                        self.assertEqual(ws.cell(row_index, column_index).fill.fgColor.rgb, "FFBFBFBF")
+                for row_index in (11, 15):
+                    for column_index in range(1, 10):
+                        self.assertEqual(ws.cell(row_index, column_index).fill.fgColor.rgb, "FFA6A6A6")
             finally:
                 wb.close()
                 cached_wb.close()
@@ -3304,7 +3475,10 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             self.assertEqual(_workbook_calc_pr(result["output_path"]).get("fullCalcOnLoad"), "1")
             self.assertEqual(_workbook_calc_pr(result["output_path"]).get("forceFullCalc"), "1")
             y2y_drawing_anchors = _drawing_anchor_markers(result["output_path"], "xl/drawings/drawing1.xml")
-            self.assertNotIn("Factory", y2y_drawing_anchors)
+            self.assertEqual(
+                y2y_drawing_anchors["Factory"],
+                {"from": (6, 1), "to": (8, 7)},
+            )
             self.assertEqual(y2y_drawing_anchors["Chart 1"], {"from": (9, 1), "to": (17, 16)})
             self.assertNotIn("Chart 2", y2y_drawing_anchors)
             self.assertEqual(
@@ -3313,7 +3487,7 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             )
             self.assertEqual(
                 _pivot_location_ref(result["output_path"], "xl/pivotTables/pivotTable5.xml"),
-                "I38:M52",
+                "H38:L52",
             )
             pivot_table5_xml = _zip_entry_text(result["output_path"], "xl/pivotTables/pivotTable5.xml")
             self.assertNotIn("<rowItems", pivot_table5_xml)
@@ -3351,13 +3525,13 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             self.assertEqual(
                 chart_value_refs,
                 [
-                    "'Y2Y Comparison(Qtty & Value)'!$J$41:$J$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52",
                 ],
             )
             self.assertEqual(
                 _chart_category_refs(result["output_path"], "xl/charts/chart1.xml"),
                 [
-                    "'Y2Y Comparison(Qtty & Value)'!$I$41:$I$52",
+                    "'Y2Y Comparison(Qtty & Value)'!$H$41:$H$52",
                 ],
             )
             self.assertEqual(_chart_cache_point_counts(result["output_path"], "xl/charts/chart1.xml", "strCache"), [12])
@@ -3372,21 +3546,21 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                 result["output_path"],
                 "xl/worksheets/_rels/sheet5.xml.rels",
             )
-            self.assertNotIn(
+            self.assertIn(
                 "http://schemas.microsoft.com/office/2007/relationships/slicer",
                 y2y_sheet_relationships,
             )
             content_types_xml = _zip_entry_text(result["output_path"], "[Content_Types].xml")
-            self.assertNotIn(
+            self.assertIn(
                 'PartName="/xl/slicers/slicer1.xml" '
                 'ContentType="application/vnd.ms-excel.slicer+xml"',
                 content_types_xml,
             )
-            self.assertNotIn("/xl/slicerCaches/slicerCache1.xml", content_types_xml)
+            self.assertIn("/xl/slicerCaches/slicerCache1.xml", content_types_xml)
             self.assertNotIn("/xl/charts/chart2.xml", content_types_xml)
             y2y_drawing_xml = _zip_entry_text(result["output_path"], "xl/drawings/drawing1.xml")
-            self.assertNotIn("<mc:Choice Requires=\"a14\">", y2y_drawing_xml)
-            self.assertNotIn("<a14:slicer name=\"Factory\"", y2y_drawing_xml)
+            self.assertIn("<mc:Choice Requires=\"a14\">", y2y_drawing_xml)
+            self.assertIn("<a14:slicer name=\"Factory\"", y2y_drawing_xml)
             self.assertNotIn("Chart 2", y2y_drawing_xml)
 
             content_types_xml = _zip_entry_text(result["output_path"], "[Content_Types].xml")
@@ -3590,7 +3764,7 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     [development_ws.cell(2, column).value for column in range(1, 4)],
-                    ["SS26", "FACTORY-A", 4],
+                    ["SS26", "FACTORY-A", None],
                 )
 
                 self.assertEqual(wb["Country Analysis Source"].sheet_state, "hidden")
@@ -3634,16 +3808,12 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                     header: wb["S2S Development Source"].cell(row=2, column=index + 1).value
                     for index, header in enumerate(s2s_headers)
                 }
-                self.assertEqual(
-                    s2s_row["Development Style Count"],
-                    "=SUMIFS('Development Style Qty'!$C:$C,'Development Style Qty'!$A:$A,A2,"
-                    "'Development Style Qty'!$B:$B,B2)",
-                )
+                self.assertIn("SUMIFS('Development Style Qty'!$C:$C", s2s_row["Development Style Count"])
                 cached_s2s_row = {
                     header: cached_wb["S2S Development Source"].cell(row=2, column=index + 1).value
                     for index, header in enumerate(s2s_headers)
                 }
-                self.assertEqual(cached_s2s_row["Development Style Count"], 4)
+                self.assertIsNone(cached_s2s_row["Development Style Count"])
                 self.assertEqual(s2s_row["Bulk Style Count"], 3)
                 self.assertEqual(s2s_row["Bulk Qty (pcs)"], 30)
 
@@ -3656,9 +3826,18 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
                 _worksheet_display_rows(result["output_path"], "xl/worksheets/sheet9.xml"),
                 [
                     ["Season", "Factory", "Development Style Count", "Bulk Style Count", "Bulk Qty (pcs)"],
-                    ["SS26", "FACTORY-A", 4, 3, 30],
-                    ["SS26 Total", None, 4, 3, 30],
-                    ["Grand Total", None, 4, 3, 30],
+                    [
+                        "SS26",
+                        "FACTORY-A",
+                        '=IF(SUMIFS(\'Development Style Qty\'!$C:$C,\'Development Style Qty\'!$A:$A,A2,'
+                        '\'Development Style Qty\'!$B:$B,B2)=0,"",'
+                        "SUMIFS('Development Style Qty'!$C:$C,'Development Style Qty'!$A:$A,A2,"
+                        "'Development Style Qty'!$B:$B,B2))",
+                        3,
+                        '=SUMIFS(Table1[Quantity],Table1[Season],"SS26",Table1[Factory],"FACTORY-A")',
+                    ],
+                    ["SS26 Total", None, '=IF(SUM(C2:C2)=0,"",SUM(C2:C2))', "=SUM(D2:D2)", "=SUM(E2:E2)"],
+                    ["Grand Total", None, '=IF(SUM(C3)=0,"",SUM(C3))', "=SUM(D3)", "=SUM(E3)"],
                 ],
             )
             self.assertNotIn(
@@ -3714,8 +3893,12 @@ class SophiaTinaModulePricePriorityTests(unittest.TestCase):
             self.assertNotIn("<rowItems", pivot_table9_xml)
             self.assertNotIn("<colItems", pivot_table9_xml)
             self.assertNotIn("<extLst", pivot_table9_xml)
-            self.assertFalse(_workbook_zip_entries(result["output_path"], "xl/slicers/"))
-            self.assertFalse(_workbook_zip_entries(result["output_path"], "xl/slicerCaches/"))
+            self.assertTrue(_workbook_zip_entries(result["output_path"], "xl/slicers/"))
+            self.assertTrue(_workbook_zip_entries(result["output_path"], "xl/slicerCaches/"))
+            self.assertEqual(
+                _slicer_pivot_table_names(result["output_path"], "xl/slicerCaches/slicerCache1.xml"),
+                ["PivotTable15", "PivotTable16"],
+            )
             self.assertEqual(_xml_entries_missing_ignorable_declarations(result["output_path"]), [])
 
 
