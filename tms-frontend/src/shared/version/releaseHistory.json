@@ -30,56 +30,6 @@
     "description": "账号区补充共享会话状态和首次登录说明；手动 PO 编辑区改为独立摘要、标签与计数布局，避免文字和滚动条重叠；执行进度改为阶段、数量、进度条和并发信息的统一展示，右侧执行器与断点面板在桌面端保持吸附，在窄屏自动转为单列。"
   },
   {
-    "recordKey": "download-center-v1.0.0-beta.3.79-batch-download",
-    "version": "1.0.0-beta.3.79",
-    "releaseDate": "2026-07-29",
-    "category": "added",
-    "pageName": "下载中心",
-    "pagePath": "/download-center?view=files",
-    "title": "文件列表与执行详情支持多选批量下载",
-    "description": "可下载文件视图增加逐项勾选、全选当前页、清空选择和一键批量下载，批量操作集中显示在视图切换栏右侧；执行详情中的关联文件也支持多选和全选。后端从 MinIO 读取选中文件并生成 ZIP，自动处理重名文件；批量接口改为 POST 请求，单次最多支持 1000 个文件，避免大量文件编号导致 URL 过长。"
-  },
-  {
-    "recordKey": "download-center-v1.0.0-beta.3.79-run-history-migration",
-    "version": "1.0.0-beta.3.79",
-    "releaseDate": "2026-07-29",
-    "category": "fixed",
-    "pageName": "下载中心",
-    "pagePath": "/download-center?view=activities",
-    "title": "旧执行档案标签自动迁移到下载中心",
-    "description": "旧的自动化执行档案入口统一跳转到下载中心全部执行记录，已经保存在本机的旧标签会在加载时自动转换并去重，避免首次点击只刷新页面却不切换视图。执行详情同时改为单视图响应式布局，在不同屏幕尺寸下优先保持内容完整可见。"
-  },
-  {
-    "recordKey": "automation-helper-v1.0.0-beta.4.4-ticket-owner-desktop-restore",
-    "version": "1.0.0-beta.4.4",
-    "releaseDate": "2026-07-29",
-    "category": "fixed",
-    "pageName": "本机自动化助手",
-    "pagePath": "/web-automation/scenarios/ticket-owner-statistics",
-    "title": "恢复本机 Ticket 归属自动化原有页面就绪逻辑",
-    "description": "完整小助手恢复 Ticket 归属自动化在本机可见浏览器中的原有 Task Center 页面判断与筛选流程，移除此前为服务器 n8n 无界面环境加入的共用逻辑改动。服务器定时采集所需的额外等待与空外壳识别仅保留在 n8n Docker 构建补丁中，不再影响本机小助手。"
-  },
-  {
-    "recordKey": "automation-helper-v1.0.0-beta.4.3-full-automation-bundle",
-    "version": "1.0.0-beta.4.3",
-    "releaseDate": "2026-07-29",
-    "category": "improved",
-    "pageName": "本机自动化助手",
-    "pagePath": "/settings",
-    "title": "发布包含全部最新自动化逻辑的完整小助手",
-    "description": "完整安装包从已与远程 Git 对齐的主开发目录构建，内嵌启动器、模块注册表和全部自动化应用源码。内置模块版本不低于两台服务器现有热更新版本，并包含样品自动化隔离、验货报告自动下载、TC INV、XO TC INV 与 Ticket Owner 等当前最新逻辑；离线安装时直接使用安装包内嵌 payload，不依赖二次下载。"
-  },
-  {
-    "recordKey": "automation-helper-v1.0.0-beta.4.2-executor-app-isolation",
-    "version": "1.0.0-beta.4.2",
-    "releaseDate": "2026-07-29",
-    "category": "fixed",
-    "pageName": "本机自动化助手",
-    "pagePath": "/web-automation/scenarios/dispatch-automation",
-    "title": "共用 3003 端口的自动化模块增加身份隔离",
-    "description": "小助手代理在健康检查、启动、停止、取消和业务请求前强制核对 appId。样品自动化与 YUEN TAI 等模块即使共用本机 3003 端口，也不会再互相识别为就绪或把请求转发给错误模块；其他模块正在执行时只提示占用并等待，绝不终止现有任务。"
-  },
-  {
     "recordKey": "sample-automation-v1.0.0-beta.4.16-vent-template-workbook",
     "version": "1.0.0-beta.4.16",
     "releaseDate": "2026-07-23",
@@ -308,6 +258,26 @@
     "pagePath": "/web-automation/scenarios/microsoft-login-n8n",
     "title": "Microsoft/SAP 源码模块统一发布 4.0",
     "description": "以北京 3.76 热补丁为必须保留的最新来源，与当前 Git 和本机源码逐文件合并；保留 Proceed with Request（F 类）采集、Handle Request 的真实 PO/Request 映射、Release/Unrelease 对 Factory 与 Working Number 的补全，并将 Excel 上传链路统一为前端直连本机 Playwright 执行器。合并版直接发布为 4.0，同步本机、两台服务器与 Git。"
+  },
+  {
+    "recordKey": "download-center-v1.0.0-beta.3.79-batch-download",
+    "version": "1.0.0-beta.3.79",
+    "releaseDate": "2026-07-29",
+    "category": "added",
+    "pageName": "下载中心",
+    "pagePath": "/download-center?view=files",
+    "title": "文件列表与执行详情支持多选批量下载",
+    "description": "可下载文件视图增加逐项勾选、全选当前页、清空选择和一键批量下载，批量操作集中显示在视图切换栏右侧；执行详情中的关联文件也支持多选和全选。后端从 MinIO 读取选中文件并生成 ZIP，自动处理重名文件；批量接口改为 POST 请求，单次最多支持 1000 个文件，避免大量文件编号导致 URL 过长。"
+  },
+  {
+    "recordKey": "download-center-v1.0.0-beta.3.79-run-history-migration",
+    "version": "1.0.0-beta.3.79",
+    "releaseDate": "2026-07-29",
+    "category": "fixed",
+    "pageName": "下载中心",
+    "pagePath": "/download-center?view=activities",
+    "title": "旧执行档案标签自动迁移到下载中心",
+    "description": "旧的自动化执行档案入口统一跳转到下载中心全部执行记录，已经保存在本机的旧标签会在加载时自动转换并去重，避免首次点击只刷新页面却不切换视图。执行详情同时改为单视图响应式布局，在不同屏幕尺寸下优先保持内容完整可见。"
   },
   {
     "recordKey": "release-v1.0.0-beta.3.79",

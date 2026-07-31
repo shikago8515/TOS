@@ -1,5 +1,35 @@
 [
   {
+    "recordKey": "shipping-v1.0.0-beta.4.21-inspection-report-pdf-counts",
+    "version": "1.0.0-beta.4.21",
+    "releaseDate": "2026-07-30",
+    "category": "fixed",
+    "pageName": "验货报告下载",
+    "pagePath": "/web-automation/scenarios/inspection-report-auto-download",
+    "title": "区分 PO 进度与实际 PDF 文件数",
+    "description": "一个 PO 命中 N 个验货报告时仍完整下载 N 份 PDF。运行进度按已完成 PO 数展示，同时单独统计本机实际保存 PDF 数和 MinIO 可下载 PDF 数；右侧文件数不再包含 manual-po-list.json 或源 Excel，并取消结果区最多只显示 8 份 PDF 的限制。"
+  },
+  {
+    "recordKey": "shipping-v1.0.0-beta.4.21-inspection-report-visible-login-fallback",
+    "version": "1.0.0-beta.4.21",
+    "releaseDate": "2026-07-30",
+    "category": "fixed",
+    "pageName": "验货报告下载",
+    "pagePath": "/web-automation/scenarios/inspection-report-auto-download",
+    "title": "TradeBeyond 交互登录自动回退",
+    "description": "验货报告下载继续优先使用请求和静默会话；当 TradeBeyond 要求验证码、MFA 或 SSO 人工确认时，不再直接返回 409，而是自动打开带 TOS 标识的可见 Chromium 登录窗口。登录成功后窗口自动关闭，授权在本机内存和持久浏览器档案中安全复用，24 小时共享给该模块的其他用户任务。"
+  },
+  {
+    "recordKey": "shipping-v1.0.0-beta.4.21-inspection-report-workspace-layout",
+    "version": "1.0.0-beta.4.21",
+    "releaseDate": "2026-07-30",
+    "category": "improved",
+    "pageName": "验货报告下载",
+    "pagePath": "/web-automation/scenarios/inspection-report-auto-download",
+    "title": "优化验货报告下载工作区布局",
+    "description": "账号区补充共享会话状态和首次登录说明；手动 PO 编辑区改为独立摘要、标签与计数布局，避免文字和滚动条重叠；执行进度改为阶段、数量、进度条和并发信息的统一展示，右侧执行器与断点面板在桌面端保持吸附，在窄屏自动转为单列。"
+  },
+  {
     "recordKey": "sample-automation-v1.0.0-beta.4.16-vent-template-workbook",
     "version": "1.0.0-beta.4.16",
     "releaseDate": "2026-07-23",
@@ -228,6 +258,26 @@
     "pagePath": "/web-automation/scenarios/microsoft-login-n8n",
     "title": "Microsoft/SAP 源码模块统一发布 4.0",
     "description": "以北京 3.76 热补丁为必须保留的最新来源，与当前 Git 和本机源码逐文件合并；保留 Proceed with Request（F 类）采集、Handle Request 的真实 PO/Request 映射、Release/Unrelease 对 Factory 与 Working Number 的补全，并将 Excel 上传链路统一为前端直连本机 Playwright 执行器。合并版直接发布为 4.0，同步本机、两台服务器与 Git。"
+  },
+  {
+    "recordKey": "download-center-v1.0.0-beta.3.79-batch-download",
+    "version": "1.0.0-beta.3.79",
+    "releaseDate": "2026-07-29",
+    "category": "added",
+    "pageName": "下载中心",
+    "pagePath": "/download-center?view=files",
+    "title": "文件列表与执行详情支持多选批量下载",
+    "description": "可下载文件视图增加逐项勾选、全选当前页、清空选择和一键批量下载，批量操作集中显示在视图切换栏右侧；执行详情中的关联文件也支持多选和全选。后端从 MinIO 读取选中文件并生成 ZIP，自动处理重名文件；批量接口改为 POST 请求，单次最多支持 1000 个文件，避免大量文件编号导致 URL 过长。"
+  },
+  {
+    "recordKey": "download-center-v1.0.0-beta.3.79-run-history-migration",
+    "version": "1.0.0-beta.3.79",
+    "releaseDate": "2026-07-29",
+    "category": "fixed",
+    "pageName": "下载中心",
+    "pagePath": "/download-center?view=activities",
+    "title": "旧执行档案标签自动迁移到下载中心",
+    "description": "旧的自动化执行档案入口统一跳转到下载中心全部执行记录，已经保存在本机的旧标签会在加载时自动转换并去重，避免首次点击只刷新页面却不切换视图。执行详情同时改为单视图响应式布局，在不同屏幕尺寸下优先保持内容完整可见。"
   },
   {
     "recordKey": "release-v1.0.0-beta.3.79",
