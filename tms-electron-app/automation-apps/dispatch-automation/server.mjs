@@ -378,7 +378,10 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && isPackingListDispatchAutomationRoute(requestPath)) {
       const body = await readJsonBody(req);
       authorize(req, body);
-      const result = await packingListDispatchAutomation.handleRequest(body);
+      const result = await packingListDispatchAutomation.handleRequest(body, {
+        origin: req.headers.origin,
+        referer: req.headers.referer,
+      });
       sendJson(res, result.statusCode, result.body);
       return;
     }
@@ -694,7 +697,7 @@ async function loadConfig() {
 
   return {
     host: String(process.env.TMS_PLAYWRIGHT_HOST || merged.host || "127.0.0.1"),
-    port: Number(process.env.TMS_PLAYWRIGHT_PORT || merged.port || 3003),
+    port: Number(process.env.TMS_PLAYWRIGHT_PORT || merged.port || 3004),
     token: String(merged.token || ""),
     loginUrl: String(merged.loginUrl || "https://network.infornexus.com"),
     autoAddSearchUrl: String(merged.autoAddSearchUrl || INFORNEXUS_AUTO_ADD_SEARCH_URL),
@@ -11175,8 +11178,8 @@ async function shutdown() {
 
 function log(message, payload) {
   if (payload === undefined) {
-    console.log(`[shipping-automation] ${message}`);
+    console.log(`[dispatch-automation] ${message}`);
     return;
   }
-  console.log(`[shipping-automation] ${message}`, payload);
+  console.log(`[dispatch-automation] ${message}`, payload);
 }

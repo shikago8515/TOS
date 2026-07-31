@@ -11,11 +11,26 @@ function read(relativePath) {
   return fs.readFileSync(path.join(root, relativePath), "utf8");
 }
 
+test("Dispatch uses an executor port independent from Shipping", () => {
+  const registry = JSON.parse(read("automation-apps/registry.json"));
+  const shipping = registry.find((item) => item.id === "shipping-automation-demo");
+  const dispatch = registry.find((item) => item.id === "dispatch-automation");
+  const dispatchConfig = JSON.parse(read("automation-apps/dispatch-automation/executor.config.json"));
+  const serverSource = read("automation-apps/dispatch-automation/server.mjs");
+
+  assert.equal(shipping.defaultPort, 3003);
+  assert.equal(dispatch.defaultPort, 3004);
+  assert.equal(dispatchConfig.port, 3004);
+  assert.notEqual(dispatch.defaultPort, shipping.defaultPort);
+  assert.match(serverSource, /merged\.port \|\| 3004/);
+});
+
 test("Dispatch packing-list is a physical module copy with its own route and checkpoint path", () => {
   const moduleRoot = path.join(dispatchRoot, "modules", "packing-list-dispatch-automation");
   const requiredFiles = [
     "index.mjs",
     "request-session.mjs",
+    "login.mjs",
     "goods-dispatch-workflow.mjs",
     "artifacts.mjs",
     "workbook.mjs",
@@ -27,15 +42,36 @@ test("Dispatch packing-list is a physical module copy with its own route and che
   }
   const indexSource = fs.readFileSync(path.join(moduleRoot, "index.mjs"), "utf8");
   const workflowSource = fs.readFileSync(path.join(moduleRoot, "goods-dispatch-workflow.mjs"), "utf8");
+  const requestSessionSource = fs.readFileSync(path.join(moduleRoot, "request-session.mjs"), "utf8");
+  const loginSource = fs.readFileSync(path.join(moduleRoot, "login.mjs"), "utf8");
+  const serverSource = fs.readFileSync(path.join(dispatchRoot, "server.mjs"), "utf8");
   assert.match(indexSource, /id: "packing-list-dispatch-automation"/);
   assert.match(indexSource, /\/api\/run-packing-list-dispatch-automation-file/);
   assert.match(workflowSource, /\/api\/automation\/packing-list-dispatch-automation\/batches/);
   assert.match(workflowSource, /#navmenu__inprogressgoodsdispatch/);
+  assert.match(workflowSource, /ensureDispatchLoggedIn/);
+  assert.doesNotMatch(workflowSource, /\bensureLoggedIn\b/);
+  assert.match(requestSessionSource, /createDispatchHomeRequestSession/);
+  assert.match(requestSessionSource, /userToken/);
+  assert.match(requestSessionSource, /JSESSIONID/);
+  assert.match(requestSessionSource, /browser-login-fallback/);
+  assert.match(loginSource, /packing-list-compatible-fill-click/);
+  assert.match(loginSource, /getByRole\("button", \{ name \}\)/);
+  assert.match(loginSource, /登录表单优先级必须高于/);
   assert.doesNotMatch(`${indexSource}\n${workflowSource}`, /\bpdf\b|downloadDirectory|PackingManifestView/i);
   assert.equal(fs.existsSync(path.join(moduleRoot, "workflow.mjs")), false);
   assert.equal(fs.existsSync(path.join(moduleRoot, "detail-request.mjs")), false);
   assert.equal(fs.existsSync(path.join(moduleRoot, "download-directory.mjs")), false);
-  assert.doesNotMatch(`${indexSource}\n${workflowSource}`, /modules\/packing-list-auto-download|shipping-automation-demo/);
+  assert.doesNotMatch(
+    `${indexSource}\n${workflowSource}\n${requestSessionSource}\n${loginSource}`,
+    /modules\/packing-list-auto-download|shipping-automation-demo/,
+  );
+  assert.match(indexSource, /path\.join\(artifactsRoot, moduleDefinition\.id\)/);
+  assert.match(indexSource, /resolveCheckpointBackendBaseUrl/);
+  assert.match(serverSource, /packingListDispatchAutomation\.handleRequest\(body,\s*\{/);
+  assert.match(serverSource, /origin:\s*req\.headers\.origin/);
+  assert.match(serverSource, /\[dispatch-automation\]/);
+  assert.doesNotMatch(serverSource, /\[shipping-automation\]/);
 });
 
 test("Sample automation is registered from its own multi-file module instead of the Shipping compatibility branch", () => {

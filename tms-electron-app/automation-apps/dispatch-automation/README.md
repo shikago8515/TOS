@@ -6,11 +6,11 @@ Direct local executor for the `shipping自动化` scene.
 
 ## Endpoints
 
-- `GET http://127.0.0.1:3003/health`
-- `POST http://127.0.0.1:3003/api/open-shipment-scan`
-- `POST http://127.0.0.1:3003/api/run-sample-automation-file`
-- `POST http://127.0.0.1:3003/api/run-dispatch-automation-file`
-- `POST http://127.0.0.1:3003/api/run-po-auto-download-file`
+- `GET http://127.0.0.1:3004/health`
+- `POST http://127.0.0.1:3004/api/open-shipment-scan`
+- `POST http://127.0.0.1:3004/api/run-sample-automation-file`
+- `POST http://127.0.0.1:3004/api/run-dispatch-automation-file`
+- `POST http://127.0.0.1:3004/api/run-po-auto-download-file`
 
 ## Request payload
 

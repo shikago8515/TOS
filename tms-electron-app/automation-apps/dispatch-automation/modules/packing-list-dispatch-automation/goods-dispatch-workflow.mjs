@@ -1,9 +1,16 @@
 import { readFile } from "node:fs/promises";
 import { createPackingListDispatchAutomationRequestSession } from "./request-session.mjs";
+import {
+  ensureDispatchLoggedIn,
+  formatDispatchPageState,
+  inspectInforNexusPageState,
+  needsDispatchLogin,
+} from "./login.mjs";
 import { showPackingListAutomationBadge } from "./progress-overlay.mjs";
 
 export const GOODS_DISPATCH_WORKFLOW_ID = "goods-dispatch-preview-validate-approve";
 export const GOODS_DISPATCH_WORKFLOW_VERSION = 2;
+export const GOODS_DISPATCH_PO_FILTER_LABEL_PATTERN = /^PO\s*Number\(s\)(?:\s+contains)?$/i;
 
 const INFOR_NEXUS_HOME_PATH = "/en/trade/Homepage.jsp?nav=Homenav";
 const GOODS_DISPATCH_VIEW_PATH = "/en/trade/GoodsDispatchView.jsp";
@@ -350,7 +357,6 @@ async function openGoodsDispatchBrowserSession(options) {
     buildVisibleBrowserLaunchOptions,
     config,
     credentials,
-    ensureLoggedIn,
     groups,
     allGroups = groups,
     headless,
@@ -397,28 +403,30 @@ async function openGoodsDispatchBrowserSession(options) {
     });
     await page.goto(homeUrl, { waitUntil: "domcontentloaded", timeout: navigationTimeoutMs });
     await waitForPageSettled(page, config);
-    if (await needsInforNexusLogin(page)) {
-      if (typeof ensureLoggedIn !== "function") {
-        throw new Error("Dispatch 自动化浏览器会话未登录，且缺少 ensureLoggedIn 登录辅助。");
-      }
+    if (requestSession?.forceBrowserLogin || await needsDispatchLogin(page)) {
       authMethod = "browser-login-fallback";
-      log("Goods Dispatch request cookies did not open home; using visible login fallback.", {
+      log("Dispatch request session did not reach the home shell; starting Packing List compatible browser login.", {
         runId: activeRun?.runId,
+        requestLoginError: requestSession?.requestLoginError || "",
         url: page.url(),
       });
       await page.goto(config.loginUrl || `${loginOrigin}/`, {
         waitUntil: "domcontentloaded",
         timeout: navigationTimeoutMs,
       });
-      await ensureLoggedIn(page, credentials);
+      await ensureDispatchLoggedIn(page, credentials, {
+        log,
+        timeoutMs: navigationTimeoutMs,
+      });
       if (Number(config.postLoginWaitMs) > 0) {
-        await page.waitForTimeout(Math.min(Number(config.postLoginWaitMs), 300)).catch(() => {});
+        await page.waitForTimeout(Math.min(Number(config.postLoginWaitMs), 1500)).catch(() => {});
       }
       await page.goto(homeUrl, { waitUntil: "domcontentloaded", timeout: navigationTimeoutMs });
       await waitForPageSettled(page, config);
     }
-    if (await needsInforNexusLogin(page)) {
-      throw new Error("Dispatch 自动化打开主页后仍停留在 Infor Nexus 登录页，请检查账号或 Access Code 状态。");
+    const homeState = await inspectInforNexusPageState(page);
+    if (homeState.loginRequired || !homeState.loggedInShell) {
+      throw new Error(`Dispatch Infor Nexus 登录后未进入业务主页。页面状态：${formatDispatchPageState(homeState)}`);
     }
 
     updateDispatchProgress(activeRun, progressGroups, initialGroupResults, {
@@ -636,8 +644,9 @@ async function resolveGoodsDispatchPoInput(page, timeoutMs) {
 
 async function locatePoInputInRoot(root) {
   const marker = `tos-goods-dispatch-po-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  const found = await root.evaluate((token) => {
+  const found = await root.evaluate(({ token, labelPatternSource }) => {
     const normalize = (value) => String(value || "").replace(/\s+/g, " ").trim();
+    const poLabelPattern = new RegExp(labelPatternSource, "i");
     const visible = (element) => {
       if (!element || element.disabled) return false;
       const rect = element.getBoundingClientRect();
@@ -650,11 +659,12 @@ async function locatePoInputInRoot(root) {
     });
     const labels = Array.from(document.querySelectorAll("label, span, div"))
       .filter((element) => visible(element))
-      .filter((element) => /PO\s*Number\(s\)/i.test(normalize(element.textContent)) && /contains/i.test(normalize(element.textContent)))
+      .filter((element) => poLabelPattern.test(normalize(element.textContent)))
       .sort((left, right) => {
         const a = left.getBoundingClientRect();
         const b = right.getBoundingClientRect();
-        return (a.top - b.top) || (a.left - b.left);
+        const areaDifference = (a.width * a.height) - (b.width * b.height);
+        return areaDifference || (a.top - b.top) || (a.left - b.left);
       });
     for (const label of labels) {
       let container = label;
@@ -686,7 +696,10 @@ async function locatePoInputInRoot(root) {
       return true;
     }
     return false;
-  }, marker).catch(() => false);
+  }, {
+    token: marker,
+    labelPatternSource: GOODS_DISPATCH_PO_FILTER_LABEL_PATTERN.source,
+  }).catch(() => false);
   if (!found) return null;
   const locator = root.locator(`input[data-tos-goods-dispatch-po="${marker}"]`).first();
   return await isLocatorUsable(locator, 400) ? locator : null;
@@ -1172,16 +1185,6 @@ async function addRequestSessionCookiesToContext(context, requestSession, loginO
       url: loginOrigin,
     }));
   if (cookies.length > 0) await context.addCookies(cookies);
-}
-
-async function needsInforNexusLogin(page) {
-  const url = String(page.url() || "");
-  if (/___bounce=1|\/login\.jsp(?:[?#]|$)/i.test(url)) return true;
-  return page.evaluate(() => {
-    const text = document.body?.innerText || "";
-    return /User\s*ID|Password|Log\s*In/i.test(text)
-      && /login\.jsp|e-Identity|Access Code/i.test(document.documentElement?.innerHTML || "");
-  }).catch(() => false);
 }
 
 async function waitForPageSettled(page, config) {

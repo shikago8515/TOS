@@ -28,7 +28,7 @@ export function createPackingListDispatchAutomation(deps) {
     unregisterActiveRun,
   } = deps;
 
-  async function handleRequest(body) {
+  async function handleRequest(body, requestContext = {}) {
     let inputFileName = "";
     let credentials = null;
     let workbook = null;
@@ -55,7 +55,7 @@ export function createPackingListDispatchAutomation(deps) {
     }
 
     const headless = resolveRunHeadless(body, config);
-    const checkpoint = normalizeCheckpointConfig(body);
+    const checkpoint = normalizeCheckpointConfig(body, requestContext);
     const activeRun = registerActiveRun({
       action: "run-packing-list-dispatch-automation-file",
       automationId: moduleDefinition.frontendEntryId,
@@ -226,13 +226,15 @@ export function createPackingListDispatchAutomation(deps) {
 }
 
 function resolveArtifactsDir(deps) {
-  if (deps.artifactsDir) return path.resolve(deps.artifactsDir);
   const moduleDirectory = path.dirname(fileURLToPath(import.meta.url));
   const appRoot = path.resolve(moduleDirectory, "../..");
   const runtimeDataRoot = process.env.TMS_PLAYWRIGHT_DATA_DIR
     ? path.resolve(process.env.TMS_PLAYWRIGHT_DATA_DIR)
     : appRoot;
-  return path.join(runtimeDataRoot, "run-artifacts");
+  const artifactsRoot = deps.artifactsDir
+    ? path.resolve(deps.artifactsDir)
+    : path.join(runtimeDataRoot, "run-artifacts");
+  return path.join(artifactsRoot, moduleDefinition.id);
 }
 
 function resolveRunHeadless(body, config) {
@@ -252,10 +254,13 @@ function normalizeResumeMode(value) {
   return ["new", "restart", "continue", "retry-failed"].includes(mode) ? mode : "new";
 }
 
-function normalizeCheckpointConfig(body) {
+export function normalizeCheckpointConfig(body, requestContext = {}) {
   const checkpoint = body?.checkpoint && typeof body.checkpoint === "object" ? body.checkpoint : null;
   const batchId = String(body?.batchId || checkpoint?.batchId || "").trim();
-  const backendBaseUrl = String(body?.backendBaseUrl || checkpoint?.backendBaseUrl || "").trim();
+  const backendBaseUrl = resolveCheckpointBackendBaseUrl(
+    body?.backendBaseUrl || checkpoint?.backendBaseUrl,
+    requestContext,
+  );
   if (!batchId || !backendBaseUrl) {
     return {
       enabled: false,
@@ -273,4 +278,31 @@ function normalizeCheckpointConfig(body) {
     mode: normalizeResumeMode(body?.resumeMode || checkpoint?.mode),
     snapshot: checkpoint?.snapshot && typeof checkpoint.snapshot === "object" ? checkpoint.snapshot : null,
   };
+}
+
+export function resolveCheckpointBackendBaseUrl(value, requestContext = {}) {
+  const candidate = String(value || "").trim();
+  if (!candidate) return "";
+  try {
+    return new URL(candidate).toString().replace(/\/+$/, "");
+  } catch {
+    const requestOrigin = resolveRequestOrigin(requestContext);
+    if (!requestOrigin) return candidate.replace(/\/+$/, "");
+    try {
+      return new URL(candidate, requestOrigin).toString().replace(/\/+$/, "");
+    } catch {
+      return candidate.replace(/\/+$/, "");
+    }
+  }
+}
+
+function resolveRequestOrigin(requestContext = {}) {
+  for (const candidate of [requestContext.origin, requestContext.referer]) {
+    try {
+      return new URL(String(candidate || "")).origin;
+    } catch {
+      // Try the next request hint.
+    }
+  }
+  return "";
 }

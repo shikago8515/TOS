@@ -39,11 +39,11 @@
     "name": "Dispatch Automation",
     "provider": "Playwright",
     "category": "网页自动化",
-    "version": "1.0.0-beta.4.15",
+    "version": "1.0.0-beta.4.29",
     "appDir": "dispatch-automation",
     "entry": "bin/start.js",
     "includeNodeModules": true,
-    "defaultPort": 3003,
+    "defaultPort": 3004,
     "description": "独立的 Infor Nexus Dispatch 自动化执行器，初始业务逻辑完整复制自 VENT Shipping。"
   }
 ]

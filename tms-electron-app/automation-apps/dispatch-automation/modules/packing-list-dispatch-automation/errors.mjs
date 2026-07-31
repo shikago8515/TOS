@@ -11,7 +11,7 @@ export function formatPackingListDispatchAutomationError(error) {
     };
   }
 
-  if (/账号|密码|credentials|Unauthorized/i.test(rawMessage)) {
+  if (/登录|账号|密码|用户名|User\s*ID|Username|Password|Access\s*Code|credentials|Unauthorized/i.test(rawMessage)) {
     return {
       statusCode: statusCode >= 400 && statusCode < 500 ? statusCode : 400,
       stage: "Dispatch 自动化登录凭据",

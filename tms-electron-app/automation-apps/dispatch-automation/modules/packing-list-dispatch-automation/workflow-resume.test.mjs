@@ -10,9 +10,18 @@ import {
 import {
   GOODS_DISPATCH_WORKFLOW_ID,
   GOODS_DISPATCH_WORKFLOW_VERSION,
+  GOODS_DISPATCH_PO_FILTER_LABEL_PATTERN,
   mergeGoodsDispatchGroupResults,
   prepareGoodsDispatchApprovalRun,
 } from "./goods-dispatch-workflow.mjs";
+import {
+  classifyInforNexusPageState,
+  ensureDispatchLoggedIn,
+} from "./login.mjs";
+import {
+  normalizeCheckpointConfig,
+  resolveCheckpointBackendBaseUrl,
+} from "./index.mjs";
 import { createPackingListDispatchAutomationRequestSession } from "./request-session.mjs";
 
 const workbook = {
@@ -120,12 +129,139 @@ const requestSession = await createPackingListDispatchAutomationRequestSession({
     browser: "chromium",
     loginUrl: "https://network.infornexus.com",
   },
-  ensureLoggedIn: async () => {},
+  credentials: {
+    username: "dispatch-request-user",
+    password: "dispatch-request-password",
+  },
+  requestImpl: createDispatchRequestLoginStub({ succeeds: true }),
 });
-assert.equal(requestSession.authMethod, "browser-login-fallback");
-assert.deepEqual(requestSession.cookieMap, {});
+assert.equal(requestSession.authMethod, "request-login");
+assert.equal(requestSession.cookieMap.userToken, "dispatch-token");
+assert.equal(requestSession.cookieMap.JSESSIONID, "dispatch-session");
+assert.equal(requestSession.forceBrowserLogin, false);
 assert.equal(requestSession.loginOrigin, "https://network.infornexus.com");
 assert.equal(loginRun.progress.phase, "登录 Infor Nexus");
+
+const requestSessionStressResults = await Promise.all(
+  Array.from({ length: 300 }, (_, index) => {
+    const username = `dispatch-stress-user-${index}`;
+    const password = `dispatch-stress-password-${index}`;
+    return createPackingListDispatchAutomationRequestSession({
+      activeRun: { runId: `request-session-stress-${index}` },
+      browserEngines: { chromium: {} },
+      config: {
+        browser: "chromium",
+        loginUrl: "https://network.infornexus.com",
+      },
+      credentials: { username, password },
+      requestImpl: createDispatchRequestLoginStub({
+        succeeds: true,
+        expectedUsername: username,
+        expectedPassword: password,
+      }),
+    });
+  }),
+);
+assert.equal(requestSessionStressResults.length, 300);
+assert.equal(
+  requestSessionStressResults.every((session) => (
+    session.authMethod === "request-login"
+    && session.forceBrowserLogin === false
+    && session.cookieMap.userToken === "dispatch-token"
+    && session.cookieMap.JSESSIONID === "dispatch-session"
+  )),
+  true,
+);
+requestSessionStressResults[0].cookieMap.userToken = "mutated-only-in-first-session";
+assert.equal(requestSessionStressResults[1].cookieMap.userToken, "dispatch-token");
+
+const fallbackSession = await createPackingListDispatchAutomationRequestSession({
+  activeRun: { runId: "request-session-fallback-test" },
+  browserEngines: { chromium: {} },
+  config: {
+    browser: "chromium",
+    loginUrl: "https://network.infornexus.com",
+  },
+  credentials: {
+    username: "dispatch-browser-user",
+    password: "dispatch-browser-password",
+  },
+  requestImpl: createDispatchRequestLoginStub({ succeeds: false }),
+});
+assert.equal(fallbackSession.authMethod, "browser-login-fallback");
+assert.deepEqual(fallbackSession.cookieMap, {});
+assert.equal(fallbackSession.forceBrowserLogin, true);
+assert.match(fallbackSession.requestLoginError, /登录请求返回登录页/);
+
+assert.equal(classifyInforNexusPageState({
+  url: "https://network.infornexus.com/auth/signin",
+  bodyText: "Username Password Sign In",
+  hasUsernameField: true,
+  hasPasswordField: true,
+}).loginRequired, true);
+assert.equal(classifyInforNexusPageState({
+  url: "https://network.infornexus.com/en/trade/Homepage.jsp?nav=Homenav",
+  applicationsVisible: true,
+}).loggedInShell, true);
+const loginWithHiddenNavigation = classifyInforNexusPageState({
+  url: "https://network.infornexus.com/en/trade/login.jsp",
+  bodyText: "Username Password Log In",
+  hasUsernameField: true,
+  hasPasswordField: true,
+  applicationsVisible: true,
+  dispatchVisible: true,
+});
+assert.equal(loginWithHiddenNavigation.loggedInShell, false);
+assert.equal(loginWithHiddenNavigation.loginRequired, true);
+
+const simulatedLoginPage = createSimulatedDispatchLoginPage();
+const simulatedLoginState = await ensureDispatchLoggedIn(simulatedLoginPage, {
+  username: "dispatch-user",
+  password: "dispatch-password",
+}, {
+  timeoutMs: 2000,
+});
+assert.equal(simulatedLoginState.loggedInShell, true);
+assert.equal(simulatedLoginPage.submitted.username, "dispatch-user");
+assert.equal(simulatedLoginPage.submitted.password, "dispatch-password");
+assert.equal(simulatedLoginPage.submitted.clicked, true);
+assert.equal(simulatedLoginPage.submitted.usedRoleButton, true);
+const slowButtonLoginPage = createSimulatedDispatchLoginPage({
+  reportLoginActionInvisible: true,
+});
+const slowButtonLoginState = await ensureDispatchLoggedIn(slowButtonLoginPage, {
+  username: "dispatch-user",
+  password: "dispatch-password",
+}, {
+  timeoutMs: 2000,
+});
+assert.equal(slowButtonLoginState.loggedInShell, true);
+assert.equal(slowButtonLoginPage.submitted.clicked, true);
+assert.equal(slowButtonLoginPage.submitted.usedRoleButton, true);
+assert.equal(
+  resolveCheckpointBackendBaseUrl("/tos/desktop-api", {
+    origin: "http://172.16.8.13",
+  }),
+  "http://172.16.8.13/tos/desktop-api",
+);
+assert.equal(
+  normalizeCheckpointConfig({
+    batchId: "batch-001",
+    backendBaseUrl: "/tos/desktop-api",
+    checkpoint: { enabled: true },
+  }, {
+    origin: "http://172.16.8.13",
+  }).backendBaseUrl,
+  "http://172.16.8.13/tos/desktop-api",
+);
+assert.equal(GOODS_DISPATCH_PO_FILTER_LABEL_PATTERN.test("PO Number(s)"), true);
+assert.equal(GOODS_DISPATCH_PO_FILTER_LABEL_PATTERN.test("PO Number(s) contains"), true);
+assert.equal(
+  GOODS_DISPATCH_PO_FILTER_LABEL_PATTERN.test(
+    "Create Date in last x DAYS required Goods Dispatch Ref Number starts with PO Number(s) contains",
+  ),
+  false,
+);
 
 assert.deepEqual(buildGoodsDispatchResultWorkbookRows({ groupResults: checkpoint.groupResults }), [
   { "单号": "INV-001", "是否点击validate": "是", "是否点击approve": "是" },
@@ -141,7 +277,13 @@ const productionModuleSource = (await Promise.all(
   productionModuleFiles.map((name) => readFile(new URL(`./${name}`, import.meta.url), "utf8")),
 )).join("\n");
 assert.match(workflowSource, /#navmenu__inprogressgoodsdispatch/);
+assert.match(workflowSource, /ensureDispatchLoggedIn/);
 assert.match(workflowSource, /\/en\/trade\/GoodsDispatchView\.jsp/);
+assert.match(workflowSource, /GOODS_DISPATCH_PO_FILTER_LABEL_PATTERN/);
+assert.doesNotMatch(
+  workflowSource,
+  /\/PO\\s\*Number\\\(s\\\)\/i\.test\(normalize\(element\.textContent\)\)\s*&&\s*\/contains\/i/,
+);
 assert.match(workflowSource, /acceptDownloads:\s*false/);
 assert.match(workflowSource, /"Validate"/);
 assert.match(workflowSource, /"Approve"/);
@@ -176,3 +318,124 @@ try {
 }
 
 console.log("packing-list-dispatch-automation Dispatch resume and result-row tests passed");
+
+function createSimulatedDispatchLoginPage(options = {}) {
+  let state = "login";
+  const submitted = {
+    username: "",
+    password: "",
+    clicked: false,
+    usedRoleButton: false,
+  };
+
+  function createLocator(selector) {
+    const value = String(selector || "");
+    const isUsername = /Username|User ID|username|userid|name\*="user"|type="email"/i.test(value);
+    const isPassword = /Password|password|name\*="pass"|type="password"/i.test(value);
+    const isLoginAction = /Log In|Login|Sign In/i.test(value);
+    const isApplications = value === "#navmenu__applications";
+    const isDispatch = value === "#navmenu__inprogressgoodsdispatch";
+    const isNavigation = /inprogresseventmanagement|inprogressmanifestsprintscanship/.test(value);
+    return {
+      first() {
+        return this;
+      },
+      async isVisible() {
+        if (state === "login") {
+          if (isLoginAction && options.reportLoginActionInvisible) return false;
+          return isUsername || isPassword || isLoginAction;
+        }
+        return isApplications || isDispatch;
+      },
+      async count() {
+        if (state !== "shell") return 0;
+        return isApplications || isDispatch || isNavigation ? 1 : 0;
+      },
+      async fill(input) {
+        if (isUsername) submitted.username = String(input || "");
+        if (isPassword) submitted.password = String(input || "");
+      },
+      async click() {
+        if (isLoginAction) {
+          submitted.clicked = true;
+          submitted.usedRoleButton = value.startsWith("role:button:");
+          state = "shell";
+        }
+      },
+    };
+  }
+
+  return {
+    submitted,
+    evaluate: async () => (
+      state === "login"
+        ? {
+            url: "https://network.infornexus.com/auth/signin",
+            bodyText: "Username Password Sign In",
+            html: "<form><input type='password'></form>",
+          }
+        : {
+            url: "https://network.infornexus.com/en/trade/Homepage.jsp?nav=Homenav",
+            bodyText: "Applications Dispatches",
+            html: "<nav id='navmenu__applications'></nav>",
+          }
+    ),
+    frames: () => [],
+    getByRole(role) {
+      return createLocator(`role:${role}:Log In`);
+    },
+    keyboard: {
+      press: async () => {},
+    },
+    locator: createLocator,
+    url: () => (
+      state === "login"
+        ? "https://network.infornexus.com/auth/signin"
+        : "https://network.infornexus.com/en/trade/Homepage.jsp?nav=Homenav"
+    ),
+    waitForTimeout: async () => {},
+  };
+}
+
+function createDispatchRequestLoginStub(options = {}) {
+  const succeeds = options.succeeds !== false;
+  const expectedUsername = options.expectedUsername || "dispatch-request-user";
+  const expectedPassword = options.expectedPassword || "dispatch-request-password";
+  let callCount = 0;
+  return async (_url, requestOptions = {}) => {
+    callCount += 1;
+    const headers = new Headers();
+    let status = 200;
+    let body = "<html></html>";
+
+    if (callCount === 1) {
+      headers.append("set-cookie", "JSESSIONID=entry-session; Path=/; HttpOnly");
+      body = [
+        "<form action='/en/trade/login.jsp'>",
+        "<input type='hidden' name='csrf' value='dispatch-csrf'>",
+        "<input name='username'>",
+        "<input name='password' type='password'>",
+        "</form>",
+      ].join("");
+    } else if (callCount === 2 && succeeds) {
+      status = 302;
+      headers.append("set-cookie", "userToken=dispatch-token; Path=/; HttpOnly");
+      headers.append("set-cookie", "JSESSIONID=dispatch-session; Path=/; HttpOnly");
+      headers.set("location", "/en/trade/Homepage.jsp?nav=Homenav");
+    } else if (callCount === 2) {
+      body = "<html><form action='login.jsp'><input name='password' type='password'></form></html>";
+    } else {
+      body = "<html><body>APPLICATIONS Dispatches</body></html>";
+    }
+
+    if (requestOptions.method === "POST" && succeeds) {
+      assert.match(String(requestOptions.body || ""), new RegExp(expectedUsername));
+      assert.match(String(requestOptions.body || ""), new RegExp(expectedPassword));
+    }
+    return {
+      status,
+      headers,
+      text: async () => body,
+    };
+  };
+}
