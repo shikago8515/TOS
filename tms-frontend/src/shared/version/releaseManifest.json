@@ -1,35 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.83",
-  "tag": "v1.0.0-beta.3.83",
-  "gitSha": "5202cd04cf48d4214086cb0747bd9aa032d08e02",
+  "version": "1.0.0-beta.3.84",
+  "tag": "v1.0.0-beta.3.84",
+  "gitSha": "ac3adaf1ae14dde5a78fb000023c6384dc330293",
   "releaseDate": "2026-08-01",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.83",
+    "version": "1.0.0-beta.3.84",
     "date": "2026-08-01",
-    "noticeId": "2026-08-01-v1.0.0-beta.3.83",
-    "showPopup": true,
-    "added": [
-      "支持主 Ticket 审核多 PO 采集"
-    ],
+    "noticeId": "2026-08-01-v1.0.0-beta.3.84",
+    "showPopup": false,
+    "added": [],
     "improved": [],
-    "fixed": [],
+    "fixed": [
+      "B 类改用 OData 多 PO 采集"
+    ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.83",
-    "version": "1.0.0-beta.3.83",
+    "noticeId": "v1.0.0-beta.3.84",
+    "version": "1.0.0-beta.3.84",
     "releaseDate": "2026-08-01",
-    "showPopup": true,
-    "level": "feature",
+    "showPopup": false,
+    "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
       {
-        "title": "新增",
-        "icon": "sparkles",
+        "title": "修复",
+        "icon": "check-circle",
         "items": [
-          "支持主 Ticket 审核多 PO 采集"
+          "B 类改用 OData 多 PO 采集"
         ]
       }
     ]

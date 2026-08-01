@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.84](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.83...v1.0.0-beta.3.84) (2026-08-01)
+
+### Bug Fixes
+
+* **ticket:** B 类改用 OData 多 PO 采集 ([10caa0f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/10caa0fd482fcf552dbb371d5f93a296c6bb882f))
+
 ## [1.0.0-beta.3.83](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.82...v1.0.0-beta.3.83) (2026-08-01)
 
 ### Features
