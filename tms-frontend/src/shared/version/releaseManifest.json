@@ -1,35 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.82",
-  "tag": "v1.0.0-beta.3.82",
-  "gitSha": "e8a7a9448c661223d3cb8d6b7592329da5fc2dea",
-  "releaseDate": "2026-07-31",
+  "version": "1.0.0-beta.3.83",
+  "tag": "v1.0.0-beta.3.83",
+  "gitSha": "5202cd04cf48d4214086cb0747bd9aa032d08e02",
+  "releaseDate": "2026-08-01",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.82",
-    "date": "2026-07-31",
-    "noticeId": "2026-07-31-v1.0.0-beta.3.82",
-    "showPopup": false,
-    "added": [],
-    "improved": [],
-    "fixed": [
-      "collect all scheduled ticket tasks"
+    "version": "1.0.0-beta.3.83",
+    "date": "2026-08-01",
+    "noticeId": "2026-08-01-v1.0.0-beta.3.83",
+    "showPopup": true,
+    "added": [
+      "支持主 Ticket 审核多 PO 采集"
     ],
+    "improved": [],
+    "fixed": [],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.82",
-    "version": "1.0.0-beta.3.82",
-    "releaseDate": "2026-07-31",
-    "showPopup": false,
-    "level": "maintenance",
+    "noticeId": "v1.0.0-beta.3.83",
+    "version": "1.0.0-beta.3.83",
+    "releaseDate": "2026-08-01",
+    "showPopup": true,
+    "level": "feature",
     "title": "本次更新内容",
     "groups": [
       {
-        "title": "修复",
-        "icon": "check-circle",
+        "title": "新增",
+        "icon": "sparkles",
         "items": [
-          "collect all scheduled ticket tasks"
+          "支持主 Ticket 审核多 PO 采集"
         ]
       }
     ]

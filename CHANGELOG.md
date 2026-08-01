@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.83](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.82...v1.0.0-beta.3.83) (2026-08-01)
+
+### Features
+
+* **ticket:** 支持主 Ticket 审核多 PO 采集 ([22447c3](http://172.16.48.208:3001/luenthai-ai/TOS/commit/22447c39b42787fc19db62ec5fa3283e20e9358c))
+
 ## [1.0.0-beta.3.82](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.81...v1.0.0-beta.3.82) (2026-07-31)
 
 ### Bug Fixes
