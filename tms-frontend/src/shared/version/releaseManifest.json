@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.84",
-  "tag": "v1.0.0-beta.3.84",
-  "gitSha": "ac3adaf1ae14dde5a78fb000023c6384dc330293",
+  "version": "1.0.0-beta.3.85",
+  "tag": "v1.0.0-beta.3.85",
+  "gitSha": "4cb6d5375c600727637b0715857084c18c2dfb4c",
   "releaseDate": "2026-08-01",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.84",
+    "version": "1.0.0-beta.3.85",
     "date": "2026-08-01",
-    "noticeId": "2026-08-01-v1.0.0-beta.3.84",
+    "noticeId": "2026-08-01-v1.0.0-beta.3.85",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "B 类改用 OData 多 PO 采集"
+      "B 类复用公共多 PO OData"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.84",
-    "version": "1.0.0-beta.3.84",
+    "noticeId": "v1.0.0-beta.3.85",
+    "version": "1.0.0-beta.3.85",
     "releaseDate": "2026-08-01",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "B 类改用 OData 多 PO 采集"
+          "B 类复用公共多 PO OData"
         ]
       }
     ]

@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.85](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.84...v1.0.0-beta.3.85) (2026-08-01)
+
+### Bug Fixes
+
+* **ticket:** B 类复用公共多 PO OData ([4cb6d53](http://172.16.48.208:3001/luenthai-ai/TOS/commit/4cb6d5375c600727637b0715857084c18c2dfb4c))
+
 ## [1.0.0-beta.3.84](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.83...v1.0.0-beta.3.84) (2026-08-01)
 
 ### Bug Fixes
