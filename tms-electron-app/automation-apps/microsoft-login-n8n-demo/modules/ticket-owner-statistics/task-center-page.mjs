@@ -306,7 +306,7 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
         excelLookup: excelLookups?.summary || null,
         finalTaskCenterUrl: page.url(),
         message: withIgnoredTaskMessage(detailRows.length > 0
-          ? `已统一采集 A/C/D/F/G/H 六类工单并生成 ${combinedRows.length} 条 Ticket ownership 记录。`
+          ? `已统一采集 A/B/C/D/F/G/H 七类工单并生成 ${combinedRows.length} 条 Ticket ownership 记录。`
           : `已通过 Task Center + OData 请求生成 ${combinedRows.length} 条 Ticket ownership 记录。`, candidateCoverage),
       };
     }
@@ -2211,10 +2211,11 @@ async function findTicketBusinessFrame(page) {
         || document.getElementById("__component0---ObjectPage")
         || document.querySelector("[id$='---ObjectPage']")
       ) && /Provide Feedback|Proceed with Request|PO Information|Working No#|BTP Ticket Number/i.test(bodyText);
+      const requestAreaTaskType = textOf(document.getElementById("__title0-inner"));
       const hasReviewTicketPoDetails = Boolean(
         document.querySelector("[id*='smartTable.PODetails'], [id*='section.PODetails']")
-      ) && /Review (Main|Sub)-Ticket Resolution|PO Details|PO \/ Contract No#/i.test(bodyText);
-      const requestAreaTaskType = textOf(document.getElementById("__title0-inner"));
+        || document.querySelector("[data-sap-ui-colid*='smartTable.PODetails-POContractNumber']")
+      ) && /Review (Main|Sub)-Ticket Resolution/i.test(`${requestAreaTaskType} ${bodyText}`);
       const requestAreaHeader = document.getElementById("__xmlview3--header-innerTitle")
         || document.querySelector("[id$='--header-innerTitle']");
       const requestArea = document.getElementById("__xmlview3--smartfield.requestArea-text")
@@ -2321,10 +2322,19 @@ function isStructuredTicketFieldsReady(structured, task) {
     );
   }
 
-  if (
-    taskType.includes("review main ticket resolution") ||
-    taskType.includes("review sub-ticket resolution")
-  ) {
+  if (taskType.includes("review main ticket resolution")) {
+    const poItems = Array.isArray(fields.poItems)
+      ? fields.poItems.filter((item) => normalizeText(item?.poNumber))
+      : [];
+    return Boolean(
+      normalizeText(fields.caseNumber) &&
+      normalizeText(fields.request) &&
+      poItems.length > 0 &&
+      poItems.every((item) => normalizeText(item?.workingNumber))
+    );
+  }
+
+  if (taskType.includes("review sub-ticket resolution")) {
     return Boolean(
       normalizeText(fields.caseNumber) &&
       normalizeText(fields.request) &&
@@ -2423,7 +2433,7 @@ export async function extractTicketFieldsFromBusinessFrame(target, task) {
       return cleanValue(match?.[1] || "");
     };
     const poRegex = /\b(?:0\d{8,11}|[1-9]\d{8,11})\b/;
-    const workingRegex = /\bRC[A-Z0-9]{6,}\b/i;
+    const workingRegex = /\b(?:RC|AF)[A-Z0-9]{6,}\b/i;
     const firstPo = (value) => normalize(value).match(poRegex)?.[0] || "";
     const firstWorking = (value) => normalize(value).match(workingRegex)?.[0] || "";
     const readDomTextById = (id) => textOf(document.getElementById(id));
@@ -2480,6 +2490,14 @@ export async function extractTicketFieldsFromBusinessFrame(target, task) {
       "RequestArea",
     ]) || readDomTextById("__xmlview3--smartfield.requestArea-text")
       || firstTextByIdSuffix(document, "--smartfield.requestArea-text");
+    const reviewRequest = readControlValue("__xmlview3--smartfield.RequestCategory_ID", [
+      "RequestCategory_ID",
+      "requestCategory",
+      "requestCategoryLabel",
+    ]) || readDomTextById("__xmlview3--smartfield.RequestCategory_ID-text")
+      || firstTextByIdSuffix(document, "--smartfield.RequestCategory_ID-text");
+    const normalizedReviewTaskType = /^(Review Main Ticket Resolution|Review Sub-Ticket Resolution)$/i
+      .exec(requestAreaTaskType)?.[1] || "";
     const requestAreaPoItems = [...new Set([
       readDomTextById("__field0-__clone41-text"),
       ...[...document.querySelectorAll(
@@ -2576,14 +2594,17 @@ export async function extractTicketFieldsFromBusinessFrame(target, task) {
     let factoryCode = "";
     const poItems = [];
 
-    if (poDetails) {
-      const headers = [...poDetails.querySelectorAll("th, td[role='columnheader'], [role='columnheader']")]
+    const poRowRoot = poDetails || (normalizedReviewTaskType ? document : null);
+    if (poRowRoot) {
+      const headers = poDetails
+        ? [...poDetails.querySelectorAll("th, td[role='columnheader'], [role='columnheader']")]
         .map((header) => textOf(header))
-        .filter(Boolean);
+        .filter(Boolean)
+        : [];
       const poIndex = headers.findIndex((header) => /PO\s*\/\s*Contract\s*No#?|PO\s*(?:No|Number)#?/i.test(header));
       const workingIndex = headers.findIndex((header) => /Working\s*(?:No|Number)#?/i.test(header));
       const factoryIndex = headers.findIndex((header) => /Factory/i.test(header));
-      const rows = [...poDetails.querySelectorAll("tr[role='row'], tr.sapUiTableRow, tr.sapMListTblRow, [role='row']")];
+      const rows = [...poRowRoot.querySelectorAll("tr[role='row'], tr.sapUiTableRow, tr.sapMListTblRow, [role='row']")];
 
       for (const row of rows) {
         const rowText = textOf(row);
@@ -2591,29 +2612,50 @@ export async function extractTicketFieldsFromBusinessFrame(target, task) {
           continue;
         }
 
+        const semanticPoCell = row.querySelector?.(
+          "[data-sap-ui-colid*='smartTable.PODetails-POContractNumber'], [data-sap-ui-colid$='-POContractNumber']"
+        );
+        const semanticWorkingCell = row.querySelector?.(
+          "[data-sap-ui-colid*='smartTable.PODetails-POsWithItemAttributes_workingNumber'], [data-sap-ui-colid$='-workingNumber']"
+        );
+        const semanticFactoryCell = row.querySelector?.(
+          "[data-sap-ui-colid*='factory'], [data-sap-ui-colid*='Factory']"
+        );
+        if (!poDetails && !semanticPoCell) {
+          continue;
+        }
+
         const cells = [...row.querySelectorAll("td, [role='gridcell'], .sapMListTblCell")]
           .map((cell) => textOf(cell));
-        const rowPoNumber = (poIndex >= 0 && cells[poIndex])
-          ? firstPo(cells[poIndex])
+        const rowPoNumber = semanticPoCell
+          ? firstPo(textOf(semanticPoCell))
+          : (poIndex >= 0 && cells[poIndex])
+            ? firstPo(cells[poIndex])
           : (firstPo(cells.join(" ")) || firstPo(rowText));
         poNumber = poNumber || rowPoNumber;
-        let rowWorkingNumber = "";
-        if (workingIndex >= 0 && cells[workingIndex]) {
-          rowWorkingNumber = firstWorking(cells[workingIndex]);
+        let rowWorkingNumber = semanticWorkingCell ? cleanValue(textOf(semanticWorkingCell)) : "";
+        if (!rowWorkingNumber && workingIndex >= 0 && cells[workingIndex]) {
+          rowWorkingNumber = cleanValue(cells[workingIndex]);
         }
         rowWorkingNumber = rowWorkingNumber || firstWorking(rowText);
         workingNumber = workingNumber || rowWorkingNumber;
-        let rowFactoryCode = "";
-        if (factoryIndex >= 0 && cells[factoryIndex]) {
+        let rowFactoryCode = semanticFactoryCell ? cleanValue(textOf(semanticFactoryCell)) : "";
+        if (!rowFactoryCode && factoryIndex >= 0 && cells[factoryIndex]) {
           rowFactoryCode = cleanValue(cells[factoryIndex]);
         }
         factoryCode = factoryCode || rowFactoryCode;
         if (rowPoNumber) {
-          poItems.push({
-            poNumber: rowPoNumber,
-            workingNumber: rowWorkingNumber,
-            factoryCode: rowFactoryCode,
-          });
+          const existing = poItems.find((item) => item.poNumber === rowPoNumber);
+          if (existing) {
+            existing.workingNumber = existing.workingNumber || rowWorkingNumber;
+            existing.factoryCode = existing.factoryCode || rowFactoryCode;
+          } else {
+            poItems.push({
+              poNumber: rowPoNumber,
+              workingNumber: rowWorkingNumber,
+              factoryCode: rowFactoryCode,
+            });
+          }
         }
       }
 
@@ -2621,7 +2663,8 @@ export async function extractTicketFieldsFromBusinessFrame(target, task) {
       workingNumber = workingNumber || firstWorking(poDetailsText);
     }
 
-    const taskType = rootText.match(/\bReview Main Ticket Resolution\b/i)?.[0]
+    const taskType = normalizedReviewTaskType
+      || rootText.match(/\bReview Main Ticket Resolution\b/i)?.[0]
       || rootText.match(/\bReview Sub-Ticket Resolution\b/i)?.[0]
       || "";
     const requestLabels = [
@@ -2636,11 +2679,17 @@ export async function extractTicketFieldsFromBusinessFrame(target, task) {
     ];
 
     return {
-      kind: "review-ticket-po-details",
+      kind: normalize(taskType).toLowerCase() === "review main ticket resolution"
+        ? "review-main-ticket-po-details"
+        : "review-ticket-po-details",
       fields: {
-        caseNumber: rootText.match(/\bCase Number:?\s*([A-Z0-9-]+)/i)?.[1] || "",
+        caseNumber: requestAreaHeaderText.match(/\bCase Number\s*:\s*([A-Z0-9-]+)/i)?.[1]
+          || requestAreaHeaderText.match(/\b(?:GTS\d{4,}(?:-\d+)?|\d{7,9})\b/i)?.[0]
+          || rootText.match(/\bCase Number:?\s*([A-Z0-9-]+)/i)?.[1]
+          || "",
         taskType,
-        request: extractAfterLabel(rootText, "Request Area", requestLabels)
+        request: reviewRequest
+          || extractAfterLabel(rootText, "Request Area", requestLabels)
           || extractAfterLabel(rootText, "Request Category", requestLabels),
         poNumber,
         poItems,

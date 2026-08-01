@@ -95,7 +95,7 @@ const KNOWN_REQUESTS = [
 ];
 
 const PO_NUMBER_REGEX = /\b(?:0\d{8,11}|[1-9]\d{8,11})\b/g;
-const WORKING_NUMBER_REGEX = /\bRC[A-Z0-9]{6,}\b/gi;
+const WORKING_NUMBER_REGEX = /\b(?:RC|AF)[A-Z0-9]{6,}\b/gi;
 const CASE_NUMBER_REGEX = /\b(?:GTS\d{4,}(?:-\d+)?|\d{7,9})\b/i;
 
 export function normalizeText(value) {

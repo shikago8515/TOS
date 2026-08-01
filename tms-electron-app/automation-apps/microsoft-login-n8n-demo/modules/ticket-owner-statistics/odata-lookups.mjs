@@ -1358,9 +1358,9 @@ export function isSelectedTicketOwnerTaskTypeOption(value) {
 }
 
 export function requiresTicketOwnerDetailPage(taskOrType) {
-  // A/C/D/F/G/H are all collected through the Task Center request/OData queue.
-  // Keep this exported guard explicit so no supported type is routed to a child page.
-  return false;
+  // B exposes its PO-to-Working-Number relationship on the Review Main detail table.
+  // Keep every other established type on its existing request/OData route.
+  return taskTypeSearchText(taskOrType).includes("review main ticket resolution");
 }
 
 export function planTicketOwnerTaskLookups(tasks, options = {}) {
@@ -1371,8 +1371,8 @@ export function planTicketOwnerTaskLookups(tasks, options = {}) {
   );
   const allCandidateTasks = sourceTasks.filter((task) => isSupportedTicketOwnerTaskType(task));
   const candidateTasks = allCandidateTasks.slice(0, maxTaskLookupCount);
-  const detailTasks = [];
-  const requestTasks = [...candidateTasks];
+  const detailTasks = candidateTasks.filter((task) => requiresTicketOwnerDetailPage(task));
+  const requestTasks = candidateTasks.filter((task) => !requiresTicketOwnerDetailPage(task));
   const unsupportedTasks = sourceTasks.filter((task) => !isSupportedTicketOwnerTaskType(task));
 
   return {

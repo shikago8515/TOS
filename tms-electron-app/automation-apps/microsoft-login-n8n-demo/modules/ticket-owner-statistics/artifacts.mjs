@@ -8,7 +8,7 @@ const SUMMARY_WORKSHEET_NAME = "执行汇总";
 const WORKBOOK_FILE_NAME = "Ticket ownership.xlsx";
 const TASK_TYPE_IMPLEMENTATION_STATUS = Object.freeze([
   { taskType: "Provide Feedback", status: "已做" },
-  { taskType: "Review Main Ticket Resolution", status: "未做" },
+  { taskType: "Review Main Ticket Resolution", status: "已做" },
   { taskType: "Review Sub-Ticket Resolution", status: "已做" },
   { taskType: "Handle Request", status: "已做" },
   { taskType: "Provide Final Cost", status: "未做" },

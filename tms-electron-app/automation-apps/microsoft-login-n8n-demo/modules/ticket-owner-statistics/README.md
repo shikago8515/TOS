@@ -24,16 +24,16 @@ Workflow:
 1. Open Google Chrome and log in to Microsoft / SAP BTP.
 2. Open Task Center, record its request traffic, and accumulate every virtual-scroll page row until the filtered list is complete.
 3. In Task Type, select only the explicitly designed types, including `Provide Information`, then click `Go`. Future unknown Task Types are left unchecked.
-4. Merge request tasks with the accumulated Task Center rows by task ID / Case Number. Page-row Task Type values repair missing task-definition mappings, so every supported A/C/D/F/G/H item enters the same request/OData queue. Future unknown types are counted and reported as ignored; they are not crawled and never block export.
+4. Merge request tasks with the accumulated Task Center rows by task ID / Case Number. Page-row Task Type values repair missing task-definition mappings. B opens its Review Main detail page, while A/C/D/F/G/H continue through the established request/OData queue. Future unknown types are counted and reported as ignored; they are not crawled and never block export.
 5. Resolve fields with the A/B/C/D/F/G/H rules:
    - A: `Provide Feedback`.
-   - B: `Review Main Ticket Resolution`; leave detail-only fields blank until a live B page is available.
+   - B: `Review Main Ticket Resolution`; open the detail page, read Task Type, Request, and Case Number from their SAPUI5 controls, then pair each `POContractNumber` cell with the `workingNumber` cell from the same table row. Emit one output row per unique PO. Factory remains available for OData or optional workbook enrichment when the page does not expose it.
    - C: `Review Sub-Ticket Resolution`; use optional lookup workbooks when provided.
    - D: `Handle Request`; strip the `Case Number:` label, map `Request Area` to `Request`, and collect every actual PO from request/OData data or the PO table. It stays on the request/OData path.
    - F: `Proceed with Request`; read Request, Case Number, PO Number, Factory, and Working Number from intercepted Task Center request attributes and OData, without opening a child page.
    - G: `Update System and Proceed with Request`; read Request, Case Number, PO Number, Factory, and Working Number from the same intercepted Task Center request attributes and OData batch, without opening a child page.
    - H: `Provide Information`; strip the `Case Number:` label, map `Request Area` to `Request`, collect every PO table value, and use the same Task Center request/OData batch without opening a child page. Factory and Working Number may remain blank when no lookup data exists.
-6. Merge and deduplicate A/C/D/F/G/H rows, then generate and download one `Ticket ownership.xlsx`.
+6. Merge and deduplicate A/B/C/D/F/G/H rows, then generate and download one `Ticket ownership.xlsx`.
 7. Add a compact `执行汇总` worksheet with the filtered system count, exported count, not-exported count, the Task Types selected in this run, and the designed type implementation status.
 
 Multi-PO output invariant:
