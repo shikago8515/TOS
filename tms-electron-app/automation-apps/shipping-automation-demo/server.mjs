@@ -12228,11 +12228,12 @@ async function injectAutomationBadge(target, payload) {
         "font-family:Segoe UI,Microsoft YaHei,Arial,sans-serif",
         "font-size:13px",
         "line-height:1.35",
-        "pointer-events:none",
+        "pointer-events:auto",
       ].join(";");
 
       const titleNode = document.createElement("div");
-      titleNode.style.cssText = "display:flex;align-items:center;gap:8px;font-size:14px;font-weight:800;margin-bottom:5px;";
+      titleNode.setAttribute("data-tos-badge-drag-handle", "true");
+      titleNode.style.cssText = "display:flex;align-items:center;gap:8px;font-size:14px;font-weight:800;margin-bottom:5px;cursor:move;user-select:none;";
 
       const dot = document.createElement("span");
       dot.setAttribute("data-tos-badge-dot", "true");
@@ -12277,7 +12278,44 @@ async function injectAutomationBadge(target, payload) {
       document.documentElement.appendChild(root);
     }
 
-    root.style.pointerEvents = "none";
+    root.style.pointerEvents = "auto";
+    const dragHandle = root.querySelector("[data-tos-badge-drag-handle]");
+    if (dragHandle && root.getAttribute("data-tos-badge-drag-bound") !== "true") {
+      root.setAttribute("data-tos-badge-drag-bound", "true");
+      dragHandle.addEventListener("pointerdown", (event) => {
+        if (event.button !== 0) return;
+        const rect = root.getBoundingClientRect();
+        const startX = event.clientX;
+        const startY = event.clientY;
+        const startLeft = rect.left;
+        const startTop = rect.top;
+        root.style.right = "auto";
+        root.style.bottom = "auto";
+        root.style.left = `${startLeft}px`;
+        root.style.top = `${startTop}px`;
+
+        const move = (moveEvent) => {
+          const maxLeft = Math.max(8, window.innerWidth - root.offsetWidth - 8);
+          const maxTop = Math.max(8, window.innerHeight - root.offsetHeight - 8);
+          const nextLeft = Math.min(Math.max(8, startLeft + moveEvent.clientX - startX), maxLeft);
+          const nextTop = Math.min(Math.max(8, startTop + moveEvent.clientY - startY), maxTop);
+          root.style.left = `${nextLeft}px`;
+          root.style.top = `${nextTop}px`;
+        };
+
+        const stop = () => {
+          document.removeEventListener("pointermove", move, true);
+          document.removeEventListener("pointerup", stop, true);
+          document.removeEventListener("pointercancel", stop, true);
+        };
+
+        document.addEventListener("pointermove", move, true);
+        document.addEventListener("pointerup", stop, true);
+        document.addEventListener("pointercancel", stop, true);
+        dragHandle.setPointerCapture?.(event.pointerId);
+        event.preventDefault();
+      });
+    }
 
     const phase = asText(details?.phase);
     const failed = phase === "failed" || phase === "error";

@@ -147,6 +147,25 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(patched, /function n8nNormalizeDirectTaskSummary/);
   assert.match(
     patched,
+    /Math\.min\(300000, normalizeBrowserPageTimeoutMs\(timeoutMs\)\)/,
+    "slow Beijing pages may wait up to five minutes"
+  );
+  assert.doesNotMatch(
+    patched,
+    /Math\.min\((?:20000|45000), normalizeBrowserPageTimeoutMs\(timeoutMs\)\)/
+  );
+  assert.match(
+    patched,
+    /const maxPages = Math\.max\(1, Math\.ceil\(maxTaskCount \/ N8N_DIRECT_TASK_PAGE_SIZE\)\)/,
+    "direct Task Center pagination must continue until the API returns its final page"
+  );
+  assert.doesNotMatch(
+    patched,
+    /Math\.min\(50, Math\.ceil\(maxTaskCount \/ N8N_DIRECT_TASK_PAGE_SIZE\)\)/,
+    "the n8n adapter must not impose a fixed page cap"
+  );
+  assert.match(
+    patched,
     /const poNumbers = n8nCollectPurchaseOrderNumbers\(named, layout\.poValues\)/,
     "every supported type must bind explicit named PO values from its own Task Center task"
   );

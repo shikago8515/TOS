@@ -1,27 +1,26 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.79",
-  "tag": "v1.0.0-beta.3.79",
-  "gitSha": "b551cea247c399813c6df1f0349fbaa611e6f2d4",
-  "releaseDate": "2026-07-29",
+  "version": "1.0.0-beta.3.82",
+  "tag": "v1.0.0-beta.3.82",
+  "gitSha": "e8a7a9448c661223d3cb8d6b7592329da5fc2dea",
+  "releaseDate": "2026-07-31",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.79",
-    "date": "2026-07-29",
-    "noticeId": "2026-07-29-v1.0.0-beta.3.79",
+    "version": "1.0.0-beta.3.82",
+    "date": "2026-07-31",
+    "noticeId": "2026-07-31-v1.0.0-beta.3.82",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "收紧定时采集容器文件权限",
-      "隔离定时采集浏览器进程环境"
+      "collect all scheduled ticket tasks"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.79",
-    "version": "1.0.0-beta.3.79",
-    "releaseDate": "2026-07-29",
+    "noticeId": "v1.0.0-beta.3.82",
+    "version": "1.0.0-beta.3.82",
+    "releaseDate": "2026-07-31",
     "showPopup": false,
     "level": "maintenance",
     "title": "本次更新内容",
@@ -30,8 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "收紧定时采集容器文件权限",
-          "隔离定时采集浏览器进程环境"
+          "collect all scheduled ticket tasks"
         ]
       }
     ]

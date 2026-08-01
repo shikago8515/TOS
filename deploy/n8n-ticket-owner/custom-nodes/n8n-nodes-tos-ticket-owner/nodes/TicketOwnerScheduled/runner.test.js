@@ -7,7 +7,12 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 
-const { _fetchWithTimeout, runScheduledTicketJob } = require("./runner");
+const {
+  _fetchWithTimeout,
+  _isTransientBrowserResult,
+  _normalizeTicketLimitForExecutor,
+  runScheduledTicketJob,
+} = require("./runner");
 
 
 test("long executor request uses the explicit timeout instead of fetch header limits", async () => {
@@ -53,6 +58,30 @@ test("long executor request still honors its configured timeout", async () => {
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test("retries only transient browser and network failures", () => {
+  assert.equal(_isTransientBrowserResult({
+    ok: false,
+    finalUrl: "chrome-error://chromewebdata/",
+    pageTextSnippet: "This site can’t be reached ERR_TIMED_OUT",
+  }), true);
+  assert.equal(_isTransientBrowserResult({
+    ok: false,
+    message: "Timed out after 20000ms.",
+  }), true);
+  assert.equal(_isTransientBrowserResult({
+    ok: false,
+    message: "request-first OData lookup missing: Request, PO Number",
+  }), false);
+  assert.equal(_isTransientBrowserResult({ ok: true }), false);
+});
+
+
+test("zero ticket limit means all Task Center tasks without a configured cap", () => {
+  assert.equal(_normalizeTicketLimitForExecutor(0), Number.MAX_SAFE_INTEGER);
+  assert.equal(_normalizeTicketLimitForExecutor(undefined), Number.MAX_SAFE_INTEGER);
+  assert.equal(_normalizeTicketLimitForExecutor(250), 250);
 });
 
 

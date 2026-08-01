@@ -121,7 +121,7 @@ class JasonResultSetExcelModule:
     HEADER_SCAN_ROWS = 80
     BULK_ORDER_TYPES = frozenset({"ZGPS", "ZREG"})
     SAMPLE_ORDER_TYPES = frozenset({"ZSAM", "ZSAN", "ZSAP", "ZSAS"})
-    BULK_GPS_CUSTOMER_NUMBERS = frozenset({"825066", "825057", "825254"})
+    BULK_GPS_CUSTOMER_NUMBERS = frozenset({"825066", "825057", "825254", "825054", "825056"})
     SAMPLE_GPS_CUSTOMER_NUMBERS = frozenset({"825059"})
     GPS_CUSTOMER_NUMBERS_BY_ORDER_TYPE = {
         "ZGPS": BULK_GPS_CUSTOMER_NUMBERS,
@@ -145,6 +145,7 @@ class JasonResultSetExcelModule:
         **{order_type: "BULK" for order_type in BULK_ORDER_TYPES},
         **{order_type: "SAMPLE" for order_type in SAMPLE_ORDER_TYPES},
     }
+    OUTPUT_FONT_COLOR = "FF000000"
     FACTORY_DISPLAY_NAME_BY_CODE = {
         "1L8006": "SLT",
         "1L8012": "VENT",
@@ -184,6 +185,19 @@ class JasonResultSetExcelModule:
         "Sum of Ordered Quantity",
         "Desc.",
     )
+    SHEET1_COLUMN_WIDTHS = {
+        "A": 14,
+        "B": 14,
+        "C": 14,
+        "D": 16,
+        "E": 14,
+        "F": 12,
+        "G": 12,
+        "H": 12,
+        "I": 14,
+        "J": 16,
+        "K": 10,
+    }
 
     def __init__(self, template_path: str | Path | None = None) -> None:
         self.template_path = Path(template_path) if template_path is not None else self._default_template_path()
@@ -520,7 +534,7 @@ class JasonResultSetExcelModule:
                 continue
 
             lookup = row_lookup.get((group.working_number, group.article_number)) or article_lookup.get(group.article_number)
-            output_podd_date = self._resolve_output_podd_date(group, lookup)
+            output_podd_date = self._resolve_output_podd_date(group)
             if not self._is_in_date_filter(output_podd_date, date_filter):
                 continue
             if lookup is None:
@@ -562,14 +576,9 @@ class JasonResultSetExcelModule:
         return target_rows, warnings, counts
 
     @staticmethod
-    def _resolve_output_podd_date(
-        group: ResultSetGroup,
-        lookup: TemplateLookupRow | None,
-    ) -> Any:
-        # Sample 订单以本次 Result Set 的 PODD 为准；Bulk 继续沿用目标模板中的历史日期。
-        if group.order_type_name == "SAMPLE":
-            return group.podd
-        return lookup.bulk_handover_date if lookup and lookup.bulk_handover_date else group.podd
+    def _resolve_output_podd_date(group: ResultSetGroup) -> Any:
+        # 业务手动透视表按本次 Result Set 的 PODD 选单，Bulk/Sample 输出也保持同一日期口径。
+        return group.podd
 
     def _resolve_factory_display_name(self, factory_code: str, factory_lookup: dict[str, str]) -> str:
         return self.FACTORY_DISPLAY_NAME_BY_CODE.get(factory_code) or factory_lookup.get(factory_code, "")
@@ -598,6 +607,7 @@ class JasonResultSetExcelModule:
         for row_offset, target_row in enumerate(target_rows, start=3):
             self._apply_row_style(target_sheet, row_offset, style_templates)
             self._clear_non_price_data_row_fill(target_sheet, row_offset)
+            self._apply_row_font_color(target_sheet, row_offset, 1, 23)
             values = [
                 target_row.pack,
                 target_row.season,
@@ -629,6 +639,7 @@ class JasonResultSetExcelModule:
         total_row = 3 + len(target_rows)
         self._apply_row_style(target_sheet, total_row, style_templates)
         self._clear_row_fill(target_sheet, total_row)
+        self._apply_row_font_color(target_sheet, total_row, 1, 23)
         last_data_row = total_row - 1
         if target_rows:
             target_sheet.cell(row=total_row, column=6).value = f"=COUNTA(F3:F{last_data_row})"
@@ -654,13 +665,15 @@ class JasonResultSetExcelModule:
         if "Sheet1" in workbook.sheetnames:
             del workbook["Sheet1"]
         sheet = workbook.create_sheet("Sheet1", 0)
+        self._apply_sheet1_column_widths(sheet)
 
         sheet.cell(row=1, column=1).value = "Order Type"
         sheet.cell(row=1, column=2).value = order_type_label
+        self._apply_row_font_color(sheet, 1, 1, 2)
         for column_index, header in enumerate(self.SHEET1_HEADERS, start=1):
             cell = sheet.cell(row=3, column=column_index)
             cell.value = header
-            cell.font = Font(bold=True)
+            cell.font = Font(bold=True, color=self.OUTPUT_FONT_COLOR)
 
         for row_index, target_row in enumerate(target_rows, start=4):
             values = [
@@ -677,14 +690,16 @@ class JasonResultSetExcelModule:
                 target_row.order_type_name,
             ]
             for column_index, value in enumerate(values, start=1):
-                sheet.cell(row=row_index, column=column_index).value = value
+                cell = sheet.cell(row=row_index, column=column_index)
+                cell.value = value
+                self._apply_cell_font_color(cell)
 
         last_detail_row = 3 + len(target_rows)
         total_row = last_detail_row + 1
         sheet.cell(row=total_row, column=1).value = "Grand Total"
-        sheet.cell(row=total_row, column=1).font = Font(bold=True)
+        sheet.cell(row=total_row, column=1).font = Font(bold=True, color=self.OUTPUT_FONT_COLOR)
         sheet.cell(row=total_row, column=10).value = sum(row.ordered_quantity or 0 for row in target_rows)
-        sheet.cell(row=total_row, column=10).font = Font(bold=True)
+        sheet.cell(row=total_row, column=10).font = Font(bold=True, color=self.OUTPUT_FONT_COLOR)
 
         sheet.auto_filter.ref = f"A3:K{last_detail_row}"
         for row_index in range(4, total_row):
@@ -693,6 +708,25 @@ class JasonResultSetExcelModule:
             sheet.cell(row=row_index, column=9).number_format = "#,##0.00"
             sheet.cell(row=row_index, column=10).number_format = "#,##0"
         sheet.cell(row=total_row, column=10).number_format = "#,##0"
+
+    def _apply_sheet1_column_widths(self, sheet: openpyxl.worksheet.worksheet.Worksheet) -> None:
+        for column_letter, width in self.SHEET1_COLUMN_WIDTHS.items():
+            sheet.column_dimensions[column_letter].width = width
+
+    def _apply_row_font_color(
+        self,
+        sheet: openpyxl.worksheet.worksheet.Worksheet,
+        row_index: int,
+        start_column: int,
+        end_column: int,
+    ) -> None:
+        for column_index in range(start_column, end_column + 1):
+            self._apply_cell_font_color(sheet.cell(row=row_index, column=column_index))
+
+    def _apply_cell_font_color(self, cell: openpyxl.cell.cell.Cell) -> None:
+        font = copy(cell.font)
+        font.color = self.OUTPUT_FONT_COLOR
+        cell.font = font
 
     def _ensure_target_header_merges(
         self,

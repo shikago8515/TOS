@@ -355,7 +355,7 @@ export function patchTaskCenterSource(input) {
       "    ? options.definitionRecords",
       "    : [])",
       "    .filter((item) => !String(item?.url || \"\").includes(N8N_DIRECT_TASKS_PATH));",
-      "  const maxPages = Math.max(1, Math.min(50, Math.ceil(maxTaskCount / N8N_DIRECT_TASK_PAGE_SIZE)));",
+      "  const maxPages = Math.max(1, Math.ceil(maxTaskCount / N8N_DIRECT_TASK_PAGE_SIZE));",
       "  const rawTasks = [];",
       "  let firstResponseUrl = \"\";",
       "",
@@ -1149,6 +1149,24 @@ export function patchTaskCenterSource(input) {
     throw new Error("n8n Task Center patch: canonical task field routing point was not found.");
   }
   source = source.replace(taskSummaryHelpersPattern, canonicalTaskSummaryHelpers);
+
+  source = source
+    .split(
+      "Math.max(1, Math.min(50, Math.ceil(maxTaskCount / N8N_DIRECT_TASK_PAGE_SIZE)))"
+    )
+    .join(
+      "Math.max(1, Math.ceil(maxTaskCount / N8N_DIRECT_TASK_PAGE_SIZE))"
+    )
+    .split("Math.min(20000, normalizeBrowserPageTimeoutMs(timeoutMs))")
+    .join("Math.min(300000, normalizeBrowserPageTimeoutMs(timeoutMs))")
+    .split("Math.min(45000, normalizeBrowserPageTimeoutMs(timeoutMs))")
+    .join("Math.min(300000, normalizeBrowserPageTimeoutMs(timeoutMs))")
+    .split("Math.min(10000, normalizeBrowserPageTimeoutMs(timeoutMs))")
+    .join("Math.min(300000, normalizeBrowserPageTimeoutMs(timeoutMs))")
+    .split("async function n8nWaitForTaskDefinitionRecords(requestRecorder, timeoutMs = 10000)")
+    .join("async function n8nWaitForTaskDefinitionRecords(requestRecorder, timeoutMs = 300000)")
+    .split("Math.min(10000, Number(timeoutMs) || 0)")
+    .join("Math.min(300000, Number(timeoutMs) || 0)");
 
   return source;
 }
