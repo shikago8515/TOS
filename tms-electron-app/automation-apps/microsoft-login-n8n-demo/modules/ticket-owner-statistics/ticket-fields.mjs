@@ -19,7 +19,7 @@ export const TASK_TYPE_BRANCHES = {
   reviewMain: {
     id: "B",
     title: "Review Main Ticket Resolution",
-    description: "Review Main Ticket Resolution: collect PO and existing Working Number from the opened ticket page.",
+    description: "Review Main Ticket Resolution: collect every PO from the authenticated request/OData collection and resolve its Working Number independently.",
   },
   releaseLookup: {
     id: "C",

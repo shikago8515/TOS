@@ -24,10 +24,10 @@ Workflow:
 1. Open Google Chrome and log in to Microsoft / SAP BTP.
 2. Open Task Center, record its request traffic, and accumulate every virtual-scroll page row until the filtered list is complete.
 3. In Task Type, select only the explicitly designed types, including `Provide Information`, then click `Go`. Future unknown Task Types are left unchecked.
-4. Merge request tasks with the accumulated Task Center rows by task ID / Case Number. Page-row Task Type values repair missing task-definition mappings. B opens its Review Main detail page, while A/C/D/F/G/H continue through the established request/OData queue. Future unknown types are counted and reported as ignored; they are not crawled and never block export.
+4. Merge request tasks with the accumulated Task Center rows by task ID / Case Number. Page-row Task Type values repair missing task-definition mappings. A/B/C/D/F/G/H all use the established authenticated request/OData queue. Future unknown types are counted and reported as ignored; they are not crawled and never block export.
 5. Resolve fields with the A/B/C/D/F/G/H rules:
    - A: `Provide Feedback`.
-   - B: `Review Main Ticket Resolution`; open the detail page, read Task Type, Request, and Case Number from their SAPUI5 controls, then pair each `POContractNumber` cell with the `workingNumber` cell from the same table row. Emit one output row per unique PO. Factory remains available for OData or optional workbook enrichment when the page does not expose it.
+   - B: `Review Main Ticket Resolution`; read Case Number and Request Category from the Task Center request, consume the complete `ProcessRequests_Head/Items` or `MainAndSubProcessRequestItems` collection, then resolve Working Number and Factory independently for every unique PO through the PO OData entities. It does not open a child page during the normal run.
    - C: `Review Sub-Ticket Resolution`; use optional lookup workbooks when provided.
    - D: `Handle Request`; strip the `Case Number:` label, map `Request Area` to `Request`, and collect every actual PO from request/OData data or the PO table. It stays on the request/OData path.
    - F: `Proceed with Request`; read Request, Case Number, PO Number, Factory, and Working Number from intercepted Task Center request attributes and OData, without opening a child page.
@@ -71,7 +71,7 @@ Current live-test finding:
 - A `Provide Feedback` page exposes Case Number, Task Type, Request, PO Number, Factory, and Working Number from SAPUI5 SmartField controls.
 - `Working Number`, `Factory`, and `Merch` are no longer hard-fail fields. If a browser page or optional lookup workbook cannot provide them, they remain blank and the row carries warnings in JSON diagnostics.
 - `Factory Price` matches `Merch` only by normalized `Working Number` / `Working#`; Factory and PO are ignored. Without a Factory Price upload, `Merch` stays blank.
-- The next production step is to capture a live B-page sample and add its exact selectors.
+- The captured live B task exposes Case Number, Request Area, Request Category, and Factory Code in Task Center attributes; its PO collection and per-PO Working Number now use the authenticated OData route.
 
 Output columns:
 

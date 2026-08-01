@@ -1296,6 +1296,9 @@ function pickLookupItemByPo(items, preferredPoNumber) {
 function resolveRequestValue(task) {
   const named = task.namedCustomAttributes || {};
   const taskType = normalizeText(task.taskType).toLowerCase();
+  if (taskType.includes("review main")) {
+    return pickFirstValue(named["Request Category"], named["Request Area"], named["Type Of Process"]);
+  }
   if (taskType.includes("review sub")) {
     return pickFirstValue(named["Request Area"], named["Request Category"], named["Type Of Process"]);
   }
@@ -1357,10 +1360,9 @@ export function isSelectedTicketOwnerTaskTypeOption(value) {
   );
 }
 
-export function requiresTicketOwnerDetailPage(taskOrType) {
-  // B exposes its PO-to-Working-Number relationship on the Review Main detail table.
-  // Keep every other established type on its existing request/OData route.
-  return taskTypeSearchText(taskOrType).includes("review main ticket resolution");
+export function requiresTicketOwnerDetailPage() {
+  // Keep every supported Task Type on the authenticated request/OData queue.
+  return false;
 }
 
 export function planTicketOwnerTaskLookups(tasks, options = {}) {

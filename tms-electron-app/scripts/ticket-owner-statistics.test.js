@@ -469,7 +469,7 @@ test('request-first records preserve every PO found in one ticket payload', asyn
   assert.equal(candidates.every((candidate) => candidate.missingFields.length === 0), true)
 })
 
-test('ticket owner routes B to its detail page and preserves the A C D F G H request batch', async () => {
+test('ticket owner routes every supported type including B through the request OData batch', async () => {
   const {
     isSelectedTicketOwnerTaskTypeOption,
     isSupportedTicketOwnerTaskType,
@@ -503,13 +503,14 @@ test('ticket owner routes B to its detail page and preserves the A C D F G H req
   ])
   assert.deepEqual(plan.requestTasks.map((task) => task.caseNumber), [
     '10713846',
+    'GTS88895',
     'GTS86784-8',
     'GTS86696-3',
     '10710998',
     '10710841',
     '10719999',
   ])
-  assert.deepEqual(plan.detailTasks.map((task) => task.caseNumber), ['GTS88895'])
+  assert.deepEqual(plan.detailTasks.map((task) => task.caseNumber), [])
   assert.deepEqual(plan.unsupportedTasks.map((task) => task.caseNumber), ['GTS00000-1'])
   assert.equal(isSupportedTicketOwnerTaskType('Handle Request'), true)
   assert.equal(isSupportedTicketOwnerTaskType('Proceed with Request'), true)
@@ -526,7 +527,7 @@ test('ticket owner routes B to its detail page and preserves the A C D F G H req
   assert.equal(requiresTicketOwnerDetailPage('Update System and Proceed with Request'), false)
   assert.equal(requiresTicketOwnerDetailPage('Provide Information'), false)
   assert.equal(requiresTicketOwnerDetailPage('Provide Feedback'), false)
-  assert.equal(requiresTicketOwnerDetailPage('Review Main Ticket Resolution'), true)
+  assert.equal(requiresTicketOwnerDetailPage('Review Main Ticket Resolution'), false)
   assert.equal(requiresTicketOwnerDetailPage('Review Sub-Ticket Resolution'), false)
 })
 
@@ -993,7 +994,7 @@ test('Update System and Proceed with Request and Provide Information share the r
   assert.equal(hRow.Factory, '')
 })
 
-test('the shared OData queue expands all POs for request-routed types and defers B to detail', async () => {
+test('the shared OData queue expands all POs for every supported type including B', async () => {
   const { buildTicketOwnerRowsFromTaskCenterTasks } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'odata-lookups.mjs')).href
   )
@@ -1006,7 +1007,7 @@ test('the shared OData queue expands all POs for request-routed types and defers
     'Update System and Proceed with Request',
     'Provide Information',
   ]
-  const requestTaskTypes = taskTypes.filter((taskType) => taskType !== 'Review Main Ticket Resolution')
+  const requestTaskTypes = taskTypes
   const odataItems = [
     { POContractNumber: '0902600165', workingNumber: 'RC2608OW000', factoryCode: '3LP001' },
     { POContractNumber: '0902600170', workingNumber: 'RC2608OW001', factoryCode: '3LP002' },
@@ -1049,7 +1050,12 @@ test('the shared OData queue expands all POs for request-routed types and defers
     namedCustomAttributes: {
       RequestID: `00000000-0000-0000-0000-00000000000${index}`,
       'Type Of Process': 'Bulk - Delivery',
-      'Request Area': 'Bulk - Delivery',
+      'Request Area': taskType === 'Review Main Ticket Resolution'
+        ? 'Sample - PO Adjustments'
+        : 'Bulk - Delivery',
+      'Request Category': taskType === 'Review Main Ticket Resolution'
+        ? 'All other Order Management requests'
+        : '',
       'S4 PO No': '0902600165',
     },
   }))
@@ -1077,7 +1083,7 @@ test('the shared OData queue expands all POs for request-routed types and defers
   )
   assert.deepEqual(
     result.detailTasks.map((task) => task.taskType),
-    ['Review Main Ticket Resolution']
+    []
   )
   for (const task of tasks.filter((task) => requestTaskTypes.includes(task.taskType))) {
     const rows = result.rows.filter((row) => row['Case Number'] === task.caseNumber)
@@ -1087,6 +1093,9 @@ test('the shared OData queue expands all POs for request-routed types and defers
       odataItems.map((item) => item.POContractNumber).sort()
     )
   }
+  const bRows = result.rows.filter((row) => row['Task Type'] === 'Review Main Ticket Resolution')
+  assert.equal(bRows.length, odataItems.length)
+  assert.equal(bRows.every((row) => row.Request === 'All other Order Management requests'), true)
 })
 
 test('B and C review lookups consume the complete MainAndSubProcessRequestItems collection', async () => {
@@ -1176,6 +1185,77 @@ test('B and C review lookups consume the complete MainAndSubProcessRequestItems 
     )
   }
   assert.equal(secondPageRequests, 2)
+})
+
+test('B OData route enriches every PO with its own Working Number and Factory', async () => {
+  const { lookupTicketOwnerFields } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'odata-lookups.mjs')).href
+  )
+  const poItems = [
+    { POContractNumber: '4502136323' },
+    { POContractNumber: '4502136324' },
+    { POContractNumber: '4502136325' },
+  ]
+  const poDetails = new Map([
+    ['4502136323', { workingNumber: 'AF27INSPM401', factoryCode: '1L8012' }],
+    ['4502136324', { workingNumber: 'AF27INSPM402', factoryCode: '1L8012' }],
+    ['4502136325', { workingNumber: 'AF27INSPM403', factoryCode: '1L8012' }],
+  ])
+  let purchaseOrdersExtRequests = 0
+  const page = {
+    evaluate: async (_callback, args) => {
+      const requestPath = String(args?.path || '')
+      if (requestPath.includes('ProcessRequests_Head')) {
+        return {
+          ok: true,
+          status: 200,
+          json: { d: { Items: { results: poItems } } },
+          textSnippet: '',
+        }
+      }
+      if (requestPath.includes('PurchaseOrdersExt')) {
+        purchaseOrdersExtRequests += 1
+        const requestFilter = String(args?.query?.['$filter'] || '')
+        const poNumber = [...poDetails.keys()].find((value) => requestFilter.includes(value))
+        const detail = poDetails.get(poNumber)
+        return {
+          ok: true,
+          status: 200,
+          json: {
+            d: {
+              results: detail ? [{ POContractNumber: poNumber, ...detail }] : [],
+            },
+          },
+          textSnippet: '',
+        }
+      }
+      if (requestPath.includes('PurchaseOrders') || requestPath.includes('PurchaseOrderItems')) {
+        return {
+          ok: false,
+          status: 405,
+          json: { error: { message: 'Method Not Allowed' } },
+          textSnippet: 'Method Not Allowed',
+        }
+      }
+      throw new Error(`unexpected OData path: ${requestPath}`)
+    },
+  }
+
+  const lookup = await lookupTicketOwnerFields(page, {
+    caseNumber: 'GTS88895',
+    taskType: 'Review Main Ticket Resolution',
+    requestId: '11111111-2222-3333-4444-555555555555',
+  })
+
+  assert.deepEqual(
+    lookup.poItems.map((item) => [item.poNumber, item.workingNumber, item.factoryCode]),
+    [
+      ['4502136323', 'AF27INSPM401', '1L8012'],
+      ['4502136324', 'AF27INSPM402', '1L8012'],
+      ['4502136325', 'AF27INSPM403', '1L8012'],
+    ]
+  )
+  assert.equal(purchaseOrdersExtRequests, poItems.length)
 })
 
 test('ticket owner checkpoints preserve sibling PO rows from the same Case', async () => {
