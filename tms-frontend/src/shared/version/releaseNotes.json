@@ -1,13 +1,13 @@
 {
-  "version": "1.0.0-beta.3.82",
-  "date": "2026-07-31",
-  "noticeId": "2026-07-31-v1.0.0-beta.3.82",
-  "showPopup": false,
-  "added": [],
-  "improved": [],
-  "fixed": [
-    "collect all scheduled ticket tasks"
+  "version": "1.0.0-beta.3.83",
+  "date": "2026-08-01",
+  "noticeId": "2026-08-01-v1.0.0-beta.3.83",
+  "showPopup": true,
+  "added": [
+    "支持主 Ticket 审核多 PO 采集"
   ],
+  "improved": [],
+  "fixed": [],
   "modules": [],
   "sections": []
 }
