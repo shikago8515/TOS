@@ -1187,25 +1187,34 @@ test('B and C review lookups consume the complete MainAndSubProcessRequestItems 
   assert.equal(secondPageRequests, 2)
 })
 
-test('B OData route enriches every PO with its own Working Number and Factory', async () => {
+test('B reuses the shared multi-PO OData rows and maps its item-attribute region without fallback scans', async () => {
   const { lookupTicketOwnerFields } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'odata-lookups.mjs')).href
   )
   const poItems = [
-    { POContractNumber: '4502136323' },
-    { POContractNumber: '4502136324' },
-    { POContractNumber: '4502136325' },
+    {
+      POContractNumber: '4502136323',
+      POsWithItemAttributes_workingNumber: 'AF27INSPM401',
+      POsWithItemAttributes_factoryCode: '1L8012',
+    },
+    {
+      POContractNumber: '4502136324',
+      POsWithItemAttributes: {
+        workingNumber: 'AF27INSPM402',
+        factoryCode: '1L8012',
+      },
+    },
+    {
+      POContractNumber: '4502136325',
+      POsWithItemAttributes_workingNumber: 'AF27INSPM403',
+    },
   ]
-  const poDetails = new Map([
-    ['4502136323', { workingNumber: 'AF27INSPM401', factoryCode: '1L8012' }],
-    ['4502136324', { workingNumber: 'AF27INSPM402', factoryCode: '1L8012' }],
-    ['4502136325', { workingNumber: 'AF27INSPM403', factoryCode: '1L8012' }],
-  ])
-  let purchaseOrdersExtRequests = 0
+  let processRequestHeadRequests = 0
   const page = {
     evaluate: async (_callback, args) => {
       const requestPath = String(args?.path || '')
       if (requestPath.includes('ProcessRequests_Head')) {
+        processRequestHeadRequests += 1
         return {
           ok: true,
           status: 200,
@@ -1213,31 +1222,7 @@ test('B OData route enriches every PO with its own Working Number and Factory', 
           textSnippet: '',
         }
       }
-      if (requestPath.includes('PurchaseOrdersExt')) {
-        purchaseOrdersExtRequests += 1
-        const requestFilter = String(args?.query?.['$filter'] || '')
-        const poNumber = [...poDetails.keys()].find((value) => requestFilter.includes(value))
-        const detail = poDetails.get(poNumber)
-        return {
-          ok: true,
-          status: 200,
-          json: {
-            d: {
-              results: detail ? [{ POContractNumber: poNumber, ...detail }] : [],
-            },
-          },
-          textSnippet: '',
-        }
-      }
-      if (requestPath.includes('PurchaseOrders') || requestPath.includes('PurchaseOrderItems')) {
-        return {
-          ok: false,
-          status: 405,
-          json: { error: { message: 'Method Not Allowed' } },
-          textSnippet: 'Method Not Allowed',
-        }
-      }
-      throw new Error(`unexpected OData path: ${requestPath}`)
+      throw new Error(`B should not start a separate PO fallback scan: ${requestPath}`)
     },
   }
 
@@ -1252,10 +1237,10 @@ test('B OData route enriches every PO with its own Working Number and Factory', 
     [
       ['4502136323', 'AF27INSPM401', '1L8012'],
       ['4502136324', 'AF27INSPM402', '1L8012'],
-      ['4502136325', 'AF27INSPM403', '1L8012'],
+      ['4502136325', 'AF27INSPM403', ''],
     ]
   )
-  assert.equal(purchaseOrdersExtRequests, poItems.length)
+  assert.equal(processRequestHeadRequests, 1)
 })
 
 test('ticket owner checkpoints preserve sibling PO rows from the same Case', async () => {

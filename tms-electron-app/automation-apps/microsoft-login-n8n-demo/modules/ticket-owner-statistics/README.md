@@ -27,7 +27,7 @@ Workflow:
 4. Merge request tasks with the accumulated Task Center rows by task ID / Case Number. Page-row Task Type values repair missing task-definition mappings. A/B/C/D/F/G/H all use the established authenticated request/OData queue. Future unknown types are counted and reported as ignored; they are not crawled and never block export.
 5. Resolve fields with the A/B/C/D/F/G/H rules:
    - A: `Provide Feedback`.
-   - B: `Review Main Ticket Resolution`; read Case Number and Request Category from the Task Center request, consume the complete `ProcessRequests_Head/Items` or `MainAndSubProcessRequestItems` collection, then resolve Working Number and Factory independently for every unique PO through the PO OData entities. It does not open a child page during the normal run.
+   - B: `Review Main Ticket Resolution`; use the same authenticated multi-PO OData flow as the completed types. Read Case Number and Request Category from the Task Center request, consume the complete `ProcessRequests_Head/Items` or `MainAndSubProcessRequestItems` collection, and map each row's `POContractNumber` plus `POsWithItemAttributes_workingNumber` (flat or nested). Optional Factory data does not trigger a separate per-PO scan. It does not open a child page during the normal run.
    - C: `Review Sub-Ticket Resolution`; use optional lookup workbooks when provided.
    - D: `Handle Request`; strip the `Case Number:` label, map `Request Area` to `Request`, and collect every actual PO from request/OData data or the PO table. It stays on the request/OData path.
    - F: `Proceed with Request`; read Request, Case Number, PO Number, Factory, and Working Number from intercepted Task Center request attributes and OData, without opening a child page.

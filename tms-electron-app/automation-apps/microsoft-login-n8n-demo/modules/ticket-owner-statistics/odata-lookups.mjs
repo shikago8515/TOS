@@ -527,7 +527,9 @@ async function resolveTicketLookup(page, base, task, cache, options = {}) {
       factoryCode,
     }
   )) {
-    if (item.poNumber && (!item.workingNumber || !item.factoryCode)) {
+    // Factory is optional and can be filled by the shared Excel enrichment.
+    // Only a missing required Working Number should enter the common PO fallback.
+    if (item.poNumber && !item.workingNumber) {
       const poLookup = await lookupWorkingNumberByPo(page, item.poNumber, attempts);
       enrichedPoItems.push({
         ...item,

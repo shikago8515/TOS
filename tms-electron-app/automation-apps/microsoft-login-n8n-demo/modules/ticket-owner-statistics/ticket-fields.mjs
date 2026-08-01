@@ -19,7 +19,7 @@ export const TASK_TYPE_BRANCHES = {
   reviewMain: {
     id: "B",
     title: "Review Main Ticket Resolution",
-    description: "Review Main Ticket Resolution: collect every PO from the authenticated request/OData collection and resolve its Working Number independently.",
+    description: "Review Main Ticket Resolution: reuse the shared authenticated multi-PO OData collection and map its PO item attribute fields.",
   },
   releaseLookup: {
     id: "C",
@@ -363,11 +363,37 @@ export function normalizeTicketPoItems(...sources) {
       source.legacyPONumber,
     ];
     const poNumbers = [...new Set(rawPoValues.flatMap(extractPoNumbers))];
+    const poItemAttributes = source.POsWithItemAttributes && typeof source.POsWithItemAttributes === "object"
+      ? source.POsWithItemAttributes
+      : {};
     for (const poNumber of poNumbers) {
       addItem(poNumber, poNumbers.length === 1 ? {
-        workingNumber: source.workingNumber || source.WorkingNumber,
-        factoryCode: source.factoryCode || source.FactoryCode || source.factory || source.Factory,
-        factory: source.factory || source.Factory || source.factoryCode || source.FactoryCode,
+        workingNumber: source.workingNumber
+          || source.WorkingNumber
+          || source.POsWithItemAttributes_workingNumber
+          || source.POsWithItemAttributesWorkingNumber
+          || poItemAttributes.workingNumber
+          || poItemAttributes.WorkingNumber,
+        factoryCode: source.factoryCode
+          || source.FactoryCode
+          || source.factory
+          || source.Factory
+          || source.POsWithItemAttributes_factoryCode
+          || source.POsWithItemAttributesFactoryCode
+          || poItemAttributes.factoryCode
+          || poItemAttributes.FactoryCode
+          || poItemAttributes.factory
+          || poItemAttributes.Factory,
+        factory: source.factory
+          || source.Factory
+          || source.factoryCode
+          || source.FactoryCode
+          || source.POsWithItemAttributes_factoryCode
+          || source.POsWithItemAttributesFactoryCode
+          || poItemAttributes.factory
+          || poItemAttributes.Factory
+          || poItemAttributes.factoryCode
+          || poItemAttributes.FactoryCode,
         merch: source.merch || source.Merch,
       } : {});
     }
