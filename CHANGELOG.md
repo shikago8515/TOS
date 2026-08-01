@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.86](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.85...v1.0.0-beta.3.86) (2026-08-01)
+
+### Bug Fixes
+
+* **n8n:** archive unlimited ticket results safely ([3cfdd77](http://172.16.48.208:3001/luenthai-ai/TOS/commit/3cfdd7739cab0a173356f8dd31e93a10861daf15))
+
 ## [1.0.0-beta.3.85](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.84...v1.0.0-beta.3.85) (2026-08-01)
 
 ### Bug Fixes

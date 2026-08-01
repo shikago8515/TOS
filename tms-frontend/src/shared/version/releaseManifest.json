@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.85",
-  "tag": "v1.0.0-beta.3.85",
-  "gitSha": "4cb6d5375c600727637b0715857084c18c2dfb4c",
+  "version": "1.0.0-beta.3.86",
+  "tag": "v1.0.0-beta.3.86",
+  "gitSha": "3cfdd7739cab0a173356f8dd31e93a10861daf15",
   "releaseDate": "2026-08-01",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.85",
+    "version": "1.0.0-beta.3.86",
     "date": "2026-08-01",
-    "noticeId": "2026-08-01-v1.0.0-beta.3.85",
+    "noticeId": "2026-08-01-v1.0.0-beta.3.86",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "B 类复用公共多 PO OData"
+      "archive unlimited ticket results safely"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.85",
-    "version": "1.0.0-beta.3.85",
+    "noticeId": "v1.0.0-beta.3.86",
+    "version": "1.0.0-beta.3.86",
     "releaseDate": "2026-08-01",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "B 类复用公共多 PO OData"
+          "archive unlimited ticket results safely"
         ]
       }
     ]
