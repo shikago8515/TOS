@@ -26,6 +26,8 @@ const EXECUTOR_INHERITED_ENV_KEYS = Object.freeze([
 const MAX_TRANSIENT_BROWSER_ATTEMPTS = 3;
 const TRANSIENT_BROWSER_RETRY_DELAY_MS = 2000;
 const UNLIMITED_TICKET_COUNT = Number.MAX_SAFE_INTEGER;
+const DEFAULT_EXECUTION_TIMEOUT_MS = 12 * 60 * 60 * 1000;
+const MAX_EXECUTION_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 
 
 async function runScheduledTicketJob({ jobId, log = () => {} }) {
@@ -154,8 +156,8 @@ function readConfig() {
     port,
     executionTimeoutMs: toBoundedPositiveInteger(
       process.env.TOS_TICKET_EXECUTION_TIMEOUT_MS,
-      3600000,
-      4000000
+      DEFAULT_EXECUTION_TIMEOUT_MS,
+      MAX_EXECUTION_TIMEOUT_MS
     ),
     executorUrl: `http://127.0.0.1:${port}`,
     loginUrl: String(process.env.TOS_TICKET_LOGIN_URL || "").trim(),
@@ -482,5 +484,6 @@ module.exports = {
   _fetchWithTimeout: fetchWithTimeout,
   _isTransientBrowserResult: isTransientBrowserResult,
   _normalizeTicketLimitForExecutor: normalizeTicketLimitForExecutor,
+  _readConfig: readConfig,
   runScheduledTicketJob,
 };

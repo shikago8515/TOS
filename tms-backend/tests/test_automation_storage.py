@@ -36,6 +36,40 @@ from scripts.seed_automation_templates import AUTOMATION_TEMPLATES, read_templat
 
 
 class AutomationStorageTests(unittest.TestCase):
+    def test_ticket_owner_database_result_is_compact_but_keeps_summary(self):
+        result = {
+            "ok": True,
+            "loginSuccess": True,
+            "message": "done",
+            "workflowResult": {
+                "rowCount": 1166,
+                "attemptedTicketCount": 1161,
+                "failedTicketCount": 6,
+                "selectedTaskTypes": ["Provide Feedback", "Handle Request"],
+                "candidateCoverage": {
+                    "complete": True,
+                    "discoveredCount": 1223,
+                    "candidateCount": 1161,
+                    "ignoredTaskCount": 62,
+                },
+                "rows": [{"payload": "x" * 10000} for _ in range(50)],
+                "ticketResults": [{"payload": "y" * 10000} for _ in range(50)],
+            },
+        }
+
+        compact = automation_storage_api.compact_ticket_owner_database_result(result)
+
+        self.assertTrue(compact["resultArchived"])
+        self.assertEqual(compact["resultSummary"]["rowCount"], 1166)
+        self.assertEqual(compact["resultSummary"]["attemptedTicketCount"], 1161)
+        self.assertEqual(compact["resultSummary"]["failedTicketCount"], 6)
+        self.assertEqual(
+            compact["resultSummary"]["candidateCoverage"]["discoveredCount"],
+            1223,
+        )
+        self.assertLess(len(json.dumps(compact)), 5000)
+        self.assertNotIn("workflowResult", compact)
+
     def test_schema_contains_new_tos_business_tables(self):
         schema_text = "\n".join(SCHEMA_DDL)
 

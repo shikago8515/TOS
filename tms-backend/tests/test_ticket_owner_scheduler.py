@@ -474,6 +474,10 @@ class TicketOwnerSchedulerTests(unittest.TestCase):
             )
 
         update_run.assert_called_once()
+        stored_run_result = update_run.call_args.args[3]
+        self.assertTrue(stored_run_result["resultArchived"])
+        self.assertEqual(stored_run_result["resultSummary"]["attemptedTicketCount"], 5)
+        self.assertNotIn("ticketOwnerStatistics", stored_run_result)
         batch_update = update_batch.call_args.args[1]
         self.assertEqual(batch_update["status"], "partial")
         self.assertEqual(batch_update["total_count"], 5)
@@ -482,6 +486,7 @@ class TicketOwnerSchedulerTests(unittest.TestCase):
         self.assertTrue(batch_update["object_prefix"].endswith("/batch-test"))
         self.assertIn("ticket-owner-statistics/", batch_update["object_prefix"])
         self.assertEqual(update_attempt.call_args.args[1]["status"], "partial")
+        self.assertTrue(update_attempt.call_args.args[1]["result"]["resultArchived"])
 
 
 class TicketOwnerSchedulerCompletionTests(unittest.IsolatedAsyncioTestCase):

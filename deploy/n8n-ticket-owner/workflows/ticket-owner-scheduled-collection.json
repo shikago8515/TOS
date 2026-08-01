@@ -75,7 +75,7 @@
     "saveDataErrorExecution": "none",
     "saveDataSuccessExecution": "none",
     "saveManualExecutions": false,
-    "executionTimeout": 4500,
+    "executionTimeout": 46800,
     "timezone": "Asia/Shanghai"
   },
   "versionId": "0e84d6d2-bf22-4b11-8c82-9ea998a1f813",

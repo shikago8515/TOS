@@ -695,10 +695,21 @@ test("workflow timeout leaves room for executor startup, archive, and cleanup", 
     workflow.connections["手动执行入口"].main[0][0].node,
     "领取任务并执行 Playwright"
   );
-  assert.equal(workflow.settings.executionTimeout, 4500);
-  assert.match(runner, /toBoundedPositiveInteger\([\s\S]*?4000000/);
+  assert.equal(workflow.settings.executionTimeout, 46800);
+  assert.match(
+    runner,
+    /DEFAULT_EXECUTION_TIMEOUT_MS = 12 \* 60 \* 60 \* 1000/
+  );
+  assert.match(
+    runner,
+    /MAX_EXECUTION_TIMEOUT_MS = 24 \* 60 \* 60 \* 1000/
+  );
+  assert.match(
+    runner,
+    /toBoundedPositiveInteger\([\s\S]*?DEFAULT_EXECUTION_TIMEOUT_MS[\s\S]*?MAX_EXECUTION_TIMEOUT_MS/
+  );
   assert.ok(
-    workflow.settings.executionTimeout * 1000 >= 4000000 + 300000,
+    workflow.settings.executionTimeout * 1000 >= 43200000 + 300000,
     "workflow budget must exceed the capped browser timeout plus orchestration overhead"
   );
 });
