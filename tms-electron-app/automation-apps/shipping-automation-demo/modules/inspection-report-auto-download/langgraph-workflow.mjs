@@ -21,14 +21,24 @@ export async function runInspectionReportAutoDownloadLangGraphWorkflow(options, 
     const checkpointGroupResults = Array.isArray(error?.inspectionReportCheckpoint?.groupResults)
       ? error.inspectionReportCheckpoint.groupResults
       : [];
+    const checkpointAllGroups = Array.isArray(error?.inspectionReportCheckpoint?.allGroups)
+      ? error.inspectionReportCheckpoint.allGroups
+      : [];
     const failureResult = {
       ok: false,
       status: error?.status,
       checkpointStatus: error?.checkpointStatus,
       message: error instanceof Error ? error.message : String(error || ""),
       groupResults: checkpointGroupResults,
+      totalGroupCount: checkpointAllGroups.length,
       downloadedInspectionReportCount: checkpointGroupResults.filter((item) => item?.ok).length,
       failedInspectionReportCount: checkpointGroupResults.filter((item) => !item?.ok).length,
+      currentPoNumber: error?.currentPoNumber || options?.activeRun?.progress?.currentPoNumber || "",
+      currentReportNumber: error?.currentReportNumber || options?.activeRun?.progress?.currentReportNumber || "",
+      workerIndex: error?.workerIndex,
+      browserRestartCount: error?.browserRestartCount || 0,
+      browserSessionCount: error?.browserSessionCount || 0,
+      recoverableBrowserDisconnect: Boolean(error?.recoverableBrowserDisconnect),
     };
     const terminalStatus = resolveInspectionReportLangGraphStatus(failureResult);
     const langGraph = buildInspectionReportLangGraphSummary({
@@ -115,6 +125,12 @@ function buildInspectionReportLangGraphSummary({
         downloadedInspectionReportCount: result.downloadedInspectionReportCount || 0,
         failedInspectionReportCount: result.failedInspectionReportCount || 0,
         downloadConcurrency,
+        currentPoNumber: result.currentPoNumber || "",
+        currentReportNumber: result.currentReportNumber || "",
+        workerIndex: result.workerIndex,
+        browserRestartCount: result.browserRestartCount || 0,
+        browserSessionCount: result.browserSessionCount || 0,
+        recoverableBrowserDisconnect: Boolean(result.recoverableBrowserDisconnect),
       },
       startedAt,
       finishedAt,

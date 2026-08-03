@@ -354,6 +354,13 @@ export function createInspectionReportAutoDownloadAutomation(deps) {
         status: checkpointStatus,
         resumable: checkpointStatus === "interrupted",
         groupResults: completedGroupResults,
+        progress: activeRun.progress || null,
+        currentPoNumber: error?.currentPoNumber || activeRun.progress?.currentPoNumber || "",
+        currentReportNumber: error?.currentReportNumber || activeRun.progress?.currentReportNumber || "",
+        workerIndex: error?.workerIndex,
+        browserRestartCount: error?.browserRestartCount || activeRun.progress?.browserRestartCount || 0,
+        browserSessionCount: error?.browserSessionCount || activeRun.progress?.browserSessionCount || 0,
+        recoverableBrowserDisconnect: Boolean(error?.recoverableBrowserDisconnect),
         checkpoint: normalizeCheckpointConfig(body, activeRun.runId),
         langGraph: error?.langGraph || activeRun.progress?.langGraph || null,
       };

@@ -30,7 +30,11 @@ test("propagates failed and interrupted terminal statuses instead of rewriting t
 test("attaches an interrupted LangGraph terminal event when the workflow throws", async () => {
   const interruption = Object.assign(new Error("executor stopped"), {
     checkpointStatus: "interrupted",
+    currentPoNumber: "PO-27",
+    currentReportNumber: "QCR-42",
+    browserRestartCount: 3,
     inspectionReportCheckpoint: {
+      allGroups: Array.from({ length: 258 }, (_, index) => ({ no: `PO-${index + 1}` })),
       groupResults: [{ no: "PO-1", ok: true }],
     },
   });
@@ -46,6 +50,10 @@ test("attaches an interrupted LangGraph terminal event when the workflow throws"
       assert.equal(error.langGraph.status, "interrupted");
       assert.equal(error.langGraph.currentNode, "handle-interruption");
       assert.equal(error.langGraph.events[0].status, "interrupted");
+      assert.equal(error.langGraph.events[0].detail.totalGroupCount, 258);
+      assert.equal(error.langGraph.events[0].detail.currentPoNumber, "PO-27");
+      assert.equal(error.langGraph.events[0].detail.currentReportNumber, "QCR-42");
+      assert.equal(error.langGraph.events[0].detail.browserRestartCount, 3);
       return true;
     },
   );

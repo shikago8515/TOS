@@ -442,6 +442,7 @@ export function createTradeBeyondAuthorizationCapture(context, options = {}) {
   context.on("response", onResponse);
 
   return {
+    accept,
     diagnostics,
     dispose() {
       context.off?.("request", onRequest);
@@ -537,6 +538,7 @@ async function driveTradeBeyondAuthorization(page, capture, options) {
   let validatedAuthorizationSequence = 0;
   let latestValidationError = null;
   let lastBadgeUrl = "";
+  let lastStorageReadAt = 0;
 
   while (Date.now() < deadline) {
     const pageUrl = page.url();
@@ -546,6 +548,15 @@ async function driveTradeBeyondAuthorization(page, capture, options) {
         page,
         "请完成 TradeBeyond 登录；验证码或 MFA 可在当前窗口中操作。",
       );
+    }
+    if (
+      !capture.current
+      && isFinalTradeBeyondAuthenticatedUrl(pageUrl)
+      && Date.now() - lastStorageReadAt >= 1_000
+    ) {
+      lastStorageReadAt = Date.now();
+      const storedAuthorization = await readTradeBeyondAuthorizationFromBrowserStorage(page);
+      if (storedAuthorization) capture.accept(storedAuthorization);
     }
     if (
       capture.current
@@ -638,6 +649,68 @@ async function driveTradeBeyondAuthorization(page, capture, options) {
   error.code = "TRADEBEYOND_HEADLESS_AUTH_CAPTURE_TIMEOUT";
   error.statusCode = 504;
   throw error;
+}
+
+export async function readTradeBeyondAuthorizationFromBrowserStorage(page) {
+  if (!page || typeof page.evaluate !== "function") return null;
+  const snapshot = await page.evaluate(() => {
+    const readStorage = (storage) => {
+      const values = {};
+      if (!storage) return values;
+      for (let index = 0; index < storage.length; index += 1) {
+        const key = storage.key(index);
+        if (!key) continue;
+        values[key] = storage.getItem(key);
+      }
+      return values;
+    };
+    return {
+      local: readStorage(window.localStorage),
+      session: readStorage(window.sessionStorage),
+    };
+  }).catch(() => null);
+  const accessToken = findTradeBeyondAccessTokenInStorageSnapshot(snapshot);
+  if (!accessToken) return null;
+  return {
+    accessToken,
+    payload: null,
+    expiresAt: resolveJwtExpiry(accessToken, null),
+  };
+}
+
+export function findTradeBeyondAccessTokenInStorageSnapshot(snapshot) {
+  const visited = new Set();
+  const walk = (value, keyHint = "", depth = 0) => {
+    if (value == null || depth > 6) return "";
+    if (typeof value === "string") {
+      const trimmed = value.trim();
+      if (!trimmed) return "";
+      if (/refresh|id[_-]?token/i.test(keyHint)) return "";
+      if (/access[_-]?token|authorization|bearer/i.test(keyHint)) {
+        return trimmed.replace(/^Bearer\s+/i, "");
+      }
+      if (/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(trimmed)) {
+        return trimmed;
+      }
+      if ((trimmed.startsWith("{") && trimmed.endsWith("}"))
+        || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+        try {
+          return walk(JSON.parse(trimmed), keyHint, depth + 1);
+        } catch {
+          return "";
+        }
+      }
+      return "";
+    }
+    if (typeof value !== "object" || visited.has(value)) return "";
+    visited.add(value);
+    for (const [key, nested] of Object.entries(value)) {
+      const token = walk(nested, key, depth + 1);
+      if (token) return token;
+    }
+    return "";
+  };
+  return walk(snapshot);
 }
 
 function findAccessTokenPayload(value, depth = 0) {

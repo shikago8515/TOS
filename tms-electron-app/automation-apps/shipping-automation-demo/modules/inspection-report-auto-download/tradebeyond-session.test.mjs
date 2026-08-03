@@ -8,6 +8,7 @@ import test from "node:test";
 import {
   createTradeBeyondAuthorizationCapture,
   createTradeBeyondSessionManager,
+  findTradeBeyondAccessTokenInStorageSnapshot,
 } from "./tradebeyond-session.mjs";
 
 const ORIGIN = "https://adidas.tradebeyond.com";
@@ -29,6 +30,22 @@ function createAuthorizedRequest(accessToken) {
     },
   };
 }
+
+test("recovers only the access token from persistent browser storage", () => {
+  const accessToken = buildJwt();
+  const refreshToken = buildJwt(Date.now() + 24 * 60 * 60 * 1000);
+  assert.equal(findTradeBeyondAccessTokenInStorageSnapshot({
+    local: {
+      authentication: JSON.stringify({
+        access_token: accessToken,
+        refresh_token: refreshToken,
+      }),
+    },
+  }), accessToken);
+  assert.equal(findTradeBeyondAccessTokenInStorageSnapshot({
+    local: { refresh_token: refreshToken },
+  }), "");
+});
 
 function createFakeBrowserFactory(options = {}) {
   const launches = [];

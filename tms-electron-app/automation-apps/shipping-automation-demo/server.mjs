@@ -786,6 +786,33 @@ async function loadConfig() {
     inspectionReportLoginRequestTimeoutMs: Number(
       merged.inspectionReportLoginRequestTimeoutMs ?? 15000,
     ),
+    inspectionReportRequestTimeoutMs: Number(
+      merged.inspectionReportRequestTimeoutMs ?? 30000,
+    ),
+    inspectionReportPreviewTimeoutMs: Number(
+      merged.inspectionReportPreviewTimeoutMs ?? 60000,
+    ),
+    inspectionReportDownloadConcurrency: Number(
+      merged.inspectionReportDownloadConcurrency ?? 6,
+    ),
+    inspectionReportFailedQueueMaxAttempts: Number(
+      merged.inspectionReportFailedQueueMaxAttempts ?? 3,
+    ),
+    inspectionReportFailedQueueRetryDelayMs: Number(
+      merged.inspectionReportFailedQueueRetryDelayMs ?? 750,
+    ),
+    inspectionReportBrowserRestartAttempts: Number(
+      merged.inspectionReportBrowserRestartAttempts ?? 3,
+    ),
+    inspectionReportBrowserRestartDelayMs: Number(
+      merged.inspectionReportBrowserRestartDelayMs ?? 1000,
+    ),
+    inspectionReportBrowserSessionReportLimit: Number(
+      merged.inspectionReportBrowserSessionReportLimit ?? 24,
+    ),
+    inspectionReportWorkerRecycleReportLimit: Number(
+      merged.inspectionReportWorkerRecycleReportLimit ?? 8,
+    ),
     inforNexusExtensionPath: resolveInforNexusExtensionPath(merged.inforNexusExtensionPath),
     launchOptions: merged.launchOptions && typeof merged.launchOptions === "object"
       ? merged.launchOptions

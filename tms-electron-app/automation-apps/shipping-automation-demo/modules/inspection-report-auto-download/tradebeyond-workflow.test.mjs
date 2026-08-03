@@ -10,14 +10,17 @@ import {
   extractTradeBeyondInspectionReportRecords,
   installTradeBeyondBearerRoute,
   isInspectionReportPreviewVersionError,
+  isRecoverableInspectionReportBrowserInterruption,
   isRecoverableInspectionReportDetailError,
   isTradeBeyondWorkflowInterruption,
   parseTradeBeyondJsonText,
   prepareTradeBeyondInspectionReportsForPo,
+  renderPreparedInspectionReportGroups,
   resolveInspectionReportDownloadConcurrency,
   resolveInspectionReportPdfWorkerCount,
   runInspectionReportPdfWorkerPool,
   runInspectionReportRetryQueue,
+  takeInspectionReportRenderSessionBatch,
 } from "./tradebeyond-workflow.mjs";
 import {
   formatInspectionReportRunFolderName,
@@ -100,6 +103,33 @@ assert.deepEqual(
   processedPdfItems.map(([, item]) => item).sort((left, right) => left - right),
   Array.from({ length: 18 }, (_, index) => index),
 );
+let fatalPoolActiveCount = 0;
+let fatalPoolSettledCount = 0;
+await assert.rejects(
+  runInspectionReportPdfWorkerPool({
+    items: ["fatal", "in-flight", "must-not-start"],
+    workers: Array.from({ length: 2 }, (_, workerIndex) => ({
+      available: true,
+      workerIndex,
+    })),
+    processItem: async (_worker, item) => {
+      fatalPoolActiveCount += 1;
+      try {
+        if (item === "fatal") {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          throw new Error("simulated browser disconnect");
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        fatalPoolSettledCount += 1;
+      } finally {
+        fatalPoolActiveCount -= 1;
+      }
+    },
+  }),
+  /simulated browser disconnect/,
+);
+assert.equal(fatalPoolActiveCount, 0);
+assert.equal(fatalPoolSettledCount, 1);
 const retryQueueAttempts = new Map();
 let initialQueueCompletedCount = 0;
 let retryStartedBeforeInitialQueueFinished = false;
@@ -134,6 +164,73 @@ assert.deepEqual(Object.fromEntries(retryQueueAttempts), {
   "normal-2": 1,
   "retry-once": 2,
 });
+let exhaustedAttemptCount = 0;
+let exhaustedQueueState = null;
+await runInspectionReportRetryQueue({
+  items: ["permanent-preview-error"],
+  maxAttempts: 3,
+  workers: [{ available: true, workerIndex: 0 }],
+  retryDelayMs: 0,
+  processItem: async () => {
+    exhaustedAttemptCount += 1;
+    return { retry: true };
+  },
+  onItemExhausted: async (_item, queueState) => {
+    exhaustedQueueState = queueState;
+  },
+});
+assert.equal(exhaustedAttemptCount, 3);
+assert.equal(exhaustedQueueState.totalAttempts, 3);
+assert.deepEqual(
+  takeInspectionReportRenderSessionBatch([
+    { pendingReports: [{}, {}, {}] },
+    { pendingReports: [{}, {}] },
+    { pendingReports: [{}, {}] },
+  ], 4).map((item) => item.pendingReports.length),
+  [3],
+);
+assert.deepEqual(
+  takeInspectionReportRenderSessionBatch([
+    { pendingReports: [{}, {}, {}, {}, {}, {}] },
+    { pendingReports: [{}] },
+  ], 4).map((item) => item.pendingReports.length),
+  [6],
+);
+const browserRecoveryGroup = { ok: true, pendingReports: [{ reportNo: "QCR-1" }] };
+const browserRecoveryRun = { progress: {} };
+let browserRecoveryAttempts = 0;
+await renderPreparedInspectionReportGroups({
+  activeRun: browserRecoveryRun,
+  config: {
+    inspectionReportBrowserRestartAttempts: 2,
+    inspectionReportBrowserRestartDelayMs: 0,
+  },
+  createBrowserSession: async () => {
+    browserRecoveryAttempts += 1;
+    browserRecoveryGroup.pendingReports = [];
+    throw new Error("browser has been closed");
+  },
+  groupResults: [browserRecoveryGroup],
+});
+assert.equal(browserRecoveryAttempts, 1);
+assert.equal(browserRecoveryRun.progress.browserRestartCount, 1);
+let boundedBrowserRecoveryAttempts = 0;
+await assert.rejects(
+  renderPreparedInspectionReportGroups({
+    activeRun: { progress: {} },
+    config: {
+      inspectionReportBrowserRestartAttempts: 1,
+      inspectionReportBrowserRestartDelayMs: 0,
+    },
+    createBrowserSession: async () => {
+      boundedBrowserRecoveryAttempts += 1;
+      throw new Error("browser has been closed");
+    },
+    groupResults: [{ ok: true, pendingReports: [{ reportNo: "QCR-2" }] }],
+  }),
+  (error) => error?.browserRestartCount === 1,
+);
+assert.equal(boundedBrowserRecoveryAttempts, 2);
 const stressItems = Array.from({ length: 500 }, (_, index) => index);
 const stressAttempts = new Map();
 let activeStressWorkers = 0;
@@ -170,6 +267,23 @@ assert.equal(
 );
 assert.equal(isTradeBeyondWorkflowInterruption(new Error("Session Expired")), true);
 assert.equal(isTradeBeyondWorkflowInterruption(new Error("report not found")), false);
+assert.equal(
+  isRecoverableInspectionReportBrowserInterruption(
+    new Error("Target page, context or browser has been closed"),
+  ),
+  true,
+);
+assert.equal(
+  isRecoverableInspectionReportBrowserInterruption(new Error("Session Expired")),
+  false,
+);
+assert.equal(
+  isRecoverableInspectionReportBrowserInterruption(
+    new Error("Target page has been closed"),
+    { activeRun: { cancelRequested: true } },
+  ),
+  false,
+);
 assert.equal(isRecoverableInspectionReportDetailError({ statusCode: 404 }), true);
 assert.equal(
   isRecoverableInspectionReportDetailError({
@@ -460,6 +574,8 @@ assert.match(
 );
 assert.match(workflowSource, /Report Date/);
 assert.doesNotMatch(workflowSource, /forceBrowserFallback|openHiddenBrowserRequestFallback/);
+assert.match(workflowSource, /forceBrowserRefresh:\s*false/);
+assert.doesNotMatch(workflowSource, /forceBrowserRefresh:\s*true/);
 assert.doesNotMatch(workflowSource, /\.screenshot\s*\(/);
 assert.match(workflowSource, /installTradeBeyondBearerRoute/);
 assert.doesNotMatch(workflowSource, /const pageCount = 1/);
