@@ -46,7 +46,7 @@ Multi-PO output invariant:
 - Repeat Case Number, Task Type, and Request on every PO row. Resolve Working Number, Factory, and Merch separately for that row's PO.
 - Normalize and deduplicate by PO Number inside one task, but never collapse different POs into the first PO and never stop a table scan after the first matching row.
 - A missing Working Number, Factory, or Merch must not remove an otherwise valid Case + Task Type + Request + PO row. Optional Release / Unrelease and Factory Price files enrich each PO row independently.
-- `maxTicketCount` limits Task Center tasks, not PO output rows. Once a task starts, all of its PO rows are emitted even when the final Excel row count exceeds that task limit.
+- Omitting `maxTicketCount`, or setting it to `0`, processes every filtered Task Center task without the previous 200-task default cap. A positive `maxTicketCount` remains an explicit task limit for small verification runs; once a task starts, all of its PO rows are emitted even when the final Excel row count exceeds that task limit. Coverage checks apply only to tasks actually admitted to that run's processing queue.
 - Checkpoints and resume identities include PO Number so multiple PO rows belonging to the same Case cannot overwrite or restore one another.
 - The execution summary counts exported tickets by unique Case Number + Task Type; the `Ticket ownership` worksheet row count may be larger because one ticket can contain multiple POs.
 

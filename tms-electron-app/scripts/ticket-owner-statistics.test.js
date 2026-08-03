@@ -44,6 +44,31 @@ test('ticket owner workflow preserves the configured browser inspection window',
   assert.equal(capturedOptions.recoverBrowserSessionOnClose, false)
 })
 
+test('ticket owner workflow treats an omitted or zero task limit as unlimited', async () => {
+  const { runTicketOwnerStatisticsWorkflow } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'workflow.mjs')).href
+  )
+  const capturedLimits = []
+  const deps = {
+    runLogin: async (_rows, options) => {
+      capturedLimits.push(options.maxTicketCount)
+      return buildFailedLoginResult()
+    },
+    xlsx: {},
+  }
+
+  for (const body of [{}, { maxTicketCount: 0 }, { maxTicketCount: 325 }]) {
+    await runTicketOwnerStatisticsWorkflow(deps, {
+      body,
+      moduleDefinition: { title: '统计 ticket 归属 自动化' },
+      reportProgress: () => {},
+      runOptions: {},
+    })
+  }
+
+  assert.deepEqual(capturedLimits, [Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER, 325])
+})
+
 test('the whole Microsoft/SAP module forces Google Chrome for every workflow', async () => {
   const { runTicketOwnerStatisticsWorkflow } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'workflow.mjs')).href
@@ -843,6 +868,7 @@ test('ticket owner ignores unsupported task types but still refuses partial read
     assertHandleRequestCoverage,
     assertProvideInformationCoverage,
     assertProceedWithRequestCoverage,
+    resolvePlannedTaskCoverage,
     assertUpdateSystemAndProceedWithRequestCoverage,
   } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
@@ -896,6 +922,12 @@ test('ticket owner ignores unsupported task types but still refuses partial read
   assert.equal(assertProceedWithRequestCoverage([
     { taskType: 'Update System and Proceed with Request' },
   ], []), true)
+  const plannedCoverageTasks = resolvePlannedTaskCoverage(tasks, {
+    plannedTasks: [tasks[0], tasks[1]],
+  })
+  assert.equal(assertProceedWithRequestCoverage(plannedCoverageTasks, [
+    { 'Case Number': 'GTS86696-3', 'Task Type': 'Handle Request' },
+  ]), true)
   assert.throws(
     () => assertUpdateSystemAndProceedWithRequestCoverage(tasks, [
       { 'Task Type': 'Proceed with Request' },
@@ -1020,6 +1052,10 @@ test('Update System and Proceed with Request and Provide Information share the r
   assert.equal(result.detailTasks.length, 0)
   assert.equal(result.failedTicketCount, 0)
   assert.equal(result.attemptedTicketCount, 2)
+  assert.deepEqual(result.plannedTasks.map((task) => task.taskType), [
+    'Update System and Proceed with Request',
+    'Provide Information',
+  ])
   assert.equal(result.unsupportedTaskCount, 0)
   assert.equal(result.skippedCount, 0)
   const gRow = result.rows.find((row) => row.branchId === 'G')
@@ -1036,6 +1072,37 @@ test('Update System and Proceed with Request and Provide Information share the r
   assert.equal(hRow['PO Number'], '0902600722')
   assert.equal(hRow['Working Number'], '')
   assert.equal(hRow.Factory, '')
+})
+
+test('the request queue processes every ticket beyond the former 200-ticket default', async () => {
+  const { buildTicketOwnerRowsFromTaskCenterTasks } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'odata-lookups.mjs')).href
+  )
+  const tasks = Array.from({ length: 213 }, (_, index) => {
+    const serial = String(index + 1).padStart(6, '0')
+    return {
+      subject: `GTS${serial} - Provide Information`,
+      caseNumber: `GTS${serial}`,
+      taskType: 'Provide Information',
+      namedCustomAttributes: {
+        'BTP Ticket No': `GTS${serial}`,
+        'Request Area': 'Bulk - Delivery',
+        'S4 PO No': `09${serial}1`,
+      },
+    }
+  })
+
+  const result = await buildTicketOwnerRowsFromTaskCenterTasks(null, tasks, {
+    maxTicketCount: 0,
+    maxTaskLookupCount: 0,
+  })
+
+  assert.equal(result.attemptedTicketCount, tasks.length)
+  assert.equal(result.plannedTasks.length, tasks.length)
+  assert.equal(result.rows.length, tasks.length)
+  assert.equal(result.failedTicketCount, 0)
+  assert.equal(result.skippedCount, 0)
+  assert.equal(result.rows.at(-1)['Case Number'], 'GTS000213')
 })
 
 test('the shared OData queue expands all POs for request types while B stays on the detail queue', async () => {

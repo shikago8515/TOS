@@ -279,7 +279,7 @@ async function processTicketPagesNode(state) {
     };
     const loginResult = await state.deps.runLogin([], {
       ...state.runOptions,
-      maxTicketCount: normalizePositiveInteger(state.body?.maxTicketCount, 200),
+      maxTicketCount: normalizeTicketLimit(state.body?.maxTicketCount),
       maxTicketAttemptCount: normalizePositiveInteger(state.body?.maxTicketAttemptCount, undefined),
       maxTaskLookupCount: normalizePositiveInteger(state.body?.maxTaskLookupCount, undefined),
       requestLookupConcurrency: normalizePositiveInteger(state.body?.requestLookupConcurrency, undefined),
@@ -785,6 +785,14 @@ function readSourceFileSummary(body) {
 function normalizePositiveInteger(value, fallback) {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+}
+
+function normalizeTicketLimit(value) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return Number.MAX_SAFE_INTEGER;
+  }
+  return Math.min(Math.floor(parsed), Number.MAX_SAFE_INTEGER);
 }
 
 function normalizeNonNegativeInteger(value, fallback) {

@@ -75,11 +75,11 @@ const TASK_CENTER_TRANSIENT_ERROR_READY_TIMEOUT_MS = 20000;
 export async function collectTicketOwnerStatistics(page, options = {}) {
   page.__tosTicketOwnerProgressOverlayEnabled = options.showBrowserProgressOverlay !== false;
   const timeoutMs = normalizeBrowserPageTimeoutMs(options.navigationTimeoutMs, 45000);
-  const maxTicketCount = normalizePositiveInteger(options.maxTicketCount, 200);
+  const maxTicketCount = normalizeTicketLimit(options.maxTicketCount);
   const excelLookups = options.excelLookups || null;
   const maxAttemptCount = normalizePositiveInteger(
     options.maxTicketAttemptCount,
-    Math.max(maxTicketCount * 8, 25)
+    scaleTicketLimit(maxTicketCount, 8, 25)
   );
   const requestFirst = options.requestFirst !== false;
   const requestRecorder = requestFirst
@@ -264,13 +264,14 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
         ? []
         : (detailFirstCollection?.failedTickets || []);
       const combinedFailedTickets = [...odataFailedTickets, ...detailFailedTickets];
+      const coverageTasks = resolvePlannedTaskCoverage(taskCenterTasks, odataLookup);
       const attemptedTicketCount = (odataLookup?.attemptedTicketCount
         ?? (odataRows.length + odataFailedTickets.length))
         + (shouldCollectAllDetailTasks ? 0 : (detailFirstCollection?.attemptedTicketCount || 0));
-      assertHandleRequestCoverage(taskCenterTasks, combinedRows, combinedFailedTickets);
-      assertProceedWithRequestCoverage(taskCenterTasks, combinedRows, combinedFailedTickets);
-      assertUpdateSystemAndProceedWithRequestCoverage(taskCenterTasks, combinedRows, combinedFailedTickets);
-      assertProvideInformationCoverage(taskCenterTasks, combinedRows, combinedFailedTickets);
+      assertHandleRequestCoverage(coverageTasks, combinedRows, combinedFailedTickets);
+      assertProceedWithRequestCoverage(coverageTasks, combinedRows, combinedFailedTickets);
+      assertUpdateSystemAndProceedWithRequestCoverage(coverageTasks, combinedRows, combinedFailedTickets);
+      assertProvideInformationCoverage(coverageTasks, combinedRows, combinedFailedTickets);
       await reportTicketOwnerProgress(page, options, {
         phase: "export",
         message: "正在生成 Excel",
@@ -1431,6 +1432,13 @@ export function assertProvideInformationCoverage(tasks, rows, failedTickets = []
   });
 }
 
+export function resolvePlannedTaskCoverage(tasks, odataLookup) {
+  if (odataLookup && Array.isArray(odataLookup.plannedTasks)) {
+    return odataLookup.plannedTasks;
+  }
+  return Array.isArray(tasks) ? tasks : [];
+}
+
 function assertTaskTypeCoverage(options = {}) {
   const expectedTasks = (Array.isArray(options.tasks) ? options.tasks : [])
     .filter((task) => options.matchesTask?.(task));
@@ -1534,8 +1542,11 @@ function mergeTaskCenterTask(current = {}, incoming = {}) {
 }
 
 async function collectTicketOwnerRowsFromDetailPages(page, taskCenterTasks, options = {}) {
-  const maxTicketCount = normalizePositiveInteger(options.maxTicketCount, 200);
-  const maxAttemptCount = normalizePositiveInteger(options.maxAttemptCount, Math.max(maxTicketCount * 8, 25));
+  const maxTicketCount = normalizeTicketLimit(options.maxTicketCount);
+  const maxAttemptCount = normalizePositiveInteger(
+    options.maxAttemptCount,
+    scaleTicketLimit(maxTicketCount, 8, 25)
+  );
   const timeoutMs = normalizeBrowserPageTimeoutMs(options.detailPageTimeoutMs);
   const concurrency = Math.min(
     DEFAULT_DETAIL_CONCURRENCY,
@@ -1635,8 +1646,11 @@ function estimateExpectedTicketCount(taskCenterTasks, maxTicketCount) {
   const supportedCount = (Array.isArray(taskCenterTasks) ? taskCenterTasks : [])
     .filter((task) => isTicketOwnerCandidate(task))
     .length;
-  const fallback = normalizePositiveInteger(maxTicketCount, 200);
-  return Math.max(1, Math.min(fallback, supportedCount || fallback));
+  if (supportedCount <= 0) {
+    return 1;
+  }
+  const fallback = normalizeTicketLimit(maxTicketCount);
+  return Math.max(1, Math.min(fallback, supportedCount));
 }
 
 export function isTicketOwnerDetailPageFallbackCandidate(task) {
@@ -3724,6 +3738,21 @@ async function collectPageDebug(page) {
 function normalizePositiveInteger(value, fallback) {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+}
+
+function normalizeTicketLimit(value) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return Number.MAX_SAFE_INTEGER;
+  }
+  return Math.min(Math.floor(parsed), Number.MAX_SAFE_INTEGER);
+}
+
+function scaleTicketLimit(value, multiplier, minimum = 1) {
+  if (value >= Number.MAX_SAFE_INTEGER) {
+    return Number.MAX_SAFE_INTEGER;
+  }
+  return Math.max(minimum, Math.min(Number.MAX_SAFE_INTEGER, value * multiplier));
 }
 
 function cssEscape(value) {

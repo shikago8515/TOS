@@ -10,6 +10,8 @@ import {
   enrichTicketOwnerRowsWithExcelLookups,
 } from "./excel-lookups.mjs";
 
+const UNLIMITED_TICKET_COUNT = Number.MAX_SAFE_INTEGER;
+
 export async function runTicketOwnerStatisticsWorkflow(deps, { activeRun, runOptions, body, moduleDefinition, reportProgress }) {
   const excelLookups = buildTicketOwnerExcelLookups(deps.xlsx, body);
 
@@ -36,7 +38,7 @@ export async function runTicketOwnerStatisticsWorkflow(deps, { activeRun, runOpt
   const loginResult = await deps.runLogin([], {
     ...ticketOwnerRunOptions,
     activeRun,
-    maxTicketCount: normalizePositiveInteger(body?.maxTicketCount, 200),
+    maxTicketCount: normalizeTicketLimit(body?.maxTicketCount),
     maxTicketAttemptCount: normalizePositiveInteger(body?.maxTicketAttemptCount, undefined),
     detailConcurrency: normalizePositiveInteger(body?.detailConcurrency, 6),
     navigationTimeoutMs: normalizePositiveInteger(body?.navigationTimeoutMs, 300000),
@@ -247,6 +249,14 @@ function defaultSimulatedRows() {
 function normalizePositiveInteger(value, fallback) {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+}
+
+function normalizeTicketLimit(value) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return UNLIMITED_TICKET_COUNT;
+  }
+  return Math.min(Math.floor(parsed), UNLIMITED_TICKET_COUNT);
 }
 
 function normalizeNonNegativeInteger(value, fallback) {

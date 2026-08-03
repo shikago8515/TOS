@@ -38,10 +38,10 @@ export const SELECTED_TICKET_OWNER_TASK_TYPES = Object.freeze([
 ]);
 
 export async function buildTicketOwnerRowsFromTaskCenterTasks(page, tasks, options = {}) {
-  const maxTicketCount = normalizePositiveInteger(options.maxTicketCount, 200);
+  const maxTicketCount = normalizeTicketLimit(options.maxTicketCount);
   const maxTaskLookupCount = normalizePositiveInteger(
     options.maxTaskLookupCount,
-    Math.max(maxTicketCount * 5, 10)
+    scaleTicketLimit(maxTicketCount, 5, 10)
   );
   const requestLookupConcurrency = Math.min(
     MAX_REQUEST_LOOKUP_CONCURRENCY,
@@ -240,6 +240,7 @@ export async function buildTicketOwnerRowsFromTaskCenterTasks(page, tasks, optio
     taskCenterTotalCount: normalizePositiveInteger(options.taskCenterTotalCount, 0),
     discoveredTaskCount: sourceTasks.length,
     candidateTaskCount: taskPlan.candidateTasks.length,
+    plannedTasks: supportedTasks.map(summarizePlannedTaskForCoverage),
     detailTasks: taskPlan.detailTasks,
     deferredTaskCount: taskPlan.deferredTaskCount,
     unsupportedTaskCount: taskPlan.unsupportedTasks.length,
@@ -274,10 +275,10 @@ export async function buildTicketOwnerRowsFromTaskCenterTasks(page, tasks, optio
 }
 
 async function buildTicketOwnerRowsFromTaskCenterTasksLegacy(page, tasks, options = {}) {
-  const maxTicketCount = normalizePositiveInteger(options.maxTicketCount, 200);
+  const maxTicketCount = normalizeTicketLimit(options.maxTicketCount);
   const maxTaskLookupCount = normalizePositiveInteger(
     options.maxTaskLookupCount,
-    Math.max(maxTicketCount * 5, 10)
+    scaleTicketLimit(maxTicketCount, 5, 10)
   );
   const lookupCache = new Map();
   const rows = [];
@@ -1608,4 +1609,29 @@ function estimateLookupProgress(completedCount, totalCount) {
 function normalizePositiveInteger(value, fallback) {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
+}
+
+function normalizeTicketLimit(value) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return Number.MAX_SAFE_INTEGER;
+  }
+  return Math.min(Math.floor(parsed), Number.MAX_SAFE_INTEGER);
+}
+
+function scaleTicketLimit(value, multiplier, minimum = 1) {
+  if (value >= Number.MAX_SAFE_INTEGER) {
+    return Number.MAX_SAFE_INTEGER;
+  }
+  return Math.max(minimum, Math.min(Number.MAX_SAFE_INTEGER, value * multiplier));
+}
+
+function summarizePlannedTaskForCoverage(task = {}) {
+  const base = taskToBaseFields(task);
+  return {
+    caseNumber: base.caseNumber,
+    taskType: base.taskType,
+    subject: normalizeText(task.subject),
+    text: normalizeText(task.text),
+  };
 }
