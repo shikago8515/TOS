@@ -21,6 +21,10 @@ const workflowConfigCommand = nodeCommand('engineering:gitea-workflow-config-tes
   '--test',
   'scripts/engineering/gitea-workflow-config.test.mjs',
 ])
+const devcontainerConfigCommand = nodeCommand('engineering:devcontainer-config-test', '.', [
+  '--test',
+  'scripts/engineering/devcontainer-config.test.mjs',
+])
 const changedChecksCommand = nodeCommand('engineering:run-changed-checks-test', '.', [
   '--test',
   'scripts/engineering/run-changed-checks.test.mjs',
@@ -261,6 +265,14 @@ function specializedRiskPlanForFile(file) {
     return {
       commands: [workflowConfigCommand],
       reason: `Gitea workflow file changed: ${normalized}.`,
+    }
+  }
+
+  if (normalized.startsWith('.devcontainer/')
+    || normalized === 'scripts/engineering/devcontainer-config.test.mjs') {
+    return {
+      commands: [devcontainerConfigCommand],
+      reason: `Devcontainer config changed: ${normalized}.`,
     }
   }
 
