@@ -1,3 +1,10 @@
+## [1.0.0-beta.3.96](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.95...v1.0.0-beta.3.96) (2026-08-03)
+
+### Bug Fixes
+
+* **n8n-ticket-owner:** enforce per-type export fields ([552607a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/552607af7fd041e57f2a294c20b39b9aa9f99c7b))
+* **n8n-ticket-owner:** upgrade deployed row policy ([1a0bad5](http://172.16.48.208:3001/luenthai-ai/TOS/commit/1a0bad5ab5b3c997b149e2d8467239e4884c6413))
+
 ## [1.0.0-beta.3.95](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.94...v1.0.0-beta.3.95) (2026-08-03)
 
 ### Bug Fixes

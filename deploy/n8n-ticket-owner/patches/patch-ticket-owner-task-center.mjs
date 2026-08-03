@@ -212,10 +212,24 @@ export function patchTaskCenterSource(input) {
     "      )",
     "    );",
   ].join(lineEnding);
+  const previousCombinedRowsCall = [
+    "    const combinedRows = n8nDropResolvedEmptyPoRows(",
+    "      mergeTicketOwnerRows(odataRows, detailRows, n8nDirectRows)",
+    "    );",
+  ].join(lineEnding);
+  const fieldPolicyCombinedRowsCall = [
+    "    const combinedRows = n8nApplyTicketOwnerFieldPolicy(",
+    "      n8nDropResolvedEmptyPoRows(",
+    "        mergeTicketOwnerRows(odataRows, detailRows, n8nDirectRows)",
+    "      )",
+    "    );",
+  ].join(lineEnding);
   if (source.includes(combinedRowsMarker)) {
     source = source.replace(combinedRowsMarker, directCombinedRowsBlock);
+  } else if (source.includes(previousCombinedRowsCall)) {
+    source = source.replace(previousCombinedRowsCall, fieldPolicyCombinedRowsCall);
   } else if (
-    !source.includes("const n8nDirectRows = n8nDirectTaskCollection?.tasks?.length")
+    !source.includes(fieldPolicyCombinedRowsCall)
   ) {
     throw new Error("n8n Task Center patch: direct row merge point was not found.");
   }

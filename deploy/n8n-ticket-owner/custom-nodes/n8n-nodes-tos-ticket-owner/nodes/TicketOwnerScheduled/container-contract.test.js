@@ -198,6 +198,24 @@ test("container patches Task Center request-first fallback without changing the 
   );
   assert.match(patched, /function n8nApplyTicketOwnerFieldPolicy/);
   assert.match(patched, /function n8nDropResolvedEmptyPoRows/);
+  const previousFieldPolicyAdapter = patched.replace(
+    /    const combinedRows = n8nApplyTicketOwnerFieldPolicy\(\r?\n      n8nDropResolvedEmptyPoRows\(\r?\n        mergeTicketOwnerRows\(odataRows, detailRows, n8nDirectRows\)\r?\n      \)\r?\n    \);/,
+    [
+      "    const combinedRows = n8nDropResolvedEmptyPoRows(",
+      "      mergeTicketOwnerRows(odataRows, detailRows, n8nDirectRows)",
+      "    );",
+    ].join(patched.includes("\r\n") ? "\r\n" : "\n")
+  );
+  assert.notEqual(previousFieldPolicyAdapter, patched);
+  const upgradedFieldPolicyAdapter = patchTaskCenterSource(previousFieldPolicyAdapter);
+  assert.match(
+    upgradedFieldPolicyAdapter,
+    /const combinedRows = n8nApplyTicketOwnerFieldPolicy\([\s\S]*?n8nDropResolvedEmptyPoRows\(/
+  );
+  assert.equal(
+    patchTaskCenterSource(upgradedFieldPolicyAdapter),
+    upgradedFieldPolicyAdapter
+  );
   assert.match(
     patched,
     /const n8nCanonicalTaskCenterTasks = n8nDirectTaskCollection\?\.tasks\?\.length[\s\S]*extractTaskCenterTasksFromRequestRecords\(requestRecorder\.records\)[\s\S]*\.map\(n8nNormalizeDirectTaskSummary\)/,
