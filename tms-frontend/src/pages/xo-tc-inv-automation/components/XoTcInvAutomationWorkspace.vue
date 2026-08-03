@@ -258,6 +258,7 @@ import AutomationAccountProfileManager from '../../web-automation/components/Aut
 import DownloadCenterModuleHistoryPanel from '../../download-center/components/DownloadCenterModuleHistoryPanel.vue'
 import type { AutomationAppInfo } from '../../../types/electronApi'
 import type { AutomationRunFileInput, AutomationRunRecord, AutomationTemplate, LocalExecutorHealth } from '../../web-automation/webAutomationApi'
+import { attachAutomationRunFileContents } from '../../web-automation/automationRunFileContent'
 import {
   createAutomationRunRecord, downloadAutomationTemplate,
   fetchAutomationApps, fetchAutomationTemplates, finishAutomationRunRecord,
@@ -270,6 +271,7 @@ import {
 } from '../../web-automation/webAutomationApi'
 import {
   getExecutorArtifactDownloadUrls,
+  isJsonRecord,
   readExecutorResponseText,
   safeParseExecutorJson,
   type ExecutorResponsePayload,
@@ -615,16 +617,28 @@ async function createBackendRunRecord(f: File): Promise<AutomationRunRecord | nu
 async function finishBackendRunRecord(r: AutomationRunRecord | null, ok: boolean, msg: string, p: ExecutorResponsePayload | null): Promise<void> {
   if (!r?.runId) return
   try {
-    await finishAutomationRunRecord(r.runId, ok ? 'success' : 'failed', msg || (ok ? 'completed' : 'failed'), p, collectResultFiles(p))
+    await finishAutomationRunRecord(r.runId, ok ? 'success' : 'failed', msg || (ok ? 'completed' : 'failed'), p, await attachAutomationRunFileContents(collectResultFiles(p)))
   } catch (error) {
     console.warn('[xo-tc-inv-automation] backend run record finish failed', error)
   }
 }
 function collectResultFiles(p: ExecutorResponsePayload | null): AutomationRunFileInput[] {
   const u = getExecutorArtifactDownloadUrls(p); if (!u) return []
-  return [bfi(u.resultExcelUrl, 'result_excel', 'xo-tc-inv-last-result.xlsx'), bfi(u.resultJsonUrl, 'result_json', 'xo-tc-inv-last-result.json'), bfi(u.failedPoExcelUrl, 'failed_rows_excel', 'xo-tc-inv-last-failed-rows.xlsx'), bfi(u.failedPoJsonUrl, 'failed_rows_json', 'xo-tc-inv-last-failed-rows.json')].filter((x): x is AutomationRunFileInput => Boolean(x))
+  const summaryFiles = [bfi(u.resultExcelUrl, 'result_excel', 'xo-tc-inv-last-result.xlsx'), bfi(u.resultJsonUrl, 'result_json', 'xo-tc-inv-last-result.json'), bfi(u.failedPoExcelUrl, 'failed_rows_excel', 'xo-tc-inv-last-failed-rows.xlsx'), bfi(u.failedPoJsonUrl, 'failed_rows_json', 'xo-tc-inv-last-failed-rows.json')].filter((x): x is AutomationRunFileInput => Boolean(x))
+  return [...summaryFiles, ...collectTcInvPreviewPdfFiles(u.previewPdfFiles)]
 }
 function bfi(rp: unknown, fr: string, fn: string): AutomationRunFileInput | null { const u = buildShippingArtifactUrl(rp); if (!u) return null; return { url: u, fileRole: fr, fileName: fn } }
+function collectTcInvPreviewPdfFiles(rawFiles: unknown): AutomationRunFileInput[] {
+  if (!Array.isArray(rawFiles)) return []
+  const files: AutomationRunFileInput[] = []
+  rawFiles.forEach((item, index) => {
+    if (!isJsonRecord(item)) return
+    const fileName = String(item.fileName || `xo-tc-inv-preview-${index + 1}.pdf`).trim()
+    const file = bfi(item.url, 'preview_pdf', fileName)
+    if (file) files.push({ ...file, contentType: 'application/pdf' })
+  })
+  return files
+}
 
 function showRunRequirementDialog(rawMessage: string): false {
   const localized = text(rawMessage)

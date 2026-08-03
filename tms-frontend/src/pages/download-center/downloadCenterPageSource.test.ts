@@ -20,12 +20,21 @@ describe('DownloadCenterPage source', () => {
     expect(source).toContain('downloadDownloadCenterFile')
   })
 
-  it('keeps reset and search controls together in the responsive filter grid', () => {
+  it('keeps refresh, reset, and search controls together in the responsive filter grid', () => {
     expect(source).toContain('class="dc-filter-actions"')
-    expect(source).toContain('grid-template-columns: repeat(12, minmax(0, 1fr))')
-    expect(source).toContain('grid-column: -3 / -1')
+    expect(source).toContain('refreshData')
+    expect(source).toContain('grid-template-columns: repeat(14, minmax(0, 1fr))')
+    expect(source).toContain('grid-column: -4 / -1')
     expect(source).toContain(':deep(.dc-date-picker.el-date-editor)')
     expect(source).toContain('max-width: 100%')
+  })
+
+  it('filters both views by person and keeps filter control typography compact', () => {
+    expect(source).toContain('v-model="filters.personId"')
+    expect(source).toContain("personId: filters.personId")
+    expect(source).toContain("text('全部人物')")
+    expect(source).toContain('.dc-element-select .el-select__placeholder')
+    expect(source).toContain('font-size: 12px')
   })
 
   it('switches the internal view without navigating and remounting the page', () => {

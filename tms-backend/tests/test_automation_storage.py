@@ -511,6 +511,34 @@ class AutomationStorageTests(unittest.TestCase):
         self.assertEqual(put_object.call_args.kwargs["content"], b"excel-bytes")
         download_url.assert_not_called()
 
+    def test_invoice_pdf_uses_dedicated_module_bucket_and_object_boundary(self):
+        payload = RunFilePayload(
+            url="http://127.0.0.1:3002/artifacts/invoice.pdf",
+            fileName="TC Invoice 88001.pdf",
+            fileRole="invoice_pdf",
+            contentType="application/pdf",
+            contentBase64=base64.b64encode(b"%PDF-invoice").decode("ascii"),
+        )
+
+        with patch.object(automation_storage_api, "download_url_bytes") as download_url, \
+             patch.object(automation_storage_api, "get_minio_bucket", return_value="tos-po-auto-download") as get_bucket, \
+             patch.object(automation_storage_api, "put_object_bytes", return_value={
+                 "file_size": len(b"%PDF-invoice"),
+                 "sha256": "d" * 64,
+             }) as put_object, \
+             patch.object(automation_storage_api, "insert_automation_run_file", side_effect=lambda row: {"id": 88, **row}):
+            row = _store_remote_result_file("run-88", "po-auto-download", payload)
+
+        get_bucket.assert_called_once_with("po_auto_download")
+        download_url.assert_not_called()
+        self.assertEqual(row["bucket"], "tos-po-auto-download")
+        self.assertEqual(put_object.call_args.kwargs["content"], b"%PDF-invoice")
+        object_key = put_object.call_args.kwargs["object_key"]
+        self.assertRegex(
+            object_key,
+            r"^po-auto-download/\d{4}-\d{2}-\d{2}/run-88/attempt-run-88/\d+-invoice_pdf-TC-Invoice-88001\.pdf$",
+        )
+
     def test_artifact_url_validation_rejects_userinfo_and_non_loopback_before_network(self):
         rejected_urls = (
             "http://127.0.0.1:@example.invalid/internal",

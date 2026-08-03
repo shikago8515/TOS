@@ -213,6 +213,7 @@ import AutomationAccountProfileManager from '../../web-automation/components/Aut
 import DownloadCenterModuleHistoryPanel from '../../download-center/components/DownloadCenterModuleHistoryPanel.vue'
 import type { AutomationAppInfo } from '../../../types/electronApi'
 import type { AutomationRunFileInput, AutomationRunRecord, AutomationTemplate, LocalExecutorHealth } from '../../web-automation/webAutomationApi'
+import { attachAutomationRunFileContents } from '../../web-automation/automationRunFileContent'
 import {
   createAutomationRunRecord, downloadAutomationTemplate,
   fetchAutomationApps, fetchAutomationTemplates, finishAutomationRunRecord,
@@ -470,7 +471,7 @@ function isExcelFile(file: File): boolean { return /\.(xls|xlsx|xlsm)$/i.test(fi
 function hasDraggedFiles(e: DragEvent): boolean { return Array.from(e.dataTransfer?.types || []).includes('Files') }
 function isInternalDragMove(e: DragEvent): boolean { const current = e.currentTarget; const related = e.relatedTarget; return current instanceof Node && related instanceof Node && current.contains(related) }
 async function createBulkRunRecord(b: BulkState): Promise<AutomationRunRecord | null> { if (!entry || !b.file) return null; return createAutomationRunRecord(entry.id, b.file, `${entry.title} ${b.label}`) }
-async function finishBulkRunRecord(rr: AutomationRunRecord | null, ok: boolean, msg: string, p: BulkResult | null, id: BulkId): Promise<void> { if (!rr?.runId) return; await finishAutomationRunRecord(rr.runId, ok ? 'success' : 'failed', msg || (ok ? 'completed' : 'failed'), p, collectBulkResultFiles(p, id)) }
+async function finishBulkRunRecord(rr: AutomationRunRecord | null, ok: boolean, msg: string, p: BulkResult | null, id: BulkId): Promise<void> { if (!rr?.runId) return; await finishAutomationRunRecord(rr.runId, ok ? 'success' : 'failed', msg || (ok ? 'completed' : 'failed'), p, await attachAutomationRunFileContents(collectBulkResultFiles(p, id))) }
 function collectBulkResultFiles(p: BulkResult | null, id: BulkId): AutomationRunFileInput[] {
   const u = p?.artifacts?.downloadUrls
   if (!u || typeof u !== 'object') return []

@@ -88,6 +88,10 @@ MICROSOFT_SHARED_CREDENTIAL_IDS = (
 TICKET_OWNER_AUTOMATION_ID = "ticket-owner-statistics"
 TICKET_OWNER_BUCKET_KEY = "ticket_owner_statistics"
 TICKET_OWNER_OBJECT_ROOT = "ticket-owner-statistics"
+PO_AUTO_DOWNLOAD_AUTOMATION_ID = "po-auto-download"
+PO_AUTO_DOWNLOAD_BUCKET_KEY = "po_auto_download"
+PO_AUTO_DOWNLOAD_OBJECT_ROOT = "po-auto-download"
+PO_AUTO_DOWNLOAD_PDF_ROLE = "invoice_pdf"
 TICKET_OWNER_COLUMNS = (
     "Case Number",
     "Task Type",
@@ -1925,6 +1929,9 @@ def _store_remote_result_file(run_id: str, automation_id: str, file_payload: Run
         bucket = get_minio_bucket(TICKET_OWNER_BUCKET_KEY)
         object_prefix = _ticket_owner_result_object_prefix(run_id, None)
         object_key = f"{object_prefix}/{datetime.utcnow().strftime('%Y%m%d%H%M%S%f')}-{sanitize_object_segment(file_payload.fileRole)}-{filename}"
+    elif automation_id == PO_AUTO_DOWNLOAD_AUTOMATION_ID and file_payload.fileRole == PO_AUTO_DOWNLOAD_PDF_ROLE:
+        bucket = get_minio_bucket(PO_AUTO_DOWNLOAD_BUCKET_KEY)
+        object_key = _po_auto_download_pdf_object_key(run_id, filename)
     else:
         bucket = get_minio_bucket("results")
         object_key = build_object_key("results", automation_id, run_id, file_payload.fileRole, filename)
@@ -1946,6 +1953,17 @@ def _store_remote_result_file(run_id: str, automation_id: str, file_payload: Run
     })
 
 
+def _po_auto_download_pdf_object_key(run_id: str, filename: str) -> str:
+    now = datetime.now(BEIJING_TZ)
+    safe_run_id = sanitize_object_segment(run_id or "run")
+    safe_filename = sanitize_object_segment(filename or "invoice.pdf")
+    timestamp = now.strftime("%Y%m%d%H%M%S%f")
+    return (
+        f"{PO_AUTO_DOWNLOAD_OBJECT_ROOT}/{now.strftime('%Y-%m-%d')}/{safe_run_id}/"
+        f"attempt-{safe_run_id}/{timestamp}-{PO_AUTO_DOWNLOAD_PDF_ROLE}-{safe_filename}"
+    )
+
+
 def _store_result_file_content(run_id: str, automation_id: str, file_payload: RunFilePayload) -> dict[str, Any]:
     try:
         content = base64.b64decode(file_payload.contentBase64, validate=True)
@@ -1958,6 +1976,9 @@ def _store_result_file_content(run_id: str, automation_id: str, file_payload: Ru
         bucket = get_minio_bucket(TICKET_OWNER_BUCKET_KEY)
         object_prefix = _ticket_owner_result_object_prefix(run_id, None)
         object_key = f"{object_prefix}/{datetime.utcnow().strftime('%Y%m%d%H%M%S%f')}-{sanitize_object_segment(file_payload.fileRole)}-{filename}"
+    elif automation_id == PO_AUTO_DOWNLOAD_AUTOMATION_ID and file_payload.fileRole == PO_AUTO_DOWNLOAD_PDF_ROLE:
+        bucket = get_minio_bucket(PO_AUTO_DOWNLOAD_BUCKET_KEY)
+        object_key = _po_auto_download_pdf_object_key(run_id, filename)
     else:
         bucket = get_minio_bucket("results")
         object_key = build_object_key("results", automation_id, run_id, file_payload.fileRole, filename)

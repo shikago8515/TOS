@@ -433,6 +433,7 @@ import {
 } from '../sampleAutomationPdfFiles'
 import type { AutomationAppInfo } from '../../../types/electronApi'
 import type { AutomationRunFileInput, AutomationRunRecord, AutomationTemplate, LocalExecutorHealth } from '../../web-automation/webAutomationApi'
+import { attachAutomationRunFileContents } from '../../web-automation/automationRunFileContent'
 import {
   createAutomationRunRecord, downloadAutomationTemplate,
   fetchAutomationApps, fetchAutomationTemplates, finishAutomationRunRecord,
@@ -1047,7 +1048,7 @@ async function resolveRunCredentialsPayload(): Promise<Record<string, string>> {
 
 function readErrorMessage(e: unknown, fb: string): string { return e instanceof Error && e.message ? e.message : fb }
 async function createBackendRunRecord(f: File | null, backendBaseUrl = ''): Promise<AutomationRunRecord | null> { if (!entry) return null; return createAutomationRunRecord(entry.id, f, entry.title, { backendBaseUrl }) }
-async function finishBackendRunRecord(r: AutomationRunRecord | null, ok: boolean, msg: string, p: ExecutorResponsePayload | null, backendBaseUrl = ''): Promise<void> { if (!r?.runId) return; await finishAutomationRunRecord(r.runId, ok ? 'success' : 'failed', msg || (ok ? 'completed' : 'failed'), p, collectResultFiles(p), { backendBaseUrl }) }
+async function finishBackendRunRecord(r: AutomationRunRecord | null, ok: boolean, msg: string, p: ExecutorResponsePayload | null, backendBaseUrl = ''): Promise<void> { if (!r?.runId) return; await finishAutomationRunRecord(r.runId, ok ? 'success' : 'failed', msg || (ok ? 'completed' : 'failed'), p, await attachAutomationRunFileContents(collectResultFiles(p)), { backendBaseUrl }) }
 function collectResultFiles(p: ExecutorResponsePayload | null): AutomationRunFileInput[] {
   const u = getExecutorArtifactDownloadUrls(p); if (!u) return []
   return [

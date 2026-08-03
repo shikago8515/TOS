@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 export async function persistTcInvArtifacts(options) {
@@ -13,16 +13,60 @@ export async function persistTcInvArtifacts(options) {
 
   await writeFile(resultJsonPath, JSON.stringify(result, null, 2), "utf8");
   await writeTcInvResultWorkbook(resultExcelPath, result, exceljs);
+  const previewPdfFiles = await persistTcInvPreviewPdfArtifacts({
+    artifactsDir,
+    result,
+    safeRunId,
+  });
 
   return {
     downloadUrls: {
       resultJsonUrl: `/artifacts/${resultJsonName}`,
       resultExcelUrl: `/artifacts/${resultExcelName}`,
+      previewPdfFiles,
     },
+    previewPdfArtifactCount: previewPdfFiles.length,
     failedRowCount: countFailedTcInvRows(rows, result.failedInvoiceNumbers),
     resultExcelPath,
     resultJsonPath,
   };
+}
+
+async function persistTcInvPreviewPdfArtifacts({ artifactsDir, result, safeRunId }) {
+  const processedResults = Array.isArray(result?.processedInvoiceResults)
+    ? result.processedInvoiceResults
+    : [];
+  const artifacts = [];
+
+  for (const [index, item] of processedResults.entries()) {
+    const previewPdf = item?.previewResult?.validateResult?.previewPdfDownloadResult
+      || item?.previewResult?.previewPdfDownloadResult
+      || item?.previewPdfDownloadResult;
+    const sourcePath = String(previewPdf?.filePath || "").trim();
+    if (!previewPdf?.ok || !sourcePath) continue;
+
+    const originalFileName = String(previewPdf.fileName || path.basename(sourcePath) || `invoice-${index + 1}.pdf`);
+    const artifactFileName = `${safeRunId}-preview-pdf-${String(index + 1).padStart(4, "0")}-${sanitizeFileSegment(originalFileName)}`;
+    const artifactPath = path.join(artifactsDir, artifactFileName);
+    try {
+      if (path.resolve(sourcePath) !== path.resolve(artifactPath)) {
+        await copyFile(sourcePath, artifactPath);
+      }
+      const fileStat = await stat(artifactPath);
+      artifacts.push({
+        invoiceNumber: String(item?.invoiceNumber || "").trim(),
+        fileName: originalFileName,
+        artifactFileName,
+        url: `/artifacts/${artifactFileName}`,
+        contentType: "application/pdf",
+        size: fileStat.size,
+      });
+    } catch (error) {
+      previewPdf.artifactError = error instanceof Error ? error.message : String(error || "Preview PDF artifact persist failed.");
+    }
+  }
+
+  return artifacts;
 }
 
 export async function writeTcInvResultWorkbook(targetPath, result, exceljs) {

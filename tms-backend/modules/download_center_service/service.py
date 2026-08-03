@@ -17,6 +17,7 @@ MAX_BATCH_DOWNLOAD_FILES = 1000
 def build_filters(
     *,
     module_id: str | None = None,
+    person_id: str | None = None,
     activity_type: str | None = None,
     status: str | None = None,
     keyword: str | None = None,
@@ -31,6 +32,7 @@ def build_filters(
     created_from, created_to = parse_beijing_date_range(date_from, date_to)
     return DownloadCenterFilters(
         module_id=_optional_text(module_id),
+        person_id=_optional_text(person_id),
         activity_type=_optional_text(activity_type),
         status_values=normalize_status_values(status),
         keyword=_optional_text(keyword),

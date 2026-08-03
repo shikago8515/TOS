@@ -859,6 +859,8 @@ const staticTextTranslations: Record<string, string> = {
   可下载结果: 'Downloadable Results',
   当前页: 'Current Page',
   全部模块: 'All Modules',
+  人物: 'Person',
+  全部人物: 'All People',
   模块: 'Modules',
   '远端读取失败，当前显示本机缓存': 'Remote loading failed. Showing local cache.',
   正在读取历史结果: 'Loading history results',

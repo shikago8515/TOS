@@ -12,6 +12,7 @@ class DownloadCenterFilters:
     """下载中心查询条件，所有值均由 API 层完成格式校验。"""
 
     module_id: str | None = None
+    person_id: str | None = None
     activity_type: str | None = None
     status_values: tuple[str, ...] = ()
     keyword: str | None = None
@@ -428,6 +429,19 @@ def list_filter_options() -> dict[str, list[dict[str, str]] | list[str]]:
             ]
             cursor.execute(
                 """
+                SELECT DISTINCT person_id AS value
+                FROM tos_activity_records
+                WHERE person_id <> ''
+                ORDER BY person_id ASC
+                """
+            )
+            people = [
+                str(row.get("value") or "")
+                for row in (cursor.fetchall() or [])
+                if str(row.get("value") or "").strip()
+            ]
+            cursor.execute(
+                """
                 SELECT DISTINCT storage_provider AS value
                 FROM tos_activity_files
                 WHERE storage_provider <> ''
@@ -441,6 +455,7 @@ def list_filter_options() -> dict[str, list[dict[str, str]] | list[str]]:
             ]
     return {
         "modules": modules,
+        "people": people,
         "activityTypes": activity_types,
         "sourceSystems": source_systems,
         "storageProviders": storage_providers,
@@ -453,6 +468,9 @@ def _build_activity_where(filters: DownloadCenterFilters) -> tuple[str, list[Any
     if filters.module_id:
         conditions.append("ar.module_id = %s")
         params.append(filters.module_id)
+    if filters.person_id:
+        conditions.append("ar.person_id = %s")
+        params.append(filters.person_id)
     if filters.activity_type:
         conditions.append("ar.activity_type = %s")
         params.append(filters.activity_type)
@@ -497,6 +515,9 @@ def _build_file_where(filters: DownloadCenterFilters) -> tuple[str, list[Any]]:
     if filters.module_id:
         conditions.append("ar.module_id = %s")
         params.append(filters.module_id)
+    if filters.person_id:
+        conditions.append("ar.person_id = %s")
+        params.append(filters.person_id)
     if filters.activity_type:
         conditions.append("ar.activity_type = %s")
         params.append(filters.activity_type)

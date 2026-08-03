@@ -3,11 +3,16 @@
   "date": "2026-08-03",
   "noticeId": "2026-08-03-v1.0.0-beta.3.94",
   "showPopup": false,
-  "added": [],
-  "improved": [],
+  "added": [
+    "下载中心新增刷新按钮和人物筛选"
+  ],
+  "improved": [
+    "统一下载中心筛选控件字号与页面正文视觉层级"
+  ],
   "fixed": [
     "process every filtered task",
-    "修复 Ticket ownership B 类多 PO 页面 Working Number 错配问题，按同一表格行逐条读取并以完整扫描结果为准"
+    "修复 Ticket ownership B 类多 PO 页面 Working Number 错配问题，按同一表格行逐条读取并以完整扫描结果为准",
+    "补齐 VENT、YUEN TAI、TC INV、XO TC INV、Released Bulk、Infornexus Auto Add、Invoice 下载和样品自动化的本机结果文件云端归档，结果 Excel、失败明细和业务 PDF 可在下载中心统一下载"
   ],
   "modules": [],
   "sections": []

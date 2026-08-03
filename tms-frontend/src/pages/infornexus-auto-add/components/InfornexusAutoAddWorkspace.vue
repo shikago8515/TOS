@@ -225,6 +225,7 @@ import AutomationAccountProfileManager from '../../web-automation/components/Aut
 import DownloadCenterModuleHistoryPanel from '../../download-center/components/DownloadCenterModuleHistoryPanel.vue'
 import type { AutomationAppInfo } from '../../../types/electronApi'
 import type { AutomationRunFileInput, AutomationRunRecord, AutomationTemplate, LocalExecutorHealth } from '../../web-automation/webAutomationApi'
+import { attachAutomationRunFileContents } from '../../web-automation/automationRunFileContent'
 import {
   createAutomationRunRecord, downloadAutomationTemplate,
   fetchAutomationApps, fetchAutomationTemplates, finishAutomationRunRecord,
@@ -535,7 +536,7 @@ async function resolveRunCredentialsPayload(): Promise<Record<string, string>> {
 
 function readErrorMessage(e: unknown, fb: string): string { return e instanceof Error && e.message ? e.message : fb }
 async function createBackendRunRecord(f: File): Promise<AutomationRunRecord | null> { if (!entry) return null; return createAutomationRunRecord(entry.id, f, `${entry.title}`) }
-async function finishBackendRunRecord(r: AutomationRunRecord | null, ok: boolean, msg: string, p: ExecutorResponsePayload | null): Promise<void> { if (!r?.runId) return; await finishAutomationRunRecord(r.runId, ok ? 'success' : 'failed', msg || (ok ? 'completed' : 'failed'), p, collectResultFiles(p)) }
+async function finishBackendRunRecord(r: AutomationRunRecord | null, ok: boolean, msg: string, p: ExecutorResponsePayload | null): Promise<void> { if (!r?.runId) return; await finishAutomationRunRecord(r.runId, ok ? 'success' : 'failed', msg || (ok ? 'completed' : 'failed'), p, await attachAutomationRunFileContents(collectResultFiles(p))) }
 function collectResultFiles(p: ExecutorResponsePayload | null): AutomationRunFileInput[] {
   const u = getExecutorArtifactDownloadUrls(p); if (!u) return []
   return [bfi(u.resultExcelUrl, 'result_excel', 'autoadd-last-result.xlsx'), bfi(u.resultJsonUrl, 'result_json', 'autoadd-last-result.json'), bfi(u.failedPoExcelUrl, 'failed_rows_excel', 'autoadd-last-failed.xlsx'), bfi(u.failedPoJsonUrl, 'failed_rows_json', 'autoadd-last-failed.json')].filter((x): x is AutomationRunFileInput => Boolean(x))

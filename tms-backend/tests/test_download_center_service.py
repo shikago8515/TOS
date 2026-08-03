@@ -30,12 +30,14 @@ class DownloadCenterServiceTests(unittest.TestCase):
     def test_build_filters_normalizes_status_and_beijing_date_range(self) -> None:
         filters = service.build_filters(
             module_id=" shipping ",
+            person_id=" jessica ",
             status="interrupted",
             date_from="2026-07-29",
             date_to="2026-07-29",
         )
 
         self.assertEqual(filters.module_id, "shipping")
+        self.assertEqual(filters.person_id, "jessica")
         self.assertEqual(filters.status_values, ("interrupted", "canceled", "cancelled"))
         self.assertEqual(filters.created_from, datetime(2026, 7, 28, 16, 0, 0))
         self.assertEqual(filters.created_to, datetime(2026, 7, 29, 16, 0, 0))
@@ -116,6 +118,17 @@ class DownloadCenterServiceTests(unittest.TestCase):
         self.assertEqual(params[:2], ["success", "completed"])
         self.assertEqual(params[-3], "%.pdf")
         self.assertEqual(params[-2:], [1785340800, 1785427200])
+
+    def test_person_filter_is_applied_to_activity_and_file_queries(self) -> None:
+        filters = repository.DownloadCenterFilters(person_id="jessica")
+
+        activity_where, activity_params = repository._build_activity_where(filters)
+        file_where, file_params = repository._build_file_where(filters)
+
+        self.assertIn("ar.person_id = %s", activity_where)
+        self.assertEqual(activity_params, ["jessica"])
+        self.assertIn("ar.person_id = %s", file_where)
+        self.assertEqual(file_params, ["jessica"])
 
     @patch("modules.download_center_service.service.repository.list_activities")
     @patch("modules.download_center_service.service.repository.count_activities")

@@ -28,6 +28,7 @@ export interface DownloadCenterOption {
 
 export interface DownloadCenterFilterOptions {
   modules: DownloadCenterOption[]
+  people: string[]
   sourceSystems: string[]
   storageProviders: string[]
   fileTypes: string[]
@@ -97,6 +98,7 @@ export interface DownloadCenterPagination {
 
 export interface DownloadCenterQuery {
   moduleId?: string
+  personId?: string
   activityType?: string
   status?: string
   keyword?: string
@@ -144,6 +146,7 @@ export async function fetchDownloadCenterFilters(
   })
   return {
     modules: Array.isArray(payload.filters?.modules) ? payload.filters.modules : [],
+    people: Array.isArray(payload.filters?.people) ? payload.filters.people : [],
     sourceSystems: Array.isArray(payload.filters?.sourceSystems) ? payload.filters.sourceSystems : [],
     storageProviders: Array.isArray(payload.filters?.storageProviders) ? payload.filters.storageProviders : [],
     fileTypes: Array.isArray(payload.filters?.fileTypes) ? payload.filters.fileTypes : [],
@@ -348,6 +351,7 @@ export function toAutomationRunFileRecord(file: DownloadCenterFile): AutomationR
 function buildQuery(params: DownloadCenterQuery): URLSearchParams {
   const query = new URLSearchParams()
   setQueryValue(query, 'moduleId', params.moduleId)
+  setQueryValue(query, 'personId', params.personId)
   setQueryValue(query, 'activityType', params.activityType)
   setQueryValue(query, 'status', params.status)
   setQueryValue(query, 'keyword', params.keyword)

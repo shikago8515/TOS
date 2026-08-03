@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import test from "node:test";
 
-import { buildTcInvResultRows, writeTcInvResultWorkbook } from "./artifacts.mjs";
+import { buildTcInvResultRows, persistTcInvArtifacts, writeTcInvResultWorkbook } from "./artifacts.mjs";
 
 const require = createRequire(import.meta.url);
 const exceljs = require("exceljs");
@@ -64,6 +64,41 @@ test("writes only the three-column formatted result sheet", async () => {
     assert.equal(worksheet.getCell("B2").fill.fgColor.argb, "FF92D050");
     assert.equal(worksheet.getCell("C3").fill.fgColor.argb, "FFFF0000");
     assert.equal(worksheet.columnCount, 3);
+  } finally {
+    await rm(tempDirectory, { recursive: true, force: true });
+  }
+});
+
+test("copies downloaded Preview PDFs into executor artifacts", async () => {
+  const tempDirectory = await mkdtemp(path.join(os.tmpdir(), "xo-tc-inv-pdf-artifact-"));
+  const sourcePdfPath = path.join(tempDirectory, "downloaded", "XO TC Invoice 1001.pdf");
+  const artifactsDirectory = path.join(tempDirectory, "artifacts");
+  const result = createResult();
+  result.processedInvoiceResults[0].previewResult.validateResult.previewPdfDownloadResult = {
+    ok: true,
+    filePath: sourcePdfPath,
+    fileName: "XO TC Invoice 1001.pdf",
+  };
+
+  try {
+    await mkdir(path.dirname(sourcePdfPath), { recursive: true });
+    await writeFile(sourcePdfPath, Buffer.from("%PDF-xo-tc-inv"));
+    const artifacts = await persistTcInvArtifacts({
+      artifactsDir: artifactsDirectory,
+      exceljs,
+      result,
+      rows: [],
+      runId: "run-xo-tc-1001",
+    });
+
+    assert.equal(artifacts.downloadUrls.previewPdfFiles.length, 1);
+    const archived = artifacts.downloadUrls.previewPdfFiles[0];
+    assert.equal(archived.invoiceNumber, "10-07-26-1125");
+    assert.equal(archived.contentType, "application/pdf");
+    assert.deepEqual(
+      await readFile(path.join(artifactsDirectory, archived.artifactFileName)),
+      Buffer.from("%PDF-xo-tc-inv"),
+    );
   } finally {
     await rm(tempDirectory, { recursive: true, force: true });
   }

@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 export function buildPoAutoDownloadFailureDetails(result, rows = []) {
@@ -53,6 +53,7 @@ export async function persistPoAutoDownloadArtifacts(options) {
   const latestFailedJsonPath = path.join(artifactsDir, "po-auto-download-last-failed-rows.json");
   const latestFailedExcelPath = path.join(artifactsDir, "po-auto-download-last-failed-rows.xlsx");
   const failedRows = buildPoAutoDownloadFailureDetails(result, rows);
+  const invoicePdfFiles = await persistInvoicePdfArtifacts({ artifactsDir, result, safeRunId });
 
   const artifacts = {
     runId: safeRunId,
@@ -74,6 +75,7 @@ export async function persistPoAutoDownloadArtifacts(options) {
       latestResultExcelUrl: "/artifacts/po-auto-download-last-result.xlsx",
       latestFailedPoJsonUrl: "/artifacts/po-auto-download-last-failed-rows.json",
       latestFailedPoExcelUrl: "/artifacts/po-auto-download-last-failed-rows.xlsx",
+      invoicePdfFiles,
     },
   };
 
@@ -94,6 +96,42 @@ export async function persistPoAutoDownloadArtifacts(options) {
   await writePoAutoDownloadFailedWorkbook(latestFailedExcelPath, failedRows, xlsx);
 
   return artifacts;
+}
+
+async function persistInvoicePdfArtifacts({ artifactsDir, result, safeRunId }) {
+  const resultRows = Array.isArray(result?.invoiceResults)
+    ? result.invoiceResults
+    : Array.isArray(result?.poResults)
+      ? result.poResults
+      : [];
+  const invoicePdfFiles = [];
+
+  for (const [index, item] of resultRows.filter((row) => row?.ok && row?.filePath).entries()) {
+    const sourcePath = path.resolve(String(item.filePath).trim());
+    const originalFileName = String(item.fileName || path.basename(sourcePath) || `invoice-${index + 1}.pdf`).trim();
+    const sourceBaseName = sanitizeFileSegment(path.parse(originalFileName).name || `invoice-${index + 1}`);
+    const sequence = String(index + 1).padStart(2, "0");
+    const artifactFileName = `${safeRunId}-invoice-pdf-${sequence}-${sourceBaseName}.pdf`;
+    const artifactPath = path.resolve(artifactsDir, artifactFileName);
+
+    try {
+      if (sourcePath !== artifactPath) await copyFile(sourcePath, artifactPath);
+      const fileStat = await stat(artifactPath);
+      invoicePdfFiles.push({
+        invoiceNumber: String(item.invoiceNumber || item.poNo || "").trim(),
+        fileName: originalFileName,
+        artifactFileName,
+        url: `/artifacts/${artifactFileName}`,
+        contentType: "application/pdf",
+        size: fileStat.size,
+      });
+    } catch (error) {
+      item.artifactError = error instanceof Error ? error.message : String(error || "Invoice PDF artifact persist failed.");
+    }
+  }
+
+  result.invoicePdfArtifactFiles = invoicePdfFiles;
+  return invoicePdfFiles;
 }
 
 async function writePoAutoDownloadResultWorkbook(targetPath, result, rows, failedRows, xlsx) {

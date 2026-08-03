@@ -345,6 +345,7 @@ import DownloadCenterModuleHistoryPanel from '../../download-center/components/D
 import { buildBackendDownloadUrl } from '../../../shared/api/backendClient'
 import type { AutomationAppInfo } from '../../../types/electronApi'
 import type { AutomationRunFileInput, AutomationRunRecord, LocalExecutorHealth } from '../../web-automation/webAutomationApi'
+import { attachAutomationRunFileContents } from '../../web-automation/automationRunFileContent'
 import {
   extractExecutorRunProgress,
   getExecutorArtifactDownloadUrls,
@@ -1197,24 +1198,39 @@ async function finishBackendRunRecord(
     ok ? 'success' : 'failed',
     messageText || (ok ? 'completed' : 'failed'),
     payload,
-    collectResultFiles(payload),
+    await attachAutomationRunFileContents(collectResultFiles(payload)),
   )
 }
 
 function collectResultFiles(payload: ExecutorResponsePayload | null): AutomationRunFileInput[] {
   const urls = getExecutorArtifactDownloadUrls(payload)
   if (!urls) return []
-  return [
+  const summaryFiles = [
     buildRunFileInput(urls.resultExcelUrl, 'result_excel', 'po-auto-download-result.xlsx'),
     buildRunFileInput(urls.resultJsonUrl, 'result_json', 'po-auto-download-result.json'),
     buildRunFileInput(urls.failedPoExcelUrl || urls.failedRowsExcelUrl, 'failed_rows_excel', 'po-auto-download-failed-rows.xlsx'),
     buildRunFileInput(urls.failedPoJsonUrl || urls.failedRowsJsonUrl, 'failed_rows_json', 'po-auto-download-failed-rows.json'),
   ].filter((item): item is AutomationRunFileInput => Boolean(item))
+  const invoicePdfFiles = Array.isArray(urls.invoicePdfFiles)
+    ? urls.invoicePdfFiles
+      .map((item, index) => {
+        if (!isJsonRecord(item)) return null
+        const fileName = String(item.fileName || `invoice-${index + 1}.pdf`).trim()
+        return buildRunFileInput(item.url, 'invoice_pdf', fileName, 'application/pdf')
+      })
+      .filter((item): item is AutomationRunFileInput => Boolean(item))
+    : []
+  return [...summaryFiles, ...invoicePdfFiles]
 }
 
-function buildRunFileInput(rawPath: unknown, fileRole: string, fileName: string): AutomationRunFileInput | null {
+function buildRunFileInput(
+  rawPath: unknown,
+  fileRole: string,
+  fileName: string,
+  contentType?: string,
+): AutomationRunFileInput | null {
   const url = buildArtifactUrl(rawPath)
-  return url ? { url, fileRole, fileName } : null
+  return url ? { url, fileRole, fileName, ...(contentType ? { contentType } : {}) } : null
 }
 
 function buildArtifactUrl(rawPath: unknown): string {

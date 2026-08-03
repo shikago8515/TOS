@@ -190,6 +190,7 @@ function fileRoleLabel(role: string): string {
     carton_range_check_excel: '箱数校验',
     preview_pdf: 'Preview PDF',
     packing_list_pdf: '箱单 PDF',
+    invoice_pdf: 'Invoice PDF',
     screenshot: '截图',
     log: '日志',
   }

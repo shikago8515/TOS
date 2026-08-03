@@ -68,6 +68,7 @@ describe('downloadCenterApi', () => {
     }) as typeof fetch
 
     const payload = await fetchDownloadCenterFiles({
+      personId: 'jessica',
       fileType: 'Excel',
       storageProvider: 'minio',
       page: 2,
@@ -75,6 +76,7 @@ describe('downloadCenterApi', () => {
     })
 
     expect(payload.files[0]?.downloadPath).toBe('/api/download-center/files/9/download')
+    expect(requests[0]).toContain('personId=jessica')
     expect(requests[0]).toContain('fileType=Excel')
     expect(requests[0]).toContain('storageProvider=minio')
     expect(payload.pagination.total).toBe(81)

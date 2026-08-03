@@ -87,8 +87,31 @@
       </label>
 
       <label class="dc-field">
+        <span>{{ text('人物') }}</span>
+        <ElSelect
+          v-model="filters.personId"
+          class="dc-element-select"
+          popper-class="dc-select-popper"
+          :placeholder="text('全部人物')"
+        >
+          <ElOption :label="text('全部人物')" value="" />
+          <ElOption
+            v-for="personId in filterOptions.people"
+            :key="personId"
+            :label="personLabel(personId)"
+            :value="personId"
+          />
+        </ElSelect>
+      </label>
+
+      <label class="dc-field">
         <span>{{ text('功能模块') }}</span>
-        <ElSelect v-model="filters.moduleId" class="dc-element-select" :placeholder="text('全部模块')">
+        <ElSelect
+          v-model="filters.moduleId"
+          class="dc-element-select"
+          popper-class="dc-select-popper"
+          :placeholder="text('全部模块')"
+        >
           <ElOption :label="text('全部模块')" value="" />
           <ElOption
             v-for="option in filterOptions.modules"
@@ -101,7 +124,12 @@
 
       <label class="dc-field">
         <span>{{ text('任务类型') }}</span>
-        <ElSelect v-model="filters.activityType" class="dc-element-select" :placeholder="text('全部类型')">
+        <ElSelect
+          v-model="filters.activityType"
+          class="dc-element-select"
+          popper-class="dc-select-popper"
+          :placeholder="text('全部类型')"
+        >
           <ElOption :label="text('全部类型')" value="" />
           <ElOption
             v-for="option in filterOptions.activityTypes"
@@ -114,7 +142,12 @@
 
       <label v-if="activeView === 'files'" class="dc-field">
         <span>{{ text('文件类型') }}</span>
-        <ElSelect v-model="filters.fileType" class="dc-element-select" :placeholder="text('全部文件')">
+        <ElSelect
+          v-model="filters.fileType"
+          class="dc-element-select"
+          popper-class="dc-select-popper"
+          :placeholder="text('全部文件')"
+        >
           <ElOption :label="text('全部文件')" value="" />
           <ElOption v-for="option in filterOptions.fileTypes" :key="option" :label="text(option)" :value="option" />
         </ElSelect>
@@ -122,7 +155,12 @@
 
       <label class="dc-field">
         <span>{{ text('执行状态') }}</span>
-        <ElSelect v-model="filters.status" class="dc-element-select" :placeholder="text('全部状态')">
+        <ElSelect
+          v-model="filters.status"
+          class="dc-element-select"
+          popper-class="dc-select-popper"
+          :placeholder="text('全部状态')"
+        >
           <ElOption :label="text('全部状态')" value="" />
           <ElOption :label="text('运行中')" value="running" />
           <ElOption :label="text('成功')" value="success" />
@@ -134,7 +172,12 @@
 
       <label v-if="activeView === 'files'" class="dc-field">
         <span>{{ text('存储位置') }}</span>
-        <ElSelect v-model="filters.storageProvider" class="dc-element-select" :placeholder="text('全部位置')">
+        <ElSelect
+          v-model="filters.storageProvider"
+          class="dc-element-select"
+          popper-class="dc-select-popper"
+          :placeholder="text('全部位置')"
+        >
           <ElOption :label="text('全部位置')" value="" />
           <ElOption
             v-for="option in filterOptions.storageProviders"
@@ -147,7 +190,12 @@
 
       <label class="dc-field">
         <span>{{ text('来源系统') }}</span>
-        <ElSelect v-model="filters.sourceSystem" class="dc-element-select" :placeholder="text('全部来源')">
+        <ElSelect
+          v-model="filters.sourceSystem"
+          class="dc-element-select"
+          popper-class="dc-select-popper"
+          :placeholder="text('全部来源')"
+        >
           <ElOption :label="text('全部来源')" value="" />
           <ElOption v-for="option in filterOptions.sourceSystems" :key="option" :label="option" :value="option" />
         </ElSelect>
@@ -168,10 +216,19 @@
       </fieldset>
 
       <div class="dc-filter-actions">
+        <button
+          class="dc-button dc-button--secondary"
+          type="button"
+          :disabled="refreshing || loading"
+          @click="refreshData"
+        >
+          <AppIcon name="refresh-cw" :class="{ 'dc-refresh-icon--spinning': refreshing }" />
+          {{ text(refreshing ? '刷新中' : '刷新') }}
+        </button>
         <button class="dc-button dc-button--secondary" type="button" @click="resetFilters">
           {{ text('重置') }}
         </button>
-        <button class="dc-button dc-button--primary" type="submit">
+        <button class="dc-button dc-button--primary" type="submit" :disabled="loading">
           <AppIcon name="file-search" />
           {{ text('搜索') }}
         </button>
@@ -336,7 +393,12 @@
     <footer class="dc-footer">
       <span>{{ text('共') }} <strong>{{ pagination.total.toLocaleString() }}</strong> {{ text('条') }}</span>
       <div class="dc-pagination">
-        <ElSelect v-model="pageSize" class="dc-page-size-select" :aria-label="text('每页条数')">
+        <ElSelect
+          v-model="pageSize"
+          class="dc-page-size-select"
+          popper-class="dc-select-popper"
+          :aria-label="text('每页条数')"
+        >
           <ElOption :label="`20 ${text('条/页')}`" :value="20" />
           <ElOption :label="`50 ${text('条/页')}`" :value="50" />
           <ElOption :label="`100 ${text('条/页')}`" :value="100" />
@@ -495,6 +557,7 @@ import { useRoute } from 'vue-router'
 
 import AppIcon from '../../shared/ui/AppIcon.vue'
 import { useAppLanguage } from '../../shared/i18n/appLanguage'
+import { findProcessHistoryPersonById } from '../../shared/process/processHistoryPeople'
 import {
   downloadDownloadCenterFile,
   downloadDownloadCenterFiles,
@@ -518,6 +581,7 @@ const { text } = useAppLanguage()
 const route = useRoute()
 const activeView = ref<DownloadCenterView>(route.query.view === 'activities' ? 'activities' : 'files')
 const loading = ref(false)
+const refreshing = ref(false)
 const errorMessage = ref('')
 const activities = ref<DownloadCenterActivity[]>([])
 const files = ref<DownloadCenterFile[]>([])
@@ -545,6 +609,7 @@ const summary = reactive<DownloadCenterSummary>({
 })
 const filterOptions = reactive<DownloadCenterFilterOptions>({
   modules: [],
+  people: [],
   sourceSystems: [],
   storageProviders: [],
   fileTypes: [],
@@ -553,6 +618,7 @@ const filterOptions = reactive<DownloadCenterFilterOptions>({
 const pagination = reactive<DownloadCenterPagination>({ page: 1, pageSize: 20, total: 0 })
 const filters = reactive({
   keyword: '',
+  personId: '',
   moduleId: typeof route.query.moduleId === 'string' ? route.query.moduleId : '',
   activityType: '',
   fileType: '',
@@ -646,6 +712,7 @@ async function loadCurrentPage(): Promise<void> {
   try {
     const commonQuery = {
       moduleId: filters.moduleId,
+      personId: filters.personId,
       activityType: filters.activityType,
       status: filters.status,
       keyword: filters.keyword,
@@ -689,9 +756,21 @@ function applySearch(): void {
   void loadCurrentPage()
 }
 
+async function refreshData(): Promise<void> {
+  if (refreshing.value) return
+  refreshing.value = true
+  clearPageSelection()
+  try {
+    await Promise.all([loadSummary(), loadFilterOptions(), loadCurrentPage()])
+  } finally {
+    refreshing.value = false
+  }
+}
+
 function resetFilters(): void {
   Object.assign(filters, {
     keyword: '',
+    personId: '',
     moduleId: '',
     activityType: '',
     fileType: '',
@@ -702,6 +781,15 @@ function resetFilters(): void {
     dateTo: '',
   })
   applySearch()
+}
+
+function personLabel(personId: string): string {
+  const normalizedId = personId.trim().toLowerCase()
+  const knownPerson = findProcessHistoryPersonById(normalizedId)
+  if (knownPerson) return knownPerson.label
+  return normalizedId
+    .replace(/[-_]+/g, ' ')
+    .replace(/(^|\s)\S/g, (character) => character.toUpperCase())
 }
 
 async function openActivity(record: DownloadCenterActivity): Promise<void> {
@@ -993,7 +1081,7 @@ function readError(error: unknown, fallback: string): string {
 
 .dc-filters {
   display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
+  grid-template-columns: repeat(14, minmax(0, 1fr));
   gap: 10px;
   align-items: end;
   border-bottom: 1px solid var(--dc-line);
@@ -1035,6 +1123,30 @@ function readError(error: unknown, fallback: string): string {
 .dc-element-select,
 .dc-date-picker { width: 100% !important; }
 
+:deep(.dc-element-select .el-select__wrapper),
+:deep(.dc-page-size-select .el-select__wrapper) {
+  min-height: 34px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+:deep(.dc-element-select .el-select__placeholder),
+:deep(.dc-element-select .el-select__selected-item),
+:deep(.dc-element-select .el-select__input),
+:deep(.dc-page-size-select .el-select__placeholder),
+:deep(.dc-page-size-select .el-select__selected-item),
+:deep(.dc-page-size-select .el-select__input),
+:deep(.dc-date-picker .el-range-input),
+:deep(.dc-date-picker .el-range-separator) {
+  font-size: 12px;
+  font-weight: 500;
+}
+
+:global(.dc-select-popper .el-select-dropdown__item) {
+  font-size: 12px;
+  font-weight: 500;
+}
+
 :deep(.dc-date-picker.el-date-editor) {
   width: 100% !important;
   min-width: 0;
@@ -1047,8 +1159,8 @@ function readError(error: unknown, fallback: string): string {
   z-index: 1;
   display: grid;
   min-width: 0;
-  grid-column: -3 / -1;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-column: -4 / -1;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
 
@@ -1062,9 +1174,19 @@ function readError(error: unknown, fallback: string): string {
   border-radius: 7px;
   padding: 0 15px;
   cursor: pointer;
-  font-weight: 700;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
 }
 .dc-button--secondary { border: 1px solid #dce3ec; background: #fff; color: #536078; }
+.dc-button--secondary:hover:not(:disabled) {
+  border-color: #b7d4d2;
+  background: #f7fffd;
+  color: #0f766e;
+}
+.dc-button:disabled { cursor: not-allowed; opacity: 0.58; }
+.dc-refresh-icon--spinning { animation: dc-refresh-spin 0.8s linear infinite; }
+@keyframes dc-refresh-spin { to { transform: rotate(360deg); } }
 .dc-filter-actions .dc-button--primary {
   border: 1px solid #0d9488;
   background: #0d9488;
@@ -1764,6 +1886,7 @@ function readError(error: unknown, fallback: string): string {
 
 @media (max-width: 1500px) {
   .dc-filters { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .dc-filter-actions { grid-column: span 3; }
 }
 
 @media (max-width: 1000px) {
@@ -1776,6 +1899,7 @@ function readError(error: unknown, fallback: string): string {
   .dc-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 12px 14px 14px; }
   .dc-field--keyword,
   .dc-field--date { grid-column: 1 / -1; }
+  .dc-filter-actions { grid-column: 1 / -1; }
   .dc-table-shell { min-height: 420px; }
   .dc-footer { padding: 0 14px; }
 }

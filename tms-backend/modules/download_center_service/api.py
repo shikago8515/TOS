@@ -44,6 +44,7 @@ def read_filters() -> dict[str, object]:
 @router.get("/activities")
 def read_activities(
     moduleId: str | None = Query(None),
+    personId: str | None = Query(None),
     activityType: str | None = Query(None),
     status: str | None = Query(None),
     keyword: str | None = Query(None),
@@ -56,6 +57,7 @@ def read_activities(
     try:
         filters = service.build_filters(
             module_id=moduleId,
+            person_id=personId,
             activity_type=activityType,
             status=status,
             keyword=keyword,
@@ -89,6 +91,7 @@ def read_activity_detail(activity_id: str) -> dict[str, object]:
 @router.get("/files")
 def read_files(
     moduleId: str | None = Query(None),
+    personId: str | None = Query(None),
     activityType: str | None = Query(None),
     fileType: str | None = Query(None),
     status: str | None = Query(None),
@@ -103,6 +106,7 @@ def read_files(
     try:
         filters = service.build_filters(
             module_id=moduleId,
+            person_id=personId,
             activity_type=activityType,
             file_type=fileType,
             status=status,

@@ -11,6 +11,8 @@ export interface ExecutorArtifactDownloadUrls extends JsonRecord {
   failedPackingListJsonUrl?: unknown
   cartonRangeCheckExcelUrl?: unknown
   latestCartonRangeCheckExcelUrl?: unknown
+  invoicePdfFiles?: unknown
+  previewPdfFiles?: unknown
 }
 
 export interface ExecutorArtifacts extends JsonRecord {
