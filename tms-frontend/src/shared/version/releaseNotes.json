@@ -1,13 +1,16 @@
 {
-  "version": "1.0.0-beta.3.96",
+  "version": "1.0.0-beta.3.97",
   "date": "2026-08-03",
-  "noticeId": "2026-08-03-v1.0.0-beta.3.96",
+  "noticeId": "2026-08-03-v1.0.0-beta.3.97",
   "showPopup": false,
   "added": [],
-  "improved": [],
+  "improved": [
+    "use ten focused lookup workers"
+  ],
   "fixed": [
-    "upgrade deployed row policy",
-    "enforce per-type export fields"
+    "合并 Jane 成品表尺码分组修复",
+    "修复 Jane 成品表尺码分组",
+    "稳定开发容器环境"
   ],
   "modules": [],
   "sections": []

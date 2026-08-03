@@ -1,3 +1,15 @@
+## [1.0.0-beta.3.97](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.96...v1.0.0-beta.3.97) (2026-08-03)
+
+### Bug Fixes
+
+* 修复 Jane 成品表尺码分组 ([4aeec78](http://172.16.48.208:3001/luenthai-ai/TOS/commit/4aeec78f75b31df60f1d3ef83f8668f6a10dc775))
+* 合并 Jane 成品表尺码分组修复 ([9ffc98f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/9ffc98f8005af5a9e178c6696d653a1f31f96c82))
+* 稳定开发容器环境 ([9b0bb63](http://172.16.48.208:3001/luenthai-ai/TOS/commit/9b0bb6308607036578b634267c46f710e55e7337))
+
+### Performance Improvements
+
+* **n8n-ticket-owner:** use ten focused lookup workers ([107f75c](http://172.16.48.208:3001/luenthai-ai/TOS/commit/107f75c78298e089d097bd8b264ca8a85ddab7d6))
+
 ## [1.0.0-beta.3.96](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.95...v1.0.0-beta.3.96) (2026-08-03)
 
 ### Bug Fixes

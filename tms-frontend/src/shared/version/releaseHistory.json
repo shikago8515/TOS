@@ -260,6 +260,16 @@
     "description": "以北京 3.76 热补丁为必须保留的最新来源，与当前 Git 和本机源码逐文件合并；保留 Proceed with Request（F 类）采集、Handle Request 的真实 PO/Request 映射、Release/Unrelease 对 Factory 与 Working Number 的补全，并将 Excel 上传链路统一为前端直连本机 Playwright 执行器。合并版直接发布为 4.0，同步本机、两台服务器与 Git。"
   },
   {
+    "recordKey": "release-v1.0.0-beta.3.97",
+    "version": "1.0.0-beta.3.97",
+    "releaseDate": "2026-08-03",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.97",
+    "description": "Release v1.0.0-beta.3.97. Channel: beta.3. Commit: 9ffc98f8005af5a9e178c6696d653a1f31f96c82. Release notes: use ten focused lookup workers；合并 Jane 成品表尺码分组修复；修复 Jane 成品表尺码分组."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.96",
     "version": "1.0.0-beta.3.96",
     "releaseDate": "2026-08-03",
