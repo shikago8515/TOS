@@ -1,13 +1,15 @@
 {
-  "version": "1.0.0-beta.3.89",
+  "version": "1.0.0-beta.3.90",
   "date": "2026-08-03",
-  "noticeId": "2026-08-03-v1.0.0-beta.3.89",
-  "showPopup": false,
-  "added": [],
+  "noticeId": "2026-08-03-v1.0.0-beta.3.90",
+  "showPopup": true,
+  "added": [
+    "添加 devcontainer 开发容器配置"
+  ],
   "improved": [],
   "fixed": [
-    "collect review main tickets by request",
-    "修复B类工单多PO只读采集"
+    "retry transient SAP OData responses",
+    "清空B类工单Factory字段"
   ],
   "modules": [],
   "sections": []
