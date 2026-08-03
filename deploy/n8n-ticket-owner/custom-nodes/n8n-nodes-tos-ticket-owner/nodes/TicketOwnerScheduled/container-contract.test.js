@@ -403,6 +403,10 @@ test("container patches Task Center request-first fallback without changing the 
     upgradedBroadCollectorAdapter.match(/function n8nBuildDirectTaskRows[\s\S]*?(?=function n8nFilterRecoveredFailedTickets)/)?.[0] || "",
     /\|\| !normalizeText\(row\?\.Request\)/
   );
+  assert.doesNotMatch(
+    upgradedBroadCollectorAdapter.match(/function n8nBuildDirectTaskRows[\s\S]*?(?=function n8nFilterRecoveredFailedTickets)/)?.[0] || "",
+    /\|\| !normalizeText\(row\?\.\["PO Number"\]\)/
+  );
   assert.equal(
     patchTaskCenterSource(upgradedBroadCollectorAdapter),
     upgradedBroadCollectorAdapter
@@ -644,6 +648,20 @@ test("server direct adapter decodes the real G-task field layout from SAP defini
   assert.equal(rawProceedWithRequestRow.Request, "Transport Mode Change");
   assert.equal(rawProceedWithRequestRow["PO Number"], "0902792779");
   assert.equal(rawProceedWithRequestRow.Factory, "3LP001");
+
+  const missingPoTask = {
+    caseNumber: "GTS88782-3",
+    taskType: "Review Sub-Ticket Resolution",
+    request: "Bulk - Delivery",
+    poItems: [],
+    poNumbers: [],
+    namedCustomAttributes: {},
+  };
+  const [missingPoRow] = n8nBuildDirectTaskRows([missingPoTask], 5);
+  assert.equal(missingPoRow["Case Number"], "GTS88782-3");
+  assert.equal(missingPoRow["Task Type"], "Review Sub-Ticket Resolution");
+  assert.equal(missingPoRow.Request, "Bulk - Delivery");
+  assert.equal(missingPoRow["PO Number"], "");
 });
 
 test("container disables only the isolated executor HTTP request timeout", async () => {

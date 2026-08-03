@@ -693,7 +693,6 @@ export function patchTaskCenterSource(input) {
       "      if (",
       '        !normalizeText(row?.["Case Number"])',
       '        || !normalizeText(row?.["Task Type"])',
-      '        || !normalizeText(row?.["PO Number"])',
       "      ) {",
       "        continue;",
       "      }",
@@ -733,6 +732,23 @@ export function patchTaskCenterSource(input) {
       directRowHelperBlock +
       source.slice(directRowHelperAt);
   }
+
+  const poRequiredDirectTaskRowFilter = [
+    "      if (",
+    '        !normalizeText(row?.["Case Number"])',
+    '        || !normalizeText(row?.["Task Type"])',
+    '        || !normalizeText(row?.["PO Number"])',
+    "      ) {",
+  ].join(lineEnding);
+  const missingPoTolerantDirectTaskRowFilter = [
+    "      if (",
+    '        !normalizeText(row?.["Case Number"])',
+    '        || !normalizeText(row?.["Task Type"])',
+    "      ) {",
+  ].join(lineEnding);
+  source = source
+    .split(poRequiredDirectTaskRowFilter)
+    .join(missingPoTolerantDirectTaskRowFilter);
 
   const strictDirectRowFilter = [
     "      if (",
