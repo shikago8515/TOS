@@ -1,25 +1,26 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.88",
-  "tag": "v1.0.0-beta.3.88",
-  "gitSha": "9b6f77ffa0b199d5b16fef8ba7806629af161780",
+  "version": "1.0.0-beta.3.89",
+  "tag": "v1.0.0-beta.3.89",
+  "gitSha": "b779b41fb644aff6fa335cca629e0fbb1fcb0969",
   "releaseDate": "2026-08-03",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.88",
+    "version": "1.0.0-beta.3.89",
     "date": "2026-08-03",
-    "noticeId": "2026-08-03-v1.0.0-beta.3.88",
+    "noticeId": "2026-08-03-v1.0.0-beta.3.89",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "stabilize ticket field lookups"
+      "collect review main tickets by request",
+      "修复B类工单多PO只读采集"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.88",
-    "version": "1.0.0-beta.3.88",
+    "noticeId": "v1.0.0-beta.3.89",
+    "version": "1.0.0-beta.3.89",
     "releaseDate": "2026-08-03",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +30,8 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "stabilize ticket field lookups"
+          "collect review main tickets by request",
+          "修复B类工单多PO只读采集"
         ]
       }
     ]
