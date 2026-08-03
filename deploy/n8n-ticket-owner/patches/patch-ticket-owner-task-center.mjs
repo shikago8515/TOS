@@ -1273,6 +1273,20 @@ export function patchN8nODataSource(input) {
   let source = String(input || "");
   const lineEnding = source.includes("\r\n") ? "\r\n" : "\n";
 
+  const desktopConcurrencyBlock = [
+    "const DEFAULT_REQUEST_LOOKUP_CONCURRENCY = 6;",
+    "const MAX_REQUEST_LOOKUP_CONCURRENCY = 6;",
+  ].join(lineEnding);
+  const n8nConcurrencyBlock = [
+    "const DEFAULT_REQUEST_LOOKUP_CONCURRENCY = 10;",
+    "const MAX_REQUEST_LOOKUP_CONCURRENCY = 10;",
+  ].join(lineEnding);
+  if (source.includes(desktopConcurrencyBlock)) {
+    source = source.replace(desktopConcurrencyBlock, n8nConcurrencyBlock);
+  } else if (!source.includes(n8nConcurrencyBlock)) {
+    throw new Error("n8n OData patch: request concurrency constants were not found.");
+  }
+
   const legacyTicketLookupCondition =
     "if (base.caseNumber && (!resolvedRequestPoItems || poItems.length <= 1)) {";
   const directTicketLookupCondition =
@@ -1282,6 +1296,16 @@ export function patchN8nODataSource(input) {
   const directReviewMainTicketLookupCondition =
     "if (!isReviewMainTask && base.caseNumber && poItems.length === 0) {";
   const directSourceFieldLookupCondition = [
+    "const n8nNeedsDirectSourceFields = [",
+    '  "proceed with request",',
+    '  "update system and proceed with request",',
+    "].includes(normalizeText(base.taskType).toLowerCase())",
+    "  && !normalizeText(workingNumber);",
+    "if (!isReviewMainTask && base.caseNumber && (",
+    "  poItems.length === 0 || n8nNeedsDirectSourceFields",
+    ")) {",
+  ].join(lineEnding);
+  const previousDirectSourceFieldLookupCondition = [
     "const n8nNeedsDirectSourceFields = [",
     '  "provide feedback",',
     '  "proceed with request",',
@@ -1295,6 +1319,11 @@ export function patchN8nODataSource(input) {
   if (source.includes(reviewMainTicketLookupCondition)) {
     source = source.replace(
       reviewMainTicketLookupCondition,
+      directSourceFieldLookupCondition
+    );
+  } else if (source.includes(previousDirectSourceFieldLookupCondition)) {
+    source = source.replace(
+      previousDirectSourceFieldLookupCondition,
       directSourceFieldLookupCondition
     );
   } else if (source.includes(directReviewMainTicketLookupCondition)) {
