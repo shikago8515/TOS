@@ -545,6 +545,115 @@ class JaneModuleWorkbookTests(unittest.TestCase):
         self.assertEqual(["62T", "66T", "70T"], sections[0]["sizes"])
         self.assertEqual(["2XLT", "3XLT", "4XLT"], sections[0]["customer_sizes"])
 
+    def test_same_po_numeric_standard_and_tall_sizes_share_one_section(self) -> None:
+        rows: List[Dict[str, Any]] = []
+        size_pairs = [
+            (10, "42", "XS", 21),
+            (20, "46", "S", 43),
+            (30, "50", "M", 65),
+            (40, "54", "L", 47),
+            (50, "58", "XL", 23),
+            (60, "62T", "2XLT", 2),
+            (70, "66T", "3XLT", 4),
+            (80, "70T", "4XLT", 4),
+        ]
+        for line, technical_size, customer_size, quantity in size_pairs:
+            row = self._tms_row(
+                "WN-001",
+                "ART-1",
+                "SPAIN",
+                "516205",
+                101,
+                line,
+                quantity,
+            )
+            row["Market PO Number"] = 202
+            row["Customer Size Run"] = "2X"
+            row["Technical Size"] = technical_size
+            row["Customer Size"] = customer_size
+            rows.append(row)
+
+        wb = self.module.create_auto_workbook(pd.DataFrame(rows), ["WN-001"], {}, [])
+        sections = self._size_sections(wb["WN-001"])
+
+        self.assertEqual(1, len(sections), sections)
+        self.assertEqual(
+            ["42", "46", "50", "54", "58", "62T", "66T", "70T"],
+            sections[0]["sizes"],
+        )
+        self.assertEqual(
+            ["XS", "S", "M", "L", "XL", "2XLT", "3XLT", "4XLT"],
+            sections[0]["customer_sizes"],
+        )
+        self.assertEqual("0000000101", sections[0]["data_rows"][0]["po_number"])
+        self.assertEqual("0000000202", sections[0]["data_rows"][0]["market_po_number"])
+
+    def test_different_po_numeric_standard_and_tall_sizes_stay_separate_sections(self) -> None:
+        rows: List[Dict[str, Any]] = []
+        for line, technical_size, customer_size, quantity in [
+            (10, "42", "XS", 21),
+            (20, "46", "S", 43),
+        ]:
+            row = self._tms_row(
+                "WN-001",
+                "ART-1",
+                "SPAIN",
+                "516205",
+                101,
+                line,
+                quantity,
+            )
+            row["Market PO Number"] = 202
+            row["Customer Size Run"] = "2X"
+            row["Technical Size"] = technical_size
+            row["Customer Size"] = customer_size
+            rows.append(row)
+
+        for line, technical_size, customer_size, quantity in [
+            (10, "50", "M", 65),
+            (20, "54", "L", 47),
+        ]:
+            row = self._tms_row(
+                "WN-001",
+                "ART-1",
+                "SPAIN",
+                "516205",
+                505,
+                line,
+                quantity,
+            )
+            row["Market PO Number"] = 606
+            row["Customer Size Run"] = "2X"
+            row["Technical Size"] = technical_size
+            row["Customer Size"] = customer_size
+            rows.append(row)
+
+        for line, technical_size, customer_size, quantity in [
+            (60, "62T", "2XLT", 2),
+            (70, "66T", "3XLT", 4),
+        ]:
+            row = self._tms_row(
+                "WN-001",
+                "ART-1",
+                "SPAIN",
+                "516205",
+                303,
+                line,
+                quantity,
+            )
+            row["Market PO Number"] = 404
+            row["Customer Size Run"] = "2X"
+            row["Technical Size"] = technical_size
+            row["Customer Size"] = customer_size
+            rows.append(row)
+
+        wb = self.module.create_auto_workbook(pd.DataFrame(rows), ["WN-001"], {}, [])
+        sections = self._size_sections(wb["WN-001"])
+
+        self.assertEqual(2, len(sections), sections)
+        self.assertEqual(["42", "46", "50", "54"], sections[0]["sizes"])
+        self.assertEqual(["62T", "66T"], sections[1]["sizes"])
+
     def test_japan_standard_and_tall_customer_sizes_share_one_section(self) -> None:
         rows: List[Dict[str, Any]] = []
         size_pairs = [
