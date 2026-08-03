@@ -146,6 +146,15 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(exactPoHelper, /`POContractNumber eq '\$\{escapedPo\}'`/);
   assert.doesNotMatch(exactPoHelper, /purchaseOrderNumber eq/);
   assert.doesNotMatch(exactPoHelper, /PurchaseOrderItems/);
+  assert.match(patchedOData, /N8N server transient OData retry/);
+  assert.match(
+    patchedOData,
+    /status === 0 \|\| status === 408 \|\| status === 425 \|\| status === 429 \|\| status >= 500/,
+    "temporary SAP 5xx and throttling responses must retry before fields are treated as absent"
+  );
+  assert.match(patchedOData, /attemptIndex < 4/);
+  assert.match(patchedOData, /n8nODataGetOnce/);
+  assert.match(patchedOData, /n8nODataGetPathOnce/);
   assert.equal(
     patchN8nODataSource(patchedOData),
     patchedOData,

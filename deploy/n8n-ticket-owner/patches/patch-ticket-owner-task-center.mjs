@@ -1316,6 +1316,63 @@ export function patchN8nODataSource(input) {
     source = source.slice(0, helperStart) + exactHelper + source.slice(helperEnd);
   }
 
+  if (!source.includes("N8N server transient OData retry")) {
+    const odataGetMarker = "async function odataGet(page, basePath, entitySet, params = {}) {";
+    const odataGetPathMarker = "async function odataGetPath(page, path, params = {}) {";
+    if (!source.includes(odataGetMarker) || !source.includes(odataGetPathMarker)) {
+      throw new Error("n8n OData patch: request helper boundaries were not found.");
+    }
+    const retryHelpers = [
+      "function n8nIsTransientODataResponse(response) {",
+      "  const status = Number(response?.status || 0);",
+      "  return status === 0 || status === 408 || status === 425 || status === 429 || status >= 500;",
+      "}",
+      "",
+      "async function n8nWaitBeforeODataRetry(attemptIndex) {",
+      "  // N8N server transient OData retry: SAP intermittently returns 503",
+      "  // during large scheduled runs. Retry the same authenticated request",
+      "  // before treating an available field as genuinely absent.",
+      "  const delayMs = Math.min(4000, 1000 * (2 ** attemptIndex));",
+      "  await new Promise((resolve) => setTimeout(resolve, delayMs));",
+      "}",
+      "",
+      "async function odataGet(page, basePath, entitySet, params = {}) {",
+      "  let response = null;",
+      "  for (let attemptIndex = 0; attemptIndex < 4; attemptIndex += 1) {",
+      "    response = await n8nODataGetOnce(page, basePath, entitySet, params);",
+      "    if (!n8nIsTransientODataResponse(response) || attemptIndex >= 3) {",
+      "      return response;",
+      "    }",
+      "    await n8nWaitBeforeODataRetry(attemptIndex);",
+      "  }",
+      "  return response;",
+      "}",
+      "",
+    ].join(lineEnding);
+    source = source.replace(
+      odataGetMarker,
+      `${retryHelpers}async function n8nODataGetOnce(page, basePath, entitySet, params = {}) {`
+    );
+    const retryPathHelper = [
+      "async function odataGetPath(page, path, params = {}) {",
+      "  let response = null;",
+      "  for (let attemptIndex = 0; attemptIndex < 4; attemptIndex += 1) {",
+      "    response = await n8nODataGetPathOnce(page, path, params);",
+      "    if (!n8nIsTransientODataResponse(response) || attemptIndex >= 3) {",
+      "      return response;",
+      "    }",
+      "    await n8nWaitBeforeODataRetry(attemptIndex);",
+      "  }",
+      "  return response;",
+      "}",
+      "",
+    ].join(lineEnding);
+    source = source.replace(
+      odataGetPathMarker,
+      `${retryPathHelper}async function n8nODataGetPathOnce(page, path, params = {}) {`
+    );
+  }
+
   return source;
 }
 
