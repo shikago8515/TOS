@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.87](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.86...v1.0.0-beta.3.87) (2026-08-03)
+
+### Bug Fixes
+
+* **n8n:** export tickets with missing PO fields ([acb9ddb](http://172.16.48.208:3001/luenthai-ai/TOS/commit/acb9ddb9c760ad9c3c57afac2dda0a1e6d41efae))
+
 ## [1.0.0-beta.3.86](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.85...v1.0.0-beta.3.86) (2026-08-01)
 
 ### Bug Fixes

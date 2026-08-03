@@ -1,12 +1,12 @@
 {
-  "version": "1.0.0-beta.3.86",
-  "date": "2026-08-01",
-  "noticeId": "2026-08-01-v1.0.0-beta.3.86",
+  "version": "1.0.0-beta.3.87",
+  "date": "2026-08-03",
+  "noticeId": "2026-08-03-v1.0.0-beta.3.87",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "archive unlimited ticket results safely"
+    "export tickets with missing PO fields"
   ],
   "modules": [],
   "sections": []
