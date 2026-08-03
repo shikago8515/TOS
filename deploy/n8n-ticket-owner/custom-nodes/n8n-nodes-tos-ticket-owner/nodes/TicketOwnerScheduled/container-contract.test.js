@@ -49,17 +49,21 @@ test("container patches Task Center request-first fallback without changing the 
     "ticket-owner-statistics",
     "task-center-page.mjs"
   );
+  const odataSourcePath = path.join(path.dirname(sourcePath), "odata-lookups.mjs");
   const dockerfile = await readFile(
     path.join(deploymentRoot, "Dockerfile.n8n-playwright"),
     "utf8"
   );
   const original = await readFile(sourcePath, "utf8");
-  const { patchTaskCenterSource } = await import(pathToFileURL(patchPath).href);
-  const { SELECTED_TICKET_OWNER_TASK_TYPES } = await import(pathToFileURL(path.join(
-    path.dirname(sourcePath),
-    "odata-lookups.mjs"
-  )).href);
+  const originalOData = await readFile(odataSourcePath, "utf8");
+  const { patchTaskCenterSource, patchN8nODataSource } = await import(
+    pathToFileURL(patchPath).href
+  );
+  const { SELECTED_TICKET_OWNER_TASK_TYPES } = await import(
+    pathToFileURL(odataSourcePath).href
+  );
   const patched = patchTaskCenterSource(original);
+  const patchedOData = patchN8nODataSource(originalOData);
   const originalReadyBlock = original.match(
     /const TASK_CENTER_READY_SELECTORS = \[(?<selectors>[\s\S]*?)\];/
   )?.groups?.selectors || "";
@@ -103,6 +107,33 @@ test("container patches Task Center request-first fallback without changing the 
     "Proceed with Request",
     "Provide Information",
   ]);
+  assert.match(
+    originalOData,
+    /if \(base\.caseNumber && \(!resolvedRequestPoItems \|\| poItems\.length <= 1\)\)/,
+    "the desktop helper reference must keep its original fallback contract"
+  );
+  assert.match(
+    patchedOData,
+    /if \(base\.caseNumber && poItems\.length === 0\)/,
+    "the n8n adapter must not repeat broad case lookups when Task Center already supplied a PO"
+  );
+  assert.doesNotMatch(
+    patchedOData,
+    /if \(base\.caseNumber && \(!resolvedRequestPoItems \|\| poItems\.length <= 1\)\)/
+  );
+  const exactPoHelper = patchedOData.match(
+    /async function lookupWorkingNumberByPo[\s\S]*?(?=async function odataGetAllResults)/
+  )?.[0] || "";
+  assert.match(exactPoHelper, /N8N server exact PO lookup/);
+  assert.match(exactPoHelper, /const entitySet = "PurchaseOrdersExt"/);
+  assert.match(exactPoHelper, /`POContractNumber eq '\$\{escapedPo\}'`/);
+  assert.doesNotMatch(exactPoHelper, /purchaseOrderNumber eq/);
+  assert.doesNotMatch(exactPoHelper, /PurchaseOrderItems/);
+  assert.equal(
+    patchN8nODataSource(patchedOData),
+    patchedOData,
+    "the n8n OData patch must be idempotent"
+  );
   assert.match(
     patched,
     /const requestRows = requestFirst && !n8nDirectTaskCollection\?\.tasks\?\.length/,

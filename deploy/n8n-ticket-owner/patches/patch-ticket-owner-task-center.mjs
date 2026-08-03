@@ -1187,12 +1187,118 @@ export function patchTaskCenterSource(input) {
   return source;
 }
 
+export function patchN8nODataSource(input) {
+  let source = String(input || "");
+  const lineEnding = source.includes("\r\n") ? "\r\n" : "\n";
+
+  const legacyTicketLookupCondition =
+    "if (base.caseNumber && (!resolvedRequestPoItems || poItems.length <= 1)) {";
+  const directTicketLookupCondition =
+    "if (base.caseNumber && poItems.length === 0) {";
+  if (!source.includes(directTicketLookupCondition)) {
+    if (!source.includes(legacyTicketLookupCondition)) {
+      throw new Error("n8n OData patch: ticket lookup condition was not found.");
+    }
+    source = source.replace(
+      legacyTicketLookupCondition,
+      directTicketLookupCondition
+    );
+  }
+
+  const helperStartMarker =
+    "async function lookupWorkingNumberByPo(page, poNumber, attempts) {";
+  const helperEndMarker = `${lineEnding}async function odataGetAllResults(`;
+  const helperStart = source.indexOf(helperStartMarker);
+  const helperEnd = helperStart >= 0
+    ? source.indexOf(helperEndMarker, helperStart)
+    : -1;
+  if (helperStart < 0 || helperEnd < 0) {
+    throw new Error("n8n OData patch: PO lookup helper boundaries were not found.");
+  }
+  const existingHelper = source.slice(helperStart, helperEnd);
+  if (!existingHelper.includes("N8N server exact PO lookup")) {
+    const exactHelper = [
+      "async function lookupWorkingNumberByPo(page, poNumber, attempts) {",
+      "  // N8N server exact PO lookup: the authenticated SAP traces only use",
+      "  // PurchaseOrdersExt + POContractNumber. Avoid the previous 30-query",
+      "  // guess loop because it can outlive the SAP session on large runs.",
+      "  const escapedPo = escapeODataString(poNumber);",
+      "  const entitySet = \"PurchaseOrdersExt\";",
+      "  const filter = `POContractNumber eq '${escapedPo}'`;",
+      "  const select = \"POContractNumber,workingNumber,factoryCode\";",
+      "",
+      "  for (let attemptIndex = 0; attemptIndex < 3; attemptIndex += 1) {",
+      "    const response = await odataGet(page, MAIN_SERVICE_BASE, entitySet, {",
+      "      \"$filter\": filter,",
+      "      \"$select\": select,",
+      "      \"$top\": \"5\",",
+      "    });",
+      "    attempts.push(summarizeODataAttempt(",
+      "      \"po-working-exact\",",
+      "      entitySet,",
+      "      `${filter};attempt=${attemptIndex + 1}`,",
+      "      response",
+      "    ));",
+      "",
+      "    const item = firstODataResult(response);",
+      "    const workingNumber = normalizeODataValue(item?.workingNumber);",
+      "    const factoryCode = pickFirstValue(item?.factoryCode, item?.FactoryCode);",
+      "    if (workingNumber || factoryCode) {",
+      "      return {",
+      "        workingNumber,",
+      "        factoryCode,",
+      "        source: `${entitySet}:${filter}`,",
+      "      };",
+      "    }",
+      "",
+      "    const errorText = normalizeText(response?.error).toLowerCase();",
+      "    const snippet = normalizeText(response?.textSnippet).toLowerCase();",
+      "    const returnedLoginHtml = Boolean(response?.ok) && !response?.json && (",
+      "      snippet.includes(\"<html\")",
+      "      || snippet.includes(\"oauth/authorize\")",
+      "      || snippet.includes(\"locationafterlogin\")",
+      "      || snippet.includes(\"sign in\")",
+      "    );",
+      "    const transientFailure = Number(response?.status || 0) === 0 || (",
+      "      errorText.includes(\"execution context was destroyed\")",
+      "      || errorText.includes(\"target closed\")",
+      "      || errorText.includes(\"aborted\")",
+      "      || errorText.includes(\"timeout\")",
+      "      || returnedLoginHtml",
+      "    );",
+      "    if (!transientFailure || attemptIndex >= 2) {",
+      "      break;",
+      "    }",
+      "    await new Promise((resolve) => setTimeout(resolve, 500 * (attemptIndex + 1)));",
+      "  }",
+      "",
+      "  return {",
+      "    workingNumber: \"\",",
+      "    factoryCode: \"\",",
+      "    source: \"\",",
+      "  };",
+      "}",
+      "",
+    ].join(lineEnding);
+    source = source.slice(0, helperStart) + exactHelper + source.slice(helperEnd);
+  }
+
+  return source;
+}
+
 async function main() {
   const target = process.argv[2] || DEFAULT_TARGET;
   const before = await readFile(target, "utf8");
   const after = patchTaskCenterSource(before);
   if (after !== before) {
     await writeFile(target, after, "utf8");
+  }
+
+  const odataTarget = path.join(path.dirname(target), "odata-lookups.mjs");
+  const odataBefore = await readFile(odataTarget, "utf8");
+  const odataAfter = patchN8nODataSource(odataBefore);
+  if (odataAfter !== odataBefore) {
+    await writeFile(odataTarget, odataAfter, "utf8");
   }
 }
 
