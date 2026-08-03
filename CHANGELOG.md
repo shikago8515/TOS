@@ -1,3 +1,14 @@
+## [1.0.0-beta.3.90](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.89...v1.0.0-beta.3.90) (2026-08-03)
+
+### Features
+
+* 添加 devcontainer 开发容器配置 ([c140129](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c140129326f391e3d48642eec9babc88256d6bd9))
+
+### Bug Fixes
+
+* **n8n:** retry transient SAP OData responses ([ffd2f7b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ffd2f7b7512625f89aea56eaba3b73f3928893b3))
+* 清空B类工单Factory字段 ([17ac092](http://172.16.48.208:3001/luenthai-ai/TOS/commit/17ac09233b2de995f1abc96da10b418b7ff549a8))
+
 ## [1.0.0-beta.3.89](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.88...v1.0.0-beta.3.89) (2026-08-03)
 
 ### Bug Fixes
