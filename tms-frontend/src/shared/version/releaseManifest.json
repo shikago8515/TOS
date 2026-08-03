@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.91",
-  "tag": "v1.0.0-beta.3.91",
-  "gitSha": "7d9637a26b097365b1a962e9a0827020bea9db6d",
+  "version": "1.0.0-beta.3.92",
+  "tag": "v1.0.0-beta.3.92",
+  "gitSha": "132bbd7de1c71593af56d66e6286ac5ee009e2e7",
   "releaseDate": "2026-08-03",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.91",
+    "version": "1.0.0-beta.3.92",
     "date": "2026-08-03",
-    "noticeId": "2026-08-03-v1.0.0-beta.3.91",
+    "noticeId": "2026-08-03-v1.0.0-beta.3.92",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "remove resolved empty ticket rows"
+      "修复验货报告大批量下载中断"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.91",
-    "version": "1.0.0-beta.3.91",
+    "noticeId": "v1.0.0-beta.3.92",
+    "version": "1.0.0-beta.3.92",
     "releaseDate": "2026-08-03",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "remove resolved empty ticket rows"
+          "修复验货报告大批量下载中断"
         ]
       }
     ]

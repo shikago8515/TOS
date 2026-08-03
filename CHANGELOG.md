@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.92](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.91...v1.0.0-beta.3.92) (2026-08-03)
+
+### Bug Fixes
+
+* 修复验货报告大批量下载中断 ([a0f5da7](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a0f5da70e1a4e21b2be91969eb2e84136b8827e2))
+
 ## [1.0.0-beta.3.91](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.90...v1.0.0-beta.3.91) (2026-08-03)
 
 ### Bug Fixes

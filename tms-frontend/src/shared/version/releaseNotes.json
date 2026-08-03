@@ -1,12 +1,12 @@
 {
-  "version": "1.0.0-beta.3.91",
+  "version": "1.0.0-beta.3.92",
   "date": "2026-08-03",
-  "noticeId": "2026-08-03-v1.0.0-beta.3.91",
+  "noticeId": "2026-08-03-v1.0.0-beta.3.92",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "remove resolved empty ticket rows"
+    "修复验货报告大批量下载中断"
   ],
   "modules": [],
   "sections": []
