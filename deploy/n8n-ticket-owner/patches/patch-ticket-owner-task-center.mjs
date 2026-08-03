@@ -1195,7 +1195,19 @@ export function patchN8nODataSource(input) {
     "if (base.caseNumber && (!resolvedRequestPoItems || poItems.length <= 1)) {";
   const directTicketLookupCondition =
     "if (base.caseNumber && poItems.length === 0) {";
-  if (!source.includes(directTicketLookupCondition)) {
+  const reviewMainTicketLookupCondition =
+    "if (!isReviewMainTask && base.caseNumber && (!resolvedRequestPoItems || poItems.length <= 1)) {";
+  const directReviewMainTicketLookupCondition =
+    "if (!isReviewMainTask && base.caseNumber && poItems.length === 0) {";
+  if (source.includes(reviewMainTicketLookupCondition)) {
+    source = source.replace(
+      reviewMainTicketLookupCondition,
+      directReviewMainTicketLookupCondition
+    );
+  } else if (
+    !source.includes(directTicketLookupCondition)
+    && !source.includes(directReviewMainTicketLookupCondition)
+  ) {
     if (!source.includes(legacyTicketLookupCondition)) {
       throw new Error("n8n OData patch: ticket lookup condition was not found.");
     }
@@ -1203,6 +1215,27 @@ export function patchN8nODataSource(input) {
       legacyTicketLookupCondition,
       directTicketLookupCondition
     );
+  }
+
+  const reviewMainDetailPagePattern =
+    /export function requiresTicketOwnerDetailPage\(taskOrType\) \{[\s\S]*?return isReviewMainTicketResolutionTask\(taskOrType\);\r?\n\}/;
+  const n8nRequestOnlyDetailPageHelper = [
+    "export function requiresTicketOwnerDetailPage() {",
+    "  // N8N server request-only mode: B uses authenticated OData just like",
+    "  // the other supported task types and never opens or claims a child page.",
+    "  return false;",
+    "}",
+  ].join(lineEnding);
+  if (reviewMainDetailPagePattern.test(source)) {
+    source = source.replace(
+      reviewMainDetailPagePattern,
+      n8nRequestOnlyDetailPageHelper
+    );
+  } else if (
+    !source.includes("N8N server request-only mode")
+    && !/export function requiresTicketOwnerDetailPage\([^)]*\) \{\r?\n(?:.|\r?\n)*?return false;\r?\n\}/.test(source)
+  ) {
+    throw new Error("n8n OData patch: detail-page routing helper was not found.");
   }
 
   const helperStartMarker =

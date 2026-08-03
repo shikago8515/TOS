@@ -109,18 +109,35 @@ test("container patches Task Center request-first fallback without changing the 
   ]);
   assert.match(
     originalOData,
-    /if \(base\.caseNumber && \(!resolvedRequestPoItems \|\| poItems\.length <= 1\)\)/,
-    "the desktop helper reference must keep its original fallback contract"
+    /if \(!isReviewMainTask && base\.caseNumber && \(!resolvedRequestPoItems \|\| poItems\.length <= 1\)\)/,
+    "the desktop helper reference must keep its B-specific fallback contract"
   );
   assert.match(
     patchedOData,
-    /if \(base\.caseNumber && poItems\.length === 0\)/,
+    /if \(!isReviewMainTask && base\.caseNumber && poItems\.length === 0\)/,
     "the n8n adapter must not repeat broad case lookups when Task Center already supplied a PO"
   );
   assert.doesNotMatch(
     patchedOData,
-    /if \(base\.caseNumber && \(!resolvedRequestPoItems \|\| poItems\.length <= 1\)\)/
+    /if \(!isReviewMainTask && base\.caseNumber && \(!resolvedRequestPoItems \|\| poItems\.length <= 1\)\)/
   );
+  assert.match(originalOData, /async function lookupReviewMainRequestItems/);
+  assert.match(originalOData, /"MainAndSubProcessRequestItems"/);
+  assert.match(originalOData, /async function lookupReviewMainWorkingNumbersByPo/);
+  assert.match(
+    originalOData,
+    /return isReviewMainTicketResolutionTask\(taskOrType\)/,
+    "the desktop helper may keep its read-only B page fallback"
+  );
+  assert.match(patchedOData, /N8N server request-only mode/);
+  assert.match(
+    patchedOData,
+    /export function requiresTicketOwnerDetailPage\(\) \{[\s\S]*?return false;/,
+    "the n8n adapter must keep B on authenticated OData and never open its child page"
+  );
+  assert.match(patchedOData, /async function lookupReviewMainRequestItems/);
+  assert.match(patchedOData, /"MainAndSubProcessRequestItems"/);
+  assert.match(patchedOData, /"PurchaseOrdersExt"/);
   const exactPoHelper = patchedOData.match(
     /async function lookupWorkingNumberByPo[\s\S]*?(?=async function odataGetAllResults)/
   )?.[0] || "";
