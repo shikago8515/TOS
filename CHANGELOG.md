@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.91](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.90...v1.0.0-beta.3.91) (2026-08-03)
+
+### Bug Fixes
+
+* **n8n:** remove resolved empty ticket rows ([7d9637a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/7d9637a26b097365b1a962e9a0827020bea9db6d))
+
 ## [1.0.0-beta.3.90](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.89...v1.0.0-beta.3.90) (2026-08-03)
 
 ### Features

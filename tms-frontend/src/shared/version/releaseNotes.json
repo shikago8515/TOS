@@ -1,15 +1,12 @@
 {
-  "version": "1.0.0-beta.3.90",
+  "version": "1.0.0-beta.3.91",
   "date": "2026-08-03",
-  "noticeId": "2026-08-03-v1.0.0-beta.3.90",
-  "showPopup": true,
-  "added": [
-    "添加 devcontainer 开发容器配置"
-  ],
+  "noticeId": "2026-08-03-v1.0.0-beta.3.91",
+  "showPopup": false,
+  "added": [],
   "improved": [],
   "fixed": [
-    "retry transient SAP OData responses",
-    "清空B类工单Factory字段"
+    "remove resolved empty ticket rows"
   ],
   "modules": [],
   "sections": []

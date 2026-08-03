@@ -1,46 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.90",
-  "tag": "v1.0.0-beta.3.90",
-  "gitSha": "ffd2f7b7512625f89aea56eaba3b73f3928893b3",
+  "version": "1.0.0-beta.3.91",
+  "tag": "v1.0.0-beta.3.91",
+  "gitSha": "7d9637a26b097365b1a962e9a0827020bea9db6d",
   "releaseDate": "2026-08-03",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.90",
+    "version": "1.0.0-beta.3.91",
     "date": "2026-08-03",
-    "noticeId": "2026-08-03-v1.0.0-beta.3.90",
-    "showPopup": true,
-    "added": [
-      "添加 devcontainer 开发容器配置"
-    ],
+    "noticeId": "2026-08-03-v1.0.0-beta.3.91",
+    "showPopup": false,
+    "added": [],
     "improved": [],
     "fixed": [
-      "retry transient SAP OData responses",
-      "清空B类工单Factory字段"
+      "remove resolved empty ticket rows"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.90",
-    "version": "1.0.0-beta.3.90",
+    "noticeId": "v1.0.0-beta.3.91",
+    "version": "1.0.0-beta.3.91",
     "releaseDate": "2026-08-03",
-    "showPopup": true,
-    "level": "feature",
+    "showPopup": false,
+    "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
-      {
-        "title": "新增",
-        "icon": "sparkles",
-        "items": [
-          "添加 devcontainer 开发容器配置"
-        ]
-      },
       {
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "retry transient SAP OData responses",
-          "清空B类工单Factory字段"
+          "remove resolved empty ticket rows"
         ]
       }
     ]
