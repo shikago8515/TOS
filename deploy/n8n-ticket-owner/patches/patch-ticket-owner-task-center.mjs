@@ -1207,7 +1207,7 @@ export function patchN8nODataSource(input) {
 
   const helperStartMarker =
     "async function lookupWorkingNumberByPo(page, poNumber, attempts) {";
-  const helperEndMarker = `${lineEnding}async function odataGetAllResults(`;
+  const helperEndMarker = "async function odataGetAllResults(";
   const helperStart = source.indexOf(helperStartMarker);
   const helperEnd = helperStart >= 0
     ? source.indexOf(helperEndMarker, helperStart)

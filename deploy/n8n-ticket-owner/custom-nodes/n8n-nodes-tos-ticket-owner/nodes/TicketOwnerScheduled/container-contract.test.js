@@ -134,6 +134,12 @@ test("container patches Task Center request-first fallback without changing the 
     patchedOData,
     "the n8n OData patch must be idempotent"
   );
+  const mixedLineEndingOData = originalOData.replace("\n", "\r\n");
+  assert.match(
+    patchN8nODataSource(mixedLineEndingOData),
+    /N8N server exact PO lookup/,
+    "an older image with mixed line endings must remain upgradeable"
+  );
   assert.match(
     patched,
     /const requestRows = requestFirst && !n8nDirectTaskCollection\?\.tasks\?\.length/,
