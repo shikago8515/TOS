@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.95](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.94...v1.0.0-beta.3.95) (2026-08-03)
+
+### Bug Fixes
+
+* **ticket-owner:** 修复B类PO与Working Number错配 ([1bf47be](http://172.16.48.208:3001/luenthai-ai/TOS/commit/1bf47be8f101081f862063e9a937850e624dae8f))
+
 ## [1.0.0-beta.3.94](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.93...v1.0.0-beta.3.94) (2026-08-03)
 
 ### Bug Fixes

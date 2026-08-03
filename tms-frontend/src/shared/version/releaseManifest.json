@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.94",
-  "tag": "v1.0.0-beta.3.94",
-  "gitSha": "9c22bc86af5c07f39530884cbbeebf02673f13b7",
+  "version": "1.0.0-beta.3.95",
+  "tag": "v1.0.0-beta.3.95",
+  "gitSha": "5192cf681386084d76c636eb755868d5502ddcea",
   "releaseDate": "2026-08-03",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.94",
+    "version": "1.0.0-beta.3.95",
     "date": "2026-08-03",
-    "noticeId": "2026-08-03-v1.0.0-beta.3.94",
+    "noticeId": "2026-08-03-v1.0.0-beta.3.95",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "process every filtered task"
+      "修复B类PO与Working Number错配"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.94",
-    "version": "1.0.0-beta.3.94",
+    "noticeId": "v1.0.0-beta.3.95",
+    "version": "1.0.0-beta.3.95",
     "releaseDate": "2026-08-03",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "process every filtered task"
+          "修复B类PO与Working Number错配"
         ]
       }
     ]
