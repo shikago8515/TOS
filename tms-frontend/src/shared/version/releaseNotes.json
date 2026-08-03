@@ -1,12 +1,12 @@
 {
-  "version": "1.0.0-beta.3.93",
+  "version": "1.0.0-beta.3.94",
   "date": "2026-08-03",
-  "noticeId": "2026-08-03-v1.0.0-beta.3.93",
+  "noticeId": "2026-08-03-v1.0.0-beta.3.94",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "mark review main ticket export complete"
+    "process every filtered task"
   ],
   "modules": [],
   "sections": []

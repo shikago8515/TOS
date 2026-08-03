@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.93",
-  "tag": "v1.0.0-beta.3.93",
-  "gitSha": "7099f14dc7b1e23af2cae8e0dc91d174256a4350",
+  "version": "1.0.0-beta.3.94",
+  "tag": "v1.0.0-beta.3.94",
+  "gitSha": "9c22bc86af5c07f39530884cbbeebf02673f13b7",
   "releaseDate": "2026-08-03",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.93",
+    "version": "1.0.0-beta.3.94",
     "date": "2026-08-03",
-    "noticeId": "2026-08-03-v1.0.0-beta.3.93",
+    "noticeId": "2026-08-03-v1.0.0-beta.3.94",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "mark review main ticket export complete"
+      "process every filtered task"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.93",
-    "version": "1.0.0-beta.3.93",
+    "noticeId": "v1.0.0-beta.3.94",
+    "version": "1.0.0-beta.3.94",
     "releaseDate": "2026-08-03",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "mark review main ticket export complete"
+          "process every filtered task"
         ]
       }
     ]
