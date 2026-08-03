@@ -1,12 +1,12 @@
 {
-  "version": "1.0.0-beta.3.87",
+  "version": "1.0.0-beta.3.88",
   "date": "2026-08-03",
-  "noticeId": "2026-08-03-v1.0.0-beta.3.87",
+  "noticeId": "2026-08-03-v1.0.0-beta.3.88",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "export tickets with missing PO fields"
+    "stabilize ticket field lookups"
   ],
   "modules": [],
   "sections": []

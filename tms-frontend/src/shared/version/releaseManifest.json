@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.87",
-  "tag": "v1.0.0-beta.3.87",
-  "gitSha": "acb9ddb9c760ad9c3c57afac2dda0a1e6d41efae",
+  "version": "1.0.0-beta.3.88",
+  "tag": "v1.0.0-beta.3.88",
+  "gitSha": "9b6f77ffa0b199d5b16fef8ba7806629af161780",
   "releaseDate": "2026-08-03",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.87",
+    "version": "1.0.0-beta.3.88",
     "date": "2026-08-03",
-    "noticeId": "2026-08-03-v1.0.0-beta.3.87",
+    "noticeId": "2026-08-03-v1.0.0-beta.3.88",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "export tickets with missing PO fields"
+      "stabilize ticket field lookups"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.87",
-    "version": "1.0.0-beta.3.87",
+    "noticeId": "v1.0.0-beta.3.88",
+    "version": "1.0.0-beta.3.88",
     "releaseDate": "2026-08-03",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "export tickets with missing PO fields"
+          "stabilize ticket field lookups"
         ]
       }
     ]

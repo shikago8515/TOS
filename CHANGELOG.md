@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.88](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.87...v1.0.0-beta.3.88) (2026-08-03)
+
+### Bug Fixes
+
+* **n8n:** stabilize ticket field lookups ([789cb16](http://172.16.48.208:3001/luenthai-ai/TOS/commit/789cb16cd600b37171547225a0e9b81775356a3f))
+
 ## [1.0.0-beta.3.87](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.86...v1.0.0-beta.3.87) (2026-08-03)
 
 ### Bug Fixes
