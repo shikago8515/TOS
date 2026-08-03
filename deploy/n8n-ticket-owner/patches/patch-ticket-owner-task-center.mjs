@@ -206,7 +206,9 @@ export function patchTaskCenterSource(input) {
     "          maxTicketCount",
     "        )",
     "      : [];",
-    "    const combinedRows = mergeTicketOwnerRows(odataRows, detailRows, n8nDirectRows);",
+    "    const combinedRows = n8nDropResolvedEmptyPoRows(",
+    "      mergeTicketOwnerRows(odataRows, detailRows, n8nDirectRows)",
+    "    );",
   ].join(lineEnding);
   if (source.includes(combinedRowsMarker)) {
     source = source.replace(combinedRowsMarker, directCombinedRowsBlock);
@@ -702,6 +704,27 @@ export function patchTaskCenterSource(input) {
       "  return mergeTicketOwnerRows(rows);",
       "}",
       "",
+      "function n8nDropResolvedEmptyPoRows(rows) {",
+      "  const resolvedTaskKeys = new Set();",
+      "  for (const row of Array.isArray(rows) ? rows : []) {",
+      '    if (!normalizeText(row?.["PO Number"])) {',
+      "      continue;",
+      "    }",
+      '    resolvedTaskKeys.add([row?.["Case Number"], row?.["Task Type"]]',
+      "      .map((value) => normalizeComparable(value))",
+      '      .join("|"));',
+      "  }",
+      "  return (Array.isArray(rows) ? rows : []).filter((row) => {",
+      '    if (normalizeText(row?.["PO Number"])) {',
+      "      return true;",
+      "    }",
+      '    const taskKey = [row?.["Case Number"], row?.["Task Type"]]',
+      "      .map((value) => normalizeComparable(value))",
+      '      .join("|");',
+      "    return !resolvedTaskKeys.has(taskKey);",
+      "  });",
+      "}",
+      "",
       "function n8nFilterRecoveredFailedTickets(failedTickets, directRows) {",
       "  const directRowKeys = new Set();",
       "  const directTaskKeys = new Set();",
@@ -885,10 +908,10 @@ export function patchTaskCenterSource(input) {
   ].join(lineEnding);
   source = source
     .split(earlyDirectRowsBlock).join(directCombinedRowsBlock.split(
-      `    const combinedRows = mergeTicketOwnerRows(odataRows, detailRows, n8nDirectRows);`
+      `    const combinedRows = n8nDropResolvedEmptyPoRows(`
     )[0].trimEnd())
     .split(previouslyCanonicalDirectRowsBlock).join(directCombinedRowsBlock.split(
-      `    const combinedRows = mergeTicketOwnerRows(odataRows, detailRows, n8nDirectRows);`
+      `    const combinedRows = n8nDropResolvedEmptyPoRows(`
     )[0].trimEnd());
 
   source = source

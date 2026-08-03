@@ -185,8 +185,10 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(patched, /normalizeTicketPoItems\(/);
   assert.match(
     patched,
-    /const combinedRows = mergeTicketOwnerRows\(odataRows, detailRows, n8nDirectRows\)/
+    /const combinedRows = n8nDropResolvedEmptyPoRows\([\s\S]*?mergeTicketOwnerRows\(odataRows, detailRows, n8nDirectRows\)/,
+    "a resolved PO collection must replace the same ticket's empty direct placeholder"
   );
+  assert.match(patched, /function n8nDropResolvedEmptyPoRows/);
   assert.match(
     patched,
     /const n8nCanonicalTaskCenterTasks = n8nDirectTaskCollection\?\.tasks\?\.length[\s\S]*extractTaskCenterTasksFromRequestRecords\(requestRecorder\.records\)[\s\S]*\.map\(n8nNormalizeDirectTaskSummary\)/,
@@ -711,6 +713,39 @@ test("server direct adapter decodes the real G-task field layout from SAP defini
   assert.equal(rawProceedWithRequestRow.Request, "Transport Mode Change");
   assert.equal(rawProceedWithRequestRow["PO Number"], "0902792779");
   assert.equal(rawProceedWithRequestRow.Factory, "3LP001");
+
+  const resolvedEmptyPoSource = patched.match(
+    /function n8nDropResolvedEmptyPoRows[\s\S]*?(?=function n8nFilterRecoveredFailedTickets)/
+  )?.[0] || "";
+  const { n8nDropResolvedEmptyPoRows } = new Function(
+    "normalizeText",
+    "normalizeComparable",
+    `${resolvedEmptyPoSource}\nreturn { n8nDropResolvedEmptyPoRows };`
+  )(
+    (value) => String(value ?? "").trim(),
+    (value) => String(value ?? "").trim().toLowerCase()
+  );
+  const cleanedRows = n8nDropResolvedEmptyPoRows([
+    {
+      "Case Number": "GTS86677-1",
+      "Task Type": "Review Sub-Ticket Resolution",
+      "PO Number": "",
+    },
+    {
+      "Case Number": "GTS86677-1",
+      "Task Type": "Review Sub-Ticket Resolution",
+      "PO Number": "4501928719",
+    },
+    {
+      "Case Number": "GTS88782-3",
+      "Task Type": "Review Sub-Ticket Resolution",
+      "PO Number": "",
+    },
+  ]);
+  assert.deepEqual(cleanedRows.map((row) => row["PO Number"]), [
+    "4501928719",
+    "",
+  ]);
 
   const missingPoTask = {
     caseNumber: "GTS88782-3",
