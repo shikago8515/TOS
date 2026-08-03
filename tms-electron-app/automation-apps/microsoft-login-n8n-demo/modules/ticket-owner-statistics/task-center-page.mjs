@@ -1902,7 +1902,13 @@ async function resolveOwnerRowsFromDetailPage(page, task, detail, options = {}) 
             ok: detail.reviewMainTable?.complete === true,
             rowCount: detail.reviewMainTable?.poItems?.length || 0,
             totalRowCount: detail.reviewMainTable?.totalRowCount || 0,
+            bindingPoCount: detail.reviewMainTable?.bindingPoCount || 0,
             scanCount: detail.reviewMainTable?.scanCount || 0,
+            missingWorkingNumberCount: detail.reviewMainTable?.missingWorkingNumberCount || 0,
+            pairSample: (detail.reviewMainTable?.poItems || []).slice(0, 10).map((item) => ({
+              poNumber: item.poNumber || "",
+              workingNumber: item.workingNumber || "",
+            })),
             elapsedMs: detail.reviewMainTable?.elapsedMs || 0,
           }],
         }
@@ -2638,19 +2644,34 @@ async function readTicketDetail(page, task, timeoutMs, detailFrame = null) {
   }
   const text = await collectTicketDetailText(page, targetFrame);
   const textFields = extractTicketFieldsFromText(text, task);
-  const fields = mergeTicketFields(textFields, structured.fields);
-  if (reviewMainTable?.poItems?.length > 0) {
-    fields.poItems = normalizeTicketPoItems(fields.poItems, reviewMainTable.poItems);
-    fields.poNumbers = fields.poItems.map((item) => item.poNumber);
-    fields.poNumber = fields.poItems[0]?.poNumber || fields.poNumber || "";
-    fields.workingNumber = fields.poItems[0]?.workingNumber || fields.workingNumber || "";
-  }
+  const fields = applyReviewMainTableFields(
+    mergeTicketFields(textFields, structured.fields),
+    reviewMainTable
+  );
   return {
     fields,
     detailKind: structured.kind,
     reviewMainTable,
     rawTextSnippet: normalizeText(text).slice(0, 1000),
   };
+}
+
+export function applyReviewMainTableFields(fields, reviewMainTable) {
+  const merged = { ...(fields || {}) };
+  const authoritativePoItems = normalizeTicketPoItems(reviewMainTable?.poItems);
+  if (authoritativePoItems.length === 0) {
+    return merged;
+  }
+
+  // The preliminary text/DOM snapshot is taken before the virtual UI5 table
+  // scan and can retain stale Working Number values. A complete table scan is
+  // the authoritative source for B-class PO/Working pairs, so replace instead
+  // of merging with the earlier snapshot (normalizeTicketPoItems is first-wins).
+  merged.poItems = authoritativePoItems;
+  merged.poNumbers = authoritativePoItems.map((item) => item.poNumber);
+  merged.poNumber = authoritativePoItems[0]?.poNumber || merged.poNumber || "";
+  merged.workingNumber = authoritativePoItems[0]?.workingNumber || merged.workingNumber || "";
+  return merged;
 }
 
 export async function collectReviewMainPoDetailsFromUi5Table(target, options = {}) {
@@ -2723,14 +2744,22 @@ export async function collectReviewMainPoDetailsFromUi5Table(target, options = {
       }
       return "";
     };
-    const itemsByPo = new Map();
-    const addItem = (poValue, workingValue) => {
+    // UI5 OData row contexts can expose a nested Working Number that does not
+    // belong to the context's PO. Treat contexts as PO discovery only and use
+    // the two cells from the same rendered table row as the authoritative pair.
+    const bindingPoNumbers = new Set();
+    const renderedItemsByPo = new Map();
+    const addRenderedItem = (poValue, workingValue) => {
       const poNumber = normalizePo(poValue);
       if (!poNumber) return;
       const workingNumber = normalize(workingValue);
-      const current = itemsByPo.get(poNumber) || { poNumber, workingNumber: "", factoryCode: "" };
-      current.workingNumber = current.workingNumber || workingNumber;
-      itemsByPo.set(poNumber, current);
+      const current = renderedItemsByPo.get(poNumber) || {
+        poNumber,
+        workingNumber: "",
+        factoryCode: "",
+      };
+      current.workingNumber = workingNumber || current.workingNumber;
+      renderedItemsByPo.set(poNumber, current);
     };
 
     const core = globalThis.sap?.ui?.getCore?.();
@@ -2791,12 +2820,7 @@ export async function collectReviewMainPoDetailsFromUi5Table(target, options = {
           ["POContractNumber", "poContractNumber"],
           ["pocontractnumber"]
         );
-        const workingNumber = readObjectField(
-          record,
-          ["POsWithItemAttributes_workingNumber", "workingNumber", "WorkingNumber"],
-          ["workingnumber"]
-        );
-        addItem(poNumber, workingNumber);
+        if (poNumber) bindingPoNumbers.add(normalizePo(poNumber));
       }
     };
     const collectRenderedRows = () => {
@@ -2813,7 +2837,7 @@ export async function collectReviewMainPoDetailsFromUi5Table(target, options = {
           "[data-sap-ui-colid*='smartTable.PODetails-POsWithItemAttributes_workingNumber'], " +
           "[data-sap-ui-colid$='-workingNumber'], [data-sap-ui-colid*='workingNumber']"
         );
-        addItem(poCell.textContent, workingCell?.textContent || "");
+        addRenderedItem(poCell.textContent, workingCell?.textContent || "");
       }
     };
 
@@ -2833,7 +2857,7 @@ export async function collectReviewMainPoDetailsFromUi5Table(target, options = {
       collectBindingObjects();
       collectRenderedRows();
 
-      const poItems = Array.from(itemsByPo.values());
+      const poItems = Array.from(renderedItemsByPo.values());
       const signature = poItems.map((item) => `${item.poNumber}:${item.workingNumber}`).join("|");
       stagnantCount = signature === lastSignature ? stagnantCount + 1 : 0;
       lastSignature = signature;
@@ -2847,7 +2871,7 @@ export async function collectReviewMainPoDetailsFromUi5Table(target, options = {
         firstVisibleRow + Math.max(1, visibleRowCount - 1)
       );
       if (nextFirstVisibleRow === firstVisibleRow) {
-        if (stagnantCount >= 3 || bindingLengthFinal) break;
+        if (stagnantCount >= 3) break;
       } else {
         firstVisibleRow = nextFirstVisibleRow;
       }
@@ -2858,14 +2882,15 @@ export async function collectReviewMainPoDetailsFromUi5Table(target, options = {
       table.setFirstVisibleRow(0);
       core?.applyChanges?.();
     }
-    const poItems = Array.from(itemsByPo.values());
+    const poItems = Array.from(renderedItemsByPo.values());
     return {
       supported: true,
       complete: totalRowCount > 0
         ? poItems.length >= totalRowCount
         : poItems.length > 0,
-      reason: poItems.length > 0 ? "ui5-po-details-read" : "po-details-empty",
+      reason: poItems.length > 0 ? "ui5-po-details-rendered-row-read" : "po-details-empty",
       poItems,
+      bindingPoCount: bindingPoNumbers.size,
       totalRowCount,
       bindingLength,
       bindingLengthFinal,

@@ -6,7 +6,7 @@
   "added": [],
   "improved": [],
   "fixed": [
-    "mark review main ticket export complete"
+    "修复 Ticket ownership B 类多 PO 页面 Working Number 错配问题，按同一表格行逐条读取并以完整扫描结果为准"
   ],
   "modules": [],
   "sections": []

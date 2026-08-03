@@ -1547,6 +1547,16 @@ test('Factory Price maps Merch by Working Number only', async () => {
   assert.equal(matched.Merch, 'Merch A')
   assert.equal(matched.Factory, 'DIFFERENT-FACTORY')
 
+  const reviewMainMatched = enrichTicketOwnerRowWithExcelLookups({
+    'Task Type': 'Review Main Ticket Resolution',
+    'PO Number': '4502134279',
+    'Working Number': 'RC2704OW016A',
+    Factory: '',
+    Merch: '',
+  }, lookups)
+  assert.equal(reviewMainMatched.Factory, '')
+  assert.equal(reviewMainMatched.Merch, 'Merch A')
+
   const factoryOnly = enrichTicketOwnerRowWithExcelLookups({
     'PO Number': '0903209383',
     'Working Number': 'RC9999OW999',
@@ -1853,13 +1863,30 @@ test('Review Main Ticket Resolution pairs every semantic PO cell with its row Wo
   )
 })
 
-test('Review Main Ticket Resolution reads all 92 PO and Working Number pairs from the UI5 table binding', async () => {
+test('Review Main Ticket Resolution reads all 92 PO and Working Number pairs from rendered UI5 rows', async () => {
   const { collectReviewMainPoDetailsFromUi5Table } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
   )
+  const firstVisibleRows = [
+    ['4502134279', 'AF27INSPM401'],
+    ['4502136295', 'AF27INSPM401'],
+    ['4502136323', 'AF27INSPM401'],
+    ['4502136392', 'AF27INSPM471'],
+    ['4502136409', 'AF27INSPM471'],
+    ['4502136426', 'AF27INSPM471'],
+    ['4502136442', 'AF27INSPM411'],
+    ['4502136458', 'AF27INSPM411'],
+    ['4502136470', 'AF27INSPW070'],
+    ['4502136477', 'AF27INSPM411'],
+  ]
   const sourceRows = Array.from({ length: 92 }, (_, index) => ({
-    POContractNumber: String(4502134279 + index),
-    POsWithItemAttributes_workingNumber: `AF27INSPM${String(401 + index).padStart(3, '0')}`,
+    POContractNumber: firstVisibleRows[index]?.[0] || String(4502200000 + index),
+    POsWithItemAttributes_workingNumber:
+      firstVisibleRows[index]?.[1] || `AF27INSPM${String(500 + index).padStart(3, '0')}`,
+  }))
+  const bindingRows = sourceRows.map((row) => ({
+    ...row,
+    POsWithItemAttributes_workingNumber: 'WRONG-BINDING-WORKING',
   }))
   class FakeElement {
     constructor(options = {}) {
@@ -1879,18 +1906,34 @@ test('Review Main Ticket Resolution reads all 92 PO and Working Number pairs fro
       return []
     }
   }
+  let firstVisibleRow = 0
+  const makeRenderedRow = (row) => {
+    const poCell = new FakeElement({ textContent: row.POContractNumber })
+    const workingCell = new FakeElement({ textContent: row.POsWithItemAttributes_workingNumber })
+    return new FakeElement({
+      textContent: `${row.POContractNumber} ${row.POsWithItemAttributes_workingNumber}`,
+      querySelector: (selector) => {
+        const value = String(selector)
+        if (/POContractNumber|aria-colindex='2'/.test(value)) return poCell
+        if (/workingNumber/.test(value)) return workingCell
+        return null
+      },
+    })
+  }
   const tableNode = new FakeElement({
     id: '__xmlview3--table',
     textContent: 'PO / Contract No# Working No#',
+    querySelectorAll: (selector) => String(selector).includes("tr[role='row']")
+      ? sourceRows.slice(firstVisibleRow, firstVisibleRow + 10).map(makeRenderedRow)
+      : [],
   })
   const binding = {
     getLength: () => sourceRows.length,
     isLengthFinal: () => true,
-    getContexts: (_start, length) => sourceRows.slice(0, length).map((row) => ({
+    getContexts: (_start, length) => bindingRows.slice(0, length).map((row) => ({
       getObject: () => row,
     })),
   }
-  let firstVisibleRow = 0
   const table = {
     getBinding: () => binding,
     getVisibleRowCount: () => 10,
@@ -1933,20 +1976,48 @@ test('Review Main Ticket Resolution reads all 92 PO and Working Number pairs fro
     },
   }
 
-  const result = await collectReviewMainPoDetailsFromUi5Table(target, { timeoutMs: 5000 })
+  const result = await collectReviewMainPoDetailsFromUi5Table(target, { timeoutMs: 10000 })
 
   assert.equal(result.supported, true)
   assert.equal(result.complete, true)
   assert.equal(result.totalRowCount, 92)
   assert.equal(result.poItems.length, 92)
+  assert.equal(result.bindingPoCount, 92)
   assert.equal(result.missingWorkingNumberCount, 0)
+  assert.ok(result.scanCount > 1)
   assert.equal(firstVisibleRow, 0)
   assert.deepEqual(
-    result.poItems.slice(0, 3).map((item) => [item.poNumber, item.workingNumber]),
+    result.poItems.slice(0, firstVisibleRows.length).map((item) => [item.poNumber, item.workingNumber]),
+    firstVisibleRows
+  )
+})
+
+test('Review Main Ticket Resolution table pairs replace stale preliminary Working Number values', async () => {
+  const { applyReviewMainTableFields } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
+  )
+  const fields = applyReviewMainTableFields({
+    caseNumber: 'GTS88895',
+    request: 'All other Order Management requests',
+    poItems: [
+      { poNumber: '4502136392', workingNumber: 'AF27INSPM401' },
+      { poNumber: '4502136442', workingNumber: 'AF27INSPM401' },
+    ],
+  }, {
+    complete: true,
+    poItems: [
+      { poNumber: '4502136392', workingNumber: 'AF27INSPM471' },
+      { poNumber: '4502136442', workingNumber: 'AF27INSPM411' },
+    ],
+  })
+
+  assert.equal(fields.caseNumber, 'GTS88895')
+  assert.equal(fields.request, 'All other Order Management requests')
+  assert.deepEqual(
+    fields.poItems.map((item) => [item.poNumber, item.workingNumber]),
     [
-      ['4502134279', 'AF27INSPM401'],
-      ['4502134280', 'AF27INSPM402'],
-      ['4502134281', 'AF27INSPM403'],
+      ['4502136392', 'AF27INSPM471'],
+      ['4502136442', 'AF27INSPM411'],
     ]
   )
 })
