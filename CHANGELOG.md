@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.94](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.93...v1.0.0-beta.3.94) (2026-08-03)
+
+### Bug Fixes
+
+* **ticket-owner:** process every filtered task ([9c22bc8](http://172.16.48.208:3001/luenthai-ai/TOS/commit/9c22bc86af5c07f39530884cbbeebf02673f13b7))
+
 ## [1.0.0-beta.3.93](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.92...v1.0.0-beta.3.93) (2026-08-03)
 
 ### Bug Fixes

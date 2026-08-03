@@ -1,11 +1,12 @@
 {
-  "version": "1.0.0-beta.3.93",
+  "version": "1.0.0-beta.3.94",
   "date": "2026-08-03",
-  "noticeId": "2026-08-03-v1.0.0-beta.3.93",
+  "noticeId": "2026-08-03-v1.0.0-beta.3.94",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
+    "process every filtered task",
     "修复 Ticket ownership B 类多 PO 页面 Working Number 错配问题，按同一表格行逐条读取并以完整扫描结果为准"
   ],
   "modules": [],
