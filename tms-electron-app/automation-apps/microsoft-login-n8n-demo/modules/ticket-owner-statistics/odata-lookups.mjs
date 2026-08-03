@@ -458,6 +458,7 @@ async function resolveTicketLookup(page, base, task, cache, options = {}) {
   let requestId = base.requestId;
   let userTaskId = base.userTaskId;
   let resolvedRequestPoItems = false;
+  const isReviewMainTask = isReviewMainTicketResolutionTask(task || base.taskType);
 
   if (!page || typeof page.evaluate !== "function") {
     const selected = pickLookupItemByPo(poItems, poNumber) || poItems[0] || null;
@@ -498,7 +499,9 @@ async function resolveTicketLookup(page, base, task, cache, options = {}) {
   }
 
   if (requestId) {
-    const requestLookup = await lookupDecisionRequestItems(page, requestId, userTaskId, poNumber, attempts);
+    const requestLookup = isReviewMainTask
+      ? await lookupReviewMainRequestItems(page, requestId, poNumber, attempts)
+      : await lookupDecisionRequestItems(page, requestId, userTaskId, poNumber, attempts);
     resolvedRequestPoItems = normalizeTicketPoItems(requestLookup.poItems).length > 0;
     poItems = normalizeTicketPoItems(poItems, requestLookup.poItems, requestLookup);
     const selected = pickLookupItemByPo(poItems, poNumber) || poItems[0] || null;
@@ -508,7 +511,7 @@ async function resolveTicketLookup(page, base, task, cache, options = {}) {
     source = requestLookup.source || source;
   }
 
-  if (base.caseNumber && (!resolvedRequestPoItems || poItems.length <= 1)) {
+  if (!isReviewMainTask && base.caseNumber && (!resolvedRequestPoItems || poItems.length <= 1)) {
     const ticketLookup = await lookupTicketPoAndWorkingNumber(page, base.caseNumber, attempts);
     poItems = normalizeTicketPoItems(poItems, ticketLookup.poItems, ticketLookup);
     const selected = pickLookupItemByPo(poItems, poNumber) || poItems[0] || null;
@@ -518,28 +521,52 @@ async function resolveTicketLookup(page, base, task, cache, options = {}) {
     source = ticketLookup.source || source;
   }
 
-  const enrichedPoItems = [];
-  for (const item of normalizeTicketPoItems(
+  const normalizedPoItems = normalizeTicketPoItems(
     poItems,
     {
       poNumber,
       workingNumber,
       factoryCode,
     }
-  )) {
-    // Factory is optional and can be filled by the shared Excel enrichment.
-    // Only a missing required Working Number should enter the common PO fallback.
-    if (item.poNumber && !item.workingNumber) {
-      const poLookup = await lookupWorkingNumberByPo(page, item.poNumber, attempts);
+  );
+  const enrichedPoItems = [];
+  if (isReviewMainTask) {
+    const missingWorkingPoNumbers = normalizedPoItems
+      .filter((item) => item.poNumber && !item.workingNumber)
+      .map((item) => item.poNumber);
+    const batchLookup = missingWorkingPoNumbers.length > 0
+      ? await lookupReviewMainWorkingNumbersByPo(page, missingWorkingPoNumbers, attempts)
+      : { poItems: [], source: "" };
+    const batchItemsByPo = new Map(
+      normalizeTicketPoItems(batchLookup.poItems)
+        .map((item) => [normalizeODataValue(item.poNumber), item])
+    );
+    for (const item of normalizedPoItems) {
+      const matched = batchItemsByPo.get(normalizeODataValue(item.poNumber));
       enrichedPoItems.push({
         ...item,
-        workingNumber: item.workingNumber || poLookup.workingNumber,
-        factoryCode: item.factoryCode || poLookup.factoryCode,
-        factory: item.factory || poLookup.factoryCode,
+        workingNumber: item.workingNumber || matched?.workingNumber || "",
+        factoryCode: item.factoryCode || matched?.factoryCode || "",
+        factory: item.factory || matched?.factory || matched?.factoryCode || "",
       });
-      source = poLookup.source || source;
-    } else {
-      enrichedPoItems.push(item);
+    }
+    source = batchLookup.source || source;
+  } else {
+    for (const item of normalizedPoItems) {
+      // Factory is optional and can be filled by the shared Excel enrichment.
+      // Only a missing required Working Number should enter the common PO fallback.
+      if (item.poNumber && !item.workingNumber) {
+        const poLookup = await lookupWorkingNumberByPo(page, item.poNumber, attempts);
+        enrichedPoItems.push({
+          ...item,
+          workingNumber: item.workingNumber || poLookup.workingNumber,
+          factoryCode: item.factoryCode || poLookup.factoryCode,
+          factory: item.factory || poLookup.factoryCode,
+        });
+        source = poLookup.source || source;
+      } else {
+        enrichedPoItems.push(item);
+      }
     }
   }
   poItems = normalizeTicketPoItems(enrichedPoItems);
@@ -683,6 +710,105 @@ async function lookupDecisionRequestItems(page, requestId, userTaskId, preferred
     factoryCode: item?.factoryCode || "",
     poItems: expandedPoItems,
     source: item ? (items.length > 0 ? "ProcessRequests_Head/Items" : "ProcessRequests_Head") : "",
+  };
+}
+
+async function lookupReviewMainRequestItems(page, requestId, preferredPoNumber, attempts) {
+  const escapedRequestId = escapeODataString(requestId);
+  const filters = [
+    `RequestID eq guid'${escapedRequestId}'`,
+    `mainRequestID eq guid'${escapedRequestId}'`,
+  ];
+
+  for (const filter of filters) {
+    let collection = await odataGetAllResults(page, MAIN_SERVICE_BASE, "MainAndSubProcessRequestItems", {
+      "$filter": filter,
+      "$expand": "POsWithItemAttributes",
+      "$top": String(DEFAULT_ODATA_PAGE_SIZE),
+    });
+    collection.responses.forEach((response, index) => {
+      attempts.push(summarizeODataAttempt(
+        "review-main-items",
+        "MainAndSubProcessRequestItems",
+        `${filter};expand=POsWithItemAttributes;page=${index + 1}`,
+        response
+      ));
+    });
+
+    // Some service revisions expose the Working Number as a flat property and
+    // reject the navigation expansion. Retry that same bounded collection once
+    // without $expand; never fall through to the broad Case/entity scan.
+    if (!collection.responses[0]?.ok && collection.responses[0]?.status === 400) {
+      collection = await odataGetAllResults(page, MAIN_SERVICE_BASE, "MainAndSubProcessRequestItems", {
+        "$filter": filter,
+        "$top": String(DEFAULT_ODATA_PAGE_SIZE),
+      });
+      collection.responses.forEach((response, index) => {
+        attempts.push(summarizeODataAttempt(
+          "review-main-items",
+          "MainAndSubProcessRequestItems",
+          `${filter};page=${index + 1}`,
+          response
+        ));
+      });
+    }
+
+    const poItems = normalizeTicketPoItems(collection.items);
+    if (poItems.length > 0) {
+      const item = pickLookupItemByPo(poItems, preferredPoNumber) || poItems[0] || null;
+      return {
+        poNumber: item?.poNumber || "",
+        workingNumber: item?.workingNumber || "",
+        factoryCode: item?.factoryCode || "",
+        poItems,
+        source: `MainAndSubProcessRequestItems:${filter.startsWith("mainRequestID") ? "mainRequestID" : "RequestID"}`,
+      };
+    }
+  }
+
+  return {
+    poNumber: "",
+    workingNumber: "",
+    factoryCode: "",
+    poItems: [],
+    source: "",
+  };
+}
+
+async function lookupReviewMainWorkingNumbersByPo(page, poNumbers, attempts) {
+  const normalizedPoNumbers = [...new Set(
+    (Array.isArray(poNumbers) ? poNumbers : [])
+      .map(normalizeODataValue)
+      .filter(Boolean)
+  )];
+  const resolvedItems = [];
+  const chunkSize = 30;
+
+  for (let index = 0; index < normalizedPoNumbers.length; index += chunkSize) {
+    const chunk = normalizedPoNumbers.slice(index, index + chunkSize);
+    const filter = chunk
+      .map((poNumber) => `POContractNumber eq '${escapeODataString(poNumber)}'`)
+      .join(" or ");
+    const collection = await odataGetAllResults(page, MAIN_SERVICE_BASE, "PurchaseOrdersExt", {
+      "$filter": filter,
+      "$select": "POContractNumber,workingNumber,factoryCode",
+      "$top": String(DEFAULT_ODATA_PAGE_SIZE),
+    });
+    collection.responses.forEach((response, pageIndex) => {
+      attempts.push(summarizeODataAttempt(
+        "review-main-po-working-batch",
+        "PurchaseOrdersExt",
+        `${filter};page=${pageIndex + 1}`,
+        response
+      ));
+    });
+    resolvedItems.push(...collection.items);
+  }
+
+  const poItems = normalizeTicketPoItems(resolvedItems);
+  return {
+    poItems,
+    source: poItems.length > 0 ? "PurchaseOrdersExt:POContractNumber-batch" : "",
   };
 }
 
@@ -1362,9 +1488,16 @@ export function isSelectedTicketOwnerTaskTypeOption(value) {
   );
 }
 
-export function requiresTicketOwnerDetailPage() {
-  // Keep every supported Task Type on the authenticated request/OData queue.
-  return false;
+export function requiresTicketOwnerDetailPage(taskOrType) {
+  // Review Main Ticket Resolution exposes the authoritative PO / Working No.
+  // pairs in the same SAP UI5 PO Details table used by the decision workflow.
+  // Route only B through that read-only page collector; all other types keep
+  // their established authenticated request/OData paths.
+  return isReviewMainTicketResolutionTask(taskOrType);
+}
+
+export function isReviewMainTicketResolutionTask(taskOrType) {
+  return taskTypeSearchText(taskOrType).includes("review main ticket resolution");
 }
 
 export function planTicketOwnerTaskLookups(tasks, options = {}) {

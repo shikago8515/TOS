@@ -469,7 +469,7 @@ test('request-first records preserve every PO found in one ticket payload', asyn
   assert.equal(candidates.every((candidate) => candidate.missingFields.length === 0), true)
 })
 
-test('ticket owner routes every supported type including B through the request OData batch', async () => {
+test('ticket owner routes B to the read-only UI5 detail collector and keeps other types on OData', async () => {
   const {
     isSelectedTicketOwnerTaskTypeOption,
     isSupportedTicketOwnerTaskType,
@@ -491,6 +491,9 @@ test('ticket owner routes every supported type including B through the request O
   ]
 
   const plan = planTicketOwnerTaskLookups(tasks, { maxTaskLookupCount: 20 })
+  const { isTicketOwnerDetailPageFallbackCandidate } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
+  )
 
   assert.deepEqual(plan.candidateTasks.map((task) => task.caseNumber), [
     '10713846',
@@ -503,14 +506,13 @@ test('ticket owner routes every supported type including B through the request O
   ])
   assert.deepEqual(plan.requestTasks.map((task) => task.caseNumber), [
     '10713846',
-    'GTS88895',
     'GTS86784-8',
     'GTS86696-3',
     '10710998',
     '10710841',
     '10719999',
   ])
-  assert.deepEqual(plan.detailTasks.map((task) => task.caseNumber), [])
+  assert.deepEqual(plan.detailTasks.map((task) => task.caseNumber), ['GTS88895'])
   assert.deepEqual(plan.unsupportedTasks.map((task) => task.caseNumber), ['GTS00000-1'])
   assert.equal(isSupportedTicketOwnerTaskType('Handle Request'), true)
   assert.equal(isSupportedTicketOwnerTaskType('Proceed with Request'), true)
@@ -527,8 +529,17 @@ test('ticket owner routes every supported type including B through the request O
   assert.equal(requiresTicketOwnerDetailPage('Update System and Proceed with Request'), false)
   assert.equal(requiresTicketOwnerDetailPage('Provide Information'), false)
   assert.equal(requiresTicketOwnerDetailPage('Provide Feedback'), false)
-  assert.equal(requiresTicketOwnerDetailPage('Review Main Ticket Resolution'), false)
+  assert.equal(requiresTicketOwnerDetailPage('Review Main Ticket Resolution'), true)
   assert.equal(requiresTicketOwnerDetailPage('Review Sub-Ticket Resolution'), false)
+  assert.equal(
+    isTicketOwnerDetailPageFallbackCandidate({
+      taskType: 'Review Main Ticket Resolution',
+      caseNumber: 'GTS88895',
+      uiLink: 'https://task-center/detail/GTS88895',
+    }),
+    true,
+    'B reads the same PO Details UI5 table used by the existing decision workflow'
+  )
 })
 
 test('ticket owner merges paged DOM rows with request tasks and repairs missing task types', async () => {
@@ -994,7 +1005,7 @@ test('Update System and Proceed with Request and Provide Information share the r
   assert.equal(hRow.Factory, '')
 })
 
-test('the shared OData queue expands all POs for every supported type including B', async () => {
+test('the shared OData queue expands all POs for request types while B stays on the detail queue', async () => {
   const { buildTicketOwnerRowsFromTaskCenterTasks } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'odata-lookups.mjs')).href
   )
@@ -1007,7 +1018,7 @@ test('the shared OData queue expands all POs for every supported type including 
     'Update System and Proceed with Request',
     'Provide Information',
   ]
-  const requestTaskTypes = taskTypes
+  const requestTaskTypes = taskTypes.filter((taskType) => taskType !== 'Review Main Ticket Resolution')
   const odataItems = [
     { POContractNumber: '0902600165', workingNumber: 'RC2608OW000', factoryCode: '3LP001' },
     { POContractNumber: '0902600170', workingNumber: 'RC2608OW001', factoryCode: '3LP002' },
@@ -1016,7 +1027,8 @@ test('the shared OData queue expands all POs for every supported type including 
   let linkedPageRequestCount = 0
   const page = {
     evaluate: async (_callback, args) => {
-      if (String(args?.path || '').includes('$skiptoken=second-page')) {
+      const requestPath = String(args?.path || '')
+      if (requestPath.includes('$skiptoken=second-page')) {
         linkedPageRequestCount += 1
         return {
           ok: true,
@@ -1025,7 +1037,20 @@ test('the shared OData queue expands all POs for every supported type including 
           textSnippet: '',
         }
       }
-      if (String(args?.path || '').includes('ProcessRequests_Head')) {
+      if (requestPath.includes('MainAndSubProcessRequestItems')) {
+        return {
+          ok: true,
+          status: 200,
+          json: {
+            d: {
+              results: odataItems.slice(0, 2),
+              __next: '/main-service/MainAndSubProcessRequestItems?$skiptoken=second-page',
+            },
+          },
+          textSnippet: '',
+        }
+      }
+      if (requestPath.includes('ProcessRequests_Head')) {
         return {
           ok: true,
           status: 200,
@@ -1083,7 +1108,7 @@ test('the shared OData queue expands all POs for every supported type including 
   )
   assert.deepEqual(
     result.detailTasks.map((task) => task.taskType),
-    []
+    ['Review Main Ticket Resolution']
   )
   for (const task of tasks.filter((task) => requestTaskTypes.includes(task.taskType))) {
     const rows = result.rows.filter((row) => row['Case Number'] === task.caseNumber)
@@ -1094,11 +1119,10 @@ test('the shared OData queue expands all POs for every supported type including 
     )
   }
   const bRows = result.rows.filter((row) => row['Task Type'] === 'Review Main Ticket Resolution')
-  assert.equal(bRows.length, odataItems.length)
-  assert.equal(bRows.every((row) => row.Request === 'All other Order Management requests'), true)
+  assert.equal(bRows.length, 0)
 })
 
-test('B and C review lookups consume the complete MainAndSubProcessRequestItems collection', async () => {
+test('B uses the bounded direct collection while C retains the established review lookup', async () => {
   const { lookupTicketOwnerFields } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'odata-lookups.mjs')).href
   )
@@ -1110,6 +1134,7 @@ test('B and C review lookups consume the complete MainAndSubProcessRequestItems 
     { POContractNumber: '0902600171', workingNumber: 'RC2608OW002', factoryCode: '3LP003' },
   ]
   let secondPageRequests = 0
+  let ticketSearchRequests = 0
   const page = {
     evaluate: async (_callback, args) => {
       const requestPath = String(args?.path || '')
@@ -1131,6 +1156,7 @@ test('B and C review lookups consume the complete MainAndSubProcessRequestItems 
         }
       }
       if (requestPath.includes('ProcessRequest_SubTicket')) {
+        ticketSearchRequests += 1
         return {
           ok: true,
           status: 200,
@@ -1185,6 +1211,7 @@ test('B and C review lookups consume the complete MainAndSubProcessRequestItems 
     )
   }
   assert.equal(secondPageRequests, 2)
+  assert.equal(ticketSearchRequests, 1, 'only C should use the established Case lookup')
 })
 
 test('B reuses the shared multi-PO OData rows and maps its item-attribute region without fallback scans', async () => {
@@ -1209,16 +1236,16 @@ test('B reuses the shared multi-PO OData rows and maps its item-attribute region
       POsWithItemAttributes_workingNumber: 'AF27INSPM403',
     },
   ]
-  let processRequestHeadRequests = 0
+  let reviewMainCollectionRequests = 0
   const page = {
     evaluate: async (_callback, args) => {
       const requestPath = String(args?.path || '')
-      if (requestPath.includes('ProcessRequests_Head')) {
-        processRequestHeadRequests += 1
+      if (requestPath.includes('MainAndSubProcessRequestItems')) {
+        reviewMainCollectionRequests += 1
         return {
           ok: true,
           status: 200,
-          json: { d: { Items: { results: poItems } } },
+          json: { d: { results: poItems } },
           textSnippet: '',
         }
       }
@@ -1240,7 +1267,104 @@ test('B reuses the shared multi-PO OData rows and maps its item-attribute region
       ['4502136325', 'AF27INSPM403', ''],
     ]
   )
-  assert.equal(processRequestHeadRequests, 1)
+  assert.equal(reviewMainCollectionRequests, 1)
+})
+
+test('B batches missing Working Numbers into one exact PurchaseOrdersExt OData request', async () => {
+  const { lookupTicketOwnerFields } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'odata-lookups.mjs')).href
+  )
+  const poNumbers = ['4502136323', '4502136324', '4502136325']
+  let purchaseOrdersExtRequests = 0
+  let purchaseOrdersExtFilter = ''
+  const page = {
+    evaluate: async (_callback, args) => {
+      const requestPath = String(args?.path || '')
+      if (requestPath.includes('MainAndSubProcessRequestItems')) {
+        return {
+          ok: true,
+          status: 200,
+          json: { d: { results: poNumbers.map((POContractNumber) => ({ POContractNumber })) } },
+          textSnippet: '',
+        }
+      }
+      if (requestPath.includes('PurchaseOrdersExt')) {
+        purchaseOrdersExtRequests += 1
+        purchaseOrdersExtFilter = String(args?.query?.['$filter'] || '')
+        return {
+          ok: true,
+          status: 200,
+          json: {
+            d: {
+              results: poNumbers.map((POContractNumber, index) => ({
+                POContractNumber,
+                workingNumber: `AF27INSPM40${index + 1}`,
+                factoryCode: '1L8012',
+              })),
+            },
+          },
+          textSnippet: '',
+        }
+      }
+      throw new Error(`unexpected B OData path: ${requestPath}`)
+    },
+  }
+
+  const lookup = await lookupTicketOwnerFields(page, {
+    caseNumber: 'GTS88895',
+    taskType: 'Review Main Ticket Resolution',
+    requestId: '11111111-2222-3333-4444-555555555555',
+  })
+
+  assert.equal(purchaseOrdersExtRequests, 1)
+  assert.equal(poNumbers.every((poNumber) => purchaseOrdersExtFilter.includes(poNumber)), true)
+  assert.deepEqual(
+    lookup.poItems.map((item) => [item.poNumber, item.workingNumber]),
+    [
+      ['4502136323', 'AF27INSPM401'],
+      ['4502136324', 'AF27INSPM402'],
+      ['4502136325', 'AF27INSPM403'],
+    ]
+  )
+})
+
+test('B is deferred without starting any request OData lookup', async () => {
+  const { buildTicketOwnerRowsFromTaskCenterTasks } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'odata-lookups.mjs')).href
+  )
+  const visitedPaths = []
+  const progressEvents = []
+  const page = {
+    evaluate: async (_callback, args) => {
+      const requestPath = String(args?.path || '')
+      visitedPaths.push(requestPath)
+      throw new Error(`B must not visit request OData: ${requestPath}`)
+    },
+  }
+
+  const result = await buildTicketOwnerRowsFromTaskCenterTasks(page, [{
+    localId: '85adf3b0-8ccd-11f1-a4fe-eeee0a877e45',
+    uiLink: "https://task-center/detail/TaskCollection(SAP__Origin='NA',InstanceID='85adf3b0-8ccd-11f1-a4fe-eeee0a877e45')",
+    subject: 'GTS88895 - Review Main Ticket Resolution',
+    caseNumber: 'GTS88895',
+    taskType: 'Review Main Ticket Resolution',
+    namedCustomAttributes: {
+      'Request Category': 'All other Order Management requests',
+    },
+  }], {
+    maxTicketCount: 1,
+    maxTaskLookupCount: 1,
+    reportProgress: async (progress) => progressEvents.push(progress),
+  })
+
+  assert.equal(result.attemptedTicketCount, 0)
+  assert.equal(result.rows.length, 0)
+  assert.equal(result.failedTicketCount, 0)
+  assert.equal(result.detailTasks.length, 1)
+  assert.equal(result.detailTasks[0].caseNumber, 'GTS88895')
+  assert.equal(progressEvents.at(-1).completedCount, 0)
+  assert.equal(progressEvents.at(-1).activeCount, 0)
+  assert.deepEqual(visitedPaths, [])
 })
 
 test('ticket owner checkpoints preserve sibling PO rows from the same Case', async () => {
@@ -1625,6 +1749,104 @@ test('Review Main Ticket Resolution pairs every semantic PO cell with its row Wo
       ['4502136323', 'AF27INSPM401', ''],
       ['4502136324', 'AF27INSPM402', ''],
       ['4502136325', 'AF27INSPM403', ''],
+    ]
+  )
+})
+
+test('Review Main Ticket Resolution reads all 92 PO and Working Number pairs from the UI5 table binding', async () => {
+  const { collectReviewMainPoDetailsFromUi5Table } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
+  )
+  const sourceRows = Array.from({ length: 92 }, (_, index) => ({
+    POContractNumber: String(4502134279 + index),
+    POsWithItemAttributes_workingNumber: `AF27INSPM${String(401 + index).padStart(3, '0')}`,
+  }))
+  class FakeElement {
+    constructor(options = {}) {
+      Object.assign(this, options)
+      this.isConnected = true
+    }
+    getBoundingClientRect() {
+      return { width: 1200, height: 600 }
+    }
+    getClientRects() {
+      return [{}]
+    }
+    querySelector() {
+      return null
+    }
+    querySelectorAll() {
+      return []
+    }
+  }
+  const tableNode = new FakeElement({
+    id: '__xmlview3--table',
+    textContent: 'PO / Contract No# Working No#',
+  })
+  const binding = {
+    getLength: () => sourceRows.length,
+    isLengthFinal: () => true,
+    getContexts: (_start, length) => sourceRows.slice(0, length).map((row) => ({
+      getObject: () => row,
+    })),
+  }
+  let firstVisibleRow = 0
+  const table = {
+    getBinding: () => binding,
+    getVisibleRowCount: () => 10,
+    setFirstVisibleRow: (value) => {
+      firstVisibleRow = value
+    },
+  }
+  const target = {
+    evaluate: async (callback, payload) => {
+      const previous = {
+        document: global.document,
+        Element: global.Element,
+        getComputedStyle: global.getComputedStyle,
+        requestAnimationFrame: global.requestAnimationFrame,
+        sap: global.sap,
+      }
+      global.Element = FakeElement
+      global.getComputedStyle = () => ({ display: 'block', visibility: 'visible' })
+      global.requestAnimationFrame = (handler) => setTimeout(handler, 0)
+      global.document = {
+        body: { textContent: 'Review Main Ticket Resolution PO Details (92)' },
+        querySelectorAll: () => [tableNode],
+      }
+      global.sap = {
+        ui: {
+          getCore: () => ({
+            byId: (id) => id === tableNode.id ? table : null,
+            applyChanges: () => {},
+          }),
+        },
+      }
+      try {
+        return await callback(payload)
+      } finally {
+        for (const [key, value] of Object.entries(previous)) {
+          if (value === undefined) delete global[key]
+          else global[key] = value
+        }
+      }
+    },
+  }
+
+  const result = await collectReviewMainPoDetailsFromUi5Table(target, { timeoutMs: 5000 })
+
+  assert.equal(result.supported, true)
+  assert.equal(result.complete, true)
+  assert.equal(result.totalRowCount, 92)
+  assert.equal(result.poItems.length, 92)
+  assert.equal(result.missingWorkingNumberCount, 0)
+  assert.equal(firstVisibleRow, 0)
+  assert.deepEqual(
+    result.poItems.slice(0, 3).map((item) => [item.poNumber, item.workingNumber]),
+    [
+      ['4502134279', 'AF27INSPM401'],
+      ['4502134280', 'AF27INSPM402'],
+      ['4502134281', 'AF27INSPM403'],
     ]
   )
 })

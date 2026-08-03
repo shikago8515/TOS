@@ -18,6 +18,7 @@ import {
 } from "./ticket-fields.mjs";
 import {
   buildTicketOwnerRowsFromTaskCenterTasks,
+  isReviewMainTicketResolutionTask,
   isSelectedTicketOwnerTaskTypeOption,
   isSupportedTicketOwnerTaskType,
   lookupTicketOwnerFields,
@@ -202,13 +203,7 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
     const detailTaskCenterTasks = (shouldCollectAllDetailTasks
       ? taskCenterTasks
       : routedDetailTasks)
-      .filter((task) => (
-        isTicketOwnerCandidate(task)
-        && !isHandleRequestTask(task)
-        && !isProvideInformationTask(task)
-        && !isProceedWithRequestTask(task)
-        && !isUpdateSystemAndProceedWithRequestTask(task)
-      ));
+      .filter((task) => isTicketOwnerDetailPageFallbackCandidate(task));
     const detailFirstCollection = detailTaskCenterTasks.length > 0
       ? await collectTicketOwnerRowsFromDetailPages(page, detailTaskCenterTasks, {
         ...options,
@@ -364,13 +359,7 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
     while (processedKeys.size < Math.min(maxTicketCount, maxAttemptCount)) {
       const visibleTasks = await collectVisibleTaskRows(page, maxAttemptCount * 2);
       const nextTask = visibleTasks.find((task) => {
-        if (
-          !isTicketOwnerCandidate(task)
-          || isHandleRequestTask(task)
-          || isProvideInformationTask(task)
-          || isProceedWithRequestTask(task)
-          || isUpdateSystemAndProceedWithRequestTask(task)
-        ) {
+        if (!isTicketOwnerDetailPageFallbackCandidate(task)) {
           return false;
         }
         return !processedKeys.has(buildTaskKey(task));
@@ -1557,11 +1546,7 @@ async function collectTicketOwnerRowsFromDetailPages(page, taskCenterTasks, opti
   const failedTickets = [];
   const processedKeys = new Set();
   const requestOnlyFilteredTasks = (Array.isArray(taskCenterTasks) ? taskCenterTasks : [])
-    .filter((task) => (
-      !isProvideInformationTask(task)
-      && !isProceedWithRequestTask(task)
-      && !isUpdateSystemAndProceedWithRequestTask(task)
-    ));
+    .filter((task) => isTicketOwnerDetailPageFallbackCandidate(task));
   const queue = buildDetailTaskQueue(requestOnlyFilteredTasks, {
     sampleAcrossBranches: options.sampleAcrossBranches === true,
   }).slice(0, Math.min(maxAttemptCount, maxTicketCount));
@@ -1654,29 +1639,53 @@ function estimateExpectedTicketCount(taskCenterTasks, maxTicketCount) {
   return Math.max(1, Math.min(fallback, supportedCount || fallback));
 }
 
+export function isTicketOwnerDetailPageFallbackCandidate(task) {
+  return Boolean(
+    isTicketOwnerCandidate(task)
+    && !isHandleRequestTask(task)
+    && !isProvideInformationTask(task)
+    && !isProceedWithRequestTask(task)
+    && !isUpdateSystemAndProceedWithRequestTask(task)
+  );
+}
+
 async function processTicketOwnerDetailTask(taskCenterPage, task, options = {}) {
   const timeoutMs = normalizeBrowserPageTimeoutMs(options.timeoutMs);
   const taskKey = options.taskKey || buildTaskKey(task);
+  const reviewMainReadOnly = isReviewMainTicketResolutionTask(task);
   let taskPage = null;
   let openInApp = null;
-  let claim = { clicked: false, reason: "Task was opened from Task Center uiLink." };
+  let claim = {
+    clicked: false,
+    reason: reviewMainReadOnly
+      ? "Read-only Review Main collection does not claim or modify the task."
+      : "Task was opened from Task Center uiLink.",
+  };
 
   try {
-    if (!task.uiLink) {
+    if (!reviewMainReadOnly && !task.uiLink) {
       throw new Error(`Task Center API 没有提供可打开的详情链接：${summarizeTask(task)}`);
     }
 
-    taskPage = await openTaskCenterTaskLink(taskCenterPage, task.uiLink, timeoutMs);
+    taskPage = reviewMainReadOnly
+      ? taskCenterPage
+      : await openTaskCenterTaskLink(taskCenterPage, task.uiLink, timeoutMs);
     taskPage.__tosTicketOwnerProgressOverlayEnabled = options.showBrowserProgressOverlay !== false;
     await reportTicketOwnerDetailPageProgress(
       taskPage,
       options,
       options.progressState,
-      "正在认领并打开详情页",
+      reviewMainReadOnly
+        ? "正在从 Task Center 的 Case 行打开 B 类只读页面"
+        : "正在认领并打开详情页",
       2
     );
-    claim = await claimTaskIfAvailable(taskPage);
-    openInApp = await openSelectedTaskInApp(taskPage, timeoutMs);
+    if (reviewMainReadOnly) {
+      openInApp = await openReviewMainTaskInAppFromTaskCenter(taskPage, task, timeoutMs);
+    } else {
+      claim = await claimTaskIfAvailable(taskPage);
+      openInApp = await openSelectedTaskInApp(taskPage, timeoutMs);
+    }
     if (openInApp?.appPage) {
       openInApp.appPage.__tosTicketOwnerProgressOverlayEnabled = options.showBrowserProgressOverlay !== false;
     }
@@ -1684,7 +1693,9 @@ async function processTicketOwnerDetailTask(taskCenterPage, task, options = {}) 
       openInApp.appPage,
       options,
       options.progressState,
-      "正在采集 A/B/C/D/F/G/H 字段",
+      reviewMainReadOnly
+        ? "正在只读采集 B 类 PO Details 全部行"
+        : "正在采集 A/B/C/D/F/G/H 字段",
       4
     );
 
@@ -1855,7 +1866,23 @@ async function resolveOwnerRowsFromDetailPage(page, task, detail, options = {}) 
   let fields = { ...(detail.fields || {}) };
   let lookup = null;
   if (page && typeof page.evaluate === "function") {
-    lookup = await lookupTicketOwnerFields(page, task, fields);
+    lookup = isReviewMainTicketResolutionTask(task)
+      ? {
+          poItems: normalizeTicketPoItems(fields.poItems),
+          poNumber: fields.poNumber || "",
+          workingNumber: fields.workingNumber || "",
+          factoryCode: fields.factoryCode || fields.factory || "",
+          source: "sap-ui5-po-details-read-only",
+          attempts: [{
+            kind: "review-main-ui5-table-read",
+            ok: detail.reviewMainTable?.complete === true,
+            rowCount: detail.reviewMainTable?.poItems?.length || 0,
+            totalRowCount: detail.reviewMainTable?.totalRowCount || 0,
+            scanCount: detail.reviewMainTable?.scanCount || 0,
+            elapsedMs: detail.reviewMainTable?.elapsedMs || 0,
+          }],
+        }
+      : await lookupTicketOwnerFields(page, task, fields);
     const poItems = normalizeTicketPoItems(
       fields.poItems,
       fields.poNumbers,
@@ -2054,6 +2081,282 @@ async function focusTaskRow(page, task) {
   return false;
 }
 
+async function openReviewMainTaskInAppFromTaskCenter(page, task, timeoutMs) {
+  const caseNumber = normalizeText(task?.caseNumber);
+  if (!caseNumber) {
+    throw new Error("Review Main Ticket Resolution is missing Case Number.");
+  }
+
+  const rowMatch = await findReviewMainTaskCenterRow(page, task, Math.min(timeoutMs, 30000));
+  if (!rowMatch) {
+    throw new Error(
+      `Task Center did not expose the Review Main Ticket Resolution row for ${caseNumber}.`
+    );
+  }
+
+  const actionMenuButtonSelectors = [
+    "button[id*='responseOptionsButtonMenu'][id$='-arrowButton']",
+    "[id*='responseOptionsButtonMenu'] button[aria-label='Open Menu']",
+    "[id*='responseOptionsButtonMenu'][role='button'][aria-haspopup='menu']",
+    "button[title='Open Menu'][aria-haspopup='menu']",
+    "button[aria-label='Open Menu'][aria-haspopup='menu']",
+  ];
+  const openInAppMenuItemSelectors = [
+    "li.sapMMenuItem:has-text(\"Open in App\")",
+    "[role='menuitem']:has-text(\"Open in App\")",
+    ".sapMMenuItemText:text-is(\"Open in App\")",
+  ];
+  const directOpenSelectors = [
+    "button:has-text(\"Open in App\")",
+    "[role='button']:has-text(\"Open in App\")",
+  ];
+  const findVisibleInRow = async (selectors) => {
+    for (const selector of selectors) {
+      const locator = rowMatch.row.locator(selector).first();
+      if (await locator.isVisible().catch(() => false)) return locator;
+    }
+    return null;
+  };
+
+  await rowMatch.row.scrollIntoViewIfNeeded().catch(() => {});
+  await rowMatch.row.hover().catch(() => {});
+  let openTarget = null;
+
+  for (let attempt = 1; attempt <= 3 && !openTarget; attempt += 1) {
+    const menuButton = await findVisibleInRow(actionMenuButtonSelectors);
+    if (menuButton) {
+      await menuButton.click({ timeout: 6000 }).catch(() => {});
+      await waitFor(async () => {
+        openTarget = await firstVisibleTarget(page, openInAppMenuItemSelectors);
+        return Boolean(openTarget);
+      }, 6000, 200).catch(() => {});
+      if (openTarget) break;
+      await page.keyboard.press("Escape").catch(() => {});
+    } else {
+      await rowMatch.row.click({ timeout: 6000 }).catch(() => {});
+      await waitFor(async () => {
+        openTarget = await firstVisibleTarget(page, directOpenSelectors);
+        return Boolean(openTarget);
+      }, 6000, 200).catch(() => {});
+      if (openTarget) break;
+    }
+    await rowMatch.row.scrollIntoViewIfNeeded().catch(() => {});
+    await rowMatch.row.hover().catch(() => {});
+    await pageWait(page, 350);
+  }
+
+  if (!openTarget) {
+    throw new Error(
+      `The dedicated Task Center action menu for ${caseNumber} did not expose Open in App ` +
+      "after 3 bounded attempts."
+    );
+  }
+
+  // The row fallback may first navigate Task Center from the list into its
+  // /detail/.../TwoColumns surface. Capture the baseline only now, immediately
+  // before the real Open in App click, so that Task Center detail navigation
+  // cannot be mistaken for the business application opening.
+  const context = page.context();
+  const beforeUrl = page.url();
+  const beforePages = context.pages().filter((candidate) => !candidate.isClosed());
+  await openTarget.locator.click({ timeout: 6000 });
+  const opened = await waitForOpenInAppTarget(
+    page,
+    beforePages,
+    beforeUrl,
+    Math.min(timeoutMs, 60000)
+  );
+  await opened.appPage.waitForLoadState("domcontentloaded", {
+    timeout: Math.min(timeoutMs, 60000),
+  }).catch(() => {});
+  const activatedDetailFrame = await activateReviewMainPoDetailsTab(
+    opened.appPage,
+    Math.min(timeoutMs, 60000)
+  );
+  const detailFrame = opened.detailFrame
+    || activatedDetailFrame
+    || await waitForBusinessDetailReady(opened.appPage, Math.min(timeoutMs, 90000));
+
+  return {
+    ...opened,
+    detailFrame,
+    summary: {
+      openedIn: opened.openedIn,
+      finalUrl: opened.appPage.url(),
+      title: await safeTitle(opened.appPage),
+      frameUrl: typeof detailFrame?.url === "function" ? detailFrame.url() : "",
+      source: "task-center-case-row-action-menu",
+      readOnly: true,
+    },
+  };
+}
+
+async function activateReviewMainPoDetailsTab(page, timeoutMs) {
+  const tabSelectors = [
+    "[role='tab']",
+    ".sapMITBFilter",
+    ".sapMITBText",
+  ];
+  const waitMs = Math.max(10000, Math.min(60000, Number(timeoutMs) || 30000));
+  const startedAt = Date.now();
+  const observedTabTexts = new Set();
+  const activationStates = [];
+
+  while (Date.now() - startedAt < waitMs) {
+    const existingFrame = await findReviewMainPoDetailsTarget(page);
+    if (existingFrame) return existingFrame;
+
+    let activated = false;
+    for (const target of listTargets(page)) {
+      for (const selector of tabSelectors) {
+        const candidates = target.locator(selector);
+        const count = await candidates.count().catch(() => 0);
+        for (let index = 0; index < Math.min(count, 80); index += 1) {
+          const candidate = candidates.nth(index);
+          if (!await candidate.isVisible().catch(() => false)) continue;
+          const text = normalizeComparable(await candidate.innerText().catch(() => ""));
+          if (text) observedTabTexts.add(text.slice(0, 120));
+          if (text !== "po details") continue;
+          await candidate.scrollIntoViewIfNeeded().catch(() => {});
+          const state = await candidate.evaluate((element) => {
+            const root = element.closest("[role='tab'], .sapMITBFilter") || element;
+            const rootClass = String(root.className || "");
+            const selected = root.getAttribute("aria-selected") === "true"
+              || /(?:^|\s)sapMITBSelected(?:\s|$)/.test(rootClass);
+            const core = globalThis.sap?.ui?.getCore?.();
+            const controlId = root.getAttribute("data-sap-ui") || root.id
+              || element.getAttribute("data-sap-ui") || element.id || "";
+            const control = controlId && core?.byId ? core.byId(controlId) : null;
+            const controlType = control?.getMetadata?.()?.getName?.() || "";
+            const key = String(control?.getKey?.() || root.getAttribute("data-key") || "");
+            let owner = control;
+            let ownerType = controlType;
+            let expanded = null;
+            let usedUi5Selection = false;
+            for (let depth = 0; owner && depth < 6; depth += 1) {
+              ownerType = owner?.getMetadata?.()?.getName?.() || ownerType;
+              if (typeof owner.getExpanded === "function") {
+                expanded = Boolean(owner.getExpanded());
+              }
+              if (key && typeof owner.setSelectedKey === "function") {
+                owner.setSelectedKey(key);
+                usedUi5Selection = true;
+              } else if (control && typeof owner.setSelectedItem === "function") {
+                owner.setSelectedItem(control);
+                usedUi5Selection = true;
+              }
+              if (typeof owner.setExpanded === "function" && owner.getExpanded?.() === false) {
+                owner.setExpanded(true);
+                expanded = true;
+              }
+              owner = owner.getParent?.() || null;
+            }
+            core?.applyChanges?.();
+            if (!selected && !usedUi5Selection) {
+              root.dispatchEvent(new MouseEvent("click", {
+                bubbles: true,
+                cancelable: true,
+                composed: true,
+                view: window,
+              }));
+            }
+            return {
+              rootId: root.id || "",
+              rootClass: rootClass.slice(0, 180),
+              role: root.getAttribute("role") || "",
+              selected,
+              controlId,
+              controlType,
+              ownerType,
+              key,
+              expanded,
+              usedUi5Selection,
+            };
+          }).catch((error) => ({ error: String(error?.message || error).slice(0, 240) }));
+          activationStates.push(state);
+          activated = true;
+          break;
+        }
+        if (activated) break;
+      }
+      if (activated) break;
+    }
+
+    if (activated) {
+      const detailFrame = await waitFor(async () => {
+        return await findReviewMainPoDetailsTarget(page);
+      }, Math.min(30000, Math.max(1000, waitMs - (Date.now() - startedAt))), 300).then(async () => {
+        return await findReviewMainPoDetailsTarget(page);
+      }).catch(() => null);
+      if (detailFrame) return detailFrame;
+    }
+    await pageWait(page, 500);
+  }
+
+  throw new Error(
+    "Review Main Ticket Resolution opened, but the PO DETAILS tab/table did not become ready. " +
+    `Visible controls: ${Array.from(observedTabTexts).slice(0, 30).join(" | ") || "none"}. ` +
+    `Activation: ${JSON.stringify(activationStates.slice(-4))}.`
+  );
+}
+
+async function findReviewMainPoDetailsTarget(page) {
+  for (const target of listTargets(page)) {
+    const detected = await target.evaluate(() => {
+      const normalize = (value) => String(value ?? "")
+        .replace(/\s+/g, " ")
+        .trim();
+      const bodyText = normalize(document.body?.textContent);
+      if (!/Review Main Ticket Resolution/i.test(bodyText)) return false;
+
+      const table = document.querySelector(
+        "#__xmlview3--table, [id$='--table'].sapUiTable, " +
+        "[id*='smartTable.PODetails'] .sapUiTable, .sapUiTable"
+      );
+      if (!table) return false;
+      const hasPoColumn = Boolean(document.querySelector(
+        "[data-sap-ui-colid*='PODetails-POContractNumber'], " +
+        "[data-sap-ui-colid$='-POContractNumber']"
+      )) || /PO\s*\/\s*Contract\s*No|POContractNumber/i.test(normalize(table.textContent));
+      const hasWorkingColumn = Boolean(document.querySelector(
+        "[data-sap-ui-colid*='PODetails-POsWithItemAttributes_workingNumber'], " +
+        "[data-sap-ui-colid$='-workingNumber'], [data-sap-ui-colid*='workingNumber']"
+      )) || /Working\s*No|Working\s*Number/i.test(normalize(table.textContent));
+      return hasPoColumn && hasWorkingColumn;
+    }).catch((error) => {
+      if (isTicketOwnerBrowserInterruption(error, page)) throw error;
+      return false;
+    });
+    if (detected) return target;
+  }
+  return null;
+}
+
+async function findReviewMainTaskCenterRow(page, task, timeoutMs) {
+  const caseNumber = normalizeComparable(task?.caseNumber);
+  let match = null;
+  await waitFor(async () => {
+    for (const target of listTargets(page)) {
+      const rows = target.locator(TASK_ROW_SELECTOR);
+      const count = await rows.count().catch(() => 0);
+      for (let index = 0; index < count; index += 1) {
+        const row = rows.nth(index);
+        if (!await row.isVisible().catch(() => false)) continue;
+        const text = normalizeComparable(await row.innerText().catch(() => ""));
+        if (
+          text.includes(caseNumber)
+          && text.includes("review main ticket resolution")
+        ) {
+          match = { target, row, text };
+          return true;
+        }
+      }
+    }
+    return false;
+  }, Math.max(5000, timeoutMs), 250).catch(() => {});
+  return match;
+}
+
 async function claimTaskIfAvailable(page) {
   const claimSelectors = [
     "button:has-text(\"Claim\")",
@@ -2124,7 +2427,8 @@ async function openSelectedTaskInApp(page, timeoutMs) {
 async function waitForOpenInAppTarget(page, beforePages, beforeUrl, timeoutMs) {
   const context = page.context();
   const startedAt = Date.now();
-  while (Date.now() - startedAt < normalizeBrowserPageTimeoutMs(timeoutMs)) {
+  const waitMs = Math.min(normalizeBrowserPageTimeoutMs(timeoutMs), 25000);
+  while (Date.now() - startedAt < waitMs) {
     const livePages = context.pages().filter((candidate) => !candidate.isClosed());
     for (const candidate of livePages) {
       const detailFrame = await findTicketBusinessFrame(candidate);
@@ -2139,17 +2443,28 @@ async function waitForOpenInAppTarget(page, beforePages, beforeUrl, timeoutMs) {
       }
     }
 
-    if (page.url() !== beforeUrl && await isPotentialOpenInAppSurface(page)) {
+    const popupCandidate = livePages.find((candidate) => {
+      if (candidate === page) return false;
+      return !beforePages.includes(candidate);
+    });
+    if (popupCandidate) {
+      return {
+        appPage: popupCandidate,
+        openedIn: "popup",
+      };
+    }
+
+    if (page.url() !== beforeUrl || await isPotentialOpenInAppSurface(page)) {
       return {
         appPage: page,
-        openedIn: "same_page_navigation",
+        openedIn: page.url() !== beforeUrl ? "same_page_navigation" : "same_page",
       };
     }
 
     await pageWait(page, 250);
   }
 
-  throw new Error("Open in App 后没有检测到 ticket 页面。");
+  throw new Error(`Open in App did not create a usable target within ${waitMs}ms.`);
 }
 
 async function waitForTaskInboxDetailReady(page, timeoutMs) {
@@ -2215,6 +2530,11 @@ async function findTicketBusinessFrame(page) {
       const hasReviewTicketPoDetails = Boolean(
         document.querySelector("[id*='smartTable.PODetails'], [id*='section.PODetails']")
         || document.querySelector("[data-sap-ui-colid*='smartTable.PODetails-POContractNumber']")
+        || (
+          document.querySelector(".sapUiTable, [id$='--table']")
+          && /PO\s*\/\s*Contract\s*No/i.test(bodyText)
+          && /Working\s*(?:No|Number)/i.test(bodyText)
+        )
       ) && /Review (Main|Sub)-Ticket Resolution/i.test(`${requestAreaTaskType} ${bodyText}`);
       const requestAreaHeader = document.getElementById("__xmlview3--header-innerTitle")
         || document.querySelector("[id$='--header-innerTitle']");
@@ -2278,14 +2598,259 @@ async function readTicketDetail(page, task, timeoutMs, detailFrame = null) {
   const targetFrame = detailFrame || await waitForBusinessDetailReady(page, timeoutMs);
   await expandTicketDetailSections(targetFrame);
   const structured = await waitForStructuredTicketFields(targetFrame, task, timeoutMs);
+  const reviewMainTable = isReviewMainTicketResolutionTask(task)
+    ? await collectReviewMainPoDetailsFromUi5Table(targetFrame, { timeoutMs })
+    : null;
+  if (isReviewMainTicketResolutionTask(task) && (
+    !reviewMainTable?.supported
+    || !reviewMainTable?.complete
+    || reviewMainTable.missingWorkingNumberCount > 0
+  )) {
+    throw new Error(
+      `Review Main Ticket Resolution PO Details 读取不完整：` +
+      `已读取 ${reviewMainTable?.poItems?.length || 0}/${reviewMainTable?.totalRowCount || 0} 行，` +
+      `Working Number 为空 ${reviewMainTable?.missingWorkingNumberCount || 0} 行。`
+    );
+  }
   const text = await collectTicketDetailText(page, targetFrame);
   const textFields = extractTicketFieldsFromText(text, task);
   const fields = mergeTicketFields(textFields, structured.fields);
+  if (reviewMainTable?.poItems?.length > 0) {
+    fields.poItems = normalizeTicketPoItems(fields.poItems, reviewMainTable.poItems);
+    fields.poNumbers = fields.poItems.map((item) => item.poNumber);
+    fields.poNumber = fields.poItems[0]?.poNumber || fields.poNumber || "";
+    fields.workingNumber = fields.poItems[0]?.workingNumber || fields.workingNumber || "";
+  }
   return {
     fields,
     detailKind: structured.kind,
+    reviewMainTable,
     rawTextSnippet: normalizeText(text).slice(0, 1000),
   };
+}
+
+export async function collectReviewMainPoDetailsFromUi5Table(target, options = {}) {
+  if (!target || typeof target.evaluate !== "function") {
+    return {
+      supported: false,
+      complete: false,
+      reason: "missing-page-target",
+      poItems: [],
+      totalRowCount: 0,
+      scanCount: 0,
+    };
+  }
+
+  const timeoutMs = Math.max(
+    5000,
+    Math.min(60000, normalizeBrowserPageTimeoutMs(options.timeoutMs, 30000))
+  );
+  return await target.evaluate(async ({ hardTimeoutMs }) => {
+    const startedAt = Date.now();
+    const deadlineAt = startedAt + hardTimeoutMs;
+    const normalize = (value) => String(value ?? "")
+      .replace(/\u00a0/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    const normalizePo = (value) => {
+      const text = normalize(value);
+      return text.match(/\b(?:0\d{8,11}|[1-9]\d{8,11})\b/)?.[0] || "";
+    };
+    const isVisible = (node) => {
+      if (!node || !(node instanceof Element)) return false;
+      const rect = node.getBoundingClientRect();
+      const style = getComputedStyle(node);
+      return node.isConnected
+        && node.getClientRects().length > 0
+        && rect.width > 0
+        && rect.height > 0
+        && style.display !== "none"
+        && style.visibility !== "hidden";
+    };
+    const waitForRender = async () => {
+      await Promise.race([
+        new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+        new Promise((resolve) => setTimeout(resolve, 250)),
+      ]);
+      await new Promise((resolve) => setTimeout(resolve, 180));
+    };
+    const readObjectField = (source, exactKeys, suffixes, depth = 0, seen = new Set()) => {
+      if (!source || typeof source !== "object" || depth > 4 || seen.has(source)) return "";
+      seen.add(source);
+      for (const key of exactKeys) {
+        const value = source[key];
+        if (value != null && typeof value !== "object" && normalize(value)) return normalize(value);
+      }
+      for (const [key, value] of Object.entries(source)) {
+        const lowered = key.toLowerCase();
+        if (
+          suffixes.some((suffix) => lowered === suffix || lowered.endsWith(`_${suffix}`))
+          && value != null
+          && typeof value !== "object"
+          && normalize(value)
+        ) {
+          return normalize(value);
+        }
+      }
+      for (const value of Object.values(source)) {
+        if (!value || typeof value !== "object") continue;
+        const nested = readObjectField(value, exactKeys, suffixes, depth + 1, seen);
+        if (nested) return nested;
+      }
+      return "";
+    };
+    const itemsByPo = new Map();
+    const addItem = (poValue, workingValue) => {
+      const poNumber = normalizePo(poValue);
+      if (!poNumber) return;
+      const workingNumber = normalize(workingValue);
+      const current = itemsByPo.get(poNumber) || { poNumber, workingNumber: "", factoryCode: "" };
+      current.workingNumber = current.workingNumber || workingNumber;
+      itemsByPo.set(poNumber, current);
+    };
+
+    const core = globalThis.sap?.ui?.getCore?.();
+    const tableNodes = Array.from(document.querySelectorAll(
+      "#__xmlview3--table, [id$='--table'].sapUiTable, [id*='smartTable.PODetails'] .sapUiTable, .sapUiTable"
+    ));
+    const tableNode = tableNodes.find((node) => {
+      const markup = `${node.id || ""} ${node.textContent || ""}`;
+      return /PODetails|PO\s*\/\s*Contract\s*No|POContractNumber/i.test(markup)
+        || Boolean(node.querySelector("[data-sap-ui-colid*='POContractNumber']"));
+    }) || null;
+    if (!tableNode) {
+      return {
+        supported: false,
+        complete: false,
+        reason: "po-details-table-not-found",
+        poItems: [],
+        totalRowCount: 0,
+        scanCount: 0,
+        elapsedMs: Date.now() - startedAt,
+      };
+    }
+
+    const table = tableNode.id && core?.byId ? core.byId(tableNode.id) : null;
+    const binding = table?.getBinding?.("rows") || null;
+    const bodyText = normalize(document.body?.textContent);
+    const headerCount = Number(bodyText.match(/PO\s*Details\s*\((\d+)\)/i)?.[1] || 0);
+    let bindingLength = Math.max(0, Number(binding?.getLength?.()) || 0);
+    let totalRowCount = headerCount || bindingLength;
+    let visibleRowCount = Math.max(1, Number(table?.getVisibleRowCount?.()) || 10);
+    let bindingLengthFinal = typeof binding?.isLengthFinal === "function"
+      ? Boolean(binding.isLengthFinal())
+      : true;
+    let scanCount = 0;
+    let firstVisibleRow = 0;
+    let stagnantCount = 0;
+    let lastSignature = "";
+
+    const collectBindingObjects = () => {
+      if (!binding || typeof binding.getContexts !== "function") return;
+      const requestedLength = Math.max(totalRowCount, bindingLength, visibleRowCount, 1);
+      let contexts = [];
+      try {
+        contexts = binding.getContexts(0, requestedLength) || [];
+      } catch {
+        contexts = [];
+      }
+      for (const context of contexts) {
+        let record = null;
+        try {
+          record = context?.getObject?.() || null;
+        } catch {
+          record = null;
+        }
+        if (!record) continue;
+        const poNumber = readObjectField(
+          record,
+          ["POContractNumber", "poContractNumber"],
+          ["pocontractnumber"]
+        );
+        const workingNumber = readObjectField(
+          record,
+          ["POsWithItemAttributes_workingNumber", "workingNumber", "WorkingNumber"],
+          ["workingnumber"]
+        );
+        addItem(poNumber, workingNumber);
+      }
+    };
+    const collectRenderedRows = () => {
+      const rows = Array.from(tableNode.querySelectorAll(
+        "tr[role='row'], tr.sapUiTableRow, tr.sapMListTblRow"
+      )).filter(isVisible);
+      for (const row of rows) {
+        const poCell = row.querySelector(
+          "[data-sap-ui-colid*='smartTable.PODetails-POContractNumber'], " +
+          "[data-sap-ui-colid$='-POContractNumber'], td[aria-colindex='2']"
+        );
+        if (!poCell) continue;
+        const workingCell = row.querySelector(
+          "[data-sap-ui-colid*='smartTable.PODetails-POsWithItemAttributes_workingNumber'], " +
+          "[data-sap-ui-colid$='-workingNumber'], [data-sap-ui-colid*='workingNumber']"
+        );
+        addItem(poCell.textContent, workingCell?.textContent || "");
+      }
+    };
+
+    while (Date.now() < deadlineAt && scanCount < 160) {
+      if (table && typeof table.setFirstVisibleRow === "function") {
+        table.setFirstVisibleRow(firstVisibleRow);
+        core?.applyChanges?.();
+      }
+      await waitForRender();
+      scanCount += 1;
+      bindingLength = Math.max(bindingLength, Number(binding?.getLength?.()) || 0);
+      totalRowCount = headerCount || bindingLength || totalRowCount;
+      visibleRowCount = Math.max(1, Number(table?.getVisibleRowCount?.()) || visibleRowCount);
+      bindingLengthFinal = typeof binding?.isLengthFinal === "function"
+        ? Boolean(binding.isLengthFinal())
+        : bindingLengthFinal;
+      collectBindingObjects();
+      collectRenderedRows();
+
+      const poItems = Array.from(itemsByPo.values());
+      const signature = poItems.map((item) => `${item.poNumber}:${item.workingNumber}`).join("|");
+      stagnantCount = signature === lastSignature ? stagnantCount + 1 : 0;
+      lastSignature = signature;
+      if (totalRowCount > 0 && poItems.length >= totalRowCount) break;
+
+      const maxFirstVisibleRow = totalRowCount > 0
+        ? Math.max(0, totalRowCount - visibleRowCount)
+        : firstVisibleRow + visibleRowCount;
+      const nextFirstVisibleRow = Math.min(
+        maxFirstVisibleRow,
+        firstVisibleRow + Math.max(1, visibleRowCount - 1)
+      );
+      if (nextFirstVisibleRow === firstVisibleRow) {
+        if (stagnantCount >= 3 || bindingLengthFinal) break;
+      } else {
+        firstVisibleRow = nextFirstVisibleRow;
+      }
+      if (stagnantCount >= 8) break;
+    }
+
+    if (table && typeof table.setFirstVisibleRow === "function") {
+      table.setFirstVisibleRow(0);
+      core?.applyChanges?.();
+    }
+    const poItems = Array.from(itemsByPo.values());
+    return {
+      supported: true,
+      complete: totalRowCount > 0
+        ? poItems.length >= totalRowCount
+        : poItems.length > 0,
+      reason: poItems.length > 0 ? "ui5-po-details-read" : "po-details-empty",
+      poItems,
+      totalRowCount,
+      bindingLength,
+      bindingLengthFinal,
+      visibleRowCount,
+      scanCount,
+      missingWorkingNumberCount: poItems.filter((item) => !item.workingNumber).length,
+      elapsedMs: Date.now() - startedAt,
+    };
+  }, { hardTimeoutMs: timeoutMs });
 }
 
 async function waitForStructuredTicketFields(targetFrame, task, timeoutMs) {
@@ -2970,12 +3535,16 @@ function collectOwnerRowWarnings(row) {
 }
 
 function collectMissingRequiredOwnerFields(row) {
-  return [
+  const requiredFields = [
     "Case Number",
     "Task Type",
     "Request",
     "PO Number",
-  ].filter((field) => !normalizeText(row?.[field]));
+  ];
+  if (isReviewMainTicketResolutionTask(row?.["Task Type"])) {
+    requiredFields.push("Working Number");
+  }
+  return requiredFields.filter((field) => !normalizeText(row?.[field]));
 }
 
 function rowMatchesTask(text, task) {
