@@ -1176,7 +1176,7 @@ class AutomationStorageTests(unittest.TestCase):
         self.assertEqual(summary_sheet["A13"].value, "Provide Feedback")
         self.assertEqual(summary_sheet["F13"].value, "已做")
         self.assertEqual(summary_sheet["A14"].value, "Review Main Ticket Resolution")
-        self.assertEqual(summary_sheet["F14"].value, "未做")
+        self.assertEqual(summary_sheet["F14"].value, "已做")
         workbook.close()
 
     def test_ticket_owner_result_excel_uses_workflow_result_rows(self):

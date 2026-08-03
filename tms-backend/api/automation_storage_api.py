@@ -100,7 +100,7 @@ TICKET_OWNER_COLUMNS = (
 TICKET_OWNER_EXCEL_NAME = "Ticket ownership.xlsx"
 TICKET_OWNER_TASK_TYPE_IMPLEMENTATION_STATUS = (
     ("Provide Feedback", "已做"),
-    ("Review Main Ticket Resolution", "未做"),
+    ("Review Main Ticket Resolution", "已做"),
     ("Review Sub-Ticket Resolution", "已做"),
     ("Handle Request", "已做"),
     ("Provide Final Cost", "未做"),
