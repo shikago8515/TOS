@@ -407,7 +407,40 @@ test('every supported Task Type emits one row per unique PO', async () => {
       rows.map((row) => row['Working Number']),
       ['RC2608OW000', 'RC2608OW001', 'RC2608OW002']
     )
+    assert.deepEqual(
+      rows.map((row) => row.Factory),
+      taskType === 'Review Main Ticket Resolution'
+        ? ['', '', '']
+        : ['3LP001', '3LP002', '3LP003']
+    )
     assert.deepEqual(rows.map((row) => row.branchId), [branchId, branchId, branchId])
+  }
+})
+
+test('B rows never export Factory or warn that Factory is blank', async () => {
+  const { resolveTicketOwnerRows } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'ticket-fields.mjs')).href
+  )
+  const { collectOwnerRowWarnings } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
+  )
+  const rows = resolveTicketOwnerRows({ factoryCode: 'TASK_FACTORY' }, {
+    caseNumber: 'GTS88895',
+    taskType: 'Review Main Ticket Resolution',
+    request: 'All other Order Management requests',
+    factoryCode: 'DETAIL_FACTORY',
+    poItems: [
+      { poNumber: '4502136323', workingNumber: 'AF27INSPM401', factoryCode: '1L8012' },
+      { poNumber: '4502136487', workingNumber: 'AF27INSPW070', factoryCode: '' },
+    ],
+  })
+
+  assert.deepEqual(rows.map((row) => row.Factory), ['', ''])
+  for (const row of rows) {
+    assert.equal(
+      collectOwnerRowWarnings(row).some((warning) => warning.startsWith('Factory')),
+      false
+    )
   }
 })
 

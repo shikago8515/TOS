@@ -1864,14 +1864,24 @@ async function openTaskCenterTaskLink(page, uiLink, timeoutMs) {
 
 async function resolveOwnerRowsFromDetailPage(page, task, detail, options = {}) {
   let fields = { ...(detail.fields || {}) };
+  const reviewMainReadOnly = isReviewMainTicketResolutionTask(task);
+  if (reviewMainReadOnly) {
+    fields.factoryCode = "";
+    fields.factory = "";
+    fields.poItems = normalizeTicketPoItems(fields.poItems).map((item) => ({
+      ...item,
+      factoryCode: "",
+      factory: "",
+    }));
+  }
   let lookup = null;
   if (page && typeof page.evaluate === "function") {
-    lookup = isReviewMainTicketResolutionTask(task)
+    lookup = reviewMainReadOnly
       ? {
           poItems: normalizeTicketPoItems(fields.poItems),
           poNumber: fields.poNumber || "",
           workingNumber: fields.workingNumber || "",
-          factoryCode: fields.factoryCode || fields.factory || "",
+          factoryCode: "",
           source: "sap-ui5-po-details-read-only",
           attempts: [{
             kind: "review-main-ui5-table-read",
@@ -3511,7 +3521,7 @@ async function isTaskCenterSurfaceReady(page) {
   );
 }
 
-function collectOwnerRowWarnings(row) {
+export function collectOwnerRowWarnings(row) {
   const warnings = [];
   if (!row["Case Number"]) {
     warnings.push("Case Number 为空");
@@ -3522,7 +3532,7 @@ function collectOwnerRowWarnings(row) {
   if (!row["Working Number"]) {
     warnings.push("Working Number 为空");
   }
-  if (!row.Factory) {
+  if (!row.Factory && !isReviewMainTicketResolutionTask(row?.["Task Type"])) {
     warnings.push("Factory 为空");
   }
   if (!row.Merch) {

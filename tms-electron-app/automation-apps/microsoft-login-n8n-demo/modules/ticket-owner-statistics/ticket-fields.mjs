@@ -224,7 +224,12 @@ export function resolveTicketOwnerRow(task, detail = {}) {
   const taskType = normalizeText(detail.taskType || task.taskType);
   const request = normalizeText(detail.request || task.request);
   const poNumber = normalizeText(detail.poNumber || task.poNumber);
-  const factory = normalizeText(detail.factory || detail.factoryCode || task.factory || task.factoryCode);
+  // Review Main Ticket Resolution (B) has no business Factory column. The
+  // virtual table's first rendered viewport can expose task-level factory
+  // metadata, but that value does not belong to any B-type PO row.
+  const factory = branch.id === "B"
+    ? ""
+    : normalizeText(detail.factory || detail.factoryCode || task.factory || task.factoryCode);
   const merch = normalizeText(detail.merch || task.merch);
   let workingNumber = normalizeText(detail.workingNumber || task.workingNumber);
 
