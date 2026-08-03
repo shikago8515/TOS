@@ -1,14 +1,31 @@
 // For format details, see https://aka.ms/devcontainer.json. For config options, see the
 // README at: https://github.com/devcontainers/templates/tree/main/src/universal
 {
-	"name": "Default Linux Universal",
-	// Or use a Dockerfile or Docker Compose file. More info: https://containers.dev/guide/dockerfile
-	"image": "mcr.microsoft.com/devcontainers/universal:6-linux",
-	"features": {
-		"ghcr.io/schlich/devcontainer-features/playwright:0": {},
-		"ghcr.io/42atomys/devcontainers-features/minio-server:1": {},
-		"ghcr.io/rails/devcontainer/features/mysql-client:1": {},
-		"ghcr.io/cjcrobin/devcontainer-features/playwright-cli:1": {}
+	"name": "TOS Dev Container",
+	"dockerComposeFile": "docker-compose.yml",
+	"service": "app",
+	"workspaceFolder": "/workspace",
+	"initializeCommand": "node .devcontainer/init-minio-env.mjs",
+	"features": {},
+	"forwardPorts": [
+		5174,
+		8000,
+		9000,
+		9001
+	],
+	"portsAttributes": {
+		"5174": {
+			"label": "Vite"
+		},
+		"8000": {
+			"label": "FastAPI"
+		},
+		"9000": {
+			"label": "MinIO API"
+		},
+		"9001": {
+			"label": "MinIO Console"
+		}
 	}
 
 	// Features to add to the dev container. More info: https://containers.dev/features.

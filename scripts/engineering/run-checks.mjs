@@ -23,6 +23,10 @@ const commandGroups = {
       '--test',
       'scripts/engineering/gitea-workflow-config.test.mjs',
     ]),
+    command('devcontainer-config-test', '.', process.execPath, [
+      '--test',
+      'scripts/engineering/devcontainer-config.test.mjs',
+    ]),
     command('semantic-release-tos-plugin-test', '.', process.execPath, [
       '--test',
       'scripts/engineering/semantic-release-tos-plugin.test.mjs',

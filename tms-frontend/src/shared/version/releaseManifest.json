@@ -1,35 +1,48 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.94",
-  "tag": "v1.0.0-beta.3.94",
-  "gitSha": "9c22bc86af5c07f39530884cbbeebf02673f13b7",
+  "version": "1.0.0-beta.3.97",
+  "tag": "v1.0.0-beta.3.97",
+  "gitSha": "9ffc98f8005af5a9e178c6696d653a1f31f96c82",
   "releaseDate": "2026-08-03",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.94",
+    "version": "1.0.0-beta.3.97",
     "date": "2026-08-03",
-    "noticeId": "2026-08-03-v1.0.0-beta.3.94",
+    "noticeId": "2026-08-03-v1.0.0-beta.3.97",
     "showPopup": false,
     "added": [],
-    "improved": [],
+    "improved": [
+      "use ten focused lookup workers"
+    ],
     "fixed": [
-      "process every filtered task"
+      "合并 Jane 成品表尺码分组修复",
+      "修复 Jane 成品表尺码分组",
+      "稳定开发容器环境"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.94",
-    "version": "1.0.0-beta.3.94",
+    "noticeId": "v1.0.0-beta.3.97",
+    "version": "1.0.0-beta.3.97",
     "releaseDate": "2026-08-03",
     "showPopup": false,
     "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
       {
+        "title": "优化",
+        "icon": "activity",
+        "items": [
+          "use ten focused lookup workers"
+        ]
+      },
+      {
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "process every filtered task"
+          "合并 Jane 成品表尺码分组修复",
+          "修复 Jane 成品表尺码分组",
+          "稳定开发容器环境"
         ]
       }
     ]

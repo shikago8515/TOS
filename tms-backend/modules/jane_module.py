@@ -143,11 +143,11 @@ class JaneModule:
         text = JaneModule._normalize_size(value).upper()
         if not text:
             return 'BLANK'
+        if text.startswith('J/'):
+            return 'J'
         tall_sizes = {'2XST', 'XSTP', 'S/P', 'M/M', 'L/G', 'XLTG', '2XTG'}
         if text in tall_sizes or text.endswith(('T', 'TP', 'TG')):
             return 'TALL'
-        if text.startswith('J/'):
-            return 'J'
         if text.startswith('A'):
             return 'A'
         if '/' in text:
@@ -225,15 +225,23 @@ class JaneModule:
         return f"PO={key[0]}, Line={key[1]}, Article={key[2]}"
 
     @classmethod
-    def _sort_size_key(cls, value: Any) -> Tuple[int, int, str]:
+    def _sort_size_key(cls, value: Any) -> Tuple[int, int, int, str]:
         text = cls._normalize_size(value)
+        upper_text = text.upper()
         if text.isdigit():
-            return (0, int(text), text)
+            return (0, int(text), 0, text)
         if cls._is_dotted_numeric_size(text):
-            return (1, int(text[:-1]), text)
-        if len(text) > 1 and text[0].upper() == 'A' and text[1:].isdigit():
-            return (2, int(text[1:]), text)
-        return (3, 0, text)
+            return (1, int(text[:-1]), 0, text)
+        numeric_tall_match = re.fullmatch(r'(\d+)T', upper_text)
+        if numeric_tall_match:
+            return (2, int(numeric_tall_match.group(1)), 0, text)
+        a_size_match = re.fullmatch(r'A(\d+)', upper_text)
+        if a_size_match:
+            return (3, int(a_size_match.group(1)), 0, text)
+        a_tall_match = re.fullmatch(r'A(\d+)T', upper_text)
+        if a_tall_match:
+            return (3, int(a_tall_match.group(1)), 1, text)
+        return (4, 0, 0, text)
 
     @classmethod
     def _natural_text_sort_key(cls, value: Any) -> Tuple[Tuple[int, Any], ...]:
@@ -1049,6 +1057,8 @@ class JaneModule:
 
     def _auto_size_family(self, row: pd.Series) -> str:
         tech_size = self._normalize_size(row.get('Technical Size')).upper()
+        if re.fullmatch(r'\d+T', tech_size):
+            return 'NUM_TALL'
         if tech_size.startswith('A') and tech_size[1:].isdigit():
             return 'A'
         if tech_size.isdigit():
@@ -1147,7 +1157,7 @@ class JaneModule:
             ]
             group['size_order'] = sorted(group['sizes'].keys(), key=self._sort_size_key)
 
-        family_order = {'NUM': 0, 'NUM_DOTTED': 1, 'OTHER': 2, 'A': 3}
+        family_order = {'NUM': 0, 'NUM_DOTTED': 1, 'NUM_TALL': 2, 'OTHER': 3, 'A': 4}
         customer_family_order = {'STD': 0, 'TALL': 1, 'A': 2, 'J': 3}
         return sorted(
             groups,
@@ -1383,7 +1393,7 @@ class JaneModule:
                 )
 
             current_row = 3
-            seen_po: Set[int] = set()
+            seen_total_po: Set[int] = set()
             for group_index, group in enumerate(groups):
                 if group_index > 0:
                     self._write_auto_size_header(
@@ -1404,9 +1414,10 @@ class JaneModule:
                     for offset, size in enumerate(group['size_order'])
                 }
                 group_data_start_row = current_row
+                seen_group_display_po: Set[int] = set()
                 for source_row in group['rows']:
                     po_num = self._normalize_int(source_row.get('PO Number'))
-                    po_seen = po_num is not None and po_num in seen_po
+                    po_seen_in_group = po_num is not None and po_num in seen_group_display_po
                     destination = self._resolve_auto_destination(
                         source_row,
                         destination_col,
@@ -1421,7 +1432,7 @@ class JaneModule:
                     destination_fill = fill_for_category(category) if destination else dest_fill
                     for col_idx, (_, source_col) in enumerate(base_columns, 1):
                         value = self._clean_excel_value(source_row.get(source_col))
-                        if col_idx in [1, 2] and po_seen:
+                        if col_idx in [1, 2] and po_seen_in_group:
                             value = None
                         elif source_col in identifier_widths:
                             value = self._format_identifier(value, identifier_widths[source_col])
@@ -1461,7 +1472,9 @@ class JaneModule:
                     ws.cell(row=current_row, column=po_qty_col).number_format = '0'
                     ws.cell(row=current_row, column=category_helper_col, value=category)
                     ws.cell(row=current_row, column=po_helper_col, value=po_num)
-                    if po_num is not None and po_num not in seen_po:
+                    if po_num is not None and po_num not in seen_group_display_po:
+                        seen_group_display_po.add(po_num)
+                    if po_num is not None and po_num not in seen_total_po:
                         ws.cell(
                             row=current_row,
                             column=each_po_total_col,
@@ -1473,7 +1486,7 @@ class JaneModule:
                         )
                         ws.cell(row=current_row, column=each_po_total_col).font = Font(bold=True)
                         ws.cell(row=current_row, column=each_po_total_col).number_format = '0'
-                        seen_po.add(po_num)
+                        seen_total_po.add(po_num)
 
                     current_row += 1
 

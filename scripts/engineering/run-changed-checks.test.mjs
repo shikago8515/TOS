@@ -113,6 +113,15 @@ test('Gitea workflow changes use the workflow config test without full project g
   ])
 })
 
+test('devcontainer changes use the focused devcontainer config test', () => {
+  assert.deepEqual(commandIds([
+    '.devcontainer/devcontainer.json',
+    '.devcontainer/docker-compose.yml',
+  ]), [
+    'engineering:devcontainer-config-test',
+  ])
+})
+
 test('validation planner changes use the planner test without full project gate', () => {
   assert.deepEqual(commandIds([
     'scripts/engineering/run-changed-checks.mjs',

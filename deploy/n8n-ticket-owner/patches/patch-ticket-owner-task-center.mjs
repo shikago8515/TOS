@@ -206,14 +206,30 @@ export function patchTaskCenterSource(input) {
     "          maxTicketCount",
     "        )",
     "      : [];",
+    "    const combinedRows = n8nApplyTicketOwnerFieldPolicy(",
+    "      n8nDropResolvedEmptyPoRows(",
+    "        mergeTicketOwnerRows(odataRows, detailRows, n8nDirectRows)",
+    "      )",
+    "    );",
+  ].join(lineEnding);
+  const previousCombinedRowsCall = [
     "    const combinedRows = n8nDropResolvedEmptyPoRows(",
     "      mergeTicketOwnerRows(odataRows, detailRows, n8nDirectRows)",
     "    );",
   ].join(lineEnding);
+  const fieldPolicyCombinedRowsCall = [
+    "    const combinedRows = n8nApplyTicketOwnerFieldPolicy(",
+    "      n8nDropResolvedEmptyPoRows(",
+    "        mergeTicketOwnerRows(odataRows, detailRows, n8nDirectRows)",
+    "      )",
+    "    );",
+  ].join(lineEnding);
   if (source.includes(combinedRowsMarker)) {
     source = source.replace(combinedRowsMarker, directCombinedRowsBlock);
+  } else if (source.includes(previousCombinedRowsCall)) {
+    source = source.replace(previousCombinedRowsCall, fieldPolicyCombinedRowsCall);
   } else if (
-    !source.includes("const n8nDirectRows = n8nDirectTaskCollection?.tasks?.length")
+    !source.includes(fieldPolicyCombinedRowsCall)
   ) {
     throw new Error("n8n Task Center patch: direct row merge point was not found.");
   }
@@ -695,6 +711,7 @@ export function patchTaskCenterSource(input) {
       "      if (",
       '        !normalizeText(row?.["Case Number"])',
       '        || !normalizeText(row?.["Task Type"])',
+      '        || !normalizeText(row?.["PO Number"])',
       "      ) {",
       "        continue;",
       "      }",
@@ -702,6 +719,30 @@ export function patchTaskCenterSource(input) {
       "    }",
       "  }",
       "  return mergeTicketOwnerRows(rows);",
+      "}",
+      "",
+      "function n8nApplyTicketOwnerFieldPolicy(rows) {",
+      "  return (Array.isArray(rows) ? rows : []).flatMap((row) => {",
+      '    if (!normalizeText(row?.["Case Number"])',
+      '      || !normalizeText(row?.["Task Type"])',
+      '      || !normalizeText(row?.["PO Number"])) {',
+      "      return [];",
+      "    }",
+      '    const taskType = normalizeComparable(row["Task Type"]);',
+      "    const next = { ...row, Merch: \"\" };",
+      '    if (taskType === "review main ticket resolution") {',
+      '      next.Factory = "";',
+      "    }",
+      "    if ([",
+      '      "review sub-ticket resolution",',
+      '      "handle request",',
+      '      "provide information",',
+      "    ].includes(taskType)) {",
+      '      next["Working Number"] = "";',
+      '      next.Factory = "";',
+      "    }",
+      "    return [next];",
+      "  });",
       "}",
       "",
       "function n8nDropResolvedEmptyPoRows(rows) {",
@@ -770,8 +811,8 @@ export function patchTaskCenterSource(input) {
     "      ) {",
   ].join(lineEnding);
   source = source
-    .split(poRequiredDirectTaskRowFilter)
-    .join(missingPoTolerantDirectTaskRowFilter);
+    .split(missingPoTolerantDirectTaskRowFilter)
+    .join(poRequiredDirectTaskRowFilter);
 
   const strictDirectRowFilter = [
     "      if (",
@@ -1041,8 +1082,9 @@ export function patchTaskCenterSource(input) {
   source = source.split(
     "  const workingNumber = n8nFindWorkingNumber(codes);"
   ).join([
-    '  const workingNumber = n8nNonNullText(named["Working Number"])',
-    "    || n8nFindWorkingNumber(codes);",
+    "  const workingNumber = layout.allowWorking",
+    '    ? (n8nNonNullText(named["Working Number"]) || n8nFindWorkingNumber(codes))',
+    '    : "";',
   ].join(lineEnding));
 
   const legacyDirectFactoryValue = [
@@ -1102,8 +1144,10 @@ export function patchTaskCenterSource(input) {
     '    named["Working Number"] = workingNumber;',
     "  }",
     "",
-    '  const factoryCode = n8nNonNullText(named["Factory Code"])',
-    "    || (n8nIsFactoryCode(layout.factory) ? layout.factory : \"\");",
+    "  const factoryCode = layout.allowFactory",
+    '    ? (n8nNonNullText(named["Factory Code"])',
+    '      || (n8nIsFactoryCode(layout.factory) ? layout.factory : ""))',
+    '    : "";',
     '  if (factoryCode && !named["Factory Code"]) {',
     '    named["Factory Code"] = factoryCode;',
     "  }",
@@ -1134,10 +1178,20 @@ export function patchTaskCenterSource(input) {
     "      request: codes.string2,",
     "      poValues: [codes.string7, codes.string8],",
     "      factory: codes.string10,",
+    "      allowWorking: true,",
+    "      allowFactory: true,",
+    "    };",
+    "  }",
+    '  if (normalizedTaskType === "review main ticket resolution") {',
+    "    return {",
+    '      request: "",',
+    "      poValues: [],",
+    '      factory: "",',
+    "      allowWorking: true,",
+    "      allowFactory: false,",
     "    };",
     "  }",
     "  if ([",
-    '    "review sub-ticket resolution",',
     '    "proceed with request",',
     '    "update system and proceed with request",',
     "  ].includes(normalizedTaskType)) {",
@@ -1145,9 +1199,12 @@ export function patchTaskCenterSource(input) {
     "      request: codes.string1,",
     "      poValues: [codes.string6, codes.string7],",
     "      factory: codes.string9,",
+    "      allowWorking: true,",
+    "      allowFactory: true,",
     "    };",
     "  }",
     "  if ([",
+    '    "review sub-ticket resolution",',
     '    "handle request",',
     '    "provide information",',
     "  ].includes(normalizedTaskType)) {",
@@ -1155,9 +1212,11 @@ export function patchTaskCenterSource(input) {
     "      request: codes.string2,",
     "      poValues: [],",
     '      factory: "",',
+    "      allowWorking: false,",
+    "      allowFactory: false,",
     "    };",
     "  }",
-    '  return { request: "", poValues: [], factory: "" };',
+    '  return { request: "", poValues: [], factory: "", allowWorking: false, allowFactory: false };',
     "}",
     "",
     "function n8nCollectPurchaseOrderNumbers(named = {}, explicitPoValues = []) {",
@@ -1214,6 +1273,20 @@ export function patchN8nODataSource(input) {
   let source = String(input || "");
   const lineEnding = source.includes("\r\n") ? "\r\n" : "\n";
 
+  const desktopConcurrencyBlock = [
+    "const DEFAULT_REQUEST_LOOKUP_CONCURRENCY = 6;",
+    "const MAX_REQUEST_LOOKUP_CONCURRENCY = 6;",
+  ].join(lineEnding);
+  const n8nConcurrencyBlock = [
+    "const DEFAULT_REQUEST_LOOKUP_CONCURRENCY = 10;",
+    "const MAX_REQUEST_LOOKUP_CONCURRENCY = 10;",
+  ].join(lineEnding);
+  if (source.includes(desktopConcurrencyBlock)) {
+    source = source.replace(desktopConcurrencyBlock, n8nConcurrencyBlock);
+  } else if (!source.includes(n8nConcurrencyBlock)) {
+    throw new Error("n8n OData patch: request concurrency constants were not found.");
+  }
+
   const legacyTicketLookupCondition =
     "if (base.caseNumber && (!resolvedRequestPoItems || poItems.length <= 1)) {";
   const directTicketLookupCondition =
@@ -1222,13 +1295,45 @@ export function patchN8nODataSource(input) {
     "if (!isReviewMainTask && base.caseNumber && (!resolvedRequestPoItems || poItems.length <= 1)) {";
   const directReviewMainTicketLookupCondition =
     "if (!isReviewMainTask && base.caseNumber && poItems.length === 0) {";
+  const directSourceFieldLookupCondition = [
+    "const n8nNeedsDirectSourceFields = [",
+    '  "proceed with request",',
+    '  "update system and proceed with request",',
+    "].includes(normalizeText(base.taskType).toLowerCase())",
+    "  && !normalizeText(workingNumber);",
+    "if (!isReviewMainTask && base.caseNumber && (",
+    "  poItems.length === 0 || n8nNeedsDirectSourceFields",
+    ")) {",
+  ].join(lineEnding);
+  const previousDirectSourceFieldLookupCondition = [
+    "const n8nNeedsDirectSourceFields = [",
+    '  "provide feedback",',
+    '  "proceed with request",',
+    '  "update system and proceed with request",',
+    "].includes(normalizeText(base.taskType).toLowerCase())",
+    "  && !normalizeText(workingNumber);",
+    "if (!isReviewMainTask && base.caseNumber && (",
+    "  poItems.length === 0 || n8nNeedsDirectSourceFields",
+    ")) {",
+  ].join(lineEnding);
   if (source.includes(reviewMainTicketLookupCondition)) {
     source = source.replace(
       reviewMainTicketLookupCondition,
-      directReviewMainTicketLookupCondition
+      directSourceFieldLookupCondition
+    );
+  } else if (source.includes(previousDirectSourceFieldLookupCondition)) {
+    source = source.replace(
+      previousDirectSourceFieldLookupCondition,
+      directSourceFieldLookupCondition
+    );
+  } else if (source.includes(directReviewMainTicketLookupCondition)) {
+    source = source.replace(
+      directReviewMainTicketLookupCondition,
+      directSourceFieldLookupCondition
     );
   } else if (
-    !source.includes(directTicketLookupCondition)
+    !source.includes("const n8nNeedsDirectSourceFields = [")
+    && !source.includes(directTicketLookupCondition)
     && !source.includes(directReviewMainTicketLookupCondition)
   ) {
     if (!source.includes(legacyTicketLookupCondition)) {

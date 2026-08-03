@@ -100,6 +100,71 @@ class JaneModuleWorkbookTests(unittest.TestCase):
             if row[0] and row[0] != "TOTAL"
         ]
 
+    def _size_sections(self, ws: openpyxl.worksheet.worksheet.Worksheet) -> List[Dict[str, Any]]:
+        destination_col = 14
+        size_start_col = 15
+        sections: List[Dict[str, Any]] = []
+        row_idx = 1
+
+        while row_idx <= ws.max_row:
+            if ws.cell(row=row_idx, column=destination_col).value != "sourcing size":
+                row_idx += 1
+                continue
+
+            sizes: List[str] = []
+            customer_sizes: List[str] = []
+            po_qty_col = None
+            col_idx = size_start_col
+            while col_idx <= ws.max_column:
+                header = ws.cell(row=row_idx, column=col_idx).value
+                if header == "PO QTY":
+                    po_qty_col = col_idx
+                    break
+                if header:
+                    sizes.append(str(header))
+                    customer_sizes.append(str(ws.cell(row=row_idx + 1, column=col_idx).value))
+                col_idx += 1
+
+            self.assertIsNotNone(po_qty_col, f"PO QTY column not found for header row {row_idx}")
+            each_po_total_col = int(po_qty_col) + 1
+            data_start_row = row_idx + 2
+            data_end_row = data_start_row - 1
+            next_row = ws.max_row + 1
+            for candidate_row in range(data_start_row, ws.max_row + 1):
+                label = ws.cell(row=candidate_row, column=destination_col).value
+                if label in {"Sub. Total ", "sourcing size"}:
+                    data_end_row = candidate_row - 1
+                    next_row = candidate_row + 1
+                    break
+
+            data_rows: List[Dict[str, Any]] = []
+            for data_row in range(data_start_row, data_end_row + 1):
+                destination = ws.cell(row=data_row, column=destination_col).value
+                if not destination:
+                    continue
+                data_rows.append(
+                    {
+                        "row": data_row,
+                        "po_number": ws.cell(row=data_row, column=1).value,
+                        "market_po_number": ws.cell(row=data_row, column=2).value,
+                        "po_line": ws.cell(row=data_row, column=3).value,
+                        "destination": destination,
+                        "each_po_total": ws.cell(row=data_row, column=each_po_total_col).value,
+                    }
+                )
+
+            sections.append(
+                {
+                    "header_row": row_idx,
+                    "sizes": sizes,
+                    "customer_sizes": customer_sizes,
+                    "data_rows": data_rows,
+                }
+            )
+            row_idx = next_row
+
+        return sections
+
     def test_subtotal_po_qty_sums_po_qty_column_rows(self):
         df = pd.DataFrame(
             [
@@ -452,6 +517,140 @@ class JaneModuleWorkbookTests(unittest.TestCase):
             expected_customer_sizes,
             sections_by_sizes[("38.", "42.", "46.", "50.", "54.", "58.", "62.")]["customer_sizes"],
         )
+
+    def test_numeric_tall_sizes_share_one_section_and_sort_by_number(self) -> None:
+        rows: List[Dict[str, Any]] = []
+        for line, technical_size, customer_size, quantity in [
+            (10, "70T", "4XLT", 4),
+            (20, "62T", "2XLT", 2),
+            (30, "66T", "3XLT", 3),
+        ]:
+            row = self._tms_row(
+                "WN-001",
+                "ART-1",
+                "SPAIN",
+                "516205",
+                101,
+                line,
+                quantity,
+            )
+            row["Technical Size"] = technical_size
+            row["Customer Size"] = customer_size
+            rows.append(row)
+
+        wb = self.module.create_auto_workbook(pd.DataFrame(rows), ["WN-001"], {}, [])
+        sections = self._size_sections(wb["WN-001"])
+
+        self.assertEqual(1, len(sections), sections)
+        self.assertEqual(["62T", "66T", "70T"], sections[0]["sizes"])
+        self.assertEqual(["2XLT", "3XLT", "4XLT"], sections[0]["customer_sizes"])
+
+    def test_japan_standard_and_tall_customer_sizes_share_one_section(self) -> None:
+        rows: List[Dict[str, Any]] = []
+        size_pairs = [
+            ("A38", "J/XS"),
+            ("A40", "J/S"),
+            ("A44", "J/M"),
+            ("A46", "J/L"),
+            ("A50", "J/XL"),
+            ("A54", "J/2XL"),
+            ("A58", "J/3XL"),
+            ("A62", "J/4XL"),
+            ("A66", "J/5XL"),
+            ("A46T", "J/LT"),
+            ("A50T", "J/XLT"),
+            ("A54T", "J/2XLT"),
+            ("A58T", "J/3XLT"),
+            ("A62T", "J/4XLT"),
+        ]
+        for index, (technical_size, customer_size) in enumerate(size_pairs, 1):
+            row = self._tms_row(
+                "WN-001",
+                "ART-1",
+                "JAPAN",
+                "804028",
+                101,
+                index * 10,
+                index,
+            )
+            row["Technical Size"] = technical_size
+            row["Customer Size"] = customer_size
+            rows.append(row)
+
+        wb = self.module.create_auto_workbook(pd.DataFrame(rows), ["WN-001"], {}, [])
+        sections = self._size_sections(wb["WN-001"])
+
+        self.assertEqual(1, len(sections), sections)
+        self.assertEqual(
+            [
+                "A38",
+                "A40",
+                "A44",
+                "A46",
+                "A46T",
+                "A50",
+                "A50T",
+                "A54",
+                "A54T",
+                "A58",
+                "A58T",
+                "A62",
+                "A62T",
+                "A66",
+            ],
+            sections[0]["sizes"],
+        )
+        self.assertEqual(
+            [
+                "J/XS",
+                "J/S",
+                "J/M",
+                "J/L",
+                "J/LT",
+                "J/XL",
+                "J/XLT",
+                "J/2XL",
+                "J/2XLT",
+                "J/3XL",
+                "J/3XLT",
+                "J/4XL",
+                "J/4XLT",
+                "J/5XL",
+            ],
+            sections[0]["customer_sizes"],
+        )
+        self.assertEqual({"JAPAN"}, {row["destination"] for row in sections[0]["data_rows"]})
+        self.assertEqual("0000000101", sections[0]["data_rows"][0]["po_number"])
+        self.assertEqual("0000000101", sections[0]["data_rows"][0]["market_po_number"])
+
+    def test_po_number_reappears_per_size_section_without_duplicate_po_total(self) -> None:
+        standard_row = self._tms_row("WN-001", "ART-1", "GERMANY", "516333", 101, 10, 10)
+        standard_row["Technical Size"] = "42"
+        standard_row["Customer Size"] = "XS"
+        asian_row = self._tms_row("WN-001", "ART-1", "GERMANY", "516333", 101, 20, 20)
+        asian_row["Technical Size"] = "A38"
+        asian_row["Customer Size"] = "A/XS"
+
+        wb = self.module.create_auto_workbook(pd.DataFrame([standard_row, asian_row]), ["WN-001"], {}, [])
+        sections = self._size_sections(wb["WN-001"])
+
+        self.assertEqual(2, len(sections), sections)
+        self.assertEqual(
+            ["0000000101", "0000000101"],
+            [section["data_rows"][0]["po_number"] for section in sections],
+        )
+        self.assertEqual(
+            ["0000000101", "0000000101"],
+            [section["data_rows"][0]["market_po_number"] for section in sections],
+        )
+        each_po_total_values = [
+            row["each_po_total"]
+            for section in sections
+            for row in section["data_rows"]
+            if row["each_po_total"]
+        ]
+        self.assertEqual(1, len(each_po_total_values), each_po_total_values)
+        self.assertTrue(str(each_po_total_values[0]).startswith("=SUMIFS("))
 
     def test_south_africa_is_merged_into_europe_category(self) -> None:
         rows = [

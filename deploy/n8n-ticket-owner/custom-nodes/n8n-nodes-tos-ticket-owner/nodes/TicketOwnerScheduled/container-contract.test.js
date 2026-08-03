@@ -109,13 +109,55 @@ test("container patches Task Center request-first fallback without changing the 
   ]);
   assert.match(
     originalOData,
+    /const DEFAULT_REQUEST_LOOKUP_CONCURRENCY = 6;[\s\S]*?const MAX_REQUEST_LOOKUP_CONCURRENCY = 6;/
+  );
+  assert.match(
+    patchedOData,
+    /const DEFAULT_REQUEST_LOOKUP_CONCURRENCY = 10;[\s\S]*?const MAX_REQUEST_LOOKUP_CONCURRENCY = 10;/,
+    "the isolated n8n executor must run ten request workers without changing the desktop helper"
+  );
+  assert.match(
+    originalOData,
     /if \(!isReviewMainTask && base\.caseNumber && \(!resolvedRequestPoItems \|\| poItems\.length <= 1\)\)/,
     "the desktop helper reference must keep its B-specific fallback contract"
   );
   assert.match(
     patchedOData,
-    /if \(!isReviewMainTask && base\.caseNumber && poItems\.length === 0\)/,
-    "the n8n adapter must not repeat broad case lookups when Task Center already supplied a PO"
+    /const n8nNeedsDirectSourceFields = \[/,
+    "the n8n adapter must explicitly identify types whose own source provides Working Number"
+  );
+  assert.match(patchedOData, /"proceed with request"/);
+  assert.match(patchedOData, /"update system and proceed with request"/);
+  assert.match(
+    patchedOData,
+    /poItems\.length === 0 \|\| n8nNeedsDirectSourceFields/,
+    "case-linked OData lookup must run when PO is absent or F/G still lack their direct-source Working Number"
+  );
+  const odataLineEnding = patchedOData.includes("\r\n") ? "\r\n" : "\n";
+  const previousBroadDirectSourceOData = patchedOData.replace(
+    [
+      "const n8nNeedsDirectSourceFields = [",
+      '  "proceed with request",',
+    ].join(odataLineEnding),
+    [
+      "const n8nNeedsDirectSourceFields = [",
+      '  "provide feedback",',
+      '  "proceed with request",',
+    ].join(odataLineEnding)
+  );
+  assert.notEqual(previousBroadDirectSourceOData, patchedOData);
+  const upgradedDirectSourceOData = patchN8nODataSource(
+    previousBroadDirectSourceOData
+  );
+  assert.doesNotMatch(
+    upgradedDirectSourceOData.match(
+      /const n8nNeedsDirectSourceFields = \[[\s\S]*?\];/
+    )?.[0] || "",
+    /provide feedback/
+  );
+  assert.equal(
+    patchN8nODataSource(upgradedDirectSourceOData),
+    upgradedDirectSourceOData
   );
   assert.doesNotMatch(
     patchedOData,
@@ -185,10 +227,29 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(patched, /normalizeTicketPoItems\(/);
   assert.match(
     patched,
-    /const combinedRows = n8nDropResolvedEmptyPoRows\([\s\S]*?mergeTicketOwnerRows\(odataRows, detailRows, n8nDirectRows\)/,
+    /const combinedRows = n8nApplyTicketOwnerFieldPolicy\([\s\S]*?n8nDropResolvedEmptyPoRows\([\s\S]*?mergeTicketOwnerRows\(odataRows, detailRows, n8nDirectRows\)/,
     "a resolved PO collection must replace the same ticket's empty direct placeholder"
   );
+  assert.match(patched, /function n8nApplyTicketOwnerFieldPolicy/);
   assert.match(patched, /function n8nDropResolvedEmptyPoRows/);
+  const previousFieldPolicyAdapter = patched.replace(
+    /    const combinedRows = n8nApplyTicketOwnerFieldPolicy\(\r?\n      n8nDropResolvedEmptyPoRows\(\r?\n        mergeTicketOwnerRows\(odataRows, detailRows, n8nDirectRows\)\r?\n      \)\r?\n    \);/,
+    [
+      "    const combinedRows = n8nDropResolvedEmptyPoRows(",
+      "      mergeTicketOwnerRows(odataRows, detailRows, n8nDirectRows)",
+      "    );",
+    ].join(patched.includes("\r\n") ? "\r\n" : "\n")
+  );
+  assert.notEqual(previousFieldPolicyAdapter, patched);
+  const upgradedFieldPolicyAdapter = patchTaskCenterSource(previousFieldPolicyAdapter);
+  assert.match(
+    upgradedFieldPolicyAdapter,
+    /const combinedRows = n8nApplyTicketOwnerFieldPolicy\([\s\S]*?n8nDropResolvedEmptyPoRows\(/
+  );
+  assert.equal(
+    patchTaskCenterSource(upgradedFieldPolicyAdapter),
+    upgradedFieldPolicyAdapter
+  );
   assert.match(
     patched,
     /const n8nCanonicalTaskCenterTasks = n8nDirectTaskCollection\?\.tasks\?\.length[\s\S]*extractTaskCenterTasksFromRequestRecords\(requestRecorder\.records\)[\s\S]*\.map\(n8nNormalizeDirectTaskSummary\)/,
@@ -242,7 +303,7 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(
     patched,
     /"proceed with request"[\s\S]*request: codes\.string1,[\s\S]*poValues: \[codes\.string6, codes\.string7\],[\s\S]*factory: codes\.string9/,
-    "F/G/C raw fields must follow their explicit Task Center layout when definitions arrive late"
+    "F/G raw fields must follow their explicit Task Center layout when definitions arrive late"
   );
   assert.doesNotMatch(
     patched,
@@ -271,8 +332,8 @@ test("container patches Task Center request-first fallback without changing the 
   );
   assert.match(
     patched,
-    /const factoryCode = n8nNonNullText\(named\["Factory Code"\]\)/,
-    "Factory must come from the explicit SAP field name when it is available"
+    /const factoryCode = layout\.allowFactory[\s\S]*n8nNonNullText\(named\["Factory Code"\]\)/,
+    "Factory must only come from an explicit SAP field on task types that own that source field"
   );
   assert.doesNotMatch(
     patched.match(/function n8nBuildDirectTaskRows[\s\S]*?(?=function n8nFilterRecoveredFailedTickets)/)?.[0] || "",
@@ -368,7 +429,7 @@ test("container patches Task Center request-first fallback without changing the 
   );
   assert.match(
     upgradedDefinitionAwareAdapter,
-    /const factoryCode = n8nNonNullText\(named\["Factory Code"\]\)/
+    /const factoryCode = layout\.allowFactory[\s\S]*n8nNonNullText\(named\["Factory Code"\]\)/
   );
   assert.equal(
     patchTaskCenterSource(upgradedDefinitionAwareAdapter),
@@ -468,7 +529,7 @@ test("container patches Task Center request-first fallback without changing the 
     upgradedBroadCollectorAdapter.match(/function n8nBuildDirectTaskRows[\s\S]*?(?=function n8nFilterRecoveredFailedTickets)/)?.[0] || "",
     /\|\| !normalizeText\(row\?\.Request\)/
   );
-  assert.doesNotMatch(
+  assert.match(
     upgradedBroadCollectorAdapter.match(/function n8nBuildDirectTaskRows[\s\S]*?(?=function n8nFilterRecoveredFailedTickets)/)?.[0] || "",
     /\|\| !normalizeText\(row\?\.\["PO Number"\]\)/
   );
@@ -680,17 +741,38 @@ test("server direct adapter decodes the real G-task field layout from SAP defini
   assert.equal(rawProceedWithRequest.factoryCode, "3LP001");
   assert.notEqual(rawProceedWithRequest.poNumber, "0000000071");
 
+  const reviewSubTicket = n8nNormalizeDirectTaskSummary({
+    caseNumber: "GTS88782-9",
+    taskType: "Review Sub-Ticket Resolution",
+    customCodeValues: {
+      string1: "GTS88782-9",
+      string2: "Bulk - Delivery",
+      string5: "0000000071",
+      string7: "3LP001",
+    },
+    namedCustomAttributes: {
+      "BTP Ticket No": "GTS88782-9",
+      "Request Area": "Bulk - Delivery",
+      "Factory Code": "3LP001",
+    },
+  });
+  assert.equal(reviewSubTicket.request, "Bulk - Delivery");
+  assert.deepEqual(reviewSubTicket.poNumbers, []);
+  assert.equal(reviewSubTicket.workingNumber, "");
+  assert.equal(reviewSubTicket.factoryCode, "");
+
   const directRowsSource = patched.match(
     /function n8nBuildDirectTaskRows[\s\S]*?(?=function n8nFilterRecoveredFailedTickets)/
   )?.[0] || "";
-  const { n8nBuildDirectTaskRows } = new Function(
+  const { n8nBuildDirectTaskRows, n8nApplyTicketOwnerFieldPolicy } = new Function(
     "normalizePositiveInteger",
     "normalizeTicketPoItems",
     "resolveTicketOwnerRows",
     "normalizeText",
+    "normalizeComparable",
     "mergeTicketOwnerRows",
     "n8nNonNullText",
-    `${directRowsSource}\nreturn { n8nBuildDirectTaskRows };`
+    `${directRowsSource}\nreturn { n8nBuildDirectTaskRows, n8nApplyTicketOwnerFieldPolicy };`
   )(
     (value, fallback) => {
       const number = Number(value);
@@ -699,6 +781,7 @@ test("server direct adapter decodes the real G-task field layout from SAP defini
     ticketFields.normalizeTicketPoItems,
     ticketFields.resolveTicketOwnerRows,
     ticketFields.normalizeText,
+    (value) => String(value ?? "").trim().toLowerCase(),
     (rows) => rows,
     (value) => String(value ?? "").trim()
   );
@@ -713,6 +796,72 @@ test("server direct adapter decodes the real G-task field layout from SAP defini
   assert.equal(rawProceedWithRequestRow.Request, "Transport Mode Change");
   assert.equal(rawProceedWithRequestRow["PO Number"], "0902792779");
   assert.equal(rawProceedWithRequestRow.Factory, "3LP001");
+
+  const policyRows = n8nApplyTicketOwnerFieldPolicy([
+    {
+      "Case Number": "GTS88782-9",
+      "Task Type": "Review Sub-Ticket Resolution",
+      Request: "Bulk - Delivery",
+      "PO Number": "0902600557",
+      "Working Number": "RC2608OW000",
+      Factory: "3LP001",
+      Merch: "Wrong supplement",
+    },
+    {
+      "Case Number": "GTS88895",
+      "Task Type": "Review Main Ticket Resolution",
+      Request: "All other Order Management requests",
+      "PO Number": "4502136323",
+      "Working Number": "AF27INSPM401",
+      Factory: "3LP001",
+      Merch: "Wrong supplement",
+    },
+    {
+      "Case Number": "10696568",
+      "Task Type": "Provide Feedback",
+      Request: "Early/Hold Shipment",
+      "PO Number": "4501928710",
+      "Working Number": "RC2703OW005",
+      Factory: "1L8012",
+      Merch: "Wrong supplement",
+    },
+    {
+      "Case Number": "GTS88782-3",
+      "Task Type": "Review Sub-Ticket Resolution",
+      Request: "Bulk - Delivery",
+      "PO Number": "",
+      Factory: "3LP001",
+    },
+  ]);
+  assert.deepEqual(policyRows, [
+    {
+      "Case Number": "GTS88782-9",
+      "Task Type": "Review Sub-Ticket Resolution",
+      Request: "Bulk - Delivery",
+      "PO Number": "0902600557",
+      "Working Number": "",
+      Factory: "",
+      Merch: "",
+    },
+    {
+      "Case Number": "GTS88895",
+      "Task Type": "Review Main Ticket Resolution",
+      Request: "All other Order Management requests",
+      "PO Number": "4502136323",
+      "Working Number": "AF27INSPM401",
+      Factory: "",
+      Merch: "",
+    },
+    {
+      "Case Number": "10696568",
+      "Task Type": "Provide Feedback",
+      Request: "Early/Hold Shipment",
+      "PO Number": "4501928710",
+      "Working Number": "RC2703OW005",
+      Factory: "1L8012",
+      Merch: "",
+    },
+  ]);
 
   const resolvedEmptyPoSource = patched.match(
     /function n8nDropResolvedEmptyPoRows[\s\S]*?(?=function n8nFilterRecoveredFailedTickets)/
@@ -755,11 +904,7 @@ test("server direct adapter decodes the real G-task field layout from SAP defini
     poNumbers: [],
     namedCustomAttributes: {},
   };
-  const [missingPoRow] = n8nBuildDirectTaskRows([missingPoTask], 5);
-  assert.equal(missingPoRow["Case Number"], "GTS88782-3");
-  assert.equal(missingPoRow["Task Type"], "Review Sub-Ticket Resolution");
-  assert.equal(missingPoRow.Request, "Bulk - Delivery");
-  assert.equal(missingPoRow["PO Number"], "");
+  assert.deepEqual(n8nBuildDirectTaskRows([missingPoTask], 5), []);
 });
 
 test("container disables only the isolated executor HTTP request timeout", async () => {
