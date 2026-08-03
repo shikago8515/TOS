@@ -1,3 +1,10 @@
+## [1.0.0-beta.3.89](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.88...v1.0.0-beta.3.89) (2026-08-03)
+
+### Bug Fixes
+
+* **n8n:** collect review main tickets by request ([b779b41](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b779b41fb644aff6fa335cca629e0fbb1fcb0969))
+* 修复B类工单多PO只读采集 ([2a71b34](http://172.16.48.208:3001/luenthai-ai/TOS/commit/2a71b34d48852537e857f7b0d8d31e53c848784d))
+
 ## [1.0.0-beta.3.88](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.87...v1.0.0-beta.3.88) (2026-08-03)
 
 ### Bug Fixes

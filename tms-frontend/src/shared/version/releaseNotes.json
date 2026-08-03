@@ -1,12 +1,13 @@
 {
-  "version": "1.0.0-beta.3.88",
+  "version": "1.0.0-beta.3.89",
   "date": "2026-08-03",
-  "noticeId": "2026-08-03-v1.0.0-beta.3.88",
+  "noticeId": "2026-08-03-v1.0.0-beta.3.89",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "stabilize ticket field lookups"
+    "collect review main tickets by request",
+    "修复B类工单多PO只读采集"
   ],
   "modules": [],
   "sections": []
