@@ -11,8 +11,18 @@ const {
   _fetchWithTimeout,
   _isTransientBrowserResult,
   _normalizeTicketLimitForExecutor,
+  _readConfig,
   runScheduledTicketJob,
 } = require("./runner");
+
+
+function restoreEnvironment(name, value) {
+  if (value === undefined) {
+    delete process.env[name];
+  } else {
+    process.env[name] = value;
+  }
+}
 
 
 test("long executor request uses the explicit timeout instead of fetch header limits", async () => {
@@ -82,6 +92,26 @@ test("zero ticket limit means all Task Center tasks without a configured cap", (
   assert.equal(_normalizeTicketLimitForExecutor(0), Number.MAX_SAFE_INTEGER);
   assert.equal(_normalizeTicketLimitForExecutor(undefined), Number.MAX_SAFE_INTEGER);
   assert.equal(_normalizeTicketLimitForExecutor(250), 250);
+});
+
+test("unlimited jobs have a twelve-hour default execution window", () => {
+  const previous = {
+    scheduler: process.env.TOS_N8N_SERVICE_TOKEN,
+    executor: process.env.TOS_INTERNAL_EXECUTOR_TOKEN,
+    timeout: process.env.TOS_TICKET_EXECUTION_TIMEOUT_MS,
+  };
+  process.env.TOS_N8N_SERVICE_TOKEN = "scheduler-test-token";
+  process.env.TOS_INTERNAL_EXECUTOR_TOKEN = "executor-test-token";
+  delete process.env.TOS_TICKET_EXECUTION_TIMEOUT_MS;
+  try {
+    assert.equal(_readConfig().executionTimeoutMs, 12 * 60 * 60 * 1000);
+    process.env.TOS_TICKET_EXECUTION_TIMEOUT_MS = String(48 * 60 * 60 * 1000);
+    assert.equal(_readConfig().executionTimeoutMs, 24 * 60 * 60 * 1000);
+  } finally {
+    restoreEnvironment("TOS_N8N_SERVICE_TOKEN", previous.scheduler);
+    restoreEnvironment("TOS_INTERNAL_EXECUTOR_TOKEN", previous.executor);
+    restoreEnvironment("TOS_TICKET_EXECUTION_TIMEOUT_MS", previous.timeout);
+  }
 });
 
 

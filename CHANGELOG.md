@@ -1,3 +1,27 @@
+## [1.0.0-beta.3.88](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.87...v1.0.0-beta.3.88) (2026-08-03)
+
+### Bug Fixes
+
+* **n8n:** stabilize ticket field lookups ([789cb16](http://172.16.48.208:3001/luenthai-ai/TOS/commit/789cb16cd600b37171547225a0e9b81775356a3f))
+
+## [1.0.0-beta.3.87](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.86...v1.0.0-beta.3.87) (2026-08-03)
+
+### Bug Fixes
+
+* **n8n:** export tickets with missing PO fields ([acb9ddb](http://172.16.48.208:3001/luenthai-ai/TOS/commit/acb9ddb9c760ad9c3c57afac2dda0a1e6d41efae))
+
+## [1.0.0-beta.3.86](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.85...v1.0.0-beta.3.86) (2026-08-01)
+
+### Bug Fixes
+
+* **n8n:** archive unlimited ticket results safely ([3cfdd77](http://172.16.48.208:3001/luenthai-ai/TOS/commit/3cfdd7739cab0a173356f8dd31e93a10861daf15))
+
+## [1.0.0-beta.3.85](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.84...v1.0.0-beta.3.85) (2026-08-01)
+
+### Bug Fixes
+
+* **ticket:** B 类复用公共多 PO OData ([4cb6d53](http://172.16.48.208:3001/luenthai-ai/TOS/commit/4cb6d5375c600727637b0715857084c18c2dfb4c))
+
 ## [1.0.0-beta.3.84](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.83...v1.0.0-beta.3.84) (2026-08-01)
 
 ### Bug Fixes

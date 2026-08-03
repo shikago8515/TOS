@@ -877,14 +877,19 @@ def delete_ticket_owner_batch(batch_id: str) -> dict[str, Any]:
 
 @router.patch("/runs/{run_id}")
 async def finish_run(run_id: str, payload: RunUpdatePayload) -> dict[str, Any]:
-    if not get_automation_run(run_id):
+    existing_run = get_automation_run(run_id)
+    if not existing_run:
         raise HTTPException(status_code=404, detail="Automation run was not found.")
 
+    database_result = compact_ticket_owner_database_result(
+        payload.result,
+        automation_id=str(existing_run.get("automation_id") or ""),
+    )
     row = update_automation_run(
         run_id,
         payload.status,
         payload.message,
-        payload.result,
+        database_result,
         datetime.utcnow(),
     )
     files: list[dict[str, Any]] = []
@@ -916,6 +921,70 @@ async def finish_run(run_id: str, payload: RunUpdatePayload) -> dict[str, Any]:
         "run": _run_payload(row),
         "files": [_run_file_payload(file_row) for file_row in files],
         "warnings": warnings,
+    }
+
+
+def compact_ticket_owner_database_result(
+    result: Any,
+    *,
+    automation_id: str = TICKET_OWNER_AUTOMATION_ID,
+) -> Any:
+    """Keep large Ticket payloads in MinIO, not duplicated in MySQL JSON columns."""
+    if automation_id != TICKET_OWNER_AUTOMATION_ID or not isinstance(result, dict):
+        return result
+
+    workflow = result.get("workflowResult")
+    workflow = workflow if isinstance(workflow, dict) else {}
+    legacy_statistics = result.get("ticketOwnerStatistics")
+    legacy_statistics = legacy_statistics if isinstance(legacy_statistics, dict) else {}
+    coverage = workflow.get("candidateCoverage")
+    coverage = coverage if isinstance(coverage, dict) else {}
+    summary = {
+        "rowCount": int(
+            workflow.get("rowCount")
+            or legacy_statistics.get("rowCount")
+            or result.get("generatedRowCount")
+            or 0
+        ),
+        "attemptedTicketCount": int(
+            workflow.get("attemptedTicketCount")
+            or legacy_statistics.get("attemptedTicketCount")
+            or 0
+        ),
+        "failedTicketCount": int(
+            workflow.get("failedTicketCount")
+            or legacy_statistics.get("failedTicketCount")
+            or 0
+        ),
+        "selectedTaskTypes": list(
+            workflow.get("selectedTaskTypes")
+            or legacy_statistics.get("selectedTaskTypes")
+            or []
+        ),
+        "candidateCoverage": {
+            key: coverage.get(key)
+            for key in (
+                "complete",
+                "filteredCount",
+                "discoveredCount",
+                "candidateCount",
+                "ignoredTaskCount",
+                "ignoredTaskTypes",
+                "warning",
+            )
+            if key in coverage
+        },
+    }
+    return {
+        "ok": bool(result.get("ok")),
+        "loginSuccess": bool(result.get("loginSuccess")),
+        "message": str(result.get("message") or workflow.get("message") or ""),
+        "moduleId": str(result.get("moduleId") or TICKET_OWNER_AUTOMATION_ID),
+        "workflowMode": str(result.get("workflowMode") or "ticket-owner-statistics"),
+        "runId": str(result.get("runId") or ""),
+        "generatedAt": str(result.get("generatedAt") or ""),
+        "resultArchived": bool(workflow or legacy_statistics),
+        "resultSummary": summary,
     }
 
 

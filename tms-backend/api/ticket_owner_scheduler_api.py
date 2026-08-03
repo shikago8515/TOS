@@ -10,7 +10,11 @@ from typing import Any
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
-from api.automation_storage_api import RunUpdatePayload, finish_run
+from api.automation_storage_api import (
+    RunUpdatePayload,
+    compact_ticket_owner_database_result,
+    finish_run,
+)
 from utils.credential_crypto import decrypt_secret
 from utils.minio_storage import get_minio_bucket
 from utils.mysql_store import (
@@ -333,7 +337,7 @@ async def finish_ticket_owner_schedule_job(
                 job["run_id"],
                 status,
                 message,
-                result,
+                compact_ticket_owner_database_result(result),
                 datetime.utcnow(),
             )
             run_result = {
@@ -643,12 +647,13 @@ def _finalize_job_records(
     errors: list[str] = []
     finished_at = datetime.utcnow()
     summary = _result_summary(result) if isinstance(result, dict) else {}
+    database_result = compact_ticket_owner_database_result(result)
     batch_status = status if status in TERMINAL_JOB_STATUSES else "failed"
 
     run_id = str(job.get("run_id") or "").strip()
     if run_id:
         try:
-            update_automation_run(run_id, status, message, result, finished_at)
+            update_automation_run(run_id, status, message, database_result, finished_at)
         except Exception as exc:  # pragma: no cover - exercised via strict caller
             errors.append(f"run: {exc}")
 
@@ -711,7 +716,7 @@ def _finalize_job_records(
                 update_automation_batch_attempt(attempt_id, {
                     "status": batch_status,
                     "message": message,
-                    "result": result,
+                    "result": database_result,
                     "finished_at": finished_at,
                 })
         except Exception as exc:  # pragma: no cover - exercised via strict caller

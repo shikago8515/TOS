@@ -49,17 +49,21 @@ test("container patches Task Center request-first fallback without changing the 
     "ticket-owner-statistics",
     "task-center-page.mjs"
   );
+  const odataSourcePath = path.join(path.dirname(sourcePath), "odata-lookups.mjs");
   const dockerfile = await readFile(
     path.join(deploymentRoot, "Dockerfile.n8n-playwright"),
     "utf8"
   );
   const original = await readFile(sourcePath, "utf8");
-  const { patchTaskCenterSource } = await import(pathToFileURL(patchPath).href);
-  const { SELECTED_TICKET_OWNER_TASK_TYPES } = await import(pathToFileURL(path.join(
-    path.dirname(sourcePath),
-    "odata-lookups.mjs"
-  )).href);
+  const originalOData = await readFile(odataSourcePath, "utf8");
+  const { patchTaskCenterSource, patchN8nODataSource } = await import(
+    pathToFileURL(patchPath).href
+  );
+  const { SELECTED_TICKET_OWNER_TASK_TYPES } = await import(
+    pathToFileURL(odataSourcePath).href
+  );
   const patched = patchTaskCenterSource(original);
+  const patchedOData = patchN8nODataSource(originalOData);
   const originalReadyBlock = original.match(
     /const TASK_CENTER_READY_SELECTORS = \[(?<selectors>[\s\S]*?)\];/
   )?.groups?.selectors || "";
@@ -103,6 +107,39 @@ test("container patches Task Center request-first fallback without changing the 
     "Proceed with Request",
     "Provide Information",
   ]);
+  assert.match(
+    originalOData,
+    /if \(base\.caseNumber && \(!resolvedRequestPoItems \|\| poItems\.length <= 1\)\)/,
+    "the desktop helper reference must keep its original fallback contract"
+  );
+  assert.match(
+    patchedOData,
+    /if \(base\.caseNumber && poItems\.length === 0\)/,
+    "the n8n adapter must not repeat broad case lookups when Task Center already supplied a PO"
+  );
+  assert.doesNotMatch(
+    patchedOData,
+    /if \(base\.caseNumber && \(!resolvedRequestPoItems \|\| poItems\.length <= 1\)\)/
+  );
+  const exactPoHelper = patchedOData.match(
+    /async function lookupWorkingNumberByPo[\s\S]*?(?=async function odataGetAllResults)/
+  )?.[0] || "";
+  assert.match(exactPoHelper, /N8N server exact PO lookup/);
+  assert.match(exactPoHelper, /const entitySet = "PurchaseOrdersExt"/);
+  assert.match(exactPoHelper, /`POContractNumber eq '\$\{escapedPo\}'`/);
+  assert.doesNotMatch(exactPoHelper, /purchaseOrderNumber eq/);
+  assert.doesNotMatch(exactPoHelper, /PurchaseOrderItems/);
+  assert.equal(
+    patchN8nODataSource(patchedOData),
+    patchedOData,
+    "the n8n OData patch must be idempotent"
+  );
+  const mixedLineEndingOData = originalOData.replace("\n", "\r\n");
+  assert.match(
+    patchN8nODataSource(mixedLineEndingOData),
+    /N8N server exact PO lookup/,
+    "an older image with mixed line endings must remain upgradeable"
+  );
   assert.match(
     patched,
     /const requestRows = requestFirst && !n8nDirectTaskCollection\?\.tasks\?\.length/,
@@ -403,6 +440,10 @@ test("container patches Task Center request-first fallback without changing the 
     upgradedBroadCollectorAdapter.match(/function n8nBuildDirectTaskRows[\s\S]*?(?=function n8nFilterRecoveredFailedTickets)/)?.[0] || "",
     /\|\| !normalizeText\(row\?\.Request\)/
   );
+  assert.doesNotMatch(
+    upgradedBroadCollectorAdapter.match(/function n8nBuildDirectTaskRows[\s\S]*?(?=function n8nFilterRecoveredFailedTickets)/)?.[0] || "",
+    /\|\| !normalizeText\(row\?\.\["PO Number"\]\)/
+  );
   assert.equal(
     patchTaskCenterSource(upgradedBroadCollectorAdapter),
     upgradedBroadCollectorAdapter
@@ -644,6 +685,20 @@ test("server direct adapter decodes the real G-task field layout from SAP defini
   assert.equal(rawProceedWithRequestRow.Request, "Transport Mode Change");
   assert.equal(rawProceedWithRequestRow["PO Number"], "0902792779");
   assert.equal(rawProceedWithRequestRow.Factory, "3LP001");
+
+  const missingPoTask = {
+    caseNumber: "GTS88782-3",
+    taskType: "Review Sub-Ticket Resolution",
+    request: "Bulk - Delivery",
+    poItems: [],
+    poNumbers: [],
+    namedCustomAttributes: {},
+  };
+  const [missingPoRow] = n8nBuildDirectTaskRows([missingPoTask], 5);
+  assert.equal(missingPoRow["Case Number"], "GTS88782-3");
+  assert.equal(missingPoRow["Task Type"], "Review Sub-Ticket Resolution");
+  assert.equal(missingPoRow.Request, "Bulk - Delivery");
+  assert.equal(missingPoRow["PO Number"], "");
 });
 
 test("container disables only the isolated executor HTTP request timeout", async () => {
@@ -695,10 +750,21 @@ test("workflow timeout leaves room for executor startup, archive, and cleanup", 
     workflow.connections["手动执行入口"].main[0][0].node,
     "领取任务并执行 Playwright"
   );
-  assert.equal(workflow.settings.executionTimeout, 4500);
-  assert.match(runner, /toBoundedPositiveInteger\([\s\S]*?4000000/);
+  assert.equal(workflow.settings.executionTimeout, 46800);
+  assert.match(
+    runner,
+    /DEFAULT_EXECUTION_TIMEOUT_MS = 12 \* 60 \* 60 \* 1000/
+  );
+  assert.match(
+    runner,
+    /MAX_EXECUTION_TIMEOUT_MS = 24 \* 60 \* 60 \* 1000/
+  );
+  assert.match(
+    runner,
+    /toBoundedPositiveInteger\([\s\S]*?DEFAULT_EXECUTION_TIMEOUT_MS[\s\S]*?MAX_EXECUTION_TIMEOUT_MS/
+  );
   assert.ok(
-    workflow.settings.executionTimeout * 1000 >= 4000000 + 300000,
+    workflow.settings.executionTimeout * 1000 >= 43200000 + 300000,
     "workflow budget must exceed the capped browser timeout plus orchestration overhead"
   );
 });
