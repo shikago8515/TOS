@@ -250,6 +250,26 @@ test("container patches Task Center request-first fallback without changing the 
     patchTaskCenterSource(upgradedFieldPolicyAdapter),
     upgradedFieldPolicyAdapter
   );
+  const deployedWithoutFieldPolicy = patched.replace(
+    /function n8nApplyTicketOwnerFieldPolicy[\s\S]*?(?=function n8nDropResolvedEmptyPoRows)/,
+    ""
+  );
+  assert.doesNotMatch(
+    deployedWithoutFieldPolicy,
+    /function n8nApplyTicketOwnerFieldPolicy/
+  );
+  assert.match(deployedWithoutFieldPolicy, /function n8nBuildDirectTaskRows/);
+  const repairedDeployedFieldPolicy = patchTaskCenterSource(
+    deployedWithoutFieldPolicy
+  );
+  assert.match(
+    repairedDeployedFieldPolicy,
+    /function n8nApplyTicketOwnerFieldPolicy/
+  );
+  assert.equal(
+    patchTaskCenterSource(repairedDeployedFieldPolicy),
+    repairedDeployedFieldPolicy
+  );
   assert.match(
     patched,
     /const n8nCanonicalTaskCenterTasks = n8nDirectTaskCollection\?\.tasks\?\.length[\s\S]*extractTaskCenterTasksFromRequestRecords\(requestRecorder\.records\)[\s\S]*\.map\(n8nNormalizeDirectTaskSummary\)/,

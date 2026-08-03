@@ -797,6 +797,45 @@ export function patchTaskCenterSource(input) {
       source.slice(directRowHelperAt);
   }
 
+  if (!source.includes("function n8nApplyTicketOwnerFieldPolicy")) {
+    const fieldPolicyMarker = "function n8nDropResolvedEmptyPoRows(rows) {";
+    const fieldPolicyAt = source.indexOf(fieldPolicyMarker);
+    if (fieldPolicyAt < 0) {
+      throw new Error("n8n Task Center patch: field policy insertion point was not found.");
+    }
+    const fieldPolicyBlock = [
+      "function n8nApplyTicketOwnerFieldPolicy(rows) {",
+      "  return (Array.isArray(rows) ? rows : []).flatMap((row) => {",
+      '    if (!normalizeText(row?.["Case Number"])',
+      '      || !normalizeText(row?.["Task Type"])',
+      '      || !normalizeText(row?.["PO Number"])) {',
+      "      return [];",
+      "    }",
+      '    const taskType = normalizeComparable(row["Task Type"]);',
+      "    const next = { ...row, Merch: \"\" };",
+      '    if (taskType === "review main ticket resolution") {',
+      '      next.Factory = "";',
+      "    }",
+      "    if ([",
+      '      "review sub-ticket resolution",',
+      '      "handle request",',
+      '      "provide information",',
+      "    ].includes(taskType)) {",
+      '      next["Working Number"] = "";',
+      '      next.Factory = "";',
+      "    }",
+      "    return [next];",
+      "  });",
+      "}",
+      "",
+      "",
+    ].join(lineEnding);
+    source =
+      source.slice(0, fieldPolicyAt) +
+      fieldPolicyBlock +
+      source.slice(fieldPolicyAt);
+  }
+
   const poRequiredDirectTaskRowFilter = [
     "      if (",
     '        !normalizeText(row?.["Case Number"])',
