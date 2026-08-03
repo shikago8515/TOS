@@ -97,6 +97,21 @@ def apply_environment_overrides(settings: dict[str, Any]) -> None:
             continue
         set_nested_value(settings, path, coerce_env_value(raw_value))
 
+    file_env_map = {
+        "TOS_MINIO_ACCESS_KEY_FILE": ("TOS_MINIO_ACCESS_KEY", ("storage", "minio", "access_key")),
+        "TOS_MINIO_SECRET_KEY_FILE": ("TOS_MINIO_SECRET_KEY", ("storage", "minio", "secret_key")),
+    }
+
+    for file_env_name, (direct_env_name, path) in file_env_map.items():
+        if os.environ.get(direct_env_name) is not None:
+            continue
+
+        file_path = os.environ.get(file_env_name)
+        if file_path is None:
+            continue
+
+        set_nested_value(settings, path, read_secret_file(Path(file_path)))
+
 
 def set_nested_value(settings: dict[str, Any], path: tuple[str, ...], value: Any) -> None:
     current = settings
@@ -116,6 +131,10 @@ def coerce_env_value(value: str) -> Any:
     if lowered.isdigit():
         return int(lowered)
     return value
+
+
+def read_secret_file(path: Path) -> str:
+    return path.read_text(encoding="utf-8").strip()
 
 
 def mask_sensitive_values(value: Any) -> Any:
