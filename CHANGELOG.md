@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.99](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.98...v1.0.0-beta.3.99) (2026-08-04)
+
+### Bug Fixes
+
+* **n8n-ticket-owner:** bootstrap SAP OData session ([70feaae](http://172.16.48.208:3001/luenthai-ai/TOS/commit/70feaae80118a610276e31b1697b96a1a0e6b9f2))
+
 ## [1.0.0-beta.3.98](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.97...v1.0.0-beta.3.98) (2026-08-04)
 
 ### Bug Fixes

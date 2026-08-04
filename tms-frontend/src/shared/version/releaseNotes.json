@@ -1,16 +1,12 @@
 {
-  "version": "1.0.0-beta.3.98",
+  "version": "1.0.0-beta.3.99",
   "date": "2026-08-04",
-  "noticeId": "2026-08-04-v1.0.0-beta.3.98",
+  "noticeId": "2026-08-04-v1.0.0-beta.3.99",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "同步自动化运行文件直连边界",
-    "合并 Jane 同 PO 数字 Tall 分组修复",
-    "修复 Jane 同 PO 数字 Tall 分组",
-    "repair upgraded field policy scope",
-    "archive missing automation artifacts in download center"
+    "bootstrap SAP OData session"
   ],
   "modules": [],
   "sections": []

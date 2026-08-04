@@ -1,29 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.98",
-  "tag": "v1.0.0-beta.3.98",
-  "gitSha": "0aa61148a51d368e4b00acb9fb0817c92595f05c",
+  "version": "1.0.0-beta.3.99",
+  "tag": "v1.0.0-beta.3.99",
+  "gitSha": "70feaae80118a610276e31b1697b96a1a0e6b9f2",
   "releaseDate": "2026-08-04",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.98",
+    "version": "1.0.0-beta.3.99",
     "date": "2026-08-04",
-    "noticeId": "2026-08-04-v1.0.0-beta.3.98",
+    "noticeId": "2026-08-04-v1.0.0-beta.3.99",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "同步自动化运行文件直连边界",
-      "合并 Jane 同 PO 数字 Tall 分组修复",
-      "修复 Jane 同 PO 数字 Tall 分组",
-      "repair upgraded field policy scope",
-      "archive missing automation artifacts in download center"
+      "bootstrap SAP OData session"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.98",
-    "version": "1.0.0-beta.3.98",
+    "noticeId": "v1.0.0-beta.3.99",
+    "version": "1.0.0-beta.3.99",
     "releaseDate": "2026-08-04",
     "showPopup": false,
     "level": "maintenance",
@@ -33,11 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "同步自动化运行文件直连边界",
-          "合并 Jane 同 PO 数字 Tall 分组修复",
-          "修复 Jane 同 PO 数字 Tall 分组",
-          "repair upgraded field policy scope",
-          "archive missing automation artifacts in download center"
+          "bootstrap SAP OData session"
         ]
       }
     ]
