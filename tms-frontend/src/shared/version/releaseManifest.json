@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.99",
-  "tag": "v1.0.0-beta.3.99",
-  "gitSha": "70feaae80118a610276e31b1697b96a1a0e6b9f2",
+  "version": "1.0.0-beta.3.101",
+  "tag": "v1.0.0-beta.3.101",
+  "gitSha": "bba75204a465a6374467627a6fee9899ea4f4976",
   "releaseDate": "2026-08-04",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.99",
+    "version": "1.0.0-beta.3.101",
     "date": "2026-08-04",
-    "noticeId": "2026-08-04-v1.0.0-beta.3.99",
+    "noticeId": "2026-08-04-v1.0.0-beta.3.101",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "bootstrap SAP OData session"
+      "initialize purchasing app session"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.99",
-    "version": "1.0.0-beta.3.99",
+    "noticeId": "v1.0.0-beta.3.101",
+    "version": "1.0.0-beta.3.101",
     "releaseDate": "2026-08-04",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "bootstrap SAP OData session"
+          "initialize purchasing app session"
         ]
       }
     ]
