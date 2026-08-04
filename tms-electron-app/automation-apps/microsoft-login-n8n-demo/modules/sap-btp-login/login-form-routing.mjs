@@ -16,6 +16,10 @@ export const MICROSOFT_PASSWORD_SELECTORS = Object.freeze([
   "input[name='passwd']:not([aria-hidden='true']):not(.moveOffScreen)",
 ]);
 
+export const MICROSOFT_PRIMARY_SUBMIT_SELECTORS = Object.freeze([
+  "#idSIButton9",
+]);
+
 export const GENERIC_EMAIL_SELECTORS = Object.freeze([
   "input[type='email']",
   "input[placeholder*='example.com']",

@@ -6,12 +6,25 @@ import {
   isGenericLoginFormRoute,
   LOGIN_FORM_ROUTES,
   MICROSOFT_PASSWORD_SELECTORS,
+  MICROSOFT_PRIMARY_SUBMIT_SELECTORS,
   normalizeCredentialFillTimeoutMs,
   resolveLoginFormRoute,
 } from "../automation-apps/microsoft-login-n8n-demo/modules/sap-btp-login/login-form-routing.mjs";
+import {
+  STAY_SIGNED_IN_PROMPT_SELECTORS,
+} from "../automation-apps/microsoft-login-n8n-demo/modules/sap-btp-login/stay-signed-in-routing.mjs";
 
 const MICROSOFT_PASSWORD_URL =
   "https://login.microsoftonline.com/tenant/saml2?SAMLRequest=example";
+
+test("Microsoft password submit uses only the exact primary button id", () => {
+  assert.deepEqual(MICROSOFT_PRIMARY_SUBMIT_SELECTORS, ["#idSIButton9"]);
+});
+
+test("Stay signed in detection never treats the generic Back button as a prompt", () => {
+  assert.equal(STAY_SIGNED_IN_PROMPT_SELECTORS.includes("#idBtn_Back"), false);
+  assert.equal(STAY_SIGNED_IN_PROMPT_SELECTORS.includes("#KmsiDescription"), true);
+});
 
 test("password selectors exclude Microsoft's pre-rendered off-screen field", () => {
   for (const selector of [...MICROSOFT_PASSWORD_SELECTORS, ...GENERIC_PASSWORD_SELECTORS]) {

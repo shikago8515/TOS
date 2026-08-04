@@ -16,8 +16,14 @@ import {
   LOGIN_FORM_ROUTES,
   MICROSOFT_EMAIL_SELECTORS,
   MICROSOFT_PASSWORD_SELECTORS,
+  MICROSOFT_PRIMARY_SUBMIT_SELECTORS,
   resolveLoginFormRoute,
 } from "./modules/sap-btp-login/login-form-routing.mjs";
+import {
+  STAY_SIGNED_IN_NO_SELECTORS,
+  STAY_SIGNED_IN_PROMPT_SELECTORS,
+  STAY_SIGNED_IN_YES_SELECTORS,
+} from "./modules/sap-btp-login/stay-signed-in-routing.mjs";
 import {
   normalizeSapBtpTaskWorkbookRows,
   scoreSapBtpTaskWorksheetHeaders,
@@ -1605,8 +1611,7 @@ async function fillMicrosoftLogin(page, username, password, options) {
     ...adidasEmailSelectors,
     ...adidasPasswordSelectors,
     "#idRichContext_DisplaySign",
-    "#KmsiDescription",
-    "#idBtn_Back",
+    ...STAY_SIGNED_IN_PROMPT_SELECTORS,
     ...microsoftAccountPickerSelectors,
     ...signedInSelectors,
   ], options.navigationTimeoutMs);
@@ -1643,7 +1648,7 @@ async function fillMicrosoftLogin(page, username, password, options) {
         waitForStability: () => pageWait(page, 200),
       });
       if (fillResult.filled) {
-        await clickFirstVisible(page, ["#idSIButton9", "input[type='submit']"]);
+        await clickFirstVisible(page, MICROSOFT_PRIMARY_SUBMIT_SELECTORS);
         await retryTransientAccountLookup(page);
       } else {
         log("Microsoft login form changed before the email field could be filled; continuing.", {
@@ -1661,8 +1666,7 @@ async function fillMicrosoftLogin(page, username, password, options) {
     "#passwordError",
     "#usernameError",
     "#idRichContext_DisplaySign",
-    "#KmsiDescription",
-    "#idBtn_Back",
+    ...STAY_SIGNED_IN_PROMPT_SELECTORS,
     ...signedInSelectors,
   ], options.navigationTimeoutMs);
 
@@ -1701,12 +1705,12 @@ async function fillMicrosoftLogin(page, username, password, options) {
       await pageWait(page, 100);
       continue;
     }
-    await clickFirstVisible(page, ["#idSIButton9", "input[type='submit']"]);
+    await clickFirstVisible(page, MICROSOFT_PRIMARY_SUBMIT_SELECTORS);
     await page.waitForLoadState("domcontentloaded").catch(() => {});
     await pageWait(page, 400);
 
     const stillOnPasswordPage = await anyVisible(page, microsoftPasswordSelectors);
-    const kmsiVisible = await isVisible(page, "#KmsiDescription");
+    const kmsiVisible = await anyVisible(page, STAY_SIGNED_IN_PROMPT_SELECTORS);
     if (!stillOnPasswordPage || kmsiVisible) {
       break;
     }
@@ -1792,14 +1796,14 @@ function loginFailureMessage(pageState = {}) {
 }
 
 async function handleStaySignedInPrompt(page, options) {
-  if (!await anyVisible(page, ["#KmsiDescription", "#idBtn_Back", "text=保持登录状态"])) {
+  if (!await anyVisible(page, STAY_SIGNED_IN_PROMPT_SELECTORS)) {
     return false;
   }
 
   if (options.staySignedInAction === "yes") {
-    await clickFirstVisible(page, ["#idSIButton9", "input[value='是']", "button:has-text(\"是\")"]);
+    await clickFirstVisible(page, STAY_SIGNED_IN_YES_SELECTORS);
   } else {
-    await clickFirstVisible(page, ["#idBtn_Back", "input[value='否']", "button:has-text(\"否\")"]);
+    await clickFirstVisible(page, STAY_SIGNED_IN_NO_SELECTORS);
   }
   await page.waitForLoadState("domcontentloaded").catch(() => {});
   await pageWait(page, 800);
