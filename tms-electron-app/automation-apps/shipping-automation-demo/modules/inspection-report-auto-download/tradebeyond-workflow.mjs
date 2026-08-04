@@ -29,7 +29,7 @@ const DEFAULT_BROWSER_RESTART_ATTEMPTS = 3;
 const DEFAULT_BROWSER_RESTART_DELAY_MS = 1000;
 const DEFAULT_BROWSER_SESSION_REPORT_LIMIT = 24;
 const DEFAULT_WORKER_RECYCLE_REPORT_LIMIT = 8;
-const KNOWN_PREVIEW_VERSION_FALLBACKS = [1, 2];
+const KNOWN_PREVIEW_VERSION_FALLBACKS = [0, 1, 2];
 const MIN_PDF_BYTES = 1024;
 const MAX_LIST_PAGES = 500;
 
@@ -58,8 +58,17 @@ export function resolveInspectionReportPdfWorkerCount(options = {}) {
   );
 }
 
+export function normalizeInspectionReportVersion(version, fallbackVersion = 2) {
+  if (version !== undefined && version !== null && String(version).trim() !== "") {
+    const value = Number(version);
+    if (Number.isFinite(value) && value >= 0) return Math.floor(value);
+  }
+  const fallback = Number(fallbackVersion);
+  return Number.isFinite(fallback) && fallback >= 0 ? Math.floor(fallback) : 2;
+}
+
 export function buildInspectionReportVersionCandidates(version, allowFallback = false) {
-  const primaryVersion = Math.max(1, Math.floor(Number(version) || 2));
+  const primaryVersion = normalizeInspectionReportVersion(version);
   if (!allowFallback) return [primaryVersion];
   return Array.from(new Set([
     primaryVersion,
@@ -232,11 +241,23 @@ export function buildTradeBeyondInspectionReportListUrl(options = {}) {
 
 export function buildTradeBeyondInspectionReportDetailUrl(reportNo, version, options = {}) {
   const origin = normalizeTradeBeyondOrigin(options.baseUrl);
-  const safeVersion = Math.max(1, Number(version) || 2);
+  const safeVersion = normalizeInspectionReportVersion(version);
   return new URL(
     `${INSPECTION_REPORT_DETAIL_API_PATH}/${encodeURIComponent(String(reportNo || "").trim())}/${safeVersion}`,
     origin,
   ).toString();
+}
+
+export function buildTradeBeyondInspectionReportPreviewUrl(reportNo, version, options = {}) {
+  // Keep the renderer testable against a machine-local mock origin. Production
+  // entry points validate the TradeBeyond origin before reaching this helper.
+  const origin = new URL(String(options.baseUrl || TRADEBEYOND_ORIGIN)).origin;
+  const safeReportNo = encodeURIComponent(String(reportNo || "").trim());
+  const safeVersion = normalizeInspectionReportVersion(version);
+  const previewPath = safeVersion === 0
+    ? `${INSPECTION_REPORT_PREVIEW_PATH}/${safeReportNo}`
+    : `${INSPECTION_REPORT_PREVIEW_PATH}/${safeReportNo}/${safeVersion}`;
+  return new URL(previewPath, origin).toString();
 }
 
 export function extractTradeBeyondInspectionReportRecords(payload) {
@@ -737,15 +758,16 @@ export async function prepareTradeBeyondInspectionReportsForPo(options) {
         reportNo: record.reportNo,
       });
     }
+    const reportVersion = normalizeInspectionReportVersion(record.version);
     pendingReports.push({
       detailUrl: buildTradeBeyondInspectionReportDetailUrl(
         record.reportNo,
-        record.version || 2,
+        reportVersion,
         { baseUrl: options.baseUrl },
       ),
       detailPreflightRecovered,
       reportNo: record.reportNo,
-      version: record.version || 2,
+      version: reportVersion,
     });
   }
 
@@ -1110,7 +1132,7 @@ async function renderPreparedInspectionReportGroupsInOneBrowserSession(options) 
                 prewarmDetailPage: Boolean(report.prewarmDetailPage),
                 reportNo: report.reportNo,
                 storageState,
-                version: report.version || 2,
+                version: normalizeInspectionReportVersion(report.version),
                 worker,
               });
               const fileStat = await stat(filePath);
@@ -1189,7 +1211,7 @@ async function renderPreparedInspectionReportGroupsInOneBrowserSession(options) 
                 error: safeErrorMessage(error),
                 permanent: permanentPreviewFailure,
                 reportNo: report.reportNo,
-                version: report.version || 2,
+                version: normalizeInspectionReportVersion(report.version),
               };
               failedReportResults.push(failedReportResult);
               if (permanentPreviewFailure) {
@@ -1394,7 +1416,7 @@ async function renderTradeBeyondInspectionReportPdfWithRetry(options) {
           version,
           worker: options.worker,
         });
-        if (version !== Math.max(1, Math.floor(Number(options.version) || 2))) {
+        if (version !== normalizeInspectionReportVersion(options.version)) {
           options.log?.("Recovered TradeBeyond Preview Report with an alternate version.", {
             originalVersion: options.version,
             poNumber: options.poNumber,
@@ -1560,10 +1582,11 @@ export async function installTradeBeyondBearerRoute(context, options) {
 }
 
 async function renderTradeBeyondInspectionReportPdf(options) {
-  const previewUrl = new URL(
-    `${INSPECTION_REPORT_PREVIEW_PATH}/${encodeURIComponent(options.reportNo)}/${encodeURIComponent(options.version || 2)}`,
-    options.baseUrl,
-  ).toString();
+  const previewUrl = buildTradeBeyondInspectionReportPreviewUrl(
+    options.reportNo,
+    options.version,
+    { baseUrl: options.baseUrl },
+  );
   // page.pdf() leaves the reused page in print media. TradeBeyond hides its
   // footer (including the official Print action) in that mode, so restore the
   // normal screen media before loading the next report.
@@ -1684,8 +1707,9 @@ async function renderTradeBeyondInspectionReportPdf(options) {
 
 async function openTradeBeyondPreviewThroughDetailClick(options) {
   const originalPage = options.page;
+  const reportVersion = normalizeInspectionReportVersion(options.version);
   const detailUrl = new URL(
-    `/document/quality/inspectReport/${encodeURIComponent(options.reportNo)}/${encodeURIComponent(options.version || 2)}`,
+    `/document/quality/inspectReport/${encodeURIComponent(options.reportNo)}/${encodeURIComponent(reportVersion)}`,
     options.baseUrl,
   ).toString();
   const detailNavigationResponse = await originalPage.goto(detailUrl, {
@@ -2072,7 +2096,7 @@ async function queryAllTradeBeyondInspectionReports(options) {
 async function fetchInspectionReportDetail(options) {
   const url = buildTradeBeyondInspectionReportDetailUrl(
     options.record.reportNo,
-    options.record.version || 2,
+    normalizeInspectionReportVersion(options.record.version),
     { baseUrl: options.baseUrl },
   );
   return fetchTradeBeyondJson(url, {
@@ -2351,7 +2375,7 @@ export async function reconcileInspectionReportPdfFiles(groupResults = []) {
         detailPreflightRecovered: true,
         prewarmDetailPage: true,
         reportNo,
-        version: Math.max(1, Math.floor(Number(fileResult?.version) || 2)),
+        version: normalizeInspectionReportVersion(fileResult?.version),
       });
     }
 

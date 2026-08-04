@@ -5,7 +5,9 @@ import path from "node:path";
 import {
   buildInspectionReportPdfOptions,
   buildInspectionReportVersionCandidates,
+  buildTradeBeyondInspectionReportDetailUrl,
   buildTradeBeyondInspectionReportListUrl,
+  buildTradeBeyondInspectionReportPreviewUrl,
   buildTradeBeyondInspectionReportQueryUrl,
   extractTradeBeyondInspectionReportRecords,
   installTradeBeyondBearerRoute,
@@ -15,6 +17,7 @@ import {
   isTradeBeyondRunTerminated,
   isTradeBeyondSessionExpiredError,
   isTradeBeyondWorkflowInterruption,
+  normalizeInspectionReportVersion,
   parseTradeBeyondJsonText,
   prepareTradeBeyondInspectionReportsForPo,
   reconcileInspectionReportPdfFiles,
@@ -65,11 +68,28 @@ assert.deepEqual(
 assert.deepEqual(buildInspectionReportVersionCandidates(2), [2]);
 assert.deepEqual(
   buildInspectionReportVersionCandidates(2, true),
-  [2, 1],
+  [2, 0, 1],
 );
 assert.deepEqual(
   buildInspectionReportVersionCandidates(5, true),
-  [5, 1, 2],
+  [5, 0, 1, 2],
+);
+assert.equal(normalizeInspectionReportVersion(0), 0);
+assert.equal(normalizeInspectionReportVersion("0"), 0);
+assert.equal(normalizeInspectionReportVersion(undefined), 2);
+assert.deepEqual(buildInspectionReportVersionCandidates(0), [0]);
+assert.deepEqual(buildInspectionReportVersionCandidates(0, true), [0, 1, 2]);
+assert.equal(
+  buildTradeBeyondInspectionReportDetailUrl("QCR2607-138952", 0),
+  "https://adidas.tradebeyond.com/api/inspect_reports/QCR2607-138952/0",
+);
+assert.equal(
+  buildTradeBeyondInspectionReportPreviewUrl("QCR2607-138952", 0),
+  "https://adidas.tradebeyond.com/document-review/quality/inspectReport/QCR2607-138952",
+);
+assert.equal(
+  buildTradeBeyondInspectionReportPreviewUrl("QCR2607-170584", 2),
+  "https://adidas.tradebeyond.com/document-review/quality/inspectReport/QCR2607-170584/2",
 );
 assert.equal(isInspectionReportPreviewVersionError({
   code: "TRADEBEYOND_PREVIEW_LOAD_ERROR",

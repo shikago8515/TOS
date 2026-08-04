@@ -23,9 +23,11 @@ test("real Chrome isolates Preview load errors, keeps six workers, and recovers 
   let crashTriggered = false;
   let deletedCompletedPdfOnce = false;
   let deletedCompletedReportNo = "";
+  let versionZeroPreviewWasVersionless = false;
   const transientLoadErrorReportNo = "QCR-9000000002";
   const permanentLoadErrorReportNo = "QCR-9000000003";
   const missingDetailButtonReportNo = "QCR-9000000004";
+  const versionZeroReportNo = "QCR-9000000005";
   const server = createServer((request, response) => {
     if (request.url?.startsWith("/document/quality/inspectReport/")) {
       const detailSegments = request.url.split("/");
@@ -36,9 +38,12 @@ test("real Chrome isolates Preview load errors, keeps six workers, and recovers 
         response.end("<!doctype html><html><body><app-root>Legacy inspection report detail</app-root></body></html>");
         return;
       }
+      const previewHref = detailVersion === "0"
+        ? `/document-review/quality/inspectReport/${detailReportNo}`
+        : `/document-review/quality/inspectReport/${detailReportNo}/${detailVersion}`;
       response.end(`<!doctype html><html><body><app-root>
         Inspection Report detail
-        <button onclick="location.href='/document-review/quality/inspectReport/${detailReportNo}/${detailVersion}'">Preview Report</button>
+        <button onclick="location.href='${previewHref}'">Preview Report</button>
       </app-root></body></html>`);
       return;
     }
@@ -50,7 +55,12 @@ test("real Chrome isolates Preview load errors, keeps six workers, and recovers 
     previewRequestCount += 1;
     maximumActivePreviewRequests = Math.max(maximumActivePreviewRequests, activePreviewRequests);
     const segments = request.url.split("/");
-    const reportNo = decodeURIComponent(segments.at(-2) || "");
+    const inspectReportIndex = segments.indexOf("inspectReport");
+    const reportNo = decodeURIComponent(segments[inspectReportIndex + 1] || "");
+    const previewVersion = decodeURIComponent(segments[inspectReportIndex + 2] || "");
+    if (reportNo === versionZeroReportNo && previewVersion === "") {
+      versionZeroPreviewWasVersionless = true;
+    }
     const poNumber = reportNo.replace(/^QCR-/, "");
     const reportAttempt = (previewAttemptsByReport.get(reportNo) || 0) + 1;
     previewAttemptsByReport.set(reportNo, reportAttempt);
@@ -74,7 +84,7 @@ test("real Chrome isolates Preview load errors, keeps six workers, and recovers 
           <button onclick="window.print()">Print</button>
         </app-dynamic-report></main></app-review-report>
       </body></html>`);
-    }, 2000);
+    }, 3000);
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
@@ -89,7 +99,7 @@ test("real Chrome isolates Preview load errors, keeps six workers, and recovers 
       pendingReports: [{
         detailPreflightRecovered: `QCR-${poNumber}` === missingDetailButtonReportNo,
         reportNo: `QCR-${poNumber}`,
-        version: 2,
+        version: `QCR-${poNumber}` === versionZeroReportNo ? 0 : 2,
       }],
     };
   });
@@ -146,6 +156,8 @@ test("real Chrome isolates Preview load errors, keeps six workers, and recovers 
     assert.equal(deletedCompletedPdfOnce, true);
     assert.ok(previewAttemptsByReport.get(deletedCompletedReportNo) >= 2);
     assert.ok(previewAttemptsByReport.get(missingDetailButtonReportNo) >= 1);
+    assert.ok(previewAttemptsByReport.get(versionZeroReportNo) >= 1);
+    assert.equal(versionZeroPreviewWasVersionless, true);
     assert.equal(activeRun.progress.browserRestartCount, 1);
     assert.ok(browserSessionCount >= 3);
     assert.equal(maximumActivePreviewRequests, 6);
