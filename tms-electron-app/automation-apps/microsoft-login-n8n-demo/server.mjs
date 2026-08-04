@@ -9,6 +9,16 @@ import {
   moduleDefinition as sapBtpLoginModule,
 } from "./modules/sap-btp-login/index.mjs";
 import {
+  fillCredentialFieldWithTransitionRecovery,
+  GENERIC_EMAIL_SELECTORS,
+  GENERIC_PASSWORD_SELECTORS,
+  isGenericLoginFormRoute,
+  LOGIN_FORM_ROUTES,
+  MICROSOFT_EMAIL_SELECTORS,
+  MICROSOFT_PASSWORD_SELECTORS,
+  resolveLoginFormRoute,
+} from "./modules/sap-btp-login/login-form-routing.mjs";
+import {
   normalizeSapBtpTaskWorkbookRows,
   scoreSapBtpTaskWorksheetHeaders,
   validateSapBtpCaseEntriesForTaskProfile,
@@ -1566,8 +1576,8 @@ async function fillMicrosoftLogin(page, username, password, options) {
     "[id*='inboxTable']",
     "text=Task Center",
   ];
-  const microsoftEmailSelectors = ["input[name='loginfmt']"];
-  const microsoftPasswordSelectors = ["input[name='passwd']"];
+  const microsoftEmailSelectors = MICROSOFT_EMAIL_SELECTORS;
+  const microsoftPasswordSelectors = MICROSOFT_PASSWORD_SELECTORS;
   const microsoftAccountPickerSelectors = [
     "#tilesHolder",
     "#otherTile",
@@ -1578,19 +1588,16 @@ async function fillMicrosoftLogin(page, username, password, options) {
     "text=使用其他帐户",
     "text=使用其他账户",
   ];
-  const adidasEmailSelectors = [
-    "input[type='email']",
-    "input[placeholder*='example.com']",
-    "input[placeholder*='someone']",
-    "input[name='username']",
-    "input[name='login']",
-    "input[id*='user']",
-  ];
-  const adidasPasswordSelectors = [
-    "input[type='password']",
-    "input[name='password']",
-    "input[id*='password']",
-  ];
+  const adidasEmailSelectors = GENERIC_EMAIL_SELECTORS;
+  const adidasPasswordSelectors = GENERIC_PASSWORD_SELECTORS;
+  const loginFormSelectors = {
+    signedInSelectors,
+    microsoftEmailSelectors,
+    microsoftPasswordSelectors,
+    emailSelectors: adidasEmailSelectors,
+    passwordSelectors: adidasPasswordSelectors,
+  };
+  const readCurrentRoute = () => readLoginFormRoute(page, loginFormSelectors);
 
   await waitForAny(page, [
     ...microsoftEmailSelectors,
@@ -1620,15 +1627,28 @@ async function fillMicrosoftLogin(page, username, password, options) {
   }
 
   await fillAdidasLoginIfPresent(page, username, password, options, {
-    signedInSelectors,
-    emailSelectors: adidasEmailSelectors,
-    passwordSelectors: adidasPasswordSelectors,
+    ...loginFormSelectors,
   });
 
-  if (await isVisible(page, "input[name='loginfmt']")) {
-    await page.fill("input[name='loginfmt']", username);
-    await clickFirstVisible(page, ["#idSIButton9", "input[type='submit']"]);
-    await retryTransientAccountLookup(page);
+  if (await readCurrentRoute() === LOGIN_FORM_ROUTES.MICROSOFT_EMAIL) {
+    const emailTarget = await firstVisibleTarget(page, microsoftEmailSelectors);
+    if (emailTarget) {
+      const fillResult = await fillCredentialFieldWithTransitionRecovery({
+        locator: resolveMatchLocator(emailTarget),
+        value: username,
+        expectedRoute: LOGIN_FORM_ROUTES.MICROSOFT_EMAIL,
+        readCurrentRoute,
+        timeoutMs: options.navigationTimeoutMs,
+      });
+      if (fillResult.filled) {
+        await clickFirstVisible(page, ["#idSIButton9", "input[type='submit']"]);
+        await retryTransientAccountLookup(page);
+      } else {
+        log("Microsoft login form changed before the email field could be filled; continuing.", {
+          route: fillResult.route,
+        });
+      }
+    }
   }
 
   await page.waitForLoadState("domcontentloaded").catch(() => {});
@@ -1647,17 +1667,36 @@ async function fillMicrosoftLogin(page, username, password, options) {
   await handleStaySignedInPrompt(page, options);
 
   await fillAdidasLoginIfPresent(page, username, password, options, {
-    signedInSelectors,
-    emailSelectors: adidasEmailSelectors,
-    passwordSelectors: adidasPasswordSelectors,
+    ...loginFormSelectors,
   });
 
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    if (!(await isVisible(page, "input[name='passwd']"))) {
+    if (await readCurrentRoute() !== LOGIN_FORM_ROUTES.MICROSOFT_PASSWORD) {
       break;
     }
 
-    await page.fill("input[name='passwd']", password);
+    const passwordTarget = await firstVisibleTarget(page, [
+      ...microsoftPasswordSelectors,
+      ...adidasPasswordSelectors,
+    ]);
+    if (!passwordTarget) {
+      await pageWait(page, 100);
+      continue;
+    }
+    const fillResult = await fillCredentialFieldWithTransitionRecovery({
+      locator: resolveMatchLocator(passwordTarget),
+      value: password,
+      expectedRoute: LOGIN_FORM_ROUTES.MICROSOFT_PASSWORD,
+      readCurrentRoute,
+      timeoutMs: options.navigationTimeoutMs,
+    });
+    if (!fillResult.filled) {
+      log("Microsoft login form changed before the password field could be filled; continuing.", {
+        route: fillResult.route,
+      });
+      await pageWait(page, 100);
+      continue;
+    }
     await clickFirstVisible(page, ["#idSIButton9", "input[type='submit']"]);
     await page.waitForLoadState("domcontentloaded").catch(() => {});
     await pageWait(page, 400);
@@ -1763,6 +1802,36 @@ async function handleStaySignedInPrompt(page, options) {
   return true;
 }
 
+async function readLoginFormRoute(page, selectors = {}) {
+  const signedInSelectors = selectors.signedInSelectors || [];
+  const microsoftEmailSelectors = selectors.microsoftEmailSelectors || MICROSOFT_EMAIL_SELECTORS;
+  const microsoftPasswordSelectors = selectors.microsoftPasswordSelectors || MICROSOFT_PASSWORD_SELECTORS;
+  const emailSelectors = selectors.emailSelectors || GENERIC_EMAIL_SELECTORS;
+  const passwordSelectors = selectors.passwordSelectors || GENERIC_PASSWORD_SELECTORS;
+  const [
+    signedInVisible,
+    microsoftEmailVisible,
+    microsoftPasswordVisible,
+    genericEmailVisible,
+    genericPasswordVisible,
+  ] = await Promise.all([
+    anyVisible(page, signedInSelectors),
+    anyVisible(page, microsoftEmailSelectors),
+    anyVisible(page, microsoftPasswordSelectors),
+    anyVisible(page, emailSelectors),
+    anyVisible(page, passwordSelectors),
+  ]);
+
+  return resolveLoginFormRoute({
+    url: page?.url?.() || "",
+    signedInVisible,
+    microsoftEmailVisible,
+    microsoftPasswordVisible,
+    genericEmailVisible,
+    genericPasswordVisible,
+  });
+}
+
 async function fillAdidasLoginIfPresent(page, username, password, options, selectors) {
   const emailSelectors = selectors?.emailSelectors || [];
   const passwordSelectors = selectors?.passwordSelectors || [];
@@ -1783,37 +1852,52 @@ async function fillAdidasLoginIfPresent(page, username, password, options, selec
     "button[type='submit']",
   ];
   let handled = false;
+  const readCurrentRoute = () => readLoginFormRoute(page, selectors);
 
   for (let attempt = 0; attempt < 4; attempt += 1) {
-    if (await anyVisible(page, signedInSelectors)) {
+    const currentRoute = await readCurrentRoute();
+    if (currentRoute === LOGIN_FORM_ROUTES.SIGNED_IN) {
+      return handled;
+    }
+    if (!isGenericLoginFormRoute(currentRoute)) {
       return handled;
     }
 
-    const email = await firstVisibleTarget(page, emailSelectors);
-    if (email) {
-      await resolveMatchLocator(email).fill(username);
-      await clickFirstVisible(page, nextButtonSelectors).catch(async () => {
-        await page.keyboard.press("Enter").catch(() => {});
-      });
-      handled = true;
-      await page.waitForLoadState("domcontentloaded").catch(() => {});
-      await pageWait(page, 800);
+    const passwordRoute = currentRoute === LOGIN_FORM_ROUTES.GENERIC_PASSWORD;
+    const target = await firstVisibleTarget(
+      page,
+      passwordRoute ? passwordSelectors : emailSelectors
+    );
+    if (!target) {
+      await pageWait(page, 100);
       continue;
     }
 
-    const passwordInput = await firstVisibleTarget(page, passwordSelectors);
-    if (passwordInput) {
-      await resolveMatchLocator(passwordInput).fill(password);
-      await clickFirstVisible(page, submitButtonSelectors).catch(async () => {
-        await page.keyboard.press("Enter").catch(() => {});
+    const fillResult = await fillCredentialFieldWithTransitionRecovery({
+      locator: resolveMatchLocator(target),
+      value: passwordRoute ? password : username,
+      expectedRoute: currentRoute,
+      readCurrentRoute,
+      timeoutMs: options.navigationTimeoutMs,
+    });
+    if (!fillResult.filled) {
+      log("Login form changed while a credential field was being filled; continuing.", {
+        previousRoute: currentRoute,
+        route: fillResult.route,
       });
-      handled = true;
-      await page.waitForLoadState("domcontentloaded").catch(() => {});
-      await pageWait(page, 1000);
+      await pageWait(page, 100);
       continue;
     }
 
-    break;
+    await clickFirstVisible(
+      page,
+      passwordRoute ? submitButtonSelectors : nextButtonSelectors
+    ).catch(async () => {
+      await page.keyboard.press("Enter").catch(() => {});
+    });
+    handled = true;
+    await page.waitForLoadState("domcontentloaded").catch(() => {});
+    await pageWait(page, passwordRoute ? 1000 : 800);
   }
 
   if (handled) {

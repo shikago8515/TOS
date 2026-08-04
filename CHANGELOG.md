@@ -1,3 +1,23 @@
+## [1.0.0-beta.3.103](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.102...v1.0.0-beta.3.103) (2026-08-04)
+
+### Features
+
+* 增加产地证箱数英文检测 ([f7cbfa9](http://172.16.48.208:3001/luenthai-ai/TOS/commit/f7cbfa911a13c765e814b8670637aaf7204bd699))
+
+### Bug Fixes
+
+* 修复 Microsoft 密码页登录卡顿 ([d3af866](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d3af8663507712b3ec72e8e8657fdc684d87ae6a))
+
+## [1.0.0-beta.3.102](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.101...v1.0.0-beta.3.102) (2026-08-04)
+
+### Features
+
+* 支持 SAP BTP Provide Feedback 批量处理 ([a93145a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a93145a1d9ad6d5f651f031967d2e82afa2d5112))
+
+### Bug Fixes
+
+* **n8n-ticket-owner:** retain app-scoped request page ([9a8ffe7](http://172.16.48.208:3001/luenthai-ai/TOS/commit/9a8ffe71bafc0a8732418e799d64ccaf5460d7cc))
+
 ## [1.0.0-beta.3.101](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.100...v1.0.0-beta.3.101) (2026-08-04)
 
 ### Bug Fixes

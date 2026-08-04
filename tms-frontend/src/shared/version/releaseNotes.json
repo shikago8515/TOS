@@ -1,12 +1,14 @@
 {
-  "version": "1.0.0-beta.3.101",
+  "version": "1.0.0-beta.3.103",
   "date": "2026-08-04",
-  "noticeId": "2026-08-04-v1.0.0-beta.3.101",
-  "showPopup": false,
-  "added": [],
+  "noticeId": "2026-08-04-v1.0.0-beta.3.103",
+  "showPopup": true,
+  "added": [
+    "增加产地证箱数英文检测"
+  ],
   "improved": [],
   "fixed": [
-    "initialize purchasing app session"
+    "修复 Microsoft 密码页登录卡顿"
   ],
   "modules": [],
   "sections": []
