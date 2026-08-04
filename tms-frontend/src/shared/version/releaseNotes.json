@@ -8,7 +8,8 @@
   ],
   "improved": [],
   "fixed": [
-    "修复 Microsoft 密码页登录卡顿"
+    "修复 Microsoft 密码页登录卡顿",
+    "VENT 与 YUEN TAI+XO Shipping 增加逐单断点记录和上一批失败项单独重试，保留原有业务执行逻辑"
   ],
   "modules": [],
   "sections": []
