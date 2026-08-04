@@ -1,27 +1,27 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.102",
-  "tag": "v1.0.0-beta.3.102",
-  "gitSha": "960f85d37d05be7a016dc5fb8cc73bc04e7a884f",
+  "version": "1.0.0-beta.3.103",
+  "tag": "v1.0.0-beta.3.103",
+  "gitSha": "c1ce85c4ba96587dfedbe9d3cc4de085eb839859",
   "releaseDate": "2026-08-04",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.102",
+    "version": "1.0.0-beta.3.103",
     "date": "2026-08-04",
-    "noticeId": "2026-08-04-v1.0.0-beta.3.102",
+    "noticeId": "2026-08-04-v1.0.0-beta.3.103",
     "showPopup": true,
     "added": [
-      "支持 SAP BTP Provide Feedback 批量处理"
+      "增加产地证箱数英文检测"
     ],
     "improved": [],
     "fixed": [
-      "retain app-scoped request page"
+      "修复 Microsoft 密码页登录卡顿"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.102",
-    "version": "1.0.0-beta.3.102",
+    "noticeId": "v1.0.0-beta.3.103",
+    "version": "1.0.0-beta.3.103",
     "releaseDate": "2026-08-04",
     "showPopup": true,
     "level": "feature",
@@ -31,14 +31,14 @@
         "title": "新增",
         "icon": "sparkles",
         "items": [
-          "支持 SAP BTP Provide Feedback 批量处理"
+          "增加产地证箱数英文检测"
         ]
       },
       {
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "retain app-scoped request page"
+          "修复 Microsoft 密码页登录卡顿"
         ]
       }
     ]

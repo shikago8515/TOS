@@ -1,3 +1,13 @@
+## [1.0.0-beta.3.103](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.102...v1.0.0-beta.3.103) (2026-08-04)
+
+### Features
+
+* 增加产地证箱数英文检测 ([f7cbfa9](http://172.16.48.208:3001/luenthai-ai/TOS/commit/f7cbfa911a13c765e814b8670637aaf7204bd699))
+
+### Bug Fixes
+
+* 修复 Microsoft 密码页登录卡顿 ([d3af866](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d3af8663507712b3ec72e8e8657fdc684d87ae6a))
+
 ## [1.0.0-beta.3.102](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.101...v1.0.0-beta.3.102) (2026-08-04)
 
 ### Features
