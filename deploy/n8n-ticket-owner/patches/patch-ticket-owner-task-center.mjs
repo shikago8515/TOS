@@ -797,6 +797,45 @@ export function patchTaskCenterSource(input) {
       source.slice(directRowHelperAt);
   }
 
+  if (!source.includes("function n8nApplyTicketOwnerFieldPolicy")) {
+    const fieldPolicyMarker = "function n8nDropResolvedEmptyPoRows(rows) {";
+    const fieldPolicyAt = source.indexOf(fieldPolicyMarker);
+    if (fieldPolicyAt < 0) {
+      throw new Error("n8n Task Center patch: field policy insertion point was not found.");
+    }
+    const fieldPolicyBlock = [
+      "function n8nApplyTicketOwnerFieldPolicy(rows) {",
+      "  return (Array.isArray(rows) ? rows : []).flatMap((row) => {",
+      '    if (!normalizeText(row?.["Case Number"])',
+      '      || !normalizeText(row?.["Task Type"])',
+      '      || !normalizeText(row?.["PO Number"])) {',
+      "      return [];",
+      "    }",
+      '    const taskType = normalizeComparable(row["Task Type"]);',
+      "    const next = { ...row, Merch: \"\" };",
+      '    if (taskType === "review main ticket resolution") {',
+      '      next.Factory = "";',
+      "    }",
+      "    if ([",
+      '      "review sub-ticket resolution",',
+      '      "handle request",',
+      '      "provide information",',
+      "    ].includes(taskType)) {",
+      '      next["Working Number"] = "";',
+      '      next.Factory = "";',
+      "    }",
+      "    return [next];",
+      "  });",
+      "}",
+      "",
+      "",
+    ].join(lineEnding);
+    source =
+      source.slice(0, fieldPolicyAt) +
+      fieldPolicyBlock +
+      source.slice(fieldPolicyAt);
+  }
+
   const poRequiredDirectTaskRowFilter = [
     "      if (",
     '        !normalizeText(row?.["Case Number"])',
@@ -1444,62 +1483,187 @@ export function patchN8nODataSource(input) {
     source = source.slice(0, helperStart) + exactHelper + source.slice(helperEnd);
   }
 
-  if (!source.includes("N8N server transient OData retry")) {
-    const odataGetMarker = "async function odataGet(page, basePath, entitySet, params = {}) {";
-    const odataGetPathMarker = "async function odataGetPath(page, path, params = {}) {";
-    if (!source.includes(odataGetMarker) || !source.includes(odataGetPathMarker)) {
-      throw new Error("n8n OData patch: request helper boundaries were not found.");
+  const originalODataGetMarker = "async function odataGet(page, basePath, entitySet, params = {}) {";
+  const patchedODataGetMarker = "async function n8nODataGetOnce(page, basePath, entitySet, params = {}) {";
+  if (!source.includes(patchedODataGetMarker)) {
+    if (!source.includes(originalODataGetMarker)) {
+      throw new Error("n8n OData patch: request helper boundary was not found.");
     }
-    const retryHelpers = [
-      "function n8nIsTransientODataResponse(response) {",
-      "  const status = Number(response?.status || 0);",
-      "  return status === 0 || status === 408 || status === 425 || status === 429 || status >= 500;",
-      "}",
-      "",
-      "async function n8nWaitBeforeODataRetry(attemptIndex) {",
-      "  // N8N server transient OData retry: SAP intermittently returns 503",
-      "  // during large scheduled runs. Retry the same authenticated request",
-      "  // before treating an available field as genuinely absent.",
-      "  const delayMs = Math.min(4000, 1000 * (2 ** attemptIndex));",
-      "  await new Promise((resolve) => setTimeout(resolve, delayMs));",
-      "}",
-      "",
-      "async function odataGet(page, basePath, entitySet, params = {}) {",
-      "  let response = null;",
-      "  for (let attemptIndex = 0; attemptIndex < 4; attemptIndex += 1) {",
-      "    response = await n8nODataGetOnce(page, basePath, entitySet, params);",
-      "    if (!n8nIsTransientODataResponse(response) || attemptIndex >= 3) {",
-      "      return response;",
-      "    }",
-      "    await n8nWaitBeforeODataRetry(attemptIndex);",
-      "  }",
-      "  return response;",
-      "}",
-      "",
-    ].join(lineEnding);
-    source = source.replace(
-      odataGetMarker,
-      `${retryHelpers}async function n8nODataGetOnce(page, basePath, entitySet, params = {}) {`
-    );
-    const retryPathHelper = [
-      "async function odataGetPath(page, path, params = {}) {",
-      "  let response = null;",
-      "  for (let attemptIndex = 0; attemptIndex < 4; attemptIndex += 1) {",
-      "    response = await n8nODataGetPathOnce(page, path, params);",
-      "    if (!n8nIsTransientODataResponse(response) || attemptIndex >= 3) {",
-      "      return response;",
-      "    }",
-      "    await n8nWaitBeforeODataRetry(attemptIndex);",
-      "  }",
-      "  return response;",
-      "}",
-      "",
-    ].join(lineEnding);
-    source = source.replace(
-      odataGetPathMarker,
-      `${retryPathHelper}async function n8nODataGetPathOnce(page, path, params = {}) {`
-    );
+    source = source.replace(originalODataGetMarker, patchedODataGetMarker);
   }
+
+  const originalODataGetPathMarker = "async function odataGetPath(page, path, params = {}) {";
+  const patchedODataGetPathMarker = "async function n8nODataGetPathOnce(page, path, params = {}) {";
+  if (!source.includes(patchedODataGetPathMarker)) {
+    if (!source.includes(originalODataGetPathMarker)) {
+      throw new Error("n8n OData patch: path request helper boundary was not found.");
+    }
+    source = source.replace(originalODataGetPathMarker, patchedODataGetPathMarker);
+  }
+
+  const odataGetOnceAt = source.indexOf(patchedODataGetMarker);
+  const existingAuthBootstrapAt = source.indexOf(
+    "const n8nODataAuthBootstrapPromises = new WeakMap();"
+  );
+  const existingRetryAt = source.indexOf("function n8nIsTransientODataResponse(response) {");
+  const retryBlockAt =
+    existingAuthBootstrapAt >= 0
+      ? existingAuthBootstrapAt
+      : existingRetryAt >= 0
+        ? existingRetryAt
+        : odataGetOnceAt;
+  if (odataGetOnceAt < 0 || retryBlockAt < 0 || retryBlockAt > odataGetOnceAt) {
+    throw new Error("n8n OData patch: retry helper insertion boundary was not found.");
+  }
+  const retryHelpers = [
+    "const n8nODataAuthBootstrapPromises = new WeakMap();",
+    "",
+    "function n8nIsODataAuthHtml(response) {",
+    "  if (response?.json) {",
+    "    return false;",
+    "  }",
+    "  const snippet = String(response?.textSnippet || \"\").toLowerCase();",
+    "  return snippet.includes(\"<html\") && (",
+    "    snippet.includes(\"oauth/authorize\")",
+    "    || snippet.includes(\"locationafterlogin\")",
+    "    || snippet.includes(\"authentication.\")",
+    "  );",
+    "}",
+    "",
+    "function n8nMarkODataAuthRedirect(response, bootstrapError = \"\") {",
+    "  return {",
+    "    ...response,",
+    "    ok: false,",
+    "    error: bootstrapError",
+    "      ? `OData authentication bootstrap failed: ${bootstrapError}`",
+    "      : \"OData authentication redirect HTML returned\",",
+    "  };",
+    "}",
+    "",
+    "function n8nIsTransientODataResponse(response) {",
+    "  const status = Number(response?.status || 0);",
+    "  return n8nIsODataAuthHtml(response)",
+    "    || status === 0 || status === 408 || status === 425 || status === 429 || status >= 500;",
+    "}",
+    "",
+    "async function n8nWaitBeforeODataRetry(attemptIndex) {",
+    "  // N8N server transient OData retry: SAP intermittently returns 503",
+    "  // during large scheduled runs. Retry the same authenticated request",
+    "  // before treating an available field as genuinely absent.",
+    "  const delayMs = Math.min(4000, 1000 * (2 ** attemptIndex));",
+    "  await new Promise((resolve) => setTimeout(resolve, delayMs));",
+    "}",
+    "",
+    "async function n8nEnsureODataServiceSession(page, path, query = {}) {",
+    "  const context = page?.context?.();",
+    "  if (!context || typeof context.newPage !== \"function\") {",
+    "    throw new Error(\"Playwright browser context is unavailable\");",
+    "  }",
+    "  const inFlight = n8nODataAuthBootstrapPromises.get(context);",
+    "  if (inFlight) {",
+    "    return inFlight;",
+    "  }",
+    "  const bootstrap = (async () => {",
+    "    const bootstrapPage = await context.newPage();",
+    "    try {",
+    "      const baseUrl = typeof page.url === \"function\" ? page.url() : \"\";",
+    "      const url = new URL(path, baseUrl);",
+    "      for (const [key, value] of Object.entries(query)) {",
+    "        if (value != null && String(value) !== \"\") {",
+    "          url.searchParams.set(key, String(value));",
+    "        }",
+    "      }",
+    "      // N8N server OData auth bootstrap: execute the launchpad OAuth",
+    "      // redirect once in a hidden API tab, then keep all ticket reads as",
+    "      // authenticated simulated requests. No task child page is opened.",
+    "      await bootstrapPage.goto(url.toString(), {",
+    "        waitUntil: \"domcontentloaded\",",
+    "        timeout: 300000,",
+    "      });",
+    "      await bootstrapPage.waitForFunction(() => {",
+    "        const contentType = String(document.contentType || \"\").toLowerCase();",
+    "        const text = String(document.body?.innerText || \"\").trim();",
+    "        const href = String(location.href || \"\").toLowerCase();",
+    "        return contentType.includes(\"json\") || (",
+    "          (text.startsWith(\"{\") || text.startsWith(\"[\"))",
+    "          && !href.includes(\"oauth/authorize\")",
+    "        );",
+    "      }, null, { timeout: 300000 });",
+    "    } finally {",
+    "      await bootstrapPage.close().catch(() => {});",
+    "    }",
+    "  })();",
+    "  n8nODataAuthBootstrapPromises.set(context, bootstrap);",
+    "  try {",
+    "    await bootstrap;",
+    "  } finally {",
+    "    if (n8nODataAuthBootstrapPromises.get(context) === bootstrap) {",
+    "      n8nODataAuthBootstrapPromises.delete(context);",
+    "    }",
+    "  }",
+    "}",
+    "",
+    "async function n8nRunODataWithRetry(page, path, query, requestOnce) {",
+    "  let response = null;",
+    "  for (let attemptIndex = 0; attemptIndex < 4; attemptIndex += 1) {",
+    "    response = await requestOnce();",
+    "    if (n8nIsODataAuthHtml(response)) {",
+    "      try {",
+    "        await n8nEnsureODataServiceSession(page, path, query);",
+    "      } catch (error) {",
+    "        return n8nMarkODataAuthRedirect(response, error?.message || String(error));",
+    "      }",
+    "      continue;",
+    "    }",
+    "    if (!n8nIsTransientODataResponse(response) || attemptIndex >= 3) {",
+    "      return response;",
+    "    }",
+    "    await n8nWaitBeforeODataRetry(attemptIndex);",
+    "  }",
+    "  return n8nIsODataAuthHtml(response)",
+    "    ? n8nMarkODataAuthRedirect(response)",
+    "    : response;",
+    "}",
+    "",
+    "async function odataGet(page, basePath, entitySet, params = {}) {",
+    "  const path = `${basePath}${entitySet}`;",
+    "  const query = { \"$format\": \"json\", ...params };",
+    "  return n8nRunODataWithRetry(",
+    "    page,",
+    "    path,",
+    "    query,",
+    "    () => n8nODataGetOnce(page, basePath, entitySet, params)",
+    "  );",
+    "}",
+    "",
+  ].join(lineEnding);
+  source =
+    source.slice(0, retryBlockAt) +
+    retryHelpers +
+    source.slice(odataGetOnceAt);
+
+  const odataGetPathOnceAt = source.indexOf(patchedODataGetPathMarker);
+  const existingPathWrapperAt = source.indexOf(originalODataGetPathMarker);
+  const pathWrapperAt = existingPathWrapperAt >= 0 ? existingPathWrapperAt : odataGetPathOnceAt;
+  if (odataGetPathOnceAt < 0 || pathWrapperAt < 0 || pathWrapperAt > odataGetPathOnceAt) {
+    throw new Error("n8n OData patch: path retry helper insertion boundary was not found.");
+  }
+  const retryPathHelper = [
+    "async function odataGetPath(page, path, params = {}) {",
+    "  const query = { \"$format\": \"json\", ...params };",
+    "  return n8nRunODataWithRetry(",
+    "    page,",
+    "    path,",
+    "    query,",
+    "    () => n8nODataGetPathOnce(page, path, params)",
+    "  );",
+    "}",
+    "",
+  ].join(lineEnding);
+  source =
+    source.slice(0, pathWrapperAt) +
+    retryPathHelper +
+    source.slice(odataGetPathOnceAt);
 
   return source;
 }

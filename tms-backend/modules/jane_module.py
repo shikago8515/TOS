@@ -1073,6 +1073,78 @@ class JaneModule:
             return (0, number)
         return (1, self._normalize_text(value).upper())
 
+    @classmethod
+    def _normalize_auto_group_identifier(cls, value: Any) -> str:
+        number = cls._normalize_int(value)
+        if number is not None:
+            return str(number)
+        return cls._normalize_text(value).upper()
+
+    @staticmethod
+    def _is_numeric_standard_or_tall_family(family: Tuple[str, str]) -> bool:
+        return family in {('NUM', 'STD'), ('NUM_TALL', 'TALL')}
+
+    def _numeric_tall_po_exception_key(
+        self,
+        row: pd.Series,
+        destination: str,
+    ) -> Optional[Tuple[str, ...]]:
+        key_parts = (
+            self._normalize_auto_group_identifier(row.get('PO Number')),
+            self._normalize_auto_group_identifier(row.get('Market PO Number')),
+            self._normalize_text(row.get('Working Number')).upper(),
+            self._normalize_text(row.get('Article Number')).upper(),
+            self._normalize_customer_no(row.get('Gps Customer Number')).upper(),
+            self._normalize_text(destination).upper(),
+            self._normalize_text(row.get('Customer Size Run')).upper(),
+        )
+        if not all(key_parts):
+            return None
+        return key_parts
+
+    def _collect_numeric_tall_po_exception_keys(
+        self,
+        df_wn: pd.DataFrame,
+        customer_size_col: Optional[str],
+        destination_col: Optional[str],
+        country_lookup: Dict[str, Dict[str, str]],
+    ) -> Set[Tuple[str, ...]]:
+        families_by_key: Dict[Tuple[str, ...], Set[Tuple[str, str]]] = {}
+        for _, source_row in df_wn.iterrows():
+            tech_size = self._normalize_size(source_row.get('Technical Size'))
+            if not tech_size:
+                continue
+            customer_size = (
+                self._normalize_size(source_row.get(customer_size_col))
+                if customer_size_col else ''
+            ) or tech_size
+            family = (
+                self._auto_size_family(source_row),
+                self._customer_size_family(customer_size),
+            )
+            if not self._is_numeric_standard_or_tall_family(family):
+                continue
+            if self._customer_size_section_variant(customer_size) == 'NUMERIC_QUOTED':
+                continue
+            destination = self._resolve_auto_destination(
+                source_row,
+                destination_col,
+                country_lookup,
+            )
+            if destination in self.DEDICATED_DESTINATION_GROUPS:
+                continue
+            po_exception_key = self._numeric_tall_po_exception_key(source_row, destination)
+            if po_exception_key is None:
+                continue
+            families_by_key.setdefault(po_exception_key, set()).add(family)
+
+        required_families: Set[Tuple[str, str]] = {('NUM', 'STD'), ('NUM_TALL', 'TALL')}
+        return {
+            po_exception_key
+            for po_exception_key, families in families_by_key.items()
+            if required_families.issubset(families)
+        }
+
     def _build_auto_workbook_groups(
         self,
         df_wn: pd.DataFrame,
@@ -1087,6 +1159,12 @@ class JaneModule:
         韩国单的尺码映射会与标准码冲突，业务要求同一 Working Number 内独立成一段。
         """
 
+        numeric_tall_po_exception_keys = self._collect_numeric_tall_po_exception_keys(
+            df_wn,
+            customer_size_col,
+            destination_col,
+            country_lookup,
+        )
         groups: List[Dict[str, Any]] = []
         for _, source_row in df_wn.iterrows():
             tech_size = self._normalize_size(source_row.get('Technical Size'))
@@ -1108,10 +1186,22 @@ class JaneModule:
             )
             if destination in self.DEDICATED_DESTINATION_GROUPS:
                 group_key: Tuple[str, ...] = ('DESTINATION', destination)
+                group_family = family
                 allow_customer_size_conflict = True
             else:
                 group_key = ('SIZE', family[0], family[1], customer_size_variant)
+                group_family = family
                 allow_customer_size_conflict = False
+                # 同一 PO 的标准数字码和数字 Tall 码是 Jane 成品表的业务特例，其余尺码族仍按原规则分段。
+                if self._is_numeric_standard_or_tall_family(family):
+                    po_exception_key = self._numeric_tall_po_exception_key(source_row, destination)
+                    if (
+                        po_exception_key is not None
+                        and customer_size_variant != 'NUMERIC_QUOTED'
+                        and po_exception_key in numeric_tall_po_exception_keys
+                    ):
+                        group_key = ('PO_NUMERIC_TALL', *po_exception_key)
+                        group_family = ('NUM', 'STD')
 
             target_group = None
             for group in groups:
@@ -1130,7 +1220,7 @@ class JaneModule:
             if target_group is None:
                 target_group = {
                     'group_key': group_key,
-                    'family': family,
+                    'family': group_family,
                     'first_index': len(groups),
                     'rows': [],
                     'sizes': {},
