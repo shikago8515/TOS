@@ -1,27 +1,27 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.103",
-  "tag": "v1.0.0-beta.3.103",
-  "gitSha": "c1ce85c4ba96587dfedbe9d3cc4de085eb839859",
+  "version": "1.0.0-beta.3.104",
+  "tag": "v1.0.0-beta.3.104",
+  "gitSha": "0c7f2539c6d74498fbbd53f0dc13ce8508f8e89b",
   "releaseDate": "2026-08-04",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.103",
+    "version": "1.0.0-beta.3.104",
     "date": "2026-08-04",
-    "noticeId": "2026-08-04-v1.0.0-beta.3.103",
+    "noticeId": "2026-08-04-v1.0.0-beta.3.104",
     "showPopup": true,
     "added": [
-      "增加产地证箱数英文检测"
+      "为 Shipping 增加失败项断点重试"
     ],
     "improved": [],
     "fixed": [
-      "修复 Microsoft 密码页登录卡顿"
+      "验货报告长批次自动恢复不中断"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.103",
-    "version": "1.0.0-beta.3.103",
+    "noticeId": "v1.0.0-beta.3.104",
+    "version": "1.0.0-beta.3.104",
     "releaseDate": "2026-08-04",
     "showPopup": true,
     "level": "feature",
@@ -31,14 +31,14 @@
         "title": "新增",
         "icon": "sparkles",
         "items": [
-          "增加产地证箱数英文检测"
+          "为 Shipping 增加失败项断点重试"
         ]
       },
       {
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "修复 Microsoft 密码页登录卡顿"
+          "验货报告长批次自动恢复不中断"
         ]
       }
     ]

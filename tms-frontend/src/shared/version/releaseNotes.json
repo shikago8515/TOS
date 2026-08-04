@@ -1,16 +1,14 @@
 {
-  "version": "1.0.0-beta.3.103",
+  "version": "1.0.0-beta.3.104",
   "date": "2026-08-04",
-  "noticeId": "2026-08-04-v1.0.0-beta.3.103",
+  "noticeId": "2026-08-04-v1.0.0-beta.3.104",
   "showPopup": true,
   "added": [
-    "增加产地证箱数英文检测"
+    "为 Shipping 增加失败项断点重试"
   ],
   "improved": [],
   "fixed": [
-    "修复 Microsoft 密码页登录卡顿",
-    "VENT 与 YUEN TAI+XO Shipping 增加逐单断点记录和上一批失败项单独重试，保留原有业务执行逻辑",
-    "验货报告下载长批次遇到网络断开、浏览器重建或登录过期时自动续跑，不再中断整批任务"
+    "验货报告长批次自动恢复不中断"
   ],
   "modules": [],
   "sections": []

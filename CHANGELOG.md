@@ -1,3 +1,13 @@
+## [1.0.0-beta.3.104](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.103...v1.0.0-beta.3.104) (2026-08-04)
+
+### Features
+
+* 为 Shipping 增加失败项断点重试 ([01666dd](http://172.16.48.208:3001/luenthai-ai/TOS/commit/01666dd7d9154f05cd33c9aad5b10a0081f30f4f))
+
+### Bug Fixes
+
+* 验货报告长批次自动恢复不中断 ([0c7f253](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0c7f2539c6d74498fbbd53f0dc13ce8508f8e89b))
+
 ## [1.0.0-beta.3.103](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.102...v1.0.0-beta.3.103) (2026-08-04)
 
 ### Features
