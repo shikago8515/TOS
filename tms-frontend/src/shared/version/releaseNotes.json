@@ -1,12 +1,12 @@
 {
-  "version": "1.0.0-beta.3.99",
+  "version": "1.0.0-beta.3.100",
   "date": "2026-08-04",
-  "noticeId": "2026-08-04-v1.0.0-beta.3.99",
+  "noticeId": "2026-08-04-v1.0.0-beta.3.100",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "bootstrap SAP OData session"
+    "enforce task type field policy"
   ],
   "modules": [],
   "sections": []

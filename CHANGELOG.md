@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.100](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.99...v1.0.0-beta.3.100) (2026-08-04)
+
+### Bug Fixes
+
+* **ticket-owner:** enforce task type field policy ([7a710fc](http://172.16.48.208:3001/luenthai-ai/TOS/commit/7a710fce7aaa594c760a7e408be5f1342874ee9f))
+
 ## [1.0.0-beta.3.99](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.98...v1.0.0-beta.3.99) (2026-08-04)
 
 ### Bug Fixes

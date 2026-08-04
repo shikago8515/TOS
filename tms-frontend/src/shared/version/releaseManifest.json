@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.99",
-  "tag": "v1.0.0-beta.3.99",
-  "gitSha": "70feaae80118a610276e31b1697b96a1a0e6b9f2",
+  "version": "1.0.0-beta.3.100",
+  "tag": "v1.0.0-beta.3.100",
+  "gitSha": "f511d11111b3b23d85930ad45baaf790fbd594b4",
   "releaseDate": "2026-08-04",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.99",
+    "version": "1.0.0-beta.3.100",
     "date": "2026-08-04",
-    "noticeId": "2026-08-04-v1.0.0-beta.3.99",
+    "noticeId": "2026-08-04-v1.0.0-beta.3.100",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "bootstrap SAP OData session"
+      "enforce task type field policy"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.99",
-    "version": "1.0.0-beta.3.99",
+    "noticeId": "v1.0.0-beta.3.100",
+    "version": "1.0.0-beta.3.100",
     "releaseDate": "2026-08-04",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "bootstrap SAP OData session"
+          "enforce task type field policy"
         ]
       }
     ]
