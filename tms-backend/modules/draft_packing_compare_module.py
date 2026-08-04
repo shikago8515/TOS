@@ -133,6 +133,7 @@ class DraftPackingCompareModule:
         "Cust Number / Market PO Number": 6,
         "Quantity": 7,
         "Cartons": 8,
+        "Cartons In Words": 9,
         "Goods Description": 10,
         "HS Code / HTS Code": 11,
         "Record": 1,
@@ -157,6 +158,7 @@ class DraftPackingCompareModule:
     PACKING_DESCRIPTION_HTS_RE = re.compile(r"\bHTS\s*:\s*(?P<hts>[0-9][0-9.]{3,})", re.IGNORECASE)
     RED_FILL = PatternFill("solid", fgColor="FFFFC7CE")
     YELLOW_FILL = PatternFill("solid", fgColor="FFFFF2CC")
+    GREEN_FILL = PatternFill("solid", fgColor="FFC6EFCE")
     HEADER_FILL = PatternFill("solid", fgColor="FFD9EAF7")
     SEPARATOR_FILL = PatternFill("solid", fgColor="FFEFF6FF")
 
@@ -363,6 +365,11 @@ class DraftPackingCompareModule:
             for record in (draft, packing):
                 if record:
                     issues.extend(self._issues_from_record(record, key))
+
+            if draft:
+                cartons_words_issue = self._cartons_in_words_check_issue(draft, key)
+                if cartons_words_issue:
+                    self._append_unique_issue(issues, cartons_words_issue)
 
             if draft and packing:
                 issues.extend(self._compare_records(draft, packing, key))
@@ -883,6 +890,41 @@ class DraftPackingCompareModule:
             )
         return issues
 
+    def _cartons_in_words_check_issue(
+        self,
+        record: ExtractedRecord,
+        key: tuple[str, str, str],
+    ) -> ComparisonIssue | None:
+        if not record.cartons_in_words:
+            return None
+
+        parsed_words_value = self._parse_cartons_in_words(record.cartons_in_words)
+        if parsed_words_value is None:
+            return ComparisonIssue(
+                po_number=record.po_number,
+                key=key,
+                source=self.ORIGIN_CERTIFICATE_SOURCE,
+                field_name="Cartons In Words",
+                issue_type="字段缺失或定位困难",
+                detail=f"Cartons In Words 无法解析：{record.cartons_in_words}",
+            )
+        if record.cartons is None:
+            return None
+        if parsed_words_value == record.cartons:
+            return None
+
+        return ComparisonIssue(
+            po_number=record.po_number,
+            key=key,
+            source=self.ORIGIN_CERTIFICATE_SOURCE,
+            field_name="Cartons In Words",
+            issue_type="值不一致",
+            detail=(
+                f"Cartons In Words 不一致：{record.cartons_in_words} = {parsed_words_value}"
+                f"，Cartons = {record.cartons}"
+            ),
+        )
+
     def _compare_records(
         self,
         draft: ExtractedRecord,
@@ -1011,6 +1053,7 @@ class DraftPackingCompareModule:
             packing_row = ws.max_row + 1
             ws.append(self._row_values(group.packing, "Packing List", group))
             self._apply_issue_fills(ws, group, draft_row, packing_row)
+            self._apply_cartons_in_words_success_fill(ws, group, packing_row)
             if index < len(comparison.groups) - 1:
                 self._append_separator_row(ws)
 
@@ -1049,7 +1092,7 @@ class DraftPackingCompareModule:
             record.customer_number,
             record.quantity,
             record.cartons,
-            record.cartons_in_words,
+            self._cartons_in_words_check_text(group) if source == "Packing List" else record.cartons_in_words,
             record.goods_description,
             record.hs_code,
             group.status,
@@ -1077,7 +1120,9 @@ class DraftPackingCompareModule:
             if column in self.NO_CONTENT_FILL_COLUMNS:
                 continue
             fill = self.YELLOW_FILL if issue.issue_type == "字段缺失或定位困难" else self.RED_FILL
-            if issue.source == self.ORIGIN_CERTIFICATE_SOURCE:
+            if issue.field_name == "Cartons In Words":
+                ws.cell(row=packing_row, column=column).fill = fill
+            elif issue.source == self.ORIGIN_CERTIFICATE_SOURCE:
                 ws.cell(row=draft_row, column=column).fill = fill
             elif issue.source == "Packing List":
                 ws.cell(row=packing_row, column=column).fill = fill
@@ -1087,6 +1132,20 @@ class DraftPackingCompareModule:
             else:
                 ws.cell(row=draft_row, column=column).fill = fill
                 ws.cell(row=packing_row, column=column).fill = fill
+
+    def _apply_cartons_in_words_success_fill(
+        self,
+        ws,
+        group: ComparisonGroup,
+        packing_row: int,
+    ) -> None:
+        if not self._cartons_in_words_check_text(group):
+            return
+        if any(issue.field_name == "Cartons In Words" for issue in group.issues):
+            return
+
+        column = self.FIELD_COLUMNS["Cartons In Words"]
+        ws.cell(row=packing_row, column=column).fill = self.GREEN_FILL
 
     def _append_separator_row(self, ws) -> None:
         separator_row = ws.max_row + 1
@@ -1184,6 +1243,92 @@ class DraftPackingCompareModule:
     def _normalize_compare_number(self, value: Any) -> str:
         parsed = self._parse_int(value)
         return "" if parsed is None else str(parsed)
+
+    def _cartons_in_words_check_text(self, group: ComparisonGroup) -> str:
+        draft = group.draft
+        if not draft or not draft.cartons_in_words:
+            return ""
+
+        cartons_words = self._normalize_text(draft.cartons_in_words).upper()
+        parsed_words_value = self._parse_cartons_in_words(cartons_words)
+        if parsed_words_value is None:
+            return f"无法解析：{cartons_words}"
+        if draft.cartons is None:
+            return ""
+        if parsed_words_value == draft.cartons:
+            return f"一致：{cartons_words} = {draft.cartons}"
+        return f"不一致：{cartons_words} = {parsed_words_value}，Cartons = {draft.cartons}"
+
+    def _parse_cartons_in_words(self, value: Any) -> int | None:
+        tokens = re.findall(
+            r"[A-Z]+",
+            self._normalize_text(value).upper().replace("-", " "),
+        )
+        ignored_tokens = {"CART", "CARTON", "CARTONS", "NO", "ONLY"}
+        units = {
+            "ZERO": 0,
+            "ONE": 1,
+            "TWO": 2,
+            "THREE": 3,
+            "FOUR": 4,
+            "FIVE": 5,
+            "SIX": 6,
+            "SEVEN": 7,
+            "EIGHT": 8,
+            "NINE": 9,
+            "TEN": 10,
+            "ELEVEN": 11,
+            "TWELVE": 12,
+            "THIRTEEN": 13,
+            "FOURTEEN": 14,
+            "FIFTEEN": 15,
+            "SIXTEEN": 16,
+            "SEVENTEEN": 17,
+            "EIGHTEEN": 18,
+            "NINETEEN": 19,
+        }
+        tens = {
+            "TWENTY": 20,
+            "THIRTY": 30,
+            "FORTY": 40,
+            "FOURTY": 40,
+            "FIFTY": 50,
+            "SIXTY": 60,
+            "SEVENTY": 70,
+            "EIGHTY": 80,
+            "NINETY": 90,
+        }
+        scales = {
+            "THOUSAND": 1000,
+            "MILLION": 1000000,
+        }
+
+        total = 0
+        current = 0
+        found_number = False
+        for token in tokens:
+            if token in ignored_tokens or token == "AND":
+                continue
+            if token in units:
+                current += units[token]
+                found_number = True
+                continue
+            if token in tens:
+                current += tens[token]
+                found_number = True
+                continue
+            if token == "HUNDRED":
+                current = max(current, 1) * 100
+                found_number = True
+                continue
+            if token in scales:
+                total += max(current, 1) * scales[token]
+                current = 0
+                found_number = True
+                continue
+            return None
+
+        return total + current if found_number else None
 
     def _parse_int(self, value: Any) -> int | None:
         text = self._normalize_text(value).replace(",", "")
