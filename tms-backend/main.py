@@ -132,11 +132,16 @@ app.include_router(jason_result_set_excel_router, prefix="/api")
 app.include_router(it_invoice_pdf_reorder_router, prefix="/api")
 app.include_router(it_invoice_pdf_reorder_compat_router, prefix="/api")
 app.include_router(it_invoice_pdf_reorder_legacy_router, prefix="/api")
-app.include_router(automation_storage_router, prefix="/api")
+# Register module-specific automation storage routes before the generic
+# ``/automation/{shipping_automation_id}/...`` routes. Starlette resolves
+# matching routes in registration order, so putting the generic router first
+# makes requests such as Inspection Report date/manual batches hit the Shipping
+# endpoint and incorrectly require an Excel ``source_file``.
 app.include_router(inspection_report_storage_router, prefix="/api")
 app.include_router(ticket_owner_scheduler_router, prefix="/api")
 app.include_router(packing_list_dispatch_storage_router, prefix="/api")
 app.include_router(sample_automation_pdf_router, prefix="/api")
+app.include_router(automation_storage_router, prefix="/api")
 app.include_router(process_history_router, prefix="/api")
 app.include_router(system_config_router, prefix="/api")
 app.include_router(release_updates_router, prefix="/api")
