@@ -189,6 +189,11 @@ test("container patches Task Center request-first fallback without changing the 
   assert.doesNotMatch(exactPoHelper, /purchaseOrderNumber eq/);
   assert.doesNotMatch(exactPoHelper, /PurchaseOrderItems/);
   assert.match(patchedOData, /N8N server transient OData retry/);
+  assert.doesNotMatch(originalOData, /N8N server OData auth bootstrap/);
+  assert.match(patchedOData, /N8N server OData auth bootstrap/);
+  assert.match(patchedOData, /const n8nODataAuthBootstrapPromises = new WeakMap/);
+  assert.match(patchedOData, /async function n8nEnsureODataServiceSession/);
+  assert.match(patchedOData, /No task child page is opened/);
   assert.match(
     patchedOData,
     /status === 0 \|\| status === 408 \|\| status === 425 \|\| status === 429 \|\| status >= 500/,
@@ -197,6 +202,78 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(patchedOData, /attemptIndex < 4/);
   assert.match(patchedOData, /n8nODataGetOnce/);
   assert.match(patchedOData, /n8nODataGetPathOnce/);
+  const authHelperPattern =
+    /const n8nODataAuthBootstrapPromises[\s\S]*?(?=async function n8nODataGetOnce)/;
+  const authHelperSource = patchedOData.match(authHelperPattern)?.[0] || "";
+  assert.match(authHelperSource, /async function odataGet/);
+  let requestCount = 0;
+  let newPageCount = 0;
+  let closeCount = 0;
+  const context = {
+    async newPage() {
+      newPageCount += 1;
+      return {
+        async goto() {},
+        async waitForFunction() {},
+        async close() {
+          closeCount += 1;
+        },
+      };
+    },
+  };
+  const page = {
+    context: () => context,
+    url: () => "https://launchpad.example.test/site",
+  };
+  const authHtml = {
+    ok: true,
+    status: 200,
+    json: null,
+    textSnippet: "<html>locationAfterLogin oauth/authorize authentication.example.test</html>",
+  };
+  const jsonResponse = {
+    ok: true,
+    status: 200,
+    json: { value: [{ POContractNumber: "0902600671" }] },
+    textSnippet: "",
+  };
+  const { odataGet: simulatedODataGet, n8nIsODataAuthHtml } = new Function(
+    "n8nODataGetOnce",
+    `${authHelperSource}\nreturn { odataGet, n8nIsODataAuthHtml };`
+  )(async () => {
+    requestCount += 1;
+    return requestCount <= 2 ? authHtml : jsonResponse;
+  });
+  const simulatedResponses = await Promise.all([
+    simulatedODataGet(page, "/main-service/", "ProcessRequest_SubTicket", {}),
+    simulatedODataGet(page, "/main-service/", "ProcessRequest_SubTicket", {}),
+  ]);
+  assert.equal(n8nIsODataAuthHtml(authHtml), true);
+  assert.equal(newPageCount, 1, "concurrent auth redirects must share one hidden bootstrap page");
+  assert.equal(closeCount, 1);
+  assert.equal(requestCount, 4);
+  assert.deepEqual(simulatedResponses, [jsonResponse, jsonResponse]);
+  const previousAuthlessRetryBlock = [
+    "function n8nIsTransientODataResponse(response) {",
+    "  const status = Number(response?.status || 0);",
+    "  return status === 0 || status === 408 || status === 425 || status === 429 || status >= 500;",
+    "}",
+    "",
+    "async function n8nWaitBeforeODataRetry() {}",
+    "",
+    "async function odataGet(page, basePath, entitySet, params = {}) {",
+    "  return n8nODataGetOnce(page, basePath, entitySet, params);",
+    "}",
+    "",
+  ].join(odataLineEnding);
+  const previousAuthlessOData = patchedOData.replace(
+    authHelperPattern,
+    previousAuthlessRetryBlock
+  );
+  assert.doesNotMatch(previousAuthlessOData, /N8N server OData auth bootstrap/);
+  const upgradedAuthOData = patchN8nODataSource(previousAuthlessOData);
+  assert.match(upgradedAuthOData, /N8N server OData auth bootstrap/);
+  assert.equal(patchN8nODataSource(upgradedAuthOData), upgradedAuthOData);
   assert.equal(
     patchN8nODataSource(patchedOData),
     patchedOData,
