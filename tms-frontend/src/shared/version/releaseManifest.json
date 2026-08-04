@@ -1,35 +1,44 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.101",
-  "tag": "v1.0.0-beta.3.101",
-  "gitSha": "bba75204a465a6374467627a6fee9899ea4f4976",
+  "version": "1.0.0-beta.3.102",
+  "tag": "v1.0.0-beta.3.102",
+  "gitSha": "960f85d37d05be7a016dc5fb8cc73bc04e7a884f",
   "releaseDate": "2026-08-04",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.101",
+    "version": "1.0.0-beta.3.102",
     "date": "2026-08-04",
-    "noticeId": "2026-08-04-v1.0.0-beta.3.101",
-    "showPopup": false,
-    "added": [],
+    "noticeId": "2026-08-04-v1.0.0-beta.3.102",
+    "showPopup": true,
+    "added": [
+      "支持 SAP BTP Provide Feedback 批量处理"
+    ],
     "improved": [],
     "fixed": [
-      "initialize purchasing app session"
+      "retain app-scoped request page"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.101",
-    "version": "1.0.0-beta.3.101",
+    "noticeId": "v1.0.0-beta.3.102",
+    "version": "1.0.0-beta.3.102",
     "releaseDate": "2026-08-04",
-    "showPopup": false,
-    "level": "maintenance",
+    "showPopup": true,
+    "level": "feature",
     "title": "本次更新内容",
     "groups": [
+      {
+        "title": "新增",
+        "icon": "sparkles",
+        "items": [
+          "支持 SAP BTP Provide Feedback 批量处理"
+        ]
+      },
       {
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "initialize purchasing app session"
+          "retain app-scoped request page"
         ]
       }
     ]

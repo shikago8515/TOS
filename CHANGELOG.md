@@ -1,3 +1,13 @@
+## [1.0.0-beta.3.102](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.101...v1.0.0-beta.3.102) (2026-08-04)
+
+### Features
+
+* 支持 SAP BTP Provide Feedback 批量处理 ([a93145a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a93145a1d9ad6d5f651f031967d2e82afa2d5112))
+
+### Bug Fixes
+
+* **n8n-ticket-owner:** retain app-scoped request page ([9a8ffe7](http://172.16.48.208:3001/luenthai-ai/TOS/commit/9a8ffe71bafc0a8732418e799d64ccaf5460d7cc))
+
 ## [1.0.0-beta.3.101](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.100...v1.0.0-beta.3.101) (2026-08-04)
 
 ### Bug Fixes
