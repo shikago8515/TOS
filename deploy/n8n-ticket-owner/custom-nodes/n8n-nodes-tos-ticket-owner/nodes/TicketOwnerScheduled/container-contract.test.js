@@ -191,7 +191,13 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(patchedOData, /N8N server transient OData retry/);
   assert.doesNotMatch(originalOData, /N8N server OData auth bootstrap/);
   assert.match(patchedOData, /N8N server OData auth bootstrap/);
+  assert.match(patchedOData, /N8N server OData app-shell bootstrap/);
+  assert.match(patchedOData, /await n8nEnsureODataAppShellSession\(page, supportedTasks\)/);
+  assert.match(patchedOData, /url\.hash\.indexOf\("&\/detail_deep\/"\)/);
+  assert.match(patchedOData, /url\.hash = `\$\{url\.hash\.slice\(0, detailAt\)\}&\/`/);
+  assert.match(patchedOData, /const n8nODataAppShellReadyContexts = new WeakSet/);
   assert.match(patchedOData, /const n8nODataAuthBootstrapPromises = new WeakMap/);
+  assert.match(patchedOData, /async function n8nEnsureODataAppShellSession/);
   assert.match(patchedOData, /async function n8nEnsureODataServiceSession/);
   assert.match(patchedOData, /No task child page is opened/);
   assert.match(
@@ -203,7 +209,7 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(patchedOData, /n8nODataGetOnce/);
   assert.match(patchedOData, /n8nODataGetPathOnce/);
   const authHelperPattern =
-    /const n8nODataAuthBootstrapPromises[\s\S]*?(?=async function n8nODataGetOnce)/;
+    /const n8nODataAppShellReadyContexts[\s\S]*?(?=async function n8nODataGetOnce)/;
   const authHelperSource = patchedOData.match(authHelperPattern)?.[0] || "";
   assert.match(authHelperSource, /async function odataGet/);
   let requestCount = 0;
@@ -237,13 +243,55 @@ test("container patches Task Center request-first fallback without changing the 
     json: { value: [{ POContractNumber: "0902600671" }] },
     textSnippet: "",
   };
-  const { odataGet: simulatedODataGet, n8nIsODataAuthHtml } = new Function(
+  const {
+    odataGet: simulatedODataGet,
+    n8nIsODataAuthHtml,
+    n8nEnsureODataAppShellSession,
+  } = new Function(
     "n8nODataGetOnce",
-    `${authHelperSource}\nreturn { odataGet, n8nIsODataAuthHtml };`
+    "normalizeText",
+    "MAIN_SERVICE_BASE",
+    `${authHelperSource}\nreturn { odataGet, n8nIsODataAuthHtml, n8nEnsureODataAppShellSession };`
   )(async () => {
     requestCount += 1;
     return requestCount <= 2 ? authHtml : jsonResponse;
-  });
+  }, (value) => String(value ?? "").trim(), "/main-service/");
+
+  let appShellPageCount = 0;
+  let appShellCloseCount = 0;
+  let appShellUrl = "";
+  const appShellContext = {
+    async newPage() {
+      appShellPageCount += 1;
+      return {
+        async goto(url) {
+          appShellUrl = url;
+        },
+        async waitForFunction() {},
+        async waitForTimeout() {},
+        async evaluate() {
+          return { ok: true, status: 200, contentType: "application/json" };
+        },
+        async close() {
+          appShellCloseCount += 1;
+        },
+      };
+    },
+  };
+  const appShellPage = {
+    context: () => appShellContext,
+    url: () => "https://launchpad.example.test/site#taskcenter-display",
+  };
+  const appShellTasks = [{
+    uiLink: "https://launchpad.example.test/site#WorkflowTask-DisplayMyInbox?app=1&/detail_deep/NA/task-1/TaskCollection(...)"
+  }];
+  await n8nEnsureODataAppShellSession(appShellPage, appShellTasks);
+  await n8nEnsureODataAppShellSession(appShellPage, appShellTasks);
+  assert.equal(appShellPageCount, 1, "the purchasing app shell must bootstrap once per context");
+  assert.equal(appShellCloseCount, 1);
+  assert.match(appShellUrl, /WorkflowTask-DisplayMyInbox/);
+  assert.doesNotMatch(appShellUrl, /detail_deep/);
+  assert.match(appShellUrl, /&\/$/);
   const simulatedResponses = await Promise.all([
     simulatedODataGet(page, "/main-service/", "ProcessRequest_SubTicket", {}),
     simulatedODataGet(page, "/main-service/", "ProcessRequest_SubTicket", {}),

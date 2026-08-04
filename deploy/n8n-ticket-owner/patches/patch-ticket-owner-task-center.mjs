@@ -1405,6 +1405,23 @@ export function patchN8nODataSource(input) {
     throw new Error("n8n OData patch: detail-page routing helper was not found.");
   }
 
+  const supportedTasksMarker =
+    "  const supportedTasks = taskPlan.requestTasks.slice(0, maxTicketCount);";
+  const appShellBootstrapCall = [
+    supportedTasksMarker,
+    "  // N8N server initializes the purchasing app's approuter once without",
+    "  // opening any ticket detail page; all ticket data still uses requests.",
+    "  await n8nEnsureODataAppShellSession(page, supportedTasks).catch((error) => {",
+    "    console.warn(`[ticket-owner-statistics] OData app-shell bootstrap failed: ${error?.message || error}`);",
+    "  });",
+  ].join(lineEnding);
+  if (!source.includes("await n8nEnsureODataAppShellSession(page, supportedTasks)")) {
+    if (!source.includes(supportedTasksMarker)) {
+      throw new Error("n8n OData patch: supported task boundary was not found.");
+    }
+    source = source.replace(supportedTasksMarker, appShellBootstrapCall);
+  }
+
   const helperStartMarker =
     "async function lookupWorkingNumberByPo(page, poNumber, attempts) {";
   const helperEndMarker = "async function odataGetAllResults(";
@@ -1502,12 +1519,17 @@ export function patchN8nODataSource(input) {
   }
 
   const odataGetOnceAt = source.indexOf(patchedODataGetMarker);
+  const existingAppShellBootstrapAt = source.indexOf(
+    "const n8nODataAppShellReadyContexts = new WeakSet();"
+  );
   const existingAuthBootstrapAt = source.indexOf(
     "const n8nODataAuthBootstrapPromises = new WeakMap();"
   );
   const existingRetryAt = source.indexOf("function n8nIsTransientODataResponse(response) {");
   const retryBlockAt =
-    existingAuthBootstrapAt >= 0
+    existingAppShellBootstrapAt >= 0
+      ? existingAppShellBootstrapAt
+      : existingAuthBootstrapAt >= 0
       ? existingAuthBootstrapAt
       : existingRetryAt >= 0
         ? existingRetryAt
@@ -1516,7 +1538,90 @@ export function patchN8nODataSource(input) {
     throw new Error("n8n OData patch: retry helper insertion boundary was not found.");
   }
   const retryHelpers = [
+    "const n8nODataAppShellReadyContexts = new WeakSet();",
     "const n8nODataAuthBootstrapPromises = new WeakMap();",
+    "",
+    "function n8nResolveODataAppShellUrl(page, tasks = []) {",
+    "  const uiLink = tasks",
+    "    .map((task) => normalizeText(task?.uiLink))",
+    "    .find((value) => value.includes(\"WorkflowTask-DisplayMyInbox\"));",
+    "  if (!uiLink) {",
+    "    return \"\";",
+    "  }",
+    "  const baseUrl = typeof page?.url === \"function\" ? page.url() : \"\";",
+    "  const url = new URL(uiLink, baseUrl);",
+    "  const detailAt = url.hash.indexOf(\"&/detail_deep/\");",
+    "  if (detailAt >= 0) {",
+    "    url.hash = `${url.hash.slice(0, detailAt)}&/`;",
+    "  }",
+    "  return url.toString();",
+    "}",
+    "",
+    "async function n8nEnsureODataAppShellSession(page, tasks = []) {",
+    "  const context = page?.context?.();",
+    "  if (!context || typeof context.newPage !== \"function\") {",
+    "    throw new Error(\"Playwright browser context is unavailable\");",
+    "  }",
+    "  if (n8nODataAppShellReadyContexts.has(context)) {",
+    "    return true;",
+    "  }",
+    "  const appShellUrl = n8nResolveODataAppShellUrl(page, tasks);",
+    "  if (!appShellUrl) {",
+    "    return false;",
+    "  }",
+    "  const inFlight = n8nODataAuthBootstrapPromises.get(context);",
+    "  if (inFlight) {",
+    "    return inFlight;",
+    "  }",
+    "  const bootstrap = (async () => {",
+    "    const bootstrapPage = await context.newPage();",
+    "    try {",
+    "      // N8N server OData app-shell bootstrap: remove detail_deep so no",
+    "      // ticket object page is opened. This only establishes approuter SSO.",
+    "      await bootstrapPage.goto(appShellUrl, {",
+    "        waitUntil: \"domcontentloaded\",",
+    "        timeout: 300000,",
+    "      });",
+    "      await bootstrapPage.waitForFunction(() => {",
+    "        const href = String(location.href || \"\").toLowerCase();",
+    "        const body = String(document.body?.innerText || \"\").toLowerCase();",
+    "        return document.readyState !== \"loading\"",
+    "          && !href.includes(\"oauth/authorize\")",
+    "          && !body.includes(\"enter password\");",
+    "      }, null, { timeout: 300000 });",
+    "      if (typeof bootstrapPage.waitForTimeout === \"function\") {",
+    "        await bootstrapPage.waitForTimeout(3000);",
+    "      }",
+    "      const probe = await bootstrapPage.evaluate(async (path) => {",
+    "        const url = new URL(`${path}ProcessRequest_SubTicket`, location.origin);",
+    "        url.searchParams.set(\"$format\", \"json\");",
+    "        url.searchParams.set(\"$top\", \"1\");",
+    "        const response = await fetch(url.toString(), {",
+    "          method: \"GET\",",
+    "          credentials: \"include\",",
+    "          headers: { accept: \"application/json\" },",
+    "        });",
+    "        const contentType = String(response.headers.get(\"content-type\") || \"\").toLowerCase();",
+    "        return { ok: response.ok, status: response.status, contentType };",
+    "      }, MAIN_SERVICE_BASE);",
+    "      if (!probe?.ok || !String(probe?.contentType || \"\").includes(\"json\")) {",
+    "        throw new Error(`purchasing app OData probe returned HTTP ${probe?.status || 0}`);",
+    "      }",
+    "      n8nODataAppShellReadyContexts.add(context);",
+    "      return true;",
+    "    } finally {",
+    "      await bootstrapPage.close().catch(() => {});",
+    "    }",
+    "  })();",
+    "  n8nODataAuthBootstrapPromises.set(context, bootstrap);",
+    "  try {",
+    "    return await bootstrap;",
+    "  } finally {",
+    "    if (n8nODataAuthBootstrapPromises.get(context) === bootstrap) {",
+    "      n8nODataAuthBootstrapPromises.delete(context);",
+    "    }",
+    "  }",
+    "}",
     "",
     "function n8nIsODataAuthHtml(response) {",
     "  if (response?.json) {",
