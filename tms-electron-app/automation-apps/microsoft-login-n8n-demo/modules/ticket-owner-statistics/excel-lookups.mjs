@@ -1,4 +1,7 @@
-import { normalizeText } from "./ticket-fields.mjs";
+import {
+  getTicketOwnerFieldPolicy,
+  normalizeText,
+} from "./ticket-fields.mjs";
 
 const RELEASE_PAYLOAD_KEYS = [
   ["releaseLookupFileName", "releaseLookupFileBase64"],
@@ -108,11 +111,46 @@ export function applyTicketOwnerExcelLookups({ task, fields, row, lookups }) {
   }
 
   let changed = false;
-  const poNumber = normalizePoNumber(nextFields.poNumber || row?.["PO Number"] || task?.poNumber);
-  const workingNumber = normalizeWorkingNumber(nextFields.workingNumber || row?.["Working Number"] || task?.workingNumber);
-  const factory = normalizeText(nextFields.factory || nextFields.factoryCode || row?.Factory || task?.factory || task?.factoryCode);
+  const taskType = normalizeText(nextFields.taskType || row?.["Task Type"] || task?.taskType);
+  const fieldPolicy = getTicketOwnerFieldPolicy(task || {}, {
+    ...nextFields,
+    taskType,
+  });
 
-  if (poNumber && (!factory || !workingNumber)) {
+  // First remove values that came from hidden OData properties rather than
+  // from a field that exists on this Task Type's business page.
+  if (!fieldPolicy.page.workingNumber && normalizeWorkingNumber(nextFields.workingNumber || row?.["Working Number"] || task?.workingNumber)) {
+    nextFields.workingNumber = "";
+    changed = true;
+  }
+  if (!fieldPolicy.page.factory && normalizeText(nextFields.factory || nextFields.factoryCode || row?.Factory || task?.factory || task?.factoryCode)) {
+    nextFields.factory = "";
+    nextFields.factoryCode = "";
+    changed = true;
+  }
+  if (!fieldPolicy.page.merch && normalizeText(nextFields.merch || row?.Merch || task?.merch)) {
+    nextFields.merch = "";
+    changed = true;
+  }
+
+  const poNumber = normalizePoNumber(nextFields.poNumber || row?.["PO Number"] || task?.poNumber);
+  const workingNumber = normalizeWorkingNumber(
+    nextFields.workingNumber
+    || (fieldPolicy.page.workingNumber ? (row?.["Working Number"] || task?.workingNumber) : "")
+  );
+  const factory = normalizeText(
+    nextFields.factory
+    || nextFields.factoryCode
+    || (fieldPolicy.page.factory ? (row?.Factory || task?.factory || task?.factoryCode) : "")
+  );
+  const hasReleaseLookup = lookups.hasReleaseLookup === true || Boolean(lookups.releaseLookup?.byPo?.size);
+  const hasFactoryPriceLookup = lookups.hasFactoryPriceLookup === true || Boolean(lookups.factoryPriceLookup?.byWorking?.size);
+  const canUseReleaseLookup = hasReleaseLookup && (
+    fieldPolicy.supplemental.factory || fieldPolicy.supplemental.workingNumber
+  );
+  const canUseFactoryPriceLookup = hasFactoryPriceLookup && fieldPolicy.supplemental.merch;
+
+  if (canUseReleaseLookup && poNumber && (!factory || !workingNumber)) {
     const releaseMatch = lookups.releaseLookup?.byPo?.get(normalizePoKey(poNumber));
     attempts.push({
       type: "release-unrelease",
@@ -130,18 +168,20 @@ export function applyTicketOwnerExcelLookups({ task, fields, row, lookups }) {
     }
   }
 
-  const currentFactory = normalizeText(nextFields.factory || nextFields.factoryCode || factory);
   const currentWorkingNumber = normalizeWorkingNumber(nextFields.workingNumber || workingNumber);
-  const factoryPriceMatch = findFactoryPriceMatch(lookups.factoryPriceLookup, {
-    workingNumber: currentWorkingNumber,
-  });
-  attempts.push({
-    type: "factory-price",
-    factory: currentFactory,
-    workingNumber: currentWorkingNumber,
-    found: Boolean(factoryPriceMatch),
-    matchMode: factoryPriceMatch?.matchMode || "",
-  });
+  const factoryPriceMatch = canUseFactoryPriceLookup
+    ? findFactoryPriceMatch(lookups.factoryPriceLookup, {
+      workingNumber: currentWorkingNumber,
+    })
+    : null;
+  if (canUseFactoryPriceLookup) {
+    attempts.push({
+      type: "factory-price",
+      workingNumber: currentWorkingNumber,
+      found: Boolean(factoryPriceMatch),
+      matchMode: factoryPriceMatch?.matchMode || "",
+    });
+  }
 
   if (factoryPriceMatch?.merch && !normalizeText(nextFields.merch)) {
     nextFields.merch = factoryPriceMatch.merch;
@@ -165,25 +205,44 @@ export function enrichTicketOwnerRowWithExcelLookups(row, lookups) {
   }
 
   const next = { ...row };
+  const fieldPolicy = getTicketOwnerFieldPolicy(row, row);
+  if (!fieldPolicy.page.workingNumber) {
+    next["Working Number"] = "";
+  }
+  if (!fieldPolicy.page.factory) {
+    next.Factory = "";
+  }
+  if (!fieldPolicy.page.merch) {
+    next.Merch = "";
+  }
+
   const poNumber = normalizePoNumber(next["PO Number"]);
   let factory = normalizeText(next.Factory);
   let workingNumber = normalizeWorkingNumber(next["Working Number"]);
+  const hasReleaseLookup = lookups.hasReleaseLookup === true || Boolean(lookups.releaseLookup?.byPo?.size);
+  const hasFactoryPriceLookup = lookups.hasFactoryPriceLookup === true || Boolean(lookups.factoryPriceLookup?.byWorking?.size);
+  const canUseReleaseLookup = hasReleaseLookup && (
+    fieldPolicy.supplemental.factory || fieldPolicy.supplemental.workingNumber
+  );
+  const canUseFactoryPriceLookup = hasFactoryPriceLookup && fieldPolicy.supplemental.merch;
 
-  if (poNumber && (!factory || !workingNumber)) {
+  if (canUseReleaseLookup && poNumber && (!factory || !workingNumber)) {
     const releaseMatch = lookups.releaseLookup?.byPo?.get(normalizePoKey(poNumber));
-    if (releaseMatch?.factory && !factory) {
+    if (fieldPolicy.supplemental.factory && releaseMatch?.factory && !factory) {
       factory = releaseMatch.factory;
       next.Factory = factory;
     }
-    if (releaseMatch?.workingNumber && !workingNumber) {
+    if (fieldPolicy.supplemental.workingNumber && releaseMatch?.workingNumber && !workingNumber) {
       workingNumber = releaseMatch.workingNumber;
       next["Working Number"] = workingNumber;
     }
   }
 
-  const factoryPriceMatch = findFactoryPriceMatch(lookups.factoryPriceLookup, {
-    workingNumber,
-  });
+  const factoryPriceMatch = canUseFactoryPriceLookup
+    ? findFactoryPriceMatch(lookups.factoryPriceLookup, {
+      workingNumber,
+    })
+    : null;
   if (factoryPriceMatch?.merch && !normalizeText(next.Merch)) {
     next.Merch = factoryPriceMatch.merch;
   }

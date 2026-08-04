@@ -10,6 +10,7 @@ import {
   EXCLUDED_TASK_TYPE,
   extractTaskInfoFromText,
   extractTicketFieldsFromText,
+  getTicketOwnerFieldPolicy,
   normalizeComparable,
   normalizeTicketPoItems,
   normalizeText,
@@ -1952,7 +1953,9 @@ async function resolveOwnerRowsFromDetailPage(page, task, detail, options = {}) 
     });
     excelAttempts.push(...(excelLookup.attempts || []));
     if (excelLookup.changed) {
-      return resolveTicketOwnerRow(task, excelLookup.fields);
+      return resolveTicketOwnerRow(task, excelLookup.fields, {
+        allowSupplementalFields: true,
+      });
     }
     return row;
   });
@@ -3562,20 +3565,18 @@ async function isTaskCenterSurfaceReady(page) {
 
 export function collectOwnerRowWarnings(row) {
   const warnings = [];
+  const fieldPolicy = getTicketOwnerFieldPolicy(row, row);
   if (!row["Case Number"]) {
     warnings.push("Case Number 为空");
   }
   if (!row["PO Number"]) {
     warnings.push("PO Number 为空");
   }
-  if (!row["Working Number"]) {
+  if (fieldPolicy.page.workingNumber && !row["Working Number"]) {
     warnings.push("Working Number 为空");
   }
-  if (!row.Factory && !isReviewMainTicketResolutionTask(row?.["Task Type"])) {
+  if (fieldPolicy.page.factory && !row.Factory) {
     warnings.push("Factory 为空");
-  }
-  if (!row.Merch) {
-    warnings.push("Merch 为空");
   }
   if (!row.Request) {
     warnings.push("Request 为空");

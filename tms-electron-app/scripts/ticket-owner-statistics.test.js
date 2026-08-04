@@ -41,6 +41,27 @@ test('ticket owner workflow preserves the configured browser inspection window',
   })
 
   assert.equal(capturedOptions.keepBrowserOpenOnErrorMs, 120000)
+  assert.equal(capturedOptions.recoverBrowserSessionOnClose, true)
+})
+
+test('ticket owner allows browser recovery to be explicitly disabled', async () => {
+  const { runTicketOwnerStatisticsWorkflow } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'workflow.mjs')).href
+  )
+  let capturedOptions
+  await runTicketOwnerStatisticsWorkflow({
+    runLogin: async (_rows, options) => {
+      capturedOptions = options
+      return buildFailedLoginResult()
+    },
+    xlsx: {},
+  }, {
+    body: { recoverBrowserSessionOnClose: false },
+    moduleDefinition: { title: '统计 ticket 归属 自动化' },
+    reportProgress: () => {},
+    runOptions: {},
+  })
+
   assert.equal(capturedOptions.recoverBrowserSessionOnClose, false)
 })
 
@@ -410,9 +431,9 @@ test('every supported Task Type emits one row per unique PO', async () => {
     ['Provide Information', 'H'],
   ]
   const poItems = [
-    { poNumber: '0902600165', workingNumber: 'RC2608OW000', factoryCode: '3LP001' },
-    { poNumber: '0902600170', workingNumber: 'RC2608OW001', factoryCode: '3LP002' },
-    { poNumber: '0902600171', workingNumber: 'RC2608OW002', factoryCode: '3LP003' },
+    { poNumber: '0902600165', workingNumber: 'RC2608OW000', factoryCode: '3LP001', merch: 'HIDDEN_MERCH_1' },
+    { poNumber: '0902600170', workingNumber: 'RC2608OW001', factoryCode: '3LP002', merch: 'HIDDEN_MERCH_2' },
+    { poNumber: '0902600171', workingNumber: 'RC2608OW002', factoryCode: '3LP003', merch: 'HIDDEN_MERCH_3' },
     { poNumber: '0902600170', workingNumber: 'SHOULD_NOT_DUPLICATE' },
   ]
 
@@ -428,16 +449,21 @@ test('every supported Task Type emits one row per unique PO', async () => {
       rows.map((row) => row['PO Number']),
       ['0902600165', '0902600170', '0902600171']
     )
+    const pageHasWorkingNumber = ['A', 'B', 'F', 'G'].includes(branchId)
+    const pageHasFactory = ['A', 'F', 'G'].includes(branchId)
     assert.deepEqual(
       rows.map((row) => row['Working Number']),
-      ['RC2608OW000', 'RC2608OW001', 'RC2608OW002']
+      pageHasWorkingNumber
+        ? ['RC2608OW000', 'RC2608OW001', 'RC2608OW002']
+        : ['', '', '']
     )
     assert.deepEqual(
       rows.map((row) => row.Factory),
-      taskType === 'Review Main Ticket Resolution'
-        ? ['', '', '']
-        : ['3LP001', '3LP002', '3LP003']
+      pageHasFactory
+        ? ['3LP001', '3LP002', '3LP003']
+        : ['', '', '']
     )
+    assert.deepEqual(rows.map((row) => row.Merch), ['', '', ''])
     assert.deepEqual(rows.map((row) => row.branchId), [branchId, branchId, branchId])
   }
 })
@@ -963,7 +989,7 @@ test('ticket owner ignores unsupported task types but still refuses partial read
   )
 })
 
-test('Handle Request builds the D row directly from the Task Center request payload', async () => {
+test('Handle Request only exports the fields that exist on the D page', async () => {
   const { buildHandleRequestOwnerRowFromTask } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'odata-lookups.mjs')).href
   )
@@ -986,8 +1012,9 @@ test('Handle Request builds the D row directly from the Task Center request payl
   assert.equal(row['Task Type'], 'Handle Request')
   assert.equal(row.Request, 'Bulk - PO Adjustments')
   assert.equal(row['PO Number'], '0903206315')
-  assert.equal(row['Working Number'], 'RC2704OW016A')
-  assert.equal(row.Factory, '3LP001')
+  assert.equal(row['Working Number'], '')
+  assert.equal(row.Factory, '')
+  assert.equal(row.Merch, '')
 })
 
 test('Provide Information builds the H row directly from the Task Center request payload', async () => {
@@ -1539,6 +1566,7 @@ test('Factory Price maps Merch by Working Number only', async () => {
   })
 
   const matched = enrichTicketOwnerRowWithExcelLookups({
+    'Task Type': 'Provide Feedback',
     'PO Number': '0903209383',
     'Working Number': 'rc2704ow016a',
     Factory: 'DIFFERENT-FACTORY',
@@ -1558,6 +1586,7 @@ test('Factory Price maps Merch by Working Number only', async () => {
   assert.equal(reviewMainMatched.Merch, 'Merch A')
 
   const factoryOnly = enrichTicketOwnerRowWithExcelLookups({
+    'Task Type': 'Provide Feedback',
     'PO Number': '0903209383',
     'Working Number': 'RC9999OW999',
     Factory: '3LP001',
@@ -1567,6 +1596,7 @@ test('Factory Price maps Merch by Working Number only', async () => {
 
   const noUpload = buildTicketOwnerExcelLookups(xlsx, {})
   const notEnriched = enrichTicketOwnerRowWithExcelLookups({
+    'Task Type': 'Provide Feedback',
     'Working Number': 'RC2704OW016A',
     Merch: '',
   }, noUpload)
@@ -1602,6 +1632,7 @@ test('Release lookup fills both Factory and Working Number by PO Number', async 
   })
 
   const enriched = enrichTicketOwnerRowWithExcelLookups({
+    'Task Type': 'Review Sub-Ticket Resolution',
     'PO Number': '0903209383',
     'Working Number': '',
     Factory: '',
@@ -1610,9 +1641,9 @@ test('Release lookup fills both Factory and Working Number by PO Number', async 
   assert.equal(enriched['Working Number'], 'RC2704OW016A')
 
   const expandedRows = enrichTicketOwnerRowsWithExcelLookups([
-    { 'Case Number': 'GTS87595-6', 'PO Number': '0903209383', 'Working Number': '', Factory: '' },
-    { 'Case Number': 'GTS87595-6', 'PO Number': '0903209384', 'Working Number': '', Factory: '' },
-    { 'Case Number': 'GTS87595-6', 'PO Number': '0903209385', 'Working Number': '', Factory: '' },
+    { 'Case Number': 'GTS87595-6', 'Task Type': 'Review Sub-Ticket Resolution', 'PO Number': '0903209383', 'Working Number': '', Factory: '' },
+    { 'Case Number': 'GTS87595-6', 'Task Type': 'Review Sub-Ticket Resolution', 'PO Number': '0903209384', 'Working Number': '', Factory: '' },
+    { 'Case Number': 'GTS87595-6', 'Task Type': 'Review Sub-Ticket Resolution', 'PO Number': '0903209385', 'Working Number': '', Factory: '' },
   ], lookups)
   assert.deepEqual(
     expandedRows.map((row) => [row['Working Number'], row.Factory]),
@@ -1989,6 +2020,96 @@ test('Review Main Ticket Resolution reads all 92 PO and Working Number pairs fro
   assert.deepEqual(
     result.poItems.slice(0, firstVisibleRows.length).map((item) => [item.poNumber, item.workingNumber]),
     firstVisibleRows
+  )
+})
+
+test('Task Type field policy blocks hidden OData values and limits workbook enrichment to A B C', async () => {
+  const {
+    applyTicketOwnerExcelLookups,
+    enrichTicketOwnerRowWithExcelLookups,
+  } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'excel-lookups.mjs')).href
+  )
+  const { resolveTicketOwnerRow } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'ticket-fields.mjs')).href
+  )
+  const lookups = {
+    hasReleaseLookup: true,
+    hasFactoryPriceLookup: true,
+    releaseLookup: {
+      byPo: new Map([[
+        '0903209383',
+        { factory: 'LOOKUP_FACTORY', workingNumber: 'RCLOOKUP001' },
+      ]]),
+    },
+    factoryPriceLookup: {
+      byWorking: new Map([
+        ['RCPAGE001', { merch: 'PAGE MERCH' }],
+        ['RCLOOKUP001', { merch: 'LOOKUP MERCH' }],
+      ]),
+    },
+  }
+  const rawRow = (taskType) => ({
+    'Case Number': 'GTS90001',
+    'Task Type': taskType,
+    Request: 'Bulk - Delivery',
+    'PO Number': '0903209383',
+    'Working Number': 'RCPAGE001',
+    Factory: 'PAGE_FACTORY',
+    Merch: 'HIDDEN_MERCH',
+  })
+
+  const expected = new Map([
+    ['Provide Feedback', ['RCPAGE001', 'PAGE_FACTORY', 'PAGE MERCH']],
+    ['Review Main Ticket Resolution', ['RCPAGE001', '', 'PAGE MERCH']],
+    ['Review Sub-Ticket Resolution', ['RCLOOKUP001', 'LOOKUP_FACTORY', 'LOOKUP MERCH']],
+    ['Handle Request', ['', '', '']],
+    ['Proceed with Request', ['RCPAGE001', 'PAGE_FACTORY', '']],
+    ['Update System and Proceed with Request', ['RCPAGE001', 'PAGE_FACTORY', '']],
+    ['Provide Information', ['', '', '']],
+  ])
+
+  for (const [taskType, fields] of expected) {
+    const row = enrichTicketOwnerRowWithExcelLookups(rawRow(taskType), lookups)
+    assert.deepEqual(
+      [row['Working Number'], row.Factory, row.Merch],
+      fields,
+      `${taskType} exported fields must follow its page/supplement policy`
+    )
+  }
+
+  const cTaskWithHiddenOData = {
+    taskType: 'Review Sub-Ticket Resolution',
+    poNumber: '0903209383',
+    workingNumber: 'HIDDEN_TASK_WORKING',
+    factoryCode: 'HIDDEN_TASK_FACTORY',
+    merch: 'HIDDEN_TASK_MERCH',
+  }
+  const emptyLookups = {
+    hasReleaseLookup: false,
+    hasFactoryPriceLookup: false,
+    releaseLookup: { byPo: new Map() },
+    factoryPriceLookup: { byWorking: new Map() },
+  }
+  const sanitized = applyTicketOwnerExcelLookups({
+    task: cTaskWithHiddenOData,
+    fields: {
+      taskType: cTaskWithHiddenOData.taskType,
+      poNumber: cTaskWithHiddenOData.poNumber,
+      workingNumber: 'HIDDEN_DETAIL_WORKING',
+      factoryCode: 'HIDDEN_DETAIL_FACTORY',
+      merch: 'HIDDEN_DETAIL_MERCH',
+    },
+    row: rawRow(cTaskWithHiddenOData.taskType),
+    lookups: emptyLookups,
+  })
+  const resolved = resolveTicketOwnerRow(cTaskWithHiddenOData, sanitized.fields, {
+    allowSupplementalFields: true,
+  })
+  assert.deepEqual(
+    [resolved['Working Number'], resolved.Factory, resolved.Merch],
+    ['', '', ''],
+    'C must stay blank when the request contains hidden values but no workbook was uploaded'
   )
 })
 

@@ -24,7 +24,7 @@ export const TASK_TYPE_BRANCHES = {
   releaseLookup: {
     id: "C",
     title: "Release / Unrelease lookup",
-    description: "Review ticket without a direct Working Number: use PO Number to look up Working Number from Release / Unrelease content.",
+    description: "Review Sub-Ticket Resolution: collect PO Number from the ticket and only supplement Factory/Working Number from an uploaded Release / Unrelease workbook.",
   },
   handleRequest: {
     id: "D",
@@ -50,6 +50,44 @@ export const TASK_TYPE_BRANCHES = {
     id: "UNKNOWN",
     title: "Unknown",
     description: "Task Type was not recognized by the A/B/C/D/F/G/H ticket ownership rules.",
+  },
+};
+
+// Keep the page/OData contract separate from optional workbook enrichment.
+// OData responses can contain fields that are not present in the business page;
+// those hidden values must not leak into the exported ownership workbook.
+export const TICKET_OWNER_FIELD_POLICIES = {
+  A: {
+    page: { workingNumber: true, factory: true, merch: false },
+    supplemental: { workingNumber: false, factory: false, merch: true },
+  },
+  B: {
+    page: { workingNumber: true, factory: false, merch: false },
+    supplemental: { workingNumber: false, factory: false, merch: true },
+  },
+  C: {
+    page: { workingNumber: false, factory: false, merch: false },
+    supplemental: { workingNumber: true, factory: true, merch: true },
+  },
+  D: {
+    page: { workingNumber: false, factory: false, merch: false },
+    supplemental: { workingNumber: false, factory: false, merch: false },
+  },
+  F: {
+    page: { workingNumber: true, factory: true, merch: false },
+    supplemental: { workingNumber: false, factory: false, merch: false },
+  },
+  G: {
+    page: { workingNumber: true, factory: true, merch: false },
+    supplemental: { workingNumber: false, factory: false, merch: false },
+  },
+  H: {
+    page: { workingNumber: false, factory: false, merch: false },
+    supplemental: { workingNumber: false, factory: false, merch: false },
+  },
+  UNKNOWN: {
+    page: { workingNumber: false, factory: false, merch: false },
+    supplemental: { workingNumber: false, factory: false, merch: false },
   },
 };
 
@@ -218,24 +256,53 @@ export function classifyTicketBranch(task, detail = {}) {
   return TASK_TYPE_BRANCHES.unknown;
 }
 
-export function resolveTicketOwnerRow(task, detail = {}) {
+export function getTicketOwnerFieldPolicy(task, detail = {}) {
+  const normalizedTask = {
+    ...(task || {}),
+    taskType: task?.taskType || task?.["Task Type"],
+    request: task?.request || task?.Request,
+    poNumber: task?.poNumber || task?.["PO Number"],
+    workingNumber: task?.workingNumber || task?.["Working Number"],
+  };
+  const normalizedDetail = {
+    ...(detail || {}),
+    taskType: detail?.taskType || detail?.["Task Type"],
+    request: detail?.request || detail?.Request,
+    poNumber: detail?.poNumber || detail?.["PO Number"],
+    workingNumber: detail?.workingNumber || detail?.["Working Number"],
+  };
+  const branch = classifyTicketBranch(normalizedTask, normalizedDetail);
+  return TICKET_OWNER_FIELD_POLICIES[branch.id] || TICKET_OWNER_FIELD_POLICIES.UNKNOWN;
+}
+
+export function resolveTicketOwnerRow(task, detail = {}, options = {}) {
   const branch = classifyTicketBranch(task, detail);
+  const fieldPolicy = getTicketOwnerFieldPolicy(task, detail);
+  const allowSupplementalFields = options.allowSupplementalFields === true;
   const caseNumber = normalizeCaseNumber(detail.caseNumber || task.caseNumber);
   const taskType = normalizeText(detail.taskType || task.taskType);
   const request = normalizeText(detail.request || task.request);
   const poNumber = normalizeText(detail.poNumber || task.poNumber);
-  // Review Main Ticket Resolution (B) has no business Factory column. The
-  // virtual table's first rendered viewport can expose task-level factory
-  // metadata, but that value does not belong to any B-type PO row.
-  const factory = branch.id === "B"
-    ? ""
-    : normalizeText(detail.factory || detail.factoryCode || task.factory || task.factoryCode);
-  const merch = normalizeText(detail.merch || task.merch);
-  let workingNumber = normalizeText(detail.workingNumber || task.workingNumber);
-
-  if (branch.id === "C" && !workingNumber) {
-    workingNumber = normalizeText(detail.releaseLookupWorkingNumber);
-  }
+  const canUseField = (field) => fieldPolicy.page[field] || (
+    allowSupplementalFields && fieldPolicy.supplemental[field]
+  );
+  const factory = canUseField("factory")
+    ? normalizeText(
+      detail.factory
+      || detail.factoryCode
+      || (fieldPolicy.page.factory ? (task.factory || task.factoryCode) : "")
+    )
+    : "";
+  const merch = canUseField("merch")
+    ? normalizeText(detail.merch || (fieldPolicy.page.merch ? task.merch : ""))
+    : "";
+  const workingNumber = canUseField("workingNumber")
+    ? normalizeText(
+      detail.workingNumber
+      || (allowSupplementalFields ? detail.releaseLookupWorkingNumber : "")
+      || (fieldPolicy.page.workingNumber ? task.workingNumber : "")
+    )
+    : "";
 
   return {
     "Case Number": caseNumber,
@@ -251,7 +318,7 @@ export function resolveTicketOwnerRow(task, detail = {}) {
   };
 }
 
-export function resolveTicketOwnerRows(task, detail = {}) {
+export function resolveTicketOwnerRows(task, detail = {}, options = {}) {
   const poItems = normalizeTicketPoItems(
     detail.poItems,
     detail.poNumbers,
@@ -265,7 +332,7 @@ export function resolveTicketOwnerRows(task, detail = {}) {
     }
   );
   if (poItems.length === 0) {
-    return [resolveTicketOwnerRow(task, detail)];
+    return [resolveTicketOwnerRow(task, detail, options)];
   }
 
   const scalarPoNumber = normalizePoNumber(detail.poNumber || task?.poNumber);
@@ -287,7 +354,7 @@ export function resolveTicketOwnerRows(task, detail = {}) {
         ? (detail.factory || detail.factoryCode || task?.factory || task?.factoryCode)
         : ""),
       merch: item.merch || (scalarBelongsToItem ? (detail.merch || task?.merch) : ""),
-    });
+    }, options);
   });
 }
 

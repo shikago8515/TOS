@@ -47,7 +47,7 @@ export async function runTicketOwnerStatisticsWorkflow(deps, { activeRun, runOpt
       body?.keepBrowserOpenOnErrorMs,
       runOptions.keepBrowserOpenOnErrorMs
     ),
-    recoverBrowserSessionOnClose: false,
+    recoverBrowserSessionOnClose: body?.recoverBrowserSessionOnClose !== false,
     requestFirst: body?.requestFirst !== false,
     diagnoseOnly: body?.diagnoseOnly === true,
     diagnoseOpenUiLinks: body?.diagnoseOpenUiLinks === true,
