@@ -197,11 +197,14 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(patchedOData, /url\.hash = `\$\{url\.hash\.slice\(0, detailAt\)\}&\/`/);
   assert.match(patchedOData, /const n8nODataAppShellReadyContexts = new WeakSet/);
   assert.match(patchedOData, /const n8nODataAppShellPages = new WeakMap/);
+  assert.match(patchedOData, /const n8nODataRequestOrigins = new WeakMap/);
   assert.match(patchedOData, /const n8nODataAuthBootstrapPromises = new WeakMap/);
   assert.match(patchedOData, /async function n8nEnsureODataAppShellSession/);
   assert.match(patchedOData, /function n8nResolveODataRequestPage/);
-  assert.match(patchedOData, /n8nODataGetOnce\(requestPage, basePath, entitySet, params\)/);
-  assert.match(patchedOData, /n8nODataGetPathOnce\(requestPage, path, params\)/);
+  assert.match(patchedOData, /function n8nResolveODataRequestOrigin/);
+  assert.match(patchedOData, /new URL\(path, requestOrigin \|\| window\.location\.origin\)/);
+  assert.match(patchedOData, /n8nODataGetOnce\(requestPage, basePath, entitySet, params, requestOrigin\)/);
+  assert.match(patchedOData, /n8nODataGetPathOnce\(requestPage, path, params, requestOrigin\)/);
   assert.match(patchedOData, /async function n8nEnsureODataServiceSession/);
   assert.match(patchedOData, /No task child page is opened/);
   assert.match(
@@ -217,6 +220,7 @@ test("container patches Task Center request-first fallback without changing the 
   const authHelperSource = patchedOData.match(authHelperPattern)?.[0] || "";
   assert.match(authHelperSource, /async function odataGet/);
   let requestCount = 0;
+  const requestOrigins = [];
   let newPageCount = 0;
   let closeCount = 0;
   const context = {
@@ -252,13 +256,15 @@ test("container patches Task Center request-first fallback without changing the 
     n8nIsODataAuthHtml,
     n8nEnsureODataAppShellSession,
     n8nResolveODataRequestPage,
+    n8nResolveODataRequestOrigin,
   } = new Function(
     "n8nODataGetOnce",
     "normalizeText",
     "MAIN_SERVICE_BASE",
-    `${authHelperSource}\nreturn { odataGet, n8nIsODataAuthHtml, n8nEnsureODataAppShellSession, n8nResolveODataRequestPage };`
-  )(async () => {
+    `${authHelperSource}\nreturn { odataGet, n8nIsODataAuthHtml, n8nEnsureODataAppShellSession, n8nResolveODataRequestPage, n8nResolveODataRequestOrigin };`
+  )(async (...args) => {
     requestCount += 1;
+    requestOrigins.push(args[4]);
     return requestCount <= 2 ? authHtml : jsonResponse;
   }, (value) => String(value ?? "").trim(), "/main-service/");
 
@@ -269,6 +275,8 @@ test("container patches Task Center request-first fallback without changing the 
     async newPage() {
       appShellPageCount += 1;
       return {
+        context: () => appShellContext,
+        url: () => "about:blank",
         async goto(url) {
           appShellUrl = url;
         },
@@ -298,6 +306,11 @@ test("container patches Task Center request-first fallback without changing the 
   assert.doesNotMatch(appShellUrl, /detail_deep/);
   assert.match(appShellUrl, /&\/$/);
   assert.notEqual(n8nResolveODataRequestPage(appShellPage), appShellPage);
+  assert.equal(
+    n8nResolveODataRequestOrigin(n8nResolveODataRequestPage(appShellPage)),
+    "https://launchpad.example.test",
+    "the app-shell origin must survive even if SAP later blanks the retained page URL"
+  );
   const simulatedResponses = await Promise.all([
     simulatedODataGet(page, "/main-service/", "ProcessRequest_SubTicket", {}),
     simulatedODataGet(page, "/main-service/", "ProcessRequest_SubTicket", {}),
@@ -306,6 +319,11 @@ test("container patches Task Center request-first fallback without changing the 
   assert.equal(newPageCount, 1, "concurrent auth redirects must share one hidden bootstrap page");
   assert.equal(closeCount, 1);
   assert.equal(requestCount, 4);
+  assert.deepEqual(
+    requestOrigins,
+    Array(4).fill("https://launchpad.example.test"),
+    "every OData retry must receive a stable absolute origin instead of relying on window.location.origin"
+  );
   assert.deepEqual(simulatedResponses, [jsonResponse, jsonResponse]);
   const previousAuthlessRetryBlock = [
     "function n8nIsTransientODataResponse(response) {",

@@ -1,44 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.103",
-  "tag": "v1.0.0-beta.3.103",
-  "gitSha": "c1ce85c4ba96587dfedbe9d3cc4de085eb839859",
+  "version": "1.0.0-beta.3.106",
+  "tag": "v1.0.0-beta.3.106",
+  "gitSha": "cf832bc7a7f82f060552381907e17fb6353a6b29",
   "releaseDate": "2026-08-04",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.103",
+    "version": "1.0.0-beta.3.106",
     "date": "2026-08-04",
-    "noticeId": "2026-08-04-v1.0.0-beta.3.103",
-    "showPopup": true,
-    "added": [
-      "增加产地证箱数英文检测"
-    ],
+    "noticeId": "2026-08-04-v1.0.0-beta.3.106",
+    "showPopup": false,
+    "added": [],
     "improved": [],
     "fixed": [
-      "修复 Microsoft 密码页登录卡顿"
+      "preserve OData request origin"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.103",
-    "version": "1.0.0-beta.3.103",
+    "noticeId": "v1.0.0-beta.3.106",
+    "version": "1.0.0-beta.3.106",
     "releaseDate": "2026-08-04",
-    "showPopup": true,
-    "level": "feature",
+    "showPopup": false,
+    "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
-      {
-        "title": "新增",
-        "icon": "sparkles",
-        "items": [
-          "增加产地证箱数英文检测"
-        ]
-      },
       {
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "修复 Microsoft 密码页登录卡顿"
+          "preserve OData request origin"
         ]
       }
     ]

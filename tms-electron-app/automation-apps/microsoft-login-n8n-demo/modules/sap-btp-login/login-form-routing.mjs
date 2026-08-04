@@ -13,7 +13,7 @@ export const MICROSOFT_EMAIL_SELECTORS = Object.freeze([
 ]);
 
 export const MICROSOFT_PASSWORD_SELECTORS = Object.freeze([
-  "input[name='passwd']",
+  "input[name='passwd']:not([aria-hidden='true']):not(.moveOffScreen)",
 ]);
 
 export const GENERIC_EMAIL_SELECTORS = Object.freeze([
@@ -26,9 +26,9 @@ export const GENERIC_EMAIL_SELECTORS = Object.freeze([
 ]);
 
 export const GENERIC_PASSWORD_SELECTORS = Object.freeze([
-  "input[type='password']",
-  "input[name='password']",
-  "input[id*='password']",
+  "input[type='password']:not([aria-hidden='true']):not(.moveOffScreen)",
+  "input[name='password']:not([aria-hidden='true']):not(.moveOffScreen)",
+  "input[id*='password']:not([aria-hidden='true']):not(.moveOffScreen)",
 ]);
 
 const EMAIL_ROUTES = new Set([
@@ -114,27 +114,81 @@ export function isRecoverableLoginFormTransition(previousRoute, currentRoute) {
 
 export async function fillCredentialFieldWithTransitionRecovery({
   locator,
+  resolveLocator,
   value,
   expectedRoute,
   readCurrentRoute,
   timeoutMs,
+  waitForStability = async () => {},
+  maxAttempts = 3,
 }) {
-  try {
-    await locator.fill(value, { timeout: normalizeCredentialFillTimeoutMs(timeoutMs) });
-    return {
-      filled: true,
-      transitioned: false,
-      route: expectedRoute,
-    };
-  } catch (error) {
-    const currentRoute = await readCurrentRoute();
-    if (!isRecoverableLoginFormTransition(expectedRoute, currentRoute)) {
-      throw error;
+  const boundedTimeoutMs = normalizeCredentialFillTimeoutMs(timeoutMs);
+  const boundedAttempts = Math.max(1, Math.min(Number(maxAttempts) || 1, 3));
+  const acquireLocator = typeof resolveLocator === "function"
+    ? resolveLocator
+    : async () => locator;
+  let lastError = null;
+
+  for (let attempt = 1; attempt <= boundedAttempts; attempt += 1) {
+    const currentLocator = await acquireLocator();
+    if (!currentLocator) {
+      lastError = new Error("Credential field is no longer available.");
+    } else {
+      try {
+        if (attempt > 1 && typeof currentLocator.pressSequentially === "function") {
+          await currentLocator.click({ timeout: boundedTimeoutMs });
+          await currentLocator.fill("", { timeout: boundedTimeoutMs });
+          await currentLocator.pressSequentially(value, { delay: 20 });
+        } else {
+          await currentLocator.fill(value, { timeout: boundedTimeoutMs });
+        }
+
+        // Microsoft can re-render the form immediately after fill() resolves.
+        // Re-acquire the live field and verify its DOM value before submit is allowed.
+        await waitForStability();
+        const currentRoute = await readCurrentRoute();
+        if (isRecoverableLoginFormTransition(expectedRoute, currentRoute)) {
+          return {
+            filled: false,
+            transitioned: true,
+            route: currentRoute,
+            attempts: attempt,
+          };
+        }
+
+        const verificationLocator = await acquireLocator();
+        if (!verificationLocator) {
+          lastError = new Error("Credential field was replaced before verification.");
+          continue;
+        }
+        const actualValue = await verificationLocator.inputValue({ timeout: boundedTimeoutMs });
+        if (actualValue === value) {
+          return {
+            filled: true,
+            transitioned: false,
+            route: expectedRoute,
+            attempts: attempt,
+            readbackVerified: true,
+          };
+        }
+        lastError = new Error("Credential field value did not remain stable.");
+      } catch (error) {
+        lastError = error;
+        const currentRoute = await readCurrentRoute();
+        if (isRecoverableLoginFormTransition(expectedRoute, currentRoute)) {
+          return {
+            filled: false,
+            transitioned: true,
+            route: currentRoute,
+            attempts: attempt,
+          };
+        }
+      }
     }
-    return {
-      filled: false,
-      transitioned: true,
-      route: currentRoute,
-    };
   }
+
+  const error = new Error("Credential field could not be verified before submit.");
+  error.code = "CREDENTIAL_FIELD_READBACK_FAILED";
+  error.lastFailureName = lastError?.name || "Error";
+  throw error;
 }

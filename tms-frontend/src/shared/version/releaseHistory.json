@@ -260,6 +260,36 @@
     "description": "以北京 3.76 热补丁为必须保留的最新来源，与当前 Git 和本机源码逐文件合并；保留 Proceed with Request（F 类）采集、Handle Request 的真实 PO/Request 映射、Release/Unrelease 对 Factory 与 Working Number 的补全，并将 Excel 上传链路统一为前端直连本机 Playwright 执行器。合并版直接发布为 4.0，同步本机、两台服务器与 Git。"
   },
   {
+    "recordKey": "release-v1.0.0-beta.3.106",
+    "version": "1.0.0-beta.3.106",
+    "releaseDate": "2026-08-04",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.106",
+    "description": "Release v1.0.0-beta.3.106. Channel: beta.3. Commit: cf832bc7a7f82f060552381907e17fb6353a6b29. Release notes: preserve OData request origin."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.105",
+    "version": "1.0.0-beta.3.105",
+    "releaseDate": "2026-08-04",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.105",
+    "description": "Release v1.0.0-beta.3.105. Channel: beta.3. Commit: 78c6728edc80c5391bac42fe8b89beba3aed23ef. Release notes: 修复 Microsoft 登录空账号提交."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.104",
+    "version": "1.0.0-beta.3.104",
+    "releaseDate": "2026-08-04",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.104",
+    "description": "Release v1.0.0-beta.3.104. Channel: beta.3. Commit: 0c7f2539c6d74498fbbd53f0dc13ce8508f8e89b. Release notes: 为 Shipping 增加失败项断点重试；验货报告长批次自动恢复不中断."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.103",
     "version": "1.0.0-beta.3.103",
     "releaseDate": "2026-08-04",
