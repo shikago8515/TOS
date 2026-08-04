@@ -1017,7 +1017,7 @@ class DraftPackingCompareModuleTests(unittest.TestCase):
                     "0306700305",
                     285,
                     11,
-                    None,
+                    "一致：ELEVEN = 11",
                     "WOMEN'S WOVEN SKIRT,MAIN MATERIAL: 100% COTTON",
                 ]
                 for row in packing_rows
@@ -1236,6 +1236,57 @@ WOMEN'S WOVEN DENIM TRACK TOP,MAIN MATERIAL: 99% COTTON 1% ELASTANE
         self.assertIn("HS Code / HTS Code", result.groups[0].issue_detail)
         self.assertIn("Goods Description", result.groups[0].issue_detail)
 
+    def test_parse_cartons_in_words_supports_real_certificate_phrases(self):
+        cases = {
+            "FOURTEEN": 14,
+            "TWENTY FOUR": 24,
+            "FIFTY-SIX": 56,
+            "SIXTY ONE": 61,
+            "ONE HUNDRED AND FORTY FIVE": 145,
+            "TWO HUNDRED AND EIGHT": 208,
+        }
+
+        for words, expected in cases.items():
+            with self.subTest(words=words):
+                self.assertEqual(self.module._parse_cartons_in_words(words), expected)
+
+    def test_build_comparison_result_reports_cartons_in_words_mismatch(self):
+        draft = ExtractedRecord(
+            source=self.module.ORIGIN_CERTIFICATE_SOURCE,
+            po_number="0902319353",
+            working_number="RC2613OW006",
+            article_number="LE5888",
+            customer_number="0306700299",
+            quantity=560,
+            cartons=55,
+            cartons_in_words="FIFTY SIX",
+            goods_description="WOMEN'S WOVEN DENIM PANTS,MAIN MATERIAL: 100% COTTON",
+            hs_code="620462",
+        )
+        packing = ExtractedRecord(
+            source="Packing List",
+            po_number="0902319353",
+            invoice_number="10-04-26-0537",
+            working_number="RC2613OW006",
+            article_number="LE5888",
+            customer_number="0306700299",
+            quantity=560,
+            cartons=55,
+            goods_description="WOMEN'S WOVEN DENIM PANTS,MAIN MATERIAL: 100% COTTON",
+            hs_code="620462",
+        )
+
+        result = self.module.build_comparison_result([draft], [packing])
+
+        self.assertEqual(result.issue_count, 1)
+        self.assertEqual(result.mismatch_count, 1)
+        self.assertEqual(result.missing_field_count, 0)
+        self.assertEqual(result.groups[0].status, "需核对")
+        issue = result.issues[0]
+        self.assertEqual(issue.field_name, "Cartons In Words")
+        self.assertEqual(issue.issue_type, "值不一致")
+        self.assertIn("FIFTY SIX", issue.detail)
+
     def test_missing_field_status_uses_generic_feedback_label(self):
         records = self.module.parse_packing_pages([PACKING_PAGE])
 
@@ -1284,16 +1335,107 @@ WOMEN'S WOVEN DENIM TRACK TOP,MAIN MATERIAL: 99% COTTON 1% ELASTANE
             self.assertEqual(ws["D2"].value, "AF26INSPW072")
             self.assertEqual(ws["E2"].value, "KV0625")
             self.assertEqual(ws["I2"].value, "THIRTEEN")
-            self.assertIsNone(ws["I3"].value)
+            self.assertEqual(ws["I3"].value, "一致：THIRTEEN = 13")
             self.assertEqual(ws["K2"].value, "620432")
             self.assertEqual(ws["K3"].value, "62043290")
             self.assertEqual(ws["L2"].value, "需核对")
             self.assertEqual(ws.max_row, 3)
             self.assertEqual(self._fill_rgb(ws["K1"]), "FFD9EAF7")
+            self.assertEqual(self._fill_rgb(ws["I3"]), "FFC6EFCE")
             self.assertFalse(self._has_fill(ws["K2"]))
             self.assertFalse(self._has_fill(ws["K3"]))
             self.assertGreaterEqual(issues.max_row, 2)
             self.assertIn("HS Code / HTS Code", [issues.cell(row=row, column=4).value for row in range(2, issues.max_row + 1)])
+
+    def test_process_extracted_data_marks_cartons_in_words_mismatch_cell_red(self):
+        draft_records = [
+            ExtractedRecord(
+                source=self.module.ORIGIN_CERTIFICATE_SOURCE,
+                po_number="0902319353",
+                working_number="RC2613OW006",
+                article_number="LE5888",
+                customer_number="0306700299",
+                quantity=560,
+                cartons=55,
+                cartons_in_words="FIFTY SIX",
+                goods_description="WOMEN'S WOVEN DENIM PANTS,MAIN MATERIAL: 100% COTTON",
+                hs_code="620462",
+            )
+        ]
+        packing_records = [
+            ExtractedRecord(
+                source="Packing List",
+                po_number="0902319353",
+                invoice_number="10-04-26-0537",
+                working_number="RC2613OW006",
+                article_number="LE5888",
+                customer_number="0306700299",
+                quantity=560,
+                cartons=55,
+                goods_description="WOMEN'S WOVEN DENIM PANTS,MAIN MATERIAL: 100% COTTON",
+                hs_code="620462",
+            )
+        ]
+
+        with tempfile.TemporaryDirectory() as folder:
+            result = self.module.process_extracted_data(draft_records, packing_records, folder)
+            workbook = openpyxl.load_workbook(result["output_path"])
+            ws = workbook["产地证 vs Packing"]
+            issues = workbook["Issues"]
+
+            self.assertEqual(result["issue_count"], 1)
+            self.assertEqual(result["mismatch_count"], 1)
+            self.assertEqual(ws["I3"].value, "不一致：FIFTY SIX = 56，Cartons = 55")
+            self.assertEqual(self._fill_rgb(ws["I3"]), "FFFFC7CE")
+            self.assertIn(
+                "Cartons In Words",
+                [issues.cell(row=row, column=4).value for row in range(2, issues.max_row + 1)],
+            )
+
+    def test_process_extracted_data_marks_unparseable_cartons_in_words_cell_yellow(self):
+        draft_records = [
+            ExtractedRecord(
+                source=self.module.ORIGIN_CERTIFICATE_SOURCE,
+                po_number="0902319353",
+                working_number="RC2613OW006",
+                article_number="LE5888",
+                customer_number="0306700299",
+                quantity=560,
+                cartons=56,
+                cartons_in_words="FIFTY BOXES",
+                goods_description="WOMEN'S WOVEN DENIM PANTS,MAIN MATERIAL: 100% COTTON",
+                hs_code="620462",
+            )
+        ]
+        packing_records = [
+            ExtractedRecord(
+                source="Packing List",
+                po_number="0902319353",
+                invoice_number="10-04-26-0537",
+                working_number="RC2613OW006",
+                article_number="LE5888",
+                customer_number="0306700299",
+                quantity=560,
+                cartons=56,
+                goods_description="WOMEN'S WOVEN DENIM PANTS,MAIN MATERIAL: 100% COTTON",
+                hs_code="620462",
+            )
+        ]
+
+        with tempfile.TemporaryDirectory() as folder:
+            result = self.module.process_extracted_data(draft_records, packing_records, folder)
+            workbook = openpyxl.load_workbook(result["output_path"])
+            ws = workbook["产地证 vs Packing"]
+            issues = workbook["Issues"]
+
+            self.assertEqual(result["issue_count"], 1)
+            self.assertEqual(result["missing_field_count"], 1)
+            self.assertEqual(ws["I3"].value, "无法解析：FIFTY BOXES")
+            self.assertEqual(self._fill_rgb(ws["I3"]), "FFFFF2CC")
+            self.assertIn(
+                "字段缺失或定位困难",
+                [issues.cell(row=row, column=5).value for row in range(2, issues.max_row + 1)],
+            )
 
     def test_process_extracted_data_uses_filled_blank_separator_rows(self):
         draft_records = self.module.parse_draft_text(DIRECT_AND_ATTACHMENT_DRAFT_TEXT)
