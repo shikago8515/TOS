@@ -1,3 +1,13 @@
+## [1.0.0-beta.3.98](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.97...v1.0.0-beta.3.98) (2026-08-04)
+
+### Bug Fixes
+
+* archive missing automation artifacts in download center ([d04bb00](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d04bb0013b112de5659f264a67c00045ec3a1425))
+* **n8n-ticket-owner:** repair upgraded field policy scope ([8a5f2fd](http://172.16.48.208:3001/luenthai-ai/TOS/commit/8a5f2fd4b65b8e7ef2e4dd0fdb70e9f88d115b64))
+* 修复 Jane 同 PO 数字 Tall 分组 ([bc7f304](http://172.16.48.208:3001/luenthai-ai/TOS/commit/bc7f304dfb8c4e2e2549c886727cb2a81dd82946))
+* 合并 Jane 同 PO 数字 Tall 分组修复 ([71b1422](http://172.16.48.208:3001/luenthai-ai/TOS/commit/71b14222642aca342626f13dfafa9392f5444068))
+* 同步自动化运行文件直连边界 ([0aa6114](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0aa61148a51d368e4b00acb9fb0817c92595f05c))
+
 ## [1.0.0-beta.3.97](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.96...v1.0.0-beta.3.97) (2026-08-03)
 
 ### Bug Fixes
