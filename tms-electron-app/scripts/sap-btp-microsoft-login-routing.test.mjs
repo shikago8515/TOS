@@ -2,14 +2,23 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   fillCredentialFieldWithTransitionRecovery,
+  GENERIC_PASSWORD_SELECTORS,
   isGenericLoginFormRoute,
   LOGIN_FORM_ROUTES,
+  MICROSOFT_PASSWORD_SELECTORS,
   normalizeCredentialFillTimeoutMs,
   resolveLoginFormRoute,
 } from "../automation-apps/microsoft-login-n8n-demo/modules/sap-btp-login/login-form-routing.mjs";
 
 const MICROSOFT_PASSWORD_URL =
   "https://login.microsoftonline.com/tenant/saml2?SAMLRequest=example";
+
+test("password selectors exclude Microsoft's pre-rendered off-screen field", () => {
+  for (const selector of [...MICROSOFT_PASSWORD_SELECTORS, ...GENERIC_PASSWORD_SELECTORS]) {
+    assert.match(selector, /:not\(\[aria-hidden='true'\]\)/);
+    assert.match(selector, /:not\(\.moveOffScreen\)/);
+  }
+});
 
 test("Microsoft password state wins when the email form was just replaced", () => {
   const route = resolveLoginFormRoute({
@@ -71,14 +80,14 @@ test("stale email locator recovers when Microsoft has reached the password page"
     filled: false,
     transitioned: true,
     route: LOGIN_FORM_ROUTES.MICROSOFT_PASSWORD,
+    attempts: 1,
   });
 });
 
-test("credential fill preserves real errors when the page did not change", async () => {
-  const expectedError = new Error("field is disabled");
+test("credential fill fails closed when the page did not change", async () => {
   const locator = {
     async fill() {
-      throw expectedError;
+      throw new Error("field is disabled");
     },
   };
 
@@ -90,7 +99,71 @@ test("credential fill preserves real errors when the page did not change", async
       readCurrentRoute: async () => LOGIN_FORM_ROUTES.MICROSOFT_EMAIL,
       timeoutMs: 45000,
     }),
-    (error) => error === expectedError
+    (error) => error.code === "CREDENTIAL_FIELD_READBACK_FAILED"
+  );
+});
+
+test("credential fill re-acquires the field and verifies stable DOM readback", async () => {
+  const expectedValue = "account@example.test";
+  let currentValue = "";
+  let locatorGeneration = 0;
+  let sequentialTypingCount = 0;
+  const acquireLocator = async () => {
+    locatorGeneration += 1;
+    const generation = locatorGeneration;
+    return {
+      async click() {},
+      async fill(value) {
+        currentValue = value;
+        if (generation === 1) {
+          currentValue = "";
+        }
+      },
+      async pressSequentially(value) {
+        sequentialTypingCount += 1;
+        currentValue = value;
+      },
+      async inputValue() {
+        return currentValue;
+      },
+    };
+  };
+
+  const result = await fillCredentialFieldWithTransitionRecovery({
+    resolveLocator: acquireLocator,
+    value: expectedValue,
+    expectedRoute: LOGIN_FORM_ROUTES.MICROSOFT_EMAIL,
+    readCurrentRoute: async () => LOGIN_FORM_ROUTES.MICROSOFT_EMAIL,
+    timeoutMs: 45000,
+  });
+
+  assert.equal(result.filled, true);
+  assert.equal(result.readbackVerified, true);
+  assert.equal(result.attempts, 2);
+  assert.equal(sequentialTypingCount, 1);
+  assert.equal(currentValue, expectedValue);
+  assert.equal(JSON.stringify(result).includes(expectedValue), false);
+});
+
+test("credential fill never reports success when DOM readback stays empty", async () => {
+  const locator = {
+    async click() {},
+    async fill() {},
+    async pressSequentially() {},
+    async inputValue() {
+      return "";
+    },
+  };
+
+  await assert.rejects(
+    fillCredentialFieldWithTransitionRecovery({
+      resolveLocator: async () => locator,
+      value: "account@example.test",
+      expectedRoute: LOGIN_FORM_ROUTES.MICROSOFT_EMAIL,
+      readCurrentRoute: async () => LOGIN_FORM_ROUTES.MICROSOFT_EMAIL,
+      timeoutMs: 45000,
+    }),
+    (error) => error.code === "CREDENTIAL_FIELD_READBACK_FAILED"
   );
 });
 

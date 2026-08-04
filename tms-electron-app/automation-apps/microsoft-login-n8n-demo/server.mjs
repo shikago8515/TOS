@@ -1635,10 +1635,12 @@ async function fillMicrosoftLogin(page, username, password, options) {
     if (emailTarget) {
       const fillResult = await fillCredentialFieldWithTransitionRecovery({
         locator: resolveMatchLocator(emailTarget),
+        resolveLocator: () => resolveFirstVisibleLocator(page, microsoftEmailSelectors),
         value: username,
         expectedRoute: LOGIN_FORM_ROUTES.MICROSOFT_EMAIL,
         readCurrentRoute,
         timeoutMs: options.navigationTimeoutMs,
+        waitForStability: () => pageWait(page, 200),
       });
       if (fillResult.filled) {
         await clickFirstVisible(page, ["#idSIButton9", "input[type='submit']"]);
@@ -1654,7 +1656,7 @@ async function fillMicrosoftLogin(page, username, password, options) {
   await page.waitForLoadState("domcontentloaded").catch(() => {});
   await selectMicrosoftAccountIfPresent(page, username, options);
   await waitForAny(page, [
-    "input[name='passwd']",
+    ...microsoftPasswordSelectors,
     ...adidasPasswordSelectors,
     "#passwordError",
     "#usernameError",
@@ -1685,10 +1687,12 @@ async function fillMicrosoftLogin(page, username, password, options) {
     }
     const fillResult = await fillCredentialFieldWithTransitionRecovery({
       locator: resolveMatchLocator(passwordTarget),
+      resolveLocator: () => resolveFirstVisibleLocator(page, microsoftPasswordSelectors),
       value: password,
       expectedRoute: LOGIN_FORM_ROUTES.MICROSOFT_PASSWORD,
       readCurrentRoute,
       timeoutMs: options.navigationTimeoutMs,
+      waitForStability: () => pageWait(page, 200),
     });
     if (!fillResult.filled) {
       log("Microsoft login form changed before the password field could be filled; continuing.", {
@@ -1701,7 +1705,7 @@ async function fillMicrosoftLogin(page, username, password, options) {
     await page.waitForLoadState("domcontentloaded").catch(() => {});
     await pageWait(page, 400);
 
-    const stillOnPasswordPage = await isVisible(page, "input[name='passwd']");
+    const stillOnPasswordPage = await anyVisible(page, microsoftPasswordSelectors);
     const kmsiVisible = await isVisible(page, "#KmsiDescription");
     if (!stillOnPasswordPage || kmsiVisible) {
       break;
@@ -1875,10 +1879,15 @@ async function fillAdidasLoginIfPresent(page, username, password, options, selec
 
     const fillResult = await fillCredentialFieldWithTransitionRecovery({
       locator: resolveMatchLocator(target),
+      resolveLocator: () => resolveFirstVisibleLocator(
+        page,
+        passwordRoute ? passwordSelectors : emailSelectors
+      ),
       value: passwordRoute ? password : username,
       expectedRoute: currentRoute,
       readCurrentRoute,
       timeoutMs: options.navigationTimeoutMs,
+      waitForStability: () => pageWait(page, 200),
     });
     if (!fillResult.filled) {
       log("Login form changed while a credential field was being filled; continuing.", {
@@ -1904,7 +1913,7 @@ async function fillAdidasLoginIfPresent(page, username, password, options, selec
     await waitFor(async () => {
       return (
         await anyVisible(page, signedInSelectors) ||
-        await anyVisible(page, ["input[name='loginfmt']", "input[name='passwd']"]) ||
+        await anyVisible(page, ["input[name='loginfmt']", ...MICROSOFT_PASSWORD_SELECTORS]) ||
         !await anyVisible(page, [...emailSelectors, ...passwordSelectors])
       );
     }, Math.min(options.navigationTimeoutMs, 12000), 250).catch(() => {});
@@ -1917,7 +1926,7 @@ async function retryTransientAccountLookup(page) {
   await page.waitForLoadState("domcontentloaded").catch(() => {});
   await pageWait(page, 350);
 
-  if (await isVisible(page, "input[name='passwd']")) {
+  if (await anyVisible(page, MICROSOFT_PASSWORD_SELECTORS)) {
     return;
   }
 
@@ -10167,9 +10176,8 @@ async function capturePageState(page) {
       "input[name='login']",
     ]),
     passwordVisible: await anyVisible(page, [
-      "input[name='passwd']",
-      "input[type='password']",
-      "input[name='password']",
+      ...MICROSOFT_PASSWORD_SELECTORS,
+      ...GENERIC_PASSWORD_SELECTORS,
     ]),
     mfaVisible: (await isVisible(page, "input[name='otc']")) || (await isVisible(page, "#idTxtBx_SAOTCC_OTC")),
   };
@@ -10318,6 +10326,11 @@ async function firstVisibleTarget(page, selectors) {
 
 function resolveMatchLocator(match) {
   return match?.locator || match.target.locator(match.selector).first();
+}
+
+async function resolveFirstVisibleLocator(page, selectors) {
+  const match = await firstVisibleTarget(page, selectors);
+  return match ? resolveMatchLocator(match) : null;
 }
 
 async function firstUsableLocator(target, selector) {
