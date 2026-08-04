@@ -354,11 +354,15 @@ test("an explicit browser login uses a visible persistent browser and caches onl
         username: "account@example.com",
       },
     });
+    const refreshedAuthorization = await manager.getRequestAuthorization({
+      credentials: {},
+      forceBrowserRefresh: true,
+    });
 
     assert.equal(loginResult.ok, true);
     assert.equal(loginResult.authMethod, "visible-chrome-login");
     assert.equal(loginResult.browserVisible, false);
-    assert.equal(browserFactory.launchCount, 1);
+    assert.equal(browserFactory.launchCount, 2);
     assert.equal(browserFactory.launches[0].launchOptions.headless, false);
     assert.equal(browserFactory.launches[0].launchOptions.channel, "chrome");
     assert.equal(browserFactory.launches[0].runContext.browserMode, "local");
@@ -367,7 +371,10 @@ test("an explicit browser login uses a visible persistent browser and caches onl
     assert.match(browserFactory.launches[0].persistentProfileDir, /profile-chrome-[a-f0-9]{24}$/);
     assert.doesNotMatch(browserFactory.launches[0].persistentProfileDir, /account/i);
     assert.match(authorization.headers.Authorization, /^Bearer\s+\S+$/);
-    assert.equal(observedUrls.length, 1);
+    assert.match(refreshedAuthorization.headers.Authorization, /^Bearer\s+\S+$/);
+    assert.equal(browserFactory.sessions[1].filled["#username-input, input[name='username']"], "account@example.com");
+    assert.equal(browserFactory.sessions[1].filled["#password-input, input[name='password']"], "local-test-password");
+    assert.equal(observedUrls.length, 2);
 
     await assert.rejects(readFile(legacyAuthPath, "utf8"), { code: "ENOENT" });
     const metadata = await readFile(manager.metadataPath, "utf8");

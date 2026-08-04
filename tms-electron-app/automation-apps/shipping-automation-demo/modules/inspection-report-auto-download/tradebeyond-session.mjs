@@ -46,6 +46,10 @@ export function createTradeBeyondSessionManager(options = {}) {
     DEFAULT_TRADEBEYOND_SESSION_TTL_MS,
   );
   const authorizationCache = new Map();
+  // Passwords are retained only in this helper process so a long-running
+  // batch can renew TradeBeyond's short-lived Bearer token. They are never
+  // written to session metadata, checkpoints, MySQL, MinIO, logs or responses.
+  const credentialCache = new Map();
   let legacyCleanupPromise = null;
   let operationChain = Promise.resolve();
 
@@ -96,6 +100,9 @@ export function createTradeBeyondSessionManager(options = {}) {
         metadata: beforeMetadata,
         onInteractiveLogin: input.onInteractiveLogin,
       });
+      if (credentials.username && credentials.password) {
+        credentialCache.set(identity.profileId, credentials);
+      }
       const reused = hadUsableCache
         || (
           before.fresh
@@ -137,9 +144,12 @@ export function createTradeBeyondSessionManager(options = {}) {
 
   async function getRequestAuthorizationInternal(input) {
     await removeLegacyRequestAuth();
-    const credentials = normalizeCredentials(input.credentials);
+    let credentials = normalizeCredentials(input.credentials);
     const metadata = await readSessionMetadata(metadataPath);
     const identity = resolveSessionIdentity(credentials, metadata);
+    if ((!credentials.username || !credentials.password) && credentialCache.has(identity.profileId)) {
+      credentials = credentialCache.get(identity.profileId);
+    }
     const authorization = await ensureAuthorization({
       allowInteractiveFallback: input.allowInteractiveFallback !== false,
       credentials,

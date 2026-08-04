@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -12,10 +12,14 @@ import {
   isInspectionReportPreviewVersionError,
   isRecoverableInspectionReportBrowserInterruption,
   isRecoverableInspectionReportDetailError,
+  isTradeBeyondRunTerminated,
+  isTradeBeyondSessionExpiredError,
   isTradeBeyondWorkflowInterruption,
   parseTradeBeyondJsonText,
   prepareTradeBeyondInspectionReportsForPo,
+  reconcileInspectionReportPdfFiles,
   renderPreparedInspectionReportGroups,
+  resolveUnusedFilePath,
   resolveInspectionReportDownloadConcurrency,
   resolveInspectionReportPdfWorkerCount,
   runInspectionReportPdfWorkerPool,
@@ -61,12 +65,64 @@ assert.deepEqual(
 assert.deepEqual(buildInspectionReportVersionCandidates(2), [2]);
 assert.deepEqual(
   buildInspectionReportVersionCandidates(2, true),
-  [2, 1, 3, 4, 5, 6, 7, 8, 9, 10],
+  [2, 1],
+);
+assert.deepEqual(
+  buildInspectionReportVersionCandidates(5, true),
+  [5, 1, 2],
 );
 assert.equal(isInspectionReportPreviewVersionError({
   code: "TRADEBEYOND_PREVIEW_LOAD_ERROR",
 }), true);
+assert.equal(isInspectionReportPreviewVersionError({
+  code: "TRADEBEYOND_PREVIEW_FALLBACK_EXHAUSTED",
+}), true);
 assert.equal(isInspectionReportPreviewVersionError(new Error("transient network error")), false);
+const previewLoadError = new Error(
+  "Preview Report 页面未呈现报告内容；原始错误：TradeBeyond Preview Report 返回 Error loading inspection report。",
+);
+previewLoadError.code = "TRADEBEYOND_PREVIEW_LOAD_ERROR";
+assert.equal(
+  isTradeBeyondRunTerminated(previewLoadError, { isConnected: () => true }),
+  false,
+);
+assert.equal(
+  isTradeBeyondRunTerminated(previewLoadError, { isConnected: () => false }),
+  true,
+);
+assert.equal(
+  isTradeBeyondRunTerminated(new Error("browser has been closed"), {
+    isConnected: () => true,
+  }),
+  true,
+);
+const emptyPreviewShellError = new Error("TradeBeyond returned an empty Angular shell");
+emptyPreviewShellError.code = "TRADEBEYOND_PREVIEW_EMPTY_SHELL";
+assert.equal(
+  isTradeBeyondRunTerminated(emptyPreviewShellError, { isConnected: () => true }),
+  false,
+);
+assert.equal(isTradeBeyondWorkflowInterruption(emptyPreviewShellError), false);
+assert.equal(
+  isTradeBeyondRunTerminated(emptyPreviewShellError, { isConnected: () => false }),
+  true,
+);
+const previewTimeoutWithNegativeSessionDiagnostic = new Error(
+  'Preview Report 页面未呈现报告内容；安全诊断：{"sessionExpiredVisible":false,"loadErrorVisible":false}；原始错误：page.waitForFunction: Timeout 60000ms exceeded.',
+);
+assert.equal(isTradeBeyondSessionExpiredError(previewTimeoutWithNegativeSessionDiagnostic), false);
+assert.equal(
+  isTradeBeyondRunTerminated(previewTimeoutWithNegativeSessionDiagnostic, {
+    isConnected: () => true,
+  }),
+  false,
+);
+assert.equal(isTradeBeyondWorkflowInterruption(previewTimeoutWithNegativeSessionDiagnostic), false);
+assert.equal(isTradeBeyondSessionExpiredError(new Error("Session Expired")), true);
+assert.equal(
+  isTradeBeyondSessionExpiredError(new Error('{"sessionExpiredVisible":true}')),
+  true,
+);
 assert.deepEqual(buildInspectionReportPdfOptions("result.pdf"), {
   path: "result.pdf",
   format: "A4",
@@ -215,22 +271,95 @@ await renderPreparedInspectionReportGroups({
 assert.equal(browserRecoveryAttempts, 1);
 assert.equal(browserRecoveryRun.progress.browserRestartCount, 1);
 let boundedBrowserRecoveryAttempts = 0;
-await assert.rejects(
-  renderPreparedInspectionReportGroups({
-    activeRun: { progress: {} },
+const noProgressRecoveryGroup = { ok: true, pendingReports: [{ reportNo: "QCR-2" }] };
+const noProgressRecoveryRun = { progress: {} };
+await renderPreparedInspectionReportGroups({
+  activeRun: noProgressRecoveryRun,
+  config: {
+    inspectionReportBrowserRestartAttempts: 1,
+    inspectionReportBrowserRestartDelayMs: 0,
+  },
+  createBrowserSession: async () => {
+    boundedBrowserRecoveryAttempts += 1;
+    if (boundedBrowserRecoveryAttempts >= 4) noProgressRecoveryGroup.pendingReports = [];
+    throw new Error("browser has been closed");
+  },
+  groupResults: [noProgressRecoveryGroup],
+});
+assert.equal(boundedBrowserRecoveryAttempts, 4);
+assert.equal(noProgressRecoveryRun.progress.browserRestartCount, 4);
+assert.equal(noProgressRecoveryRun.progress.browserRestartThresholdExceeded, true);
+const sessionRefreshGroup = { ok: true, pendingReports: [{ reportNo: "QCR-SESSION" }] };
+let sessionRefreshBrowserAttempts = 0;
+let sessionRefreshCalls = 0;
+const sessionRefreshOptions = {
+  activeRun: { progress: {} },
+  authorization: { headers: { Authorization: "Bearer expired" } },
+  config: {
+    inspectionReportBrowserRestartAttempts: 1,
+    inspectionReportBrowserRestartDelayMs: 0,
+  },
+  createBrowserSession: async () => {
+    sessionRefreshBrowserAttempts += 1;
+    if (sessionRefreshBrowserAttempts === 1) {
+      const error = new Error("Session Expired");
+      error.code = "TRADEBEYOND_SESSION_EXPIRED";
+      throw error;
+    }
+    sessionRefreshGroup.pendingReports = [];
+    throw new Error("browser has been closed");
+  },
+  groupResults: [sessionRefreshGroup],
+  sessionManager: {
+    async getRequestAuthorization(input) {
+      sessionRefreshCalls += 1;
+      assert.equal(input.forceBrowserRefresh, true);
+      return { headers: { Authorization: "Bearer refreshed" } };
+    },
+  },
+};
+await renderPreparedInspectionReportGroups(sessionRefreshOptions);
+assert.equal(sessionRefreshCalls, 1);
+assert.equal(sessionRefreshOptions.authorization.headers.Authorization, "Bearer refreshed");
+assert.equal(sessionRefreshOptions.activeRun.progress.sessionRefreshCount, 1);
+const progressingRecoveryRoot = await mkdtemp(path.join(os.tmpdir(), "tos-tradebeyond-progress-recovery-"));
+try {
+  const progressingRecoveryGroup = {
+    fileResults: [],
+    ok: true,
+    pendingReports: [{ reportNo: "QCR-PROGRESS" }],
+  };
+  const progressingRecoveryRun = { progress: {} };
+  let progressingRecoveryAttempts = 0;
+  await renderPreparedInspectionReportGroups({
+    activeRun: progressingRecoveryRun,
     config: {
       inspectionReportBrowserRestartAttempts: 1,
       inspectionReportBrowserRestartDelayMs: 0,
     },
     createBrowserSession: async () => {
-      boundedBrowserRecoveryAttempts += 1;
+      progressingRecoveryAttempts += 1;
+      const filePath = path.join(progressingRecoveryRoot, `progress-${progressingRecoveryAttempts}.pdf`);
+      await writeFile(filePath, Buffer.concat([
+        Buffer.from("%PDF-1.7\n", "ascii"),
+        Buffer.alloc(2048, 32),
+      ]));
+      progressingRecoveryGroup.fileResults.push({
+        filePath,
+        reportNo: `QCR-PROGRESS-${progressingRecoveryAttempts}`,
+        version: 2,
+      });
+      if (progressingRecoveryAttempts >= 4) progressingRecoveryGroup.pendingReports = [];
       throw new Error("browser has been closed");
     },
-    groupResults: [{ ok: true, pendingReports: [{ reportNo: "QCR-2" }] }],
-  }),
-  (error) => error?.browserRestartCount === 1,
-);
-assert.equal(boundedBrowserRecoveryAttempts, 2);
+    groupResults: [progressingRecoveryGroup],
+  });
+  assert.equal(progressingRecoveryAttempts, 4);
+  assert.equal(progressingRecoveryRun.progress.browserRestartCount, 4);
+  assert.equal(progressingRecoveryRun.progress.consecutiveBrowserRestartCount, 0);
+} finally {
+  await rm(progressingRecoveryRoot, { recursive: true, force: true });
+}
 const stressItems = Array.from({ length: 500 }, (_, index) => index);
 const stressAttempts = new Map();
 let activeStressWorkers = 0;
@@ -483,6 +612,42 @@ try {
   await rm(tempRoot, { recursive: true, force: true });
 }
 
+const fileIntegrityRoot = await mkdtemp(path.join(os.tmpdir(), "tos-tradebeyond-files-"));
+try {
+  const reservedFilePaths = new Set();
+  const reservedPaths = await Promise.all(Array.from({ length: 6 }, () => (
+    resolveUnusedFilePath(fileIntegrityRoot, "0902769037.pdf", reservedFilePaths)
+  )));
+  assert.equal(new Set(reservedPaths).size, 6);
+
+  await writeFile(reservedPaths[0], Buffer.concat([
+    Buffer.from("%PDF-1.7\n", "ascii"),
+    Buffer.alloc(2048, 32),
+  ]));
+  const groupResults = [{
+    no: "0902769037",
+    poNumber: "0902769037",
+    ok: true,
+    fileResults: [
+      { filePath: reservedPaths[0], reportNo: "QCR-VALID", version: 2 },
+      { filePath: reservedPaths[1], reportNo: "QCR-MISSING", version: 3 },
+    ],
+  }];
+  const reconciliation = await reconcileInspectionReportPdfFiles(groupResults);
+  assert.equal(reconciliation.missingCount, 1);
+  assert.equal(groupResults[0].fileResults.length, 1);
+  assert.deepEqual(groupResults[0].pendingReports, [{
+    detailPreflightRecovered: true,
+    prewarmDetailPage: true,
+    reportNo: "QCR-MISSING",
+    version: 3,
+  }]);
+  assert.equal(groupResults[0].retryPending, true);
+  assert.equal(groupResults[0].renderExhausted, false);
+} finally {
+  await rm(fileIntegrityRoot, { recursive: true, force: true });
+}
+
 const workbook = validateInspectionReportWorkbookPayload({
   fileBase64: Buffer.from("fake workbook").toString("base64"),
   fileName: "po-list.xlsx",
@@ -575,7 +740,7 @@ assert.match(
 assert.match(workflowSource, /Report Date/);
 assert.doesNotMatch(workflowSource, /forceBrowserFallback|openHiddenBrowserRequestFallback/);
 assert.match(workflowSource, /forceBrowserRefresh:\s*false/);
-assert.doesNotMatch(workflowSource, /forceBrowserRefresh:\s*true/);
+assert.match(workflowSource, /forceBrowserRefresh:\s*true/);
 assert.doesNotMatch(workflowSource, /\.screenshot\s*\(/);
 assert.match(workflowSource, /installTradeBeyondBearerRoute/);
 assert.doesNotMatch(workflowSource, /const pageCount = 1/);

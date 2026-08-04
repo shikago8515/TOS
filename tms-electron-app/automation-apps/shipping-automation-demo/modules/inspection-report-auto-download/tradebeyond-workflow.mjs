@@ -1,4 +1,4 @@
-import { access, mkdir, readFile, stat, unlink } from "node:fs/promises";
+import { access, mkdir, open, readFile, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 
 import { attachActiveRunBrowserSession } from "../../shared/active-run-browser-session.mjs";
@@ -21,6 +21,7 @@ const MIN_DOWNLOAD_CONCURRENCY = 1;
 const MAX_DOWNLOAD_CONCURRENCY = 6;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
 const DEFAULT_PREVIEW_TIMEOUT_MS = 60000;
+const DEFAULT_FALLBACK_PREVIEW_TIMEOUT_MS = 30000;
 const DEFAULT_PREVIEW_RENDER_ATTEMPTS = 2;
 const DEFAULT_FAILED_QUEUE_RETRY_DELAY_MS = 750;
 const DEFAULT_FAILED_QUEUE_MAX_ATTEMPTS = 3;
@@ -28,7 +29,7 @@ const DEFAULT_BROWSER_RESTART_ATTEMPTS = 3;
 const DEFAULT_BROWSER_RESTART_DELAY_MS = 1000;
 const DEFAULT_BROWSER_SESSION_REPORT_LIMIT = 24;
 const DEFAULT_WORKER_RECYCLE_REPORT_LIMIT = 8;
-const MAX_PREVIEW_VERSION_FALLBACK = 10;
+const KNOWN_PREVIEW_VERSION_FALLBACKS = [1, 2];
 const MIN_PDF_BYTES = 1024;
 const MAX_LIST_PAGES = 500;
 
@@ -62,7 +63,7 @@ export function buildInspectionReportVersionCandidates(version, allowFallback = 
   if (!allowFallback) return [primaryVersion];
   return Array.from(new Set([
     primaryVersion,
-    ...Array.from({ length: MAX_PREVIEW_VERSION_FALLBACK }, (_, index) => index + 1),
+    ...KNOWN_PREVIEW_VERSION_FALLBACKS,
   ]));
 }
 
@@ -200,10 +201,13 @@ export function takeInspectionReportRenderSessionBatch(groups, maxReportCount) {
 export function isRecoverableInspectionReportBrowserInterruption(error, options = {}) {
   if (options.activeRun?.cancelRequested) return false;
   const message = error instanceof Error ? error.message : String(error || "");
-  if (/Session Expired|session\s*(?:has\s*)?expired|会话.*(?:过期|失效)/i.test(message)) {
+  if (isTradeBeyondSessionExpiredError(error)) {
     return false;
   }
   return Boolean(
+    error?.code === "TRADEBEYOND_PREVIEW_EMPTY_SHELL"
+    || isRecoverableTradeBeyondBrowserNetworkError(error)
+    ||
     error?.recoverableBrowserDisconnect
     || options.browser?.isConnected?.() === false
     || /page.*closed|browser.*closed|context.*closed|Target page.*closed|frame.*detached|net::ERR_ABORTED|ECONNRESET|socket hang up|connection.*(?:closed|reset)/i.test(message)
@@ -809,7 +813,12 @@ export async function renderPreparedInspectionReportGroups(options) {
     ) || 0,
   );
   let browserRestartCount = 0;
+  let consecutiveBrowserRestartCount = 0;
   let browserSessionCount = 0;
+  let sessionRefreshCount = 0;
+  const reservedFilePaths = new Set(
+    collectDownloadedFilePaths(options.groupResults).map(normalizeReservedFilePath),
+  );
 
   while (true) {
     if (options.activeRun?.cancelRequested) {
@@ -820,6 +829,22 @@ export async function renderPreparedInspectionReportGroups(options) {
       cancelError.currentReportNumber = options.activeRun.progress?.currentReportNumber || "";
       throw markTradeBeyondWorkflowInterrupted(cancelError, "headless-preview-render");
     }
+    const reconciliation = await reconcileInspectionReportPdfFiles(options.groupResults);
+    if (reconciliation.missingCount > 0) {
+      setRunProgress(options.activeRun, {
+        phase: "校验已保存 PDF",
+        message: `检测到 ${reconciliation.missingCount} 份已记录 PDF 未完整落盘，已自动重新加入下载队列。`,
+        downloadedFilePaths: collectDownloadedFilePaths(options.groupResults),
+        missingPdfCount: reconciliation.missingCount,
+      });
+      options.log?.("Requeued inspection reports whose saved PDF disappeared or was invalid.", {
+        affectedGroupCount: reconciliation.affectedGroups.length,
+        missingCount: reconciliation.missingCount,
+      });
+      for (const groupResult of reconciliation.affectedGroups) {
+        await options.onGroupFinished?.(groupResult);
+      }
+    }
     const pendingGroups = options.groupResults.filter(
       (groupResult) => groupResult.pendingReports?.length && !groupResult.renderExhausted,
     );
@@ -829,6 +854,7 @@ export async function renderPreparedInspectionReportGroups(options) {
       sessionReportLimit,
     );
     browserSessionCount += 1;
+    const completedFileCountBeforeSession = collectDownloadedFilePaths(options.groupResults).length;
 
     try {
       await renderPreparedInspectionReportGroupsInOneBrowserSession({
@@ -837,22 +863,88 @@ export async function renderPreparedInspectionReportGroups(options) {
         browserRestartCount,
         browserSessionCount,
         groupResults: sessionGroups,
+        reservedFilePaths,
       });
+      consecutiveBrowserRestartCount = 0;
     } catch (error) {
-      const recoverable = isRecoverableInspectionReportBrowserInterruption(error, {
+      const sessionExpired = isTradeBeyondSessionExpiredError(error);
+      let recoverable = isRecoverableInspectionReportBrowserInterruption(error, {
         activeRun: options.activeRun,
       });
+      let sessionRefreshError = null;
+      if (sessionExpired && typeof options.sessionManager?.getRequestAuthorization === "function") {
+        sessionRefreshCount += 1;
+        setRunProgress(options.activeRun, {
+          phase: "刷新 TradeBeyond 会话",
+          message: `官网短期授权已过期，正在第 ${sessionRefreshCount} 次静默刷新并继续未完成 PDF。`,
+          sessionRefreshCount,
+        });
+        try {
+          options.authorization = await options.sessionManager.getRequestAuthorization({
+            allowInteractiveFallback: true,
+            credentials: options.credentials,
+            forceBrowserRefresh: true,
+            interactive: false,
+            onInteractiveLogin: () => {
+              setRunProgress(options.activeRun, {
+                phase: "刷新 TradeBeyond 会话",
+                message: "静默刷新需要官网验证，登录窗口会自动完成或等待 MFA，成功后继续当前批次。",
+                sessionRefreshCount,
+              });
+            },
+          });
+          recoverable = true;
+          options.log?.("Refreshed the TradeBeyond authorization during a long PDF batch.", {
+            browserSessionCount,
+            sessionRefreshCount,
+          });
+        } catch (refreshError) {
+          sessionRefreshError = refreshError;
+          // Do not terminate a long batch because a token refresh hit a
+          // temporary network/authentication error. Back off and retry the
+          // same pending queue on the next browser session.
+          recoverable = true;
+          options.log?.("TradeBeyond authorization refresh did not complete; the batch will retry.", {
+            browserSessionCount,
+            error: safeErrorMessage(refreshError),
+            sessionRefreshCount,
+          });
+        }
+      }
+      const completedFileCountAfterSession = collectDownloadedFilePaths(options.groupResults).length;
+      const madeFileProgress = completedFileCountAfterSession > completedFileCountBeforeSession;
       error.browserRestartCount = browserRestartCount;
       error.browserSessionCount = browserSessionCount;
       error.recoverableBrowserDisconnect = recoverable;
-      if (!recoverable || browserRestartCount >= maxBrowserRestarts) throw error;
+      if (!recoverable) throw error;
+
+      // A long batch can hit several short network disconnects while still
+      // saving PDFs between them. Recoverable disconnects never terminate the
+      // whole batch; repeated no-progress restarts only increase the backoff.
+      consecutiveBrowserRestartCount = madeFileProgress
+        ? 0
+        : consecutiveBrowserRestartCount + 1;
 
       browserRestartCount += 1;
+      const restartBackoffLevel = Math.max(
+        1,
+        consecutiveBrowserRestartCount - maxBrowserRestarts + 1,
+      );
+      const effectiveBrowserRestartDelayMs = Math.min(
+        30_000,
+        browserRestartDelayMs * restartBackoffLevel,
+      );
       setRunProgress(options.activeRun, {
         phase: "恢复隐藏浏览器",
-        message: `隐藏 Chromium 意外断开，正在自动重建会话（${browserRestartCount}/${maxBrowserRestarts}）。`,
+        message: `隐藏 Chromium 意外断开，正在第 ${browserRestartCount} 次自动重建会话；任务会保留已完成 PDF 并持续运行。`,
         browserRestartCount,
+        browserRestartBackoffMs: effectiveBrowserRestartDelayMs,
+        browserRestartThresholdExceeded: consecutiveBrowserRestartCount > maxBrowserRestarts,
+        consecutiveBrowserRestartCount,
         browserSessionCount,
+        madeFileProgress,
+        sessionRefreshCount,
+        sessionRefreshError: sessionRefreshError ? safeErrorMessage(sessionRefreshError) : "",
         browserVisible: false,
         headlessBrowserUsed: true,
       });
@@ -861,10 +953,11 @@ export async function renderPreparedInspectionReportGroups(options) {
         browserSessionCount,
         error: safeErrorMessage(error),
         maxBrowserRestarts,
+        madeFileProgress,
         pendingGroupCount: pendingGroups.length,
       });
-      if (browserRestartDelayMs > 0) {
-        await new Promise((resolve) => setTimeout(resolve, browserRestartDelayMs));
+      if (effectiveBrowserRestartDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, effectiveBrowserRestartDelayMs));
       }
     }
   }
@@ -988,13 +1081,20 @@ async function renderPreparedInspectionReportGroupsInOneBrowserSession(options) 
           ? [...groupResult.fileResults]
           : [];
         const pendingReports = [...groupResult.pendingReports];
+        const permanentFailedReportResults = Array.isArray(groupResult.permanentFailedReportResults)
+          ? [...groupResult.permanentFailedReportResults]
+          : [];
         const failedReportResults = [];
         const retryReports = [];
         try {
           for (let reportIndex = 0; reportIndex < pendingReports.length; reportIndex += 1) {
             const report = pendingReports[reportIndex];
             const fileName = buildInspectionReportPdfFileName(poNumber, reportIndex);
-            const filePath = await resolveUnusedFilePath(options.downloadDirectory, fileName);
+            const filePath = await resolveUnusedFilePath(
+              options.downloadDirectory,
+              fileName,
+              options.reservedFilePaths,
+            );
             try {
               const renderedVersion = await renderTradeBeyondInspectionReportPdfWithRetry({
                 activeRun: options.activeRun,
@@ -1007,6 +1107,7 @@ async function renderPreparedInspectionReportGroupsInOneBrowserSession(options) 
                 filePath,
                 log: options.log,
                 poNumber,
+                prewarmDetailPage: Boolean(report.prewarmDetailPage),
                 reportNo: report.reportNo,
                 storageState,
                 version: report.version || 2,
@@ -1044,6 +1145,7 @@ async function renderPreparedInspectionReportGroupsInOneBrowserSession(options) 
               }
             } catch (error) {
               if (isTradeBeyondRunTerminated(error, browserSession.browser)) {
+                report.prewarmDetailPage = true;
                 const completedReportNumbers = new Set(
                   fileResults.map((item) => String(item.reportNo || "").trim()),
                 );
@@ -1082,12 +1184,19 @@ async function renderPreparedInspectionReportGroupsInOneBrowserSession(options) 
                 await options.onGroupFinished?.(groupResult);
                 throw interruptedError;
               }
-              failedReportResults.push({
+              const permanentPreviewFailure = isInspectionReportPreviewVersionError(error);
+              const failedReportResult = {
                 error: safeErrorMessage(error),
+                permanent: permanentPreviewFailure,
                 reportNo: report.reportNo,
                 version: report.version || 2,
-              });
-              retryReports.push(report);
+              };
+              failedReportResults.push(failedReportResult);
+              if (permanentPreviewFailure) {
+                permanentFailedReportResults.push(failedReportResult);
+              } else {
+                retryReports.push(report);
+              }
             }
           }
 
@@ -1095,13 +1204,19 @@ async function renderPreparedInspectionReportGroupsInOneBrowserSession(options) 
           groupResult.fileName = fileResults[0]?.fileName || "";
           groupResult.filePath = fileResults[0]?.filePath || "";
           groupResult.downloadSource = fileResults[0]?.downloadSource || "";
-          groupResult.failedReportResults = failedReportResults;
-          groupResult.ok = failedReportResults.length === 0;
+          groupResult.permanentFailedReportResults = permanentFailedReportResults;
+          groupResult.failedReportResults = [
+            ...permanentFailedReportResults,
+            ...failedReportResults.filter((item) => !item.permanent),
+          ];
+          groupResult.ok = groupResult.failedReportResults.length === 0;
           if (groupResult.ok) {
             groupResult.error = "";
             groupResult.retryPending = false;
+            groupResult.renderExhausted = false;
             groupResult.retryQueueAttempts = Number(queueState.retryAttempt || 0);
             delete groupResult.pendingReports;
+            delete groupResult.permanentFailedReportResults;
             groupResult.attempts = [
               ...(groupResult.attempts || []),
               {
@@ -1114,11 +1229,17 @@ async function renderPreparedInspectionReportGroupsInOneBrowserSession(options) 
             ];
             renderedCount += 1;
           } else {
-            const failedReportNumbers = failedReportResults.map((item) => item.reportNo).join("、");
-            groupResult.error = `后台打印部分 Preview Report 失败，已加入待重试队列：${failedReportNumbers}`;
+            const failedReportNumbers = groupResult.failedReportResults
+              .map((item) => item.reportNo)
+              .join("、");
             groupResult.pendingReports = retryReports;
-            groupResult.retryPending = true;
+            groupResult.retryPending = retryReports.length > 0;
+            groupResult.renderExhausted = retryReports.length === 0;
             groupResult.retryQueueAttempts = Number(queueState.retryAttempt || 0) + 1;
+            groupResult.error = groupResult.retryPending
+              ? `后台打印部分 Preview Report 失败，已加入待重试队列：${failedReportNumbers}`
+              : `以下 Preview Report 已完成页面重试和版本回退，但 TradeBeyond 仍返回加载错误，已跳过并继续其他 PO：${failedReportNumbers}`;
+            if (groupResult.renderExhausted) failedCount += 1;
             groupResult.attempts = [
               ...(groupResult.attempts || []),
               {
@@ -1141,7 +1262,9 @@ async function renderPreparedInspectionReportGroupsInOneBrowserSession(options) 
           phase: "后台生成原页 PDF",
           message: groupResult.ok
             ? `PO ${poNumber} 已在后台生成 ${fileResults.length} 份 PDF。`
-            : `PO ${poNumber} 本轮生成失败，已排到首轮任务之后继续重试：${groupResult.error}`,
+            : groupResult.retryPending
+              ? `PO ${poNumber} 本轮生成失败，已排到首轮任务之后继续重试：${groupResult.error}`
+              : `PO ${poNumber} 的不可打印报告已隔离，正在继续处理其他 PO：${groupResult.error}`,
           activeCount: currentPoNumbers.size,
           browserVisible: false,
           currentInspectionReportNumbers: collectCurrentReportNumbers(),
@@ -1152,7 +1275,7 @@ async function renderPreparedInspectionReportGroupsInOneBrowserSession(options) 
           failedCount,
           headlessBrowserUsed: true,
           renderedCount,
-          retryQueueCount: groupResult.ok ? 0 : 1,
+          retryQueueCount: groupResult.retryPending ? 1 : 0,
         });
       if (
         groupResult.ok
@@ -1213,10 +1336,12 @@ async function createInspectionReportRenderWorker(options) {
       authorization: options.authorization,
       baseUrl: options.baseUrl,
     });
+    const page = await context.newPage();
+    attachSafePreviewRuntimeDiagnostics(page);
     return {
       available: true,
       context,
-      page: await context.newPage(),
+      page,
       processedReportCount: 0,
       workerIndex: options.workerIndex,
     };
@@ -1228,22 +1353,46 @@ async function createInspectionReportRenderWorker(options) {
 
 async function renderTradeBeyondInspectionReportPdfWithRetry(options) {
   let lastError = null;
+  let primaryVersionRejected = false;
   const versionCandidates = buildInspectionReportVersionCandidates(
     options.version,
     options.detailPreflightRecovered,
   );
   for (let versionIndex = 0; versionIndex < versionCandidates.length; versionIndex += 1) {
     const version = versionCandidates[versionIndex];
-    for (let attempt = 1; attempt <= DEFAULT_PREVIEW_RENDER_ATTEMPTS; attempt += 1) {
+    const fallbackVersion = versionIndex > 0;
+    const versionAttemptLimit = fallbackVersion ? 1 : DEFAULT_PREVIEW_RENDER_ATTEMPTS;
+    const renderConfig = fallbackVersion
+      ? {
+        ...options.config,
+        inspectionReportPreviewTimeoutMs: Math.min(
+          previewTimeout(options.config),
+          DEFAULT_FALLBACK_PREVIEW_TIMEOUT_MS,
+        ),
+      }
+      : options.config;
+    for (let attempt = 1; attempt <= versionAttemptLimit; attempt += 1) {
       try {
+        // TradeBeyond does not expose the final PDF as a request endpoint.
+        // Always reproduce the official last step in hidden Chromium: open
+        // the detail page, click Preview Report, then print that rendered page.
+        const useVisiblePageClickFallback = true;
+        if (useVisiblePageClickFallback) {
+          setRunProgress(options.activeRun, {
+            message: `报告 ${options.reportNo} 正在后台按原页面点击 Preview Report。`,
+          });
+        }
         await renderTradeBeyondInspectionReportPdf({
           baseUrl: options.baseUrl,
-          config: options.config,
+          config: renderConfig,
+          detailPreflightRecovered: options.detailPreflightRecovered,
           filePath: options.filePath,
           page: options.worker.page,
           poNumber: options.poNumber,
           reportNo: options.reportNo,
+          useVisiblePageClickFallback,
           version,
+          worker: options.worker,
         });
         if (version !== Math.max(1, Math.floor(Number(options.version) || 2))) {
           options.log?.("Recovered TradeBeyond Preview Report with an alternate version.", {
@@ -1260,16 +1409,24 @@ async function renderTradeBeyondInspectionReportPdfWithRetry(options) {
         if (isTradeBeyondRunTerminated(error, options.browser)) throw error;
 
         const previewVersionRejected = isInspectionReportPreviewVersionError(error);
+        if (versionIndex === 0 && previewVersionRejected) primaryVersionRejected = true;
         const hasNextVersion = versionIndex + 1 < versionCandidates.length;
-        const hasNextAttempt = attempt < DEFAULT_PREVIEW_RENDER_ATTEMPTS;
+        const hasNextAttempt = attempt < versionAttemptLimit;
         if (previewVersionRejected && hasNextVersion) break;
-        if (!hasNextAttempt) throw error;
+        if (!hasNextAttempt) {
+          if (primaryVersionRejected && versionCandidates.length > 1) {
+            error.code = "TRADEBEYOND_PREVIEW_FALLBACK_EXHAUSTED";
+          }
+          throw error;
+        }
 
         setRunProgress(options.activeRun, {
+          lastPreviewError: safeErrorMessage(error).slice(0, 2000),
           message: `PDF worker ${options.worker.workerIndex + 1} 正在重试报告 ${options.reportNo}。`,
         });
         options.log?.("Retrying one isolated TradeBeyond Preview Report worker.", {
           attempt,
+          error: safeErrorMessage(error),
           reportNo: options.reportNo,
           version,
           worker: options.worker.workerIndex + 1,
@@ -1310,16 +1467,29 @@ async function replaceInspectionReportRenderWorker(options) {
 
 export function isInspectionReportPreviewVersionError(error) {
   return error?.code === "TRADEBEYOND_PREVIEW_LOAD_ERROR"
+    || error?.code === "TRADEBEYOND_PREVIEW_FALLBACK_EXHAUSTED"
     || /Error loading inspection report/i.test(String(error?.message || ""));
 }
 
-function isTradeBeyondRunTerminated(error, browser) {
+export function isTradeBeyondRunTerminated(error, browser) {
+  // A Preview Report can return its own load-error page even while Chromium,
+  // the authenticated session and every other PDF worker remain healthy. That
+  // is an item-level failure: let the report retry queue handle it and keep the
+  // rest of the batch running. A real browser disconnect still takes priority
+  // and is recovered by the outer browser-session loop.
+  if (browser?.isConnected?.() === false) return true;
+  if (isInspectionReportPreviewVersionError(error)) return false;
+  // TradeBeyond occasionally returns an empty Angular shell for one detail or
+  // Preview route while Chromium and the other isolated workers remain alive.
+  // Treat that as an item/worker retry, otherwise one bad child page tears down
+  // all six workers and makes a long batch look like it was interrupted.
+  if (error?.code === "TRADEBEYOND_PREVIEW_EMPTY_SHELL") return false;
+  if (isRecoverableTradeBeyondBrowserNetworkError(error)) return true;
   if (error?.recoverableBrowserDisconnect) return true;
   if (error?.checkpointStatus === "interrupted") return true;
-  if (browser?.isConnected?.() === false) return true;
   const message = error instanceof Error ? error.message : String(error || "");
-  return /Session Expired|session\s*(?:has\s*)?expired|会话.*(?:过期|失效)|browser.*closed|executor.*(?:disconnect|stop)|aborted/i
-    .test(message);
+  return isTradeBeyondSessionExpiredError(error)
+    || /browser.*closed|executor.*(?:disconnect|stop)|aborted/i.test(message);
 }
 
 function resolvePositiveIntegerConfig(value, fallback) {
@@ -1331,8 +1501,30 @@ function resolvePositiveIntegerConfig(value, fallback) {
 export function isTradeBeyondWorkflowInterruption(error, page = null) {
   if (error?.checkpointStatus === "interrupted") return true;
   if (page?.isClosed?.()) return true;
+  // An empty SPA shell is isolated to the current page. The caller can open
+  // the official preview route directly or recycle only that worker.
+  if (error?.code === "TRADEBEYOND_PREVIEW_EMPTY_SHELL") return false;
+  if (isRecoverableTradeBeyondBrowserNetworkError(error)) return true;
   const message = error instanceof Error ? error.message : String(error || "");
-  return /Session Expired|session\s*(?:has\s*)?expired|会话.*(?:过期|失效)|page.*closed|browser.*closed|context.*closed|Target page.*closed|Target page, context or browser has been closed|frame.*detached|net::ERR_ABORTED|ECONNRESET|socket hang up|connection.*(?:closed|reset)|executor.*(?:disconnect|stop)|aborted/i
+  return isTradeBeyondSessionExpiredError(error)
+    || /page.*closed|browser.*closed|context.*closed|Target page.*closed|Target page, context or browser has been closed|frame.*detached|net::ERR_ABORTED|ECONNRESET|socket hang up|connection.*(?:closed|reset)|executor.*(?:disconnect|stop)|aborted/i
+      .test(message);
+}
+
+export function isTradeBeyondSessionExpiredError(error) {
+  if (error?.code === "TRADEBEYOND_SESSION_EXPIRED") return true;
+  const message = error instanceof Error ? error.message : String(error || "");
+  // Diagnostics contain `sessionExpiredVisible:false`. Requiring whitespace
+  // prevents that JSON key from being mistaken for a real expired session.
+  return /\bSession Expired\b/i.test(message)
+    || /\bsession(?:\s+has)?\s+expired\b/i.test(message)
+    || /["']?sessionExpiredVisible["']?\s*:\s*true/i.test(message)
+    || /会话.*(?:过期|失效)/i.test(message);
+}
+
+export function isRecoverableTradeBeyondBrowserNetworkError(error) {
+  const message = error instanceof Error ? error.message : String(error || "");
+  return /ERR_NETWORK_(?:IO_SUSPENDED|CHANGED)|ERR_CONNECTION_(?:CLOSED|RESET)|ERR_INTERNET_DISCONNECTED|ERR_TIMED_OUT|net::ERR_FAILED/i
     .test(message);
 }
 
@@ -1376,12 +1568,45 @@ async function renderTradeBeyondInspectionReportPdf(options) {
   // footer (including the official Print action) in that mode, so restore the
   // normal screen media before loading the next report.
   await options.page.emulateMedia({ media: "screen" });
-  const navigationResponse = await options.page.goto(previewUrl, {
-    waitUntil: "domcontentloaded",
-    timeout: navigationTimeout(options.config),
-  });
+  resetSafePreviewRuntimeDiagnostics(options.page);
+  let navigationResponse = null;
+  if (options.useVisiblePageClickFallback) {
+    try {
+      const clickResult = await openTradeBeyondPreviewThroughDetailClick(options);
+      options.page = clickResult.page;
+      options.worker.page = clickResult.page;
+      navigationResponse = clickResult.navigationResponse;
+    } catch (clickError) {
+      if (
+        isTradeBeyondSessionExpiredError(clickError)
+        || isTradeBeyondWorkflowInterruption(clickError, options.page)
+      ) {
+        throw clickError;
+      }
+      // Some legacy reports are returned by the list request while their
+      // detail route responds with 404 or omits the Preview Report control.
+      // The button ultimately navigates to this official preview URL, so use
+      // that same URL in the hidden worker instead of failing the whole PO.
+      options.log?.("Preview Report control was unavailable; opening the official preview route directly.", {
+        error: safeErrorMessage(clickError),
+        reportNo: options.reportNo,
+        version: options.version,
+      });
+      navigationResponse = await options.page.goto(previewUrl, {
+        waitUntil: "domcontentloaded",
+        timeout: navigationTimeout(options.config),
+      });
+    }
+  } else {
+    navigationResponse = await options.page.goto(previewUrl, {
+      waitUntil: "domcontentloaded",
+      timeout: navigationTimeout(options.config),
+    });
+  }
   if (/\/cas\/login(?:[/?#]|$)/i.test(options.page.url())) {
-    throw new Error("隐藏 Chromium 的 TradeBeyond 会话已失效。");
+    const error = new Error("隐藏 Chromium 的 TradeBeyond 会话已失效。");
+    error.code = "TRADEBEYOND_SESSION_EXPIRED";
+    throw error;
   }
   try {
     await options.page.waitForFunction(
@@ -1405,7 +1630,9 @@ async function renderTradeBeyondInspectionReportPdf(options) {
         : "unknown";
     });
     if (previewState === "session-expired") {
-      throw new Error("TradeBeyond Preview Report 会话已过期。");
+      const error = new Error("TradeBeyond Preview Report 会话已过期。");
+      error.code = "TRADEBEYOND_SESSION_EXPIRED";
+      throw error;
     }
     if (previewState === "load-error") {
       const error = new Error("TradeBeyond Preview Report 返回 Error loading inspection report。");
@@ -1432,7 +1659,12 @@ async function renderTradeBeyondInspectionReportPdf(options) {
       `Preview Report 页面未呈现报告内容；安全诊断：${JSON.stringify(diagnostics)}；`
       + `原始错误：${safeErrorMessage(error)}`,
     );
-    wrappedError.code = error?.code;
+    const emptyAppShell = diagnostics.bodyTextLength === 0
+      && diagnostics.appRootCount > 0
+      && diagnostics.dynamicReportCount === 0
+      && !diagnostics.sessionExpiredVisible
+      && !diagnostics.loadErrorVisible;
+    wrappedError.code = error?.code || (emptyAppShell ? "TRADEBEYOND_PREVIEW_EMPTY_SHELL" : undefined);
     throw wrappedError;
   }
   await options.page.waitForLoadState("networkidle", { timeout: 15000 }).catch(() => undefined);
@@ -1448,6 +1680,98 @@ async function renderTradeBeyondInspectionReportPdf(options) {
   if (fileStat.size < MIN_PDF_BYTES || pdfHeader !== "%PDF-") {
     throw new Error(`PO ${options.poNumber} 生成的 PDF 内容为空或不完整。`);
   }
+}
+
+async function openTradeBeyondPreviewThroughDetailClick(options) {
+  const originalPage = options.page;
+  const detailUrl = new URL(
+    `/document/quality/inspectReport/${encodeURIComponent(options.reportNo)}/${encodeURIComponent(options.version || 2)}`,
+    options.baseUrl,
+  ).toString();
+  const detailNavigationResponse = await originalPage.goto(detailUrl, {
+    waitUntil: "domcontentloaded",
+    timeout: navigationTimeout(options.config),
+  });
+  if (/\/cas\/login(?:[/?#]|$)/i.test(originalPage.url())) {
+    const error = new Error("隐藏 Chromium 的 TradeBeyond 会话已失效。");
+    error.code = "TRADEBEYOND_SESSION_EXPIRED";
+    throw error;
+  }
+  try {
+    await originalPage.waitForFunction(
+      () => Boolean(document.querySelector("app-root")) && (document.body?.innerText || "").trim().length > 0,
+      undefined,
+      { timeout: previewTimeout(options.config) },
+    );
+  } catch (error) {
+    const diagnostics = await collectSafePreviewDiagnostics(
+      originalPage,
+      detailNavigationResponse?.status?.(),
+      options.reportNo,
+    );
+    const wrappedError = new Error(
+      `验货报告详情页未呈现内容；安全诊断：${JSON.stringify(diagnostics)}；原始错误：${safeErrorMessage(error)}`,
+    );
+    wrappedError.code = diagnostics.bodyTextLength === 0 && diagnostics.appRootCount > 0
+      ? "TRADEBEYOND_PREVIEW_EMPTY_SHELL"
+      : error?.code;
+    throw wrappedError;
+  }
+  await originalPage.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => undefined);
+
+  const previewButton = originalPage
+    .locator("button:visible")
+    .filter({ hasText: /^\s*Preview Report\s*$/i })
+    .first();
+  if (!await previewButton.isVisible().catch(() => false)) {
+    const menuTriggers = originalPage.locator(
+      'button[aria-haspopup="menu"], button[cdkmenutriggerfor], button[cdkMenuTriggerFor]',
+    );
+    const triggerCount = Math.min(await menuTriggers.count(), 12);
+    for (let index = 0; index < triggerCount; index += 1) {
+      await menuTriggers.nth(index).click({ timeout: 3000 }).catch(() => undefined);
+      if (await previewButton.isVisible().catch(() => false)) break;
+    }
+  }
+  await previewButton.waitFor({
+    state: "visible",
+    timeout: options.detailPreflightRecovered
+      ? Math.min(previewTimeout(options.config), 8000)
+      : Math.min(previewTimeout(options.config), 30000),
+  });
+
+  const previewUrlPattern = /\/document-review\/quality\/inspectReport\//i;
+  const popupPromise = originalPage.waitForEvent("popup", {
+    timeout: navigationTimeout(options.config),
+  }).then((page) => ({ page, type: "popup" })).catch(() => null);
+  const samePagePromise = originalPage.waitForURL(previewUrlPattern, {
+    timeout: navigationTimeout(options.config),
+  }).then(() => ({ page: originalPage, type: "same-page" })).catch(() => null);
+  await previewButton.click();
+  let navigationResult = await Promise.race([popupPromise, samePagePromise]);
+  if (!navigationResult) {
+    const popup = originalPage.context().pages().find((candidate) => (
+      candidate !== originalPage && previewUrlPattern.test(candidate.url())
+    ));
+    if (popup) navigationResult = { page: popup, type: "popup" };
+  }
+  if (!navigationResult?.page) {
+    throw new Error("点击 Preview Report 后未进入报告预览页。");
+  }
+  const targetPage = navigationResult.page;
+  if (!targetPage.__tosSafePreviewRuntimeDiagnostics) {
+    attachSafePreviewRuntimeDiagnostics(targetPage);
+  }
+  await targetPage.waitForLoadState("domcontentloaded", {
+    timeout: navigationTimeout(options.config),
+  }).catch(() => undefined);
+  if (navigationResult.type === "popup") {
+    await originalPage.close().catch(() => undefined);
+  }
+  return {
+    navigationResponse: null,
+    page: targetPage,
+  };
 }
 
 async function prepareTradeBeyondInspectionReportForPrint(page, config) {
@@ -1475,7 +1799,7 @@ async function prepareTradeBeyondInspectionReportForPrint(page, config) {
 }
 
 async function collectSafePreviewDiagnostics(page, navigationStatus, reportNo) {
-  return page.evaluate(({ status, expectedReportNo }) => {
+  const domDiagnostics = await page.evaluate(({ status, expectedReportNo }) => {
     const bodyText = document.body?.innerText || "";
     return {
       navigationStatus: Number(status || 0),
@@ -1492,6 +1816,8 @@ async function collectSafePreviewDiagnostics(page, navigationStatus, reportNo) {
         .length,
       sessionExpiredVisible: bodyText.includes("Session Expired"),
       loadErrorVisible: bodyText.includes("Error loading inspection report"),
+      scriptCount: document.scripts.length,
+      resourceCount: performance.getEntriesByType("resource").length,
     };
   }, {
     expectedReportNo: reportNo,
@@ -1500,6 +1826,76 @@ async function collectSafePreviewDiagnostics(page, navigationStatus, reportNo) {
     navigationStatus: Number(navigationStatus || 0),
     diagnosticCaptureFailed: true,
   }));
+  const runtime = page.__tosSafePreviewRuntimeDiagnostics || {};
+  return {
+    ...domDiagnostics,
+    consoleErrors: [...(runtime.consoleErrors || [])],
+    pageErrors: [...(runtime.pageErrors || [])],
+    requestFailures: [...(runtime.requestFailures || [])],
+    errorResponses: [...(runtime.errorResponses || [])],
+  };
+}
+
+function attachSafePreviewRuntimeDiagnostics(page) {
+  const diagnostics = {
+    consoleErrors: [],
+    pageErrors: [],
+    requestFailures: [],
+    errorResponses: [],
+  };
+  page.__tosSafePreviewRuntimeDiagnostics = diagnostics;
+  page.on("console", (message) => {
+    if (message.type() !== "error") return;
+    appendBoundedDiagnostic(diagnostics.consoleErrors, safePreviewDiagnosticText(message.text()));
+  });
+  page.on("pageerror", (error) => {
+    appendBoundedDiagnostic(diagnostics.pageErrors, safePreviewDiagnosticText(error?.message || error));
+  });
+  page.on("requestfailed", (request) => {
+    appendBoundedDiagnostic(diagnostics.requestFailures, {
+      error: safePreviewDiagnosticText(request.failure()?.errorText || "request failed"),
+      url: safePreviewDiagnosticUrl(request.url()),
+    });
+  });
+  page.on("response", (response) => {
+    if (response.status() < 400) return;
+    appendBoundedDiagnostic(diagnostics.errorResponses, {
+      status: response.status(),
+      url: safePreviewDiagnosticUrl(response.url()),
+    });
+  });
+}
+
+function resetSafePreviewRuntimeDiagnostics(page) {
+  const diagnostics = page.__tosSafePreviewRuntimeDiagnostics;
+  if (!diagnostics) return;
+  diagnostics.consoleErrors.length = 0;
+  diagnostics.pageErrors.length = 0;
+  diagnostics.requestFailures.length = 0;
+  diagnostics.errorResponses.length = 0;
+}
+
+function appendBoundedDiagnostic(list, value) {
+  if (!value || list.length >= 12) return;
+  list.push(value);
+}
+
+function safePreviewDiagnosticText(value) {
+  return String(value || "")
+    .replace(/Bearer\s+[^\s"']+/gi, "Bearer <redacted>")
+    .replace(/([?&](?:token|ticket|code|signature|credential)=)[^&\s]+/gi, "$1<redacted>")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 500);
+}
+
+function safePreviewDiagnosticUrl(value) {
+  try {
+    const url = new URL(String(value || ""));
+    return `${url.origin}${url.pathname}`.slice(0, 500);
+  } catch {
+    return safePreviewDiagnosticText(value).split("?")[0];
+  }
 }
 
 async function loadLazyInspectionReportImages(page) {
@@ -1887,16 +2283,101 @@ function buildInspectionReportPdfFileName(poNumber, index) {
   return index === 0 ? `${safePoNumber}.pdf` : `${safePoNumber}-${index}.pdf`;
 }
 
-async function resolveUnusedFilePath(downloadDirectory, requestedFileName) {
+function normalizeReservedFilePath(filePath) {
+  return path.resolve(String(filePath || "")).toLowerCase();
+}
+
+export async function resolveUnusedFilePath(
+  downloadDirectory,
+  requestedFileName,
+  reservedFilePaths = new Set(),
+) {
   const parsed = path.parse(requestedFileName);
   for (let index = 0; index < 1000; index += 1) {
     const fileName = index === 0
       ? requestedFileName
       : `${parsed.name}-${index}${parsed.ext || ".pdf"}`;
     const filePath = path.join(downloadDirectory, fileName);
-    if (!await pathExists(filePath)) return filePath;
+    const reservationKey = normalizeReservedFilePath(filePath);
+    if (reservedFilePaths.has(reservationKey)) continue;
+    // Reserve synchronously before yielding to the filesystem check. Multiple
+    // PDF workers can ask for the same PO filename in the same event-loop turn.
+    reservedFilePaths.add(reservationKey);
+    if (await pathExists(filePath)) continue;
+    return filePath;
   }
   throw new Error(`无法在 ${downloadDirectory} 中创建唯一的 PDF 文件名。`);
+}
+
+export async function validateInspectionReportPdfFile(filePath) {
+  try {
+    const fileStat = await stat(filePath);
+    if (!fileStat.isFile() || fileStat.size < MIN_PDF_BYTES) return false;
+    const handle = await open(filePath, "r");
+    try {
+      const header = Buffer.alloc(5);
+      const { bytesRead } = await handle.read(header, 0, header.length, 0);
+      return bytesRead === header.length && header.toString("ascii") === "%PDF-";
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return false;
+  }
+}
+
+export async function reconcileInspectionReportPdfFiles(groupResults = []) {
+  const affectedGroups = [];
+  const missingFilePaths = [];
+
+  for (const groupResult of groupResults || []) {
+    if (!Array.isArray(groupResult?.fileResults) || groupResult.fileResults.length === 0) continue;
+    const validFileResults = [];
+    const reportsToRetry = [];
+    const knownPendingReports = new Set(
+      (groupResult.pendingReports || []).map((item) => String(item?.reportNo || "").trim()),
+    );
+
+    for (const fileResult of groupResult.fileResults) {
+      if (fileResult?.filePath && await validateInspectionReportPdfFile(fileResult.filePath)) {
+        validFileResults.push(fileResult);
+        continue;
+      }
+      missingFilePaths.push(String(fileResult?.filePath || ""));
+      const reportNo = String(fileResult?.reportNo || "").trim();
+      if (!reportNo || knownPendingReports.has(reportNo)) continue;
+      knownPendingReports.add(reportNo);
+      reportsToRetry.push({
+        detailPreflightRecovered: true,
+        prewarmDetailPage: true,
+        reportNo,
+        version: Math.max(1, Math.floor(Number(fileResult?.version) || 2)),
+      });
+    }
+
+    if (validFileResults.length === groupResult.fileResults.length) continue;
+    groupResult.fileResults = validFileResults;
+    groupResult.fileName = validFileResults[0]?.fileName || "";
+    groupResult.filePath = validFileResults[0]?.filePath || "";
+    groupResult.downloadSource = validFileResults[0]?.downloadSource || "";
+    groupResult.pendingReports = [
+      ...(Array.isArray(groupResult.pendingReports) ? groupResult.pendingReports : []),
+      ...reportsToRetry,
+    ];
+    groupResult.ok = false;
+    groupResult.retryPending = groupResult.pendingReports.length > 0;
+    groupResult.renderExhausted = false;
+    groupResult.error = reportsToRetry.length > 0
+      ? `检测到 ${reportsToRetry.length} 份已记录 PDF 未完整落盘，已自动重新加入下载队列。`
+      : "检测到已记录 PDF 未完整落盘，但缺少可恢复的报告编号。";
+    affectedGroups.push(groupResult);
+  }
+
+  return {
+    affectedGroups,
+    missingCount: missingFilePaths.length,
+    missingFilePaths,
+  };
 }
 
 async function pathExists(filePath) {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, unlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -9,7 +9,7 @@ import { chromium } from "../../../playwright-console/node_modules/playwright/in
 
 import { renderPreparedInspectionReportGroups } from "./tradebeyond-workflow.mjs";
 
-test("real Chrome keeps six workers, restarts after a crash, and finishes the remaining PDFs", async () => {
+test("real Chrome isolates Preview load errors, keeps six workers, and recovers after a crash", async () => {
   const reportCount = Math.max(
     30,
     Math.floor(Number(process.env.TOS_IRAD_STRESS_REPORT_COUNT) || 30),
@@ -18,9 +18,30 @@ test("real Chrome keeps six workers, restarts after a crash, and finishes the re
   let activePreviewRequests = 0;
   let maximumActivePreviewRequests = 0;
   let previewRequestCount = 0;
+  const previewAttemptsByReport = new Map();
   let firstBrowser = null;
   let crashTriggered = false;
+  let deletedCompletedPdfOnce = false;
+  let deletedCompletedReportNo = "";
+  const transientLoadErrorReportNo = "QCR-9000000002";
+  const permanentLoadErrorReportNo = "QCR-9000000003";
+  const missingDetailButtonReportNo = "QCR-9000000004";
   const server = createServer((request, response) => {
+    if (request.url?.startsWith("/document/quality/inspectReport/")) {
+      const detailSegments = request.url.split("/");
+      const detailReportNo = decodeURIComponent(detailSegments.at(-2) || "");
+      const detailVersion = decodeURIComponent(detailSegments.at(-1) || "2");
+      response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      if (detailReportNo === missingDetailButtonReportNo) {
+        response.end("<!doctype html><html><body><app-root>Legacy inspection report detail</app-root></body></html>");
+        return;
+      }
+      response.end(`<!doctype html><html><body><app-root>
+        Inspection Report detail
+        <button onclick="location.href='/document-review/quality/inspectReport/${detailReportNo}/${detailVersion}'">Preview Report</button>
+      </app-root></body></html>`);
+      return;
+    }
     if (!request.url?.startsWith("/document-review/quality/inspectReport/")) {
       response.writeHead(404).end("not found");
       return;
@@ -31,6 +52,8 @@ test("real Chrome keeps six workers, restarts after a crash, and finishes the re
     const segments = request.url.split("/");
     const reportNo = decodeURIComponent(segments.at(-2) || "");
     const poNumber = reportNo.replace(/^QCR-/, "");
+    const reportAttempt = (previewAttemptsByReport.get(reportNo) || 0) + 1;
+    previewAttemptsByReport.set(reportNo, reportAttempt);
     if (!crashTriggered && previewRequestCount >= 8 && firstBrowser) {
       crashTriggered = true;
       setTimeout(() => firstBrowser.close().catch(() => undefined), 10);
@@ -38,13 +61,20 @@ test("real Chrome keeps six workers, restarts after a crash, and finishes the re
     setTimeout(() => {
       activePreviewRequests -= 1;
       response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      if (
+        reportNo === permanentLoadErrorReportNo
+        || (reportNo === transientLoadErrorReportNo && reportAttempt === 1)
+      ) {
+        response.end("<!doctype html><html><body><app-root>Error loading inspection report</app-root></body></html>");
+        return;
+      }
       response.end(`<!doctype html><html><body>
         <app-review-report><main class="section-container"><app-dynamic-report>
           <h1>Inspection Report ${reportNo}</h1><p>PO ${poNumber}</p>
           <button onclick="window.print()">Print</button>
         </app-dynamic-report></main></app-review-report>
       </body></html>`);
-    }, 120);
+    }, 2000);
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
@@ -56,7 +86,11 @@ test("real Chrome keeps six workers, restarts after a crash, and finishes the re
       ok: true,
       poNumber,
       fileResults: [],
-      pendingReports: [{ reportNo: `QCR-${poNumber}`, version: 2 }],
+      pendingReports: [{
+        detailPreflightRecovered: `QCR-${poNumber}` === missingDetailButtonReportNo,
+        reportNo: `QCR-${poNumber}`,
+        version: 2,
+      }],
     };
   });
   const activeRun = { progress: {}, runId: "browser-recovery-test" };
@@ -98,17 +132,40 @@ test("real Chrome keeps six workers, restarts after a crash, and finishes the re
       groupResults,
       onGroupFinished: async (groupResult) => {
         checkpointedGroups.add(groupResult.no);
+        if (!deletedCompletedPdfOnce && groupResult.ok && groupResult.fileResults?.[0]?.filePath) {
+          deletedCompletedPdfOnce = true;
+          deletedCompletedReportNo = groupResult.fileResults[0].reportNo;
+          await unlink(groupResult.fileResults[0].filePath);
+        }
       },
       workerCount: 6,
     });
 
     const files = (await readdir(downloadDirectory)).filter((name) => name.endsWith(".pdf"));
     assert.equal(crashTriggered, true);
+    assert.equal(deletedCompletedPdfOnce, true);
+    assert.ok(previewAttemptsByReport.get(deletedCompletedReportNo) >= 2);
+    assert.ok(previewAttemptsByReport.get(missingDetailButtonReportNo) >= 1);
     assert.equal(activeRun.progress.browserRestartCount, 1);
     assert.ok(browserSessionCount >= 3);
     assert.equal(maximumActivePreviewRequests, 6);
-    assert.equal(files.length, reportCount);
-    assert.equal(groupResults.every((group) => group.ok && !group.pendingReports), true);
+    assert.equal(files.length, reportCount - 1);
+    assert.ok(previewAttemptsByReport.get(transientLoadErrorReportNo) >= 2);
+    assert.ok(previewAttemptsByReport.get(permanentLoadErrorReportNo) >= 2);
+    const permanentlyFailedGroup = groupResults.find(
+      (group) => group.permanentFailedReportResults?.some(
+        (report) => report.reportNo === permanentLoadErrorReportNo,
+      ),
+    );
+    assert.equal(
+      groupResults
+        .filter((group) => group !== permanentlyFailedGroup)
+        .every((group) => group.ok && !group.pendingReports),
+      true,
+    );
+    assert.equal(permanentlyFailedGroup?.ok, false);
+    assert.equal(permanentlyFailedGroup?.renderExhausted, true);
+    assert.equal(permanentlyFailedGroup?.retryPending, false);
     assert.equal(checkpointedGroups.size, reportCount);
     for (const fileName of files) {
       const header = (await readFile(path.join(downloadDirectory, fileName))).subarray(0, 5).toString("ascii");
