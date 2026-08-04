@@ -196,8 +196,12 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(patchedOData, /url\.hash\.indexOf\("&\/detail_deep\/"\)/);
   assert.match(patchedOData, /url\.hash = `\$\{url\.hash\.slice\(0, detailAt\)\}&\/`/);
   assert.match(patchedOData, /const n8nODataAppShellReadyContexts = new WeakSet/);
+  assert.match(patchedOData, /const n8nODataAppShellPages = new WeakMap/);
   assert.match(patchedOData, /const n8nODataAuthBootstrapPromises = new WeakMap/);
   assert.match(patchedOData, /async function n8nEnsureODataAppShellSession/);
+  assert.match(patchedOData, /function n8nResolveODataRequestPage/);
+  assert.match(patchedOData, /n8nODataGetOnce\(requestPage, basePath, entitySet, params\)/);
+  assert.match(patchedOData, /n8nODataGetPathOnce\(requestPage, path, params\)/);
   assert.match(patchedOData, /async function n8nEnsureODataServiceSession/);
   assert.match(patchedOData, /No task child page is opened/);
   assert.match(
@@ -247,11 +251,12 @@ test("container patches Task Center request-first fallback without changing the 
     odataGet: simulatedODataGet,
     n8nIsODataAuthHtml,
     n8nEnsureODataAppShellSession,
+    n8nResolveODataRequestPage,
   } = new Function(
     "n8nODataGetOnce",
     "normalizeText",
     "MAIN_SERVICE_BASE",
-    `${authHelperSource}\nreturn { odataGet, n8nIsODataAuthHtml, n8nEnsureODataAppShellSession };`
+    `${authHelperSource}\nreturn { odataGet, n8nIsODataAuthHtml, n8nEnsureODataAppShellSession, n8nResolveODataRequestPage };`
   )(async () => {
     requestCount += 1;
     return requestCount <= 2 ? authHtml : jsonResponse;
@@ -288,10 +293,11 @@ test("container patches Task Center request-first fallback without changing the 
   await n8nEnsureODataAppShellSession(appShellPage, appShellTasks);
   await n8nEnsureODataAppShellSession(appShellPage, appShellTasks);
   assert.equal(appShellPageCount, 1, "the purchasing app shell must bootstrap once per context");
-  assert.equal(appShellCloseCount, 1);
+  assert.equal(appShellCloseCount, 0, "the app shell must stay alive for request-scoped SAP context");
   assert.match(appShellUrl, /WorkflowTask-DisplayMyInbox/);
   assert.doesNotMatch(appShellUrl, /detail_deep/);
   assert.match(appShellUrl, /&\/$/);
+  assert.notEqual(n8nResolveODataRequestPage(appShellPage), appShellPage);
   const simulatedResponses = await Promise.all([
     simulatedODataGet(page, "/main-service/", "ProcessRequest_SubTicket", {}),
     simulatedODataGet(page, "/main-service/", "ProcessRequest_SubTicket", {}),
