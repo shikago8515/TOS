@@ -345,8 +345,17 @@ export interface AutomationRunFileInput {
 
 export interface PackingListCheckpointItem {
   no: string
+  itemKey?: string
+  key?: string
+  kind?: 'po' | 'equipment' | string
+  label?: string
+  poNo?: string
+  rowIndex?: number
+  changeEquipmentId?: string
+  poNos?: string[]
   status: string
   message?: string
+  result?: JsonRecord
   poNumbers?: string[]
   successfulPoNumber?: string
   downloadedFilePath?: string
@@ -888,41 +897,62 @@ export async function createPackingListAutoDownloadBatch(input: {
   sourceFile: File
   backendBaseUrl?: string
 }): Promise<PackingListBatchRecord> {
+  return createAutomationCheckpointBatch('packing-list-auto-download', input)
+}
+
+export async function createAutomationCheckpointBatch(automationId: string, input: {
+  runId?: string
+  batchName?: string
+  sourceFile: File
+  backendBaseUrl?: string
+}): Promise<PackingListBatchRecord> {
   const formData = new FormData()
   formData.append('run_id', input.runId || '')
   formData.append('batch_name', input.batchName || input.sourceFile.name)
   formData.append('source_file', input.sourceFile)
 
   const payload = await postFormData<{ batch?: PackingListBatchRecord }>({
-    path: '/api/automation/packing-list-auto-download/batches',
+    path: `/api/automation/${encodeURIComponent(automationId)}/batches`,
     formData,
     baseUrl: input.backendBaseUrl,
   })
   if (!payload.batch) {
-    throw new Error('自动下载箱单批次已创建，但后端未返回批次记录。')
+    throw new Error('断点批次已创建，但后端未返回批次记录。')
   }
   return payload.batch
 }
 
 export async function fetchLatestPackingListAutoDownloadBatch(options: { backendBaseUrl?: string } = {}): Promise<PackingListBatchRecord | null> {
+  return fetchLatestAutomationCheckpointBatch('packing-list-auto-download', options)
+}
+
+export async function fetchLatestAutomationCheckpointBatch(automationId: string, options: { backendBaseUrl?: string } = {}): Promise<PackingListBatchRecord | null> {
   const payload = await requestBackendJson<{ batch?: PackingListBatchRecord | null }>({
-    path: '/api/automation/packing-list-auto-download/batches/latest',
+    path: `/api/automation/${encodeURIComponent(automationId)}/batches/latest`,
     baseUrl: options.backendBaseUrl,
   })
   return payload.batch || null
 }
 
 export async function fetchPackingListAutoDownloadBatches(limit = 20, options: { backendBaseUrl?: string } = {}): Promise<PackingListBatchRecord[]> {
+  return fetchAutomationCheckpointBatches('packing-list-auto-download', limit, options)
+}
+
+export async function fetchAutomationCheckpointBatches(automationId: string, limit = 20, options: { backendBaseUrl?: string } = {}): Promise<PackingListBatchRecord[]> {
   const payload = await requestBackendJson<{ batches?: PackingListBatchRecord[] }>({
-    path: `/api/automation/packing-list-auto-download/batches?limit=${encodeURIComponent(String(limit))}`,
+    path: `/api/automation/${encodeURIComponent(automationId)}/batches?limit=${encodeURIComponent(String(limit))}`,
     baseUrl: options.backendBaseUrl,
   })
   return Array.isArray(payload.batches) ? payload.batches : []
 }
 
 export async function fetchPackingListAutoDownloadBatch(batchId: string, options: { backendBaseUrl?: string } = {}): Promise<PackingListBatchRecord | null> {
+  return fetchAutomationCheckpointBatch('packing-list-auto-download', batchId, options)
+}
+
+export async function fetchAutomationCheckpointBatch(automationId: string, batchId: string, options: { backendBaseUrl?: string } = {}): Promise<PackingListBatchRecord | null> {
   const payload = await requestBackendJson<{ batch?: PackingListBatchRecord | null }>({
-    path: `/api/automation/packing-list-auto-download/batches/${encodeURIComponent(batchId)}`,
+    path: `/api/automation/${encodeURIComponent(automationId)}/batches/${encodeURIComponent(batchId)}`,
     baseUrl: options.backendBaseUrl,
   })
   return payload.batch || null
@@ -932,9 +962,17 @@ export async function createPackingListAutoDownloadAttempt(
   batchId: string,
   input: { runId?: string; mode?: string; backendBaseUrl?: string },
 ): Promise<PackingListBatchAttempt> {
+  return createAutomationCheckpointAttempt('packing-list-auto-download', batchId, input)
+}
+
+export async function createAutomationCheckpointAttempt(
+  automationId: string,
+  batchId: string,
+  input: { runId?: string; mode?: string; backendBaseUrl?: string },
+): Promise<PackingListBatchAttempt> {
   const payload = await requestBackendJson<{ attempt?: PackingListBatchAttempt }>({
     method: 'POST',
-    path: `/api/automation/packing-list-auto-download/batches/${encodeURIComponent(batchId)}/attempts`,
+    path: `/api/automation/${encodeURIComponent(automationId)}/batches/${encodeURIComponent(batchId)}/attempts`,
     body: {
       runId: input.runId || '',
       mode: input.mode || 'continue',
@@ -942,7 +980,7 @@ export async function createPackingListAutoDownloadAttempt(
     baseUrl: input.backendBaseUrl,
   })
   if (!payload.attempt) {
-    throw new Error('自动下载箱单续跑 attempt 创建失败。')
+    throw new Error('断点续跑 attempt 创建失败。')
   }
   return payload.attempt
 }
@@ -951,9 +989,17 @@ export async function interruptPackingListAutoDownloadBatch(
   batchId: string,
   input: { runId?: string; attemptId?: string; message?: string; backendBaseUrl?: string } = {},
 ): Promise<PackingListBatchRecord | null> {
+  return interruptAutomationCheckpointBatch('packing-list-auto-download', batchId, input)
+}
+
+export async function interruptAutomationCheckpointBatch(
+  automationId: string,
+  batchId: string,
+  input: { runId?: string; attemptId?: string; message?: string; backendBaseUrl?: string } = {},
+): Promise<PackingListBatchRecord | null> {
   const payload = await requestBackendJson<{ batch?: PackingListBatchRecord | null }>({
     method: 'POST',
-    path: `/api/automation/packing-list-auto-download/batches/${encodeURIComponent(batchId)}/interrupt`,
+    path: `/api/automation/${encodeURIComponent(automationId)}/batches/${encodeURIComponent(batchId)}/interrupt`,
     body: {
       runId: input.runId || '',
       attemptId: input.attemptId || '',
@@ -968,9 +1014,16 @@ export async function downloadPackingListBatchSourceAsBase64(batch: PackingListB
   fileName: string
   fileBase64: string
 }> {
+  return downloadAutomationCheckpointBatchSourceAsBase64(batch, options)
+}
+
+export async function downloadAutomationCheckpointBatchSourceAsBase64(batch: PackingListBatchRecord, options: { backendBaseUrl?: string } = {}): Promise<{
+  fileName: string
+  fileBase64: string
+}> {
   const downloadPath = batch.sourceFile?.downloadPath
   if (!downloadPath) {
-    throw new Error('该自动下载箱单批次没有源 Excel 文件，无法继续。')
+    throw new Error('该断点批次没有源 Excel 文件，无法继续。')
   }
   const url = await buildBackendDownloadUrl(downloadPath, 'default', options.backendBaseUrl)
   const response = await fetch(url)
@@ -990,7 +1043,11 @@ export async function getLocalAutomationBackendBaseUrl(path = '/api/automation/r
 }
 
 export async function getPackingListAutoDownloadStorageBackendBaseUrl(): Promise<string> {
-  const baseUrl = await getBackendBaseUrl('default', '/api/automation/packing-list-auto-download/batches')
+  return getAutomationCheckpointStorageBackendBaseUrl('packing-list-auto-download')
+}
+
+export async function getAutomationCheckpointStorageBackendBaseUrl(automationId: string): Promise<string> {
+  const baseUrl = await getBackendBaseUrl('default', `/api/automation/${encodeURIComponent(automationId)}/batches`)
   const normalizedBaseUrl = baseUrl.replace(/\/+$/, '')
   if (/^https?:\/\//i.test(normalizedBaseUrl)) {
     return normalizedBaseUrl

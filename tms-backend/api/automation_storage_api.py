@@ -116,6 +116,20 @@ EXCEL_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetm
 PACKING_LIST_AUTOMATION_ID = "packing-list-auto-download"
 PACKING_LIST_BUCKET_KEY = "packing_list_auto_download"
 PACKING_LIST_OBJECT_ROOT = "packing-list-auto-download"
+SHIPPING_AUTOMATION_STORAGE_CONFIG: dict[str, dict[str, str]] = {
+    "shipping-automation": {
+        "bucket_key": "shipping_automation",
+        "object_root": "shipping-automation",
+        "batch_prefix": "ship",
+        "display_name": "VENT Shipping",
+    },
+    "xinlongtai-shipping-automation": {
+        "bucket_key": "xinlongtai_shipping_automation",
+        "object_root": "xinlongtai-shipping-automation",
+        "batch_prefix": "xlts",
+        "display_name": "YUEN TAI+XO Shipping",
+    },
+}
 
 
 class CredentialPayload(BaseModel):
@@ -168,6 +182,28 @@ class PackingListInterruptPayload(BaseModel):
     runId: str = ""
     attemptId: str = ""
     message: str = "用户已停止本机执行器，当前批次已中断，可从断点继续。"
+
+
+class ShippingAttemptPayload(BaseModel):
+    runId: str = ""
+    mode: str = "new"
+
+
+class ShippingCheckpointPayload(BaseModel):
+    runId: str = ""
+    attemptId: str = ""
+    mode: str = "continue"
+    status: str = "running"
+    message: str = ""
+    checkpoint: dict[str, Any] = Field(default_factory=dict)
+    itemResult: dict[str, Any] | None = None
+    result: dict[str, Any] | None = None
+
+
+class ShippingInterruptPayload(BaseModel):
+    runId: str = ""
+    attemptId: str = ""
+    message: str = "用户已停止本机执行器，当前 Shipping 批次已中断，可从断点继续。"
 
 
 class TicketOwnerAttemptPayload(BaseModel):
@@ -879,6 +915,280 @@ def delete_ticket_owner_batch(batch_id: str) -> dict[str, Any]:
     }
 
 
+@router.post("/{shipping_automation_id}/batches")
+async def create_shipping_batch(
+    shipping_automation_id: str,
+    run_id: str = Form(""),
+    batch_name: str = Form(""),
+    source_file: UploadFile = File(...),
+) -> dict[str, Any]:
+    storage_config = _shipping_storage_config(shipping_automation_id)
+    safe_filename = sanitize_object_segment(source_file.filename or "shipping.xlsx")
+    if not safe_filename.lower().endswith((".xlsx", ".xls", ".xlsm")):
+        raise HTTPException(status_code=400, detail="Shipping 断点批次只支持 Excel 文件。")
+
+    content = await source_file.read()
+    if not content:
+        raise HTTPException(status_code=400, detail="Shipping 断点批次源 Excel 为空。")
+
+    now = datetime.utcnow()
+    batch_id = f"{storage_config['batch_prefix']}-{now.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:8]}"
+    date_folder = _packing_list_date_folder(now)
+    bucket = get_minio_bucket(storage_config["bucket_key"])
+    object_prefix = f"{storage_config['object_root']}/{date_folder}/{batch_id}"
+    object_key = f"{object_prefix}/source/{safe_filename}"
+    storage_record = put_object_bytes(
+        bucket=bucket,
+        object_key=object_key,
+        content=content,
+        content_type=source_file.content_type or EXCEL_CONTENT_TYPE,
+    )
+    source_file_payload = {
+        "bucket": bucket,
+        "objectKey": object_key,
+        "originalFilename": safe_filename,
+        "contentType": source_file.content_type or EXCEL_CONTENT_TYPE,
+        "fileSize": storage_record["file_size"],
+        "sha256": storage_record["sha256"],
+        "downloadPath": f"/api/automation/{shipping_automation_id}/batches/{batch_id}/source/download",
+    }
+    checkpoint = {
+        "batchId": batch_id,
+        "automationId": shipping_automation_id,
+        "status": "pending",
+        "items": [],
+        "createdAt": now.isoformat(),
+        "updatedAt": now.isoformat(),
+    }
+    row = create_automation_batch({
+        "batch_id": batch_id,
+        "automation_id": shipping_automation_id,
+        "module_id": shipping_automation_id,
+        "run_id": run_id,
+        "batch_name": batch_name or safe_filename,
+        "source_file_name": safe_filename,
+        "source_file_sha256": storage_record["sha256"],
+        "source_file": source_file_payload,
+        "status": "pending",
+        "message": "批次已创建，等待执行。",
+        "total_count": 0,
+        "completed_count": 0,
+        "failed_count": 0,
+        "pending_count": 0,
+        "checkpoint": checkpoint,
+        "bucket": bucket,
+        "object_prefix": object_prefix,
+    })
+    file_row = None
+    if run_id:
+        file_row = insert_automation_run_file({
+            "run_id": run_id,
+            "file_role": "source_excel",
+            "bucket": bucket,
+            "object_key": object_key,
+            "original_filename": safe_filename,
+            "content_type": source_file.content_type or EXCEL_CONTENT_TYPE,
+            "file_size": storage_record["file_size"],
+            "sha256": storage_record["sha256"],
+        })
+    return {
+        "ok": True,
+        "batch": _packing_list_batch_payload(row),
+        "sourceFile": source_file_payload,
+        "file": _run_file_payload(file_row) if file_row else None,
+    }
+
+
+@router.get("/{shipping_automation_id}/batches")
+def list_shipping_batches(
+    shipping_automation_id: str,
+    limit: int = Query(10, ge=1, le=50),
+) -> dict[str, Any]:
+    _shipping_storage_config(shipping_automation_id)
+    rows = list_automation_batches(shipping_automation_id, limit=limit)
+    return {"ok": True, "batches": [_packing_list_batch_payload(row) for row in rows]}
+
+
+@router.get("/{shipping_automation_id}/batches/latest")
+def read_latest_shipping_batch(shipping_automation_id: str) -> dict[str, Any]:
+    _shipping_storage_config(shipping_automation_id)
+    rows = list_automation_batches(shipping_automation_id, limit=20, include_payloads=False)
+    resumable_row = next((row for row in rows if _is_resumable_batch(row)), None)
+    if resumable_row:
+        resumable_row = get_automation_batch(resumable_row["batch_id"]) or resumable_row
+    return {
+        "ok": True,
+        "batch": _packing_list_batch_payload(resumable_row) if resumable_row else None,
+    }
+
+
+@router.get("/{shipping_automation_id}/batches/{batch_id}")
+def read_shipping_batch(shipping_automation_id: str, batch_id: str) -> dict[str, Any]:
+    _shipping_storage_config(shipping_automation_id)
+    row = _require_shipping_batch(shipping_automation_id, batch_id)
+    return {"ok": True, "batch": _packing_list_batch_payload(row)}
+
+
+@router.get("/{shipping_automation_id}/batches/{batch_id}/source/download")
+def download_shipping_batch_source(shipping_automation_id: str, batch_id: str):
+    _shipping_storage_config(shipping_automation_id)
+    row = _require_shipping_batch(shipping_automation_id, batch_id)
+    source_file = _safe_json_loads(row.get("source_file_json")) or {}
+    bucket = source_file.get("bucket") or row.get("bucket")
+    object_key = source_file.get("objectKey") or source_file.get("object_key")
+    if not bucket or not object_key:
+        raise HTTPException(status_code=404, detail="该 Shipping 批次没有可下载的源 Excel。")
+    try:
+        response = get_object_response(bucket, object_key)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Shipping 批次源 Excel 暂时无法从 MinIO 下载。") from exc
+    filename = source_file.get("originalFilename") or row.get("source_file_name") or "shipping.xlsx"
+    return StreamingResponse(
+        response.stream(32 * 1024),
+        media_type=source_file.get("contentType") or EXCEL_CONTENT_TYPE,
+        headers={
+            "Content-Disposition": _attachment_content_disposition(filename),
+            "Cache-Control": "no-store",
+        },
+        background=None,
+    )
+
+
+@router.post("/{shipping_automation_id}/batches/{batch_id}/attempts")
+def create_shipping_batch_attempt(
+    shipping_automation_id: str,
+    batch_id: str,
+    payload: ShippingAttemptPayload,
+) -> dict[str, Any]:
+    storage_config = _shipping_storage_config(shipping_automation_id)
+    row = _require_shipping_batch(shipping_automation_id, batch_id)
+    attempt_id = f"{storage_config['batch_prefix']}-attempt-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:8]}"
+    attempt = create_automation_batch_attempt({
+        "attempt_id": attempt_id,
+        "batch_id": batch_id,
+        "run_id": payload.runId,
+        "mode": _normalize_packing_list_resume_mode(payload.mode),
+        "status": "running",
+        "message": "attempt started",
+        "started_at": datetime.utcnow(),
+    })
+    return {
+        "ok": True,
+        "attempt": _packing_list_attempt_payload(attempt),
+        "batch": _packing_list_batch_payload(row),
+    }
+
+
+@router.post("/{shipping_automation_id}/batches/{batch_id}/checkpoint")
+def write_shipping_checkpoint(
+    shipping_automation_id: str,
+    batch_id: str,
+    payload: ShippingCheckpointPayload,
+) -> dict[str, Any]:
+    _shipping_storage_config(shipping_automation_id)
+    row = _require_shipping_batch(shipping_automation_id, batch_id)
+    bound_run_id = str(row.get("run_id") or "").strip()
+    requested_run_id = payload.runId.strip()
+    if bound_run_id and requested_run_id and bound_run_id != requested_run_id:
+        raise HTTPException(status_code=409, detail="Checkpoint runId does not belong to this batch.")
+
+    attempt_id = payload.attemptId.strip()
+    attempt_row = get_automation_batch_attempt(attempt_id) if attempt_id else None
+    if attempt_row and str(attempt_row.get("batch_id") or "").strip() != batch_id:
+        raise HTTPException(status_code=409, detail="Checkpoint attemptId does not belong to this batch.")
+    if attempt_id and not attempt_row:
+        create_automation_batch_attempt({
+            "attempt_id": attempt_id,
+            "batch_id": batch_id,
+            "run_id": payload.runId,
+            "mode": _normalize_packing_list_resume_mode(payload.mode),
+            "status": "running",
+            "message": "attempt started from checkpoint write",
+            "started_at": datetime.utcnow(),
+        })
+
+    stored_files: list[dict[str, Any]] = []
+    if isinstance(payload.result, dict) and str(payload.status or "").lower() in {
+        "success", "partial", "failed", "interrupted"
+    }:
+        stored_files.append(_store_shipping_checkpoint_result_json(row, payload))
+
+    checkpoint = _merge_shipping_checkpoint(
+        existing=_safe_json_loads(row.get("checkpoint_json")) or {},
+        payload=payload,
+        stored_files=stored_files,
+    )
+    counts = _shipping_checkpoint_counts(checkpoint)
+    status = _normalize_shipping_batch_status(payload.status, counts)
+    updated_row = update_automation_batch_checkpoint(batch_id, {
+        "run_id": payload.runId,
+        "status": status,
+        "message": payload.message or checkpoint.get("message", ""),
+        "total_count": counts["total"],
+        "completed_count": counts["completed"],
+        "failed_count": counts["failed"],
+        "pending_count": counts["pending"],
+        "checkpoint": checkpoint,
+    })
+    if attempt_id:
+        terminal = status in {"success", "failed", "partial", "interrupted"}
+        update_automation_batch_attempt(attempt_id, {
+            "status": status if terminal else "running",
+            "message": payload.message or checkpoint.get("message", ""),
+            "result": {**(payload.result or {}), "checkpoint": checkpoint},
+            "finished_at": datetime.utcnow() if terminal else None,
+        })
+    return {
+        "ok": True,
+        "batch": _packing_list_batch_payload(updated_row or row),
+        "storedFiles": [_run_file_payload(file_row) for file_row in stored_files],
+    }
+
+
+@router.post("/{shipping_automation_id}/batches/{batch_id}/interrupt")
+def interrupt_shipping_batch(
+    shipping_automation_id: str,
+    batch_id: str,
+    payload: ShippingInterruptPayload,
+) -> dict[str, Any]:
+    _shipping_storage_config(shipping_automation_id)
+    row = _require_shipping_batch(shipping_automation_id, batch_id)
+    current_status = str(row.get("status") or "").lower()
+    if current_status in {"success", "failed", "partial", "interrupted"}:
+        return {"ok": True, "batch": _packing_list_batch_payload(row), "changed": False}
+
+    existing_checkpoint = _safe_json_loads(row.get("checkpoint_json")) or {}
+    now = datetime.utcnow().isoformat()
+    message = payload.message or "用户已停止本机执行器，当前 Shipping 批次已中断，可从断点继续。"
+    checkpoint = {
+        **existing_checkpoint,
+        "status": "interrupted",
+        "message": message,
+        "interruptedAt": now,
+        "updatedAt": now,
+    }
+    counts = _shipping_checkpoint_counts(checkpoint)
+    updated_row = update_automation_batch_checkpoint(batch_id, {
+        "run_id": payload.runId or row.get("run_id", ""),
+        "status": "interrupted",
+        "message": message,
+        "total_count": counts["total"] or int(row.get("total_count") or 0),
+        "completed_count": counts["completed"] or int(row.get("completed_count") or 0),
+        "failed_count": counts["failed"] or int(row.get("failed_count") or 0),
+        "pending_count": counts["pending"] or int(row.get("pending_count") or 0),
+        "checkpoint": checkpoint,
+    })
+    attempt_id = payload.attemptId.strip() or str(checkpoint.get("attemptId") or "").strip()
+    if attempt_id:
+        update_automation_batch_attempt(attempt_id, {
+            "status": "interrupted",
+            "message": message,
+            "result": {"checkpoint": checkpoint},
+            "finished_at": datetime.utcnow(),
+        })
+    return {"ok": True, "batch": _packing_list_batch_payload(updated_row or row), "changed": True}
+
+
 @router.patch("/runs/{run_id}")
 async def finish_run(run_id: str, payload: RunUpdatePayload) -> dict[str, Any]:
     existing_run = get_automation_run(run_id)
@@ -1317,6 +1627,145 @@ def _normalize_packing_list_batch_status(status: str, counts: dict[str, int]) ->
     return "running"
 
 
+def _shipping_storage_config(automation_id: str) -> dict[str, str]:
+    normalized_id = str(automation_id or "").strip()
+    storage_config = SHIPPING_AUTOMATION_STORAGE_CONFIG.get(normalized_id)
+    if storage_config is None:
+        raise HTTPException(status_code=404, detail="Shipping 断点批次模块不存在。")
+    return storage_config
+
+
+def _require_shipping_batch(automation_id: str, batch_id: str) -> dict[str, Any]:
+    row = get_automation_batch(batch_id)
+    if not row or row.get("automation_id") != automation_id:
+        raise HTTPException(status_code=404, detail="Shipping 断点批次不存在。")
+    return row
+
+
+def _normalize_shipping_batch_status(status: str, counts: dict[str, int]) -> str:
+    raw = str(status or "").strip().lower()
+    if raw == "interrupted":
+        return "interrupted"
+    if counts["total"] > 0 and counts["completed"] >= counts["total"] and counts["failed"] <= 0:
+        return "success"
+    if raw == "failed":
+        return "partial" if counts["completed"] > 0 else "failed"
+    if raw in {"success", "partial"}:
+        return "partial" if counts["failed"] or counts["pending"] else "success"
+    if counts["failed"] and counts["pending"] == 0:
+        return "partial" if counts["completed"] > 0 else "failed"
+    return "running"
+
+
+def _shipping_checkpoint_counts(checkpoint: dict[str, Any]) -> dict[str, int]:
+    items = [item for item in (checkpoint.get("items") or []) if isinstance(item, dict)]
+    result = checkpoint.get("result") if isinstance(checkpoint.get("result"), dict) else {}
+    total = int(
+        checkpoint.get("totalCount")
+        or result.get("totalCheckpointItemCount")
+        or len(items)
+        or 0
+    )
+    completed = sum(
+        1 for item in items
+        if str(item.get("status") or "").lower() in {"success", "completed", "skipped"}
+    )
+    failed = sum(
+        1 for item in items
+        if str(item.get("status") or "").lower() in {"failed", "error", "interrupted"}
+    )
+    pending = max(0, total - completed - failed)
+    return {
+        "total": total,
+        "completed": completed,
+        "failed": failed,
+        "pending": pending,
+    }
+
+
+def _merge_shipping_checkpoint(
+    *,
+    existing: dict[str, Any],
+    payload: ShippingCheckpointPayload,
+    stored_files: list[dict[str, Any]],
+) -> dict[str, Any]:
+    now = datetime.utcnow().isoformat()
+    incoming = payload.checkpoint if isinstance(payload.checkpoint, dict) else {}
+    checkpoint = {
+        **existing,
+        **incoming,
+        "updatedAt": now,
+        "attemptId": payload.attemptId or incoming.get("attemptId") or existing.get("attemptId", ""),
+        "runId": payload.runId or incoming.get("runId") or existing.get("runId", ""),
+        "mode": _normalize_packing_list_resume_mode(payload.mode or incoming.get("mode", "")),
+        "message": payload.message or incoming.get("message") or existing.get("message", ""),
+    }
+
+    items_by_key: dict[str, dict[str, Any]] = {}
+    for item in [*(existing.get("items") or []), *(incoming.get("items") or [])]:
+        if not isinstance(item, dict):
+            continue
+        item_key = _shipping_checkpoint_item_key(item)
+        if item_key:
+            items_by_key[item_key] = {**items_by_key.get(item_key, {}), **item, "itemKey": item_key}
+
+    item_result = payload.itemResult if isinstance(payload.itemResult, dict) else None
+    if item_result:
+        item_key = _shipping_checkpoint_item_key(item_result)
+        if item_key:
+            items_by_key[item_key] = {
+                **items_by_key.get(item_key, {}),
+                **item_result,
+                "itemKey": item_key,
+                "updatedAt": now,
+            }
+
+    checkpoint["items"] = list(items_by_key.values())
+    if isinstance(payload.result, dict):
+        checkpoint["result"] = payload.result
+
+    all_stored_files = [
+        *[item for item in (existing.get("storedFiles") or []) if isinstance(item, dict)],
+        *[item for item in (incoming.get("storedFiles") or []) if isinstance(item, dict)],
+        *[_stored_file_checkpoint_payload(row) for row in stored_files],
+    ]
+    if all_stored_files:
+        stored_files_by_key: dict[str, dict[str, Any]] = {}
+        for file_item in all_stored_files:
+            file_key = str(
+                file_item.get("objectKey")
+                or file_item.get("downloadPath")
+                or file_item.get("id")
+                or ""
+            ).strip()
+            if file_key:
+                stored_files_by_key[file_key] = file_item
+        checkpoint["storedFiles"] = list(stored_files_by_key.values())
+
+    counts = _shipping_checkpoint_counts(checkpoint)
+    checkpoint.update({
+        "totalCount": counts["total"],
+        "completedCount": counts["completed"],
+        "failedCount": counts["failed"],
+        "pendingCount": counts["pending"],
+        "status": _normalize_shipping_batch_status(payload.status, counts),
+    })
+    return checkpoint
+
+
+def _shipping_checkpoint_item_key(item: dict[str, Any]) -> str:
+    direct_key = str(item.get("itemKey") or item.get("key") or "").strip()
+    if direct_key:
+        return direct_key
+    kind = str(item.get("kind") or "item").strip().lower()
+    if kind == "po":
+        row_index = str(item.get("rowIndex") or "").strip()
+        po_no = str(item.get("poNo") or item.get("no") or "").strip()
+        return f"po:{row_index}:{po_no}" if po_no else ""
+    equipment_id = str(item.get("changeEquipmentId") or item.get("equipmentId") or "").strip()
+    return f"equipment:{equipment_id}" if equipment_id else ""
+
+
 def _merge_packing_list_checkpoint(
     *,
     existing: dict[str, Any],
@@ -1639,6 +2088,49 @@ def _store_packing_list_checkpoint_file(
     })
 
 
+def _store_shipping_checkpoint_result_json(
+    batch_row: dict[str, Any],
+    payload: ShippingCheckpointPayload,
+) -> dict[str, Any]:
+    result = payload.result if isinstance(payload.result, dict) else {}
+    content = json.dumps(result, ensure_ascii=False, indent=2).encode("utf-8")
+    object_prefix = str(batch_row.get("object_prefix") or "").strip()
+    if not object_prefix:
+        automation_id = str(batch_row.get("automation_id") or "").strip()
+        storage_config = _shipping_storage_config(automation_id)
+        object_prefix = (
+            f"{storage_config['object_root']}/{_packing_list_date_folder()}/"
+            f"{sanitize_object_segment(batch_row['batch_id'])}"
+        )
+    attempt_id = sanitize_object_segment(payload.attemptId or "attempt")
+    object_key = f"{object_prefix}/{attempt_id}/result_json/result.json"
+    bucket = str(batch_row.get("bucket") or "").strip()
+    if not bucket:
+        automation_id = str(batch_row.get("automation_id") or "").strip()
+        bucket = get_minio_bucket(_shipping_storage_config(automation_id)["bucket_key"])
+    storage_record = put_object_bytes(
+        bucket=bucket,
+        object_key=object_key,
+        content=content,
+        content_type="application/json; charset=utf-8",
+    )
+    storage_run_id = (
+        payload.runId.strip()
+        or str(batch_row.get("run_id") or "").strip()
+        or str(batch_row["batch_id"])
+    )
+    return insert_automation_run_file({
+        "run_id": storage_run_id,
+        "file_role": "result_json",
+        "bucket": bucket,
+        "object_key": object_key,
+        "original_filename": "result.json",
+        "content_type": "application/json; charset=utf-8",
+        "file_size": storage_record["file_size"],
+        "sha256": storage_record["sha256"],
+    })
+
+
 async def _try_store_upload_file(
     *,
     run_id: str,
@@ -1812,7 +2304,12 @@ async def _store_upload_file(
 
 def _store_result_json(run_id: str, automation_id: str, result: Any) -> dict[str, Any]:
     content = json.dumps(result, ensure_ascii=False, indent=2).encode("utf-8")
-    if automation_id == PACKING_LIST_AUTOMATION_ID:
+    if automation_id in SHIPPING_AUTOMATION_STORAGE_CONFIG:
+        storage_config = SHIPPING_AUTOMATION_STORAGE_CONFIG[automation_id]
+        bucket = get_minio_bucket(storage_config["bucket_key"])
+        object_prefix = _shipping_result_object_prefix(run_id, automation_id, result)
+        object_key = f"{object_prefix}/result.json"
+    elif automation_id == PACKING_LIST_AUTOMATION_ID:
         bucket = get_minio_bucket(PACKING_LIST_BUCKET_KEY)
         object_prefix = _packing_list_result_object_prefix(run_id, result)
         object_key = f"{object_prefix}/{datetime.utcnow().strftime('%Y%m%d%H%M%S%f')}-result.json"
@@ -1839,6 +2336,26 @@ def _store_result_json(run_id: str, automation_id: str, result: Any) -> dict[str
         "file_size": storage_record["file_size"],
         "sha256": storage_record["sha256"],
     })
+
+
+def _shipping_result_object_prefix(run_id: str, automation_id: str, result: Any) -> str:
+    batch_id = ""
+    attempt_id = ""
+    if isinstance(result, dict):
+        checkpoint = result.get("checkpoint")
+        if isinstance(checkpoint, dict):
+            batch_id = str(checkpoint.get("batchId") or "").strip()
+            attempt_id = str(checkpoint.get("attemptId") or "").strip()
+        batch_id = batch_id or str(result.get("batchId") or "").strip()
+        attempt_id = attempt_id or str(result.get("attemptId") or "").strip()
+    if batch_id:
+        row = get_automation_batch(batch_id)
+        if row and row.get("automation_id") == automation_id and row.get("object_prefix"):
+            return f"{row['object_prefix']}/{sanitize_object_segment(attempt_id or 'final')}/result_json"
+    storage_config = SHIPPING_AUTOMATION_STORAGE_CONFIG[automation_id]
+    folder_id = sanitize_object_segment(batch_id or run_id or "run")
+    attempt_folder = sanitize_object_segment(attempt_id or "final")
+    return f"{storage_config['object_root']}/{_packing_list_date_folder()}/{folder_id}/{attempt_folder}/result_json"
 
 
 def _packing_list_result_object_prefix(run_id: str, result: Any) -> str:

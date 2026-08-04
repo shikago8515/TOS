@@ -22,6 +22,7 @@ from api.automation_storage_api import (
     PackingListCheckpointPayload,
     RunFilePayload,
     RunUpdatePayload,
+    ShippingCheckpointPayload,
     TicketOwnerAttemptPayload,
     TicketOwnerCheckpointPayload,
     TicketOwnerInterruptPayload,
@@ -1098,6 +1099,175 @@ class AutomationStorageTests(unittest.TestCase):
             for file_item in attempt_result["checkpoint"]["storedFiles"]
         }
         self.assertEqual(attempt_file_keys, object_keys)
+
+    def test_shipping_batches_use_module_specific_buckets_and_prefixes(self):
+        class FakeUploadFile:
+            filename = "shipping.xlsx"
+            content_type = automation_storage_api.EXCEL_CONTENT_TYPE
+
+            async def read(self):
+                return b"shipping-excel-source"
+
+        cases = (
+            (
+                "shipping-automation",
+                "shipping_automation",
+                "tos-shipping-automation",
+                r"^shipping-automation/\d{4}-\d{2}-\d{2}/ship-\d{14}-[a-f0-9]{8}/source/shipping\.xlsx$",
+            ),
+            (
+                "xinlongtai-shipping-automation",
+                "xinlongtai_shipping_automation",
+                "tos-xinlongtai-shipping-automation",
+                r"^xinlongtai-shipping-automation/\d{4}-\d{2}-\d{2}/xlts-\d{14}-[a-f0-9]{8}/source/shipping\.xlsx$",
+            ),
+        )
+        for automation_id, bucket_key, bucket_name, object_pattern in cases:
+            with self.subTest(automation_id=automation_id), \
+                 patch.object(automation_storage_api, "get_minio_bucket", return_value=bucket_name) as get_bucket, \
+                 patch.object(automation_storage_api, "put_object_bytes", return_value={
+                     "file_size": len(b"shipping-excel-source"),
+                     "sha256": "a" * 64,
+                 }) as put_object, \
+                 patch.object(
+                     automation_storage_api,
+                     "create_automation_batch",
+                     side_effect=lambda batch: packing_list_batch_row(batch),
+                 ), \
+                 patch.object(automation_storage_api, "insert_automation_run_file", return_value={
+                     "id": 91,
+                     "run_id": f"run-{automation_id}",
+                     "file_role": "source_excel",
+                     "bucket": bucket_name,
+                     "object_key": "source",
+                     "original_filename": "shipping.xlsx",
+                     "content_type": automation_storage_api.EXCEL_CONTENT_TYPE,
+                     "file_size": len(b"shipping-excel-source"),
+                     "sha256": "a" * 64,
+                     "created_at": datetime(2026, 8, 4, 8, 0, 0),
+                 }):
+                response = run_async(automation_storage_api.create_shipping_batch(
+                    automation_id,
+                    run_id=f"run-{automation_id}",
+                    batch_name="shipping.xlsx",
+                    source_file=FakeUploadFile(),
+                ))
+
+            self.assertTrue(response["ok"])
+            get_bucket.assert_called_once_with(bucket_key)
+            self.assertEqual(put_object.call_args.kwargs["bucket"], bucket_name)
+            self.assertRegex(put_object.call_args.kwargs["object_key"], object_pattern)
+            self.assertEqual(response["batch"]["automationId"], automation_id)
+            self.assertEqual(response["batch"]["bucket"], bucket_name)
+
+    def test_shipping_checkpoint_merges_150_incremental_business_items(self):
+        items = [
+            {
+                "itemKey": f"po:{index + 2}:PO-{index + 1:03d}",
+                "kind": "po",
+                "poNo": f"PO-{index + 1:03d}",
+                "rowIndex": index + 2,
+                "status": "pending",
+            }
+            for index in range(120)
+        ] + [
+            {
+                "itemKey": f"equipment:EQ-{index + 1:03d}",
+                "kind": "equipment",
+                "changeEquipmentId": f"EQ-{index + 1:03d}",
+                "status": "pending",
+            }
+            for index in range(30)
+        ]
+        checkpoint = automation_storage_api._merge_shipping_checkpoint(
+            existing={},
+            payload=ShippingCheckpointPayload(
+                runId="run-shipping-150",
+                attemptId="attempt-shipping-150",
+                status="running",
+                checkpoint={"totalCount": 150, "items": items},
+            ),
+            stored_files=[],
+        )
+        for index, item in enumerate(items):
+            checkpoint = automation_storage_api._merge_shipping_checkpoint(
+                existing=checkpoint,
+                payload=ShippingCheckpointPayload(
+                    runId="run-shipping-150",
+                    attemptId="attempt-shipping-150",
+                    status="success" if index == 149 else "running",
+                    checkpoint={"totalCount": 150},
+                    itemResult={
+                        **item,
+                        "status": "success",
+                        "result": {"ok": True},
+                    },
+                ),
+                stored_files=[],
+            )
+
+        self.assertEqual(checkpoint["status"], "success")
+        self.assertEqual(checkpoint["totalCount"], 150)
+        self.assertEqual(checkpoint["completedCount"], 150)
+        self.assertEqual(checkpoint["failedCount"], 0)
+        self.assertEqual(checkpoint["pendingCount"], 0)
+        self.assertEqual(len(checkpoint["items"]), 150)
+
+    def test_shipping_checkpoint_route_persists_terminal_attempt_result(self):
+        storage = PackingListStorageHarness(
+            batch_id="ship-20260804100000-abcdef12",
+            run_id="run-shipping-final",
+            attempt_id="ship-attempt-final",
+            total_count=2,
+        )
+        storage.batch.update({
+            "automation_id": "shipping-automation",
+            "module_id": "shipping-automation",
+            "bucket": "tos-shipping-automation",
+            "object_prefix": "shipping-automation/2026-08-04/ship-20260804100000-abcdef12",
+        })
+        items = [
+            {
+                "itemKey": "po:2:PO-001",
+                "kind": "po",
+                "poNo": "PO-001",
+                "rowIndex": 2,
+                "status": "success",
+                "result": {"ok": True},
+            },
+            {
+                "itemKey": "equipment:EQ-001",
+                "kind": "equipment",
+                "changeEquipmentId": "EQ-001",
+                "status": "success",
+                "result": {"ok": True},
+            },
+        ]
+
+        with storage.patched_api():
+            response = automation_storage_api.write_shipping_checkpoint(
+                "shipping-automation",
+                storage.batch_id,
+                ShippingCheckpointPayload(
+                    runId=storage.run_id,
+                    attemptId=storage.attempt_id,
+                    mode="new",
+                    status="success",
+                    message="completed",
+                    checkpoint={"totalCount": 2, "items": items},
+                    result={"ok": True, "completedPoCount": 1},
+                ),
+            )
+
+        self.assertTrue(response["ok"])
+        self.assertEqual(response["batch"]["status"], "success")
+        self.assertEqual(response["batch"]["completedCount"], 2)
+        self.assertEqual(storage.attempts[storage.attempt_id]["status"], "success")
+        self.assertEqual(len(storage.objects), 1)
+        self.assertIn(
+            "/ship-attempt-final/result_json/result.json",
+            next(iter(storage.objects)),
+        )
 
     def test_ticket_owner_result_excel_is_built_on_server(self):
         existing_row = build_run_row("run-ticket", status="running")

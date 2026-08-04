@@ -30,7 +30,7 @@
       <div class="plr-stat-grid">
         <span>
           <b>{{ counts.completed }}</b>
-          {{ text('已下载') }}
+          {{ text(completedLabel) }}
         </span>
         <span>
           <b>{{ counts.failed }}</b>
@@ -98,7 +98,7 @@
               <span>{{ batchStatusText }} · {{ batchSummary }}</span>
             </div>
             <div class="plr-batch-modal__stats">
-              <span><b>{{ counts.completed }}</b>{{ text('已下载') }}</span>
+              <span><b>{{ counts.completed }}</b>{{ text(completedLabel) }}</span>
               <span><b>{{ counts.failed }}</b>{{ text('失败') }}</span>
               <span><b>{{ counts.pending }}</b>{{ text('待继续') }}</span>
             </div>
@@ -118,18 +118,18 @@
           <div v-if="!downloadFiles.length" class="plr-batch-modal__empty">
             <AppIcon name="info" />
             <strong>{{ text('当前批次暂无可下载文件') }}</strong>
-            <p>{{ text('每完成一个箱单，文件会自动归档到这里。') }}</p>
+            <p>{{ text(archiveHint) }}</p>
           </div>
 
           <div v-else class="plr-batch-modal__content">
             <div v-if="checkpointItems.length" class="plr-modal-section">
               <div class="plr-modal-section__head">
-                <strong>{{ text('箱单状态') }}</strong>
-                <small>{{ text('已下载、失败和待继续一眼可见') }}</small>
+                <strong>{{ text(itemStatusLabel) }}</strong>
+                <small>{{ text(itemStatusHint) }}</small>
               </div>
-              <div class="plr-checkpoints" :aria-label="text('箱单状态')">
-                <span v-for="item in checkpointItems" :key="item.no" :class="`plr-checkpoint plr-checkpoint--${item.status || 'pending'}`">
-                  <b>{{ item.no || '-' }}</b>
+              <div class="plr-checkpoints" :aria-label="text(itemStatusLabel)">
+                <span v-for="item in checkpointItems" :key="checkpointItemKey(item)" :class="`plr-checkpoint plr-checkpoint--${item.status || 'pending'}`">
+                  <b>{{ checkpointItemLabel(item) }}</b>
                   <small>{{ formatCheckpointStatus(item.status) }}</small>
                 </span>
               </div>
@@ -168,7 +168,7 @@
               <span><AppIcon name="layers" /></span>
               <div>
                 <h3>{{ text('历史批次') }}</h3>
-                <p>{{ text('选择任意批次继续下载，不限最近一次。') }}</p>
+                <p>{{ text(historyHint) }}</p>
               </div>
             </div>
             <button class="plr-batch-modal__close" type="button" :aria-label="text('关闭')" @click="closeHistoryModal">
@@ -186,7 +186,7 @@
           <div v-if="!batches.length && !historyLoading" class="plr-batch-modal__empty">
             <AppIcon name="info" />
             <strong>{{ text('暂无历史批次') }}</strong>
-            <p>{{ text('执行一次自动下载后，这里会显示可继续和可查看的批次。') }}</p>
+            <p>{{ text(emptyHistoryHint) }}</p>
           </div>
 
           <div v-else class="plr-history-list">
@@ -228,7 +228,7 @@ import { useAppLanguage } from '../../../shared/i18n/appLanguage'
 import { showAppAlert } from '../../../shared/ui/appAlert'
 import AppIcon from '../../../shared/ui/AppIcon.vue'
 import type { PackingListBatchRecord, PackingListCheckpointItem } from '../../web-automation/webAutomationApi'
-import { downloadAutomationStoredFile, getPackingListAutoDownloadStorageBackendBaseUrl } from '../../web-automation/webAutomationApi'
+import { downloadAutomationStoredFile, getAutomationCheckpointStorageBackendBaseUrl } from '../../web-automation/webAutomationApi'
 
 type PackingListStoredFile = NonNullable<PackingListCheckpointItem['storedFiles']>[number]
 type BatchDownloadFile = PackingListStoredFile & {
@@ -238,7 +238,8 @@ type BatchDownloadFile = PackingListStoredFile & {
   source?: boolean
 }
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
+  automationId?: string
   batch: PackingListBatchRecord | null
   batches: PackingListBatchRecord[]
   sending: boolean
@@ -247,7 +248,21 @@ const props = defineProps<{
   executorActive: boolean
   allowDelete?: boolean
   deletingBatchId?: string
-}>()
+  completedLabel?: string
+  itemStatusLabel?: string
+  itemStatusHint?: string
+  archiveHint?: string
+  historyHint?: string
+  emptyHistoryHint?: string
+}>(), {
+  automationId: 'packing-list-auto-download',
+  completedLabel: '已下载',
+  itemStatusLabel: '箱单状态',
+  itemStatusHint: '已下载、失败和待继续一眼可见',
+  archiveHint: '每完成一个箱单，文件会自动归档到这里。',
+  historyHint: '选择任意批次继续下载，不限最近一次。',
+  emptyHistoryHint: '执行一次自动下载后，这里会显示可继续和可查看的批次。',
+})
 
 const emit = defineEmits<{
   refresh: []
@@ -266,7 +281,12 @@ const downloading = ref(false)
 
 const checkpointItems = computed(() => {
   const items = props.batch?.checkpoint?.items
-  return Array.isArray(items) ? items.slice(0, 18) : []
+  if (!Array.isArray(items)) return []
+  const statusOrder = new Map([['failed', 0], ['error', 0], ['interrupted', 1], ['pending', 2], ['running', 3], ['success', 4], ['skipped', 5]])
+  return items.slice().sort((left, right) => (
+    (statusOrder.get(String(left.status || '').toLowerCase()) ?? 9)
+    - (statusOrder.get(String(right.status || '').toLowerCase()) ?? 9)
+  )).slice(0, 300)
 })
 
 const counts = computed(() => {
@@ -328,7 +348,7 @@ const resumeDisabledHint = computed(() => {
   if (canResume.value) return ''
   if (isActuallyRunningBatch.value) return text('当前批次正在执行，停止后才可以继续未完成。')
   if (!props.batch?.resumable) return text('当前批次已完成，不需要续跑。')
-  return text('当前批次没有可继续的箱单。')
+  return text('当前批次没有可继续的业务项。')
 })
 const retryDisabledHint = computed(() => {
   if (canRetryFailed.value) return ''
@@ -371,7 +391,7 @@ async function downloadFile(file: BatchDownloadFile): Promise<void> {
   if (downloading.value) return
   downloading.value = true
   try {
-    const backendBaseUrl = await getPackingListAutoDownloadStorageBackendBaseUrl()
+    const backendBaseUrl = await getAutomationCheckpointStorageBackendBaseUrl(props.automationId)
     await downloadAutomationStoredFile(file, { backendBaseUrl })
     emit('notice', { tone: 'success', message: text('文件下载已开始。') })
   } catch (error) {
@@ -388,7 +408,7 @@ async function downloadAllFiles(): Promise<void> {
   downloading.value = true
   let downloaded = 0
   try {
-    const backendBaseUrl = await getPackingListAutoDownloadStorageBackendBaseUrl()
+    const backendBaseUrl = await getAutomationCheckpointStorageBackendBaseUrl(props.automationId)
     for (const file of downloadFiles.value) {
       await downloadAutomationStoredFile(file, { backendBaseUrl })
       downloaded += 1
@@ -435,7 +455,7 @@ function collectBatchDownloadFiles(batch: PackingListBatchRecord | null): BatchD
 
   const items = Array.isArray(batch.checkpoint?.items) ? batch.checkpoint.items : []
   for (const item of items) {
-    const itemNo = String(item.no || '').trim()
+    const itemNo = checkpointItemLabel(item)
     const storedFiles = Array.isArray(item.storedFiles) ? item.storedFiles : []
     for (const file of storedFiles) {
       pushFile(file, { label: formatStoredFileRole(file.fileRole), itemNo })
@@ -470,11 +490,19 @@ function formatBatchStatus(status: string): string {
 
 function formatCheckpointStatus(status: string): string {
   const normalized = String(status || '').toLowerCase()
-  if (normalized === 'success') return text('已下载')
+  if (normalized === 'success' || normalized === 'completed' || normalized === 'skipped') return text(props.completedLabel)
   if (normalized === 'failed' || normalized === 'error') return text('失败')
   if (normalized === 'running') return text('执行中')
   if (normalized === 'interrupted') return text('已中断')
   return text('待继续')
+}
+
+function checkpointItemKey(item: PackingListCheckpointItem): string {
+  return String(item.itemKey || item.key || item.no || item.poNo || item.changeEquipmentId || '-')
+}
+
+function checkpointItemLabel(item: PackingListCheckpointItem): string {
+  return String(item.label || item.no || item.poNo || item.changeEquipmentId || item.itemKey || '-')
 }
 
 function formatBatchSummary(batch: PackingListBatchRecord): string {

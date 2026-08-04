@@ -63,6 +63,7 @@ import {
   isTransientInforNexusGatewayText,
   runWithInforNexusTransientRetry,
 } from "./modules/shared/infornexus-transient-recovery.mjs";
+import { createShippingCheckpointState } from "./modules/shared/shipping-checkpoint.mjs";
 import { createBrowserSession } from "./shared/browser-session-factory.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -667,11 +668,20 @@ const server = http.createServer(async (req, res) => {
         previewPdfDownloadRootDirectory,
         previewPdfDownloadDirectory,
         totalPoCount: poRows.length,
+        batchId: String(body?.batchId || "").trim(),
+        attemptId: String(body?.attemptId || "").trim(),
+        resumeMode: String(body?.resumeMode || "new").trim(),
       });
 
       try {
         const result = await runShippingFile(credentials, poRows, inputFileName, activeRun.runId, {
           headless,
+          automationId: isXinlongtaiShippingRun ? XINLONGTAI_SHIPPING_AUTOMATION_ID : "shipping-automation",
+          backendRunId: String(body?.backendRunId || "").trim(),
+          batchId: String(body?.batchId || "").trim(),
+          attemptId: String(body?.attemptId || "").trim(),
+          resumeMode: String(body?.resumeMode || "new").trim(),
+          checkpoint: body?.checkpoint && typeof body.checkpoint === "object" ? body.checkpoint : null,
           shipmentScanAction: isXinlongtaiShippingRun ? "remove-change-equipment-id" : "assign-equipment-id",
           fillOriginDeclaration: isXinlongtaiShippingRun && shouldFillOriginDeclaration(body),
           downloadPreviewPdf: previewPdfDownloadEnabled,
@@ -686,6 +696,11 @@ const server = http.createServer(async (req, res) => {
           ok: result.ok,
           finalUrl: result.finalUrl,
           inputFileName,
+          batchId: result.batchId || "",
+          attemptId: result.attemptId || "",
+          resumeMode: result.resumeMode || "new",
+          resumeSkippedItemCount: result.resumeSkippedItemCount || 0,
+          checkpointStatus: result.checkpointStatus || "",
           totalPoCount: result.totalPoCount,
           completedPoCount: result.completedPoCount,
           failedPoCount: result.failedPoCount,
@@ -2551,6 +2566,12 @@ async function runShipping2BulkFile(credentials, bulkType, inputFileName, runId,
 async function runShippingFile(credentials, poRows, inputFileName, runId, options = {}) {
   return runShippingWorkflow(credentials, {
     runId,
+    automationId: options?.automationId,
+    backendRunId: options?.backendRunId,
+    batchId: options?.batchId,
+    attemptId: options?.attemptId,
+    resumeMode: options?.resumeMode,
+    checkpoint: options?.checkpoint,
     poRows,
     inputFileName,
     fillPoNumbers: true,
@@ -2897,14 +2918,32 @@ async function runShippingWorkflow(credentials, runContext) {
     : shouldOpenShipmentScan
       ? "shipment-scan"
       : "infornexus-home";
-  const poResults = [];
-  const createShipmentResults = [];
-  let createShipmentBatches = [];
-  let createShipmentEquipmentIds = [];
   const fillOriginDeclaration = Boolean(runContext?.fillOriginDeclaration);
   const downloadPreviewPdf = Boolean(runContext?.downloadPreviewPdf);
   const previewPdfDownloadRootDirectory = String(runContext?.previewPdfDownloadRootDirectory || "").trim();
   const previewPdfDownloadDirectory = String(runContext?.previewPdfDownloadDirectory || "").trim();
+  const createShipmentBatches = collectCreateShipmentBatches(poRows);
+  createShipmentBatches.forEach((batch) => {
+    batch.fillOriginDeclaration = fillOriginDeclaration;
+    batch.downloadPreviewPdf = downloadPreviewPdf;
+    batch.previewPdfDownloadDirectory = previewPdfDownloadDirectory;
+    batch.preferDirectPreviewPdfRequest = Boolean(downloadPreviewPdf);
+  });
+  const createShipmentEquipmentIds = createShipmentBatches.map((batch) => batch.changeEquipmentId);
+  const checkpointState = createShippingCheckpointState({
+    automationId: runContext?.automationId,
+    runId: runContext?.backendRunId || runId,
+    batchId: runContext?.batchId,
+    attemptId: runContext?.attemptId,
+    resumeMode: runContext?.resumeMode,
+    checkpointConfig: runContext?.checkpoint,
+    poRows,
+    equipmentBatches: createShipmentBatches,
+    log,
+  });
+  const poResults = checkpointState.getPreviousPoResults();
+  const createShipmentResults = checkpointState.getPreviousEquipmentResults();
+  const resumeSkippedItemCount = checkpointState.getResumeSkippedCount();
   let releasedBulkResult = null;
   let unreleasedBulkResult = null;
   const automationBadgeTitle = resolveShippingAutomationBadgeTitle({
@@ -2942,6 +2981,13 @@ async function runShippingWorkflow(credentials, runContext) {
   };
 
   try {
+    if (shouldFillPoNumbers) {
+      await checkpointState.initialize(
+        resumeSkippedItemCount > 0
+          ? `断点已加载，跳过 ${resumeSkippedItemCount} 个已完成业务项。`
+          : "Shipping 批次已规划，准备执行。",
+      );
+    }
     if (shouldOpenShipmentScan && canUseInforNexusExtensionLaunch(config.browser, browserLaunchOptions)) {
       const persistentLaunchOptions = {
         ...browserLaunchOptions,
@@ -3033,9 +3079,10 @@ async function runShippingWorkflow(credentials, runContext) {
     }
 
     if (shouldFillPoNumbers) {
-      for (let index = 0; index < poRows.length; index += 1) {
-        const poRow = poRows[index];
-        const nextPoRow = poRows[index + 1] || null;
+      const poRowsToRun = checkpointState.getPoRowsToRun();
+      for (let index = 0; index < poRowsToRun.length; index += 1) {
+        const poRow = poRowsToRun[index];
+        const nextPoRow = poRowsToRun[index + 1] || null;
         try {
           await showRunBadge(`正在处理 Shipment Scan PO ${String(poRow?.poNo || "").trim()}`, {
             phase: "shipment-scan-po",
@@ -3058,14 +3105,20 @@ async function runShippingWorkflow(credentials, runContext) {
               },
             ),
           });
-          poResults.push({
+          const poResult = {
             ...poRow,
             ok: true,
             changeEquipmentApplyStatus: String(shipmentResult?.status || "applied"),
             shipmentScanAttemptCount: Number(shipmentResult?.attemptCount || 1),
             shipmentScanRecoveryCount: Number(shipmentResult?.recoveryCount || 0),
             cartonRangeCheck: shipmentResult?.cartonRangeCheck || buildCartonRangeCheckForFailure(poRow, ""),
-          });
+          };
+          poResults.push(poResult);
+          await checkpointState.recordPoResult(
+            poRow,
+            poResult,
+            `Shipment Scan PO ${String(poRow?.poNo || "").trim()} 已完成。`,
+          );
           await showRunBadge(`Shipment Scan PO ${String(poRow?.poNo || "").trim()} 已完成`, {
             phase: "shipment-scan-po",
             currentCount: index + 1,
@@ -3077,6 +3130,9 @@ async function runShippingWorkflow(credentials, runContext) {
             await prepareForNextShipmentPoIteration(page, poRow.poNo, nextPoRow.poNo, shipmentScanAction);
           }
         } catch (error) {
+          if (error?.shippingCheckpointPersistenceFailed) {
+            throw error;
+          }
           const normalizedError = normalizeRunError(
             error,
             page,
@@ -3085,7 +3141,7 @@ async function runShippingWorkflow(credentials, runContext) {
           );
           const failureReason = normalizedError.message;
           const businessDataEmpty = isBusinessDataEmptyError(normalizedError);
-          poResults.push({
+          const poResult = {
             ...poRow,
             ok: false,
             skipped: businessDataEmpty,
@@ -3094,7 +3150,9 @@ async function runShippingWorkflow(credentials, runContext) {
             errorCode: normalizedError.code || "",
             failedStep: classifyPoFailureStep(failureReason),
             cartonRangeCheck: buildCartonRangeCheckForFailure(poRow, failureReason),
-          });
+          };
+          poResults.push(poResult);
+          await checkpointState.recordPoResult(poRow, poResult, failureReason);
           log(businessDataEmpty
             ? "Shipment PO returned no business data; skipped and continuing."
             : "Shipment PO failed; recorded and continuing.", {
@@ -3124,14 +3182,6 @@ async function runShippingWorkflow(credentials, runContext) {
         }
       }
 
-      createShipmentBatches = collectCreateShipmentBatches(poRows);
-      createShipmentBatches.forEach((batch) => {
-        batch.fillOriginDeclaration = fillOriginDeclaration;
-        batch.downloadPreviewPdf = downloadPreviewPdf;
-        batch.previewPdfDownloadDirectory = previewPdfDownloadDirectory;
-        batch.preferDirectPreviewPdfRequest = Boolean(downloadPreviewPdf);
-      });
-      createShipmentEquipmentIds = createShipmentBatches.map((batch) => batch.changeEquipmentId);
       if (createShipmentBatches.length > 0) {
         log("Prepared Create Shipment batches.", {
           batchCount: createShipmentBatches.length,
@@ -3153,9 +3203,10 @@ async function runShippingWorkflow(credentials, runContext) {
         });
       }
 
-      for (let batchIndex = 0; batchIndex < createShipmentBatches.length; batchIndex += 1) {
-        const createShipmentBatch = createShipmentBatches[batchIndex];
-        const nextCreateShipmentBatch = createShipmentBatches[batchIndex + 1] || null;
+      const createShipmentBatchesToRun = checkpointState.getEquipmentBatchesToRun();
+      for (let batchIndex = 0; batchIndex < createShipmentBatchesToRun.length; batchIndex += 1) {
+        const createShipmentBatch = createShipmentBatchesToRun[batchIndex];
+        const nextCreateShipmentBatch = createShipmentBatchesToRun[batchIndex + 1] || null;
         const changeEquipmentId = createShipmentBatch.changeEquipmentId;
         try {
           await showRunBadge(`正在 Create Shipment 设备 ${changeEquipmentId}`, {
@@ -3177,7 +3228,7 @@ async function runShippingWorkflow(credentials, runContext) {
           });
           const createShipmentOk = createShipmentResult?.ok !== false;
           const createShipmentError = String(createShipmentResult?.error || "").trim();
-          createShipmentResults.push({
+          const equipmentResult = {
             changeEquipmentId,
             poNos: createShipmentBatch.poNos,
             ok: createShipmentOk,
@@ -3186,7 +3237,13 @@ async function runShippingWorkflow(credentials, runContext) {
             stageResults: createShipmentResult?.stageResults || [],
             originDeclarationFillResult: createShipmentResult?.originDeclarationFillResult || null,
             previewPdfDownloadResult: createShipmentResult?.previewPdfDownloadResult || null,
-          });
+          };
+          createShipmentResults.push(equipmentResult);
+          await checkpointState.recordEquipmentResult(
+            createShipmentBatch,
+            equipmentResult,
+            createShipmentError || `Create Shipment 设备 ${changeEquipmentId} 已处理。`,
+          );
           await showRunBadge(
             createShipmentOk
               ? `Create Shipment 设备 ${changeEquipmentId} 已完成`
@@ -3201,6 +3258,9 @@ async function runShippingWorkflow(credentials, runContext) {
             },
           );
         } catch (error) {
+          if (error?.shippingCheckpointPersistenceFailed) {
+            throw error;
+          }
           const normalizedError = normalizeRunError(
             error,
             page,
@@ -3209,7 +3269,7 @@ async function runShippingWorkflow(credentials, runContext) {
           );
           const failureReason = normalizedError.message;
           const businessDataEmpty = isBusinessDataEmptyError(normalizedError);
-          createShipmentResults.push({
+          const equipmentResult = {
             changeEquipmentId,
             poNos: createShipmentBatch.poNos,
             ok: false,
@@ -3218,7 +3278,13 @@ async function runShippingWorkflow(credentials, runContext) {
             error: failureReason,
             errorCode: normalizedError.code || "",
             failedStep: classifyPoFailureStep(failureReason),
-          });
+          };
+          createShipmentResults.push(equipmentResult);
+          await checkpointState.recordEquipmentResult(
+            createShipmentBatch,
+            equipmentResult,
+            failureReason,
+          );
           log(businessDataEmpty
             ? "Create Shipment returned no business data; skipped and continuing."
             : "Create Shipment batch failed.", {
@@ -3295,10 +3361,15 @@ async function runShippingWorkflow(credentials, runContext) {
     const shipping2BulkSaveMessage = shipping2BulkType === "unreleased"
       ? formatUnreleasedBulkSaveDecisionMessage(shipping2BulkResult?.saveResult)
       : formatReleasedBulkSaveDecisionMessage(shipping2BulkResult?.saveResult);
+    const checkpointBeforeFinal = checkpointState.snapshot("running");
+    const pendingCheckpointItemCount = Number(checkpointBeforeFinal.pendingCount || 0);
 
     const result = {
       runId,
-      ok: failedPoCount === 0 && failedCreateShipmentCount === 0 && failedShipping2BulkRowCount === 0,
+      ok: failedPoCount === 0
+        && failedCreateShipmentCount === 0
+        && failedShipping2BulkRowCount === 0
+        && pendingCheckpointItemCount === 0,
       loginSuccess: true,
       shipmentScanOpened: shouldOpenShipmentScan,
       eventManagementOpened: shouldOpenEventManagement,
@@ -3344,6 +3415,12 @@ async function runShippingWorkflow(credentials, runContext) {
       previewPdfSavedPaths: previewPdfDownloads.map((item) => item.filePath).filter(Boolean),
       createShipmentResults,
       selectedAction: isShipping2BulkRun ? shipping2BulkLabel : shouldFillPoNumbers ? shipmentScanAction : "",
+      batchId: checkpointState.batchId,
+      attemptId: checkpointState.attemptId,
+      resumeMode: checkpointState.mode,
+      resumeSkippedItemCount,
+      totalCheckpointItemCount: Number(checkpointBeforeFinal.totalCount || 0),
+      pendingCheckpointItemCount,
       message: shouldFillPoNumbers
         ? formatShippingAutomationResultMessage({
           totalPoCount: poRows.length,
@@ -3372,6 +3449,15 @@ async function runShippingWorkflow(credentials, runContext) {
         lifecycleEvents: lifecycle?.events || [],
       },
     };
+
+    if (shouldFillPoNumbers) {
+      result.checkpoint = await checkpointState.finalize(
+        result,
+        result.ok ? "success" : "partial",
+        result.message,
+      );
+      result.checkpointStatus = result.checkpoint.status;
+    }
 
     if (config.keepBrowserOpenOnSuccessMs > 0) {
       await page.waitForTimeout(config.keepBrowserOpenOnSuccessMs).catch(() => {});
@@ -3419,6 +3505,8 @@ async function runShippingWorkflow(credentials, runContext) {
     const previewPdfDownloads = collectCreateShipmentPreviewPdfDownloads(createShipmentResults);
     const previewPdfDownloadFailures = collectCreateShipmentPreviewPdfFailures(createShipmentResults);
     const previewPdfDownloadSkippedCount = countCreateShipmentPreviewPdfSkipped(createShipmentResults);
+    const interrupted = hasPageLifecycleEnded(page, lifecycle) || isClosedTargetError(error);
+    const checkpointBeforeFinal = checkpointState.snapshot(interrupted ? "interrupted" : "failed");
 
     const result = {
       runId,
@@ -3488,6 +3576,12 @@ async function runShippingWorkflow(credentials, runContext) {
       previewPdfSavedPaths: previewPdfDownloads.map((item) => item.filePath).filter(Boolean),
       createShipmentResults,
       selectedAction: isShipping2BulkRun ? shipping2BulkLabel : shouldFillPoNumbers ? shipmentScanAction : "",
+      batchId: checkpointState.batchId,
+      attemptId: checkpointState.attemptId,
+      resumeMode: checkpointState.mode,
+      resumeSkippedItemCount,
+      totalCheckpointItemCount: Number(checkpointBeforeFinal.totalCount || 0),
+      pendingCheckpointItemCount: Number(checkpointBeforeFinal.pendingCount || 0),
       message: shouldFillPoNumbers
         ? formatShippingAutomationResultMessage({
           totalPoCount: poRows.length,
@@ -3514,6 +3608,27 @@ async function runShippingWorkflow(credentials, runContext) {
         lifecycleEvents: lifecycle?.events || [],
       },
     };
+
+    if (shouldFillPoNumbers) {
+      try {
+        result.checkpoint = await checkpointState.finalize(
+          result,
+          interrupted ? "interrupted" : "failed",
+          result.message,
+        );
+      } catch (checkpointError) {
+        result.checkpoint = checkpointBeforeFinal;
+        result.checkpointPersistenceError = checkpointError instanceof Error
+          ? checkpointError.message
+          : String(checkpointError || "Shipping checkpoint persistence failed.");
+        log("Shipping final checkpoint persistence failed.", {
+          batchId: checkpointState.batchId,
+          attemptId: checkpointState.attemptId,
+          error: result.checkpointPersistenceError,
+        });
+      }
+      result.checkpointStatus = result.checkpoint.status;
+    }
 
     if (page && config.keepBrowserOpenOnErrorMs > 0) {
       await page.waitForTimeout(config.keepBrowserOpenOnErrorMs).catch(() => {});

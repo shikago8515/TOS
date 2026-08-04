@@ -21,6 +21,8 @@ DEFAULT_BUCKET_NAMES = {
     "results": "tos-results",
     "downloads": "tos-downloads",
     "upload_backups": "tos-upload-backups",
+    "shipping_automation": "tos-shipping-automation",
+    "xinlongtai_shipping_automation": "tos-xinlongtai-shipping-automation",
     "packing_list_auto_download": "tos-packing-list-auto-download",
     "po_auto_download": "tos-po-auto-download",
     "inspection_report_auto_download": "tos-inspection-report-auto-download",

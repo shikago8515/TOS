@@ -45,6 +45,18 @@ The workbook must include `PO No` and `change equipment ID` columns. For each pa
 
 If any PO row fails, the executor writes both JSON and Excel failure reports into `run-artifacts`, including the failed step and raw error reason for each PO.
 
+## VENT / YUEN TAI+XO checkpoint retry
+
+`/api/run-shipping-file` and `/api/run-xinlongtai-shipping-file` accept the optional batch fields `backendBaseUrl`, `backendRunId`, `batchId`, `attemptId`, `resumeMode`, and `checkpoint`. The original Shipment Scan and Create Shipment page operations remain unchanged; the executor only wraps them with durable status writes:
+
+- one checkpoint after each PO finishes;
+- one checkpoint after each Create Shipment equipment group finishes;
+- `continue` skips successful items and runs failed plus pending items;
+- `retry-failed` runs only failed/interrupted items from the selected previous batch;
+- closing/stopping the browser marks the batch `interrupted` so it can be resumed with the same `batchId` and a new `attemptId`.
+
+VENT stores source workbooks and batch results under `tos-shipping-automation`; YUEN TAI+XO uses `tos-xinlongtai-shipping-automation`. Credentials, cookies, and browser session data are never written to checkpoint JSON.
+
 ## PO Auto Download
 
 The `PO 自动下载` scene is implemented as an independent frontend page under `tms-frontend/src/pages/po-auto-download/` and an independent executor module under `po-auto-download/`.

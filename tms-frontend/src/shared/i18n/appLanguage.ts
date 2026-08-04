@@ -948,6 +948,12 @@ const staticTextTranslations: Record<string, string> = {
     'The local executor was stopped. The current batch is interrupted and can be resumed.',
   '用户已停止本机执行器，当前批次已中断，可从断点继续。':
     'The local executor was stopped. The current batch is interrupted and can be resumed.',
+  '用户已停止本机执行器，当前批次已中断，可单独重试上一批失败项。':
+    'The local executor was stopped. The current batch is interrupted, and failed items from the previous attempt can be retried separately.',
+  '本机执行器未完成本批任务，可从上一批断点继续。':
+    'The local executor did not finish this batch. Continue from the previous checkpoint.',
+  '本机执行器连接已中断，可单独重试上一批失败项。':
+    'The local executor connection was interrupted. Failed items from the previous attempt can be retried separately.',
   箱单PDF已部分下载可通过断点续跑继续未完成批次:
     'Packing List PDFs were partially downloaded. Resume the batch to continue unfinished items.',
   '箱单 PDF 已部分下载，可通过断点续跑继续未完成批次。':
@@ -992,6 +998,7 @@ const staticTextTranslations: Record<string, string> = {
   '当前批次已完成，不需要续跑。': 'The current batch is complete and does not need to resume.',
   当前批次没有可继续的箱单: 'The current batch has no packing lists to continue.',
   '当前批次没有可继续的箱单。': 'The current batch has no packing lists to continue.',
+  '当前批次没有可继续的业务项。': 'The current batch has no business items to continue.',
   当前批次正在执行停止后才可以重试失败项:
     'The current batch is running. Stop it before retrying failed items.',
   '当前批次正在执行，停止后才可以重试失败项。':

@@ -261,6 +261,28 @@
             </div>
           </div>
 
+          <PackingListBatchResumeCard
+            automation-id="xinlongtai-shipping-automation"
+            :batch="latestBatch"
+            :batches="batchHistory"
+            :sending="sending"
+            :refreshing="batchRefreshing"
+            :history-loading="batchHistoryLoading"
+            :executor-active="Boolean(activeShippingRun)"
+            completed-label="已完成"
+            item-status-label="PO / 设备组状态"
+            item-status-hint="失败项优先显示，可单独重试上一批失败项"
+            archive-hint="源 Excel 和每次执行结果会归档到当前批次。"
+            history-hint="选择上一批任务查看状态或单独重试失败项。"
+            empty-history-hint="执行一次 Shipping 后，这里会显示批次和失败项。"
+            @refresh="refreshCurrentBatch"
+            @refresh-history="refreshBatchHistory"
+            @select-batch="selectHistoryBatch"
+            @continue="continueShippingBatch"
+            @retry-failed="retryFailedShippingBatch"
+            @notice="handleBatchNotice"
+          />
+
           <DownloadCenterModuleHistoryPanel :automation-id="entry.id" :refresh-signal="lastRawResponse" />
 
           <!-- Raw Response -->
@@ -314,8 +336,10 @@ import { useAppLanguage } from '../../../shared/i18n/appLanguage'
 import AutomationStartupProgress from '../../web-automation/components/AutomationStartupProgress.vue'
 import AutomationAccountProfileManager from '../../web-automation/components/AutomationAccountProfileManager.vue'
 import DownloadCenterModuleHistoryPanel from '../../download-center/components/DownloadCenterModuleHistoryPanel.vue'
+import PackingListBatchResumeCard from '../../packing-list-auto-download/components/PackingListBatchResumeCard.vue'
 import type { AutomationAppInfo } from '../../../types/electronApi'
-import type { AutomationRunFileInput, AutomationRunRecord, AutomationTemplate, LocalExecutorHealth } from '../../web-automation/webAutomationApi'
+import type { AutomationRunFileInput, AutomationRunRecord, AutomationTemplate, LocalExecutorHealth, PackingListBatchRecord } from '../../web-automation/webAutomationApi'
+import { useAutomationCheckpointBatch, type AutomationCheckpointResumeMode } from '../../web-automation/useAutomationCheckpointBatch'
 import { attachAutomationRunFileContents } from '../../web-automation/automationRunFileContent'
 import {
   createAutomationRunRecord, downloadAutomationTemplate,
@@ -370,6 +394,16 @@ type PreviewPdfResultSummary = { total: number; success: number; failed: number;
 const router = useRouter(); const { text } = useAppLanguage()
 const entry = getWebAutomationEntry(XINLONGTAI_SHIPPING_ENTRY_ID)
 const electronSupported = hasElectronAutomationSupport()
+const batchResume = useAutomationCheckpointBatch(XINLONGTAI_SHIPPING_ENTRY_ID)
+const {
+  batchHistory,
+  batchHistoryLoading,
+  batchRefreshing,
+  latestBatch,
+  refreshBatchHistory,
+  refreshCurrentBatch,
+  selectHistoryBatch,
+} = batchResume
 
 const activeApp = ref<AutomationAppInfo | null>(null)
 const executorHealth = ref<LocalExecutorHealth | null>(null)
@@ -544,6 +578,7 @@ async function initializeScenario(): Promise<void> {
   restorePreviewPdfDirectory()
   statusLabel.value = '待命'; statusText.value = '等待上传 Excel 并执行 Shipping。'
   await refreshAutomationTemplates(); await refreshCredentialProfile(); await refreshExecutorState(true)
+  await batchResume.refreshLatestBatch().catch(() => {})
   if (electronSupported && activeApp.value?.available && !isLocalExecutorBusy(executorHealth.value)) await startActiveApp(true)
 }
 
@@ -622,7 +657,10 @@ function findXinlongtaiShippingActiveRun(health: LocalExecutorHealth | null | un
 
 function startActiveRunStatePolling(): void {
   if (activeRunStateTimer !== null) return
-  activeRunStateTimer = window.setInterval(() => { void refreshExecutorState(true) }, 3500)
+  activeRunStateTimer = window.setInterval(() => {
+    void refreshExecutorState(true)
+    void batchResume.refreshCurrentBatch().catch(() => {})
+  }, 3500)
 }
 
 function stopActiveRunStatePolling(): void {
@@ -789,10 +827,16 @@ async function startActiveApp(silent: boolean): Promise<void> {
 async function stopActiveApp(): Promise<void> {
   if (!entry) return
   try {
+    await batchResume.markInterrupted(text('用户已停止本机执行器，当前批次已中断，可单独重试上一批失败项。')).catch(() => {})
     const r = await stopAutomationConsole(entry.appId); if (!r.success) throw new Error(r.error || '停止失败')
     executorHealth.value = null; clearRestoredActiveRunState(); if (activeApp.value) activeApp.value = { ...activeApp.value, running: false }
     await refreshExecutorState(true).catch(() => {}); messageTone.value = 'info'; message.value = text('执行器已停止。')
   } catch (e) { messageTone.value = 'error'; message.value = readErrorMessage(e, text('停止失败')) }
+}
+
+function handleBatchNotice(notice: { tone: 'success' | 'error'; message: string }): void {
+  messageTone.value = notice.tone
+  message.value = notice.message
 }
 
 function handleFileSelect(e: Event): void { const f = getExcelFile((e.target as HTMLInputElement).files); if (f) setSelectedFile(f) }
@@ -824,19 +868,25 @@ async function resolveRunCredentialsPayload(): Promise<Record<string, string>> {
 }
 
 function readErrorMessage(e: unknown, fb: string): string { return e instanceof Error && e.message ? e.message : fb }
-async function createBackendRunRecord(f: File): Promise<AutomationRunRecord | null> {
+async function createBackendRunRecord(_file: File | null, backendBaseUrl = ''): Promise<AutomationRunRecord | null> {
   if (!entry) return null
   try {
-    return await createAutomationRunRecord(entry.id, f, entry.title)
+    return await createAutomationRunRecord(entry.id, null, entry.title, { backendBaseUrl })
   } catch (error) {
     console.warn('[xinlongtai-shipping] backend run record create failed', error)
     return null
   }
 }
-async function finishBackendRunRecord(r: AutomationRunRecord | null, ok: boolean, msg: string, p: ExecutorResponsePayload | null): Promise<void> {
+function createRunRecordReference(batch: PackingListBatchRecord): AutomationRunRecord | null {
+  if (!batch.runId) return null
+  return { runId: batch.runId, automationId: entry?.id || XINLONGTAI_SHIPPING_ENTRY_ID, moduleId: entry?.id || XINLONGTAI_SHIPPING_ENTRY_ID, runName: batch.sourceFileName || batch.batchName || entry?.title || XINLONGTAI_SHIPPING_ENTRY_ID, status: batch.status || 'running', message: batch.message || '' }
+}
+async function finishBackendRunRecord(r: AutomationRunRecord | null, ok: boolean, msg: string, p: ExecutorResponsePayload | null, backendBaseUrl = ''): Promise<void> {
   if (!r?.runId) return
   try {
-    await finishAutomationRunRecord(r.runId, ok ? 'success' : 'failed', msg || (ok ? 'completed' : 'failed'), p, await attachAutomationRunFileContents(collectResultFiles(p)))
+    const completed = Number(p?.checkpoint?.completedCount ?? p?.completedPoCount ?? 0)
+    const status = ok ? 'success' : completed > 0 ? 'partial' : 'failed'
+    await finishAutomationRunRecord(r.runId, status, msg || (status === 'partial' ? '部分完成，可单独重试上一批失败项。' : ok ? 'completed' : 'failed'), p, await attachAutomationRunFileContents(collectResultFiles(p)), { backendBaseUrl })
   } catch (error) {
     console.warn('[xinlongtai-shipping] backend run record finish failed', error)
   }
@@ -1058,9 +1108,9 @@ function showRunRequirementDialog(rawMessage: string): false {
   return false
 }
 
-function validateShippingInputs(): boolean {
+function validateShippingInputs(requireFile = true): boolean {
   if (!entry) return showRunRequirementDialog('当前入口不存在，请返回 Eric - Infornexus 页面重新进入。')
-  if (!selectedFile.value) return showRunRequirementDialog('请先上传 Excel 文件，文件需包含 PO No 列。')
+  if (requireFile && !selectedFile.value) return showRunRequirementDialog('请先上传 Excel 文件，文件需包含 PO No 列。')
   if (!previewPdfSaveDirectory.value.trim()) return showRunRequirementDialog('请先选择或填写 Preview PDF 保存目录。')
   const username = shippingUsername.value.trim()
   const password = shippingPassword.value.trim()
@@ -1070,20 +1120,46 @@ function validateShippingInputs(): boolean {
 }
 
 async function runShipping(): Promise<void> {
+  await executeShippingBatch('new', null)
+}
+
+async function continueShippingBatch(batch: PackingListBatchRecord): Promise<void> {
+  await executeShippingBatch('continue', batch)
+}
+
+async function retryFailedShippingBatch(batch: PackingListBatchRecord): Promise<void> {
+  await executeShippingBatch('retry-failed', batch)
+}
+
+async function executeShippingBatch(
+  resumeMode: AutomationCheckpointResumeMode,
+  batchToResume: PackingListBatchRecord | null,
+): Promise<void> {
   if (sending.value) return
-  if (!validateShippingInputs()) return
+  const isResumeRun = resumeMode === 'continue' || resumeMode === 'retry-failed'
+  if (!validateShippingInputs(!isResumeRun)) return
   if (!(await ensureReady())) { setNotReady(); void showAppAlert(statusText.value, { tone: 'warning' }); return }
   const currentEntry = entry
   if (!currentEntry) { showRunRequirementDialog('当前入口不存在，请返回 Eric - Infornexus 页面重新进入。'); return }
   persistPreviewPdfDirectory()
-  const file = selectedFile.value as File; sending.value = true; beginStartupProgress('business'); startActiveRunStatePolling(); statusLabel.value = '执行中'; statusText.value = '正在上传 Excel 并执行...'; lastResult.value = null; shippingArtifactLinks.value = null; previewPdfSavedPaths.value = []; previewPdfResults.value = []; previewPdfResultMessage.value = ''; lastRawResponse.value = ''; message.value = ''
+  const file = selectedFile.value; sending.value = true; beginStartupProgress('business'); startActiveRunStatePolling(); statusLabel.value = '执行中'; statusText.value = isResumeRun ? '正在读取上一批断点并执行失败项...' : '正在上传 Excel 并执行...'; lastResult.value = null; shippingArtifactLinks.value = null; previewPdfSavedPaths.value = []; previewPdfResults.value = []; previewPdfResultMessage.value = ''; lastRawResponse.value = ''; message.value = ''
+  let rr: AutomationRunRecord | null = null
+  let storageBackendBaseUrl = ''
   try {
-    const rr = await createBackendRunRecord(file); const fb64 = await fileToBase64(file); const cp = await resolveRunCredentialsPayload()
-    const requestBody = await attachAutomationBrowserContext({ fileName: file.name, fileBase64: fb64, token: currentEntry.localExecutorToken, headless: !showBrowserView.value, ...cp, automationId: currentEntry.id, shipmentScanAction: 'remove-change-equipment-id', fillOriginDeclaration: autoFillOriginDeclaration.value, downloadPreviewPdf: true, previewPdfDownloadDirectory: previewPdfSaveDirectory.value.trim() }, { appId: currentEntry.appId, automationId: currentEntry.id, compatibility: { requiresLocalBrowserExtension: true }, runId: rr?.runId || '', title: currentEntry.title })
+    storageBackendBaseUrl = await batchResume.resolveStorageBackendBaseUrl()
+    rr = isResumeRun && batchToResume?.runId
+      ? createRunRecordReference(batchToResume)
+      : await createBackendRunRecord(file, storageBackendBaseUrl)
+    const batchContext = await batchResume.prepareExecution({ backendBaseUrl: storageBackendBaseUrl, batchToResume, file, mode: resumeMode, runId: rr?.runId || '' })
+    const cp = await resolveRunCredentialsPayload()
+    const requestBody = await attachAutomationBrowserContext({ fileName: batchContext.fileName, fileBase64: batchContext.fileBase64, token: currentEntry.localExecutorToken, headless: !showBrowserView.value, ...cp, automationId: currentEntry.id, backendBaseUrl: batchContext.backendBaseUrl, backendRunId: rr?.runId || '', batchId: batchContext.batch.batchId, attemptId: batchContext.attempt.attemptId, resumeMode, checkpoint: { enabled: true, backendBaseUrl: batchContext.backendBaseUrl, batchId: batchContext.batch.batchId, attemptId: batchContext.attempt.attemptId, runId: rr?.runId || '', mode: resumeMode, snapshot: batchContext.batch.checkpoint || null }, shipmentScanAction: 'remove-change-equipment-id', fillOriginDeclaration: autoFillOriginDeclaration.value, downloadPreviewPdf: true, previewPdfDownloadDirectory: previewPdfSaveDirectory.value.trim() }, { appId: currentEntry.appId, automationId: currentEntry.id, compatibility: { requiresLocalBrowserExtension: true }, runId: rr?.runId || '', title: currentEntry.title })
     const res = await fetch(shippingExecutorRunUrl.value, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Executor-Token': currentEntry.localExecutorToken }, body: JSON.stringify(requestBody) })
 const raw = await res.text(); lastRawResponse.value = raw; const j = safeParseExecutorJson(raw); const executorMessage = readExecutorResponseText(j); updateShippingArtifactLinks(j); previewPdfSavedPaths.value = collectPreviewPdfSavedPaths(j); previewPdfResults.value = collectPreviewPdfResults(j); previewPdfResultMessage.value = buildPreviewPdfResultMessage(j, previewPdfResults.value)
-    await finishBackendRunRecord(rr, res.ok && Boolean(j?.ok), executorMessage, j)
-    if (!res.ok) { const m = buildExecutorResponseMessage(res, raw, j); if (shouldShowAutomationErrorDialog(executorMessage || m)) showAutomationErrorDialog(m); statusLabel.value = '失败'; statusText.value = m; lastResult.value = { ok: false, message: m }; messageTone.value = 'error'; message.value = m; return }
+    await finishBackendRunRecord(rr, res.ok && Boolean(j?.ok), executorMessage, j, storageBackendBaseUrl)
+    if (!res.ok) {
+      await batchResume.markInterrupted(text('本机执行器未完成本批任务，可从上一批断点继续。'), storageBackendBaseUrl).catch(() => {})
+      const m = buildExecutorResponseMessage(res, raw, j); if (shouldShowAutomationErrorDialog(executorMessage || m)) showAutomationErrorDialog(m); statusLabel.value = '失败'; statusText.value = m; lastResult.value = { ok: false, message: m }; messageTone.value = 'error'; message.value = m; return
+    }
     if (!j) throw new Error('无法解析响应。')
     if (j?.ok && j?.shipmentScanOpened) {
       const pdfSummary = previewPdfResultSummary.value
@@ -1099,8 +1175,18 @@ const raw = await res.text(); lastRawResponse.value = raw; const j = safeParseEx
       statusLabel.value = '成功'; lastResult.value = { ok: true, message: executorMessage || undefined }; messageTone.value = 'success'; message.value = text('执行完成。'); return
     }
     statusLabel.value = '未完成'; statusText.value = executorMessage || '未确认完成。'; lastResult.value = { ok: false, message: executorMessage || undefined }; messageTone.value = 'warning'; message.value = text('已触发，结果未确认。')
-  } catch (e) { const m = formatAutomationExecutorMessage(readErrorMessage(e, '网络错误'), '自动化执行异常。'); statusLabel.value = '异常'; statusText.value = m; lastResult.value = { ok: false, message: m }; messageTone.value = 'error'; message.value = m }
-  finally { sending.value = false; await refreshExecutorState(true).catch(() => {}) }
+  } catch (e) {
+    const m = formatAutomationExecutorMessage(readErrorMessage(e, '网络错误'), '自动化执行异常。'); statusLabel.value = '异常'; statusText.value = m; lastResult.value = { ok: false, message: m }; messageTone.value = 'error'; message.value = m
+    await batchResume.markInterrupted(text('本机执行器连接已中断，可单独重试上一批失败项。'), storageBackendBaseUrl).catch(() => {})
+    await finishBackendRunRecord(rr, false, m, { ok: false, message: m }, storageBackendBaseUrl).catch(() => {})
+  }
+  finally {
+    sending.value = false
+    batchResume.clearActiveAttempt()
+    await batchResume.refreshCurrentBatch(storageBackendBaseUrl).catch(() => {})
+    await batchResume.refreshBatchHistory(storageBackendBaseUrl).catch(() => {})
+    await refreshExecutorState(true).catch(() => {})
+  }
 }
 
 function setNotReady(): void { statusLabel.value = '未就绪'; statusText.value = '本机执行器尚未就绪。'; lastResult.value = { ok: false, message: 'Executor is not ready.' }; messageTone.value = 'warning'; message.value = text('本机执行器未就绪。') }
