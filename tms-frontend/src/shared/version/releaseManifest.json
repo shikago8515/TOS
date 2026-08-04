@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.100",
-  "tag": "v1.0.0-beta.3.100",
-  "gitSha": "f511d11111b3b23d85930ad45baaf790fbd594b4",
+  "version": "1.0.0-beta.3.101",
+  "tag": "v1.0.0-beta.3.101",
+  "gitSha": "bba75204a465a6374467627a6fee9899ea4f4976",
   "releaseDate": "2026-08-04",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.100",
+    "version": "1.0.0-beta.3.101",
     "date": "2026-08-04",
-    "noticeId": "2026-08-04-v1.0.0-beta.3.100",
+    "noticeId": "2026-08-04-v1.0.0-beta.3.101",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "enforce task type field policy"
+      "initialize purchasing app session"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.100",
-    "version": "1.0.0-beta.3.100",
+    "noticeId": "v1.0.0-beta.3.101",
+    "version": "1.0.0-beta.3.101",
     "releaseDate": "2026-08-04",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "enforce task type field policy"
+          "initialize purchasing app session"
         ]
       }
     ]
