@@ -10,6 +10,7 @@ import {
 } from "./modules/sap-btp-login/index.mjs";
 import {
   normalizeSapBtpTaskWorkbookRows,
+  scoreSapBtpTaskWorksheetHeaders,
   validateSapBtpCaseEntriesForTaskProfile,
 } from "./modules/sap-btp-login/workbook.mjs";
 import {
@@ -18,6 +19,17 @@ import {
   PROCEED_WITH_REQUEST_EXECUTION_MODE,
   PROCEED_WITH_REQUEST_TASK_TYPE,
 } from "./modules/sap-btp-login/proceed-with-request-api.mjs";
+import { planProceedWithRequestApiProbe } from "./modules/sap-btp-login/proceed-with-request-probe-plan.mjs";
+import {
+  finalizeProvideFeedbackRejectCase,
+  processProvideFeedbackRejectCase,
+} from "./modules/sap-btp-login/provide-feedback-reject-workflow.mjs";
+import {
+  claimTaskCenterCaseRowIfAvailable,
+  findTaskCenterCaseActionControl,
+} from "./modules/sap-btp-login/task-center-case-action.mjs";
+import { openTaskCenterFromLaunchpad } from "./modules/sap-btp-login/task-center-launch.mjs";
+import { appendTaskTypeResultSheets } from "./modules/sap-btp-login/result-workbook.mjs";
 import {
   createTicketOwnerStatisticsHandler,
   moduleDefinition as ticketOwnerStatisticsModule,
@@ -746,6 +758,7 @@ export async function exportPoDecisionResultToXlsx(
   const resultSheet = xlsx.utils.aoa_to_sheet(resultData);
   applyWorksheetLayout(resultSheet, [12, 20, 18, 16, 16, 12, 12, 14, 52]);
   xlsx.utils.book_append_sheet(workbook, resultSheet, "执行结果");
+  appendTaskTypeResultSheets(xlsx, workbook, executionRows);
 
   xlsx.writeFile(workbook, outputXlsxPath, { compression: true, cellStyles: true });
 }
@@ -908,8 +921,18 @@ function buildExecutionRows(result, rows) {
     return {
       rowIndex,
       caseNumber: String(row?.["Case Number"] ?? matched?.searchedCase?.caseNumber ?? "").trim(),
-      po: normalizePoValue(row?.["PO"] ?? rowResult?.po),
+      taskType: String(
+        rowResult?.taskType ||
+          matched?.searchedCase?.taskType ||
+          row?.["Task Type"] ||
+          ""
+      ).trim(),
+      po: normalizePoValue(row?.["PO"] || row?.["PO Number"] || rowResult?.po),
       decision: requestedDecision,
+      rejectionReason: String(
+        row?.["Rejection Reason"] ?? rowResult?.rejectionReason ?? ""
+      ).trim(),
+      comment: String(row?.["Comment"] ?? rowResult?.comment ?? "").trim(),
       status: ok ? (resumedFromCheckpoint ? "skipped" : "success") : "failed",
       ok,
       selectedDecision,
@@ -930,7 +953,13 @@ function buildExecutionRows(result, rows) {
         ? (
             resumedFromCheckpoint
               ? "此前已保存，本次按检查点跳过。"
-              : "Save 前已从真实 SAP 页面逐条回读一致，并已确认 Save 成功。"
+              : rowResult?.interactionMode ===
+                  PO_DECISION_TASK_INTERACTION_MODES.PROVIDE_FEEDBACK_REJECT
+                ? "Reject 原因和 Comment 已提交，弹窗已关闭。"
+                : rowResult?.interactionMode ===
+                    PO_DECISION_TASK_INTERACTION_MODES.PROCEED_WITH_REQUEST_CONFIRMATION
+                  ? "Proceed with Request 已提交并完成确认。"
+                  : "Save 前已从真实 SAP 页面逐条回读一致，并已确认 Save 成功。"
           )
         : summarizeFailureReason(rowResult?.error || result?.message || "This row was not completed."),
     };
@@ -1137,6 +1166,12 @@ function extractRowsFromWorkbookPayload(body) {
     throw error;
   }
 
+  Object.defineProperty(rows, "sourceSheetName", {
+    value: sheetName,
+    enumerable: false,
+    configurable: false,
+  });
+
   return rows;
 }
 
@@ -1145,7 +1180,26 @@ function resolveWorksheetName(workbook, preferredSheetName) {
     return preferredSheetName;
   }
 
-  return Array.isArray(workbook?.SheetNames) ? workbook.SheetNames[0] || "" : "";
+  const sheetNames = Array.isArray(workbook?.SheetNames) ? workbook.SheetNames : [];
+  let bestSheetName = "";
+  let bestScore = -1;
+  for (const sheetName of sheetNames) {
+    const worksheet = workbook?.Sheets?.[sheetName];
+    if (!worksheet) continue;
+    const headerRows = xlsx.utils.sheet_to_json(worksheet, {
+      header: 1,
+      range: 0,
+      blankrows: false,
+      raw: false,
+    });
+    const headers = Array.isArray(headerRows?.[0]) ? headerRows[0] : [];
+    const score = scoreSapBtpTaskWorksheetHeaders(headers);
+    if (score > bestScore) {
+      bestScore = score;
+      bestSheetName = sheetName;
+    }
+  }
+  return bestScore >= 0 ? bestSheetName : sheetNames[0] || "";
 }
 
 function normalizeUploadFileName(body) {
@@ -1830,23 +1884,37 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
     return checkpointContext.state.completedCases?.[group.caseNumber]?.signature !==
       caseSignature;
   });
-  const proceedWithRequestApiBatch = await executeProceedWithRequestCasesByApi(
-    page,
-    pendingCaseGroups,
-    {
-      concurrency: PROCEED_WITH_REQUEST_CONCURRENCY,
-      onProgress: async (progress) => {
-        await showRunBadge(progress.message, {
-          ...progress,
-          concurrencyCount: PROCEED_WITH_REQUEST_CONCURRENCY,
-          caseNumberCompletedCount: progress.completedCount,
-          caseNumberTotalCount: progress.matchedCount || 0,
-          progressCompletedCount: progress.completedCount,
-          progressTotalCount: progress.matchedCount || 0,
-        });
-      },
-    }
+  const proceedWithRequestProbePlan = planProceedWithRequestApiProbe(
+    pendingCaseGroups.flatMap((group) => group.entries)
   );
+  const proceedWithRequestApiBatch = proceedWithRequestProbePlan.required
+    ? await executeProceedWithRequestCasesByApi(
+        page,
+        pendingCaseGroups,
+        {
+          concurrency: PROCEED_WITH_REQUEST_CONCURRENCY,
+          onProgress: async (progress) => {
+            await showRunBadge(progress.message, {
+              ...progress,
+              concurrencyCount: PROCEED_WITH_REQUEST_CONCURRENCY,
+              caseNumberCompletedCount: progress.completedCount,
+              caseNumberTotalCount: progress.matchedCount || 0,
+              progressCompletedCount: progress.completedCount,
+              progressTotalCount: progress.matchedCount || 0,
+            });
+          },
+        }
+      )
+    : {
+        executionMode: PROCEED_WITH_REQUEST_EXECUTION_MODE,
+        concurrency: PROCEED_WITH_REQUEST_CONCURRENCY,
+        matchedCaseNumbers: [],
+        unmatchedCaseNumbers: pendingCaseGroups.map((group) => group.caseNumber),
+        completedCount: 0,
+        failedCount: 0,
+        results: [],
+        resultByCaseNumber: {},
+      };
   const proceedWithRequestApiResults = new Map(
     proceedWithRequestApiBatch.results.map((result) => [result.caseNumber, result])
   );
@@ -2029,7 +2097,8 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
       page,
       group.caseNumber,
       options.navigationTimeoutMs,
-      searchResult
+      searchResult,
+      showRunBadge
     );
     await showRunBadge(`Case ${group.caseNumber} 已打开 Open in App`, {
       phase: "open-in-app",
@@ -2049,6 +2118,8 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
     );
     const handleRequestFeedbackFlow = taskProfile.interactionMode ===
       PO_DECISION_TASK_INTERACTION_MODES.HANDLE_REQUEST_FEEDBACK_PARENT_ROW;
+    const provideFeedbackRejectFlow = taskProfile.interactionMode ===
+      PO_DECISION_TASK_INTERACTION_MODES.PROVIDE_FEEDBACK_REJECT;
     const proceedWithRequestFlow = taskProfile.interactionMode ===
       PO_DECISION_TASK_INTERACTION_MODES.PROCEED_WITH_REQUEST_CONFIRMATION;
     const caseInputValidation = validateSapBtpCaseEntriesForTaskProfile(
@@ -2056,6 +2127,7 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
       taskProfile
     );
     let caseInputValidationError = "";
+    let provideFeedbackRejectResult = null;
     let proceedWithRequestResult = null;
 
     if (!caseInputValidation.ok) {
@@ -2093,6 +2165,28 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
         message: `Case ${group.caseNumber} 的 Excel 字段不完整，已跳过`,
         details: validationDetails,
       }).catch(() => {});
+    } else if (provideFeedbackRejectFlow) {
+      provideFeedbackRejectResult = await processProvideFeedbackRejectCase(
+        page,
+        openInAppRun,
+        group.caseNumber,
+        orderedEntries,
+        options.navigationTimeoutMs,
+        {
+          showRunBadge,
+          showAutomationBadge,
+          ensureOpenInAppRunActive,
+          onLog: log,
+          artifactsDir,
+          maxAttempts: PO_DECISION_VIEWPORT_MAX_ATTEMPTS,
+          completedRowCount,
+          totalRowCount: caseEntries.length,
+        }
+      );
+      openInAppRun = provideFeedbackRejectResult.openInAppRun;
+      rowResults.push(...provideFeedbackRejectResult.rowResults);
+      completedRowCount += provideFeedbackRejectResult.completedCount;
+      failedRowCount += provideFeedbackRejectResult.failedCount;
     } else if (proceedWithRequestFlow) {
       caseInputValidationError =
         `Case ${group.caseNumber} 的 Proceed with Request 不允许回退到页面按钮；` +
@@ -2628,7 +2722,49 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
       }
     }
 
-    if (!proceedWithRequestFlow && !caseHasFailures && rowResults.length > 0) {
+    if (
+      provideFeedbackRejectFlow &&
+      !caseHasFailures &&
+      provideFeedbackRejectResult?.complete
+    ) {
+      const finalization = await finalizeProvideFeedbackRejectCase(
+        {
+          openInAppRun,
+          group,
+          rowResults,
+          workflowResult: provideFeedbackRejectResult,
+          taskProfile,
+          progress: {
+            caseNumberCompletedCount: index + 1,
+            caseNumberTotalCount: caseGroups.length,
+            completedCount: completedRowCount,
+            failedCount: failedRowCount,
+            totalCount: caseEntries.length,
+          },
+        },
+        {
+          showRunBadge,
+          showAutomationBadge,
+          persistCheckpoint: (result) => {
+            return persistPoDecisionCaseCheckpoint(checkpointContext, group, result);
+          },
+          closeOpenInAppRun,
+        }
+      );
+      preSaveReadback = finalization.preSaveReadback;
+      saveResult = finalization.saveResult;
+      if (!finalization.ok) {
+        caseHasFailures = true;
+        caseFailureReason = finalization.error;
+      }
+    }
+
+    if (
+      !proceedWithRequestFlow &&
+      !provideFeedbackRejectFlow &&
+      !caseHasFailures &&
+      rowResults.length > 0
+    ) {
       try {
         for (
           let verificationRound = 1;
@@ -2704,7 +2840,12 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
       }
     }
 
-    if (!proceedWithRequestFlow && !caseHasFailures && rowResults.length > 0) {
+    if (
+      !proceedWithRequestFlow &&
+      !provideFeedbackRejectFlow &&
+      !caseHasFailures &&
+      rowResults.length > 0
+    ) {
       await showAutomationBadge(openInAppRun.appPage, {
         title: "SAP BTP PO Decision 自动化",
         message: `Case ${group.caseNumber} 保存前已全部回读一致，正在 Save`,
@@ -3030,29 +3171,13 @@ async function clearPoDecisionBatchCheckpoint(context) {
 }
 
 async function openTaskCenter(page, timeoutMs) {
-  const tileSelectors = [
-    "#__tile32",
-    "a[href*='taskcenter-display']",
-    "a:has-text(\"Task Center\")",
-    "[role='link']:has-text(\"Task Center\")",
-    "[role='button']:has-text(\"Task Center\")",
-    ".sapUshellTile:has-text(\"Task Center\")",
-    ".sapUshellTileBase:has-text(\"Task Center\")",
-    "text=Task Center",
-  ];
-
   if (page.url().includes("taskcenter-display")) {
     await waitForTaskCenterReady(page, timeoutMs);
     return;
   }
 
-  await waitFor(async () => {
-    return (
-      await hasLaunchpadTileByText(page, "Task Center") ||
-      await anyVisible(page, tileSelectors)
-    );
-  }, timeoutMs, 250);
-  await clickTaskCenterTile(page, tileSelectors);
+  const launchResult = await openTaskCenterFromLaunchpad(page);
+  log("Task Center launchpad navigation completed.", launchResult);
 
   await waitFor(async () => {
     return page.url().includes("taskcenter-display") || await anyVisible(page, [
@@ -3063,96 +3188,6 @@ async function openTaskCenter(page, timeoutMs) {
     ]);
   }, timeoutMs, 200);
   await waitForTaskCenterReady(page, timeoutMs);
-}
-
-async function clickTaskCenterTile(page, tileSelectors) {
-  const clickedByLaunchpadText = await clickLaunchpadTileByText(page, "Task Center");
-  if (clickedByLaunchpadText) {
-    await pageWait(page, 300);
-    return;
-  }
-
-  await clickFirstVisible(page, tileSelectors);
-  await pageWait(page, 300);
-}
-
-async function hasLaunchpadTileByText(page, label) {
-  return runLaunchpadTileByText(page, label, false);
-}
-
-async function clickLaunchpadTileByText(page, label) {
-  const clicked = await runLaunchpadTileByText(page, label, true);
-  if (clicked) {
-    log("Clicked Launchpad tile by visible text.", { label });
-  }
-  return clicked;
-}
-
-async function runLaunchpadTileByText(page, label, click) {
-  for (const target of listSearchTargets(page)) {
-    const matched = await target.evaluate(
-      ({ click: shouldClick, label: expectedLabel, overlaySelector }) => {
-        const normalize = (value) => String(value || "")
-          .replace(/\u00ad/g, "")
-          .replace(/\s+/g, " ")
-          .trim();
-        const isVisible = (element) => {
-          const style = window.getComputedStyle(element);
-          const rect = element.getBoundingClientRect();
-          return (
-            rect.width > 0 &&
-            rect.height > 0 &&
-            rect.width <= 480 &&
-            rect.height <= 380 &&
-            style.display !== "none" &&
-            style.visibility !== "hidden"
-          );
-        };
-        const candidates = Array.from(document.querySelectorAll([
-          "a[href]",
-          "[role='link']",
-          "[role='button']",
-          ".sapUshellTile",
-          ".sapUshellTileBase",
-          ".sapUshellTileInner",
-          "[id^='__tile']",
-        ].join(", ")));
-
-        for (const candidate of candidates) {
-          if (candidate.closest(overlaySelector) || !isVisible(candidate)) {
-            continue;
-          }
-
-          const text = normalize(candidate.innerText || candidate.textContent);
-          if (!text.includes(expectedLabel)) {
-            continue;
-          }
-
-          if (shouldClick) {
-            const clickTarget = candidate.closest([
-              "a[href]",
-              "[role='link']",
-              "[role='button']",
-              ".sapUshellTile",
-              ".sapUshellTileBase",
-              "[id^='__tile']",
-            ].join(", ")) || candidate;
-            clickTarget.click();
-          }
-          return true;
-        }
-
-        return false;
-      },
-      { click, label, overlaySelector: AUTOMATION_OVERLAY_SELECTOR }
-    ).catch(() => false);
-
-    if (matched) {
-      return true;
-    }
-  }
-
-  return false;
 }
 
 async function configureTaskCenterFilter(page, timeoutMs) {
@@ -3296,15 +3331,9 @@ async function openInAppFromSearchResults(
   page,
   caseNumber,
   timeoutMs,
-  searchResult = null
+  searchResult = null,
+  showRunBadge = null
 ) {
-  const actionMenuButtonSelectors = [
-    "button[id*='responseOptionsButtonMenu'][id$='-arrowButton']",
-    "[id*='responseOptionsButtonMenu'] button[aria-label='Open Menu']",
-    "[id*='responseOptionsButtonMenu'][role='button'][aria-haspopup='menu']",
-    "button[title='Open Menu'][aria-haspopup='menu']",
-    "button[aria-label='Open Menu'][aria-haspopup='menu']",
-  ];
   const openInAppMenuItemSelectors = [
     "li.sapMMenuItem:has-text(\"Open in App\")",
     "[role='menuitem']:has-text(\"Open in App\")",
@@ -3322,7 +3351,7 @@ async function openInAppFromSearchResults(
   }
 
   await waitForNoBlockingLayer(page, Math.min(timeoutMs, 12000));
-  const matchedCaseRow = await findTaskCenterCaseRow(
+  let matchedCaseRow = await findTaskCenterCaseRow(
     page,
     caseNumber,
     searchResult?.selectedTaskTypes
@@ -3367,29 +3396,54 @@ async function openInAppFromSearchResults(
   await matchedCaseRow.row.scrollIntoViewIfNeeded().catch(() => {});
   await matchedCaseRow.row.hover().catch(() => {});
 
-  const findInMatchedCaseRow = async (selectors) => {
-    for (const selector of selectors) {
-      const locator = await firstUsableLocator(matchedCaseRow.row, selector);
-      if (locator) {
-        return {
-          target: matchedCaseRow.target,
-          selector,
-          locator,
-        };
+  const taskCenterClaimResult = await claimTaskCenterCaseRowIfAvailable(matchedCaseRow);
+  log("Task Center Case claim step completed.", {
+    caseNumber,
+    clicked: taskCenterClaimResult.clicked,
+    label: taskCenterClaimResult.label || "",
+    reason: taskCenterClaimResult.reason || "",
+    scope: taskCenterClaimResult.scope || "",
+  });
+  if (typeof showRunBadge === "function") {
+    await showRunBadge(
+      taskCenterClaimResult.clicked
+        ? `Case ${caseNumber} 已领取，正在打开子页面`
+        : `Case ${caseNumber} 已定位，正在打开子页面`,
+      {
+        phase: taskCenterClaimResult.clicked ? "case-claimed" : "case-action-ready",
+        caseNumber,
+        taskType,
       }
+    );
+  }
+  if (taskCenterClaimResult.clicked) {
+    await pageWait(page, 900);
+    await waitForNoBlockingLayer(page, Math.min(timeoutMs, 15000));
+  }
+
+  const refreshMatchedCaseRow = async () => {
+    const refreshed = await findTaskCenterCaseRow(
+      page,
+      caseNumber,
+      searchResult?.selectedTaskTypes
+    );
+    if (refreshed) {
+      matchedCaseRow = refreshed;
     }
-    return null;
+    return refreshed;
   };
 
   let actionMenuTarget = null;
   for (let attempt = 1; attempt <= 2 && !actionMenuTarget; attempt += 1) {
     await waitFor(async () => {
-      actionMenuTarget = await findInMatchedCaseRow(actionMenuButtonSelectors);
+      const refreshedRow = await refreshMatchedCaseRow();
+      if (!refreshedRow) return false;
+      await refreshedRow.row.scrollIntoViewIfNeeded().catch(() => {});
+      await refreshedRow.row.hover().catch(() => {});
+      actionMenuTarget = await findTaskCenterCaseActionControl(refreshedRow, "menu");
       return Boolean(actionMenuTarget);
     }, Math.min(timeoutMs, 15000), 250).catch(() => {});
     if (!actionMenuTarget && attempt < 2) {
-      await matchedCaseRow.row.scrollIntoViewIfNeeded().catch(() => {});
-      await matchedCaseRow.row.hover().catch(() => {});
       await pageWait(page, 350);
     }
   }
@@ -3413,28 +3467,81 @@ async function openInAppFromSearchResults(
     );
   }
 
-  let menuReady = false;
+  const context = page.context();
+  const beforeUrl = page.url();
+  const beforePages = context.pages().filter((candidate) => !candidate.isClosed());
   let openInAppTarget = null;
+  let optionClicked = false;
+  let lastMenuClickError = "";
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     await waitForNoBlockingLayer(page, Math.min(timeoutMs, 12000));
-    actionMenuTarget = await findInMatchedCaseRow(actionMenuButtonSelectors);
-    if (!actionMenuTarget) break;
-    await resolveMatchLocator(actionMenuTarget).click();
+    const refreshedRow = await refreshMatchedCaseRow();
+    if (!refreshedRow) break;
+    await refreshedRow.row.scrollIntoViewIfNeeded().catch(() => {});
+    await refreshedRow.row.hover().catch(() => {});
+    actionMenuTarget = await findTaskCenterCaseActionControl(refreshedRow, "menu");
+    if (!actionMenuTarget) {
+      lastMenuClickError = "current row menu control was not visible";
+      await pageWait(page, 200);
+      continue;
+    }
+    try {
+      await actionMenuTarget.locator.click({ timeout: 4000 });
+    } catch (error) {
+      lastMenuClickError = String(error?.message || error);
+      log("Task Center row menu changed before it could be opened; retrying with the current row.", {
+        caseNumber,
+        attempt,
+        error: lastMenuClickError,
+      });
+      await pageWait(page, 200);
+      continue;
+    }
     await waitFor(async () => {
       openInAppTarget = await firstVisibleTarget(page, openInAppMenuItemSelectors);
       return Boolean(openInAppTarget);
-    }, 6000, 200).catch(() => {});
-    menuReady = Boolean(openInAppTarget);
-    if (menuReady) {
-      break;
+    }, 4000, 150).catch(() => {});
+    if (!openInAppTarget) {
+      lastMenuClickError = "Open in App menu item was not visible";
+      await page.keyboard.press("Escape").catch(() => {});
+      await pageWait(page, 200);
+      continue;
     }
-    await page.keyboard.press("Escape").catch(() => {});
-    await matchedCaseRow.row.hover().catch(() => {});
-    await pageWait(page, 350);
+
+    try {
+      const optionRoot = await resolveMenuItemRoot(
+        openInAppTarget.target,
+        openInAppTarget.selector,
+        resolveMatchLocator(openInAppTarget)
+      );
+      await optionRoot.click({ timeout: 4000 });
+      optionClicked = true;
+      break;
+    } catch (error) {
+      lastMenuClickError = String(error?.message || error);
+      log("Open in App menu item was re-rendered before click; retrying with a fresh item.", {
+        caseNumber,
+        attempt,
+        error: lastMenuClickError,
+      });
+      if (typeof showRunBadge === "function") {
+        await showRunBadge(
+          `Case ${caseNumber} 的 SAP 菜单已刷新，正在快速重试 ${attempt}/3`,
+          {
+            phase: "open-in-app-menu-refresh",
+            caseNumber,
+            taskType,
+            attempt,
+          }
+        );
+      }
+      openInAppTarget = null;
+      await page.keyboard.press("Escape").catch(() => {});
+      await pageWait(page, 200);
+    }
   }
 
-  const context = page.context();
-  if (!openInAppTarget) {
+  if (!optionClicked) {
     const debugInfo = await collectOpenInAppMenuDebug(page, caseNumber);
     const elementMapPath = await captureAndPersistTaskCenterCaseActionMap(
       page,
@@ -3445,21 +3552,15 @@ async function openInAppFromSearchResults(
       caseNumber,
       debugInfo,
       elementMapPath,
+      lastMenuClickError,
     });
     throw new Error(
-      `Case Number ${caseNumber} was found, but its dedicated action menu did not expose ` +
-      `Open in App after 3 automatic attempts.` +
+      `Case Number ${caseNumber} was found, but Open in App could not be clicked after ` +
+      `3 fast DOM-refresh attempts.` +
+      `${lastMenuClickError ? ` Last error: ${lastMenuClickError}.` : ""}` +
       `${elementMapPath ? ` Diagnostic element map: ${elementMapPath}.` : ""}`
     );
   }
-
-  const optionRoot = await resolveMenuItemRoot(
-    openInAppTarget.target,
-    openInAppTarget.selector,
-    resolveMatchLocator(openInAppTarget)
-  );
-  const beforeUrl = page.url();
-  const beforePages = context.pages().filter((candidate) => !candidate.isClosed());
   log("Clicking Open in App.", {
     caseNumber,
     taskType,
@@ -3467,8 +3568,6 @@ async function openInAppFromSearchResults(
     beforeUrl,
     contextPages: beforePages.map((candidate) => candidate.url()),
   });
-  await optionRoot.click();
-
   const resolvedOpen = await waitForOpenInAppTarget(page, beforePages, beforeUrl, timeoutMs);
   log("Open in App target resolved.", {
     caseNumber,

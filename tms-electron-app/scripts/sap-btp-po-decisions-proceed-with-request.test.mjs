@@ -21,9 +21,16 @@ const apiPath = path.join(
   "sap-btp-login",
   "proceed-with-request-api.mjs"
 );
+const probePlanPath = path.join(
+  appRoot,
+  "modules",
+  "sap-btp-login",
+  "proceed-with-request-probe-plan.mjs"
+);
 const profile = await import(pathToFileURL(profilePath).href);
 const workbook = await import(pathToFileURL(workbookPath).href);
 const api = await import(pathToFileURL(apiPath).href);
+const probePlan = await import(pathToFileURL(probePlanPath).href);
 
 test("Task Center row resolves Proceed with Request with an exact Case boundary", () => {
   assert.equal(
@@ -273,7 +280,35 @@ test("Proceed accepts Case Number-only while Review still requires PO and Decisi
   ]);
 });
 
-test("main flow performs the API batch before Task Center and refuses UI fallback", () => {
+test("Proceed API discovery is skipped when every Excel Task Type is explicitly non-Proceed", () => {
+  const provideFeedbackRows = workbook.normalizeSapBtpTaskWorkbookRows([
+    { "Case Number": "10734443", "Task Type": "Provide Feedback" },
+    { "Case Number": "10734520", "Task Type": " provide   feedback " },
+  ]);
+  assert.equal(provideFeedbackRows[0].taskTypeHint, "Provide Feedback");
+  assert.deepEqual(probePlan.planProceedWithRequestApiProbe(provideFeedbackRows), {
+    required: false,
+    reason: "all-explicitly-non-proceed",
+    unknownCaseNumbers: [],
+    proceedCaseNumbers: [],
+  });
+
+  assert.equal(
+    probePlan.planProceedWithRequestApiProbe([
+      { caseNumber: "10705397", taskTypeHint: "" },
+    ]).required,
+    true
+  );
+  assert.deepEqual(
+    probePlan.planProceedWithRequestApiProbe([
+      { caseNumber: "10705398", taskTypeHint: "PROCEED WITH REQUEST" },
+      { caseNumber: "10705399", taskTypeHint: "Provide Feedback" },
+    ]).proceedCaseNumbers,
+    ["10705398"]
+  );
+});
+
+test("main flow conditionally performs the API batch before Task Center and refuses UI fallback", () => {
   const serverSource = fs.readFileSync(serverPath, "utf8");
   const apiSource = fs.readFileSync(apiPath, "utf8");
   const flowStart = serverSource.indexOf(
@@ -293,6 +328,7 @@ test("main flow performs the API batch before Task Center and refuses UI fallbac
   assert.ok(flowStart > 0);
   assert.ok(directBatchIndex > 0);
   assert.ok(openTaskCenterIndex > directBatchIndex);
+  assert.match(flowSource, /proceedWithRequestProbePlan\.required/);
   assert.match(
     flowSource,
     /concurrency:\s*PROCEED_WITH_REQUEST_CONCURRENCY/

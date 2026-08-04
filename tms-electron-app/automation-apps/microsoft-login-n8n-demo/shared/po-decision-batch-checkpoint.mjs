@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-export const PO_DECISION_CHECKPOINT_SCHEMA_VERSION = 1;
+export const PO_DECISION_CHECKPOINT_SCHEMA_VERSION = 2;
 
 export function groupPoDecisionEntries(caseEntries) {
   const caseGroups = [];
@@ -24,6 +24,8 @@ export function createPoDecisionBatchFingerprint(caseEntries, normalizeDecision 
     caseNumber: String(entry?.caseNumber || "").trim(),
     po: String(entry?.po || "").trim(),
     decision: normalizeDecision(entry?.decision),
+    rejectionReason: String(entry?.rejectionReason || "").trim(),
+    comment: String(entry?.comment || "").replace(/\r\n/g, "\n").trim(),
   }));
   return sha256(canonicalRows);
 }
@@ -34,6 +36,8 @@ export function createPoDecisionCaseSignature(group, normalizeDecision = identit
     entries: (Array.isArray(group?.entries) ? group.entries : []).map((entry) => ({
       po: String(entry?.po || "").trim(),
       decision: normalizeDecision(entry?.decision),
+      rejectionReason: String(entry?.rejectionReason || "").trim(),
+      comment: String(entry?.comment || "").replace(/\r\n/g, "\n").trim(),
     })),
   });
 }

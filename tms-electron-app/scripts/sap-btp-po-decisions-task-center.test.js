@@ -27,6 +27,18 @@ const caseSearchPolicyPath = path.join(
   'shared',
   'task-center-case-search-policy.mjs'
 )
+const taskCenterCaseActionPath = path.join(
+  appRoot,
+  'modules',
+  'sap-btp-login',
+  'task-center-case-action.mjs'
+)
+const taskCenterLaunchPath = path.join(
+  appRoot,
+  'modules',
+  'sap-btp-login',
+  'task-center-launch.mjs'
+)
 
 test('PO decision Task Center load has a dedicated slow-page timeout', () => {
   const serverSource = fs.readFileSync(serverPath, 'utf8')
@@ -60,6 +72,29 @@ test('Task Center readiness requires the inner worklist and recovers a shell-onl
   assert.match(serverSource, /recoverTaskCenterReadyFromShell/)
   assert.match(serverSource, /page\.reload\(\{/)
   assert.match(serverSource, /task-center-slow-load/)
+})
+
+test('Task Center launch uses the real href and never waits on a dynamic tile id', async () => {
+  const serverSource = fs.readFileSync(serverPath, 'utf8')
+  const launchSource = fs.readFileSync(taskCenterLaunchPath, 'utf8')
+  const openTaskCenterSource = serverSource.slice(
+    serverSource.indexOf('async function openTaskCenter('),
+    serverSource.indexOf('async function configureTaskCenterFilter(')
+  )
+  const { buildTaskCenterUrl } = await import(pathToFileURL(taskCenterLaunchPath).href)
+
+  assert.equal(
+    buildTaskCenterUrl(
+      'https://example.test/site?siteId=123#Shell-home',
+      '/site?siteId=123#taskcenter-display?sap-ui-app-id-hint=saas_approuter_com.sap.bpm.tc.inbox'
+    ),
+    'https://example.test/site?siteId=123#taskcenter-display?sap-ui-app-id-hint=saas_approuter_com.sap.bpm.tc.inbox'
+  )
+  assert.match(launchSource, /a\[href\*='#taskcenter-display'\]/)
+  assert.match(launchSource, /node\.click\(\)/)
+  assert.match(launchSource, /clickNavigationWaitMs[\s\S]*1200/)
+  assert.match(serverSource, /openTaskCenterFromLaunchpad\(page\)/)
+  assert.doesNotMatch(openTaskCenterSource, /#__tile32/)
 })
 
 test('Task Center Case search requires an exact result row and retries only within the bounded limit', async () => {
@@ -106,6 +141,7 @@ test('Task Center Case search requires an exact result row and retries only with
 
 test('Open in App keeps the original row-action flow and never opens the Case side panel', () => {
   const serverSource = fs.readFileSync(serverPath, 'utf8')
+  const caseActionSource = fs.readFileSync(taskCenterCaseActionPath, 'utf8')
   const openInAppSource = serverSource.slice(
     serverSource.indexOf('async function openInAppFromSearchResults('),
     serverSource.indexOf('async function claimTaskIfAvailable(')
@@ -118,12 +154,15 @@ test('Open in App keeps the original row-action flow and never opens the Case si
   assert.match(openInAppSource, /searchResult\?\.pageMatchedCaseNumber !== true/)
   assert.match(
     openInAppSource,
-    /const matchedCaseRow = await findTaskCenterCaseRow\(\s*page,\s*caseNumber,\s*searchResult\?\.selectedTaskTypes\s*\)/
+    /let matchedCaseRow = await findTaskCenterCaseRow\(\s*page,\s*caseNumber,\s*searchResult\?\.selectedTaskTypes\s*\)/
   )
-  assert.match(openInAppSource, /firstUsableLocator\(matchedCaseRow\.row, selector\)/)
+  assert.match(openInAppSource, /claimTaskCenterCaseRowIfAvailable\(matchedCaseRow\)/)
+  assert.match(openInAppSource, /const refreshMatchedCaseRow = async \(\) =>/)
+  assert.match(openInAppSource, /findTaskCenterCaseActionControl\(refreshedRow, "menu"\)/)
   assert.match(openInAppSource, /matchedCaseRow\.row\.hover\(\)/)
   assert.doesNotMatch(openInAppSource, /matchedCaseRow\.row\.click\(\)/)
-  assert.match(openInAppSource, /responseOptionsButtonMenu/)
+  assert.match(caseActionSource, /responseOptionsButtonMenu/)
+  assert.match(caseActionSource, /frame-binding/)
   assert.match(openInAppSource, /captureAndPersistTaskCenterCaseActionMap/)
   assert.match(openInAppSource, /firstVisibleTarget\(page, openInAppMenuItemSelectors\)/)
   assert.match(openInAppSource, /在应用中打开/)

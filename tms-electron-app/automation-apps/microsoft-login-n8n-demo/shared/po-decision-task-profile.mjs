@@ -1,9 +1,11 @@
 export const HANDLE_REQUEST_TASK_TYPE = "Handle Request";
+export const PROVIDE_FEEDBACK_TASK_TYPE = "Provide Feedback";
 export const PROCEED_WITH_REQUEST_TASK_TYPE = "Proceed with Request";
 
 export const PO_DECISION_TASK_INTERACTION_MODES = Object.freeze({
   DECISION_CHILD_ROW: "decision-child-row",
   HANDLE_REQUEST_FEEDBACK_PARENT_ROW: "handle-request-feedback-parent-row",
+  PROVIDE_FEEDBACK_REJECT: "provide-feedback-reject",
   PROCEED_WITH_REQUEST_CONFIRMATION: "proceed-with-request-confirmation",
 });
 
@@ -100,6 +102,8 @@ export function resolvePoDecisionTaskProfile(taskType) {
   const normalizedTaskType = normalizeTaskCenterTaskType(taskType);
   const isHandleRequest = normalizedTaskType.toLowerCase() ===
     HANDLE_REQUEST_TASK_TYPE.toLowerCase();
+  const isProvideFeedback = normalizedTaskType.toLowerCase() ===
+    PROVIDE_FEEDBACK_TASK_TYPE.toLowerCase();
   const isProceedWithRequest = normalizedTaskType.toLowerCase() ===
     PROCEED_WITH_REQUEST_TASK_TYPE.toLowerCase();
 
@@ -113,6 +117,23 @@ export function resolvePoDecisionTaskProfile(taskType) {
       rowLevel: "1",
       requiresParentExpansion: false,
       availableOptions: ["Reject", "Resolved"],
+    };
+  }
+
+  if (isProvideFeedback) {
+    return {
+      taskType: PROVIDE_FEEDBACK_TASK_TYPE,
+      interactionMode:
+        PO_DECISION_TASK_INTERACTION_MODES.PROVIDE_FEEDBACK_REJECT,
+      columnRole: "Case Action",
+      columnIdHint: "actionDialog",
+      rowLevel: "",
+      requiresParentExpansion: false,
+      availableOptions: ["Reject"],
+      requestedValueAliases: {
+        reject: "Reject",
+      },
+      requiredInputColumns: ["Decision", "Rejection Reason", "Comment"],
     };
   }
 
@@ -151,6 +172,15 @@ export function resolvePoDecisionTaskUiValue(taskType, requestedDecision) {
     if (["accept", "resolve", "resolved"].includes(normalized)) return "Resolved";
     if (normalized === "reject") return "Reject";
     return String(requestedDecision ?? "").trim();
+  }
+
+  if (
+    profile.interactionMode ===
+    PO_DECISION_TASK_INTERACTION_MODES.PROVIDE_FEEDBACK_REJECT
+  ) {
+    return normalized === "reject"
+      ? "Reject"
+      : String(requestedDecision ?? "").trim();
   }
 
   if (["accept", "resolve", "resolved"].includes(normalized)) return "Accept";

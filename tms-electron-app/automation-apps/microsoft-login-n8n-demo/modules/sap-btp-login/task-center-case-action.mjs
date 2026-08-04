@@ -1,0 +1,105 @@
+const ACTION_CONTROL_ID_MARKER = "responseOptionsButtonMenu";
+
+export const TASK_CENTER_CLAIM_LABELS = Object.freeze([
+  "claim",
+  "\u9886\u53d6",
+]);
+
+export function extractTaskCenterRowBindingKey(rowId) {
+  const normalized = String(rowId || "").trim();
+  if (!normalized) return "";
+
+  const match = normalized.match(/(?:tableItem-)?(__clone\d+)$/i);
+  return match?.[1] || "";
+}
+
+export function isTaskCenterClaimLabel(value) {
+  const normalized = String(value || "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLocaleLowerCase("en-US");
+  return TASK_CENTER_CLAIM_LABELS.includes(normalized);
+}
+
+export function buildTaskCenterCaseActionSelectors(rowId, control) {
+  const bindingKey = extractTaskCenterRowBindingKey(rowId);
+  const suffix = control === "claim"
+    ? "-internalSplitBtn-textButton"
+    : "-internalSplitBtn-arrowButton";
+  const selectors = [];
+
+  if (bindingKey) {
+    selectors.push(
+      `button[id*='${ACTION_CONTROL_ID_MARKER}-${bindingKey}'][id$='${suffix}']`
+    );
+  }
+
+  if (control === "claim") {
+    selectors.push(
+      `button[id*='${ACTION_CONTROL_ID_MARKER}'][id$='-internalSplitBtn-textButton']`,
+      `button[id*='${ACTION_CONTROL_ID_MARKER}'][class*='sapMSBText']`
+    );
+  } else {
+    selectors.push(
+      `button[id*='${ACTION_CONTROL_ID_MARKER}'][id$='-internalSplitBtn-arrowButton']`,
+      `button[id*='${ACTION_CONTROL_ID_MARKER}'][id$='-arrowButton']`,
+      `[id*='${ACTION_CONTROL_ID_MARKER}'] button[aria-haspopup='menu']`
+    );
+  }
+
+  return selectors;
+}
+
+async function firstVisibleLocator(root, selectors) {
+  for (const selector of selectors) {
+    const candidates = root.locator(selector);
+    const count = await candidates.count().catch(() => 0);
+    for (let index = 0; index < Math.min(count, 20); index += 1) {
+      const candidate = candidates.nth(index);
+      if (await candidate.isVisible().catch(() => false)) {
+        return { locator: candidate, selector };
+      }
+    }
+  }
+  return null;
+}
+
+export async function findTaskCenterCaseActionControl(matchedCaseRow, control) {
+  if (!matchedCaseRow?.row || !matchedCaseRow?.target) return null;
+
+  const rowId = matchedCaseRow.rowId
+    || await matchedCaseRow.row.getAttribute("id").catch(() => "");
+  const selectors = buildTaskCenterCaseActionSelectors(rowId, control);
+
+  // SAP UI5 can render a responsive table action outside the <tr>. Search the
+  // current row first, then use the shared __cloneNN binding key in its frame.
+  const insideRow = await firstVisibleLocator(matchedCaseRow.row, selectors);
+  if (insideRow) {
+    return { ...insideRow, target: matchedCaseRow.target, scope: "row" };
+  }
+
+  const bindingKey = extractTaskCenterRowBindingKey(rowId);
+  if (!bindingKey) return null;
+  const exactFrameSelectors = selectors.filter((selector) => selector.includes(bindingKey));
+  const insideFrame = await firstVisibleLocator(matchedCaseRow.target, exactFrameSelectors);
+  if (!insideFrame) return null;
+
+  return { ...insideFrame, target: matchedCaseRow.target, scope: "frame-binding" };
+}
+
+export async function claimTaskCenterCaseRowIfAvailable(matchedCaseRow) {
+  const control = await findTaskCenterCaseActionControl(matchedCaseRow, "claim");
+  if (!control) {
+    return { clicked: false, reason: "claim-control-not-found" };
+  }
+
+  const label = String(await control.locator.innerText().catch(() => ""))
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!isTaskCenterClaimLabel(label)) {
+    return { clicked: false, label, reason: "already-claimed-or-other-action" };
+  }
+
+  await control.locator.click();
+  return { clicked: true, label, scope: control.scope };
+}

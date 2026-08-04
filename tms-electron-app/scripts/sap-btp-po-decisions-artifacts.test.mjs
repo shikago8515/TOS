@@ -40,6 +40,7 @@ test("a successful run creates one concise result workbook and no failed workboo
   const rows = [{
     __rowNum__: 1,
     "Case Number": caseNumber,
+    "Task Type": "Review Sub-Ticket Resolution",
     PO: po,
     Decision: "Accept",
   }];
@@ -61,6 +62,7 @@ test("a successful run creates one concise result workbook and no failed workboo
     taskCenter: {
       searchedCases: [{
         caseNumber,
+        taskType: "Review Sub-Ticket Resolution",
         rowResults: [{
           rowIndex: 2,
           po,
@@ -116,7 +118,10 @@ test("a successful run creates one concise result workbook and no failed workboo
   assert.deepEqual(files.filter((name) => name.endsWith(".xlsx")), [artifacts.resultFileName]);
 
   const workbook = xlsx.readFile(artifacts.resultExcelPath);
-  assert.deepEqual(workbook.SheetNames, ["执行结果"]);
+  assert.deepEqual(workbook.SheetNames, [
+    "执行结果",
+    "A-Review Sub-Ticket Resolution",
+  ]);
   const executionRows = xlsx.utils.sheet_to_json(workbook.Sheets["执行结果"], {
     header: 1,
     defval: "",
@@ -137,6 +142,16 @@ test("a successful run creates one concise result workbook and no failed workboo
   assert.equal(executionRows[1][5], "成功");
   assert.equal(executionRows[1][6], "成功");
   assert.equal(executionRows[1][7], 2);
+
+  const taskTypeRows = xlsx.utils.sheet_to_json(
+    workbook.Sheets["A-Review Sub-Ticket Resolution"],
+    { header: 1, defval: "" }
+  );
+  assert.equal(taskTypeRows.length, 2);
+  assert.equal(taskTypeRows[1][1], caseNumber);
+  assert.equal(taskTypeRows[1][2], "Review Sub-Ticket Resolution");
+  assert.equal(String(taskTypeRows[1][3]), po);
+  assert.equal(taskTypeRows[1][9], "成功");
 
   const resolved = server.resolveArtifactDownload(artifacts.downloadUrls.resultExcelUrl);
   assert.equal(resolved?.downloadName, artifacts.resultFileName);

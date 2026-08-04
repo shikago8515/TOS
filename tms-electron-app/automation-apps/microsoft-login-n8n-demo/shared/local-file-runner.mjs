@@ -49,7 +49,7 @@ export function createLocalWorkbookRouteHandler(deps, options) {
       result.artifacts = await deps.persistRunArtifacts(result, artifactRows, activeRun.runId, {
         fileBase64: body?.fileBase64 || body?.fileContentBase64 || "",
         fileName: inputFileName,
-        sheetName: body?.sheetName || "",
+        sheetName: rows?.sourceSheetName || body?.sheetName || "",
       });
 
       let lastRun = options.buildLastRun({
