@@ -1664,10 +1664,35 @@ export function isTicketOwnerDetailPageFallbackCandidate(task) {
   );
 }
 
+export function resolveTicketOwnerDetailEntryStrategy(task) {
+  const reviewMainReadOnly = isReviewMainTicketResolutionTask(task);
+  const hasUiLink = Boolean(normalizeText(task?.uiLink));
+  if (reviewMainReadOnly && hasUiLink) {
+    return {
+      reviewMainReadOnly: true,
+      openViaUiLink: true,
+      source: "task-center-ui-link-read-only",
+    };
+  }
+  if (reviewMainReadOnly) {
+    return {
+      reviewMainReadOnly: true,
+      openViaUiLink: false,
+      source: "task-center-case-row-action-menu",
+    };
+  }
+  return {
+    reviewMainReadOnly: false,
+    openViaUiLink: hasUiLink,
+    source: hasUiLink ? "task-center-ui-link" : "missing-ui-link",
+  };
+}
+
 async function processTicketOwnerDetailTask(taskCenterPage, task, options = {}) {
   const timeoutMs = normalizeBrowserPageTimeoutMs(options.timeoutMs);
   const taskKey = options.taskKey || buildTaskKey(task);
-  const reviewMainReadOnly = isReviewMainTicketResolutionTask(task);
+  const entryStrategy = resolveTicketOwnerDetailEntryStrategy(task);
+  const reviewMainReadOnly = entryStrategy.reviewMainReadOnly;
   let taskPage = null;
   let openInApp = null;
   let claim = {
@@ -1678,28 +1703,36 @@ async function processTicketOwnerDetailTask(taskCenterPage, task, options = {}) 
   };
 
   try {
-    if (!reviewMainReadOnly && !task.uiLink) {
+    if (!reviewMainReadOnly && !entryStrategy.openViaUiLink) {
       throw new Error(`Task Center API 没有提供可打开的详情链接：${summarizeTask(task)}`);
     }
 
-    taskPage = reviewMainReadOnly
-      ? taskCenterPage
-      : await openTaskCenterTaskLink(taskCenterPage, task.uiLink, timeoutMs);
+    taskPage = entryStrategy.openViaUiLink
+      ? await openTaskCenterTaskLink(taskCenterPage, task.uiLink, timeoutMs)
+      : taskCenterPage;
     taskPage.__tosTicketOwnerProgressOverlayEnabled = options.showBrowserProgressOverlay !== false;
     await reportTicketOwnerDetailPageProgress(
       taskPage,
       options,
       options.progressState,
       reviewMainReadOnly
-        ? "正在从 Task Center 的 Case 行打开 B 类只读页面"
+        ? (entryStrategy.openViaUiLink
+          ? "正在通过 Task 深链接打开 B 类只读页面"
+          : "正在从 Task Center 的 Case 行打开 B 类只读页面")
         : "正在认领并打开详情页",
       2
     );
-    if (reviewMainReadOnly) {
+    if (reviewMainReadOnly && !entryStrategy.openViaUiLink) {
       openInApp = await openReviewMainTaskInAppFromTaskCenter(taskPage, task, timeoutMs);
     } else {
-      claim = await claimTaskIfAvailable(taskPage);
-      openInApp = await openSelectedTaskInApp(taskPage, timeoutMs);
+      if (!reviewMainReadOnly) {
+        claim = await claimTaskIfAvailable(taskPage);
+      }
+      openInApp = await openSelectedTaskInApp(taskPage, timeoutMs, {
+        activateReviewMainPoDetails: reviewMainReadOnly,
+        source: entryStrategy.source,
+        readOnly: reviewMainReadOnly,
+      });
     }
     if (openInApp?.appPage) {
       openInApp.appPage.__tosTicketOwnerProgressOverlayEnabled = options.showBrowserProgressOverlay !== false;
@@ -2410,7 +2443,7 @@ async function claimTaskIfAvailable(page) {
   };
 }
 
-async function openSelectedTaskInApp(page, timeoutMs) {
+async function openSelectedTaskInApp(page, timeoutMs, options = {}) {
   const context = page.context();
   const beforeUrl = page.url();
   const beforePages = context.pages().filter((candidate) => !candidate.isClosed());
@@ -2443,7 +2476,12 @@ async function openSelectedTaskInApp(page, timeoutMs) {
 
   const opened = await waitForOpenInAppTarget(page, beforePages, beforeUrl, timeoutMs);
   await opened.appPage.waitForLoadState("domcontentloaded", { timeout: normalizeBrowserPageTimeoutMs(timeoutMs) }).catch(() => {});
-  const detailFrame = opened.detailFrame || await waitForBusinessDetailReady(opened.appPage, timeoutMs);
+  const activatedReviewMainFrame = options.activateReviewMainPoDetails === true
+    ? await activateReviewMainPoDetailsTab(opened.appPage, Math.min(timeoutMs, 60000))
+    : null;
+  const detailFrame = activatedReviewMainFrame
+    || opened.detailFrame
+    || await waitForBusinessDetailReady(opened.appPage, timeoutMs);
 
   return {
     ...opened,
@@ -2453,6 +2491,8 @@ async function openSelectedTaskInApp(page, timeoutMs) {
       finalUrl: opened.appPage.url(),
       title: await safeTitle(opened.appPage),
       frameUrl: typeof detailFrame?.url === "function" ? detailFrame.url() : "",
+      ...(options.source ? { source: options.source } : {}),
+      ...(options.readOnly === true ? { readOnly: true } : {}),
     },
   };
 }

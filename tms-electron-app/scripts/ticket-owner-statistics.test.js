@@ -2023,6 +2023,49 @@ test('Review Main Ticket Resolution reads all 92 PO and Working Number pairs fro
   )
 })
 
+test('B opens its exact Task Center uiLink before falling back to a visible list row', async () => {
+  const { resolveTicketOwnerDetailEntryStrategy } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
+  )
+
+  assert.deepEqual(
+    resolveTicketOwnerDetailEntryStrategy({
+      caseNumber: 'GTS88895',
+      taskType: 'Review Main Ticket Resolution',
+      localId: '85adf3b0-8ccd-11f1-a4fe-eeee0a877e45',
+      uiLink: "https://task-center/detail/TaskCollection(SAP__Origin='NA',InstanceID='85adf3b0-8ccd-11f1-a4fe-eeee0a877e45')",
+    }),
+    {
+      reviewMainReadOnly: true,
+      openViaUiLink: true,
+      source: 'task-center-ui-link-read-only',
+    }
+  )
+  assert.deepEqual(
+    resolveTicketOwnerDetailEntryStrategy({
+      caseNumber: 'GTS89042',
+      taskType: 'Review Main Ticket Resolution',
+    }),
+    {
+      reviewMainReadOnly: true,
+      openViaUiLink: false,
+      source: 'task-center-case-row-action-menu',
+    }
+  )
+  assert.deepEqual(
+    resolveTicketOwnerDetailEntryStrategy({
+      caseNumber: '10737234',
+      taskType: 'Provide Feedback',
+      uiLink: 'https://task-center/detail/10737234',
+    }),
+    {
+      reviewMainReadOnly: false,
+      openViaUiLink: true,
+      source: 'task-center-ui-link',
+    }
+  )
+})
+
 test('Task Type field policy blocks hidden OData values and limits workbook enrichment to A B C', async () => {
   const {
     applyTicketOwnerExcelLookups,
