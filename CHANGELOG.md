@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.106](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.105...v1.0.0-beta.3.106) (2026-08-04)
+
+### Bug Fixes
+
+* **n8n-ticket-owner:** preserve OData request origin ([cf832bc](http://172.16.48.208:3001/luenthai-ai/TOS/commit/cf832bc7a7f82f060552381907e17fb6353a6b29))
+
 ## [1.0.0-beta.3.105](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.104...v1.0.0-beta.3.105) (2026-08-04)
 
 ### Bug Fixes
