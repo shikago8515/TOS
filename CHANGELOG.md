@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.105](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.104...v1.0.0-beta.3.105) (2026-08-04)
+
+### Bug Fixes
+
+* 修复 Microsoft 登录空账号提交 ([78c6728](http://172.16.48.208:3001/luenthai-ai/TOS/commit/78c6728edc80c5391bac42fe8b89beba3aed23ef))
+
 ## [1.0.0-beta.3.104](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.103...v1.0.0-beta.3.104) (2026-08-04)
 
 ### Features

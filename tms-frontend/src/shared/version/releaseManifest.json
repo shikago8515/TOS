@@ -1,44 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.104",
-  "tag": "v1.0.0-beta.3.104",
-  "gitSha": "0c7f2539c6d74498fbbd53f0dc13ce8508f8e89b",
+  "version": "1.0.0-beta.3.105",
+  "tag": "v1.0.0-beta.3.105",
+  "gitSha": "78c6728edc80c5391bac42fe8b89beba3aed23ef",
   "releaseDate": "2026-08-04",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.104",
+    "version": "1.0.0-beta.3.105",
     "date": "2026-08-04",
-    "noticeId": "2026-08-04-v1.0.0-beta.3.104",
-    "showPopup": true,
-    "added": [
-      "为 Shipping 增加失败项断点重试"
-    ],
+    "noticeId": "2026-08-04-v1.0.0-beta.3.105",
+    "showPopup": false,
+    "added": [],
     "improved": [],
     "fixed": [
-      "验货报告长批次自动恢复不中断"
+      "修复 Microsoft 登录空账号提交"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.104",
-    "version": "1.0.0-beta.3.104",
+    "noticeId": "v1.0.0-beta.3.105",
+    "version": "1.0.0-beta.3.105",
     "releaseDate": "2026-08-04",
-    "showPopup": true,
-    "level": "feature",
+    "showPopup": false,
+    "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
-      {
-        "title": "新增",
-        "icon": "sparkles",
-        "items": [
-          "为 Shipping 增加失败项断点重试"
-        ]
-      },
       {
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "验货报告长批次自动恢复不中断"
+          "修复 Microsoft 登录空账号提交"
         ]
       }
     ]

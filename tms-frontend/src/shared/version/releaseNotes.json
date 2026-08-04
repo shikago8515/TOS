@@ -1,14 +1,12 @@
 {
-  "version": "1.0.0-beta.3.104",
+  "version": "1.0.0-beta.3.105",
   "date": "2026-08-04",
-  "noticeId": "2026-08-04-v1.0.0-beta.3.104",
-  "showPopup": true,
-  "added": [
-    "为 Shipping 增加失败项断点重试"
-  ],
+  "noticeId": "2026-08-04-v1.0.0-beta.3.105",
+  "showPopup": false,
+  "added": [],
   "improved": [],
   "fixed": [
-    "验货报告长批次自动恢复不中断"
+    "修复 Microsoft 登录空账号提交"
   ],
   "modules": [],
   "sections": []
