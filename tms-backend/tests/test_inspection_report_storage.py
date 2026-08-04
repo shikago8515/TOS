@@ -1,14 +1,19 @@
 from __future__ import annotations
 
 import base64
+import asyncio
+import json
 import unittest
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
+
+from starlette.routing import Match
 
 from api.inspection_report_storage_api import (
     _normalize_manual_po_numbers,
     _normalize_report_date,
     _normalize_source_mode,
+    create_batch,
     create_attempt,
     router,
 )
@@ -26,6 +31,10 @@ from modules.inspection_report_storage_module import (
     normalize_batch_status,
     store_checkpoint_file,
 )
+
+
+def _run_async(awaitable):
+    return asyncio.run(awaitable)
 
 
 class InspectionReportStorageContractTest(unittest.TestCase):
@@ -56,6 +65,102 @@ class InspectionReportStorageContractTest(unittest.TestCase):
             "/automation/inspection-report-auto-download/batches/{batch_id}/interrupt",
             paths,
         )
+
+    def test_application_routes_inspection_batch_create_to_specific_endpoint(self) -> None:
+        from main import app
+
+        scope = {
+            "type": "http",
+            "path": "/api/automation/inspection-report-auto-download/batches",
+            "method": "POST",
+        }
+        matching_endpoints = []
+        for route_item in app.router.routes:
+            match, _ = route_item.matches(scope)
+            if match == Match.FULL:
+                matching_endpoints.append(route_item.endpoint)
+
+        self.assertGreaterEqual(len(matching_endpoints), 1)
+        self.assertIs(matching_endpoints[0], create_batch)
+
+    def test_report_date_batch_does_not_require_source_file(self) -> None:
+        captured_batch = {}
+
+        def fake_create_automation_batch(batch):
+            captured_batch.update(batch)
+            return {
+                **batch,
+                "source_file_json": json.dumps(batch["source_file"], ensure_ascii=False),
+                "checkpoint_json": json.dumps(batch["checkpoint"], ensure_ascii=False),
+            }
+
+        with (
+            patch("api.inspection_report_storage_api.get_minio_bucket", return_value="tos-inspection-report-auto-download"),
+            patch(
+                "api.inspection_report_storage_api.put_object_bytes",
+                return_value={"file_size": 128, "sha256": "a" * 64},
+            ) as put_object,
+            patch(
+                "api.inspection_report_storage_api.create_automation_batch",
+                side_effect=fake_create_automation_batch,
+            ),
+        ):
+            response = _run_async(create_batch(
+                run_id="",
+                batch_name="2026-06-01 至 2026-08-04",
+                po_numbers="[]",
+                source_mode="report-date",
+                report_date_from="2026-06-01",
+                report_date_to="2026-08-04",
+                source_file=None,
+            ))
+
+        self.assertTrue(response["ok"])
+        self.assertEqual(response["batch"]["sourceMode"], "report-date")
+        self.assertEqual(response["batch"]["reportDateFrom"], "2026-06-01")
+        self.assertEqual(response["batch"]["reportDateTo"], "2026-08-04")
+        self.assertEqual(captured_batch["source_file_name"], "report-date-query.json")
+        self.assertEqual(put_object.call_args.kwargs["content_type"], "application/json")
+
+    def test_manual_po_batch_does_not_require_source_file(self) -> None:
+        captured_batch = {}
+
+        def fake_create_automation_batch(batch):
+            captured_batch.update(batch)
+            return {
+                **batch,
+                "source_file_json": json.dumps(batch["source_file"], ensure_ascii=False),
+                "checkpoint_json": json.dumps(batch["checkpoint"], ensure_ascii=False),
+            }
+
+        with (
+            patch("api.inspection_report_storage_api.get_minio_bucket", return_value="tos-inspection-report-auto-download"),
+            patch(
+                "api.inspection_report_storage_api.put_object_bytes",
+                return_value={"file_size": 64, "sha256": "b" * 64},
+            ),
+            patch(
+                "api.inspection_report_storage_api.create_automation_batch",
+                side_effect=fake_create_automation_batch,
+            ),
+        ):
+            response = _run_async(create_batch(
+                run_id="",
+                batch_name="manual PO",
+                po_numbers='["0902769037", "0902768928"]',
+                source_mode="manual-po",
+                report_date_from="",
+                report_date_to="",
+                source_file=None,
+            ))
+
+        self.assertTrue(response["ok"])
+        self.assertEqual(response["batch"]["sourceMode"], "manual-po")
+        self.assertEqual(
+            response["batch"]["sourceFile"]["manualPoNumbers"],
+            ["0902769037", "0902768928"],
+        )
+        self.assertEqual(captured_batch["source_file_name"], "manual-po-list.json")
 
     def test_source_only_batch_is_not_resumable(self) -> None:
         payload = batch_payload({
