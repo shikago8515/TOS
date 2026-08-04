@@ -1501,22 +1501,74 @@ export function patchN8nODataSource(input) {
   }
 
   const originalODataGetMarker = "async function odataGet(page, basePath, entitySet, params = {}) {";
-  const patchedODataGetMarker = "async function n8nODataGetOnce(page, basePath, entitySet, params = {}) {";
+  const legacyPatchedODataGetMarker = "async function n8nODataGetOnce(page, basePath, entitySet, params = {}) {";
+  const patchedODataGetMarker = "async function n8nODataGetOnce(page, basePath, entitySet, params = {}, requestOrigin = \"\") {";
   if (!source.includes(patchedODataGetMarker)) {
-    if (!source.includes(originalODataGetMarker)) {
+    if (source.includes(legacyPatchedODataGetMarker)) {
+      source = source.replace(legacyPatchedODataGetMarker, patchedODataGetMarker);
+    } else if (source.includes(originalODataGetMarker)) {
+      source = source.replace(originalODataGetMarker, patchedODataGetMarker);
+    } else {
       throw new Error("n8n OData patch: request helper boundary was not found.");
     }
-    source = source.replace(originalODataGetMarker, patchedODataGetMarker);
   }
+  const odataGetHelperAt = source.indexOf(patchedODataGetMarker);
+  const odataGetHelperEnd = odataGetHelperAt >= 0
+    ? source.indexOf(`${lineEnding}}${lineEnding}`, odataGetHelperAt)
+    : -1;
+  if (odataGetHelperAt < 0 || odataGetHelperEnd < 0) {
+    throw new Error("n8n OData patch: request helper body was not found.");
+  }
+  const odataGetHelper = source
+    .slice(odataGetHelperAt, odataGetHelperEnd + lineEnding.length * 2 + 1)
+    .replace(
+      "return page.evaluate(async ({ path, query }) => {",
+      "return page.evaluate(async ({ path, query, requestOrigin }) => {"
+    )
+    .replace(
+      "new URL(path, window.location.origin)",
+      "new URL(path, requestOrigin || window.location.origin)"
+    )
+    .replace("}, { path, query })", "}, { path, query, requestOrigin })");
+  source =
+    source.slice(0, odataGetHelperAt) +
+    odataGetHelper +
+    source.slice(odataGetHelperEnd + lineEnding.length * 2 + 1);
 
   const originalODataGetPathMarker = "async function odataGetPath(page, path, params = {}) {";
-  const patchedODataGetPathMarker = "async function n8nODataGetPathOnce(page, path, params = {}) {";
+  const legacyPatchedODataGetPathMarker = "async function n8nODataGetPathOnce(page, path, params = {}) {";
+  const patchedODataGetPathMarker = "async function n8nODataGetPathOnce(page, path, params = {}, requestOrigin = \"\") {";
   if (!source.includes(patchedODataGetPathMarker)) {
-    if (!source.includes(originalODataGetPathMarker)) {
+    if (source.includes(legacyPatchedODataGetPathMarker)) {
+      source = source.replace(legacyPatchedODataGetPathMarker, patchedODataGetPathMarker);
+    } else if (source.includes(originalODataGetPathMarker)) {
+      source = source.replace(originalODataGetPathMarker, patchedODataGetPathMarker);
+    } else {
       throw new Error("n8n OData patch: path request helper boundary was not found.");
     }
-    source = source.replace(originalODataGetPathMarker, patchedODataGetPathMarker);
   }
+  const odataGetPathHelperAt = source.indexOf(patchedODataGetPathMarker);
+  const odataGetPathHelperEnd = odataGetPathHelperAt >= 0
+    ? source.indexOf(`${lineEnding}}${lineEnding}`, odataGetPathHelperAt)
+    : -1;
+  if (odataGetPathHelperAt < 0 || odataGetPathHelperEnd < 0) {
+    throw new Error("n8n OData patch: path request helper body was not found.");
+  }
+  const odataGetPathHelper = source
+    .slice(odataGetPathHelperAt, odataGetPathHelperEnd + lineEnding.length * 2 + 1)
+    .replace(
+      "return page.evaluate(async ({ path, query }) => {",
+      "return page.evaluate(async ({ path, query, requestOrigin }) => {"
+    )
+    .replace(
+      "new URL(path, window.location.origin)",
+      "new URL(path, requestOrigin || window.location.origin)"
+    )
+    .replace("}, { path, query })", "}, { path, query, requestOrigin })");
+  source =
+    source.slice(0, odataGetPathHelperAt) +
+    odataGetPathHelper +
+    source.slice(odataGetPathHelperEnd + lineEnding.length * 2 + 1);
 
   const odataGetOnceAt = source.indexOf(patchedODataGetMarker);
   const existingAppShellBootstrapAt = source.indexOf(
@@ -1540,6 +1592,7 @@ export function patchN8nODataSource(input) {
   const retryHelpers = [
     "const n8nODataAppShellReadyContexts = new WeakSet();",
     "const n8nODataAppShellPages = new WeakMap();",
+    "const n8nODataRequestOrigins = new WeakMap();",
     "const n8nODataAuthBootstrapPromises = new WeakMap();",
     "",
     "function n8nResolveODataAppShellUrl(page, tasks = []) {",
@@ -1572,6 +1625,21 @@ export function patchN8nODataSource(input) {
     "  return appShellPage;",
     "}",
     "",
+    "function n8nResolveODataRequestOrigin(page) {",
+    "  const context = page?.context?.();",
+    "  const storedOrigin = context ? n8nODataRequestOrigins.get(context) : \"\";",
+    "  if (storedOrigin) {",
+    "    return storedOrigin;",
+    "  }",
+    "  const pageUrl = typeof page?.url === \"function\" ? page.url() : \"\";",
+    "  try {",
+    "    const url = new URL(pageUrl);",
+    "    return /^https?:$/.test(url.protocol) ? url.origin : \"\";",
+    "  } catch {",
+    "    return \"\";",
+    "  }",
+    "}",
+    "",
     "async function n8nEnsureODataAppShellSession(page, tasks = []) {",
     "  const context = page?.context?.();",
     "  if (!context || typeof context.newPage !== \"function\") {",
@@ -1584,6 +1652,7 @@ export function patchN8nODataSource(input) {
     "  if (!appShellUrl) {",
     "    return false;",
     "  }",
+    "  const appShellOrigin = new URL(appShellUrl).origin;",
     "  const inFlight = n8nODataAuthBootstrapPromises.get(context);",
     "  if (inFlight) {",
     "    return inFlight;",
@@ -1625,6 +1694,7 @@ export function patchN8nODataSource(input) {
     "      }",
     "      n8nODataAppShellReadyContexts.add(context);",
     "      n8nODataAppShellPages.set(context, bootstrapPage);",
+    "      n8nODataRequestOrigins.set(context, appShellOrigin);",
     "      keepOpen = true;",
     "      return bootstrapPage;",
     "    } finally {",
@@ -1754,11 +1824,12 @@ export function patchN8nODataSource(input) {
     "  const path = `${basePath}${entitySet}`;",
     "  const query = { \"$format\": \"json\", ...params };",
     "  const requestPage = n8nResolveODataRequestPage(page);",
+    "  const requestOrigin = n8nResolveODataRequestOrigin(requestPage) || n8nResolveODataRequestOrigin(page);",
     "  return n8nRunODataWithRetry(",
     "    requestPage,",
     "    path,",
     "    query,",
-    "    () => n8nODataGetOnce(requestPage, basePath, entitySet, params)",
+    "    () => n8nODataGetOnce(requestPage, basePath, entitySet, params, requestOrigin)",
     "  );",
     "}",
     "",
@@ -1778,11 +1849,12 @@ export function patchN8nODataSource(input) {
     "async function odataGetPath(page, path, params = {}) {",
     "  const query = { \"$format\": \"json\", ...params };",
     "  const requestPage = n8nResolveODataRequestPage(page);",
+    "  const requestOrigin = n8nResolveODataRequestOrigin(requestPage) || n8nResolveODataRequestOrigin(page);",
     "  return n8nRunODataWithRetry(",
     "    requestPage,",
     "    path,",
     "    query,",
-    "    () => n8nODataGetPathOnce(requestPage, path, params)",
+    "    () => n8nODataGetPathOnce(requestPage, path, params, requestOrigin)",
     "  );",
     "}",
     "",
