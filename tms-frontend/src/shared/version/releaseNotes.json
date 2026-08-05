@@ -4,10 +4,13 @@
   "noticeId": "2026-08-05-v1.0.0-beta.3.106-download-progress",
   "showPopup": false,
   "added": [],
-  "improved": [],
+  "improved": [
+    "Ticket 归属定时任务支持配置报告收件邮箱，并优化邮件摘要展示。"
+  ],
   "fixed": [
     "preserve OData request origin",
-    "下载中心改为浏览器原生下载，点击后立即显示下载任务和进度，单文件与批量下载均不再等待前端完整缓存。"
+    "下载中心改为浏览器原生下载，点击后立即显示下载任务和进度，单文件与批量下载均不再等待前端完整缓存。",
+    "修复 Review Main Ticket Resolution 主单遗漏 Request 与多条 PO/Working Number 的问题，并补齐 Early/Hold Shipment 页面原生字段及 12 列 Excel 输出。"
   ],
   "modules": [],
   "sections": []

@@ -1302,6 +1302,11 @@ class AutomationStorageTests(unittest.TestCase):
                 "Working Number": "RC2606OW001",
                 "Factory": "3LP001",
                 "Merch": "Rosa",
+                "Original MOT": "Ocean",
+                "PODD": "2026-10-30",
+                "Request Reason": "Customer requested earlier shipment",
+                "Requested PODD": "2026-10-15",
+                "Customer Comments": "Please prioritize this order.",
             }],
         }
         payload = RunUpdatePayload(
@@ -1361,7 +1366,16 @@ class AutomationStorageTests(unittest.TestCase):
         self.assertEqual(sheet["D2"].value, "0902793368")
         self.assertEqual(sheet["A1"].fill.fgColor.rgb, "FF5B9BD5")
         self.assertEqual(sheet["A2"].fill.fgColor.rgb, "FFDDEBF7")
-        self.assertEqual(sheet.auto_filter.ref, "A1:G2")
+        self.assertEqual(sheet["H1"].value, "Original MOT")
+        self.assertEqual(sheet["L1"].value, "Customer Comments")
+        self.assertEqual(sheet["H2"].value, "Ocean")
+        self.assertEqual(sheet["I2"].value, "2026-10-30")
+        self.assertEqual(sheet["J2"].value, "Customer requested earlier shipment")
+        self.assertEqual(sheet["K2"].value, "2026-10-15")
+        self.assertEqual(sheet["L2"].value, "Please prioritize this order.")
+        self.assertEqual(sheet["L1"].fill.fgColor.rgb, "FF5B9BD5")
+        self.assertEqual(sheet["L2"].fill.fgColor.rgb, "FFDDEBF7")
+        self.assertEqual(sheet.auto_filter.ref, "A1:L2")
         summary_sheet = workbook["执行汇总"]
         self.assertEqual(summary_sheet["A1"].value, "Ticket 导出执行汇总")
         self.assertEqual(summary_sheet["A3"].value, 5)
@@ -1407,6 +1421,32 @@ class AutomationStorageTests(unittest.TestCase):
         self.assertEqual(summary_sheet["A3"].value, 1)
         self.assertEqual(summary_sheet["C3"].value, 1)
         self.assertEqual(summary_sheet["E3"].value, 0)
+        workbook.close()
+
+    def test_ticket_owner_result_excel_sorts_task_types_without_losing_styles(self):
+        rows = [
+            {"Case Number": "C-HANDLE", "Task Type": "Handle Request"},
+            {"Case Number": "C-REVIEW-1", "Task Type": " review sub-ticket\nresolution "},
+            {"Case Number": "C-UNKNOWN", "Task Type": "Custom Review"},
+            {"Case Number": "C-FEEDBACK", "Task Type": "provide feedback"},
+            {"Case Number": "C-REVIEW-2", "Task Type": "Review Sub-Ticket Resolution"},
+        ]
+
+        content = automation_storage_api._build_ticket_owner_workbook_bytes(rows)
+
+        workbook = load_workbook(BytesIO(content))
+        sheet = workbook["Ticket ownership"]
+        self.assertEqual(
+            [sheet.cell(row, 1).value for row in range(2, 7)],
+            ["C-FEEDBACK", "C-REVIEW-1", "C-REVIEW-2", "C-HANDLE", "C-UNKNOWN"],
+        )
+        self.assertEqual(sheet["B2"].value, "Provide Feedback")
+        self.assertEqual(sheet["B3"].value, "Review Sub-Ticket Resolution")
+        self.assertEqual(sheet["A1"].fill.fgColor.rgb, "FF5B9BD5")
+        self.assertEqual(sheet["A2"].fill.fgColor.rgb, "FFDDEBF7")
+        self.assertEqual(sheet["A3"].fill.fgColor.rgb, "FFFFFFFF")
+        self.assertEqual(sheet.auto_filter.ref, "A1:L6")
+        self.assertIn("执行汇总", workbook.sheetnames)
         workbook.close()
 
     def test_ticket_owner_checkpoint_interruption_and_resume_flow(self):

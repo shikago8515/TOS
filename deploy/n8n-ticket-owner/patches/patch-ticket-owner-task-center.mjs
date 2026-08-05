@@ -5,8 +5,11 @@ import path from "node:path";
 const DEFAULT_TARGET = "/opt/tos/tms-electron-app/automation-apps/microsoft-login-n8n-demo/modules/ticket-owner-statistics/task-center-page.mjs";
 
 export function patchTaskCenterSource(input) {
-  let source = String(input || "");
-  const lineEnding = source.includes("\r\n") ? "\r\n" : "\n";
+  // Local feature work can leave a source file with mixed CRLF/LF hunks.
+  // Normalize the in-memory Docker build input so every exact insertion point
+  // remains deterministic; the desktop helper source on disk is untouched.
+  let source = String(input || "").replace(/\r\n?/g, "\n");
+  const lineEnding = "\n";
 
   const odataImportMarker = `  buildTicketOwnerRowsFromTaskCenterTasks,${lineEnding}`;
   const selectedTaskTypesImport = `  SELECTED_TICKET_OWNER_TASK_TYPES,${lineEnding}`;
@@ -1309,8 +1312,8 @@ export function patchTaskCenterSource(input) {
 }
 
 export function patchN8nODataSource(input) {
-  let source = String(input || "");
-  const lineEnding = source.includes("\r\n") ? "\r\n" : "\n";
+  let source = String(input || "").replace(/\r\n?/g, "\n");
+  const lineEnding = "\n";
 
   const desktopConcurrencyBlock = [
     "const DEFAULT_REQUEST_LOOKUP_CONCURRENCY = 6;",
@@ -1384,25 +1387,27 @@ export function patchN8nODataSource(input) {
     );
   }
 
-  const reviewMainDetailPagePattern =
-    /export function requiresTicketOwnerDetailPage\(taskOrType\) \{[\s\S]*?return isReviewMainTicketResolutionTask\(taskOrType\);\r?\n\}/;
-  const n8nRequestOnlyDetailPageHelper = [
-    "export function requiresTicketOwnerDetailPage() {",
-    "  // N8N server request-only mode: B uses authenticated OData just like",
-    "  // the other supported task types and never opens or claims a child page.",
-    "  return false;",
+  const legacyRequestOnlyDetailPagePattern =
+    /export function requiresTicketOwnerDetailPage\(\) \{[\s\S]*?N8N server request-only mode[\s\S]*?return false;\n\}/;
+  const sharedReadOnlyDetailPageHelper = [
+    "export function requiresTicketOwnerDetailPage(taskOrType) {",
+    "  // Keep the same read-only UI5 routing as the desktop helper. B needs",
+    "  // the authoritative PO/Working Number table, while Early/Hold Shipment",
+    "  // needs the five business-object fields that are absent from list OData.",
+    "  return isReviewMainTicketResolutionTask(taskOrType)",
+    "    || isEarlyHoldShipmentProvideFeedbackTask(taskOrType);",
     "}",
   ].join(lineEnding);
-  if (reviewMainDetailPagePattern.test(source)) {
+  if (legacyRequestOnlyDetailPagePattern.test(source)) {
     source = source.replace(
-      reviewMainDetailPagePattern,
-      n8nRequestOnlyDetailPageHelper
+      legacyRequestOnlyDetailPagePattern,
+      sharedReadOnlyDetailPageHelper
     );
-  } else if (
-    !source.includes("N8N server request-only mode")
-    && !/export function requiresTicketOwnerDetailPage\([^)]*\) \{\r?\n(?:.|\r?\n)*?return false;\r?\n\}/.test(source)
+  }
+  if (
+    !/export function requiresTicketOwnerDetailPage\(taskOrType\) \{[\s\S]*?isReviewMainTicketResolutionTask\(taskOrType\)[\s\S]*?isEarlyHoldShipmentProvideFeedbackTask\(taskOrType\);[\s\S]*?\n\}/.test(source)
   ) {
-    throw new Error("n8n OData patch: detail-page routing helper was not found.");
+    throw new Error("n8n OData patch: shared read-only detail routing helper was not found.");
   }
 
   const supportedTasksMarker =

@@ -6,6 +6,11 @@ export const TICKET_OWNER_COLUMNS = [
   "Working Number",
   "Factory",
   "Merch",
+  "Original MOT",
+  "PODD",
+  "Request Reason",
+  "Requested PODD",
+  "Customer Comments",
 ];
 
 export const EXCLUDED_TASK_TYPE = "Initiate Cancellation Request";
@@ -145,6 +150,10 @@ export function normalizeText(value) {
 
 export function normalizeComparable(value) {
   return normalizeText(value).toLowerCase();
+}
+
+export function isEarlyHoldShipmentRequest(value) {
+  return normalizeComparable(value).replace(/\s*\/\s*/g, "/") === "early/hold shipment";
 }
 
 export function extractTaskInfoFromText(text, cells = []) {
@@ -303,6 +312,16 @@ export function resolveTicketOwnerRow(task, detail = {}, options = {}) {
       || (fieldPolicy.page.workingNumber ? task.workingNumber : "")
     )
     : "";
+  const includeEarlyHoldShipmentFields = branch.id === "A"
+    && isEarlyHoldShipmentRequest(request);
+  const earlyHoldValue = (camelCaseKey, columnName) => includeEarlyHoldShipmentFields
+    ? normalizeText(
+      detail?.[camelCaseKey]
+      || detail?.[columnName]
+      || task?.[camelCaseKey]
+      || task?.[columnName]
+    )
+    : "";
 
   return {
     "Case Number": caseNumber,
@@ -312,6 +331,11 @@ export function resolveTicketOwnerRow(task, detail = {}, options = {}) {
     "Working Number": normalizeWorkingNumber(workingNumber),
     Factory: factory,
     Merch: merch,
+    "Original MOT": earlyHoldValue("originalMot", "Original MOT"),
+    PODD: earlyHoldValue("podd", "PODD"),
+    "Request Reason": earlyHoldValue("requestReason", "Request Reason"),
+    "Requested PODD": earlyHoldValue("requestedPodd", "Requested PODD"),
+    "Customer Comments": earlyHoldValue("customerComments", "Customer Comments"),
     branchId: branch.id,
     branchTitle: branch.title,
     sourceNotes: branch.description,
@@ -329,6 +353,11 @@ export function resolveTicketOwnerRows(task, detail = {}, options = {}) {
       workingNumber: detail.workingNumber || task?.workingNumber,
       factoryCode: detail.factoryCode || detail.factory || task?.factoryCode || task?.factory,
       merch: detail.merch || task?.merch,
+      originalMot: detail.originalMot || detail["Original MOT"] || task?.originalMot || task?.["Original MOT"],
+      podd: detail.podd || detail.PODD || task?.podd || task?.PODD,
+      requestReason: detail.requestReason || detail["Request Reason"] || task?.requestReason || task?.["Request Reason"],
+      requestedPodd: detail.requestedPodd || detail["Requested PODD"] || task?.requestedPodd || task?.["Requested PODD"],
+      customerComments: detail.customerComments || detail["Customer Comments"] || task?.customerComments || task?.["Customer Comments"],
     }
   );
   if (poItems.length === 0) {
@@ -354,6 +383,25 @@ export function resolveTicketOwnerRows(task, detail = {}, options = {}) {
         ? (detail.factory || detail.factoryCode || task?.factory || task?.factoryCode)
         : ""),
       merch: item.merch || (scalarBelongsToItem ? (detail.merch || task?.merch) : ""),
+      originalMot: item.originalMot || (scalarBelongsToItem
+        ? (detail.originalMot || detail["Original MOT"] || task?.originalMot || task?.["Original MOT"])
+        : ""),
+      podd: item.podd || (scalarBelongsToItem
+        ? (detail.podd || detail.PODD || task?.podd || task?.PODD)
+        : ""),
+      requestReason: item.requestReason || (scalarBelongsToItem
+        ? (detail.requestReason || detail["Request Reason"] || task?.requestReason || task?.["Request Reason"])
+        : ""),
+      requestedPodd: item.requestedPodd
+        || detail.requestedPodd
+        || detail["Requested PODD"]
+        || task?.requestedPodd
+        || task?.["Requested PODD"],
+      customerComments: item.customerComments
+        || detail.customerComments
+        || detail["Customer Comments"]
+        || task?.customerComments
+        || task?.["Customer Comments"],
     }, options);
   });
 }
@@ -373,6 +421,11 @@ export function normalizeTicketPoItems(...sources) {
       factoryCode: "",
       factory: "",
       merch: "",
+      originalMot: "",
+      podd: "",
+      requestReason: "",
+      requestedPodd: "",
+      customerComments: "",
     };
     const next = {
       ...existing,
@@ -380,6 +433,11 @@ export function normalizeTicketPoItems(...sources) {
       factoryCode: existing.factoryCode || normalizeText(values.factoryCode || values.factory),
       factory: existing.factory || normalizeText(values.factory || values.factoryCode),
       merch: existing.merch || normalizeText(values.merch),
+      originalMot: existing.originalMot || normalizeText(values.originalMot || values["Original MOT"]),
+      podd: existing.podd || normalizeText(values.podd || values.PODD),
+      requestReason: existing.requestReason || normalizeText(values.requestReason || values["Request Reason"]),
+      requestedPodd: existing.requestedPodd || normalizeText(values.requestedPodd || values["Requested PODD"]),
+      customerComments: existing.customerComments || normalizeText(values.customerComments || values["Customer Comments"]),
     };
     byPo.set(normalizedPo, next);
   };
@@ -467,6 +525,18 @@ export function normalizeTicketPoItems(...sources) {
           || poItemAttributes.factoryCode
           || poItemAttributes.FactoryCode,
         merch: source.merch || source.Merch,
+        originalMot: source.originalMot
+          || source["Original MOT"]
+          || source.modeOfTransportExternal_name
+          || source.modeOfTransportExternalName,
+        podd: source.podd
+          || source.PODD
+          || source.purchaseOrderDeliveryDate,
+        requestReason: source.requestReason
+          || source["Request Reason"]
+          || source.RequestReasonLabel,
+        requestedPodd: source.requestedPodd || source["Requested PODD"],
+        customerComments: source.customerComments || source["Customer Comments"],
       } : {});
     }
     nestedItems.forEach(visit);

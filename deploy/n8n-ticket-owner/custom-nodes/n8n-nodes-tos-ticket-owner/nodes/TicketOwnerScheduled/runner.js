@@ -106,6 +106,7 @@ async function runScheduledTicketJob({ jobId, log = () => {} }) {
       ok: completion.ok,
       jobId: resolvedJobId,
       runId: jobPayload.runId || "",
+      recipientEmail: String(jobPayload.notificationEmail || "").trim(),
       status: completion.job?.status || (result.ok ? "success" : "failed"),
       message: completion.job?.message || result.message || "",
       rowCount: Number(completion.job?.resultSummary?.rowCount || 0),

@@ -257,6 +257,10 @@ test('ticket owner workbook adds a compact execution summary sheet', async () =>
     assert.equal(workbookBytes.includes(Buffer.from('执行汇总')), true)
     assert.equal(workbookBytes.includes(Buffer.from('Provide Information')), true)
     assert.equal(workbookBytes.includes(Buffer.from('MAX(0,A3-C3)')), true)
+    assert.equal(workbookBytes.includes(Buffer.from('Original MOT')), true)
+    assert.equal(workbookBytes.includes(Buffer.from('Requested PODD')), true)
+    assert.equal(workbookBytes.includes(Buffer.from('Customer Comments')), true)
+    assert.equal(workbookBytes.includes(Buffer.from('A1:L4')), true)
   } finally {
     fs.rmSync(outputPath, { force: true })
   }
@@ -518,6 +522,11 @@ test('ticket owner discovers PO collections under any OData navigation field', a
       factoryCode: '3LP001',
       factory: '3LP001',
       merch: '',
+      originalMot: '',
+      podd: '',
+      requestReason: '',
+      requestedPodd: '',
+      customerComments: '',
     },
     {
       poNumber: '0902600170',
@@ -525,6 +534,11 @@ test('ticket owner discovers PO collections under any OData navigation field', a
       factoryCode: '3LP002',
       factory: '3LP002',
       merch: '',
+      originalMot: '',
+      podd: '',
+      requestReason: '',
+      requestedPodd: '',
+      customerComments: '',
     },
   ])
 })
@@ -553,7 +567,7 @@ test('request-first records preserve every PO found in one ticket payload', asyn
   assert.equal(candidates.every((candidate) => candidate.missingFields.length === 0), true)
 })
 
-test('ticket owner routes B to the read-only UI5 detail collector and keeps other types on OData', async () => {
+test('ticket owner routes B and Provide Feedback Early/Hold Shipment to the read-only UI5 detail collector', async () => {
   const {
     isSelectedTicketOwnerTaskTypeOption,
     isSupportedTicketOwnerTaskType,
@@ -565,6 +579,12 @@ test('ticket owner routes B to the read-only UI5 detail collector and keeps othe
   )
   const tasks = [
     { taskType: 'Provide Feedback', caseNumber: '10713846' },
+    {
+      taskType: 'Provide Feedback',
+      request: 'Early/Hold Shipment',
+      caseNumber: '10737234',
+      uiLink: 'https://task-center/detail/10737234',
+    },
     { taskType: 'Review Main Ticket Resolution', caseNumber: 'GTS88895' },
     { taskType: 'Review Sub-Ticket Resolution', caseNumber: 'GTS86784-8' },
     { taskType: 'Workflow Task', subject: 'GTS86696-3 - Handle Request', caseNumber: 'GTS86696-3' },
@@ -581,6 +601,7 @@ test('ticket owner routes B to the read-only UI5 detail collector and keeps othe
 
   assert.deepEqual(plan.candidateTasks.map((task) => task.caseNumber), [
     '10713846',
+    '10737234',
     'GTS88895',
     'GTS86784-8',
     'GTS86696-3',
@@ -596,7 +617,7 @@ test('ticket owner routes B to the read-only UI5 detail collector and keeps othe
     '10710841',
     '10719999',
   ])
-  assert.deepEqual(plan.detailTasks.map((task) => task.caseNumber), ['GTS88895'])
+  assert.deepEqual(plan.detailTasks.map((task) => task.caseNumber), ['10737234', 'GTS88895'])
   assert.deepEqual(plan.unsupportedTasks.map((task) => task.caseNumber), ['GTS00000-1'])
   assert.equal(isSupportedTicketOwnerTaskType('Handle Request'), true)
   assert.equal(isSupportedTicketOwnerTaskType('Proceed with Request'), true)
@@ -613,6 +634,10 @@ test('ticket owner routes B to the read-only UI5 detail collector and keeps othe
   assert.equal(requiresTicketOwnerDetailPage('Update System and Proceed with Request'), false)
   assert.equal(requiresTicketOwnerDetailPage('Provide Information'), false)
   assert.equal(requiresTicketOwnerDetailPage('Provide Feedback'), false)
+  assert.equal(requiresTicketOwnerDetailPage({
+    taskType: 'Provide Feedback',
+    request: 'Early / Hold Shipment',
+  }), true)
   assert.equal(requiresTicketOwnerDetailPage('Review Main Ticket Resolution'), true)
   assert.equal(requiresTicketOwnerDetailPage('Review Sub-Ticket Resolution'), false)
   assert.equal(
@@ -1800,6 +1825,231 @@ test('Provide Information reads the supplied SAPUI5 page positions without objec
   assert.equal(detail.fields.factoryCode, '')
 })
 
+test('Provide Feedback Early/Hold Shipment reads the five appended columns from their semantic UI5 positions', async () => {
+  const { extractTicketFieldsFromBusinessFrame } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
+  )
+  const { resolveTicketOwnerRows } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'ticket-fields.mjs')).href
+  )
+  const makeElement = (text, options = {}) => ({
+    innerText: text,
+    textContent: text,
+    ...options,
+  })
+  const makeHeader = (id, text, ariaColumnIndex) => makeElement(text, {
+    id,
+    getAttribute: (name) => {
+      if (name === 'aria-colindex') return String(ariaColumnIndex)
+      if (name === 'data-sap-ui-column') return id
+      if (name === 'title') return text
+      return null
+    },
+  })
+  const poCell = makeElement('0903206308')
+  const originalMotCell = makeElement('Ocean')
+  const poddCell = makeElement('30-10-2026')
+  const requestReasonCell = makeElement('Customer requested earlier delivery')
+  const requestedUpdateCells = [
+    makeElement(''),
+    poCell,
+    makeElement(''),
+    makeElement(''),
+    makeElement(''),
+    makeElement(''),
+    originalMotCell,
+    poddCell,
+    requestReasonCell,
+  ]
+  const requestedUpdateRow = makeElement(
+    '0903206308 Ocean 30-10-2026 Customer requested earlier delivery',
+    {
+      querySelectorAll: () => requestedUpdateCells,
+      querySelector: (selector) => {
+        const value = String(selector)
+        if (value.includes('purchaseOrderNumber')) return poCell
+        if (value.includes('modeOfTransportExternal_name')) return originalMotCell
+        if (value.includes('purchaseOrderDeliveryDate')) return poddCell
+        if (value.includes('RequestReasonLabel')) return requestReasonCell
+        return null
+      },
+    }
+  )
+  const requestedUpdateTable = makeElement('', {
+    id: '__component0---ObjectPage--requestedUpdateTable',
+    querySelectorAll: (selector) => {
+      const value = String(selector)
+      if (value.includes('columnheader') || value.includes('thead th')) {
+        return [
+          makeHeader('__component0---ObjectPage--requestedUpdateTable-modeOfTransportExternal_name', 'Original MOT', 7),
+          makeHeader('__component0---ObjectPage--requestedUpdateTable-purchaseOrderDeliveryDate', 'PODD', 8),
+          makeHeader('__component0---ObjectPage--requestedUpdateTable-RequestReasonLabel', 'Request Reason', 9),
+        ]
+      }
+      if (value.includes('tbody tr') || value.includes("tr[role='row']")) return [requestedUpdateRow]
+      return []
+    },
+  })
+  const outcomeLabel = makeElement('Requested PODD', {
+    id: '__component0---ObjectPage--columnListItemName-__component0---ObjectPage--outcomeTable-0',
+  })
+  const outcomeValueId = '__component0---ObjectPage--columnListItemValue-__component0---ObjectPage--outcomeTable-0'
+  const comments = [
+    makeElement('Hello, please improve PODD. Thanks.'),
+    makeElement('Customer confirmed the requested date.'),
+  ]
+  const poElement = makeElement('0903206308')
+  const objectPage = makeElement(
+    'Provide Feedback Early/Hold Shipment 10696568 0903206308 RC2703OW005 1L8012',
+    {
+      id: '__component0---ObjectPage',
+      querySelector: (selector) => String(selector).includes('--requestedUpdateTable')
+        ? requestedUpdateTable
+        : null,
+      querySelectorAll: (selector) => {
+        const value = String(selector)
+        if (value.includes('purchaseOrderNumberSmartField')) return [poElement]
+        if (value.includes('columnListItemName-') && value.includes('outcomeTable')) return [outcomeLabel]
+        if (value.includes('listComments') || value.includes('sapMFeedListItemTextString')) return comments
+        return []
+      },
+    }
+  )
+  const elements = new Map([
+    ['__title0-inner', makeElement('Provide Feedback')],
+    ['__component0---ObjectPage', objectPage],
+    ['__component0---ObjectPage--titleExpandedHeading-inner', makeElement('Early/Hold Shipment')],
+    ['__component0---ObjectPage--btpTicketNumberSmartField-text', makeElement('10696568')],
+    ['__component0---ObjectPage--purchaseOrderNumberSmartField-text', poElement],
+    ['__component0---ObjectPage--workingNumberSmartField-text', makeElement('RC2703OW005')],
+    ['__component0---ObjectPage--factoryCodeSmartField-text', makeElement('1L8012')],
+    [outcomeValueId, makeElement('15-10-2026')],
+  ])
+  const fakeDocument = {
+    body: objectPage,
+    getElementById: (id) => elements.get(id) || null,
+    querySelector: (selector) => {
+      const value = String(selector)
+      if (value === "[id$='---ObjectPage']") return objectPage
+      const suffix = value.match(/^\[id\$="(.+)"\]$/)?.[1]
+      if (suffix) {
+        return [...elements.entries()].find(([id]) => id.endsWith(suffix))?.[1] || null
+      }
+      if (value.includes('--requestedUpdateTable')) return requestedUpdateTable
+      return null
+    },
+    querySelectorAll: () => [],
+  }
+  const target = {
+    evaluate: async (callback, payload) => {
+      const previousDocument = global.document
+      const previousWindow = global.window
+      global.document = fakeDocument
+      global.window = {}
+      try {
+        return await callback(payload)
+      } finally {
+        if (previousDocument === undefined) delete global.document
+        else global.document = previousDocument
+        if (previousWindow === undefined) delete global.window
+        else global.window = previousWindow
+      }
+    },
+  }
+
+  const detail = await extractTicketFieldsFromBusinessFrame(target, {
+    taskType: 'Provide Feedback',
+    request: 'Early/Hold Shipment',
+  })
+  const [row] = resolveTicketOwnerRows({}, detail.fields)
+
+  assert.equal(detail.kind, 'provide-feedback-object-page')
+  assert.equal(detail.fields.request, 'Early/Hold Shipment')
+  assert.deepEqual(
+    [
+      row['Case Number'],
+      row['PO Number'],
+      row['Working Number'],
+      row.Factory,
+      row['Original MOT'],
+      row.PODD,
+      row['Request Reason'],
+      row['Requested PODD'],
+      row['Customer Comments'],
+    ],
+    [
+      '10696568',
+      '0903206308',
+      'RC2703OW005',
+      '1L8012',
+      'Ocean',
+      '30-10-2026',
+      'Customer requested earlier delivery',
+      '15-10-2026',
+      'Hello, please improve PODD. Thanks. | Customer confirmed the requested date.',
+    ]
+  )
+})
+
+test('Early/Hold Shipment extensions stay paired per PO and remain blank for every other request type', async () => {
+  const { resolveTicketOwnerRow, resolveTicketOwnerRows } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'ticket-fields.mjs')).href
+  )
+  const rows = resolveTicketOwnerRows({}, {
+    caseNumber: '10734535',
+    taskType: 'Provide Feedback',
+    request: 'Early/Hold Shipment',
+    requestedPodd: '15-10-2026',
+    customerComments: 'Customer comment',
+    poItems: [
+      {
+        poNumber: '0903208097',
+        workingNumber: 'RC2704OW015A',
+        originalMot: 'Ocean',
+        podd: '30-10-2026',
+        requestReason: 'Reason A',
+      },
+      {
+        poNumber: '0903208226',
+        workingNumber: 'RC2704OW019A',
+        originalMot: 'Air',
+        podd: '01-11-2026',
+        requestReason: 'Reason B',
+      },
+    ],
+  })
+  assert.deepEqual(rows.map((row) => [
+    row['PO Number'],
+    row['Original MOT'],
+    row.PODD,
+    row['Request Reason'],
+    row['Requested PODD'],
+    row['Customer Comments'],
+  ]), [
+    ['0903208097', 'Ocean', '30-10-2026', 'Reason A', '15-10-2026', 'Customer comment'],
+    ['0903208226', 'Air', '01-11-2026', 'Reason B', '15-10-2026', 'Customer comment'],
+  ])
+
+  const unrelated = resolveTicketOwnerRow({}, {
+    caseNumber: '10734536',
+    taskType: 'Provide Feedback',
+    request: 'Transport Mode Change',
+    poNumber: '0903208077',
+    originalMot: 'must not leak',
+    podd: 'must not leak',
+    requestReason: 'must not leak',
+    requestedPodd: 'must not leak',
+    customerComments: 'must not leak',
+  })
+  assert.deepEqual([
+    unrelated['Original MOT'],
+    unrelated.PODD,
+    unrelated['Request Reason'],
+    unrelated['Requested PODD'],
+    unrelated['Customer Comments'],
+  ], ['', '', '', '', ''])
+})
+
 test('Review Main Ticket Resolution pairs every semantic PO cell with its row Working Number', async () => {
   const { extractTicketFieldsFromBusinessFrame } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
@@ -2056,6 +2306,21 @@ test('B opens its exact Task Center uiLink before falling back to a visible list
     resolveTicketOwnerDetailEntryStrategy({
       caseNumber: '10737234',
       taskType: 'Provide Feedback',
+      request: 'Early/Hold Shipment',
+      uiLink: 'https://task-center/detail/10737234',
+    }),
+    {
+      reviewMainReadOnly: false,
+      earlyHoldShipmentReadOnly: true,
+      openViaUiLink: true,
+      source: 'task-center-ui-link-early-hold-read-only',
+    }
+  )
+  assert.deepEqual(
+    resolveTicketOwnerDetailEntryStrategy({
+      caseNumber: '10737234',
+      taskType: 'Provide Feedback',
+      request: 'Transport Mode Change',
       uiLink: 'https://task-center/detail/10737234',
     }),
     {

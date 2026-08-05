@@ -6,7 +6,9 @@ from fastapi import HTTPException
 from starlette.requests import Request
 
 from api.ticket_owner_scheduler_api import (
+    DEFAULT_NOTIFICATION_EMAIL,
     SCHEDULE_OWNER_OPTION,
+    SCHEDULE_NOTIFICATION_EMAIL_OPTION,
     TicketOwnerSchedulePayload,
     _authorize_scheduler,
     _finalize_job_records,
@@ -16,6 +18,7 @@ from api.ticket_owner_scheduler_api import (
     _result_status,
     _result_summary,
     _schedule_belongs_to,
+    _schedule_payload,
     finish_ticket_owner_schedule_job,
     read_ticket_owner_schedule_job_payload,
     run_ticket_owner_schedule_now,
@@ -143,6 +146,7 @@ class TicketOwnerSchedulerTests(unittest.TestCase):
             cadence="weekly",
             runTime="09:15",
             weekdays=[5, 1, 5],
+            notificationEmail="ticket-reports@example.com",
             options={
                 "navigationTimeoutMs": 120000,
                 "releaseLookupFiles": [],
@@ -156,7 +160,20 @@ class TicketOwnerSchedulerTests(unittest.TestCase):
         self.assertEqual(normalized["options"], {
             "navigationTimeoutMs": 120000,
             "releaseLookupFiles": [],
+            SCHEDULE_NOTIFICATION_EMAIL_OPTION: "ticket-reports@example.com",
         })
+
+    def test_schedule_notification_email_is_validated_and_legacy_rows_use_default(self):
+        with self.assertRaises(HTTPException) as context:
+            _normalize_schedule_payload(TicketOwnerSchedulePayload(
+                notificationEmail="invalid-email",
+            ))
+
+        self.assertEqual(context.exception.status_code, 400)
+        self.assertEqual(
+            _schedule_payload({"options": {}})["notificationEmail"],
+            DEFAULT_NOTIFICATION_EMAIL,
+        )
 
     def test_scheduler_token_is_required_and_compared(self):
         with patch.dict("os.environ", {"TOS_N8N_SERVICE_TOKEN": "expected-token"}, clear=False):
@@ -385,7 +402,10 @@ class TicketOwnerSchedulerTests(unittest.TestCase):
             "detail_concurrency": 4,
             "request_first": True,
             "account_key": "default",
-            "options": {},
+            "options": {
+                "notificationEmail": "ticket-reports@example.com",
+                "navigationTimeoutMs": 120000,
+            },
         }
         with (
             patch.dict("os.environ", {"TOS_N8N_SERVICE_TOKEN": "scheduler-token"}, clear=False),
@@ -402,6 +422,7 @@ class TicketOwnerSchedulerTests(unittest.TestCase):
             )
 
         payload = response["payload"]
+        self.assertEqual(response["notificationEmail"], "ticket-reports@example.com")
         self.assertEqual(payload["username"], "ticket.user@example.com")
         self.assertEqual(payload["password"], "transient-password")
         self.assertTrue(payload["headless"])
@@ -409,6 +430,8 @@ class TicketOwnerSchedulerTests(unittest.TestCase):
         self.assertEqual(payload["backendRunId"], "run-test")
         self.assertEqual(payload["checkpoint"]["batchId"], "batch-test")
         self.assertEqual(payload["checkpoint"]["attemptId"], "attempt-test")
+        self.assertEqual(payload["navigationTimeoutMs"], 120000)
+        self.assertNotIn("notificationEmail", payload)
         mark_running.assert_called_once()
 
     def test_executor_result_maps_to_success_partial_and_failed(self):

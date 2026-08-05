@@ -116,7 +116,7 @@ export function buildTicketOwnerExecutionSummary(result = {}, workbookRows = [])
 
 function writeStyledTicketOwnerWorkbook(outputXlsxPath, workbookRows, executionSummary) {
   const maxRow = Math.max(workbookRows.length + 1, 1);
-  const tableRef = `A1:G${maxRow}`;
+  const tableRef = `A1:${columnName(TICKET_OWNER_COLUMNS.length)}${maxRow}`;
   const files = new Map([
     ["[Content_Types].xml", buildContentTypesXml()],
     ["_rels/.rels", buildRootRelsXml()],
@@ -134,6 +134,10 @@ function writeStyledTicketOwnerWorkbook(outputXlsxPath, workbookRows, executionS
 }
 
 function buildWorksheetXml(rows, tableRef) {
+  const columnWidths = [16, 30, 34, 18, 22, 16, 16, 18, 16, 22, 20, 42];
+  const columnsXml = TICKET_OWNER_COLUMNS.map((_, index) => (
+    `<col min="${index + 1}" max="${index + 1}" width="${columnWidths[index] || 18}" customWidth="1"/>`
+  )).join("");
   const allRows = [
     TICKET_OWNER_COLUMNS,
     ...rows.map((row) => TICKET_OWNER_COLUMNS.map((column) => row[column] ?? "")),
@@ -145,7 +149,7 @@ function buildWorksheetXml(rows, tableRef) {
       const cellRef = `${columnName(columnIndex + 1)}${rowNumber}`;
       return `<c r="${cellRef}" t="inlineStr" s="${styleIndex}"><is><t>${xmlEscape(value)}</t></is></c>`;
     }).join("");
-    return `<row r="${rowNumber}" spans="1:7">${cells}</row>`;
+    return `<row r="${rowNumber}" spans="1:${TICKET_OWNER_COLUMNS.length}">${cells}</row>`;
   }).join("");
 
   return xmlDocument(`
@@ -157,15 +161,7 @@ function buildWorksheetXml(rows, tableRef) {
     </sheetView>
   </sheetViews>
   <sheetFormatPr defaultRowHeight="15"/>
-  <cols>
-    <col min="1" max="1" width="16" customWidth="1"/>
-    <col min="2" max="2" width="30" customWidth="1"/>
-    <col min="3" max="3" width="34" customWidth="1"/>
-    <col min="4" max="4" width="18" customWidth="1"/>
-    <col min="5" max="5" width="22" customWidth="1"/>
-    <col min="6" max="6" width="16" customWidth="1"/>
-    <col min="7" max="7" width="16" customWidth="1"/>
-  </cols>
+  <cols>${columnsXml}</cols>
   <sheetData>${sheetRows}</sheetData>
   <autoFilter ref="${tableRef}"/>
   <tableParts count="1"><tablePart r:id="rId1"/></tableParts>

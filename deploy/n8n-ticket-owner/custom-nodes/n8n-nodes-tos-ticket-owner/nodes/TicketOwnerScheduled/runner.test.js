@@ -185,6 +185,7 @@ test("claims a due job, runs the isolated executor, archives the result, and sto
         ok: true,
         jobId: "ticket-job-test",
         runId: "run-test",
+        notificationEmail: "reports@example.com",
         payload: {
           username: "ticket.user@example.com",
           password: "transient-password",
@@ -254,6 +255,7 @@ test("claims a due job, runs the isolated executor, archives the result, and sto
     assert.equal(result.ok, true);
     assert.equal(result.jobId, "ticket-job-test");
     assert.equal(result.runId, "run-test");
+    assert.equal(result.recipientEmail, "reports@example.com");
     assert.equal(result.status, "success");
     assert.equal(result.rowCount, 3);
     assert.equal(result.failedTicketCount, 0);

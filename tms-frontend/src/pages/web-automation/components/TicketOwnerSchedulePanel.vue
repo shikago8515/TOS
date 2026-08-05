@@ -100,7 +100,7 @@
                   <span><AppIcon name="calendar" /></span>
                   <div>
                     <h3>{{ editingScheduleId ? '修改定时任务' : '新建定时任务' }}</h3>
-                    <p>只需选择账号和执行时间</p>
+                    <p>配置账号、执行时间和报告收件人</p>
                   </div>
                 </header>
                 <div class="builder-card__body">
@@ -114,6 +114,8 @@
                       style="width: 100%"
                     />
                   </label>
+
+                  <TicketOwnerNotificationEmailField v-model="form.notificationEmail" />
 
                   <label class="field">
                     <span>SAP 登录账号</span>
@@ -238,6 +240,7 @@
                   <div><dt>任务名称</dt><dd>{{ form.scheduleName || '尚未填写' }}</dd></div>
                   <div><dt>执行安排</dt><dd>{{ schedulePreviewFrequency }}</dd></div>
                   <div><dt>使用账号</dt><dd>{{ schedulePreviewAccount }}</dd></div>
+                  <div><dt>报告邮箱</dt><dd>{{ form.notificationEmail || '尚未填写' }}</dd></div>
                   <div>
                     <dt>启用状态</dt>
                     <dd class="preview-state" :class="{ 'preview-state--paused': !form.enabled }">
@@ -283,6 +286,10 @@
                       <div>
                         <dt>账号</dt>
                         <dd>{{ accountName(schedule.accountKey) }}</dd>
+                      </div>
+                      <div class="plan-item__email">
+                        <dt>报告邮箱</dt>
+                        <dd>{{ schedule.notificationEmail }}</dd>
                       </div>
                     </dl>
                     <footer>
@@ -470,6 +477,12 @@ import {
   ElTimePicker,
 } from 'element-plus'
 import AppIcon from '../../../shared/ui/AppIcon.vue'
+import TicketOwnerNotificationEmailField from './ticket-owner-scheduler/TicketOwnerNotificationEmailField.vue'
+import {
+  DEFAULT_TICKET_OWNER_NOTIFICATION_EMAIL,
+  isValidTicketOwnerNotificationEmail,
+  normalizeTicketOwnerNotificationEmail,
+} from './ticket-owner-scheduler/emailConfig'
 import {
   readErrorMessage,
   requestBackendBlob,
@@ -509,6 +522,7 @@ type Schedule = {
   maxTicketCount: number
   detailConcurrency: number
   requestFirst: boolean
+  notificationEmail: string
   nextRunAt: string
   nextRunAtBeijing: string
 }
@@ -542,6 +556,7 @@ type ScheduleForm = {
   enabled: boolean
   maxTicketCount: number
   detailConcurrency: number
+  notificationEmail: string
 }
 
 type Metric = {
@@ -581,9 +596,14 @@ const weekdayOptions = [
   { value: 7, label: '周日' },
 ]
 
+const notificationEmailValid = computed(() => (
+  isValidTicketOwnerNotificationEmail(form.notificationEmail)
+))
+
 const canSave = computed(() => (
   Boolean(form.scheduleName.trim())
   && Boolean(form.accountKey)
+  && notificationEmailValid.value
   && (form.cadence !== 'weekly' || form.weekdays.length > 0)
 ))
 
@@ -834,6 +854,7 @@ async function saveSchedule(): Promise<void> {
         maxTicketCount: form.maxTicketCount,
         detailConcurrency: form.detailConcurrency,
         requestFirst: true,
+        notificationEmail: normalizeTicketOwnerNotificationEmail(form.notificationEmail),
         options: {},
       },
     })
@@ -922,6 +943,7 @@ function editSchedule(schedule: Schedule): void {
     enabled: schedule.enabled,
     maxTicketCount: schedule.maxTicketCount ?? 0,
     detailConcurrency: schedule.detailConcurrency || 6,
+    notificationEmail: schedule.notificationEmail || DEFAULT_TICKET_OWNER_NOTIFICATION_EMAIL,
   })
 }
 
@@ -1089,6 +1111,7 @@ function defaultForm(): ScheduleForm {
     enabled: true,
     maxTicketCount: 0,
     detailConcurrency: 6,
+    notificationEmail: DEFAULT_TICKET_OWNER_NOTIFICATION_EMAIL,
   }
 }
 </script>
@@ -2576,6 +2599,10 @@ function defaultForm(): ScheduleForm {
 
 .plan-item dl div {
   min-width: 0;
+}
+
+.plan-item dl .plan-item__email {
+  grid-column: 1 / -1;
 }
 
 .plan-item dt {

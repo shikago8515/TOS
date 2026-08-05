@@ -1,4 +1,5 @@
 import {
+  isEarlyHoldShipmentRequest,
   normalizeTicketPoItems,
   normalizeText,
   resolveTicketOwnerRow,
@@ -1490,15 +1491,31 @@ export function isSelectedTicketOwnerTaskTypeOption(value) {
 }
 
 export function requiresTicketOwnerDetailPage(taskOrType) {
-  // Review Main Ticket Resolution exposes the authoritative PO / Working No.
-  // pairs in the same SAP UI5 PO Details table used by the decision workflow.
-  // Route only B through that read-only page collector; all other types keep
-  // their established authenticated request/OData paths.
-  return isReviewMainTicketResolutionTask(taskOrType);
+  // B exposes authoritative PO / Working No. pairs in its SAP UI5 PO table.
+  // Early/Hold Shipment in A has five additional values that exist on its
+  // business object page, so only that A subtype joins the same read-only
+  // detail collector. Every other request keeps its established OData path.
+  return isReviewMainTicketResolutionTask(taskOrType)
+    || isEarlyHoldShipmentProvideFeedbackTask(taskOrType);
 }
 
 export function isReviewMainTicketResolutionTask(taskOrType) {
   return taskTypeSearchText(taskOrType).includes("review main ticket resolution");
+}
+
+export function isEarlyHoldShipmentProvideFeedbackTask(taskOrType) {
+  const searchText = taskTypeSearchText(taskOrType);
+  if (!searchText.includes("provide feedback")) {
+    return false;
+  }
+  if (!taskOrType || typeof taskOrType !== "object") {
+    return isEarlyHoldShipmentRequest(searchText);
+  }
+  return isEarlyHoldShipmentRequest(
+    taskOrType.request
+    || taskOrType.Request
+    || resolveRequestValue(taskOrType)
+  );
 }
 
 export function planTicketOwnerTaskLookups(tasks, options = {}) {

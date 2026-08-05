@@ -100,6 +100,11 @@ TICKET_OWNER_COLUMNS = (
     "Working Number",
     "Factory",
     "Merch",
+    "Original MOT",
+    "PODD",
+    "Request Reason",
+    "Requested PODD",
+    "Customer Comments",
 )
 TICKET_OWNER_EXCEL_NAME = "Ticket ownership.xlsx"
 TICKET_OWNER_TASK_TYPE_IMPLEMENTATION_STATUS = (
@@ -2518,6 +2523,7 @@ def _store_result_file_content(run_id: str, automation_id: str, file_payload: Ru
 
 
 def _build_ticket_owner_workbook_bytes(rows: list[Any], result: Any = None) -> bytes:
+    sorted_rows = _sort_ticket_owner_rows(rows)
     workbook = Workbook()
     worksheet = workbook.active
     worksheet.title = "Ticket ownership"
@@ -2538,7 +2544,7 @@ def _build_ticket_owner_workbook_bytes(rows: list[Any], result: Any = None) -> b
         cell.alignment = alignment
         cell.number_format = "@"
 
-    for row_index, source_row in enumerate(rows, start=2):
+    for row_index, source_row in enumerate(sorted_rows, start=2):
         normalized_row = _normalize_ticket_owner_row(source_row)
         worksheet.append([normalized_row[column] for column in TICKET_OWNER_COLUMNS])
         fill = stripe_fill if row_index % 2 == 0 else white_fill
@@ -2548,12 +2554,13 @@ def _build_ticket_owner_workbook_bytes(rows: list[Any], result: Any = None) -> b
             cell.alignment = alignment
             cell.number_format = "@"
 
-    column_widths = (16, 30, 34, 18, 22, 16, 16)
+    column_widths = (16, 30, 34, 18, 22, 16, 16, 18, 16, 22, 20, 42)
     for column_index, width in enumerate(column_widths, start=1):
         worksheet.column_dimensions[get_column_letter(column_index)].width = width
 
     worksheet.freeze_panes = "A2"
-    table_ref = f"A1:G{max(worksheet.max_row, 1)}"
+    last_column = get_column_letter(len(TICKET_OWNER_COLUMNS))
+    table_ref = f"A1:{last_column}{max(worksheet.max_row, 1)}"
     worksheet.auto_filter.ref = table_ref
     if worksheet.max_row >= 2:
         table = Table(displayName="TicketOwnership", ref=table_ref)
@@ -2568,7 +2575,7 @@ def _build_ticket_owner_workbook_bytes(rows: list[Any], result: Any = None) -> b
 
     _append_ticket_owner_summary_worksheet(
         workbook,
-        _build_ticket_owner_execution_summary(result, rows),
+        _build_ticket_owner_execution_summary(result, sorted_rows),
     )
 
     stream = BytesIO()
@@ -2796,6 +2803,24 @@ def _normalize_ticket_owner_row(row: Any) -> dict[str, str]:
         column: _normalize_ticket_owner_cell(row.get(column))
         for column in TICKET_OWNER_COLUMNS
     }
+
+
+def _sort_ticket_owner_rows(rows: list[Any]) -> list[dict[str, str]]:
+    task_type_order = [item[0] for item in TICKET_OWNER_TASK_TYPE_IMPLEMENTATION_STATUS]
+    rank_by_type = {
+        " ".join(task_type.split()).casefold(): index
+        for index, task_type in enumerate(task_type_order)
+    }
+    ranked_rows: list[tuple[int, int, dict[str, str]]] = []
+    for original_index, source_row in enumerate(rows):
+        normalized_row = _normalize_ticket_owner_row(source_row)
+        task_type_key = " ".join(normalized_row["Task Type"].split()).casefold()
+        rank = rank_by_type.get(task_type_key, len(task_type_order))
+        if rank < len(task_type_order):
+            normalized_row["Task Type"] = task_type_order[rank]
+        ranked_rows.append((rank, original_index, normalized_row))
+    ranked_rows.sort(key=lambda item: (item[0], item[1]))
+    return [item[2] for item in ranked_rows]
 
 
 def _normalize_ticket_owner_cell(value: Any) -> str:

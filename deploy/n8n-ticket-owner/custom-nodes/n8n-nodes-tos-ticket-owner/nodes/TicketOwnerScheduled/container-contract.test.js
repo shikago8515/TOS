@@ -168,14 +168,14 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(originalOData, /async function lookupReviewMainWorkingNumbersByPo/);
   assert.match(
     originalOData,
-    /return isReviewMainTicketResolutionTask\(taskOrType\)/,
-    "the desktop helper may keep its read-only B page fallback"
+    /return isReviewMainTicketResolutionTask\(taskOrType\)[\s\S]*?isEarlyHoldShipmentProvideFeedbackTask\(taskOrType\)/,
+    "the desktop helper must route B and Early\/Hold Shipment through read-only detail pages"
   );
-  assert.match(patchedOData, /N8N server request-only mode/);
+  assert.doesNotMatch(patchedOData, /N8N server request-only mode/);
   assert.match(
     patchedOData,
-    /export function requiresTicketOwnerDetailPage\(\) \{[\s\S]*?return false;/,
-    "the n8n adapter must keep B on authenticated OData and never open its child page"
+    /export function requiresTicketOwnerDetailPage\(taskOrType\) \{[\s\S]*?isReviewMainTicketResolutionTask\(taskOrType\)[\s\S]*?isEarlyHoldShipmentProvideFeedbackTask\(taskOrType\);/,
+    "the n8n adapter must preserve the shared read-only B and Early\/Hold detail routing"
   );
   assert.match(patchedOData, /async function lookupReviewMainRequestItems/);
   assert.match(patchedOData, /"MainAndSubProcessRequestItems"/);

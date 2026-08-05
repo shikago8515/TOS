@@ -4,6 +4,7 @@ import hmac
 import hashlib
 import json
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -54,6 +55,9 @@ UTC = timezone.utc
 BEIJING_TZ = timezone(timedelta(hours=8))
 TERMINAL_JOB_STATUSES = frozenset({"success", "partial", "failed", "interrupted"})
 SCHEDULE_OWNER_OPTION = "_schedulerOwner"
+SCHEDULE_NOTIFICATION_EMAIL_OPTION = "notificationEmail"
+DEFAULT_NOTIFICATION_EMAIL = "lupen_lu@dg.luenthai.com"
+NOTIFICATION_EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 TICKET_OWNER_AUTOMATION_ID = "ticket-owner-statistics"
 TICKET_OWNER_BUCKET_KEY = "ticket_owner_statistics"
 TICKET_OWNER_OBJECT_ROOT = "ticket-owner-statistics"
@@ -76,6 +80,7 @@ class TicketOwnerSchedulePayload(BaseModel):
     maxTicketCount: int = Field(default=0, ge=0)
     detailConcurrency: int = Field(default=6, ge=1, le=12)
     requestFirst: bool = True
+    notificationEmail: str = Field(default=DEFAULT_NOTIFICATION_EMAIL, max_length=320)
     options: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -272,6 +277,7 @@ def read_ticket_owner_schedule_job_payload(
         "runId": job["run_id"],
         "batchId": job["batch_id"],
         "attemptId": job["attempt_id"],
+        "notificationEmail": _notification_email_from_options(job.get("options")),
         "payload": {
             "username": username,
             "password": password,
@@ -496,6 +502,10 @@ def _normalize_schedule_payload(payload: TicketOwnerSchedulePayload) -> dict[str
     weekdays = sorted({int(day) for day in payload.weekdays if 1 <= int(day) <= 7})
     if cadence == "weekly" and not weekdays:
         raise HTTPException(status_code=400, detail="每周执行至少选择一天。")
+    options = _sanitize_options(payload.options)
+    options[SCHEDULE_NOTIFICATION_EMAIL_OPTION] = _normalize_notification_email(
+        payload.notificationEmail,
+    )
     return {
         "schedule_name": payload.scheduleName.strip(),
         "account_key": payload.accountKey.strip() or "default",
@@ -508,7 +518,7 @@ def _normalize_schedule_payload(payload: TicketOwnerSchedulePayload) -> dict[str
         "max_ticket_count": payload.maxTicketCount,
         "detail_concurrency": payload.detailConcurrency,
         "request_first": payload.requestFirst,
-        "options": _sanitize_options(payload.options),
+        "options": options,
     }
 
 
@@ -612,7 +622,11 @@ def _execution_options(value: Any) -> dict[str, Any]:
     return {
         key: item
         for key, item in options.items()
-        if isinstance(key, str) and not key.startswith("_")
+        if (
+            isinstance(key, str)
+            and not key.startswith("_")
+            and key != SCHEDULE_NOTIFICATION_EMAIL_OPTION
+        )
     }
 
 
@@ -758,6 +772,23 @@ def _sanitize_options(options: dict[str, Any]) -> dict[str, Any]:
     return safe
 
 
+def _normalize_notification_email(value: Any) -> str:
+    email = str(value or "").strip()
+    if len(email) > 320 or not NOTIFICATION_EMAIL_PATTERN.fullmatch(email):
+        raise HTTPException(status_code=400, detail="请输入有效的报告接收邮箱。")
+    return email
+
+
+def _notification_email_from_options(value: Any) -> str:
+    options = value if isinstance(value, dict) else {}
+    stored_email = options.get(SCHEDULE_NOTIFICATION_EMAIL_OPTION)
+    try:
+        return _normalize_notification_email(stored_email or DEFAULT_NOTIFICATION_EMAIL)
+    except HTTPException:
+        # 兼容升级前的历史计划以及意外写入的旧数据，避免列表或执行接口整体失败。
+        return DEFAULT_NOTIFICATION_EMAIL
+
+
 def _result_summary(result: dict[str, Any]) -> dict[str, Any]:
     ticket = result.get("ticketOwnerStatistics") if isinstance(result.get("ticketOwnerStatistics"), dict) else {}
     workflow = result.get("workflowResult") if isinstance(result.get("workflowResult"), dict) else {}
@@ -813,6 +844,7 @@ def _schedule_payload(row: dict[str, Any]) -> dict[str, Any]:
         "maxTicketCount": _normalize_ticket_limit(row.get("max_ticket_count")),
         "detailConcurrency": int(row.get("detail_concurrency") or 6),
         "requestFirst": bool(row.get("request_first", True)),
+        "notificationEmail": _notification_email_from_options(row.get("options")),
         "nextRunAt": _utc_iso(row.get("next_run_at")),
         "nextRunAtBeijing": _beijing_iso(row.get("next_run_at")),
         "lastRunAt": _utc_iso(row.get("last_run_at")),
