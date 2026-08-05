@@ -197,12 +197,15 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(patchedOData, /url\.hash = `\$\{url\.hash\.slice\(0, detailAt\)\}&\/`/);
   assert.match(patchedOData, /const n8nODataAppShellReadyContexts = new WeakSet/);
   assert.match(patchedOData, /const n8nODataAppShellPages = new WeakMap/);
+  assert.match(patchedOData, /const n8nODataAppShellUrls = new WeakMap/);
   assert.match(patchedOData, /const n8nODataRequestOrigins = new WeakMap/);
   assert.match(patchedOData, /const n8nODataAuthBootstrapPromises = new WeakMap/);
   assert.match(patchedOData, /async function n8nEnsureODataAppShellSession/);
   assert.match(patchedOData, /function n8nResolveODataRequestPage/);
   assert.match(patchedOData, /function n8nResolveODataRequestOrigin/);
+  assert.match(patchedOData, /async function n8nResetODataAppShellSession/);
   assert.match(patchedOData, /new URL\(path, requestOrigin \|\| window\.location\.origin\)/);
+  assert.match(patchedOData, /const url = new URL\(path, stableOrigin\)/);
   assert.match(patchedOData, /n8nODataGetOnce\(requestPage, basePath, entitySet, params, requestOrigin\)/);
   assert.match(patchedOData, /n8nODataGetPathOnce\(requestPage, path, params, requestOrigin\)/);
   assert.match(patchedOData, /async function n8nEnsureODataServiceSession/);
@@ -221,24 +224,7 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(authHelperSource, /async function odataGet/);
   let requestCount = 0;
   const requestOrigins = [];
-  let newPageCount = 0;
-  let closeCount = 0;
-  const context = {
-    async newPage() {
-      newPageCount += 1;
-      return {
-        async goto() {},
-        async waitForFunction() {},
-        async close() {
-          closeCount += 1;
-        },
-      };
-    },
-  };
-  const page = {
-    context: () => context,
-    url: () => "https://launchpad.example.test/site",
-  };
+  const requestPages = [];
   const authHtml = {
     ok: true,
     status: 200,
@@ -264,36 +250,54 @@ test("container patches Task Center request-first fallback without changing the 
     `${authHelperSource}\nreturn { odataGet, n8nIsODataAuthHtml, n8nEnsureODataAppShellSession, n8nResolveODataRequestPage, n8nResolveODataRequestOrigin };`
   )(async (...args) => {
     requestCount += 1;
+    requestPages.push(args[0]);
     requestOrigins.push(args[4]);
     return requestCount <= 2 ? authHtml : jsonResponse;
   }, (value) => String(value ?? "").trim(), "/main-service/");
 
   let appShellPageCount = 0;
   let appShellCloseCount = 0;
-  let appShellUrl = "";
+  const appShellUrls = [];
+  const appShellPages = [];
   const appShellContext = {
     async newPage() {
       appShellPageCount += 1;
-      return {
+      let currentUrl = "about:blank";
+      let closed = false;
+      const createdPage = {
         context: () => appShellContext,
-        url: () => "about:blank",
+        url: () => currentUrl,
+        isClosed: () => closed,
+        setUrl(value) {
+          currentUrl = value;
+        },
         async goto(url) {
-          appShellUrl = url;
+          currentUrl = url;
+          appShellUrls.push(url);
         },
         async waitForFunction() {},
         async waitForTimeout() {},
         async evaluate() {
-          return { ok: true, status: 200, contentType: "application/json" };
+          return {
+            ok: true,
+            status: 200,
+            contentType: "application/json",
+            json: true,
+          };
         },
         async close() {
+          closed = true;
           appShellCloseCount += 1;
         },
       };
+      appShellPages.push(createdPage);
+      return createdPage;
     },
   };
+  let taskCenterUrl = "https://launchpad.example.test/site#taskcenter-display";
   const appShellPage = {
     context: () => appShellContext,
-    url: () => "https://launchpad.example.test/site#taskcenter-display",
+    url: () => taskCenterUrl,
   };
   const appShellTasks = [{
     uiLink: "https://launchpad.example.test/site#WorkflowTask-DisplayMyInbox?app=1&/detail_deep/NA/task-1/TaskCollection(...)"
@@ -302,22 +306,33 @@ test("container patches Task Center request-first fallback without changing the 
   await n8nEnsureODataAppShellSession(appShellPage, appShellTasks);
   assert.equal(appShellPageCount, 1, "the purchasing app shell must bootstrap once per context");
   assert.equal(appShellCloseCount, 0, "the app shell must stay alive for request-scoped SAP context");
-  assert.match(appShellUrl, /WorkflowTask-DisplayMyInbox/);
-  assert.doesNotMatch(appShellUrl, /detail_deep/);
-  assert.match(appShellUrl, /&\/$/);
+  assert.match(appShellUrls[0], /WorkflowTask-DisplayMyInbox/);
+  assert.doesNotMatch(appShellUrls[0], /detail_deep/);
+  assert.match(appShellUrls[0], /&\/$/);
   assert.notEqual(n8nResolveODataRequestPage(appShellPage), appShellPage);
+  const staleAppShellPage = n8nResolveODataRequestPage(appShellPage);
+  staleAppShellPage.setUrl("about:blank");
+  taskCenterUrl = "about:blank";
   assert.equal(
-    n8nResolveODataRequestOrigin(n8nResolveODataRequestPage(appShellPage)),
+    n8nResolveODataRequestOrigin(staleAppShellPage),
     "https://launchpad.example.test",
     "the app-shell origin must survive even if SAP later blanks the retained page URL"
   );
   const simulatedResponses = await Promise.all([
-    simulatedODataGet(page, "/main-service/", "ProcessRequest_SubTicket", {}),
-    simulatedODataGet(page, "/main-service/", "ProcessRequest_SubTicket", {}),
+    simulatedODataGet(appShellPage, "/main-service/", "ProcessRequest_SubTicket", {}),
+    simulatedODataGet(appShellPage, "/main-service/", "ProcessRequest_SubTicket", {}),
   ]);
   assert.equal(n8nIsODataAuthHtml(authHtml), true);
-  assert.equal(newPageCount, 1, "concurrent auth redirects must share one hidden bootstrap page");
-  assert.equal(closeCount, 1);
+  assert.equal(appShellPageCount, 2, "concurrent auth redirects must share one rebuilt App Shell page");
+  assert.equal(appShellCloseCount, 1, "the stale retained App Shell must be closed exactly once");
+  assert.equal(staleAppShellPage.isClosed(), true);
+  assert.equal(n8nResolveODataRequestPage(appShellPage), appShellPages[1]);
+  assert.match(appShellUrls[1], /WorkflowTask-DisplayMyInbox/);
+  assert.doesNotMatch(appShellUrls[1], /ProcessRequest_SubTicket/);
+  assert.equal(requestPages[0], staleAppShellPage);
+  assert.equal(requestPages[1], staleAppShellPage);
+  assert.equal(requestPages[2], appShellPages[1]);
+  assert.equal(requestPages[3], appShellPages[1]);
   assert.equal(requestCount, 4);
   assert.deepEqual(
     requestOrigins,
@@ -933,7 +948,11 @@ test("server direct adapter decodes the real G-task field layout from SAP defini
   const directRowsSource = patched.match(
     /function n8nBuildDirectTaskRows[\s\S]*?(?=function n8nFilterRecoveredFailedTickets)/
   )?.[0] || "";
-  const { n8nBuildDirectTaskRows, n8nApplyTicketOwnerFieldPolicy } = new Function(
+  const {
+    n8nBuildDirectTaskRows,
+    n8nApplyTicketOwnerFieldPolicy,
+    n8nAppendProvideFeedbackFieldFailures,
+  } = new Function(
     "normalizePositiveInteger",
     "normalizeTicketPoItems",
     "resolveTicketOwnerRows",
@@ -941,7 +960,7 @@ test("server direct adapter decodes the real G-task field layout from SAP defini
     "normalizeComparable",
     "mergeTicketOwnerRows",
     "n8nNonNullText",
-    `${directRowsSource}\nreturn { n8nBuildDirectTaskRows, n8nApplyTicketOwnerFieldPolicy };`
+    `${directRowsSource}\nreturn { n8nBuildDirectTaskRows, n8nApplyTicketOwnerFieldPolicy, n8nAppendProvideFeedbackFieldFailures };`
   )(
     (value, fallback) => {
       const number = Number(value);
@@ -1031,6 +1050,64 @@ test("server direct adapter decodes the real G-task field layout from SAP defini
       Merch: "",
     },
   ]);
+
+  const partialProvideFeedbackRow = {
+    "Case Number": "10733839",
+    "Task Type": "Provide Feedback",
+    Request: "Early/Hold Shipment",
+    "PO Number": "0903189019",
+    "Working Number": "",
+    Factory: "",
+    Merch: "",
+  };
+  const [preservedPartialRow] = n8nApplyTicketOwnerFieldPolicy([
+    partialProvideFeedbackRow,
+  ]);
+  assert.deepEqual(
+    preservedPartialRow,
+    partialProvideFeedbackRow,
+    "an A row with available core fields must still be exported"
+  );
+  const incompleteFailures = n8nAppendProvideFeedbackFieldFailures(
+    [],
+    [partialProvideFeedbackRow]
+  );
+  assert.equal(incompleteFailures.length, 1);
+  assert.equal(incompleteFailures[0].ok, false);
+  assert.equal(incompleteFailures[0].incomplete, true);
+  assert.equal(incompleteFailures[0].retryExhausted, true);
+  assert.deepEqual(incompleteFailures[0].missingFields, [
+    "Working Number",
+    "Factory",
+  ]);
+  assert.match(incompleteFailures[0].message, /incomplete after retry/);
+  const mergedIncompleteFailures = n8nAppendProvideFeedbackFieldFailures([
+    {
+      ok: false,
+      caseNumber: "10733839",
+      taskType: "Provide Feedback",
+      poNumber: "0903189019",
+      missingFields: ["Working Number"],
+      message: "OData authentication redirect HTML returned",
+    },
+  ], [
+    partialProvideFeedbackRow,
+    {
+      ...partialProvideFeedbackRow,
+      "Case Number": "GTS88782-9",
+      "Task Type": "Review Sub-Ticket Resolution",
+    },
+  ]);
+  assert.equal(mergedIncompleteFailures.length, 1);
+  assert.deepEqual(mergedIncompleteFailures[0].missingFields, [
+    "Working Number",
+    "Factory",
+  ]);
+  assert.match(
+    patched,
+    /const combinedFailedTickets = n8nAppendProvideFeedbackFieldFailures\(/,
+    "A field lookup failures must remain in final unfinished statistics"
+  );
 
   const resolvedEmptyPoSource = patched.match(
     /function n8nDropResolvedEmptyPoRows[\s\S]*?(?=function n8nFilterRecoveredFailedTickets)/

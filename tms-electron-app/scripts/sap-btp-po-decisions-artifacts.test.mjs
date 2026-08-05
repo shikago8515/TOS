@@ -19,7 +19,11 @@ const server = await import(
   `${pathToFileURL(path.join(moduleRoot, "server.mjs")).href}?artifact-test=${Date.now()}`
 );
 const requireFromModule = createRequire(path.join(moduleRoot, "package.json"));
+const requireFromDesktop = createRequire(
+  path.join(projectRoot, "tms-electron-app", "package.json")
+);
 const xlsx = requireFromModule("xlsx");
+const exceljs = requireFromDesktop("exceljs");
 
 test.after(async () => {
   await rm(runtimeRoot, { recursive: true, force: true });
@@ -117,11 +121,25 @@ test("a successful run creates one concise result workbook and no failed workboo
   assert.deepEqual(files.filter((name) => name.includes("失败数据")), []);
   assert.deepEqual(files.filter((name) => name.endsWith(".xlsx")), [artifacts.resultFileName]);
 
-  const workbook = xlsx.readFile(artifacts.resultExcelPath);
+  const workbook = xlsx.readFile(artifacts.resultExcelPath, { cellStyles: true });
   assert.deepEqual(workbook.SheetNames, [
+    "执行汇总",
     "执行结果",
     "A-Review Sub-Ticket Resolution",
   ]);
+  const summaryRows = xlsx.utils.sheet_to_json(workbook.Sheets["执行汇总"], {
+    header: 1,
+    defval: "",
+  });
+  assert.equal(summaryRows[0][0], "SAP BTP Ticket 执行汇总");
+  assert.equal(summaryRows[1][1], "全部完成");
+  assert.deepEqual(summaryRows[4].slice(0, 4), [1, 1, 0, 1]);
+  const styledWorkbook = new exceljs.Workbook();
+  await styledWorkbook.xlsx.readFile(artifacts.resultExcelPath);
+  assert.equal(
+    styledWorkbook.getWorksheet("执行汇总").getCell("B2").fill.fgColor.argb,
+    "FFE2F0D9"
+  );
   const executionRows = xlsx.utils.sheet_to_json(workbook.Sheets["执行结果"], {
     header: 1,
     defval: "",
@@ -156,4 +174,128 @@ test("a successful run creates one concise result workbook and no failed workboo
   const resolved = server.resolveArtifactDownload(artifacts.downloadUrls.resultExcelUrl);
   assert.equal(resolved?.downloadName, artifacts.resultFileName);
   assert.equal(resolved?.filePath, artifacts.resultExcelPath);
+});
+
+test("a mixed run keeps the completed Ticket successful and records only the missing Ticket", async () => {
+  const completedCase = "10734443";
+  const missingCase = "10734520";
+  const missingReason =
+    `Task Center 连续搜索 3 次仍未找到 Case ${missingCase}；` +
+    "请确认任务是否分配给当前账号，或是否属于当前筛选的 Task Type。";
+  const rows = [
+    {
+      __rowNum__: 1,
+      "Case Number": completedCase,
+      "Task Type": "Provide Feedback",
+      Decision: "Reject",
+    },
+    {
+      __rowNum__: 2,
+      "Case Number": missingCase,
+      Decision: "Reject",
+    },
+  ];
+  const result = {
+    ok: false,
+    inputFileName: "ticket-decision.xlsx",
+    taskCenter: {
+      batchStatus: "partial",
+      completedRowCount: 1,
+      failedRowCount: 1,
+      searchedCases: [
+        {
+          caseNumber: completedCase,
+          taskType: "Provide Feedback",
+          rowResults: [{
+            rowIndex: 2,
+            decision: "Reject",
+            taskType: "Provide Feedback",
+            interactionMode: "provide-feedback-reject",
+            ok: true,
+            selectionVerified: true,
+            selectedDecision: "Reject",
+            preSaveObservedDecision: "Reject",
+            preSaveReadbackVerified: true,
+            attemptCount: 1,
+            retryCount: 0,
+          }],
+          saveResult: { clicked: true, verified: true },
+        },
+        {
+          caseNumber: missingCase,
+          searchFailed: true,
+          searchAttempts: 3,
+          failureCode: "TASK_CENTER_CASE_NOT_FOUND",
+          rowResults: [{
+            rowIndex: 3,
+            decision: "Reject",
+            ok: false,
+            skipped: true,
+            attemptCount: 3,
+            retryCount: 2,
+            error: missingReason,
+          }],
+          saveResult: { clicked: false, skipped: true, verified: false, error: missingReason },
+        },
+      ],
+    },
+  };
+
+  const artifacts = await server.persistPoDecisionRunArtifacts(
+    result,
+    rows,
+    "artifact-partial-test",
+    { fileName: "ticket-decision.xlsx" }
+  );
+
+  assert.equal(artifacts.failedRowCount, 1);
+  assert.equal(result.batchSummary.batchStatus, "partial");
+  assert.equal(result.batchSummary.totalTicketCount, 2);
+  assert.equal(result.batchSummary.completedTicketCount, 1);
+  assert.equal(result.batchSummary.incompleteTicketCount, 1);
+
+  const workbook = xlsx.readFile(artifacts.resultExcelPath, { cellStyles: true });
+  assert.deepEqual(workbook.SheetNames, [
+    "执行汇总",
+    "执行结果",
+    "A-Provide Feedback",
+  ]);
+  const summaryRows = xlsx.utils.sheet_to_json(workbook.Sheets["执行汇总"], {
+    header: 1,
+    defval: "",
+  });
+  assert.equal(summaryRows[1][1], "部分完成");
+  assert.deepEqual(summaryRows[4].slice(0, 4), [2, 1, 1, 0.5]);
+  assert.equal(String(summaryRows[8][0]), missingCase);
+  assert.equal(summaryRows[8][3], "未完成");
+  assert.equal(summaryRows[8][4], 3);
+  assert.match(summaryRows[8][5], /连续搜索 3 次仍未找到/);
+  const styledWorkbook = new exceljs.Workbook();
+  await styledWorkbook.xlsx.readFile(artifacts.resultExcelPath);
+  assert.equal(
+    styledWorkbook.getWorksheet("执行汇总").getCell("B2").fill.fgColor.argb,
+    "FFFFE699"
+  );
+  assert.equal(
+    styledWorkbook.getWorksheet("执行汇总").getCell("F9").fill.fgColor.argb,
+    "FFFCE4D6"
+  );
+  assert.equal(
+    styledWorkbook.getWorksheet("执行结果").getCell("G2").fill.fgColor.argb,
+    "FFE2F0D9"
+  );
+  assert.equal(
+    styledWorkbook.getWorksheet("执行结果").getCell("G3").fill.fgColor.argb,
+    "FFFCE4D6"
+  );
+
+  const executionRows = xlsx.utils.sheet_to_json(workbook.Sheets["执行结果"], {
+    header: 1,
+    defval: "",
+  });
+  assert.equal(executionRows[1][1], completedCase);
+  assert.equal(executionRows[1][6], "成功");
+  assert.equal(executionRows[2][1], missingCase);
+  assert.equal(executionRows[2][6], "失败");
+  assert.match(executionRows[2][8], /连续搜索 3 次仍未找到/);
 });

@@ -39,6 +39,12 @@ const taskCenterLaunchPath = path.join(
   'sap-btp-login',
   'task-center-launch.mjs'
 )
+const taskCenterSearchFailurePath = path.join(
+  appRoot,
+  'modules',
+  'sap-btp-login',
+  'task-center-search-failure.mjs'
+)
 
 test('PO decision Task Center load has a dedicated slow-page timeout', () => {
   const serverSource = fs.readFileSync(serverPath, 'utf8')
@@ -147,10 +153,11 @@ test('Open in App keeps the original row-action flow and never opens the Case si
     serverSource.indexOf('async function claimTaskIfAvailable(')
   )
 
-  assert.match(serverSource, /const searchResult = await searchCaseNumber\(page, group\.caseNumber, \{/)
+  assert.match(serverSource, /let searchResult;/)
+  assert.match(serverSource, /searchResult = await searchCaseNumber\(page, group\.caseNumber, \{/)
   assert.match(serverSource, /maxAttempts: TASK_CENTER_CASE_SEARCH_MAX_ATTEMPTS/)
   assert.match(serverSource, /pageMatchedCaseNumber: evaluation\.pageMatchedCaseNumber/)
-  assert.match(serverSource, /Case Number \$\{caseNumber\} was not found in the Task Center result rows/)
+  assert.match(serverSource, /TASK_CENTER_SEARCH_FAILURE_CODES\.CASE_NOT_FOUND/)
   assert.match(openInAppSource, /searchResult\?\.pageMatchedCaseNumber !== true/)
   assert.match(
     openInAppSource,
@@ -167,6 +174,41 @@ test('Open in App keeps the original row-action flow and never opens the Case si
   assert.match(openInAppSource, /firstVisibleTarget\(page, openInAppMenuItemSelectors\)/)
   assert.match(openInAppSource, /在应用中打开/)
   assert.doesNotMatch(openInAppSource, /:has-text\(\"Open\"\)/)
+})
+
+test('a Case that remains missing is recorded and the outer loop continues', async () => {
+  const serverSource = fs.readFileSync(serverPath, 'utf8')
+  const {
+    buildTaskCenterSearchFailureCaseResult,
+    createTaskCenterSearchFailure,
+    isTaskCenterSearchFailure,
+    TASK_CENTER_SEARCH_FAILURE_CODES,
+  } = await import(pathToFileURL(taskCenterSearchFailurePath).href)
+
+  const searchFailure = createTaskCenterSearchFailure({
+    code: TASK_CENTER_SEARCH_FAILURE_CODES.CASE_NOT_FOUND,
+    caseNumber: '10734520',
+    attemptCount: 3,
+  })
+  const failedCase = buildTaskCenterSearchFailureCaseResult({
+    caseNumber: '10734520',
+    entries: [{ rowIndex: 3, po: '', decision: 'Reject' }],
+  }, searchFailure)
+
+  assert.equal(isTaskCenterSearchFailure(searchFailure), true)
+  assert.match(searchFailure.userMessage, /连续搜索 3 次仍未找到 Case 10734520/)
+  assert.equal(failedCase.searchAttempts, 3)
+  assert.equal(failedCase.rowResults[0].ok, false)
+  assert.equal(failedCase.rowResults[0].retryCount, 2)
+  assert.equal(failedCase.rowResults[0].error, searchFailure.userMessage)
+
+  assert.match(serverSource, /if \(!isTaskCenterSearchFailure\(error\)\) \{\s*throw error;/)
+  assert.match(serverSource, /buildTaskCenterSearchFailureCaseResult\(/)
+  assert.match(serverSource, /failedRowCount \+= orderedEntries\.length/)
+  assert.match(serverSource, /phase: "case-search-not-found"/)
+  assert.match(serverSource, /已记录，继续处理下一个 Case/)
+  assert.match(serverSource, /progressCompletedCount: completedRowCount \+ failedRowCount/)
+  assert.match(serverSource, /batchStatus === "success" \? "complete" : batchStatus/)
 })
 
 test('PO decision selects every Task Type except Initiate Cancellation Request', async () => {
