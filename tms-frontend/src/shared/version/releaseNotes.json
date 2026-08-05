@@ -11,7 +11,7 @@
     "preserve OData request origin",
     "下载中心改为浏览器原生下载，点击后立即显示下载任务和进度，单文件与批量下载均不再等待前端完整缓存。",
     "修复 Review Main Ticket Resolution 主单遗漏 Request 与多条 PO/Working Number 的问题，并补齐 Early/Hold Shipment 页面原生字段及 12 列 Excel 输出。",
-    "修复未认领 Ticket 无法显示 Open in App、导致定时任务详情页超时遗漏的问题，并兼容 Claim 后按钮延迟显示。"
+    "修复 Ticket 详情入口：复用 Task Center 列表行的 Claim 与 Open in App 专用控件，避免深链接页面超时遗漏。"
   ],
   "modules": [],
   "sections": []

@@ -4,7 +4,7 @@
     "name": "Microsoft Login / SAP BTP",
     "provider": "Playwright",
     "category": "网页自动化",
-    "version": "1.0.0-beta.4.67",
+    "version": "1.0.0-beta.4.68",
     "appDir": "microsoft-login-n8n-demo",
     "entry": "bin/start.js",
     "includeNodeModules": true,

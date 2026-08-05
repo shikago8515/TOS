@@ -42,6 +42,10 @@ import {
   enrichTicketOwnerRowsWithExcelLookups,
 } from "./excel-lookups.mjs";
 import { isBrowserTargetClosedError } from "../../shared/browser-session-recovery.mjs";
+import {
+  claimTaskCenterCaseRowIfAvailable,
+  findTaskCenterCaseActionControl,
+} from "../sap-btp-login/task-center-case-action.mjs";
 
 const TASK_CENTER_TILE_SELECTORS = [
   "#__tile32",
@@ -1672,14 +1676,6 @@ export function isTicketOwnerDetailPageFallbackCandidate(task) {
 
 export function resolveTicketOwnerDetailEntryStrategy(task) {
   const reviewMainReadOnly = isReviewMainTicketResolutionTask(task);
-  const hasUiLink = Boolean(normalizeText(task?.uiLink));
-  if (reviewMainReadOnly && hasUiLink) {
-    return {
-      reviewMainReadOnly: true,
-      openViaUiLink: true,
-      source: "task-center-ui-link-read-only",
-    };
-  }
   if (reviewMainReadOnly) {
     return {
       reviewMainReadOnly: true,
@@ -1689,8 +1685,8 @@ export function resolveTicketOwnerDetailEntryStrategy(task) {
   }
   return {
     reviewMainReadOnly: false,
-    openViaUiLink: hasUiLink,
-    source: hasUiLink ? "task-center-ui-link" : "missing-ui-link",
+    openViaUiLink: false,
+    source: "task-center-case-row-action-menu",
   };
 }
 
@@ -1708,38 +1704,19 @@ async function processTicketOwnerDetailTask(taskCenterPage, task, options = {}) 
   };
 
   try {
-    if (!reviewMainReadOnly && !entryStrategy.openViaUiLink) {
-      throw new Error(`Task Center API 没有提供可打开的详情链接：${summarizeTask(task)}`);
-    }
-
-    taskPage = entryStrategy.openViaUiLink
-      ? await openTaskCenterTaskLink(taskCenterPage, task.uiLink, timeoutMs)
-      : taskCenterPage;
+    taskPage = taskCenterPage;
     taskPage.__tosTicketOwnerProgressOverlayEnabled = options.showBrowserProgressOverlay !== false;
     await reportTicketOwnerDetailPageProgress(
       taskPage,
       options,
       options.progressState,
       reviewMainReadOnly
-        ? (entryStrategy.openViaUiLink
-          ? "正在通过 Task 深链接打开只读详情页"
-          : "正在从 Task Center 的 Case 行打开 B 类只读页面")
-        : "正在认领并打开详情页",
+        ? "正在从 Task Center 的 Case 行打开 B 类只读页面"
+        : "正在从 Task Center 的 Case 行认领并打开详情页",
       2
     );
-    if (reviewMainReadOnly && !entryStrategy.openViaUiLink) {
-      openInApp = await openReviewMainTaskInAppFromTaskCenter(taskPage, task, timeoutMs);
-    } else {
-      // Task Center only exposes "Open in App" after an unclaimed task is
-      // claimed.  This is required for both Early/Hold Shipment and Review
-      // Main detail pages; the business page itself remains read-only.
-      claim = await claimTaskIfAvailable(taskPage);
-      openInApp = await openSelectedTaskInApp(taskPage, timeoutMs, {
-        activateReviewMainPoDetails: reviewMainReadOnly,
-        source: entryStrategy.source,
-        readOnly: reviewMainReadOnly,
-      });
-    }
+    openInApp = await openTicketOwnerTaskInAppFromTaskCenter(taskPage, task, timeoutMs);
+    claim = openInApp.claim || claim;
     if (openInApp?.appPage) {
       openInApp.appPage.__tosTicketOwnerProgressOverlayEnabled = options.showBrowserProgressOverlay !== false;
     }
@@ -2155,16 +2132,17 @@ async function focusTaskRow(page, task) {
   return false;
 }
 
-async function openReviewMainTaskInAppFromTaskCenter(page, task, timeoutMs) {
+async function openTicketOwnerTaskInAppFromTaskCenter(page, task, timeoutMs) {
   const caseNumber = normalizeText(task?.caseNumber);
   if (!caseNumber) {
-    throw new Error("Review Main Ticket Resolution is missing Case Number.");
+    throw new Error("Ticket ownership detail task is missing Case Number.");
   }
+  const reviewMainReadOnly = isReviewMainTicketResolutionTask(task);
 
-  const rowMatch = await findReviewMainTaskCenterRow(page, task, Math.min(timeoutMs, 30000));
+  let rowMatch = await findTicketOwnerTaskCenterRow(page, task, Math.min(timeoutMs, 30000));
   if (!rowMatch) {
     throw new Error(
-      `Task Center did not expose the Review Main Ticket Resolution row for ${caseNumber}.`
+      `Task Center did not expose the requested Ticket ownership row for ${caseNumber}.`
     );
   }
 
@@ -2194,10 +2172,31 @@ async function openReviewMainTaskInAppFromTaskCenter(page, task, timeoutMs) {
 
   await rowMatch.row.scrollIntoViewIfNeeded().catch(() => {});
   await rowMatch.row.hover().catch(() => {});
+  const claim = await claimTaskCenterCaseRowIfAvailable(rowMatch);
+  if (claim.clicked) {
+    await pageWait(page, 900);
+    rowMatch = await findTicketOwnerTaskCenterRow(page, task, Math.min(timeoutMs, 15000));
+    if (!rowMatch) {
+      throw new Error(`Task Center row ${caseNumber} disappeared after Claim.`);
+    }
+    await rowMatch.row.scrollIntoViewIfNeeded().catch(() => {});
+    await rowMatch.row.hover().catch(() => {});
+  }
   let openTarget = null;
 
   for (let attempt = 1; attempt <= 3 && !openTarget; attempt += 1) {
-    const menuButton = await findVisibleInRow(actionMenuButtonSelectors);
+    const refreshedRow = await findTicketOwnerTaskCenterRow(
+      page,
+      task,
+      Math.min(timeoutMs, 6000)
+    );
+    if (refreshedRow) {
+      rowMatch = refreshedRow;
+    }
+    await rowMatch.row.scrollIntoViewIfNeeded().catch(() => {});
+    await rowMatch.row.hover().catch(() => {});
+    const rowAction = await findTaskCenterCaseActionControl(rowMatch, "menu");
+    const menuButton = rowAction?.locator || await findVisibleInRow(actionMenuButtonSelectors);
     if (menuButton) {
       await menuButton.click({ timeout: 6000 }).catch(() => {});
       await waitFor(async () => {
@@ -2243,10 +2242,9 @@ async function openReviewMainTaskInAppFromTaskCenter(page, task, timeoutMs) {
   await opened.appPage.waitForLoadState("domcontentloaded", {
     timeout: Math.min(timeoutMs, 60000),
   }).catch(() => {});
-  const activatedDetailFrame = await activateReviewMainPoDetailsTab(
-    opened.appPage,
-    Math.min(timeoutMs, 60000)
-  );
+  const activatedDetailFrame = reviewMainReadOnly
+    ? await activateReviewMainPoDetailsTab(opened.appPage, Math.min(timeoutMs, 60000))
+    : null;
   const detailFrame = opened.detailFrame
     || activatedDetailFrame
     || await waitForBusinessDetailReady(opened.appPage, Math.min(timeoutMs, 90000));
@@ -2260,8 +2258,9 @@ async function openReviewMainTaskInAppFromTaskCenter(page, task, timeoutMs) {
       title: await safeTitle(opened.appPage),
       frameUrl: typeof detailFrame?.url === "function" ? detailFrame.url() : "",
       source: "task-center-case-row-action-menu",
-      readOnly: true,
+      readOnly: reviewMainReadOnly,
     },
+    claim,
   };
 }
 
@@ -2406,8 +2405,9 @@ async function findReviewMainPoDetailsTarget(page) {
   return null;
 }
 
-async function findReviewMainTaskCenterRow(page, task, timeoutMs) {
+async function findTicketOwnerTaskCenterRow(page, task, timeoutMs) {
   const caseNumber = normalizeComparable(task?.caseNumber);
+  const taskType = normalizeComparable(task?.taskType);
   let match = null;
   await waitFor(async () => {
     for (const target of listTargets(page)) {
@@ -2419,9 +2419,14 @@ async function findReviewMainTaskCenterRow(page, task, timeoutMs) {
         const text = normalizeComparable(await row.innerText().catch(() => ""));
         if (
           text.includes(caseNumber)
-          && text.includes("review main ticket resolution")
+          && (!taskType || text.includes(taskType))
         ) {
-          match = { target, row, text };
+          match = {
+            target,
+            row,
+            rowId: await row.getAttribute("id").catch(() => ""),
+            text,
+          };
           return true;
         }
       }

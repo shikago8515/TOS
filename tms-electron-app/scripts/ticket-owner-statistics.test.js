@@ -2273,7 +2273,7 @@ test('Review Main Ticket Resolution reads all 92 PO and Working Number pairs fro
   )
 })
 
-test('B opens its exact Task Center uiLink before falling back to a visible list row', async () => {
+test('ticket details use the exact Task Center row action instead of a deep-link detail page', async () => {
   const { resolveTicketOwnerDetailEntryStrategy } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
   )
@@ -2287,8 +2287,8 @@ test('B opens its exact Task Center uiLink before falling back to a visible list
     }),
     {
       reviewMainReadOnly: true,
-      openViaUiLink: true,
-      source: 'task-center-ui-link-read-only',
+      openViaUiLink: false,
+      source: 'task-center-case-row-action-menu',
     }
   )
   assert.deepEqual(
@@ -2311,8 +2311,8 @@ test('B opens its exact Task Center uiLink before falling back to a visible list
     }),
     {
       reviewMainReadOnly: false,
-      openViaUiLink: true,
-      source: 'task-center-ui-link',
+      openViaUiLink: false,
+      source: 'task-center-case-row-action-menu',
     }
   )
   assert.deepEqual(
@@ -2324,8 +2324,8 @@ test('B opens its exact Task Center uiLink before falling back to a visible list
     }),
     {
       reviewMainReadOnly: false,
-      openViaUiLink: true,
-      source: 'task-center-ui-link',
+      openViaUiLink: false,
+      source: 'task-center-case-row-action-menu',
     }
   )
 })
