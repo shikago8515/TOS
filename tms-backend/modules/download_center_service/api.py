@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from urllib.parse import quote
+from json import JSONDecodeError, loads
+from urllib.parse import parse_qs, quote
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from starlette.background import BackgroundTask
 
 from modules.download_center_service import archive, repository, service
@@ -125,8 +126,27 @@ def read_files(
 
 
 @router.post("/files/batch-download")
-def download_files(request: BatchDownloadRequest) -> StreamingResponse:
-    return _build_batch_download_response(request.fileIds)
+async def download_files(request: Request) -> StreamingResponse:
+    body = await request.body()
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    try:
+        batch_request = _parse_batch_download_request(body, content_type)
+    except HTTPException:
+        raise
+    except (JSONDecodeError, UnicodeDecodeError, TypeError, ValidationError) as exc:
+        raise HTTPException(status_code=422, detail="Invalid batch download request.") from exc
+    return _build_batch_download_response(batch_request.fileIds)
+
+
+def _parse_batch_download_request(body: bytes, content_type: str) -> BatchDownloadRequest:
+    if content_type == "application/x-www-form-urlencoded":
+        form_values = parse_qs(body.decode("utf-8"), keep_blank_values=True)
+        payload = {"fileIds": form_values.get("fileId", form_values.get("fileIds", []))}
+    elif content_type in {"", "application/json"}:
+        payload = {} if not body else loads(body)
+    else:
+        raise HTTPException(status_code=415, detail="Unsupported batch download content type.")
+    return BatchDownloadRequest(**payload)
 
 
 @router.get("/files/batch-download")
@@ -161,6 +181,9 @@ def download_file(file_id: int) -> StreamingResponse:
         ),
         "Cache-Control": "no-store",
     }
+    file_size = int(row.get("file_size") or 0)
+    if file_size > 0:
+        headers["Content-Length"] = str(file_size)
     close_callback = getattr(response, "close", None)
     background = BackgroundTask(close_callback) if callable(close_callback) else None
     return StreamingResponse(
@@ -195,6 +218,9 @@ def _build_batch_download_response(file_ids: list[int]) -> StreamingResponse:
         ),
         "Cache-Control": "no-store",
     }
+    archive_file.seek(0, 2)
+    headers["Content-Length"] = str(archive_file.tell())
+    archive_file.seek(0)
 
     def read_archive():
         while True:

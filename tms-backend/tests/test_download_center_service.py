@@ -27,6 +27,46 @@ class DownloadCenterServiceTests(unittest.TestCase):
 
         self.assertLess(post_index, dynamic_index)
 
+    def test_batch_download_accepts_json_and_native_form_posts(self) -> None:
+        json_request = api._parse_batch_download_request(
+            b'{"fileIds":[9,4,9]}',
+            "application/json",
+        )
+        form_request = api._parse_batch_download_request(
+            b"fileId=9&fileId=4&fileId=9",
+            "application/x-www-form-urlencoded",
+        )
+
+        self.assertEqual(json_request.fileIds, [9, 4, 9])
+        self.assertEqual(form_request.fileIds, [9, 4, 9])
+
+    @patch("modules.download_center_service.api.get_object_response")
+    @patch("modules.download_center_service.api.repository.get_file")
+    def test_single_file_download_exposes_content_length(
+        self,
+        get_file,
+        get_object_response,
+    ) -> None:
+        class FakeObjectResponse:
+            def stream(self, _chunk_size: int):
+                yield b"content"
+
+            def close(self) -> None:
+                pass
+
+        get_file.return_value = {
+            "file_name": "result.xlsx",
+            "file_size": 7,
+            "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "bucket": "tos-results",
+            "object_key": "runs/result.xlsx",
+        }
+        get_object_response.return_value = FakeObjectResponse()
+
+        response = api.download_file(9)
+
+        self.assertEqual(response.headers["content-length"], "7")
+
     def test_build_filters_normalizes_status_and_beijing_date_range(self) -> None:
         filters = service.build_filters(
             module_id=" shipping ",

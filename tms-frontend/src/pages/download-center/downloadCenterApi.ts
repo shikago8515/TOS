@@ -1,6 +1,5 @@
 import {
   buildBackendDownloadUrl,
-  requestBackendBlob,
   requestBackendJson,
   type BackendTarget,
 } from '../../shared/api/backendClient'
@@ -224,8 +223,8 @@ export async function downloadDownloadCenterFile(
   file: { downloadPath: string; fileName?: string; originalFilename?: string },
   backendTarget: BackendTarget = 'remote',
 ): Promise<void> {
-  const blob = await requestBackendBlob(file.downloadPath, backendTarget)
-  triggerBlobDownload(blob, file.fileName || file.originalFilename || 'download')
+  const downloadUrl = await buildBackendDownloadUrl(file.downloadPath, backendTarget)
+  triggerNativeDownload(downloadUrl, file.fileName || file.originalFilename || 'download')
 }
 
 export async function downloadDownloadCenterFiles(
@@ -242,38 +241,49 @@ export async function downloadDownloadCenterFiles(
     throw new Error(`单次最多批量下载 ${MAX_BATCH_DOWNLOAD_FILES} 个文件。`)
   }
 
-  const blob = await requestBackendBlob(
+  const downloadUrl = await buildBackendDownloadUrl(
     '/api/download-center/files/batch-download',
     backendTarget,
-    '',
-    {
-      method: 'POST',
-      body: { fileIds: normalizedIds },
-    },
   )
-  const now = new Date()
-  const timestamp = [
-    now.getFullYear(),
-    String(now.getMonth() + 1).padStart(2, '0'),
-    String(now.getDate()).padStart(2, '0'),
-    '-',
-    String(now.getHours()).padStart(2, '0'),
-    String(now.getMinutes()).padStart(2, '0'),
-    String(now.getSeconds()).padStart(2, '0'),
-  ].join('')
-  triggerBlobDownload(blob, `TOS-download-center-${timestamp}.zip`)
+  triggerNativePostDownload(downloadUrl, normalizedIds)
 }
 
-function triggerBlobDownload(blob: Blob, filename: string): void {
-  const objectUrl = URL.createObjectURL(blob)
+function triggerNativeDownload(url: string, filename: string): void {
   const anchor = document.createElement('a')
-  anchor.href = objectUrl
+  anchor.href = url
   anchor.rel = 'noopener'
   anchor.download = filename
   document.body.append(anchor)
   anchor.click()
   anchor.remove()
-  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 2500)
+}
+
+function triggerNativePostDownload(url: string, fileIds: number[]): void {
+  const targetName = `download-center-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  const targetFrame = document.createElement('iframe')
+  targetFrame.name = targetName
+  targetFrame.hidden = true
+  targetFrame.setAttribute('aria-hidden', 'true')
+
+  const form = document.createElement('form')
+  form.action = url
+  form.method = 'POST'
+  form.target = targetName
+  form.hidden = true
+  form.acceptCharset = 'UTF-8'
+
+  fileIds.forEach((fileId) => {
+    const input = document.createElement('input')
+    input.type = 'hidden'
+    input.name = 'fileId'
+    input.value = String(fileId)
+    form.append(input)
+  })
+
+  document.body.append(targetFrame, form)
+  form.submit()
+  form.remove()
+  window.setTimeout(() => targetFrame.remove(), 60_000)
 }
 
 export async function fetchAutomationRunsFromDownloadCenter(params: {
