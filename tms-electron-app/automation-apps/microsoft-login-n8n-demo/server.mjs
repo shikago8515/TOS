@@ -45,7 +45,14 @@ import {
   findTaskCenterCaseActionControl,
 } from "./modules/sap-btp-login/task-center-case-action.mjs";
 import { openTaskCenterFromLaunchpad } from "./modules/sap-btp-login/task-center-launch.mjs";
-import { appendTaskTypeResultSheets } from "./modules/sap-btp-login/result-workbook.mjs";
+import { summarizeTicketExecutionRows } from "./modules/sap-btp-login/batch-result-workbook.mjs";
+import { writePoDecisionResultWorkbook } from "./modules/sap-btp-login/exceljs-result-workbook.mjs";
+import {
+  buildTaskCenterSearchFailureCaseResult,
+  createTaskCenterSearchFailure,
+  isTaskCenterSearchFailure,
+  TASK_CENTER_SEARCH_FAILURE_CODES,
+} from "./modules/sap-btp-login/task-center-search-failure.mjs";
 import {
   createTicketOwnerStatisticsHandler,
   moduleDefinition as ticketOwnerStatisticsModule,
@@ -138,6 +145,7 @@ const requireShared = createRequire(sharedPackageJson);
 const requireLocal = createRequire(localPackageJson);
 const { chromium, firefox, webkit } = requireExecutorDependency("playwright");
 const xlsx = requireExecutorDependency("xlsx");
+const exceljs = requireExecutorDependency("exceljs");
 
 const browserEngines = { chromium, firefox, webkit };
 
@@ -734,63 +742,12 @@ export async function exportPoDecisionResultToXlsx(
   outputXlsxPath,
   metadata = {}
 ) {
-  const workbook = xlsx.utils.book_new();
-  workbook.Props = {
-    Title: "SAP BTP PO Decision 执行结果",
-    Subject: "真实 SAP 页面保存前 DOM 回显与 Save 结果",
-    Author: "TOS 本机小助手",
-    CreatedDate: metadata.generatedAt instanceof Date
-      ? metadata.generatedAt
-      : new Date(),
-  };
-
-  const resultHeader = [
-    "Excel 行号",
-    "Case Number",
-    "PO",
-    "请求 Decision",
-    "页面回显",
-    "Save",
-    "结果",
-    "重试次数",
-    "说明",
-  ];
-  const resultData = [
-    resultHeader,
-    ...(Array.isArray(executionRows) ? executionRows : []).map((row) => [
-      row.rowIndex,
-      row.caseNumber,
-      row.po,
-      row.decision,
-      row.preSaveObservedDecision,
-      row.saveVerified ? "成功" : "失败",
-      row.status === "success" ? "成功" : row.status === "skipped" ? "检查点跳过" : "失败",
-      Number(row.retryCount || 0) +
-        Math.max(0, Number(row.preSaveReadbackAttempts || 0) - 1) +
-        Number(row.preSaveRepairAttempts || 0),
-      row.reason,
-    ]),
-  ];
-  const resultSheet = xlsx.utils.aoa_to_sheet(resultData);
-  applyWorksheetLayout(resultSheet, [12, 20, 18, 16, 16, 12, 12, 14, 52]);
-  xlsx.utils.book_append_sheet(workbook, resultSheet, "执行结果");
-  appendTaskTypeResultSheets(xlsx, workbook, executionRows);
-
-  xlsx.writeFile(workbook, outputXlsxPath, { compression: true, cellStyles: true });
-}
-
-function applyWorksheetLayout(worksheet, widths) {
-  worksheet["!cols"] = widths.map((width) => ({ wch: width }));
-  worksheet["!rows"] = [{ hpt: 24 }];
-  if (worksheet["!ref"]) {
-    const range = xlsx.utils.decode_range(worksheet["!ref"]);
-    worksheet["!autofilter"] = {
-      ref: xlsx.utils.encode_range({
-        s: { r: range.s.r, c: range.s.c },
-        e: { r: range.s.r, c: range.e.c },
-      }),
-    };
-  }
+  await writePoDecisionResultWorkbook(
+    exceljs,
+    outputXlsxPath,
+    executionRows,
+    metadata
+  );
 }
 
 export function resolveArtifactDownload(requestPath) {
@@ -987,6 +944,7 @@ function buildBatchSummary(rows) {
   const successRowCount = executionRows.filter((row) => row.status === "success").length;
   const skippedRowCount = executionRows.filter((row) => row.status === "skipped").length;
   const failedRowCount = executionRows.filter((row) => row.status === "failed").length;
+  const ticketSummary = summarizeTicketExecutionRows(executionRows);
   return {
     totalRowCount: executionRows.length,
     successRowCount,
@@ -994,6 +952,10 @@ function buildBatchSummary(rows) {
     failedRowCount,
     completedRowCount: successRowCount + skippedRowCount,
     pendingRowCount: Math.max(0, executionRows.length - successRowCount - skippedRowCount - failedRowCount),
+    batchStatus: ticketSummary.batchStatus,
+    totalTicketCount: ticketSummary.totalTicketCount,
+    completedTicketCount: ticketSummary.completedTicketCount,
+    incompleteTicketCount: ticketSummary.incompleteTicketCount,
   };
 }
 
@@ -1435,11 +1397,16 @@ async function runLogin(rows, options) {
     const workflowOk = workflowResult ? workflowResult.ok !== false : true;
     const taskCenterOk = !taskCenter || Number(taskCenter.failedRowCount || 0) === 0;
     const finalOk = loginSuccess && workflowOk && taskCenterOk;
+    const taskCenterPartiallyCompleted = taskCenter?.batchStatus === "partial";
     runFailed = !finalOk;
     await showRunBadge(
-      finalOk ? `${workflowTitle} 已完成` : `${workflowTitle} 未完成，已记录状态`,
+      finalOk
+        ? `${workflowTitle} 已完成`
+        : taskCenterPartiallyCompleted
+          ? `${workflowTitle} 部分完成，未完成 Ticket 已记录`
+          : `${workflowTitle} 未完成，已记录状态`,
       {
-        phase: finalOk ? "complete" : "failed",
+        phase: finalOk ? "complete" : taskCenterPartiallyCompleted ? "partial" : "failed",
         completedCount: taskCenter?.completedRowCount || 0,
         failedCount: taskCenter?.failedRowCount || 0,
         totalCount: Array.isArray(rows) ? rows.length : 0,
@@ -1463,7 +1430,10 @@ async function runLogin(rows, options) {
       message: !loginSuccess
         ? loginFailureMessage(finalState)
         : !taskCenterOk
-          ? `Task Center completed with ${taskCenter.failedRowCount} failed rows; successful Cases were checkpointed.`
+          ? taskCenterPartiallyCompleted
+            ? `Task Center partially completed: ${taskCenter.completedRowCount} rows completed and ` +
+              `${taskCenter.failedRowCount} rows were recorded as incomplete.`
+            : `Task Center completed with ${taskCenter.failedRowCount} failed rows; successful Cases were checkpointed.`
           : options.successMessage || "Microsoft login completed successfully.",
     };
   } catch (error) {
@@ -2125,15 +2095,55 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
       caseNumber: group.caseNumber,
       currentCount: index + 1,
       totalCount: caseGroups.length,
-      progressCompletedCount: completedRowCount,
+      progressCompletedCount: completedRowCount + failedRowCount,
       progressTotalCount: caseEntries.length,
     });
-    const searchResult = await searchCaseNumber(page, group.caseNumber, {
-      maxAttempts: TASK_CENTER_CASE_SEARCH_MAX_ATTEMPTS,
-      selectedTaskTypes,
-      showRunBadge,
-      timeoutMs: taskCenterLoadTimeoutMs,
-    });
+    let searchResult;
+    try {
+      searchResult = await searchCaseNumber(page, group.caseNumber, {
+        maxAttempts: TASK_CENTER_CASE_SEARCH_MAX_ATTEMPTS,
+        selectedTaskTypes,
+        showRunBadge,
+        timeoutMs: taskCenterLoadTimeoutMs,
+      });
+    } catch (error) {
+      if (!isTaskCenterSearchFailure(error)) {
+        throw error;
+      }
+      const orderedEntries = sortCaseGroupEntriesForExecution(group.entries);
+      const failedCaseResult = buildTaskCenterSearchFailureCaseResult(
+        { ...group, entries: orderedEntries },
+        error
+      );
+      failedRowCount += orderedEntries.length;
+      searchedCases.push({
+        ...failedCaseResult,
+        selectedTaskTypes,
+      });
+      log("Task Center Case search exhausted its bounded attempts; continuing with the next Case.", {
+        caseNumber: group.caseNumber,
+        failureCode: error.code,
+        attemptCount: error.attemptCount,
+        lastSearchError: error.lastSearchError,
+        diagnosticPath: error.diagnosticPath,
+      });
+      await showRunBadge(
+        `${failedCaseResult.failureReason} 已记录，继续处理下一个 Case。`,
+        {
+          phase: "case-search-not-found",
+          caseNumber: group.caseNumber,
+          failureCode: error.code,
+          attempt: error.attemptCount,
+          maxAttempts: error.attemptCount,
+          completedCount: completedRowCount,
+          failedCount: failedRowCount,
+          totalCount: caseEntries.length,
+          progressCompletedCount: completedRowCount + failedRowCount,
+          progressTotalCount: caseEntries.length,
+        }
+      );
+      continue;
+    }
     const searchedTaskProfile = resolvePoDecisionTaskProfile(searchResult.taskType);
     if (
       searchedTaskProfile.interactionMode ===
@@ -3137,8 +3147,13 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
     }
   }
 
+  const batchStatus = failedRowCount === 0
+    ? "success"
+    : completedRowCount > 0
+      ? "partial"
+      : "failed";
   await showRunBadge("Task Center PO 处理已完成", {
-    phase: failedRowCount > 0 ? "failed" : "complete",
+    phase: batchStatus === "success" ? "complete" : batchStatus,
     completedCount: completedRowCount,
     failedCount: failedRowCount,
     currentCount: completedRowCount + failedRowCount,
@@ -3158,6 +3173,7 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
     resumedCaseCount,
     checkpointPath: checkpointContext.filePath,
     checkpointRetained: failedRowCount > 0,
+    batchStatus,
     aborted: abortRemainingCases,
     abortReason: runAbortReason,
     searchedCases,
@@ -9649,20 +9665,25 @@ async function searchCaseNumber(page, caseNumber, options = {}) {
     typeResolutionFailed ? "task-type-not-resolved" : "case-not-found"
   ).catch(() => "");
   const lastSearchError = lastError?.message || lastResult?.searchError || "";
-  if (typeResolutionFailed) {
-    throw new Error(
-      `Case Number ${caseNumber} was found, but its Task Type could not be resolved ` +
-        `from the exact Task Center result row before Open in App.` +
-        `${elementMapPath ? ` Diagnostic element map: ${elementMapPath}.` : ""}`
-    );
+  if (lastError && (isBrowserTargetClosedError(lastError) || isPageClosed(page))) {
+    throw lastError;
   }
-  throw new Error(
-    `Case Number ${caseNumber} was not found in the Task Center result rows after ` +
-      `${maxAttempts} automatic searches. Verify that the task is assigned to the current ` +
-      `account and belongs to one of the selected Task Types.` +
-      `${lastSearchError ? ` Last search error: ${lastSearchError}.` : ""}` +
-      `${elementMapPath ? ` Diagnostic element map: ${elementMapPath}.` : ""}`
-  );
+  if (typeResolutionFailed) {
+    throw createTaskCenterSearchFailure({
+      code: TASK_CENTER_SEARCH_FAILURE_CODES.TASK_TYPE_NOT_RESOLVED,
+      caseNumber,
+      attemptCount: maxAttempts,
+      lastSearchError,
+      diagnosticPath: elementMapPath,
+    });
+  }
+  throw createTaskCenterSearchFailure({
+    code: TASK_CENTER_SEARCH_FAILURE_CODES.CASE_NOT_FOUND,
+    caseNumber,
+    attemptCount: maxAttempts,
+    lastSearchError,
+    diagnosticPath: elementMapPath,
+  });
 }
 
 async function searchCaseNumberOnce(page, caseNumber) {
