@@ -567,7 +567,7 @@ test('request-first records preserve every PO found in one ticket payload', asyn
   assert.equal(candidates.every((candidate) => candidate.missingFields.length === 0), true)
 })
 
-test('ticket owner routes B and Provide Feedback Early/Hold Shipment to the read-only UI5 detail collector', async () => {
+test('ticket owner routes B and Provide Feedback Early/Hold Shipment to the UI5 detail collector', async () => {
   const {
     isSelectedTicketOwnerTaskTypeOption,
     isSupportedTicketOwnerTaskType,
@@ -2311,9 +2311,8 @@ test('B opens its exact Task Center uiLink before falling back to a visible list
     }),
     {
       reviewMainReadOnly: false,
-      earlyHoldShipmentReadOnly: true,
       openViaUiLink: true,
-      source: 'task-center-ui-link-early-hold-read-only',
+      source: 'task-center-ui-link',
     }
   )
   assert.deepEqual(

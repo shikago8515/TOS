@@ -1672,7 +1672,6 @@ export function isTicketOwnerDetailPageFallbackCandidate(task) {
 
 export function resolveTicketOwnerDetailEntryStrategy(task) {
   const reviewMainReadOnly = isReviewMainTicketResolutionTask(task);
-  const earlyHoldShipmentReadOnly = isEarlyHoldShipmentProvideFeedbackTask(task);
   const hasUiLink = Boolean(normalizeText(task?.uiLink));
   if (reviewMainReadOnly && hasUiLink) {
     return {
@@ -1688,22 +1687,6 @@ export function resolveTicketOwnerDetailEntryStrategy(task) {
       source: "task-center-case-row-action-menu",
     };
   }
-  if (earlyHoldShipmentReadOnly && hasUiLink) {
-    return {
-      reviewMainReadOnly: false,
-      earlyHoldShipmentReadOnly: true,
-      openViaUiLink: true,
-      source: "task-center-ui-link-early-hold-read-only",
-    };
-  }
-  if (earlyHoldShipmentReadOnly) {
-    return {
-      reviewMainReadOnly: false,
-      earlyHoldShipmentReadOnly: true,
-      openViaUiLink: false,
-      source: "missing-ui-link-early-hold-read-only",
-    };
-  }
   return {
     reviewMainReadOnly: false,
     openViaUiLink: hasUiLink,
@@ -1716,23 +1699,17 @@ async function processTicketOwnerDetailTask(taskCenterPage, task, options = {}) 
   const taskKey = options.taskKey || buildTaskKey(task);
   const entryStrategy = resolveTicketOwnerDetailEntryStrategy(task);
   const reviewMainReadOnly = entryStrategy.reviewMainReadOnly;
-  const earlyHoldShipmentReadOnly = entryStrategy.earlyHoldShipmentReadOnly === true;
-  const readOnlyDetail = reviewMainReadOnly || earlyHoldShipmentReadOnly;
+  const earlyHoldShipmentDetail = isEarlyHoldShipmentProvideFeedbackTask(task);
   let taskPage = null;
   let openInApp = null;
   let claim = {
     clicked: false,
-    reason: readOnlyDetail
-      ? "Read-only ticket detail collection does not claim or modify the task."
-      : "Task was opened from Task Center uiLink.",
+    reason: "Task was opened from Task Center uiLink.",
   };
 
   try {
-    if (!readOnlyDetail && !entryStrategy.openViaUiLink) {
+    if (!reviewMainReadOnly && !entryStrategy.openViaUiLink) {
       throw new Error(`Task Center API 没有提供可打开的详情链接：${summarizeTask(task)}`);
-    }
-    if (earlyHoldShipmentReadOnly && !entryStrategy.openViaUiLink) {
-      throw new Error(`Early/Hold Shipment ticket 缺少只读 Task Center uiLink：${summarizeTask(task)}`);
     }
 
     taskPage = entryStrategy.openViaUiLink
@@ -1743,7 +1720,7 @@ async function processTicketOwnerDetailTask(taskCenterPage, task, options = {}) 
       taskPage,
       options,
       options.progressState,
-      readOnlyDetail
+      reviewMainReadOnly
         ? (entryStrategy.openViaUiLink
           ? "正在通过 Task 深链接打开只读详情页"
           : "正在从 Task Center 的 Case 行打开 B 类只读页面")
@@ -1753,13 +1730,14 @@ async function processTicketOwnerDetailTask(taskCenterPage, task, options = {}) 
     if (reviewMainReadOnly && !entryStrategy.openViaUiLink) {
       openInApp = await openReviewMainTaskInAppFromTaskCenter(taskPage, task, timeoutMs);
     } else {
-      if (!readOnlyDetail) {
-        claim = await claimTaskIfAvailable(taskPage);
-      }
+      // Task Center only exposes "Open in App" after an unclaimed task is
+      // claimed.  This is required for both Early/Hold Shipment and Review
+      // Main detail pages; the business page itself remains read-only.
+      claim = await claimTaskIfAvailable(taskPage);
       openInApp = await openSelectedTaskInApp(taskPage, timeoutMs, {
         activateReviewMainPoDetails: reviewMainReadOnly,
         source: entryStrategy.source,
-        readOnly: readOnlyDetail,
+        readOnly: reviewMainReadOnly,
       });
     }
     if (openInApp?.appPage) {
@@ -1769,10 +1747,10 @@ async function processTicketOwnerDetailTask(taskCenterPage, task, options = {}) 
       openInApp.appPage,
       options,
       options.progressState,
-      readOnlyDetail
-        ? (earlyHoldShipmentReadOnly
-          ? "正在只读采集 Early/Hold Shipment 扩展字段"
-          : "正在只读采集 B 类 PO Details 全部行")
+      reviewMainReadOnly
+        ? "正在只读采集 B 类 PO Details 全部行"
+        : earlyHoldShipmentDetail
+          ? "正在采集 Early/Hold Shipment 扩展字段"
         : "正在采集 A/B/C/D/F/G/H 字段",
       4
     );
