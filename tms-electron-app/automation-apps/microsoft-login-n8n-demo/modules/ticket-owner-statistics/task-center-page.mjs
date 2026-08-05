@@ -2473,10 +2473,19 @@ async function openSelectedTaskInApp(page, timeoutMs, options = {}) {
     "[role='menuitem']:has-text(\"Open\")",
   ];
 
+  if (!await anyVisible(page, directOpenSelectors)) {
+    // After Claim, Task Center can render "Open in App" asynchronously. Wait
+    // for either supported entry point instead of committing immediately to
+    // the action-menu path and then overlooking the late direct button.
+    await waitForAny(
+      page,
+      [...directOpenSelectors, ...actionMenuButtonSelectors],
+      timeoutMs
+    );
+  }
   if (await anyVisible(page, directOpenSelectors)) {
     await clickFirstVisible(page, directOpenSelectors);
   } else {
-    await waitForAny(page, actionMenuButtonSelectors, timeoutMs);
     await clickFirstVisible(page, actionMenuButtonSelectors);
     await waitForAny(page, openInAppMenuItemSelectors, normalizeBrowserPageTimeoutMs(timeoutMs));
     await clickFirstVisible(page, openInAppMenuItemSelectors);
