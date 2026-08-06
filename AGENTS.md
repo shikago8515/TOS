@@ -17,6 +17,8 @@
 3. 更细的实现说明放在对应文档：前端规范见 `docs/frontend-engineering-standards.md`，后端模块与接口说明见 `tms-backend/README.md`，Electron 打包和发布说明见 `tms-electron-app/README.md`，命令矩阵见 `docs/engineering-entrypoints.md`，完整 AI 工作流见 `docs/tos-ai-workflow.md`。
 4. 更新模块入口、工程入口、验证分层、发布流程或长期维护边界时，必须同步更新对应说明文档和文档地图，避免 `README.md`、子项目 README、`docs/engineering-entrypoints.md`、`docs/tos-ai-workflow.md` 与源码漂移。
 5. 若本文件与更细文档冲突，先以当前源码、`package.json` scripts 和本文件的安全/发布/Git 边界为准，再修正文档漂移。
+6. 全量文档审计时必须先区分当前有效文档和历史/恢复/审计文档。当前有效文档要同步到源码事实；历史类文档只添加状态提示和当前权威入口，不把当时记录逐条改写成当前事实。
+7. 文档中的模块清单以 `tms-frontend/src/domain/moduleCatalog.ts`、后端 `api/` 与 `modules/`、Electron `tms-electron-app/automation-apps/registry.json` 为准；命令清单以根目录 `package.json`、`scripts/engineering/run-checks.mjs` 和 `scripts/engineering/run-changed-checks.mjs` 为准。
 
 ## 项目事实
 
@@ -30,6 +32,7 @@
 - Gitea `main` 是当前服务器部署主线；本地改完后优先推送并合并到 Gitea `main`。
 - Gitea 是当前唯一主线远端；服务器部署、远端检查和自动版本发布都以 Gitea `main` 为准。历史旧远端不作为当前检查或发布路径，旧 CI workflow 不再保留。
 - 完整 TOS-AI 工作流位于 `docs/tos-ai-workflow.md`，覆盖 Gitea 同步、分支开发、自动版本、更新内容、CI、服务器发布和回滚。
+- 当前说明文档的活跃入口包括 `README.md`、`docs/engineering-entrypoints.md`、`docs/tos-ai-workflow.md`、`docs/frontend-engineering-standards.md`、`docs/browser-automation-module-standards.md`、`docs/server-deployment-runbook.md`、`docs/development-hybrid-backend.md`、`docs/excel-result-history.md`、`docs/sdlc-document-map.md` 和三个子项目 README；恢复、parity、历史审计类文档仅作历史参考。
 
 ## 默认探索边界
 
@@ -94,14 +97,14 @@
 
 ## Jessica / Jessca 模块边界
 
-1. Jessica 组当前包含 `/#/jessca`、`/#/jessca/tc-inv-template`、`/#/jessca/packing-goods-description-check`、`/#/draft-packing-compare`、`/#/web-automation/scenarios/shipping-automation`、`/#/web-automation/scenarios/xinlongtai-shipping-automation`、`/#/web-automation/scenarios/tc-inv-automation`、`/#/web-automation/scenarios/xo-tc-inv-automation`、`/#/web-automation/scenarios/po-auto-download`、`/#/web-automation/scenarios/packing-list-auto-download` 和 `/#/web-automation/scenarios/dispatch-automation` 等入口；分组与排序以 `tms-frontend/src/domain/moduleCatalog.ts` 为准。
+1. Jessica 组当前包含 `/#/jessca`、`/#/jessca/tc-inv-template`、`/#/jessca/packing-goods-description-check`、`/#/draft-packing-compare`、`/#/web-automation/scenarios/shipping-automation`、`/#/web-automation/scenarios/xinlongtai-shipping-automation`、`/#/web-automation/scenarios/tc-inv-automation`、`/#/web-automation/scenarios/xo-tc-inv-automation`、`/#/web-automation/scenarios/po-auto-download`、`/#/web-automation/scenarios/packing-list-auto-download`、`/#/web-automation/scenarios/inspection-report-auto-download`、`/#/web-automation/scenarios/packing-list-dispatch-automation` 和 `/#/web-automation/scenarios/dispatch-automation` 等入口；分组与排序以 `tms-frontend/src/domain/moduleCatalog.ts` 为准。
 2. Jessca 发票核对前端主要位于 `tms-frontend/src/pages/jessca/`，后端主要位于 `tms-backend/api/jessca_api.py` 和 `tms-backend/modules/jessca_module.py`；修改 invoice 表头、参考表诊断或 optional packing PDF 逻辑时必须同步核对前后端契约和 `tms-backend/tests/test_jessca_module.py`。
 3. Jessca TC INV 生成 TMS Invoice 前端位于 `tms-frontend/src/pages/jessca-tc-inv-template/`，后端复用 `tms-backend/api/jessca_api.py` 中的 `/api/jessca/tc-inv-template/process` 和 `/api/jessca/download/{filename}`，处理模块位于 `tms-backend/modules/jessca_tc_inv_template_module.py`；修改 TC INV PDF 解析、模板写入或下载结果字段时必须运行 `python -m unittest tests.test_jessca_tc_inv_template_module tests.test_jessca_tc_inv_template_api -v`。
 4. Jessca Packing List Goods Description 检测前端位于 `tms-frontend/src/pages/jessca-packing-goods-description-check/`，后端位于 `tms-backend/api/jessca_packing_goods_description_api.py` 和 `tms-backend/modules/jessca_packing_goods_description_module.py`；修改 Goods Description 提取、缺失判定、结果 workbook 或归档字段时必须运行 `python -m unittest tests.test_jessca_packing_goods_description_module tests.test_jessca_packing_goods_description_api -v`。
 5. 产地证核对前端位于 `tms-frontend/src/pages/draft-packing-compare/`，后端位于 `tms-backend/api/draft_packing_compare_api.py`、`tms-backend/modules/draft_packing_compare_module.py` 和 `tms-backend/modules/origin_certificate_ocr.py`；修改 PDF 解析、多文件批量、Form D/Form E 或 Packing List 表格规则时至少运行 `python -m unittest tests.test_draft_packing_compare_module -v`。
 6. Jessica browser automation 场景的业务入口已直接出现在侧边栏；不要重新引入只作为中转的大卡片入口。旧 `/browser-plugins` 和 `/jessica-infornexus` 不再是当前模块入口，前端只保留兼容重定向到 `/eric-infornexus`。
 7. PO 自动下载前端位于 `tms-frontend/src/pages/po-auto-download/`，执行器逻辑位于 `tms-electron-app/automation-apps/shipping-automation-demo/po-auto-download/`；模板下载走后端 `/api/system/config/po-auto-download/template/download`，不要把模板固定放进前端 public 目录。
-8. TC INV、XO TC INV、Packing List 下载和样品自动化前端分别位于 `tms-frontend/src/pages/tc-inv-automation/`、`tms-frontend/src/pages/xo-tc-inv-automation/`、`tms-frontend/src/pages/packing-list-auto-download/` 和 `tms-frontend/src/pages/sample-automation/`；执行器业务逻辑分别位于 `tms-electron-app/automation-apps/shipping-automation-demo/modules/tc-inv-automation/`、`modules/xo-tc-inv-automation/`、`modules/packing-list-auto-download/` 和 `tms-electron-app/automation-apps/dispatch-automation/modules/sample-automation/`。样品自动化当前以 VENT 为独立物理副本基线，后续业务微调不得回写 VENT 原页面或 `shipping-automation-demo` 核心流程。修改这些自动化流程时必须同步核对前端入口、执行器模块、运行记录和直连 fetch 白名单。
+8. TC INV、XO TC INV、Packing List 下载、验货报告下载、Packing List Dispatch 和样品自动化前端分别位于 `tms-frontend/src/pages/tc-inv-automation/`、`tms-frontend/src/pages/xo-tc-inv-automation/`、`tms-frontend/src/pages/packing-list-auto-download/`、`tms-frontend/src/pages/inspection-report-auto-download/`、`tms-frontend/src/pages/packing-list-dispatch-automation/` 和 `tms-frontend/src/pages/sample-automation/`；执行器业务逻辑分别位于 `tms-electron-app/automation-apps/shipping-automation-demo/modules/tc-inv-automation/`、`modules/xo-tc-inv-automation/`、`modules/packing-list-auto-download/`、`modules/inspection-report-auto-download/`、`tms-electron-app/automation-apps/dispatch-automation/modules/packing-list-dispatch-automation/` 和 `tms-electron-app/automation-apps/dispatch-automation/modules/sample-automation/`。样品自动化当前以 VENT 为独立物理副本基线，后续业务微调不得回写 VENT 原页面或 `shipping-automation-demo` 核心流程。修改这些自动化流程时必须同步核对前端入口、执行器模块、运行记录和直连 fetch 白名单。
 9. XO TC INV 在 Validate 和 PDF 下载后只读检查页面是否出现 Approve，该状态只写入结果，不参与既有流程成败判断；结果 Excel 固定使用 `结果` Sheet，列为 `发票号`、`是否点击validate`、`是否变成approve`。修改该结果表或审批状态逻辑时运行 `node --test tms-electron-app/automation-apps/shipping-automation-demo/modules/xo-tc-inv-automation/artifacts.test.mjs tms-electron-app/automation-apps/shipping-automation-demo/modules/xo-tc-inv-automation/workflow.test.mjs`。
 
 ## Jane 模块边界

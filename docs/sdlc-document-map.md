@@ -2,6 +2,8 @@
 
 本文把标准企业版软件开发文档映射到当前 TOS 仓库已有资料，方便判断哪些已经满足、哪些需要按模块或版本逐步补齐。
 
+当前工程说明以 `AGENTS.md`、根 `README.md`、子项目 README、`docs/engineering-entrypoints.md`、`docs/tos-ai-workflow.md`、`docs/frontend-engineering-standards.md`、`docs/browser-automation-module-standards.md`、`docs/server-deployment-runbook.md`、`docs/development-hybrid-backend.md` 和 `docs/excel-result-history.md` 为主。恢复、parity、历史审计和历史方案类文档保留当时记录，只作为补充证据或基线参考。
+
 状态说明：
 
 - **已覆盖**：已有当前可用文档或脚本门禁。

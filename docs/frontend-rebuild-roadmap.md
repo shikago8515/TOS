@@ -1,5 +1,7 @@
 # Frontend Rebuild Roadmap
 
+> 历史参考：本文记录前端重建路线图和阶段性目标，不作为当前页面清单来源。当前入口以 `tms-frontend/src/domain/moduleCatalog.ts`、`tms-frontend/src/app/router.ts` 和 `tms-frontend/README.md` 为准。
+
 The current packaged UI is preserved from the original app. The long-term work is
 to rebuild that UI as maintainable Vue + TypeScript source without changing the
 product experience.

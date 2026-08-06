@@ -1,5 +1,7 @@
 # TMS Finance Page Parity Notes
 
+> 历史参考：本文记录 TMS Finance 页面 parity 与复用过程，不作为当前模块入口或开发规则来源。当前入口以 `tms-frontend/src/domain/moduleCatalog.ts`、`tms-frontend/README.md` 和 Lucia 模块边界规则为准。
+
 This record constrains the source implementation for the TMS finance Excel
 processing pages.
 

@@ -1,5 +1,7 @@
 # TOS 项目冗余治理审计 - 2026-06-12
 
+> 历史参考：本文记录 2026-06-12 的冗余治理审计结论，不作为当前目录状态或删除依据。执行清理前必须重新按当前源码、`AGENTS.md` 和 `docs/engineering-entrypoints.md` 核对。
+
 > 历史快照：本文记录 2026-06-12 当时的冗余审计结论。当前工程事实以仓库根 `README.md`、`AGENTS.md`、`docs/engineering-closure-roadmap.md` 和当前源码为准；文中关于 `it-invoice-pdf-reorder` raw HTML 等状态可能已过期。
 
 ## 本轮目标

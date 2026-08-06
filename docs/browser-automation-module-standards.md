@@ -203,10 +203,14 @@ export function createModuleHandler(deps) {
 | `xo-tc-inv-automation` | `modules/xo-tc-inv-automation` | XO Trade Card INV amount 自动化 |
 | `po-auto-download` | `po-auto-download` | Invoice / PO 文件下载 |
 | `packing-list-auto-download` | `modules/packing-list-auto-download` | Packing List 文件下载 |
-| `dispatch-automation` | `modules/dispatch-automation` | Dispatch 自动化 |
+| `inspection-report-auto-download` | `modules/inspection-report-auto-download` | 验货报告下载 |
+| `packing-list-dispatch-automation` | `dispatch-automation/modules/packing-list-dispatch-automation` | Packing List Dispatch 自动化 |
+| `dispatch-automation` | `dispatch-automation/modules/sample-automation` | 样品自动化，当前前端物理目录为 `src/pages/sample-automation/` |
 
 前端页面、路由、执行器 module 名称不必完全相同，但必须在模块 `README.md` 中写清映射。
 当前 `/eric-infornexus` 和 `/jane-infornexus` 是侧边栏 canonical 入口；`/web-automation/scenarios/infornexus-auto-add` 与 `/web-automation/scenarios/shipping-automation-2` 只按现有通用场景兼容路径维护。
+旧 `shipping-automation-demo/modules/dispatch-automation` 只作为历史兼容执行器模块参考，不作为当前新增前端 entry id 命名来源。
+新增或调整当前侧边栏入口时，以 `tms-frontend/src/domain/moduleCatalog.ts` 为导航来源；系统辅助路由以 `tms-frontend/src/app/router.ts` 为准；执行器可用 app 和版本以 `tms-electron-app/automation-apps/registry.json` 为准。
 
 ## 错误处理要求
 

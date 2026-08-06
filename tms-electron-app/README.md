@@ -91,11 +91,13 @@ dist-tos-desktop-full/TOS-Desktop-Full-Setup.<version>.exe
 The desktop app and the web automation helper keep the helper shell stable and use bundled automation modules by default. Remote module updates are opt-in.
 
 - Local bundled modules still live under `automation-apps/` and are used when the server manifest is unavailable.
+- Bundled automation app metadata is defined in `automation-apps/registry.json`. Current bundled apps are `microsoft-login-n8n-demo`, `playwright-console`, `shipping-automation-demo` and `dispatch-automation`.
 - Remote module manifest is empty by default. Set `TOS_AUTOMATION_MODULE_MANIFEST_URL` and `TOS_AUTOMATION_MODULE_UPDATES=1` to enable it.
 - Downloaded modules are cached under the user data directory in `automation-module-cache/<module-id>/<version>/app`.
 - A module package is accepted only after the zip is downloaded, sha256 is verified when present, and the configured entry file exists after extraction.
 - Build module packages with `npm run build:automation-modules -- --version <module-version>`; upload them with `python tms-backend/scripts/upload_automation_modules.py`.
 - This is separate from the full/offline installer: users still install TOS normally, but future Shipping/Invoice/TC INV automation fixes can be shipped by updating module zip packages in MinIO.
+- TOS 产品版本、bundled automation snapshot 元数据、helper/module 独立热更新版本是不同命名空间。不要用 `automation-apps/registry.json` 中的 module version 反推 `app-version.json`，也不要为了普通文档或自动化模块记录去手改产品版本文件。
 
 上传服务器前必须先做本地安装校验：
 
@@ -126,11 +128,13 @@ Test-Path "$target\resources\automation-apps\shipping-automation-demo\server.mjs
 
 当前 `shipping-automation-demo` 已拆出的业务模块还包括：
 
+- `modules/infornexus-auto-add/`：Eric Infornexus 自动搜索添加能力，当前 canonical 前端入口是 `/#/eric-infornexus`。
 - `modules/tc-inv-automation/`：VENT+YUEN TAI Trade Card INV amount 自动化，对应 `/api/run-tc-inv-file`。
 - `modules/xo-tc-inv-automation/`：XO Trade Card INV amount 自动化，对应 `/api/run-xo-tc-inv-file`。
 - `modules/packing-list-auto-download/`：Packing List 下载，对应 `/api/run-packing-list-auto-download-file`。
-- `modules/dispatch-automation/`：Dispatch 自动化，对应 `/api/run-dispatch-automation-file`。
+- `modules/inspection-report-auto-download/`：验货报告下载，对应 `/api/run-inspection-report-auto-download-file`。
+- `modules/dispatch-automation/`：历史兼容 Dispatch 执行器模块，对应 `/api/run-dispatch-automation-file`，不作为当前新增前端入口命名来源。
 
-`automation-apps/dispatch-automation/modules/sample-automation/` 是样品自动化的独立业务目录，当前以 VENT Infor Nexus 自动化为功能基线，对应 `/api/run-sample-automation-file`。前端物理副本位于 `tms-frontend/src/pages/sample-automation/`。后续样品流程微调只改这两个样品目录，不回写 VENT 的 `shipping-automation` 页面或 `shipping-automation-demo` 执行器。
+独立 `dispatch-automation` executor 当前包含 `modules/dispatch-automation/`、`modules/packing-list-auto-download/`、`modules/packing-list-dispatch-automation/`、`modules/tc-inv-automation/`、`modules/xo-tc-inv-automation/` 和 `modules/sample-automation/` 等业务目录。`automation-apps/dispatch-automation/modules/sample-automation/` 是样品自动化的独立业务目录，当前以 VENT Infor Nexus 自动化为功能基线，对应 `/api/run-sample-automation-file`。前端物理副本位于 `tms-frontend/src/pages/sample-automation/`。后续样品流程微调只改这两个样品目录，不回写 VENT 的 `shipping-automation` 页面或 `shipping-automation-demo` 执行器。
 
 修改这些模块时需要同步核对前端入口、`tms-electron-app/automation-apps/registry.json`、运行记录写入、直连 fetch 白名单和模块 README。服务器 Docker Compose 发布包不包含这些桌面自动化模块，相关修复需要走 Electron/automation helper 交付链路。

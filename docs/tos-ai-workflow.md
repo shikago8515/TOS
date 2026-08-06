@@ -46,6 +46,8 @@ git rebase gitea/main
 
 如果改动会改变模块入口、工程命令、验证分层、发布/部署流程、长期维护边界或用户可见文档地图，必须同步更新项目级规则和说明文档。常见同步对象包括 `AGENTS.md`、根 `README.md`、子项目 README、`docs/engineering-entrypoints.md`、`docs/engineering-closure-roadmap.md` 和本工作流文档；不要只改源码或只改单份说明。
 
+做全量文档审计时，先把文档分成当前有效文档和历史/恢复/parity/审计文档。当前有效文档必须按源码事实同步；历史类文档保留当时记录，只添加“历史参考”和当前权威入口，不逐条改写成当前工程状态。模块清单以 `tms-frontend/src/domain/moduleCatalog.ts`、后端 `api/` 与 `modules/`、Electron `automation-apps/registry.json` 为准；命令清单以根目录 `package.json` 和 `scripts/engineering/` 为准。
+
 按范围运行最接近的检查，日常开发不默认把 `npm run check:quick` 当成所有小改的起步门禁：
 
 - 不确定检查范围时，先运行 `npm run check:changed:dry-run` 查看建议；确认无误后运行 `npm run check:changed` 执行。

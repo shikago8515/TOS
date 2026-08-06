@@ -1,5 +1,7 @@
 # 源码前端 Electron 打包试验
 
+> 历史参考：本文记录源码前端切换打包试验，不作为当前正式打包规则来源。当前 Electron 打包与发布边界以 `tms-electron-app/README.md` 和 `AGENTS.md` 为准。
+
 ## 目标
 
 在不替换现有可用 `TOS.exe` 的前提下，验证 `tms-frontend/src` 重建出来的 Vue 前端能否作为 Electron 生产包入口正常运行。

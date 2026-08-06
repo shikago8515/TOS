@@ -1,6 +1,6 @@
 # TOS 全项目功能设计说明
 
-> 审计基准：2026-07-11 当前工作区维护源码，应用版本 `1.0.0-beta.3.49`。  
+> 审计基准：2026-08-06 当前工作区维护源码，应用版本 `1.0.0-beta.3.106`。
 > 文档结构：先总述全项目，再分述 Excel/PDF、浏览器自动化、平台与数据设计，最后给出总脑图。  
 > 真实性原则：当前源码优先于旧说明、立项书、历史报告和目录名称；文中分别标注“生产/验证”“已实现/部分实现/未接入”“自动/人工确认”，不把这些概念混为同一状态。
 
@@ -8,7 +8,7 @@
 
 ### 0.1 已纳入范围
 
-- `tms-frontend/`：Vue 3 + TypeScript + Vite + Element Plus 管理端、32 个目录模块、实用页、路由与共享组件。
+- `tms-frontend/`：Vue 3 + TypeScript + Vite + Element Plus 管理端、34 个目录模块、实用页、路由与共享组件。
 - `tms-backend/`：FastAPI API、15 类 Excel/PDF 数据处理、OCR、MySQL、MinIO、历史记录、模板、发布与任务队列。
 - `tms-electron-app/`：Electron 主进程、preload、安装/更新、诊断、自动化 Launcher、Playwright 执行器、adidas 采集器。
 - `deploy/`、`scripts/`、根目录工程入口：开发检查、构建、服务器部署、安装器与发布链路。
@@ -45,7 +45,7 @@ TOS 已从单页 Excel 工具发展为一个“桌面端业务处理与浏览器
 4. Electron 桌面运行、后端拉起、诊断、安装包、模块热更新与版本发布。
 5. MySQL 业务索引、MinIO 文件归档和可选 Memory/Redis/RabbitMQ 任务队列基础设施。
 
-当前前端目录登记 32 个模块，其中 22 个为生产、10 个为验证，所有目录项都绑定真实 Vue 页面；另外还有发布记录、人员处理历史、动态自动化场景和兼容重定向等非目录页。
+当前前端目录登记 34 个模块，其中 22 个为生产、12 个为验证，所有目录项都绑定真实 Vue 页面；另外还有下载中心、发布记录、人员处理历史、动态自动化场景和兼容重定向等非目录页。
 
 ## 2. 总体架构与执行链
 
@@ -103,6 +103,7 @@ TOS 已从单页 Excel 工具发展为一个“桌面端业务处理与浏览器
 | Jessica | Packing List GD 检测 `/jessca/packing-goods-description-check` | 生产 | 批量识别 Packing List 的 Goods Description 是否缺失 |
 | Sophia | 报表合并 `/sophia-tina` | 生产 | 汇总 TMS、价格、工厂、Allocation、Shipment，多 Sheet 输出透视表、图表、切片器 |
 | Jane | 成品表 `/jane` | 生产 | Copy of TMS + country 映射，按 Working/Article/尺码/国家生成成品表和 Summary |
+| Jane | 成品表合并 `/jane/finished-goods-merge` | 生产 | 合并原成品表和新下单部分表，并更新 Summary |
 | Jane | BOM 汇总 `/jane-bom-summary` | 生产 | 多份 BOM + Pack 映射，提取 MAIN COMPONENT |
 | Jane | PRODUCTION 核对 `/jane-bom-compare` | 生产 | PRODUCTION 与 BOM 汇总核对材料多缺、一致性、供应商和料率 |
 | Jane | OUTBOUND 核对 `/jane-outbound-compare` | 生产 | OUTBOUND 与 Copy of TMS 核对 PODD、数量、单位和 Working Number |
@@ -116,7 +117,9 @@ TOS 已从单页 Excel 工具发展为一个“桌面端业务处理与浏览器
 | Jessica 自动化 | XO TC INV `/web-automation/scenarios/xo-tc-inv-automation` | 生产 | XO SOR 解析、ZEQS/无费用分支、Preview、Validate、PDF 和 Approve 状态结果表 |
 | Jessica 自动化 | Invoice 下载 `/web-automation/scenarios/po-auto-download` | 生产 | Excel 驱动、HTTP request-first 批量下载 Invoice PDF |
 | Jessica 自动化 | Packing List 下载 `/web-automation/scenarios/packing-list-auto-download` | 验证 | PO/NO 分组下载箱单，含 Approve、PDF、多候选 PO、LangGraph/断点恢复 |
-| Jessica 自动化 | Dispatch `/web-automation/scenarios/dispatch-automation` | 验证 | 当前只登录并打开 Infor Nexus 首页；Dispatch 业务动作未实现 |
+| Jessica 自动化 | 验货报告下载 `/web-automation/scenarios/inspection-report-auto-download` | 验证 | 按 PO、Excel 或报告日期批量下载验货报告 PDF，支持断点续跑与文件归档 |
+| Jessica 自动化 | Packing List Dispatch `/web-automation/scenarios/packing-list-dispatch-automation` | 验证 | 独立 Dispatch 自动化入口，当前复用 Packing List 下载基线并承接后续 Dispatch 逻辑 |
+| Jessica 自动化 | 样品自动化 `/web-automation/scenarios/dispatch-automation` | 验证 | 独立执行 Infor Nexus 样品自动化，当前业务链路沿用 Dispatch 执行器 |
 | Lucia | 内销对账 `/tms-finance-internal-reconciliation` | 验证 | Sample/Bulk 来源向内销对账大表追加缺失或相似记录 |
 | Lucia | Turnover `/tms-finance-work-sales` | 验证 | 用 BULK Sales/iPLEX 数据重建旧 Turnover Details 或新 Sales/Purchase 双 Sheet |
 | Eric | iPlex 双表核对 `/iplex/dual-table-compare` | 验证 | 指定 key 与比较列，生成 Lookup、VLOOKUP 差值和异常表 |
@@ -140,9 +143,9 @@ TOS 已从单页 Excel 工具发展为一个“桌面端业务处理与浏览器
 - `/it-invoice-pdf-reorder` → `/jason/pdf-reorder`。
 - `/jessica-infornexus`、`/browser-plugins` → `/eric-infornexus`。
 
-现状边界：七个自动化场景同时存在目录生成路由和显式路由，存在重复注册风险；当前也没有全局 404 路由。侧栏隐藏设置、执行记录和模板中心，改由右上角菜单进入。
+现状边界：部分自动化场景同时存在目录生成路由和兼容显式路由，存在重复注册风险；当前也没有全局 404 路由。侧栏隐藏设置、执行记录和模板中心，改由右上角菜单进入。
 
-关键源码：`tms-frontend/src/domain/moduleCatalog.ts:108-590`、`tms-frontend/src/app/router.ts:6-274`、`tms-frontend/src/layout/useAppShellModel.ts:152-218`。
+关键源码：`tms-frontend/src/domain/moduleCatalog.ts`、`tms-frontend/src/app/router.ts`、`tms-frontend/src/layout/useAppShellModel.ts`。
 
 ## 4. 立项书 21 项与当前实现映射
 
@@ -952,7 +955,7 @@ FastAPI 在 `tms-backend/main.py:109-132` 统一挂载路由；`/` 与 `/health`
 14. 用户继续上传时：回主页 → 重新进 Search → Remove 上一批 → 处理新工作簿。
 15. 成功/失败均保存截图。
 
-关键源码：`shipping-automation-demo/infornexus-auto-add-page.mjs`、`server.mjs:2362-2588,3368-3450,9973-10016`。
+关键源码：`tms-frontend/src/pages/infornexus-auto-add/`、`tms-electron-app/automation-apps/shipping-automation-demo/modules/infornexus-auto-add/`。
 
 ## 25. Invoice Auto Download（HTTP request-first）
 
@@ -1107,20 +1110,16 @@ FastAPI 在 `tms-backend/main.py:109-132` 统一挂载路由；`/` 与 `/health`
 
 关键源码：`modules/packing-list-auto-download/index.mjs`、`workbook.mjs:1-268`、`workflow.mjs:567-767,1583-2167,2795-5539`、`automation_storage_api.py:416-679`。
 
-## 29. Dispatch
+## 29. Packing List Dispatch 与样品自动化
 
-该入口在自动化卡片中显示可用、目录为验证，但真实业务流程只有：
+当前有两个容易混淆的入口：
 
-1. 打开 Infor Nexus 登录页。
-2. 自动登录。
-3. 直接导航 `/en/trade/Homepage.jsp?nav=Homenav`。
-4. 等 Applications 或主页文字。
-5. 停留短时间后关闭浏览器。
-6. 返回 `loginSuccess:true`、`homeOpened:true`、`automationImplemented:false` 和“后续业务流程待补充”。
+1. `/#/web-automation/scenarios/packing-list-dispatch-automation` 是 Packing List Dispatch 自动化入口，前端物理目录为 `src/pages/packing-list-dispatch-automation/`，执行器业务目录为 `automation-apps/dispatch-automation/modules/packing-list-dispatch-automation/`。当前仍处于验证阶段，后续 Dispatch 业务动作只在该独立目录内演进。
+2. `/#/web-automation/scenarios/dispatch-automation` 在当前侧边栏中显示为“样品自动化”，前端物理目录为 `src/pages/sample-automation/`，执行器业务目录为 `automation-apps/dispatch-automation/modules/sample-automation/`。它以 VENT Infor Nexus 自动化为独立物理副本基线，后续微调不得回写 VENT 原页面或 `shipping-automation-demo` 核心流程。
 
-没有 Dispatch 查询、选择、录入、提交或下载步骤，不能写成已完成的 Dispatch 自动化。
+旧 `shipping-automation-demo/modules/dispatch-automation/` 只作为历史兼容执行器模块参考，不作为当前新增前端入口命名来源。
 
-关键源码：`dispatch-automation/modules/dispatch-automation/index.mjs:25-136`、`workflow.mjs:5-171`。
+关键源码：`tms-frontend/src/domain/moduleCatalog.ts`、`tms-frontend/src/pages/packing-list-dispatch-automation/`、`tms-frontend/src/pages/sample-automation/`、`tms-electron-app/automation-apps/dispatch-automation/modules/packing-list-dispatch-automation/`、`tms-electron-app/automation-apps/dispatch-automation/modules/sample-automation/`。
 
 ## 30. adidas Materials Collector
 
@@ -1271,10 +1270,10 @@ Console registry 有 5 个 workflow，但配置只有 3 个；capture 模式虽�
 | 优先级 | 问题 | 建议 |
 |---|---|---|
 | P0 | Ticket 默认路径与业务 PPT 定义不同 | 业务确认 OData 快速路径是否允许；若不允许，前端默认传 detailFirst 并补完整 checkpoint |
-| P0 | Dispatch 卡片 online，但业务未实现 | 改为 soon/disabled，或补齐业务选择器、输入模板、保存/验证/产物 |
+| P0 | Dispatch 与样品自动化入口命名容易混淆 | 文档和 UI 说明区分 `packing-list-dispatch-automation` 与 `dispatch-automation`，新增业务只改对应独立目录 |
 | P1 | Shipping 与 Dispatch 都用 3003 | 注册表分配唯一端口，或由 Launcher 明确互斥并在 UI 显示 |
-| P1 | 32 项前端目录与约 27 项 DB seed 不一致 | 建立单一模块主数据源和自动一致性测试 |
-| P1 | 七个自动化路由重复注册、无 404 | 去重显式/目录路由并增加 NotFound |
+| P1 | 34 项前端目录与 DB seed 不一致风险 | 建立单一模块主数据源和自动一致性测试 |
+| P1 | 自动化目录路由与兼容显式路由重复注册、无 404 | 去重显式/目录路由并增加 NotFound |
 | P1 | 三套模板源并存 | 为每个模块声明 source-of-truth、版本、SHA 和回滚规则 |
 | P1 | Ticket LangGraph 未接、后端缺 batch create | 完成 create→attempt→checkpoint→resume→interrupt 全链 |
 | P2 | Queue 有适配器无消费者 | 要么接真实 worker，要么明确标为预留基础设施 |
@@ -1333,9 +1332,9 @@ mindmap
   root((TOS 全项目功能设计))
     平台架构
       Vue3 管理端
-        32 个目录模块
+        34 个目录模块
         22 个生产
-        10 个验证
+        12 个验证
         发布记录与处理历史
       FastAPI 后端
         Excel PDF OCR

@@ -1,5 +1,7 @@
 # Web Automation API Fast Path Implementation Plan
 
+> 历史参考：本文是 2026-05-28 的实现计划记录，不作为当前自动化模块入口或执行器目录来源。当前规则以 `docs/browser-automation-module-standards.md`、`tms-frontend/README.md` 和 `tms-electron-app/README.md` 为准。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Add a safe capture-and-analysis foundation for eventually bypassing slow UI automation with verified SAP BTP API calls.

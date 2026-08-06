@@ -1,5 +1,7 @@
 # LuenThai Agent / TOS 架构整理与高并发规划
 
+> 历史参考：本文是架构整理与高并发规划草案，不作为当前部署、发布或模块入口规则来源。当前部署与工程入口以 `docs/tos-ai-workflow.md`、`docs/server-deployment-runbook.md` 和 `docs/engineering-entrypoints.md` 为准。
+
 > 状态：规划稿
 > 范围：TOS 业务模块、Agent 工具接入、本地浏览器自动化、服务器队列、n8n/邮箱/企业微信等外部编排入口。
 

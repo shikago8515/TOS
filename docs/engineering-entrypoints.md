@@ -41,6 +41,7 @@
 - 前端 UI、文案或局部路由小改：运行 `cd tms-frontend && npm run lint`、`npm run typecheck` 和相关 `vitest`；需要确认构建产物时再运行 `npm run build`。
 - 后端单模块小改：运行对应 `python -m unittest tests.test_xxx -v`、class 或 method；涉及导入边界时再补 `python -m compileall .`。
 - 文档、规则、说明或低风险清理改动：先运行 `npm run check:changed:dry-run`，确认后运行 `npm run check:changed`；docs-only 改动应只规划 committed、staged 和 working tree 的 whitespace 检查。
+- 全量文档审计：先用当前源码、`package.json` scripts、`run-checks.mjs`、`run-changed-checks.mjs`、`.gitea/workflows/tos-check.yml`、`moduleCatalog.ts`、后端 API/modules 和 Electron `automation-apps/registry.json` 核对事实；当前有效文档直接修正，历史/恢复/parity/审计类文档只加状态提示和当前权威入口。
 - 公共工具、前后端契约、依赖、版本发布、CI/CD、服务器部署、Electron 打包、认证、下载、发布/打包配置等高风险区域：先运行 `check:changed`，优先执行 workflow、发布配置、服务器包、Electron 脚本或后端专项检查；无法安全缩小范围时再运行 `npm run check:quick`。
 - 合并或推送 Gitea `main` 前：确认当前 commit 已按 `check:changed` 建议完成一次本地检查；同一 commit 合并进本地 `main` 后不重复跑相同检查。只有远端新增提交与当前改动有交集、触及核心边界，或 `check:changed` 明确升级时，才补跑专项检查或 `npm run check:quick`。Gitea `main` push 后远端仍运行完整检查。
 - 正式大版本、Windows 打包发布、自动更新或安装器链路：运行 `npm run check` 或 `AGENTS.md` 要求的发布专项验证。

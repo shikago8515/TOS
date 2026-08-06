@@ -1,5 +1,7 @@
 # 网页自动化 API 快速通道设计
 
+> 历史参考：本文是 2026-05-28 的设计记录，不作为当前自动化模块入口或执行器目录来源。当前规则以 `docs/browser-automation-module-standards.md`、`tms-frontend/README.md` 和 `tms-electron-app/README.md` 为准。
+
 ## 背景
 
 当前网页自动化控制台位于 `tms-electron-app/automation-apps/playwright-console`，主要通过 Playwright 驱动 Edge 页面完成 SAP BTP Task Center 里的 PO 决策处理。现有实现偏调试和演示：开启 `slowMo`、页面高亮、状态浮层和多处固定等待，导致执行速度明显慢于人工操作。

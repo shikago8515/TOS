@@ -1,5 +1,7 @@
 # TOS 首页等价重建记录
 
+> 历史参考：本文记录首页 parity 重建过程，不作为当前模块入口或开发规则来源。当前入口以 `tms-frontend/src/domain/moduleCatalog.ts` 和 `tms-frontend/README.md` 为准。
+
 本记录用于约束 `tms-frontend/src/pages/home` 的第一条源码化页面，避免再次生成一套和原 UI 不一致的新界面。
 
 ## 已拆出的源码边界

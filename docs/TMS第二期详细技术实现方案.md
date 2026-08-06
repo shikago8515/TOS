@@ -1,5 +1,7 @@
 # TMS（TOS）第二期技术实现方案（精简版）
 
+> 历史参考：本文记录第二期方案草案，不作为当前源码结构、路由或发布流程来源。当前事实以 `AGENTS.md`、根 `README.md`、子项目 README 和 `docs/tos-ai-workflow.md` 为准。
+
 > 文档状态：技术方案评审稿  
 > 编制日期：2026-07-29  
 > 适用范围：第二期 16 项需求  
@@ -497,4 +499,3 @@ Playwright自动化小助手
 - BTP需要增加的字段、Task Type和Accept额外操作。
 - PO Delay审核人、Release/Unrelease规则和网页更新字段。
 - Cloudreve社区版当前许可、SSO/API能力是否满足企业内部使用。
-

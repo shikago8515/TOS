@@ -1,5 +1,7 @@
 # Eric 页面源码重建记录
 
+> 历史参考：本文记录 Eric 页面 parity 重建过程，不作为当前模块入口或开发规则来源。当前入口以 `tms-frontend/src/domain/moduleCatalog.ts` 和 `tms-frontend/README.md` 为准。
+
 ## 范围
 
 本轮把原先由 `tms-electron-app/recovered-frontend/eric-module.js` 运行时注入的 Eric 页面，拆成正式 Vue 源码：

@@ -1,5 +1,7 @@
 # TOS Jane 页面等价重建记录
 
+> 历史参考：本文记录 Jane 页面 parity 重建过程，不作为当前模块入口或开发规则来源。当前入口以 `tms-frontend/src/domain/moduleCatalog.ts` 和 `tms-frontend/README.md` 为准。
+
 本记录用于约束 `tms-frontend/src/pages/jane` 的源码化实现。该页面已接管正式 Electron 打包入口。
 
 ## 原页面行为基线

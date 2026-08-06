@@ -19,6 +19,8 @@ TOS 是一个 Windows x64 桌面工具，当前源码工作区由三部分组成
 
 ## 文档地图
 
+当前有效说明以源码和脚本为准维护；历史/恢复/审计类文档保留当时记录，只作为参考入口，不作为当前开发规则来源。
+
 - `AGENTS.md`：AI 代码助手必须遵守的项目级执行规则、工程边界、安全要求和验证分层。
 - `tms-frontend/README.md`：前端源码工作区、命令、源码约定、页面清单和本地开发入口。
 - `docs/frontend-engineering-standards.md`：前端重建的 Vue/TypeScript 可执行规范、共享组件复用、API 边界和变更接收检查项。
@@ -31,7 +33,8 @@ TOS 是一个 Windows x64 桌面工具，当前源码工作区由三部分组成
 - `docs/server-deployment-runbook.md`：服务器 `~/TOS` 目录式 Docker Compose 更新、备份、验证和回滚流程。
 - `docs/server-deployment-runbook.md` 同时记录桌面安装包在服务器 MinIO Docker volume 中的物理位置、对象 key、旧安装包删除规则和公开下载代理地址。
 - `docs/excel-result-history.md`：Excel 处理结果历史归档、服务器下载、环境变量和验证说明。
-- `docs/frontend-tms-finance-parity.md`：TMS 财务页 parity 与复用边界说明。
+- `docs/browser-automation-module-standards.md`：浏览器自动化按业务模块拆分、执行器边界和前后端入口映射规则。
+- `docs/frontend-*-parity.md`、`docs/frontend-rebuild-roadmap.md`、`docs/source-recovery-and-engineering-plan.md`、`docs/project-redundancy-audit-2026-06-12.md`：历史恢复、parity 或审计记录；只作基线参考，当前入口以源码和活跃 README 为准。
 - `tms-backend/README.md`：后端运行、模块、API 兼容、代码规范和测试说明。
 - `tms-electron-app/README.md`：Electron 运行、打包、独立运行边界和发布敏感配置说明。
 
@@ -58,6 +61,7 @@ npm run check:changed:dry-run
 npm run check:changed
 npm run check
 npm run server:package:dry-run
+npm run server:package
 ```
 
 `npm run check:quick` 运行工程脚本测试、前端 lint/typecheck/test、后端 unittest 和 Electron script tests；`npm run check` 运行工程脚本测试、完整前端、完整后端和 Electron 脚本检查。
@@ -73,6 +77,8 @@ npm run server:package
 正式服务器发布前必须先推送并合并到 Gitea `main`。服务器 `~/TOS` 目录不是 Git 仓库，不在 `~/TOS` 执行 `git pull`；只有 `~/TOS-source` 是跟踪 Gitea `main` 的源码目录。手动排障时才进入 `~/TOS-source` 执行 `git pull --ff-only origin main` 和 `bash scripts/server/deploy-gitea-main.sh`。
 
 Gitea 检查环境使用同一套根目录入口：先在 runner 的仓库工作区创建 `.venv`，通过该虚拟环境运行 `npm run ci:install` 安装依赖，再复用同一 `.venv` 运行 `npm run check`。CI 系统包需包含 `nodejs`、`npm`、Python venv 支持，以及 Electron 自动化脚本测试使用的 `zip`、`unzip`、`lsof`。Alpine CI 会跳过 `rapidocr` 和 `onnxruntime` 这组可选 OCR engine runtime，正式后端依赖文件仍保留完整依赖。该远端检查不触发 `npm run pack`、`npm run build:win` 或发布清单写入命令。
+
+版本和发布记录入口只在对应场景使用：`npm run release:dry-run` 用于预演 `semantic-release`，`npm run release` 由 Gitea `main` 发布环境运行，`npm run release:updates:*` 只维护服务器版本记录与本地 fallback。纯文档或规则维护不手改 `releaseNotes.json`、`releaseManifest.json` 或 `app-version.json`。
 
 常用前端开发入口：
 
@@ -118,6 +124,7 @@ npm run build:win
 - 搜索默认排除 `node_modules`、`dist`、`build`、恢复基线、归档目录和运行数据目录。
 - 前端新增或调整页面时同步 `src/domain/moduleCatalog.ts`、`src/app/routeCatalog.ts`、`src/app/router.ts`。
 - 当前模块入口以 `tms-frontend/src/domain/moduleCatalog.ts` 为准；旧 `/browser-plugins`、`/jessica-infornexus` 仅作为兼容重定向保留，不作为新功能入口。
+- `/web-automation/scenarios/infornexus-auto-add` 和 `/web-automation/scenarios/shipping-automation-2` 仅按兼容通用场景维护；当前侧边栏 canonical 入口分别是 `/#/eric-infornexus` 和 `/#/jane-infornexus`。
 - 后端保持 `api/{module}_api.py` + `modules/{module}_module.py` 边界，上传和下载文件名必须做 basename、扩展名和目录边界校验。
 - Excel 处理历史结果下载由服务器归档接口持久化，规则见 `docs/excel-result-history.md`；不要把服务器 MinIO/MySQL 凭据或归档 token 写入仓库。
 - 未经明确要求，不执行 `git add`、`commit`、`push`、`pull`、`merge`、`rebase`、`reset` 或发布操作。
