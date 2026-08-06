@@ -4,12 +4,11 @@ import base64
 import asyncio
 import json
 import unittest
-from collections.abc import Iterable, Iterator
 from datetime import datetime, timezone
-from typing import Any
 from unittest.mock import MagicMock, patch
 
-from api.automation_storage_api import create_shipping_batch
+from fastapi.testclient import TestClient
+
 from api.inspection_report_storage_api import (
     _normalize_manual_po_numbers,
     _normalize_report_date,
@@ -36,36 +35,6 @@ from modules.inspection_report_storage_module import (
 
 def _run_async(awaitable):
     return asyncio.run(awaitable)
-
-
-def _join_route_path(prefix: str, path: str) -> str:
-    if not path:
-        return prefix
-    if not prefix:
-        return path
-    normalized_prefix = prefix.rstrip("/")
-    if path == normalized_prefix or path.startswith(f"{normalized_prefix}/"):
-        return path
-    return f"{normalized_prefix}/{path.lstrip('/')}"
-
-
-def _iter_endpoint_routes(route_items: Iterable[Any], prefix: str = "") -> Iterator[tuple[str, frozenset[str], Any]]:
-    for route_item in route_items:
-        route_path = (
-            getattr(route_item, "path", None)
-            or getattr(route_item, "path_format", None)
-            or getattr(route_item, "prefix", "")
-            or ""
-        )
-        current_path = _join_route_path(prefix, route_path)
-        endpoint = getattr(route_item, "endpoint", None)
-        if endpoint is not None:
-            methods = frozenset(getattr(route_item, "methods", ()) or ())
-            yield current_path, methods, endpoint
-
-        child_routes = getattr(route_item, "routes", None)
-        if child_routes:
-            yield from _iter_endpoint_routes(child_routes, current_path)
 
 
 class InspectionReportStorageContractTest(unittest.TestCase):
@@ -100,29 +69,40 @@ class InspectionReportStorageContractTest(unittest.TestCase):
     def test_application_routes_inspection_batch_create_to_specific_endpoint(self) -> None:
         from main import app
 
-        application_routes = list(_iter_endpoint_routes(app.router.routes))
-        specific_route_indexes = [
-            index
-            for index, (path, methods, endpoint) in enumerate(application_routes)
-            if (
-                path == "/api/automation/inspection-report-auto-download/batches"
-                and "POST" in methods
-                and endpoint is create_batch
-            )
-        ]
-        generic_route_indexes = [
-            index
-            for index, (path, methods, endpoint) in enumerate(application_routes)
-            if (
-                path == "/api/automation/{shipping_automation_id}/batches"
-                and "POST" in methods
-                and endpoint is create_shipping_batch
-            )
-        ]
+        def fake_create_automation_batch(batch):
+            return {
+                **batch,
+                "source_file_json": json.dumps(batch["source_file"], ensure_ascii=False),
+                "checkpoint_json": json.dumps(batch["checkpoint"], ensure_ascii=False),
+            }
 
-        self.assertGreaterEqual(len(specific_route_indexes), 1)
-        self.assertGreaterEqual(len(generic_route_indexes), 1)
-        self.assertLess(specific_route_indexes[0], generic_route_indexes[0])
+        with (
+            patch("api.inspection_report_storage_api.get_minio_bucket", return_value="tos-inspection-report-auto-download"),
+            patch(
+                "api.inspection_report_storage_api.put_object_bytes",
+                return_value={"file_size": 128, "sha256": "a" * 64},
+            ),
+            patch(
+                "api.inspection_report_storage_api.create_automation_batch",
+                side_effect=fake_create_automation_batch,
+            ),
+        ):
+            response = TestClient(app).post(
+                "/api/automation/inspection-report-auto-download/batches",
+                data={
+                    "run_id": "",
+                    "batch_name": "route dispatch",
+                    "po_numbers": "[]",
+                    "source_mode": "report-date",
+                    "report_date_from": "2026-06-01",
+                    "report_date_to": "2026-08-04",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["batch"]["sourceMode"], "report-date")
 
     def test_report_date_batch_does_not_require_source_file(self) -> None:
         captured_batch = {}
