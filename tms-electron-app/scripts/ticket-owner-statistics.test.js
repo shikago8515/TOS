@@ -2273,7 +2273,7 @@ test('Review Main Ticket Resolution reads all 92 PO and Working Number pairs fro
   )
 })
 
-test('ticket details use the exact Task Center row action instead of a deep-link detail page', async () => {
+test('ticket details use the real Task Center Navigation detail column instead of a deep-link page', async () => {
   const { resolveTicketOwnerDetailEntryStrategy } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
   )
@@ -2288,7 +2288,7 @@ test('ticket details use the exact Task Center row action instead of a deep-link
     {
       reviewMainReadOnly: true,
       openViaUiLink: false,
-      source: 'task-center-case-row-action-menu',
+      source: 'task-center-navigation-detail-column',
     }
   )
   assert.deepEqual(
@@ -2299,7 +2299,7 @@ test('ticket details use the exact Task Center row action instead of a deep-link
     {
       reviewMainReadOnly: true,
       openViaUiLink: false,
-      source: 'task-center-case-row-action-menu',
+      source: 'task-center-navigation-detail-column',
     }
   )
   assert.deepEqual(
@@ -2312,7 +2312,7 @@ test('ticket details use the exact Task Center row action instead of a deep-link
     {
       reviewMainReadOnly: false,
       openViaUiLink: false,
-      source: 'task-center-case-row-action-menu',
+      source: 'task-center-navigation-detail-column',
     }
   )
   assert.deepEqual(
@@ -2325,7 +2325,7 @@ test('ticket details use the exact Task Center row action instead of a deep-link
     {
       reviewMainReadOnly: false,
       openViaUiLink: false,
-      source: 'task-center-case-row-action-menu',
+      source: 'task-center-navigation-detail-column',
     }
   )
 })
@@ -2355,6 +2355,8 @@ test('ticket detail collection restores the Task Center list after success and r
   const recoverEnd = source.indexOf('\nasync function scrollTaskCenterRows(', restoreStart)
   assert.ok(restoreStart >= 0 && recoverEnd > restoreStart)
   const recoverySource = source.slice(restoreStart, recoverEnd)
+  assert.match(recoverySource, /closeTaskCenterDetailColumn\(page, timeoutMs\)/)
+  assert.match(recoverySource, /application-taskcenter-display-component---detail--closeButton/)
   assert.match(recoverySource, /isTaskCenterSurfaceReady\(page\)/)
   assert.match(recoverySource, /ensureTaskCenterListSurface\(page, taskCenterUrl, timeoutMs\)/)
   assert.match(recoverySource, /page\.goto\(targetUrl/)
@@ -2375,12 +2377,30 @@ test('ticket detail queue locates filtered tasks by scrolling the existing Task 
 
   assert.match(locatorSource, /moveTaskCenterRowsViewport\(page, "reset"\)/)
   assert.match(locatorSource, /moveTaskCenterRowsViewport\(page, "advance"\)/)
+  assert.match(locatorSource, /worklist--page-contentWrapper/)
+  assert.match(locatorSource, /sapFDynamicPageContentWrapper\.sapUiScrollDelegate/)
   assert.match(locatorSource, /element\.scrollTop = next/)
   assert.match(locatorSource, /dispatchEvent\(new Event\("scroll"/)
   assert.match(locatorSource, /exactCasePattern\.test\(text\)/)
   assert.match(locatorSource, /!taskType \|\| text\.includes\(taskType\)/)
   assert.doesNotMatch(locatorSource, /searchField/)
   assert.doesNotMatch(locatorSource, /\.fill\(/)
+})
+
+test('ticket detail entry follows the practiced Task Center Navigation, Claim, Open in App flow', () => {
+  const source = fs.readFileSync(path.join(ticketOwnerRoot, 'task-center-page.mjs'), 'utf8')
+  const start = source.indexOf('async function openTicketOwnerTaskViaNavigationDetailColumn(')
+  const end = source.indexOf('\nasync function activateReviewMainPoDetailsTab(', start)
+  assert.ok(start >= 0 && end > start)
+  const entrySource = source.slice(start, end)
+
+  assert.match(entrySource, /button\[aria-label='Navigation'\]/)
+  assert.match(entrySource, /detailsObjectPageDynamicHeaderTitle-_actionsToolbar/)
+  assert.match(entrySource, /button:has-text\(\\"Claim\\"\)/)
+  assert.match(entrySource, /application-taskcenter-display-component---detail--openTaskButton/)
+  assert.match(entrySource, /waitForOpenInAppTarget/)
+  assert.match(entrySource, /task-center-navigation-detail-column/)
+  assert.doesNotMatch(entrySource, /searchField/)
 })
 
 test('Task Type field policy blocks hidden OData values and limits workbook enrichment to A B C', async () => {

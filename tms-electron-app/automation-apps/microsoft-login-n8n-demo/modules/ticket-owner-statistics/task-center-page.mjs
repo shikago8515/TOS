@@ -1680,13 +1680,13 @@ export function resolveTicketOwnerDetailEntryStrategy(task) {
     return {
       reviewMainReadOnly: true,
       openViaUiLink: false,
-      source: "task-center-case-row-action-menu",
+      source: "task-center-navigation-detail-column",
     };
   }
   return {
     reviewMainReadOnly: false,
     openViaUiLink: false,
-    source: "task-center-case-row-action-menu",
+    source: "task-center-navigation-detail-column",
   };
 }
 
@@ -2157,6 +2157,16 @@ async function openTicketOwnerTaskInAppFromTaskCenter(page, task, timeoutMs) {
     );
   }
 
+  const detailColumnResult = await openTicketOwnerTaskViaNavigationDetailColumn(
+    page,
+    task,
+    rowMatch,
+    timeoutMs
+  );
+  if (detailColumnResult) {
+    return detailColumnResult;
+  }
+
   const actionMenuButtonSelectors = [
     "button[id*='responseOptionsButtonMenu'][id$='-arrowButton']",
     "[id*='responseOptionsButtonMenu'] button[aria-label='Open Menu']",
@@ -2269,6 +2279,127 @@ async function openTicketOwnerTaskInAppFromTaskCenter(page, task, timeoutMs) {
       title: await safeTitle(opened.appPage),
       frameUrl: typeof detailFrame?.url === "function" ? detailFrame.url() : "",
       source: "task-center-case-row-action-menu",
+      readOnly: reviewMainReadOnly,
+    },
+    claim,
+  };
+}
+
+async function openTicketOwnerTaskViaNavigationDetailColumn(page, task, rowMatch, timeoutMs) {
+  const navigationSelectors = [
+    "button[aria-label='Navigation']",
+    "button[id$='-imgNav']",
+    ".sapMLIBImgNav",
+  ];
+  let navigationButton = null;
+  for (const selector of navigationSelectors) {
+    const candidate = rowMatch.row.locator(selector).first();
+    if (await candidate.isVisible().catch(() => false)) {
+      navigationButton = candidate;
+      break;
+    }
+  }
+  if (!navigationButton) {
+    return null;
+  }
+
+  const reviewMainReadOnly = isReviewMainTicketResolutionTask(task);
+  const context = page.context();
+  await rowMatch.row.scrollIntoViewIfNeeded().catch(() => {});
+  await navigationButton.click({ timeout: 6000 });
+  await waitForTaskInboxDetailReady(page, Math.min(timeoutMs, 30000));
+
+  const detailActionToolbarSelectors = [
+    "#application-taskcenter-display-component---detail--detailsObjectPageDynamicHeaderTitle-_actionsToolbar",
+    "[id$='---detail--detailsObjectPageDynamicHeaderTitle-_actionsToolbar']",
+    "[id*='---detail--detailsObjectPageDynamicHeaderTitle-_actionsToolbar']",
+  ];
+  let claim = {
+    clicked: false,
+    reason: "Task Center detail column was already reserved or read-only.",
+  };
+  const claimDeadline = Date.now() + Math.min(timeoutMs, 7000);
+  while (Date.now() < claimDeadline && !claim.clicked) {
+    let detailStateReady = false;
+    for (const target of listTargets(page)) {
+      let detailActionToolbar = null;
+      for (const selector of detailActionToolbarSelectors) {
+        const candidate = target.locator(selector).first();
+        if (await candidate.isVisible().catch(() => false)) {
+          detailActionToolbar = candidate;
+          break;
+        }
+      }
+      if (!detailActionToolbar) continue;
+      const claimButton = detailActionToolbar.locator("button:has-text(\"Claim\")").first();
+      if (await claimButton.isVisible().catch(() => false)) {
+        await claimButton.click({ timeout: 6000 });
+        claim = { clicked: true, scope: "task-center-detail-column" };
+        await waitFor(async () => {
+          const openButton = await firstVisibleTarget(page, [
+            "#application-taskcenter-display-component---detail--openTaskButton",
+            "[id$='---detail--openTaskButton']",
+          ]);
+          return Boolean(openButton);
+        }, Math.min(timeoutMs, 15000), 250);
+        break;
+      }
+      const releaseButton = detailActionToolbar.locator("button:has-text(\"Release\")").first();
+      detailStateReady = await releaseButton.isVisible().catch(() => false);
+    }
+    if (claim.clicked || detailStateReady) break;
+    await pageWait(page, 250);
+  }
+
+  let detailFrame = null;
+  await waitFor(async () => {
+    detailFrame = await findTicketBusinessFrame(page);
+    return Boolean(detailFrame);
+  }, reviewMainReadOnly ? 7000 : 2500, 250).catch(() => {});
+
+  let opened = {
+    appPage: page,
+    detailFrame,
+    openedIn: "task-center-detail-column",
+  };
+  if (!detailFrame) {
+    const openTarget = await firstVisibleTarget(page, [
+      "#application-taskcenter-display-component---detail--openTaskButton",
+      "[id$='---detail--openTaskButton']",
+      "[id*='---detail--openTaskButton']",
+    ]);
+    if (!openTarget) {
+      throw new Error("Task Center 中间详情列没有显示真实的 Open in App 按钮。");
+    }
+    const beforeUrl = page.url();
+    const beforePages = context.pages().filter((candidate) => !candidate.isClosed());
+    await openTarget.locator.click({ timeout: 6000 });
+    opened = await waitForOpenInAppTarget(
+      page,
+      beforePages,
+      beforeUrl,
+      Math.min(timeoutMs, 90000)
+    );
+    detailFrame = opened.detailFrame
+      || await waitForBusinessDetailReady(opened.appPage, Math.min(timeoutMs, 90000));
+  }
+
+  const activatedDetailFrame = reviewMainReadOnly
+    ? await activateReviewMainPoDetailsTab(opened.appPage, Math.min(timeoutMs, 60000))
+    : null;
+  detailFrame = activatedDetailFrame || detailFrame;
+
+  return {
+    ...opened,
+    openedIn: opened.appPage === page ? "task-center-detail-column" : opened.openedIn,
+    taskCenterDetailColumn: true,
+    detailFrame,
+    summary: {
+      openedIn: opened.appPage === page ? "task-center-detail-column" : opened.openedIn,
+      finalUrl: opened.appPage.url(),
+      title: await safeTitle(opened.appPage),
+      frameUrl: typeof detailFrame?.url === "function" ? detailFrame.url() : "",
+      source: "task-center-navigation-detail-column",
       readOnly: reviewMainReadOnly,
     },
     claim,
@@ -2457,6 +2588,9 @@ async function moveTaskCenterRowsViewport(page, mode = "advance") {
       }
       const candidates = unique([
         ...document.querySelectorAll([
+          "[id$='---worklist--page-contentWrapper']",
+          "[id*='worklist--page-contentWrapper']",
+          ".sapFDynamicPageContentWrapper.sapUiScrollDelegate",
           "[id*='inboxTable-scrollCont']",
           "[id*='inboxTable'] .sapMList",
           "[id*='inboxTable'] .sapMListUl",
@@ -2648,7 +2782,7 @@ async function openSelectedTaskInApp(page, timeoutMs, options = {}) {
 async function waitForOpenInAppTarget(page, beforePages, beforeUrl, timeoutMs) {
   const context = page.context();
   const startedAt = Date.now();
-  const waitMs = Math.min(normalizeBrowserPageTimeoutMs(timeoutMs), 25000);
+  const waitMs = Math.min(normalizeBrowserPageTimeoutMs(timeoutMs), 60000);
   while (Date.now() - startedAt < waitMs) {
     const livePages = context.pages().filter((candidate) => !candidate.isClosed());
     for (const candidate of livePages) {
@@ -2691,11 +2825,11 @@ async function waitForOpenInAppTarget(page, beforePages, beforeUrl, timeoutMs) {
 async function waitForTaskInboxDetailReady(page, timeoutMs) {
   const waitMs = normalizeBrowserPageTimeoutMs(timeoutMs);
   const ready = await waitFor(async () => await anyVisible(page, [
+    "#application-taskcenter-display-component---detail--closeButton",
+    "[id$='---detail--closeButton']",
     "#application-taskcenter-display-component---detail--openTaskButton",
-    "button:has-text(\"Open in App\")",
-    "[role='button']:has-text(\"Open in App\")",
-    "button:has-text(\"Claim\")",
-    "button:has-text(\"Release\")",
+    "[id$='---detail--openTaskButton']",
+    "[id*='---detail--detailsObjectPageDynamicHeaderTitle-_actionsToolbar']",
   ]), waitMs, 350).then(() => true).catch((error) => {
     if (isTicketOwnerBrowserInterruption(error, page)) {
       throw error;
@@ -3859,6 +3993,18 @@ function appendUniqueText(textParts, text) {
 }
 
 async function restoreTaskCenter(page, openInApp, taskCenterUrl, timeoutMs) {
+  if (openInApp?.taskCenterDetailColumn) {
+    if (openInApp.appPage && openInApp.appPage !== page) {
+      await openInApp.appPage.close().catch(() => {});
+    }
+    await page.bringToFront().catch(() => {});
+    if (await closeTaskCenterDetailColumn(page, timeoutMs)) {
+      return;
+    }
+    await ensureTaskCenterListSurface(page, taskCenterUrl, timeoutMs);
+    return;
+  }
+
   if (openInApp?.openedIn === "popup") {
     if (openInApp.appPage && openInApp.appPage !== page) {
       await openInApp.appPage.close().catch(() => {});
@@ -3874,6 +4020,25 @@ async function restoreTaskCenter(page, openInApp, taskCenterUrl, timeoutMs) {
   }
 
   await ensureTaskCenterListSurface(page, taskCenterUrl, timeoutMs);
+}
+
+async function closeTaskCenterDetailColumn(page, timeoutMs) {
+  const closeSelectors = [
+    "#application-taskcenter-display-component---detail--closeButton",
+    "[id$='---detail--closeButton']",
+    "button[aria-label='Close column']",
+    "button[title='Close column']",
+  ];
+  const closeTarget = await firstVisibleTarget(page, closeSelectors);
+  if (!closeTarget) {
+    return false;
+  }
+  await closeTarget.locator.click({ timeout: 6000 });
+  const closed = await waitFor(async () => {
+    if (isTaskCenterDetailUrl(page.url())) return false;
+    return await isTaskCenterSurfaceReady(page);
+  }, Math.min(timeoutMs, 20000), 250).then(() => true).catch(() => false);
+  return closed;
 }
 
 async function ensureTaskCenterListSurface(page, taskCenterUrl, timeoutMs) {
@@ -3942,6 +4107,9 @@ async function recoverTaskCenter(page, taskCenterUrl, timeoutMs) {
     }
   }
 
+  if (await closeTaskCenterDetailColumn(page, Math.min(timeoutMs, 20000)).catch(() => false)) {
+    return;
+  }
   await ensureTaskCenterListSurface(page, taskCenterUrl, timeoutMs).catch(() => {});
 }
 
@@ -3950,7 +4118,7 @@ async function scrollTaskCenterRows(page) {
   for (const target of listTargets(page)) {
     const changed = await target.evaluate(() => {
       const candidates = [
-        ...document.querySelectorAll("[id*='inboxTable'] .sapMList, [id*='inboxTable'] .sapMListUl, [id*='inboxTable-scrollCont'], [id*='inboxTable'] .sapMListTbl, .sapMPageEnableScrolling, .sapUiTableCCnt, .sapUiTableVSb"),
+        ...document.querySelectorAll("[id$='---worklist--page-contentWrapper'], [id*='worklist--page-contentWrapper'], .sapFDynamicPageContentWrapper.sapUiScrollDelegate, [id*='inboxTable'] .sapMList, [id*='inboxTable'] .sapMListUl, [id*='inboxTable-scrollCont'], [id*='inboxTable'] .sapMListTbl, .sapMPageEnableScrolling, .sapUiTableCCnt, .sapUiTableVSb"),
         document.scrollingElement,
       ].filter(Boolean);
 
@@ -4063,6 +4231,9 @@ async function isPotentialOpenInAppSurface(page) {
 
 async function isTaskCenterSurfaceReady(page) {
   if (!page.url().includes("taskcenter-display")) {
+    return false;
+  }
+  if (isTaskCenterDetailUrl(page.url())) {
     return false;
   }
 
