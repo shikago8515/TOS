@@ -2416,35 +2416,150 @@ async function findReviewMainPoDetailsTarget(page) {
   return null;
 }
 
-async function findTicketOwnerTaskCenterRow(page, task, timeoutMs) {
+async function findVisibleTicketOwnerTaskCenterRow(page, task) {
   const caseNumber = normalizeComparable(task?.caseNumber);
   const taskType = normalizeComparable(task?.taskType);
-  let match = null;
-  await waitFor(async () => {
-    for (const target of listTargets(page)) {
-      const rows = target.locator(TASK_ROW_SELECTOR);
-      const count = await rows.count().catch(() => 0);
-      for (let index = 0; index < count; index += 1) {
-        const row = rows.nth(index);
-        if (!await row.isVisible().catch(() => false)) continue;
-        const text = normalizeComparable(await row.innerText().catch(() => ""));
-        if (
-          text.includes(caseNumber)
-          && (!taskType || text.includes(taskType))
-        ) {
-          match = {
-            target,
-            row,
-            rowId: await row.getAttribute("id").catch(() => ""),
-            text,
-          };
-          return true;
-        }
+  if (!caseNumber) return null;
+  const escapedCaseNumber = caseNumber.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const exactCasePattern = new RegExp(`(^|[^a-z0-9])${escapedCaseNumber}($|[^a-z0-9])`, "i");
+
+  for (const target of listTargets(page)) {
+    const rows = target.locator(TASK_ROW_SELECTOR);
+    const count = await rows.count().catch(() => 0);
+    for (let index = 0; index < count; index += 1) {
+      const row = rows.nth(index);
+      if (!await row.isVisible().catch(() => false)) continue;
+      const text = normalizeComparable(await row.innerText().catch(() => ""));
+      if (
+        exactCasePattern.test(text)
+        && (!taskType || text.includes(taskType))
+      ) {
+        return {
+          target,
+          row,
+          rowId: await row.getAttribute("id").catch(() => ""),
+          text,
+        };
       }
     }
-    return false;
-  }, Math.max(5000, timeoutMs), 250).catch(() => {});
-  return match;
+  }
+  return null;
+}
+
+async function moveTaskCenterRowsViewport(page, mode = "advance") {
+  for (const target of listTargets(page)) {
+    const state = await target.evaluate(({ rowSelector, scrollMode }) => {
+      const unique = (values) => [...new Set(values.filter(Boolean))];
+      const firstTaskRow = document.querySelector(rowSelector);
+      const rowAncestors = [];
+      for (let element = firstTaskRow?.parentElement; element; element = element.parentElement) {
+        rowAncestors.push(element);
+      }
+      const candidates = unique([
+        ...document.querySelectorAll([
+          "[id*='inboxTable-scrollCont']",
+          "[id*='inboxTable'] .sapMList",
+          "[id*='inboxTable'] .sapMListUl",
+          "[id*='inboxTable'] .sapMListTbl",
+          ".sapMPageEnableScrolling",
+          ".sapUiTableCCnt",
+          ".sapUiTableVSb",
+        ].join(", ")),
+        ...rowAncestors,
+        document.scrollingElement,
+      ]).map((element) => {
+        const maxScroll = Math.max(
+          0,
+          Number(element?.scrollHeight || 0) - Number(element?.clientHeight || 0)
+        );
+        const marker = `${element?.id || ""} ${element?.className || ""}`;
+        return {
+          element,
+          maxScroll,
+          score:
+            (firstTaskRow && element?.contains?.(firstTaskRow) ? 1000 : 0)
+            + (/inboxTable/i.test(marker) ? 500 : 0)
+            + Math.min(100, maxScroll / 1000),
+        };
+      }).filter((item) => item.maxScroll > 1)
+        .sort((left, right) => right.score - left.score);
+
+      const selected = candidates[0];
+      if (!selected) {
+        return {
+          changed: false,
+          atEnd: true,
+          before: 0,
+          after: 0,
+          maxScroll: 0,
+          marker: "",
+        };
+      }
+
+      const element = selected.element;
+      const before = Number(element.scrollTop || 0);
+      const next = scrollMode === "reset"
+        ? 0
+        : Math.min(
+          selected.maxScroll,
+          before + Math.max(240, Math.floor(Number(element.clientHeight || 0) * 0.8))
+        );
+      element.scrollTop = next;
+      element.dispatchEvent(new Event("scroll", { bubbles: true }));
+      const after = Number(element.scrollTop || 0);
+      return {
+        changed: Math.abs(after - before) > 1,
+        atEnd: after >= selected.maxScroll - 1,
+        before,
+        after,
+        maxScroll: selected.maxScroll,
+        marker: `${element.id || ""} ${element.className || ""}`.trim(),
+      };
+    }, { rowSelector: TASK_ROW_SELECTOR, scrollMode: mode }).catch(() => null);
+    if (state && (state.maxScroll > 0 || state.changed)) {
+      return state;
+    }
+  }
+  return {
+    changed: false,
+    atEnd: true,
+    before: 0,
+    after: 0,
+    maxScroll: 0,
+    marker: "",
+  };
+}
+
+async function findTicketOwnerTaskCenterRow(page, task, timeoutMs) {
+  const effectiveTimeoutMs = Math.max(5000, Number(timeoutMs) || 0);
+  const startedAt = Date.now();
+  let match = await findVisibleTicketOwnerTaskCenterRow(page, task);
+  if (match) return match;
+
+  // The local desktop helper discovers Task Center rows by reading the current
+  // viewport and scrolling the inbox when no unprocessed row is visible. The
+  // server detail queue starts from a pre-filtered task snapshot, so rewind the
+  // same virtual list and scan it one viewport at a time for the exact Case and
+  // Task Type. Do not use the Task Center search box here.
+  await moveTaskCenterRowsViewport(page, "reset");
+  await pageWait(page, 500);
+
+  let stagnantRounds = 0;
+  while (Date.now() - startedAt < effectiveTimeoutMs && stagnantRounds < 2) {
+    match = await findVisibleTicketOwnerTaskCenterRow(page, task);
+    if (match) return match;
+
+    const scrollState = await moveTaskCenterRowsViewport(page, "advance");
+    if (scrollState.changed) {
+      stagnantRounds = 0;
+      await pageWait(page, 700);
+      continue;
+    }
+    stagnantRounds += 1;
+    await pageWait(page, 350);
+  }
+
+  return await findVisibleTicketOwnerTaskCenterRow(page, task);
 }
 
 async function claimTaskIfAvailable(page) {

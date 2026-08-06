@@ -2352,6 +2352,23 @@ test('ticket detail collection restores the Task Center list after success and r
   )
 })
 
+test('ticket detail queue locates filtered tasks by scrolling the existing Task Center list without search input', () => {
+  const source = fs.readFileSync(path.join(ticketOwnerRoot, 'task-center-page.mjs'), 'utf8')
+  const start = source.indexOf('async function findVisibleTicketOwnerTaskCenterRow(')
+  const end = source.indexOf('\nasync function claimTaskIfAvailable(', start)
+  assert.ok(start >= 0 && end > start)
+  const locatorSource = source.slice(start, end)
+
+  assert.match(locatorSource, /moveTaskCenterRowsViewport\(page, "reset"\)/)
+  assert.match(locatorSource, /moveTaskCenterRowsViewport\(page, "advance"\)/)
+  assert.match(locatorSource, /element\.scrollTop = next/)
+  assert.match(locatorSource, /dispatchEvent\(new Event\("scroll"/)
+  assert.match(locatorSource, /exactCasePattern\.test\(text\)/)
+  assert.match(locatorSource, /!taskType \|\| text\.includes\(taskType\)/)
+  assert.doesNotMatch(locatorSource, /searchField/)
+  assert.doesNotMatch(locatorSource, /\.fill\(/)
+})
+
 test('Task Type field policy blocks hidden OData values and limits workbook enrichment to A B C', async () => {
   const {
     applyTicketOwnerExcelLookups,
