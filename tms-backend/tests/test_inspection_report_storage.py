@@ -78,7 +78,9 @@ class InspectionReportStorageContractTest(unittest.TestCase):
         for route_item in app.router.routes:
             match, _ = route_item.matches(scope)
             if match == Match.FULL:
-                matching_endpoints.append(route_item.endpoint)
+                endpoint = getattr(route_item, "endpoint", None)
+                if endpoint is not None:
+                    matching_endpoints.append(endpoint)
 
         self.assertGreaterEqual(len(matching_endpoints), 1)
         self.assertIs(matching_endpoints[0], create_batch)
