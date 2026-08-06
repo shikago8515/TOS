@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.112](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.111...v1.0.0-beta.3.112) (2026-08-06)
+
+### Bug Fixes
+
+* **n8n:** 重试 Ticket 业务字段请求 ([b300d7d](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b300d7de099938d8e432ed6e94eedb8f61ed4617))
+
 ## [1.0.0-beta.3.111](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.110...v1.0.0-beta.3.111) (2026-08-06)
 
 ### Bug Fixes
