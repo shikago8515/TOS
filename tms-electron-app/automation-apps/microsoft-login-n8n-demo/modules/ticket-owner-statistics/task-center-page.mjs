@@ -2555,6 +2555,9 @@ async function findVisibleTicketOwnerTaskCenterRow(page, task) {
   if (!caseNumber) return null;
   const escapedCaseNumber = caseNumber.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const exactCasePattern = new RegExp(`(^|[^a-z0-9])${escapedCaseNumber}($|[^a-z0-9])`, "i");
+  const exactTaskTypePattern = taskType
+    ? new RegExp(taskType.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")
+    : null;
 
   for (const target of listTargets(page)) {
     const rows = target.locator(TASK_ROW_SELECTOR);
@@ -2567,9 +2570,18 @@ async function findVisibleTicketOwnerTaskCenterRow(page, task) {
         exactCasePattern.test(text)
         && (!taskType || text.includes(taskType))
       ) {
+        // SAP UI5 recycles virtual-list row nodes and their clone IDs while
+        // scrolling. Returning rows.nth(index) can therefore click another
+        // Case after a re-render. Keep a query-based Locator so Playwright
+        // resolves the exact Case + Task Type again at click time.
+        let stableRows = rows.filter({ hasText: exactCasePattern });
+        if (exactTaskTypePattern) {
+          stableRows = stableRows.filter({ hasText: exactTaskTypePattern });
+        }
+        const stableRow = stableRows.first();
         return {
           target,
-          row,
+          row: stableRow,
           rowId: await row.getAttribute("id").catch(() => ""),
           text,
         };
