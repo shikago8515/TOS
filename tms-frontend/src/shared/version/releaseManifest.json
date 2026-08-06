@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.110",
-  "tag": "v1.0.0-beta.3.110",
-  "gitSha": "2bfbc6a28299b8ebec9149584225f93871041a72",
+  "version": "1.0.0-beta.3.111",
+  "tag": "v1.0.0-beta.3.111",
+  "gitSha": "9df5301363c242f46494707442d4bed668fbbbed",
   "releaseDate": "2026-08-06",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.110",
+    "version": "1.0.0-beta.3.111",
     "date": "2026-08-06",
-    "noticeId": "2026-08-06-v1.0.0-beta.3.110",
+    "noticeId": "2026-08-06-v1.0.0-beta.3.111",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "兼容响应式 Ticket 日期列"
+      "恢复 Ticket 请求并发链路"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.110",
-    "version": "1.0.0-beta.3.110",
+    "noticeId": "v1.0.0-beta.3.111",
+    "version": "1.0.0-beta.3.111",
     "releaseDate": "2026-08-06",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "兼容响应式 Ticket 日期列"
+          "恢复 Ticket 请求并发链路"
         ]
       }
     ]

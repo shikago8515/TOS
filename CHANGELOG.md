@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.111](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.110...v1.0.0-beta.3.111) (2026-08-06)
+
+### Bug Fixes
+
+* **n8n:** 恢复 Ticket 请求并发链路 ([9df5301](http://172.16.48.208:3001/luenthai-ai/TOS/commit/9df5301363c242f46494707442d4bed668fbbbed))
+
 ## [1.0.0-beta.3.110](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.109...v1.0.0-beta.3.110) (2026-08-06)
 
 ### Bug Fixes
