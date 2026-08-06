@@ -1,12 +1,12 @@
 {
-  "version": "1.0.0-beta.3.112",
+  "version": "1.0.0-beta.3.113",
   "date": "2026-08-06",
-  "noticeId": "2026-08-06-v1.0.0-beta.3.112",
+  "noticeId": "2026-08-06-v1.0.0-beta.3.113",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "重试 Ticket 业务字段请求"
+    "使用浏览器上下文请求 Ticket 数据"
   ],
   "modules": [],
   "sections": []
