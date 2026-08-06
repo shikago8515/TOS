@@ -1,26 +1,40 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.106",
-  "tag": "v1.0.0-beta.3.106",
-  "gitSha": "cf832bc7a7f82f060552381907e17fb6353a6b29",
-  "releaseDate": "2026-08-04",
+  "version": "1.0.0-beta.3.107",
+  "tag": "v1.0.0-beta.3.107",
+  "gitSha": "a39fe2ae54a110042f2e260b23f0820f20070566",
+  "releaseDate": "2026-08-06",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.106",
-    "date": "2026-08-04",
-    "noticeId": "2026-08-04-v1.0.0-beta.3.106",
+    "version": "1.0.0-beta.3.107",
+    "date": "2026-08-06",
+    "noticeId": "2026-08-06-v1.0.0-beta.3.107",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "preserve OData request origin"
+      "按真实 Task Center 详情列采集 Ticket",
+      "校验并恢复 Ticket 列表页面",
+      "按列表滚动定位 Ticket 详情任务",
+      "每条 Ticket 后恢复 Task Center",
+      "复用 Task Center 行级详情入口",
+      "等待 Claim 后详情入口",
+      "认领后采集 Ticket 详情",
+      "补齐 Ticket 归属定时任务字段",
+      "隔离未找到 Ticket 并生成彩色汇总",
+      "recover SAP OData sessions and track incomplete A fields",
+      "下载中心使用浏览器原生下载进度",
+      "preserve TradeBeyond version zero",
+      "open B tasks by deep link",
+      "修复 Microsoft 密码登录提交",
+      "修复验货报告无文件批次路由"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.106",
-    "version": "1.0.0-beta.3.106",
-    "releaseDate": "2026-08-04",
+    "noticeId": "v1.0.0-beta.3.107",
+    "version": "1.0.0-beta.3.107",
+    "releaseDate": "2026-08-06",
     "showPopup": false,
     "level": "maintenance",
     "title": "本次更新内容",
@@ -29,7 +43,21 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "preserve OData request origin"
+          "按真实 Task Center 详情列采集 Ticket",
+          "校验并恢复 Ticket 列表页面",
+          "按列表滚动定位 Ticket 详情任务",
+          "每条 Ticket 后恢复 Task Center",
+          "复用 Task Center 行级详情入口",
+          "等待 Claim 后详情入口",
+          "认领后采集 Ticket 详情",
+          "补齐 Ticket 归属定时任务字段",
+          "隔离未找到 Ticket 并生成彩色汇总",
+          "recover SAP OData sessions and track incomplete A fields",
+          "下载中心使用浏览器原生下载进度",
+          "preserve TradeBeyond version zero",
+          "open B tasks by deep link",
+          "修复 Microsoft 密码登录提交",
+          "修复验货报告无文件批次路由"
         ]
       }
     ]

@@ -1,3 +1,23 @@
+## [1.0.0-beta.3.107](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.106...v1.0.0-beta.3.107) (2026-08-06)
+
+### Bug Fixes
+
+* **inspection-report:** preserve TradeBeyond version zero ([42f4c8d](http://172.16.48.208:3001/luenthai-ai/TOS/commit/42f4c8d2d56f69585e8e1bdf56212e5ee4626c26))
+* **n8n:** recover SAP OData sessions and track incomplete A fields ([541395b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/541395b5dad65135f15c091715ce1c53ee6dbcf7))
+* **sap-btp:** 修复 Microsoft 密码登录提交 ([1a7a4a9](http://172.16.48.208:3001/luenthai-ai/TOS/commit/1a7a4a9e0e142f2cb4d52351c87aff12b8a92076))
+* **sap-btp:** 隔离未找到 Ticket 并生成彩色汇总 ([487e6da](http://172.16.48.208:3001/luenthai-ai/TOS/commit/487e6daae1ae9d46d37d23bfa48b217b310a6bbb))
+* **ticket-owner:** open B tasks by deep link ([86cfcbd](http://172.16.48.208:3001/luenthai-ai/TOS/commit/86cfcbdbdb191f1d2c2a0c029bc3744a8aa7d617))
+* 下载中心使用浏览器原生下载进度 ([ef7da39](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ef7da396dd475786e185950f70af05882dea6564))
+* 修复验货报告无文件批次路由 ([ed6cf07](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ed6cf071d25cbaa0323f6308c4388c17e862faf2))
+* 复用 Task Center 行级详情入口 ([b9b2b58](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b9b2b582cb7e0c4d9548335d453948684901f6fd))
+* 按列表滚动定位 Ticket 详情任务 ([67a2a00](http://172.16.48.208:3001/luenthai-ai/TOS/commit/67a2a003085dfad5cfa6c038d27a35f03707accb))
+* 按真实 Task Center 详情列采集 Ticket ([a39fe2a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a39fe2ae54a110042f2e260b23f0820f20070566))
+* 校验并恢复 Ticket 列表页面 ([8f4a379](http://172.16.48.208:3001/luenthai-ai/TOS/commit/8f4a3798b9c1156ff7829aebb5505fc8efb6135b))
+* 每条 Ticket 后恢复 Task Center ([f321250](http://172.16.48.208:3001/luenthai-ai/TOS/commit/f321250be1db0c882c37cd35ef99ea16dfd3d5bb))
+* 等待 Claim 后详情入口 ([6a51a9e](http://172.16.48.208:3001/luenthai-ai/TOS/commit/6a51a9e93afbaca0dc70ec485ffb1c70c80cdf0c))
+* 补齐 Ticket 归属定时任务字段 ([59dcd6f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/59dcd6f2abd45133e06368afbeb96a43cf2447ac))
+* 认领后采集 Ticket 详情 ([c74dfb2](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c74dfb2f188ca0eb3a577f7e454db0e14e5cff43))
+
 ## [1.0.0-beta.3.106](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.105...v1.0.0-beta.3.106) (2026-08-04)
 
 ### Bug Fixes
