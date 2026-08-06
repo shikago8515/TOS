@@ -8,6 +8,27 @@ const { pathToFileURL } = require('node:url')
 const appRoot = path.join(__dirname, '..', 'automation-apps', 'microsoft-login-n8n-demo')
 const ticketOwnerRoot = path.join(appRoot, 'modules', 'ticket-owner-statistics')
 
+test('OData null collection wrappers are empty so comment navigation can be queried', async () => {
+  const {
+    extractEarlyHoldShipmentFieldsFromRequestPayload,
+    extractODataResults,
+  } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'odata-lookups.mjs')).href
+  )
+
+  assert.deepEqual(extractODataResults({ results: null }), [])
+  assert.deepEqual(extractODataResults({ d: { results: null } }), [])
+  assert.deepEqual(extractODataResults({ results: [{ commentText: 'saved comment' }] }), [
+    { commentText: 'saved comment' },
+  ])
+  assert.equal(
+    extractEarlyHoldShipmentFieldsFromRequestPayload([
+      { commentText: 'Hi Factory, Please accept PODD.' },
+    ]).customerComments,
+    'Hi Factory, Please accept PODD.'
+  )
+})
+
 test('executor defaults and final launch boundary both enforce Google Chrome', () => {
   const config = JSON.parse(fs.readFileSync(path.join(appRoot, 'executor.config.json'), 'utf8'))
   const serverSource = fs.readFileSync(path.join(appRoot, 'server.mjs'), 'utf8')
@@ -41,10 +62,10 @@ test('ticket owner workflow preserves the configured browser inspection window',
   })
 
   assert.equal(capturedOptions.keepBrowserOpenOnErrorMs, 120000)
-  assert.equal(capturedOptions.recoverBrowserSessionOnClose, true)
+  assert.equal(capturedOptions.recoverBrowserSessionOnClose, false)
 })
 
-test('ticket owner allows browser recovery to be explicitly disabled', async () => {
+test('ticket owner only enables whole-run browser recovery when explicitly requested', async () => {
   const { runTicketOwnerStatisticsWorkflow } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'workflow.mjs')).href
   )
@@ -56,13 +77,13 @@ test('ticket owner allows browser recovery to be explicitly disabled', async () 
     },
     xlsx: {},
   }, {
-    body: { recoverBrowserSessionOnClose: false },
+    body: { recoverBrowserSessionOnClose: true },
     moduleDefinition: { title: '统计 ticket 归属 自动化' },
     reportProgress: () => {},
     runOptions: {},
   })
 
-  assert.equal(capturedOptions.recoverBrowserSessionOnClose, false)
+  assert.equal(capturedOptions.recoverBrowserSessionOnClose, true)
 })
 
 test('ticket owner workflow treats an omitted or zero task limit as unlimited', async () => {
@@ -241,6 +262,16 @@ test('ticket owner workbook adds a compact execution summary sheet', async () =>
   assert.equal(summary.exportedRowCount, 3)
   assert.equal(summary.notExportedTicketCount, 1)
   assert.deepEqual(summary.selectedTaskTypes, ['Provide Feedback', 'Provide Information'])
+  const recoveredSummary = buildTicketOwnerExecutionSummary({
+    selectedTaskTypes: [],
+    candidateCoverage: { filteredCount: 0 },
+    failedTicketCount: 0,
+  }, rows)
+  assert.equal(recoveredSummary.systemTicketCount, 2)
+  assert.deepEqual(
+    recoveredSummary.selectedTaskTypes,
+    ['Update System and Proceed with Request', 'Provide Information']
+  )
   assert.deepEqual(
     summary.implementationStatus.find((item) => item.taskType === 'Provide Information'),
     { taskType: 'Provide Information', status: '已做' }
@@ -260,7 +291,54 @@ test('ticket owner workbook adds a compact execution summary sheet', async () =>
     assert.equal(workbookBytes.includes(Buffer.from('Original MOT')), true)
     assert.equal(workbookBytes.includes(Buffer.from('Requested PODD')), true)
     assert.equal(workbookBytes.includes(Buffer.from('Customer Comments')), true)
+    assert.equal(workbookBytes.includes(Buffer.from('0902793115')), true)
+    assert.equal(workbookBytes.includes(Buffer.from('horizontal="left"')), false)
     assert.equal(workbookBytes.includes(Buffer.from('A1:L4')), true)
+    assert.equal(workbookBytes.includes(Buffer.from('失败记录')), false)
+  } finally {
+    fs.rmSync(outputPath, { force: true })
+  }
+})
+
+test('ticket owner workbook adds a red failure sheet only when a ticket fails', async () => {
+  const {
+    buildTicketOwnerFailureRows,
+    writeTicketOwnerWorkbook,
+  } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'artifacts.mjs')).href
+  )
+  const result = {
+    failedTicketCount: 1,
+    failedTickets: [{
+      caseNumber: 'GTS86696-3',
+      taskType: 'Handle Request',
+      request: 'Bulk - Delivery',
+      poNumber: '0902600165',
+      failureCode: 'DETAIL_COLLECTION_FAILED',
+      message: '详情页缺少 Request 字段',
+    }],
+  }
+  assert.deepEqual(buildTicketOwnerFailureRows(result.failedTickets), [{
+    'Case Number': 'GTS86696-3',
+    'Task Type': 'Handle Request',
+    Request: 'Bulk - Delivery',
+    'PO Number': '0902600165',
+    'Failure Code': 'DETAIL_COLLECTION_FAILED',
+    'Failure Reason': '详情页缺少 Request 字段',
+    Status: '未完成',
+  }])
+
+  const outputPath = path.join(
+    os.tmpdir(),
+    `ticket-owner-failure-${process.pid}-${Date.now()}.xlsx`
+  )
+  try {
+    writeTicketOwnerWorkbook({}, outputPath, [], result)
+    const workbookBytes = fs.readFileSync(outputPath)
+    assert.equal(workbookBytes.includes(Buffer.from('失败记录')), true)
+    assert.equal(workbookBytes.includes(Buffer.from('GTS86696-3')), true)
+    assert.equal(workbookBytes.includes(Buffer.from('详情页缺少 Request 字段')), true)
+    assert.equal(workbookBytes.includes(Buffer.from('FFF4CCCC')), true)
   } finally {
     fs.rmSync(outputPath, { force: true })
   }
@@ -348,6 +426,208 @@ test('ticket owner stops automatic refresh after the configured retry limit', as
   assert.equal(recovered, false)
   assert.equal(fixture.events.filter((event) => event === 'reload').length, 2)
   assert.equal(fixture.events.filter((event) => event === 'goto').length, 1)
+})
+
+test('blank Open in App business content refreshes the dedicated detail tab before reading again', async () => {
+  const {
+    isBlankTicketDetailSnapshot,
+    recoverBlankTicketDetailPage,
+  } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
+  )
+  const task = { taskType: 'Provide Feedback', caseNumber: '10738295' }
+  const blank = { kind: 'object-page', fields: { taskType: 'Provide Feedback' } }
+  const ready = {
+    kind: 'object-page',
+    fields: {
+      taskType: 'Provide Feedback',
+      caseNumber: '10738295',
+      request: 'Early/Hold Shipment',
+      poNumber: '0903206315',
+      workingNumber: 'RC2703OM001',
+    },
+  }
+  const initialFrame = {
+    snapshot: blank,
+  }
+  const refreshedFrame = { snapshot: ready }
+  const events = []
+  const page = {
+    evaluate: async () => {},
+    frames: () => [],
+    reload: async () => events.push('reload'),
+  }
+
+  assert.equal(isBlankTicketDetailSnapshot(blank, task), true)
+  assert.equal(isBlankTicketDetailSnapshot(ready, task), false)
+  const result = await recoverBlankTicketDetailPage(page, initialFrame, task, 1000, {
+    detectionWaitMs: 0,
+    maxRefreshes: 2,
+    readStructured: async (frame) => frame.snapshot,
+    resolveTargetFrame: async () => refreshedFrame,
+    wait: async () => {},
+  })
+
+  assert.deepEqual(events, ['reload'])
+  assert.equal(result.targetFrame, refreshedFrame)
+  assert.equal(result.refreshCount, 1)
+  assert.equal(result.structured.fields.caseNumber, '10738295')
+})
+
+test('request lookups stay concurrent while visible details use one stable Task Center and one child tab', () => {
+  const source = fs.readFileSync(path.join(ticketOwnerRoot, 'task-center-page.mjs'), 'utf8')
+  assert.match(source, /TASK_CENTER_DETAIL_OPEN_LOCKS/)
+  assert.match(source, /const DEFAULT_DETAIL_CONCURRENCY = 1/)
+  assert.match(source, /runWithTaskCenterDetailOpenLock/)
+  assert.match(source, /createTicketOwnerDetailWorkerPages/)
+  assert.match(source, /Array\.from\(\{ length: normalizedWorkerCount \}, \(\) => page\)/)
+  assert.match(source, /worker\(index, workerPages\[index\]\)/)
+  assert.match(source, /closeTicketOwnerDetailWorkerPages/)
+  assert.match(source, /!requireNewPage && candidate === page/)
+  assert.match(source, /!beforePages\.includes\(candidate\)/)
+  assert.match(source, /findTaskCenterCaseActionControl\(rowMatch, "menu"\)/)
+  assert.match(source, /triggerTaskCenterActionMenu\(actionMenu\.locator\)/)
+  assert.match(source, /triggerTaskCenterOpenInAppMenuItem\(openTarget\.locator\)/)
+  assert.match(source, /const lockKey = page\.context\?\.\(\) \|\| page/)
+  assert.match(source, /await page\.bringToFront\?\.\(\)/)
+  assert.match(source, /const beforePages = context\.pages\(\)/)
+  assert.match(source, /waitForOpenInAppTarget\(/)
+  assert.match(source, /\{ requireNewPage: true \}/)
+  assert.match(source, /openTicketOwnerTaskDetailTabFromTaskCenterUnlocked/)
+  assert.match(source, /const \{ opened, resolvedTask, claim \} = await runWithTaskCenterDetailOpenLock/)
+  assert.match(source, /await opened\.appPage\.waitForLoadState/)
+  assert.match(source, /resetTaskCenterWorkerPageForCaseOpen/)
+  assert.match(source, /await opened\.appPage\.bringToFront\?\.\(\)/)
+  assert.match(source, /openAttempt <= 2/)
+  assert.match(source, /blankReopenAttempt < 1/)
+  assert.match(source, /task-center-case-row-action-menu/)
+  assert.doesNotMatch(source, /Task Center row Navigation/)
+})
+
+test('A-H detail locations are isolated in Task Type profile components', async () => {
+  const {
+    TICKET_DETAIL_TYPE_PROFILES,
+    getTicketDetailTypeProfile,
+  } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'ticket-detail-type-profiles.mjs')).href
+  )
+
+  assert.deepEqual(
+    TICKET_DETAIL_TYPE_PROFILES.map((item) => item.branchId),
+    ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']
+  )
+  assert.equal(getTicketDetailTypeProfile('Provide Feedback').branchId, 'A')
+  assert.equal(getTicketDetailTypeProfile('Review Main Ticket Resolution').branchId, 'B')
+  assert.equal(getTicketDetailTypeProfile('Review Sub-Ticket Resolution').branchId, 'C')
+  assert.equal(getTicketDetailTypeProfile('Handle Request').branchId, 'D')
+  assert.equal(getTicketDetailTypeProfile('Provide Final Cost').implemented, false)
+  assert.equal(getTicketDetailTypeProfile('Proceed with Request').branchId, 'F')
+  assert.equal(getTicketDetailTypeProfile('Update System and Proceed with Request').branchId, 'G')
+  assert.equal(getTicketDetailTypeProfile('Provide Information').branchId, 'H')
+  assert.match(
+    getTicketDetailTypeProfile('Provide Feedback').selectors.requestedPoddValue[0],
+    /columnListItemValue/
+  )
+})
+
+test('Open in App activates the exact menu DOM element without a coordinate click', async () => {
+  const { triggerTaskCenterOpenInAppMenuItem } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
+  )
+  const previousSap = globalThis.sap
+  let ui5PressCount = 0
+  let domClickCount = 0
+  const element = {
+    id: 'application-taskcenter-display-component---inboxTable--ResponseOptionsMenu-item',
+    innerText: 'Open in App',
+    getAttribute: () => '',
+    click: () => { domClickCount += 1 },
+  }
+  const locator = {
+    evaluate: async (callback) => callback(element),
+  }
+  globalThis.sap = {
+    ui: {
+      getCore: () => ({
+        byId: (id) => id === element.id
+          ? { firePress: () => { ui5PressCount += 1 } }
+          : null,
+      }),
+    },
+  }
+  try {
+    assert.equal(await triggerTaskCenterOpenInAppMenuItem(locator), 'dom-click')
+    assert.equal(domClickCount, 1)
+    assert.equal(ui5PressCount, 0)
+
+    element.click = undefined
+    await assert.rejects(
+      triggerTaskCenterOpenInAppMenuItem(locator),
+      /cannot be activated/
+    )
+    assert.equal(ui5PressCount, 0)
+  } finally {
+    if (previousSap === undefined) delete globalThis.sap
+    else globalThis.sap = previousSap
+  }
+})
+
+test('Task Center split menu only clicks the exact arrow and never its Release primary action', async () => {
+  const { triggerTaskCenterActionMenu } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
+  )
+  let arrowClicks = 0
+  const arrow = {
+    id: 'application-taskcenter-display-component---inboxTable--responseOptionsButtonMenu-__clone41-internalSplitBtn-arrowButton',
+    getAttribute: (name) => name === 'aria-haspopup' ? 'menu' : '',
+    click: () => { arrowClicks += 1 },
+  }
+  const arrowLocator = { evaluate: async (callback) => callback(arrow) }
+  assert.equal(await triggerTaskCenterActionMenu(arrowLocator), 'dom-click')
+  assert.equal(arrowClicks, 1)
+
+  let releaseClicks = 0
+  const releasePrimary = {
+    id: 'application-taskcenter-display-component---inboxTable--responseOptionsButtonMenu-__clone41-internalSplitBtn-textButton',
+    innerText: 'Release',
+    getAttribute: () => '',
+    click: () => { releaseClicks += 1 },
+  }
+  await assert.rejects(
+    triggerTaskCenterActionMenu({ evaluate: async (callback) => callback(releasePrimary) }),
+    /rejected a non-menu/
+  )
+  assert.equal(releaseClicks, 0)
+})
+
+test('ticket detail read-only guard rejects every business action and only allows exact Show More expansion', async () => {
+  const {
+    assertSafeTicketDetailExpansionDescriptor,
+    isForbiddenTicketDetailActionLabel,
+    isForbiddenTicketDetailControlDescriptor,
+  } = await import(
+    pathToFileURL(path.join(appRoot, 'shared', 'ticket-detail-read-only-guard.mjs')).href
+  )
+
+  for (const label of ['Release', 'Unrelease', 'Reject', 'Approve', 'Proceed with Request', 'Submit', 'OK', 'Claim', '\u91ca\u653e', '\u62d2\u7edd', '\u786e\u5b9a']) {
+    assert.equal(isForbiddenTicketDetailActionLabel(label), true, label)
+  }
+  assert.equal(isForbiddenTicketDetailControlDescriptor({ text: 'Show More' }), false)
+  assert.equal(isForbiddenTicketDetailControlDescriptor({ text: 'anything', inBottomActionArea: true }), true)
+  assert.doesNotThrow(() => assertSafeTicketDetailExpansionDescriptor({
+    id: '__xmlview3--smartTable.PODetails--seeMore',
+    text: 'Show More',
+  }))
+  assert.throws(() => assertSafeTicketDetailExpansionDescriptor({
+    id: '__button20',
+    text: 'Release',
+    inBottomActionArea: true,
+  }), /Read-only guard rejected/)
+
+  const source = fs.readFileSync(path.join(ticketOwnerRoot, 'task-center-page.mjs'), 'utf8')
+  assert.doesNotMatch(source, /const detailSectionLabels\s*=\s*\[/)
+  assert.doesNotMatch(source, /button:has-text\(\\"Show More\\"\)/)
+  assert.doesNotMatch(source, /control\.firePress\(\)/)
 })
 
 test('ticket owner adds D F G H without changing A or C', async () => {
@@ -567,7 +847,7 @@ test('request-first records preserve every PO found in one ticket payload', asyn
   assert.equal(candidates.every((candidate) => candidate.missingFields.length === 0), true)
 })
 
-test('ticket owner routes B and Provide Feedback Early/Hold Shipment to the UI5 detail collector', async () => {
+test('all supported ticket types, including B and A Early/Hold, stay on the six-way request queue', async () => {
   const {
     isSelectedTicketOwnerTaskTypeOption,
     isSupportedTicketOwnerTaskType,
@@ -611,13 +891,15 @@ test('ticket owner routes B and Provide Feedback Early/Hold Shipment to the UI5 
   ])
   assert.deepEqual(plan.requestTasks.map((task) => task.caseNumber), [
     '10713846',
+    '10737234',
+    'GTS88895',
     'GTS86784-8',
     'GTS86696-3',
     '10710998',
     '10710841',
     '10719999',
   ])
-  assert.deepEqual(plan.detailTasks.map((task) => task.caseNumber), ['10737234', 'GTS88895'])
+  assert.deepEqual(plan.detailTasks, [])
   assert.deepEqual(plan.unsupportedTasks.map((task) => task.caseNumber), ['GTS00000-1'])
   assert.equal(isSupportedTicketOwnerTaskType('Handle Request'), true)
   assert.equal(isSupportedTicketOwnerTaskType('Proceed with Request'), true)
@@ -637,8 +919,8 @@ test('ticket owner routes B and Provide Feedback Early/Hold Shipment to the UI5 
   assert.equal(requiresTicketOwnerDetailPage({
     taskType: 'Provide Feedback',
     request: 'Early / Hold Shipment',
-  }), true)
-  assert.equal(requiresTicketOwnerDetailPage('Review Main Ticket Resolution'), true)
+  }), false)
+  assert.equal(requiresTicketOwnerDetailPage('Review Main Ticket Resolution'), false)
   assert.equal(requiresTicketOwnerDetailPage('Review Sub-Ticket Resolution'), false)
   assert.equal(
     isTicketOwnerDetailPageFallbackCandidate({
@@ -646,9 +928,156 @@ test('ticket owner routes B and Provide Feedback Early/Hold Shipment to the UI5 
       caseNumber: 'GTS88895',
       uiLink: 'https://task-center/detail/GTS88895',
     }),
-    true,
-    'B reads the same PO Details UI5 table used by the existing decision workflow'
+    false,
+    'B must remain on the request/OData route even in diagnostics'
   )
+  assert.equal(
+    isTicketOwnerDetailPageFallbackCandidate({
+      taskType: 'Review Sub-Ticket Resolution',
+      caseNumber: 'GTS86784-8',
+      uiLink: 'https://task-center/detail/GTS86784-8',
+    }),
+    false,
+    'C must never fall back to opening an individual SAP task page'
+  )
+  assert.equal(
+    isTicketOwnerDetailPageFallbackCandidate({
+      taskType: 'Handle Request',
+      caseNumber: 'GTS89162-4',
+      uiLink: 'https://task-center/detail/GTS89162-4',
+    }),
+    false,
+    'D must remain on the request/OData route when a bounded request lookup times out'
+  )
+})
+
+test('A Early/Hold extension fields are parsed from request payloads without opening a detail page', async () => {
+  const {
+    buildTicketOwnerRowsFromTaskCenterTasks,
+    extractEarlyHoldShipmentFieldsFromRequestPayload,
+  } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'odata-lookups.mjs')).href
+  )
+  const fields = extractEarlyHoldShipmentFieldsFromRequestPayload({
+    Items: {
+      results: [{
+        POContractNumber: '0903206308',
+        modeOfTransportExternal_name: 'Ocean',
+        purchaseOrderDeliveryDate: '30-10-2026',
+        RequestReasonLabel: 'Customer requested earlier delivery',
+      }],
+    },
+    Outcome: [{ Name: 'Requested PODD', Value: '15-10-2026' }],
+    listComments: [
+      { commentText: 'First customer comment' },
+      { text: 'Second customer comment' },
+    ],
+  })
+  assert.deepEqual(fields, {
+    originalMot: 'Ocean',
+    podd: '30-10-2026',
+    requestReason: 'Customer requested earlier delivery',
+    requestedPodd: '15-10-2026',
+    customerComments: 'First customer comment | Second customer comment',
+  })
+  const actualHeadFields = extractEarlyHoldShipmentFieldsFromRequestPayload({
+    modeOfTransport: '23',
+    modeOfTransportLabel: 'Air',
+    purchaseOrderDeliveryDate: '/Date(1793318400000)/',
+    RequestReasonLabel: 'Hard Launch',
+    requestedPODD: '/Date(1792022400000)/',
+    comment: 'Hello, please improve PODD. Thanks.',
+  })
+  assert.deepEqual(actualHeadFields, {
+    originalMot: 'Air',
+    podd: '/Date(1793318400000)/',
+    requestReason: 'Hard Launch',
+    requestedPodd: '/Date(1792022400000)/',
+    customerComments: 'Hello, please improve PODD. Thanks.',
+  })
+  const {
+    normalizeTicketPoItems,
+    resolveTicketOwnerRows,
+  } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'ticket-fields.mjs')).href
+  )
+  const resolvedActualHeadRows = resolveTicketOwnerRows({
+    caseNumber: '10738824',
+    taskType: 'Provide Feedback',
+    request: 'Early/Hold Shipment',
+  }, {
+    ...actualHeadFields,
+    poItems: normalizeTicketPoItems({
+      purchaseOrderNumber: '0902856509',
+      modeOfTransport: '23',
+    }),
+  })
+  assert.equal(resolvedActualHeadRows[0]['Original MOT'], 'Air')
+
+  const result = await buildTicketOwnerRowsFromTaskCenterTasks(null, [{
+    caseNumber: '10737234',
+    taskType: 'Provide Feedback',
+    subject: '10737234 - Provide Feedback',
+    namedCustomAttributes: {
+      'BTP Ticket No': '10737234',
+      'Type Of Process': 'Early/Hold Shipment',
+      'S4 PO No': '0903206308',
+      'Working Number': 'RC2703OW005',
+      'Original MOT': 'Ocean',
+      PODD: '30-10-2026',
+      'Request Reason': 'Customer requested earlier delivery',
+      'Requested PODD': '15-10-2026',
+      'Customer Comments': 'Customer confirmed',
+    },
+  }], { maxTicketCount: 1 })
+  assert.equal(result.detailTasks.length, 0)
+  assert.equal(result.concurrencyCount, 1)
+  assert.equal(result.rows.length, 1)
+  assert.deepEqual([
+    result.rows[0]['Original MOT'],
+    result.rows[0].PODD,
+    result.rows[0]['Request Reason'],
+    result.rows[0]['Requested PODD'],
+    result.rows[0]['Customer Comments'],
+  ], [
+    'Ocean',
+    '30-10-2026',
+    'Customer requested earlier delivery',
+    '15-10-2026',
+    'Customer confirmed',
+  ])
+})
+
+test('one stalled request lookup is bounded, recorded, and does not block later tickets', async () => {
+  const { buildTicketOwnerRowsFromTaskCenterTasks } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'odata-lookups.mjs')).href
+  )
+  const neverSettlesPage = {
+    evaluate: async () => await new Promise(() => {}),
+    isClosed: () => false,
+  }
+  const startedAt = Date.now()
+
+  const result = await buildTicketOwnerRowsFromTaskCenterTasks(neverSettlesPage, [
+    {
+      taskType: 'Review Sub-Ticket Resolution',
+      caseNumber: 'GTS89084-1',
+      subject: 'GTS89084-1 - Review Sub-Ticket Resolution',
+    },
+  ], {
+    maxTicketCount: 1,
+    maxTaskLookupCount: 1,
+    requestLookupConcurrency: 1,
+    requestLookupTaskTimeoutMs: 40,
+    reportProgress: async () => {},
+  })
+
+  assert.ok(Date.now() - startedAt < 1000)
+  assert.equal(result.attemptedTicketCount, 1)
+  assert.equal(result.failedTicketCount, 1)
+  assert.equal(result.failedTickets[0].caseNumber, 'GTS89084-1')
+  assert.equal(result.failedTickets[0].failureCode, 'REQUEST_LOOKUP_TASK_TIMEOUT')
+  assert.match(result.failedTickets[0].message, /已记录失败并继续后续工单/)
 })
 
 test('ticket owner merges paged DOM rows with request tasks and repairs missing task types', async () => {
@@ -667,6 +1096,11 @@ test('ticket owner merges paged DOM rows with request tasks and repairs missing 
       caseNumber: 'GTS86784-8',
       taskType: 'Review Sub-Ticket Resolution',
     },
+    {
+      urn: 'urn:task:3',
+      caseNumber: '10732970',
+      taskType: 'Provide Feedback',
+    },
   ]
   const firstPageRows = [
     {
@@ -681,6 +1115,13 @@ test('ticket owner merges paged DOM rows with request tasks and repairs missing 
       taskType: 'Handle Request',
       text: 'GTS86696-3 - Handle Request',
     },
+    {
+      caseNumber: '10732970',
+      taskType: 'Update System and Proceed with Request',
+      text: '10732970 - Update System and Proceed with Request',
+      cells: ['Update System and Proceed with Request', '10732970 - Update System and Proceed with Request'],
+      rowIndex: 8,
+    },
   ]
 
   const merged = mergeTaskCenterTasks(requestTasks, firstPageRows, laterPageRows)
@@ -688,11 +1129,38 @@ test('ticket owner merges paged DOM rows with request tasks and repairs missing 
   assert.deepEqual(merged.map((task) => task.caseNumber), [
     '10713846',
     'GTS86784-8',
+    '10732970',
     'GTS86696-3',
   ])
   assert.equal(merged[0].taskType, 'Provide Feedback')
   assert.equal(merged[0].namedCustomAttributes['S4 PO No'], '0903209383')
-  assert.equal(merged[2].taskType, 'Handle Request')
+  assert.equal(merged[2].taskType, 'Update System and Proceed with Request')
+  assert.equal(merged[3].taskType, 'Handle Request')
+})
+
+test('ticket owner deduplicates request and detail failures by Case Number', async () => {
+  const { mergeTicketOwnerFailures } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
+  )
+  const failures = mergeTicketOwnerFailures(
+    [{
+      caseNumber: 'GTS89162-4',
+      taskType: 'Handle Request',
+      failureCode: 'REQUEST_LOOKUP_TASK_TIMEOUT',
+      message: 'request timeout',
+    }],
+    [{
+      caseNumber: 'GTS89162-4',
+      taskType: 'Handle Request',
+      failureCode: 'DETAIL_COLLECTION_FAILED',
+      message: 'detail fallback failed',
+    }]
+  )
+
+  assert.equal(failures.length, 1)
+  assert.equal(failures[0].failureCode, 'DETAIL_COLLECTION_FAILED')
+  assert.match(failures[0].message, /request timeout/)
+  assert.match(failures[0].message, /detail fallback failed/)
 })
 
 test('ticket owner reads Chinese and English Task Center result counts', async () => {
@@ -962,6 +1430,15 @@ test('ticket owner ignores unsupported task types but still refuses partial read
     { 'Task Type': 'Provide Feedback' },
     { 'Case Number': 'GTS86696-3', 'Task Type': 'Handle Request' },
   ]), true)
+  assert.equal(assertHandleRequestCoverage(tasks, [
+    { 'Task Type': 'Provide Feedback' },
+  ], [
+    {
+      caseNumber: 'GTS86696-3',
+      taskType: 'Handle Request',
+      message: '详情页读取失败',
+    },
+  ]), true)
   assert.throws(
     () => assertProceedWithRequestCoverage(tasks, [{ 'Task Type': 'Handle Request' }]),
     /Proceed with Request.*1.*0/
@@ -1157,7 +1634,7 @@ test('the request queue processes every ticket beyond the former 200-ticket defa
   assert.equal(result.rows.at(-1)['Case Number'], 'GTS000213')
 })
 
-test('the shared OData queue expands all POs for request types while B stays on the detail queue', async () => {
+test('the shared six-way OData queue expands all POs for every supported request type including B', async () => {
   const { buildTicketOwnerRowsFromTaskCenterTasks } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'odata-lookups.mjs')).href
   )
@@ -1170,7 +1647,7 @@ test('the shared OData queue expands all POs for request types while B stays on 
     'Update System and Proceed with Request',
     'Provide Information',
   ]
-  const requestTaskTypes = taskTypes.filter((taskType) => taskType !== 'Review Main Ticket Resolution')
+  const requestTaskTypes = taskTypes
   const odataItems = [
     { POContractNumber: '0902600165', workingNumber: 'RC2608OW000', factoryCode: '3LP001' },
     { POContractNumber: '0902600170', workingNumber: 'RC2608OW001', factoryCode: '3LP002' },
@@ -1259,8 +1736,8 @@ test('the shared OData queue expands all POs for request types while B stays on 
     'multi-PO rows must not inflate completed ticket progress'
   )
   assert.deepEqual(
-    result.detailTasks.map((task) => task.taskType),
-    ['Review Main Ticket Resolution']
+    result.detailTasks,
+    []
   )
   for (const task of tasks.filter((task) => requestTaskTypes.includes(task.taskType))) {
     const rows = result.rows.filter((row) => row['Case Number'] === task.caseNumber)
@@ -1271,10 +1748,10 @@ test('the shared OData queue expands all POs for request types while B stays on 
     )
   }
   const bRows = result.rows.filter((row) => row['Task Type'] === 'Review Main Ticket Resolution')
-  assert.equal(bRows.length, 0)
+  assert.equal(bRows.length, odataItems.length)
 })
 
-test('B uses the bounded direct collection while C retains the established review lookup', async () => {
+test('B and C use bounded direct item collections without broad Case scans', async () => {
   const { lookupTicketOwnerFields } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'odata-lookups.mjs')).href
   )
@@ -1363,104 +1840,60 @@ test('B uses the bounded direct collection while C retains the established revie
     )
   }
   assert.equal(secondPageRequests, 2)
-  assert.equal(ticketSearchRequests, 1, 'only C should use the established Case lookup')
+  assert.equal(ticketSearchRequests, 0, 'C should use its request ID before any Case fallback')
 })
 
-test('Early/Hold request lookup maps the five business fields per PO and keeps SAP date text', async () => {
+test('C resolves a missing request ID through one bounded sub-ticket Case lookup', async () => {
   const { lookupTicketOwnerFields } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'odata-lookups.mjs')).href
   )
-  const requestId = 'ece92904-8f43-11f1-a9ce-eeee0a9afcbc'
-  const taskId = 'f82dfc11-8f43-11f1-a4fe-eeee0a877e45'
-  const originalDate = `/Date(${Date.UTC(2027, 0, 15)})/`
-  const secondOriginalDate = `/Date(${Date.UTC(2027, 1, 3)})/`
-  const requestedDate = `/Date(${Date.UTC(2026, 9, 15)})/`
+  const requestPaths = []
+  const requestId = '11111111-2222-3333-4444-555555555555'
   const page = {
     evaluate: async (_callback, args) => {
       const requestPath = String(args?.path || '')
-      if (!requestPath.includes('ProcessRequests_Head')) {
-        throw new Error(`unexpected OData path: ${requestPath}`)
+      requestPaths.push(requestPath)
+      if (requestPath.includes('ProcessRequest_SubTicket')) {
+        return {
+          ok: true,
+          status: 200,
+          json: { d: { results: [{ RequestID: requestId, BTPTicketNumber: 'GTS89084-1' }] } },
+          textSnippet: '',
+        }
       }
-      return {
-        ok: true,
-        status: 200,
-        json: {
-          d: {
-            RequestID: requestId,
-            purchaseOrderNumber: '0903258767',
-            modeOfTransportLabel: 'Sea Freight Collect',
-            RequestReasonLabel: 'Hard Launch',
-            requestedPODD: requestedDate,
-            originalPODD: originalDate,
-            comment: null,
-            Comments: {
-              results: [
-                { commentText: 'Hello, please improve PODD. Thanks.' },
-                { text: 'Approved by customer.' },
-              ],
-            },
-            Items: {
-              results: [
-                {
-                  purchaseOrderNumber: '0903258767',
-                  workingNumber: 'RC2704OM008',
-                  factoryCode: '1L8012',
-                  purchaseOrderDeliveryDate: originalDate,
-                },
-                {
-                  purchaseOrderNumber: '0903258768',
-                  workingNumber: 'RC2704OM009',
-                  factoryCode: '1L8012',
-                  modeOfTransportLabel: 'Air Prepaid',
-                  purchaseOrderDeliveryDate: secondOriginalDate,
-                  RequestReasonLabel: 'Capacity Constraint',
-                },
-              ],
+      if (requestPath.includes('MainAndSubProcessRequestItems')) {
+        return {
+          ok: true,
+          status: 200,
+          json: {
+            d: {
+              results: [{
+                RequestID: requestId,
+                POContractNumber: '0903020728',
+                workingNumber: 'MUST_NOT_BE_EXPORTED',
+                factoryCode: 'MUST_NOT_BE_EXPORTED',
+              }],
             },
           },
-        },
-        textSnippet: '',
+          textSnippet: '',
+        }
       }
+      throw new Error(`C should not query an unrelated OData endpoint: ${requestPath}`)
     },
   }
 
   const lookup = await lookupTicketOwnerFields(page, {
-    localId: taskId,
-    caseNumber: '10737242',
-    taskType: 'Provide Feedback',
-    request: 'Early/Hold Shipment',
-    requestId,
-    userTaskId: taskId,
+    caseNumber: 'GTS89084-1',
+    taskType: 'Review Sub-Ticket Resolution',
   })
 
   assert.deepEqual(
-    lookup.poItems.map((item) => ({
-      poNumber: item.poNumber,
-      originalMot: item.originalMot,
-      podd: item.podd,
-      requestReason: item.requestReason,
-      requestedPodd: item.requestedPodd,
-      customerComments: item.customerComments,
-    })),
-    [
-      {
-        poNumber: '0903258767',
-        originalMot: 'Sea Freight Collect',
-        podd: '15 Jan 2027',
-        requestReason: 'Hard Launch',
-        requestedPodd: '15 Oct 2026',
-        customerComments: 'Hello, please improve PODD. Thanks. | Approved by customer.',
-      },
-      {
-        poNumber: '0903258768',
-        originalMot: 'Air Prepaid',
-        podd: '03 Feb 2027',
-        requestReason: 'Capacity Constraint',
-        requestedPodd: '15 Oct 2026',
-        customerComments: 'Hello, please improve PODD. Thanks. | Approved by customer.',
-      },
-    ]
+    lookup.poItems.map((item) => [item.poNumber, item.workingNumber, item.factoryCode]),
+    [['0903020728', '', '']]
   )
+  assert.equal(requestPaths.length, 2)
+  assert.match(requestPaths[0], /ProcessRequest_SubTicket/)
+  assert.match(requestPaths[1], /MainAndSubProcessRequestItems/)
 })
 
 test('B reuses the shared multi-PO OData rows and maps its item-attribute region without fallback scans', async () => {
@@ -1577,7 +2010,7 @@ test('B batches missing Working Numbers into one exact PurchaseOrdersExt OData r
   )
 })
 
-test('B is deferred without starting any request OData lookup', async () => {
+test('B stays in the request queue and records a bounded failure instead of opening a detail page', async () => {
   const { buildTicketOwnerRowsFromTaskCenterTasks } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'odata-lookups.mjs')).href
   )
@@ -1587,7 +2020,7 @@ test('B is deferred without starting any request OData lookup', async () => {
     evaluate: async (_callback, args) => {
       const requestPath = String(args?.path || '')
       visitedPaths.push(requestPath)
-      throw new Error(`B must not visit request OData: ${requestPath}`)
+      throw new Error(`simulated B request failure: ${requestPath}`)
     },
   }
 
@@ -1606,14 +2039,14 @@ test('B is deferred without starting any request OData lookup', async () => {
     reportProgress: async (progress) => progressEvents.push(progress),
   })
 
-  assert.equal(result.attemptedTicketCount, 0)
+  assert.equal(result.attemptedTicketCount, 1)
   assert.equal(result.rows.length, 0)
-  assert.equal(result.failedTicketCount, 0)
-  assert.equal(result.detailTasks.length, 1)
-  assert.equal(result.detailTasks[0].caseNumber, 'GTS88895')
-  assert.equal(progressEvents.at(-1).completedCount, 0)
+  assert.equal(result.failedTicketCount, 1)
+  assert.equal(result.detailTasks.length, 0)
+  assert.equal(result.failedTickets[0].caseNumber, 'GTS88895')
+  assert.equal(progressEvents.at(-1).completedCount, 1)
   assert.equal(progressEvents.at(-1).activeCount, 0)
-  assert.deepEqual(visitedPaths, [])
+  assert.ok(visitedPaths.length > 0)
 })
 
 test('ticket owner checkpoints preserve sibling PO rows from the same Case', async () => {
@@ -1662,7 +2095,7 @@ test('ticket owner checkpoints preserve sibling PO rows from the same Case', asy
   assert.equal(new Set(baseline.itemKeys).size, 2)
 })
 
-test('Factory Price maps Merch by Working Number only', async () => {
+test('Factory Price maps page types by Working Number', async () => {
   const {
     buildTicketOwnerExcelLookups,
     enrichTicketOwnerRowWithExcelLookups,
@@ -1725,7 +2158,7 @@ test('Factory Price maps Merch by Working Number only', async () => {
   assert.equal(notEnriched.Merch, '')
 })
 
-test('Release lookup fills both Factory and Working Number by PO Number', async () => {
+test('C uses PO to find Factory, then Factory to find Working Number and Merch', async () => {
   const {
     buildTicketOwnerExcelLookups,
     enrichTicketOwnerRowWithExcelLookups,
@@ -1735,15 +2168,26 @@ test('Release lookup fills both Factory and Working Number by PO Number', async 
   )
   const releaseRows = [
     ['PO Number', 'Factory', 'Working Number'],
-    ['0903209383', '3LP001', 'RC2704OW016A'],
-    ['0903209384', '3LP002', 'RC2704OW016B'],
-    ['0903209385', '3LP003', 'RC2704OW016C'],
+    ['0903209383', '3LP001', 'SHOULD_NOT_BE_USED_A'],
+    ['0903209384', '3LP002', 'SHOULD_NOT_BE_USED_B'],
+    ['0903209385', '3LP003', 'SHOULD_NOT_BE_USED_C'],
+  ]
+  const factoryPriceRows = [
+    ['Factory', 'Working Number', 'Merch'],
+    ['3LP001', 'RC2704OW016A', 'Merch A'],
+    ['3LP002', 'RC2704OW016B', 'Merch B'],
+    ['3LP003', 'RC2704OW016C', 'Merch C'],
   ]
   const xlsx = {
-    read: () => ({
-      SheetNames: ['Release'],
-      Sheets: { Release: releaseRows },
-    }),
+    read: (buffer) => buffer.toString().includes('factory-price')
+      ? {
+          SheetNames: ['Factory Price'],
+          Sheets: { 'Factory Price': factoryPriceRows },
+        }
+      : {
+          SheetNames: ['Release'],
+          Sheets: { Release: releaseRows },
+        },
     utils: {
       sheet_to_json: (sheet) => sheet,
     },
@@ -1751,6 +2195,8 @@ test('Release lookup fills both Factory and Working Number by PO Number', async 
   const lookups = buildTicketOwnerExcelLookups(xlsx, {
     releaseLookupFileName: 'Release.xlsx',
     releaseLookupFileBase64: Buffer.from('release-fixture').toString('base64'),
+    factoryPriceFileName: 'Factory Price.xlsx',
+    factoryPriceFileBase64: Buffer.from('factory-price-fixture').toString('base64'),
   })
 
   const enriched = enrichTicketOwnerRowWithExcelLookups({
@@ -1761,6 +2207,7 @@ test('Release lookup fills both Factory and Working Number by PO Number', async 
   }, lookups)
   assert.equal(enriched.Factory, '3LP001')
   assert.equal(enriched['Working Number'], 'RC2704OW016A')
+  assert.equal(enriched.Merch, 'Merch A')
 
   const expandedRows = enrichTicketOwnerRowsWithExcelLookups([
     { 'Case Number': 'GTS87595-6', 'Task Type': 'Review Sub-Ticket Resolution', 'PO Number': '0903209383', 'Working Number': '', Factory: '' },
@@ -1768,12 +2215,43 @@ test('Release lookup fills both Factory and Working Number by PO Number', async 
     { 'Case Number': 'GTS87595-6', 'Task Type': 'Review Sub-Ticket Resolution', 'PO Number': '0903209385', 'Working Number': '', Factory: '' },
   ], lookups)
   assert.deepEqual(
-    expandedRows.map((row) => [row['Working Number'], row.Factory]),
+    expandedRows.map((row) => [row['Working Number'], row.Factory, row.Merch]),
     [
-      ['RC2704OW016A', '3LP001'],
-      ['RC2704OW016B', '3LP002'],
-      ['RC2704OW016C', '3LP003'],
+      ['RC2704OW016A', '3LP001', 'Merch A'],
+      ['RC2704OW016B', '3LP002', 'Merch B'],
+      ['RC2704OW016C', '3LP003', 'Merch C'],
     ]
+  )
+
+  const releaseOnly = buildTicketOwnerExcelLookups(xlsx, {
+    releaseLookupFileName: 'Release.xlsx',
+    releaseLookupFileBase64: Buffer.from('release-fixture').toString('base64'),
+  })
+  const partiallyEnriched = enrichTicketOwnerRowWithExcelLookups({
+    'Task Type': 'Review Sub-Ticket Resolution',
+    'PO Number': '0903209383',
+    'Working Number': '',
+    Factory: '',
+    Merch: '',
+  }, releaseOnly)
+  assert.deepEqual(
+    [partiallyEnriched['Working Number'], partiallyEnriched.Factory, partiallyEnriched.Merch],
+    ['', '3LP001', ''],
+    'without Factory Price, only Factory is supplemented'
+  )
+
+  const noUploads = buildTicketOwnerExcelLookups(xlsx, {})
+  const untouched = enrichTicketOwnerRowWithExcelLookups({
+    'Task Type': 'Review Sub-Ticket Resolution',
+    'PO Number': '0903209383',
+    'Working Number': '',
+    Factory: '',
+    Merch: '',
+  }, noUploads)
+  assert.deepEqual(
+    [untouched['Working Number'], untouched.Factory, untouched.Merch],
+    ['', '', ''],
+    'both optional workbooks may be omitted'
   )
 })
 
@@ -1815,15 +2293,21 @@ test('ticket owner merges A C D into one result set and reports D detail progres
   await reportTicketOwnerDetailPageProgress(null, {
     reportProgress: (progress) => { reportedProgress = progress },
   }, {
-    totalCount: 3,
+    totalCount: 24,
     completedCount: 2,
     successCount: 2,
     attemptedCount: 3,
+    overallTotalCount: 39,
+    overallCompletedOffset: 15,
     active: new Map([['d', 'GTS86696-3']]),
   }, '正在采集 A/B/C/D/F/G/H 字段', 4)
 
   assert.equal(reportedProgress.phase, 'detail-pages')
   assert.equal(reportedProgress.message, '正在采集 A/B/C/D/F/G/H 字段')
+  assert.equal(reportedProgress.totalCount, 24)
+  assert.equal(reportedProgress.completedCount, 2)
+  assert.equal(reportedProgress.overallTotalCount, 39)
+  assert.equal(reportedProgress.overallCompletedCount, 17)
   assert.deepEqual(reportedProgress.currentTickets, ['GTS86696-3'])
 })
 
@@ -1865,6 +2349,61 @@ test('Handle Request reads the supplied SAPUI5 page positions', async () => {
   assert.equal(detail.fields.request, 'Bulk - PO Adjustments')
   assert.equal(detail.fields.caseNumber, 'GTS86696-4')
   assert.equal(detail.fields.poNumber, '0903206315')
+})
+
+test('Review Sub-Ticket Resolution reads Task Type, Request Area, Case and PO from the supplied SAPUI5 positions', async () => {
+  const { extractTicketFieldsFromBusinessFrame } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
+  )
+  const elements = new Map([
+    ['__title0-inner', fakeTextElement('Review Sub-Ticket Resolution')],
+    ['__xmlview3--header-innerTitle', fakeTextElement('Case Number: GTS82967-1')],
+    ['__xmlview3--smartfield.requestArea-text', fakeTextElement('Bulk - PO Adjustments')],
+    ['__xmlview3--smartfield.RequestCategory_ID-text', fakeTextElement('Wrong Request Category')],
+    ['__field0-__clone41-text', fakeTextElement('0903020728')],
+  ])
+  const poElements = [
+    fakeTextElement('0903020728'),
+    fakeTextElement('0903020729'),
+  ]
+  const target = {
+    evaluate: async (callback) => {
+      const previousDocument = global.document
+      const previousWindow = global.window
+      global.document = {
+        getElementById: (id) => elements.get(id) || null,
+        querySelector: () => null,
+        querySelectorAll: (selector) => String(selector).includes('.sapUiTableCellInner')
+          ? poElements
+          : [],
+      }
+      global.window = {}
+      try {
+        return callback()
+      } finally {
+        if (previousDocument === undefined) delete global.document
+        else global.document = previousDocument
+        if (previousWindow === undefined) delete global.window
+        else global.window = previousWindow
+      }
+    },
+  }
+
+  const detail = await extractTicketFieldsFromBusinessFrame(target, {
+    taskType: 'Review Sub-Ticket Resolution',
+  })
+
+  assert.equal(detail.kind, 'review-sub-ticket-request-area')
+  assert.equal(detail.fields.taskType, 'Review Sub-Ticket Resolution')
+  assert.equal(detail.fields.request, 'Bulk - PO Adjustments')
+  assert.equal(detail.fields.caseNumber, 'GTS82967-1')
+  assert.equal(detail.fields.poNumber, '0903020728')
+  assert.deepEqual(
+    detail.fields.poItems.map((item) => item.poNumber),
+    ['0903020728', '0903020729']
+  )
+  assert.equal(detail.fields.workingNumber, '')
+  assert.equal(detail.fields.factoryCode, '')
 })
 
 test('Provide Information reads the supplied SAPUI5 page positions without object-page routing', async () => {
@@ -1997,7 +2536,7 @@ test('Provide Feedback Early/Hold Shipment reads the five appended columns from 
   ]
   const poElement = makeElement('0903206308')
   const objectPage = makeElement(
-    'Early/Hold Shipment 10696568 0903206308 RC2703OW005 1L8012',
+    'Provide Feedback Early/Hold Shipment 10696568 0903206308 RC2703OW005 1L8012',
     {
       id: '__component0---ObjectPage',
       querySelector: (selector) => String(selector).includes('--requestedUpdateTable')
@@ -2013,9 +2552,7 @@ test('Provide Feedback Early/Hold Shipment reads the five appended columns from 
     }
   )
   const elements = new Map([
-    // The real A page does not expose the Task Center Task Type here. A
-    // workflow-step label must not replace the authoritative selected row.
-    ['__title0-inner', makeElement('Confirm Request')],
+    ['__title0-inner', makeElement('Provide Feedback')],
     ['__component0---ObjectPage', objectPage],
     ['__component0---ObjectPage--titleExpandedHeading-inner', makeElement('Early/Hold Shipment')],
     ['__component0---ObjectPage--btpTicketNumberSmartField-text', makeElement('10696568')],
@@ -2062,9 +2599,7 @@ test('Provide Feedback Early/Hold Shipment reads the five appended columns from 
   })
   const [row] = resolveTicketOwnerRows({}, detail.fields)
 
-  assert.equal(detail.kind, 'request-object-page')
-  assert.equal(detail.fields.taskType, 'Provide Feedback')
-  assert.equal(row.branchId, 'A')
+  assert.equal(detail.kind, 'provide-feedback-object-page')
   assert.equal(detail.fields.request, 'Early/Hold Shipment')
   assert.deepEqual(
     [
@@ -2090,159 +2625,6 @@ test('Provide Feedback Early/Hold Shipment reads the five appended columns from 
       'Hello, please improve PODD. Thanks. | Customer confirmed the requested date.',
     ]
   )
-})
-
-test('Provide Feedback reads responsive UI5 pop-in values for Original MOT, PODD, and Request Reason', async () => {
-  const { extractEarlyHoldShipmentFieldsFromBusinessFrame } = await import(
-    pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
-  )
-  const makeElement = (text, options = {}) => ({
-    innerText: text,
-    textContent: text,
-    ...options,
-  })
-  const makePopinPair = (label, value) => {
-    const header = makeElement(label)
-    const cell = makeElement(value)
-    return makeElement(`${label}\n${value}`, {
-      querySelector: (selector) => {
-        if (selector === '.sapMListTblSubCntHdr') return header
-        if (selector === '.sapMListTblSubCntVal') return cell
-        return null
-      },
-      querySelectorAll: () => [],
-    })
-  }
-  const popinRow = makeElement('', {
-    querySelectorAll: (selector) => String(selector).includes('.sapMListTblSubCntRow')
-      ? [
-          makePopinPair('Original MOT', 'Sea Freight Collect'),
-          makePopinPair('PODD', '2 Sept 2026'),
-          makePopinPair('Request Reason', 'Hard Launch'),
-        ]
-      : [],
-  })
-  const mainRow = makeElement('1 00010 10 CH90 5 1', {
-    nextElementSibling: popinRow,
-    querySelectorAll: (selector) => String(selector).includes('td')
-      ? [makeElement('1'), makeElement('00010')]
-      : [],
-    querySelector: () => null,
-  })
-  const requestedUpdateTable = makeElement('', {
-    id: '__component1---ObjectPage--requestedUpdateTable',
-    querySelectorAll: (selector) => {
-      const value = String(selector)
-      if (value.includes('columnheader') || value.includes('thead th')) return []
-      if (value.includes('tbody tr') || value.includes("tr[role='row']")) return [mainRow]
-      return []
-    },
-  })
-  const objectPage = makeElement('Early/Hold Shipment', {
-    querySelector: (selector) => String(selector).includes('--requestedUpdateTable')
-      ? requestedUpdateTable
-      : null,
-    querySelectorAll: () => [],
-  })
-  const target = {
-    evaluate: async (callback, payload) => {
-      const previousDocument = global.document
-      const previousWindow = global.window
-      global.document = {
-        body: objectPage,
-        getElementById: (id) => id === '__component1---ObjectPage' ? objectPage : null,
-        querySelector: (selector) => String(selector).includes('--requestedUpdateTable')
-          ? requestedUpdateTable
-          : null,
-      }
-      global.window = {}
-      try {
-        return await callback(payload)
-      } finally {
-        if (previousDocument === undefined) delete global.document
-        else global.document = previousDocument
-        if (previousWindow === undefined) delete global.window
-        else global.window = previousWindow
-      }
-    },
-  }
-
-  const fields = await extractEarlyHoldShipmentFieldsFromBusinessFrame(target, {
-    poNumber: '0902768735',
-  })
-
-  assert.equal(fields.originalMot, 'Sea Freight Collect')
-  assert.equal(fields.podd, '2 Sept 2026')
-  assert.equal(fields.requestReason, 'Hard Launch')
-  assert.deepEqual(fields.poItems, [{
-    poNumber: '0902768735',
-    originalMot: 'Sea Freight Collect',
-    podd: '2 Sept 2026',
-    requestReason: 'Hard Launch',
-  }])
-})
-
-test('Provide Feedback converts SAP binding PODD timestamps to readable dates', async () => {
-  const { extractEarlyHoldShipmentFieldsFromBusinessFrame } = await import(
-    pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
-  )
-  const requestedUpdateTable = {
-    id: '__component1---ObjectPage--requestedUpdateTable',
-    querySelectorAll: () => [],
-  }
-  const objectPage = {
-    querySelector: (selector) => String(selector).includes('--requestedUpdateTable')
-      ? requestedUpdateTable
-      : null,
-    querySelectorAll: () => [],
-  }
-  const target = {
-    evaluate: async (callback, payload) => {
-      const previousDocument = global.document
-      const previousWindow = global.window
-      global.document = {
-        body: objectPage,
-        getElementById: (id) => id === '__component1---ObjectPage' ? objectPage : null,
-        querySelector: (selector) => String(selector).includes('--requestedUpdateTable')
-          ? requestedUpdateTable
-          : null,
-      }
-      global.window = {
-        sap: {
-          ui: {
-            getCore: () => ({
-              byId: () => ({
-                getBinding: () => ({
-                  getCurrentContexts: () => [{
-                    getObject: () => ({
-                      purchaseOrderNumber: '0902768735',
-                      modeOfTransportExternal_name: 'Sea Freight Collect',
-                      purchaseOrderDeliveryDate: '/Date(1788307200000)/',
-                      RequestReasonLabel: 'Hard Launch',
-                    }),
-                  }],
-                }),
-              }),
-            }),
-          },
-        },
-      }
-      try {
-        return await callback(payload)
-      } finally {
-        if (previousDocument === undefined) delete global.document
-        else global.document = previousDocument
-        if (previousWindow === undefined) delete global.window
-        else global.window = previousWindow
-      }
-    },
-  }
-
-  const fields = await extractEarlyHoldShipmentFieldsFromBusinessFrame(target)
-
-  assert.equal(fields.originalMot, 'Sea Freight Collect')
-  assert.equal(fields.podd, '2 Sept 2026')
-  assert.equal(fields.requestReason, 'Hard Launch')
 })
 
 test('Early/Hold Shipment extensions stay paired per PO and remain blank for every other request type', async () => {
@@ -2527,7 +2909,7 @@ test('Review Main Ticket Resolution reads all 92 PO and Working Number pairs fro
   )
 })
 
-test('ticket details use the real Task Center Navigation detail column instead of a deep-link page', async () => {
+test('ticket details use the exact Task Center row action instead of a deep-link detail page', async () => {
   const { resolveTicketOwnerDetailEntryStrategy } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
   )
@@ -2541,8 +2923,9 @@ test('ticket details use the real Task Center Navigation detail column instead o
     }),
     {
       reviewMainReadOnly: true,
+      earlyHoldShipmentReadOnly: false,
       openViaUiLink: false,
-      source: 'task-center-navigation-detail-column',
+      source: 'task-center-case-row-action-menu',
     }
   )
   assert.deepEqual(
@@ -2552,8 +2935,9 @@ test('ticket details use the real Task Center Navigation detail column instead o
     }),
     {
       reviewMainReadOnly: true,
+      earlyHoldShipmentReadOnly: false,
       openViaUiLink: false,
-      source: 'task-center-navigation-detail-column',
+      source: 'task-center-case-row-action-menu',
     }
   )
   assert.deepEqual(
@@ -2565,8 +2949,9 @@ test('ticket details use the real Task Center Navigation detail column instead o
     }),
     {
       reviewMainReadOnly: false,
+      earlyHoldShipmentReadOnly: true,
       openViaUiLink: false,
-      source: 'task-center-navigation-detail-column',
+      source: 'task-center-case-row-action-menu',
     }
   )
   assert.deepEqual(
@@ -2578,100 +2963,56 @@ test('ticket details use the real Task Center Navigation detail column instead o
     }),
     {
       reviewMainReadOnly: false,
+      earlyHoldShipmentReadOnly: false,
       openViaUiLink: false,
-      source: 'task-center-navigation-detail-column',
+      source: 'task-center-case-row-action-menu',
     }
   )
 })
 
-test('ticket detail collection restores the Task Center list after success and recovers it after failure', () => {
-  const source = fs.readFileSync(path.join(ticketOwnerRoot, 'task-center-page.mjs'), 'utf8')
-  const start = source.indexOf('async function processTicketOwnerDetailTask(')
-  const end = source.indexOf('\nfunction buildDetailTaskQueue(', start)
-  assert.ok(start >= 0 && end > start)
-  const detailTaskSource = source.slice(start, end)
+test('ticket owner browser status cards stay in the upper-right corner', () => {
+  const progressSource = fs.readFileSync(
+    path.join(ticketOwnerRoot, 'progress-overlay.mjs'),
+    'utf8'
+  )
+  const serverSource = fs.readFileSync(path.join(appRoot, 'server.mjs'), 'utf8')
 
-  assert.match(detailTaskSource, /const taskCenterUrl = taskCenterPage\.url\(\)/)
-  assert.match(
-    detailTaskSource,
-    /await restoreTaskCenter\(taskCenterPage, openInApp, taskCenterUrl, timeoutMs\)/
-  )
-  assert.match(
-    detailTaskSource,
-    /await recoverTaskCenter\(taskCenterPage, taskCenterUrl, timeoutMs\)/
-  )
-  assert.ok(
-    detailTaskSource.indexOf('await restoreTaskCenter(') < detailTaskSource.indexOf('ok: true'),
-    'Task Center must be restored before a successful detail result is returned'
-  )
-
-  const restoreStart = source.indexOf('async function restoreTaskCenter(')
-  const recoverEnd = source.indexOf('\nasync function scrollTaskCenterRows(', restoreStart)
-  assert.ok(restoreStart >= 0 && recoverEnd > restoreStart)
-  const recoverySource = source.slice(restoreStart, recoverEnd)
-  assert.match(recoverySource, /closeTaskCenterDetailColumn\(page, timeoutMs\)/)
-  assert.match(recoverySource, /application-taskcenter-display-component---detail--closeButton/)
-  assert.match(recoverySource, /isTaskCenterSurfaceReady\(page\)/)
-  assert.match(recoverySource, /ensureTaskCenterListSurface\(page, taskCenterUrl, timeoutMs\)/)
-  assert.match(recoverySource, /page\.goto\(targetUrl/)
-  assert.match(recoverySource, /SAP Task Center 列表页面未真实恢复/)
-  assert.doesNotMatch(
-    recoverySource,
-    /page\.url\(\)\.includes\("taskcenter-display"\)[\s\S]*?return;/,
-    'the top-level URL must not be treated as proof that the Task Center list DOM is restored'
-  )
+  assert.match(progressSource, /"position:fixed",\s*\n\s*"right:18px",\s*\n\s*"top:18px"/)
+  assert.doesNotMatch(progressSource, /"left:18px"/)
+  assert.match(progressSource, /待详情补采或记录失败/)
+  assert.doesNotMatch(progressSource, /最终未获取/)
+  assert.match(serverSource, /"position:fixed",\s*\n\s*"right:18px",\s*\n\s*"top:18px"/)
+  assert.doesNotMatch(serverSource, /"left:18px"/)
 })
 
-test('ticket detail queue locates filtered tasks by scrolling the existing Task Center list without search input', () => {
-  const source = fs.readFileSync(path.join(ticketOwnerRoot, 'task-center-page.mjs'), 'utf8')
-  const start = source.indexOf('async function findVisibleTicketOwnerTaskCenterRow(')
-  const end = source.indexOf('\nasync function claimTaskIfAvailable(', start)
-  assert.ok(start >= 0 && end > start)
-  const locatorSource = source.slice(start, end)
+test('Task Center action routing cannot click the PO Details Excel export split button', async () => {
+  const { buildTaskCenterCaseActionSelectors } = await import(
+    pathToFileURL(path.join(appRoot, 'modules', 'sap-btp-login', 'task-center-case-action.mjs')).href
+  )
+  const { TICKET_OWNER_TASK_CENTER_ACTION_MENU_SELECTORS } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
+  )
+  const selectors = [
+    ...buildTaskCenterCaseActionSelectors(
+      'application-taskcenter-display-component---inboxTable-tableItem-__clone41',
+      'menu'
+    ),
+    ...TICKET_OWNER_TASK_CENTER_ACTION_MENU_SELECTORS,
+  ]
+  const excelExportArrowId =
+    '__xmlview3--smartTable.PODetails-btnExcelExport-internalSplitBtn-arrowButton-img'
 
-  assert.match(locatorSource, /moveTaskCenterRowsViewport\(page, "reset"\)/)
-  assert.match(locatorSource, /moveTaskCenterRowsViewport\(page, "advance"\)/)
-  assert.match(locatorSource, /worklist--page-contentWrapper/)
-  assert.match(locatorSource, /sapFDynamicPageContentWrapper\.sapUiScrollDelegate/)
-  assert.match(locatorSource, /rows\.filter\(\{ hasText: exactCasePattern \}\)/)
-  assert.match(locatorSource, /stableRows\.filter\(\{ hasText: exactTaskTypePattern \}\)/)
-  assert.match(locatorSource, /row: stableRow/)
-  assert.match(locatorSource, /element\.scrollTop = next/)
-  assert.match(locatorSource, /dispatchEvent\(new Event\("scroll"/)
-  assert.match(locatorSource, /exactCasePattern\.test\(text\)/)
-  assert.match(locatorSource, /!taskType \|\| text\.includes\(taskType\)/)
-  assert.doesNotMatch(locatorSource, /searchField/)
-  assert.doesNotMatch(locatorSource, /\.fill\(/)
-})
+  assert.ok(selectors.length > 0)
+  assert.equal(selectors.every((selector) => selector.includes('responseOptionsButtonMenu')), true)
+  assert.equal(selectors.some((selector) => selector.includes('btnExcelExport')), false)
+  assert.equal(excelExportArrowId.includes('responseOptionsButtonMenu'), false)
 
-test('ticket detail entry follows the practiced Task Center Navigation, Claim, Open in App flow', () => {
-  const source = fs.readFileSync(path.join(ticketOwnerRoot, 'task-center-page.mjs'), 'utf8')
-  const start = source.indexOf('async function openTicketOwnerTaskViaNavigationDetailColumn(')
-  const end = source.indexOf('\nasync function activateReviewMainPoDetailsTab(', start)
-  assert.ok(start >= 0 && end > start)
-  const entrySource = source.slice(start, end)
-
-  assert.match(entrySource, /button\[aria-label='Navigation'\]/)
-  assert.match(entrySource, /detailsObjectPageDynamicHeaderTitle-_actionsToolbar/)
-  assert.match(entrySource, /button:has-text\(\\"Claim\\"\)/)
-  assert.match(entrySource, /application-taskcenter-display-component---detail--openTaskButton/)
-  assert.match(entrySource, /waitForOpenInAppTarget/)
-  assert.match(entrySource, /task-center-navigation-detail-column/)
-  assert.doesNotMatch(entrySource, /searchField/)
-})
-
-test('Review Main business-frame detection follows the real header and PO Details structure', () => {
-  const source = fs.readFileSync(path.join(ticketOwnerRoot, 'task-center-page.mjs'), 'utf8')
-  const start = source.indexOf('async function findTicketBusinessFrame(')
-  const end = source.indexOf('\nasync function waitForOpenInAppReady(', start)
-  assert.ok(start >= 0 && end > start)
-  const detectorSource = source.slice(start, end)
-
-  assert.match(detectorSource, /expectedReviewMainTask/)
-  assert.match(detectorSource, /__xmlview3--header-innerTitle/)
-  assert.match(detectorSource, /smartTable\.PODetails/)
-  assert.match(detectorSource, /Case Number\\s\*:/)
-  assert.doesNotMatch(detectorSource, /expectedReviewMainTask\s*&&\s*\/Review/)
+  const taskCenterSource = fs.readFileSync(
+    path.join(ticketOwnerRoot, 'task-center-page.mjs'),
+    'utf8'
+  )
+  assert.doesNotMatch(taskCenterSource, /button\[title='Open Menu'\]/)
+  assert.doesNotMatch(taskCenterSource, /button\[aria-label='Open Menu'\]\[aria-haspopup='menu'\]/)
 })
 
 test('Task Type field policy blocks hidden OData values and limits workbook enrichment to A B C', async () => {
@@ -2690,13 +3031,15 @@ test('Task Type field policy blocks hidden OData values and limits workbook enri
     releaseLookup: {
       byPo: new Map([[
         '0903209383',
-        { factory: 'LOOKUP_FACTORY', workingNumber: 'RCLOOKUP001' },
+        { factory: 'LOOKUP_FACTORY', workingNumber: 'IGNORED_RELEASE_WORKING' },
       ]]),
     },
     factoryPriceLookup: {
+      byFactory: new Map([
+        ['LOOKUP_FACTORY', { workingNumber: 'RCLOOKUP001', merch: 'LOOKUP MERCH' }],
+      ]),
       byWorking: new Map([
         ['RCPAGE001', { merch: 'PAGE MERCH' }],
-        ['RCLOOKUP001', { merch: 'LOOKUP MERCH' }],
       ]),
     },
   }
@@ -2740,7 +3083,7 @@ test('Task Type field policy blocks hidden OData values and limits workbook enri
     hasReleaseLookup: false,
     hasFactoryPriceLookup: false,
     releaseLookup: { byPo: new Map() },
-    factoryPriceLookup: { byWorking: new Map() },
+    factoryPriceLookup: { byFactory: new Map(), byWorking: new Map() },
   }
   const sanitized = applyTicketOwnerExcelLookups({
     task: cTaskWithHiddenOData,
@@ -2888,6 +3231,16 @@ test('ticket owner treats a closed page as a batch interruption', async () => {
 
   assert.equal(isTicketOwnerBrowserInterruption(null, { isClosed: () => true }), true)
   assert.equal(isTicketOwnerBrowserInterruption(new Error('ordinary OData failure'), { isClosed: () => false }), false)
+  assert.equal(
+    isTicketOwnerBrowserInterruption(
+      new Error('page.waitForTimeout: Target page, context or browser has been closed'),
+      {
+        isClosed: () => false,
+        context: () => ({ browser: () => ({ isConnected: () => true }) }),
+      }
+    ),
+    false
+  )
 })
 
 test('authenticated session recovery creates a replacement page in a live context', async () => {
@@ -2976,8 +3329,10 @@ test('authenticated session recovery relaunches a disconnected browser with save
 
 test('failed ticket owner collection keeps the browser inspection path enabled', () => {
   const serverSource = fs.readFileSync(path.join(appRoot, 'server.mjs'), 'utf8')
-  assert.match(serverSource, /const finalOk = loginSuccess && workflowOk && taskCenterOk;/)
-  assert.match(serverSource, /runFailed = !finalOk;/)
+  assert.match(
+    serverSource,
+    /const finalOk = loginSuccess && workflowOk && taskCenterOk;[\s\S]{0,200}?runFailed = !finalOk;/
+  )
   assert.match(serverSource, /recoverAuthenticatedBrowserSession\(\{/)
   assert.match(serverSource, /retainFailedBrowserSession\(\{ browser, context, page \}\)/)
   assert.doesNotMatch(serverSource, /await pageWait\(page, keepOpenMs\)/)

@@ -60,6 +60,7 @@ import {
 import {
   attachActiveRunBrowserSession,
   cancelActiveRunBrowserSession,
+  updateActiveRunInPlace,
 } from "./shared/active-run-browser-session.mjs";
 import {
   attachActiveRunMetadata,
@@ -537,20 +538,7 @@ function updateActiveRun(runIdOrPatch, maybePatch) {
     return null;
   }
 
-  const nextProgress = patch.progress && typeof patch.progress === "object"
-    ? {
-        ...(currentRun.progress && typeof currentRun.progress === "object" ? currentRun.progress : {}),
-        ...patch.progress,
-        updatedAt: new Date().toISOString(),
-      }
-    : currentRun.progress;
-  const nextRun = {
-    ...currentRun,
-    ...patch,
-    ...(nextProgress ? { progress: nextProgress } : {}),
-  };
-  activeRuns.set(runId, nextRun);
-  return nextRun;
+  return updateActiveRunInPlace(currentRun, patch);
 }
 
 function setActiveRun(run) {
@@ -10631,7 +10619,7 @@ async function injectAutomationBadge(target, payload) {
       root.setAttribute("data-tos-browser-automation-badge", "true");
       root.style.cssText = [
         "position:fixed",
-        "left:18px",
+        "right:18px",
         "top:18px",
         "z-index:2147483647",
         "width:320px",

@@ -112,6 +112,7 @@ export function applyTicketOwnerExcelLookups({ task, fields, row, lookups }) {
 
   let changed = false;
   const taskType = normalizeText(nextFields.taskType || row?.["Task Type"] || task?.taskType);
+  const isReviewSubTicket = taskType.toLowerCase().includes("review sub-ticket resolution");
   const fieldPolicy = getTicketOwnerFieldPolicy(task || {}, {
     ...nextFields,
     taskType,
@@ -148,7 +149,9 @@ export function applyTicketOwnerExcelLookups({ task, fields, row, lookups }) {
   const canUseReleaseLookup = hasReleaseLookup && (
     fieldPolicy.supplemental.factory || fieldPolicy.supplemental.workingNumber
   );
-  const canUseFactoryPriceLookup = hasFactoryPriceLookup && fieldPolicy.supplemental.merch;
+  const canUseFactoryPriceLookup = hasFactoryPriceLookup && (
+    fieldPolicy.supplemental.merch || fieldPolicy.supplemental.workingNumber
+  );
 
   if (canUseReleaseLookup && poNumber && (!factory || !workingNumber)) {
     const releaseMatch = lookups.releaseLookup?.byPo?.get(normalizePoKey(poNumber));
@@ -162,27 +165,34 @@ export function applyTicketOwnerExcelLookups({ task, fields, row, lookups }) {
       nextFields.factoryCode = nextFields.factoryCode || releaseMatch.factory;
       changed = true;
     }
-    if (releaseMatch?.workingNumber && !workingNumber) {
+    if (!isReviewSubTicket && releaseMatch?.workingNumber && !workingNumber) {
       nextFields.workingNumber = releaseMatch.workingNumber;
       changed = true;
     }
   }
 
   const currentWorkingNumber = normalizeWorkingNumber(nextFields.workingNumber || workingNumber);
+  const currentFactory = normalizeText(nextFields.factory || nextFields.factoryCode || factory);
   const factoryPriceMatch = canUseFactoryPriceLookup
     ? findFactoryPriceMatch(lookups.factoryPriceLookup, {
+      factory: isReviewSubTicket ? currentFactory : "",
       workingNumber: currentWorkingNumber,
     })
     : null;
   if (canUseFactoryPriceLookup) {
     attempts.push({
       type: "factory-price",
+      factory: currentFactory,
       workingNumber: currentWorkingNumber,
       found: Boolean(factoryPriceMatch),
       matchMode: factoryPriceMatch?.matchMode || "",
     });
   }
 
+  if (isReviewSubTicket && factoryPriceMatch?.workingNumber && !normalizeWorkingNumber(nextFields.workingNumber)) {
+    nextFields.workingNumber = factoryPriceMatch.workingNumber;
+    changed = true;
+  }
   if (factoryPriceMatch?.merch && !normalizeText(nextFields.merch)) {
     nextFields.merch = factoryPriceMatch.merch;
     changed = true;
@@ -205,6 +215,9 @@ export function enrichTicketOwnerRowWithExcelLookups(row, lookups) {
   }
 
   const next = { ...row };
+  const isReviewSubTicket = normalizeText(next["Task Type"])
+    .toLowerCase()
+    .includes("review sub-ticket resolution");
   const fieldPolicy = getTicketOwnerFieldPolicy(row, row);
   if (!fieldPolicy.page.workingNumber) {
     next["Working Number"] = "";
@@ -224,7 +237,9 @@ export function enrichTicketOwnerRowWithExcelLookups(row, lookups) {
   const canUseReleaseLookup = hasReleaseLookup && (
     fieldPolicy.supplemental.factory || fieldPolicy.supplemental.workingNumber
   );
-  const canUseFactoryPriceLookup = hasFactoryPriceLookup && fieldPolicy.supplemental.merch;
+  const canUseFactoryPriceLookup = hasFactoryPriceLookup && (
+    fieldPolicy.supplemental.merch || fieldPolicy.supplemental.workingNumber
+  );
 
   if (canUseReleaseLookup && poNumber && (!factory || !workingNumber)) {
     const releaseMatch = lookups.releaseLookup?.byPo?.get(normalizePoKey(poNumber));
@@ -232,7 +247,7 @@ export function enrichTicketOwnerRowWithExcelLookups(row, lookups) {
       factory = releaseMatch.factory;
       next.Factory = factory;
     }
-    if (fieldPolicy.supplemental.workingNumber && releaseMatch?.workingNumber && !workingNumber) {
+    if (!isReviewSubTicket && fieldPolicy.supplemental.workingNumber && releaseMatch?.workingNumber && !workingNumber) {
       workingNumber = releaseMatch.workingNumber;
       next["Working Number"] = workingNumber;
     }
@@ -240,9 +255,14 @@ export function enrichTicketOwnerRowWithExcelLookups(row, lookups) {
 
   const factoryPriceMatch = canUseFactoryPriceLookup
     ? findFactoryPriceMatch(lookups.factoryPriceLookup, {
+      factory: isReviewSubTicket ? factory : "",
       workingNumber,
     })
     : null;
+  if (isReviewSubTicket && factoryPriceMatch?.workingNumber && !workingNumber) {
+    workingNumber = factoryPriceMatch.workingNumber;
+    next["Working Number"] = workingNumber;
+  }
   if (factoryPriceMatch?.merch && !normalizeText(next.Merch)) {
     next.Merch = factoryPriceMatch.merch;
   }
@@ -254,8 +274,8 @@ function parseReleaseLookupWorkbooks(xlsx, payloads) {
   for (const payload of payloads) {
     for (const sheet of readWorkbookSheets(xlsx, payload)) {
       const table = findHeaderTable(sheet.rows, ["poNumber"], 1);
-      if (!table || (table.columns.factory === undefined && table.columns.workingNumber === undefined)) {
-        lookup.warnings.push(`${payload.fileName || "Release/Unrelease"}:${sheet.name} missing PO and Factory/Working headers`);
+      if (!table || table.columns.factory === undefined) {
+        lookup.warnings.push(`${payload.fileName || "Release/Unrelease"}:${sheet.name} missing PO/Factory headers`);
         continue;
       }
       for (let index = table.headerRowIndex + 1; index < sheet.rows.length; index += 1) {
@@ -263,7 +283,7 @@ function parseReleaseLookupWorkbooks(xlsx, payloads) {
         const poNumber = normalizePoNumber(record.poNumber);
         const factory = normalizeText(record.factory);
         const workingNumber = normalizeWorkingNumber(record.workingNumber);
-        if (!poNumber || (!factory && !workingNumber)) {
+        if (!poNumber || !factory) {
           continue;
         }
         const poKey = normalizePoKey(poNumber);
@@ -290,13 +310,14 @@ function parseReleaseLookupWorkbooks(xlsx, payloads) {
 
 function parseFactoryPriceWorkbooks(xlsx, payloads) {
   const lookup = createEmptyLookup("factory-price");
+  lookup.byFactory = new Map();
   lookup.byWorking = new Map();
 
   for (const payload of payloads) {
     for (const sheet of readWorkbookSheets(xlsx, payload)) {
-      const table = findHeaderTable(sheet.rows, ["workingNumber", "merch"], 2);
-      if (!table) {
-        lookup.warnings.push(`${payload.fileName || "Factory Price"}:${sheet.name} missing Working/Merch headers`);
+      const table = findHeaderTable(sheet.rows, ["factory"], 1);
+      if (!table || (table.columns.workingNumber === undefined && table.columns.merch === undefined)) {
+        lookup.warnings.push(`${payload.fileName || "Factory Price"}:${sheet.name} missing Factory and Working/Merch headers`);
         continue;
       }
       for (let index = table.headerRowIndex + 1; index < sheet.rows.length; index += 1) {
@@ -306,7 +327,7 @@ function parseFactoryPriceWorkbooks(xlsx, payloads) {
           index + 1,
           payload.fileName,
         );
-        if (!record.workingNumber || !record.merch) {
+        if (!record.factory || (!record.workingNumber && !record.merch)) {
           continue;
         }
         addFactoryPriceRecord(lookup, record);
@@ -318,6 +339,10 @@ function parseFactoryPriceWorkbooks(xlsx, payloads) {
 }
 
 function addFactoryPriceRecord(lookup, record) {
+  const factoryKey = normalizeFactoryKey(record.factory);
+  if (factoryKey && !lookup.byFactory.has(factoryKey)) {
+    lookup.byFactory.set(factoryKey, record);
+  }
   const workingKey = normalizeWorkingKey(record.workingNumber);
   if (workingKey && !lookup.byWorking.has(workingKey)) {
     lookup.byWorking.set(workingKey, record);
@@ -325,9 +350,16 @@ function addFactoryPriceRecord(lookup, record) {
   lookup.rowCount += 1;
 }
 
-function findFactoryPriceMatch(lookup, { workingNumber }) {
+function findFactoryPriceMatch(lookup, { factory, workingNumber }) {
   if (!lookup) {
     return null;
+  }
+  const factoryKey = normalizeFactoryKey(factory);
+  if (factoryKey) {
+    const byFactory = lookup.byFactory?.get(factoryKey);
+    if (byFactory) {
+      return { ...byFactory, matchMode: "factory" };
+    }
   }
   const workingKey = normalizeWorkingKey(workingNumber);
   if (workingKey) {
@@ -463,6 +495,8 @@ function createEmptyLookup(type) {
     rowCount: 0,
     warnings: [],
     byPo: new Map(),
+    byFactory: new Map(),
+    byWorking: new Map(),
   };
 }
 

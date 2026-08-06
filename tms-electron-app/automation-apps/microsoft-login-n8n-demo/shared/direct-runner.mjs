@@ -130,6 +130,8 @@ function normalizeProgress(progress) {
     percent: clampPercent(input.percent),
     totalCount: toNonNegativeInteger(input.totalCount),
     completedCount: toNonNegativeInteger(input.completedCount),
+    overallTotalCount: toNonNegativeInteger(input.overallTotalCount),
+    overallCompletedCount: toNonNegativeInteger(input.overallCompletedCount),
     successCount: toNonNegativeInteger(input.successCount),
     failedCount: toNonNegativeInteger(input.failedCount),
     attemptedCount: toNonNegativeInteger(input.attemptedCount),

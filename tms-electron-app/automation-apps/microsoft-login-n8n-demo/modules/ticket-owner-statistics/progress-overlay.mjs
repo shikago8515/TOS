@@ -70,9 +70,19 @@ export function progressDetailsFromState(state = {}) {
   const currentTickets = Array.from(state?.active?.values?.() || [])
     .map((item) => String(item || "").trim())
     .filter(Boolean);
+  const stageCompletedCount = toProgressCount(state.completedCount);
+  const overallTotalCount = toProgressCount(state.overallTotalCount);
+  const overallCompletedCount = overallTotalCount > 0
+    ? Math.min(
+        overallTotalCount,
+        toProgressCount(state.overallCompletedOffset) + stageCompletedCount
+      )
+    : 0;
   return {
     totalCount: toProgressCount(state.totalCount),
-    completedCount: toProgressCount(state.completedCount),
+    completedCount: stageCompletedCount,
+    overallTotalCount,
+    overallCompletedCount,
     successCount: toProgressCount(state.successCount),
     failedCount: toProgressCount(state.failedCount),
     attemptedCount: toProgressCount(state.attemptedCount),
@@ -100,6 +110,8 @@ function normalizeTicketOwnerProgress(progress) {
     percent: Math.max(0, Math.min(100, Math.round(Number(input.percent) || 0))),
     totalCount: toProgressCount(input.totalCount),
     completedCount: toProgressCount(input.completedCount),
+    overallTotalCount: toProgressCount(input.overallTotalCount),
+    overallCompletedCount: toProgressCount(input.overallCompletedCount),
     successCount: toProgressCount(input.successCount),
     failedCount: toProgressCount(input.failedCount),
     attemptedCount: toProgressCount(input.attemptedCount),
@@ -144,14 +156,17 @@ function formatProgressMessage(message, progress = {}) {
   if (details.concurrencyCount > 1) {
     parts.push(`并发 ${details.concurrencyCount}`);
   }
+  if (details.overallTotalCount > 0) {
+    parts.push(`总进度 ${Math.min(details.overallCompletedCount, details.overallTotalCount)}/${details.overallTotalCount}`);
+  }
   if (details.totalCount > 0) {
-    parts.push(`已生成 ${details.completedCount}/${details.totalCount}`);
+    parts.push(`${details.overallTotalCount > 0 ? "当前阶段" : "已完成"} ${details.completedCount}/${details.totalCount}`);
   }
   if (details.attemptedCount > 0) {
     parts.push(`已尝试 ${details.attemptedCount}`);
   }
   if (details.failedCount > 0) {
-    parts.push(`最终未获取 ${details.failedCount}`);
+    parts.push(`待详情补采或记录失败 ${details.failedCount}`);
   }
   if (details.activeCount > 0) {
     const current = details.currentTickets.length
@@ -168,6 +183,7 @@ function formatProgressMessage(message, progress = {}) {
 async function injectTicketOwnerProgress(target, message, percent, details = {}) {
   await target.evaluate(({ message: progressMessage, percent: progressPercent, details: progressDetails }) => {
     const id = "tos-ticket-owner-progress";
+    const overlayVersion = "ticket-owner-progress-v2-right";
     const progressRootSelector = [
       `#${id}`,
       "[data-tos-ticket-owner-progress='true']",
@@ -189,8 +205,12 @@ async function injectTicketOwnerProgress(target, message, percent, details = {})
     ].join(",")).forEach((element) => element.remove());
 
     const existingRoots = Array.from(document.querySelectorAll(progressRootSelector));
-    let root = existingRoots[0] || null;
-    existingRoots.slice(1).forEach((element) => element.remove());
+    let root = existingRoots.find(
+      (element) => element.getAttribute("data-tos-ticket-owner-progress-version") === overlayVersion
+    ) || null;
+    existingRoots
+      .filter((element) => element !== root)
+      .forEach((element) => element.remove());
     if (!root) {
       root = document.createElement("div");
       root.id = id;
@@ -198,9 +218,10 @@ async function injectTicketOwnerProgress(target, message, percent, details = {})
       root.setAttribute("aria-live", "polite");
       root.setAttribute("aria-hidden", "true");
       root.setAttribute("data-tos-ticket-owner-progress", "true");
+      root.setAttribute("data-tos-ticket-owner-progress-version", overlayVersion);
       root.style.cssText = [
         "position:fixed",
-        "left:18px",
+        "right:18px",
         "top:18px",
         "z-index:2147483647",
         "width:340px",
@@ -245,6 +266,13 @@ async function injectTicketOwnerProgress(target, message, percent, details = {})
       document.documentElement.appendChild(root);
     }
 
+    // A SAP tab can survive between helper runs. Always overwrite the old
+    // left/top inline coordinates so a stale pre-v2 card cannot be reused.
+    root.style.left = "auto";
+    root.style.right = "18px";
+    root.style.top = "18px";
+    root.style.bottom = "auto";
+    root.style.transform = "none";
     root.style.pointerEvents = "none";
     root.querySelectorAll("*").forEach((element) => {
       element.style.pointerEvents = "none";
@@ -272,6 +300,8 @@ async function injectTicketOwnerProgress(target, message, percent, details = {})
     if (metaNode) {
       const total = Number(progressDetails?.totalCount || 0);
       const completed = Number(progressDetails?.completedCount || 0);
+      const overallTotal = Number(progressDetails?.overallTotalCount || 0);
+      const overallCompleted = Number(progressDetails?.overallCompletedCount || 0);
       const attempted = Number(progressDetails?.attemptedCount || 0);
       const failed = Number(progressDetails?.failedCount || 0);
       const active = Number(progressDetails?.activeCount || 0);
@@ -297,14 +327,17 @@ async function injectTicketOwnerProgress(target, message, percent, details = {})
       if (concurrency > 1) {
         parts.push(`并发 ${concurrency}`);
       }
+      if (overallTotal > 0) {
+        parts.push(`总进度 ${Math.min(overallCompleted, overallTotal)}/${overallTotal}`);
+      }
       if (total > 0) {
-        parts.push(`已生成 ${completed}/${total}`);
+        parts.push(`${overallTotal > 0 ? "当前阶段" : "已完成"} ${completed}/${total}`);
       }
       if (attempted > 0) {
         parts.push(`已尝试 ${attempted}`);
       }
       if (failed > 0) {
-        parts.push(`最终未获取 ${failed}`);
+        parts.push(`待详情补采或记录失败 ${failed}`);
       }
       if (active > 0) {
         parts.push(`正在处理 ${active} 个`);

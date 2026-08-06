@@ -5,7 +5,17 @@ import { TICKET_OWNER_COLUMNS, toTicketOwnerWorkbookRows } from "./ticket-fields
 
 const WORKSHEET_NAME = "Ticket ownership";
 const SUMMARY_WORKSHEET_NAME = "执行汇总";
+const FAILURE_WORKSHEET_NAME = "失败记录";
 const WORKBOOK_FILE_NAME = "Ticket ownership.xlsx";
+const FAILURE_COLUMNS = Object.freeze([
+  "Case Number",
+  "Task Type",
+  "Request",
+  "PO Number",
+  "Failure Code",
+  "Failure Reason",
+  "Status",
+]);
 const TASK_TYPE_IMPLEMENTATION_STATUS = Object.freeze([
   { taskType: "Provide Feedback", status: "已做" },
   { taskType: "Review Main Ticket Resolution", status: "已做" },
@@ -66,7 +76,20 @@ export async function persistTicketOwnerStatisticsArtifacts(deps, result) {
 export function writeTicketOwnerWorkbook(xlsx, outputXlsxPath, rows, result = {}) {
   const workbookRows = toTicketOwnerWorkbookRows(rows);
   const executionSummary = buildTicketOwnerExecutionSummary(result, workbookRows);
-  writeStyledTicketOwnerWorkbook(outputXlsxPath, workbookRows, executionSummary);
+  const failureRows = buildTicketOwnerFailureRows(result?.failedTickets);
+  writeStyledTicketOwnerWorkbook(outputXlsxPath, workbookRows, executionSummary, failureRows);
+}
+
+export function buildTicketOwnerFailureRows(failedTickets = []) {
+  return (Array.isArray(failedTickets) ? failedTickets : []).map((item) => ({
+    "Case Number": String(item?.caseNumber || item?.["Case Number"] || "").trim(),
+    "Task Type": String(item?.taskType || item?.["Task Type"] || "").trim(),
+    Request: String(item?.request || item?.Request || "").trim(),
+    "PO Number": String(item?.poNumber || item?.["PO Number"] || "").trim(),
+    "Failure Code": String(item?.failureCode || "DETAIL_COLLECTION_FAILED").trim(),
+    "Failure Reason": String(item?.message || item?.reason || "详情页采集失败").trim(),
+    Status: "未完成",
+  }));
 }
 
 export function buildTicketOwnerExecutionSummary(result = {}, workbookRows = []) {
@@ -84,25 +107,24 @@ export function buildTicketOwnerExecutionSummary(result = {}, workbookRows = [])
     result?.odataLookup?.filteredTotalCount,
     result?.filteredTotalCount
   );
-  const discoveredTicketCount = firstNonNegativeInteger(
-    result?.candidateCoverage?.discoveredCount,
-    result?.odataLookup?.discoveredTaskCount,
-    result?.discoveredTaskCount
-  );
   const failedTicketCount = firstNonNegativeInteger(result?.failedTicketCount) || 0;
-  const ignoredTaskCount = firstNonNegativeInteger(
-    result?.candidateCoverage?.ignoredTaskCount,
-    result?.odataLookup?.unsupportedTaskCount
-  ) || 0;
-  const systemTicketCount = filteredTicketCount ?? Math.max(
-    discoveredTicketCount ?? 0,
-    exportedTicketCount + failedTicketCount + ignoredTaskCount
+  const processedTicketCount = exportedTicketCount + failedTicketCount;
+  const systemTicketCount = Math.max(
+    processedTicketCount,
+    filteredTicketCount ?? 0
   );
-  const selectedTaskTypes = [...new Set(
+  const resultSelectedTaskTypes = [...new Set(
     (Array.isArray(result?.selectedTaskTypes) ? result.selectedTaskTypes : [])
       .map((value) => String(value || "").trim())
       .filter(Boolean)
   )];
+  const selectedTaskTypes = resultSelectedTaskTypes.length > 0
+    ? resultSelectedTaskTypes
+    : [...new Set(
+      normalizedWorkbookRows
+        .map((row) => String(row?.["Task Type"] || "").trim())
+        .filter(Boolean)
+    )];
 
   return {
     systemTicketCount,
@@ -114,22 +136,26 @@ export function buildTicketOwnerExecutionSummary(result = {}, workbookRows = [])
   };
 }
 
-function writeStyledTicketOwnerWorkbook(outputXlsxPath, workbookRows, executionSummary) {
+function writeStyledTicketOwnerWorkbook(outputXlsxPath, workbookRows, executionSummary, failureRows = []) {
+  const hasFailureSheet = failureRows.length > 0;
   const maxRow = Math.max(workbookRows.length + 1, 1);
   const tableRef = `A1:${columnName(TICKET_OWNER_COLUMNS.length)}${maxRow}`;
   const files = new Map([
-    ["[Content_Types].xml", buildContentTypesXml()],
+    ["[Content_Types].xml", buildContentTypesXml(hasFailureSheet)],
     ["_rels/.rels", buildRootRelsXml()],
-    ["docProps/app.xml", buildAppXml()],
+    ["docProps/app.xml", buildAppXml(hasFailureSheet)],
     ["docProps/core.xml", buildCoreXml()],
-    ["xl/workbook.xml", buildWorkbookXml()],
-    ["xl/_rels/workbook.xml.rels", buildWorkbookRelsXml()],
+    ["xl/workbook.xml", buildWorkbookXml(hasFailureSheet)],
+    ["xl/_rels/workbook.xml.rels", buildWorkbookRelsXml(hasFailureSheet)],
     ["xl/styles.xml", buildStylesXml()],
     ["xl/worksheets/sheet1.xml", buildWorksheetXml(workbookRows, tableRef)],
     ["xl/worksheets/sheet2.xml", buildSummaryWorksheetXml(executionSummary)],
     ["xl/worksheets/_rels/sheet1.xml.rels", buildSheetRelsXml()],
     ["xl/tables/table1.xml", buildTableXml(tableRef)],
   ]);
+  if (hasFailureSheet) {
+    files.set("xl/worksheets/sheet3.xml", buildFailureWorksheetXml(failureRows));
+  }
   writeFileSync(outputXlsxPath, buildZip(files));
 }
 
@@ -259,6 +285,37 @@ function buildSummaryWorksheetXml(summary) {
 </worksheet>`);
 }
 
+function buildFailureWorksheetXml(failureRows) {
+  const columnWidths = [18, 32, 32, 18, 26, 64, 14];
+  const columnsXml = FAILURE_COLUMNS.map((_, index) => (
+    `<col min="${index + 1}" max="${index + 1}" width="${columnWidths[index]}" customWidth="1"/>`
+  )).join("");
+  const allRows = [
+    FAILURE_COLUMNS,
+    ...failureRows.map((row) => FAILURE_COLUMNS.map((column) => row[column] ?? "")),
+  ];
+  const rowsXml = allRows.map((values, rowIndex) => {
+    const rowNumber = rowIndex + 1;
+    const styleIndex = rowIndex === 0 ? 1 : 17;
+    const cells = values.map((value, columnIndex) => (
+      `<c r="${columnName(columnIndex + 1)}${rowNumber}" t="inlineStr" s="${styleIndex}">` +
+      `<is><t>${xmlEscape(value)}</t></is></c>`
+    )).join("");
+    return `<row r="${rowNumber}" ht="24" customHeight="1">${cells}</row>`;
+  }).join("");
+  const lastRow = Math.max(1, allRows.length);
+
+  return xmlDocument(`
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <dimension ref="A1:G${lastRow}"/>
+  <sheetViews><sheetView workbookViewId="0"><selection activeCell="A1" sqref="A1"/></sheetView></sheetViews>
+  <sheetFormatPr defaultRowHeight="18"/>
+  <cols>${columnsXml}</cols>
+  <sheetData>${rowsXml}</sheetData>
+  <autoFilter ref="A1:G${lastRow}"/>
+</worksheet>`);
+}
+
 function inlineStringCell(reference, value, styleIndex) {
   return `<c r="${reference}" t="inlineStr" s="${styleIndex}"><is><t>${xmlEscape(value)}</t></is></c>`;
 }
@@ -293,7 +350,7 @@ function buildStylesXml() {
     <font><b/><sz val="20"/><color rgb="FF1F1F1F"/><name val="Calibri"/><family val="2"/></font>
     <font><b/><sz val="11"/><color rgb="FF1F1F1F"/><name val="Calibri"/><family val="2"/></font>
   </fonts>
-  <fills count="17">
+  <fills count="18">
     <fill><patternFill patternType="none"/></fill>
     <fill><patternFill patternType="gray125"/></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FF5B9BD5"/><bgColor indexed="64"/></patternFill></fill>
@@ -311,6 +368,7 @@ function buildStylesXml() {
     <fill><patternFill patternType="solid"><fgColor rgb="FFE2F0D9"/><bgColor indexed="64"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFFFE699"/><bgColor indexed="64"/></patternFill></fill>
     <fill><patternFill patternType="solid"><fgColor rgb="FFDDEBF7"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF4CCCC"/><bgColor indexed="64"/></patternFill></fill>
   </fills>
   <borders count="3">
     <border><left/><right/><top/><bottom/><diagonal/></border>
@@ -330,7 +388,7 @@ function buildStylesXml() {
     </border>
   </borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="17">
+  <cellXfs count="18">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
     <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="49" fontId="0" fillId="3" borderId="1" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>
@@ -342,12 +400,13 @@ function buildStylesXml() {
     <xf numFmtId="3" fontId="3" fillId="9" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="0" fontId="1" fillId="10" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="3" fontId="3" fillId="11" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="1" fillId="12" borderId="0" xfId="0" applyFont="1" applyFill="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="1" fillId="12" borderId="0" xfId="0" applyFont="1" applyFill="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="0" fontId="1" fillId="13" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>
-    <xf numFmtId="49" fontId="0" fillId="4" borderId="2" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="49" fontId="0" fillId="4" borderId="2" xfId="0" applyNumberFormat="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="0" fontId="4" fillId="14" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="0" fontId="4" fillId="15" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>
     <xf numFmtId="0" fontId="4" fillId="16" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="49" fontId="4" fillId="17" borderId="2" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
   </cellXfs>
   <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
   <dxfs count="0"/>
@@ -355,7 +414,10 @@ function buildStylesXml() {
 </styleSheet>`);
 }
 
-function buildContentTypesXml() {
+function buildContentTypesXml(hasFailureSheet = false) {
+  const failureOverride = hasFailureSheet
+    ? '<Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+    : "";
   return xmlDocument(`
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
@@ -367,6 +429,7 @@ function buildContentTypesXml() {
   <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
   <Override PartName="/xl/tables/table1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml"/>
   <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  ${failureOverride}
 </Types>`);
 }
 
@@ -379,12 +442,17 @@ function buildRootRelsXml() {
 </Relationships>`);
 }
 
-function buildWorkbookRelsXml() {
+function buildWorkbookRelsXml(hasFailureSheet = false) {
+  const failureRelationship = hasFailureSheet
+    ? '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/>'
+    : "";
+  const stylesRelationshipId = hasFailureSheet ? "rId4" : "rId3";
   return xmlDocument(`
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
   <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
-  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  ${failureRelationship}
+  <Relationship Id="${stylesRelationshipId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
 </Relationships>`);
 }
 
@@ -395,26 +463,34 @@ function buildSheetRelsXml() {
 </Relationships>`);
 }
 
-function buildWorkbookXml() {
+function buildWorkbookXml(hasFailureSheet = false) {
+  const failureSheet = hasFailureSheet
+    ? `<sheet name="${xmlEscape(FAILURE_WORKSHEET_NAME)}" sheetId="3" r:id="rId3"/>`
+    : "";
   return xmlDocument(`
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <bookViews><workbookView xWindow="0" yWindow="0" windowWidth="16000" windowHeight="9000"/></bookViews>
   <sheets>
     <sheet name="${xmlEscape(WORKSHEET_NAME)}" sheetId="1" r:id="rId1"/>
     <sheet name="${xmlEscape(SUMMARY_WORKSHEET_NAME)}" sheetId="2" r:id="rId2"/>
+    ${failureSheet}
   </sheets>
   <calcPr calcId="191029" fullCalcOnLoad="1"/>
 </workbook>`);
 }
 
-function buildAppXml() {
+function buildAppXml(hasFailureSheet = false) {
+  const worksheetCount = hasFailureSheet ? 3 : 2;
+  const failureTitle = hasFailureSheet
+    ? `<vt:lpstr>${xmlEscape(FAILURE_WORKSHEET_NAME)}</vt:lpstr>`
+    : "";
   return xmlDocument(`
 <Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">
   <Application>TOS Automation</Application>
   <DocSecurity>0</DocSecurity>
   <ScaleCrop>false</ScaleCrop>
-  <HeadingPairs><vt:vector size="2" baseType="variant"><vt:variant><vt:lpstr>Worksheets</vt:lpstr></vt:variant><vt:variant><vt:i4>2</vt:i4></vt:variant></vt:vector></HeadingPairs>
-  <TitlesOfParts><vt:vector size="2" baseType="lpstr"><vt:lpstr>${xmlEscape(WORKSHEET_NAME)}</vt:lpstr><vt:lpstr>${xmlEscape(SUMMARY_WORKSHEET_NAME)}</vt:lpstr></vt:vector></TitlesOfParts>
+  <HeadingPairs><vt:vector size="2" baseType="variant"><vt:variant><vt:lpstr>Worksheets</vt:lpstr></vt:variant><vt:variant><vt:i4>${worksheetCount}</vt:i4></vt:variant></vt:vector></HeadingPairs>
+  <TitlesOfParts><vt:vector size="${worksheetCount}" baseType="lpstr"><vt:lpstr>${xmlEscape(WORKSHEET_NAME)}</vt:lpstr><vt:lpstr>${xmlEscape(SUMMARY_WORKSHEET_NAME)}</vt:lpstr>${failureTitle}</vt:vector></TitlesOfParts>
 </Properties>`);
 }
 

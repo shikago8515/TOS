@@ -93,13 +93,37 @@ export async function claimTaskCenterCaseRowIfAvailable(matchedCaseRow) {
     return { clicked: false, reason: "claim-control-not-found" };
   }
 
-  const label = String(await control.locator.innerText().catch(() => ""))
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!isTaskCenterClaimLabel(label)) {
-    return { clicked: false, label, reason: "already-claimed-or-other-action" };
+  const activation = await control.locator.evaluate((element) => {
+    const normalize = (value) => String(value || "")
+      .replace(/\s+/g, " ")
+      .trim();
+    const label = normalize(
+      element.innerText
+      || element.textContent
+      || element.value
+      || element.getAttribute?.("aria-label")
+      || element.getAttribute?.("title")
+    );
+    const normalized = label.toLocaleLowerCase("en-US");
+    const id = normalize(element.id);
+    const exactClaim = normalized === "claim" || normalized === "\u9886\u53d6";
+    const exactPrimaryControl = id.includes("responseOptionsButtonMenu")
+      && /-internalSplitBtn-textButton$/i.test(id);
+    if (!exactClaim || !exactPrimaryControl) {
+      return { clicked: false, label, id };
+    }
+    if (typeof element.click !== "function") {
+      throw new Error("Exact Task Center Claim control cannot be activated.");
+    }
+    element.click();
+    return { clicked: true, label, id };
+  });
+  if (!activation.clicked) {
+    return {
+      clicked: false,
+      label: activation.label,
+      reason: "already-claimed-or-other-action",
+    };
   }
-
-  await control.locator.click();
-  return { clicked: true, label, scope: control.scope };
+  return { clicked: true, label: activation.label, scope: control.scope };
 }
