@@ -1,12 +1,13 @@
 {
-  "version": "1.0.0-beta.3.115",
+  "version": "1.0.0-beta.3.116",
   "date": "2026-08-06",
-  "noticeId": "2026-08-06-v1.0.0-beta.3.115",
+  "noticeId": "2026-08-06-v1.0.0-beta.3.116",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "restore request routing and comments"
+    "兼容旧镜像补齐 Early Hold 多 PO 字段",
+    "补齐 Early Hold 同 Case 多 PO 字段"
   ],
   "modules": [],
   "sections": []

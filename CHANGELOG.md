@@ -1,3 +1,10 @@
+## [1.0.0-beta.3.116](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.115...v1.0.0-beta.3.116) (2026-08-06)
+
+### Bug Fixes
+
+* **n8n:** 兼容旧镜像补齐 Early Hold 多 PO 字段 ([4aca315](http://172.16.48.208:3001/luenthai-ai/TOS/commit/4aca3157b499ae9f11d6a2f580d94deee32e1b4a))
+* **ticket:** 补齐 Early Hold 同 Case 多 PO 字段 ([86c758a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/86c758a4ab1e228bb690a93242ac435a2bcf17d7))
+
 ## [1.0.0-beta.3.115](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.114...v1.0.0-beta.3.115) (2026-08-06)
 
 ### Bug Fixes
