@@ -1427,6 +1427,34 @@ export function patchN8nODataSource(input) {
   let source = String(input || "").replace(/\r\n?/g, "\n");
   const lineEnding = "\n";
 
+  const earlyHoldLookupMergeMarker = [
+    "    resolvedRequestPoItems = normalizeTicketPoItems(requestLookup.poItems).length > 0;",
+    "    poItems = normalizeTicketPoItems(poItems, requestLookup.poItems, requestLookup);",
+  ].join(lineEnding);
+  const earlyHoldSiblingFieldFillBlock = [
+    earlyHoldLookupMergeMarker,
+    "    if (includeEarlyHoldFields) {",
+    "      const sharedFields = requestLookup.earlyHoldFields || requestLookup;",
+    "      poItems = poItems.map((item) => ({",
+    "        ...item,",
+    '        originalMot: item.originalMot || sharedFields.originalMot || "",',
+    '        podd: item.podd || sharedFields.podd || "",',
+    '        requestReason: item.requestReason || sharedFields.requestReason || "",',
+    '        requestedPodd: item.requestedPodd || sharedFields.requestedPodd || "",',
+    '        customerComments: item.customerComments || sharedFields.customerComments || "",',
+    "      }));",
+    "    }",
+  ].join(lineEnding);
+  if (!source.includes(earlyHoldSiblingFieldFillBlock)) {
+    if (!source.includes(earlyHoldLookupMergeMarker)) {
+      throw new Error("n8n OData patch: Early/Hold sibling field merge point was not found.");
+    }
+    source = source.replace(
+      earlyHoldLookupMergeMarker,
+      earlyHoldSiblingFieldFillBlock
+    );
+  }
+
   const desktopConcurrencyBlock = [
     "const DEFAULT_REQUEST_LOOKUP_CONCURRENCY = 6;",
     "const MAX_REQUEST_LOOKUP_CONCURRENCY = 6;",

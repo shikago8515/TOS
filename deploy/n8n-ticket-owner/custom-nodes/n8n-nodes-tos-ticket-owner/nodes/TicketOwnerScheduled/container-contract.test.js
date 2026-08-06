@@ -64,6 +64,7 @@ test("container patches Task Center request-first fallback without changing the 
   );
   const patched = patchTaskCenterSource(original);
   const patchedOData = patchN8nODataSource(originalOData);
+  const siblingFieldFillPattern = /    if \(includeEarlyHoldFields\) \{\r?\n      const sharedFields = requestLookup\.earlyHoldFields \|\| requestLookup;[\s\S]*?        customerComments: item\.customerComments \|\| sharedFields\.customerComments \|\| "",\r?\n      \}\)\);\r?\n    \}\r?\n/;
   const originalReadyBlock = original.match(
     /const TASK_CENTER_READY_SELECTORS = \[(?<selectors>[\s\S]*?)\];/
   )?.groups?.selectors || "";
@@ -133,6 +134,14 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(originalOData, /async function lookupReviewMainRequestItems/);
   assert.match(originalOData, /"MainAndSubProcessRequestItems"/);
   assert.match(originalOData, /async function lookupReviewMainWorkingNumbersByPo/);
+  assert.match(originalOData, siblingFieldFillPattern);
+  const siblinglessOData = originalOData.replace(siblingFieldFillPattern, "");
+  assert.notEqual(siblinglessOData, originalOData);
+  assert.match(
+    patchN8nODataSource(siblinglessOData),
+    siblingFieldFillPattern,
+    "the container patch must upgrade a running image that predates sibling PO field inheritance"
+  );
   assert.match(
     originalOData,
     /export function requiresTicketOwnerDetailPage\(taskOrType\) \{[\s\S]*?void taskOrType;[\s\S]*?return false;/,
