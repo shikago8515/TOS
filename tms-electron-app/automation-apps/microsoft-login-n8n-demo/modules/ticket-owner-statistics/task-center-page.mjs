@@ -2258,7 +2258,8 @@ async function openTicketOwnerTaskInAppFromTaskCenter(page, task, timeoutMs) {
     page,
     beforePages,
     beforeUrl,
-    Math.min(timeoutMs, 60000)
+    Math.min(timeoutMs, 60000),
+    task
   );
   await opened.appPage.waitForLoadState("domcontentloaded", {
     timeout: Math.min(timeoutMs, 60000),
@@ -2268,7 +2269,7 @@ async function openTicketOwnerTaskInAppFromTaskCenter(page, task, timeoutMs) {
     : null;
   const detailFrame = opened.detailFrame
     || activatedDetailFrame
-    || await waitForBusinessDetailReady(opened.appPage, Math.min(timeoutMs, 90000));
+    || await waitForBusinessDetailReady(opened.appPage, Math.min(timeoutMs, 180000), task);
 
   return {
     ...opened,
@@ -2353,7 +2354,7 @@ async function openTicketOwnerTaskViaNavigationDetailColumn(page, task, rowMatch
 
   let detailFrame = null;
   await waitFor(async () => {
-    detailFrame = await findTicketBusinessFrame(page);
+    detailFrame = await findTicketBusinessFrame(page, task);
     return Boolean(detailFrame);
   }, reviewMainReadOnly ? 7000 : 2500, 250).catch(() => {});
 
@@ -2378,10 +2379,11 @@ async function openTicketOwnerTaskViaNavigationDetailColumn(page, task, rowMatch
       page,
       beforePages,
       beforeUrl,
-      Math.min(timeoutMs, 90000)
+      Math.min(timeoutMs, 90000),
+      task
     );
     detailFrame = opened.detailFrame
-      || await waitForBusinessDetailReady(opened.appPage, Math.min(timeoutMs, 90000));
+      || await waitForBusinessDetailReady(opened.appPage, Math.min(timeoutMs, 180000), task);
   }
 
   const activatedDetailFrame = reviewMainReadOnly
@@ -2779,14 +2781,14 @@ async function openSelectedTaskInApp(page, timeoutMs, options = {}) {
   };
 }
 
-async function waitForOpenInAppTarget(page, beforePages, beforeUrl, timeoutMs) {
+async function waitForOpenInAppTarget(page, beforePages, beforeUrl, timeoutMs, expectedTask = null) {
   const context = page.context();
   const startedAt = Date.now();
   const waitMs = Math.min(normalizeBrowserPageTimeoutMs(timeoutMs), 60000);
   while (Date.now() - startedAt < waitMs) {
     const livePages = context.pages().filter((candidate) => !candidate.isClosed());
     for (const candidate of livePages) {
-      const detailFrame = await findTicketBusinessFrame(candidate);
+      const detailFrame = await findTicketBusinessFrame(candidate, expectedTask);
       if (detailFrame) {
         return {
           appPage: candidate,
@@ -2844,11 +2846,11 @@ async function waitForTaskInboxDetailReady(page, timeoutMs) {
   await pageWait(page, 500);
 }
 
-async function waitForBusinessDetailReady(page, timeoutMs) {
+async function waitForBusinessDetailReady(page, timeoutMs, expectedTask = null) {
   let detailFrame = null;
   const waitMs = normalizeBrowserPageTimeoutMs(timeoutMs);
   const ready = await waitFor(async () => {
-    detailFrame = await findTicketBusinessFrame(page);
+    detailFrame = await findTicketBusinessFrame(page, expectedTask);
     return Boolean(detailFrame);
   }, waitMs, 350).then(() => true).catch((error) => {
     if (isTicketOwnerBrowserInterruption(error, page)) {
@@ -2865,9 +2867,10 @@ async function waitForBusinessDetailReady(page, timeoutMs) {
   return detailFrame;
 }
 
-async function findTicketBusinessFrame(page) {
+async function findTicketBusinessFrame(page, expectedTask = null) {
+  const expectedReviewMain = isReviewMainTicketResolutionTask(expectedTask);
   for (const target of listTargets(page)) {
-    const detected = await target.evaluate(() => {
+    const detected = await target.evaluate(({ expectedReviewMainTask }) => {
       const textOf = (element) => String(element?.innerText || element?.textContent || "")
         .replace(/\s+/g, " ")
         .trim();
@@ -2882,6 +2885,13 @@ async function findTicketBusinessFrame(page) {
         || document.querySelector("[id$='---ObjectPage']")
       ) && /Provide Feedback|Proceed with Request|PO Information|Working No#|BTP Ticket Number/i.test(bodyText);
       const requestAreaTaskType = textOf(document.getElementById("__title0-inner"));
+      const requestAreaHeader = document.getElementById("__xmlview3--header-innerTitle")
+        || document.querySelector("[id$='--header-innerTitle']");
+      const hasReviewTicketStructure = Boolean(requestAreaHeader)
+        && /Case Number\s*:/i.test(textOf(requestAreaHeader))
+        && Boolean(
+          document.querySelector("[id*='smartTable.PODetails'], [id*='section.PODetails']")
+        );
       const hasReviewTicketPoDetails = Boolean(
         document.querySelector("[id*='smartTable.PODetails'], [id*='section.PODetails']")
         || document.querySelector("[data-sap-ui-colid*='smartTable.PODetails-POContractNumber']")
@@ -2890,17 +2900,21 @@ async function findTicketBusinessFrame(page) {
           && /PO\s*\/\s*Contract\s*No/i.test(bodyText)
           && /Working\s*(?:No|Number)/i.test(bodyText)
         )
-      ) && /Review (Main|Sub)-Ticket Resolution/i.test(`${requestAreaTaskType} ${bodyText}`);
-      const requestAreaHeader = document.getElementById("__xmlview3--header-innerTitle")
-        || document.querySelector("[id$='--header-innerTitle']");
+      ) && (
+        expectedReviewMainTask
+        || /Review (Main|Sub)-Ticket Resolution/i.test(`${requestAreaTaskType} ${bodyText}`)
+      );
       const requestArea = document.getElementById("__xmlview3--smartfield.requestArea-text")
         || document.querySelector("[id$='--smartfield.requestArea-text']");
       const hasRequestAreaObjectPage = /^(Handle Request|Provide Information)$/i.test(requestAreaTaskType)
         && Boolean(requestAreaHeader)
         && Boolean(requestArea);
 
-      return hasRequestObjectPage || hasReviewTicketPoDetails || hasRequestAreaObjectPage;
-    }).catch((error) => {
+      return hasRequestObjectPage
+        || (hasReviewTicketStructure && expectedReviewMainTask)
+        || hasReviewTicketPoDetails
+        || hasRequestAreaObjectPage;
+    }, { expectedReviewMainTask: expectedReviewMain }).catch((error) => {
       if (isTicketOwnerBrowserInterruption(error, page)) {
         throw error;
       }
@@ -2950,7 +2964,7 @@ async function readTicketDetail(page, task, timeoutMs, detailFrame = null) {
       throw error;
     }
   });
-  const targetFrame = detailFrame || await waitForBusinessDetailReady(page, timeoutMs);
+  const targetFrame = detailFrame || await waitForBusinessDetailReady(page, timeoutMs, task);
   await expandTicketDetailSections(targetFrame);
   if (isEarlyHoldShipmentProvideFeedbackTask(task)) {
     await prepareEarlyHoldShipmentSections(targetFrame);
@@ -3916,7 +3930,10 @@ export async function extractTicketFieldsFromBusinessFrame(target, task) {
   }).catch(() => ({ kind: "unknown", fields: {} }));
 
   let fields = extracted?.fields || {};
-  const resolvedTaskType = fields.taskType || task?.taskType || "";
+  // The real A/B business pages do not consistently render the Task Center
+  // Task Type inside the child application. The selected Task Center row is
+  // authoritative; page text such as "Confirm Request" must not overwrite it.
+  const resolvedTaskType = task?.taskType || task?.["Task Type"] || fields.taskType || "";
   const resolvedRequest = fields.request || task?.request || "";
   if (
     normalizeComparable(resolvedTaskType).includes("provide feedback")
@@ -3948,7 +3965,7 @@ export async function extractTicketFieldsFromBusinessFrame(target, task) {
     kind: extracted?.kind || "unknown",
     fields: {
       caseNumber: fields.caseNumber || "",
-      taskType: fields.taskType || task?.taskType || "",
+      taskType: resolvedTaskType,
       request: fields.request || task?.request || "",
       poNumber: fields.poNumber || "",
       poItems: Array.isArray(fields.poItems) ? fields.poItems : [],

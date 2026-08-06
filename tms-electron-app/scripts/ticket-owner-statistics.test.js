@@ -1900,7 +1900,7 @@ test('Provide Feedback Early/Hold Shipment reads the five appended columns from 
   ]
   const poElement = makeElement('0903206308')
   const objectPage = makeElement(
-    'Provide Feedback Early/Hold Shipment 10696568 0903206308 RC2703OW005 1L8012',
+    'Early/Hold Shipment 10696568 0903206308 RC2703OW005 1L8012',
     {
       id: '__component0---ObjectPage',
       querySelector: (selector) => String(selector).includes('--requestedUpdateTable')
@@ -1916,7 +1916,9 @@ test('Provide Feedback Early/Hold Shipment reads the five appended columns from 
     }
   )
   const elements = new Map([
-    ['__title0-inner', makeElement('Provide Feedback')],
+    // The real A page does not expose the Task Center Task Type here. A
+    // workflow-step label must not replace the authoritative selected row.
+    ['__title0-inner', makeElement('Confirm Request')],
     ['__component0---ObjectPage', objectPage],
     ['__component0---ObjectPage--titleExpandedHeading-inner', makeElement('Early/Hold Shipment')],
     ['__component0---ObjectPage--btpTicketNumberSmartField-text', makeElement('10696568')],
@@ -1963,7 +1965,9 @@ test('Provide Feedback Early/Hold Shipment reads the five appended columns from 
   })
   const [row] = resolveTicketOwnerRows({}, detail.fields)
 
-  assert.equal(detail.kind, 'provide-feedback-object-page')
+  assert.equal(detail.kind, 'request-object-page')
+  assert.equal(detail.fields.taskType, 'Provide Feedback')
+  assert.equal(row.branchId, 'A')
   assert.equal(detail.fields.request, 'Early/Hold Shipment')
   assert.deepEqual(
     [
@@ -2401,6 +2405,20 @@ test('ticket detail entry follows the practiced Task Center Navigation, Claim, O
   assert.match(entrySource, /waitForOpenInAppTarget/)
   assert.match(entrySource, /task-center-navigation-detail-column/)
   assert.doesNotMatch(entrySource, /searchField/)
+})
+
+test('Review Main business-frame detection follows the real header and PO Details structure', () => {
+  const source = fs.readFileSync(path.join(ticketOwnerRoot, 'task-center-page.mjs'), 'utf8')
+  const start = source.indexOf('async function findTicketBusinessFrame(')
+  const end = source.indexOf('\nasync function waitForOpenInAppReady(', start)
+  assert.ok(start >= 0 && end > start)
+  const detectorSource = source.slice(start, end)
+
+  assert.match(detectorSource, /expectedReviewMainTask/)
+  assert.match(detectorSource, /__xmlview3--header-innerTitle/)
+  assert.match(detectorSource, /smartTable\.PODetails/)
+  assert.match(detectorSource, /Case Number\\s\*:/)
+  assert.doesNotMatch(detectorSource, /expectedReviewMainTask\s*&&\s*\/Review/)
 })
 
 test('Task Type field policy blocks hidden OData values and limits workbook enrichment to A B C', async () => {
