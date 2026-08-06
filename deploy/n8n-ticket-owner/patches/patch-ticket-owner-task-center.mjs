@@ -1977,7 +1977,20 @@ export function patchN8nODataSource(input) {
     "async function n8nRunODataWithRetry(page, path, query, requestOnce) {",
     "  let response = null;",
     "  for (let attemptIndex = 0; attemptIndex < 4; attemptIndex += 1) {",
-    "    response = await requestOnce();",
+    "    try {",
+    "      response = await requestOnce();",
+    "    } catch (error) {",
+    "      // Playwright can reject page.evaluate before fetch returns when the",
+    "      // retained SAP App Shell is still settling. Convert that exception",
+    "      // into a transient response so the same authenticated request is",
+    "      // retried instead of silently falling back to PO-only data.",
+    "      response = {",
+    "        ok: false,",
+    "        status: 0,",
+    "        error: error?.message || String(error),",
+    "        textSnippet: \"\",",
+    "      };",
+    "    }",
     "    if (n8nIsODataAuthHtml(response)) {",
     "      try {",
     "        await n8nEnsureODataServiceSession(page, path, query);",
@@ -2023,6 +2036,16 @@ export function patchN8nODataSource(input) {
     source.slice(0, retryBlockAt) +
     retryHelpers +
     source.slice(odataGetOnceAt);
+
+  const sharedImportantAttemptPattern =
+    'if (/workflow|request|url|link|custom|step|context|application|task/i.test(key)) {';
+  const n8nImportantAttemptPattern =
+    'if (/workflow|request|url|link|custom|step|context|application|task|item|mode|transport|podd|delivery|reason|comment|outcome/i.test(key)) {';
+  if (source.includes(sharedImportantAttemptPattern)) {
+    source = source.replace(sharedImportantAttemptPattern, n8nImportantAttemptPattern);
+  } else if (!source.includes(n8nImportantAttemptPattern)) {
+    throw new Error("n8n OData patch: important response value matcher was not found.");
+  }
 
   const odataGetPathOnceAt = source.indexOf(patchedODataGetPathMarker);
   const existingPathWrapperAt = source.indexOf(originalODataGetPathMarker);

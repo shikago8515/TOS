@@ -347,6 +347,16 @@ test("container patches Task Center request-first fallback without changing the 
     "every OData retry must receive a stable absolute origin instead of relying on window.location.origin"
   );
   assert.deepEqual(simulatedResponses, [jsonResponse, jsonResponse]);
+  assert.match(
+    patchedOData,
+    /try \{[\s\S]*?response = await requestOnce\(\);[\s\S]*?catch \(error\)[\s\S]*?status: 0/,
+    "a rejected page.evaluate call must be converted into a retryable OData response"
+  );
+  assert.match(
+    patchedOData,
+    /workflow\|request\|url\|link\|custom\|step\|context\|application\|task\|item\|mode\|transport\|podd\|delivery\|reason\|comment\|outcome/,
+    "server diagnostics must retain the business-field keys needed to verify Early/Hold responses"
+  );
   const previousAuthlessRetryBlock = [
     "function n8nIsTransientODataResponse(response) {",
     "  const status = Number(response?.status || 0);",
