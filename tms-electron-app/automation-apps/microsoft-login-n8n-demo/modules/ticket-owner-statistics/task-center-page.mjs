@@ -1692,6 +1692,7 @@ export function resolveTicketOwnerDetailEntryStrategy(task) {
 
 async function processTicketOwnerDetailTask(taskCenterPage, task, options = {}) {
   const timeoutMs = normalizeBrowserPageTimeoutMs(options.timeoutMs);
+  const taskCenterUrl = taskCenterPage.url();
   const taskKey = options.taskKey || buildTaskKey(task);
   const entryStrategy = resolveTicketOwnerDetailEntryStrategy(task);
   const reviewMainReadOnly = entryStrategy.reviewMainReadOnly;
@@ -1754,6 +1755,12 @@ async function processTicketOwnerDetailTask(taskCenterPage, task, options = {}) 
       );
     }
 
+    // Keep the same lifecycle contract as the proven Microsoft Login / SAP BTP
+    // PO-decision flow. Open in App can reuse the Task Center tab instead of
+    // creating a popup, so every successful Case must explicitly restore the
+    // original list before the next Case is located.
+    await restoreTaskCenter(taskCenterPage, openInApp, taskCenterUrl, timeoutMs);
+
     return {
       ok: true,
       ownerRows,
@@ -1779,6 +1786,10 @@ async function processTicketOwnerDetailTask(taskCenterPage, task, options = {}) 
     if (isTicketOwnerBrowserInterruption(error, taskCenterPage)) {
       throw error;
     }
+    // A failed child page can leave either a popup or the shared main tab on a
+    // business-detail route. Recover the list here just like the complete
+    // Microsoft Login / SAP BTP implementation does between Case groups.
+    await recoverTaskCenter(taskCenterPage, taskCenterUrl, timeoutMs);
     return {
       ok: false,
       failedTicket: {

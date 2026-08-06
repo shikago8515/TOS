@@ -2330,6 +2330,28 @@ test('ticket details use the exact Task Center row action instead of a deep-link
   )
 })
 
+test('ticket detail collection restores the Task Center list after success and recovers it after failure', () => {
+  const source = fs.readFileSync(path.join(ticketOwnerRoot, 'task-center-page.mjs'), 'utf8')
+  const start = source.indexOf('async function processTicketOwnerDetailTask(')
+  const end = source.indexOf('\nfunction buildDetailTaskQueue(', start)
+  assert.ok(start >= 0 && end > start)
+  const detailTaskSource = source.slice(start, end)
+
+  assert.match(detailTaskSource, /const taskCenterUrl = taskCenterPage\.url\(\)/)
+  assert.match(
+    detailTaskSource,
+    /await restoreTaskCenter\(taskCenterPage, openInApp, taskCenterUrl, timeoutMs\)/
+  )
+  assert.match(
+    detailTaskSource,
+    /await recoverTaskCenter\(taskCenterPage, taskCenterUrl, timeoutMs\)/
+  )
+  assert.ok(
+    detailTaskSource.indexOf('await restoreTaskCenter(') < detailTaskSource.indexOf('ok: true'),
+    'Task Center must be restored before a successful detail result is returned'
+  )
+})
+
 test('Task Type field policy blocks hidden OData values and limits workbook enrichment to A B C', async () => {
   const {
     applyTicketOwnerExcelLookups,
