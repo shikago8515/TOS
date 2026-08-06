@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.108](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.107...v1.0.0-beta.3.108) (2026-08-06)
+
+### Bug Fixes
+
+* 按真实 A B 页面识别 Ticket 字段 ([0db7403](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0db7403cefd212bd711548310e6e6f335ba4117c))
+
 ## [1.0.0-beta.3.107](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.106...v1.0.0-beta.3.107) (2026-08-06)
 
 ### Bug Fixes
