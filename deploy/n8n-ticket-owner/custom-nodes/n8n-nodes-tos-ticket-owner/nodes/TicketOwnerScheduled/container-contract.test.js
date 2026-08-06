@@ -357,6 +357,16 @@ test("container patches Task Center request-first fallback without changing the 
     /workflow\|request\|url\|link\|custom\|step\|context\|application\|task\|item\|mode\|transport\|podd\|delivery\|reason\|comment\|outcome/,
     "server diagnostics must retain the business-field keys needed to verify Early/Hold responses"
   );
+  assert.match(
+    patchedOData,
+    /async function n8nODataRequestViaContext[\s\S]*?context\?\.request[\s\S]*?request\.get\(url\.toString\(\)/,
+    "server OData reads must use the browser context request client and shared login cookies"
+  );
+  assert.match(
+    patchedOData,
+    /const contextResponse = await n8nODataRequestViaContext[\s\S]*?if \(contextResponse\)/,
+    "page.evaluate must remain only as a compatibility fallback"
+  );
   const previousAuthlessRetryBlock = [
     "function n8nIsTransientODataResponse(response) {",
     "  const status = Number(response?.status || 0);",
