@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.114",
-  "tag": "v1.0.0-beta.3.114",
-  "gitSha": "35d9257ef4fc23851ad05547f0c203c629235ee6",
+  "version": "1.0.0-beta.3.115",
+  "tag": "v1.0.0-beta.3.115",
+  "gitSha": "48896443f317164ff7798b948bbcfc2961904115",
   "releaseDate": "2026-08-06",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.114",
+    "version": "1.0.0-beta.3.115",
     "date": "2026-08-06",
-    "noticeId": "2026-08-06-v1.0.0-beta.3.114",
+    "noticeId": "2026-08-06-v1.0.0-beta.3.115",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "映射 Early Hold 业务字段"
+      "restore request routing and comments"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.114",
-    "version": "1.0.0-beta.3.114",
+    "noticeId": "v1.0.0-beta.3.115",
+    "version": "1.0.0-beta.3.115",
     "releaseDate": "2026-08-06",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "映射 Early Hold 业务字段"
+          "restore request routing and comments"
         ]
       }
     ]

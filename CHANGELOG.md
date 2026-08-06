@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.115](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.114...v1.0.0-beta.3.115) (2026-08-06)
+
+### Bug Fixes
+
+* **ticket-owner:** restore request routing and comments ([a095104](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a09510462822e9f9fe99ba710fa18ca6c51aeb6a))
+
 ## [1.0.0-beta.3.114](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.113...v1.0.0-beta.3.114) (2026-08-06)
 
 ### Bug Fixes
