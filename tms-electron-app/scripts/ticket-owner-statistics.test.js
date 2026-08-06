@@ -2350,6 +2350,20 @@ test('ticket detail collection restores the Task Center list after success and r
     detailTaskSource.indexOf('await restoreTaskCenter(') < detailTaskSource.indexOf('ok: true'),
     'Task Center must be restored before a successful detail result is returned'
   )
+
+  const restoreStart = source.indexOf('async function restoreTaskCenter(')
+  const recoverEnd = source.indexOf('\nasync function scrollTaskCenterRows(', restoreStart)
+  assert.ok(restoreStart >= 0 && recoverEnd > restoreStart)
+  const recoverySource = source.slice(restoreStart, recoverEnd)
+  assert.match(recoverySource, /isTaskCenterSurfaceReady\(page\)/)
+  assert.match(recoverySource, /ensureTaskCenterListSurface\(page, taskCenterUrl, timeoutMs\)/)
+  assert.match(recoverySource, /page\.goto\(targetUrl/)
+  assert.match(recoverySource, /SAP Task Center 列表页面未真实恢复/)
+  assert.doesNotMatch(
+    recoverySource,
+    /page\.url\(\)\.includes\("taskcenter-display"\)[\s\S]*?return;/,
+    'the top-level URL must not be treated as proof that the Task Center list DOM is restored'
+  )
 })
 
 test('ticket detail queue locates filtered tasks by scrolling the existing Task Center list without search input', () => {

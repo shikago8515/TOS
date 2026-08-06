@@ -3864,21 +3864,48 @@ async function restoreTaskCenter(page, openInApp, taskCenterUrl, timeoutMs) {
       await openInApp.appPage.close().catch(() => {});
     }
     await page.bringToFront().catch(() => {});
-    await waitForTaskCenterReady(page, timeoutMs).catch(() => {});
+    await ensureTaskCenterListSurface(page, taskCenterUrl, timeoutMs);
     return;
   }
 
-  if (page.url().includes("taskcenter-display")) {
-    if (!isTaskCenterDetailUrl(page.url())) {
-      await waitForTaskCenterReady(page, timeoutMs).catch(() => {});
-      return;
-    }
+  if (await isTaskCenterSurfaceReady(page).catch(() => false)) {
+    await waitForTaskCenterReady(page, timeoutMs);
+    return;
   }
 
-  await page.goBack({ waitUntil: "domcontentloaded", timeout: normalizeBrowserPageTimeoutMs(timeoutMs) }).catch(async () => {
-    await page.goto(taskCenterUrl, { waitUntil: "domcontentloaded", timeout: normalizeBrowserPageTimeoutMs(timeoutMs) }).catch(() => {});
-  });
+  await ensureTaskCenterListSurface(page, taskCenterUrl, timeoutMs);
+}
+
+async function ensureTaskCenterListSurface(page, taskCenterUrl, timeoutMs) {
+  if (await isTaskCenterSurfaceReady(page).catch(() => false)) {
+    await waitForTaskCenterReady(page, timeoutMs);
+    return "already-ready";
+  }
+
+  // Open in App can replace the embedded business surface while leaving the
+  // top-level URL on taskcenter-display. A URL check alone therefore produces
+  // a false positive. Force the captured list route to load again and verify
+  // the real Task Center DOM before the next Case is located by scrolling.
+  const targetUrl = normalizeText(taskCenterUrl) || buildTaskCenterUrl(page.url());
+  let navigated = false;
+  if (targetUrl) {
+    navigated = await page.goto(targetUrl, {
+      waitUntil: "domcontentloaded",
+      timeout: normalizeBrowserPageTimeoutMs(timeoutMs),
+    }).then(() => true).catch(() => false);
+  }
+  if (!navigated) {
+    await page.reload({
+      waitUntil: "domcontentloaded",
+      timeout: normalizeBrowserPageTimeoutMs(timeoutMs),
+    });
+  }
+
   await waitForTaskCenterReady(page, timeoutMs);
+  if (!await isTaskCenterSurfaceReady(page).catch(() => false)) {
+    throw new Error("SAP Task Center 列表页面未真实恢复，已停止继续定位后续 Case。");
+  }
+  return "forced-route";
 }
 
 async function navigateToTaskCenterRoute(page, targetUrl, timeoutMs) {
@@ -3915,10 +3942,7 @@ async function recoverTaskCenter(page, taskCenterUrl, timeoutMs) {
     }
   }
 
-  if (!page.url().includes("taskcenter-display") || isTaskCenterDetailUrl(page.url())) {
-    await page.goto(taskCenterUrl, { waitUntil: "domcontentloaded", timeout: normalizeBrowserPageTimeoutMs(timeoutMs) }).catch(() => {});
-  }
-  await waitForTaskCenterReady(page, timeoutMs).catch(() => {});
+  await ensureTaskCenterListSurface(page, taskCenterUrl, timeoutMs).catch(() => {});
 }
 
 async function scrollTaskCenterRows(page) {
