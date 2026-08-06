@@ -609,6 +609,11 @@ async function resolveTicketLookup(page, base, task, cache, options = {}) {
   let customerComments = base.customerComments;
   const isReviewMainTask = isReviewMainTicketResolutionTask(task || base.taskType);
   const isReviewSubTask = isReviewSubTicketResolutionTask(task || base.taskType);
+  const includeEarlyHoldFields = isEarlyHoldShipmentProvideFeedbackTask({
+    ...(task || {}),
+    taskType: base.taskType,
+    request: base.request,
+  });
 
   if (!page || typeof page.evaluate !== "function") {
     const selected = pickLookupItemByPo(poItems, poNumber) || poItems[0] || null;
@@ -666,6 +671,17 @@ async function resolveTicketLookup(page, base, task, cache, options = {}) {
         : await lookupDecisionRequestItems(page, requestId, userTaskId, poNumber, attempts));
     resolvedRequestPoItems = normalizeTicketPoItems(requestLookup.poItems).length > 0;
     poItems = normalizeTicketPoItems(poItems, requestLookup.poItems, requestLookup);
+    if (includeEarlyHoldFields) {
+      const sharedFields = requestLookup.earlyHoldFields || requestLookup;
+      poItems = poItems.map((item) => ({
+        ...item,
+        originalMot: item.originalMot || sharedFields.originalMot || "",
+        podd: item.podd || sharedFields.podd || "",
+        requestReason: item.requestReason || sharedFields.requestReason || "",
+        requestedPodd: item.requestedPodd || sharedFields.requestedPodd || "",
+        customerComments: item.customerComments || sharedFields.customerComments || "",
+      }));
+    }
     const selected = pickLookupItemByPo(poItems, poNumber) || poItems[0] || null;
     poNumber = selected?.poNumber || requestLookup.poNumber || poNumber;
     workingNumber = selected?.workingNumber || requestLookup.workingNumber || workingNumber;

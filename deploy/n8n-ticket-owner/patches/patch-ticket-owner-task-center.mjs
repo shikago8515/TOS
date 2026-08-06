@@ -180,14 +180,17 @@ export function patchTaskCenterSource(input) {
 
   const detailFallbackPattern =
     /    const shouldCollectAllDetailTasks = options\.detailFirst === true\r?\n      \|\| \(options\.detailFirst !== false && !hasODataRows\);/;
+  const explicitDetailOnlyPattern =
+    /    const shouldCollectAllDetailTasks = options\.detailFirst === true;/;
   const directDetailFallbackBlock = [
     "    const shouldCollectAllDetailTasks = !n8nDirectTaskCollection?.tasks?.length && (",
     "      options.detailFirst === true",
-    "      || (options.detailFirst !== false && !hasODataRows)",
     "    );",
   ].join(lineEnding);
   if (detailFallbackPattern.test(source)) {
     source = source.replace(detailFallbackPattern, directDetailFallbackBlock);
+  } else if (explicitDetailOnlyPattern.test(source)) {
+    source = source.replace(explicitDetailOnlyPattern, directDetailFallbackBlock);
   } else if (!source.includes("const shouldCollectAllDetailTasks = !n8nDirectTaskCollection?.tasks?.length && (")) {
     throw new Error("n8n Task Center patch: detail fallback guard was not found.");
   }
@@ -239,23 +242,39 @@ export function patchTaskCenterSource(input) {
 
   const failedTicketsMarker =
     "      const odataFailedTickets = odataLookup?.failedTickets || [];";
+  const recoveredDetailFailedTicketsPattern =
+    /      const recoveredDetailTaskIdentities = new Set\(detailRows\.map\(ticketCaseIdentity\)\);\r?\n      const odataFailedTickets = \(odataLookup\?\.failedTickets \|\| \[\]\)\.filter\(\r?\n        \(failedTicket\) => !recoveredDetailTaskIdentities\.has\(ticketCaseIdentity\(failedTicket\)\)\r?\n      \);/;
   const directFailedTicketsBlock = [
     "      const odataFailedTickets = n8nFilterRecoveredFailedTickets(",
     "        odataLookup?.failedTickets || [],",
-    "        n8nDirectRows",
+    "        [...detailRows, ...n8nDirectRows]",
     "      );",
   ].join(lineEnding);
   if (source.includes(failedTicketsMarker)) {
     source = source.replace(failedTicketsMarker, directFailedTicketsBlock);
+  } else if (recoveredDetailFailedTicketsPattern.test(source)) {
+    source = source.replace(recoveredDetailFailedTicketsPattern, directFailedTicketsBlock);
   } else if (!source.includes("const odataFailedTickets = n8nFilterRecoveredFailedTickets(")) {
     throw new Error("n8n Task Center patch: recovered failure filter point was not found.");
   }
 
   const combinedFailedTicketsMarker =
     "      const combinedFailedTickets = [...odataFailedTickets, ...detailFailedTickets];";
+  const mergedCombinedFailedTicketsPattern =
+    /      const successfulTicketIdentities = new Set\(combinedRows\.map\(ticketCaseIdentity\)\);\r?\n      const combinedFailedTickets = mergeTicketOwnerFailures\(\r?\n        odataFailedTickets,\r?\n        detailFailedTickets\r?\n      \)\.filter\(\(failedTicket\) => !successfulTicketIdentities\.has\(ticketCaseIdentity\(failedTicket\)\)\);/;
   const incompleteCombinedFailedTicketsBlock = [
     "      const combinedFailedTickets = n8nAppendProvideFeedbackFieldFailures(",
     "        [...odataFailedTickets, ...detailFailedTickets],",
+    "        combinedRows",
+    "      );",
+  ].join(lineEnding);
+  const mergedIncompleteCombinedFailedTicketsBlock = [
+    "      const successfulTicketIdentities = new Set(combinedRows.map(ticketCaseIdentity));",
+    "      const combinedFailedTickets = n8nAppendProvideFeedbackFieldFailures(",
+    "        mergeTicketOwnerFailures(",
+    "          odataFailedTickets,",
+    "          detailFailedTickets",
+    "        ).filter((failedTicket) => !successfulTicketIdentities.has(ticketCaseIdentity(failedTicket))),",
     "        combinedRows",
     "      );",
   ].join(lineEnding);
@@ -263,6 +282,11 @@ export function patchTaskCenterSource(input) {
     source = source.replace(
       combinedFailedTicketsMarker,
       incompleteCombinedFailedTicketsBlock
+    );
+  } else if (mergedCombinedFailedTicketsPattern.test(source)) {
+    source = source.replace(
+      mergedCombinedFailedTicketsPattern,
+      mergedIncompleteCombinedFailedTicketsBlock
     );
   } else if (!source.includes("const combinedFailedTickets = n8nAppendProvideFeedbackFieldFailures(")) {
     throw new Error("n8n Task Center patch: incomplete A failure merge point was not found.");
@@ -1425,6 +1449,13 @@ export function patchN8nODataSource(input) {
     "if (!isReviewMainTask && base.caseNumber && (!resolvedRequestPoItems || poItems.length <= 1)) {";
   const directReviewMainTicketLookupCondition =
     "if (!isReviewMainTask && base.caseNumber && poItems.length === 0) {";
+  const resolvedRequestPoItemsLookupCondition = [
+    "if (",
+    "    !isReviewMainTask",
+    "    && base.caseNumber",
+    "    && !resolvedRequestPoItems",
+    "  ) {",
+  ].join(lineEnding);
   const directSourceFieldLookupCondition = [
     "const n8nNeedsDirectSourceFields = [",
     '  "proceed with request",',
@@ -1461,10 +1492,14 @@ export function patchN8nODataSource(input) {
       directReviewMainTicketLookupCondition,
       directSourceFieldLookupCondition
     );
+  } else if (source.includes(resolvedRequestPoItemsLookupCondition)) {
+    // The current shared module already limits the Case fallback to requests
+    // whose authoritative request payload did not resolve any PO items.
   } else if (
     !source.includes("const n8nNeedsDirectSourceFields = [")
     && !source.includes(directTicketLookupCondition)
     && !source.includes(directReviewMainTicketLookupCondition)
+    && !source.includes(resolvedRequestPoItemsLookupCondition)
   ) {
     if (!source.includes(legacyTicketLookupCondition)) {
       throw new Error("n8n OData patch: ticket lookup condition was not found.");
@@ -2083,10 +2118,14 @@ export function patchN8nODataSource(input) {
 
   const sharedImportantAttemptPattern =
     'if (/workflow|request|url|link|custom|step|context|application|task/i.test(key)) {';
+  const sharedEarlyHoldImportantAttemptPattern =
+    'if (/workflow|request|url|link|custom|step|context|application|task|comment|transport|mot|podd/i.test(key)) {';
   const n8nImportantAttemptPattern =
     'if (/workflow|request|url|link|custom|step|context|application|task|item|mode|transport|podd|delivery|reason|comment|outcome/i.test(key)) {';
   if (source.includes(sharedImportantAttemptPattern)) {
     source = source.replace(sharedImportantAttemptPattern, n8nImportantAttemptPattern);
+  } else if (source.includes(sharedEarlyHoldImportantAttemptPattern)) {
+    source = source.replace(sharedEarlyHoldImportantAttemptPattern, n8nImportantAttemptPattern);
   } else if (!source.includes(n8nImportantAttemptPattern)) {
     throw new Error("n8n OData patch: important response value matcher was not found.");
   }

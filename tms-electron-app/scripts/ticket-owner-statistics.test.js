@@ -1896,6 +1896,91 @@ test('C resolves a missing request ID through one bounded sub-ticket Case lookup
   assert.match(requestPaths[1], /MainAndSubProcessRequestItems/)
 })
 
+test('Early/Hold shared fields fill a sibling Task Center PO without overwriting detail PO values', async () => {
+  const { lookupTicketOwnerFields } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'odata-lookups.mjs')).href
+  )
+  const requestId = 'ece92904-8f43-11f1-a9ce-eeee0a9afcbc'
+  const taskId = 'f82dfc11-8f43-11f1-a4fe-eeee0a877e45'
+  const originalDate = `/Date(${Date.UTC(2027, 0, 15)})/`
+  const requestedDate = `/Date(${Date.UTC(2026, 9, 15)})/`
+  const page = {
+    evaluate: async (_callback, args) => {
+      const requestPath = String(args?.path || '')
+      assert.match(requestPath, /ProcessRequests_Head/)
+      return {
+        ok: true,
+        status: 200,
+        json: {
+          d: {
+            RequestID: requestId,
+            modeOfTransportLabel: 'Sea Freight Collect',
+            RequestReasonLabel: 'Hard Launch',
+            requestedPODD: requestedDate,
+            originalPODD: originalDate,
+            Comments: {
+              results: [{ commentText: 'Hello, please improve PODD. Thanks.' }],
+            },
+            Items: {
+              results: [{
+                purchaseOrderNumber: '0903258767',
+                workingNumber: 'RC2704OM008',
+                factoryCode: '1L8012',
+                modeOfTransportLabel: 'Air Prepaid',
+                purchaseOrderDeliveryDate: originalDate,
+              }],
+            },
+          },
+        },
+        textSnippet: '',
+      }
+    },
+  }
+
+  const lookup = await lookupTicketOwnerFields(page, {
+    localId: taskId,
+    caseNumber: '10737242',
+    taskType: 'Provide Feedback',
+    request: 'Early/Hold Shipment',
+    requestId,
+    userTaskId: taskId,
+    poItems: [{
+      poNumber: '0903259999',
+      workingNumber: 'RC2704OM999',
+      factoryCode: '1L8012',
+    }],
+  })
+
+  assert.deepEqual(
+    lookup.poItems.map((item) => ({
+      poNumber: item.poNumber,
+      originalMot: item.originalMot,
+      podd: item.podd,
+      requestReason: item.requestReason,
+      requestedPodd: item.requestedPodd,
+      customerComments: item.customerComments,
+    })),
+    [
+      {
+        poNumber: '0903259999',
+        originalMot: 'Sea Freight Collect',
+        podd: originalDate,
+        requestReason: 'Hard Launch',
+        requestedPodd: requestedDate,
+        customerComments: 'Hello, please improve PODD. Thanks.',
+      },
+      {
+        poNumber: '0903258767',
+        originalMot: 'Air Prepaid',
+        podd: originalDate,
+        requestReason: 'Hard Launch',
+        requestedPodd: requestedDate,
+        customerComments: 'Hello, please improve PODD. Thanks.',
+      },
+    ]
+  )
+})
+
 test('B reuses the shared multi-PO OData rows and maps its item-attribute region without fallback scans', async () => {
   const { lookupTicketOwnerFields } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'odata-lookups.mjs')).href

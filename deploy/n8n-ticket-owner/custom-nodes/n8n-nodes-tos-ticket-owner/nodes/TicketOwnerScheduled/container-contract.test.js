@@ -118,46 +118,13 @@ test("container patches Task Center request-first fallback without changing the 
   );
   assert.match(
     originalOData,
-    /if \(!isReviewMainTask && base\.caseNumber && \(!resolvedRequestPoItems \|\| poItems\.length <= 1\)\)/,
-    "the desktop helper reference must keep its B-specific fallback contract"
+    /if \(\s*!isReviewMainTask\s*&& base\.caseNumber\s*&& !resolvedRequestPoItems\s*\)/,
+    "the shared module must only use the Case fallback when its request payload resolved no PO items"
   );
   assert.match(
     patchedOData,
-    /const n8nNeedsDirectSourceFields = \[/,
-    "the n8n adapter must explicitly identify types whose own source provides Working Number"
-  );
-  assert.match(patchedOData, /"proceed with request"/);
-  assert.match(patchedOData, /"update system and proceed with request"/);
-  assert.match(
-    patchedOData,
-    /poItems\.length === 0 \|\| n8nNeedsDirectSourceFields/,
-    "case-linked OData lookup must run when PO is absent or F/G still lack their direct-source Working Number"
-  );
-  const odataLineEnding = patchedOData.includes("\r\n") ? "\r\n" : "\n";
-  const previousBroadDirectSourceOData = patchedOData.replace(
-    [
-      "const n8nNeedsDirectSourceFields = [",
-      '  "proceed with request",',
-    ].join(odataLineEnding),
-    [
-      "const n8nNeedsDirectSourceFields = [",
-      '  "provide feedback",',
-      '  "proceed with request",',
-    ].join(odataLineEnding)
-  );
-  assert.notEqual(previousBroadDirectSourceOData, patchedOData);
-  const upgradedDirectSourceOData = patchN8nODataSource(
-    previousBroadDirectSourceOData
-  );
-  assert.doesNotMatch(
-    upgradedDirectSourceOData.match(
-      /const n8nNeedsDirectSourceFields = \[[\s\S]*?\];/
-    )?.[0] || "",
-    /provide feedback/
-  );
-  assert.equal(
-    patchN8nODataSource(upgradedDirectSourceOData),
-    upgradedDirectSourceOData
+    /if \(\s*!isReviewMainTask\s*&& base\.caseNumber\s*&& !resolvedRequestPoItems\s*\)/,
+    "the n8n adapter must preserve the authoritative request-item guard"
   );
   assert.doesNotMatch(
     patchedOData,
@@ -168,8 +135,8 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(originalOData, /async function lookupReviewMainWorkingNumbersByPo/);
   assert.match(
     originalOData,
-    /return isReviewMainTicketResolutionTask\(taskOrType\)[\s\S]*?isEarlyHoldShipmentProvideFeedbackTask\(taskOrType\)/,
-    "the desktop helper must route B and Early\/Hold Shipment through read-only detail pages"
+    /export function requiresTicketOwnerDetailPage\(taskOrType\) \{[\s\S]*?void taskOrType;[\s\S]*?return false;/,
+    "the shared collector must keep every supported type on the established request-only path"
   );
   assert.match(patchedOData, /N8N server request-only mode/);
   assert.match(
@@ -228,6 +195,7 @@ test("container patches Task Center request-first fallback without changing the 
   const authHelperPattern =
     /const n8nODataAppShellReadyContexts[\s\S]*?(?=async function n8nODataGetOnce)/;
   const authHelperSource = patchedOData.match(authHelperPattern)?.[0] || "";
+  const odataLineEnding = patchedOData.includes("\r\n") ? "\r\n" : "\n";
   assert.match(authHelperSource, /async function odataGet/);
   let requestCount = 0;
   const requestOrigins = [];
