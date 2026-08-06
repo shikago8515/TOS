@@ -1995,6 +1995,159 @@ test('Provide Feedback Early/Hold Shipment reads the five appended columns from 
   )
 })
 
+test('Provide Feedback reads responsive UI5 pop-in values for Original MOT, PODD, and Request Reason', async () => {
+  const { extractEarlyHoldShipmentFieldsFromBusinessFrame } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
+  )
+  const makeElement = (text, options = {}) => ({
+    innerText: text,
+    textContent: text,
+    ...options,
+  })
+  const makePopinPair = (label, value) => {
+    const header = makeElement(label)
+    const cell = makeElement(value)
+    return makeElement(`${label}\n${value}`, {
+      querySelector: (selector) => {
+        if (selector === '.sapMListTblSubCntHdr') return header
+        if (selector === '.sapMListTblSubCntVal') return cell
+        return null
+      },
+      querySelectorAll: () => [],
+    })
+  }
+  const popinRow = makeElement('', {
+    querySelectorAll: (selector) => String(selector).includes('.sapMListTblSubCntRow')
+      ? [
+          makePopinPair('Original MOT', 'Sea Freight Collect'),
+          makePopinPair('PODD', '2 Sept 2026'),
+          makePopinPair('Request Reason', 'Hard Launch'),
+        ]
+      : [],
+  })
+  const mainRow = makeElement('1 00010 10 CH90 5 1', {
+    nextElementSibling: popinRow,
+    querySelectorAll: (selector) => String(selector).includes('td')
+      ? [makeElement('1'), makeElement('00010')]
+      : [],
+    querySelector: () => null,
+  })
+  const requestedUpdateTable = makeElement('', {
+    id: '__component1---ObjectPage--requestedUpdateTable',
+    querySelectorAll: (selector) => {
+      const value = String(selector)
+      if (value.includes('columnheader') || value.includes('thead th')) return []
+      if (value.includes('tbody tr') || value.includes("tr[role='row']")) return [mainRow]
+      return []
+    },
+  })
+  const objectPage = makeElement('Early/Hold Shipment', {
+    querySelector: (selector) => String(selector).includes('--requestedUpdateTable')
+      ? requestedUpdateTable
+      : null,
+    querySelectorAll: () => [],
+  })
+  const target = {
+    evaluate: async (callback, payload) => {
+      const previousDocument = global.document
+      const previousWindow = global.window
+      global.document = {
+        body: objectPage,
+        getElementById: (id) => id === '__component1---ObjectPage' ? objectPage : null,
+        querySelector: (selector) => String(selector).includes('--requestedUpdateTable')
+          ? requestedUpdateTable
+          : null,
+      }
+      global.window = {}
+      try {
+        return await callback(payload)
+      } finally {
+        if (previousDocument === undefined) delete global.document
+        else global.document = previousDocument
+        if (previousWindow === undefined) delete global.window
+        else global.window = previousWindow
+      }
+    },
+  }
+
+  const fields = await extractEarlyHoldShipmentFieldsFromBusinessFrame(target, {
+    poNumber: '0902768735',
+  })
+
+  assert.equal(fields.originalMot, 'Sea Freight Collect')
+  assert.equal(fields.podd, '2 Sept 2026')
+  assert.equal(fields.requestReason, 'Hard Launch')
+  assert.deepEqual(fields.poItems, [{
+    poNumber: '0902768735',
+    originalMot: 'Sea Freight Collect',
+    podd: '2 Sept 2026',
+    requestReason: 'Hard Launch',
+  }])
+})
+
+test('Provide Feedback converts SAP binding PODD timestamps to readable dates', async () => {
+  const { extractEarlyHoldShipmentFieldsFromBusinessFrame } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'task-center-page.mjs')).href
+  )
+  const requestedUpdateTable = {
+    id: '__component1---ObjectPage--requestedUpdateTable',
+    querySelectorAll: () => [],
+  }
+  const objectPage = {
+    querySelector: (selector) => String(selector).includes('--requestedUpdateTable')
+      ? requestedUpdateTable
+      : null,
+    querySelectorAll: () => [],
+  }
+  const target = {
+    evaluate: async (callback, payload) => {
+      const previousDocument = global.document
+      const previousWindow = global.window
+      global.document = {
+        body: objectPage,
+        getElementById: (id) => id === '__component1---ObjectPage' ? objectPage : null,
+        querySelector: (selector) => String(selector).includes('--requestedUpdateTable')
+          ? requestedUpdateTable
+          : null,
+      }
+      global.window = {
+        sap: {
+          ui: {
+            getCore: () => ({
+              byId: () => ({
+                getBinding: () => ({
+                  getCurrentContexts: () => [{
+                    getObject: () => ({
+                      purchaseOrderNumber: '0902768735',
+                      modeOfTransportExternal_name: 'Sea Freight Collect',
+                      purchaseOrderDeliveryDate: '/Date(1788307200000)/',
+                      RequestReasonLabel: 'Hard Launch',
+                    }),
+                  }],
+                }),
+              }),
+            }),
+          },
+        },
+      }
+      try {
+        return await callback(payload)
+      } finally {
+        if (previousDocument === undefined) delete global.document
+        else global.document = previousDocument
+        if (previousWindow === undefined) delete global.window
+        else global.window = previousWindow
+      }
+    },
+  }
+
+  const fields = await extractEarlyHoldShipmentFieldsFromBusinessFrame(target)
+
+  assert.equal(fields.originalMot, 'Sea Freight Collect')
+  assert.equal(fields.podd, '2 Sept 2026')
+  assert.equal(fields.requestReason, 'Hard Launch')
+})
+
 test('Early/Hold Shipment extensions stay paired per PO and remain blank for every other request type', async () => {
   const { resolveTicketOwnerRow, resolveTicketOwnerRows } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'ticket-fields.mjs')).href

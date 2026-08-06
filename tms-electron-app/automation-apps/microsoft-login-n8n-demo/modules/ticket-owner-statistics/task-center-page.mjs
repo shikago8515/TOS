@@ -3422,6 +3422,23 @@ export async function extractEarlyHoldShipmentFieldsFromBusinessFrame(target, op
       const normalized = normalize(value);
       return /^(?:-|–|—|Empty Value)$/i.test(normalized) ? "" : normalized;
     };
+    const normalizePoddValue = (value) => {
+      const cleaned = cleanValue(value);
+      const sapDate = cleaned.match(/^\/Date\((-?\d+)(?:[+-]\d+)?\)\/$/i);
+      if (!sapDate) {
+        return cleaned;
+      }
+      const date = new Date(Number(sapDate[1]));
+      if (!Number.isFinite(date.getTime())) {
+        return cleaned;
+      }
+      return new Intl.DateTimeFormat("en-GB", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        timeZone: "UTC",
+      }).format(date);
+    };
     const textOf = (element) => cleanValue(
       element?.innerText || element?.textContent || element?.value || ""
     );
@@ -3454,7 +3471,7 @@ export async function extractEarlyHoldShipmentFieldsFromBusinessFrame(target, op
     const addRequestedUpdate = (values = {}, rowIndex = 0) => {
       const normalizedValues = {
         originalMot: cleanValue(values.originalMot),
-        podd: cleanValue(values.podd),
+        podd: normalizePoddValue(values.podd),
         requestReason: cleanValue(values.requestReason),
       };
       originalMot = originalMot || normalizedValues.originalMot;
@@ -3501,6 +3518,26 @@ export async function extractEarlyHoldShipmentFieldsFromBusinessFrame(target, op
         podd: headerIndex(/purchaseOrderDeliveryDate|\bPODD\b/i),
         requestReason: headerIndex(/RequestReasonLabel|Request\s*Reason/i),
       };
+      const readResponsivePopinValue = (row, pattern) => {
+        // SAP Horizon moves these columns into the following pop-in row at
+        // narrower viewport widths, including the secured n8n browser.
+        for (const root of [row, row?.nextElementSibling].filter(Boolean)) {
+          const pairs = queryAll(root, ".sapMListTblSubCntRow");
+          for (const pair of pairs) {
+            const header = queryOne(pair, ".sapMListTblSubCntHdr");
+            const headerIdentity = [
+              header?.id,
+              header?.getAttribute?.("title"),
+              textOf(header),
+            ].filter(Boolean).join(" ");
+            if (!pattern.test(headerIdentity)) {
+              continue;
+            }
+            return textOf(queryOne(pair, ".sapMListTblSubCntVal"));
+          }
+        }
+        return "";
+      };
       const rows = [...new Set(queryAll(
         requestedUpdateTable,
         "tbody tr, tr.sapMListTblRow, tr[role='row']"
@@ -3525,15 +3562,15 @@ export async function extractEarlyHoldShipmentFieldsFromBusinessFrame(target, op
           originalMot: textOf(semanticCell(
             "requestedUpdateTable-modeOfTransportExternal_name",
             indexes.originalMot
-          )),
+          )) || readResponsivePopinValue(row, /modeOfTransportExternal_name|Original\s*MOT/i),
           podd: textOf(semanticCell(
             "requestedUpdateTable-purchaseOrderDeliveryDate",
             indexes.podd
-          )),
+          )) || readResponsivePopinValue(row, /purchaseOrderDeliveryDate|\bPODD\b/i),
           requestReason: textOf(semanticCell(
             "requestedUpdateTable-RequestReasonLabel",
             indexes.requestReason
-          )),
+          )) || readResponsivePopinValue(row, /RequestReasonLabel|Request\s*Reason/i),
         }, rowIndex);
       });
 
