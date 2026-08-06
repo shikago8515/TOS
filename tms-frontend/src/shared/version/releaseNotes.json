@@ -1,12 +1,12 @@
 {
-  "version": "1.0.0-beta.3.109",
+  "version": "1.0.0-beta.3.110",
   "date": "2026-08-06",
-  "noticeId": "2026-08-06-v1.0.0-beta.3.109",
+  "noticeId": "2026-08-06-v1.0.0-beta.3.110",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "稳定定位 Task Center 虚拟列表行"
+    "兼容响应式 Ticket 日期列"
   ],
   "modules": [],
   "sections": []

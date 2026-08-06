@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.109",
-  "tag": "v1.0.0-beta.3.109",
-  "gitSha": "d8cbc16ba2ea9fca7a14dc6ce22b1af50bbec412",
+  "version": "1.0.0-beta.3.110",
+  "tag": "v1.0.0-beta.3.110",
+  "gitSha": "2bfbc6a28299b8ebec9149584225f93871041a72",
   "releaseDate": "2026-08-06",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.109",
+    "version": "1.0.0-beta.3.110",
     "date": "2026-08-06",
-    "noticeId": "2026-08-06-v1.0.0-beta.3.109",
+    "noticeId": "2026-08-06-v1.0.0-beta.3.110",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "稳定定位 Task Center 虚拟列表行"
+      "兼容响应式 Ticket 日期列"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.109",
-    "version": "1.0.0-beta.3.109",
+    "noticeId": "v1.0.0-beta.3.110",
+    "version": "1.0.0-beta.3.110",
     "releaseDate": "2026-08-06",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "稳定定位 Task Center 虚拟列表行"
+          "兼容响应式 Ticket 日期列"
         ]
       }
     ]
