@@ -1366,6 +1366,103 @@ test('B uses the bounded direct collection while C retains the established revie
   assert.equal(ticketSearchRequests, 1, 'only C should use the established Case lookup')
 })
 
+test('Early/Hold request lookup maps the five business fields per PO and keeps SAP date text', async () => {
+  const { lookupTicketOwnerFields } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'odata-lookups.mjs')).href
+  )
+  const requestId = 'ece92904-8f43-11f1-a9ce-eeee0a9afcbc'
+  const taskId = 'f82dfc11-8f43-11f1-a4fe-eeee0a877e45'
+  const originalDate = `/Date(${Date.UTC(2027, 0, 15)})/`
+  const secondOriginalDate = `/Date(${Date.UTC(2027, 1, 3)})/`
+  const requestedDate = `/Date(${Date.UTC(2026, 9, 15)})/`
+  const page = {
+    evaluate: async (_callback, args) => {
+      const requestPath = String(args?.path || '')
+      if (!requestPath.includes('ProcessRequests_Head')) {
+        throw new Error(`unexpected OData path: ${requestPath}`)
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: {
+          d: {
+            RequestID: requestId,
+            purchaseOrderNumber: '0903258767',
+            modeOfTransportLabel: 'Sea Freight Collect',
+            RequestReasonLabel: 'Hard Launch',
+            requestedPODD: requestedDate,
+            originalPODD: originalDate,
+            comment: null,
+            Comments: {
+              results: [
+                { commentText: 'Hello, please improve PODD. Thanks.' },
+                { text: 'Approved by customer.' },
+              ],
+            },
+            Items: {
+              results: [
+                {
+                  purchaseOrderNumber: '0903258767',
+                  workingNumber: 'RC2704OM008',
+                  factoryCode: '1L8012',
+                  purchaseOrderDeliveryDate: originalDate,
+                },
+                {
+                  purchaseOrderNumber: '0903258768',
+                  workingNumber: 'RC2704OM009',
+                  factoryCode: '1L8012',
+                  modeOfTransportLabel: 'Air Prepaid',
+                  purchaseOrderDeliveryDate: secondOriginalDate,
+                  RequestReasonLabel: 'Capacity Constraint',
+                },
+              ],
+            },
+          },
+        },
+        textSnippet: '',
+      }
+    },
+  }
+
+  const lookup = await lookupTicketOwnerFields(page, {
+    localId: taskId,
+    caseNumber: '10737242',
+    taskType: 'Provide Feedback',
+    request: 'Early/Hold Shipment',
+    requestId,
+    userTaskId: taskId,
+  })
+
+  assert.deepEqual(
+    lookup.poItems.map((item) => ({
+      poNumber: item.poNumber,
+      originalMot: item.originalMot,
+      podd: item.podd,
+      requestReason: item.requestReason,
+      requestedPodd: item.requestedPodd,
+      customerComments: item.customerComments,
+    })),
+    [
+      {
+        poNumber: '0903258767',
+        originalMot: 'Sea Freight Collect',
+        podd: '15 Jan 2027',
+        requestReason: 'Hard Launch',
+        requestedPodd: '15 Oct 2026',
+        customerComments: 'Hello, please improve PODD. Thanks. | Approved by customer.',
+      },
+      {
+        poNumber: '0903258768',
+        originalMot: 'Air Prepaid',
+        podd: '03 Feb 2027',
+        requestReason: 'Capacity Constraint',
+        requestedPodd: '15 Oct 2026',
+        customerComments: 'Hello, please improve PODD. Thanks. | Approved by customer.',
+      },
+    ]
+  )
+})
+
 test('B reuses the shared multi-PO OData rows and maps its item-attribute region without fallback scans', async () => {
   const { lookupTicketOwnerFields } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'odata-lookups.mjs')).href

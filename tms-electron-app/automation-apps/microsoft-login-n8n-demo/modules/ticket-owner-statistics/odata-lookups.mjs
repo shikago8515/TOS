@@ -501,9 +501,21 @@ async function resolveTicketLookup(page, base, task, cache, options = {}) {
   }
 
   if (requestId) {
+    const includeEarlyHoldFields = isEarlyHoldShipmentProvideFeedbackTask({
+      ...(task || {}),
+      taskType: base.taskType,
+      request: base.request,
+    });
     const requestLookup = isReviewMainTask
       ? await lookupReviewMainRequestItems(page, requestId, poNumber, attempts)
-      : await lookupDecisionRequestItems(page, requestId, userTaskId, poNumber, attempts);
+      : await lookupDecisionRequestItems(
+          page,
+          requestId,
+          userTaskId,
+          poNumber,
+          attempts,
+          { includeEarlyHoldFields }
+        );
     resolvedRequestPoItems = normalizeTicketPoItems(requestLookup.poItems).length > 0;
     poItems = normalizeTicketPoItems(poItems, requestLookup.poItems, requestLookup);
     const selected = pickLookupItemByPo(poItems, poNumber) || poItems[0] || null;
@@ -676,14 +688,35 @@ async function lookupWorkflowContextByTask(page, task, attempts) {
   };
 }
 
-async function lookupDecisionRequestItems(page, requestId, userTaskId, preferredPoNumber, attempts) {
+async function lookupDecisionRequestItems(
+  page,
+  requestId,
+  userTaskId,
+  preferredPoNumber,
+  attempts,
+  options = {}
+) {
   const keyPath = `ProcessRequests_Head(guid'${escapeODataString(requestId)}')`;
-  const response = await odataGetPath(page, `${DECISIONS_SERVICE_BASE}${keyPath}`, {
+  const includeEarlyHoldFields = Boolean(options.includeEarlyHoldFields);
+  let response = await odataGetPath(page, `${DECISIONS_SERVICE_BASE}${keyPath}`, {
     "$format": "json",
-    "$expand": "Items",
+    "$expand": includeEarlyHoldFields ? "Items,Comments" : "Items",
     userTaskId,
   });
   attempts.push(summarizeODataAttempt("decision-head", "ProcessRequests_Head", requestId, response));
+  if (includeEarlyHoldFields && !response?.ok && Number(response?.status || 0) === 400) {
+    response = await odataGetPath(page, `${DECISIONS_SERVICE_BASE}${keyPath}`, {
+      "$format": "json",
+      "$expand": "Items",
+      userTaskId,
+    });
+    attempts.push(summarizeODataAttempt(
+      "decision-head-items-fallback",
+      "ProcessRequests_Head",
+      requestId,
+      response
+    ));
+  }
   const head = firstODataResult(response);
   const items = await collectLinkedODataCollection(
     page,
@@ -695,8 +728,75 @@ async function lookupDecisionRequestItems(page, requestId, userTaskId, preferred
       filter: requestId,
     }
   );
+  const commentItems = includeEarlyHoldFields
+    ? await collectLinkedODataCollection(
+        page,
+        head?.Comments || head?.comments,
+        attempts,
+        {
+          phase: "decision-head-comments",
+          entitySet: "ProcessRequests_Head/Comments",
+          filter: requestId,
+        }
+      )
+    : [];
+  const sharedEarlyHoldFields = includeEarlyHoldFields
+    ? {
+        originalMot: pickFirstValue(
+          head?.modeOfTransportExternal_name,
+          head?.modeOfTransportExternalName,
+          head?.modeOfTransportLabel
+        ),
+        podd: formatTicketOwnerSapDate(
+          pickFirstValue(head?.originalPODD, head?.purchaseOrderDeliveryDate)
+        ),
+        requestReason: pickFirstValue(head?.RequestReasonLabel, head?.requestReason),
+        requestedPodd: formatTicketOwnerSapDate(
+          pickFirstValue(head?.requestedPODD, head?.requestedPodd)
+        ),
+        customerComments: collectTicketOwnerCustomerComments(
+          head?.comment,
+          commentItems
+        ),
+      }
+    : {};
+  const enrichedItems = includeEarlyHoldFields
+    ? items.map((item) => ({
+        ...item,
+        originalMot: pickFirstValue(
+          item?.modeOfTransportExternal_name,
+          item?.modeOfTransportExternalName,
+          item?.modeOfTransportLabel,
+          sharedEarlyHoldFields.originalMot
+        ),
+        podd: formatTicketOwnerSapDate(
+          pickFirstValue(
+            item?.purchaseOrderDeliveryDate,
+            item?.PODD,
+            sharedEarlyHoldFields.podd
+          )
+        ),
+        requestReason: pickFirstValue(
+          item?.RequestReasonLabel,
+          item?.requestReason,
+          sharedEarlyHoldFields.requestReason
+        ),
+        requestedPodd: formatTicketOwnerSapDate(
+          pickFirstValue(
+            item?.requestedPODD,
+            item?.requestedPodd,
+            sharedEarlyHoldFields.requestedPodd
+          )
+        ),
+        customerComments: collectTicketOwnerCustomerComments(
+          item?.comment,
+          item?.comments,
+          sharedEarlyHoldFields.customerComments
+        ),
+      }))
+    : items;
   const expandedPoItems = normalizeTicketPoItems(
-    items,
+    enrichedItems,
     {
       poNumber: head?.POContractNumber,
       workingNumber: head?.workingNumber,
@@ -711,8 +811,70 @@ async function lookupDecisionRequestItems(page, requestId, userTaskId, preferred
     workingNumber: item?.workingNumber || "",
     factoryCode: item?.factoryCode || "",
     poItems: expandedPoItems,
+    earlyHoldFields: sharedEarlyHoldFields,
     source: item ? (items.length > 0 ? "ProcessRequests_Head/Items" : "ProcessRequests_Head") : "",
   };
+}
+
+function formatTicketOwnerSapDate(value) {
+  const normalized = normalizeODataValue(value);
+  if (!normalized) {
+    return "";
+  }
+  const odataMatch = normalized.match(/^\/Date\((-?\d+)(?:[+-]\d{4})?\)\/$/i);
+  if (!odataMatch) {
+    return normalized;
+  }
+  const instant = new Date(Number(odataMatch[1]));
+  if (!Number.isFinite(instant.getTime())) {
+    return normalized;
+  }
+  const months = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+  ];
+  return `${String(instant.getUTCDate()).padStart(2, "0")} ${months[instant.getUTCMonth()]} ${instant.getUTCFullYear()}`;
+}
+
+function collectTicketOwnerCustomerComments(...sources) {
+  const comments = [];
+  const visited = new Set();
+  const add = (value) => {
+    const normalized = normalizeODataValue(value);
+    if (normalized && !comments.includes(normalized)) {
+      comments.push(normalized);
+    }
+  };
+  const visit = (source, depth = 0) => {
+    if (source == null || source === "" || depth > 5) {
+      return;
+    }
+    if (Array.isArray(source)) {
+      source.forEach((item) => visit(item, depth + 1));
+      return;
+    }
+    if (typeof source !== "object") {
+      add(source);
+      return;
+    }
+    if (visited.has(source)) {
+      return;
+    }
+    visited.add(source);
+    for (const [key, value] of Object.entries(source)) {
+      if (/^(?:comment|commentText|customerComment|text|content|message|realtext)$/i.test(key)) {
+        if (value && typeof value === "object") {
+          visit(value, depth + 1);
+        } else {
+          add(value);
+        }
+      } else if (value && typeof value === "object") {
+        visit(value, depth + 1);
+      }
+    }
+  };
+  sources.forEach((source) => visit(source));
+  return comments.join(" | ");
 }
 
 async function lookupReviewMainRequestItems(page, requestId, preferredPoNumber, attempts) {
