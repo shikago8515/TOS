@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.109](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.108...v1.0.0-beta.3.109) (2026-08-06)
+
+### Bug Fixes
+
+* 稳定定位 Task Center 虚拟列表行 ([d8cbc16](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d8cbc16ba2ea9fca7a14dc6ce22b1af50bbec412))
+
 ## [1.0.0-beta.3.108](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.107...v1.0.0-beta.3.108) (2026-08-06)
 
 ### Bug Fixes
