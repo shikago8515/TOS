@@ -1475,27 +1475,26 @@ export function patchN8nODataSource(input) {
     );
   }
 
-  const legacyRequestOnlyDetailPagePattern =
-    /export function requiresTicketOwnerDetailPage\(\) \{[\s\S]*?N8N server request-only mode[\s\S]*?return false;\n\}/;
-  const sharedReadOnlyDetailPageHelper = [
-    "export function requiresTicketOwnerDetailPage(taskOrType) {",
-    "  // Keep the same read-only UI5 routing as the desktop helper. B needs",
-    "  // the authoritative PO/Working Number table, while Early/Hold Shipment",
-    "  // needs the five business-object fields that are absent from list OData.",
-    "  return isReviewMainTicketResolutionTask(taskOrType)",
-    "    || isEarlyHoldShipmentProvideFeedbackTask(taskOrType);",
+  const sharedDetailPagePattern =
+    /export function requiresTicketOwnerDetailPage\([^)]*\) \{[\s\S]*?\n\}(?=\n\nexport function isReviewMainTicketResolutionTask)/;
+  const n8nRequestOnlyDetailPageHelper = [
+    "export function requiresTicketOwnerDetailPage() {",
+    "  // N8N server request-only mode: every supported Ticket type uses the",
+    "  // authenticated Task Center and OData requests. Never open, claim, or",
+    "  // scrape an individual child page in the scheduled server workflow.",
+    "  return false;",
     "}",
   ].join(lineEnding);
-  if (legacyRequestOnlyDetailPagePattern.test(source)) {
+  if (!source.includes("N8N server request-only mode") && sharedDetailPagePattern.test(source)) {
     source = source.replace(
-      legacyRequestOnlyDetailPagePattern,
-      sharedReadOnlyDetailPageHelper
+      sharedDetailPagePattern,
+      n8nRequestOnlyDetailPageHelper
     );
   }
   if (
-    !/export function requiresTicketOwnerDetailPage\(taskOrType\) \{[\s\S]*?isReviewMainTicketResolutionTask\(taskOrType\)[\s\S]*?isEarlyHoldShipmentProvideFeedbackTask\(taskOrType\);[\s\S]*?\n\}/.test(source)
+    !/export function requiresTicketOwnerDetailPage\(\) \{[\s\S]*?N8N server request-only mode[\s\S]*?return false;[\s\S]*?\n\}/.test(source)
   ) {
-    throw new Error("n8n OData patch: shared read-only detail routing helper was not found.");
+    throw new Error("n8n OData patch: request-only detail routing helper was not found.");
   }
 
   const supportedTasksMarker =

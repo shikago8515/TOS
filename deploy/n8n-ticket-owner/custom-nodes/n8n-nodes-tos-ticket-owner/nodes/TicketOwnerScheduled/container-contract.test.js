@@ -171,11 +171,18 @@ test("container patches Task Center request-first fallback without changing the 
     /return isReviewMainTicketResolutionTask\(taskOrType\)[\s\S]*?isEarlyHoldShipmentProvideFeedbackTask\(taskOrType\)/,
     "the desktop helper must route B and Early\/Hold Shipment through read-only detail pages"
   );
-  assert.doesNotMatch(patchedOData, /N8N server request-only mode/);
+  assert.match(patchedOData, /N8N server request-only mode/);
   assert.match(
     patchedOData,
-    /export function requiresTicketOwnerDetailPage\(taskOrType\) \{[\s\S]*?isReviewMainTicketResolutionTask\(taskOrType\)[\s\S]*?isEarlyHoldShipmentProvideFeedbackTask\(taskOrType\);/,
-    "the n8n adapter must preserve the shared read-only B and Early\/Hold detail routing"
+    /export function requiresTicketOwnerDetailPage\(\) \{[\s\S]*?return false;/,
+    "the n8n adapter must keep every supported type on the authenticated request-only path"
+  );
+  assert.doesNotMatch(
+    patchedOData.match(
+      /export function requiresTicketOwnerDetailPage[\s\S]*?(?=export function isReviewMainTicketResolutionTask)/
+    )?.[0] || "",
+    /isEarlyHoldShipmentProvideFeedbackTask|isReviewMainTicketResolutionTask/,
+    "the scheduled n8n workflow must not route A or B into a child-page collector"
   );
   assert.match(patchedOData, /async function lookupReviewMainRequestItems/);
   assert.match(patchedOData, /"MainAndSubProcessRequestItems"/);
