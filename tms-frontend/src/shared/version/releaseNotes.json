@@ -1,12 +1,12 @@
 {
-  "version": "1.0.0-beta.3.113",
+  "version": "1.0.0-beta.3.114",
   "date": "2026-08-06",
-  "noticeId": "2026-08-06-v1.0.0-beta.3.113",
+  "noticeId": "2026-08-06-v1.0.0-beta.3.114",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "使用浏览器上下文请求 Ticket 数据"
+    "映射 Early Hold 业务字段"
   ],
   "modules": [],
   "sections": []

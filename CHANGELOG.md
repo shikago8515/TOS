@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.114](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.113...v1.0.0-beta.3.114) (2026-08-06)
+
+### Bug Fixes
+
+* **ticket:** 映射 Early Hold 业务字段 ([35d9257](http://172.16.48.208:3001/luenthai-ai/TOS/commit/35d9257ef4fc23851ad05547f0c203c629235ee6))
+
 ## [1.0.0-beta.3.113](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.112...v1.0.0-beta.3.113) (2026-08-06)
 
 ### Bug Fixes
