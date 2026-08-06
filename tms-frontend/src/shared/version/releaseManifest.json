@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.113",
-  "tag": "v1.0.0-beta.3.113",
-  "gitSha": "1be57cb37986973a9cf710c2332108ce1a86d57a",
+  "version": "1.0.0-beta.3.114",
+  "tag": "v1.0.0-beta.3.114",
+  "gitSha": "35d9257ef4fc23851ad05547f0c203c629235ee6",
   "releaseDate": "2026-08-06",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.113",
+    "version": "1.0.0-beta.3.114",
     "date": "2026-08-06",
-    "noticeId": "2026-08-06-v1.0.0-beta.3.113",
+    "noticeId": "2026-08-06-v1.0.0-beta.3.114",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "使用浏览器上下文请求 Ticket 数据"
+      "映射 Early Hold 业务字段"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.113",
-    "version": "1.0.0-beta.3.113",
+    "noticeId": "v1.0.0-beta.3.114",
+    "version": "1.0.0-beta.3.114",
     "releaseDate": "2026-08-06",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "使用浏览器上下文请求 Ticket 数据"
+          "映射 Early Hold 业务字段"
         ]
       }
     ]
