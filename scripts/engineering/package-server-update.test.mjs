@@ -129,9 +129,10 @@ test('local Beijing deployment script packages, uploads, and applies the standar
     packageJson.scripts['server:deploy:beijing'],
     'node scripts/server/run-deploy-beijing-from-local.mjs',
   )
-  assert.match(deployWrapper, /spawnSync\(/)
+  assert.match(deployWrapper, /spawn\(/)
   assert.match(deployWrapper, /deploy-beijing-from-local\.ps1/)
-  assert.match(deployWrapper, /stdio: \['ignore', 'inherit', 'inherit'\]/)
+  assert.match(deployWrapper, /stdio: \['pipe', 'inherit', 'inherit'\]/)
+  assert.match(deployWrapper, /child\.stdin\.on\('error'/)
   assert.match(deployScript, /"fetch", "gitea", "main", "--prune"/)
   assert.match(deployScript, /"merge", "--ff-only", "gitea\/main"/)
   assert.match(deployScript, /"run", "test:server-package"/)
