@@ -1,13 +1,13 @@
 {
-  "version": "1.0.0-beta.3.117",
+  "version": "1.0.0-beta.3.118",
   "date": "2026-08-07",
-  "noticeId": "2026-08-07-v1.0.0-beta.3.117",
-  "showPopup": false,
-  "added": [],
-  "improved": [],
-  "fixed": [
-    "SAP 500 时降级读取 Early Hold 字段"
+  "noticeId": "2026-08-07-v1.0.0-beta.3.118",
+  "showPopup": true,
+  "added": [
+    "添加 OC Available 产能管理"
   ],
+  "improved": [],
+  "fixed": [],
   "modules": [],
   "sections": []
 }

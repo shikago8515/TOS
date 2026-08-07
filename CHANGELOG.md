@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.118](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.117...v1.0.0-beta.3.118) (2026-08-07)
+
+### Features
+
+* 添加 OC Available 产能管理 ([08fc624](http://172.16.48.208:3001/luenthai-ai/TOS/commit/08fc624e6a813528936d6872b1ced0bbae4d9689))
+
 ## [1.0.0-beta.3.117](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.116...v1.0.0-beta.3.117) (2026-08-07)
 
 ### Bug Fixes

@@ -1,35 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.117",
-  "tag": "v1.0.0-beta.3.117",
-  "gitSha": "39863e8c6490b32a404d335d6c271d0196589245",
+  "version": "1.0.0-beta.3.118",
+  "tag": "v1.0.0-beta.3.118",
+  "gitSha": "6e3f66114b06d50ee4e81ac46be0ea14f26a193d",
   "releaseDate": "2026-08-07",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.117",
+    "version": "1.0.0-beta.3.118",
     "date": "2026-08-07",
-    "noticeId": "2026-08-07-v1.0.0-beta.3.117",
-    "showPopup": false,
-    "added": [],
-    "improved": [],
-    "fixed": [
-      "SAP 500 时降级读取 Early Hold 字段"
+    "noticeId": "2026-08-07-v1.0.0-beta.3.118",
+    "showPopup": true,
+    "added": [
+      "添加 OC Available 产能管理"
     ],
+    "improved": [],
+    "fixed": [],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.117",
-    "version": "1.0.0-beta.3.117",
+    "noticeId": "v1.0.0-beta.3.118",
+    "version": "1.0.0-beta.3.118",
     "releaseDate": "2026-08-07",
-    "showPopup": false,
-    "level": "maintenance",
+    "showPopup": true,
+    "level": "feature",
     "title": "本次更新内容",
     "groups": [
       {
-        "title": "修复",
-        "icon": "check-circle",
+        "title": "新增",
+        "icon": "sparkles",
         "items": [
-          "SAP 500 时降级读取 Early Hold 字段"
+          "添加 OC Available 产能管理"
         ]
       }
     ]
