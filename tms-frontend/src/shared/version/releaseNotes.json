@@ -7,7 +7,8 @@
     "VENT 与 YUEN TAI+XO 新增 PDF 结果核对，按 Invoice Number 汇总核对数量、箱数、Shipment Number 和日期，并生成带异常清单的结果 Excel"
   ],
   "improved": [
-    "PDF 核对入口整合到 Shipping 结果操作区，支持大弹窗、Excel/PDF 拖拽、多 PDF 追加和逐个删除；自动化完成后自动显示核对进度"
+    "PDF 核对入口整合到 Shipping 结果操作区，支持大弹窗、Excel/PDF 拖拽、多 PDF 追加和逐个删除；自动化完成后自动显示核对进度",
+    "Microsoft Login / SAP BTP 的 Provide Feedback 支持 Accept：自动填写 Feedback PODD、Feedback LPD、两项 DRC、Cost 和 Comment，并在提交后校验弹窗关闭"
   ],
   "fixed": [
     "导出 Transport 评论并保留补全字段",

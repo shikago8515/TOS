@@ -37,6 +37,10 @@ import {
 } from "./modules/sap-btp-login/proceed-with-request-api.mjs";
 import { planProceedWithRequestApiProbe } from "./modules/sap-btp-login/proceed-with-request-probe-plan.mjs";
 import {
+  finalizeProvideFeedbackAcceptCase,
+  processProvideFeedbackAcceptCase,
+} from "./modules/sap-btp-login/provide-feedback-accept-workflow.mjs";
+import {
   finalizeProvideFeedbackRejectCase,
   processProvideFeedbackRejectCase,
 } from "./modules/sap-btp-login/provide-feedback-reject-workflow.mjs";
@@ -91,6 +95,7 @@ import {
 import {
   extractTaskCenterTaskType,
   PO_DECISION_TASK_INTERACTION_MODES,
+  resolvePoDecisionTaskActionProfile,
   resolvePoDecisionTaskProfile,
   resolvePoDecisionTaskUiValue,
 } from "./shared/po-decision-task-profile.mjs";
@@ -894,6 +899,15 @@ function buildExecutionRows(result, rows) {
         row?.["Rejection Reason"] ?? rowResult?.rejectionReason ?? ""
       ).trim(),
       comment: String(row?.["Comment"] ?? rowResult?.comment ?? "").trim(),
+      feedbackPodd: String(row?.["Feedback PODD"] ?? rowResult?.feedbackPodd ?? "").trim(),
+      feedbackLpd: String(row?.["Feedback LPD"] ?? rowResult?.feedbackLpd ?? "").trim(),
+      drcPoddVsPosdd: String(
+        row?.["DRCs (PODD vs POSDD)"] ?? rowResult?.drcPoddVsPosdd ?? ""
+      ).trim(),
+      drcLpdVsFpd: String(
+        row?.["DRCs (LPD Vs FPD)"] ?? rowResult?.drcLpdVsFpd ?? ""
+      ).trim(),
+      cost: String(row?.["Cost"] ?? rowResult?.cost ?? "").trim(),
       status: ok ? (resumedFromCheckpoint ? "skipped" : "success") : "failed",
       ok,
       selectedDecision,
@@ -915,6 +929,9 @@ function buildExecutionRows(result, rows) {
             resumedFromCheckpoint
               ? "此前已保存，本次按检查点跳过。"
               : rowResult?.interactionMode ===
+                  PO_DECISION_TASK_INTERACTION_MODES.PROVIDE_FEEDBACK_ACCEPT
+                ? "Feedback 日期、DRC、Cost 和 Comment 已提交，Accept 弹窗已关闭。"
+                : rowResult?.interactionMode ===
                   PO_DECISION_TASK_INTERACTION_MODES.PROVIDE_FEEDBACK_REJECT
                 ? "Reject 原因和 Comment 已提交，弹窗已关闭。"
                 : rowResult?.interactionMode ===
@@ -2208,13 +2225,24 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
     const orderedEntries = sortCaseGroupEntriesForExecution(group.entries);
     const rowResults = [];
     const viewportBatchResults = [];
-    const taskProfile = openInAppRun.taskProfile || resolvePoDecisionTaskProfile(
+    const detectedTaskProfile = openInAppRun.taskProfile || resolvePoDecisionTaskProfile(
       openInAppRun.taskType || searchResult.taskType
+    );
+    const taskProfile = resolvePoDecisionTaskActionProfile(
+      detectedTaskProfile,
+      orderedEntries[0]?.decision
     );
     const handleRequestFeedbackFlow = taskProfile.interactionMode ===
       PO_DECISION_TASK_INTERACTION_MODES.HANDLE_REQUEST_FEEDBACK_PARENT_ROW;
+    const provideFeedbackAcceptFlow = taskProfile.interactionMode ===
+      PO_DECISION_TASK_INTERACTION_MODES.PROVIDE_FEEDBACK_ACCEPT;
     const provideFeedbackRejectFlow = taskProfile.interactionMode ===
       PO_DECISION_TASK_INTERACTION_MODES.PROVIDE_FEEDBACK_REJECT;
+    const provideFeedbackCaseActionFlow = [
+      PO_DECISION_TASK_INTERACTION_MODES.PROVIDE_FEEDBACK_CASE_ACTION,
+      PO_DECISION_TASK_INTERACTION_MODES.PROVIDE_FEEDBACK_ACCEPT,
+      PO_DECISION_TASK_INTERACTION_MODES.PROVIDE_FEEDBACK_REJECT,
+    ].includes(taskProfile.interactionMode);
     const proceedWithRequestFlow = taskProfile.interactionMode ===
       PO_DECISION_TASK_INTERACTION_MODES.PROCEED_WITH_REQUEST_CONFIRMATION;
     const caseInputValidation = validateSapBtpCaseEntriesForTaskProfile(
@@ -2222,6 +2250,7 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
       taskProfile
     );
     let caseInputValidationError = "";
+    let provideFeedbackAcceptResult = null;
     let provideFeedbackRejectResult = null;
     let proceedWithRequestResult = null;
 
@@ -2260,6 +2289,28 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
         message: `Case ${group.caseNumber} 的 Excel 字段不完整，已跳过`,
         details: validationDetails,
       }).catch(() => {});
+    } else if (provideFeedbackAcceptFlow) {
+      provideFeedbackAcceptResult = await processProvideFeedbackAcceptCase(
+        page,
+        openInAppRun,
+        group.caseNumber,
+        orderedEntries,
+        options.navigationTimeoutMs,
+        {
+          showRunBadge,
+          showAutomationBadge,
+          ensureOpenInAppRunActive,
+          onLog: log,
+          artifactsDir,
+          maxAttempts: PO_DECISION_VIEWPORT_MAX_ATTEMPTS,
+          completedRowCount,
+          totalRowCount: caseEntries.length,
+        }
+      );
+      openInAppRun = provideFeedbackAcceptResult.openInAppRun;
+      rowResults.push(...provideFeedbackAcceptResult.rowResults);
+      completedRowCount += provideFeedbackAcceptResult.completedCount;
+      failedRowCount += provideFeedbackAcceptResult.failedCount;
     } else if (provideFeedbackRejectFlow) {
       provideFeedbackRejectResult = await processProvideFeedbackRejectCase(
         page,
@@ -2818,6 +2869,43 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
     }
 
     if (
+      provideFeedbackAcceptFlow &&
+      !caseHasFailures &&
+      provideFeedbackAcceptResult?.complete
+    ) {
+      const finalization = await finalizeProvideFeedbackAcceptCase(
+        {
+          openInAppRun,
+          group,
+          rowResults,
+          workflowResult: provideFeedbackAcceptResult,
+          taskProfile,
+          progress: {
+            caseNumberCompletedCount: index + 1,
+            caseNumberTotalCount: caseGroups.length,
+            completedCount: completedRowCount,
+            failedCount: failedRowCount,
+            totalCount: caseEntries.length,
+          },
+        },
+        {
+          showRunBadge,
+          showAutomationBadge,
+          persistCheckpoint: (result) => {
+            return persistPoDecisionCaseCheckpoint(checkpointContext, group, result);
+          },
+          closeOpenInAppRun,
+        }
+      );
+      preSaveReadback = finalization.preSaveReadback;
+      saveResult = finalization.saveResult;
+      if (!finalization.ok) {
+        caseHasFailures = true;
+        caseFailureReason = finalization.error;
+      }
+    }
+
+    if (
       provideFeedbackRejectFlow &&
       !caseHasFailures &&
       provideFeedbackRejectResult?.complete
@@ -2856,7 +2944,7 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
 
     if (
       !proceedWithRequestFlow &&
-      !provideFeedbackRejectFlow &&
+      !provideFeedbackCaseActionFlow &&
       !caseHasFailures &&
       rowResults.length > 0
     ) {
@@ -2937,7 +3025,7 @@ async function runTaskCenterSearchFlow(page, rows, options, showRunBadge = async
 
     if (
       !proceedWithRequestFlow &&
-      !provideFeedbackRejectFlow &&
+      !provideFeedbackCaseActionFlow &&
       !caseHasFailures &&
       rowResults.length > 0
     ) {
