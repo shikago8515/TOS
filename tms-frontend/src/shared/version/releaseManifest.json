@@ -1,41 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.123",
-  "tag": "v1.0.0-beta.3.123",
-  "gitSha": "0b81bbba010a6b7f95708a61c8307c454fd1c0df",
+  "version": "1.0.0-beta.3.124",
+  "tag": "v1.0.0-beta.3.124",
+  "gitSha": "d089ece6d925b4d464c5ee52cec3137564952346",
   "releaseDate": "2026-08-07",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.123",
+    "version": "1.0.0-beta.3.124",
     "date": "2026-08-07",
-    "noticeId": "2026-08-07-v1.0.0-beta.3.123",
-    "showPopup": true,
-    "added": [
-      "支持 Provide Feedback Accept",
-      "合并通用Excel智能匹配改进",
-      "改进通用Excel智能匹配",
-      "新增 PDF 结果核对"
-    ],
+    "noticeId": "2026-08-07-v1.0.0-beta.3.124",
+    "showPopup": false,
+    "added": [],
     "improved": [],
-    "fixed": [],
+    "fixed": [
+      "避免C类按Factory误补款号"
+    ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.123",
-    "version": "1.0.0-beta.3.123",
+    "noticeId": "v1.0.0-beta.3.124",
+    "version": "1.0.0-beta.3.124",
     "releaseDate": "2026-08-07",
-    "showPopup": true,
-    "level": "feature",
+    "showPopup": false,
+    "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
       {
-        "title": "新增",
-        "icon": "sparkles",
+        "title": "修复",
+        "icon": "check-circle",
         "items": [
-          "支持 Provide Feedback Accept",
-          "合并通用Excel智能匹配改进",
-          "改进通用Excel智能匹配",
-          "新增 PDF 结果核对"
+          "避免C类按Factory误补款号"
         ]
       }
     ]

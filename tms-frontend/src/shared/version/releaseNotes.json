@@ -1,17 +1,12 @@
 {
-  "version": "1.0.0-beta.3.123",
+  "version": "1.0.0-beta.3.124",
   "date": "2026-08-07",
-  "noticeId": "2026-08-07-v1.0.0-beta.3.123",
-  "showPopup": true,
-  "added": [
-    "支持 Provide Feedback Accept",
-    "合并通用Excel智能匹配改进",
-    "改进通用Excel智能匹配",
-    "新增 PDF 结果核对"
-  ],
+  "noticeId": "2026-08-07-v1.0.0-beta.3.124",
+  "showPopup": false,
+  "added": [],
   "improved": [],
   "fixed": [
-    "修复 Ticket 归属统计中 C 类按 Factory 补全时误取第一条款号的问题；多款号无法唯一匹配时保留 Factory，Working Number 与 Merch 留空并给出提示"
+    "避免C类按Factory误补款号"
   ],
   "modules": [],
   "sections": []

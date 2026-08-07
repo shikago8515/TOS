@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.124](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.123...v1.0.0-beta.3.124) (2026-08-07)
+
+### Bug Fixes
+
+* 避免C类按Factory误补款号 ([8caaa2d](http://172.16.48.208:3001/luenthai-ai/TOS/commit/8caaa2dd22854422365269e4fe920e14c92d36c7))
+
 ## [1.0.0-beta.3.123](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.122...v1.0.0-beta.3.123) (2026-08-07)
 
 ### Features
