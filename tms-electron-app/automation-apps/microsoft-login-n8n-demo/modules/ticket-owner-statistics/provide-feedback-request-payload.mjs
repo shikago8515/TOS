@@ -75,6 +75,18 @@ export function extractTransportModeChangeFieldsFromRequestPayload(...sources) {
   };
 }
 
+// SAP currently returns TRMC for Transport Mode Change. Keep the legacy codes
+// because older tenants and captured fixtures used TMC/MOT variants.
+export function shouldLookupProvideFeedbackComments(requestTypeCode) {
+  return new Set([
+    "ehsh",
+    "tmc",
+    "trmc",
+    "mot",
+    "transportmodechange",
+  ]).has(normalizeKey(requestTypeCode));
+}
+
 function collectObjectNodes(sources) {
   const nodes = [];
   const seen = new Set();

@@ -23,12 +23,14 @@ import {
   extractEarlyHoldShipmentFieldsFromRequestPayload,
   extractProvideFeedbackRequestFieldsFromPayload,
   extractTransportModeChangeFieldsFromRequestPayload,
+  shouldLookupProvideFeedbackComments,
 } from "./provide-feedback-request-payload.mjs";
 
 export { isReviewSubTicketResolutionTask } from "./review-sub-request-profile.mjs";
 export {
   extractEarlyHoldShipmentFieldsFromRequestPayload,
   extractTransportModeChangeFieldsFromRequestPayload,
+  shouldLookupProvideFeedbackComments,
 } from "./provide-feedback-request-payload.mjs";
 
 const MAIN_SERVICE_BASE = "/zscmnggtstkfs.comadidasproductsupplyzscmnggtstkfs/v2/main-service/";
@@ -833,7 +835,7 @@ async function lookupDecisionRequestItems(page, requestId, userTaskId, preferred
     || expandedPoItems[0]
     || null;
   const requestTypeCode = normalizeComparable(head?.requestTypeCode);
-  const commentItems = ["ehsh", "tmc", "mot", "transportmodechange"].includes(requestTypeCode)
+  const commentItems = shouldLookupProvideFeedbackComments(requestTypeCode)
     ? await lookupDecisionRequestComments(page, keyPath, requestId, head?.Comments, attempts)
     : [];
   const provideFeedbackFields = extractProvideFeedbackRequestFieldsFromPayload(

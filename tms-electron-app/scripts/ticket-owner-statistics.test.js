@@ -12,6 +12,7 @@ test('OData null collection wrappers are empty so comment navigation can be quer
   const {
     extractEarlyHoldShipmentFieldsFromRequestPayload,
     extractODataResults,
+    shouldLookupProvideFeedbackComments,
   } = await import(
     pathToFileURL(path.join(ticketOwnerRoot, 'odata-lookups.mjs')).href
   )
@@ -27,6 +28,45 @@ test('OData null collection wrappers are empty so comment navigation can be quer
     ]).customerComments,
     'Hi Factory, Please accept PODD.'
   )
+  assert.equal(shouldLookupProvideFeedbackComments('TRMC'), true)
+  assert.equal(shouldLookupProvideFeedbackComments('TMC'), true)
+  assert.equal(shouldLookupProvideFeedbackComments('EHSH'), true)
+  assert.equal(shouldLookupProvideFeedbackComments('OTHER'), false)
+})
+
+test('lookup post-process preserves every Transport Mode Change field', async () => {
+  const { toTicketOwnerWorkbookRows } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'ticket-fields.mjs')).href
+  )
+  const {
+    buildTicketOwnerExcelLookups,
+    enrichTicketOwnerRowsWithExcelLookups,
+  } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'excel-lookups.mjs')).href
+  )
+  const source = [{
+    'Case Number': '10732483',
+    'Task Type': 'Provide Feedback',
+    Request: 'Transport Mode Change',
+    'PO Number': '0902756819',
+    'Working Number': 'RC2616OM003',
+    Factory: '1L8006',
+    Merch: '',
+    'Original MOT': 'Sea Freight Collect',
+    CRD: '31-07-2026',
+    PODD: '23-08-2026',
+    'Request Reason': 'PSI request',
+    'Requested MOT': 'Air Prepaid',
+    'Requested PODD': '',
+    'Customer Comments': 'PSI request',
+  }]
+  const normalized = toTicketOwnerWorkbookRows(source)
+  const enriched = enrichTicketOwnerRowsWithExcelLookups(
+    normalized,
+    buildTicketOwnerExcelLookups({}, {})
+  )
+
+  assert.deepEqual(enriched, source)
 })
 
 test('executor defaults and final launch boundary both enforce Google Chrome', () => {
