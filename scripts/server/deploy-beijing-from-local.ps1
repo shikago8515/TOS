@@ -62,15 +62,7 @@ function Invoke-External {
       $utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
       [System.IO.File]::WriteAllText($inputFile.FullName, $normalizedInputText, $utf8NoBom)
 
-      $resolvedFile = (Get-Command $File -ErrorAction Stop).Source
-      $cmdArguments = @(
-        "type",
-        (Format-CmdArgument $inputFile.FullName),
-        "|",
-        (Format-CmdArgument $resolvedFile)
-      ) + ($Arguments | ForEach-Object { Format-CmdArgument $_ })
-
-      & cmd.exe /d /s /c ($cmdArguments -join " ")
+      Get-Content -Raw -Encoding UTF8 -LiteralPath $inputFile.FullName | & $File @Arguments
     } finally {
       Remove-Item -LiteralPath $inputFile.FullName -Force -ErrorAction SilentlyContinue
     }
