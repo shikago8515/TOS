@@ -1,6 +1,8 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 
 import AutomationTemplatesPage from '../pages/automation-templates/AutomationTemplatesPage.vue'
+import DatabaseAllStylesPage from '../pages/database-all-styles/DatabaseAllStylesPage.vue'
+import DatabaseFactoryOcPage from '../pages/database-factory-oc/DatabaseFactoryOcPage.vue'
 import DownloadCenterPage from '../pages/download-center/DownloadCenterPage.vue'
 import DraftPackingComparePage from '../pages/draft-packing-compare/DraftPackingComparePage.vue'
 import ExcelTemplateMapperTestPage from '../pages/excel-template-mapper-test/ExcelTemplateMapperTestPage.vue'
@@ -19,6 +21,7 @@ import InspectionReportAutoDownloadPage from '../pages/inspection-report-auto-do
 import PackingListDispatchAutomationPage from '../pages/packing-list-dispatch-automation/PackingListAutoDownloadPage.vue'
 import PoAutoDownloadPage from '../pages/po-auto-download/PoAutoDownloadPage.vue'
 import ShippingAutomationPage from '../pages/shipping-automation/ShippingAutomationPage.vue'
+import SophiaOcAvailablePage from '../pages/sophia-oc-available/SophiaOcAvailablePage.vue'
 import TcInvAutomationPage from '../pages/tc-inv-automation/TcInvAutomationPage.vue'
 import WebAutomationPage from '../pages/web-automation/WebAutomationPage.vue'
 import XoTcInvAutomationPage from '../pages/xo-tc-inv-automation/XoTcInvAutomationPage.vue'
@@ -55,6 +58,19 @@ beforeAll(() => {
 })
 
 describe('router', () => {
+  it.each([
+    ['/database/all-styles', 'database-all-styles', DatabaseAllStylesPage],
+    ['/database/factory-oc', 'database-factory-oc', DatabaseFactoryOcPage],
+    ['/sophia/oc-available', 'sophia-oc-available', SophiaOcAvailablePage],
+  ])('routes %s to its real OC page', async (path, routeName, component) => {
+    const { router } = await import('./router')
+    const route = router.getRoutes().find((entry) => entry.path === path)
+
+    expect(route?.name).toBe(routeName)
+    expect(route?.components?.default).toBe(component)
+    expect(route?.components?.default).not.toBe(RoutePlaceholder)
+  }, 30_000)
+
   it('routes the Jason PDF reorder canonical path to its real page component', async () => {
     const { router } = await import('./router')
     const route = router.getRoutes().find((entry) => entry.path === '/jason/pdf-reorder')

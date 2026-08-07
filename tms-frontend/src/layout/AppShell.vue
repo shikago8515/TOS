@@ -2333,6 +2333,7 @@ const {
 
 .content-shell {
   flex: 1;
+  min-width: 0;
   min-height: 0;
   margin: 0;
   padding: 24px;
@@ -2340,6 +2341,7 @@ const {
   border-radius: 0;
   background: transparent;
   box-shadow: none;
+  overflow-x: hidden;
   scrollbar-width: thin;
   scrollbar-color: #cbd5e1 transparent;
 }

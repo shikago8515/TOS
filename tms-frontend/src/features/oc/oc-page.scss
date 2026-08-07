@@ -1,0 +1,251 @@
+.oc-page {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: hidden;
+  padding: 20px 24px 32px;
+  color: var(--el-text-color-primary);
+}
+
+.oc-page__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.oc-page__title {
+  min-width: 0;
+}
+
+.oc-page__title h1 {
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.35;
+  letter-spacing: 0;
+}
+
+.oc-page__title p {
+  margin: 4px 0 0;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+
+.oc-page__actions,
+.oc-filters,
+.oc-viewbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.oc-page__actions .el-button + .el-button,
+.oc-filters .el-button + .el-button {
+  margin-left: 0;
+}
+
+.oc-filters {
+  padding: 14px 0;
+  border-top: 1px solid var(--el-border-color-lighter);
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.oc-filter {
+  width: 168px;
+}
+
+.oc-filter--search {
+  width: min(280px, 100%);
+}
+
+.oc-filter--wide {
+  width: min(300px, 100%);
+}
+
+.oc-table-frame {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin-top: 16px;
+  overflow: hidden;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 6px;
+  background: var(--el-bg-color);
+}
+
+.oc-table-frame .el-table {
+  width: 100%;
+}
+
+.oc-table-frame .el-table th.el-table__cell {
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-regular);
+  font-weight: 650;
+}
+
+.oc-table-frame .el-table .cell {
+  word-break: break-word;
+}
+
+.oc-page__pagination {
+  display: flex;
+  justify-content: flex-end;
+  padding: 14px 16px;
+  border-top: 1px solid var(--el-border-color-lighter);
+}
+
+.oc-page__alert {
+  margin-top: 14px;
+}
+
+.oc-page__file-input {
+  display: none;
+}
+
+.oc-column-picker strong {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+
+.oc-column-picker .el-checkbox-group {
+  display: grid;
+  gap: 4px;
+}
+
+.oc-column-picker .el-checkbox {
+  margin-right: 0;
+}
+
+.oc-dialog-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 16px;
+}
+
+.oc-dialog-grid .el-form-item {
+  min-width: 0;
+}
+
+.oc-dialog-grid .el-input-number,
+.oc-dialog-grid .el-date-editor,
+.oc-dialog-grid .el-select {
+  width: 100%;
+}
+
+.oc-viewbar {
+  justify-content: space-between;
+  padding-top: 14px;
+}
+
+.oc-unit-note {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.oc-quantity--negative {
+  color: var(--el-color-danger);
+  font-weight: 700;
+}
+
+.oc-quantity--positive {
+  color: var(--el-color-success-dark-2);
+  font-weight: 650;
+}
+
+.oc-status-select {
+  width: 68px;
+}
+
+.oc-pack-metric {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 126px;
+}
+
+.oc-pack-metric small {
+  color: var(--el-text-color-secondary);
+}
+
+.oc-warning-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.oc-warning-list li + li {
+  margin-top: 3px;
+}
+
+@media (max-width: 900px) {
+  .oc-page {
+    padding: 16px 14px 24px;
+  }
+
+  .oc-page__header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .oc-page__actions {
+    width: 100%;
+  }
+
+  .oc-filters {
+    align-items: stretch;
+  }
+
+  .oc-filter,
+  .oc-filter--search,
+  .oc-filter--wide {
+    flex: 1 1 160px;
+    width: auto;
+    min-width: 0;
+  }
+
+  .oc-dialog-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .oc-page__pagination {
+    justify-content: flex-start;
+    overflow-x: auto;
+  }
+}
+
+@media (max-width: 560px) {
+  .oc-page__actions,
+  .oc-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .oc-page__actions .el-button,
+  .oc-filters .el-button,
+  .oc-filter,
+  .oc-filter--search,
+  .oc-filter--wide {
+    width: 100%;
+    min-width: 0;
+    margin-left: 0;
+  }
+
+  .oc-page__actions .el-button {
+    justify-content: center;
+  }
+
+  .oc-filter--search,
+  .oc-filter--wide {
+    grid-column: 1 / -1;
+  }
+
+  .oc-viewbar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

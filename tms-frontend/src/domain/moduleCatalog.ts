@@ -6,10 +6,12 @@ export type TosModuleCategory =
   | 'browser-automation'
   | 'pdf'
   | 'web-collector'
+  | 'data'
   | 'system'
 
 export type TosModuleGroup =
   | 'home'
+  | 'database'
   | 'jessica'
   | 'sophia'
   | 'jane'
@@ -53,6 +55,7 @@ export interface TosNavParentDefinition {
 
 export const tosNavGroups = [
   { id: 'home', label: '首页', labelEn: 'Home' },
+  { id: 'database', label: 'Database', labelEn: 'Database' },
   { id: 'jessica', label: 'Jessica', labelEn: 'Jessica' },
   { id: 'sophia', label: 'Sophia', labelEn: 'Sophia' },
   { id: 'jane', label: 'Jane', labelEn: 'Jane' },
@@ -69,6 +72,7 @@ export const tosModuleCategoryLabels: Record<TosModuleCategory, { label: string;
   'browser-automation': { label: '浏览器自动化', labelEn: 'Browser Automation' },
   pdf: { label: 'PDF / 单据处理', labelEn: 'PDF / Document Processing' },
   'web-collector': { label: '网页数据爬取', labelEn: 'Web Data Collection' },
+  data: { label: '主数据', labelEn: 'Master Data' },
   system: { label: '系统', labelEn: 'System' },
 }
 
@@ -118,6 +122,36 @@ export const tosModules = [
     description: 'TOS 运营看板与快捷入口',
     descriptionEn: 'TOS operations dashboard and shortcuts',
     order: 10,
+  },
+  {
+    id: 'database-all-styles',
+    path: '/database/all-styles',
+    routeName: 'database-all-styles',
+    title: 'Database / All Styles',
+    titleEn: 'Database / All Styles',
+    navLabel: 'All Styles',
+    navLabelEn: 'All Styles',
+    group: 'database',
+    category: 'data',
+    stage: 'production',
+    description: '维护款式、Pack、工厂和 FC 预计数量',
+    descriptionEn: 'Maintain style, Pack, factory, and FC forecast quantities',
+    order: 10,
+  },
+  {
+    id: 'database-factory-oc',
+    path: '/database/factory-oc',
+    routeName: 'database-factory-oc',
+    title: 'Database / Factory OC',
+    titleEn: 'Database / Factory OC',
+    navLabel: 'Factory OC',
+    navLabelEn: 'Factory OC',
+    group: 'database',
+    category: 'data',
+    stage: 'production',
+    description: '维护工厂月度可生产数量',
+    descriptionEn: 'Maintain monthly factory capacity',
+    order: 20,
   },
   {
     id: 'jessca',
@@ -178,6 +212,21 @@ export const tosModules = [
     description: 'Sophia & Tina 多源 Excel 汇总',
     descriptionEn: 'Sophia & Tina multi-source Excel summary',
     order: 30,
+  },
+  {
+    id: 'sophia-oc-available',
+    path: '/sophia/oc-available',
+    routeName: 'sophia-oc-available',
+    title: 'Sophia / OC Available',
+    titleEn: 'Sophia / OC Available',
+    navLabel: 'OC Available',
+    navLabelEn: 'OC Available',
+    group: 'sophia',
+    category: 'data',
+    stage: 'production',
+    description: '按工厂、月份和 Pack 计算剩余可生产数量',
+    descriptionEn: 'Calculate remaining capacity by factory, month, and Pack',
+    order: 31,
   },
   {
     id: 'jane',

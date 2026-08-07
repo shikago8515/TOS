@@ -55,7 +55,7 @@ npm run preview
 
 当前侧边栏和模块顺序以 `src/domain/moduleCatalog.ts` 为准。canonical 页面入口包括：
 
-- 基础与 Excel/PDF 处理：`/`、`/jessca`、`/jessca/tc-inv-template`、`/jessca/packing-goods-description-check`、`/sophia-tina`、`/jane`、`/jane/finished-goods-merge`、`/jane-bom-summary`、`/jane-bom-compare`、`/jane-outbound-compare`、`/eric`、`/jason/pdf-reorder`、`/jason/result-set-excel`、`/draft-packing-compare`、`/tms-finance-internal-reconciliation`、`/tms-finance-work-sales`、`/iplex/dual-table-compare`、`/excel-template-mapper-test`。
+- 基础、主数据与 Excel/PDF 处理：`/`、`/database/all-styles`、`/database/factory-oc`、`/jessca`、`/jessca/tc-inv-template`、`/jessca/packing-goods-description-check`、`/sophia-tina`、`/sophia/oc-available`、`/jane`、`/jane/finished-goods-merge`、`/jane-bom-summary`、`/jane-bom-compare`、`/jane-outbound-compare`、`/eric`、`/jason/pdf-reorder`、`/jason/result-set-excel`、`/draft-packing-compare`、`/tms-finance-internal-reconciliation`、`/tms-finance-work-sales`、`/iplex/dual-table-compare`、`/excel-template-mapper-test`。
 - Jessica 浏览器自动化：`/web-automation/scenarios/shipping-automation`、`/web-automation/scenarios/xinlongtai-shipping-automation`、`/web-automation/scenarios/tc-inv-automation`、`/web-automation/scenarios/xo-tc-inv-automation`、`/web-automation/scenarios/po-auto-download`、`/web-automation/scenarios/packing-list-auto-download`、`/web-automation/scenarios/inspection-report-auto-download`、`/web-automation/scenarios/packing-list-dispatch-automation`、`/web-automation/scenarios/dispatch-automation`。
 - 其他浏览器自动化和工具：`/web-automation`、`/jane-sap`、`/jane-infornexus`、`/eric-infornexus`、`/adidas-materials`、`/automation-templates`、`/settings`。
 
@@ -66,6 +66,8 @@ npm run preview
 - `/process-history/:personId`
 
 当前模块目录不保留隐藏 placeholder 模块；`src/pages/RoutePlaceholder.vue` 只作为路由接线异常时的开发期兜底。旧 `/#/it-invoice-pdf-reorder` 已作为历史链接重定向到 Jason canonical 路由 `/#/jason/pdf-reorder`。旧 `/#/browser-plugins` 和 `/#/jessica-infornexus` 已重定向到 `/#/eric-infornexus`，不再作为当前源码页面扩展。
+
+OC 主数据页面位于 `src/pages/database-all-styles/` 和 `src/pages/database-factory-oc/`，计算页面位于 `src/pages/sophia-oc-available/`；三者通过 `src/features/oc/` 共享类型、API client、数量格式化和工作台样式。All Styles FC Quantity、Factory OC 和 Release Order Quantity 的输入及数据库值均以件为单位；OC Available 页面转换为千件（`K pcs`）并最多显示三位小数。
 
 Eric Infornexus 的 canonical 侧边栏入口是 `/#/eric-infornexus`，复用 `src/pages/infornexus-auto-add/`；Jane released Bulk 的 canonical 侧边栏入口是 `/#/jane-infornexus`，复用 `src/pages/shipping-automation-2/`。`/#/web-automation/scenarios/infornexus-auto-add` 和 `/#/web-automation/scenarios/shipping-automation-2` 只按现有通用场景兼容路径维护，不作为新功能扩展入口。
 

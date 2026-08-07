@@ -37,6 +37,8 @@ npm run check:backend
 | Jessca TC INV Template | `api/jessca_api.py` | `modules/jessca_tc_inv_template_module.py` |
 | Jessca Packing Goods Description Check | `api/jessca_packing_goods_description_api.py` | `modules/jessca_packing_goods_description_module.py` |
 | Sophia/Tina | `api/sophia_tina_api.py` | `modules/sophia_tina_module.py` |
+| OC Master Data | `api/oc_master_data_api.py` | `modules/oc_master_data_module.py`, `utils/oc_store.py` |
+| OC Available | `api/oc_available_api.py` | `modules/oc_available_module.py`, `utils/oc_store.py` |
 | Jane | `api/jane_api.py` | `modules/jane_module.py` |
 | Jane Finished Goods Merge | `api/jane_finished_goods_merge_api.py` | `modules/jane_finished_goods_merge_module.py` |
 | Jane BOM Summary | `api/jane_bom_summary_api.py` | `modules/jane_bom_summary_module.py` |
@@ -79,6 +81,16 @@ npm run check:backend
 - `task_queue_api.py` 与 `ticket_owner_scheduler_api.py` 承接本地/服务器任务队列和 Ticket Owner 定时统计辅助能力；修改时必须同步核对对应前端调用、scheduler 配置和数据库写入边界。
 - `/api/release-updates` 提供版本更新记录读取和部署同步写入；响应顶层 `version` 始终是当前后端 `APP_VERSION`，不得由历史记录排序或最大版本推导。服务器 MySQL `tos_release_records` 是记录主源，本地默认 seed `data/release_updates_seed.json` 需要通过 `npm run release:updates:pull` 与 `tms-frontend/src/shared/version/releaseHistory.json` 保持一致。
 - 自动化凭据接口 `/api/automation/credentials/{automation_id}` 负责保存 Infor Nexus 等登录凭据；`po-auto-download/default` 使用同一张 `tos_login_accounts` 表，前端只回显账号，执行时通过 resolve 接口取加密密码。
+- OC 主数据 API prefix 是 `/api/oc-master-data/*`，覆盖 All Styles 和 Factory OC 的 CRUD、`.xlsx` 导入、模板及导出；OC 计算 API prefix 是 `/api/oc-available/*`，覆盖 Release 快照导入、筛选项、矩阵计算、Y/N 覆盖和明细/汇总导出。
+
+## OC Available
+
+- All Styles 新模板表头为：`Pack`、`Season`、`Working Number`、`Factory Code`、`Factory`、`Merch`、`FC Month`、`FC Quantity (Pieces)`；旧 `FC Quantity` 表头继续兼容。
+- Factory OC 新模板表头为：`Factory Code`、`Factory`、`Month`、`OC (Pieces)`；旧 `OC` / `Capacity` 表头继续兼容。
+- Release 必需表头为 `Working Number`、`Order Quantity (Pieces)`、`PODD`，旧 `Order Quantity` 表头继续兼容；每次成功导入作为当前完整快照，旧批次保留但不参与计算。
+- Factory OC、All Styles FC Quantity 和 Release Order Quantity 的输入、数据库值及计算 API 均以件为单位并使用 `Decimal` 精确值；OC Available 明细/汇总 Excel 导出转换为千件（`K pcs`），保留三位小数。
+- `OC Available = OC - Existing Order Quantity - Planned Total Order`；部分下单的 Planned Quantity 为 `max(FC Quantity - Existing Order Quantity, 0)`，人工 `Y/N` 覆盖优先。
+- 专项验证命令：`python -m unittest tests.test_oc_master_data_module tests.test_oc_available_module tests.test_oc_store_contract tests.test_oc_master_data_api tests.test_oc_available_api -v`。
 
 ## 通用 Excel 智能归档
 

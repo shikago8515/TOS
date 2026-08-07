@@ -519,6 +519,7 @@ export function useAppShellModel() {
   function getGroupIcon(groupId: TosModuleGroup): string {
     const map: Record<TosModuleGroup, string> = {
       home: 'radar',
+      database: 'database',
       jessica: 'check-circle',
       sophia: 'files',
       jane: 'grid',

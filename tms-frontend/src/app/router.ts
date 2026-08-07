@@ -5,6 +5,8 @@ import { nprogress } from '../utils/nprogress'
 import { getDocumentTitle, tosRouteDefinitions, tosRouteRedirects } from './routeCatalog'
 import AdidasMaterialsPage from '../pages/adidas-materials/AdidasMaterialsPage.vue'
 import AutomationTemplatesPage from '../pages/automation-templates/AutomationTemplatesPage.vue'
+import DatabaseAllStylesPage from '../pages/database-all-styles/DatabaseAllStylesPage.vue'
+import DatabaseFactoryOcPage from '../pages/database-factory-oc/DatabaseFactoryOcPage.vue'
 import DraftPackingComparePage from '../pages/draft-packing-compare/DraftPackingComparePage.vue'
 import DownloadCenterPage from '../pages/download-center/DownloadCenterPage.vue'
 import EricPage from '../pages/eric/EricPage.vue'
@@ -39,6 +41,7 @@ import XoTcInvAutomationPage from '../pages/xo-tc-inv-automation/XoTcInvAutomati
 import XinlongtaiShippingAutomationPage from '../pages/xinlongtai-shipping-automation/XinlongtaiShippingAutomationPage.vue'
 import PoAutoDownloadPage from '../pages/po-auto-download/PoAutoDownloadPage.vue'
 import SophiaTinaPage from '../pages/sophia-tina/SophiaTinaPage.vue'
+import SophiaOcAvailablePage from '../pages/sophia-oc-available/SophiaOcAvailablePage.vue'
 import TmsFinanceInternalReconciliationPage from '../pages/tms-finance-internal-reconciliation/TmsFinanceInternalReconciliationPage.vue'
 import WebAutomationPage from '../pages/web-automation/WebAutomationPage.vue'
 import WebAutomationScenarioPage from '../pages/web-automation/WebAutomationScenarioPage.vue'
@@ -78,6 +81,8 @@ function bindRouteComponentName(routeName: string, component: Component): Compon
 
 const routeComponents: Partial<Record<string, Component>> = {
   home: bindRouteComponentName('home', HomePage),
+  'database-all-styles': bindRouteComponentName('database-all-styles', DatabaseAllStylesPage),
+  'database-factory-oc': bindRouteComponentName('database-factory-oc', DatabaseFactoryOcPage),
   jessca: bindRouteComponentName('jessca', JesscaPage),
   'jessca-tc-inv-template': bindRouteComponentName(
     'jessca-tc-inv-template',
@@ -158,6 +163,7 @@ const routeComponents: Partial<Record<string, Component>> = {
   ),
   'jane-sap': bindRouteComponentName('jane-sap', JaneSapPage),
   'sophia-tina': bindRouteComponentName('sophia-tina', SophiaTinaPage),
+  'sophia-oc-available': bindRouteComponentName('sophia-oc-available', SophiaOcAvailablePage),
   'web-automation': bindRouteComponentName('web-automation', WebAutomationPage),
   'adidas-materials': bindRouteComponentName('adidas-materials', AdidasMaterialsPage),
   'automation-templates': bindRouteComponentName('automation-templates', AutomationTemplatesPage),

@@ -11,6 +11,38 @@ import {
 } from './moduleCatalog'
 
 describe('moduleCatalog', () => {
+  it('places OC master data under Database and calculation under Sophia', () => {
+    const databaseGroup = tosNavGroups.find((entry) => entry.id === 'database')
+    const databaseModules = getModulesByGroup('database')
+    const sophiaModules = getModulesByGroup('sophia')
+
+    expect(databaseGroup).toMatchObject({ label: 'Database', labelEn: 'Database' })
+    expect(databaseModules.map((module) => module.id)).toEqual([
+      'database-all-styles',
+      'database-factory-oc',
+    ])
+    expect(getModuleById('database-all-styles')).toMatchObject({
+      path: '/database/all-styles',
+      routeName: 'database-all-styles',
+      navLabel: 'All Styles',
+    })
+    expect(getModuleById('database-factory-oc')).toMatchObject({
+      path: '/database/factory-oc',
+      routeName: 'database-factory-oc',
+      navLabel: 'Factory OC',
+    })
+    expect(getModuleById('sophia-oc-available')).toMatchObject({
+      group: 'sophia',
+      path: '/sophia/oc-available',
+      routeName: 'sophia-oc-available',
+      navLabel: 'OC Available',
+    })
+    expect(sophiaModules.map((module) => module.id)).toEqual([
+      'sophia-tina',
+      'sophia-oc-available',
+    ])
+  })
+
   it.each([
     ['jason', 'Jason'],
     ['finance-excel', 'Lucia'],

@@ -2115,4 +2115,87 @@ SCHEMA_DDL = [
       KEY idx_release_announcements_latest (release_date, id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     """,
+    """
+    CREATE TABLE IF NOT EXISTS tos_oc_all_styles (
+      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      pack VARCHAR(64) NOT NULL,
+      season VARCHAR(96) NOT NULL DEFAULT '',
+      working_number VARCHAR(128) NOT NULL,
+      factory_code VARCHAR(64) NOT NULL,
+      factory_name VARCHAR(255) NOT NULL DEFAULT '',
+      merch VARCHAR(128) NOT NULL DEFAULT '',
+      fc_month CHAR(7) NOT NULL,
+      fc_quantity DECIMAL(18, 2) NOT NULL DEFAULT 0,
+      source_system VARCHAR(32) NOT NULL DEFAULT 'manual',
+      created_by VARCHAR(96) NOT NULL DEFAULT 'tos-user',
+      updated_by VARCHAR(96) NOT NULL DEFAULT 'tos-user',
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_tos_oc_all_styles_business (working_number, factory_code, pack, fc_month),
+      KEY idx_tos_oc_all_styles_factory_month (factory_code, fc_month),
+      KEY idx_tos_oc_all_styles_pack_month (pack, fc_month),
+      KEY idx_tos_oc_all_styles_working (working_number)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS tos_oc_factory_capacity (
+      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      factory_code VARCHAR(64) NOT NULL,
+      factory_name VARCHAR(255) NOT NULL DEFAULT '',
+      capacity_month CHAR(7) NOT NULL,
+      capacity_value DECIMAL(18, 2) NOT NULL DEFAULT 0,
+      source_system VARCHAR(32) NOT NULL DEFAULT 'manual',
+      created_by VARCHAR(96) NOT NULL DEFAULT 'tos-user',
+      updated_by VARCHAR(96) NOT NULL DEFAULT 'tos-user',
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_tos_oc_factory_capacity_business (factory_code, capacity_month),
+      KEY idx_tos_oc_factory_capacity_month (capacity_month, factory_code)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS tos_oc_import_batches (
+      batch_id VARCHAR(64) NOT NULL PRIMARY KEY,
+      import_type VARCHAR(32) NOT NULL,
+      source_file_name VARCHAR(255) NOT NULL,
+      source_file_sha256 CHAR(64) NOT NULL,
+      status VARCHAR(32) NOT NULL DEFAULT 'completed',
+      is_active TINYINT(1) NOT NULL DEFAULT 0,
+      total_count INT NOT NULL DEFAULT 0,
+      imported_count INT NOT NULL DEFAULT 0,
+      error_count INT NOT NULL DEFAULT 0,
+      errors_json JSON NULL,
+      imported_by VARCHAR(96) NOT NULL DEFAULT 'tos-user',
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_tos_oc_import_batch_file (import_type, source_file_sha256),
+      KEY idx_tos_oc_import_batch_active (import_type, is_active, created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS tos_oc_release_orders (
+      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      batch_id VARCHAR(64) NOT NULL,
+      working_number VARCHAR(128) NOT NULL,
+      order_quantity DECIMAL(18, 2) NOT NULL DEFAULT 0,
+      podd DATE NOT NULL,
+      source_row_number INT NOT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      KEY idx_tos_oc_release_batch (batch_id),
+      KEY idx_tos_oc_release_working_podd (working_number, podd)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS tos_oc_order_status_overrides (
+      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      factory_code VARCHAR(64) NOT NULL,
+      order_month CHAR(7) NOT NULL,
+      pack VARCHAR(64) NOT NULL,
+      status CHAR(1) NOT NULL,
+      updated_by VARCHAR(96) NOT NULL DEFAULT 'tos-user',
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_tos_oc_status_override_business (factory_code, order_month, pack),
+      KEY idx_tos_oc_status_override_month (order_month, factory_code)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
 ]
