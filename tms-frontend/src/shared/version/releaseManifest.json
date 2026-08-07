@@ -1,25 +1,26 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.121",
-  "tag": "v1.0.0-beta.3.121",
-  "gitSha": "9fe7b28d6665badef4832f2561713f6fa3dbf9b9",
+  "version": "1.0.0-beta.3.122",
+  "tag": "v1.0.0-beta.3.122",
+  "gitSha": "2d2ec2ba3b499ae456de046c3310043d7c754d43",
   "releaseDate": "2026-08-07",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.121",
+    "version": "1.0.0-beta.3.122",
     "date": "2026-08-07",
-    "noticeId": "2026-08-07-v1.0.0-beta.3.121",
+    "noticeId": "2026-08-07-v1.0.0-beta.3.122",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "保持 n8n 六并发采集"
+      "导出 Transport 评论并保留补全字段",
+      "完整归档 Transport Mode Change 字段"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.121",
-    "version": "1.0.0-beta.3.121",
+    "noticeId": "v1.0.0-beta.3.122",
+    "version": "1.0.0-beta.3.122",
     "releaseDate": "2026-08-07",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +30,8 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "保持 n8n 六并发采集"
+          "导出 Transport 评论并保留补全字段",
+          "完整归档 Transport Mode Change 字段"
         ]
       }
     ]

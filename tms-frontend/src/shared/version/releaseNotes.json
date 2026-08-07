@@ -1,12 +1,13 @@
 {
-  "version": "1.0.0-beta.3.121",
+  "version": "1.0.0-beta.3.122",
   "date": "2026-08-07",
-  "noticeId": "2026-08-07-v1.0.0-beta.3.121",
+  "noticeId": "2026-08-07-v1.0.0-beta.3.122",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "保持 n8n 六并发采集"
+    "导出 Transport 评论并保留补全字段",
+    "完整归档 Transport Mode Change 字段"
   ],
   "modules": [],
   "sections": []

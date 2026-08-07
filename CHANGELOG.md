@@ -1,3 +1,10 @@
+## [1.0.0-beta.3.122](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.121...v1.0.0-beta.3.122) (2026-08-07)
+
+### Bug Fixes
+
+* **ticket:** 完整归档 Transport Mode Change 字段 ([b53cdc0](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b53cdc025c157606c3b880701a9440e0b3286944))
+* **ticket:** 导出 Transport 评论并保留补全字段 ([2d2ec2b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/2d2ec2ba3b499ae456de046c3310043d7c754d43))
+
 ## [1.0.0-beta.3.121](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.120...v1.0.0-beta.3.121) (2026-08-07)
 
 ### Bug Fixes
