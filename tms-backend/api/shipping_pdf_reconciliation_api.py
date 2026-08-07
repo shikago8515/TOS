@@ -1,0 +1,235 @@
+# -*- coding: utf-8 -*-
+"""VENT / YUEN TAI+XO Shipping PDF 结果核对 API。"""
+
+from __future__ import annotations
+
+import logging
+import os
+import shutil
+from pathlib import Path
+from typing import NoReturn
+from uuid import uuid4
+
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from starlette.concurrency import run_in_threadpool
+
+from api.shipping_pdf_reconciliation_schemas import ShippingPdfReconciliationResponse
+from modules.shipping_pdf_reconciliation_module import (
+    ShippingPdfReconciliationError,
+    ShippingPdfReconciliationModule,
+)
+from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
+from utils.excel_result_history import archive_process_output_history
+from utils.excel_upload_backup import ExcelUploadBackupContext
+from utils.file_utils import copy_upload_to_path, resolve_download_path, validate_upload_filename
+
+
+router = APIRouter(
+    prefix="/shipping-pdf-reconciliation",
+    tags=["Shipping PDF Reconciliation"],
+)
+logger = logging.getLogger(__name__)
+
+MODULE_ID = "shipping-pdf-reconciliation"
+ALLOWED_SOURCE_MODULE_IDS = {"shipping-automation", "xinlongtai-shipping-automation"}
+ALLOWED_TRIGGER_MODES = {"automatic", "manual"}
+MAX_EXCEL_FILE_BYTES = 50 * 1024 * 1024
+MAX_PDF_FILE_BYTES = 25 * 1024 * 1024
+MAX_TOTAL_PDF_BYTES = 200 * 1024 * 1024
+MAX_PDF_FILES = 100
+PROCESSING_ERROR_MESSAGE = "PDF 结果核对失败，请稍后重试或使用手工入口重新上传文件。"
+
+UPLOAD_DIR = os.path.join(
+    os.environ.get("TMS_BACKEND_DATA_DIR", os.path.join(os.path.dirname(__file__), "..")),
+    "uploads",
+)
+os.makedirs(UPLOAD_DIR, exist_ok=True)
+
+shipping_pdf_reconciliation_module = ShippingPdfReconciliationModule()
+
+
+@router.post(
+    "/process",
+    response_model=ShippingPdfReconciliationResponse,
+    response_model_exclude_none=True,
+)
+async def process_shipping_pdf_reconciliation(
+    excel_file: UploadFile = File(...),
+    pdf_files: list[UploadFile] | None = File(None),
+    source_module_id: str = Form("shipping-automation"),
+    source_batch_id: str = Form(""),
+    source_attempt_id: str = Form(""),
+    trigger_mode: str = Form("manual"),
+) -> dict[str, object]:
+    normalized_source_module_id = source_module_id.strip()
+    if normalized_source_module_id not in ALLOWED_SOURCE_MODULE_IDS:
+        raise HTTPException(status_code=400, detail="PDF 核对来源模块无效。")
+    normalized_trigger_mode = trigger_mode.strip().lower()
+    if normalized_trigger_mode not in ALLOWED_TRIGGER_MODES:
+        raise HTTPException(status_code=400, detail="PDF 核对触发方式无效。")
+
+    uploads = list(pdf_files or [])
+    if normalized_trigger_mode == "manual" and not uploads:
+        raise HTTPException(status_code=400, detail="请至少上传一份 PDF。")
+    if len(uploads) > MAX_PDF_FILES:
+        raise HTTPException(status_code=400, detail=f"一次最多核对 {MAX_PDF_FILES} 份 PDF。")
+
+    request_id = uuid4().hex
+    work_dir = Path(UPLOAD_DIR) / f"shipping_pdf_reconciliation_{request_id}"
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        excel_name = _validate_excel_upload(excel_file)
+        await _validate_upload_size(
+            excel_file,
+            maximum_bytes=MAX_EXCEL_FILE_BYTES,
+            detail="Excel 文件不能超过 50 MB。",
+        )
+        excel_path = work_dir / excel_name
+        copy_upload_to_path(
+            excel_file,
+            str(excel_path),
+            backup_context=ExcelUploadBackupContext(
+                module_id=MODULE_ID,
+                request_id=request_id,
+                file_role="source_excel",
+                original_filename=excel_name,
+                content_type=excel_file.content_type or "",
+            ),
+        )
+
+        pdf_paths = await _save_pdf_uploads(uploads, work_dir)
+        result = await run_in_threadpool(
+            shipping_pdf_reconciliation_module.process,
+            excel_path=excel_path,
+            pdf_paths=pdf_paths,
+            output_dir=UPLOAD_DIR,
+            source_module_id=normalized_source_module_id,
+        )
+        archive_payload = archive_process_output_history(
+            upload_dir=UPLOAD_DIR,
+            module_id=MODULE_ID,
+            request_id=request_id,
+            output_filename=result.output_filename,
+        )
+        context_note = ""
+        if source_batch_id.strip() or source_attempt_id.strip():
+            context_note = "，并已关联本次自动化批次"
+        return {
+            "success": True,
+            "message": (
+                f"PDF 核对完成：通过 {result.passed_count}，异常 {result.failed_count}{context_note}。"
+            ),
+            "request_id": request_id,
+            "source_module_id": normalized_source_module_id,
+            "trigger_mode": normalized_trigger_mode,
+            "output_file": result.output_filename,
+            "download_path": f"/api/shipping-pdf-reconciliation/download/{result.output_filename}",
+            "summary": result.summary_dict(),
+            "rows": [row.as_dict() for row in result.rows],
+            **archive_payload,
+        }
+    except HTTPException:
+        raise
+    except ShippingPdfReconciliationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        _raise_processing_error(exc)
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
+@router.get("/download/{filename}")
+async def download_shipping_pdf_reconciliation_result(filename: str) -> FileResponse:
+    try:
+        file_path = resolve_download_path(UPLOAD_DIR, filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not os.path.exists(file_path):
+        raise HTTPException(status_code=404, detail="核对结果文件不存在或已清理。")
+    return FileResponse(
+        file_path,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        filename=filename,
+    )
+
+
+def _validate_excel_upload(upload: UploadFile) -> str:
+    try:
+        return validate_upload_filename(upload.filename, ALLOWED_EXCEL_EXTENSIONS, "Excel 文件")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+async def _validate_upload_size(
+    upload: UploadFile,
+    *,
+    maximum_bytes: int,
+    detail: str,
+) -> None:
+    total_bytes = 0
+    await upload.seek(0)
+    while True:
+        chunk = await upload.read(1024 * 1024)
+        if not chunk:
+            break
+        total_bytes += len(chunk)
+        if total_bytes > maximum_bytes:
+            await upload.seek(0)
+            raise HTTPException(status_code=413, detail=detail)
+    await upload.seek(0)
+
+
+async def _save_pdf_uploads(uploads: list[UploadFile], work_dir: Path) -> list[Path]:
+    saved_paths: list[Path] = []
+    total_bytes = 0
+    used_names: set[str] = set()
+    for index, upload in enumerate(uploads, 1):
+        try:
+            safe_name = validate_upload_filename(upload.filename, {".pdf"}, "PDF 文件")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        unique_name = _unique_upload_name(safe_name, used_names, index)
+        target_path = work_dir / unique_name
+        file_bytes = 0
+        await upload.seek(0)
+        with target_path.open("wb") as target:
+            while True:
+                chunk = await upload.read(1024 * 1024)
+                if not chunk:
+                    break
+                file_bytes += len(chunk)
+                total_bytes += len(chunk)
+                if file_bytes > MAX_PDF_FILE_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"PDF“{safe_name}”不能超过 25 MB。",
+                    )
+                if total_bytes > MAX_TOTAL_PDF_BYTES:
+                    raise HTTPException(status_code=413, detail="本次 PDF 总大小不能超过 200 MB。")
+                target.write(chunk)
+        if file_bytes <= 0:
+            raise HTTPException(status_code=400, detail=f"PDF“{safe_name}”内容为空。")
+        saved_paths.append(target_path)
+    return saved_paths
+
+
+def _unique_upload_name(safe_name: str, used_names: set[str], index: int) -> str:
+    lowered = safe_name.lower()
+    if lowered not in used_names:
+        used_names.add(lowered)
+        return safe_name
+    path = Path(safe_name)
+    candidate = f"{path.stem}-{index}{path.suffix.lower()}"
+    serial = index
+    while candidate.lower() in used_names:
+        serial += 1
+        candidate = f"{path.stem}-{serial}{path.suffix.lower()}"
+    used_names.add(candidate.lower())
+    return candidate
+
+
+def _raise_processing_error(exc: Exception) -> NoReturn:
+    logger.exception("Shipping PDF reconciliation failed")
+    raise HTTPException(status_code=500, detail=PROCESSING_ERROR_MESSAGE) from exc

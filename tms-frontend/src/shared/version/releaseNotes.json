@@ -4,9 +4,12 @@
   "noticeId": "2026-08-07-v1.0.0-beta.3.118",
   "showPopup": true,
   "added": [
-    "添加 OC Available 产能管理"
+    "添加 OC Available 产能管理",
+    "VENT 与 YUEN TAI+XO 新增 PDF 结果核对，按 Invoice Number 汇总核对数量、箱数、Shipment Number 和日期，并生成带异常清单的结果 Excel"
   ],
-  "improved": [],
+  "improved": [
+    "PDF 核对入口整合到 Shipping 结果操作区，支持大弹窗、Excel/PDF 拖拽、多 PDF 追加和逐个删除；自动化完成后自动显示核对进度"
+  ],
   "fixed": [],
   "modules": [],
   "sections": []

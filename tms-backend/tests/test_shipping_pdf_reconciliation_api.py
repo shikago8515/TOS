@@ -1,0 +1,159 @@
+from __future__ import annotations
+
+import os
+import tempfile
+import unittest
+from datetime import datetime
+from io import BytesIO
+from pathlib import Path
+from typing import Callable
+
+import openpyxl
+from fastapi.testclient import TestClient
+from reportlab.pdfgen import canvas
+
+import main
+from api import shipping_pdf_reconciliation_api as api
+
+
+class ShippingPdfReconciliationApiTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.client = TestClient(main.app)
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.runtime_dir = Path(self.temp_dir.name)
+        self._restore_callbacks: list[Callable[[], None]] = []
+        self._patch("UPLOAD_DIR", str(self.runtime_dir))
+        self.previous_backup_flag = os.environ.get("TOS_EXCEL_UPLOAD_BACKUP_ENABLED")
+        os.environ["TOS_EXCEL_UPLOAD_BACKUP_ENABLED"] = "false"
+
+    def tearDown(self) -> None:
+        for restore in reversed(self._restore_callbacks):
+            restore()
+        if self.previous_backup_flag is None:
+            os.environ.pop("TOS_EXCEL_UPLOAD_BACKUP_ENABLED", None)
+        else:
+            os.environ["TOS_EXCEL_UPLOAD_BACKUP_ENABLED"] = self.previous_backup_flag
+        self.temp_dir.cleanup()
+
+    def test_process_returns_result_excel_and_shipment_error_invoice(self) -> None:
+        excel_bytes = self._source_workbook_bytes()
+        pdf_bytes = self._preview_pdf_bytes(shipment_number="-")
+        response = self.client.post(
+            "/api/shipping-pdf-reconciliation/process",
+            files=[
+                (
+                    "excel_file",
+                    (
+                        "source.xlsx",
+                        excel_bytes,
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    ),
+                ),
+                ("pdf_files", ("preview.pdf", pdf_bytes, "application/pdf")),
+            ],
+            data={
+                "source_module_id": "shipping-automation",
+                "trigger_mode": "manual",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertTrue(payload["success"])
+        self.assertEqual(payload["summary"]["shipment_missing_count"], 1)
+        self.assertRegex(
+            payload["output_file"],
+            r"^VENT-\d{8}_\d{6}_\d{6}-核对结果\.xlsx$",
+        )
+        self.assertIn("10-07-26-0803", "；".join(payload["rows"][0]["errors"]))
+
+        download = self.client.get(payload["download_path"])
+        self.assertEqual(download.status_code, 200)
+        workbook = openpyxl.load_workbook(BytesIO(download.content), data_only=False)
+        try:
+            self.assertEqual(workbook["核对结果"].cell(row=2, column=10).value, "X")
+        finally:
+            workbook.close()
+
+    def test_manual_process_requires_pdf(self) -> None:
+        response = self.client.post(
+            "/api/shipping-pdf-reconciliation/process",
+            files={
+                "excel_file": (
+                    "source.xlsx",
+                    self._source_workbook_bytes(),
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
+            data={
+                "source_module_id": "shipping-automation",
+                "trigger_mode": "manual",
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("至少上传一份 PDF", response.json()["detail"])
+
+    def test_process_rejects_oversized_excel_before_processing(self) -> None:
+        original_limit = api.MAX_EXCEL_FILE_BYTES
+        api.MAX_EXCEL_FILE_BYTES = 16
+        self.addCleanup(setattr, api, "MAX_EXCEL_FILE_BYTES", original_limit)
+
+        response = self.client.post(
+            "/api/shipping-pdf-reconciliation/process",
+            files={
+                "excel_file": (
+                    "source.xlsx",
+                    self._source_workbook_bytes(),
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                )
+            },
+            data={
+                "source_module_id": "shipping-automation",
+                "trigger_mode": "automatic",
+            },
+        )
+
+        self.assertEqual(response.status_code, 413)
+        self.assertIn("50 MB", response.json()["detail"])
+
+    def _patch(self, name: str, value: object) -> None:
+        original = getattr(api, name)
+        setattr(api, name, value)
+        self._restore_callbacks.append(lambda: setattr(api, name, original))
+
+    @staticmethod
+    def _source_workbook_bytes() -> bytes:
+        workbook = openpyxl.Workbook()
+        worksheet = workbook.active
+        worksheet.append(["PO NUMBER", "QTY", "cartons", "PODD DATE", "inv number"])
+        worksheet.append(["0902599822", 180, 13, datetime(2026, 7, 7), "10-07-26-0803"])
+        worksheet.append(["0902599823", 200, 14, datetime(2026, 7, 7), ""])
+        output = BytesIO()
+        workbook.save(output)
+        workbook.close()
+        return output.getvalue()
+
+    @staticmethod
+    def _preview_pdf_bytes(*, shipment_number: str) -> bytes:
+        output = BytesIO()
+        document = canvas.Canvas(output)
+        lines = [
+            "Shipment Number Invoice Number",
+            f"{shipment_number} 10-07-26-0803",
+            "Actual Manufacturer Consignee",
+            "GPS Customer Number Loading Type Ex-Factory Date",
+            "960026 CFS: LCL, consolidator load 2026-07-07",
+            "Origin From Shipment Country Destination To",
+            "Total Quantity 380",
+            "Total Cartons 27",
+        ]
+        y = 800
+        for line in lines:
+            document.drawString(48, y, line)
+            y -= 24
+        document.save()
+        return output.getvalue()
+
+
+if __name__ == "__main__":
+    unittest.main()

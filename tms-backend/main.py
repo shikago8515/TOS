@@ -37,6 +37,7 @@ from api.inspection_report_storage_api import router as inspection_report_storag
 from api.ticket_owner_scheduler_api import router as ticket_owner_scheduler_router
 from api.packing_list_dispatch_storage_api import router as packing_list_dispatch_storage_router
 from api.sample_automation_pdf_api import router as sample_automation_pdf_router
+from api.shipping_pdf_reconciliation_api import router as shipping_pdf_reconciliation_router
 from api.process_history_api import router as process_history_router
 from api.system_config_api import router as system_config_router
 from api.release_updates_api import announcements_router as release_announcements_router
@@ -143,6 +144,7 @@ app.include_router(inspection_report_storage_router, prefix="/api")
 app.include_router(ticket_owner_scheduler_router, prefix="/api")
 app.include_router(packing_list_dispatch_storage_router, prefix="/api")
 app.include_router(sample_automation_pdf_router, prefix="/api")
+app.include_router(shipping_pdf_reconciliation_router, prefix="/api")
 app.include_router(automation_storage_router, prefix="/api")
 app.include_router(process_history_router, prefix="/api")
 app.include_router(system_config_router, prefix="/api")

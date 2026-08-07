@@ -1,0 +1,167 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from datetime import datetime
+from decimal import Decimal
+from pathlib import Path
+
+import openpyxl
+from reportlab.pdfgen import canvas
+
+from modules.shipping_pdf_reconciliation_module import (
+    ShippingPdfReconciliationModule,
+    parse_shipping_pdf_text,
+)
+
+
+class ShippingPdfReconciliationModuleTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.runtime_dir = Path(self.temp_dir.name)
+        self.module = ShippingPdfReconciliationModule()
+
+    def tearDown(self) -> None:
+        self.temp_dir.cleanup()
+
+    def test_parse_shipping_pdf_text_reads_real_preview_layout(self) -> None:
+        text = """TMS FASHION (H.K.) LIMITED Packing List
+Shipment Number Invoice Number
+Phone: +85285221484699 ..
+572716323177 10-07-26-0803
+Actual Manufacturer Consignee
+GPS Customer Number Loading Type Ex-Factory Date
+960026 CFS: LCL, consolidator load 2026-07-07
+Origin From Shipment Country Destination To
+Total Quantity 380
+Total Cartons 27
+"""
+        record = parse_shipping_pdf_text(text, file_name="preview.pdf")
+
+        self.assertEqual(record.invoice_number, "10-07-26-0803")
+        self.assertEqual(record.shipment_number, "572716323177")
+        self.assertEqual(record.total_quantity, Decimal("380"))
+        self.assertEqual(record.total_cartons, Decimal("27"))
+        self.assertEqual(record.ex_factory_date, "2026-07-07")
+        self.assertEqual(record.issues, ())
+
+    def test_process_groups_fill_down_rows_and_marks_missing_shipment_with_invoice(self) -> None:
+        workbook_path = self.runtime_dir / "source.xlsx"
+        self._write_source_workbook(workbook_path)
+        pdf_path = self.runtime_dir / "preview.pdf"
+        self._write_preview_pdf(pdf_path, shipment_number="-")
+
+        result = self.module.process(
+            excel_path=workbook_path,
+            pdf_paths=[pdf_path],
+            output_dir=self.runtime_dir,
+            source_module_id="xinlongtai-shipping-automation",
+        )
+
+        self.assertEqual(result.excel_invoice_count, 1)
+        self.assertEqual(result.pdf_file_count, 1)
+        self.assertEqual(result.matched_count, 1)
+        self.assertEqual(result.failed_count, 1)
+        self.assertRegex(
+            result.output_filename,
+            r"^YUEN TAI\+XO-\d{8}_\d{6}_\d{6}-核对结果\.xlsx$",
+        )
+        row = result.rows[0]
+        self.assertEqual(row.excel_quantity, Decimal("380"))
+        self.assertEqual(row.excel_cartons, Decimal("27"))
+        self.assertTrue(row.quantity_matches)
+        self.assertTrue(row.cartons_match)
+        self.assertTrue(row.date_matches)
+        self.assertFalse(row.shipment_present)
+        self.assertIn("Invoice Number 10-07-26-0803", "；".join(row.errors))
+
+        output = openpyxl.load_workbook(result.output_path, data_only=False)
+        try:
+            detail = output["核对结果"]
+            self.assertEqual(detail.cell(row=2, column=10).value, "X")
+            self.assertEqual(detail.cell(row=2, column=14).value, "X")
+            self.assertEqual(detail.cell(row=2, column=10).fill.fgColor.rgb, "00FFC7CE")
+            exception = output["异常清单"]
+            self.assertEqual(exception.cell(row=2, column=1).value, "10-07-26-0803")
+        finally:
+            output.close()
+
+    def test_process_marks_all_checks_passed_when_values_match(self) -> None:
+        workbook_path = self.runtime_dir / "source.xlsx"
+        self._write_source_workbook(workbook_path)
+        pdf_path = self.runtime_dir / "preview.pdf"
+        self._write_preview_pdf(pdf_path, shipment_number="572716323177")
+
+        result = self.module.process(
+            excel_path=workbook_path,
+            pdf_paths=[pdf_path],
+            output_dir=self.runtime_dir,
+            source_module_id="shipping-automation",
+        )
+
+        self.assertEqual(result.passed_count, 1)
+        self.assertEqual(result.failed_count, 0)
+        self.assertTrue(result.rows[0].overall_passed)
+        self.assertRegex(
+            result.output_filename,
+            r"^VENT-\d{8}_\d{6}_\d{6}-核对结果\.xlsx$",
+        )
+
+        output = openpyxl.load_workbook(result.output_path, data_only=False)
+        try:
+            detail = output["核对结果"]
+            for column in (5, 8, 10, 13, 14):
+                self.assertEqual(detail.cell(row=2, column=column).value, "✓")
+                self.assertEqual(detail.cell(row=2, column=column).fill.fgColor.rgb, "00C6EFCE")
+        finally:
+            output.close()
+
+    def test_process_keeps_working_when_one_pdf_is_corrupt(self) -> None:
+        workbook_path = self.runtime_dir / "source.xlsx"
+        self._write_source_workbook(workbook_path)
+        corrupt_pdf_path = self.runtime_dir / "corrupt.pdf"
+        corrupt_pdf_path.write_bytes(b"not a pdf")
+
+        result = self.module.process(
+            excel_path=workbook_path,
+            pdf_paths=[corrupt_pdf_path],
+            output_dir=self.runtime_dir,
+            source_module_id="shipping-automation",
+        )
+
+        self.assertEqual(result.pdf_file_count, 1)
+        self.assertGreaterEqual(result.failed_count, 1)
+        self.assertTrue(any("corrupt.pdf" in "；".join(row.errors) for row in result.rows))
+
+    @staticmethod
+    def _write_source_workbook(target: Path) -> None:
+        workbook = openpyxl.Workbook()
+        worksheet = workbook.active
+        worksheet.append(["change equipment ID", "PO NUMBER", "QTY", "cartons", "PODD DATE", "inv number"])
+        worksheet.append([111, "0902599822", 180, 13, datetime(2026, 7, 7), "10-07-26-0803"])
+        worksheet.append([111, "0902599823", 200, 14, datetime(2026, 7, 7), ""])
+        workbook.save(target)
+        workbook.close()
+
+    @staticmethod
+    def _write_preview_pdf(target: Path, *, shipment_number: str) -> None:
+        document = canvas.Canvas(str(target))
+        lines = [
+            "Shipment Number Invoice Number",
+            f"{shipment_number} 10-07-26-0803",
+            "Actual Manufacturer Consignee",
+            "GPS Customer Number Loading Type Ex-Factory Date",
+            "960026 CFS: LCL, consolidator load 2026-07-07",
+            "Origin From Shipment Country Destination To",
+            "Total Quantity 380",
+            "Total Cartons 27",
+        ]
+        y = 800
+        for line in lines:
+            document.drawString(48, y, line)
+            y -= 24
+        document.save()
+
+
+if __name__ == "__main__":
+    unittest.main()

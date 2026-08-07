@@ -162,16 +162,20 @@
             </transition>
 
             <!-- Artifact Downloads -->
-            <div v-if="shippingArtifactLinks?.resultExcelUrl" class="sa-card__ft sa-artifacts">
-              <button class="sa-btn sa-btn--pri" @click="downloadShippingArtifact(shippingArtifactLinks.resultExcelUrl, 'shipping-last-result.xlsx')">
+            <div class="sa-card__ft sa-artifacts">
+              <button v-if="shippingArtifactLinks?.resultExcelUrl" class="sa-btn sa-btn--pri" @click="downloadShippingArtifact(shippingArtifactLinks.resultExcelUrl, 'shipping-last-result.xlsx')">
                 <AppIcon name="download" />{{ text('结果 Excel') }}
               </button>
-              <button v-if="shippingArtifactLinks.failedPoExcelUrl && shippingArtifactLinks.failedRowCount > 0" class="sa-btn" @click="downloadShippingArtifact(shippingArtifactLinks.failedPoExcelUrl, 'shipping-last-failed-po-rows.xlsx')">
+              <button v-if="shippingArtifactLinks?.failedPoExcelUrl && shippingArtifactLinks.failedRowCount > 0" class="sa-btn" @click="downloadShippingArtifact(shippingArtifactLinks.failedPoExcelUrl, 'shipping-last-failed-po-rows.xlsx')">
                 <AppIcon name="download" />{{ text('失败明细') }}
               </button>
-              <button v-if="shippingArtifactLinks.cartonRangeCheckExcelUrl" class="sa-btn" @click="downloadShippingArtifact(shippingArtifactLinks.cartonRangeCheckExcelUrl, 'shipping-last-carton-range-check.xlsx')">
+              <button v-if="shippingArtifactLinks?.cartonRangeCheckExcelUrl" class="sa-btn" @click="downloadShippingArtifact(shippingArtifactLinks.cartonRangeCheckExcelUrl, 'shipping-last-carton-range-check.xlsx')">
                 <AppIcon name="download" />{{ text('箱数校验') }}
               </button>
+              <ShippingPdfReconciliationPanel
+                ref="pdfReconciliationRef"
+                :source-module-id="SHIPPING_ENTRY_ID"
+              />
             </div>
             <div v-if="previewPdfResults.length || previewPdfResultMessage" class="sa-card__ft sa-pdf-results">
               <div class="sa-pdf-results__head" :class="{ 'sa-pdf-results__head--warn': previewPdfResultSummary.failed > 0 }">
@@ -206,6 +210,7 @@
               </div>
             </div>
           </section>
+
         </div>
 
         <!-- ═══ RIGHT DOCK ═══ -->
@@ -314,10 +319,16 @@ import AutomationStartupProgress from '../../web-automation/components/Automatio
 import AutomationAccountProfileManager from '../../web-automation/components/AutomationAccountProfileManager.vue'
 import DownloadCenterModuleHistoryPanel from '../../download-center/components/DownloadCenterModuleHistoryPanel.vue'
 import PackingListBatchResumeCard from '../../packing-list-auto-download/components/PackingListBatchResumeCard.vue'
+import ShippingPdfReconciliationPanel from '../../../features/shipping-pdf-reconciliation/ShippingPdfReconciliationPanel.vue'
+import type {
+  ShippingPdfReconciliationOutcome,
+  ShippingPdfReconciliationPanelExpose,
+} from '../../../features/shipping-pdf-reconciliation/shippingPdfReconciliationTypes'
 import type { AutomationAppInfo } from '../../../types/electronApi'
 import type { AutomationRunFileInput, AutomationRunRecord, AutomationTemplate, LocalExecutorHealth, PackingListBatchRecord } from '../../web-automation/webAutomationApi'
 import { useAutomationCheckpointBatch, type AutomationCheckpointResumeMode } from '../../web-automation/useAutomationCheckpointBatch'
 import { attachAutomationRunFileContents } from '../../web-automation/automationRunFileContent'
+import { createUploadFileFromBase64, downloadAutomationRunFiles } from '../../web-automation/automationRunFileContent'
 import {
   createAutomationRunRecord, downloadAutomationTemplate,
   fetchAutomationApps, fetchAutomationTemplates, finishAutomationRunRecord,
@@ -392,6 +403,7 @@ const message = ref(''); const messageTone = ref<WebAutomationNoticeTone>('info'
 const isHealthLogOpen = ref(false)
 const isDragging = ref(false); const dragDepth = ref(0); const fileInput = ref<HTMLInputElement | null>(null)
 const selectedFile = ref<File | null>(null)
+const pdfReconciliationRef = ref<ShippingPdfReconciliationPanelExpose | null>(null)
 const shippingUsername = ref(DEFAULT_INFOR_NEXUS_USERNAME); const shippingPassword = ref('')
 const selectedCredentialKey = ref('default')
 const hasStoredCredentials = ref(false)
@@ -853,7 +865,30 @@ async function resolveRunCredentialsPayload(): Promise<Record<string, string>> {
 function readErrorMessage(e: unknown, fb: string): string { return e instanceof Error && e.message ? e.message : fb }
 async function createBackendRunRecord(_file: File | null, backendBaseUrl = ''): Promise<AutomationRunRecord | null> { if (!entry) return null; return createAutomationRunRecord(entry.id, null, entry.title, { backendBaseUrl }) }
 function createRunRecordReference(batch: PackingListBatchRecord): AutomationRunRecord | null { if (!batch.runId) return null; return { runId: batch.runId, automationId: entry?.id || SHIPPING_ENTRY_ID, moduleId: entry?.id || SHIPPING_ENTRY_ID, runName: batch.sourceFileName || batch.batchName || entry?.title || SHIPPING_ENTRY_ID, status: batch.status || 'running', message: batch.message || '' } }
-async function finishBackendRunRecord(r: AutomationRunRecord | null, ok: boolean, msg: string, p: ExecutorResponsePayload | null, backendBaseUrl = ''): Promise<void> { if (!r?.runId) return; const completed = Number(p?.checkpoint?.completedCount ?? p?.completedPoCount ?? 0); const status = ok ? 'success' : completed > 0 ? 'partial' : 'failed'; await finishAutomationRunRecord(r.runId, status, msg || (status === 'partial' ? '部分完成，可单独重试上一批失败项。' : ok ? 'completed' : 'failed'), p, await attachAutomationRunFileContents(collectResultFiles(p)), { backendBaseUrl }) }
+async function finishBackendRunRecord(
+  r: AutomationRunRecord | null,
+  ok: boolean,
+  msg: string,
+  p: ExecutorResponsePayload | null,
+  backendBaseUrl = '',
+  additionalFiles: AutomationRunFileInput[] = [],
+): Promise<void> {
+  if (!r?.runId) return
+  const completed = Number(p?.checkpoint?.completedCount ?? p?.completedPoCount ?? 0)
+  const status = ok ? 'success' : completed > 0 ? 'partial' : 'failed'
+  const resultFiles = await attachAutomationRunFileContents([
+    ...collectResultFiles(p),
+    ...additionalFiles,
+  ])
+  await finishAutomationRunRecord(
+    r.runId,
+    status,
+    msg || (status === 'partial' ? '部分完成，可单独重试上一批失败项。' : ok ? 'completed' : 'failed'),
+    p,
+    resultFiles,
+    { backendBaseUrl },
+  )
+}
 function collectResultFiles(p: ExecutorResponsePayload | null): AutomationRunFileInput[] {
   const u = getExecutorArtifactDownloadUrls(p); if (!u) return []
   return [
@@ -897,6 +932,46 @@ function collectPreviewPdfArchiveFiles(p: ExecutorResponsePayload | null): Autom
   })
 
   return files
+}
+
+async function runAutomaticPdfReconciliation(
+  payload: ExecutorResponsePayload,
+  input: {
+    fileName: string
+    fileBase64: string
+    batchId: string
+    attemptId: string
+    backendBaseUrl: string
+  },
+): Promise<{ outcome: ShippingPdfReconciliationOutcome; artifact: AutomationRunFileInput | null }> {
+  const panel = pdfReconciliationRef.value
+  if (!panel) throw new Error('PDF 结果核对面板尚未就绪。')
+  const pdfFiles = await downloadAutomationRunFiles(collectPreviewPdfArchiveFiles(payload))
+  const excelFile = createUploadFileFromBase64(
+    input.fileBase64,
+    input.fileName,
+    /\.xls$/i.test(input.fileName)
+      ? 'application/vnd.ms-excel'
+      : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  )
+  const outcome = await panel.runAutomatic({
+    excelFile,
+    pdfFiles,
+    sourceBatchId: input.batchId,
+    sourceAttemptId: input.attemptId,
+    backendBaseUrl: input.backendBaseUrl,
+  })
+  return {
+    outcome,
+    artifact: outcome.downloadUrl
+      ? {
+          url: outcome.downloadUrl,
+          fileRole: 'pdf_reconciliation_excel',
+          fileName: outcome.output_file,
+          contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        }
+      : null,
+  }
 }
 
 function collectPreviewPdfSavedPaths(p: ExecutorResponsePayload | null): string[] {
@@ -1123,7 +1198,36 @@ async function executeShippingBatch(
     const cp = await resolveRunCredentialsPayload()
     const res = await fetch(shippingExecutorRunUrl.value, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Executor-Token': currentEntry.localExecutorToken }, body: JSON.stringify({ fileName: batchContext.fileName, fileBase64: batchContext.fileBase64, token: currentEntry.localExecutorToken, headless: !showBrowserView.value, ...cp, automationId: currentEntry.id, backendBaseUrl: batchContext.backendBaseUrl, backendRunId: runRecord?.runId || '', batchId: batchContext.batch.batchId, attemptId: batchContext.attempt.attemptId, resumeMode, checkpoint: { enabled: true, backendBaseUrl: batchContext.backendBaseUrl, batchId: batchContext.batch.batchId, attemptId: batchContext.attempt.attemptId, runId: runRecord?.runId || '', mode: resumeMode, snapshot: batchContext.batch.checkpoint || null }, shipmentScanAction: 'assign-equipment-id', downloadPreviewPdf: true, previewPdfDownloadDirectory: previewPdfSaveDirectory.value.trim() }) })
     const raw = await res.text(); lastRawResponse.value = raw; const j = safeParseExecutorJson(raw); const executorMessage = readExecutorResponseText(j); updateShippingArtifactLinks(j); previewPdfSavedPaths.value = collectPreviewPdfSavedPaths(j); previewPdfResults.value = collectPreviewPdfResults(j); previewPdfResultMessage.value = buildPreviewPdfResultMessage(j, previewPdfResults.value)
-    await finishBackendRunRecord(runRecord, res.ok && Boolean(j?.ok), executorMessage, j, storageBackendBaseUrl)
+    let reconciliationOutcome: ShippingPdfReconciliationOutcome | null = null
+    let reconciliationFailed = false
+    const additionalResultFiles: AutomationRunFileInput[] = []
+    if (res.ok && j?.ok && j?.shipmentScanOpened) {
+      statusLabel.value = '核对中'
+      statusText.value = '自动化执行完成，正在核对结果，请稍后。'
+      messageTone.value = 'info'
+      message.value = text('自动化执行完成，正在核对结果，请稍后。')
+      try {
+        const reconciliation = await runAutomaticPdfReconciliation(j, {
+          fileName: batchContext.fileName,
+          fileBase64: batchContext.fileBase64,
+          batchId: batchContext.batch.batchId,
+          attemptId: batchContext.attempt.attemptId,
+          backendBaseUrl: batchContext.backendBaseUrl,
+        })
+        reconciliationOutcome = reconciliation.outcome
+        if (reconciliation.artifact) additionalResultFiles.push(reconciliation.artifact)
+      } catch {
+        reconciliationFailed = true
+      }
+    }
+    await finishBackendRunRecord(
+      runRecord,
+      res.ok && Boolean(j?.ok),
+      executorMessage,
+      j,
+      storageBackendBaseUrl,
+      additionalResultFiles,
+    )
     if (!res.ok) {
       await batchResume.markInterrupted(text('本机执行器未完成本批任务，可从上一批断点继续。'), storageBackendBaseUrl).catch(() => {})
       const m = buildExecutorResponseMessage(res, raw, j); if (shouldShowAutomationErrorDialog(executorMessage || m)) showAutomationErrorDialog(m); statusLabel.value = '失败'; statusText.value = m; lastResult.value = { ok: false, message: m }; messageTone.value = 'error'; message.value = m; return
@@ -1138,6 +1242,20 @@ async function executeShippingBatch(
         lastResult.value = { ok: false, message: statusText.value }
         messageTone.value = 'warning'
         message.value = text('Shipping 已完成，但 Preview PDF 下载有失败。')
+        return
+      }
+      if (reconciliationFailed) {
+        statusLabel.value = '成功'
+        lastResult.value = { ok: true, message: executorMessage || undefined }
+        messageTone.value = 'warning'
+        message.value = text('Shipping 已执行完成，但 PDF 结果核对未完成，请使用下方手工入口重试。')
+        return
+      }
+      if (reconciliationOutcome && reconciliationOutcome.summary.failed_count > 0) {
+        statusLabel.value = '成功'
+        lastResult.value = { ok: true, message: executorMessage || undefined }
+        messageTone.value = 'warning'
+        message.value = text(`Shipping 已执行完成，PDF 核对发现 ${reconciliationOutcome.summary.failed_count} 个异常。`)
         return
       }
       statusLabel.value = '成功'; lastResult.value = { ok: true, message: executorMessage || undefined }; messageTone.value = 'success'; message.value = text('执行完成。'); return
@@ -1188,6 +1306,8 @@ function goBack(): void { if (window.history.length > 1) router.back(); else voi
   --r: 14px; --sh: 0 2px 12px rgba(0,0,0,.04);
   display: flex; flex-direction: column; gap: 14px;
   height: 100%; padding: 0 20px 16px;
+  overflow-x: hidden;
+  overflow-y: auto;
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif;
   color: var(--ink);
 }

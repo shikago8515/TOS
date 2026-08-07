@@ -7,6 +7,34 @@ export async function attachAutomationRunFileContents(
   return Promise.all(resultFiles.map(attachAutomationRunFileContent))
 }
 
+export async function downloadAutomationRunFiles(
+  files: AutomationRunFileInput[],
+): Promise<File[]> {
+  const attachedFiles = await attachAutomationRunFileContents(files)
+  return attachedFiles.flatMap((file) => {
+    if (!file.contentBase64) return []
+    return [createUploadFileFromBase64(
+      file.contentBase64,
+      file.fileName || 'automation-artifact',
+      file.contentType || 'application/octet-stream',
+    )]
+  })
+}
+
+export function createUploadFileFromBase64(
+  rawBase64: string,
+  fileName: string,
+  contentType: string,
+): File {
+  const normalizedBase64 = rawBase64.replace(/^data:.*;base64,/, '')
+  const binary = globalThis.atob(normalizedBase64)
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index)
+  }
+  return new File([bytes], fileName, { type: contentType })
+}
+
 async function attachAutomationRunFileContent(
   file: AutomationRunFileInput,
 ): Promise<AutomationRunFileInput> {

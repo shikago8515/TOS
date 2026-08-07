@@ -58,6 +58,7 @@ npm run check:backend
 | Inspection Report Storage | `api/inspection_report_storage_api.py` | `modules/inspection_report_storage_module.py` |
 | Packing List Dispatch Storage | `api/packing_list_dispatch_storage_api.py` | `modules/packing_list_dispatch_storage_module.py` |
 | Sample Automation PDF | `api/sample_automation_pdf_api.py` | `modules/sample_automation_pdf_module.py` |
+| Shipping PDF Reconciliation | `api/shipping_pdf_reconciliation_api.py` | `modules/shipping_pdf_reconciliation_module.py` |
 | Task Queue | `api/task_queue_api.py` | `utils/task_queue.py` |
 | Ticket Owner Scheduler | `api/ticket_owner_scheduler_api.py` | `utils/ticket_owner_schedule_store.py`, `utils/mysql_store.py`, `utils/minio_storage.py` |
 | System Config / Downloads | `api/system_config_api.py` | `utils/settings.py`, `utils/minio_storage.py`, `utils/automation_module_manifest.py` |
@@ -78,6 +79,7 @@ npm run check:backend
 - `/api/process-history/*` 提供 Excel 处理历史记录、历史结果归档和历史文件下载；通用 Excel 智能归档的远程模式调用 `/api/process-history/source-files` 和 `/api/process-history/result-files`，不直连服务器 MySQL 或 MinIO。其他 Excel 模块继续使用原有归档链路。
 - `/api/download-center/*` 统一读取 `tos_activity_records` 和 `tos_activity_files`，同时展示 Excel 处理与浏览器自动化的全部执行记录，并只在文件视图展示已写入 MinIO/对象存储的可下载文件。自动化创建、完成和断点续跑仍使用原写入接口，不复制历史数据。
 - 验货报告下载、Packing List Dispatch 和样品自动化的文件归档分别由 `inspection_report_storage_api.py`、`packing_list_dispatch_storage_api.py` 和 `sample_automation_pdf_api.py` 支撑；这些接口只承接对应自动化模块的运行产物，不替代通用 Excel 处理历史。
+- VENT 与 YUEN TAI+XO 的 PDF 结果核对使用 `/api/shipping-pdf-reconciliation/process`。该接口独立读取源 Excel 和已下载 PDF，按 Invoice Number 汇总 QTY/cartons、检查 Shipment Number 与日期，并生成核对结果 Excel；它不参与原浏览器自动化的页面步骤或成败判定。
 - `task_queue_api.py` 与 `ticket_owner_scheduler_api.py` 承接本地/服务器任务队列和 Ticket Owner 定时统计辅助能力；修改时必须同步核对对应前端调用、scheduler 配置和数据库写入边界。
 - `/api/release-updates` 提供版本更新记录读取和部署同步写入；响应顶层 `version` 始终是当前后端 `APP_VERSION`，不得由历史记录排序或最大版本推导。服务器 MySQL `tos_release_records` 是记录主源，本地默认 seed `data/release_updates_seed.json` 需要通过 `npm run release:updates:pull` 与 `tms-frontend/src/shared/version/releaseHistory.json` 保持一致。
 - 自动化凭据接口 `/api/automation/credentials/{automation_id}` 负责保存 Infor Nexus 等登录凭据；`po-auto-download/default` 使用同一张 `tos_login_accounts` 表，前端只回显账号，执行时通过 resolve 接口取加密密码。
