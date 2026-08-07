@@ -1,17 +1,13 @@
 {
-  "version": "1.0.0-beta.3.106",
-  "date": "2026-08-05",
-  "noticeId": "2026-08-05-v1.0.0-beta.3.106-download-progress",
+  "version": "1.0.0-beta.3.116",
+  "date": "2026-08-06",
+  "noticeId": "2026-08-06-v1.0.0-beta.3.116",
   "showPopup": false,
   "added": [],
-  "improved": [
-    "Ticket 归属定时任务支持配置报告收件邮箱，并优化邮件摘要展示。"
-  ],
+  "improved": [],
   "fixed": [
-    "preserve OData request origin",
-    "下载中心改为浏览器原生下载，点击后立即显示下载任务和进度，单文件与批量下载均不再等待前端完整缓存。",
-    "修复 Review Main Ticket Resolution 主单遗漏 Request 与多条 PO/Working Number 的问题，并补齐 Early/Hold Shipment 页面原生字段及 12 列 Excel 输出。",
-    "修复 Ticket 详情入口：复用 Task Center 列表行的 Claim 与 Open in App 专用控件，并在每条完成或失败后恢复 Task Center 列表，避免后续工单遗漏。"
+    "兼容旧镜像补齐 Early Hold 多 PO 字段",
+    "补齐 Early Hold 同 Case 多 PO 字段"
   ],
   "modules": [],
   "sections": []

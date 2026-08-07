@@ -57,6 +57,30 @@ export function hasActiveRunBrowserSession(activeRun) {
   return Boolean(handles?.browserSession || handles?.page || handles?.context || handles?.browser);
 }
 
+export function updateActiveRunInPlace(activeRun, patch = {}) {
+  if (!activeRun || typeof activeRun !== "object" || !patch || typeof patch !== "object") {
+    return null;
+  }
+
+  const nextProgress = patch.progress && typeof patch.progress === "object"
+    ? {
+        ...(activeRun.progress && typeof activeRun.progress === "object" ? activeRun.progress : {}),
+        ...patch.progress,
+        updatedAt: new Date().toISOString(),
+      }
+    : activeRun.progress;
+
+  // Browser handles are deliberately stored as a non-enumerable property.
+  // Replacing the run with an object spread silently drops those handles and
+  // makes an otherwise active browser impossible to cancel. Keep the registry
+  // object stable and merge public progress into it instead.
+  Object.assign(activeRun, patch);
+  if (nextProgress) {
+    activeRun.progress = nextProgress;
+  }
+  return activeRun;
+}
+
 export function markActiveRunCancelRequested(activeRun, reason = "user-requested") {
   if (!activeRun || typeof activeRun !== "object") {
     return null;

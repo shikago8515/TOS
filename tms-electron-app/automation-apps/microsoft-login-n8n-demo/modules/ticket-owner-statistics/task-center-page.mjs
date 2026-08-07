@@ -22,10 +22,18 @@ import {
   buildTicketOwnerRowsFromTaskCenterTasks,
   isEarlyHoldShipmentProvideFeedbackTask,
   isReviewMainTicketResolutionTask,
+  isReviewSubTicketResolutionTask,
   isSelectedTicketOwnerTaskTypeOption,
   isSupportedTicketOwnerTaskType,
   lookupTicketOwnerFields,
 } from "./odata-lookups.mjs";
+import {
+  extractEarlyHoldShipmentFieldsFromBusinessFrame,
+  prepareEarlyHoldShipmentSections,
+} from "./early-hold-shipment-profile.mjs";
+import { getTicketDetailTypeProfile } from "./ticket-detail-type-profiles.mjs";
+
+export { extractEarlyHoldShipmentFieldsFromBusinessFrame };
 import {
   parseTaskListCountText,
   readTaskListCounts,
@@ -42,6 +50,11 @@ import {
   enrichTicketOwnerRowsWithExcelLookups,
 } from "./excel-lookups.mjs";
 import { isBrowserTargetClosedError } from "../../shared/browser-session-recovery.mjs";
+import {
+  assertSafeTicketDetailExpansionDescriptor,
+  installTicketDetailReadOnlyGuard,
+  readTicketDetailReadOnlyAudit,
+} from "../../shared/ticket-detail-read-only-guard.mjs";
 import {
   claimTaskCenterCaseRowIfAvailable,
   findTaskCenterCaseActionControl,
@@ -74,10 +87,22 @@ const TASK_ROW_SELECTOR = [
 ].join(", ");
 
 const DEFAULT_BROWSER_PAGE_TIMEOUT_MS = 5 * 60 * 1000;
-const DEFAULT_DETAIL_CONCURRENCY = 6;
+// Request/OData lookup remains six-way concurrent. SAP child pages are visible
+// UI5 applications, so process only one at a time to avoid piling up tabs and
+// to let tables initialize while their one detail tab is active.
+const DEFAULT_DETAIL_CONCURRENCY = 1;
 const DEFAULT_DETAIL_PAGE_TIMEOUT_MS = DEFAULT_BROWSER_PAGE_TIMEOUT_MS;
 const TASK_CENTER_TRANSIENT_ERROR_RETRY_DELAYS_MS = [0, 15000, 45000];
 const TASK_CENTER_TRANSIENT_ERROR_READY_TIMEOUT_MS = 20000;
+const TICKET_DETAIL_BLANK_REFRESH_LIMIT = 2;
+const TICKET_DETAIL_BLANK_DETECTION_WAIT_MS = 6000;
+const TASK_CENTER_DETAIL_OPEN_LOCKS = new WeakMap();
+
+export const TICKET_OWNER_TASK_CENTER_ACTION_MENU_SELECTORS = Object.freeze([
+  "button[id*='responseOptionsButtonMenu'][id$='-arrowButton']",
+  "[id*='responseOptionsButtonMenu'] button[aria-label='Open Menu']",
+  "[id*='responseOptionsButtonMenu'][role='button'][aria-haspopup='menu']",
+]);
 
 export async function collectTicketOwnerStatistics(page, options = {}) {
   page.__tosTicketOwnerProgressOverlayEnabled = options.showBrowserProgressOverlay !== false;
@@ -165,8 +190,16 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
         filteredTotalCount: taskListCounts.filteredCount,
         taskCenterTotalCount: taskListCounts.totalCount,
         requestLookupConcurrency: options.requestLookupConcurrency,
+        requestLookupTaskTimeoutMs: options.requestLookupTaskTimeoutMs,
         reportProgress: async (progress) => {
-          await reportTicketOwnerProgress(page, options, progress);
+          await reportTicketOwnerProgress(page, options, {
+            ...progress,
+            overallTotalCount: expectedTicketCount,
+            overallCompletedCount: Math.min(
+              expectedTicketCount,
+              Number(progress?.completedCount || 0)
+            ),
+          });
         },
         workflowTaskOnly: options.diagnoseWorkflowTaskOnly === true,
       })
@@ -201,12 +234,10 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
       };
     }
 
-    const hasODataRows = Boolean(odataLookup?.rows?.length);
-    const shouldCollectAllDetailTasks = options.detailFirst === true
-      || (options.detailFirst !== false && !hasODataRows);
+    const shouldCollectAllDetailTasks = options.detailFirst === true;
     const routedDetailTasks = Array.isArray(odataLookup?.detailTasks)
       ? odataLookup.detailTasks
-      : taskCenterTasks.filter((task) => isHandleRequestTask(task));
+      : [];
     const detailTaskCenterTasks = (shouldCollectAllDetailTasks
       ? taskCenterTasks
       : routedDetailTasks)
@@ -222,6 +253,10 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
         filteredTotalCount: taskListCounts.filteredCount,
         taskCenterTotalCount: taskListCounts.totalCount,
         discoveredTaskCount: taskCenterTasks.length,
+        overallTotalCount: expectedTicketCount,
+        overallCompletedOffset: shouldCollectAllDetailTasks
+          ? 0
+          : Number(odataLookup?.attemptedTicketCount || 0),
       })
       : null;
 
@@ -233,20 +268,22 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
         totalCount: Math.min(maxTicketCount, detailFirstCollection.rows.length),
         completedCount: detailFirstCollection.rows.length,
         successCount: detailFirstCollection.rows.length,
-        failedCount: 0,
+        failedCount: detailFirstCollection.failedTickets.length,
         attemptedCount: detailFirstCollection.attemptedTicketCount,
         diagnosticFailedCount: detailFirstCollection.failedTickets.length,
+        overallTotalCount: expectedTicketCount,
+        overallCompletedCount: expectedTicketCount,
       });
       requestDiagnostics = requestRecorder.summarize();
       return {
         ok: true,
         rowCount: detailFirstCollection.rows.length,
-        failedTicketCount: 0,
+        failedTicketCount: detailFirstCollection.failedTickets.length,
         attemptedTicketCount: detailFirstCollection.attemptedTicketCount,
         selectedTaskTypes,
         rows: detailFirstCollection.rows,
         ticketResults: detailFirstCollection.ticketResults,
-        failedTickets: [],
+        failedTickets: detailFirstCollection.failedTickets,
         requestFirst: requestDiagnostics,
         odataLookup,
         candidateCoverage,
@@ -266,11 +303,16 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
       : (detailFirstCollection?.rows || []);
     const combinedRows = mergeTicketOwnerRows(odataRows, detailRows);
     if (combinedRows.length > 0) {
-      const odataFailedTickets = odataLookup?.failedTickets || [];
-      const detailFailedTickets = shouldCollectAllDetailTasks
-        ? []
-        : (detailFirstCollection?.failedTickets || []);
-      const combinedFailedTickets = [...odataFailedTickets, ...detailFailedTickets];
+      const recoveredDetailTaskIdentities = new Set(detailRows.map(ticketCaseIdentity));
+      const odataFailedTickets = (odataLookup?.failedTickets || []).filter(
+        (failedTicket) => !recoveredDetailTaskIdentities.has(ticketCaseIdentity(failedTicket))
+      );
+      const detailFailedTickets = detailFirstCollection?.failedTickets || [];
+      const successfulTicketIdentities = new Set(combinedRows.map(ticketCaseIdentity));
+      const combinedFailedTickets = mergeTicketOwnerFailures(
+        odataFailedTickets,
+        detailFailedTickets
+      ).filter((failedTicket) => !successfulTicketIdentities.has(ticketCaseIdentity(failedTicket)));
       const coverageTasks = resolvePlannedTaskCoverage(taskCenterTasks, odataLookup);
       const attemptedTicketCount = (odataLookup?.attemptedTicketCount
         ?? (odataRows.length + odataFailedTickets.length))
@@ -288,6 +330,8 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
         successCount: combinedRows.length,
         failedCount: combinedFailedTickets.length,
         attemptedCount: attemptedTicketCount,
+        overallTotalCount: expectedTicketCount,
+        overallCompletedCount: expectedTicketCount,
       });
       requestDiagnostics = requestRecorder?.summarize?.() || summarizeTaskCenterRequestRecords([]);
       return {
@@ -351,6 +395,54 @@ export async function collectTicketOwnerStatistics(page, options = {}) {
         finalTaskCenterUrl: page.url(),
         message: withIgnoredTaskMessage(
           `已通过请求优先模式生成 ${requestRows.length} 条 Ticket ownership 记录。`,
+          candidateCoverage
+        ),
+      };
+    }
+
+    if (requestFirst && options.detailFirst !== true) {
+      const requestFailures = (odataLookup?.failedTickets?.length
+        ? odataLookup.failedTickets
+        : taskCenterTasks
+          .filter(isTicketOwnerCandidate)
+          .map((task) => ({
+            ok: false,
+            requestFirst: true,
+            caseNumber: task.caseNumber,
+            taskType: task.taskType,
+            request: task.request,
+            failureCode: "REQUEST_DATA_INCOMPLETE",
+            message: "Authenticated request/OData collection returned no exportable row; detail-page fallback is disabled.",
+          }))
+      );
+      await reportTicketOwnerProgress(page, options, {
+        phase: "failed",
+        message: "璇锋眰/OData 閲囬泦鏈骇鐢熷彲瀵煎嚭鏁版嵁锛屽凡璁板綍澶辫触锛屼笉鎵撳紑璇︽儏椤点€?",
+        percent: 100,
+        totalCount: expectedTicketCount,
+        completedCount: requestFailures.length,
+        successCount: 0,
+        failedCount: requestFailures.length,
+        attemptedCount: odataLookup?.attemptedTicketCount || requestFailures.length,
+      });
+      requestDiagnostics = requestRecorder?.summarize?.() || summarizeTaskCenterRequestRecords([]);
+      return {
+        ok: false,
+        rowCount: 0,
+        failedTicketCount: requestFailures.length,
+        attemptedTicketCount: odataLookup?.attemptedTicketCount || requestFailures.length,
+        selectedTaskTypes,
+        rows: [],
+        ticketResults: odataLookup?.ticketResults || [],
+        failedTickets: requestFailures,
+        requestFirst: requestDiagnostics,
+        odataLookup,
+        candidateCoverage,
+        detailFirst: null,
+        excelLookup: excelLookups?.summary || null,
+        finalTaskCenterUrl: page.url(),
+        message: withIgnoredTaskMessage(
+          "Authenticated request/OData collection returned no exportable data. Failures were recorded without opening ticket detail pages.",
           candidateCoverage
         ),
       };
@@ -643,8 +735,6 @@ function pickDiagnosticUiLinkTasks(tasks, maxLinks) {
 
 async function clickDiagnosticSections(page) {
   const labels = [
-    "Release",
-    "Unrelease",
     "Factory Price",
     "PO Information",
     "Customer Information",
@@ -654,12 +744,16 @@ async function clickDiagnosticSections(page) {
   const results = [];
 
   for (const label of labels) {
-    const clicked = await clickFirstVisibleText(page, label);
-    if (clicked) {
-      await page.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => {});
-      await pageWait(page, 800);
-    }
-    results.push({ label, clicked });
+    results.push({
+      label,
+      visible: Boolean(await firstVisibleTarget(page, [
+        `text=${label}`,
+        `[aria-label="${cssEscape(label)}"]`,
+        `[title="${cssEscape(label)}"]`,
+      ])),
+      clicked: false,
+      readOnly: true,
+    });
   }
 
   return results;
@@ -1472,12 +1566,14 @@ function assertTaskTypeCoverage(options = {}) {
       .map(buildTaskCoverageKey)
       .filter(Boolean)
   );
-  const missingKeys = [...expectedKeys].filter((key) => !exportedKeys.has(key));
-  if (missingKeys.length > 0) {
+  const unresolvedKeys = [...expectedKeys].filter((key) => (
+    !exportedKeys.has(key) && !failedKeys.has(key)
+  ));
+  if (unresolvedKeys.length > 0) {
     throw new Error(
       `${options.label || "目标 Task Type"} 共 ${expectedCount} 条，但 Excel 只生成 ${exportedKeys.size} 条 ticket` +
       (failedKeys.size > 0 ? `，另有 ${failedKeys.size} 条失败` : "") +
-      "；已停止把不完整结果标记为成功。"
+      `，仍有 ${unresolvedKeys.length} 条既未导出也未记录失败；已停止把不完整结果标记为成功。`
     );
   }
   return true;
@@ -1532,13 +1628,26 @@ function taskIdentityAliases(task = {}) {
 
 function mergeTaskCenterTask(current = {}, incoming = {}) {
   const merged = { ...current };
+  const incomingFromDom = Array.isArray(incoming.cells) && incoming.cells.length > 0;
   for (const [key, value] of Object.entries(incoming)) {
     if (key === "taskType") {
       const currentSupported = isTicketOwnerCandidate({ ...current, text: "", subject: "" });
       const incomingSupported = isTicketOwnerCandidate({ ...incoming, text: "", subject: "" });
-      if (!normalizeText(current.taskType) || (!currentSupported && incomingSupported)) {
+      if (
+        (incomingFromDom && normalizeText(value))
+        || !normalizeText(current.taskType)
+        || (!currentSupported && incomingSupported)
+      ) {
         merged.taskType = value;
       }
+      continue;
+    }
+    if (
+      incomingFromDom
+      && ["text", "cells", "rowIndex", "frameUrl"].includes(key)
+      && (Array.isArray(value) ? value.length > 0 : normalizeText(value))
+    ) {
+      merged[key] = value;
       continue;
     }
     if (key === "namedCustomAttributes" || key === "customCodeValues") {
@@ -1587,13 +1696,18 @@ async function collectTicketOwnerRowsFromDetailPages(page, taskCenterTasks, opti
     discoveredTaskCount: normalizePositiveInteger(options.discoveredTaskCount, Array.isArray(taskCenterTasks) ? taskCenterTasks.length : 0),
     skippedCount,
     concurrencyCount: concurrency,
+    overallTotalCount: normalizePositiveInteger(
+      options.overallTotalCount,
+      normalizePositiveInteger(options.filteredTotalCount, plannedCount)
+    ),
+    overallCompletedOffset: normalizePositiveInteger(options.overallCompletedOffset, 0),
     active: new Map(),
   };
   let nextIndex = 0;
 
   await emitDetailProgress(page, options, progressState, "正在准备详情页队列", 18);
 
-  async function worker(workerIndex) {
+  async function worker(workerIndex, workerPage) {
     while (processedKeys.size < queue.length && processedKeys.size < maxAttemptCount) {
       const task = queue[nextIndex];
       nextIndex += 1;
@@ -1612,7 +1726,7 @@ async function collectTicketOwnerRowsFromDetailPages(page, taskCenterTasks, opti
       progressState.active.set(taskKey, displayName);
       await emitDetailProgress(page, options, progressState, `正在打开第 ${processedKeys.size} 个工单详情`, estimateTicketProgress(progressState.completedCount, plannedCount));
 
-      const result = await processTicketOwnerDetailTask(page, task, {
+      const result = await processTicketOwnerDetailTask(workerPage, task, {
         ...options,
         taskKey,
         timeoutMs,
@@ -1629,7 +1743,7 @@ async function collectTicketOwnerRowsFromDetailPages(page, taskCenterTasks, opti
       }
       progressState.completedCount = Math.min(plannedCount, progressState.completedCount + 1);
       progressState.successCount += result.ok ? 1 : 0;
-      progressState.failedCount = 0;
+      progressState.failedCount = failedTickets.length;
       progressState.diagnosticFailedCount = failedTickets.length;
 
       await emitDetailProgress(
@@ -1643,7 +1757,19 @@ async function collectTicketOwnerRowsFromDetailPages(page, taskCenterTasks, opti
   }
 
   const workerCount = Math.max(1, Math.min(concurrency, queue.length || 1));
-  await Promise.all(Array.from({ length: workerCount }, (_, index) => worker(index)));
+  const workerPages = await createTicketOwnerDetailWorkerPages(
+    page,
+    workerCount,
+    timeoutMs,
+    options
+  );
+  try {
+    await Promise.all(
+      Array.from({ length: workerCount }, (_, index) => worker(index, workerPages[index]))
+    );
+  } finally {
+    await closeTicketOwnerDetailWorkerPages(page, workerPages);
+  }
 
   return {
     rows,
@@ -1665,26 +1791,88 @@ function estimateExpectedTicketCount(taskCenterTasks, maxTicketCount) {
 }
 
 export function isTicketOwnerDetailPageFallbackCandidate(task) {
-  return Boolean(
-    isTicketOwnerCandidate(task)
-    && !isHandleRequestTask(task)
-    && !isProvideInformationTask(task)
-    && !isProceedWithRequestTask(task)
-    && !isUpdateSystemAndProceedWithRequestTask(task)
+  // This workflow is request/OData-only. A lookup failure must be reported,
+  // never converted into an Open in App browser route.
+  return false;
+}
+
+function ticketTaskIdentity(value = {}) {
+  const caseNumber = normalizeComparable(value?.caseNumber || value?.["Case Number"]);
+  const taskType = normalizeComparable(value?.taskType || value?.["Task Type"]);
+  return `${caseNumber}|${taskType}`;
+}
+
+function ticketCaseIdentity(value = {}) {
+  return normalizeComparable(value?.caseNumber || value?.["Case Number"]);
+}
+
+export function mergeTicketOwnerFailures(...failureGroups) {
+  const merged = new Map();
+  let fallbackIndex = 0;
+  for (const failure of failureGroups.flatMap((group) => Array.isArray(group) ? group : [])) {
+    const caseIdentity = ticketCaseIdentity(failure);
+    const key = caseIdentity
+      ? `case:${caseIdentity}`
+      : `fallback:${ticketTaskIdentity(failure)}:${fallbackIndex++}`;
+    const current = merged.get(key);
+    if (!current) {
+      merged.set(key, { ...failure });
+      continue;
+    }
+    const messages = [...new Set([
+      normalizeText(current.message),
+      normalizeText(failure.message),
+    ].filter(Boolean))];
+    merged.set(key, {
+      ...current,
+      ...failure,
+      message: messages.join("；"),
+      failureCode: failure.failureCode || current.failureCode,
+    });
+  }
+  return [...merged.values()];
+}
+
+export async function createTicketOwnerDetailWorkerPages(page, workerCount, timeoutMs, options = {}) {
+  const normalizedWorkerCount = Math.max(1, Number(workerCount) || 1);
+  // Visible SAP detail work is intentionally bounded to one worker. Keep this
+  // helper defensive so a future caller still shares one stable Task Center
+  // tab instead of creating duplicate list tabs.
+  page.__tosTicketOwnerProgressOverlayEnabled = options.showBrowserProgressOverlay !== false;
+  return Array.from({ length: normalizedWorkerCount }, () => page);
+}
+
+async function closeTicketOwnerDetailWorkerPages(primaryPage, workerPages = []) {
+  await Promise.allSettled(
+    workerPages
+      .filter((workerPage) => workerPage && workerPage !== primaryPage && !workerPage.isClosed?.())
+      .map((workerPage) => workerPage.close())
   );
+  await primaryPage.bringToFront?.().catch(() => {});
 }
 
 export function resolveTicketOwnerDetailEntryStrategy(task) {
   const reviewMainReadOnly = isReviewMainTicketResolutionTask(task);
+  const earlyHoldShipmentReadOnly = isEarlyHoldShipmentProvideFeedbackTask(task);
   if (reviewMainReadOnly) {
     return {
       reviewMainReadOnly: true,
+      earlyHoldShipmentReadOnly: false,
+      openViaUiLink: false,
+      source: "task-center-case-row-action-menu",
+    };
+  }
+  if (earlyHoldShipmentReadOnly) {
+    return {
+      reviewMainReadOnly: false,
+      earlyHoldShipmentReadOnly: true,
       openViaUiLink: false,
       source: "task-center-case-row-action-menu",
     };
   }
   return {
     reviewMainReadOnly: false,
+    earlyHoldShipmentReadOnly: false,
     openViaUiLink: false,
     source: "task-center-case-row-action-menu",
   };
@@ -1692,16 +1880,16 @@ export function resolveTicketOwnerDetailEntryStrategy(task) {
 
 async function processTicketOwnerDetailTask(taskCenterPage, task, options = {}) {
   const timeoutMs = normalizeBrowserPageTimeoutMs(options.timeoutMs);
-  const taskCenterUrl = taskCenterPage.url();
   const taskKey = options.taskKey || buildTaskKey(task);
-  const entryStrategy = resolveTicketOwnerDetailEntryStrategy(task);
-  const reviewMainReadOnly = entryStrategy.reviewMainReadOnly;
-  const earlyHoldShipmentDetail = isEarlyHoldShipmentProvideFeedbackTask(task);
+  let effectiveTask = { ...task };
+  let entryStrategy = resolveTicketOwnerDetailEntryStrategy(effectiveTask);
+  let reviewMainReadOnly = entryStrategy.reviewMainReadOnly;
+  let earlyHoldShipmentReadOnly = entryStrategy.earlyHoldShipmentReadOnly === true;
   let taskPage = null;
   let openInApp = null;
   let claim = {
     clicked: false,
-    reason: "Task was opened from Task Center uiLink.",
+    reason: "Task Center row action has not been opened yet.",
   };
 
   try {
@@ -1713,10 +1901,16 @@ async function processTicketOwnerDetailTask(taskCenterPage, task, options = {}) 
       options.progressState,
       reviewMainReadOnly
         ? "正在从 Task Center 的 Case 行打开 B 类只读页面"
-        : "正在从 Task Center 的 Case 行认领并打开详情页",
+        : earlyHoldShipmentReadOnly
+          ? "正在从 Task Center 的 Case 行打开 Early/Hold Shipment 详情页"
+          : "正在从 Task Center 的 Case 行认领并打开详情页",
       2
     );
     openInApp = await openTicketOwnerTaskInAppFromTaskCenter(taskPage, task, timeoutMs);
+    effectiveTask = { ...effectiveTask, ...(openInApp.task || {}) };
+    entryStrategy = resolveTicketOwnerDetailEntryStrategy(effectiveTask);
+    reviewMainReadOnly = entryStrategy.reviewMainReadOnly;
+    earlyHoldShipmentReadOnly = entryStrategy.earlyHoldShipmentReadOnly === true;
     claim = openInApp.claim || claim;
     if (openInApp?.appPage) {
       openInApp.appPage.__tosTicketOwnerProgressOverlayEnabled = options.showBrowserProgressOverlay !== false;
@@ -1727,14 +1921,14 @@ async function processTicketOwnerDetailTask(taskCenterPage, task, options = {}) 
       options.progressState,
       reviewMainReadOnly
         ? "正在只读采集 B 类 PO Details 全部行"
-        : earlyHoldShipmentDetail
+        : earlyHoldShipmentReadOnly
           ? "正在采集 Early/Hold Shipment 扩展字段"
         : "正在采集 A/B/C/D/F/G/H 字段",
       4
     );
 
-    const detail = await readTicketDetail(openInApp.appPage, task, timeoutMs, openInApp.detailFrame);
-    const resolved = await resolveOwnerRowsFromDetailPage(openInApp.appPage, task, detail, {
+    const detail = await readTicketDetail(openInApp.appPage, effectiveTask, timeoutMs, openInApp.detailFrame);
+    const resolved = await resolveOwnerRowsFromDetailPage(openInApp.appPage, effectiveTask, detail, {
       excelLookups: options.excelLookups || null,
     });
     const ownerRows = resolved.rows;
@@ -1754,12 +1948,6 @@ async function processTicketOwnerDetailTask(taskCenterPage, task, options = {}) 
         `当前页面片段：${detail.rawTextSnippet.slice(0, 500)}`
       );
     }
-
-    // Keep the same lifecycle contract as the proven Microsoft Login / SAP BTP
-    // PO-decision flow. Open in App can reuse the Task Center tab instead of
-    // creating a popup, so every successful Case must explicitly restore the
-    // original list before the next Case is located.
-    await restoreTaskCenter(taskCenterPage, openInApp, taskCenterUrl, timeoutMs);
 
     return {
       ok: true,
@@ -1786,20 +1974,41 @@ async function processTicketOwnerDetailTask(taskCenterPage, task, options = {}) 
     if (isTicketOwnerBrowserInterruption(error, taskCenterPage)) {
       throw error;
     }
-    // A failed child page can leave either a popup or the shared main tab on a
-    // business-detail route. Recover the list here just like the complete
-    // Microsoft Login / SAP BTP implementation does between Case groups.
-    await recoverTaskCenter(taskCenterPage, taskCenterUrl, timeoutMs);
+    const blankReopenAttempt = Number(options.blankReopenAttempt || 0);
+    if (
+      blankReopenAttempt < 1
+      && isRetryableBlankTicketDetailError(error)
+      && !taskCenterPage.isClosed?.()
+    ) {
+      await reportTicketOwnerDetailPageProgress(
+        taskCenterPage,
+        options,
+        options.progressState,
+        "详情标签刷新后仍为空，正在从同一 Case 行重新打开一次",
+        4
+      ).catch(() => {});
+      await closeDetailPages(taskCenterPage, taskPage, openInApp);
+      openInApp = null;
+      taskPage = taskCenterPage;
+      await pageWait(taskCenterPage, 800);
+      return await processTicketOwnerDetailTask(taskCenterPage, effectiveTask, {
+        ...options,
+        blankReopenAttempt: blankReopenAttempt + 1,
+      });
+    }
     return {
       ok: false,
       failedTicket: {
         ok: false,
         detailFirst: true,
         taskKey,
-        caseNumber: task.caseNumber,
-        taskType: task.taskType,
-        request: task.request,
-        message: error?.message || "ticket 详情页采集失败。",
+        caseNumber: effectiveTask.caseNumber,
+        taskType: effectiveTask.taskType,
+        request: effectiveTask.request,
+        failureCode: "DETAIL_COLLECTION_FAILED",
+        message: blankReopenAttempt > 0 && isRetryableBlankTicketDetailError(error)
+          ? `${error?.message || "ticket 详情页为空。"}；已关闭空标签并从同一 Case 行重新 Open in App 1 次，仍无业务数据。`
+          : (error?.message || "ticket 详情页采集失败。"),
       },
     };
   } finally {
@@ -1809,7 +2018,7 @@ async function processTicketOwnerDetailTask(taskCenterPage, task, options = {}) 
 
 function buildDetailTaskQueue(taskCenterTasks, options = {}) {
   const candidates = (Array.isArray(taskCenterTasks) ? taskCenterTasks : [])
-    .filter((task) => task.uiLink && isTicketOwnerCandidate(task));
+    .filter((task) => isTicketOwnerCandidate(task));
   if (options.sampleAcrossBranches !== true) {
     return candidates;
   }
@@ -2018,6 +2227,11 @@ async function closeDetailPages(taskCenterPage, taskPage, openInApp) {
   }
 }
 
+function isRetryableBlankTicketDetailError(error) {
+  const message = normalizeText(error?.message || error);
+  return /业务区连续|业务区域为空|business detail frame|PO DETAILS (?:控件|tab\/table)/i.test(message);
+}
+
 async function collectRowCells(row) {
   let cells = row.locator(":scope > [role='gridcell'], :scope > td, :scope > th");
   let count = await cells.count().catch(() => 0);
@@ -2037,8 +2251,17 @@ async function collectRowCells(row) {
 
 function extractTaskTypeFromTaskCell(value) {
   const normalized = normalizeComparable(value);
+  if (normalized.includes("update system and proceed with request")) {
+    return "Update System and Proceed with Request";
+  }
+  if (normalized.includes("proceed with request")) {
+    return "Proceed with Request";
+  }
   if (normalized.includes("provide feedback")) {
     return "Provide Feedback";
+  }
+  if (normalized.includes("provide information")) {
+    return "Provide Information";
   }
   if (normalized.includes("review main ticket resolution")) {
     return "Review Main Ticket Resolution";
@@ -2048,15 +2271,6 @@ function extractTaskTypeFromTaskCell(value) {
   }
   if (normalized.includes("handle request")) {
     return "Handle Request";
-  }
-  if (normalized === "update system and proceed with request") {
-    return "Update System and Proceed with Request";
-  }
-  if (normalized === "proceed with request") {
-    return "Proceed with Request";
-  }
-  if (normalized === "provide information") {
-    return "Provide Information";
   }
   return "";
 }
@@ -2143,12 +2357,82 @@ async function focusTaskRow(page, task) {
   return false;
 }
 
+async function runWithTaskCenterDetailOpenLock(page, operation) {
+  // All six workers share one browser context. SAP UI5 action menus and
+  // Chromium's target=_blank handling are not reliable when six background
+  // tabs try to open them at the same time. Serialize only the short entry
+  // interaction per browser context; once the dedicated detail tabs exist,
+  // their extraction continues concurrently.
+  const lockKey = page.context?.() || page;
+  const previous = TASK_CENTER_DETAIL_OPEN_LOCKS.get(lockKey) || Promise.resolve();
+  let releaseCurrent;
+  const current = new Promise((resolve) => {
+    releaseCurrent = resolve;
+  });
+  TASK_CENTER_DETAIL_OPEN_LOCKS.set(lockKey, current);
+  await previous.catch(() => {});
+  try {
+    await page.bringToFront?.().catch(() => {});
+    await page.keyboard?.press?.("Escape").catch(() => {});
+    await pageWait(page, 250);
+    return await operation();
+  } finally {
+    releaseCurrent();
+    if (TASK_CENTER_DETAIL_OPEN_LOCKS.get(lockKey) === current) {
+      TASK_CENTER_DETAIL_OPEN_LOCKS.delete(lockKey);
+    }
+  }
+}
+
 async function openTicketOwnerTaskInAppFromTaskCenter(page, task, timeoutMs) {
+  const { opened, resolvedTask, claim } = await runWithTaskCenterDetailOpenLock(
+    page,
+    () => openTicketOwnerTaskDetailTabFromTaskCenterUnlocked(page, task, timeoutMs)
+  );
+
+  try {
+    await opened.appPage.waitForLoadState("domcontentloaded", {
+      timeout: Math.min(timeoutMs, 60000),
+    }).catch(() => {});
+    const reviewMainReadOnly = isReviewMainTicketResolutionTask(resolvedTask);
+    const activatedDetailFrame = reviewMainReadOnly
+      ? await activateReviewMainPoDetailsTabWithBlankRecovery(
+        opened.appPage,
+        Math.min(timeoutMs, 90000)
+      )
+      : null;
+    const detailFrame = opened.detailFrame
+      || activatedDetailFrame
+      || await waitForBusinessDetailReadyWithBlankRecovery(
+        opened.appPage,
+        Math.min(timeoutMs, 90000)
+      );
+
+    return {
+      ...opened,
+      task: resolvedTask,
+      detailFrame,
+      summary: {
+        openedIn: opened.openedIn,
+        finalUrl: opened.appPage.url(),
+        title: await safeTitle(opened.appPage),
+        frameUrl: typeof detailFrame?.url === "function" ? detailFrame.url() : "",
+        source: "task-center-case-row-action-menu",
+        readOnly: reviewMainReadOnly,
+      },
+      claim,
+    };
+  } catch (error) {
+    await page.keyboard.press("Escape").catch(() => {});
+    throw error;
+  }
+}
+
+async function openTicketOwnerTaskDetailTabFromTaskCenterUnlocked(page, task, timeoutMs) {
   const caseNumber = normalizeText(task?.caseNumber);
   if (!caseNumber) {
     throw new Error("Ticket ownership detail task is missing Case Number.");
   }
-  const reviewMainReadOnly = isReviewMainTicketResolutionTask(task);
 
   let rowMatch = await findTicketOwnerTaskCenterRow(page, task, Math.min(timeoutMs, 30000));
   if (!rowMatch) {
@@ -2157,33 +2441,9 @@ async function openTicketOwnerTaskInAppFromTaskCenter(page, task, timeoutMs) {
     );
   }
 
-  const actionMenuButtonSelectors = [
-    "button[id*='responseOptionsButtonMenu'][id$='-arrowButton']",
-    "[id*='responseOptionsButtonMenu'] button[aria-label='Open Menu']",
-    "[id*='responseOptionsButtonMenu'][role='button'][aria-haspopup='menu']",
-    "button[title='Open Menu'][aria-haspopup='menu']",
-    "button[aria-label='Open Menu'][aria-haspopup='menu']",
-  ];
-  const openInAppMenuItemSelectors = [
-    "li.sapMMenuItem:has-text(\"Open in App\")",
-    "[role='menuitem']:has-text(\"Open in App\")",
-    ".sapMMenuItemText:text-is(\"Open in App\")",
-  ];
-  const directOpenSelectors = [
-    "button:has-text(\"Open in App\")",
-    "[role='button']:has-text(\"Open in App\")",
-  ];
-  const findVisibleInRow = async (selectors) => {
-    for (const selector of selectors) {
-      const locator = rowMatch.row.locator(selector).first();
-      if (await locator.isVisible().catch(() => false)) return locator;
-    }
-    return null;
-  };
-
   await rowMatch.row.scrollIntoViewIfNeeded().catch(() => {});
   await rowMatch.row.hover().catch(() => {});
-  const claim = await claimTaskCenterCaseRowIfAvailable(rowMatch);
+  let claim = await claimTaskCenterCaseRowIfAvailable(rowMatch);
   if (claim.clicked) {
     await pageWait(page, 900);
     rowMatch = await findTicketOwnerTaskCenterRow(page, task, Math.min(timeoutMs, 15000));
@@ -2193,86 +2453,103 @@ async function openTicketOwnerTaskInAppFromTaskCenter(page, task, timeoutMs) {
     await rowMatch.row.scrollIntoViewIfNeeded().catch(() => {});
     await rowMatch.row.hover().catch(() => {});
   }
-  let openTarget = null;
-
-  for (let attempt = 1; attempt <= 3 && !openTarget; attempt += 1) {
-    const refreshedRow = await findTicketOwnerTaskCenterRow(
-      page,
-      task,
-      Math.min(timeoutMs, 6000)
-    );
-    if (refreshedRow) {
-      rowMatch = refreshedRow;
-    }
-    await rowMatch.row.scrollIntoViewIfNeeded().catch(() => {});
-    await rowMatch.row.hover().catch(() => {});
-    const rowAction = await findTaskCenterCaseActionControl(rowMatch, "menu");
-    const menuButton = rowAction?.locator || await findVisibleInRow(actionMenuButtonSelectors);
-    if (menuButton) {
-      await menuButton.click({ timeout: 6000 }).catch(() => {});
-      await waitFor(async () => {
-        openTarget = await firstVisibleTarget(page, openInAppMenuItemSelectors);
-        return Boolean(openTarget);
-      }, 6000, 200).catch(() => {});
-      if (openTarget) break;
-      await page.keyboard.press("Escape").catch(() => {});
-    } else {
-      await rowMatch.row.click({ timeout: 6000 }).catch(() => {});
-      await waitFor(async () => {
-        openTarget = await firstVisibleTarget(page, directOpenSelectors);
-        return Boolean(openTarget);
-      }, 6000, 200).catch(() => {});
-      if (openTarget) break;
-    }
-    await rowMatch.row.scrollIntoViewIfNeeded().catch(() => {});
-    await rowMatch.row.hover().catch(() => {});
-    await pageWait(page, 350);
-  }
-
-  if (!openTarget) {
-    throw new Error(
-      `The dedicated Task Center action menu for ${caseNumber} did not expose Open in App ` +
-      "after 3 bounded attempts."
-    );
-  }
-
-  // The row fallback may first navigate Task Center from the list into its
-  // /detail/.../TwoColumns surface. Capture the baseline only now, immediately
-  // before the real Open in App click, so that Task Center detail navigation
-  // cannot be mistaken for the business application opening.
-  const context = page.context();
-  const beforeUrl = page.url();
-  const beforePages = context.pages().filter((candidate) => !candidate.isClosed());
-  await openTarget.locator.click({ timeout: 6000 });
-  const opened = await waitForOpenInAppTarget(
-    page,
-    beforePages,
-    beforeUrl,
-    Math.min(timeoutMs, 60000)
-  );
-  await opened.appPage.waitForLoadState("domcontentloaded", {
-    timeout: Math.min(timeoutMs, 60000),
-  }).catch(() => {});
-  const activatedDetailFrame = reviewMainReadOnly
-    ? await activateReviewMainPoDetailsTab(opened.appPage, Math.min(timeoutMs, 60000))
-    : null;
-  const detailFrame = opened.detailFrame
-    || activatedDetailFrame
-    || await waitForBusinessDetailReady(opened.appPage, Math.min(timeoutMs, 90000));
-
-  return {
-    ...opened,
-    detailFrame,
-    summary: {
-      openedIn: opened.openedIn,
-      finalUrl: opened.appPage.url(),
-      title: await safeTitle(opened.appPage),
-      frameUrl: typeof detailFrame?.url === "function" ? detailFrame.url() : "",
-      source: "task-center-case-row-action-menu",
-      readOnly: reviewMainReadOnly,
-    },
-    claim,
+  let resolvedTask = {
+    ...task,
+    ...(rowMatch.taskType ? { taskType: rowMatch.taskType } : {}),
+    ...(rowMatch.text ? { text: rowMatch.text } : {}),
+    ...(rowMatch.cells?.length ? { cells: rowMatch.cells } : {}),
   };
+  const openInAppMenuItemSelectors = [
+    "li.sapMMenuItem:has-text(\"Open in App\")",
+    "[role='menuitem']:has-text(\"Open in App\")",
+    ".sapMMenuItemText:text-is(\"Open in App\")",
+  ];
+  let opened = null;
+  for (let openAttempt = 1; openAttempt <= 2 && !opened; openAttempt += 1) {
+      let openTarget = null;
+      for (let menuAttempt = 1; menuAttempt <= 3 && !openTarget; menuAttempt += 1) {
+        rowMatch = await findTicketOwnerTaskCenterRow(page, resolvedTask, Math.min(timeoutMs, 10000));
+        if (!rowMatch) break;
+        resolvedTask = {
+          ...resolvedTask,
+          ...(rowMatch.taskType ? { taskType: rowMatch.taskType } : {}),
+          ...(rowMatch.text ? { text: rowMatch.text } : {}),
+          ...(rowMatch.cells?.length ? { cells: rowMatch.cells } : {}),
+        };
+        await rowMatch.row.scrollIntoViewIfNeeded().catch(() => {});
+        await rowMatch.row.hover().catch(() => {});
+        const actionMenu = await findTaskCenterCaseActionControl(rowMatch, "menu");
+        if (!actionMenu?.locator) {
+          await pageWait(page, 350);
+          continue;
+        }
+        await triggerTaskCenterActionMenu(actionMenu.locator);
+        await waitFor(async () => {
+          openTarget = await firstVisibleTarget(page, openInAppMenuItemSelectors);
+          return Boolean(openTarget?.locator);
+        }, 6000, 200).catch(() => {});
+        if (!openTarget) {
+          await page.keyboard.press("Escape").catch(() => {});
+          await pageWait(page, 350);
+        }
+      }
+      if (!openTarget?.locator) {
+        if (openAttempt < 2) {
+          await resetTaskCenterWorkerPageForCaseOpen(page, timeoutMs);
+          continue;
+        }
+        throw new Error(
+          `The exact Task Center action menu for ${caseNumber} did not expose Open in App ` +
+          "after 3 bounded attempts plus 1 worker-page refresh."
+        );
+      }
+      const context = page.context();
+      const beforePages = context.pages().filter((candidate) => !candidate.isClosed());
+      const beforeUrl = page.url();
+      await triggerTaskCenterOpenInAppMenuItem(openTarget.locator);
+      // SAP can open a target=_blank page with rel=noopener. In that case
+      // Playwright does not consistently emit page.popup on the originating
+      // worker, even though the new tab is present in the shared context.
+      // Because entry clicks are context-serialized above, the only page added
+      // after this exact click belongs to this Case and cannot be captured by
+      // another worker.
+      opened = await waitForOpenInAppTarget(
+        page,
+        beforePages,
+        beforeUrl,
+        Math.min(normalizeBrowserPageTimeoutMs(timeoutMs), 15000),
+        { requireNewPage: true }
+      ).catch(() => null);
+      if (opened?.appPage) {
+        // At most one visible SAP detail tab exists. Keep it active while UI5
+        // initializes; it is closed immediately after the Case is read.
+        await installTicketDetailReadOnlyGuard(opened.appPage);
+        await opened.appPage.bringToFront?.().catch(() => {});
+        await opened.appPage.waitForLoadState("domcontentloaded", {
+          timeout: Math.min(normalizeBrowserPageTimeoutMs(timeoutMs), 8000),
+        }).catch(() => {});
+        break;
+      }
+      await page.keyboard.press("Escape").catch(() => {});
+      await pageWait(page, 500);
+  }
+  if (!opened) {
+    throw new Error(
+      `Open in App for ${caseNumber} did not create its own detail tab after 2 bounded clicks.`
+    );
+  }
+  return { opened, resolvedTask, claim };
+}
+
+async function resetTaskCenterWorkerPageForCaseOpen(page, timeoutMs) {
+  await page.keyboard?.press?.("Escape").catch(() => {});
+  await page.reload({
+    waitUntil: "domcontentloaded",
+    timeout: Math.min(normalizeBrowserPageTimeoutMs(timeoutMs), 60000),
+  });
+  await waitForTaskCenterReady(page, Math.min(normalizeBrowserPageTimeoutMs(timeoutMs), 30000));
+  await configureTicketOwnerTaskTypeFilter(page, Math.min(normalizeBrowserPageTimeoutMs(timeoutMs), 30000));
+  await pageWait(page, 500);
 }
 
 async function activateReviewMainPoDetailsTab(page, timeoutMs) {
@@ -2416,150 +2693,88 @@ async function findReviewMainPoDetailsTarget(page) {
   return null;
 }
 
-async function findVisibleTicketOwnerTaskCenterRow(page, task) {
-  const caseNumber = normalizeComparable(task?.caseNumber);
-  const taskType = normalizeComparable(task?.taskType);
-  if (!caseNumber) return null;
-  const escapedCaseNumber = caseNumber.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const exactCasePattern = new RegExp(`(^|[^a-z0-9])${escapedCaseNumber}($|[^a-z0-9])`, "i");
-
-  for (const target of listTargets(page)) {
-    const rows = target.locator(TASK_ROW_SELECTOR);
-    const count = await rows.count().catch(() => 0);
-    for (let index = 0; index < count; index += 1) {
-      const row = rows.nth(index);
-      if (!await row.isVisible().catch(() => false)) continue;
-      const text = normalizeComparable(await row.innerText().catch(() => ""));
-      if (
-        exactCasePattern.test(text)
-        && (!taskType || text.includes(taskType))
-      ) {
-        return {
-          target,
-          row,
-          rowId: await row.getAttribute("id").catch(() => ""),
-          text,
-        };
-      }
-    }
-  }
-  return null;
-}
-
-async function moveTaskCenterRowsViewport(page, mode = "advance") {
-  for (const target of listTargets(page)) {
-    const state = await target.evaluate(({ rowSelector, scrollMode }) => {
-      const unique = (values) => [...new Set(values.filter(Boolean))];
-      const firstTaskRow = document.querySelector(rowSelector);
-      const rowAncestors = [];
-      for (let element = firstTaskRow?.parentElement; element; element = element.parentElement) {
-        rowAncestors.push(element);
-      }
-      const candidates = unique([
-        ...document.querySelectorAll([
-          "[id*='inboxTable-scrollCont']",
-          "[id*='inboxTable'] .sapMList",
-          "[id*='inboxTable'] .sapMListUl",
-          "[id*='inboxTable'] .sapMListTbl",
-          ".sapMPageEnableScrolling",
-          ".sapUiTableCCnt",
-          ".sapUiTableVSb",
-        ].join(", ")),
-        ...rowAncestors,
-        document.scrollingElement,
-      ]).map((element) => {
-        const maxScroll = Math.max(
-          0,
-          Number(element?.scrollHeight || 0) - Number(element?.clientHeight || 0)
-        );
-        const marker = `${element?.id || ""} ${element?.className || ""}`;
-        return {
-          element,
-          maxScroll,
-          score:
-            (firstTaskRow && element?.contains?.(firstTaskRow) ? 1000 : 0)
-            + (/inboxTable/i.test(marker) ? 500 : 0)
-            + Math.min(100, maxScroll / 1000),
-        };
-      }).filter((item) => item.maxScroll > 1)
-        .sort((left, right) => right.score - left.score);
-
-      const selected = candidates[0];
-      if (!selected) {
-        return {
-          changed: false,
-          atEnd: true,
-          before: 0,
-          after: 0,
-          maxScroll: 0,
-          marker: "",
-        };
-      }
-
-      const element = selected.element;
-      const before = Number(element.scrollTop || 0);
-      const next = scrollMode === "reset"
-        ? 0
-        : Math.min(
-          selected.maxScroll,
-          before + Math.max(240, Math.floor(Number(element.clientHeight || 0) * 0.8))
-        );
-      element.scrollTop = next;
-      element.dispatchEvent(new Event("scroll", { bubbles: true }));
-      const after = Number(element.scrollTop || 0);
-      return {
-        changed: Math.abs(after - before) > 1,
-        atEnd: after >= selected.maxScroll - 1,
-        before,
-        after,
-        maxScroll: selected.maxScroll,
-        marker: `${element.id || ""} ${element.className || ""}`.trim(),
-      };
-    }, { rowSelector: TASK_ROW_SELECTOR, scrollMode: mode }).catch(() => null);
-    if (state && (state.maxScroll > 0 || state.changed)) {
-      return state;
-    }
-  }
-  return {
-    changed: false,
-    atEnd: true,
-    before: 0,
-    after: 0,
-    maxScroll: 0,
-    marker: "",
-  };
-}
-
 async function findTicketOwnerTaskCenterRow(page, task, timeoutMs) {
-  const effectiveTimeoutMs = Math.max(5000, Number(timeoutMs) || 0);
-  const startedAt = Date.now();
-  let match = await findVisibleTicketOwnerTaskCenterRow(page, task);
-  if (match) return match;
-
-  // The local desktop helper discovers Task Center rows by reading the current
-  // viewport and scrolling the inbox when no unprocessed row is visible. The
-  // server detail queue starts from a pre-filtered task snapshot, so rewind the
-  // same virtual list and scan it one viewport at a time for the exact Case and
-  // Task Type. Do not use the Task Center search box here.
-  await moveTaskCenterRowsViewport(page, "reset");
-  await pageWait(page, 500);
-
-  let stagnantRounds = 0;
-  while (Date.now() - startedAt < effectiveTimeoutMs && stagnantRounds < 2) {
-    match = await findVisibleTicketOwnerTaskCenterRow(page, task);
-    if (match) return match;
-
-    const scrollState = await moveTaskCenterRowsViewport(page, "advance");
-    if (scrollState.changed) {
-      stagnantRounds = 0;
-      await pageWait(page, 700);
-      continue;
+  const caseNumber = normalizeComparable(task?.caseNumber);
+  let match = null;
+  await waitFor(async () => {
+    for (const target of listTargets(page)) {
+      const rows = target.locator(TASK_ROW_SELECTOR);
+      const count = await rows.count().catch(() => 0);
+      for (let index = 0; index < count; index += 1) {
+        const row = rows.nth(index);
+        if (!await row.isVisible().catch(() => false)) continue;
+        const rawText = normalizeText(await row.innerText().catch(() => ""));
+        const text = normalizeComparable(rawText);
+        const cells = await collectRowCells(row);
+        if (matchesExactTicketCaseNumber(caseNumber, text, cells)) {
+          match = {
+            target,
+            row,
+            rowId: await row.getAttribute("id").catch(() => ""),
+            text: rawText,
+            cells,
+            taskType: extractTaskTypeFromTaskCell(cells[0]),
+          };
+          return true;
+        }
+      }
     }
-    stagnantRounds += 1;
-    await pageWait(page, 350);
-  }
+    return false;
+  }, Math.max(5000, timeoutMs), 250).catch(() => {});
+  return match;
+}
 
-  return await findVisibleTicketOwnerTaskCenterRow(page, task);
+async function activateReviewMainPoDetailsTabWithBlankRecovery(page, timeoutMs) {
+  const maxRefreshes = TICKET_DETAIL_BLANK_REFRESH_LIMIT;
+  const surfaceWaitMs = Math.min(
+    10000,
+    Math.max(4000, Math.floor(normalizeBrowserPageTimeoutMs(timeoutMs) / (maxRefreshes + 1)))
+  );
+  for (let refreshCount = 0; refreshCount <= maxRefreshes; refreshCount += 1) {
+    const hasReviewSurface = await waitFor(async () => {
+      for (const target of listTargets(page)) {
+        const detected = await target.evaluate(() => {
+          const text = String(document.body?.innerText || document.body?.textContent || "")
+            .replace(/\s+/g, " ")
+            .trim();
+          return /Review Main Ticket Resolution|PO DETAILS/i.test(text);
+        }).catch(() => false);
+        if (detected) return true;
+      }
+      return false;
+    }, surfaceWaitMs, 300).then(() => true).catch(() => false);
+
+    if (hasReviewSurface) {
+      return await activateReviewMainPoDetailsTab(page, Math.min(timeoutMs, 60000));
+    }
+    if (refreshCount >= maxRefreshes) break;
+    await showTicketOwnerProgress(
+      page,
+      `Review Main Ticket Resolution 页面为空，正在刷新（${refreshCount + 1}/${maxRefreshes}）`,
+      22
+    ).catch(() => {});
+    await page.reload({
+      waitUntil: "commit",
+      timeout: Math.min(normalizeBrowserPageTimeoutMs(timeoutMs), 60000),
+    }).catch((error) => {
+      if (isTicketOwnerBrowserInterruption(error, page)) throw error;
+    });
+    await pageWait(page, 2500);
+  }
+  throw new Error(
+    `Review Main Ticket Resolution 页面连续 ${maxRefreshes + 1} 次为空，` +
+    "刷新后仍未出现 PO DETAILS 控件。"
+  );
+}
+
+function matchesExactTicketCaseNumber(caseNumber, rowText, cells = []) {
+  if (!caseNumber) return false;
+  const escaped = caseNumber.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const boundaryPattern = new RegExp(`(?:^|[^a-z0-9])${escaped}(?:[^a-z0-9]|$)`, "i");
+  return [rowText, ...cells]
+    .map(normalizeComparable)
+    .filter(Boolean)
+    .some((value) => boundaryPattern.test(value));
 }
 
 async function claimTaskIfAvailable(page) {
@@ -2590,12 +2805,7 @@ async function openSelectedTaskInApp(page, timeoutMs, options = {}) {
     "button:has-text(\"Open in App\")",
     "[role='button']:has-text(\"Open in App\")",
   ];
-  const actionMenuButtonSelectors = [
-    "button[id*='responseOptionsButtonMenu'][id$='-arrowButton']",
-    "[id*='responseOptionsButtonMenu'] button[aria-label='Open Menu']",
-    "button[title='Open Menu'][aria-haspopup='menu']",
-    "button[aria-label='Open Menu'][aria-haspopup='menu']",
-  ];
+  const actionMenuButtonSelectors = TICKET_OWNER_TASK_CENTER_ACTION_MENU_SELECTORS;
   const openInAppMenuItemSelectors = [
     "li.sapMMenuItem:has-text(\"Open in App\")",
     "[role='menuitem']:has-text(\"Open in App\")",
@@ -2615,14 +2825,24 @@ async function openSelectedTaskInApp(page, timeoutMs, options = {}) {
     );
   }
   if (await anyVisible(page, directOpenSelectors)) {
-    await clickFirstVisible(page, directOpenSelectors);
+    const directOpen = await firstVisibleTarget(page, directOpenSelectors);
+    await triggerTaskCenterOpenInAppMenuItem(directOpen?.locator);
   } else {
-    await clickFirstVisible(page, actionMenuButtonSelectors);
+    const actionMenu = await firstVisibleTarget(page, actionMenuButtonSelectors);
+    await triggerTaskCenterActionMenu(actionMenu?.locator);
     await waitForAny(page, openInAppMenuItemSelectors, normalizeBrowserPageTimeoutMs(timeoutMs));
-    await clickFirstVisible(page, openInAppMenuItemSelectors);
+    const openTarget = await firstVisibleTarget(page, openInAppMenuItemSelectors);
+    await triggerTaskCenterOpenInAppMenuItem(openTarget?.locator);
   }
 
-  const opened = await waitForOpenInAppTarget(page, beforePages, beforeUrl, timeoutMs);
+  const opened = await waitForOpenInAppTarget(
+    page,
+    beforePages,
+    beforeUrl,
+    timeoutMs,
+    { requireNewPage: true }
+  );
+  await installTicketDetailReadOnlyGuard(opened.appPage);
   await opened.appPage.waitForLoadState("domcontentloaded", { timeout: normalizeBrowserPageTimeoutMs(timeoutMs) }).catch(() => {});
   const activatedReviewMainFrame = options.activateReviewMainPoDetails === true
     ? await activateReviewMainPoDetailsTab(opened.appPage, Math.min(timeoutMs, 60000))
@@ -2645,13 +2865,74 @@ async function openSelectedTaskInApp(page, timeoutMs, options = {}) {
   };
 }
 
-async function waitForOpenInAppTarget(page, beforePages, beforeUrl, timeoutMs) {
+export async function triggerTaskCenterOpenInAppMenuItem(locator) {
+  return await triggerExactTaskCenterDomControl(locator, "Open in App menu item");
+}
+
+export async function triggerTaskCenterActionMenu(locator) {
+  if (!locator || typeof locator.evaluate !== "function") {
+    throw new Error("Task Center action menu locator is unavailable.");
+  }
+  return await locator.evaluate((element) => {
+    const id = String(element.id || "");
+    const isExactMenuArrow = id.includes("responseOptionsButtonMenu")
+      && (/-arrowButton$/i.test(id) || element.getAttribute("aria-haspopup") === "menu")
+      && !/-textButton$/i.test(id);
+    if (!isExactMenuArrow) {
+      throw new Error(`Read-only routing rejected a non-menu Task Center control: ${id}`);
+    }
+    if (typeof element.click === "function") {
+      element.click();
+      return "dom-click";
+    }
+    throw new Error("Resolved Task Center action menu cannot be activated.");
+  });
+}
+
+export async function triggerExactTaskCenterDomControl(locator, label = "Task Center control") {
+  if (!locator || typeof locator.evaluate !== "function") {
+    throw new Error(`${label} locator is unavailable.`);
+  }
+  // SAP UI5 menus are rendered in an overlay. A normal Playwright pointer
+  // click can be intercepted by the inbox table while the menu is closing or
+  // re-rendering. We already resolved the exact Open in App menu item, so use
+  // its DOM click directly (no coordinates) and only fall back to UI5 press.
+  return await locator.evaluate((element) => {
+    const text = String(
+      element.innerText
+      || element.textContent
+      || element.getAttribute?.("aria-label")
+      || element.getAttribute?.("title")
+      || element.value
+      || ""
+    ).replace(/\s+/g, " ").trim().toLocaleLowerCase("en-US");
+    if (text !== "open in app") {
+      throw new Error(`Read-only routing rejected a non-Open in App control: ${text || element.id || "unknown"}`);
+    }
+    if (typeof element.click === "function") {
+      element.click();
+      return "dom-click";
+    }
+    throw new Error("Resolved Task Center control cannot be activated.");
+  });
+}
+
+async function waitForOpenInAppTarget(page, beforePages, beforeUrl, timeoutMs, options = {}) {
   const context = page.context();
+  const requireNewPage = options.requireNewPage === true;
+  const requireOpenerPage = options.requireOpenerPage === true;
   const startedAt = Date.now();
   const waitMs = Math.min(normalizeBrowserPageTimeoutMs(timeoutMs), 25000);
   while (Date.now() - startedAt < waitMs) {
     const livePages = context.pages().filter((candidate) => !candidate.isClosed());
-    for (const candidate of livePages) {
+    const runOwnedPages = livePages.filter((candidate) => (
+      (!requireNewPage && candidate === page) || !beforePages.includes(candidate)
+    ));
+    for (const candidate of runOwnedPages) {
+      if (requireOpenerPage && candidate !== page) {
+        const opener = await candidate.opener?.().catch(() => null);
+        if (opener !== page) continue;
+      }
       const detailFrame = await findTicketBusinessFrame(candidate);
       if (detailFrame) {
         return {
@@ -2664,10 +2945,16 @@ async function waitForOpenInAppTarget(page, beforePages, beforeUrl, timeoutMs) {
       }
     }
 
-    const popupCandidate = livePages.find((candidate) => {
-      if (candidate === page) return false;
-      return !beforePages.includes(candidate);
-    });
+    let popupCandidate = null;
+    for (const candidate of livePages) {
+      if (candidate === page || beforePages.includes(candidate)) continue;
+      if (requireOpenerPage) {
+        const opener = await candidate.opener?.().catch(() => null);
+        if (opener !== page) continue;
+      }
+      popupCandidate = candidate;
+      break;
+    }
     if (popupCandidate) {
       return {
         appPage: popupCandidate,
@@ -2675,7 +2962,7 @@ async function waitForOpenInAppTarget(page, beforePages, beforeUrl, timeoutMs) {
       };
     }
 
-    if (page.url() !== beforeUrl || await isPotentialOpenInAppSurface(page)) {
+    if (!requireNewPage && (page.url() !== beforeUrl || await isPotentialOpenInAppSurface(page))) {
       return {
         appPage: page,
         openedIn: page.url() !== beforeUrl ? "same_page_navigation" : "same_page",
@@ -2685,7 +2972,11 @@ async function waitForOpenInAppTarget(page, beforePages, beforeUrl, timeoutMs) {
     await pageWait(page, 250);
   }
 
-  throw new Error(`Open in App did not create a usable target within ${waitMs}ms.`);
+  throw new Error(
+    requireNewPage
+      ? `Open in App did not create a new detail tab within ${waitMs}ms.`
+      : `Open in App did not create a usable target within ${waitMs}ms.`
+  );
 }
 
 async function waitForTaskInboxDetailReady(page, timeoutMs) {
@@ -2761,11 +3052,20 @@ async function findTicketBusinessFrame(page) {
         || document.querySelector("[id$='--header-innerTitle']");
       const requestArea = document.getElementById("__xmlview3--smartfield.requestArea-text")
         || document.querySelector("[id$='--smartfield.requestArea-text']");
+      const reviewSubPoCell = document.getElementById("__field0-__clone41-text")
+        || document.querySelector(".sapUiTableCellInner [id^='__field0-'][id$='-text'], .sapUiTableCellInner .sapUiCompSmartFieldValue");
+      const hasReviewSubRequestAreaObjectPage = /^Review Sub-Ticket Resolution$/i.test(requestAreaTaskType)
+        && Boolean(requestAreaHeader)
+        && Boolean(requestArea)
+        && Boolean(reviewSubPoCell);
       const hasRequestAreaObjectPage = /^(Handle Request|Provide Information)$/i.test(requestAreaTaskType)
         && Boolean(requestAreaHeader)
         && Boolean(requestArea);
 
-      return hasRequestObjectPage || hasReviewTicketPoDetails || hasRequestAreaObjectPage;
+      return hasRequestObjectPage
+        || hasReviewTicketPoDetails
+        || hasReviewSubRequestAreaObjectPage
+        || hasRequestAreaObjectPage;
     }).catch((error) => {
       if (isTicketOwnerBrowserInterruption(error, page)) {
         throw error;
@@ -2810,18 +3110,138 @@ async function waitForOpenInAppReady(page, timeoutMs) {
   await pageWait(page, 500);
 }
 
+async function waitForBusinessDetailReadyWithBlankRecovery(page, timeoutMs) {
+  const maxRefreshes = TICKET_DETAIL_BLANK_REFRESH_LIMIT;
+  const perAttemptWaitMs = Math.min(
+    15000,
+    Math.max(6000, Math.floor(normalizeBrowserPageTimeoutMs(timeoutMs) / (maxRefreshes + 1)))
+  );
+  let lastError = null;
+  for (let refreshCount = 0; refreshCount <= maxRefreshes; refreshCount += 1) {
+    try {
+      return await waitForBusinessDetailReady(page, perAttemptWaitMs);
+    } catch (error) {
+      if (isTicketOwnerBrowserInterruption(error, page)) throw error;
+      lastError = error;
+    }
+    if (refreshCount >= maxRefreshes) break;
+    await showTicketOwnerProgress(
+      page,
+      `SAP 业务区域为空，正在刷新详情标签（${refreshCount + 1}/${maxRefreshes}）`,
+      22
+    ).catch(() => {});
+    await page.reload({
+      waitUntil: "commit",
+      timeout: Math.min(normalizeBrowserPageTimeoutMs(timeoutMs), 60000),
+    }).catch((error) => {
+      if (isTicketOwnerBrowserInterruption(error, page)) throw error;
+    });
+    await pageWait(page, 2500);
+  }
+  throw lastError || new Error("Open in App did not expose a ticket business detail frame after refresh.");
+}
+
+export function isBlankTicketDetailSnapshot(structured, task = {}) {
+  const fields = structured?.fields || {};
+  const taskType = normalizeComparable(fields.taskType || task.taskType || task.subject);
+  const isSupportedDetailType = [
+    "provide feedback",
+    "review main ticket resolution",
+    "review sub-ticket resolution",
+    "handle request",
+    "provide information",
+  ].some((value) => taskType.includes(value));
+  if (!isSupportedDetailType) {
+    return false;
+  }
+  const poItems = normalizeTicketPoItems(fields.poItems);
+  return ![
+    fields.caseNumber,
+    fields.request,
+    fields.poNumber,
+    fields.workingNumber,
+    fields.factoryCode,
+    ...poItems.map((item) => item.poNumber),
+  ].some((value) => normalizeText(value));
+}
+
+export async function recoverBlankTicketDetailPage(page, initialTargetFrame, task, timeoutMs, options = {}) {
+  const maxRefreshes = Math.max(
+    0,
+    Number.isFinite(Number(options.maxRefreshes))
+      ? Math.floor(Number(options.maxRefreshes))
+      : TICKET_DETAIL_BLANK_REFRESH_LIMIT
+  );
+  const detectionWaitMs = Math.max(
+    0,
+    Number.isFinite(Number(options.detectionWaitMs))
+      ? Number(options.detectionWaitMs)
+      : TICKET_DETAIL_BLANK_DETECTION_WAIT_MS
+  );
+  const readStructured = options.readStructured || extractTicketFieldsFromBusinessFrame;
+  const resolveTargetFrame = options.resolveTargetFrame || (async () =>
+    await waitForBusinessDetailReady(page, Math.min(normalizeBrowserPageTimeoutMs(timeoutMs), 45000))
+  );
+  const wait = options.wait || pageWait;
+  let targetFrame = initialTargetFrame;
+  let structured = { kind: "unknown", fields: {} };
+
+  for (let refreshCount = 0; refreshCount <= maxRefreshes; refreshCount += 1) {
+    await wait(targetFrame || page, detectionWaitMs);
+    structured = await readStructured(targetFrame, task);
+    if (!isBlankTicketDetailSnapshot(structured, task)) {
+      return { targetFrame, structured, refreshCount };
+    }
+    if (refreshCount >= maxRefreshes) {
+      throw new Error(
+        `SAP ticket 详情页业务区连续 ${maxRefreshes + 1} 次为空，` +
+        "已执行浏览器刷新但仍未加载出 Case、Request 或 PO 数据。"
+      );
+    }
+
+    await showTicketOwnerProgress(
+      page,
+      `SAP ticket 详情页为空，正在刷新后重新读取（${refreshCount + 1}/${maxRefreshes}）`,
+      22
+    ).catch(() => {});
+    // This page is the dedicated Open in App popup, not the Task Center list.
+    // Refresh the whole detail tab so SAP recreates every nested application
+    // iframe; reloading only the deepest blank iframe leaves the shell stuck.
+    await page.reload({
+      waitUntil: "commit",
+      timeout: Math.min(normalizeBrowserPageTimeoutMs(timeoutMs), 60000),
+    }).catch((error) => {
+      if (isTicketOwnerBrowserInterruption(error, page)) throw error;
+    });
+    await wait(targetFrame || page, 3000);
+    targetFrame = await resolveTargetFrame();
+  }
+
+  return { targetFrame, structured, refreshCount: maxRefreshes };
+}
+
 async function readTicketDetail(page, task, timeoutMs, detailFrame = null) {
+  await installTicketDetailReadOnlyGuard(page);
   await page.waitForLoadState("domcontentloaded", { timeout: normalizeBrowserPageTimeoutMs(timeoutMs) }).catch((error) => {
     if (isTicketOwnerBrowserInterruption(error, page)) {
       throw error;
     }
   });
-  const targetFrame = detailFrame || await waitForBusinessDetailReady(page, timeoutMs);
+  const initialTargetFrame = detailFrame || await waitForBusinessDetailReady(page, timeoutMs);
+  const recoveredDetail = await recoverBlankTicketDetailPage(
+    page,
+    initialTargetFrame,
+    task,
+    timeoutMs
+  );
+  const targetFrame = recoveredDetail.targetFrame;
   await expandTicketDetailSections(targetFrame);
   if (isEarlyHoldShipmentProvideFeedbackTask(task)) {
     await prepareEarlyHoldShipmentSections(targetFrame);
   }
-  const structured = await waitForStructuredTicketFields(targetFrame, task, timeoutMs);
+  const structured = isStructuredTicketFieldsReady(recoveredDetail.structured, task)
+    ? recoveredDetail.structured
+    : await waitForStructuredTicketFields(targetFrame, task, timeoutMs);
   const reviewMainTable = isReviewMainTicketResolutionTask(task)
     ? await collectReviewMainPoDetailsFromUi5Table(targetFrame, { timeoutMs })
     : null;
@@ -2842,11 +3262,18 @@ async function readTicketDetail(page, task, timeoutMs, detailFrame = null) {
     mergeTicketFields(textFields, structured.fields),
     reviewMainTable
   );
+  const readOnlyAudit = await readTicketDetailReadOnlyAudit(page);
+  if (readOnlyAudit.blockedCount > 0) {
+    throw new Error(
+      `Read-only guard blocked ${readOnlyAudit.blockedCount} forbidden detail-page action(s).`
+    );
+  }
   return {
     fields,
     detailKind: structured.kind,
     reviewMainTable,
     rawTextSnippet: normalizeText(text).slice(0, 1000),
+    readOnlyAudit,
   };
 }
 
@@ -3158,43 +3585,15 @@ function isStructuredTicketFieldsReady(structured, task) {
 }
 
 async function collectTicketDetailText(page, detailFrame = null) {
-  const textParts = [];
-  const initialText = detailFrame
+  return detailFrame
     ? await detailFrame.locator("body").innerText({ timeout: 3000 }).catch(() => "")
     : await readAllBodyText(page);
-  appendUniqueText(textParts, initialText);
-
-  const detailSectionLabels = [
-    "PO Information",
-    "Customer Information",
-    "Product Information",
-    "Release",
-    "Unrelease",
-    "Information",
-  ];
-
-  for (const label of detailSectionLabels) {
-    const clicked = detailFrame
-      ? await clickFirstVisibleTextInTarget(detailFrame, label)
-      : await clickFirstVisibleText(page, label);
-    if (!clicked) {
-      continue;
-    }
-    await pageWait(page, 700);
-    const nextText = detailFrame
-      ? await detailFrame.locator("body").innerText({ timeout: 3000 }).catch(() => "")
-      : await readAllBodyText(page);
-    appendUniqueText(textParts, nextText);
-  }
-
-  return textParts.join("\n");
 }
 
 async function expandTicketDetailSections(target) {
   const showMoreSelectors = [
     "[id$='--seeMore']:has-text(\"Show More\")",
     "[id*='PODetails--seeMore']:has-text(\"Show More\")",
-    "button:has-text(\"Show More\")",
   ];
 
   for (let attempt = 0; attempt < 4; attempt += 1) {
@@ -3204,8 +3603,21 @@ async function expandTicketDetailSections(target) {
       if (!await button.isVisible().catch(() => false)) {
         continue;
       }
+      const descriptor = await button.evaluate((element) => ({
+        id: String(element.id || ""),
+        text: String(element.innerText || element.textContent || "").replace(/\s+/g, " ").trim(),
+        ariaLabel: String(element.getAttribute?.("aria-label") || ""),
+        title: String(element.getAttribute?.("title") || ""),
+        value: String(element.value || element.getAttribute?.("value") || ""),
+        name: String(element.getAttribute?.("name") || ""),
+        dataAction: String(element.getAttribute?.("data-action") || ""),
+        inBottomActionArea: Boolean(element.closest?.(
+          ".sapMPageFooter,.sapMFooter-CTX,footer,[id*='footer'],[id*='Footer']"
+        )),
+      }));
+      assertSafeTicketDetailExpansionDescriptor(descriptor);
       await button.scrollIntoViewIfNeeded().catch(() => {});
-      await button.click({ timeout: 5000 }).catch(() => {});
+      await button.click({ timeout: 5000 });
       clicked = true;
       break;
     }
@@ -3215,283 +3627,9 @@ async function expandTicketDetailSections(target) {
     await pageWait(target, 700);
   }
 }
-
-async function prepareEarlyHoldShipmentSections(target) {
-  if (!target || typeof target.locator !== "function") {
-    return;
-  }
-  const selectors = [
-    "[id*='--requestedUpdateTable']",
-    "[id*='--outcomeTable']",
-    "[id*='--listComments']",
-  ];
-  for (const selector of selectors) {
-    const section = target.locator(selector).first();
-    if (await section.count().catch(() => 0) <= 0) {
-      continue;
-    }
-    await section.scrollIntoViewIfNeeded().catch(() => {});
-    await pageWait(target, 250);
-  }
-}
-
-export async function extractEarlyHoldShipmentFieldsFromBusinessFrame(target, options = {}) {
-  const emptyResult = {
-    originalMot: "",
-    podd: "",
-    requestReason: "",
-    requestedPodd: "",
-    customerComments: "",
-    poItems: [],
-  };
-  if (!target || typeof target.evaluate !== "function") {
-    return emptyResult;
-  }
-  const knownPoNumbers = normalizeTicketPoItems(
-    options.poItems,
-    options.poNumbers,
-    options.poNumber
-  ).map((item) => item.poNumber);
-
-  return await target.evaluate(({ knownPoNumbers: suppliedPoNumbers }) => {
-    const normalize = (value) => String(value ?? "")
-      .replace(/\u00a0/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-    const cleanValue = (value) => {
-      const normalized = normalize(value);
-      return /^(?:-|–|—|Empty Value)$/i.test(normalized) ? "" : normalized;
-    };
-    const textOf = (element) => cleanValue(
-      element?.innerText || element?.textContent || element?.value || ""
-    );
-    const firstPo = (value) => normalize(value).match(/\b(?:0\d{8,11}|[1-9]\d{8,11})\b/)?.[0] || "";
-    const queryAll = (root, selector) => {
-      try {
-        return root?.querySelectorAll ? [...root.querySelectorAll(selector)] : [];
-      } catch {
-        return [];
-      }
-    };
-    const queryOne = (root, selector) => {
-      try {
-        return root?.querySelector?.(selector) || null;
-      } catch {
-        return null;
-      }
-    };
-    const objectPage = document.getElementById("__component1---ObjectPage")
-      || document.getElementById("__component0---ObjectPage")
-      || document.querySelector("[id$='---ObjectPage']")
-      || document.body;
-    const requestedUpdateTable = queryOne(objectPage, "[id*='--requestedUpdateTable']")
-      || document.querySelector("[id*='--requestedUpdateTable']");
-    const poItemsByNumber = new Map();
-    let originalMot = "";
-    let podd = "";
-    let requestReason = "";
-
-    const addRequestedUpdate = (values = {}, rowIndex = 0) => {
-      const normalizedValues = {
-        originalMot: cleanValue(values.originalMot),
-        podd: cleanValue(values.podd),
-        requestReason: cleanValue(values.requestReason),
-      };
-      originalMot = originalMot || normalizedValues.originalMot;
-      podd = podd || normalizedValues.podd;
-      requestReason = requestReason || normalizedValues.requestReason;
-      const poNumber = firstPo(values.poNumber)
-        || suppliedPoNumbers[rowIndex]
-        || (suppliedPoNumbers.length === 1 ? suppliedPoNumbers[0] : "");
-      if (!poNumber) {
-        return;
-      }
-      const existing = poItemsByNumber.get(poNumber) || {
-        poNumber,
-        originalMot: "",
-        podd: "",
-        requestReason: "",
-      };
-      existing.originalMot = existing.originalMot || normalizedValues.originalMot;
-      existing.podd = existing.podd || normalizedValues.podd;
-      existing.requestReason = existing.requestReason || normalizedValues.requestReason;
-      poItemsByNumber.set(poNumber, existing);
-    };
-
-    if (requestedUpdateTable) {
-      const headers = queryAll(
-        requestedUpdateTable,
-        "th[role='columnheader'], thead th, [role='columnheader']"
-      );
-      const headerIndex = (pattern) => {
-        const header = headers.find((element) => pattern.test([
-          element?.id,
-          element?.getAttribute?.("data-sap-ui-column"),
-          element?.getAttribute?.("title"),
-          textOf(element),
-        ].filter(Boolean).join(" ")));
-        const ariaIndex = Number(header?.getAttribute?.("aria-colindex"));
-        if (Number.isFinite(ariaIndex) && ariaIndex > 0) {
-          return ariaIndex - 1;
-        }
-        return header ? headers.indexOf(header) : -1;
-      };
-      const indexes = {
-        originalMot: headerIndex(/modeOfTransportExternal_name|Original\s*MOT/i),
-        podd: headerIndex(/purchaseOrderDeliveryDate|\bPODD\b/i),
-        requestReason: headerIndex(/RequestReasonLabel|Request\s*Reason/i),
-      };
-      const rows = [...new Set(queryAll(
-        requestedUpdateTable,
-        "tbody tr, tr.sapMListTblRow, tr[role='row']"
-      ))];
-      rows.forEach((row, rowIndex) => {
-        const cells = queryAll(row, "td[role='gridcell'], td.sapMListTblCell, td, [role='gridcell']");
-        if (cells.length === 0) {
-          return;
-        }
-        const semanticCell = (suffix, fallbackIndex) => queryOne(
-          row,
-          `[data-sap-ui-column*='${suffix}']`
-        ) || (fallbackIndex >= 0 ? cells[fallbackIndex] : null);
-        const poCell = [
-          "purchaseOrderNumber",
-          "POContractNumber",
-          "s4PONumber",
-          "marketPurchaseOrderNumber",
-        ].map((suffix) => queryOne(row, `[data-sap-ui-column*='${suffix}']`)).find(Boolean);
-        addRequestedUpdate({
-          poNumber: textOf(poCell) || firstPo(textOf(row)),
-          originalMot: textOf(semanticCell(
-            "requestedUpdateTable-modeOfTransportExternal_name",
-            indexes.originalMot
-          )),
-          podd: textOf(semanticCell(
-            "requestedUpdateTable-purchaseOrderDeliveryDate",
-            indexes.podd
-          )),
-          requestReason: textOf(semanticCell(
-            "requestedUpdateTable-RequestReasonLabel",
-            indexes.requestReason
-          )),
-        }, rowIndex);
-      });
-
-      const readRecordValue = (source, keys, depth = 0, seen = new Set()) => {
-        if (!source || typeof source !== "object" || depth > 4 || seen.has(source)) {
-          return "";
-        }
-        seen.add(source);
-        for (const key of keys) {
-          const value = source[key];
-          if (value != null && typeof value !== "object" && cleanValue(value)) {
-            return cleanValue(value);
-          }
-        }
-        for (const value of Object.values(source)) {
-          if (!value || typeof value !== "object") {
-            continue;
-          }
-          const nested = readRecordValue(value, keys, depth + 1, seen);
-          if (nested) {
-            return nested;
-          }
-        }
-        return "";
-      };
-      const tableControl = requestedUpdateTable.id
-        ? window.sap?.ui?.getCore?.()?.byId?.(requestedUpdateTable.id)
-        : null;
-      const binding = tableControl?.getBinding?.("items") || tableControl?.getBinding?.("rows");
-      let contexts = [];
-      try {
-        contexts = binding?.getCurrentContexts?.()
-          || binding?.getContexts?.(0, Number(binding?.getLength?.()) || 200)
-          || [];
-      } catch {
-        contexts = [];
-      }
-      contexts.forEach((context, rowIndex) => {
-        let record = null;
-        try {
-          record = context?.getObject?.() || null;
-        } catch {
-          record = null;
-        }
-        if (!record) {
-          return;
-        }
-        addRequestedUpdate({
-          poNumber: readRecordValue(record, [
-            "POContractNumber",
-            "purchaseOrderNumber",
-            "s4PONumber",
-            "marketPurchaseOrderNumber",
-          ]),
-          originalMot: readRecordValue(record, [
-            "modeOfTransportExternal_name",
-            "modeOfTransportExternalName",
-            "OriginalMOT",
-          ]),
-          podd: readRecordValue(record, [
-            "purchaseOrderDeliveryDate",
-            "PODD",
-          ]),
-          requestReason: readRecordValue(record, [
-            "RequestReasonLabel",
-            "requestReason",
-          ]),
-        }, rowIndex);
-      });
-    }
-
-    let requestedPodd = "";
-    const outcomeLabels = queryAll(
-      objectPage,
-      "[id*='columnListItemName-'][id*='outcomeTable']"
-    );
-    for (const label of outcomeLabels) {
-      if (!/^Requested\s+PODD$/i.test(textOf(label))) {
-        continue;
-      }
-      const valueId = String(label.id || "").replace("columnListItemName", "columnListItemValue");
-      requestedPodd = textOf(document.getElementById(valueId));
-      const row = label.closest?.("tr, [role='row']") || null;
-      if (!requestedPodd && row) {
-        const cells = queryAll(row, "td[role='gridcell'], td, [role='gridcell']");
-        requestedPodd = cells.map(textOf).find((value) => (
-          value && !/^Requested\s+PODD$/i.test(value)
-        )) || "";
-      }
-      if (requestedPodd) {
-        break;
-      }
-    }
-
-    const comments = [];
-    for (const element of queryAll(
-      objectPage,
-      "[id*='--listComments-'][id$='-realtext'], .sapMFeedListItem [id$='-realtext'], .sapMFeedListItemTextString"
-    )) {
-      const value = textOf(element);
-      if (value && !comments.includes(value)) {
-        comments.push(value);
-      }
-    }
-
-    return {
-      originalMot,
-      podd,
-      requestReason,
-      requestedPodd,
-      customerComments: comments.join(" | "),
-      poItems: Array.from(poItemsByNumber.values()),
-    };
-  }, { knownPoNumbers }).catch(() => emptyResult);
-}
-
 export async function extractTicketFieldsFromBusinessFrame(target, task) {
-  const extracted = await target.evaluate(() => {
+  const detailProfile = getTicketDetailTypeProfile(task?.taskType || task?.subject);
+  const extracted = await target.evaluate((profile) => {
     const normalize = (value) => String(value ?? "")
       .replace(/\u00a0/g, " ")
       .replace(/\s+/g, " ")
@@ -3519,6 +3657,16 @@ export async function extractTicketFieldsFromBusinessFrame(target, task) {
     const firstPo = (value) => normalize(value).match(poRegex)?.[0] || "";
     const firstWorking = (value) => normalize(value).match(workingRegex)?.[0] || "";
     const readDomTextById = (id) => textOf(document.getElementById(id));
+    const readProfileValue = (field) => {
+      const selectors = Array.isArray(profile?.selectors?.[field])
+        ? profile.selectors[field]
+        : [];
+      for (const selector of selectors) {
+        const value = textOf(document.querySelector(selector));
+        if (value) return value;
+      }
+      return "";
+    };
     const readControlValue = (id, contextFieldNames = []) => {
       const core = window.sap?.ui?.getCore?.();
       const control = core?.byId?.(id);
@@ -3564,15 +3712,18 @@ export async function extractTicketFieldsFromBusinessFrame(target, task) {
       TMC: "Transport Mode Change",
       MOT: "Transport Mode Change",
     };
-    const requestAreaTaskType = readDomTextById("__title0-inner");
-    const requestAreaHeaderText = readDomTextById("__xmlview3--header-innerTitle")
+    const requestAreaTaskType = readProfileValue("taskType") || readDomTextById("__title0-inner");
+    const requestAreaHeaderText = readProfileValue("caseNumber")
+      || readDomTextById("__xmlview3--header-innerTitle")
       || firstTextByIdSuffix(document, "--header-innerTitle");
-    const requestArea = readControlValue("__xmlview3--smartfield.requestArea", [
+    const requestArea = readProfileValue("request")
+      || readControlValue("__xmlview3--smartfield.requestArea", [
       "requestArea",
       "RequestArea",
     ]) || readDomTextById("__xmlview3--smartfield.requestArea-text")
       || firstTextByIdSuffix(document, "--smartfield.requestArea-text");
-    const reviewRequest = readControlValue("__xmlview3--smartfield.RequestCategory_ID", [
+    const reviewRequest = readProfileValue("request")
+      || readControlValue("__xmlview3--smartfield.RequestCategory_ID", [
       "RequestCategory_ID",
       "requestCategory",
       "requestCategoryLabel",
@@ -3588,6 +3739,23 @@ export async function extractTicketFieldsFromBusinessFrame(target, task) {
     ].flatMap((value) => String(value || "").match(/\b(?:0\d{8,11}|[1-9]\d{8,11})\b/g) || []))]
       .map((poNumber) => ({ poNumber }));
     const requestAreaPoNumber = requestAreaPoItems[0]?.poNumber || "";
+    if (normalizedReviewTaskType === "Review Sub-Ticket Resolution" && (requestAreaHeaderText || requestArea)) {
+      const caseNumber = requestAreaHeaderText.match(/\bCase Number\s*:\s*([A-Z0-9-]+)/i)?.[1]
+        || requestAreaHeaderText.match(/\b(?:GTS\d{4,}(?:-\d+)?|\d{7,9})\b/i)?.[0]
+        || "";
+      return {
+        kind: "review-sub-ticket-request-area",
+        fields: {
+          caseNumber,
+          taskType: normalizedReviewTaskType,
+          request: requestArea,
+          poNumber: requestAreaPoNumber,
+          poItems: requestAreaPoItems,
+          workingNumber: "",
+          factoryCode: "",
+        },
+      };
+    }
     const normalizedRequestAreaTaskType = /^(Handle Request|Provide Information)$/i
       .exec(requestAreaTaskType)?.[1] || "";
     if (normalizedRequestAreaTaskType && (requestAreaHeaderText || requestArea)) {
@@ -3615,7 +3783,8 @@ export async function extractTicketFieldsFromBusinessFrame(target, task) {
 
     if (objectPage) {
       const objectText = textOf(objectPage);
-      const objectPageTaskType = readDomTextById("__title0-inner")
+      const objectPageTaskType = readProfileValue("taskType")
+        || readDomTextById("__title0-inner")
         || [
           "Update System and Proceed with Request",
           "Proceed with Request",
@@ -3628,6 +3797,7 @@ export async function extractTicketFieldsFromBusinessFrame(target, task) {
         ?.getObject?.();
       const requestTypeCode = cleanValue(requestContext?.requestTypeCode).toUpperCase();
       const objectPagePoItems = [...new Set([
+        readProfileValue("poNumber"),
         readControlValue("__component1---ObjectPage--purchaseOrderNumberSmartField", [
           "purchaseOrderNumber",
         ]),
@@ -3643,11 +3813,13 @@ export async function extractTicketFieldsFromBusinessFrame(target, task) {
           ? "provide-feedback-object-page"
           : "request-object-page",
         fields: {
-          caseNumber: readControlValue("__component1---ObjectPage--btpTicketNumberSmartField", [
+          caseNumber: readProfileValue("caseNumber")
+            || readControlValue("__component1---ObjectPage--btpTicketNumberSmartField", [
             "BTPTicketNumber",
           ]) || firstTextByIdSuffix(document, "--btpTicketNumberSmartField-text"),
           taskType: objectPageTaskType,
-          request: readDomTextById("__component1---ObjectPage--titleExpandedHeading-inner")
+          request: readProfileValue("request")
+            || readDomTextById("__component1---ObjectPage--titleExpandedHeading-inner")
             || readDomTextById("__component1---ObjectPage--titleSnappedHeading-inner")
             || firstTextByIdSuffix(document, "--titleExpandedHeading-inner")
             || firstTextByIdSuffix(document, "--titleSnappedHeading-inner")
@@ -3656,10 +3828,12 @@ export async function extractTicketFieldsFromBusinessFrame(target, task) {
             || cleanValue(requestContext?.RequestReasonLabel),
           poNumber: objectPagePoItems[0]?.poNumber || "",
           poItems: objectPagePoItems,
-          workingNumber: readControlValue("__component1---ObjectPage--workingNumberSmartField", [
+          workingNumber: readProfileValue("workingNumber")
+            || readControlValue("__component1---ObjectPage--workingNumberSmartField", [
             "workingNumber",
           ]) || firstTextByIdSuffix(document, "--workingNumberSmartField-text"),
-          factoryCode: readControlValue("__component1---ObjectPage--factoryCodeSmartField", [
+          factoryCode: readProfileValue("factory")
+            || readControlValue("__component1---ObjectPage--factoryCodeSmartField", [
             "factoryCode",
           ]) || firstTextByIdSuffix(document, "--factoryCodeSmartField-text"),
         },
@@ -3779,7 +3953,7 @@ export async function extractTicketFieldsFromBusinessFrame(target, task) {
         factoryCode,
       },
     };
-  }).catch(() => ({ kind: "unknown", fields: {} }));
+  }, detailProfile).catch(() => ({ kind: "unknown", fields: {} }));
 
   let fields = extracted?.fields || {};
   const resolvedTaskType = fields.taskType || task?.taskType || "";
@@ -3851,61 +4025,27 @@ function mergeTicketFields(baseFields, preferredFields) {
   return merged;
 }
 
-function appendUniqueText(textParts, text) {
-  const normalized = normalizeText(text);
-  if (normalized && !textParts.includes(normalized)) {
-    textParts.push(normalized);
-  }
-}
-
 async function restoreTaskCenter(page, openInApp, taskCenterUrl, timeoutMs) {
   if (openInApp?.openedIn === "popup") {
     if (openInApp.appPage && openInApp.appPage !== page) {
       await openInApp.appPage.close().catch(() => {});
     }
     await page.bringToFront().catch(() => {});
-    await ensureTaskCenterListSurface(page, taskCenterUrl, timeoutMs);
+    await waitForTaskCenterReady(page, timeoutMs).catch(() => {});
     return;
   }
 
-  if (await isTaskCenterSurfaceReady(page).catch(() => false)) {
-    await waitForTaskCenterReady(page, timeoutMs);
-    return;
+  if (page.url().includes("taskcenter-display")) {
+    if (!isTaskCenterDetailUrl(page.url())) {
+      await waitForTaskCenterReady(page, timeoutMs).catch(() => {});
+      return;
+    }
   }
 
-  await ensureTaskCenterListSurface(page, taskCenterUrl, timeoutMs);
-}
-
-async function ensureTaskCenterListSurface(page, taskCenterUrl, timeoutMs) {
-  if (await isTaskCenterSurfaceReady(page).catch(() => false)) {
-    await waitForTaskCenterReady(page, timeoutMs);
-    return "already-ready";
-  }
-
-  // Open in App can replace the embedded business surface while leaving the
-  // top-level URL on taskcenter-display. A URL check alone therefore produces
-  // a false positive. Force the captured list route to load again and verify
-  // the real Task Center DOM before the next Case is located by scrolling.
-  const targetUrl = normalizeText(taskCenterUrl) || buildTaskCenterUrl(page.url());
-  let navigated = false;
-  if (targetUrl) {
-    navigated = await page.goto(targetUrl, {
-      waitUntil: "domcontentloaded",
-      timeout: normalizeBrowserPageTimeoutMs(timeoutMs),
-    }).then(() => true).catch(() => false);
-  }
-  if (!navigated) {
-    await page.reload({
-      waitUntil: "domcontentloaded",
-      timeout: normalizeBrowserPageTimeoutMs(timeoutMs),
-    });
-  }
-
+  await page.goBack({ waitUntil: "domcontentloaded", timeout: normalizeBrowserPageTimeoutMs(timeoutMs) }).catch(async () => {
+    await page.goto(taskCenterUrl, { waitUntil: "domcontentloaded", timeout: normalizeBrowserPageTimeoutMs(timeoutMs) }).catch(() => {});
+  });
   await waitForTaskCenterReady(page, timeoutMs);
-  if (!await isTaskCenterSurfaceReady(page).catch(() => false)) {
-    throw new Error("SAP Task Center 列表页面未真实恢复，已停止继续定位后续 Case。");
-  }
-  return "forced-route";
 }
 
 async function navigateToTaskCenterRoute(page, targetUrl, timeoutMs) {
@@ -3942,7 +4082,10 @@ async function recoverTaskCenter(page, taskCenterUrl, timeoutMs) {
     }
   }
 
-  await ensureTaskCenterListSurface(page, taskCenterUrl, timeoutMs).catch(() => {});
+  if (!page.url().includes("taskcenter-display") || isTaskCenterDetailUrl(page.url())) {
+    await page.goto(taskCenterUrl, { waitUntil: "domcontentloaded", timeout: normalizeBrowserPageTimeoutMs(timeoutMs) }).catch(() => {});
+  }
+  await waitForTaskCenterReady(page, timeoutMs).catch(() => {});
 }
 
 async function scrollTaskCenterRows(page) {
@@ -3998,44 +4141,6 @@ async function readAllBodyText(page) {
     }
   }
   return textParts.join("\n");
-}
-
-async function clickFirstVisibleTextInTarget(target, label) {
-  const candidates = [
-    target.getByText(label, { exact: true }).first(),
-    target.locator(`[aria-label="${cssEscape(label)}"]`).first(),
-    target.locator(`[title="${cssEscape(label)}"]`).first(),
-  ];
-
-  for (const candidate of candidates) {
-    if (!await candidate.isVisible().catch(() => false)) {
-      continue;
-    }
-    await candidate.scrollIntoViewIfNeeded().catch(() => {});
-    await candidate.click({ timeout: 5000 }).catch(() => {});
-    return true;
-  }
-  return false;
-}
-
-async function clickFirstVisibleText(page, label) {
-  for (const target of listTargets(page)) {
-    const candidates = [
-      target.getByText(label, { exact: true }).first(),
-      target.locator(`[aria-label="${cssEscape(label)}"]`).first(),
-      target.locator(`[title="${cssEscape(label)}"]`).first(),
-    ];
-
-    for (const candidate of candidates) {
-      if (!await candidate.isVisible().catch(() => false)) {
-        continue;
-      }
-      await candidate.scrollIntoViewIfNeeded().catch(() => {});
-      await candidate.click({ timeout: 5000 }).catch(() => {});
-      return true;
-    }
-  }
-  return false;
 }
 
 async function isPotentialOpenInAppSurface(page) {
@@ -4209,7 +4314,18 @@ async function firstVisibleTarget(page, selectors) {
   for (const target of listTargets(page)) {
     for (const selector of selectors) {
       const locator = target.locator(selector).first();
-      if (await locator.isVisible().catch(() => false)) {
+      let visible = false;
+      try {
+        visible = await locator.isVisible();
+      } catch (error) {
+        // A cancelled run closes its browser while visibility polling is active.
+        // Propagate that interruption immediately instead of converting it into
+        // `false`, which otherwise keeps every worker waiting until its page timeout.
+        if (isTicketOwnerBrowserInterruption(error, page)) {
+          throw error;
+        }
+      }
+      if (visible) {
         return {
           target,
           selector,
@@ -4242,9 +4358,6 @@ function normalizeBrowserPageTimeoutMs(value, minimumMs = 12000) {
 }
 
 export function isTicketOwnerBrowserInterruption(error, page) {
-  if (isBrowserTargetClosedError(error)) {
-    return true;
-  }
   try {
     if (page?.isClosed?.()) {
       return true;
@@ -4254,10 +4367,16 @@ export function isTicketOwnerBrowserInterruption(error, page) {
   }
   try {
     const browser = page?.context?.()?.browser?.();
-    return Boolean(browser && !browser.isConnected?.());
+    if (browser && !browser.isConnected?.()) {
+      return true;
+    }
   } catch {
     return true;
   }
+  // A child Open in App tab may close or be replaced while the worker's Task
+  // Center page and browser are still alive. Record that ticket as failed and
+  // continue the remaining queue instead of aborting all six workers.
+  return false;
 }
 
 async function waitFor(predicate, timeoutMs, intervalMs) {

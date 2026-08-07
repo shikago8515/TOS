@@ -1,26 +1,27 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.106",
-  "tag": "v1.0.0-beta.3.106",
-  "gitSha": "cf832bc7a7f82f060552381907e17fb6353a6b29",
-  "releaseDate": "2026-08-04",
+  "version": "1.0.0-beta.3.116",
+  "tag": "v1.0.0-beta.3.116",
+  "gitSha": "4aca3157b499ae9f11d6a2f580d94deee32e1b4a",
+  "releaseDate": "2026-08-06",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.106",
-    "date": "2026-08-04",
-    "noticeId": "2026-08-04-v1.0.0-beta.3.106",
+    "version": "1.0.0-beta.3.116",
+    "date": "2026-08-06",
+    "noticeId": "2026-08-06-v1.0.0-beta.3.116",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "preserve OData request origin"
+      "兼容旧镜像补齐 Early Hold 多 PO 字段",
+      "补齐 Early Hold 同 Case 多 PO 字段"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.106",
-    "version": "1.0.0-beta.3.106",
-    "releaseDate": "2026-08-04",
+    "noticeId": "v1.0.0-beta.3.116",
+    "version": "1.0.0-beta.3.116",
+    "releaseDate": "2026-08-06",
     "showPopup": false,
     "level": "maintenance",
     "title": "本次更新内容",
@@ -29,7 +30,8 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "preserve OData request origin"
+          "兼容旧镜像补齐 Early Hold 多 PO 字段",
+          "补齐 Early Hold 同 Case 多 PO 字段"
         ]
       }
     ]

@@ -180,14 +180,17 @@ export function patchTaskCenterSource(input) {
 
   const detailFallbackPattern =
     /    const shouldCollectAllDetailTasks = options\.detailFirst === true\r?\n      \|\| \(options\.detailFirst !== false && !hasODataRows\);/;
+  const explicitDetailOnlyPattern =
+    /    const shouldCollectAllDetailTasks = options\.detailFirst === true;/;
   const directDetailFallbackBlock = [
     "    const shouldCollectAllDetailTasks = !n8nDirectTaskCollection?.tasks?.length && (",
     "      options.detailFirst === true",
-    "      || (options.detailFirst !== false && !hasODataRows)",
     "    );",
   ].join(lineEnding);
   if (detailFallbackPattern.test(source)) {
     source = source.replace(detailFallbackPattern, directDetailFallbackBlock);
+  } else if (explicitDetailOnlyPattern.test(source)) {
+    source = source.replace(explicitDetailOnlyPattern, directDetailFallbackBlock);
   } else if (!source.includes("const shouldCollectAllDetailTasks = !n8nDirectTaskCollection?.tasks?.length && (")) {
     throw new Error("n8n Task Center patch: detail fallback guard was not found.");
   }
@@ -239,23 +242,39 @@ export function patchTaskCenterSource(input) {
 
   const failedTicketsMarker =
     "      const odataFailedTickets = odataLookup?.failedTickets || [];";
+  const recoveredDetailFailedTicketsPattern =
+    /      const recoveredDetailTaskIdentities = new Set\(detailRows\.map\(ticketCaseIdentity\)\);\r?\n      const odataFailedTickets = \(odataLookup\?\.failedTickets \|\| \[\]\)\.filter\(\r?\n        \(failedTicket\) => !recoveredDetailTaskIdentities\.has\(ticketCaseIdentity\(failedTicket\)\)\r?\n      \);/;
   const directFailedTicketsBlock = [
     "      const odataFailedTickets = n8nFilterRecoveredFailedTickets(",
     "        odataLookup?.failedTickets || [],",
-    "        n8nDirectRows",
+    "        [...detailRows, ...n8nDirectRows]",
     "      );",
   ].join(lineEnding);
   if (source.includes(failedTicketsMarker)) {
     source = source.replace(failedTicketsMarker, directFailedTicketsBlock);
+  } else if (recoveredDetailFailedTicketsPattern.test(source)) {
+    source = source.replace(recoveredDetailFailedTicketsPattern, directFailedTicketsBlock);
   } else if (!source.includes("const odataFailedTickets = n8nFilterRecoveredFailedTickets(")) {
     throw new Error("n8n Task Center patch: recovered failure filter point was not found.");
   }
 
   const combinedFailedTicketsMarker =
     "      const combinedFailedTickets = [...odataFailedTickets, ...detailFailedTickets];";
+  const mergedCombinedFailedTicketsPattern =
+    /      const successfulTicketIdentities = new Set\(combinedRows\.map\(ticketCaseIdentity\)\);\r?\n      const combinedFailedTickets = mergeTicketOwnerFailures\(\r?\n        odataFailedTickets,\r?\n        detailFailedTickets\r?\n      \)\.filter\(\(failedTicket\) => !successfulTicketIdentities\.has\(ticketCaseIdentity\(failedTicket\)\)\);/;
   const incompleteCombinedFailedTicketsBlock = [
     "      const combinedFailedTickets = n8nAppendProvideFeedbackFieldFailures(",
     "        [...odataFailedTickets, ...detailFailedTickets],",
+    "        combinedRows",
+    "      );",
+  ].join(lineEnding);
+  const mergedIncompleteCombinedFailedTicketsBlock = [
+    "      const successfulTicketIdentities = new Set(combinedRows.map(ticketCaseIdentity));",
+    "      const combinedFailedTickets = n8nAppendProvideFeedbackFieldFailures(",
+    "        mergeTicketOwnerFailures(",
+    "          odataFailedTickets,",
+    "          detailFailedTickets",
+    "        ).filter((failedTicket) => !successfulTicketIdentities.has(ticketCaseIdentity(failedTicket))),",
     "        combinedRows",
     "      );",
   ].join(lineEnding);
@@ -263,6 +282,11 @@ export function patchTaskCenterSource(input) {
     source = source.replace(
       combinedFailedTicketsMarker,
       incompleteCombinedFailedTicketsBlock
+    );
+  } else if (mergedCombinedFailedTicketsPattern.test(source)) {
+    source = source.replace(
+      mergedCombinedFailedTicketsPattern,
+      mergedIncompleteCombinedFailedTicketsBlock
     );
   } else if (!source.includes("const combinedFailedTickets = n8nAppendProvideFeedbackFieldFailures(")) {
     throw new Error("n8n Task Center patch: incomplete A failure merge point was not found.");
@@ -1403,6 +1427,34 @@ export function patchN8nODataSource(input) {
   let source = String(input || "").replace(/\r\n?/g, "\n");
   const lineEnding = "\n";
 
+  const earlyHoldLookupMergeMarker = [
+    "    resolvedRequestPoItems = normalizeTicketPoItems(requestLookup.poItems).length > 0;",
+    "    poItems = normalizeTicketPoItems(poItems, requestLookup.poItems, requestLookup);",
+  ].join(lineEnding);
+  const earlyHoldSiblingFieldFillBlock = [
+    earlyHoldLookupMergeMarker,
+    "    if (includeEarlyHoldFields) {",
+    "      const sharedFields = requestLookup.earlyHoldFields || requestLookup;",
+    "      poItems = poItems.map((item) => ({",
+    "        ...item,",
+    '        originalMot: item.originalMot || sharedFields.originalMot || "",',
+    '        podd: item.podd || sharedFields.podd || "",',
+    '        requestReason: item.requestReason || sharedFields.requestReason || "",',
+    '        requestedPodd: item.requestedPodd || sharedFields.requestedPodd || "",',
+    '        customerComments: item.customerComments || sharedFields.customerComments || "",',
+    "      }));",
+    "    }",
+  ].join(lineEnding);
+  if (!source.includes(earlyHoldSiblingFieldFillBlock)) {
+    if (!source.includes(earlyHoldLookupMergeMarker)) {
+      throw new Error("n8n OData patch: Early/Hold sibling field merge point was not found.");
+    }
+    source = source.replace(
+      earlyHoldLookupMergeMarker,
+      earlyHoldSiblingFieldFillBlock
+    );
+  }
+
   const desktopConcurrencyBlock = [
     "const DEFAULT_REQUEST_LOOKUP_CONCURRENCY = 6;",
     "const MAX_REQUEST_LOOKUP_CONCURRENCY = 6;",
@@ -1425,6 +1477,13 @@ export function patchN8nODataSource(input) {
     "if (!isReviewMainTask && base.caseNumber && (!resolvedRequestPoItems || poItems.length <= 1)) {";
   const directReviewMainTicketLookupCondition =
     "if (!isReviewMainTask && base.caseNumber && poItems.length === 0) {";
+  const resolvedRequestPoItemsLookupCondition = [
+    "if (",
+    "    !isReviewMainTask",
+    "    && base.caseNumber",
+    "    && !resolvedRequestPoItems",
+    "  ) {",
+  ].join(lineEnding);
   const directSourceFieldLookupCondition = [
     "const n8nNeedsDirectSourceFields = [",
     '  "proceed with request",',
@@ -1461,10 +1520,14 @@ export function patchN8nODataSource(input) {
       directReviewMainTicketLookupCondition,
       directSourceFieldLookupCondition
     );
+  } else if (source.includes(resolvedRequestPoItemsLookupCondition)) {
+    // The current shared module already limits the Case fallback to requests
+    // whose authoritative request payload did not resolve any PO items.
   } else if (
     !source.includes("const n8nNeedsDirectSourceFields = [")
     && !source.includes(directTicketLookupCondition)
     && !source.includes(directReviewMainTicketLookupCondition)
+    && !source.includes(resolvedRequestPoItemsLookupCondition)
   ) {
     if (!source.includes(legacyTicketLookupCondition)) {
       throw new Error("n8n OData patch: ticket lookup condition was not found.");
@@ -1475,27 +1538,26 @@ export function patchN8nODataSource(input) {
     );
   }
 
-  const legacyRequestOnlyDetailPagePattern =
-    /export function requiresTicketOwnerDetailPage\(\) \{[\s\S]*?N8N server request-only mode[\s\S]*?return false;\n\}/;
-  const sharedReadOnlyDetailPageHelper = [
-    "export function requiresTicketOwnerDetailPage(taskOrType) {",
-    "  // Keep the same read-only UI5 routing as the desktop helper. B needs",
-    "  // the authoritative PO/Working Number table, while Early/Hold Shipment",
-    "  // needs the five business-object fields that are absent from list OData.",
-    "  return isReviewMainTicketResolutionTask(taskOrType)",
-    "    || isEarlyHoldShipmentProvideFeedbackTask(taskOrType);",
+  const sharedDetailPagePattern =
+    /export function requiresTicketOwnerDetailPage\([^)]*\) \{[\s\S]*?\n\}(?=\n\nexport function isReviewMainTicketResolutionTask)/;
+  const n8nRequestOnlyDetailPageHelper = [
+    "export function requiresTicketOwnerDetailPage() {",
+    "  // N8N server request-only mode: every supported Ticket type uses the",
+    "  // authenticated Task Center and OData requests. Never open, claim, or",
+    "  // scrape an individual child page in the scheduled server workflow.",
+    "  return false;",
     "}",
   ].join(lineEnding);
-  if (legacyRequestOnlyDetailPagePattern.test(source)) {
+  if (!source.includes("N8N server request-only mode") && sharedDetailPagePattern.test(source)) {
     source = source.replace(
-      legacyRequestOnlyDetailPagePattern,
-      sharedReadOnlyDetailPageHelper
+      sharedDetailPagePattern,
+      n8nRequestOnlyDetailPageHelper
     );
   }
   if (
-    !/export function requiresTicketOwnerDetailPage\(taskOrType\) \{[\s\S]*?isReviewMainTicketResolutionTask\(taskOrType\)[\s\S]*?isEarlyHoldShipmentProvideFeedbackTask\(taskOrType\);[\s\S]*?\n\}/.test(source)
+    !/export function requiresTicketOwnerDetailPage\(\) \{[\s\S]*?N8N server request-only mode[\s\S]*?return false;[\s\S]*?\n\}/.test(source)
   ) {
-    throw new Error("n8n OData patch: shared read-only detail routing helper was not found.");
+    throw new Error("n8n OData patch: request-only detail routing helper was not found.");
   }
 
   const supportedTasksMarker =
@@ -1885,6 +1947,41 @@ export function patchN8nODataSource(input) {
     "  await new Promise((resolve) => setTimeout(resolve, delayMs));",
     "}",
     "",
+    "async function n8nODataRequestViaContext(page, path, query = {}, requestOrigin = \"\") {",
+    "  const context = page?.context?.();",
+    "  const request = context?.request;",
+    "  if (!request || typeof request.get !== \"function\") {",
+    "    return null;",
+    "  }",
+    "  const origin = requestOrigin || n8nResolveODataRequestOrigin(page);",
+    "  if (!origin) {",
+    "    return null;",
+    "  }",
+    "  const url = new URL(path, origin);",
+    "  for (const [key, value] of Object.entries(query)) {",
+    "    if (value != null && String(value) !== \"\") {",
+    "      url.searchParams.set(key, String(value));",
+    "    }",
+    "  }",
+    "  const response = await request.get(url.toString(), {",
+    "    failOnStatusCode: false,",
+    "    timeout: 120000,",
+    "    headers: { accept: \"application/json\" },",
+    "  });",
+    "  const text = await response.text();",
+    "  let json = null;",
+    "  try {",
+    "    json = JSON.parse(text);",
+    "  } catch {}",
+    "  return {",
+    "    ok: response.ok(),",
+    "    status: response.status(),",
+    "    json,",
+    "    textSnippet: text.slice(0, 2000),",
+    "    error: \"\",",
+    "  };",
+    "}",
+    "",
     "async function n8nEnsureODataServiceSession(page, path, query = {}) {",
     "  const context = page?.context?.();",
     "  if (!context || typeof context.newPage !== \"function\") {",
@@ -1978,7 +2075,20 @@ export function patchN8nODataSource(input) {
     "async function n8nRunODataWithRetry(page, path, query, requestOnce) {",
     "  let response = null;",
     "  for (let attemptIndex = 0; attemptIndex < 4; attemptIndex += 1) {",
-    "    response = await requestOnce();",
+    "    try {",
+    "      response = await requestOnce();",
+    "    } catch (error) {",
+    "      // Playwright can reject page.evaluate before fetch returns when the",
+    "      // retained SAP App Shell is still settling. Convert that exception",
+    "      // into a transient response so the same authenticated request is",
+    "      // retried instead of silently falling back to PO-only data.",
+    "      response = {",
+    "        ok: false,",
+    "        status: 0,",
+    "        error: error?.message || String(error),",
+    "        textSnippet: \"\",",
+    "      };",
+    "    }",
     "    if (n8nIsODataAuthHtml(response)) {",
     "      try {",
     "        await n8nEnsureODataServiceSession(page, path, query);",
@@ -2010,10 +2120,19 @@ export function patchN8nODataSource(input) {
     "    page,",
     "    path,",
     "    query,",
-    "    () => {",
+    "    async () => {",
     "      const requestPage = n8nResolveODataRequestPage(page);",
     "      const requestOrigin = n8nResolveODataRequestOrigin(page)",
     "        || n8nResolveODataRequestOrigin(requestPage);",
+    "      const contextResponse = await n8nODataRequestViaContext(",
+    "        page,",
+    "        path,",
+    "        query,",
+    "        requestOrigin",
+    "      );",
+    "      if (contextResponse) {",
+    "        return contextResponse;",
+    "      }",
     "      return n8nODataGetOnce(requestPage, basePath, entitySet, params, requestOrigin);",
     "    }",
     "  );",
@@ -2024,6 +2143,20 @@ export function patchN8nODataSource(input) {
     source.slice(0, retryBlockAt) +
     retryHelpers +
     source.slice(odataGetOnceAt);
+
+  const sharedImportantAttemptPattern =
+    'if (/workflow|request|url|link|custom|step|context|application|task/i.test(key)) {';
+  const sharedEarlyHoldImportantAttemptPattern =
+    'if (/workflow|request|url|link|custom|step|context|application|task|comment|transport|mot|podd/i.test(key)) {';
+  const n8nImportantAttemptPattern =
+    'if (/workflow|request|url|link|custom|step|context|application|task|item|mode|transport|podd|delivery|reason|comment|outcome/i.test(key)) {';
+  if (source.includes(sharedImportantAttemptPattern)) {
+    source = source.replace(sharedImportantAttemptPattern, n8nImportantAttemptPattern);
+  } else if (source.includes(sharedEarlyHoldImportantAttemptPattern)) {
+    source = source.replace(sharedEarlyHoldImportantAttemptPattern, n8nImportantAttemptPattern);
+  } else if (!source.includes(n8nImportantAttemptPattern)) {
+    throw new Error("n8n OData patch: important response value matcher was not found.");
+  }
 
   const odataGetPathOnceAt = source.indexOf(patchedODataGetPathMarker);
   const existingPathWrapperAt = source.indexOf(originalODataGetPathMarker);
@@ -2039,10 +2172,19 @@ export function patchN8nODataSource(input) {
     "    page,",
     "    path,",
     "    query,",
-    "    () => {",
+    "    async () => {",
     "      const requestPage = n8nResolveODataRequestPage(page);",
     "      const requestOrigin = n8nResolveODataRequestOrigin(page)",
     "        || n8nResolveODataRequestOrigin(requestPage);",
+    "      const contextResponse = await n8nODataRequestViaContext(",
+    "        page,",
+    "        path,",
+    "        query,",
+    "        requestOrigin",
+    "      );",
+    "      if (contextResponse) {",
+    "        return contextResponse;",
+    "      }",
     "      return n8nODataGetPathOnce(requestPage, path, params, requestOrigin);",
     "    }",
     "  );",

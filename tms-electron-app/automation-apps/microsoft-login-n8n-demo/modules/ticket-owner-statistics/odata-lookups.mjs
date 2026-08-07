@@ -1,11 +1,25 @@
 import {
   isEarlyHoldShipmentRequest,
+  normalizeComparable,
   normalizeTicketPoItems,
   normalizeText,
   resolveTicketOwnerRow,
   resolveTicketOwnerRows,
 } from "./ticket-fields.mjs";
 import { isBrowserTargetClosedError } from "../../shared/browser-session-recovery.mjs";
+import {
+  createTicketOwnerLookupDeadlinePage,
+  DEFAULT_TICKET_OWNER_LOOKUP_TIMEOUT_MS,
+  isTicketOwnerLookupTimeout,
+} from "./lookup-deadline.mjs";
+import {
+  isReviewSubTicketResolutionTask,
+  lookupReviewSubTicketRequest,
+  REVIEW_SUB_ITEM_ENTITY_SET,
+  REVIEW_SUB_ITEM_SELECT,
+} from "./review-sub-request-profile.mjs";
+
+export { isReviewSubTicketResolutionTask } from "./review-sub-request-profile.mjs";
 
 const MAIN_SERVICE_BASE = "/zscmnggtstkfs.comadidasproductsupplyzscmnggtstkfs/v2/main-service/";
 const DECISIONS_SERVICE_BASE = "/zscpoadecfs.comadidasproductsupplyzscpoadecfs/v2/make-decisions/";
@@ -25,6 +39,7 @@ const DEFAULT_REQUEST_LOOKUP_CONCURRENCY = 6;
 const MAX_REQUEST_LOOKUP_CONCURRENCY = 6;
 const DEFAULT_ODATA_PAGE_SIZE = 200;
 const MAX_ODATA_COLLECTION_PAGES = 50;
+const DEFAULT_ODATA_REQUEST_TIMEOUT_MS = 60000;
 export const SUPPORTED_TICKET_OWNER_TASK_TYPES = Object.freeze([
   "Provide Feedback",
   "Review Main Ticket Resolution",
@@ -38,6 +53,117 @@ export const SELECTED_TICKET_OWNER_TASK_TYPES = Object.freeze([
   ...SUPPORTED_TICKET_OWNER_TASK_TYPES,
 ]);
 
+export function extractEarlyHoldShipmentFieldsFromRequestPayload(...sources) {
+  const nodes = [];
+  const seen = new Set();
+  const visit = (value, depth = 0) => {
+    if (value == null || depth > 6) return;
+    if (typeof value !== "object") return;
+    if (seen.has(value)) return;
+    seen.add(value);
+    nodes.push(value);
+    if (Array.isArray(value)) {
+      value.forEach((item) => visit(item, depth + 1));
+      return;
+    }
+    Object.values(value).forEach((item) => visit(item, depth + 1));
+  };
+  sources.forEach((source) => visit(source));
+
+  const normalizeKey = (value) => String(value || "")
+    .replace(/[^a-z0-9]/gi, "")
+    .toLocaleLowerCase("en-US");
+  const primitiveText = (value) => {
+    if (value == null || typeof value === "object") return "";
+    const text = normalizeText(value);
+    return /^(?:null|undefined)$/i.test(text) ? "" : text;
+  };
+  const firstByKeys = (keys) => {
+    for (const wantedKey of keys.map(normalizeKey)) {
+      for (const node of nodes) {
+        if (Array.isArray(node)) continue;
+        for (const [key, value] of Object.entries(node)) {
+          if (normalizeKey(key) !== wantedKey) continue;
+          const text = primitiveText(value);
+          if (text) return text;
+        }
+      }
+    }
+    return "";
+  };
+  const firstNamedValue = (labelPattern) => {
+    for (const node of nodes) {
+      if (!node || Array.isArray(node)) continue;
+      const label = normalizeText(
+        node.name || node.Name || node.label || node.Label || node.title || node.Title
+      );
+      if (!labelPattern.test(label)) continue;
+      const value = primitiveText(
+        node.value ?? node.Value ?? node.fieldValue ?? node.FieldValue ?? node.text ?? node.Text
+      );
+      if (value) return value;
+    }
+    return "";
+  };
+  const comments = [];
+  const addCommentValues = (value, depth = 0) => {
+    if (value == null || depth > 4) return;
+    if (typeof value !== "object") {
+      const text = normalizeText(value);
+      if (text && !comments.includes(text)) comments.push(text);
+      return;
+    }
+    if (Array.isArray(value)) {
+      value.forEach((item) => addCommentValues(item, depth + 1));
+      return;
+    }
+    const preferred = value.commentText ?? value.CommentText
+      ?? value.comment ?? value.Comment ?? value.text ?? value.Text
+      ?? value.value ?? value.Value;
+    if (preferred != null && typeof preferred !== "object") {
+      addCommentValues(preferred, depth + 1);
+    }
+  };
+  const commentKeys = new Set([
+    "comment",
+    "commenttext",
+    "customercomments",
+    "customercomment",
+    "feedbackcomment",
+    "feedbackcomments",
+    "comments",
+    "commentlist",
+    "listcomments",
+  ]);
+  for (const node of nodes) {
+    if (!node || Array.isArray(node)) continue;
+    for (const [key, value] of Object.entries(node)) {
+      if (commentKeys.has(normalizeKey(key))) addCommentValues(value);
+    }
+  }
+
+  return {
+    originalMot: firstByKeys([
+      "originalMot",
+      "Original MOT",
+      "modeOfTransportExternal_name",
+      "modeOfTransportExternalName",
+      "modeOfTransportLabel",
+      "modeOfTransport",
+    ]),
+    podd: firstByKeys(["podd", "PODD", "purchaseOrderDeliveryDate"]),
+    requestReason: firstByKeys(["requestReason", "Request Reason", "RequestReasonLabel"]),
+    requestedPodd: firstByKeys([
+      "requestedPodd",
+      "requestedPODD",
+      "Requested PODD",
+      "requestedPurchaseOrderDeliveryDate",
+    ]) || firstNamedValue(/^Requested\s+PODD$/i),
+    customerComments: comments.join(" | ")
+      || firstNamedValue(/^Customer\s+Comments?$/i),
+  };
+}
+
 export async function buildTicketOwnerRowsFromTaskCenterTasks(page, tasks, options = {}) {
   const maxTicketCount = normalizeTicketLimit(options.maxTicketCount);
   const maxTaskLookupCount = normalizePositiveInteger(
@@ -47,6 +173,10 @@ export async function buildTicketOwnerRowsFromTaskCenterTasks(page, tasks, optio
   const requestLookupConcurrency = Math.min(
     MAX_REQUEST_LOOKUP_CONCURRENCY,
     normalizePositiveInteger(options.requestLookupConcurrency || options.lookupConcurrency, DEFAULT_REQUEST_LOOKUP_CONCURRENCY)
+  );
+  const requestLookupTaskTimeoutMs = normalizePositiveInteger(
+    options.requestLookupTaskTimeoutMs,
+    DEFAULT_TICKET_OWNER_LOOKUP_TIMEOUT_MS
   );
   const lookupCache = new Map();
   const rows = [];
@@ -101,7 +231,11 @@ export async function buildTicketOwnerRowsFromTaskCenterTasks(page, tasks, optio
         const directRequestAreaSource = directRequestAreaRow?.branchId === "H"
           ? "task-center-request:provide-information"
           : "task-center-request:handle-request";
-        const canQueryOData = Boolean(page && typeof page.evaluate === "function");
+        const deadlinePage = createTicketOwnerLookupDeadlinePage(page, {
+          timeoutMs: requestLookupTaskTimeoutMs,
+          taskLabel: base.caseNumber || base.subject || `第 ${sequence} 个工单`,
+        });
+        const canQueryOData = Boolean(deadlinePage && typeof deadlinePage.evaluate === "function");
         const lookup = directRequestAreaRow && !canQueryOData
           ? {
               poNumber: directRequestAreaRow["PO Number"],
@@ -113,7 +247,7 @@ export async function buildTicketOwnerRowsFromTaskCenterTasks(page, tasks, optio
               source: directRequestAreaSource,
               attempts: [],
             }
-          : await resolveTicketLookup(page, base, task, lookupCache, options);
+          : await resolveTicketLookup(deadlinePage, base, task, lookupCache, options);
         const lookupDiagnostic = {
           caseNumber: base.caseNumber,
           taskType: base.taskType,
@@ -159,6 +293,11 @@ export async function buildTicketOwnerRowsFromTaskCenterTasks(page, tasks, optio
           poNumber: poItems[0]?.poNumber || lookup.poNumber || directRequestAreaRow?.["PO Number"] || base.poNumber,
           workingNumber: lookup.workingNumber || directRequestAreaRow?.["Working Number"] || base.workingNumber,
           factoryCode: lookup.factoryCode || directRequestAreaRow?.Factory || base.factoryCode,
+          originalMot: lookup.originalMot || base.originalMot,
+          podd: lookup.podd || base.podd,
+          requestReason: lookup.requestReason || base.requestReason,
+          requestedPodd: lookup.requestedPodd || base.requestedPodd,
+          customerComments: lookup.customerComments || base.customerComments,
         });
         let exportedTaskRowCount = 0;
 
@@ -213,6 +352,9 @@ export async function buildTicketOwnerRowsFromTaskCenterTasks(page, tasks, optio
           taskType: base.taskType,
           request: base.request,
           poNumber: base.poNumber,
+          failureCode: isTicketOwnerLookupTimeout(error)
+            ? "REQUEST_LOOKUP_TASK_TIMEOUT"
+            : "REQUEST_LOOKUP_FAILED",
           missingFields: [],
           message: error?.message || "request-first OData lookup failed",
         });
@@ -460,7 +602,18 @@ async function resolveTicketLookup(page, base, task, cache, options = {}) {
   let requestId = base.requestId;
   let userTaskId = base.userTaskId;
   let resolvedRequestPoItems = false;
+  let originalMot = base.originalMot;
+  let podd = base.podd;
+  let requestReason = base.requestReason;
+  let requestedPodd = base.requestedPodd;
+  let customerComments = base.customerComments;
   const isReviewMainTask = isReviewMainTicketResolutionTask(task || base.taskType);
+  const isReviewSubTask = isReviewSubTicketResolutionTask(task || base.taskType);
+  const includeEarlyHoldFields = isEarlyHoldShipmentProvideFeedbackTask({
+    ...(task || {}),
+    taskType: base.taskType,
+    request: base.request,
+  });
 
   if (!page || typeof page.evaluate !== "function") {
     const selected = pickLookupItemByPo(poItems, poNumber) || poItems[0] || null;
@@ -473,6 +626,11 @@ async function resolveTicketLookup(page, base, task, cache, options = {}) {
       userTaskId,
       source,
       attempts,
+      originalMot,
+      podd,
+      requestReason,
+      requestedPodd,
+      customerComments,
     };
     cache.set(cacheKey, result);
     return result;
@@ -495,6 +653,11 @@ async function resolveTicketLookup(page, base, task, cache, options = {}) {
       userTaskId,
       source,
       attempts,
+      originalMot,
+      podd,
+      requestReason,
+      requestedPodd,
+      customerComments,
     };
     cache.set(cacheKey, result);
     return result;
@@ -503,18 +666,43 @@ async function resolveTicketLookup(page, base, task, cache, options = {}) {
   if (requestId) {
     const requestLookup = isReviewMainTask
       ? await lookupReviewMainRequestItems(page, requestId, poNumber, attempts)
-      : await lookupDecisionRequestItems(page, requestId, userTaskId, poNumber, attempts);
+      : (isReviewSubTask
+        ? await lookupReviewSubRequestItems(page, requestId, base.caseNumber, poNumber, attempts)
+        : await lookupDecisionRequestItems(page, requestId, userTaskId, poNumber, attempts));
     resolvedRequestPoItems = normalizeTicketPoItems(requestLookup.poItems).length > 0;
     poItems = normalizeTicketPoItems(poItems, requestLookup.poItems, requestLookup);
+    if (includeEarlyHoldFields) {
+      const sharedFields = requestLookup.earlyHoldFields || requestLookup;
+      poItems = poItems.map((item) => ({
+        ...item,
+        originalMot: item.originalMot || sharedFields.originalMot || "",
+        podd: item.podd || sharedFields.podd || "",
+        requestReason: item.requestReason || sharedFields.requestReason || "",
+        requestedPodd: item.requestedPodd || sharedFields.requestedPodd || "",
+        customerComments: item.customerComments || sharedFields.customerComments || "",
+      }));
+    }
     const selected = pickLookupItemByPo(poItems, poNumber) || poItems[0] || null;
     poNumber = selected?.poNumber || requestLookup.poNumber || poNumber;
     workingNumber = selected?.workingNumber || requestLookup.workingNumber || workingNumber;
     factoryCode = selected?.factoryCode || requestLookup.factoryCode || factoryCode;
+    originalMot = requestLookup.originalMot || originalMot;
+    podd = requestLookup.podd || podd;
+    requestReason = requestLookup.requestReason || requestReason;
+    requestedPodd = requestLookup.requestedPodd || requestedPodd;
+    customerComments = requestLookup.customerComments || customerComments;
+    requestId = requestLookup.requestId || requestId;
     source = requestLookup.source || source;
   }
 
-  if (!isReviewMainTask && base.caseNumber && (!resolvedRequestPoItems || poItems.length <= 1)) {
-    const ticketLookup = await lookupTicketPoAndWorkingNumber(page, base.caseNumber, attempts);
+  if (
+    !isReviewMainTask
+    && base.caseNumber
+    && !resolvedRequestPoItems
+  ) {
+    const ticketLookup = isReviewSubTask
+      ? await lookupReviewSubRequestItems(page, "", base.caseNumber, poNumber, attempts)
+      : await lookupTicketPoAndWorkingNumber(page, base.caseNumber, attempts);
     poItems = normalizeTicketPoItems(poItems, ticketLookup.poItems, ticketLookup);
     const selected = pickLookupItemByPo(poItems, poNumber) || poItems[0] || null;
     poNumber = selected?.poNumber || ticketLookup.poNumber || poNumber;
@@ -553,6 +741,19 @@ async function resolveTicketLookup(page, base, task, cache, options = {}) {
       });
     }
     source = batchLookup.source || source;
+  } else if (isReviewSubTask) {
+    // C-class exports only the PO data returned by its request collections.
+    // Factory / Working Number / Merch are optional workbook supplements.
+    for (const item of normalizedPoItems) {
+      enrichedPoItems.push({
+        ...item,
+        workingNumber: "",
+        factoryCode: "",
+        factory: "",
+      });
+    }
+    workingNumber = "";
+    factoryCode = "";
   } else {
     for (const item of normalizedPoItems) {
       // Factory is optional and can be filled by the shared Excel enrichment.
@@ -586,6 +787,11 @@ async function resolveTicketLookup(page, base, task, cache, options = {}) {
     userTaskId,
     source,
     attempts,
+    originalMot,
+    podd,
+    requestReason,
+    requestedPodd,
+    customerComments,
   };
   cache.set(cacheKey, result);
   return result;
@@ -706,13 +912,39 @@ async function lookupDecisionRequestItems(page, requestId, userTaskId, preferred
   const item = pickLookupItemByPo(expandedPoItems, preferredPoNumber)
     || expandedPoItems[0]
     || null;
+  const commentItems = normalizeComparable(head?.requestTypeCode) === "ehsh"
+    ? await lookupDecisionRequestComments(page, keyPath, requestId, head?.Comments, attempts)
+    : [];
+  const earlyHoldFields = extractEarlyHoldShipmentFieldsFromRequestPayload(
+    head,
+    items,
+    commentItems
+  );
   return {
     poNumber: item?.poNumber || "",
     workingNumber: item?.workingNumber || "",
     factoryCode: item?.factoryCode || "",
     poItems: expandedPoItems,
     source: item ? (items.length > 0 ? "ProcessRequests_Head/Items" : "ProcessRequests_Head") : "",
+    ...earlyHoldFields,
   };
+}
+
+async function lookupDecisionRequestComments(page, keyPath, requestId, embeddedComments, attempts) {
+  const embedded = extractODataResults(embeddedComments);
+  if (embedded.length > 0) return embedded;
+
+  const response = await odataGetPath(
+    page,
+    `${DECISIONS_SERVICE_BASE}${keyPath}/Comments`
+  );
+  attempts.push(summarizeODataAttempt(
+    "decision-comments",
+    "ProcessRequests_Head/Comments",
+    requestId,
+    response
+  ));
+  return response?.ok ? extractODataResults(response.json) : [];
 }
 
 async function lookupReviewMainRequestItems(page, requestId, preferredPoNumber, attempts) {
@@ -1061,7 +1293,7 @@ async function odataGet(page, basePath, entitySet, params = {}) {
     "$format": "json",
     ...params,
   };
-  return page.evaluate(async ({ path, query }) => {
+  return page.evaluate(async ({ path, query, requestTimeoutMs }) => {
     const url = new URL(path, window.location.origin);
     for (const [key, value] of Object.entries(query)) {
       if (value != null && String(value) !== "") {
@@ -1070,7 +1302,7 @@ async function odataGet(page, basePath, entitySet, params = {}) {
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12000);
+    const timer = setTimeout(() => controller.abort(), requestTimeoutMs);
     const response = await fetch(url.toString(), {
       method: "GET",
       credentials: "include",
@@ -1094,7 +1326,10 @@ async function odataGet(page, basePath, entitySet, params = {}) {
       json,
       textSnippet: text.slice(0, 800),
     };
-  }, { path, query }).catch((error) => {
+  }, { path, query, requestTimeoutMs: DEFAULT_ODATA_REQUEST_TIMEOUT_MS }).catch((error) => {
+    if (isTicketOwnerLookupTimeout(error)) {
+      throw error;
+    }
     if (isTicketOwnerLookupInterruption(error, page)) {
       throw error;
     }
@@ -1114,7 +1349,7 @@ async function odataGetPath(page, path, params = {}) {
     "$format": "json",
     ...params,
   };
-  return page.evaluate(async ({ path, query }) => {
+  return page.evaluate(async ({ path, query, requestTimeoutMs }) => {
     const url = new URL(path, window.location.origin);
     for (const [key, value] of Object.entries(query)) {
       if (value != null && String(value) !== "") {
@@ -1123,7 +1358,7 @@ async function odataGetPath(page, path, params = {}) {
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12000);
+    const timer = setTimeout(() => controller.abort(), requestTimeoutMs);
     const response = await fetch(url.toString(), {
       method: "GET",
       credentials: "include",
@@ -1147,7 +1382,10 @@ async function odataGetPath(page, path, params = {}) {
       json,
       textSnippet: text.slice(0, 1200),
     };
-  }, { path, query }).catch((error) => {
+  }, { path, query, requestTimeoutMs: DEFAULT_ODATA_REQUEST_TIMEOUT_MS }).catch((error) => {
+    if (isTicketOwnerLookupTimeout(error)) {
+      throw error;
+    }
     if (isTicketOwnerLookupInterruption(error, page)) {
       throw error;
     }
@@ -1167,7 +1405,7 @@ function firstODataResult(response) {
   return results[0] || null;
 }
 
-function extractODataResults(json) {
+export function extractODataResults(json) {
   if (!json) {
     return [];
   }
@@ -1177,8 +1415,14 @@ function extractODataResults(json) {
   if (Array.isArray(json.d?.results)) {
     return json.d.results;
   }
+  if (json.d && Object.prototype.hasOwnProperty.call(json.d, "results")) {
+    return [];
+  }
   if (Array.isArray(json.results)) {
     return json.results;
+  }
+  if (Object.prototype.hasOwnProperty.call(json, "results")) {
+    return [];
   }
   if (json.d && typeof json.d === "object") {
     return [json.d];
@@ -1269,6 +1513,16 @@ function taskToBaseFields(task) {
     poItems,
     workingNumber: pickFirstValue(named.workingNumber, named["Working Number"]),
     factoryCode: pickFirstValue(named.factoryCode, named.FactoryCode, named.Factory, named["Factory Code"]),
+    originalMot: pickFirstValue(
+      task.originalMot,
+      named.originalMot,
+      named["Original MOT"],
+      named.modeOfTransportExternal_name
+    ),
+    podd: pickFirstValue(task.podd, named.PODD, named.purchaseOrderDeliveryDate),
+    requestReason: pickFirstValue(task.requestReason, named["Request Reason"], named.RequestReasonLabel),
+    requestedPodd: pickFirstValue(task.requestedPodd, named["Requested PODD"], named.requestedPODD),
+    customerComments: pickFirstValue(task.customerComments, named["Customer Comments"]),
   };
 }
 
@@ -1373,7 +1627,7 @@ function collectWorkflowTaskAttributes(task) {
 function collectImportantAttemptValues(item) {
   const important = {};
   for (const [key, value] of Object.entries(item || {})) {
-    if (/workflow|request|url|link|custom|step|context|application|task/i.test(key)) {
+    if (/workflow|request|url|link|custom|step|context|application|task|comment|transport|mot|podd/i.test(key)) {
       const normalized = typeof value === "object"
         ? normalizeText(JSON.stringify(value)).slice(0, 500)
         : normalizeText(value);
@@ -1491,12 +1745,54 @@ export function isSelectedTicketOwnerTaskTypeOption(value) {
 }
 
 export function requiresTicketOwnerDetailPage(taskOrType) {
-  // B exposes authoritative PO / Working No. pairs in its SAP UI5 PO table.
-  // Early/Hold Shipment in A has five additional values that exist on its
-  // business object page, so only that A subtype joins the same read-only
-  // detail collector. Every other request keeps its established OData path.
-  return isReviewMainTicketResolutionTask(taskOrType)
-    || isEarlyHoldShipmentProvideFeedbackTask(taskOrType);
+  // A/B/C/D/F/G/H all use the established authenticated request/OData queue.
+  // Do not divert A Early/Hold or B into a visible child page merely to enrich
+  // optional fields: that regresses the six-way request path and can expose
+  // business action controls. Explicit diagnostics may still open a page, but
+  // the normal collection plan never requires one.
+  void taskOrType;
+  return false;
+}
+
+async function lookupReviewSubRequestItems(page, requestId, caseNumber, preferredPoNumber, attempts) {
+  return lookupReviewSubTicketRequest({
+    requestId,
+    caseNumber,
+    preferredPoNumber,
+  }, {
+    normalizePoItems: normalizeTicketPoItems,
+    pickItemByPo: pickLookupItemByPo,
+    queryItemsByFilter: async (filter) => {
+      const collection = await odataGetAllResults(page, MAIN_SERVICE_BASE, REVIEW_SUB_ITEM_ENTITY_SET, {
+        "$filter": filter,
+        "$select": REVIEW_SUB_ITEM_SELECT,
+        "$top": String(DEFAULT_ODATA_PAGE_SIZE),
+      });
+      collection.responses.forEach((response, index) => {
+        attempts.push(summarizeODataAttempt(
+          "review-sub-items",
+          REVIEW_SUB_ITEM_ENTITY_SET,
+          `${filter};page=${index + 1}`,
+          response
+        ));
+      });
+      return collection.items;
+    },
+    queryTicketByFilter: async (filter) => {
+      const response = await odataGet(page, MAIN_SERVICE_BASE, "ProcessRequest_SubTicket", {
+        "$filter": filter,
+        "$select": "RequestID,mainRequestID,BTPTicketNumber,requestArea,requestAreaName,RequestCategory_ID,subject",
+        "$top": "5",
+      });
+      attempts.push(summarizeODataAttempt(
+        "review-sub-ticket",
+        "ProcessRequest_SubTicket",
+        filter,
+        response
+      ));
+      return firstODataResult(response);
+    },
+  });
 }
 
 export function isReviewMainTicketResolutionTask(taskOrType) {

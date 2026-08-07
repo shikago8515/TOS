@@ -41,13 +41,17 @@ export async function runTicketOwnerStatisticsWorkflow(deps, { activeRun, runOpt
     maxTicketCount: normalizeTicketLimit(body?.maxTicketCount),
     maxTicketAttemptCount: normalizePositiveInteger(body?.maxTicketAttemptCount, undefined),
     detailConcurrency: normalizePositiveInteger(body?.detailConcurrency, 6),
+    requestLookupTaskTimeoutMs: normalizePositiveInteger(body?.requestLookupTaskTimeoutMs, 120000),
     navigationTimeoutMs: normalizePositiveInteger(body?.navigationTimeoutMs, 300000),
     detailPageTimeoutMs: normalizePositiveInteger(body?.detailPageTimeoutMs, 300000),
     keepBrowserOpenOnErrorMs: normalizeNonNegativeInteger(
       body?.keepBrowserOpenOnErrorMs,
       runOptions.keepBrowserOpenOnErrorMs
     ),
-    recoverBrowserSessionOnClose: body?.recoverBrowserSessionOnClose !== false,
+    // Closing the visible browser is an explicit stop signal for this module.
+    // A whole-workflow browser recovery would discard the in-memory detail
+    // checkpoint and re-crawl tickets that were already completed.
+    recoverBrowserSessionOnClose: body?.recoverBrowserSessionOnClose === true,
     requestFirst: body?.requestFirst !== false,
     diagnoseOnly: body?.diagnoseOnly === true,
     diagnoseOpenUiLinks: body?.diagnoseOpenUiLinks === true,

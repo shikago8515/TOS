@@ -19,7 +19,7 @@ export const TASK_TYPE_BRANCHES = {
   provideFeedback: {
     id: "A",
     title: "Provide Feedback",
-    description: "Provide Feedback: collect PO and Working Number from the opened ticket page.",
+    description: "Provide Feedback: collect PO, Working Number, and Early/Hold fields through the authenticated request/OData batch.",
   },
   reviewMain: {
     id: "B",
@@ -150,6 +150,17 @@ export function normalizeText(value) {
 
 export function normalizeComparable(value) {
   return normalizeText(value).toLowerCase();
+}
+
+export function normalizeSapODataDate(value) {
+  const text = normalizeText(value);
+  const match = text.match(/^\/Date\((-?\d+)(?:[+-]\d{4})?\)\/$/i);
+  if (!match) return text;
+  const date = new Date(Number(match[1]));
+  if (Number.isNaN(date.getTime())) return text;
+  const day = String(date.getUTCDate()).padStart(2, "0");
+  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+  return `${day}-${month}-${date.getUTCFullYear()}`;
 }
 
 export function isEarlyHoldShipmentRequest(value) {
@@ -322,6 +333,9 @@ export function resolveTicketOwnerRow(task, detail = {}, options = {}) {
       || task?.[columnName]
     )
     : "";
+  const earlyHoldDateValue = (camelCaseKey, columnName) => normalizeSapODataDate(
+    earlyHoldValue(camelCaseKey, columnName)
+  );
 
   return {
     "Case Number": caseNumber,
@@ -332,9 +346,9 @@ export function resolveTicketOwnerRow(task, detail = {}, options = {}) {
     Factory: factory,
     Merch: merch,
     "Original MOT": earlyHoldValue("originalMot", "Original MOT"),
-    PODD: earlyHoldValue("podd", "PODD"),
+    PODD: earlyHoldDateValue("podd", "PODD"),
     "Request Reason": earlyHoldValue("requestReason", "Request Reason"),
-    "Requested PODD": earlyHoldValue("requestedPodd", "Requested PODD"),
+    "Requested PODD": earlyHoldDateValue("requestedPodd", "Requested PODD"),
     "Customer Comments": earlyHoldValue("customerComments", "Customer Comments"),
     branchId: branch.id,
     branchTitle: branch.title,
@@ -528,15 +542,21 @@ export function normalizeTicketPoItems(...sources) {
         originalMot: source.originalMot
           || source["Original MOT"]
           || source.modeOfTransportExternal_name
-          || source.modeOfTransportExternalName,
+          || source.modeOfTransportExternalName
+          || source.modeOfTransportLabel,
         podd: source.podd
           || source.PODD
           || source.purchaseOrderDeliveryDate,
         requestReason: source.requestReason
           || source["Request Reason"]
           || source.RequestReasonLabel,
-        requestedPodd: source.requestedPodd || source["Requested PODD"],
-        customerComments: source.customerComments || source["Customer Comments"],
+        requestedPodd: source.requestedPodd
+          || source.requestedPODD
+          || source["Requested PODD"],
+        customerComments: source.customerComments
+          || source["Customer Comments"]
+          || source.comment
+          || source.Comment,
       } : {});
     }
     nestedItems.forEach(visit);

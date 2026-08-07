@@ -1,4 +1,5 @@
 import { summarizeTicketExecutionRows } from "./batch-result-workbook.mjs";
+import { centerWorksheetCells } from "./exceljs-cell-alignment.mjs";
 import {
   createTaskTypeResultSheetName,
   groupExecutionRowsByTaskType,
@@ -168,8 +169,8 @@ export function appendSummaryWorksheet(workbook, executionRows, metadata = {}) {
           fill: COLORS.softRedFill,
           font: COLORS.redFont,
           bold: column === 1 || column === 4,
-          horizontal: column === 4 || column === 5 ? "center" : "left",
-          vertical: "top",
+          horizontal: "center",
+          vertical: "middle",
           wrapText: true,
         });
       });
@@ -186,11 +187,12 @@ export function appendSummaryWorksheet(workbook, executionRows, metadata = {}) {
         fill: COLORS.greenFill,
         font: COLORS.greenFont,
         bold: column === 1 || column === 4,
-        horizontal: column === 4 ? "center" : "left",
+        horizontal: "center",
         wrapText: true,
       });
     });
   }
+  centerWorksheetCells(worksheet);
   return summary;
 }
 
@@ -242,8 +244,8 @@ export function appendExecutionWorksheet(workbook, executionRows) {
       styleCell(row.getCell(column), {
         ...palette,
         bold: column !== 9,
-        horizontal: column === 9 ? "left" : "center",
-        vertical: "top",
+        horizontal: "center",
+        vertical: "middle",
         wrapText: true,
       });
     }
@@ -257,6 +259,7 @@ export function appendExecutionWorksheet(workbook, executionRows) {
   if (executionRows.length > 0) {
     worksheet.autoFilter = { from: "A1", to: `I${executionRows.length + 1}` };
   }
+  centerWorksheetCells(worksheet);
 }
 
 export function appendTaskTypeWorksheets(workbook, executionRows) {
@@ -301,8 +304,8 @@ export function appendTaskTypeWorksheets(workbook, executionRows) {
         styleCell(row.getCell(column), {
           ...palette,
           bold: column !== 12,
-          horizontal: column === 12 ? "left" : "center",
-          vertical: "top",
+          horizontal: "center",
+          vertical: "middle",
           wrapText: true,
         });
       }
@@ -310,6 +313,7 @@ export function appendTaskTypeWorksheets(workbook, executionRows) {
     if (group.rows.length > 0) {
       worksheet.autoFilter = { from: "A1", to: `L${group.rows.length + 1}` };
     }
+    centerWorksheetCells(worksheet);
     appended.push({ sheetName, taskType: group.taskType, rowCount: group.rows.length });
   });
   return appended;
@@ -342,7 +346,7 @@ function styleCell(cell, options = {}) {
     };
   }
   cell.alignment = {
-    horizontal: options.horizontal || "left",
+    horizontal: options.horizontal || "center",
     vertical: options.vertical || "middle",
     wrapText: options.wrapText === true,
   };

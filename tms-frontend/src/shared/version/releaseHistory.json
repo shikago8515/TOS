@@ -260,6 +260,106 @@
     "description": "以北京 3.76 热补丁为必须保留的最新来源，与当前 Git 和本机源码逐文件合并；保留 Proceed with Request（F 类）采集、Handle Request 的真实 PO/Request 映射、Release/Unrelease 对 Factory 与 Working Number 的补全，并将 Excel 上传链路统一为前端直连本机 Playwright 执行器。合并版直接发布为 4.0，同步本机、两台服务器与 Git。"
   },
   {
+    "recordKey": "release-v1.0.0-beta.3.116",
+    "version": "1.0.0-beta.3.116",
+    "releaseDate": "2026-08-06",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.116",
+    "description": "Release v1.0.0-beta.3.116. Channel: beta.3. Commit: 4aca3157b499ae9f11d6a2f580d94deee32e1b4a. Release notes: 兼容旧镜像补齐 Early Hold 多 PO 字段；补齐 Early Hold 同 Case 多 PO 字段."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.115",
+    "version": "1.0.0-beta.3.115",
+    "releaseDate": "2026-08-06",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.115",
+    "description": "Release v1.0.0-beta.3.115. Channel: beta.3. Commit: 48896443f317164ff7798b948bbcfc2961904115. Release notes: restore request routing and comments."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.114",
+    "version": "1.0.0-beta.3.114",
+    "releaseDate": "2026-08-06",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.114",
+    "description": "Release v1.0.0-beta.3.114. Channel: beta.3. Commit: 35d9257ef4fc23851ad05547f0c203c629235ee6. Release notes: 映射 Early Hold 业务字段."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.113",
+    "version": "1.0.0-beta.3.113",
+    "releaseDate": "2026-08-06",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.113",
+    "description": "Release v1.0.0-beta.3.113. Channel: beta.3. Commit: 1be57cb37986973a9cf710c2332108ce1a86d57a. Release notes: 使用浏览器上下文请求 Ticket 数据."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.112",
+    "version": "1.0.0-beta.3.112",
+    "releaseDate": "2026-08-06",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.112",
+    "description": "Release v1.0.0-beta.3.112. Channel: beta.3. Commit: b300d7de099938d8e432ed6e94eedb8f61ed4617. Release notes: 重试 Ticket 业务字段请求."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.111",
+    "version": "1.0.0-beta.3.111",
+    "releaseDate": "2026-08-06",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.111",
+    "description": "Release v1.0.0-beta.3.111. Channel: beta.3. Commit: 9df5301363c242f46494707442d4bed668fbbbed. Release notes: 恢复 Ticket 请求并发链路."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.110",
+    "version": "1.0.0-beta.3.110",
+    "releaseDate": "2026-08-06",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.110",
+    "description": "Release v1.0.0-beta.3.110. Channel: beta.3. Commit: 2bfbc6a28299b8ebec9149584225f93871041a72. Release notes: 兼容响应式 Ticket 日期列."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.109",
+    "version": "1.0.0-beta.3.109",
+    "releaseDate": "2026-08-06",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.109",
+    "description": "Release v1.0.0-beta.3.109. Channel: beta.3. Commit: d8cbc16ba2ea9fca7a14dc6ce22b1af50bbec412. Release notes: 稳定定位 Task Center 虚拟列表行."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.108",
+    "version": "1.0.0-beta.3.108",
+    "releaseDate": "2026-08-06",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.108",
+    "description": "Release v1.0.0-beta.3.108. Channel: beta.3. Commit: 0db7403cefd212bd711548310e6e6f335ba4117c. Release notes: 按真实 A B 页面识别 Ticket 字段."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.107",
+    "version": "1.0.0-beta.3.107",
+    "releaseDate": "2026-08-06",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.107",
+    "description": "Release v1.0.0-beta.3.107. Channel: beta.3. Commit: a39fe2ae54a110042f2e260b23f0820f20070566. Release notes: 按真实 Task Center 详情列采集 Ticket；校验并恢复 Ticket 列表页面；按列表滚动定位 Ticket 详情任务."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.106",
     "version": "1.0.0-beta.3.106",
     "releaseDate": "2026-08-04",

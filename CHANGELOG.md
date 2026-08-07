@@ -1,3 +1,78 @@
+## [1.0.0-beta.3.116](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.115...v1.0.0-beta.3.116) (2026-08-06)
+
+### Bug Fixes
+
+* **n8n:** 兼容旧镜像补齐 Early Hold 多 PO 字段 ([4aca315](http://172.16.48.208:3001/luenthai-ai/TOS/commit/4aca3157b499ae9f11d6a2f580d94deee32e1b4a))
+* **ticket:** 补齐 Early Hold 同 Case 多 PO 字段 ([86c758a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/86c758a4ab1e228bb690a93242ac435a2bcf17d7))
+
+## [1.0.0-beta.3.115](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.114...v1.0.0-beta.3.115) (2026-08-06)
+
+### Bug Fixes
+
+* **ticket-owner:** restore request routing and comments ([a095104](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a09510462822e9f9fe99ba710fa18ca6c51aeb6a))
+
+## [1.0.0-beta.3.114](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.113...v1.0.0-beta.3.114) (2026-08-06)
+
+### Bug Fixes
+
+* **ticket:** 映射 Early Hold 业务字段 ([35d9257](http://172.16.48.208:3001/luenthai-ai/TOS/commit/35d9257ef4fc23851ad05547f0c203c629235ee6))
+
+## [1.0.0-beta.3.113](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.112...v1.0.0-beta.3.113) (2026-08-06)
+
+### Bug Fixes
+
+* **n8n:** 使用浏览器上下文请求 Ticket 数据 ([1be57cb](http://172.16.48.208:3001/luenthai-ai/TOS/commit/1be57cb37986973a9cf710c2332108ce1a86d57a))
+
+## [1.0.0-beta.3.112](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.111...v1.0.0-beta.3.112) (2026-08-06)
+
+### Bug Fixes
+
+* **n8n:** 重试 Ticket 业务字段请求 ([b300d7d](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b300d7de099938d8e432ed6e94eedb8f61ed4617))
+
+## [1.0.0-beta.3.111](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.110...v1.0.0-beta.3.111) (2026-08-06)
+
+### Bug Fixes
+
+* **n8n:** 恢复 Ticket 请求并发链路 ([9df5301](http://172.16.48.208:3001/luenthai-ai/TOS/commit/9df5301363c242f46494707442d4bed668fbbbed))
+
+## [1.0.0-beta.3.110](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.109...v1.0.0-beta.3.110) (2026-08-06)
+
+### Bug Fixes
+
+* 兼容响应式 Ticket 日期列 ([2bfbc6a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/2bfbc6a28299b8ebec9149584225f93871041a72))
+
+## [1.0.0-beta.3.109](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.108...v1.0.0-beta.3.109) (2026-08-06)
+
+### Bug Fixes
+
+* 稳定定位 Task Center 虚拟列表行 ([d8cbc16](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d8cbc16ba2ea9fca7a14dc6ce22b1af50bbec412))
+
+## [1.0.0-beta.3.108](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.107...v1.0.0-beta.3.108) (2026-08-06)
+
+### Bug Fixes
+
+* 按真实 A B 页面识别 Ticket 字段 ([0db7403](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0db7403cefd212bd711548310e6e6f335ba4117c))
+
+## [1.0.0-beta.3.107](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.106...v1.0.0-beta.3.107) (2026-08-06)
+
+### Bug Fixes
+
+* **inspection-report:** preserve TradeBeyond version zero ([42f4c8d](http://172.16.48.208:3001/luenthai-ai/TOS/commit/42f4c8d2d56f69585e8e1bdf56212e5ee4626c26))
+* **n8n:** recover SAP OData sessions and track incomplete A fields ([541395b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/541395b5dad65135f15c091715ce1c53ee6dbcf7))
+* **sap-btp:** 修复 Microsoft 密码登录提交 ([1a7a4a9](http://172.16.48.208:3001/luenthai-ai/TOS/commit/1a7a4a9e0e142f2cb4d52351c87aff12b8a92076))
+* **sap-btp:** 隔离未找到 Ticket 并生成彩色汇总 ([487e6da](http://172.16.48.208:3001/luenthai-ai/TOS/commit/487e6daae1ae9d46d37d23bfa48b217b310a6bbb))
+* **ticket-owner:** open B tasks by deep link ([86cfcbd](http://172.16.48.208:3001/luenthai-ai/TOS/commit/86cfcbdbdb191f1d2c2a0c029bc3744a8aa7d617))
+* 下载中心使用浏览器原生下载进度 ([ef7da39](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ef7da396dd475786e185950f70af05882dea6564))
+* 修复验货报告无文件批次路由 ([ed6cf07](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ed6cf071d25cbaa0323f6308c4388c17e862faf2))
+* 复用 Task Center 行级详情入口 ([b9b2b58](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b9b2b582cb7e0c4d9548335d453948684901f6fd))
+* 按列表滚动定位 Ticket 详情任务 ([67a2a00](http://172.16.48.208:3001/luenthai-ai/TOS/commit/67a2a003085dfad5cfa6c038d27a35f03707accb))
+* 按真实 Task Center 详情列采集 Ticket ([a39fe2a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a39fe2ae54a110042f2e260b23f0820f20070566))
+* 校验并恢复 Ticket 列表页面 ([8f4a379](http://172.16.48.208:3001/luenthai-ai/TOS/commit/8f4a3798b9c1156ff7829aebb5505fc8efb6135b))
+* 每条 Ticket 后恢复 Task Center ([f321250](http://172.16.48.208:3001/luenthai-ai/TOS/commit/f321250be1db0c882c37cd35ef99ea16dfd3d5bb))
+* 等待 Claim 后详情入口 ([6a51a9e](http://172.16.48.208:3001/luenthai-ai/TOS/commit/6a51a9e93afbaca0dc70ec485ffb1c70c80cdf0c))
+* 补齐 Ticket 归属定时任务字段 ([59dcd6f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/59dcd6f2abd45133e06368afbeb96a43cf2447ac))
+* 认领后采集 Ticket 详情 ([c74dfb2](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c74dfb2f188ca0eb3a577f7e454db0e14e5cff43))
+
 ## [1.0.0-beta.3.106](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.105...v1.0.0-beta.3.106) (2026-08-04)
 
 ### Bug Fixes
