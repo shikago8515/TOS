@@ -1559,7 +1559,7 @@ export function patchN8nODataSource(input) {
   }
 
   const sharedDetailPagePattern =
-    /export function requiresTicketOwnerDetailPage\([^)]*\) \{[\s\S]*?\n\}(?=\n\nexport function isReviewMainTicketResolutionTask)/;
+    /export function requiresTicketOwnerDetailPage\([^)]*\) \{[\s\S]*?\n\}(?=\n\n(?:async function lookupReviewSubRequestItems|export function isReviewMainTicketResolutionTask))/;
   const n8nRequestOnlyDetailPageHelper = [
     "export function requiresTicketOwnerDetailPage() {",
     "  // N8N server request-only mode: every supported Ticket type uses the",

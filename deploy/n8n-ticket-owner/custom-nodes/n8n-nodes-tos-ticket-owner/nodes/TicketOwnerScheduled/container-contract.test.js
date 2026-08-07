@@ -177,6 +177,11 @@ test("container patches Task Center request-first fallback without changing the 
     /export function requiresTicketOwnerDetailPage\(\) \{[\s\S]*?return false;/,
     "the n8n adapter must keep every supported type on the authenticated request-only path"
   );
+  assert.match(
+    patchedOData,
+    /async function lookupReviewSubRequestItems/,
+    "the request-only patch must preserve the Review Sub-Ticket OData helper"
+  );
   assert.doesNotMatch(
     patchedOData.match(
       /export function requiresTicketOwnerDetailPage[\s\S]*?(?=export function isReviewMainTicketResolutionTask)/

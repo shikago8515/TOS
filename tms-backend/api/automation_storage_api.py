@@ -101,8 +101,10 @@ TICKET_OWNER_COLUMNS = (
     "Factory",
     "Merch",
     "Original MOT",
+    "CRD",
     "PODD",
     "Request Reason",
+    "Requested MOT",
     "Requested PODD",
     "Customer Comments",
 )
@@ -2554,7 +2556,7 @@ def _build_ticket_owner_workbook_bytes(rows: list[Any], result: Any = None) -> b
             cell.alignment = alignment
             cell.number_format = "@"
 
-    column_widths = (16, 30, 34, 18, 22, 16, 16, 18, 16, 22, 20, 42)
+    column_widths = (16, 30, 34, 18, 22, 16, 16, 18, 16, 16, 22, 20, 20, 42)
     for column_index, width in enumerate(column_widths, start=1):
         worksheet.column_dimensions[get_column_letter(column_index)].width = width
 
