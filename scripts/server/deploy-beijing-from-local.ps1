@@ -86,11 +86,11 @@ function Invoke-RemoteBashScript {
   $remoteScriptPath = "/tmp/tos-beijing-deploy-$([System.Guid]::NewGuid().ToString("N")).sh"
   try {
     Invoke-External -File scp -Arguments @($scriptFilePath, "${RemoteTarget}:$remoteScriptPath")
-    Invoke-External -File ssh -Arguments (@($RemoteTarget, "bash", $remoteScriptPath) + $Arguments)
+    Invoke-External -File ssh -Arguments (@("-n", $RemoteTarget, "bash", $remoteScriptPath) + $Arguments)
   } finally {
     Remove-Item -LiteralPath $scriptFilePath -Force -ErrorAction SilentlyContinue
 
-    & ssh $RemoteTarget rm -f $remoteScriptPath
+    & ssh -n $RemoteTarget rm -f $remoteScriptPath
     if ($LASTEXITCODE -ne 0) {
       Write-Warning "Failed to remove remote temporary script: $remoteScriptPath"
       $global:LASTEXITCODE = 0

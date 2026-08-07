@@ -149,6 +149,8 @@ test('local Beijing deployment script packages, uploads, and applies the standar
   assert.match(deployScript, /function Invoke-RemoteBashScript/)
   assert.match(deployScript, /\$scriptFilePath = \[System\.IO\.Path\]::GetFullPath\(\$scriptFile\.FullName\)/)
   assert.match(deployScript, /\$tempRoot = \[System\.IO\.Path\]::GetFullPath\(\[System\.IO\.Path\]::GetTempPath\(\)\)/)
+  assert.match(deployScript, /Invoke-External -File ssh -Arguments \(@\("-n", \$RemoteTarget, "bash", \$remoteScriptPath\) \+ \$Arguments\)/)
+  assert.match(deployScript, /& ssh -n \$RemoteTarget rm -f \$remoteScriptPath/)
   assert.match(deployScript, /Invoke-RemoteBashScript -RemoteTarget \$remoteTarget -ScriptText \$prepareRemoteScript/)
   assert.match(deployScript, /Invoke-RemoteBashScript -RemoteTarget \$remoteTarget -ScriptText \$applyRemoteScript/)
   assert.doesNotMatch(deployScript, /Get-Content -Raw -Encoding UTF8[^\r\n]*\| & \$File @Arguments/)
