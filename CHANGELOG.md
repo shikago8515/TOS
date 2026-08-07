@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.120](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.119...v1.0.0-beta.3.120) (2026-08-07)
+
+### Features
+
+* **ticket:** 支持 Transport Mode Change 归属采集 ([b0436b5](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b0436b560add0ddde65e5f31d8601cc1cd7bab93))
+
 ## [1.0.0-beta.3.119](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.118...v1.0.0-beta.3.119) (2026-08-07)
 
 ### Bug Fixes
