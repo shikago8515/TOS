@@ -159,6 +159,7 @@ test('local Beijing deployment script packages, uploads, and applies the standar
   assert.match(deployScript, /Invoke-RemoteBashScript -RemoteTarget \$remoteTarget -ScriptText \$applyRemoteScript/)
   assert.doesNotMatch(deployScript, /Get-Content -Raw -Encoding UTF8[^\r\n]*\| & \$File @Arguments/)
   assert.doesNotMatch(deployScript, /Remove-Item -LiteralPath \$scriptFile\.FullName/)
+  assert.doesNotMatch(deployScript, /Remove-Item -LiteralPath \$scriptFilePath/)
   assert.doesNotMatch(deployScript, /"type"/)
   assert.doesNotMatch(deployScript, /"\|"/)
   assert.doesNotMatch(deployScript, /cmd\.exe/)

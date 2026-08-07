@@ -88,8 +88,6 @@ function Invoke-RemoteBashScript {
     Invoke-External -File scp -Arguments @($scriptFilePath, "${RemoteTarget}:$remoteScriptPath")
     Invoke-External -File ssh -Arguments (@("-n", $RemoteTarget, "bash", $remoteScriptPath) + $Arguments)
   } finally {
-    Remove-Item -LiteralPath $scriptFilePath -Force -ErrorAction SilentlyContinue
-
     & ssh -n $RemoteTarget rm -f $remoteScriptPath
     if ($LASTEXITCODE -ne 0) {
       Write-Warning "Failed to remove remote temporary script: $remoteScriptPath"
