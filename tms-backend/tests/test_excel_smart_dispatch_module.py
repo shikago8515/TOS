@@ -21,8 +21,12 @@ from modules.excel_smart_dispatch import (
 )
 from modules.excel_smart_dispatch.adapters import (
     InternalReconciliationAdapter,
+    JaneAdapter,
+    JaneBomCompareAdapter,
+    JaneBomSummaryAdapter,
     JaneOutboundAdapter,
     JasonResultSetAdapter,
+    JesscaAdapter,
     SophiaTinaAdapter,
     WorkSalesAdapter,
 )
@@ -112,6 +116,64 @@ class ExcelSmartDispatchDetectionTests(unittest.TestCase):
                 if role["assigned_file_ids"]
             }
             self.assertTrue({"tms_files", "tms_price_files", "price_files"}.issubset(assigned_roles))
+
+    def test_detects_sophia_tina_tms_headers_below_preview_rows(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            service = self._service(temp_dir)
+            result = service.detect_uploads(
+                [
+                    self._upload_with_header_row(
+                        "PODD 20260701 - 20251231.xlsx",
+                        [
+                            "Factory",
+                            "Working Number",
+                            "Article Number",
+                            "Article Description",
+                            "Customer Request Date (CRD)",
+                            "PODD",
+                            "Gps Customer Number",
+                            "Country/Region",
+                            "Ordered Quantity",
+                        ],
+                        header_row=20,
+                        sheet_name="Result Set",
+                    ),
+                ],
+            )
+
+            candidate = self._candidate(result, "sophia-tina")
+            role_files = {
+                role["role_id"]: role["assigned_file_ids"]
+                for role in candidate["roles"]
+            }
+            self.assertEqual(len(role_files["tms_files"]), 1)
+
+    def test_detects_sophia_tina_shipment_method_export_headers(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            service = self._service(temp_dir)
+            result = service.detect_uploads(
+                [
+                    self._upload(
+                        "Shipment-method.xlsx",
+                        [
+                            "Sales Line",
+                            "Purchasing Document Market",
+                            "Shipping Instruction",
+                            "Customer Requested Date",
+                            "T1 Supplier ID",
+                            "Market Lvl1",
+                        ],
+                        sheet_name="Raw data",
+                    ),
+                ],
+            )
+
+            candidate = self._candidate(result, "sophia-tina")
+            role_files = {
+                role["role_id"]: role["assigned_file_ids"]
+                for role in candidate["roles"]
+            }
+            self.assertEqual(len(role_files["shipment_method_files"]), 1)
 
     def test_detects_jason_result_set(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -289,6 +351,242 @@ class ExcelSmartDispatchDetectionTests(unittest.TestCase):
             manifest = json.loads(manifest_text)
             self.assertNotIn(str(Path(temp_dir).resolve()), manifest_text)
             self.assertEqual(len(manifest["files"]), 2)
+
+    def test_preferred_module_limits_detection_candidates(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            service = self._service(temp_dir)
+            result = service.detect_uploads(
+                [
+                    self._upload(
+                        "Copy of TMS.xlsx",
+                        [
+                            "Factory",
+                            "Working Number",
+                            "Article Number",
+                            "Article Description",
+                            "Customer Request Date (CRD)",
+                            "PODD",
+                            "Gps Customer Number",
+                            "Country/Region",
+                            "Ordered Quantity",
+                            "PO Number",
+                            "PO Line Item #",
+                        ],
+                    ),
+                ],
+                preferred_module_id="jane-outbound-compare",
+            )
+
+            self.assertEqual(result["selected_module_id"], "jane-outbound-compare")
+            self.assertEqual(
+                [candidate["module_id"] for candidate in result["candidates"]],
+                ["jane-outbound-compare"],
+            )
+            candidate = self._candidate(result, "jane-outbound-compare")
+            role_files = {
+                role["role_id"]: role["assigned_file_ids"]
+                for role in candidate["roles"]
+            }
+            self.assertEqual(len(role_files["tms_file"]), 1)
+            self.assertEqual(candidate["status"], "incomplete")
+
+    def test_preferred_module_rejects_unknown_module_id(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            service = self._service(temp_dir)
+
+            with self.assertRaisesRegex(ValueError, "Excel"):
+                service.detect_uploads(
+                    [self._jason_upload()],
+                    preferred_module_id="unknown-module",
+                )
+
+    def test_detects_jane_finished_goods_files_with_preferred_module(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            service = self._service(temp_dir)
+            result = service.detect_uploads(
+                [
+                    self._upload(
+                        "Result Set.xlsx",
+                        [
+                            "Working Number",
+                            "PO Number",
+                            "Market PO Number",
+                            "PO Line Item #",
+                            "Company Code",
+                            "Article Number",
+                            "Customer Request Date (CRD)",
+                            "PODD",
+                            "Plant Code",
+                            "Customer Size Run",
+                            "Technical Notation",
+                            "Shipment Mode",
+                            "Technical Size",
+                            "Ordered Quantity",
+                            "Gps Customer Number",
+                        ],
+                        sheet_name="Result Set",
+                    ),
+                    self._upload(
+                        "country.xlsx",
+                        ["CST NO", "DESTINATION", "REGION", "CATEGORY"],
+                    ),
+                ],
+                preferred_module_id="jane",
+            )
+
+            candidate = self._candidate(result, "jane")
+            self.assertEqual(candidate["status"], "ready")
+            role_files = {
+                role["role_id"]: role["assigned_file_ids"]
+                for role in candidate["roles"]
+            }
+            self.assertEqual(len(role_files["tms_file"]), 1)
+            self.assertEqual(len(role_files["country_file"]), 1)
+
+    def test_detects_jessca_invoice_and_reference_with_preferred_module(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            service = self._service(temp_dir)
+            result = service.detect_uploads(
+                [
+                    self._upload(
+                        "invoice.xlsx",
+                        [
+                            "PO NO.",
+                            "STOCK NO.",
+                            "COLOR",
+                            "DESCRIPTIONS",
+                            "QTY(PC)",
+                            "UNIT PRICE(PC)",
+                            "FOB",
+                        ],
+                    ),
+                    self._upload(
+                        "reference.xlsx",
+                        ["Style No.", "Article No.", "Price"],
+                    ),
+                ],
+                preferred_module_id="jessca",
+            )
+
+            candidate = self._candidate(result, "jessca")
+            self.assertEqual(candidate["status"], "ready")
+            role_files = {
+                role["role_id"]: role["assigned_file_ids"]
+                for role in candidate["roles"]
+            }
+            self.assertEqual(len(role_files["invoices"]), 1)
+            self.assertEqual(len(role_files["reference_file"]), 1)
+
+    def test_detects_jessca_invoice_with_legacy_fob_location_header(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            service = self._service(temp_dir)
+            result = service.detect_uploads(
+                [
+                    self._upload(
+                        "FTY-INV-NO.-10-06-26-0737.xlsx",
+                        [
+                            "PO",
+                            "PONO",
+                            "STOCKNO",
+                            "COLOR",
+                            "DESCRIPTIONS",
+                            "QTYPC",
+                            "UNITPRICEPC",
+                            "FOB DALIAN",
+                        ],
+                    ),
+                    self._upload(
+                        "reference.xlsx",
+                        ["Style No.", "Article No.", "Price"],
+                    ),
+                ],
+                preferred_module_id="jessca",
+            )
+
+            candidate = self._candidate(result, "jessca")
+            self.assertEqual(candidate["status"], "ready")
+            role_files = {
+                role["role_id"]: role["assigned_file_ids"]
+                for role in candidate["roles"]
+            }
+            self.assertEqual(len(role_files["invoices"]), 1)
+
+    def test_detects_jane_bom_summary_files_with_preferred_module(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            service = self._service(temp_dir)
+            result = service.detect_uploads(
+                [
+                    self._upload(
+                        "BOM.xlsx",
+                        [
+                            "Part Group #",
+                            "Material Reference #",
+                            "Material Name",
+                            "Group Code Supplier",
+                            "Supplier Name",
+                            "Material Description",
+                            "Color",
+                        ],
+                    ),
+                    self._upload(
+                        "pack.xlsx",
+                        ["Pack", "Season", "Working Number", "Merch"],
+                    ),
+                ],
+                preferred_module_id="jane-bom-summary",
+            )
+
+            candidate = self._candidate(result, "jane-bom-summary")
+            self.assertEqual(candidate["status"], "ready")
+            role_files = {
+                role["role_id"]: role["assigned_file_ids"]
+                for role in candidate["roles"]
+            }
+            self.assertEqual(len(role_files["bom_files"]), 1)
+            self.assertEqual(len(role_files["pack_file"]), 1)
+
+    def test_detects_jane_bom_compare_files_with_preferred_module(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            service = self._service(temp_dir)
+            result = service.detect_uploads(
+                [
+                    self._upload(
+                        "T1 PRODUCTION.xlsx",
+                        [
+                            "Style ID",
+                            "Production Lot ID",
+                            "Production Quantity (in Units)",
+                            "Units",
+                            "Production Date",
+                            "Recording Facility ID",
+                            "Input Material UID/ID",
+                            "Input Lot Quantity Used (In Units)",
+                            "Seller Facility ID",
+                        ],
+                        sheet_name="PRODUCTION",
+                    ),
+                    self._upload(
+                        "BOM Summary.xlsx",
+                        [
+                            "Factory",
+                            "Articles",
+                            "Material Reference #",
+                            "Group Code Supplier",
+                            "Color",
+                        ],
+                    ),
+                ],
+                preferred_module_id="jane-bom-compare",
+            )
+
+            candidate = self._candidate(result, "jane-bom-compare")
+            self.assertEqual(candidate["status"], "ready")
+            role_files = {
+                role["role_id"]: role["assigned_file_ids"]
+                for role in candidate["roles"]
+            }
+            self.assertEqual(len(role_files["production_file"]), 1)
+            self.assertEqual(len(role_files["bom_summary_file"]), 1)
 
     def test_missing_required_role_caps_candidate_confidence(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -949,6 +1247,27 @@ class ExcelSmartDispatchDetectionTests(unittest.TestCase):
         stream.seek(0)
         return DetectionUpload(filename=filename, file=stream)
 
+    @staticmethod
+    def _upload_with_header_row(
+        filename: str,
+        headers: list[str],
+        *,
+        header_row: int,
+        sheet_name: str = "Sheet1",
+    ) -> DetectionUpload:
+        workbook = openpyxl.Workbook()
+        sheet = workbook.active
+        sheet.title = sheet_name
+        for _row_index in range(1, header_row):
+            sheet.append([])
+        sheet.append(headers)
+        sheet.append(["value"] * len(headers))
+        stream = io.BytesIO()
+        workbook.save(stream)
+        workbook.close()
+        stream.seek(0)
+        return DetectionUpload(filename=filename, file=stream)
+
 
 class ExcelSmartDispatchAdapterTests(unittest.TestCase):
     def test_sophia_adapter_maps_required_and_optional_roles(self) -> None:
@@ -1067,6 +1386,94 @@ class ExcelSmartDispatchAdapterTests(unittest.TestCase):
         module.process_reports.assert_called_once_with(
             "outbound.xlsx",
             "tms.xlsx",
+            "output",
+        )
+
+    def test_jane_finished_goods_adapter_maps_tms_and_country_files(self) -> None:
+        module = MagicMock()
+        module.process_reports.return_value = self._result()
+        with patch(
+            "modules.excel_smart_dispatch.adapters.JaneModule",
+            return_value=module,
+        ):
+            JaneAdapter().execute(
+                {
+                    "tms_file": [Path("result-set.xlsx")],
+                    "country_file": [Path("country.xlsx")],
+                },
+                {},
+                Path("output"),
+            )
+
+        module.process_reports.assert_called_once_with(
+            tms_path="result-set.xlsx",
+            country_path="country.xlsx",
+            output_dir="output",
+        )
+
+    def test_jessca_adapter_maps_invoice_and_reference_files(self) -> None:
+        module = MagicMock()
+        module.process_invoices.return_value = self._result()
+        with patch(
+            "modules.excel_smart_dispatch.adapters.JesscaModule",
+            return_value=module,
+        ):
+            JesscaAdapter().execute(
+                {
+                    "invoices": [Path("invoice-1.xlsx"), Path("invoice-2.xlsx")],
+                    "reference_file": [Path("reference.xlsx")],
+                },
+                {},
+                Path("output"),
+            )
+
+        module.process_invoices.assert_called_once_with(
+            invoice_paths=["invoice-1.xlsx", "invoice-2.xlsx"],
+            ref_path="reference.xlsx",
+            output_dir="output",
+        )
+
+    def test_jane_bom_summary_adapter_maps_bom_and_pack_files(self) -> None:
+        module = MagicMock()
+        module.process_reports.return_value = self._result()
+        with patch(
+            "modules.excel_smart_dispatch.adapters.JaneBomSummaryModule",
+            return_value=module,
+        ):
+            JaneBomSummaryAdapter().execute(
+                {
+                    "bom_files": [Path("bom.xlsx")],
+                    "pack_file": [Path("pack.xlsx")],
+                },
+                {},
+                Path("output"),
+            )
+
+        module.process_reports.assert_called_once_with(
+            ["bom.xlsx"],
+            "pack.xlsx",
+            "output",
+        )
+
+    def test_jane_bom_compare_adapter_maps_production_and_summary_files(self) -> None:
+        module = MagicMock()
+        module.process_reports.return_value = self._result()
+        with patch(
+            "modules.excel_smart_dispatch.adapters.JaneBomCompareModule",
+            return_value=module,
+        ):
+            JaneBomCompareAdapter().execute(
+                {
+                    "production_file": [Path("production.xlsx")],
+                    "bom_summary_file": [Path("bom-summary.xlsx")],
+                },
+                {},
+                Path("output"),
+            )
+
+        module.process_reports.assert_called_once_with(
+            "production.xlsx",
+            "bom-summary.xlsx",
             "output",
         )
 

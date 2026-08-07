@@ -62,6 +62,10 @@ export interface ExcelSmartDetectionResponse {
   selected_module_id: string
 }
 
+export interface ExcelSmartDetectionOptions {
+  preferredModuleId?: string
+}
+
 export interface ExcelSmartRoleAssignment {
   role_id: string
   file_ids: string[]
@@ -134,10 +138,15 @@ export interface ExcelSmartArchiveStatusResponse {
 export async function detectExcelSmartBusiness(
   files: File[],
   onProgress?: (percentage: number) => void,
+  options: ExcelSmartDetectionOptions = {},
 ): Promise<ExcelSmartDetectionResponse> {
   const formData = new FormData()
   for (const file of files) {
     formData.append('files', file)
+  }
+  const preferredModuleId = options.preferredModuleId?.trim()
+  if (preferredModuleId) {
+    formData.append('preferred_module_id', preferredModuleId)
   }
 
   return postFormData<ExcelSmartDetectionResponse>({

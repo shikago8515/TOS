@@ -3,8 +3,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Protocol
 
+from modules.jane_bom_compare_module import JaneBomCompareModule
+from modules.jane_bom_summary_module import JaneBomSummaryModule
+from modules.jane_module import JaneModule
 from modules.jane_outbound_compare_module import JaneOutboundCompareModule
 from modules.jason_result_set_excel_module import JasonResultSetExcelModule
+from modules.jessca_module import JesscaModule
 from modules.sophia_tina_module import SophiaTinaModule
 from modules.tms_finance_internal_reconciliation_module import (
     TmsFinanceInternalReconciliationModule,
@@ -157,6 +161,95 @@ class JaneOutboundAdapter:
         )
 
 
+class JaneAdapter:
+    def execute(
+        self,
+        files_by_role: dict[str, list[Path]],
+        parameters: dict[str, str],
+        output_dir: Path,
+    ) -> dict[str, Any]:
+        result = JaneModule().process_reports(
+            tms_path=str(files_by_role["tms_file"][0]),
+            country_path=str(files_by_role["country_file"][0]),
+            output_dir=str(output_dir),
+        )
+        return _normalize_result(
+            result,
+            [
+                ("Working Number", result.get("working_count", 0)),
+            ],
+        )
+
+
+class JesscaAdapter:
+    def execute(
+        self,
+        files_by_role: dict[str, list[Path]],
+        parameters: dict[str, str],
+        output_dir: Path,
+    ) -> dict[str, Any]:
+        result = JesscaModule().process_invoices(
+            invoice_paths=[str(path) for path in files_by_role["invoices"]],
+            ref_path=str(files_by_role["reference_file"][0]),
+            output_dir=str(output_dir),
+        )
+        matches = result.get("matches") or {}
+        return _normalize_result(
+            result,
+            [
+                ("发票", len(files_by_role["invoices"])),
+                ("商品", result.get("total_items", 0)),
+                ("一致", matches.get("一致", 0)),
+                ("不一致", matches.get("不一致", 0)),
+                ("未找到", matches.get("未找到", 0)),
+            ],
+        )
+
+
+class JaneBomSummaryAdapter:
+    def execute(
+        self,
+        files_by_role: dict[str, list[Path]],
+        parameters: dict[str, str],
+        output_dir: Path,
+    ) -> dict[str, Any]:
+        result = JaneBomSummaryModule().process_reports(
+            [str(path) for path in files_by_role["bom_files"]],
+            str(files_by_role["pack_file"][0]),
+            str(output_dir),
+        )
+        return _normalize_result(
+            result,
+            [
+                ("BOM", result.get("bom_count", 0)),
+                ("输出行", result.get("row_count", 0)),
+            ],
+        )
+
+
+class JaneBomCompareAdapter:
+    def execute(
+        self,
+        files_by_role: dict[str, list[Path]],
+        parameters: dict[str, str],
+        output_dir: Path,
+    ) -> dict[str, Any]:
+        result = JaneBomCompareModule().process_reports(
+            str(files_by_role["production_file"][0]),
+            str(files_by_role["bom_summary_file"][0]),
+            str(output_dir),
+        )
+        return _normalize_result(
+            result,
+            [
+                ("Production 行", result.get("checked_row_count", 0)),
+                ("BOM 物料行", result.get("bom_material_row_count", 0)),
+                ("差异单元格", result.get("mismatch_cell_count", 0)),
+                ("需补入行", result.get("missing_row_count", 0)),
+            ],
+        )
+
+
 def default_adapters() -> dict[str, ExcelBusinessAdapter]:
     return {
         "sophia-tina": SophiaTinaAdapter(),
@@ -164,6 +257,10 @@ def default_adapters() -> dict[str, ExcelBusinessAdapter]:
         "tms-finance-internal-reconciliation": InternalReconciliationAdapter(),
         "tms-finance-work-sales": WorkSalesAdapter(),
         "jane-outbound-compare": JaneOutboundAdapter(),
+        "jane": JaneAdapter(),
+        "jessca": JesscaAdapter(),
+        "jane-bom-summary": JaneBomSummaryAdapter(),
+        "jane-bom-compare": JaneBomCompareAdapter(),
     }
 
 
