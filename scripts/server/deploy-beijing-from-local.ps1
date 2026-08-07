@@ -48,34 +48,47 @@ function Resolve-NpmCommand {
 function Invoke-External {
   param(
     [Parameter(Mandatory = $true)][string]$File,
-    [string[]]$Arguments = @(),
-    [string]$InputText = $null
+    [string[]]$Arguments = @()
   )
 
   Write-Host ("> {0} {1}" -f $File, ($Arguments -join " "))
-  if ($null -eq $InputText) {
-    & $File @Arguments
-  } else {
-    $normalizedInputText = $InputText -replace "`r`n?", "`n"
-    $inputFile = New-TemporaryFile
-    try {
-      $utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
-      [System.IO.File]::WriteAllText($inputFile.FullName, $normalizedInputText, $utf8NoBom)
-
-      Get-Content -Raw -Encoding UTF8 -LiteralPath $inputFile.FullName | & $File @Arguments
-    } finally {
-      Remove-Item -LiteralPath $inputFile.FullName -Force -ErrorAction SilentlyContinue
-    }
-  }
+  & $File @Arguments
 
   if ($LASTEXITCODE -ne 0) {
     throw "$File failed with exit code $LASTEXITCODE"
   }
 }
 
-function Format-CmdArgument {
-  param([string]$Value)
-  return '"' + ($Value -replace '"', '\"') + '"'
+function New-Utf8NoBomTemporaryFile {
+  param([Parameter(Mandatory = $true)][string]$InputText)
+
+  $normalizedInputText = $InputText -replace "`r`n?", "`n"
+  $inputFile = New-TemporaryFile
+  $utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
+  [System.IO.File]::WriteAllText($inputFile.FullName, $normalizedInputText, $utf8NoBom)
+  return $inputFile
+}
+
+function Invoke-RemoteBashScript {
+  param(
+    [Parameter(Mandatory = $true)][string]$RemoteTarget,
+    [Parameter(Mandatory = $true)][string]$ScriptText,
+    [string[]]$Arguments = @()
+  )
+
+  $scriptFile = New-Utf8NoBomTemporaryFile -InputText $ScriptText
+  $remoteScriptPath = "/tmp/tos-beijing-deploy-$([System.Guid]::NewGuid().ToString("N")).sh"
+  try {
+    Invoke-External -File scp -Arguments @($scriptFile.FullName, "${RemoteTarget}:$remoteScriptPath")
+    Invoke-External -File ssh -Arguments (@($RemoteTarget, "bash", $remoteScriptPath) + $Arguments)
+  } finally {
+    Remove-Item -LiteralPath $scriptFile.FullName -Force -ErrorAction SilentlyContinue
+
+    & ssh $RemoteTarget rm -f $remoteScriptPath
+    if ($LASTEXITCODE -ne 0) {
+      Write-Warning "Failed to remove remote temporary script: $remoteScriptPath"
+    }
+  }
 }
 
 function Get-GitOutput {
@@ -180,7 +193,7 @@ test -f "$REMOTE_DEPLOY_DIR/docker-compose.tos.yml" || {
   exit 1
 }
 '@
-Invoke-External -File ssh -Arguments @($remoteTarget, "bash", "-s", "--", $remoteReleaseDir, $RemoteDeployDir) -InputText $prepareRemoteScript
+Invoke-RemoteBashScript -RemoteTarget $remoteTarget -ScriptText $prepareRemoteScript -Arguments @($remoteReleaseDir, $RemoteDeployDir)
 
 Write-Step "Uploading $($package.Name) to Beijing server source release directory"
 Invoke-External -File scp -Arguments @($package.FullName, "${remoteTarget}:$remoteReleaseDir/")
@@ -223,7 +236,7 @@ fi
 
 echo "Deployed $PACKAGE_NAME with deployId=$DEPLOY_ID"
 '@
-Invoke-External -File ssh -Arguments @($remoteTarget, "bash", "-s", "--", $package.Name, $RemoteSourceDir, $RemoteDeployDir, $dockerNoCache) -InputText $applyRemoteScript
+Invoke-RemoteBashScript -RemoteTarget $remoteTarget -ScriptText $applyRemoteScript -Arguments @($package.Name, $RemoteSourceDir, $RemoteDeployDir, $dockerNoCache)
 
 Write-Step "Done"
 Write-Host "Package kept on Beijing server: $remoteReleaseDir/$($package.Name)"
