@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.117](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.116...v1.0.0-beta.3.117) (2026-08-07)
+
+### Bug Fixes
+
+* **n8n:** SAP 500 时降级读取 Early Hold 字段 ([39863e8](http://172.16.48.208:3001/luenthai-ai/TOS/commit/39863e8c6490b32a404d335d6c271d0196589245))
+
 ## [1.0.0-beta.3.116](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.115...v1.0.0-beta.3.116) (2026-08-06)
 
 ### Bug Fixes

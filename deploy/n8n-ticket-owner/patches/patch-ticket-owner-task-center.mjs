@@ -1426,6 +1426,7 @@ export function patchTaskCenterSource(input) {
 export function patchN8nODataSource(input) {
   let source = String(input || "").replace(/\r\n?/g, "\n");
   const lineEnding = "\n";
+  source = patchLegacyEarlyHoldDecisionHeadFallback(source);
 
   const earlyHoldLookupMergeMarker = [
     "    resolvedRequestPoItems = normalizeTicketPoItems(requestLookup.poItems).length > 0;",
@@ -2197,6 +2198,17 @@ export function patchN8nODataSource(input) {
     source.slice(odataGetPathOnceAt);
 
   return source;
+}
+
+export function patchLegacyEarlyHoldDecisionHeadFallback(input) {
+  const source = String(input || "");
+  const commentsExpansionOnly400Fallback =
+    "if (includeEarlyHoldFields && !response?.ok && Number(response?.status || 0) === 400) {";
+  const anyFailedCommentsExpansionFallback =
+    "if (includeEarlyHoldFields && !response?.ok) {";
+  return source
+    .split(commentsExpansionOnly400Fallback)
+    .join(anyFailedCommentsExpansionFallback);
 }
 
 async function main() {
