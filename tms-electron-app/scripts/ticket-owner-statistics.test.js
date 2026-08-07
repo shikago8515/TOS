@@ -2483,12 +2483,15 @@ test('C uses PO to find Factory, then Factory to find Working Number and Merch',
     ['0903209383', '3LP001', 'SHOULD_NOT_BE_USED_A'],
     ['0903209384', '3LP002', 'SHOULD_NOT_BE_USED_B'],
     ['0903209385', '3LP003', 'SHOULD_NOT_BE_USED_C'],
+    ['0903209399', '3LP099', 'SHOULD_NOT_BE_USED_AMBIGUOUS'],
   ]
   const factoryPriceRows = [
     ['Factory', 'Working Number', 'Merch'],
     ['3LP001', 'RC2704OW016A', 'Merch A'],
     ['3LP002', 'RC2704OW016B', 'Merch B'],
     ['3LP003', 'RC2704OW016C', 'Merch C'],
+    ['3LP099', 'RC2704OW099A', 'Merch X'],
+    ['3LP099', 'RC2704OW099B', 'Merch Y'],
   ]
   const xlsx = {
     read: (buffer) => buffer.toString().includes('factory-price')
@@ -2533,6 +2536,23 @@ test('C uses PO to find Factory, then Factory to find Working Number and Merch',
       ['RC2704OW016B', '3LP002', 'Merch B'],
       ['RC2704OW016C', '3LP003', 'Merch C'],
     ]
+  )
+
+  const ambiguousFactory = enrichTicketOwnerRowWithExcelLookups({
+    'Task Type': 'Review Sub-Ticket Resolution',
+    'PO Number': '0903209399',
+    'Working Number': '',
+    Factory: '',
+    Merch: '',
+  }, lookups)
+  assert.deepEqual(
+    [ambiguousFactory['Working Number'], ambiguousFactory.Factory, ambiguousFactory.Merch],
+    ['', '3LP099', ''],
+    'C must not infer a Working Number or Merch when one Factory has multiple Factory Price values'
+  )
+  assert.ok(
+    lookups.summary.warnings.some((warning) => warning.includes('Factory 3LP099 maps to multiple')),
+    'the lookup summary should explain why ambiguous C fields were left blank'
   )
 
   const releaseOnly = buildTicketOwnerExcelLookups(xlsx, {

@@ -312,6 +312,7 @@ function parseFactoryPriceWorkbooks(xlsx, payloads) {
   const lookup = createEmptyLookup("factory-price");
   lookup.byFactory = new Map();
   lookup.byWorking = new Map();
+  lookup.ambiguousFactories = new Set();
 
   for (const payload of payloads) {
     for (const sheet of readWorkbookSheets(xlsx, payload)) {
@@ -340,8 +341,18 @@ function parseFactoryPriceWorkbooks(xlsx, payloads) {
 
 function addFactoryPriceRecord(lookup, record) {
   const factoryKey = normalizeFactoryKey(record.factory);
-  if (factoryKey && !lookup.byFactory.has(factoryKey)) {
-    lookup.byFactory.set(factoryKey, record);
+  if (factoryKey && !lookup.ambiguousFactories?.has(factoryKey)) {
+    const existing = lookup.byFactory.get(factoryKey);
+    if (!existing) {
+      lookup.byFactory.set(factoryKey, record);
+    } else if (!hasSameFactoryPriceValues(existing, record)) {
+      lookup.byFactory.delete(factoryKey);
+      lookup.ambiguousFactories ??= new Set();
+      lookup.ambiguousFactories.add(factoryKey);
+      lookup.warnings.push(
+        `${record.fileName || "Factory Price"}: Factory ${record.factory} maps to multiple Working Number/Merch values; C-type Working Number and Merch were left blank`,
+      );
+    }
   }
   const workingKey = normalizeWorkingKey(record.workingNumber);
   if (workingKey && !lookup.byWorking.has(workingKey)) {
@@ -356,6 +367,9 @@ function findFactoryPriceMatch(lookup, { factory, workingNumber }) {
   }
   const factoryKey = normalizeFactoryKey(factory);
   if (factoryKey) {
+    if (lookup.ambiguousFactories?.has(factoryKey)) {
+      return null;
+    }
     const byFactory = lookup.byFactory?.get(factoryKey);
     if (byFactory) {
       return { ...byFactory, matchMode: "factory" };
@@ -369,6 +383,11 @@ function findFactoryPriceMatch(lookup, { factory, workingNumber }) {
     }
   }
   return null;
+}
+
+function hasSameFactoryPriceValues(left, right) {
+  return normalizeWorkingKey(left?.workingNumber) === normalizeWorkingKey(right?.workingNumber)
+    && normalizeText(left?.merch).toLowerCase() === normalizeText(right?.merch).toLowerCase();
 }
 
 function normalizeFactoryPriceRecord(record, sheetName, rowNumber, fileName = "") {
@@ -497,6 +516,7 @@ function createEmptyLookup(type) {
     byPo: new Map(),
     byFactory: new Map(),
     byWorking: new Map(),
+    ambiguousFactories: new Set(),
   };
 }
 
