@@ -1,19 +1,17 @@
 {
-  "version": "1.0.0-beta.3.122",
+  "version": "1.0.0-beta.3.123",
   "date": "2026-08-07",
-  "noticeId": "2026-08-07-v1.0.0-beta.3.122",
+  "noticeId": "2026-08-07-v1.0.0-beta.3.123",
   "showPopup": true,
   "added": [
-    "VENT 与 YUEN TAI+XO 新增 PDF 结果核对，按 Invoice Number 汇总核对数量、箱数、Shipment Number 和日期，并生成带异常清单的结果 Excel"
+    "支持 Provide Feedback Accept",
+    "合并通用Excel智能匹配改进",
+    "改进通用Excel智能匹配",
+    "新增 PDF 结果核对"
   ],
-  "improved": [
-    "PDF 核对入口整合到 Shipping 结果操作区，支持大弹窗、Excel/PDF 拖拽、多 PDF 追加和逐个删除；自动化完成后自动显示核对进度",
-    "Microsoft Login / SAP BTP 的 Provide Feedback 支持 Accept：自动填写 Feedback PODD、Feedback LPD、两项 DRC、Cost 和 Comment，并在提交后校验弹窗关闭"
-  ],
+  "improved": [],
   "fixed": [
-    "修复 Ticket 归属统计中 C 类按 Factory 补全时误取第一条款号的问题；多款号无法唯一匹配时保留 Factory，Working Number 与 Merch 留空并给出提示",
-    "导出 Transport 评论并保留补全字段",
-    "完整归档 Transport Mode Change 字段"
+    "修复 Ticket 归属统计中 C 类按 Factory 补全时误取第一条款号的问题；多款号无法唯一匹配时保留 Factory，Working Number 与 Merch 留空并给出提示"
   ],
   "modules": [],
   "sections": []

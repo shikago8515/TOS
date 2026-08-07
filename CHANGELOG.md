@@ -1,3 +1,12 @@
+## [1.0.0-beta.3.123](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.122...v1.0.0-beta.3.123) (2026-08-07)
+
+### Features
+
+* **sap-btp:** 支持 Provide Feedback Accept ([1a1ee4a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/1a1ee4adad780c4ef39f8db7c504eae776c6edb5))
+* **shipping:** 新增 PDF 结果核对 ([a215921](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a215921413f6a59d53bf09ee9600ba04851932f1))
+* 合并通用Excel智能匹配改进 ([57e8143](http://172.16.48.208:3001/luenthai-ai/TOS/commit/57e81439e5d6a136ac0b94277eee5db97c3a9311))
+* 改进通用Excel智能匹配 ([afb8d88](http://172.16.48.208:3001/luenthai-ai/TOS/commit/afb8d88f3e7dfb1d310e4f0655ab9b7687ca2ab3))
+
 ## [1.0.0-beta.3.122](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.121...v1.0.0-beta.3.122) (2026-08-07)
 
 ### Bug Fixes
