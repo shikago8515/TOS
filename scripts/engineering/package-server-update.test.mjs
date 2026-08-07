@@ -122,12 +122,16 @@ test('Gitea main deployment script packages and applies the standard server upda
 
 test('local Beijing deployment script packages, uploads, and applies the standard server update archive', async () => {
   const deployScript = await readFile(new URL('../server/deploy-beijing-from-local.ps1', import.meta.url), 'utf8')
+  const deployWrapper = await readFile(new URL('../server/run-deploy-beijing-from-local.mjs', import.meta.url), 'utf8')
   const packageJson = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'))
 
   assert.equal(
     packageJson.scripts['server:deploy:beijing'],
-    'powershell -ExecutionPolicy Bypass -File scripts/server/deploy-beijing-from-local.ps1',
+    'node scripts/server/run-deploy-beijing-from-local.mjs',
   )
+  assert.match(deployWrapper, /spawnSync\(/)
+  assert.match(deployWrapper, /deploy-beijing-from-local\.ps1/)
+  assert.match(deployWrapper, /stdio: \['ignore', 'inherit', 'inherit'\]/)
   assert.match(deployScript, /"fetch", "gitea", "main", "--prune"/)
   assert.match(deployScript, /"merge", "--ff-only", "gitea\/main"/)
   assert.match(deployScript, /"run", "test:server-package"/)
