@@ -1,3 +1,15 @@
+## [1.0.0-beta.3.119](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.118...v1.0.0-beta.3.119) (2026-08-07)
+
+### Bug Fixes
+
+* 保护北京部署本地临时脚本清理 ([fc578b5](http://172.16.48.208:3001/luenthai-ai/TOS/commit/fc578b5d24176f88b87f02634e758bd16eb43cc0))
+* 保持北京部署 wrapper stdin 打开 ([bec9bff](http://172.16.48.208:3001/luenthai-ai/TOS/commit/bec9bffc43ddbaa9b94dc278b348050817cca282))
+* 修复北京部署脚本传输失败 ([0621019](http://172.16.48.208:3001/luenthai-ai/TOS/commit/06210193222b1dfe5b4d19f7bf49cdca59589ad8))
+* 修复北京部署远端脚本执行 ([ff637ab](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ff637ab733b47633d470c2b7db0af322b648135c))
+* 通过 Node wrapper 运行北京部署 ([625f731](http://172.16.48.208:3001/luenthai-ai/TOS/commit/625f7310905d3d6c71b89593638696bb6ecb1319))
+* 避免北京部署清理本地运行脚本 ([ee9fef6](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ee9fef61535465b80a0022c7bd5cea03070bd424))
+* 防止北京部署 ssh 消费 stdin ([261d9f6](http://172.16.48.208:3001/luenthai-ai/TOS/commit/261d9f6739c159c5f4af9ec3fa8b9dc3abbab477))
+
 ## [1.0.0-beta.3.118](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.117...v1.0.0-beta.3.118) (2026-08-07)
 
 ### Features
