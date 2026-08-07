@@ -51,6 +51,26 @@ export const smartBusinessModules: readonly SmartBusinessModule[] = [
     historyModuleId: 'excel-jane-outbound-compare',
     moduleName: 'Jane - OUTBOUND核对',
   },
+  {
+    moduleId: 'jane',
+    historyModuleId: 'excel-jane',
+    moduleName: 'Jane - 成品表',
+  },
+  {
+    moduleId: 'jessca',
+    historyModuleId: 'excel-jessca',
+    moduleName: 'Jessca - 发票核对',
+  },
+  {
+    moduleId: 'jane-bom-summary',
+    historyModuleId: 'excel-jane-bom-summary',
+    moduleName: 'Jane - BOM汇总',
+  },
+  {
+    moduleId: 'jane-bom-compare',
+    historyModuleId: 'excel-jane-bom-compare',
+    moduleName: 'Jane - BOM Compare',
+  },
 ]
 
 export function findSmartBusinessModule(moduleId: string): SmartBusinessModule | undefined {

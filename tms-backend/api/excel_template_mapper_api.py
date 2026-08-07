@@ -214,7 +214,10 @@ def _raise_processing_error(exc: Exception) -> NoReturn:
 
 
 @router.post("/detect", response_model=ExcelSmartDetectionResponse)
-async def detect_excel_business(files: list[UploadFile] = File(...)):
+async def detect_excel_business(
+    files: list[UploadFile] = File(...),
+    preferred_module_id: str = Form(""),
+):
     try:
         uploads = [
             DetectionUpload(filename=file.filename or "", file=file.file)
@@ -223,6 +226,7 @@ async def detect_excel_business(files: list[UploadFile] = File(...)):
         return await run_in_threadpool(
             excel_smart_dispatch_service.detect_uploads,
             uploads,
+            preferred_module_id=preferred_module_id,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

@@ -17,4 +17,9 @@ describe('ExcelSmartProcessPanel archive polling source', () => {
       /pendingJob\.historyModuleId,\s*pendingJob\.startedAt,\s*index === 0,/,
     )
   })
+
+  it('passes the selected detection scope to the backend', () => {
+    expect(source).toContain('v-model="preferredModuleId"')
+    expect(source).toMatch(/preferredModuleId:\s*preferredModuleId\.value \|\| undefined/)
+  })
 })

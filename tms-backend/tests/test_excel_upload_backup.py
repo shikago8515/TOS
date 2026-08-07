@@ -88,6 +88,33 @@ class ExcelUploadBackupTests(unittest.TestCase):
             self.assertTrue(stored_path.exists())
             self.assertEqual(b"".join(response.stream(4)), b"result workbook")
 
+    def test_minio_storage_lists_local_object_names_with_prefix_and_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            settings = {
+                "storage": {
+                    "local_files": {"enabled": True, "root": temp_dir},
+                    "minio": {},
+                },
+            }
+            root = Path(temp_dir) / "object-storage" / "tos-upload-backups"
+            first = root / "upload-backups" / "jason" / "a.xlsx"
+            second = root / "upload-backups" / "jason" / "b.xlsx"
+            ignored = root / "other" / "c.xlsx"
+            first.parent.mkdir(parents=True, exist_ok=True)
+            ignored.parent.mkdir(parents=True, exist_ok=True)
+            first.write_bytes(b"a")
+            second.write_bytes(b"b")
+            ignored.write_bytes(b"c")
+
+            with patch.object(minio_storage, "get_settings", return_value=settings):
+                names = minio_storage.list_object_names(
+                    "tos-upload-backups",
+                    prefix="upload-backups",
+                    limit=1,
+                )
+
+            self.assertEqual(names, ("upload-backups/jason/a.xlsx",))
+
     def test_backup_service_stores_file_and_records_metadata(self) -> None:
         backup = self._load_backup_module()
 

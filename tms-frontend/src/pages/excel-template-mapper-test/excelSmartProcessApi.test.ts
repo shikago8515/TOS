@@ -39,7 +39,26 @@ describe('excelSmartProcessApi', () => {
     const request = vi.mocked(postFormData).mock.calls[0]?.[0]
     expect(request?.path).toBe('/api/excel-template-mapper/detect')
     expect(request?.formData.getAll('files')).toEqual(files)
+    expect(request?.formData.has('preferred_module_id')).toBe(false)
     expect(request?.onProgress).toBe(onProgress)
+  })
+
+  it('passes preferred module context for scoped detection', async () => {
+    vi.mocked(postFormData).mockResolvedValue({
+      detection_id: 'detection-1',
+      expires_at: '2026-07-15T09:00:00Z',
+      files: [],
+      candidates: [],
+      selected_module_id: 'jane-outbound-compare',
+    })
+    const files = [new File(['tms'], 'tms.xlsx')]
+
+    await detectExcelSmartBusiness(files, undefined, {
+      preferredModuleId: 'jane-outbound-compare',
+    })
+
+    const request = vi.mocked(postFormData).mock.calls[0]?.[0]
+    expect(request?.formData.get('preferred_module_id')).toBe('jane-outbound-compare')
   })
 
   it('dispatches confirmed roles without uploading files again', async () => {
