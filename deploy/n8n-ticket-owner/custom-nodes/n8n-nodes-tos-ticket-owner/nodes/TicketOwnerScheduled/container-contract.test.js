@@ -56,7 +56,11 @@ test("container patches Task Center request-first fallback without changing the 
   );
   const original = await readFile(sourcePath, "utf8");
   const originalOData = await readFile(odataSourcePath, "utf8");
-  const { patchTaskCenterSource, patchN8nODataSource } = await import(
+  const {
+    patchTaskCenterSource,
+    patchN8nODataSource,
+    patchLegacyEarlyHoldDecisionHeadFallback,
+  } = await import(
     pathToFileURL(patchPath).href
   );
   const { SELECTED_TICKET_OWNER_TASK_TYPES } = await import(
@@ -135,6 +139,20 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(originalOData, /"MainAndSubProcessRequestItems"/);
   assert.match(originalOData, /async function lookupReviewMainWorkingNumbersByPo/);
   assert.match(originalOData, siblingFieldFillPattern);
+  const legacyDecisionHeadGuard =
+    "if (includeEarlyHoldFields && !response?.ok && Number(response?.status || 0) === 400) {";
+  const retryEveryFailedExpansionGuard =
+    "if (includeEarlyHoldFields && !response?.ok) {";
+  assert.equal(
+    patchLegacyEarlyHoldDecisionHeadFallback(legacyDecisionHeadGuard),
+    retryEveryFailedExpansionGuard,
+    "an SAP 500 from Items,Comments must retry the same Head with Items only"
+  );
+  assert.equal(
+    patchLegacyEarlyHoldDecisionHeadFallback(retryEveryFailedExpansionGuard),
+    retryEveryFailedExpansionGuard,
+    "the decision-head fallback upgrade must be idempotent"
+  );
   const siblinglessOData = originalOData.replace(siblingFieldFillPattern, "");
   assert.notEqual(siblinglessOData, originalOData);
   assert.match(
