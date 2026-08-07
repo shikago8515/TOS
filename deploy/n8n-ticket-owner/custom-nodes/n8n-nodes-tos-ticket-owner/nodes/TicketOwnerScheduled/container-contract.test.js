@@ -68,7 +68,7 @@ test("container patches Task Center request-first fallback without changing the 
   );
   const patched = patchTaskCenterSource(original);
   const patchedOData = patchN8nODataSource(originalOData);
-  const siblingFieldFillPattern = /    if \(includeEarlyHoldFields\) \{\r?\n      const sharedFields = requestLookup\.earlyHoldFields \|\| requestLookup;[\s\S]*?        customerComments: item\.customerComments \|\| sharedFields\.customerComments \|\| "",\r?\n      \}\)\);\r?\n    \}\r?\n/;
+  const siblingFieldFillPattern = /    if \(includeProvideFeedbackFields\) \{\r?\n      const sharedFields = requestLookup\.provideFeedbackFields \|\| requestLookup;[\s\S]*?        crd: item\.crd \|\| sharedFields\.crd \|\| "",[\s\S]*?        requestedMot: item\.requestedMot \|\| sharedFields\.requestedMot \|\| "",[\s\S]*?        customerComments: item\.customerComments \|\| sharedFields\.customerComments \|\| "",\r?\n      \}\)\);\r?\n    \}\r?\n/;
   const originalReadyBlock = original.match(
     /const TASK_CENTER_READY_SELECTORS = \[(?<selectors>[\s\S]*?)\];/
   )?.groups?.selectors || "";
@@ -139,6 +139,8 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(originalOData, /"MainAndSubProcessRequestItems"/);
   assert.match(originalOData, /async function lookupReviewMainWorkingNumbersByPo/);
   assert.match(originalOData, siblingFieldFillPattern);
+  assert.match(originalOData, /isTransportModeChangeProvideFeedbackTask/);
+  assert.match(originalOData, /extractProvideFeedbackRequestFieldsFromPayload/);
   const legacyDecisionHeadGuard =
     "if (includeEarlyHoldFields && !response?.ok && Number(response?.status || 0) === 400) {";
   const retryEveryFailedExpansionGuard =

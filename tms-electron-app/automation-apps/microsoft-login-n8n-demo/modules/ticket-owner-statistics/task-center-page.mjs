@@ -12,6 +12,7 @@ import {
   extractTicketFieldsFromText,
   getTicketOwnerFieldPolicy,
   isEarlyHoldShipmentRequest,
+  isTransportModeChangeRequest,
   normalizeComparable,
   normalizeTicketPoItems,
   normalizeText,
@@ -21,6 +22,7 @@ import {
 import {
   buildTicketOwnerRowsFromTaskCenterTasks,
   isEarlyHoldShipmentProvideFeedbackTask,
+  isTransportModeChangeProvideFeedbackTask,
   isReviewMainTicketResolutionTask,
   isReviewSubTicketResolutionTask,
   isSelectedTicketOwnerTaskTypeOption,
@@ -31,9 +33,16 @@ import {
   extractEarlyHoldShipmentFieldsFromBusinessFrame,
   prepareEarlyHoldShipmentSections,
 } from "./early-hold-shipment-profile.mjs";
+import {
+  extractTransportModeChangeFieldsFromBusinessFrame,
+  prepareTransportModeChangeSections,
+} from "./transport-mode-change-profile.mjs";
 import { getTicketDetailTypeProfile } from "./ticket-detail-type-profiles.mjs";
 
-export { extractEarlyHoldShipmentFieldsFromBusinessFrame };
+export {
+  extractEarlyHoldShipmentFieldsFromBusinessFrame,
+  extractTransportModeChangeFieldsFromBusinessFrame,
+};
 import {
   parseTaskListCountText,
   readTaskListCounts,
@@ -616,7 +625,10 @@ function extractCompleteRowsFromRequestRecords(records, maxTicketCount) {
       && candidate.row?.branchId !== "UNKNOWN"
       && !(
         normalizeComparable(candidate.row?.["Task Type"]).includes("provide feedback")
-        && isEarlyHoldShipmentRequest(candidate.row?.Request)
+        && (
+          isEarlyHoldShipmentRequest(candidate.row?.Request)
+          || isTransportModeChangeRequest(candidate.row?.Request)
+        )
       )
     ))
     .map((candidate) => candidate.row);
@@ -3239,6 +3251,9 @@ async function readTicketDetail(page, task, timeoutMs, detailFrame = null) {
   if (isEarlyHoldShipmentProvideFeedbackTask(task)) {
     await prepareEarlyHoldShipmentSections(targetFrame);
   }
+  if (isTransportModeChangeProvideFeedbackTask(task)) {
+    await prepareTransportModeChangeSections(targetFrame);
+  }
   const structured = isStructuredTicketFieldsReady(recoveredDetail.structured, task)
     ? recoveredDetail.structured
     : await waitForStructuredTicketFields(targetFrame, task, timeoutMs);
@@ -3984,6 +3999,33 @@ export async function extractTicketFieldsFromBusinessFrame(target, task) {
       poNumber: poItems[0]?.poNumber || fields.poNumber || "",
     };
   }
+  if (
+    normalizeComparable(resolvedTaskType).includes("provide feedback")
+    && isTransportModeChangeRequest(resolvedRequest)
+  ) {
+    const transportFields = await extractTransportModeChangeFieldsFromBusinessFrame(target, fields);
+    const poItems = normalizeTicketPoItems(
+      fields.poItems,
+      transportFields.poItems,
+      {
+        poNumber: fields.poNumber,
+        workingNumber: fields.workingNumber,
+        factoryCode: fields.factoryCode || fields.factory,
+        originalMot: transportFields.originalMot,
+        crd: transportFields.crd,
+        podd: transportFields.podd,
+        requestReason: transportFields.requestReason,
+        requestedMot: transportFields.requestedMot,
+        customerComments: transportFields.customerComments,
+      }
+    );
+    fields = {
+      ...fields,
+      ...transportFields,
+      poItems,
+      poNumber: poItems[0]?.poNumber || fields.poNumber || "",
+    };
+  }
   return {
     kind: extracted?.kind || "unknown",
     fields: {
@@ -3996,8 +4038,10 @@ export async function extractTicketFieldsFromBusinessFrame(target, task) {
       factoryCode: fields.factoryCode || "",
       factory: fields.factory || fields.factoryCode || "",
       originalMot: fields.originalMot || "",
+      crd: fields.crd || "",
       podd: fields.podd || "",
       requestReason: fields.requestReason || "",
+      requestedMot: fields.requestedMot || "",
       requestedPodd: fields.requestedPodd || "",
       customerComments: fields.customerComments || "",
       rawTextSnippet: "",
@@ -4219,6 +4263,16 @@ export function collectOwnerRowWarnings(row) {
       "Requested PODD",
       "Customer Comments",
     ]) {
+      if (!normalizeText(row?.[field])) {
+        warnings.push(`${field} is empty`);
+      }
+    }
+  }
+  if (
+    normalizeComparable(row?.["Task Type"]).includes("provide feedback")
+    && isTransportModeChangeRequest(row?.Request)
+  ) {
+    for (const field of ["Original MOT", "CRD", "PODD", "Requested MOT"]) {
       if (!normalizeText(row?.[field])) {
         warnings.push(`${field} is empty`);
       }
