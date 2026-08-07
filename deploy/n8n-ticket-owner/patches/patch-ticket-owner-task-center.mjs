@@ -1479,13 +1479,13 @@ export function patchN8nODataSource(input) {
     "const DEFAULT_REQUEST_LOOKUP_CONCURRENCY = 6;",
     "const MAX_REQUEST_LOOKUP_CONCURRENCY = 6;",
   ].join(lineEnding);
-  const n8nConcurrencyBlock = [
+  const legacyN8nConcurrencyBlock = [
     "const DEFAULT_REQUEST_LOOKUP_CONCURRENCY = 10;",
     "const MAX_REQUEST_LOOKUP_CONCURRENCY = 10;",
   ].join(lineEnding);
-  if (source.includes(desktopConcurrencyBlock)) {
-    source = source.replace(desktopConcurrencyBlock, n8nConcurrencyBlock);
-  } else if (!source.includes(n8nConcurrencyBlock)) {
+  if (source.includes(legacyN8nConcurrencyBlock)) {
+    source = source.replace(legacyN8nConcurrencyBlock, desktopConcurrencyBlock);
+  } else if (!source.includes(desktopConcurrencyBlock)) {
     throw new Error("n8n OData patch: request concurrency constants were not found.");
   }
 

@@ -118,8 +118,12 @@ test("container patches Task Center request-first fallback without changing the 
   );
   assert.match(
     patchedOData,
-    /const DEFAULT_REQUEST_LOOKUP_CONCURRENCY = 10;[\s\S]*?const MAX_REQUEST_LOOKUP_CONCURRENCY = 10;/,
-    "the isolated n8n executor must run ten request workers without changing the desktop helper"
+    /const DEFAULT_REQUEST_LOOKUP_CONCURRENCY = 6;[\s\S]*?const MAX_REQUEST_LOOKUP_CONCURRENCY = 6;/,
+    "the isolated n8n executor must preserve the established six request workers"
+  );
+  assert.doesNotMatch(
+    patchedOData,
+    /const DEFAULT_REQUEST_LOOKUP_CONCURRENCY = 10;[\s\S]*?const MAX_REQUEST_LOOKUP_CONCURRENCY = 10;/
   );
   assert.match(
     originalOData,
