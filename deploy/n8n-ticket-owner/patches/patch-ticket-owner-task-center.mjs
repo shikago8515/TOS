@@ -1432,7 +1432,7 @@ export function patchN8nODataSource(input) {
     "    resolvedRequestPoItems = normalizeTicketPoItems(requestLookup.poItems).length > 0;",
     "    poItems = normalizeTicketPoItems(poItems, requestLookup.poItems, requestLookup);",
   ].join(lineEnding);
-  const earlyHoldSiblingFieldFillBlock = [
+  const legacyEarlyHoldSiblingFieldFillBlock = [
     earlyHoldLookupMergeMarker,
     "    if (includeEarlyHoldFields) {",
     "      const sharedFields = requestLookup.earlyHoldFields || requestLookup;",
@@ -1446,13 +1446,32 @@ export function patchN8nODataSource(input) {
     "      }));",
     "    }",
   ].join(lineEnding);
-  if (!source.includes(earlyHoldSiblingFieldFillBlock)) {
+  const provideFeedbackSiblingFieldFillBlock = [
+    earlyHoldLookupMergeMarker,
+    "    if (includeProvideFeedbackFields) {",
+    "      const sharedFields = requestLookup.provideFeedbackFields || requestLookup;",
+    "      poItems = poItems.map((item) => ({",
+    "        ...item,",
+    '        originalMot: item.originalMot || sharedFields.originalMot || "",',
+    '        crd: item.crd || sharedFields.crd || "",',
+    '        podd: item.podd || sharedFields.podd || "",',
+    '        requestReason: item.requestReason || sharedFields.requestReason || "",',
+    '        requestedMot: item.requestedMot || sharedFields.requestedMot || "",',
+    '        requestedPodd: item.requestedPodd || sharedFields.requestedPodd || "",',
+    '        customerComments: item.customerComments || sharedFields.customerComments || "",',
+    "      }));",
+    "    }",
+  ].join(lineEnding);
+  const siblingFieldFillBlock = source.includes("const includeProvideFeedbackFields")
+    ? provideFeedbackSiblingFieldFillBlock
+    : legacyEarlyHoldSiblingFieldFillBlock;
+  if (!source.includes(siblingFieldFillBlock)) {
     if (!source.includes(earlyHoldLookupMergeMarker)) {
-      throw new Error("n8n OData patch: Early/Hold sibling field merge point was not found.");
+      throw new Error("n8n OData patch: Provide Feedback sibling field merge point was not found.");
     }
     source = source.replace(
       earlyHoldLookupMergeMarker,
-      earlyHoldSiblingFieldFillBlock
+      siblingFieldFillBlock
     );
   }
 
@@ -1460,13 +1479,13 @@ export function patchN8nODataSource(input) {
     "const DEFAULT_REQUEST_LOOKUP_CONCURRENCY = 6;",
     "const MAX_REQUEST_LOOKUP_CONCURRENCY = 6;",
   ].join(lineEnding);
-  const n8nConcurrencyBlock = [
+  const legacyN8nConcurrencyBlock = [
     "const DEFAULT_REQUEST_LOOKUP_CONCURRENCY = 10;",
     "const MAX_REQUEST_LOOKUP_CONCURRENCY = 10;",
   ].join(lineEnding);
-  if (source.includes(desktopConcurrencyBlock)) {
-    source = source.replace(desktopConcurrencyBlock, n8nConcurrencyBlock);
-  } else if (!source.includes(n8nConcurrencyBlock)) {
+  if (source.includes(legacyN8nConcurrencyBlock)) {
+    source = source.replace(legacyN8nConcurrencyBlock, desktopConcurrencyBlock);
+  } else if (!source.includes(desktopConcurrencyBlock)) {
     throw new Error("n8n OData patch: request concurrency constants were not found.");
   }
 
@@ -1540,7 +1559,7 @@ export function patchN8nODataSource(input) {
   }
 
   const sharedDetailPagePattern =
-    /export function requiresTicketOwnerDetailPage\([^)]*\) \{[\s\S]*?\n\}(?=\n\nexport function isReviewMainTicketResolutionTask)/;
+    /export function requiresTicketOwnerDetailPage\([^)]*\) \{[\s\S]*?\n\}(?=\n\n(?:async function lookupReviewSubRequestItems|export function isReviewMainTicketResolutionTask))/;
   const n8nRequestOnlyDetailPageHelper = [
     "export function requiresTicketOwnerDetailPage() {",
     "  // N8N server request-only mode: every supported Ticket type uses the",

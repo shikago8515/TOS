@@ -1,3 +1,34 @@
+## [1.0.0-beta.3.122](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.121...v1.0.0-beta.3.122) (2026-08-07)
+
+### Bug Fixes
+
+* **ticket:** 完整归档 Transport Mode Change 字段 ([b53cdc0](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b53cdc025c157606c3b880701a9440e0b3286944))
+* **ticket:** 导出 Transport 评论并保留补全字段 ([2d2ec2b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/2d2ec2ba3b499ae456de046c3310043d7c754d43))
+
+## [1.0.0-beta.3.121](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.120...v1.0.0-beta.3.121) (2026-08-07)
+
+### Bug Fixes
+
+* **ticket:** 保持 n8n 六并发采集 ([9fe7b28](http://172.16.48.208:3001/luenthai-ai/TOS/commit/9fe7b28d6665badef4832f2561713f6fa3dbf9b9))
+
+## [1.0.0-beta.3.120](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.119...v1.0.0-beta.3.120) (2026-08-07)
+
+### Features
+
+* **ticket:** 支持 Transport Mode Change 归属采集 ([b0436b5](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b0436b560add0ddde65e5f31d8601cc1cd7bab93))
+
+## [1.0.0-beta.3.119](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.118...v1.0.0-beta.3.119) (2026-08-07)
+
+### Bug Fixes
+
+* 保护北京部署本地临时脚本清理 ([fc578b5](http://172.16.48.208:3001/luenthai-ai/TOS/commit/fc578b5d24176f88b87f02634e758bd16eb43cc0))
+* 保持北京部署 wrapper stdin 打开 ([bec9bff](http://172.16.48.208:3001/luenthai-ai/TOS/commit/bec9bffc43ddbaa9b94dc278b348050817cca282))
+* 修复北京部署脚本传输失败 ([0621019](http://172.16.48.208:3001/luenthai-ai/TOS/commit/06210193222b1dfe5b4d19f7bf49cdca59589ad8))
+* 修复北京部署远端脚本执行 ([ff637ab](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ff637ab733b47633d470c2b7db0af322b648135c))
+* 通过 Node wrapper 运行北京部署 ([625f731](http://172.16.48.208:3001/luenthai-ai/TOS/commit/625f7310905d3d6c71b89593638696bb6ecb1319))
+* 避免北京部署清理本地运行脚本 ([ee9fef6](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ee9fef61535465b80a0022c7bd5cea03070bd424))
+* 防止北京部署 ssh 消费 stdin ([261d9f6](http://172.16.48.208:3001/luenthai-ai/TOS/commit/261d9f6739c159c5f4af9ec3fa8b9dc3abbab477))
+
 ## [1.0.0-beta.3.118](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.117...v1.0.0-beta.3.118) (2026-08-07)
 
 ### Features

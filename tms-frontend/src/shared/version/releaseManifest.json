@@ -1,35 +1,37 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.118",
-  "tag": "v1.0.0-beta.3.118",
-  "gitSha": "6e3f66114b06d50ee4e81ac46be0ea14f26a193d",
+  "version": "1.0.0-beta.3.122",
+  "tag": "v1.0.0-beta.3.122",
+  "gitSha": "2d2ec2ba3b499ae456de046c3310043d7c754d43",
   "releaseDate": "2026-08-07",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.118",
+    "version": "1.0.0-beta.3.122",
     "date": "2026-08-07",
-    "noticeId": "2026-08-07-v1.0.0-beta.3.118",
-    "showPopup": true,
-    "added": [
-      "添加 OC Available 产能管理"
-    ],
+    "noticeId": "2026-08-07-v1.0.0-beta.3.122",
+    "showPopup": false,
+    "added": [],
     "improved": [],
-    "fixed": [],
+    "fixed": [
+      "导出 Transport 评论并保留补全字段",
+      "完整归档 Transport Mode Change 字段"
+    ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.118",
-    "version": "1.0.0-beta.3.118",
+    "noticeId": "v1.0.0-beta.3.122",
+    "version": "1.0.0-beta.3.122",
     "releaseDate": "2026-08-07",
-    "showPopup": true,
-    "level": "feature",
+    "showPopup": false,
+    "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
       {
-        "title": "新增",
-        "icon": "sparkles",
+        "title": "修复",
+        "icon": "check-circle",
         "items": [
-          "添加 OC Available 产能管理"
+          "导出 Transport 评论并保留补全字段",
+          "完整归档 Transport Mode Change 字段"
         ]
       }
     ]

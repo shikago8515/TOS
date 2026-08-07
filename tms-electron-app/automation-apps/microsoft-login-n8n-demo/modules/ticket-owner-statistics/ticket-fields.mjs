@@ -7,8 +7,10 @@ export const TICKET_OWNER_COLUMNS = [
   "Factory",
   "Merch",
   "Original MOT",
+  "CRD",
   "PODD",
   "Request Reason",
+  "Requested MOT",
   "Requested PODD",
   "Customer Comments",
 ];
@@ -167,6 +169,10 @@ export function isEarlyHoldShipmentRequest(value) {
   return normalizeComparable(value).replace(/\s*\/\s*/g, "/") === "early/hold shipment";
 }
 
+export function isTransportModeChangeRequest(value) {
+  return normalizeComparable(value) === "transport mode change";
+}
+
 export function extractTaskInfoFromText(text, cells = []) {
   const normalizedText = normalizeText(text);
   const normalizedCells = Array.isArray(cells)
@@ -323,9 +329,14 @@ export function resolveTicketOwnerRow(task, detail = {}, options = {}) {
       || (fieldPolicy.page.workingNumber ? task.workingNumber : "")
     )
     : "";
+  const includeProvideFeedbackFields = branch.id === "A" && (
+    isEarlyHoldShipmentRequest(request) || isTransportModeChangeRequest(request)
+  );
+  const includeTransportModeChangeFields = branch.id === "A"
+    && isTransportModeChangeRequest(request);
   const includeEarlyHoldShipmentFields = branch.id === "A"
     && isEarlyHoldShipmentRequest(request);
-  const earlyHoldValue = (camelCaseKey, columnName) => includeEarlyHoldShipmentFields
+  const provideFeedbackValue = (camelCaseKey, columnName) => includeProvideFeedbackFields
     ? normalizeText(
       detail?.[camelCaseKey]
       || detail?.[columnName]
@@ -333,8 +344,14 @@ export function resolveTicketOwnerRow(task, detail = {}, options = {}) {
       || task?.[columnName]
     )
     : "";
-  const earlyHoldDateValue = (camelCaseKey, columnName) => normalizeSapODataDate(
-    earlyHoldValue(camelCaseKey, columnName)
+  const provideFeedbackDateValue = (camelCaseKey, columnName) => normalizeSapODataDate(
+    provideFeedbackValue(camelCaseKey, columnName)
+  );
+  const requestSpecificValue = (enabled, camelCaseKey, columnName) => enabled
+    ? provideFeedbackValue(camelCaseKey, columnName)
+    : "";
+  const requestSpecificDateValue = (enabled, camelCaseKey, columnName) => normalizeSapODataDate(
+    requestSpecificValue(enabled, camelCaseKey, columnName)
   );
 
   return {
@@ -345,11 +362,13 @@ export function resolveTicketOwnerRow(task, detail = {}, options = {}) {
     "Working Number": normalizeWorkingNumber(workingNumber),
     Factory: factory,
     Merch: merch,
-    "Original MOT": earlyHoldValue("originalMot", "Original MOT"),
-    PODD: earlyHoldDateValue("podd", "PODD"),
-    "Request Reason": earlyHoldValue("requestReason", "Request Reason"),
-    "Requested PODD": earlyHoldDateValue("requestedPodd", "Requested PODD"),
-    "Customer Comments": earlyHoldValue("customerComments", "Customer Comments"),
+    "Original MOT": provideFeedbackValue("originalMot", "Original MOT"),
+    CRD: requestSpecificDateValue(includeTransportModeChangeFields, "crd", "CRD"),
+    PODD: provideFeedbackDateValue("podd", "PODD"),
+    "Request Reason": provideFeedbackValue("requestReason", "Request Reason"),
+    "Requested MOT": requestSpecificValue(includeTransportModeChangeFields, "requestedMot", "Requested MOT"),
+    "Requested PODD": requestSpecificDateValue(includeEarlyHoldShipmentFields, "requestedPodd", "Requested PODD"),
+    "Customer Comments": provideFeedbackValue("customerComments", "Customer Comments"),
     branchId: branch.id,
     branchTitle: branch.title,
     sourceNotes: branch.description,
@@ -368,8 +387,10 @@ export function resolveTicketOwnerRows(task, detail = {}, options = {}) {
       factoryCode: detail.factoryCode || detail.factory || task?.factoryCode || task?.factory,
       merch: detail.merch || task?.merch,
       originalMot: detail.originalMot || detail["Original MOT"] || task?.originalMot || task?.["Original MOT"],
+      crd: detail.crd || detail.CRD || task?.crd || task?.CRD,
       podd: detail.podd || detail.PODD || task?.podd || task?.PODD,
       requestReason: detail.requestReason || detail["Request Reason"] || task?.requestReason || task?.["Request Reason"],
+      requestedMot: detail.requestedMot || detail["Requested MOT"] || task?.requestedMot || task?.["Requested MOT"],
       requestedPodd: detail.requestedPodd || detail["Requested PODD"] || task?.requestedPodd || task?.["Requested PODD"],
       customerComments: detail.customerComments || detail["Customer Comments"] || task?.customerComments || task?.["Customer Comments"],
     }
@@ -400,12 +421,20 @@ export function resolveTicketOwnerRows(task, detail = {}, options = {}) {
       originalMot: item.originalMot || (scalarBelongsToItem
         ? (detail.originalMot || detail["Original MOT"] || task?.originalMot || task?.["Original MOT"])
         : ""),
+      crd: item.crd || (scalarBelongsToItem
+        ? (detail.crd || detail.CRD || task?.crd || task?.CRD)
+        : ""),
       podd: item.podd || (scalarBelongsToItem
         ? (detail.podd || detail.PODD || task?.podd || task?.PODD)
         : ""),
       requestReason: item.requestReason || (scalarBelongsToItem
         ? (detail.requestReason || detail["Request Reason"] || task?.requestReason || task?.["Request Reason"])
         : ""),
+      requestedMot: item.requestedMot
+        || detail.requestedMot
+        || detail["Requested MOT"]
+        || task?.requestedMot
+        || task?.["Requested MOT"],
       requestedPodd: item.requestedPodd
         || detail.requestedPodd
         || detail["Requested PODD"]
@@ -436,8 +465,10 @@ export function normalizeTicketPoItems(...sources) {
       factory: "",
       merch: "",
       originalMot: "",
+      crd: "",
       podd: "",
       requestReason: "",
+      requestedMot: "",
       requestedPodd: "",
       customerComments: "",
     };
@@ -448,8 +479,10 @@ export function normalizeTicketPoItems(...sources) {
       factory: existing.factory || normalizeText(values.factory || values.factoryCode),
       merch: existing.merch || normalizeText(values.merch),
       originalMot: existing.originalMot || normalizeText(values.originalMot || values["Original MOT"]),
+      crd: existing.crd || normalizeText(values.crd || values.CRD),
       podd: existing.podd || normalizeText(values.podd || values.PODD),
       requestReason: existing.requestReason || normalizeText(values.requestReason || values["Request Reason"]),
+      requestedMot: existing.requestedMot || normalizeText(values.requestedMot || values["Requested MOT"]),
       requestedPodd: existing.requestedPodd || normalizeText(values.requestedPodd || values["Requested PODD"]),
       customerComments: existing.customerComments || normalizeText(values.customerComments || values["Customer Comments"]),
     };
@@ -544,12 +577,20 @@ export function normalizeTicketPoItems(...sources) {
           || source.modeOfTransportExternal_name
           || source.modeOfTransportExternalName
           || source.modeOfTransportLabel,
+        crd: source.crd
+          || source.CRD
+          || source.customerRequestedDate,
         podd: source.podd
           || source.PODD
           || source.purchaseOrderDeliveryDate,
         requestReason: source.requestReason
           || source["Request Reason"]
           || source.RequestReasonLabel,
+        requestedMot: source.requestedMot
+          || source.requestedMOT
+          || source["Requested MOT"]
+          || source.requestedModeOfTransport
+          || source.requestedModeOfTransport_name,
         requestedPodd: source.requestedPodd
           || source.requestedPODD
           || source["Requested PODD"],

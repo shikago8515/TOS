@@ -160,7 +160,7 @@ function writeStyledTicketOwnerWorkbook(outputXlsxPath, workbookRows, executionS
 }
 
 function buildWorksheetXml(rows, tableRef) {
-  const columnWidths = [16, 30, 34, 18, 22, 16, 16, 18, 16, 22, 20, 42];
+  const columnWidths = [16, 30, 34, 18, 22, 16, 16, 18, 16, 16, 22, 20, 20, 42];
   const columnsXml = TICKET_OWNER_COLUMNS.map((_, index) => (
     `<col min="${index + 1}" max="${index + 1}" width="${columnWidths[index] || 18}" customWidth="1"/>`
   )).join("");

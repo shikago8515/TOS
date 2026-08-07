@@ -1,5 +1,6 @@
 import {
   isEarlyHoldShipmentRequest,
+  isTransportModeChangeRequest,
   normalizeComparable,
   normalizeTicketPoItems,
   normalizeText,
@@ -18,8 +19,19 @@ import {
   REVIEW_SUB_ITEM_ENTITY_SET,
   REVIEW_SUB_ITEM_SELECT,
 } from "./review-sub-request-profile.mjs";
+import {
+  extractEarlyHoldShipmentFieldsFromRequestPayload,
+  extractProvideFeedbackRequestFieldsFromPayload,
+  extractTransportModeChangeFieldsFromRequestPayload,
+  shouldLookupProvideFeedbackComments,
+} from "./provide-feedback-request-payload.mjs";
 
 export { isReviewSubTicketResolutionTask } from "./review-sub-request-profile.mjs";
+export {
+  extractEarlyHoldShipmentFieldsFromRequestPayload,
+  extractTransportModeChangeFieldsFromRequestPayload,
+  shouldLookupProvideFeedbackComments,
+} from "./provide-feedback-request-payload.mjs";
 
 const MAIN_SERVICE_BASE = "/zscmnggtstkfs.comadidasproductsupplyzscmnggtstkfs/v2/main-service/";
 const DECISIONS_SERVICE_BASE = "/zscpoadecfs.comadidasproductsupplyzscpoadecfs/v2/make-decisions/";
@@ -52,117 +64,6 @@ export const SUPPORTED_TICKET_OWNER_TASK_TYPES = Object.freeze([
 export const SELECTED_TICKET_OWNER_TASK_TYPES = Object.freeze([
   ...SUPPORTED_TICKET_OWNER_TASK_TYPES,
 ]);
-
-export function extractEarlyHoldShipmentFieldsFromRequestPayload(...sources) {
-  const nodes = [];
-  const seen = new Set();
-  const visit = (value, depth = 0) => {
-    if (value == null || depth > 6) return;
-    if (typeof value !== "object") return;
-    if (seen.has(value)) return;
-    seen.add(value);
-    nodes.push(value);
-    if (Array.isArray(value)) {
-      value.forEach((item) => visit(item, depth + 1));
-      return;
-    }
-    Object.values(value).forEach((item) => visit(item, depth + 1));
-  };
-  sources.forEach((source) => visit(source));
-
-  const normalizeKey = (value) => String(value || "")
-    .replace(/[^a-z0-9]/gi, "")
-    .toLocaleLowerCase("en-US");
-  const primitiveText = (value) => {
-    if (value == null || typeof value === "object") return "";
-    const text = normalizeText(value);
-    return /^(?:null|undefined)$/i.test(text) ? "" : text;
-  };
-  const firstByKeys = (keys) => {
-    for (const wantedKey of keys.map(normalizeKey)) {
-      for (const node of nodes) {
-        if (Array.isArray(node)) continue;
-        for (const [key, value] of Object.entries(node)) {
-          if (normalizeKey(key) !== wantedKey) continue;
-          const text = primitiveText(value);
-          if (text) return text;
-        }
-      }
-    }
-    return "";
-  };
-  const firstNamedValue = (labelPattern) => {
-    for (const node of nodes) {
-      if (!node || Array.isArray(node)) continue;
-      const label = normalizeText(
-        node.name || node.Name || node.label || node.Label || node.title || node.Title
-      );
-      if (!labelPattern.test(label)) continue;
-      const value = primitiveText(
-        node.value ?? node.Value ?? node.fieldValue ?? node.FieldValue ?? node.text ?? node.Text
-      );
-      if (value) return value;
-    }
-    return "";
-  };
-  const comments = [];
-  const addCommentValues = (value, depth = 0) => {
-    if (value == null || depth > 4) return;
-    if (typeof value !== "object") {
-      const text = normalizeText(value);
-      if (text && !comments.includes(text)) comments.push(text);
-      return;
-    }
-    if (Array.isArray(value)) {
-      value.forEach((item) => addCommentValues(item, depth + 1));
-      return;
-    }
-    const preferred = value.commentText ?? value.CommentText
-      ?? value.comment ?? value.Comment ?? value.text ?? value.Text
-      ?? value.value ?? value.Value;
-    if (preferred != null && typeof preferred !== "object") {
-      addCommentValues(preferred, depth + 1);
-    }
-  };
-  const commentKeys = new Set([
-    "comment",
-    "commenttext",
-    "customercomments",
-    "customercomment",
-    "feedbackcomment",
-    "feedbackcomments",
-    "comments",
-    "commentlist",
-    "listcomments",
-  ]);
-  for (const node of nodes) {
-    if (!node || Array.isArray(node)) continue;
-    for (const [key, value] of Object.entries(node)) {
-      if (commentKeys.has(normalizeKey(key))) addCommentValues(value);
-    }
-  }
-
-  return {
-    originalMot: firstByKeys([
-      "originalMot",
-      "Original MOT",
-      "modeOfTransportExternal_name",
-      "modeOfTransportExternalName",
-      "modeOfTransportLabel",
-      "modeOfTransport",
-    ]),
-    podd: firstByKeys(["podd", "PODD", "purchaseOrderDeliveryDate"]),
-    requestReason: firstByKeys(["requestReason", "Request Reason", "RequestReasonLabel"]),
-    requestedPodd: firstByKeys([
-      "requestedPodd",
-      "requestedPODD",
-      "Requested PODD",
-      "requestedPurchaseOrderDeliveryDate",
-    ]) || firstNamedValue(/^Requested\s+PODD$/i),
-    customerComments: comments.join(" | ")
-      || firstNamedValue(/^Customer\s+Comments?$/i),
-  };
-}
 
 export async function buildTicketOwnerRowsFromTaskCenterTasks(page, tasks, options = {}) {
   const maxTicketCount = normalizeTicketLimit(options.maxTicketCount);
@@ -294,8 +195,10 @@ export async function buildTicketOwnerRowsFromTaskCenterTasks(page, tasks, optio
           workingNumber: lookup.workingNumber || directRequestAreaRow?.["Working Number"] || base.workingNumber,
           factoryCode: lookup.factoryCode || directRequestAreaRow?.Factory || base.factoryCode,
           originalMot: lookup.originalMot || base.originalMot,
+          crd: lookup.crd || base.crd,
           podd: lookup.podd || base.podd,
           requestReason: lookup.requestReason || base.requestReason,
+          requestedMot: lookup.requestedMot || base.requestedMot,
           requestedPodd: lookup.requestedPodd || base.requestedPodd,
           customerComments: lookup.customerComments || base.customerComments,
         });
@@ -603,8 +506,10 @@ async function resolveTicketLookup(page, base, task, cache, options = {}) {
   let userTaskId = base.userTaskId;
   let resolvedRequestPoItems = false;
   let originalMot = base.originalMot;
+  let crd = base.crd;
   let podd = base.podd;
   let requestReason = base.requestReason;
+  let requestedMot = base.requestedMot;
   let requestedPodd = base.requestedPodd;
   let customerComments = base.customerComments;
   const isReviewMainTask = isReviewMainTicketResolutionTask(task || base.taskType);
@@ -614,6 +519,13 @@ async function resolveTicketLookup(page, base, task, cache, options = {}) {
     taskType: base.taskType,
     request: base.request,
   });
+  const includeTransportModeChangeFields = isTransportModeChangeProvideFeedbackTask({
+    ...(task || {}),
+    taskType: base.taskType,
+    request: base.request,
+  });
+  const includeProvideFeedbackFields = includeEarlyHoldFields
+    || includeTransportModeChangeFields;
 
   if (!page || typeof page.evaluate !== "function") {
     const selected = pickLookupItemByPo(poItems, poNumber) || poItems[0] || null;
@@ -627,8 +539,10 @@ async function resolveTicketLookup(page, base, task, cache, options = {}) {
       source,
       attempts,
       originalMot,
+      crd,
       podd,
       requestReason,
+      requestedMot,
       requestedPodd,
       customerComments,
     };
@@ -654,8 +568,10 @@ async function resolveTicketLookup(page, base, task, cache, options = {}) {
       source,
       attempts,
       originalMot,
+      crd,
       podd,
       requestReason,
+      requestedMot,
       requestedPodd,
       customerComments,
     };
@@ -671,13 +587,15 @@ async function resolveTicketLookup(page, base, task, cache, options = {}) {
         : await lookupDecisionRequestItems(page, requestId, userTaskId, poNumber, attempts));
     resolvedRequestPoItems = normalizeTicketPoItems(requestLookup.poItems).length > 0;
     poItems = normalizeTicketPoItems(poItems, requestLookup.poItems, requestLookup);
-    if (includeEarlyHoldFields) {
-      const sharedFields = requestLookup.earlyHoldFields || requestLookup;
+    if (includeProvideFeedbackFields) {
+      const sharedFields = requestLookup.provideFeedbackFields || requestLookup;
       poItems = poItems.map((item) => ({
         ...item,
         originalMot: item.originalMot || sharedFields.originalMot || "",
+        crd: item.crd || sharedFields.crd || "",
         podd: item.podd || sharedFields.podd || "",
         requestReason: item.requestReason || sharedFields.requestReason || "",
+        requestedMot: item.requestedMot || sharedFields.requestedMot || "",
         requestedPodd: item.requestedPodd || sharedFields.requestedPodd || "",
         customerComments: item.customerComments || sharedFields.customerComments || "",
       }));
@@ -687,8 +605,10 @@ async function resolveTicketLookup(page, base, task, cache, options = {}) {
     workingNumber = selected?.workingNumber || requestLookup.workingNumber || workingNumber;
     factoryCode = selected?.factoryCode || requestLookup.factoryCode || factoryCode;
     originalMot = requestLookup.originalMot || originalMot;
+    crd = requestLookup.crd || crd;
     podd = requestLookup.podd || podd;
     requestReason = requestLookup.requestReason || requestReason;
+    requestedMot = requestLookup.requestedMot || requestedMot;
     requestedPodd = requestLookup.requestedPodd || requestedPodd;
     customerComments = requestLookup.customerComments || customerComments;
     requestId = requestLookup.requestId || requestId;
@@ -788,8 +708,10 @@ async function resolveTicketLookup(page, base, task, cache, options = {}) {
     source,
     attempts,
     originalMot,
+    crd,
     podd,
     requestReason,
+    requestedMot,
     requestedPodd,
     customerComments,
   };
@@ -912,10 +834,11 @@ async function lookupDecisionRequestItems(page, requestId, userTaskId, preferred
   const item = pickLookupItemByPo(expandedPoItems, preferredPoNumber)
     || expandedPoItems[0]
     || null;
-  const commentItems = normalizeComparable(head?.requestTypeCode) === "ehsh"
+  const requestTypeCode = normalizeComparable(head?.requestTypeCode);
+  const commentItems = shouldLookupProvideFeedbackComments(requestTypeCode)
     ? await lookupDecisionRequestComments(page, keyPath, requestId, head?.Comments, attempts)
     : [];
-  const earlyHoldFields = extractEarlyHoldShipmentFieldsFromRequestPayload(
+  const provideFeedbackFields = extractProvideFeedbackRequestFieldsFromPayload(
     head,
     items,
     commentItems
@@ -926,7 +849,8 @@ async function lookupDecisionRequestItems(page, requestId, userTaskId, preferred
     factoryCode: item?.factoryCode || "",
     poItems: expandedPoItems,
     source: item ? (items.length > 0 ? "ProcessRequests_Head/Items" : "ProcessRequests_Head") : "",
-    ...earlyHoldFields,
+    ...provideFeedbackFields,
+    provideFeedbackFields,
   };
 }
 
@@ -1519,8 +1443,10 @@ function taskToBaseFields(task) {
       named["Original MOT"],
       named.modeOfTransportExternal_name
     ),
+    crd: pickFirstValue(task.crd, named.CRD, named.customerRequestedDate),
     podd: pickFirstValue(task.podd, named.PODD, named.purchaseOrderDeliveryDate),
     requestReason: pickFirstValue(task.requestReason, named["Request Reason"], named.RequestReasonLabel),
+    requestedMot: pickFirstValue(task.requestedMot, named["Requested MOT"], named.requestedMOT),
     requestedPodd: pickFirstValue(task.requestedPodd, named["Requested PODD"], named.requestedPODD),
     customerComments: pickFirstValue(task.customerComments, named["Customer Comments"]),
   };
@@ -1808,6 +1734,21 @@ export function isEarlyHoldShipmentProvideFeedbackTask(taskOrType) {
     return isEarlyHoldShipmentRequest(searchText);
   }
   return isEarlyHoldShipmentRequest(
+    taskOrType.request
+    || taskOrType.Request
+    || resolveRequestValue(taskOrType)
+  );
+}
+
+export function isTransportModeChangeProvideFeedbackTask(taskOrType) {
+  const searchText = taskTypeSearchText(taskOrType);
+  if (!searchText.includes("provide feedback")) {
+    return false;
+  }
+  if (!taskOrType || typeof taskOrType !== "object") {
+    return isTransportModeChangeRequest(searchText);
+  }
+  return isTransportModeChangeRequest(
     taskOrType.request
     || taskOrType.Request
     || resolveRequestValue(taskOrType)

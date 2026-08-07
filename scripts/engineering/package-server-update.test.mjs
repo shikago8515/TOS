@@ -122,12 +122,17 @@ test('Gitea main deployment script packages and applies the standard server upda
 
 test('local Beijing deployment script packages, uploads, and applies the standard server update archive', async () => {
   const deployScript = await readFile(new URL('../server/deploy-beijing-from-local.ps1', import.meta.url), 'utf8')
+  const deployWrapper = await readFile(new URL('../server/run-deploy-beijing-from-local.mjs', import.meta.url), 'utf8')
   const packageJson = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'))
 
   assert.equal(
     packageJson.scripts['server:deploy:beijing'],
-    'powershell -ExecutionPolicy Bypass -File scripts/server/deploy-beijing-from-local.ps1',
+    'node scripts/server/run-deploy-beijing-from-local.mjs',
   )
+  assert.match(deployWrapper, /spawn\(/)
+  assert.match(deployWrapper, /deploy-beijing-from-local\.ps1/)
+  assert.match(deployWrapper, /stdio: \['pipe', 'inherit', 'inherit'\]/)
+  assert.match(deployWrapper, /child\.stdin\.on\('error'/)
   assert.match(deployScript, /"fetch", "gitea", "main", "--prune"/)
   assert.match(deployScript, /"merge", "--ff-only", "gitea\/main"/)
   assert.match(deployScript, /"run", "test:server-package"/)
@@ -146,9 +151,21 @@ test('local Beijing deployment script packages, uploads, and applies the standar
   assert.match(deployScript, /http:\/\/127\.0\.0\.1\/tos\//)
   assert.match(deployScript, /\$normalizedInputText = \$InputText -replace "`r`n\?", "`n"/)
   assert.match(deployScript, /New-TemporaryFile/)
-  assert.match(deployScript, /"type"/)
-  assert.match(deployScript, /"\|"/)
-  assert.match(deployScript, /cmd\.exe/)
+  assert.match(deployScript, /function Invoke-RemoteBashScript/)
+  assert.match(deployScript, /\$scriptFilePath = \[System\.IO\.Path\]::GetFullPath\(\$scriptFile\.FullName\)/)
+  assert.match(deployScript, /\$tempRoot = \[System\.IO\.Path\]::GetFullPath\(\[System\.IO\.Path\]::GetTempPath\(\)\)/)
+  assert.match(deployScript, /Invoke-External -File ssh -Arguments \(@\("-n", \$RemoteTarget, "bash", \$remoteScriptPath\) \+ \$Arguments\)/)
+  assert.match(deployScript, /& ssh -n \$RemoteTarget rm -f \$remoteScriptPath/)
+  assert.match(deployScript, /Invoke-RemoteBashScript -RemoteTarget \$remoteTarget -ScriptText \$prepareRemoteScript/)
+  assert.match(deployScript, /Invoke-RemoteBashScript -RemoteTarget \$remoteTarget -ScriptText \$applyRemoteScript/)
+  assert.doesNotMatch(deployScript, /Get-Content -Raw -Encoding UTF8[^\r\n]*\| & \$File @Arguments/)
+  assert.doesNotMatch(deployScript, /Remove-Item -LiteralPath \$scriptFile\.FullName/)
+  assert.doesNotMatch(deployScript, /Remove-Item -LiteralPath \$scriptFilePath/)
+  assert.doesNotMatch(deployScript, /"type"/)
+  assert.doesNotMatch(deployScript, /"\|"/)
+  assert.doesNotMatch(deployScript, /cmd\.exe/)
+  assert.doesNotMatch(deployScript, /-InputText \$prepareRemoteScript/)
+  assert.doesNotMatch(deployScript, /-InputText \$applyRemoteScript/)
   assert.doesNotMatch(deployScript, /\$InputText \| & \$File @Arguments/)
   assert.doesNotMatch(deployScript, /deploy-to-beijing\.sh/)
   assert.doesNotMatch(deployScript, /git pull/)
