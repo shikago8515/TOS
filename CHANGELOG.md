@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.121](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.120...v1.0.0-beta.3.121) (2026-08-07)
+
+### Bug Fixes
+
+* **ticket:** 保持 n8n 六并发采集 ([9fe7b28](http://172.16.48.208:3001/luenthai-ai/TOS/commit/9fe7b28d6665badef4832f2561713f6fa3dbf9b9))
+
 ## [1.0.0-beta.3.120](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.119...v1.0.0-beta.3.120) (2026-08-07)
 
 ### Features

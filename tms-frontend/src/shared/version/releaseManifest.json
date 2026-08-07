@@ -1,35 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.120",
-  "tag": "v1.0.0-beta.3.120",
-  "gitSha": "b0436b560add0ddde65e5f31d8601cc1cd7bab93",
+  "version": "1.0.0-beta.3.121",
+  "tag": "v1.0.0-beta.3.121",
+  "gitSha": "9fe7b28d6665badef4832f2561713f6fa3dbf9b9",
   "releaseDate": "2026-08-07",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.120",
+    "version": "1.0.0-beta.3.121",
     "date": "2026-08-07",
-    "noticeId": "2026-08-07-v1.0.0-beta.3.120",
-    "showPopup": true,
-    "added": [
-      "支持 Transport Mode Change 归属采集"
-    ],
+    "noticeId": "2026-08-07-v1.0.0-beta.3.121",
+    "showPopup": false,
+    "added": [],
     "improved": [],
-    "fixed": [],
+    "fixed": [
+      "保持 n8n 六并发采集"
+    ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.120",
-    "version": "1.0.0-beta.3.120",
+    "noticeId": "v1.0.0-beta.3.121",
+    "version": "1.0.0-beta.3.121",
     "releaseDate": "2026-08-07",
-    "showPopup": true,
-    "level": "feature",
+    "showPopup": false,
+    "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
       {
-        "title": "新增",
-        "icon": "sparkles",
+        "title": "修复",
+        "icon": "check-circle",
         "items": [
-          "支持 Transport Mode Change 归属采集"
+          "保持 n8n 六并发采集"
         ]
       }
     ]
