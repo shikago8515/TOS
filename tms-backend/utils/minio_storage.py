@@ -176,6 +176,46 @@ def get_object_response(bucket: str, object_key: str) -> Any:
     return client.get_object(bucket, object_key)
 
 
+def list_object_names(
+    bucket: str,
+    *,
+    prefix: str = "",
+    recursive: bool = True,
+    limit: int | None = None,
+) -> tuple[str, ...]:
+    if limit is not None and limit <= 0:
+        return ()
+    if _local_files_enabled():
+        return _list_local_object_names(
+            bucket,
+            prefix=prefix,
+            recursive=recursive,
+            limit=limit,
+        )
+
+    try:
+        client = _build_minio_client()
+        objects = client.list_objects(bucket, prefix=prefix, recursive=recursive)
+        names: list[str] = []
+        for item in objects:
+            object_name = str(getattr(item, "object_name", "") or "")
+            if not object_name:
+                continue
+            names.append(object_name)
+            if limit is not None and len(names) >= limit:
+                break
+        return tuple(names)
+    except Exception:
+        if not _minio_fallback_to_local_files():
+            raise
+        return _list_local_object_names(
+            bucket,
+            prefix=prefix,
+            recursive=recursive,
+            limit=limit,
+        )
+
+
 def object_exists(bucket: str, object_key: str) -> bool:
     if _local_object_path(bucket, object_key).exists():
         return True
@@ -368,6 +408,31 @@ def _local_object_path(bucket: str, object_key: str) -> Path:
         if part.strip() and part not in {".", ".."}
     ]
     return root / bucket_dir / Path(*parts)
+
+
+def _list_local_object_names(
+    bucket: str,
+    *,
+    prefix: str,
+    recursive: bool,
+    limit: int | None,
+) -> tuple[str, ...]:
+    bucket_root = _local_object_storage_root() / sanitize_object_segment(bucket)
+    cleaned_prefix = str(prefix or "").replace("\\", "/").strip("/")
+    search_root = _local_object_path(bucket, cleaned_prefix) if cleaned_prefix else bucket_root
+    if not search_root.exists():
+        return ()
+
+    iterator = search_root.rglob("*") if recursive else search_root.glob("*")
+    names: list[str] = []
+    for path in sorted(candidate for candidate in iterator if candidate.is_file()):
+        object_name = path.relative_to(bucket_root).as_posix()
+        if cleaned_prefix and not object_name.startswith(cleaned_prefix):
+            continue
+        names.append(object_name)
+        if limit is not None and len(names) >= limit:
+            break
+    return tuple(names)
 
 
 def _local_object_storage_root() -> Path:

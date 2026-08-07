@@ -152,6 +152,17 @@ describe('excelSmartProcessModel', () => {
     expect(findSmartBusinessModule('jane-outbound-compare')?.historyModuleId).toBe('excel-jane-outbound-compare')
   })
 
+  it('exposes newly registered modules for scoped smart detection', () => {
+    expect(smartBusinessModules.map((module) => module.moduleId)).toEqual(
+      expect.arrayContaining([
+        'jane',
+        'jessca',
+        'jane-bom-summary',
+        'jane-bom-compare',
+      ]),
+    )
+  })
+
   it('uses a fast initial archive poll interval and stops on terminal states', () => {
     expect(getExcelSmartArchivePollDelay(0)).toBe(2_000)
     expect(getExcelSmartArchivePollDelay(29_999)).toBe(2_000)

@@ -10,7 +10,7 @@ import xlrd
 from modules.excel_smart_dispatch.models import WorkbookFingerprint
 
 
-MAX_SCAN_ROWS = 12
+MAX_SCAN_ROWS = 50
 MAX_SCAN_COLUMNS = 100
 
 

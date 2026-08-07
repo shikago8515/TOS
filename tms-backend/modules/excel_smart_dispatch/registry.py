@@ -82,10 +82,10 @@ SOPHIA_TINA_RULE = ModuleRule(
             role_id="shipment_method_files",
             label="Shipment Method 文件",
             required_headers=(
-                ("purchasingdocument",),
-                ("shippinginstruction_desc",),
-                ("po_delivery_date",),
-                ("pord_order_qty", "Sum of pord_order_qty"),
+                ("purchasingdocument", "Purchasing Document Market"),
+                ("shippinginstruction_desc", "Shipping Instruction"),
+                ("po_delivery_date", "Customer Requested Date"),
+                ("pord_order_qty", "Sum of pord_order_qty", "T1 Supplier ID"),
             ),
             required=False,
             multiple=True,
@@ -262,12 +262,161 @@ JANE_OUTBOUND_RULE = ModuleRule(
 )
 
 
+JANE_RULE = ModuleRule(
+    module_id="jane",
+    module_name="Jane 成品表",
+    roles=(
+        RoleRule(
+            role_id="tms_file",
+            label="TMS Result Set",
+            required_headers=_headers(
+                "Working Number",
+                "PO Number",
+                "Market PO Number",
+                "PO Line Item #",
+                "Company Code",
+                "Article Number",
+                "Customer Request Date (CRD)",
+                "PODD",
+                "Plant Code",
+                "Customer Size Run",
+                "Technical Notation",
+                "Shipment Mode",
+                "Technical Size",
+                "Ordered Quantity",
+                "Gps Customer Number",
+            ),
+            sheet_names=("Result Set",),
+            filename_tokens=("result set", "tms"),
+        ),
+        RoleRule(
+            role_id="country_file",
+            label="country.xlsx",
+            required_headers=(
+                ("CST NO", "CSTNO", "Gps Customer Number"),
+                ("DESTINATION", "Destination"),
+                ("REGION", "Region"),
+            ),
+            filename_tokens=("country",),
+        ),
+    ),
+)
+
+
+JESSCA_RULE = ModuleRule(
+    module_id="jessca",
+    module_name="Jessca 发票核对",
+    roles=(
+        RoleRule(
+            role_id="invoices",
+            label="FTY Invoice",
+            required_headers=(
+                ("PO NO.", "PO NO", "PO#"),
+                ("STOCK NO.", "STOCK NO"),
+                ("DESCRIPTIONS", "DESCRIPTION"),
+                ("QTY(PC)", "QTY", "QUANTITY"),
+                ("UNIT PRICE(PC)", "UNIT PRICE", "PRICE"),
+                ("FOB", "FOB DALIAN"),
+            ),
+            multiple=True,
+            max_count=30,
+            filename_tokens=("invoice", "inv", "fty"),
+        ),
+        RoleRule(
+            role_id="reference_file",
+            label="参考表",
+            required_headers=(
+                ("Style No.", "Style No", "Style Number", "Style", "款式号"),
+                ("Article No.", "Article No", "Article Number", "Article", "款号"),
+                ("Price", "Unit Price", "Reference Price", "参考价", "价格"),
+            ),
+            filename_tokens=("reference", "ref", "参考"),
+        ),
+    ),
+)
+
+
+JANE_BOM_SUMMARY_RULE = ModuleRule(
+    module_id="jane-bom-summary",
+    module_name="Jane BOM 汇总",
+    roles=(
+        RoleRule(
+            role_id="bom_files",
+            label="BOM",
+            required_headers=_headers(
+                "Part Group #",
+                "Material Reference #",
+                "Material Name",
+                "Group Code Supplier",
+                "Supplier Name",
+                "Material Description",
+                "Color",
+            ),
+            multiple=True,
+            max_count=30,
+            filename_tokens=("bom",),
+        ),
+        RoleRule(
+            role_id="pack_file",
+            label="Pack",
+            required_headers=_headers(
+                "Pack",
+                "Season",
+                "Working Number",
+            ),
+            filename_tokens=("pack",),
+        ),
+    ),
+)
+
+
+JANE_BOM_COMPARE_RULE = ModuleRule(
+    module_id="jane-bom-compare",
+    module_name="Jane BOM Compare",
+    roles=(
+        RoleRule(
+            role_id="production_file",
+            label="T1 PRODUCTION",
+            required_headers=_headers(
+                "Style ID",
+                "Production Lot ID",
+                "Production Quantity (in Units)",
+                "Units",
+                "Production Date",
+                "Recording Facility ID",
+                "Input Material UID/ID",
+                "Input Lot Quantity Used (In Units)",
+                "Seller Facility ID",
+            ),
+            sheet_names=("PRODUCTION",),
+            filename_tokens=("production",),
+        ),
+        RoleRule(
+            role_id="bom_summary_file",
+            label="BOM Summary",
+            required_headers=_headers(
+                "Factory",
+                "Articles",
+                "Material Reference #",
+                "Group Code Supplier",
+                "Color",
+            ),
+            filename_tokens=("bom summary", "summary"),
+        ),
+    ),
+)
+
+
 MODULE_RULES: tuple[ModuleRule, ...] = (
     SOPHIA_TINA_RULE,
     JASON_RESULT_SET_RULE,
     INTERNAL_RECONCILIATION_RULE,
     WORK_SALES_RULE,
     JANE_OUTBOUND_RULE,
+    JANE_RULE,
+    JESSCA_RULE,
+    JANE_BOM_SUMMARY_RULE,
+    JANE_BOM_COMPARE_RULE,
 )
 
 

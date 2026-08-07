@@ -327,6 +327,50 @@ class ExcelTemplateMapperApiTests(unittest.TestCase):
             finally:
                 excel_template_mapper_api.excel_smart_dispatch_service = original_service
 
+    def test_smart_detection_accepts_preferred_module_context(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            original_service = excel_template_mapper_api.excel_smart_dispatch_service
+            excel_template_mapper_api.excel_smart_dispatch_service = ExcelSmartDispatchService(
+                session_root=Path(temp_dir) / "smart-sessions",
+                output_dir=Path(temp_dir),
+            )
+            try:
+                response = TestClient(app).post(
+                    "/api/excel-template-mapper/detect",
+                    data={"preferred_module_id": "jane-outbound-compare"},
+                    files={
+                        "files": (
+                            "Copy of TMS.xlsx",
+                            self._build_workbook(
+                                [
+                                    "Factory",
+                                    "Working Number",
+                                    "Article Number",
+                                    "Article Description",
+                                    "Customer Request Date (CRD)",
+                                    "PODD",
+                                    "Gps Customer Number",
+                                    "Country/Region",
+                                    "Ordered Quantity",
+                                    "PO Number",
+                                    "PO Line Item #",
+                                ],
+                            ),
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        ),
+                    },
+                )
+            finally:
+                excel_template_mapper_api.excel_smart_dispatch_service = original_service
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertEqual(payload["selected_module_id"], "jane-outbound-compare")
+        self.assertEqual(
+            [candidate["module_id"] for candidate in payload["candidates"]],
+            ["jane-outbound-compare"],
+        )
+
     def test_smart_archive_status_and_retry_endpoints_use_outbox(self) -> None:
         status_payload = {
             "request_id": "a" * 32,

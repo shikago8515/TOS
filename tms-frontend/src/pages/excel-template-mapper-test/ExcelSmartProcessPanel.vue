@@ -23,6 +23,28 @@
           @update:files="updateUploadFiles"
         >
           <template #after-fields>
+            <section class="smart-panel">
+              <div class="smart-panel__header smart-panel__header--compact">
+                <div>
+                  <span class="smart-panel__eyebrow">识别范围</span>
+                  <h3>业务模块</h3>
+                </div>
+              </div>
+              <label class="smart-field smart-field--module">
+                <span>匹配范围</span>
+                <select v-model="preferredModuleId" :disabled="busy || Boolean(detection)">
+                  <option value="">自动识别所有已支持模块</option>
+                  <option
+                    v-for="module in smartBusinessModules"
+                    :key="module.moduleId"
+                    :value="module.moduleId"
+                  >
+                    {{ module.moduleName }}
+                  </option>
+                </select>
+              </label>
+            </section>
+
             <section v-if="detection && selectedCandidate" class="smart-panel">
               <div class="smart-panel__header">
                 <div>
@@ -257,6 +279,7 @@ const archivePollingLimitMs = 30 * 60 * 1_000
 
 const uploadedFiles = ref<File[]>([])
 const detection = ref<ExcelSmartDetectionResponse | null>(null)
+const preferredModuleId = ref('')
 const selectedModuleId = ref('')
 const fileRoleSelections = ref<Record<string, string>>({})
 const parameterValues = ref<Record<string, string>>({})
@@ -501,9 +524,13 @@ async function detectBusiness(): Promise<void> {
   progress.value = 0
   const startedAt = Date.now()
   try {
-    const response = await detectExcelSmartBusiness(uploadedFiles.value, (percentage) => {
-      progress.value = percentage
-    })
+    const response = await detectExcelSmartBusiness(
+      uploadedFiles.value,
+      (percentage) => {
+        progress.value = percentage
+      },
+      { preferredModuleId: preferredModuleId.value || undefined },
+    )
     detection.value = response
     detectionSessionActive.value = true
     detectionCompleted.value = false

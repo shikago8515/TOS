@@ -74,11 +74,17 @@ class ExcelSmartDispatchService:
         self.session_root.mkdir(parents=True, exist_ok=True)
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
-    def detect_uploads(self, uploads: Sequence[DetectionUpload]) -> dict[str, Any]:
+    def detect_uploads(
+        self,
+        uploads: Sequence[DetectionUpload],
+        preferred_module_id: str = "",
+    ) -> dict[str, Any]:
         if not uploads:
             raise ValueError("请至少上传一个 Excel 文件")
         if len(uploads) > self.max_files:
             raise ValueError(f"一次最多上传 {self.max_files} 个 Excel 文件")
+
+        candidate_rules = self._candidate_rules(preferred_module_id)
 
         self.cleanup_expired_sessions()
         detection_id = uuid4().hex
@@ -132,7 +138,7 @@ class ExcelSmartDispatchService:
             expires_at = now + timedelta(seconds=self.session_ttl_seconds)
             candidates = [
                 self._detect_module(rule, session_files)
-                for rule in MODULE_RULES
+                for rule in candidate_rules
             ]
             if not any(
                 candidate["status"] == "ambiguous"
@@ -331,6 +337,16 @@ class ExcelSmartDispatchService:
                 continue
             if expires_at <= now:
                 shutil.rmtree(session_dir, ignore_errors=True)
+
+    @staticmethod
+    def _candidate_rules(preferred_module_id: str) -> tuple[ModuleRule, ...]:
+        normalized = str(preferred_module_id or "").strip()
+        if not normalized:
+            return MODULE_RULES
+        rule = get_module_rule(normalized)
+        if rule is None:
+            raise ValueError("不支持所选 Excel 业务模块")
+        return (rule,)
 
     def _load_active_session(self, detection_id: str) -> tuple[Path, dict[str, Any]]:
         session_dir = self._session_dir(detection_id)
