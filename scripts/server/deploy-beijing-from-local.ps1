@@ -77,16 +77,23 @@ function Invoke-RemoteBashScript {
   )
 
   $scriptFile = New-Utf8NoBomTemporaryFile -InputText $ScriptText
+  $scriptFilePath = [System.IO.Path]::GetFullPath($scriptFile.FullName)
+  $tempRoot = [System.IO.Path]::GetFullPath([System.IO.Path]::GetTempPath())
+  if (-not $scriptFilePath.StartsWith($tempRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+    throw "Refusing to use non-temp local remote script file: $scriptFilePath"
+  }
+
   $remoteScriptPath = "/tmp/tos-beijing-deploy-$([System.Guid]::NewGuid().ToString("N")).sh"
   try {
-    Invoke-External -File scp -Arguments @($scriptFile.FullName, "${RemoteTarget}:$remoteScriptPath")
+    Invoke-External -File scp -Arguments @($scriptFilePath, "${RemoteTarget}:$remoteScriptPath")
     Invoke-External -File ssh -Arguments (@($RemoteTarget, "bash", $remoteScriptPath) + $Arguments)
   } finally {
-    Remove-Item -LiteralPath $scriptFile.FullName -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $scriptFilePath -Force -ErrorAction SilentlyContinue
 
     & ssh $RemoteTarget rm -f $remoteScriptPath
     if ($LASTEXITCODE -ne 0) {
       Write-Warning "Failed to remove remote temporary script: $remoteScriptPath"
+      $global:LASTEXITCODE = 0
     }
   }
 }
