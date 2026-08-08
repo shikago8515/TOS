@@ -3320,7 +3320,9 @@ async function runShippingWorkflow(credentials, runContext) {
       await openShipmentScanDialog(page, { shipmentScanAction });
     }
 
-    if (hasPageLifecycleEnded(page, lifecycle)) {
+    const releasedBulkBrowserClosedByUser = shipping2BulkType === "released"
+      && Boolean(releasedBulkResult?.saveResult?.browserClosedByUser);
+    if (hasPageLifecycleEnded(page, lifecycle) && !releasedBulkBrowserClosedByUser) {
       throw normalizeRunError(
         new Error("Browser page became unavailable before capturing the final state."),
         page,
@@ -3329,7 +3331,9 @@ async function runShippingWorkflow(credentials, runContext) {
       );
     }
 
-    latestScreenshotPath = path.join(artifactsDir, `${artifactPrefix}-${runId}-success-${Date.now()}.png`);
+    if (!releasedBulkBrowserClosedByUser) {
+      latestScreenshotPath = path.join(artifactsDir, `${artifactPrefix}-${runId}-success-${Date.now()}.png`);
+    }
     await showRunBadge("Shipping 自动化已完成，正在生成运行结果", {
       phase: "complete",
       completedCount: poResults.filter((item) => item.ok).length,
@@ -3337,7 +3341,9 @@ async function runShippingWorkflow(credentials, runContext) {
       skippedCount: countBusinessDataEmptyResults(poResults),
       totalCount: poRows.length || shipping2BulkRows.length,
     });
-    await page.screenshot({ path: latestScreenshotPath, fullPage: true });
+    if (!releasedBulkBrowserClosedByUser) {
+      await page.screenshot({ path: latestScreenshotPath, fullPage: true });
+    }
 
     const completedPoCount = poResults.filter((item) => item.ok).length;
     const businessDataEmptyPoCount = countBusinessDataEmptyResults(poResults);

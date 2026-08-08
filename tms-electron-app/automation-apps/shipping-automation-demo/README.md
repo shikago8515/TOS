@@ -57,6 +57,19 @@ If any PO row fails, the executor writes both JSON and Excel failure reports int
 
 VENT stores source workbooks and batch results under `tos-shipping-automation`; YUEN TAI+XO uses `tos-xinlongtai-shipping-automation`. Credentials, cookies, and browser session data are never written to checkpoint JSON.
 
+## Released Bulk delivery-date updates
+
+The `shipping-automation-2` / Jane Infornexus entry sends Released Bulk workbooks to
+`/api/run-shipping2-released-bulk`. Each PO row is selected only while its worksheet
+values are being applied and verified.
+
+- When any field update or verification fails, that PO row is immediately unchecked
+  before the executor continues, so a later manual Save does not include the failed PO.
+- The in-page reminder lists every failed PO and its captured field-level reason.
+- The reminder has no browser-close action. There is no completion timer and the
+  executor does not close the browser after Save; the user closes the browser with the
+  window `×` after reviewing and optionally saving the successful rows.
+
 ## PO Auto Download
 
 The `PO 自动下载` scene is implemented as an independent frontend page under `tms-frontend/src/pages/po-auto-download/` and an independent executor module under `po-auto-download/`.
