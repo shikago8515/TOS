@@ -77,12 +77,12 @@ Total Cartons 27
 
         output = openpyxl.load_workbook(result.output_path, data_only=False)
         try:
-            detail = output["核对结果"]
-            self.assertEqual(detail.cell(row=2, column=10).value, "X")
-            self.assertEqual(detail.cell(row=2, column=14).value, "X")
-            self.assertEqual(detail.cell(row=2, column=10).fill.fgColor.rgb, "00FFC7CE")
-            exception = output["异常清单"]
-            self.assertEqual(exception.cell(row=2, column=1).value, "10-07-26-0803")
+            self.assertEqual(output.sheetnames, ["核对结果"])
+            overview = output["核对结果"]
+            self.assertEqual(overview.max_column, 6)
+            self.assertEqual(overview.cell(row=2, column=4).value, "X")
+            self.assertEqual(overview.cell(row=2, column=6).value, "X")
+            self.assertEqual(overview.cell(row=2, column=4).fill.fgColor.rgb, "00FF0000")
         finally:
             output.close()
 
@@ -109,10 +109,14 @@ Total Cartons 27
 
         output = openpyxl.load_workbook(result.output_path, data_only=False)
         try:
-            detail = output["核对结果"]
-            for column in (5, 8, 10, 13, 14):
-                self.assertEqual(detail.cell(row=2, column=column).value, "✓")
-                self.assertEqual(detail.cell(row=2, column=column).fill.fgColor.rgb, "00C6EFCE")
+            overview = output["核对结果"]
+            self.assertEqual(
+                [overview.cell(row=1, column=column).value for column in range(1, 7)],
+                ["发票号", "数量核对", "箱数核对", "Shipment Number", "日期核对", "总体结果"],
+            )
+            for column in range(2, 7):
+                self.assertEqual(overview.cell(row=2, column=column).value, "✓")
+                self.assertEqual(overview.cell(row=2, column=column).fill.fgColor.rgb, "0092D050")
         finally:
             output.close()
 

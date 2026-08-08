@@ -71,7 +71,9 @@ class ShippingPdfReconciliationApiTests(unittest.TestCase):
         self.assertEqual(download.status_code, 200)
         workbook = openpyxl.load_workbook(BytesIO(download.content), data_only=False)
         try:
-            self.assertEqual(workbook["核对结果"].cell(row=2, column=10).value, "X")
+            self.assertEqual(workbook["核对结果"].cell(row=2, column=4).value, "X")
+            self.assertEqual(workbook["核对结果"].cell(row=2, column=6).value, "X")
+            self.assertEqual(workbook.sheetnames, ["核对结果"])
         finally:
             workbook.close()
 
