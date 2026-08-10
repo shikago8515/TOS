@@ -35,14 +35,48 @@
       <span v-if="unsavedCount" class="pending-status"><i />{{ unsavedCount }} 处未保存</span>
       <span>{{ totalLabel }}</span>
       <span v-if="showSelection">已选择 {{ selectedRows }} 行</span>
-      <span class="zoom-control">− &nbsp; 100% &nbsp; ＋</span>
+      <div class="zoom-control" role="group" aria-label="工作表缩放">
+        <button
+          class="zoom-control__button"
+          type="button"
+          aria-label="缩小工作表"
+          title="缩小工作表"
+          :disabled="!canDecreaseZoom"
+          @click="decreaseZoom"
+        >
+          <ElIcon><Minus /></ElIcon>
+        </button>
+        <button
+          class="zoom-control__value"
+          type="button"
+          aria-label="重置工作表缩放为 100%"
+          title="重置为 100%"
+          @click="resetZoom"
+        >
+          {{ zoomPercent }}%
+        </button>
+        <button
+          class="zoom-control__button"
+          type="button"
+          aria-label="放大工作表"
+          title="放大工作表"
+          :disabled="!canIncreaseZoom"
+          @click="increaseZoom"
+        >
+          <ElIcon><Plus /></ElIcon>
+        </button>
+      </div>
     </div>
   </footer>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { Minus, Plus } from '@element-plus/icons-vue'
 import { useRouter } from 'vue-router'
+
+import { preserveWorkbookFullscreenForNavigation } from '../../../shared/composables/useWorkbookFullscreen'
+import { useWorkbookZoom } from '../../../shared/composables/useWorkbookZoom'
 
 export type OcWorkbookSheet = 'all-styles' | 'factory-oc' | 'oc-available'
 
@@ -63,6 +97,14 @@ const props = withDefaults(defineProps<{
 
 const router = useRouter()
 const pickerVisible = ref(false)
+const {
+  zoomPercent,
+  canDecreaseZoom,
+  canIncreaseZoom,
+  decreaseZoom,
+  increaseZoom,
+  resetZoom,
+} = useWorkbookZoom()
 const sheets = [
   { key: 'all-styles', label: 'All Styles', route: '/database/all-styles', description: '款式、工厂与 FC 主数据' },
   { key: 'factory-oc', label: 'Factory OC', route: '/database/factory-oc', description: '工厂月度产能维护' },
@@ -73,7 +115,10 @@ const totalLabel = computed(() => props.totalText || `共 ${props.totalRows.toLo
 
 function openSheet(route: string): void {
   pickerVisible.value = false
-  if (router.currentRoute.value.path !== route) void router.push(route)
+  if (router.currentRoute.value.path !== route) {
+    preserveWorkbookFullscreenForNavigation()
+    void router.push(route)
+  }
 }
 </script>
 

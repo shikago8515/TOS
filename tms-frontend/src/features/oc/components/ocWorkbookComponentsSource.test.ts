@@ -27,9 +27,20 @@ describe('OC workbook shared components', () => {
 
   it('centralizes heading, formula search, errors, and fullscreen behavior', () => {
     expect(shellSource).toContain('useWorkbookFullscreen')
+    expect(shellSource).toContain("'is-page-fullscreen': isPageFullscreen")
+    expect(shellSource).toContain('useWorkbookZoom')
+    expect(shellSource).toContain('--workbook-zoom-scale')
     expect(shellSource).toContain('class="formula-strip"')
     expect(shellSource).toContain('v-if="errorMessage"')
     expect(shellSource).toContain('name="toolbar"')
+  })
+
+  it('keeps fullscreen intent during sheet navigation and provides working zoom controls', () => {
+    expect(tabsSource).toContain('preserveWorkbookFullscreenForNavigation()')
+    expect(tabsSource).toContain('@click="decreaseZoom"')
+    expect(tabsSource).toContain('@click="resetZoom"')
+    expect(tabsSource).toContain('@click="increaseZoom"')
+    expect(tabsSource).toContain('{{ zoomPercent }}%')
   })
 
   it('centralizes workbook font, size, and color controls', () => {

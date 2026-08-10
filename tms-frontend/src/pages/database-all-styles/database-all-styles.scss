@@ -23,6 +23,47 @@
   background: linear-gradient(180deg, rgba(248, 251, 252, 0.68), rgba(255, 255, 255, 0) 180px);
 }
 
+.content-shell:fullscreen {
+  box-sizing: border-box;
+  width: 100vw;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 0;
+  background: #f8fbfc;
+  box-shadow: none;
+}
+
+html.oc-workbook-fallback-fullscreen .side-nav,
+html.oc-workbook-fallback-fullscreen .sidebar-mask,
+html.oc-workbook-fallback-fullscreen .topbar,
+html.oc-workbook-fallback-fullscreen .layout-tabs-bar {
+  display: none !important;
+}
+
+html.oc-workbook-fallback-fullscreen .app-layout {
+  grid-template-columns: 0 minmax(0, 1fr) !important;
+}
+
+html.oc-workbook-fallback-fullscreen .main-panel {
+  margin-left: 0 !important;
+}
+
+html.oc-workbook-fallback-fullscreen .content-shell {
+  position: fixed;
+  inset: 0;
+  z-index: 4999;
+  width: 100vw;
+  height: 100dvh;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 0;
+  background: #f8fbfc;
+  box-shadow: none;
+}
+
 .all-styles-workbook:fullscreen,
 .all-styles-workbook.is-page-fullscreen {
   position: fixed;
@@ -274,6 +315,11 @@
   overflow: auto;
   scrollbar-color: #becbd5 transparent;
   scrollbar-width: thin;
+}
+
+.spreadsheet-scroll > .spreadsheet-table {
+  width: calc(100% * var(--workbook-zoom-inverse, 1));
+  zoom: var(--workbook-zoom-scale, 1);
 }
 
 .spreadsheet-table {
@@ -676,7 +722,55 @@
 }
 
 .zoom-control {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  overflow: hidden;
   color: #45576c;
+  border: 1px solid #d7e1e9;
+  border-radius: 5px;
+  background: #fff;
+}
+
+.zoom-control button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 0;
+  color: inherit;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.zoom-control button:hover:not(:disabled) {
+  color: var(--sheet-teal-dark);
+  background: var(--sheet-teal-soft);
+}
+
+.zoom-control button:focus-visible {
+  position: relative;
+  z-index: 1;
+  outline: 2px solid color-mix(in srgb, var(--sheet-teal) 50%, white);
+  outline-offset: -2px;
+}
+
+.zoom-control button:disabled {
+  cursor: not-allowed;
+  opacity: 0.35;
+}
+
+.zoom-control__button {
+  width: 27px;
+}
+
+.zoom-control__value {
+  min-width: 45px;
+  padding: 0 5px !important;
+  font-variant-numeric: tabular-nums;
+  border-right: 1px solid #e4ebf0 !important;
+  border-left: 1px solid #e4ebf0 !important;
 }
 
 .workbook-pagination {

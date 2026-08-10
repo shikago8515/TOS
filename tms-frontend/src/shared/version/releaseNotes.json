@@ -11,7 +11,8 @@
     "OC Available 支持月份筛选、整包全 Y/全 N、当前视图复制和明细/汇总导出，汇总直接展示具体工厂与真实 Pack 名称"
   ],
   "fixed": [
-    "修复 Ticket 归属定时任务辅助表补全结果被断点旧数据覆盖，并按 PO/Working Number 精确补齐 Factory、款号和 Merch"
+    "修复 Ticket 归属定时任务辅助表补全结果被断点旧数据覆盖，并按 PO/Working Number 精确补齐 Factory、款号和 Merch",
+    "修复 OC 工作簿全屏切换视图后退出、全屏仍显示左侧导航的问题，并启用跨视图共享的 70%–150% 缩放控制"
   ],
   "modules": [],
   "sections": []

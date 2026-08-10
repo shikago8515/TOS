@@ -1,7 +1,8 @@
 <template>
   <section
     ref="workbookRoot"
-    :class="['all-styles-workbook', pageClass, { 'is-page-fullscreen': fallbackFullscreen }]"
+    :class="['all-styles-workbook', pageClass, { 'is-page-fullscreen': isPageFullscreen }]"
+    :style="workbookZoomStyle"
   >
     <header class="workbook-titlebar">
       <div class="workbook-heading">
@@ -46,7 +47,10 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
+
 import { useWorkbookFullscreen } from '../../../shared/composables/useWorkbookFullscreen'
+import { useWorkbookZoom } from '../../../shared/composables/useWorkbookZoom'
 
 withDefaults(defineProps<{
   title: string
@@ -71,8 +75,13 @@ defineEmits<{
 
 const {
   workbookRoot,
-  fallbackFullscreen,
   isPageFullscreen,
   togglePageFullscreen,
 } = useWorkbookFullscreen()
+
+const { zoomScale, zoomInverse } = useWorkbookZoom()
+const workbookZoomStyle = computed(() => ({
+  '--workbook-zoom-scale': String(zoomScale.value),
+  '--workbook-zoom-inverse': String(zoomInverse.value),
+}))
 </script>
