@@ -1,35 +1,50 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.130",
-  "tag": "v1.0.0-beta.3.130",
-  "gitSha": "87c47cbe471dcef9dc45ce85052cb1348e95f45c",
+  "version": "1.0.0-beta.3.131",
+  "tag": "v1.0.0-beta.3.131",
+  "gitSha": "d537aec8898830db1181d8c45b3f309bc78ad2b4",
   "releaseDate": "2026-08-10",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.130",
+    "version": "1.0.0-beta.3.131",
     "date": "2026-08-10",
-    "noticeId": "2026-08-10-v1.0.0-beta.3.130",
-    "showPopup": false,
-    "added": [],
+    "noticeId": "2026-08-10-v1.0.0-beta.3.131",
+    "showPopup": true,
+    "added": [
+      "增加工厂目录动态维护与可见列汇总"
+    ],
     "improved": [],
     "fixed": [
-      "保持工作簿全屏并启用缩放"
+      "防止定时任务底部操作区裁切",
+      "对齐定时任务面板底部",
+      "enrich n8n direct rows from auxiliary tables",
+      "优化定时任务布局与历史加载性能"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.130",
-    "version": "1.0.0-beta.3.130",
+    "noticeId": "v1.0.0-beta.3.131",
+    "version": "1.0.0-beta.3.131",
     "releaseDate": "2026-08-10",
-    "showPopup": false,
-    "level": "maintenance",
+    "showPopup": true,
+    "level": "feature",
     "title": "本次更新内容",
     "groups": [
+      {
+        "title": "新增",
+        "icon": "sparkles",
+        "items": [
+          "增加工厂目录动态维护与可见列汇总"
+        ]
+      },
       {
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "保持工作簿全屏并启用缩放"
+          "防止定时任务底部操作区裁切",
+          "对齐定时任务面板底部",
+          "enrich n8n direct rows from auxiliary tables",
+          "优化定时任务布局与历史加载性能"
         ]
       }
     ]

@@ -1,3 +1,16 @@
+## [1.0.0-beta.3.131](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.130...v1.0.0-beta.3.131) (2026-08-10)
+
+### Features
+
+* **oc:** 增加工厂目录动态维护与可见列汇总 ([012f222](http://172.16.48.208:3001/luenthai-ai/TOS/commit/012f222d6a79dc2790de221cfc8d8aa384d90e70))
+
+### Bug Fixes
+
+* **ticket-owner:** enrich n8n direct rows from auxiliary tables ([5fc6705](http://172.16.48.208:3001/luenthai-ai/TOS/commit/5fc67053b4017c7605f5b78990789bbb79cf0c6a))
+* **ticket:** 优化定时任务布局与历史加载性能 ([d1b5d55](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d1b5d554c1c0986a9d134abe2f90d6b4e77c2d9b))
+* **ticket:** 对齐定时任务面板底部 ([c5b7830](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c5b783053312155037708962819554d0ee3d9005))
+* **ticket:** 防止定时任务底部操作区裁切 ([d537aec](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d537aec8898830db1181d8c45b3f309bc78ad2b4))
+
 ## [1.0.0-beta.3.130](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.129...v1.0.0-beta.3.130) (2026-08-10)
 
 ### Bug Fixes
