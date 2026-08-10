@@ -107,6 +107,7 @@ export interface SophiaOcAvailablePageModel extends SophiaOcAvailableModel {
   loading: Ref<boolean>
   filtersLoading: Ref<boolean>
   matrixReadyForCurrentQuery: Ref<boolean>
+  revisionHealthy: Ref<boolean>
   canMutateStatus: ComputedRef<boolean>
   statusSaving: Ref<boolean>
   importing: Ref<boolean>
@@ -208,6 +209,7 @@ export function useSophiaOcAvailable(
   const loading = ref(false)
   const filtersLoading = ref(false)
   const matrixReadyForCurrentQuery = ref(false)
+  const revisionHealthy = ref(false)
   const statusSaving = ref(false)
   const importing = ref(false)
   const exportingDetail = ref(false)
@@ -253,6 +255,7 @@ export function useSophiaOcAvailable(
   const canMutateStatus = computed(
     () => matrixReadyForCurrentQuery.value
       && lastRevision.value !== null
+      && revisionHealthy.value
       && !loading.value
       && !filtersLoading.value
       && !statusSaving.value
@@ -296,6 +299,13 @@ export function useSophiaOcAvailable(
 
   function isCurrentQuery(token: number): boolean {
     return !disposed && token === queryRefreshToken
+  }
+
+  function advanceRevision(value: number): boolean {
+    const previous = lastRevision.value
+    if (previous !== null && value < previous) return false
+    lastRevision.value = previous === null ? value : Math.max(previous, value)
+    return true
   }
 
   async function loadFiltersForToken(token: number): Promise<boolean> {
@@ -443,7 +453,7 @@ export function useSophiaOcAvailable(
       if (disposed) return
       const reload = await runAtomicRefresh()
       if (reload.success && isCurrentQuery(reload.token)) {
-        lastRevision.value = response.revision
+        if (advanceRevision(response.revision)) revisionHealthy.value = true
       }
       notifySuccess(`已更新 ${cells.length} 个状态单元格为 ${statusLabel(confirmation.status)}。`)
     } catch (error) {
@@ -514,21 +524,27 @@ export function useSophiaOcAvailable(
       if (disposed || epoch !== revisionRequestEpoch) return
       revisionErrorMessage.value = ''
       if (lastRevision.value === null) {
-        lastRevision.value = response.revision
+        advanceRevision(response.revision)
+        revisionHealthy.value = true
         return
       }
-      if (response.revision === lastRevision.value) return
+      if (response.revision <= lastRevision.value) {
+        revisionHealthy.value = true
+        return
+      }
+      revisionHealthy.value = false
       const reload = await runAtomicRefresh()
       if (
         reload.success
         && isCurrentQuery(reload.token)
         && epoch === revisionRequestEpoch
       ) {
-        lastRevision.value = response.revision
+        advanceRevision(response.revision)
+        revisionHealthy.value = true
       }
     } catch (error) {
       if (!disposed && epoch === revisionRequestEpoch) {
-        lastRevision.value = null
+        revisionHealthy.value = false
         revisionErrorMessage.value = readErrorMessage(error, 'OC 数据版本检查失败。')
       }
     }
@@ -598,7 +614,7 @@ export function useSophiaOcAvailable(
     matrixRequestEpoch += 1
     revisionRequestEpoch += 1
     matrixReadyForCurrentQuery.value = false
-    lastRevision.value = null
+    revisionHealthy.value = false
     stopPolling()
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', visibilityListener)
@@ -669,6 +685,7 @@ export function useSophiaOcAvailable(
     loading,
     filtersLoading,
     matrixReadyForCurrentQuery,
+    revisionHealthy,
     canMutateStatus,
     statusSaving,
     importing,
