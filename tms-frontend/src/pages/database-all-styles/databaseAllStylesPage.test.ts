@@ -143,6 +143,14 @@ function setInput(input: HTMLInputElement, value: string): void {
   input.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
+function dispatchPaste(element: Element, text: string): void {
+  const event = new Event('paste', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'clipboardData', {
+    value: { getData: (type: string) => type === 'text/plain' ? text : '' },
+  })
+  element.dispatchEvent(event)
+}
+
 function findButton(ariaLabel: string): HTMLButtonElement {
   const button = document.querySelector<HTMLButtonElement>(`button[aria-label="${ariaLabel}"]`)
   if (!button) throw new Error(`Missing button: ${ariaLabel}`)
@@ -153,6 +161,80 @@ function visiblePackInput(): HTMLInputElement {
   const input = document.querySelector<HTMLInputElement>('.oc-all-styles-table--editing .oc-edit-cell input')
   if (!input) throw new Error('Missing editable Pack input')
   return input
+}
+
+const editableColumnIndexes: Record<Exclude<AllStyleEditableKey, 'factory_name'>, number> = {
+  pack: 0,
+  season: 1,
+  working_number: 2,
+  factory_code: 3,
+  merch: 4,
+  fc_month: 5,
+  fc_quantity: 6,
+}
+
+function editingRows(): HTMLTableRowElement[] {
+  return Array.from(document.querySelectorAll<HTMLTableRowElement>(
+    '.oc-all-styles-table--editing .el-table__body tbody tr',
+  )).filter((row) => row.querySelector('.oc-edit-cell'))
+}
+
+function editCell(
+  column: Exclude<AllStyleEditableKey, 'factory_name'>,
+  rowIndex = 0,
+): HTMLElement {
+  const row = editingRows()[rowIndex]
+  const cell = row?.querySelectorAll<HTMLElement>('.oc-edit-cell')[editableColumnIndexes[column]]
+  if (!cell) throw new Error(`Missing ${column} cell at row ${rowIndex}`)
+  return cell
+}
+
+function editInput(
+  column: Exclude<AllStyleEditableKey, 'factory_name'>,
+  rowIndex = 0,
+): HTMLInputElement {
+  const input = editCell(column, rowIndex).querySelector<HTMLInputElement>('input')
+  if (!input) throw new Error(`Missing ${column} input at row ${rowIndex}`)
+  return input
+}
+
+async function selectDraftRow(rowIndex = 0): Promise<void> {
+  const checkbox = editingRows()[rowIndex]?.querySelector<HTMLInputElement>('input[type="checkbox"]')
+  if (!checkbox) throw new Error(`Missing selection checkbox at row ${rowIndex}`)
+  click(checkbox)
+  await flushUi()
+}
+
+function findButtonByText(containerSelector: string, text: string): HTMLButtonElement {
+  const button = Array.from(document.querySelectorAll<HTMLButtonElement>(`${containerSelector} button`))
+    .find((candidate) => candidate.textContent?.trim() === text)
+  if (!button) throw new Error(`Missing button text: ${text}`)
+  return button
+}
+
+async function chooseBatchFillField(label: string): Promise<void> {
+  const trigger = document.querySelector<HTMLElement>('.oc-batch-fill__field .el-select__wrapper')
+  if (!trigger) throw new Error('Missing batch fill field selector')
+  click(trigger)
+  await flushUi()
+  const option = Array.from(document.querySelectorAll<HTMLElement>('.el-select-dropdown__item'))
+    .find((candidate) => candidate.textContent?.trim() === label)
+  if (!option) throw new Error(`Missing batch fill option: ${label}`)
+  click(option)
+  await flushUi()
+}
+
+async function toggleVisibleColumn(label: string): Promise<void> {
+  click(findButton('列显示'))
+  await flushUi()
+  const checkbox = Array.from(document.querySelectorAll<HTMLElement>('.oc-column-picker .el-checkbox'))
+    .find((candidate) => candidate.textContent?.trim() === label)
+  const input = checkbox?.querySelector<HTMLInputElement>('input[type="checkbox"]')
+  if (!input) throw new Error(`Missing visible-column checkbox: ${label}`)
+  click(input)
+  await flushUi()
+  click(findButton('列显示'))
+  await flushUi()
 }
 
 let mountedApp: App<Element> | null = null
@@ -323,6 +405,10 @@ describe('DatabaseAllStylesPage batch helpers', () => {
     expect(validateAllStyleDraftRows(inactive, [factory, inactiveFactory])['record-7']).toMatchObject({
       factory_code: 'Factory Code 不存在或已停用。',
     })
+
+    expect(validateAllStyleDraftRows(draft, [])['record-7']).toMatchObject({
+      factory_code: 'Factory Code 不存在或已停用。',
+    })
   })
 
   it('adjusts only finite quantities while preserving null and invalid values', () => {
@@ -371,6 +457,44 @@ describe('DatabaseAllStylesPage batch helpers', () => {
 })
 
 describe('DatabaseAllStylesPage mounted behavior', () => {
+  it('supports real selection, duplicate/delete, paste, fill, adjust, and canonical column order after reselect', async () => {
+    await mountPage()
+    click(findButton('开始批量编辑'))
+    await flushUi()
+
+    await selectDraftRow()
+    expect(document.body.textContent).toContain('已选 1 行')
+    click(findButton('复制选中行'))
+    await flushUi()
+    expect(editingRows()).toHaveLength(2)
+
+    await selectDraftRow(1)
+    click(findButton('删除选中行'))
+    await flushUi()
+    expect(editingRows()).toHaveLength(1)
+
+    await toggleVisibleColumn('Season')
+    await toggleVisibleColumn('Season')
+    dispatchPaste(editCell('pack'), 'FW28 RC\tFW28\tWN-PASTED')
+    await flushUi()
+    expect(editInput('pack').value).toBe('FW28 RC')
+    expect(editInput('season').value).toBe('FW28')
+    expect(editInput('working_number').value).toBe('WN-PASTED')
+
+    await selectDraftRow()
+    await chooseBatchFillField('Merch')
+    setInput(document.querySelector<HTMLInputElement>('.oc-batch-fill__value input')!, 'BULK MERCH')
+    await flushUi()
+    click(findButtonByText('.oc-batch-fill', '应用'))
+    await flushUi()
+    expect(editInput('merch').value).toBe('BULK MERCH')
+
+    await selectDraftRow()
+    click(findButton('增加 FC Quantity'))
+    await flushUi()
+    expect(Number(editInput('fc_quantity').value)).toBe(2200)
+  })
+
   it('freezes every batch edit surface while a deferred save is pending and preserves the submitted draft on 409', async () => {
     const pendingSave = deferred<BatchSaveResponse>()
     apiMocks.saveAllStylesBatch.mockReturnValueOnce(pendingSave.promise)
@@ -416,6 +540,35 @@ describe('DatabaseAllStylesPage mounted behavior', () => {
     expect(apiMocks.getOcMasterFilterOptions).toHaveBeenCalledTimes(2)
   })
 
+  it('locks a deferred clean revision reload and never overwrites a draft whose generation changes in flight', async () => {
+    const pendingRecords = deferred<PagedResponse<AllStyleRecord>>()
+    const remoteRecord = { ...record, pack: 'REMOTE SHOULD NOT WIN', updated_at: '2026-08-10T10:04:00' }
+    apiMocks.listAllStyles
+      .mockResolvedValueOnce(pageResponse([record]))
+      .mockReturnValueOnce(pendingRecords.promise)
+    apiMocks.getOcRevision
+      .mockResolvedValueOnce({ revision: 1, updated_at: '2026-08-10T10:00:00' })
+      .mockResolvedValueOnce({ revision: 4, updated_at: '2026-08-10T10:04:00' })
+    await mountPage()
+    click(findButton('开始批量编辑'))
+    await flushUi()
+
+    revisionTick?.()
+    await waitUntil(() => apiMocks.listAllStyles.mock.calls.length === 2, 'revision reload did not start')
+    expect(visiblePackInput().disabled).toBe(true)
+    expect(findButton('新增一行').disabled).toBe(true)
+
+    setInput(visiblePackInput(), 'LOCAL DURING RELOAD')
+    dispatchPaste(editCell('pack'), 'PASTE MUST BE LOCKED')
+    click(findButton('新增一行'))
+    await flushUi()
+    pendingRecords.resolve(pageResponse([remoteRecord]))
+
+    await waitUntil(() => document.body.textContent?.includes('服务器数据已更新') === true, 'pending revision banner did not render')
+    expect(visiblePackInput().value).toBe('LOCAL DURING RELOAD')
+    expect(editingRows()).toHaveLength(1)
+  })
+
   it('keeps a dirty draft on revision change and reloads records and filters immediately after cancel', async () => {
     const remoteRecord = { ...record, pack: 'REMOTE AFTER CANCEL', updated_at: '2026-08-10T10:03:00' }
     apiMocks.listAllStyles
@@ -439,5 +592,107 @@ describe('DatabaseAllStylesPage mounted behavior', () => {
     await waitUntil(() => apiMocks.listAllStyles.mock.calls.length === 2, 'cancel did not reload pending revision')
     expect(document.body.textContent).toContain('REMOTE AFTER CANCEL')
     expect(apiMocks.getOcMasterFilterOptions).toHaveBeenCalledTimes(2)
+  })
+
+  it('preserves create/update/delete drafts on 409 and fully resets transient state after retry succeeds', async () => {
+    const secondRecord = {
+      ...record,
+      id: 8,
+      pack: 'SS27 SECOND',
+      working_number: 'WN-002',
+      updated_at: '2026-08-10T10:01:30',
+    }
+    apiMocks.listAllStyles.mockResolvedValue(pageResponse([record, secondRecord]))
+    apiMocks.saveAllStylesBatch
+      .mockRejectedValueOnce(new Error('409 conflict'))
+      .mockResolvedValueOnce({
+        created_count: 1,
+        updated_count: 1,
+        deleted_count: 1,
+        revision: 5,
+      } satisfies BatchSaveResponse)
+    await mountPage()
+    click(findButton('开始批量编辑'))
+    await flushUi()
+
+    await selectDraftRow(0)
+    click(findButton('复制选中行'))
+    await flushUi()
+    expect(editingRows()).toHaveLength(3)
+    setInput(editInput('pack', 0), 'UPDATED PACK')
+    setInput(editInput('pack', 2), 'NEW PACK')
+    setInput(editInput('season', 2), 'SS28')
+    setInput(editInput('working_number', 2), 'WN-NEW')
+    setInput(editInput('merch', 2), 'NEW MERCH')
+    await flushUi()
+    await selectDraftRow(1)
+    click(findButton('删除选中行'))
+    await flushUi()
+
+    click(findButton('保存全部修改'))
+    await waitUntil(() => apiMocks.saveAllStylesBatch.mock.calls.length === 1, '409 batch request did not start')
+    await waitUntil(() => document.body.textContent?.includes('删除记录无法在当前表格标行') === true, 'delete conflict scope did not render')
+
+    const firstRequest = apiMocks.saveAllStylesBatch.mock.calls[0][0]
+    expect(firstRequest.creates).toHaveLength(1)
+    expect(firstRequest.updates).toHaveLength(1)
+    expect(firstRequest.deletes).toHaveLength(1)
+    expect(editInput('pack', 0).value).toBe('UPDATED PACK')
+    expect(editInput('working_number', 1).value).toBe('WN-NEW')
+    expect(editingRows().filter((row) => row.classList.contains('oc-batch-row--conflict'))).toHaveLength(2)
+
+    await chooseBatchFillField('Merch')
+    setInput(document.querySelector<HTMLInputElement>('.oc-batch-fill__value input')!, 'RESET ME')
+    setInput(document.querySelector<HTMLInputElement>('.oc-batch-adjust input')!, '250')
+    editInput('pack').dispatchEvent(new FocusEvent('focus', { bubbles: true }))
+    await selectDraftRow()
+
+    click(findButton('保存全部修改'))
+    await waitUntil(() => apiMocks.saveAllStylesBatch.mock.calls.length === 2, 'successful retry did not start')
+    await waitUntil(() => document.querySelector('.oc-all-styles-table--editing') === null, 'batch mode did not close after success')
+
+    click(findButton('开始批量编辑'))
+    await flushUi()
+    expect(document.body.textContent).not.toContain('已选 1 行')
+    expect(document.querySelectorAll('.oc-batch-row--conflict')).toHaveLength(0)
+    expect(document.body.textContent).not.toContain('服务器未返回具体行')
+    expect(document.querySelector<HTMLInputElement>('.oc-batch-fill__value input')?.value).toBe('')
+    expect(Number(document.querySelector<HTMLInputElement>('.oc-batch-adjust input')?.value.replaceAll(',', ''))).toBe(1000)
+    expect(document.querySelectorAll('.oc-edit-cell--error')).toHaveLength(0)
+  })
+
+  it('blocks batch mode when active factory options are empty or fail to load', async () => {
+    apiMocks.listOcFactories.mockResolvedValueOnce([])
+    await mountPage()
+    await waitUntil(() => document.body.textContent?.includes('没有可用的 active Factory') === true, 'empty factory error did not render')
+    expect(findButton('开始批量编辑').disabled).toBe(true)
+
+    mountedApp?.unmount()
+    mountedApp = null
+    document.body.innerHTML = ''
+    apiMocks.listOcFactories.mockRejectedValueOnce(new Error('factory unavailable'))
+    await mountPage()
+    await waitUntil(() => document.body.textContent?.includes('工厂资料加载失败') === true, 'factory load error did not render')
+    expect(findButton('开始批量编辑').disabled).toBe(true)
+  })
+
+  it('disables save but keeps cancel available when factory refresh fails inside batch mode', async () => {
+    apiMocks.listOcFactories
+      .mockResolvedValueOnce([factory])
+      .mockRejectedValueOnce(new Error('factory refresh failed'))
+    apiMocks.getOcRevision
+      .mockResolvedValueOnce({ revision: 1, updated_at: '2026-08-10T10:00:00' })
+      .mockResolvedValueOnce({ revision: 6, updated_at: '2026-08-10T10:06:00' })
+    await mountPage()
+    click(findButton('开始批量编辑'))
+    await flushUi()
+
+    revisionTick?.()
+    await waitUntil(() => document.body.textContent?.includes('工厂资料加载失败') === true, 'factory refresh error did not render')
+    setInput(visiblePackInput(), 'DIRTY WITHOUT FACTORY DATA')
+    await flushUi()
+
+    expect(findButton('保存全部修改').disabled).toBe(true)
+    expect(findButton('取消批量编辑').disabled).toBe(false)
   })
 })

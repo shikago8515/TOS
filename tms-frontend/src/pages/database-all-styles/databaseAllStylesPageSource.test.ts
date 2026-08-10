@@ -50,14 +50,21 @@ describe('DatabaseAllStylesPage source', () => {
     expect(pageSource).toContain('revisionReloadRequired')
     expect(pageSource).toContain('batchFillField')
     expect(pageSource).toContain('adjustSelectedQuantity')
-    expect(pageSource).toContain(':disabled="batchSaving"')
-    expect(pageSource).toContain('if (batchSaving.value) return')
+    expect(pageSource).toContain(':disabled="batchLocked"')
+    expect(pageSource).toContain('if (batchLocked.value) return')
   })
 
   it('states the current-page batch scope and conservative conflict range', () => {
     expect(pageSource).toContain('批量编辑仅作用当前页')
     expect(pageSource).toContain('批量保存仅作用当前页')
     expect(pageSource).toContain('服务器未返回具体行')
+  })
+
+  it('declares revision and factory readiness state used by the behavior guards', () => {
+    expect(pageSource).toContain('revisionReloading')
+    expect(pageSource).toContain('draftGeneration')
+    expect(pageSource).toContain('factoryOptionsStatus')
+    expect(pageSource).toContain('batchLocked')
   })
 
   it('keeps the batch toolbar usable on narrow screens', () => {
