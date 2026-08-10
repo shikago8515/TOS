@@ -241,6 +241,22 @@ export function mergeTicketOwnerCollectionWithCheckpoint(collection = {}, checkp
   const ticketResults = [];
   const seen = new Set();
 
+  // The checkpoint snapshot is also updated while the current collection is
+  // running. Its rows can therefore be an earlier, non-enriched version of the
+  // same PO. Insert the final current rows first so Excel lookup results win;
+  // append only genuinely resumed rows that were not collected this time.
+  currentRows.forEach((row, index) => {
+    const result = currentTicketResults[index] || { row, ok: true };
+    const item = normalizeTicketResultItem({ ...result, row, ok: result.ok !== false });
+    const key = item.itemKey || `current-${index + 1}`;
+    if (seen.has(key)) {
+      return;
+    }
+    seen.add(key);
+    rows.push(row);
+    ticketResults.push(result);
+  });
+
   previousRows.forEach((row, index) => {
     const item = normalizeTicketResultItem({
       row,
@@ -258,18 +274,6 @@ export function mergeTicketOwnerCollectionWithCheckpoint(collection = {}, checkp
       ok: true,
       resumedFromCheckpoint: true,
     });
-  });
-
-  currentRows.forEach((row, index) => {
-    const result = currentTicketResults[index] || { row, ok: true };
-    const item = normalizeTicketResultItem({ ...result, row, ok: result.ok !== false });
-    const key = item.itemKey || `current-${index + 1}`;
-    if (seen.has(key)) {
-      return;
-    }
-    seen.add(key);
-    rows.push(row);
-    ticketResults.push(result);
   });
 
   return {

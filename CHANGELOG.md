@@ -1,3 +1,5 @@
+## [1.0.0-beta.3.128](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.127...v1.0.0-beta.3.128) (2026-08-10)
+
 ## [1.0.0-beta.3.127](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.126...v1.0.0-beta.3.127) (2026-08-10)
 
 ### Features
