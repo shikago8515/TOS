@@ -1,44 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.129",
-  "tag": "v1.0.0-beta.3.129",
-  "gitSha": "bd2437be9f80f0e768586b47ebffd897ca14f463",
+  "version": "1.0.0-beta.3.130",
+  "tag": "v1.0.0-beta.3.130",
+  "gitSha": "87c47cbe471dcef9dc45ce85052cb1348e95f45c",
   "releaseDate": "2026-08-10",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.129",
+    "version": "1.0.0-beta.3.130",
     "date": "2026-08-10",
-    "noticeId": "2026-08-10-v1.0.0-beta.3.129",
-    "showPopup": true,
-    "added": [
-      "完善产能工作簿与可用量核算"
-    ],
+    "noticeId": "2026-08-10-v1.0.0-beta.3.130",
+    "showPopup": false,
+    "added": [],
     "improved": [],
     "fixed": [
-      "修复定时辅助表补全"
+      "保持工作簿全屏并启用缩放"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.129",
-    "version": "1.0.0-beta.3.129",
+    "noticeId": "v1.0.0-beta.3.130",
+    "version": "1.0.0-beta.3.130",
     "releaseDate": "2026-08-10",
-    "showPopup": true,
-    "level": "feature",
+    "showPopup": false,
+    "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
-      {
-        "title": "新增",
-        "icon": "sparkles",
-        "items": [
-          "完善产能工作簿与可用量核算"
-        ]
-      },
       {
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "修复定时辅助表补全"
+          "保持工作簿全屏并启用缩放"
         ]
       }
     ]
