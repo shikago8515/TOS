@@ -1,3 +1,15 @@
+## [1.0.0-beta.3.126](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.125...v1.0.0-beta.3.126) (2026-08-10)
+
+### Features
+
+* 增加 TCINV Validate 报错识别和请求链路 ([0b64bb3](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0b64bb33aeb3af8b9044632e126a27146f711210))
+* 支持定时任务复用辅助表 ([e3528da](http://172.16.48.208:3001/luenthai-ai/TOS/commit/e3528daba06e75ab66e95cc7e7bfe291fff89a96))
+
+### Bug Fixes
+
+* 修复下载中心详情弹窗遮罩层级 ([c3840ed](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c3840edb487d60bf9687cae2bbdcac8cf2e366e3))
+* 让定时任务卡片铺满列表区域 ([097b363](http://172.16.48.208:3001/luenthai-ai/TOS/commit/097b363a327dfd0ecbd7e98fa076d578d3386453))
+
 ## [1.0.0-beta.3.125](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.124...v1.0.0-beta.3.125) (2026-08-08)
 
 ### Features
