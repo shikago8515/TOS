@@ -161,9 +161,10 @@ class OcStoreContractTests(unittest.TestCase):
         executions = connection.cursor_instance.executions
         self.assertIn("created_by, updated_by", executions[0][0])
         self.assertEqual(executions[0][1], ("1L8006", "DDSLT", "Sophia", "Sophia"))
-        self.assertTrue(
-            any("UPDATE tos_oc_data_revision" in sql for sql, _params in executions)
-        )
+        revision_updates = [
+            sql for sql, _params in executions if "UPDATE tos_oc_data_revision" in sql
+        ]
+        self.assertEqual(len(revision_updates), 1)
         self.assertEqual(connection.commit_count, 1)
         self.assertEqual(result, expected)
 
@@ -187,9 +188,10 @@ class OcStoreContractTests(unittest.TestCase):
         executions = connection.cursor_instance.executions
         self.assertIn("factory_name = %s, updated_by = %s", executions[0][0])
         self.assertEqual(executions[0][1], ("DDSLT New", "Sophia", "1L8006"))
-        self.assertTrue(
-            any("UPDATE tos_oc_data_revision" in sql for sql, _params in executions)
-        )
+        revision_updates = [
+            sql for sql, _params in executions if "UPDATE tos_oc_data_revision" in sql
+        ]
+        self.assertEqual(len(revision_updates), 1)
         self.assertEqual(connection.commit_count, 1)
         self.assertEqual(result, expected)
 
@@ -215,9 +217,10 @@ class OcStoreContractTests(unittest.TestCase):
         self.assertIn("is_active = %s, updated_by = %s", update_sql)
         self.assertNotIn("factory_name =", update_sql)
         self.assertEqual(executions[0][1], (False, "Sophia", "1L8006"))
-        self.assertTrue(
-            any("UPDATE tos_oc_data_revision" in sql for sql, _params in executions)
-        )
+        revision_updates = [
+            sql for sql, _params in executions if "UPDATE tos_oc_data_revision" in sql
+        ]
+        self.assertEqual(len(revision_updates), 1)
         self.assertEqual(connection.commit_count, 1)
         self.assertEqual(result, expected)
 
