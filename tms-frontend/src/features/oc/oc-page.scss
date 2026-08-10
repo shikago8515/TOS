@@ -106,11 +106,17 @@
   min-width: 1328px;
 }
 
-.oc-all-styles-table--editing .el-table__row {
+.oc-factory-oc-table--editing {
+  min-width: 760px;
+}
+
+.oc-all-styles-table--editing .el-table__row,
+.oc-factory-oc-table--editing .el-table__row {
   height: 72px;
 }
 
-.oc-all-styles-table--editing .cell {
+.oc-all-styles-table--editing .cell,
+.oc-factory-oc-table--editing .cell {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -149,7 +155,8 @@
   box-shadow: 0 0 0 1px var(--el-color-danger) inset;
 }
 
-.oc-all-styles-table .oc-batch-row--conflict > .el-table__cell {
+.oc-all-styles-table .oc-batch-row--conflict > .el-table__cell,
+.oc-factory-oc-table .oc-batch-row--conflict > .el-table__cell {
   background: var(--el-color-warning-light-9);
 }
 
@@ -235,6 +242,11 @@
   margin-top: 14px;
 }
 
+.oc-revision-message {
+  display: inline-block;
+  margin-right: 12px;
+}
+
 .oc-page__file-input {
   display: none;
 }
@@ -268,6 +280,25 @@
 .oc-dialog-grid .el-date-editor,
 .oc-dialog-grid .el-select {
   width: 100%;
+}
+
+.oc-generation__factories,
+.oc-generation__start,
+.oc-generation__end {
+  width: 100%;
+}
+
+.oc-generation-conflicts {
+  max-height: 180px;
+  margin-top: 14px;
+  overflow: auto;
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+}
+
+.oc-generation-conflicts ul {
+  margin: 8px 0 0;
+  padding-left: 20px;
 }
 
 .oc-viewbar {
