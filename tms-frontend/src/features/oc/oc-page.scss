@@ -360,6 +360,21 @@
   width: 68px;
 }
 
+.oc-status-cell-actions {
+  display: inline-grid;
+  grid-template-columns: 68px 28px;
+  align-items: center;
+  gap: 4px;
+  min-width: 100px;
+}
+
+.oc-status-cell-actions .el-button {
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+}
+
 .oc-pack-metric {
   display: grid;
   grid-template-columns: 1fr auto;

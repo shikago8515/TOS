@@ -130,6 +130,7 @@
       <ElSelect
         v-model="selectedBulkPack"
         class="oc-status-toolbar__pack"
+        :disabled="!canMutateStatus"
         filterable
         clearable
         placeholder="选择 Pack"
@@ -227,16 +228,21 @@
               {{ formatQuantityInK(scope.row.packs[pack]?.forecast_quantity) }}
             </template>
           </ElTableColumn>
-          <ElTableColumn label="Y/N" width="112" align="center">
+          <ElTableColumn label="Y/N" width="148" align="center">
             <template #header>
               <div class="oc-status-header">
                 <span>Y/N</span>
                 <ElDropdown
-                  :disabled="statusSaving"
+                  :disabled="!canMutateStatus"
                   trigger="click"
                   @command="(status: 'Y' | 'N' | null) => applyStatus(pack, status, 'filtered')"
                 >
-                  <ElButton text :icon="MoreFilled" :aria-label="`${pack} 批量状态`" />
+                  <ElButton
+                    text
+                    :icon="MoreFilled"
+                    :disabled="!canMutateStatus"
+                    :aria-label="`${pack} 批量状态`"
+                  />
                   <template #dropdown>
                     <ElDropdownMenu>
                       <ElDropdownItem command="Y">批量设为 Y</ElDropdownItem>
@@ -248,17 +254,28 @@
               </div>
             </template>
             <template #default="scope">
-              <ElSelect
-                class="oc-status-select"
-                :model-value="scope.row.packs[pack]?.status"
-                :disabled="statusSaving"
-                clearable
-                placeholder="默认"
-                @change="(value: unknown) => applyCellStatus(scope.row, pack, normalizeStatus(value))"
-              >
-                <ElOption label="Y" value="Y" />
-                <ElOption label="N" value="N" />
-              </ElSelect>
+              <div class="oc-status-cell-actions">
+                <ElSelect
+                  class="oc-status-select"
+                  :model-value="scope.row.packs[pack]?.status"
+                  :disabled="!canMutateStatus"
+                  clearable
+                  placeholder="默认"
+                  @change="(value: unknown) => applyCellStatus(scope.row, pack, normalizeStatus(value))"
+                >
+                  <ElOption label="Y" value="Y" />
+                  <ElOption label="N" value="N" />
+                </ElSelect>
+                <ElButton
+                  circle
+                  text
+                  :icon="RefreshLeft"
+                  :disabled="!canMutateStatus"
+                  :aria-label="`${scope.row.factory_code} / ${scope.row.month} / ${pack} 恢复默认`"
+                  title="恢复默认"
+                  @click="applyCellStatus(scope.row, pack, null)"
+                />
+              </div>
             </template>
           </ElTableColumn>
         </ElTableColumn>
@@ -302,7 +319,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Download, MoreFilled, Refresh, Search, Upload } from '@element-plus/icons-vue'
+import { Download, MoreFilled, Refresh, RefreshLeft, Search, Upload } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { formatQuantityInK } from '../../features/oc/ocFormatters'
@@ -328,6 +345,7 @@ const {
   activeView,
   loading,
   filtersLoading,
+  canMutateStatus,
   statusSaving,
   importing,
   exportingDetail,
@@ -369,7 +387,9 @@ const {
 })
 
 const canApplySelectedStatus = computed(
-  () => selectedRows.value.length > 0 && selectedBulkPack.value.length > 0 && !statusSaving.value,
+  () => canMutateStatus.value
+    && selectedRows.value.length > 0
+    && selectedBulkPack.value.length > 0,
 )
 
 const sortFieldMap: Record<string, OcSortBy> = {
@@ -390,6 +410,10 @@ async function handleSortChange(sort: {
   prop?: string
   order?: 'ascending' | 'descending' | null
 }): Promise<void> {
+  if (!sort.order) {
+    await changeSort('factory_code', 'asc')
+    return
+  }
   const sortBy = sortFieldMap[sort.prop ?? ''] ?? 'factory_code'
   const sortOrder: OcSortOrder = sort.order === 'descending' ? 'desc' : 'asc'
   await changeSort(sortBy, sortOrder)

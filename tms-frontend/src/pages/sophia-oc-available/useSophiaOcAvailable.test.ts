@@ -14,14 +14,17 @@ import { useSophiaOcAvailable } from './useSophiaOcAvailable'
 interface Deferred<T> {
   promise: Promise<T>
   resolve: (value: T) => void
+  reject: (reason?: unknown) => void
 }
 
 function deferred<T>(): Deferred<T> {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>((resolvePromise) => {
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
     resolve = resolvePromise
+    reject = rejectPromise
   })
-  return { promise, resolve }
+  return { promise, resolve, reject }
 }
 
 const filters: OcFiltersResponse = {
@@ -110,6 +113,7 @@ function createHarness(overrides: {
     clearInterval: (timer: number) => void
   }
   isVisible?: () => boolean
+  currentYear?: number
 } = {}) {
   const calls = {
     filters: vi.fn(overrides.getFilters ?? (async () => filters)),
@@ -135,6 +139,7 @@ function createHarness(overrides: {
     confirmStatusChange: ({ cellCount }) => calls.confirm(cellCount),
     scheduler: overrides.scheduler,
     isDocumentVisible: overrides.isVisible,
+    currentYear: overrides.currentYear,
     registerLifecycle: false,
   })
   return { model, calls }
@@ -159,6 +164,16 @@ describe('useSophiaOcAvailable', () => {
       'FW26 WINTER PACK',
       'SS27 RC LIBERTY PACK',
     ])
+  })
+
+  it('provides the stable eight-year window and always includes an out-of-window selected year', () => {
+    const { model } = createHarness({ currentYear: 2030 })
+
+    expect(model.year.value).toBe(2030)
+    expect(model.yearOptions.value).toEqual([2028, 2029, 2030, 2031, 2032, 2033, 2034, 2035])
+
+    model.year.value = 2040
+    expect(model.yearOptions.value).toEqual([2028, 2029, 2030, 2031, 2032, 2033, 2034, 2035, 2040])
   })
 
   it('builds explicit filtered, selected, and single-cell status payloads after confirming count', async () => {
@@ -189,6 +204,73 @@ describe('useSophiaOcAvailable', () => {
         { factory_code: '1L8006', order_month: '2026-08', pack: 'SS27 RC LIBERTY PACK', status: null },
       ],
     })
+  })
+
+  it('deduplicates selected rows and rejects empty Pack or empty selection before confirmation', async () => {
+    const { model, calls } = createHarness()
+    await model.initialize()
+
+    model.selectedRows.value = [firstRow, firstRow]
+    await model.applyStatus('SS26 CORE PACK', 'Y', 'selected')
+    expect(calls.confirm).toHaveBeenCalledWith(1)
+    expect(calls.saveBatch).toHaveBeenLastCalledWith({
+      cells: [
+        { factory_code: '1L8006', order_month: '2026-08', pack: 'SS26 CORE PACK', status: 'Y' },
+      ],
+    })
+
+    calls.confirm.mockClear()
+    calls.saveBatch.mockClear()
+    model.selectedRows.value = []
+    await model.applyStatus('SS26 CORE PACK', 'N', 'selected')
+    await model.applyStatus('', 'N', 'filtered')
+    expect(calls.confirm).not.toHaveBeenCalled()
+    expect(calls.saveBatch).not.toHaveBeenCalled()
+  })
+
+  it('invalidates old rows before a query and blocks every mutation after the latest matrix fails', async () => {
+    const pendingMatrix = deferred<OcMatrixResponse>()
+    const { model, calls } = createHarness({
+      getMatrix: vi.fn()
+        .mockResolvedValueOnce(matrix)
+        .mockImplementationOnce(() => pendingMatrix.promise),
+    })
+    await model.initialize()
+    model.selectedRows.value = [firstRow]
+    model.selectedFactoryCodes.value = ['3LP001']
+
+    const reload = model.loadMatrix()
+    expect(model.matrixReadyForCurrentQuery.value).toBe(false)
+    expect(model.canMutateStatus.value).toBe(false)
+    expect(model.selectedRows.value).toEqual([])
+    pendingMatrix.reject(new Error('matrix failed'))
+    await expect(reload).resolves.toBe(false)
+
+    await model.applyStatus('SS26 CORE PACK', 'Y', 'filtered')
+    await model.applyCellStatus(firstRow, 'SS26 CORE PACK', null)
+    expect(calls.confirm).not.toHaveBeenCalled()
+    expect(calls.saveBatch).not.toHaveBeenCalled()
+  })
+
+  it('holds one mutation lock while confirmation is pending and releases it on cancel or error', async () => {
+    const pendingConfirm = deferred<boolean>()
+    const { model, calls } = createHarness({ confirm: () => pendingConfirm.promise })
+    await model.initialize()
+
+    const firstMutation = model.applyStatus('SS26 CORE PACK', 'Y', 'filtered')
+    expect(model.statusSaving.value).toBe(true)
+    const secondMutation = model.applyStatus('FW26 WINTER PACK', 'N', 'filtered')
+    expect(calls.confirm).toHaveBeenCalledTimes(1)
+    expect(calls.saveBatch).not.toHaveBeenCalled()
+
+    pendingConfirm.resolve(false)
+    await Promise.all([firstMutation, secondMutation])
+    expect(model.statusSaving.value).toBe(false)
+
+    calls.confirm.mockRejectedValueOnce(new Error('confirm failed'))
+    await expect(model.applyStatus('SS26 CORE PACK', 'Y', 'filtered')).resolves.toBeUndefined()
+    expect(model.statusSaving.value).toBe(false)
+    expect(calls.saveBatch).not.toHaveBeenCalled()
   })
 
   it('maps custom sorting and exports through the same complete query', async () => {
@@ -267,6 +349,53 @@ describe('useSophiaOcAvailable', () => {
     await model.checkRevision()
     expect(calls.filters).toHaveBeenCalledTimes(2)
     expect(calls.matrix).toHaveBeenCalledTimes(2)
+  })
+
+  it('retries the same changed revision after a failed matrix reload', async () => {
+    const revisions = [
+      { revision: 4, updated_at: '' },
+      { revision: 5, updated_at: '' },
+      { revision: 5, updated_at: '' },
+    ]
+    const { model, calls } = createHarness({
+      getRevision: async () => revisions.shift() ?? { revision: 5, updated_at: '' },
+      getMatrix: vi.fn()
+        .mockResolvedValueOnce(matrix)
+        .mockRejectedValueOnce(new Error('revision reload failed'))
+        .mockResolvedValueOnce({ ...matrix, details: [secondRow] }),
+    })
+    await model.initialize()
+
+    await model.checkRevision()
+    expect(model.matrixReadyForCurrentQuery.value).toBe(false)
+    await model.checkRevision()
+
+    expect(calls.matrix).toHaveBeenCalledTimes(3)
+    expect(model.matrix.value.details).toEqual([secondRow])
+    expect(model.matrixReadyForCurrentQuery.value).toBe(true)
+  })
+
+  it('does not consume a saved revision until the post-save reload succeeds', async () => {
+    const revisions = [
+      { revision: 1, updated_at: '' },
+      { revision: 2, updated_at: '' },
+    ]
+    const { model, calls } = createHarness({
+      getRevision: async () => revisions.shift() ?? { revision: 2, updated_at: '' },
+      getMatrix: vi.fn()
+        .mockResolvedValueOnce(matrix)
+        .mockRejectedValueOnce(new Error('post-save reload failed'))
+        .mockResolvedValueOnce({ ...matrix, details: [secondRow] }),
+    })
+    await model.initialize()
+
+    await model.applyCellStatus(firstRow, 'SS26 CORE PACK', 'Y')
+    expect(model.matrixReadyForCurrentQuery.value).toBe(false)
+    await model.checkRevision()
+
+    expect(calls.matrix).toHaveBeenCalledTimes(3)
+    expect(model.matrix.value.details).toEqual([secondRow])
+    expect(model.matrixReadyForCurrentQuery.value).toBe(true)
   })
 
   it('runs one poll timer only while active and visible, then cleans it up', async () => {

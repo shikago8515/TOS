@@ -73,6 +73,7 @@ export interface UseSophiaOcAvailableOptions {
   notifyError?: (message: string) => void
   scheduler?: PollScheduler
   isDocumentVisible?: () => boolean
+  currentYear?: number
   registerLifecycle?: boolean
 }
 
@@ -84,7 +85,7 @@ export interface SophiaOcAvailableModel {
   selectedMonths: Ref<string[]>
   selectedRows: Ref<OcDetailRow[]>
   matrix: Ref<OcMatrixResponse>
-  loadMatrix(): Promise<void>
+  loadMatrix(): Promise<boolean>
   applyStatus(pack: string, status: OcStatus, scope: 'filtered' | 'selected'): Promise<void>
   changeSort(sortBy: OcSortBy, sortOrder: OcSortOrder): Promise<void>
 }
@@ -100,14 +101,16 @@ export interface SophiaOcAvailablePageModel extends SophiaOcAvailableModel {
   activeView: Ref<MatrixView>
   loading: Ref<boolean>
   filtersLoading: Ref<boolean>
+  matrixReadyForCurrentQuery: Ref<boolean>
+  canMutateStatus: ComputedRef<boolean>
   statusSaving: Ref<boolean>
   importing: Ref<boolean>
   exportingDetail: Ref<boolean>
   exportingSummary: Ref<boolean>
   errorMessage: Ref<string>
   initialize(): Promise<void>
-  loadFilters(): Promise<void>
-  refreshFiltersAndMatrix(): Promise<void>
+  loadFilters(): Promise<boolean>
+  refreshFiltersAndMatrix(): Promise<boolean>
   handleYearChange(): Promise<void>
   handleSeasonChange(): Promise<void>
   resetFilters(): Promise<void>
@@ -183,9 +186,10 @@ export function useSophiaOcAvailable(
   const confirmStatusChange = options.confirmStatusChange ?? (async () => false)
   const notifySuccess = options.notifySuccess ?? (() => undefined)
   const notifyError = options.notifyError ?? (() => undefined)
+  const currentYear = options.currentYear ?? new Date().getFullYear()
 
-  const year = ref(2026)
-  const selectedSeasons = ref<string[]>(defaultSeasonsForYear(2026))
+  const year = ref(currentYear)
+  const selectedSeasons = ref<string[]>(defaultSeasonsForYear(currentYear))
   const selectedPacks = ref<string[]>([])
   const selectedFactoryCodes = ref<string[]>([])
   const selectedMonths = ref<string[]>([])
@@ -193,11 +197,12 @@ export function useSophiaOcAvailable(
   const selectedBulkPack = ref('')
   const sortBy = ref<OcSortBy>('factory_code')
   const sortOrder = ref<OcSortOrder>('asc')
-  const filterOptions = ref<OcFiltersResponse>(emptyFilters(2026))
-  const matrix = ref<OcMatrixResponse>({ ...EMPTY_MATRIX })
+  const filterOptions = ref<OcFiltersResponse>(emptyFilters(currentYear))
+  const matrix = ref<OcMatrixResponse>({ ...EMPTY_MATRIX, year: currentYear })
   const activeView = ref<MatrixView>('detail')
   const loading = ref(false)
   const filtersLoading = ref(false)
+  const matrixReadyForCurrentQuery = ref(false)
   const statusSaving = ref(false)
   const importing = ref(false)
   const exportingDetail = ref(false)
@@ -228,13 +233,20 @@ export function useSophiaOcAvailable(
   })
 
   const yearOptions = computed(() => {
-    const values = new Set<number>([year.value, filterOptions.value.year])
-    filterOptions.value.months.forEach((month) => {
-      const parsed = Number(month.slice(0, 4))
-      if (Number.isInteger(parsed)) values.add(parsed)
-    })
+    const values = new Set<number>(
+      Array.from({ length: 8 }, (_, index) => currentYear - 2 + index),
+    )
+    values.add(year.value)
     return [...values].sort((left, right) => left - right)
   })
+
+  const canMutateStatus = computed(
+    () => matrixReadyForCurrentQuery.value
+      && !loading.value
+      && !filtersLoading.value
+      && !statusSaving.value
+      && !disposed,
+  )
 
   function currentQuery(): OcQuery {
     return {
@@ -256,50 +268,61 @@ export function useSophiaOcAvailable(
     }
   }
 
-  async function loadFilters(): Promise<void> {
+  function invalidateMatrixForQuery(): void {
+    matrixReadyForCurrentQuery.value = false
+    selectedRows.value = []
+  }
+
+  async function loadFilters(): Promise<boolean> {
     const epoch = ++filterRequestEpoch
+    invalidateMatrixForQuery()
     filtersLoading.value = true
     const requestedYear = year.value
     const requestedSeasons = [...selectedSeasons.value]
     try {
       const response = await api.getFilters(requestedYear, requestedSeasons)
-      if (disposed || epoch !== filterRequestEpoch) return
+      if (disposed || epoch !== filterRequestEpoch) return false
       filterOptions.value = response
       reconcilePackSelections(response.packs)
+      return true
     } catch (error) {
-      if (disposed || epoch !== filterRequestEpoch) return
+      if (disposed || epoch !== filterRequestEpoch) return false
       errorMessage.value = readErrorMessage(error, 'OC 筛选项加载失败。')
+      return false
     } finally {
       if (!disposed && epoch === filterRequestEpoch) filtersLoading.value = false
     }
   }
 
-  async function loadMatrix(): Promise<void> {
+  async function loadMatrix(): Promise<boolean> {
     const epoch = ++matrixRequestEpoch
     const requestedQuery = copyQuery(currentQuery())
+    invalidateMatrixForQuery()
     loading.value = true
     errorMessage.value = ''
     try {
       const response = await api.getMatrix(requestedQuery)
-      if (disposed || epoch !== matrixRequestEpoch) return
+      if (disposed || epoch !== matrixRequestEpoch) return false
       matrix.value = response
-      selectedRows.value = []
+      matrixReadyForCurrentQuery.value = true
+      return true
     } catch (error) {
-      if (disposed || epoch !== matrixRequestEpoch) return
+      if (disposed || epoch !== matrixRequestEpoch) return false
       errorMessage.value = readErrorMessage(error, 'OC Available 计算失败。')
+      return false
     } finally {
       if (!disposed && epoch === matrixRequestEpoch) loading.value = false
     }
   }
 
-  async function refreshFiltersAndMatrix(): Promise<void> {
-    await loadFilters()
-    if (disposed) return
-    await loadMatrix()
+  async function refreshFiltersAndMatrix(): Promise<boolean> {
+    const filtersSucceeded = await loadFilters()
+    if (!filtersSucceeded || disposed) return false
+    return loadMatrix()
   }
 
   async function initialize(): Promise<void> {
-    await Promise.all([loadFilters(), loadMatrix(), checkRevision()])
+    await Promise.all([refreshFiltersAndMatrix(), checkRevision()])
   }
 
   async function handleYearChange(): Promise<void> {
@@ -355,7 +378,7 @@ export function useSophiaOcAvailable(
     cells: StatusOverrideBatchCell[],
     confirmation: Omit<StatusChangeConfirmation, 'cellCount'>,
   ): Promise<void> {
-    if (statusSaving.value) return
+    if (!canMutateStatus.value) return
     if (cells.length === 0) {
       notifyError('当前范围没有可更新的状态单元格。')
       return
@@ -364,20 +387,19 @@ export function useSophiaOcAvailable(
       notifyError(`本次操作包含 ${cells.length} 个单元格，超过单批次 1,000 格限制。`)
       return
     }
-    const confirmed = await confirmStatusChange({ ...confirmation, cellCount: cells.length })
-    if (!confirmed || disposed) return
-
     statusSaving.value = true
     try {
+      const confirmed = await confirmStatusChange({ ...confirmation, cellCount: cells.length })
+      if (!confirmed || disposed) return
       const response = await api.saveStatusOverridesBatch({ cells })
       if (disposed) return
-      lastRevision = response.revision
-      await Promise.all([loadFilters(), loadMatrix()])
+      const reloadSucceeded = await refreshFiltersAndMatrix()
+      if (reloadSucceeded) lastRevision = response.revision
       notifySuccess(`已更新 ${cells.length} 个状态单元格为 ${statusLabel(confirmation.status)}。`)
     } catch (error) {
       if (!disposed) notifyError(readErrorMessage(error, '状态批量更新失败。'))
     } finally {
-      if (!disposed) statusSaving.value = false
+      statusSaving.value = false
     }
   }
 
@@ -386,6 +408,7 @@ export function useSophiaOcAvailable(
     status: OcStatus,
     scope: 'filtered' | 'selected',
   ): Promise<void> {
+    if (!canMutateStatus.value || !pack.trim()) return
     const cells = buildStatusCells(rowsForScope(scope), pack, status)
     await submitStatusCells(cells, { pack, status, scope })
   }
@@ -395,6 +418,7 @@ export function useSophiaOcAvailable(
     pack: string,
     status: OcStatus,
   ): Promise<void> {
+    if (!canMutateStatus.value || !pack.trim()) return
     const cells = buildStatusCells([row], pack, status)
     await submitStatusCells(cells, { pack, status, scope: 'cell' })
   }
@@ -443,8 +467,10 @@ export function useSophiaOcAvailable(
         return
       }
       if (response.revision === lastRevision) return
-      await refreshFiltersAndMatrix()
-      if (!disposed && epoch === revisionRequestEpoch) lastRevision = response.revision
+      const reloadSucceeded = await refreshFiltersAndMatrix()
+      if (reloadSucceeded && !disposed && epoch === revisionRequestEpoch) {
+        lastRevision = response.revision
+      }
     } catch (error) {
       if (!disposed && epoch === revisionRequestEpoch) {
         errorMessage.value = readErrorMessage(error, 'OC 数据版本检查失败。')
@@ -583,6 +609,8 @@ export function useSophiaOcAvailable(
     activeView,
     loading,
     filtersLoading,
+    matrixReadyForCurrentQuery,
+    canMutateStatus,
     statusSaving,
     importing,
     exportingDetail,
