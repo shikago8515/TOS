@@ -8,7 +8,7 @@ export interface AllStyleRecord {
   factory_code: string
   factory_name: string
   merch: string
-  fc_month: string
+  fc_month: string | null
   fc_quantity: QuantityValue
   source_system?: string
   updated_by?: string
@@ -54,10 +54,73 @@ export interface OcFactoryOption {
   factory_name: string
 }
 
+export interface OcPackOption {
+  season: string
+  pack: string
+}
+
+export interface OcFactoryRecord extends OcFactoryOption {
+  is_active: boolean
+  updated_at: string
+}
+
+export interface BatchUpdate<T> {
+  id: number
+  expected_updated_at: string
+  values: T
+}
+
+export interface BatchDelete {
+  id: number
+  expected_updated_at: string
+}
+
+export interface BatchCreate<T> {
+  values: T
+}
+
+export interface BatchSaveResponse {
+  created_count: number
+  updated_count: number
+  deleted_count: number
+  revision: number
+}
+
+export interface BatchRequest<T> {
+  creates: BatchCreate<T>[]
+  updates: BatchUpdate<T>[]
+  deletes: BatchDelete[]
+}
+
+export interface OcRevisionResponse {
+  revision: number
+  updated_at: string
+}
+
+export interface OcDraftRow<T> {
+  key: string
+  id?: number
+  expectedUpdatedAt?: string
+  values: T
+  original?: T
+  deleted: boolean
+}
+
 export interface OcFiltersResponse {
   year: number
   factories: OcFactoryOption[]
-  packs: string[]
+  // Task 9 页面迁移前兼容旧筛选模型；新接口返回 seasons/months 与结构化 Pack。
+  seasons?: string[]
+  packs: Array<OcPackOption | string>
+  months?: string[]
+}
+
+export interface OcMasterFilterOptions {
+  factories: OcFactoryOption[]
+  seasons: string[]
+  packs: OcPackOption[]
+  months: string[]
+  merchs: string[]
 }
 
 export interface OcPackMetrics {
@@ -81,6 +144,7 @@ export interface OcDetailRow {
 
 export interface OcSummaryRow {
   month: string
+  factories: OcFactoryOption[]
   factory_count: number
   capacity_value: QuantityValue
   existing_order_quantity: QuantityValue
@@ -104,10 +168,26 @@ export interface OcMatrixResponse {
   warnings: OcWarning[]
 }
 
+export type OcSortBy =
+  | 'factory_code'
+  | 'factory_name'
+  | 'month'
+  | 'capacity_value'
+  | 'existing_order_quantity'
+  | 'planned_total_order'
+  | 'oc_available'
+
+export type OcSortOrder = 'asc' | 'desc'
+
 export interface OcQuery {
   year: number
   factoryCodes: string[]
+  // 旧 Sophia 页面尚未提供这些字段，ocApi 会在缺省时省略对应查询参数。
+  seasons?: string[]
   packs: string[]
+  months?: string[]
+  sortBy?: OcSortBy
+  sortOrder?: OcSortOrder
 }
 
 export interface StatusOverridePayload {
@@ -115,4 +195,15 @@ export interface StatusOverridePayload {
   order_month: string
   pack: string
   status: 'Y' | 'N'
+}
+
+export interface StatusOverrideBatchCell {
+  factory_code: string
+  order_month: string
+  pack: string
+  status: 'Y' | 'N' | null
+}
+
+export interface StatusOverrideBatchRequest {
+  cells: StatusOverrideBatchCell[]
 }
