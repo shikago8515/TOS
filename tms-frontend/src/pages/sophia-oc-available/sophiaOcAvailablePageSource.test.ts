@@ -11,7 +11,9 @@ const pageSource = readFileSync(
 describe('SophiaOcAvailablePage source', () => {
   it('provides filters, release import, both views, warnings, and exports', () => {
     expect(pageSource).toContain('v-model="year"')
-    expect(pageSource).toContain('v-model="selectedFactories"')
+    expect(pageSource).toContain('v-model="selectedFactoryCodes"')
+    expect(pageSource).toContain('v-model="selectedSeasons"')
+    expect(pageSource).toContain('v-model="selectedMonths"')
     expect(pageSource).toContain('v-model="selectedPacks"')
     expect(pageSource).toContain('accept=".xlsx"')
     expect(pageSource).toContain("activeView === 'detail'")
@@ -23,24 +25,32 @@ describe('SophiaOcAvailablePage source', () => {
 
   it('keeps calculated availability read-only while allowing Y/N overrides', () => {
     expect(pageSource).toContain('formatQuantityInK(scope.row.oc_available)')
-    expect(pageSource).toContain('changeStatus(scope.row, pack, value)')
-    expect(pageSource).toContain('<ElOption label="Y" value="Y" />')
-    expect(pageSource).toContain('<ElOption label="N" value="N" />')
+    expect(pageSource).toContain('applyCellStatus(scope.row, pack,')
+    expect(pageSource).toContain('批量设为 Y')
+    expect(pageSource).toContain('恢复默认')
   })
 
-  it('uses structured filter Pack names without sending object values', () => {
+  it('uses structured filter Pack names and renders only linked display Packs', () => {
+    expect(pageSource).toContain('v-for="pack in packOptions"')
     expect(pageSource).toContain(':key="pack.pack"')
     expect(pageSource).toContain(':label="pack.pack"')
     expect(pageSource).toContain(':value="pack.pack"')
-    expect(pageSource).toContain('option.pack === pack')
+    expect(pageSource).toContain('v-for="pack in displayPacks"')
   })
 
-  it('provides every required shared query field', () => {
-    const querySource = pageSource.match(/function query\(\): OcQuery \{[\s\S]*?\n\}/)?.[0] ?? ''
+  it('uses complete PPT headers, one shared unit note, selection, and custom sorting', () => {
+    expect(pageSource).toContain('Existing Order Qtty')
+    expect(pageSource).toContain('Planned Total Order')
+    expect(pageSource).toContain('OC available')
+    expect(pageSource).toContain('Unit: K')
+    expect(pageSource).toContain('sortable="custom"')
+    expect(pageSource).toContain('@selection-change')
+    expect(pageSource).not.toContain('(K pcs)')
+  })
 
-    expect(querySource).toContain('seasons: []')
-    expect(querySource).toContain('months: []')
-    expect(querySource).toContain("sortBy: 'factory_code'")
-    expect(querySource).toContain("sortOrder: 'asc'")
+  it('renders actual summary factory text and delegates state to the composable', () => {
+    expect(pageSource).toContain('formatSummaryFactories(scope.row)')
+    expect(pageSource).not.toContain('prop="factory_count"')
+    expect(pageSource).toContain('useSophiaOcAvailable')
   })
 })

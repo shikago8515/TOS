@@ -306,6 +306,41 @@
   padding-top: 14px;
 }
 
+.oc-status-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 6px;
+  background: var(--el-fill-color-extra-light);
+}
+
+.oc-status-toolbar > span {
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+
+.oc-status-toolbar__pack {
+  width: min(320px, 100%);
+}
+
+.oc-status-header {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.oc-status-header .el-button {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+}
+
 .oc-unit-note {
   color: var(--el-text-color-secondary);
   font-size: 12px;
@@ -389,7 +424,8 @@
 
   .oc-batch-controls,
   .oc-batch-fill,
-  .oc-batch-adjust {
+  .oc-batch-adjust,
+  .oc-status-toolbar {
     align-items: stretch;
     flex-direction: column;
     width: 100%;
@@ -442,5 +478,10 @@
   .oc-viewbar {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .oc-status-toolbar__pack,
+  .oc-status-toolbar .el-button {
+    width: 100%;
   }
 }
