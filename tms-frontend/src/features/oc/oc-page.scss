@@ -90,6 +90,25 @@
   word-break: break-word;
 }
 
+.oc-code-cell {
+  color: var(--el-text-color-primary);
+  font-family: Consolas, 'Courier New', monospace;
+  font-weight: 650;
+}
+
+.oc-status-cell {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+}
+
+.oc-row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
+}
+
 .oc-page__pagination {
   display: flex;
   justify-content: flex-end;
@@ -237,6 +256,10 @@
 
   .oc-page__actions .el-button {
     justify-content: center;
+  }
+
+  .oc-page__actions--single {
+    grid-template-columns: 1fr;
   }
 
   .oc-filter--search,

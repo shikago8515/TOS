@@ -18,9 +18,15 @@ describe('moduleCatalog', () => {
 
     expect(databaseGroup).toMatchObject({ label: 'Database', labelEn: 'Database' })
     expect(databaseModules.map((module) => module.id)).toEqual([
+      'database-factories',
       'database-all-styles',
       'database-factory-oc',
     ])
+    expect(getModuleById('database-factories')).toMatchObject({
+      path: '/database/factories',
+      routeName: 'database-factories',
+      navLabel: 'Factories',
+    })
     expect(getModuleById('database-all-styles')).toMatchObject({
       path: '/database/all-styles',
       routeName: 'database-all-styles',

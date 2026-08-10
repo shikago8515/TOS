@@ -6,6 +6,7 @@ import { getDocumentTitle, tosRouteDefinitions, tosRouteRedirects } from './rout
 import AdidasMaterialsPage from '../pages/adidas-materials/AdidasMaterialsPage.vue'
 import AutomationTemplatesPage from '../pages/automation-templates/AutomationTemplatesPage.vue'
 import DatabaseAllStylesPage from '../pages/database-all-styles/DatabaseAllStylesPage.vue'
+import DatabaseFactoriesPage from '../pages/database-factories/DatabaseFactoriesPage.vue'
 import DatabaseFactoryOcPage from '../pages/database-factory-oc/DatabaseFactoryOcPage.vue'
 import DraftPackingComparePage from '../pages/draft-packing-compare/DraftPackingComparePage.vue'
 import DownloadCenterPage from '../pages/download-center/DownloadCenterPage.vue'
@@ -81,6 +82,7 @@ function bindRouteComponentName(routeName: string, component: Component): Compon
 
 const routeComponents: Partial<Record<string, Component>> = {
   home: bindRouteComponentName('home', HomePage),
+  'database-factories': bindRouteComponentName('database-factories', DatabaseFactoriesPage),
   'database-all-styles': bindRouteComponentName('database-all-styles', DatabaseAllStylesPage),
   'database-factory-oc': bindRouteComponentName('database-factory-oc', DatabaseFactoryOcPage),
   jessca: bindRouteComponentName('jessca', JesscaPage),

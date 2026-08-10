@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest'
 
 import AutomationTemplatesPage from '../pages/automation-templates/AutomationTemplatesPage.vue'
 import DatabaseAllStylesPage from '../pages/database-all-styles/DatabaseAllStylesPage.vue'
+import DatabaseFactoriesPage from '../pages/database-factories/DatabaseFactoriesPage.vue'
 import DatabaseFactoryOcPage from '../pages/database-factory-oc/DatabaseFactoryOcPage.vue'
 import DownloadCenterPage from '../pages/download-center/DownloadCenterPage.vue'
 import DraftPackingComparePage from '../pages/draft-packing-compare/DraftPackingComparePage.vue'
@@ -59,6 +60,7 @@ beforeAll(() => {
 
 describe('router', () => {
   it.each([
+    ['/database/factories', 'database-factories', DatabaseFactoriesPage],
     ['/database/all-styles', 'database-all-styles', DatabaseAllStylesPage],
     ['/database/factory-oc', 'database-factory-oc', DatabaseFactoryOcPage],
     ['/sophia/oc-available', 'sophia-oc-available', SophiaOcAvailablePage],
