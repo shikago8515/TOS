@@ -161,6 +161,7 @@ class ShippingPdfReconciliationModule:
         pdf_paths: Sequence[str | Path],
         output_dir: str | Path,
         source_module_id: str,
+        merge_with_source: bool = False,
     ) -> ReconciliationResult:
         source_path = Path(excel_path)
         destination = Path(output_dir)
@@ -172,11 +173,13 @@ class ShippingPdfReconciliationModule:
 
         now = datetime.now()
         module_label = RESULT_MODULE_LABELS.get(source_module_id, "SHIPPING")
-        output_filename = f"{module_label}-{now.strftime('%Y%m%d_%H%M%S_%f')}-核对结果.xlsx"
+        result_label = "最终结果" if merge_with_source else "核对结果"
+        output_filename = f"{module_label}-{now.strftime('%Y%m%d_%H%M%S_%f')}-{result_label}.xlsx"
         output_path = destination / output_filename
         summary = self._build_summary(batches, pdf_records, rows)
         self.write_result_workbook(
             output_path=output_path,
+            source_workbook_path=source_path if merge_with_source else None,
             rows=rows,
         )
         return ReconciliationResult(
@@ -506,32 +509,50 @@ class ShippingPdfReconciliationModule:
         self,
         *,
         output_path: Path,
+        source_workbook_path: Path | None,
         rows: Sequence[ReconciliationRow],
     ) -> None:
-        workbook = openpyxl.Workbook()
-        result_sheet = workbook.active
-        result_sheet.title = "核对结果"
-        result_sheet.append([
-            "发票号",
-            "数量核对",
-            "箱数核对",
-            "Shipment Number",
-            "日期核对",
-            "总体结果",
-        ])
-        for row in rows:
+        prepared_path: Path | None = None
+        if source_workbook_path is not None:
+            prepared_path = ensure_openpyxl_workbook_path(
+                source_workbook_path,
+                output_path.parent,
+                role_label="Shipping 最终结果 Excel",
+            )
+            workbook = openpyxl.load_workbook(prepared_path, keep_links=False)
+        else:
+            workbook = openpyxl.Workbook()
+        try:
+            if "PDF结果校对" in workbook.sheetnames:
+                workbook.remove(workbook["PDF结果校对"])
+            if source_workbook_path is None and len(workbook.sheetnames) == 1:
+                result_sheet = workbook.active
+                result_sheet.title = "PDF结果校对"
+            else:
+                result_sheet = workbook.create_sheet("PDF结果校对")
             result_sheet.append([
-                row.invoice_number or f"未识别：{row.pdf_file or '-'}",
-                _check_mark(row.quantity_matches),
-                _check_mark(row.cartons_match),
-                _check_mark(row.shipment_present),
-                _check_mark(row.date_matches),
-                _check_mark(row.overall_passed),
+                "发票号",
+                "数量核对",
+                "箱数核对",
+                "Shipment Number",
+                "日期核对",
+                "总体结果",
             ])
-        self._style_result_sheet(result_sheet, len(rows))
-
-        workbook.save(output_path)
-        workbook.close()
+            for row in rows:
+                result_sheet.append([
+                    row.invoice_number or f"未识别：{row.pdf_file or '-'}",
+                    _check_mark(row.quantity_matches),
+                    _check_mark(row.cartons_match),
+                    _check_mark(row.shipment_present),
+                    _check_mark(row.date_matches),
+                    _check_mark(row.overall_passed),
+                ])
+            self._style_result_sheet(result_sheet, len(rows))
+            workbook.save(output_path)
+        finally:
+            workbook.close()
+            if prepared_path is not None and prepared_path != source_workbook_path:
+                prepared_path.unlink(missing_ok=True)
 
     def _style_result_sheet(self, worksheet: openpyxl.worksheet.worksheet.Worksheet, row_count: int) -> None:
         worksheet.freeze_panes = "A2"

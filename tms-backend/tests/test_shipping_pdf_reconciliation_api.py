@@ -71,9 +71,9 @@ class ShippingPdfReconciliationApiTests(unittest.TestCase):
         self.assertEqual(download.status_code, 200)
         workbook = openpyxl.load_workbook(BytesIO(download.content), data_only=False)
         try:
-            self.assertEqual(workbook["核对结果"].cell(row=2, column=4).value, "X")
-            self.assertEqual(workbook["核对结果"].cell(row=2, column=6).value, "X")
-            self.assertEqual(workbook.sheetnames, ["核对结果"])
+            self.assertEqual(workbook["PDF结果校对"].cell(row=2, column=4).value, "X")
+            self.assertEqual(workbook["PDF结果校对"].cell(row=2, column=6).value, "X")
+            self.assertEqual(workbook.sheetnames, ["PDF结果校对"])
         finally:
             workbook.close()
 
@@ -94,6 +94,38 @@ class ShippingPdfReconciliationApiTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 400)
         self.assertIn("至少上传一份 PDF", response.json()["detail"])
+
+    def test_automatic_process_appends_pdf_sheet_to_shipping_result_workbook(self) -> None:
+        response = self.client.post(
+            "/api/shipping-pdf-reconciliation/process",
+            files=[
+                (
+                    "excel_file",
+                    (
+                        "shipping-result.xlsx",
+                        self._source_workbook_bytes(),
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    ),
+                ),
+                ("pdf_files", ("preview.pdf", self._preview_pdf_bytes(shipment_number="572716323177"), "application/pdf")),
+            ],
+            data={
+                "source_module_id": "shipping-automation",
+                "trigger_mode": "automatic",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        payload = response.json()
+        self.assertRegex(payload["output_file"], r"^VENT-\d{8}_\d{6}_\d{6}-最终结果\.xlsx$")
+        download = self.client.get(payload["download_path"])
+        workbook = openpyxl.load_workbook(BytesIO(download.content), data_only=False)
+        try:
+            self.assertEqual(workbook.sheetnames, ["Sheet", "自动化结果", "PDF结果校对"])
+            self.assertEqual(workbook["自动化结果"]["A1"].value, "Shipping执行结果")
+            self.assertEqual(workbook["PDF结果校对"].cell(row=2, column=6).value, "✓")
+        finally:
+            workbook.close()
 
     def test_process_rejects_oversized_excel_before_processing(self) -> None:
         original_limit = api.MAX_EXCEL_FILE_BYTES
@@ -130,6 +162,8 @@ class ShippingPdfReconciliationApiTests(unittest.TestCase):
         worksheet.append(["PO NUMBER", "QTY", "cartons", "PODD DATE", "inv number"])
         worksheet.append(["0902599822", 180, 13, datetime(2026, 7, 7), "10-07-26-0803"])
         worksheet.append(["0902599823", 200, 14, datetime(2026, 7, 7), ""])
+        result_sheet = workbook.create_sheet("自动化结果")
+        result_sheet["A1"] = "Shipping执行结果"
         output = BytesIO()
         workbook.save(output)
         workbook.close()

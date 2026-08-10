@@ -166,12 +166,6 @@
               <button v-if="shippingArtifactLinks?.resultExcelUrl" class="sa-btn sa-btn--pri" @click="downloadShippingArtifact(shippingArtifactLinks.resultExcelUrl, 'shipping-last-result.xlsx')">
                 <AppIcon name="download" />{{ text('结果 Excel') }}
               </button>
-              <button v-if="shippingArtifactLinks?.failedPoExcelUrl && shippingArtifactLinks.failedRowCount > 0" class="sa-btn" @click="downloadShippingArtifact(shippingArtifactLinks.failedPoExcelUrl, 'shipping-last-failed-po-rows.xlsx')">
-                <AppIcon name="download" />{{ text('失败明细') }}
-              </button>
-              <button v-if="shippingArtifactLinks?.cartonRangeCheckExcelUrl" class="sa-btn" @click="downloadShippingArtifact(shippingArtifactLinks.cartonRangeCheckExcelUrl, 'shipping-last-carton-range-check.xlsx')">
-                <AppIcon name="download" />{{ text('箱数校验') }}
-              </button>
               <ShippingPdfReconciliationPanel
                 ref="pdfReconciliationRef"
                 :source-module-id="SHIPPING_ENTRY_ID"
@@ -417,7 +411,7 @@ const previewPdfResults = ref<PreviewPdfResultItem[]>([])
 const previewPdfResultMessage = ref('')
 let activeRunStateTimer: number | null = null
 let startupProgressTimer: number | null = null
-type SAL = { resultExcelUrl: string; resultJsonUrl?: string; failedPoExcelUrl?: string; failedPoJsonUrl?: string; cartonRangeCheckExcelUrl?: string; failedRowCount: number }
+type SAL = { resultExcelUrl: string; resultJsonUrl?: string }
 const shippingArtifactLinks = ref<SAL | null>(null)
 const startupStage = ref<StartupStage>('idle')
 const startupStartedAt = ref(0)
@@ -876,8 +870,12 @@ async function finishBackendRunRecord(
   if (!r?.runId) return
   const completed = Number(p?.checkpoint?.completedCount ?? p?.completedPoCount ?? 0)
   const status = ok ? 'success' : completed > 0 ? 'partial' : 'failed'
+  const hasFinalResultWorkbook = additionalFiles.some((file) => file.fileRole === 'result_excel')
+  const executorFiles = collectResultFiles(p).filter((file) => (
+    !hasFinalResultWorkbook || file.fileRole !== 'result_excel'
+  ))
   const resultFiles = await attachAutomationRunFileContents([
-    ...collectResultFiles(p),
+    ...executorFiles,
     ...additionalFiles,
   ])
   await finishAutomationRunRecord(
@@ -894,9 +892,6 @@ function collectResultFiles(p: ExecutorResponsePayload | null): AutomationRunFil
   return [
     bfi(u.resultExcelUrl, 'result_excel', 'shipping-last-result.xlsx'),
     bfi(u.resultJsonUrl, 'result_json', 'shipping-last-result.json'),
-    bfi(u.failedPoExcelUrl, 'failed_rows_excel', 'shipping-last-failed-po-rows.xlsx'),
-    bfi(u.failedPoJsonUrl, 'failed_rows_json', 'shipping-last-failed-po-rows.json'),
-    bfi(u.cartonRangeCheckExcelUrl || u.latestCartonRangeCheckExcelUrl, 'carton_range_check_excel', 'shipping-last-carton-range-check.xlsx'),
     ...collectPreviewPdfArchiveFiles(p),
   ].filter((x): x is AutomationRunFileInput => Boolean(x))
 }
@@ -947,13 +942,18 @@ async function runAutomaticPdfReconciliation(
   const panel = pdfReconciliationRef.value
   if (!panel) throw new Error('PDF 结果核对面板尚未就绪。')
   const pdfFiles = await downloadAutomationRunFiles(collectPreviewPdfArchiveFiles(payload))
-  const excelFile = createUploadFileFromBase64(
-    input.fileBase64,
-    input.fileName,
-    /\.xls$/i.test(input.fileName)
-      ? 'application/vnd.ms-excel'
-      : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  )
+  const resultExcelUrl = getExecutorArtifactDownloadUrls(payload)?.resultExcelUrl
+  const resultExcelArtifact = bfi(resultExcelUrl, 'result_excel', 'shipping-自动化结果.xlsx')
+  const [executorResultWorkbook] = resultExcelArtifact
+    ? await downloadAutomationRunFiles([resultExcelArtifact])
+    : []
+  const excelFile = executorResultWorkbook || createUploadFileFromBase64(
+      input.fileBase64,
+      input.fileName,
+      /\.xls$/i.test(input.fileName)
+        ? 'application/vnd.ms-excel'
+        : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    )
   const outcome = await panel.runAutomatic({
     excelFile,
     pdfFiles,
@@ -966,8 +966,8 @@ async function runAutomaticPdfReconciliation(
     artifact: outcome.downloadUrl
       ? {
           url: outcome.downloadUrl,
-          fileRole: 'pdf_reconciliation_excel',
-          fileName: outcome.output_file,
+          fileRole: 'result_excel',
+          fileName: 'shipping-最终结果.xlsx',
           contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         }
       : null,
@@ -1215,6 +1215,12 @@ async function executeShippingBatch(
           backendBaseUrl: batchContext.backendBaseUrl,
         })
         reconciliationOutcome = reconciliation.outcome
+        if (reconciliationOutcome.downloadUrl) {
+          shippingArtifactLinks.value = {
+            ...(shippingArtifactLinks.value || {}),
+            resultExcelUrl: reconciliationOutcome.downloadUrl,
+          }
+        }
         if (reconciliation.artifact) additionalResultFiles.push(reconciliation.artifact)
       } catch {
         reconciliationFailed = true
@@ -1283,7 +1289,7 @@ function buildExecutorResponseMessage(res: Response, raw: string, payload: Execu
 function updateShippingArtifactLinks(p: ExecutorResponsePayload | null): void {
   const u = getExecutorArtifactDownloadUrls(p); const re = buildShippingArtifactUrl(u?.resultExcelUrl)
   if (!re) { shippingArtifactLinks.value = null; return }
-  shippingArtifactLinks.value = { resultExcelUrl: re, resultJsonUrl: buildShippingArtifactUrl(u?.resultJsonUrl) || undefined, failedPoExcelUrl: buildShippingArtifactUrl(u?.failedPoExcelUrl) || undefined, failedPoJsonUrl: buildShippingArtifactUrl(u?.failedPoJsonUrl) || undefined, cartonRangeCheckExcelUrl: buildShippingArtifactUrl(u?.cartonRangeCheckExcelUrl || u?.latestCartonRangeCheckExcelUrl) || undefined, failedRowCount: Number(p?.artifacts?.failedRowCount ?? 0) }
+  shippingArtifactLinks.value = { resultExcelUrl: re, resultJsonUrl: buildShippingArtifactUrl(u?.resultJsonUrl) || undefined }
 }
 function buildShippingArtifactUrl(rp: unknown): string { const np = String(rp || '').trim(); if (!np) return ''; if (/^https?:\/\//i.test(np)) return np; const bu = String(entry?.executorBaseUrl || '').replace(/\/+$/, ''); return bu ? `${bu}${np.startsWith('/') ? np : `/${np}`}` : '' }
 function downloadShippingArtifact(u: string | undefined, fn: string): void { if (!u) return; const a = document.createElement('a'); a.href = u; a.download = fn; a.rel = 'noopener'; document.body.append(a); a.click(); a.remove() }
