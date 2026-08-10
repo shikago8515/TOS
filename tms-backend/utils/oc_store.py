@@ -361,6 +361,27 @@ def get_oc_revision() -> dict[str, Any]:
     return revision or {"revision": 0, "updated_at": None}
 
 
+_ALL_STYLE_SUMMARY_DIMENSIONS = (
+    "pack",
+    "season",
+    "working_number",
+    "factory_code",
+    "factory_name",
+    "merch",
+    "fc_month",
+)
+
+
+def normalize_all_style_summary_dimensions(raw_dimensions: Sequence[str]) -> tuple[str, ...]:
+    allowed = set(_ALL_STYLE_SUMMARY_DIMENSIONS)
+    normalized: list[str] = []
+    for raw_dimension in raw_dimensions:
+        dimension = str(raw_dimension or "").strip().lower()
+        if dimension in allowed and dimension not in normalized:
+            normalized.append(dimension)
+    return tuple(normalized)
+
+
 def _build_all_styles_filters(
     *,
     seasons: Sequence[str] = (),
@@ -368,42 +389,57 @@ def _build_all_styles_filters(
     factory_codes: Sequence[str] = (),
     months: Sequence[str] = (),
     merchs: Sequence[str] = (),
-    pack: str = "",
-    factory_code: str = "",
-    month: str = "",
+    pack: str | Sequence[str] = "",
+    season: str | Sequence[str] = "",
+    factory_code: str | Sequence[str] = "",
+    factory_name: str | Sequence[str] = "",
+    merch: str | Sequence[str] = "",
+    month: str | Sequence[str] = "",
     search: str = "",
 ) -> tuple[str, tuple[Any, ...]]:
     clauses: list[str] = []
     params: list[Any] = []
+    pack_values = [pack] if isinstance(pack, str) else list(pack)
+    season_values = [season] if isinstance(season, str) else list(season)
+    factory_code_values = [factory_code] if isinstance(factory_code, str) else list(factory_code)
+    factory_name_values = [factory_name] if isinstance(factory_name, str) else list(factory_name)
+    merch_values = [merch] if isinstance(merch, str) else list(merch)
+    month_values = [month] if isinstance(month, str) else list(month)
     _append_in_filter(
         clauses,
         params,
         "a.season",
-        _normalize_filter_values(seasons),
+        _normalize_filter_values((*seasons, *season_values)),
     )
     _append_in_filter(
         clauses,
         params,
         "a.pack",
-        _normalize_filter_values((*packs, pack), uppercase=True),
+        _normalize_filter_values((*packs, *pack_values), uppercase=True),
     )
     _append_in_filter(
         clauses,
         params,
         "a.factory_code",
-        _normalize_filter_values((*factory_codes, factory_code), uppercase=True),
+        _normalize_filter_values((*factory_codes, *factory_code_values), uppercase=True),
+    )
+    _append_in_filter(
+        clauses,
+        params,
+        "COALESCE(f.factory_name, a.factory_name)",
+        _normalize_filter_values(factory_name_values),
     )
     _append_in_filter(
         clauses,
         params,
         "a.fc_month",
-        _normalize_filter_values((*months, month)),
+        _normalize_filter_values((*months, *month_values)),
     )
     _append_in_filter(
         clauses,
         params,
         "a.merch",
-        _normalize_filter_values(merchs),
+        _normalize_filter_values((*merchs, *merch_values)),
     )
     if search.strip():
         search_value = f"%{search.strip().lower()}%"
@@ -419,27 +455,58 @@ def _build_all_styles_filters(
     return (" WHERE " + " AND ".join(clauses) if clauses else "", tuple(params))
 
 
+def _append_value_filter(
+    clauses: list[str],
+    params: list[Any],
+    column: str,
+    raw_values: str | Sequence[str],
+    *,
+    uppercase: bool = False,
+) -> None:
+    candidates = [raw_values] if isinstance(raw_values, str) else list(raw_values)
+    values = [str(value).strip() for value in candidates if str(value).strip()]
+    if uppercase:
+        values = [value.upper() for value in values]
+    if not values:
+        return
+    if len(values) == 1:
+        clauses.append(f"{column} = %s")
+    else:
+        clauses.append(f"{column} IN ({', '.join(['%s'] * len(values))})")
+    params.extend(values)
+
+
 def _build_capacity_filters(
     *,
     factory_codes: Sequence[str] = (),
     months: Sequence[str] = (),
-    factory_code: str = "",
-    month: str = "",
+    factory_code: str | Sequence[str] = "",
+    factory_name: str | Sequence[str] = "",
+    month: str | Sequence[str] = "",
     search: str = "",
 ) -> tuple[str, tuple[Any, ...]]:
     clauses: list[str] = []
     params: list[Any] = []
+    factory_code_values = [factory_code] if isinstance(factory_code, str) else list(factory_code)
+    factory_name_values = [factory_name] if isinstance(factory_name, str) else list(factory_name)
+    month_values = [month] if isinstance(month, str) else list(month)
     _append_in_filter(
         clauses,
         params,
         "c.factory_code",
-        _normalize_filter_values((*factory_codes, factory_code), uppercase=True),
+        _normalize_filter_values((*factory_codes, *factory_code_values), uppercase=True),
+    )
+    _append_in_filter(
+        clauses,
+        params,
+        "COALESCE(f.factory_name, c.factory_name)",
+        _normalize_filter_values(factory_name_values),
     )
     _append_in_filter(
         clauses,
         params,
         "c.capacity_month",
-        _normalize_filter_values((*months, month)),
+        _normalize_filter_values((*months, *month_values)),
     )
     if search.strip():
         search_value = f"%{search.strip().lower()}%"
@@ -491,9 +558,12 @@ def list_all_styles(
     factory_codes: Sequence[str] = (),
     months: Sequence[str] = (),
     merchs: Sequence[str] = (),
-    pack: str = "",
-    factory_code: str = "",
-    month: str = "",
+    pack: str | Sequence[str] = "",
+    season: str | Sequence[str] = "",
+    factory_code: str | Sequence[str] = "",
+    factory_name: str | Sequence[str] = "",
+    merch: str | Sequence[str] = "",
+    month: str | Sequence[str] = "",
     search: str = "",
 ) -> dict[str, Any]:
     ensure_schema()
@@ -504,7 +574,10 @@ def list_all_styles(
         months=months,
         merchs=merchs,
         pack=pack,
+        season=season,
         factory_code=factory_code,
+        factory_name=factory_name,
+        merch=merch,
         month=month,
         search=search,
     )
@@ -637,8 +710,387 @@ def delete_all_style(record_id: int) -> bool:
     return deleted
 
 
+def save_all_styles_legacy_batch(
+    *,
+    upserts: Sequence[dict[str, Any]],
+    delete_ids: Sequence[int],
+    actor: str,
+) -> dict[str, int]:
+    ensure_schema()
+    saved_count = 0
+    deleted_count = 0
+    with mysql_connection() as connection:
+        try:
+            with connection.cursor() as cursor:
+                for item in upserts:
+                    record_id = item.get("id")
+                    payload = {key: value for key, value in item.items() if key != "id"}
+                    if record_id:
+                        normalized = _with_update_factory_name(
+                            cursor,
+                            payload,
+                            table="tos_oc_all_styles",
+                            record_id=int(record_id),
+                        )
+                        cursor.execute(
+                            """
+                            UPDATE tos_oc_all_styles
+                            SET pack = %s, season = %s, working_number = %s, factory_code = %s,
+                                factory_name = %s, merch = %s, fc_month = %s, fc_quantity = %s,
+                                source_system = 'manual', updated_by = %s,
+                                updated_at = GREATEST(
+                                    CURRENT_TIMESTAMP,
+                                    DATE_ADD(updated_at, INTERVAL 1 SECOND)
+                                )
+                            WHERE id = %s
+                            """,
+                            _all_style_values(normalized) + (actor, int(record_id)),
+                        )
+                    else:
+                        normalized = _with_active_factory_name(cursor, payload)
+                        cursor.execute(
+                            """
+                            INSERT INTO tos_oc_all_styles
+                              (pack, season, working_number, factory_code, factory_name, merch,
+                               fc_month, fc_quantity, source_system, created_by, updated_by)
+                            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'manual', %s, %s)
+                            """,
+                            _all_style_values(normalized) + (actor, actor),
+                        )
+                    saved_count += 1
+
+                normalized_delete_ids = sorted({int(record_id) for record_id in delete_ids if int(record_id) > 0})
+                if normalized_delete_ids:
+                    placeholders = ", ".join(["%s"] * len(normalized_delete_ids))
+                    cursor.execute(
+                        f"DELETE FROM tos_oc_all_styles WHERE id IN ({placeholders})",
+                        tuple(normalized_delete_ids),
+                    )
+                    deleted_count = max(0, int(cursor.rowcount))
+                if saved_count or deleted_count:
+                    _increment_oc_revision(cursor)
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+    return {"saved_count": saved_count, "deleted_count": deleted_count}
+
+
+def _list_all_style_filter_options_from_legacy_directory() -> dict[str, Any]:
+    ensure_schema()
+    queries = {
+        "packs": "SELECT DISTINCT pack AS value FROM tos_oc_all_styles WHERE pack <> '' ORDER BY pack",
+        "seasons": "SELECT DISTINCT season AS value FROM tos_oc_all_styles WHERE season <> '' ORDER BY season",
+        "merches": "SELECT DISTINCT merch AS value FROM tos_oc_all_styles WHERE merch <> '' ORDER BY merch",
+        "months": "SELECT DISTINCT fc_month AS value FROM tos_oc_all_styles WHERE fc_month IS NOT NULL ORDER BY fc_month DESC",
+    }
+    result: dict[str, Any] = {}
+    with mysql_connection() as connection:
+        with connection.cursor() as cursor:
+            for key, sql in queries.items():
+                cursor.execute(sql)
+                result[key] = [str(row["value"]) for row in cursor.fetchall()]
+            cursor.execute(
+                """
+                SELECT codes.factory_code,
+                       COALESCE(directory.factory_name, styles.factory_name, capacity.factory_name, '') AS factory_name
+                FROM (
+                  SELECT factory_code FROM tos_oc_factory_directory
+                  UNION SELECT factory_code FROM tos_oc_all_styles
+                  UNION SELECT factory_code FROM tos_oc_factory_capacity
+                ) AS codes
+                LEFT JOIN tos_oc_factory_directory AS directory USING (factory_code)
+                LEFT JOIN (
+                  SELECT factory_code, MAX(factory_name) AS factory_name
+                  FROM tos_oc_all_styles GROUP BY factory_code
+                ) AS styles USING (factory_code)
+                LEFT JOIN (
+                  SELECT factory_code, MAX(factory_name) AS factory_name
+                  FROM tos_oc_factory_capacity GROUP BY factory_code
+                ) AS capacity USING (factory_code)
+                ORDER BY codes.factory_code
+                """
+            )
+            result["factories"] = list(cursor.fetchall())
+    return result
+
+
+def _list_factory_directory_from_legacy_table() -> list[dict[str, Any]]:
+    return _list_all_style_filter_options_from_legacy_directory()["factories"]
+
+
+def _create_factory_directory_in_legacy_table(payload: dict[str, Any], actor: str) -> dict[str, Any]:
+    ensure_schema()
+    factory_code = str(payload["factory_code"]).strip().upper()
+    factory_name = str(payload["factory_name"]).strip()
+    with mysql_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO tos_oc_factory_directory
+                  (factory_code, factory_name, created_by, updated_by)
+                VALUES (%s, %s, %s, %s)
+                """,
+                (factory_code, factory_name, actor, actor),
+            )
+        connection.commit()
+    return {"factory_code": factory_code, "factory_name": factory_name}
+
+
+def _save_factory_directory_batch_in_legacy_table(
+    payloads: Sequence[dict[str, Any]],
+    actor: str,
+) -> dict[str, Any]:
+    """Upsert user-maintained factory mappings and keep dependent rows synchronized."""
+    ensure_schema()
+    normalized_by_code: dict[str, str] = {}
+    for payload in payloads:
+        factory_code = str(payload["factory_code"]).strip().upper()
+        factory_name = str(payload["factory_name"]).strip()
+        if factory_code and factory_name:
+            normalized_by_code[factory_code] = factory_name
+
+    items = [
+        {"factory_code": factory_code, "factory_name": factory_name}
+        for factory_code, factory_name in normalized_by_code.items()
+    ]
+    if not items:
+        return {"items": [], "saved_count": 0}
+
+    codes = tuple(item["factory_code"] for item in items)
+    placeholders = ", ".join(["%s"] * len(codes))
+    with mysql_connection() as connection:
+        try:
+            with connection.cursor() as cursor:
+                cursor.executemany(
+                    """
+                    INSERT INTO tos_oc_factory_directory
+                      (factory_code, factory_name, created_by, updated_by)
+                    VALUES (%s, %s, %s, %s)
+                    ON DUPLICATE KEY UPDATE
+                      factory_name = VALUES(factory_name), updated_by = VALUES(updated_by)
+                    """,
+                    [
+                        (item["factory_code"], item["factory_name"], actor, actor)
+                        for item in items
+                    ],
+                )
+                cursor.execute(
+                    f"""
+                    UPDATE tos_oc_all_styles AS styles
+                    JOIN tos_oc_factory_directory AS directory
+                      ON directory.factory_code = styles.factory_code
+                    SET styles.factory_name = directory.factory_name,
+                        styles.updated_by = %s
+                    WHERE styles.factory_code IN ({placeholders})
+                    """,
+                    (actor, *codes),
+                )
+                cursor.execute(
+                    f"""
+                    UPDATE tos_oc_factory_capacity AS capacity
+                    JOIN tos_oc_factory_directory AS directory
+                      ON directory.factory_code = capacity.factory_code
+                    SET capacity.factory_name = directory.factory_name,
+                        capacity.updated_by = %s
+                    WHERE capacity.factory_code IN ({placeholders})
+                    """,
+                    (actor, *codes),
+                )
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+    return {"items": items, "saved_count": len(items)}
+
+
+def _update_factory_directory_in_legacy_table(
+    factory_code: str,
+    factory_name: str,
+    actor: str,
+) -> dict[str, Any] | None:
+    ensure_schema()
+    normalized_code = str(factory_code).strip().upper()
+    normalized_name = str(factory_name).strip()
+    with mysql_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                UPDATE tos_oc_factory_directory
+                SET factory_name = %s, updated_by = %s
+                WHERE factory_code = %s
+                """,
+                (normalized_name, actor, normalized_code),
+            )
+            updated = cursor.rowcount > 0
+            if not updated:
+                cursor.execute(
+                    "SELECT factory_code FROM tos_oc_factory_directory WHERE factory_code = %s",
+                    (normalized_code,),
+                )
+                updated = cursor.fetchone() is not None
+        connection.commit()
+    if not updated:
+        return None
+    return {"factory_code": normalized_code, "factory_name": normalized_name}
+
+
+def _delete_factory_directory_from_legacy_table(factory_code: str) -> dict[str, Any]:
+    """Delete an unused directory entry while preserving referenced business history."""
+    ensure_schema()
+    normalized_code = str(factory_code).strip().upper()
+    with mysql_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT
+                  (SELECT COUNT(*) FROM tos_oc_all_styles WHERE factory_code = %s) AS all_styles_count,
+                  (SELECT COUNT(*) FROM tos_oc_factory_capacity WHERE factory_code = %s) AS capacity_count
+                """,
+                (normalized_code, normalized_code),
+            )
+            usage = cursor.fetchone() or {}
+            all_styles_count = int(usage.get("all_styles_count", 0))
+            capacity_count = int(usage.get("capacity_count", 0))
+            if all_styles_count or capacity_count:
+                return {
+                    "factory_code": normalized_code,
+                    "deleted": False,
+                    "all_styles_count": all_styles_count,
+                    "capacity_count": capacity_count,
+                }
+            cursor.execute(
+                "DELETE FROM tos_oc_factory_directory WHERE factory_code = %s",
+                (normalized_code,),
+            )
+            deleted = cursor.rowcount > 0
+        connection.commit()
+    return {
+        "factory_code": normalized_code,
+        "deleted": deleted,
+        "all_styles_count": 0,
+        "capacity_count": 0,
+    }
+
+
+def list_all_style_filter_options() -> dict[str, Any]:
+    options = get_oc_master_filter_options()
+    return {
+        "packs": options["packs"],
+        "seasons": options["seasons"],
+        "merches": options["merchs"],
+        "months": options["months"],
+        "factories": options["factories"],
+    }
+
+
+def list_factory_directory() -> list[dict[str, Any]]:
+    return list_oc_factories(include_inactive=False)
+
+
+def create_factory_directory(payload: dict[str, Any], actor: str) -> dict[str, Any]:
+    return create_oc_factory(payload, actor)
+
+
+def save_factory_directory_batch(
+    payloads: Sequence[dict[str, Any]],
+    actor: str,
+) -> dict[str, Any]:
+    ensure_schema()
+    normalized_by_code = {
+        str(payload["factory_code"]).strip().upper(): str(payload["factory_name"]).strip()
+        for payload in payloads
+        if str(payload.get("factory_code") or "").strip()
+        and str(payload.get("factory_name") or "").strip()
+    }
+    items = [
+        {"factory_code": code, "factory_name": name}
+        for code, name in normalized_by_code.items()
+    ]
+    if not items:
+        return {"items": [], "saved_count": 0}
+
+    with mysql_connection() as connection:
+        try:
+            with connection.cursor() as cursor:
+                cursor.executemany(
+                    """
+                    INSERT INTO tos_oc_factories
+                      (factory_code, factory_name, created_by, updated_by)
+                    VALUES (%s, %s, %s, %s)
+                    ON DUPLICATE KEY UPDATE
+                      factory_name = VALUES(factory_name),
+                      updated_by = VALUES(updated_by)
+                    """,
+                    [
+                        (item["factory_code"], item["factory_name"], actor, actor)
+                        for item in items
+                    ],
+                )
+                _increment_oc_revision(cursor)
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+    return {"items": items, "saved_count": len(items)}
+
+
+def update_factory_directory(
+    factory_code: str,
+    factory_name: str,
+    actor: str,
+) -> dict[str, Any] | None:
+    return update_oc_factory(factory_code, factory_name, actor)
+
+
+def delete_factory_directory(factory_code: str) -> dict[str, Any]:
+    ensure_schema()
+    normalized_code = str(factory_code).strip().upper()
+    with mysql_connection() as connection:
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    SELECT
+                      (SELECT COUNT(*) FROM tos_oc_all_styles WHERE factory_code = %s)
+                        AS all_styles_count,
+                      (SELECT COUNT(*) FROM tos_oc_factory_capacity WHERE factory_code = %s)
+                        AS capacity_count
+                    """,
+                    (normalized_code, normalized_code),
+                )
+                usage = cursor.fetchone() or {}
+                all_styles_count = int(usage.get("all_styles_count", 0))
+                capacity_count = int(usage.get("capacity_count", 0))
+                if all_styles_count or capacity_count:
+                    return {
+                        "factory_code": normalized_code,
+                        "deleted": False,
+                        "all_styles_count": all_styles_count,
+                        "capacity_count": capacity_count,
+                    }
+                cursor.execute(
+                    "DELETE FROM tos_oc_factories WHERE factory_code = %s",
+                    (normalized_code,),
+                )
+                deleted = cursor.rowcount > 0
+                if deleted:
+                    _increment_oc_revision(cursor)
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+    return {
+        "factory_code": normalized_code,
+        "deleted": deleted,
+        "all_styles_count": 0,
+        "capacity_count": 0,
+    }
+
+
 def _all_style_values(payload: dict[str, Any]) -> tuple[Any, ...]:
-    fc_month = payload.get("fc_month")
+    fc_month = str(payload.get("fc_month") or "").strip() or None
+    fc_quantity = payload.get("fc_quantity")
     return (
         str(payload["pack"]).upper(),
         str(payload.get("season", "")),
@@ -646,8 +1098,8 @@ def _all_style_values(payload: dict[str, Any]) -> tuple[Any, ...]:
         str(payload["factory_code"]).upper(),
         str(payload.get("factory_name", "")),
         str(payload.get("merch", "")),
-        None if fc_month is None else str(fc_month),
-        payload.get("fc_quantity"),
+        fc_month,
+        fc_quantity,
     )
 
 
@@ -657,8 +1109,9 @@ def list_factory_capacities(
     page_size: int,
     factory_codes: Sequence[str] = (),
     months: Sequence[str] = (),
-    factory_code: str = "",
-    month: str = "",
+    factory_code: str | Sequence[str] = "",
+    factory_name: str | Sequence[str] = "",
+    month: str | Sequence[str] = "",
     search: str = "",
 ) -> dict[str, Any]:
     ensure_schema()
@@ -666,6 +1119,7 @@ def list_factory_capacities(
         factory_codes=factory_codes,
         months=months,
         factory_code=factory_code,
+        factory_name=factory_name,
         month=month,
         search=search,
     )
@@ -699,6 +1153,114 @@ def list_factory_capacities(
             )
             items = list(cursor.fetchall())
     return {"items": items, "total": total, "page": page, "page_size": page_size}
+
+
+def list_all_styles_summary(
+    *,
+    page: int,
+    page_size: int,
+    group_by: Sequence[str],
+    pack: str | Sequence[str] = "",
+    season: str | Sequence[str] = "",
+    factory_code: str | Sequence[str] = "",
+    factory_name: str | Sequence[str] = "",
+    merch: str | Sequence[str] = "",
+    month: str | Sequence[str] = "",
+    search: str = "",
+) -> dict[str, Any]:
+    """Aggregate FC quantity over every dimension hidden by the workbook view."""
+    ensure_schema()
+    dimensions = normalize_all_style_summary_dimensions(group_by)
+    where_sql, params = _build_all_styles_filters(
+        pack=pack,
+        season=season,
+        factory_code=factory_code,
+        factory_name=factory_name,
+        merch=merch,
+        month=month,
+        search=search,
+    )
+    dimension_expressions = {
+        "pack": "a.pack",
+        "season": "a.season",
+        "working_number": "a.working_number",
+        "factory_code": "a.factory_code",
+        "factory_name": "COALESCE(f.factory_name, a.factory_name)",
+        "merch": "a.merch",
+        "fc_month": "a.fc_month",
+    }
+    group_sql = ", ".join(dimension_expressions[dimension] for dimension in dimensions)
+    group_clause = f" GROUP BY {group_sql}" if group_sql else ""
+    order_clause = f" ORDER BY {group_sql}" if group_sql else ""
+    select_dimensions = [
+        (
+            f"{dimension_expressions[dimension]} AS {dimension}"
+            if dimension in dimensions
+            else ("NULL AS fc_month" if dimension == "fc_month" else f"'' AS {dimension}")
+        )
+        for dimension in _ALL_STYLE_SUMMARY_DIMENSIONS
+    ]
+    quantity_expression = (
+        "CASE WHEN COUNT(a.fc_quantity) = 0 THEN NULL "
+        "ELSE SUM(a.fc_quantity) END AS fc_quantity"
+    )
+    offset = (page - 1) * page_size
+
+    with mysql_connection() as connection:
+        with connection.cursor() as cursor:
+            if dimensions:
+                cursor.execute(
+                    f"SELECT COUNT(*) AS total FROM ("
+                    "SELECT 1 FROM tos_oc_all_styles AS a "
+                    "LEFT JOIN tos_oc_factories AS f ON f.factory_code = a.factory_code"
+                    f"{where_sql}{group_clause}"
+                    f") AS grouped_styles",
+                    params,
+                )
+                total = int((cursor.fetchone() or {}).get("total", 0))
+            else:
+                cursor.execute(
+                    "SELECT COUNT(*) AS total FROM tos_oc_all_styles AS a "
+                    "LEFT JOIN tos_oc_factories AS f ON f.factory_code = a.factory_code"
+                    f"{where_sql}",
+                    params,
+                )
+                total = 1 if int((cursor.fetchone() or {}).get("total", 0)) else 0
+
+            items: list[dict[str, Any]] = []
+            if total:
+                cursor.execute(
+                    f"""
+                    SELECT {', '.join(select_dimensions)}, {quantity_expression},
+                           COUNT(*) AS source_count
+                    FROM tos_oc_all_styles AS a
+                    LEFT JOIN tos_oc_factories AS f ON f.factory_code = a.factory_code
+                    {where_sql}{group_clause}{order_clause}
+                    LIMIT %s OFFSET %s
+                    """,
+                    (*params, page_size, offset),
+                )
+                items = list(cursor.fetchall())
+
+    return {
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "group_by": list(dimensions),
+    }
+
+
+def list_factory_capacity_filter_options() -> dict[str, Any]:
+    ensure_schema()
+    with mysql_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT DISTINCT capacity_month FROM tos_oc_factory_capacity "
+                "WHERE capacity_month IS NOT NULL ORDER BY capacity_month DESC"
+            )
+            months = [str(row["capacity_month"]) for row in cursor.fetchall() if row.get("capacity_month")]
+    return {"factories": list_factory_directory(), "months": months}
 
 
 def _select_capacity_by_id(record_id: int) -> dict[str, Any] | None:
@@ -795,6 +1357,71 @@ def delete_factory_capacity(record_id: int) -> bool:
             connection.rollback()
             raise
     return deleted
+
+
+def save_factory_capacities_legacy_batch(
+    *,
+    upserts: Sequence[dict[str, Any]],
+    delete_ids: Sequence[int],
+    actor: str,
+) -> dict[str, int]:
+    ensure_schema()
+    saved_count = 0
+    deleted_count = 0
+    with mysql_connection() as connection:
+        try:
+            with connection.cursor() as cursor:
+                for item in upserts:
+                    record_id = item.get("id")
+                    payload = {key: value for key, value in item.items() if key != "id"}
+                    if record_id:
+                        normalized = _with_update_factory_name(
+                            cursor,
+                            payload,
+                            table="tos_oc_factory_capacity",
+                            record_id=int(record_id),
+                        )
+                        cursor.execute(
+                            """
+                            UPDATE tos_oc_factory_capacity
+                            SET factory_code = %s, factory_name = %s, capacity_month = %s,
+                                capacity_value = %s, source_system = 'manual', updated_by = %s,
+                                updated_at = GREATEST(
+                                    CURRENT_TIMESTAMP,
+                                    DATE_ADD(updated_at, INTERVAL 1 SECOND)
+                                )
+                            WHERE id = %s
+                            """,
+                            _capacity_values(normalized) + (actor, int(record_id)),
+                        )
+                    else:
+                        normalized = _with_active_factory_name(cursor, payload)
+                        cursor.execute(
+                            """
+                            INSERT INTO tos_oc_factory_capacity
+                              (factory_code, factory_name, capacity_month, capacity_value,
+                               source_system, created_by, updated_by)
+                            VALUES (%s, %s, %s, %s, 'manual', %s, %s)
+                            """,
+                            _capacity_values(normalized) + (actor, actor),
+                        )
+                    saved_count += 1
+
+                normalized_delete_ids = sorted({int(record_id) for record_id in delete_ids if int(record_id) > 0})
+                if normalized_delete_ids:
+                    placeholders = ", ".join(["%s"] * len(normalized_delete_ids))
+                    cursor.execute(
+                        f"DELETE FROM tos_oc_factory_capacity WHERE id IN ({placeholders})",
+                        tuple(normalized_delete_ids),
+                    )
+                    deleted_count = max(0, int(cursor.rowcount))
+                if saved_count or deleted_count:
+                    _increment_oc_revision(cursor)
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+    return {"saved_count": saved_count, "deleted_count": deleted_count}
 
 
 def _capacity_values(payload: dict[str, Any]) -> tuple[Any, ...]:
@@ -1268,7 +1895,8 @@ def list_oc_filter_options(
     return {
         "factories": factories,
         "seasons": available_seasons,
-        "packs": packs,
+        "packs": sorted({item["pack"] for item in packs}),
+        "pack_options": packs,
         "months": months,
     }
 
@@ -1440,3 +2068,34 @@ def upsert_status_override(payload: dict[str, Any], actor: str) -> dict[str, Any
         "status": str(payload["status"]).strip().upper(),
         "updated_by": actor,
     }
+
+
+def upsert_status_overrides_batch(items: Sequence[dict[str, Any]], actor: str) -> dict[str, Any]:
+    ensure_schema()
+    normalized = [
+        (
+            str(item["factory_code"]).upper(),
+            str(item["order_month"]),
+            str(item["pack"]).upper(),
+            str(item["status"]).upper(),
+            actor,
+        )
+        for item in items
+    ]
+    with mysql_connection() as connection:
+        try:
+            with connection.cursor() as cursor:
+                cursor.executemany(
+                    """
+                    INSERT INTO tos_oc_order_status_overrides
+                      (factory_code, order_month, pack, status, updated_by)
+                    VALUES (%s, %s, %s, %s, %s)
+                    ON DUPLICATE KEY UPDATE status = VALUES(status), updated_by = VALUES(updated_by)
+                    """,
+                    normalized,
+                )
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+    return {"updated_count": len(normalized), "updated_by": actor}

@@ -5,6 +5,8 @@ export const PROCEED_WITH_REQUEST_TASK_TYPE = "Proceed with Request";
 export const PO_DECISION_TASK_INTERACTION_MODES = Object.freeze({
   DECISION_CHILD_ROW: "decision-child-row",
   HANDLE_REQUEST_FEEDBACK_PARENT_ROW: "handle-request-feedback-parent-row",
+  PROVIDE_FEEDBACK_CASE_ACTION: "provide-feedback-case-action",
+  PROVIDE_FEEDBACK_ACCEPT: "provide-feedback-accept",
   PROVIDE_FEEDBACK_REJECT: "provide-feedback-reject",
   PROCEED_WITH_REQUEST_CONFIRMATION: "proceed-with-request-confirmation",
 });
@@ -124,16 +126,27 @@ export function resolvePoDecisionTaskProfile(taskType) {
     return {
       taskType: PROVIDE_FEEDBACK_TASK_TYPE,
       interactionMode:
-        PO_DECISION_TASK_INTERACTION_MODES.PROVIDE_FEEDBACK_REJECT,
+        PO_DECISION_TASK_INTERACTION_MODES.PROVIDE_FEEDBACK_CASE_ACTION,
       columnRole: "Case Action",
       columnIdHint: "actionDialog",
       rowLevel: "",
       requiresParentExpansion: false,
-      availableOptions: ["Reject"],
+      availableOptions: ["Accept", "Reject"],
       requestedValueAliases: {
+        accept: "Accept",
         reject: "Reject",
       },
-      requiredInputColumns: ["Decision", "Rejection Reason", "Comment"],
+      requiredInputColumnsByDecision: {
+        Accept: [
+          "Decision",
+          "Feedback PODD",
+          "Feedback LPD",
+          "DRCs (PODD vs POSDD)",
+          "DRCs (LPD Vs FPD)",
+          "Cost",
+        ],
+        Reject: ["Decision", "Rejection Reason", "Comment"],
+      },
     };
   }
 
@@ -176,16 +189,42 @@ export function resolvePoDecisionTaskUiValue(taskType, requestedDecision) {
 
   if (
     profile.interactionMode ===
-    PO_DECISION_TASK_INTERACTION_MODES.PROVIDE_FEEDBACK_REJECT
+    PO_DECISION_TASK_INTERACTION_MODES.PROVIDE_FEEDBACK_CASE_ACTION
   ) {
-    return normalized === "reject"
-      ? "Reject"
-      : String(requestedDecision ?? "").trim();
+    if (normalized === "accept") return "Accept";
+    if (normalized === "reject") return "Reject";
+    return String(requestedDecision ?? "").trim();
   }
 
   if (["accept", "resolve", "resolved"].includes(normalized)) return "Accept";
   if (normalized === "reject") return "Reject";
   return String(requestedDecision ?? "").trim();
+}
+
+export function resolvePoDecisionTaskActionProfile(taskProfile, requestedDecision) {
+  if (
+    taskProfile?.interactionMode !==
+    PO_DECISION_TASK_INTERACTION_MODES.PROVIDE_FEEDBACK_CASE_ACTION
+  ) {
+    return taskProfile;
+  }
+
+  const normalizedDecision = String(requestedDecision ?? "").trim().toLowerCase();
+  if (normalizedDecision === "accept") {
+    return {
+      ...taskProfile,
+      interactionMode: PO_DECISION_TASK_INTERACTION_MODES.PROVIDE_FEEDBACK_ACCEPT,
+      availableOptions: ["Accept"],
+    };
+  }
+  if (normalizedDecision === "reject") {
+    return {
+      ...taskProfile,
+      interactionMode: PO_DECISION_TASK_INTERACTION_MODES.PROVIDE_FEEDBACK_REJECT,
+      availableOptions: ["Reject"],
+    };
+  }
+  return taskProfile;
 }
 
 function normalizeCaseNumber(value) {

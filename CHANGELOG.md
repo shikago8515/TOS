@@ -1,3 +1,78 @@
+## [1.0.0-beta.3.131](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.130...v1.0.0-beta.3.131) (2026-08-10)
+
+### Features
+
+* **oc:** 增加工厂目录动态维护与可见列汇总 ([012f222](http://172.16.48.208:3001/luenthai-ai/TOS/commit/012f222d6a79dc2790de221cfc8d8aa384d90e70))
+
+### Bug Fixes
+
+* **ticket-owner:** enrich n8n direct rows from auxiliary tables ([5fc6705](http://172.16.48.208:3001/luenthai-ai/TOS/commit/5fc67053b4017c7605f5b78990789bbb79cf0c6a))
+* **ticket:** 优化定时任务布局与历史加载性能 ([d1b5d55](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d1b5d554c1c0986a9d134abe2f90d6b4e77c2d9b))
+* **ticket:** 对齐定时任务面板底部 ([c5b7830](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c5b783053312155037708962819554d0ee3d9005))
+* **ticket:** 防止定时任务底部操作区裁切 ([d537aec](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d537aec8898830db1181d8c45b3f309bc78ad2b4))
+
+## [1.0.0-beta.3.130](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.129...v1.0.0-beta.3.130) (2026-08-10)
+
+### Bug Fixes
+
+* **oc:** 保持工作簿全屏并启用缩放 ([de8120f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/de8120f6927c3e63065c1c00d81271ddf16d0814))
+
+## [1.0.0-beta.3.129](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.128...v1.0.0-beta.3.129) (2026-08-10)
+
+### Features
+
+* **oc:** 完善产能工作簿与可用量核算 ([30f4e4d](http://172.16.48.208:3001/luenthai-ai/TOS/commit/30f4e4d66c66e625eaeda9a1df97c3b9e59facda))
+
+### Bug Fixes
+
+* **ticket-owner:** 修复定时辅助表补全 ([a6a07d0](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a6a07d02f3002eee82d22972bc36868cb3365e19))
+
+## [1.0.0-beta.3.128](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.127...v1.0.0-beta.3.128) (2026-08-10)
+
+## [1.0.0-beta.3.127](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.126...v1.0.0-beta.3.127) (2026-08-10)
+
+### Features
+
+* 整合 Shipping 最终结果与 PDF 自动核对 ([1ffb7fc](http://172.16.48.208:3001/luenthai-ai/TOS/commit/1ffb7fc824f6d4381682648373cc7892deaa9504))
+* 更新 TOS 品牌与人物导航 ([110ff69](http://172.16.48.208:3001/luenthai-ai/TOS/commit/110ff698b929eb6f46bdb388947e557353fbe536))
+
+## [1.0.0-beta.3.126](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.125...v1.0.0-beta.3.126) (2026-08-10)
+
+### Features
+
+* 增加 TCINV Validate 报错识别和请求链路 ([0b64bb3](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0b64bb33aeb3af8b9044632e126a27146f711210))
+* 支持定时任务复用辅助表 ([e3528da](http://172.16.48.208:3001/luenthai-ai/TOS/commit/e3528daba06e75ab66e95cc7e7bfe291fff89a96))
+
+### Bug Fixes
+
+* 修复下载中心详情弹窗遮罩层级 ([c3840ed](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c3840edb487d60bf9687cae2bbdcac8cf2e366e3))
+* 让定时任务卡片铺满列表区域 ([097b363](http://172.16.48.208:3001/luenthai-ai/TOS/commit/097b363a327dfd0ecbd7e98fa076d578d3386453))
+
+## [1.0.0-beta.3.125](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.124...v1.0.0-beta.3.125) (2026-08-08)
+
+### Features
+
+* 精简 PDF 核对结果表 ([230bcb8](http://172.16.48.208:3001/luenthai-ai/TOS/commit/230bcb8daa077fe1138e3fb2ef1bd6bfa081b7d5))
+
+### Bug Fixes
+
+* 加固 Released Bulk 失败行保存保护 ([c5b9a47](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c5b9a4744207d05ea1036e9f13b7e80fe6d35fea))
+
+## [1.0.0-beta.3.124](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.123...v1.0.0-beta.3.124) (2026-08-07)
+
+### Bug Fixes
+
+* 避免C类按Factory误补款号 ([8caaa2d](http://172.16.48.208:3001/luenthai-ai/TOS/commit/8caaa2dd22854422365269e4fe920e14c92d36c7))
+
+## [1.0.0-beta.3.123](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.122...v1.0.0-beta.3.123) (2026-08-07)
+
+### Features
+
+* **sap-btp:** 支持 Provide Feedback Accept ([1a1ee4a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/1a1ee4adad780c4ef39f8db7c504eae776c6edb5))
+* **shipping:** 新增 PDF 结果核对 ([a215921](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a215921413f6a59d53bf09ee9600ba04851932f1))
+* 合并通用Excel智能匹配改进 ([57e8143](http://172.16.48.208:3001/luenthai-ai/TOS/commit/57e81439e5d6a136ac0b94277eee5db97c3a9311))
+* 改进通用Excel智能匹配 ([afb8d88](http://172.16.48.208:3001/luenthai-ai/TOS/commit/afb8d88f3e7dfb1d310e4f0655ab9b7687ca2ab3))
+
 ## [1.0.0-beta.3.122](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.121...v1.0.0-beta.3.122) (2026-08-07)
 
 ### Bug Fixes

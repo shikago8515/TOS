@@ -418,6 +418,8 @@
       :title="text('执行详情')"
       width="min(1120px, calc(100vw - 40px))"
       modal-class="dc-detail-overlay"
+      append-to-body
+      :z-index="2100"
       align-center
       destroy-on-close
       class="dc-detail-dialog"
@@ -1462,6 +1464,9 @@ function readError(error: unknown, fallback: string): string {
 .dc-pagination > button:disabled { cursor: not-allowed; opacity: 0.4; }
 
 :global(.dc-detail-overlay) {
+  position: fixed !important;
+  z-index: 2100 !important;
+  inset: 0 !important;
   overflow: hidden;
 }
 

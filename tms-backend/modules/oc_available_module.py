@@ -267,6 +267,8 @@ def calculate_oc_matrix(
         month = str(capacity["capacity_month"])
         if not month.startswith(year_prefix):
             continue
+        if selected_months and month not in selected_months:
+            continue
         if selected_factories and factory_code not in selected_factories:
             continue
         if selected_months and month not in selected_months:
@@ -419,10 +421,10 @@ def build_oc_result_workbook(result: dict[str, Any], view: str) -> BytesIO:
         headers = [
             "Month",
             "Factories",
-            "OC",
-            "Existing Order Qtty",
-            "Planned Total Order",
-            "OC available",
+            "OC (K pcs)",
+            "Existing Order (K pcs)",
+            "Planned Total (K pcs)",
+            "OC Available (K pcs)",
         ]
         sheet.append(headers)
         for row in result.get("summary", []):
@@ -447,13 +449,19 @@ def build_oc_result_workbook(result: dict[str, Any], view: str) -> BytesIO:
             "Factory Code",
             "Factory",
             "Month",
-            "OC",
-            "Existing Order Qtty",
-            "Planned Total Order",
-            "OC available",
+            "OC (K pcs)",
+            "Existing Order (K pcs)",
+            "Planned Total (K pcs)",
+            "OC Available (K pcs)",
         ]
         for pack in packs:
-            headers.extend((pack, f"{pack} Y/N"))
+            headers.extend(
+                (
+                    f"{pack} FC Quantity (K pcs)",
+                    f"{pack} Existing Quantity (K pcs)",
+                    f"{pack} Status",
+                )
+            )
         sheet.append(headers)
         for row in result.get("details", []):
             values: list[Any] = [
@@ -471,6 +479,7 @@ def build_oc_result_workbook(result: dict[str, Any], view: str) -> BytesIO:
                 values.extend(
                     (
                         _to_k_pieces(item.get("forecast_quantity", 0)),
+                        _to_k_pieces(item.get("existing_quantity", 0)),
                         item.get("status", "N"),
                     )
                 )

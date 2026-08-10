@@ -44,7 +44,6 @@ import PoAutoDownloadPage from '../pages/po-auto-download/PoAutoDownloadPage.vue
 import SophiaTinaPage from '../pages/sophia-tina/SophiaTinaPage.vue'
 import SophiaOcAvailablePage from '../pages/sophia-oc-available/SophiaOcAvailablePage.vue'
 import TmsFinanceInternalReconciliationPage from '../pages/tms-finance-internal-reconciliation/TmsFinanceInternalReconciliationPage.vue'
-import WebAutomationPage from '../pages/web-automation/WebAutomationPage.vue'
 import WebAutomationScenarioPage from '../pages/web-automation/WebAutomationScenarioPage.vue'
 
 const routeComponentNameMap = new WeakMap<object, string>()
@@ -166,7 +165,6 @@ const routeComponents: Partial<Record<string, Component>> = {
   'jane-sap': bindRouteComponentName('jane-sap', JaneSapPage),
   'sophia-tina': bindRouteComponentName('sophia-tina', SophiaTinaPage),
   'sophia-oc-available': bindRouteComponentName('sophia-oc-available', SophiaOcAvailablePage),
-  'web-automation': bindRouteComponentName('web-automation', WebAutomationPage),
   'adidas-materials': bindRouteComponentName('adidas-materials', AdidasMaterialsPage),
   'automation-templates': bindRouteComponentName('automation-templates', AutomationTemplatesPage),
   settings: bindRouteComponentName('settings', SettingsPage),

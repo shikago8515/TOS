@@ -10,47 +10,41 @@ const pageSource = readFileSync(
 
 describe('SophiaOcAvailablePage source', () => {
   it('provides filters, release import, both views, warnings, and exports', () => {
+    expect(pageSource).toContain('<OcWorkbookShell')
+    expect(pageSource).toContain('<OcWorkbookTabs')
     expect(pageSource).toContain('v-model="year"')
     expect(pageSource).toContain('v-model="selectedFactoryCodes"')
     expect(pageSource).toContain('v-model="selectedSeasons"')
     expect(pageSource).toContain('v-model="selectedMonths"')
     expect(pageSource).toContain('v-model="selectedPacks"')
+    expect(pageSource).toContain('v-model="selectedMonths"')
     expect(pageSource).toContain('accept=".xlsx"')
     expect(pageSource).toContain("activeView === 'detail'")
-    expect(pageSource).toContain('matrix.summary')
+    expect(pageSource).toContain('filteredSummary')
     expect(pageSource).toContain('matrix.warnings')
     expect(pageSource).toContain("exportView('detail')")
     expect(pageSource).toContain("exportView('summary')")
+    expect(pageSource).toContain('<ElPagination')
+    expect(pageSource).toContain(':data="pagedDetails"')
+    expect(pageSource).toContain(':data="pagedSummary"')
+    expect(pageSource).toContain(':index="tableRowIndex"')
+    expect(pageSource).toContain('return (page.value - 1) * pageSize.value + index + 1')
+    expect(pageSource).toContain('<OcWorkbookAppearancePopover')
+    expect(pageSource).toContain('copyCurrentView')
   })
 
   it('keeps calculated availability read-only while allowing Y/N overrides', () => {
     expect(pageSource).toContain('formatQuantityInK(scope.row.oc_available)')
-    expect(pageSource).toContain('applyCellStatus(scope.row, pack,')
-    expect(pageSource).toContain('批量设为 Y')
-    expect(pageSource).toContain('恢复默认')
-  })
-
-  it('uses structured filter Pack names and renders only linked display Packs', () => {
-    expect(pageSource).toContain('v-for="pack in packOptions"')
-    expect(pageSource).toContain(':key="pack.pack"')
-    expect(pageSource).toContain(':label="pack.pack"')
-    expect(pageSource).toContain(':value="pack.pack"')
-    expect(pageSource).toContain('v-for="pack in displayPacks"')
-  })
-
-  it('uses complete PPT headers, one shared unit note, selection, and custom sorting', () => {
-    expect(pageSource).toContain('Existing Order Qtty')
-    expect(pageSource).toContain('Planned Total Order')
-    expect(pageSource).toContain('OC available')
-    expect(pageSource).toContain('Unit: K')
-    expect(pageSource).toContain('sortable="custom"')
-    expect(pageSource).toContain('@selection-change')
-    expect(pageSource).not.toContain('(K pcs)')
-  })
-
-  it('renders actual summary factory text and delegates state to the composable', () => {
-    expect(pageSource).toContain('formatSummaryFactories(scope.row)')
-    expect(pageSource).not.toContain('prop="factory_count"')
+    expect(pageSource).toContain('applyCellStatus(scope.row, pack, normalizeStatus(value))')
+    expect(pageSource).toContain('<ElOption label="Y" value="Y" />')
+    expect(pageSource).toContain('<ElOption label="N" value="N" />')
+    expect(pageSource).toContain("applyStatus(pack, status, 'filtered')")
+    expect(pageSource).toContain('applySelectedStatus(null)')
     expect(pageSource).toContain('useSophiaOcAvailable')
+  })
+
+  it('shows concrete factories in the summary instead of only a count', () => {
+    expect(pageSource).toContain('formatSummaryFactories(scope.row)')
+    expect(pageSource).not.toContain('scope.row.factory_count')
   })
 })

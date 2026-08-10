@@ -2407,6 +2407,68 @@ test('ticket owner checkpoints preserve sibling PO rows from the same Case', asy
   assert.equal(new Set(baseline.itemKeys).size, 2)
 })
 
+test('ticket owner checkpoint merge keeps final enriched rows over in-run snapshots', async () => {
+  const { mergeTicketOwnerCollectionWithCheckpoint } = await import(
+    pathToFileURL(path.join(ticketOwnerRoot, 'checkpoint.mjs')).href
+  )
+  const staleRow = {
+    'Case Number': 'GTS88115-9',
+    'Task Type': 'Review Sub-Ticket Resolution',
+    Request: 'Bulk - Delivery',
+    'PO Number': '0902600047',
+    'Working Number': '',
+    Factory: '',
+    Merch: '',
+  }
+  const resumedOnlyRow = {
+    ...staleRow,
+    'PO Number': '0902600048',
+    'Working Number': 'RC2620OW005',
+    Factory: '1L8006',
+    Merch: 'Kelly',
+  }
+  const enrichedRow = {
+    ...staleRow,
+    'Working Number': 'RC2620OW005',
+    Factory: '1L8006',
+    Merch: 'Kelly',
+  }
+  const toItem = (row) => ({
+    status: 'success',
+    caseNumber: row['Case Number'],
+    taskType: row['Task Type'],
+    request: row.Request,
+    poNumber: row['PO Number'],
+    workingNumber: row['Working Number'],
+  })
+  const checkpointWriter = {
+    snapshot: {
+      items: [toItem(staleRow), toItem(resumedOnlyRow)],
+      result: { rows: [staleRow, resumedOnlyRow] },
+    },
+  }
+  const collection = {
+    rows: [enrichedRow],
+    ticketResults: [{ ...toItem(enrichedRow), ok: true }],
+    failedTickets: [],
+    attemptedTicketCount: 1,
+  }
+
+  const merged = mergeTicketOwnerCollectionWithCheckpoint(collection, checkpointWriter)
+
+  assert.equal(merged.rows.length, 2)
+  assert.deepEqual(
+    merged.rows.map((row) => [row['PO Number'], row['Working Number'], row.Factory, row.Merch]),
+    [
+      ['0902600047', 'RC2620OW005', '1L8006', 'Kelly'],
+      ['0902600048', 'RC2620OW005', '1L8006', 'Kelly'],
+    ]
+  )
+  assert.equal(merged.ticketResults[0].resumedFromCheckpoint, undefined)
+  assert.equal(merged.ticketResults[1].resumedFromCheckpoint, true)
+  assert.equal(merged.resumedRowCount, 1)
+})
+
 test('Factory Price maps page types by Working Number', async () => {
   const {
     buildTicketOwnerExcelLookups,
@@ -2470,8 +2532,9 @@ test('Factory Price maps page types by Working Number', async () => {
   assert.equal(notEnriched.Merch, '')
 })
 
-test('C uses PO to find Factory, then Factory to find Working Number and Merch', async () => {
+test('C uses exact PO to find Factory and Working Number, then Working Number to find Merch', async () => {
   const {
+    applyTicketOwnerExcelLookups,
     buildTicketOwnerExcelLookups,
     enrichTicketOwnerRowWithExcelLookups,
     enrichTicketOwnerRowsWithExcelLookups,
@@ -2480,15 +2543,20 @@ test('C uses PO to find Factory, then Factory to find Working Number and Merch',
   )
   const releaseRows = [
     ['PO Number', 'Factory', 'Working Number'],
-    ['0903209383', '3LP001', 'SHOULD_NOT_BE_USED_A'],
-    ['0903209384', '3LP002', 'SHOULD_NOT_BE_USED_B'],
-    ['0903209385', '3LP003', 'SHOULD_NOT_BE_USED_C'],
+    ['0903209383', '3LP001', 'RC2704OW016A'],
+    ['0903209384', '3LP002', 'RC2704OW016B'],
+    ['0903209385', '3LP003', 'RC2704OW016C'],
+    ['0903209399', '3LP099', 'RC2704OW099B'],
+    ['0903209400', '3LP004', ''],
   ]
   const factoryPriceRows = [
     ['Factory', 'Working Number', 'Merch'],
     ['3LP001', 'RC2704OW016A', 'Merch A'],
     ['3LP002', 'RC2704OW016B', 'Merch B'],
     ['3LP003', 'RC2704OW016C', 'Merch C'],
+    ['3LP099', 'RC2704OW099A', 'Merch X'],
+    ['3LP099', 'RC2704OW099B', 'Merch Y'],
+    ['3LP004', 'RC2704OW004A', 'Merch Z'],
   ]
   const xlsx = {
     read: (buffer) => buffer.toString().includes('factory-price')
@@ -2521,6 +2589,30 @@ test('C uses PO to find Factory, then Factory to find Working Number and Merch',
   assert.equal(enriched['Working Number'], 'RC2704OW016A')
   assert.equal(enriched.Merch, 'Merch A')
 
+  const applied = applyTicketOwnerExcelLookups({
+    task: {
+      taskType: 'Review Sub-Ticket Resolution',
+      poNumber: '0903209383',
+    },
+    fields: {
+      taskType: 'Review Sub-Ticket Resolution',
+      poNumber: '0903209383',
+      workingNumber: '',
+      factory: '',
+      merch: '',
+    },
+    row: {
+      'Task Type': 'Review Sub-Ticket Resolution',
+      'PO Number': '0903209383',
+    },
+    lookups,
+  })
+  assert.deepEqual(
+    [applied.fields.workingNumber, applied.fields.factory, applied.fields.merch],
+    ['RC2704OW016A', '3LP001', 'Merch A'],
+    'the live per-ticket enrichment path must use the same exact PO and Working Number chain'
+  )
+
   const expandedRows = enrichTicketOwnerRowsWithExcelLookups([
     { 'Case Number': 'GTS87595-6', 'Task Type': 'Review Sub-Ticket Resolution', 'PO Number': '0903209383', 'Working Number': '', Factory: '' },
     { 'Case Number': 'GTS87595-6', 'Task Type': 'Review Sub-Ticket Resolution', 'PO Number': '0903209384', 'Working Number': '', Factory: '' },
@@ -2533,6 +2625,36 @@ test('C uses PO to find Factory, then Factory to find Working Number and Merch',
       ['RC2704OW016B', '3LP002', 'Merch B'],
       ['RC2704OW016C', '3LP003', 'Merch C'],
     ]
+  )
+
+  const sharedFactory = enrichTicketOwnerRowWithExcelLookups({
+    'Task Type': 'Review Sub-Ticket Resolution',
+    'PO Number': '0903209399',
+    'Working Number': '',
+    Factory: '',
+    Merch: '',
+  }, lookups)
+  assert.deepEqual(
+    [sharedFactory['Working Number'], sharedFactory.Factory, sharedFactory.Merch],
+    ['RC2704OW099B', '3LP099', 'Merch Y'],
+    'C must use the Working Number on the exact PO row even when the Factory contains multiple styles'
+  )
+  assert.ok(
+    lookups.summary.warnings.some((warning) => warning.includes('Factory 3LP099 maps to multiple')),
+    'the lookup summary may still report the ambiguous Factory, but exact Working Number matching remains safe'
+  )
+
+  const missingReleaseWorking = enrichTicketOwnerRowWithExcelLookups({
+    'Task Type': 'Review Sub-Ticket Resolution',
+    'PO Number': '0903209400',
+    'Working Number': '',
+    Factory: '',
+    Merch: '',
+  }, lookups)
+  assert.deepEqual(
+    [missingReleaseWorking['Working Number'], missingReleaseWorking.Factory, missingReleaseWorking.Merch],
+    ['', '3LP004', ''],
+    'C must not infer Working Number or Merch from Factory when the PO row has no Working Number'
   )
 
   const releaseOnly = buildTicketOwnerExcelLookups(xlsx, {
@@ -2548,8 +2670,8 @@ test('C uses PO to find Factory, then Factory to find Working Number and Merch',
   }, releaseOnly)
   assert.deepEqual(
     [partiallyEnriched['Working Number'], partiallyEnriched.Factory, partiallyEnriched.Merch],
-    ['', '3LP001', ''],
-    'without Factory Price, only Factory is supplemented'
+    ['RC2704OW016A', '3LP001', ''],
+    'without Factory Price, exact PO still supplements Factory and Working Number'
   )
 
   const noUploads = buildTicketOwnerExcelLookups(xlsx, {})
@@ -3370,7 +3492,7 @@ test('Task Type field policy blocks hidden OData values and limits workbook enri
     releaseLookup: {
       byPo: new Map([[
         '0903209383',
-        { factory: 'LOOKUP_FACTORY', workingNumber: 'IGNORED_RELEASE_WORKING' },
+        { factory: 'LOOKUP_FACTORY', workingNumber: 'RCLOOKUP001' },
       ]]),
     },
     factoryPriceLookup: {
@@ -3379,6 +3501,7 @@ test('Task Type field policy blocks hidden OData values and limits workbook enri
       ]),
       byWorking: new Map([
         ['RCPAGE001', { merch: 'PAGE MERCH' }],
+        ['RCLOOKUP001', { merch: 'LOOKUP MERCH' }],
       ]),
     },
   }

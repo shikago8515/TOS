@@ -42,8 +42,12 @@ The workbook must include `PO No` and `change equipment ID` columns. For each pa
 8. Clicks `OK`
 9. Reopens `Shipment Scan` for the next Excel row
 10. Opens `Create Shipment` once per unique `change equipment ID`, clears `PO Numbers`, sets `Browse Days` to `601`, fills `Equipment Number`, and clicks `OK`
+11. Opens Packing List `Preview`, keeps the existing PDF step, clicks `Shipping Approve`, and reads the customer-page validation table/warnings before moving to the next equipment group
 
 If any PO row fails, the executor writes both JSON and Excel failure reports into `run-artifacts`, including the failed step and raw error reason for each PO.
+Both browser and request routes now produce one user-facing result workbook. The uploaded worksheets are retained, `自动化结果` is appended for Shipping/Approve status, and automatic PDF reconciliation appends `PDF结果校对` to the same workbook. Repeated validation rows are grouped by a normalized description template (dates, PO values, and LineNumber values are treated as variables); each distinct template receives a distinct cell background color. Manual PDF reconciliation still produces an independent reconciliation workbook. This shared workflow serves both VENT and YUEN TAI+XO routes.
+
+An independent experimental request path is available at `/api/run-shipping-request-file` and `/api/run-xinlongtai-shipping-request-file`. The existing click routes remain the default. Request mode uses one read-only sea-PO Shipment Scan query to obtain the page-generated PackByScan session token, then performs equipment update, Create Shipment, Packing Manifest form submission, PDF download, and Shipping Approve through authenticated requests. The session token is kept in memory and is never written to result artifacts or logs.
 
 ## VENT / YUEN TAI+XO checkpoint retry
 
@@ -56,6 +60,19 @@ If any PO row fails, the executor writes both JSON and Excel failure reports int
 - closing/stopping the browser marks the batch `interrupted` so it can be resumed with the same `batchId` and a new `attemptId`.
 
 VENT stores source workbooks and batch results under `tos-shipping-automation`; YUEN TAI+XO uses `tos-xinlongtai-shipping-automation`. Credentials, cookies, and browser session data are never written to checkpoint JSON.
+
+## Released Bulk delivery-date updates
+
+The `shipping-automation-2` / Jane Infornexus entry sends Released Bulk workbooks to
+`/api/run-shipping2-released-bulk`. Each PO row is selected only while its worksheet
+values are being applied and verified.
+
+- When any field update or verification fails, that PO row is immediately unchecked
+  before the executor continues, so a later manual Save does not include the failed PO.
+- The in-page reminder lists every failed PO and its captured field-level reason.
+- The reminder has no browser-close action. There is no completion timer and the
+  executor does not close the browser after Save; the user closes the browser with the
+  window `×` after reviewing and optionally saving the successful rows.
 
 ## PO Auto Download
 

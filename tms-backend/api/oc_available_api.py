@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 import tempfile
 import uuid
 from pathlib import Path
@@ -9,7 +10,11 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile
 
 from api.oc_master_data_api import _actor, _read_xlsx_upload, _store_error, _xlsx_response
-from api.oc_schemas import StatusOverrideBatchRequest, StatusOverridePayload
+from api.oc_schemas import (
+    StatusOverrideBatchPayload,
+    StatusOverrideBatchRequest,
+    StatusOverridePayload,
+)
 from modules.oc_available_module import (
     build_oc_result_workbook,
     calculate_oc_matrix,
@@ -23,6 +28,7 @@ from utils.oc_store import (
     load_oc_calculation_inputs,
     replace_release_orders,
     save_status_overrides_batch,
+    upsert_status_overrides_batch,
 )
 
 
@@ -71,6 +77,19 @@ def _matrix_query(
     )
 
 
+def _season_key(value: str) -> str:
+    text = re.sub(r"[^A-Z0-9]", "", value.upper())
+    leading = re.fullmatch(r"(SS|FW|AW)(\d{2}|\d{4})", text)
+    trailing = re.fullmatch(r"(\d{2}|\d{4})(SS|FW|AW)", text)
+    if leading:
+        code, year = leading.groups()
+    elif trailing:
+        year, code = trailing.groups()
+    else:
+        return text
+    return f"{'FW' if code in {'FW', 'AW'} else 'SS'}{year[-2:]}"
+
+
 def _selected_seasons(year: int, seasons: list[str]) -> list[str]:
     selected = [season.strip().upper() for season in seasons if season.strip()]
     return selected or default_seasons_for_year(year)
@@ -109,23 +128,44 @@ def get_filters(
     year: int = Query(ge=2000, le=2100),
     seasons: list[str] | None = Query(default=None),
 ) -> dict[str, Any]:
+    selected_seasons = _selected_seasons(year, seasons or [])
     try:
-        selected_seasons = seasons or []
         options = list_oc_filter_options(year, selected_seasons)
     except Exception as exc:
         raise _store_error(exc) from exc
-    defaults = default_seasons_for_year(year)
-    database_seasons = [
-        str(season).strip().upper() for season in options.get("seasons", [])
+
+    raw_pack_options = options.get("pack_options") or options.get("packs") or []
+    pack_options = [
+        {
+            "pack": str(item.get("pack", "")).strip(),
+            "season": str(item.get("season", "")).strip(),
+        }
+        for item in raw_pack_options
+        if isinstance(item, dict) and str(item.get("pack", "")).strip()
     ]
-    available_seasons = defaults + sorted(
-        season for season in set(database_seasons) if season not in defaults
+    selected_season_keys = {_season_key(season) for season in selected_seasons}
+    database_packs = sorted(
+        {
+            item["pack"]
+            for item in pack_options
+            if not selected_season_keys
+            or _season_key(item["season"]) in selected_season_keys
+        }
     )
+    defaults = default_seasons_for_year(year)
+    database_seasons = {
+        str(season).strip().upper()
+        for season in options.get("seasons", [])
+        if str(season).strip()
+    }
+    available_seasons = defaults + sorted(database_seasons.difference(defaults))
     return {
         "year": year,
         "factories": options.get("factories", []),
+        "packs": database_packs,
+        "pack_options": pack_options,
+        "default_packs": database_packs,
         "seasons": available_seasons,
-        "packs": options.get("packs", []),
         "months": options.get("months", []),
     }
 
@@ -159,13 +199,19 @@ def put_status_override(
 
 @router.put("/status-overrides/batch")
 def put_status_overrides_batch(
-    payload: StatusOverrideBatchRequest,
+    payload: StatusOverrideBatchRequest | StatusOverrideBatchPayload,
     x_tos_user: str | None = Header(default=None),
-) -> dict[str, int]:
+) -> dict[str, Any]:
+    actor = _actor(x_tos_user)
     try:
-        return save_status_overrides_batch(
-            [cell.model_dump() for cell in payload.cells],
-            _actor(x_tos_user),
+        if isinstance(payload, StatusOverrideBatchRequest):
+            return save_status_overrides_batch(
+                [cell.model_dump() for cell in payload.cells],
+                actor,
+            )
+        return upsert_status_overrides_batch(
+            [item.model_dump() for item in payload.items],
+            actor,
         )
     except Exception as exc:
         raise _store_error(exc) from exc

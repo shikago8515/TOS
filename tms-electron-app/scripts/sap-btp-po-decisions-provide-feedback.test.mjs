@@ -118,23 +118,46 @@ test("Task Center row resolves Provide Feedback with an exact Case boundary", ()
   );
 });
 
-test("Provide Feedback uses a Case-level Reject component", () => {
+test("Provide Feedback uses one Case-level Accept or Reject action profile", () => {
   const taskProfile = profile.resolvePoDecisionTaskProfile("provide feedback");
   assert.equal(
     taskProfile.interactionMode,
-    profile.PO_DECISION_TASK_INTERACTION_MODES.PROVIDE_FEEDBACK_REJECT
+    profile.PO_DECISION_TASK_INTERACTION_MODES.PROVIDE_FEEDBACK_CASE_ACTION
   );
   assert.equal(taskProfile.columnRole, "Case Action");
   assert.equal(taskProfile.rowLevel, "");
   assert.equal(taskProfile.requiresParentExpansion, false);
-  assert.deepEqual(taskProfile.availableOptions, ["Reject"]);
+  assert.deepEqual(taskProfile.availableOptions, ["Accept", "Reject"]);
   assert.deepEqual(
-    taskProfile.requiredInputColumns,
+    taskProfile.requiredInputColumnsByDecision.Reject,
     ["Decision", "Rejection Reason", "Comment"]
+  );
+  assert.deepEqual(
+    taskProfile.requiredInputColumnsByDecision.Accept,
+    [
+      "Decision",
+      "Feedback PODD",
+      "Feedback LPD",
+      "DRCs (PODD vs POSDD)",
+      "DRCs (LPD Vs FPD)",
+      "Cost",
+    ]
   );
   assert.equal(
     profile.resolvePoDecisionTaskUiValue("Provide Feedback", "rEjEcT"),
     "Reject"
+  );
+  assert.equal(
+    profile.resolvePoDecisionTaskUiValue("Provide Feedback", "aCcEpT"),
+    "Accept"
+  );
+  assert.equal(
+    profile.resolvePoDecisionTaskActionProfile(taskProfile, "Accept").interactionMode,
+    profile.PO_DECISION_TASK_INTERACTION_MODES.PROVIDE_FEEDBACK_ACCEPT
+  );
+  assert.equal(
+    profile.resolvePoDecisionTaskActionProfile(taskProfile, "Reject").interactionMode,
+    profile.PO_DECISION_TASK_INTERACTION_MODES.PROVIDE_FEEDBACK_REJECT
   );
 });
 
@@ -169,7 +192,7 @@ test("the final workbook columns normalize PO Number and Reject payload", () => 
   assert.equal(validation.ok, true);
 });
 
-test("Provide Feedback rejects incomplete, non-Reject, or conflicting Case payloads", () => {
+test("Provide Feedback rejects incomplete, unsupported, or conflicting Case payloads", () => {
   const taskProfile = profile.resolvePoDecisionTaskProfile("Provide Feedback");
   const valid = {
     rowIndex: 2,
@@ -189,10 +212,10 @@ test("Provide Feedback rejects incomplete, non-Reject, or conflicting Case paylo
   );
   assert.match(
     workbook.validateSapBtpCaseEntriesForTaskProfile(
-      [{ ...valid, decision: "Accept" }],
+      [{ ...valid, decision: "Pending" }],
       taskProfile
     ).error,
-    /仅支持 Reject/
+    /Accept 或 Reject/
   );
   assert.match(
     workbook.validateSapBtpCaseEntriesForTaskProfile(

@@ -66,16 +66,16 @@ def _release_workbook_bytes() -> bytes:
 
 
 class OcAvailableApiTests(unittest.TestCase):
-    def test_filters_return_default_seasons_and_actual_packs_for_selected_season(self) -> None:
+    def test_filters_map_season_windows_to_real_pack_names(self) -> None:
         client = _client()
         store_options = {
             "factories": [{"factory_code": "F001", "factory_name": "Factory One"}],
-            "seasons": ["SS27"],
-            "packs": [
-                {"season": "SS27", "pack": "SS27 RC ANIMAL PACK- WOMEN"},
-                {"season": "SS27", "pack": "SS27 RC LIBERTY PACK"},
+            "packs": ["ANIMAL PACK", "LIBERTY PACK", "FUTURE PACK"],
+            "pack_options": [
+                {"pack": "ANIMAL PACK", "season": "2026SS"},
+                {"pack": "LIBERTY PACK", "season": "2026AW"},
+                {"pack": "FUTURE PACK", "season": "2028AW"},
             ],
-            "months": ["2026-09", "2026-10"],
         }
 
         with patch.object(
@@ -85,24 +85,15 @@ class OcAvailableApiTests(unittest.TestCase):
         ) as mocked_options:
             response = client.get(
                 "/api/oc-available/filters",
-                params=[("year", "2026"), ("seasons", "SS27")],
+                params={"year": "2026"},
             )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            response.json(),
-            {
-                "year": 2026,
-                "factories": [{"factory_code": "F001", "factory_name": "Factory One"}],
-                "seasons": ["SS26", "FW26", "SS27"],
-                "packs": [
-                    {"season": "SS27", "pack": "SS27 RC ANIMAL PACK- WOMEN"},
-                    {"season": "SS27", "pack": "SS27 RC LIBERTY PACK"},
-                ],
-                "months": ["2026-09", "2026-10"],
-            },
-        )
-        mocked_options.assert_called_once_with(2026, ["SS27"])
+        self.assertEqual(response.json()["packs"], ["ANIMAL PACK", "LIBERTY PACK"])
+        self.assertEqual(response.json()["default_packs"], ["ANIMAL PACK", "LIBERTY PACK"])
+        self.assertEqual(response.json()["seasons"], ["SS26", "FW26", "SS27"])
+        self.assertEqual(response.json()["factories"][0]["factory_code"], "F001")
+        mocked_options.assert_called_once_with(2026, ["SS26", "FW26", "SS27"])
 
     def test_matrix_and_export_share_repeated_filters_and_sorting(self) -> None:
         client = _client()
@@ -266,6 +257,43 @@ class OcAvailableApiTests(unittest.TestCase):
         self.assertEqual([cell["status"] for cell in saved_cells], ["Y", "N", None])
         self.assertEqual(actor, "Sophia")
 
+    def test_batch_status_override_updates_a_pack_in_one_request(self) -> None:
+        client = _client()
+        expected = {"updated_count": 2, "updated_by": "tester"}
+
+        with patch.object(
+            oc_available_api,
+            "upsert_status_overrides_batch",
+            return_value=expected,
+        ) as save_batch:
+            response = client.put(
+                "/api/oc-available/status-overrides/batch",
+                headers={"x-tos-user": "tester"},
+                json={
+                    "items": [
+                        {
+                            "factory_code": "F001",
+                            "order_month": "2026-09",
+                            "pack": "ANIMAL PACK",
+                            "status": "Y",
+                        },
+                        {
+                            "factory_code": "F002",
+                            "order_month": "2026-09",
+                            "pack": "ANIMAL PACK",
+                            "status": "Y",
+                        },
+                    ]
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), expected)
+        saved_items, actor = save_batch.call_args.args
+        self.assertEqual(actor, "tester")
+        self.assertEqual(len(saved_items), 2)
+        self.assertTrue(all(item["status"] == "Y" for item in saved_items))
+
     def test_status_override_batch_rejects_duplicate_normalized_keys_before_store(self) -> None:
         client = _client()
 
@@ -372,10 +400,10 @@ class OcAvailableApiTests(unittest.TestCase):
             (
                 "Month",
                 "Factories",
-                "OC",
-                "Existing Order Qtty",
-                "Planned Total Order",
-                "OC available",
+                "OC (K pcs)",
+                "Existing Order (K pcs)",
+                "Planned Total (K pcs)",
+                "OC Available (K pcs)",
             ),
         )
         self.assertEqual(

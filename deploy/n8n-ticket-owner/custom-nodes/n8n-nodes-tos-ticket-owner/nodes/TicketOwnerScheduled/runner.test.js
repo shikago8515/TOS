@@ -190,6 +190,14 @@ test("claims a due job, runs the isolated executor, archives the result, and sto
           username: "ticket.user@example.com",
           password: "transient-password",
           maxTicketCount: 10,
+          releaseLookupFiles: [{
+            fileName: "PODD.xlsx",
+            base64: "release-base64",
+          }],
+          factoryPriceFiles: [{
+            fileName: "Factory Price.xlsx",
+            base64: "factory-price-base64",
+          }],
           checkpoint: {
             enabled: true,
             batchId: "batch-test",
@@ -251,7 +259,8 @@ test("claims a due job, runs the isolated executor, archives the result, and sto
   process.env.TZ = "Asia/Shanghai";
 
   try {
-    const result = await runScheduledTicketJob({});
+    const logs = [];
+    const result = await runScheduledTicketJob({ log: (message) => logs.push(message) });
     assert.equal(result.ok, true);
     assert.equal(result.jobId, "ticket-job-test");
     assert.equal(result.runId, "run-test");
@@ -308,6 +317,14 @@ test("claims a due job, runs the isolated executor, archives the result, and sto
     assert.equal(executorEnvironment.TMS_PLAYWRIGHT_DATA_DIR, dataRoot);
     assert.equal(executorEnvironment.TOS_AUTOMATION_APP_ID, "ticket-owner-scheduled-n8n");
     assert.equal(executorEnvironment.TOS_AUTOMATION_MODULE_SOURCE, "n8n-playwright-node");
+    const executorAuxiliary = JSON.parse(
+      await readFile(path.join(dataRoot, "executor.auxiliary.json"), "utf8")
+    );
+    assert.deepEqual(executorAuxiliary, {
+      releaseLookupFiles: [{ fileName: "PODD.xlsx", base64: "release-base64" }],
+      factoryPriceFiles: [{ fileName: "Factory Price.xlsx", base64: "factory-price-base64" }],
+    });
+    assert.ok(logs.includes("[ticket-playwright] auxiliary workbooks: release=1, factoryPrice=1"));
     await assertPortClosed(executorPort);
   } finally {
     restoreTestEnv(previous);
@@ -423,6 +440,14 @@ const server = http.createServer(async (request, response) => {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    writeFileSync(
+      path.join(dataRoot, "executor.auxiliary.json"),
+      JSON.stringify({
+        releaseLookupFiles: payload.releaseLookupFiles,
+        factoryPriceFiles: payload.factoryPriceFiles
+      }),
+      "utf8"
+    );
     response.writeHead(200, { "Content-Type": "application/json" });
     response.end(JSON.stringify({
       ok: true,

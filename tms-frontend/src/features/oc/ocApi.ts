@@ -4,12 +4,21 @@ import {
   requestBackendJson,
 } from '../../shared/api/backendClient'
 import type {
+  AllStyleBatchPayload,
+  AllStyleBatchResult,
+  AllStyleFilterOptions,
   AllStylePayload,
   AllStyleRecord,
+  AllStyleSummaryResponse,
   BatchRequest,
   BatchSaveResponse,
+  FactoryCapacityBatchPayload,
+  FactoryCapacityFilterOptions,
   FactoryCapacityPayload,
   FactoryCapacityRecord,
+  FactoryDirectoryBatchResult,
+  FactoryDirectoryDeleteResult,
+  FactoryDirectoryRecord,
   ImportResult,
   OcFactoryRecord,
   OcFiltersResponse,
@@ -20,31 +29,39 @@ import type {
   OcRevisionResponse,
   PagedResponse,
   StatusOverrideBatchRequest,
+  StatusOverrideBatchResult,
   StatusOverridePayload,
 } from './ocTypes'
 
 export interface AllStylesQuery {
   page: number
   pageSize: number
-  seasons?: string[]
   packs?: string[]
+  seasons?: string[]
   factoryCodes?: string[]
-  months?: string[]
+  factoryNames?: string[]
+  merches?: string[]
   merchs?: string[]
-  pack: string
-  factoryCode: string
-  month: string
-  search: string
+  months?: string[]
+  search?: string
+  pack?: string
+  factoryCode?: string
+  month?: string
 }
 
 export interface FactoryCapacityQuery {
   page: number
   pageSize: number
   factoryCodes?: string[]
+  factoryNames?: string[]
   months?: string[]
-  factoryCode: string
-  month: string
-  search: string
+  search?: string
+  factoryCode?: string
+  month?: string
+}
+
+interface AllStylesSummaryQuery extends AllStylesQuery {
+  groupBy: string[]
 }
 
 interface MasterBatchSaveRawResponse {
@@ -60,29 +77,32 @@ interface StatusBatchSaveRawResponse {
   revision: number
 }
 
-interface OcRevisionRawResponse {
-  revision: number
-  timestamp: string | null
-}
-
 interface OcFactoryRawRecord {
   factory_code: string
   factory_name: string
-  is_active: boolean | 0 | 1
+  is_active: boolean | number
   updated_at: string
+}
+
+interface OcRevisionRawResponse {
+  revision: number
+  timestamp?: string
+  updated_at?: string
 }
 
 interface OcFiltersRawResponse {
   year: number
   factories: Array<{ factory_code: string; factory_name: string }>
   seasons: string[]
-  packs: OcPackOption[]
-  months: string[]
+  packs: Array<string | OcPackOption>
+  months?: string[]
+  pack_options?: OcPackOption[]
+  default_packs?: string[]
 }
 
-function buildQuery(
-  values: Record<string, string | number | string[] | undefined>,
-): string {
+type QueryValue = string | number | boolean | string[] | undefined
+
+function buildQuery(values: Record<string, QueryValue>): string {
   const params = new URLSearchParams()
   for (const [key, value] of Object.entries(values)) {
     if (Array.isArray(value)) {
@@ -134,21 +154,42 @@ function normalizeFactoryRecord(record: OcFactoryRawRecord): OcFactoryRecord {
   }
 }
 
+function usesWorkbookAllStylesQuery(query: AllStylesQuery): boolean {
+  return query.factoryNames !== undefined || query.merches !== undefined
+}
+
+function usesWorkbookFactoryQuery(query: FactoryCapacityQuery): boolean {
+  return query.factoryNames !== undefined
+}
+
 export function listAllStyles(query: AllStylesQuery): Promise<PagedResponse<AllStyleRecord>> {
+  const values = usesWorkbookAllStylesQuery(query)
+    ? {
+        page: query.page,
+        page_size: query.pageSize,
+        pack: query.packs,
+        season: query.seasons,
+        factory_code: query.factoryCodes,
+        factory_name: query.factoryNames,
+        merch: query.merches,
+        month: query.months,
+        search: query.search,
+      }
+    : {
+        page: query.page,
+        page_size: query.pageSize,
+        seasons: query.seasons,
+        packs: query.packs,
+        factory_codes: query.factoryCodes,
+        months: query.months,
+        merchs: query.merchs,
+        pack: query.pack,
+        factory_code: query.factoryCode,
+        month: query.month,
+        search: query.search,
+      }
   return requestBackendJson({
-    path: `/api/oc-master-data/all-styles${buildQuery({
-      page: query.page,
-      page_size: query.pageSize,
-      seasons: query.seasons,
-      packs: query.packs,
-      factory_codes: query.factoryCodes,
-      months: query.months,
-      merchs: query.merchs,
-      pack: query.pack,
-      factory_code: query.factoryCode,
-      month: query.month,
-      search: query.search,
-    })}`,
+    path: `/api/oc-master-data/all-styles${buildQuery(values)}`,
   })
 }
 
@@ -164,25 +205,155 @@ export function deleteAllStyle(id: number): Promise<{ ok: boolean }> {
   return requestBackendJson({ method: 'DELETE', path: `/api/oc-master-data/all-styles/${id}` })
 }
 
-export function listFactoryCapacities(
-  query: FactoryCapacityQuery,
-): Promise<PagedResponse<FactoryCapacityRecord>> {
+export function listAllStylesSummary(query: AllStylesSummaryQuery): Promise<AllStyleSummaryResponse> {
   return requestBackendJson({
-    path: `/api/oc-master-data/factory-capacities${buildQuery({
+    path: `/api/oc-master-data/all-styles/summary${buildQuery({
       page: query.page,
       page_size: query.pageSize,
-      factory_codes: query.factoryCodes,
-      months: query.months,
-      factory_code: query.factoryCode,
-      month: query.month,
+      group_by: query.groupBy,
+      pack: query.packs,
+      season: query.seasons,
+      factory_code: query.factoryCodes,
+      factory_name: query.factoryNames,
+      merch: query.merches,
+      month: query.months,
       search: query.search,
     })}`,
   })
 }
 
-export function createFactoryCapacity(
-  payload: FactoryCapacityPayload,
-): Promise<FactoryCapacityRecord> {
+export function saveAllStylesBatch(payload: AllStyleBatchPayload): Promise<AllStyleBatchResult>
+export function saveAllStylesBatch(payload: BatchRequest<AllStylePayload>): Promise<BatchSaveResponse>
+export async function saveAllStylesBatch(
+  payload: AllStyleBatchPayload | BatchRequest<AllStylePayload>,
+): Promise<AllStyleBatchResult | BatchSaveResponse> {
+  if ('creates' in payload) {
+    const response = await requestBackendJson<MasterBatchSaveRawResponse>({
+      method: 'POST',
+      path: '/api/oc-master-data/all-styles/batch',
+      body: payload,
+    })
+    return normalizeMasterBatchResponse(response)
+  }
+  return requestBackendJson({
+    method: 'POST',
+    path: '/api/oc-master-data/all-styles/batch',
+    body: payload,
+  })
+}
+
+export function getAllStyleFilterOptions(): Promise<AllStyleFilterOptions> {
+  return requestBackendJson({ path: '/api/oc-master-data/all-styles/filter-options' })
+}
+
+export function listFactoryDirectory(): Promise<FactoryDirectoryRecord[]> {
+  return requestBackendJson({ path: '/api/oc-master-data/factories' })
+}
+
+export function createFactoryDirectory(payload: FactoryDirectoryRecord): Promise<FactoryDirectoryRecord> {
+  return requestBackendJson({
+    method: 'POST',
+    path: '/api/oc-master-data/factories',
+    body: payload,
+  })
+}
+
+export function saveFactoryDirectoryBatch(items: FactoryDirectoryRecord[]): Promise<FactoryDirectoryBatchResult> {
+  return requestBackendJson({
+    method: 'POST',
+    path: '/api/oc-master-data/factories/batch',
+    body: { items },
+  })
+}
+
+export function deleteFactoryDirectory(factoryCode: string): Promise<FactoryDirectoryDeleteResult> {
+  return requestBackendJson({
+    method: 'DELETE',
+    path: `/api/oc-master-data/factories/${encodeURIComponent(factoryCode)}`,
+  })
+}
+
+export function updateFactoryDirectory(
+  factoryCode: string,
+  payload: FactoryDirectoryRecord,
+): Promise<FactoryDirectoryRecord> {
+  return requestBackendJson({
+    method: 'PUT',
+    path: `/api/oc-master-data/factories/${encodeURIComponent(factoryCode)}`,
+    body: payload,
+  })
+}
+
+export async function listOcFactories(search = '', includeInactive = false): Promise<OcFactoryRecord[]> {
+  const response = await requestBackendJson<OcFactoryRawRecord[]>({
+    path: `/api/oc-master-data/factories${buildQuery({
+      search,
+      include_inactive: includeInactive || undefined,
+    })}`,
+  })
+  return response.map(normalizeFactoryRecord)
+}
+
+export async function createOcFactory(
+  payload: Pick<OcFactoryRecord, 'factory_code' | 'factory_name'>,
+): Promise<OcFactoryRecord> {
+  const response = await requestBackendJson<OcFactoryRawRecord>({
+    method: 'POST',
+    path: '/api/oc-master-data/factories',
+    body: payload,
+  })
+  return normalizeFactoryRecord(response)
+}
+
+export async function updateOcFactory(factoryCode: string, factoryName: string): Promise<OcFactoryRecord> {
+  const response = await requestBackendJson<OcFactoryRawRecord>({
+    method: 'PUT',
+    path: `/api/oc-master-data/factories/${encodeURIComponent(factoryCode)}`,
+    body: { factory_name: factoryName },
+  })
+  return normalizeFactoryRecord(response)
+}
+
+export async function setOcFactoryActive(factoryCode: string, isActive: boolean): Promise<OcFactoryRecord> {
+  const response = await requestBackendJson<OcFactoryRawRecord>({
+    method: 'PATCH',
+    path: `/api/oc-master-data/factories/${encodeURIComponent(factoryCode)}/status`,
+    body: { is_active: isActive },
+  })
+  return normalizeFactoryRecord(response)
+}
+
+export function getOcMasterFilterOptions(): Promise<OcMasterFilterOptions> {
+  return requestBackendJson({ path: '/api/oc-master-data/filter-options' })
+}
+
+export function listFactoryCapacities(
+  query: FactoryCapacityQuery,
+): Promise<PagedResponse<FactoryCapacityRecord>> {
+  const values = usesWorkbookFactoryQuery(query)
+    ? {
+        page: query.page,
+        page_size: query.pageSize,
+        factory_code: query.factoryCodes,
+        factory_name: query.factoryNames,
+        month: query.months,
+        search: query.search,
+      }
+    : {
+        page: query.page,
+        page_size: query.pageSize,
+        factory_codes: query.factoryCodes,
+        months: query.months,
+        factory_code: query.factoryCode,
+        month: query.month,
+        search: query.search,
+      }
+  return requestBackendJson({
+    path: `/api/oc-master-data/factory-capacities${buildQuery(values)}`,
+  })
+}
+
+export function createFactoryCapacity(payload: FactoryCapacityPayload): Promise<FactoryCapacityRecord> {
   return requestBackendJson({
     method: 'POST',
     path: '/api/oc-master-data/factory-capacities',
@@ -208,81 +379,32 @@ export function deleteFactoryCapacity(id: number): Promise<{ ok: boolean }> {
   })
 }
 
-export async function saveAllStylesBatch(
-  payload: BatchRequest<AllStylePayload>,
-): Promise<BatchSaveResponse> {
-  const response = await requestBackendJson<MasterBatchSaveRawResponse>({
-    method: 'POST',
-    path: '/api/oc-master-data/all-styles/batch',
-    body: payload,
-  })
-  return normalizeMasterBatchResponse(response)
-}
-
-export async function saveFactoryCapacitiesBatch(
+export function saveFactoryCapacitiesBatch(
+  payload: FactoryCapacityBatchPayload,
+): Promise<AllStyleBatchResult>
+export function saveFactoryCapacitiesBatch(
   payload: BatchRequest<FactoryCapacityPayload>,
-): Promise<BatchSaveResponse> {
-  const response = await requestBackendJson<MasterBatchSaveRawResponse>({
+): Promise<BatchSaveResponse>
+export async function saveFactoryCapacitiesBatch(
+  payload: FactoryCapacityBatchPayload | BatchRequest<FactoryCapacityPayload>,
+): Promise<AllStyleBatchResult | BatchSaveResponse> {
+  if ('creates' in payload) {
+    const response = await requestBackendJson<MasterBatchSaveRawResponse>({
+      method: 'POST',
+      path: '/api/oc-master-data/factory-capacities/batch',
+      body: payload,
+    })
+    return normalizeMasterBatchResponse(response)
+  }
+  return requestBackendJson({
     method: 'POST',
     path: '/api/oc-master-data/factory-capacities/batch',
     body: payload,
   })
-  return normalizeMasterBatchResponse(response)
 }
 
-export async function listOcFactories(
-  search = '',
-  includeInactive = false,
-): Promise<OcFactoryRecord[]> {
-  const response = await requestBackendJson<OcFactoryRawRecord[]>({
-    path: `/api/oc-master-data/factories${buildQuery({
-      search,
-      include_inactive: includeInactive ? 'true' : undefined,
-    })}`,
-  })
-  return response.map(normalizeFactoryRecord)
-}
-
-export async function createOcFactory(payload: {
-  factory_code: string
-  factory_name: string
-}): Promise<OcFactoryRecord> {
-  const response = await requestBackendJson<OcFactoryRawRecord>({
-    method: 'POST',
-    path: '/api/oc-master-data/factories',
-    body: payload,
-  })
-  return normalizeFactoryRecord(response)
-}
-
-export async function updateOcFactory(
-  factoryCode: string,
-  factoryName: string,
-): Promise<OcFactoryRecord> {
-  const response = await requestBackendJson<OcFactoryRawRecord>({
-    method: 'PUT',
-    path: `/api/oc-master-data/factories/${encodeURIComponent(factoryCode)}`,
-    body: { factory_name: factoryName },
-  })
-  return normalizeFactoryRecord(response)
-}
-
-export async function setOcFactoryActive(
-  factoryCode: string,
-  isActive: boolean,
-): Promise<OcFactoryRecord> {
-  const response = await requestBackendJson<OcFactoryRawRecord>({
-    method: 'PATCH',
-    path: `/api/oc-master-data/factories/${encodeURIComponent(factoryCode)}/status`,
-    body: { is_active: isActive },
-  })
-  return normalizeFactoryRecord(response)
-}
-
-export function getOcMasterFilterOptions(): Promise<OcMasterFilterOptions> {
-  return requestBackendJson<OcMasterFilterOptions>({
-    path: '/api/oc-master-data/filter-options',
-  })
+export function getFactoryCapacityFilterOptions(): Promise<FactoryCapacityFilterOptions> {
+  return requestBackendJson({ path: '/api/oc-master-data/factory-capacities/filter-options' })
 }
 
 export function importOcWorkbook(path: string, file: File): Promise<ImportResult> {
@@ -296,20 +418,25 @@ export async function downloadOcWorkbook(path: string, filename: string): Promis
   saveBlob(blob, filename)
 }
 
-export async function getOcFilters(
-  year: number,
-  seasons: string[] = [],
-): Promise<OcFiltersResponse> {
+export async function getOcFilters(year: number, seasons: string[] = []): Promise<OcFiltersResponse> {
   const response = await requestBackendJson<OcFiltersRawResponse>({
     path: `/api/oc-available/filters${buildQuery({ year, seasons })}`,
   })
-  return {
+  const structuredPacks = response.packs.filter(
+    (pack): pack is OcPackOption => typeof pack !== 'string',
+  )
+  const filters: OcFiltersResponse = {
     year: response.year,
     factories: response.factories.map((factory) => ({ ...factory })),
     seasons: [...response.seasons],
-    packs: response.packs.map((pack) => ({ ...pack })),
-    months: [...response.months],
+    packs: (response.pack_options ?? structuredPacks).map((pack) => ({ ...pack })),
+    months: [...(response.months ?? [])],
   }
+  if (response.pack_options !== undefined || response.default_packs !== undefined) {
+    filters.pack_options = (response.pack_options ?? structuredPacks).map((pack) => ({ ...pack }))
+    filters.default_packs = [...(response.default_packs ?? [])]
+  }
+  return filters
 }
 
 export function getOcMatrix(query: OcQuery): Promise<OcMatrixResponse> {
@@ -332,7 +459,7 @@ export async function getOcRevision(): Promise<OcRevisionResponse> {
   })
   return {
     revision: response.revision,
-    updated_at: response.timestamp ?? '',
+    updated_at: response.timestamp ?? response.updated_at ?? '',
   }
 }
 
@@ -344,15 +471,29 @@ export function saveStatusOverride(payload: StatusOverridePayload): Promise<Stat
   })
 }
 
-export async function saveStatusOverridesBatch(
+export function saveStatusOverridesBatch(
+  payload: StatusOverridePayload[],
+): Promise<StatusOverrideBatchResult>
+export function saveStatusOverridesBatch(
   payload: StatusOverrideBatchRequest,
-): Promise<BatchSaveResponse> {
-  const response = await requestBackendJson<StatusBatchSaveRawResponse>({
+): Promise<BatchSaveResponse>
+export async function saveStatusOverridesBatch(
+  payload: StatusOverridePayload[] | StatusOverrideBatchRequest,
+): Promise<StatusOverrideBatchResult | BatchSaveResponse> {
+  const body = Array.isArray(payload) ? { items: payload } : payload
+  if (!Array.isArray(payload)) {
+    const response = await requestBackendJson<StatusBatchSaveRawResponse>({
+      method: 'PUT',
+      path: '/api/oc-available/status-overrides/batch',
+      body,
+    })
+    return normalizeStatusBatchResponse(response)
+  }
+  return requestBackendJson({
     method: 'PUT',
     path: '/api/oc-available/status-overrides/batch',
-    body: payload,
+    body,
   })
-  return normalizeStatusBatchResponse(response)
 }
 
 export function importReleaseOrders(file: File): Promise<ImportResult> {

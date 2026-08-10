@@ -81,7 +81,7 @@ class OcAvailableCalculationTests(unittest.TestCase):
             },
         ]
 
-    def test_partial_orders_only_plan_the_remaining_forecast_quantity(self) -> None:
+    def test_any_existing_order_marks_pack_completed_by_default(self) -> None:
         result = calculate_oc_matrix(
             styles=self.styles,
             capacities=self.capacities,
@@ -522,6 +522,50 @@ class OcAvailableCalculationTests(unittest.TestCase):
         self.assertEqual(summary["planned_total_order"], Decimal("150000"))
         self.assertEqual(summary["oc_available"], Decimal("70000"))
 
+    def test_month_filter_limits_details_summary_capacity_and_release_orders(self) -> None:
+        styles = [
+            *self.styles,
+            {
+                **self.styles[0],
+                "id": 4,
+                "working_number": "W-004",
+                "fc_month": "2026-10",
+            },
+        ]
+        capacities = [
+            *self.capacities,
+            {
+                "factory_code": "F001",
+                "factory_name": "Factory One",
+                "capacity_month": "2026-10",
+                "capacity_value": Decimal("250000"),
+            },
+        ]
+        release_orders = [
+            *self.release_orders,
+            {
+                "working_number": "W-004",
+                "order_quantity": Decimal("35000"),
+                "podd": date(2026, 10, 12),
+            },
+        ]
+
+        result = calculate_oc_matrix(
+            styles=styles,
+            capacities=capacities,
+            release_orders=release_orders,
+            overrides=[],
+            year=2026,
+            factory_codes=[],
+            packs=["SS26", "FW26"],
+            months=["2026-10"],
+        )
+
+        self.assertEqual({row["month"] for row in result["details"]}, {"2026-10"})
+        self.assertEqual([row["month"] for row in result["summary"]], ["2026-10"])
+        self.assertEqual(result["details"][0]["existing_order_quantity"], Decimal("35000"))
+        self.assertEqual(result["details"][0]["capacity_value"], Decimal("250000"))
+
     def test_missing_capacity_returns_null_available_and_warning(self) -> None:
         result = calculate_oc_matrix(
             styles=[self.styles[0]],
@@ -643,16 +687,20 @@ class OcAvailableWorkbookTests(unittest.TestCase):
                 "Factory Code",
                 "Factory",
                 "Month",
-                "OC",
-                "Existing Order Qtty",
-                "Planned Total Order",
-                "OC available",
-                pack,
-                f"{pack} Y/N",
+                "OC (K pcs)",
+                "Existing Order (K pcs)",
+                "Planned Total (K pcs)",
+                "OC Available (K pcs)",
+                f"{pack} FC Quantity (K pcs)",
+                f"{pack} Existing Quantity (K pcs)",
+                f"{pack} Status",
             ),
         )
         self.assertEqual(values[0][0], "Unit: K")
-        self.assertEqual(values[2], ("F001", "Factory One", "2026-09", 200, 40, 60, 100, 100, "N"))
+        self.assertEqual(
+            values[2],
+            ("F001", "Factory One", "2026-09", 200, 40, 60, 100, 100, 40, "N"),
+        )
 
     def test_summary_export_displays_factory_codes_and_names(self) -> None:
         result = {
@@ -682,7 +730,14 @@ class OcAvailableWorkbookTests(unittest.TestCase):
         self.assertEqual(values[0][0], "Unit: K")
         self.assertEqual(
             values[1],
-            ("Month", "Factories", "OC", "Existing Order Qtty", "Planned Total Order", "OC available"),
+            (
+                "Month",
+                "Factories",
+                "OC (K pcs)",
+                "Existing Order (K pcs)",
+                "Planned Total (K pcs)",
+                "OC Available (K pcs)",
+            ),
         )
         self.assertEqual(
             values[2],

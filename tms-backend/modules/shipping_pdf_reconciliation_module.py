@@ -46,14 +46,10 @@ RESULT_MODULE_LABELS: dict[str, str] = {
 
 PASS_MARK = "✓"
 FAIL_MARK = "X"
-PASS_FILL = PatternFill("solid", fgColor="C6EFCE")
-PASS_FONT = Font(color="006100", bold=True)
-FAIL_FILL = PatternFill("solid", fgColor="FFC7CE")
-FAIL_FONT = Font(color="9C0006", bold=True)
-WARNING_FILL = PatternFill("solid", fgColor="FFEB9C")
-WARNING_FONT = Font(color="9C6500", bold=True)
-HEADER_FILL = PatternFill("solid", fgColor="1F4E78")
-HEADER_FONT = Font(color="FFFFFF", bold=True)
+RESULT_PASS_FILL = PatternFill("solid", fgColor="92D050")
+RESULT_FAIL_FILL = PatternFill("solid", fgColor="FF0000")
+RESULT_STATUS_FONT = Font(color="000000", bold=True, size=13)
+RESULT_HEADER_FONT = Font(color="000000", bold=True, size=11)
 THIN_BORDER = Border(
     left=Side(style="thin", color="D9E2F3"),
     right=Side(style="thin", color="D9E2F3"),
@@ -165,6 +161,7 @@ class ShippingPdfReconciliationModule:
         pdf_paths: Sequence[str | Path],
         output_dir: str | Path,
         source_module_id: str,
+        merge_with_source: bool = False,
     ) -> ReconciliationResult:
         source_path = Path(excel_path)
         destination = Path(output_dir)
@@ -176,15 +173,14 @@ class ShippingPdfReconciliationModule:
 
         now = datetime.now()
         module_label = RESULT_MODULE_LABELS.get(source_module_id, "SHIPPING")
-        output_filename = f"{module_label}-{now.strftime('%Y%m%d_%H%M%S_%f')}-核对结果.xlsx"
+        result_label = "最终结果" if merge_with_source else "核对结果"
+        output_filename = f"{module_label}-{now.strftime('%Y%m%d_%H%M%S_%f')}-{result_label}.xlsx"
         output_path = destination / output_filename
         summary = self._build_summary(batches, pdf_records, rows)
         self.write_result_workbook(
             output_path=output_path,
+            source_workbook_path=source_path if merge_with_source else None,
             rows=rows,
-            summary=summary,
-            source_module_id=source_module_id,
-            source_excel_name=source_path.name,
         )
         return ReconciliationResult(
             output_path=output_path,
@@ -513,131 +509,75 @@ class ShippingPdfReconciliationModule:
         self,
         *,
         output_path: Path,
+        source_workbook_path: Path | None,
         rows: Sequence[ReconciliationRow],
-        summary: dict[str, int],
-        source_module_id: str,
-        source_excel_name: str,
     ) -> None:
-        workbook = openpyxl.Workbook()
-        summary_sheet = workbook.active
-        summary_sheet.title = "处理摘要"
-        summary_rows = [
-            ("核对来源", source_module_id),
-            ("源 Excel", source_excel_name),
-            ("Excel Invoice 数", summary["excel_invoice_count"]),
-            ("PDF 文件数", summary["pdf_file_count"]),
-            ("成功匹配", summary["matched_count"]),
-            ("全部通过", summary["passed_count"]),
-            ("异常数量", summary["failed_count"]),
-            ("Shipment Number 缺失", summary["shipment_missing_count"]),
-            ("缺少 PDF", summary["missing_pdf_count"]),
-            ("PDF 未匹配 Excel", summary["unmatched_pdf_count"]),
-        ]
-        for row_index, (label, value) in enumerate(summary_rows, 1):
-            summary_sheet.cell(row=row_index, column=1, value=label)
-            summary_sheet.cell(row=row_index, column=2, value=value)
-            summary_sheet.cell(row=row_index, column=1).font = Font(bold=True, color="1F4E78")
-        summary_sheet.column_dimensions["A"].width = 28
-        summary_sheet.column_dimensions["B"].width = 42
-
-        detail_sheet = workbook.create_sheet("核对结果")
-        headers = [
-            "Invoice Number",
-            "PDF文件",
-            "Excel QTY合计",
-            "PDF Total Quantity",
-            "QTY核对",
-            "Excel Cartons合计",
-            "PDF Total Cartons",
-            "Cartons核对",
-            "Shipment Number",
-            "Shipment检查",
-            "Excel PODD DATE",
-            "PDF Ex-Factory Date",
-            "日期核对",
-            "总体结果",
-            "异常说明",
-        ]
-        detail_sheet.append(headers)
-        for row in rows:
-            detail_sheet.append([
-                row.invoice_number,
-                row.pdf_file,
-                _decimal_to_excel_value(row.excel_quantity),
-                _decimal_to_excel_value(row.pdf_quantity),
-                _check_mark(row.quantity_matches),
-                _decimal_to_excel_value(row.excel_cartons),
-                _decimal_to_excel_value(row.pdf_cartons),
-                _check_mark(row.cartons_match),
-                row.shipment_number or "-",
-                _check_mark(row.shipment_present),
-                row.excel_podd_date,
-                row.pdf_ex_factory_date,
-                _check_mark(row.date_matches),
-                _check_mark(row.overall_passed),
-                "；".join(row.errors),
+        prepared_path: Path | None = None
+        if source_workbook_path is not None:
+            prepared_path = ensure_openpyxl_workbook_path(
+                source_workbook_path,
+                output_path.parent,
+                role_label="Shipping 最终结果 Excel",
+            )
+            workbook = openpyxl.load_workbook(prepared_path, keep_links=False)
+        else:
+            workbook = openpyxl.Workbook()
+        try:
+            if "PDF结果校对" in workbook.sheetnames:
+                workbook.remove(workbook["PDF结果校对"])
+            if source_workbook_path is None and len(workbook.sheetnames) == 1:
+                result_sheet = workbook.active
+                result_sheet.title = "PDF结果校对"
+            else:
+                result_sheet = workbook.create_sheet("PDF结果校对")
+            result_sheet.append([
+                "发票号",
+                "数量核对",
+                "箱数核对",
+                "Shipment Number",
+                "日期核对",
+                "总体结果",
             ])
-        self._style_detail_sheet(detail_sheet, len(rows))
+            for row in rows:
+                result_sheet.append([
+                    row.invoice_number or f"未识别：{row.pdf_file or '-'}",
+                    _check_mark(row.quantity_matches),
+                    _check_mark(row.cartons_match),
+                    _check_mark(row.shipment_present),
+                    _check_mark(row.date_matches),
+                    _check_mark(row.overall_passed),
+                ])
+            self._style_result_sheet(result_sheet, len(rows))
+            workbook.save(output_path)
+        finally:
+            workbook.close()
+            if prepared_path is not None and prepared_path != source_workbook_path:
+                prepared_path.unlink(missing_ok=True)
 
-        exception_sheet = workbook.create_sheet("异常清单")
-        exception_sheet.append(["Invoice Number", "PDF文件", "Shipment Number", "异常说明"])
-        for row in rows:
-            if row.overall_passed:
-                continue
-            exception_sheet.append([
-                row.invoice_number,
-                row.pdf_file,
-                row.shipment_number or "-",
-                "；".join(row.errors),
-            ])
-        self._style_exception_sheet(exception_sheet)
-        workbook.save(output_path)
-        workbook.close()
-
-    def _style_detail_sheet(self, worksheet: openpyxl.worksheet.worksheet.Worksheet, row_count: int) -> None:
+    def _style_result_sheet(self, worksheet: openpyxl.worksheet.worksheet.Worksheet, row_count: int) -> None:
         worksheet.freeze_panes = "A2"
-        worksheet.auto_filter.ref = f"A1:O{max(row_count + 1, 1)}"
-        widths = [20, 38, 17, 20, 12, 21, 20, 15, 22, 16, 20, 22, 13, 13, 72]
+        worksheet.auto_filter.ref = f"A1:F{max(row_count + 1, 1)}"
+        worksheet.sheet_view.zoomScale = 100
+        widths = [23, 15, 15, 24, 15, 15]
         for column_index, width in enumerate(widths, 1):
             worksheet.column_dimensions[get_column_letter(column_index)].width = width
         for cell in worksheet[1]:
-            cell.fill = HEADER_FILL
-            cell.font = HEADER_FONT
-            cell.alignment = Alignment(horizontal="center", vertical="center")
+            cell.font = RESULT_HEADER_FONT
+            cell.alignment = Alignment(horizontal="left", vertical="center")
             cell.border = THIN_BORDER
-        check_columns = (5, 8, 10, 13, 14)
         for row_index in range(2, row_count + 2):
-            for column_index in range(1, 16):
-                cell = worksheet.cell(row=row_index, column=column_index)
-                cell.border = THIN_BORDER
-                cell.alignment = Alignment(
-                    horizontal="center" if column_index in check_columns else "left",
-                    vertical="center",
-                    wrap_text=column_index in {2, 15},
-                )
-            for column_index in check_columns:
+            invoice_cell = worksheet.cell(row=row_index, column=1)
+            invoice_cell.alignment = Alignment(horizontal="left", vertical="center")
+            invoice_cell.border = THIN_BORDER
+            for column_index in range(2, 7):
                 cell = worksheet.cell(row=row_index, column=column_index)
                 passed = cell.value == PASS_MARK
-                cell.fill = PASS_FILL if passed else FAIL_FILL
-                cell.font = PASS_FONT if passed else FAIL_FONT
-        worksheet.row_dimensions[1].height = 28
-
-    def _style_exception_sheet(self, worksheet: openpyxl.worksheet.worksheet.Worksheet) -> None:
-        worksheet.freeze_panes = "A2"
-        worksheet.column_dimensions["A"].width = 22
-        worksheet.column_dimensions["B"].width = 40
-        worksheet.column_dimensions["C"].width = 24
-        worksheet.column_dimensions["D"].width = 88
-        for cell in worksheet[1]:
-            cell.fill = HEADER_FILL
-            cell.font = HEADER_FONT
-            cell.alignment = Alignment(horizontal="center", vertical="center")
-        for row in worksheet.iter_rows(min_row=2):
-            for cell in row:
-                cell.fill = WARNING_FILL
-                cell.font = WARNING_FONT
-                cell.alignment = Alignment(vertical="center", wrap_text=True)
+                cell.fill = RESULT_PASS_FILL if passed else RESULT_FAIL_FILL
+                cell.font = RESULT_STATUS_FONT
+                cell.alignment = Alignment(horizontal="center", vertical="center")
                 cell.border = THIN_BORDER
+            worksheet.row_dimensions[row_index].height = 24
+        worksheet.row_dimensions[1].height = 26
 
 
 def parse_shipping_pdf_text(text: str, *, file_name: str = "") -> PdfInvoiceRecord:
@@ -844,14 +784,6 @@ def _decimal_to_text(value: Decimal | None) -> str:
     if normalized == normalized.to_integral():
         return str(normalized.quantize(Decimal("1")))
     return format(normalized, "f")
-
-
-def _decimal_to_excel_value(value: Decimal | None) -> int | float | None:
-    if value is None:
-        return None
-    if value == value.to_integral():
-        return int(value)
-    return float(value)
 
 
 def _check_mark(passed: bool) -> str:

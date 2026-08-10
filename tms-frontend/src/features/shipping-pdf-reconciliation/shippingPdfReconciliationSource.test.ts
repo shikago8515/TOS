@@ -22,7 +22,11 @@ describe('shipping PDF reconciliation page integration', () => {
     expect(source).toContain('<ShippingPdfReconciliationPanel')
     expect(source).toMatch(/class="sa-card__ft sa-artifacts"[\s\S]*?<ShippingPdfReconciliationPanel/u)
     expect(source).toContain('自动化执行完成，正在核对结果，请稍后。')
-    expect(source).toContain("fileRole: 'pdf_reconciliation_excel'")
+    expect(source).toContain("fileRole: 'result_excel'")
+    expect(source).toContain(
+      "const hasFinalResultWorkbook = additionalFiles.some((file) => file.fileRole === 'result_excel')",
+    )
+    expect(source).toContain("!hasFinalResultWorkbook || file.fileRole !== 'result_excel'")
     expect(executorResponseIndex).toBeGreaterThan(0)
     expect(reconciliationIndex).toBeGreaterThan(executorResponseIndex)
   })
@@ -47,5 +51,6 @@ describe('shipping PDF reconciliation page integration', () => {
     expect(source).toContain('@drop.prevent.stop="handlePdfDrop"')
     expect(source).toContain('removeManualPdf(index)')
     expect(source).toContain('v-for="(file, index) in manualPdfFiles"')
+    expect(source).toContain("}, 'manual')")
   })
 })

@@ -20,25 +20,18 @@ export function groupPoDecisionEntries(caseEntries) {
 }
 
 export function createPoDecisionBatchFingerprint(caseEntries, normalizeDecision = identity) {
-  const canonicalRows = (Array.isArray(caseEntries) ? caseEntries : []).map((entry) => ({
-    caseNumber: String(entry?.caseNumber || "").trim(),
-    po: String(entry?.po || "").trim(),
-    decision: normalizeDecision(entry?.decision),
-    rejectionReason: String(entry?.rejectionReason || "").trim(),
-    comment: String(entry?.comment || "").replace(/\r\n/g, "\n").trim(),
-  }));
+  const canonicalRows = (Array.isArray(caseEntries) ? caseEntries : []).map((entry) => (
+    buildCanonicalCheckpointEntry(entry, normalizeDecision, true)
+  ));
   return sha256(canonicalRows);
 }
 
 export function createPoDecisionCaseSignature(group, normalizeDecision = identity) {
   return sha256({
     caseNumber: String(group?.caseNumber || "").trim(),
-    entries: (Array.isArray(group?.entries) ? group.entries : []).map((entry) => ({
-      po: String(entry?.po || "").trim(),
-      decision: normalizeDecision(entry?.decision),
-      rejectionReason: String(entry?.rejectionReason || "").trim(),
-      comment: String(entry?.comment || "").replace(/\r\n/g, "\n").trim(),
-    })),
+    entries: (Array.isArray(group?.entries) ? group.entries : []).map((entry) => (
+      buildCanonicalCheckpointEntry(entry, normalizeDecision, false)
+    )),
   });
 }
 
@@ -90,6 +83,38 @@ export function markPoDecisionCaseCheckpointComplete(
 
 function sha256(value) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
+
+function buildCanonicalCheckpointEntry(entry, normalizeDecision, includeCaseNumber) {
+  const canonicalEntry = {
+    ...(includeCaseNumber
+      ? { caseNumber: String(entry?.caseNumber || "").trim() }
+      : {}),
+    po: String(entry?.po || "").trim(),
+    decision: normalizeDecision(entry?.decision),
+    rejectionReason: String(entry?.rejectionReason || "").trim(),
+    comment: String(entry?.comment || "").replace(/\r\n/g, "\n").trim(),
+  };
+  if (hasProvideFeedbackAcceptPayload(entry)) {
+    Object.assign(canonicalEntry, {
+      feedbackPodd: String(entry?.feedbackPodd || "").trim(),
+      feedbackLpd: String(entry?.feedbackLpd || "").trim(),
+      drcPoddVsPosdd: String(entry?.drcPoddVsPosdd || "").trim(),
+      drcLpdVsFpd: String(entry?.drcLpdVsFpd || "").trim(),
+      cost: String(entry?.cost || "").trim(),
+    });
+  }
+  return canonicalEntry;
+}
+
+function hasProvideFeedbackAcceptPayload(entry) {
+  return [
+    entry?.feedbackPodd,
+    entry?.feedbackLpd,
+    entry?.drcPoddVsPosdd,
+    entry?.drcLpdVsFpd,
+    entry?.cost,
+  ].some((value) => String(value ?? "").trim());
 }
 
 function identity(value) {

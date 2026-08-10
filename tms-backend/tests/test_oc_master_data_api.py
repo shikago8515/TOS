@@ -179,10 +179,39 @@ class OcMasterDataApiTests(unittest.TestCase):
         call = listing.call_args.kwargs
         self.assertEqual(call["seasons"], ["Spring", "Fall"])
         self.assertEqual(call["packs"], ["SS26"])
-        self.assertEqual(call["pack"], "Carry-Over")
+        self.assertEqual(call["pack"], ["Carry-Over"])
         self.assertEqual(call["factory_codes"], ["F001"])
         self.assertEqual(call["months"], ["2026-09"])
         self.assertEqual(call["merchs"], ["Amy"])
+
+    def test_summarizes_all_styles_by_visible_dimensions(self) -> None:
+        client = _client()
+        store_result = {
+            "items": [{**_all_style_row(), "fc_month": None, "fc_quantity": "205000", "source_count": 2}],
+            "total": 1,
+            "page": 1,
+            "page_size": 50,
+            "group_by": ["pack", "factory_code", "factory_name"],
+        }
+
+        with patch.object(oc_master_data_api, "list_all_styles_summary", return_value=store_result) as summary:
+            response = client.get(
+                "/api/oc-master-data/all-styles/summary",
+                params=[
+                    ("group_by", "pack"),
+                    ("group_by", "factory_code"),
+                    ("group_by", "factory_name"),
+                    ("factory_code", "1L8006"),
+                ],
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["items"][0]["fc_quantity"], "205000")
+        self.assertEqual(response.json()["items"][0]["source_count"], 2)
+        self.assertEqual(
+            summary.call_args.kwargs["group_by"],
+            ["pack", "factory_code", "factory_name"],
+        )
 
     def test_all_styles_batch_accepts_1000_items_and_returns_counts_and_revision(self) -> None:
         client = _client()
@@ -258,6 +287,63 @@ class OcMasterDataApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
         self.assertNotIn("internal factory row", response.json()["detail"])
 
+    def test_batch_saves_user_managed_factory_directory(self) -> None:
+        client = _client()
+        store_result = {
+            "items": [
+                {"factory_code": "1L8006", "factory_name": "DDSLT"},
+                {"factory_code": "4LP009", "factory_name": "NEW FACTORY"},
+            ],
+            "saved_count": 2,
+        }
+
+        with patch.object(
+            oc_master_data_api,
+            "save_factory_directory_batch",
+            return_value=store_result,
+        ) as save:
+            response = client.post(
+                "/api/oc-master-data/factories/batch",
+                headers={"X-TOS-User": "Sophia"},
+                json={"items": store_result["items"]},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["saved_count"], 2)
+        self.assertEqual(save.call_args.args[1], "Sophia")
+        self.assertEqual(save.call_args.args[0][1]["factory_code"], "4LP009")
+
+    def test_deletes_an_unused_factory_directory_record(self) -> None:
+        client = _client()
+        store_result = {
+            "factory_code": "4LP009",
+            "deleted": True,
+            "all_styles_count": 0,
+            "capacity_count": 0,
+        }
+
+        with patch.object(oc_master_data_api, "delete_factory_directory", return_value=store_result):
+            response = client.delete("/api/oc-master-data/factories/4LP009")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["deleted"])
+
+    def test_rejects_deleting_a_referenced_factory(self) -> None:
+        client = _client()
+        store_result = {
+            "factory_code": "1L8006",
+            "deleted": False,
+            "all_styles_count": 3,
+            "capacity_count": 1,
+        }
+
+        with patch.object(oc_master_data_api, "delete_factory_directory", return_value=store_result):
+            response = client.delete("/api/oc-master-data/factories/1L8006")
+
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("All Styles 3 条", response.json()["detail"])
+        self.assertIn("Factory OC 1 条", response.json()["detail"])
+
     def test_creates_all_style_and_uses_actor_header(self) -> None:
         client = _client()
         payload = {
@@ -281,6 +367,57 @@ class OcMasterDataApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.json()["factory_code"], "F001")
         self.assertEqual(save.call_args.args[1], "Sophia")
+
+    def test_all_styles_allows_optional_month_and_quantity(self) -> None:
+        client = _client()
+        payload = {
+            "pack": "SS27 RC ANIMAL PACK-WOMEN",
+            "season": "SS27",
+            "working_number": "RC27010W007",
+            "factory_code": "1L8012",
+            "factory_name": "VENT",
+            "merch": "Maggie",
+            "fc_month": None,
+            "fc_quantity": None,
+        }
+        saved = {**_all_style_row(), **payload}
+
+        with patch.object(oc_master_data_api, "create_all_style", return_value=saved) as save:
+            response = client.post("/api/oc-master-data/all-styles", json=payload)
+
+        self.assertEqual(response.status_code, 201)
+        self.assertIsNone(save.call_args.args[0]["fc_month"])
+        self.assertIsNone(save.call_args.args[0]["fc_quantity"])
+
+    def test_batch_saves_all_styles_in_one_store_call(self) -> None:
+        client = _client()
+        payload = {
+            "upserts": [
+                {
+                    "id": 7,
+                    "pack": "SS27 RC ANIMAL PACK-WOMEN",
+                    "season": "SS27",
+                    "working_number": "RC27010W007",
+                    "factory_code": "1L8012",
+                    "factory_name": "VENT",
+                    "merch": "Maggie",
+                    "fc_month": None,
+                    "fc_quantity": None,
+                }
+            ],
+            "delete_ids": [8, 9],
+        }
+
+        with patch.object(
+            oc_master_data_api,
+            "save_all_styles_legacy_batch",
+            return_value={"saved_count": 1, "deleted_count": 2},
+        ) as save:
+            response = client.post("/api/oc-master-data/all-styles/batch", json=payload)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"saved_count": 1, "deleted_count": 2})
+        self.assertEqual(save.call_args.kwargs["delete_ids"], [8, 9])
 
     def test_rejects_negative_capacity_before_store_write(self) -> None:
         client = _client()

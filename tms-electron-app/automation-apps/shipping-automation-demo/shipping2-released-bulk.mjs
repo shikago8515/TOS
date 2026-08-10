@@ -70,18 +70,23 @@ export function shouldIncludeReleasedBulkEditableValue(header, value) {
     || RELEASED_BULK_DELAY_DROPDOWN_HEADERS.has(normalizedHeader);
 }
 
-function buildReleasedBulkReminderCopy({
+export function buildReleasedBulkReminderCopy({
   mode,
   poCount,
   updatedRowCount,
   failedRowCount,
+  deselectionFailedCount = 0,
 }) {
   if (mode === "failure") {
+    const allFailedRowsUnchecked = Number(deselectionFailedCount || 0) === 0;
     return {
       title: "Released Bulk \u90e8\u5206 PO \u672a\u5b8c\u6210",
-      body: `\u5df2\u6210\u529f ${updatedRowCount}/${poCount} \u4e2a PO\uff0c\u5931\u8d25 ${failedRowCount} \u4e2a\u3002\u81ea\u52a8\u5316\u672a\u81ea\u52a8\u70b9\u51fb Save\u3002`,
-      hint: "\u8bf7\u5148\u68c0\u67e5\u4e0b\u65b9\u5931\u8d25\u660e\u7ec6\u3002\u82e5\u9700\u4fdd\u5b58\uff0c\u8bf7\u81ea\u5df1\u70b9\u51fb\u9875\u9762\u9876\u90e8\u84dd\u8272 Save\uff1b\u4e0d\u4fdd\u5b58\u5219\u70b9\u51fb\u4e0b\u65b9\u6309\u94ae\u5173\u95ed\u6d4f\u89c8\u5668\u3002",
-      closeLabel: "\u5173\u95ed\u6d4f\u89c8\u5668",
+      body: allFailedRowsUnchecked
+        ? `\u5df2\u6210\u529f ${updatedRowCount}/${poCount} \u4e2a PO\uff0c\u5931\u8d25 ${failedRowCount} \u4e2a\u3002\u5931\u8d25 PO \u5df2\u7acb\u5373\u53d6\u6d88\u52fe\u9009\uff0c\u81ea\u52a8\u5316\u672a\u70b9\u51fb Save\u3002`
+        : `\u5df2\u6210\u529f ${updatedRowCount}/${poCount} \u4e2a PO\uff0c\u5931\u8d25 ${failedRowCount} \u4e2a\uff1b\u5176\u4e2d ${deselectionFailedCount} \u4e2a\u5931\u8d25 PO \u672a\u80fd\u53d6\u6d88\u52fe\u9009\u3002`,
+      hint: allFailedRowsUnchecked
+        ? "\u8bf7\u5148\u68c0\u67e5\u4e0b\u65b9\u5931\u8d25 PO \u660e\u7ec6\u3002\u82e5\u9700\u4fdd\u5b58\u5df2\u6210\u529f\u7684 PO\uff0c\u8bf7\u81ea\u5df1\u70b9\u51fb\u9875\u9762\u9876\u90e8\u84dd\u8272 Save\u3002\u5b8c\u6210\u540e\u8bf7\u7528\u6d4f\u89c8\u5668\u53f3\u4e0a\u89d2 \u00d7 \u5173\u95ed\uff1b\u81ea\u52a8\u5316\u4e0d\u4f1a\u8ba1\u65f6\u6216\u81ea\u52a8\u5173\u95ed\u3002"
+        : "\u8bf7\u52ff\u70b9\u51fb Save\u3002\u8bf7\u5148\u6309\u4e0b\u65b9\u660e\u7ec6\u624b\u52a8\u53d6\u6d88\u5931\u8d25 PO \u7684\u52fe\u9009\uff0c\u786e\u8ba4\u65e0\u8bef\u540e\u518d\u4fdd\u5b58\u3002\u81ea\u52a8\u5316\u4e0d\u4f1a\u8ba1\u65f6\u6216\u81ea\u52a8\u5173\u95ed\u3002",
       emptyFailureList: "\u672a\u83b7\u53d6\u5230\u5931\u8d25\u660e\u7ec6\u3002",
     };
   }
@@ -89,8 +94,7 @@ function buildReleasedBulkReminderCopy({
   return {
     title: "Released Bulk \u5df2\u4fee\u6539\u5b8c\u6210",
     body: `\u5df2\u66f4\u65b0 ${updatedRowCount}/${poCount} \u4e2a PO\u3002\u8bf7\u68c0\u67e5\u9875\u9762\u7ed3\u679c\u540e\u9009\u62e9\u662f\u5426\u4fdd\u5b58\u3002`,
-    hint: "\u9700\u8981\u4fdd\u5b58\uff1a\u8bf7\u70b9\u51fb\u9875\u9762\u9876\u90e8\u84dd\u8272 Save\u3002\u70b9\u51fb\u540e\u81ea\u52a8\u5316\u4f1a\u68c0\u6d4b\u5230\u5e76\u5173\u95ed\u6d4f\u89c8\u5668\u3002",
-    closeLabel: "\u4e0d\u4fdd\u5b58\uff0c\u5173\u95ed\u6d4f\u89c8\u5668",
+    hint: "\u9700\u8981\u4fdd\u5b58\u65f6\u8bf7\u70b9\u51fb\u9875\u9762\u9876\u90e8\u84dd\u8272 Save\u3002\u5b8c\u6210\u540e\u8bf7\u7528\u6d4f\u89c8\u5668\u53f3\u4e0a\u89d2 \u00d7 \u5173\u95ed\uff1b\u81ea\u52a8\u5316\u4e0d\u4f1a\u8ba1\u65f6\u6216\u81ea\u52a8\u5173\u95ed\u3002",
     emptyFailureList: "\u672a\u83b7\u53d6\u5230\u5931\u8d25\u660e\u7ec6\u3002",
   };
 }
@@ -249,7 +253,13 @@ export function createShipping2ReleasedBulkAutomation({
     const rowResults = await updateReleasedBulkRowsInPage(page, targetRows);
     const updatedRowCount = rowResults.filter((row) => row.ok).length;
     const failedRowCount = rowResults.filter((row) => !row.ok).length;
-    await showReleasedBulkBadge(page, "Released Bulk PO 已处理，等待保存决定", {
+    const deselectionFailedCount = rowResults
+      .filter((row) => !row.ok && !row?.deselectionResult?.ok)
+      .length;
+    const saveDecisionStatus = deselectionFailedCount > 0
+      ? `有 ${deselectionFailedCount} 个失败 PO 未能取消勾选，请勿保存`
+      : "Released Bulk PO 已处理，等待保存决定";
+    await showReleasedBulkBadge(page, saveDecisionStatus, {
       phase: failedRowCount > 0 ? "failed" : "bulk-save-decision",
       completedCount: updatedRowCount,
       failedCount: failedRowCount,
@@ -260,6 +270,7 @@ export function createShipping2ReleasedBulkAutomation({
         poCount: targetRows.length,
         updatedRowCount,
         failedRowCount,
+        deselectionFailedCount,
         rowResults,
       })
       : await waitForReleasedBulkSaveDecision(page, {
@@ -278,22 +289,14 @@ export function createShipping2ReleasedBulkAutomation({
       return saveResult?.message || "\u672a\u6267\u884c\u4fdd\u5b58\u64cd\u4f5c\u3002";
     }
     if (reason === "row-update-failed") {
-      if (decision === "saved-by-user") {
-        return "\u90e8\u5206\u884c\u6216\u5b57\u6bb5\u4fee\u6539\u5931\u8d25\uff1b\u4f60\u5df2\u70b9\u51fb Save\uff0c\u6d4f\u89c8\u5668\u5df2\u5173\u95ed\u3002";
-      }
-      if (decision === "close-after-failure" || decision === "close-without-save") {
-        return "\u90e8\u5206\u884c\u6216\u5b57\u6bb5\u4fee\u6539\u5931\u8d25\uff1b\u4f60\u9009\u62e9\u4e0d\u4fdd\u5b58\uff0c\u6d4f\u89c8\u5668\u5df2\u5173\u95ed\u3002";
-      }
-      return "\u90e8\u5206\u884c\u6216\u5b57\u6bb5\u4fee\u6539\u5931\u8d25\uff1b\u5728\u8d85\u65f6\u524d\u672a\u6536\u5230\u5904\u7406\u51b3\u5b9a\uff0c\u6d4f\u89c8\u5668\u5df2\u5173\u95ed\u3002";
+      return saveResult?.message
+        || "\u90e8\u5206 PO \u4fee\u6539\u5931\u8d25\uff0c\u5931\u8d25 PO \u5df2\u53d6\u6d88\u52fe\u9009\u3002";
     }
-    if (decision === "saved-by-user") {
-      return "\u4f60\u5df2\u70b9\u51fb Save\uff0c\u6d4f\u89c8\u5668\u5df2\u5173\u95ed\u3002";
+    if (decision === "saved-by-user" || saveResult?.saved) {
+      return saveResult?.message || "\u4f60\u5df2\u70b9\u51fb Save\uff0c\u5e76\u624b\u52a8\u5173\u95ed\u4e86\u6d4f\u89c8\u5668\u3002";
     }
-    if (decision === "close-without-save") {
-      return "\u4f60\u9009\u62e9\u4e0d\u4fdd\u5b58\uff0c\u6d4f\u89c8\u5668\u5df2\u5173\u95ed\u3002";
-    }
-    if (decision === "timeout") {
-      return "\u5728\u8d85\u65f6\u524d\u672a\u6536\u5230\u4fdd\u5b58\u51b3\u5b9a\uff0c\u6d4f\u89c8\u5668\u5df2\u5173\u95ed\u3002";
+    if (decision === "browser-closed-by-user") {
+      return saveResult?.message || "\u672a\u68c0\u6d4b\u5230 Save\uff0c\u4f60\u5df2\u624b\u52a8\u5173\u95ed\u4e86\u6d4f\u89c8\u5668\u3002";
     }
 
     return saveResult.ok
@@ -303,7 +306,6 @@ export function createShipping2ReleasedBulkAutomation({
 
   async function waitForReleasedBulkSaveDecision(page, summary) {
     const decisionKey = `tosReleasedBulkSaveDecision:${Date.now()}:${Math.random().toString(36).slice(2)}`;
-    const timeoutMs = 30 * 60 * 1000;
     const reminderCopy = buildReleasedBulkReminderCopy({
       mode: "success",
       poCount: Number(summary?.poCount || 0),
@@ -318,24 +320,32 @@ export function createShipping2ReleasedBulkAutomation({
       failures: [],
     });
 
-    const decision = await waitForReleasedBulkDecision(page, decisionKey, timeoutMs, "timeout");
+    const saveDecision = await waitForReleasedBulkDecision(page, decisionKey);
+    let decision = saveDecision;
     if (decision?.decision === "saved-by-user") {
       await page.waitForLoadState("networkidle", { timeout: 10000 }).catch(() => {});
       await page.waitForTimeout(config.postLoginWaitMs).catch(() => {});
+      await removeReleasedBulkSaveReminder(page, decisionKey);
+      await showReleasedBulkBadge(page, "Released Bulk \u5df2\u68c0\u6d4b\u5230 Save\uff0c\u5b8c\u6210\u540e\u8bf7\u624b\u52a8\u5173\u95ed\u6d4f\u89c8\u5668", {
+        phase: "saved-waiting-for-user-close",
+        completedCount: Number(summary?.updatedRowCount || 0),
+        totalCount: Number(summary?.poCount || 0),
+      });
+      decision = await waitForReleasedBulkBrowserClose(page, saveDecision);
+    } else {
+      await removeReleasedBulkSaveReminder(page, decisionKey);
     }
-    await removeReleasedBulkSaveReminder(page, decisionKey);
 
     const result = {
       attempted: true,
-      ok: decision?.decision === "saved-by-user",
-      saved: decision?.decision === "saved-by-user",
+      ok: Boolean(decision?.saved),
+      saved: Boolean(decision?.saved),
       decision: decision?.decision || "unknown",
       decidedAt: decision?.at || "",
-      message: decision?.decision === "saved-by-user"
-        ? "\u4f60\u5df2\u70b9\u51fb Save\uff0c\u6d4f\u89c8\u5668\u5df2\u5173\u95ed\u3002"
-        : decision?.decision === "close-without-save"
-          ? "\u4f60\u9009\u62e9\u4e0d\u4fdd\u5b58\uff0c\u6d4f\u89c8\u5668\u5df2\u5173\u95ed\u3002"
-          : "\u5728\u8d85\u65f6\u524d\u672a\u6536\u5230\u4fdd\u5b58\u51b3\u5b9a\uff0c\u6d4f\u89c8\u5668\u5df2\u5173\u95ed\u3002",
+      browserClosedByUser: Boolean(decision?.browserClosedByUser),
+      message: decision?.saved
+        ? "\u4f60\u5df2\u70b9\u51fb Save\uff0c\u5e76\u624b\u52a8\u5173\u95ed\u4e86\u6d4f\u89c8\u5668\u3002"
+        : "\u672a\u68c0\u6d4b\u5230 Save\uff0c\u4f60\u5df2\u624b\u52a8\u5173\u95ed\u4e86\u6d4f\u89c8\u5668\u3002",
     };
     log?.("Released Bulk user save decision received.", result);
     return result;
@@ -343,13 +353,13 @@ export function createShipping2ReleasedBulkAutomation({
 
   async function waitForReleasedBulkFailureDecision(page, summary) {
     const decisionKey = `tosReleasedBulkFailureDecision:${Date.now()}:${Math.random().toString(36).slice(2)}`;
-    const timeoutMs = 30 * 60 * 1000;
     const failures = summarizeReleasedBulkFailures(summary?.rowResults || []);
     const reminderCopy = buildReleasedBulkReminderCopy({
       mode: "failure",
       poCount: Number(summary?.poCount || 0),
       updatedRowCount: Number(summary?.updatedRowCount || 0),
       failedRowCount: Number(summary?.failedRowCount || 0),
+      deselectionFailedCount: Number(summary?.deselectionFailedCount || 0),
     });
 
     await injectReleasedBulkSaveReminder(page, {
@@ -359,26 +369,35 @@ export function createShipping2ReleasedBulkAutomation({
       failures,
     });
 
-    const decision = await waitForReleasedBulkDecision(page, decisionKey, timeoutMs, "timeout-after-failure");
+    const saveDecision = await waitForReleasedBulkDecision(page, decisionKey);
+    let decision = saveDecision;
     if (decision?.decision === "saved-by-user") {
       await page.waitForLoadState("networkidle", { timeout: 10000 }).catch(() => {});
       await page.waitForTimeout(config.postLoginWaitMs).catch(() => {});
+      await removeReleasedBulkSaveReminder(page, decisionKey);
+      await showReleasedBulkBadge(page, "Released Bulk \u5df2\u4fdd\u5b58\u6210\u529f PO\uff0c\u5b8c\u6210\u540e\u8bf7\u624b\u52a8\u5173\u95ed\u6d4f\u89c8\u5668", {
+        phase: "saved-waiting-for-user-close",
+        completedCount: Number(summary?.updatedRowCount || 0),
+        failedCount: Number(summary?.failedRowCount || 0),
+        totalCount: Number(summary?.poCount || 0),
+      });
+      decision = await waitForReleasedBulkBrowserClose(page, saveDecision);
+    } else {
+      await removeReleasedBulkSaveReminder(page, decisionKey);
     }
-    await removeReleasedBulkSaveReminder(page, decisionKey);
 
     const result = {
       attempted: true,
       ok: false,
-      saved: decision?.decision === "saved-by-user",
-      skipped: decision?.decision !== "saved-by-user",
+      saved: Boolean(decision?.saved),
+      skipped: !decision?.saved,
       decision: decision?.decision || "row-update-failed",
       decidedAt: decision?.at || "",
+      browserClosedByUser: Boolean(decision?.browserClosedByUser),
       reason: "row-update-failed",
-      message: decision?.decision === "saved-by-user"
-        ? "\u90e8\u5206\u884c\u6216\u5b57\u6bb5\u4fee\u6539\u5931\u8d25\uff1b\u4f60\u5df2\u70b9\u51fb Save\uff0c\u6d4f\u89c8\u5668\u5df2\u5173\u95ed\u3002"
-        : decision?.decision === "close-after-failure"
-          ? "\u90e8\u5206\u884c\u6216\u5b57\u6bb5\u4fee\u6539\u5931\u8d25\uff1b\u4f60\u9009\u62e9\u4e0d\u4fdd\u5b58\uff0c\u6d4f\u89c8\u5668\u5df2\u5173\u95ed\u3002"
-          : "\u90e8\u5206\u884c\u6216\u5b57\u6bb5\u4fee\u6539\u5931\u8d25\uff1b\u5728\u8d85\u65f6\u524d\u672a\u6536\u5230\u5904\u7406\u51b3\u5b9a\uff0c\u6d4f\u89c8\u5668\u5df2\u5173\u95ed\u3002",
+      message: decision?.saved
+        ? "\u90e8\u5206 PO \u4fee\u6539\u5931\u8d25\u4e14\u5df2\u53d6\u6d88\u52fe\u9009\uff1b\u4f60\u5df2\u4fdd\u5b58\u6210\u529f PO\uff0c\u5e76\u624b\u52a8\u5173\u95ed\u4e86\u6d4f\u89c8\u5668\u3002"
+        : "\u90e8\u5206 PO \u4fee\u6539\u5931\u8d25\u4e14\u5df2\u53d6\u6d88\u52fe\u9009\uff1b\u672a\u68c0\u6d4b\u5230 Save\uff0c\u4f60\u5df2\u624b\u52a8\u5173\u95ed\u4e86\u6d4f\u89c8\u5668\u3002",
     };
     log?.("Released Bulk failure close decision received.", result);
     return result;
@@ -442,13 +461,12 @@ export function createShipping2ReleasedBulkAutomation({
       panel.setAttribute("data-tos-released-bulk-reminder", "true");
       panel.style.cssText = [
         "position:fixed",
-        "top:78px",
-        "left:50%",
-        "transform:translateX(-50%)",
+        "top:72px",
+        "right:18px",
         "z-index:2147483647",
-        "width:560px",
-        "max-width:calc(100vw - 32px)",
-        "max-height:55vh",
+        "width:420px",
+        "max-width:calc(100vw - 36px)",
+        "max-height:45vh",
         "overflow:auto",
         "box-sizing:border-box",
         "background:#111827",
@@ -480,23 +498,14 @@ export function createShipping2ReleasedBulkAutomation({
 
       if (mode === "failure") {
         const list = document.createElement("div");
-        list.style.cssText = "font-size:12px;color:#f9fafb;background:#1f2937;border:1px solid #374151;border-radius:6px;padding:8px;margin-bottom:10px;white-space:pre-wrap;max-height:120px;overflow:auto;";
-        const shown = Array.isArray(failures) ? failures.slice(0, 8) : [];
+        list.style.cssText = "font-size:12px;color:#f9fafb;background:#1f2937;border:1px solid #374151;border-radius:6px;padding:8px;white-space:pre-wrap;max-height:180px;overflow:auto;";
+        const shown = Array.isArray(failures) ? failures : [];
         list.textContent = shown.length
           ? shown.map((item) => `${item.poNo || "-"}: ${item.message || ""}`).join("\n")
           : String(reminderCopy?.emptyFailureList || "");
         panel.append(list);
       }
 
-      const closeButton = document.createElement("button");
-      closeButton.type = "button";
-      closeButton.id = "tos-released-bulk-close-without-save";
-      closeButton.style.cssText = "width:100%;height:36px;border:0;border-radius:6px;background:#dc2626;color:white;font-weight:700;cursor:pointer;font-size:13px;";
-      closeButton.textContent = String(reminderCopy?.closeLabel || "");
-      closeButton.addEventListener("click", () => {
-        setDecision(mode === "failure" ? "close-after-failure" : "close-without-save");
-      });
-      panel.append(closeButton);
       document.body.appendChild(panel);
       makePanelDraggable(panel, title);
 
@@ -520,7 +529,7 @@ export function createShipping2ReleasedBulkAutomation({
     }, options);
   }
 
-  async function waitForReleasedBulkDecision(page, decisionKey, timeoutMs, timeoutDecision) {
+  async function waitForReleasedBulkDecision(page, decisionKey) {
     return page.waitForFunction((key) => {
       const raw = localStorage.getItem(key);
       if (!raw) {
@@ -531,12 +540,33 @@ export function createShipping2ReleasedBulkAutomation({
       } catch {
         return { decision: raw };
       }
-    }, decisionKey, { timeout: timeoutMs })
+    }, decisionKey, { timeout: 0 })
       .then((handle) => handle.jsonValue())
       .catch(() => ({
-        decision: timeoutDecision,
+        decision: "browser-closed-by-user",
+        saved: false,
+        browserClosedByUser: true,
         at: new Date().toISOString(),
       }));
+  }
+
+  async function waitForReleasedBulkBrowserClose(page, saveDecision) {
+    if (!page || page.isClosed?.()) {
+      return {
+        ...saveDecision,
+        saved: true,
+        browserClosedByUser: true,
+        closedAt: new Date().toISOString(),
+      };
+    }
+
+    await page.waitForEvent("close", { timeout: 0 }).catch(() => {});
+    return {
+      ...saveDecision,
+      saved: true,
+      browserClosedByUser: true,
+      closedAt: new Date().toISOString(),
+    };
   }
 
   async function removeReleasedBulkSaveReminder(page, decisionKey) {
@@ -856,6 +886,8 @@ export function createShipping2ReleasedBulkAutomation({
     for (let rowIndex = 0; rowIndex < targetRows.length; rowIndex += 1) {
       const targetRow = targetRows[rowIndex];
       const poNo = normalizeCellValue(targetRow?.poNo);
+      let selectionResult = null;
+      let deselectionResult = null;
       try {
         await showReleasedBulkBadge(page, `正在处理 Released Bulk PO ${poNo}`, {
           phase: "bulk-row",
@@ -871,7 +903,7 @@ export function createShipping2ReleasedBulkAutomation({
           throw new Error(`Released Bulk row for PO No ${poNo} had no matched editable worksheet cells.`);
         }
 
-        const selectionResult = await selectReleasedBulkWorksheetRowByPo(page, poNo);
+        selectionResult = await selectReleasedBulkWorksheetRowByPo(page, poNo);
         await page.waitForTimeout(180);
         plan = await markReleasedBulkRowEditTargets(page, targetRow);
         if (Array.isArray(plan?.missingHeaders) && plan.missingHeaders.length > 0) {
@@ -954,6 +986,10 @@ export function createShipping2ReleasedBulkAutomation({
               currentValue: cell.currentValue,
               error: error instanceof Error ? error.message : String(error),
             });
+            // A failed row must stop participating in Save immediately. Do not
+            // continue editing other cells while its checkbox is still selected.
+            deselectionResult = await safelyDeselectReleasedBulkWorksheetRowByPo(page, poNo, selectionResult?.token);
+            break;
           }
         }
 
@@ -965,6 +1001,15 @@ export function createShipping2ReleasedBulkAutomation({
         ].filter((item) => !item?.ok).length;
 
         const ok = cellResults.every((item) => item.ok) && Boolean(verification?.ok) && failedCellCount === 0;
+        if (!ok && !deselectionResult?.ok) {
+          deselectionResult = await safelyDeselectReleasedBulkWorksheetRowByPo(page, poNo, selectionResult?.token);
+        }
+        const rowError = [
+          String(verification?.error || "").trim(),
+          deselectionResult && !deselectionResult.ok
+            ? `PO ${poNo} \u4fee\u6539\u5931\u8d25\uff0c\u4f46\u884c\u590d\u9009\u6846\u672a\u80fd\u53d6\u6d88\u52fe\u9009\uff1a${deselectionResult.error || "\u672a\u77e5\u539f\u56e0"}`
+            : "",
+        ].filter(Boolean).join(" ");
         rowResults.push({
           rowIndex: targetRow?.rowIndex,
           poNo,
@@ -972,11 +1017,17 @@ export function createShipping2ReleasedBulkAutomation({
           changedCellCount: cellResults.filter((item) => item.ok && item.method !== "already-matched").length,
           failedCellCount,
           selectionResult,
+          deselectionResult,
           cellResults,
           verification,
-          error: ok ? "" : String(verification?.error || "").trim(),
+          error: ok ? "" : rowError,
         });
-        await showReleasedBulkBadge(page, `Released Bulk PO ${poNo} ${ok ? "已完成" : "处理失败，已记录"}`, {
+        const rowStatusText = ok
+          ? "已完成"
+          : deselectionResult?.ok
+            ? "处理失败，已立即取消勾选"
+            : "处理失败，取消勾选失败，请勿保存";
+        await showReleasedBulkBadge(page, `Released Bulk PO ${poNo} ${rowStatusText}`, {
           phase: ok ? "bulk-row-complete" : "failed",
           poNo,
           currentCount: rowIndex + 1,
@@ -992,17 +1043,26 @@ export function createShipping2ReleasedBulkAutomation({
           failedCellCount,
         });
       } catch (error) {
+        deselectionResult = await safelyDeselectReleasedBulkWorksheetRowByPo(page, poNo, selectionResult?.token);
+        const failureMessage = error instanceof Error ? error.message : String(error);
         rowResults.push({
           rowIndex: targetRow?.rowIndex,
           poNo,
           ok: false,
           changedCellCount: 0,
           failedCellCount: 1,
+          selectionResult,
+          deselectionResult,
           cellResults: [],
           verification: null,
-          error: error instanceof Error ? error.message : String(error),
+          error: deselectionResult.ok
+            ? failureMessage
+            : `${failureMessage} PO ${poNo} \u884c\u590d\u9009\u6846\u672a\u80fd\u53d6\u6d88\u52fe\u9009\uff1a${deselectionResult.error || "\u672a\u77e5\u539f\u56e0"}`,
         });
-        await showReleasedBulkBadge(page, `Released Bulk PO ${poNo} 处理失败，已记录`, {
+        const failureStatusText = deselectionResult.ok
+          ? "处理失败，已立即取消勾选"
+          : "处理失败，取消勾选失败，请勿保存";
+        await showReleasedBulkBadge(page, `Released Bulk PO ${poNo} ${failureStatusText}`, {
           phase: "failed",
           poNo,
           currentCount: rowIndex + 1,
@@ -1146,10 +1206,151 @@ export function createShipping2ReleasedBulkAutomation({
 
     return {
       ok: true,
+      token: result.token,
       poNo: targetPoNo,
       rowIndex: result.rowIndex,
       alreadyChecked: Boolean(result.alreadyChecked),
     };
+  }
+
+  async function safelyDeselectReleasedBulkWorksheetRowByPo(page, poNo, preferredToken = "") {
+    try {
+      return await deselectReleasedBulkWorksheetRowByPo(page, poNo, preferredToken);
+    } catch (error) {
+      const result = {
+        ok: false,
+        poNo: normalizeCellValue(poNo),
+        error: error instanceof Error ? error.message : String(error),
+      };
+      log?.("Failed to clear Released Bulk worksheet row selection.", result);
+      return result;
+    }
+  }
+
+  async function deselectReleasedBulkWorksheetRowByPo(page, poNo, preferredToken = "") {
+    const targetPoNo = normalizeCellValue(poNo);
+    if (!targetPoNo) {
+      throw new Error("Released Bulk row is missing PO No while clearing its checkbox.");
+    }
+    if (!page || page.isClosed?.()) {
+      throw new Error(`Released Bulk browser closed before PO ${targetPoNo} could be unchecked.`);
+    }
+
+    const result = await page.evaluate(({ targetPoNoInPage, preferredTokenInPage }) => {
+      const cleanText = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
+      const normalizeHeader = (value) => String(value || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      const isVisible = (element) => {
+        if (!element) return false;
+        const style = window.getComputedStyle(element);
+        const rect = element.getBoundingClientRect();
+        return style.display !== "none"
+          && style.visibility !== "hidden"
+          && rect.width > 0
+          && rect.height > 0;
+      };
+      const headerLabel = (headerCell) => {
+        const fromTitle = cleanText(headerCell?.getAttribute?.("title") || "");
+        if (fromTitle) return fromTitle;
+        const headerText = headerCell?.querySelector?.(".ui_app_spreadsheet_HeaderText-layout");
+        return cleanText(headerText?.innerText || headerText?.textContent || headerCell?.innerText || headerCell?.textContent || "");
+      };
+
+      let checkbox = preferredTokenInPage
+        ? document.querySelector(`[data-tos-released-bulk-checkbox="${CSS.escape(preferredTokenInPage)}"]`)
+        : null;
+      let matchedRowIndex = -1;
+
+      if (!checkbox) {
+        const headerCells = Array.from(document.querySelectorAll(".ui_app_spreadsheet_TitleHeaderCell-layout"));
+        const headerMap = new Map();
+        headerCells.forEach((cell, index) => {
+          const normalized = normalizeHeader(headerLabel(cell));
+          if (normalized && !headerMap.has(normalized)) headerMap.set(normalized, index);
+        });
+        const poColumnIndex = headerMap.get("pono");
+        if (poColumnIndex === undefined) {
+          return { ok: false, reason: "po-header-not-found" };
+        }
+
+        const dataRows = Array.from(document.querySelectorAll(".ui_app_spreadsheet_DataRow-layout"));
+        const matchedRow = dataRows.find((row, rowIndex) => {
+          const cells = Array.from(row.querySelectorAll(".ui_app_spreadsheet_DataCell-layout"));
+          const matched = Boolean(cells[poColumnIndex] && cleanText(cells[poColumnIndex].textContent).includes(targetPoNoInPage));
+          if (matched) matchedRowIndex = rowIndex;
+          return matched;
+        });
+        if (!matchedRow) {
+          return { ok: false, reason: "row-not-found", poNo: targetPoNoInPage };
+        }
+
+        const rowRect = matchedRow.getBoundingClientRect();
+        const rowCenterY = rowRect.top + (rowRect.height / 2);
+        const candidates = Array.from(document.querySelectorAll(
+          'input[type="checkbox"].cellfont.fieldEdit, span.checkbox input[type="checkbox"].fieldEdit',
+        )).filter((item) => !item.disabled);
+        const visibleCandidates = candidates.filter((item) => isVisible(item));
+        checkbox = visibleCandidates
+          .map((item) => {
+            const rect = item.getBoundingClientRect();
+            return { item, distance: Math.abs((rect.top + (rect.height / 2)) - rowCenterY) };
+          })
+          .sort((left, right) => left.distance - right.distance)[0]?.item
+          || candidates[matchedRowIndex]
+          || null;
+      }
+
+      if (!checkbox) {
+        return { ok: false, reason: "checkbox-not-found", poNo: targetPoNoInPage };
+      }
+
+      const token = preferredTokenInPage
+        || `tos-released-bulk-checkbox-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      checkbox.setAttribute("data-tos-released-bulk-checkbox", token);
+      return {
+        ok: true,
+        token,
+        poNo: targetPoNoInPage,
+        rowIndex: matchedRowIndex,
+        alreadyUnchecked: !checkbox.checked,
+      };
+    }, {
+      targetPoNoInPage: targetPoNo,
+      preferredTokenInPage: String(preferredToken || ""),
+    });
+
+    if (!result?.ok) {
+      throw new Error(`Released Bulk row checkbox was not found while clearing failed PO ${targetPoNo}. ${JSON.stringify(result || {})}`);
+    }
+
+    if (!result.alreadyUnchecked) {
+      const checkbox = page.locator(`[data-tos-released-bulk-checkbox="${result.token}"]`).first();
+      await checkbox.uncheck({ force: true }).catch(async () => {
+        if (typeof forceClickLocator === "function") {
+          await forceClickLocator(checkbox, "Failed Released Bulk row checkbox");
+          return;
+        }
+        await checkbox.click({ force: true });
+      });
+      await page.waitForTimeout(120);
+    }
+
+    const unchecked = await page.evaluate((token) => {
+      const checkbox = document.querySelector(`[data-tos-released-bulk-checkbox="${CSS.escape(token)}"]`);
+      return Boolean(checkbox && !checkbox.checked);
+    }, result.token).catch(() => false);
+    if (!unchecked) {
+      throw new Error(`Released Bulk failed PO ${targetPoNo} checkbox stayed selected.`);
+    }
+
+    const deselectionResult = {
+      ok: true,
+      token: result.token,
+      poNo: targetPoNo,
+      rowIndex: result.rowIndex,
+      alreadyUnchecked: Boolean(result.alreadyUnchecked),
+    };
+    log?.("Cleared failed Released Bulk worksheet row selection.", deselectionResult);
+    return deselectionResult;
   }
 
   async function verifyReleasedBulkRowValues(page, targetRow) {

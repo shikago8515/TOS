@@ -20,6 +20,59 @@ export type AllStylePayload = Omit<
   'id' | 'source_system' | 'updated_by' | 'updated_at'
 >
 
+export interface AllStyleBatchItem extends AllStylePayload {
+  id?: number
+}
+
+export interface AllStyleSummaryRecord {
+  pack: string
+  season: string
+  working_number: string
+  factory_code: string
+  factory_name: string
+  merch: string
+  fc_month: string | null
+  fc_quantity: QuantityValue
+  source_count: number
+}
+
+export interface AllStyleBatchPayload {
+  upserts: AllStyleBatchItem[]
+  delete_ids: number[]
+}
+
+export interface AllStyleBatchResult {
+  saved_count: number
+  deleted_count: number
+}
+
+export interface FactoryDirectoryRecord {
+  factory_code: string
+  factory_name: string
+  is_active?: boolean
+  updated_at?: string
+}
+
+export interface FactoryDirectoryBatchResult {
+  items: FactoryDirectoryRecord[]
+  saved_count: number
+}
+
+export interface FactoryDirectoryDeleteResult {
+  factory_code: string
+  deleted: boolean
+  all_styles_count: number
+  capacity_count: number
+}
+
+export interface AllStyleFilterOptions {
+  packs: string[]
+  seasons: string[]
+  factories: FactoryDirectoryRecord[]
+  merches: string[]
+  months: string[]
+}
+
 export interface FactoryCapacityRecord {
   id: number
   factory_code: string
@@ -35,6 +88,20 @@ export type FactoryCapacityPayload = Omit<
   FactoryCapacityRecord,
   'id' | 'source_system' | 'updated_by' | 'updated_at'
 >
+
+export interface FactoryCapacityBatchItem extends FactoryCapacityPayload {
+  id?: number
+}
+
+export interface FactoryCapacityBatchPayload {
+  upserts: FactoryCapacityBatchItem[]
+  delete_ids: number[]
+}
+
+export interface FactoryCapacityFilterOptions {
+  factories: FactoryDirectoryRecord[]
+  months: string[]
+}
 
 export interface PagedResponse<T> {
   items: T[]
@@ -112,6 +179,8 @@ export interface OcFiltersResponse {
   seasons: string[]
   packs: OcPackOption[]
   months: string[]
+  pack_options?: OcPackOption[]
+  default_packs?: string[]
 }
 
 export interface OcMasterFilterOptions {
@@ -120,6 +189,10 @@ export interface OcMasterFilterOptions {
   packs: string[]
   months: string[]
   merchs: string[]
+}
+
+export interface AllStyleSummaryResponse extends PagedResponse<AllStyleSummaryRecord> {
+  group_by: string[]
 }
 
 export interface OcPackMetrics {
@@ -143,8 +216,8 @@ export interface OcDetailRow {
 
 export interface OcSummaryRow {
   month: string
-  factories: OcFactoryOption[]
   factory_count: number
+  factories: OcFactoryOption[]
   capacity_value: QuantityValue
   existing_order_quantity: QuantityValue
   planned_total_order: QuantityValue
@@ -184,8 +257,8 @@ export interface OcQuery {
   seasons: string[]
   packs: string[]
   months: string[]
-  sortBy: OcSortBy
-  sortOrder: OcSortOrder
+  sortBy?: OcSortBy
+  sortOrder?: OcSortOrder
 }
 
 export interface StatusOverridePayload {
@@ -204,4 +277,9 @@ export interface StatusOverrideBatchCell {
 
 export interface StatusOverrideBatchRequest {
   cells: StatusOverrideBatchCell[]
+}
+
+export interface StatusOverrideBatchResult {
+  updated_count: number
+  updated_by?: string
 }

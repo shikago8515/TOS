@@ -211,6 +211,27 @@ def update_ticket_owner_schedule(schedule_id: str, payload: dict[str, Any]) -> d
     return get_ticket_owner_schedule(schedule_id)
 
 
+def update_ticket_owner_schedule_options(
+    schedule_id: str,
+    options: dict[str, Any],
+) -> dict[str, Any] | None:
+    ensure_ticket_owner_schedule_schema()
+    with mysql_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                UPDATE tos_ticket_owner_schedules
+                SET options_json = %s,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE schedule_id = %s
+                  AND deleted_at IS NULL
+                """,
+                (json.dumps(options or {}, ensure_ascii=False), schedule_id),
+            )
+        connection.commit()
+    return get_ticket_owner_schedule(schedule_id)
+
+
 def delete_ticket_owner_schedule(schedule_id: str) -> bool:
     ensure_ticket_owner_schedule_schema()
     with mysql_connection() as connection:

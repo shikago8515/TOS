@@ -32,8 +32,10 @@ def ensure_schema() -> None:
             with connection.cursor() as cursor:
                 for ddl in SCHEMA_DDL:
                     cursor.execute(ddl)
+                _apply_schema_migrations(cursor)
                 ensure_oc_schema(cursor)
                 _seed_default_tos_modules(cursor)
+                _seed_default_oc_factories(cursor)
             connection.commit()
         _schema_ready = True
 
@@ -439,6 +441,53 @@ def get_tos_module(module_id: str) -> dict[str, Any] | None:
             )
             row = cursor.fetchone()
     return row
+
+
+DEFAULT_OC_FACTORIES = (
+    ("1L8006", "DDSLT"),
+    ("1L8012", "VENT"),
+    ("3LP001", "XO"),
+)
+
+
+def _seed_default_oc_factories(cursor: Any) -> None:
+    for factory_code, factory_name in DEFAULT_OC_FACTORIES:
+        cursor.execute(
+            """
+            INSERT INTO tos_oc_factory_directory
+              (factory_code, factory_name, created_by, updated_by)
+            VALUES (%s, %s, 'system', 'system')
+            ON DUPLICATE KEY UPDATE factory_code = VALUES(factory_code)
+            """,
+            (factory_code, factory_name),
+        )
+
+
+SCHEMA_MIGRATIONS = (
+    (
+        "20260810_oc_all_styles_optional_forecast",
+        (
+            "ALTER TABLE tos_oc_all_styles MODIFY fc_month CHAR(7) NULL",
+            "ALTER TABLE tos_oc_all_styles MODIFY fc_quantity DECIMAL(18, 2) NULL",
+        ),
+    ),
+)
+
+
+def _apply_schema_migrations(cursor: Any) -> None:
+    for migration_key, statements in SCHEMA_MIGRATIONS:
+        cursor.execute(
+            "SELECT migration_key FROM tos_schema_migrations WHERE migration_key = %s",
+            (migration_key,),
+        )
+        if cursor.fetchone():
+            continue
+        for statement in statements:
+            cursor.execute(statement)
+        cursor.execute(
+            "INSERT INTO tos_schema_migrations (migration_key) VALUES (%s)",
+            (migration_key,),
+        )
 
 
 def _person_sort_order(person_id: str) -> int:
@@ -1663,6 +1712,45 @@ def list_automation_run_files(run_id: str) -> list[dict[str, Any]]:
     return rows or []
 
 
+def list_automation_run_files_for_runs(run_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
+    """Load files for multiple automation runs with one database round trip."""
+    normalized_run_ids = list(dict.fromkeys(
+        normalized
+        for value in run_ids
+        if (normalized := str(value or "").strip())
+    ))
+    if not normalized_run_ids:
+        return {}
+
+    placeholders = ", ".join(["%s"] * len(normalized_run_ids))
+
+    def _read() -> list[dict[str, Any]]:
+        with mysql_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"""
+                    SELECT file_id AS id, activity_id AS run_id, file_role,
+                           bucket, object_key, file_name AS original_filename,
+                           content_type, file_size, sha256, created_at,
+                           UNIX_TIMESTAMP(created_at) AS created_at_epoch
+                    FROM tos_activity_files
+                    WHERE activity_id IN ({placeholders})
+                    ORDER BY activity_id ASC, created_at ASC, file_id ASC
+                    """,
+                    tuple(normalized_run_ids),
+                )
+                return cursor.fetchall()
+
+    grouped: dict[str, list[dict[str, Any]]] = {
+        run_id: [] for run_id in normalized_run_ids
+    }
+    for row in _run_mysql_read(_read) or []:
+        run_id = str(row.get("run_id") or "").strip()
+        if run_id in grouped:
+            grouped[run_id].append(row)
+    return grouped
+
+
 def get_automation_run_file(file_id: int) -> dict[str, Any] | None:
     ensure_schema()
 
@@ -2115,6 +2203,23 @@ SCHEMA_DDL = [
       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       UNIQUE KEY uq_release_announcements_notice_id (notice_id),
       KEY idx_release_announcements_latest (release_date, id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS tos_schema_migrations (
+      migration_key VARCHAR(128) NOT NULL PRIMARY KEY,
+      applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS tos_oc_factory_directory (
+      factory_code VARCHAR(64) NOT NULL PRIMARY KEY,
+      factory_name VARCHAR(255) NOT NULL,
+      created_by VARCHAR(96) NOT NULL DEFAULT 'tos-user',
+      updated_by VARCHAR(96) NOT NULL DEFAULT 'tos-user',
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      KEY idx_tos_oc_factory_directory_name (factory_name)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     """,
     """

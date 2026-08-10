@@ -67,15 +67,7 @@ npm run preview
 
 当前模块目录不保留隐藏 placeholder 模块；`src/pages/RoutePlaceholder.vue` 只作为路由接线异常时的开发期兜底。旧 `/#/it-invoice-pdf-reorder` 已作为历史链接重定向到 Jason canonical 路由 `/#/jason/pdf-reorder`。旧 `/#/browser-plugins` 和 `/#/jessica-infornexus` 已重定向到 `/#/eric-infornexus`，不再作为当前源码页面扩展。
 
-OC 工厂主数据页面位于 `src/pages/database-factories/`，All Styles 和 Factory OC 页面位于 `src/pages/database-all-styles/`、`src/pages/database-factory-oc/`，计算页面位于 `src/pages/sophia-oc-available/`；各页面通过 `src/features/oc/` 共享类型、API client、批量草稿工具、revision 判定、数量格式化和工作台样式。
-
-- `/database/factories` 维护 Factory Code、当前 Factory 名称和 active 状态。All Styles 与 Factory OC 使用 active 工厂下拉，选择代码后自动带入名称；新增工厂、改名或停用均保留历史业务表中的名称快照。
-- `/database/all-styles` 支持新增、复制、选中删除、Excel 矩阵粘贴、批量填充和数量增减，并通过单个事务保存 create/update/delete。`FC Month` 与 `FC Quantity (pcs)` 必须同时填写或同时为空；已有值筛选支持 Season、Pack、Factory、Month、Merch 多选，下拉搜索和自由搜索均支持大小写不敏感的部分匹配。历史记录可保留原停用工厂，但新增行或改成停用工厂仍禁止保存。
-- `/database/factory-oc` 提供相同的批量草稿、复制粘贴、填充和增减能力，并可按多个工厂和起止月份生成缺失草稿。生成前会扫描完整数据集并列出已存在的 `Factory Code + Month` 冲突，不覆盖已有记录；保存前 `OC (pcs)` 必须填写且非负。All Styles 与 Factory OC 从完整导出/模板行粘贴时会忽略只读 Factory 名称列，同时继续兼容仅含可编辑列的紧凑粘贴。默认列表和导出按 Factory Code、Month 升序。
-- All Styles 与 Factory OC 的批量草稿与服务端数据分离。保存使用 `updated_at` 乐观锁；409 时保留草稿并标记冲突。页面检测到 revision 变化时，干净页面自动加载，存在未保存草稿时只显示重载提示，不覆盖本地缓冲区。
-- `/sophia/oc-available` 先按 Year/Season 取得数据库中的实际 Pack，`SS26`、`FW26`、`SS27` 等 Season 不会作为 Pack 动态列。页面显示完整表头、`Unit: K` 和实际 `code - name` Factories；Y/N 可按当前筛选范围、选中行或单格设置，`null` 操作恢复计算默认值。
-- OC Available 默认按 Factory Code ASC、Month ASC；表头自定义排序和导出共享同一查询。页面仅在激活且浏览器可见时每 10 秒检查 revision，版本变化后原子刷新筛选和矩阵；版本检查或刷新失败时保持只读并重试，避免旧矩阵覆盖新数据。
-- All Styles FC Quantity、Factory OC 和 Release Order Quantity 的输入、数据库值及计算单位均为 pcs；OC Available 页面和导出转换为千件，标识为 `Unit: K`，最多显示三位小数。
+OC 主数据页面位于 `src/pages/database-all-styles/` 和 `src/pages/database-factory-oc/`，计算页面位于 `src/pages/sophia-oc-available/`；三者通过 `src/features/oc/` 共享类型、API client、数量格式化和工作台样式。All Styles 使用 Excel 式可编辑工作台，支持批量保存、撤销/重做、复制粘贴、多选筛选及 Factory Code 自动回填 Factory；FC Month 与 FC Qty (pcs) 均可留空。Factory OC 和 Release Order Quantity 的输入及数据库值均以件为单位；OC Available 页面转换为千件（`K pcs`）并最多显示三位小数。
 
 Eric Infornexus 的 canonical 侧边栏入口是 `/#/eric-infornexus`，复用 `src/pages/infornexus-auto-add/`；Jane released Bulk 的 canonical 侧边栏入口是 `/#/jane-infornexus`，复用 `src/pages/shipping-automation-2/`。`/#/web-automation/scenarios/infornexus-auto-add` 和 `/#/web-automation/scenarios/shipping-automation-2` 只按现有通用场景兼容路径维护，不作为新功能扩展入口。
 

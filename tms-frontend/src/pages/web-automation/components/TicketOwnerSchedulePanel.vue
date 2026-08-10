@@ -53,7 +53,10 @@
             </div>
           </header>
 
-          <div class="scheduler-dialog__body">
+          <div
+            class="scheduler-dialog__body"
+            :class="{ 'scheduler-dialog__body--schedule': activeView === 'schedule' }"
+          >
             <section class="scheduler-page">
               <nav class="scheduler-tabs" role="tablist" aria-label="定时采集视图">
                 <button
@@ -146,6 +149,13 @@
                       />
                     </ElSelect>
                   </label>
+
+                  <TicketOwnerScheduleAuxiliaryFiles
+                    :saved-files="editingScheduleAuxiliaryFiles"
+                    v-model:release-files="pendingReleaseFiles"
+                    v-model:factory-price-files="pendingFactoryPriceFiles"
+                    @clear-saved="clearSavedAuxiliaryFiles"
+                  />
 
                   <div class="inline-fields">
                     <label class="field">
@@ -241,6 +251,7 @@
                   <div><dt>执行安排</dt><dd>{{ schedulePreviewFrequency }}</dd></div>
                   <div><dt>使用账号</dt><dd>{{ schedulePreviewAccount }}</dd></div>
                   <div><dt>报告邮箱</dt><dd>{{ form.notificationEmail || '尚未填写' }}</dd></div>
+                  <div><dt>辅助表</dt><dd>{{ schedulePreviewAuxiliaryFiles }}</dd></div>
                   <div>
                     <dt>启用状态</dt>
                     <dd class="preview-state" :class="{ 'preview-state--paused': !form.enabled }">
@@ -290,6 +301,10 @@
                       <div class="plan-item__email">
                         <dt>报告邮箱</dt>
                         <dd>{{ schedule.notificationEmail }}</dd>
+                      </div>
+                      <div class="plan-item__email">
+                        <dt>辅助表</dt>
+                        <dd>{{ scheduleAuxiliarySummary(schedule) }}</dd>
                       </div>
                     </dl>
                     <footer>
@@ -478,13 +493,21 @@ import {
 } from 'element-plus'
 import AppIcon from '../../../shared/ui/AppIcon.vue'
 import TicketOwnerNotificationEmailField from './ticket-owner-scheduler/TicketOwnerNotificationEmailField.vue'
+import TicketOwnerScheduleAuxiliaryFiles from './ticket-owner-scheduler/TicketOwnerScheduleAuxiliaryFiles.vue'
+import {
+  emptyScheduleAuxiliaryFiles,
+  normalizeScheduleAuxiliaryFiles,
+  type ScheduleAuxiliaryFiles,
+} from './ticket-owner-scheduler/auxiliaryFiles'
 import {
   DEFAULT_TICKET_OWNER_NOTIFICATION_EMAIL,
   isValidTicketOwnerNotificationEmail,
   normalizeTicketOwnerNotificationEmail,
 } from './ticket-owner-scheduler/emailConfig'
+import { normalizeTicketOwnerRunTime } from './ticket-owner-scheduler/timeConfig'
 import {
   readErrorMessage,
+  postFormData,
   requestBackendBlob,
   requestBackendJson,
 } from '../../../shared/api/backendClient'
@@ -523,6 +546,7 @@ type Schedule = {
   detailConcurrency: number
   requestFirst: boolean
   notificationEmail: string
+  auxiliaryFiles: ScheduleAuxiliaryFiles
   nextRunAt: string
   nextRunAtBeijing: string
 }
@@ -582,10 +606,13 @@ const accounts = ref<Account[]>([])
 const schedules = ref<Schedule[]>([])
 const jobs = ref<ScheduleJob[]>([])
 const form = reactive<ScheduleForm>(defaultForm())
+const pendingReleaseFiles = ref<File[]>([])
+const pendingFactoryPriceFiles = ref<File[]>([])
 let dialogTrigger: HTMLElement | null = null
 let previousBodyOverflow = ''
 let bodyScrollLocked = false
 let triggeredJobPollTimer: number | null = null
+let refreshPromise: Promise<boolean> | null = null
 const weekdayOptions = [
   { value: 1, label: '周一' },
   { value: 2, label: '周二' },
@@ -679,6 +706,15 @@ const schedulePreviewFrequency = computed(() => {
     .join('、')
   return `每周${weekdays || '未选择日期'} ${form.runTime || '09:00'}`
 })
+const editingScheduleAuxiliaryFiles = computed(() => {
+  const schedule = schedules.value.find((item) => item.scheduleId === editingScheduleId.value)
+  return schedule?.auxiliaryFiles || emptyScheduleAuxiliaryFiles()
+})
+const schedulePreviewAuxiliaryFiles = computed(() => auxiliaryFilesSummary(
+  editingScheduleAuxiliaryFiles.value,
+  pendingReleaseFiles.value,
+  pendingFactoryPriceFiles.value,
+))
 
 watch(() => props.selectedAccountKey, (accountKey) => {
   const normalized = String(accountKey || '').trim()
@@ -800,31 +836,54 @@ function hasOpenElementPlusPopup(): boolean {
   ))
 }
 
-async function refreshAll(): Promise<boolean> {
+function refreshAll(): Promise<boolean> {
+  if (refreshPromise) return refreshPromise
+  refreshPromise = performRefreshAll().finally(() => {
+    refreshPromise = null
+  })
+  return refreshPromise
+}
+
+async function performRefreshAll(): Promise<boolean> {
   loading.value = true
   notice.value = ''
-  try {
-    const [schedulePayload, jobPayload] = await Promise.all([
-      requestBackendJson<{ schedules: Schedule[] }>({
-        path: `${API_ROOT}/schedules`,
-        backendTarget: 'remote',
-      }),
-      requestBackendJson<{ jobs: ScheduleJob[] }>({
-        path: `${API_ROOT}/jobs?limit=50`,
-        backendTarget: 'remote',
-      }),
-    ])
-    schedules.value = schedulePayload.schedules || []
-    jobs.value = (jobPayload.jobs || []).sort((left, right) => (
-      new Date(right.scheduledFor || 0).getTime() - new Date(left.scheduledFor || 0).getTime()
-    ))
+  const scheduleRequest = requestBackendJson<{ schedules: Schedule[] }>({
+    path: `${API_ROOT}/schedules`,
+    backendTarget: 'remote',
+  }).then((schedulePayload) => {
+    schedules.value = (schedulePayload.schedules || []).map((schedule) => ({
+      ...schedule,
+      runTime: normalizeTicketOwnerRunTime(schedule.runTime),
+      auxiliaryFiles: normalizeScheduleAuxiliaryFiles(schedule.auxiliaryFiles),
+    }))
     if (!form.accountKey && props.selectedAccountKey) {
       form.accountKey = String(props.selectedAccountKey).trim()
     }
-    return true
-  } catch {
-    setNotice('定时统计服务暂时未连接，请稍后点击“更新状态”。', 'warning')
-    return false
+  })
+  const jobRequest = requestBackendJson<{ jobs: ScheduleJob[] }>({
+    path: `${API_ROOT}/jobs?limit=50`,
+    backendTarget: 'remote',
+  }).then((jobPayload) => {
+    jobs.value = (jobPayload.jobs || []).sort((left, right) => (
+      new Date(right.scheduledFor || 0).getTime() - new Date(left.scheduledFor || 0).getTime()
+    ))
+  })
+
+  try {
+    const [scheduleResult, jobResult] = await Promise.allSettled([
+      scheduleRequest,
+      jobRequest,
+    ])
+    const schedulesLoaded = scheduleResult.status === 'fulfilled'
+    const jobsLoaded = jobResult.status === 'fulfilled'
+    if (!schedulesLoaded && !jobsLoaded) {
+      setNotice('定时统计服务暂时未连接，请稍后点击“更新状态”。', 'warning')
+    } else if (!schedulesLoaded) {
+      setNotice('历史结果已加载，但定时任务读取失败，请稍后更新状态。', 'warning')
+    } else if (!jobsLoaded) {
+      setNotice('定时任务已加载，但历史结果读取失败，请稍后更新状态。', 'warning')
+    }
+    return schedulesLoaded
   } finally {
     loading.value = false
   }
@@ -835,18 +894,19 @@ async function saveSchedule(): Promise<void> {
   saving.value = true
   notice.value = ''
   try {
-    const path = editingScheduleId.value
+    const wasEditing = Boolean(editingScheduleId.value)
+    const path = wasEditing
       ? `${API_ROOT}/schedules/${encodeURIComponent(editingScheduleId.value)}`
       : `${API_ROOT}/schedules`
-    await requestBackendJson({
-      method: editingScheduleId.value ? 'PUT' : 'POST',
+    const response = await requestBackendJson<{ schedule: Schedule }>({
+      method: wasEditing ? 'PUT' : 'POST',
       path,
       backendTarget: 'remote',
       body: {
         scheduleName: form.scheduleName,
         accountKey: form.accountKey,
         cadence: form.cadence,
-        runTime: form.runTime,
+        runTime: normalizeTicketOwnerRunTime(form.runTime),
         intervalMinutes: form.intervalMinutes,
         weekdays: form.weekdays,
         timezone: 'Asia/Shanghai',
@@ -858,11 +918,23 @@ async function saveSchedule(): Promise<void> {
         options: {},
       },
     })
-    const successMessage = editingScheduleId.value ? '计划已更新。' : '计划已创建。'
+    const scheduleId = String(response.schedule?.scheduleId || editingScheduleId.value).trim()
+    if (!scheduleId) throw new Error('计划已保存，但没有返回任务编号，无法保存辅助表。')
+    editingScheduleId.value = scheduleId
+    const uploadedFileCount = await uploadPendingAuxiliaryFiles(scheduleId)
+    const successMessage = wasEditing ? '计划已更新。' : '计划已创建。'
     resetForm()
-    if (await refreshAll()) setNotice(successMessage, 'success')
+    if (await refreshAll()) {
+      setNotice(
+        uploadedFileCount > 0
+          ? `${successMessage.replace('。', '')}，已保存 ${uploadedFileCount} 个辅助表文件。`
+          : successMessage,
+        'success',
+      )
+    }
   } catch (error) {
-    setNotice(readErrorMessage(error, '保存计划失败。'), 'warning')
+    await refreshAll()
+    setNotice(readErrorMessage(error, '保存计划或辅助表失败。已保存的内容不会丢失，可直接重试。'), 'warning')
   } finally {
     saving.value = false
   }
@@ -933,11 +1005,13 @@ function stopTriggeredJobPolling(): void {
 
 function editSchedule(schedule: Schedule): void {
   editingScheduleId.value = schedule.scheduleId
+  pendingReleaseFiles.value = []
+  pendingFactoryPriceFiles.value = []
   Object.assign(form, {
     scheduleName: schedule.scheduleName,
     accountKey: schedule.accountKey,
     cadence: schedule.cadence,
-    runTime: schedule.runTime || '09:00',
+    runTime: normalizeTicketOwnerRunTime(schedule.runTime),
     intervalMinutes: schedule.intervalMinutes || 60,
     weekdays: [...(schedule.weekdays || [1, 2, 3, 4, 5])],
     enabled: schedule.enabled,
@@ -982,8 +1056,77 @@ async function deleteSchedule(schedule: Schedule): Promise<void> {
 
 function resetForm(): void {
   editingScheduleId.value = ''
+  pendingReleaseFiles.value = []
+  pendingFactoryPriceFiles.value = []
   const accountKey = form.accountKey || accounts.value[0]?.accountKey || ''
   Object.assign(form, defaultForm(), { accountKey })
+}
+
+async function uploadPendingAuxiliaryFiles(scheduleId: string): Promise<number> {
+  let uploadedFileCount = 0
+  if (pendingReleaseFiles.value.length) {
+    await uploadScheduleAuxiliaryFileSet(scheduleId, 'release', pendingReleaseFiles.value)
+    uploadedFileCount += pendingReleaseFiles.value.length
+    pendingReleaseFiles.value = []
+  }
+  if (pendingFactoryPriceFiles.value.length) {
+    await uploadScheduleAuxiliaryFileSet(scheduleId, 'factory-price', pendingFactoryPriceFiles.value)
+    uploadedFileCount += pendingFactoryPriceFiles.value.length
+    pendingFactoryPriceFiles.value = []
+  }
+  return uploadedFileCount
+}
+
+async function uploadScheduleAuxiliaryFileSet(
+  scheduleId: string,
+  fileType: 'release' | 'factory-price',
+  files: File[],
+): Promise<void> {
+  const formData = new FormData()
+  files.forEach((file) => formData.append('files', file, file.name))
+  await postFormData({
+    path: `${API_ROOT}/schedules/${encodeURIComponent(scheduleId)}/auxiliary-files/${fileType}`,
+    formData,
+    backendTarget: 'remote',
+  })
+}
+
+async function clearSavedAuxiliaryFiles(fileType: 'release' | 'factoryPrice'): Promise<void> {
+  const scheduleId = editingScheduleId.value
+  if (!scheduleId) return
+  const label = fileType === 'release' ? 'Release / Unrelease 表' : 'Factory Price 表'
+  try {
+    await ElMessageBox.confirm(
+      `确认移除该定时任务已保存的 ${label} 吗？后续采集仍会继续，但对应补全字段将保持为空。`,
+      '移除辅助表',
+      {
+        confirmButtonText: '移除',
+        cancelButtonText: '取消',
+        type: 'warning',
+      },
+    )
+  } catch {
+    return
+  }
+  try {
+    const endpointType = fileType === 'release' ? 'release' : 'factory-price'
+    const response = await requestBackendJson<{ schedule: Schedule }>({
+      method: 'DELETE',
+      path: `${API_ROOT}/schedules/${encodeURIComponent(scheduleId)}/auxiliary-files/${endpointType}`,
+      backendTarget: 'remote',
+    })
+    const updatedSchedule = {
+      ...response.schedule,
+      runTime: normalizeTicketOwnerRunTime(response.schedule.runTime),
+      auxiliaryFiles: normalizeScheduleAuxiliaryFiles(response.schedule.auxiliaryFiles),
+    }
+    schedules.value = schedules.value.map((schedule) => (
+      schedule.scheduleId === scheduleId ? updatedSchedule : schedule
+    ))
+    setNotice(`${label} 已移除，其他定时设置未改变。`, 'success')
+  } catch (error) {
+    setNotice(readErrorMessage(error, `移除 ${label} 失败。`), 'warning')
+  }
 }
 
 async function downloadFile(file: ResultFile): Promise<void> {
@@ -1027,6 +1170,24 @@ function scheduleDescription(schedule: Schedule): string {
     .map((item) => item.label)
     .join('、')
   return `${labels || '未选择日期'} ${schedule.runTime}`
+}
+
+function scheduleAuxiliarySummary(schedule: Schedule): string {
+  return auxiliaryFilesSummary(normalizeScheduleAuxiliaryFiles(schedule.auxiliaryFiles))
+}
+
+function auxiliaryFilesSummary(
+  savedFiles: ScheduleAuxiliaryFiles,
+  pendingRelease: File[] = [],
+  pendingFactoryPrice: File[] = [],
+): string {
+  const releaseCount = pendingRelease.length || savedFiles.release.length
+  const factoryPriceCount = pendingFactoryPrice.length || savedFiles.factoryPrice.length
+  if (!releaseCount && !factoryPriceCount) return '未配置（不影响采集）'
+  const parts: string[] = []
+  if (releaseCount) parts.push(`Release ${releaseCount} 个`)
+  if (factoryPriceCount) parts.push(`Factory Price ${factoryPriceCount} 个`)
+  return `${parts.join('，')}（每次自动复用）`
 }
 
 function accountName(accountKey: string): string {
@@ -1196,6 +1357,7 @@ function defaultForm(): ScheduleForm {
   --scheduler-blue: #0ea5e9;
   display: flex;
   width: min(1400px, calc(100vw - 48px));
+  height: calc(100vh - 40px);
   max-height: calc(100vh - 40px);
   flex-direction: column;
   overflow: hidden;
@@ -1214,7 +1376,7 @@ function defaultForm(): ScheduleForm {
 .scheduler-dialog__body {
   flex: 1 1 auto;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
   overscroll-behavior: contain;
   background:
     radial-gradient(circle at 100% 0, rgba(14, 165, 233, 0.055), transparent 28%),
@@ -1232,15 +1394,21 @@ function defaultForm(): ScheduleForm {
   --scheduler-soft: var(--surface-muted, #f8fafc);
   --scheduler-blue: var(--a, #0ea5e9);
   display: grid;
+  height: 100%;
   gap: 14px;
+  grid-template-rows: auto minmax(0, 1fr);
   min-width: 0;
+  min-height: 0;
   color: var(--scheduler-text);
 }
 
 .scheduler-view {
-  display: grid;
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
   gap: 14px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .setup-steps {
@@ -1296,22 +1464,61 @@ function defaultForm(): ScheduleForm {
 
 .schedule-builder {
   display: grid;
+  min-height: 0;
+  flex: 1 1 auto;
   gap: 14px;
+  grid-template-rows: minmax(0, 1fr) auto;
+  overflow: hidden;
 }
 
 .schedule-builder__grid {
   display: grid;
+  min-height: 0;
   grid-template-columns: minmax(430px, 1.28fr) minmax(300px, 0.72fr);
   gap: 14px;
   align-items: stretch;
+  overflow: hidden;
 }
 
 .schedule-builder__left,
 .schedule-builder__right {
   display: grid;
   min-width: 0;
+  min-height: 0;
   gap: 14px;
   align-content: start;
+}
+
+.schedule-builder__left {
+  grid-template-rows: minmax(0, 1fr);
+  align-content: stretch;
+  overflow: hidden;
+}
+
+.schedule-builder__left .builder-card {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  align-self: stretch;
+}
+
+.schedule-builder__left .builder-card__body {
+  min-height: 0;
+  overflow: auto;
+  scrollbar-color: #cbd5e1 transparent;
+  scrollbar-width: thin;
+}
+
+.scheduler-dialog__body--schedule {
+  padding-bottom: 0;
+}
+
+.schedule-builder__right {
+  grid-template-rows: auto minmax(0, 1fr);
+  align-content: stretch;
+  min-height: 0;
+  overflow: hidden;
+  contain: size;
 }
 
 .builder-card__header {
@@ -1667,11 +1874,23 @@ function defaultForm(): ScheduleForm {
 }
 
 .schedule-builder__right .plan-panel {
-  min-height: 230px;
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  align-self: stretch;
+  overflow: hidden;
 }
 
 .schedule-builder__right .plan-list {
-  max-height: 280px;
+  width: 100%;
+  min-height: 0;
+  max-height: none;
+  flex: 1 1 auto;
+  box-sizing: border-box;
+}
+
+.schedule-builder__right .plan-panel > .empty-state--plan {
+  flex: 1 1 auto;
 }
 
 .empty-state--plan {
@@ -1699,17 +1918,18 @@ function defaultForm(): ScheduleForm {
 }
 
 .scheduler-footer {
-  position: sticky;
+  position: relative;
   z-index: 3;
-  bottom: -18px;
+  bottom: auto;
   display: flex;
+  box-sizing: border-box;
   justify-content: flex-end;
   gap: 16px;
   align-items: center;
-  margin: 0 -18px -18px;
+  margin: 0 -18px;
   border-top: 1px solid #e3e9ef;
   background: rgba(255, 255, 255, 0.96);
-  padding: 12px 18px;
+  padding: 12px 18px 16px;
   box-shadow: 0 -8px 24px rgba(15, 23, 42, 0.04);
   backdrop-filter: blur(10px);
 }
@@ -1737,15 +1957,20 @@ function defaultForm(): ScheduleForm {
 
 .history-layout {
   display: grid;
+  min-height: 0;
+  flex: 1 1 auto;
   grid-template-columns: minmax(430px, 1.28fr) minmax(300px, 0.72fr);
   gap: 14px;
   align-items: stretch;
+  overflow: hidden;
 }
 
 .history-side {
   display: grid;
+  min-height: 0;
   gap: 14px;
   align-content: start;
+  overflow: auto;
 }
 
 .history-summary__body {
@@ -1779,7 +2004,8 @@ function defaultForm(): ScheduleForm {
 
 .history-list {
   display: grid;
-  max-height: 560px;
+  min-height: 0;
+  max-height: none;
   gap: 10px;
   overflow: auto;
   padding: 14px 16px;
@@ -2531,6 +2757,9 @@ function defaultForm(): ScheduleForm {
 }
 
 .plan-item {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   border: 1px solid #e6ebf2;
   border-radius: 10px;
   background: #fff;
@@ -2696,7 +2925,7 @@ function defaultForm(): ScheduleForm {
 .result-panel {
   display: flex;
   height: 100%;
-  min-height: 190px;
+  min-height: 0;
   flex-direction: column;
 }
 
@@ -2852,13 +3081,63 @@ function defaultForm(): ScheduleForm {
 }
 
 @media (max-width: 820px) {
+  .scheduler-dialog__body {
+    overflow: auto;
+  }
+
+  .scheduler-page,
+  .scheduler-view,
+  .schedule-builder {
+    height: auto;
+    min-height: auto;
+    overflow: visible;
+  }
+
+  .scheduler-page {
+    grid-template-rows: auto;
+  }
+
+  .scheduler-view {
+    display: grid;
+  }
+
+  .schedule-builder {
+    grid-template-rows: auto;
+  }
+
   .schedule-builder__grid,
   .history-layout {
     grid-template-columns: 1fr;
+    min-height: auto;
+    overflow: visible;
+  }
+
+  .schedule-builder__left {
+    grid-template-rows: auto;
+    align-content: start;
+    min-height: auto;
+    overflow: visible;
+  }
+
+  .schedule-builder__left .builder-card {
+    height: auto;
+  }
+
+  .schedule-builder__left .builder-card__body,
+  .history-side {
+    overflow: visible;
   }
 
   .schedule-builder__right {
     grid-template-columns: 1fr;
+    grid-template-rows: auto;
+    overflow: visible;
+    contain: none;
+  }
+
+  .schedule-builder__right .plan-panel {
+    min-height: 390px;
+    overflow: visible;
   }
 
   .setup-steps {
@@ -2885,11 +3164,20 @@ function defaultForm(): ScheduleForm {
 
   .scheduler-dialog {
     width: calc(100vw - 20px);
+    height: calc(100vh - 20px);
     max-height: calc(100vh - 20px);
   }
 
   .scheduler-dialog__body {
     padding: 12px;
+  }
+
+  .scheduler-dialog__body--schedule {
+    padding-bottom: 0;
+  }
+
+  .scheduler-footer {
+    margin-inline: -12px;
   }
 
   .metric-grid {

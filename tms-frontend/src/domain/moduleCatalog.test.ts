@@ -442,17 +442,11 @@ describe('moduleCatalog', () => {
     expect(stages).not.toContain('placeholder')
   })
 
-  it('exposes the web automation hub as a visible validation module', () => {
-    const webAutomationModule = tosModules.find((module) => module.id === 'web-automation')
+  it('does not expose removed standalone automation hub modules', () => {
+    const webAutomationModule = tosModules.find((module) => String(module.id) === 'web-automation')
     const moduleIds = tosModules.map((module) => String(module.id))
 
-    expect(webAutomationModule).toMatchObject({
-      path: '/web-automation',
-      routeName: 'web-automation',
-      group: 'general-tools',
-      category: 'browser-automation',
-      stage: 'validation',
-    })
+    expect(webAutomationModule).toBeUndefined()
     expect(moduleIds).not.toContain('browser-plugins')
     expect(moduleIds).not.toContain('infornexus')
   })
@@ -490,9 +484,7 @@ describe('moduleCatalog', () => {
       order: 75,
     })
     expect(generalToolIds).toContain('excel-template-mapper-test')
-    expect(generalToolIds.indexOf('excel-template-mapper-test')).toBeGreaterThan(
-      generalToolIds.indexOf('web-automation'),
-    )
+    expect(generalToolIds).not.toContain('web-automation')
     expect(generalToolIds.indexOf('excel-template-mapper-test')).toBeLessThan(
       generalToolIds.indexOf('adidas-materials'),
     )

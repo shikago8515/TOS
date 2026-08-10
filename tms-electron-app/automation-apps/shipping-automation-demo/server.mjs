@@ -25,8 +25,13 @@ import {
 import { createShipping2ReleasedBulkAutomation } from "./shipping2-released-bulk.mjs";
 import { createShipping2UnreleasedBulkAutomation } from "./shipping2-unreleased-bulk.mjs";
 import {
+  createInforNexusRequestContractRecorder,
+  isInforNexusRequestContractCaptureEnabled,
+} from "./modules/shared/infornexus-request-contract-recorder.mjs";
+import {
   createTcInvAutomation,
   isTcInvAutomationRoute,
+  isTcInvRequestAutomationRoute,
 } from "./modules/tc-inv-automation/index.mjs";
 import {
   createXoTcInvAutomation,
@@ -56,6 +61,11 @@ import {
   verifyLocatorValueStable,
 } from "./modules/shared/idempotent-actions.mjs";
 import {
+  formatInforNexusFeedbackType,
+  readInforNexusDocumentFeedback,
+} from "./modules/shared/infornexus-document-feedback.mjs";
+import { createShippingConsolidatedResultWorkbookBuffer } from "./modules/shared/shipping-consolidated-result-workbook.mjs";
+import {
   extractTransientInforNexusGatewayStatus,
   getInforNexusRetryDelayMs,
   isRetryableInforNexusError,
@@ -64,6 +74,7 @@ import {
   runWithInforNexusTransientRetry,
 } from "./modules/shared/infornexus-transient-recovery.mjs";
 import { createShippingCheckpointState } from "./modules/shared/shipping-checkpoint.mjs";
+import { runShippingRequestAutomation } from "./modules/shipping-request-automation/workflow.mjs";
 import { createBrowserSession } from "./shared/browser-session-factory.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -102,6 +113,11 @@ const CREATE_SHIPMENT_ORIGIN_DECLARATION_FILL_ATTEMPTS = 3;
 const CREATE_SHIPMENT_PREVIEW_PDF_DOWNLOAD_ATTEMPTS = 3;
 const CREATE_SHIPMENT_PREVIEW_PDF_FETCH_ATTEMPTS = 4;
 const CREATE_SHIPMENT_PREVIEW_PAGE_RECOVERY_ATTEMPTS = 4;
+const CREATE_SHIPMENT_APPROVE_RESULT_WAIT_MS = 7000;
+const CREATE_SHIPMENT_APPROVE_BUTTON_SELECTOR = 'input[type="button"][value="Approve"], input[type="submit"][value="Approve"], input.styledActionButton[value="Approve"]';
+const CREATE_SHIPMENT_REOPEN_BUTTON_SELECTOR = 'input[type="button"][value="Reopen"], input[type="submit"][value="Reopen"], input.styledActionButton[value="Reopen"]';
+const CREATE_SHIPMENT_SIGNATURE_CONFIRM_WAIT_MS = 7000;
+const CREATE_SHIPMENT_SIGNATURE_OK_BUTTON_SELECTOR = 'input[type="button"][value="Ok" i], input[type="submit"][value="Ok" i], button[value="Ok" i]';
 const CREATE_SHIPMENT_NO_COMMIT_ERROR_PATTERN = /an error occurred processing your last task[\s\S]*updates have not been committed[\s\S]*attempt to repeat/i;
 const SHIPMENT_GRID_SELECT_ALL_MENU_TIMEOUT_MS = 3500;
 const execFileAsync = promisify(execFile);
@@ -393,7 +409,10 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && isTcInvAutomationRoute(requestPath)) {
       const body = await readJsonBody(req);
       authorize(req, body);
-      const result = await tcInvAutomation.handleRequest(body);
+      const result = await tcInvAutomation.handleRequest({
+        ...body,
+        executionMode: isTcInvRequestAutomationRoute(requestPath) ? "request" : "click",
+      });
       sendJson(res, result.statusCode, result.body);
       return;
     }
@@ -637,18 +656,30 @@ const server = http.createServer(async (req, res) => {
     const isShippingFileRequest = requestPath === "/run-shipping-file" || requestPath === "/api/run-shipping-file";
     const isXinlongtaiShippingFileRequest = requestPath === "/run-xinlongtai-shipping-file"
       || requestPath === "/api/run-xinlongtai-shipping-file";
-    if (req.method === "POST" && (isShippingFileRequest || isXinlongtaiShippingFileRequest)) {
+    const isShippingRequestFileRequest = requestPath === "/run-shipping-request-file"
+      || requestPath === "/api/run-shipping-request-file";
+    const isXinlongtaiShippingRequestFileRequest = requestPath === "/run-xinlongtai-shipping-request-file"
+      || requestPath === "/api/run-xinlongtai-shipping-request-file";
+    const isShippingPureRequestMode = isShippingRequestFileRequest || isXinlongtaiShippingRequestFileRequest;
+    if (req.method === "POST" && (
+      isShippingFileRequest
+      || isXinlongtaiShippingFileRequest
+      || isShippingPureRequestMode
+    )) {
       const body = await readJsonBody(req);
       authorize(req, body);
 
       const credentials = resolveCredentials(body);
       const headless = resolveRunHeadless(body);
-      const isXinlongtaiShippingRun = isXinlongtaiShippingFileRequest || isXinlongtaiShippingRequestBody(body);
+      const isXinlongtaiShippingRun = isXinlongtaiShippingFileRequest
+        || isXinlongtaiShippingRequestFileRequest
+        || isXinlongtaiShippingRequestBody(body);
       const previewPdfDownloadEnabled = isXinlongtaiShippingRun || shouldDownloadPreviewPdf(body);
       const previewPdfDirectoryLabel = isXinlongtaiShippingRun ? "YUEN TAI+XO" : "VENT";
       const previewPdfDownloadRootDirectory = previewPdfDownloadEnabled
         ? resolveShippingPreviewPdfDownloadDirectory(body, previewPdfDirectoryLabel)
         : "";
+      const sourceWorkbookBuffer = assertWorkbookPayload(body);
       const poRows = extractPoRowsFromWorkbookPayload(body, {
         isXinlongtaiWorkbook: isXinlongtaiShippingRun,
       });
@@ -660,11 +691,17 @@ const server = http.createServer(async (req, res) => {
         : "";
       const inputFileName = normalizeUploadFileName(body);
       const activeRun = registerActiveRun({
-        action: isXinlongtaiShippingRun ? "run-xinlongtai-shipping-file" : "run-shipping-file",
+        action: isShippingPureRequestMode
+          ? isXinlongtaiShippingRun
+            ? "run-xinlongtai-shipping-request-file"
+            : "run-shipping-request-file"
+          : isXinlongtaiShippingRun
+            ? "run-xinlongtai-shipping-file"
+            : "run-shipping-file",
         browser: config.browser,
         headless,
         inputFileName,
-        inputMode: "local-file",
+        inputMode: isShippingPureRequestMode ? "local-file-request" : "local-file",
         previewPdfDownloadRootDirectory,
         previewPdfDownloadDirectory,
         totalPoCount: poRows.length,
@@ -674,7 +711,7 @@ const server = http.createServer(async (req, res) => {
       });
 
       try {
-        const result = await runShippingFile(credentials, poRows, inputFileName, activeRun.runId, {
+        const shippingRunOptions = {
           headless,
           automationId: isXinlongtaiShippingRun ? XINLONGTAI_SHIPPING_AUTOMATION_ID : "shipping-automation",
           backendRunId: String(body?.backendRunId || "").trim(),
@@ -684,11 +721,46 @@ const server = http.createServer(async (req, res) => {
           checkpoint: body?.checkpoint && typeof body.checkpoint === "object" ? body.checkpoint : null,
           shipmentScanAction: isXinlongtaiShippingRun ? "remove-change-equipment-id" : "assign-equipment-id",
           fillOriginDeclaration: isXinlongtaiShippingRun && shouldFillOriginDeclaration(body),
+          existingManifestKeysByEquipment: body?.existingManifestKeysByEquipment
+            && typeof body.existingManifestKeysByEquipment === "object"
+            ? body.existingManifestKeysByEquipment
+            : null,
           downloadPreviewPdf: previewPdfDownloadEnabled,
           previewPdfDownloadRootDirectory,
           previewPdfDownloadDirectory,
+          captureRequestContract: body?.captureRequestContract ?? body?.capture_request_contract,
+        };
+        const result = isShippingPureRequestMode
+          ? await runShippingRequestAutomation({
+            acquirePackByScanSession: acquireShippingRequestPackByScanSession,
+            artifactsDir,
+            browserEngines,
+            buildRequestBrowserSessionOptions: buildShippingRequestBrowserSessionOptions,
+            buildVisibleBrowserLaunchOptions,
+            config,
+            ensureLoggedIn,
+            log,
+            onProgress: (message, details = {}) => updateActiveRun(activeRun.runId, {
+              phase: details.phase || "shipping-request",
+              statusMessage: String(message || ""),
+              currentCount: Number(details.currentCount || 0),
+              completedCount: Number(details.completedCount || 0),
+              failedCount: Number(details.failedCount || 0),
+              totalCount: Number(details.totalCount || poRows.length),
+              poNo: String(details.poNo || ""),
+              changeEquipmentId: String(details.changeEquipmentId || ""),
+            }),
+          }, credentials, {
+            ...shippingRunOptions,
+            runId: activeRun.runId,
+            poRows,
+            inputFileName,
+          })
+          : await runShippingFile(credentials, poRows, inputFileName, activeRun.runId, shippingRunOptions);
+        result.artifacts = await persistRunArtifacts(result, poRows, activeRun.runId, {
+          sourceWorkbookBuffer,
+          inputFileName,
         });
-        result.artifacts = await persistRunArtifacts(result, poRows, activeRun.runId);
         recordCompletedRun({
           runId: activeRun.runId,
           startedAt: activeRun.startedAt,
@@ -1409,6 +1481,108 @@ function mergeExtensionBrowserArg(args, prefix, extensionPath) {
 
 function resolveInforNexusBrowserProfileDir(runId) {
   return path.join(runtimeDataRoot, "browser-profiles", `infor-nexus-${runId}`);
+}
+
+function buildShippingRequestBrowserSessionOptions(runContext = {}) {
+  const headless = Boolean(runContext?.headless);
+  const baseOptions = buildVisibleBrowserLaunchOptions({
+    slowMo: config.slowMo,
+    ...config.launchOptions,
+    headless,
+  }, config.browser);
+  if (!canUseInforNexusExtensionLaunch(config.browser, baseOptions)) {
+    return {};
+  }
+  return {
+    launchOptions: {
+      args: addInforNexusExtensionArgs(baseOptions.args),
+      ignoreDefaultArgs: mergeIgnoreDefaultArgs(baseOptions.ignoreDefaultArgs, [
+        "--disable-extensions",
+      ]),
+    },
+    persistentProfileDir: resolveInforNexusBrowserProfileDir(
+      `${String(runContext?.runId || "request")}-bootstrap`,
+    ),
+  };
+}
+
+async function acquireShippingRequestPackByScanSession(options = {}) {
+  const page = options?.page;
+  const poNo = String(options?.poRow?.poNo || "").trim();
+  const shipmentScanAction = normalizeShipmentScanAction(options?.shipmentScanAction);
+  if (!page?.on || !poNo) {
+    throw new Error("Shipping request session bootstrap requires a page and sea PO number.");
+  }
+
+  await openPrintScanShipPageWithRetry(page, {
+    context: `request bootstrap PO ${poNo}`,
+  });
+
+  let resolveCapture;
+  let rejectCapture;
+  let captureSettled = false;
+  const capturePromise = new Promise((resolve, reject) => {
+    resolveCapture = resolve;
+    rejectCapture = reject;
+  });
+  const timeoutId = setTimeout(() => {
+    if (captureSettled) return;
+    captureSettled = true;
+    rejectCapture(new Error(`PO ${poNo}: PackByScan query request was not observed.`));
+  }, Math.min(config.navigationTimeoutMs, 15000));
+  const onRequest = (request) => {
+    try {
+      const requestUrl = new URL(request.url());
+      if (requestUrl.hostname !== "network.infornexus.com"
+        || requestUrl.pathname !== "/remotes/ajax.bridge"
+        || request.method() !== "POST") {
+        return;
+      }
+      const form = new URLSearchParams(String(request.postData?.() || ""));
+      if (form.get("m") !== "PackByScanAjaxHandler.query") return;
+      const payloadText = String(form.get("p") || "");
+      if (!payloadText.includes(poNo) || captureSettled) return;
+      captureSettled = true;
+      resolveCapture({
+        sToken: String(form.get("sToken") || ""),
+        queryObserved: true,
+      });
+    } catch {
+      // Ignore unrelated or malformed requests while waiting for the target query.
+    }
+  };
+  page.on("request", onRequest);
+
+  try {
+    await confirmShipmentScanFilters(page, poNo, shipmentScanAction);
+    const capture = await capturePromise;
+    let queryHasRows = false;
+    const rowProbeStartedAt = Date.now();
+    while (Date.now() - rowProbeStartedAt < 6000) {
+      const gridState = await getShipmentGridState(page, poNo, shipmentScanAction).catch(() => null);
+      if (Number(gridState?.matchedPoRowCount || 0) > 0) {
+        queryHasRows = true;
+        break;
+      }
+      await page.waitForTimeout(200).catch(() => {});
+    }
+    log("Captured PackByScan request session from read-only sea PO query.", {
+      poNo,
+      queryHasRows,
+      queryObserved: Boolean(capture.queryObserved),
+      tokenLength: capture.sToken.length,
+      tokenPresent: Boolean(capture.sToken),
+    });
+    return {
+      ...capture,
+      queryHasRows,
+      tokenLength: capture.sToken.length,
+      tokenPresent: Boolean(capture.sToken),
+    };
+  } finally {
+    clearTimeout(timeoutId);
+    page.off?.("request", onRequest);
+  }
 }
 
 function buildCredentialsPayload() {
@@ -2582,6 +2756,7 @@ async function runShippingFile(credentials, poRows, inputFileName, runId, option
     downloadPreviewPdf: Boolean(options?.downloadPreviewPdf),
     previewPdfDownloadRootDirectory: options?.previewPdfDownloadRootDirectory,
     previewPdfDownloadDirectory: options?.previewPdfDownloadDirectory,
+    captureRequestContract: options?.captureRequestContract,
   });
 }
 
@@ -2882,6 +3057,7 @@ async function runShippingWorkflow(credentials, runContext) {
   let context = null;
   let page = null;
   let lifecycle = null;
+  let requestContractRecorder = null;
   let latestScreenshotPath = "";
   const startedAt = new Date().toISOString();
   const poRows = Array.isArray(runContext?.poRows) ? runContext.poRows : [];
@@ -3018,6 +3194,14 @@ async function runShippingWorkflow(credentials, runContext) {
     lifecycle = trackBrowserLifecycle(page, context, browser);
     page.setDefaultTimeout(config.navigationTimeoutMs);
     page.setDefaultNavigationTimeout(config.navigationTimeoutMs);
+    requestContractRecorder = createInforNexusRequestContractRecorder({
+      artifactsDir,
+      enabled: isInforNexusRequestContractCaptureEnabled(runContext?.captureRequestContract),
+      log,
+      page,
+      runId,
+      scope: "shipping-click",
+    });
 
     await showRunBadge("正在打开 Infor Nexus 登录页", {
       phase: "open-login",
@@ -3237,6 +3421,7 @@ async function runShippingWorkflow(credentials, runContext) {
             stageResults: createShipmentResult?.stageResults || [],
             originDeclarationFillResult: createShipmentResult?.originDeclarationFillResult || null,
             previewPdfDownloadResult: createShipmentResult?.previewPdfDownloadResult || null,
+            shippingApproveResult: createShipmentResult?.shippingApproveResult || null,
           };
           createShipmentResults.push(equipmentResult);
           await checkpointState.recordEquipmentResult(
@@ -3320,7 +3505,9 @@ async function runShippingWorkflow(credentials, runContext) {
       await openShipmentScanDialog(page, { shipmentScanAction });
     }
 
-    if (hasPageLifecycleEnded(page, lifecycle)) {
+    const releasedBulkBrowserClosedByUser = shipping2BulkType === "released"
+      && Boolean(releasedBulkResult?.saveResult?.browserClosedByUser);
+    if (hasPageLifecycleEnded(page, lifecycle) && !releasedBulkBrowserClosedByUser) {
       throw normalizeRunError(
         new Error("Browser page became unavailable before capturing the final state."),
         page,
@@ -3329,7 +3516,9 @@ async function runShippingWorkflow(credentials, runContext) {
       );
     }
 
-    latestScreenshotPath = path.join(artifactsDir, `${artifactPrefix}-${runId}-success-${Date.now()}.png`);
+    if (!releasedBulkBrowserClosedByUser) {
+      latestScreenshotPath = path.join(artifactsDir, `${artifactPrefix}-${runId}-success-${Date.now()}.png`);
+    }
     await showRunBadge("Shipping 自动化已完成，正在生成运行结果", {
       phase: "complete",
       completedCount: poResults.filter((item) => item.ok).length,
@@ -3337,7 +3526,9 @@ async function runShippingWorkflow(credentials, runContext) {
       skippedCount: countBusinessDataEmptyResults(poResults),
       totalCount: poRows.length || shipping2BulkRows.length,
     });
-    await page.screenshot({ path: latestScreenshotPath, fullPage: true });
+    if (!releasedBulkBrowserClosedByUser) {
+      await page.screenshot({ path: latestScreenshotPath, fullPage: true });
+    }
 
     const completedPoCount = poResults.filter((item) => item.ok).length;
     const businessDataEmptyPoCount = countBusinessDataEmptyResults(poResults);
@@ -3448,6 +3639,8 @@ async function runShippingWorkflow(credentials, runContext) {
         latestScreenshotPath,
         lifecycleEvents: lifecycle?.events || [],
       },
+      requestContractCaptureEnabled: Boolean(requestContractRecorder?.enabled),
+      requestContractArtifactPath: requestContractRecorder?.artifactPath || "",
     };
 
     if (shouldFillPoNumbers) {
@@ -3607,6 +3800,8 @@ async function runShippingWorkflow(credentials, runContext) {
         latestScreenshotPath,
         lifecycleEvents: lifecycle?.events || [],
       },
+      requestContractCaptureEnabled: Boolean(requestContractRecorder?.enabled),
+      requestContractArtifactPath: requestContractRecorder?.artifactPath || "",
     };
 
     if (shouldFillPoNumbers) {
@@ -3636,6 +3831,12 @@ async function runShippingWorkflow(credentials, runContext) {
 
     return result;
   } finally {
+    await requestContractRecorder?.stop().catch((error) => {
+      log("Shipping request contract artifact persist failed.", {
+        runId,
+        error: error instanceof Error ? error.message : String(error || ""),
+      });
+    });
     await context?.close().catch(() => {});
     await browser?.close().catch(() => {});
     log("Shipping run finished.", {
@@ -5542,7 +5743,7 @@ async function processCreateShipmentEquipmentId(page, createShipmentBatch, optio
         error: message,
         url: safePageUrl(page),
       });
-      return { ok: false, value: null, error: message };
+      return { ok: false, value: null, error: message, errorObject: error };
     }
   };
 
@@ -5627,6 +5828,41 @@ async function processCreateShipmentEquipmentId(page, createShipmentBatch, optio
       size: 0,
     };
   }
+  let shippingApproveResult = {
+    attempted: false,
+    clicked: false,
+    succeeded: false,
+    reason: previewStage.ok ? "not-run" : "preview-open-failed",
+    feedbackType: "",
+    feedbackTypeLabel: "",
+    feedbackMessage: "",
+    feedback: null,
+  };
+  if (previewStage.ok) {
+    await closeCreateShipmentPreviewPdfModal(page).catch(() => {});
+    const approveStage = await runStage("shipping-approve", async () => {
+      const approveResult = await clickCreateShipmentApproveAndReadFeedback(page, createShipmentBatch);
+      if (!approveResult.succeeded) {
+        const approveError = new Error(
+          approveResult.feedbackMessage
+            || `Create Shipment ${normalizedChangeEquipmentId}: Shipping Approve did not complete.`,
+        );
+        approveError.shippingApproveResult = approveResult;
+        throw approveError;
+      }
+      return approveResult;
+    });
+    shippingApproveResult = approveStage.value
+      || approveStage.errorObject?.shippingApproveResult
+      || {
+        ...shippingApproveResult,
+        attempted: true,
+        reason: "approve-stage-failed",
+        feedbackType: "runtime-error",
+        feedbackTypeLabel: formatInforNexusFeedbackType("runtime-error"),
+        feedbackMessage: approveStage.error,
+      };
+  }
   await page.waitForTimeout(config.postLoginWaitMs).catch(() => {});
   const stageFailures = stageResults.filter((item) => !item.ok);
   log("Completed Create Shipment row.", {
@@ -5640,6 +5876,10 @@ async function processCreateShipmentEquipmentId(page, createShipmentBatch, optio
     originDeclarationPoNo: originDeclarationFillResult?.poNo || "",
     previewPdfDownloaded: Boolean(previewPdfDownloadResult?.ok),
     previewPdfFilePath: previewPdfDownloadResult?.filePath || "",
+    shippingApproveClicked: Boolean(shippingApproveResult?.clicked),
+    shippingApproveSucceeded: Boolean(shippingApproveResult?.succeeded),
+    shippingApproveErrorType: shippingApproveResult?.feedbackType || "",
+    shippingApproveErrorMessage: shippingApproveResult?.feedbackMessage || "",
     stageFailureCount: stageFailures.length,
     stageFailures,
   });
@@ -5650,7 +5890,190 @@ async function processCreateShipmentEquipmentId(page, createShipmentBatch, optio
     stageResults,
     originDeclarationFillResult,
     previewPdfDownloadResult,
+    shippingApproveResult,
   };
+}
+
+async function clickCreateShipmentApproveAndReadFeedback(page, createShipmentBatch) {
+  const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
+  const approveButton = await resolveVisibleCreateShipmentAction(page, "Approve", CREATE_SHIPMENT_APPROVE_BUTTON_SELECTOR);
+  const reopenButton = await resolveVisibleCreateShipmentAction(page, "Reopen", CREATE_SHIPMENT_REOPEN_BUTTON_SELECTOR);
+
+  if (!approveButton && reopenButton) {
+    return {
+      attempted: false,
+      clicked: false,
+      succeeded: true,
+      reason: "already-approved",
+      approveVisible: false,
+      reopenVisible: true,
+      feedbackType: "",
+      feedbackTypeLabel: "",
+      feedbackMessage: "",
+      feedback: null,
+      title: await safePageTitle(page),
+      url: safePageUrl(page),
+    };
+  }
+
+  if (!approveButton) {
+    const feedback = await readInforNexusDocumentFeedback(page).catch(() => null);
+    const result = {
+      attempted: true,
+      clicked: false,
+      succeeded: false,
+      reason: "approve-action-not-visible",
+      approveVisible: false,
+      reopenVisible: Boolean(reopenButton),
+      feedbackType: feedback?.type || "runtime-error",
+      feedbackTypeLabel: feedback?.typeLabel || formatInforNexusFeedbackType("runtime-error"),
+      feedbackMessage: feedback?.message || `Create Shipment ${changeEquipmentId}: Shipping Approve button is not visible.`,
+      feedback,
+      title: await safePageTitle(page),
+      url: safePageUrl(page),
+    };
+    const error = new Error(result.feedbackMessage);
+    error.shippingApproveResult = result;
+    throw error;
+  }
+
+  const navigationPromise = page.waitForNavigation({
+    waitUntil: "domcontentloaded",
+    timeout: Math.min(config.navigationTimeoutMs, CREATE_SHIPMENT_APPROVE_RESULT_WAIT_MS),
+  }).catch(() => null);
+  try {
+    await forceClickLocator(approveButton, `Create Shipment ${changeEquipmentId} Shipping Approve`);
+    const signatureAcknowledgement = await acknowledgeCreateShipmentSignatureIfPresent(page, createShipmentBatch);
+    await navigationPromise;
+    await page.waitForLoadState("domcontentloaded", {
+      timeout: Math.min(config.navigationTimeoutMs, CREATE_SHIPMENT_APPROVE_RESULT_WAIT_MS),
+    }).catch(() => {});
+
+    const deadline = Date.now() + CREATE_SHIPMENT_APPROVE_RESULT_WAIT_MS;
+    let feedback = await readInforNexusDocumentFeedback(page).catch(() => null);
+    let approveVisible = Boolean(await resolveVisibleCreateShipmentAction(page, "Approve", CREATE_SHIPMENT_APPROVE_BUTTON_SELECTOR));
+    let reopenVisible = Boolean(await resolveVisibleCreateShipmentAction(page, "Reopen", CREATE_SHIPMENT_REOPEN_BUTTON_SELECTOR));
+    while (
+      Date.now() < deadline
+      && !feedback?.message
+      && approveVisible
+      && !reopenVisible
+    ) {
+      await page.waitForTimeout(250).catch(() => {});
+      feedback = await readInforNexusDocumentFeedback(page).catch(() => feedback);
+      approveVisible = Boolean(await resolveVisibleCreateShipmentAction(page, "Approve", CREATE_SHIPMENT_APPROVE_BUTTON_SELECTOR));
+      reopenVisible = Boolean(await resolveVisibleCreateShipmentAction(page, "Reopen", CREATE_SHIPMENT_REOPEN_BUTTON_SELECTOR));
+    }
+
+    const warningNeedsConfirmation = feedback?.type === "warning" && approveVisible && !reopenVisible;
+    const succeeded = !feedback?.hasBlockingError && !warningNeedsConfirmation && (reopenVisible || !approveVisible);
+    return {
+      attempted: true,
+      clicked: true,
+      succeeded,
+      reason: succeeded ? (reopenVisible ? "reopen-visible" : "approve-action-completed") : "approve-feedback-detected",
+      approveVisible,
+      reopenVisible,
+      feedbackType: feedback?.type || (succeeded ? "" : "runtime-error"),
+      feedbackTypeLabel: feedback?.typeLabel || (succeeded ? "" : formatInforNexusFeedbackType("runtime-error")),
+      feedbackMessage: feedback?.message || (succeeded
+        ? ""
+        : `Create Shipment ${changeEquipmentId}: Shipping Approve did not complete; Approve remains visible.`),
+      feedback,
+      signatureAcknowledgement,
+      title: await safePageTitle(page),
+      url: safePageUrl(page),
+    };
+  } catch (error) {
+    const feedback = await readInforNexusDocumentFeedback(page).catch(() => null);
+    const result = error?.shippingApproveResult || {
+      attempted: true,
+      clicked: false,
+      succeeded: false,
+      reason: "approve-click-failed",
+      approveVisible: Boolean(await resolveVisibleCreateShipmentAction(page, "Approve", CREATE_SHIPMENT_APPROVE_BUTTON_SELECTOR)),
+      reopenVisible: Boolean(await resolveVisibleCreateShipmentAction(page, "Reopen", CREATE_SHIPMENT_REOPEN_BUTTON_SELECTOR)),
+      feedbackType: feedback?.type || "runtime-error",
+      feedbackTypeLabel: feedback?.typeLabel || formatInforNexusFeedbackType("runtime-error"),
+      feedbackMessage: feedback?.message || (error instanceof Error ? error.message : String(error || "Shipping Approve failed.")),
+      feedback,
+      title: await safePageTitle(page),
+      url: safePageUrl(page),
+    };
+    if (error && typeof error === "object") {
+      error.shippingApproveResult = result;
+    }
+    throw error;
+  }
+}
+
+async function acknowledgeCreateShipmentSignatureIfPresent(page, createShipmentBatch) {
+  const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
+  const deadline = Date.now() + Math.min(
+    config.navigationTimeoutMs,
+    CREATE_SHIPMENT_SIGNATURE_CONFIRM_WAIT_MS,
+  );
+  let okButton = null;
+  while (Date.now() < deadline && !okButton) {
+    okButton = await resolveVisibleCreateShipmentAction(
+      page,
+      "Ok",
+      CREATE_SHIPMENT_SIGNATURE_OK_BUTTON_SELECTOR,
+    );
+    if (!okButton) {
+      await page.waitForTimeout(100).catch(() => {});
+    }
+  }
+
+  if (!okButton) {
+    return {
+      present: false,
+      clicked: false,
+      dismissed: false,
+    };
+  }
+
+  const confirmationNavigationPromise = page.waitForNavigation({
+    waitUntil: "domcontentloaded",
+    timeout: Math.min(config.navigationTimeoutMs, CREATE_SHIPMENT_SIGNATURE_CONFIRM_WAIT_MS),
+  }).catch(() => null);
+  await forceClickLocator(okButton, `Create Shipment ${changeEquipmentId} ACKNOWLEDGE SIGNATURE Ok`);
+  await Promise.race([
+    confirmationNavigationPromise,
+    page.waitForTimeout(1000),
+  ]).catch(() => {});
+
+  const dismissed = await okButton.waitFor({
+    state: "hidden",
+    timeout: Math.min(config.navigationTimeoutMs, CREATE_SHIPMENT_SIGNATURE_CONFIRM_WAIT_MS),
+  }).then(() => true).catch(() => false);
+  if (!dismissed) {
+    const error = new Error(
+      `Create Shipment ${changeEquipmentId}: ACKNOWLEDGE SIGNATURE remained visible after clicking Ok.`,
+    );
+    error.code = "INFORNEXUS_CREATE_SHIPMENT_SIGNATURE_NOT_DISMISSED";
+    throw error;
+  }
+
+  return {
+    present: true,
+    clicked: true,
+    dismissed: true,
+  };
+}
+
+async function resolveVisibleCreateShipmentAction(page, actionName, selector) {
+  const candidates = [
+    page.locator(selector).first(),
+    page.getByRole("button", { name: new RegExp(`^${actionName}$`, "i") }).first(),
+    page.getByRole("link", { name: new RegExp(`^${actionName}$`, "i") }).first(),
+  ];
+  for (const candidate of candidates) {
+    if (await candidate.isVisible().catch(() => false)) {
+      return candidate;
+    }
+  }
+  return null;
 }
 
 async function prepareCreateShipmentSelectionWithRetry(page, createShipmentBatch, options = {}) {
@@ -10845,67 +11268,48 @@ async function clickLocator(locator, label) {
   log(`Clicked ${label}.`);
 }
 
-async function persistRunArtifacts(result, poRows, runId) {
+async function persistRunArtifacts(result, poRows, runId, options = {}) {
   await mkdir(artifactsDir, { recursive: true });
 
   const safeRunId = sanitizeFileSegment(runId || result?.runId || createRunId("artifact"));
   const previewPdfArtifacts = await persistCreateShipmentPreviewPdfArtifacts(result, safeRunId);
   const resultJsonName = `${safeRunId}-result.json`;
   const resultExcelName = `${safeRunId}-result.xlsx`;
-  const failedJsonName = `${safeRunId}-failed-po-rows.json`;
-  const failedExcelName = `${safeRunId}-failed-po-rows.xlsx`;
-  const cartonRangeCheckExcelName = `${safeRunId}-carton-range-check.xlsx`;
   const runResultPath = path.join(artifactsDir, resultJsonName);
   const runResultExcelPath = path.join(artifactsDir, resultExcelName);
-  const runFailedJsonPath = path.join(artifactsDir, failedJsonName);
-  const runFailedExcelPath = path.join(artifactsDir, failedExcelName);
-  const runCartonRangeCheckExcelPath = path.join(artifactsDir, cartonRangeCheckExcelName);
   const latestResultPath = path.join(artifactsDir, "last-result.json");
-  const latestResultExcelPath = path.join(artifactsDir, "last-result.xlsx");
-  const latestFailedJsonPath = path.join(artifactsDir, "last-failed-po-rows.json");
-  const latestFailedExcelPath = path.join(artifactsDir, "last-failed-po-rows.xlsx");
-  const latestCartonRangeCheckExcelPath = path.join(artifactsDir, "last-carton-range-check.xlsx");
   const failedRows = extractFailedPoRows(result, poRows);
 
   await writeFile(runResultPath, JSON.stringify(result, null, 2), "utf8");
-  await writeRunResultWorkbook(runResultExcelPath, result, poRows);
-  await writeFile(runFailedJsonPath, JSON.stringify(failedRows, null, 2), "utf8");
-  await writeFailedPoWorkbook(runFailedExcelPath, failedRows);
-  await writeCartonRangeCheckWorkbook(runCartonRangeCheckExcelPath, result, poRows);
+  const sourceWorkbookBuffer = options?.sourceWorkbookBuffer;
+  if (Buffer.isBuffer(sourceWorkbookBuffer) && sourceWorkbookBuffer.length > 0) {
+    const workbookBuffer = await createShippingConsolidatedResultWorkbookBuffer({
+      sourceWorkbookBuffer,
+      result,
+      poRows,
+      xlsx,
+      exceljs,
+    });
+    await writeFile(runResultExcelPath, workbookBuffer);
+  } else {
+    await writeRunResultWorkbook(runResultExcelPath, result, poRows);
+  }
 
   await writeFile(latestResultPath, JSON.stringify(result, null, 2), "utf8");
-  await writeRunResultWorkbook(latestResultExcelPath, result, poRows);
-  await writeFile(latestFailedJsonPath, JSON.stringify(failedRows, null, 2), "utf8");
-  await writeFailedPoWorkbook(latestFailedExcelPath, failedRows);
-  await writeCartonRangeCheckWorkbook(latestCartonRangeCheckExcelPath, result, poRows);
 
   return {
     runId: safeRunId,
     resultPath: runResultPath,
     resultExcelPath: runResultExcelPath,
-    failedJsonPath: runFailedJsonPath,
-    failedExcelPath: runFailedExcelPath,
-    cartonRangeCheckExcelPath: runCartonRangeCheckExcelPath,
     latestResultPath,
-    latestResultExcelPath,
-    latestFailedJsonPath,
-    latestFailedExcelPath,
-    latestCartonRangeCheckExcelPath,
     failedRowCount: failedRows.length,
     cartonRangeMismatchCount: Number(result?.cartonRangeMismatchCount || 0),
     previewPdfArtifactCount: previewPdfArtifacts.length,
     downloadUrls: {
       resultJsonUrl: `/artifacts/${resultJsonName}`,
       resultExcelUrl: `/artifacts/${resultExcelName}`,
-      failedPoJsonUrl: `/artifacts/${failedJsonName}`,
-      failedPoExcelUrl: `/artifacts/${failedExcelName}`,
-      cartonRangeCheckExcelUrl: `/artifacts/${cartonRangeCheckExcelName}`,
       previewPdfUrls: previewPdfArtifacts.map((item) => item.url),
       latestResultJsonUrl: "/artifacts/last-result.json",
-      latestResultExcelUrl: "/artifacts/last-result.xlsx",
-      latestFailedPoJsonUrl: "/artifacts/last-failed-po-rows.json",
-      latestFailedPoExcelUrl: "/artifacts/last-failed-po-rows.xlsx",
-      latestCartonRangeCheckExcelUrl: "/artifacts/last-carton-range-check.xlsx",
     },
   };
 }
@@ -11053,7 +11457,7 @@ async function writeRunResultWorkbook(targetPath, result, poRows) {
     xlsx.utils.json_to_sheet(createShipmentRows, {
       header: createShipmentRows.length > 0
         ? undefined
-        : ["changeEquipmentId", "poNos", "ok", "originDeclarationFilled", "originDeclarationPoNo", "originDeclarationRemark", "originDeclarationSource", "originDeclarationReason", "previewPdfDownloaded", "previewPdfFileName", "previewPdfFilePath", "previewPdfUrl", "previewPdfSource", "previewPdfSize", "failedStep", "errorCode", "failureReason"],
+        : ["changeEquipmentId", "poNos", "ok", "originDeclarationFilled", "originDeclarationPoNo", "originDeclarationRemark", "originDeclarationSource", "originDeclarationReason", "previewPdfDownloaded", "previewPdfFileName", "previewPdfFilePath", "previewPdfUrl", "previewPdfSource", "previewPdfSize", "shippingApproveAttempted", "shippingApproveClicked", "shippingApproveSucceeded", "shippingApproveErrorType", "shippingApproveErrorMessage", "failedStep", "errorCode", "failureReason"],
     }),
     "Create Shipment",
   );
@@ -11067,11 +11471,66 @@ async function writeRunResultWorkbook(targetPath, result, poRows) {
     "Carton Range Check",
   );
 
-  const buffer = xlsx.write(workbook, {
+  const rawBuffer = xlsx.write(workbook, {
     type: "buffer",
     bookType: "xlsx",
   });
+  const buffer = await styleShippingApproveFeedbackWorkbook(rawBuffer);
   await writeFile(targetPath, buffer);
+}
+
+async function styleShippingApproveFeedbackWorkbook(buffer) {
+  const workbook = new exceljs.Workbook();
+  await workbook.xlsx.load(buffer);
+  const worksheet = workbook.getWorksheet("Create Shipment");
+  if (!worksheet || worksheet.rowCount < 1) {
+    return buffer;
+  }
+
+  const headerIndexes = new Map();
+  worksheet.getRow(1).eachCell((cell, columnNumber) => {
+    headerIndexes.set(String(cell.value || ""), columnNumber);
+  });
+  const typeColumn = headerIndexes.get("shippingApproveErrorType");
+  const messageColumn = headerIndexes.get("shippingApproveErrorMessage");
+  if (!typeColumn || !messageColumn) {
+    return buffer;
+  }
+
+  worksheet.getColumn(typeColumn).width = 22;
+  worksheet.getColumn(messageColumn).width = 90;
+  for (let rowNumber = 2; rowNumber <= worksheet.rowCount; rowNumber += 1) {
+    const row = worksheet.getRow(rowNumber);
+    const type = String(row.getCell(typeColumn).value || "").trim();
+    applyShippingApproveFeedbackCellStyle(row.getCell(typeColumn), type);
+    applyShippingApproveFeedbackCellStyle(row.getCell(messageColumn), type, { wrapText: true });
+    const message = String(row.getCell(messageColumn).value || "");
+    row.height = Math.min(120, Math.max(20, (message.split("\n").length + 1) * 18));
+  }
+
+  return Buffer.from(await workbook.xlsx.writeBuffer());
+}
+
+function applyShippingApproveFeedbackCellStyle(cell, type, options = {}) {
+  const palette = {
+    "validation-error": { fill: "FFFFC7CE", font: "FF9C0006" },
+    校验错误: { fill: "FFFFC7CE", font: "FF9C0006" },
+    "page-error": { fill: "FFF4B183", font: "FF7F3600" },
+    页面错误: { fill: "FFF4B183", font: "FF7F3600" },
+    warning: { fill: "FFFFEB9C", font: "FF9C6500" },
+    警告: { fill: "FFFFEB9C", font: "FF9C6500" },
+    "runtime-error": { fill: "FFD9E1F2", font: "FF1F4E78" },
+    运行错误: { fill: "FFD9E1F2", font: "FF1F4E78" },
+  }[String(type || "")];
+  cell.font = { name: "Aptos Narrow", size: 11, color: { argb: palette?.font || "FF000000" } };
+  cell.alignment = { horizontal: "left", vertical: "top", wrapText: Boolean(options.wrapText) };
+  if (palette) {
+    cell.fill = {
+      type: "pattern",
+      pattern: "solid",
+      fgColor: { argb: palette.fill },
+    };
+  }
 }
 
 async function writeCartonRangeCheckWorkbook(targetPath, result, poRows) {
@@ -11140,6 +11599,7 @@ function buildCreateShipmentWorkbookRows(result) {
       ? ""
       : String(item?.error || result?.message || "").trim();
     const previewPdf = item?.previewPdfDownloadResult || null;
+    const approve = item?.shippingApproveResult || null;
     return {
       changeEquipmentId: String(item?.changeEquipmentId || "").trim(),
       poNos: Array.isArray(item?.poNos) ? item.poNos.join(", ") : "",
@@ -11155,6 +11615,11 @@ function buildCreateShipmentWorkbookRows(result) {
       previewPdfUrl: String(previewPdf?.pdfUrl || ""),
       previewPdfSource: String(previewPdf?.downloadSource || ""),
       previewPdfSize: Number(previewPdf?.size || 0),
+      shippingApproveAttempted: Boolean(approve?.attempted),
+      shippingApproveClicked: Boolean(approve?.clicked),
+      shippingApproveSucceeded: Boolean(approve?.succeeded),
+      shippingApproveErrorType: String(approve?.feedbackTypeLabel || approve?.feedbackType || ""),
+      shippingApproveErrorMessage: String(approve?.feedbackMessage || ""),
       failedStep: item?.ok ? "" : item?.failedStep || classifyPoFailureStep(failureReason),
       errorCode: item?.ok ? "" : String(item?.errorCode || ""),
       failureReason,

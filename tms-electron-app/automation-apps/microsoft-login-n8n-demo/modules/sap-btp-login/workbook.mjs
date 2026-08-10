@@ -10,6 +10,11 @@ export function normalizeSapBtpTaskWorkbookRows(rows) {
       decision: normalizeDecisionValue(row?.["Decision"]),
       rejectionReason: String(row?.["Rejection Reason"] ?? "").trim(),
       comment: String(row?.["Comment"] ?? "").trim(),
+      feedbackPodd: String(row?.["Feedback PODD"] ?? "").trim(),
+      feedbackLpd: String(row?.["Feedback LPD"] ?? "").trim(),
+      drcPoddVsPosdd: String(row?.["DRCs (PODD vs POSDD)"] ?? "").trim(),
+      drcLpdVsFpd: String(row?.["DRCs (LPD Vs FPD)"] ?? "").trim(),
+      cost: String(row?.["Cost"] ?? "").trim(),
       originalRow: row,
     }))
     .filter((entry) => entry.caseNumber);
@@ -28,11 +33,8 @@ export function validateSapBtpCaseEntriesForTaskProfile(entries, taskProfile) {
     };
   }
 
-  if (
-    taskProfile?.interactionMode ===
-    PO_DECISION_TASK_INTERACTION_MODES.PROVIDE_FEEDBACK_REJECT
-  ) {
-    return validateProvideFeedbackRejectEntries(sourceEntries, taskProfile);
+  if (isProvideFeedbackInteractionMode(taskProfile?.interactionMode)) {
+    return validateProvideFeedbackEntries(sourceEntries, taskProfile);
   }
 
   const missingRows = sourceEntries
@@ -81,10 +83,15 @@ export function scoreSapBtpTaskWorksheetHeaders(headers) {
   if (normalizedHeaders.has("po") || normalizedHeaders.has("ponumber")) score += 2;
   if (normalizedHeaders.has("rejectionreason")) score += 2;
   if (normalizedHeaders.has("comment")) score += 1;
+  if (normalizedHeaders.has("feedbackpodd")) score += 2;
+  if (normalizedHeaders.has("feedbacklpd")) score += 2;
+  if (normalizedHeaders.has("drcspoddvsposdd")) score += 2;
+  if (normalizedHeaders.has("drcslpdvsfpd")) score += 2;
+  if (normalizedHeaders.has("cost")) score += 1;
   return score;
 }
 
-function validateProvideFeedbackRejectEntries(sourceEntries, taskProfile) {
+function validateProvideFeedbackEntries(sourceEntries, taskProfile) {
   if (sourceEntries.length === 0) {
     return {
       ok: false,
@@ -96,10 +103,20 @@ function validateProvideFeedbackRejectEntries(sourceEntries, taskProfile) {
   const invalidRows = sourceEntries.map((entry) => {
     const missingColumns = [];
     if (!entry?.decision) missingColumns.push("Decision");
-    if (!entry?.rejectionReason) missingColumns.push("Rejection Reason");
-    if (!entry?.comment) missingColumns.push("Comment");
-    const unsupportedDecision = entry?.decision &&
-      String(entry.decision).trim().toLowerCase() !== "reject";
+    const normalizedDecision = String(entry?.decision || "").trim().toLowerCase();
+    if (normalizedDecision === "reject") {
+      if (!entry?.rejectionReason) missingColumns.push("Rejection Reason");
+      if (!entry?.comment) missingColumns.push("Comment");
+    } else if (normalizedDecision === "accept") {
+      if (!entry?.feedbackPodd) missingColumns.push("Feedback PODD");
+      if (!entry?.feedbackLpd) missingColumns.push("Feedback LPD");
+      if (!entry?.drcPoddVsPosdd) missingColumns.push("DRCs (PODD vs POSDD)");
+      if (!entry?.drcLpdVsFpd) missingColumns.push("DRCs (LPD Vs FPD)");
+      if (!entry?.cost) missingColumns.push("Cost");
+    }
+    const unsupportedDecision = Boolean(
+      normalizedDecision && !["accept", "reject"].includes(normalizedDecision)
+    );
     return {
       rowIndex: Number(entry?.rowIndex || 0),
       missingColumns,
@@ -110,7 +127,7 @@ function validateProvideFeedbackRejectEntries(sourceEntries, taskProfile) {
   if (invalidRows.length > 0) {
     const rowSummary = invalidRows.map((entry) => {
       const problems = [...entry.missingColumns];
-      if (entry.unsupportedDecision) problems.push("Decision 当前仅支持 Reject");
+      if (entry.unsupportedDecision) problems.push("Decision 仅支持 Accept 或 Reject");
       return `${entry.rowIndex || "未知"}（${problems.join("、")}）`;
     }).join("，");
     return {
@@ -118,28 +135,57 @@ function validateProvideFeedbackRejectEntries(sourceEntries, taskProfile) {
       missingRows: invalidRows,
       error:
         `Task Type "${String(taskProfile?.taskType || "Provide Feedback").trim()}" ` +
-        `需要 Decision=Reject，并填写 Rejection Reason 和 Comment；Excel 行：${rowSummary}。`,
+        "需要按 Decision 填写对应字段：Reject 填 Rejection Reason 和 Comment；" +
+        "Accept 填 Feedback PODD、Feedback LPD、两个 DRC 和 Cost；" +
+        `Excel 行：${rowSummary}。`,
     };
   }
 
   const actionPayloads = new Set(sourceEntries.map((entry) => {
-    return JSON.stringify({
-      decision: String(entry.decision || "").trim().toLowerCase(),
-      rejectionReason: String(entry.rejectionReason || "").trim().toLowerCase(),
-      comment: String(entry.comment || "").replace(/\r\n/g, "\n").trim(),
-    });
+    const decision = String(entry.decision || "").trim().toLowerCase();
+    return JSON.stringify(decision === "accept"
+      ? {
+          decision,
+          feedbackPodd: normalizeComparable(entry.feedbackPodd),
+          feedbackLpd: normalizeComparable(entry.feedbackLpd),
+          drcPoddVsPosdd: normalizeComparable(entry.drcPoddVsPosdd),
+          drcLpdVsFpd: normalizeComparable(entry.drcLpdVsFpd),
+          cost: normalizeComparable(entry.cost),
+          comment: normalizeMultilineComparable(entry.comment),
+        }
+      : {
+          decision,
+          rejectionReason: normalizeComparable(entry.rejectionReason),
+          comment: normalizeMultilineComparable(entry.comment),
+        });
   }));
   if (actionPayloads.size > 1) {
     return {
       ok: false,
       missingRows: [],
       error:
-        "同一个 Provide Feedback Case 只能提交一次 Reject；相同 Case Number 的 " +
-        "Decision、Rejection Reason 和 Comment 必须一致。",
+        "同一个 Provide Feedback Case 只能提交一次操作；相同 Case Number 的 " +
+        "Decision 及该 Decision 对应的输入字段必须一致。",
     };
   }
 
   return { ok: true, missingRows: [], error: "" };
+}
+
+function isProvideFeedbackInteractionMode(interactionMode) {
+  return [
+    PO_DECISION_TASK_INTERACTION_MODES.PROVIDE_FEEDBACK_CASE_ACTION,
+    PO_DECISION_TASK_INTERACTION_MODES.PROVIDE_FEEDBACK_ACCEPT,
+    PO_DECISION_TASK_INTERACTION_MODES.PROVIDE_FEEDBACK_REJECT,
+  ].includes(interactionMode);
+}
+
+function normalizeComparable(value) {
+  return String(value ?? "").replace(/\s+/g, " ").trim().toLocaleLowerCase("en-US");
+}
+
+function normalizeMultilineComparable(value) {
+  return String(value ?? "").replace(/\r\n/g, "\n").trim();
 }
 
 function resolveSourceRowIndex(row, index) {

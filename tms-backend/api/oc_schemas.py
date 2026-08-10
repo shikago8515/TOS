@@ -4,7 +4,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 MONTH_PATTERN = r"^\d{4}-(0[1-9]|1[0-2])$"
@@ -60,11 +60,42 @@ class AllStylePayload(BaseModel):
         return self
 
 
+class AllStyleBatchItem(AllStylePayload):
+    id: int | None = Field(default=None, ge=1)
+
+
+class AllStyleBatchPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    upserts: list[AllStyleBatchItem] = Field(default_factory=list, max_length=500)
+    delete_ids: list[int] = Field(default_factory=list, max_length=500)
+
+
+class FactoryDirectoryPayload(BaseModel):
+    factory_code: str = Field(min_length=1, max_length=64)
+    factory_name: str = Field(min_length=1, max_length=255)
+
+
+class FactoryDirectoryBatchPayload(BaseModel):
+    items: list[FactoryDirectoryPayload] = Field(min_length=1, max_length=500)
+
+
 class FactoryCapacityPayload(BaseModel):
     factory_code: str = Field(min_length=1, max_length=64)
     factory_name: str = Field(min_length=1, max_length=255)
     capacity_month: str = Field(pattern=MONTH_PATTERN)
     capacity_value: Decimal = Field(ge=0, max_digits=18, decimal_places=2)
+
+
+class FactoryCapacityBatchItem(FactoryCapacityPayload):
+    id: int | None = Field(default=None, ge=1)
+
+
+class FactoryCapacityBatchPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    upserts: list[FactoryCapacityBatchItem] = Field(default_factory=list, max_length=500)
+    delete_ids: list[int] = Field(default_factory=list, max_length=500)
 
 
 class BatchDeleteItem(BaseModel):
@@ -83,6 +114,8 @@ class AllStyleBatchUpdate(BaseModel):
 
 
 class AllStyleBatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     creates: list[AllStyleBatchCreate] = Field(default_factory=list)
     updates: list[AllStyleBatchUpdate] = Field(default_factory=list)
     deletes: list[BatchDeleteItem] = Field(default_factory=list)
@@ -105,6 +138,8 @@ class FactoryCapacityBatchUpdate(BaseModel):
 
 
 class FactoryCapacityBatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     creates: list[FactoryCapacityBatchCreate] = Field(default_factory=list)
     updates: list[FactoryCapacityBatchUpdate] = Field(default_factory=list)
     deletes: list[BatchDeleteItem] = Field(default_factory=list)
@@ -121,6 +156,10 @@ class StatusOverridePayload(BaseModel):
     order_month: str = Field(pattern=MONTH_PATTERN)
     pack: str = Field(min_length=1, max_length=64)
     status: Literal["Y", "N"]
+
+
+class StatusOverrideBatchPayload(BaseModel):
+    items: list[StatusOverridePayload] = Field(min_length=1, max_length=5000)
 
 
 class StatusOverrideBatchCell(BaseModel):

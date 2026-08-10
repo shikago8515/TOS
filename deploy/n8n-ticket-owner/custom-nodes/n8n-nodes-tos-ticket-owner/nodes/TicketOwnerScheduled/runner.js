@@ -63,6 +63,11 @@ async function runScheduledTicketJob({ jobId, log = () => {} }) {
         backendBaseUrl: config.backendBaseUrl,
       },
     };
+    log(
+      `[ticket-playwright] auxiliary workbooks: `
+      + `release=${countWorkbookPayloads(executorPayload, "releaseLookupFiles", "releaseLookupFileBase64")}, `
+      + `factoryPrice=${countWorkbookPayloads(executorPayload, "factoryPriceFiles", "factoryPriceFileBase64")}`
+    );
     let result = null;
     for (
       let browserAttempt = 1;
@@ -130,6 +135,13 @@ async function runScheduledTicketJob({ jobId, log = () => {} }) {
   } finally {
     await stopExecutor(child);
   }
+}
+
+
+function countWorkbookPayloads(payload, listKey, singleBase64Key) {
+  const files = Array.isArray(payload?.[listKey]) ? payload[listKey] : [];
+  if (files.length) return files.length;
+  return String(payload?.[singleBase64Key] || "").trim() ? 1 : 0;
 }
 
 
