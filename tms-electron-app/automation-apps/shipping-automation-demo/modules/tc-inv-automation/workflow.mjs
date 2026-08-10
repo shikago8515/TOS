@@ -2,6 +2,11 @@ import { mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { attachActiveRunBrowserSession } from "../../shared/active-run-browser-session.mjs";
 import { closeOwnedPage, fillLocatorAndVerify } from "../shared/idempotent-actions.mjs";
+import { readInforNexusDocumentFeedback } from "../shared/infornexus-document-feedback.mjs";
+import {
+  createInforNexusRequestContractRecorder,
+  isInforNexusRequestContractCaptureEnabled,
+} from "../shared/infornexus-request-contract-recorder.mjs";
 import { resolveTcInvPdfInvoiceNumber } from "../shared/tc-inv-pdf-name.mjs";
 
 export { resolveTcInvPdfInvoiceNumber } from "../shared/tc-inv-pdf-name.mjs";
@@ -85,6 +90,7 @@ export async function runTcInvInvoiceSearchWorkflow(options) {
   let browserSession = null;
   let context = null;
   let page = null;
+  let requestContractRecorder = null;
   let latestScreenshotPath = "";
   let stage = "登录 Infor Nexus";
   let homeOpened = false;
@@ -145,6 +151,17 @@ export async function runTcInvInvoiceSearchWorkflow(options) {
     }
     page.setDefaultTimeout(config.navigationTimeoutMs);
     page.setDefaultNavigationTimeout(config.navigationTimeoutMs);
+    requestContractRecorder = createInforNexusRequestContractRecorder({
+      artifactsDir,
+      enabled: isInforNexusRequestContractCaptureEnabled(
+        activeRun?.requestBody?.captureRequestContract
+          ?? activeRun?.requestBody?.capture_request_contract,
+      ),
+      log,
+      page,
+      runId: activeRun?.runId,
+      scope: "tc-inv-click",
+    });
 
     await showTcInvBadge("正在打开 Infor Nexus 登录页", {
       phase: "open-login",
@@ -471,6 +488,8 @@ export async function runTcInvInvoiceSearchWorkflow(options) {
       totalRowCount: workbook.rows.length,
       factories: workbook.factories,
       workbookWarnings: workbook.warnings,
+      requestContractCaptureEnabled: Boolean(requestContractRecorder?.enabled),
+      requestContractArtifactPath: requestContractRecorder?.artifactPath || "",
       finalUrl,
       title,
       latestScreenshotPath,
@@ -541,12 +560,20 @@ export async function runTcInvInvoiceSearchWorkflow(options) {
       totalRowCount: workbook.rows.length,
       factories: workbook.factories,
       workbookWarnings: workbook.warnings,
+      requestContractCaptureEnabled: Boolean(requestContractRecorder?.enabled),
+      requestContractArtifactPath: requestContractRecorder?.artifactPath || "",
       finalUrl,
       title,
       latestScreenshotPath,
       message: buildTcInvFailureMessage(error, stage, currentInvoiceNumber || invoiceNumber),
     };
   } finally {
+    await requestContractRecorder?.stop().catch((error) => {
+      log("TC INV request contract artifact persist failed.", {
+        runId: activeRun?.runId,
+        error: error instanceof Error ? error.message : String(error || ""),
+      });
+    });
     if (browserSession && typeof browserSession.close === "function") {
       await browserSession.close();
     } else {
@@ -2375,6 +2402,7 @@ async function clickPreviewValidateButton(page, config, log, runId, invoiceNumbe
     invoiceNumber,
     title: await page.title().catch(() => ""),
     url: page.url(),
+    feedback: await readInforNexusDocumentFeedback(page).catch(() => null),
   };
 
   try {
@@ -2401,6 +2429,7 @@ async function clickPreviewValidateButton(page, config, log, runId, invoiceNumbe
     });
     return result;
   } catch (error) {
+    result.feedback = await readInforNexusDocumentFeedback(page).catch(() => result.feedback || null);
     result.approveResult = await readPreviewApproveAction(page);
     if (error && typeof error === "object") {
       error.tcInvValidateResult = result;

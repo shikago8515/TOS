@@ -27,6 +27,7 @@ import { createShipping2UnreleasedBulkAutomation } from "./shipping2-unreleased-
 import {
   createTcInvAutomation,
   isTcInvAutomationRoute,
+  isTcInvRequestAutomationRoute,
 } from "./modules/tc-inv-automation/index.mjs";
 import {
   createXoTcInvAutomation,
@@ -393,7 +394,10 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && isTcInvAutomationRoute(requestPath)) {
       const body = await readJsonBody(req);
       authorize(req, body);
-      const result = await tcInvAutomation.handleRequest(body);
+      const result = await tcInvAutomation.handleRequest({
+        ...body,
+        executionMode: isTcInvRequestAutomationRoute(requestPath) ? "request" : "click",
+      });
       sendJson(res, result.statusCode, result.body);
       return;
     }

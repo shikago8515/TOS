@@ -6,6 +6,10 @@
 
 - `/run-tc-inv-file`
 - `/api/run-tc-inv-file`
+- `/run-tc-inv-request-file`（独立请求模式，实验入口）
+- `/api/run-tc-inv-request-file`（独立请求模式，实验入口）
+
+现有 `/run-tc-inv-file` 点击链路仍是默认入口。独立请求模式复用登录后的浏览器 Cookie 会话，通过请求完成发票筛选、详情/Build/Preview 表单提交和 Validate，并复用同一份结果 Excel 写入逻辑；在真实回归完成并明确切换前，前端不会自动调用实验入口。
 
 项目书范围：
 
@@ -31,8 +35,11 @@
 ## 结果 Excel
 
 - 结果文件只保留一个 `结果` 工作表。
-- 列固定为 `发票号`、`是否点击validate`、`是否变成approve`。
+- 列固定为 `发票号`、`是否点击validate`、`是否变成approve`、`Validate报错类型`、`Validate报错信息`。
 - Validate 和 Approve 状态均来自逐票执行时的真实网页元素，不根据流程成功状态推断。
+- Validate 后读取客户网站 `table.reviewtablebordercolor` 中的 `VALIDATION ERRORS ON THIS DOCUMENT.` 完整错误行，并同时保留页面警告。
+- 仅日期、PO、LineNumber 等变量不同的重复报错会合并为一条描述，并标注“同类 N 行”；真正不同的报错描述保留为独立内容。
+- 报错信息按归一后的描述模板动态分配背景色：同一描述模板保持同色，不同描述模板使用不同颜色；页面错误、警告和运行错误仍会写入同一结果文件。
 - PDF 按原链路下载完成后再只读检查 Approve；未出现 Approve 仍照常下载并在表中写红色 `×`。
 - 状态为真时写绿色 `√`，状态为假或读取异常时写红色 `×`。
 

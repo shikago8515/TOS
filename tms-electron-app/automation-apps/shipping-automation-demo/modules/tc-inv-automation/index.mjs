@@ -4,16 +4,23 @@ import { persistTcInvArtifacts } from "./artifacts.mjs";
 import { formatTcInvAutomationError } from "./errors.mjs";
 import { parseTcInvWorkbookPayload } from "./workbook.mjs";
 import { runTcInvInvoiceSearchWorkflow } from "./workflow.mjs";
+import { runTcInvRequestWorkflow } from "./request-workflow.mjs";
+
+const REQUEST_ROUTE_PATHS = ["/run-tc-inv-request-file", "/api/run-tc-inv-request-file"];
 
 export const moduleDefinition = {
   id: "tc-inv-automation",
   title: "TC INV 自动化",
   frontendEntryId: "tc-inv-automation",
-  routePaths: ["/run-tc-inv-file", "/api/run-tc-inv-file"],
+  routePaths: ["/run-tc-inv-file", "/api/run-tc-inv-file", ...REQUEST_ROUTE_PATHS],
 };
 
 export function isTcInvAutomationRoute(requestPath) {
   return moduleDefinition.routePaths.includes(requestPath);
+}
+
+export function isTcInvRequestAutomationRoute(requestPath) {
+  return REQUEST_ROUTE_PATHS.includes(requestPath);
 }
 
 export function createTcInvAutomation(deps) {
@@ -29,6 +36,7 @@ export function createTcInvAutomation(deps) {
   } = deps;
 
   async function handleRequest(body) {
+    const requestMode = body?.executionMode === "request";
     const credentials = resolveCredentials(body);
     const workbook = parseTcInvWorkbookPayload(body, deps);
     const inputFileName = normalizeUploadFileName(body);
@@ -42,14 +50,14 @@ export function createTcInvAutomation(deps) {
       : "";
     const firstInvoiceAdjustments = workbook.adjustmentsByInvoice?.[workbook.firstInvoiceNumber] || null;
     const activeRun = registerActiveRun({
-      action: "run-tc-inv-file",
+      action: requestMode ? "run-tc-inv-request-file" : "run-tc-inv-file",
       automationId: moduleDefinition.frontendEntryId,
       browser: config.browser,
       browserMode: body?.browserMode || body?.browser_mode,
       factories: workbook.factories,
       headless,
       inputFileName,
-      inputMode: "tc-inv-invoice-search",
+      inputMode: requestMode ? "tc-inv-invoice-request" : "tc-inv-invoice-search",
       requestBody: body,
       invoiceNumber: workbook.firstInvoiceNumber,
       poddDate: workbook.firstPoddDate,
@@ -63,7 +71,7 @@ export function createTcInvAutomation(deps) {
     });
 
     try {
-      const result = await runTcInvInvoiceSearchWorkflow({
+      const result = await (requestMode ? runTcInvRequestWorkflow : runTcInvInvoiceSearchWorkflow)({
         ...deps,
         activeRun,
         credentials,

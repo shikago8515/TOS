@@ -1,6 +1,26 @@
 import { copyFile, mkdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import {
+  formatInforNexusDocumentFeedback,
+  groupInforNexusValidationDescriptions,
+} from "../shared/infornexus-document-feedback.mjs";
+
+const TC_INV_DESCRIPTION_PALETTE = Object.freeze([
+  { fill: "FFFFC7CE", font: "FF9C0006" },
+  { fill: "FFFCE4D6", font: "FF833C0C" },
+  { fill: "FFFFF2CC", font: "FF7F6000" },
+  { fill: "FFE2F0D9", font: "FF375623" },
+  { fill: "FFDDEBF7", font: "FF1F4E78" },
+  { fill: "FFE4DFEC", font: "FF5F497A" },
+  { fill: "FFD9EAD3", font: "FF274E13" },
+  { fill: "FFF4CCCC", font: "FF660000" },
+  { fill: "FFCFE2F3", font: "FF134F5C" },
+  { fill: "FFD9D2E9", font: "FF351C75" },
+  { fill: "FFFCE5CD", font: "FF783F04" },
+  { fill: "FFC9DAF8", font: "FF073763" },
+]);
+
 export async function persistTcInvArtifacts(options) {
   const { artifactsDir, exceljs, result, rows, runId } = options;
   await mkdir(artifactsDir, { recursive: true });
@@ -86,8 +106,10 @@ export async function writeTcInvResultWorkbook(targetPath, result, exceljs) {
     { key: "invoiceNumber", width: 18 },
     { key: "validateClicked", width: 20 },
     { key: "becameApprove", width: 20 },
+    { key: "feedbackTypeLabel", width: 20 },
+    { key: "feedbackMessage", width: 90 },
   ];
-  worksheet.addRow(["发票号", "是否点击validate", "是否变成approve"]);
+  worksheet.addRow(["发票号", "是否点击validate", "是否变成approve", "Validate报错类型", "Validate报错信息"]);
 
   const headerRow = worksheet.getRow(1);
   headerRow.height = 22;
@@ -96,17 +118,27 @@ export async function writeTcInvResultWorkbook(targetPath, result, exceljs) {
     cell.alignment = { horizontal: "left", vertical: "middle" };
   });
 
-  for (const item of buildTcInvResultRows(result)) {
+  const resultRows = buildTcInvResultRows(result);
+  const colorByDescription = buildTcInvFeedbackColorMap(resultRows);
+  for (const item of resultRows) {
     const row = worksheet.addRow([
       item.invoiceNumber,
       item.validateClicked ? "√" : "×",
       item.becameApprove ? "√" : "×",
+      item.feedbackTypeLabel,
+      item.feedbackMessage,
     ]);
-    row.height = 20;
+    row.height = Math.min(120, Math.max(20, (item.feedbackMessage.split("\n").length + 1) * 18));
     row.getCell(1).font = { name: "Aptos Narrow", size: 11, color: { argb: "FF000000" } };
     row.getCell(1).alignment = { horizontal: "left", vertical: "middle" };
     applyStatusCellStyle(row.getCell(2), item.validateClicked);
     applyStatusCellStyle(row.getCell(3), item.becameApprove);
+    const descriptionPalette = colorByDescription.get(item.feedbackColorKey);
+    applyFeedbackCellStyle(row.getCell(4), item.feedbackType, { palette: descriptionPalette });
+    applyFeedbackCellStyle(row.getCell(5), item.feedbackType, {
+      palette: descriptionPalette,
+      wrapText: true,
+    });
   }
 
   const buffer = await workbook.xlsx.writeBuffer();
@@ -139,12 +171,74 @@ export function buildTcInvResultRows(result) {
   return invoiceNumbers.map((invoiceNumber) => {
     const item = processedByInvoice.get(invoiceNumber);
     const validateResult = item?.previewResult?.validateResult;
+    const feedback = validateResult?.feedback;
+    const structuredFeedbackMessage = formatStructuredTcInvFeedback(feedback);
+    const storedFeedbackMessage = String(feedback?.message || "").trim();
+    const feedbackMessage = structuredFeedbackMessage || storedFeedbackMessage;
+    const runtimeError = !feedbackMessage && item?.ok === false
+      ? String(item?.errorMessage || "").trim()
+      : "";
+    const feedbackType = String(feedback?.type || (runtimeError ? "runtime-error" : ""));
+    const validationGroups = getTcInvValidationGroups(feedback);
+    const resolvedFeedbackMessage = feedbackMessage || runtimeError;
     return {
       invoiceNumber,
       validateClicked: validateResult?.clicked === true,
       becameApprove: validateResult?.approveResult?.becameApprove === true,
+      feedbackType,
+      feedbackTypeLabel: String(feedback?.typeLabel || (runtimeError ? "运行错误" : "")),
+      feedbackMessage: resolvedFeedbackMessage,
+      feedbackColorKey: buildTcInvFeedbackColorKey({
+        feedbackMessage: resolvedFeedbackMessage,
+        feedbackType,
+        validationGroups,
+      }),
     };
   });
+}
+
+export function buildTcInvFeedbackColorMap(rows = []) {
+  const colorByDescription = new Map();
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const key = String(row?.feedbackColorKey || "").trim();
+    if (!key || colorByDescription.has(key)) continue;
+    colorByDescription.set(
+      key,
+      TC_INV_DESCRIPTION_PALETTE[colorByDescription.size % TC_INV_DESCRIPTION_PALETTE.length],
+    );
+  }
+  return colorByDescription;
+}
+
+function formatStructuredTcInvFeedback(feedback) {
+  if (!feedback || typeof feedback !== "object") return "";
+  const hasStructuredFeedback = ["validationErrors", "validationGroups", "warnings", "pageErrors"]
+    .some((key) => Array.isArray(feedback[key]) && feedback[key].length > 0);
+  return hasStructuredFeedback ? formatInforNexusDocumentFeedback(feedback) : "";
+}
+
+function getTcInvValidationGroups(feedback) {
+  const groups = feedback?.validationGroups;
+  if (Array.isArray(groups) && groups.length > 0) {
+    return groups.map((group) => ({
+      signature: String(group?.signature || "").trim(),
+      representative: String(group?.representative || "").trim(),
+      count: Math.max(1, Number(group?.count || 1)),
+    })).filter((group) => group.signature && group.representative);
+  }
+  return groupInforNexusValidationDescriptions(feedback?.validationErrors);
+}
+
+function buildTcInvFeedbackColorKey({ feedbackMessage, feedbackType, validationGroups }) {
+  const signatures = (Array.isArray(validationGroups) ? validationGroups : [])
+    .map((group) => String(group?.signature || "").trim())
+    .filter(Boolean)
+    .sort();
+  if (signatures.length > 0) {
+    return `validation:${signatures.join("||")}`;
+  }
+  const normalizedMessage = String(feedbackMessage || "").replace(/\s+/g, " ").trim().toLowerCase();
+  return normalizedMessage ? `${String(feedbackType || "feedback")}:${normalizedMessage}` : "";
 }
 
 function applyStatusCellStyle(cell, successful) {
@@ -155,6 +249,32 @@ function applyStatusCellStyle(cell, successful) {
     pattern: "solid",
     fgColor: { argb: successful ? "FF92D050" : "FFFF0000" },
   };
+}
+
+function applyFeedbackCellStyle(cell, type, options = {}) {
+  const palette = options.palette || {
+    "validation-error": { fill: "FFFFC7CE", font: "FF9C0006" },
+    "page-error": { fill: "FFF4B183", font: "FF7F3600" },
+    warning: { fill: "FFFFEB9C", font: "FF9C6500" },
+    "runtime-error": { fill: "FFD9E1F2", font: "FF1F4E78" },
+  }[String(type || "")];
+  cell.font = {
+    name: "Aptos Narrow",
+    size: 11,
+    color: { argb: palette?.font || "FF000000" },
+  };
+  cell.alignment = {
+    horizontal: "left",
+    vertical: "top",
+    wrapText: Boolean(options.wrapText),
+  };
+  if (palette) {
+    cell.fill = {
+      type: "pattern",
+      pattern: "solid",
+      fgColor: { argb: palette.fill },
+    };
+  }
 }
 
 function countFailedTcInvRows(rows, failedInvoiceNumbers) {

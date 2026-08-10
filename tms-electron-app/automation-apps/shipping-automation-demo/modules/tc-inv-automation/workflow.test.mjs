@@ -519,6 +519,9 @@ test("keeps PDF download ahead of the reporting-only approve read", () => {
   assert.ok(functionEnd > functionStart, "Approve reader must follow the Validate workflow");
 
   const functionSource = workflowSource.slice(functionStart, functionEnd);
+  const feedbackReadIndex = functionSource.indexOf(
+    "feedback: await readInforNexusDocumentFeedback(page)",
+  );
   const downloadIndex = functionSource.indexOf(
     "result.previewPdfDownloadResult = await downloadTcInvPreviewPdfAfterValidate(",
   );
@@ -526,7 +529,8 @@ test("keeps PDF download ahead of the reporting-only approve read", () => {
     "result.approveResult = await readPreviewApproveAction(page);",
   );
 
-  assert.ok(downloadIndex >= 0, "the existing PDF download call must remain present");
+  assert.ok(feedbackReadIndex >= 0, "Validate must read the customer-page feedback table");
+  assert.ok(downloadIndex > feedbackReadIndex, "feedback must be captured before a PDF failure can interrupt the result");
   assert.ok(
     approveReadIndex > downloadIndex,
     "Approve must be read only after the existing PDF download finishes",
