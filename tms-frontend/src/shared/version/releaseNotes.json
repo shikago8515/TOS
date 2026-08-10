@@ -6,7 +6,9 @@
   "added": [
     "精简 PDF 核对结果表"
   ],
-  "improved": [],
+  "improved": [
+    "升级 TOS 品牌标识与左侧导航：采用 Flow Gate 原生 SVG Logo，并为 Jessica、Sophia、Jane、Eric、Jason、Lucia 增加双色字母头像，提升人员分组辨识度"
+  ],
   "fixed": [
     "修复下载中心执行详情弹窗遮罩未覆盖左侧导航栏的问题，遮罩现在挂载到应用最外层并覆盖整个浏览器视口",
     "加固 Released Bulk 失败行保存保护"

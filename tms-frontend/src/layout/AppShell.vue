@@ -5,13 +5,13 @@
     :style="{ '--sidebar-width': `${sidebarWidth}px` }"
   >
     <aside class="side-nav" :class="{ 'is-open': !isSidebarHidden }">
-      <div class="brand">
-        <div class="brand-mark">
-          <AppIcon name="command" class="brand-logo" />
+      <div class="brand" aria-label="TOS Workstation">
+        <div class="brand-mark" aria-hidden="true">
+          <TosBrandLogo class="brand-logo" />
         </div>
         <div class="brand-text">
-          <h1>TOS</h1>
-          <p>Workstation</p>
+          <strong class="brand-name">TOS</strong>
+          <span class="brand-product">Workstation</span>
         </div>
       </div>
 
@@ -25,6 +25,14 @@
               :aria-expanded="isNavGroupExpanded(group.id)"
               @click="toggleNavGroup(group.id)"
             >
+              <span
+                v-if="group.identity"
+                class="menu-group-avatar"
+                :style="{ '--group-accent': group.identity.accent }"
+                aria-hidden="true"
+              >
+                {{ group.identity.initials }}
+              </span>
               <span class="menu-group-label">{{ group.displayLabel }}</span>
               <AppIcon
                 :name="isNavGroupExpanded(group.id) ? 'chevron-down' : 'chevron-right'"
@@ -386,6 +394,7 @@ import { Moon, Sunny } from '@element-plus/icons-vue'
 import { useKeepAliveStore } from '../app/stores/keepAliveStore'
 import type { RouteTab } from '../app/stores/tabsStore'
 import AppIcon from '../shared/ui/AppIcon.vue'
+import TosBrandLogo from '../shared/ui/TosBrandLogo.vue'
 import RouteTabs from './RouteTabs.vue'
 import { useAppShellModel } from './useAppShellModel'
 
@@ -1780,43 +1789,75 @@ const {
 
 .brand {
   height: var(--topbar-height);
-  padding: 0 20px;
+  position: relative;
+  gap: 11px;
+  padding: 0 16px;
   border-bottom: 1px solid var(--color-border);
   background: var(--color-surface);
 }
 
+.brand::after {
+  position: absolute;
+  bottom: -1px;
+  left: 16px;
+  width: 58px;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #087d78 0%, #45c6b5 78%, transparent 100%);
+  content: '';
+}
+
 .brand-mark {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  background: var(--color-primary);
-  box-shadow: none;
-  transition: transform 0.22s var(--ease-spring), background 0.22s ease;
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 13px;
+  background: #087d78;
+  box-shadow: 0 8px 18px rgba(8, 125, 120, 0.2);
+  transition:
+    transform 0.22s var(--ease-spring),
+    background 0.22s ease,
+    box-shadow 0.22s ease;
 }
 
 .brand-mark:hover {
-  background: var(--color-primary-strong);
-  box-shadow: none;
+  background: #076e6a;
+  box-shadow: 0 10px 22px rgba(8, 125, 120, 0.26);
   transform: translateY(-1px);
 }
 
 .brand-logo {
-  width: 20px;
-  height: 20px;
+  width: 27px;
+  height: 27px;
+  color: #f8faf9;
 }
 
-.brand-text h1 {
-  font-size: 18px;
-  letter-spacing: 0;
-  color: var(--color-text);
+.brand-text {
+  min-width: 0;
+  gap: 1px;
 }
 
-.brand-text p {
-  margin-top: 2px;
-  font-size: 11px;
-  letter-spacing: 0;
-  color: #94a3b8;
+.brand-name {
+  color: var(--color-text, #12233f);
+  font-family: Bahnschrift, 'Segoe UI Variable Display', 'Segoe UI', sans-serif;
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: 0.045em;
+  line-height: 1.05;
+}
+
+.brand-product {
+  overflow: hidden;
+  color: var(--color-muted, #7c8da6);
+  font-family: Bahnschrift, 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  line-height: 1.2;
+  text-overflow: ellipsis;
   text-transform: uppercase;
+  white-space: nowrap;
 }
 
 .nav-scroll {
@@ -1843,8 +1884,58 @@ const {
   background: transparent;
 }
 
+.menu-group-avatar {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  border: 2px solid var(--color-surface);
+  border-radius: 50%;
+  background: var(--group-accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--group-accent) 24%, transparent);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: Bahnschrift, 'Segoe UI', sans-serif;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  transition:
+    transform 0.2s var(--ease-spring),
+    box-shadow 0.2s ease;
+}
+
+.menu-group-title--button:hover .menu-group-avatar,
+.menu-group-title--button[aria-expanded='true'] .menu-group-avatar {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--group-accent) 13%, transparent);
+  transform: translateY(-1px);
+}
+
+.menu-group-title--button[aria-expanded='true'] .menu-group-label {
+  color: var(--color-text);
+  font-weight: 700;
+}
+
+.menu-group-title--button .menu-group-arrow {
+  margin-left: auto;
+}
+
 .menu-group-label {
   letter-spacing: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .brand-mark,
+  .menu-group-avatar {
+    transition: none;
+  }
+
+  .brand-mark:hover,
+  .menu-group-title--button:hover .menu-group-avatar,
+  .menu-group-title--button[aria-expanded='true'] .menu-group-avatar {
+    transform: none;
+  }
 }
 
 .menu-group-items {

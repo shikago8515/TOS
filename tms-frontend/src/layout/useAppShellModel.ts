@@ -15,6 +15,7 @@ import {
   type TosNavGroupDefinition,
   type TosNavParentDefinition,
 } from '../domain/moduleCatalog'
+import { getSidebarGroupIdentity, type SidebarGroupIdentity } from './sidebarIdentity'
 import { i18n, setI18nLanguage } from '../languages'
 import { getDocumentTitle as getLocalizedDocumentTitle } from '../languages/menuLanguage'
 import { koiLanguageToAppLanguage, normalizeKoiLanguage, type KoiLanguage } from '../languages/language'
@@ -49,6 +50,7 @@ interface SidebarGroup extends TosNavGroupDefinition {
   categories: SidebarCategory[]
   hasSingleCategory: boolean
   displayLabel: string
+  identity: SidebarGroupIdentity | null
   isCollapsible: boolean
   showLabel: boolean
 }
@@ -210,6 +212,7 @@ export function useAppShellModel() {
           categories,
           hasSingleCategory: categories.length <= 1,
           displayLabel: getGroupLabel(group),
+          identity: getSidebarGroupIdentity(group.id),
           isCollapsible: group.id !== 'home',
           showLabel: group.id !== 'home',
         }
