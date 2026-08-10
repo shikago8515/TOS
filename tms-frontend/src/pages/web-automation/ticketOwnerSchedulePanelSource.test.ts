@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 const source = readFileSync(
   new URL('./components/TicketOwnerSchedulePanel.vue', import.meta.url),
   'utf8',
-)
+).replace(/\r\n/g, '\n')
 
 describe('TicketOwnerSchedulePanel immediate execution', () => {
   it('normalizes unchanged schedule times before display, edit, and submit', () => {
@@ -36,6 +36,9 @@ describe('TicketOwnerSchedulePanel immediate execution', () => {
   })
 
   it('keeps the desktop schedule column aligned with the form and scrolls its list internally', () => {
+    const leftColumnRule = source.match(/\.schedule-builder__left \{[^}]+\}/)?.[0] || ''
+    const leftCardRule = source.match(/\.schedule-builder__left \.builder-card \{[^}]+\}/)?.[0] || ''
+    const planPanelRule = source.match(/\.schedule-builder__right \.plan-panel \{[^}]+\}/)?.[0] || ''
     expect(source).toContain('grid-template-rows: auto minmax(0, 1fr)')
     expect(source).toContain('contain: size')
     expect(source).toContain('overflow: hidden')
@@ -43,6 +46,12 @@ describe('TicketOwnerSchedulePanel immediate execution', () => {
     expect(source).toContain('flex: 1 1 auto')
     expect(source).toContain('.plan-item {\n  width: 100%;')
     expect(source).toContain('contain: none')
+    expect(leftColumnRule).toContain('grid-template-rows: minmax(0, 1fr)')
+    expect(leftColumnRule).toContain('align-content: stretch')
+    expect(leftCardRule).toContain('align-self: stretch')
+    expect(leftCardRule).not.toContain('height: 100%')
+    expect(planPanelRule).toContain('align-self: stretch')
+    expect(planPanelRule).not.toContain('height: 100%')
   })
 
   it('fits the scheduler in one desktop viewport without scrolling the dialog body', () => {

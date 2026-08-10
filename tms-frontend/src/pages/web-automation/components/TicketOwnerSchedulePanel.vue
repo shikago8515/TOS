@@ -1487,14 +1487,16 @@ function defaultForm(): ScheduleForm {
 }
 
 .schedule-builder__left {
+  grid-template-rows: minmax(0, 1fr);
+  align-content: stretch;
   overflow: hidden;
 }
 
 .schedule-builder__left .builder-card {
   display: flex;
-  height: 100%;
   min-height: 0;
   flex-direction: column;
+  align-self: stretch;
 }
 
 .schedule-builder__left .builder-card__body {
@@ -1866,9 +1868,9 @@ function defaultForm(): ScheduleForm {
 
 .schedule-builder__right .plan-panel {
   display: flex;
-  height: 100%;
   min-height: 0;
   flex-direction: column;
+  align-self: stretch;
   overflow: hidden;
 }
 
@@ -3103,6 +3105,8 @@ function defaultForm(): ScheduleForm {
   }
 
   .schedule-builder__left {
+    grid-template-rows: auto;
+    align-content: start;
     min-height: auto;
     overflow: visible;
   }
@@ -3124,7 +3128,6 @@ function defaultForm(): ScheduleForm {
   }
 
   .schedule-builder__right .plan-panel {
-    height: auto;
     min-height: 390px;
     overflow: visible;
   }
