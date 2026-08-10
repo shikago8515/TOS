@@ -294,15 +294,15 @@ export function patchTaskCenterSource(input) {
 
   const enrichedCombinedRowsMarker =
     "        rows: enrichTicketOwnerRowsWithExcelLookups(combinedRows, excelLookups),";
-  const directCombinedRowsResult = [
+  const legacyDirectCombinedRowsResult = [
     "        rows: n8nDirectTaskCollection?.tasks?.length",
     "          ? combinedRows",
     "          : enrichTicketOwnerRowsWithExcelLookups(combinedRows, excelLookups),",
   ].join(lineEnding);
-  if (source.includes(enrichedCombinedRowsMarker)) {
-    source = source.replace(enrichedCombinedRowsMarker, directCombinedRowsResult);
-  } else if (!source.includes("rows: n8nDirectTaskCollection?.tasks?.length")) {
-    throw new Error("n8n Task Center patch: n8n-only Excel enrichment guard was not found.");
+  if (source.includes(legacyDirectCombinedRowsResult)) {
+    source = source.replace(legacyDirectCombinedRowsResult, enrichedCombinedRowsMarker);
+  } else if (!source.includes(enrichedCombinedRowsMarker)) {
+    throw new Error("n8n Task Center patch: Excel enrichment result was not found.");
   }
 
   const requestRowsPattern =
