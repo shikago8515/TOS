@@ -6,10 +6,13 @@ import {
 import type {
   AllStylePayload,
   AllStyleRecord,
+  AllStyleSummaryResponse,
   AllStyleBatchPayload,
   AllStyleBatchResult,
   AllStyleFilterOptions,
   FactoryDirectoryRecord,
+  FactoryDirectoryBatchResult,
+  FactoryDirectoryDeleteResult,
   FactoryCapacityPayload,
   FactoryCapacityRecord,
   FactoryCapacityBatchPayload,
@@ -42,6 +45,10 @@ interface FactoryCapacityQuery {
   factoryNames: string[]
   months: string[]
   search: string
+}
+
+interface AllStylesSummaryQuery extends AllStylesQuery {
+  groupBy: string[]
 }
 
 function buildQuery(
@@ -99,6 +106,23 @@ export function deleteAllStyle(id: number): Promise<{ ok: boolean }> {
   return requestBackendJson({ method: 'DELETE', path: `/api/oc-master-data/all-styles/${id}` })
 }
 
+export function listAllStylesSummary(query: AllStylesSummaryQuery): Promise<AllStyleSummaryResponse> {
+  return requestBackendJson({
+    path: `/api/oc-master-data/all-styles/summary${buildQuery({
+      page: query.page,
+      page_size: query.pageSize,
+      group_by: query.groupBy,
+      pack: query.packs,
+      season: query.seasons,
+      factory_code: query.factoryCodes,
+      factory_name: query.factoryNames,
+      merch: query.merches,
+      month: query.months,
+      search: query.search,
+    })}`,
+  })
+}
+
 export function saveAllStylesBatch(payload: AllStyleBatchPayload): Promise<AllStyleBatchResult> {
   return requestBackendJson({
     method: 'POST',
@@ -122,6 +146,25 @@ export function createFactoryDirectory(
     method: 'POST',
     path: '/api/oc-master-data/factories',
     body: payload,
+  })
+}
+
+export function saveFactoryDirectoryBatch(
+  items: FactoryDirectoryRecord[],
+): Promise<FactoryDirectoryBatchResult> {
+  return requestBackendJson({
+    method: 'POST',
+    path: '/api/oc-master-data/factories/batch',
+    body: { items },
+  })
+}
+
+export function deleteFactoryDirectory(
+  factoryCode: string,
+): Promise<FactoryDirectoryDeleteResult> {
+  return requestBackendJson({
+    method: 'DELETE',
+    path: `/api/oc-master-data/factories/${encodeURIComponent(factoryCode)}`,
   })
 }
 

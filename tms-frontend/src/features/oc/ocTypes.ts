@@ -24,6 +24,18 @@ export interface AllStyleBatchItem extends AllStylePayload {
   id?: number
 }
 
+export interface AllStyleSummaryRecord {
+  pack: string
+  season: string
+  working_number: string
+  factory_code: string
+  factory_name: string
+  merch: string
+  fc_month: string | null
+  fc_quantity: QuantityValue
+  source_count: number
+}
+
 export interface AllStyleBatchPayload {
   upserts: AllStyleBatchItem[]
   delete_ids: number[]
@@ -37,6 +49,18 @@ export interface AllStyleBatchResult {
 export interface FactoryDirectoryRecord {
   factory_code: string
   factory_name: string
+}
+
+export interface FactoryDirectoryBatchResult {
+  items: FactoryDirectoryRecord[]
+  saved_count: number
+}
+
+export interface FactoryDirectoryDeleteResult {
+  factory_code: string
+  deleted: boolean
+  all_styles_count: number
+  capacity_count: number
 }
 
 export interface AllStyleFilterOptions {
@@ -102,6 +126,10 @@ export interface OcFiltersResponse {
   pack_options: Array<{ pack: string; season: string }>
   default_packs: string[]
   seasons: string[]
+}
+
+export interface AllStyleSummaryResponse extends PagedResponse<AllStyleSummaryRecord> {
+  group_by: string[]
 }
 
 export interface OcPackMetrics {

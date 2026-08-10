@@ -33,6 +33,10 @@ class FactoryDirectoryPayload(BaseModel):
     factory_name: str = Field(min_length=1, max_length=255)
 
 
+class FactoryDirectoryBatchPayload(BaseModel):
+    items: list[FactoryDirectoryPayload] = Field(min_length=1, max_length=500)
+
+
 class FactoryCapacityPayload(BaseModel):
     factory_code: str = Field(min_length=1, max_length=64)
     factory_name: str = Field(min_length=1, max_length=255)

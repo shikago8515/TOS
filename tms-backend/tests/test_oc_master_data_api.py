@@ -54,6 +54,92 @@ class OcMasterDataApiTests(unittest.TestCase):
         self.assertEqual(payload["items"][0]["fc_quantity"], "125000")
         self.assertEqual(payload["total"], 1)
 
+    def test_summarizes_all_styles_by_visible_dimensions(self) -> None:
+        client = _client()
+        store_result = {
+            "items": [{**_all_style_row(), "fc_month": None, "fc_quantity": "205000", "source_count": 2}],
+            "total": 1,
+            "page": 1,
+            "page_size": 50,
+            "group_by": ["pack", "factory_code", "factory_name"],
+        }
+
+        with patch.object(oc_master_data_api, "list_all_styles_summary", return_value=store_result) as summary:
+            response = client.get(
+                "/api/oc-master-data/all-styles/summary",
+                params=[
+                    ("group_by", "pack"),
+                    ("group_by", "factory_code"),
+                    ("group_by", "factory_name"),
+                    ("factory_code", "1L8006"),
+                ],
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["items"][0]["fc_quantity"], "205000")
+        self.assertEqual(response.json()["items"][0]["source_count"], 2)
+        self.assertEqual(
+            summary.call_args.kwargs["group_by"],
+            ["pack", "factory_code", "factory_name"],
+        )
+
+    def test_batch_saves_user_managed_factory_directory(self) -> None:
+        client = _client()
+        store_result = {
+            "items": [
+                {"factory_code": "1L8006", "factory_name": "DDSLT"},
+                {"factory_code": "4LP009", "factory_name": "NEW FACTORY"},
+            ],
+            "saved_count": 2,
+        }
+
+        with patch.object(
+            oc_master_data_api,
+            "save_factory_directory_batch",
+            return_value=store_result,
+        ) as save:
+            response = client.post(
+                "/api/oc-master-data/factories/batch",
+                headers={"X-TOS-User": "Sophia"},
+                json={"items": store_result["items"]},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["saved_count"], 2)
+        self.assertEqual(save.call_args.args[1], "Sophia")
+        self.assertEqual(save.call_args.args[0][1]["factory_code"], "4LP009")
+
+    def test_deletes_an_unused_factory_directory_record(self) -> None:
+        client = _client()
+        store_result = {
+            "factory_code": "4LP009",
+            "deleted": True,
+            "all_styles_count": 0,
+            "capacity_count": 0,
+        }
+
+        with patch.object(oc_master_data_api, "delete_factory_directory", return_value=store_result):
+            response = client.delete("/api/oc-master-data/factories/4LP009")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["deleted"])
+
+    def test_rejects_deleting_a_referenced_factory(self) -> None:
+        client = _client()
+        store_result = {
+            "factory_code": "1L8006",
+            "deleted": False,
+            "all_styles_count": 3,
+            "capacity_count": 1,
+        }
+
+        with patch.object(oc_master_data_api, "delete_factory_directory", return_value=store_result):
+            response = client.delete("/api/oc-master-data/factories/1L8006")
+
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("All Styles 3 条", response.json()["detail"])
+        self.assertIn("Factory OC 1 条", response.json()["detail"])
+
     def test_creates_all_style_and_uses_actor_header(self) -> None:
         client = _client()
         payload = {

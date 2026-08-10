@@ -1,7 +1,7 @@
 <template>
   <OcWorkbookShell
     title="All Styles"
-    :subtitle="`款式主数据 · ${total.toLocaleString()} 条记录`"
+    :subtitle="`${isSummaryView ? '按可见列汇总' : '款式主数据'} · ${total.toLocaleString()} 条记录`"
     :range-label="selectedRangeLabel"
     :search="filters.search"
     :error-message="errorMessage"
@@ -15,6 +15,7 @@
           <ElOption label="Forecast View" value="forecast" />
           <ElOption label="Style Identity" value="identity" />
         </ElSelect>
+        <span v-if="isSummaryView" class="summary-mode-indicator">汇总视图</span>
         <ElButton
           class="workbook-save"
           type="primary"
@@ -32,9 +33,9 @@
         <ElButton text size="small" :icon="ArrowRight" :disabled="!redoStack.length" @click="redo">重做</ElButton>
         <span class="toolbar-divider" />
         <ElButton text size="small" :icon="CopyDocument" @click="copySelectedRows">复制</ElButton>
-        <ElButton text size="small" :icon="DocumentCopy" @click="pasteFromClipboard">粘贴</ElButton>
-        <ElButton text size="small" :icon="Delete" :disabled="!selectedKeys.length" @click="deleteSelectedRows">删除行</ElButton>
-        <ElButton text size="small" :icon="EditPen" @click="openBatchEdit">批量修改</ElButton>
+        <ElButton text size="small" :icon="DocumentCopy" :disabled="isSummaryView" @click="pasteFromClipboard">粘贴</ElButton>
+        <ElButton text size="small" :icon="Delete" :disabled="isSummaryView || !selectedKeys.length" @click="deleteSelectedRows">删除行</ElButton>
+        <ElButton text size="small" :icon="EditPen" :disabled="isSummaryView" @click="openBatchEdit">批量修改</ElButton>
         <span class="toolbar-divider" />
         <ElButton text size="small" :icon="Upload" :loading="importing" @click="selectImportFile">导入</ElButton>
         <ElButton text size="small" :icon="Download" :loading="exporting" @click="exportData">导出</ElButton>
@@ -42,11 +43,14 @@
         <ElPopover placement="bottom-end" trigger="click" :width="210">
           <div class="column-picker">
             <strong>显示列</strong>
-            <ElCheckboxGroup v-model="visibleColumns">
+            <ElCheckboxGroup v-model="visibleColumns" @change="handleVisibleColumnsChange">
               <ElCheckbox v-for="column in columnDefinitions" :key="column.key" :value="column.key">
                 {{ column.label }}
               </ElCheckbox>
             </ElCheckboxGroup>
+            <p v-if="isSummaryView" class="column-picker__hint">
+              当前数量按可见列合计；同时隐藏 Factory Code 与 Factory 时跨工厂汇总。
+            </p>
           </div>
           <template #reference>
             <ElButton text size="small" :icon="Operation">显示列</ElButton>
@@ -57,7 +61,7 @@
           <template #dropdown>
             <ElDropdownMenu>
               <ElDropdownItem command="refresh" :icon="Refresh">刷新数据</ElDropdownItem>
-              <ElDropdownItem command="insert" :icon="Plus">插入空白行</ElDropdownItem>
+              <ElDropdownItem command="insert" :icon="Plus" :disabled="isSummaryView">插入空白行</ElDropdownItem>
               <ElDropdownItem command="template" :icon="Document">下载模板</ElDropdownItem>
               <ElDropdownItem command="factory" :icon="OfficeBuilding">管理工厂</ElDropdownItem>
               <ElDropdownItem command="clear" :icon="Close">清除筛选</ElDropdownItem>
@@ -172,8 +176,10 @@
               :class="{
                 'is-selected': isSelected(row.key),
                 'is-dirty': row.dirty,
+                'is-summary-row': row.readonly,
                 'has-errors': attemptedSave && !isBlankRow(row) && validateEditableRow(row).length,
               }"
+              :title="row.readonly ? `由 ${row.sourceCount} 条明细汇总` : undefined"
             >
               <td class="sheet-row-select">
                 <input
@@ -185,16 +191,21 @@
               </td>
               <td class="sheet-row-number" @click="selectOnlyRow(row.key)">{{ rowIndex + 1 }}</td>
               <td v-if="isColumnVisible('pack')" :class="cellClass(row, 'pack')" @mousedown="startCellSelection(row, 'pack', $event)" @mouseenter="extendCellSelection(row, 'pack')">
-                <input v-model="row.pack" maxlength="64" @focus="beginCellEdit(row, 'pack')" @input="markDirty(row)" />
+                <span v-if="row.readonly" class="summary-cell-value">{{ row.pack || '—' }}</span>
+                <input v-else v-model="row.pack" maxlength="64" @focus="beginCellEdit(row, 'pack')" @input="markDirty(row)" />
               </td>
               <td v-if="isColumnVisible('season')" :class="cellClass(row, 'season')" @mousedown="startCellSelection(row, 'season', $event)" @mouseenter="extendCellSelection(row, 'season')">
-                <input v-model="row.season" maxlength="96" @focus="beginCellEdit(row, 'season')" @input="markDirty(row)" />
+                <span v-if="row.readonly" class="summary-cell-value">{{ row.season || '—' }}</span>
+                <input v-else v-model="row.season" maxlength="96" @focus="beginCellEdit(row, 'season')" @input="markDirty(row)" />
               </td>
               <td v-if="isColumnVisible('working_number')" :class="cellClass(row, 'workingNumber')" @mousedown="startCellSelection(row, 'workingNumber', $event)" @mouseenter="extendCellSelection(row, 'workingNumber')">
-                <input v-model="row.workingNumber" maxlength="128" @focus="beginCellEdit(row, 'workingNumber')" @input="markDirty(row)" />
+                <span v-if="row.readonly" class="summary-cell-value">{{ row.workingNumber || '—' }}</span>
+                <input v-else v-model="row.workingNumber" maxlength="128" @focus="beginCellEdit(row, 'workingNumber')" @input="markDirty(row)" />
               </td>
               <td v-if="isColumnVisible('factory_code')" :class="cellClass(row, 'factoryCode')" @mousedown="startCellSelection(row, 'factoryCode', $event)" @mouseenter="extendCellSelection(row, 'factoryCode')">
+                <span v-if="row.readonly" class="summary-cell-value">{{ row.factoryCode || '—' }}</span>
                 <ElSelect
+                  v-else
                   v-model="row.factoryCode"
                   filterable
                   placeholder="选择工厂"
@@ -204,9 +215,12 @@
                   <ElOption
                     v-for="factory in filterOptions.factories"
                     :key="factory.factory_code"
-                    :label="`${factory.factory_code} · ${factory.factory_name}`"
+                    :label="factory.factory_code"
                     :value="factory.factory_code"
-                  />
+                  >
+                    <span class="factory-option-code">{{ factory.factory_code }}</span>
+                    <small class="factory-option-name">{{ factory.factory_name }}</small>
+                  </ElOption>
                   <template #footer>
                     <button class="factory-option-action" type="button" @click.stop="openFactoryDrawer">
                       <Plus class="factory-option-icon" /> 管理工厂
@@ -215,14 +229,17 @@
                 </ElSelect>
               </td>
               <td v-if="isColumnVisible('factory_name')" :class="['factory-linked-cell', cellClass(row, 'factoryName')]" @mousedown="startCellSelection(row, 'factoryName', $event)" @mouseenter="extendCellSelection(row, 'factoryName')">
-                <Link class="factory-link-icon" />
-                <span>{{ row.factoryName || '自动填充' }}</span>
+                <Link v-if="!row.readonly" class="factory-link-icon" />
+                <span :class="{ 'summary-cell-value': row.readonly }">{{ row.factoryName || (row.readonly ? '—' : '自动填充') }}</span>
               </td>
               <td v-if="isColumnVisible('merch')" :class="cellClass(row, 'merch')" @mousedown="startCellSelection(row, 'merch', $event)" @mouseenter="extendCellSelection(row, 'merch')">
-                <input v-model="row.merch" maxlength="128" @focus="beginCellEdit(row, 'merch')" @input="markDirty(row)" />
+                <span v-if="row.readonly" class="summary-cell-value">{{ row.merch || '—' }}</span>
+                <input v-else v-model="row.merch" maxlength="128" @focus="beginCellEdit(row, 'merch')" @input="markDirty(row)" />
               </td>
               <td v-if="isColumnVisible('fc_month')" :class="cellClass(row, 'fcMonth')" @mousedown="startCellSelection(row, 'fcMonth', $event)" @mouseenter="extendCellSelection(row, 'fcMonth')">
+                <span v-if="row.readonly" class="summary-cell-value">{{ row.fcMonth || '—' }}</span>
                 <ElDatePicker
+                  v-else
                   v-model="row.fcMonth"
                   type="month"
                   value-format="YYYY-MM"
@@ -233,7 +250,11 @@
                 />
               </td>
               <td v-if="isColumnVisible('fc_quantity')" :class="['quantity-cell', cellClass(row, 'fcQuantity')]" @mousedown="startCellSelection(row, 'fcQuantity', $event)" @mouseenter="extendCellSelection(row, 'fcQuantity')">
+                <span v-if="row.readonly" class="summary-cell-value summary-cell-value--quantity">
+                  {{ row.fcQuantity === null ? '—' : formatPcsInput(String(row.fcQuantity)) }}
+                </span>
                 <ElInputNumber
+                  v-else
                   v-model="row.fcQuantity"
                   :min="0"
                   :precision="2"
@@ -308,7 +329,9 @@
       v-model="factoryDrawerVisible"
       :factories="filterOptions.factories"
       :saving="factorySaving"
-      @create="saveFactory"
+      :deleting-code="factoryDeletingCode"
+      @save="saveFactories"
+      @delete="removeFactory"
     />
   </OcWorkbookShell>
 </template>
@@ -340,12 +363,14 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 
 import {
   createAllStyle,
-  createFactoryDirectory,
+  deleteFactoryDirectory,
   deleteAllStyle,
   downloadOcWorkbook,
   getAllStyleFilterOptions,
   importOcWorkbook,
   listAllStyles,
+  listAllStylesSummary,
+  saveFactoryDirectoryBatch,
   saveAllStylesBatch,
   updateAllStyle,
 } from '../../features/oc/ocApi'
@@ -373,6 +398,7 @@ import {
   serializeRowsForClipboard,
   toBatchItem,
   toEditableAllStyleRow,
+  toEditableAllStyleSummaryRow,
   validateEditableRow,
   type EditableAllStyleRow,
 } from './allStylesWorkspace'
@@ -428,10 +454,13 @@ const internalClipboardText = ref('')
 const internalClipboardKind = ref<'cells' | 'rows' | ''>('')
 const activeCell = ref<{ rowKey: string; column: SortKey } | null>(null)
 const lastEditToken = ref('')
+let loadRequestSequence = 0
 const visibleColumns = ref<ColumnKey[]>(columnDefinitions.map((column) => column.key))
+const loadedVisibleColumns = ref<ColumnKey[]>([...visibleColumns.value])
 const activeDataView = ref<'forecast' | 'identity'>('forecast')
 const batchDrawerVisible = ref(false)
 const factoryDrawerVisible = ref(false)
+const factoryDeletingCode = ref('')
 const sortState = reactive<{ key: SortKey | ''; direction: 'asc' | 'desc' }>({ key: '', direction: 'asc' })
 const filters = reactive({
   search: '',
@@ -463,6 +492,7 @@ const batchForm = reactive({
 const { appearance, appearanceStyle } = useWorkbookAppearance('tos:oc:all-styles:appearance')
 
 const visibleColumnDefinitions = computed(() => columnDefinitions.filter((column) => visibleColumns.value.includes(column.key)))
+const isSummaryView = computed(() => visibleColumns.value.length !== columnDefinitions.length)
 const activeFilterCount = computed(() =>
   filters.packs.length
   + filters.seasons.length
@@ -566,6 +596,22 @@ function applyDataView(value: string): void {
     : columnDefinitions.map((column) => column.key)
   cellRange.clearSelection()
   activeCell.value = null
+  void refreshColumnLayout()
+}
+
+function handleVisibleColumnsChange(): void {
+  cellRange.clearSelection()
+  activeCell.value = null
+  void refreshColumnLayout()
+}
+
+async function refreshColumnLayout(): Promise<void> {
+  if (!(await confirmDiscardChanges())) {
+    visibleColumns.value = [...loadedVisibleColumns.value]
+    return
+  }
+  page.value = 1
+  await loadRecords()
 }
 
 function updateAppearance(value: WorkbookAppearance): void {
@@ -626,6 +672,7 @@ function toggleAllRows(): void {
 }
 
 function beginCellEdit(row: EditableAllStyleRow, column: SortKey): void {
+  if (row.readonly) return
   activeCell.value = { rowKey: row.key, column }
   if (!cellRange.isSelected(row.key, column)) cellRange.selectSingle(row.key, column)
   const token = `${row.key}:${column}`
@@ -636,11 +683,13 @@ function beginCellEdit(row: EditableAllStyleRow, column: SortKey): void {
 }
 
 function markDirty(row: EditableAllStyleRow): void {
+  if (row.readonly) return
   row.dirty = true
   ensureDraftRows()
 }
 
 function handleFactoryChange(row: EditableAllStyleRow): void {
+  if (row.readonly) return
   const match = filterOptions.factories.find((factory) => factory.factory_code === row.factoryCode)
   row.factoryName = match?.factory_name || ''
   markDirty(row)
@@ -696,10 +745,14 @@ function ensureDraftRows(): void {
 }
 
 async function loadRecords(): Promise<void> {
+  const requestSequence = ++loadRequestSequence
+  const requestedVisibleColumns = [...visibleColumns.value]
+  const summaryRequested = requestedVisibleColumns.length !== columnDefinitions.length
+  const requestedGroupBy = requestedVisibleColumns.filter((column) => column !== 'fc_quantity')
   loading.value = true
   errorMessage.value = ''
   try {
-    const response = await listAllStyles({
+    const query = {
       page: page.value,
       pageSize: pageSize.value,
       packs: filters.packs,
@@ -709,9 +762,20 @@ async function loadRecords(): Promise<void> {
       merches: filters.merches,
       months: filters.months,
       search: filters.search,
-    })
-    rows.value = response.items.map(toEditableAllStyleRow)
-    ensureDraftRows()
+    }
+    const response = summaryRequested
+      ? await listAllStylesSummary({ ...query, groupBy: requestedGroupBy })
+      : await listAllStyles(query)
+    if (requestSequence !== loadRequestSequence) return
+    rows.value = summaryRequested
+      ? response.items.map((record, index) => toEditableAllStyleSummaryRow(
+          record as Parameters<typeof toEditableAllStyleSummaryRow>[0],
+          (page.value - 1) * pageSize.value + index,
+        ))
+      : response.items.map((record) => toEditableAllStyleRow(
+          record as Parameters<typeof toEditableAllStyleRow>[0],
+        ))
+    if (!summaryRequested) ensureDraftRows()
     total.value = response.total
     loadedPage.value = page.value
     loadedPageSize.value = pageSize.value
@@ -722,13 +786,15 @@ async function loadRecords(): Promise<void> {
     redoStack.value = []
     attemptedSave.value = false
     lastEditToken.value = ''
+    loadedVisibleColumns.value = requestedVisibleColumns
   } catch (error) {
+    if (requestSequence !== loadRequestSequence) return
     errorMessage.value = readErrorMessage(error, 'All Styles 数据加载失败。')
     rows.value = []
-    ensureDraftRows()
+    if (!summaryRequested) ensureDraftRows()
     total.value = 0
   } finally {
-    loading.value = false
+    if (requestSequence === loadRequestSequence) loading.value = false
   }
 }
 
@@ -825,6 +891,10 @@ async function changePageSize(): Promise<void> {
 }
 
 function insertRow(): void {
+  if (isSummaryView.value) {
+    ElMessage.info('汇总视图仅用于核对合计；显示全部列后可以新增或修改明细。')
+    return
+  }
   pushHistory()
   const row = createEmptyAllStyleRow()
   const activeIndex = activeCell.value
@@ -839,6 +909,10 @@ function insertRow(): void {
 }
 
 function deleteSelectedRows(): void {
+  if (isSummaryView.value) {
+    ElMessage.info('汇总视图不能删除底层明细，请显示全部列后操作。')
+    return
+  }
   if (!selectedKeys.value.length) {
     ElMessage.info('请先选择需要删除的行。')
     return
@@ -887,6 +961,10 @@ async function copySelectedRows(): Promise<void> {
 }
 
 async function pasteFromClipboard(): Promise<void> {
+  if (isSummaryView.value) {
+    ElMessage.info('汇总视图不能粘贴数据，请显示全部列后操作。')
+    return
+  }
   let text = internalClipboardText.value
   if (!text) {
     try {
@@ -926,6 +1004,11 @@ function handleCopyEvent(event: ClipboardEvent): void {
 }
 
 function handlePasteEvent(event: ClipboardEvent): void {
+  if (isSummaryView.value) {
+    event.preventDefault()
+    ElMessage.info('汇总视图不能粘贴数据，请显示全部列后操作。')
+    return
+  }
   const text = event.clipboardData?.getData('text/plain') || ''
   if (!text.trim()) return
   event.preventDefault()
@@ -1036,6 +1119,10 @@ function applyClipboardText(text: string, mode: 'insert' | 'overwrite'): void {
 }
 
 function openBatchEdit(): void {
+  if (isSummaryView.value) {
+    ElMessage.info('汇总视图不能修改底层明细，请显示全部列后操作。')
+    return
+  }
   if (!selectedKeys.value.length) {
     ElMessage.info('请先选择需要批量修改的行。')
     return
@@ -1187,16 +1274,47 @@ function openFactoryDrawer(): void {
   factoryDrawerVisible.value = true
 }
 
-async function saveFactory(payload: FactoryDirectoryRecord): Promise<void> {
+async function saveFactories(payloads: FactoryDirectoryRecord[]): Promise<void> {
   factorySaving.value = true
   try {
-    const saved = await createFactoryDirectory(payload)
-    filterOptions.factories = mergeFactories(filterOptions.factories, [saved])
-    ElMessage.success(`${saved.factory_code} · ${saved.factory_name} 已添加。`)
+    const result = await saveFactoryDirectoryBatch(payloads)
+    filterOptions.factories = mergeFactories(filterOptions.factories, result.items)
+    factoryDrawerVisible.value = false
+    ElMessage.success(`已保存 ${result.saved_count} 条工厂映射。`)
   } catch (error) {
-    ElMessage.error(readErrorMessage(error, '工厂添加失败。'))
+    ElMessage.error(readErrorMessage(error, '工厂目录保存失败。'))
   } finally {
     factorySaving.value = false
+  }
+}
+
+async function removeFactory(factory: FactoryDirectoryRecord): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      `确定删除 ${factory.factory_code} · ${factory.factory_name}？已被业务数据引用的工厂不会被删除。`,
+      '删除工厂',
+      {
+        type: 'warning',
+        confirmButtonText: '删除',
+        cancelButtonText: '取消',
+      },
+    )
+  } catch (_error) {
+    return
+  }
+  factoryDeletingCode.value = factory.factory_code
+  try {
+    await deleteFactoryDirectory(factory.factory_code)
+    filterOptions.factories = filterOptions.factories.filter(
+      (entry) => entry.factory_code !== factory.factory_code,
+    )
+    filters.factoryCodes = filters.factoryCodes.filter((value) => value !== factory.factory_code)
+    filters.factoryNames = filters.factoryNames.filter((value) => value !== factory.factory_name)
+    ElMessage.success(`${factory.factory_code} · ${factory.factory_name} 已删除。`)
+  } catch (error) {
+    ElMessage.error(readErrorMessage(error, '工厂删除失败。'))
+  } finally {
+    factoryDeletingCode.value = ''
   }
 }
 

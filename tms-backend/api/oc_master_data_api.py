@@ -17,6 +17,7 @@ from api.oc_schemas import (
     AllStylePayload,
     FactoryCapacityBatchPayload,
     FactoryCapacityPayload,
+    FactoryDirectoryBatchPayload,
     FactoryDirectoryPayload,
 )
 from modules.oc_master_data_module import (
@@ -32,14 +33,17 @@ from utils.oc_store import (
     create_factory_directory,
     create_factory_capacity,
     delete_all_style,
+    delete_factory_directory,
     delete_factory_capacity,
     find_import_batch,
     list_all_styles,
+    list_all_styles_summary,
     list_all_style_filter_options,
     list_factory_directory,
     list_factory_capacities,
     list_factory_capacity_filter_options,
     save_factory_capacities_batch,
+    save_factory_directory_batch,
     save_all_styles_batch,
     update_all_style,
     update_factory_directory,
@@ -125,6 +129,36 @@ def post_all_style(
         raise _store_error(exc) from exc
 
 
+@router.get("/all-styles/summary")
+def get_all_styles_summary(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=50, ge=1, le=200),
+    group_by: list[str] | None = Query(default=None),
+    pack: list[str] | None = Query(default=None),
+    season: list[str] | None = Query(default=None),
+    factory_code: list[str] | None = Query(default=None),
+    factory_name: list[str] | None = Query(default=None),
+    merch: list[str] | None = Query(default=None),
+    month: list[str] | None = Query(default=None),
+    search: str = Query(default="", max_length=128),
+) -> dict[str, Any]:
+    try:
+        return list_all_styles_summary(
+            page=page,
+            page_size=page_size,
+            group_by=group_by or [],
+            pack=pack or [],
+            season=season or [],
+            factory_code=factory_code or [],
+            factory_name=factory_name or [],
+            merch=merch or [],
+            month=month or [],
+            search=search,
+        )
+    except Exception as exc:
+        raise _store_error(exc) from exc
+
+
 @router.post("/all-styles/batch")
 def post_all_styles_batch(
     payload: AllStyleBatchPayload,
@@ -167,6 +201,20 @@ def post_factory_directory(
         raise _store_error(exc) from exc
 
 
+@router.post("/factories/batch")
+def post_factory_directory_batch(
+    payload: FactoryDirectoryBatchPayload,
+    x_tos_user: str | None = Header(default=None),
+) -> dict[str, Any]:
+    try:
+        return save_factory_directory_batch(
+            [item.model_dump() for item in payload.items],
+            _actor(x_tos_user),
+        )
+    except Exception as exc:
+        raise _store_error(exc) from exc
+
+
 @router.put("/factories/{factory_code}")
 def put_factory_directory(
     factory_code: str,
@@ -186,6 +234,26 @@ def put_factory_directory(
     if record is None:
         raise HTTPException(status_code=404, detail="工厂不存在。")
     return record
+
+
+@router.delete("/factories/{factory_code}")
+def delete_factory_directory_record(factory_code: str) -> dict[str, Any]:
+    try:
+        result = delete_factory_directory(factory_code)
+    except Exception as exc:
+        raise _store_error(exc) from exc
+    if result["all_styles_count"] or result["capacity_count"]:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"工厂 {result['factory_code']} 已被业务数据引用："
+                f"All Styles {result['all_styles_count']} 条，"
+                f"Factory OC {result['capacity_count']} 条，不能直接删除。"
+            ),
+        )
+    if not result["deleted"]:
+        raise HTTPException(status_code=404, detail="工厂目录中不存在该记录。")
+    return result
 
 
 @router.put("/all-styles/{record_id}")

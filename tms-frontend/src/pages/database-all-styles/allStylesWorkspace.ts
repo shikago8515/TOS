@@ -1,6 +1,7 @@
 import type {
   AllStyleBatchItem,
   AllStyleRecord,
+  AllStyleSummaryRecord,
   FactoryDirectoryRecord,
 } from '../../features/oc/ocTypes'
 import { parseQuantity } from '../../features/oc/ocFormatters'
@@ -18,6 +19,8 @@ export interface EditableAllStyleRow {
   fcQuantity: number | null
   dirty: boolean
   isNew: boolean
+  readonly: boolean
+  sourceCount: number
 }
 
 const clipboardHeaders = [
@@ -52,6 +55,38 @@ export function toEditableAllStyleRow(record: AllStyleRecord): EditableAllStyleR
     fcQuantity: parseQuantity(record.fc_quantity),
     dirty: false,
     isNew: false,
+    readonly: false,
+    sourceCount: 1,
+  }
+}
+
+export function toEditableAllStyleSummaryRow(
+  record: AllStyleSummaryRecord,
+  index: number,
+): EditableAllStyleRow {
+  const identity = [
+    record.pack,
+    record.season,
+    record.working_number,
+    record.factory_code,
+    record.factory_name,
+    record.merch,
+    record.fc_month || '',
+  ].join('|')
+  return {
+    key: `summary-${index}-${identity}`,
+    pack: record.pack || '',
+    season: record.season || '',
+    workingNumber: record.working_number || '',
+    factoryCode: record.factory_code || '',
+    factoryName: record.factory_name || '',
+    merch: record.merch || '',
+    fcMonth: record.fc_month || '',
+    fcQuantity: parseQuantity(record.fc_quantity),
+    dirty: false,
+    isNew: false,
+    readonly: true,
+    sourceCount: Number(record.source_count || 0),
   }
 }
 
@@ -68,6 +103,8 @@ export function createEmptyAllStyleRow(): EditableAllStyleRow {
     fcQuantity: null,
     dirty: true,
     isNew: true,
+    readonly: false,
+    sourceCount: 1,
   }
 }
 

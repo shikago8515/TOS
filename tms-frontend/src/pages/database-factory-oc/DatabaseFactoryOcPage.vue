@@ -251,7 +251,9 @@
       v-model="factoryDrawerVisible"
       :factories="filterOptions.factories"
       :saving="factorySaving"
-      @create="saveFactory"
+      :deleting-code="factoryDeletingCode"
+      @save="saveFactories"
+      @delete="removeFactory"
     />
   </OcWorkbookShell>
 </template>
@@ -282,13 +284,14 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 
 import {
   createFactoryCapacity,
-  createFactoryDirectory,
+  deleteFactoryDirectory,
   deleteFactoryCapacity,
   downloadOcWorkbook,
   getFactoryCapacityFilterOptions,
   importOcWorkbook,
   listFactoryCapacities,
   saveFactoryCapacitiesBatch,
+  saveFactoryDirectoryBatch,
   updateFactoryCapacity,
 } from '../../features/oc/ocApi'
 import type {
@@ -360,6 +363,7 @@ const activeCell = ref<{ rowKey: string; column: SortKey } | null>(null)
 const lastEditToken = ref('')
 const batchDrawerVisible = ref(false)
 const factoryDrawerVisible = ref(false)
+const factoryDeletingCode = ref('')
 const filters = reactive({ search: '', factoryCodes: [] as string[], factoryNames: [] as string[], months: [] as string[] })
 const appliedFilters = ref(cloneFilterState(filters))
 const filterOptions = reactive<FactoryCapacityFilterOptions>({ factories: [...defaultFactories], months: [] })
@@ -977,16 +981,47 @@ function openFactoryDrawer(): void {
   factoryDrawerVisible.value = true
 }
 
-async function saveFactory(payload: FactoryDirectoryRecord): Promise<void> {
+async function saveFactories(payloads: FactoryDirectoryRecord[]): Promise<void> {
   factorySaving.value = true
   try {
-    const saved = await createFactoryDirectory(payload)
-    filterOptions.factories = mergeFactories(filterOptions.factories, [saved])
-    ElMessage.success(`${saved.factory_code} · ${saved.factory_name} 已添加。`)
+    const result = await saveFactoryDirectoryBatch(payloads)
+    filterOptions.factories = mergeFactories(filterOptions.factories, result.items)
+    factoryDrawerVisible.value = false
+    ElMessage.success(`已保存 ${result.saved_count} 条工厂映射。`)
   } catch (error) {
-    ElMessage.error(readErrorMessage(error, '工厂添加失败。'))
+    ElMessage.error(readErrorMessage(error, '工厂目录保存失败。'))
   } finally {
     factorySaving.value = false
+  }
+}
+
+async function removeFactory(factory: FactoryDirectoryRecord): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      `确定删除 ${factory.factory_code} · ${factory.factory_name}？已被业务数据引用的工厂不会被删除。`,
+      '删除工厂',
+      {
+        type: 'warning',
+        confirmButtonText: '删除',
+        cancelButtonText: '取消',
+      },
+    )
+  } catch (_error) {
+    return
+  }
+  factoryDeletingCode.value = factory.factory_code
+  try {
+    await deleteFactoryDirectory(factory.factory_code)
+    filterOptions.factories = filterOptions.factories.filter(
+      (entry) => entry.factory_code !== factory.factory_code,
+    )
+    filters.factoryCodes = filters.factoryCodes.filter((value) => value !== factory.factory_code)
+    filters.factoryNames = filters.factoryNames.filter((value) => value !== factory.factory_name)
+    ElMessage.success(`${factory.factory_code} · ${factory.factory_name} 已删除。`)
+  } catch (error) {
+    ElMessage.error(readErrorMessage(error, '工厂删除失败。'))
+  } finally {
+    factoryDeletingCode.value = ''
   }
 }
 

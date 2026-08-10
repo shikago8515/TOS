@@ -115,6 +115,20 @@ html.oc-workbook-fallback-fullscreen .content-shell {
   margin-bottom: 10px;
 }
 
+.summary-mode-indicator {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  color: #08766e;
+  font-size: 10px;
+  font-weight: 700;
+  border: 1px solid #bfe4df;
+  border-radius: 4px;
+  background: #edf8f6;
+  white-space: nowrap;
+}
+
 .workbook-heading {
   flex: 0 0 auto;
 }
@@ -598,6 +612,26 @@ html.oc-workbook-fallback-fullscreen .content-shell {
   font-variant-numeric: tabular-nums;
 }
 
+.spreadsheet-table tbody tr.is-summary-row td:not(.sheet-row-select):not(.sheet-row-number) {
+  background: #f7fbfa;
+}
+
+.summary-cell-value {
+  display: block;
+  min-width: 0;
+  padding: 0 12px;
+  overflow: hidden;
+  color: #304257;
+  line-height: 43px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.summary-cell-value--quantity {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 .factory-linked-cell {
   display: table-cell;
   padding: 0 12px !important;
@@ -614,6 +648,10 @@ html.oc-workbook-fallback-fullscreen .content-shell {
 
 .factory-linked-cell span {
   vertical-align: middle;
+}
+
+.factory-linked-cell .summary-cell-value {
+  padding: 0;
 }
 
 .filler-row td {
@@ -798,6 +836,27 @@ html.oc-workbook-fallback-fullscreen .content-shell {
 
 .column-picker .el-checkbox {
   margin-right: 0;
+}
+
+.column-picker__hint {
+  margin: 8px 0 0;
+  padding-top: 8px;
+  color: #607288;
+  font-size: 10px;
+  line-height: 1.5;
+  border-top: 1px solid #e2e9ee;
+}
+
+.factory-option-code {
+  display: inline-block;
+  min-width: 72px;
+  color: #25384d;
+  font-weight: 700;
+}
+
+.factory-option-name {
+  color: #74859a;
+  font-size: 11px;
 }
 
 .factory-option-action,

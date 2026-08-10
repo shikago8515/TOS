@@ -5,6 +5,7 @@ import {
   parseClipboardRows,
   serializeRowsForClipboard,
   toBatchItem,
+  toEditableAllStyleSummaryRow,
   validateEditableRow,
 } from './allStylesWorkspace'
 
@@ -56,5 +57,28 @@ describe('All Styles Excel workspace', () => {
     expect(text).toContain('Working Number')
     expect(text).toContain('FC Qty (pcs)')
     expect(text).toContain('SS27 RC LIBERTY PACK')
+  })
+
+  it('maps an aggregated response to a readonly workbook row', () => {
+    const row = toEditableAllStyleSummaryRow({
+      pack: 'SS27 RC LIBERTY PACK',
+      season: 'SS27',
+      working_number: 'RC27030W000',
+      factory_code: '1L8006',
+      factory_name: 'DDSLT',
+      merch: 'Kelly/Kate',
+      fc_month: null,
+      fc_quantity: '180000',
+      source_count: 2,
+    }, 0)
+
+    expect(row).toMatchObject({
+      factoryCode: '1L8006',
+      factoryName: 'DDSLT',
+      fcMonth: '',
+      fcQuantity: 180000,
+      readonly: true,
+      sourceCount: 2,
+    })
   })
 })
