@@ -147,6 +147,13 @@
                     </ElSelect>
                   </label>
 
+                  <TicketOwnerScheduleAuxiliaryFiles
+                    :saved-files="editingScheduleAuxiliaryFiles"
+                    v-model:release-files="pendingReleaseFiles"
+                    v-model:factory-price-files="pendingFactoryPriceFiles"
+                    @clear-saved="clearSavedAuxiliaryFiles"
+                  />
+
                   <div class="inline-fields">
                     <label class="field">
                       <span>多久执行一次</span>
@@ -241,6 +248,7 @@
                   <div><dt>执行安排</dt><dd>{{ schedulePreviewFrequency }}</dd></div>
                   <div><dt>使用账号</dt><dd>{{ schedulePreviewAccount }}</dd></div>
                   <div><dt>报告邮箱</dt><dd>{{ form.notificationEmail || '尚未填写' }}</dd></div>
+                  <div><dt>辅助表</dt><dd>{{ schedulePreviewAuxiliaryFiles }}</dd></div>
                   <div>
                     <dt>启用状态</dt>
                     <dd class="preview-state" :class="{ 'preview-state--paused': !form.enabled }">
@@ -290,6 +298,10 @@
                       <div class="plan-item__email">
                         <dt>报告邮箱</dt>
                         <dd>{{ schedule.notificationEmail }}</dd>
+                      </div>
+                      <div class="plan-item__email">
+                        <dt>辅助表</dt>
+                        <dd>{{ scheduleAuxiliarySummary(schedule) }}</dd>
                       </div>
                     </dl>
                     <footer>
@@ -478,13 +490,21 @@ import {
 } from 'element-plus'
 import AppIcon from '../../../shared/ui/AppIcon.vue'
 import TicketOwnerNotificationEmailField from './ticket-owner-scheduler/TicketOwnerNotificationEmailField.vue'
+import TicketOwnerScheduleAuxiliaryFiles from './ticket-owner-scheduler/TicketOwnerScheduleAuxiliaryFiles.vue'
+import {
+  emptyScheduleAuxiliaryFiles,
+  normalizeScheduleAuxiliaryFiles,
+  type ScheduleAuxiliaryFiles,
+} from './ticket-owner-scheduler/auxiliaryFiles'
 import {
   DEFAULT_TICKET_OWNER_NOTIFICATION_EMAIL,
   isValidTicketOwnerNotificationEmail,
   normalizeTicketOwnerNotificationEmail,
 } from './ticket-owner-scheduler/emailConfig'
+import { normalizeTicketOwnerRunTime } from './ticket-owner-scheduler/timeConfig'
 import {
   readErrorMessage,
+  postFormData,
   requestBackendBlob,
   requestBackendJson,
 } from '../../../shared/api/backendClient'
@@ -523,6 +543,7 @@ type Schedule = {
   detailConcurrency: number
   requestFirst: boolean
   notificationEmail: string
+  auxiliaryFiles: ScheduleAuxiliaryFiles
   nextRunAt: string
   nextRunAtBeijing: string
 }
@@ -582,6 +603,8 @@ const accounts = ref<Account[]>([])
 const schedules = ref<Schedule[]>([])
 const jobs = ref<ScheduleJob[]>([])
 const form = reactive<ScheduleForm>(defaultForm())
+const pendingReleaseFiles = ref<File[]>([])
+const pendingFactoryPriceFiles = ref<File[]>([])
 let dialogTrigger: HTMLElement | null = null
 let previousBodyOverflow = ''
 let bodyScrollLocked = false
@@ -679,6 +702,15 @@ const schedulePreviewFrequency = computed(() => {
     .join('、')
   return `每周${weekdays || '未选择日期'} ${form.runTime || '09:00'}`
 })
+const editingScheduleAuxiliaryFiles = computed(() => {
+  const schedule = schedules.value.find((item) => item.scheduleId === editingScheduleId.value)
+  return schedule?.auxiliaryFiles || emptyScheduleAuxiliaryFiles()
+})
+const schedulePreviewAuxiliaryFiles = computed(() => auxiliaryFilesSummary(
+  editingScheduleAuxiliaryFiles.value,
+  pendingReleaseFiles.value,
+  pendingFactoryPriceFiles.value,
+))
 
 watch(() => props.selectedAccountKey, (accountKey) => {
   const normalized = String(accountKey || '').trim()
@@ -814,7 +846,11 @@ async function refreshAll(): Promise<boolean> {
         backendTarget: 'remote',
       }),
     ])
-    schedules.value = schedulePayload.schedules || []
+    schedules.value = (schedulePayload.schedules || []).map((schedule) => ({
+      ...schedule,
+      runTime: normalizeTicketOwnerRunTime(schedule.runTime),
+      auxiliaryFiles: normalizeScheduleAuxiliaryFiles(schedule.auxiliaryFiles),
+    }))
     jobs.value = (jobPayload.jobs || []).sort((left, right) => (
       new Date(right.scheduledFor || 0).getTime() - new Date(left.scheduledFor || 0).getTime()
     ))
@@ -835,18 +871,19 @@ async function saveSchedule(): Promise<void> {
   saving.value = true
   notice.value = ''
   try {
-    const path = editingScheduleId.value
+    const wasEditing = Boolean(editingScheduleId.value)
+    const path = wasEditing
       ? `${API_ROOT}/schedules/${encodeURIComponent(editingScheduleId.value)}`
       : `${API_ROOT}/schedules`
-    await requestBackendJson({
-      method: editingScheduleId.value ? 'PUT' : 'POST',
+    const response = await requestBackendJson<{ schedule: Schedule }>({
+      method: wasEditing ? 'PUT' : 'POST',
       path,
       backendTarget: 'remote',
       body: {
         scheduleName: form.scheduleName,
         accountKey: form.accountKey,
         cadence: form.cadence,
-        runTime: form.runTime,
+        runTime: normalizeTicketOwnerRunTime(form.runTime),
         intervalMinutes: form.intervalMinutes,
         weekdays: form.weekdays,
         timezone: 'Asia/Shanghai',
@@ -858,11 +895,23 @@ async function saveSchedule(): Promise<void> {
         options: {},
       },
     })
-    const successMessage = editingScheduleId.value ? '计划已更新。' : '计划已创建。'
+    const scheduleId = String(response.schedule?.scheduleId || editingScheduleId.value).trim()
+    if (!scheduleId) throw new Error('计划已保存，但没有返回任务编号，无法保存辅助表。')
+    editingScheduleId.value = scheduleId
+    const uploadedFileCount = await uploadPendingAuxiliaryFiles(scheduleId)
+    const successMessage = wasEditing ? '计划已更新。' : '计划已创建。'
     resetForm()
-    if (await refreshAll()) setNotice(successMessage, 'success')
+    if (await refreshAll()) {
+      setNotice(
+        uploadedFileCount > 0
+          ? `${successMessage.replace('。', '')}，已保存 ${uploadedFileCount} 个辅助表文件。`
+          : successMessage,
+        'success',
+      )
+    }
   } catch (error) {
-    setNotice(readErrorMessage(error, '保存计划失败。'), 'warning')
+    await refreshAll()
+    setNotice(readErrorMessage(error, '保存计划或辅助表失败。已保存的内容不会丢失，可直接重试。'), 'warning')
   } finally {
     saving.value = false
   }
@@ -933,11 +982,13 @@ function stopTriggeredJobPolling(): void {
 
 function editSchedule(schedule: Schedule): void {
   editingScheduleId.value = schedule.scheduleId
+  pendingReleaseFiles.value = []
+  pendingFactoryPriceFiles.value = []
   Object.assign(form, {
     scheduleName: schedule.scheduleName,
     accountKey: schedule.accountKey,
     cadence: schedule.cadence,
-    runTime: schedule.runTime || '09:00',
+    runTime: normalizeTicketOwnerRunTime(schedule.runTime),
     intervalMinutes: schedule.intervalMinutes || 60,
     weekdays: [...(schedule.weekdays || [1, 2, 3, 4, 5])],
     enabled: schedule.enabled,
@@ -982,8 +1033,77 @@ async function deleteSchedule(schedule: Schedule): Promise<void> {
 
 function resetForm(): void {
   editingScheduleId.value = ''
+  pendingReleaseFiles.value = []
+  pendingFactoryPriceFiles.value = []
   const accountKey = form.accountKey || accounts.value[0]?.accountKey || ''
   Object.assign(form, defaultForm(), { accountKey })
+}
+
+async function uploadPendingAuxiliaryFiles(scheduleId: string): Promise<number> {
+  let uploadedFileCount = 0
+  if (pendingReleaseFiles.value.length) {
+    await uploadScheduleAuxiliaryFileSet(scheduleId, 'release', pendingReleaseFiles.value)
+    uploadedFileCount += pendingReleaseFiles.value.length
+    pendingReleaseFiles.value = []
+  }
+  if (pendingFactoryPriceFiles.value.length) {
+    await uploadScheduleAuxiliaryFileSet(scheduleId, 'factory-price', pendingFactoryPriceFiles.value)
+    uploadedFileCount += pendingFactoryPriceFiles.value.length
+    pendingFactoryPriceFiles.value = []
+  }
+  return uploadedFileCount
+}
+
+async function uploadScheduleAuxiliaryFileSet(
+  scheduleId: string,
+  fileType: 'release' | 'factory-price',
+  files: File[],
+): Promise<void> {
+  const formData = new FormData()
+  files.forEach((file) => formData.append('files', file, file.name))
+  await postFormData({
+    path: `${API_ROOT}/schedules/${encodeURIComponent(scheduleId)}/auxiliary-files/${fileType}`,
+    formData,
+    backendTarget: 'remote',
+  })
+}
+
+async function clearSavedAuxiliaryFiles(fileType: 'release' | 'factoryPrice'): Promise<void> {
+  const scheduleId = editingScheduleId.value
+  if (!scheduleId) return
+  const label = fileType === 'release' ? 'Release / Unrelease 表' : 'Factory Price 表'
+  try {
+    await ElMessageBox.confirm(
+      `确认移除该定时任务已保存的 ${label} 吗？后续采集仍会继续，但对应补全字段将保持为空。`,
+      '移除辅助表',
+      {
+        confirmButtonText: '移除',
+        cancelButtonText: '取消',
+        type: 'warning',
+      },
+    )
+  } catch {
+    return
+  }
+  try {
+    const endpointType = fileType === 'release' ? 'release' : 'factory-price'
+    const response = await requestBackendJson<{ schedule: Schedule }>({
+      method: 'DELETE',
+      path: `${API_ROOT}/schedules/${encodeURIComponent(scheduleId)}/auxiliary-files/${endpointType}`,
+      backendTarget: 'remote',
+    })
+    const updatedSchedule = {
+      ...response.schedule,
+      runTime: normalizeTicketOwnerRunTime(response.schedule.runTime),
+      auxiliaryFiles: normalizeScheduleAuxiliaryFiles(response.schedule.auxiliaryFiles),
+    }
+    schedules.value = schedules.value.map((schedule) => (
+      schedule.scheduleId === scheduleId ? updatedSchedule : schedule
+    ))
+    setNotice(`${label} 已移除，其他定时设置未改变。`, 'success')
+  } catch (error) {
+    setNotice(readErrorMessage(error, `移除 ${label} 失败。`), 'warning')
+  }
 }
 
 async function downloadFile(file: ResultFile): Promise<void> {
@@ -1027,6 +1147,24 @@ function scheduleDescription(schedule: Schedule): string {
     .map((item) => item.label)
     .join('、')
   return `${labels || '未选择日期'} ${schedule.runTime}`
+}
+
+function scheduleAuxiliarySummary(schedule: Schedule): string {
+  return auxiliaryFilesSummary(normalizeScheduleAuxiliaryFiles(schedule.auxiliaryFiles))
+}
+
+function auxiliaryFilesSummary(
+  savedFiles: ScheduleAuxiliaryFiles,
+  pendingRelease: File[] = [],
+  pendingFactoryPrice: File[] = [],
+): string {
+  const releaseCount = pendingRelease.length || savedFiles.release.length
+  const factoryPriceCount = pendingFactoryPrice.length || savedFiles.factoryPrice.length
+  if (!releaseCount && !factoryPriceCount) return '未配置（不影响采集）'
+  const parts: string[] = []
+  if (releaseCount) parts.push(`Release ${releaseCount} 个`)
+  if (factoryPriceCount) parts.push(`Factory Price ${factoryPriceCount} 个`)
+  return `${parts.join('，')}（每次自动复用）`
 }
 
 function accountName(accountKey: string): string {

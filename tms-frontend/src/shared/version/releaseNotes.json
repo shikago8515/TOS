@@ -1,15 +1,17 @@
 {
-  "version": "1.0.0-beta.3.124",
-  "date": "2026-08-08",
-  "noticeId": "2026-08-08-v1.0.0-beta.3.124-pdf-result-core",
+  "version": "1.0.0-beta.3.125",
+  "date": "2026-08-10",
+  "noticeId": "2026-08-10-v1.0.0-beta.3.125-ticket-owner-schedule-auxiliary-files",
   "showPopup": true,
-  "added": [],
-  "improved": [
-    "PDF 核对结果 Excel 精简为单一核心结果表，只按发票号显示数量、箱数、Shipment Number、日期与总体结果"
+  "added": [
+    "统计 Ticket 归属的每个定时任务可分别保存 Release / Unrelease 与 Factory Price 辅助表，后续执行自动复用，更新时重新上传即可替换"
   ],
+  "improved": [],
   "fixed": [
-    "避免C类按Factory误补款号"
+    "修改定时任务名称等信息时，即使不重新选择执行时间也能正常保存，并保留已配置的辅助表"
   ],
-  "modules": [],
+  "modules": [
+    "统计 Ticket 归属"
+  ],
   "sections": []
 }

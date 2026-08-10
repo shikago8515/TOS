@@ -7,6 +7,11 @@ const source = readFileSync(
 )
 
 describe('TicketOwnerSchedulePanel immediate execution', () => {
+  it('normalizes unchanged schedule times before display, edit, and submit', () => {
+    expect(source).toContain('runTime: normalizeTicketOwnerRunTime(schedule.runTime)')
+    expect(source).toContain('runTime: normalizeTicketOwnerRunTime(form.runTime)')
+  })
+
   it('queues a selected schedule through the remote scheduler API', () => {
     expect(source).toContain('立即触发')
     expect(source).toContain('/run-now`')
@@ -19,5 +24,14 @@ describe('TicketOwnerSchedulePanel immediate execution', () => {
     expect(source).toContain("queued: '等待执行'")
     expect(source).toContain("finalizing: '正在保存结果'")
     expect(source).toContain('服务器采集已完成，可在历史结果中下载文件。')
+  })
+
+  it('stores optional auxiliary workbooks per schedule and reuses them', () => {
+    expect(source).toContain('TicketOwnerScheduleAuxiliaryFiles')
+    expect(source).toContain('postFormData')
+    expect(source).toContain('/auxiliary-files/${fileType}`')
+    expect(source).toContain("uploadScheduleAuxiliaryFileSet(scheduleId, 'release'")
+    expect(source).toContain("uploadScheduleAuxiliaryFileSet(scheduleId, 'factory-price'")
+    expect(source).toContain('每次自动复用')
   })
 })

@@ -8,7 +8,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import APIRouter, Header, HTTPException, Query, Request
+from fastapi import APIRouter, File, Header, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, Field
 
 from api.automation_storage_api import (
@@ -44,6 +44,15 @@ from utils.ticket_owner_schedule_store import (
     mark_ticket_owner_job_running,
     queue_ticket_owner_job,
     update_ticket_owner_schedule,
+    update_ticket_owner_schedule_options,
+)
+from utils.ticket_owner_schedule_auxiliary_files import (
+    build_schedule_auxiliary_executor_payload,
+    clear_schedule_auxiliary_files,
+    preserve_schedule_auxiliary_files,
+    public_schedule_auxiliary_files,
+    replace_schedule_auxiliary_files,
+    store_schedule_auxiliary_files,
 )
 
 
@@ -130,14 +139,70 @@ def edit_ticket_owner_schedule(
     request: Request,
 ) -> dict[str, Any]:
     owner_key = _require_ui_owner(request)
-    _get_owned_schedule(schedule_id, owner_key)
+    current = _get_owned_schedule(schedule_id, owner_key)
     normalized = _normalize_schedule_payload(payload)
+    normalized["options"] = preserve_schedule_auxiliary_files(
+        current.get("options"),
+        normalized.get("options"),
+    )
     normalized["options"][SCHEDULE_OWNER_OPTION] = owner_key
     _assert_account_ready(normalized["account_key"])
     try:
         row = update_ticket_owner_schedule(schedule_id, normalized)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        "schedule": _schedule_payload(row or {}),
+    }
+
+
+@router.post("/schedules/{schedule_id}/auxiliary-files/{file_type}")
+async def replace_ticket_owner_schedule_auxiliary_files(
+    schedule_id: str,
+    file_type: str,
+    request: Request,
+    files: list[UploadFile] = File(...),
+) -> dict[str, Any]:
+    owner_key = _require_ui_owner(request)
+    schedule = _get_owned_schedule(schedule_id, owner_key)
+    try:
+        normalized_type, stored_files = await store_schedule_auxiliary_files(
+            schedule_id,
+            file_type,
+            files,
+        )
+        options = replace_schedule_auxiliary_files(
+            schedule.get("options"),
+            normalized_type,
+            stored_files,
+        )
+        row = update_ticket_owner_schedule_options(schedule_id, options)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="辅助表保存失败，请稍后重试。") from exc
+    return {
+        "ok": True,
+        "schedule": _schedule_payload(row or {}),
+        "fileType": normalized_type,
+        "fileCount": len(stored_files),
+    }
+
+
+@router.delete("/schedules/{schedule_id}/auxiliary-files/{file_type}")
+def remove_ticket_owner_schedule_auxiliary_files(
+    schedule_id: str,
+    file_type: str,
+    request: Request,
+) -> dict[str, Any]:
+    owner_key = _require_ui_owner(request)
+    schedule = _get_owned_schedule(schedule_id, owner_key)
+    try:
+        options = clear_schedule_auxiliary_files(schedule.get("options"), file_type)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    row = update_ticket_owner_schedule_options(schedule_id, options)
     return {
         "ok": True,
         "schedule": _schedule_payload(row or {}),
@@ -267,6 +332,23 @@ def read_ticket_owner_schedule_job_payload(
             result_summary={"phase": "resolve-credentials"},
         )
         raise
+    try:
+        auxiliary_payload = build_schedule_auxiliary_executor_payload(job.get("options"))
+    except Exception as exc:
+        message = _exception_message(exc, "读取定时任务辅助表失败，任务无法开始。")
+        _finalize_job_records(
+            job,
+            status="failed",
+            message=message,
+            result={"phase": "load-auxiliary-files", "error": message},
+        )
+        complete_ticket_owner_job(
+            job_id,
+            status="failed",
+            message=message,
+            result_summary={"phase": "load-auxiliary-files"},
+        )
+        raise HTTPException(status_code=503, detail=message) from exc
     mark_ticket_owner_job_running(
         job_id,
         "北京服务器浏览器已领取任务，正在登录 Microsoft / SAP BTP。",
@@ -301,6 +383,7 @@ def read_ticket_owner_schedule_job_payload(
                 "snapshot": {},
             },
             **_execution_options(job.get("options")),
+            **auxiliary_payload,
         },
         "credentialSourceModuleId": source_module_id,
     }
@@ -763,8 +846,6 @@ def _sanitize_options(options: dict[str, Any]) -> dict[str, Any]:
         "navigationTimeoutMs",
         "detailPageTimeoutMs",
         "maxTicketAttemptCount",
-        "releaseLookupFiles",
-        "factoryPriceFiles",
     }
     for key, value in (options or {}).items():
         if key in allowed:
@@ -845,6 +926,7 @@ def _schedule_payload(row: dict[str, Any]) -> dict[str, Any]:
         "detailConcurrency": int(row.get("detail_concurrency") or 6),
         "requestFirst": bool(row.get("request_first", True)),
         "notificationEmail": _notification_email_from_options(row.get("options")),
+        "auxiliaryFiles": public_schedule_auxiliary_files(row.get("options")),
         "nextRunAt": _utc_iso(row.get("next_run_at")),
         "nextRunAtBeijing": _beijing_iso(row.get("next_run_at")),
         "lastRunAt": _utc_iso(row.get("last_run_at")),
@@ -907,7 +989,21 @@ def _as_beijing(value: datetime) -> datetime:
 
 
 def _time_text(value: Any) -> str:
+    if isinstance(value, timedelta):
+        total_seconds = int(value.total_seconds())
+        if 0 <= total_seconds < 24 * 60 * 60:
+            hours, remainder = divmod(total_seconds, 60 * 60)
+            minutes = remainder // 60
+            return f"{hours:02d}:{minutes:02d}"
+        return "09:00"
     if hasattr(value, "strftime"):
         return value.strftime("%H:%M")
-    text = str(value or "09:00")
-    return text[:5]
+    text = str(value or "09:00").strip()
+    match = re.fullmatch(r"(\d{1,2}):(\d{2})(?::\d{0,2})?", text)
+    if not match:
+        return "09:00"
+    hours = int(match.group(1))
+    minutes = int(match.group(2))
+    if not 0 <= hours <= 23 or not 0 <= minutes <= 59:
+        return "09:00"
+    return f"{hours:02d}:{minutes:02d}"

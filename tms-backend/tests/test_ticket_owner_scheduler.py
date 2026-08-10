@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi import HTTPException
@@ -19,6 +19,7 @@ from api.ticket_owner_scheduler_api import (
     _result_summary,
     _schedule_belongs_to,
     _schedule_payload,
+    _time_text,
     finish_ticket_owner_schedule_job,
     read_ticket_owner_schedule_job_payload,
     run_ticket_owner_schedule_now,
@@ -66,6 +67,12 @@ def _mysql_context(cursor: MagicMock) -> MagicMock:
 
 
 class TicketOwnerSchedulerTests(unittest.TestCase):
+    def test_schedule_time_payload_normalizes_mysql_timedelta(self):
+        self.assertEqual(_time_text(timedelta(hours=2)), "02:00")
+        self.assertEqual(_time_text("2:00:00"), "02:00")
+        self.assertEqual(_time_text("2:00:"), "02:00")
+        self.assertEqual(_schedule_payload({"run_time": timedelta(hours=2)})["runTime"], "02:00")
+
     def test_zero_ticket_limit_is_preserved_as_unlimited(self):
         self.assertEqual(normalize_stored_ticket_limit(0), 0)
         self.assertEqual(normalize_stored_ticket_limit(None), 0)
@@ -159,7 +166,6 @@ class TicketOwnerSchedulerTests(unittest.TestCase):
         self.assertEqual(normalized["weekdays"], [1, 5])
         self.assertEqual(normalized["options"], {
             "navigationTimeoutMs": 120000,
-            "releaseLookupFiles": [],
             SCHEDULE_NOTIFICATION_EMAIL_OPTION: "ticket-reports@example.com",
         })
 
@@ -414,6 +420,14 @@ class TicketOwnerSchedulerTests(unittest.TestCase):
                 "api.ticket_owner_scheduler_api._resolve_credentials",
                 return_value=("ticket.user@example.com", "transient-password", "ticket-owner-statistics"),
             ),
+            patch(
+                "api.ticket_owner_scheduler_api.build_schedule_auxiliary_executor_payload",
+                return_value={
+                    "releaseLookupFiles": [
+                        {"fileName": "release.xlsx", "fileBase64": "ZXhjZWw="},
+                    ],
+                },
+            ) as load_auxiliary,
             patch("api.ticket_owner_scheduler_api.mark_ticket_owner_job_running") as mark_running,
         ):
             response = read_ticket_owner_schedule_job_payload(
@@ -431,7 +445,9 @@ class TicketOwnerSchedulerTests(unittest.TestCase):
         self.assertEqual(payload["checkpoint"]["batchId"], "batch-test")
         self.assertEqual(payload["checkpoint"]["attemptId"], "attempt-test")
         self.assertEqual(payload["navigationTimeoutMs"], 120000)
+        self.assertEqual(payload["releaseLookupFiles"][0]["fileName"], "release.xlsx")
         self.assertNotIn("notificationEmail", payload)
+        load_auxiliary.assert_called_once_with(job["options"])
         mark_running.assert_called_once()
 
     def test_executor_result_maps_to_success_partial_and_failed(self):
