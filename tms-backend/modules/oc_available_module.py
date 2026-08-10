@@ -306,7 +306,7 @@ def calculate_oc_matrix(
             }
         )
 
-    sort_key_functions: dict[str, Callable[[dict[str, Any]], Any]] = {
+    detail_sort_key_functions: dict[str, Callable[[dict[str, Any]], Any]] = {
         "factory_code": lambda row: str(row["factory_code"]).casefold(),
         "factory_name": lambda row: str(row["factory_name"]).casefold(),
         "month": lambda row: str(row["month"]),
@@ -315,16 +315,16 @@ def calculate_oc_matrix(
         "planned_total_order": lambda row: row["planned_total_order"],
         "oc_available": lambda row: row["oc_available"],
     }
-    if sort_by not in sort_key_functions:
+    if sort_by not in detail_sort_key_functions:
         raise ValueError(f"不支持的排序字段：{sort_by}")
     if sort_order not in {"asc", "desc"}:
         raise ValueError(f"不支持的排序方向：{sort_order}")
 
     details.sort(key=lambda row: (str(row["factory_code"]).casefold(), str(row["month"])))
-    sort_key = sort_key_functions[sort_by]
-    sortable_rows = [row for row in details if sort_key(row) is not None]
-    missing_rows = [row for row in details if sort_key(row) is None]
-    sortable_rows.sort(key=sort_key, reverse=sort_order == "desc")
+    detail_sort_key = detail_sort_key_functions[sort_by]
+    sortable_rows = [row for row in details if detail_sort_key(row) is not None]
+    missing_rows = [row for row in details if detail_sort_key(row) is None]
+    sortable_rows.sort(key=detail_sort_key, reverse=sort_order == "desc")
     details = sortable_rows + missing_rows
 
     summary_by_month: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -357,6 +357,21 @@ def calculate_oc_matrix(
                 "oc_available": None if capacity_total is None else capacity_total - existing_total - planned_total,
             }
         )
+
+    summary_sort_key_functions: dict[str, Callable[[dict[str, Any]], Any]] = {
+        "month": lambda row: str(row["month"]),
+        "capacity_value": lambda row: row["capacity_value"],
+        "existing_order_quantity": lambda row: row["existing_order_quantity"],
+        "planned_total_order": lambda row: row["planned_total_order"],
+        "oc_available": lambda row: row["oc_available"],
+    }
+    summary.sort(key=lambda row: str(row["month"]))
+    summary_sort_key = summary_sort_key_functions.get(sort_by)
+    if summary_sort_key is not None:
+        sortable_summary = [row for row in summary if summary_sort_key(row) is not None]
+        missing_summary = [row for row in summary if summary_sort_key(row) is None]
+        sortable_summary.sort(key=summary_sort_key, reverse=sort_order == "desc")
+        summary = sortable_summary + missing_summary
 
     return {
         "year": year,

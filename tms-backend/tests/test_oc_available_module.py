@@ -255,6 +255,62 @@ class OcAvailableCalculationTests(unittest.TestCase):
                 ("F001", "2026-10"),
             ],
         )
+        self.assertEqual([row["month"] for row in result["summary"]], ["2026-08", "2026-09", "2026-10"])
+
+    def test_month_desc_sort_keeps_details_summary_and_workbook_aligned(self) -> None:
+        capacities = [
+            *self.capacities,
+            {**self.capacities[0], "capacity_month": "2026-10"},
+            {**self.capacities[1], "capacity_month": "2026-08"},
+        ]
+
+        result = calculate_oc_matrix(
+            styles=self.styles,
+            capacities=capacities,
+            release_orders=[],
+            overrides=[],
+            year=2026,
+            factory_codes=[],
+            seasons=["SS26", "FW26"],
+            packs=["SS26", "FW26"],
+            sort_by="month",
+            sort_order="desc",
+        )
+        detail_months = list(dict.fromkeys(row["month"] for row in result["details"]))
+        summary_months = [row["month"] for row in result["summary"]]
+
+        workbook = build_oc_result_workbook(result, "summary")
+        loaded = load_workbook(BytesIO(workbook.getvalue()), data_only=True, read_only=True)
+        try:
+            workbook_months = [row[0] for row in list(loaded.active.iter_rows(values_only=True))[2:]]
+        finally:
+            loaded.close()
+
+        self.assertEqual(detail_months, ["2026-10", "2026-09", "2026-08"])
+        self.assertEqual(summary_months, detail_months)
+        self.assertEqual(workbook_months, detail_months)
+
+    def test_summary_numeric_sort_keeps_missing_values_last(self) -> None:
+        capacities = [
+            {**self.capacities[0], "capacity_month": "2026-10", "capacity_value": Decimal("100000")},
+            {**self.capacities[0], "capacity_month": "2026-11", "capacity_value": Decimal("200000")},
+        ]
+
+        result = calculate_oc_matrix(
+            styles=self.styles,
+            capacities=capacities,
+            release_orders=[],
+            overrides=[],
+            year=2026,
+            factory_codes=[],
+            seasons=["SS26", "FW26"],
+            packs=["SS26", "FW26"],
+            sort_by="capacity_value",
+            sort_order="desc",
+        )
+
+        self.assertEqual([row["month"] for row in result["summary"]], ["2026-11", "2026-10", "2026-09"])
+        self.assertIsNone(result["summary"][-1]["capacity_value"])
 
     def test_summary_combines_selected_factories_by_month(self) -> None:
         result = calculate_oc_matrix(
