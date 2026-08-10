@@ -4,14 +4,22 @@
   "noticeId": "2026-08-10-v1.0.0-beta.3.125-ticket-owner-schedule-auxiliary-files",
   "showPopup": true,
   "added": [
-    "统计 Ticket 归属的每个定时任务可分别保存 Release / Unrelease 与 Factory Price 辅助表，后续执行自动复用，更新时重新上传即可替换"
+    "精简 PDF 核对结果表"
   ],
   "improved": [],
   "fixed": [
-    "修改定时任务名称等信息时，即使不重新选择执行时间也能正常保存，并保留已配置的辅助表"
+    "加固 Released Bulk 失败行保存保护"
   ],
   "modules": [
-    "统计 Ticket 归属"
+    {
+      "name": "统计 Ticket 归属",
+      "added": [
+        "每个定时任务可分别保存 Release / Unrelease 与 Factory Price 辅助表，后续执行自动复用，更新时重新上传即可替换"
+      ],
+      "fixed": [
+        "修改定时任务名称等信息时，即使不重新选择执行时间也能正常保存，并保留已配置的辅助表"
+      ]
+    }
   ],
   "sections": []
 }

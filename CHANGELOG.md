@@ -1,3 +1,13 @@
+## [1.0.0-beta.3.125](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.124...v1.0.0-beta.3.125) (2026-08-08)
+
+### Features
+
+* 精简 PDF 核对结果表 ([230bcb8](http://172.16.48.208:3001/luenthai-ai/TOS/commit/230bcb8daa077fe1138e3fb2ef1bd6bfa081b7d5))
+
+### Bug Fixes
+
+* 加固 Released Bulk 失败行保存保护 ([c5b9a47](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c5b9a4744207d05ea1036e9f13b7e80fe6d35fea))
+
 ## [1.0.0-beta.3.124](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.123...v1.0.0-beta.3.124) (2026-08-07)
 
 ### Bug Fixes

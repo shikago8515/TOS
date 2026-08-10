@@ -1,35 +1,44 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.124",
-  "tag": "v1.0.0-beta.3.124",
-  "gitSha": "d089ece6d925b4d464c5ee52cec3137564952346",
-  "releaseDate": "2026-08-07",
+  "version": "1.0.0-beta.3.125",
+  "tag": "v1.0.0-beta.3.125",
+  "gitSha": "583a75dc67cc20d32f3fbd9935eb87f2a41082e5",
+  "releaseDate": "2026-08-08",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.124",
-    "date": "2026-08-07",
-    "noticeId": "2026-08-07-v1.0.0-beta.3.124",
-    "showPopup": false,
-    "added": [],
+    "version": "1.0.0-beta.3.125",
+    "date": "2026-08-08",
+    "noticeId": "2026-08-08-v1.0.0-beta.3.125",
+    "showPopup": true,
+    "added": [
+      "精简 PDF 核对结果表"
+    ],
     "improved": [],
     "fixed": [
-      "避免C类按Factory误补款号"
+      "加固 Released Bulk 失败行保存保护"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.124",
-    "version": "1.0.0-beta.3.124",
-    "releaseDate": "2026-08-07",
-    "showPopup": false,
-    "level": "maintenance",
+    "noticeId": "v1.0.0-beta.3.125",
+    "version": "1.0.0-beta.3.125",
+    "releaseDate": "2026-08-08",
+    "showPopup": true,
+    "level": "feature",
     "title": "本次更新内容",
     "groups": [
+      {
+        "title": "新增",
+        "icon": "sparkles",
+        "items": [
+          "精简 PDF 核对结果表"
+        ]
+      },
       {
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "避免C类按Factory误补款号"
+          "加固 Released Bulk 失败行保存保护"
         ]
       }
     ]
