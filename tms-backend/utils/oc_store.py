@@ -98,6 +98,46 @@ def _with_active_factory_name(
     return normalized
 
 
+def _with_update_factory_name(
+    cursor: Any,
+    payload: dict[str, Any],
+    *,
+    table: str,
+    record_id: int,
+    cache: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    if table not in {"tos_oc_all_styles", "tos_oc_factory_capacity"}:
+        raise ValueError("Unsupported OC master data table")
+    normalized_code = str(payload.get("factory_code") or "").strip().upper()
+    try:
+        factory_code, factory_name = _resolve_active_factory_name(
+            cursor,
+            normalized_code,
+            cache,
+        )
+    except OcFactoryUnavailableError as unavailable_error:
+        cursor.execute(
+            f"""
+            SELECT f.factory_code, f.factory_name
+            FROM {table} AS record
+            INNER JOIN tos_oc_factories AS f ON f.factory_code = record.factory_code
+            WHERE record.id = %s AND record.factory_code = %s AND f.is_active = 0
+            FOR UPDATE
+            """,
+            (record_id, normalized_code),
+        )
+        historical_factory = cursor.fetchone()
+        if historical_factory is None:
+            raise unavailable_error
+        factory_code = str(historical_factory["factory_code"])
+        factory_name = str(historical_factory["factory_name"])
+
+    normalized = dict(payload)
+    normalized["factory_code"] = factory_code
+    normalized["factory_name"] = factory_name
+    return normalized
+
+
 def _mysql_timestamp(value: Any) -> Any:
     if isinstance(value, datetime) and value.tzinfo is not None:
         return value.astimezone(timezone.utc).replace(tzinfo=None)
@@ -548,13 +588,22 @@ def update_all_style(record_id: int, payload: dict[str, Any], actor: str) -> dic
     with mysql_connection() as connection:
         try:
             with connection.cursor() as cursor:
-                normalized = _with_active_factory_name(cursor, payload)
+                normalized = _with_update_factory_name(
+                    cursor,
+                    payload,
+                    table="tos_oc_all_styles",
+                    record_id=record_id,
+                )
                 cursor.execute(
                     """
                     UPDATE tos_oc_all_styles
                     SET pack = %s, season = %s, working_number = %s, factory_code = %s,
                         factory_name = %s, merch = %s, fc_month = %s, fc_quantity = %s,
-                        source_system = 'manual', updated_by = %s
+                        source_system = 'manual', updated_by = %s,
+                        updated_at = GREATEST(
+                            CURRENT_TIMESTAMP,
+                            DATE_ADD(updated_at, INTERVAL 1 SECOND)
+                        )
                     WHERE id = %s
                     """,
                     _all_style_values(normalized) + (actor, record_id),
@@ -700,12 +749,21 @@ def update_factory_capacity(record_id: int, payload: dict[str, Any], actor: str)
     with mysql_connection() as connection:
         try:
             with connection.cursor() as cursor:
-                normalized = _with_active_factory_name(cursor, payload)
+                normalized = _with_update_factory_name(
+                    cursor,
+                    payload,
+                    table="tos_oc_factory_capacity",
+                    record_id=record_id,
+                )
                 cursor.execute(
                     """
                     UPDATE tos_oc_factory_capacity
                     SET factory_code = %s, factory_name = %s, capacity_month = %s,
-                        capacity_value = %s, source_system = 'manual', updated_by = %s
+                        capacity_value = %s, source_system = 'manual', updated_by = %s,
+                        updated_at = GREATEST(
+                            CURRENT_TIMESTAMP,
+                            DATE_ADD(updated_at, INTERVAL 1 SECOND)
+                        )
                     WHERE id = %s
                     """,
                     _capacity_values(normalized) + (actor, record_id),
@@ -839,10 +897,12 @@ def _save_master_data_batch(
                         value_builder(values) + (actor, actor),
                     )
                 for item in updates:
-                    values = _with_active_factory_name(
+                    values = _with_update_factory_name(
                         cursor,
                         item["values"],
-                        factory_names,
+                        table=table,
+                        record_id=item["id"],
+                        cache=factory_names,
                     )
                     expected_updated_at = _mysql_timestamp(item["expected_updated_at"])
                     cursor.execute(
@@ -915,7 +975,11 @@ def bulk_upsert_all_styles(
         ON DUPLICATE KEY UPDATE
           season = VALUES(season), factory_name = VALUES(factory_name),
           merch = VALUES(merch), fc_quantity = VALUES(fc_quantity),
-          source_system = 'excel', updated_by = VALUES(updated_by)
+          source_system = 'excel', updated_by = VALUES(updated_by),
+          updated_at = GREATEST(
+              CURRENT_TIMESTAMP,
+              DATE_ADD(updated_at, INTERVAL 1 SECOND)
+          )
     """
     return _bulk_upsert_master_data(
         batch_id=batch_id,
@@ -944,7 +1008,11 @@ def bulk_upsert_factory_capacities(
         VALUES (%s, %s, %s, %s, 'excel', %s, %s)
         ON DUPLICATE KEY UPDATE
           factory_name = VALUES(factory_name), capacity_value = VALUES(capacity_value),
-          source_system = 'excel', updated_by = VALUES(updated_by)
+          source_system = 'excel', updated_by = VALUES(updated_by),
+          updated_at = GREATEST(
+              CURRENT_TIMESTAMP,
+              DATE_ADD(updated_at, INTERVAL 1 SECOND)
+          )
     """
     return _bulk_upsert_master_data(
         batch_id=batch_id,
@@ -973,6 +1041,42 @@ def _bulk_upsert_master_data(
     with mysql_connection() as connection:
         try:
             with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO tos_oc_import_batches
+                      (batch_id, import_type, source_file_name, source_file_sha256,
+                       status, is_active, total_count, imported_count, imported_by)
+                    VALUES (%s, %s, %s, %s, 'completed', 0, %s, %s, %s)
+                    ON DUPLICATE KEY UPDATE batch_id = batch_id
+                    """,
+                    (
+                        batch_id,
+                        import_type,
+                        source_file_name,
+                        source_file_sha256,
+                        len(rows),
+                        len(rows),
+                        imported_by,
+                    ),
+                )
+                if cursor.rowcount != 1:
+                    cursor.execute(
+                        """
+                        SELECT batch_id, imported_count
+                        FROM tos_oc_import_batches
+                        WHERE import_type = %s AND source_file_sha256 = %s
+                        FOR UPDATE
+                        """,
+                        (import_type, source_file_sha256),
+                    )
+                    duplicate = cursor.fetchone()
+                    if duplicate is None:
+                        raise RuntimeError("OC import batch deduplication failed")
+                    return {
+                        "batch_id": duplicate["batch_id"],
+                        "imported_count": int(duplicate.get("imported_count", 0)),
+                        "duplicate": True,
+                    }
                 factory_names: dict[str, str] = {}
                 values = [
                     value_builder(
@@ -981,23 +1085,6 @@ def _bulk_upsert_master_data(
                     + (imported_by, imported_by)
                     for row in rows
                 ]
-                cursor.execute(
-                    """
-                    INSERT INTO tos_oc_import_batches
-                      (batch_id, import_type, source_file_name, source_file_sha256,
-                       status, is_active, total_count, imported_count, imported_by)
-                    VALUES (%s, %s, %s, %s, 'completed', 0, %s, %s, %s)
-                    """,
-                    (
-                        batch_id,
-                        import_type,
-                        source_file_name,
-                        source_file_sha256,
-                        len(values),
-                        len(values),
-                        imported_by,
-                    ),
-                )
                 if values:
                     cursor.executemany(sql, list(values))
                 _increment_oc_revision(cursor)
@@ -1104,7 +1191,10 @@ def list_oc_filter_options(
                 SELECT business_factories.factory_code,
                        COALESCE(f.factory_name, MAX(business_factories.factory_name)) AS factory_name
                 FROM (
-                  SELECT factory_code, factory_name FROM tos_oc_all_styles WHERE fc_month LIKE %s
+                  SELECT a.factory_code, a.factory_name
+                  FROM tos_oc_all_styles AS a
+                  WHERE (a.fc_month LIKE %s OR
+                         (a.fc_month IS NULL AND a.fc_quantity IS NULL))
                   UNION ALL
                   SELECT factory_code, factory_name FROM tos_oc_factory_capacity WHERE capacity_month LIKE %s
                 ) AS business_factories
@@ -1122,7 +1212,9 @@ def list_oc_filter_options(
                 SELECT DISTINCT a.season
                 FROM tos_oc_all_styles AS a
                 INNER JOIN tos_oc_factories AS f ON f.factory_code = a.factory_code
-                WHERE a.fc_month LIKE %s AND f.is_active = 1
+                WHERE (a.fc_month LIKE %s OR
+                       (a.fc_month IS NULL AND a.fc_quantity IS NULL))
+                  AND f.is_active = 1
                 ORDER BY a.season
                 """,
                 (year_prefix,),
@@ -1191,45 +1283,28 @@ def load_oc_calculation_inputs(
 ) -> dict[str, list[dict[str, Any]]]:
     ensure_schema()
     year_prefix = f"{year:04d}-%"
-    factory_values = [code.upper() for code in factory_codes if code]
-    season_values = [season.upper() for season in seasons if season]
-    pack_values = [pack.upper() for pack in packs if pack]
     month_values = [month for month in months if month]
 
-    if month_values:
-        style_month_placeholders = ", ".join(["%s"] * len(month_values))
-        style_clauses = [
-            f"(a.fc_month IN ({style_month_placeholders}) OR "
-            "(a.fc_month IS NULL AND a.fc_quantity IS NULL))"
-        ]
-        style_params: list[Any] = list(month_values)
-    else:
-        style_clauses = [
-            "(a.fc_month LIKE %s OR "
-            "(a.fc_month IS NULL AND a.fc_quantity IS NULL))"
-        ]
-        style_params = [year_prefix]
+    style_clauses = [
+        "(a.fc_month LIKE %s OR "
+        "(a.fc_month IS NULL AND a.fc_quantity IS NULL))"
+    ]
+    style_params: list[Any] = [year_prefix]
     capacity_clauses = ["c.capacity_month LIKE %s"]
     capacity_params: list[Any] = [year_prefix]
     override_clauses = ["o.order_month LIKE %s"]
     override_params: list[Any] = [year_prefix]
+    factory_values = [code.upper() for code in factory_codes if code]
+    pack_values = [pack.upper() for pack in packs if pack]
     if factory_values:
         placeholders = ", ".join(["%s"] * len(factory_values))
-        style_clauses.append(f"a.factory_code IN ({placeholders})")
         capacity_clauses.append(f"c.factory_code IN ({placeholders})")
         override_clauses.append(f"o.factory_code IN ({placeholders})")
-        style_params.extend(factory_values)
         capacity_params.extend(factory_values)
         override_params.extend(factory_values)
-    if season_values:
-        placeholders = ", ".join(["%s"] * len(season_values))
-        style_clauses.append(f"a.season IN ({placeholders})")
-        style_params.extend(season_values)
     if pack_values:
         placeholders = ", ".join(["%s"] * len(pack_values))
-        style_clauses.append(f"a.pack IN ({placeholders})")
         override_clauses.append(f"o.pack IN ({placeholders})")
-        style_params.extend(pack_values)
         override_params.extend(pack_values)
     if month_values:
         placeholders = ", ".join(["%s"] * len(month_values))

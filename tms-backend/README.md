@@ -87,14 +87,16 @@ npm run check:backend
 
 ## OC Available
 
-- 工厂主数据接口为 `GET/POST /api/oc-master-data/factories`、`PUT /api/oc-master-data/factories/{factory_code}` 和 `PATCH /api/oc-master-data/factories/{factory_code}/status`。工厂代码创建后不可修改；停用只阻止新业务数据选择和写入，不删除历史记录。初始工厂为 `1L8006 - DDSLT`、`1L8012 - VENT`、`3LP001 - XO`。
+- 工厂主数据接口为 `GET/POST /api/oc-master-data/factories`、`PUT /api/oc-master-data/factories/{factory_code}` 和 `PATCH /api/oc-master-data/factories/{factory_code}/status`。工厂代码创建后不可修改；停用会阻止新建、Excel 导入或把其他记录改到该工厂，但原本属于该工厂的历史记录仍可保持工厂代码不变并修改其他字段。停用不删除历史记录。初始工厂为 `1L8006 - DDSLT`、`1L8012 - VENT`、`3LP001 - XO`。
 - `GET /api/oc-master-data/filter-options` 返回 All Styles 与 Factory OC 中实际存在、且工厂仍为 active 的 `factories`、`seasons`、`packs`、`months`、`merchs`。列表查询支持重复 query 参数传递多选值，同时保留旧单值参数；文本搜索为大小写不敏感的部分匹配。
 - `POST /api/oc-master-data/all-styles/batch` 和 `POST /api/oc-master-data/factory-capacities/batch` 接收 `creates`、`updates`、`deletes`，单次合计最多 1000 条。更新和删除必须携带 `expected_updated_at`；任一记录冲突时返回 409，整批事务回滚。成功响应包含 `created`、`updated`、`deleted` 和最新 `revision`。
+- All Styles 与 Factory OC 的单条更新、批量更新和 Excel upsert 都会让已有记录的 `updated_at` 严格递增，保证同一秒内的连续写入也能被乐观锁识别。主数据 Excel 导入通过 `(import_type, source_file_sha256)` 唯一键原子认领批次；并发重复导入返回已完成批次，不提前锁 revision。
 - `PUT /api/oc-available/status-overrides/batch` 接收 1 到 1000 个唯一的 `Factory Code + Month + Pack` 单元格；`status` 为 `Y`/`N` 时 upsert，为 `null` 时删除人工覆盖并恢复计算值。整批只提交一次事务并递增一次 revision。旧单格接口 `PUT /api/oc-available/status-overrides` 继续兼容。
 - `GET /api/oc-master-data/revision` 返回存储层的 `revision`、`updated_at`；`GET /api/oc-available/revision` 对页面返回 `revision`、`timestamp`。Factories、All Styles、Factory OC、有效 Release 快照导入和 Y/N 覆盖成功写入时，都在同一事务内递增 revision；重复 Release 文件的 no-op 不递增。
 - All Styles 新模板表头为：`Pack`、`Season`、`Working Number`、`Factory Code`、`Factory`、`Merch`、`FC Month`、`FC Quantity (pcs)`；导入继续兼容 `FC Quantity (Pieces)` 和 `FC Quantity`。
 - Factory OC 新模板表头为：`Factory Code`、`Factory`、`Month`、`OC (pcs)`；导入继续兼容 `OC (Pieces)`、`OC` 和 `Capacity`。Factory OC 的 Month 与 OC 必填，OC 必须为非负数。
 - All Styles 的 `FC Month` 与 `FC Quantity` 必须同时填写或同时为空；同空记录可以保存，不贡献 Forecast 或 Planned 数量，但仍提供 Season、实际 Pack 和 Working Number 归属以映射 Release Existing，半空请求会被拒绝。
+- Release 的 Working Number 归属先使用目标年度全部完整 Forecast 与 FC 双空记录计算，再应用 Factory、Season、Pack、Month 页面筛选；筛选不会把全局歧义误判为唯一归属。Existing 的月份始终取 Release `PODD`，不取 Forecast 月份。
 - Release 必需表头为 `Working Number`、`Order Quantity (Pieces)`、`PODD`，旧 `Order Quantity` 表头继续兼容；每次成功导入作为当前完整快照，旧批次保留但不参与计算。
 - `Season` 与实际 `Pack` 是不同维度：一个 Season 可包含多个 Pack，`SS26`、`FW26`、`SS27` 等值只作为 Season；`/api/oc-available/filters` 的 Pack 项携带所属 Season，矩阵动态列只使用数据库中所选 Season 下的实际 Pack。
 - Factory OC、All Styles FC Quantity 和 Release Order Quantity 的输入、数据库值及计算 API 均以件（pcs）为单位并使用 `Decimal` 精确值；OC Available 页面和明细/汇总 Excel 导出转换为千件，标识为 `Unit: K`，最多保留三位小数。

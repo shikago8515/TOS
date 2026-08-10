@@ -392,6 +392,7 @@ import type {
 } from '../../features/oc/ocTypes'
 
 export type FactoryOcEditableKey = 'factory_code' | 'capacity_month' | 'capacity_value'
+type FactoryOcTemplateKey = FactoryOcEditableKey | 'factory_name'
 export type FactoryOcDraftRow = OcDraftRow<FactoryCapacityPayload>
 export type FactoryOcFieldErrors = Partial<Record<keyof FactoryCapacityPayload, string>>
 export type FactoryOcBatchErrors = Record<string, FactoryOcFieldErrors>
@@ -404,6 +405,12 @@ interface ClipboardFactoryOcRow extends Record<string, unknown> {
 }
 
 const editableColumns: readonly FactoryOcEditableKey[] = ['factory_code', 'capacity_month', 'capacity_value']
+const templateColumns: readonly FactoryOcTemplateKey[] = [
+  'factory_code',
+  'factory_name',
+  'capacity_month',
+  'capacity_value',
+]
 let draftSequence = 0
 
 function nextDraftKey(): string {
@@ -486,11 +493,20 @@ export function applyFactoryOcPaste(
   startColumn: FactoryOcEditableKey,
   factories: readonly OcFactoryRecord[],
 ): FactoryOcDraftRow[] {
+  const clipboardMatrix = parseClipboardMatrix(text)
+  const templateStartIndex = templateColumns.indexOf(startColumn)
+  const templateSuffix = templateStartIndex >= 0 ? templateColumns.slice(templateStartIndex) : []
+  const isCompleteTemplatePaste = templateSuffix.includes('factory_name')
+    && clipboardMatrix.length > 0
+    && clipboardMatrix.every((row) => row.length === templateSuffix.length)
   const columnIndex = editableColumns.indexOf(startColumn)
   if (columnIndex < 0) return rows.map((row) => ({ ...row, values: { ...row.values } }))
+  const normalizedMatrix = isCompleteTemplatePaste
+    ? clipboardMatrix.map((row) => row.filter((_, index) => templateSuffix[index] !== 'factory_name'))
+    : clipboardMatrix
   const pastedRows = applyClipboardMatrix(
     rows.map((row) => clipboardRow(row.values)),
-    parseClipboardMatrix(text),
+    normalizedMatrix,
     startRow,
     columnIndex,
     editableColumns,

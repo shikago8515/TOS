@@ -139,36 +139,46 @@ def calculate_oc_matrix(
     selected_months = {month.strip() for month in months if month.strip()}
     year_prefix = f"{year:04d}-"
 
-    matched_styles: list[dict[str, Any]] = []
+    attribution_styles: list[dict[str, Any]] = []
+    visible_styles: list[dict[str, Any]] = []
     filtered_styles: list[dict[str, Any]] = []
     incomplete_forecast_rows: list[dict[str, Any]] = []
     for row in styles:
         factory_code = str(row.get("factory_code", "")).strip().upper()
         season = str(row.get("season", "")).strip().upper()
         pack = str(row.get("pack", "")).strip()
-        if selected_factories and factory_code not in selected_factories:
-            continue
-        if selected_seasons and season not in selected_seasons:
-            continue
-        if requested_packs and pack.upper() not in requested_packs:
-            continue
         fc_month = row.get("fc_month")
         fc_quantity = row.get("fc_quantity")
-        if fc_month in (None, "") or fc_quantity in (None, ""):
-            incomplete_forecast_rows.append(row)
-            if fc_month in (None, "") and fc_quantity in (None, ""):
-                matched_styles.append(row)
+        has_month = fc_month not in (None, "")
+        has_quantity = fc_quantity not in (None, "")
+        is_empty_forecast = not has_month and not has_quantity
+        is_current_year = has_month and str(fc_month).startswith(year_prefix)
+
+        if is_empty_forecast or (has_quantity and is_current_year):
+            attribution_styles.append(row)
+
+        is_visible = not selected_factories or factory_code in selected_factories
+        is_visible = is_visible and (not selected_seasons or season in selected_seasons)
+        is_visible = is_visible and (not requested_packs or pack.upper() in requested_packs)
+        if not is_visible:
+            continue
+
+        if not has_month or not has_quantity:
+            if is_empty_forecast or is_current_year:
+                incomplete_forecast_rows.append(row)
+            if is_empty_forecast:
+                visible_styles.append(row)
             continue
         month = str(fc_month)
-        if not month.startswith(year_prefix):
+        if not is_current_year:
             continue
+        visible_styles.append(row)
         if selected_months and month not in selected_months:
             continue
-        matched_styles.append(row)
         filtered_styles.append(row)
 
     pack_names_by_key: dict[str, str] = {}
-    for row in matched_styles:
+    for row in visible_styles:
         pack = str(row.get("pack", "")).strip()
         if pack:
             pack_names_by_key.setdefault(pack.upper(), pack)
@@ -178,13 +188,18 @@ def calculate_oc_matrix(
     factory_names: dict[str, str] = {}
     forecast_by_key: dict[tuple[str, str, str], Decimal] = defaultdict(Decimal)
     working_targets: dict[str, set[tuple[str, str]]] = defaultdict(set)
-    for style in matched_styles:
+    for style in attribution_styles:
         factory_code = str(style["factory_code"]).upper()
-        factory_name = str(style.get("factory_name", ""))
         pack_key = str(style["pack"]).strip().upper()
         working_number = str(style["working_number"]).strip()
-        factory_names[factory_code] = factory_name
         working_targets[working_number].add((factory_code, pack_key))
+
+    visible_targets: set[tuple[str, str]] = set()
+    for style in visible_styles:
+        factory_code = str(style["factory_code"]).upper()
+        pack_key = str(style["pack"]).strip().upper()
+        factory_names[factory_code] = str(style.get("factory_name", ""))
+        visible_targets.add((factory_code, pack_key))
 
     for style in filtered_styles:
         factory_code = str(style["factory_code"]).upper()
@@ -225,6 +240,8 @@ def calculate_oc_matrix(
             ambiguous_working_numbers.add(working_number)
             continue
         factory_code, pack = next(iter(targets))
+        if (factory_code, pack) not in visible_targets:
+            continue
         existing_by_key[(factory_code, month, pack)] += _decimal(release_order["order_quantity"])
 
     if ambiguous_working_numbers:

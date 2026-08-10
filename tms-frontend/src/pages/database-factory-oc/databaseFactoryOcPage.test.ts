@@ -317,6 +317,24 @@ describe('DatabaseFactoryOcPage batch helpers', () => {
     })
   })
 
+  it('skips the read-only Factory name when pasting a complete Factory OC template row', () => {
+    const draft = createFactoryOcDraftRows([record])
+    const pasted = applyFactoryOcPaste(
+      draft,
+      '1l8006\tDDSLT\t2026-10\t3400',
+      0,
+      'factory_code',
+      [factory],
+    )
+
+    expect(pasted[0].values).toEqual({
+      factory_code: '1L8006',
+      factory_name: 'DDSLT',
+      capacity_month: '2026-10',
+      capacity_value: 3400,
+    })
+  })
+
   it('adjusts finite OC values only and marks only submitted visible conflicts', () => {
     const rows = createFactoryOcDraftRows([
       record,

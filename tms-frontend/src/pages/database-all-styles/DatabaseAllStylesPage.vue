@@ -410,6 +410,16 @@ const defaultEditableColumns: readonly AllStyleEditableKey[] = [
   'fc_month',
   'fc_quantity',
 ]
+const templateColumns: readonly AllStyleEditableKey[] = [
+  'pack',
+  'season',
+  'working_number',
+  'factory_code',
+  'factory_name',
+  'merch',
+  'fc_month',
+  'fc_quantity',
+]
 let draftSequence = 0
 
 function nextDraftKey(): string {
@@ -506,16 +516,26 @@ export function applyAllStylesPaste(
   columns: readonly AllStyleEditableKey[] = defaultEditableColumns,
 ): AllStyleDraftRow[] {
   const editableColumns = columns.filter((column) => defaultEditableColumns.includes(column))
-  const columnIndex = editableColumns.indexOf(startColumn)
+  const clipboardMatrix = parseClipboardMatrix(text)
+  const templateStartIndex = templateColumns.indexOf(startColumn)
+  const templateSuffix = templateStartIndex >= 0 ? templateColumns.slice(templateStartIndex) : []
+  const isCompleteTemplatePaste = templateSuffix.includes('factory_name')
+    && clipboardMatrix.length > 0
+    && clipboardMatrix.every((row) => row.length === templateSuffix.length)
+  const pasteColumns = isCompleteTemplatePaste ? defaultEditableColumns : editableColumns
+  const columnIndex = pasteColumns.indexOf(startColumn)
   if (columnIndex < 0) return rows.map((row) => ({ ...row, values: { ...row.values } }))
+  const normalizedMatrix = isCompleteTemplatePaste
+    ? clipboardMatrix.map((row) => row.filter((_, index) => templateSuffix[index] !== 'factory_name'))
+    : clipboardMatrix
 
   const clipboardRows = rows.map((row) => clipboardRow(row.values))
   const pastedRows = applyClipboardMatrix(
     clipboardRows,
-    parseClipboardMatrix(text),
+    normalizedMatrix,
     startRow,
     columnIndex,
-    editableColumns,
+    pasteColumns,
     () => clipboardRow(createEmptyAllStyleDraftRow().values),
   )
 
@@ -525,6 +545,13 @@ export function applyAllStylesPaste(
       ? { ...existing, values: clipboardPayload(values, factories) }
       : { ...createEmptyAllStyleDraftRow(), values: clipboardPayload(values, factories) }
   })
+}
+
+function canUseFactory(row: AllStyleDraftRow, factory: OcFactoryRecord): boolean {
+  if (factory.is_active) return true
+  return row.id !== undefined
+    && row.original?.factory_code.toUpperCase() === factory.factory_code.toUpperCase()
+    && row.values.factory_code.toUpperCase() === factory.factory_code.toUpperCase()
 }
 
 export function validateAllStyleDraftRows(
@@ -549,10 +576,8 @@ export function validateAllStyleDraftRows(
     })
 
     const factoryCode = row.values.factory_code.trim().toUpperCase()
-    if (
-      factoryCode
-      && !factories.some((factory) => factory.is_active && factory.factory_code.toUpperCase() === factoryCode)
-    ) {
+    const factory = factories.find((option) => option.factory_code.toUpperCase() === factoryCode)
+    if (factoryCode && (!factory || !canUseFactory(row, factory))) {
       rowErrors.factory_code = 'Factory Code 不存在或已停用。'
     }
 
@@ -760,6 +785,7 @@ const quantityAdjustment = ref(1000)
 const focusedCell = ref<{ row: number; column: AllStyleEditableKey } | null>(null)
 let revisionPollTimer: number | undefined
 let revisionPollPending = false
+let recordsRequestEpoch = 0
 
 const activeDraftRows = computed(() => draftRows.value.filter((row) => !row.deleted))
 const tableRows = computed(() => batchEditing.value ? activeDraftRows.value : records.value)
@@ -829,7 +855,7 @@ async function loadFilterOptions(): Promise<boolean> {
   factoryOptionsStatus.value = 'loading'
   factoryOptionsError.value = ''
   try {
-    const [options, factoryRecords] = await Promise.all([getOcMasterFilterOptions(), listOcFactories('', false)])
+    const [options, factoryRecords] = await Promise.all([getOcMasterFilterOptions(), listOcFactories('', true)])
     Object.assign(filterOptions, options)
     factories.value = factoryRecords
     if (!factoryRecords.some((factory) => factory.is_active)) {
@@ -851,32 +877,36 @@ async function loadFilterOptions(): Promise<boolean> {
 }
 
 async function loadRecords(): Promise<boolean> {
+  const requestEpoch = ++recordsRequestEpoch
+  const query = {
+    page: page.value,
+    pageSize: pageSize.value,
+    seasons: [...filters.seasons],
+    packs: [...filters.packs],
+    factoryCodes: [...filters.factoryCodes],
+    months: [...filters.months],
+    merchs: [...filters.merchs],
+    pack: '',
+    factoryCode: '',
+    month: '',
+    search: filters.search.trim(),
+  }
   loading.value = true
   errorMessage.value = ''
   try {
-    const response = await listAllStyles({
-      page: page.value,
-      pageSize: pageSize.value,
-      seasons: filters.seasons,
-      packs: filters.packs,
-      factoryCodes: filters.factoryCodes,
-      months: filters.months,
-      merchs: filters.merchs,
-      pack: '',
-      factoryCode: '',
-      month: '',
-      search: filters.search.trim(),
-    })
+    const response = await listAllStyles(query)
+    if (requestEpoch !== recordsRequestEpoch) return false
     records.value = response.items
     total.value = response.total
     return true
   } catch (error) {
+    if (requestEpoch !== recordsRequestEpoch) return false
     errorMessage.value = readErrorMessage(error, 'All Styles 数据加载失败。')
     records.value = []
     total.value = 0
     return false
   } finally {
-    loading.value = false
+    if (requestEpoch === recordsRequestEpoch) loading.value = false
   }
 }
 

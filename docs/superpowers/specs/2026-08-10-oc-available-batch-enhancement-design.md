@@ -366,6 +366,10 @@ All Styles 和 Factory OC 批量编辑页面：
 - 存在未保存修改时禁止自动覆盖本地编辑缓冲区。
 - 检测到 revision 变化后显示“服务器数据已更新”提示，要求用户重新加载或先处理当前修改。
 - 保存时仍通过 `expected_updated_at` 做最终并发校验。
+- 所有更新入口必须让 `updated_at` 严格递增，不能依赖 `TIMESTAMP` 的秒级自动更新时间。
+- 已有记录可在 Factory Code 保持原值时继续使用停用工厂并修改其他字段；新建、Excel 导入或改到其他停用工厂仍拒绝。
+- Release Working Number 先基于目标年度全部完整 Forecast 与 FC 双空记录确定全局归属，再应用页面筛选；Existing 月份使用 Release `PODD`。
+- 主数据 Excel 导入通过文件类型与 SHA-256 唯一键原子认领批次，不使用 revision 预锁，避免与普通业务行保存形成反向锁顺序。
 
 本方案不使用 WebSocket/SSE。10 秒 revision 轮询只读取一个轻量版本号，能够覆盖多用户更新，并避免持续重新计算完整矩阵。
 

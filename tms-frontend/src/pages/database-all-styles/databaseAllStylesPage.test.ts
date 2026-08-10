@@ -115,8 +115,8 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve, reject }
 }
 
-function pageResponse(items: AllStyleRecord[]): PagedResponse<AllStyleRecord> {
-  return { items, total: items.length, page: 1, page_size: 50 }
+function pageResponse(items: AllStyleRecord[], total = items.length): PagedResponse<AllStyleRecord> {
+  return { items, total, page: 1, page_size: 50 }
 }
 
 async function flushUi(): Promise<void> {
@@ -242,7 +242,7 @@ let revisionTick: (() => void) | null = null
 let nativeSetInterval: typeof window.setInterval
 let nativeClearInterval: typeof window.clearInterval
 
-async function mountPage(): Promise<void> {
+async function mountPageWithoutWaiting(): Promise<void> {
   const root = document.createElement('div')
   root.id = 'app'
   document.body.append(root)
@@ -254,6 +254,11 @@ async function mountPage(): Promise<void> {
     },
   }))
   mountedApp.mount(root)
+  await flushUi()
+}
+
+async function mountPage(): Promise<void> {
+  await mountPageWithoutWaiting()
   await waitUntil(() => document.body.textContent?.includes('WN-001') === true, 'initial records did not render')
 }
 
@@ -378,6 +383,29 @@ describe('DatabaseAllStylesPage batch helpers', () => {
     })
   })
 
+  it('skips the read-only Factory name when pasting a complete All Styles template row', () => {
+    const draft = createAllStyleDraftRows([record])
+    const pasted = applyAllStylesPaste(
+      draft,
+      'FW28 RC\tFW28\tWN-TEMPLATE\t1l8006\tDDSLT\tJESSICA\t2026-10\t3400',
+      0,
+      'pack',
+      [factory],
+      allEditableColumns,
+    )
+
+    expect(pasted[0].values).toEqual({
+      pack: 'FW28 RC',
+      season: 'FW28',
+      working_number: 'WN-TEMPLATE',
+      factory_code: '1L8006',
+      factory_name: 'DDSLT',
+      merch: 'JESSICA',
+      fc_month: '2026-10',
+      fc_quantity: 3400,
+    })
+  })
+
   it('keeps unknown or inactive pasted factory codes and blocks save with a cell error', () => {
     const draft = createAllStyleDraftRows([record])
     const unknown = applyAllStylesPaste(
@@ -409,6 +437,21 @@ describe('DatabaseAllStylesPage batch helpers', () => {
     expect(validateAllStyleDraftRows(draft, [])['record-7']).toMatchObject({
       factory_code: 'Factory Code 不存在或已停用。',
     })
+  })
+
+  it('allows an unchanged historical inactive factory but rejects changing another row to it', () => {
+    const historicalRecord: AllStyleRecord = {
+      ...record,
+      factory_code: inactiveFactory.factory_code,
+      factory_name: inactiveFactory.factory_name,
+    }
+    const historicalDraft = createAllStyleDraftRows([historicalRecord])
+    expect(validateAllStyleDraftRows(historicalDraft, [factory, inactiveFactory])).toEqual({})
+
+    const changedDraft = createAllStyleDraftRows([record])
+    changedDraft[0].values.factory_code = inactiveFactory.factory_code
+    changedDraft[0].values.factory_name = inactiveFactory.factory_name
+    expect(validateAllStyleDraftRows(changedDraft, [factory, inactiveFactory])['record-7']).toHaveProperty('factory_code')
   })
 
   it('adjusts only finite quantities while preserving null and invalid values', () => {
@@ -457,6 +500,60 @@ describe('DatabaseAllStylesPage batch helpers', () => {
 })
 
 describe('DatabaseAllStylesPage mounted behavior', () => {
+  it('commits only the latest records request when responses finish out of order', async () => {
+    const initialRequest = deferred<PagedResponse<AllStyleRecord>>()
+    const latestRequest = deferred<PagedResponse<AllStyleRecord>>()
+    const staleRecord = { ...record, pack: 'STALE PACK' }
+    const latestRecord = { ...record, pack: 'LATEST PACK' }
+    apiMocks.listAllStyles
+      .mockReturnValueOnce(initialRequest.promise)
+      .mockReturnValueOnce(latestRequest.promise)
+
+    await mountPageWithoutWaiting()
+    await waitUntil(() => apiMocks.listAllStyles.mock.calls.length === 1, 'initial request did not start')
+    const queryButton = document.querySelector<HTMLButtonElement>('.oc-filters button[type="submit"]')
+    if (!queryButton) throw new Error('Missing query button')
+    click(queryButton)
+    await waitUntil(() => apiMocks.listAllStyles.mock.calls.length === 2, 'latest request did not start')
+
+    latestRequest.resolve(pageResponse([latestRecord], 2))
+    await waitUntil(() => document.body.textContent?.includes('LATEST PACK') === true, 'latest response did not render')
+    initialRequest.resolve(pageResponse([staleRecord], 99))
+    await flushUi()
+
+    expect(document.body.textContent).toContain('LATEST PACK')
+    expect(document.body.textContent).not.toContain('STALE PACK')
+  })
+
+  it('saves another changed row while an unchanged historical row uses an inactive factory', async () => {
+    const historicalRecord: AllStyleRecord = {
+      ...record,
+      id: 8,
+      working_number: 'WN-INACTIVE',
+      factory_code: inactiveFactory.factory_code,
+      factory_name: inactiveFactory.factory_name,
+    }
+    apiMocks.listAllStyles.mockResolvedValueOnce(pageResponse([historicalRecord, record]))
+    apiMocks.listOcFactories.mockImplementation(
+      (_search: string, includeInactive: boolean) => Promise.resolve(
+        includeInactive ? [factory, inactiveFactory] : [factory],
+      ),
+    )
+    await mountPage()
+    click(findButton('开始批量编辑'))
+    await flushUi()
+    setInput(editInput('pack', 1), 'UPDATED ACTIVE PACK')
+    await flushUi()
+
+    click(findButton('保存全部修改'))
+    await waitUntil(() => apiMocks.saveAllStylesBatch.mock.calls.length === 1, 'batch save did not start')
+
+    expect(apiMocks.listOcFactories).toHaveBeenCalledWith('', true)
+    const request = apiMocks.saveAllStylesBatch.mock.calls[0][0]
+    expect(request.updates).toHaveLength(1)
+    expect(request.updates[0].values.pack).toBe('UPDATED ACTIVE PACK')
+  })
+
   it('supports real selection, duplicate/delete, paste, fill, adjust, and canonical column order after reselect', async () => {
     await mountPage()
     click(findButton('开始批量编辑'))

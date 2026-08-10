@@ -234,7 +234,7 @@ class OcAvailableCalculationTests(unittest.TestCase):
             {warning["code"] for warning in result["warnings"]},
         )
 
-    def test_other_period_styles_do_not_pollute_empty_forecast_release_mapping(self) -> None:
+    def test_other_year_styles_do_not_pollute_empty_forecast_release_mapping(self) -> None:
         incomplete_style = {
             **self.styles[0],
             "id": 10,
@@ -250,16 +250,8 @@ class OcAvailableCalculationTests(unittest.TestCase):
             "working_number": "W-SHARED",
             "fc_month": "2025-09",
         }
-        other_month_style = {
-            **self.styles[0],
-            "id": 12,
-            "pack": "SS26 FUTURE PACK",
-            "working_number": "W-SHARED",
-            "fc_month": "2026-10",
-        }
-
         result = calculate_oc_matrix(
-            styles=[incomplete_style, prior_year_style, other_month_style],
+            styles=[incomplete_style, prior_year_style],
             capacities=self.capacities[:1],
             release_orders=[
                 {
@@ -285,6 +277,102 @@ class OcAvailableCalculationTests(unittest.TestCase):
         self.assertNotIn(
             "ambiguous_working_number",
             {warning["code"] for warning in result["warnings"]},
+        )
+
+    def test_page_filters_do_not_change_ambiguous_release_attribution(self) -> None:
+        shared_working_styles = [
+            {
+                **self.styles[0],
+                "id": 10,
+                "pack": "PACK A",
+                "season": "SS26",
+                "working_number": "W-SHARED",
+                "factory_code": "F001",
+                "factory_name": "Factory One",
+                "fc_month": "2026-09",
+            },
+            {
+                **self.styles[0],
+                "id": 11,
+                "pack": "PACK B",
+                "season": "FW26",
+                "working_number": "W-SHARED",
+                "factory_code": "F002",
+                "factory_name": "Factory Two",
+                "fc_month": "2026-10",
+            },
+        ]
+        release_orders = [
+            {
+                "working_number": "W-SHARED",
+                "order_quantity": Decimal("25000"),
+                "podd": date(2026, 9, 15),
+            }
+        ]
+
+        unfiltered = calculate_oc_matrix(
+            styles=shared_working_styles,
+            capacities=self.capacities,
+            release_orders=release_orders,
+            overrides=[],
+            year=2026,
+            factory_codes=[],
+        )
+        filtered = calculate_oc_matrix(
+            styles=shared_working_styles,
+            capacities=self.capacities,
+            release_orders=release_orders,
+            overrides=[],
+            year=2026,
+            factory_codes=["F001"],
+            seasons=["SS26"],
+            packs=["PACK A"],
+            months=["2026-09"],
+        )
+
+        for result in (unfiltered, filtered):
+            warning_codes = {warning["code"] for warning in result["warnings"]}
+            self.assertIn("ambiguous_working_number", warning_codes)
+            self.assertTrue(
+                all(row["existing_order_quantity"] == 0 for row in result["details"])
+            )
+        self.assertEqual(
+            [(row["factory_code"], row["month"]) for row in filtered["details"]],
+            [("F001", "2026-09")],
+        )
+
+    def test_month_filter_keeps_existing_orders_owned_by_another_forecast_month(self) -> None:
+        october_style = {
+            **self.styles[0],
+            "pack": "PACK A",
+            "working_number": "W-OCTOBER",
+            "fc_month": "2026-10",
+            "fc_quantity": Decimal("40000"),
+        }
+
+        result = calculate_oc_matrix(
+            styles=[october_style],
+            capacities=self.capacities[:1],
+            release_orders=[
+                {
+                    "working_number": "W-OCTOBER",
+                    "order_quantity": Decimal("25000"),
+                    "podd": date(2026, 9, 15),
+                }
+            ],
+            overrides=[],
+            year=2026,
+            factory_codes=["F001"],
+            seasons=["SS26"],
+            packs=["PACK A"],
+            months=["2026-09"],
+        )
+
+        self.assertEqual(result["packs"], ["PACK A"])
+        self.assertEqual(result["details"][0]["existing_order_quantity"], Decimal("25000"))
+        self.assertEqual(
+            result["details"][0]["packs"]["PACK A"]["existing_quantity"],
+            Decimal("25000"),
         )
 
     def test_default_sort_is_factory_then_month(self) -> None:

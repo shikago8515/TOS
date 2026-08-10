@@ -71,12 +71,14 @@ class BatchRecordingCursor(RecordingCursor):
         conflict_on_mutation: int | None = None,
         optimistic_match: bool = False,
         revision: int = 12,
+        historical_factories: dict[tuple[str, int], tuple[str, str]] | None = None,
     ) -> None:
         super().__init__()
         self.factories = factories
         self.conflict_on_mutation = conflict_on_mutation
         self.optimistic_match = optimistic_match
         self.revision = revision
+        self.historical_factories = historical_factories or {}
         self.mutation_count = 0
         self._next_fetchone: dict[str, Any] | None = None
 
@@ -89,6 +91,24 @@ class BatchRecordingCursor(RecordingCursor):
             self._next_fetchone = (
                 {"factory_code": factory_code, "factory_name": factory_name}
                 if factory_name is not None
+                else None
+            )
+        elif "AS record" in compact_sql and "f.is_active = 0" in compact_sql:
+            table = (
+                "tos_oc_all_styles"
+                if "FROM tos_oc_all_styles AS record" in compact_sql
+                else "tos_oc_factory_capacity"
+            )
+            record_id = int((params or (0, ""))[0])
+            requested_code = str((params or (0, ""))[1])
+            historical_factory = self.historical_factories.get((table, record_id))
+            self._next_fetchone = (
+                {
+                    "factory_code": historical_factory[0],
+                    "factory_name": historical_factory[1],
+                }
+                if historical_factory is not None
+                and historical_factory[0] == requested_code
                 else None
             )
         elif compact_sql.startswith("SELECT revision"):
@@ -186,7 +206,7 @@ class OcStoreContractTests(unittest.TestCase):
         self.assertEqual(params[:3], ("F001", "F002", "F003"))
         self.assertEqual(params[-2:], ("%dds%", "%dds%"))
 
-    def test_calculation_input_limits_complete_styles_to_selected_months_but_keeps_empty_forecast(self) -> None:
+    def test_calculation_input_loads_full_year_before_page_filters(self) -> None:
         from utils import oc_store
 
         cursor = RecordingCursor(fetchall_results=[[], [], [], []])
@@ -215,13 +235,13 @@ class OcStoreContractTests(unittest.TestCase):
             if "FROM tos_oc_all_styles AS a" in sql
         )
         style_where = style_sql.split("WHERE", maxsplit=1)[1]
-        self.assertIn("a.fc_month IN (%s)", style_where)
+        self.assertIn("a.fc_month LIKE %s", style_where)
         self.assertIn("a.fc_month IS NULL", style_where)
         self.assertIn("a.fc_quantity IS NULL", style_where)
-        self.assertEqual(
-            style_params,
-            ("2026-09", "F001", "SS27", "SS27 LATE PACK"),
-        )
+        self.assertNotIn("a.factory_code IN", style_where)
+        self.assertNotIn("a.season IN", style_where)
+        self.assertNotIn("a.pack IN", style_where)
+        self.assertEqual(style_params, ("2026-%",))
 
     def test_all_styles_batch_rolls_back_everything_on_third_row_conflict(self) -> None:
         from utils import oc_store
@@ -396,6 +416,165 @@ class OcStoreContractTests(unittest.TestCase):
         self.assertEqual(connection.commit_count, 0)
         self.assertEqual(connection.rollback_count, 1)
 
+    def test_single_updates_allow_the_records_original_inactive_factory(self) -> None:
+        from utils import oc_store
+
+        cases = (
+            (
+                "tos_oc_all_styles",
+                oc_store.update_all_style,
+                {
+                    "pack": "UPDATED PACK",
+                    "season": "SS26",
+                    "working_number": "W-001",
+                    "factory_code": "DISABLED",
+                    "factory_name": "Stale Name",
+                    "merch": "Amy",
+                    "fc_month": "2026-09",
+                    "fc_quantity": Decimal("100"),
+                },
+                "_select_all_style_by_id",
+            ),
+            (
+                "tos_oc_factory_capacity",
+                oc_store.update_factory_capacity,
+                {
+                    "factory_code": "DISABLED",
+                    "factory_name": "Stale Name",
+                    "capacity_month": "2026-09",
+                    "capacity_value": Decimal("200"),
+                },
+                "_select_capacity_by_id",
+            ),
+        )
+        for table, update_function, payload, selector_name in cases:
+            with self.subTest(table=table):
+                cursor = RecordingCursor(
+                    fetchone_results=[
+                        None,
+                        {"factory_code": "DISABLED", "factory_name": "Historical Factory"},
+                        {"id": 7},
+                    ]
+                )
+                connection = RecordingConnection(cursor)
+
+                @contextmanager
+                def connection_context() -> Iterator[RecordingConnection]:
+                    yield connection
+
+                with patch.object(oc_store, "ensure_schema"), patch.object(
+                    oc_store,
+                    "mysql_connection",
+                    side_effect=connection_context,
+                ), patch.object(oc_store, selector_name, return_value={"id": 7}):
+                    result = update_function(7, payload, "tester")
+
+                update_sql, update_params = next(
+                    (sql, params)
+                    for sql, params in cursor.executions
+                    if f"UPDATE {table}" in sql
+                )
+                self.assertIn("updated_at = GREATEST(", update_sql)
+                self.assertIn("Historical Factory", update_params or ())
+                self.assertEqual(result, {"id": 7})
+                self.assertEqual(connection.commit_count, 1)
+                self.assertEqual(connection.rollback_count, 0)
+
+    def test_batch_updates_allow_original_inactive_factory_but_not_another_record(self) -> None:
+        from utils import oc_store
+
+        expected_updated_at = datetime(2026, 8, 10, tzinfo=timezone.utc)
+        cases = (
+            (
+                "tos_oc_all_styles",
+                oc_store.save_all_styles_batch,
+                {
+                    "pack": "UPDATED PACK",
+                    "season": "SS26",
+                    "working_number": "W-001",
+                    "factory_code": "DISABLED",
+                    "factory_name": "Stale Name",
+                    "merch": "Amy",
+                    "fc_month": "2026-09",
+                    "fc_quantity": Decimal("100"),
+                },
+            ),
+            (
+                "tos_oc_factory_capacity",
+                oc_store.save_factory_capacities_batch,
+                {
+                    "factory_code": "DISABLED",
+                    "factory_name": "Stale Name",
+                    "capacity_month": "2026-09",
+                    "capacity_value": Decimal("200"),
+                },
+            ),
+        )
+        for table, save_function, values in cases:
+            with self.subTest(table=table):
+                cursor = BatchRecordingCursor(
+                    factories={},
+                    optimistic_match=True,
+                    historical_factories={
+                        (table, 7): ("DISABLED", "Historical Factory"),
+                        (table, 8): ("ORIGINAL", "Original Factory"),
+                    },
+                )
+                connection = RecordingConnection(cursor)
+
+                @contextmanager
+                def connection_context() -> Iterator[RecordingConnection]:
+                    yield connection
+
+                request = {
+                    "creates": [],
+                    "updates": [
+                        {
+                            "id": 7,
+                            "expected_updated_at": expected_updated_at,
+                            "values": values,
+                        }
+                    ],
+                    "deletes": [],
+                }
+                with patch.object(oc_store, "ensure_schema"), patch.object(
+                    oc_store,
+                    "mysql_connection",
+                    side_effect=connection_context,
+                ):
+                    result = save_function(request, "tester")
+
+                self.assertEqual(result["updated"], 1)
+                update_params = next(
+                    params
+                    for sql, params in cursor.executions
+                    if f"UPDATE {table}" in sql
+                )
+                self.assertIn("Historical Factory", update_params or ())
+
+                cursor = BatchRecordingCursor(
+                    factories={},
+                    optimistic_match=True,
+                    historical_factories={(table, 8): ("ORIGINAL", "Original Factory")},
+                )
+                connection = RecordingConnection(cursor)
+
+                @contextmanager
+                def rejected_connection_context() -> Iterator[RecordingConnection]:
+                    yield connection
+
+                request["updates"][0]["id"] = 8
+                with patch.object(oc_store, "ensure_schema"), patch.object(
+                    oc_store,
+                    "mysql_connection",
+                    side_effect=rejected_connection_context,
+                ):
+                    with self.assertRaises(oc_store.OcFactoryUnavailableError):
+                        save_function(request, "tester")
+
+                self.assertEqual(connection.commit_count, 0)
+                self.assertEqual(connection.rollback_count, 1)
+
     def test_excel_bulk_upsert_increments_revision_once(self) -> None:
         from utils import oc_store
 
@@ -432,9 +611,12 @@ class OcStoreContractTests(unittest.TestCase):
             )
 
         upsert_params = cursor.executemany_calls[0][1][0]
+        upsert_sql = " ".join(cursor.executemany_calls[0][0].split())
         self.assertEqual(upsert_params[4], "Canonical Factory")
         self.assertIsNone(upsert_params[6])
         self.assertIsNone(upsert_params[7])
+        self.assertIn("updated_at = GREATEST(", upsert_sql)
+        self.assertIn("DATE_ADD(updated_at, INTERVAL 1 SECOND)", upsert_sql)
         self.assertEqual(
             sum("UPDATE tos_oc_data_revision" in sql for sql, _ in cursor.executions),
             1,
@@ -471,7 +653,10 @@ class OcStoreContractTests(unittest.TestCase):
             )
 
         upsert_params = cursor.executemany_calls[0][1][0]
+        upsert_sql = " ".join(cursor.executemany_calls[0][0].split())
         self.assertEqual(upsert_params[1], "Canonical Factory")
+        self.assertIn("updated_at = GREATEST(", upsert_sql)
+        self.assertIn("DATE_ADD(updated_at, INTERVAL 1 SECOND)", upsert_sql)
         self.assertEqual(
             sum("UPDATE tos_oc_data_revision" in sql for sql, _ in cursor.executions),
             1,
@@ -844,6 +1029,91 @@ class OcStoreContractTests(unittest.TestCase):
         self.assertNotIn("UPDATE tos_oc_data_revision", combined_sql)
         self.assertEqual(connection.commit_count, 0)
 
+    def test_duplicate_master_data_import_uses_unique_claim_without_revision_lock(self) -> None:
+        from utils import oc_store
+
+        duplicate = {"batch_id": "existing-batch", "imported_count": 18}
+        connection = RecordingConnection(
+            RecordingCursor(fetchone_results=[duplicate])
+        )
+
+        @contextmanager
+        def connection_context() -> Iterator[RecordingConnection]:
+            yield connection
+
+        with patch.object(oc_store, "ensure_schema"), patch.object(
+            oc_store,
+            "mysql_connection",
+            side_effect=connection_context,
+        ):
+            result = oc_store.bulk_upsert_all_styles(
+                batch_id="new-batch",
+                source_file_name="styles.xlsx",
+                source_file_sha256="a" * 64,
+                rows=[],
+                imported_by="tester",
+            )
+
+        combined_sql = "\n".join(sql for sql, _params in connection.cursor_instance.executions)
+        self.assertGreaterEqual(len(connection.cursor_instance.executions), 2)
+        claim_sql = connection.cursor_instance.executions[0][0]
+        duplicate_sql = connection.cursor_instance.executions[1][0]
+        self.assertIn("INSERT INTO tos_oc_import_batches", claim_sql)
+        self.assertIn("ON DUPLICATE KEY UPDATE batch_id = batch_id", claim_sql)
+        self.assertIn("SELECT batch_id, imported_count", duplicate_sql)
+        self.assertIn("FOR UPDATE", duplicate_sql)
+        self.assertEqual(
+            result,
+            {"batch_id": "existing-batch", "imported_count": 18, "duplicate": True},
+        )
+        self.assertNotIn("UPDATE tos_oc_data_revision", combined_sql)
+        self.assertNotIn("SELECT revision", combined_sql)
+        self.assertEqual(connection.commit_count, 0)
+
+    def test_concurrent_master_data_import_returns_batch_that_won_unique_key(self) -> None:
+        from utils import oc_store
+
+        duplicate = {"batch_id": "winning-batch", "imported_count": 21}
+        connection = RecordingConnection(
+            RecordingCursor(fetchone_results=[duplicate])
+        )
+
+        @contextmanager
+        def connection_context() -> Iterator[RecordingConnection]:
+            yield connection
+
+        with patch.object(oc_store, "ensure_schema"), patch.object(
+            oc_store,
+            "mysql_connection",
+            side_effect=connection_context,
+        ):
+            result = oc_store.bulk_upsert_all_styles(
+                batch_id="losing-batch",
+                source_file_name="styles.xlsx",
+                source_file_sha256="a" * 64,
+                rows=[],
+                imported_by="tester",
+            )
+
+        batch_insert_sql = next(
+            " ".join(sql.split())
+            for sql, _params in connection.cursor_instance.executions
+            if "INSERT INTO tos_oc_import_batches" in sql
+        )
+        self.assertIn("ON DUPLICATE KEY UPDATE batch_id = batch_id", batch_insert_sql)
+        self.assertEqual(
+            result,
+            {"batch_id": "winning-batch", "imported_count": 21, "duplicate": True},
+        )
+        self.assertEqual(connection.cursor_instance.executemany_calls, [])
+        self.assertFalse(
+            any(
+                "UPDATE tos_oc_data_revision" in sql
+                for sql, _params in connection.cursor_instance.executions
+            )
+        )
+        self.assertEqual(connection.commit_count, 0)
+
     def test_available_filter_options_return_seasons_and_actual_packs(self) -> None:
         from utils import oc_store
 
@@ -871,7 +1141,12 @@ class OcStoreContractTests(unittest.TestCase):
         ):
             result = oc_store.list_oc_filter_options(2026, ("SS27",))
 
+        factory_sql, _factory_params = cursor.executions[0]
+        season_sql, _season_params = cursor.executions[1]
         pack_sql, pack_params = cursor.executions[2]
+        for sql in (factory_sql, season_sql, pack_sql):
+            self.assertIn("a.fc_month IS NULL", sql)
+            self.assertIn("a.fc_quantity IS NULL", sql)
         self.assertIn("a.season IN (%s)", pack_sql)
         self.assertIn("a.fc_month LIKE %s", pack_sql)
         self.assertIn("a.fc_month IS NULL", pack_sql)
@@ -978,6 +1253,13 @@ class OcStoreContractTests(unittest.TestCase):
 
         self.assertEqual(result, expected)
         self.assertEqual(connection.commit_count, 1)
+        update_sql = next(
+            " ".join(sql.split())
+            for sql, _ in connection.cursor_instance.executions
+            if "UPDATE tos_oc_all_styles" in sql
+        )
+        self.assertIn("updated_at = GREATEST(", update_sql)
+        self.assertIn("DATE_ADD(updated_at, INTERVAL 1 SECOND)", update_sql)
         self.assertEqual(
             sum(
                 "UPDATE tos_oc_data_revision" in sql
@@ -1015,6 +1297,13 @@ class OcStoreContractTests(unittest.TestCase):
 
         self.assertEqual(result, expected)
         self.assertEqual(connection.commit_count, 1)
+        update_sql = next(
+            " ".join(sql.split())
+            for sql, _ in connection.cursor_instance.executions
+            if "UPDATE tos_oc_factory_capacity" in sql
+        )
+        self.assertIn("updated_at = GREATEST(", update_sql)
+        self.assertIn("DATE_ADD(updated_at, INTERVAL 1 SECOND)", update_sql)
         self.assertEqual(
             sum(
                 "UPDATE tos_oc_data_revision" in sql
