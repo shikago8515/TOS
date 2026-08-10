@@ -6,6 +6,233 @@ from typing import Any, Sequence
 from utils.mysql_store import ensure_schema, mysql_connection
 
 
+def _build_factory_filters(
+    *,
+    search: str = "",
+    include_inactive: bool = False,
+) -> tuple[str, tuple[Any, ...]]:
+    clauses: list[str] = []
+    params: list[Any] = []
+    if not include_inactive:
+        clauses.append("f.is_active = 1")
+    if search.strip():
+        search_value = f"%{search.strip().lower()}%"
+        clauses.append(
+            "(LOWER(f.factory_code) LIKE %s OR LOWER(f.factory_name) LIKE %s)"
+        )
+        params.extend((search_value, search_value))
+    return (" WHERE " + " AND ".join(clauses) if clauses else "", tuple(params))
+
+
+def _select_oc_factory(cursor: Any, factory_code: str) -> dict[str, Any] | None:
+    cursor.execute(
+        """
+        SELECT factory_code, factory_name, is_active, created_by, updated_by,
+               created_at, updated_at
+        FROM tos_oc_factories
+        WHERE factory_code = %s
+        """,
+        (factory_code,),
+    )
+    return cursor.fetchone()
+
+
+def _increment_oc_revision(cursor: Any) -> None:
+    cursor.execute(
+        "UPDATE tos_oc_data_revision SET revision = revision + 1 WHERE id = 1"
+    )
+
+
+def list_oc_factories(
+    *,
+    search: str = "",
+    include_inactive: bool = False,
+) -> list[dict[str, Any]]:
+    ensure_schema()
+    where_sql, params = _build_factory_filters(
+        search=search,
+        include_inactive=include_inactive,
+    )
+    with mysql_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"""
+                SELECT f.factory_code, f.factory_name, f.is_active,
+                       f.created_by, f.updated_by, f.created_at, f.updated_at
+                FROM tos_oc_factories AS f{where_sql}
+                ORDER BY f.factory_code
+                """,
+                params,
+            )
+            return list(cursor.fetchall())
+
+
+def create_oc_factory(payload: dict[str, Any], actor: str) -> dict[str, Any]:
+    ensure_schema()
+    factory_code = str(payload["factory_code"]).strip().upper()
+    factory_name = str(payload["factory_name"]).strip()
+    with mysql_connection() as connection:
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    INSERT INTO tos_oc_factories
+                      (factory_code, factory_name, created_by, updated_by)
+                    VALUES (%s, %s, %s, %s)
+                    """,
+                    (factory_code, factory_name, actor, actor),
+                )
+                _increment_oc_revision(cursor)
+                factory = _select_oc_factory(cursor, factory_code)
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+    return factory or {}
+
+
+def update_oc_factory(
+    factory_code: str,
+    factory_name: str,
+    actor: str,
+) -> dict[str, Any] | None:
+    ensure_schema()
+    normalized_code = factory_code.strip().upper()
+    normalized_name = factory_name.strip()
+    with mysql_connection() as connection:
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE tos_oc_factories
+                    SET factory_name = %s, updated_by = %s
+                    WHERE factory_code = %s
+                    """,
+                    (normalized_name, actor, normalized_code),
+                )
+                factory = _select_oc_factory(cursor, normalized_code)
+                if factory is not None:
+                    _increment_oc_revision(cursor)
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+    return factory
+
+
+def set_oc_factory_active(
+    factory_code: str,
+    is_active: bool,
+    actor: str,
+) -> dict[str, Any] | None:
+    ensure_schema()
+    normalized_code = factory_code.strip().upper()
+    with mysql_connection() as connection:
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE tos_oc_factories
+                    SET is_active = %s, updated_by = %s
+                    WHERE factory_code = %s
+                    """,
+                    (is_active, actor, normalized_code),
+                )
+                factory = _select_oc_factory(cursor, normalized_code)
+                if factory is not None:
+                    _increment_oc_revision(cursor)
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+    return factory
+
+
+def get_oc_master_filter_options() -> dict[str, Any]:
+    ensure_schema()
+    with mysql_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                """
+                SELECT f.factory_code, f.factory_name
+                FROM tos_oc_factories AS f
+                WHERE f.is_active = 1
+                ORDER BY f.factory_code
+                """
+            )
+            factories = list(cursor.fetchall())
+            cursor.execute(
+                """
+                SELECT DISTINCT a.season AS value
+                FROM tos_oc_all_styles AS a
+                INNER JOIN tos_oc_factories AS f
+                  ON f.factory_code = a.factory_code
+                WHERE f.is_active = 1 AND TRIM(a.season) <> ''
+                ORDER BY value
+                """
+            )
+            seasons = [str(row["value"]) for row in cursor.fetchall()]
+            cursor.execute(
+                """
+                SELECT DISTINCT a.pack AS value
+                FROM tos_oc_all_styles AS a
+                INNER JOIN tos_oc_factories AS f
+                  ON f.factory_code = a.factory_code
+                WHERE f.is_active = 1 AND TRIM(a.pack) <> ''
+                ORDER BY value
+                """
+            )
+            packs = [str(row["value"]) for row in cursor.fetchall()]
+            cursor.execute(
+                """
+                SELECT DISTINCT business_months.value
+                FROM (
+                  SELECT a.factory_code, a.fc_month AS value
+                  FROM tos_oc_all_styles AS a
+                  UNION ALL
+                  SELECT c.factory_code, c.capacity_month AS value
+                  FROM tos_oc_factory_capacity AS c
+                ) AS business_months
+                INNER JOIN tos_oc_factories AS f
+                  ON f.factory_code = business_months.factory_code
+                WHERE f.is_active = 1
+                  AND business_months.value IS NOT NULL
+                  AND TRIM(business_months.value) <> ''
+                ORDER BY value
+                """
+            )
+            months = [str(row["value"]) for row in cursor.fetchall()]
+            cursor.execute(
+                """
+                SELECT DISTINCT a.merch AS value
+                FROM tos_oc_all_styles AS a
+                INNER JOIN tos_oc_factories AS f
+                  ON f.factory_code = a.factory_code
+                WHERE f.is_active = 1 AND TRIM(a.merch) <> ''
+                ORDER BY value
+                """
+            )
+            merchs = [str(row["value"]) for row in cursor.fetchall()]
+    return {
+        "factories": factories,
+        "seasons": seasons,
+        "packs": packs,
+        "months": months,
+        "merchs": merchs,
+    }
+
+
+def get_oc_revision() -> dict[str, Any]:
+    ensure_schema()
+    with mysql_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT revision, updated_at FROM tos_oc_data_revision WHERE id = 1"
+            )
+            revision = cursor.fetchone()
+    return revision or {"revision": 0, "updated_at": None}
+
+
 def _build_all_styles_filters(
     *,
     pack: str = "",
@@ -16,17 +243,20 @@ def _build_all_styles_filters(
     clauses: list[str] = []
     params: list[Any] = []
     if pack.strip():
-        clauses.append("pack = %s")
+        clauses.append("a.pack = %s")
         params.append(pack.strip().upper())
     if factory_code.strip():
-        clauses.append("factory_code = %s")
+        clauses.append("a.factory_code = %s")
         params.append(factory_code.strip().upper())
     if month.strip():
-        clauses.append("fc_month = %s")
+        clauses.append("a.fc_month = %s")
         params.append(month.strip())
     if search.strip():
         search_value = f"%{search.strip()}%"
-        clauses.append("(working_number LIKE %s OR factory_name LIKE %s)")
+        clauses.append(
+            "(a.working_number LIKE %s "
+            "OR COALESCE(f.factory_name, a.factory_name) LIKE %s)"
+        )
         params.extend((search_value, search_value))
     return (" WHERE " + " AND ".join(clauses) if clauses else "", tuple(params))
 
@@ -40,14 +270,17 @@ def _build_capacity_filters(
     clauses: list[str] = []
     params: list[Any] = []
     if factory_code.strip():
-        clauses.append("factory_code = %s")
+        clauses.append("c.factory_code = %s")
         params.append(factory_code.strip().upper())
     if month.strip():
-        clauses.append("capacity_month = %s")
+        clauses.append("c.capacity_month = %s")
         params.append(month.strip())
     if search.strip():
         search_value = f"%{search.strip()}%"
-        clauses.append("(factory_code LIKE %s OR factory_name LIKE %s)")
+        clauses.append(
+            "(c.factory_code LIKE %s "
+            "OR COALESCE(f.factory_name, c.factory_name) LIKE %s)"
+        )
         params.extend((search_value, search_value))
     return (" WHERE " + " AND ".join(clauses) if clauses else "", tuple(params))
 
@@ -71,15 +304,27 @@ def list_all_styles(
     offset = (page - 1) * page_size
     with mysql_connection() as connection:
         with connection.cursor() as cursor:
-            cursor.execute(f"SELECT COUNT(*) AS total FROM tos_oc_all_styles{where_sql}", params)
+            cursor.execute(
+                f"""
+                SELECT COUNT(*) AS total
+                FROM tos_oc_all_styles AS a
+                LEFT JOIN tos_oc_factories AS f ON f.factory_code = a.factory_code
+                {where_sql}
+                """,
+                params,
+            )
             total = int((cursor.fetchone() or {}).get("total", 0))
             cursor.execute(
                 f"""
-                SELECT id, pack, season, working_number, factory_code, factory_name,
-                       merch, fc_month, fc_quantity, source_system, created_by,
-                       updated_by, created_at, updated_at
-                FROM tos_oc_all_styles{where_sql}
-                ORDER BY fc_month DESC, factory_code, pack, working_number
+                SELECT a.id, a.pack, a.season, a.working_number, a.factory_code,
+                       COALESCE(f.factory_name, a.factory_name) AS factory_name,
+                       a.factory_name AS factory_name_snapshot, a.merch, a.fc_month,
+                       a.fc_quantity, a.source_system, a.created_by, a.updated_by,
+                       a.created_at, a.updated_at
+                FROM tos_oc_all_styles AS a
+                LEFT JOIN tos_oc_factories AS f ON f.factory_code = a.factory_code
+                {where_sql}
+                ORDER BY a.fc_month DESC, a.factory_code, a.pack, a.working_number
                 LIMIT %s OFFSET %s
                 """,
                 (*params, page_size, offset),
@@ -93,10 +338,14 @@ def _select_all_style_by_id(record_id: int) -> dict[str, Any] | None:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                SELECT id, pack, season, working_number, factory_code, factory_name,
-                       merch, fc_month, fc_quantity, source_system, created_by,
-                       updated_by, created_at, updated_at
-                FROM tos_oc_all_styles WHERE id = %s
+                SELECT a.id, a.pack, a.season, a.working_number, a.factory_code,
+                       COALESCE(f.factory_name, a.factory_name) AS factory_name,
+                       a.factory_name AS factory_name_snapshot, a.merch, a.fc_month,
+                       a.fc_quantity, a.source_system, a.created_by, a.updated_by,
+                       a.created_at, a.updated_at
+                FROM tos_oc_all_styles AS a
+                LEFT JOIN tos_oc_factories AS f ON f.factory_code = a.factory_code
+                WHERE a.id = %s
                 """,
                 (record_id,),
             )
@@ -179,14 +428,27 @@ def list_factory_capacities(
     offset = (page - 1) * page_size
     with mysql_connection() as connection:
         with connection.cursor() as cursor:
-            cursor.execute(f"SELECT COUNT(*) AS total FROM tos_oc_factory_capacity{where_sql}", params)
+            cursor.execute(
+                f"""
+                SELECT COUNT(*) AS total
+                FROM tos_oc_factory_capacity AS c
+                LEFT JOIN tos_oc_factories AS f ON f.factory_code = c.factory_code
+                {where_sql}
+                """,
+                params,
+            )
             total = int((cursor.fetchone() or {}).get("total", 0))
             cursor.execute(
                 f"""
-                SELECT id, factory_code, factory_name, capacity_month, capacity_value,
-                       source_system, created_by, updated_by, created_at, updated_at
-                FROM tos_oc_factory_capacity{where_sql}
-                ORDER BY capacity_month DESC, factory_code
+                SELECT c.id, c.factory_code,
+                       COALESCE(f.factory_name, c.factory_name) AS factory_name,
+                       c.factory_name AS factory_name_snapshot, c.capacity_month,
+                       c.capacity_value, c.source_system, c.created_by, c.updated_by,
+                       c.created_at, c.updated_at
+                FROM tos_oc_factory_capacity AS c
+                LEFT JOIN tos_oc_factories AS f ON f.factory_code = c.factory_code
+                {where_sql}
+                ORDER BY c.capacity_month DESC, c.factory_code
                 LIMIT %s OFFSET %s
                 """,
                 (*params, page_size, offset),
@@ -200,9 +462,14 @@ def _select_capacity_by_id(record_id: int) -> dict[str, Any] | None:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                SELECT id, factory_code, factory_name, capacity_month, capacity_value,
-                       source_system, created_by, updated_by, created_at, updated_at
-                FROM tos_oc_factory_capacity WHERE id = %s
+                SELECT c.id, c.factory_code,
+                       COALESCE(f.factory_name, c.factory_name) AS factory_name,
+                       c.factory_name AS factory_name_snapshot, c.capacity_month,
+                       c.capacity_value, c.source_system, c.created_by, c.updated_by,
+                       c.created_at, c.updated_at
+                FROM tos_oc_factory_capacity AS c
+                LEFT JOIN tos_oc_factories AS f ON f.factory_code = c.factory_code
+                WHERE c.id = %s
                 """,
                 (record_id,),
             )
@@ -447,19 +714,30 @@ def list_oc_filter_options(year: int) -> dict[str, Any]:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                SELECT factory_code, MAX(factory_name) AS factory_name
+                SELECT business_factories.factory_code,
+                       COALESCE(f.factory_name, MAX(business_factories.factory_name)) AS factory_name
                 FROM (
                   SELECT factory_code, factory_name FROM tos_oc_all_styles WHERE fc_month LIKE %s
                   UNION ALL
                   SELECT factory_code, factory_name FROM tos_oc_factory_capacity WHERE capacity_month LIKE %s
-                ) AS factories
-                GROUP BY factory_code ORDER BY factory_code
+                ) AS business_factories
+                INNER JOIN tos_oc_factories AS f
+                  ON f.factory_code = business_factories.factory_code
+                WHERE f.is_active = 1
+                GROUP BY business_factories.factory_code, f.factory_name
+                ORDER BY business_factories.factory_code
                 """,
                 (year_prefix, year_prefix),
             )
             factories = list(cursor.fetchall())
             cursor.execute(
-                "SELECT DISTINCT pack FROM tos_oc_all_styles WHERE fc_month LIKE %s ORDER BY pack",
+                """
+                SELECT DISTINCT a.pack
+                FROM tos_oc_all_styles AS a
+                INNER JOIN tos_oc_factories AS f ON f.factory_code = a.factory_code
+                WHERE a.fc_month LIKE %s AND f.is_active = 1
+                ORDER BY a.pack
+                """,
                 (year_prefix,),
             )
             packs = [str(row["pack"]) for row in cursor.fetchall()]
@@ -477,24 +755,24 @@ def load_oc_calculation_inputs(
     factory_values = [code.upper() for code in factory_codes if code]
     pack_values = [pack.upper() for pack in packs if pack]
 
-    style_clauses = ["fc_month LIKE %s"]
+    style_clauses = ["a.fc_month LIKE %s"]
     style_params: list[Any] = [year_prefix]
-    capacity_clauses = ["capacity_month LIKE %s"]
+    capacity_clauses = ["c.capacity_month LIKE %s"]
     capacity_params: list[Any] = [year_prefix]
-    override_clauses = ["order_month LIKE %s"]
+    override_clauses = ["o.order_month LIKE %s"]
     override_params: list[Any] = [year_prefix]
     if factory_values:
         placeholders = ", ".join(["%s"] * len(factory_values))
-        style_clauses.append(f"factory_code IN ({placeholders})")
-        capacity_clauses.append(f"factory_code IN ({placeholders})")
-        override_clauses.append(f"factory_code IN ({placeholders})")
+        style_clauses.append(f"a.factory_code IN ({placeholders})")
+        capacity_clauses.append(f"c.factory_code IN ({placeholders})")
+        override_clauses.append(f"o.factory_code IN ({placeholders})")
         style_params.extend(factory_values)
         capacity_params.extend(factory_values)
         override_params.extend(factory_values)
     if pack_values:
         placeholders = ", ".join(["%s"] * len(pack_values))
-        style_clauses.append(f"pack IN ({placeholders})")
-        override_clauses.append(f"pack IN ({placeholders})")
+        style_clauses.append(f"a.pack IN ({placeholders})")
+        override_clauses.append(f"o.pack IN ({placeholders})")
         style_params.extend(pack_values)
         override_params.extend(pack_values)
 
@@ -502,16 +780,27 @@ def load_oc_calculation_inputs(
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                SELECT id, pack, season, working_number, factory_code, factory_name,
-                       merch, fc_month, fc_quantity
-                FROM tos_oc_all_styles WHERE """ + " AND ".join(style_clauses),
+                SELECT a.id, a.pack, a.season, a.working_number, a.factory_code,
+                       COALESCE(f.factory_name, a.factory_name) AS factory_name,
+                       a.factory_name AS factory_name_snapshot, a.merch,
+                       a.fc_month, a.fc_quantity
+                FROM tos_oc_all_styles AS a
+                INNER JOIN tos_oc_factories AS f
+                  ON f.factory_code = a.factory_code AND f.is_active = 1
+                WHERE """ + " AND ".join(style_clauses),
                 tuple(style_params),
             )
             styles = list(cursor.fetchall())
             cursor.execute(
                 """
-                SELECT id, factory_code, factory_name, capacity_month, capacity_value
-                FROM tos_oc_factory_capacity WHERE """ + " AND ".join(capacity_clauses),
+                SELECT c.id, c.factory_code,
+                       COALESCE(f.factory_name, c.factory_name) AS factory_name,
+                       c.factory_name AS factory_name_snapshot,
+                       c.capacity_month, c.capacity_value
+                FROM tos_oc_factory_capacity AS c
+                INNER JOIN tos_oc_factories AS f
+                  ON f.factory_code = c.factory_code AND f.is_active = 1
+                WHERE """ + " AND ".join(capacity_clauses),
                 tuple(capacity_params),
             )
             capacities = list(cursor.fetchall())
@@ -528,8 +817,12 @@ def load_oc_calculation_inputs(
             release_orders = list(cursor.fetchall())
             cursor.execute(
                 """
-                SELECT factory_code, order_month, pack, status, updated_by, updated_at
-                FROM tos_oc_order_status_overrides WHERE """ + " AND ".join(override_clauses),
+                SELECT o.factory_code, o.order_month, o.pack, o.status,
+                       o.updated_by, o.updated_at
+                FROM tos_oc_order_status_overrides AS o
+                INNER JOIN tos_oc_factories AS f
+                  ON f.factory_code = o.factory_code AND f.is_active = 1
+                WHERE """ + " AND ".join(override_clauses),
                 tuple(override_params),
             )
             overrides = list(cursor.fetchall())

@@ -38,6 +38,92 @@ def _all_style_row() -> dict[str, object]:
 
 
 class OcMasterDataApiTests(unittest.TestCase):
+    def test_lists_factories_with_search_and_inactive_flag(self) -> None:
+        client = _client()
+        factories = [{"factory_code": "1L8006", "factory_name": "DDSLT", "is_active": 1}]
+
+        with patch.object(oc_master_data_api, "list_oc_factories", return_value=factories) as listing:
+            response = client.get(
+                "/api/oc-master-data/factories",
+                params={"search": "dds", "include_inactive": True},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), factories)
+        listing.assert_called_once_with(search="dds", include_inactive=True)
+
+    def test_duplicate_factory_code_returns_conflict(self) -> None:
+        client = _client()
+
+        with patch.object(
+            oc_master_data_api,
+            "create_oc_factory",
+            side_effect=Exception(1062, "duplicate"),
+        ):
+            response = client.post(
+                "/api/oc-master-data/factories",
+                json={"factory_code": "1L8006", "factory_name": "DDSLT"},
+            )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertNotIn("duplicate", response.json()["detail"])
+
+    def test_factory_status_patch_changes_only_is_active(self) -> None:
+        client = _client()
+        updated = {"factory_code": "1L8006", "factory_name": "DDSLT", "is_active": 0}
+
+        with patch.object(
+            oc_master_data_api,
+            "set_oc_factory_active",
+            return_value=updated,
+        ) as set_active:
+            response = client.patch(
+                "/api/oc-master-data/factories/1L8006/status",
+                json={"is_active": False},
+                headers={"X-TOS-User": "Sophia"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), updated)
+        set_active.assert_called_once_with("1L8006", False, "Sophia")
+
+    def test_filter_options_return_all_structured_groups(self) -> None:
+        client = _client()
+        options = {
+            "factories": [{"factory_code": "1L8006", "factory_name": "DDSLT"}],
+            "seasons": ["Spring"],
+            "packs": ["SS26"],
+            "months": ["2026-09"],
+            "merchs": ["Amy"],
+        }
+
+        with patch.object(
+            oc_master_data_api,
+            "get_oc_master_filter_options",
+            return_value=options,
+        ):
+            response = client.get("/api/oc-master-data/filter-options")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), options)
+        self.assertEqual(
+            set(response.json()),
+            {"factories", "seasons", "packs", "months", "merchs"},
+        )
+
+    def test_revision_endpoint_returns_current_revision(self) -> None:
+        client = _client()
+
+        with patch.object(
+            oc_master_data_api,
+            "get_oc_revision",
+            return_value={"revision": 7, "updated_at": "2026-08-10T10:00:00"},
+        ):
+            response = client.get("/api/oc-master-data/revision")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["revision"], 7)
+
     def test_lists_all_styles_with_filters_and_pagination(self) -> None:
         client = _client()
         store_result = {"items": [_all_style_row()], "total": 1, "page": 2, "page_size": 20}

@@ -9,10 +9,16 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, File, Header, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, File, Header, HTTPException, Path as PathParam, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 
-from api.oc_schemas import AllStylePayload, FactoryCapacityPayload
+from api.oc_schemas import (
+    AllStylePayload,
+    FactoryCapacityPayload,
+    FactoryPayload,
+    FactoryStatusPayload,
+    FactoryUpdatePayload,
+)
 from modules.oc_master_data_module import (
     build_all_styles_workbook,
     build_factory_capacity_workbook,
@@ -24,13 +30,19 @@ from utils.oc_store import (
     bulk_upsert_factory_capacities,
     create_all_style,
     create_factory_capacity,
+    create_oc_factory,
     delete_all_style,
     delete_factory_capacity,
     find_import_batch,
+    get_oc_master_filter_options,
+    get_oc_revision,
     list_all_styles,
     list_factory_capacities,
+    list_oc_factories,
+    set_oc_factory_active,
     update_all_style,
     update_factory_capacity,
+    update_oc_factory,
 )
 
 
@@ -52,6 +64,13 @@ def _store_error(exc: Exception) -> HTTPException:
     return HTTPException(status_code=503, detail="数据服务暂时不可用，请稍后重试。")
 
 
+def _normalize_factory_code(factory_code: str) -> str:
+    normalized_code = factory_code.strip().upper()
+    if not normalized_code:
+        raise HTTPException(status_code=422, detail="工厂代码不能为空。")
+    return normalized_code
+
+
 def _xlsx_response(content: BytesIO, filename: str) -> StreamingResponse:
     return StreamingResponse(
         content,
@@ -71,6 +90,84 @@ async def _read_xlsx_upload(file: UploadFile) -> tuple[str, bytes, str]:
     if len(content) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="上传文件不能超过 20 MB。")
     return safe_name, content, hashlib.sha256(content).hexdigest()
+
+
+@router.get("/factories")
+def get_factories(
+    search: str = Query(default="", max_length=128),
+    include_inactive: bool = Query(default=False),
+) -> list[dict[str, Any]]:
+    try:
+        return list_oc_factories(search=search, include_inactive=include_inactive)
+    except Exception as exc:
+        raise _store_error(exc) from exc
+
+
+@router.post("/factories", status_code=status.HTTP_201_CREATED)
+def post_factory(
+    payload: FactoryPayload,
+    x_tos_user: str | None = Header(default=None),
+) -> dict[str, Any]:
+    try:
+        return create_oc_factory(payload.model_dump(), _actor(x_tos_user))
+    except Exception as exc:
+        raise _store_error(exc) from exc
+
+
+@router.put("/factories/{factory_code}")
+def put_factory(
+    payload: FactoryUpdatePayload,
+    factory_code: str = PathParam(min_length=1, max_length=32),
+    x_tos_user: str | None = Header(default=None),
+) -> dict[str, Any]:
+    normalized_code = _normalize_factory_code(factory_code)
+    try:
+        factory = update_oc_factory(
+            normalized_code,
+            payload.factory_name,
+            _actor(x_tos_user),
+        )
+    except Exception as exc:
+        raise _store_error(exc) from exc
+    if factory is None:
+        raise HTTPException(status_code=404, detail="工厂不存在。")
+    return factory
+
+
+@router.patch("/factories/{factory_code}/status")
+def patch_factory_status(
+    payload: FactoryStatusPayload,
+    factory_code: str = PathParam(min_length=1, max_length=32),
+    x_tos_user: str | None = Header(default=None),
+) -> dict[str, Any]:
+    normalized_code = _normalize_factory_code(factory_code)
+    try:
+        factory = set_oc_factory_active(
+            normalized_code,
+            payload.is_active,
+            _actor(x_tos_user),
+        )
+    except Exception as exc:
+        raise _store_error(exc) from exc
+    if factory is None:
+        raise HTTPException(status_code=404, detail="工厂不存在。")
+    return factory
+
+
+@router.get("/filter-options")
+def get_filter_options() -> dict[str, Any]:
+    try:
+        return get_oc_master_filter_options()
+    except Exception as exc:
+        raise _store_error(exc) from exc
+
+
+@router.get("/revision")
+def get_revision() -> dict[str, Any]:
+    try:
+        return get_oc_revision()
+    except Exception as exc:
+        raise _store_error(exc) from exc
 
 
 @router.get("/all-styles")
