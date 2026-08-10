@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const backendMocks = vi.hoisted(() => ({
@@ -10,8 +13,11 @@ vi.mock('../../shared/api/backendClient', () => backendMocks)
 
 import {
   createOcFactory,
+  getOcFilters,
   getOcMasterFilterOptions,
   getOcRevision,
+  listAllStyles,
+  listFactoryCapacities,
   listOcFactories,
   saveAllStylesBatch,
   saveFactoryCapacitiesBatch,
@@ -37,6 +43,15 @@ interface DraftValues {
   capacity_month: string
   capacity_value: number
 }
+
+const factorySelectSource = readFileSync(
+  fileURLToPath(new URL('./components/OcFactorySelect.vue', import.meta.url)),
+  'utf8',
+)
+const batchToolbarSource = readFileSync(
+  fileURLToPath(new URL('./components/OcBatchToolbar.vue', import.meta.url)),
+  'utf8',
+)
 
 describe('OC batch editor', () => {
   it('parses CRLF and LF clipboard rows while retaining intermediate empty cells', () => {
@@ -84,6 +99,25 @@ describe('OC batch editor', () => {
       month: '2026-08',
       capacity: '100000',
     })
+  })
+
+  it('does not create rows when the paste starts beyond the editable columns', () => {
+    const rows: EditableRow[] = [
+      { factoryCode: '1L8006', month: '2026-08', capacity: '100000' },
+    ]
+    const createRow = vi.fn(() => ({ factoryCode: '', month: '', capacity: '' }))
+
+    const result = applyClipboardMatrix(
+      rows,
+      [['ignored'], ['ignored']],
+      1,
+      3,
+      ['factoryCode', 'month', 'capacity'],
+      createRow,
+    )
+
+    expect(result).toBe(rows)
+    expect(createRow).not.toHaveBeenCalled()
   })
 
   it('omits unchanged rows and groups creates, updates, and deletes', () => {
@@ -151,6 +185,37 @@ describe('OC batch editor', () => {
         },
       ],
       deletes: [{ id: 3, expected_updated_at: '2026-08-10T10:02:00' }],
+    })
+  })
+
+  it('conservatively updates an existing row when values and original share a reference', () => {
+    const sharedValues: DraftValues = {
+      factory_code: '1L8006',
+      capacity_month: '2026-09',
+      capacity_value: 240000,
+    }
+
+    expect(
+      buildBatchRequest([
+        {
+          key: 'shared-reference',
+          id: 9,
+          expectedUpdatedAt: '2026-08-10T10:09:00',
+          values: sharedValues,
+          original: sharedValues,
+          deleted: false,
+        },
+      ]),
+    ).toEqual({
+      creates: [],
+      updates: [
+        {
+          id: 9,
+          expected_updated_at: '2026-08-10T10:09:00',
+          values: sharedValues,
+        },
+      ],
+      deletes: [],
     })
   })
 })
@@ -232,17 +297,41 @@ describe('OC batch API response normalization', () => {
   })
 
   it('builds factory listing and management requests through the backend client', async () => {
-    backendMocks.requestBackendJson.mockResolvedValue({
+    const activeFactory = {
       factory_code: '1L8006',
       factory_name: 'DDSLT',
-      is_active: true,
+      is_active: 1,
       updated_at: '2026-08-10T10:04:00',
-    })
+    }
+    const inactiveFactory = { ...activeFactory, is_active: 0 }
+    backendMocks.requestBackendJson
+      .mockResolvedValueOnce([activeFactory, inactiveFactory])
+      .mockResolvedValueOnce(activeFactory)
+      .mockResolvedValueOnce(inactiveFactory)
+      .mockResolvedValueOnce(activeFactory)
+      .mockResolvedValueOnce({
+        factories: [],
+        seasons: [],
+        packs: ['SS26'],
+        months: [],
+        merchs: [],
+      })
 
-    await listOcFactories('dds lt', true)
-    await createOcFactory({ factory_code: '1L8006', factory_name: 'DDSLT' })
-    await updateOcFactory('A/B', 'Updated Factory')
-    await setOcFactoryActive('A/B', false)
+    await expect(listOcFactories('dds lt', true)).resolves.toEqual([
+      { ...activeFactory, is_active: true },
+      { ...inactiveFactory, is_active: false },
+    ])
+    await expect(
+      createOcFactory({ factory_code: '1L8006', factory_name: 'DDSLT' }),
+    ).resolves.toEqual({ ...activeFactory, is_active: true })
+    await expect(updateOcFactory('A/B', 'Updated Factory')).resolves.toEqual({
+      ...inactiveFactory,
+      is_active: false,
+    })
+    await expect(setOcFactoryActive('A/B', false)).resolves.toEqual({
+      ...activeFactory,
+      is_active: true,
+    })
     await getOcMasterFilterOptions()
 
     expect(backendMocks.requestBackendJson).toHaveBeenNthCalledWith(1, {
@@ -266,5 +355,96 @@ describe('OC batch API response normalization', () => {
     expect(backendMocks.requestBackendJson).toHaveBeenNthCalledWith(5, {
       path: '/api/oc-master-data/filter-options',
     })
+  })
+
+  it('maps structured available filters without retaining raw pack objects', async () => {
+    const rawPack = { season: 'SS27', pack: 'SS27 RC LIBERTY PACK' }
+    backendMocks.requestBackendJson.mockResolvedValue({
+      year: 2026,
+      factories: [{ factory_code: '1L8006', factory_name: 'DDSLT' }],
+      seasons: ['SS26', 'FW26', 'SS27'],
+      packs: [rawPack],
+      months: ['2026-09'],
+    })
+
+    const response = await getOcFilters(2026, ['SS27'])
+
+    expect(response).toEqual({
+      year: 2026,
+      factories: [{ factory_code: '1L8006', factory_name: 'DDSLT' }],
+      seasons: ['SS26', 'FW26', 'SS27'],
+      packs: [{ season: 'SS27', pack: 'SS27 RC LIBERTY PACK' }],
+      months: ['2026-09'],
+    })
+    expect(response.packs[0]).not.toBe(rawPack)
+    expect(backendMocks.requestBackendJson).toHaveBeenCalledWith({
+      path: '/api/oc-available/filters?year=2026&seasons=SS27',
+    })
+  })
+
+  it('sends repeated all-styles filters with singular compatibility aliases', async () => {
+    backendMocks.requestBackendJson.mockResolvedValue({
+      items: [],
+      total: 0,
+      page: 2,
+      page_size: 50,
+    })
+
+    await listAllStyles({
+      page: 2,
+      pageSize: 50,
+      seasons: ['SS26', 'FW26'],
+      packs: ['PACK ONE', 'PACK TWO'],
+      factoryCodes: ['F001', 'F002'],
+      months: ['2026-09', '2026-10'],
+      merchs: ['Amy', 'Bob'],
+      pack: 'legacy-pack',
+      factoryCode: 'legacy-factory',
+      month: '2026-08',
+      search: 'needle',
+    })
+
+    expect(backendMocks.requestBackendJson).toHaveBeenCalledWith({
+      path:
+        '/api/oc-master-data/all-styles?page=2&page_size=50&seasons=SS26&seasons=FW26&packs=PACK+ONE&packs=PACK+TWO&factory_codes=F001&factory_codes=F002&months=2026-09&months=2026-10&merchs=Amy&merchs=Bob&pack=legacy-pack&factory_code=legacy-factory&month=2026-08&search=needle',
+    })
+  })
+
+  it('sends repeated factory-capacity filters with singular compatibility aliases', async () => {
+    backendMocks.requestBackendJson.mockResolvedValue({
+      items: [],
+      total: 0,
+      page: 1,
+      page_size: 50,
+    })
+
+    await listFactoryCapacities({
+      page: 1,
+      pageSize: 50,
+      factoryCodes: ['F001', 'F002'],
+      months: ['2026-09', '2026-10'],
+      factoryCode: 'legacy-factory',
+      month: '2026-08',
+      search: 'needle',
+    })
+
+    expect(backendMocks.requestBackendJson).toHaveBeenCalledWith({
+      path:
+        '/api/oc-master-data/factory-capacities?page=1&page_size=50&factory_codes=F001&factory_codes=F002&months=2026-09&months=2026-10&factory_code=legacy-factory&month=2026-08&search=needle',
+    })
+  })
+})
+
+describe('OC component source contracts', () => {
+  it('normalizes a cleared factory selection and names its emits contract', () => {
+    expect(factorySelectSource).toContain('value-on-clear=""')
+    expect(factorySelectSource).toContain('interface OcFactorySelectEmits')
+    expect(factorySelectSource).toContain('value: string | undefined | null')
+    expect(factorySelectSource).toContain("const factoryCode = value ?? ''")
+  })
+
+  it('names the batch toolbar emits contract', () => {
+    expect(batchToolbarSource).toContain('interface OcBatchToolbarEmits')
+    expect(batchToolbarSource).toContain('defineEmits<OcBatchToolbarEmits>()')
   })
 })

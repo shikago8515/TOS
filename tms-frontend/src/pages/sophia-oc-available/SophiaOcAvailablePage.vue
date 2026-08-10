@@ -50,7 +50,12 @@
         filterable
         placeholder="Pack"
       >
-        <ElOption v-for="pack in filterOptions.packs" :key="pack" :label="pack" :value="pack" />
+        <ElOption
+          v-for="pack in filterOptions.packs"
+          :key="pack.pack"
+          :label="pack.pack"
+          :value="pack.pack"
+        />
       </ElSelect>
       <ElButton type="primary" native-type="submit" :icon="Search">查询</ElButton>
       <ElButton @click="resetFilters">重置</ElButton>
@@ -201,7 +206,13 @@ const yearOptions = computed(() => Array.from({ length: 8 }, (_, index) => curre
 const year = ref(currentYear)
 const selectedFactories = ref<string[]>([])
 const selectedPacks = ref<string[]>(defaultPacksForYear(currentYear))
-const filterOptions = ref<OcFiltersResponse>({ year: currentYear, factories: [], packs: [] })
+const filterOptions = ref<OcFiltersResponse>({
+  year: currentYear,
+  factories: [],
+  seasons: [],
+  packs: [],
+  months: [],
+})
 const matrix = ref<OcMatrixResponse>({ year: currentYear, packs: [], details: [], summary: [], warnings: [] })
 const activeView = ref<'detail' | 'summary'>('detail')
 const loading = ref(false)
@@ -225,7 +236,7 @@ async function loadFilters(resetPacks = false): Promise<void> {
     filterOptions.value = await getOcFilters(year.value)
     if (resetPacks || selectedPacks.value.length === 0) {
       selectedPacks.value = defaultPacksForYear(year.value).filter((pack) =>
-        filterOptions.value.packs.includes(pack),
+        filterOptions.value.packs.some((option) => option.pack === pack),
       )
     }
   } catch (error) {
@@ -233,7 +244,9 @@ async function loadFilters(resetPacks = false): Promise<void> {
     filterOptions.value = {
       year: year.value,
       factories: [],
-      packs: defaultPacksForYear(year.value),
+      seasons: defaultPacksForYear(year.value),
+      packs: defaultPacksForYear(year.value).map((pack) => ({ season: pack, pack })),
+      months: [],
     }
   }
 }
@@ -261,7 +274,7 @@ async function handleYearChange(): Promise<void> {
 async function resetFilters(): Promise<void> {
   selectedFactories.value = []
   selectedPacks.value = defaultPacksForYear(year.value).filter((pack) =>
-    filterOptions.value.packs.includes(pack),
+    filterOptions.value.packs.some((option) => option.pack === pack),
   )
   await loadMatrix()
 }

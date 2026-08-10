@@ -15,6 +15,7 @@ import type {
   OcFiltersResponse,
   OcMasterFilterOptions,
   OcMatrixResponse,
+  OcPackOption,
   OcQuery,
   OcRevisionResponse,
   PagedResponse,
@@ -22,18 +23,25 @@ import type {
   StatusOverridePayload,
 } from './ocTypes'
 
-interface AllStylesQuery {
+export interface AllStylesQuery {
   page: number
   pageSize: number
+  seasons?: string[]
+  packs?: string[]
+  factoryCodes?: string[]
+  months?: string[]
+  merchs?: string[]
   pack: string
   factoryCode: string
   month: string
   search: string
 }
 
-interface FactoryCapacityQuery {
+export interface FactoryCapacityQuery {
   page: number
   pageSize: number
+  factoryCodes?: string[]
+  months?: string[]
   factoryCode: string
   month: string
   search: string
@@ -55,6 +63,21 @@ interface StatusBatchSaveRawResponse {
 interface OcRevisionRawResponse {
   revision: number
   timestamp: string | null
+}
+
+interface OcFactoryRawRecord {
+  factory_code: string
+  factory_name: string
+  is_active: boolean | 0 | 1
+  updated_at: string
+}
+
+interface OcFiltersRawResponse {
+  year: number
+  factories: Array<{ factory_code: string; factory_name: string }>
+  seasons: string[]
+  packs: OcPackOption[]
+  months: string[]
 }
 
 function buildQuery(
@@ -102,11 +125,25 @@ function normalizeStatusBatchResponse(response: StatusBatchSaveRawResponse): Bat
   }
 }
 
+function normalizeFactoryRecord(record: OcFactoryRawRecord): OcFactoryRecord {
+  return {
+    factory_code: record.factory_code,
+    factory_name: record.factory_name,
+    is_active: Boolean(record.is_active),
+    updated_at: record.updated_at,
+  }
+}
+
 export function listAllStyles(query: AllStylesQuery): Promise<PagedResponse<AllStyleRecord>> {
   return requestBackendJson({
     path: `/api/oc-master-data/all-styles${buildQuery({
       page: query.page,
       page_size: query.pageSize,
+      seasons: query.seasons,
+      packs: query.packs,
+      factory_codes: query.factoryCodes,
+      months: query.months,
+      merchs: query.merchs,
       pack: query.pack,
       factory_code: query.factoryCode,
       month: query.month,
@@ -134,6 +171,8 @@ export function listFactoryCapacities(
     path: `/api/oc-master-data/factory-capacities${buildQuery({
       page: query.page,
       page_size: query.pageSize,
+      factory_codes: query.factoryCodes,
+      months: query.months,
       factory_code: query.factoryCode,
       month: query.month,
       search: query.search,
@@ -191,50 +230,59 @@ export async function saveFactoryCapacitiesBatch(
   return normalizeMasterBatchResponse(response)
 }
 
-export function listOcFactories(search = '', includeInactive = false): Promise<OcFactoryRecord[]> {
-  return requestBackendJson({
+export async function listOcFactories(
+  search = '',
+  includeInactive = false,
+): Promise<OcFactoryRecord[]> {
+  const response = await requestBackendJson<OcFactoryRawRecord[]>({
     path: `/api/oc-master-data/factories${buildQuery({
       search,
       include_inactive: includeInactive ? 'true' : undefined,
     })}`,
   })
+  return response.map(normalizeFactoryRecord)
 }
 
-export function createOcFactory(payload: {
+export async function createOcFactory(payload: {
   factory_code: string
   factory_name: string
 }): Promise<OcFactoryRecord> {
-  return requestBackendJson({
+  const response = await requestBackendJson<OcFactoryRawRecord>({
     method: 'POST',
     path: '/api/oc-master-data/factories',
     body: payload,
   })
+  return normalizeFactoryRecord(response)
 }
 
-export function updateOcFactory(
+export async function updateOcFactory(
   factoryCode: string,
   factoryName: string,
 ): Promise<OcFactoryRecord> {
-  return requestBackendJson({
+  const response = await requestBackendJson<OcFactoryRawRecord>({
     method: 'PUT',
     path: `/api/oc-master-data/factories/${encodeURIComponent(factoryCode)}`,
     body: { factory_name: factoryName },
   })
+  return normalizeFactoryRecord(response)
 }
 
-export function setOcFactoryActive(
+export async function setOcFactoryActive(
   factoryCode: string,
   isActive: boolean,
 ): Promise<OcFactoryRecord> {
-  return requestBackendJson({
+  const response = await requestBackendJson<OcFactoryRawRecord>({
     method: 'PATCH',
     path: `/api/oc-master-data/factories/${encodeURIComponent(factoryCode)}/status`,
     body: { is_active: isActive },
   })
+  return normalizeFactoryRecord(response)
 }
 
 export function getOcMasterFilterOptions(): Promise<OcMasterFilterOptions> {
-  return requestBackendJson({ path: '/api/oc-master-data/filter-options' })
+  return requestBackendJson<OcMasterFilterOptions>({
+    path: '/api/oc-master-data/filter-options',
+  })
 }
 
 export function importOcWorkbook(path: string, file: File): Promise<ImportResult> {
@@ -248,10 +296,20 @@ export async function downloadOcWorkbook(path: string, filename: string): Promis
   saveBlob(blob, filename)
 }
 
-export function getOcFilters(year: number, seasons: string[] = []): Promise<OcFiltersResponse> {
-  return requestBackendJson({
+export async function getOcFilters(
+  year: number,
+  seasons: string[] = [],
+): Promise<OcFiltersResponse> {
+  const response = await requestBackendJson<OcFiltersRawResponse>({
     path: `/api/oc-available/filters${buildQuery({ year, seasons })}`,
   })
+  return {
+    year: response.year,
+    factories: response.factories.map((factory) => ({ ...factory })),
+    seasons: [...response.seasons],
+    packs: response.packs.map((pack) => ({ ...pack })),
+    months: [...response.months],
+  }
 }
 
 export function getOcMatrix(query: OcQuery): Promise<OcMatrixResponse> {

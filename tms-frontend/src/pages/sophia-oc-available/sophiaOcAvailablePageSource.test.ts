@@ -27,4 +27,11 @@ describe('SophiaOcAvailablePage source', () => {
     expect(pageSource).toContain('<ElOption label="Y" value="Y" />')
     expect(pageSource).toContain('<ElOption label="N" value="N" />')
   })
+
+  it('uses structured filter Pack names without sending object values', () => {
+    expect(pageSource).toContain(':key="pack.pack"')
+    expect(pageSource).toContain(':label="pack.pack"')
+    expect(pageSource).toContain(':value="pack.pack"')
+    expect(pageSource).toContain('option.pack === pack')
+  })
 })

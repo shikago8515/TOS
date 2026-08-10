@@ -16,9 +16,11 @@ export function applyClipboardMatrix<T extends Record<string, unknown>>(
   columns: readonly (keyof T)[],
   createRow: () => T,
 ): T[] {
-  const result = rows.map((row) => ({ ...row }))
   const firstRow = Math.max(0, startRow)
   const firstColumn = Math.max(0, startColumn)
+  if (firstColumn >= columns.length) return rows
+
+  const result = rows.map((row) => ({ ...row }))
 
   matrix.forEach((clipboardRow, rowOffset) => {
     const targetRowIndex = firstRow + rowOffset
@@ -91,7 +93,11 @@ export function buildBatchRequest<T>(rows: readonly OcDraftRow<T>[]): BatchReque
       return
     }
 
-    if (row.original !== undefined && valuesEqual(row.values, row.original)) {
+    if (
+      row.original !== undefined &&
+      row.values !== row.original &&
+      valuesEqual(row.values, row.original)
+    ) {
       return
     }
 

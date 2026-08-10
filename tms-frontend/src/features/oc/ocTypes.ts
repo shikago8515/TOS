@@ -109,16 +109,15 @@ export interface OcDraftRow<T> {
 export interface OcFiltersResponse {
   year: number
   factories: OcFactoryOption[]
-  // Task 9 页面迁移前兼容旧筛选模型；新接口返回 seasons/months 与结构化 Pack。
-  seasons?: string[]
-  packs: Array<OcPackOption | string>
-  months?: string[]
+  seasons: string[]
+  packs: OcPackOption[]
+  months: string[]
 }
 
 export interface OcMasterFilterOptions {
   factories: OcFactoryOption[]
   seasons: string[]
-  packs: OcPackOption[]
+  packs: string[]
   months: string[]
   merchs: string[]
 }
@@ -182,7 +181,6 @@ export type OcSortOrder = 'asc' | 'desc'
 export interface OcQuery {
   year: number
   factoryCodes: string[]
-  // 旧 Sophia 页面尚未提供这些字段，ocApi 会在缺省时省略对应查询参数。
   seasons?: string[]
   packs: string[]
   months?: string[]

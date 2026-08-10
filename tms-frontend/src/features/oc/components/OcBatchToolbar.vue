@@ -82,6 +82,15 @@ interface OcBatchToolbarProps {
   disabled?: boolean
 }
 
+interface OcBatchToolbarEmits {
+  begin: []
+  add: []
+  duplicate: []
+  delete: []
+  save: []
+  cancel: []
+}
+
 withDefaults(defineProps<OcBatchToolbarProps>(), {
   selectedCount: 0,
   hasChanges: false,
@@ -89,14 +98,7 @@ withDefaults(defineProps<OcBatchToolbarProps>(), {
   disabled: false,
 })
 
-const emit = defineEmits<{
-  begin: []
-  add: []
-  duplicate: []
-  delete: []
-  save: []
-  cancel: []
-}>()
+const emit = defineEmits<OcBatchToolbarEmits>()
 </script>
 
 <style scoped>

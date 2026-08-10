@@ -8,6 +8,7 @@
     :loading="loading"
     :placeholder="placeholder"
     :aria-label="ariaLabel"
+    value-on-clear=""
     @change="handleChange"
   >
     <el-option
@@ -36,6 +37,11 @@ interface OcFactorySelectProps {
   ariaLabel?: string
 }
 
+interface OcFactorySelectEmits {
+  'update:modelValue': [factoryCode: string]
+  change: [factoryCode: string, factory: OcFactoryRecord | null]
+}
+
 const props = withDefaults(defineProps<OcFactorySelectProps>(), {
   loading: false,
   disabled: false,
@@ -44,19 +50,17 @@ const props = withDefaults(defineProps<OcFactorySelectProps>(), {
   ariaLabel: 'Factory Code',
 })
 
-const emit = defineEmits<{
-  'update:modelValue': [factoryCode: string]
-  change: [factoryCode: string, factory: OcFactoryRecord | null]
-}>()
+const emit = defineEmits<OcFactorySelectEmits>()
 
 function factoryLabel(factory: OcFactoryRecord): string {
   return `${factory.factory_code} - ${factory.factory_name}`
 }
 
-function handleChange(value: string): void {
-  const factory = props.factories.find((option) => option.factory_code === value) ?? null
-  emit('update:modelValue', value)
-  emit('change', value, factory)
+function handleChange(value: string | undefined | null): void {
+  const factoryCode = value ?? ''
+  const factory = props.factories.find((option) => option.factory_code === factoryCode) ?? null
+  emit('update:modelValue', factoryCode)
+  emit('change', factoryCode, factory)
 }
 </script>
 
