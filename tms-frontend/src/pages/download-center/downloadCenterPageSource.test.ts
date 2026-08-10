@@ -45,6 +45,9 @@ describe('DownloadCenterPage source', () => {
 
   it('keeps the execution detail dialog inside the viewport with a responsive file grid', () => {
     expect(source).toContain('modal-class="dc-detail-overlay"')
+    expect(source).toContain('append-to-body')
+    expect(source).toContain(':z-index="2100"')
+    expect(source).toContain('z-index: 2100 !important')
     expect(source).toContain('align-center')
     expect(source).toContain('height: min(760px, calc(100dvh - 32px))')
     expect(source).toContain('grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr)')
