@@ -152,6 +152,27 @@ class OcSchemaTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             StatusOverrideBatchRequest(cells=[valid_cell for _ in range(1001)])
 
+    def test_status_override_batch_rejects_duplicate_normalized_business_keys(self) -> None:
+        with self.assertRaises(ValidationError) as context:
+            StatusOverrideBatchRequest(
+                cells=[
+                    StatusOverrideBatchCell(
+                        factory_code="F001",
+                        order_month="2026-09",
+                        pack="PACK ONE",
+                        status="Y",
+                    ),
+                    StatusOverrideBatchCell(
+                        factory_code=" f001 ",
+                        order_month="2026-09",
+                        pack=" pack one ",
+                        status=None,
+                    ),
+                ]
+            )
+
+        self.assertIn("重复", str(context.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

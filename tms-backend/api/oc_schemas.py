@@ -132,3 +132,17 @@ class StatusOverrideBatchCell(BaseModel):
 
 class StatusOverrideBatchRequest(BaseModel):
     cells: list[StatusOverrideBatchCell] = Field(min_length=1, max_length=1000)
+
+    @model_validator(mode="after")
+    def validate_unique_business_keys(self) -> "StatusOverrideBatchRequest":
+        seen_keys: set[tuple[str, str, str]] = set()
+        for cell in self.cells:
+            business_key = (
+                cell.factory_code.strip().upper(),
+                cell.order_month.strip(),
+                cell.pack.strip().upper(),
+            )
+            if business_key in seen_keys:
+                raise ValueError("状态覆盖批量操作中存在重复的业务单元格。")
+            seen_keys.add(business_key)
+        return self

@@ -266,6 +266,36 @@ class OcAvailableApiTests(unittest.TestCase):
         self.assertEqual([cell["status"] for cell in saved_cells], ["Y", "N", None])
         self.assertEqual(actor, "Sophia")
 
+    def test_status_override_batch_rejects_duplicate_normalized_keys_before_store(self) -> None:
+        client = _client()
+
+        with patch.object(
+            oc_available_api,
+            "save_status_overrides_batch",
+        ) as mocked_save:
+            response = client.put(
+                "/api/oc-available/status-overrides/batch",
+                json={
+                    "cells": [
+                        {
+                            "factory_code": "F001",
+                            "order_month": "2026-09",
+                            "pack": "PACK ONE",
+                            "status": "Y",
+                        },
+                        {
+                            "factory_code": " f001 ",
+                            "order_month": "2026-09",
+                            "pack": " pack one ",
+                            "status": None,
+                        },
+                    ]
+                },
+            )
+
+        self.assertEqual(response.status_code, 422)
+        mocked_save.assert_not_called()
+
     def test_single_status_override_delegates_to_batch_and_keeps_response(self) -> None:
         client = _client()
 
