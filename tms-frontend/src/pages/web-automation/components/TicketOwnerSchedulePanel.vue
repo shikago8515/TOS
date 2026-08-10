@@ -1452,6 +1452,11 @@ function defaultForm(): ScheduleForm {
   align-content: start;
 }
 
+.schedule-builder__right {
+  grid-template-rows: auto minmax(0, 1fr);
+  align-content: stretch;
+}
+
 .builder-card__header {
   display: flex;
   min-height: 58px;
@@ -1805,11 +1810,22 @@ function defaultForm(): ScheduleForm {
 }
 
 .schedule-builder__right .plan-panel {
+  display: flex;
+  height: 100%;
   min-height: 230px;
+  flex-direction: column;
 }
 
 .schedule-builder__right .plan-list {
-  max-height: 280px;
+  width: 100%;
+  min-height: 0;
+  max-height: none;
+  flex: 1 1 auto;
+  box-sizing: border-box;
+}
+
+.schedule-builder__right .plan-panel > .empty-state--plan {
+  flex: 1 1 auto;
 }
 
 .empty-state--plan {
@@ -2669,6 +2685,9 @@ function defaultForm(): ScheduleForm {
 }
 
 .plan-item {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   border: 1px solid #e6ebf2;
   border-radius: 10px;
   background: #fff;
@@ -2997,6 +3016,7 @@ function defaultForm(): ScheduleForm {
 
   .schedule-builder__right {
     grid-template-columns: 1fr;
+    grid-template-rows: auto;
   }
 
   .setup-steps {

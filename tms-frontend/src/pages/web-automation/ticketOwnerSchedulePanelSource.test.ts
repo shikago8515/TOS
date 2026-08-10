@@ -34,4 +34,11 @@ describe('TicketOwnerSchedulePanel immediate execution', () => {
     expect(source).toContain("uploadScheduleAuxiliaryFileSet(scheduleId, 'factory-price'")
     expect(source).toContain('每次自动复用')
   })
+
+  it('stretches the schedule list and every schedule card across the available panel', () => {
+    expect(source).toContain('grid-template-rows: auto minmax(0, 1fr)')
+    expect(source).toContain('.schedule-builder__right .plan-list')
+    expect(source).toContain('flex: 1 1 auto')
+    expect(source).toContain('.plan-item {\n  width: 100%;')
+  })
 })
