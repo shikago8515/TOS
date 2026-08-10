@@ -227,7 +227,11 @@ function query(): OcQuery {
   return {
     year: year.value,
     factoryCodes: selectedFactories.value,
+    seasons: [],
     packs: selectedPacks.value,
+    months: [],
+    sortBy: 'factory_code',
+    sortOrder: 'asc',
   }
 }
 

@@ -181,11 +181,11 @@ export type OcSortOrder = 'asc' | 'desc'
 export interface OcQuery {
   year: number
   factoryCodes: string[]
-  seasons?: string[]
+  seasons: string[]
   packs: string[]
-  months?: string[]
-  sortBy?: OcSortBy
-  sortOrder?: OcSortOrder
+  months: string[]
+  sortBy: OcSortBy
+  sortOrder: OcSortOrder
 }
 
 export interface StatusOverridePayload {

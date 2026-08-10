@@ -34,4 +34,13 @@ describe('SophiaOcAvailablePage source', () => {
     expect(pageSource).toContain(':value="pack.pack"')
     expect(pageSource).toContain('option.pack === pack')
   })
+
+  it('provides every required shared query field', () => {
+    const querySource = pageSource.match(/function query\(\): OcQuery \{[\s\S]*?\n\}/)?.[0] ?? ''
+
+    expect(querySource).toContain('seasons: []')
+    expect(querySource).toContain('months: []')
+    expect(querySource).toContain("sortBy: 'factory_code'")
+    expect(querySource).toContain("sortOrder: 'asc'")
+  })
 })
