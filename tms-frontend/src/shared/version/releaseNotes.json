@@ -1,18 +1,14 @@
 {
-  "version": "1.0.0-beta.3.126",
+  "version": "1.0.0-beta.3.127",
   "date": "2026-08-10",
-  "noticeId": "2026-08-10-v1.0.0-beta.3.126",
+  "noticeId": "2026-08-10-v1.0.0-beta.3.127",
   "showPopup": true,
   "added": [
-    "增加 TCINV Validate 报错识别和请求链路",
-    "支持定时任务复用辅助表"
+    "整合 Shipping 最终结果与 PDF 自动核对",
+    "更新 TOS 品牌与人物导航"
   ],
-  "improved": [
-    "升级 TOS 品牌标识与左侧导航：采用 Flow Gate 原生 SVG Logo，并为 Jessica、Sophia、Jane、Eric、Jason、Lucia 增加双色字母头像，提升人员分组辨识度"
-  ],
+  "improved": [],
   "fixed": [
-    "让定时任务卡片铺满列表区域",
-    "修复下载中心详情弹窗遮罩层级",
     "移除通用工具中的网页自动化汇总页面，保留各业务自动化模块入口"
   ],
   "modules": [],
