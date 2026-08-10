@@ -1,37 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.127",
-  "tag": "v1.0.0-beta.3.127",
-  "gitSha": "bd40d22a8ec54756445934c6efbfc200f7472036",
+  "version": "1.0.0-beta.3.128",
+  "tag": "v1.0.0-beta.3.128",
+  "gitSha": "3125bfb293d8d48a0c5bd400ae0b24f06ca81bc7",
   "releaseDate": "2026-08-10",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.127",
+    "version": "1.0.0-beta.3.128",
     "date": "2026-08-10",
-    "noticeId": "2026-08-10-v1.0.0-beta.3.127",
-    "showPopup": true,
-    "added": [
-      "整合 Shipping 最终结果与 PDF 自动核对",
-      "更新 TOS 品牌与人物导航"
+    "noticeId": "2026-08-10-v1.0.0-beta.3.128",
+    "showPopup": false,
+    "added": [],
+    "improved": [
+      "移除网页自动化汇总页面"
     ],
-    "improved": [],
     "fixed": [],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.127",
-    "version": "1.0.0-beta.3.127",
+    "noticeId": "v1.0.0-beta.3.128",
+    "version": "1.0.0-beta.3.128",
     "releaseDate": "2026-08-10",
-    "showPopup": true,
-    "level": "feature",
+    "showPopup": false,
+    "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
       {
-        "title": "新增",
-        "icon": "sparkles",
+        "title": "优化",
+        "icon": "activity",
         "items": [
-          "整合 Shipping 最终结果与 PDF 自动核对",
-          "更新 TOS 品牌与人物导航"
+          "移除网页自动化汇总页面"
         ]
       }
     ]
