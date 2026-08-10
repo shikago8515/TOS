@@ -1023,6 +1023,22 @@ def replace_release_orders(
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
+                    SELECT batch_id, imported_count
+                    FROM tos_oc_import_batches
+                    WHERE import_type = 'release_orders' AND source_file_sha256 = %s
+                    FOR UPDATE
+                    """,
+                    (source_file_sha256,),
+                )
+                duplicate = cursor.fetchone()
+                if duplicate is not None:
+                    return {
+                        "batch_id": duplicate["batch_id"],
+                        "imported_count": int(duplicate.get("imported_count", 0)),
+                        "duplicate": True,
+                    }
+                cursor.execute(
+                    """
                     UPDATE tos_oc_import_batches
                     SET is_active = 0
                     WHERE import_type = 'release_orders' AND is_active = 1
@@ -1053,6 +1069,7 @@ def replace_release_orders(
                         """,
                         release_values,
                     )
+                _increment_oc_revision(cursor)
             connection.commit()
         except Exception:
             connection.rollback()
@@ -1060,9 +1077,17 @@ def replace_release_orders(
     return {"batch_id": batch_id, "imported_count": len(release_values), "duplicate": False}
 
 
-def list_oc_filter_options(year: int) -> dict[str, Any]:
+def list_oc_filter_options(
+    year: int,
+    seasons: Sequence[str] = (),
+) -> dict[str, Any]:
     ensure_schema()
     year_prefix = f"{year:04d}-%"
+    season_values = [
+        str(season).strip().upper()
+        for season in seasons
+        if str(season).strip()
+    ]
     with mysql_connection() as connection:
         with connection.cursor() as cursor:
             cursor.execute(
@@ -1085,28 +1110,78 @@ def list_oc_filter_options(year: int) -> dict[str, Any]:
             factories = list(cursor.fetchall())
             cursor.execute(
                 """
-                SELECT DISTINCT a.pack
+                SELECT DISTINCT a.season
                 FROM tos_oc_all_styles AS a
                 INNER JOIN tos_oc_factories AS f ON f.factory_code = a.factory_code
                 WHERE a.fc_month LIKE %s AND f.is_active = 1
-                ORDER BY a.pack
+                ORDER BY a.season
                 """,
                 (year_prefix,),
             )
-            packs = [str(row["pack"]) for row in cursor.fetchall()]
-    return {"factories": factories, "packs": packs}
+            available_seasons = [str(row["season"]) for row in cursor.fetchall()]
+            pack_clauses = ["a.fc_month LIKE %s", "f.is_active = 1"]
+            pack_params: list[Any] = [year_prefix]
+            if season_values:
+                placeholders = ", ".join(["%s"] * len(season_values))
+                pack_clauses.append(f"a.season IN ({placeholders})")
+                pack_params.extend(season_values)
+            cursor.execute(
+                """
+                SELECT DISTINCT a.season, a.pack
+                FROM tos_oc_all_styles AS a
+                INNER JOIN tos_oc_factories AS f ON f.factory_code = a.factory_code
+                WHERE """
+                + " AND ".join(pack_clauses)
+                + " ORDER BY a.season, a.pack",
+                tuple(pack_params),
+            )
+            packs = [
+                {"season": str(row["season"]), "pack": str(row["pack"])}
+                for row in cursor.fetchall()
+            ]
+            cursor.execute(
+                """
+                SELECT DISTINCT business_months.month
+                FROM (
+                  SELECT a.fc_month AS month
+                  FROM tos_oc_all_styles AS a
+                  INNER JOIN tos_oc_factories AS f
+                    ON f.factory_code = a.factory_code AND f.is_active = 1
+                  WHERE a.fc_month LIKE %s
+                  UNION
+                  SELECT c.capacity_month AS month
+                  FROM tos_oc_factory_capacity AS c
+                  INNER JOIN tos_oc_factories AS f
+                    ON f.factory_code = c.factory_code AND f.is_active = 1
+                  WHERE c.capacity_month LIKE %s
+                ) AS business_months
+                ORDER BY business_months.month
+                """,
+                (year_prefix, year_prefix),
+            )
+            months = [str(row["month"]) for row in cursor.fetchall()]
+    return {
+        "factories": factories,
+        "seasons": available_seasons,
+        "packs": packs,
+        "months": months,
+    }
 
 
 def load_oc_calculation_inputs(
     *,
     year: int,
-    factory_codes: Sequence[str],
-    packs: Sequence[str],
+    factory_codes: Sequence[str] = (),
+    seasons: Sequence[str] = (),
+    packs: Sequence[str] = (),
+    months: Sequence[str] = (),
 ) -> dict[str, list[dict[str, Any]]]:
     ensure_schema()
     year_prefix = f"{year:04d}-%"
     factory_values = [code.upper() for code in factory_codes if code]
+    season_values = [season.upper() for season in seasons if season]
     pack_values = [pack.upper() for pack in packs if pack]
+    month_values = [month for month in months if month]
 
     style_clauses = ["a.fc_month LIKE %s"]
     style_params: list[Any] = [year_prefix]
@@ -1122,12 +1197,24 @@ def load_oc_calculation_inputs(
         style_params.extend(factory_values)
         capacity_params.extend(factory_values)
         override_params.extend(factory_values)
+    if season_values:
+        placeholders = ", ".join(["%s"] * len(season_values))
+        style_clauses.append(f"a.season IN ({placeholders})")
+        style_params.extend(season_values)
     if pack_values:
         placeholders = ", ".join(["%s"] * len(pack_values))
         style_clauses.append(f"a.pack IN ({placeholders})")
         override_clauses.append(f"o.pack IN ({placeholders})")
         style_params.extend(pack_values)
         override_params.extend(pack_values)
+    if month_values:
+        placeholders = ", ".join(["%s"] * len(month_values))
+        style_clauses.append(f"a.fc_month IN ({placeholders})")
+        capacity_clauses.append(f"c.capacity_month IN ({placeholders})")
+        override_clauses.append(f"o.order_month IN ({placeholders})")
+        style_params.extend(month_values)
+        capacity_params.extend(month_values)
+        override_params.extend(month_values)
 
     with mysql_connection() as connection:
         with connection.cursor() as cursor:
@@ -1187,30 +1274,72 @@ def load_oc_calculation_inputs(
     }
 
 
-def upsert_status_override(payload: dict[str, Any], actor: str) -> dict[str, Any]:
+def save_status_overrides_batch(
+    cells: Sequence[dict[str, Any]],
+    actor: str,
+) -> dict[str, int]:
+    if not cells or len(cells) > 1000:
+        raise ValueError("状态覆盖批量操作必须包含 1 到 1000 格。")
+
+    upsert_values: list[tuple[Any, ...]] = []
+    delete_values: list[tuple[Any, ...]] = []
+    for cell in cells:
+        key = (
+            str(cell["factory_code"]).strip().upper(),
+            str(cell["order_month"]).strip(),
+            str(cell["pack"]).strip().upper(),
+        )
+        status = cell.get("status")
+        if status is None:
+            delete_values.append(key)
+            continue
+        normalized_status = str(status).strip().upper()
+        if normalized_status not in {"Y", "N"}:
+            raise ValueError("状态覆盖值只能是 Y、N 或 null。")
+        upsert_values.append((*key, normalized_status, actor))
+
     ensure_schema()
     with mysql_connection() as connection:
-        with connection.cursor() as cursor:
-            cursor.execute(
-                """
-                INSERT INTO tos_oc_order_status_overrides
-                  (factory_code, order_month, pack, status, updated_by)
-                VALUES (%s, %s, %s, %s, %s)
-                ON DUPLICATE KEY UPDATE status = VALUES(status), updated_by = VALUES(updated_by)
-                """,
-                (
-                    str(payload["factory_code"]).upper(),
-                    str(payload["order_month"]),
-                    str(payload["pack"]).upper(),
-                    str(payload["status"]).upper(),
-                    actor,
-                ),
-            )
-        connection.commit()
+        try:
+            with connection.cursor() as cursor:
+                if upsert_values:
+                    cursor.executemany(
+                        """
+                        INSERT INTO tos_oc_order_status_overrides
+                          (factory_code, order_month, pack, status, updated_by)
+                        VALUES (%s, %s, %s, %s, %s)
+                        ON DUPLICATE KEY UPDATE
+                          status = VALUES(status), updated_by = VALUES(updated_by)
+                        """,
+                        upsert_values,
+                    )
+                if delete_values:
+                    cursor.executemany(
+                        """
+                        DELETE FROM tos_oc_order_status_overrides
+                        WHERE factory_code = %s AND order_month = %s AND pack = %s
+                        """,
+                        delete_values,
+                    )
+                _increment_oc_revision(cursor)
+                revision = _read_oc_revision(cursor)
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
     return {
-        "factory_code": str(payload["factory_code"]).upper(),
-        "order_month": str(payload["order_month"]),
-        "pack": str(payload["pack"]).upper(),
-        "status": str(payload["status"]).upper(),
+        "updated": len(upsert_values),
+        "deleted": len(delete_values),
+        "revision": revision,
+    }
+
+
+def upsert_status_override(payload: dict[str, Any], actor: str) -> dict[str, Any]:
+    save_status_overrides_batch([payload], actor)
+    return {
+        "factory_code": str(payload["factory_code"]).strip().upper(),
+        "order_month": str(payload["order_month"]).strip(),
+        "pack": str(payload["pack"]).strip().upper(),
+        "status": str(payload["status"]).strip().upper(),
         "updated_by": actor,
     }

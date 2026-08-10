@@ -17,6 +17,8 @@ from api.oc_schemas import (
     FactoryPayload,
     FactoryStatusPayload,
     FactoryUpdatePayload,
+    StatusOverrideBatchCell,
+    StatusOverrideBatchRequest,
 )
 
 
@@ -114,6 +116,41 @@ class OcSchemaTests(unittest.TestCase):
             FactoryCapacityBatchRequest(
                 creates=[FactoryCapacityBatchCreate(values=values) for _ in range(1001)]
             )
+
+    def test_status_override_batch_accepts_y_n_and_null_up_to_1000_cells(self) -> None:
+        statuses = ("Y", "N", None)
+        request = StatusOverrideBatchRequest(
+            cells=[
+                StatusOverrideBatchCell(
+                    factory_code="F001",
+                    order_month="2026-09",
+                    pack=f"PACK-{index}",
+                    status=statuses[index % len(statuses)],
+                )
+                for index in range(1000)
+            ]
+        )
+
+        self.assertEqual(len(request.cells), 1000)
+        self.assertEqual(
+            [request.cells[index].status for index in range(3)],
+            ["Y", "N", None],
+        )
+
+    def test_status_override_batch_rejects_empty_invalid_and_more_than_1000_cells(self) -> None:
+        valid_cell = {
+            "factory_code": "F001",
+            "order_month": "2026-09",
+            "pack": "SS27 RC LIBERTY PACK",
+            "status": "Y",
+        }
+
+        with self.assertRaises(ValidationError):
+            StatusOverrideBatchRequest(cells=[])
+        with self.assertRaises(ValidationError):
+            StatusOverrideBatchRequest(cells=[{**valid_cell, "status": "MAYBE"}])
+        with self.assertRaises(ValidationError):
+            StatusOverrideBatchRequest(cells=[valid_cell for _ in range(1001)])
 
 
 if __name__ == "__main__":

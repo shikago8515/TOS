@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -119,4 +120,15 @@ class StatusOverridePayload(BaseModel):
     factory_code: str = Field(min_length=1, max_length=64)
     order_month: str = Field(pattern=MONTH_PATTERN)
     pack: str = Field(min_length=1, max_length=64)
-    status: str = Field(pattern=r"^[YN]$")
+    status: Literal["Y", "N"]
+
+
+class StatusOverrideBatchCell(BaseModel):
+    factory_code: str = Field(min_length=1, max_length=64)
+    order_month: str = Field(pattern=MONTH_PATTERN)
+    pack: str = Field(min_length=1, max_length=64)
+    status: Literal["Y", "N"] | None = None
+
+
+class StatusOverrideBatchRequest(BaseModel):
+    cells: list[StatusOverrideBatchCell] = Field(min_length=1, max_length=1000)

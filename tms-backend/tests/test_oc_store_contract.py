@@ -726,10 +726,143 @@ class OcStoreContractTests(unittest.TestCase):
         combined_sql = "\n".join(sql for sql, _params in connection.cursor_instance.executions)
         self.assertIn("UPDATE tos_oc_import_batches", combined_sql)
         self.assertIn("INSERT INTO tos_oc_import_batches", combined_sql)
+        self.assertEqual(combined_sql.count("UPDATE tos_oc_data_revision"), 1)
         self.assertEqual(len(connection.cursor_instance.executemany_calls), 1)
         self.assertEqual(connection.commit_count, 1)
         self.assertEqual(connection.rollback_count, 0)
         self.assertEqual(result, {"batch_id": "batch-1", "imported_count": 1, "duplicate": False})
+
+    def test_duplicate_release_snapshot_is_noop_without_revision_increment(self) -> None:
+        from utils import oc_store
+
+        duplicate = {"batch_id": "existing-batch", "imported_count": 18}
+        connection = RecordingConnection(
+            RecordingCursor(fetchone_results=[duplicate])
+        )
+
+        @contextmanager
+        def connection_context() -> Iterator[RecordingConnection]:
+            yield connection
+
+        with patch.object(oc_store, "ensure_schema"), patch.object(
+            oc_store,
+            "mysql_connection",
+            side_effect=connection_context,
+        ):
+            result = oc_store.replace_release_orders(
+                batch_id="new-batch",
+                source_file_name="release.xlsx",
+                source_file_sha256="a" * 64,
+                rows=[],
+                imported_by="tester",
+            )
+
+        combined_sql = "\n".join(sql for sql, _params in connection.cursor_instance.executions)
+        self.assertEqual(
+            result,
+            {"batch_id": "existing-batch", "imported_count": 18, "duplicate": True},
+        )
+        self.assertNotIn("UPDATE tos_oc_import_batches", combined_sql)
+        self.assertNotIn("UPDATE tos_oc_data_revision", combined_sql)
+        self.assertEqual(connection.commit_count, 0)
+
+    def test_available_filter_options_return_seasons_and_actual_packs(self) -> None:
+        from utils import oc_store
+
+        cursor = RecordingCursor(
+            fetchall_results=[
+                [{"factory_code": "F001", "factory_name": "Factory One"}],
+                [{"season": "SS26"}, {"season": "FW26"}, {"season": "SS27"}],
+                [
+                    {"season": "SS27", "pack": "SS27 RC ANIMAL PACK- WOMEN"},
+                    {"season": "SS27", "pack": "SS27 RC LIBERTY PACK"},
+                ],
+                [{"month": "2026-09"}, {"month": "2026-10"}],
+            ]
+        )
+        connection = RecordingConnection(cursor)
+
+        @contextmanager
+        def connection_context() -> Iterator[RecordingConnection]:
+            yield connection
+
+        with patch.object(oc_store, "ensure_schema"), patch.object(
+            oc_store,
+            "mysql_connection",
+            side_effect=connection_context,
+        ):
+            result = oc_store.list_oc_filter_options(2026, ("SS27",))
+
+        pack_sql, pack_params = cursor.executions[2]
+        self.assertIn("a.season IN (%s)", pack_sql)
+        self.assertEqual(pack_params, ("2026-%", "SS27"))
+        self.assertEqual(result["seasons"], ["SS26", "FW26", "SS27"])
+        self.assertEqual(
+            result["packs"],
+            [
+                {"season": "SS27", "pack": "SS27 RC ANIMAL PACK- WOMEN"},
+                {"season": "SS27", "pack": "SS27 RC LIBERTY PACK"},
+            ],
+        )
+        self.assertEqual(result["months"], ["2026-09", "2026-10"])
+
+    def test_status_override_batch_upserts_deletes_and_increments_revision_once(self) -> None:
+        from utils import oc_store
+
+        cursor = RecordingCursor(fetchone_results=[{"revision": 29}])
+        connection = RecordingConnection(cursor)
+
+        @contextmanager
+        def connection_context() -> Iterator[RecordingConnection]:
+            yield connection
+
+        cells = [
+            {
+                "factory_code": "f001",
+                "order_month": "2026-09",
+                "pack": "pack one",
+                "status": "Y",
+            },
+            {
+                "factory_code": "F002",
+                "order_month": "2026-10",
+                "pack": "PACK TWO",
+                "status": "N",
+            },
+            {
+                "factory_code": "f003",
+                "order_month": "2026-11",
+                "pack": "pack three",
+                "status": None,
+            },
+        ]
+        with patch.object(oc_store, "ensure_schema"), patch.object(
+            oc_store,
+            "mysql_connection",
+            side_effect=connection_context,
+        ):
+            result = oc_store.save_status_overrides_batch(cells, "tester")
+
+        self.assertEqual(connection.commit_count, 1)
+        self.assertEqual(connection.rollback_count, 0)
+        self.assertEqual(len(cursor.executemany_calls), 2)
+        upsert_sql, upsert_params = cursor.executemany_calls[0]
+        delete_sql, delete_params = cursor.executemany_calls[1]
+        self.assertIn("INSERT INTO tos_oc_order_status_overrides", upsert_sql)
+        self.assertEqual(
+            upsert_params,
+            [
+                ("F001", "2026-09", "PACK ONE", "Y", "tester"),
+                ("F002", "2026-10", "PACK TWO", "N", "tester"),
+            ],
+        )
+        self.assertIn("DELETE FROM tos_oc_order_status_overrides", delete_sql)
+        self.assertEqual(delete_params, [("F003", "2026-11", "PACK THREE")])
+        self.assertEqual(
+            sum("UPDATE tos_oc_data_revision" in sql for sql, _ in cursor.executions),
+            1,
+        )
+        self.assertEqual(result, {"updated": 2, "deleted": 1, "revision": 29})
 
     def test_unchanged_all_style_update_still_returns_existing_record(self) -> None:
         from utils import oc_store
