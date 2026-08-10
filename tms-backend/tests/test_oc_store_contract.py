@@ -58,6 +58,9 @@ class OcStoreContractTests(unittest.TestCase):
         self.assertIn("CREATE TABLE IF NOT EXISTS tos_oc_order_status_overrides", ddl)
         self.assertIn("uq_tos_oc_status_override_business", ddl)
         self.assertIn("CREATE TABLE IF NOT EXISTS tos_oc_factories", ddl)
+        self.assertIn("is_active TINYINT(1) NOT NULL DEFAULT 1", ddl)
+        self.assertIn("created_by VARCHAR(128) NOT NULL DEFAULT ''", ddl)
+        self.assertIn("updated_by VARCHAR(128) NOT NULL DEFAULT ''", ddl)
         self.assertIn("CREATE TABLE IF NOT EXISTS tos_oc_data_revision", ddl)
 
     def test_all_styles_filters_use_parameters_for_user_values(self) -> None:

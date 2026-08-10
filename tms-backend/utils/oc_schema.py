@@ -9,11 +9,18 @@ DEFAULT_OC_FACTORIES: tuple[tuple[str, str], ...] = (
     ("3LP001", "XO"),
 )
 
+_FACTORY_METADATA_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("is_active", "TINYINT(1) NOT NULL DEFAULT 1"),
+    ("created_by", "VARCHAR(128) NOT NULL DEFAULT ''"),
+    ("updated_by", "VARCHAR(128) NOT NULL DEFAULT ''"),
+)
+
 
 def ensure_oc_schema(cursor: Any) -> None:
     _make_forecast_columns_nullable(cursor)
     _ensure_forecast_month_key(cursor)
     _ensure_all_styles_business_unique_index(cursor)
+    _ensure_factory_metadata_columns(cursor)
     _seed_factories_from_business_tables(cursor)
     _seed_confirmed_factories(cursor)
     cursor.execute(
@@ -34,13 +41,23 @@ def _make_forecast_columns_nullable(cursor: Any) -> None:
 
 
 def _ensure_forecast_month_key(cursor: Any) -> None:
-    if _column_exists(cursor, "fc_month_key"):
+    if _column_exists(cursor, "tos_oc_all_styles", "fc_month_key"):
         return
     cursor.execute(
         "ALTER TABLE tos_oc_all_styles "
         "ADD COLUMN fc_month_key CHAR(7) "
         "GENERATED ALWAYS AS (COALESCE(fc_month, '')) STORED"
     )
+
+
+def _ensure_factory_metadata_columns(cursor: Any) -> None:
+    for column_name, column_definition in _FACTORY_METADATA_COLUMNS:
+        if _column_exists(cursor, "tos_oc_factories", column_name):
+            continue
+        cursor.execute(
+            f"ALTER TABLE tos_oc_factories ADD COLUMN {column_name} "
+            f"{column_definition}"
+        )
 
 
 def _ensure_all_styles_business_unique_index(cursor: Any) -> None:
@@ -87,21 +104,25 @@ def _seed_confirmed_factories(cursor: Any) -> None:
     )
 
 
-def _column_exists(cursor: Any, column_name: str) -> bool:
-    return _get_column(cursor, column_name) is not None
+def _column_exists(cursor: Any, table_name: str, column_name: str) -> bool:
+    return _get_column(cursor, table_name, column_name) is not None
 
 
 def _column_requires_nullable_migration(cursor: Any, column_name: str) -> bool:
-    column = _get_column(cursor, column_name)
+    column = _get_column(cursor, "tos_oc_all_styles", column_name)
     return column is not None and column.get("IS_NULLABLE") != "YES"
 
 
-def _get_column(cursor: Any, column_name: str) -> dict[str, Any] | None:
+def _get_column(
+    cursor: Any,
+    table_name: str,
+    column_name: str,
+) -> dict[str, Any] | None:
     cursor.execute(
         "SELECT IS_NULLABLE FROM information_schema.COLUMNS "
         "WHERE TABLE_SCHEMA = DATABASE() "
         "AND TABLE_NAME = %s AND COLUMN_NAME = %s",
-        ("tos_oc_all_styles", column_name),
+        (table_name, column_name),
     )
     return cursor.fetchone()
 
