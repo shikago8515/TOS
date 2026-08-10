@@ -5,7 +5,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Sequence
 
 import openpyxl
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -23,10 +23,15 @@ ZERO = Decimal("0")
 THOUSAND = Decimal("1000")
 
 
-def default_packs_for_year(year: int) -> list[str]:
+def default_seasons_for_year(year: int) -> list[str]:
     current = year % 100
     following = (year + 1) % 100
     return [f"SS{current:02d}", f"FW{current:02d}", f"SS{following:02d}"]
+
+
+def default_packs_for_year(year: int) -> list[str]:
+    """保留旧 API 导入兼容；这些值实际表示 Season。"""
+    return default_seasons_for_year(year)
 
 
 def _row_value(values: tuple[Any, ...], column_number: int) -> Any:
@@ -115,30 +120,54 @@ def _month_from_date(value: Any) -> str:
 
 
 def calculate_oc_matrix(
-    *,
     styles: list[dict[str, Any]],
     capacities: list[dict[str, Any]],
     release_orders: list[dict[str, Any]],
     overrides: list[dict[str, Any]],
+    *,
     year: int,
-    factory_codes: list[str],
-    packs: list[str],
+    factory_codes: Sequence[str],
+    seasons: Sequence[str] = (),
+    packs: Sequence[str] = (),
+    months: Sequence[str] = (),
+    sort_by: str = "factory_code",
+    sort_order: str = "asc",
 ) -> dict[str, Any]:
     selected_factories = {code.strip().upper() for code in factory_codes if code.strip()}
-    selected_packs = [pack.strip().upper() for pack in packs if pack.strip()]
-    selected_pack_set = set(selected_packs)
+    selected_seasons = {season.strip().upper() for season in seasons if season.strip()}
+    requested_packs = {pack.strip().upper() for pack in packs if pack.strip()}
+    selected_months = {month.strip() for month in months if month.strip()}
     year_prefix = f"{year:04d}-"
 
-    filtered_styles = [
-        row
-        for row in styles
-        if str(row.get("fc_month", "")).startswith(year_prefix)
-        and (not selected_factories or str(row.get("factory_code", "")).upper() in selected_factories)
-        and (not selected_pack_set or str(row.get("pack", "")).upper() in selected_pack_set)
-    ]
-    if not selected_packs:
-        selected_packs = sorted({str(row.get("pack", "")).upper() for row in filtered_styles if row.get("pack")})
-        selected_pack_set = set(selected_packs)
+    filtered_styles: list[dict[str, Any]] = []
+    incomplete_forecast_rows: list[dict[str, Any]] = []
+    for row in styles:
+        factory_code = str(row.get("factory_code", "")).strip().upper()
+        season = str(row.get("season", "")).strip().upper()
+        pack = str(row.get("pack", "")).strip()
+        if selected_factories and factory_code not in selected_factories:
+            continue
+        if selected_seasons and season not in selected_seasons:
+            continue
+        if requested_packs and pack.upper() not in requested_packs:
+            continue
+        if row.get("fc_month") in (None, "") or row.get("fc_quantity") in (None, ""):
+            incomplete_forecast_rows.append(row)
+            continue
+        month = str(row["fc_month"])
+        if not month.startswith(year_prefix):
+            continue
+        if selected_months and month not in selected_months:
+            continue
+        filtered_styles.append(row)
+
+    pack_names_by_key: dict[str, str] = {}
+    for row in filtered_styles:
+        pack = str(row.get("pack", "")).strip()
+        if pack:
+            pack_names_by_key.setdefault(pack.upper(), pack)
+    selected_pack_keys = sorted(pack_names_by_key, key=lambda key: pack_names_by_key[key].casefold())
+    selected_packs = [pack_names_by_key[key] for key in selected_pack_keys]
 
     factory_names: dict[str, str] = {}
     forecast_by_key: dict[tuple[str, str, str], Decimal] = defaultdict(Decimal)
@@ -147,19 +176,35 @@ def calculate_oc_matrix(
         factory_code = str(style["factory_code"]).upper()
         factory_name = str(style.get("factory_name", ""))
         month = str(style["fc_month"])
-        pack = str(style["pack"]).upper()
+        pack_key = str(style["pack"]).strip().upper()
         working_number = str(style["working_number"]).strip()
         factory_names[factory_code] = factory_name
-        forecast_by_key[(factory_code, month, pack)] += _decimal(style["fc_quantity"])
-        working_targets[working_number].add((factory_code, pack))
+        forecast_by_key[(factory_code, month, pack_key)] += _decimal(style["fc_quantity"])
+        working_targets[working_number].add((factory_code, pack_key))
 
     warnings: list[dict[str, Any]] = []
+    if incomplete_forecast_rows:
+        examples = sorted(
+            {
+                str(row.get("working_number") or row.get("id") or "unknown").strip()
+                for row in incomplete_forecast_rows
+            }
+        )
+        warnings.append(
+            {
+                "code": "incomplete_forecast",
+                "count": len(incomplete_forecast_rows),
+                "examples": examples[:5],
+            }
+        )
     ambiguous_working_numbers: set[str] = set()
     unmatched_working_numbers: set[str] = set()
     existing_by_key: dict[tuple[str, str, str], Decimal] = defaultdict(Decimal)
     for release_order in release_orders:
         month = _month_from_date(release_order["podd"])
         if not month.startswith(year_prefix):
+            continue
+        if selected_months and month not in selected_months:
             continue
         working_number = str(release_order["working_number"]).strip()
         targets = working_targets.get(working_number, set())
@@ -197,6 +242,8 @@ def calculate_oc_matrix(
             continue
         if selected_factories and factory_code not in selected_factories:
             continue
+        if selected_months and month not in selected_months:
+            continue
         factory_names[factory_code] = str(capacity.get("factory_name", factory_names.get(factory_code, "")))
         capacity_by_key[(factory_code, month)] = _decimal(capacity["capacity_value"])
 
@@ -214,14 +261,15 @@ def calculate_oc_matrix(
     row_keys.update(capacity_by_key)
 
     details: list[dict[str, Any]] = []
-    for factory_code, month in sorted(row_keys, key=lambda item: (item[1], item[0])):
+    for factory_code, month in row_keys:
         pack_values: dict[str, dict[str, Any]] = {}
         existing_total = ZERO
         planned_total = ZERO
-        for pack in selected_packs:
-            forecast = forecast_by_key.get((factory_code, month, pack), ZERO)
-            existing = existing_by_key.get((factory_code, month, pack), ZERO)
-            override_status = override_by_key.get((factory_code, month, pack))
+        for pack_key in selected_pack_keys:
+            pack = pack_names_by_key[pack_key]
+            forecast = forecast_by_key.get((factory_code, month, pack_key), ZERO)
+            existing = existing_by_key.get((factory_code, month, pack_key), ZERO)
+            override_status = override_by_key.get((factory_code, month, pack_key))
             default_status = "Y" if existing >= forecast and forecast > ZERO else "N"
             status = override_status or default_status
             planned = ZERO if status == "Y" else max(forecast - existing, ZERO)
@@ -258,6 +306,27 @@ def calculate_oc_matrix(
             }
         )
 
+    sort_key_functions: dict[str, Callable[[dict[str, Any]], Any]] = {
+        "factory_code": lambda row: str(row["factory_code"]).casefold(),
+        "factory_name": lambda row: str(row["factory_name"]).casefold(),
+        "month": lambda row: str(row["month"]),
+        "capacity_value": lambda row: row["capacity_value"],
+        "existing_order_quantity": lambda row: row["existing_order_quantity"],
+        "planned_total_order": lambda row: row["planned_total_order"],
+        "oc_available": lambda row: row["oc_available"],
+    }
+    if sort_by not in sort_key_functions:
+        raise ValueError(f"不支持的排序字段：{sort_by}")
+    if sort_order not in {"asc", "desc"}:
+        raise ValueError(f"不支持的排序方向：{sort_order}")
+
+    details.sort(key=lambda row: (str(row["factory_code"]).casefold(), str(row["month"])))
+    sort_key = sort_key_functions[sort_by]
+    sortable_rows = [row for row in details if sort_key(row) is not None]
+    missing_rows = [row for row in details if sort_key(row) is None]
+    sortable_rows.sort(key=sort_key, reverse=sort_order == "desc")
+    details = sortable_rows + missing_rows
+
     summary_by_month: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in details:
         summary_by_month[row["month"]].append(row)
@@ -270,10 +339,18 @@ def calculate_oc_matrix(
         )
         existing_total = sum((_decimal(row["existing_order_quantity"]) for row in rows), ZERO)
         planned_total = sum((_decimal(row["planned_total_order"]) for row in rows), ZERO)
+        factory_pairs = {
+            (str(row["factory_code"]), str(row.get("factory_name", "")))
+            for row in rows
+        }
         summary.append(
             {
                 "month": month,
-                "factory_count": len({row["factory_code"] for row in rows}),
+                "factories": [
+                    {"factory_code": code, "factory_name": name}
+                    for code, name in sorted(factory_pairs)
+                ],
+                "factory_count": len(factory_pairs),
                 "capacity_value": capacity_total,
                 "existing_order_quantity": existing_total,
                 "planned_total_order": planned_total,
@@ -293,22 +370,28 @@ def calculate_oc_matrix(
 def build_oc_result_workbook(result: dict[str, Any], view: str) -> BytesIO:
     workbook = openpyxl.Workbook()
     sheet = workbook.active
+    sheet["A1"] = "Unit: K"
+    sheet["A1"].font = Font(bold=True)
     if view == "summary":
         sheet.title = "OC Summary"
         headers = [
             "Month",
-            "Factory Count",
-            "OC (K pcs)",
-            "Existing Order (K pcs)",
-            "Planned Total (K pcs)",
-            "OC Available (K pcs)",
+            "Factories",
+            "OC",
+            "Existing Order Qtty",
+            "Planned Total Order",
+            "OC available",
         ]
         sheet.append(headers)
         for row in result.get("summary", []):
+            factories = ", ".join(
+                f"{factory.get('factory_code', '')} - {factory.get('factory_name', '')}".strip()
+                for factory in row.get("factories", [])
+            )
             sheet.append(
                 [
                     row.get("month", ""),
-                    row.get("factory_count", 0),
+                    factories,
                     _to_k_pieces(row.get("capacity_value")),
                     _to_k_pieces(row.get("existing_order_quantity", 0)),
                     _to_k_pieces(row.get("planned_total_order", 0)),
@@ -322,15 +405,13 @@ def build_oc_result_workbook(result: dict[str, Any], view: str) -> BytesIO:
             "Factory Code",
             "Factory",
             "Month",
-            "OC (K pcs)",
-            "Existing Order (K pcs)",
-            "Planned Total (K pcs)",
-            "OC Available (K pcs)",
+            "OC",
+            "Existing Order Qtty",
+            "Planned Total Order",
+            "OC available",
         ]
         for pack in packs:
-            headers.extend(
-                (f"{pack} FC Quantity (K pcs)", f"{pack} Existing Quantity (K pcs)", f"{pack} Status")
-            )
+            headers.extend((pack, f"{pack} Y/N"))
         sheet.append(headers)
         for row in result.get("details", []):
             values: list[Any] = [
@@ -348,24 +429,24 @@ def build_oc_result_workbook(result: dict[str, Any], view: str) -> BytesIO:
                 values.extend(
                     (
                         _to_k_pieces(item.get("forecast_quantity", 0)),
-                        _to_k_pieces(item.get("existing_quantity", 0)),
                         item.get("status", "N"),
                     )
                 )
             sheet.append(values)
 
     header_fill = PatternFill("solid", fgColor="1F4E78")
-    for cell in sheet[1]:
+    for cell in sheet[2]:
         cell.font = Font(color="FFFFFF", bold=True)
         cell.fill = header_fill
         cell.alignment = Alignment(horizontal="center")
-    sheet.freeze_panes = "A2"
-    sheet.auto_filter.ref = sheet.dimensions
+    sheet.freeze_panes = "A3"
+    last_column = openpyxl.utils.get_column_letter(sheet.max_column)
+    sheet.auto_filter.ref = f"A2:{last_column}{sheet.max_row}"
     for column_number in range(1, sheet.max_column + 1):
         letter = openpyxl.utils.get_column_letter(column_number)
         sheet.column_dimensions[letter].width = 18
         if column_number >= (3 if view == "summary" else 4):
-            for cell in sheet[letter][1:]:
+            for cell in sheet[letter][2:]:
                 if isinstance(cell.value, (int, float, Decimal)):
                     cell.number_format = "#,##0.000"
 

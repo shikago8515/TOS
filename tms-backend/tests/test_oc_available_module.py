@@ -9,6 +9,7 @@ from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
 
+from modules import oc_available_module
 from modules.oc_available_module import (
     build_oc_result_workbook,
     calculate_oc_matrix,
@@ -22,7 +23,7 @@ class OcAvailableCalculationTests(unittest.TestCase):
             {
                 "id": 1,
                 "pack": "SS26",
-                "season": "Spring",
+                "season": "SS26",
                 "working_number": "W-001",
                 "factory_code": "F001",
                 "factory_name": "Factory One",
@@ -33,7 +34,7 @@ class OcAvailableCalculationTests(unittest.TestCase):
             {
                 "id": 2,
                 "pack": "FW26",
-                "season": "Fall",
+                "season": "FW26",
                 "working_number": "W-002",
                 "factory_code": "F001",
                 "factory_name": "Factory One",
@@ -44,7 +45,7 @@ class OcAvailableCalculationTests(unittest.TestCase):
             {
                 "id": 3,
                 "pack": "SS26",
-                "season": "Spring",
+                "season": "SS26",
                 "working_number": "W-003",
                 "factory_code": "F002",
                 "factory_name": "Factory Two",
@@ -70,7 +71,7 @@ class OcAvailableCalculationTests(unittest.TestCase):
         self.release_orders = [
             {
                 "working_number": "W-001",
-                "order_quantity": Decimal("40000"),
+                "order_quantity": Decimal("30000"),
                 "podd": date(2026, 9, 15),
             },
             {
@@ -88,16 +89,17 @@ class OcAvailableCalculationTests(unittest.TestCase):
             overrides=[],
             year=2026,
             factory_codes=[],
+            seasons=["SS26", "FW26"],
             packs=["SS26", "FW26"],
         )
 
         f001 = next(row for row in result["details"] if row["factory_code"] == "F001")
         self.assertEqual(f001["capacity_value"], Decimal("200000"))
-        self.assertEqual(f001["existing_order_quantity"], Decimal("90000"))
-        self.assertEqual(f001["planned_total_order"], Decimal("60000"))
+        self.assertEqual(f001["existing_order_quantity"], Decimal("80000"))
+        self.assertEqual(f001["planned_total_order"], Decimal("70000"))
         self.assertEqual(f001["oc_available"], Decimal("50000"))
         self.assertEqual(f001["packs"]["SS26"]["status"], "N")
-        self.assertEqual(f001["packs"]["SS26"]["planned_quantity"], Decimal("60000"))
+        self.assertEqual(f001["packs"]["SS26"]["planned_quantity"], Decimal("70000"))
         self.assertEqual(f001["packs"]["FW26"]["status"], "Y")
         self.assertEqual(f001["packs"]["FW26"]["planned_quantity"], Decimal("0"))
 
@@ -116,13 +118,143 @@ class OcAvailableCalculationTests(unittest.TestCase):
             ],
             year=2026,
             factory_codes=["F001"],
+            seasons=["SS26", "FW26"],
             packs=["SS26", "FW26"],
         )
 
         row = result["details"][0]
         self.assertEqual(row["planned_total_order"], Decimal("0"))
-        self.assertEqual(row["oc_available"], Decimal("110000"))
+        self.assertEqual(row["oc_available"], Decimal("120000"))
         self.assertEqual(row["packs"]["SS26"]["status_source"], "manual")
+
+    def test_default_seasons_select_actual_database_packs(self) -> None:
+        styles = [
+            {
+                **self.styles[0],
+                "id": 10,
+                "season": "SS27",
+                "pack": "SS27 RC LIBERTY PACK",
+                "working_number": "W-010",
+            },
+            {
+                **self.styles[0],
+                "id": 11,
+                "season": "SS27",
+                "pack": "SS27 RC ANIMAL PACK- WOMEN",
+                "working_number": "W-011",
+            },
+        ]
+
+        result = calculate_oc_matrix(
+            styles=styles,
+            capacities=self.capacities[:1],
+            release_orders=[],
+            overrides=[],
+            year=2026,
+            factory_codes=["F001"],
+            seasons=["SS27"],
+            packs=[],
+        )
+
+        self.assertTrue(hasattr(oc_available_module, "default_seasons_for_year"))
+        self.assertEqual(
+            oc_available_module.default_seasons_for_year(2026),
+            ["SS26", "FW26", "SS27"],
+        )
+        self.assertEqual(
+            result["packs"],
+            ["SS27 RC ANIMAL PACK- WOMEN", "SS27 RC LIBERTY PACK"],
+        )
+        self.assertNotIn("SS27", result["packs"])
+
+    def test_null_forecast_rows_are_excluded_with_one_warning(self) -> None:
+        incomplete_style = {
+            **self.styles[0],
+            "id": 10,
+            "working_number": "W-MISSING",
+            "fc_month": None,
+            "fc_quantity": None,
+        }
+
+        result = calculate_oc_matrix(
+            styles=[self.styles[0], incomplete_style],
+            capacities=self.capacities[:1],
+            release_orders=[],
+            overrides=[],
+            year=2026,
+            factory_codes=["F001"],
+            seasons=["SS26"],
+            packs=["SS26"],
+        )
+
+        warning = next(item for item in result["warnings"] if item["code"] == "incomplete_forecast")
+        self.assertEqual(warning["count"], 1)
+        self.assertEqual(warning["examples"], ["W-MISSING"])
+        self.assertEqual(result["details"][0]["packs"]["SS26"]["forecast_quantity"], Decimal("100000"))
+
+    def test_default_sort_is_factory_then_month(self) -> None:
+        capacities = [
+            *self.capacities,
+            {
+                **self.capacities[0],
+                "capacity_month": "2026-10",
+            },
+            {
+                **self.capacities[1],
+                "capacity_month": "2026-08",
+            },
+        ]
+
+        result = calculate_oc_matrix(
+            styles=self.styles,
+            capacities=capacities,
+            release_orders=[],
+            overrides=[],
+            year=2026,
+            factory_codes=[],
+            seasons=["SS26", "FW26"],
+            packs=["SS26", "FW26"],
+        )
+
+        self.assertEqual(
+            [(row["factory_code"], row["month"]) for row in result["details"]],
+            [
+                ("F001", "2026-09"),
+                ("F001", "2026-10"),
+                ("F002", "2026-08"),
+                ("F002", "2026-09"),
+            ],
+        )
+
+    def test_reverse_factory_sort_keeps_months_ascending_within_factory(self) -> None:
+        capacities = [
+            *self.capacities,
+            {**self.capacities[0], "capacity_month": "2026-10"},
+            {**self.capacities[1], "capacity_month": "2026-08"},
+        ]
+
+        result = calculate_oc_matrix(
+            styles=self.styles,
+            capacities=capacities,
+            release_orders=[],
+            overrides=[],
+            year=2026,
+            factory_codes=[],
+            seasons=["SS26", "FW26"],
+            packs=["SS26", "FW26"],
+            sort_by="factory_code",
+            sort_order="desc",
+        )
+
+        self.assertEqual(
+            [(row["factory_code"], row["month"]) for row in result["details"]],
+            [
+                ("F002", "2026-08"),
+                ("F002", "2026-09"),
+                ("F001", "2026-09"),
+                ("F001", "2026-10"),
+            ],
+        )
 
     def test_summary_combines_selected_factories_by_month(self) -> None:
         result = calculate_oc_matrix(
@@ -132,15 +264,23 @@ class OcAvailableCalculationTests(unittest.TestCase):
             overrides=[],
             year=2026,
             factory_codes=[],
+            seasons=["SS26", "FW26"],
             packs=["SS26", "FW26"],
         )
 
         summary = result["summary"][0]
         self.assertEqual(summary["month"], "2026-09")
         self.assertEqual(summary["factory_count"], 2)
+        self.assertEqual(
+            summary["factories"],
+            [
+                {"factory_code": "F001", "factory_name": "Factory One"},
+                {"factory_code": "F002", "factory_name": "Factory Two"},
+            ],
+        )
         self.assertEqual(summary["capacity_value"], Decimal("300000"))
-        self.assertEqual(summary["existing_order_quantity"], Decimal("90000"))
-        self.assertEqual(summary["planned_total_order"], Decimal("140000"))
+        self.assertEqual(summary["existing_order_quantity"], Decimal("80000"))
+        self.assertEqual(summary["planned_total_order"], Decimal("150000"))
         self.assertEqual(summary["oc_available"], Decimal("70000"))
 
     def test_missing_capacity_returns_null_available_and_warning(self) -> None:
@@ -151,6 +291,7 @@ class OcAvailableCalculationTests(unittest.TestCase):
             overrides=[],
             year=2026,
             factory_codes=["F001"],
+            seasons=["SS26"],
             packs=["SS26"],
         )
 
@@ -176,6 +317,7 @@ class OcAvailableCalculationTests(unittest.TestCase):
             overrides=[],
             year=2026,
             factory_codes=[],
+            seasons=["SS26"],
             packs=["SS26"],
         )
 
@@ -225,9 +367,10 @@ class ReleaseWorkbookParsingTests(unittest.TestCase):
 
 
 class OcAvailableWorkbookTests(unittest.TestCase):
-    def test_detail_export_converts_piece_quantities_to_k_pieces(self) -> None:
+    def test_detail_export_uses_exact_headers_and_k_units(self) -> None:
+        pack = "SS27 RC LIBERTY PACK"
         result = {
-            "packs": ["SS26"],
+            "packs": [pack],
             "details": [
                 {
                     "factory_code": "F001",
@@ -238,7 +381,7 @@ class OcAvailableWorkbookTests(unittest.TestCase):
                     "planned_total_order": Decimal("60000"),
                     "oc_available": Decimal("100000"),
                     "packs": {
-                        "SS26": {
+                        pack: {
                             "forecast_quantity": Decimal("100000"),
                             "existing_quantity": Decimal("40000"),
                             "status": "N",
@@ -256,21 +399,56 @@ class OcAvailableWorkbookTests(unittest.TestCase):
             loaded.close()
 
         self.assertEqual(
-            values[0],
+            values[1],
             (
                 "Factory Code",
                 "Factory",
                 "Month",
-                "OC (K pcs)",
-                "Existing Order (K pcs)",
-                "Planned Total (K pcs)",
-                "OC Available (K pcs)",
-                "SS26 FC Quantity (K pcs)",
-                "SS26 Existing Quantity (K pcs)",
-                "SS26 Status",
+                "OC",
+                "Existing Order Qtty",
+                "Planned Total Order",
+                "OC available",
+                pack,
+                f"{pack} Y/N",
             ),
         )
-        self.assertEqual(values[1], ("F001", "Factory One", "2026-09", 200, 40, 60, 100, 100, 40, "N"))
+        self.assertEqual(values[0][0], "Unit: K")
+        self.assertEqual(values[2], ("F001", "Factory One", "2026-09", 200, 40, 60, 100, 100, "N"))
+
+    def test_summary_export_displays_factory_codes_and_names(self) -> None:
+        result = {
+            "summary": [
+                {
+                    "month": "2026-09",
+                    "factories": [
+                        {"factory_code": "F001", "factory_name": "Factory One"},
+                        {"factory_code": "F002", "factory_name": "Factory Two"},
+                    ],
+                    "factory_count": 2,
+                    "capacity_value": Decimal("300000"),
+                    "existing_order_quantity": Decimal("80000"),
+                    "planned_total_order": Decimal("150000"),
+                    "oc_available": Decimal("70000"),
+                }
+            ]
+        }
+
+        workbook = build_oc_result_workbook(result, "summary")
+        loaded = load_workbook(BytesIO(workbook.getvalue()), data_only=True, read_only=True)
+        try:
+            values = list(loaded.active.iter_rows(values_only=True))
+        finally:
+            loaded.close()
+
+        self.assertEqual(values[0][0], "Unit: K")
+        self.assertEqual(
+            values[1],
+            ("Month", "Factories", "OC", "Existing Order Qtty", "Planned Total Order", "OC available"),
+        )
+        self.assertEqual(
+            values[2],
+            ("2026-09", "F001 - Factory One, F002 - Factory Two", 300, 80, 150, 70),
+        )
 
 
 if __name__ == "__main__":
