@@ -1,3 +1,10 @@
+## [1.0.0-beta.3.127](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.126...v1.0.0-beta.3.127) (2026-08-10)
+
+### Features
+
+* 整合 Shipping 最终结果与 PDF 自动核对 ([1ffb7fc](http://172.16.48.208:3001/luenthai-ai/TOS/commit/1ffb7fc824f6d4381682648373cc7892deaa9504))
+* 更新 TOS 品牌与人物导航 ([110ff69](http://172.16.48.208:3001/luenthai-ai/TOS/commit/110ff698b929eb6f46bdb388947e557353fbe536))
+
 ## [1.0.0-beta.3.126](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.125...v1.0.0-beta.3.126) (2026-08-10)
 
 ### Features

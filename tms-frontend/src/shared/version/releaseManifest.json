@@ -1,29 +1,26 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.126",
-  "tag": "v1.0.0-beta.3.126",
-  "gitSha": "097b363a327dfd0ecbd7e98fa076d578d3386453",
+  "version": "1.0.0-beta.3.127",
+  "tag": "v1.0.0-beta.3.127",
+  "gitSha": "bd40d22a8ec54756445934c6efbfc200f7472036",
   "releaseDate": "2026-08-10",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.126",
+    "version": "1.0.0-beta.3.127",
     "date": "2026-08-10",
-    "noticeId": "2026-08-10-v1.0.0-beta.3.126",
+    "noticeId": "2026-08-10-v1.0.0-beta.3.127",
     "showPopup": true,
     "added": [
-      "增加 TCINV Validate 报错识别和请求链路",
-      "支持定时任务复用辅助表"
+      "整合 Shipping 最终结果与 PDF 自动核对",
+      "更新 TOS 品牌与人物导航"
     ],
     "improved": [],
-    "fixed": [
-      "让定时任务卡片铺满列表区域",
-      "修复下载中心详情弹窗遮罩层级"
-    ],
+    "fixed": [],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.126",
-    "version": "1.0.0-beta.3.126",
+    "noticeId": "v1.0.0-beta.3.127",
+    "version": "1.0.0-beta.3.127",
     "releaseDate": "2026-08-10",
     "showPopup": true,
     "level": "feature",
@@ -33,16 +30,8 @@
         "title": "新增",
         "icon": "sparkles",
         "items": [
-          "增加 TCINV Validate 报错识别和请求链路",
-          "支持定时任务复用辅助表"
-        ]
-      },
-      {
-        "title": "修复",
-        "icon": "check-circle",
-        "items": [
-          "让定时任务卡片铺满列表区域",
-          "修复下载中心详情弹窗遮罩层级"
+          "整合 Shipping 最终结果与 PDF 自动核对",
+          "更新 TOS 品牌与人物导航"
         ]
       }
     ]
