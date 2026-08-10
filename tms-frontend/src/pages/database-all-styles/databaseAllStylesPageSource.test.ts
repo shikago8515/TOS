@@ -7,6 +7,10 @@ const pageSource = readFileSync(
   fileURLToPath(new URL('./DatabaseAllStylesPage.vue', import.meta.url)),
   'utf8',
 )
+const styleSource = readFileSync(
+  fileURLToPath(new URL('../../features/oc/oc-page.scss', import.meta.url)),
+  'utf8',
+)
 
 describe('DatabaseAllStylesPage source', () => {
   it('keeps the complete master-data workflow visible', () => {
@@ -46,6 +50,19 @@ describe('DatabaseAllStylesPage source', () => {
     expect(pageSource).toContain('revisionReloadRequired')
     expect(pageSource).toContain('batchFillField')
     expect(pageSource).toContain('adjustSelectedQuantity')
+    expect(pageSource).toContain(':disabled="batchSaving"')
+    expect(pageSource).toContain('if (batchSaving.value) return')
+  })
+
+  it('states the current-page batch scope and conservative conflict range', () => {
+    expect(pageSource).toContain('批量编辑仅作用当前页')
+    expect(pageSource).toContain('批量保存仅作用当前页')
+    expect(pageSource).toContain('服务器未返回具体行')
+  })
+
+  it('keeps the batch toolbar usable on narrow screens', () => {
+    expect(styleSource).toContain('.oc-batch-toolbar')
+    expect(styleSource).toContain('flex-wrap: wrap')
   })
 
   it('keeps compatibility paths, the factory management link, and correct status copy', () => {

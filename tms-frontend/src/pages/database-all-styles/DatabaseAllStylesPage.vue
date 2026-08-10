@@ -15,7 +15,7 @@
         <ElPopover placement="bottom-end" trigger="click" :width="210">
           <div class="oc-column-picker">
             <strong>显示列</strong>
-            <ElCheckboxGroup v-model="visibleColumns">
+            <ElCheckboxGroup v-model="visibleColumns" :disabled="batchSaving">
               <ElCheckbox
                 v-for="column in allStyleColumnOptions"
                 :key="column.key"
@@ -26,7 +26,7 @@
             </ElCheckboxGroup>
           </div>
           <template #reference>
-            <ElButton :icon="Operation" title="列显示" aria-label="列显示" />
+            <ElButton :icon="Operation" :disabled="batchSaving" title="列显示" aria-label="列显示" />
           </template>
         </ElPopover>
         <ElButton type="primary" :icon="Plus" :disabled="batchEditing" @click="openCreateDialog">单条新增</ElButton>
@@ -35,7 +35,7 @@
           :selected-count="selectedDraftRows.length"
           :has-changes="hasBatchChanges"
           :saving="batchSaving"
-          :disabled="loading"
+          :disabled="loading || batchSaving"
           @begin="beginBatchEditing"
           @add="addDraftRow"
           @duplicate="duplicateSelectedRows"
@@ -144,7 +144,7 @@
       </ElSelect>
       <ElButton type="primary" native-type="submit" :icon="Search" :disabled="batchEditing">查询</ElButton>
       <ElButton :disabled="batchEditing" @click="resetFilters">重置</ElButton>
-      <ElButton circle :icon="Refresh" title="刷新" aria-label="刷新" @click="requestReload" />
+      <ElButton circle :icon="Refresh" :disabled="batchSaving" title="刷新" aria-label="刷新" @click="requestReload" />
     </form>
 
     <ElAlert
@@ -179,9 +179,10 @@
     </ElAlert>
 
     <div v-if="batchEditing" class="oc-batch-controls">
+      <p class="oc-batch-scope">批量编辑仅作用当前页（第 {{ page }} 页，每页 {{ pageSize }} 条）。</p>
       <div class="oc-batch-fill">
         <span>批量填充</span>
-        <ElSelect v-model="batchFillField" class="oc-batch-fill__field" placeholder="选择字段">
+        <ElSelect v-model="batchFillField" class="oc-batch-fill__field" placeholder="选择字段" :disabled="batchSaving">
           <ElOption v-for="option in batchFillFieldOptions" :key="option.key" :label="option.label" :value="option.key" />
         </ElSelect>
         <OcFactorySelect
@@ -190,6 +191,7 @@
           class="oc-batch-fill__value"
           :factories="factories"
           :loading="filterLoading"
+          :disabled="batchSaving"
           aria-label="批量填充 Factory"
         />
         <ElDatePicker
@@ -200,6 +202,7 @@
           value-format="YYYY-MM"
           placeholder="FC Month"
           clearable
+          :disabled="batchSaving"
         />
         <ElInputNumber
           v-else-if="batchFillField === 'fc_quantity'"
@@ -208,15 +211,16 @@
           :min="0"
           :precision="2"
           controls-position="right"
+          :disabled="batchSaving"
         />
-        <ElInput v-else v-model="batchFillText" class="oc-batch-fill__value" clearable placeholder="填充值" />
-        <ElButton :disabled="selectedDraftRows.length === 0 || !batchFillField" @click="fillSelectedRows">应用</ElButton>
+        <ElInput v-else v-model="batchFillText" class="oc-batch-fill__value" clearable placeholder="填充值" :disabled="batchSaving" />
+        <ElButton :disabled="batchSaving || selectedDraftRows.length === 0 || !batchFillField" @click="fillSelectedRows">应用</ElButton>
       </div>
       <div class="oc-batch-adjust">
         <span>FC Quantity 调整</span>
-        <ElInputNumber v-model="quantityAdjustment" :min="0" :precision="2" :step="1000" controls-position="right" />
-        <ElButton :icon="Plus" title="增加 FC Quantity" aria-label="增加 FC Quantity" @click="adjustSelectedQuantity(1)" />
-        <ElButton :icon="Minus" title="减少 FC Quantity" aria-label="减少 FC Quantity" @click="adjustSelectedQuantity(-1)" />
+        <ElInputNumber v-model="quantityAdjustment" :min="0" :precision="2" :step="1000" controls-position="right" :disabled="batchSaving" />
+        <ElButton :icon="Plus" :disabled="batchSaving" title="增加 FC Quantity" aria-label="增加 FC Quantity" @click="adjustSelectedQuantity(1)" />
+        <ElButton :icon="Minus" :disabled="batchSaving" title="减少 FC Quantity" aria-label="减少 FC Quantity" @click="adjustSelectedQuantity(-1)" />
       </div>
     </div>
 
@@ -236,11 +240,11 @@
         empty-text="暂无 All Styles 数据"
         @selection-change="handleSelectionChange"
       >
-        <ElTableColumn v-if="batchEditing" type="selection" width="48" fixed />
+        <ElTableColumn v-if="batchEditing" type="selection" width="48" fixed :selectable="isDraftRowSelectable" />
         <ElTableColumn v-if="isColumnVisible('pack')" label="Pack" width="150" fixed sortable>
           <template #default="scope">
             <div v-if="batchEditing" class="oc-edit-cell" :class="cellErrorClass(scope.row, 'pack')" @paste="handleBatchPaste($event, scope.$index, 'pack')">
-              <ElInput v-model="scope.row.values.pack" maxlength="64" @focus="setFocusedCell(scope.$index, 'pack')" />
+              <ElInput v-model="scope.row.values.pack" maxlength="64" :disabled="batchSaving" @focus="setFocusedCell(scope.$index, 'pack')" />
               <small v-if="cellError(scope.row, 'pack')">{{ cellError(scope.row, 'pack') }}</small>
             </div>
             <span v-else>{{ scope.row.pack }}</span>
@@ -249,7 +253,7 @@
         <ElTableColumn v-if="isColumnVisible('season')" label="Season" width="150" sortable>
           <template #default="scope">
             <div v-if="batchEditing" class="oc-edit-cell" :class="cellErrorClass(scope.row, 'season')" @paste="handleBatchPaste($event, scope.$index, 'season')">
-              <ElInput v-model="scope.row.values.season" maxlength="96" @focus="setFocusedCell(scope.$index, 'season')" />
+              <ElInput v-model="scope.row.values.season" maxlength="96" :disabled="batchSaving" @focus="setFocusedCell(scope.$index, 'season')" />
               <small v-if="cellError(scope.row, 'season')">{{ cellError(scope.row, 'season') }}</small>
             </div>
             <span v-else>{{ scope.row.season }}</span>
@@ -258,7 +262,7 @@
         <ElTableColumn v-if="isColumnVisible('working_number')" label="Working Number" width="190" sortable>
           <template #default="scope">
             <div v-if="batchEditing" class="oc-edit-cell" :class="cellErrorClass(scope.row, 'working_number')" @paste="handleBatchPaste($event, scope.$index, 'working_number')">
-              <ElInput v-model="scope.row.values.working_number" maxlength="128" @focus="setFocusedCell(scope.$index, 'working_number')" />
+              <ElInput v-model="scope.row.values.working_number" maxlength="128" :disabled="batchSaving" @focus="setFocusedCell(scope.$index, 'working_number')" />
               <small v-if="cellError(scope.row, 'working_number')">{{ cellError(scope.row, 'working_number') }}</small>
             </div>
             <span v-else>{{ scope.row.working_number }}</span>
@@ -271,6 +275,7 @@
                 v-model="scope.row.values.factory_code"
                 :factories="factories"
                 :loading="filterLoading"
+                :disabled="batchSaving"
                 :aria-label="`第 ${scope.$index + 1} 行 Factory Code`"
                 @change="(_code, factory) => syncDraftFactory(scope.row, factory)"
               />
@@ -287,7 +292,7 @@
         <ElTableColumn v-if="isColumnVisible('merch')" label="Merch" width="160" sortable>
           <template #default="scope">
             <div v-if="batchEditing" class="oc-edit-cell" :class="cellErrorClass(scope.row, 'merch')" @paste="handleBatchPaste($event, scope.$index, 'merch')">
-              <ElInput v-model="scope.row.values.merch" maxlength="128" @focus="setFocusedCell(scope.$index, 'merch')" />
+              <ElInput v-model="scope.row.values.merch" maxlength="128" :disabled="batchSaving" @focus="setFocusedCell(scope.$index, 'merch')" />
               <small v-if="cellError(scope.row, 'merch')">{{ cellError(scope.row, 'merch') }}</small>
             </div>
             <span v-else>{{ scope.row.merch }}</span>
@@ -296,7 +301,7 @@
         <ElTableColumn v-if="isColumnVisible('fc_month')" label="FC Month" width="170" sortable>
           <template #default="scope">
             <div v-if="batchEditing" class="oc-edit-cell" :class="cellErrorClass(scope.row, 'fc_month')" @paste="handleBatchPaste($event, scope.$index, 'fc_month')">
-              <ElDatePicker v-model="scope.row.values.fc_month" type="month" value-format="YYYY-MM" clearable @focus="setFocusedCell(scope.$index, 'fc_month')" />
+              <ElDatePicker v-model="scope.row.values.fc_month" type="month" value-format="YYYY-MM" clearable :disabled="batchSaving" @focus="setFocusedCell(scope.$index, 'fc_month')" />
               <small v-if="cellError(scope.row, 'fc_month')">{{ cellError(scope.row, 'fc_month') }}</small>
             </div>
             <span v-else>{{ scope.row.fc_month || '资料待补充' }}</span>
@@ -311,6 +316,7 @@
                 :precision="2"
                 :step="1000"
                 controls-position="right"
+                :disabled="batchSaving"
                 @focus="setFocusedCell(scope.$index, 'fc_quantity')"
               />
               <small v-if="cellError(scope.row, 'fc_quantity')">{{ cellError(scope.row, 'fc_quantity') }}</small>
@@ -386,12 +392,11 @@ interface ClipboardAllStyleRow extends Record<string, unknown> {
   fc_quantity: string
 }
 
-const editableColumns: readonly (keyof ClipboardAllStyleRow)[] = [
+const defaultEditableColumns: readonly AllStyleEditableKey[] = [
   'pack',
   'season',
   'working_number',
   'factory_code',
-  'factory_name',
   'merch',
   'fc_month',
   'fc_quantity',
@@ -404,6 +409,10 @@ function nextDraftKey(): string {
 }
 
 function recordPayload(record: AllStyleRecord): AllStylePayload {
+  const parsedQuantity = parseBatchQuantity(record.fc_quantity)
+  const draftQuantity = record.fc_quantity === null || record.fc_quantity === undefined || record.fc_quantity === ''
+    ? null
+    : parsedQuantity ?? record.fc_quantity
   return {
     pack: record.pack,
     season: record.season,
@@ -412,7 +421,7 @@ function recordPayload(record: AllStyleRecord): AllStylePayload {
     factory_name: record.factory_name,
     merch: record.merch,
     fc_month: record.fc_month || null,
-    fc_quantity: parseBatchQuantity(record.fc_quantity),
+    fc_quantity: draftQuantity,
   }
 }
 
@@ -462,7 +471,9 @@ function clipboardRow(values: AllStylePayload): ClipboardAllStyleRow {
 
 function clipboardPayload(values: ClipboardAllStyleRow, factories: readonly OcFactoryRecord[]): AllStylePayload {
   const requestedFactoryCode = values.factory_code.trim().toUpperCase()
-  const factory = factories.find((option) => option.factory_code.toUpperCase() === requestedFactoryCode)
+  const factory = factories.find(
+    (option) => option.is_active && option.factory_code.toUpperCase() === requestedFactoryCode,
+  )
   const quantityText = values.fc_quantity.trim()
   const parsedQuantity = quantityText === '' ? null : Number(quantityText)
   return {
@@ -483,7 +494,9 @@ export function applyAllStylesPaste(
   startRow: number,
   startColumn: AllStyleEditableKey,
   factories: readonly OcFactoryRecord[],
+  columns: readonly AllStyleEditableKey[] = defaultEditableColumns,
 ): AllStyleDraftRow[] {
+  const editableColumns = columns.filter((column) => defaultEditableColumns.includes(column))
   const columnIndex = editableColumns.indexOf(startColumn)
   if (columnIndex < 0) return rows.map((row) => ({ ...row, values: { ...row.values } }))
 
@@ -505,7 +518,10 @@ export function applyAllStylesPaste(
   })
 }
 
-export function validateAllStyleDraftRows(rows: readonly AllStyleDraftRow[]): AllStyleBatchErrors {
+export function validateAllStyleDraftRows(
+  rows: readonly AllStyleDraftRow[],
+  factories: readonly OcFactoryRecord[] = [],
+): AllStyleBatchErrors {
   const errors: AllStyleBatchErrors = {}
   const requiredFields: readonly AllStyleEditableKey[] = [
     'pack',
@@ -522,6 +538,15 @@ export function validateAllStyleDraftRows(rows: readonly AllStyleDraftRow[]): Al
     requiredFields.forEach((field) => {
       if (!String(row.values[field] ?? '').trim()) rowErrors[field] = `${field} 不能为空。`
     })
+
+    const factoryCode = row.values.factory_code.trim().toUpperCase()
+    if (
+      factories.length > 0
+      && factoryCode
+      && !factories.some((factory) => factory.is_active && factory.factory_code.toUpperCase() === factoryCode)
+    ) {
+      rowErrors.factory_code = 'Factory Code 不存在或已停用。'
+    }
 
     const hasMonth = Boolean(row.values.fc_month?.trim())
     const quantity = parseBatchQuantity(row.values.fc_quantity)
@@ -550,9 +575,33 @@ function rowChanged(row: AllStyleDraftRow): boolean {
   return JSON.stringify(row.values) !== JSON.stringify(row.original)
 }
 
-export function markAllStyleConflicts(rows: readonly AllStyleDraftRow[]): {
+export function adjustAllStyleDraftQuantities(
+  rows: readonly AllStyleDraftRow[],
+  selectedRowKeys: ReadonlySet<string>,
+  direction: 1 | -1,
+  amount: number,
+): AllStyleDraftRow[] {
+  if (!Number.isFinite(amount) || amount < 0) {
+    return rows.map((row) => ({ ...row, values: { ...row.values } }))
+  }
+  return rows.map((row) => {
+    if (!selectedRowKeys.has(row.key)) return row
+    const current = row.values.fc_quantity
+    if (typeof current !== 'number' || !Number.isFinite(current)) return row
+    return {
+      ...row,
+      values: { ...row.values, fc_quantity: Math.max(0, current + direction * amount) },
+    }
+  })
+}
+
+export function markAllStyleConflicts(
+  rows: readonly AllStyleDraftRow[],
+  submittedRowKeys: ReadonlySet<string>,
+): {
   rows: AllStyleDraftRow[]
   conflictRowKeys: Set<string>
+  deletedConflictCount: number
 } {
   const clonedRows = rows.map((row) => ({
     ...row,
@@ -562,8 +611,9 @@ export function markAllStyleConflicts(rows: readonly AllStyleDraftRow[]): {
   return {
     rows: clonedRows,
     conflictRowKeys: new Set(
-      clonedRows.filter((row) => row.id !== undefined && rowChanged(row)).map((row) => row.key),
+      clonedRows.filter((row) => submittedRowKeys.has(row.key) && !row.deleted).map((row) => row.key),
     ),
+    deletedConflictCount: clonedRows.filter((row) => submittedRowKeys.has(row.key) && row.deleted).length,
   }
 }
 
@@ -678,6 +728,7 @@ const editingId = ref<number | null>(null)
 const batchEditing = ref(false)
 const revisionReloadRequired = ref(false)
 const currentRevision = ref<number | null>(null)
+const pendingRemoteRevision = ref<number | null>(null)
 const pageActive = ref(true)
 const importInput = ref<HTMLInputElement | null>(null)
 const tableRef = ref<AllStylesTableRef | null>(null)
@@ -698,6 +749,9 @@ let revisionPollPending = false
 
 const activeDraftRows = computed(() => draftRows.value.filter((row) => !row.deleted))
 const tableRows = computed(() => batchEditing.value ? activeDraftRows.value : records.value)
+const visibleEditableColumns = computed<AllStyleEditableKey[]>(() => visibleColumns.value.filter(
+  (column): column is AllStyleEditableKey => column !== 'factory_name',
+))
 const hasBatchChanges = computed(() => draftRows.value.some((row) => {
   if (row.deleted || row.id === undefined || row.original === undefined) return true
   return JSON.stringify(row.values) !== JSON.stringify(row.original)
@@ -796,6 +850,7 @@ function resetFilters(): void {
 }
 
 function requestReload(): void {
+  if (batchSaving.value) return
   if (batchEditing.value && hasBatchChanges.value) {
     revisionReloadRequired.value = true
     return
@@ -887,20 +942,19 @@ async function removeRecord(record: AllStyleRecord): Promise<void> {
 }
 
 function beginBatchEditing(): void {
+  if (batchSaving.value) return
   draftRows.value = createAllStyleDraftRows(records.value)
-  selectedDraftRows.value = []
-  conflictRowKeys.value = new Set()
-  batchFieldErrors.value = {}
-  batchErrorMessage.value = ''
-  revisionReloadRequired.value = false
+  resetBatchTransientState()
   batchEditing.value = true
 }
 
 function addDraftRow(): void {
+  if (batchSaving.value) return
   draftRows.value.push(createEmptyAllStyleDraftRow())
 }
 
 function duplicateSelectedRows(): void {
+  if (batchSaving.value) return
   const duplicates = selectedDraftRows.value.map((row) => ({
     ...createEmptyAllStyleDraftRow(),
     values: { ...row.values },
@@ -910,6 +964,7 @@ function duplicateSelectedRows(): void {
 }
 
 function deleteSelectedRows(): void {
+  if (batchSaving.value) return
   const selectedKeys = new Set(selectedDraftRows.value.map((row) => row.key))
   draftRows.value = draftRows.value
     .map((row) => selectedKeys.has(row.key) ? { ...row, deleted: true } : row)
@@ -918,7 +973,12 @@ function deleteSelectedRows(): void {
 }
 
 function handleSelectionChange(rows: AllStyleDraftRow[]): void {
+  if (batchSaving.value) return
   selectedDraftRows.value = batchEditing.value ? rows : []
+}
+
+function isDraftRowSelectable(): boolean {
+  return !batchSaving.value
 }
 
 function clearDraftSelection(): void {
@@ -927,15 +987,17 @@ function clearDraftSelection(): void {
 }
 
 function syncDraftFactory(row: AllStyleDraftRow, factory: OcFactoryRecord | null): void {
+  if (batchSaving.value) return
   row.values.factory_name = factory?.factory_name || ''
   clearRowErrors(row.key, ['factory_code', 'factory_name'])
 }
 
 function fillSelectedRows(): void {
+  if (batchSaving.value) return
   if (!batchFillField.value) return
   const selectedKeys = new Set(selectedDraftRows.value.map((row) => row.key))
   const selectedFactory = batchFillField.value === 'factory_code'
-    ? factories.value.find((factory) => factory.factory_code === batchFillText.value)
+    ? factories.value.find((factory) => factory.is_active && factory.factory_code === batchFillText.value)
     : undefined
   draftRows.value = draftRows.value.map((row) => {
     if (!selectedKeys.has(row.key)) return row
@@ -952,28 +1014,32 @@ function fillSelectedRows(): void {
     }
     return { ...row, values }
   })
-  batchFieldErrors.value = validateAllStyleDraftRows(draftRows.value)
+  batchFieldErrors.value = validateAllStyleDraftRows(draftRows.value, factories.value)
 }
 
 function adjustSelectedQuantity(direction: 1 | -1): void {
+  if (batchSaving.value) return
   if (selectedDraftRows.value.length === 0) {
     ElMessage.warning('请先选择需要调整的行。')
     return
   }
   const selectedKeys = new Set(selectedDraftRows.value.map((row) => row.key))
-  draftRows.value = draftRows.value.map((row) => {
-    if (!selectedKeys.has(row.key)) return row
-    const current = parseQuantity(row.values.fc_quantity) ?? 0
-    return { ...row, values: { ...row.values, fc_quantity: Math.max(0, current + direction * quantityAdjustment.value) } }
-  })
-  batchFieldErrors.value = validateAllStyleDraftRows(draftRows.value)
+  draftRows.value = adjustAllStyleDraftQuantities(
+    draftRows.value,
+    selectedKeys,
+    direction,
+    quantityAdjustment.value,
+  )
+  batchFieldErrors.value = validateAllStyleDraftRows(draftRows.value, factories.value)
 }
 
 function setFocusedCell(row: number, column: AllStyleEditableKey): void {
+  if (batchSaving.value) return
   focusedCell.value = { row, column }
 }
 
 function handleBatchPaste(event: ClipboardEvent, row: number, column: AllStyleEditableKey): void {
+  if (batchSaving.value) return
   const text = event.clipboardData?.getData('text/plain') || ''
   if (!text) return
   event.preventDefault()
@@ -981,10 +1047,17 @@ function handleBatchPaste(event: ClipboardEvent, row: number, column: AllStyleEd
   const deletedRows = draftRows.value.filter((draftRow) => draftRow.deleted)
   const focus = focusedCell.value || { row, column }
   draftRows.value = [
-    ...applyAllStylesPaste(activeDraftRows.value, text, focus.row, focus.column, factories.value),
+    ...applyAllStylesPaste(
+      activeDraftRows.value,
+      text,
+      focus.row,
+      focus.column,
+      factories.value,
+      visibleEditableColumns.value,
+    ),
     ...deletedRows,
   ]
-  batchFieldErrors.value = validateAllStyleDraftRows(draftRows.value)
+  batchFieldErrors.value = validateAllStyleDraftRows(draftRows.value, factories.value)
   clearDraftSelection()
 }
 
@@ -1002,7 +1075,8 @@ function normalizeDraftPayload(values: AllStylePayload): AllStylePayload {
 }
 
 async function confirmBatchSave(): Promise<void> {
-  batchFieldErrors.value = validateAllStyleDraftRows(draftRows.value)
+  if (batchSaving.value) return
+  batchFieldErrors.value = validateAllStyleDraftRows(draftRows.value, factories.value)
   if (Object.keys(batchFieldErrors.value).length > 0) {
     batchErrorMessage.value = `发现 ${Object.keys(batchFieldErrors.value).length} 行错误，请修正标红单元格后再保存。`
     return
@@ -1014,36 +1088,33 @@ async function confirmBatchSave(): Promise<void> {
   const updateCount = request.updates.length
   const deleteCount = request.deletes.length
   if (createCount + updateCount + deleteCount === 0) return
-
-  try {
-    await ElMessageBox.confirm(
-      `将创建 ${createCount} 条、更新 ${updateCount} 条、删除 ${deleteCount} 条。确认保存？`,
-      '保存 All Styles 批量修改',
-      { type: 'warning', confirmButtonText: '保存', cancelButtonText: '取消' },
-    )
-  } catch (error) {
-    if (error === 'cancel' || error === 'close') return
-    throw error
-  }
+  const submittedRowKeys = new Set(normalizedRows.filter(rowChanged).map((row) => row.key))
 
   batchSaving.value = true
   batchErrorMessage.value = ''
   conflictRowKeys.value = new Set()
   try {
+    await ElMessageBox.confirm(
+      `批量保存仅作用当前页（第 ${page.value} 页，每页 ${pageSize.value} 条）。将创建 ${createCount} 条、更新 ${updateCount} 条、删除 ${deleteCount} 条。确认保存？`,
+      '保存 All Styles 批量修改',
+      { type: 'warning', confirmButtonText: '保存', cancelButtonText: '取消' },
+    )
     const result = await saveAllStylesBatch(request)
     currentRevision.value = result.revision
-    batchEditing.value = false
-    draftRows.value = []
-    revisionReloadRequired.value = false
+    resetBatchState()
     ElMessage.success(`批量保存完成：创建 ${result.created_count} 条，更新 ${result.updated_count} 条，删除 ${result.deleted_count} 条。`)
     await Promise.all([loadRecords(), loadFilterOptions()])
   } catch (error) {
+    if (error === 'cancel' || error === 'close') return
     const message = readErrorMessage(error, '批量保存失败。')
     if (isBatchConflictMessage(message)) {
-      const conflict = markAllStyleConflicts(draftRows.value)
+      const conflict = markAllStyleConflicts(draftRows.value, submittedRowKeys)
       draftRows.value = conflict.rows
       conflictRowKeys.value = conflict.conflictRowKeys
-      batchErrorMessage.value = `409 冲突：${message} 草稿已保留，请核对标记行后重新加载。`
+      const deletedScope = conflict.deletedConflictCount > 0
+        ? `另有 ${conflict.deletedConflictCount} 条本次提交的删除记录可能冲突，删除记录无法在当前表格标行。`
+        : ''
+      batchErrorMessage.value = `409 冲突：${message} 本次提交行可能冲突，服务器未返回具体行；已标记 ${conflict.conflictRowKeys.size} 条本次提交的可见行。${deletedScope} 全部草稿已保留。`
     } else {
       batchErrorMessage.value = `${message} 草稿已保留。`
     }
@@ -1057,6 +1128,7 @@ function isBatchConflictMessage(message: string): boolean {
 }
 
 async function cancelBatchEditing(): Promise<void> {
+  if (batchSaving.value) return
   if (hasBatchChanges.value) {
     try {
       await ElMessageBox.confirm('取消后将丢弃当前批量草稿，确认继续？', '取消批量编辑', { type: 'warning', confirmButtonText: '丢弃草稿', cancelButtonText: '继续编辑' })
@@ -1065,29 +1137,53 @@ async function cancelBatchEditing(): Promise<void> {
       throw error
     }
   }
+  const pendingRevision = pendingRemoteRevision.value
   resetBatchState()
+  if (pendingRevision !== null) await reloadServerSnapshot(pendingRevision, false)
+}
+
+function resetBatchTransientState(): void {
+  selectedDraftRows.value = []
+  tableRef.value?.clearSelection()
+  conflictRowKeys.value = new Set()
+  batchFieldErrors.value = {}
+  batchErrorMessage.value = ''
+  focusedCell.value = null
+  batchFillField.value = ''
+  batchFillText.value = ''
+  batchFillMonth.value = ''
+  batchFillQuantity.value = null
+  quantityAdjustment.value = 1000
+  revisionReloadRequired.value = false
+  pendingRemoteRevision.value = null
 }
 
 function resetBatchState(): void {
   batchEditing.value = false
   draftRows.value = []
-  selectedDraftRows.value = []
-  conflictRowKeys.value = new Set()
-  batchFieldErrors.value = {}
-  batchErrorMessage.value = ''
-  revisionReloadRequired.value = false
+  resetBatchTransientState()
+}
+
+async function reloadServerSnapshot(revision: number, rebuildDraft: boolean): Promise<void> {
+  await Promise.all([loadRecords(), loadFilterOptions()])
+  currentRevision.value = revision
+  if (rebuildDraft && batchEditing.value) {
+    draftRows.value = createAllStyleDraftRows(records.value)
+    resetBatchTransientState()
+  }
 }
 
 async function discardDraftAndReload(): Promise<void> {
+  if (batchSaving.value) return
   try {
     await ElMessageBox.confirm('当前批量草稿将被丢弃，确认重新加载服务器数据？', '重新加载 All Styles', { type: 'warning', confirmButtonText: '丢弃并重新加载', cancelButtonText: '保留草稿' })
   } catch (error) {
     if (error === 'cancel' || error === 'close') return
     throw error
   }
+  const pendingRevision = pendingRemoteRevision.value ?? (await getOcRevision()).revision
   resetBatchState()
-  await loadRecords()
-  await pollRevision()
+  await reloadServerSnapshot(pendingRevision, false)
 }
 
 function cellError(row: AllStyleDraftRow, field: AllStyleEditableKey): string {
@@ -1158,16 +1254,18 @@ async function exportData(): Promise<void> {
 }
 
 async function pollRevision(): Promise<void> {
-  if (revisionPollPending || !pageActive.value || document.visibilityState !== 'visible') return
+  if (batchSaving.value || revisionPollPending || !pageActive.value || document.visibilityState !== 'visible') return
   revisionPollPending = true
   try {
     const serverRevision = await getOcRevision()
     const action = resolveAllStylesRevisionAction(currentRevision.value, serverRevision.revision, hasBatchChanges.value)
     if (currentRevision.value === null) currentRevision.value = serverRevision.revision
-    else if (action === 'banner') revisionReloadRequired.value = true
+    else if (action === 'banner') {
+      pendingRemoteRevision.value = serverRevision.revision
+      revisionReloadRequired.value = true
+    }
     else if (action === 'reload') {
-      currentRevision.value = serverRevision.revision
-      await loadRecords()
+      await reloadServerSnapshot(serverRevision.revision, batchEditing.value)
     }
   } catch {
     // 轮询失败不覆盖主流程错误，下一周期自动重试。
