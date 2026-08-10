@@ -1,18 +1,14 @@
 {
-  "version": "1.0.0-beta.3.127",
+  "version": "1.0.0-beta.3.128",
   "date": "2026-08-10",
-  "noticeId": "2026-08-10-v1.0.0-beta.3.127",
-  "showPopup": true,
-  "added": [
-    "整合 Shipping 最终结果与 PDF 自动核对",
-    "更新 TOS 品牌与人物导航"
+  "noticeId": "2026-08-10-v1.0.0-beta.3.128",
+  "showPopup": false,
+  "added": [],
+  "improved": [
+    "移除网页自动化汇总页面"
   ],
-  "improved": [],
   "fixed": [
-    "修复 Ticket 归属定时任务辅助表补全结果被断点旧数据覆盖，并按 PO/Working Number 精确补齐 Factory、款号和 Merch",
-    "让定时任务卡片铺满列表区域",
-    "修复下载中心详情弹窗遮罩层级",
-    "移除通用工具中的网页自动化汇总页面，保留各业务自动化模块入口"
+    "修复 Ticket 归属定时任务辅助表补全结果被断点旧数据覆盖，并按 PO/Working Number 精确补齐 Factory、款号和 Merch"
   ],
   "modules": [],
   "sections": []
