@@ -714,6 +714,15 @@ class OcStoreContractTests(unittest.TestCase):
         self.assertIn("UNION", factory_sql)
         self.assertIn("INNER JOIN tos_oc_factories", factory_sql)
         self.assertIn("f.is_active = 1", factory_sql)
+        self.assertIn(
+            "SELECT DISTINCT business_factories.factory_code, f.factory_name",
+            factory_sql,
+        )
+        self.assertIn(
+            "ORDER BY business_factories.factory_code",
+            factory_sql,
+        )
+        self.assertNotIn("ORDER BY f.factory_code", factory_sql)
         self.assertEqual(
             result,
             {

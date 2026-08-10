@@ -245,7 +245,7 @@ def get_oc_master_filter_options() -> dict[str, Any]:
                   ON f.factory_code = business_factories.factory_code
                 WHERE f.is_active = 1
                   AND TRIM(business_factories.factory_code) <> ''
-                ORDER BY f.factory_code
+                ORDER BY business_factories.factory_code
                 """
             )
             factories = list(cursor.fetchall())
