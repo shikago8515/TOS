@@ -43,6 +43,30 @@ describe('generateFactoryMonthRows', () => {
     ])
   })
 
+  it('generates an inclusive month range across calendar years', () => {
+    const result = generateFactoryMonthRows(
+      ['1L8012'],
+      '2026-11',
+      '2027-02',
+      new Set(),
+    )
+
+    expect(result.rows.map((row) => row.capacity_month)).toEqual([
+      '2026-11',
+      '2026-12',
+      '2027-01',
+      '2027-02',
+    ])
+    expect(result.conflicts).toEqual([])
+  })
+
+  it('returns no rows when no factory is selected', () => {
+    expect(generateFactoryMonthRows([], '2026-12', '2027-01', new Set())).toEqual({
+      rows: [],
+      conflicts: [],
+    })
+  })
+
   it('rejects a reversed month range with the user-facing message', () => {
     expect(() => generateFactoryMonthRows(['1L8006'], '2026-12', '2026-09', new Set()))
       .toThrow(new RangeError('结束月份不能早于开始月份。'))

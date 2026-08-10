@@ -367,7 +367,14 @@
       </div>
       <template #footer>
         <ElButton :disabled="batchLocked" @click="generationDialogVisible = false">关闭</ElButton>
-        <ElButton type="primary" :disabled="batchLocked" @click="generateMonthRows">生成草稿</ElButton>
+        <ElButton
+          type="primary"
+          :loading="generationLoading"
+          :disabled="batchLocked"
+          @click="generateMonthRows"
+        >
+          生成草稿
+        </ElButton>
       </template>
     </ElDialog>
   </section>
@@ -376,7 +383,13 @@
 <script lang="ts">
 import { applyClipboardMatrix, parseClipboardMatrix } from '../../features/oc/ocBatchEditor'
 import { parseQuantity as parseBatchQuantity } from '../../features/oc/ocFormatters'
-import type { FactoryCapacityPayload, FactoryCapacityRecord, OcDraftRow, OcFactoryRecord } from '../../features/oc/ocTypes'
+import type {
+  FactoryCapacityPayload,
+  FactoryCapacityRecord,
+  OcDraftRow,
+  OcFactoryOption,
+  OcFactoryRecord,
+} from '../../features/oc/ocTypes'
 
 export type FactoryOcEditableKey = 'factory_code' | 'capacity_month' | 'capacity_value'
 export type FactoryOcDraftRow = OcDraftRow<FactoryCapacityPayload>
@@ -645,6 +658,7 @@ interface GenerationForm {
 
 type FactoryOptionsStatus = 'loading' | 'ready' | 'error'
 type BatchFillField = FactoryOcEditableKey | ''
+type RecordsLoadResult = 'committed' | 'failed' | 'stale'
 
 interface FactoryOcTableRef {
   clearSelection: () => void
@@ -662,6 +676,7 @@ const exporting = ref(false)
 const saving = ref(false)
 const batchSaving = ref(false)
 const revisionReloading = ref(false)
+const generationLoading = ref(false)
 const draftGeneration = ref(0)
 const errorMessage = ref('')
 const batchErrorMessage = ref('')
@@ -685,6 +700,7 @@ const tableRef = ref<FactoryOcTableRef | null>(null)
 const filters = reactive<FactoryOcFilters>(emptyFilters())
 const filterSearches = reactive({ factories: '', months: '' })
 const filterMonths = ref<string[]>([])
+const filterFactories = ref<OcFactoryOption[]>([])
 const factories = ref<OcFactoryRecord[]>([])
 const form = reactive<FactoryOcForm>(emptyForm())
 const generationForm = reactive<GenerationForm>(emptyGenerationForm())
@@ -696,16 +712,17 @@ const capacityAdjustment = ref(1000)
 const focusedCell = ref<{ row: number; column: FactoryOcEditableKey } | null>(null)
 let revisionPollTimer: number | undefined
 let revisionPollPending = false
+let recordsRequestEpoch = 0
 
 const activeDraftRows = computed(() => draftRows.value.filter((row) => !row.deleted))
 const tableRows = computed(() => batchEditing.value ? activeDraftRows.value : records.value)
-const batchLocked = computed(() => batchSaving.value || revisionReloading.value)
+const batchLocked = computed(() => batchSaving.value || revisionReloading.value || generationLoading.value)
 const activeFactories = computed(() => factories.value.filter((factory) => factory.is_active))
 const factoryOptionsReady = computed(
   () => factoryOptionsStatus.value === 'ready' && activeFactories.value.length > 0,
 )
 const hasBatchChanges = computed(() => draftRows.value.some(rowChanged))
-const filteredFactories = computed(() => factories.value.filter((factory) => (
+const filteredFactories = computed(() => filterFactories.value.filter((factory) => (
   partialSearchMatcher(`${factory.factory_code} ${factory.factory_name}`, filterSearches.factories)
 )))
 const filteredMonths = computed(() => filterMonths.value.filter((month) => partialSearchMatcher(month, filterSearches.months)))
@@ -753,6 +770,7 @@ async function loadFilterOptions(): Promise<boolean> {
       listOcFactories('', true),
     ])
     factories.value = factoryRecords
+    filterFactories.value = options.factories
     filterMonths.value = [...new Set(options.months)].sort()
     if (!factoryRecords.some((factory) => factory.is_active)) {
       factoryOptionsStatus.value = 'error'
@@ -763,6 +781,7 @@ async function loadFilterOptions(): Promise<boolean> {
     return true
   } catch (error) {
     factories.value = []
+    filterFactories.value = []
     filterMonths.value = []
     factoryOptionsStatus.value = 'error'
     factoryOptionsError.value = `工厂资料加载失败：${readErrorMessage(error, '筛选项和工厂资料加载失败。')}`
@@ -773,29 +792,33 @@ async function loadFilterOptions(): Promise<boolean> {
   }
 }
 
-async function loadRecords(): Promise<boolean> {
+async function loadRecords(): Promise<RecordsLoadResult> {
+  const requestEpoch = ++recordsRequestEpoch
+  const query = {
+    page: page.value,
+    pageSize: pageSize.value,
+    factoryCodes: [...filters.factoryCodes],
+    months: [...filters.months],
+    factoryCode: '',
+    month: '',
+    search: filters.search.trim(),
+  }
   loading.value = true
   errorMessage.value = ''
   try {
-    const response = await listFactoryCapacities({
-      page: page.value,
-      pageSize: pageSize.value,
-      factoryCodes: filters.factoryCodes,
-      months: filters.months,
-      factoryCode: '',
-      month: '',
-      search: filters.search.trim(),
-    })
+    const response = await listFactoryCapacities(query)
+    if (requestEpoch !== recordsRequestEpoch) return 'stale'
     records.value = response.items
     total.value = response.total
-    return true
+    return 'committed'
   } catch (error) {
+    if (requestEpoch !== recordsRequestEpoch) return 'stale'
     errorMessage.value = readErrorMessage(error, 'Factory OC 数据加载失败。')
     records.value = []
     total.value = 0
-    return false
+    return 'failed'
   } finally {
-    loading.value = false
+    if (requestEpoch === recordsRequestEpoch) loading.value = false
   }
 }
 
@@ -1145,7 +1168,41 @@ function openGenerationDialog(): void {
   generationDialogVisible.value = true
 }
 
-function generateMonthRows(): void {
+function appendFactoryMonthKey(
+  keys: Set<string>,
+  values: Pick<FactoryCapacityPayload, 'factory_code' | 'capacity_month'> | undefined,
+): void {
+  const factoryCode = values?.factory_code.trim().toUpperCase() || ''
+  const month = values?.capacity_month.trim() || ''
+  if (factoryCode && month) keys.add(`${factoryCode}/${month}`)
+}
+
+async function loadServerFactoryMonthKeys(
+  factoryCodes: string[],
+  months: string[],
+): Promise<Set<string>> {
+  const keys = new Set<string>()
+  const pageSize = 200
+  let requestPage = 1
+  let total = 0
+  do {
+    const response = await listFactoryCapacities({
+      page: requestPage,
+      pageSize,
+      factoryCodes,
+      months,
+      factoryCode: '',
+      month: '',
+      search: '',
+    })
+    response.items.forEach((record) => appendFactoryMonthKey(keys, record))
+    total = response.total
+    requestPage += 1
+  } while ((requestPage - 1) * pageSize < total)
+  return keys
+}
+
+async function generateMonthRows(): Promise<void> {
   if (batchLocked.value) return
   generationError.value = ''
   generationConflicts.value = []
@@ -1164,9 +1221,19 @@ function generateMonthRows(): void {
     return
   }
   try {
-    const existingKeys = new Set(activeDraftRows.value.map((row) => (
-      `${row.values.factory_code.trim().toUpperCase()}/${row.values.capacity_month.trim()}`
-    )))
+    const requested = generateFactoryMonthRows(
+      requestedCodes,
+      generationForm.startMonth,
+      generationForm.endMonth,
+      new Set(),
+    )
+    const requestedMonths = [...new Set(requested.rows.map((row) => row.capacity_month))]
+    generationLoading.value = true
+    const existingKeys = await loadServerFactoryMonthKeys(requestedCodes, requestedMonths)
+    draftRows.value.forEach((row) => {
+      appendFactoryMonthKey(existingKeys, row.values)
+      appendFactoryMonthKey(existingKeys, row.original)
+    })
     const result = generateFactoryMonthRows(
       requestedCodes,
       generationForm.startMonth,
@@ -1192,7 +1259,9 @@ function generateMonthRows(): void {
     ElMessage.success(`已生成 ${generatedDrafts.length} 条待填写 OC 的草稿。`)
     if (result.conflicts.length === 0) generationDialogVisible.value = false
   } catch (error) {
-    generationError.value = error instanceof Error ? error.message : '月份草稿生成失败。'
+    generationError.value = readErrorMessage(error, '月份草稿生成失败。')
+  } finally {
+    generationLoading.value = false
   }
 }
 
@@ -1201,13 +1270,13 @@ async function reloadServerSnapshot(revision: number, rebuildDraft: boolean): Pr
   const generationAtStart = draftGeneration.value
   if (shouldGuardDraft) revisionReloading.value = true
   try {
-    const [recordsLoaded, factoriesLoaded] = await Promise.all([loadRecords(), loadFilterOptions()])
+    const [recordsLoadResult, factoriesLoaded] = await Promise.all([loadRecords(), loadFilterOptions()])
     if (!shouldGuardDraft || !batchEditing.value) {
-      if (recordsLoaded) currentRevision.value = revision
+      if (recordsLoadResult === 'committed') currentRevision.value = revision
       return
     }
     const draftChangedDuringReload = draftGeneration.value !== generationAtStart || hasBatchChanges.value
-    if (!recordsLoaded || !factoriesLoaded || draftChangedDuringReload) {
+    if (recordsLoadResult !== 'committed' || !factoriesLoaded || draftChangedDuringReload) {
       pendingRemoteRevision.value = revision
       revisionReloadRequired.value = true
       return

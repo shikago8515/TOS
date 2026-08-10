@@ -70,6 +70,13 @@ const inactiveFactory: OcFactoryRecord = {
   updated_at: '2026-08-10T10:00:00',
 }
 
+const activeFactoryWithoutData: OcFactoryRecord = {
+  factory_code: '1L8012',
+  factory_name: 'VENT',
+  is_active: true,
+  updated_at: '2026-08-10T10:00:00',
+}
+
 const record: FactoryCapacityRecord = {
   id: 7,
   factory_code: factory.factory_code,
@@ -89,8 +96,13 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve, reject }
 }
 
-function pageResponse(items: FactoryCapacityRecord[]): PagedResponse<FactoryCapacityRecord> {
-  return { items, total: items.length, page: 1, page_size: 50 }
+function pageResponse(
+  items: FactoryCapacityRecord[],
+  total = items.length,
+  page = 1,
+  pageSize = 50,
+): PagedResponse<FactoryCapacityRecord> {
+  return { items, total, page, page_size: pageSize }
 }
 
 async function flushUi(): Promise<void> {
@@ -138,6 +150,14 @@ function findButtonByText(text: string): HTMLButtonElement {
   return button
 }
 
+function selectOptions(selectRoot: Element): HTMLElement[] {
+  const combobox = selectRoot.querySelector<HTMLElement>('[role="combobox"]')
+  const controlsId = combobox?.getAttribute('aria-controls')
+  const listbox = controlsId ? document.getElementById(controlsId) : null
+  if (!listbox) throw new Error(`Missing select listbox: ${controlsId || 'no aria-controls'}`)
+  return Array.from(listbox.querySelectorAll<HTMLElement>('.el-select-dropdown__item'))
+}
+
 function editingRows(): HTMLTableRowElement[] {
   return Array.from(document.querySelectorAll<HTMLTableRowElement>(
     '.oc-factory-oc-table--editing .el-table__body tbody tr',
@@ -163,7 +183,7 @@ let revisionTick: (() => void) | null = null
 let nativeSetInterval: typeof window.setInterval
 let nativeClearInterval: typeof window.clearInterval
 
-async function mountPage(): Promise<void> {
+async function mountPageWithoutWaiting(): Promise<void> {
   const root = document.createElement('div')
   document.body.append(root)
   mountedApp = createApp(DatabaseFactoryOcPage)
@@ -174,7 +194,35 @@ async function mountPage(): Promise<void> {
     },
   }))
   mountedApp.mount(root)
+  await flushUi()
+}
+
+async function mountPage(): Promise<void> {
+  await mountPageWithoutWaiting()
   await waitUntil(() => document.body.textContent?.includes('1,200') === true, 'initial records did not render')
+}
+
+async function selectGenerationFactory(factoryCode = factory.factory_code): Promise<void> {
+  const factorySelect = document.querySelector<HTMLElement>('.oc-generation__factories')
+  const factoryTrigger = factorySelect?.querySelector<HTMLElement>('.el-select__wrapper')
+  if (!factorySelect || !factoryTrigger) throw new Error('Missing generation factory selector')
+  click(factoryTrigger)
+  await flushUi()
+  const factoryOption = selectOptions(factorySelect)
+    .filter((candidate) => candidate.textContent?.includes(factoryCode))
+    .at(-1)
+  if (!factoryOption) throw new Error(`Missing active factory option: ${factoryCode}`)
+  click(factoryOption)
+  await flushUi()
+}
+
+async function setGenerationRange(start: string, end: string): Promise<void> {
+  const startMonth = document.querySelector<HTMLInputElement>('.oc-generation__start input')
+  const endMonth = document.querySelector<HTMLInputElement>('.oc-generation__end input')
+  if (!startMonth || !endMonth) throw new Error('Missing generation month inputs')
+  setInput(startMonth, start)
+  setInput(endMonth, end)
+  await flushUi()
 }
 
 beforeEach(() => {
@@ -292,28 +340,139 @@ describe('DatabaseFactoryOcPage batch helpers', () => {
 })
 
 describe('DatabaseFactoryOcPage mounted behavior', () => {
+  it('uses business-data factories for filters and active master factories for generation', async () => {
+    apiMocks.getOcMasterFilterOptions.mockResolvedValueOnce({
+      factories: [factory], seasons: [], packs: [], months: ['2026-09'], merchs: [],
+    })
+    apiMocks.listOcFactories.mockResolvedValueOnce([
+      factory,
+      activeFactoryWithoutData,
+      inactiveFactory,
+    ])
+    await mountPage()
+
+    const factoryFilter = document.querySelector<HTMLElement>('.oc-filter--wide')
+    const filterTrigger = factoryFilter?.querySelector<HTMLElement>('.el-select__wrapper')
+    if (!factoryFilter || !filterTrigger) throw new Error('Missing Factory filter')
+    click(filterTrigger)
+    await flushUi()
+    const filterOptionText = selectOptions(factoryFilter)
+      .map((option) => option.textContent || '')
+    expect(filterOptionText).toContain('1L8006 - DDSLT')
+    expect(filterOptionText).not.toContain('1L8012 - VENT')
+    expect(filterOptionText).not.toContain('1L9999 - INACTIVE')
+
+    click(findButtonByText('批量生成月份'))
+    await flushUi()
+    const generationSelect = document.querySelector<HTMLElement>('.oc-generation__factories')
+    const generationTrigger = generationSelect?.querySelector<HTMLElement>('.el-select__wrapper')
+    if (!generationSelect || !generationTrigger) throw new Error('Missing generation Factory selector')
+    click(generationTrigger)
+    await flushUi()
+    const generationOptionText = selectOptions(generationSelect)
+      .map((option) => option.textContent || '')
+    expect(generationOptionText).toContain('1L8012 - VENT')
+    expect(generationOptionText).not.toContain('1L9999 - INACTIVE')
+  })
+
+  it('submits selected Factory and Month filters with case-insensitive partial option search', async () => {
+    apiMocks.getOcMasterFilterOptions.mockResolvedValueOnce({
+      factories: [factory, activeFactoryWithoutData],
+      seasons: [],
+      packs: [],
+      months: ['2026-09', '2026-10'],
+      merchs: [],
+    })
+    apiMocks.listOcFactories.mockResolvedValueOnce([factory, activeFactoryWithoutData])
+    await mountPage()
+
+    const searchInput = document.querySelector<HTMLInputElement>('.oc-filter--search input')
+    const factoryFilter = document.querySelector<HTMLElement>('.oc-filter--wide')
+    if (!searchInput || !factoryFilter) throw new Error('Missing Factory OC filter controls')
+    setInput(searchInput, 'dDs')
+    click(factoryFilter.querySelector<HTMLElement>('.el-select__wrapper')!)
+    await flushUi()
+    const factorySearchInput = factoryFilter.querySelector<HTMLInputElement>('input')
+    if (!factorySearchInput) throw new Error('Missing Factory option search input')
+    setInput(factorySearchInput, 'ds')
+    await flushUi()
+    const matchedFactory = selectOptions(factoryFilter)
+      .filter((option) => option.textContent?.includes('1L8006 - DDSLT'))
+      .at(-1)
+    if (!matchedFactory) throw new Error('Case-insensitive partial Factory match was not rendered')
+    click(matchedFactory)
+    await flushUi()
+
+    const filterSelects = Array.from(document.querySelectorAll<HTMLElement>('.oc-factory-oc-filters .el-select'))
+    const monthFilter = filterSelects[1]
+    if (!monthFilter) throw new Error('Missing Month filter')
+    click(monthFilter.querySelector<HTMLElement>('.el-select__wrapper')!)
+    await flushUi()
+    const monthOption = selectOptions(monthFilter)
+      .filter((option) => option.textContent?.trim() === '2026-09')
+      .at(-1)
+    if (!monthOption) throw new Error('Missing Month option')
+    click(monthOption)
+    await flushUi()
+    click(findButtonByText('查询'))
+    await waitUntil(() => apiMocks.listFactoryCapacities.mock.calls.length >= 2, 'filtered query did not run')
+
+    expect(apiMocks.listFactoryCapacities).toHaveBeenLastCalledWith({
+      page: 1,
+      pageSize: 50,
+      factoryCodes: ['1L8006'],
+      months: ['2026-09'],
+      factoryCode: '',
+      month: '',
+      search: 'dDs',
+    })
+  })
+
+  it('commits only the latest records request when responses finish out of order', async () => {
+    const firstRequest = deferred<PagedResponse<FactoryCapacityRecord>>()
+    const secondRequest = deferred<PagedResponse<FactoryCapacityRecord>>()
+    const latestRequest = deferred<PagedResponse<FactoryCapacityRecord>>()
+    const latestRecord = { ...record, id: 9, capacity_value: 2200 }
+    apiMocks.listFactoryCapacities
+      .mockReturnValueOnce(firstRequest.promise)
+      .mockReturnValueOnce(secondRequest.promise)
+      .mockReturnValueOnce(latestRequest.promise)
+
+    await mountPageWithoutWaiting()
+    await waitUntil(() => apiMocks.listFactoryCapacities.mock.calls.length === 1, 'initial request did not start')
+    click(findButtonByText('查询'))
+    await waitUntil(() => apiMocks.listFactoryCapacities.mock.calls.length === 2, 'second request did not start')
+
+    firstRequest.resolve(pageResponse([record], 99))
+    await flushUi()
+    expect(document.body.textContent).not.toContain('99 条记录')
+    const activeMaskAfterFirst = document.querySelector<HTMLElement>('.el-loading-mask')
+    expect(activeMaskAfterFirst).not.toBeNull()
+    expect(activeMaskAfterFirst?.classList.contains('el-loading-fade-leave-active')).toBe(false)
+
+    click(findButtonByText('查询'))
+    await waitUntil(() => apiMocks.listFactoryCapacities.mock.calls.length === 3, 'latest request did not start')
+    secondRequest.reject(new Error('stale request error'))
+    await flushUi()
+    expect(document.body.textContent).not.toContain('stale request error')
+    const activeMaskAfterError = document.querySelector<HTMLElement>('.el-loading-mask')
+    expect(activeMaskAfterError).not.toBeNull()
+    expect(activeMaskAfterError?.classList.contains('el-loading-fade-leave-active')).toBe(false)
+
+    latestRequest.resolve(pageResponse([latestRecord], 2))
+    await waitUntil(() => document.body.textContent?.includes('2,200') === true, 'latest response did not render')
+    expect(document.body.textContent).toContain('2 条记录')
+    expect(document.body.textContent).not.toContain('1,200')
+    const finalMask = document.querySelector<HTMLElement>('.el-loading-mask')
+    expect(finalMask === null || finalMask.classList.contains('el-loading-fade-leave-active')).toBe(true)
+  })
+
   it('generates only missing months and displays loaded month conflicts without overwriting OC', async () => {
     await mountPage()
     click(findButtonByText('批量生成月份'))
     await flushUi()
-
-    const factoryTrigger = document.querySelector<HTMLElement>('.oc-generation__factories .el-select__wrapper')
-    if (!factoryTrigger) throw new Error('Missing generation factory selector')
-    click(factoryTrigger)
-    await flushUi()
-    const factoryOption = Array.from(document.querySelectorAll<HTMLElement>('.el-select-dropdown__item'))
-      .filter((candidate) => candidate.textContent?.includes('1L8006 - DDSLT'))
-      .at(-1)
-    if (!factoryOption) throw new Error('Missing active factory option')
-    click(factoryOption)
-    await flushUi()
-
-    const startMonth = document.querySelector<HTMLInputElement>('.oc-generation__start input')
-    const endMonth = document.querySelector<HTMLInputElement>('.oc-generation__end input')
-    if (!startMonth || !endMonth) throw new Error('Missing generation month inputs')
-    setInput(startMonth, '2026-09')
-    setInput(endMonth, '2026-10')
-    await flushUi()
+    await selectGenerationFactory()
+    await setGenerationRange('2026-09', '2026-10')
     click(findButtonByText('生成草稿'))
     await flushUi()
 
@@ -322,14 +481,86 @@ describe('DatabaseFactoryOcPage mounted behavior', () => {
     expect(Number(capacityInput(0).value)).toBe(1200)
     expect(capacityInput(1).value).toBe('')
 
-    setInput(startMonth, '2026-12')
-    setInput(endMonth, '2026-09')
-    await flushUi()
+    await setGenerationRange('2026-12', '2026-09')
     click(findButtonByText('生成草稿'))
     await flushUi()
     expect(document.body.textContent).toContain('结束月份不能早于开始月份。')
     expect(editingRows()).toHaveLength(2)
     expect(Number(capacityInput(0).value)).toBe(1200)
+  })
+
+  it('checks every server page and reports a conflict found on the second page', async () => {
+    const remoteConflict = { ...record, id: 208, capacity_month: '2026-10' }
+    apiMocks.listFactoryCapacities.mockImplementation((query: { page: number; pageSize: number }) => {
+      if (query.pageSize !== 200) return Promise.resolve(pageResponse([record]))
+      if (query.page === 1) return Promise.resolve(pageResponse([], 201, 1, 200))
+      return Promise.resolve(pageResponse([remoteConflict], 201, 2, 200))
+    })
+    await mountPage()
+    click(findButtonByText('批量生成月份'))
+    await flushUi()
+    await selectGenerationFactory()
+    await setGenerationRange('2026-10', '2026-10')
+
+    click(findButtonByText('生成草稿'))
+    await waitUntil(() => document.body.textContent?.includes('1L8006/2026-10') === true, 'second-page conflict did not render')
+
+    expect(editingRows()).toHaveLength(1)
+    expect(Number(capacityInput().value)).toBe(1200)
+    expect(apiMocks.listFactoryCapacities).toHaveBeenCalledWith(expect.objectContaining({
+      page: 2,
+      pageSize: 200,
+      factoryCodes: ['1L8006'],
+      months: ['2026-10'],
+      search: '',
+    }))
+  })
+
+  it('keeps deleted loaded original keys reserved during month generation', async () => {
+    apiMocks.listFactoryCapacities
+      .mockResolvedValueOnce(pageResponse([record]))
+      .mockResolvedValue(pageResponse([], 0, 1, 200))
+    await mountPage()
+    click(findButton('开始批量编辑'))
+    await flushUi()
+    await selectDraftRow()
+    click(findButton('删除选中行'))
+    await flushUi()
+    expect(editingRows()).toHaveLength(0)
+
+    click(findButtonByText('批量生成月份'))
+    await flushUi()
+    await selectGenerationFactory()
+    await setGenerationRange('2026-09', '2026-09')
+    click(findButtonByText('生成草稿'))
+    await waitUntil(() => document.body.textContent?.includes('1L8006/2026-09') === true, 'original-key conflict did not render')
+
+    expect(editingRows()).toHaveLength(0)
+  })
+
+  it('locks generation while checking conflicts and preserves the draft on request failure', async () => {
+    const pendingConflictCheck = deferred<PagedResponse<FactoryCapacityRecord>>()
+    apiMocks.listFactoryCapacities
+      .mockResolvedValueOnce(pageResponse([record]))
+      .mockReturnValueOnce(pendingConflictCheck.promise)
+    await mountPage()
+    click(findButtonByText('批量生成月份'))
+    await flushUi()
+    await selectGenerationFactory()
+    await setGenerationRange('2026-10', '2026-10')
+
+    const generateButton = findButtonByText('生成草稿')
+    click(generateButton)
+    click(generateButton)
+    await waitUntil(() => apiMocks.listFactoryCapacities.mock.calls.length === 2, 'conflict check did not start')
+    expect(generateButton.disabled).toBe(true)
+    expect(editingRows()).toHaveLength(1)
+
+    pendingConflictCheck.reject(new Error('network unavailable'))
+    await waitUntil(() => document.body.textContent?.includes('network unavailable') === true, 'generation error did not render')
+    expect(apiMocks.listFactoryCapacities).toHaveBeenCalledTimes(2)
+    expect(editingRows()).toHaveLength(1)
+    expect(Number(capacityInput().value)).toBe(1200)
   })
 
   it('supports selection, duplicate, delete, paste, and OC adjustment through the rendered controls', async () => {
@@ -402,19 +633,34 @@ describe('DatabaseFactoryOcPage mounted behavior', () => {
     expect(capacityInput().disabled).toBe(false)
   })
 
-  it('clears selection, conflicts, revision banners, and batch mode after a successful save', async () => {
+  it('clears real generation conflicts, selection, and revision banners after a successful save', async () => {
+    apiMocks.getOcRevision
+      .mockResolvedValueOnce({ revision: 1, updated_at: '2026-08-10T10:00:00' })
+      .mockResolvedValueOnce({ revision: 2, updated_at: '2026-08-10T10:02:00' })
     await mountPage()
-    click(findButton('开始批量编辑'))
+    click(findButtonByText('批量生成月份'))
     await flushUi()
+    await selectGenerationFactory()
+    await setGenerationRange('2026-09', '2026-10')
+    click(findButtonByText('生成草稿'))
+    await waitUntil(() => document.body.textContent?.includes('1L8006/2026-09') === true, 'generation conflict did not render')
+    expect(editingRows()).toHaveLength(2)
+    click(findButtonByText('关闭'))
+    await flushUi()
+
     await selectDraftRow()
     setInput(capacityInput(), '2500')
+    setInput(capacityInput(1), '2600')
     await flushUi()
+    revisionTick?.()
+    await waitUntil(() => document.body.textContent?.includes('当前草稿未被覆盖') === true, 'revision banner did not render')
     click(findButton('保存全部修改'))
     await waitUntil(() => apiMocks.saveFactoryCapacitiesBatch.mock.calls.length === 1, 'batch save did not finish')
     await waitUntil(() => editingRows().length === 0, 'batch mode did not reset')
 
     expect(document.body.textContent).not.toContain('已选 1 行')
     expect(document.body.textContent).not.toContain('当前草稿未被覆盖')
+    expect(document.body.textContent).not.toContain('以下 Factory / Month 已存在，未覆盖')
     expect(findButton('开始批量编辑').disabled).toBe(false)
   })
 
@@ -474,5 +720,32 @@ describe('DatabaseFactoryOcPage mounted behavior', () => {
 
     expect(Number(capacityInput().value)).toBe(2600)
     expect(capacityInput().disabled).toBe(false)
+  })
+
+  it('does not advance revision when a reload response becomes stale', async () => {
+    const staleRevisionReload = deferred<PagedResponse<FactoryCapacityRecord>>()
+    const latestManualRecord = { ...record, capacity_value: 2800, updated_at: '2026-08-10T10:03:00' }
+    apiMocks.listFactoryCapacities
+      .mockResolvedValueOnce(pageResponse([record]))
+      .mockReturnValueOnce(staleRevisionReload.promise)
+      .mockResolvedValueOnce(pageResponse([latestManualRecord]))
+      .mockResolvedValueOnce(pageResponse([latestManualRecord]))
+    apiMocks.getOcRevision
+      .mockResolvedValueOnce({ revision: 1, updated_at: '2026-08-10T10:00:00' })
+      .mockResolvedValueOnce({ revision: 2, updated_at: '2026-08-10T10:02:00' })
+      .mockResolvedValueOnce({ revision: 2, updated_at: '2026-08-10T10:02:00' })
+    await mountPage()
+
+    revisionTick?.()
+    await waitUntil(() => apiMocks.listFactoryCapacities.mock.calls.length === 2, 'revision reload did not start')
+    click(findButtonByText('查询'))
+    await waitUntil(() => document.body.textContent?.includes('2,800') === true, 'manual latest response did not render')
+    staleRevisionReload.resolve(pageResponse([{ ...record, capacity_value: 3300 }]))
+    await flushUi()
+    expect(document.body.textContent).toContain('2,800')
+    expect(document.body.textContent).not.toContain('3,300')
+
+    revisionTick?.()
+    await waitUntil(() => apiMocks.listFactoryCapacities.mock.calls.length === 4, 'same revision was incorrectly treated as committed')
   })
 })

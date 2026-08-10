@@ -563,6 +563,32 @@ class OcStoreContractTests(unittest.TestCase):
         self.assertIn("a.factory_name AS factory_name_snapshot", list_sql)
         self.assertEqual(result["items"][0]["factory_name"], "DDSLT")
 
+    def test_factory_capacity_list_orders_by_factory_then_month_ascending(self) -> None:
+        from utils import oc_store
+
+        cursor = RecordingCursor(
+            fetchone_results=[{"total": 0}],
+            fetchall_results=[[]],
+        )
+        connection = RecordingConnection(cursor)
+
+        @contextmanager
+        def connection_context() -> Iterator[RecordingConnection]:
+            yield connection
+
+        with patch.object(oc_store, "ensure_schema"), patch.object(
+            oc_store,
+            "mysql_connection",
+            side_effect=connection_context,
+        ):
+            oc_store.list_factory_capacities(page=1, page_size=50)
+
+        list_sql = connection.cursor_instance.executions[1][0]
+        self.assertIn(
+            "ORDER BY c.factory_code ASC, c.capacity_month ASC",
+            list_sql,
+        )
+
     def test_create_factory_updates_audit_and_revision_in_one_commit(self) -> None:
         from utils import oc_store
 
@@ -682,6 +708,12 @@ class OcStoreContractTests(unittest.TestCase):
 
         combined_sql = "\n".join(sql for sql, _params in cursor.executions)
         self.assertGreaterEqual(combined_sql.count("is_active = 1"), 5)
+        factory_sql = cursor.executions[0][0]
+        self.assertIn("FROM tos_oc_all_styles", factory_sql)
+        self.assertIn("FROM tos_oc_factory_capacity", factory_sql)
+        self.assertIn("UNION", factory_sql)
+        self.assertIn("INNER JOIN tos_oc_factories", factory_sql)
+        self.assertIn("f.is_active = 1", factory_sql)
         self.assertEqual(
             result,
             {

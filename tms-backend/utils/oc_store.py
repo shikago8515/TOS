@@ -233,9 +233,18 @@ def get_oc_master_filter_options() -> dict[str, Any]:
         with connection.cursor() as cursor:
             cursor.execute(
                 """
-                SELECT f.factory_code, f.factory_name
-                FROM tos_oc_factories AS f
+                SELECT DISTINCT business_factories.factory_code, f.factory_name
+                FROM (
+                  SELECT a.factory_code
+                  FROM tos_oc_all_styles AS a
+                  UNION
+                  SELECT c.factory_code
+                  FROM tos_oc_factory_capacity AS c
+                ) AS business_factories
+                INNER JOIN tos_oc_factories AS f
+                  ON f.factory_code = business_factories.factory_code
                 WHERE f.is_active = 1
+                  AND TRIM(business_factories.factory_code) <> ''
                 ORDER BY f.factory_code
                 """
             )
@@ -634,7 +643,7 @@ def list_factory_capacities(
                 FROM tos_oc_factory_capacity AS c
                 LEFT JOIN tos_oc_factories AS f ON f.factory_code = c.factory_code
                 {where_sql}
-                ORDER BY c.capacity_month DESC, c.factory_code
+                ORDER BY c.factory_code ASC, c.capacity_month ASC
                 LIMIT %s OFFSET %s
                 """,
                 (*params, page_size, offset),
