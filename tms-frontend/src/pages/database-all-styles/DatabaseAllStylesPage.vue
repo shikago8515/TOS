@@ -6,10 +6,13 @@
         <p>{{ total.toLocaleString() }} 条记录</p>
       </div>
       <div class="oc-page__actions">
-        <ElButton :icon="Document" @click="downloadTemplate">模板</ElButton>
-        <ElButton :icon="Upload" :loading="importing" @click="selectImportFile">导入</ElButton>
-        <ElButton :icon="Download" :loading="exporting" @click="exportData">导出</ElButton>
-        <ElPopover placement="bottom-end" trigger="click" :width="190">
+        <RouterLink class="oc-page__factory-link" to="/database/factories">
+          <ElButton :icon="OfficeBuilding">工厂资料</ElButton>
+        </RouterLink>
+        <ElButton :icon="Document" :disabled="batchEditing" @click="downloadTemplate">模板</ElButton>
+        <ElButton :icon="Upload" :loading="importing" :disabled="batchEditing" @click="selectImportFile">导入</ElButton>
+        <ElButton :icon="Download" :loading="exporting" :disabled="batchEditing" @click="exportData">导出</ElButton>
+        <ElPopover placement="bottom-end" trigger="click" :width="210">
           <div class="oc-column-picker">
             <strong>显示列</strong>
             <ElCheckboxGroup v-model="visibleColumns">
@@ -23,10 +26,23 @@
             </ElCheckboxGroup>
           </div>
           <template #reference>
-            <ElButton :icon="Operation" title="列显示" />
+            <ElButton :icon="Operation" title="列显示" aria-label="列显示" />
           </template>
         </ElPopover>
-        <ElButton type="primary" :icon="Plus" @click="openCreateDialog">新增</ElButton>
+        <ElButton type="primary" :icon="Plus" :disabled="batchEditing" @click="openCreateDialog">单条新增</ElButton>
+        <OcBatchToolbar
+          :editing="batchEditing"
+          :selected-count="selectedDraftRows.length"
+          :has-changes="hasBatchChanges"
+          :saving="batchSaving"
+          :disabled="loading"
+          @begin="beginBatchEditing"
+          @add="addDraftRow"
+          @duplicate="duplicateSelectedRows"
+          @delete="deleteSelectedRows"
+          @save="confirmBatchSave"
+          @cancel="cancelBatchEditing"
+        />
         <input
           ref="importInput"
           class="oc-page__file-input"
@@ -37,32 +53,98 @@
       </div>
     </header>
 
-    <form class="oc-filters" @submit.prevent="applyFilters">
+    <form class="oc-filters oc-all-styles-filters" @submit.prevent="applyFilters">
       <ElInput
         v-model="filters.search"
         class="oc-filter--search"
         clearable
-        placeholder="Working Number / Factory"
+        :disabled="batchEditing"
+        placeholder="Working Number / Factory，支持部分匹配"
         :prefix-icon="Search"
       />
-      <ElInput v-model="filters.pack" class="oc-filter" clearable placeholder="Pack" />
-      <ElInput
-        v-model="filters.factoryCode"
+      <ElSelect
+        v-model="filters.seasons"
         class="oc-filter"
+        multiple
+        filterable
+        collapse-tags
+        collapse-tags-tooltip
         clearable
-        placeholder="Factory Code"
-      />
-      <ElDatePicker
-        v-model="filters.month"
+        :disabled="batchEditing"
+        placeholder="Season"
+        :filter-method="filterSeasonOptions"
+        @visible-change="resetSeasonSearch"
+      >
+        <ElOption v-for="option in filteredSeasons" :key="option" :label="option" :value="option" />
+      </ElSelect>
+      <ElSelect
+        v-model="filters.packs"
+        class="oc-filter oc-filter--wide"
+        multiple
+        filterable
+        collapse-tags
+        collapse-tags-tooltip
+        clearable
+        :disabled="batchEditing"
+        placeholder="Pack"
+        :filter-method="filterPackOptions"
+        @visible-change="resetPackSearch"
+      >
+        <ElOption v-for="option in filteredPacks" :key="option" :label="option" :value="option" />
+      </ElSelect>
+      <ElSelect
+        v-model="filters.factoryCodes"
+        class="oc-filter oc-filter--wide"
+        multiple
+        filterable
+        collapse-tags
+        collapse-tags-tooltip
+        clearable
+        :disabled="batchEditing"
+        placeholder="Factory"
+        :filter-method="filterFactoryOptions"
+        @visible-change="resetFactorySearch"
+      >
+        <ElOption
+          v-for="option in filteredFactories"
+          :key="option.factory_code"
+          :label="`${option.factory_code} - ${option.factory_name}`"
+          :value="option.factory_code"
+        />
+      </ElSelect>
+      <ElSelect
+        v-model="filters.months"
         class="oc-filter"
-        type="month"
-        value-format="YYYY-MM"
+        multiple
+        filterable
+        collapse-tags
+        collapse-tags-tooltip
+        clearable
+        :disabled="batchEditing"
         placeholder="FC Month"
+        :filter-method="filterMonthOptions"
+        @visible-change="resetMonthSearch"
+      >
+        <ElOption v-for="option in filteredMonths" :key="option" :label="option" :value="option" />
+      </ElSelect>
+      <ElSelect
+        v-model="filters.merchs"
+        class="oc-filter"
+        multiple
+        filterable
+        collapse-tags
+        collapse-tags-tooltip
         clearable
-      />
-      <ElButton type="primary" native-type="submit" :icon="Search">查询</ElButton>
-      <ElButton @click="resetFilters">重置</ElButton>
-      <ElButton circle :icon="Refresh" title="刷新" @click="loadRecords" />
+        :disabled="batchEditing"
+        placeholder="Merch"
+        :filter-method="filterMerchOptions"
+        @visible-change="resetMerchSearch"
+      >
+        <ElOption v-for="option in filteredMerchs" :key="option" :label="option" :value="option" />
+      </ElSelect>
+      <ElButton type="primary" native-type="submit" :icon="Search" :disabled="batchEditing">查询</ElButton>
+      <ElButton :disabled="batchEditing" @click="resetFilters">重置</ElButton>
+      <ElButton circle :icon="Refresh" title="刷新" aria-label="刷新" @click="requestReload" />
     </form>
 
     <ElAlert
@@ -73,60 +155,173 @@
       show-icon
       :closable="false"
     />
+    <ElAlert
+      v-if="batchErrorMessage"
+      class="oc-page__alert"
+      type="error"
+      title="批量保存未完成"
+      :description="batchErrorMessage"
+      show-icon
+      :closable="false"
+    />
+    <ElAlert
+      v-if="revisionReloadRequired"
+      class="oc-page__alert"
+      type="warning"
+      title="服务器数据已更新"
+      description="当前草稿未被覆盖。请保存或取消编辑，也可以放弃草稿后重新加载。"
+      show-icon
+      :closable="false"
+    >
+      <template #default>
+        <ElButton size="small" type="warning" plain @click="discardDraftAndReload">放弃草稿并重新加载</ElButton>
+      </template>
+    </ElAlert>
 
-    <div class="oc-table-frame">
+    <div v-if="batchEditing" class="oc-batch-controls">
+      <div class="oc-batch-fill">
+        <span>批量填充</span>
+        <ElSelect v-model="batchFillField" class="oc-batch-fill__field" placeholder="选择字段">
+          <ElOption v-for="option in batchFillFieldOptions" :key="option.key" :label="option.label" :value="option.key" />
+        </ElSelect>
+        <OcFactorySelect
+          v-if="batchFillField === 'factory_code'"
+          v-model="batchFillText"
+          class="oc-batch-fill__value"
+          :factories="factories"
+          :loading="filterLoading"
+          aria-label="批量填充 Factory"
+        />
+        <ElDatePicker
+          v-else-if="batchFillField === 'fc_month'"
+          v-model="batchFillMonth"
+          class="oc-batch-fill__value"
+          type="month"
+          value-format="YYYY-MM"
+          placeholder="FC Month"
+          clearable
+        />
+        <ElInputNumber
+          v-else-if="batchFillField === 'fc_quantity'"
+          v-model="batchFillQuantity"
+          class="oc-batch-fill__value"
+          :min="0"
+          :precision="2"
+          controls-position="right"
+        />
+        <ElInput v-else v-model="batchFillText" class="oc-batch-fill__value" clearable placeholder="填充值" />
+        <ElButton :disabled="selectedDraftRows.length === 0 || !batchFillField" @click="fillSelectedRows">应用</ElButton>
+      </div>
+      <div class="oc-batch-adjust">
+        <span>FC Quantity 调整</span>
+        <ElInputNumber v-model="quantityAdjustment" :min="0" :precision="2" :step="1000" controls-position="right" />
+        <ElButton :icon="Plus" title="增加 FC Quantity" aria-label="增加 FC Quantity" @click="adjustSelectedQuantity(1)" />
+        <ElButton :icon="Minus" title="减少 FC Quantity" aria-label="减少 FC Quantity" @click="adjustSelectedQuantity(-1)" />
+      </div>
+    </div>
+
+    <div class="oc-table-frame" :class="{ 'oc-table-frame--batch': batchEditing }">
       <ElTable
+        ref="tableRef"
         v-loading="loading"
-        :data="records"
-        row-key="id"
+        class="oc-all-styles-table"
+        :class="{ 'oc-all-styles-table--editing': batchEditing }"
+        :data="tableRows"
+        :row-key="batchEditing ? 'key' : 'id'"
+        :row-class-name="batchRowClassName"
         border
         stripe
-        height="calc(100vh - 300px)"
+        height="calc(100vh - 330px)"
         min-height="360"
         empty-text="暂无 All Styles 数据"
+        @selection-change="handleSelectionChange"
       >
-        <ElTableColumn v-if="isColumnVisible('pack')" prop="pack" label="Pack" width="100" fixed sortable />
-        <ElTableColumn v-if="isColumnVisible('season')" prop="season" label="Season" min-width="120" sortable />
-        <ElTableColumn
-          v-if="isColumnVisible('working_number')"
-          prop="working_number"
-          label="Working Number"
-          min-width="160"
-          sortable
-        />
-        <ElTableColumn
-          v-if="isColumnVisible('factory_code')"
-          prop="factory_code"
-          label="Factory Code"
-          min-width="130"
-          sortable
-        />
-        <ElTableColumn
-          v-if="isColumnVisible('factory_name')"
-          prop="factory_name"
-          label="Factory"
-          min-width="180"
-          show-overflow-tooltip
-          sortable
-        />
-        <ElTableColumn v-if="isColumnVisible('merch')" prop="merch" label="Merch" min-width="120" sortable />
-        <ElTableColumn v-if="isColumnVisible('fc_month')" prop="fc_month" label="FC Month" width="110" sortable />
-        <ElTableColumn
-          v-if="isColumnVisible('fc_quantity')"
-          prop="fc_quantity"
-          label="FC Qty (件)"
-          width="140"
-          align="right"
-          sortable
-        >
+        <ElTableColumn v-if="batchEditing" type="selection" width="48" fixed />
+        <ElTableColumn v-if="isColumnVisible('pack')" label="Pack" width="150" fixed sortable>
           <template #default="scope">
-            {{ formatRawQuantity(scope.row.fc_quantity) }}
+            <div v-if="batchEditing" class="oc-edit-cell" :class="cellErrorClass(scope.row, 'pack')" @paste="handleBatchPaste($event, scope.$index, 'pack')">
+              <ElInput v-model="scope.row.values.pack" maxlength="64" @focus="setFocusedCell(scope.$index, 'pack')" />
+              <small v-if="cellError(scope.row, 'pack')">{{ cellError(scope.row, 'pack') }}</small>
+            </div>
+            <span v-else>{{ scope.row.pack }}</span>
           </template>
         </ElTableColumn>
-        <ElTableColumn label="操作" width="112" fixed="right" align="center">
+        <ElTableColumn v-if="isColumnVisible('season')" label="Season" width="150" sortable>
           <template #default="scope">
-            <ElButton link type="primary" :icon="EditPen" title="编辑" @click="openEditDialog(scope.row)" />
-            <ElButton link type="danger" :icon="Delete" title="删除" @click="removeRecord(scope.row)" />
+            <div v-if="batchEditing" class="oc-edit-cell" :class="cellErrorClass(scope.row, 'season')" @paste="handleBatchPaste($event, scope.$index, 'season')">
+              <ElInput v-model="scope.row.values.season" maxlength="96" @focus="setFocusedCell(scope.$index, 'season')" />
+              <small v-if="cellError(scope.row, 'season')">{{ cellError(scope.row, 'season') }}</small>
+            </div>
+            <span v-else>{{ scope.row.season }}</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn v-if="isColumnVisible('working_number')" label="Working Number" width="190" sortable>
+          <template #default="scope">
+            <div v-if="batchEditing" class="oc-edit-cell" :class="cellErrorClass(scope.row, 'working_number')" @paste="handleBatchPaste($event, scope.$index, 'working_number')">
+              <ElInput v-model="scope.row.values.working_number" maxlength="128" @focus="setFocusedCell(scope.$index, 'working_number')" />
+              <small v-if="cellError(scope.row, 'working_number')">{{ cellError(scope.row, 'working_number') }}</small>
+            </div>
+            <span v-else>{{ scope.row.working_number }}</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn v-if="isColumnVisible('factory_code')" label="Factory Code" width="210" sortable>
+          <template #default="scope">
+            <div v-if="batchEditing" class="oc-edit-cell" :class="cellErrorClass(scope.row, 'factory_code')" @paste="handleBatchPaste($event, scope.$index, 'factory_code')" @focusin="setFocusedCell(scope.$index, 'factory_code')">
+              <OcFactorySelect
+                v-model="scope.row.values.factory_code"
+                :factories="factories"
+                :loading="filterLoading"
+                :aria-label="`第 ${scope.$index + 1} 行 Factory Code`"
+                @change="(_code, factory) => syncDraftFactory(scope.row, factory)"
+              />
+              <small v-if="cellError(scope.row, 'factory_code')">{{ cellError(scope.row, 'factory_code') }}</small>
+            </div>
+            <span v-else class="oc-code-cell">{{ scope.row.factory_code }}</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn v-if="isColumnVisible('factory_name')" label="Factory" width="190" sortable show-overflow-tooltip>
+          <template #default="scope">
+            <span>{{ batchEditing ? scope.row.values.factory_name : scope.row.factory_name }}</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn v-if="isColumnVisible('merch')" label="Merch" width="160" sortable>
+          <template #default="scope">
+            <div v-if="batchEditing" class="oc-edit-cell" :class="cellErrorClass(scope.row, 'merch')" @paste="handleBatchPaste($event, scope.$index, 'merch')">
+              <ElInput v-model="scope.row.values.merch" maxlength="128" @focus="setFocusedCell(scope.$index, 'merch')" />
+              <small v-if="cellError(scope.row, 'merch')">{{ cellError(scope.row, 'merch') }}</small>
+            </div>
+            <span v-else>{{ scope.row.merch }}</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn v-if="isColumnVisible('fc_month')" label="FC Month" width="170" sortable>
+          <template #default="scope">
+            <div v-if="batchEditing" class="oc-edit-cell" :class="cellErrorClass(scope.row, 'fc_month')" @paste="handleBatchPaste($event, scope.$index, 'fc_month')">
+              <ElDatePicker v-model="scope.row.values.fc_month" type="month" value-format="YYYY-MM" clearable @focus="setFocusedCell(scope.$index, 'fc_month')" />
+              <small v-if="cellError(scope.row, 'fc_month')">{{ cellError(scope.row, 'fc_month') }}</small>
+            </div>
+            <span v-else>{{ scope.row.fc_month || '资料待补充' }}</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn v-if="isColumnVisible('fc_quantity')" label="FC Quantity (pcs)" width="190" align="right" sortable>
+          <template #default="scope">
+            <div v-if="batchEditing" class="oc-edit-cell" :class="cellErrorClass(scope.row, 'fc_quantity')" @paste="handleBatchPaste($event, scope.$index, 'fc_quantity')">
+              <ElInputNumber
+                v-model="scope.row.values.fc_quantity"
+                :min="0"
+                :precision="2"
+                :step="1000"
+                controls-position="right"
+                @focus="setFocusedCell(scope.$index, 'fc_quantity')"
+              />
+              <small v-if="cellError(scope.row, 'fc_quantity')">{{ cellError(scope.row, 'fc_quantity') }}</small>
+            </div>
+            <span v-else>{{ formatRawQuantity(scope.row.fc_quantity) }}</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn v-if="!batchEditing" label="操作" width="112" fixed="right" align="center">
+          <template #default="scope">
+            <ElButton link type="primary" :icon="EditPen" title="编辑" aria-label="编辑" @click="openEditDialog(scope.row)" />
+            <ElButton link type="danger" :icon="Delete" title="删除" aria-label="删除" @click="removeRecord(scope.row)" />
           </template>
         </ElTableColumn>
       </ElTable>
@@ -134,6 +329,7 @@
         <ElPagination
           v-model:current-page="page"
           v-model:page-size="pageSize"
+          :disabled="batchEditing"
           :total="total"
           :page-sizes="[20, 50, 100, 200]"
           layout="total, sizes, prev, pager, next"
@@ -143,29 +339,19 @@
       </footer>
     </div>
 
-    <ElDialog
-      v-model="dialogVisible"
-      :title="editingId ? '编辑 All Styles' : '新增 All Styles'"
-      width="min(680px, calc(100vw - 32px))"
-    >
+    <ElDialog v-model="dialogVisible" :title="editingId ? '编辑 All Styles' : '新增 All Styles'" width="min(680px, calc(100vw - 32px))">
       <ElForm label-position="top">
         <div class="oc-dialog-grid">
           <ElFormItem label="Pack" required><ElInput v-model="form.pack" maxlength="64" /></ElFormItem>
           <ElFormItem label="Season" required><ElInput v-model="form.season" maxlength="96" /></ElFormItem>
-          <ElFormItem label="Working Number" required>
-            <ElInput v-model="form.workingNumber" maxlength="128" />
-          </ElFormItem>
+          <ElFormItem label="Working Number" required><ElInput v-model="form.workingNumber" maxlength="128" /></ElFormItem>
           <ElFormItem label="Factory Code" required>
-            <ElInput v-model="form.factoryCode" maxlength="64" />
+            <OcFactorySelect v-model="form.factoryCode" :factories="factories" :loading="filterLoading" @change="syncDialogFactory" />
           </ElFormItem>
-          <ElFormItem label="Factory" required>
-            <ElInput v-model="form.factoryName" maxlength="255" />
-          </ElFormItem>
+          <ElFormItem label="Factory" required><ElInput v-model="form.factoryName" readonly /></ElFormItem>
           <ElFormItem label="Merch" required><ElInput v-model="form.merch" maxlength="128" /></ElFormItem>
-          <ElFormItem label="FC Month" required>
-            <ElDatePicker v-model="form.fcMonth" type="month" value-format="YYYY-MM" />
-          </ElFormItem>
-          <ElFormItem label="FC Quantity (件)" required>
+          <ElFormItem label="FC Month"><ElDatePicker v-model="form.fcMonth" type="month" value-format="YYYY-MM" clearable /></ElFormItem>
+          <ElFormItem label="FC Quantity (pcs)">
             <ElInputNumber v-model="form.fcQuantity" :min="0" :precision="2" :step="1000" controls-position="right" />
           </ElFormItem>
         </div>
@@ -178,21 +364,242 @@
   </section>
 </template>
 
+<script lang="ts">
+import { applyClipboardMatrix, parseClipboardMatrix } from '../../features/oc/ocBatchEditor'
+import { parseQuantity as parseBatchQuantity } from '../../features/oc/ocFormatters'
+import type { AllStylePayload, AllStyleRecord, OcDraftRow, OcFactoryRecord } from '../../features/oc/ocTypes'
+
+export type AllStyleEditableKey = keyof AllStylePayload
+export type AllStyleDraftRow = OcDraftRow<AllStylePayload>
+export type AllStyleFieldErrors = Partial<Record<AllStyleEditableKey, string>>
+export type AllStyleBatchErrors = Record<string, AllStyleFieldErrors>
+export type AllStylesRevisionAction = 'none' | 'reload' | 'banner'
+
+interface ClipboardAllStyleRow extends Record<string, unknown> {
+  pack: string
+  season: string
+  working_number: string
+  factory_code: string
+  factory_name: string
+  merch: string
+  fc_month: string
+  fc_quantity: string
+}
+
+const editableColumns: readonly (keyof ClipboardAllStyleRow)[] = [
+  'pack',
+  'season',
+  'working_number',
+  'factory_code',
+  'factory_name',
+  'merch',
+  'fc_month',
+  'fc_quantity',
+]
+let draftSequence = 0
+
+function nextDraftKey(): string {
+  draftSequence += 1
+  return `new-${Date.now()}-${draftSequence}`
+}
+
+function recordPayload(record: AllStyleRecord): AllStylePayload {
+  return {
+    pack: record.pack,
+    season: record.season,
+    working_number: record.working_number,
+    factory_code: record.factory_code,
+    factory_name: record.factory_name,
+    merch: record.merch,
+    fc_month: record.fc_month || null,
+    fc_quantity: parseBatchQuantity(record.fc_quantity),
+  }
+}
+
+export function createEmptyAllStyleDraftRow(): AllStyleDraftRow {
+  return {
+    key: nextDraftKey(),
+    values: {
+      pack: '',
+      season: '',
+      working_number: '',
+      factory_code: '',
+      factory_name: '',
+      merch: '',
+      fc_month: null,
+      fc_quantity: null,
+    },
+    deleted: false,
+  }
+}
+
+export function createAllStyleDraftRows(records: readonly AllStyleRecord[]): AllStyleDraftRow[] {
+  return records.map((record) => {
+    const original = recordPayload(record)
+    return {
+      key: `record-${record.id}`,
+      id: record.id,
+      expectedUpdatedAt: record.updated_at || '',
+      values: { ...original },
+      original: { ...original },
+      deleted: false,
+    }
+  })
+}
+
+function clipboardRow(values: AllStylePayload): ClipboardAllStyleRow {
+  return {
+    pack: values.pack,
+    season: values.season,
+    working_number: values.working_number,
+    factory_code: values.factory_code,
+    factory_name: values.factory_name,
+    merch: values.merch,
+    fc_month: values.fc_month || '',
+    fc_quantity: values.fc_quantity === null || values.fc_quantity === undefined ? '' : String(values.fc_quantity),
+  }
+}
+
+function clipboardPayload(values: ClipboardAllStyleRow, factories: readonly OcFactoryRecord[]): AllStylePayload {
+  const requestedFactoryCode = values.factory_code.trim().toUpperCase()
+  const factory = factories.find((option) => option.factory_code.toUpperCase() === requestedFactoryCode)
+  const quantityText = values.fc_quantity.trim()
+  const parsedQuantity = quantityText === '' ? null : Number(quantityText)
+  return {
+    pack: values.pack,
+    season: values.season,
+    working_number: values.working_number,
+    factory_code: factory?.factory_code || requestedFactoryCode,
+    factory_name: factory?.factory_name || values.factory_name,
+    merch: values.merch,
+    fc_month: values.fc_month.trim() || null,
+    fc_quantity: quantityText === '' ? null : Number.isFinite(parsedQuantity) ? parsedQuantity : quantityText,
+  }
+}
+
+export function applyAllStylesPaste(
+  rows: readonly AllStyleDraftRow[],
+  text: string,
+  startRow: number,
+  startColumn: AllStyleEditableKey,
+  factories: readonly OcFactoryRecord[],
+): AllStyleDraftRow[] {
+  const columnIndex = editableColumns.indexOf(startColumn)
+  if (columnIndex < 0) return rows.map((row) => ({ ...row, values: { ...row.values } }))
+
+  const clipboardRows = rows.map((row) => clipboardRow(row.values))
+  const pastedRows = applyClipboardMatrix(
+    clipboardRows,
+    parseClipboardMatrix(text),
+    startRow,
+    columnIndex,
+    editableColumns,
+    () => clipboardRow(createEmptyAllStyleDraftRow().values),
+  )
+
+  return pastedRows.map((values, index) => {
+    const existing = rows[index]
+    return existing
+      ? { ...existing, values: clipboardPayload(values, factories) }
+      : { ...createEmptyAllStyleDraftRow(), values: clipboardPayload(values, factories) }
+  })
+}
+
+export function validateAllStyleDraftRows(rows: readonly AllStyleDraftRow[]): AllStyleBatchErrors {
+  const errors: AllStyleBatchErrors = {}
+  const requiredFields: readonly AllStyleEditableKey[] = [
+    'pack',
+    'season',
+    'working_number',
+    'factory_code',
+    'factory_name',
+    'merch',
+  ]
+
+  rows.forEach((row) => {
+    if (row.deleted) return
+    const rowErrors: AllStyleFieldErrors = {}
+    requiredFields.forEach((field) => {
+      if (!String(row.values[field] ?? '').trim()) rowErrors[field] = `${field} 不能为空。`
+    })
+
+    const hasMonth = Boolean(row.values.fc_month?.trim())
+    const quantity = parseBatchQuantity(row.values.fc_quantity)
+    const hasQuantity = row.values.fc_quantity !== null && row.values.fc_quantity !== undefined && row.values.fc_quantity !== ''
+    if (hasMonth && !hasQuantity) {
+      rowErrors.fc_quantity = 'FC Quantity 必须与 FC Month 同时填写或同时为空。'
+    } else if (!hasMonth && hasQuantity) {
+      rowErrors.fc_month = 'FC Month 必须与 FC Quantity 同时填写或同时为空。'
+    }
+    if (hasMonth && !/^\d{4}-(0[1-9]|1[0-2])$/.test(row.values.fc_month || '')) {
+      rowErrors.fc_month = 'FC Month 格式必须为 YYYY-MM。'
+    }
+    if (hasQuantity && (quantity === null || quantity < 0)) {
+      rowErrors.fc_quantity = 'FC Quantity 必须是大于或等于 0 的数字。'
+    }
+    if (row.id !== undefined && !row.expectedUpdatedAt) {
+      rowErrors.working_number = '缺少更新版本信息，请重新加载后再编辑。'
+    }
+    if (Object.keys(rowErrors).length > 0) errors[row.key] = rowErrors
+  })
+  return errors
+}
+
+function rowChanged(row: AllStyleDraftRow): boolean {
+  if (row.deleted || row.id === undefined || row.original === undefined) return true
+  return JSON.stringify(row.values) !== JSON.stringify(row.original)
+}
+
+export function markAllStyleConflicts(rows: readonly AllStyleDraftRow[]): {
+  rows: AllStyleDraftRow[]
+  conflictRowKeys: Set<string>
+} {
+  const clonedRows = rows.map((row) => ({
+    ...row,
+    values: { ...row.values },
+    original: row.original ? { ...row.original } : undefined,
+  }))
+  return {
+    rows: clonedRows,
+    conflictRowKeys: new Set(
+      clonedRows.filter((row) => row.id !== undefined && rowChanged(row)).map((row) => row.key),
+    ),
+  }
+}
+
+export function resolveAllStylesRevisionAction(
+  currentRevision: number | null,
+  serverRevision: number,
+  dirty: boolean,
+): AllStylesRevisionAction {
+  if (currentRevision === null || currentRevision === serverRevision) return 'none'
+  return dirty ? 'banner' : 'reload'
+}
+</script>
+
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
-import { Delete, Document, Download, EditPen, Operation, Plus, Refresh, Search, Upload } from '@element-plus/icons-vue'
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref } from 'vue'
+import { Delete, Document, Download, EditPen, Minus, OfficeBuilding, Operation, Plus, Refresh, Search, Upload } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import {
   createAllStyle,
   deleteAllStyle,
   downloadOcWorkbook,
+  getOcMasterFilterOptions,
+  getOcRevision,
   importOcWorkbook,
   listAllStyles,
+  listOcFactories,
+  saveAllStylesBatch,
   updateAllStyle,
 } from '../../features/oc/ocApi'
+import { buildBatchRequest } from '../../features/oc/ocBatchEditor'
 import { parseQuantity } from '../../features/oc/ocFormatters'
-import type { AllStylePayload, AllStyleRecord } from '../../features/oc/ocTypes'
+import { OC_REVISION_POLL_INTERVAL_MS } from '../../features/oc/ocRevision'
+import OcBatchToolbar from '../../features/oc/components/OcBatchToolbar.vue'
+import OcFactorySelect from '../../features/oc/components/OcFactorySelect.vue'
+import type { OcMasterFilterOptions } from '../../features/oc/ocTypes'
 import { readErrorMessage } from '../../shared/api/backendClient'
 import '../../features/oc/oc-page.scss'
 
@@ -204,7 +611,28 @@ interface AllStyleForm {
   factoryName: string
   merch: string
   fcMonth: string
-  fcQuantity: number
+  fcQuantity: number | null
+}
+
+interface AllStyleFilters {
+  search: string
+  seasons: string[]
+  packs: string[]
+  factoryCodes: string[]
+  months: string[]
+  merchs: string[]
+}
+
+interface FilterSearches {
+  seasons: string
+  packs: string
+  factories: string
+  months: string
+  merchs: string
+}
+
+interface AllStylesTableRef {
+  clearSelection: () => void
 }
 
 const allStyleColumnOptions = [
@@ -215,46 +643,118 @@ const allStyleColumnOptions = [
   { key: 'factory_name', label: 'Factory' },
   { key: 'merch', label: 'Merch' },
   { key: 'fc_month', label: 'FC Month' },
-  { key: 'fc_quantity', label: 'FC Quantity (件)' },
+  { key: 'fc_quantity', label: 'FC Quantity (pcs)' },
 ] as const
 type AllStyleColumnKey = (typeof allStyleColumnOptions)[number]['key']
+type BatchFillField = 'pack' | 'season' | 'factory_code' | 'merch' | 'fc_month' | 'fc_quantity'
+
+const batchFillFieldOptions: readonly { key: BatchFillField; label: string }[] = [
+  { key: 'season', label: 'Season' },
+  { key: 'pack', label: 'Pack' },
+  { key: 'factory_code', label: 'Factory' },
+  { key: 'merch', label: 'Merch' },
+  { key: 'fc_month', label: 'FC Month' },
+  { key: 'fc_quantity', label: 'FC Quantity' },
+]
 
 const records = ref<AllStyleRecord[]>([])
+const draftRows = ref<AllStyleDraftRow[]>([])
+const selectedDraftRows = ref<AllStyleDraftRow[]>([])
+const conflictRowKeys = ref<Set<string>>(new Set())
+const batchFieldErrors = ref<AllStyleBatchErrors>({})
 const loading = ref(false)
+const filterLoading = ref(false)
 const importing = ref(false)
 const exporting = ref(false)
 const saving = ref(false)
+const batchSaving = ref(false)
 const errorMessage = ref('')
+const batchErrorMessage = ref('')
 const page = ref(1)
 const pageSize = ref(50)
 const total = ref(0)
 const dialogVisible = ref(false)
 const editingId = ref<number | null>(null)
+const batchEditing = ref(false)
+const revisionReloadRequired = ref(false)
+const currentRevision = ref<number | null>(null)
+const pageActive = ref(true)
 const importInput = ref<HTMLInputElement | null>(null)
+const tableRef = ref<AllStylesTableRef | null>(null)
 const visibleColumns = ref<AllStyleColumnKey[]>(allStyleColumnOptions.map((column) => column.key))
-const filters = reactive({ search: '', pack: '', factoryCode: '', month: '' })
+const filters = reactive<AllStyleFilters>(emptyFilters())
+const filterSearches = reactive<FilterSearches>({ seasons: '', packs: '', factories: '', months: '', merchs: '' })
+const filterOptions = reactive<OcMasterFilterOptions>({ factories: [], seasons: [], packs: [], months: [], merchs: [] })
+const factories = ref<OcFactoryRecord[]>([])
 const form = reactive<AllStyleForm>(emptyForm())
+const batchFillField = ref<BatchFillField | ''>('')
+const batchFillText = ref('')
+const batchFillMonth = ref('')
+const batchFillQuantity = ref<number | null>(null)
+const quantityAdjustment = ref(1000)
+const focusedCell = ref<{ row: number; column: AllStyleEditableKey } | null>(null)
+let revisionPollTimer: number | undefined
+let revisionPollPending = false
+
+const activeDraftRows = computed(() => draftRows.value.filter((row) => !row.deleted))
+const tableRows = computed(() => batchEditing.value ? activeDraftRows.value : records.value)
+const hasBatchChanges = computed(() => draftRows.value.some((row) => {
+  if (row.deleted || row.id === undefined || row.original === undefined) return true
+  return JSON.stringify(row.values) !== JSON.stringify(row.original)
+}))
+const filteredSeasons = computed(() => filterByPartialSearch(filterOptions.seasons, filterSearches.seasons))
+const filteredPacks = computed(() => filterByPartialSearch(filterOptions.packs, filterSearches.packs))
+const filteredMonths = computed(() => filterByPartialSearch(filterOptions.months, filterSearches.months))
+const filteredMerchs = computed(() => filterByPartialSearch(filterOptions.merchs, filterSearches.merchs))
+const filteredFactories = computed(() => factories.value.filter((factory) => partialSearchMatcher(`${factory.factory_code} ${factory.factory_name}`, filterSearches.factories)))
+
+function emptyFilters(): AllStyleFilters {
+  return { search: '', seasons: [], packs: [], factoryCodes: [], months: [], merchs: [] }
+}
 
 function emptyForm(): AllStyleForm {
-  return {
-    pack: '',
-    season: '',
-    workingNumber: '',
-    factoryCode: '',
-    factoryName: '',
-    merch: '',
-    fcMonth: '',
-    fcQuantity: 0,
-  }
+  return { pack: '', season: '', workingNumber: '', factoryCode: '', factoryName: '', merch: '', fcMonth: '', fcQuantity: null }
 }
+
+function partialSearchMatcher(value: string, query: string): boolean {
+  return value.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
+}
+
+function filterByPartialSearch(values: readonly string[], query: string): string[] {
+  return values.filter((value) => partialSearchMatcher(value, query))
+}
+
+function filterSeasonOptions(query: string): void { filterSearches.seasons = query }
+function filterPackOptions(query: string): void { filterSearches.packs = query }
+function filterFactoryOptions(query: string): void { filterSearches.factories = query }
+function filterMonthOptions(query: string): void { filterSearches.months = query }
+function filterMerchOptions(query: string): void { filterSearches.merchs = query }
+function resetSeasonSearch(open: boolean): void { if (!open) filterSearches.seasons = '' }
+function resetPackSearch(open: boolean): void { if (!open) filterSearches.packs = '' }
+function resetFactorySearch(open: boolean): void { if (!open) filterSearches.factories = '' }
+function resetMonthSearch(open: boolean): void { if (!open) filterSearches.months = '' }
+function resetMerchSearch(open: boolean): void { if (!open) filterSearches.merchs = '' }
 
 function formatRawQuantity(value: AllStyleRecord['fc_quantity']): string {
   const parsed = parseQuantity(value)
-  return parsed === null ? '—' : parsed.toLocaleString('en-US', { maximumFractionDigits: 2 })
+  return parsed === null ? '资料待补充' : parsed.toLocaleString('en-US', { maximumFractionDigits: 2 })
 }
 
 function isColumnVisible(column: AllStyleColumnKey): boolean {
   return visibleColumns.value.includes(column)
+}
+
+async function loadFilterOptions(): Promise<void> {
+  filterLoading.value = true
+  try {
+    const [options, factoryRecords] = await Promise.all([getOcMasterFilterOptions(), listOcFactories('', false)])
+    Object.assign(filterOptions, options)
+    factories.value = factoryRecords
+  } catch (error) {
+    ElMessage.error(readErrorMessage(error, '筛选项和工厂资料加载失败。'))
+  } finally {
+    filterLoading.value = false
+  }
 }
 
 async function loadRecords(): Promise<void> {
@@ -264,10 +764,15 @@ async function loadRecords(): Promise<void> {
     const response = await listAllStyles({
       page: page.value,
       pageSize: pageSize.value,
-      pack: filters.pack,
-      factoryCode: filters.factoryCode,
-      month: filters.month,
-      search: filters.search,
+      seasons: filters.seasons,
+      packs: filters.packs,
+      factoryCodes: filters.factoryCodes,
+      months: filters.months,
+      merchs: filters.merchs,
+      pack: '',
+      factoryCode: '',
+      month: '',
+      search: filters.search.trim(),
     })
     records.value = response.items
     total.value = response.total
@@ -286,8 +791,16 @@ function applyFilters(): void {
 }
 
 function resetFilters(): void {
-  Object.assign(filters, { search: '', pack: '', factoryCode: '', month: '' })
+  Object.assign(filters, emptyFilters())
   applyFilters()
+}
+
+function requestReload(): void {
+  if (batchEditing.value && hasBatchChanges.value) {
+    revisionReloadRequired.value = true
+    return
+  }
+  void loadRecords()
 }
 
 function handlePageSizeChange(): void {
@@ -310,24 +823,26 @@ function openEditDialog(record: AllStyleRecord): void {
     factoryCode: record.factory_code,
     factoryName: record.factory_name,
     merch: record.merch,
-    fcMonth: record.fc_month,
-    fcQuantity: parseQuantity(record.fc_quantity) ?? 0,
+    fcMonth: record.fc_month || '',
+    fcQuantity: parseQuantity(record.fc_quantity),
   })
   dialogVisible.value = true
 }
 
+function syncDialogFactory(_factoryCode: string, factory: OcFactoryRecord | null): void {
+  form.factoryName = factory?.factory_name || ''
+}
+
 function formPayload(): AllStylePayload | null {
-  const requiredValues = [
-    form.pack,
-    form.season,
-    form.workingNumber,
-    form.factoryCode,
-    form.factoryName,
-    form.merch,
-    form.fcMonth,
-  ]
+  const requiredValues = [form.pack, form.season, form.workingNumber, form.factoryCode, form.factoryName, form.merch]
   if (requiredValues.some((value) => !value.trim())) {
     ElMessage.warning('请填写全部必填字段。')
+    return null
+  }
+  const hasMonth = Boolean(form.fcMonth)
+  const hasQuantity = form.fcQuantity !== null
+  if (hasMonth !== hasQuantity) {
+    ElMessage.warning('FC Month 与 FC Quantity 必须同时填写或同时为空。')
     return null
   }
   return {
@@ -337,7 +852,7 @@ function formPayload(): AllStylePayload | null {
     factory_code: form.factoryCode.trim().toUpperCase(),
     factory_name: form.factoryName.trim(),
     merch: form.merch.trim(),
-    fc_month: form.fcMonth,
+    fc_month: form.fcMonth || null,
     fc_quantity: form.fcQuantity,
   }
 }
@@ -347,14 +862,11 @@ async function saveRecord(): Promise<void> {
   if (!payload) return
   saving.value = true
   try {
-    if (editingId.value === null) {
-      await createAllStyle(payload)
-    } else {
-      await updateAllStyle(editingId.value, payload)
-    }
+    if (editingId.value === null) await createAllStyle(payload)
+    else await updateAllStyle(editingId.value, payload)
     dialogVisible.value = false
     ElMessage.success('All Styles 已保存。')
-    await loadRecords()
+    await Promise.all([loadRecords(), loadFilterOptions()])
   } catch (error) {
     ElMessage.error(readErrorMessage(error, '保存失败。'))
   } finally {
@@ -364,11 +876,7 @@ async function saveRecord(): Promise<void> {
 
 async function removeRecord(record: AllStyleRecord): Promise<void> {
   try {
-    await ElMessageBox.confirm(
-      `删除 ${record.working_number} / ${record.factory_code} / ${record.pack}？`,
-      '删除 All Styles',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
-    )
+    await ElMessageBox.confirm(`删除 ${record.working_number} / ${record.factory_code} / ${record.pack}？`, '删除 All Styles', { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' })
     await deleteAllStyle(record.id)
     ElMessage.success('记录已删除。')
     await loadRecords()
@@ -378,9 +886,231 @@ async function removeRecord(record: AllStyleRecord): Promise<void> {
   }
 }
 
-function selectImportFile(): void {
-  importInput.value?.click()
+function beginBatchEditing(): void {
+  draftRows.value = createAllStyleDraftRows(records.value)
+  selectedDraftRows.value = []
+  conflictRowKeys.value = new Set()
+  batchFieldErrors.value = {}
+  batchErrorMessage.value = ''
+  revisionReloadRequired.value = false
+  batchEditing.value = true
 }
+
+function addDraftRow(): void {
+  draftRows.value.push(createEmptyAllStyleDraftRow())
+}
+
+function duplicateSelectedRows(): void {
+  const duplicates = selectedDraftRows.value.map((row) => ({
+    ...createEmptyAllStyleDraftRow(),
+    values: { ...row.values },
+  }))
+  draftRows.value.push(...duplicates)
+  clearDraftSelection()
+}
+
+function deleteSelectedRows(): void {
+  const selectedKeys = new Set(selectedDraftRows.value.map((row) => row.key))
+  draftRows.value = draftRows.value
+    .map((row) => selectedKeys.has(row.key) ? { ...row, deleted: true } : row)
+    .filter((row) => !(row.deleted && row.id === undefined))
+  clearDraftSelection()
+}
+
+function handleSelectionChange(rows: AllStyleDraftRow[]): void {
+  selectedDraftRows.value = batchEditing.value ? rows : []
+}
+
+function clearDraftSelection(): void {
+  selectedDraftRows.value = []
+  tableRef.value?.clearSelection()
+}
+
+function syncDraftFactory(row: AllStyleDraftRow, factory: OcFactoryRecord | null): void {
+  row.values.factory_name = factory?.factory_name || ''
+  clearRowErrors(row.key, ['factory_code', 'factory_name'])
+}
+
+function fillSelectedRows(): void {
+  if (!batchFillField.value) return
+  const selectedKeys = new Set(selectedDraftRows.value.map((row) => row.key))
+  const selectedFactory = batchFillField.value === 'factory_code'
+    ? factories.value.find((factory) => factory.factory_code === batchFillText.value)
+    : undefined
+  draftRows.value = draftRows.value.map((row) => {
+    if (!selectedKeys.has(row.key)) return row
+    const values = { ...row.values }
+    if (batchFillField.value === 'factory_code') {
+      values.factory_code = selectedFactory?.factory_code || ''
+      values.factory_name = selectedFactory?.factory_name || ''
+    } else if (batchFillField.value === 'fc_month') {
+      values.fc_month = batchFillMonth.value || null
+    } else if (batchFillField.value === 'fc_quantity') {
+      values.fc_quantity = batchFillQuantity.value
+    } else {
+      Object.assign(values, { [batchFillField.value]: batchFillText.value })
+    }
+    return { ...row, values }
+  })
+  batchFieldErrors.value = validateAllStyleDraftRows(draftRows.value)
+}
+
+function adjustSelectedQuantity(direction: 1 | -1): void {
+  if (selectedDraftRows.value.length === 0) {
+    ElMessage.warning('请先选择需要调整的行。')
+    return
+  }
+  const selectedKeys = new Set(selectedDraftRows.value.map((row) => row.key))
+  draftRows.value = draftRows.value.map((row) => {
+    if (!selectedKeys.has(row.key)) return row
+    const current = parseQuantity(row.values.fc_quantity) ?? 0
+    return { ...row, values: { ...row.values, fc_quantity: Math.max(0, current + direction * quantityAdjustment.value) } }
+  })
+  batchFieldErrors.value = validateAllStyleDraftRows(draftRows.value)
+}
+
+function setFocusedCell(row: number, column: AllStyleEditableKey): void {
+  focusedCell.value = { row, column }
+}
+
+function handleBatchPaste(event: ClipboardEvent, row: number, column: AllStyleEditableKey): void {
+  const text = event.clipboardData?.getData('text/plain') || ''
+  if (!text) return
+  event.preventDefault()
+  setFocusedCell(row, column)
+  const deletedRows = draftRows.value.filter((draftRow) => draftRow.deleted)
+  const focus = focusedCell.value || { row, column }
+  draftRows.value = [
+    ...applyAllStylesPaste(activeDraftRows.value, text, focus.row, focus.column, factories.value),
+    ...deletedRows,
+  ]
+  batchFieldErrors.value = validateAllStyleDraftRows(draftRows.value)
+  clearDraftSelection()
+}
+
+function normalizeDraftPayload(values: AllStylePayload): AllStylePayload {
+  return {
+    pack: values.pack.trim().toUpperCase(),
+    season: values.season.trim(),
+    working_number: values.working_number.trim(),
+    factory_code: values.factory_code.trim().toUpperCase(),
+    factory_name: values.factory_name.trim(),
+    merch: values.merch.trim(),
+    fc_month: values.fc_month?.trim() || null,
+    fc_quantity: parseQuantity(values.fc_quantity),
+  }
+}
+
+async function confirmBatchSave(): Promise<void> {
+  batchFieldErrors.value = validateAllStyleDraftRows(draftRows.value)
+  if (Object.keys(batchFieldErrors.value).length > 0) {
+    batchErrorMessage.value = `发现 ${Object.keys(batchFieldErrors.value).length} 行错误，请修正标红单元格后再保存。`
+    return
+  }
+
+  const normalizedRows = draftRows.value.map((row) => ({ ...row, values: normalizeDraftPayload(row.values) }))
+  const request = buildBatchRequest(normalizedRows)
+  const createCount = request.creates.length
+  const updateCount = request.updates.length
+  const deleteCount = request.deletes.length
+  if (createCount + updateCount + deleteCount === 0) return
+
+  try {
+    await ElMessageBox.confirm(
+      `将创建 ${createCount} 条、更新 ${updateCount} 条、删除 ${deleteCount} 条。确认保存？`,
+      '保存 All Styles 批量修改',
+      { type: 'warning', confirmButtonText: '保存', cancelButtonText: '取消' },
+    )
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') return
+    throw error
+  }
+
+  batchSaving.value = true
+  batchErrorMessage.value = ''
+  conflictRowKeys.value = new Set()
+  try {
+    const result = await saveAllStylesBatch(request)
+    currentRevision.value = result.revision
+    batchEditing.value = false
+    draftRows.value = []
+    revisionReloadRequired.value = false
+    ElMessage.success(`批量保存完成：创建 ${result.created_count} 条，更新 ${result.updated_count} 条，删除 ${result.deleted_count} 条。`)
+    await Promise.all([loadRecords(), loadFilterOptions()])
+  } catch (error) {
+    const message = readErrorMessage(error, '批量保存失败。')
+    if (isBatchConflictMessage(message)) {
+      const conflict = markAllStyleConflicts(draftRows.value)
+      draftRows.value = conflict.rows
+      conflictRowKeys.value = conflict.conflictRowKeys
+      batchErrorMessage.value = `409 冲突：${message} 草稿已保留，请核对标记行后重新加载。`
+    } else {
+      batchErrorMessage.value = `${message} 草稿已保留。`
+    }
+  } finally {
+    batchSaving.value = false
+  }
+}
+
+function isBatchConflictMessage(message: string): boolean {
+  return /409|冲突|已被其他用户修改|相同业务键/i.test(message)
+}
+
+async function cancelBatchEditing(): Promise<void> {
+  if (hasBatchChanges.value) {
+    try {
+      await ElMessageBox.confirm('取消后将丢弃当前批量草稿，确认继续？', '取消批量编辑', { type: 'warning', confirmButtonText: '丢弃草稿', cancelButtonText: '继续编辑' })
+    } catch (error) {
+      if (error === 'cancel' || error === 'close') return
+      throw error
+    }
+  }
+  resetBatchState()
+}
+
+function resetBatchState(): void {
+  batchEditing.value = false
+  draftRows.value = []
+  selectedDraftRows.value = []
+  conflictRowKeys.value = new Set()
+  batchFieldErrors.value = {}
+  batchErrorMessage.value = ''
+  revisionReloadRequired.value = false
+}
+
+async function discardDraftAndReload(): Promise<void> {
+  try {
+    await ElMessageBox.confirm('当前批量草稿将被丢弃，确认重新加载服务器数据？', '重新加载 All Styles', { type: 'warning', confirmButtonText: '丢弃并重新加载', cancelButtonText: '保留草稿' })
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') return
+    throw error
+  }
+  resetBatchState()
+  await loadRecords()
+  await pollRevision()
+}
+
+function cellError(row: AllStyleDraftRow, field: AllStyleEditableKey): string {
+  return batchFieldErrors.value[row.key]?.[field] || ''
+}
+
+function cellErrorClass(row: AllStyleDraftRow, field: AllStyleEditableKey): Record<string, boolean> {
+  return { 'oc-edit-cell--error': Boolean(cellError(row, field)) }
+}
+
+function clearRowErrors(rowKey: string, fields: readonly AllStyleEditableKey[]): void {
+  const existing = batchFieldErrors.value[rowKey]
+  if (!existing) return
+  const next = { ...existing }
+  fields.forEach((field) => delete next[field])
+  batchFieldErrors.value = { ...batchFieldErrors.value, [rowKey]: next }
+}
+
+function batchRowClassName({ row }: { row: AllStyleDraftRow | AllStyleRecord }): string {
+  return batchEditing.value && 'key' in row && conflictRowKeys.value.has(row.key) ? 'oc-batch-row--conflict' : ''
+}
+
+function selectImportFile(): void { importInput.value?.click() }
 
 async function handleImportFile(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement
@@ -391,7 +1121,7 @@ async function handleImportFile(event: Event): Promise<void> {
   try {
     const result = await importOcWorkbook('/api/oc-master-data/all-styles/import', file)
     ElMessage.success(result.duplicate ? '该文件已导入，无需重复处理。' : `已导入 ${result.imported_count} 条记录。`)
-    await loadRecords()
+    await Promise.all([loadRecords(), loadFilterOptions()])
   } catch (error) {
     ElMessage.error(readErrorMessage(error, 'All Styles 导入失败。'))
   } finally {
@@ -404,19 +1134,22 @@ function downloadTemplate(): void {
     .catch((error) => ElMessage.error(readErrorMessage(error, '模板下载失败。')))
 }
 
+function appendQueryValues(params: URLSearchParams, key: string, values: readonly string[]): void {
+  values.forEach((value) => params.append(key, value))
+}
+
 async function exportData(): Promise<void> {
   exporting.value = true
   const params = new URLSearchParams()
-  if (filters.pack) params.set('pack', filters.pack)
-  if (filters.factoryCode) params.set('factory_code', filters.factoryCode)
-  if (filters.month) params.set('month', filters.month)
-  if (filters.search) params.set('search', filters.search)
+  appendQueryValues(params, 'seasons', filters.seasons)
+  appendQueryValues(params, 'packs', filters.packs)
+  appendQueryValues(params, 'factory_codes', filters.factoryCodes)
+  appendQueryValues(params, 'months', filters.months)
+  appendQueryValues(params, 'merchs', filters.merchs)
+  if (filters.search.trim()) params.set('search', filters.search.trim())
   try {
     const query = params.toString()
-    await downloadOcWorkbook(
-      `/api/oc-master-data/all-styles/export${query ? `?${query}` : ''}`,
-      'all-styles.xlsx',
-    )
+    await downloadOcWorkbook(`/api/oc-master-data/all-styles/export${query ? `?${query}` : ''}`, 'all-styles.xlsx')
   } catch (error) {
     ElMessage.error(readErrorMessage(error, 'All Styles 导出失败。'))
   } finally {
@@ -424,5 +1157,43 @@ async function exportData(): Promise<void> {
   }
 }
 
-onMounted(loadRecords)
+async function pollRevision(): Promise<void> {
+  if (revisionPollPending || !pageActive.value || document.visibilityState !== 'visible') return
+  revisionPollPending = true
+  try {
+    const serverRevision = await getOcRevision()
+    const action = resolveAllStylesRevisionAction(currentRevision.value, serverRevision.revision, hasBatchChanges.value)
+    if (currentRevision.value === null) currentRevision.value = serverRevision.revision
+    else if (action === 'banner') revisionReloadRequired.value = true
+    else if (action === 'reload') {
+      currentRevision.value = serverRevision.revision
+      await loadRecords()
+    }
+  } catch {
+    // 轮询失败不覆盖主流程错误，下一周期自动重试。
+  } finally {
+    revisionPollPending = false
+  }
+}
+
+function startRevisionPolling(): void {
+  if (revisionPollTimer !== undefined) return
+  revisionPollTimer = window.setInterval(() => void pollRevision(), OC_REVISION_POLL_INTERVAL_MS)
+}
+
+function stopRevisionPolling(): void {
+  if (revisionPollTimer === undefined) return
+  window.clearInterval(revisionPollTimer)
+  revisionPollTimer = undefined
+}
+
+onMounted(async () => {
+  pageActive.value = true
+  await Promise.all([loadRecords(), loadFilterOptions()])
+  await pollRevision()
+  startRevisionPolling()
+})
+onActivated(() => { pageActive.value = true; startRevisionPolling() })
+onDeactivated(() => { pageActive.value = false; stopRevisionPolling() })
+onBeforeUnmount(() => { pageActive.value = false; stopRevisionPolling() })
 </script>
