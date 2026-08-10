@@ -11,6 +11,7 @@
     "升级 TOS 品牌标识与左侧导航：采用 Flow Gate 原生 SVG Logo，并为 Jessica、Sophia、Jane、Eric、Jason、Lucia 增加双色字母头像，提升人员分组辨识度"
   ],
   "fixed": [
+    "修复 Ticket 归属定时任务辅助表补全结果被断点旧数据覆盖，并按 PO/Working Number 精确补齐 Factory、款号和 Merch",
     "让定时任务卡片铺满列表区域",
     "修复下载中心详情弹窗遮罩层级"
   ],

@@ -112,7 +112,6 @@ export function applyTicketOwnerExcelLookups({ task, fields, row, lookups }) {
 
   let changed = false;
   const taskType = normalizeText(nextFields.taskType || row?.["Task Type"] || task?.taskType);
-  const isReviewSubTicket = taskType.toLowerCase().includes("review sub-ticket resolution");
   const fieldPolicy = getTicketOwnerFieldPolicy(task || {}, {
     ...nextFields,
     taskType,
@@ -149,9 +148,7 @@ export function applyTicketOwnerExcelLookups({ task, fields, row, lookups }) {
   const canUseReleaseLookup = hasReleaseLookup && (
     fieldPolicy.supplemental.factory || fieldPolicy.supplemental.workingNumber
   );
-  const canUseFactoryPriceLookup = hasFactoryPriceLookup && (
-    fieldPolicy.supplemental.merch || fieldPolicy.supplemental.workingNumber
-  );
+  const canUseFactoryPriceLookup = hasFactoryPriceLookup && fieldPolicy.supplemental.merch;
 
   if (canUseReleaseLookup && poNumber && (!factory || !workingNumber)) {
     const releaseMatch = lookups.releaseLookup?.byPo?.get(normalizePoKey(poNumber));
@@ -160,12 +157,12 @@ export function applyTicketOwnerExcelLookups({ task, fields, row, lookups }) {
       key: poNumber,
       found: Boolean(releaseMatch),
     });
-    if (releaseMatch?.factory && !factory) {
+    if (fieldPolicy.supplemental.factory && releaseMatch?.factory && !factory) {
       nextFields.factory = releaseMatch.factory;
       nextFields.factoryCode = nextFields.factoryCode || releaseMatch.factory;
       changed = true;
     }
-    if (!isReviewSubTicket && releaseMatch?.workingNumber && !workingNumber) {
+    if (fieldPolicy.supplemental.workingNumber && releaseMatch?.workingNumber && !workingNumber) {
       nextFields.workingNumber = releaseMatch.workingNumber;
       changed = true;
     }
@@ -175,7 +172,10 @@ export function applyTicketOwnerExcelLookups({ task, fields, row, lookups }) {
   const currentFactory = normalizeText(nextFields.factory || nextFields.factoryCode || factory);
   const factoryPriceMatch = canUseFactoryPriceLookup
     ? findFactoryPriceMatch(lookups.factoryPriceLookup, {
-      factory: isReviewSubTicket ? currentFactory : "",
+      // Merch must be resolved from the exact Working Number. One Factory can
+      // legitimately contain multiple styles, so a Factory-only match can
+      // attach another PO's Working Number/Merch to this result row.
+      factory: "",
       workingNumber: currentWorkingNumber,
     })
     : null;
@@ -189,10 +189,6 @@ export function applyTicketOwnerExcelLookups({ task, fields, row, lookups }) {
     });
   }
 
-  if (isReviewSubTicket && factoryPriceMatch?.workingNumber && !normalizeWorkingNumber(nextFields.workingNumber)) {
-    nextFields.workingNumber = factoryPriceMatch.workingNumber;
-    changed = true;
-  }
   if (factoryPriceMatch?.merch && !normalizeText(nextFields.merch)) {
     nextFields.merch = factoryPriceMatch.merch;
     changed = true;
@@ -215,9 +211,6 @@ export function enrichTicketOwnerRowWithExcelLookups(row, lookups) {
   }
 
   const next = { ...row };
-  const isReviewSubTicket = normalizeText(next["Task Type"])
-    .toLowerCase()
-    .includes("review sub-ticket resolution");
   const fieldPolicy = getTicketOwnerFieldPolicy(row, row);
   if (!fieldPolicy.page.workingNumber) {
     next["Working Number"] = "";
@@ -237,9 +230,7 @@ export function enrichTicketOwnerRowWithExcelLookups(row, lookups) {
   const canUseReleaseLookup = hasReleaseLookup && (
     fieldPolicy.supplemental.factory || fieldPolicy.supplemental.workingNumber
   );
-  const canUseFactoryPriceLookup = hasFactoryPriceLookup && (
-    fieldPolicy.supplemental.merch || fieldPolicy.supplemental.workingNumber
-  );
+  const canUseFactoryPriceLookup = hasFactoryPriceLookup && fieldPolicy.supplemental.merch;
 
   if (canUseReleaseLookup && poNumber && (!factory || !workingNumber)) {
     const releaseMatch = lookups.releaseLookup?.byPo?.get(normalizePoKey(poNumber));
@@ -247,7 +238,7 @@ export function enrichTicketOwnerRowWithExcelLookups(row, lookups) {
       factory = releaseMatch.factory;
       next.Factory = factory;
     }
-    if (!isReviewSubTicket && fieldPolicy.supplemental.workingNumber && releaseMatch?.workingNumber && !workingNumber) {
+    if (fieldPolicy.supplemental.workingNumber && releaseMatch?.workingNumber && !workingNumber) {
       workingNumber = releaseMatch.workingNumber;
       next["Working Number"] = workingNumber;
     }
@@ -255,14 +246,10 @@ export function enrichTicketOwnerRowWithExcelLookups(row, lookups) {
 
   const factoryPriceMatch = canUseFactoryPriceLookup
     ? findFactoryPriceMatch(lookups.factoryPriceLookup, {
-      factory: isReviewSubTicket ? factory : "",
+      factory: "",
       workingNumber,
     })
     : null;
-  if (isReviewSubTicket && factoryPriceMatch?.workingNumber && !workingNumber) {
-    workingNumber = factoryPriceMatch.workingNumber;
-    next["Working Number"] = workingNumber;
-  }
   if (factoryPriceMatch?.merch && !normalizeText(next.Merch)) {
     next.Merch = factoryPriceMatch.merch;
   }
@@ -350,7 +337,7 @@ function addFactoryPriceRecord(lookup, record) {
       lookup.ambiguousFactories ??= new Set();
       lookup.ambiguousFactories.add(factoryKey);
       lookup.warnings.push(
-        `${record.fileName || "Factory Price"}: Factory ${record.factory} maps to multiple Working Number/Merch values; C-type Working Number and Merch were left blank`,
+        `${record.fileName || "Factory Price"}: Factory ${record.factory} maps to multiple Working Number/Merch values; exact Working Number matching is required`,
       );
     }
   }
