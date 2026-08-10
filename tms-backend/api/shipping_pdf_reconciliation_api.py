@@ -106,6 +106,7 @@ async def process_shipping_pdf_reconciliation(
             pdf_paths=pdf_paths,
             output_dir=UPLOAD_DIR,
             source_module_id=normalized_source_module_id,
+            merge_with_source=normalized_trigger_mode == "automatic",
         )
         archive_payload = archive_process_output_history(
             upload_dir=UPLOAD_DIR,
