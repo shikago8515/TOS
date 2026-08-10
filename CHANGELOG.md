@@ -1,3 +1,13 @@
+## [1.0.0-beta.3.129](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.128...v1.0.0-beta.3.129) (2026-08-10)
+
+### Features
+
+* **oc:** 完善产能工作簿与可用量核算 ([30f4e4d](http://172.16.48.208:3001/luenthai-ai/TOS/commit/30f4e4d66c66e625eaeda9a1df97c3b9e59facda))
+
+### Bug Fixes
+
+* **ticket-owner:** 修复定时辅助表补全 ([a6a07d0](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a6a07d02f3002eee82d22972bc36868cb3365e19))
+
 ## [1.0.0-beta.3.128](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.127...v1.0.0-beta.3.128) (2026-08-10)
 
 ## [1.0.0-beta.3.127](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.126...v1.0.0-beta.3.127) (2026-08-10)
