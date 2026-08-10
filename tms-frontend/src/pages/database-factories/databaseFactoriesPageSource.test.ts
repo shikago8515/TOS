@@ -22,7 +22,10 @@ describe('DatabaseFactoriesPage source', () => {
 
   it('supports create and rename while keeping an existing code read-only', () => {
     expect(pageSource).toContain('<ElDialog')
-    expect(pageSource).toContain('<ElForm\n        id="factory-form"')
+    expect(pageSource).toContain('id="factory-form"')
+    expect(pageSource).toContain(':rules="factoryFormRules"')
+    expect(pageSource).toContain('<ElFormItem label="Factory Code" prop="factoryCode">')
+    expect(pageSource).toContain('<ElFormItem label="Factory Name" prop="factoryName">')
     expect(pageSource).not.toContain('<form id="factory-form"')
     expect(pageSource).toContain('createOcFactory')
     expect(pageSource).toContain('updateOcFactory')

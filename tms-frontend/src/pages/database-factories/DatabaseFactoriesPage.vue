@@ -18,19 +18,18 @@
         v-model="search"
         class="oc-filter--search"
         clearable
-        maxlength="255"
+        maxlength="128"
         placeholder="搜索 Factory Code / Factory Name"
         aria-label="搜索工厂代码或名称"
         :prefix-icon="Search"
         @clear="applySearch"
       />
-      <ElButton type="primary" native-type="submit" :icon="Search" :disabled="loading">
+      <ElButton type="primary" native-type="submit" :icon="Search">
         查询
       </ElButton>
-      <ElButton :disabled="loading || !search" @click="resetSearch">重置</ElButton>
+      <ElButton :disabled="!search" @click="resetSearch">重置</ElButton>
       <ElButton
         circle
-        :disabled="loading"
         title="刷新"
         aria-label="刷新工厂列表"
         @click="loadFactories"
@@ -117,24 +116,26 @@
       :close-on-press-escape="!saving"
     >
       <ElForm
+        ref="formRef"
         id="factory-form"
         label-position="top"
         :model="form"
+        :rules="factoryFormRules"
         @submit.prevent="saveFactory"
       >
-        <ElFormItem label="Factory Code" required>
+        <ElFormItem label="Factory Code" prop="factoryCode">
           <ElInput
             v-model="form.factoryCode"
-            maxlength="64"
+            maxlength="32"
             autocomplete="off"
             aria-label="Factory Code"
             :disabled="editingFactory !== null"
           />
         </ElFormItem>
-        <ElFormItem label="Factory Name" required>
+        <ElFormItem label="Factory Name" prop="factoryName">
           <ElInput
             v-model="form.factoryName"
-            maxlength="255"
+            maxlength="128"
             autocomplete="off"
             aria-label="Factory Name"
           />
@@ -156,9 +157,10 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { nextTick, onMounted, reactive, ref } from 'vue'
 import { EditPen, Search } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import type { FormInstance, FormRules } from 'element-plus'
 
 import {
   createOcFactory,
@@ -185,18 +187,55 @@ const dialogVisible = ref(false)
 const editingFactory = ref<OcFactoryRecord | null>(null)
 const statusUpdatingCodes = ref(new Set<string>())
 const form = reactive<FactoryForm>({ factoryCode: '', factoryName: '' })
+const formRef = ref<FormInstance>()
+const factoryFormRules: FormRules<FactoryForm> = {
+  factoryCode: [
+    {
+      required: true,
+      whitespace: true,
+      message: '请输入 Factory Code',
+      trigger: ['blur', 'change'],
+      transform: (value: string) => value.trim(),
+    },
+    {
+      max: 32,
+      message: 'Factory Code 不能超过 32 个字符',
+      trigger: ['blur', 'change'],
+      transform: (value: string) => value.trim(),
+    },
+  ],
+  factoryName: [
+    {
+      required: true,
+      whitespace: true,
+      message: '请输入 Factory Name',
+      trigger: ['blur', 'change'],
+      transform: (value: string) => value.trim(),
+    },
+    {
+      max: 128,
+      message: 'Factory Name 不能超过 128 个字符',
+      trigger: ['blur', 'change'],
+      transform: (value: string) => value.trim(),
+    },
+  ],
+}
+let latestFactoryRequestId = 0
 
 async function loadFactories(): Promise<void> {
-  if (loading.value) return
+  const requestId = ++latestFactoryRequestId
   loading.value = true
   errorMessage.value = ''
   try {
-    factories.value = await listOcFactories(search.value, true)
+    const records = await listOcFactories(search.value, true)
+    if (requestId !== latestFactoryRequestId) return
+    factories.value = records
   } catch (error) {
+    if (requestId !== latestFactoryRequestId) return
     factories.value = []
     errorMessage.value = readErrorMessage(error, '工厂数据加载失败。')
   } finally {
-    loading.value = false
+    if (requestId === latestFactoryRequestId) loading.value = false
   }
 }
 
@@ -213,6 +252,7 @@ function openCreateDialog(): void {
   editingFactory.value = null
   Object.assign(form, { factoryCode: '', factoryName: '' })
   dialogVisible.value = true
+  void nextTick(() => formRef.value?.clearValidate())
 }
 
 function openEditDialog(factory: OcFactoryRecord): void {
@@ -222,17 +262,18 @@ function openEditDialog(factory: OcFactoryRecord): void {
     factoryName: factory.factory_name,
   })
   dialogVisible.value = true
+  void nextTick(() => formRef.value?.clearValidate())
 }
 
 async function saveFactory(): Promise<void> {
   if (saving.value) return
 
+  const isValid = await formRef.value?.validate().catch(() => false)
+  if (!isValid) return
+
   const factoryCode = form.factoryCode.trim().toUpperCase()
   const factoryName = form.factoryName.trim()
-  if (!factoryCode || !factoryName) {
-    ElMessage.warning('请填写 Factory Code 和 Factory Name。')
-    return
-  }
+  if (!factoryCode || factoryCode.length > 32 || !factoryName || factoryName.length > 128) return
 
   saving.value = true
   try {
