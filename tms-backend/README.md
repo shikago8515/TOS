@@ -83,16 +83,24 @@ npm run check:backend
 - `task_queue_api.py` 与 `ticket_owner_scheduler_api.py` 承接本地/服务器任务队列和 Ticket Owner 定时统计辅助能力；修改时必须同步核对对应前端调用、scheduler 配置和数据库写入边界。
 - `/api/release-updates` 提供版本更新记录读取和部署同步写入；响应顶层 `version` 始终是当前后端 `APP_VERSION`，不得由历史记录排序或最大版本推导。服务器 MySQL `tos_release_records` 是记录主源，本地默认 seed `data/release_updates_seed.json` 需要通过 `npm run release:updates:pull` 与 `tms-frontend/src/shared/version/releaseHistory.json` 保持一致。
 - 自动化凭据接口 `/api/automation/credentials/{automation_id}` 负责保存 Infor Nexus 等登录凭据；`po-auto-download/default` 使用同一张 `tos_login_accounts` 表，前端只回显账号，执行时通过 resolve 接口取加密密码。
-- OC 主数据 API prefix 是 `/api/oc-master-data/*`，覆盖 All Styles 和 Factory OC 的 CRUD、`.xlsx` 导入、模板及导出；OC 计算 API prefix 是 `/api/oc-available/*`，覆盖 Release 快照导入、筛选项、矩阵计算、Y/N 覆盖和明细/汇总导出。
+- OC 主数据 API prefix 是 `/api/oc-master-data/*`，覆盖工厂主数据、All Styles 和 Factory OC 的 CRUD、事务型批量保存、已有值筛选、`.xlsx` 导入、模板及导出；OC 计算 API prefix 是 `/api/oc-available/*`，覆盖 Release 快照导入、Season/Pack 筛选、矩阵计算、Y/N 覆盖、revision 和明细/汇总导出。
 
 ## OC Available
 
-- All Styles 新模板表头为：`Pack`、`Season`、`Working Number`、`Factory Code`、`Factory`、`Merch`、`FC Month`、`FC Quantity (Pieces)`；旧 `FC Quantity` 表头继续兼容。
-- Factory OC 新模板表头为：`Factory Code`、`Factory`、`Month`、`OC (Pieces)`；旧 `OC` / `Capacity` 表头继续兼容。
+- 工厂主数据接口为 `GET/POST /api/oc-master-data/factories`、`PUT /api/oc-master-data/factories/{factory_code}` 和 `PATCH /api/oc-master-data/factories/{factory_code}/status`。工厂代码创建后不可修改；停用只阻止新业务数据选择和写入，不删除历史记录。初始工厂为 `1L8006 - DDSLT`、`1L8012 - VENT`、`3LP001 - XO`。
+- `GET /api/oc-master-data/filter-options` 返回 All Styles 与 Factory OC 中实际存在、且工厂仍为 active 的 `factories`、`seasons`、`packs`、`months`、`merchs`。列表查询支持重复 query 参数传递多选值，同时保留旧单值参数；文本搜索为大小写不敏感的部分匹配。
+- `POST /api/oc-master-data/all-styles/batch` 和 `POST /api/oc-master-data/factory-capacities/batch` 接收 `creates`、`updates`、`deletes`，单次合计最多 1000 条。更新和删除必须携带 `expected_updated_at`；任一记录冲突时返回 409，整批事务回滚。成功响应包含 `created`、`updated`、`deleted` 和最新 `revision`。
+- `PUT /api/oc-available/status-overrides/batch` 接收 1 到 1000 个唯一的 `Factory Code + Month + Pack` 单元格；`status` 为 `Y`/`N` 时 upsert，为 `null` 时删除人工覆盖并恢复计算值。整批只提交一次事务并递增一次 revision。旧单格接口 `PUT /api/oc-available/status-overrides` 继续兼容。
+- `GET /api/oc-master-data/revision` 返回存储层的 `revision`、`updated_at`；`GET /api/oc-available/revision` 对页面返回 `revision`、`timestamp`。Factories、All Styles、Factory OC、有效 Release 快照导入和 Y/N 覆盖成功写入时，都在同一事务内递增 revision；重复 Release 文件的 no-op 不递增。
+- All Styles 新模板表头为：`Pack`、`Season`、`Working Number`、`Factory Code`、`Factory`、`Merch`、`FC Month`、`FC Quantity (pcs)`；导入继续兼容 `FC Quantity (Pieces)` 和 `FC Quantity`。
+- Factory OC 新模板表头为：`Factory Code`、`Factory`、`Month`、`OC (pcs)`；导入继续兼容 `OC (Pieces)`、`OC` 和 `Capacity`。Factory OC 的 Month 与 OC 必填，OC 必须为非负数。
+- All Styles 的 `FC Month` 与 `FC Quantity` 必须同时填写或同时为空；同空记录可以保存，不贡献 Forecast 或 Planned 数量，但仍提供 Season、实际 Pack 和 Working Number 归属以映射 Release Existing，半空请求会被拒绝。
 - Release 必需表头为 `Working Number`、`Order Quantity (Pieces)`、`PODD`，旧 `Order Quantity` 表头继续兼容；每次成功导入作为当前完整快照，旧批次保留但不参与计算。
-- Factory OC、All Styles FC Quantity 和 Release Order Quantity 的输入、数据库值及计算 API 均以件为单位并使用 `Decimal` 精确值；OC Available 明细/汇总 Excel 导出转换为千件（`K pcs`），保留三位小数。
+- `Season` 与实际 `Pack` 是不同维度：一个 Season 可包含多个 Pack，`SS26`、`FW26`、`SS27` 等值只作为 Season；`/api/oc-available/filters` 的 Pack 项携带所属 Season，矩阵动态列只使用数据库中所选 Season 下的实际 Pack。
+- Factory OC、All Styles FC Quantity 和 Release Order Quantity 的输入、数据库值及计算 API 均以件（pcs）为单位并使用 `Decimal` 精确值；OC Available 页面和明细/汇总 Excel 导出转换为千件，标识为 `Unit: K`，最多保留三位小数。
 - `OC Available = OC - Existing Order Quantity - Planned Total Order`；部分下单的 Planned Quantity 为 `max(FC Quantity - Existing Order Quantity, 0)`，人工 `Y/N` 覆盖优先。
-- 专项验证命令：`python -m unittest tests.test_oc_master_data_module tests.test_oc_available_module tests.test_oc_store_contract tests.test_oc_master_data_api tests.test_oc_available_api -v`。
+- OC Available 默认按 Factory Code ASC、Month ASC 排序；自定义排序与导出使用同一查询。明细表头使用 `OC`、`Existing Order Qtty`、`Planned Total Order`、`OC available`，汇总 Factories 返回实际 `code - name` 列表。
+- 专项验证命令：`python -m unittest tests.test_oc_schema tests.test_oc_schemas tests.test_oc_master_data_module tests.test_oc_available_module tests.test_oc_store_contract tests.test_oc_master_data_api tests.test_oc_available_api -v`。
 
 ## 通用 Excel 智能归档
 
