@@ -224,7 +224,9 @@ export function useSophiaOcAvailable(
   let filterRequestEpoch = 0
   let matrixRequestEpoch = 0
   let revisionRequestEpoch = 0
-  const lastRevision = ref<number | null>(null)
+  // observed 记录权威响应高水位；synced 只记录当前 matrix 已完成的刷新目标。
+  const observedRevision = ref<number | null>(null)
+  const syncedRevision = ref<number | null>(null)
   let revisionRequest: Promise<void> | null = null
   let pollTimer: number | null = null
   let pageActive = false
@@ -252,9 +254,15 @@ export function useSophiaOcAvailable(
     return [...values].sort((left, right) => left - right)
   })
 
+  function revisionsAreSynchronized(): boolean {
+    const observed = observedRevision.value
+    const synced = syncedRevision.value
+    return observed !== null && synced !== null && synced >= observed
+  }
+
   const canMutateStatus = computed(
     () => matrixReadyForCurrentQuery.value
-      && lastRevision.value !== null
+      && revisionsAreSynchronized()
       && revisionHealthy.value
       && !loading.value
       && !filtersLoading.value
@@ -301,11 +309,21 @@ export function useSophiaOcAvailable(
     return !disposed && token === queryRefreshToken
   }
 
-  function advanceRevision(value: number): boolean {
-    const previous = lastRevision.value
-    if (previous !== null && value < previous) return false
-    lastRevision.value = previous === null ? value : Math.max(previous, value)
-    return true
+  function observeRevision(value: number): number | null {
+    const previous = observedRevision.value
+    observedRevision.value = previous === null ? value : Math.max(previous, value)
+    return previous
+  }
+
+  function advanceSyncedRevision(value: number): void {
+    const previous = syncedRevision.value
+    syncedRevision.value = previous === null ? value : Math.max(previous, value)
+  }
+
+  function preserveStaleRevisionDiagnostic(): void {
+    if (!revisionHealthy.value && !revisionErrorMessage.value) {
+      revisionErrorMessage.value = 'OC 数据版本响应早于已知版本，正在重试。'
+    }
   }
 
   async function loadFiltersForToken(token: number): Promise<boolean> {
@@ -371,6 +389,15 @@ export function useSophiaOcAvailable(
       success: matrixSucceeded && isCurrentQuery(token),
       token,
     }
+  }
+
+  async function refreshToRevision(targetRevision: number): Promise<QueryRefreshResult> {
+    const capturedTargetRevision = targetRevision
+    const reload = await runAtomicRefresh()
+    if (reload.success && isCurrentQuery(reload.token)) {
+      advanceSyncedRevision(capturedTargetRevision)
+    }
+    return reload
   }
 
   async function refreshFiltersAndMatrix(): Promise<boolean> {
@@ -454,9 +481,11 @@ export function useSophiaOcAvailable(
       if (!confirmed || disposed) return
       const response = await api.saveStatusOverridesBatch({ cells })
       if (disposed) return
-      const reload = await runAtomicRefresh()
-      if (reload.success && isCurrentQuery(reload.token)) {
-        advanceRevision(response.revision)
+      const previousObservedRevision = observeRevision(response.revision)
+      if (previousObservedRevision !== null && response.revision < previousObservedRevision) {
+        preserveStaleRevisionDiagnostic()
+      } else {
+        await refreshToRevision(response.revision)
       }
       notifySuccess(`已更新 ${cells.length} 个状态单元格为 ${statusLabel(confirmation.status)}。`)
     } catch (error) {
@@ -525,23 +554,32 @@ export function useSophiaOcAvailable(
     try {
       const response = await api.getRevision()
       if (disposed || epoch !== revisionRequestEpoch) return
-      revisionErrorMessage.value = ''
-      const baselineRevision = lastRevision.value
-      if (baselineRevision !== null && response.revision < baselineRevision) {
+      const previousObservedRevision = observeRevision(response.revision)
+      if (previousObservedRevision !== null && response.revision < previousObservedRevision) {
+        preserveStaleRevisionDiagnostic()
         return
       }
-      if (baselineRevision !== null && response.revision === baselineRevision) {
+      revisionErrorMessage.value = ''
+      if (
+        revisionsAreSynchronized()
+        && matrixReadyForCurrentQuery.value
+      ) {
         revisionHealthy.value = true
         return
       }
       revisionHealthy.value = false
-      const reload = await runAtomicRefresh()
+      const targetRevision = response.revision
+      const reload = await refreshToRevision(targetRevision)
       if (
         reload.success
         && isCurrentQuery(reload.token)
         && epoch === revisionRequestEpoch
+        && observedRevision.value === targetRevision
+        && revisionsAreSynchronized()
+        && matrixReadyForCurrentQuery.value
       ) {
-        if (advanceRevision(response.revision)) revisionHealthy.value = true
+        revisionErrorMessage.value = ''
+        revisionHealthy.value = true
       }
     } catch (error) {
       if (!disposed && epoch === revisionRequestEpoch) {
