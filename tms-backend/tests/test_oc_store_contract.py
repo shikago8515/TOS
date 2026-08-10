@@ -49,13 +49,16 @@ class OcStoreContractTests(unittest.TestCase):
         ddl = "\n".join(mysql_store.SCHEMA_DDL)
 
         self.assertIn("CREATE TABLE IF NOT EXISTS tos_oc_all_styles", ddl)
-        self.assertIn("uq_tos_oc_all_styles_business", ddl)
+        self.assertIn("uq_tos_oc_all_styles_business_v2", ddl)
+        self.assertIn("fc_month_key", ddl)
         self.assertIn("CREATE TABLE IF NOT EXISTS tos_oc_factory_capacity", ddl)
         self.assertIn("uq_tos_oc_factory_capacity_business", ddl)
         self.assertIn("CREATE TABLE IF NOT EXISTS tos_oc_import_batches", ddl)
         self.assertIn("CREATE TABLE IF NOT EXISTS tos_oc_release_orders", ddl)
         self.assertIn("CREATE TABLE IF NOT EXISTS tos_oc_order_status_overrides", ddl)
         self.assertIn("uq_tos_oc_status_override_business", ddl)
+        self.assertIn("CREATE TABLE IF NOT EXISTS tos_oc_factories", ddl)
+        self.assertIn("CREATE TABLE IF NOT EXISTS tos_oc_data_revision", ddl)
 
     def test_all_styles_filters_use_parameters_for_user_values(self) -> None:
         from utils.oc_store import _build_all_styles_filters

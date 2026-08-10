@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from typing import Any, Callable, Iterator, TypeVar
 
+from utils.oc_schema import ensure_oc_schema
 from utils.settings import get_settings
 
 
@@ -31,6 +32,7 @@ def ensure_schema() -> None:
             with connection.cursor() as cursor:
                 for ddl in SCHEMA_DDL:
                     cursor.execute(ddl)
+                ensure_oc_schema(cursor)
                 _seed_default_tos_modules(cursor)
             connection.commit()
         _schema_ready = True
@@ -2124,14 +2126,15 @@ SCHEMA_DDL = [
       factory_code VARCHAR(64) NOT NULL,
       factory_name VARCHAR(255) NOT NULL DEFAULT '',
       merch VARCHAR(128) NOT NULL DEFAULT '',
-      fc_month CHAR(7) NOT NULL,
-      fc_quantity DECIMAL(18, 2) NOT NULL DEFAULT 0,
+      fc_month CHAR(7) NULL,
+      fc_quantity DECIMAL(18, 2) NULL,
+      fc_month_key CHAR(7) GENERATED ALWAYS AS (COALESCE(fc_month, '')) STORED,
       source_system VARCHAR(32) NOT NULL DEFAULT 'manual',
       created_by VARCHAR(96) NOT NULL DEFAULT 'tos-user',
       updated_by VARCHAR(96) NOT NULL DEFAULT 'tos-user',
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-      UNIQUE KEY uq_tos_oc_all_styles_business (working_number, factory_code, pack, fc_month),
+      UNIQUE KEY uq_tos_oc_all_styles_business_v2 (working_number, factory_code, pack, fc_month_key),
       KEY idx_tos_oc_all_styles_factory_month (factory_code, fc_month),
       KEY idx_tos_oc_all_styles_pack_month (pack, fc_month),
       KEY idx_tos_oc_all_styles_working (working_number)
@@ -2196,6 +2199,21 @@ SCHEMA_DDL = [
       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       UNIQUE KEY uq_tos_oc_status_override_business (factory_code, order_month, pack),
       KEY idx_tos_oc_status_override_month (order_month, factory_code)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS tos_oc_factories (
+      factory_code VARCHAR(64) NOT NULL PRIMARY KEY,
+      factory_name VARCHAR(255) NOT NULL DEFAULT '',
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS tos_oc_data_revision (
+      id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+      revision BIGINT UNSIGNED NOT NULL DEFAULT 0,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     """,
 ]
