@@ -379,8 +379,11 @@ export function useSophiaOcAvailable(
   }
 
   async function initialize(): Promise<void> {
+    const tokenBeforeRevisionCheck = queryRefreshToken
     await checkRevision()
-    if (!disposed) await refreshFiltersAndMatrix()
+    if (!disposed && queryRefreshToken === tokenBeforeRevisionCheck) {
+      await refreshFiltersAndMatrix()
+    }
   }
 
   async function handleYearChange(): Promise<void> {
@@ -453,7 +456,7 @@ export function useSophiaOcAvailable(
       if (disposed) return
       const reload = await runAtomicRefresh()
       if (reload.success && isCurrentQuery(reload.token)) {
-        if (advanceRevision(response.revision)) revisionHealthy.value = true
+        advanceRevision(response.revision)
       }
       notifySuccess(`已更新 ${cells.length} 个状态单元格为 ${statusLabel(confirmation.status)}。`)
     } catch (error) {
@@ -523,12 +526,11 @@ export function useSophiaOcAvailable(
       const response = await api.getRevision()
       if (disposed || epoch !== revisionRequestEpoch) return
       revisionErrorMessage.value = ''
-      if (lastRevision.value === null) {
-        advanceRevision(response.revision)
-        revisionHealthy.value = true
+      const baselineRevision = lastRevision.value
+      if (baselineRevision !== null && response.revision < baselineRevision) {
         return
       }
-      if (response.revision <= lastRevision.value) {
+      if (baselineRevision !== null && response.revision === baselineRevision) {
         revisionHealthy.value = true
         return
       }
@@ -539,8 +541,7 @@ export function useSophiaOcAvailable(
         && isCurrentQuery(reload.token)
         && epoch === revisionRequestEpoch
       ) {
-        advanceRevision(response.revision)
-        revisionHealthy.value = true
+        if (advanceRevision(response.revision)) revisionHealthy.value = true
       }
     } catch (error) {
       if (!disposed && epoch === revisionRequestEpoch) {

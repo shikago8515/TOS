@@ -480,25 +480,147 @@ describe('useSophiaOcAvailable', () => {
     expect(calls.matrix).toHaveBeenCalledTimes(3)
   })
 
-  it('ignores a lower revision response without reloading or moving the baseline backwards', async () => {
-    const revisions = [
-      { revision: 2, updated_at: '' },
-      { revision: 1, updated_at: '' },
-      { revision: 2, updated_at: '' },
-    ]
+  it('does not let a lower revision response restore authorization after an endpoint failure', async () => {
+    const getRevision = vi.fn()
+      .mockResolvedValueOnce({ revision: 2, updated_at: '' })
+      .mockRejectedValueOnce(new Error('revision unavailable'))
+      .mockResolvedValueOnce({ revision: 1, updated_at: '' })
+      .mockResolvedValueOnce({ revision: 2, updated_at: '' })
     const { model, calls } = createHarness({
-      getRevision: async () => revisions.shift() ?? { revision: 2, updated_at: '' },
+      getRevision,
     })
     await model.initialize()
+
+    await model.checkRevision()
+    expect(model.revisionHealthy.value).toBe(false)
+    expect(model.canMutateStatus.value).toBe(false)
+
+    await model.checkRevision()
+    expect(model.revisionHealthy.value).toBe(false)
+    expect(model.canMutateStatus.value).toBe(false)
+    expect(calls.matrix).toHaveBeenCalledTimes(1)
 
     await model.checkRevision()
     expect(model.revisionHealthy.value).toBe(true)
     expect(model.canMutateStatus.value).toBe(true)
     expect(calls.matrix).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps revision authorization blocked when a pending save refresh finishes after an endpoint failure', async () => {
+    const pendingSave = deferred<BatchSaveResponse>()
+    const pendingRevision = deferred<OcRevisionResponse>()
+    const getRevision = vi.fn()
+      .mockResolvedValueOnce({ revision: 1, updated_at: '' })
+      .mockImplementationOnce(() => pendingRevision.promise)
+      .mockResolvedValueOnce({ revision: 2, updated_at: '' })
+    const { model, calls } = createHarness({
+      getRevision,
+      saveBatch: () => pendingSave.promise,
+    })
+    await model.initialize()
+
+    const saveRequest = model.applyCellStatus(firstRow, 'SS26 CORE PACK', 'Y')
+    for (let attempt = 0; attempt < 10 && calls.saveBatch.mock.calls.length === 0; attempt += 1) {
+      await Promise.resolve()
+    }
+    expect(calls.saveBatch).toHaveBeenCalledTimes(1)
+
+    const revisionRequest = model.checkRevision()
+    pendingRevision.reject(new Error('revision unavailable'))
+    await revisionRequest
+    expect(model.revisionHealthy.value).toBe(false)
+
+    pendingSave.resolve({
+      created_count: 0,
+      updated_count: 1,
+      deleted_count: 0,
+      revision: 2,
+    })
+    await saveRequest
+    expect(calls.matrix).toHaveBeenCalledTimes(2)
+    expect(model.revisionHealthy.value).toBe(false)
+    expect(model.canMutateStatus.value).toBe(false)
+
+    await model.applyCellStatus(firstRow, 'SS26 CORE PACK', 'N')
+    expect(calls.saveBatch).toHaveBeenCalledTimes(1)
 
     await model.checkRevision()
+    expect(model.revisionHealthy.value).toBe(true)
     expect(model.canMutateStatus.value).toBe(true)
-    expect(calls.matrix).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries the same first recovered revision until its atomic refresh succeeds', async () => {
+    const getRevision = vi.fn()
+      .mockRejectedValueOnce(new Error('initial revision unavailable'))
+      .mockResolvedValue({ revision: 7, updated_at: '' })
+    const { model, calls } = createHarness({
+      getRevision,
+      getMatrix: vi.fn()
+        .mockResolvedValueOnce(matrix)
+        .mockRejectedValueOnce(new Error('baseline refresh failed'))
+        .mockResolvedValueOnce({ ...matrix, details: [secondRow] }),
+    })
+
+    await model.initialize()
+    expect(model.matrixReadyForCurrentQuery.value).toBe(true)
+    expect(model.revisionHealthy.value).toBe(false)
+    expect(model.canMutateStatus.value).toBe(false)
+
+    await model.checkRevision()
+    expect(calls.matrix).toHaveBeenCalledTimes(2)
+    expect(model.matrixReadyForCurrentQuery.value).toBe(false)
+    expect(model.revisionHealthy.value).toBe(false)
+    expect(model.canMutateStatus.value).toBe(false)
+
+    await model.checkRevision()
+    expect(calls.matrix).toHaveBeenCalledTimes(3)
+    expect(model.matrix.value.details).toEqual([secondRow])
+    expect(model.matrixReadyForCurrentQuery.value).toBe(true)
+    expect(model.revisionHealthy.value).toBe(true)
+    expect(model.canMutateStatus.value).toBe(true)
+
+    await model.checkRevision()
+    expect(calls.matrix).toHaveBeenCalledTimes(3)
+  })
+
+  it('ignores an older deferred poll after a pending save advances the revision baseline', async () => {
+    const pendingSave = deferred<BatchSaveResponse>()
+    const staleRevision = deferred<OcRevisionResponse>()
+    const getRevision = vi.fn()
+      .mockResolvedValueOnce({ revision: 10, updated_at: '' })
+      .mockImplementationOnce(() => staleRevision.promise)
+      .mockResolvedValue({ revision: 12, updated_at: '' })
+    const { model, calls } = createHarness({
+      getRevision,
+      saveBatch: () => pendingSave.promise,
+    })
+    await model.initialize()
+
+    const saveRequest = model.applyCellStatus(firstRow, 'SS26 CORE PACK', 'Y')
+    for (let attempt = 0; attempt < 10 && calls.saveBatch.mock.calls.length === 0; attempt += 1) {
+      await Promise.resolve()
+    }
+    expect(calls.saveBatch).toHaveBeenCalledTimes(1)
+    const staleRevisionRequest = model.checkRevision()
+    expect(getRevision).toHaveBeenCalledTimes(2)
+
+    pendingSave.resolve({
+      created_count: 0,
+      updated_count: 1,
+      deleted_count: 0,
+      revision: 12,
+    })
+    await saveRequest
+    expect(calls.matrix).toHaveBeenCalledTimes(2)
+
+    staleRevision.resolve({ revision: 11, updated_at: '' })
+    await staleRevisionRequest
+    expect(calls.matrix).toHaveBeenCalledTimes(2)
+    expect(model.revisionHealthy.value).toBe(true)
+    expect(model.canMutateStatus.value).toBe(true)
+
+    await model.checkRevision()
+    expect(calls.matrix).toHaveBeenCalledTimes(2)
   })
 
   it('does not let a delayed save revision overwrite a newer polled baseline', async () => {
