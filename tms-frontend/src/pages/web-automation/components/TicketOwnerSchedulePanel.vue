@@ -53,7 +53,10 @@
             </div>
           </header>
 
-          <div class="scheduler-dialog__body">
+          <div
+            class="scheduler-dialog__body"
+            :class="{ 'scheduler-dialog__body--schedule': activeView === 'schedule' }"
+          >
             <section class="scheduler-page">
               <nav class="scheduler-tabs" role="tablist" aria-label="定时采集视图">
                 <button
@@ -1506,6 +1509,10 @@ function defaultForm(): ScheduleForm {
   scrollbar-width: thin;
 }
 
+.scheduler-dialog__body--schedule {
+  padding-bottom: 0;
+}
+
 .schedule-builder__right {
   grid-template-rows: auto minmax(0, 1fr);
   align-content: stretch;
@@ -1915,13 +1922,14 @@ function defaultForm(): ScheduleForm {
   z-index: 3;
   bottom: auto;
   display: flex;
+  box-sizing: border-box;
   justify-content: flex-end;
   gap: 16px;
   align-items: center;
-  margin: 0 -18px -18px;
+  margin: 0 -18px;
   border-top: 1px solid #e3e9ef;
   background: rgba(255, 255, 255, 0.96);
-  padding: 12px 18px;
+  padding: 12px 18px 16px;
   box-shadow: 0 -8px 24px rgba(15, 23, 42, 0.04);
   backdrop-filter: blur(10px);
 }
@@ -3162,6 +3170,14 @@ function defaultForm(): ScheduleForm {
 
   .scheduler-dialog__body {
     padding: 12px;
+  }
+
+  .scheduler-dialog__body--schedule {
+    padding-bottom: 0;
+  }
+
+  .scheduler-footer {
+    margin-inline: -12px;
   }
 
   .metric-grid {

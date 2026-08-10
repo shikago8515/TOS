@@ -55,11 +55,19 @@ describe('TicketOwnerSchedulePanel immediate execution', () => {
   })
 
   it('fits the scheduler in one desktop viewport without scrolling the dialog body', () => {
+    const footerRule = source.match(/\.scheduler-footer \{[^}]+\}/)?.[0] || ''
     expect(source).toContain('height: calc(100vh - 40px)')
     expect(source).toContain('.scheduler-dialog__body {\n  flex: 1 1 auto;\n  min-height: 0;\n  overflow: hidden;')
+    expect(source).toContain(":class=\"{ 'scheduler-dialog__body--schedule': activeView === 'schedule' }\"")
+    expect(source).toContain('.scheduler-dialog__body--schedule {\n  padding-bottom: 0;')
     expect(source).toContain('grid-template-rows: minmax(0, 1fr) auto')
     expect(source).toContain('.schedule-builder__left .builder-card__body')
+    expect(footerRule).toContain('box-sizing: border-box')
+    expect(footerRule).toContain('margin: 0 -18px')
+    expect(footerRule).not.toContain('margin: 0 -18px -18px')
+    expect(footerRule).toContain('padding: 12px 18px 16px')
     expect(source).toContain('@media (max-width: 820px) {\n  .scheduler-dialog__body {\n    overflow: auto;')
+    expect(source).toContain('margin-inline: -12px')
   })
 
   it('renders schedules as soon as their request finishes and deduplicates refreshes', () => {
