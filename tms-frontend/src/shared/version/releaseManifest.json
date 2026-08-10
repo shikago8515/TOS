@@ -1,28 +1,30 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.125",
-  "tag": "v1.0.0-beta.3.125",
-  "gitSha": "583a75dc67cc20d32f3fbd9935eb87f2a41082e5",
-  "releaseDate": "2026-08-08",
+  "version": "1.0.0-beta.3.126",
+  "tag": "v1.0.0-beta.3.126",
+  "gitSha": "097b363a327dfd0ecbd7e98fa076d578d3386453",
+  "releaseDate": "2026-08-10",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.125",
-    "date": "2026-08-08",
-    "noticeId": "2026-08-08-v1.0.0-beta.3.125",
+    "version": "1.0.0-beta.3.126",
+    "date": "2026-08-10",
+    "noticeId": "2026-08-10-v1.0.0-beta.3.126",
     "showPopup": true,
     "added": [
-      "精简 PDF 核对结果表"
+      "增加 TCINV Validate 报错识别和请求链路",
+      "支持定时任务复用辅助表"
     ],
     "improved": [],
     "fixed": [
-      "加固 Released Bulk 失败行保存保护"
+      "让定时任务卡片铺满列表区域",
+      "修复下载中心详情弹窗遮罩层级"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.125",
-    "version": "1.0.0-beta.3.125",
-    "releaseDate": "2026-08-08",
+    "noticeId": "v1.0.0-beta.3.126",
+    "version": "1.0.0-beta.3.126",
+    "releaseDate": "2026-08-10",
     "showPopup": true,
     "level": "feature",
     "title": "本次更新内容",
@@ -31,14 +33,16 @@
         "title": "新增",
         "icon": "sparkles",
         "items": [
-          "精简 PDF 核对结果表"
+          "增加 TCINV Validate 报错识别和请求链路",
+          "支持定时任务复用辅助表"
         ]
       },
       {
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "加固 Released Bulk 失败行保存保护"
+          "让定时任务卡片铺满列表区域",
+          "修复下载中心详情弹窗遮罩层级"
         ]
       }
     ]
