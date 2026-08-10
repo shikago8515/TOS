@@ -1,17 +1,14 @@
 {
-  "version": "1.0.0-beta.3.128",
+  "version": "1.0.0-beta.3.129",
   "date": "2026-08-10",
-  "noticeId": "2026-08-10-v1.0.0-beta.3.128",
-  "showPopup": false,
-  "added": [],
-  "improved": [
-    "移除网页自动化汇总页面",
-    "All Styles、Factory OC 与 OC Available 统一为 Excel 式工作簿，支持直接录入、框选复制粘贴、批量修改、固定分页、全屏及字体和表格配色",
-    "Factory Code 选择后自动带出 Factory，支持维护新工厂；FC Month 与 FC Qty 改为选填，数量统一使用 pcs 和千分位显示",
-    "OC Available 支持月份筛选、整包全 Y/全 N、当前视图复制和明细/汇总导出，汇总直接展示具体工厂与真实 Pack 名称"
+  "noticeId": "2026-08-10-v1.0.0-beta.3.129",
+  "showPopup": true,
+  "added": [
+    "完善产能工作簿与可用量核算"
   ],
+  "improved": [],
   "fixed": [
-    "修复 Ticket 归属定时任务辅助表补全结果被断点旧数据覆盖，并按 PO/Working Number 精确补齐 Factory、款号和 Merch"
+    "修复定时辅助表补全"
   ],
   "modules": [],
   "sections": []

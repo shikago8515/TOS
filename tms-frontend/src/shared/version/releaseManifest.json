@@ -1,35 +1,44 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.128",
-  "tag": "v1.0.0-beta.3.128",
-  "gitSha": "3125bfb293d8d48a0c5bd400ae0b24f06ca81bc7",
+  "version": "1.0.0-beta.3.129",
+  "tag": "v1.0.0-beta.3.129",
+  "gitSha": "bd2437be9f80f0e768586b47ebffd897ca14f463",
   "releaseDate": "2026-08-10",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.128",
+    "version": "1.0.0-beta.3.129",
     "date": "2026-08-10",
-    "noticeId": "2026-08-10-v1.0.0-beta.3.128",
-    "showPopup": false,
-    "added": [],
-    "improved": [
-      "移除网页自动化汇总页面"
+    "noticeId": "2026-08-10-v1.0.0-beta.3.129",
+    "showPopup": true,
+    "added": [
+      "完善产能工作簿与可用量核算"
     ],
-    "fixed": [],
+    "improved": [],
+    "fixed": [
+      "修复定时辅助表补全"
+    ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.128",
-    "version": "1.0.0-beta.3.128",
+    "noticeId": "v1.0.0-beta.3.129",
+    "version": "1.0.0-beta.3.129",
     "releaseDate": "2026-08-10",
-    "showPopup": false,
-    "level": "maintenance",
+    "showPopup": true,
+    "level": "feature",
     "title": "本次更新内容",
     "groups": [
       {
-        "title": "优化",
-        "icon": "activity",
+        "title": "新增",
+        "icon": "sparkles",
         "items": [
-          "移除网页自动化汇总页面"
+          "完善产能工作簿与可用量核算"
+        ]
+      },
+      {
+        "title": "修复",
+        "icon": "check-circle",
+        "items": [
+          "修复定时辅助表补全"
         ]
       }
     ]
