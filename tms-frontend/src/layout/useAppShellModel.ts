@@ -556,7 +556,6 @@ export function useAppShellModel() {
       'inspection-report-auto-download': 'download-cloud',
       'packing-list-dispatch-automation': 'send',
       'draft-packing-compare': 'file-search',
-      'web-automation': 'workflow',
       'jane-sap': 'server',
       'eric-infornexus': 'globe',
       'adidas-materials': 'package',

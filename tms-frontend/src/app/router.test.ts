@@ -23,7 +23,6 @@ import PoAutoDownloadPage from '../pages/po-auto-download/PoAutoDownloadPage.vue
 import ShippingAutomationPage from '../pages/shipping-automation/ShippingAutomationPage.vue'
 import SophiaOcAvailablePage from '../pages/sophia-oc-available/SophiaOcAvailablePage.vue'
 import TcInvAutomationPage from '../pages/tc-inv-automation/TcInvAutomationPage.vue'
-import WebAutomationPage from '../pages/web-automation/WebAutomationPage.vue'
 import XoTcInvAutomationPage from '../pages/xo-tc-inv-automation/XoTcInvAutomationPage.vue'
 import XinlongtaiShippingAutomationPage from '../pages/xinlongtai-shipping-automation/XinlongtaiShippingAutomationPage.vue'
 
@@ -115,13 +114,11 @@ describe('router', () => {
     expect(route?.components?.default).not.toBe(RoutePlaceholder)
   })
 
-  it('routes the web automation hub to its real page component', async () => {
+  it('does not expose the removed web automation hub page', async () => {
     const { router } = await import('./router')
     const route = router.getRoutes().find((entry) => entry.path === '/web-automation')
 
-    expect(route?.name).toBe('web-automation')
-    expect(route?.components?.default).toBe(WebAutomationPage)
-    expect(route?.components?.default).not.toBe(RoutePlaceholder)
+    expect(route).toBeUndefined()
   })
 
   it('does not expose the removed external Infornexus sub-app page', async () => {
