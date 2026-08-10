@@ -1,15 +1,12 @@
 {
-  "version": "1.0.0-beta.3.129",
+  "version": "1.0.0-beta.3.130",
   "date": "2026-08-10",
-  "noticeId": "2026-08-10-v1.0.0-beta.3.129",
-  "showPopup": true,
-  "added": [
-    "完善产能工作簿与可用量核算"
-  ],
+  "noticeId": "2026-08-10-v1.0.0-beta.3.130",
+  "showPopup": false,
+  "added": [],
   "improved": [],
   "fixed": [
-    "修复定时辅助表补全",
-    "修复 OC 工作簿全屏切换视图后退出、全屏仍显示左侧导航的问题，并启用跨视图共享的 70%–150% 缩放控制"
+    "保持工作簿全屏并启用缩放"
   ],
   "modules": [],
   "sections": []

@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.130](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.129...v1.0.0-beta.3.130) (2026-08-10)
+
+### Bug Fixes
+
+* **oc:** 保持工作簿全屏并启用缩放 ([de8120f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/de8120f6927c3e63065c1c00d81271ddf16d0814))
+
 ## [1.0.0-beta.3.129](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.128...v1.0.0-beta.3.129) (2026-08-10)
 
 ### Features
