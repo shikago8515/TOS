@@ -35,10 +35,29 @@ describe('TicketOwnerSchedulePanel immediate execution', () => {
     expect(source).toContain('每次自动复用')
   })
 
-  it('stretches the schedule list and every schedule card across the available panel', () => {
+  it('keeps the desktop schedule column aligned with the form and scrolls its list internally', () => {
     expect(source).toContain('grid-template-rows: auto minmax(0, 1fr)')
+    expect(source).toContain('contain: size')
+    expect(source).toContain('overflow: hidden')
     expect(source).toContain('.schedule-builder__right .plan-list')
     expect(source).toContain('flex: 1 1 auto')
     expect(source).toContain('.plan-item {\n  width: 100%;')
+    expect(source).toContain('contain: none')
+  })
+
+  it('fits the scheduler in one desktop viewport without scrolling the dialog body', () => {
+    expect(source).toContain('height: calc(100vh - 40px)')
+    expect(source).toContain('.scheduler-dialog__body {\n  flex: 1 1 auto;\n  min-height: 0;\n  overflow: hidden;')
+    expect(source).toContain('grid-template-rows: minmax(0, 1fr) auto')
+    expect(source).toContain('.schedule-builder__left .builder-card__body')
+    expect(source).toContain('@media (max-width: 820px) {\n  .scheduler-dialog__body {\n    overflow: auto;')
+  })
+
+  it('renders schedules as soon as their request finishes and deduplicates refreshes', () => {
+    expect(source).toContain('let refreshPromise: Promise<boolean> | null = null')
+    expect(source).toContain('if (refreshPromise) return refreshPromise')
+    expect(source).toContain('Promise.allSettled')
+    expect(source).toContain('schedules.value = (schedulePayload.schedules || []).map')
+    expect(source).toContain('定时任务已加载，但历史结果读取失败')
   })
 })

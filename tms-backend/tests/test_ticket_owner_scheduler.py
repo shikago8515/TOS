@@ -21,6 +21,7 @@ from api.ticket_owner_scheduler_api import (
     _schedule_payload,
     _time_text,
     finish_ticket_owner_schedule_job,
+    read_ticket_owner_schedule_jobs,
     read_ticket_owner_schedule_job_payload,
     run_ticket_owner_schedule_now,
     ScheduledJobCompletePayload,
@@ -33,6 +34,7 @@ from utils.ticket_owner_schedule_store import (
     compute_next_run_at,
     queue_ticket_owner_job,
 )
+from utils.mysql_store import list_automation_run_files_for_runs
 
 
 def _request(
@@ -257,6 +259,75 @@ class TicketOwnerSchedulerTests(unittest.TestCase):
         self.assertFalse(_schedule_belongs_to({"options": {}}, jane))
         self.assertTrue(_schedule_belongs_to({"options": {}}, "local-desktop"))
         self.assertTrue(_schedule_belongs_to({"options": {}}, "shared-desktop"))
+
+    def test_history_batches_file_lookup_after_owner_filter_and_limit(self):
+        rows = [
+            {
+                "job_id": "job-1",
+                "run_id": "run-1",
+                "options": {},
+                "scheduled_for": datetime(2026, 8, 10, 1, 0),
+            },
+            {
+                "job_id": "job-hidden",
+                "run_id": "run-hidden",
+                "options": {SCHEDULE_OWNER_OPTION: "another-owner"},
+                "scheduled_for": datetime(2026, 8, 10, 0, 30),
+            },
+            {
+                "job_id": "job-2",
+                "run_id": "run-2",
+                "options": {},
+                "scheduled_for": datetime(2026, 8, 10, 0, 0),
+            },
+        ]
+        files_by_run_id = {
+            "run-1": [{
+                "id": 101,
+                "file_role": "result_excel",
+                "original_filename": "result.xlsx",
+                "content_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "file_size": 1024,
+            }],
+            "run-2": [],
+        }
+        with (
+            patch("api.ticket_owner_scheduler_api.list_ticket_owner_jobs", return_value=rows),
+            patch(
+                "api.ticket_owner_scheduler_api.list_automation_run_files_for_runs",
+                return_value=files_by_run_id,
+            ) as batch_files,
+            patch("api.ticket_owner_scheduler_api.list_automation_run_files") as single_files,
+        ):
+            response = read_ticket_owner_schedule_jobs(_request(), scheduleId=None, limit=2)
+
+        self.assertEqual([job["jobId"] for job in response["jobs"]], ["job-1", "job-2"])
+        self.assertEqual(response["jobs"][0]["files"][0]["id"], 101)
+        batch_files.assert_called_once_with(["run-1", "run-2"])
+        single_files.assert_not_called()
+
+    def test_batch_file_lookup_uses_one_query_and_groups_by_run(self):
+        cursor = MagicMock()
+        cursor.fetchall.return_value = [
+            {"id": 1, "run_id": "run-1", "file_role": "result_excel"},
+            {"id": 2, "run_id": "run-1", "file_role": "result_json"},
+            {"id": 3, "run_id": "run-2", "file_role": "result_excel"},
+        ]
+        with (
+            patch("utils.mysql_store.ensure_schema"),
+            patch(
+                "utils.mysql_store.mysql_connection",
+                return_value=_mysql_context(cursor),
+            ),
+        ):
+            grouped = list_automation_run_files_for_runs(["run-1", "run-2", "run-1", ""])
+
+        self.assertEqual([row["id"] for row in grouped["run-1"]], [1, 2])
+        self.assertEqual([row["id"] for row in grouped["run-2"]], [3])
+        self.assertEqual(cursor.execute.call_count, 1)
+        sql, params = cursor.execute.call_args.args
+        self.assertIn("WHERE activity_id IN (%s, %s)", sql)
+        self.assertEqual(params, ("run-1", "run-2"))
 
     def test_archive_role_requirements_prevent_success_without_excel(self):
         self.assertEqual(

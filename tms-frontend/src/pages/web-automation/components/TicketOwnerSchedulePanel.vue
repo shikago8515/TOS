@@ -609,6 +609,7 @@ let dialogTrigger: HTMLElement | null = null
 let previousBodyOverflow = ''
 let bodyScrollLocked = false
 let triggeredJobPollTimer: number | null = null
+let refreshPromise: Promise<boolean> | null = null
 const weekdayOptions = [
   { value: 1, label: '周一' },
   { value: 2, label: '周二' },
@@ -832,35 +833,54 @@ function hasOpenElementPlusPopup(): boolean {
   ))
 }
 
-async function refreshAll(): Promise<boolean> {
+function refreshAll(): Promise<boolean> {
+  if (refreshPromise) return refreshPromise
+  refreshPromise = performRefreshAll().finally(() => {
+    refreshPromise = null
+  })
+  return refreshPromise
+}
+
+async function performRefreshAll(): Promise<boolean> {
   loading.value = true
   notice.value = ''
-  try {
-    const [schedulePayload, jobPayload] = await Promise.all([
-      requestBackendJson<{ schedules: Schedule[] }>({
-        path: `${API_ROOT}/schedules`,
-        backendTarget: 'remote',
-      }),
-      requestBackendJson<{ jobs: ScheduleJob[] }>({
-        path: `${API_ROOT}/jobs?limit=50`,
-        backendTarget: 'remote',
-      }),
-    ])
+  const scheduleRequest = requestBackendJson<{ schedules: Schedule[] }>({
+    path: `${API_ROOT}/schedules`,
+    backendTarget: 'remote',
+  }).then((schedulePayload) => {
     schedules.value = (schedulePayload.schedules || []).map((schedule) => ({
       ...schedule,
       runTime: normalizeTicketOwnerRunTime(schedule.runTime),
       auxiliaryFiles: normalizeScheduleAuxiliaryFiles(schedule.auxiliaryFiles),
     }))
-    jobs.value = (jobPayload.jobs || []).sort((left, right) => (
-      new Date(right.scheduledFor || 0).getTime() - new Date(left.scheduledFor || 0).getTime()
-    ))
     if (!form.accountKey && props.selectedAccountKey) {
       form.accountKey = String(props.selectedAccountKey).trim()
     }
-    return true
-  } catch {
-    setNotice('定时统计服务暂时未连接，请稍后点击“更新状态”。', 'warning')
-    return false
+  })
+  const jobRequest = requestBackendJson<{ jobs: ScheduleJob[] }>({
+    path: `${API_ROOT}/jobs?limit=50`,
+    backendTarget: 'remote',
+  }).then((jobPayload) => {
+    jobs.value = (jobPayload.jobs || []).sort((left, right) => (
+      new Date(right.scheduledFor || 0).getTime() - new Date(left.scheduledFor || 0).getTime()
+    ))
+  })
+
+  try {
+    const [scheduleResult, jobResult] = await Promise.allSettled([
+      scheduleRequest,
+      jobRequest,
+    ])
+    const schedulesLoaded = scheduleResult.status === 'fulfilled'
+    const jobsLoaded = jobResult.status === 'fulfilled'
+    if (!schedulesLoaded && !jobsLoaded) {
+      setNotice('定时统计服务暂时未连接，请稍后点击“更新状态”。', 'warning')
+    } else if (!schedulesLoaded) {
+      setNotice('历史结果已加载，但定时任务读取失败，请稍后更新状态。', 'warning')
+    } else if (!jobsLoaded) {
+      setNotice('定时任务已加载，但历史结果读取失败，请稍后更新状态。', 'warning')
+    }
+    return schedulesLoaded
   } finally {
     loading.value = false
   }
@@ -1334,6 +1354,7 @@ function defaultForm(): ScheduleForm {
   --scheduler-blue: #0ea5e9;
   display: flex;
   width: min(1400px, calc(100vw - 48px));
+  height: calc(100vh - 40px);
   max-height: calc(100vh - 40px);
   flex-direction: column;
   overflow: hidden;
@@ -1352,7 +1373,7 @@ function defaultForm(): ScheduleForm {
 .scheduler-dialog__body {
   flex: 1 1 auto;
   min-height: 0;
-  overflow: auto;
+  overflow: hidden;
   overscroll-behavior: contain;
   background:
     radial-gradient(circle at 100% 0, rgba(14, 165, 233, 0.055), transparent 28%),
@@ -1370,15 +1391,21 @@ function defaultForm(): ScheduleForm {
   --scheduler-soft: var(--surface-muted, #f8fafc);
   --scheduler-blue: var(--a, #0ea5e9);
   display: grid;
+  height: 100%;
   gap: 14px;
+  grid-template-rows: auto minmax(0, 1fr);
   min-width: 0;
+  min-height: 0;
   color: var(--scheduler-text);
 }
 
 .scheduler-view {
-  display: grid;
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
   gap: 14px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .setup-steps {
@@ -1434,27 +1461,55 @@ function defaultForm(): ScheduleForm {
 
 .schedule-builder {
   display: grid;
+  min-height: 0;
+  flex: 1 1 auto;
   gap: 14px;
+  grid-template-rows: minmax(0, 1fr) auto;
+  overflow: hidden;
 }
 
 .schedule-builder__grid {
   display: grid;
+  min-height: 0;
   grid-template-columns: minmax(430px, 1.28fr) minmax(300px, 0.72fr);
   gap: 14px;
   align-items: stretch;
+  overflow: hidden;
 }
 
 .schedule-builder__left,
 .schedule-builder__right {
   display: grid;
   min-width: 0;
+  min-height: 0;
   gap: 14px;
   align-content: start;
+}
+
+.schedule-builder__left {
+  overflow: hidden;
+}
+
+.schedule-builder__left .builder-card {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.schedule-builder__left .builder-card__body {
+  min-height: 0;
+  overflow: auto;
+  scrollbar-color: #cbd5e1 transparent;
+  scrollbar-width: thin;
 }
 
 .schedule-builder__right {
   grid-template-rows: auto minmax(0, 1fr);
   align-content: stretch;
+  min-height: 0;
+  overflow: hidden;
+  contain: size;
 }
 
 .builder-card__header {
@@ -1812,8 +1867,9 @@ function defaultForm(): ScheduleForm {
 .schedule-builder__right .plan-panel {
   display: flex;
   height: 100%;
-  min-height: 230px;
+  min-height: 0;
   flex-direction: column;
+  overflow: hidden;
 }
 
 .schedule-builder__right .plan-list {
@@ -1853,9 +1909,9 @@ function defaultForm(): ScheduleForm {
 }
 
 .scheduler-footer {
-  position: sticky;
+  position: relative;
   z-index: 3;
-  bottom: -18px;
+  bottom: auto;
   display: flex;
   justify-content: flex-end;
   gap: 16px;
@@ -1891,15 +1947,20 @@ function defaultForm(): ScheduleForm {
 
 .history-layout {
   display: grid;
+  min-height: 0;
+  flex: 1 1 auto;
   grid-template-columns: minmax(430px, 1.28fr) minmax(300px, 0.72fr);
   gap: 14px;
   align-items: stretch;
+  overflow: hidden;
 }
 
 .history-side {
   display: grid;
+  min-height: 0;
   gap: 14px;
   align-content: start;
+  overflow: auto;
 }
 
 .history-summary__body {
@@ -1933,7 +1994,8 @@ function defaultForm(): ScheduleForm {
 
 .history-list {
   display: grid;
-  max-height: 560px;
+  min-height: 0;
+  max-height: none;
   gap: 10px;
   overflow: auto;
   padding: 14px 16px;
@@ -2853,7 +2915,7 @@ function defaultForm(): ScheduleForm {
 .result-panel {
   display: flex;
   height: 100%;
-  min-height: 190px;
+  min-height: 0;
   flex-direction: column;
 }
 
@@ -3009,14 +3071,62 @@ function defaultForm(): ScheduleForm {
 }
 
 @media (max-width: 820px) {
+  .scheduler-dialog__body {
+    overflow: auto;
+  }
+
+  .scheduler-page,
+  .scheduler-view,
+  .schedule-builder {
+    height: auto;
+    min-height: auto;
+    overflow: visible;
+  }
+
+  .scheduler-page {
+    grid-template-rows: auto;
+  }
+
+  .scheduler-view {
+    display: grid;
+  }
+
+  .schedule-builder {
+    grid-template-rows: auto;
+  }
+
   .schedule-builder__grid,
   .history-layout {
     grid-template-columns: 1fr;
+    min-height: auto;
+    overflow: visible;
+  }
+
+  .schedule-builder__left {
+    min-height: auto;
+    overflow: visible;
+  }
+
+  .schedule-builder__left .builder-card {
+    height: auto;
+  }
+
+  .schedule-builder__left .builder-card__body,
+  .history-side {
+    overflow: visible;
   }
 
   .schedule-builder__right {
     grid-template-columns: 1fr;
     grid-template-rows: auto;
+    overflow: visible;
+    contain: none;
+  }
+
+  .schedule-builder__right .plan-panel {
+    height: auto;
+    min-height: 390px;
+    overflow: visible;
   }
 
   .setup-steps {
@@ -3043,6 +3153,7 @@ function defaultForm(): ScheduleForm {
 
   .scheduler-dialog {
     width: calc(100vw - 20px);
+    height: calc(100vh - 20px);
     max-height: calc(100vh - 20px);
   }
 

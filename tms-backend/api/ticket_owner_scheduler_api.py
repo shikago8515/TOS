@@ -26,6 +26,7 @@ from utils.mysql_store import (
     get_automation_batch_attempt,
     get_automation_credentials,
     list_automation_run_files,
+    list_automation_run_files_for_runs,
     update_automation_batch_attempt,
     update_automation_batch_checkpoint,
     update_automation_run,
@@ -254,12 +255,19 @@ def read_ticket_owner_schedule_jobs(
     owner_key = _require_ui_owner(request)
     if scheduleId:
         _get_owned_schedule(scheduleId, owner_key)
-    jobs = [
-        _job_payload(row, include_files=True)
+    job_rows = [
+        row
         for row in list_ticket_owner_jobs(schedule_id=scheduleId, limit=200)
         if _schedule_belongs_to(row, owner_key)
+    ][:limit]
+    files_by_run_id = list_automation_run_files_for_runs([
+        str(row.get("run_id") or "")
+        for row in job_rows
+    ])
+    jobs = [
+        _job_payload(row, files_by_run_id=files_by_run_id)
+        for row in job_rows
     ]
-    jobs = jobs[:limit]
     return {
         "ok": True,
         "jobs": jobs,
@@ -936,10 +944,21 @@ def _schedule_payload(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _job_payload(row: dict[str, Any], *, include_files: bool = False) -> dict[str, Any]:
+def _job_payload(
+    row: dict[str, Any],
+    *,
+    include_files: bool = False,
+    files_by_run_id: dict[str, list[dict[str, Any]]] | None = None,
+) -> dict[str, Any]:
     run_id = str(row.get("run_id") or "")
     files = []
-    if include_files and run_id:
+    if files_by_run_id is not None:
+        run_files = files_by_run_id.get(run_id, []) if run_id else []
+    elif include_files and run_id:
+        run_files = list_automation_run_files(run_id)
+    else:
+        run_files = []
+    if run_files:
         files = [
             {
                 "id": item.get("id"),
@@ -949,7 +968,7 @@ def _job_payload(row: dict[str, Any], *, include_files: bool = False) -> dict[st
                 "fileSize": int(item.get("file_size") or 0),
                 "downloadPath": f"/api/automation/run-files/{item['id']}/download",
             }
-            for item in list_automation_run_files(run_id)
+            for item in run_files
             if item.get("id")
         ]
     return {

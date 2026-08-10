@@ -1710,6 +1710,45 @@ def list_automation_run_files(run_id: str) -> list[dict[str, Any]]:
     return rows or []
 
 
+def list_automation_run_files_for_runs(run_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
+    """Load files for multiple automation runs with one database round trip."""
+    normalized_run_ids = list(dict.fromkeys(
+        normalized
+        for value in run_ids
+        if (normalized := str(value or "").strip())
+    ))
+    if not normalized_run_ids:
+        return {}
+
+    placeholders = ", ".join(["%s"] * len(normalized_run_ids))
+
+    def _read() -> list[dict[str, Any]]:
+        with mysql_connection() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"""
+                    SELECT file_id AS id, activity_id AS run_id, file_role,
+                           bucket, object_key, file_name AS original_filename,
+                           content_type, file_size, sha256, created_at,
+                           UNIX_TIMESTAMP(created_at) AS created_at_epoch
+                    FROM tos_activity_files
+                    WHERE activity_id IN ({placeholders})
+                    ORDER BY activity_id ASC, created_at ASC, file_id ASC
+                    """,
+                    tuple(normalized_run_ids),
+                )
+                return cursor.fetchall()
+
+    grouped: dict[str, list[dict[str, Any]]] = {
+        run_id: [] for run_id in normalized_run_ids
+    }
+    for row in _run_mysql_read(_read) or []:
+        run_id = str(row.get("run_id") or "").strip()
+        if run_id in grouped:
+            grouped[run_id].append(row)
+    return grouped
+
+
 def get_automation_run_file(file_id: int) -> dict[str, Any] | None:
     ensure_schema()
 
