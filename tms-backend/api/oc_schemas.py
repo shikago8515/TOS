@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from datetime import datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 MONTH_PATTERN = r"^\d{4}-(0[1-9]|1[0-2])$"
@@ -43,8 +44,19 @@ class AllStylePayload(BaseModel):
     factory_code: str = Field(min_length=1, max_length=64)
     factory_name: str = Field(min_length=1, max_length=255)
     merch: str = Field(min_length=1, max_length=128)
-    fc_month: str = Field(pattern=MONTH_PATTERN)
-    fc_quantity: Decimal = Field(ge=0, max_digits=18, decimal_places=2)
+    fc_month: str | None = Field(default=None, pattern=MONTH_PATTERN)
+    fc_quantity: Decimal | None = Field(
+        default=None,
+        ge=0,
+        max_digits=18,
+        decimal_places=2,
+    )
+
+    @model_validator(mode="after")
+    def validate_forecast_pair(self) -> "AllStylePayload":
+        if (self.fc_month is None) != (self.fc_quantity is None):
+            raise ValueError("FC Month 与 FC Quantity 必须同时填写或同时为空。")
+        return self
 
 
 class FactoryCapacityPayload(BaseModel):
@@ -52,6 +64,55 @@ class FactoryCapacityPayload(BaseModel):
     factory_name: str = Field(min_length=1, max_length=255)
     capacity_month: str = Field(pattern=MONTH_PATTERN)
     capacity_value: Decimal = Field(ge=0, max_digits=18, decimal_places=2)
+
+
+class BatchDeleteItem(BaseModel):
+    id: int = Field(gt=0)
+    expected_updated_at: datetime
+
+
+class AllStyleBatchCreate(BaseModel):
+    values: AllStylePayload
+
+
+class AllStyleBatchUpdate(BaseModel):
+    id: int = Field(gt=0)
+    expected_updated_at: datetime
+    values: AllStylePayload
+
+
+class AllStyleBatchRequest(BaseModel):
+    creates: list[AllStyleBatchCreate] = Field(default_factory=list)
+    updates: list[AllStyleBatchUpdate] = Field(default_factory=list)
+    deletes: list[BatchDeleteItem] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_operation_count(self) -> "AllStyleBatchRequest":
+        if len(self.creates) + len(self.updates) + len(self.deletes) > 1000:
+            raise ValueError("单次批量操作不能超过 1000 条。")
+        return self
+
+
+class FactoryCapacityBatchCreate(BaseModel):
+    values: FactoryCapacityPayload
+
+
+class FactoryCapacityBatchUpdate(BaseModel):
+    id: int = Field(gt=0)
+    expected_updated_at: datetime
+    values: FactoryCapacityPayload
+
+
+class FactoryCapacityBatchRequest(BaseModel):
+    creates: list[FactoryCapacityBatchCreate] = Field(default_factory=list)
+    updates: list[FactoryCapacityBatchUpdate] = Field(default_factory=list)
+    deletes: list[BatchDeleteItem] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_operation_count(self) -> "FactoryCapacityBatchRequest":
+        if len(self.creates) + len(self.updates) + len(self.deletes) > 1000:
+            raise ValueError("单次批量操作不能超过 1000 条。")
+        return self
 
 
 class StatusOverridePayload(BaseModel):

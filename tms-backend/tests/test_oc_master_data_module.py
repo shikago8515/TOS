@@ -6,15 +6,68 @@ from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 
+import openpyxl
 from openpyxl import Workbook
 
 from modules.oc_master_data_module import (
+    build_all_styles_workbook,
+    build_factory_capacity_workbook,
     parse_all_styles_workbook,
     parse_factory_capacity_workbook,
 )
 
 
 class OcMasterDataWorkbookTests(unittest.TestCase):
+    def test_all_styles_allows_both_forecast_cells_empty(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "empty-forecast.xlsx"
+            workbook = Workbook()
+            sheet = workbook.active
+            sheet.append(
+                [
+                    "Pack",
+                    "Season",
+                    "Working Number",
+                    "Factory Code",
+                    "Factory",
+                    "Merch",
+                    "FC Month",
+                    "FC Quantity (pcs)",
+                ]
+            )
+            sheet.append(["SS26", "Spring", "W-001", "F001", "Wrong Name", "Amy", None, None])
+            workbook.save(path)
+            workbook.close()
+
+            rows = parse_all_styles_workbook(path, "empty-forecast.xlsx")
+
+        self.assertIsNone(rows[0]["fc_month"])
+        self.assertIsNone(rows[0]["fc_quantity"])
+
+    def test_all_styles_rejects_half_complete_forecast_with_row_number(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "half-forecast.xlsx"
+            workbook = Workbook()
+            sheet = workbook.active
+            sheet.append(
+                [
+                    "Pack",
+                    "Season",
+                    "Working Number",
+                    "Factory Code",
+                    "Factory",
+                    "Merch",
+                    "FC Month",
+                    "FC Quantity",
+                ]
+            )
+            sheet.append(["SS26", "Spring", "W-001", "F001", "Wrong Name", "Amy", "2026-09", None])
+            workbook.save(path)
+            workbook.close()
+
+            with self.assertRaisesRegex(ValueError, "第 2 行.*同时填写或同时为空"):
+                parse_all_styles_workbook(path, "half-forecast.xlsx")
+
     def test_reads_all_styles_headers_and_normalizes_month(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "all-styles.xlsx"
@@ -79,6 +132,18 @@ class OcMasterDataWorkbookTests(unittest.TestCase):
                 "source_row_number": 2,
             }
         ])
+
+    def test_new_templates_use_pcs_headers(self) -> None:
+        all_styles = build_all_styles_workbook()
+        factory_capacity = build_factory_capacity_workbook()
+        styles = openpyxl.load_workbook(all_styles, read_only=True)
+        capacities = openpyxl.load_workbook(factory_capacity, read_only=True)
+        try:
+            self.assertEqual(styles.active.cell(1, 8).value, "FC Quantity (pcs)")
+            self.assertEqual(capacities.active.cell(1, 4).value, "OC (pcs)")
+        finally:
+            styles.close()
+            capacities.close()
 
     def test_rejects_all_styles_missing_required_header_with_diagnostics(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

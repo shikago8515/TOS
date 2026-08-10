@@ -1,9 +1,17 @@
 from __future__ import annotations
 
-from datetime import date
-from typing import Any, Sequence
+from datetime import date, datetime, timezone
+from typing import Any, Callable, Sequence
 
 from utils.mysql_store import ensure_schema, mysql_connection
+
+
+class OcOptimisticLockError(Exception):
+    """批量编辑目标已被其他请求修改。"""
+
+
+class OcFactoryUnavailableError(ValueError):
+    """工厂不存在或未启用。"""
 
 
 def _build_factory_filters(
@@ -41,6 +49,77 @@ def _increment_oc_revision(cursor: Any) -> None:
     cursor.execute(
         "UPDATE tos_oc_data_revision SET revision = revision + 1 WHERE id = 1"
     )
+
+
+def _read_oc_revision(cursor: Any) -> int:
+    cursor.execute("SELECT revision FROM tos_oc_data_revision WHERE id = 1")
+    row = cursor.fetchone() or {}
+    return int(row.get("revision", 0))
+
+
+def _resolve_active_factory_name(
+    cursor: Any,
+    factory_code: object,
+    cache: dict[str, str] | None = None,
+) -> tuple[str, str]:
+    normalized_code = str(factory_code or "").strip().upper()
+    if cache is not None and normalized_code in cache:
+        return normalized_code, cache[normalized_code]
+    cursor.execute(
+        """
+        SELECT factory_code, factory_name
+        FROM tos_oc_factories
+        WHERE factory_code = %s AND is_active = 1
+        """,
+        (normalized_code,),
+    )
+    factory = cursor.fetchone()
+    if factory is None:
+        raise OcFactoryUnavailableError(normalized_code)
+    factory_name = str(factory["factory_name"])
+    if cache is not None:
+        cache[normalized_code] = factory_name
+    return normalized_code, factory_name
+
+
+def _with_active_factory_name(
+    cursor: Any,
+    payload: dict[str, Any],
+    cache: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    factory_code, factory_name = _resolve_active_factory_name(
+        cursor,
+        payload.get("factory_code"),
+        cache,
+    )
+    normalized = dict(payload)
+    normalized["factory_code"] = factory_code
+    normalized["factory_name"] = factory_name
+    return normalized
+
+
+def _mysql_timestamp(value: Any) -> Any:
+    if isinstance(value, datetime) and value.tzinfo is not None:
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+    return value
+
+
+def _record_exists(cursor: Any, table: str, record_id: int) -> bool:
+    cursor.execute(f"SELECT id FROM {table} WHERE id = %s", (record_id,))
+    return cursor.fetchone() is not None
+
+
+def _optimistic_record_exists(
+    cursor: Any,
+    table: str,
+    record_id: int,
+    expected_updated_at: Any,
+) -> bool:
+    cursor.execute(
+        f"SELECT id FROM {table} WHERE id = %s AND updated_at = %s",
+        (record_id, expected_updated_at),
+    )
+    return cursor.fetchone() is not None
 
 
 def list_oc_factories(
@@ -235,6 +314,11 @@ def get_oc_revision() -> dict[str, Any]:
 
 def _build_all_styles_filters(
     *,
+    seasons: Sequence[str] = (),
+    packs: Sequence[str] = (),
+    factory_codes: Sequence[str] = (),
+    months: Sequence[str] = (),
+    merchs: Sequence[str] = (),
     pack: str = "",
     factory_code: str = "",
     month: str = "",
@@ -242,53 +326,122 @@ def _build_all_styles_filters(
 ) -> tuple[str, tuple[Any, ...]]:
     clauses: list[str] = []
     params: list[Any] = []
-    if pack.strip():
-        clauses.append("a.pack = %s")
-        params.append(pack.strip().upper())
-    if factory_code.strip():
-        clauses.append("a.factory_code = %s")
-        params.append(factory_code.strip().upper())
-    if month.strip():
-        clauses.append("a.fc_month = %s")
-        params.append(month.strip())
+    _append_in_filter(
+        clauses,
+        params,
+        "a.season",
+        _normalize_filter_values(seasons),
+    )
+    _append_in_filter(
+        clauses,
+        params,
+        "a.pack",
+        _normalize_filter_values((*packs, pack), uppercase=True),
+    )
+    _append_in_filter(
+        clauses,
+        params,
+        "a.factory_code",
+        _normalize_filter_values((*factory_codes, factory_code), uppercase=True),
+    )
+    _append_in_filter(
+        clauses,
+        params,
+        "a.fc_month",
+        _normalize_filter_values((*months, month)),
+    )
+    _append_in_filter(
+        clauses,
+        params,
+        "a.merch",
+        _normalize_filter_values(merchs),
+    )
     if search.strip():
-        search_value = f"%{search.strip()}%"
+        search_value = f"%{search.strip().lower()}%"
         clauses.append(
-            "(a.working_number LIKE %s "
-            "OR COALESCE(f.factory_name, a.factory_name) LIKE %s)"
+            "(LOWER(a.pack) LIKE %s "
+            "OR LOWER(a.season) LIKE %s "
+            "OR LOWER(a.working_number) LIKE %s "
+            "OR LOWER(a.factory_code) LIKE %s "
+            "OR LOWER(COALESCE(f.factory_name, a.factory_name)) LIKE %s "
+            "OR LOWER(a.merch) LIKE %s)"
         )
-        params.extend((search_value, search_value))
+        params.extend((search_value,) * 6)
     return (" WHERE " + " AND ".join(clauses) if clauses else "", tuple(params))
 
 
 def _build_capacity_filters(
     *,
+    factory_codes: Sequence[str] = (),
+    months: Sequence[str] = (),
     factory_code: str = "",
     month: str = "",
     search: str = "",
 ) -> tuple[str, tuple[Any, ...]]:
     clauses: list[str] = []
     params: list[Any] = []
-    if factory_code.strip():
-        clauses.append("c.factory_code = %s")
-        params.append(factory_code.strip().upper())
-    if month.strip():
-        clauses.append("c.capacity_month = %s")
-        params.append(month.strip())
+    _append_in_filter(
+        clauses,
+        params,
+        "c.factory_code",
+        _normalize_filter_values((*factory_codes, factory_code), uppercase=True),
+    )
+    _append_in_filter(
+        clauses,
+        params,
+        "c.capacity_month",
+        _normalize_filter_values((*months, month)),
+    )
     if search.strip():
-        search_value = f"%{search.strip()}%"
+        search_value = f"%{search.strip().lower()}%"
         clauses.append(
-            "(c.factory_code LIKE %s "
-            "OR COALESCE(f.factory_name, c.factory_name) LIKE %s)"
+            "(LOWER(c.factory_code) LIKE %s "
+            "OR LOWER(COALESCE(f.factory_name, c.factory_name)) LIKE %s)"
         )
         params.extend((search_value, search_value))
     return (" WHERE " + " AND ".join(clauses) if clauses else "", tuple(params))
+
+
+def _normalize_filter_values(
+    values: Sequence[str],
+    *,
+    uppercase: bool = False,
+) -> tuple[str, ...]:
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for value in values:
+        item = str(value or "").strip()
+        if not item:
+            continue
+        item = item.upper() if uppercase else item
+        if item not in seen:
+            seen.add(item)
+            normalized.append(item)
+    return tuple(normalized)
+
+
+def _append_in_filter(
+    clauses: list[str],
+    params: list[Any],
+    column: str,
+    values: Sequence[str],
+) -> None:
+    if not values:
+        return
+    placeholders = ", ".join("%s" for _ in values)
+    clauses.append(f"{column} IN ({placeholders})")
+    params.extend(values)
 
 
 def list_all_styles(
     *,
     page: int,
     page_size: int,
+    seasons: Sequence[str] = (),
+    packs: Sequence[str] = (),
+    factory_codes: Sequence[str] = (),
+    months: Sequence[str] = (),
+    merchs: Sequence[str] = (),
     pack: str = "",
     factory_code: str = "",
     month: str = "",
@@ -296,6 +449,11 @@ def list_all_styles(
 ) -> dict[str, Any]:
     ensure_schema()
     where_sql, params = _build_all_styles_filters(
+        seasons=seasons,
+        packs=packs,
+        factory_codes=factory_codes,
+        months=months,
+        merchs=merchs,
         pack=pack,
         factory_code=factory_code,
         month=month,
@@ -355,50 +513,74 @@ def _select_all_style_by_id(record_id: int) -> dict[str, Any] | None:
 def create_all_style(payload: dict[str, Any], actor: str) -> dict[str, Any]:
     ensure_schema()
     with mysql_connection() as connection:
-        with connection.cursor() as cursor:
-            cursor.execute(
-                """
-                INSERT INTO tos_oc_all_styles
-                  (pack, season, working_number, factory_code, factory_name, merch,
-                   fc_month, fc_quantity, source_system, created_by, updated_by)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'manual', %s, %s)
-                """,
-                _all_style_values(payload) + (actor, actor),
-            )
-            record_id = int(cursor.lastrowid)
-        connection.commit()
+        try:
+            with connection.cursor() as cursor:
+                normalized = _with_active_factory_name(cursor, payload)
+                cursor.execute(
+                    """
+                    INSERT INTO tos_oc_all_styles
+                      (pack, season, working_number, factory_code, factory_name, merch,
+                       fc_month, fc_quantity, source_system, created_by, updated_by)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'manual', %s, %s)
+                    """,
+                    _all_style_values(normalized) + (actor, actor),
+                )
+                record_id = int(cursor.lastrowid)
+                _increment_oc_revision(cursor)
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
     return _select_all_style_by_id(record_id) or {}
 
 
 def update_all_style(record_id: int, payload: dict[str, Any], actor: str) -> dict[str, Any] | None:
     ensure_schema()
     with mysql_connection() as connection:
-        with connection.cursor() as cursor:
-            cursor.execute(
-                """
-                UPDATE tos_oc_all_styles
-                SET pack = %s, season = %s, working_number = %s, factory_code = %s,
-                    factory_name = %s, merch = %s, fc_month = %s, fc_quantity = %s,
-                    source_system = 'manual', updated_by = %s
-                WHERE id = %s
-                """,
-                _all_style_values(payload) + (actor, record_id),
-            )
-        connection.commit()
+        try:
+            with connection.cursor() as cursor:
+                normalized = _with_active_factory_name(cursor, payload)
+                cursor.execute(
+                    """
+                    UPDATE tos_oc_all_styles
+                    SET pack = %s, season = %s, working_number = %s, factory_code = %s,
+                        factory_name = %s, merch = %s, fc_month = %s, fc_quantity = %s,
+                        source_system = 'manual', updated_by = %s
+                    WHERE id = %s
+                    """,
+                    _all_style_values(normalized) + (actor, record_id),
+                )
+                if cursor.rowcount > 0 or _record_exists(
+                    cursor,
+                    "tos_oc_all_styles",
+                    record_id,
+                ):
+                    _increment_oc_revision(cursor)
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
     return _select_all_style_by_id(record_id)
 
 
 def delete_all_style(record_id: int) -> bool:
     ensure_schema()
     with mysql_connection() as connection:
-        with connection.cursor() as cursor:
-            cursor.execute("DELETE FROM tos_oc_all_styles WHERE id = %s", (record_id,))
-            deleted = cursor.rowcount > 0
-        connection.commit()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("DELETE FROM tos_oc_all_styles WHERE id = %s", (record_id,))
+                deleted = cursor.rowcount > 0
+                if deleted:
+                    _increment_oc_revision(cursor)
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
     return deleted
 
 
 def _all_style_values(payload: dict[str, Any]) -> tuple[Any, ...]:
+    fc_month = payload.get("fc_month")
     return (
         str(payload["pack"]).upper(),
         str(payload.get("season", "")),
@@ -406,8 +588,8 @@ def _all_style_values(payload: dict[str, Any]) -> tuple[Any, ...]:
         str(payload["factory_code"]).upper(),
         str(payload.get("factory_name", "")),
         str(payload.get("merch", "")),
-        str(payload["fc_month"]),
-        payload["fc_quantity"],
+        None if fc_month is None else str(fc_month),
+        payload.get("fc_quantity"),
     )
 
 
@@ -415,12 +597,16 @@ def list_factory_capacities(
     *,
     page: int,
     page_size: int,
+    factory_codes: Sequence[str] = (),
+    months: Sequence[str] = (),
     factory_code: str = "",
     month: str = "",
     search: str = "",
 ) -> dict[str, Any]:
     ensure_schema()
     where_sql, params = _build_capacity_filters(
+        factory_codes=factory_codes,
+        months=months,
         factory_code=factory_code,
         month=month,
         search=search,
@@ -479,45 +665,68 @@ def _select_capacity_by_id(record_id: int) -> dict[str, Any] | None:
 def create_factory_capacity(payload: dict[str, Any], actor: str) -> dict[str, Any]:
     ensure_schema()
     with mysql_connection() as connection:
-        with connection.cursor() as cursor:
-            cursor.execute(
-                """
-                INSERT INTO tos_oc_factory_capacity
-                  (factory_code, factory_name, capacity_month, capacity_value,
-                   source_system, created_by, updated_by)
-                VALUES (%s, %s, %s, %s, 'manual', %s, %s)
-                """,
-                _capacity_values(payload) + (actor, actor),
-            )
-            record_id = int(cursor.lastrowid)
-        connection.commit()
+        try:
+            with connection.cursor() as cursor:
+                normalized = _with_active_factory_name(cursor, payload)
+                cursor.execute(
+                    """
+                    INSERT INTO tos_oc_factory_capacity
+                      (factory_code, factory_name, capacity_month, capacity_value,
+                       source_system, created_by, updated_by)
+                    VALUES (%s, %s, %s, %s, 'manual', %s, %s)
+                    """,
+                    _capacity_values(normalized) + (actor, actor),
+                )
+                record_id = int(cursor.lastrowid)
+                _increment_oc_revision(cursor)
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
     return _select_capacity_by_id(record_id) or {}
 
 
 def update_factory_capacity(record_id: int, payload: dict[str, Any], actor: str) -> dict[str, Any] | None:
     ensure_schema()
     with mysql_connection() as connection:
-        with connection.cursor() as cursor:
-            cursor.execute(
-                """
-                UPDATE tos_oc_factory_capacity
-                SET factory_code = %s, factory_name = %s, capacity_month = %s,
-                    capacity_value = %s, source_system = 'manual', updated_by = %s
-                WHERE id = %s
-                """,
-                _capacity_values(payload) + (actor, record_id),
-            )
-        connection.commit()
+        try:
+            with connection.cursor() as cursor:
+                normalized = _with_active_factory_name(cursor, payload)
+                cursor.execute(
+                    """
+                    UPDATE tos_oc_factory_capacity
+                    SET factory_code = %s, factory_name = %s, capacity_month = %s,
+                        capacity_value = %s, source_system = 'manual', updated_by = %s
+                    WHERE id = %s
+                    """,
+                    _capacity_values(normalized) + (actor, record_id),
+                )
+                if cursor.rowcount > 0 or _record_exists(
+                    cursor,
+                    "tos_oc_factory_capacity",
+                    record_id,
+                ):
+                    _increment_oc_revision(cursor)
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
     return _select_capacity_by_id(record_id)
 
 
 def delete_factory_capacity(record_id: int) -> bool:
     ensure_schema()
     with mysql_connection() as connection:
-        with connection.cursor() as cursor:
-            cursor.execute("DELETE FROM tos_oc_factory_capacity WHERE id = %s", (record_id,))
-            deleted = cursor.rowcount > 0
-        connection.commit()
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("DELETE FROM tos_oc_factory_capacity WHERE id = %s", (record_id,))
+                deleted = cursor.rowcount > 0
+                if deleted:
+                    _increment_oc_revision(cursor)
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
     return deleted
 
 
@@ -528,6 +737,140 @@ def _capacity_values(payload: dict[str, Any]) -> tuple[Any, ...]:
         str(payload["capacity_month"]),
         payload["capacity_value"],
     )
+
+
+def save_all_styles_batch(
+    request: dict[str, Any],
+    actor: str,
+) -> dict[str, int]:
+    return _save_master_data_batch(
+        request=request,
+        actor=actor,
+        table="tos_oc_all_styles",
+        insert_sql="""
+            INSERT INTO tos_oc_all_styles
+              (pack, season, working_number, factory_code, factory_name, merch,
+               fc_month, fc_quantity, source_system, created_by, updated_by)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'manual', %s, %s)
+        """,
+        update_sql="""
+            UPDATE tos_oc_all_styles
+            SET pack = %s, season = %s, working_number = %s, factory_code = %s,
+                factory_name = %s, merch = %s, fc_month = %s, fc_quantity = %s,
+                source_system = 'manual', updated_by = %s,
+                updated_at = GREATEST(
+                    CURRENT_TIMESTAMP,
+                    DATE_ADD(updated_at, INTERVAL 1 SECOND)
+                )
+            WHERE id = %s AND updated_at = %s
+        """,
+        delete_sql="DELETE FROM tos_oc_all_styles WHERE id = %s AND updated_at = %s",
+        value_builder=_all_style_values,
+    )
+
+
+def save_factory_capacities_batch(
+    request: dict[str, Any],
+    actor: str,
+) -> dict[str, int]:
+    return _save_master_data_batch(
+        request=request,
+        actor=actor,
+        table="tos_oc_factory_capacity",
+        insert_sql="""
+            INSERT INTO tos_oc_factory_capacity
+              (factory_code, factory_name, capacity_month, capacity_value,
+               source_system, created_by, updated_by)
+            VALUES (%s, %s, %s, %s, 'manual', %s, %s)
+        """,
+        update_sql="""
+            UPDATE tos_oc_factory_capacity
+            SET factory_code = %s, factory_name = %s, capacity_month = %s,
+                capacity_value = %s, source_system = 'manual', updated_by = %s,
+                updated_at = GREATEST(
+                    CURRENT_TIMESTAMP,
+                    DATE_ADD(updated_at, INTERVAL 1 SECOND)
+                )
+            WHERE id = %s AND updated_at = %s
+        """,
+        delete_sql=(
+            "DELETE FROM tos_oc_factory_capacity "
+            "WHERE id = %s AND updated_at = %s"
+        ),
+        value_builder=_capacity_values,
+    )
+
+
+def _save_master_data_batch(
+    *,
+    request: dict[str, Any],
+    actor: str,
+    table: str,
+    insert_sql: str,
+    update_sql: str,
+    delete_sql: str,
+    value_builder: Callable[[dict[str, Any]], tuple[Any, ...]],
+) -> dict[str, int]:
+    ensure_schema()
+    creates = list(request.get("creates", []))
+    updates = list(request.get("updates", []))
+    deletes = list(request.get("deletes", []))
+    with mysql_connection() as connection:
+        try:
+            with connection.cursor() as cursor:
+                factory_names: dict[str, str] = {}
+                for item in creates:
+                    values = _with_active_factory_name(
+                        cursor,
+                        item["values"],
+                        factory_names,
+                    )
+                    cursor.execute(
+                        insert_sql,
+                        value_builder(values) + (actor, actor),
+                    )
+                for item in updates:
+                    values = _with_active_factory_name(
+                        cursor,
+                        item["values"],
+                        factory_names,
+                    )
+                    expected_updated_at = _mysql_timestamp(item["expected_updated_at"])
+                    cursor.execute(
+                        update_sql,
+                        value_builder(values)
+                        + (
+                            actor,
+                            item["id"],
+                            expected_updated_at,
+                        ),
+                    )
+                    if cursor.rowcount != 1 and not _optimistic_record_exists(
+                        cursor,
+                        table,
+                        item["id"],
+                        expected_updated_at,
+                    ):
+                        raise OcOptimisticLockError(item["id"])
+                for item in deletes:
+                    cursor.execute(
+                        delete_sql,
+                        (item["id"], _mysql_timestamp(item["expected_updated_at"])),
+                    )
+                    if cursor.rowcount != 1:
+                        raise OcOptimisticLockError(item["id"])
+                _increment_oc_revision(cursor)
+                revision = _read_oc_revision(cursor)
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+    return {
+        "created": len(creates),
+        "updated": len(updates),
+        "deleted": len(deletes),
+        "revision": revision,
+    }
 
 
 def find_import_batch(import_type: str, source_file_sha256: str) -> dict[str, Any] | None:
@@ -555,7 +898,6 @@ def bulk_upsert_all_styles(
     rows: Sequence[dict[str, Any]],
     imported_by: str,
 ) -> dict[str, Any]:
-    values = [_all_style_values(row) + (imported_by, imported_by) for row in rows]
     sql = """
         INSERT INTO tos_oc_all_styles
           (pack, season, working_number, factory_code, factory_name, merch,
@@ -571,8 +913,9 @@ def bulk_upsert_all_styles(
         import_type="all_styles",
         source_file_name=source_file_name,
         source_file_sha256=source_file_sha256,
-        values=values,
+        rows=rows,
         sql=sql,
+        value_builder=_all_style_values,
         imported_by=imported_by,
     )
 
@@ -585,7 +928,6 @@ def bulk_upsert_factory_capacities(
     rows: Sequence[dict[str, Any]],
     imported_by: str,
 ) -> dict[str, Any]:
-    values = [_capacity_values(row) + (imported_by, imported_by) for row in rows]
     sql = """
         INSERT INTO tos_oc_factory_capacity
           (factory_code, factory_name, capacity_month, capacity_value,
@@ -600,8 +942,9 @@ def bulk_upsert_factory_capacities(
         import_type="factory_capacity",
         source_file_name=source_file_name,
         source_file_sha256=source_file_sha256,
-        values=values,
+        rows=rows,
         sql=sql,
+        value_builder=_capacity_values,
         imported_by=imported_by,
     )
 
@@ -612,14 +955,23 @@ def _bulk_upsert_master_data(
     import_type: str,
     source_file_name: str,
     source_file_sha256: str,
-    values: Sequence[tuple[Any, ...]],
+    rows: Sequence[dict[str, Any]],
     sql: str,
+    value_builder: Callable[[dict[str, Any]], tuple[Any, ...]],
     imported_by: str,
 ) -> dict[str, Any]:
     ensure_schema()
     with mysql_connection() as connection:
         try:
             with connection.cursor() as cursor:
+                factory_names: dict[str, str] = {}
+                values = [
+                    value_builder(
+                        _with_active_factory_name(cursor, row, factory_names)
+                    )
+                    + (imported_by, imported_by)
+                    for row in rows
+                ]
                 cursor.execute(
                     """
                     INSERT INTO tos_oc_import_batches
@@ -639,11 +991,12 @@ def _bulk_upsert_master_data(
                 )
                 if values:
                     cursor.executemany(sql, list(values))
+                _increment_oc_revision(cursor)
             connection.commit()
         except Exception:
             connection.rollback()
             raise
-    return {"batch_id": batch_id, "imported_count": len(values), "duplicate": False}
+    return {"batch_id": batch_id, "imported_count": len(rows), "duplicate": False}
 
 
 def replace_release_orders(

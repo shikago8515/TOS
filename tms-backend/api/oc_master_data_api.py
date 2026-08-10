@@ -13,7 +13,9 @@ from fastapi import APIRouter, File, Header, HTTPException, Path as PathParam, Q
 from fastapi.responses import StreamingResponse
 
 from api.oc_schemas import (
+    AllStyleBatchRequest,
     AllStylePayload,
+    FactoryCapacityBatchRequest,
     FactoryCapacityPayload,
     FactoryPayload,
     FactoryStatusPayload,
@@ -26,6 +28,8 @@ from modules.oc_master_data_module import (
     parse_factory_capacity_workbook,
 )
 from utils.oc_store import (
+    OcFactoryUnavailableError,
+    OcOptimisticLockError,
     bulk_upsert_all_styles,
     bulk_upsert_factory_capacities,
     create_all_style,
@@ -39,6 +43,8 @@ from utils.oc_store import (
     list_all_styles,
     list_factory_capacities,
     list_oc_factories,
+    save_all_styles_batch,
+    save_factory_capacities_batch,
     set_oc_factory_active,
     update_all_style,
     update_factory_capacity,
@@ -57,6 +63,10 @@ def _actor(header_value: str | None) -> str:
 
 
 def _store_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, OcOptimisticLockError):
+        return HTTPException(status_code=409, detail="数据已被其他用户修改，请刷新后重试。")
+    if isinstance(exc, OcFactoryUnavailableError):
+        return HTTPException(status_code=422, detail="工厂不存在或已停用。")
     error_code = exc.args[0] if getattr(exc, "args", None) else None
     if error_code == 1062:
         return HTTPException(status_code=409, detail="相同业务键的数据已经存在。")
@@ -174,6 +184,11 @@ def get_revision() -> dict[str, Any]:
 def get_all_styles(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
+    seasons: list[str] | None = Query(default=None),
+    packs: list[str] | None = Query(default=None),
+    factory_codes: list[str] | None = Query(default=None),
+    months: list[str] | None = Query(default=None),
+    merchs: list[str] | None = Query(default=None),
     pack: str = Query(default="", max_length=64),
     factory_code: str = Query(default="", max_length=64),
     month: str = Query(default="", max_length=7),
@@ -183,6 +198,11 @@ def get_all_styles(
         return list_all_styles(
             page=page,
             page_size=page_size,
+            seasons=seasons or [],
+            packs=packs or [],
+            factory_codes=factory_codes or [],
+            months=months or [],
+            merchs=merchs or [],
             pack=pack,
             factory_code=factory_code,
             month=month,
@@ -199,6 +219,20 @@ def post_all_style(
 ) -> dict[str, Any]:
     try:
         return create_all_style(payload.model_dump(), _actor(x_tos_user))
+    except Exception as exc:
+        raise _store_error(exc) from exc
+
+
+@router.post("/all-styles/batch")
+def post_all_styles_batch(
+    payload: AllStyleBatchRequest,
+    x_tos_user: str | None = Header(default=None),
+) -> dict[str, int]:
+    try:
+        return save_all_styles_batch(
+            payload.model_dump(),
+            _actor(x_tos_user),
+        )
     except Exception as exc:
         raise _store_error(exc) from exc
 
@@ -236,6 +270,11 @@ def download_all_styles_template() -> StreamingResponse:
 
 @router.get("/all-styles/export")
 def export_all_styles(
+    seasons: list[str] | None = Query(default=None),
+    packs: list[str] | None = Query(default=None),
+    factory_codes: list[str] | None = Query(default=None),
+    months: list[str] | None = Query(default=None),
+    merchs: list[str] | None = Query(default=None),
     pack: str = Query(default="", max_length=64),
     factory_code: str = Query(default="", max_length=64),
     month: str = Query(default="", max_length=7),
@@ -245,6 +284,11 @@ def export_all_styles(
         result = list_all_styles(
             page=1,
             page_size=100000,
+            seasons=seasons or [],
+            packs=packs or [],
+            factory_codes=factory_codes or [],
+            months=months or [],
+            merchs=merchs or [],
             pack=pack,
             factory_code=factory_code,
             month=month,
@@ -273,6 +317,8 @@ async def import_all_styles(
 def get_factory_capacities(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
+    factory_codes: list[str] | None = Query(default=None),
+    months: list[str] | None = Query(default=None),
     factory_code: str = Query(default="", max_length=64),
     month: str = Query(default="", max_length=7),
     search: str = Query(default="", max_length=128),
@@ -281,6 +327,8 @@ def get_factory_capacities(
         return list_factory_capacities(
             page=page,
             page_size=page_size,
+            factory_codes=factory_codes or [],
+            months=months or [],
             factory_code=factory_code,
             month=month,
             search=search,
@@ -296,6 +344,20 @@ def post_factory_capacity(
 ) -> dict[str, Any]:
     try:
         return create_factory_capacity(payload.model_dump(), _actor(x_tos_user))
+    except Exception as exc:
+        raise _store_error(exc) from exc
+
+
+@router.post("/factory-capacities/batch")
+def post_factory_capacities_batch(
+    payload: FactoryCapacityBatchRequest,
+    x_tos_user: str | None = Header(default=None),
+) -> dict[str, int]:
+    try:
+        return save_factory_capacities_batch(
+            payload.model_dump(),
+            _actor(x_tos_user),
+        )
     except Exception as exc:
         raise _store_error(exc) from exc
 
@@ -333,6 +395,8 @@ def download_factory_capacity_template() -> StreamingResponse:
 
 @router.get("/factory-capacities/export")
 def export_factory_capacities(
+    factory_codes: list[str] | None = Query(default=None),
+    months: list[str] | None = Query(default=None),
     factory_code: str = Query(default="", max_length=64),
     month: str = Query(default="", max_length=7),
     search: str = Query(default="", max_length=128),
@@ -341,6 +405,8 @@ def export_factory_capacities(
         result = list_factory_capacities(
             page=1,
             page_size=100000,
+            factory_codes=factory_codes or [],
+            months=months or [],
             factory_code=factory_code,
             month=month,
             search=search,
