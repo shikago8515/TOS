@@ -1,3 +1,38 @@
+## [1.0.0-beta.3.132](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.131...v1.0.0-beta.3.132) (2026-08-10)
+
+### Features
+
+* 完善 OC Available 展示和自动刷新 ([d212804](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d2128040e2497accf62f81afa8c9ede54022dd56))
+* 按季节和实际 Pack 计算 OC ([3f4870c](http://172.16.48.208:3001/luenthai-ai/TOS/commit/3f4870c2c2cf4f3fbe19a89739124966f1045106))
+* 支持 All Styles 批量编辑和多选筛选 ([e2e7c88](http://172.16.48.208:3001/luenthai-ai/TOS/commit/e2e7c88d7707228f33c2ad5f3a312bcf08bd62d6))
+* 支持 Factory OC 按月份批量维护 ([2f5e072](http://172.16.48.208:3001/luenthai-ai/TOS/commit/2f5e072d9585b8c61f0fdf474c3f00b371cb90d9))
+* 添加 Database 工厂管理页面 ([436c220](http://172.16.48.208:3001/luenthai-ai/TOS/commit/436c220d0258c4da443a071853ea7ce4b8eac86e))
+* 添加 OC 前端批量编辑基础能力 ([480bd23](http://172.16.48.208:3001/luenthai-ai/TOS/commit/480bd23f1e0db2dbfda8020f7dcb45752c260481))
+* 添加 OC 工厂主数据 API ([2ce3086](http://172.16.48.208:3001/luenthai-ai/TOS/commit/2ce3086848b3888388541790895e7e96a5a9b1e2))
+* 添加 OC 工厂主数据与版本表迁移 ([b2f3dd5](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b2f3dd5ea6cabb31da0ff17cc0158bd9f7d7fe13))
+* 添加 OC 批量状态与自动刷新接口 ([88fb030](http://172.16.48.208:3001/luenthai-ai/TOS/commit/88fb030d89d2e11d14b844b35f19238274f9f434))
+* 添加 OC 批量编辑事务接口 ([d25094a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d25094a71d774f04ce2d73116abc8f6b6f0c7f22))
+
+### Bug Fixes
+
+* 保持 OC revision 单调恢复 ([21cd8df](http://172.16.48.208:3001/luenthai-ai/TOS/commit/21cd8dfc3c189e5ade9206fc841c2ed67d17910d))
+* 修正 OC 筛选工厂排序查询 ([ed9d3cb](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ed9d3cbcb4ddc6c41a59c5bdd6c2fe847ff49af6))
+* 修正空 FC 的跨期映射 ([6da5292](http://172.16.48.208:3001/luenthai-ai/TOS/commit/6da5292123910ff64b0446c66fcf4f49f1f463e3))
+* 加固 All Styles 批量编辑状态 ([4530e62](http://172.16.48.208:3001/luenthai-ai/TOS/commit/4530e627e1419a50f9687984fc77323e6867bdff))
+* 加固 Factory OC 全局冲突与排序 ([4c4ed2c](http://172.16.48.208:3001/luenthai-ai/TOS/commit/4c4ed2c965bca9fa6834f2d3f4dbb4c8726458ac))
+* 加固 OC Available 状态与轮询 ([90d2d12](http://172.16.48.208:3001/luenthai-ai/TOS/commit/90d2d12bfb080cb6e17b27aac6cba420c5043d86))
+* 区分 OC 已观察与已同步版本 ([6a4040d](http://172.16.48.208:3001/luenthai-ai/TOS/commit/6a4040d298b5fffc29646d2fefb849d6d31d07c2))
+* 原子刷新 OC Available 查询状态 ([1eb37d8](http://172.16.48.208:3001/luenthai-ai/TOS/commit/1eb37d8e44919b8335fd9831dfdd9bb0bfbd0a37))
+* 完善 OC 工厂主数据迁移 ([c64114e](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c64114e79793e0e00ad0364f6ec94bc144f8a08c))
+* 对齐 OC 前端与后端契约 ([7928ee2](http://172.16.48.208:3001/luenthai-ai/TOS/commit/7928ee2977c47c2156db2336bb6162d6004ae76c))
+* 拒绝重复 OC 状态覆盖单元格 ([c0e923e](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c0e923e99578bda8ef3a4825a812c39167a6eaf3))
+* 收紧 OC revision 健康授权 ([4229ea6](http://172.16.48.208:3001/luenthai-ai/TOS/commit/4229ea6849257b9980b44fb49918dddb2e50ef63))
+* 收紧 OC 批量维护一致性 ([2eda6c2](http://172.16.48.208:3001/luenthai-ai/TOS/commit/2eda6c2a83471a635930df238bc67037df60604c))
+* 收紧 OC 查询类型契约 ([d1dedae](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d1dedaebda2a591372b52c66eb5737767cb10967))
+* 消除 All Styles 批量编辑竞态 ([0f41425](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0f41425c58b5b616fb7f0e7eba12dea27e8091a4))
+* 稳定工厂管理页面异步交互 ([4d235c9](http://172.16.48.208:3001/luenthai-ai/TOS/commit/4d235c9c41f97e8d7861ee5ebbadd824f55e6b4b))
+* 统一 OC 汇总与导出排序 ([a155ba7](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a155ba76a0158c0b6b3e4fbddf2dae307c86a713))
+
 ## [1.0.0-beta.3.131](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.130...v1.0.0-beta.3.131) (2026-08-10)
 
 ### Features

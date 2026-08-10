@@ -260,6 +260,16 @@
     "description": "以北京 3.76 热补丁为必须保留的最新来源，与当前 Git 和本机源码逐文件合并；保留 Proceed with Request（F 类）采集、Handle Request 的真实 PO/Request 映射、Release/Unrelease 对 Factory 与 Working Number 的补全，并将 Excel 上传链路统一为前端直连本机 Playwright 执行器。合并版直接发布为 4.0，同步本机、两台服务器与 Git。"
   },
   {
+    "recordKey": "release-v1.0.0-beta.3.132",
+    "version": "1.0.0-beta.3.132",
+    "releaseDate": "2026-08-11",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.132",
+    "description": "Release v1.0.0-beta.3.132. Channel: beta.3. Commit: 2de1c4fce139ff249be94de2bdff29584f03282f. Release notes: 完善 OC Available 展示和自动刷新；支持 Factory OC 按月份批量维护；支持 All Styles 批量编辑和多选筛选."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.131",
     "version": "1.0.0-beta.3.131",
     "releaseDate": "2026-08-10",
