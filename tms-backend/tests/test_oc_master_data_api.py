@@ -78,6 +78,57 @@ class OcMasterDataApiTests(unittest.TestCase):
         self.assertEqual(response.json()["factory_code"], "F001")
         self.assertEqual(save.call_args.args[1], "Sophia")
 
+    def test_all_styles_allows_optional_month_and_quantity(self) -> None:
+        client = _client()
+        payload = {
+            "pack": "SS27 RC ANIMAL PACK-WOMEN",
+            "season": "SS27",
+            "working_number": "RC27010W007",
+            "factory_code": "1L8012",
+            "factory_name": "VENT",
+            "merch": "Maggie",
+            "fc_month": None,
+            "fc_quantity": None,
+        }
+        saved = {**_all_style_row(), **payload}
+
+        with patch.object(oc_master_data_api, "create_all_style", return_value=saved) as save:
+            response = client.post("/api/oc-master-data/all-styles", json=payload)
+
+        self.assertEqual(response.status_code, 201)
+        self.assertIsNone(save.call_args.args[0]["fc_month"])
+        self.assertIsNone(save.call_args.args[0]["fc_quantity"])
+
+    def test_batch_saves_all_styles_in_one_store_call(self) -> None:
+        client = _client()
+        payload = {
+            "upserts": [
+                {
+                    "id": 7,
+                    "pack": "SS27 RC ANIMAL PACK-WOMEN",
+                    "season": "SS27",
+                    "working_number": "RC27010W007",
+                    "factory_code": "1L8012",
+                    "factory_name": "VENT",
+                    "merch": "Maggie",
+                    "fc_month": None,
+                    "fc_quantity": None,
+                }
+            ],
+            "delete_ids": [8, 9],
+        }
+
+        with patch.object(
+            oc_master_data_api,
+            "save_all_styles_batch",
+            return_value={"saved_count": 1, "deleted_count": 2},
+        ) as save:
+            response = client.post("/api/oc-master-data/all-styles/batch", json=payload)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"saved_count": 1, "deleted_count": 2})
+        self.assertEqual(save.call_args.kwargs["delete_ids"], [8, 9])
+
     def test_rejects_negative_capacity_before_store_write(self) -> None:
         client = _client()
 

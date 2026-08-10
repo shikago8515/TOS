@@ -7,7 +7,11 @@
     "整合 Shipping 最终结果与 PDF 自动核对",
     "更新 TOS 品牌与人物导航"
   ],
-  "improved": [],
+  "improved": [
+    "All Styles、Factory OC 与 OC Available 统一为 Excel 式工作簿，支持直接录入、框选复制粘贴、批量修改、固定分页、全屏及字体和表格配色",
+    "Factory Code 选择后自动带出 Factory，支持维护新工厂；FC Month 与 FC Qty 改为选填，数量统一使用 pcs 和千分位显示",
+    "OC Available 支持月份筛选、整包全 Y/全 N、当前视图复制和明细/汇总导出，汇总直接展示具体工厂与真实 Pack 名称"
+  ],
   "fixed": [
     "移除通用工具中的网页自动化汇总页面，保留各业务自动化模块入口"
   ],

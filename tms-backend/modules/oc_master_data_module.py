@@ -57,6 +57,12 @@ def normalize_month_value(value: Any, *, row_number: int, field_label: str) -> s
     return f"{match.group(1)}-{month:02d}"
 
 
+def normalize_optional_month_value(value: Any, *, row_number: int, field_label: str) -> str | None:
+    if value is None or str(value).strip() == "":
+        return None
+    return normalize_month_value(value, row_number=row_number, field_label=field_label)
+
+
 def parse_non_negative_decimal(value: Any, *, row_number: int, field_label: str) -> Decimal:
     if isinstance(value, bool) or value is None:
         raise ValueError(f"第 {row_number} 行 {field_label} 必须是有效数字。")
@@ -70,6 +76,17 @@ def parse_non_negative_decimal(value: Any, *, row_number: int, field_label: str)
     if number < 0:
         raise ValueError(f"第 {row_number} 行 {field_label} 不能为负数。")
     return number
+
+
+def parse_optional_non_negative_decimal(
+    value: Any,
+    *,
+    row_number: int,
+    field_label: str,
+) -> Decimal | None:
+    if value is None or str(value).strip() == "":
+        return None
+    return parse_non_negative_decimal(value, row_number=row_number, field_label=field_label)
 
 
 def required_text(value: Any, *, row_number: int, field_label: str) -> str:
@@ -137,12 +154,12 @@ def parse_all_styles_workbook(path: str | Path, file_label: str) -> list[dict[st
                         row_number=row_number,
                         field_label="Merch",
                     ),
-                    "fc_month": normalize_month_value(
+                    "fc_month": normalize_optional_month_value(
                         _row_value(row_values, columns["fc month"]),
                         row_number=row_number,
                         field_label="FC Month",
                     ),
-                    "fc_quantity": parse_non_negative_decimal(
+                    "fc_quantity": parse_optional_non_negative_decimal(
                         _row_value(row_values, columns["fc quantity"]),
                         row_number=row_number,
                         field_label="FC Quantity",
@@ -216,7 +233,7 @@ def build_all_styles_workbook(rows: list[dict[str, Any]] | None = None) -> Bytes
             row.get("factory_name", ""),
             row.get("merch", ""),
             row.get("fc_month", ""),
-            row.get("fc_quantity", 0),
+            row.get("fc_quantity"),
         ]
         for row in (rows or [])
     ]

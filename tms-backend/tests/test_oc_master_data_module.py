@@ -80,6 +80,34 @@ class OcMasterDataWorkbookTests(unittest.TestCase):
             }
         ])
 
+    def test_all_styles_import_keeps_forecast_month_and_quantity_optional(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "optional-forecast.xlsx"
+            workbook = Workbook()
+            sheet = workbook.active
+            sheet.append(
+                [
+                    "Pack",
+                    "Season",
+                    "Working Number",
+                    "Factory Code",
+                    "Factory",
+                    "Merch",
+                    "FC Month",
+                    "FC Quantity (Pieces)",
+                ]
+            )
+            sheet.append(
+                ["SS27 RC ANIMAL PACK-WOMEN", "SS27", "RC27010W007", "1L8012", "VENT", "Maggie", None, None]
+            )
+            workbook.save(path)
+            workbook.close()
+
+            rows = parse_all_styles_workbook(path, "optional-forecast.xlsx")
+
+        self.assertIsNone(rows[0]["fc_month"])
+        self.assertIsNone(rows[0]["fc_quantity"])
+
     def test_rejects_all_styles_missing_required_header_with_diagnostics(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "bad-styles.xlsx"

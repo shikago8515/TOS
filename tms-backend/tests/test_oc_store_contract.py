@@ -49,6 +49,10 @@ class OcStoreContractTests(unittest.TestCase):
         ddl = "\n".join(mysql_store.SCHEMA_DDL)
 
         self.assertIn("CREATE TABLE IF NOT EXISTS tos_oc_all_styles", ddl)
+        self.assertIn("CREATE TABLE IF NOT EXISTS tos_oc_factory_directory", ddl)
+        self.assertIn("CREATE TABLE IF NOT EXISTS tos_schema_migrations", ddl)
+        self.assertIn("fc_month CHAR(7) NULL", ddl)
+        self.assertIn("fc_quantity DECIMAL(18, 2) NULL", ddl)
         self.assertIn("uq_tos_oc_all_styles_business", ddl)
         self.assertIn("CREATE TABLE IF NOT EXISTS tos_oc_factory_capacity", ddl)
         self.assertIn("uq_tos_oc_factory_capacity_business", ddl)
@@ -71,7 +75,29 @@ class OcStoreContractTests(unittest.TestCase):
         self.assertIn("factory_code = %s", where_sql)
         self.assertIn("fc_month = %s", where_sql)
         self.assertNotIn("W-001", where_sql)
-        self.assertEqual(params, ("SS26", "F001", "2026-09", "%W-001%", "%W-001%"))
+        self.assertIn("LOWER(working_number) LIKE %s", where_sql)
+        self.assertIn("LOWER(factory_code) LIKE %s", where_sql)
+        self.assertEqual(
+            params,
+            ("SS26", "F001", "2026-09", *("%w-001%",) * 6),
+        )
+
+    def test_all_styles_filters_accept_multiple_existing_values(self) -> None:
+        from utils.oc_store import _build_all_styles_filters
+
+        where_sql, params = _build_all_styles_filters(
+            pack=["PACK A", "PACK B"],
+            factory_code=["1l8006", "3lp001"],
+            month=["2026-09", "2026-10"],
+        )
+
+        self.assertIn("pack IN (%s, %s)", where_sql)
+        self.assertIn("factory_code IN (%s, %s)", where_sql)
+        self.assertIn("fc_month IN (%s, %s)", where_sql)
+        self.assertEqual(
+            params,
+            ("PACK A", "PACK B", "1L8006", "3LP001", "2026-09", "2026-10"),
+        )
 
     def test_release_import_replaces_active_snapshot_in_one_commit(self) -> None:
         from utils import oc_store
@@ -110,6 +136,51 @@ class OcStoreContractTests(unittest.TestCase):
         self.assertEqual(connection.commit_count, 1)
         self.assertEqual(connection.rollback_count, 0)
         self.assertEqual(result, {"batch_id": "batch-1", "imported_count": 1, "duplicate": False})
+
+    def test_status_override_batch_is_normalized_and_committed_once(self) -> None:
+        from utils import oc_store
+
+        connection = RecordingConnection()
+
+        @contextmanager
+        def connection_context() -> Iterator[RecordingConnection]:
+            yield connection
+
+        with patch.object(oc_store, "ensure_schema"), patch.object(
+            oc_store,
+            "mysql_connection",
+            side_effect=connection_context,
+        ):
+            result = oc_store.upsert_status_overrides_batch(
+                [
+                    {
+                        "factory_code": "f001",
+                        "order_month": "2026-09",
+                        "pack": "animal pack",
+                        "status": "y",
+                    },
+                    {
+                        "factory_code": "f002",
+                        "order_month": "2026-09",
+                        "pack": "animal pack",
+                        "status": "n",
+                    },
+                ],
+                "tester",
+            )
+
+        self.assertEqual(len(connection.cursor_instance.executemany_calls), 1)
+        _sql, params = connection.cursor_instance.executemany_calls[0]
+        self.assertEqual(
+            params,
+            [
+                ("F001", "2026-09", "ANIMAL PACK", "Y", "tester"),
+                ("F002", "2026-09", "ANIMAL PACK", "N", "tester"),
+            ],
+        )
+        self.assertEqual(connection.commit_count, 1)
+        self.assertEqual(connection.rollback_count, 0)
+        self.assertEqual(result, {"updated_count": 2, "updated_by": "tester"})
 
     def test_unchanged_all_style_update_still_returns_existing_record(self) -> None:
         from utils import oc_store

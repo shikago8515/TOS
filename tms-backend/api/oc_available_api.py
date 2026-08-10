@@ -2,17 +2,18 @@ from __future__ import annotations
 
 import tempfile
 import uuid
+import re
 from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, File, Header, HTTPException, Query, UploadFile
 
 from api.oc_master_data_api import _actor, _read_xlsx_upload, _store_error, _xlsx_response
-from api.oc_schemas import StatusOverridePayload
+from api.oc_schemas import StatusOverrideBatchPayload, StatusOverridePayload
 from modules.oc_available_module import (
     build_oc_result_workbook,
     calculate_oc_matrix,
-    default_packs_for_year,
+    default_seasons_for_year,
     parse_release_orders_workbook,
 )
 from utils.oc_store import (
@@ -21,17 +22,37 @@ from utils.oc_store import (
     load_oc_calculation_inputs,
     replace_release_orders,
     upsert_status_override,
+    upsert_status_overrides_batch,
 )
 
 
 router = APIRouter(prefix="/oc-available", tags=["OC Available"])
 
 
+def _season_key(value: str) -> str:
+    text = re.sub(r"[^A-Z0-9]", "", value.upper())
+    leading = re.fullmatch(r"(SS|FW|AW)(\d{2}|\d{4})", text)
+    trailing = re.fullmatch(r"(\d{2}|\d{4})(SS|FW|AW)", text)
+    if leading:
+        code, year = leading.groups()
+    elif trailing:
+        year, code = trailing.groups()
+    else:
+        return text
+    return f"{'FW' if code in {'FW', 'AW'} else 'SS'}{year[-2:]}"
+
+
 def _selected_packs(year: int, packs: list[str]) -> list[str]:
-    return [pack.upper() for pack in packs if pack.strip()] or default_packs_for_year(year)
+    del year
+    return [pack.upper() for pack in packs if pack.strip()]
 
 
-def _matrix(year: int, factory_codes: list[str], packs: list[str]) -> dict[str, Any]:
+def _matrix(
+    year: int,
+    factory_codes: list[str],
+    packs: list[str],
+    months: list[str],
+) -> dict[str, Any]:
     selected_packs = _selected_packs(year, packs)
     try:
         inputs = load_oc_calculation_inputs(
@@ -49,6 +70,7 @@ def _matrix(year: int, factory_codes: list[str], packs: list[str]) -> dict[str, 
         year=year,
         factory_codes=factory_codes,
         packs=selected_packs,
+        months=months,
     )
 
 
@@ -58,10 +80,29 @@ def get_filters(year: int = Query(ge=2000, le=2100)) -> dict[str, Any]:
         options = list_oc_filter_options(year)
     except Exception as exc:
         raise _store_error(exc) from exc
-    defaults = default_packs_for_year(year)
-    database_packs = [str(pack).upper() for pack in options.get("packs", [])]
-    packs = defaults + sorted(pack for pack in set(database_packs) if pack not in defaults)
-    return {"year": year, "factories": options.get("factories", []), "packs": packs}
+    seasons = default_seasons_for_year(year)
+    season_set = {season.upper() for season in seasons}
+    pack_options = [
+        {
+            "pack": str(item.get("pack", "")).strip(),
+            "season": str(item.get("season", "")).strip(),
+        }
+        for item in options.get("pack_options", [])
+        if str(item.get("pack", "")).strip()
+    ]
+    database_packs = sorted({
+        item["pack"]
+        for item in pack_options
+        if _season_key(item["season"]) in season_set
+    })
+    return {
+        "year": year,
+        "factories": options.get("factories", []),
+        "packs": database_packs,
+        "pack_options": pack_options,
+        "default_packs": database_packs,
+        "seasons": seasons,
+    }
 
 
 @router.get("/matrix")
@@ -69,8 +110,9 @@ def get_matrix(
     year: int = Query(ge=2000, le=2100),
     factory_codes: list[str] = Query(default=[]),
     packs: list[str] = Query(default=[]),
+    months: list[str] = Query(default=[]),
 ) -> dict[str, Any]:
-    return _matrix(year, factory_codes, packs)
+    return _matrix(year, factory_codes, packs, months)
 
 
 @router.put("/status-overrides")
@@ -80,6 +122,20 @@ def put_status_override(
 ) -> dict[str, Any]:
     try:
         return upsert_status_override(payload.model_dump(), _actor(x_tos_user))
+    except Exception as exc:
+        raise _store_error(exc) from exc
+
+
+@router.put("/status-overrides/batch")
+def put_status_overrides_batch(
+    payload: StatusOverrideBatchPayload,
+    x_tos_user: str | None = Header(default=None),
+) -> dict[str, Any]:
+    try:
+        return upsert_status_overrides_batch(
+            [item.model_dump() for item in payload.items],
+            _actor(x_tos_user),
+        )
     except Exception as exc:
         raise _store_error(exc) from exc
 
@@ -125,8 +181,9 @@ def export_oc_available(
     year: int = Query(ge=2000, le=2100),
     factory_codes: list[str] = Query(default=[]),
     packs: list[str] = Query(default=[]),
+    months: list[str] = Query(default=[]),
     view: Literal["detail", "summary"] = Query(default="detail"),
 ) -> Any:
-    result = _matrix(year, factory_codes, packs)
+    result = _matrix(year, factory_codes, packs, months)
     filename = "oc-available-summary.xlsx" if view == "summary" else "oc-available-detail.xlsx"
     return _xlsx_response(build_oc_result_workbook(result, view), filename)

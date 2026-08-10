@@ -10,15 +10,25 @@ const pageSource = readFileSync(
 
 describe('SophiaOcAvailablePage source', () => {
   it('provides filters, release import, both views, warnings, and exports', () => {
+    expect(pageSource).toContain('<OcWorkbookShell')
+    expect(pageSource).toContain('<OcWorkbookTabs')
     expect(pageSource).toContain('v-model="year"')
     expect(pageSource).toContain('v-model="selectedFactories"')
     expect(pageSource).toContain('v-model="selectedPacks"')
+    expect(pageSource).toContain('v-model="selectedMonths"')
     expect(pageSource).toContain('accept=".xlsx"')
     expect(pageSource).toContain("activeView === 'detail'")
-    expect(pageSource).toContain('matrix.summary')
+    expect(pageSource).toContain('filteredSummary')
     expect(pageSource).toContain('matrix.warnings')
     expect(pageSource).toContain("exportView('detail')")
     expect(pageSource).toContain("exportView('summary')")
+    expect(pageSource).toContain('<ElPagination')
+    expect(pageSource).toContain(':data="pagedDetails"')
+    expect(pageSource).toContain(':data="pagedSummary"')
+    expect(pageSource).toContain(':index="tableRowIndex"')
+    expect(pageSource).toContain('return (page.value - 1) * pageSize.value + index + 1')
+    expect(pageSource).toContain('<OcWorkbookAppearancePopover')
+    expect(pageSource).toContain('copyCurrentView')
   })
 
   it('keeps calculated availability read-only while allowing Y/N overrides', () => {
@@ -26,5 +36,13 @@ describe('SophiaOcAvailablePage source', () => {
     expect(pageSource).toContain('changeStatus(scope.row, pack, value)')
     expect(pageSource).toContain('<ElOption label="Y" value="Y" />')
     expect(pageSource).toContain('<ElOption label="N" value="N" />')
+    expect(pageSource).toContain("changePackStatus(pack, 'Y')")
+    expect(pageSource).toContain("changePackStatus(pack, 'N')")
+    expect(pageSource).toContain('saveStatusOverridesBatch')
+  })
+
+  it('shows concrete factories in the summary instead of only a count', () => {
+    expect(pageSource).toContain('summaryFactories(scope.row)')
+    expect(pageSource).toContain('row.factories || []')
   })
 })

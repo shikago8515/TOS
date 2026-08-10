@@ -23,7 +23,7 @@ ZERO = Decimal("0")
 THOUSAND = Decimal("1000")
 
 
-def default_packs_for_year(year: int) -> list[str]:
+def default_seasons_for_year(year: int) -> list[str]:
     current = year % 100
     following = (year + 1) % 100
     return [f"SS{current:02d}", f"FW{current:02d}", f"SS{following:02d}"]
@@ -123,16 +123,19 @@ def calculate_oc_matrix(
     year: int,
     factory_codes: list[str],
     packs: list[str],
+    months: list[str] | None = None,
 ) -> dict[str, Any]:
     selected_factories = {code.strip().upper() for code in factory_codes if code.strip()}
     selected_packs = [pack.strip().upper() for pack in packs if pack.strip()]
     selected_pack_set = set(selected_packs)
+    selected_months = {month.strip() for month in (months or []) if month.strip()}
     year_prefix = f"{year:04d}-"
 
     filtered_styles = [
         row
         for row in styles
         if str(row.get("fc_month", "")).startswith(year_prefix)
+        and (not selected_months or str(row.get("fc_month", "")) in selected_months)
         and (not selected_factories or str(row.get("factory_code", "")).upper() in selected_factories)
         and (not selected_pack_set or str(row.get("pack", "")).upper() in selected_pack_set)
     ]
@@ -160,6 +163,8 @@ def calculate_oc_matrix(
     for release_order in release_orders:
         month = _month_from_date(release_order["podd"])
         if not month.startswith(year_prefix):
+            continue
+        if selected_months and month not in selected_months:
             continue
         working_number = str(release_order["working_number"]).strip()
         targets = working_targets.get(working_number, set())
@@ -195,6 +200,8 @@ def calculate_oc_matrix(
         month = str(capacity["capacity_month"])
         if not month.startswith(year_prefix):
             continue
+        if selected_months and month not in selected_months:
+            continue
         if selected_factories and factory_code not in selected_factories:
             continue
         factory_names[factory_code] = str(capacity.get("factory_name", factory_names.get(factory_code, "")))
@@ -222,7 +229,10 @@ def calculate_oc_matrix(
             forecast = forecast_by_key.get((factory_code, month, pack), ZERO)
             existing = existing_by_key.get((factory_code, month, pack), ZERO)
             override_status = override_by_key.get((factory_code, month, pack))
-            default_status = "Y" if existing >= forecast and forecast > ZERO else "N"
+            # Business rule from the OC Available specification: once a pack
+            # has any released order quantity, it is considered ordered by
+            # default. Users can still override an individual month to N.
+            default_status = "Y" if existing > ZERO else "N"
             status = override_status or default_status
             planned = ZERO if status == "Y" else max(forecast - existing, ZERO)
             existing_total += existing
@@ -274,6 +284,16 @@ def calculate_oc_matrix(
             {
                 "month": month,
                 "factory_count": len({row["factory_code"] for row in rows}),
+                "factories": [
+                    {"factory_code": factory_code, "factory_name": factory_name}
+                    for factory_code, factory_name in sorted(
+                        {
+                            (str(row.get("factory_code", "")), str(row.get("factory_name", "")))
+                            for row in rows
+                            if row.get("factory_code")
+                        }
+                    )
+                ],
                 "capacity_value": capacity_total,
                 "existing_order_quantity": existing_total,
                 "planned_total_order": planned_total,
@@ -297,7 +317,7 @@ def build_oc_result_workbook(result: dict[str, Any], view: str) -> BytesIO:
         sheet.title = "OC Summary"
         headers = [
             "Month",
-            "Factory Count",
+            "Factories",
             "OC (K pcs)",
             "Existing Order (K pcs)",
             "Planned Total (K pcs)",
@@ -308,7 +328,10 @@ def build_oc_result_workbook(result: dict[str, Any], view: str) -> BytesIO:
             sheet.append(
                 [
                     row.get("month", ""),
-                    row.get("factory_count", 0),
+                    "、".join(
+                        f"{factory.get('factory_code', '')} · {factory.get('factory_name', '')}"
+                        for factory in row.get("factories", [])
+                    ) or row.get("factory_count", 0),
                     _to_k_pieces(row.get("capacity_value")),
                     _to_k_pieces(row.get("existing_order_quantity", 0)),
                     _to_k_pieces(row.get("planned_total_order", 0)),

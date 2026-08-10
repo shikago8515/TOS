@@ -12,7 +12,13 @@ from typing import Any
 from fastapi import APIRouter, File, Header, HTTPException, Query, UploadFile, status
 from fastapi.responses import StreamingResponse
 
-from api.oc_schemas import AllStylePayload, FactoryCapacityPayload
+from api.oc_schemas import (
+    AllStyleBatchPayload,
+    AllStylePayload,
+    FactoryCapacityBatchPayload,
+    FactoryCapacityPayload,
+    FactoryDirectoryPayload,
+)
 from modules.oc_master_data_module import (
     build_all_styles_workbook,
     build_factory_capacity_workbook,
@@ -23,13 +29,20 @@ from utils.oc_store import (
     bulk_upsert_all_styles,
     bulk_upsert_factory_capacities,
     create_all_style,
+    create_factory_directory,
     create_factory_capacity,
     delete_all_style,
     delete_factory_capacity,
     find_import_batch,
     list_all_styles,
+    list_all_style_filter_options,
+    list_factory_directory,
     list_factory_capacities,
+    list_factory_capacity_filter_options,
+    save_factory_capacities_batch,
+    save_all_styles_batch,
     update_all_style,
+    update_factory_directory,
     update_factory_capacity,
 )
 
@@ -77,18 +90,24 @@ async def _read_xlsx_upload(file: UploadFile) -> tuple[str, bytes, str]:
 def get_all_styles(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
-    pack: str = Query(default="", max_length=64),
-    factory_code: str = Query(default="", max_length=64),
-    month: str = Query(default="", max_length=7),
+    pack: list[str] | None = Query(default=None),
+    season: list[str] | None = Query(default=None),
+    factory_code: list[str] | None = Query(default=None),
+    factory_name: list[str] | None = Query(default=None),
+    merch: list[str] | None = Query(default=None),
+    month: list[str] | None = Query(default=None),
     search: str = Query(default="", max_length=128),
 ) -> dict[str, Any]:
     try:
         return list_all_styles(
             page=page,
             page_size=page_size,
-            pack=pack,
-            factory_code=factory_code,
-            month=month,
+            pack=pack or [],
+            season=season or [],
+            factory_code=factory_code or [],
+            factory_name=factory_name or [],
+            merch=merch or [],
+            month=month or [],
             search=search,
         )
     except Exception as exc:
@@ -104,6 +123,69 @@ def post_all_style(
         return create_all_style(payload.model_dump(), _actor(x_tos_user))
     except Exception as exc:
         raise _store_error(exc) from exc
+
+
+@router.post("/all-styles/batch")
+def post_all_styles_batch(
+    payload: AllStyleBatchPayload,
+    x_tos_user: str | None = Header(default=None),
+) -> dict[str, int]:
+    try:
+        return save_all_styles_batch(
+            upserts=[item.model_dump() for item in payload.upserts],
+            delete_ids=payload.delete_ids,
+            actor=_actor(x_tos_user),
+        )
+    except Exception as exc:
+        raise _store_error(exc) from exc
+
+
+@router.get("/all-styles/filter-options")
+def get_all_style_filter_options() -> dict[str, Any]:
+    try:
+        return list_all_style_filter_options()
+    except Exception as exc:
+        raise _store_error(exc) from exc
+
+
+@router.get("/factories")
+def get_factory_directory() -> list[dict[str, Any]]:
+    try:
+        return list_factory_directory()
+    except Exception as exc:
+        raise _store_error(exc) from exc
+
+
+@router.post("/factories", status_code=status.HTTP_201_CREATED)
+def post_factory_directory(
+    payload: FactoryDirectoryPayload,
+    x_tos_user: str | None = Header(default=None),
+) -> dict[str, Any]:
+    try:
+        return create_factory_directory(payload.model_dump(), _actor(x_tos_user))
+    except Exception as exc:
+        raise _store_error(exc) from exc
+
+
+@router.put("/factories/{factory_code}")
+def put_factory_directory(
+    factory_code: str,
+    payload: FactoryDirectoryPayload,
+    x_tos_user: str | None = Header(default=None),
+) -> dict[str, Any]:
+    if payload.factory_code.strip().upper() != factory_code.strip().upper():
+        raise HTTPException(status_code=400, detail="Factory Code 创建后不可修改。")
+    try:
+        record = update_factory_directory(
+            factory_code,
+            payload.factory_name,
+            _actor(x_tos_user),
+        )
+    except Exception as exc:
+        raise _store_error(exc) from exc
+    if record is None:
+        raise HTTPException(status_code=404, detail="工厂不存在。")
+    return record
 
 
 @router.put("/all-styles/{record_id}")
@@ -139,18 +221,24 @@ def download_all_styles_template() -> StreamingResponse:
 
 @router.get("/all-styles/export")
 def export_all_styles(
-    pack: str = Query(default="", max_length=64),
-    factory_code: str = Query(default="", max_length=64),
-    month: str = Query(default="", max_length=7),
+    pack: list[str] | None = Query(default=None),
+    season: list[str] | None = Query(default=None),
+    factory_code: list[str] | None = Query(default=None),
+    factory_name: list[str] | None = Query(default=None),
+    merch: list[str] | None = Query(default=None),
+    month: list[str] | None = Query(default=None),
     search: str = Query(default="", max_length=128),
 ) -> StreamingResponse:
     try:
         result = list_all_styles(
             page=1,
             page_size=100000,
-            pack=pack,
-            factory_code=factory_code,
-            month=month,
+            pack=pack or [],
+            season=season or [],
+            factory_code=factory_code or [],
+            factory_name=factory_name or [],
+            merch=merch or [],
+            month=month or [],
             search=search,
         )
     except Exception as exc:
@@ -176,18 +264,43 @@ async def import_all_styles(
 def get_factory_capacities(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
-    factory_code: str = Query(default="", max_length=64),
-    month: str = Query(default="", max_length=7),
+    factory_code: list[str] | None = Query(default=None),
+    factory_name: list[str] | None = Query(default=None),
+    month: list[str] | None = Query(default=None),
     search: str = Query(default="", max_length=128),
 ) -> dict[str, Any]:
     try:
         return list_factory_capacities(
             page=page,
             page_size=page_size,
-            factory_code=factory_code,
-            month=month,
+            factory_code=factory_code or [],
+            factory_name=factory_name or [],
+            month=month or [],
             search=search,
         )
+    except Exception as exc:
+        raise _store_error(exc) from exc
+
+
+@router.post("/factory-capacities/batch")
+def post_factory_capacities_batch(
+    payload: FactoryCapacityBatchPayload,
+    x_tos_user: str | None = Header(default=None),
+) -> dict[str, int]:
+    try:
+        return save_factory_capacities_batch(
+            upserts=[item.model_dump() for item in payload.upserts],
+            delete_ids=payload.delete_ids,
+            actor=_actor(x_tos_user),
+        )
+    except Exception as exc:
+        raise _store_error(exc) from exc
+
+
+@router.get("/factory-capacities/filter-options")
+def get_factory_capacity_filter_options() -> dict[str, Any]:
+    try:
+        return list_factory_capacity_filter_options()
     except Exception as exc:
         raise _store_error(exc) from exc
 
@@ -236,16 +349,18 @@ def download_factory_capacity_template() -> StreamingResponse:
 
 @router.get("/factory-capacities/export")
 def export_factory_capacities(
-    factory_code: str = Query(default="", max_length=64),
-    month: str = Query(default="", max_length=7),
+    factory_code: list[str] | None = Query(default=None),
+    factory_name: list[str] | None = Query(default=None),
+    month: list[str] | None = Query(default=None),
     search: str = Query(default="", max_length=128),
 ) -> StreamingResponse:
     try:
         result = list_factory_capacities(
             page=1,
             page_size=100000,
-            factory_code=factory_code,
-            month=month,
+            factory_code=factory_code or [],
+            factory_name=factory_name or [],
+            month=month or [],
             search=search,
         )
     except Exception as exc:

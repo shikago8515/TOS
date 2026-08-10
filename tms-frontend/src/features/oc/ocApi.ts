@@ -6,30 +6,41 @@ import {
 import type {
   AllStylePayload,
   AllStyleRecord,
+  AllStyleBatchPayload,
+  AllStyleBatchResult,
+  AllStyleFilterOptions,
+  FactoryDirectoryRecord,
   FactoryCapacityPayload,
   FactoryCapacityRecord,
+  FactoryCapacityBatchPayload,
+  FactoryCapacityFilterOptions,
   ImportResult,
   OcFiltersResponse,
   OcMatrixResponse,
   OcQuery,
   PagedResponse,
   StatusOverridePayload,
+  StatusOverrideBatchResult,
 } from './ocTypes'
 
 interface AllStylesQuery {
   page: number
   pageSize: number
-  pack: string
-  factoryCode: string
-  month: string
+  packs: string[]
+  seasons: string[]
+  factoryCodes: string[]
+  factoryNames: string[]
+  merches: string[]
+  months: string[]
   search: string
 }
 
 interface FactoryCapacityQuery {
   page: number
   pageSize: number
-  factoryCode: string
-  month: string
+  factoryCodes: string[]
+  factoryNames: string[]
+  months: string[]
   search: string
 }
 
@@ -65,9 +76,12 @@ export function listAllStyles(query: AllStylesQuery): Promise<PagedResponse<AllS
     path: `/api/oc-master-data/all-styles${buildQuery({
       page: query.page,
       page_size: query.pageSize,
-      pack: query.pack,
-      factory_code: query.factoryCode,
-      month: query.month,
+      pack: query.packs,
+      season: query.seasons,
+      factory_code: query.factoryCodes,
+      factory_name: query.factoryNames,
+      merch: query.merches,
+      month: query.months,
       search: query.search,
     })}`,
   })
@@ -85,6 +99,43 @@ export function deleteAllStyle(id: number): Promise<{ ok: boolean }> {
   return requestBackendJson({ method: 'DELETE', path: `/api/oc-master-data/all-styles/${id}` })
 }
 
+export function saveAllStylesBatch(payload: AllStyleBatchPayload): Promise<AllStyleBatchResult> {
+  return requestBackendJson({
+    method: 'POST',
+    path: '/api/oc-master-data/all-styles/batch',
+    body: payload,
+  })
+}
+
+export function getAllStyleFilterOptions(): Promise<AllStyleFilterOptions> {
+  return requestBackendJson({ path: '/api/oc-master-data/all-styles/filter-options' })
+}
+
+export function listFactoryDirectory(): Promise<FactoryDirectoryRecord[]> {
+  return requestBackendJson({ path: '/api/oc-master-data/factories' })
+}
+
+export function createFactoryDirectory(
+  payload: FactoryDirectoryRecord,
+): Promise<FactoryDirectoryRecord> {
+  return requestBackendJson({
+    method: 'POST',
+    path: '/api/oc-master-data/factories',
+    body: payload,
+  })
+}
+
+export function updateFactoryDirectory(
+  factoryCode: string,
+  payload: FactoryDirectoryRecord,
+): Promise<FactoryDirectoryRecord> {
+  return requestBackendJson({
+    method: 'PUT',
+    path: `/api/oc-master-data/factories/${encodeURIComponent(factoryCode)}`,
+    body: payload,
+  })
+}
+
 export function listFactoryCapacities(
   query: FactoryCapacityQuery,
 ): Promise<PagedResponse<FactoryCapacityRecord>> {
@@ -92,8 +143,9 @@ export function listFactoryCapacities(
     path: `/api/oc-master-data/factory-capacities${buildQuery({
       page: query.page,
       page_size: query.pageSize,
-      factory_code: query.factoryCode,
-      month: query.month,
+      factory_code: query.factoryCodes,
+      factory_name: query.factoryNames,
+      month: query.months,
       search: query.search,
     })}`,
   })
@@ -127,6 +179,20 @@ export function deleteFactoryCapacity(id: number): Promise<{ ok: boolean }> {
   })
 }
 
+export function saveFactoryCapacitiesBatch(
+  payload: FactoryCapacityBatchPayload,
+): Promise<AllStyleBatchResult> {
+  return requestBackendJson({
+    method: 'POST',
+    path: '/api/oc-master-data/factory-capacities/batch',
+    body: payload,
+  })
+}
+
+export function getFactoryCapacityFilterOptions(): Promise<FactoryCapacityFilterOptions> {
+  return requestBackendJson({ path: '/api/oc-master-data/factory-capacities/filter-options' })
+}
+
 export function importOcWorkbook(path: string, file: File): Promise<ImportResult> {
   const formData = new FormData()
   formData.append('file', file)
@@ -148,6 +214,7 @@ export function getOcMatrix(query: OcQuery): Promise<OcMatrixResponse> {
       year: query.year,
       factory_codes: query.factoryCodes,
       packs: query.packs,
+      months: query.months,
     })}`,
   })
 }
@@ -160,6 +227,16 @@ export function saveStatusOverride(payload: StatusOverridePayload): Promise<Stat
   })
 }
 
+export function saveStatusOverridesBatch(
+  items: StatusOverridePayload[],
+): Promise<StatusOverrideBatchResult> {
+  return requestBackendJson({
+    method: 'PUT',
+    path: '/api/oc-available/status-overrides/batch',
+    body: { items },
+  })
+}
+
 export function importReleaseOrders(file: File): Promise<ImportResult> {
   return importOcWorkbook('/api/oc-available/release-orders/import', file)
 }
@@ -169,6 +246,7 @@ export function exportOcMatrix(query: OcQuery, view: 'detail' | 'summary'): Prom
     year: query.year,
     factory_codes: query.factoryCodes,
     packs: query.packs,
+    months: query.months,
     view,
   })}`
   return downloadOcWorkbook(

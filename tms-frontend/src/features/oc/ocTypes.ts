@@ -8,7 +8,7 @@ export interface AllStyleRecord {
   factory_code: string
   factory_name: string
   merch: string
-  fc_month: string
+  fc_month: string | null
   fc_quantity: QuantityValue
   source_system?: string
   updated_by?: string
@@ -19,6 +19,33 @@ export type AllStylePayload = Omit<
   AllStyleRecord,
   'id' | 'source_system' | 'updated_by' | 'updated_at'
 >
+
+export interface AllStyleBatchItem extends AllStylePayload {
+  id?: number
+}
+
+export interface AllStyleBatchPayload {
+  upserts: AllStyleBatchItem[]
+  delete_ids: number[]
+}
+
+export interface AllStyleBatchResult {
+  saved_count: number
+  deleted_count: number
+}
+
+export interface FactoryDirectoryRecord {
+  factory_code: string
+  factory_name: string
+}
+
+export interface AllStyleFilterOptions {
+  packs: string[]
+  seasons: string[]
+  factories: FactoryDirectoryRecord[]
+  merches: string[]
+  months: string[]
+}
 
 export interface FactoryCapacityRecord {
   id: number
@@ -35,6 +62,20 @@ export type FactoryCapacityPayload = Omit<
   FactoryCapacityRecord,
   'id' | 'source_system' | 'updated_by' | 'updated_at'
 >
+
+export interface FactoryCapacityBatchItem extends FactoryCapacityPayload {
+  id?: number
+}
+
+export interface FactoryCapacityBatchPayload {
+  upserts: FactoryCapacityBatchItem[]
+  delete_ids: number[]
+}
+
+export interface FactoryCapacityFilterOptions {
+  factories: FactoryDirectoryRecord[]
+  months: string[]
+}
 
 export interface PagedResponse<T> {
   items: T[]
@@ -58,6 +99,9 @@ export interface OcFiltersResponse {
   year: number
   factories: OcFactoryOption[]
   packs: string[]
+  pack_options: Array<{ pack: string; season: string }>
+  default_packs: string[]
+  seasons: string[]
 }
 
 export interface OcPackMetrics {
@@ -82,6 +126,7 @@ export interface OcDetailRow {
 export interface OcSummaryRow {
   month: string
   factory_count: number
+  factories?: OcFactoryOption[]
   capacity_value: QuantityValue
   existing_order_quantity: QuantityValue
   planned_total_order: QuantityValue
@@ -108,6 +153,7 @@ export interface OcQuery {
   year: number
   factoryCodes: string[]
   packs: string[]
+  months: string[]
 }
 
 export interface StatusOverridePayload {
@@ -115,4 +161,9 @@ export interface StatusOverridePayload {
   order_month: string
   pack: string
   status: 'Y' | 'N'
+}
+
+export interface StatusOverrideBatchResult {
+  updated_count: number
+  updated_by: string
 }

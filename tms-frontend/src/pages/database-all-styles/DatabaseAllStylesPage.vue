@@ -1,260 +1,698 @@
 <template>
-  <section class="oc-page">
-    <header class="oc-page__header">
-      <div class="oc-page__title">
-        <h1>All Styles</h1>
-        <p>{{ total.toLocaleString() }} 条记录</p>
-      </div>
-      <div class="oc-page__actions">
-        <ElButton :icon="Document" @click="downloadTemplate">模板</ElButton>
-        <ElButton :icon="Upload" :loading="importing" @click="selectImportFile">导入</ElButton>
-        <ElButton :icon="Download" :loading="exporting" @click="exportData">导出</ElButton>
-        <ElPopover placement="bottom-end" trigger="click" :width="190">
-          <div class="oc-column-picker">
+  <OcWorkbookShell
+    title="All Styles"
+    :subtitle="`款式主数据 · ${total.toLocaleString()} 条记录`"
+    :range-label="selectedRangeLabel"
+    :search="filters.search"
+    :error-message="errorMessage"
+    :style="appearanceStyle"
+    @update:search="filters.search = $event"
+    @search="applyFilters"
+  >
+    <template #toolbar="{ isPageFullscreen, togglePageFullscreen }">
+      <div class="workbook-toolbar" aria-label="All Styles 操作栏">
+        <ElSelect v-model="activeDataView" class="workbook-data-view" size="small" @change="applyDataView">
+          <ElOption label="Forecast View" value="forecast" />
+          <ElOption label="Style Identity" value="identity" />
+        </ElSelect>
+        <ElButton
+          class="workbook-save"
+          type="primary"
+          size="small"
+          :icon="Check"
+          :loading="saving"
+          :disabled="unsavedCount === 0"
+          @click="saveChanges"
+        >
+          保存更改
+        </ElButton>
+        <span v-if="unsavedCount" class="save-pulse" aria-hidden="true" />
+        <span class="toolbar-divider" />
+        <ElButton text size="small" :icon="ArrowLeft" :disabled="!undoStack.length" @click="undo">撤销</ElButton>
+        <ElButton text size="small" :icon="ArrowRight" :disabled="!redoStack.length" @click="redo">重做</ElButton>
+        <span class="toolbar-divider" />
+        <ElButton text size="small" :icon="CopyDocument" @click="copySelectedRows">复制</ElButton>
+        <ElButton text size="small" :icon="DocumentCopy" @click="pasteFromClipboard">粘贴</ElButton>
+        <ElButton text size="small" :icon="Delete" :disabled="!selectedKeys.length" @click="deleteSelectedRows">删除行</ElButton>
+        <ElButton text size="small" :icon="EditPen" @click="openBatchEdit">批量修改</ElButton>
+        <span class="toolbar-divider" />
+        <ElButton text size="small" :icon="Upload" :loading="importing" @click="selectImportFile">导入</ElButton>
+        <ElButton text size="small" :icon="Download" :loading="exporting" @click="exportData">导出</ElButton>
+        <OcWorkbookAppearancePopover :model-value="appearance" @update:model-value="updateAppearance" />
+        <ElPopover placement="bottom-end" trigger="click" :width="210">
+          <div class="column-picker">
             <strong>显示列</strong>
             <ElCheckboxGroup v-model="visibleColumns">
-              <ElCheckbox
-                v-for="column in allStyleColumnOptions"
-                :key="column.key"
-                :value="column.key"
-              >
+              <ElCheckbox v-for="column in columnDefinitions" :key="column.key" :value="column.key">
                 {{ column.label }}
               </ElCheckbox>
             </ElCheckboxGroup>
           </div>
           <template #reference>
-            <ElButton :icon="Operation" title="列显示" />
+            <ElButton text size="small" :icon="Operation">显示列</ElButton>
           </template>
         </ElPopover>
-        <ElButton type="primary" :icon="Plus" @click="openCreateDialog">新增</ElButton>
+        <ElDropdown trigger="click" @command="handleMoreCommand">
+          <ElButton text size="small" :icon="MoreFilled">更多</ElButton>
+          <template #dropdown>
+            <ElDropdownMenu>
+              <ElDropdownItem command="refresh" :icon="Refresh">刷新数据</ElDropdownItem>
+              <ElDropdownItem command="insert" :icon="Plus">插入空白行</ElDropdownItem>
+              <ElDropdownItem command="template" :icon="Document">下载模板</ElDropdownItem>
+              <ElDropdownItem command="factory" :icon="OfficeBuilding">管理工厂</ElDropdownItem>
+              <ElDropdownItem command="clear" :icon="Close">清除筛选</ElDropdownItem>
+            </ElDropdownMenu>
+          </template>
+        </ElDropdown>
+        <span class="toolbar-divider" />
+        <ElButton
+          class="fullscreen-toggle"
+          text
+          size="small"
+          :icon="FullScreen"
+          @click="togglePageFullscreen"
+        >
+          {{ isPageFullscreen ? '退出全屏' : '全屏' }}
+        </ElButton>
         <input
           ref="importInput"
-          class="oc-page__file-input"
+          class="workbook-file-input"
           type="file"
           accept=".xlsx"
           @change="handleImportFile"
         />
       </div>
-    </header>
+    </template>
 
-    <form class="oc-filters" @submit.prevent="applyFilters">
-      <ElInput
-        v-model="filters.search"
-        class="oc-filter--search"
-        clearable
-        placeholder="Working Number / Factory"
-        :prefix-icon="Search"
-      />
-      <ElInput v-model="filters.pack" class="oc-filter" clearable placeholder="Pack" />
-      <ElInput
-        v-model="filters.factoryCode"
-        class="oc-filter"
-        clearable
-        placeholder="Factory Code"
-      />
-      <ElDatePicker
-        v-model="filters.month"
-        class="oc-filter"
-        type="month"
-        value-format="YYYY-MM"
-        placeholder="FC Month"
-        clearable
-      />
-      <ElButton type="primary" native-type="submit" :icon="Search">查询</ElButton>
-      <ElButton @click="resetFilters">重置</ElButton>
-      <ElButton circle :icon="Refresh" title="刷新" @click="loadRecords" />
-    </form>
+    <template #filters>
+      <form class="workbook-filters" @submit.prevent="applyFilters">
+      <ElSelect v-model="filters.seasons" multiple filterable collapse-tags placeholder="Season" @change="applyFilters">
+        <ElOption v-for="value in filterOptions.seasons" :key="value" :label="value" :value="value" />
+      </ElSelect>
+      <ElSelect v-model="filters.packs" multiple filterable collapse-tags placeholder="Pack" @change="applyFilters">
+        <ElOption v-for="value in filterOptions.packs" :key="value" :label="value" :value="value" />
+      </ElSelect>
+      <ElSelect v-model="filters.factoryCodes" multiple filterable collapse-tags placeholder="Factory Code" @change="applyFilters">
+        <ElOption
+          v-for="factory in filterOptions.factories"
+          :key="factory.factory_code"
+          :label="`${factory.factory_code} · ${factory.factory_name}`"
+          :value="factory.factory_code"
+        />
+      </ElSelect>
+      <ElSelect v-model="filters.factoryNames" multiple filterable collapse-tags placeholder="Factory" @change="applyFilters">
+        <ElOption
+          v-for="factory in filterOptions.factories"
+          :key="factory.factory_name"
+          :label="factory.factory_name"
+          :value="factory.factory_name"
+        />
+      </ElSelect>
+      <ElSelect v-model="filters.merches" multiple filterable collapse-tags placeholder="Merch" @change="applyFilters">
+        <ElOption v-for="value in filterOptions.merches" :key="value" :label="value" :value="value" />
+      </ElSelect>
+      <ElSelect v-model="filters.months" multiple filterable collapse-tags placeholder="FC Month" @change="applyFilters">
+        <ElOption v-for="value in filterOptions.months" :key="value" :label="value" :value="value" />
+      </ElSelect>
+      <ElButton class="filter-search" type="primary" size="small" :icon="Search" native-type="submit">筛选</ElButton>
+      <ElButton v-if="activeFilterCount" text size="small" @click="resetFilters">清除 {{ activeFilterCount }}</ElButton>
+      </form>
+    </template>
 
-    <ElAlert
-      v-if="errorMessage"
-      class="oc-page__alert"
-      type="error"
-      :title="errorMessage"
-      show-icon
-      :closable="false"
-    />
+    <div
+      ref="gridFrame"
+      v-loading="loading"
+      class="spreadsheet-frame"
+      tabindex="0"
+      aria-label="All Styles 可编辑数据表"
+      @copy="handleCopyEvent"
+      @paste="handlePasteEvent"
+      @keydown.delete.prevent="deleteSelectedRows"
+    >
+      <div class="spreadsheet-scroll">
+        <table class="spreadsheet-table">
+          <colgroup>
+            <col class="selection-column" />
+            <col class="row-number-column" />
+            <col v-if="isColumnVisible('pack')" class="column-pack" />
+            <col v-if="isColumnVisible('season')" class="column-season" />
+            <col v-if="isColumnVisible('working_number')" class="column-working" />
+            <col v-if="isColumnVisible('factory_code')" class="column-factory-code" />
+            <col v-if="isColumnVisible('factory_name')" class="column-factory" />
+            <col v-if="isColumnVisible('merch')" class="column-merch" />
+            <col v-if="isColumnVisible('fc_month')" class="column-month" />
+            <col v-if="isColumnVisible('fc_quantity')" class="column-quantity" />
+          </colgroup>
+          <thead>
+            <tr class="spreadsheet-letters" aria-hidden="true">
+              <th class="sheet-corner" colspan="2" />
+              <th v-for="(column, index) in visibleColumnDefinitions" :key="column.key">
+                {{ columnLetter(index) }}
+              </th>
+            </tr>
+            <tr class="spreadsheet-headers">
+              <th class="sheet-select-all">
+                <input type="checkbox" :checked="allRowsSelected" aria-label="选择全部行" @change="toggleAllRows" />
+              </th>
+              <th class="row-number-heading">#</th>
+              <th v-if="isColumnVisible('pack')"><button type="button" @click="toggleSort('pack')">Pack <span>{{ sortMark('pack') }}</span></button></th>
+              <th v-if="isColumnVisible('season')"><button type="button" @click="toggleSort('season')">Season <span>{{ sortMark('season') }}</span></button></th>
+              <th v-if="isColumnVisible('working_number')"><button type="button" @click="toggleSort('workingNumber')">Working Number <span>{{ sortMark('workingNumber') }}</span></button></th>
+              <th v-if="isColumnVisible('factory_code')"><button type="button" @click="toggleSort('factoryCode')">Factory Code <span>{{ sortMark('factoryCode') }}</span></button></th>
+              <th v-if="isColumnVisible('factory_name')"><button type="button" @click="toggleSort('factoryName')">Factory <span>{{ sortMark('factoryName') }}</span></button></th>
+              <th v-if="isColumnVisible('merch')"><button type="button" @click="toggleSort('merch')">Merch <span>{{ sortMark('merch') }}</span></button></th>
+              <th v-if="isColumnVisible('fc_month')"><button type="button" @click="toggleSort('fcMonth')">FC Month <small>可选</small> <span>{{ sortMark('fcMonth') }}</span></button></th>
+              <th v-if="isColumnVisible('fc_quantity')" class="quantity-heading"><button type="button" @click="toggleSort('fcQuantity')">FC Qty (pcs) <small>可选</small> <span>{{ sortMark('fcQuantity') }}</span></button></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr
+              v-for="(row, rowIndex) in displayRows"
+              :key="row.key"
+              :class="{
+                'is-selected': isSelected(row.key),
+                'is-dirty': row.dirty,
+                'has-errors': attemptedSave && !isBlankRow(row) && validateEditableRow(row).length,
+              }"
+            >
+              <td class="sheet-row-select">
+                <input
+                  type="checkbox"
+                  :checked="isSelected(row.key)"
+                  :aria-label="`选择第 ${rowIndex + 1} 行`"
+                  @change="toggleRow(row.key)"
+                />
+              </td>
+              <td class="sheet-row-number" @click="selectOnlyRow(row.key)">{{ rowIndex + 1 }}</td>
+              <td v-if="isColumnVisible('pack')" :class="cellClass(row, 'pack')" @mousedown="startCellSelection(row, 'pack', $event)" @mouseenter="extendCellSelection(row, 'pack')">
+                <input v-model="row.pack" maxlength="64" @focus="beginCellEdit(row, 'pack')" @input="markDirty(row)" />
+              </td>
+              <td v-if="isColumnVisible('season')" :class="cellClass(row, 'season')" @mousedown="startCellSelection(row, 'season', $event)" @mouseenter="extendCellSelection(row, 'season')">
+                <input v-model="row.season" maxlength="96" @focus="beginCellEdit(row, 'season')" @input="markDirty(row)" />
+              </td>
+              <td v-if="isColumnVisible('working_number')" :class="cellClass(row, 'workingNumber')" @mousedown="startCellSelection(row, 'workingNumber', $event)" @mouseenter="extendCellSelection(row, 'workingNumber')">
+                <input v-model="row.workingNumber" maxlength="128" @focus="beginCellEdit(row, 'workingNumber')" @input="markDirty(row)" />
+              </td>
+              <td v-if="isColumnVisible('factory_code')" :class="cellClass(row, 'factoryCode')" @mousedown="startCellSelection(row, 'factoryCode', $event)" @mouseenter="extendCellSelection(row, 'factoryCode')">
+                <ElSelect
+                  v-model="row.factoryCode"
+                  filterable
+                  placeholder="选择工厂"
+                  @focus="beginCellEdit(row, 'factoryCode')"
+                  @change="handleFactoryChange(row)"
+                >
+                  <ElOption
+                    v-for="factory in filterOptions.factories"
+                    :key="factory.factory_code"
+                    :label="`${factory.factory_code} · ${factory.factory_name}`"
+                    :value="factory.factory_code"
+                  />
+                  <template #footer>
+                    <button class="factory-option-action" type="button" @click.stop="openFactoryDrawer">
+                      <Plus class="factory-option-icon" /> 管理工厂
+                    </button>
+                  </template>
+                </ElSelect>
+              </td>
+              <td v-if="isColumnVisible('factory_name')" :class="['factory-linked-cell', cellClass(row, 'factoryName')]" @mousedown="startCellSelection(row, 'factoryName', $event)" @mouseenter="extendCellSelection(row, 'factoryName')">
+                <Link class="factory-link-icon" />
+                <span>{{ row.factoryName || '自动填充' }}</span>
+              </td>
+              <td v-if="isColumnVisible('merch')" :class="cellClass(row, 'merch')" @mousedown="startCellSelection(row, 'merch', $event)" @mouseenter="extendCellSelection(row, 'merch')">
+                <input v-model="row.merch" maxlength="128" @focus="beginCellEdit(row, 'merch')" @input="markDirty(row)" />
+              </td>
+              <td v-if="isColumnVisible('fc_month')" :class="cellClass(row, 'fcMonth')" @mousedown="startCellSelection(row, 'fcMonth', $event)" @mouseenter="extendCellSelection(row, 'fcMonth')">
+                <ElDatePicker
+                  v-model="row.fcMonth"
+                  type="month"
+                  value-format="YYYY-MM"
+                  placeholder="留空"
+                  clearable
+                  @focus="beginCellEdit(row, 'fcMonth')"
+                  @change="markDirty(row)"
+                />
+              </td>
+              <td v-if="isColumnVisible('fc_quantity')" :class="['quantity-cell', cellClass(row, 'fcQuantity')]" @mousedown="startCellSelection(row, 'fcQuantity', $event)" @mouseenter="extendCellSelection(row, 'fcQuantity')">
+                <ElInputNumber
+                  v-model="row.fcQuantity"
+                  :min="0"
+                  :precision="2"
+                  :controls="false"
+                  :formatter="formatPcsInput"
+                  :parser="parsePcsInput"
+                  placeholder="留空"
+                  @focus="beginCellEdit(row, 'fcQuantity')"
+                  @change="markDirty(row)"
+                />
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
 
-    <div class="oc-table-frame">
-      <ElTable
-        v-loading="loading"
-        :data="records"
-        row-key="id"
-        border
-        stripe
-        height="calc(100vh - 300px)"
-        min-height="360"
-        empty-text="暂无 All Styles 数据"
-      >
-        <ElTableColumn v-if="isColumnVisible('pack')" prop="pack" label="Pack" width="100" fixed sortable />
-        <ElTableColumn v-if="isColumnVisible('season')" prop="season" label="Season" min-width="120" sortable />
-        <ElTableColumn
-          v-if="isColumnVisible('working_number')"
-          prop="working_number"
-          label="Working Number"
-          min-width="160"
-          sortable
-        />
-        <ElTableColumn
-          v-if="isColumnVisible('factory_code')"
-          prop="factory_code"
-          label="Factory Code"
-          min-width="130"
-          sortable
-        />
-        <ElTableColumn
-          v-if="isColumnVisible('factory_name')"
-          prop="factory_name"
-          label="Factory"
-          min-width="180"
-          show-overflow-tooltip
-          sortable
-        />
-        <ElTableColumn v-if="isColumnVisible('merch')" prop="merch" label="Merch" min-width="120" sortable />
-        <ElTableColumn v-if="isColumnVisible('fc_month')" prop="fc_month" label="FC Month" width="110" sortable />
-        <ElTableColumn
-          v-if="isColumnVisible('fc_quantity')"
-          prop="fc_quantity"
-          label="FC Qty (件)"
-          width="140"
-          align="right"
-          sortable
-        >
-          <template #default="scope">
-            {{ formatRawQuantity(scope.row.fc_quantity) }}
-          </template>
-        </ElTableColumn>
-        <ElTableColumn label="操作" width="112" fixed="right" align="center">
-          <template #default="scope">
-            <ElButton link type="primary" :icon="EditPen" title="编辑" @click="openEditDialog(scope.row)" />
-            <ElButton link type="danger" :icon="Delete" title="删除" @click="removeRecord(scope.row)" />
-          </template>
-        </ElTableColumn>
-      </ElTable>
-      <footer class="oc-page__pagination">
-        <ElPagination
-          v-model:current-page="page"
-          v-model:page-size="pageSize"
-          :total="total"
-          :page-sizes="[20, 50, 100, 200]"
-          layout="total, sizes, prev, pager, next"
-          @current-change="loadRecords"
-          @size-change="handlePageSizeChange"
-        />
-      </footer>
+      <OcWorkbookTabs
+        active="all-styles"
+        :total-rows="total"
+        :selected-rows="selectedKeys.length"
+        :unsaved-count="unsavedCount"
+      />
     </div>
 
-    <ElDialog
-      v-model="dialogVisible"
-      :title="editingId ? '编辑 All Styles' : '新增 All Styles'"
-      width="min(680px, calc(100vw - 32px))"
-    >
-      <ElForm label-position="top">
-        <div class="oc-dialog-grid">
-          <ElFormItem label="Pack" required><ElInput v-model="form.pack" maxlength="64" /></ElFormItem>
-          <ElFormItem label="Season" required><ElInput v-model="form.season" maxlength="96" /></ElFormItem>
-          <ElFormItem label="Working Number" required>
-            <ElInput v-model="form.workingNumber" maxlength="128" />
-          </ElFormItem>
-          <ElFormItem label="Factory Code" required>
-            <ElInput v-model="form.factoryCode" maxlength="64" />
-          </ElFormItem>
-          <ElFormItem label="Factory" required>
-            <ElInput v-model="form.factoryName" maxlength="255" />
-          </ElFormItem>
-          <ElFormItem label="Merch" required><ElInput v-model="form.merch" maxlength="128" /></ElFormItem>
-          <ElFormItem label="FC Month" required>
-            <ElDatePicker v-model="form.fcMonth" type="month" value-format="YYYY-MM" />
-          </ElFormItem>
-          <ElFormItem label="FC Quantity (件)" required>
-            <ElInputNumber v-model="form.fcQuantity" :min="0" :precision="2" :step="1000" controls-position="right" />
-          </ElFormItem>
-        </div>
-      </ElForm>
+    <div class="workbook-pagination">
+      <ElPagination
+        v-model:current-page="page"
+        v-model:page-size="pageSize"
+        :total="total"
+        :page-sizes="[20, 50, 100, 200]"
+        layout="total, sizes, prev, pager, next"
+        @current-change="changePage"
+        @size-change="changePageSize"
+      />
+    </div>
+
+    <ElDrawer v-model="batchDrawerVisible" title="批量修改" size="360px" append-to-body>
+      <div class="batch-drawer-copy">已选择 {{ selectedKeys.length }} 行。只会修改勾选的字段。</div>
+      <div class="batch-field">
+        <ElCheckbox v-model="batchForm.changeFactory">修改 Factory Code</ElCheckbox>
+        <ElSelect v-model="batchForm.factoryCode" filterable :disabled="!batchForm.changeFactory" placeholder="选择工厂">
+          <ElOption
+            v-for="factory in filterOptions.factories"
+            :key="factory.factory_code"
+            :label="`${factory.factory_code} · ${factory.factory_name}`"
+            :value="factory.factory_code"
+          />
+        </ElSelect>
+      </div>
+      <div class="batch-field">
+        <ElCheckbox v-model="batchForm.changeMerch">修改 Merch</ElCheckbox>
+        <ElInput v-model="batchForm.merch" :disabled="!batchForm.changeMerch" placeholder="输入 Merch" />
+      </div>
+      <div class="batch-field">
+        <ElCheckbox v-model="batchForm.changeMonth">修改 FC Month（可选）</ElCheckbox>
+        <ElDatePicker v-model="batchForm.fcMonth" :disabled="!batchForm.changeMonth" type="month" value-format="YYYY-MM" placeholder="留空或选择月份" clearable />
+      </div>
+      <div class="batch-field">
+        <ElCheckbox v-model="batchForm.changeQuantity">修改 FC Qty (pcs)（可选）</ElCheckbox>
+        <ElInputNumber v-model="batchForm.fcQuantity" :disabled="!batchForm.changeQuantity" :min="0" :precision="2" :controls="false" :formatter="formatPcsInput" :parser="parsePcsInput" placeholder="留空" />
+      </div>
+      <button class="drawer-link" type="button" @click="openFactoryDrawer"><Plus /> 管理工厂</button>
       <template #footer>
-        <ElButton @click="dialogVisible = false">取消</ElButton>
-        <ElButton type="primary" :loading="saving" @click="saveRecord">保存</ElButton>
+        <div class="drawer-footer">
+          <ElButton @click="batchDrawerVisible = false">取消</ElButton>
+          <ElButton type="primary" @click="applyBatchEdit">应用到 {{ selectedKeys.length }} 行</ElButton>
+        </div>
       </template>
-    </ElDialog>
-  </section>
+    </ElDrawer>
+
+    <OcFactoryDirectoryDrawer
+      v-model="factoryDrawerVisible"
+      :factories="filterOptions.factories"
+      :saving="factorySaving"
+      @create="saveFactory"
+    />
+  </OcWorkbookShell>
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
-import { Delete, Document, Download, EditPen, Operation, Plus, Refresh, Search, Upload } from '@element-plus/icons-vue'
+import { computed, onMounted, reactive, ref } from 'vue'
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  Close,
+  CopyDocument,
+  Delete,
+  Document,
+  DocumentCopy,
+  Download,
+  EditPen,
+  FullScreen,
+  Link,
+  MoreFilled,
+  OfficeBuilding,
+  Operation,
+  Plus,
+  Refresh,
+  Search,
+  Upload,
+} from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import {
   createAllStyle,
+  createFactoryDirectory,
   deleteAllStyle,
   downloadOcWorkbook,
+  getAllStyleFilterOptions,
   importOcWorkbook,
   listAllStyles,
+  saveAllStylesBatch,
   updateAllStyle,
 } from '../../features/oc/ocApi'
-import { parseQuantity } from '../../features/oc/ocFormatters'
-import type { AllStylePayload, AllStyleRecord } from '../../features/oc/ocTypes'
+import type {
+  AllStyleFilterOptions,
+  AllStylePayload,
+  FactoryDirectoryRecord,
+} from '../../features/oc/ocTypes'
 import { readErrorMessage } from '../../shared/api/backendClient'
+import OcFactoryDirectoryDrawer from '../../features/oc/components/OcFactoryDirectoryDrawer.vue'
+import OcWorkbookAppearancePopover from '../../features/oc/components/OcWorkbookAppearancePopover.vue'
+import OcWorkbookShell from '../../features/oc/components/OcWorkbookShell.vue'
+import OcWorkbookTabs from '../../features/oc/components/OcWorkbookTabs.vue'
+import { formatPcsInput, parsePcsInput } from '../../features/oc/components/pcsInputFormatting'
+import {
+  parseTabularClipboard,
+  serializeTabularCells,
+  useSpreadsheetRangeSelection,
+} from '../../features/oc/components/useSpreadsheetRangeSelection'
+import { useWorkbookAppearance, type WorkbookAppearance } from '../../features/oc/components/workbookAppearance'
+import { ensureSpreadsheetDraftRows } from '../../features/oc/components/spreadsheetDraftRows'
+import {
+  createEmptyAllStyleRow,
+  parseClipboardRows,
+  serializeRowsForClipboard,
+  toBatchItem,
+  toEditableAllStyleRow,
+  validateEditableRow,
+  type EditableAllStyleRow,
+} from './allStylesWorkspace'
 import '../../features/oc/oc-page.scss'
+import './database-all-styles.scss'
 
-interface AllStyleForm {
-  pack: string
-  season: string
-  workingNumber: string
-  factoryCode: string
-  factoryName: string
-  merch: string
-  fcMonth: string
-  fcQuantity: number
+type ColumnKey = 'pack' | 'season' | 'working_number' | 'factory_code' | 'factory_name' | 'merch' | 'fc_month' | 'fc_quantity'
+type SortKey = 'pack' | 'season' | 'workingNumber' | 'factoryCode' | 'factoryName' | 'merch' | 'fcMonth' | 'fcQuantity'
+
+interface WorkspaceSnapshot {
+  rows: EditableAllStyleRow[]
+  deleteIds: number[]
+  selectedKeys: string[]
 }
 
-const allStyleColumnOptions = [
+const defaultFactories: FactoryDirectoryRecord[] = [
+  { factory_code: '1L8006', factory_name: 'DDSLT' },
+  { factory_code: '1L8012', factory_name: 'VENT' },
+  { factory_code: '3LP001', factory_name: 'XO' },
+]
+
+const columnDefinitions: Array<{ key: ColumnKey; label: string }> = [
   { key: 'pack', label: 'Pack' },
   { key: 'season', label: 'Season' },
   { key: 'working_number', label: 'Working Number' },
   { key: 'factory_code', label: 'Factory Code' },
   { key: 'factory_name', label: 'Factory' },
   { key: 'merch', label: 'Merch' },
-  { key: 'fc_month', label: 'FC Month' },
-  { key: 'fc_quantity', label: 'FC Quantity (件)' },
-] as const
-type AllStyleColumnKey = (typeof allStyleColumnOptions)[number]['key']
+  { key: 'fc_month', label: 'FC Month（可选）' },
+  { key: 'fc_quantity', label: 'FC Qty (pcs)（可选）' },
+]
 
-const records = ref<AllStyleRecord[]>([])
+const rows = ref<EditableAllStyleRow[]>([])
 const loading = ref(false)
 const importing = ref(false)
 const exporting = ref(false)
 const saving = ref(false)
+const factorySaving = ref(false)
 const errorMessage = ref('')
 const page = ref(1)
 const pageSize = ref(50)
+const loadedPage = ref(1)
+const loadedPageSize = ref(50)
 const total = ref(0)
-const dialogVisible = ref(false)
-const editingId = ref<number | null>(null)
+const selectedKeys = ref<string[]>([])
+const deletedIds = ref<number[]>([])
+const undoStack = ref<WorkspaceSnapshot[]>([])
+const redoStack = ref<WorkspaceSnapshot[]>([])
+const attemptedSave = ref(false)
 const importInput = ref<HTMLInputElement | null>(null)
-const visibleColumns = ref<AllStyleColumnKey[]>(allStyleColumnOptions.map((column) => column.key))
-const filters = reactive({ search: '', pack: '', factoryCode: '', month: '' })
-const form = reactive<AllStyleForm>(emptyForm())
+const gridFrame = ref<HTMLElement | null>(null)
+const internalClipboardText = ref('')
+const internalClipboardKind = ref<'cells' | 'rows' | ''>('')
+const activeCell = ref<{ rowKey: string; column: SortKey } | null>(null)
+const lastEditToken = ref('')
+const visibleColumns = ref<ColumnKey[]>(columnDefinitions.map((column) => column.key))
+const activeDataView = ref<'forecast' | 'identity'>('forecast')
+const batchDrawerVisible = ref(false)
+const factoryDrawerVisible = ref(false)
+const sortState = reactive<{ key: SortKey | ''; direction: 'asc' | 'desc' }>({ key: '', direction: 'asc' })
+const filters = reactive({
+  search: '',
+  packs: [] as string[],
+  seasons: [] as string[],
+  factoryCodes: [] as string[],
+  factoryNames: [] as string[],
+  merches: [] as string[],
+  months: [] as string[],
+})
+const appliedFilters = ref(cloneFilterState(filters))
+const filterOptions = reactive<AllStyleFilterOptions>({
+  packs: [],
+  seasons: [],
+  factories: [...defaultFactories],
+  merches: [],
+  months: [],
+})
+const batchForm = reactive({
+  changeFactory: false,
+  factoryCode: '',
+  changeMerch: false,
+  merch: '',
+  changeMonth: false,
+  fcMonth: '',
+  changeQuantity: false,
+  fcQuantity: null as number | null,
+})
+const { appearance, appearanceStyle } = useWorkbookAppearance('tos:oc:all-styles:appearance')
 
-function emptyForm(): AllStyleForm {
+const visibleColumnDefinitions = computed(() => columnDefinitions.filter((column) => visibleColumns.value.includes(column.key)))
+const activeFilterCount = computed(() =>
+  filters.packs.length
+  + filters.seasons.length
+  + filters.factoryCodes.length
+  + filters.factoryNames.length
+  + filters.merches.length
+  + filters.months.length
+  + (filters.search.trim() ? 1 : 0),
+)
+const unsavedCount = computed(() => rows.value.filter((row) => row.dirty && !isBlankRow(row)).length + deletedIds.value.length)
+const allRowsSelected = computed(() => rows.value.length > 0 && rows.value.every((row) => selectedKeys.value.includes(row.key)))
+const displayRows = computed(() => {
+  if (!sortState.key) return rows.value
+  const key = sortState.key
+  const multiplier = sortState.direction === 'asc' ? 1 : -1
+  return [...rows.value].sort((left, right) => {
+    const leftValue = left[key]
+    const rightValue = right[key]
+    if (leftValue === rightValue) return 0
+    if (leftValue === null || leftValue === '') return 1
+    if (rightValue === null || rightValue === '') return -1
+    return String(leftValue).localeCompare(String(rightValue), undefined, { numeric: true, sensitivity: 'base' }) * multiplier
+  })
+})
+const visibleSortColumns = computed<SortKey[]>(() => visibleColumnDefinitions.value.map((column) => ({
+  pack: 'pack',
+  season: 'season',
+  working_number: 'workingNumber',
+  factory_code: 'factoryCode',
+  factory_name: 'factoryName',
+  merch: 'merch',
+  fc_month: 'fcMonth',
+  fc_quantity: 'fcQuantity',
+}[column.key] as SortKey)))
+const cellRange = useSpreadsheetRangeSelection(displayRows, visibleSortColumns)
+const selectedRangeLabel = computed(() => {
+  if (cellRange.rangeLabel.value) return cellRange.rangeLabel.value
+  if (!selectedKeys.value.length) {
+    if (!activeCell.value) return 'A1'
+    const rowIndex = displayRows.value.findIndex((row) => row.key === activeCell.value?.rowKey)
+    const columnIndex = columnIndexForSortKey(activeCell.value.column)
+    return `${columnLetter(columnIndex)}${Math.max(0, rowIndex) + 1}`
+  }
+  const positions = selectedKeys.value
+    .map((key) => displayRows.value.findIndex((row) => row.key === key))
+    .filter((index) => index >= 0)
+    .sort((a, b) => a - b)
+  if (!positions.length) return 'A1'
+  const start = positions[0] + 1
+  const end = positions[positions.length - 1] + 1
+  const finalLetter = columnLetter(Math.max(0, visibleColumnDefinitions.value.length - 1))
+  return start === end ? `A${start}:${finalLetter}${end}` : `A${start}:${finalLetter}${end}`
+})
+
+function cloneRows(value: EditableAllStyleRow[]): EditableAllStyleRow[] {
+  return value.map((row) => ({ ...row }))
+}
+
+function snapshot(): WorkspaceSnapshot {
   return {
-    pack: '',
-    season: '',
-    workingNumber: '',
-    factoryCode: '',
-    factoryName: '',
-    merch: '',
-    fcMonth: '',
-    fcQuantity: 0,
+    rows: cloneRows(rows.value),
+    deleteIds: [...deletedIds.value],
+    selectedKeys: [...selectedKeys.value],
   }
 }
 
-function formatRawQuantity(value: AllStyleRecord['fc_quantity']): string {
-  const parsed = parseQuantity(value)
-  return parsed === null ? '—' : parsed.toLocaleString('en-US', { maximumFractionDigits: 2 })
+function restoreSnapshot(value: WorkspaceSnapshot): void {
+  rows.value = cloneRows(value.rows)
+  deletedIds.value = [...value.deleteIds]
+  selectedKeys.value = [...value.selectedKeys]
+  lastEditToken.value = ''
 }
 
-function isColumnVisible(column: AllStyleColumnKey): boolean {
+function pushHistory(): void {
+  undoStack.value.push(snapshot())
+  if (undoStack.value.length > 30) undoStack.value.shift()
+  redoStack.value = []
+}
+
+function undo(): void {
+  const previous = undoStack.value.pop()
+  if (!previous) return
+  redoStack.value.push(snapshot())
+  restoreSnapshot(previous)
+}
+
+function redo(): void {
+  const next = redoStack.value.pop()
+  if (!next) return
+  undoStack.value.push(snapshot())
+  restoreSnapshot(next)
+}
+
+function isColumnVisible(column: ColumnKey): boolean {
   return visibleColumns.value.includes(column)
+}
+
+function applyDataView(value: string): void {
+  visibleColumns.value = value === 'identity'
+    ? ['pack', 'season', 'working_number', 'factory_code', 'factory_name', 'merch']
+    : columnDefinitions.map((column) => column.key)
+  cellRange.clearSelection()
+  activeCell.value = null
+}
+
+function updateAppearance(value: WorkbookAppearance): void {
+  Object.assign(appearance, value)
+}
+
+function columnLetter(index: number): string {
+  return String.fromCharCode(65 + Math.max(0, index))
+}
+
+function columnIndexForSortKey(key: SortKey): number {
+  const map: Record<SortKey, ColumnKey> = {
+    pack: 'pack',
+    season: 'season',
+    workingNumber: 'working_number',
+    factoryCode: 'factory_code',
+    factoryName: 'factory_name',
+    merch: 'merch',
+    fcMonth: 'fc_month',
+    fcQuantity: 'fc_quantity',
+  }
+  return Math.max(0, visibleColumnDefinitions.value.findIndex((column) => column.key === map[key]))
+}
+
+function sortMark(key: SortKey): string {
+  if (sortState.key !== key) return '↕'
+  return sortState.direction === 'asc' ? '↑' : '↓'
+}
+
+function toggleSort(key: SortKey): void {
+  if (sortState.key === key) {
+    sortState.direction = sortState.direction === 'asc' ? 'desc' : 'asc'
+  } else {
+    sortState.key = key
+    sortState.direction = 'asc'
+  }
+}
+
+function isSelected(key: string): boolean {
+  return selectedKeys.value.includes(key)
+}
+
+function toggleRow(key: string): void {
+  cellRange.clearSelection()
+  selectedKeys.value = isSelected(key)
+    ? selectedKeys.value.filter((entry) => entry !== key)
+    : [...selectedKeys.value, key]
+}
+
+function selectOnlyRow(key: string): void {
+  cellRange.clearSelection()
+  selectedKeys.value = [key]
+}
+
+function toggleAllRows(): void {
+  cellRange.clearSelection()
+  selectedKeys.value = allRowsSelected.value ? [] : rows.value.map((row) => row.key)
+}
+
+function beginCellEdit(row: EditableAllStyleRow, column: SortKey): void {
+  activeCell.value = { rowKey: row.key, column }
+  if (!cellRange.isSelected(row.key, column)) cellRange.selectSingle(row.key, column)
+  const token = `${row.key}:${column}`
+  if (lastEditToken.value !== token) {
+    pushHistory()
+    lastEditToken.value = token
+  }
+}
+
+function markDirty(row: EditableAllStyleRow): void {
+  row.dirty = true
+  ensureDraftRows()
+}
+
+function handleFactoryChange(row: EditableAllStyleRow): void {
+  const match = filterOptions.factories.find((factory) => factory.factory_code === row.factoryCode)
+  row.factoryName = match?.factory_name || ''
+  markDirty(row)
+}
+
+function cellClass(row: EditableAllStyleRow, column: SortKey): Record<string, boolean> {
+  return {
+    'spreadsheet-cell': true,
+    'is-range-selected': cellRange.isSelected(row.key, column),
+    'is-active': activeCell.value?.rowKey === row.key && activeCell.value.column === column,
+    'is-invalid': attemptedSave.value && !isBlankRow(row) && fieldIsInvalid(row, column),
+  }
+}
+
+function startCellSelection(row: EditableAllStyleRow, column: SortKey, event: MouseEvent): void {
+  selectedKeys.value = []
+  activeCell.value = { rowKey: row.key, column }
+  cellRange.startSelection(row.key, column, event)
+}
+
+function extendCellSelection(row: EditableAllStyleRow, column: SortKey): void {
+  cellRange.extendSelection(row.key, column)
+}
+
+function fieldIsInvalid(row: EditableAllStyleRow, column: SortKey): boolean {
+  if (column === 'pack') return !row.pack.trim()
+  if (column === 'season') return !row.season.trim()
+  if (column === 'workingNumber') return !row.workingNumber.trim()
+  if (column === 'factoryCode') return !row.factoryCode.trim()
+  if (column === 'factoryName') return !row.factoryName.trim()
+  if (column === 'merch') return !row.merch.trim()
+  if (column === 'fcQuantity') return row.fcQuantity !== null && (!Number.isFinite(row.fcQuantity) || row.fcQuantity < 0)
+  return false
+}
+
+function isBlankRow(row: EditableAllStyleRow): boolean {
+  return !row.pack.trim()
+    && !row.season.trim()
+    && !row.workingNumber.trim()
+    && !row.factoryCode.trim()
+    && !row.merch.trim()
+    && !row.fcMonth.trim()
+    && row.fcQuantity === null
+}
+
+function ensureDraftRows(): void {
+  ensureSpreadsheetDraftRows(
+    rows.value,
+    pageSize.value,
+    createEmptyAllStyleRow,
+    isBlankRow,
+  )
 }
 
 async function loadRecords(): Promise<void> {
@@ -264,118 +702,430 @@ async function loadRecords(): Promise<void> {
     const response = await listAllStyles({
       page: page.value,
       pageSize: pageSize.value,
-      pack: filters.pack,
-      factoryCode: filters.factoryCode,
-      month: filters.month,
+      packs: filters.packs,
+      seasons: filters.seasons,
+      factoryCodes: filters.factoryCodes,
+      factoryNames: filters.factoryNames,
+      merches: filters.merches,
+      months: filters.months,
       search: filters.search,
     })
-    records.value = response.items
+    rows.value = response.items.map(toEditableAllStyleRow)
+    ensureDraftRows()
     total.value = response.total
+    loadedPage.value = page.value
+    loadedPageSize.value = pageSize.value
+    appliedFilters.value = cloneFilterState(filters)
+    selectedKeys.value = []
+    deletedIds.value = []
+    undoStack.value = []
+    redoStack.value = []
+    attemptedSave.value = false
+    lastEditToken.value = ''
   } catch (error) {
     errorMessage.value = readErrorMessage(error, 'All Styles 数据加载失败。')
-    records.value = []
+    rows.value = []
+    ensureDraftRows()
     total.value = 0
   } finally {
     loading.value = false
   }
 }
 
-function applyFilters(): void {
-  page.value = 1
-  void loadRecords()
+async function loadFilterOptions(): Promise<void> {
+  try {
+    const response = await getAllStyleFilterOptions()
+    filterOptions.packs = response.packs || []
+    filterOptions.seasons = response.seasons || []
+    filterOptions.merches = response.merches || []
+    filterOptions.months = response.months || []
+    filterOptions.factories = mergeFactories(defaultFactories, response.factories || [])
+  } catch (_error) {
+    filterOptions.factories = mergeFactories(defaultFactories, rows.value.map((row) => ({
+      factory_code: row.factoryCode,
+      factory_name: row.factoryName,
+    })))
+  }
 }
 
-function resetFilters(): void {
-  Object.assign(filters, { search: '', pack: '', factoryCode: '', month: '' })
-  applyFilters()
-}
-
-function handlePageSizeChange(): void {
-  page.value = 1
-  void loadRecords()
-}
-
-function openCreateDialog(): void {
-  editingId.value = null
-  Object.assign(form, emptyForm())
-  dialogVisible.value = true
-}
-
-function openEditDialog(record: AllStyleRecord): void {
-  editingId.value = record.id
-  Object.assign(form, {
-    pack: record.pack,
-    season: record.season,
-    workingNumber: record.working_number,
-    factoryCode: record.factory_code,
-    factoryName: record.factory_name,
-    merch: record.merch,
-    fcMonth: record.fc_month,
-    fcQuantity: parseQuantity(record.fc_quantity) ?? 0,
+function mergeFactories(...groups: FactoryDirectoryRecord[][]): FactoryDirectoryRecord[] {
+  const byCode = new Map<string, FactoryDirectoryRecord>()
+  groups.flat().forEach((factory) => {
+    const code = String(factory.factory_code || '').trim().toUpperCase()
+    const name = String(factory.factory_name || '').trim()
+    if (code && name) byCode.set(code, { factory_code: code, factory_name: name })
   })
-  dialogVisible.value = true
+  return [...byCode.values()].sort((left, right) => left.factory_code.localeCompare(right.factory_code))
 }
 
-function formPayload(): AllStylePayload | null {
-  const requiredValues = [
-    form.pack,
-    form.season,
-    form.workingNumber,
-    form.factoryCode,
-    form.factoryName,
-    form.merch,
-    form.fcMonth,
-  ]
-  if (requiredValues.some((value) => !value.trim())) {
-    ElMessage.warning('请填写全部必填字段。')
-    return null
-  }
+function cloneFilterState(value: typeof filters): typeof filters {
   return {
-    pack: form.pack.trim().toUpperCase(),
-    season: form.season.trim(),
-    working_number: form.workingNumber.trim(),
-    factory_code: form.factoryCode.trim().toUpperCase(),
-    factory_name: form.factoryName.trim(),
-    merch: form.merch.trim(),
-    fc_month: form.fcMonth,
-    fc_quantity: form.fcQuantity,
+    search: value.search,
+    packs: [...value.packs],
+    seasons: [...value.seasons],
+    factoryCodes: [...value.factoryCodes],
+    factoryNames: [...value.factoryNames],
+    merches: [...value.merches],
+    months: [...value.months],
   }
 }
 
-async function saveRecord(): Promise<void> {
-  const payload = formPayload()
-  if (!payload) return
+async function confirmDiscardChanges(): Promise<boolean> {
+  if (!unsavedCount.value) return true
+  try {
+    await ElMessageBox.confirm('当前有未保存的更改，继续会丢失这些更改。', '切换数据', {
+      type: 'warning',
+      confirmButtonText: '放弃并继续',
+      cancelButtonText: '返回保存',
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function applyFilters(): Promise<void> {
+  if (!(await confirmDiscardChanges())) {
+    Object.assign(filters, cloneFilterState(appliedFilters.value))
+    return
+  }
+  page.value = 1
+  await loadRecords()
+}
+
+async function resetFilters(): Promise<void> {
+  Object.assign(filters, {
+    search: '',
+    packs: [],
+    seasons: [],
+    factoryCodes: [],
+    factoryNames: [],
+    merches: [],
+    months: [],
+  })
+  await applyFilters()
+}
+
+async function changePage(): Promise<void> {
+  if (!(await confirmDiscardChanges())) {
+    page.value = loadedPage.value
+    return
+  }
+  await loadRecords()
+}
+
+async function changePageSize(): Promise<void> {
+  if (!(await confirmDiscardChanges())) {
+    page.value = loadedPage.value
+    pageSize.value = loadedPageSize.value
+    return
+  }
+  page.value = 1
+  await loadRecords()
+}
+
+function insertRow(): void {
+  pushHistory()
+  const row = createEmptyAllStyleRow()
+  const activeIndex = activeCell.value
+    ? rows.value.findIndex((entry) => entry.key === activeCell.value?.rowKey)
+    : -1
+  rows.value.splice(activeIndex >= 0 ? activeIndex + 1 : 0, 0, row)
+  ensureDraftRows()
+  selectedKeys.value = [row.key]
+  activeCell.value = { rowKey: row.key, column: 'pack' }
+  lastEditToken.value = ''
+  requestAnimationFrame(() => gridFrame.value?.focus())
+}
+
+function deleteSelectedRows(): void {
+  if (!selectedKeys.value.length) {
+    ElMessage.info('请先选择需要删除的行。')
+    return
+  }
+  pushHistory()
+  const selected = new Set(selectedKeys.value)
+  rows.value.forEach((row) => {
+    if (selected.has(row.key) && row.id) deletedIds.value.push(row.id)
+  })
+  deletedIds.value = [...new Set(deletedIds.value)]
+  rows.value = rows.value.filter((row) => !selected.has(row.key))
+  ensureDraftRows()
+  selectedKeys.value = []
+  activeCell.value = null
+  lastEditToken.value = ''
+}
+
+async function copySelectedRows(): Promise<void> {
+  const range = cellRange.rangeSlice.value
+  if (range) {
+    const text = serializeTabularCells(range.rows, range.columns, readCellValue)
+    internalClipboardText.value = text
+    internalClipboardKind.value = 'cells'
+    try {
+      await navigator.clipboard.writeText(text)
+    } catch {
+      // 页面内剪贴板仍然可用。
+    }
+    ElMessage.success(`已复制 ${cellRange.selectedCellCount.value} 个单元格。`)
+    return
+  }
+  const selectedRows = displayRows.value.filter((row) => selectedKeys.value.includes(row.key))
+  if (!selectedRows.length) {
+    ElMessage.info('请先选择需要复制的行。')
+    return
+  }
+  const text = serializeRowsForClipboard(selectedRows)
+  internalClipboardText.value = text
+  internalClipboardKind.value = 'rows'
+  try {
+    await navigator.clipboard.writeText(text)
+  } catch {
+    // 页面内剪贴板仍然可用，不依赖嵌入式浏览器的 Clipboard 权限。
+  }
+  ElMessage.success(`已复制 ${selectedRows.length} 行；点击“粘贴”会插入到所选行下方。`)
+}
+
+async function pasteFromClipboard(): Promise<void> {
+  let text = internalClipboardText.value
+  if (!text) {
+    try {
+      text = await navigator.clipboard.readText()
+    } catch {
+      // The next message explains the keyboard fallback.
+    }
+  }
+  if (!text.trim()) {
+    gridFrame.value?.focus()
+    ElMessage.info('请先复制表格行，或在表格中按 Ctrl+V 粘贴 Excel 数据。')
+    return
+  }
+  if (cellRange.rangeSlice.value && internalClipboardKind.value !== 'rows') applyCellClipboardText(text)
+  else applyClipboardText(text, 'insert')
+}
+
+function handleCopyEvent(event: ClipboardEvent): void {
+  const range = cellRange.rangeSlice.value
+  if (range) {
+    const text = serializeTabularCells(range.rows, range.columns, readCellValue)
+    event.preventDefault()
+    event.clipboardData?.setData('text/plain', text)
+    internalClipboardText.value = text
+    internalClipboardKind.value = 'cells'
+    ElMessage.success(`已复制 ${cellRange.selectedCellCount.value} 个单元格。`)
+    return
+  }
+  const selectedRows = displayRows.value.filter((row) => selectedKeys.value.includes(row.key))
+  if (!selectedRows.length) return
+  const text = serializeRowsForClipboard(selectedRows)
+  event.preventDefault()
+  event.clipboardData?.setData('text/plain', text)
+  internalClipboardText.value = text
+  internalClipboardKind.value = 'rows'
+  ElMessage.success(`已复制 ${selectedRows.length} 行。`)
+}
+
+function handlePasteEvent(event: ClipboardEvent): void {
+  const text = event.clipboardData?.getData('text/plain') || ''
+  if (!text.trim()) return
+  event.preventDefault()
+  if (cellRange.rangeSlice.value) applyCellClipboardText(text)
+  else applyClipboardText(text, 'overwrite')
+}
+
+function readCellValue(row: EditableAllStyleRow, column: SortKey): unknown {
+  return row[column]
+}
+
+function writeCellValue(row: EditableAllStyleRow, column: SortKey, rawValue: string): void {
+  const value = rawValue.trim()
+  if (column === 'factoryName') return
+  if (column === 'factoryCode') {
+    row.factoryCode = value.toUpperCase()
+    row.factoryName = filterOptions.factories.find((factory) => factory.factory_code === row.factoryCode)?.factory_name || ''
+  } else if (column === 'fcQuantity') {
+    const parsed = Number(value.replace(/,/g, ''))
+    row.fcQuantity = value && Number.isFinite(parsed) ? parsed : null
+  } else if (column === 'fcMonth') {
+    const match = /^(\d{4})[-/.](\d{1,2})$/.exec(value)
+    row.fcMonth = match ? `${match[1]}-${String(Number(match[2])).padStart(2, '0')}` : value
+  } else {
+    row[column] = value
+  }
+  row.dirty = true
+}
+
+function applyCellClipboardText(text: string): void {
+  const matrix = parseTabularClipboard(text)
+  const selection = cellRange.rangeSlice.value
+  if (!selection || !matrix.length) return
+  pushHistory()
+  const targetRows = displayRows.value.slice(selection.startRowIndex)
+  while (targetRows.length < matrix.length) {
+    const row = createEmptyAllStyleRow()
+    rows.value.push(row)
+    targetRows.push(row)
+  }
+  const targetColumns = visibleSortColumns.value.slice(selection.startColumnIndex)
+  matrix.forEach((cells, rowOffset) => {
+    const target = targetRows[rowOffset]
+    cells.forEach((value, columnOffset) => {
+      const column = targetColumns[columnOffset]
+      if (column) writeCellValue(target, column, value)
+    })
+  })
+  const usedRowCount = Math.min(matrix.length, targetRows.length)
+  const usedColumnCount = Math.min(Math.max(...matrix.map((cells) => cells.length)), targetColumns.length)
+  const endRow = targetRows[Math.max(0, usedRowCount - 1)]
+  const endColumn = targetColumns[Math.max(0, usedColumnCount - 1)]
+  if (endRow && endColumn) {
+    const startColumn = targetColumns[0]
+    cellRange.setSelection(
+      { rowKey: targetRows[0].key, column: startColumn },
+      { rowKey: endRow.key, column: endColumn },
+    )
+    activeCell.value = { rowKey: targetRows[0].key, column: startColumn }
+  }
+  selectedKeys.value = []
+  lastEditToken.value = ''
+  ensureDraftRows()
+  ElMessage.success(`已粘贴 ${usedRowCount} 行 × ${usedColumnCount} 列。`)
+}
+
+function applyClipboardText(text: string, mode: 'insert' | 'overwrite'): void {
+  const pastedRows = parseClipboardRows(text, filterOptions.factories)
+  if (!pastedRows.length) {
+    ElMessage.warning('没有识别到可粘贴的数据。')
+    return
+  }
+  pushHistory()
+  const activeIndex = activeCell.value
+    ? rows.value.findIndex((row) => row.key === activeCell.value?.rowKey)
+    : -1
+  if (mode === 'insert') {
+    const selectedPositions = selectedKeys.value
+      .map((key) => rows.value.findIndex((row) => row.key === key))
+      .filter((index) => index >= 0)
+    const insertionIndex = selectedPositions.length
+      ? Math.max(...selectedPositions) + 1
+      : activeIndex >= 0 ? activeIndex + 1 : 0
+    rows.value.splice(insertionIndex, 0, ...pastedRows)
+    selectedKeys.value = pastedRows.map((row) => row.key)
+    activeCell.value = { rowKey: pastedRows[0].key, column: 'pack' }
+  } else if (activeIndex >= 0) {
+    pastedRows.forEach((pasted, offset) => {
+      const target = rows.value[activeIndex + offset]
+      if (target) {
+        const identity = { key: target.key, id: target.id, isNew: target.isNew }
+        Object.assign(target, pasted, identity, { dirty: true })
+      } else {
+        rows.value.push(pasted)
+      }
+    })
+    selectedKeys.value = pastedRows
+      .map((_row, offset) => rows.value[activeIndex + offset]?.key)
+      .filter(Boolean)
+  } else {
+    rows.value.unshift(...pastedRows)
+    selectedKeys.value = pastedRows.map((row) => row.key)
+    activeCell.value = { rowKey: pastedRows[0].key, column: 'pack' }
+  }
+  ensureDraftRows()
+  lastEditToken.value = ''
+  ElMessage.success(`${mode === 'insert' ? '已插入' : '已粘贴'} ${pastedRows.length} 行，请核对后保存。`)
+}
+
+function openBatchEdit(): void {
+  if (!selectedKeys.value.length) {
+    ElMessage.info('请先选择需要批量修改的行。')
+    return
+  }
+  Object.assign(batchForm, {
+    changeFactory: false,
+    factoryCode: '',
+    changeMerch: false,
+    merch: '',
+    changeMonth: false,
+    fcMonth: '',
+    changeQuantity: false,
+    fcQuantity: null,
+  })
+  batchDrawerVisible.value = true
+}
+
+function applyBatchEdit(): void {
+  if (!batchForm.changeFactory && !batchForm.changeMerch && !batchForm.changeMonth && !batchForm.changeQuantity) {
+    ElMessage.warning('请至少勾选一个需要修改的字段。')
+    return
+  }
+  if (batchForm.changeFactory && !batchForm.factoryCode) {
+    ElMessage.warning('请选择 Factory Code。')
+    return
+  }
+  pushHistory()
+  const selected = new Set(selectedKeys.value)
+  const factory = filterOptions.factories.find((entry) => entry.factory_code === batchForm.factoryCode)
+  rows.value.forEach((row) => {
+    if (!selected.has(row.key)) return
+    if (batchForm.changeFactory) {
+      row.factoryCode = batchForm.factoryCode
+      row.factoryName = factory?.factory_name || ''
+    }
+    if (batchForm.changeMerch) row.merch = batchForm.merch
+    if (batchForm.changeMonth) row.fcMonth = batchForm.fcMonth || ''
+    if (batchForm.changeQuantity) row.fcQuantity = batchForm.fcQuantity
+    row.dirty = true
+  })
+  batchDrawerVisible.value = false
+  lastEditToken.value = ''
+  ElMessage.success(`已更新 ${selectedKeys.value.length} 行，保存后生效。`)
+}
+
+async function saveChanges(): Promise<void> {
+  const changedRows = rows.value.filter((row) => row.dirty && !isBlankRow(row))
+  if (!changedRows.length && !deletedIds.value.length) {
+    ElMessage.info('没有需要保存的更改。')
+    return
+  }
+  attemptedSave.value = true
+  const invalid = changedRows.find((row) => validateEditableRow(row).length)
+  if (invalid) {
+    selectedKeys.value = [invalid.key]
+    const missing = validateEditableRow(invalid)
+    ElMessage.error(`第 ${displayRows.value.findIndex((row) => row.key === invalid.key) + 1} 行需要补充：${missing.join('、')}。`)
+    return
+  }
+
   saving.value = true
   try {
-    if (editingId.value === null) {
-      await createAllStyle(payload)
-    } else {
-      await updateAllStyle(editingId.value, payload)
+    try {
+      const result = await saveAllStylesBatch({
+        upserts: changedRows.map(toBatchItem),
+        delete_ids: deletedIds.value,
+      })
+      ElMessage.success(`已保存 ${result.saved_count} 行，删除 ${result.deleted_count} 行。`)
+    } catch (error) {
+      const message = readErrorMessage(error, '')
+      if (!message.includes('缺少此接口') && !message.includes('404')) throw error
+      await saveWithLegacyApi(changedRows, deletedIds.value)
+      ElMessage.success(`已保存 ${changedRows.length} 行。`)
     }
-    dialogVisible.value = false
-    ElMessage.success('All Styles 已保存。')
-    await loadRecords()
+    await Promise.all([loadRecords(), loadFilterOptions()])
   } catch (error) {
-    ElMessage.error(readErrorMessage(error, '保存失败。'))
+    ElMessage.error(readErrorMessage(error, '批量保存失败，所有本地更改均已保留。'))
   } finally {
     saving.value = false
   }
 }
 
-async function removeRecord(record: AllStyleRecord): Promise<void> {
-  try {
-    await ElMessageBox.confirm(
-      `删除 ${record.working_number} / ${record.factory_code} / ${record.pack}？`,
-      '删除 All Styles',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
-    )
-    await deleteAllStyle(record.id)
-    ElMessage.success('记录已删除。')
-    await loadRecords()
-  } catch (error) {
-    if (error === 'cancel' || error === 'close') return
-    ElMessage.error(readErrorMessage(error, '删除失败。'))
+async function saveWithLegacyApi(changedRows: EditableAllStyleRow[], deleteIds: number[]): Promise<void> {
+  for (const row of changedRows) {
+    const payload = toBatchItem(row)
+    const { id: _id, ...data } = payload
+    if (row.id) await updateAllStyle(row.id, data as AllStylePayload)
+    else await createAllStyle(data as AllStylePayload)
   }
+  for (const id of deleteIds) await deleteAllStyle(id)
 }
 
 function selectImportFile(): void {
@@ -387,11 +1137,12 @@ async function handleImportFile(event: Event): Promise<void> {
   const file = input.files?.[0]
   input.value = ''
   if (!file) return
+  if (!(await confirmDiscardChanges())) return
   importing.value = true
   try {
     const result = await importOcWorkbook('/api/oc-master-data/all-styles/import', file)
-    ElMessage.success(result.duplicate ? '该文件已导入，无需重复处理。' : `已导入 ${result.imported_count} 条记录。`)
-    await loadRecords()
+    ElMessage.success(result.duplicate ? '该文件已经导入，无需重复处理。' : `已导入 ${result.imported_count} 条记录。`)
+    await Promise.all([loadRecords(), loadFilterOptions()])
   } catch (error) {
     ElMessage.error(readErrorMessage(error, 'All Styles 导入失败。'))
   } finally {
@@ -407,16 +1158,16 @@ function downloadTemplate(): void {
 async function exportData(): Promise<void> {
   exporting.value = true
   const params = new URLSearchParams()
-  if (filters.pack) params.set('pack', filters.pack)
-  if (filters.factoryCode) params.set('factory_code', filters.factoryCode)
-  if (filters.month) params.set('month', filters.month)
-  if (filters.search) params.set('search', filters.search)
+  filters.packs.forEach((value) => params.append('pack', value))
+  filters.seasons.forEach((value) => params.append('season', value))
+  filters.factoryCodes.forEach((value) => params.append('factory_code', value))
+  filters.factoryNames.forEach((value) => params.append('factory_name', value))
+  filters.merches.forEach((value) => params.append('merch', value))
+  filters.months.forEach((value) => params.append('month', value))
+  if (filters.search.trim()) params.set('search', filters.search.trim())
   try {
     const query = params.toString()
-    await downloadOcWorkbook(
-      `/api/oc-master-data/all-styles/export${query ? `?${query}` : ''}`,
-      'all-styles.xlsx',
-    )
+    await downloadOcWorkbook(`/api/oc-master-data/all-styles/export${query ? `?${query}` : ''}`, 'all-styles.xlsx')
   } catch (error) {
     ElMessage.error(readErrorMessage(error, 'All Styles 导出失败。'))
   } finally {
@@ -424,5 +1175,32 @@ async function exportData(): Promise<void> {
   }
 }
 
-onMounted(loadRecords)
+function handleMoreCommand(command: string): void {
+  if (command === 'refresh') void applyFilters()
+  if (command === 'insert') insertRow()
+  if (command === 'template') downloadTemplate()
+  if (command === 'factory') openFactoryDrawer()
+  if (command === 'clear') void resetFilters()
+}
+
+function openFactoryDrawer(): void {
+  factoryDrawerVisible.value = true
+}
+
+async function saveFactory(payload: FactoryDirectoryRecord): Promise<void> {
+  factorySaving.value = true
+  try {
+    const saved = await createFactoryDirectory(payload)
+    filterOptions.factories = mergeFactories(filterOptions.factories, [saved])
+    ElMessage.success(`${saved.factory_code} · ${saved.factory_name} 已添加。`)
+  } catch (error) {
+    ElMessage.error(readErrorMessage(error, '工厂添加失败。'))
+  } finally {
+    factorySaving.value = false
+  }
+}
+
+onMounted(async () => {
+  await Promise.all([loadRecords(), loadFilterOptions()])
+})
 </script>

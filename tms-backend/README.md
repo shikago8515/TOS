@@ -83,7 +83,7 @@ npm run check:backend
 - `task_queue_api.py` 与 `ticket_owner_scheduler_api.py` 承接本地/服务器任务队列和 Ticket Owner 定时统计辅助能力；修改时必须同步核对对应前端调用、scheduler 配置和数据库写入边界。
 - `/api/release-updates` 提供版本更新记录读取和部署同步写入；响应顶层 `version` 始终是当前后端 `APP_VERSION`，不得由历史记录排序或最大版本推导。服务器 MySQL `tos_release_records` 是记录主源，本地默认 seed `data/release_updates_seed.json` 需要通过 `npm run release:updates:pull` 与 `tms-frontend/src/shared/version/releaseHistory.json` 保持一致。
 - 自动化凭据接口 `/api/automation/credentials/{automation_id}` 负责保存 Infor Nexus 等登录凭据；`po-auto-download/default` 使用同一张 `tos_login_accounts` 表，前端只回显账号，执行时通过 resolve 接口取加密密码。
-- OC 主数据 API prefix 是 `/api/oc-master-data/*`，覆盖 All Styles 和 Factory OC 的 CRUD、`.xlsx` 导入、模板及导出；OC 计算 API prefix 是 `/api/oc-available/*`，覆盖 Release 快照导入、筛选项、矩阵计算、Y/N 覆盖和明细/汇总导出。
+- OC 主数据 API prefix 是 `/api/oc-master-data/*`，覆盖 All Styles 和 Factory OC 的 CRUD、All Styles 事务式批量保存、工厂字典、多选筛选项、`.xlsx` 导入、模板及导出；All Styles 的 FC Month 与 FC Qty (pcs) 可为空。OC 计算 API prefix 是 `/api/oc-available/*`，覆盖 Release 快照导入、筛选项、矩阵计算、Y/N 覆盖和明细/汇总导出。
 
 ## OC Available
 

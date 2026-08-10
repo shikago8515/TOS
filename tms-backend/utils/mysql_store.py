@@ -31,7 +31,9 @@ def ensure_schema() -> None:
             with connection.cursor() as cursor:
                 for ddl in SCHEMA_DDL:
                     cursor.execute(ddl)
+                _apply_schema_migrations(cursor)
                 _seed_default_tos_modules(cursor)
+                _seed_default_oc_factories(cursor)
             connection.commit()
         _schema_ready = True
 
@@ -437,6 +439,53 @@ def get_tos_module(module_id: str) -> dict[str, Any] | None:
             )
             row = cursor.fetchone()
     return row
+
+
+DEFAULT_OC_FACTORIES = (
+    ("1L8006", "DDSLT"),
+    ("1L8012", "VENT"),
+    ("3LP001", "XO"),
+)
+
+
+def _seed_default_oc_factories(cursor: Any) -> None:
+    for factory_code, factory_name in DEFAULT_OC_FACTORIES:
+        cursor.execute(
+            """
+            INSERT INTO tos_oc_factory_directory
+              (factory_code, factory_name, created_by, updated_by)
+            VALUES (%s, %s, 'system', 'system')
+            ON DUPLICATE KEY UPDATE factory_code = VALUES(factory_code)
+            """,
+            (factory_code, factory_name),
+        )
+
+
+SCHEMA_MIGRATIONS = (
+    (
+        "20260810_oc_all_styles_optional_forecast",
+        (
+            "ALTER TABLE tos_oc_all_styles MODIFY fc_month CHAR(7) NULL",
+            "ALTER TABLE tos_oc_all_styles MODIFY fc_quantity DECIMAL(18, 2) NULL",
+        ),
+    ),
+)
+
+
+def _apply_schema_migrations(cursor: Any) -> None:
+    for migration_key, statements in SCHEMA_MIGRATIONS:
+        cursor.execute(
+            "SELECT migration_key FROM tos_schema_migrations WHERE migration_key = %s",
+            (migration_key,),
+        )
+        if cursor.fetchone():
+            continue
+        for statement in statements:
+            cursor.execute(statement)
+        cursor.execute(
+            "INSERT INTO tos_schema_migrations (migration_key) VALUES (%s)",
+            (migration_key,),
+        )
 
 
 def _person_sort_order(person_id: str) -> int:
@@ -2116,6 +2165,23 @@ SCHEMA_DDL = [
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     """,
     """
+    CREATE TABLE IF NOT EXISTS tos_schema_migrations (
+      migration_key VARCHAR(128) NOT NULL PRIMARY KEY,
+      applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS tos_oc_factory_directory (
+      factory_code VARCHAR(64) NOT NULL PRIMARY KEY,
+      factory_name VARCHAR(255) NOT NULL,
+      created_by VARCHAR(96) NOT NULL DEFAULT 'tos-user',
+      updated_by VARCHAR(96) NOT NULL DEFAULT 'tos-user',
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      KEY idx_tos_oc_factory_directory_name (factory_name)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
     CREATE TABLE IF NOT EXISTS tos_oc_all_styles (
       id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
       pack VARCHAR(64) NOT NULL,
@@ -2124,8 +2190,8 @@ SCHEMA_DDL = [
       factory_code VARCHAR(64) NOT NULL,
       factory_name VARCHAR(255) NOT NULL DEFAULT '',
       merch VARCHAR(128) NOT NULL DEFAULT '',
-      fc_month CHAR(7) NOT NULL,
-      fc_quantity DECIMAL(18, 2) NOT NULL DEFAULT 0,
+      fc_month CHAR(7) NULL,
+      fc_quantity DECIMAL(18, 2) NULL,
       source_system VARCHAR(32) NOT NULL DEFAULT 'manual',
       created_by VARCHAR(96) NOT NULL DEFAULT 'tos-user',
       updated_by VARCHAR(96) NOT NULL DEFAULT 'tos-user',
