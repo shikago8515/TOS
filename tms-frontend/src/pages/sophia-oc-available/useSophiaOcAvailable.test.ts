@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type {
   BatchSaveResponse,
+  ImportResult,
   OcDetailRow,
   OcFiltersResponse,
   OcMatrixResponse,
@@ -107,6 +108,7 @@ function createHarness(overrides: {
   getRevision?: () => Promise<OcRevisionResponse>
   saveBatch?: (payload: StatusOverrideBatchRequest) => Promise<BatchSaveResponse>
   exportMatrix?: (query: OcQuery, view: 'detail' | 'summary') => Promise<void>
+  importRelease?: (file: File) => Promise<ImportResult>
   confirm?: (count: number) => Promise<boolean>
   scheduler?: {
     setInterval: (handler: () => void, timeout: number) => number
@@ -126,6 +128,11 @@ function createHarness(overrides: {
       revision: 2,
     }))),
     exportMatrix: vi.fn(overrides.exportMatrix ?? (async () => undefined)),
+    importRelease: vi.fn(overrides.importRelease ?? (async () => ({
+      batch_id: 'release-batch',
+      imported_count: 2,
+      duplicate: false,
+    }))),
     confirm: vi.fn(overrides.confirm ?? (async () => true)),
   }
   const model = useSophiaOcAvailable({
@@ -135,6 +142,7 @@ function createHarness(overrides: {
       getRevision: calls.revision,
       saveStatusOverridesBatch: calls.saveBatch,
       exportMatrix: calls.exportMatrix,
+      importRelease: calls.importRelease,
     },
     confirmStatusChange: ({ cellCount }) => calls.confirm(cellCount),
     scheduler: overrides.scheduler,
@@ -331,6 +339,87 @@ describe('useSophiaOcAvailable', () => {
     expect(model.loading.value).toBe(false)
   })
 
+  it('keeps an old revision matrix stale when a newer standalone filter query fails', async () => {
+    const oldRevisionMatrix = deferred<OcMatrixResponse>()
+    const initialMatrix = { ...matrix, details: [firstRow] }
+    const refreshedMatrix = { ...matrix, details: [secondRow] }
+    const revisions = [
+      { revision: 1, updated_at: '' },
+      { revision: 2, updated_at: '' },
+      { revision: 2, updated_at: '' },
+    ]
+    const { model, calls } = createHarness({
+      getRevision: async () => revisions.shift() ?? { revision: 2, updated_at: '' },
+      getFilters: vi.fn()
+        .mockResolvedValueOnce(filters)
+        .mockResolvedValueOnce(filters)
+        .mockRejectedValueOnce(new Error('new filters failed'))
+        .mockResolvedValueOnce(filters),
+      getMatrix: vi.fn()
+        .mockResolvedValueOnce(initialMatrix)
+        .mockImplementationOnce(() => oldRevisionMatrix.promise)
+        .mockResolvedValueOnce(refreshedMatrix),
+    })
+    await model.initialize()
+
+    const revisionReload = model.checkRevision()
+    for (let attempt = 0; attempt < 10 && calls.matrix.mock.calls.length < 2; attempt += 1) {
+      await Promise.resolve()
+    }
+    expect(calls.matrix).toHaveBeenCalledTimes(2)
+    await expect(model.loadFilters()).resolves.toBe(false)
+    oldRevisionMatrix.resolve(refreshedMatrix)
+    await revisionReload
+
+    expect(model.matrix.value.details).toEqual([firstRow])
+    expect(model.matrixReadyForCurrentQuery.value).toBe(false)
+    expect(model.errorMessage.value).toContain('new filters failed')
+    await model.applyCellStatus(firstRow, 'SS26 CORE PACK', 'Y')
+    expect(calls.saveBatch).not.toHaveBeenCalled()
+
+    await model.checkRevision()
+    expect(calls.matrix).toHaveBeenCalledTimes(3)
+    expect(model.matrix.value.details).toEqual([secondRow])
+    expect(model.matrixReadyForCurrentQuery.value).toBe(true)
+  })
+
+  it('waits for the revision baseline before starting the initialization refresh', async () => {
+    const pendingBaseline = deferred<OcRevisionResponse>()
+    const { model, calls } = createHarness({
+      getRevision: () => pendingBaseline.promise,
+    })
+
+    const initialization = model.initialize()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(calls.filters).not.toHaveBeenCalled()
+    expect(calls.matrix).not.toHaveBeenCalled()
+
+    pendingBaseline.resolve({ revision: 1, updated_at: '' })
+    await initialization
+    expect(calls.filters).toHaveBeenCalledTimes(1)
+    expect(calls.matrix).toHaveBeenCalledTimes(1)
+    expect(model.canMutateStatus.value).toBe(true)
+  })
+
+  it('blocks status writes for a successful matrix while the revision baseline is pending', async () => {
+    const pendingBaseline = deferred<OcRevisionResponse>()
+    const { model, calls } = createHarness({
+      getRevision: () => pendingBaseline.promise,
+    })
+
+    const baselineRequest = model.checkRevision()
+    await expect(model.loadMatrix()).resolves.toBe(true)
+    expect(model.matrixReadyForCurrentQuery.value).toBe(true)
+    expect(model.canMutateStatus.value).toBe(false)
+    await model.applyCellStatus(firstRow, 'SS26 CORE PACK', 'Y')
+    expect(calls.saveBatch).not.toHaveBeenCalled()
+
+    pendingBaseline.resolve({ revision: 1, updated_at: '' })
+    await baselineRequest
+    expect(model.canMutateStatus.value).toBe(true)
+  })
+
   it('reloads filters and matrix only when the server revision changes', async () => {
     const revisions = [
       { revision: 4, updated_at: '' },
@@ -349,6 +438,26 @@ describe('useSophiaOcAvailable', () => {
     await model.checkRevision()
     expect(calls.filters).toHaveBeenCalledTimes(2)
     expect(calls.matrix).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps a visible matrix read-only after revision endpoint failure until baseline recovers', async () => {
+    const getRevision = vi.fn()
+      .mockResolvedValueOnce({ revision: 1, updated_at: '' })
+      .mockRejectedValueOnce(new Error('revision unavailable'))
+      .mockResolvedValueOnce({ revision: 1, updated_at: '' })
+    const { model, calls } = createHarness({ getRevision })
+    await model.initialize()
+    expect(model.canMutateStatus.value).toBe(true)
+
+    await model.checkRevision()
+    expect(model.matrixReadyForCurrentQuery.value).toBe(true)
+    expect(model.canMutateStatus.value).toBe(false)
+    await model.applyStatus('SS26 CORE PACK', 'Y', 'filtered')
+    expect(calls.saveBatch).not.toHaveBeenCalled()
+
+    await model.checkRevision()
+    expect(model.canMutateStatus.value).toBe(true)
+    expect(calls.matrix).toHaveBeenCalledTimes(1)
   })
 
   it('retries the same changed revision after a failed matrix reload', async () => {
@@ -375,9 +484,10 @@ describe('useSophiaOcAvailable', () => {
     expect(model.matrixReadyForCurrentQuery.value).toBe(true)
   })
 
-  it('does not consume a saved revision until the post-save reload succeeds', async () => {
+  it('retries the same saved revision after the post-save and first poll reloads fail', async () => {
     const revisions = [
       { revision: 1, updated_at: '' },
+      { revision: 2, updated_at: '' },
       { revision: 2, updated_at: '' },
     ]
     const { model, calls } = createHarness({
@@ -385,6 +495,7 @@ describe('useSophiaOcAvailable', () => {
       getMatrix: vi.fn()
         .mockResolvedValueOnce(matrix)
         .mockRejectedValueOnce(new Error('post-save reload failed'))
+        .mockRejectedValueOnce(new Error('first poll reload failed'))
         .mockResolvedValueOnce({ ...matrix, details: [secondRow] }),
     })
     await model.initialize()
@@ -392,10 +503,34 @@ describe('useSophiaOcAvailable', () => {
     await model.applyCellStatus(firstRow, 'SS26 CORE PACK', 'Y')
     expect(model.matrixReadyForCurrentQuery.value).toBe(false)
     await model.checkRevision()
+    expect(model.matrixReadyForCurrentQuery.value).toBe(false)
+    await model.checkRevision()
 
-    expect(calls.matrix).toHaveBeenCalledTimes(3)
+    expect(calls.matrix).toHaveBeenCalledTimes(4)
     expect(model.matrix.value.details).toEqual([secondRow])
     expect(model.matrixReadyForCurrentQuery.value).toBe(true)
+  })
+
+  it('keeps imported data stale when its atomic filter refresh fails', async () => {
+    const { model, calls } = createHarness({
+      getFilters: vi.fn()
+        .mockResolvedValueOnce(filters)
+        .mockRejectedValueOnce(new Error('import filters failed')),
+      getMatrix: vi.fn()
+        .mockResolvedValueOnce(matrix)
+        .mockResolvedValueOnce({ ...matrix, details: [secondRow] }),
+    })
+    await model.initialize()
+
+    await model.importRelease({ name: 'release.xlsx' } as File)
+
+    expect(calls.importRelease).toHaveBeenCalledTimes(1)
+    expect(calls.matrix).toHaveBeenCalledTimes(1)
+    expect(calls.revision).toHaveBeenCalledTimes(1)
+    expect(model.matrixReadyForCurrentQuery.value).toBe(false)
+    expect(model.errorMessage.value).toContain('import filters failed')
+    await model.applyStatus('SS26 CORE PACK', 'Y', 'filtered')
+    expect(calls.saveBatch).not.toHaveBeenCalled()
   })
 
   it('runs one poll timer only while active and visible, then cleans it up', async () => {

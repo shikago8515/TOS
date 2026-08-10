@@ -45,6 +45,11 @@ type OcStatus = 'Y' | 'N' | null
 type StatusScope = 'filtered' | 'selected' | 'cell'
 type MatrixView = 'detail' | 'summary'
 
+interface QueryRefreshResult {
+  success: boolean
+  token: number
+}
+
 interface SophiaOcAvailableApi {
   getFilters(year: number, seasons: string[]): Promise<OcFiltersResponse>
   getMatrix(query: OcQuery): Promise<OcMatrixResponse>
@@ -107,7 +112,7 @@ export interface SophiaOcAvailablePageModel extends SophiaOcAvailableModel {
   importing: Ref<boolean>
   exportingDetail: Ref<boolean>
   exportingSummary: Ref<boolean>
-  errorMessage: Ref<string>
+  errorMessage: ComputedRef<string>
   initialize(): Promise<void>
   loadFilters(): Promise<boolean>
   refreshFiltersAndMatrix(): Promise<boolean>
@@ -207,12 +212,17 @@ export function useSophiaOcAvailable(
   const importing = ref(false)
   const exportingDetail = ref(false)
   const exportingSummary = ref(false)
-  const errorMessage = ref('')
+  const queryErrorMessage = ref('')
+  const revisionErrorMessage = ref('')
+  const errorMessage = computed(
+    () => queryErrorMessage.value || revisionErrorMessage.value,
+  )
 
+  let queryRefreshToken = 0
   let filterRequestEpoch = 0
   let matrixRequestEpoch = 0
   let revisionRequestEpoch = 0
-  let lastRevision: number | null = null
+  const lastRevision = ref<number | null>(null)
   let revisionRequest: Promise<void> | null = null
   let pollTimer: number | null = null
   let pageActive = false
@@ -242,6 +252,7 @@ export function useSophiaOcAvailable(
 
   const canMutateStatus = computed(
     () => matrixReadyForCurrentQuery.value
+      && lastRevision.value !== null
       && !loading.value
       && !filtersLoading.value
       && !statusSaving.value
@@ -273,56 +284,93 @@ export function useSophiaOcAvailable(
     selectedRows.value = []
   }
 
-  async function loadFilters(): Promise<boolean> {
-    const epoch = ++filterRequestEpoch
+  function beginQuery(): number {
+    queryRefreshToken += 1
+    filterRequestEpoch += 1
+    matrixRequestEpoch += 1
+    filtersLoading.value = false
+    loading.value = false
     invalidateMatrixForQuery()
+    return queryRefreshToken
+  }
+
+  function isCurrentQuery(token: number): boolean {
+    return !disposed && token === queryRefreshToken
+  }
+
+  async function loadFiltersForToken(token: number): Promise<boolean> {
+    if (!isCurrentQuery(token)) return false
+    const epoch = ++filterRequestEpoch
     filtersLoading.value = true
     const requestedYear = year.value
     const requestedSeasons = [...selectedSeasons.value]
     try {
       const response = await api.getFilters(requestedYear, requestedSeasons)
-      if (disposed || epoch !== filterRequestEpoch) return false
+      if (!isCurrentQuery(token) || epoch !== filterRequestEpoch) return false
       filterOptions.value = response
       reconcilePackSelections(response.packs)
       return true
     } catch (error) {
-      if (disposed || epoch !== filterRequestEpoch) return false
-      errorMessage.value = readErrorMessage(error, 'OC 筛选项加载失败。')
+      if (!isCurrentQuery(token) || epoch !== filterRequestEpoch) return false
+      queryErrorMessage.value = readErrorMessage(error, 'OC 筛选项加载失败。')
       return false
     } finally {
-      if (!disposed && epoch === filterRequestEpoch) filtersLoading.value = false
+      if (isCurrentQuery(token) && epoch === filterRequestEpoch) filtersLoading.value = false
+    }
+  }
+
+  async function loadFilters(): Promise<boolean> {
+    const token = beginQuery()
+    const succeeded = await loadFiltersForToken(token)
+    if (succeeded && isCurrentQuery(token)) queryErrorMessage.value = ''
+    return succeeded && isCurrentQuery(token)
+  }
+
+  async function loadMatrixForToken(token: number): Promise<boolean> {
+    if (!isCurrentQuery(token)) return false
+    const epoch = ++matrixRequestEpoch
+    const requestedQuery = copyQuery(currentQuery())
+    loading.value = true
+    try {
+      const response = await api.getMatrix(requestedQuery)
+      if (!isCurrentQuery(token) || epoch !== matrixRequestEpoch) return false
+      matrix.value = response
+      matrixReadyForCurrentQuery.value = true
+      queryErrorMessage.value = ''
+      return true
+    } catch (error) {
+      if (!isCurrentQuery(token) || epoch !== matrixRequestEpoch) return false
+      queryErrorMessage.value = readErrorMessage(error, 'OC Available 计算失败。')
+      return false
+    } finally {
+      if (isCurrentQuery(token) && epoch === matrixRequestEpoch) loading.value = false
     }
   }
 
   async function loadMatrix(): Promise<boolean> {
-    const epoch = ++matrixRequestEpoch
-    const requestedQuery = copyQuery(currentQuery())
-    invalidateMatrixForQuery()
-    loading.value = true
-    errorMessage.value = ''
-    try {
-      const response = await api.getMatrix(requestedQuery)
-      if (disposed || epoch !== matrixRequestEpoch) return false
-      matrix.value = response
-      matrixReadyForCurrentQuery.value = true
-      return true
-    } catch (error) {
-      if (disposed || epoch !== matrixRequestEpoch) return false
-      errorMessage.value = readErrorMessage(error, 'OC Available 计算失败。')
-      return false
-    } finally {
-      if (!disposed && epoch === matrixRequestEpoch) loading.value = false
+    const token = beginQuery()
+    return loadMatrixForToken(token)
+  }
+
+  async function runAtomicRefresh(): Promise<QueryRefreshResult> {
+    const token = beginQuery()
+    const filtersSucceeded = await loadFiltersForToken(token)
+    if (!filtersSucceeded || !isCurrentQuery(token)) return { success: false, token }
+    const matrixSucceeded = await loadMatrixForToken(token)
+    return {
+      success: matrixSucceeded && isCurrentQuery(token),
+      token,
     }
   }
 
   async function refreshFiltersAndMatrix(): Promise<boolean> {
-    const filtersSucceeded = await loadFilters()
-    if (!filtersSucceeded || disposed) return false
-    return loadMatrix()
+    const result = await runAtomicRefresh()
+    return result.success
   }
 
   async function initialize(): Promise<void> {
-    await Promise.all([refreshFiltersAndMatrix(), checkRevision()])
+    await checkRevision()
+    if (!disposed) await refreshFiltersAndMatrix()
   }
 
   async function handleYearChange(): Promise<void> {
@@ -393,8 +441,10 @@ export function useSophiaOcAvailable(
       if (!confirmed || disposed) return
       const response = await api.saveStatusOverridesBatch({ cells })
       if (disposed) return
-      const reloadSucceeded = await refreshFiltersAndMatrix()
-      if (reloadSucceeded) lastRevision = response.revision
+      const reload = await runAtomicRefresh()
+      if (reload.success && isCurrentQuery(reload.token)) {
+        lastRevision.value = response.revision
+      }
       notifySuccess(`已更新 ${cells.length} 个状态单元格为 ${statusLabel(confirmation.status)}。`)
     } catch (error) {
       if (!disposed) notifyError(readErrorMessage(error, '状态批量更新失败。'))
@@ -445,8 +495,8 @@ export function useSophiaOcAvailable(
     importing.value = true
     try {
       const result = await api.importRelease(file)
-      await Promise.all([loadFilters(), loadMatrix()])
-      await checkRevision()
+      const reload = await runAtomicRefresh()
+      if (reload.success && isCurrentQuery(reload.token)) await checkRevision()
       notifySuccess(result.duplicate
         ? '该 Release 文件已导入。'
         : `Release 快照已更新，共 ${result.imported_count} 条。`)
@@ -462,18 +512,24 @@ export function useSophiaOcAvailable(
     try {
       const response = await api.getRevision()
       if (disposed || epoch !== revisionRequestEpoch) return
-      if (lastRevision === null) {
-        lastRevision = response.revision
+      revisionErrorMessage.value = ''
+      if (lastRevision.value === null) {
+        lastRevision.value = response.revision
         return
       }
-      if (response.revision === lastRevision) return
-      const reloadSucceeded = await refreshFiltersAndMatrix()
-      if (reloadSucceeded && !disposed && epoch === revisionRequestEpoch) {
-        lastRevision = response.revision
+      if (response.revision === lastRevision.value) return
+      const reload = await runAtomicRefresh()
+      if (
+        reload.success
+        && isCurrentQuery(reload.token)
+        && epoch === revisionRequestEpoch
+      ) {
+        lastRevision.value = response.revision
       }
     } catch (error) {
       if (!disposed && epoch === revisionRequestEpoch) {
-        errorMessage.value = readErrorMessage(error, 'OC 数据版本检查失败。')
+        lastRevision.value = null
+        revisionErrorMessage.value = readErrorMessage(error, 'OC 数据版本检查失败。')
       }
     }
   }
@@ -537,9 +593,12 @@ export function useSophiaOcAvailable(
     if (disposed) return
     disposed = true
     pageActive = false
+    queryRefreshToken += 1
     filterRequestEpoch += 1
     matrixRequestEpoch += 1
     revisionRequestEpoch += 1
+    matrixReadyForCurrentQuery.value = false
+    lastRevision.value = null
     stopPolling()
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', visibilityListener)
