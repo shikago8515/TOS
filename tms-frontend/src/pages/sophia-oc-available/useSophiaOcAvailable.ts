@@ -674,6 +674,9 @@ export function useSophiaOcAvailable(
     if (warning.code === 'missing_capacity') {
       return `${warning.factory_code || '未知工厂'} / ${warning.month || '未知月份'} 缺少 Factory OC。`
     }
+    if (warning.code === 'incomplete_forecast') {
+      return `${warning.count || 0} 条 All Styles 未同时填写 FC Month 与 FC Qty：${warning.examples?.join(', ') || '无示例'}`
+    }
     if (warning.code === 'ambiguous_working_number') {
       return `${warning.count || 0} 个 Working Number 匹配到多个工厂或 Pack：${warning.examples?.join(', ') || '无示例'}`
     }

@@ -1128,7 +1128,11 @@ def list_oc_filter_options(
                 (year_prefix,),
             )
             available_seasons = [str(row["season"]) for row in cursor.fetchall()]
-            pack_clauses = ["a.fc_month LIKE %s", "f.is_active = 1"]
+            pack_clauses = [
+                "(a.fc_month LIKE %s OR "
+                "(a.fc_month IS NULL AND a.fc_quantity IS NULL))",
+                "f.is_active = 1",
+            ]
             pack_params: list[Any] = [year_prefix]
             if season_values:
                 placeholders = ", ".join(["%s"] * len(season_values))
@@ -1192,8 +1196,19 @@ def load_oc_calculation_inputs(
     pack_values = [pack.upper() for pack in packs if pack]
     month_values = [month for month in months if month]
 
-    style_clauses = ["a.fc_month LIKE %s"]
-    style_params: list[Any] = [year_prefix]
+    if month_values:
+        style_month_placeholders = ", ".join(["%s"] * len(month_values))
+        style_clauses = [
+            f"(a.fc_month IN ({style_month_placeholders}) OR "
+            "(a.fc_month IS NULL AND a.fc_quantity IS NULL))"
+        ]
+        style_params: list[Any] = list(month_values)
+    else:
+        style_clauses = [
+            "(a.fc_month LIKE %s OR "
+            "(a.fc_month IS NULL AND a.fc_quantity IS NULL))"
+        ]
+        style_params = [year_prefix]
     capacity_clauses = ["c.capacity_month LIKE %s"]
     capacity_params: list[Any] = [year_prefix]
     override_clauses = ["o.order_month LIKE %s"]
@@ -1218,10 +1233,8 @@ def load_oc_calculation_inputs(
         override_params.extend(pack_values)
     if month_values:
         placeholders = ", ".join(["%s"] * len(month_values))
-        style_clauses.append(f"a.fc_month IN ({placeholders})")
         capacity_clauses.append(f"c.capacity_month IN ({placeholders})")
         override_clauses.append(f"o.order_month IN ({placeholders})")
-        style_params.extend(month_values)
         capacity_params.extend(month_values)
         override_params.extend(month_values)
 

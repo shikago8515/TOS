@@ -186,6 +186,43 @@ class OcStoreContractTests(unittest.TestCase):
         self.assertEqual(params[:3], ("F001", "F002", "F003"))
         self.assertEqual(params[-2:], ("%dds%", "%dds%"))
 
+    def test_calculation_input_limits_complete_styles_to_selected_months_but_keeps_empty_forecast(self) -> None:
+        from utils import oc_store
+
+        cursor = RecordingCursor(fetchall_results=[[], [], [], []])
+        connection = RecordingConnection(cursor)
+
+        @contextmanager
+        def connection_context() -> Iterator[RecordingConnection]:
+            yield connection
+
+        with patch.object(oc_store, "ensure_schema"), patch.object(
+            oc_store,
+            "mysql_connection",
+            side_effect=connection_context,
+        ):
+            oc_store.load_oc_calculation_inputs(
+                year=2026,
+                factory_codes=["F001"],
+                seasons=["SS27"],
+                packs=["SS27 LATE PACK"],
+                months=["2026-09"],
+            )
+
+        style_sql, style_params = next(
+            (sql, params)
+            for sql, params in cursor.executions
+            if "FROM tos_oc_all_styles AS a" in sql
+        )
+        style_where = style_sql.split("WHERE", maxsplit=1)[1]
+        self.assertIn("a.fc_month IN (%s)", style_where)
+        self.assertIn("a.fc_month IS NULL", style_where)
+        self.assertIn("a.fc_quantity IS NULL", style_where)
+        self.assertEqual(
+            style_params,
+            ("2026-09", "F001", "SS27", "SS27 LATE PACK"),
+        )
+
     def test_all_styles_batch_rolls_back_everything_on_third_row_conflict(self) -> None:
         from utils import oc_store
 
@@ -836,6 +873,9 @@ class OcStoreContractTests(unittest.TestCase):
 
         pack_sql, pack_params = cursor.executions[2]
         self.assertIn("a.season IN (%s)", pack_sql)
+        self.assertIn("a.fc_month LIKE %s", pack_sql)
+        self.assertIn("a.fc_month IS NULL", pack_sql)
+        self.assertIn("a.fc_quantity IS NULL", pack_sql)
         self.assertEqual(pack_params, ("2026-%", "SS27"))
         self.assertEqual(result["seasons"], ["SS26", "FW26", "SS27"])
         self.assertEqual(

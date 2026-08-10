@@ -13,7 +13,7 @@
 - 全程保留现有 TOS 技术栈，不接入简道云等第三方 SaaS，不新增付费表格组件或其他运行依赖。
 - Factory OC、All Styles FC Quantity、Release Order Quantity 的输入、存储和计算单位为 pcs；OC Available 展示和导出单位为 K，最多三位小数。
 - 2026 年默认 Season 为 `SS26`、`FW26`、`SS27`；动态列必须来自这些 Season 下数据库中的实际 Pack。
-- FC Month 与 FC Quantity 必须同时填写或同时为空；同空数据不参与 OC Available 计算。
+- FC Month 与 FC Quantity 必须同时填写或同时为空；同空数据不贡献 Forecast 或 Planned 数量，但保留实际 Pack 和 Working Number 归属以映射 Release Existing。
 - 默认 Y/N：`Existing >= Forecast` 且 `Forecast > 0` 时为 Y，否则为 N；N 的 Planned 为 `max(Forecast - Existing, 0)`。
 - 工厂初始主数据固定为 `1L8006/DDSLT`、`1L8012/VENT`、`3LP001/XO`；本次不修改其他业务模块的工厂映射。
 - 批量 API 单次最多处理 1,000 条，并使用全批次事务和 `updated_at` 乐观并发校验。
@@ -1137,7 +1137,7 @@ Before staging, run `git status --short --branch` and confirm `scripts/server/de
 - [ ] Factory Code 下拉能自动填充当前 Factory 名称，三条初始工厂正确，新增/改名/停用可用。
 - [ ] All Styles 和 Factory OC 支持插入、复制、删除、Excel 矩阵粘贴、批量修改和原子保存。
 - [ ] 3 个工厂 x 12 个月可一次生成 36 条 Factory OC 草稿。
-- [ ] FC Month/FC Quantity 同空可保存，半空被拒绝，同空数据不参与 OC 计算。
+- [ ] FC Month/FC Quantity 同空可保存，半空被拒绝；同空数据不贡献 Forecast/Planned，但仍展示实际 Pack 并映射 Release Existing。
 - [ ] 所有关键筛选是已有值的可搜索多选，搜索大小写不敏感且支持部分匹配。
 - [ ] Year=2026 默认 Season 正确，Pack 列只使用真实 Pack，不出现名为 SS26/FW26/SS27 的虚假 Pack。
 - [ ] 明细表头完整，单位为 K，Factory OC/FC Quantity 输入标签为 pcs。

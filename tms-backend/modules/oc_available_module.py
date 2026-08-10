@@ -139,6 +139,7 @@ def calculate_oc_matrix(
     selected_months = {month.strip() for month in months if month.strip()}
     year_prefix = f"{year:04d}-"
 
+    matched_styles: list[dict[str, Any]] = []
     filtered_styles: list[dict[str, Any]] = []
     incomplete_forecast_rows: list[dict[str, Any]] = []
     for row in styles:
@@ -151,18 +152,23 @@ def calculate_oc_matrix(
             continue
         if requested_packs and pack.upper() not in requested_packs:
             continue
-        if row.get("fc_month") in (None, "") or row.get("fc_quantity") in (None, ""):
+        fc_month = row.get("fc_month")
+        fc_quantity = row.get("fc_quantity")
+        if fc_month in (None, "") or fc_quantity in (None, ""):
             incomplete_forecast_rows.append(row)
+            if fc_month in (None, "") and fc_quantity in (None, ""):
+                matched_styles.append(row)
             continue
-        month = str(row["fc_month"])
+        month = str(fc_month)
         if not month.startswith(year_prefix):
             continue
         if selected_months and month not in selected_months:
             continue
+        matched_styles.append(row)
         filtered_styles.append(row)
 
     pack_names_by_key: dict[str, str] = {}
-    for row in filtered_styles:
+    for row in matched_styles:
         pack = str(row.get("pack", "")).strip()
         if pack:
             pack_names_by_key.setdefault(pack.upper(), pack)
@@ -172,15 +178,19 @@ def calculate_oc_matrix(
     factory_names: dict[str, str] = {}
     forecast_by_key: dict[tuple[str, str, str], Decimal] = defaultdict(Decimal)
     working_targets: dict[str, set[tuple[str, str]]] = defaultdict(set)
-    for style in filtered_styles:
+    for style in matched_styles:
         factory_code = str(style["factory_code"]).upper()
         factory_name = str(style.get("factory_name", ""))
-        month = str(style["fc_month"])
         pack_key = str(style["pack"]).strip().upper()
         working_number = str(style["working_number"]).strip()
         factory_names[factory_code] = factory_name
-        forecast_by_key[(factory_code, month, pack_key)] += _decimal(style["fc_quantity"])
         working_targets[working_number].add((factory_code, pack_key))
+
+    for style in filtered_styles:
+        factory_code = str(style["factory_code"]).upper()
+        month = str(style["fc_month"])
+        pack_key = str(style["pack"]).strip().upper()
+        forecast_by_key[(factory_code, month, pack_key)] += _decimal(style["fc_quantity"])
 
     warnings: list[dict[str, Any]] = []
     if incomplete_forecast_rows:

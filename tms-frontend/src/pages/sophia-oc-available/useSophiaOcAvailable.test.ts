@@ -804,4 +804,14 @@ describe('useSophiaOcAvailable', () => {
       '1L8006 - DDSLT, 3LP001 - XO',
     )
   })
+
+  it('formats incomplete forecast warnings for business users', () => {
+    const { model } = createHarness()
+
+    expect(model.warningLabel({
+      code: 'incomplete_forecast',
+      count: 2,
+      examples: ['WN-001', 'WN-002'],
+    })).toBe('2 条 All Styles 未同时填写 FC Month 与 FC Qty：WN-001, WN-002')
+  })
 })

@@ -192,6 +192,101 @@ class OcAvailableCalculationTests(unittest.TestCase):
         self.assertEqual(warning["examples"], ["W-MISSING"])
         self.assertEqual(result["details"][0]["packs"]["SS26"]["forecast_quantity"], Decimal("100000"))
 
+    def test_null_forecast_pack_remains_visible_and_maps_release_orders(self) -> None:
+        incomplete_style = {
+            **self.styles[0],
+            "id": 10,
+            "pack": "SS26 LATE PACK",
+            "working_number": "W-LATE",
+            "fc_month": None,
+            "fc_quantity": None,
+        }
+
+        result = calculate_oc_matrix(
+            styles=[incomplete_style],
+            capacities=self.capacities[:1],
+            release_orders=[
+                {
+                    "working_number": "W-LATE",
+                    "order_quantity": Decimal("25000"),
+                    "podd": date(2026, 9, 15),
+                }
+            ],
+            overrides=[],
+            year=2026,
+            factory_codes=["F001"],
+            seasons=["SS26"],
+            packs=[],
+        )
+
+        self.assertEqual(result["packs"], ["SS26 LATE PACK"])
+        self.assertEqual(result["details"][0]["existing_order_quantity"], Decimal("25000"))
+        self.assertEqual(
+            result["details"][0]["packs"]["SS26 LATE PACK"]["forecast_quantity"],
+            Decimal("0"),
+        )
+        self.assertEqual(
+            result["details"][0]["packs"]["SS26 LATE PACK"]["existing_quantity"],
+            Decimal("25000"),
+        )
+        self.assertNotIn(
+            "unmatched_working_number",
+            {warning["code"] for warning in result["warnings"]},
+        )
+
+    def test_other_period_styles_do_not_pollute_empty_forecast_release_mapping(self) -> None:
+        incomplete_style = {
+            **self.styles[0],
+            "id": 10,
+            "pack": "SS26 LATE PACK",
+            "working_number": "W-SHARED",
+            "fc_month": None,
+            "fc_quantity": None,
+        }
+        prior_year_style = {
+            **self.styles[0],
+            "id": 11,
+            "pack": "SS26 OLD PACK",
+            "working_number": "W-SHARED",
+            "fc_month": "2025-09",
+        }
+        other_month_style = {
+            **self.styles[0],
+            "id": 12,
+            "pack": "SS26 FUTURE PACK",
+            "working_number": "W-SHARED",
+            "fc_month": "2026-10",
+        }
+
+        result = calculate_oc_matrix(
+            styles=[incomplete_style, prior_year_style, other_month_style],
+            capacities=self.capacities[:1],
+            release_orders=[
+                {
+                    "working_number": "W-SHARED",
+                    "order_quantity": Decimal("25000"),
+                    "podd": date(2026, 9, 15),
+                }
+            ],
+            overrides=[],
+            year=2026,
+            factory_codes=["F001"],
+            seasons=["SS26"],
+            packs=[],
+            months=["2026-09"],
+        )
+
+        self.assertEqual(result["packs"], ["SS26 LATE PACK"])
+        self.assertEqual(result["details"][0]["existing_order_quantity"], Decimal("25000"))
+        self.assertEqual(
+            result["details"][0]["packs"]["SS26 LATE PACK"]["existing_quantity"],
+            Decimal("25000"),
+        )
+        self.assertNotIn(
+            "ambiguous_working_number",
+            {warning["code"] for warning in result["warnings"]},
+        )
+
     def test_default_sort_is_factory_then_month(self) -> None:
         capacities = [
             *self.capacities,
