@@ -49,6 +49,18 @@ class OriginCertificateOcrParser:
         r"\((?P<cartons>\d+)\)\s*CARTONS?\s+(?P<tail>.*)$",
         re.IGNORECASE,
     )
+    CHINA_CHILE_FTA_ITEM_RE = re.compile(
+        r"(?m)^(?P<item>\d{1,2})\s+(?:CART\s+NO\.\s*)?"
+        r"(?P<words>[A-Z][A-Z\s-]+?)\s*\((?P<cartons>\d+)\)\s+"
+        r"CARTONS?\s+OF\s+(?P<tail>.*)$",
+        re.IGNORECASE,
+    )
+    CHINA_CHILE_FTA_TAIL_RE = re.compile(
+        r"^(?P<description>.+?)\s+(?P<hs>\d{6})\s+"
+        r"(?P<criterion>CTC|PSR|RVC|WO|PE|ACU|DMI)\s+"
+        r"(?P<quantity>\d{1,6})\s*PIECES?\b",
+        re.IGNORECASE,
+    )
     ACFTA_FORM_E_ITEM_RE = re.compile(
         r"(?m)^(?P<item>\d{1,2})\s+(?:CART\s+NO\.\s*)?"
         r"(?P<words>[A-Z][A-Z\s-]+?)\s*\((?P<cartons>\d+)\)\s*CARTONS?\s+OF\s*(?P<tail>.*)$",
@@ -78,6 +90,10 @@ class OriginCertificateOcrParser:
         form_d_records = self._extract_cambodia_form_d_records(text)
         if form_d_records:
             return form_d_records
+
+        chile_records = self._extract_china_chile_fta_records(text)
+        if chile_records:
+            return chile_records
 
         po_matches = list(self.PO_RE.finditer(text))
         if not po_matches:
@@ -412,6 +428,83 @@ class OriginCertificateOcrParser:
                 )
             )
         return [record for record in records if record.po_number]
+
+    def _extract_china_chile_fta_records(self, text: str) -> list[OriginCertificateRecord]:
+        if not re.search(r"\bForm\s+for\s+China\s*-\s*Chile\s+FTA\b", text, re.IGNORECASE):
+            return []
+
+        matches = list(self.CHINA_CHILE_FTA_ITEM_RE.finditer(text))
+        records: list[OriginCertificateRecord] = []
+        for index, match in enumerate(matches):
+            next_start = matches[index + 1].start() if index + 1 < len(matches) else text.find("***", match.end())
+            block = text[match.start() : next_start if next_start >= 0 else len(text)]
+            tail_match = self.CHINA_CHILE_FTA_TAIL_RE.search(match.group("tail"))
+            if not tail_match:
+                continue
+            record = OriginCertificateRecord(
+                po_number=self._find_chile_po_number(block),
+                working_number=self._find_chile_numbered_value(block, "STYLE"),
+                article_number=self._find_chile_numbered_value(block, "ARTICLE"),
+                customer_number="",
+                quantity=self._parse_int(tail_match.group("quantity")),
+                cartons=self._parse_int(match.group("cartons")),
+                cartons_in_words=self._normalize_text(match.group("words")).upper(),
+                goods_description=self._extract_chile_goods_description(block, match, tail_match),
+                hs_code=tail_match.group("hs"),
+            )
+            if record.po_number:
+                records.append(record)
+        return records
+
+    def _find_chile_po_number(self, block: str) -> str:
+        match = re.search(r"\bPO\s*#\s*(?P<value>\d{8,12})\b", block, re.IGNORECASE)
+        return match.group("value") if match else ""
+
+    def _find_chile_numbered_value(self, block: str, label: str) -> str:
+        value_match = re.search(
+            rf"\b{label}\s+NO\.?\s*:\s*(?P<value>[A-Z0-9][A-Z0-9\-./]*)",
+            block,
+            re.IGNORECASE,
+        )
+        return self._normalize_token(value_match.group("value")) if value_match else ""
+
+    def _extract_chile_goods_description(
+        self,
+        block: str,
+        item_match: re.Match[str],
+        tail_match: re.Match[str],
+    ) -> str:
+        parts: list[str] = []
+        first_part = self._clean_chile_description_part(tail_match.group("description"))
+        if first_part:
+            parts.append(first_part)
+
+        remaining = block[item_match.end() - item_match.start() :]
+        for raw_line in remaining.splitlines():
+            line = self._normalize_text(raw_line)
+            if not line:
+                continue
+            if re.search(r"\bPO\s*#\s*\d{8,12}\b", line, re.IGNORECASE):
+                break
+            line = re.sub(r"^(?:CUST\s+O/N|PO\s+NO|ART\s+NO)\s*", "", line, flags=re.IGNORECASE)
+            line = re.sub(
+                r"\b(?:JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)\.\d{1,2},\d{4}\b",
+                "",
+                line,
+                flags=re.IGNORECASE,
+            )
+            cleaned = self._clean_chile_description_part(line)
+            if cleaned:
+                parts.append(cleaned)
+
+        description = self._normalize_text(" ".join(parts))
+        description = re.sub(r"^OF\s+", "", description, flags=re.IGNORECASE)
+        description = re.sub(r",\s+", ",", description)
+        description = re.sub(r"\b(Inner:|LINING:)\s+", r"\1", description, flags=re.IGNORECASE)
+        return self._normalize_description(description)
+
+    def _clean_chile_description_part(self, text: str) -> str:
+        return self._normalize_text(text)
 
     def _extract_acfta_form_e_item_records(self, text: str) -> list[OriginCertificateRecord]:
         if not re.search(r"\b(?:FORM\s+E|ASEAN-CHINA)\b", text, re.IGNORECASE):
