@@ -261,6 +261,76 @@ class EricModuleYticSourceTests(unittest.TestCase):
         self.assertEqual(self.module.normalize_ship_mode("By Courier"), "Air Express")
         self.assertEqual(self.module.normalize_ship_mode("By Courier", "Germany"), "Ocean")
 
+    def test_build_final_shipment_mode_index_uses_po_and_style(self):
+        final_data = {
+            "records": [
+                {
+                    "PO Number1": 902885740,
+                    "Working Number": " rc2701ow008a ",
+                    "Shipment Mode": " SPEED TRUCK ",
+                },
+                {
+                    "PO Number1": "0902885740",
+                    "Working Number": "RC2701OW008A",
+                    "Shipment Mode": "speed truck",
+                },
+                {
+                    "PO Number1": "0902885740",
+                    "Working Number": "RC2701OW009A",
+                    "Shipment Mode": "Ocean",
+                },
+            ]
+        }
+
+        index = self.module.build_final_shipment_mode_index(final_data)
+
+        speed_truck = index[("0902885740", "RC2701OW008A")]
+        self.assertEqual(speed_truck.status, "resolved")
+        self.assertEqual(speed_truck.value, "SPEED TRUCK")
+        self.assertEqual(speed_truck.diagnostic, "")
+        self.assertEqual(
+            index[("0902885740", "RC2701OW009A")].value,
+            "Ocean",
+        )
+
+    def test_build_final_shipment_mode_index_reports_missing_and_conflict(self):
+        final_data = {
+            "records": [
+                {
+                    "PO Number1": "0902885741",
+                    "Working Number": "RC2701OW008A",
+                    "Shipment Mode": None,
+                },
+                {
+                    "PO Number1": "0902885742",
+                    "Working Number": "RC2701OW008A",
+                    "Shipment Mode": "SPEED TRUCK",
+                },
+                {
+                    "PO Number1": "0902885742",
+                    "Working Number": "RC2701OW008A",
+                    "Shipment Mode": "Ocean",
+                },
+            ]
+        }
+
+        index = self.module.build_final_shipment_mode_index(final_data)
+
+        missing = index[("0902885741", "RC2701OW008A")]
+        self.assertEqual(missing.status, "missing")
+        self.assertEqual(missing.value, "")
+        self.assertEqual(
+            missing.diagnostic,
+            "未匹配 Size Breakdown Shipment Mode",
+        )
+        conflict = index[("0902885742", "RC2701OW008A")]
+        self.assertEqual(conflict.status, "conflict")
+        self.assertEqual(conflict.value, "")
+        self.assertEqual(
+            conflict.diagnostic,
+            "运输方式冲突：Ocean / SPEED TRUCK",
+        )
+
     def test_reconciliation_final_data_preserves_size_breakdown_shipment_mode(self):
         final_headers = [
             "PO Number",

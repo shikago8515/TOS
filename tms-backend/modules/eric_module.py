@@ -11,10 +11,12 @@ Flow:
 import copy
 import os
 import re
+from collections import defaultdict
 from contextlib import redirect_stdout
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from io import StringIO
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, DefaultDict, Dict, List, Literal, Optional, Sequence, Tuple
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
@@ -110,7 +112,16 @@ ERIC_SP_COUNTRY_HIGHLIGHT_DESTINATIONS = {
 SheetRows = List[List[Any]]
 WorkbookRows = Dict[str, SheetRows]
 QuantityKey = Tuple[str, str, str]
+ShipmentModeKey = Tuple[str, str]
+ShipmentModeStatus = Literal["resolved", "missing", "conflict"]
 RowFillResolver = Callable[[Sequence[Any]], Optional[PatternFill]]
+
+
+@dataclass(frozen=True)
+class ShipmentModeResolution:
+    status: ShipmentModeStatus
+    value: str = ""
+    diagnostic: str = ""
 
 
 def ensure_dir(dir_path: str):
@@ -553,6 +564,45 @@ class EricModule:
                 return "Ocean"
             return "Air Express"
         return "" if not text else str(value).strip()
+
+    def build_final_shipment_mode_index(
+        self,
+        final_data: Dict[str, Any],
+    ) -> Dict[ShipmentModeKey, ShipmentModeResolution]:
+        modes_by_key: DefaultDict[ShipmentModeKey, Dict[str, str]] = defaultdict(dict)
+        for record in final_data.get("records", []):
+            po_key = self.normalize_po_key(record.get("PO Number1") or record.get("PO Number"))
+            style_key = self.normalize_text_key(record.get("Working Number"))
+            if not po_key or not style_key:
+                continue
+
+            modes_for_key = modes_by_key[(po_key, style_key)]
+            source_value = str(record.get("Shipment Mode") or "").strip()
+            normalized_value = source_value.casefold()
+            if normalized_value and normalized_value not in modes_for_key:
+                modes_for_key[normalized_value] = source_value
+
+        resolutions: Dict[ShipmentModeKey, ShipmentModeResolution] = {}
+        for key, modes_for_key in modes_by_key.items():
+            if not modes_for_key:
+                resolutions[key] = ShipmentModeResolution(
+                    status="missing",
+                    diagnostic="未匹配 Size Breakdown Shipment Mode",
+                )
+                continue
+            if len(modes_for_key) == 1:
+                resolutions[key] = ShipmentModeResolution(
+                    status="resolved",
+                    value=next(iter(modes_for_key.values())),
+                )
+                continue
+
+            conflict_values = sorted(modes_for_key.values(), key=str.casefold)
+            resolutions[key] = ShipmentModeResolution(
+                status="conflict",
+                diagnostic=f"运输方式冲突：{' / '.join(conflict_values)}",
+            )
+        return resolutions
 
     @staticmethod
     def standardize_ytic_headers(headers: Sequence[str], standard_headers: Sequence[str]) -> List[str]:
