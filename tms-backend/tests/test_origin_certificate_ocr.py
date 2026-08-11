@@ -91,6 +91,26 @@ STYLE NO.: OJF26250703
 """
 
 
+CHINA_CHILE_FTA_TEXT = """
+Form for China-Chile FTA
+7630266
+6.Item 7.Marks and 8.Number and kind of packages;description of goods 9.HS code
+1 CART NO. TWELVE (12) CARTONS OF WOMEN'S KNITTED JACKET, 611300 PSR 100 PIECES 10-07-26-0972
+CUST O/N MAIN MATERIAL: Outer: 100% POLYURETHANE,Inner: JUL.31,2026
+PO NO 100% POLYESTER RECYCLED,LINING:100% POLYESTER
+ART NO RECYCLED
+SIZE ARTICLE NO. PO# 0902887207
+QTY STYLE NO. ARTICLE NO.: LH1945
+MADE IN CHINA STYLE NO.: RC2616OW007
+2 EIGHTEEN (18) CARTONS OF MEN'S WOVEN DENIM 620342 PSR 100 PIECES
+PANT,MAIN MATERIAL: 100% COTTON
+PO# 0902887206
+ARTICLE NO.: LH3341
+STYLE NO.: RC2616OM008
+***
+"""
+
+
 ACFTA_FORM_E_ATTACHMENT_TEXT = """
 ASEAN-CHINA FREE TRADE AREA
 PREFERENTIAL TARIFF CERTIFICATE OF ORIGIN
@@ -447,6 +467,64 @@ class OriginCertificateOcrParserTests(unittest.TestCase):
         self.assertEqual(
             records[2].goods_description,
             "KID'S WOVEN DENIM JACKET,MAIN MATERIAL:100% COTTON",
+        )
+
+    def test_parse_china_chile_fta_item_blocks_extracts_complete_records(self):
+        records = self.parser.parse_text(CHINA_CHILE_FTA_TEXT)
+
+        self.assertEqual(len(records), 2)
+        by_po = {record.po_number: record for record in records}
+
+        jacket = by_po["0902887207"]
+        self.assertEqual(jacket.working_number, "RC2616OW007")
+        self.assertEqual(jacket.article_number, "LH1945")
+        self.assertEqual(jacket.customer_number, "")
+        self.assertEqual(jacket.quantity, 100)
+        self.assertEqual(jacket.cartons, 12)
+        self.assertEqual(jacket.cartons_in_words, "TWELVE")
+        self.assertEqual(jacket.hs_code, "611300")
+        self.assertEqual(
+            jacket.goods_description,
+            "WOMEN'S KNITTED JACKET,MAIN MATERIAL: Outer: 100% POLYURETHANE,"
+            "Inner:100% POLYESTER RECYCLED,LINING:100% POLYESTER RECYCLED",
+        )
+
+        denim = by_po["0902887206"]
+        self.assertEqual(denim.working_number, "RC2616OM008")
+        self.assertEqual(denim.article_number, "LH3341")
+        self.assertEqual(denim.customer_number, "")
+        self.assertEqual(denim.quantity, 100)
+        self.assertEqual(denim.cartons, 18)
+        self.assertEqual(denim.cartons_in_words, "EIGHTEEN")
+        self.assertEqual(denim.hs_code, "620342")
+        self.assertEqual(
+            denim.goods_description,
+            "MEN'S WOVEN DENIM PANT,MAIN MATERIAL: 100% COTTON",
+        )
+
+    def test_parse_china_chile_fta_item_tail_preserves_description_numbers(self):
+        records = self.parser.parse_text(
+            "Form for China-Chile FTA\n"
+            "1 ONE (1) CARTON OF WOMEN'S KNITTED JACKET 123456 MODEL 2 PIECES 611300 PSR 100 PIECES\n"
+            "PO# 0902887207\n"
+            "ARTICLE NO.: LH1945\n"
+            "STYLE NO.: RC2616OW007\n"
+            "***"
+        )
+
+        self.assertEqual(len(records), 1)
+        record = records[0]
+        self.assertEqual(
+            {
+                "hs_code": record.hs_code,
+                "quantity": record.quantity,
+                "goods_description": record.goods_description,
+            },
+            {
+                "hs_code": "611300",
+                "quantity": 100,
+                "goods_description": "WOMEN'S KNITTED JACKET 123456 MODEL 2 PIECES",
+            },
         )
 
     def test_parse_acfta_form_e_attachment_item_blocks_extracts_complete_records(self):
