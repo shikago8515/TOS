@@ -208,6 +208,34 @@ describe('backendClient', () => {
     ).resolves.toBe('https://ai.tomwell.net:56130/tos/desktop-api/api/system/config/tos-desktop-full/download')
   })
 
+  it('routes OC shared data APIs to the remote backend in hybrid browser mode', async () => {
+    vi.stubEnv('VITE_BACKEND_ROUTING_MODE', 'hybrid')
+    vi.stubEnv('VITE_REMOTE_BACKEND_DEFAULTS', '1')
+    vi.stubEnv('VITE_REMOTE_BACKEND_URL', 'https://ai.tomwell.net:56130/tos/desktop-api/')
+    vi.stubEnv('VITE_LOCAL_BACKEND_URL', 'http://127.0.0.1:8000/')
+    stubWindow()
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: vi.fn().mockResolvedValue('{"items":[],"total":0}'),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await requestBackendJson({ path: '/api/oc-master-data/factory-capacities?page=1&page_size=50' })
+    await requestBackendJson({ path: '/api/oc-available/matrix?year=2026' })
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      'https://ai.tomwell.net:56130/tos/desktop-api/api/oc-master-data/factory-capacities?page=1&page_size=50',
+      expect.objectContaining({ method: 'GET' }),
+    )
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      'https://ai.tomwell.net:56130/tos/desktop-api/api/oc-available/matrix?year=2026',
+      expect.objectContaining({ method: 'GET' }),
+    )
+  })
+
   it('keeps ordinary processing APIs on the local backend in hybrid browser mode', async () => {
     vi.stubEnv('VITE_BACKEND_ROUTING_MODE', 'hybrid')
     vi.stubEnv('VITE_REMOTE_BACKEND_URL', 'https://ai.tomwell.net:56130/tos/desktop-api/')
