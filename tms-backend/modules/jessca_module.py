@@ -23,6 +23,13 @@ import sys
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 from utils.excel_utils import safe_float, ExcelRowAdapter, XlrdAdapter, OpenpyxlAdapter
 from utils.file_utils import ensure_dir, create_thin_border
+from modules.jessca_invoice_identity import (
+    InvoiceIdentityCandidate,
+    InvoiceIdentityResolution,
+    ResolvedInvoiceIdentityGroup,
+    build_invoice_identity_candidate,
+    resolve_invoice_identities,
+)
 
 
 STATUS_MATCHED = "一致"
@@ -197,6 +204,10 @@ class TcComparisonRow:
     market_po: str
     source_invoice: str
     source_tc_pdf: str
+    fty_invoice_number: str = ""
+    tc_invoice_number: str = ""
+    identity_diagnostics: Tuple[str, ...] = ()
+    identity_match_basis: str = ""
 
 
 @dataclass(frozen=True)
@@ -227,6 +238,10 @@ class TcSummaryComparisonRow:
     source_tc_pdf: str
     fty_equivalent_sea_freight: Optional[float] = None
     tc_equivalent_sea_freight: Optional[float] = None
+    fty_invoice_number: str = ""
+    tc_invoice_number: str = ""
+    identity_diagnostics: Tuple[str, ...] = ()
+    identity_match_basis: str = ""
 
 
 @dataclass(frozen=True)
@@ -1814,80 +1829,168 @@ class JesscaModule:
                 )
         return confirmed_keys
 
+    @staticmethod
+    def _source_file_key(value: str) -> str:
+        return os.path.basename(str(value or ""))
+
+    def _build_fty_invoice_identity_candidates(
+        self,
+        invoice_records: List[InvoiceRecord],
+        invoice_summaries: List[InvoiceSummaryRecord],
+    ) -> List[InvoiceIdentityCandidate]:
+        source_order: List[str] = []
+        internal_numbers: DefaultDict[str, List[str]] = defaultdict(list)
+        business_keys: DefaultDict[str, List[Tuple[str, str, str]]] = defaultdict(list)
+        for record in invoice_records:
+            source_file = self._source_file_key(record.invoice_file)
+            if source_file not in internal_numbers:
+                source_order.append(source_file)
+            internal_numbers[source_file].append(record.invoice_number)
+            business_keys[source_file].append(
+                self._packing_key(record.po_number, record.article, record.style)
+            )
+        for summary in invoice_summaries:
+            source_file = self._source_file_key(summary.source_file)
+            if source_file not in internal_numbers:
+                source_order.append(source_file)
+            internal_numbers[source_file].append(summary.invoice_number)
+        return [
+            build_invoice_identity_candidate(
+                side="FTY",
+                source_file=source_file,
+                internal_numbers=internal_numbers[source_file],
+                business_keys=business_keys[source_file],
+            )
+            for source_file in source_order
+        ]
+
+    def _build_tc_invoice_identity_candidates(
+        self,
+        tc_records: List[TcInvoiceRecord],
+        tc_summaries: List[TcInvoiceSummary],
+    ) -> List[InvoiceIdentityCandidate]:
+        source_order: List[str] = []
+        internal_numbers: DefaultDict[str, List[str]] = defaultdict(list)
+        business_keys: DefaultDict[str, List[Tuple[str, str, str]]] = defaultdict(list)
+        for record in tc_records:
+            source_file = self._source_file_key(record.source_file)
+            if source_file not in internal_numbers:
+                source_order.append(source_file)
+            internal_numbers[source_file].append(record.invoice_number)
+            business_keys[source_file].append(
+                self._packing_key(
+                    record.po_number,
+                    record.article_number,
+                    record.working_number,
+                )
+            )
+        for summary in tc_summaries:
+            source_file = self._source_file_key(summary.source_file)
+            if source_file not in internal_numbers:
+                source_order.append(source_file)
+            internal_numbers[source_file].append(summary.invoice_number)
+        return [
+            build_invoice_identity_candidate(
+                side="TC",
+                source_file=source_file,
+                internal_numbers=internal_numbers[source_file],
+                business_keys=business_keys[source_file],
+            )
+            for source_file in source_order
+        ]
+
+    def _build_tc_invoice_identity_resolution(
+        self,
+        invoice_records: List[InvoiceRecord],
+        tc_records: List[TcInvoiceRecord],
+        invoice_summaries: Optional[List[InvoiceSummaryRecord]] = None,
+        tc_summaries: Optional[List[TcInvoiceSummary]] = None,
+    ) -> InvoiceIdentityResolution:
+        fty_candidates = self._build_fty_invoice_identity_candidates(
+            invoice_records,
+            invoice_summaries or [],
+        )
+        tc_candidates = self._build_tc_invoice_identity_candidates(
+            tc_records,
+            tc_summaries or [],
+        )
+        return resolve_invoice_identities(fty_candidates, tc_candidates)
+
+    @staticmethod
+    def _identity_group_display_invoice_number(
+        identity_group: ResolvedInvoiceIdentityGroup,
+    ) -> str:
+        for candidates in (identity_group.tc_candidates, identity_group.fty_candidates):
+            internal_numbers = {
+                candidate.usable_internal_number
+                for candidate in candidates
+                if candidate.usable_internal_number
+            }
+            if len(internal_numbers) == 1:
+                return next(iter(internal_numbers))
+
+        filename_numbers = {
+            candidate.usable_filename_number
+            for candidate in identity_group.fty_candidates + identity_group.tc_candidates
+            if candidate.usable_filename_number
+        }
+        if len(filename_numbers) == 1:
+            return next(iter(filename_numbers))
+        if identity_group.match_basis in {"internal_number", "filename_number"}:
+            return identity_group.match_value
+        return ""
+
     def build_tc_invoice_comparison(
         self,
         invoice_records: List[InvoiceRecord],
         tc_records: List[TcInvoiceRecord],
         suppress_amount_differences: bool = False,
+        identity_resolution: Optional[InvoiceIdentityResolution] = None,
     ) -> List[TcComparisonRow]:
-        """按 Invoice Number 分组，组内先按三号码精确匹配，剩余记录按顺序核对。"""
+        """按批次级身份解析结果配组，组内先按三号码精确匹配。"""
 
-        invoice_groups, invoice_order = self._group_invoice_records_by_invoice_number(invoice_records)
-        tc_groups, tc_order = self._group_tc_records_by_invoice_number(tc_records)
+        resolution = identity_resolution or self._build_tc_invoice_identity_resolution(
+            invoice_records,
+            tc_records,
+        )
         rows: List[TcComparisonRow] = []
-
-        for invoice_key in invoice_order:
-            tc_group = self._pop_matching_tc_group(invoice_key, tc_groups)
+        for identity_group in resolution.groups:
+            fty_source_files = {
+                candidate.source_file for candidate in identity_group.fty_candidates
+            }
+            tc_source_files = {
+                candidate.source_file for candidate in identity_group.tc_candidates
+            }
+            invoice_group = [
+                record
+                for record in invoice_records
+                if self._source_file_key(record.invoice_file) in fty_source_files
+            ]
+            tc_group = [
+                record
+                for record in tc_records
+                if self._source_file_key(record.source_file) in tc_source_files
+            ]
             rows.extend(
                 self._pair_tc_invoice_group(
-                    invoice_groups[invoice_key],
+                    invoice_group,
                     tc_group,
                     suppress_amount_differences,
+                    identity_group.diagnostics,
+                    identity_group.match_basis,
+                    self._identity_group_display_invoice_number(identity_group),
                 )
             )
-
-        for tc_key in tc_order:
-            remaining_tc_records = tc_groups.pop(tc_key, [])
-            rows.extend(self._pair_tc_invoice_group([], remaining_tc_records, suppress_amount_differences))
-
         return rows
-
-    def _group_invoice_records_by_invoice_number(
-        self,
-        records: List[InvoiceRecord],
-    ) -> Tuple[Dict[str, List[InvoiceRecord]], List[str]]:
-        groups: Dict[str, List[InvoiceRecord]] = defaultdict(list)
-        order: List[str] = []
-        for record in records:
-            key = self._invoice_number_key(record.invoice_number)
-            if key not in groups:
-                order.append(key)
-            groups[key].append(record)
-        return groups, order
-
-    def _group_tc_records_by_invoice_number(
-        self,
-        records: List[TcInvoiceRecord],
-    ) -> Tuple[Dict[str, List[TcInvoiceRecord]], List[str]]:
-        groups: Dict[str, List[TcInvoiceRecord]] = defaultdict(list)
-        order: List[str] = []
-        for record in records:
-            key = self._invoice_number_key(record.invoice_number)
-            if key not in groups:
-                order.append(key)
-            groups[key].append(record)
-        return groups, order
-
-    @staticmethod
-    def _invoice_number_key(value: Any) -> str:
-        return JesscaModule._normalize_invoice_number(value).upper()
-
-    def _pop_matching_tc_group(
-        self,
-        invoice_key: str,
-        tc_groups: Dict[str, List[TcInvoiceRecord]],
-    ) -> List[TcInvoiceRecord]:
-        if invoice_key in tc_groups:
-            return tc_groups.pop(invoice_key)
-        if "" in tc_groups and len(tc_groups) == 1:
-            return tc_groups.pop("")
-        return []
 
     def _pair_tc_invoice_group(
         self,
         invoices: List[InvoiceRecord],
         tc_records: List[TcInvoiceRecord],
         suppress_amount_differences: bool,
+        identity_diagnostics: Tuple[str, ...] = (),
+        identity_match_basis: str = "",
+        resolved_invoice_number: str = "",
     ) -> List[TcComparisonRow]:
         available_tc = list(tc_records)
         exact_pairs: Dict[int, TcInvoiceRecord] = {}
@@ -1904,10 +2007,28 @@ class JesscaModule:
             tc_record = exact_pairs.get(invoice_index)
             if tc_record is None and available_tc:
                 tc_record = available_tc.pop(0)
-            rows.append(self._build_tc_comparison_row(invoice, tc_record, suppress_amount_differences))
+            rows.append(
+                self._build_tc_comparison_row(
+                    invoice,
+                    tc_record,
+                    suppress_amount_differences,
+                    identity_diagnostics,
+                    identity_match_basis,
+                    resolved_invoice_number,
+                )
+            )
 
         for tc_record in available_tc:
-            rows.append(self._build_tc_comparison_row(None, tc_record, suppress_amount_differences))
+            rows.append(
+                self._build_tc_comparison_row(
+                    None,
+                    tc_record,
+                    suppress_amount_differences,
+                    identity_diagnostics,
+                    identity_match_basis,
+                    resolved_invoice_number,
+                )
+            )
         return rows
 
     def _has_matching_agreed_discount(self, fty: InvoiceSummaryRecord, tc: TcInvoiceSummary) -> bool:
@@ -1931,39 +2052,76 @@ class JesscaModule:
         self,
         invoice_summaries: List[InvoiceSummaryRecord],
         tc_summaries: List[TcInvoiceSummary],
+        identity_resolution: Optional[InvoiceIdentityResolution] = None,
     ) -> List[TcSummaryComparisonRow]:
-        """按 Invoice Number 分组比较 FTY 与 TC INV 的整单汇总。"""
+        """复用批次级身份解析结果比较 FTY 与 TC INV 的整单汇总。"""
 
         if not invoice_summaries and not tc_summaries:
             return []
 
-        fty_groups, fty_order = self._group_invoice_summaries_by_invoice_number(invoice_summaries)
-        tc_groups, tc_order = self._group_tc_summaries_by_invoice_number(tc_summaries)
+        resolution = identity_resolution or self._build_tc_invoice_identity_resolution(
+            [],
+            [],
+            invoice_summaries,
+            tc_summaries,
+        )
         rows: List[TcSummaryComparisonRow] = []
-        for invoice_key in fty_order:
-            tc_group = self._pop_matching_tc_summary_group(invoice_key, tc_groups)
-            rows.append(self._build_tc_invoice_summary_comparison_row(fty_groups[invoice_key], tc_group))
-
-        for tc_key in tc_order:
-            remaining_tc_summaries = tc_groups.pop(tc_key, [])
-            if remaining_tc_summaries:
-                rows.append(self._build_tc_invoice_summary_comparison_row([], remaining_tc_summaries))
+        for identity_group in resolution.groups:
+            fty_source_files = {
+                candidate.source_file for candidate in identity_group.fty_candidates
+            }
+            tc_source_files = {
+                candidate.source_file for candidate in identity_group.tc_candidates
+            }
+            fty_group = [
+                summary
+                for summary in invoice_summaries
+                if self._source_file_key(summary.source_file) in fty_source_files
+            ]
+            tc_group = [
+                summary
+                for summary in tc_summaries
+                if self._source_file_key(summary.source_file) in tc_source_files
+            ]
+            if fty_group or tc_group:
+                rows.append(
+                    self._build_tc_invoice_summary_comparison_row(
+                        fty_group,
+                        tc_group,
+                        identity_group.diagnostics,
+                        identity_group.match_basis,
+                        self._identity_group_display_invoice_number(identity_group),
+                    )
+                )
         return rows
 
     def _build_tc_invoice_summary_comparison_row(
         self,
         invoice_summaries: List[InvoiceSummaryRecord],
         tc_summaries: List[TcInvoiceSummary],
+        identity_diagnostics: Tuple[str, ...] = (),
+        identity_match_basis: str = "",
+        resolved_invoice_number: str = "",
     ) -> TcSummaryComparisonRow:
         fty = self._aggregate_invoice_summaries(invoice_summaries)
         tc = self._aggregate_tc_summaries(tc_summaries)
         agreed_discount_matched = self._has_matching_agreed_discount(fty, tc)
-        issues: List[str] = []
+        issues: List[str] = list(identity_diagnostics)
         if not invoice_summaries:
             issues.append("FTY 发票缺少底部汇总")
         if not tc_summaries:
             issues.append("TC INV PDF 缺少底部汇总")
         if invoice_summaries and tc_summaries:
+            if (
+                fty.invoice_number
+                and tc.invoice_number
+                and not self._same_text(fty.invoice_number, tc.invoice_number)
+                and not any("FTY/TC 表内 Invoice Number 不一致" in issue for issue in issues)
+            ):
+                issues.append(
+                    "Invoice Number 不一致："
+                    f"FTY={fty.invoice_number}；TC={tc.invoice_number}"
+                )
             if not self._same_number(fty.total_quantity, tc.total_quantity):
                 issues.append(
                     "Total Quantity 不一致："
@@ -2014,7 +2172,7 @@ class JesscaModule:
         return TcSummaryComparisonRow(
             status=status,
             issue_detail="；".join(issues),
-            invoice_number=fty.invoice_number or tc.invoice_number,
+            invoice_number=resolved_invoice_number or tc.invoice_number or fty.invoice_number,
             fty_total_quantity=fty.total_quantity,
             tc_total_quantity=tc.total_quantity,
             fty_total_amount=fty.total_amount,
@@ -2036,44 +2194,11 @@ class JesscaModule:
             tc_total_vat=tc.total_vat,
             source_invoice=fty.source_file,
             source_tc_pdf=tc.source_file,
+            fty_invoice_number=fty.invoice_number,
+            tc_invoice_number=tc.invoice_number,
+            identity_diagnostics=identity_diagnostics,
+            identity_match_basis=identity_match_basis,
         )
-
-    def _group_invoice_summaries_by_invoice_number(
-        self,
-        summaries: List[InvoiceSummaryRecord],
-    ) -> Tuple[Dict[str, List[InvoiceSummaryRecord]], List[str]]:
-        groups: Dict[str, List[InvoiceSummaryRecord]] = defaultdict(list)
-        order: List[str] = []
-        for summary in summaries:
-            key = self._invoice_number_key(summary.invoice_number)
-            if key not in groups:
-                order.append(key)
-            groups[key].append(summary)
-        return groups, order
-
-    def _group_tc_summaries_by_invoice_number(
-        self,
-        summaries: List[TcInvoiceSummary],
-    ) -> Tuple[Dict[str, List[TcInvoiceSummary]], List[str]]:
-        groups: Dict[str, List[TcInvoiceSummary]] = defaultdict(list)
-        order: List[str] = []
-        for summary in summaries:
-            key = self._invoice_number_key(summary.invoice_number)
-            if key not in groups:
-                order.append(key)
-            groups[key].append(summary)
-        return groups, order
-
-    def _pop_matching_tc_summary_group(
-        self,
-        invoice_key: str,
-        tc_groups: Dict[str, List[TcInvoiceSummary]],
-    ) -> List[TcInvoiceSummary]:
-        if invoice_key in tc_groups:
-            return tc_groups.pop(invoice_key)
-        if "" in tc_groups and len(tc_groups) == 1:
-            return tc_groups.pop("")
-        return []
 
     def _aggregate_invoice_summaries(self, summaries: List[InvoiceSummaryRecord]) -> InvoiceSummaryRecord:
         return InvoiceSummaryRecord(
@@ -2178,13 +2303,26 @@ class JesscaModule:
         invoice: Optional[InvoiceRecord],
         tc_record: Optional[TcInvoiceRecord],
         suppress_amount_differences: bool = False,
+        identity_diagnostics: Tuple[str, ...] = (),
+        identity_match_basis: str = "",
+        resolved_invoice_number: str = "",
     ) -> TcComparisonRow:
-        issues: List[str] = []
+        issues: List[str] = list(identity_diagnostics)
         if invoice is None and tc_record is not None:
             issues.append("FTY 发票缺少该 PO/Article/Working No")
         elif tc_record is None and invoice is not None:
             issues.append("TC INV PDF 缺少该 PO/Article/Style")
         elif invoice is not None and tc_record is not None:
+            if (
+                invoice.invoice_number
+                and tc_record.invoice_number
+                and not self._same_text(invoice.invoice_number, tc_record.invoice_number)
+                and not any("FTY/TC 表内 Invoice Number 不一致" in issue for issue in issues)
+            ):
+                issues.append(
+                    "Invoice Number 不一致："
+                    f"FTY={invoice.invoice_number}；TC={tc_record.invoice_number}"
+                )
             if not self._same_text(invoice.po_number, tc_record.po_number):
                 issues.append(f"PO No 不一致：FTY={invoice.po_number or '-'}；TC={tc_record.po_number or '-'}")
             if not self._same_text(invoice.article, tc_record.article_number):
@@ -2203,7 +2341,9 @@ class JesscaModule:
         return TcComparisonRow(
             status=status,
             issue_detail="；".join(issues),
-            invoice_number=(invoice.invoice_number if invoice else "") or (tc_record.invoice_number if tc_record else ""),
+            invoice_number=resolved_invoice_number
+            or (tc_record.invoice_number if tc_record else "")
+            or (invoice.invoice_number if invoice else ""),
             po_number=(invoice.po_number if invoice else tc_record.po_number if tc_record else ""),
             article=(invoice.article if invoice else tc_record.article_number if tc_record else ""),
             style=(invoice.style if invoice else tc_record.working_number if tc_record else ""),
@@ -2224,6 +2364,10 @@ class JesscaModule:
             market_po=tc_record.market_po if tc_record else "",
             source_invoice=invoice.invoice_file if invoice else "",
             source_tc_pdf=tc_record.source_file if tc_record else "",
+            fty_invoice_number=invoice.invoice_number if invoice else "",
+            tc_invoice_number=tc_record.invoice_number if tc_record else "",
+            identity_diagnostics=identity_diagnostics,
+            identity_match_basis=identity_match_basis,
         )
 
     @staticmethod
@@ -2727,6 +2871,20 @@ class JesscaModule:
             self._write_tc_group_title(ws, current_row, max_matrix_column, invoice_number, thin_border)
             current_row += 1
 
+            identity_diagnostics = self._collect_tc_identity_diagnostics(
+                group_summaries,
+                group_rows,
+            )
+            if identity_diagnostics:
+                self._write_tc_identity_diagnostic_row(
+                    ws,
+                    current_row,
+                    max_matrix_column,
+                    identity_diagnostics,
+                    thin_border,
+                )
+                current_row += 1
+
             primary_summary = group_summaries[0] if group_summaries else None
             if group_rows:
                 for detail_row in group_rows:
@@ -2861,6 +3019,47 @@ class JesscaModule:
         cell.border = thin_border
         for column_index in range(2, max_column + 1):
             ws.cell(row=row_idx, column=column_index).border = thin_border
+
+    @staticmethod
+    def _collect_tc_identity_diagnostics(
+        summary_rows: List[TcSummaryComparisonRow],
+        detail_rows: List[TcComparisonRow],
+    ) -> List[str]:
+        diagnostics: List[str] = []
+        for comparison_row in [*summary_rows, *detail_rows]:
+            for diagnostic in comparison_row.identity_diagnostics:
+                if diagnostic not in diagnostics:
+                    diagnostics.append(diagnostic)
+        return diagnostics
+
+    def _write_tc_identity_diagnostic_row(
+        self,
+        ws: openpyxl.worksheet.worksheet.Worksheet,
+        row_idx: int,
+        max_column: int,
+        diagnostics: List[str],
+        thin_border: Border,
+    ) -> None:
+        ws.merge_cells(start_row=row_idx, start_column=1, end_row=row_idx, end_column=max_column)
+        cell = ws.cell(
+            row=row_idx,
+            column=1,
+            value=f"发票身份诊断：{'；'.join(diagnostics)}",
+        )
+        diagnostic_fill = PatternFill(
+            start_color="FFFFF4CC",
+            end_color="FFFFF4CC",
+            fill_type="solid",
+        )
+        cell.font = Font(color="FF7C2D12", bold=True)
+        cell.fill = diagnostic_fill
+        cell.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
+        cell.border = thin_border
+        for column_index in range(2, max_column + 1):
+            diagnostic_cell = ws.cell(row=row_idx, column=column_index)
+            diagnostic_cell.fill = diagnostic_fill
+            diagnostic_cell.border = thin_border
+        ws.row_dimensions[row_idx].height = 36
 
     def _write_tc_combined_matrix(
         self,
@@ -3060,12 +3259,12 @@ class JesscaModule:
                 self._same_charge_amount(summary.fty_agreed_discount, summary.tc_agreed_discount)
                 and not self._same_charge_amount(summary.fty_agreed_discount, None)
             )
-            fty_invoice = summary.invoice_number if summary.source_invoice else "-"
-            tc_invoice = summary.invoice_number if summary.source_tc_pdf else "-"
+            fty_invoice = summary.fty_invoice_number or (summary.invoice_number if summary.source_invoice else "-")
+            tc_invoice = summary.tc_invoice_number or (summary.invoice_number if summary.source_tc_pdf else "-")
         elif row:
             agreed_discount_matched = False
-            fty_invoice = row.invoice_number if row.source_invoice else "-"
-            tc_invoice = row.invoice_number if row.source_tc_pdf else "-"
+            fty_invoice = row.fty_invoice_number or (row.invoice_number if row.source_invoice else "-")
+            tc_invoice = row.tc_invoice_number or (row.invoice_number if row.source_tc_pdf else "-")
         else:
             agreed_discount_matched = False
             fty_invoice = "-"
@@ -4250,14 +4449,22 @@ class JesscaModule:
             invoice_summaries,
             tc_summaries,
         )
+        identity_resolution = self._build_tc_invoice_identity_resolution(
+            all_invoice_records,
+            tc_records,
+            invoice_summaries,
+            tc_summaries,
+        )
         comparison_rows = self.build_tc_invoice_comparison(
             all_invoice_records,
             tc_records,
             suppress_amount_differences=suppress_tc_amount_differences,
+            identity_resolution=identity_resolution,
         )
         summary_rows = self.build_tc_invoice_summary_comparison(
             invoice_summaries,
             tc_summaries,
+            identity_resolution=identity_resolution,
         )
         confirmed_invoice_keys = self._build_tc_confirmed_invoice_keys(
             all_invoice_records,
