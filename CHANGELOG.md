@@ -1,3 +1,10 @@
+## [1.0.0-beta.3.138](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.137...v1.0.0-beta.3.138) (2026-08-11)
+
+### Bug Fixes
+
+* 回写 Eric Size Breakdown 运输方式 ([78f9e5b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/78f9e5b67b4b65f7c6292cf53b8715ab8702dbb4))
+* 建立 Eric 运输方式权威索引 ([6c2dc61](http://172.16.48.208:3001/luenthai-ai/TOS/commit/6c2dc6148d2ea3fbf0ad4b5e4cd4dacaa078733e))
+
 ## [1.0.0-beta.3.137](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.136...v1.0.0-beta.3.137) (2026-08-11)
 
 ### Bug Fixes
