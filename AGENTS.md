@@ -141,7 +141,7 @@
 3. Jason 前端源码主要位于 `tms-frontend/src/pages/jason-pdf-reorder/`；后端 API 仍位于 `tms-backend/api/it_invoice_pdf_reorder_api.py`，响应 schema 位于 `tms-backend/api/jason_pdf_reorder_schemas.py`。
 4. 修改 Jason 模块时不得改动业务字段名 `invoice_pdf`、`po_pdf`、下载 URL 形状或旧接口响应字段，除非明确进行 breaking change。
 5. Jason Result Set Excel 入口是 `/#/jason/result-set-excel`，前端位于 `tms-frontend/src/pages/jason-result-set-excel/`，后端位于 `tms-backend/api/jason_result_set_excel_api.py` 和 `tms-backend/modules/jason_result_set_excel_module.py`；修改该流程时同步核对处理历史 module id 和下载 URL。
-6. Jason Result Set 的 Bulk 接受 `ZGPS/ZREG` 并继续使用源码中的 Bulk GPS 白名单，当前包含 `825066/825057/825254/825054/825056`；Sample 接受 `ZSAM/ZSAN/ZSAP/ZSAS` 且不限制 GPS，`bulk_sample` 必须分别应用两类规则。输出 `目标表` J1 和 `Sheet1` 日期列表头统一为 `PODD`；Bulk 和 Sample 日期筛选及输出都使用源文件 `PODD`，模板 lookup 仅用于保留既有订单匹配诊断。
+6. Jason Result Set 的 Bulk 接受 `ZGPS/ZREG` 并继续使用源码中的 Bulk GPS 白名单，当前包含 `825066/825057/825254/825054/825056/825065`；Sample 接受 `ZSAM/ZSAN/ZSAP/ZSAS` 并继续使用源码中的 Sample GPS 白名单，当前包含 `825059`，`bulk_sample` 必须分别应用两类规则。输出 `目标表` J1 和 `Sheet1` 日期列表头统一为 `PODD`；Bulk 和 Sample 日期筛选及输出都使用源文件 `PODD`，模板 lookup 仅用于保留既有订单匹配诊断。
 7. 修改 Jason Result Set 的筛选、模板写入、下载响应或输出字段时运行 `cd tms-backend && python -m unittest tests.test_jason_result_set_excel_module tests.test_jason_result_set_excel_api -v`，并覆盖 Bulk GPS 白名单、Sample 非白名单 GPS 和 `bulk_sample` 混合规则。
 
 ## Eric / Infornexus 模块边界
