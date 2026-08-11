@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.135",
-  "tag": "v1.0.0-beta.3.135",
-  "gitSha": "629fc274c0303975090713ccad93b51ad7d36bf5",
+  "version": "1.0.0-beta.3.136",
+  "tag": "v1.0.0-beta.3.136",
+  "gitSha": "943a35b7098a508d9ccc6852d1fc044b3c4d54ac",
   "releaseDate": "2026-08-11",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.135",
+    "version": "1.0.0-beta.3.136",
     "date": "2026-08-11",
-    "noticeId": "2026-08-11-v1.0.0-beta.3.135",
+    "noticeId": "2026-08-11-v1.0.0-beta.3.136",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "修复 Eric 对账运输方式输出规则"
+      "修复智利FTA产地证抓取"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.135",
-    "version": "1.0.0-beta.3.135",
+    "noticeId": "v1.0.0-beta.3.136",
+    "version": "1.0.0-beta.3.136",
     "releaseDate": "2026-08-11",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "修复 Eric 对账运输方式输出规则"
+          "修复智利FTA产地证抓取"
         ]
       }
     ]

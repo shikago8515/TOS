@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.136](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.135...v1.0.0-beta.3.136) (2026-08-11)
+
+### Bug Fixes
+
+* 修复智利FTA产地证抓取 ([5ac5f1b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/5ac5f1bcff13e219b78c900758665c87bc96272d))
+
 ## [1.0.0-beta.3.135](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.134...v1.0.0-beta.3.135) (2026-08-11)
 
 ### Bug Fixes
