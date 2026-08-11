@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.137](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.136...v1.0.0-beta.3.137) (2026-08-11)
+
+### Bug Fixes
+
+* 根治 Jessca 发票身份配组 ([0cc0606](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0cc0606520463cde98f02e7f3041a6c090cca9f4))
+
 ## [1.0.0-beta.3.136](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.135...v1.0.0-beta.3.136) (2026-08-11)
 
 ### Bug Fixes
