@@ -1305,6 +1305,7 @@ class EricModule:
         destination_headers = ytic_data["destination_headers"]
         header_index = self.index_headers(destination_headers)
         po_index = header_index.get("CUSTOMER PO NUMBER")
+        style_index = header_index.get("*STYLE NUMBER")
         customer_date_index = header_index.get("*CUSTOMER DELIVERY DATE")
         podd_index = header_index.get("PODD")
         if podd_index is None:
@@ -1315,6 +1316,11 @@ class EricModule:
         ship_mode_index = header_index.get("SHIP MODE")
         ship_mode_note_index = header_index.get("SHIP MODE NOTE")
         podd_by_po = self.build_final_podd_by_po(final_data)
+        shipment_mode_index = self.build_final_shipment_mode_index(final_data)
+        missing_shipment_mode = ShipmentModeResolution(
+            status="missing",
+            diagnostic="未匹配 Size Breakdown Shipment Mode",
+        )
 
         destination_rows: List[List[Any]] = []
         for row_index, row in enumerate(ytic_data["destination_rows"], start=2):
@@ -1348,6 +1354,24 @@ class EricModule:
                     export_row[destination_count_index] = self.normalize_destination_count_flag(
                         export_row[destination_count_index]
                     )
+            shipment_mode_resolution = missing_shipment_mode
+            if po_index is not None and style_index is not None:
+                shipment_mode_key = (
+                    self.normalize_po_key(self.row_value(export_row, po_index)),
+                    self.normalize_text_key(self.row_value(export_row, style_index)),
+                )
+                shipment_mode_resolution = shipment_mode_index.get(
+                    shipment_mode_key,
+                    missing_shipment_mode,
+                )
+            if ship_mode_index is not None:
+                while len(export_row) <= ship_mode_index:
+                    export_row.append(None)
+                export_row[ship_mode_index] = (
+                    shipment_mode_resolution.value
+                    if shipment_mode_resolution.status == "resolved"
+                    else None
+                )
             if ship_mode_note_index is not None:
                 while len(export_row) <= ship_mode_note_index:
                     export_row.append(None)
@@ -1363,7 +1387,15 @@ class EricModule:
                     )
                     == "OCEAN"
                 )
-                export_row[ship_mode_note_index] = True if is_by_sea_ocean else None
+                export_row[ship_mode_note_index] = (
+                    True
+                    if shipment_mode_resolution.status == "resolved" and is_by_sea_ocean
+                    else (
+                        None
+                        if shipment_mode_resolution.status == "resolved"
+                        else shipment_mode_resolution.diagnostic
+                    )
+                )
             destination_rows.append(export_row)
         return destination_rows
 
