@@ -722,6 +722,397 @@ class JesscaModuleReferenceTableTests(unittest.TestCase):
         self.assertIn("Total Amount", summary_rows[0].issue_detail)
         self.assertIn("Final Total", summary_rows[0].issue_detail)
 
+    def test_tc_invoice_comparison_pairs_unique_filename_number_and_flags_header_mismatch(self):
+        invoice_records = [
+            InvoiceRecord(
+                invoice_file="FTY INV-TMS26663 10-08-26-1014.xls",
+                invoice_number="10-08-26-1020",
+                invoice_date="2026-08-07",
+                po_number="0902758178",
+                article="LH1934",
+                style="RC2616OW002",
+                quantity=1298,
+                price=22.35,
+                line_amount=29010.30,
+                goods_description=(
+                    "WOMEN'S WOVEN JACKET,MAIN MATERIAL:100% RECYCLED POLYESTER,"
+                    "LINING:100% RECYCLED POLYESTER"
+                ),
+            )
+        ]
+        tc_records = [
+            TcInvoiceRecord(
+                source_file="TC Invoice 10-08-26-1014.pdf",
+                invoice_number="10-08-26-1014",
+                po_number="0902758178",
+                market_po="0307406537",
+                working_number="RC2616OW002",
+                article_number="LH1934",
+                quantity=1298,
+                price=24.80,
+                total_amount=32190.40,
+                goods_description=(
+                    "WOMEN'S WOVEN JACKET,MAIN MATERIAL:100% RECYCLED POLYESTER,"
+                    "LINING:100% RECYCLED POLYESTER"
+                ),
+            )
+        ]
+        invoice_summaries = [
+            InvoiceSummaryRecord(
+                source_file="FTY INV-TMS26663 10-08-26-1014.xls",
+                invoice_number="10-08-26-1020",
+                total_quantity=1298,
+                total_amount=32293.59,
+                equivalent_sea_freight=256.28,
+                agreed_discount=-1931.42,
+                final_total_amount=30618.45,
+                currency="USD",
+            )
+        ]
+        tc_summaries = [
+            TcInvoiceSummary(
+                source_file="TC Invoice 10-08-26-1014.pdf",
+                invoice_number="10-08-26-1014",
+                total_quantity=1298,
+                total_po_net_amount=32293.59,
+                equivalent_sea_freight=256.28,
+                agreed_discount=-1931.42,
+                total_vat=0,
+                invoice_total=30618.45,
+            )
+        ]
+
+        detail_rows = self.module.build_tc_invoice_comparison(invoice_records, tc_records)
+        summary_rows = self.module.build_tc_invoice_summary_comparison(invoice_summaries, tc_summaries)
+
+        self.assertEqual(len(detail_rows), 1)
+        self.assertEqual(detail_rows[0].status, "需核对")
+        self.assertEqual(detail_rows[0].invoice_number, "10-08-26-1014")
+        self.assertEqual(detail_rows[0].fty_invoice_number, "10-08-26-1020")
+        self.assertEqual(detail_rows[0].tc_invoice_number, "10-08-26-1014")
+        self.assertIn("Invoice Number 不一致", detail_rows[0].issue_detail)
+        self.assertEqual(len(summary_rows), 1)
+        self.assertEqual(summary_rows[0].status, "需核对")
+        self.assertEqual(summary_rows[0].invoice_number, "10-08-26-1014")
+        self.assertEqual(summary_rows[0].fty_invoice_number, "10-08-26-1020")
+        self.assertEqual(summary_rows[0].tc_invoice_number, "10-08-26-1014")
+        self.assertIn("Invoice Number 不一致", summary_rows[0].issue_detail)
+
+        wb = Workbook()
+        ws = wb.active
+        self.module._write_tc_invoice_comparison_sheet(ws, detail_rows, summary_rows)
+        sheet_rows = list(ws.iter_rows(values_only=True))
+        group_titles = [
+            row[0]
+            for row in sheet_rows
+            if row and isinstance(row[0], str) and row[0].startswith("Invoice Number: ")
+        ]
+        self.assertEqual(group_titles, ["Invoice Number: 10-08-26-1014"])
+        matrix_header_index = next(
+            row_index
+            for row_index, row in enumerate(sheet_rows)
+            if row[:2] == ("来源", "Invoice Number")
+        )
+        self.assertEqual(sheet_rows[matrix_header_index + 1][:2], ("FTY", "10-08-26-1020"))
+        self.assertEqual(sheet_rows[matrix_header_index + 2][:2], ("TC", "10-08-26-1014"))
+        self.assertEqual(sheet_rows[matrix_header_index + 3][1], "不一致")
+        identity_rows = [
+            row[0]
+            for row in sheet_rows
+            if row
+            and isinstance(row[0], str)
+            and row[0].startswith("发票身份诊断：")
+        ]
+        self.assertEqual(len(identity_rows), 1)
+        self.assertIn(
+            "配组依据：文件名 Invoice Number=10-08-26-1014",
+            identity_rows[0],
+        )
+        self.assertIn("FTY 文件名与表内 Invoice Number 不一致", identity_rows[0])
+        self.assertIn("FTY=10-08-26-1020；TC=10-08-26-1014", identity_rows[0])
+
+    def test_tc_invoice_comparison_does_not_pair_ambiguous_filename_number(self):
+        invoice_records = [
+            InvoiceRecord(
+                invoice_file="FTY INV 10-08-26-1014.xls",
+                invoice_number="10-08-26-1020",
+                invoice_date="2026-08-07",
+                po_number="0902758178",
+                article="LH1934",
+                style="RC2616OW002",
+                quantity=1298,
+                price=22.35,
+            )
+        ]
+        tc_records = [
+            TcInvoiceRecord(
+                source_file="TC Invoice 10-08-26-1014 A.pdf",
+                invoice_number="10-08-26-1014",
+                po_number="0902758178",
+                market_po="0307406537",
+                working_number="RC2616OW002",
+                article_number="LH1934",
+                quantity=1298,
+            ),
+            TcInvoiceRecord(
+                source_file="TC Invoice 10-08-26-1014 B.pdf",
+                invoice_number="10-08-26-1015",
+                po_number="0902758178",
+                market_po="0307406537",
+                working_number="RC2616OW002",
+                article_number="LH1934",
+                quantity=1298,
+            ),
+        ]
+        invoice_summaries = [
+            InvoiceSummaryRecord(
+                source_file="FTY INV 10-08-26-1014.xls",
+                invoice_number="10-08-26-1020",
+                total_quantity=1298,
+            )
+        ]
+        tc_summaries = [
+            TcInvoiceSummary(
+                source_file="TC Invoice 10-08-26-1014 A.pdf",
+                invoice_number="10-08-26-1014",
+                total_quantity=1298,
+            ),
+            TcInvoiceSummary(
+                source_file="TC Invoice 10-08-26-1014 B.pdf",
+                invoice_number="10-08-26-1015",
+                total_quantity=1298,
+            ),
+        ]
+
+        detail_rows = self.module.build_tc_invoice_comparison(invoice_records, tc_records)
+        summary_rows = self.module.build_tc_invoice_summary_comparison(invoice_summaries, tc_summaries)
+
+        self.assertEqual(len(detail_rows), 3)
+        self.assertTrue(all(row.status == "缺失" for row in detail_rows))
+        self.assertFalse(any(row.source_invoice and row.source_tc_pdf for row in detail_rows))
+        self.assertEqual(len(summary_rows), 3)
+        self.assertTrue(all(row.status == "缺失" for row in summary_rows))
+        self.assertFalse(any(row.source_invoice and row.source_tc_pdf for row in summary_rows))
+
+    def test_tc_invoice_comparison_reuses_business_identity_resolution_for_detail_and_summary(self):
+        invoice_records = [
+            InvoiceRecord(
+                invoice_file="factory.xls",
+                invoice_number="10-08-26-1020",
+                invoice_date="2026-08-07",
+                po_number="0902758178",
+                article="LH1934",
+                style="RC2616OW002",
+                quantity=1298,
+                price=22.35,
+            )
+        ]
+        tc_records = [
+            TcInvoiceRecord(
+                source_file="tc.pdf",
+                invoice_number="10-08-26-1014",
+                po_number="0902758178",
+                market_po="0307406537",
+                working_number="RC2616OW002",
+                article_number="LH1934",
+                quantity=1298,
+            )
+        ]
+        invoice_summaries = [
+            InvoiceSummaryRecord(
+                source_file="factory.xls",
+                invoice_number="10-08-26-1020",
+                total_quantity=1298,
+            )
+        ]
+        tc_summaries = [
+            TcInvoiceSummary(
+                source_file="tc.pdf",
+                invoice_number="10-08-26-1014",
+                total_quantity=1298,
+            )
+        ]
+
+        resolution = self.module._build_tc_invoice_identity_resolution(
+            invoice_records,
+            tc_records,
+            invoice_summaries,
+            tc_summaries,
+        )
+        detail_rows = self.module.build_tc_invoice_comparison(
+            invoice_records,
+            tc_records,
+            identity_resolution=resolution,
+        )
+        summary_rows = self.module.build_tc_invoice_summary_comparison(
+            invoice_summaries,
+            tc_summaries,
+            identity_resolution=resolution,
+        )
+
+        self.assertEqual(len(detail_rows), 1)
+        self.assertEqual(len(summary_rows), 1)
+        self.assertEqual(detail_rows[0].status, "需核对")
+        self.assertEqual(summary_rows[0].status, "需核对")
+        self.assertEqual(detail_rows[0].invoice_number, "10-08-26-1014")
+        self.assertEqual(summary_rows[0].invoice_number, detail_rows[0].invoice_number)
+        self.assertIn(
+            "配组依据：唯一业务指纹 PO+Article+Style",
+            detail_rows[0].identity_diagnostics,
+        )
+        self.assertEqual(
+            detail_rows[0].identity_diagnostics,
+            summary_rows[0].identity_diagnostics,
+        )
+        self.assertIn("配组依据：唯一业务指纹", detail_rows[0].issue_detail)
+        self.assertIn("Invoice Number 不一致", summary_rows[0].issue_detail)
+
+    def test_tc_invoice_context_builds_one_shared_identity_resolution(self):
+        invoice_records = [
+            InvoiceRecord(
+                invoice_file="factory.xls",
+                invoice_number="INV-1",
+                invoice_date="2026-08-07",
+                po_number="PO-1",
+                article="ART-1",
+                style="STYLE-1",
+                quantity=1,
+                price=1,
+            )
+        ]
+        invoice_summaries = [
+            InvoiceSummaryRecord(
+                source_file="factory.xls",
+                invoice_number="INV-1",
+                total_quantity=1,
+            )
+        ]
+
+        class CountingIdentityJesscaModule(JesscaModule):
+            def __init__(self):
+                super().__init__()
+                self.identity_resolution_calls = 0
+
+            def read_tc_invoice_records(self, _tc_path: str) -> List[TcInvoiceRecord]:
+                return [
+                    TcInvoiceRecord(
+                        source_file="tc.pdf",
+                        invoice_number="INV-1",
+                        po_number="PO-1",
+                        market_po="",
+                        working_number="STYLE-1",
+                        article_number="ART-1",
+                        quantity=1,
+                    )
+                ]
+
+            def read_tc_invoice_summary(
+                self,
+                _tc_path: str,
+                _tc_records: List[TcInvoiceRecord],
+            ) -> TcInvoiceSummary:
+                return TcInvoiceSummary(
+                    source_file="tc.pdf",
+                    invoice_number="INV-1",
+                    total_quantity=1,
+                )
+
+            def _build_tc_invoice_identity_resolution(
+                self,
+                *args: Any,
+                **kwargs: Any,
+            ) -> Any:
+                self.identity_resolution_calls += 1
+                return super()._build_tc_invoice_identity_resolution(*args, **kwargs)
+
+        module = CountingIdentityJesscaModule()
+        context = module._build_tc_invoice_comparison_context(
+            ["tc.pdf"],
+            invoice_summaries,
+            invoice_records,
+            lambda _message: None,
+        )
+
+        self.assertEqual(module.identity_resolution_calls, 1)
+        self.assertEqual(len(context.comparison_rows or []), 1)
+        self.assertEqual(len(context.summary_rows or []), 1)
+        self.assertEqual(context.comparison_rows[0].invoice_number, "INV-1")
+        self.assertEqual(context.summary_rows[0].invoice_number, "INV-1")
+
+    def test_tc_invoice_identity_precheck_is_reported_without_counterpart(self):
+        fty_rows = self.module.build_tc_invoice_comparison(
+            [
+                InvoiceRecord(
+                    invoice_file="FTY 10-08-26-1014.xls",
+                    invoice_number="10-08-26-1020",
+                    invoice_date="2026-08-07",
+                    po_number="PO-1",
+                    article="ART-1",
+                    style="STYLE-1",
+                    quantity=1,
+                    price=1,
+                )
+            ],
+            [],
+        )
+        tc_rows = self.module.build_tc_invoice_comparison(
+            [],
+            [
+                TcInvoiceRecord(
+                    source_file="TC 10-08-26-1014.pdf",
+                    invoice_number="",
+                    po_number="PO-1",
+                    market_po="",
+                    working_number="STYLE-1",
+                    article_number="ART-1",
+                    quantity=1,
+                )
+            ],
+        )
+
+        self.assertEqual(len(fty_rows), 1)
+        self.assertEqual(fty_rows[0].status, "缺失")
+        self.assertIn(
+            "FTY 文件名与表内 Invoice Number 不一致",
+            fty_rows[0].issue_detail,
+        )
+        self.assertEqual(len(tc_rows), 1)
+        self.assertEqual(tc_rows[0].status, "缺失")
+        self.assertIn("TC 表内 Invoice Number 缺失", tc_rows[0].issue_detail)
+        self.assertEqual(tc_rows[0].tc_invoice_number, "")
+        self.assertEqual(tc_rows[0].invoice_number, "10-08-26-1014")
+
+    def test_tc_invoice_comparison_does_not_pair_without_identity_evidence(self):
+        invoice_records = [
+            InvoiceRecord(
+                invoice_file="factory.xls",
+                invoice_number="",
+                invoice_date="2026-08-07",
+                po_number="PO-1",
+                article="",
+                style="STYLE-1",
+                quantity=1,
+                price=1,
+            )
+        ]
+        tc_records = [
+            TcInvoiceRecord(
+                source_file="tc.pdf",
+                invoice_number="",
+                po_number="PO-1",
+                market_po="",
+                working_number="STYLE-1",
+                article_number="",
+                quantity=1,
+            )
+        ]
+
+        rows = self.module.build_tc_invoice_comparison(invoice_records, tc_records)
+
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(row.status == "缺失" for row in rows))
+        self.assertFalse(any(row.source_invoice and row.source_tc_pdf for row in rows))
+
     def test_parse_tc_invoice_pages_extracts_rows_and_goods_descriptions(self):
         pages = [
             TcInvoiceExtractedPage(
@@ -947,6 +1338,7 @@ class JesscaModuleReferenceTableTests(unittest.TestCase):
         tc_records = [
             TcInvoiceRecord(
                 source_file="tc-a.pdf",
+                invoice_number="10-06-26-0712",
                 po_number="0902694555",
                 market_po="0307073961",
                 working_number="RC2620OW008",
@@ -958,6 +1350,7 @@ class JesscaModuleReferenceTableTests(unittest.TestCase):
             ),
             TcInvoiceRecord(
                 source_file="tc-a.pdf",
+                invoice_number="10-06-26-0712",
                 po_number="0902694557",
                 market_po="0307073963",
                 working_number="RC2620OW008",
@@ -1078,6 +1471,7 @@ class JesscaModuleReferenceTableTests(unittest.TestCase):
         tc_records = [
             TcInvoiceRecord(
                 source_file="TC INV.pdf",
+                invoice_number="17-04-26-0914",
                 po_number="0901889028",
                 market_po="0305837711",
                 working_number="RC2610OW007",
@@ -1156,6 +1550,7 @@ class JesscaModuleReferenceTableTests(unittest.TestCase):
             [
                 InvoiceSummaryRecord(
                     source_file="FTY INV.xls",
+                    invoice_number="10-07-26-0805",
                     total_quantity=217,
                     total_amount=3532.0,
                     freight_charge=39.06,
@@ -1167,6 +1562,7 @@ class JesscaModuleReferenceTableTests(unittest.TestCase):
             [
                 TcInvoiceSummary(
                     source_file="TC INV.pdf",
+                    invoice_number="10-07-26-0805",
                     total_quantity=217,
                     total_po_net_amount=3532.0,
                     additional_charge=40.06,
@@ -1264,6 +1660,7 @@ class JesscaModuleReferenceTableTests(unittest.TestCase):
             [
                 TcInvoiceRecord(
                     source_file="TC Invoice 10-04-26-0513.pdf",
+                    invoice_number="10-04-26-0513",
                     po_number="0902319229",
                     market_po="0306692572",
                     working_number="RC2613OW013",
@@ -1406,6 +1803,7 @@ class JesscaModuleReferenceTableTests(unittest.TestCase):
             [
                 TcInvoiceRecord(
                     source_file="tc.pdf",
+                    invoice_number="10-06-26-0712",
                     po_number="0902694555",
                     market_po="0307073961",
                     working_number="RC2620OW008",
@@ -1505,6 +1903,7 @@ class JesscaModuleReferenceTableTests(unittest.TestCase):
             [
                 TcInvoiceRecord(
                     source_file="TC INV.pdf",
+                    invoice_number="17-04-26-0914",
                     po_number="0901889028",
                     market_po="0305837711",
                     working_number="RC2610OW007",
@@ -1516,6 +1915,7 @@ class JesscaModuleReferenceTableTests(unittest.TestCase):
                 ),
                 TcInvoiceRecord(
                     source_file="TC INV.pdf",
+                    invoice_number="17-04-26-0914",
                     po_number="0901937666",
                     market_po="0305837712",
                     working_number="RC2610OW001",
@@ -1928,6 +2328,7 @@ class JesscaModuleReferenceTableTests(unittest.TestCase):
                     return [
                         TcInvoiceRecord(
                             source_file="tc-a.pdf",
+                            invoice_number="10-06-26-0712",
                             po_number="0902694555",
                             market_po="0307073961",
                             working_number="RC2620OW008",
@@ -1940,6 +2341,7 @@ class JesscaModuleReferenceTableTests(unittest.TestCase):
                 return [
                     TcInvoiceRecord(
                         source_file="tc-b.pdf",
+                        invoice_number="10-06-26-0712",
                         po_number="0902694557",
                         market_po="0307073963",
                         working_number="RC2620OW008",
