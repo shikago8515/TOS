@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.135](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.134...v1.0.0-beta.3.135) (2026-08-11)
+
+### Bug Fixes
+
+* 修复 Eric 对账运输方式输出规则 ([7a771ec](http://172.16.48.208:3001/luenthai-ai/TOS/commit/7a771ecc2e52d167f13157a9faa874a451d36852))
+
 ## [1.0.0-beta.3.134](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.133...v1.0.0-beta.3.134) (2026-08-11)
 
 ### Bug Fixes
