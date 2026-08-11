@@ -181,6 +181,8 @@ class EricModule:
             for row_idx in range(1, max_row + 1):
                 try:
                     cell = ws.cell(row=row_idx, column=col_idx)
+                    if cell.data_type == "f":
+                        continue
                     max_length = max(max_length, EricModule.estimate_text_width(cell.value))
                 except Exception:
                     pass
@@ -1223,66 +1225,15 @@ class EricModule:
 
         return resolve
 
-    def build_shipment_mode_by_po(
-        self,
-        destination_headers: Sequence[str],
-        destination_rows: Sequence[Sequence[Any]],
-    ) -> Dict[str, str]:
-        header_index = self.index_headers(destination_headers)
-        po_index = header_index.get("CUSTOMER PO NUMBER")
-        if po_index is None:
-            return {}
-
-        ship_mode_index = header_index.get("SHIP MODE")
-        source_ship_mode_index = header_index.get("*SHIP MODE")
-        destination_index = header_index.get("DESTINATION")
-        if destination_index is None:
-            destination_index = header_index.get("*DESTINATION")
-
-        shipment_mode_by_po: Dict[str, str] = {}
-        for row in destination_rows:
-            po_key = self.normalize_po_key(self.row_value(row, po_index))
-            if not po_key or po_key in shipment_mode_by_po:
-                continue
-
-            normalized_mode = ""
-            if ship_mode_index is not None:
-                # 重复 PO 保留首条 shipment mode，保持与后续按 PO 填充的历史结果一致。
-                normalized_mode = self.normalize_ship_mode(
-                    self.row_value(row, ship_mode_index),
-                    self.row_value(row, destination_index) if destination_index is not None else None,
-                )
-            if not normalized_mode and source_ship_mode_index is not None:
-                normalized_mode = self.normalize_ship_mode(
-                    self.row_value(row, source_ship_mode_index),
-                    self.row_value(row, destination_index) if destination_index is not None else None,
-                )
-            if normalized_mode:
-                shipment_mode_by_po[po_key] = normalized_mode
-
-        return shipment_mode_by_po
-
+    @staticmethod
     def build_final_data_rows_for_reconciliation(
-        self,
         final_data: Dict[str, Any],
-        ytic_data: Dict[str, Any],
     ) -> List[List[Any]]:
         final_headers = final_data["headers"]
-        shipment_mode_by_po = self.build_shipment_mode_by_po(
-            ytic_data["destination_headers"],
-            ytic_data["destination_rows"],
-        )
-        should_override_shipment_mode = "Shipment Mode" in final_headers and bool(shipment_mode_by_po)
-
-        final_rows: List[List[Any]] = []
-        for record in final_data["records"]:
-            export_record = dict(record)
-            if should_override_shipment_mode:
-                po_key = self.normalize_po_key(record.get("PO Number1") or record.get("PO Number"))
-                if po_key in shipment_mode_by_po:
-                    export_record["Shipment Mode"] = shipment_mode_by_po[po_key]
-            final_rows.append([export_record.get(header) for header in final_headers])
-        return final_rows
+        return [
+            [record.get(header) for header in final_headers]
+            for record in final_data["records"]
+        ]
 
     def build_final_podd_by_po(self, final_data: Dict[str, Any]) -> Dict[str, Any]:
         podd_by_po: Dict[str, Any] = {}
@@ -1310,6 +1261,9 @@ class EricModule:
             podd_index = header_index.get("DELIVERY DATE")
         date_margin_index = header_index.get("DATE MARGIN")
         destination_count_index = header_index.get("DESTINATION COUNT")
+        source_ship_mode_index = header_index.get("*SHIP MODE")
+        ship_mode_index = header_index.get("SHIP MODE")
+        ship_mode_note_index = header_index.get("SHIP MODE NOTE")
         podd_by_po = self.build_final_podd_by_po(final_data)
 
         destination_rows: List[List[Any]] = []
@@ -1344,6 +1298,22 @@ class EricModule:
                     export_row[destination_count_index] = self.normalize_destination_count_flag(
                         export_row[destination_count_index]
                     )
+            if ship_mode_note_index is not None:
+                while len(export_row) <= ship_mode_note_index:
+                    export_row.append(None)
+                is_by_sea_ocean = (
+                    source_ship_mode_index is not None
+                    and ship_mode_index is not None
+                    and self.normalize_text_key(
+                        self.row_value(export_row, source_ship_mode_index)
+                    )
+                    == "BY SEA"
+                    and self.normalize_text_key(
+                        self.row_value(export_row, ship_mode_index)
+                    )
+                    == "OCEAN"
+                )
+                export_row[ship_mode_note_index] = True if is_by_sea_ocean else None
             destination_rows.append(export_row)
         return destination_rows
 
@@ -1409,7 +1379,7 @@ class EricModule:
         )
 
         final_headers = final_data["headers"]
-        final_rows = self.build_final_data_rows_for_reconciliation(final_data, ytic_data)
+        final_rows = self.build_final_data_rows_for_reconciliation(final_data)
         self.write_table_sheet(wb, "Final_Data", final_headers, final_rows)
 
         ytic_size_rows = [
