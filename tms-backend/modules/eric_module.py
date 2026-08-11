@@ -11,10 +11,12 @@ Flow:
 import copy
 import os
 import re
+from collections import defaultdict
 from contextlib import redirect_stdout
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from io import StringIO
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, DefaultDict, Dict, List, Literal, Optional, Sequence, Tuple
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, PatternFill
@@ -110,7 +112,16 @@ ERIC_SP_COUNTRY_HIGHLIGHT_DESTINATIONS = {
 SheetRows = List[List[Any]]
 WorkbookRows = Dict[str, SheetRows]
 QuantityKey = Tuple[str, str, str]
+ShipmentModeKey = Tuple[str, str]
+ShipmentModeStatus = Literal["resolved", "missing", "conflict"]
 RowFillResolver = Callable[[Sequence[Any]], Optional[PatternFill]]
+
+
+@dataclass(frozen=True)
+class ShipmentModeResolution:
+    status: ShipmentModeStatus
+    value: str = ""
+    diagnostic: str = ""
 
 
 def ensure_dir(dir_path: str):
@@ -553,6 +564,45 @@ class EricModule:
                 return "Ocean"
             return "Air Express"
         return "" if not text else str(value).strip()
+
+    def build_final_shipment_mode_index(
+        self,
+        final_data: Dict[str, Any],
+    ) -> Dict[ShipmentModeKey, ShipmentModeResolution]:
+        modes_by_key: DefaultDict[ShipmentModeKey, Dict[str, str]] = defaultdict(dict)
+        for record in final_data.get("records", []):
+            po_key = self.normalize_po_key(record.get("PO Number1") or record.get("PO Number"))
+            style_key = self.normalize_text_key(record.get("Working Number"))
+            if not po_key or not style_key:
+                continue
+
+            modes_for_key = modes_by_key[(po_key, style_key)]
+            source_value = str(record.get("Shipment Mode") or "").strip()
+            normalized_value = source_value.casefold()
+            if normalized_value and normalized_value not in modes_for_key:
+                modes_for_key[normalized_value] = source_value
+
+        resolutions: Dict[ShipmentModeKey, ShipmentModeResolution] = {}
+        for key, modes_for_key in modes_by_key.items():
+            if not modes_for_key:
+                resolutions[key] = ShipmentModeResolution(
+                    status="missing",
+                    diagnostic="未匹配 Size Breakdown Shipment Mode",
+                )
+                continue
+            if len(modes_for_key) == 1:
+                resolutions[key] = ShipmentModeResolution(
+                    status="resolved",
+                    value=next(iter(modes_for_key.values())),
+                )
+                continue
+
+            conflict_values = sorted(modes_for_key.values(), key=str.casefold)
+            resolutions[key] = ShipmentModeResolution(
+                status="conflict",
+                diagnostic=f"运输方式冲突：{' / '.join(conflict_values)}",
+            )
+        return resolutions
 
     @staticmethod
     def standardize_ytic_headers(headers: Sequence[str], standard_headers: Sequence[str]) -> List[str]:
@@ -1255,6 +1305,7 @@ class EricModule:
         destination_headers = ytic_data["destination_headers"]
         header_index = self.index_headers(destination_headers)
         po_index = header_index.get("CUSTOMER PO NUMBER")
+        style_index = header_index.get("*STYLE NUMBER")
         customer_date_index = header_index.get("*CUSTOMER DELIVERY DATE")
         podd_index = header_index.get("PODD")
         if podd_index is None:
@@ -1265,6 +1316,11 @@ class EricModule:
         ship_mode_index = header_index.get("SHIP MODE")
         ship_mode_note_index = header_index.get("SHIP MODE NOTE")
         podd_by_po = self.build_final_podd_by_po(final_data)
+        shipment_mode_index = self.build_final_shipment_mode_index(final_data)
+        missing_shipment_mode = ShipmentModeResolution(
+            status="missing",
+            diagnostic="未匹配 Size Breakdown Shipment Mode",
+        )
 
         destination_rows: List[List[Any]] = []
         for row_index, row in enumerate(ytic_data["destination_rows"], start=2):
@@ -1298,6 +1354,24 @@ class EricModule:
                     export_row[destination_count_index] = self.normalize_destination_count_flag(
                         export_row[destination_count_index]
                     )
+            shipment_mode_resolution = missing_shipment_mode
+            if po_index is not None and style_index is not None:
+                shipment_mode_key = (
+                    self.normalize_po_key(self.row_value(export_row, po_index)),
+                    self.normalize_text_key(self.row_value(export_row, style_index)),
+                )
+                shipment_mode_resolution = shipment_mode_index.get(
+                    shipment_mode_key,
+                    missing_shipment_mode,
+                )
+            if ship_mode_index is not None:
+                while len(export_row) <= ship_mode_index:
+                    export_row.append(None)
+                export_row[ship_mode_index] = (
+                    shipment_mode_resolution.value
+                    if shipment_mode_resolution.status == "resolved"
+                    else None
+                )
             if ship_mode_note_index is not None:
                 while len(export_row) <= ship_mode_note_index:
                     export_row.append(None)
@@ -1313,7 +1387,15 @@ class EricModule:
                     )
                     == "OCEAN"
                 )
-                export_row[ship_mode_note_index] = True if is_by_sea_ocean else None
+                export_row[ship_mode_note_index] = (
+                    True
+                    if shipment_mode_resolution.status == "resolved" and is_by_sea_ocean
+                    else (
+                        None
+                        if shipment_mode_resolution.status == "resolved"
+                        else shipment_mode_resolution.diagnostic
+                    )
+                )
             destination_rows.append(export_row)
         return destination_rows
 
