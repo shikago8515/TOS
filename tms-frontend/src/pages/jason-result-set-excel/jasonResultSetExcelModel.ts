@@ -99,6 +99,8 @@ export function buildJasonResultSetExcelSummary(
   input: JasonResultSetExcelInputState,
 ): ProcessSummaryItem[] {
   const warnings = response.warnings ?? []
+  const unknownLookupCount = response.unknown_lookup_count ?? 0
+  const lookupDiagnosticNote = buildLookupDiagnosticNote(unknownLookupCount, warnings)
   return [
     {
       label: 'Result Set 文件',
@@ -121,9 +123,9 @@ export function buildJasonResultSetExcelSummary(
       value: `${response.not_shipped_row_count ?? 0} / ${response.partial_row_count ?? 0}`,
     },
     {
-      label: 'Lookup 缺失',
-      value: String(response.unknown_lookup_count ?? 0),
-      note: warnings.length > 0 ? warnings.slice(0, 2).join('；') : undefined,
+      label: 'Lookup 提醒',
+      value: String(unknownLookupCount),
+      note: lookupDiagnosticNote,
     },
     {
       label: '结果文件',
@@ -134,6 +136,16 @@ export function buildJasonResultSetExcelSummary(
           : '未生成',
     },
   ]
+}
+
+function buildLookupDiagnosticNote(unknownLookupCount: number, warnings: string[]): string | undefined {
+  if (unknownLookupCount <= 0) {
+    return undefined
+  }
+
+  const lookupWarnings = warnings.filter((warning) => warning.toLowerCase().includes('lookup'))
+  const warningDetails = lookupWarnings.slice(0, 2)
+  return ['模板 lookup 仅作诊断，不影响写入', ...warningDetails].join('；')
 }
 
 function isValidDateParts(year: number, month: number, day: number): boolean {
