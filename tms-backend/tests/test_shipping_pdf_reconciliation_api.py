@@ -127,11 +127,7 @@ class ShippingPdfReconciliationApiTests(unittest.TestCase):
         finally:
             workbook.close()
 
-    def test_process_rejects_oversized_excel_before_processing(self) -> None:
-        original_limit = api.MAX_EXCEL_FILE_BYTES
-        api.MAX_EXCEL_FILE_BYTES = 16
-        self.addCleanup(setattr, api, "MAX_EXCEL_FILE_BYTES", original_limit)
-
+    def test_automatic_process_requires_at_least_one_pdf(self) -> None:
         response = self.client.post(
             "/api/shipping-pdf-reconciliation/process",
             files={
@@ -141,6 +137,59 @@ class ShippingPdfReconciliationApiTests(unittest.TestCase):
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 )
             },
+            data={
+                "source_module_id": "shipping-automation",
+                "trigger_mode": "automatic",
+                "expected_pdf_count": "1",
+            },
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("PDF", response.json()["detail"])
+
+    def test_automatic_process_rejects_incomplete_pdf_batch(self) -> None:
+        response = self.client.post(
+            "/api/shipping-pdf-reconciliation/process",
+            files=[
+                (
+                    "excel_file",
+                    (
+                        "source.xlsx",
+                        self._source_workbook_bytes(),
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    ),
+                ),
+                ("pdf_files", ("preview.pdf", self._preview_pdf_bytes(shipment_number="572716323177"), "application/pdf")),
+            ],
+            data={
+                "source_module_id": "shipping-automation",
+                "trigger_mode": "automatic",
+                "expected_pdf_count": "2",
+            },
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("预期 2 份", response.json()["detail"])
+        self.assertIn("实际收到 1 份", response.json()["detail"])
+
+    def test_process_rejects_oversized_excel_before_processing(self) -> None:
+        original_limit = api.MAX_EXCEL_FILE_BYTES
+        api.MAX_EXCEL_FILE_BYTES = 16
+        self.addCleanup(setattr, api, "MAX_EXCEL_FILE_BYTES", original_limit)
+
+        response = self.client.post(
+            "/api/shipping-pdf-reconciliation/process",
+            files=[
+                (
+                    "excel_file",
+                    (
+                        "source.xlsx",
+                        self._source_workbook_bytes(),
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    ),
+                ),
+                ("pdf_files", ("preview.pdf", self._preview_pdf_bytes(shipment_number="572716323177"), "application/pdf")),
+            ],
             data={
                 "source_module_id": "shipping-automation",
                 "trigger_mode": "automatic",
