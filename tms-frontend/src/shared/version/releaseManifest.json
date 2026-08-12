@@ -1,27 +1,26 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.138",
-  "tag": "v1.0.0-beta.3.138",
-  "gitSha": "5f42e355ae7273bf015a362a335b06ab01972c2c",
-  "releaseDate": "2026-08-11",
+  "version": "1.0.0-beta.3.139",
+  "tag": "v1.0.0-beta.3.139",
+  "gitSha": "ae0b3480205772c6c499261a2bedd16607cb3f86",
+  "releaseDate": "2026-08-12",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.138",
-    "date": "2026-08-11",
-    "noticeId": "2026-08-11-v1.0.0-beta.3.138",
+    "version": "1.0.0-beta.3.139",
+    "date": "2026-08-12",
+    "noticeId": "2026-08-12-v1.0.0-beta.3.139",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "回写 Eric Size Breakdown 运输方式",
-      "建立 Eric 运输方式权威索引"
+      "retry replaced Microsoft login input"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.138",
-    "version": "1.0.0-beta.3.138",
-    "releaseDate": "2026-08-11",
+    "noticeId": "v1.0.0-beta.3.139",
+    "version": "1.0.0-beta.3.139",
+    "releaseDate": "2026-08-12",
     "showPopup": false,
     "level": "maintenance",
     "title": "本次更新内容",
@@ -30,8 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "回写 Eric Size Breakdown 运输方式",
-          "建立 Eric 运输方式权威索引"
+          "retry replaced Microsoft login input"
         ]
       }
     ]
