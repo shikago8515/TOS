@@ -1,35 +1,48 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.139",
-  "tag": "v1.0.0-beta.3.139",
-  "gitSha": "ae0b3480205772c6c499261a2bedd16607cb3f86",
+  "version": "1.0.0-beta.3.140",
+  "tag": "v1.0.0-beta.3.140",
+  "gitSha": "85822d8e1449c12e3baee7ddcada20aa3f11f293",
   "releaseDate": "2026-08-12",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.139",
+    "version": "1.0.0-beta.3.140",
     "date": "2026-08-12",
-    "noticeId": "2026-08-12-v1.0.0-beta.3.139",
-    "showPopup": false,
-    "added": [],
+    "noticeId": "2026-08-12-v1.0.0-beta.3.140",
+    "showPopup": true,
+    "added": [
+      "提升通用Excel模板映射可靠性"
+    ],
     "improved": [],
     "fixed": [
-      "retry replaced Microsoft login input"
+      "等待自动化清理资源关闭",
+      "对齐发布提示版本",
+      "修复 PDF 核对产物丢失与重复误判"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.139",
-    "version": "1.0.0-beta.3.139",
+    "noticeId": "v1.0.0-beta.3.140",
+    "version": "1.0.0-beta.3.140",
     "releaseDate": "2026-08-12",
-    "showPopup": false,
-    "level": "maintenance",
+    "showPopup": true,
+    "level": "feature",
     "title": "本次更新内容",
     "groups": [
+      {
+        "title": "新增",
+        "icon": "sparkles",
+        "items": [
+          "提升通用Excel模板映射可靠性"
+        ]
+      },
       {
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "retry replaced Microsoft login input"
+          "等待自动化清理资源关闭",
+          "对齐发布提示版本",
+          "修复 PDF 核对产物丢失与重复误判"
         ]
       }
     ]

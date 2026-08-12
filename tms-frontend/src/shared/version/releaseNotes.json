@@ -1,13 +1,16 @@
 {
-  "version": "1.0.0-beta.3.139",
+  "version": "1.0.0-beta.3.140",
   "date": "2026-08-12",
-  "noticeId": "2026-08-12-v1.0.0-beta.3.139",
+  "noticeId": "2026-08-12-v1.0.0-beta.3.140",
   "showPopup": true,
-  "added": [],
+  "added": [
+    "提升通用Excel模板映射可靠性"
+  ],
   "improved": [],
   "fixed": [
-    "修复 VENT 与 YUEN TAI+XO 自动核对时 PDF 产物偶发丢失，增加重试、完整性校验与归档复用",
-    "修复同一 Invoice Number 的重复 PDF 内容一致时总体结果误判为 X，并在内容冲突时写入异常说明"
+    "等待自动化清理资源关闭",
+    "对齐发布提示版本",
+    "修复 PDF 核对产物丢失与重复误判"
   ],
   "modules": [],
   "sections": []

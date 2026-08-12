@@ -1,3 +1,15 @@
+## [1.0.0-beta.3.140](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.139...v1.0.0-beta.3.140) (2026-08-12)
+
+### Features
+
+* 提升通用Excel模板映射可靠性 ([a02f139](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a02f139953c29eb2d7914310d00c81dcd1b52870))
+
+### Bug Fixes
+
+* **ci:** 等待自动化清理资源关闭 ([85822d8](http://172.16.48.208:3001/luenthai-ai/TOS/commit/85822d8e1449c12e3baee7ddcada20aa3f11f293))
+* **shipping:** 修复 PDF 核对产物丢失与重复误判 ([a3e7543](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a3e7543ea3c5dacc498b175ef2b619a109593b10))
+* 对齐发布提示版本 ([68160cc](http://172.16.48.208:3001/luenthai-ai/TOS/commit/68160ccd887fc49279ad8985291fa32f8aa98e0a))
+
 ## [1.0.0-beta.3.139](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.138...v1.0.0-beta.3.139) (2026-08-12)
 
 ### Bug Fixes
