@@ -75,6 +75,8 @@ npm run check:backend
 - Jason Result Set Excel 的 API prefix 是 `/api/jason/result-set-excel/*`。
 - 通用 Excel 处理 API prefix 是 `/api/excel-template-mapper/*`。默认智能模式通过 `POST /detect` 轻量读取 Sheet 和前 12 行、返回五个业务候选及文件角色；用户确认后通过 `POST /dispatch` 调用现有 Sophia/Tina、Jason Result Set、Lucia 内销对账、Lucia Work Sales 或 Jane Outbound 处理模块。检测文件只在会话内保存，`DELETE /detections/{detection_id}` 可主动清理，会话默认 30 分钟过期。
 - 原模板映射能力继续兼容：`POST /inspect`、`POST /process` 和 `/download/{filename}` 的请求参数、下载路径及 module id `excel-template-mapper-test` 不变。智能分发的源文件和结果文件先进入本地持久化 Outbox，再由单 Worker 后台归档；`POST /dispatch` 不等待远程 MinIO/MySQL。归档和本地处理历史使用所确认的真实业务 module id，不合并或重写现有业务模块。
+- 模板映射源文件支持 `.xls/.xlsx/.xlsm`；模板文件只支持 `.xlsx/.xlsm`。`.xlsm` 结果保留 VBA 项目，但带 VBA 数字签名或 ActiveX 的模板会在写入前拒绝。
+- 模板映射默认替换所映射目标列的数据区；未映射列和其他 Sheet 不改写。`/inspect` 可选 `workbook_role=source|template`，`/process` 响应可增量返回 `template_warnings`，现有请求字段和下载路径保持兼容。
 - 系统配置下载接口包含自动化助手、TOS 轻量在线安装器、完整安装包、payload 和 PO 自动下载模板下载路径，例如 `/api/system/config/tos-desktop/download`、`/api/system/config/tos-desktop-full/download` 与 `/api/system/config/po-auto-download/template/download`。
 - `/api/process-history/*` 提供 Excel 处理历史记录、历史结果归档和历史文件下载；通用 Excel 智能归档的远程模式调用 `/api/process-history/source-files` 和 `/api/process-history/result-files`，不直连服务器 MySQL 或 MinIO。其他 Excel 模块继续使用原有归档链路。
 - `/api/download-center/*` 统一读取 `tos_activity_records` 和 `tos_activity_files`，同时展示 Excel 处理与浏览器自动化的全部执行记录，并只在文件视图展示已写入 MinIO/对象存储的可下载文件。自动化创建、完成和断点续跑仍使用原写入接口，不复制历史数据。

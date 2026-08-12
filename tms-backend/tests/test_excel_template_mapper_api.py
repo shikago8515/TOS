@@ -1,5 +1,6 @@
 import asyncio
 import io
+import json
 import os
 import sys
 import tempfile
@@ -423,6 +424,254 @@ class ExcelTemplateMapperApiTests(unittest.TestCase):
 
         self.assertIn(response.status_code, {400, 404})
 
+    def test_inspect_accepts_xls_source_but_rejects_xls_template(self) -> None:
+        client = TestClient(app)
+        inspection = {
+            "sheets": [],
+            "selected_sheet": {
+                "name": "Sheet1",
+                "header_row": 1,
+                "max_row": 1,
+                "max_column": 1,
+                "data_row_count": 0,
+                "headers": [],
+                "sample_rows": [],
+            },
+        }
+        with patch.object(
+            excel_template_mapper_api.excel_template_mapper_module,
+            "inspect_workbook",
+            return_value=inspection,
+        ):
+            source_response = client.post(
+                "/api/excel-template-mapper/inspect",
+                files={"excel_file": ("source.xls", b"legacy", "application/vnd.ms-excel")},
+                data={"workbook_role": "source", "header_row": "1"},
+            )
+            template_response = client.post(
+                "/api/excel-template-mapper/inspect",
+                files={"excel_file": ("template.xls", b"legacy", "application/vnd.ms-excel")},
+                data={"workbook_role": "template", "header_row": "1"},
+            )
+
+        self.assertEqual(source_response.status_code, 200)
+        self.assertEqual(template_response.status_code, 400)
+        self.assertIn("模板文件仅支持 .xlsx / .xlsm", template_response.json()["detail"])
+
+    @patch("utils.file_utils.store_excel_upload_backup")
+    def test_process_rejects_xls_template_upload_and_center_record(
+        self,
+        _store_excel_upload_backup: Mock,
+    ) -> None:
+        client = TestClient(app)
+        upload_response = client.post(
+            "/api/excel-template-mapper/process",
+            files={
+                "source_file": ("source.xlsx", self._build_source_workbook()),
+                "template_file": ("template.xls", b"legacy", "application/vnd.ms-excel"),
+            },
+            data={"config_json": "{}"},
+        )
+        with patch.object(
+            excel_template_mapper_api,
+            "get_excel_template",
+            return_value={
+                "id": 7,
+                "original_filename": "legacy-template.xls",
+                "bucket": "unused",
+                "object_key": "unused",
+            },
+        ):
+            center_response = client.post(
+                "/api/excel-template-mapper/process",
+                files={"source_file": ("source.xlsx", self._build_source_workbook())},
+                data={"template_id": "7", "config_json": "{}"},
+            )
+
+        self.assertEqual(upload_response.status_code, 400)
+        self.assertEqual(center_response.status_code, 400)
+        self.assertIn("模板文件仅支持 .xlsx / .xlsm", upload_response.json()["detail"])
+        self.assertIn("模板文件仅支持 .xlsx / .xlsm", center_response.json()["detail"])
+
+    def test_process_prevalidates_xls_template_before_copying_source(self) -> None:
+        with patch.object(
+            excel_template_mapper_api,
+            "copy_upload_to_path",
+        ) as copy_upload, patch(
+            "utils.file_utils.store_excel_upload_backup",
+        ) as store_backup:
+            response = TestClient(app).post(
+                "/api/excel-template-mapper/process",
+                files={
+                    "source_file": ("source.xlsx", self._build_source_workbook()),
+                    "template_file": ("template.xls", b"legacy", "application/vnd.ms-excel"),
+                },
+                data={"config_json": "{}"},
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("模板文件仅支持 .xlsx / .xlsm", response.json()["detail"])
+        copy_upload.assert_not_called()
+        store_backup.assert_not_called()
+
+    def test_process_prevalidates_center_template_before_object_storage(self) -> None:
+        with patch.object(
+            excel_template_mapper_api,
+            "get_excel_template",
+            return_value={
+                "id": 7,
+                "original_filename": "legacy-template.xls",
+                "bucket": "unused",
+                "object_key": "unused",
+            },
+        ) as get_excel_template, patch.object(
+            excel_template_mapper_api,
+            "copy_upload_to_path",
+        ) as copy_upload, patch.object(
+            excel_template_mapper_api,
+            "get_object_response",
+        ) as get_object_response, patch(
+            "utils.file_utils.store_excel_upload_backup",
+        ) as store_backup:
+            response = TestClient(app).post(
+                "/api/excel-template-mapper/process",
+                files={"source_file": ("source.xlsx", self._build_source_workbook())},
+                data={"template_id": "7", "config_json": "{}"},
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("模板文件仅支持 .xlsx / .xlsm", response.json()["detail"])
+        get_excel_template.assert_called_once_with(7)
+        copy_upload.assert_not_called()
+        store_backup.assert_not_called()
+        get_object_response.assert_not_called()
+
+    def test_process_rejects_missing_center_template_before_copying_source(self) -> None:
+        with patch.object(
+            excel_template_mapper_api,
+            "get_excel_template",
+            return_value=None,
+        ) as get_excel_template, patch.object(
+            excel_template_mapper_api,
+            "copy_upload_to_path",
+        ) as copy_upload, patch.object(
+            excel_template_mapper_api,
+            "get_object_response",
+        ) as get_object_response, patch(
+            "utils.file_utils.store_excel_upload_backup",
+        ) as store_backup:
+            response = TestClient(app).post(
+                "/api/excel-template-mapper/process",
+                files={"source_file": ("source.xlsx", self._build_source_workbook())},
+                data={"template_id": "404", "config_json": "{}"},
+            )
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.json()["detail"], "模板不存在或已停用")
+        get_excel_template.assert_called_once_with(404)
+        copy_upload.assert_not_called()
+        store_backup.assert_not_called()
+        get_object_response.assert_not_called()
+
+    def test_invalid_xlsm_template_returns_400_for_inspect_and_process(self) -> None:
+        client = TestClient(app)
+        invalid_xlsm = b"not-an-ooxml-zip"
+        with patch("utils.file_utils.store_excel_upload_backup"):
+            inspect_response = client.post(
+                "/api/excel-template-mapper/inspect",
+                files={"excel_file": ("template.xlsm", invalid_xlsm)},
+                data={"workbook_role": "template", "header_row": "1"},
+            )
+            process_response = client.post(
+                "/api/excel-template-mapper/process",
+                files={
+                    "source_file": ("source.xlsx", self._build_source_workbook()),
+                    "template_file": ("template.xlsm", invalid_xlsm),
+                },
+                data={
+                    "config_json": (
+                        '{"source_sheet_name":"Source","template_sheet_name":"Template",'
+                        '"source_header_row":1,"source_data_start_row":2,'
+                        '"template_header_row":1,"template_data_start_row":2,'
+                        '"mappings":[{"target_column":1,"source_column":1}]}'
+                    ),
+                },
+            )
+
+        for response in (inspect_response, process_response):
+            with self.subTest(path=response.request.url.path):
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(
+                    response.json()["detail"],
+                    "模板文件格式无效，无法读取 .xlsm 工作簿",
+                )
+
+    def test_process_rejects_two_template_sources(self) -> None:
+        with patch.object(excel_template_mapper_api, "get_excel_template", return_value={"id": 7}):
+            response = TestClient(app).post(
+                "/api/excel-template-mapper/process",
+                files={
+                    "source_file": ("source.xlsx", self._build_source_workbook()),
+                    "template_file": ("template.xlsx", self._build_template_workbook()),
+                },
+                data={"template_id": "7", "config_json": "{}"},
+            )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("不能同时使用", response.json()["detail"])
+
+    @patch("utils.file_utils.store_excel_upload_backup")
+    def test_process_returns_template_warnings_without_changing_existing_fields(
+        self,
+        _store_excel_upload_backup: Mock,
+    ) -> None:
+        warnings = ["模板种子行包含数据验证，新增行后请复核验证范围。"]
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_path = Path(temp_dir) / "result.xlsx"
+            output_path.write_bytes(b"result")
+            module_result = {
+                "success": True,
+                "message": "处理完成",
+                "output_path": str(output_path),
+                "source_row_count": 2,
+                "written_row_count": 2,
+                "mapped_field_count": 2,
+                "unmapped_required_fields": [],
+                "template_warnings": warnings,
+            }
+            with patch.object(
+                excel_template_mapper_api.excel_template_mapper_module,
+                "process_files",
+                return_value=module_result,
+            ), patch.object(
+                excel_template_mapper_api,
+                "_copy_output_to_upload_dir",
+                return_value="result.xlsx",
+            ), patch.object(
+                excel_template_mapper_api,
+                "archive_process_output_history",
+                return_value={},
+            ):
+                response = TestClient(app).post(
+                    "/api/excel-template-mapper/process",
+                    files={
+                        "source_file": ("source.xlsx", self._build_source_workbook()),
+                        "template_file": ("template.xlsx", self._build_template_workbook()),
+                    },
+                    data={
+                        "config_json": (
+                            '{"source_sheet_name":"Source","template_sheet_name":"Template",'
+                            '"source_header_row":1,"source_data_start_row":2,'
+                            '"template_header_row":1,"template_data_start_row":2,'
+                            '"mappings":[{"target_column":1,"source_column":1}]}'
+                        ),
+                    },
+                )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["template_warnings"], warnings)
+        self.assertEqual(response.json()["written_row_count"], 2)
+        self.assertEqual(response.json()["output_file"], "result.xlsx")
+
     @patch("utils.file_utils.store_excel_upload_backup")
     @patch.object(excel_template_mapper_api, "archive_process_output_history", return_value={})
     def test_api_inspects_processes_and_downloads_result(
@@ -497,11 +746,104 @@ class ExcelTemplateMapperApiTests(unittest.TestCase):
             finally:
                 excel_template_mapper_api.UPLOAD_DIR = original_upload_dir
 
+    @patch("utils.file_utils.store_excel_upload_backup")
+    def test_process_returns_400_for_invalid_mapping_columns(
+        self,
+        _store_excel_upload_backup: Mock,
+    ) -> None:
+        invalid_mappings = [
+            (
+                "source-out-of-range",
+                [{"target_column": 1, "source_column": 999}],
+                "源文件列超出可用范围：999；可用列范围 1-2",
+            ),
+            (
+                "target-out-of-range",
+                [{"target_column": 999, "source_column": 1}],
+                "模板目标列超出可用范围：999；可用列范围 1-2",
+            ),
+            (
+                "duplicate-target",
+                [
+                    {"target_column": 1, "source_column": 1},
+                    {"target_column": 1, "source_column": 2},
+                ],
+                "模板目标列不可重复：1",
+            ),
+        ]
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            original_upload_dir = excel_template_mapper_api.UPLOAD_DIR
+            excel_template_mapper_api.UPLOAD_DIR = temp_dir
+            try:
+                client = TestClient(app)
+                for case_name, mappings, expected_detail in invalid_mappings:
+                    with self.subTest(case=case_name):
+                        response = client.post(
+                            "/api/excel-template-mapper/process",
+                            files={
+                                "source_file": (
+                                    "source.xlsx",
+                                    self._build_source_workbook(),
+                                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                ),
+                                "template_file": (
+                                    "template.xlsx",
+                                    self._build_template_workbook(),
+                                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                ),
+                            },
+                            data={
+                                "config_json": json.dumps({
+                                    "source_sheet_name": "Source",
+                                    "template_sheet_name": "Template",
+                                    "source_header_row": 1,
+                                    "source_data_start_row": 2,
+                                    "template_header_row": 1,
+                                    "template_data_start_row": 2,
+                                    "mappings": mappings,
+                                }),
+                            },
+                        )
+
+                        self.assertEqual(response.status_code, 400)
+                        self.assertEqual(response.json(), {"detail": expected_detail})
+                        self.assertEqual(
+                            list(Path(temp_dir).glob("excel_template_mapper_*")),
+                            [],
+                        )
+            finally:
+                excel_template_mapper_api.UPLOAD_DIR = original_upload_dir
+
     def test_download_rejects_path_traversal(self) -> None:
         with self.assertRaises(HTTPException) as context:
             asyncio.run(excel_template_mapper_api.download_excel_template_mapper_result("../secret.xlsx"))
 
         self.assertEqual(context.exception.status_code, 400)
+
+    def test_download_uses_workbook_media_type(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            original_upload_dir = excel_template_mapper_api.UPLOAD_DIR
+            excel_template_mapper_api.UPLOAD_DIR = temp_dir
+            try:
+                client = TestClient(app)
+                expected_media_types = {
+                    "result.xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "result.xlsm": "application/vnd.ms-excel.sheet.macroEnabled.12",
+                }
+                for filename, expected_media_type in expected_media_types.items():
+                    with self.subTest(filename=filename):
+                        (Path(temp_dir) / filename).write_bytes(b"workbook")
+                        response = client.get(
+                            f"/api/excel-template-mapper/download/{filename}"
+                        )
+                        self.assertEqual(response.status_code, 200)
+                        self.assertEqual(
+                            response.headers["content-type"],
+                            expected_media_type,
+                        )
+            finally:
+                excel_template_mapper_api.UPLOAD_DIR = original_upload_dir
 
     def _build_source_workbook(self) -> bytes:
         workbook = openpyxl.Workbook()
