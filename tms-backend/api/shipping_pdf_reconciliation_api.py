@@ -61,6 +61,7 @@ async def process_shipping_pdf_reconciliation(
     source_batch_id: str = Form(""),
     source_attempt_id: str = Form(""),
     trigger_mode: str = Form("manual"),
+    expected_pdf_count: int = Form(0),
 ) -> dict[str, object]:
     normalized_source_module_id = source_module_id.strip()
     if normalized_source_module_id not in ALLOWED_SOURCE_MODULE_IDS:
@@ -70,10 +71,25 @@ async def process_shipping_pdf_reconciliation(
         raise HTTPException(status_code=400, detail="PDF 核对触发方式无效。")
 
     uploads = list(pdf_files or [])
-    if normalized_trigger_mode == "manual" and not uploads:
+    if not uploads:
         raise HTTPException(status_code=400, detail="请至少上传一份 PDF。")
     if len(uploads) > MAX_PDF_FILES:
         raise HTTPException(status_code=400, detail=f"一次最多核对 {MAX_PDF_FILES} 份 PDF。")
+
+    if expected_pdf_count < 0:
+        raise HTTPException(status_code=400, detail="expected_pdf_count 不能小于 0。")
+    if (
+        normalized_trigger_mode == "automatic"
+        and expected_pdf_count > 0
+        and len(uploads) != expected_pdf_count
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"自动核对 PDF 文件不完整：预期 {expected_pdf_count} 份，"
+                f"实际收到 {len(uploads)} 份。请保持本机执行器运行后重试。"
+            ),
+        )
 
     request_id = uuid4().hex
     work_dir = Path(UPLOAD_DIR) / f"shipping_pdf_reconciliation_{request_id}"

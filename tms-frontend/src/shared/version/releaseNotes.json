@@ -1,13 +1,13 @@
 {
-  "version": "1.0.0-beta.3.138",
-  "date": "2026-08-11",
-  "noticeId": "2026-08-11-v1.0.0-beta.3.138",
-  "showPopup": false,
+  "version": "1.0.0-beta.3.140",
+  "date": "2026-08-12",
+  "noticeId": "2026-08-12-v1.0.0-beta.3.140",
+  "showPopup": true,
   "added": [],
   "improved": [],
   "fixed": [
-    "回写 Eric Size Breakdown 运输方式",
-    "建立 Eric 运输方式权威索引"
+    "修复 VENT 与 YUEN TAI+XO 自动核对时 PDF 产物偶发丢失，增加重试、完整性校验与归档复用",
+    "修复同一 Invoice Number 的重复 PDF 内容一致时总体结果误判为 X，并在内容冲突时写入异常说明"
   ],
   "modules": [],
   "sections": []

@@ -19,6 +19,9 @@ export async function processShippingPdfReconciliation(
   request.pdfFiles.forEach((file) => formData.append('pdf_files', file, file.name))
   formData.append('source_module_id', request.sourceModuleId)
   formData.append('trigger_mode', request.triggerMode)
+  if (request.expectedPdfCount !== undefined) {
+    formData.append('expected_pdf_count', String(request.expectedPdfCount))
+  }
   if (request.sourceBatchId) formData.append('source_batch_id', request.sourceBatchId)
   if (request.sourceAttemptId) formData.append('source_attempt_id', request.sourceAttemptId)
 

@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.139](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.138...v1.0.0-beta.3.139) (2026-08-12)
+
+### Bug Fixes
+
+* **n8n:** retry replaced Microsoft login input ([ae0b348](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ae0b3480205772c6c499261a2bedd16607cb3f86))
+
 ## [1.0.0-beta.3.138](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.137...v1.0.0-beta.3.138) (2026-08-11)
 
 ### Bug Fixes

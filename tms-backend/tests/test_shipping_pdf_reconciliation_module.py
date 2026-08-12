@@ -140,6 +140,59 @@ Total Cartons 27
         self.assertGreaterEqual(result.failed_count, 1)
         self.assertTrue(any("corrupt.pdf" in "；".join(row.errors) for row in result.rows))
 
+    def test_process_ignores_semantically_identical_duplicate_pdfs(self) -> None:
+        workbook_path = self.runtime_dir / "source.xlsx"
+        self._write_source_workbook(workbook_path)
+        first_pdf = self.runtime_dir / "preview-a.pdf"
+        second_pdf = self.runtime_dir / "preview-b.pdf"
+        self._write_preview_pdf(first_pdf, shipment_number="572716323177")
+        self._write_preview_pdf(second_pdf, shipment_number="572716323177")
+
+        result = self.module.process(
+            excel_path=workbook_path,
+            pdf_paths=[first_pdf, second_pdf],
+            output_dir=self.runtime_dir,
+            source_module_id="shipping-automation",
+        )
+
+        self.assertEqual(result.pdf_file_count, 2)
+        self.assertEqual(result.passed_count, 1)
+        self.assertEqual(result.failed_count, 0)
+        self.assertTrue(result.rows[0].overall_passed)
+        self.assertEqual(result.rows[0].errors, ())
+
+    def test_conflicting_duplicate_pdfs_explain_overall_failure_in_cell_comment(self) -> None:
+        workbook_path = self.runtime_dir / "source.xlsx"
+        self._write_source_workbook(workbook_path)
+        first_pdf = self.runtime_dir / "preview-a.pdf"
+        second_pdf = self.runtime_dir / "preview-b.pdf"
+        self._write_preview_pdf(first_pdf, shipment_number="572716323177")
+        self._write_preview_pdf(second_pdf, shipment_number="572716323178")
+
+        result = self.module.process(
+            excel_path=workbook_path,
+            pdf_paths=[first_pdf, second_pdf],
+            output_dir=self.runtime_dir,
+            source_module_id="shipping-automation",
+        )
+
+        row = result.rows[0]
+        self.assertTrue(row.quantity_matches)
+        self.assertTrue(row.cartons_match)
+        self.assertTrue(row.shipment_present)
+        self.assertTrue(row.date_matches)
+        self.assertFalse(row.overall_passed)
+        self.assertIn("同一个 Invoice Number", "；".join(row.errors))
+
+        output = openpyxl.load_workbook(result.output_path, data_only=False)
+        try:
+            overall_cell = output["PDF结果校对"].cell(row=2, column=6)
+            self.assertEqual(overall_cell.value, "X")
+            self.assertIsNotNone(overall_cell.comment)
+            self.assertIn("同一个 Invoice Number", overall_cell.comment.text)
+        finally:
+            output.close()
+
     @staticmethod
     def _write_source_workbook(target: Path) -> None:
         workbook = openpyxl.Workbook()
