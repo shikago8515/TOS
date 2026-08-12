@@ -13,11 +13,20 @@ const HELPER = `async function fillLoginInputWithRetry(
   skipSelectors = [],
   submitSelectors = []
 ) {
-  const deadline = Date.now() + Math.max(5000, Math.min(Number(timeoutMs) || 30000, 60000));
+  const maxInputAttempts = 3;
+  const configuredTimeoutMs = Math.max(
+    5000,
+    Math.min(Number(timeoutMs) || 30000, 60000)
+  );
+  const deadline = Date.now() + (
+    Array.isArray(submitSelectors) && submitSelectors.length > 0
+      ? Math.max(configuredTimeoutMs, 60000)
+      : configuredTimeoutMs
+  );
   let lastError = null;
   let inputAttempt = 0;
 
-  while (Date.now() < deadline) {
+  while (Date.now() < deadline && inputAttempt < maxInputAttempts) {
     const skipMatch = Array.isArray(skipSelectors) && skipSelectors.length > 0
       ? await firstStableVisibleTarget(page, skipSelectors, 400, selectors).catch(() => null)
       : null;
@@ -78,10 +87,10 @@ const HELPER = `async function fillLoginInputWithRetry(
             if (!submitted) {
               throw new Error("Login input was confirmed but its submit control was not found.");
             }
-            const transitionDeadline = Date.now() + 5000;
+            const transitionDeadline = Math.min(deadline, Date.now() + 10000);
             for (
               let transitionCheck = 0;
-              transitionCheck < 20 && Date.now() < transitionDeadline;
+              transitionCheck < 40 && Date.now() < transitionDeadline;
               transitionCheck += 1
             ) {
               const transitionMatch = Array.isArray(skipSelectors) && skipSelectors.length > 0
@@ -100,35 +109,20 @@ const HELPER = `async function fillLoginInputWithRetry(
                 if (!Array.isArray(skipSelectors) || skipSelectors.length === 0) {
                   return match;
                 }
-                const replacementDeadline = Math.min(transitionDeadline, Date.now() + 4000);
-                let replacementInput = null;
-                for (
-                  let replacementCheck = 0;
-                  replacementCheck < 16 && Date.now() < replacementDeadline;
-                  replacementCheck += 1
-                ) {
-                  const replacementTransitionMatch =
-                    Array.isArray(skipSelectors) && skipSelectors.length > 0
-                      ? await firstStableVisibleTarget(page, skipSelectors, 400, selectors).catch(() => null)
-                      : null;
-                  if (replacementTransitionMatch) {
-                    recordN8nLoginTrace(page, "next-state-visible", {
-                      inputAttempt,
-                      selector: replacementTransitionMatch.selector,
-                    });
-                    return match;
-                  }
-                  replacementInput = await firstVisibleTarget(page, selectors);
-                  if (replacementInput) {
-                    break;
-                  }
-                  await pageWait(page, 250);
+                const replacementState = await waitForLoginStateAfterInputReplacement(
+                  page,
+                  selectors,
+                  skipSelectors,
+                  transitionDeadline,
+                  inputAttempt
+                );
+                if (replacementState.status === "advanced") {
+                  return match;
                 }
-                if (!replacementInput) {
+                if (replacementState.status === "absent") {
                   recordN8nLoginTrace(page, "submitted-input-stayed-absent", { inputAttempt });
                   return match;
                 }
-                recordN8nLoginTrace(page, "submitted-input-reappeared", { inputAttempt });
                 lastError = new Error(
                   "Login page returned to the same input after the submitted element was replaced."
                 );
@@ -139,8 +133,22 @@ const HELPER = `async function fillLoginInputWithRetry(
                 .catch(() => "");
               if (remainingValue !== String(value)) {
                 recordN8nLoginTrace(page, "submitted-input-replaced-or-cleared", { inputAttempt });
+                const replacementState = await waitForLoginStateAfterInputReplacement(
+                  page,
+                  selectors,
+                  skipSelectors,
+                  transitionDeadline,
+                  inputAttempt
+                );
+                if (replacementState.status === "advanced") {
+                  return match;
+                }
+                if (replacementState.status === "absent") {
+                  recordN8nLoginTrace(page, "submitted-input-stayed-absent", { inputAttempt });
+                  return match;
+                }
                 lastError = new Error(
-                  "Login page replaced or cleared the submitted input before navigation completed."
+                  "Login page returned a fresh input after replacing or clearing the submitted input."
                 );
                 break;
               }
@@ -166,7 +174,7 @@ const HELPER = `async function fillLoginInputWithRetry(
               lastError = new Error("Login page stayed on the same input after submission.");
               await pageWait(page, 250);
             }
-            if (inputAttempt >= 3) {
+            if (inputAttempt >= maxInputAttempts) {
               throw lastError || new Error("Login page did not advance after three submissions.");
             }
             await pageWait(page, 250);
@@ -189,6 +197,46 @@ const HELPER = `async function fillLoginInputWithRetry(
     throw lastError;
   }
   throw new Error("Login input disappeared before it could be filled.");
+}
+
+async function waitForLoginStateAfterInputReplacement(
+  page,
+  selectors,
+  skipSelectors,
+  transitionDeadline,
+  inputAttempt
+) {
+  for (
+    let replacementCheck = 0;
+    replacementCheck < 40 && Date.now() < transitionDeadline;
+    replacementCheck += 1
+  ) {
+    const replacementTransitionMatch =
+      Array.isArray(skipSelectors) && skipSelectors.length > 0
+        ? await firstStableVisibleTarget(page, skipSelectors, 400, selectors).catch(() => null)
+        : null;
+    if (replacementTransitionMatch) {
+      recordN8nLoginTrace(page, "next-state-visible-after-input-replacement", {
+        inputAttempt,
+        selector: replacementTransitionMatch.selector,
+      });
+      return { status: "advanced", match: replacementTransitionMatch };
+    }
+
+    const replacementInput = replacementCheck >= 4
+      ? await firstStableVisibleTarget(page, selectors, 400).catch(() => null)
+      : null;
+    if (replacementInput) {
+      recordN8nLoginTrace(page, "replacement-input-ready-for-retry", {
+        inputAttempt,
+        selector: replacementInput.selector,
+      });
+      return { status: "retry", match: replacementInput };
+    }
+    await pageWait(page, 250);
+  }
+
+  return { status: "absent", match: null };
 }
 
 async function firstStableVisibleTarget(
@@ -462,11 +510,15 @@ export function patchLoginInputRetrySource(input) {
     !source.includes("skipSelectors = []")
     || !source.includes("Login input was replaced before its value could be confirmed.")
     || !source.includes("submitSelectors = []")
-    || !source.includes("transitionDeadline = Date.now() + 5000")
-    || !source.includes("transitionCheck < 20 && Date.now() < transitionDeadline")
+    || !source.includes("maxInputAttempts = 3")
+    || !source.includes("Math.max(configuredTimeoutMs, 60000)")
+    || !source.includes("transitionDeadline = Math.min(deadline, Date.now() + 10000)")
+    || !source.includes("transitionCheck < 40 && Date.now() < transitionDeadline")
     || !source.includes("if (!Array.isArray(skipSelectors) || skipSelectors.length === 0)")
-    || !source.includes("replacementDeadline = Math.min(transitionDeadline, Date.now() + 4000)")
-    || !source.includes("replacementCheck < 16 && Date.now() < replacementDeadline")
+    || !source.includes("waitForLoginStateAfterInputReplacement(")
+    || !source.includes("replacementCheck < 40 && Date.now() < transitionDeadline")
+    || !source.includes("replacementCheck >= 4")
+    || !source.includes('recordN8nLoginTrace(page, "replacement-input-ready-for-retry"')
     || !source.includes('recordN8nLoginTrace(page, "submitted-with-enter"')
     || !source.includes('recordN8nLoginTrace(page, "next-state-visible-before-fill"')
     || !source.includes("absentSelectors = []")
