@@ -1942,6 +1942,11 @@ try {
         years: List[int],
         style_ids: Optional[Dict[str, int]] = None,
     ) -> Tuple[bytes, int]:
+        """生成 Y2Y 公式工作表 XML，并返回辅助指标区域的起始行。
+
+        此处保留原生 OpenXML 写入路径，以同时维持命名范围、数据验证、绘图关系
+        与公式单元格；可见汇总表和图表辅助指标区不能退化为静态值表。
+        """
         monthly_metrics: Dict[Tuple[int, int], Dict[str, float]] = defaultdict(self._empty_metrics)
         yearly_metrics: Dict[int, Dict[str, float]] = defaultdict(self._empty_metrics)
         grand_total = self._empty_metrics()
@@ -1969,6 +1974,7 @@ try {
             {4, 6},
             {3},
         )
+        # A:F 是用户可见的按年、月汇总表，单元格公式继续引用 Result 中的筛选结果。
         sheet_rows = [
             self._row_xml(
                 1,
@@ -2092,6 +2098,8 @@ try {
             ))
 
         visible_table_end_row = row_index - 1
+        # I 列后的辅助区为原生图表和 Factory 下拉筛选提供按月份、年度排列的数据，
+        # 起始行至少为 41，避免与可见表在年份较多时相互覆盖。
         helper_start_row = max(41, row_index + 2)
         helper_end_column = 9 + max(len(years) * 4, 1)
         helper_year_header_row = helper_start_row - 2
@@ -2131,6 +2139,7 @@ try {
                     else None
                 )
                 if year_index == 0:
+                    # 首个年度没有可比较基期，使用 NA() 让图表跳过该点，不能用 0% 伪造同比。
                     quantity_y2y_formula = "NA()"
                     amount_y2y_formula = "NA()"
                 else:
@@ -2154,6 +2163,7 @@ try {
                 ])
             sheet_rows.append(self._row_xml(helper_row, cells))
 
+        # I2 的命名范围下拉框与原生 Factory 筛选器绑定，位置变更会使筛选关系失效。
         data_validations_xml = (
             '<dataValidations count="1"><dataValidation type="list" allowBlank="0" '
             'showErrorMessage="1" sqref="I2"><formula1>Y2YFactoryList</formula1>'

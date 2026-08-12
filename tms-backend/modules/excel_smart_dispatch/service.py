@@ -79,6 +79,11 @@ class ExcelSmartDispatchService:
         uploads: Sequence[DetectionUpload],
         preferred_module_id: str = "",
     ) -> dict[str, Any]:
+        """创建短期检测会话，并为每个候选业务模块生成文件匹配结果。
+
+        原始上传只保存在本次 detection_id 的私有目录中；响应只返回公开元数据，
+        以避免向前端泄露服务器上的临时路径。
+        """
         if not uploads:
             raise ValueError("请至少上传一个 Excel 文件")
         if len(uploads) > self.max_files:
@@ -86,6 +91,8 @@ class ExcelSmartDispatchService:
 
         candidate_rules = self._candidate_rules(preferred_module_id)
 
+        # 先清理过期会话，避免无关历史文件持续占用磁盘；当前 detection_id 尚未创建，
+        # 因此不会被这次清理误删。
         self.cleanup_expired_sessions()
         detection_id = uuid4().hex
         session_dir = self.session_root / detection_id
@@ -109,6 +116,8 @@ class ExcelSmartDispatchService:
                 if total_size > self.max_total_bytes:
                     raise ValueError("上传文件总大小超过 500 MiB 限制")
 
+                # 指纹读取失败不会丢弃同批其他可识别文件，而是将该文件标记为 invalid，
+                # 让前端同时展示可继续处理的文件与需要替换的损坏文件。
                 warnings: list[str] = []
                 fingerprint = None
                 status = "valid"
@@ -172,6 +181,7 @@ class ExcelSmartDispatchService:
                 "selected_module_id": selected_module_id,
             }
         except Exception:
+            # 识别阶段没有可恢复的用户会话；删除整个新建目录，避免半成品 manifest 被复用。
             shutil.rmtree(session_dir, ignore_errors=True)
             raise
 
@@ -183,6 +193,11 @@ class ExcelSmartDispatchService:
         role_assignments: Sequence[dict[str, Any]],
         parameters: dict[str, str],
     ) -> dict[str, Any]:
+        """在单会话锁保护下执行已确认的 Excel 业务处理。
+
+        输入备份和结果归档都是尽力而为：归档异常以 warning 返回，不能阻断已经
+        生成的当前下载结果；失败会保留会话以支持用户修正后重试。
+        """
         session_dir, lock_path = self._acquire_processing_lock(detection_id)
         dispatch_succeeded = False
         try:
@@ -208,6 +223,7 @@ class ExcelSmartDispatchService:
             started_at = perf_counter()
             backup_started_at = perf_counter()
             history_warnings: list[str] = []
+            # 输入备份为历史归档提供原始文件，但备份服务不可用时仍应允许本地业务处理完成。
             if self.input_backup_handler is not None:
                 for role_id, paths in files_by_role.items():
                     for path in paths:
@@ -250,6 +266,8 @@ class ExcelSmartDispatchService:
                 self._replace_output_reference(str(item), output_source, output_filename)
                 for item in adapter_result.get("logs") or []
             ]
+            # 当前输出已复制到下载目录后才尝试异步归档；归档失败只影响历史入口，
+            # 不能撤销本次成功结果或改变 adapter 的业务结论。
             result_spool_started_at = perf_counter()
             archive_job_id: str | None = None
             archive_status = "failed"
@@ -299,6 +317,7 @@ class ExcelSmartDispatchService:
                 },
             }
         finally:
+            # 成功会消费整个会话；任何验证或业务失败则保留文件供用户重试，仅释放处理锁。
             if dispatch_succeeded:
                 shutil.rmtree(session_dir, ignore_errors=True)
             else:

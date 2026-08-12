@@ -2825,6 +2825,11 @@ class JesscaModule:
         rows: List[TcComparisonRow],
         summary_rows: Optional[List[TcSummaryComparisonRow]] = None,
     ) -> Dict[str, int]:
+        """按 TC INV 发票分组写入明细、汇总和身份诊断矩阵。
+
+        每个组以一个主汇总行配对明细行，未配对的汇总或明细仍需单独展示，
+        防止缺失 counterpart 时被错误地隐藏为“已核对”。
+        """
         summary_rows = summary_rows or []
         thin_border = create_thin_border()
         max_matrix_column = 13
@@ -2849,6 +2854,7 @@ class JesscaModule:
         summary_issue_count = sum(1 for row in summary_rows if row.status != STATUS_MATCHED)
 
         current_row = 3
+        # 分组是结果表的结构边界：标题、身份诊断、配对矩阵和组间分隔都以同一 Invoice 为单位。
         matrix_groups = self._build_tc_matrix_groups(rows, summary_rows)
         if not matrix_groups:
             self._write_simple_tc_display_row(
@@ -2885,6 +2891,7 @@ class JesscaModule:
                 )
                 current_row += 1
 
+            # 第一条汇总与每个明细行同行展示；没有明细时，汇总也必须独立输出异常信息。
             primary_summary = group_summaries[0] if group_summaries else None
             if group_rows:
                 for detail_row in group_rows:
@@ -2909,6 +2916,7 @@ class JesscaModule:
                         matched_fill,
                     )
 
+            # 同一发票的额外汇总行没有可安全复用的明细配对，单独追加以保留全部差异。
             for extra_summary in group_summaries[1:]:
                 current_row = self._write_tc_combined_matrix(
                     ws,

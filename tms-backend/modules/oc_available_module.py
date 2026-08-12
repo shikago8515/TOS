@@ -133,12 +133,19 @@ def calculate_oc_matrix(
     sort_by: str = "factory_code",
     sort_order: str = "asc",
 ) -> dict[str, Any]:
+    """按工厂、月份和 Pack 计算 OC 可用量及其汇总视图。
+
+    Style 归属、页面可见性与数量汇总使用不同的数据集合：前者必须保持
+    Working Number 的全局归属稳定，后两者才应用用户选择的筛选条件。
+    """
     selected_factories = {code.strip().upper() for code in factory_codes if code.strip()}
     selected_seasons = {season.strip().upper() for season in seasons if season.strip()}
     requested_packs = {pack.strip().upper() for pack in packs if pack.strip()}
     selected_months = {month.strip() for month in months if month.strip()}
     year_prefix = f"{year:04d}-"
 
+    # 归属集合用于把 Release Order 的 Working Number 映射到唯一工厂和 Pack，
+    # 因此不能受页面上的工厂、季节、Pack 或月份筛选影响。
     attribution_styles: list[dict[str, Any]] = []
     visible_styles: list[dict[str, Any]] = []
     filtered_styles: list[dict[str, Any]] = []
@@ -222,6 +229,8 @@ def calculate_oc_matrix(
                 "examples": examples[:5],
             }
         )
+    # 只有唯一归属的 Working Number 才能计入已有订单；多归属或无归属时宁可
+    # 产出 warning，也不能把订单猜测性地分配到某个工厂或 Pack。
     ambiguous_working_numbers: set[str] = set()
     unmatched_working_numbers: set[str] = set()
     existing_by_key: dict[tuple[str, str, str], Decimal] = defaultdict(Decimal)
@@ -276,6 +285,7 @@ def calculate_oc_matrix(
         factory_names[factory_code] = str(capacity.get("factory_name", factory_names.get(factory_code, "")))
         capacity_by_key[(factory_code, month)] = _decimal(capacity["capacity_value"])
 
+    # 手工状态是业务人员对自动完成判断的明确修正，必须优先于计算结果。
     override_by_key = {
         (
             str(item["factory_code"]).upper(),
@@ -299,6 +309,7 @@ def calculate_oc_matrix(
             forecast = forecast_by_key.get((factory_code, month, pack_key), ZERO)
             existing = existing_by_key.get((factory_code, month, pack_key), ZERO)
             override_status = override_by_key.get((factory_code, month, pack_key))
+            # Y 表示该 Pack 无需再计划；手工覆盖为 Y 时同样应将计划量归零。
             default_status = "Y" if existing >= forecast and forecast > ZERO else "N"
             status = override_status or default_status
             planned = ZERO if status == "Y" else max(forecast - existing, ZERO)
@@ -313,6 +324,7 @@ def calculate_oc_matrix(
             }
 
         capacity = capacity_by_key.get((factory_code, month))
+        # 未维护产能代表可用量未知，而非零产能；用 None 保留该不确定性给前端和导出。
         available = None if capacity is None else capacity - existing_total - planned_total
         if capacity is None:
             warnings.append(
@@ -349,6 +361,8 @@ def calculate_oc_matrix(
     if sort_order not in {"asc", "desc"}:
         raise ValueError(f"不支持的排序方向：{sort_order}")
 
+    # 先给出稳定默认顺序，再在目标字段排序后将缺失值始终置末，避免未知产能
+    # 随 sort_order 在列表首尾跳动。
     details.sort(key=lambda row: (str(row["factory_code"]).casefold(), str(row["month"])))
     detail_sort_key = detail_sort_key_functions[sort_by]
     sortable_rows = [row for row in details if detail_sort_key(row) is not None]

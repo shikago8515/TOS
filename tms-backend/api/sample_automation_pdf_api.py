@@ -109,6 +109,8 @@ async def confirm_pdf_summary(
     except SampleAutomationPdfError as exc:
         raise _pdf_http_error(exc) from exc
 
+    # 前端只可确认可编辑字段，行顺序和来源身份必须由本次上传的 PDF 重新计算，
+    # 以避免陈旧页面或篡改后的 rows_json 指向另一份源文件。
     source_rows = source_summary["rows"]
     source_shape_changed = len(rows) != len(source_rows) or any(
         row.get("rowId") != source_row.get("rowId")
@@ -120,6 +122,7 @@ async def confirm_pdf_summary(
             status_code=400,
             detail="确认结果的行数、顺序或源 PDF 标识已变化，请重新识别。",
         )
+    # 将服务端解析的来源坐标回填到确认结果，后续归档与断点续跑均以这些坐标追溯 PDF。
     for row, source_row in zip(rows, source_rows):
         row["sourceId"] = source_row["sourceId"]
         row["sourceFile"] = source_row["sourceFile"]
@@ -149,6 +152,8 @@ async def confirm_pdf_summary(
     bucket = get_minio_bucket(BUCKET_KEY)
     object_prefix = f"{OBJECT_ROOT}/{now_beijing.strftime('%Y-%m-%d')}/{batch_id}"
 
+    # 先固化不可变的 PDF 输入与其哈希，再建立可执行批次，确保任何 checkpoint 都能
+    # 回溯到同一组确认来源，而不是依赖用户本地尚未保存的上传文件。
     stored_pdf_sources: list[dict[str, Any]] = []
     stored_run_files: list[dict[str, Any]] = []
     for index, upload in enumerate(uploads, start=1):
@@ -198,6 +203,7 @@ async def confirm_pdf_summary(
         "downloadPath": f"/api/automation/dispatch-automation/pdf-summary/batches/{batch_id}/source/download",
     }
 
+    # checkpoint 同时保存业务键和 PDF 定位信息，恢复时可按设备分批执行且能定位原始页行。
     checkpoint_items = [
         {
             "workbookRow": index + 1,

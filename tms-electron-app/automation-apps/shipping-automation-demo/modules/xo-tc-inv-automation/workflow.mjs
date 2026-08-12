@@ -960,6 +960,9 @@ async function processTcInvInvoiceWorkItem(options) {
     workerIndex: workerIndex + 1,
   }, page);
 
+  // 单票状态机分为三条互斥路径：已在 Preview 的恢复路径、空金额票的仅日期路径，
+  // 以及填写日期和 Build 费用的常规路径。所有路径最终都需要进入 Preview/Validate，
+  // 而 catch 会保留已完成阶段和产物，供队列重试与人工排查使用。
   try {
     await show(`工作位 ${workerIndex + 1} 正在打开 Invoice ${invoiceNumber}`, {
       phase: "open-invoices",
