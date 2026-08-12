@@ -1,5 +1,6 @@
 const assert = require('assert')
 const crypto = require('crypto')
+const { EventEmitter } = require('events')
 const fs = require('fs')
 const http = require('http')
 const { execFileSync, spawn } = require('child_process')
@@ -1425,6 +1426,36 @@ test('automation launcher test cleanup waits for spawned processes to exit befor
   }
 })
 
+test('automation launcher test cleanup waits for child close after exit', async () => {
+  const child = new EventEmitter()
+  child.exitCode = null
+  child.signalCode = null
+  child.killed = false
+  child.kill = () => {
+    child.killed = true
+    queueMicrotask(() => child.emit('exit', 0, 'SIGTERM'))
+    return true
+  }
+  const processMap = new Map([
+    ['demo-app', { child }],
+  ])
+
+  let settled = false
+  const cleanupPromise = stopTestAutomationProcesses(processMap).then(() => {
+    settled = true
+  })
+
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(settled, false)
+
+  child.exitCode = 0
+  child.signalCode = 'SIGTERM'
+  child.emit('close', 0, 'SIGTERM')
+  await cleanupPromise
+
+  assert.equal(processMap.size, 0)
+})
+
 function getFreePort() {
   return new Promise((resolve, reject) => {
     const server = net.createServer()
@@ -1479,7 +1510,7 @@ function stopTrackedProcessForTest(tracked, timeoutMs = 5000) {
       if (forceTimer) {
         clearTimeout(forceTimer)
       }
-      child.off('exit', finish)
+      child.off('close', finish)
       child.off('error', finish)
       closeTrackedLogForTest(tracked)
       resolve()
@@ -1496,7 +1527,7 @@ function stopTrackedProcessForTest(tracked, timeoutMs = 5000) {
       forceTimer = setTimeout(finish, 1000)
     }, timeoutMs)
 
-    child.once('exit', finish)
+    child.once('close', finish)
     child.once('error', finish)
 
     if (!child.killed) {
