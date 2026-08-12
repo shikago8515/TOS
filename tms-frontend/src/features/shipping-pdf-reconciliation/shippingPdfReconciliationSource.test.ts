@@ -27,6 +27,10 @@ describe('shipping PDF reconciliation page integration', () => {
       "const hasFinalResultWorkbook = additionalFiles.some((file) => file.fileRole === 'result_excel')",
     )
     expect(source).toContain("!hasFinalResultWorkbook || file.fileRole !== 'result_excel'")
+    expect(source).toContain('mergeAutomationRunFileContents(')
+    expect(source).toContain('requireAll: true')
+    expect(source).toContain('expectedPdfCount: declaredPdfCount || previewArtifacts.length')
+    expect(source).toContain('cachedExecutorFiles.push(...reconciliation.archiveFiles)')
     expect(executorResponseIndex).toBeGreaterThan(0)
     expect(reconciliationIndex).toBeGreaterThan(executorResponseIndex)
   })

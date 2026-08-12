@@ -13,6 +13,7 @@ from typing import Iterable, Sequence
 
 import openpyxl
 import pdfplumber
+from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.utils.datetime import from_excel
@@ -351,7 +352,7 @@ class ShippingPdfReconciliationModule:
             duplicate_issue = (
                 f"同一个 Invoice Number 匹配到 {len(candidates)} 份 PDF："
                 + "、".join(item.file_name for item in candidates)
-                if len(candidates) > 1
+                if len({_pdf_business_signature(item) for item in candidates}) > 1
                 else ""
             )
             rows.append(self._matched_row(batch, record, duplicate_issue))
@@ -547,6 +548,11 @@ class ShippingPdfReconciliationModule:
                     _check_mark(row.date_matches),
                     _check_mark(row.overall_passed),
                 ])
+                if row.errors and not row.overall_passed:
+                    result_sheet.cell(row=result_sheet.max_row, column=6).comment = Comment(
+                        "\n".join(row.errors),
+                        "TOS",
+                    )
             self._style_result_sheet(result_sheet, len(rows))
             workbook.save(output_path)
         finally:
@@ -608,6 +614,18 @@ def parse_shipping_pdf_text(text: str, *, file_name: str = "") -> PdfInvoiceReco
         shipment_number=shipment_number or "-",
         ex_factory_date=ex_factory_date,
         issues=tuple(issues),
+    )
+
+
+def _pdf_business_signature(record: PdfInvoiceRecord) -> tuple[object, ...]:
+    """Treat byte-different downloads with identical reconciliation values as one PDF."""
+    return (
+        record.normalized_invoice_number,
+        record.total_quantity,
+        record.total_cartons,
+        record.shipment_number,
+        record.ex_factory_date,
+        record.issues,
     )
 
 

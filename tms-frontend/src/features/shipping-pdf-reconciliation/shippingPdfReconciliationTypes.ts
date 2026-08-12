@@ -56,6 +56,7 @@ export interface ShippingPdfReconciliationOutcome extends ShippingPdfReconciliat
 export interface ShippingPdfReconciliationRequest {
   excelFile: File
   pdfFiles: File[]
+  expectedPdfCount?: number
   sourceModuleId: ShippingPdfReconciliationSourceModuleId
   triggerMode: ShippingPdfReconciliationTriggerMode
   sourceBatchId?: string
@@ -67,6 +68,7 @@ export interface ShippingPdfReconciliationRequest {
 export interface AutomaticShippingPdfReconciliationInput {
   excelFile: File
   pdfFiles: File[]
+  expectedPdfCount?: number
   sourceBatchId?: string
   sourceAttemptId?: string
   backendBaseUrl?: string
