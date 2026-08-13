@@ -15,6 +15,7 @@ import ExcelTemplateMapperTestPage from '../pages/excel-template-mapper-test/Exc
 import HomePage from '../pages/home/HomePage.vue'
 import IplexDualTableComparePage from '../pages/iplex-dual-table-compare/IplexDualTableComparePage.vue'
 import InfornexusAutoAddPage from '../pages/infornexus-auto-add/InfornexusAutoAddPage.vue'
+import JesscaAgentPage from '../pages/jessca-agent/JesscaAgentPage.vue'
 import JesscaPackingGoodsDescriptionCheckPage from '../pages/jessca-packing-goods-description-check/JesscaPackingGoodsDescriptionCheckPage.vue'
 import JasonPdfReorderPage from '../pages/jason-pdf-reorder/JasonPdfReorderPage.vue'
 import JasonResultSetExcelPage from '../pages/jason-result-set-excel/JasonResultSetExcelPage.vue'
@@ -85,6 +86,7 @@ const routeComponents: Partial<Record<string, Component>> = {
   'database-all-styles': bindRouteComponentName('database-all-styles', DatabaseAllStylesPage),
   'database-factory-oc': bindRouteComponentName('database-factory-oc', DatabaseFactoryOcPage),
   jessca: bindRouteComponentName('jessca', JesscaPage),
+  'jessca-agent': bindRouteComponentName('jessca-agent', JesscaAgentPage),
   'jessca-tc-inv-template': bindRouteComponentName(
     'jessca-tc-inv-template',
     JesscaTcInvTemplatePage,

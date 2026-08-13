@@ -9,6 +9,7 @@ import DraftPackingComparePage from '../pages/draft-packing-compare/DraftPacking
 import ExcelTemplateMapperTestPage from '../pages/excel-template-mapper-test/ExcelTemplateMapperTestPage.vue'
 import IplexDualTableComparePage from '../pages/iplex-dual-table-compare/IplexDualTableComparePage.vue'
 import InfornexusAutoAddPage from '../pages/infornexus-auto-add/InfornexusAutoAddPage.vue'
+import JesscaAgentPage from '../pages/jessca-agent/JesscaAgentPage.vue'
 import JesscaPackingGoodsDescriptionCheckPage from '../pages/jessca-packing-goods-description-check/JesscaPackingGoodsDescriptionCheckPage.vue'
 import JesscaTcInvTemplatePage from '../pages/jessca-tc-inv-template/JesscaTcInvTemplatePage.vue'
 import JasonPdfReorderPage from '../pages/jason-pdf-reorder/JasonPdfReorderPage.vue'
@@ -58,6 +59,15 @@ beforeAll(() => {
 })
 
 describe('router', () => {
+  it('routes the Jessca Agent proof of concept to its real page component', async () => {
+    const { router } = await import('./router')
+    const route = router.getRoutes().find((entry) => entry.path === '/jessca/agent')
+
+    expect(route?.name).toBe('jessca-agent')
+    expect(route?.components?.default).toBe(JesscaAgentPage)
+    expect(route?.components?.default).not.toBe(RoutePlaceholder)
+  })
+
   it.each([
     ['/database/factories', 'database-factories', DatabaseFactoriesPage],
     ['/database/all-styles', 'database-all-styles', DatabaseAllStylesPage],

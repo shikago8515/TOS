@@ -11,6 +11,16 @@ import {
 } from './moduleCatalog'
 
 describe('moduleCatalog', () => {
+  it('exposes the Jessca Agent proof of concept as a local validation module', () => {
+    expect(getModuleById('jessca-agent')).toMatchObject({
+      path: '/jessca/agent',
+      routeName: 'jessca-agent',
+      group: 'jessica',
+      category: 'reconciliation',
+      stage: 'validation',
+    })
+  })
+
   it('places OC master data under Database and calculation under Sophia', () => {
     const databaseGroup = tosNavGroups.find((entry) => entry.id === 'database')
     const databaseModules = getModulesByGroup('database')
