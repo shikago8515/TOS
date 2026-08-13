@@ -9,6 +9,8 @@ from .ollama_gateway import (
     OllamaGateway,
     ToolCall,
 )
+from .planner import JesscaAgentPlanner, PlanValidationError, PlanningResult
+from .schemas import AgentPlan, InputInspection, InspectedFile, StoredInput
 
 __all__ = [
     "AgentConfigurationError",
@@ -20,5 +22,12 @@ __all__ = [
     "ModelUnavailableError",
     "OllamaGateway",
     "ToolCall",
+    "AgentPlan",
+    "InputInspection",
+    "InspectedFile",
+    "JesscaAgentPlanner",
+    "PlanValidationError",
+    "PlanningResult",
+    "StoredInput",
     "load_jessca_agent_config",
 ]
