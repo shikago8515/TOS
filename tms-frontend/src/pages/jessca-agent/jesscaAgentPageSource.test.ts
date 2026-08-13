@@ -50,6 +50,8 @@ describe('JesscaAgentPage source', () => {
     expect(source).toContain('requestCoordinator.isCurrent(ticket)')
     expect(source).toContain('requestCoordinator.dispose()')
     expect(source).toContain('pageDisposed = true')
+    expect(source).toContain('requestCoordinator.invalidate()')
+    expect(source).toContain('savePersistedRunId(window.localStorage, null)')
     expect(source).toContain("'agent-upload--busy': busy")
     expect(source).toContain('最多20个')
   })

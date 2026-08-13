@@ -65,18 +65,24 @@ describe('JesscaAgent page controller', () => {
     expect(coordinator.beginPolling(run.runId)).toBeNull()
   })
 
-  it('uses persisted public input names for restored confirmation and fresh File names during the same visit', () => {
-    expect(buildJesscaAgentConfirmationFileNames(run, {
-      invoices: [],
-      referenceFiles: [],
-      tcInvoiceFiles: [],
-    })).toEqual(['invoice-a.xlsx', 'reference.xlsx', 'tc-invoice.pdf'])
+  it('keeps a restored Run confirmation list identical to its public inputs', () => {
+    expect(buildJesscaAgentConfirmationFileNames(run)).toEqual([
+      'invoice-a.xlsx',
+      'reference.xlsx',
+      'tc-invoice.pdf',
+    ])
+  })
 
-    expect(buildJesscaAgentConfirmationFileNames(run, {
-      invoices: [new File(['a'], 'new-invoice.xlsx')],
-      referenceFiles: [new File(['b'], 'new-reference.xlsx')],
-      tcInvoiceFiles: [new File(['c'], 'new-tc.pdf')],
-    })).toEqual(['new-invoice.xlsx', 'new-reference.xlsx', 'new-tc.pdf'])
+  it('invalidates a delayed recovery ticket when either a goal or file change starts a new input set', () => {
+    const coordinator = new JesscaAgentRequestCoordinator()
+    const delayedRecovery = coordinator.begin(run.runId)
+
+    coordinator.invalidate()
+    expect(coordinator.isCurrent(delayedRecovery)).toBe(false)
+
+    const delayedRecoveryAfterGoalChange = coordinator.begin(run.runId)
+    coordinator.invalidate()
+    expect(coordinator.isCurrent(delayedRecoveryAfterGoalChange)).toBe(false)
   })
 
   it('caps invoice and TC INV selections at twenty files before an API request is possible', () => {

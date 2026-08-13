@@ -166,11 +166,7 @@ const run = computed(() => pageState.value.run)
 const busy = computed(() => creating.value || planning.value || confirming.value || cancelling.value)
 const fileGroups = computed(() => buildExcelFileGroups(uploadFields.value))
 const selectedFileNames = computed(() => run.value
-  ? buildJesscaAgentConfirmationFileNames(run.value, {
-    invoices: invoiceFiles.value,
-    referenceFiles: referenceFiles.value,
-    tcInvoiceFiles: tcInvoiceFiles.value,
-  })
+  ? buildJesscaAgentConfirmationFileNames(run.value)
   : [])
 const canCreateRun = computed(() => Boolean(goal.value.trim()) && invoiceFiles.value.length > 0 && referenceFiles.value.length === 1)
 const canPlanExistingRun = computed(() => canGeneratePlan(pageState.value))
@@ -274,10 +270,12 @@ function updateUploadFiles(fieldId: string, files: File[]): void {
 }
 
 function clearPlanForInputChange(): void {
-  if (busy.value || !run.value) return
+  if (busy.value) return
   requestCoordinator.invalidate()
-  pageState.value = createInitialJesscaAgentPageState()
   savePersistedRunId(window.localStorage, null)
+  if (run.value) {
+    pageState.value = createInitialJesscaAgentPageState()
+  }
 }
 
 async function loadHealth(): Promise<void> {

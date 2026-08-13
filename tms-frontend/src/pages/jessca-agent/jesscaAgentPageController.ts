@@ -1,11 +1,5 @@
 import type { AgentInputRole, JesscaAgentRun } from './jesscaAgentApi'
 
-export interface JesscaAgentFreshFiles {
-  invoices: readonly File[]
-  referenceFiles: readonly File[]
-  tcInvoiceFiles: readonly File[]
-}
-
 export interface JesscaAgentRequestTicket {
   epoch: number
   runId: string
@@ -58,16 +52,7 @@ export class JesscaAgentRequestCoordinator {
 
 export function buildJesscaAgentConfirmationFileNames(
   run: JesscaAgentRun,
-  freshFiles: JesscaAgentFreshFiles,
 ): string[] {
-  const freshNames = [
-    ...freshFiles.invoices,
-    ...freshFiles.referenceFiles,
-    ...freshFiles.tcInvoiceFiles,
-  ].map((file) => file.name)
-
-  if (freshNames.length > 0) return freshNames
-
   const orderedRoles: readonly AgentInputRole[] = ['invoice', 'reference', 'tc_invoice']
   return orderedRoles.flatMap((role) => run.inputs
     .filter((input) => input.role === role)
