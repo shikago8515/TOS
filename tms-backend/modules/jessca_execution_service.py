@@ -16,7 +16,16 @@ from utils.file_utils import (
 MODULE_ID = "jessca"
 PROCESSING_ERROR_MESSAGE = "处理失败，请查看诊断日志或稍后重试"
 ALLOWED_OUTPUT_EXTENSIONS = {".xlsx", ".xlsm"}
-ABSOLUTE_PATH_PATTERN = re.compile(r"(?:[A-Za-z]:[\\/]|/)(?:[^\\/\s:]+[\\/])*[^\\/\s:]+")
+PATH_FILE_SUFFIX_PATTERN = r"\.(?:xlsx|xlsm|xls|pdf)"
+QUOTED_ABSOLUTE_PATH_PATTERNS = (
+    re.compile(rf'(["\'])(?:[A-Za-z]:[\\/]|\\\\)[^"\'\r\n]+{PATH_FILE_SUFFIX_PATTERN}\1'),
+    re.compile(rf'(["\'])/[^"\'\r\n]+{PATH_FILE_SUFFIX_PATTERN}\1'),
+)
+UNQUOTED_ABSOLUTE_PATH_PATTERNS = (
+    re.compile(rf"[A-Za-z]:[\\/](?:[^\\/\r\n,;，。:：]+[\\/])*[^\\/\r\n,;，。:：]+{PATH_FILE_SUFFIX_PATTERN}"),
+    re.compile(rf"\\\\(?:[^\\/\r\n,;，。:：]+\\)*[^\\/\r\n,;，。:：]+{PATH_FILE_SUFFIX_PATTERN}"),
+    re.compile(rf"/(?:[^/\r\n,;，。:：]+/)*[^/\r\n,;，。:：]+{PATH_FILE_SUFFIX_PATTERN}"),
+)
 
 
 @dataclass(frozen=True)
@@ -184,7 +193,7 @@ class JesscaExecutionService:
                 input_path,
                 Path(input_path).name,
             )
-        return ABSOLUTE_PATH_PATTERN.sub("<文件路径>", sanitized)
+        return _sanitize_remaining_absolute_paths(sanitized)
 
     def _sanitize_success_logs(
         self,
@@ -209,3 +218,13 @@ class JesscaExecutionService:
                 )
             )
         return sanitized_logs
+
+
+def _sanitize_remaining_absolute_paths(text: str) -> str:
+    """替换未知绝对文件路径，保留周边业务文案而不使用贪婪匹配。"""
+    sanitized = text
+    for pattern in QUOTED_ABSOLUTE_PATH_PATTERNS:
+        sanitized = pattern.sub("<文件路径>", sanitized)
+    for pattern in UNQUOTED_ABSOLUTE_PATH_PATTERNS:
+        sanitized = pattern.sub("<文件路径>", sanitized)
+    return sanitized

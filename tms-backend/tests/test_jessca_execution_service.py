@@ -254,14 +254,46 @@ class JesscaExecutionServiceTests(unittest.TestCase):
         self.assertTrue(result.success)
         self.assertEqual(result.response_payload["logs"], ["已完成 2 个文件", "已读取 <文件路径>"])
 
+    def test_execute_sanitizes_remaining_absolute_paths_without_losing_business_text(self) -> None:
+        self.fake_module.result_override = {
+            "success": True,
+            "message": '核对完成，详见 D:\\internal docs\\secret.xlsx，状态正常',
+            "logs": [
+                '已读取 "D:\\internal docs\\quoted secret.xlsx"，继续核对',
+                r"已读取 \\server\share\secret folder\secret.xlsx，继续核对",
+                "已读取 /internal docs/secret folder/secret.xlsx，继续核对",
+            ],
+            "invoice_count": 2,
+            "total_items": 3,
+            "matches": {},
+            "output_path": str(self.generated_output),
+        }
+
+        result = self.service.execute(self.request)
+
+        public_text = "\n".join([result.response_payload["message"], *result.response_payload["logs"]])
+        for secret_fragment in ("internal docs", "secret.xlsx", "quoted secret", "server", "share", "/internal docs"):
+            self.assertNotIn(secret_fragment, public_text)
+        self.assertIn("核对完成", result.response_payload["message"])
+        self.assertIn("状态正常", result.response_payload["message"])
+        self.assertEqual(
+            result.response_payload["logs"],
+            ["已读取 <文件路径>，继续核对"] * 3,
+        )
+
     def test_execute_rejects_copy_result_outside_request_output_directory(self) -> None:
-        external_output = self.root / "external" / "jessca-result.xlsx"
-        external_output.parent.mkdir()
-        external_output.write_bytes(b"synthetic workbook")
+        copy_calls: list[tuple[str, str]] = []
+
+        def copy_outside_upload_dir(source_path: str, target_dir: str) -> str:
+            copy_calls.append((source_path, target_dir))
+            escaped_path = self.root / "escaped.xlsx"
+            escaped_path.write_bytes(b"synthetic workbook")
+            return "..\\escaped.xlsx"
+
         unsafe_service = JesscaExecutionService(
             module=self.fake_module,
             upload_dir=str(self.upload_dir),
-            copy_output=lambda _source, _target: "..\\escaped.xlsx",
+            copy_output=copy_outside_upload_dir,
             archive_output_history=self._archive_output_history,
         )
         self.fake_module.result_override = {
@@ -271,11 +303,12 @@ class JesscaExecutionServiceTests(unittest.TestCase):
             "invoice_count": 2,
             "total_items": 3,
             "matches": {},
-            "output_path": str(external_output),
+            "output_path": str(self.generated_output),
         }
 
         result = unsafe_service.execute(self.request)
 
+        self.assertEqual(copy_calls, [(str(self.generated_output.resolve()), str(self.upload_dir.resolve()))])
         self.assertFalse(result.success)
         self.assertEqual(result.response_payload["message"], "处理失败，请查看诊断日志或稍后重试")
         self.assertEqual(self.archive_call_count, 0)
