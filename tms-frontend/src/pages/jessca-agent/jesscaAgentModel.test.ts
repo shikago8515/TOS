@@ -3,13 +3,13 @@ import { describe, expect, it } from 'vitest'
 import type { JesscaAgentPlanResponse, JesscaAgentRun } from './jesscaAgentApi'
 import {
   applyJesscaAgentPlan,
+  applyJesscaAgentRun,
   beginJesscaAgentConfirmation,
   buildAgentStatusMessage,
   canCancelRun,
   canConfirmRun,
   canGeneratePlan,
   createInitialJesscaAgentPageState,
-  createJesscaAgentConfirmableRun,
   isTerminalAgentRunStatus,
   loadPersistedRunId,
   normalizeJesscaAgentError,
@@ -41,14 +41,29 @@ const awaitingRun: JesscaAgentRun = {
   updatedAt: '2026-08-13T00:00:00Z',
 }
 
-describe('jesscaAgentModel', () => {
-  it('enables confirmation only for the in-memory token matching the current plan version', () => {
-    const confirmableRun = createJesscaAgentConfirmableRun(awaitingRun, 'one-time-token', 2)
+function createConfirmableState() {
+  return applyJesscaAgentPlan(createInitialJesscaAgentPageState(), {
+    run: awaitingRun,
+    planVersion: awaitingRun.planVersion,
+    confirmationToken: 'one-time-token',
+  })
+}
 
-    expect(canConfirmRun(confirmableRun)).toBe(true)
-    expect(canConfirmRun({ ...confirmableRun, confirmationToken: '' })).toBe(false)
-    expect(canConfirmRun({ ...confirmableRun, planVersion: 0 })).toBe(false)
-    expect(canConfirmRun(createJesscaAgentConfirmableRun(awaitingRun, 'one-time-token', 1))).toBe(false)
+describe('jesscaAgentModel', () => {
+  it('enables confirmation only for a sidecar credential matching the current plan version', () => {
+    const state = createConfirmableState()
+
+    expect(canConfirmRun(state)).toBe(true)
+    expect(canConfirmRun({ ...state })).toBe(false)
+    expect(canConfirmRun(applyJesscaAgentPlan(createInitialJesscaAgentPageState(), {
+      run: awaitingRun,
+      planVersion: 2,
+    }))).toBe(false)
+    expect(canConfirmRun(applyJesscaAgentPlan(createInitialJesscaAgentPageState(), {
+      run: awaitingRun,
+      planVersion: 1,
+      confirmationToken: 'one-time-token',
+    }))).toBe(false)
   })
 
   it('does not allow duplicate planning or cancellation after execution begins', () => {
@@ -64,73 +79,97 @@ describe('jesscaAgentModel', () => {
     expect(canCancelRun({ ...awaitingRun, status: 'running' })).toBe(false)
   })
 
-  it('clears stale confirmation state when a new plan version is received', () => {
+  it('keeps credentials private when a new matching plan replaces an old plan', () => {
     const response: JesscaAgentPlanResponse = {
       run: { ...awaitingRun, planVersion: 3 },
       planVersion: 3,
       confirmationToken: 'new-token',
     }
+    const state = applyJesscaAgentPlan(createConfirmableState(), response)
 
-    const state = applyJesscaAgentPlan({
-      ...createInitialJesscaAgentPageState(),
-      run: awaitingRun,
-      confirmationToken: 'old-token',
-      confirmationPlanVersion: 2,
-    }, response)
-
-    expect(state.confirmationToken).toBe('new-token')
-    expect(state.confirmationPlanVersion).toBe(3)
-    expect(canConfirmRun(createJesscaAgentConfirmableRun(
-      state.run as JesscaAgentRun,
-      state.confirmationToken,
-      state.confirmationPlanVersion,
-    ))).toBe(true)
+    expect(canConfirmRun(state)).toBe(true)
+    expect(Object.keys(state)).not.toContain('confirmationToken')
+    expect(Object.keys(state)).not.toContain('confirmationPlanVersion')
+    expect(JSON.stringify(state)).not.toContain('new-token')
+    expect(JSON.stringify({ ...state })).not.toContain('new-token')
   })
 
-  it('consumes the in-memory token before confirmation so a repeated submission is blocked', () => {
-    const state = beginJesscaAgentConfirmation({
-      ...createInitialJesscaAgentPageState(),
-      status: awaitingRun.status,
-      run: awaitingRun,
-      confirmationToken: 'one-time-token',
-      confirmationPlanVersion: awaitingRun.planVersion,
-    })
+  it('consumes the sidecar token before confirmation so a repeated submission is blocked', () => {
+    const preparedState = createConfirmableState()
+    const attempt = beginJesscaAgentConfirmation(preparedState)
 
-    expect(state.isSubmitting).toBe(true)
-    expect(state.confirmationToken).toBe('')
-    expect(canConfirmRun(createJesscaAgentConfirmableRun(
-      state.run as JesscaAgentRun,
-      state.confirmationToken,
-      state.confirmationPlanVersion,
-    ))).toBe(false)
+    expect(attempt?.credential.confirmationToken).toBe('one-time-token')
+    expect(attempt?.state.isSubmitting).toBe(true)
+    expect(canConfirmRun(preparedState)).toBe(false)
+    expect(canConfirmRun(attempt?.state ?? createInitialJesscaAgentPageState())).toBe(false)
   })
 
-  it('reports blocked and restored confirmation states without restoring a token', () => {
-    const blockedRun = {
+  it('reports blocked, confirmable, and restored confirmation states correctly', () => {
+    const blockedRun: JesscaAgentRun = {
       ...awaitingRun,
-      status: 'blocked' as const,
+      status: 'blocked',
       plan: {
-        action: 'jessca_invoice_check' as const,
-        status: 'blocked' as const,
-        requiredInputs: ['invoice' as const, 'reference' as const],
-        missingInputs: ['reference' as const],
+        action: 'jessca_invoice_check',
+        status: 'blocked',
+        requiredInputs: ['invoice', 'reference'],
+        missingInputs: ['reference'],
         summary: '缺少参考表',
         warnings: [],
       },
     }
+    const restoredState = applyJesscaAgentRun(createInitialJesscaAgentPageState(), awaitingRun)
 
     expect(buildAgentStatusMessage(blockedRun)).toContain('参考表')
-    expect(buildAgentStatusMessage(awaitingRun)).toContain('重新生成计划')
+    expect(buildAgentStatusMessage(createConfirmableState())).toContain('可以确认')
+    expect(buildAgentStatusMessage(restoredState)).toContain('重新生成计划')
   })
 
-  it('stops polling at every terminal status and normalizes unexpected errors', () => {
+  it('does not retain credentials for blocked plans, plans without tokens, or plan-version mismatches', () => {
+    const blockedRun: JesscaAgentRun = { ...awaitingRun, status: 'blocked' }
+    expect(canConfirmRun(applyJesscaAgentPlan(createInitialJesscaAgentPageState(), {
+      run: blockedRun,
+      planVersion: 2,
+      confirmationToken: 'one-time-token',
+    }))).toBe(false)
+    expect(canConfirmRun(applyJesscaAgentPlan(createInitialJesscaAgentPageState(), {
+      run: awaitingRun,
+      planVersion: 2,
+    }))).toBe(false)
+    expect(canConfirmRun(applyJesscaAgentPlan(createInitialJesscaAgentPageState(), {
+      run: awaitingRun,
+      planVersion: 1,
+      confirmationToken: 'one-time-token',
+    }))).toBe(false)
+  })
+
+  it('stops polling at every terminal status and clears credentials for terminal or incompatible states', () => {
     expect(shouldPollJesscaAgentRun({ ...awaitingRun, status: 'planning' })).toBe(true)
     expect(shouldPollJesscaAgentRun(awaitingRun)).toBe(false)
-    expect(isTerminalAgentRunStatus('succeeded')).toBe(true)
-    expect(isTerminalAgentRunStatus('failed')).toBe(true)
-    expect(isTerminalAgentRunStatus('cancelled')).toBe(true)
-    expect(normalizeJesscaAgentError(new Error(' request failed '))).toBe('request failed')
-    expect(normalizeJesscaAgentError(null)).toBe('Jessca Agent 请求失败，请稍后重试。')
+    for (const status of ['succeeded', 'failed', 'cancelled'] as const) {
+      expect(isTerminalAgentRunStatus(status)).toBe(true)
+      expect(canConfirmRun(applyJesscaAgentRun(createConfirmableState(), {
+        ...awaitingRun,
+        status,
+      }))).toBe(false)
+    }
+    expect(canConfirmRun(applyJesscaAgentRun(createConfirmableState(), {
+      ...awaitingRun,
+      status: 'blocked',
+    }))).toBe(false)
+  })
+
+  it('normalizes only controlled public errors without leaking arbitrary error messages', () => {
+    for (const message of [
+      'D:\\private\\token.txt',
+      '<html>gateway token=secret</html>',
+      'Bearer secret-token',
+    ]) {
+      expect(normalizeJesscaAgentError(new Error(message))).toBe('请求失败，请稍后重试。')
+    }
+    expect(normalizeJesscaAgentError({ detail: '运行状态或确认信息已过期。' })).toBe(
+      '运行状态或确认信息已过期。',
+    )
+    expect(normalizeJesscaAgentError(null)).toBe('请求失败，请稍后重试。')
   })
 
   it('persists only a valid run id through injected storage', () => {
