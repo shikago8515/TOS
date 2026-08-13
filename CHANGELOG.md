@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.141](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.140...v1.0.0-beta.3.141) (2026-08-13)
+
+### Features
+
+* append shipping reconciliation to final workbook ([aed09e0](http://172.16.48.208:3001/luenthai-ai/TOS/commit/aed09e06e3928490446dd1de18f24132b7a4f1b0))
+
 ## [1.0.0-beta.3.140](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.139...v1.0.0-beta.3.140) (2026-08-12)
 
 ### Features

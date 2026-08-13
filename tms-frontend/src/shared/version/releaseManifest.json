@@ -1,30 +1,26 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.140",
-  "tag": "v1.0.0-beta.3.140",
-  "gitSha": "85822d8e1449c12e3baee7ddcada20aa3f11f293",
-  "releaseDate": "2026-08-12",
+  "version": "1.0.0-beta.3.141",
+  "tag": "v1.0.0-beta.3.141",
+  "gitSha": "aed09e06e3928490446dd1de18f24132b7a4f1b0",
+  "releaseDate": "2026-08-13",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.140",
-    "date": "2026-08-12",
-    "noticeId": "2026-08-12-v1.0.0-beta.3.140",
+    "version": "1.0.0-beta.3.141",
+    "date": "2026-08-13",
+    "noticeId": "2026-08-13-v1.0.0-beta.3.141",
     "showPopup": true,
     "added": [
-      "提升通用Excel模板映射可靠性"
+      "append shipping reconciliation to final workbook"
     ],
     "improved": [],
-    "fixed": [
-      "等待自动化清理资源关闭",
-      "对齐发布提示版本",
-      "修复 PDF 核对产物丢失与重复误判"
-    ],
+    "fixed": [],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.140",
-    "version": "1.0.0-beta.3.140",
-    "releaseDate": "2026-08-12",
+    "noticeId": "v1.0.0-beta.3.141",
+    "version": "1.0.0-beta.3.141",
+    "releaseDate": "2026-08-13",
     "showPopup": true,
     "level": "feature",
     "title": "本次更新内容",
@@ -33,16 +29,7 @@
         "title": "新增",
         "icon": "sparkles",
         "items": [
-          "提升通用Excel模板映射可靠性"
-        ]
-      },
-      {
-        "title": "修复",
-        "icon": "check-circle",
-        "items": [
-          "等待自动化清理资源关闭",
-          "对齐发布提示版本",
-          "修复 PDF 核对产物丢失与重复误判"
+          "append shipping reconciliation to final workbook"
         ]
       }
     ]
