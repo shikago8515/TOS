@@ -75,6 +75,22 @@ Jessica 自动化页面按业务拥有独立源码目录：`src/pages/po-auto-do
 
 浏览器开发模式默认使用 Hybrid：共享数据接口连接服务器后端，本机执行与处理接口连接本机 FastAPI `http://127.0.0.1:8000`。只有显式运行 `npm run dev:local` 时才是全本机后端联调；只有 `npm run dev:server` 或部署在 `/tos` 路径下时才是全量服务器后端。
 
+## Jessca Agent 本地试点
+
+本地验证入口为 `/#/jessca/agent`，只通过页面级 `jesscaAgentApi.ts` 调用本机
+`/api/agent/jessca/*`。页面不会保存确认令牌；用户必须先检查固定动作
+`jessca_invoice_check` 与已选文件，再确认执行。刷新后只能重新生成计划，不能恢复令牌。
+
+后端未启用、模型不可用或计划失败时，页面提供 `/#/jessca` 回退；原 Invoice 核对页面仍是
+正式支持路径。请只使用 `tms-backend/tests/fixtures/jessca_agent/README.md` 约定的合成样本
+进行本地 PoC 验证，不上传真实业务文件。
+
+前端专项检查：
+
+```powershell
+npx vitest run src/pages/jessca-agent/jesscaAgentPageSource.test.ts src/pages/jessca-agent/jesscaAgentApi.test.ts src/pages/jessca-agent/jesscaAgentModel.test.ts src/domain/moduleCatalog.test.ts src/app/router.test.ts
+```
+
 ## 迁移规则
 
 不要用全新设计替换恢复基线。新增或调整页面时，按一个路由一个路由迁移，对照恢复 UI 保持原产品体验，并运行最接近的真实检查命令。

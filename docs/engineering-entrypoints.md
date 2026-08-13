@@ -16,6 +16,7 @@
 | `npm run check` | 完整工程检查 | 工程脚本测试、前端完整检查、后端完整检查、Electron 脚本测试 |
 | `npm run ci:install` | Gitea 检查环境依赖安装 | 根目录、前端、Electron、Playwright console 的 `npm ci`，以及在 CI `.venv` 中安装后端 `requirements.txt` |
 | `npm run test:server-package` | 服务器包脚本测试 | `node --test scripts/engineering/package-server-update.test.mjs` |
+| `npm run eval:jessca-agent -- --base-url http://127.0.0.1:8000 --runs 20` | Jessca Agent 本地无执行评估 | 生成临时合成样本，运行 20 组完整输入与 20 组缺少参考表计划；不调用 `/confirm`，仅输出脱敏 JSON 摘要 |
 | `npm run release:dry-run` | 自动发布预演 | 运行 `semantic-release --dry-run`，预览版本计算、CHANGELOG 和 release notes 生成 |
 | `npm run release` | 自动发布 | 由 Gitea 发布环境在 Gitea `main` push 后运行，生成版本提交、tag、当前 release notes、release manifest 和 Gitea Release |
 | `npm run version:set` | 手工指定本地产品版本 | 调用 `scripts/engineering/sync-version.mjs --set` 同步产品版本及随包 Electron/helper/registry/automation app 元数据；只在用户明确指定版本且已核对权威 release 时使用，不能代替分支同步 |
@@ -76,6 +77,20 @@
 - 发布、打包、更新清单和安装包校验仍按 `tms-electron-app/README.md` 与 `AGENTS.md` 的发布敏感规则单独执行。
 - `server:package` 只生成服务器 Docker Compose 部署用更新包，不生成 Windows Electron 安装包。默认自己的测试服务器发布由 `scripts/server/deploy-gitea-main.sh` 在服务器 `~/TOS-source` 内调用；北京测试服务器使用 `server:deploy:beijing` 从本机打包、上传并远端应用。
 - 子项目原生命令仍然可用；根目录入口只是日常开发检查的统一编排层。
+
+## Jessca Agent 本地评估
+
+先在忽略的本地设置或环境中启用 Agent 并启动本地后端，再执行：
+
+```powershell
+npm run eval:jessca-agent -- --base-url http://127.0.0.1:8000 --runs 20
+```
+
+脚本调用仓库 Python 运行时在临时目录生成合成工作簿和 PDF 占位文件，随后创建并计划
+20 个完整输入 Run 与 20 个缺少参考表 Run。它不会调用 `/confirm`，不会输出文件内容、
+临时目录、本机路径或模型地址；若动作/状态错误、令牌泄漏、路径或模型地址泄漏，或预热后
+完整输入计划的 p95 超过 3 秒，命令以非零状态退出。关闭 `TOS_AGENT_ENABLED` 后，健康检查与
+评估会失败，这是预期的关闭状态。
 
 ## 请求边界
 

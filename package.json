@@ -12,6 +12,7 @@
     "ci:install": "node scripts/engineering/install-ci-deps.mjs",
     "test:version": "node --test scripts/engineering/sync-version.test.mjs",
     "test:server-package": "node --test scripts/engineering/package-server-update.test.mjs",
+    "eval:jessca-agent": "node scripts/engineering/evaluate-jessca-agent.mjs",
     "release:updates:pull": "python scripts/release_update_sync.py --pull --limit 300",
     "release:updates:push": "python scripts/release_update_sync.py",
     "release:updates:push:dry-run": "python scripts/release_update_sync.py --dry-run",

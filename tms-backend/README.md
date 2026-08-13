@@ -34,6 +34,7 @@ npm run check:backend
 | Area | API router | Processing / storage module |
 | --- | --- | --- |
 | Jessca | `api/jessca_api.py` | `modules/jessca_module.py` |
+| Jessca Agent PoC | `api/jessca_agent_api.py` (`/api/agent/jessca/*`) | `modules/jessca_agent/` |
 | Jessca TC INV Template | `api/jessca_api.py` | `modules/jessca_tc_inv_template_module.py` |
 | Jessca Packing Goods Description Check | `api/jessca_packing_goods_description_api.py` | `modules/jessca_packing_goods_description_module.py` |
 | Sophia/Tina | `api/sophia_tina_api.py` | `modules/sophia_tina_module.py` |
@@ -63,6 +64,29 @@ npm run check:backend
 | Ticket Owner Scheduler | `api/ticket_owner_scheduler_api.py` | `utils/ticket_owner_schedule_store.py`, `utils/mysql_store.py`, `utils/minio_storage.py` |
 | System Config / Downloads | `api/system_config_api.py` | `utils/settings.py`, `utils/minio_storage.py`, `utils/automation_module_manifest.py` |
 | Release Updates | `api/release_updates_api.py` | `utils/mysql_store.py` |
+
+## Jessca Agent 本地 PoC
+
+`/api/agent/jessca/*` 仅用于本机试点，默认关闭。使用 `TOS_AGENT_ENABLED=true`、
+`TOS_AGENT_MODEL_BASE_URL`、`TOS_AGENT_MODEL_NAME` 配置后才可使用；将
+`TOS_AGENT_ENABLED=false` 或移除该环境变量即可关闭。模型地址不能写入仓库、文档或
+客户端响应。
+
+运行记录使用本地 SQLite，输入和输出仅位于 `tms-backend/data/jessca-agent/`（可由
+`TMS_BACKEND_DATA_DIR` 改变数据根目录）。该运行目录和数据库均在 `.gitignore` 边界内，
+不得提交。模型只接收目标说明及经检查的文件元数据，没有文件、网络、shell 或执行工具；
+实际 Jessca 执行只能由服务端固定动作触发。
+
+计划就绪后，`confirmationToken` 只在该次计划响应中返回。确认令牌与计划版本绑定，
+重复确认返回已有终态，不能二次执行。原 `/#/jessca` 和既有 `/api/jessca/*` 始终是受支持的
+回退入口。
+
+专项验证：
+
+```powershell
+python -m unittest tests.test_jessca_agent_ollama tests.test_jessca_agent_inspection tests.test_jessca_agent_planner tests.test_jessca_agent_store tests.test_jessca_execution_service tests.test_jessca_agent_api -v
+python -m compileall api/jessca_agent_api.py modules/jessca_agent modules/jessca_execution_service.py
+```
 
 ## API Compatibility
 
