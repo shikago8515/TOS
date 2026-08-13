@@ -39,6 +39,18 @@ describe('JesscaAgentPage source', () => {
 
     expect(source).toContain('run.plan.action')
     expect(source).toContain('selectedFileNames')
-    expect(source).toContain('file.name')
+    expect(source).toContain('buildJesscaAgentConfirmationFileNames')
+  })
+
+  it('guards planning, overlapping polling, and busy uploads at the page boundary', () => {
+    const source = readPageSource()
+
+    expect(source).toContain('canGeneratePlan(pageState.value)')
+    expect(source).toContain('requestCoordinator.beginPolling')
+    expect(source).toContain('requestCoordinator.isCurrent(ticket)')
+    expect(source).toContain('requestCoordinator.dispose()')
+    expect(source).toContain('pageDisposed = true')
+    expect(source).toContain("'agent-upload--busy': busy")
+    expect(source).toContain('最多20个')
   })
 })

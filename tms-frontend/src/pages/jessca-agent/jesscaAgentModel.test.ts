@@ -77,6 +77,12 @@ describe('jesscaAgentModel', () => {
       isSubmitting: true,
     })).toBe(false)
     expect(canCancelRun({ ...awaitingRun, status: 'running' })).toBe(false)
+    for (const status of ['planning', 'running', 'succeeded', 'failed', 'cancelled'] as const) {
+      expect(canGeneratePlan({
+        ...createInitialJesscaAgentPageState(),
+        run: { ...awaitingRun, status },
+      })).toBe(false)
+    }
   })
 
   it('keeps credentials private when a new matching plan replaces an old plan', () => {

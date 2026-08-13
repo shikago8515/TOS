@@ -11,6 +11,9 @@
       :tone="noticeTone"
       :message="noticeMessage"
     />
+    <p v-if="pageState.errorMessage" class="agent-screen-reader-alert" role="alert">
+      {{ pageState.errorMessage }}
+    </p>
 
     <div class="jane-grid">
       <div class="jane-main">
@@ -23,19 +26,22 @@
             v-model.trim="goal"
             class="agent-goal__input"
             :disabled="busy"
+            aria-label="目标说明"
             maxlength="200"
             placeholder="例如：核对发票与参考表的价格差异并导出结果"
             @input="clearPlanForInputChange"
           />
         </section>
 
-        <ExcelUploadSection
-          :fields="uploadFields"
-          :processing="busy"
-          :progress="uploadProgress"
-          badge="2 组必传"
-          @update:files="updateUploadFiles"
-        />
+        <div class="agent-upload" :class="{ 'agent-upload--busy': busy }" :aria-disabled="busy">
+          <ExcelUploadSection
+            :fields="uploadFields"
+            :processing="busy"
+            :progress="uploadProgress"
+            badge="2 组必传"
+            @update:files="updateUploadFiles"
+          />
+        </div>
 
         <section v-if="run" class="agent-plan" aria-live="polite">
           <header class="agent-plan__header">
@@ -83,7 +89,7 @@
       </div>
 
       <aside class="jane-side">
-        <section class="agent-health">
+        <section class="agent-health" role="status">
           <h3>本地 Agent 状态</h3>
           <p v-if="healthLoading">正在检查本地服务…</p>
           <template v-else-if="health">
@@ -127,12 +133,18 @@ import {
   buildAgentStatusMessage,
   canCancelRun,
   canConfirmRun,
+  canGeneratePlan,
   createInitialJesscaAgentPageState,
   loadPersistedRunId,
   normalizeJesscaAgentError,
   savePersistedRunId,
   shouldPollJesscaAgentRun,
 } from './jesscaAgentModel'
+import {
+  JesscaAgentRequestCoordinator,
+  buildJesscaAgentConfirmationFileNames,
+  limitJesscaAgentUploadFiles,
+} from './jesscaAgentPageController'
 
 const invoiceFiles = ref<File[]>([])
 const referenceFiles = ref<File[]>([])
@@ -147,16 +159,21 @@ const planning = ref(false)
 const confirming = ref(false)
 const cancelling = ref(false)
 let pollTimer: ReturnType<typeof setInterval> | null = null
+let pageDisposed = false
+const requestCoordinator = new JesscaAgentRequestCoordinator()
 
 const run = computed(() => pageState.value.run)
 const busy = computed(() => creating.value || planning.value || confirming.value || cancelling.value)
 const fileGroups = computed(() => buildExcelFileGroups(uploadFields.value))
-const selectedFileNames = computed(() => [
-  ...invoiceFiles.value,
-  ...referenceFiles.value,
-  ...tcInvoiceFiles.value,
-].map((file) => file.name))
+const selectedFileNames = computed(() => run.value
+  ? buildJesscaAgentConfirmationFileNames(run.value, {
+    invoices: invoiceFiles.value,
+    referenceFiles: referenceFiles.value,
+    tcInvoiceFiles: tcInvoiceFiles.value,
+  })
+  : [])
 const canCreateRun = computed(() => Boolean(goal.value.trim()) && invoiceFiles.value.length > 0 && referenceFiles.value.length === 1)
+const canPlanExistingRun = computed(() => canGeneratePlan(pageState.value))
 const statusMessage = computed(() => buildAgentStatusMessage(pageState.value))
 const noticeMessage = computed(() => pageState.value.errorMessage || statusMessage.value)
 const noticeTone = computed<ExcelNoticeTone>(() => {
@@ -204,7 +221,8 @@ const toolbarActions = computed<ExcelToolbarAction[]>(() => [
     label: planning.value || creating.value ? '生成计划中…' : run.value?.status === 'awaiting_confirmation' ? '重新生成计划' : '生成计划',
     icon: planning.value || creating.value ? 'loader' : 'clipboard',
     primary: true,
-    disabled: busy.value || (!run.value && !canCreateRun.value),
+    visible: !run.value || canPlanExistingRun.value,
+    disabled: busy.value || (run.value ? !canPlanExistingRun.value : !canCreateRun.value),
     onClick: generatePlan,
   },
   {
@@ -218,9 +236,9 @@ const toolbarActions = computed<ExcelToolbarAction[]>(() => [
   },
 ])
 const uploadFields = computed<ExcelFileField[]>(() => [
-  { id: 'invoice', label: '发票文件（可多选）', files: invoiceFiles.value, multiple: true, accept: '.xls,.xlsx,.xlsm', acceptLabel: '支持 .xls / .xlsx / .xlsm' },
+  { id: 'invoice', label: '发票文件（可多选，最多20个）', files: invoiceFiles.value, multiple: true, accept: '.xls,.xlsx,.xlsm', acceptLabel: '支持 .xls / .xlsx / .xlsm' },
   { id: 'reference', label: '参考表文件', files: referenceFiles.value, expectedCount: 1, accept: '.xls,.xlsx,.xlsm', acceptLabel: '支持 .xls / .xlsx / .xlsm' },
-  { id: 'tc-invoice', label: 'TC INV PDF（可多选）', files: tcInvoiceFiles.value, multiple: true, required: false, accept: '.pdf', acceptLabel: '支持 .pdf' },
+  { id: 'tc-invoice', label: 'TC INV PDF（可多选，最多20个）', files: tcInvoiceFiles.value, multiple: true, required: false, accept: '.pdf', acceptLabel: '支持 .pdf' },
 ])
 
 onMounted(() => {
@@ -228,7 +246,11 @@ onMounted(() => {
   void restorePersistedRun()
 })
 
-onBeforeUnmount(stopPolling)
+onBeforeUnmount(() => {
+  pageDisposed = true
+  stopPolling()
+  requestCoordinator.dispose()
+})
 
 watch([run, busy], () => {
   if (shouldPollJesscaAgentRun(run.value) && !busy.value) {
@@ -240,14 +262,20 @@ watch([run, busy], () => {
 
 function updateUploadFiles(fieldId: string, files: File[]): void {
   if (busy.value) return
-  if (fieldId === 'invoice') invoiceFiles.value = files
-  if (fieldId === 'reference') referenceFiles.value = files
-  if (fieldId === 'tc-invoice') tcInvoiceFiles.value = files
+  const limitedFiles = limitJesscaAgentUploadFiles(fieldId, files)
+  if (limitedFiles.errorMessage) {
+    pageState.value = { ...pageState.value, errorMessage: limitedFiles.errorMessage }
+    return
+  }
+  if (fieldId === 'invoice') invoiceFiles.value = limitedFiles.files
+  if (fieldId === 'reference') referenceFiles.value = limitedFiles.files
+  if (fieldId === 'tc-invoice') tcInvoiceFiles.value = limitedFiles.files
   clearPlanForInputChange()
 }
 
 function clearPlanForInputChange(): void {
   if (busy.value || !run.value) return
+  requestCoordinator.invalidate()
   pageState.value = createInitialJesscaAgentPageState()
   savePersistedRunId(window.localStorage, null)
 }
@@ -255,21 +283,27 @@ function clearPlanForInputChange(): void {
 async function loadHealth(): Promise<void> {
   healthLoading.value = true
   try {
-    health.value = await getJesscaAgentHealth()
+    const nextHealth = await getJesscaAgentHealth()
+    if (pageDisposed) return
+    health.value = nextHealth
   } catch (error) {
+    if (pageDisposed) return
     pageState.value = { ...pageState.value, errorMessage: normalizeJesscaAgentError(error) }
   } finally {
-    healthLoading.value = false
+    if (!pageDisposed) healthLoading.value = false
   }
 }
 
 async function restorePersistedRun(): Promise<void> {
   const runId = loadPersistedRunId(window.localStorage)
   if (!runId) return
+  const ticket = requestCoordinator.begin(runId)
   try {
     const recoveredRun = await getJesscaAgentRun(runId)
+    if (!requestCoordinator.isCurrent(ticket) || recoveredRun.runId !== runId) return
     pageState.value = applyJesscaAgentRun(pageState.value, recoveredRun)
   } catch (error) {
+    if (!requestCoordinator.isCurrent(ticket)) return
     savePersistedRunId(window.localStorage, null)
     pageState.value = { ...pageState.value, errorMessage: normalizeJesscaAgentError(error) }
   }
@@ -279,6 +313,7 @@ async function generatePlan(): Promise<void> {
   if (busy.value) return
   const existingRun = run.value
   if (existingRun) {
+    if (!canGeneratePlan(pageState.value)) return
     await replanExistingRun(existingRun)
     return
   }
@@ -288,6 +323,7 @@ async function generatePlan(): Promise<void> {
   }
   creating.value = true
   uploadProgress.value = 0
+  const ticket = requestCoordinator.begin('creating')
   try {
     const createdRun = await createJesscaAgentRun({
       goal: goal.value.trim(),
@@ -295,10 +331,12 @@ async function generatePlan(): Promise<void> {
       referenceFile: referenceFiles.value[0],
       tcInvoiceFiles: tcInvoiceFiles.value,
     }, (percentage) => { uploadProgress.value = percentage })
+    if (!requestCoordinator.isCurrent(ticket)) return
     pageState.value = applyJesscaAgentRun(pageState.value, createdRun)
     savePersistedRunId(window.localStorage, createdRun.runId)
     await replanExistingRun(createdRun)
   } catch (error) {
+    if (!requestCoordinator.isCurrent(ticket)) return
     pageState.value = { ...pageState.value, errorMessage: normalizeJesscaAgentError(error) }
   } finally {
     creating.value = false
@@ -306,12 +344,15 @@ async function generatePlan(): Promise<void> {
 }
 
 async function replanExistingRun(existingRun: JesscaAgentRun): Promise<void> {
-  if (planning.value) return
+  if (planning.value || !canGeneratePlan(pageState.value) || run.value?.runId !== existingRun.runId) return
   planning.value = true
+  const ticket = requestCoordinator.begin(existingRun.runId)
   try {
     const response = await planJesscaAgentRun(existingRun.runId)
+    if (!requestCoordinator.isCurrent(ticket) || run.value?.runId !== existingRun.runId) return
     pageState.value = applyJesscaAgentPlan(pageState.value, response)
   } catch (error) {
+    if (!requestCoordinator.isCurrent(ticket)) return
     pageState.value = { ...pageState.value, errorMessage: normalizeJesscaAgentError(error) }
   } finally {
     planning.value = false
@@ -323,6 +364,7 @@ async function confirmRun(): Promise<void> {
   const attempt = beginJesscaAgentConfirmation(pageState.value)
   if (!currentRun || !attempt || busy.value) return
   confirming.value = true
+  const ticket = requestCoordinator.begin(currentRun.runId)
   pageState.value = {
     ...attempt.state,
     status: 'running',
@@ -334,8 +376,10 @@ async function confirmRun(): Promise<void> {
       attempt.credential.planVersion,
       attempt.credential.confirmationToken,
     )
+    if (!requestCoordinator.isCurrent(ticket) || run.value?.runId !== currentRun.runId) return
     pageState.value = applyJesscaAgentRun(pageState.value, completedRun)
   } catch (error) {
+    if (!requestCoordinator.isCurrent(ticket)) return
     pageState.value = {
       ...pageState.value,
       status: 'failed',
@@ -351,9 +395,13 @@ async function cancelRun(): Promise<void> {
   const currentRun = run.value
   if (!currentRun || busy.value || !canCancelRun(currentRun)) return
   cancelling.value = true
+  const ticket = requestCoordinator.begin(currentRun.runId)
   try {
-    pageState.value = applyJesscaAgentRun(pageState.value, await cancelJesscaAgentRun(currentRun.runId))
+    const cancelledRun = await cancelJesscaAgentRun(currentRun.runId)
+    if (!requestCoordinator.isCurrent(ticket) || run.value?.runId !== currentRun.runId) return
+    pageState.value = applyJesscaAgentRun(pageState.value, cancelledRun)
   } catch (error) {
+    if (!requestCoordinator.isCurrent(ticket)) return
     pageState.value = { ...pageState.value, errorMessage: normalizeJesscaAgentError(error) }
   } finally {
     cancelling.value = false
@@ -384,11 +432,19 @@ function stopPolling(): void {
 async function refreshRun(): Promise<void> {
   const currentRun = run.value
   if (!currentRun || busy.value || !shouldPollJesscaAgentRun(currentRun)) return
+  const ticket = requestCoordinator.beginPolling(currentRun.runId)
+  if (!ticket) return
   try {
-    pageState.value = applyJesscaAgentRun(pageState.value, await getJesscaAgentRun(currentRun.runId))
+    const refreshedRun = await getJesscaAgentRun(currentRun.runId)
+    if (!requestCoordinator.isCurrent(ticket) || run.value?.runId !== currentRun.runId) return
+    pageState.value = applyJesscaAgentRun(pageState.value, refreshedRun)
+    if (!shouldPollJesscaAgentRun(refreshedRun)) requestCoordinator.invalidate()
   } catch (error) {
+    if (!requestCoordinator.isCurrent(ticket)) return
     stopPolling()
     pageState.value = { ...pageState.value, errorMessage: normalizeJesscaAgentError(error) }
+  } finally {
+    requestCoordinator.finishPolling(ticket)
   }
 }
 </script>
@@ -417,6 +473,21 @@ async function refreshRun(): Promise<void> {
   background: #f8fafc;
   border: 1px solid #dbe5ee;
   border-radius: 10px;
+}
+
+.agent-upload--busy {
+  cursor: not-allowed;
+  opacity: 0.65;
+  pointer-events: none;
+}
+
+.agent-screen-reader-alert {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 
 .agent-plan { margin-top: 20px; }
