@@ -69,6 +69,7 @@ class JesscaApiContractTests(unittest.TestCase):
         self.assertIn("invoices", request_schema["properties"])
         self.assertIn("reference_file", request_schema["properties"])
         self.assertIn("tc_invoice_file", request_schema["properties"])
+        self.assertIn("packing_file", request_schema["properties"])
         self.assertIn("output_dir", request_schema["properties"])
 
     def test_process_route_delegates_validated_temporary_paths(self) -> None:
@@ -102,6 +103,33 @@ class JesscaApiContractTests(unittest.TestCase):
         for path in (*request.invoice_paths, request.reference_path, *request.tc_invoice_paths):
             self.assertEqual(os.path.commonpath([os.path.abspath(jessca_api.UPLOAD_DIR), os.path.abspath(path)]), os.path.abspath(jessca_api.UPLOAD_DIR))
         self.assertTrue(fake_service.paths_existed_when_executed)
+
+    def test_process_route_uses_packing_file_as_tc_invoice_fallback(self) -> None:
+        fake_service = _FakeExecutionService()
+        original_service = jessca_api.jessca_execution_service
+        jessca_api.jessca_execution_service = fake_service
+        self.addCleanup(setattr, jessca_api, "jessca_execution_service", original_service)
+
+        response = self.client.post(
+            "/api/jessca/process",
+            files=[
+                (
+                    "invoices",
+                    ("invoice.xlsx", b"invoice", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+                ),
+                (
+                    "reference_file",
+                    ("reference.xlsx", b"reference", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+                ),
+                ("packing_file", ("packing.pdf", b"pdf", "application/pdf")),
+            ],
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(fake_service.requests), 1)
+        request = fake_service.requests[0]
+        self.assertEqual(len(request.tc_invoice_paths), 1)
+        self.assertTrue(request.tc_invoice_paths[0].endswith("tc_invoice_packing.pdf"))
 
 
 class _FakeExecutionService:

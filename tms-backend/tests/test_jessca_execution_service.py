@@ -20,6 +20,7 @@ from modules.jessca_execution_service import (  # noqa: E402
 class FakeJesscaModule:
     def __init__(self, generated_output_path: str) -> None:
         self.generated_output_path = generated_output_path
+        self.result_override: dict[str, object] | None = None
         self.last_invoice_paths: list[str] = []
         self.last_reference_path = ""
         self.last_output_dir = ""
@@ -40,6 +41,8 @@ class FakeJesscaModule:
         self.last_output_dir = output_dir
         self.last_tc_invoice_path = tc_invoice_path
         self.last_tc_invoice_paths = tc_invoice_paths
+        if self.result_override is not None:
+            return self.result_override
         return {
             "success": True,
             "message": f"结果已保存到 {self.generated_output_path}",
@@ -120,7 +123,8 @@ class JesscaExecutionServiceTests(unittest.TestCase):
         self.assertEqual(result.response_payload["logs"], ["输出: jessca-result.xlsx"])
         self.assertEqual(self.archive_call_count, 1)
         self.assertEqual(self.archive_calls[0]["module_id"], "jessca")
-        self.assertTrue((self.upload_dir / "jessca-result.xlsx").exists())
+        self.assertEqual(self.archive_calls[0]["upload_dir"], self.request.output_dir)
+        self.assertTrue((Path(self.request.output_dir) / "jessca-result.xlsx").exists())
         self.assertTrue(Path(self.source_paths[0]).exists())
         self.assertTrue(Path(self.reference_path).exists())
 
@@ -132,6 +136,131 @@ class JesscaExecutionServiceTests(unittest.TestCase):
         self.assertEqual(self.fake_module.last_output_dir, self.multiple_tc_request.output_dir)
         self.assertIsNone(self.fake_module.last_tc_invoice_path)
         self.assertEqual(self.fake_module.last_tc_invoice_paths, list(self.multiple_tc_request.tc_invoice_paths))
+
+    def test_execute_hides_processor_failure_details(self) -> None:
+        self.fake_module.result_override = {
+            "success": False,
+            "message": f"Traceback: {self.root} / supplier-invoice.xlsx",
+            "logs": [f"处理失败：{self.root} / supplier-invoice.xlsx"],
+            "output_path": "",
+        }
+
+        result = self.service.execute(self.request)
+
+        self.assertFalse(result.success)
+        self.assertEqual(result.response_payload["success"], False)
+        self.assertEqual(result.response_payload["message"], "处理失败，请查看诊断日志或稍后重试")
+        self.assertEqual(result.response_payload["logs"], [])
+        self.assertEqual(self.archive_call_count, 0)
+
+    def test_execute_rejects_missing_output_without_archiving(self) -> None:
+        missing_output = self.root / "work" / "missing.xlsx"
+        self.fake_module.result_override = {
+            "success": True,
+            "message": f"输出：{missing_output}",
+            "logs": [str(missing_output)],
+            "output_path": str(missing_output),
+        }
+
+        result = self.service.execute(self.request)
+
+        self.assertFalse(result.success)
+        self.assertEqual(result.response_payload["message"], "处理失败，请查看诊断日志或稍后重试")
+        self.assertEqual(result.response_payload["logs"], [])
+        self.assertEqual(self.archive_call_count, 0)
+
+    def test_execute_rejects_unsupported_output_extension_without_archiving(self) -> None:
+        unsupported_output = self.root / "work" / "jessca-result.pdf"
+        unsupported_output.write_bytes(b"not a workbook")
+        self.fake_module.result_override = {
+            "success": True,
+            "message": f"输出：{unsupported_output}",
+            "logs": [str(unsupported_output)],
+            "output_path": str(unsupported_output),
+        }
+
+        result = self.service.execute(self.request)
+
+        self.assertFalse(result.success)
+        self.assertEqual(result.response_payload["message"], "处理失败，请查看诊断日志或稍后重试")
+        self.assertEqual(self.archive_call_count, 0)
+
+    def test_execute_copies_external_output_into_request_output_directory(self) -> None:
+        request_output_dir = self.root / "controlled-output"
+        request_output_dir.mkdir()
+        external_output = self.root / "external" / "jessca-result.xlsx"
+        external_output.parent.mkdir()
+        external_output.write_bytes(b"synthetic workbook")
+        self.fake_module.result_override = {
+            "success": True,
+            "message": f"输出：{external_output}",
+            "logs": [str(external_output)],
+            "invoice_count": 2,
+            "total_items": 3,
+            "matches": {},
+            "output_path": str(external_output),
+        }
+        request = JesscaExecutionRequest(
+            invoice_paths=tuple(self.source_paths),
+            reference_path=self.reference_path,
+            tc_invoice_paths=(),
+            output_dir=str(request_output_dir),
+            request_id="request-external-output",
+        )
+
+        result = self.service.execute(request)
+
+        self.assertTrue(result.success)
+        self.assertTrue((request_output_dir / "jessca-result.xlsx").is_file())
+        self.assertEqual(self.archive_calls[0]["upload_dir"], str(request_output_dir))
+        self.assertNotIn(str(external_output), result.response_payload["message"])
+        self.assertNotIn(str(external_output), result.response_payload["logs"][0])
+
+    def test_execute_drops_success_traceback_logs_with_absolute_paths(self) -> None:
+        self.fake_module.result_override = {
+            "success": True,
+            "message": "处理完成",
+            "logs": [
+                "已完成 2 个文件",
+                "已读取 D:\\internal\\reference.xlsx",
+                'Traceback (most recent call last): File "D:\\internal\\jessca.py", line 1',
+            ],
+            "invoice_count": 2,
+            "total_items": 3,
+            "matches": {},
+            "output_path": str(self.generated_output),
+        }
+
+        result = self.service.execute(self.request)
+
+        self.assertTrue(result.success)
+        self.assertEqual(result.response_payload["logs"], ["已完成 2 个文件", "已读取 <文件路径>"])
+
+    def test_execute_rejects_copy_result_outside_request_output_directory(self) -> None:
+        external_output = self.root / "external" / "jessca-result.xlsx"
+        external_output.parent.mkdir()
+        external_output.write_bytes(b"synthetic workbook")
+        unsafe_service = JesscaExecutionService(
+            module=self.fake_module,
+            upload_dir=str(self.upload_dir),
+            copy_output=lambda _source, _target: "..\\escaped.xlsx",
+            archive_output_history=self._archive_output_history,
+        )
+        self.fake_module.result_override = {
+            "success": True,
+            "message": "输出完成",
+            "logs": [],
+            "invoice_count": 2,
+            "total_items": 3,
+            "matches": {},
+            "output_path": str(external_output),
+        }
+
+        result = unsafe_service.execute(self.request)
+
+        self.assertFalse(result.success)
+        self.assertEqual(result.response_payload["message"], "处理失败，请查看诊断日志或稍后重试")
+        self.assertEqual(self.archive_call_count, 0)
 
 
 if __name__ == "__main__":

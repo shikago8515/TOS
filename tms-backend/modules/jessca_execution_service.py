@@ -1,18 +1,22 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable, Mapping, Protocol
 
 from modules.jessca_module import JesscaModule
 from utils.excel_result_history import archive_process_output_history
 from utils.file_utils import (
     copy_output_to_directory,
-    sanitize_output_logs,
     sanitize_output_reference,
 )
 
 
 MODULE_ID = "jessca"
+PROCESSING_ERROR_MESSAGE = "处理失败，请查看诊断日志或稍后重试"
+ALLOWED_OUTPUT_EXTENSIONS = {".xlsx", ".xlsm"}
+ABSOLUTE_PATH_PATTERN = re.compile(r"(?:[A-Za-z]:[\\/]|/)(?:[^\\/\s:]+[\\/])*[^\\/\s:]+")
 
 
 @dataclass(frozen=True)
@@ -77,33 +81,31 @@ class JesscaExecutionService:
             tc_invoice_paths=tc_invoice_paths if len(tc_invoice_paths) > 1 else None,
         )
 
-        if not result["success"] or not result["output_path"]:
-            return JesscaExecutionResult(
-                success=False,
-                response_payload={
-                    "success": False,
-                    "message": result["message"],
-                    "logs": result["logs"],
-                },
-            )
+        if not result.get("success") or not result.get("output_path"):
+            return self._controlled_failure()
 
-        output_path = str(result["output_path"])
-        output_filename = self._copy_output(output_path, self._upload_dir)
+        delivery = self._deliver_output(str(result["output_path"]), request.output_dir)
+        if delivery is None:
+            return self._controlled_failure()
+
+        output_path, output_filename, output_dir = delivery
         payload: dict[str, object] = {
             "success": True,
-            "message": sanitize_output_reference(
-                str(result["message"]),
-                output_path,
-                output_filename,
+            "message": self._sanitize_success_text(
+                str(result.get("message", "")),
+                output_path=output_path,
+                output_filename=output_filename,
+                request=request,
             ),
-            "logs": sanitize_output_logs(
-                result["logs"],
-                output_path,
-                output_filename,
+            "logs": self._sanitize_success_logs(
+                result.get("logs", []),
+                output_path=output_path,
+                output_filename=output_filename,
+                request=request,
             ),
-            "invoice_count": result["invoice_count"],
-            "total_items": result["total_items"],
-            "matches": result["matches"],
+            "invoice_count": result.get("invoice_count", 0),
+            "total_items": result.get("total_items", 0),
+            "matches": result.get("matches", {}),
             "diagnostics": result.get("diagnostics", {}),
             "amount_words_count": result.get("amount_words_count", 0),
             "amount_words_matched_count": result.get("amount_words_matched_count", 0),
@@ -118,7 +120,7 @@ class JesscaExecutionService:
         }
         payload.update(
             self._archive_output_history(
-                upload_dir=self._upload_dir,
+                upload_dir=str(output_dir),
                 module_id=MODULE_ID,
                 request_id=request.request_id,
                 output_filename=output_filename,
@@ -129,3 +131,77 @@ class JesscaExecutionService:
             response_payload=payload,
             output_filename=output_filename,
         )
+
+    @staticmethod
+    def _controlled_failure() -> JesscaExecutionResult:
+        return JesscaExecutionResult(
+            success=False,
+            response_payload={
+                "success": False,
+                "message": PROCESSING_ERROR_MESSAGE,
+                "logs": [],
+            },
+        )
+
+    def _deliver_output(
+        self,
+        output_path: str,
+        request_output_dir: str,
+    ) -> tuple[str, str, Path] | None:
+        try:
+            source_path = Path(output_path).resolve(strict=True)
+            output_dir = Path(request_output_dir).resolve(strict=True)
+            if not source_path.is_file() or source_path.suffix.lower() not in ALLOWED_OUTPUT_EXTENSIONS:
+                return None
+            if not output_dir.is_dir():
+                return None
+
+            output_filename = self._copy_output(str(source_path), str(output_dir))
+            delivery_path = (output_dir / output_filename).resolve(strict=True)
+            delivery_path.relative_to(output_dir)
+            if not delivery_path.is_file() or delivery_path.suffix.lower() not in ALLOWED_OUTPUT_EXTENSIONS:
+                return None
+            return str(source_path), delivery_path.name, output_dir
+        except (OSError, ValueError, TypeError):
+            return None
+
+    @staticmethod
+    def _sanitize_success_text(
+        text: str,
+        *,
+        output_path: str,
+        output_filename: str,
+        request: JesscaExecutionRequest,
+    ) -> str:
+        sanitized = sanitize_output_reference(text, output_path, output_filename)
+        for input_path in (*request.invoice_paths, request.reference_path, *request.tc_invoice_paths):
+            sanitized = sanitize_output_reference(
+                sanitized,
+                input_path,
+                Path(input_path).name,
+            )
+        return ABSOLUTE_PATH_PATTERN.sub("<文件路径>", sanitized)
+
+    def _sanitize_success_logs(
+        self,
+        logs: object,
+        *,
+        output_path: str,
+        output_filename: str,
+        request: JesscaExecutionRequest,
+    ) -> list[str]:
+        raw_logs = logs if isinstance(logs, list) else []
+        sanitized_logs: list[str] = []
+        for entry in raw_logs:
+            text = str(entry)
+            if "traceback" in text.lower():
+                continue
+            sanitized_logs.append(
+                self._sanitize_success_text(
+                    text,
+                    output_path=output_path,
+                    output_filename=output_filename,
+                    request=request,
+                )
+            )
+        return sanitized_logs
