@@ -88,7 +88,7 @@ class JesscaExecutionService:
         if delivery is None:
             return self._controlled_failure()
 
-        output_path, output_filename, output_dir = delivery
+        output_path, output_filename = delivery
         payload: dict[str, object] = {
             "success": True,
             "message": self._sanitize_success_text(
@@ -120,7 +120,7 @@ class JesscaExecutionService:
         }
         payload.update(
             self._archive_output_history(
-                upload_dir=str(output_dir),
+                upload_dir=self._upload_dir,
                 module_id=MODULE_ID,
                 request_id=request.request_id,
                 output_filename=output_filename,
@@ -147,21 +147,25 @@ class JesscaExecutionService:
         self,
         output_path: str,
         request_output_dir: str,
-    ) -> tuple[str, str, Path] | None:
+    ) -> tuple[str, str] | None:
         try:
             source_path = Path(output_path).resolve(strict=True)
-            output_dir = Path(request_output_dir).resolve(strict=True)
+            source_dir = Path(request_output_dir).resolve(strict=True)
             if not source_path.is_file() or source_path.suffix.lower() not in ALLOWED_OUTPUT_EXTENSIONS:
                 return None
-            if not output_dir.is_dir():
+            if not source_dir.is_dir():
                 return None
+            source_path.relative_to(source_dir)
 
-            output_filename = self._copy_output(str(source_path), str(output_dir))
-            delivery_path = (output_dir / output_filename).resolve(strict=True)
-            delivery_path.relative_to(output_dir)
+            upload_dir = Path(self._upload_dir).resolve(strict=True)
+            if not upload_dir.is_dir():
+                return None
+            output_filename = self._copy_output(str(source_path), str(upload_dir))
+            delivery_path = (upload_dir / output_filename).resolve(strict=True)
+            delivery_path.relative_to(upload_dir)
             if not delivery_path.is_file() or delivery_path.suffix.lower() not in ALLOWED_OUTPUT_EXTENSIONS:
                 return None
-            return str(source_path), delivery_path.name, output_dir
+            return str(source_path), delivery_path.name
         except (OSError, ValueError, TypeError):
             return None
 

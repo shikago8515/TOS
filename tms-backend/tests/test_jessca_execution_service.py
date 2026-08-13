@@ -123,8 +123,8 @@ class JesscaExecutionServiceTests(unittest.TestCase):
         self.assertEqual(result.response_payload["logs"], ["输出: jessca-result.xlsx"])
         self.assertEqual(self.archive_call_count, 1)
         self.assertEqual(self.archive_calls[0]["module_id"], "jessca")
-        self.assertEqual(self.archive_calls[0]["upload_dir"], self.request.output_dir)
-        self.assertTrue((Path(self.request.output_dir) / "jessca-result.xlsx").exists())
+        self.assertEqual(self.archive_calls[0]["upload_dir"], str(self.upload_dir))
+        self.assertTrue((self.upload_dir / "jessca-result.xlsx").exists())
         self.assertTrue(Path(self.source_paths[0]).exists())
         self.assertTrue(Path(self.reference_path).exists())
 
@@ -185,20 +185,19 @@ class JesscaExecutionServiceTests(unittest.TestCase):
         self.assertEqual(result.response_payload["message"], "处理失败，请查看诊断日志或稍后重试")
         self.assertEqual(self.archive_call_count, 0)
 
-    def test_execute_copies_external_output_into_request_output_directory(self) -> None:
+    def test_execute_delivers_source_output_to_upload_directory(self) -> None:
         request_output_dir = self.root / "controlled-output"
         request_output_dir.mkdir()
-        external_output = self.root / "external" / "jessca-result.xlsx"
-        external_output.parent.mkdir()
-        external_output.write_bytes(b"synthetic workbook")
+        source_output = request_output_dir / "jessca-result.xlsx"
+        source_output.write_bytes(b"synthetic workbook")
         self.fake_module.result_override = {
             "success": True,
-            "message": f"输出：{external_output}",
-            "logs": [str(external_output)],
+            "message": f"输出：{source_output}",
+            "logs": [str(source_output)],
             "invoice_count": 2,
             "total_items": 3,
             "matches": {},
-            "output_path": str(external_output),
+            "output_path": str(source_output),
         }
         request = JesscaExecutionRequest(
             invoice_paths=tuple(self.source_paths),
@@ -211,10 +210,29 @@ class JesscaExecutionServiceTests(unittest.TestCase):
         result = self.service.execute(request)
 
         self.assertTrue(result.success)
-        self.assertTrue((request_output_dir / "jessca-result.xlsx").is_file())
-        self.assertEqual(self.archive_calls[0]["upload_dir"], str(request_output_dir))
-        self.assertNotIn(str(external_output), result.response_payload["message"])
-        self.assertNotIn(str(external_output), result.response_payload["logs"][0])
+        self.assertTrue((self.upload_dir / "jessca-result.xlsx").is_file())
+        self.assertEqual(self.archive_calls[0]["upload_dir"], str(self.upload_dir))
+        self.assertNotIn(str(source_output), result.response_payload["message"])
+        self.assertNotIn(str(source_output), result.response_payload["logs"][0])
+
+    def test_execute_rejects_source_output_outside_request_output_directory(self) -> None:
+        external_output = self.root / "external" / "jessca-result.xlsx"
+        external_output.parent.mkdir()
+        external_output.write_bytes(b"synthetic workbook")
+        self.fake_module.result_override = {
+            "success": True,
+            "message": "输出完成",
+            "logs": [],
+            "invoice_count": 2,
+            "total_items": 3,
+            "matches": {},
+            "output_path": str(external_output),
+        }
+
+        result = self.service.execute(self.request)
+
+        self.assertFalse(result.success)
+        self.assertEqual(self.archive_call_count, 0)
 
     def test_execute_drops_success_traceback_logs_with_absolute_paths(self) -> None:
         self.fake_module.result_override = {
