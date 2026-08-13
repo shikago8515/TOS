@@ -30,12 +30,46 @@ class JesscaAgentPlannerTests(unittest.TestCase):
         self.missing_reference_inspection = self._inspection(missing_inputs=("reference",))
 
     def test_ready_plan_requires_exact_action_and_complete_inputs(self) -> None:
-        planner = self._planner([self._tool_reply(), self._plan_reply()])
+        gateway = FakeGateway([self._tool_reply(), self._plan_reply()])
+        planner = JesscaAgentPlanner(gateway, model_name="qwen3.5:9b")
 
         result = planner.plan("核对这批发票", self.complete_inspection)
 
         self.assertEqual(result.plan.action, "jessca_invoice_check")
         self.assertEqual(result.plan.status, "ready")
+        self.assertEqual(gateway.call_count, 2)
+        self.assertEqual(
+            [tool["function"]["name"] for tool in gateway.calls[0][1]],
+            ["inspect_jessca_inputs"],
+        )
+        self.assertEqual(gateway.calls[1][1], [])
+
+    def test_system_and_final_instructions_define_exact_flat_plan_schema(self) -> None:
+        gateway = FakeGateway([self._tool_reply(), self._plan_reply()])
+        planner = JesscaAgentPlanner(gateway, model_name="qwen3.5:9b")
+
+        planner.plan("开始核对", self.complete_inspection)
+
+        system_instruction = str(gateway.calls[0][0][0]["content"])
+        final_instruction = str(gateway.calls[1][0][-1]["content"])
+        for instruction in (system_instruction, final_instruction):
+            for key in (
+                '"action"',
+                '"status"',
+                '"required_inputs"',
+                '"missing_inputs"',
+                '"summary"',
+                '"warnings"',
+            ):
+                self.assertIn(key, instruction)
+            self.assertIn('"jessca_invoice_check"', instruction)
+            self.assertIn('"ready"', instruction)
+            self.assertIn('"blocked"', instruction)
+            self.assertIn('"invoice"', instruction)
+            self.assertIn('"reference"', instruction)
+            self.assertIn('"tc_invoice"', instruction)
+            self.assertIn("flat JSON object", instruction)
+            self.assertIn("No Markdown", instruction)
 
     def test_missing_reference_forces_blocked_even_when_model_says_ready(self) -> None:
         planner = self._planner([self._tool_reply(), self._plan_reply()])
@@ -46,28 +80,65 @@ class JesscaAgentPlannerTests(unittest.TestCase):
         self.assertIn("reference", result.plan.missing_inputs)
 
     def test_invalid_all_action_is_repaired_once(self) -> None:
-        planner = self._planner([
+        gateway = FakeGateway([
             self._tool_reply(),
             self._plan_reply(action="all"),
             self._plan_reply(),
         ])
+        planner = JesscaAgentPlanner(gateway, model_name="qwen3.5:9b")
 
         result = planner.plan("开始核对", self.complete_inspection)
 
         self.assertEqual(result.repair_count, 1)
         self.assertEqual(result.plan.action, "jessca_invoice_check")
+        self.assertEqual(gateway.call_count, 3)
+        self.assertEqual(gateway.calls[1][1], [])
+        self.assertEqual(gateway.calls[2][1], [])
+        repair_instruction = str(gateway.calls[2][0][-1]["content"])
+        for key in (
+            '"action"',
+            '"status"',
+            '"required_inputs"',
+            '"missing_inputs"',
+            '"summary"',
+            '"warnings"',
+        ):
+            self.assertIn(key, repair_instruction)
+        self.assertIn("No Markdown", repair_instruction)
+        self.assertIn("code fences", repair_instruction)
+        self.assertIn("tool calls", repair_instruction)
 
     def test_invalid_input_set_tool_argument_uses_the_single_repair(self) -> None:
-        planner = self._planner([
+        gateway = FakeGateway([
             self._tool_reply(input_set_id="another-input-set"),
             self._tool_reply(),
             self._plan_reply(),
         ])
+        planner = JesscaAgentPlanner(gateway, model_name="qwen3.5:9b")
 
         result = planner.plan("开始核对", self.complete_inspection)
 
         self.assertEqual(result.repair_count, 1)
         self.assertEqual(result.plan.status, "ready")
+        self.assertEqual([len(tools) for _, tools in gateway.calls], [1, 1, 0])
+
+    def test_fenced_agent_plan_wrapper_is_rejected_after_single_repair(self) -> None:
+        wrapped_reply = ModelReply(
+            content='```json\n{"AgentPlan": [{"action": "jessca_invoice_check"}]}\n```',
+            tool_calls=(),
+            total_duration_ms=15,
+            prompt_tokens=2,
+            completion_tokens=2,
+        )
+        gateway = FakeGateway([self._tool_reply(), wrapped_reply, wrapped_reply])
+        planner = JesscaAgentPlanner(gateway, model_name="qwen3.5:9b")
+
+        with self.assertRaises(PlanValidationError):
+            planner.plan("开始核对", self.complete_inspection)
+
+        self.assertEqual(gateway.call_count, 3)
+        self.assertEqual(gateway.calls[1][1], [])
+        self.assertEqual(gateway.calls[2][1], [])
 
     def test_second_invalid_response_fails_without_looping(self) -> None:
         gateway = FakeGateway([
@@ -94,8 +165,8 @@ class JesscaAgentPlannerTests(unittest.TestCase):
         self.assertNotIn(malicious_header, str(first_messages))
         self.assertNotIn(malicious_header, str(first_tools))
         self.assertEqual([tool["function"]["name"] for tool in first_tools], ["inspect_jessca_inputs"])
-        self.assertEqual(second_tools, first_tools)
-        assistant_message, tool_message = second_messages[-2:]
+        self.assertEqual(second_tools, [])
+        assistant_message, tool_message = second_messages[-3:-1]
         self.assertEqual(assistant_message, {
             "role": "assistant",
             "content": "",
@@ -109,9 +180,12 @@ class JesscaAgentPlannerTests(unittest.TestCase):
         self.assertEqual(tool_message["role"], "tool")
         self.assertEqual(tool_message["tool_name"], "inspect_jessca_inputs")
         self.assertNotIn("name", tool_message)
+        final_instruction = second_messages[-1]
+        self.assertEqual(final_instruction["role"], "user")
         tool_payload = json.loads(str(tool_message["content"]))
         self.assertIn(malicious_header, json.dumps(tool_payload["untrusted_file_metadata"]))
         self.assertNotIn(malicious_header, json.dumps({key: value for key, value in tool_payload.items() if key != "untrusted_file_metadata"}))
+        self.assertNotIn(malicious_header, str(final_instruction["content"]))
 
     @staticmethod
     def _inspection(
