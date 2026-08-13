@@ -1,6 +1,14 @@
 app:
   env: "local"
 
+agent:
+  enabled: false
+  model:
+    base_url: ""
+    name: ""
+    timeout_seconds: 20
+    keep_alive: "10m"
+
 database:
   mysql:
     host: "127.0.0.1"

@@ -15,6 +15,11 @@ class SettingsTest(unittest.TestCase):
         self.original_minio_secret_key = os.environ.get("TOS_MINIO_SECRET_KEY")
         self.original_minio_access_key_file = os.environ.get("TOS_MINIO_ACCESS_KEY_FILE")
         self.original_minio_secret_key_file = os.environ.get("TOS_MINIO_SECRET_KEY_FILE")
+        self.original_agent_enabled = os.environ.get("TOS_AGENT_ENABLED")
+        self.original_agent_model_base_url = os.environ.get("TOS_AGENT_MODEL_BASE_URL")
+        self.original_agent_model_name = os.environ.get("TOS_AGENT_MODEL_NAME")
+        self.original_agent_model_timeout_seconds = os.environ.get("TOS_AGENT_MODEL_TIMEOUT_SECONDS")
+        self.original_agent_model_keep_alive = os.environ.get("TOS_AGENT_MODEL_KEEP_ALIVE")
 
     def tearDown(self) -> None:
         restore_env(SETTINGS_FILE_ENV, self.original_settings_file)
@@ -23,6 +28,11 @@ class SettingsTest(unittest.TestCase):
         restore_env("TOS_MINIO_SECRET_KEY", self.original_minio_secret_key)
         restore_env("TOS_MINIO_ACCESS_KEY_FILE", self.original_minio_access_key_file)
         restore_env("TOS_MINIO_SECRET_KEY_FILE", self.original_minio_secret_key_file)
+        restore_env("TOS_AGENT_ENABLED", self.original_agent_enabled)
+        restore_env("TOS_AGENT_MODEL_BASE_URL", self.original_agent_model_base_url)
+        restore_env("TOS_AGENT_MODEL_NAME", self.original_agent_model_name)
+        restore_env("TOS_AGENT_MODEL_TIMEOUT_SECONDS", self.original_agent_model_timeout_seconds)
+        restore_env("TOS_AGENT_MODEL_KEEP_ALIVE", self.original_agent_model_keep_alive)
         get_settings(reload=True)
 
     def test_loads_yaml_and_masks_sensitive_values(self) -> None:
@@ -106,6 +116,21 @@ class SettingsTest(unittest.TestCase):
             settings = get_settings(reload=True)
 
         self.assertEqual(settings["storage"]["minio"]["secret_key"], "direct-secret")
+
+    def test_agent_environment_overrides_are_typed_and_masked(self) -> None:
+        os.environ["TOS_AGENT_ENABLED"] = "true"
+        os.environ["TOS_AGENT_MODEL_BASE_URL"] = "http://model.internal:11434"
+        os.environ["TOS_AGENT_MODEL_NAME"] = "qwen3.5:9b"
+        os.environ["TOS_AGENT_MODEL_TIMEOUT_SECONDS"] = "20"
+        os.environ["TOS_AGENT_MODEL_KEEP_ALIVE"] = "10m"
+
+        settings = get_settings(reload=True)
+        summary = get_settings_summary()
+
+        self.assertIs(settings["agent"]["enabled"], True)
+        self.assertEqual(settings["agent"]["model"]["timeout_seconds"], 20)
+        self.assertEqual(settings["agent"]["model"]["keep_alive"], "10m")
+        self.assertEqual(summary["agent"]["model"]["base_url"], "ht****34")
 
 
 def restore_env(name: str, value: str | None) -> None:
