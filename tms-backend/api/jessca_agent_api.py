@@ -69,8 +69,7 @@ def shutdown_jessca_agent_service() -> None:
     if _started_service is not None:
         _started_service.close()
     _started_service = None
-    if service_factory is _cached_service:
-        _cached_service.cache_clear()
+    _cached_service.cache_clear()
 
 
 @router.get("/health", response_model=AgentHealthResponse)
@@ -82,12 +81,17 @@ def health() -> AgentHealthResponse:
 async def create_run(
     goal: str = Form(..., min_length=1, max_length=2000),
     invoices: list[UploadFile] | None = File(None),
-    reference_file: UploadFile | None = File(None),
+    reference_file: list[UploadFile] | None = File(None),
     tc_invoice_files: list[UploadFile] | None = File(None),
 ) -> PublicAgentRun:
-    return _invoke(
-        lambda service: service.create_run(goal, invoices, reference_file, tc_invoice_files)
-    )
+    uploads = (*tuple(invoices or ()), *tuple(reference_file or ()), *tuple(tc_invoice_files or ()))
+    try:
+        return _invoke(
+            lambda service: service.create_run(goal, invoices, reference_file, tc_invoice_files)
+        )
+    finally:
+        for upload in uploads:
+            await upload.close()
 
 
 @router.post("/runs/{run_id}/plan", response_model=PlanResponse, response_model_exclude_none=True)

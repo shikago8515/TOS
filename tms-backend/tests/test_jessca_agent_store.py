@@ -91,6 +91,28 @@ class JesscaAgentRunStoreTests(unittest.TestCase):
         self.assertEqual(persisted.goal, "核对发票")
         self.assertEqual(persisted.status, "draft")
 
+    def test_inspection_then_planning_are_separate_transitions(self) -> None:
+        inspecting = self.store.begin_inspection(self.run_id)
+        planning = self.store.begin_planning(self.run_id)
+
+        self.assertEqual(inspecting.status, "inspecting")
+        self.assertEqual(planning.status, "planning")
+        self.assertEqual(planning.plan_version, 1)
+
+    def test_recovery_fails_all_interrupted_inspection_and_execution_states(self) -> None:
+        run_ids = [self.run_id]
+        for _ in range(3):
+            run_ids.append(self.store.create_run("恢复").run_id)
+        for run_id, status in zip(run_ids, ("inspecting", "planning", "confirmed", "running"), strict=True):
+            with closing(sqlite3.connect(self.database_path)) as connection:
+                connection.execute("UPDATE agent_runs SET status = ? WHERE run_id = ?", (status, run_id))
+                connection.commit()
+
+        recovered_count = self.store.recover_interrupted_executions()
+
+        self.assertEqual(recovered_count, 4)
+        self.assertEqual([self.store.get_run(run_id).status for run_id in run_ids], ["failed"] * 4)
+
     def test_ready_plan_returns_plain_token_but_stores_only_digest(self) -> None:
         self.store.replace_inputs(self.run_id, self.inputs)
         self.store.begin_planning(self.run_id)

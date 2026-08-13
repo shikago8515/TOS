@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Protocol
 
 from fastapi import UploadFile
-from pydantic import ValidationError
 
 from modules.jessca_execution_service import (
     JesscaExecutionRequest,
@@ -23,9 +22,9 @@ from utils.file_utils import copy_upload_to_path, validate_upload_filename
 from utils.settings import BACKEND_ROOT
 
 from .config import AgentConfigurationError, AgentDisabledError, JesscaAgentConfig, load_jessca_agent_config
-from .inspection import InputBoundaryError, inspect_jessca_inputs
-from .ollama_gateway import ModelHealth, ModelProtocolError, ModelUnavailableError, OllamaGateway
-from .planner import JesscaAgentPlanner, PlanValidationError, PlanningResult
+from .inspection import inspect_jessca_inputs
+from .ollama_gateway import ModelHealth, ModelUnavailableError, OllamaGateway
+from .planner import JesscaAgentPlanner, PlanningResult
 from .schemas import (
     AgentHealthResponse,
     ConfirmRunRequest,
@@ -34,6 +33,8 @@ from .schemas import (
     PublicAgentPlan,
     PublicAgentRun,
     PublicExecutionResult,
+    PublicInputInspection,
+    PublicInspectedFile,
     PublicStoredInput,
     StoredInput,
 )
@@ -55,6 +56,7 @@ _MAX_TC_INVOICE_FILES = 20
 _PDF_EXTENSIONS = {".pdf"}
 _OUTPUT_EXTENSIONS = {".xlsx", ".xlsm"}
 _HASH_CHUNK_SIZE = 1024 * 1024
+_MAX_SAFE_STORED_FILENAME_BYTES = 240
 
 
 class AgentRunValidationError(ValueError):
@@ -129,19 +131,22 @@ class JesscaAgentService:
         self,
         goal: str,
         invoices: Sequence[UploadFile] | None,
-        reference_file: UploadFile | None,
+        reference_files: Sequence[UploadFile] | None,
         tc_invoice_files: Sequence[UploadFile] | None,
     ) -> PublicAgentRun:
         self._config.require_enabled()
         normalized_goal = _validate_goal(goal)
         invoice_uploads = tuple(invoices or ())
+        reference_uploads = tuple(reference_files or ())
         tc_uploads = tuple(tc_invoice_files or ())
         if len(invoice_uploads) > _MAX_INVOICE_FILES:
             raise AgentRunValidationError("最多可上传 20 个发票文件。")
         if len(tc_uploads) > _MAX_TC_INVOICE_FILES:
             raise AgentRunValidationError("最多可上传 20 个 TC INV PDF。")
+        if len(reference_uploads) > 1:
+            raise AgentRunValidationError("参考文件最多只能上传 1 个。")
 
-        pending_uploads = _validate_uploads(invoice_uploads, reference_file, tc_uploads)
+        pending_uploads = _validate_uploads(invoice_uploads, reference_uploads, tc_uploads)
         run_id = uuid.uuid4().hex
         runs_dir = self._config.data_dir.resolve() / "runs"
         staging_root = runs_dir / f".pending-{run_id}"
@@ -172,17 +177,19 @@ class JesscaAgentService:
         if existing.status not in {"draft", "blocked", "awaiting_confirmation"}:
             raise InvalidStateTransitionError("当前状态不允许生成规划。")
 
-        planning_run = self._store.begin_planning(safe_run_id)
+        inspecting_run = self._store.begin_inspection(safe_run_id)
         _run_root, inputs_dir, _outputs_dir = self._run_directories(safe_run_id, create=False)
         try:
-            inspection = self._inspect_inputs(safe_run_id, planning_run.inputs, inputs_dir)
+            inspection = self._inspect_inputs(safe_run_id, inspecting_run.inputs, inputs_dir)
+        except Exception:
+            failed = self._store.mark_failed(safe_run_id, "invalid_input")
+            return PlanResponse(run=_to_public_run(failed), plan_version=failed.plan_version)
+        planning_run = self._store.begin_planning(safe_run_id)
+        try:
             planning_result = self._planner.plan(planning_run.goal, inspection)
             planning_result = _enforce_inspection_requirements(planning_result, inspection)
             challenge = self._store.save_plan(safe_run_id, inspection, planning_result)
-        except (InputBoundaryError, ValidationError, AgentRunValidationError):
-            failed = self._store.mark_failed(safe_run_id, "invalid_input")
-            return PlanResponse(run=_to_public_run(failed), plan_version=failed.plan_version)
-        except (ModelUnavailableError, ModelProtocolError, PlanValidationError):
+        except Exception:
             self._store.mark_failed(safe_run_id, "model_unavailable")
             raise ModelUnavailableError("AI 模型服务暂时不可用，请稍后重试。")
         return PlanResponse(
@@ -306,14 +313,14 @@ def _validate_run_id(run_id: str) -> str:
 
 def _validate_uploads(
     invoices: Sequence[UploadFile],
-    reference_file: UploadFile | None,
+    reference_files: Sequence[UploadFile],
     tc_invoice_files: Sequence[UploadFile],
 ) -> tuple[tuple[str, str, UploadFile], ...]:
     validated: list[tuple[str, str, UploadFile]] = []
     for upload in invoices:
         validated.append(("invoice", _validate_upload_name(upload, ALLOWED_EXCEL_EXTENSIONS, "发票文件"), upload))
-    if reference_file is not None:
-        validated.append(("reference", _validate_upload_name(reference_file, ALLOWED_EXCEL_EXTENSIONS, "参考文件"), reference_file))
+    for upload in reference_files:
+        validated.append(("reference", _validate_upload_name(upload, ALLOWED_EXCEL_EXTENSIONS, "参考文件"), upload))
     for upload in tc_invoice_files:
         validated.append(("tc_invoice", _validate_upload_name(upload, _PDF_EXTENSIONS, "TC INV PDF"), upload))
     return tuple(validated)
@@ -324,6 +331,8 @@ def _validate_upload_name(upload: UploadFile, extensions: set[str], label: str) 
         safe_name = validate_upload_filename(upload.filename, extensions, label)
     except ValueError as error:
         raise AgentRunValidationError(str(error)) from error
+    if len(f"{'f' * 32}_{safe_name}".encode("utf-8")) > _MAX_SAFE_STORED_FILENAME_BYTES:
+        raise AgentRunValidationError("文件名过长，请缩短后重试。")
     size = _upload_size(upload)
     if size > _MAX_UPLOAD_BYTES:
         raise AgentRunValidationError(f"{label} 不能超过 25 MiB。")
@@ -419,7 +428,7 @@ def _enforce_inspection_requirements(
 
 
 def _to_public_run(run: AgentRun) -> PublicAgentRun:
-    status = "running" if run.status in {"confirmed", "running"} else run.status
+    status = "running" if run.status in {"confirmed", "running"} else "planning" if run.status == "inspecting" else run.status
     result = _to_public_result(run.result) if run.result is not None else None
     return PublicAgentRun(
         run_id=run.run_id,
@@ -436,7 +445,7 @@ def _to_public_run(run: AgentRun) -> PublicAgentRun:
             )
             for item in run.inputs
         ),
-        inspection=run.inspection,
+        inspection=_to_public_inspection(run.inspection),
         plan=(PublicAgentPlan(**run.plan.model_dump()) if run.plan is not None else None),
         model_name=run.model_name,
         model_duration_ms=run.model_duration_ms,
@@ -445,6 +454,31 @@ def _to_public_run(run: AgentRun) -> PublicAgentRun:
         public_error=run.public_error,
         created_at=run.created_at,
         updated_at=run.updated_at,
+    )
+
+
+def _to_public_inspection(inspection: InputInspection | None) -> PublicInputInspection | None:
+    if inspection is None:
+        return None
+    return PublicInputInspection(
+        input_set_id=inspection.input_set_id,
+        files=tuple(
+            PublicInspectedFile(
+                input_id=file.input_id,
+                role=file.role,
+                original_name=file.original_name,
+                extension=file.extension,
+                size_bytes=file.size_bytes,
+                sha256=file.sha256,
+                sheet_names=file.sheet_names,
+                candidate_headers=file.candidate_headers,
+                page_count=file.page_count,
+                warnings=file.warnings,
+            )
+            for file in inspection.files
+        ),
+        missing_inputs=inspection.missing_inputs,
+        warnings=inspection.warnings,
     )
 
 

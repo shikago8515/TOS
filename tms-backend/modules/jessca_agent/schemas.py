@@ -101,6 +101,26 @@ class PublicAgentPlan(_PublicModel):
     warnings: tuple[str, ...] = Field(default=(), max_length=20)
 
 
+class PublicInspectedFile(_PublicModel):
+    input_id: str = Field(min_length=1, max_length=128)
+    role: InputRole
+    original_name: str = Field(min_length=1, max_length=255)
+    extension: str = Field(min_length=1, max_length=10)
+    size_bytes: int = Field(ge=0, le=26_214_400)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    sheet_names: tuple[str, ...] = Field(default=(), max_length=10)
+    candidate_headers: tuple[str, ...] = Field(default=(), max_length=20)
+    page_count: int | None = Field(default=None, ge=0, le=100_000)
+    warnings: tuple[str, ...] = Field(default=(), max_length=20)
+
+
+class PublicInputInspection(_PublicModel):
+    input_set_id: str = Field(min_length=1, max_length=128)
+    files: tuple[PublicInspectedFile, ...] = Field(default=(), max_length=41)
+    missing_inputs: tuple[InputRole, ...] = Field(default=(), max_length=3)
+    warnings: tuple[str, ...] = Field(default=(), max_length=20)
+
+
 class PublicExecutionResult(_PublicModel):
     success: bool
     message: str = Field(default="", max_length=500)
@@ -122,7 +142,7 @@ class PublicAgentRun(_PublicModel):
     goal: str = Field(min_length=1, max_length=2_000)
     plan_version: int = Field(ge=0)
     inputs: tuple[PublicStoredInput, ...] = Field(default=(), max_length=41)
-    inspection: InputInspection | None = None
+    inspection: PublicInputInspection | None = None
     plan: PublicAgentPlan | None = None
     model_name: str | None = Field(default=None, max_length=255)
     model_duration_ms: int | None = Field(default=None, ge=0)

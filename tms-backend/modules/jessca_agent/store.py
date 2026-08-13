@@ -18,6 +18,7 @@ from .schemas import AgentPlan, InputInspection, StoredInput
 
 AgentRunStatus = Literal[
     "draft",
+    "inspecting",
     "planning",
     "awaiting_confirmation",
     "blocked",
@@ -75,6 +76,7 @@ CREATE TABLE IF NOT EXISTS agent_run_events (
 
 _EVENT_STATUSES = frozenset({
     "draft",
+    "inspecting",
     "planning",
     "awaiting_confirmation",
     "blocked",
@@ -217,8 +219,9 @@ class AgentRunStore:
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             current = _fetch_required_run(connection, run_id)
-            if current.status not in {"draft", "blocked", "awaiting_confirmation"}:
+            if current.status not in {"draft", "inspecting", "awaiting_confirmation"}:
                 raise InvalidStateTransitionError("当前状态不允许生成规划。")
+            plan_version = current.plan_version if current.status == "inspecting" else current.plan_version + 1
             connection.execute(
                 """
                 UPDATE agent_runs
@@ -228,13 +231,41 @@ class AgentRunStore:
                     result_json = NULL, public_error = NULL, updated_at = ?
                 WHERE run_id = ?
                 """,
-                ("planning", current.plan_version + 1, now, run_id),
+                ("planning", plan_version, now, run_id),
             )
             _record_event(
                 connection,
                 run_id,
-                "planning_started" if current.status == "draft" else "replan_started",
-                {"status": "planning", "plan_version": current.plan_version + 1},
+                "replan_started" if current.status == "awaiting_confirmation" else "planning_started",
+                {"status": "planning", "plan_version": plan_version},
+                now,
+            )
+            return _fetch_required_run(connection, run_id)
+
+    def begin_inspection(self, run_id: str) -> AgentRun:
+        now = _utc_now()
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            current = _fetch_required_run(connection, run_id)
+            if current.status not in {"draft", "blocked", "awaiting_confirmation"}:
+                raise InvalidStateTransitionError("当前状态不允许检查输入文件。")
+            plan_version = current.plan_version + 1
+            connection.execute(
+                """
+                UPDATE agent_runs
+                SET status = ?, plan_version = ?, inspection_json = NULL, plan_json = NULL,
+                    model_name = NULL, model_duration_ms = NULL, repair_count = 0,
+                    confirmation_token_digest = NULL, confirmed_at = NULL,
+                    result_json = NULL, public_error = NULL, updated_at = ?
+                WHERE run_id = ?
+                """,
+                ("inspecting", plan_version, now, run_id),
+            )
+            _record_event(
+                connection,
+                run_id,
+                "inspection_started" if current.status == "draft" else "replan_started",
+                {"status": "inspecting", "plan_version": plan_version},
                 now,
             )
             return _fetch_required_run(connection, run_id)
@@ -249,10 +280,10 @@ class AgentRunStore:
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             current = _fetch_required_run(connection, run_id)
-            if current.status not in {"draft", "planning"}:
+            if current.status != "planning":
                 raise InvalidStateTransitionError("当前状态不允许保存规划。")
 
-            plan_version = current.plan_version if current.status == "planning" else current.plan_version + 1
+            plan_version = current.plan_version
             status: AgentRunStatus = "awaiting_confirmation" if result.plan.status == "ready" else "blocked"
             confirmation_token = secrets.token_urlsafe(32) if status == "awaiting_confirmation" else None
             confirmation_token_digest = (
@@ -350,7 +381,7 @@ class AgentRunStore:
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             current = _fetch_required_run(connection, run_id)
-            if current.status not in {"planning", "confirmed", "running"}:
+            if current.status not in {"inspecting", "planning", "confirmed", "running"}:
                 raise InvalidStateTransitionError("当前状态不允许标记失败。")
             connection.execute(
                 """
@@ -366,7 +397,7 @@ class AgentRunStore:
     def cancel(self, run_id: str) -> AgentRun:
         return self._transition(
             run_id,
-            {"draft", "planning", "blocked", "awaiting_confirmation", "confirmed"},
+            {"draft", "inspecting", "planning", "blocked", "awaiting_confirmation", "confirmed"},
             "cancelled",
             "run_cancelled",
         )
@@ -387,8 +418,8 @@ class AgentRunStore:
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             rows = connection.execute(
-                "SELECT run_id FROM agent_runs WHERE status IN (?, ?)",
-                ("confirmed", "running"),
+                "SELECT run_id FROM agent_runs WHERE status IN (?, ?, ?, ?)",
+                ("inspecting", "planning", "confirmed", "running"),
             ).fetchall()
             for row in rows:
                 run_id = row["run_id"]

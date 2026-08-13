@@ -181,6 +181,21 @@ class JesscaAgentApiTests(unittest.TestCase):
 
                 self.assertEqual(response.status_code, 400)
 
+    def test_create_run_rejects_repeated_reference_and_windows_unsafe_basename_length(self) -> None:
+        repeated_reference = self.client.post(
+            "/api/agent/jessca/runs",
+            data={"goal": "核对"},
+            files=[
+                ("invoices", ("invoice.xlsx", b"invoice", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")),
+                ("reference_file", ("reference-a.xlsx", b"reference", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")),
+                ("reference_file", ("reference-b.xlsx", b"reference", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")),
+            ],
+        )
+        too_long_name = self._post_run(invoice_name=("x" * 225) + ".xlsx")
+
+        self.assertEqual(repeated_reference.status_code, 400)
+        self.assertEqual(too_long_name.status_code, 400)
+
     def test_create_run_rejects_more_than_twenty_invoices_and_large_file(self) -> None:
         many_files = [
             ("invoices", (f"invoice-{index}.xlsx", b"invoice", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
@@ -357,6 +372,45 @@ class JesscaAgentApiTests(unittest.TestCase):
         self.assertEqual(response.json()["run"]["status"], "failed")
         self.assertEqual(self.service._store.get_run(created["runId"]).status, "failed")
 
+    def test_unexpected_inspection_and_planner_errors_are_failed_without_stuck_state(self) -> None:
+        def broken_inspection(_input_set_id: str, _inputs: tuple[StoredInput, ...], _input_dir: Path) -> InputInspection:
+            raise RuntimeError("D:\\private\\inspection.xlsx")
+
+        self.service = self._service_with_inspection(broken_inspection)
+        inspection_run = self._post_run().json()
+        inspection_response = self.client.post(f"/api/agent/jessca/runs/{inspection_run['runId']}/plan")
+
+        self.assertEqual(inspection_response.status_code, 200)
+        self.assertEqual(self.service._store.get_run(inspection_run["runId"]).status, "failed")
+
+        class _BrokenPlanner:
+            def plan(self, _goal: str, _inspection: InputInspection) -> PlanningResult:
+                raise RuntimeError("D:\\private\\model.txt")
+
+        self.service = self._service_with_planner(_BrokenPlanner())
+        planner_run = self._post_run().json()
+        planner_response = self.client.post(f"/api/agent/jessca/runs/{planner_run['runId']}/plan")
+
+        self.assertEqual(planner_response.status_code, 503)
+        self.assertEqual(self.service._store.get_run(planner_run["runId"]).status, "failed")
+        self.assertNotIn("private", planner_response.text)
+
+    def test_public_inspection_uses_only_camel_case_fields(self) -> None:
+        created = self._post_run().json()
+        planned = self.client.post(f"/api/agent/jessca/runs/{created['runId']}/plan").json()
+        inspection = planned["run"]["inspection"]
+        file_metadata = inspection["files"][0]
+
+        self.assertIn("inputSetId", inspection)
+        self.assertIn("missingInputs", inspection)
+        self.assertIn("originalName", file_metadata)
+        self.assertIn("sheetNames", file_metadata)
+        self.assertIn("candidateHeaders", file_metadata)
+        self.assertNotIn("input_set_id", inspection)
+        self.assertNotIn("original_name", file_metadata)
+        schema = self.client.get("/openapi.json").json()["components"]["schemas"]
+        self.assertIn("pageCount", schema["PublicInspectedFile"]["properties"])
+
     def test_agent_validation_errors_return_400_not_422(self) -> None:
         empty_goal = self.client.post("/api/agent/jessca/runs", data={"goal": ""})
         too_long_goal = self.client.post("/api/agent/jessca/runs", data={"goal": "x" * 2001})
@@ -374,6 +428,11 @@ class JesscaAgentApiTests(unittest.TestCase):
         for response in (empty_goal, too_long_goal, empty_token, zero_version):
             self.assertEqual(response.status_code, 400)
             self.assertNotIn("validation error", response.text.lower())
+
+    def test_legacy_jessca_validation_remains_422(self) -> None:
+        response = self.client.post("/api/jessca/process")
+
+        self.assertEqual(response.status_code, 422)
 
     def test_service_recovers_confirmed_run_without_replaying_execution(self) -> None:
         created = self._post_run().json()
@@ -442,7 +501,6 @@ class JesscaAgentApiTests(unittest.TestCase):
                 connection.commit()
             jessca_agent_api.service_factory = jessca_agent_api._cached_service
             jessca_agent_api._cached_service.cache_clear()
-
             with TestClient(main.app):
                 recovered = AgentRunStore(database_path).get_run(seeded.run_id)
                 self.assertEqual(recovered.status, "failed")
@@ -455,6 +513,35 @@ class JesscaAgentApiTests(unittest.TestCase):
                 else:
                     os.environ[key] = value
             get_settings(reload=True)
+            jessca_agent_api._cached_service.cache_clear()
+
+    def test_shutdown_clears_cached_service_before_next_request(self) -> None:
+        from api import jessca_agent_api
+
+        closed_services: list[object] = []
+
+        class _FactoryService:
+            def recover_interrupted_runs(self) -> int:
+                return 0
+
+            def close(self) -> None:
+                closed_services.append(self)
+
+        original_build = jessca_agent_api.build_jessca_agent_service
+        try:
+            jessca_agent_api.service_factory = jessca_agent_api._cached_service
+            jessca_agent_api._cached_service.cache_clear()
+            jessca_agent_api.build_jessca_agent_service = _FactoryService
+            first = jessca_agent_api._cached_service()
+            jessca_agent_api._started_service = first
+
+            jessca_agent_api.shutdown_jessca_agent_service()
+            second = jessca_agent_api._cached_service()
+
+            self.assertEqual(closed_services, [first])
+            self.assertIsNot(first, second)
+        finally:
+            jessca_agent_api.build_jessca_agent_service = original_build
             jessca_agent_api._cached_service.cache_clear()
 
     def test_agent_downloads_are_isolated_per_run(self) -> None:
@@ -525,6 +612,23 @@ class JesscaAgentApiTests(unittest.TestCase):
             planner=planner,
             execution_service=self.execution,
             inspect_inputs=self._inspect_inputs,
+            model_health=lambda: ModelHealth(True, "synthetic", "synthetic-model", "可用"),
+        )
+
+    def _service_with_inspection(self, inspection: object) -> JesscaAgentService:
+        return JesscaAgentService(
+            config=JesscaAgentConfig(
+                enabled=True,
+                base_url="http://model.invalid",
+                model_name="synthetic-model",
+                timeout_seconds=1,
+                keep_alive="1m",
+                data_dir=self.root / "agent-data",
+            ),
+            store=AgentRunStore(self.root / "agent-runs.sqlite3"),
+            planner=self.planner,
+            execution_service=self.execution,
+            inspect_inputs=inspection,
             model_health=lambda: ModelHealth(True, "synthetic", "synthetic-model", "可用"),
         )
 
