@@ -14,7 +14,7 @@
 
 - 使用者：仅当前开发者本人。
 - 运行环境：TOS 前端和 FastAPI 后端运行在开发电脑。
-- 模型服务：内网 `172.16.48.193` 上的 Ollama，模型为 `qwen3.5:9b`。
+- 模型服务：由本机私有环境变量配置的内网 Ollama，模型为 `qwen3.5:9b`；真实地址不进入仓库。
 - 原始 Excel/PDF 留在开发电脑；模型只接收后端提取的结构化摘要。
 - 不部署 Dify、Redis、RabbitMQ 或新的服务器应用。
 - 不修改现有 `/api/jessca/process` 请求与响应契约。
@@ -58,7 +58,7 @@ flowchart LR
   U["Jessca Agent 页面"] --> A["本机 FastAPI Agent API"]
   A --> I["确定性文件检查器"]
   I --> G["Ollama Gateway"]
-  G --> M["172.16.48.193 / qwen3.5:9b"]
+  G --> M["private Ollama / qwen3.5:9b"]
   A --> V["计划校验与确认门"]
   V --> J["现有 Jessca 处理模块"]
   A --> R["本地 Agent Run Store"]
@@ -207,7 +207,7 @@ cancelled
 
 ## 10. 安全边界
 
-- 前端不得直接连接 `172.16.48.193:11434`。
+- 前端不得直接连接私有 Ollama 地址。
 - Ollama 地址仅由本机后端私有配置读取，不提交仓库。
 - 模型工具参数不接受绝对路径、URL、Shell 字符串或任意模块名。
 - 上传单据中的文字全部视为不可信数据，不得作为系统指令。

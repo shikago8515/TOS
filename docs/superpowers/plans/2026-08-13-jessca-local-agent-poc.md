@@ -12,14 +12,15 @@
 
 - Use only the current developer's local environment; do not deploy the PoC to a server.
 - Keep raw Excel/PDF files on the development computer; send only deterministic, sanitized metadata to Ollama.
-- Configure the model service through ignored local settings/environment variables; never hard-code `172.16.48.193`, credentials, tokens, or internal URLs in source.
+- Configure the model service through ignored local settings/environment variables; never hard-code real internal IPs, credentials, tokens, or internal URLs in source or tracked documentation.
 - Keep `/api/jessca/process`, its form fields, response schema, download URL, and history module id compatible.
 - Do not add Dify, Redis, RabbitMQ, a vector database, an Agent framework, or a new Python/Node dependency.
 - The model may call only the read-only `inspect_jessca_inputs` tool; it must never receive an execution, filesystem, database, Shell, browser, URL-fetching, or arbitrary-module tool.
 - Confirmation must be explicit, version-bound, one-time, and idempotent; no Jessca execution may occur before it.
+- `confirmed` is an internal SQLite transition state used only between token consumption and execution start; public API/UI responses map it to `running`, so the public status union remains the one defined by the design.
 - Use `qwen3.5:9b`, `temperature=0`, bounded output, one repair attempt, and a configurable 5-10 minute `keep_alive`.
 - Keep the feature disabled by default through `TOS_AGENT_ENABLED=false`.
-- Preserve all user changes. Execute implementation in an isolated `codex/jessca-local-agent-poc` worktree created from current `main`; do not merge or push until the user explicitly approves the tested PoC.
+- Preserve all user changes. Execute implementation in an isolated `codex/jessca-local-agent-poc` worktree created from current `main`. This PoC is local-test-only: do not push it to Gitea, merge it into `main`, or deploy it to any server.
 - Do not use production-sensitive documents in automated or integration tests; use synthetic fixtures.
 
 ---
@@ -702,7 +703,7 @@ validate and save blocked or awaiting_confirmation plan
 return public response; token appears only on newly-created ready challenge
 ```
 
-`confirm_run()` uses the store transaction to consume the plan-version token before execution, then marks `running`, calls the execution service with run-owned paths, and stores `succeeded` or a sanitized `failed`. If the process stops after consuming the token but before completion, GET exposes `confirmed` or `running`; first-phase recovery marks runs left in these states as `failed` with “上次本地执行被中断，请创建新任务重试。” It must not auto-retry a side-effecting execution.
+`confirm_run()` uses the store transaction to consume the plan-version token before execution, then marks `running`, calls the execution service with run-owned paths, and stores `succeeded` or a sanitized `failed`. `confirmed` remains internal; public reads map both `confirmed` and `running` to `running`. If the process stops after consuming the token but before completion, first-phase recovery marks runs left in these internal states as `failed` with “上次本地执行被中断，请创建新任务重试。” It must not auto-retry a side-effecting execution.
 
 - [ ] **Step 5: Implement the typed router and register it**
 
@@ -1005,7 +1006,7 @@ Expected: FAIL because the evaluator does not exist.
 
 - [ ] **Step 3: Implement the evaluator and package script**
 
-The evaluator uses built-in Node `fetch`, uploads only generated synthetic workbooks/PDF placeholders from a temporary directory, creates/plans Runs, and never confirms them. Run 20 complete-input plans and 20 missing-reference plans. It records normalized status/action and durations only. It exits nonzero if:
+The evaluator uses built-in Node `fetch`, invokes the repository Python runtime through `child_process.execFile` to generate synthetic workbooks/PDF placeholders in a temporary directory, creates/plans Runs, and never confirms them. This avoids adding a Node workbook dependency. Run 20 complete-input plans and 20 missing-reference plans. It records normalized status/action and durations only. It exits nonzero if:
 
 - Any complete-input plan does not select `jessca_invoice_check` and reach `awaiting_confirmation`.
 - Any missing-reference plan reaches `awaiting_confirmation`.
@@ -1096,7 +1097,7 @@ git commit -m "test: 添加Jessca Agent试点评估"
 
 - [ ] **Step 11: Present the PoC for user acceptance before any integration**
 
-Report exact test counts, live p50/p95/max, tool-selection/blocking rates, the manual confirmation result, and any remaining risk. Do not push, merge, deploy, or edit `AGENTS.md` until the user explicitly accepts the PoC.
+Report exact test counts, live p50/p95/max, tool-selection/blocking rates, the manual confirmation result, and any remaining risk. This PoC remains local-test-only: do not push, merge, deploy, or edit `AGENTS.md` after validation.
 
 ---
 
