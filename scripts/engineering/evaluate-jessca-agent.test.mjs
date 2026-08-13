@@ -97,6 +97,16 @@ test('detects embedded local paths and case-insensitive model base URLs without 
     ),
     ['modelBaseUrl'],
   )
+  for (const suffix of ['。', '，', '）', '】']) {
+    assert.deepEqual(
+      scanResponseForSensitiveData(
+        { message: `model=http://model.example/api${suffix}` },
+        { modelBaseUrl: 'http://model.example/api' },
+      ),
+      ['modelBaseUrl'],
+      `expected Unicode suffix ${suffix} to terminate the URL candidate`,
+    )
+  }
   assert.deepEqual(scanResponseForSensitiveData({ message: 'the API does not call /confirm' }), [])
 })
 
