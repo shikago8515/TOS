@@ -91,6 +91,19 @@ class JesscaAgentPlannerTests(unittest.TestCase):
         self.assertEqual(result.plan.status, "blocked")
         self.assertIn("reference", result.plan.missing_inputs)
 
+    def test_model_reported_missing_input_forces_blocked_with_complete_inspection(self) -> None:
+        plan_payload = self._valid_plan_payload()
+        plan_payload["missing_inputs"] = ["reference"]
+        planner = self._planner([
+            self._tool_reply(),
+            self._raw_plan_reply(plan_payload),
+        ])
+
+        result = planner.plan("开始核对", self.complete_inspection)
+
+        self.assertEqual(result.plan.status, "blocked")
+        self.assertEqual(result.plan.missing_inputs, ("reference",))
+
     def test_invalid_all_action_is_repaired_once(self) -> None:
         gateway = FakeGateway([
             self._tool_reply(),

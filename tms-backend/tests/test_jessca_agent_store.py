@@ -268,6 +268,27 @@ class JesscaAgentRunStoreTests(unittest.TestCase):
         self.assertIsNone(challenge.confirmation_token)
         self.assertEqual(challenge.run.status, "blocked")
 
+    def test_ready_plan_with_missing_inputs_has_no_confirmation_token(self) -> None:
+        self.store.replace_inputs(self.run_id, self.inputs)
+        self.store.begin_planning(self.run_id)
+        inconsistent_result = PlanningResult(
+            plan=self.planning_result.plan.model_copy(update={"missing_inputs": ("reference",)}),
+            model_name="qwen3.5:9b",
+            duration_ms=42,
+            repair_count=0,
+        )
+
+        challenge = self.store.save_plan(self.run_id, self.inspection, inconsistent_result)
+        with closing(sqlite3.connect(self.database_path)) as connection:
+            raw_digest = connection.execute(
+                "SELECT confirmation_token_digest FROM agent_runs WHERE run_id = ?",
+                (self.run_id,),
+            ).fetchone()[0]
+
+        self.assertEqual(challenge.run.status, "blocked")
+        self.assertIsNone(challenge.confirmation_token)
+        self.assertIsNone(raw_digest)
+
     def test_events_do_not_contain_local_paths_or_confirmation_tokens(self) -> None:
         self.store.replace_inputs(self.run_id, self.inputs)
         self.store.begin_planning(self.run_id)

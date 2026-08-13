@@ -255,7 +255,7 @@ def _normalize_plan_fields(raw_plan: dict[str, object]) -> dict[str, object]:
 
 def _force_missing_inputs_blocked(plan: AgentPlan, inspection: InputInspection) -> AgentPlan:
     missing_inputs = _ordered_union(plan.missing_inputs, inspection.missing_inputs)
-    if inspection.missing_inputs:
+    if missing_inputs:
         return plan.model_copy(update={"status": "blocked", "missing_inputs": missing_inputs})
     return plan.model_copy(update={"missing_inputs": missing_inputs})
 

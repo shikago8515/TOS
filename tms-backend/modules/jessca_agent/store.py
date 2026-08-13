@@ -284,7 +284,8 @@ class AgentRunStore:
                 raise InvalidStateTransitionError("当前状态不允许保存规划。")
 
             plan_version = current.plan_version
-            status: AgentRunStatus = "awaiting_confirmation" if result.plan.status == "ready" else "blocked"
+            is_confirmable = result.plan.status == "ready" and not result.plan.missing_inputs
+            status: AgentRunStatus = "awaiting_confirmation" if is_confirmable else "blocked"
             confirmation_token = secrets.token_urlsafe(32) if status == "awaiting_confirmation" else None
             confirmation_token_digest = (
                 _token_digest(confirmation_token) if confirmation_token is not None else None

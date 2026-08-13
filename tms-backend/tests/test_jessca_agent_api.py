@@ -26,7 +26,13 @@ from modules.jessca_agent.ollama_gateway import (  # noqa: E402
     ModelUnavailableError,
 )
 from modules.jessca_agent.planner import PlanningResult  # noqa: E402
-from modules.jessca_agent.schemas import AgentPlan, InputInspection, InspectedFile, StoredInput  # noqa: E402
+from modules.jessca_agent.schemas import (  # noqa: E402
+    AgentPlan,
+    InputInspection,
+    InputRole,
+    InspectedFile,
+    StoredInput,
+)
 from modules.jessca_agent.service import JesscaAgentService  # noqa: E402
 from modules.jessca_agent.store import AgentRunStore  # noqa: E402
 from modules.jessca_execution_service import JesscaExecutionResult  # noqa: E402
@@ -35,6 +41,7 @@ from modules.jessca_execution_service import JesscaExecutionResult  # noqa: E402
 class _FakePlanner:
     def __init__(self) -> None:
         self.ready = True
+        self.missing_inputs_override: tuple[InputRole, ...] | None = None
 
     def plan(self, _goal: str, inspection: InputInspection) -> PlanningResult:
         return PlanningResult(
@@ -42,7 +49,11 @@ class _FakePlanner:
                 action="jessca_invoice_check",
                 status="ready" if self.ready else "blocked",
                 required_inputs=("invoice", "reference"),
-                missing_inputs=inspection.missing_inputs,
+                missing_inputs=(
+                    inspection.missing_inputs
+                    if self.missing_inputs_override is None
+                    else self.missing_inputs_override
+                ),
                 summary="执行现有 Jessca 发票核对规则。",
             ),
             model_name="synthetic-model",
@@ -268,6 +279,26 @@ class JesscaAgentApiTests(unittest.TestCase):
         self.assertTrue(ready_plan.json()["confirmationToken"])
         self.assertNotIn("confirmationToken", fetched.json())
         self.assertNotIn(str(self.root), fetched.text)
+
+    def test_model_reported_missing_input_cannot_be_confirmed_or_executed(self) -> None:
+        self.planner.missing_inputs_override = ("reference",)
+        created = self._post_run().json()
+
+        planned = self.client.post(f"/api/agent/jessca/runs/{created['runId']}/plan")
+        confirmation = self.client.post(
+            f"/api/agent/jessca/runs/{created['runId']}/confirm",
+            json={
+                "planVersion": planned.json()["planVersion"],
+                "confirmationToken": "token-must-not-be-issued",
+            },
+        )
+
+        self.assertEqual(planned.status_code, 200)
+        self.assertEqual(planned.json()["run"]["status"], "blocked")
+        self.assertEqual(planned.json()["run"]["plan"]["missingInputs"], ["reference"])
+        self.assertNotIn("confirmationToken", planned.json())
+        self.assertEqual(confirmation.status_code, 409)
+        self.assertEqual(self.execution.calls, 0)
 
     def test_confirmation_is_version_bound_idempotent_and_uses_fixed_action(self) -> None:
         created = self._post_run().json()
