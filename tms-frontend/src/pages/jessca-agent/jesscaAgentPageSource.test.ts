@@ -55,4 +55,13 @@ describe('JesscaAgentPage source', () => {
     expect(source).toContain("'agent-upload--busy': busy")
     expect(source).toContain('最多20个')
   })
+
+  it('recovers the latest Run and exposes a fallback after a planning failure', () => {
+    const source = readPageSource()
+
+    expect(source).toContain('planningFailed')
+    expect(source).toContain('recoverJesscaAgentPlanFailure')
+    expect(source).toContain('getRun: getJesscaAgentRun')
+    expect(source).toContain('showInvoiceFallback')
+  })
 })

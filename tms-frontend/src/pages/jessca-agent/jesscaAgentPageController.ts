@@ -10,6 +10,11 @@ export interface JesscaAgentUploadLimitResult {
   errorMessage: string
 }
 
+export interface JesscaAgentPlanFailureRecovery {
+  fallbackNeeded: boolean
+  run: JesscaAgentRun | null
+}
+
 const maxBatchFileCount = 20
 
 export class JesscaAgentRequestCoordinator {
@@ -57,6 +62,31 @@ export function buildJesscaAgentConfirmationFileNames(
   return orderedRoles.flatMap((role) => run.inputs
     .filter((input) => input.role === role)
     .map((input) => input.originalName))
+}
+
+export async function recoverJesscaAgentPlanFailure({
+  coordinator,
+  planningTicket,
+  getRun,
+}: {
+  coordinator: JesscaAgentRequestCoordinator
+  planningTicket: JesscaAgentRequestTicket
+  getRun: (runId: string) => Promise<JesscaAgentRun>
+}): Promise<JesscaAgentPlanFailureRecovery> {
+  coordinator.invalidate()
+  const recoveryTicket = coordinator.begin(planningTicket.runId)
+  try {
+    const run = await getRun(planningTicket.runId)
+    if (!coordinator.isCurrent(recoveryTicket) || run.runId !== planningTicket.runId) {
+      return { fallbackNeeded: false, run: null }
+    }
+    return { fallbackNeeded: run.status === 'failed', run }
+  } catch (_error) {
+    if (!coordinator.isCurrent(recoveryTicket)) {
+      return { fallbackNeeded: false, run: null }
+    }
+    return { fallbackNeeded: true, run: null }
+  }
 }
 
 export function limitJesscaAgentUploadFiles(

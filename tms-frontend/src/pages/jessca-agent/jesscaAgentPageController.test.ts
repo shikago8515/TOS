@@ -5,6 +5,7 @@ import {
   JesscaAgentRequestCoordinator,
   buildJesscaAgentConfirmationFileNames,
   limitJesscaAgentUploadFiles,
+  recoverJesscaAgentPlanFailure,
 } from './jesscaAgentPageController'
 
 const run = {
@@ -83,6 +84,45 @@ describe('JesscaAgent page controller', () => {
     const delayedRecoveryAfterGoalChange = coordinator.begin(run.runId)
     coordinator.invalidate()
     expect(coordinator.isCurrent(delayedRecoveryAfterGoalChange)).toBe(false)
+  })
+
+  it('recovers the backend failed Run after a planning error and requires the invoice fallback', async () => {
+    const coordinator = new JesscaAgentRequestCoordinator()
+    const planningTicket = coordinator.begin(run.runId)
+
+    const result = await recoverJesscaAgentPlanFailure({
+      coordinator,
+      planningTicket,
+      getRun: async () => ({ ...run, status: 'failed', publicError: '本地模型服务不可用，请稍后重试。' }),
+    })
+
+    expect(result).toMatchObject({ fallbackNeeded: true, run: { status: 'failed' } })
+  })
+
+  it('requires the invoice fallback when a planning failure cannot be synchronized', async () => {
+    const coordinator = new JesscaAgentRequestCoordinator()
+
+    await expect(recoverJesscaAgentPlanFailure({
+      coordinator,
+      planningTicket: coordinator.begin(run.runId),
+      getRun: async () => { throw new Error('network unavailable') },
+    })).resolves.toEqual({ fallbackNeeded: true, run: null })
+  })
+
+  it('does not apply a planning failure recovery after newer input replaces its Run', async () => {
+    const coordinator = new JesscaAgentRequestCoordinator()
+    const planningTicket = coordinator.begin(run.runId)
+
+    const result = await recoverJesscaAgentPlanFailure({
+      coordinator,
+      planningTicket,
+      getRun: async () => {
+        coordinator.invalidate()
+        return { ...run, status: 'failed' }
+      },
+    })
+
+    expect(result).toEqual({ fallbackNeeded: false, run: null })
   })
 
   it('caps invoice and TC INV selections at twenty files before an API request is possible', () => {
