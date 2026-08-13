@@ -60,6 +60,7 @@ def startup_jessca_agent_service() -> None:
     except Exception:
         logger.error("Jessca Agent startup failed code=recovery_failed")
         service.close()
+        _cached_service.cache_clear()
         return
     _started_service = service
 

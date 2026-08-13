@@ -178,14 +178,17 @@ class JesscaAgentService:
             raise InvalidStateTransitionError("当前状态不允许生成规划。")
 
         inspecting_run = self._store.begin_inspection(safe_run_id)
-        _run_root, inputs_dir, _outputs_dir = self._run_directories(safe_run_id, create=False)
         try:
+            _run_root, inputs_dir, _outputs_dir = self._run_directories(safe_run_id, create=False)
             inspection = self._inspect_inputs(safe_run_id, inspecting_run.inputs, inputs_dir)
+        except AgentRunValidationError:
+            self._store.mark_failed(safe_run_id, "invalid_input")
+            raise
         except Exception:
             failed = self._store.mark_failed(safe_run_id, "invalid_input")
             return PlanResponse(run=_to_public_run(failed), plan_version=failed.plan_version)
-        planning_run = self._store.begin_planning(safe_run_id)
         try:
+            planning_run = self._store.begin_planning(safe_run_id)
             planning_result = self._planner.plan(planning_run.goal, inspection)
             planning_result = _enforce_inspection_requirements(planning_result, inspection)
             challenge = self._store.save_plan(safe_run_id, inspection, planning_result)
@@ -208,8 +211,8 @@ class JesscaAgentService:
             return _to_public_run(existing)
 
         self._store.confirm(safe_run_id, request.plan_version, request.confirmation_token)
-        running = self._store.mark_running(safe_run_id)
         try:
+            running = self._store.mark_running(safe_run_id)
             execution_request = self._execution_request(running)
             execution_result = self._execution_service.execute(execution_request)
             if not execution_result.success:

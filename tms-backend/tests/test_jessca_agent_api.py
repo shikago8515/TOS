@@ -372,6 +372,18 @@ class JesscaAgentApiTests(unittest.TestCase):
         self.assertEqual(response.json()["run"]["status"], "failed")
         self.assertEqual(self.service._store.get_run(created["runId"]).status, "failed")
 
+    def test_missing_run_inputs_are_failed_without_leaving_inspecting(self) -> None:
+        created = self._post_run().json()
+        run_inputs = self.root / "agent-data" / "runs" / created["runId"] / "inputs"
+        for stored_file in run_inputs.iterdir():
+            stored_file.unlink()
+        run_inputs.rmdir()
+
+        response = self.client.post(f"/api/agent/jessca/runs/{created['runId']}/plan")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.service._store.get_run(created["runId"]).status, "failed")
+
     def test_unexpected_inspection_and_planner_errors_are_failed_without_stuck_state(self) -> None:
         def broken_inspection(_input_set_id: str, _inputs: tuple[StoredInput, ...], _input_dir: Path) -> InputInspection:
             raise RuntimeError("D:\\private\\inspection.xlsx")
@@ -544,6 +556,34 @@ class JesscaAgentApiTests(unittest.TestCase):
             jessca_agent_api.build_jessca_agent_service = original_build
             jessca_agent_api._cached_service.cache_clear()
 
+    def test_failed_startup_recovery_does_not_reuse_closed_cached_service(self) -> None:
+        from api import jessca_agent_api
+
+        closed_services: list[object] = []
+
+        class _BrokenRecoveryService:
+            def recover_interrupted_runs(self) -> int:
+                raise RuntimeError("recovery failed")
+
+            def close(self) -> None:
+                closed_services.append(self)
+
+        original_build = jessca_agent_api.build_jessca_agent_service
+        try:
+            jessca_agent_api.service_factory = jessca_agent_api._cached_service
+            jessca_agent_api._cached_service.cache_clear()
+            jessca_agent_api.build_jessca_agent_service = _BrokenRecoveryService
+            first = jessca_agent_api._cached_service()
+
+            jessca_agent_api.startup_jessca_agent_service()
+            second = jessca_agent_api._cached_service()
+
+            self.assertEqual(closed_services, [first])
+            self.assertIsNot(first, second)
+        finally:
+            jessca_agent_api.build_jessca_agent_service = original_build
+            jessca_agent_api._cached_service.cache_clear()
+
     def test_agent_downloads_are_isolated_per_run(self) -> None:
         first = self._confirm_created_run()
         second = self._confirm_created_run()
@@ -585,6 +625,32 @@ class JesscaAgentApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["status"], "failed")
+        self.assertEqual(self.execution.calls, 0)
+
+    def test_mark_running_failure_is_failed_without_execution_or_replay(self) -> None:
+        created = self._post_run().json()
+        planned = self.client.post(f"/api/agent/jessca/runs/{created['runId']}/plan").json()
+        original_mark_running = self.service._store.mark_running
+
+        def broken_mark_running(_run_id: str):
+            raise RuntimeError("execution preparation failed")
+
+        self.service._store.mark_running = broken_mark_running
+        self.addCleanup(setattr, self.service._store, "mark_running", original_mark_running)
+        first = self.client.post(
+            f"/api/agent/jessca/runs/{created['runId']}/confirm",
+            json={"planVersion": planned["planVersion"], "confirmationToken": planned["confirmationToken"]},
+        )
+        repeated = self.client.post(
+            f"/api/agent/jessca/runs/{created['runId']}/confirm",
+            json={"planVersion": planned["planVersion"], "confirmationToken": planned["confirmationToken"]},
+        )
+
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.json()["status"], "failed")
+        self.assertEqual(repeated.status_code, 200)
+        self.assertEqual(repeated.json()["status"], "failed")
+        self.assertEqual(self.service._store.get_run(created["runId"]).status, "failed")
         self.assertEqual(self.execution.calls, 0)
 
     def test_upload_write_failure_leaves_no_run_or_directory_and_no_sensitive_log(self) -> None:
