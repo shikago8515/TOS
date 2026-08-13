@@ -64,7 +64,10 @@ class OllamaGateway:
             if not isinstance(payload, dict) or not isinstance(payload.get("version"), str):
                 raise ValueError("missing string version")
         except (httpx.HTTPError, ValueError, TypeError) as error:
-            logger.warning("Jessca Agent 模型健康检查失败：%s", error)
+            logger.warning(
+                "Jessca Agent 模型健康检查失败：code=ollama_health_request_failed error_type=%s",
+                type(error).__name__,
+            )
             return ModelHealth(
                 reachable=False,
                 version="",
@@ -93,7 +96,10 @@ class OllamaGateway:
             response = self._client.post(self._endpoint("/api/chat"), json=payload)
             response.raise_for_status()
         except httpx.HTTPError as error:
-            logger.warning("Jessca Agent 模型调用失败：%s", error)
+            logger.warning(
+                "Jessca Agent 模型调用失败：code=ollama_chat_request_failed error_type=%s",
+                type(error).__name__,
+            )
             raise ModelUnavailableError(MODEL_UNAVAILABLE_MESSAGE) from error
 
         try:

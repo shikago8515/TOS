@@ -7,7 +7,7 @@ from unittest.mock import patch
 import httpx
 
 from modules.jessca_agent.config import JesscaAgentConfig, load_jessca_agent_config
-from modules.jessca_agent.ollama_gateway import ModelProtocolError, OllamaGateway
+from modules.jessca_agent.ollama_gateway import ModelProtocolError, ModelUnavailableError, OllamaGateway
 
 
 class OllamaGatewayTest(unittest.TestCase):
@@ -59,7 +59,7 @@ class OllamaGatewayTest(unittest.TestCase):
         self.invalid_gateway = OllamaGateway(self.config, client=self.invalid_client)
         offline_config = JesscaAgentConfig(
             enabled=True,
-            base_url="http://172.16.0.20:11434",
+            base_url="http://user:password@model.test:11434",
             model_name="qwen3.5:9b",
             timeout_seconds=20.0,
             keep_alive="10m",
@@ -67,13 +67,17 @@ class OllamaGatewayTest(unittest.TestCase):
         )
         self.offline_client = httpx.Client(transport=httpx.MockTransport(self._offline_handler))
         self.offline_gateway = OllamaGateway(offline_config, client=self.offline_client)
+        self.failed_client = httpx.Client(transport=httpx.MockTransport(self._failed_handler))
+        self.failed_gateway = OllamaGateway(offline_config, client=self.failed_client)
 
     def tearDown(self) -> None:
         self.client.close()
         self.invalid_gateway.close()
         self.offline_gateway.close()
+        self.failed_gateway.close()
         self.invalid_client.close()
         self.offline_client.close()
+        self.failed_client.close()
         self.temp_dir.cleanup()
 
     def test_chat_normalizes_standard_tool_call(self) -> None:
@@ -104,11 +108,47 @@ class OllamaGatewayTest(unittest.TestCase):
 
         self.assertEqual(reply.tool_calls[0].arguments, {"input_set_id": "run-files"})
 
-    def test_health_does_not_expose_base_url_on_connection_failure(self) -> None:
-        health = self.offline_gateway.health()
+    def test_health_connection_failure_logs_only_fixed_code_and_exception_type(self) -> None:
+        with self.assertLogs("modules.jessca_agent.ollama_gateway", level="WARNING") as logs:
+            health = self.offline_gateway.health()
 
         self.assertFalse(health.reachable)
-        self.assertNotIn("172.16", health.message)
+        self._assert_sanitized_http_error_log(logs.output, "ollama_health_request_failed", "ConnectError")
+
+    def test_health_http_500_logs_only_fixed_code_and_exception_type(self) -> None:
+        with self.assertLogs("modules.jessca_agent.ollama_gateway", level="WARNING") as logs:
+            health = self.failed_gateway.health()
+
+        self.assertFalse(health.reachable)
+        self._assert_sanitized_http_error_log(logs.output, "ollama_health_request_failed", "HTTPStatusError")
+
+    def test_chat_connection_failure_logs_only_fixed_code_and_exception_type(self) -> None:
+        with self.assertLogs("modules.jessca_agent.ollama_gateway", level="WARNING") as logs:
+            with self.assertRaises(ModelUnavailableError):
+                self.offline_gateway.chat(messages=[], tools=[])
+
+        self._assert_sanitized_http_error_log(logs.output, "ollama_chat_request_failed", "ConnectError")
+
+    def test_chat_http_500_logs_only_fixed_code_and_exception_type(self) -> None:
+        with self.assertLogs("modules.jessca_agent.ollama_gateway", level="WARNING") as logs:
+            with self.assertRaises(ModelUnavailableError):
+                self.failed_gateway.chat(messages=[], tools=[])
+
+        self._assert_sanitized_http_error_log(logs.output, "ollama_chat_request_failed", "HTTPStatusError")
+
+    def _assert_sanitized_http_error_log(
+        self,
+        log_output: list[str],
+        error_code: str,
+        error_type: str,
+    ) -> None:
+        message = "\n".join(log_output)
+        self.assertIn(f"code={error_code}", message)
+        self.assertIn(f"error_type={error_type}", message)
+        self.assertNotIn("model.test", message)
+        self.assertNotIn("user", message)
+        self.assertNotIn("password", message)
+        self.assertNotIn("http://user:password@model.test:11434", message)
 
     def _handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -161,3 +201,7 @@ class OllamaGatewayTest(unittest.TestCase):
     @staticmethod
     def _offline_handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("connection refused", request=request)
+
+    @staticmethod
+    def _failed_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, request=request)
