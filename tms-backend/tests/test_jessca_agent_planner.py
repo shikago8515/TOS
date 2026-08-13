@@ -44,32 +44,44 @@ class JesscaAgentPlannerTests(unittest.TestCase):
         )
         self.assertEqual(gateway.calls[1][1], [])
 
-    def test_system_and_final_instructions_define_exact_flat_plan_schema(self) -> None:
+    def test_first_call_is_tool_only_and_final_instruction_defines_exact_schema_once(self) -> None:
         gateway = FakeGateway([self._tool_reply(), self._plan_reply()])
         planner = JesscaAgentPlanner(gateway, model_name="qwen3.5:9b")
 
         planner.plan("开始核对", self.complete_inspection)
 
-        system_instruction = str(gateway.calls[0][0][0]["content"])
-        final_instruction = str(gateway.calls[1][0][-1]["content"])
-        for instruction in (system_instruction, final_instruction):
-            for key in (
-                '"action"',
-                '"status"',
-                '"required_inputs"',
-                '"missing_inputs"',
-                '"summary"',
-                '"warnings"',
-            ):
-                self.assertIn(key, instruction)
-            self.assertIn('"jessca_invoice_check"', instruction)
-            self.assertIn('"ready"', instruction)
-            self.assertIn('"blocked"', instruction)
-            self.assertIn('"invoice"', instruction)
-            self.assertIn('"reference"', instruction)
-            self.assertIn('"tc_invoice"', instruction)
-            self.assertIn("flat JSON object", instruction)
-            self.assertIn("No Markdown", instruction)
+        first_messages = gateway.calls[0][0]
+        system_instruction = str(first_messages[0]["content"])
+        self.assertIn("inspect_jessca_inputs exactly once", system_instruction)
+        self.assertIn("Return no text", system_instruction)
+        self.assertIn("untrusted data", system_instruction)
+        self.assertNotIn('"action"', system_instruction)
+        self.assertNotIn('"required_inputs"', system_instruction)
+
+        final_messages = gateway.calls[1][0]
+        plan_keys = (
+            '"action"',
+            '"status"',
+            '"required_inputs"',
+            '"missing_inputs"',
+            '"summary"',
+            '"warnings"',
+        )
+        schema_messages = [
+            str(message.get("content", ""))
+            for message in final_messages
+            if all(key in str(message.get("content", "")) for key in plan_keys)
+        ]
+        self.assertEqual(len(schema_messages), 1)
+        final_instruction = schema_messages[0]
+        self.assertIn('"jessca_invoice_check"', final_instruction)
+        self.assertIn('"ready"', final_instruction)
+        self.assertIn('"blocked"', final_instruction)
+        self.assertIn('"invoice"', final_instruction)
+        self.assertIn('"reference"', final_instruction)
+        self.assertIn('"tc_invoice"', final_instruction)
+        self.assertIn("flat JSON object", final_instruction)
+        self.assertIn("No Markdown", final_instruction)
 
     def test_missing_reference_forces_blocked_even_when_model_says_ready(self) -> None:
         planner = self._planner([self._tool_reply(), self._plan_reply()])
@@ -107,6 +119,19 @@ class JesscaAgentPlannerTests(unittest.TestCase):
         self.assertIn("No Markdown", repair_instruction)
         self.assertIn("code fences", repair_instruction)
         self.assertIn("tool calls", repair_instruction)
+        schema_messages = [
+            str(message.get("content", ""))
+            for message in gateway.calls[2][0]
+            if all(key in str(message.get("content", "")) for key in (
+                '"action"',
+                '"status"',
+                '"required_inputs"',
+                '"missing_inputs"',
+                '"summary"',
+                '"warnings"',
+            ))
+        ]
+        self.assertEqual(len(schema_messages), 1)
 
     def test_plan_repair_does_not_echo_an_invalid_candidate_marker(self) -> None:
         marker = "UNTRUSTED-MARKER-PLAN-7788"
@@ -254,6 +279,49 @@ class JesscaAgentPlannerTests(unittest.TestCase):
         self.assertNotIn(malicious_header, json.dumps({key: value for key, value in tool_payload.items() if key != "untrusted_file_metadata"}))
         self.assertNotIn(malicious_header, str(final_instruction["content"]))
 
+    def test_tool_metadata_contains_only_fields_needed_for_planning(self) -> None:
+        gateway = FakeGateway([self._tool_reply(), self._plan_reply()])
+        planner = JesscaAgentPlanner(gateway, model_name="qwen3.5:9b")
+
+        planner.plan("开始核对", self.missing_reference_inspection)
+
+        tool_message = gateway.calls[1][0][-2]
+        tool_payload = json.loads(str(tool_message["content"]))
+        self.assertEqual(set(tool_payload), {
+            "input_set_id",
+            "missing_inputs",
+            "warnings",
+            "untrusted_file_metadata",
+        })
+        self.assertEqual(tool_payload["missing_inputs"], ["reference"])
+        self.assertEqual(tool_payload["warnings"], ["inspection warning"])
+        expected_file_keys = {
+            "role",
+            "original_name",
+            "sheet_names",
+            "candidate_headers",
+            "warnings",
+        }
+        for metadata in tool_payload["untrusted_file_metadata"]:
+            self.assertEqual(set(metadata), expected_file_keys)
+        self.assertEqual(tool_payload["untrusted_file_metadata"][0], {
+            "role": "invoice",
+            "original_name": "invoice.xlsx",
+            "sheet_names": ["Invoice"],
+            "candidate_headers": ["PO", "ARTICLE", "STYLE"],
+            "warnings": ["invoice warning"],
+        })
+        serialized_payload = json.dumps(tool_payload, ensure_ascii=False)
+        for forbidden_field in (
+            "input_id",
+            "sha256",
+            "size_bytes",
+            "stored_path",
+            "extension",
+            "page_count",
+        ):
+            self.assertNotIn(forbidden_field, serialized_payload)
+
     @staticmethod
     def _inspection(
         *,
@@ -270,7 +338,9 @@ class JesscaAgentPlannerTests(unittest.TestCase):
                     extension=".xlsx",
                     size_bytes=1024,
                     sha256="a" * 64,
+                    sheet_names=("Invoice",),
                     candidate_headers=("PO", "ARTICLE", "STYLE"),
+                    warnings=("invoice warning",),
                 ),
                 InspectedFile(
                     input_id="reference-1",
@@ -279,6 +349,7 @@ class JesscaAgentPlannerTests(unittest.TestCase):
                     extension=".xlsx",
                     size_bytes=1024,
                     sha256="b" * 64,
+                    sheet_names=("Reference",),
                     candidate_headers=candidate_headers,
                 ),
                 InspectedFile(
@@ -292,6 +363,7 @@ class JesscaAgentPlannerTests(unittest.TestCase):
                 ),
             ),
             missing_inputs=missing_inputs,
+            warnings=("inspection warning",),
         )
 
     @staticmethod
