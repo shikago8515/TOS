@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -60,6 +62,75 @@ class JesscaAgentInspectionTests(unittest.TestCase):
         self.assertEqual(inspected.sheet_names, ())
         self.assertEqual(inspected.candidate_headers, ())
 
+    def test_inspection_skips_secret_title_before_real_header_row(self) -> None:
+        workbook_input = self._create_workbook_rows(
+            "reference",
+            "title-then-header.xlsx",
+            [
+                ["CUSTOMER-SECRET-7788"],
+                ["Article No.", "Style No.", "Price"],
+                ["A-001", "S-001", "12.50"],
+            ],
+        )
+
+        inspection = inspect_jessca_inputs("input-set-5", [workbook_input], self.run_inputs_dir)
+
+        self.assertEqual(inspection.files[0].candidate_headers, ("Article No.", "Style No.", "Price"))
+        self.assertNotIn("CUSTOMER-SECRET-7788", inspection.model_dump_json())
+
+    def test_inspection_does_not_expose_unrecognized_workbook_rows(self) -> None:
+        workbook_input = self._create_workbook_rows(
+            "invoice",
+            "no-header.xlsx",
+            [["PO-SECRET-001"], ["CUSTOMER-7788"], ["12.50"]],
+        )
+
+        inspection = inspect_jessca_inputs("input-set-6", [workbook_input], self.run_inputs_dir)
+
+        self.assertEqual(inspection.files[0].candidate_headers, ())
+        self.assertNotIn("PO-SECRET-001", inspection.model_dump_json())
+        self.assertNotIn("CUSTOMER-7788", inspection.model_dump_json())
+
+    def test_missing_stored_file_raises_sanitized_boundary_error(self) -> None:
+        missing_path = self.run_inputs_dir / "missing.xlsx"
+        missing_input = StoredInput(
+            input_id="invoice-missing",
+            role="invoice",
+            original_name="missing.xlsx",
+            stored_path=missing_path,
+            size_bytes=0,
+            sha256="0" * 64,
+        )
+
+        with self.assertRaisesRegex(InputBoundaryError, "输入文件不可用") as raised:
+            inspect_jessca_inputs("input-set-7", [missing_input], self.run_inputs_dir)
+
+        self.assertNotIn(str(missing_path), str(raised.exception))
+
+    def test_damaged_xlsx_and_pdf_return_fixed_sanitized_warnings(self) -> None:
+        damaged_xlsx = self.run_inputs_dir / "damaged.xlsx"
+        damaged_pdf = self.run_inputs_dir / "damaged.pdf"
+        damaged_xlsx.write_bytes(b"not a zip file")
+        damaged_pdf.write_bytes(b"not a pdf file")
+
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            inspection = inspect_jessca_inputs(
+                "input-set-8",
+                [
+                    self._stored_input("invoice", "damaged.xlsx", damaged_xlsx),
+                    self._stored_input("tc_invoice", "damaged.pdf", damaged_pdf),
+                ],
+                self.run_inputs_dir,
+            )
+
+        warnings = inspection.model_dump_json()
+        self.assertIn("无法读取 Excel 安全元数据。", warnings)
+        self.assertIn("无法读取 PDF 页数。", warnings)
+        self.assertNotIn(str(damaged_xlsx), warnings)
+        self.assertNotIn(str(damaged_pdf), warnings)
+        self.assertEqual(stderr.getvalue(), "")
+
     def _create_workbook(
         self,
         role: str,
@@ -72,6 +143,16 @@ class JesscaAgentInspectionTests(unittest.TestCase):
         worksheet = workbook.active
         worksheet.append(header_row)
         worksheet.append(data_row)
+        workbook.save(path)
+        workbook.close()
+        return self._stored_input(role, name, path)
+
+    def _create_workbook_rows(self, role: str, name: str, rows: list[list[str]]) -> StoredInput:
+        path = self.run_inputs_dir / name
+        workbook = Workbook()
+        worksheet = workbook.active
+        for row in rows:
+            worksheet.append(row)
         workbook.save(path)
         workbook.close()
         return self._stored_input(role, name, path)

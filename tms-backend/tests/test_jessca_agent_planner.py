@@ -95,8 +95,20 @@ class JesscaAgentPlannerTests(unittest.TestCase):
         self.assertNotIn(malicious_header, str(first_tools))
         self.assertEqual([tool["function"]["name"] for tool in first_tools], ["inspect_jessca_inputs"])
         self.assertEqual(second_tools, first_tools)
-        tool_message = second_messages[-1]
+        assistant_message, tool_message = second_messages[-2:]
+        self.assertEqual(assistant_message, {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{
+                "function": {
+                    "name": "inspect_jessca_inputs",
+                    "arguments": {"input_set_id": "input-set-1"},
+                }
+            }],
+        })
         self.assertEqual(tool_message["role"], "tool")
+        self.assertEqual(tool_message["tool_name"], "inspect_jessca_inputs")
+        self.assertNotIn("name", tool_message)
         tool_payload = json.loads(str(tool_message["content"]))
         self.assertIn(malicious_header, json.dumps(tool_payload["untrusted_file_metadata"]))
         self.assertNotIn(malicious_header, json.dumps({key: value for key, value in tool_payload.items() if key != "untrusted_file_metadata"}))

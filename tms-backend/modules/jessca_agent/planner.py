@@ -73,7 +73,7 @@ class JesscaAgentPlanner:
             if tool_error is not None:
                 raise PlanValidationError(tool_error)
 
-        messages.append(_tool_result_message(inspection))
+        messages.extend(_validated_tool_exchange_message(inspection))
         final_reply = self._gateway.chat(messages, tools)
         total_duration_ms += final_reply.total_duration_ms
         parsed_plan, plan_error = _parse_plan_reply(final_reply)
@@ -136,7 +136,7 @@ def _validate_inspection_tool_call(reply: ModelReply, input_set_id: str) -> str 
 def _tool_result_message(inspection: InputInspection) -> dict[str, object]:
     return {
         "role": "tool",
-        "name": "inspect_jessca_inputs",
+        "tool_name": "inspect_jessca_inputs",
         "content": json.dumps(
             {
                 "input_set_id": inspection.input_set_id,
@@ -147,6 +147,24 @@ def _tool_result_message(inspection: InputInspection) -> dict[str, object]:
             ensure_ascii=False,
         ),
     }
+
+
+def _validated_tool_exchange_message(inspection: InputInspection) -> tuple[dict[str, object], dict[str, object]]:
+    """从已验证调用重建协议消息，绝不回传模型提供的额外内容。"""
+
+    return (
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{
+                "function": {
+                    "name": "inspect_jessca_inputs",
+                    "arguments": {"input_set_id": inspection.input_set_id},
+                }
+            }],
+        },
+        _tool_result_message(inspection),
+    )
 
 
 def _parse_plan_reply(reply: ModelReply) -> tuple[AgentPlan | None, str | None]:

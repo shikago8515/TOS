@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
 from pathlib import Path
+from zipfile import BadZipFile
 
 from openpyxl import load_workbook
 from pypdf import PdfReader
+from pypdf.errors import PdfReadError, PdfStreamError
 
 from .schemas import InputInspection, InputRole, InspectedFile, StoredInput
 
@@ -49,7 +52,10 @@ def inspect_jessca_inputs(
 
 
 def _inspect_stored_input(stored_input: StoredInput, trusted_inputs_dir: Path) -> InspectedFile:
-    stored_path = stored_input.stored_path.resolve(strict=True)
+    try:
+        stored_path = stored_input.stored_path.resolve(strict=True)
+    except (OSError, RuntimeError) as error:
+        raise InputBoundaryError("输入文件不可用。") from error
     try:
         stored_path.relative_to(trusted_inputs_dir)
     except ValueError as error:
@@ -98,7 +104,7 @@ def _inspect_workbook(path: Path, extension: str) -> tuple[tuple[str, ...], tupl
         sheet_names = tuple(worksheet.title[:128] for worksheet in workbook.worksheets[:10])
         candidate_headers = _find_candidate_headers(workbook.active)
         return sheet_names, candidate_headers, ()
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError, BadZipFile):
         return (), (), ("无法读取 Excel 安全元数据。",)
     finally:
         if workbook is not None:
@@ -112,14 +118,32 @@ def _find_candidate_headers(worksheet: object) -> tuple[str, ...]:
             for value in row
             if isinstance(value, str) and value.strip()
         )
-        if header_values:
+        if _is_recognized_header_row(header_values):
             return header_values[:20]
     return ()
 
 
+def _is_recognized_header_row(values: tuple[str, ...]) -> bool:
+    normalized_values = {" ".join(value.upper().split()) for value in values}
+    known_fields = {
+        "PO",
+        "ARTICLE",
+        "STYLE",
+        "ARTICLE NO.",
+        "STYLE NO.",
+        "PRICE",
+    }
+    return len(normalized_values & known_fields) >= 2
+
+
 def _inspect_pdf(path: Path) -> tuple[int | None, tuple[str, ...]]:
+    reader_logger = logging.getLogger("pypdf._reader")
+    previous_disabled = reader_logger.disabled
     try:
-        reader = PdfReader(path)
+        reader_logger.disabled = True
+        reader = PdfReader(path, strict=True)
         return len(reader.pages), ()
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError, PdfReadError, PdfStreamError):
         return None, ("无法读取 PDF 页数。",)
+    finally:
+        reader_logger.disabled = previous_disabled
