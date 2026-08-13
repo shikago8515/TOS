@@ -11287,6 +11287,7 @@ async function persistRunArtifacts(result, poRows, runId, options = {}) {
       sourceWorkbookBuffer,
       result,
       poRows,
+      cartonRangeCheckRows: buildCartonRangeCheckWorkbookRows(result, poRows),
       xlsx,
       exceljs,
     });
