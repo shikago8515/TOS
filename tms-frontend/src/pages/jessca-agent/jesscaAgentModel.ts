@@ -28,6 +28,17 @@ export interface JesscaAgentConfirmationAttempt {
 const agentRunIdPattern = /^[a-f0-9]{32}$/
 const publicAgentErrorPattern = /^[\p{Script=Han}\p{L}\p{N}\s，。！？、：；（）()-]{1,200}$/u
 const defaultAgentRequestError = '请求失败，请稍后重试。'
+const publicBackendErrors = new Set([
+  '运行记录不存在。',
+  'Jessca Agent 当前不可用，请稍后重试。',
+  '请求参数无效。',
+  '运行状态或确认信息已过期。',
+  'Jessca Agent 本地服务暂时不可用，请稍后重试。',
+  '本地执行失败，请创建新任务重试。',
+  '本地模型服务不可用，请稍后重试。',
+  '输入文件无效，请创建新任务后重新上传。',
+  '上次本地执行被中断，请创建新任务重试。',
+])
 const terminalStatuses: ReadonlySet<AgentRunStatus> = new Set([
   'succeeded',
   'failed',
@@ -106,11 +117,12 @@ export function applyJesscaAgentRun(
   state: JesscaAgentPageState,
   run: JesscaAgentRun,
 ): JesscaAgentPageState {
+  const priorCredential = confirmationCredentials.get(state)
   confirmationCredentials.delete(state)
   const nextState = stateWithRun(state, run)
-  const priorCredential = confirmationCredentials.get(state)
   if (
     run.status === 'awaiting_confirmation'
+    && state.run?.runId === run.runId
     && priorCredential?.planVersion === run.planVersion
     && priorCredential.confirmationToken.trim()
   ) {
@@ -181,13 +193,9 @@ function isPageState(value: JesscaAgentPageState | JesscaAgentRun | null): value
 }
 
 function readPublicAgentError(error: unknown): string | null {
-  if (!error || typeof error !== 'object' || error instanceof Error) return null
-  const value = error as { detail?: unknown; message?: unknown }
-  const candidate = typeof value.detail === 'string'
-    ? value.detail
-    : typeof value.message === 'string'
-      ? value.message
-      : ''
-  const normalized = candidate.replace(/\p{Cc}/gu, ' ').trim()
-  return publicAgentErrorPattern.test(normalized) ? normalized : null
+  if (!(error instanceof Error)) return null
+  const normalized = error.message.replace(/\p{Cc}/gu, ' ').trim()
+  return publicAgentErrorPattern.test(normalized) && publicBackendErrors.has(normalized)
+    ? normalized
+    : null
 }

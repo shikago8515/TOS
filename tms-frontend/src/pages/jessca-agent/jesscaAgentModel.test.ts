@@ -124,6 +124,17 @@ describe('jesscaAgentModel', () => {
     expect(buildAgentStatusMessage(restoredState)).toContain('重新生成计划')
   })
 
+  it('continues a fresh credential through a same-version GET state refresh', () => {
+    const refreshedState = applyJesscaAgentRun(createConfirmableState(), { ...awaitingRun })
+
+    expect(canConfirmRun(refreshedState)).toBe(true)
+    expect(buildAgentStatusMessage(refreshedState)).toContain('可以确认')
+    expect(canConfirmRun(applyJesscaAgentRun(createConfirmableState(), {
+      ...awaitingRun,
+      planVersion: 3,
+    }))).toBe(false)
+  })
+
   it('does not retain credentials for blocked plans, plans without tokens, or plan-version mismatches', () => {
     const blockedRun: JesscaAgentRun = { ...awaitingRun, status: 'blocked' }
     expect(canConfirmRun(applyJesscaAgentPlan(createInitialJesscaAgentPageState(), {
@@ -166,8 +177,17 @@ describe('jesscaAgentModel', () => {
     ]) {
       expect(normalizeJesscaAgentError(new Error(message))).toBe('请求失败，请稍后重试。')
     }
-    expect(normalizeJesscaAgentError({ detail: '运行状态或确认信息已过期。' })).toBe(
+    expect(normalizeJesscaAgentError(new Error('运行状态或确认信息已过期。'))).toBe(
       '运行状态或确认信息已过期。',
+    )
+    expect(normalizeJesscaAgentError(new Error('Jessca Agent 当前不可用，请稍后重试。'))).toBe(
+      'Jessca Agent 当前不可用，请稍后重试。',
+    )
+    expect(normalizeJesscaAgentError({ detail: '运行状态或确认信息已过期。' })).toBe(
+      '请求失败，请稍后重试。',
+    )
+    expect(normalizeJesscaAgentError({ message: 'Bearer secret-token' })).toBe(
+      '请求失败，请稍后重试。',
     )
     expect(normalizeJesscaAgentError(null)).toBe('请求失败，请稍后重试。')
   })
