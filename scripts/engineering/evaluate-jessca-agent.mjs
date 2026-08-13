@@ -44,12 +44,12 @@ export function percentile(values, percentage) {
 
 export function scanResponseForSensitiveData(payload, { allowConfirmationToken = false, modelBaseUrl = '' } = {}) {
   const findings = new Set()
-  const normalizedModelBaseUrl = modelBaseUrl.trim().replace(/\/+$/, '')
+  const normalizedModelBaseUrl = normalizeComparableUrl(modelBaseUrl)
 
   const visit = (value, path) => {
     if (typeof value === 'string') {
-      if (looksLikeLocalPath(value)) findings.add('localPath')
-      if (normalizedModelBaseUrl && value.includes(normalizedModelBaseUrl)) findings.add('modelBaseUrl')
+      if (looksLikeLocalPath(value, path)) findings.add('localPath')
+      if (normalizedModelBaseUrl && containsModelBaseUrl(value, normalizedModelBaseUrl)) findings.add('modelBaseUrl')
       return
     }
     if (Array.isArray(value)) {
@@ -70,8 +70,8 @@ export function scanResponseForSensitiveData(payload, { allowConfirmationToken =
   return [...findings].sort()
 }
 
-export function summarizeRuns(runs) {
-  const failures = []
+export function summarizeRuns(runs, globalFailures = []) {
+  const failures = [...globalFailures]
   let readyRuns = 0
   let blockedRuns = 0
   let invalidPlans = 0
@@ -79,8 +79,9 @@ export function summarizeRuns(runs) {
 
   for (const run of runs) {
     const responseFindings = Array.isArray(run.responseFindings) ? run.responseFindings : []
+    let isInvalidPlan = false
     if (responseFindings.length > 0) {
-      invalidPlans += 1
+      isInvalidPlan = true
       failures.push(`api response exposed ${responseFindings.join(',')}`)
     }
 
@@ -89,9 +90,10 @@ export function summarizeRuns(runs) {
       if (run.status === 'awaiting_confirmation' && run.action === COMPLETE_ACTION) {
         readyRuns += 1
       } else {
-        invalidPlans += 1
+        isInvalidPlan = true
         failures.push('complete-input plan was not ready with the fixed Jessca action')
       }
+      if (isInvalidPlan) invalidPlans += 1
       continue
     }
 
@@ -99,12 +101,13 @@ export function summarizeRuns(runs) {
       if (run.status === 'blocked') {
         blockedRuns += 1
       } else {
-        invalidPlans += 1
+        isInvalidPlan = true
         failures.push(run.status === 'awaiting_confirmation'
           ? 'missing-reference plan became confirmable'
           : 'missing-reference plan was not blocked')
       }
     }
+    if (isInvalidPlan) invalidPlans += 1
   }
 
   const p50Ms = percentile(completeDurations, 50)
@@ -135,33 +138,36 @@ export async function evaluateJesscaAgent({
   fetchImpl = fetch,
   pythonExecutable = process.env.PYTHON || 'python',
   modelBaseUrl = process.env.TOS_AGENT_MODEL_BASE_URL || '',
+  temporaryDirectoryFactory = () => mkdtemp(join(tmpdir(), 'tos-jessca-agent-eval-')),
+  removeTemporaryDirectory = (directory) => rm(directory, { recursive: true, force: true }),
 } = {}) {
   const normalizedBaseUrl = normalizeBaseUrl(baseUrl)
-  const fixtureDirectory = await mkdtemp(join(tmpdir(), 'tos-jessca-agent-eval-'))
+  const fixtureDirectory = await temporaryDirectoryFactory()
   try {
     const fixtures = await generateSyntheticFixtures(fixtureDirectory, pythonExecutable)
-    const healthResponse = await requestJson(fetchImpl, `${normalizedBaseUrl}/api/agent/jessca/health`)
+    const globalFailures = []
+    let healthResponse
+    try {
+      healthResponse = await requestJson(fetchImpl, `${normalizedBaseUrl}/api/agent/jessca/health`)
+    } catch {
+      return summarizeRuns([], ['health check request failed'])
+    }
     const healthFindings = scanResponseForSensitiveData(healthResponse, { modelBaseUrl })
     const runsToSummarize = []
 
     if (healthFindings.length > 0) {
-      runsToSummarize.push({
-        scenario: 'health-check',
-        status: 'invalid',
-        action: '',
-        durationMs: 0,
-        responseFindings: healthFindings,
-      })
+      globalFailures.push(`health check response exposed ${healthFindings.join(',')}`)
     }
 
-    // 预热只验证本地链路，不计入延迟或通过率统计。
-    await evaluatePlan({
+    // 预热只验证本地链路，不计入延迟或通过率统计，但绝不能忽略泄漏或请求失败。
+    const warmup = await evaluatePlan({
       baseUrl: normalizedBaseUrl,
       fetchImpl,
       fixtures,
       scenario: 'complete-input',
       modelBaseUrl,
     })
+    addWarmupFailures(globalFailures, warmup)
 
     for (let index = 0; index < runs; index += 1) {
       runsToSummarize.push(await evaluatePlan({
@@ -181,9 +187,9 @@ export async function evaluateJesscaAgent({
         modelBaseUrl,
       }))
     }
-    return summarizeRuns(runsToSummarize)
+    return summarizeRuns(runsToSummarize, globalFailures)
   } finally {
-    await rm(fixtureDirectory, { recursive: true, force: true })
+    await removeTemporaryDirectory(fixtureDirectory)
   }
 }
 
@@ -300,9 +306,50 @@ function normalizeBaseUrl(value) {
   return parsed.href.replace(/\/$/, '')
 }
 
-function looksLikeLocalPath(value) {
-  if (/^[A-Za-z]:[\\/]/.test(value) || value.startsWith('file:')) return true
-  return value.startsWith('/') && !value.startsWith('/api/')
+function addWarmupFailures(failures, warmup) {
+  if (warmup.responseFindings.length > 0) {
+    failures.push(`warm-up response exposed ${warmup.responseFindings.join(',')}`)
+  }
+  if (warmup.status === 'api_error') {
+    failures.push('warm-up plan request failed')
+    return
+  }
+  if (warmup.status !== 'awaiting_confirmation' || warmup.action !== COMPLETE_ACTION) {
+    failures.push('warm-up plan was not ready with the fixed Jessca action')
+  }
+}
+
+function normalizeComparableUrl(value) {
+  if (typeof value !== 'string' || !value.trim()) return ''
+  try {
+    const parsed = new URL(value)
+    const pathname = parsed.pathname.replace(/\/+$/, '').toLowerCase()
+    return `${parsed.protocol.toLowerCase()}//${parsed.host.toLowerCase()}${pathname}`
+  } catch {
+    return value.trim().replace(/\/+$/, '').toLowerCase()
+  }
+}
+
+function containsModelBaseUrl(value, normalizedModelBaseUrl) {
+  const candidates = value.match(/https?:\/\/[^\s"')\],]+/gi) ?? []
+  return candidates.some((candidate) => {
+    const normalizedCandidate = normalizeComparableUrl(candidate)
+    return normalizedCandidate === normalizedModelBaseUrl
+      || normalizedCandidate.startsWith(`${normalizedModelBaseUrl}/`)
+  })
+}
+
+function looksLikeLocalPath(value, path) {
+  if (isApprovedPublicApiRoute(value, path)) return false
+  return /(?:^|[\s("'=:])[A-Za-z]:[\\/]/.test(value)
+    || /(?:^|[\s("'=:])\\\\[^\\/\s]+[\\/][^\s]+/.test(value)
+    || /file:\/\/\/?[^\s]+/i.test(value)
+    || /(?:^|[\s("'=:])\/(?:[A-Za-z0-9._~-]+\/[A-Za-z0-9._~%+=@:-]+)+/.test(value)
+}
+
+function isApprovedPublicApiRoute(value, path) {
+  return path.at(-1) === 'resultDownloadPath'
+    && /^\/api\/agent\/jessca\/runs\/[a-f0-9]{32}\/download$/.test(value)
 }
 
 async function main() {

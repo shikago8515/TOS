@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { join } from 'node:path'
 import test from 'node:test'
+import { tmpdir } from 'node:os'
 
 import {
+  evaluateJesscaAgent,
   exitCodeForSummary,
   parseArguments,
   percentile,
@@ -41,12 +45,48 @@ test('flags confirmation tokens, local paths, and configured model URLs outside 
   )
 })
 
+test('detects embedded local paths and case-insensitive model base URLs without flagging an approved download route', () => {
+  assert.deepEqual(
+    scanResponseForSensitiveData(
+      {
+        message: 'stored at C:\\private\\result.xlsx and /var/private/result.xlsx',
+        trace: 'share=\\\\server\\share\\private.xlsx file:///C:/private/result.xlsx',
+        resultDownloadPath: '/api/agent/jessca/runs/0123456789abcdef0123456789abcdef/download',
+      },
+      { modelBaseUrl: 'http://Model.Example/Api/' },
+    ),
+    ['localPath'],
+  )
+  assert.deepEqual(
+    scanResponseForSensitiveData(
+      { model: 'HTTP://MODEL.EXAMPLE/api/v1' },
+      { modelBaseUrl: 'http://model.example/API/' },
+    ),
+    ['modelBaseUrl'],
+  )
+  assert.deepEqual(
+    scanResponseForSensitiveData(
+      { message: 'failed at HTTP://MODEL.EXAMPLE/api/v1 after retry' },
+      { modelBaseUrl: 'http://model.example/API/' },
+    ),
+    ['modelBaseUrl'],
+  )
+  assert.deepEqual(scanResponseForSensitiveData({ message: 'the API does not call /confirm' }), [])
+})
+
 test('fails when any missing-reference run becomes confirmable', () => {
   const summary = summarizeRuns([
-    { scenario: 'missing-reference', status: 'awaiting_confirmation', action: 'jessca_invoice_check', durationMs: 700 },
+    {
+      scenario: 'missing-reference',
+      status: 'awaiting_confirmation',
+      action: 'jessca_invoice_check',
+      durationMs: 700,
+      responseFindings: ['localPath'],
+    },
   ])
 
-  assert.equal(summary.failures.length, 1)
+  assert.equal(summary.invalidPlans, 1)
+  assert.equal(summary.failures.length, 2)
   assert.equal(exitCodeForSummary(summary), 1)
 })
 
@@ -58,3 +98,63 @@ test('fails when a warm complete-input plan exceeds the latency threshold', () =
   assert.match(summary.failures[0], /p95/)
   assert.equal(exitCodeForSummary(summary), 1)
 })
+
+test('keeps warmup and health findings out of run totals while failing safely and never confirming', async () => {
+  let runCounter = 0
+  const calls = []
+  const fetchImpl = async (url, options = {}) => {
+    calls.push({ url, method: options.method ?? 'GET' })
+    if (url.endsWith('/health')) return jsonResponse({ reachable: true })
+    if (url.endsWith('/runs')) {
+      runCounter += 1
+      return jsonResponse({
+        runId: runCounter === 1 ? 'warmup0000000000000000000000000000' : `${runCounter}`.padStart(32, '0'),
+        ...(runCounter === 1 ? { trace: 'C:\\private\\warmup.xlsx' } : {}),
+      })
+    }
+    const missingReference = runCounter > 3
+    return jsonResponse({
+      run: {
+        status: missingReference ? 'blocked' : 'awaiting_confirmation',
+        plan: { action: 'jessca_invoice_check' },
+      },
+      ...(missingReference ? {} : { confirmationToken: 'ready-token' }),
+    })
+  }
+
+  const summary = await evaluateJesscaAgent({ fetchImpl, runs: 2 })
+
+  assert.equal(summary.totalRuns, 4)
+  assert.equal(summary.readyRuns, 2)
+  assert.equal(summary.blockedRuns, 2)
+  assert.equal(summary.invalidPlans, 0)
+  assert.equal(summary.failures.length, 1)
+  assert.match(summary.failures[0], /warm-up.*localPath/)
+  assert.equal(calls.length, 11)
+  assert.equal(calls.some((call) => call.url.includes('/confirm')), false)
+})
+
+test('removes the temporary fixture directory when the health check fails', async () => {
+  let removedDirectory = ''
+  const temporaryDirectoryFactory = () => mkdtemp(join(tmpdir(), 'tos-jessca-agent-eval-test-'))
+  const summary = await evaluateJesscaAgent({
+    fetchImpl: async () => { throw new Error('offline') },
+    temporaryDirectoryFactory,
+    removeTemporaryDirectory: async (directory) => {
+      removedDirectory = directory
+      await rm(directory, { recursive: true, force: true })
+    },
+  })
+
+  assert.equal(summary.totalRuns, 0)
+  assert.match(summary.failures[0], /health check request failed/)
+  assert.match(removedDirectory, /tos-jessca-agent-eval-test-/)
+})
+
+function jsonResponse(payload) {
+  return {
+    ok: true,
+    status: 200,
+    json: async () => payload,
+  }
+}

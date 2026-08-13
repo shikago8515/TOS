@@ -72,10 +72,11 @@ npm run check:backend
 `TOS_AGENT_ENABLED=false` 或移除该环境变量即可关闭。模型地址不能写入仓库、文档或
 客户端响应。
 
-运行记录使用本地 SQLite，输入和输出仅位于 `tms-backend/data/jessca-agent/`（可由
-`TMS_BACKEND_DATA_DIR` 改变数据根目录）。该运行目录和数据库均在 `.gitignore` 边界内，
-不得提交。模型只接收目标说明及经检查的文件元数据，没有文件、网络、shell 或执行工具；
-实际 Jessca 执行只能由服务端固定动作触发。
+运行记录使用本地 SQLite；Run 自有的输入及原始输出位于
+`tms-backend/data/jessca-agent/`（可由 `TMS_BACKEND_DATA_DIR` 改变数据根目录）。成功结果会
+复制到共享 `data/uploads/`，并继续遵循现有历史归档配置。Run 目录、SQLite 与共享运行产物均在
+`.gitignore` 边界内，不得提交。模型只接收目标说明及经检查的文件元数据，没有文件、网络、shell
+或执行工具；实际 Jessca 执行只能由服务端固定动作触发。
 
 计划就绪后，`confirmationToken` 只在该次计划响应中返回。确认令牌与计划版本绑定，
 重复确认返回已有终态，不能二次执行。原 `/#/jessca` 和既有 `/api/jessca/*` 始终是受支持的
