@@ -40,6 +40,7 @@ tms-backend/it_invoice_pdf_reorder/runtime/jobs/
 playwright-user-data/
 browser-sessions/
 backend-data/
+tms-backend/data/jessca-agent/
 browser-plugin-profiles/
 *.stdout.json
 *.stderr.json
