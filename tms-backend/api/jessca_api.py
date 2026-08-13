@@ -18,6 +18,7 @@ from starlette.concurrency import run_in_threadpool
 import sys
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 from api.jessca_schemas import JesscaProcessResponse, JesscaTcInvTemplateResponse
+from modules.jessca_execution_service import JesscaExecutionRequest, JesscaExecutionService
 from modules.jessca_module import JesscaModule
 from modules.jessca_tc_inv_template_module import JesscaTcInvTemplateModule
 from utils.excel_legacy_conversion import ALLOWED_EXCEL_EXTENSIONS
@@ -27,7 +28,6 @@ from utils.file_utils import (
     copy_output_to_directory,
     copy_upload_to_path,
     resolve_download_path,
-    sanitize_output_logs,
     sanitize_output_reference,
     validate_upload_filename,
 )
@@ -49,6 +49,7 @@ UPLOAD_DIR = os.path.join(
     "uploads"
 )
 os.makedirs(UPLOAD_DIR, exist_ok=True)
+jessca_execution_service = JesscaExecutionService(jessca_module, UPLOAD_DIR)
 
 
 def _validate_excel_filename(filename: Optional[str], label: str) -> str:
@@ -198,52 +199,17 @@ async def process_jessca(
             tc_uploads,
             work_dir,
         )
-        tc_invoice_path = tc_invoice_paths[0] if len(tc_invoice_paths) == 1 else None
-
-        result = await run_in_threadpool(
-            jessca_module.process_invoices,
-            invoice_paths,
-            ref_path,
-            output_dir if output_dir else UPLOAD_DIR,
-            tc_invoice_path=tc_invoice_path,
-            tc_invoice_paths=tc_invoice_paths if len(tc_invoice_paths) > 1 else None,
+        execution_result = await run_in_threadpool(
+            jessca_execution_service.execute,
+            JesscaExecutionRequest(
+                invoice_paths=tuple(invoice_paths),
+                reference_path=ref_path,
+                tc_invoice_paths=tuple(tc_invoice_paths),
+                output_dir=output_dir if output_dir else UPLOAD_DIR,
+                request_id=request_id,
+            ),
         )
-        
-        # 返回结果
-        if result['success'] and result['output_path']:
-            output_path = result['output_path']
-            output_filename = _copy_output_to_upload_dir(output_path)
-            return {
-                "success": True,
-                "message": _public_message(result['message'], output_path, output_filename),
-                "logs": sanitize_output_logs(result['logs'], output_path, output_filename),
-                "invoice_count": result['invoice_count'],
-                "total_items": result['total_items'],
-                "matches": result['matches'],
-                "diagnostics": result.get('diagnostics', {}),
-                "amount_words_count": result.get('amount_words_count', 0),
-                "amount_words_matched_count": result.get('amount_words_matched_count', 0),
-                "amount_words_issue_count": result.get('amount_words_issue_count', 0),
-                "tc_count": result.get('tc_count', 0),
-                "tc_matched_count": result.get('tc_matched_count', 0),
-                "tc_issue_count": result.get('tc_issue_count', 0),
-                "tc_summary_count": result.get('tc_summary_count', 0),
-                "tc_summary_issue_count": result.get('tc_summary_issue_count', 0),
-                "tc_total_issue_count": result.get('tc_total_issue_count', 0),
-                "output_file": output_filename,
-                **archive_process_output_history(
-                    upload_dir=UPLOAD_DIR,
-                    module_id=MODULE_ID,
-                    request_id=request_id,
-                    output_filename=output_filename,
-                ),
-            }
-        else:
-            return {
-                "success": False,
-                "message": result['message'],
-                "logs": result['logs']
-            }
+        return execution_result.response_payload
     except HTTPException:
         raise
     except Exception as exc:
