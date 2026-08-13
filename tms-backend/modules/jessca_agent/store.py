@@ -27,13 +27,19 @@ AgentRunStatus = Literal[
     "failed",
     "cancelled",
 ]
-AgentFailureCode: TypeAlias = Literal["execution_failed", "model_unavailable", "invalid_input"]
+AgentFailureCode: TypeAlias = Literal[
+    "execution_failed",
+    "model_unavailable",
+    "invalid_input",
+    "interrupted_execution",
+]
 
 _MAX_PUBLIC_ERROR_LENGTH = 120
 _PUBLIC_ERROR_MESSAGES: dict[AgentFailureCode, str] = {
     "execution_failed": "本地执行失败，请创建新任务重试。",
     "model_unavailable": "本地模型服务不可用，请稍后重试。",
     "invalid_input": "输入文件无效，请创建新任务后重新上传。",
+    "interrupted_execution": "上次本地执行被中断，请创建新任务重试。",
 }
 
 _RUN_TABLE_DDL = """
@@ -361,6 +367,31 @@ class AgentRunStore:
                 (run_id,),
             ).fetchone()
             return _row_to_run(row) if row is not None else None
+
+    def recover_interrupted_executions(self) -> int:
+        """启动时仅标记中断的副作用执行，不自动重放。"""
+
+        now = _utc_now()
+        recovered = 0
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            rows = connection.execute(
+                "SELECT run_id FROM agent_runs WHERE status IN (?, ?)",
+                ("confirmed", "running"),
+            ).fetchall()
+            for row in rows:
+                run_id = row["run_id"]
+                connection.execute(
+                    """
+                    UPDATE agent_runs
+                    SET status = ?, confirmation_token_digest = NULL, public_error = ?, updated_at = ?
+                    WHERE run_id = ?
+                    """,
+                    ("failed", _public_error_for("interrupted_execution"), now, run_id),
+                )
+                _record_event(connection, run_id, "run_recovered_after_interruption", {"status": "failed"}, now)
+                recovered += 1
+        return recovered
 
     def _initialize_schema(self) -> None:
         with self._connection() as connection:
