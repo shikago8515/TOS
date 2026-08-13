@@ -333,7 +333,7 @@ function normalizeComparableUrl(value) {
 function containsModelBaseUrl(value, normalizedModelBaseUrl) {
   const candidates = value.match(/https?:\/\/[^\s"')\],]+/gi) ?? []
   return candidates.some((candidate) => {
-    const normalizedCandidate = normalizeComparableUrl(candidate)
+    const normalizedCandidate = normalizeComparableUrl(stripTerminalAsciiPunctuation(candidate))
     return normalizedCandidate === normalizedModelBaseUrl
       || normalizedCandidate.startsWith(`${normalizedModelBaseUrl}/`)
   })
@@ -341,10 +341,15 @@ function containsModelBaseUrl(value, normalizedModelBaseUrl) {
 
 function looksLikeLocalPath(value, path) {
   if (isApprovedPublicApiRoute(value, path)) return false
-  return /(?:^|[\s("'=:])[A-Za-z]:[\\/]/.test(value)
-    || /(?:^|[\s("'=:])\\\\[^\\/\s]+[\\/][^\s]+/.test(value)
-    || /file:\/\/\/?[^\s]+/i.test(value)
-    || /(?:^|[\s("'=:])\/(?:[A-Za-z0-9._~-]+\/[A-Za-z0-9._~%+=@:-]+)+/.test(value)
+  if (/file:\/\/\/?[^\s]+/i.test(value)) return true
+  const nonHttpText = value.replace(/https?:\/\/[^\s"')\],]+/gi, '')
+  return /(?:^|[^\p{L}\p{N}_])[A-Za-z]:[\\/]/u.test(nonHttpText)
+    || /(?:^|[^\p{L}\p{N}_])\\\\[^\\/\s]+[\\/][^\s]+/u.test(nonHttpText)
+    || /(?:^|[^\p{L}\p{N}_])\/(?:[A-Za-z0-9._~-]+\/[A-Za-z0-9._~%+=@:-]+)+/u.test(nonHttpText)
+}
+
+function stripTerminalAsciiPunctuation(value) {
+  return value.replace(/[.,;:!?]+$/, '')
 }
 
 function isApprovedPublicApiRoute(value, path) {

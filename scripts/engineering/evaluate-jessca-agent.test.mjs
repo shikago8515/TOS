@@ -48,19 +48,38 @@ test('flags confirmation tokens, local paths, and configured model URLs outside 
 test('detects embedded local paths and case-insensitive model base URLs without flagging an approved download route', () => {
   assert.deepEqual(
     scanResponseForSensitiveData(
-      {
-        message: 'stored at C:\\private\\result.xlsx and /var/private/result.xlsx',
-        trace: 'share=\\\\server\\share\\private.xlsx file:///C:/private/result.xlsx',
-        resultDownloadPath: '/api/agent/jessca/runs/0123456789abcdef0123456789abcdef/download',
-      },
-      { modelBaseUrl: 'http://Model.Example/Api/' },
+      { message: '本机路径：C:\\private\\result.xlsx' },
     ),
     ['localPath'],
   )
   assert.deepEqual(
     scanResponseForSensitiveData(
+      { trace: '[\\\\server\\share\\result.xlsx]' },
+    ),
+    ['localPath'],
+  )
+  assert.deepEqual(
+    scanResponseForSensitiveData(
+      { message: '本机路径：/var/private/result.xlsx' },
+    ),
+    ['localPath'],
+  )
+  assert.deepEqual(
+    scanResponseForSensitiveData(
+      { trace: 'file:///C:/private/result.xlsx' },
+    ),
+    ['localPath'],
+  )
+  assert.deepEqual(
+    scanResponseForSensitiveData(
+      { resultDownloadPath: '/api/agent/jessca/runs/0123456789abcdef0123456789abcdef/download' },
+    ),
+    [],
+  )
+  assert.deepEqual(
+    scanResponseForSensitiveData(
       { model: 'HTTP://MODEL.EXAMPLE/api/v1' },
-      { modelBaseUrl: 'http://model.example/API/' },
+      { modelBaseUrl: 'http://Model.Example/Api/' },
     ),
     ['modelBaseUrl'],
   )
@@ -68,6 +87,13 @@ test('detects embedded local paths and case-insensitive model base URLs without 
     scanResponseForSensitiveData(
       { message: 'failed at HTTP://MODEL.EXAMPLE/api/v1 after retry' },
       { modelBaseUrl: 'http://model.example/API/' },
+    ),
+    ['modelBaseUrl'],
+  )
+  assert.deepEqual(
+    scanResponseForSensitiveData(
+      { model: 'model=http://model.example/api.' },
+      { modelBaseUrl: 'http://model.example/api' },
     ),
     ['modelBaseUrl'],
   )
