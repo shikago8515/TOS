@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, cast
 
 from pydantic import ValidationError
 
@@ -30,6 +30,16 @@ _MAX_GOAL_LENGTH = 2_000
 _MAX_SUMMARY_LENGTH = 500
 _MAX_WARNING_LENGTH = 300
 _MAX_WARNINGS = 20
+_PLAN_KEYS = frozenset({
+    "action",
+    "status",
+    "required_inputs",
+    "missing_inputs",
+    "summary",
+    "warnings",
+})
+_PLAN_STRING_FIELDS = ("action", "status", "summary")
+_PLAN_ARRAY_FIELDS = ("required_inputs", "missing_inputs", "warnings")
 _PLAN_OUTPUT_INSTRUCTION = (
     "After inspection, return exactly one flat JSON object and nothing else. "
     "It must contain exactly these six keys: \"action\", \"status\", "
@@ -84,7 +94,6 @@ class JesscaAgentPlanner:
             messages.append(
                 _tool_repair_message(
                     tool_error,
-                    _reply_candidate(first_reply),
                     inspection.input_set_id,
                 )
             )
@@ -103,7 +112,7 @@ class JesscaAgentPlanner:
             if repair_count >= 1:
                 raise PlanValidationError(plan_error)
             repair_count = 1
-            messages.append(_plan_repair_message(plan_error, _reply_candidate(final_reply)))
+            messages.append(_plan_repair_message(plan_error))
             final_reply = self._gateway.chat(messages, [])
             total_duration_ms += final_reply.total_duration_ms
             parsed_plan, plan_error = _parse_plan_reply(final_reply)
@@ -203,24 +212,37 @@ def _parse_plan_reply(reply: ModelReply) -> tuple[AgentPlan | None, str | None]:
         return None, "最终规划必须是 JSON 对象。"
     if not isinstance(raw_plan, dict):
         return None, "最终规划必须是 JSON 对象。"
+    shape_error = _validate_raw_plan_shape(raw_plan)
+    if shape_error is not None:
+        return None, shape_error
     try:
         return AgentPlan.model_validate(_normalize_plan_fields(raw_plan)), None
     except ValidationError:
         return None, "最终规划不符合 AgentPlan 约束。"
 
 
+def _validate_raw_plan_shape(raw_plan: dict[str, object]) -> str | None:
+    if set(raw_plan) != _PLAN_KEYS:
+        return "最终规划必须且只能包含六个必需字段。"
+    for field in _PLAN_STRING_FIELDS:
+        if not isinstance(raw_plan[field], str):
+            return "最终规划的 action、status 和 summary 必须是字符串。"
+    for field in _PLAN_ARRAY_FIELDS:
+        value = raw_plan[field]
+        if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+            return "最终规划的 required_inputs、missing_inputs 和 warnings 必须是字符串数组。"
+    return None
+
+
 def _normalize_plan_fields(raw_plan: dict[str, object]) -> dict[str, object]:
     normalized = dict(raw_plan)
-    summary = normalized.get("summary")
-    if isinstance(summary, str):
-        normalized["summary"] = summary[:_MAX_SUMMARY_LENGTH]
-    warnings = normalized.get("warnings")
-    if isinstance(warnings, list | tuple):
-        normalized["warnings"] = tuple(
-            warning[:_MAX_WARNING_LENGTH]
-            for warning in warnings[:_MAX_WARNINGS]
-            if isinstance(warning, str)
-        )
+    summary = cast(str, normalized["summary"])
+    warnings = cast(list[str], normalized["warnings"])
+    normalized["summary"] = summary[:_MAX_SUMMARY_LENGTH]
+    normalized["warnings"] = tuple(
+        warning[:_MAX_WARNING_LENGTH]
+        for warning in warnings[:_MAX_WARNINGS]
+    )
     return normalized
 
 
@@ -237,33 +259,22 @@ def _ordered_union(
     return tuple(dict.fromkeys((*first, *second)))
 
 
-def _tool_repair_message(error: str, candidate: object, input_set_id: str) -> dict[str, object]:
+def _tool_repair_message(error: str, input_set_id: str) -> dict[str, object]:
     return {
         "role": "user",
         "content": (
             f"Validation error: {error}\n"
-            f"Invalid candidate: {json.dumps(candidate, ensure_ascii=False)}\n"
             "Call only inspect_jessca_inputs with exactly this argument: "
             f'{json.dumps({"input_set_id": input_set_id}, ensure_ascii=False)}.'
         ),
     }
 
 
-def _plan_repair_message(error: str, candidate: object) -> dict[str, object]:
+def _plan_repair_message(error: str) -> dict[str, object]:
     return {
         "role": "user",
         "content": (
             f"Validation error: {error}\n"
-            f"Invalid candidate: {json.dumps(candidate, ensure_ascii=False)}\n"
             f"{_PLAN_OUTPUT_INSTRUCTION}"
         ),
     }
-
-
-def _reply_candidate(reply: ModelReply) -> object:
-    if reply.tool_calls:
-        return [
-            {"name": call.name, "arguments": call.arguments}
-            for call in reply.tool_calls
-        ]
-    return reply.content

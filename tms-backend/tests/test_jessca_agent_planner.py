@@ -108,6 +108,42 @@ class JesscaAgentPlannerTests(unittest.TestCase):
         self.assertIn("code fences", repair_instruction)
         self.assertIn("tool calls", repair_instruction)
 
+    def test_plan_repair_does_not_echo_an_invalid_candidate_marker(self) -> None:
+        marker = "UNTRUSTED-MARKER-PLAN-7788"
+        inspection = self._inspection(candidate_headers=(marker,))
+        invalid_reply = self._raw_plan_reply({"AgentPlan": [{"summary": marker}]})
+        gateway = FakeGateway([self._tool_reply(), invalid_reply, self._plan_reply()])
+        planner = JesscaAgentPlanner(gateway, model_name="qwen3.5:9b")
+
+        result = planner.plan("开始核对", inspection)
+
+        self.assertEqual(result.repair_count, 1)
+        repair_messages = gateway.calls[2][0]
+        self.assertTrue(any(
+            marker in str(message.get("content", ""))
+            for message in repair_messages
+            if message.get("role") == "tool"
+        ))
+        for message in repair_messages:
+            if message.get("role") in {"system", "user"}:
+                self.assertNotIn(marker, str(message.get("content", "")))
+
+    def test_tool_repair_does_not_echo_an_invalid_candidate_marker(self) -> None:
+        marker = "UNTRUSTED-MARKER-TOOL-7788"
+        gateway = FakeGateway([
+            self._tool_reply(name=marker),
+            self._tool_reply(),
+            self._plan_reply(),
+        ])
+        planner = JesscaAgentPlanner(gateway, model_name="qwen3.5:9b")
+
+        result = planner.plan("开始核对", self.complete_inspection)
+
+        self.assertEqual(result.repair_count, 1)
+        for message in gateway.calls[1][0]:
+            if message.get("role") in {"system", "user"}:
+                self.assertNotIn(marker, str(message.get("content", "")))
+
     def test_invalid_input_set_tool_argument_uses_the_single_repair(self) -> None:
         gateway = FakeGateway([
             self._tool_reply(input_set_id="another-input-set"),
@@ -139,6 +175,37 @@ class JesscaAgentPlannerTests(unittest.TestCase):
         self.assertEqual(gateway.call_count, 3)
         self.assertEqual(gateway.calls[1][1], [])
         self.assertEqual(gateway.calls[2][1], [])
+
+    def test_plan_requires_exactly_all_six_keys(self) -> None:
+        missing_key_plan = self._valid_plan_payload()
+        missing_key_plan.pop("warnings")
+        extra_key_plan = self._valid_plan_payload()
+        extra_key_plan["unexpected"] = "value"
+
+        for label, invalid_plan in (
+            ("missing", missing_key_plan),
+            ("extra", extra_key_plan),
+        ):
+            with self.subTest(label=label):
+                self._assert_plan_payload_is_invalid(invalid_plan)
+
+    def test_plan_rejects_wrong_scalar_array_and_array_item_types(self) -> None:
+        invalid_values = (
+            ("action", 7),
+            ("status", ["ready"]),
+            ("summary", 7),
+            ("required_inputs", "invoice"),
+            ("missing_inputs", {"role": "reference"}),
+            ("warnings", "warning"),
+            ("required_inputs", [7]),
+            ("warnings", [42]),
+        )
+
+        for field, invalid_value in invalid_values:
+            with self.subTest(field=field, invalid_value=invalid_value):
+                invalid_plan = self._valid_plan_payload()
+                invalid_plan[field] = invalid_value
+                self._assert_plan_payload_is_invalid(invalid_plan)
 
     def test_second_invalid_response_fails_without_looping(self) -> None:
         gateway = FakeGateway([
@@ -241,22 +308,42 @@ class JesscaAgentPlannerTests(unittest.TestCase):
 
     @staticmethod
     def _plan_reply(*, action: str = "jessca_invoice_check") -> ModelReply:
+        payload = JesscaAgentPlannerTests._valid_plan_payload()
+        payload["action"] = action
+        return JesscaAgentPlannerTests._raw_plan_reply(payload)
+
+    @staticmethod
+    def _raw_plan_reply(payload: object) -> ModelReply:
         return ModelReply(
-            content=json.dumps(
-                {
-                    "action": action,
-                    "status": "ready",
-                    "required_inputs": ["invoice", "reference"],
-                    "missing_inputs": [],
-                    "summary": "可以执行现有 Jessca 发票核对规则。",
-                    "warnings": [],
-                }
-            ),
+            content=json.dumps(payload),
             tool_calls=(),
             total_duration_ms=15,
             prompt_tokens=2,
             completion_tokens=2,
         )
+
+    @staticmethod
+    def _valid_plan_payload() -> dict[str, object]:
+        return {
+            "action": "jessca_invoice_check",
+            "status": "ready",
+            "required_inputs": ["invoice", "reference"],
+            "missing_inputs": [],
+            "summary": "可以执行现有 Jessca 发票核对规则。",
+            "warnings": [],
+        }
+
+    def _assert_plan_payload_is_invalid(self, payload: dict[str, object]) -> None:
+        invalid_reply = self._raw_plan_reply(payload)
+        gateway = FakeGateway([self._tool_reply(), invalid_reply, invalid_reply])
+        planner = JesscaAgentPlanner(gateway, model_name="qwen3.5:9b")
+
+        with self.assertRaises(PlanValidationError):
+            planner.plan("开始核对", self.complete_inspection)
+
+        self.assertEqual(gateway.call_count, 3)
+        self.assertEqual(gateway.calls[1][1], [])
+        self.assertEqual(gateway.calls[2][1], [])
 
     @staticmethod
     def _planner(replies: list[ModelReply]) -> JesscaAgentPlanner:
