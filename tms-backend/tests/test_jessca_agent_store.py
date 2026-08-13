@@ -186,12 +186,50 @@ class JesscaAgentRunStoreTests(unittest.TestCase):
     def test_failed_run_is_immutable_evidence(self) -> None:
         self.store.begin_planning(self.run_id)
 
-        failed = self.store.mark_failed(self.run_id, "本地执行被中断，请创建新任务重试。")
+        failed = self.store.mark_failed(self.run_id, "execution_failed")
 
         self.assertEqual(failed.status, "failed")
-        self.assertEqual(failed.public_error, "本地执行被中断，请创建新任务重试。")
+        self.assertEqual(failed.public_error, "本地执行失败，请创建新任务重试。")
         with self.assertRaises(InvalidStateTransitionError):
             self.store.begin_planning(self.run_id)
+
+    def test_failed_run_rejects_untrusted_error_text_without_persisting_it(self) -> None:
+        self.store.begin_planning(self.run_id)
+        unsafe_error = (
+            "执行失败: C:\\Users\\Jax\\private.xlsx; "
+            f"goal={self.created_run.goal}; token=token-secret-123"
+        )
+
+        with self.assertRaises(ValueError):
+            self.store.mark_failed(self.run_id, unsafe_error)
+
+        reopened = AgentRunStore(self.database_path).get_run(self.run_id)
+        with closing(sqlite3.connect(self.database_path)) as connection:
+            raw_error = connection.execute(
+                "SELECT public_error FROM agent_runs WHERE run_id = ?",
+                (self.run_id,),
+            ).fetchone()[0]
+
+        self.assertEqual(reopened.status, "planning")
+        self.assertIsNone(reopened.public_error)
+        self.assertNotIn("C:\\Users\\Jax", raw_error or "")
+        self.assertNotIn("private.xlsx", raw_error or "")
+        self.assertNotIn(self.created_run.goal, raw_error or "")
+        self.assertNotIn("token-secret-123", raw_error or "")
+
+    def test_failure_codes_map_to_fixed_public_messages(self) -> None:
+        cases = (
+            ("model_unavailable", "本地模型服务不可用，请稍后重试。"),
+            ("invalid_input", "输入文件无效，请创建新任务后重新上传。"),
+        )
+        for failure_code, expected_message in cases:
+            with self.subTest(failure_code=failure_code):
+                run = self.store.create_run("核对另一批发票")
+                self.store.begin_planning(run.run_id)
+
+                failed = self.store.mark_failed(run.run_id, failure_code)
+
+                self.assertEqual(failed.public_error, expected_message)
 
     def test_blocked_plan_has_no_confirmation_token(self) -> None:
         self.store.replace_inputs(self.run_id, self.inputs)

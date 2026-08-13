@@ -10,7 +10,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypeAlias
 
 from .planner import PlanningResult
 from .schemas import AgentPlan, InputInspection, StoredInput
@@ -27,6 +27,14 @@ AgentRunStatus = Literal[
     "failed",
     "cancelled",
 ]
+AgentFailureCode: TypeAlias = Literal["execution_failed", "model_unavailable", "invalid_input"]
+
+_MAX_PUBLIC_ERROR_LENGTH = 120
+_PUBLIC_ERROR_MESSAGES: dict[AgentFailureCode, str] = {
+    "execution_failed": "本地执行失败，请创建新任务重试。",
+    "model_unavailable": "本地模型服务不可用，请稍后重试。",
+    "invalid_input": "输入文件无效，请创建新任务后重新上传。",
+}
 
 _RUN_TABLE_DDL = """
 CREATE TABLE IF NOT EXISTS agent_runs (
@@ -90,6 +98,10 @@ class StalePlanError(AgentRunStoreError):
 
 class InvalidConfirmationTokenError(AgentRunStoreError):
     """确认令牌无效。"""
+
+
+class InvalidFailureCodeError(AgentRunStoreError):
+    """失败原因必须是受控的公开错误码。"""
 
 
 @dataclass(frozen=True)
@@ -315,7 +327,8 @@ class AgentRunStore:
             )
             return _fetch_required_run(connection, run_id)
 
-    def mark_failed(self, run_id: str, public_error: str) -> AgentRun:
+    def mark_failed(self, run_id: str, failure_code: AgentFailureCode) -> AgentRun:
+        public_error = _public_error_for(failure_code)
         now = _utc_now()
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -459,6 +472,16 @@ def _deserialize_execution_result(serialized: str | None) -> AgentExecutionResul
 
 def _token_digest(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _public_error_for(failure_code: AgentFailureCode) -> str:
+    try:
+        public_error = _PUBLIC_ERROR_MESSAGES[failure_code]
+    except KeyError as error:
+        raise InvalidFailureCodeError("失败原因无效。") from error
+    if len(public_error) > _MAX_PUBLIC_ERROR_LENGTH:
+        raise RuntimeError("公开错误文案超过长度上限。")
+    return public_error
 
 
 def _safe_event_payload(payload: Mapping[str, object]) -> dict[str, object]:
