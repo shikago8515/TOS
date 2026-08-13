@@ -303,6 +303,47 @@ class JesscaAgentApiTests(unittest.TestCase):
         self.assertEqual(repeated.json()["status"], "succeeded")
         self.assertEqual(self.execution.calls, 1)
 
+    def test_confirmation_recreates_missing_controlled_output_directory(self) -> None:
+        created = self._post_run().json()
+        run_id = created["runId"]
+        planned = self.client.post(f"/api/agent/jessca/runs/{run_id}/plan").json()
+        outputs_dir = self.root / "agent-data" / "runs" / run_id / "outputs"
+        outputs_dir.rmdir()
+
+        response = self.client.post(
+            f"/api/agent/jessca/runs/{run_id}/confirm",
+            json={
+                "planVersion": planned["planVersion"],
+                "confirmationToken": planned["confirmationToken"],
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "succeeded")
+        self.assertTrue(outputs_dir.is_dir())
+        self.assertEqual(self.execution.calls, 1)
+
+    def test_confirmation_does_not_replace_non_directory_output_boundary(self) -> None:
+        created = self._post_run().json()
+        run_id = created["runId"]
+        planned = self.client.post(f"/api/agent/jessca/runs/{run_id}/plan").json()
+        outputs_path = self.root / "agent-data" / "runs" / run_id / "outputs"
+        outputs_path.rmdir()
+        outputs_path.write_text("not a directory", encoding="utf-8")
+
+        response = self.client.post(
+            f"/api/agent/jessca/runs/{run_id}/confirm",
+            json={
+                "planVersion": planned["planVersion"],
+                "confirmationToken": planned["confirmationToken"],
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "failed")
+        self.assertTrue(outputs_path.is_file())
+        self.assertEqual(self.execution.calls, 0)
+
     def test_model_unavailable_returns_fixed_503_after_recording_failed_run(self) -> None:
         class _UnavailablePlanner:
             def plan(self, _goal: str, _inspection: InputInspection) -> PlanningResult:

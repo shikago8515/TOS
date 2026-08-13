@@ -266,7 +266,7 @@ class JesscaAgentService:
     def _execution_request(self, run: AgentRun) -> JesscaExecutionRequest:
         if run.plan is None or run.plan.action != "jessca_invoice_check":
             raise AgentExecutionBoundaryError("运行计划无效。")
-        _run_root, inputs_dir, outputs_dir = self._run_directories(run.run_id, create=False)
+        _run_root, inputs_dir, outputs_dir = self._execution_directories(run.run_id)
         invoices = tuple(str(item.stored_path) for item in run.inputs if item.role == "invoice")
         references = tuple(str(item.stored_path) for item in run.inputs if item.role == "reference")
         tc_invoices = tuple(str(item.stored_path) for item in run.inputs if item.role == "tc_invoice")
@@ -281,6 +281,27 @@ class JesscaAgentService:
             output_dir=str(outputs_dir),
             request_id=run.run_id,
         )
+
+    def _execution_directories(self, run_id: str) -> tuple[Path, Path, Path]:
+        """仅在已存在且受控的 run/inputs 边界内补建执行输出目录。"""
+
+        safe_run_id = _validate_run_id(run_id)
+        runs_dir = (self._config.data_dir.resolve() / "runs").resolve(strict=True)
+        run_root = _require_path_under(runs_dir / safe_run_id, runs_dir)
+        inputs_dir = _require_path_under(run_root / "inputs", run_root)
+        if not run_root.is_dir() or not inputs_dir.is_dir():
+            raise AgentExecutionBoundaryError("运行文件边界无效。")
+
+        outputs_candidate = run_root / "outputs"
+        if not outputs_candidate.exists():
+            try:
+                outputs_candidate.mkdir(exist_ok=False)
+            except OSError as error:
+                raise AgentExecutionBoundaryError("运行输出目录不可用。") from error
+        outputs_dir = _require_path_under(outputs_candidate, run_root)
+        if not outputs_dir.is_dir():
+            raise AgentExecutionBoundaryError("运行输出目录不可用。")
+        return run_root, inputs_dir, outputs_dir
 
 
 def build_jessca_agent_service(config: JesscaAgentConfig | None = None) -> JesscaAgentService:
