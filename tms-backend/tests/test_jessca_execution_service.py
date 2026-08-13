@@ -281,6 +281,43 @@ class JesscaExecutionServiceTests(unittest.TestCase):
             ["已读取 <文件路径>，继续核对"] * 3,
         )
 
+    def test_execute_sanitizes_uppercase_paths_without_rewriting_urls_or_relative_paths(self) -> None:
+        self.fake_module.result_override = {
+            "success": True,
+            "message": "核对完成，访问 https://example.com/files/report.xlsx，状态正常",
+            "logs": [
+                r"已读取 D:\internal docs\SECRET.XLSX，继续核对",
+                r"已读取 \\server\share\SECRET.PdF，继续核对",
+                "已读取 /srv/internal docs/secret.XLSM，继续核对",
+                '已读取 "/srv/internal docs/quoted secret.PDF"，继续核对',
+                "业务路径 A/B/C.xlsx 保持原样",
+            ],
+            "invoice_count": 2,
+            "total_items": 3,
+            "matches": {},
+            "output_path": str(self.generated_output),
+        }
+
+        result = self.service.execute(self.request)
+
+        public_text = "\n".join([result.response_payload["message"], *result.response_payload["logs"]])
+        for secret_fragment in ("internal docs", "SECRET.XLSX", "SECRET.PdF", "/srv/"):
+            self.assertNotIn(secret_fragment, public_text)
+        self.assertEqual(
+            result.response_payload["message"],
+            "核对完成，访问 https://example.com/files/report.xlsx，状态正常",
+        )
+        self.assertEqual(
+            result.response_payload["logs"],
+            [
+                "已读取 <文件路径>，继续核对",
+                "已读取 <文件路径>，继续核对",
+                "已读取 <文件路径>，继续核对",
+                "已读取 <文件路径>，继续核对",
+                "业务路径 A/B/C.xlsx 保持原样",
+            ],
+        )
+
     def test_execute_rejects_copy_result_outside_request_output_directory(self) -> None:
         copy_calls: list[tuple[str, str]] = []
 

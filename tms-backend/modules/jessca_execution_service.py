@@ -17,14 +17,15 @@ MODULE_ID = "jessca"
 PROCESSING_ERROR_MESSAGE = "处理失败，请查看诊断日志或稍后重试"
 ALLOWED_OUTPUT_EXTENSIONS = {".xlsx", ".xlsm"}
 PATH_FILE_SUFFIX_PATTERN = r"\.(?:xlsx|xlsm|xls|pdf)"
+URL_PATTERN = re.compile(r"https?://[^\s<>\"'，。]+", re.IGNORECASE)
 QUOTED_ABSOLUTE_PATH_PATTERNS = (
-    re.compile(rf'(["\'])(?:[A-Za-z]:[\\/]|\\\\)[^"\'\r\n]+{PATH_FILE_SUFFIX_PATTERN}\1'),
-    re.compile(rf'(["\'])/[^"\'\r\n]+{PATH_FILE_SUFFIX_PATTERN}\1'),
+    re.compile(rf'(["\'])(?:[A-Za-z]:[\\/]|\\\\)[^"\'\r\n]+{PATH_FILE_SUFFIX_PATTERN}\1', re.IGNORECASE),
+    re.compile(rf'(["\'])/[^"\'\r\n]+{PATH_FILE_SUFFIX_PATTERN}\1', re.IGNORECASE),
 )
 UNQUOTED_ABSOLUTE_PATH_PATTERNS = (
-    re.compile(rf"[A-Za-z]:[\\/](?:[^\\/\r\n,;，。:：]+[\\/])*[^\\/\r\n,;，。:：]+{PATH_FILE_SUFFIX_PATTERN}"),
-    re.compile(rf"\\\\(?:[^\\/\r\n,;，。:：]+\\)*[^\\/\r\n,;，。:：]+{PATH_FILE_SUFFIX_PATTERN}"),
-    re.compile(rf"/(?:[^/\r\n,;，。:：]+/)*[^/\r\n,;，。:：]+{PATH_FILE_SUFFIX_PATTERN}"),
+    re.compile(rf"[A-Za-z]:[\\/](?:[^\\/\r\n,;，。:：]+[\\/])*[^\\/\r\n,;，。:：]+{PATH_FILE_SUFFIX_PATTERN}", re.IGNORECASE),
+    re.compile(rf"\\\\(?:[^\\/\r\n,;，。:：]+\\)*[^\\/\r\n,;，。:：]+{PATH_FILE_SUFFIX_PATTERN}", re.IGNORECASE),
+    re.compile(rf"(?<![A-Za-z0-9._:/])/(?:[^/\r\n,;，。:：]+/)*[^/\r\n,;，。:：]+{PATH_FILE_SUFFIX_PATTERN}", re.IGNORECASE),
 )
 
 
@@ -222,9 +223,17 @@ class JesscaExecutionService:
 
 def _sanitize_remaining_absolute_paths(text: str) -> str:
     """替换未知绝对文件路径，保留周边业务文案而不使用贪婪匹配。"""
-    sanitized = text
+    protected_urls: list[str] = []
+
+    def protect_url(match: re.Match[str]) -> str:
+        protected_urls.append(match.group(0))
+        return f"\x00URL{len(protected_urls) - 1}\x00"
+
+    sanitized = URL_PATTERN.sub(protect_url, text)
     for pattern in QUOTED_ABSOLUTE_PATH_PATTERNS:
         sanitized = pattern.sub("<文件路径>", sanitized)
     for pattern in UNQUOTED_ABSOLUTE_PATH_PATTERNS:
         sanitized = pattern.sub("<文件路径>", sanitized)
+    for index, url in enumerate(protected_urls):
+        sanitized = sanitized.replace(f"\x00URL{index}\x00", url)
     return sanitized
