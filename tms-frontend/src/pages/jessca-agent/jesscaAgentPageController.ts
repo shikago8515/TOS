@@ -80,7 +80,7 @@ export async function recoverJesscaAgentPlanFailure({
     if (!coordinator.isCurrent(recoveryTicket) || run.runId !== planningTicket.runId) {
       return { fallbackNeeded: false, run: null }
     }
-    return { fallbackNeeded: run.status === 'failed', run }
+    return { fallbackNeeded: true, run }
   } catch (_error) {
     if (!coordinator.isCurrent(recoveryTicket)) {
       return { fallbackNeeded: false, run: null }

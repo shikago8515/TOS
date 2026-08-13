@@ -67,6 +67,13 @@ export function canConfirmRun(state: JesscaAgentPageState): boolean {
     && Boolean(credential.confirmationToken.trim())
 }
 
+/**
+ * 规划请求失败后不能复用旧的确认凭据，即使随后恢复到相同版本的 Run。
+ */
+export function clearJesscaAgentConfirmation(state: JesscaAgentPageState): void {
+  confirmationCredentials.delete(state)
+}
+
 export function canCancelRun(run: JesscaAgentRun): boolean {
   return run.status === 'draft'
     || run.status === 'planning'

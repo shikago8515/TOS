@@ -7,6 +7,7 @@ import {
   beginJesscaAgentConfirmation,
   buildAgentStatusMessage,
   canCancelRun,
+  clearJesscaAgentConfirmation,
   canConfirmRun,
   canGeneratePlan,
   createInitialJesscaAgentPageState,
@@ -108,6 +109,15 @@ describe('jesscaAgentModel', () => {
     expect(attempt?.state.isSubmitting).toBe(true)
     expect(canConfirmRun(preparedState)).toBe(false)
     expect(canConfirmRun(attempt?.state ?? createInitialJesscaAgentPageState())).toBe(false)
+  })
+
+  it('clears a confirmation credential before a failed planning request synchronizes an old awaiting Run', () => {
+    const state = createConfirmableState()
+
+    clearJesscaAgentConfirmation(state)
+
+    expect(canConfirmRun(state)).toBe(false)
+    expect(canConfirmRun(applyJesscaAgentRun(state, { ...awaitingRun }))).toBe(false)
   })
 
   it('reports blocked, confirmable, and restored confirmation states correctly', () => {

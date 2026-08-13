@@ -93,7 +93,7 @@
           <h3>本地 Agent 状态</h3>
           <p v-if="healthLoading">正在检查本地服务…</p>
           <template v-else-if="health">
-            <p>服务：{{ health.reachable ? '可连接' : '不可连接' }}</p>
+            <p>服务：{{ health.reachable ? '已启用' : '未启用' }}</p>
             <p>模型：{{ health.modelName || '未配置' }}</p>
             <p>{{ health.message }}</p>
           </template>
@@ -134,6 +134,7 @@ import {
   canCancelRun,
   canConfirmRun,
   canGeneratePlan,
+  clearJesscaAgentConfirmation,
   createInitialJesscaAgentPageState,
   loadPersistedRunId,
   normalizeJesscaAgentError,
@@ -172,6 +173,7 @@ const selectedFileNames = computed(() => run.value
   : [])
 const canCreateRun = computed(() => Boolean(goal.value.trim()) && invoiceFiles.value.length > 0 && referenceFiles.value.length === 1)
 const canPlanExistingRun = computed(() => !planningFailed.value && canGeneratePlan(pageState.value))
+const canConfirmExistingRun = computed(() => !planningFailed.value && canConfirmRun(pageState.value))
 const statusMessage = computed(() => buildAgentStatusMessage(pageState.value))
 const noticeMessage = computed(() => pageState.value.errorMessage || statusMessage.value)
 const noticeTone = computed<ExcelNoticeTone>(() => {
@@ -231,7 +233,7 @@ const toolbarActions = computed<ExcelToolbarAction[]>(() => [
     icon: confirming.value ? 'loader' : 'play-circle',
     primary: true,
     visible: run.value?.status === 'awaiting_confirmation',
-    disabled: busy.value || planningFailed.value || !canConfirmRun(pageState.value),
+    disabled: busy.value || !canConfirmExistingRun.value,
     onClick: confirmRun,
   },
 ])
@@ -262,6 +264,7 @@ watch([run, busy], () => {
 
 function updateUploadFiles(fieldId: string, files: File[]): void {
   if (busy.value) return
+  clearPlanForInputChange()
   const limitedFiles = limitJesscaAgentUploadFiles(fieldId, files)
   if (limitedFiles.errorMessage) {
     pageState.value = { ...pageState.value, errorMessage: limitedFiles.errorMessage }
@@ -270,7 +273,6 @@ function updateUploadFiles(fieldId: string, files: File[]): void {
   if (fieldId === 'invoice') invoiceFiles.value = limitedFiles.files
   if (fieldId === 'reference') referenceFiles.value = limitedFiles.files
   if (fieldId === 'tc-invoice') tcInvoiceFiles.value = limitedFiles.files
-  clearPlanForInputChange()
 }
 
 function clearPlanForInputChange(): void {
@@ -316,7 +318,7 @@ async function generatePlan(): Promise<void> {
   if (busy.value) return
   const existingRun = run.value
   if (existingRun) {
-    if (!canGeneratePlan(pageState.value)) return
+    if (planningFailed.value || !canGeneratePlan(pageState.value)) return
     await replanExistingRun(existingRun)
     return
   }
@@ -325,7 +327,6 @@ async function generatePlan(): Promise<void> {
     return
   }
   creating.value = true
-  planningFailed.value = false
   uploadProgress.value = 0
   const ticket = requestCoordinator.begin('creating')
   try {
@@ -337,6 +338,7 @@ async function generatePlan(): Promise<void> {
     }, (percentage) => { uploadProgress.value = percentage })
     if (!requestCoordinator.isCurrent(ticket)) return
     pageState.value = applyJesscaAgentRun(pageState.value, createdRun)
+    planningFailed.value = false
     savePersistedRunId(window.localStorage, createdRun.runId)
     await replanExistingRun(createdRun)
   } catch (error) {
@@ -348,16 +350,18 @@ async function generatePlan(): Promise<void> {
 }
 
 async function replanExistingRun(existingRun: JesscaAgentRun): Promise<void> {
-  if (planning.value || !canGeneratePlan(pageState.value) || run.value?.runId !== existingRun.runId) return
+  if (planning.value || planningFailed.value || !canGeneratePlan(pageState.value) || run.value?.runId !== existingRun.runId) return
   planning.value = true
-  planningFailed.value = false
   const ticket = requestCoordinator.begin(existingRun.runId)
   try {
     const response = await planJesscaAgentRun(existingRun.runId)
     if (!requestCoordinator.isCurrent(ticket) || run.value?.runId !== existingRun.runId) return
     pageState.value = applyJesscaAgentPlan(pageState.value, response)
+    planningFailed.value = false
   } catch (error) {
     if (!requestCoordinator.isCurrent(ticket)) return
+    clearJesscaAgentConfirmation(pageState.value)
+    planningFailed.value = true
     const failureRecovery = await recoverJesscaAgentPlanFailure({
       coordinator: requestCoordinator,
       planningTicket: ticket,
@@ -366,8 +370,7 @@ async function replanExistingRun(existingRun: JesscaAgentRun): Promise<void> {
     if (failureRecovery.run && run.value?.runId === existingRun.runId) {
       pageState.value = applyJesscaAgentRun(pageState.value, failureRecovery.run)
     }
-    planningFailed.value = failureRecovery.fallbackNeeded
-    if (!failureRecovery.run) {
+    if (failureRecovery.fallbackNeeded) {
       pageState.value = { ...pageState.value, errorMessage: normalizeJesscaAgentError(error) }
     }
   } finally {
@@ -377,8 +380,9 @@ async function replanExistingRun(existingRun: JesscaAgentRun): Promise<void> {
 
 async function confirmRun(): Promise<void> {
   const currentRun = run.value
+  if (!currentRun || busy.value || planningFailed.value || !canConfirmRun(pageState.value)) return
   const attempt = beginJesscaAgentConfirmation(pageState.value)
-  if (!currentRun || !attempt || busy.value) return
+  if (!attempt) return
   confirming.value = true
   const ticket = requestCoordinator.begin(currentRun.runId)
   pageState.value = {

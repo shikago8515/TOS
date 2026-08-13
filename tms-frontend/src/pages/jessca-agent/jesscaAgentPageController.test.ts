@@ -99,6 +99,19 @@ describe('JesscaAgent page controller', () => {
     expect(result).toMatchObject({ fallbackNeeded: true, run: { status: 'failed' } })
   })
 
+  it.each(['awaiting_confirmation', 'draft', 'blocked'] as const)(
+    'keeps the invoice fallback locked when planning failed but GET returns %s',
+    async (status) => {
+      const coordinator = new JesscaAgentRequestCoordinator()
+
+      await expect(recoverJesscaAgentPlanFailure({
+        coordinator,
+        planningTicket: coordinator.begin(run.runId),
+        getRun: async () => ({ ...run, status }),
+      })).resolves.toMatchObject({ fallbackNeeded: true, run: { status } })
+    },
+  )
+
   it('requires the invoice fallback when a planning failure cannot be synchronized', async () => {
     const coordinator = new JesscaAgentRequestCoordinator()
 
