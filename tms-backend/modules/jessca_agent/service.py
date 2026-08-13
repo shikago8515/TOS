@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Protocol
 
 from fastapi import UploadFile
+from pydantic import ValidationError
 
 from modules.jessca_execution_service import (
     JesscaExecutionRequest,
@@ -23,7 +24,7 @@ from utils.settings import BACKEND_ROOT
 
 from .config import AgentConfigurationError, AgentDisabledError, JesscaAgentConfig, load_jessca_agent_config
 from .inspection import InputBoundaryError, inspect_jessca_inputs
-from .ollama_gateway import ModelHealth, ModelUnavailableError, OllamaGateway
+from .ollama_gateway import ModelHealth, ModelProtocolError, ModelUnavailableError, OllamaGateway
 from .planner import JesscaAgentPlanner, PlanValidationError, PlanningResult
 from .schemas import (
     AgentHealthResponse,
@@ -93,6 +94,7 @@ class JesscaAgentService:
         execution_service: ExecutionService,
         inspect_inputs: InspectionFunction = inspect_jessca_inputs,
         model_health: ModelHealthFunction | None = None,
+        close_model_client: Callable[[], None] | None = None,
     ) -> None:
         self._config = config
         self._store = store
@@ -100,7 +102,16 @@ class JesscaAgentService:
         self._execution_service = execution_service
         self._inspect_inputs = inspect_inputs
         self._model_health = model_health or _unavailable_model_health
-        self._store.recover_interrupted_executions()
+        self._close_model_client = close_model_client
+
+    def recover_interrupted_runs(self) -> int:
+        """仅由应用启动流程调用，避免首个请求隐式修改运行状态。"""
+
+        return self._store.recover_interrupted_executions()
+
+    def close(self) -> None:
+        if self._close_model_client is not None:
+            self._close_model_client()
 
     def health(self) -> AgentHealthResponse:
         self._config.require_enabled()
@@ -131,13 +142,26 @@ class JesscaAgentService:
             raise AgentRunValidationError("最多可上传 20 个 TC INV PDF。")
 
         pending_uploads = _validate_uploads(invoice_uploads, reference_file, tc_uploads)
-        created = self._store.create_run(normalized_goal)
-        run_root, inputs_dir, _outputs_dir = self._run_directories(created.run_id, create=True)
+        run_id = uuid.uuid4().hex
+        runs_dir = self._config.data_dir.resolve() / "runs"
+        staging_root = runs_dir / f".pending-{run_id}"
+        run_root = runs_dir / run_id
+        staging_inputs_dir = staging_root / "inputs"
+        staging_outputs_dir = staging_root / "outputs"
         try:
-            inputs = tuple(_save_upload(item, inputs_dir) for item in pending_uploads)
-            run = self._store.replace_inputs(created.run_id, inputs)
+            staging_inputs_dir.mkdir(parents=True, exist_ok=False)
+            staging_outputs_dir.mkdir(parents=True, exist_ok=False)
+            saved_inputs = tuple(_save_upload(item, staging_inputs_dir) for item in pending_uploads)
+            inputs = tuple(
+                stored_input.model_copy(update={"stored_path": run_root / "inputs" / stored_input.stored_path.name})
+                for stored_input in saved_inputs
+            )
+            staging_root.rename(run_root)
+            run = self._store.create_run(normalized_goal, run_id=run_id, inputs=inputs)
         except Exception:
             shutil.rmtree(run_root, ignore_errors=True)
+            shutil.rmtree(staging_root, ignore_errors=True)
+            _remove_empty_directory(runs_dir)
             raise
         return _to_public_run(run)
 
@@ -155,10 +179,10 @@ class JesscaAgentService:
             planning_result = self._planner.plan(planning_run.goal, inspection)
             planning_result = _enforce_inspection_requirements(planning_result, inspection)
             challenge = self._store.save_plan(safe_run_id, inspection, planning_result)
-        except InputBoundaryError:
+        except (InputBoundaryError, ValidationError, AgentRunValidationError):
             failed = self._store.mark_failed(safe_run_id, "invalid_input")
             return PlanResponse(run=_to_public_run(failed), plan_version=failed.plan_version)
-        except (ModelUnavailableError, PlanValidationError):
+        except (ModelUnavailableError, ModelProtocolError, PlanValidationError):
             self._store.mark_failed(safe_run_id, "model_unavailable")
             raise ModelUnavailableError("AI 模型服务暂时不可用，请稍后重试。")
         return PlanResponse(
@@ -186,7 +210,7 @@ class JesscaAgentService:
             _validate_current_run_output(execution_request.output_dir, execution_result.output_filename)
             stored_result = AgentExecutionResult(
                 output_filename=execution_result.output_filename,
-                response_payload=_public_execution_payload(execution_result),
+                response_payload=_public_execution_payload(execution_result, safe_run_id),
             )
             return _to_public_run(self._store.mark_succeeded(safe_run_id, stored_result))
         except AgentExecutionBoundaryError:
@@ -201,6 +225,15 @@ class JesscaAgentService:
     def cancel_run(self, run_id: str) -> PublicAgentRun:
         self._config.require_enabled()
         return _to_public_run(self._store.cancel(_validate_run_id(run_id)))
+
+    def get_result_download_path(self, run_id: str) -> Path:
+        self._config.require_enabled()
+        run = self._get_required_run(_validate_run_id(run_id))
+        if run.status != "succeeded" or run.result is None:
+            raise InvalidStateTransitionError("当前运行尚无可下载结果。")
+        _run_root, _inputs_dir, outputs_dir = self._run_directories(run.run_id, create=False)
+        _validate_current_run_output(str(outputs_dir), run.result.output_filename)
+        return _require_path_under(outputs_dir / run.result.output_filename, outputs_dir)
 
     def _get_required_run(self, run_id: str) -> AgentRun:
         run = self._store.get_run(run_id)
@@ -240,8 +273,9 @@ class JesscaAgentService:
         )
 
 
-def build_jessca_agent_service() -> JesscaAgentService:
-    config = load_jessca_agent_config()
+def build_jessca_agent_service(config: JesscaAgentConfig | None = None) -> JesscaAgentService:
+    config = config or load_jessca_agent_config()
+    config.require_enabled()
     gateway = OllamaGateway(config)
     upload_dir = Path(os.environ.get("TMS_BACKEND_DATA_DIR") or BACKEND_ROOT / "data") / "uploads"
     upload_dir.mkdir(parents=True, exist_ok=True)
@@ -251,6 +285,7 @@ def build_jessca_agent_service() -> JesscaAgentService:
         planner=JesscaAgentPlanner(gateway, model_name=config.model_name),
         execution_service=JesscaExecutionService(JesscaModule(), str(upload_dir)),
         model_health=gateway.health,
+        close_model_client=gateway.close,
     )
 
 
@@ -313,6 +348,7 @@ def _save_upload(item: tuple[str, str, UploadFile], inputs_dir: Path) -> StoredI
     input_id = uuid.uuid4().hex
     destination = inputs_dir / f"{input_id}_{safe_name}"
     _require_path_under(destination, inputs_dir, require_exists=False)
+    upload.file.seek(0)
     copy_upload_to_path(upload, str(destination))
     size_bytes, sha256 = _file_size_and_sha256(destination)
     if size_bytes > _MAX_UPLOAD_BYTES:
@@ -356,6 +392,13 @@ def _validate_current_run_output(output_dir: str, output_filename: str) -> None:
     except ValueError as error:
         raise AgentExecutionBoundaryError("结果文件无效。") from error
     _require_path_under(Path(output_dir) / safe_name, Path(output_dir))
+
+
+def _remove_empty_directory(directory: Path) -> None:
+    try:
+        directory.rmdir()
+    except OSError:
+        pass
 
 
 def _enforce_inspection_requirements(
@@ -405,7 +448,7 @@ def _to_public_run(run: AgentRun) -> PublicAgentRun:
     )
 
 
-def _public_execution_payload(execution_result: JesscaExecutionResult) -> dict[str, object]:
+def _public_execution_payload(execution_result: JesscaExecutionResult, run_id: str) -> dict[str, object]:
     payload = execution_result.response_payload
     filename = execution_result.output_filename
     return {
@@ -418,7 +461,7 @@ def _public_execution_payload(execution_result: JesscaExecutionResult) -> dict[s
         "output_file": filename,
         "request_id": _bounded_identifier(payload.get("request_id")),
         "history_id": _bounded_identifier(payload.get("history_id")),
-        "result_download_path": f"/api/jessca/download/{filename}",
+        "result_download_path": f"/api/agent/jessca/runs/{run_id}/download",
         "result_download_backend_target": "local",
         "history_warnings": tuple(_bounded_text(item, "") for item in _string_sequence(payload.get("history_warnings"), 20) if item),
     }

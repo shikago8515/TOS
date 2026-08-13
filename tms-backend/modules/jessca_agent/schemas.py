@@ -45,7 +45,7 @@ class InputInspection(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     input_set_id: str = Field(min_length=1, max_length=128)
-    files: tuple[InspectedFile, ...] = Field(default=(), max_length=32)
+    files: tuple[InspectedFile, ...] = Field(default=(), max_length=41)
     missing_inputs: tuple[InputRole, ...] = Field(default=(), max_length=3)
     warnings: tuple[str, ...] = Field(default=(), max_length=20)
 

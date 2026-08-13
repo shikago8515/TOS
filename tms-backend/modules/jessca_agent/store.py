@@ -160,20 +160,31 @@ class AgentRunStore:
         self._database_path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize_schema()
 
-    def create_run(self, goal: str) -> AgentRun:
-        run_id = uuid.uuid4().hex
+    def create_run(
+        self,
+        goal: str,
+        *,
+        run_id: str | None = None,
+        inputs: Sequence[StoredInput] = (),
+    ) -> AgentRun:
+        run_id = run_id or uuid.uuid4().hex
+        if not _is_run_id(run_id):
+            raise AgentRunStoreError("运行标识无效。")
         now = _utc_now()
+        input_payload = [item.model_dump(mode="json") for item in inputs]
         with self._connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             connection.execute(
                 """
                 INSERT INTO agent_runs (
-                    run_id, status, goal, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?)
+                    run_id, status, goal, input_set_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (run_id, "draft", goal, now, now),
+                (run_id, "draft", goal, json.dumps(input_payload, ensure_ascii=False), now, now),
             )
             _record_event(connection, run_id, "run_created", {"status": "draft"}, now)
+            if inputs:
+                _record_event(connection, run_id, "inputs_replaced", {"input_count": len(inputs)}, now)
             return _fetch_required_run(connection, run_id)
 
     def replace_inputs(self, run_id: str, inputs: Sequence[StoredInput]) -> AgentRun:
@@ -531,3 +542,7 @@ def _safe_event_payload(payload: Mapping[str, object]) -> dict[str, object]:
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _is_run_id(run_id: str) -> bool:
+    return len(run_id) == 32 and all(character in "0123456789abcdef" for character in run_id)

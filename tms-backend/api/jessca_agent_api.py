@@ -4,6 +4,7 @@ import logging
 from functools import lru_cache
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 
 from modules.jessca_agent.config import AgentConfigurationError, AgentDisabledError
 from modules.jessca_agent.ollama_gateway import ModelUnavailableError
@@ -39,6 +40,37 @@ def _cached_service() -> JesscaAgentService:
 
 
 service_factory = _cached_service
+_started_service: JesscaAgentService | None = None
+
+
+def startup_jessca_agent_service() -> None:
+    """应用启动时恢复已确认但未完成的运行；禁用状态不创建任何运行时文件。"""
+
+    global _started_service
+    try:
+        service = service_factory()
+    except (AgentDisabledError, AgentConfigurationError):
+        logger.info("Jessca Agent startup skipped code=feature_disabled")
+        return
+    except Exception:
+        logger.error("Jessca Agent startup failed code=service_unavailable")
+        return
+    try:
+        service.recover_interrupted_runs()
+    except Exception:
+        logger.error("Jessca Agent startup failed code=recovery_failed")
+        service.close()
+        return
+    _started_service = service
+
+
+def shutdown_jessca_agent_service() -> None:
+    global _started_service
+    if _started_service is not None:
+        _started_service.close()
+    _started_service = None
+    if service_factory is _cached_service:
+        _cached_service.cache_clear()
 
 
 @router.get("/health", response_model=AgentHealthResponse)
@@ -68,6 +100,16 @@ def get_run(run_id: str) -> PublicAgentRun:
     return _invoke(lambda service: service.get_run(run_id))
 
 
+@router.get("/runs/{run_id}/download")
+def download_run_result(run_id: str) -> FileResponse:
+    output_path = _invoke(lambda service: service.get_result_download_path(run_id))
+    return FileResponse(
+        output_path,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        filename=output_path.name,
+    )
+
+
 @router.post("/runs/{run_id}/confirm", response_model=PublicAgentRun)
 def confirm_run(run_id: str, request: ConfirmRunRequest) -> PublicAgentRun:
     return _invoke(lambda service: service.confirm_run(run_id, request))
@@ -92,5 +134,5 @@ def _invoke(callback):
     except HTTPException:
         raise
     except Exception as error:
-        logger.exception("Jessca Agent API request failed")
+        logger.error("Jessca Agent API request failed code=internal_error")
         raise HTTPException(status_code=500, detail=_INTERNAL_ERROR_MESSAGE) from error
