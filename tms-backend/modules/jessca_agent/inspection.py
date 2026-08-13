@@ -3,7 +3,6 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence
 from pathlib import Path
-from zipfile import BadZipFile
 
 from openpyxl import load_workbook
 from pypdf import PdfReader
@@ -27,7 +26,10 @@ def inspect_jessca_inputs(
 ) -> InputInspection:
     """读取运行目录下文件的受限元数据，避免将业务数据交给模型。"""
 
-    trusted_inputs_dir = run_inputs_dir.resolve(strict=True)
+    try:
+        trusted_inputs_dir = run_inputs_dir.resolve(strict=True)
+    except (OSError, RuntimeError) as error:
+        raise InputBoundaryError("输入目录不可用。") from error
     if not trusted_inputs_dir.is_dir():
         raise InputBoundaryError("Jessca Agent 输入目录无效。")
 
@@ -104,7 +106,8 @@ def _inspect_workbook(path: Path, extension: str) -> tuple[tuple[str, ...], tupl
         sheet_names = tuple(worksheet.title[:128] for worksheet in workbook.worksheets[:10])
         candidate_headers = _find_candidate_headers(workbook.active)
         return sheet_names, candidate_headers, ()
-    except (OSError, ValueError, KeyError, BadZipFile):
+    # OOXML/XML 解析器异常必须脱敏，不能把解析器细节或文件路径返回给模型。
+    except Exception:
         return (), (), ("无法读取 Excel 安全元数据。",)
     finally:
         if workbook is not None:

@@ -6,6 +6,7 @@ import io
 import tempfile
 import unittest
 from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from openpyxl import Workbook
 from pypdf import PdfWriter
@@ -130,6 +131,32 @@ class JesscaAgentInspectionTests(unittest.TestCase):
         self.assertNotIn(str(damaged_xlsx), warnings)
         self.assertNotIn(str(damaged_pdf), warnings)
         self.assertEqual(stderr.getvalue(), "")
+
+    def test_missing_trusted_inputs_directory_raises_sanitized_boundary_error(self) -> None:
+        missing_directory = self.run_inputs_dir.parent / "missing-inputs"
+
+        with self.assertRaisesRegex(InputBoundaryError, "输入目录不可用") as raised:
+            inspect_jessca_inputs("input-set-9", [], missing_directory)
+
+        self.assertNotIn(str(missing_directory), str(raised.exception))
+
+    def test_valid_zip_with_damaged_workbook_xml_returns_fixed_warning(self) -> None:
+        damaged_path = self.run_inputs_dir / "damaged-workbook.xml.xlsx"
+        with ZipFile(damaged_path, "w", compression=ZIP_DEFLATED) as archive:
+            archive.writestr("[Content_Types].xml", "<Types></Types>")
+            archive.writestr("xl/workbook.xml", "<workbook><broken>")
+
+        inspection = inspect_jessca_inputs(
+            "input-set-10",
+            [self._stored_input("invoice", "damaged-workbook.xml.xlsx", damaged_path)],
+            self.run_inputs_dir,
+        )
+
+        serialized = inspection.model_dump_json()
+        self.assertIn("无法读取 Excel 安全元数据。", serialized)
+        self.assertNotIn(str(damaged_path), serialized)
+        self.assertNotIn("XMLSyntaxError", serialized)
+        self.assertNotIn("lxml", serialized)
 
     def _create_workbook(
         self,
