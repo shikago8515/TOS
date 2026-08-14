@@ -60,10 +60,6 @@ import {
   fillLocatorAndVerify,
   verifyLocatorValueStable,
 } from "./modules/shared/idempotent-actions.mjs";
-import {
-  formatInforNexusFeedbackType,
-  readInforNexusDocumentFeedback,
-} from "./modules/shared/infornexus-document-feedback.mjs";
 import { createShippingConsolidatedResultWorkbookBuffer } from "./modules/shared/shipping-consolidated-result-workbook.mjs";
 import {
   extractTransientInforNexusGatewayStatus,
@@ -113,11 +109,6 @@ const CREATE_SHIPMENT_ORIGIN_DECLARATION_FILL_ATTEMPTS = 3;
 const CREATE_SHIPMENT_PREVIEW_PDF_DOWNLOAD_ATTEMPTS = 3;
 const CREATE_SHIPMENT_PREVIEW_PDF_FETCH_ATTEMPTS = 4;
 const CREATE_SHIPMENT_PREVIEW_PAGE_RECOVERY_ATTEMPTS = 4;
-const CREATE_SHIPMENT_APPROVE_RESULT_WAIT_MS = 7000;
-const CREATE_SHIPMENT_APPROVE_BUTTON_SELECTOR = 'input[type="button"][value="Approve"], input[type="submit"][value="Approve"], input.styledActionButton[value="Approve"]';
-const CREATE_SHIPMENT_REOPEN_BUTTON_SELECTOR = 'input[type="button"][value="Reopen"], input[type="submit"][value="Reopen"], input.styledActionButton[value="Reopen"]';
-const CREATE_SHIPMENT_SIGNATURE_CONFIRM_WAIT_MS = 7000;
-const CREATE_SHIPMENT_SIGNATURE_OK_BUTTON_SELECTOR = 'input[type="button"][value="Ok" i], input[type="submit"][value="Ok" i], button[value="Ok" i]';
 const CREATE_SHIPMENT_NO_COMMIT_ERROR_PATTERN = /an error occurred processing your last task[\s\S]*updates have not been committed[\s\S]*attempt to repeat/i;
 const SHIPMENT_GRID_SELECT_ALL_MENU_TIMEOUT_MS = 3500;
 const execFileAsync = promisify(execFile);
@@ -5828,41 +5819,6 @@ async function processCreateShipmentEquipmentId(page, createShipmentBatch, optio
       size: 0,
     };
   }
-  let shippingApproveResult = {
-    attempted: false,
-    clicked: false,
-    succeeded: false,
-    reason: previewStage.ok ? "not-run" : "preview-open-failed",
-    feedbackType: "",
-    feedbackTypeLabel: "",
-    feedbackMessage: "",
-    feedback: null,
-  };
-  if (previewStage.ok) {
-    await closeCreateShipmentPreviewPdfModal(page).catch(() => {});
-    const approveStage = await runStage("shipping-approve", async () => {
-      const approveResult = await clickCreateShipmentApproveAndReadFeedback(page, createShipmentBatch);
-      if (!approveResult.succeeded) {
-        const approveError = new Error(
-          approveResult.feedbackMessage
-            || `Create Shipment ${normalizedChangeEquipmentId}: Shipping Approve did not complete.`,
-        );
-        approveError.shippingApproveResult = approveResult;
-        throw approveError;
-      }
-      return approveResult;
-    });
-    shippingApproveResult = approveStage.value
-      || approveStage.errorObject?.shippingApproveResult
-      || {
-        ...shippingApproveResult,
-        attempted: true,
-        reason: "approve-stage-failed",
-        feedbackType: "runtime-error",
-        feedbackTypeLabel: formatInforNexusFeedbackType("runtime-error"),
-        feedbackMessage: approveStage.error,
-      };
-  }
   await page.waitForTimeout(config.postLoginWaitMs).catch(() => {});
   const stageFailures = stageResults.filter((item) => !item.ok);
   log("Completed Create Shipment row.", {
@@ -5876,10 +5832,6 @@ async function processCreateShipmentEquipmentId(page, createShipmentBatch, optio
     originDeclarationPoNo: originDeclarationFillResult?.poNo || "",
     previewPdfDownloaded: Boolean(previewPdfDownloadResult?.ok),
     previewPdfFilePath: previewPdfDownloadResult?.filePath || "",
-    shippingApproveClicked: Boolean(shippingApproveResult?.clicked),
-    shippingApproveSucceeded: Boolean(shippingApproveResult?.succeeded),
-    shippingApproveErrorType: shippingApproveResult?.feedbackType || "",
-    shippingApproveErrorMessage: shippingApproveResult?.feedbackMessage || "",
     stageFailureCount: stageFailures.length,
     stageFailures,
   });
@@ -5890,190 +5842,7 @@ async function processCreateShipmentEquipmentId(page, createShipmentBatch, optio
     stageResults,
     originDeclarationFillResult,
     previewPdfDownloadResult,
-    shippingApproveResult,
   };
-}
-
-async function clickCreateShipmentApproveAndReadFeedback(page, createShipmentBatch) {
-  const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
-  const approveButton = await resolveVisibleCreateShipmentAction(page, "Approve", CREATE_SHIPMENT_APPROVE_BUTTON_SELECTOR);
-  const reopenButton = await resolveVisibleCreateShipmentAction(page, "Reopen", CREATE_SHIPMENT_REOPEN_BUTTON_SELECTOR);
-
-  if (!approveButton && reopenButton) {
-    return {
-      attempted: false,
-      clicked: false,
-      succeeded: true,
-      reason: "already-approved",
-      approveVisible: false,
-      reopenVisible: true,
-      feedbackType: "",
-      feedbackTypeLabel: "",
-      feedbackMessage: "",
-      feedback: null,
-      title: await safePageTitle(page),
-      url: safePageUrl(page),
-    };
-  }
-
-  if (!approveButton) {
-    const feedback = await readInforNexusDocumentFeedback(page).catch(() => null);
-    const result = {
-      attempted: true,
-      clicked: false,
-      succeeded: false,
-      reason: "approve-action-not-visible",
-      approveVisible: false,
-      reopenVisible: Boolean(reopenButton),
-      feedbackType: feedback?.type || "runtime-error",
-      feedbackTypeLabel: feedback?.typeLabel || formatInforNexusFeedbackType("runtime-error"),
-      feedbackMessage: feedback?.message || `Create Shipment ${changeEquipmentId}: Shipping Approve button is not visible.`,
-      feedback,
-      title: await safePageTitle(page),
-      url: safePageUrl(page),
-    };
-    const error = new Error(result.feedbackMessage);
-    error.shippingApproveResult = result;
-    throw error;
-  }
-
-  const navigationPromise = page.waitForNavigation({
-    waitUntil: "domcontentloaded",
-    timeout: Math.min(config.navigationTimeoutMs, CREATE_SHIPMENT_APPROVE_RESULT_WAIT_MS),
-  }).catch(() => null);
-  try {
-    await forceClickLocator(approveButton, `Create Shipment ${changeEquipmentId} Shipping Approve`);
-    const signatureAcknowledgement = await acknowledgeCreateShipmentSignatureIfPresent(page, createShipmentBatch);
-    await navigationPromise;
-    await page.waitForLoadState("domcontentloaded", {
-      timeout: Math.min(config.navigationTimeoutMs, CREATE_SHIPMENT_APPROVE_RESULT_WAIT_MS),
-    }).catch(() => {});
-
-    const deadline = Date.now() + CREATE_SHIPMENT_APPROVE_RESULT_WAIT_MS;
-    let feedback = await readInforNexusDocumentFeedback(page).catch(() => null);
-    let approveVisible = Boolean(await resolveVisibleCreateShipmentAction(page, "Approve", CREATE_SHIPMENT_APPROVE_BUTTON_SELECTOR));
-    let reopenVisible = Boolean(await resolveVisibleCreateShipmentAction(page, "Reopen", CREATE_SHIPMENT_REOPEN_BUTTON_SELECTOR));
-    while (
-      Date.now() < deadline
-      && !feedback?.message
-      && approveVisible
-      && !reopenVisible
-    ) {
-      await page.waitForTimeout(250).catch(() => {});
-      feedback = await readInforNexusDocumentFeedback(page).catch(() => feedback);
-      approveVisible = Boolean(await resolveVisibleCreateShipmentAction(page, "Approve", CREATE_SHIPMENT_APPROVE_BUTTON_SELECTOR));
-      reopenVisible = Boolean(await resolveVisibleCreateShipmentAction(page, "Reopen", CREATE_SHIPMENT_REOPEN_BUTTON_SELECTOR));
-    }
-
-    const warningNeedsConfirmation = feedback?.type === "warning" && approveVisible && !reopenVisible;
-    const succeeded = !feedback?.hasBlockingError && !warningNeedsConfirmation && (reopenVisible || !approveVisible);
-    return {
-      attempted: true,
-      clicked: true,
-      succeeded,
-      reason: succeeded ? (reopenVisible ? "reopen-visible" : "approve-action-completed") : "approve-feedback-detected",
-      approveVisible,
-      reopenVisible,
-      feedbackType: feedback?.type || (succeeded ? "" : "runtime-error"),
-      feedbackTypeLabel: feedback?.typeLabel || (succeeded ? "" : formatInforNexusFeedbackType("runtime-error")),
-      feedbackMessage: feedback?.message || (succeeded
-        ? ""
-        : `Create Shipment ${changeEquipmentId}: Shipping Approve did not complete; Approve remains visible.`),
-      feedback,
-      signatureAcknowledgement,
-      title: await safePageTitle(page),
-      url: safePageUrl(page),
-    };
-  } catch (error) {
-    const feedback = await readInforNexusDocumentFeedback(page).catch(() => null);
-    const result = error?.shippingApproveResult || {
-      attempted: true,
-      clicked: false,
-      succeeded: false,
-      reason: "approve-click-failed",
-      approveVisible: Boolean(await resolveVisibleCreateShipmentAction(page, "Approve", CREATE_SHIPMENT_APPROVE_BUTTON_SELECTOR)),
-      reopenVisible: Boolean(await resolveVisibleCreateShipmentAction(page, "Reopen", CREATE_SHIPMENT_REOPEN_BUTTON_SELECTOR)),
-      feedbackType: feedback?.type || "runtime-error",
-      feedbackTypeLabel: feedback?.typeLabel || formatInforNexusFeedbackType("runtime-error"),
-      feedbackMessage: feedback?.message || (error instanceof Error ? error.message : String(error || "Shipping Approve failed.")),
-      feedback,
-      title: await safePageTitle(page),
-      url: safePageUrl(page),
-    };
-    if (error && typeof error === "object") {
-      error.shippingApproveResult = result;
-    }
-    throw error;
-  }
-}
-
-async function acknowledgeCreateShipmentSignatureIfPresent(page, createShipmentBatch) {
-  const changeEquipmentId = String(createShipmentBatch?.changeEquipmentId || "").trim();
-  const deadline = Date.now() + Math.min(
-    config.navigationTimeoutMs,
-    CREATE_SHIPMENT_SIGNATURE_CONFIRM_WAIT_MS,
-  );
-  let okButton = null;
-  while (Date.now() < deadline && !okButton) {
-    okButton = await resolveVisibleCreateShipmentAction(
-      page,
-      "Ok",
-      CREATE_SHIPMENT_SIGNATURE_OK_BUTTON_SELECTOR,
-    );
-    if (!okButton) {
-      await page.waitForTimeout(100).catch(() => {});
-    }
-  }
-
-  if (!okButton) {
-    return {
-      present: false,
-      clicked: false,
-      dismissed: false,
-    };
-  }
-
-  const confirmationNavigationPromise = page.waitForNavigation({
-    waitUntil: "domcontentloaded",
-    timeout: Math.min(config.navigationTimeoutMs, CREATE_SHIPMENT_SIGNATURE_CONFIRM_WAIT_MS),
-  }).catch(() => null);
-  await forceClickLocator(okButton, `Create Shipment ${changeEquipmentId} ACKNOWLEDGE SIGNATURE Ok`);
-  await Promise.race([
-    confirmationNavigationPromise,
-    page.waitForTimeout(1000),
-  ]).catch(() => {});
-
-  const dismissed = await okButton.waitFor({
-    state: "hidden",
-    timeout: Math.min(config.navigationTimeoutMs, CREATE_SHIPMENT_SIGNATURE_CONFIRM_WAIT_MS),
-  }).then(() => true).catch(() => false);
-  if (!dismissed) {
-    const error = new Error(
-      `Create Shipment ${changeEquipmentId}: ACKNOWLEDGE SIGNATURE remained visible after clicking Ok.`,
-    );
-    error.code = "INFORNEXUS_CREATE_SHIPMENT_SIGNATURE_NOT_DISMISSED";
-    throw error;
-  }
-
-  return {
-    present: true,
-    clicked: true,
-    dismissed: true,
-  };
-}
-
-async function resolveVisibleCreateShipmentAction(page, actionName, selector) {
-  const candidates = [
-    page.locator(selector).first(),
-    page.getByRole("button", { name: new RegExp(`^${actionName}$`, "i") }).first(),
-    page.getByRole("link", { name: new RegExp(`^${actionName}$`, "i") }).first(),
-  ];
-  for (const candidate of candidates) {
-    if (await candidate.isVisible().catch(() => false)) {
-      return candidate;
-    }
-  }
-  return null;
 }
 
 async function prepareCreateShipmentSelectionWithRetry(page, createShipmentBatch, options = {}) {
