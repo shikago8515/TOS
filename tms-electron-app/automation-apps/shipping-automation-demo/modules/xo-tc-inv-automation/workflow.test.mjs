@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import {
@@ -216,12 +217,16 @@ test("puts a transiently failed invoice behind unfinished invoices and retries i
       statusCode: 502,
       stage: "open Invoice detail INV-A",
       message: "Bad gateway",
+      pageUrl: "https://network.infornexus.com/en/trade/PageResolver",
+      pageTitle: "502: Bad gateway",
     },
     { maxRetries: 2, baseDelayMs: 5000, maxDelayMs: 30000 },
     1000,
   );
 
   assert.equal(requeued.requeued, true);
+  assert.equal(requeued.event.pageUrl, "https://network.infornexus.com/en/trade/PageResolver");
+  assert.equal(requeued.event.pageTitle, "502: Bad gateway");
   assert.deepEqual(queue.map((item) => item.invoiceNumber), ["INV-B", "INV-A"]);
   assert.equal(takeNextTcInvInvoiceWorkItem(queue, 1000).workItem.invoiceNumber, "INV-B");
 
@@ -332,10 +337,20 @@ test("processes independent invoices with at most three concurrent browser pages
   assert.equal(queue.length, 0);
 });
 
-test("uses three invoice workers by default and never exceeds three", () => {
-  assert.equal(resolveTcInvTransientRetryPolicy({}).concurrency, 3);
-  assert.equal(resolveTcInvTransientRetryPolicy({ tcInvConcurrency: 99 }).concurrency, 3);
-  assert.equal(resolveTcInvTransientRetryPolicy({ tcInvConcurrency: 3 }).concurrency, 3);
+test("uses one session-safe invoice worker in production", () => {
+  assert.equal(resolveTcInvTransientRetryPolicy({}).concurrency, 1);
+  assert.equal(resolveTcInvTransientRetryPolicy({ tcInvConcurrency: 99 }).concurrency, 1);
+  assert.equal(resolveTcInvTransientRetryPolicy({ tcInvConcurrency: 3 }).concurrency, 1);
+});
+
+test("XO TC INV restores Classic View, retries PageResolver, and confirms empty searches", async () => {
+  const source = await readFile(new URL("./workflow.mjs", import.meta.url), "utf8");
+
+  assert.match(source, /ensureClassicInvoicesView\(page, config, log, runId\)/);
+  assert.match(source, /waitForInvoiceDetailReady\(page, config\)/);
+  assert.match(source, /TC_INV_DETAIL_PAGE_RESOLVER_MAX_RETRIES = 3/);
+  assert.match(source, /连续 \$\{queryCount\} 次未找到 Invoice#/);
+  assert.match(source, /confirming with a fresh query/);
 });
 
 test("uses the full XO TC INV number exposed by the PDF download", () => {

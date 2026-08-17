@@ -1,17 +1,13 @@
 {
-  "version": "1.0.0-beta.3.140",
-  "date": "2026-08-12",
-  "noticeId": "2026-08-12-v1.0.0-beta.3.140",
+  "version": "1.0.0-beta.3.141",
+  "date": "2026-08-13",
+  "noticeId": "2026-08-13-v1.0.0-beta.3.141",
   "showPopup": true,
   "added": [
-    "提升通用Excel模板映射可靠性"
+    "append shipping reconciliation to final workbook"
   ],
   "improved": [],
-  "fixed": [
-    "等待自动化清理资源关闭",
-    "对齐发布提示版本",
-    "修复 PDF 核对产物丢失与重复误判"
-  ],
+  "fixed": [],
   "modules": [],
   "sections": []
 }

@@ -163,7 +163,7 @@
 
             <!-- Artifact Downloads -->
             <div class="sa-card__ft sa-artifacts">
-              <button v-if="shippingArtifactLinks?.resultExcelUrl" class="sa-btn sa-btn--pri" @click="downloadShippingArtifact(shippingArtifactLinks.resultExcelUrl, 'shipping-last-result.xlsx')">
+              <button v-if="shippingArtifactLinks?.resultExcelUrl" class="sa-btn sa-btn--pri" @click="downloadShippingArtifact(shippingArtifactLinks.resultExcelUrl, shippingArtifactLinks.resultExcelFileName)">
                 <AppIcon name="download" />{{ text('结果 Excel') }}
               </button>
               <ShippingPdfReconciliationPanel
@@ -318,6 +318,7 @@ import type {
   ShippingPdfReconciliationOutcome,
   ShippingPdfReconciliationPanelExpose,
 } from '../../../features/shipping-pdf-reconciliation/shippingPdfReconciliationTypes'
+import { buildShippingPdfReconciliationCompletionMessage } from '../../../features/shipping-pdf-reconciliation/shippingPdfReconciliationSummary'
 import type { AutomationAppInfo } from '../../../types/electronApi'
 import type { AutomationRunFileInput, AutomationRunRecord, AutomationTemplate, LocalExecutorHealth, PackingListBatchRecord } from '../../web-automation/webAutomationApi'
 import { useAutomationCheckpointBatch, type AutomationCheckpointResumeMode } from '../../web-automation/useAutomationCheckpointBatch'
@@ -415,7 +416,7 @@ const previewPdfResults = ref<PreviewPdfResultItem[]>([])
 const previewPdfResultMessage = ref('')
 let activeRunStateTimer: number | null = null
 let startupProgressTimer: number | null = null
-type SAL = { resultExcelUrl: string; resultJsonUrl?: string }
+type SAL = { resultExcelUrl: string; resultExcelFileName: string; resultJsonUrl?: string }
 const shippingArtifactLinks = ref<SAL | null>(null)
 const startupStage = ref<StartupStage>('idle')
 const startupStartedAt = ref(0)
@@ -950,54 +951,63 @@ async function runAutomaticPdfReconciliation(
 }> {
   const panel = pdfReconciliationRef.value
   if (!panel) throw new Error('PDF 结果核对面板尚未就绪。')
-  const previewArtifacts = collectPreviewPdfArchiveFiles(payload)
-  if (previewArtifacts.length === 0) throw new Error('自动化执行完成，但没有生成可核对的 Preview PDF。')
   const declaredPdfCount = Number(payload.previewPdfDownloadedCount || 0)
-  if (declaredPdfCount > 0 && previewArtifacts.length !== declaredPdfCount) {
-    throw new Error(`Preview PDF 产物清单不完整：执行器报告 ${declaredPdfCount} 份，实际可读取 ${previewArtifacts.length} 份。`)
-  }
-  const archiveFiles = await attachAutomationRunFileContents(previewArtifacts, {
-    attempts: 4,
-    retryDelayMs: 200,
-    maxConcurrency: 2,
-    requireAll: true,
+  panel.beginAutomaticPreparation({
+    excelName: input.fileName,
+    pdfCount: declaredPdfCount,
   })
-  const pdfFiles = archiveFiles.map(file => createUploadFileFromBase64(
-    file.contentBase64!,
-    file.fileName,
-    file.contentType || 'application/pdf',
-  ))
-  const resultExcelUrl = getExecutorArtifactDownloadUrls(payload)?.resultExcelUrl
-  const resultExcelArtifact = bfi(resultExcelUrl, 'result_excel', 'shipping-自动化结果.xlsx')
-  const [executorResultWorkbook] = resultExcelArtifact
-    ? await downloadAutomationRunFiles([resultExcelArtifact])
-    : []
-  const excelFile = executorResultWorkbook || createUploadFileFromBase64(
+  try {
+    const previewArtifacts = collectPreviewPdfArchiveFiles(payload)
+    if (previewArtifacts.length === 0) throw new Error('自动化执行完成，但没有生成可核对的 Preview PDF。')
+    if (declaredPdfCount > 0 && previewArtifacts.length !== declaredPdfCount) {
+      throw new Error(`Preview PDF 产物清单不完整：执行器报告 ${declaredPdfCount} 份，实际可读取 ${previewArtifacts.length} 份。`)
+    }
+    const archiveFiles = await attachAutomationRunFileContents(previewArtifacts, {
+      attempts: 4,
+      retryDelayMs: 200,
+      maxConcurrency: 2,
+      requireAll: true,
+    })
+    const pdfFiles = archiveFiles.map(file => createUploadFileFromBase64(
+      file.contentBase64!,
+      file.fileName,
+      file.contentType || 'application/pdf',
+    ))
+    const resultExcelUrl = getExecutorArtifactDownloadUrls(payload)?.resultExcelUrl
+    const resultExcelArtifact = bfi(resultExcelUrl, 'result_excel', 'shipping-自动化结果.xlsx')
+    const [executorResultWorkbook] = resultExcelArtifact
+      ? await downloadAutomationRunFiles([resultExcelArtifact])
+      : []
+    const excelFile = executorResultWorkbook || createUploadFileFromBase64(
       input.fileBase64,
       input.fileName,
       /\.xls$/i.test(input.fileName)
         ? 'application/vnd.ms-excel'
         : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     )
-  const outcome = await panel.runAutomatic({
-    excelFile,
-    pdfFiles,
-    expectedPdfCount: declaredPdfCount || previewArtifacts.length,
-    sourceBatchId: input.batchId,
-    sourceAttemptId: input.attemptId,
-    backendBaseUrl: input.backendBaseUrl,
-  })
-  return {
-    outcome,
-    archiveFiles,
-    artifact: outcome.downloadUrl
-      ? {
-          url: outcome.downloadUrl,
-          fileRole: 'result_excel',
-          fileName: 'shipping-最终结果.xlsx',
-          contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        }
-      : null,
+    const outcome = await panel.runAutomatic({
+      excelFile,
+      pdfFiles,
+      expectedPdfCount: declaredPdfCount || previewArtifacts.length,
+      sourceBatchId: input.batchId,
+      sourceAttemptId: input.attemptId,
+      backendBaseUrl: input.backendBaseUrl,
+    })
+    return {
+      outcome,
+      archiveFiles,
+      artifact: outcome.downloadUrl
+        ? {
+            url: outcome.downloadUrl,
+            fileRole: 'result_excel',
+            fileName: outcome.output_file || 'VENT-最终结果.xlsx',
+            contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          }
+        : null,
+    }
+  } catch (error) {
+    panel.failAutomaticPreparation(readErrorMessage(error, 'PDF 结果核对失败，请稍后重试。'))
+    throw error
   }
 }
 
@@ -1224,7 +1234,7 @@ async function executeShippingBatch(
     })
     const cp = await resolveRunCredentialsPayload()
     const res = await fetch(shippingExecutorRunUrl.value, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Executor-Token': currentEntry.localExecutorToken }, body: JSON.stringify({ fileName: batchContext.fileName, fileBase64: batchContext.fileBase64, token: currentEntry.localExecutorToken, headless: !showBrowserView.value, ...cp, automationId: currentEntry.id, backendBaseUrl: batchContext.backendBaseUrl, backendRunId: runRecord?.runId || '', batchId: batchContext.batch.batchId, attemptId: batchContext.attempt.attemptId, resumeMode, checkpoint: { enabled: true, backendBaseUrl: batchContext.backendBaseUrl, batchId: batchContext.batch.batchId, attemptId: batchContext.attempt.attemptId, runId: runRecord?.runId || '', mode: resumeMode, snapshot: batchContext.batch.checkpoint || null }, shipmentScanAction: 'assign-equipment-id', downloadPreviewPdf: true, previewPdfDownloadDirectory: previewPdfSaveDirectory.value.trim() }) })
-    const raw = await res.text(); lastRawResponse.value = raw; const j = safeParseExecutorJson(raw); const executorMessage = readExecutorResponseText(j); updateShippingArtifactLinks(j); previewPdfSavedPaths.value = collectPreviewPdfSavedPaths(j); previewPdfResults.value = collectPreviewPdfResults(j); previewPdfResultMessage.value = buildPreviewPdfResultMessage(j, previewPdfResults.value)
+    const raw = await res.text(); lastRawResponse.value = raw; const j = safeParseExecutorJson(raw); const executorMessage = readExecutorResponseText(j); previewPdfSavedPaths.value = collectPreviewPdfSavedPaths(j); previewPdfResults.value = collectPreviewPdfResults(j); previewPdfResultMessage.value = buildPreviewPdfResultMessage(j, previewPdfResults.value)
     let reconciliationOutcome: ShippingPdfReconciliationOutcome | null = null
     let reconciliationFailed = false
     let reconciliationFailureMessage = ''
@@ -1245,9 +1255,11 @@ async function executeShippingBatch(
         })
         reconciliationOutcome = reconciliation.outcome
         if (reconciliationOutcome.downloadUrl) {
+          const resultJsonUrl = buildShippingArtifactUrl(getExecutorArtifactDownloadUrls(j)?.resultJsonUrl)
           shippingArtifactLinks.value = {
-            ...(shippingArtifactLinks.value || {}),
             resultExcelUrl: reconciliationOutcome.downloadUrl,
+            resultExcelFileName: reconciliationOutcome.output_file || 'VENT-最终结果.xlsx',
+            ...(resultJsonUrl ? { resultJsonUrl } : {}),
           }
         }
         if (reconciliation.artifact) additionalResultFiles.push(reconciliation.artifact)
@@ -1257,10 +1269,15 @@ async function executeShippingBatch(
         reconciliationFailureMessage = readErrorMessage(error, 'PDF 结果核对材料不完整，请稍后重试。')
       }
     }
+    const fullChainCompleted = res.ok
+      && Boolean(j?.ok)
+      && Boolean(j?.shipmentScanOpened)
+      && !reconciliationFailed
+      && Boolean(reconciliationOutcome)
     await finishBackendRunRecord(
       runRecord,
-      res.ok && Boolean(j?.ok),
-      executorMessage,
+      fullChainCompleted,
+      reconciliationFailed ? reconciliationFailureMessage : executorMessage,
       j,
       storageBackendBaseUrl,
       additionalResultFiles,
@@ -1280,23 +1297,33 @@ async function executeShippingBatch(
         lastResult.value = { ok: false, message: statusText.value }
         messageTone.value = 'warning'
         message.value = text('Shipping 已完成，但 Preview PDF 下载有失败。')
+        void showAppAlert(message.value, { tone: 'warning', title: '执行完成', confirmText: '确定' })
         return
       }
       if (reconciliationFailed) {
-        statusLabel.value = '成功'
-        lastResult.value = { ok: true, message: executorMessage || undefined }
+        statusLabel.value = '未完成'
+        lastResult.value = { ok: false, message: reconciliationFailureMessage || undefined }
         messageTone.value = 'warning'
         message.value = reconciliationFailureMessage || text('Shipping 已执行完成，但 PDF 结果核对未完成，请使用下方手工入口重试。')
+        void showAppAlert(message.value, { tone: 'warning', title: '执行未完整完成', confirmText: '确定' })
         return
       }
       if (reconciliationOutcome && reconciliationOutcome.summary.failed_count > 0) {
         statusLabel.value = '成功'
         lastResult.value = { ok: true, message: executorMessage || undefined }
         messageTone.value = 'warning'
-        message.value = text(`Shipping 已执行完成，PDF 核对发现 ${reconciliationOutcome.summary.failed_count} 个异常。`)
+        message.value = text(buildShippingPdfReconciliationCompletionMessage(reconciliationOutcome))
+        void showAppAlert(message.value, { tone: 'warning', title: '执行完成', confirmText: '查看结果' })
         return
       }
-      statusLabel.value = '成功'; lastResult.value = { ok: true, message: executorMessage || undefined }; messageTone.value = 'success'; message.value = text('执行完成。'); return
+      if (reconciliationOutcome) {
+        statusLabel.value = '成功'
+        lastResult.value = { ok: true, message: executorMessage || undefined }
+        messageTone.value = 'success'
+        message.value = text(buildShippingPdfReconciliationCompletionMessage(reconciliationOutcome))
+        void showAppAlert(message.value, { tone: 'success', title: '执行完成', confirmText: '确定' })
+        return
+      }
     }
     statusLabel.value = '未完成'; statusText.value = executorMessage || '未确认完成。'; lastResult.value = { ok: false, message: executorMessage || undefined }; messageTone.value = 'warning'; message.value = text('已触发，结果未确认。')
   } catch (e) {
@@ -1318,11 +1345,6 @@ async function ensureReady(): Promise<boolean> { if (entry && activeApp.value?.a
 async function fileToBase64(f: File): Promise<string> { const b = await f.arrayBuffer(); return arrayBufferToBase64(b) }
 function arrayBufferToBase64(b: ArrayBuffer): string { const bytes = new Uint8Array(b); const cs = 0x8000; let bin = ''; for (let i = 0; i < bytes.length; i += cs) { const chunk = bytes.subarray(i, i + cs); bin += String.fromCharCode(...chunk) }; return window.btoa(bin) }
 function buildExecutorResponseMessage(res: Response, raw: string, payload: ExecutorResponsePayload | null, fallback = '自动化执行失败。'): string { const rawMessage = readExecutorResponseText(payload); if (res.status === 404 && /not\s*found/i.test(rawMessage || raw || '')) return '本机执行器缺少当前自动化接口，系统已同步最新自动化逻辑但接口仍不可用。请确认服务器 automation-modules 模块包已发布，或重启本机自动化执行器后再试。'; if (rawMessage) return formatAutomationExecutorMessage(rawMessage, fallback); if (!payload) return formatAutomationExecutorMessage('JSON.parse: unexpected character at line 1 column 1 of the JSON data', fallback); return formatAutomationExecutorMessage(`HTTP ${res.status}`, fallback) }
-function updateShippingArtifactLinks(p: ExecutorResponsePayload | null): void {
-  const u = getExecutorArtifactDownloadUrls(p); const re = buildShippingArtifactUrl(u?.resultExcelUrl)
-  if (!re) { shippingArtifactLinks.value = null; return }
-  shippingArtifactLinks.value = { resultExcelUrl: re, resultJsonUrl: buildShippingArtifactUrl(u?.resultJsonUrl) || undefined }
-}
 function buildShippingArtifactUrl(rp: unknown): string { const np = String(rp || '').trim(); if (!np) return ''; if (/^https?:\/\//i.test(np)) return np; const bu = String(entry?.executorBaseUrl || '').replace(/\/+$/, ''); return bu ? `${bu}${np.startsWith('/') ? np : `/${np}`}` : '' }
 function downloadShippingArtifact(u: string | undefined, fn: string): void { if (!u) return; const a = document.createElement('a'); a.href = u; a.download = fn; a.rel = 'noopener'; document.body.append(a); a.click(); a.remove() }
 function createFallback(e: WebAutomationEntry): AutomationAppInfo { return { id: e.appId, name: e.title, description: e.description, provider: 'Playwright', category: '网页自动化', version: '', available: true, running: false, port: Number(new URL(e.executorBaseUrl).port || 0), url: e.executorBaseUrl } }

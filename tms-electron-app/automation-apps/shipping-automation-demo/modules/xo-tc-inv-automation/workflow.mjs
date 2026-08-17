@@ -5,6 +5,8 @@ import { resolveTcInvPdfInvoiceNumber } from "../shared/tc-inv-pdf-name.mjs";
 import {
   applyAdjustmentRow as applySharedTcInvAdjustmentRow,
   assertRequestedTcInvAdjustmentsApplied,
+  ensureClassicInvoicesView,
+  waitForInvoiceDetailReady,
 } from "../tc-inv-automation/workflow.mjs";
 
 export { resolveTcInvPdfInvoiceNumber } from "../shared/tc-inv-pdf-name.mjs";
@@ -26,6 +28,10 @@ const PREVIEW_STEP_LINK_SELECTOR = 'a[href*="jumpToStep"][href*="Review"]';
 const PREVIEW_VALIDATE_BUTTON_SELECTOR = 'input[type="button"][value="Validate"], input.styledActionButton[value="Validate"], input[onclick*="submitUserAction"][onclick*="validate"]';
 const PREVIEW_APPROVE_BUTTON_SELECTOR = 'input[type="button"][value="Approve"], input[type="submit"][value="Approve"], input.styledActionButton[value="Approve"]';
 const INVOICE_RESULT_WAIT_MS = 7000;
+const TC_INV_DETAIL_PAGE_RESOLVER_MAX_RETRIES = 3;
+const TC_INV_DETAIL_RETRY_DELAY_MS = 800;
+const TC_INV_INVOICE_SEARCH_CONFIRM_RETRIES = 1;
+const TC_INV_INVOICE_SEARCH_MISS_CODE = "TC_INV_INVOICE_SEARCH_MISS";
 const PAGE_NETWORK_IDLE_WAIT_MS = 2500;
 const PAGE_SETTLE_EXTRA_WAIT_MS = 250;
 const LOGIN_PAGE_OPEN_RETRY_COUNT = 3;
@@ -36,7 +42,11 @@ const NO_INVOICE_RESULTS_PATTERN = /There are no invoices at this time with the 
 const TC_INV_TRANSIENT_RETRY_COUNT = 4;
 const TC_INV_TRANSIENT_RETRY_BASE_DELAY_MS = 5000;
 const TC_INV_TRANSIENT_RETRY_MAX_DELAY_MS = 30000;
-const TC_INV_INVOICE_CONCURRENCY = 3;
+// Infor Nexus keeps classic Invoices filter/PageResolver state in the authenticated
+// server session. Multiple tabs in one BrowserContext therefore overwrite each
+// other's invoice state even though Playwright Page objects are independent.
+// Keep one session-safe worker until workers own independent authenticated sessions.
+const TC_INV_INVOICE_CONCURRENCY = 1;
 let tcInvAdjustmentCatalogQueueTail = Promise.resolve();
 
 export async function runWithTcInvAdjustmentCatalogLock(action) {
@@ -214,7 +224,13 @@ export async function runTcInvInvoiceSearchWorkflow(options) {
           currentCount: invoiceOrdinal,
           invoiceNumber: currentInvoiceNumber,
         });
-        clickedInvoiceText = await openInvoiceDetail(page, currentInvoiceNumber, config);
+        clickedInvoiceText = await openInvoiceDetail(
+          page,
+          currentInvoiceNumber,
+          config,
+          log,
+          activeRun.runId,
+        );
         invoiceDetailOpened = true;
         latestScreenshotPath = await captureTcInvScreenshot(page, artifactsDir, activeRun.runId, `detail-${invoiceOrdinal}`);
 
@@ -987,7 +1003,13 @@ async function processTcInvInvoiceWorkItem(options) {
 
     stage = `open Invoice ${invoiceNumber} detail (${invoiceOrdinal}/${workbook.invoiceNumbers.length})`;
     await show(`正在打开 Invoice ${invoiceNumber} 详情页`, { phase: "invoice-detail" });
-    clickedInvoiceText = await openInvoiceDetail(page, invoiceNumber, config);
+    clickedInvoiceText = await openInvoiceDetail(
+      page,
+      invoiceNumber,
+      config,
+      log,
+      activeRun.runId,
+    );
     latestScreenshotPath = await captureTcInvScreenshot(
       page,
       artifactsDir,
@@ -1227,6 +1249,8 @@ export function requeueTransientTcInvInvoice(workQueue, workItem, failure, polic
     statusCode: Number(failure?.statusCode || 0),
     stage: String(failure?.stage || ""),
     message: String(failure?.message || "").slice(0, 500),
+    pageUrl: String(failure?.pageUrl || "").slice(0, 1000),
+    pageTitle: String(failure?.pageTitle || "").slice(0, 240),
   };
 
   if (!failure?.retryable || retryCount >= retryPolicy.maxRetries || !Array.isArray(workQueue)) {
@@ -1457,6 +1481,13 @@ async function openInvoicesPage(page, config, log, runId) {
     return "already-on-invoices";
   }
 
+  if (isAnyInvoicesPageUrl(safeTcInvPageUrl(page))) {
+    const classicViewResult = await ensureClassicInvoicesView(page, config, log, runId);
+    if (classicViewResult.switched || await isLocatorVisible(input, 1000)) {
+      return classicViewResult.switched ? "existing-modern-to-classic" : "already-on-invoices";
+    }
+  }
+
   const applicationsNav = page.locator("#navmenu__applications").first();
   if (await isLocatorVisible(applicationsNav, 3000)) {
     try {
@@ -1468,9 +1499,12 @@ async function openInvoicesPage(page, config, log, runId) {
           invoicesNavFromApplications.click({ timeout: config.navigationTimeoutMs }),
         ]);
         await throwIfTransientTcInvPageFailure(page, "open Invoices page from Applications");
+        const classicViewResult = await ensureClassicInvoicesView(page, config, log, runId);
         await input.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
         await waitForPageSettled(page, config);
-        return "applications-invoices-nav";
+        return classicViewResult.switched
+          ? "applications-invoices-nav-classic-view"
+          : "applications-invoices-nav";
       }
     } catch (error) {
       log("TC INV Applications -> Invoices nav failed, trying direct Invoices nav.", {
@@ -1488,9 +1522,10 @@ async function openInvoicesPage(page, config, log, runId) {
         nav.click({ timeout: config.navigationTimeoutMs }),
       ]);
       await throwIfTransientTcInvPageFailure(page, "open Invoices page from navigation");
+      const classicViewResult = await ensureClassicInvoicesView(page, config, log, runId);
       await input.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
       await waitForPageSettled(page, config);
-      return "nav-click";
+      return classicViewResult.switched ? "nav-click-classic-view" : "nav-click";
     } catch (error) {
       log("TC INV Invoices nav click failed, falling back to direct URL.", {
         runId,
@@ -1504,9 +1539,18 @@ async function openInvoicesPage(page, config, log, runId) {
     timeout: config.navigationTimeoutMs,
   });
   await throwIfTransientTcInvPageFailure(page, "open Invoices page directly");
+  const classicViewResult = await ensureClassicInvoicesView(page, config, log, runId);
   await input.waitFor({ state: "visible", timeout: config.navigationTimeoutMs });
   await waitForPageSettled(page, config);
-  return "direct-url";
+  return classicViewResult.switched ? "direct-url-classic-view" : "direct-url";
+}
+
+function isAnyInvoicesPageUrl(value) {
+  try {
+    return /^\/(?:en\/trade\/)?(?:InvoicesView\.jsp|InProgressInvoices)$/i.test(new URL(String(value || "")).pathname);
+  } catch {
+    return /\/(?:InvoicesView\.jsp|InProgressInvoices)(?:[?#]|$)/i.test(String(value || ""));
+  }
 }
 
 async function applyInvoiceFilter(page, invoiceNumber, config) {
@@ -1534,7 +1578,92 @@ async function applyInvoiceFilter(page, invoiceNumber, config) {
   await throwIfTransientTcInvPageFailure(page, `apply Invoice filter ${invoiceNumber}`);
 }
 
-async function openInvoiceDetail(page, invoiceNumber, config) {
+async function openInvoiceDetail(page, invoiceNumber, config, log, runId) {
+  let searchMissRetryCount = 0;
+  let pageResolverRetryCount = 0;
+  let clickedInvoiceText = "";
+  let lastReadiness = null;
+
+  while (true) {
+    try {
+      clickedInvoiceText = await openInvoiceDetailOnce(page, invoiceNumber, config);
+    } catch (error) {
+      if (!isInvoiceSearchMissError(error)) throw error;
+
+      if (searchMissRetryCount >= TC_INV_INVOICE_SEARCH_CONFIRM_RETRIES) {
+        throw createConfirmedInvoiceSearchMissError(
+          invoiceNumber,
+          searchMissRetryCount + 1,
+          error,
+        );
+      }
+
+      searchMissRetryCount += 1;
+      if (typeof log === "function") {
+        log("XO TC INV invoice search returned no result; confirming with a fresh query.", {
+          runId,
+          invoiceNumber,
+          searchMissRetryCount,
+          maxSearchMissRetries: TC_INV_INVOICE_SEARCH_CONFIRM_RETRIES,
+          url: safeTcInvPageUrl(page),
+        });
+      }
+      await page.waitForTimeout(TC_INV_DETAIL_RETRY_DELAY_MS).catch(() => {});
+      await openInvoicesPage(page, config, log, runId);
+      await applyInvoiceFilter(page, invoiceNumber, config);
+      continue;
+    }
+
+    lastReadiness = await waitForInvoiceDetailReady(page, config);
+    if (lastReadiness.ready) {
+      if (pageResolverRetryCount > 0 && typeof log === "function") {
+        log("XO TC INV Invoice detail recovered after PageResolver retry.", {
+          runId,
+          invoiceNumber,
+          retryCount: pageResolverRetryCount,
+          readiness: lastReadiness.readiness,
+          url: lastReadiness.url,
+        });
+      }
+      return clickedInvoiceText;
+    }
+
+    const retriesExhausted = pageResolverRetryCount >= TC_INV_DETAIL_PAGE_RESOLVER_MAX_RETRIES;
+    if (typeof log === "function") {
+      log("XO TC INV Invoice detail is not ready after opening the PageResolver link.", {
+        runId,
+        invoiceNumber,
+        retryCount: pageResolverRetryCount,
+        retriesExhausted,
+        pageResolver: lastReadiness.pageResolver,
+        title: lastReadiness.title,
+        url: lastReadiness.url,
+      });
+    }
+
+    if (!lastReadiness.pageResolver || retriesExhausted) break;
+
+    pageResolverRetryCount += 1;
+    await page.waitForTimeout(TC_INV_DETAIL_RETRY_DELAY_MS).catch(() => {});
+    await openInvoicesPage(page, config, log, runId);
+    await applyInvoiceFilter(page, invoiceNumber, config);
+  }
+
+  const attempts = pageResolverRetryCount + 1;
+  if (lastReadiness?.pageResolver) {
+    throw new Error(
+      `Invoice# ${invoiceNumber} remained on PageResolver after ${attempts} attempts `
+      + `(${pageResolverRetryCount} retries); CommercialInvoice/Build/Preview did not become ready.`,
+    );
+  }
+
+  throw new Error(
+    `Invoice# ${invoiceNumber} did not reach CommercialInvoice or a visible Build/Preview page. `
+    + `Current URL: ${lastReadiness?.url || "unknown"}`,
+  );
+}
+
+async function openInvoiceDetailOnce(page, invoiceNumber, config) {
   const resultLinks = page.locator(INVOICE_RESULT_LINK_SELECTOR);
   const exactLink = resultLinks.filter({ hasText: invoiceNumber }).first();
   let targetLink = exactLink;
@@ -1542,7 +1671,7 @@ async function openInvoiceDetail(page, invoiceNumber, config) {
   let matchedExactInvoice = resultState === "exact";
 
   if (resultState === "none") {
-    throw new Error(`Apply 后未找到 Invoice# ${invoiceNumber}。页面提示没有符合筛选条件的发票，已记录并继续下一张。`);
+    throw createInvoiceSearchMissError(invoiceNumber);
   }
 
   if (resultState === "timeout") {
@@ -1568,6 +1697,29 @@ async function openInvoiceDetail(page, invoiceNumber, config) {
   await waitForPageSettled(page, config);
   await throwIfTransientTcInvPageFailure(page, `open Invoice detail ${invoiceNumber}`);
   return linkText || invoiceNumber;
+}
+
+function createInvoiceSearchMissError(invoiceNumber) {
+  const error = new Error(
+    `Apply 后未找到 Invoice# ${invoiceNumber}。页面提示没有符合筛选条件的发票。`,
+  );
+  error.code = TC_INV_INVOICE_SEARCH_MISS_CODE;
+  return error;
+}
+
+function createConfirmedInvoiceSearchMissError(invoiceNumber, queryCount, cause) {
+  const error = new Error(
+    `Apply 后连续 ${queryCount} 次未找到 Invoice# ${invoiceNumber}。`
+    + "已重新打开 Invoices 页面并重复查询，确认页面仍提示没有符合筛选条件的发票，已记录并继续下一张。",
+  );
+  error.code = TC_INV_INVOICE_SEARCH_MISS_CODE;
+  error.cause = cause;
+  error.tcInvInvoiceSearchConfirmed = true;
+  return error;
+}
+
+function isInvoiceSearchMissError(error) {
+  return error?.code === TC_INV_INVOICE_SEARCH_MISS_CODE;
 }
 
 async function waitForInvoiceSearchResult(page, exactLink, resultLinks, config) {
