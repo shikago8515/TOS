@@ -19,6 +19,7 @@ BACKEND_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if BACKEND_ROOT not in sys.path:
     sys.path.insert(0, BACKEND_ROOT)
 
+import main as backend_main  # noqa: E402
 from api import tos_agent_api  # noqa: E402
 from modules.tos_agent.config import AgentConfigurationError  # noqa: E402
 from modules.tos_agent.ollama_gateway import ModelUnavailableError  # noqa: E402
@@ -730,9 +731,9 @@ class TosAgentApiTests(unittest.TestCase):
         self.assertNotIn("token-secret", "\n".join(captured.output))
 
     def test_main_keeps_tos_agent_routes_and_lifecycle_without_legacy_jessca_routes(self) -> None:
-        import main
-
-        registered_paths = {route.path for route in main.app.routes if hasattr(route, "path")}
+        registered_paths = {
+            route.path for route in backend_main.app.routes if hasattr(route, "path")
+        }
 
         self.assertIn("/api/agent/threads", registered_paths)
         self.assertIn("/api/agent/threads/{thread_id}/events", registered_paths)
@@ -741,7 +742,7 @@ class TosAgentApiTests(unittest.TestCase):
             "旧 Jessca Agent 路由不应继续注册在主应用中。",
         )
 
-        with TestClient(main.app) as client:
+        with TestClient(backend_main.app) as client:
             self.assertEqual(200, client.get("/").status_code)
 
         self.assertEqual(1, self.service.recovery_calls)
