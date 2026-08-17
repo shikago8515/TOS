@@ -22,6 +22,12 @@ import {
 
 const workflowSource = readFileSync(new URL("./workflow.mjs", import.meta.url), "utf8");
 
+test("TC INV confirms an empty Invoice search with a fresh query before failing", () => {
+  assert.match(workflowSource, /TC_INV_INVOICE_SEARCH_CONFIRM_RETRIES = 1/);
+  assert.match(workflowSource, /invoice search returned no result; confirming with a fresh query/);
+  assert.match(workflowSource, /连续 \$\{queryCount\} 次未找到 Invoice#/);
+});
+
 function createLocator(visible) {
   const readVisible = () => (typeof visible === "function" ? visible() : visible);
   return {

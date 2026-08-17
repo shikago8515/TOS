@@ -28,6 +28,7 @@ import {
   createInforNexusRequestContractRecorder,
   isInforNexusRequestContractCaptureEnabled,
 } from "./modules/shared/infornexus-request-contract-recorder.mjs";
+import { assertInforNexusRunCanStart } from "./modules/shared/infornexus-run-coordinator.mjs";
 import {
   createTcInvAutomation,
   isTcInvAutomationRoute,
@@ -1601,6 +1602,7 @@ function normalizeInforNexusUsernameForLogin(value) {
 }
 
 function registerActiveRun(run) {
+  assertInforNexusRunCanStart(activeRuns, run);
   const runId = createRunId(run?.action || "run");
   const activeRun = {
     runId,
