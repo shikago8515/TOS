@@ -35,7 +35,7 @@ test('release workflow is owned by Gitea Actions only', () => {
   assert.doesNotMatch(workflow, /git remote set-url origin "\$auth_repo_url"/)
   assert.doesNotMatch(workflow, /GIT_ASKPASS/)
   assert.match(workflow, /apk add --no-cache nodejs npm python3 py3-pip py3-virtualenv zip unzip lsof/)
-  assert.match(workflow, /apt-get install -y nodejs npm python3 python3-pip python3-venv zip unzip lsof/)
+  assert.match(workflow, /apt-get install -y nodejs python3 python3-pip python3-venv zip unzip lsof/)
   assert.match(workflow, /python3 -m venv \.venv/)
   assert.match(workflow, /export PYTHON="\$PWD\/\.venv\/bin\/python"/)
   assert.match(workflow, /export PATH="\$PWD\/\.venv\/bin:\$PATH"/)
