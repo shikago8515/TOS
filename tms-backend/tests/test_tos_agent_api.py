@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import os
 import sys
 import tempfile
@@ -8,6 +9,7 @@ import unittest
 from contextlib import nullcontext
 from io import BytesIO
 from pathlib import Path
+from types import ModuleType
 from typing import AsyncIterator
 from unittest.mock import patch
 
@@ -19,7 +21,6 @@ BACKEND_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if BACKEND_ROOT not in sys.path:
     sys.path.insert(0, BACKEND_ROOT)
 
-import main as backend_main  # noqa: E402
 from api import tos_agent_api  # noqa: E402
 from modules.tos_agent.config import AgentConfigurationError  # noqa: E402
 from modules.tos_agent.ollama_gateway import ModelUnavailableError  # noqa: E402
@@ -52,6 +53,28 @@ from modules.tos_agent.store import (  # noqa: E402
 
 
 _NOW = "2026-08-14T00:00:00+00:00"
+
+
+def _load_backend_main_module() -> ModuleType:
+    """按文件路径加载后端入口，避免测试进程中的通用 ``main`` 模块重名。"""
+
+    module_path = Path(BACKEND_ROOT) / "main.py"
+    module_name = "_tos_backend_main_contract"
+    spec = importlib.util.spec_from_file_location(module_name, module_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError("无法加载后端主应用。")
+
+    module = importlib.util.module_from_spec(spec)
+    previous_module = sys.modules.get(module_name)
+    sys.modules[module_name] = module
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        if previous_module is None:
+            sys.modules.pop(module_name, None)
+        else:
+            sys.modules[module_name] = previous_module
+    return module
 
 
 def _thread(*, title: str = "新对话") -> PublicAgentThread:
@@ -731,6 +754,11 @@ class TosAgentApiTests(unittest.TestCase):
         self.assertNotIn("token-secret", "\n".join(captured.output))
 
     def test_main_keeps_tos_agent_routes_and_lifecycle_without_legacy_jessca_routes(self) -> None:
+        shadow_main = ModuleType("main")
+        shadow_main.app = FastAPI()
+        with patch.dict(sys.modules, {"main": shadow_main}):
+            backend_main = _load_backend_main_module()
+
         registered_paths = {
             route.path for route in backend_main.app.routes if hasattr(route, "path")
         }
