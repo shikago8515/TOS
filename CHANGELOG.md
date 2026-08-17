@@ -1,3 +1,51 @@
+## [1.0.0-beta.3.142](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.141...v1.0.0-beta.3.142) (2026-08-17)
+
+### Features
+
+* 添加Jessca Agent前端模型 ([2d3b388](http://172.16.48.208:3001/luenthai-ai/TOS/commit/2d3b3886bd6ef60817348c6b44b9fd14547175d1))
+* 添加Jessca Agent模型网关 ([0b3677d](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0b3677df472236fd5c565be2a22a76272e9ff6ce))
+* 添加Jessca Agent确认状态机 ([668cc9f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/668cc9f3e6975349122f8cd7b5c607e772dffc59))
+* 添加Jessca Agent试点页面 ([560f1c3](http://172.16.48.208:3001/luenthai-ai/TOS/commit/560f1c324e546890da20d74374029a58d1eeb89c))
+* 添加Jessca Agent输入规划 ([d8d5d5b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d8d5d5b403ccf4bf63b09561bc24be1e3f913b1f))
+* 添加Jessca本地Agent API ([ee5222b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ee5222bd11a31eac3f85c44f57d300411956c7e4))
+* 添加受监督TOS Agent工作台 ([5db4db8](http://172.16.48.208:3001/luenthai-ai/TOS/commit/5db4db82a423fd55e5e675904879b61a194318b7))
+
+### Bug Fixes
+
+* **ci:** 跳过Electron二进制下载 ([146e0a9](http://172.16.48.208:3001/luenthai-ai/TOS/commit/146e0a93df868c510293657cfb57ae8f5c960313))
+* **ci:** 避免NodeSource npm依赖冲突 ([ecb3704](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ecb37045816c216bc3aa788a8804ba8a23a60fc5))
+* **shipping:** 禁止自动点击 Approve ([bb589da](http://172.16.48.208:3001/luenthai-ai/TOS/commit/bb589da71c1978e2e1bec4bcd900ed18ef38a291))
+* **tc-inv:** 重试未完成的 PageResolver 跳转 ([bff5763](http://172.16.48.208:3001/luenthai-ai/TOS/commit/bff5763bd8750b56d6bbd0cabf670061cc720f18))
+* **tc-inv:** 隔离并稳定 Infor Nexus 批量执行 ([6ea7765](http://172.16.48.208:3001/luenthai-ai/TOS/commit/6ea776512501c0f45f3f7a11e1b00aefd5d90b6f))
+* 修复Jessca Agent恢复竞态 ([7fc6132](http://172.16.48.208:3001/luenthai-ai/TOS/commit/7fc6132c66e72975fecac52506d411e007b3486e))
+* 修复Jessca Agent确认输出目录 ([f25d70f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/f25d70f843d40fc6664587cf22899340ebdb0ffc))
+* 修正Jessca Agent评估边界 ([2809732](http://172.16.48.208:3001/luenthai-ai/TOS/commit/28097320446ab9b48123f20de62326a498266d67))
+* 加固Jessca Agent路径扫描 ([9167bc6](http://172.16.48.208:3001/luenthai-ai/TOS/commit/9167bc6fcf0ddb8529619d14f0f206e322b69e0c))
+* 处理Jessca Agent模型地址标点 ([d66aa55](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d66aa551b40f2a7f9fd9d2ee7bfd41a8781e5063))
+* 完善Jessca Agent前端状态续接 ([b4b7ef5](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b4b7ef5c301ad8e93278e197fda1e221e9b949a9))
+* 完善Jessca Agent生命周期契约 ([74ac463](http://172.16.48.208:3001/luenthai-ai/TOS/commit/74ac46306f5cb8f8e10c43b0fb86e4ace59d565f))
+* 完善Jessca Agent真实模型规划协议 ([f68db01](http://172.16.48.208:3001/luenthai-ai/TOS/commit/f68db0127340b3156f399ec880057903e0a6dcb0))
+* 完善Jessca Agent规划失败回退 ([368cd4f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/368cd4f477ccd8e73bcf2f8834e659c7f6aa62d9))
+* 完善Jessca Agent解析异常边界 ([7a66f81](http://172.16.48.208:3001/luenthai-ai/TOS/commit/7a66f8184e21369536d0264a1da763532f48fded))
+* 完善Jessca Agent集成边界 ([b85bf47](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b85bf47e95cf56fff9c2797568860f65fb60a8de))
+* 完善Jessca Agent页面交互状态 ([be90626](http://172.16.48.208:3001/luenthai-ai/TOS/commit/be9062619dac3362291540289d0d37c821692ddb))
+* 完善Jessca执行日志脱敏 ([857924b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/857924bccffe7f2cb11a94858fc31f7aa068f763))
+* 恢复Jessca结果下载兼容 ([bc6c832](http://172.16.48.208:3001/luenthai-ai/TOS/commit/bc6c832ae49168e97864dfe18d3cdc0bbe35ba87))
+* 收口Jessca Agent中断状态 ([b9d2fa5](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b9d2fa5a67fd6319827ed572e3ca68092da91bcb))
+* 收紧Jessca Agent公开错误边界 ([639c00f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/639c00f0c92ce42665f449b4a0d15ac282428a3c))
+* 收紧Jessca Agent前端确认凭据 ([58c5e5d](http://172.16.48.208:3001/luenthai-ai/TOS/commit/58c5e5dc57506509663ed6f09f3471efe18c1dec))
+* 收紧Jessca Agent规划修复边界 ([97a42c1](http://172.16.48.208:3001/luenthai-ai/TOS/commit/97a42c132d2ea0794755ce21019bb1eab8787169))
+* 收紧Jessca Agent输入规划边界 ([afede99](http://172.16.48.208:3001/luenthai-ai/TOS/commit/afede99ddb6d7c744a813ebc73fed67767b58cd7))
+* 收紧Jessca执行结果边界 ([318c6ba](http://172.16.48.208:3001/luenthai-ai/TOS/commit/318c6ba6c44d43241880ae0dbb59f84f8d995e61))
+* 收紧Jessca路径脱敏匹配 ([270c3d8](http://172.16.48.208:3001/luenthai-ai/TOS/commit/270c3d8dddaccc4bac0c41b91e559cc944079fcb))
+* 脱敏 Jessca Agent 模型错误日志 ([7b71904](http://172.16.48.208:3001/luenthai-ai/TOS/commit/7b71904220721fe44300800702fe2999bc333d4c))
+* 锁定Jessca Agent规划失败状态 ([34af4a2](http://172.16.48.208:3001/luenthai-ai/TOS/commit/34af4a20cd1f67450576f2e2127256bd8092797e))
+* 阻止Jessca Agent缺失输入确认 ([fec5495](http://172.16.48.208:3001/luenthai-ai/TOS/commit/fec5495f6cfdebdfa2292dcf84392e736bccbce4))
+
+### Performance Improvements
+
+* 精简Jessca Agent规划上下文 ([7fb5454](http://172.16.48.208:3001/luenthai-ai/TOS/commit/7fb54543fce3cfc10bc6204740165c9493740077))
+
 ## [1.0.0-beta.3.141](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.140...v1.0.0-beta.3.141) (2026-08-13)
 
 ### Features

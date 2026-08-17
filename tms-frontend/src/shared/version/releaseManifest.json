@@ -1,26 +1,65 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.141",
-  "tag": "v1.0.0-beta.3.141",
-  "gitSha": "aed09e06e3928490446dd1de18f24132b7a4f1b0",
-  "releaseDate": "2026-08-13",
+  "version": "1.0.0-beta.3.142",
+  "tag": "v1.0.0-beta.3.142",
+  "gitSha": "1a59fb2d8f8d781518cae77a0bfc9a8d257b059a",
+  "releaseDate": "2026-08-17",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.141",
-    "date": "2026-08-13",
-    "noticeId": "2026-08-13-v1.0.0-beta.3.141",
+    "version": "1.0.0-beta.3.142",
+    "date": "2026-08-17",
+    "noticeId": "2026-08-17-v1.0.0-beta.3.142",
     "showPopup": true,
     "added": [
-      "append shipping reconciliation to final workbook"
+      "添加受监督TOS Agent工作台",
+      "添加Jessca Agent试点页面",
+      "添加Jessca Agent前端模型",
+      "添加Jessca本地Agent API",
+      "添加Jessca Agent确认状态机",
+      "添加Jessca Agent输入规划",
+      "添加Jessca Agent模型网关"
     ],
-    "improved": [],
-    "fixed": [],
+    "improved": [
+      "精简Jessca Agent规划上下文",
+      "抽取Jessca发票核对执行服务"
+    ],
+    "fixed": [
+      "跳过Electron二进制下载",
+      "避免NodeSource npm依赖冲突",
+      "隔离并稳定 Infor Nexus 批量执行",
+      "重试未完成的 PageResolver 跳转",
+      "禁止自动点击 Approve",
+      "脱敏 Jessca Agent 模型错误日志",
+      "阻止Jessca Agent缺失输入确认",
+      "处理Jessca Agent模型地址标点",
+      "加固Jessca Agent路径扫描",
+      "修正Jessca Agent评估边界",
+      "修复Jessca Agent确认输出目录",
+      "收紧Jessca Agent规划修复边界",
+      "完善Jessca Agent真实模型规划协议",
+      "锁定Jessca Agent规划失败状态",
+      "完善Jessca Agent规划失败回退",
+      "修复Jessca Agent恢复竞态",
+      "完善Jessca Agent页面交互状态",
+      "完善Jessca Agent前端状态续接",
+      "收紧Jessca Agent前端确认凭据",
+      "收口Jessca Agent中断状态",
+      "完善Jessca Agent生命周期契约",
+      "完善Jessca Agent集成边界",
+      "收紧Jessca路径脱敏匹配",
+      "完善Jessca执行日志脱敏",
+      "恢复Jessca结果下载兼容",
+      "收紧Jessca执行结果边界",
+      "收紧Jessca Agent公开错误边界",
+      "完善Jessca Agent解析异常边界",
+      "收紧Jessca Agent输入规划边界"
+    ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.141",
-    "version": "1.0.0-beta.3.141",
-    "releaseDate": "2026-08-13",
+    "noticeId": "v1.0.0-beta.3.142",
+    "version": "1.0.0-beta.3.142",
+    "releaseDate": "2026-08-17",
     "showPopup": true,
     "level": "feature",
     "title": "本次更新内容",
@@ -29,7 +68,56 @@
         "title": "新增",
         "icon": "sparkles",
         "items": [
-          "append shipping reconciliation to final workbook"
+          "添加受监督TOS Agent工作台",
+          "添加Jessca Agent试点页面",
+          "添加Jessca Agent前端模型",
+          "添加Jessca本地Agent API",
+          "添加Jessca Agent确认状态机",
+          "添加Jessca Agent输入规划",
+          "添加Jessca Agent模型网关"
+        ]
+      },
+      {
+        "title": "优化",
+        "icon": "activity",
+        "items": [
+          "精简Jessca Agent规划上下文",
+          "抽取Jessca发票核对执行服务"
+        ]
+      },
+      {
+        "title": "修复",
+        "icon": "check-circle",
+        "items": [
+          "跳过Electron二进制下载",
+          "避免NodeSource npm依赖冲突",
+          "隔离并稳定 Infor Nexus 批量执行",
+          "重试未完成的 PageResolver 跳转",
+          "禁止自动点击 Approve",
+          "脱敏 Jessca Agent 模型错误日志",
+          "阻止Jessca Agent缺失输入确认",
+          "处理Jessca Agent模型地址标点",
+          "加固Jessca Agent路径扫描",
+          "修正Jessca Agent评估边界",
+          "修复Jessca Agent确认输出目录",
+          "收紧Jessca Agent规划修复边界",
+          "完善Jessca Agent真实模型规划协议",
+          "锁定Jessca Agent规划失败状态",
+          "完善Jessca Agent规划失败回退",
+          "修复Jessca Agent恢复竞态",
+          "完善Jessca Agent页面交互状态",
+          "完善Jessca Agent前端状态续接",
+          "收紧Jessca Agent前端确认凭据",
+          "收口Jessca Agent中断状态",
+          "完善Jessca Agent生命周期契约",
+          "完善Jessca Agent集成边界",
+          "收紧Jessca路径脱敏匹配",
+          "完善Jessca执行日志脱敏",
+          "恢复Jessca结果下载兼容",
+          "收紧Jessca执行结果边界",
+          "收紧Jessca Agent公开错误边界",
+          "完善Jessca Agent解析异常边界",
+          "收紧Jessca Agent输入规划边界"
         ]
       }
     ]
