@@ -1,12 +1,9 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import os
-import subprocess
 import sys
 import tempfile
-import textwrap
 import unittest
 from contextlib import nullcontext
 from io import BytesIO
@@ -22,6 +19,7 @@ BACKEND_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if BACKEND_ROOT not in sys.path:
     sys.path.insert(0, BACKEND_ROOT)
 
+import main as backend_main  # noqa: E402
 from api import tos_agent_api  # noqa: E402
 from modules.tos_agent.config import AgentConfigurationError  # noqa: E402
 from modules.tos_agent.ollama_gateway import ModelUnavailableError  # noqa: E402
@@ -54,93 +52,6 @@ from modules.tos_agent.store import (  # noqa: E402
 
 
 _NOW = "2026-08-14T00:00:00+00:00"
-
-
-def _inspect_backend_main_in_subprocess() -> dict[str, object]:
-    """在全新解释器中验证主应用，隔离全量测试共享的 FastAPI 状态。"""
-
-    marker = "__TOS_AGENT_MAIN_CONTRACT__="
-    script = textwrap.dedent(
-        f"""
-        import json
-
-        from fastapi.testclient import TestClient
-
-        from api import tos_agent_api
-
-
-        class FakeService:
-            def __init__(self) -> None:
-                self.recovery_calls = 0
-                self.close_calls = 0
-
-            def recover_interrupted_runs(self) -> None:
-                self.recovery_calls += 1
-
-            def close(self) -> None:
-                self.close_calls += 1
-
-
-        service = FakeService()
-
-
-        def service_factory() -> FakeService:
-            return service
-
-
-        tos_agent_api.service_factory = service_factory
-        tos_agent_api._started_service = None
-        tos_agent_api._cached_service.cache_clear()
-
-        import main
-
-
-        async def skip_credential_check() -> None:
-            return None
-
-
-        main.validate_automation_credential_key_on_startup = skip_credential_check
-        registered_paths = [
-            route.path for route in main.app.routes if hasattr(route, "path")
-        ]
-        with TestClient(main.app) as client:
-            root_status = client.get("/").status_code
-
-        print(
-            {marker!r}
-            + json.dumps(
-                {{
-                    "registered_paths": registered_paths,
-                    "root_status": root_status,
-                    "recovery_calls": service.recovery_calls,
-                    "close_calls": service.close_calls,
-                }},
-                sort_keys=True,
-            )
-        )
-        """
-    )
-    completed = subprocess.run(
-        [sys.executable, "-W", "error", "-c", script],
-        cwd=BACKEND_ROOT,
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    if completed.returncode != 0:
-        raise AssertionError("后端主应用子进程检查失败。")
-
-    result_line = next(
-        (line for line in completed.stdout.splitlines() if line.startswith(marker)),
-        None,
-    )
-    if result_line is None:
-        raise AssertionError("后端主应用子进程未返回检查结果。")
-    result = json.loads(result_line.removeprefix(marker))
-    if not isinstance(result, dict):
-        raise AssertionError("后端主应用子进程返回格式无效。")
-    return result
 
 
 def _thread(*, title: str = "新对话") -> PublicAgentThread:
@@ -820,10 +731,7 @@ class TosAgentApiTests(unittest.TestCase):
         self.assertNotIn("token-secret", "\n".join(captured.output))
 
     def test_main_keeps_tos_agent_routes_and_lifecycle_without_legacy_jessca_routes(self) -> None:
-        contract = _inspect_backend_main_in_subprocess()
-        registered_paths_value = contract.get("registered_paths")
-        self.assertIsInstance(registered_paths_value, list)
-        registered_paths = set(registered_paths_value)
+        registered_paths = set(backend_main.app.openapi().get("paths", {}))
 
         self.assertIn("/api/agent/threads", registered_paths)
         self.assertIn("/api/agent/threads/{thread_id}/events", registered_paths)
@@ -831,9 +739,12 @@ class TosAgentApiTests(unittest.TestCase):
             any(path.startswith("/api/agent/jessca") for path in registered_paths),
             "旧 Jessca Agent 路由不应继续注册在主应用中。",
         )
-        self.assertEqual(200, contract.get("root_status"))
-        self.assertEqual(1, contract.get("recovery_calls"))
-        self.assertEqual(1, contract.get("close_calls"))
+
+        with TestClient(backend_main.app) as client:
+            self.assertEqual(200, client.get("/").status_code)
+
+        self.assertEqual(1, self.service.recovery_calls)
+        self.assertEqual(1, self.service.close_calls)
 
     def _assert_camel_case_keys(self, value: object) -> None:
         if isinstance(value, dict):
