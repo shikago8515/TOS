@@ -11,14 +11,33 @@ import {
 } from './moduleCatalog'
 
 describe('moduleCatalog', () => {
-  it('exposes the Jessca Agent proof of concept as a local validation module', () => {
-    expect(getModuleById('jessca-agent')).toMatchObject({
-      path: '/jessca/agent',
-      routeName: 'jessca-agent',
-      group: 'jessica',
-      category: 'reconciliation',
-      stage: 'validation',
+  it('exposes the supervised Agent under the bilingual AI assistant category', () => {
+    expect(tosModuleCategoryLabels['ai-assistant']).toEqual({
+      label: 'AI 助手',
+      labelEn: 'AI Assistant',
     })
+    expect(getModuleById('tos-agent')).toMatchObject({
+      path: '/agent',
+      routeName: 'tos-agent',
+      title: 'TOS Agent',
+      titleEn: 'TOS Agent',
+      navLabel: 'TOS Agent',
+      navLabelEn: 'TOS Agent',
+      group: 'general-tools',
+      category: 'ai-assistant',
+      stage: 'validation',
+      order: 65,
+    })
+  })
+
+  it('removes the Jessca Agent proof of concept from the visible module catalog', () => {
+    expect(tosModules).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: 'jessca-agent' }),
+        expect.objectContaining({ routeName: 'jessca-agent' }),
+        expect.objectContaining({ path: '/jessca/agent' }),
+      ]),
+    )
   })
 
   it('places OC master data under Database and calculation under Sophia', () => {
@@ -498,5 +517,17 @@ describe('moduleCatalog', () => {
     expect(generalToolIds.indexOf('excel-template-mapper-test')).toBeLessThan(
       generalToolIds.indexOf('adidas-materials'),
     )
+  })
+
+  it('orders TOS Agent before the existing general Excel, web collection, and system tools', () => {
+    const generalToolIds = getModulesByGroup('general-tools').map((module) => module.id)
+
+    expect(generalToolIds).toEqual([
+      'tos-agent',
+      'excel-template-mapper-test',
+      'adidas-materials',
+      'automation-templates',
+      'settings',
+    ])
   })
 })

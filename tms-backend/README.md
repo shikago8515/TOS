@@ -34,7 +34,7 @@ npm run check:backend
 | Area | API router | Processing / storage module |
 | --- | --- | --- |
 | Jessca | `api/jessca_api.py` | `modules/jessca_module.py` |
-| Jessca Agent PoC | `api/jessca_agent_api.py` (`/api/agent/jessca/*`) | `modules/jessca_agent/` |
+| TOS Agent local PoC | `api/tos_agent_api.py` (`/api/agent/*`) | `modules/tos_agent/` |
 | Jessca TC INV Template | `api/jessca_api.py` | `modules/jessca_tc_inv_template_module.py` |
 | Jessca Packing Goods Description Check | `api/jessca_packing_goods_description_api.py` | `modules/jessca_packing_goods_description_module.py` |
 | Sophia/Tina | `api/sophia_tina_api.py` | `modules/sophia_tina_module.py` |
@@ -65,29 +65,45 @@ npm run check:backend
 | System Config / Downloads | `api/system_config_api.py` | `utils/settings.py`, `utils/minio_storage.py`, `utils/automation_module_manifest.py` |
 | Release Updates | `api/release_updates_api.py` | `utils/mysql_store.py` |
 
-## Jessca Agent 本地 PoC
+## TOS Agent 本地 PoC
 
-`/api/agent/jessca/*` 仅用于本机试点，默认关闭。使用 `TOS_AGENT_ENABLED=true`、
-`TOS_AGENT_MODEL_BASE_URL`、`TOS_AGENT_MODEL_NAME` 配置后才可使用；将
-`TOS_AGENT_ENABLED=false` 或移除该环境变量即可关闭。模型地址不能写入仓库、文档或
-客户端响应。
+TOS Agent 仅用于本机试点并默认关闭。私有环境必须在本机设置
+`TOS_AGENT_BASE_URL`、`TOS_AGENT_MODEL` 和 `TOS_AGENT_ENABLED=true`；不得把真实模型地址、
+账号、凭据、场景清单或业务文件路径写入仓库。关闭或移除 `TOS_AGENT_ENABLED` 后，Agent API
+固定按功能关闭处理，不创建运行资源，也不回退到远程服务。
 
-运行记录使用本地 SQLite；Run 自有的输入及原始输出位于
-`tms-backend/data/jessca-agent/`（可由 `TMS_BACKEND_DATA_DIR` 改变数据根目录）。成功结果会
-复制到共享 `data/uploads/`，并继续遵循现有历史归档配置。Run 目录、SQLite 与共享运行产物均在
-`.gitignore` 边界内，不得提交。模型只接收目标说明及经检查的文件元数据，没有文件、网络、shell
-或执行工具；实际 Jessca 执行只能由服务端固定动作触发。
+`GET /api/agent/threads?limit=50` 仅返回最近会话的 `threadId`、`title`、`updatedAt` 和
+`latestRunStatus`，不包含消息、附件、运行详情或确认凭据。
 
-计划就绪后，`confirmationToken` 只在该次计划响应中返回。确认令牌与计划版本绑定，
-重复确认返回已有终态，不能二次执行。原 `/#/jessca` 和既有 `/api/jessca/*` 始终是受支持的
-回退入口。
-
-专项验证：
+从仓库根目录启动本地联调：
 
 ```powershell
-python -m unittest tests.test_jessca_agent_ollama tests.test_jessca_agent_inspection tests.test_jessca_agent_planner tests.test_jessca_agent_store tests.test_jessca_execution_service tests.test_jessca_agent_api -v
-python -m compileall api/jessca_agent_api.py modules/jessca_agent modules/jessca_execution_service.py
+$env:TOS_AGENT_ENABLED='true'
+npm run dev:backend:restart
+npm run dev:frontend:local
+# 浏览器访问 http://127.0.0.1:5174/#/agent
 ```
+
+本地场景清单、业务文件和报告必须放在仓库外，或仓库内已被 Git ignore 覆盖的运行目录。
+评估器每个场景先执行一次不计入指标的 warmup，再执行 `--runs` 次；它只分析到
+`awaiting_confirmation` 或 `needs_input`，不会确认或执行工具：
+
+```powershell
+cd tms-backend
+python scripts/evaluate_tos_agent.py --scenario-manifest <ignored-local-manifest.json> --runs 20 --output <ignored-local-report.json>
+```
+
+自动化回归：
+
+```powershell
+cd tms-backend
+python -W error -m unittest tests.test_tos_agent_evaluator -v
+python -W error -m unittest tests.test_tos_agent_store tests.test_tos_agent_config tests.test_tos_agent_ollama tests.test_tos_agent_file_intelligence tests.test_tos_agent_tool_registry tests.test_tos_agent_jessca_tool tests.test_tos_agent_orchestrator tests.test_tos_agent_service tests.test_tos_agent_api tests.test_tos_agent_evaluator tests.test_jessca_module -v
+python -m compileall api/tos_agent_api.py modules/tos_agent scripts/evaluate_tos_agent.py
+```
+
+该 PoC 的本地回退方式是关闭 feature flag，并删除本地试验 worktree/branch；不需要服务器或
+发行包操作。原 `/#/jessca` 与既有 `/api/jessca/*` 不受影响。
 
 ## API Compatibility
 

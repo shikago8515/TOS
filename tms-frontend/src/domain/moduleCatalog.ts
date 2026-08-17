@@ -6,6 +6,7 @@ export type TosModuleCategory =
   | 'browser-automation'
   | 'pdf'
   | 'web-collector'
+  | 'ai-assistant'
   | 'data'
   | 'system'
 
@@ -72,6 +73,7 @@ export const tosModuleCategoryLabels: Record<TosModuleCategory, { label: string;
   'browser-automation': { label: '浏览器自动化', labelEn: 'Browser Automation' },
   pdf: { label: 'PDF / 单据处理', labelEn: 'PDF / Document Processing' },
   'web-collector': { label: '网页数据爬取', labelEn: 'Web Data Collection' },
+  'ai-assistant': { label: 'AI 助手', labelEn: 'AI Assistant' },
   data: { label: '主数据', labelEn: 'Master Data' },
   system: { label: '系统', labelEn: 'System' },
 }
@@ -184,19 +186,19 @@ export const tosModules = [
     order: 20,
   },
   {
-    id: 'jessca-agent',
-    path: '/jessca/agent',
-    routeName: 'jessca-agent',
-    title: 'Jessca Agent 试点',
-    titleEn: 'Jessca Agent PoC',
-    navLabel: 'Jessca Agent 试点',
-    navLabelEn: 'Jessca Agent PoC',
-    group: 'jessica',
-    category: 'reconciliation',
+    id: 'tos-agent',
+    path: '/agent',
+    routeName: 'tos-agent',
+    title: 'TOS Agent',
+    titleEn: 'TOS Agent',
+    navLabel: 'TOS Agent',
+    navLabelEn: 'TOS Agent',
+    group: 'general-tools',
+    category: 'ai-assistant',
     stage: 'validation',
-    description: '在本地环境验证 Jessca 发票核对 Agent 的计划与确认流程',
-    descriptionEn: 'Validate local Jessca invoice checking Agent planning and confirmation flow',
-    order: 20.1,
+    description: '使用自然语言和混合附件驱动受监督的本地 TOS Agent',
+    descriptionEn: 'Use natural language and mixed attachments with the supervised local TOS Agent',
+    order: 65,
   },
   {
     id: 'jessca-tc-inv-template',
@@ -692,6 +694,7 @@ export const tosModules = [
 export type TosModuleId = (typeof tosModules)[number]['id']
 
 export const routeRedirects = [
+  { from: '/jessca/agent', to: '/agent' },
   { from: '/it-invoice-pdf-reorder', to: '/jason/pdf-reorder' },
   { from: '/jessica-infornexus', to: '/eric-infornexus' },
   { from: '/browser-plugins', to: '/eric-infornexus' },

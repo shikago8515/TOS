@@ -1,4 +1,14 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { existsSync, readdirSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+vi.mock('../utils/nprogress', () => ({
+  nprogress: {
+    start: vi.fn(),
+    done: vi.fn(),
+  },
+}))
 
 import AutomationTemplatesPage from '../pages/automation-templates/AutomationTemplatesPage.vue'
 import DatabaseAllStylesPage from '../pages/database-all-styles/DatabaseAllStylesPage.vue'
@@ -9,9 +19,9 @@ import DraftPackingComparePage from '../pages/draft-packing-compare/DraftPacking
 import ExcelTemplateMapperTestPage from '../pages/excel-template-mapper-test/ExcelTemplateMapperTestPage.vue'
 import IplexDualTableComparePage from '../pages/iplex-dual-table-compare/IplexDualTableComparePage.vue'
 import InfornexusAutoAddPage from '../pages/infornexus-auto-add/InfornexusAutoAddPage.vue'
-import JesscaAgentPage from '../pages/jessca-agent/JesscaAgentPage.vue'
 import JesscaPackingGoodsDescriptionCheckPage from '../pages/jessca-packing-goods-description-check/JesscaPackingGoodsDescriptionCheckPage.vue'
 import JesscaTcInvTemplatePage from '../pages/jessca-tc-inv-template/JesscaTcInvTemplatePage.vue'
+import JesscaPage from '../pages/jessca/JesscaPage.vue'
 import JasonPdfReorderPage from '../pages/jason-pdf-reorder/JasonPdfReorderPage.vue'
 import JaneInfornexusPage from '../pages/jane-infornexus/JaneInfornexusPage.vue'
 import RoutePlaceholder from '../pages/RoutePlaceholder.vue'
@@ -25,8 +35,11 @@ import PoAutoDownloadPage from '../pages/po-auto-download/PoAutoDownloadPage.vue
 import ShippingAutomationPage from '../pages/shipping-automation/ShippingAutomationPage.vue'
 import SophiaOcAvailablePage from '../pages/sophia-oc-available/SophiaOcAvailablePage.vue'
 import TcInvAutomationPage from '../pages/tc-inv-automation/TcInvAutomationPage.vue'
+import TosAgentPage from '../pages/tos-agent/TosAgentPage.vue'
 import XoTcInvAutomationPage from '../pages/xo-tc-inv-automation/XoTcInvAutomationPage.vue'
 import XinlongtaiShippingAutomationPage from '../pages/xinlongtai-shipping-automation/XinlongtaiShippingAutomationPage.vue'
+
+import { tosRouteDefinitions, tosRouteRedirects } from './routeCatalog'
 
 beforeAll(() => {
   vi.stubGlobal('location', {
@@ -59,12 +72,76 @@ beforeAll(() => {
 })
 
 describe('router', () => {
-  it('routes the Jessca Agent proof of concept to its real page component', async () => {
-    const { router } = await import('./router')
-    const route = router.getRoutes().find((entry) => entry.path === '/jessca/agent')
+  it('defines only /agent as the canonical named Agent route', () => {
+    expect(
+      tosRouteDefinitions.filter((route) => route.name === 'tos-agent' || route.path === '/agent'),
+    ).toEqual([
+      {
+        path: '/agent',
+        name: 'tos-agent',
+        title: 'TOS Agent',
+      },
+    ])
+    expect(tosRouteDefinitions.some((route) => route.path === '/jessca/agent')).toBe(false)
+    expect(tosRouteDefinitions.some((route) => route.name === 'jessca-agent')).toBe(false)
+  })
 
-    expect(route?.name).toBe('jessca-agent')
-    expect(route?.components?.default).toBe(JesscaAgentPage)
+  it('keeps each legacy redirect unique and free from redirect loops', () => {
+    const redirectsBySource = new Map(tosRouteRedirects.map((redirect) => [redirect.from, redirect.to]))
+
+    expect(tosRouteRedirects.filter((redirect) => redirect.from === '/jessca/agent')).toEqual([
+      { from: '/jessca/agent', to: '/agent' },
+    ])
+    expect(redirectsBySource.size).toBe(tosRouteRedirects.length)
+
+    for (const redirect of tosRouteRedirects) {
+      const visited = new Set<string>()
+      let path: string | undefined = redirect.from
+      while (path && redirectsBySource.has(path)) {
+        expect(visited.has(path)).toBe(false)
+        visited.add(path)
+        path = redirectsBySource.get(path)
+      }
+    }
+  })
+
+  it('routes canonical and compatible Agent paths to TOS Agent after removing the old visible module', async () => {
+    const { router } = await import('./router')
+    const route = router.getRoutes().find((entry) => entry.path === '/agent')
+    const oldJesscaAgentDirectory = resolve(
+      dirname(fileURLToPath(import.meta.url)),
+      '../pages/jessca-agent',
+    )
+
+    expect(route?.name).toBe('tos-agent')
+    expect(route?.components?.default).toBe(TosAgentPage)
+    expect(route?.components?.default).not.toBe(RoutePlaceholder)
+    expect(router.resolve('/agent').name).toBe('tos-agent')
+    const legacyRoute = router.getRoutes().find((entry) => entry.path === '/jessca/agent')
+
+    expect(legacyRoute?.redirect).toBe('/agent')
+    expect(legacyRoute?.name).toBeUndefined()
+    expect(legacyRoute?.components).toBeUndefined()
+
+    await router.push('/agent')
+    expect(router.currentRoute.value.name).toBe('tos-agent')
+
+    await router.push('/jessca/agent')
+    expect(router.currentRoute.value.path).toBe('/agent')
+    expect(router.currentRoute.value.name).toBe('tos-agent')
+    const oldJesscaAgentEntries = existsSync(oldJesscaAgentDirectory)
+      ? readdirSync(oldJesscaAgentDirectory)
+      : []
+
+    expect(oldJesscaAgentEntries).toEqual([])
+  })
+
+  it('keeps the Jessca invoice compare canonical route unchanged', async () => {
+    const { router } = await import('./router')
+    const route = router.getRoutes().find((entry) => entry.path === '/jessca')
+
+    expect(route?.name).toBe('jessca')
+    expect(route?.components?.default).toBe(JesscaPage)
     expect(route?.components?.default).not.toBe(RoutePlaceholder)
   })
 

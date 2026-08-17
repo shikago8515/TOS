@@ -15,7 +15,6 @@ import ExcelTemplateMapperTestPage from '../pages/excel-template-mapper-test/Exc
 import HomePage from '../pages/home/HomePage.vue'
 import IplexDualTableComparePage from '../pages/iplex-dual-table-compare/IplexDualTableComparePage.vue'
 import InfornexusAutoAddPage from '../pages/infornexus-auto-add/InfornexusAutoAddPage.vue'
-import JesscaAgentPage from '../pages/jessca-agent/JesscaAgentPage.vue'
 import JesscaPackingGoodsDescriptionCheckPage from '../pages/jessca-packing-goods-description-check/JesscaPackingGoodsDescriptionCheckPage.vue'
 import JasonPdfReorderPage from '../pages/jason-pdf-reorder/JasonPdfReorderPage.vue'
 import JasonResultSetExcelPage from '../pages/jason-result-set-excel/JasonResultSetExcelPage.vue'
@@ -39,6 +38,7 @@ import SettingsPage from '../pages/settings/SettingsPage.vue'
 import ShippingAutomationPage from '../pages/shipping-automation/ShippingAutomationPage.vue'
 import ShippingAutomation2Page from '../pages/shipping-automation-2/ShippingAutomation2Page.vue'
 import TcInvAutomationPage from '../pages/tc-inv-automation/TcInvAutomationPage.vue'
+import TosAgentPage from '../pages/tos-agent/TosAgentPage.vue'
 import XoTcInvAutomationPage from '../pages/xo-tc-inv-automation/XoTcInvAutomationPage.vue'
 import XinlongtaiShippingAutomationPage from '../pages/xinlongtai-shipping-automation/XinlongtaiShippingAutomationPage.vue'
 import PoAutoDownloadPage from '../pages/po-auto-download/PoAutoDownloadPage.vue'
@@ -86,7 +86,7 @@ const routeComponents: Partial<Record<string, Component>> = {
   'database-all-styles': bindRouteComponentName('database-all-styles', DatabaseAllStylesPage),
   'database-factory-oc': bindRouteComponentName('database-factory-oc', DatabaseFactoryOcPage),
   jessca: bindRouteComponentName('jessca', JesscaPage),
-  'jessca-agent': bindRouteComponentName('jessca-agent', JesscaAgentPage),
+  'tos-agent': bindRouteComponentName('tos-agent', TosAgentPage),
   'jessca-tc-inv-template': bindRouteComponentName(
     'jessca-tc-inv-template',
     JesscaTcInvTemplatePage,

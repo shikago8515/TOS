@@ -5,6 +5,7 @@ import { fallbackAppVersion } from '../version/appVersion'
 import {
   buildNonJsonResponseMessage,
   buildBackendDownloadUrl,
+  buildBackendEventStreamUrl,
   downloadUrlAsFile,
   getBackendBaseUrl,
   isBackendVersionMismatchMessage,
@@ -46,6 +47,36 @@ describe('backendClient', () => {
     await expect(
       buildBackendDownloadUrl('/api/jane/download/result.xlsx'),
     ).resolves.toBe('http://127.0.0.1:8000/api/jane/download/result.xlsx')
+  })
+
+  it('builds local event stream URLs with the same backend routing boundary', async () => {
+    stubWindow({
+      getBackendUrl: vi.fn().mockResolvedValue('http://127.0.0.1:8000/'),
+    })
+
+    await expect(
+      buildBackendEventStreamUrl('api/agent/threads/thread-1/events', 'local'),
+    ).resolves.toBe('http://127.0.0.1:8000/api/agent/threads/thread-1/events')
+  })
+
+  it('keeps local event streams on the same-origin desktop API under /tos', async () => {
+    stubWindow(undefined, '/tos/#/agent')
+
+    await expect(
+      buildBackendEventStreamUrl('/api/agent/threads/thread-1/events', 'local'),
+    ).resolves.toBe('/tos/desktop-api/api/agent/threads/thread-1/events')
+  })
+
+  it('keeps Agent event streams on the configured local backend in hybrid mode', async () => {
+    vi.stubEnv('VITE_BACKEND_ROUTING_MODE', 'hybrid')
+    vi.stubEnv('VITE_REMOTE_BACKEND_DEFAULTS', '1')
+    vi.stubEnv('VITE_REMOTE_BACKEND_URL', 'https://ai.tomwell.net:56130/tos/desktop-api/')
+    vi.stubEnv('VITE_LOCAL_BACKEND_URL', 'http://127.0.0.1:8123/')
+    stubWindow()
+
+    await expect(
+      buildBackendEventStreamUrl('/api/agent/threads/thread-1/events', 'local'),
+    ).resolves.toBe('http://127.0.0.1:8123/api/agent/threads/thread-1/events')
   })
 
   it('routes installer downloads to the remote backend without waiting for the local backend', async () => {

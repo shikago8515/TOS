@@ -320,6 +320,14 @@ export async function buildBackendDownloadUrl(
   return buildBackendUrl(baseUrl, path)
 }
 
+export async function buildBackendEventStreamUrl(
+  path: string,
+  backendTarget: BackendTarget = 'default',
+): Promise<string> {
+  const baseUrl = await getBackendBaseUrl(backendTarget, path)
+  return buildBackendUrl(baseUrl, path)
+}
+
 export async function downloadUrlAsFile(
   url: string,
   fallbackFilename = 'download',

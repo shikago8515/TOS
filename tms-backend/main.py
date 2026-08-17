@@ -6,6 +6,8 @@ FastAPI Server
 """
 
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI, Request
@@ -22,8 +24,8 @@ except Exception:  # pragma: no cover - optional runtime dependency guard
 
 # 导入 API 路由
 from api.jessca_api import router as jessca_router
-from api.jessca_agent_api import router as jessca_agent_router
-from api.jessca_agent_api import shutdown_jessca_agent_service, startup_jessca_agent_service
+from api.tos_agent_api import router as tos_agent_router
+from api.tos_agent_api import shutdown_tos_agent_service, startup_tos_agent_service
 from api.jessca_packing_goods_description_api import router as jessca_packing_goods_description_router
 from api.sophia_tina_api import router as st_router
 from api.jane_api import router as jane_router
@@ -66,19 +68,31 @@ app = FastAPI(
 )
 
 
-@app.on_event("startup")
 async def validate_automation_credential_key_on_startup() -> None:
     validate_credential_key()
 
 
-@app.on_event("startup")
-async def start_jessca_agent_on_startup() -> None:
-    startup_jessca_agent_service()
+async def start_tos_agent_on_startup() -> None:
+    startup_tos_agent_service()
 
 
-@app.on_event("shutdown")
-async def stop_jessca_agent_on_shutdown() -> None:
-    shutdown_jessca_agent_service()
+async def stop_tos_agent_on_shutdown() -> None:
+    shutdown_tos_agent_service()
+
+
+@asynccontextmanager
+async def application_lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """集中管理应用资源。"""
+
+    await validate_automation_credential_key_on_startup()
+    await start_tos_agent_on_startup()
+    try:
+        yield
+    finally:
+        await stop_tos_agent_on_shutdown()
+
+
+app.router.lifespan_context = application_lifespan
 
 DEFAULT_CORS_ALLOW_ORIGINS = (
     "http://127.0.0.1:5174",
@@ -138,15 +152,11 @@ if pymysql is not None:
 
 @app.exception_handler(RequestValidationError)
 async def request_validation_error_handler(request: Request, exc: RequestValidationError):
-    """仅将 Agent 路由的参数校验统一映射到产品约定的 400。"""
-
-    if request.url.path.startswith("/api/agent/jessca"):
-        return JSONResponse(status_code=400, content={"detail": "请求参数无效。"})
     return await request_validation_exception_handler(request, exc)
 
 # 注册路由
 app.include_router(jessca_router, prefix="/api")
-app.include_router(jessca_agent_router, prefix="/api")
+app.include_router(tos_agent_router, prefix="/api")
 app.include_router(jessca_packing_goods_description_router, prefix="/api")
 app.include_router(st_router, prefix="/api")
 app.include_router(jane_router, prefix="/api")

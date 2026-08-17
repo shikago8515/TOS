@@ -41,6 +41,8 @@ playwright-user-data/
 browser-sessions/
 backend-data/
 tms-backend/data/jessca-agent/
+tms-backend/data/tos-agent/
+tms-backend/data/object-storage/
 browser-plugin-profiles/
 *.stdout.json
 *.stderr.json
@@ -79,3 +81,6 @@ backups/
 .remote-audit/
 .local-helper-test/
 .local-launcher-test/
+.playwright-cli/
+.superpowers/
+output/

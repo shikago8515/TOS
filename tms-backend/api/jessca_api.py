@@ -49,7 +49,15 @@ UPLOAD_DIR = os.path.join(
     "uploads"
 )
 os.makedirs(UPLOAD_DIR, exist_ok=True)
-jessca_execution_service = JesscaExecutionService(jessca_module, UPLOAD_DIR)
+jessca_execution_service: JesscaExecutionService | None = None
+
+
+def _get_execution_service() -> JesscaExecutionService:
+    """默认按当前模块和上传目录构造服务，同时保留测试与集成注入入口。"""
+
+    if jessca_execution_service is not None:
+        return jessca_execution_service
+    return JesscaExecutionService(jessca_module, UPLOAD_DIR)
 
 
 def _validate_excel_filename(filename: Optional[str], label: str) -> str:
@@ -200,7 +208,7 @@ async def process_jessca(
             work_dir,
         )
         execution_result = await run_in_threadpool(
-            jessca_execution_service.execute,
+            _get_execution_service().execute,
             JesscaExecutionRequest(
                 invoice_paths=tuple(invoice_paths),
                 reference_path=ref_path,
