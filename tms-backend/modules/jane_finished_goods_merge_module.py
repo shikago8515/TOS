@@ -19,6 +19,7 @@ from openpyxl.utils import get_column_letter
 
 from utils.excel_legacy_conversion import ensure_openpyxl_workbook_path
 from utils.file_utils import ensure_dir
+from modules.jane_workbook_compare_module import JaneWorkbookCompareModule
 
 
 @dataclass
@@ -58,7 +59,13 @@ class JaneFinishedGoodsMergeModule:
     """把新下单部分表合并到原成品表。"""
 
     SUMMARY_SHEET = "Summary"
-    IGNORED_DETAIL_SHEETS = {"Summary", "Sheet1", "错误信息"}
+    IGNORED_DETAIL_SHEETS = {
+        "Summary",
+        "Sheet1",
+        "错误信息",
+        JaneWorkbookCompareModule.PO_SHEET,
+        JaneWorkbookCompareModule.DETAILS_SHEET,
+    }
     ERROR_SHEET = "错误信息"
     BATCH_HEADER = "下单批次"
     DATE_CHECK_HEADER = "CRD/PODD一致"
@@ -1372,6 +1379,30 @@ class JaneFinishedGoodsMergeModule:
                 new_order_wb = self._load_workbook(new_order_path, logs, "新下单表", temp_dir)
                 self._annotate_workbook_sheets(original_wb, original_path, "原表")
                 self._annotate_workbook_sheets(new_order_wb, new_order_path, "新下单表")
+                comparison_module = JaneWorkbookCompareModule()
+                original_records = comparison_module.extract_detail_records(
+                    original_wb,
+                    source_role="原成品表",
+                    field_defaults={
+                        self.BATCH_HEADER: context.history_label,
+                        self.DATE_CHECK_HEADER: None,
+                    },
+                )
+                new_order_records = comparison_module.extract_detail_records(
+                    new_order_wb,
+                    source_role="新下单部分表",
+                    field_overrides={
+                        self.BATCH_HEADER: context.order_label,
+                        self.DATE_CHECK_HEADER: None,
+                    },
+                )
+                source_records = [
+                    *original_records,
+                    *new_order_records,
+                ]
+                comparison_module.recalculate_each_po_totals(
+                    source_records
+                )
                 metadata = self._summary_metadata(original_wb, new_order_wb)
                 date_headers, preserved_batches, has_existing_date_headers = self._summary_date_headers_and_batches(
                     original_wb,
@@ -1418,6 +1449,23 @@ class JaneFinishedGoodsMergeModule:
                         continue
                     self._normalize_detail_column_visibility(original_wb[sheet_name])
                 self._write_error_sheet(original_wb, context.duplicate_issues)
+                generated_records = comparison_module.extract_detail_records(
+                    original_wb,
+                    source_role="合并结果",
+                )
+                comparison_stats = comparison_module.write_comparison_sheets(
+                    original_wb,
+                    source_records=source_records,
+                    generated_records=generated_records,
+                )
+                logs.append(
+                    f"核对完成：来源 PO {comparison_stats.source_po_count}，"
+                    f"结果 PO {comparison_stats.generated_po_count}，"
+                    f"明细 {comparison_stats.detail_count}，"
+                    f"字段差异 {comparison_stats.different_field_count}，"
+                    f"缺失记录 {comparison_stats.missing_record_count}，"
+                    f"重复键 {comparison_stats.duplicate_key_count}"
+                )
 
                 timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
                 output_path = os.path.join(output_dir, f"jane_finished_goods_merge_{timestamp}.xlsx")

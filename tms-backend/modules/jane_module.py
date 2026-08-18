@@ -20,6 +20,10 @@ from typing import List, Dict, Any, Optional, Tuple, Set
 import sys
 sys.path.append(os.path.join(os.path.dirname(__file__), '..'))
 from utils.file_utils import ensure_dir
+from modules.jane_workbook_compare_module import (
+    JaneDetailRecord,
+    JaneWorkbookCompareModule,
+)
 
 
 class JaneModule:
@@ -79,6 +83,28 @@ class JaneModule:
         'Technical Size',
         'Ordered Quantity',
         'Gps Customer Number',
+    }
+    AUTO_BASE_COLUMNS = [
+        ('PO Number', 'PO Number'),
+        ('Market PO Number', 'Market PO Number'),
+        ('PO Line Item #', 'PO Line Item #'),
+        ('Company Code', 'Company Code'),
+        ('Working Number', 'Working Number'),
+        ('Article Number', 'Article Number'),
+        ('Customer Request Date (CRD)', 'Customer Request Date (CRD)'),
+        ('PODD', 'PODD'),
+        ('Plant Code', 'Plant Code'),
+        ('Customer Size Run', 'Customer Size Run'),
+        ('Technical Notation', 'Technical Notation'),
+        ('Shipment Mode', 'Shipment Mode'),
+        ('Gps Customer Number', 'Gps Customer Number'),
+    ]
+    RESERVED_OUTPUT_SHEET_NAMES = {
+        'Summary',
+        'Sheet1',
+        '错误信息',
+        JaneWorkbookCompareModule.PO_SHEET,
+        JaneWorkbookCompareModule.DETAILS_SHEET,
     }
     
     def __init__(self):
@@ -271,12 +297,32 @@ class JaneModule:
         text = text[:31] or 'Sheet'
         base = text
         suffix = 1
-        while text in used_names:
+        used_name_keys = {name.casefold() for name in used_names}
+        while text.casefold() in used_name_keys:
             suffix_text = f"_{suffix}"
             text = f"{base[:31 - len(suffix_text)]}{suffix_text}"
             suffix += 1
         used_names.add(text)
         return text
+
+    def _build_working_sheet_name_map(
+        self,
+        working_order: List[Any],
+    ) -> Dict[str, str]:
+        """预先确定款号到实际 Sheet 名的映射，并避开系统输出 Sheet。"""
+
+        used_names = set(self.RESERVED_OUTPUT_SHEET_NAMES)
+        sheet_names: Dict[str, str] = {}
+        for working_number in working_order:
+            working_text = self._normalize_text(working_number)
+            working_key = working_text.upper()
+            if not working_key or working_key in sheet_names:
+                continue
+            sheet_names[working_key] = self._safe_sheet_name(
+                working_text,
+                used_names,
+            )
+        return sheet_names
 
     @staticmethod
     def _first_writable_col_right(
@@ -708,7 +754,8 @@ class JaneModule:
         self,
         wb: openpyxl.Workbook,
         stats: Dict[str, Dict[str, Dict[str, float]]],
-        logs: Optional[List[str]] = None
+        logs: Optional[List[str]] = None,
+        working_sheet_names: Optional[Dict[str, str]] = None,
     ) -> None:
         """把按单别统计的总件数填入每个 Working Number 工作表。"""
 
@@ -719,11 +766,17 @@ class JaneModule:
             return isinstance(cell.value, str) and cell.value.startswith('=')
 
         for working_num, article_stats in stats.items():
-            if working_num not in wb.sheetnames:
+            working_key = self._normalize_text(working_num).upper()
+            sheet_name = (
+                working_sheet_names.get(working_key, working_num)
+                if working_sheet_names
+                else working_num
+            )
+            if sheet_name not in wb.sheetnames:
                 logs.append(f"  ⚠️ 统计区跳过：未找到 {working_num} 表")
                 continue
 
-            ws = wb[working_num]
+            ws = wb[sheet_name]
             articles = list(article_stats.keys())
             area = self.find_statistics_area(ws, articles)
             category_rows: Dict[str, Tuple[int, int]] = area['category_rows']
@@ -1022,6 +1075,107 @@ class JaneModule:
         except (TypeError, ValueError):
             pass
         return value
+
+    def _build_generation_comparison_records(
+        self,
+        df: pd.DataFrame,
+        country_lookup: Dict[str, Dict[str, str]],
+        working_order: Optional[List[Any]] = None,
+        working_sheet_names: Optional[Dict[str, str]] = None,
+    ) -> List[JaneDetailRecord]:
+        """从 Result Set 独立构造成品表应有的逐行业务值。"""
+
+        destination_col = self._find_column(
+            df,
+            ['Country/Region', 'DESTINATION', 'Destination'],
+        )
+        customer_size_col = self._find_column(
+            df,
+            ['Customer Size', 'Customer size'],
+        )
+        resolved_working_order = working_order or self._build_working_order(
+            df
+        )
+        resolved_sheet_names = (
+            working_sheet_names
+            or self._build_working_sheet_name_map(resolved_working_order)
+        )
+        ordered_rows: List[Tuple[str, pd.Series]] = []
+        for working_number in resolved_working_order:
+            working_text = self._normalize_text(working_number)
+            working_key = working_text.upper()
+            actual_sheet_name = resolved_sheet_names[working_key]
+            working_rows = df[
+                df['Working Number'].apply(self._normalize_text)
+                == working_text
+            ]
+            groups = self._build_auto_workbook_groups(
+                working_rows,
+                customer_size_col,
+                destination_col,
+                country_lookup,
+            )
+            for group in groups:
+                ordered_rows.extend(
+                    (actual_sheet_name, source_row)
+                    for source_row in group['rows']
+                )
+
+        po_totals: Dict[Tuple[str, str], float] = {}
+        for working_sheet, source_row in ordered_rows:
+            po_key = JaneWorkbookCompareModule.normalize_key_identifier(
+                source_row.get('PO Number')
+            )
+            total_key = (working_sheet.upper(), po_key)
+            po_totals[total_key] = (
+                po_totals.get(total_key, 0.0)
+                + self._to_number(source_row.get('Ordered Quantity'))
+            )
+
+        records: List[JaneDetailRecord] = []
+        seen_po_totals: Set[Tuple[str, str]] = set()
+        for working_sheet, source_row in ordered_rows:
+            po_key = JaneWorkbookCompareModule.normalize_key_identifier(
+                source_row.get('PO Number')
+            )
+            total_key = (working_sheet.upper(), po_key)
+            technical_size = self._normalize_size(
+                source_row.get('Technical Size')
+            )
+            quantity = self._to_number(
+                source_row.get('Ordered Quantity')
+            )
+            fields: Dict[str, Any] = {}
+            for output_header, source_header in self.AUTO_BASE_COLUMNS:
+                if output_header in {'PO Number', 'PO Line Item #'}:
+                    continue
+                fields[output_header] = self._clean_excel_value(
+                    source_row.get(source_header)
+                )
+            fields['DESTINATION'] = self._resolve_auto_destination(
+                source_row,
+                destination_col,
+                country_lookup,
+            )
+            if technical_size:
+                fields[technical_size] = quantity
+            fields['PO QTY'] = quantity
+            fields['EACH PO TOTAL QTY'] = (
+                po_totals[total_key]
+                if total_key not in seen_po_totals
+                else None
+            )
+            seen_po_totals.add(total_key)
+            records.append(
+                JaneDetailRecord(
+                    working_sheet=working_sheet,
+                    po_number=source_row.get('PO Number'),
+                    po_line_item=source_row.get('PO Line Item #'),
+                    fields=fields,
+                    source_role='Result Set',
+                )
+            )
+        return records
 
     def _resolve_auto_destination(
         self,
@@ -1376,7 +1530,8 @@ class JaneModule:
         df: pd.DataFrame,
         working_order: List[Any],
         country_lookup: Optional[Dict[str, Dict[str, str]]] = None,
-        logs: Optional[List[str]] = None
+        logs: Optional[List[str]] = None,
+        working_sheet_names: Optional[Dict[str, str]] = None,
     ) -> openpyxl.Workbook:
         """根据 TMS 数据生成标准成品表。"""
 
@@ -1389,8 +1544,10 @@ class JaneModule:
         default_sheet = wb.active
         wb.remove(default_sheet)
 
-        # Working Number 会成为 sheet 名；用集合记录已用名，防止清洗后重名覆盖。
-        used_sheet_names = {'Summary'}
+        resolved_sheet_names = (
+            working_sheet_names
+            or self._build_working_sheet_name_map(working_order)
+        )
         thin_black = Side(style='thin', color='000000')
         border = Border(left=thin_black, right=thin_black, top=thin_black, bottom=thin_black)
         header_fill = PatternFill(start_color='5B9BD5', end_color='5B9BD5', fill_type='solid')
@@ -1405,21 +1562,7 @@ class JaneModule:
             '其他': 'D9EAD3',
         }
 
-        base_columns = [
-            ('PO Number', 'PO Number'),
-            ('Market PO Number', 'Market PO Number'),
-            ('PO Line Item #', 'PO Line Item #'),
-            ('Company Code', 'Company Code'),
-            ('Working Number', 'Working Number'),
-            ('Article Number', 'Article Number'),
-            ('Customer Request Date (CRD)', 'Customer Request Date (CRD)'),
-            ('PODD', 'PODD'),
-            ('Plant Code', 'Plant Code'),
-            ('Customer Size Run', 'Customer Size Run'),
-            ('Technical Notation', 'Technical Notation'),
-            ('Shipment Mode', 'Shipment Mode'),
-            ('Gps Customer Number', 'Gps Customer Number'),
-        ]
+        base_columns = self.AUTO_BASE_COLUMNS
         identifier_widths = {
             'PO Number': 10,
             'Market PO Number': 10,
@@ -1441,7 +1584,9 @@ class JaneModule:
             if len(df_wn) == 0:
                 continue
 
-            ws = wb.create_sheet(self._safe_sheet_name(wn_str, used_sheet_names))
+            ws = wb.create_sheet(
+                resolved_sheet_names[wn_str.upper()]
+            )
             groups = self._build_auto_workbook_groups(
                 df_wn,
                 customer_size_col,
@@ -1708,7 +1853,12 @@ class JaneModule:
                 f"{len(groups)} 个尺码分组，{len(article_totals)} 个 Article"
             )
 
-        self.jane_create_summary(wb, df, working_order)
+        self.jane_create_summary(
+            wb,
+            df,
+            working_order,
+            resolved_sheet_names,
+        )
         return wb
     
     def jane_populate_sheet(self, ws: openpyxl.worksheet.worksheet.Worksheet, 
@@ -1797,7 +1947,13 @@ class JaneModule:
         
         logs.append(f"    成功填充 {filled_count} 个单元格")
     
-    def jane_create_summary(self, wb: openpyxl.Workbook, df: pd.DataFrame, working_order: List[Any]) -> None:
+    def jane_create_summary(
+        self,
+        wb: openpyxl.Workbook,
+        df: pd.DataFrame,
+        working_order: List[Any],
+        working_sheet_names: Optional[Dict[str, str]] = None,
+    ) -> None:
         """创建 Summary 工作表"""
         
         if 'Summary' in wb.sheetnames:
@@ -1835,9 +1991,23 @@ class JaneModule:
                 article_by_key.setdefault(article_text.upper(), article_value)
             articles = sorted(article_by_key.values(), key=self._natural_text_sort_key)
             group_start_row = row_idx
-            detail_sheet_name = next(
-                (sheet_name for sheet_name in wb.sheetnames if self._normalize_text(sheet_name) == wn_str),
-                None
+            mapped_sheet_name = (
+                working_sheet_names.get(wn_str.upper())
+                if working_sheet_names
+                else None
+            )
+            detail_sheet_name = (
+                mapped_sheet_name
+                if mapped_sheet_name in wb.sheetnames
+                else next(
+                    (
+                        sheet_name
+                        for sheet_name in wb.sheetnames
+                        if self._normalize_text(sheet_name).upper()
+                        == wn_str.upper()
+                    ),
+                    None,
+                )
             )
             detail_formula_ref = None
             detail_article_letter = None
@@ -2003,11 +2173,50 @@ class JaneModule:
             log(f"筛选后：{len(df_filtered)} 行数据，{len(working_order)} 个 Working Number")
 
             log(f"\n📐 正在根据客户文件自动生成分段成品表...")
-            wb = self.create_auto_workbook(df_filtered, working_order, country_lookup, result['logs'])
+            working_sheet_names = self._build_working_sheet_name_map(
+                working_order
+            )
+            wb = self.create_auto_workbook(
+                df_filtered,
+                working_order,
+                country_lookup,
+                result['logs'],
+                working_sheet_names,
+            )
             if category_stats:
                 log(f"\n📊 正在填充自动生成表的单别统计区...")
-                self.fill_statistics_data(wb, category_stats, result['logs'])
-             
+                self.fill_statistics_data(
+                    wb,
+                    category_stats,
+                    result['logs'],
+                    working_sheet_names,
+                )
+
+            comparison_module = JaneWorkbookCompareModule()
+            source_records = self._build_generation_comparison_records(
+                df_filtered,
+                country_lookup,
+                working_order,
+                working_sheet_names,
+            )
+            generated_records = comparison_module.extract_detail_records(
+                wb,
+                source_role='生成结果',
+            )
+            comparison_stats = comparison_module.write_comparison_sheets(
+                wb,
+                source_records=source_records,
+                generated_records=generated_records,
+            )
+            log(
+                f"核对完成：来源 PO {comparison_stats.source_po_count}，"
+                f"结果 PO {comparison_stats.generated_po_count}，"
+                f"明细 {comparison_stats.detail_count}，"
+                f"字段差异 {comparison_stats.different_field_count}，"
+                f"缺失记录 {comparison_stats.missing_record_count}，"
+                f"重复键 {comparison_stats.duplicate_key_count}"
+            )
+
             log(f"\n💾 正在保存成品表...")
             
             if output_dir is None:
