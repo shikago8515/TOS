@@ -6,9 +6,9 @@ import re
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, File, Header, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 
-from api.oc_master_data_api import _actor, _read_xlsx_upload, _store_error, _xlsx_response
+from api.oc_master_data_api import _read_xlsx_upload, _store_error, _trusted_actor, _xlsx_response
 from api.oc_schemas import StatusOverrideBatchPayload, StatusOverridePayload
 from modules.oc_available_module import (
     build_oc_result_workbook,
@@ -24,9 +24,14 @@ from utils.oc_store import (
     upsert_status_override,
     upsert_status_overrides_batch,
 )
+from utils.request_identity import require_portal_data_scope
 
 
-router = APIRouter(prefix="/oc-available", tags=["OC Available"])
+router = APIRouter(
+    prefix="/oc-available",
+    tags=["OC Available"],
+    dependencies=[Depends(require_portal_data_scope)],
+)
 
 
 def _season_key(value: str) -> str:
@@ -118,10 +123,10 @@ def get_matrix(
 @router.put("/status-overrides")
 def put_status_override(
     payload: StatusOverridePayload,
-    x_tos_user: str | None = Header(default=None),
+    actor: str = Depends(_trusted_actor),
 ) -> dict[str, Any]:
     try:
-        return upsert_status_override(payload.model_dump(), _actor(x_tos_user))
+        return upsert_status_override(payload.model_dump(), actor)
     except Exception as exc:
         raise _store_error(exc) from exc
 
@@ -129,12 +134,12 @@ def put_status_override(
 @router.put("/status-overrides/batch")
 def put_status_overrides_batch(
     payload: StatusOverrideBatchPayload,
-    x_tos_user: str | None = Header(default=None),
+    actor: str = Depends(_trusted_actor),
 ) -> dict[str, Any]:
     try:
         return upsert_status_overrides_batch(
             [item.model_dump() for item in payload.items],
-            _actor(x_tos_user),
+            actor,
         )
     except Exception as exc:
         raise _store_error(exc) from exc
@@ -143,7 +148,7 @@ def put_status_overrides_batch(
 @router.post("/release-orders/import")
 async def import_release_orders(
     file: UploadFile = File(...),
-    x_tos_user: str | None = Header(default=None),
+    actor: str = Depends(_trusted_actor),
 ) -> dict[str, Any]:
     safe_name, content, sha256 = await _read_xlsx_upload(file)
     try:
@@ -170,7 +175,7 @@ async def import_release_orders(
             source_file_name=safe_name,
             source_file_sha256=sha256,
             rows=rows,
-            imported_by=_actor(x_tos_user),
+            imported_by=actor,
         )
     except Exception as exc:
         raise _store_error(exc) from exc

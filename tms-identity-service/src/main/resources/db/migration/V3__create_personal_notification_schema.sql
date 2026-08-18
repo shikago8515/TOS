@@ -1,0 +1,22 @@
+CREATE TABLE iam_personal_notification (
+    notification_id CHAR(36) NOT NULL,
+    tenant_id CHAR(36) NOT NULL,
+    recipient_user_id CHAR(36) NOT NULL,
+    event_key VARCHAR(191) NOT NULL,
+    source_type VARCHAR(64) NOT NULL,
+    source_id VARCHAR(128) NOT NULL DEFAULT '',
+    category VARCHAR(32) NOT NULL,
+    severity VARCHAR(16) NOT NULL,
+    title VARCHAR(160) NOT NULL,
+    message VARCHAR(1000) NOT NULL,
+    action_path VARCHAR(512) NULL,
+    occurred_at DATETIME(6) NOT NULL,
+    read_at DATETIME(6) NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    PRIMARY KEY (notification_id),
+    UNIQUE KEY uq_iam_notification_recipient_source_event (recipient_user_id, source_type, event_key),
+    KEY idx_iam_notification_recipient_unread (recipient_user_id, read_at, occurred_at, notification_id),
+    KEY idx_iam_notification_tenant_created (tenant_id, created_at, notification_id),
+    CONSTRAINT fk_iam_notification_tenant FOREIGN KEY (tenant_id) REFERENCES iam_tenant (tenant_id),
+    CONSTRAINT fk_iam_notification_recipient FOREIGN KEY (recipient_user_id) REFERENCES iam_user (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

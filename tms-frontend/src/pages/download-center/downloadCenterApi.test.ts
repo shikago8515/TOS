@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  deleteDownloadCenterActivities,
+  deleteDownloadCenterFiles,
   downloadDownloadCenterFile,
   downloadDownloadCenterFiles,
   fetchAutomationRunsFromDownloadCenter,
   fetchDownloadCenterActivities,
   fetchDownloadCenterFiles,
+  fetchDownloadCenterSummary,
 } from './downloadCenterApi'
 
 const originalFetch = globalThis.fetch
@@ -13,6 +16,7 @@ const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'wi
 const originalDocumentDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'document')
 
 afterEach(() => {
+  vi.useRealTimers()
   globalThis.fetch = originalFetch
   vi.unstubAllEnvs()
   vi.restoreAllMocks()
@@ -83,6 +87,91 @@ describe('downloadCenterApi', () => {
     expect(payload.pagination.total).toBe(81)
   })
 
+  it('retries a transient downloadable-file read failure', async () => {
+    vi.useFakeTimers()
+    let requestCount = 0
+    prepareRemoteBackend()
+    globalThis.fetch = (async () => {
+      requestCount += 1
+      if (requestCount === 1) {
+        return new Response(JSON.stringify({ detail: '可下载文件暂时无法读取，请稍后重试。' }), {
+          headers: { 'Content-Type': 'application/json' },
+          status: 503,
+        })
+      }
+      return jsonResponse({
+        files: [{ id: 9, fileName: 'result.xlsx' }],
+        pagination: { page: 1, pageSize: 20, total: 1 },
+      })
+    }) as typeof fetch
+
+    const request = fetchDownloadCenterFiles({ page: 1, pageSize: 20 })
+    await vi.runAllTimersAsync()
+    const payload = await request
+
+    expect(requestCount).toBe(2)
+    expect(payload.files).toHaveLength(1)
+  })
+
+  it('uses the same filters for the summary and file list', async () => {
+    const requests: string[] = []
+    prepareRemoteBackend()
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      requests.push(String(input))
+      return jsonResponse({
+        summary: {
+          totalActivities: 0,
+          moduleCount: 0,
+          todayNew: 0,
+          downloadableFiles: 0,
+          failedActivities: 0,
+        },
+      })
+    }) as typeof fetch
+
+    await fetchDownloadCenterSummary({
+      view: 'files',
+      status: 'failed',
+      personId: 'jessica',
+      fileType: 'PDF',
+      storageProvider: 'minio',
+      adminMode: true,
+    })
+
+    expect(requests[0]).toContain('view=files')
+    expect(requests[0]).toContain('status=failed')
+    expect(requests[0]).toContain('personId=jessica')
+    expect(requests[0]).toContain('fileType=PDF')
+    expect(requests[0]).toContain('storageProvider=minio')
+    expect(requests[0]).toContain('admin=true')
+  })
+
+  it('marks administrator reads and sends explicit batch delete requests', async () => {
+    const requests: Array<{ url: string; method: string; body: string }> = []
+    prepareRemoteBackend()
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push({
+        url: String(input),
+        method: String(init?.method || 'GET'),
+        body: String(init?.body || ''),
+      })
+      if (String(input).includes('/activities?')) {
+        return jsonResponse({ records: [], pagination: { page: 1, pageSize: 20, total: 0 } })
+      }
+      return jsonResponse({ deletedCount: 2 })
+    }) as typeof fetch
+
+    await fetchDownloadCenterActivities({ adminMode: true })
+    await deleteDownloadCenterFiles([4, 9])
+    await deleteDownloadCenterActivities(['run-4', 'run-9'])
+
+    expect(requests[0]?.url).toContain('admin=true')
+    expect(requests[1]).toMatchObject({ method: 'POST' })
+    expect(JSON.parse(requests[1]?.body || '{}')).toEqual({ fileIds: [4, 9] })
+    expect(requests[2]).toMatchObject({ method: 'POST' })
+    expect(JSON.parse(requests[2]?.body || '{}')).toEqual({ activityIds: ['run-4', 'run-9'] })
+  })
+
   it('keeps module automation recovery on the new download center endpoint', async () => {
     const requests: string[] = []
     prepareRemoteBackend()
@@ -123,7 +212,7 @@ describe('downloadCenterApi', () => {
       fileName: 'result.xlsx',
     })
 
-    expect(anchor.href).toBe('https://tos.example.test/desktop-api/api/download-center/files/9/download')
+    expect(anchor.href).toBe('http://127.0.0.1:8000/api/download-center/files/9/download')
     expect(anchor.download).toBe('result.xlsx')
     expect(anchor.click).toHaveBeenCalledOnce()
     expect(globalThis.fetch).not.toHaveBeenCalled()
@@ -166,7 +255,7 @@ describe('downloadCenterApi', () => {
     const selectedIds = Array.from({ length: 439 }, (_, index) => index + 1)
     await downloadDownloadCenterFiles([...selectedIds, 12])
 
-    expect(form.action).toBe('https://tos.example.test/desktop-api/api/download-center/files/batch-download')
+    expect(form.action).toBe('http://127.0.0.1:8000/api/download-center/files/batch-download')
     expect(form.method).toBe('POST')
     expect(form.target).toBe(targetFrame.name)
     expect(targetFrame.name).toMatch(/^download-center-/)

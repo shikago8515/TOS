@@ -46,6 +46,7 @@ Require-Path $SevenZip "7-Zip"
 Require-Path $Csc "C# compiler"
 Require-Path $HelperVersionPath "automation helper version file"
 Require-Path (Join-Path $ElectronDir "automation-launcher") "automation launcher"
+Require-Path (Join-Path $ElectronDir "run-observer-helper") "run observer evidence helper"
 Require-Path (Join-Path $ElectronDir "automation-apps") "automation apps"
 Require-Path (Join-Path $ElectronDir "adidas-materials-main.js") "adidas Materials collector entry"
 Require-Path (Join-Path $ElectronDir "adidas-materials-preload.js") "adidas Materials preload entry"
@@ -68,6 +69,7 @@ New-Item -ItemType Directory -Path (Join-Path $PayloadRoot "node") -Force | Out-
 Copy-Item -LiteralPath $NodeExe -Destination (Join-Path $PayloadRoot "node\node.exe") -Force
 Copy-Item -LiteralPath (Join-Path $ElectronDir "automation-helper-version.json") -Destination (Join-Path $PayloadRoot "automation-helper-version.json") -Force
 Copy-Item -LiteralPath (Join-Path $ElectronDir "automation-launcher") -Destination (Join-Path $PayloadRoot "automation-launcher") -Recurse -Force
+Copy-Item -LiteralPath (Join-Path $ElectronDir "run-observer-helper") -Destination (Join-Path $PayloadRoot "run-observer-helper") -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $ElectronDir "automation-apps") -Destination (Join-Path $PayloadRoot "automation-apps") -Recurse -Force
 Require-Path (Join-Path $PayloadRoot "automation-apps\microsoft-login-n8n-demo\node_modules\playwright\package.json") "packaged Microsoft/SAP Playwright dependency"
 Require-Path (Join-Path $PayloadRoot "automation-apps\microsoft-login-n8n-demo\node_modules\xlsx\package.json") "packaged Microsoft/SAP XLSX dependency"

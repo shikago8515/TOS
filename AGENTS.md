@@ -22,17 +22,18 @@
 
 ## 项目事实
 
-- TOS 是 Windows x64 桌面应用，架构为 Electron 主进程 + Vue 3/TypeScript/Vite 前端 + Python FastAPI 后端。
+- TOS 是 Windows x64 桌面应用，架构为 Electron 主进程 + Vue 3/TypeScript/Vite 前端 + Python FastAPI 业务后端 + Java 21/Spring Boot 身份服务。
 - 当前前端源码是重建工作区，位置是 `tms-frontend/src`。
 - `tms-electron-app/recovered-frontend/` 是恢复出的打包前端基线，只读参考，不是长期源码。
 - 后端入口是 `tms-backend/main.py`，默认监听 `127.0.0.1:8000`。
+- 身份服务位于 `tms-identity-service/`，本地默认监听 `127.0.0.1:8080`，只负责认证、账号、组织、角色权限和审计；不得把 Excel、浏览器自动化或 Cloudreve 业务实现耦合进身份服务。
 - 前端开发服务器端口以 `tms-frontend/package.json` 为准，当前是 `127.0.0.1:5174`。
 - Electron 打包默认使用 `tms-frontend/dist`；`TOS_FRONTEND_SOURCE=recovered` 只用于紧急回退。
 - 仓库根目录 `package.json` 提供工程入口 scripts，用于编排前端、后端和 Electron 子项目的现有检查命令。
 - Gitea `main` 是当前服务器部署主线；本地改完后优先推送并合并到 Gitea `main`。
 - Gitea 是当前唯一主线远端；服务器部署、远端检查和自动版本发布都以 Gitea `main` 为准。历史旧远端不作为当前检查或发布路径，旧 CI workflow 不再保留。
 - 完整 TOS-AI 工作流位于 `docs/tos-ai-workflow.md`，覆盖 Gitea 同步、分支开发、自动版本、更新内容、CI、服务器发布和回滚。
-- 当前说明文档的活跃入口包括 `README.md`、`docs/engineering-entrypoints.md`、`docs/tos-ai-workflow.md`、`docs/frontend-engineering-standards.md`、`docs/browser-automation-module-standards.md`、`docs/server-deployment-runbook.md`、`docs/development-hybrid-backend.md`、`docs/excel-result-history.md`、`docs/sdlc-document-map.md` 和三个子项目 README；恢复、parity、历史审计类文档仅作历史参考。
+- 当前说明文档的活跃入口包括 `README.md`、`docs/engineering-entrypoints.md`、`docs/tos-ai-workflow.md`、`docs/frontend-engineering-standards.md`、`docs/browser-automation-module-standards.md`、`docs/server-deployment-runbook.md`、`docs/development-hybrid-backend.md`、`docs/excel-result-history.md`、`docs/sdlc-document-map.md`、`deploy/tos-identity/README.md` 和四个子项目 README；恢复、parity、历史审计类文档仅作历史参考。
 
 ## 默认探索边界
 
@@ -215,7 +216,7 @@
 
 1. 服务器 `~/TOS` 目录式 Docker Compose 部署必须遵循 `docs/server-deployment-runbook.md`，不要把 `~/TOS` 当作 Git 仓库直接 `git pull`。
 2. 默认服务器发布流程是：本地合并并推送到 Gitea `main`，服务器执行快捷命令 `deploy-tos`。该命令指向 `/home/obito_li/server-scripts/deploy-tos.sh`，通过 `TOS_GITEA_REMOTE_URL=ssh://git@gitea-tos/luenthai-ai/TOS.git` 使用 Gitea deploy key 免密拉取代码，并调用 `scripts/server/deploy-gitea-main.sh` 在服务器本地生成发布包并部署到 `~/TOS`。
-3. 服务器部署默认只更新 `tos-backend` 和 `tos-frontend`，保留服务器侧 Dockerfile、`nginx.conf`、`docker-compose.tos.yml` 和 `authelia/`。
+3. 服务器发布包同步 `tms-backend`、`tms-frontend` 和 `tms-identity-service` 源码；只有服务器私有 Compose 已定义 `tos-identity` 时才构建并启动 Java 身份服务。始终保留服务器侧 Dockerfile、`nginx.conf`、`docker-compose.tos.yml` 和 TOS 之外仍在使用的 `authelia/`；TOS 路径本身不得继续继承 Authelia 登录。
 4. 服务器部署不等于 Windows Electron 打包；只有发布桌面安装包、自动更新包或正式 Windows 客户端时，才运行 `npm run build:win`。
 5. `~/TOS/.deploy_uploads/` 仍作为部署脚本内部包落地和应用目录；只有 Gitea 或服务器拉代码不可用时，才退回“本机生成 `.tar.gz` 后手动上传 `.deploy_uploads`”的备用流程。
 6. 自己的测试服务器继续使用 `deploy-tos`；北京测试服务器固定使用本机 PowerShell 一键脚本 `scripts/server/deploy-beijing-from-local.ps1` 生成标准服务器包，再由本机 `scp` 上传到 `/home/tosadmin/TOS-source/release/server/`，最后脚本自动在北京服务器执行包内 `deploy/apply-server-update.sh`。不要再使用或恢复 `scripts/server/deploy-to-beijing.sh` 这类从公司测试服务器中转北京的 SSH 推送脚本。
@@ -233,6 +234,7 @@
 npm run check:quick
 npm run check:frontend
 npm run check:backend
+npm run check:identity
 npm run check:electron
 npm run check:changed:dry-run
 npm run check:changed
@@ -241,7 +243,7 @@ npm run server:package:dry-run
 npm run server:package
 ```
 
-`npm run check:quick` 运行工程脚本测试、前端 lint/typecheck/test、后端 unittest 和 Electron script tests；`npm run check:changed:dry-run` 基于当前分支和工作区预览最小检查集，`npm run check:changed` 执行该检查集；`npm run check` 运行工程脚本测试、完整前端、完整后端和 Electron 脚本检查。根目录入口不运行 `npm run pack`、`npm run build:win` 或发布清单写入命令。
+`npm run check:quick` 运行工程脚本测试、前端 lint/typecheck/test、FastAPI unittest、Java identity tests 和 Electron script tests；`npm run check:changed:dry-run` 基于当前分支和工作区预览最小检查集，`npm run check:changed` 执行该检查集；`npm run check` 运行工程脚本测试、完整前端、完整 FastAPI 后端、Java 身份服务和 Electron 脚本检查。根目录入口不运行 `npm run pack`、`npm run build:win` 或发布清单写入命令。
 
 ### 日常开发验证分层
 
@@ -250,15 +252,16 @@ npm run server:package
 1. 文档、规则、说明或低风险清理改动，先运行 `npm run check:changed:dry-run`；确认建议合理后运行 `npm run check:changed`。docs-only 改动应只规划 committed、staged 和 working tree 的 whitespace 检查。
 2. 小范围前端 UI、文案或局部路由改动，优先运行 `cd tms-frontend && npm run lint`、`npm run typecheck` 和相关 `vitest`；必要时再补 `npm run build`。
 3. 小范围后端单模块改动，优先运行对应 `python -m unittest tests.test_xxx -v`、相关 class 或相关 method；涉及语法或导入边界时再补 `python -m compileall .`。
-4. 涉及公共工具、前后端契约、依赖、版本发布、CI/CD、服务器部署、Electron 打包、认证、下载、发布/打包配置等高风险区域时，先运行 `npm run check:changed:dry-run`，按其映射出的 workflow 配置测试、发布配置测试、服务器包测试、Electron 脚本测试或其他专项检查执行；只有检查规划器无法安全缩小范围，或变更触及 CI runner、发布、部署、打包、认证、版本生成等核心边界且没有专项门禁时，才升级到 `npm run check:quick`。
-5. 合并或推送 Gitea `main` 前，先确认当前 commit 已按 `check:changed` 建议完成一次本地检查；同一 commit 合并进本地 `main` 后不重复跑相同检查。推送 `gitea/main` 后以远端完整 CI 作为最终门禁；只有远端新增提交与当前改动有交集、触及核心边界，或 `check:changed` 明确升级时，才补跑对应专项检查或 `npm run check:quick`。
-6. 主线推送被拒绝或发现远端 `main` 前进时，先 `fetch` 并检查新增提交影响面。如果远端新增提交与当前改动无文件交集，且不涉及公共 API、发布、部署、下载、版本、认证等高风险区域，只需重新合并后运行针对性检查和 `git diff --check`；如果新增提交触及高风险区域或与当前改动文件有交集，运行相关专项测试。远端频繁前进时，不应每合并一次都重复全量运行，除非新增提交改变了高风险边界。
-7. 正式大版本、Windows 桌面打包发布、自动更新或安装器链路改动，按发布敏感规则运行 `npm run check` 或发布专项验证。
-8. 若 `npm run check:quick` 超过 12-15 分钟或长时间无新输出，应先确认当前子命令、进程状态和最后一个测试栈，再定位慢测试、网络重试或重复覆盖，不得直接判断为死锁，也不得简单删除安全、契约、发布或部署关键测试。
-9. 项目后端检查入口必须通过 `python -m unittest discover -s tests -t . -v` 加载 `tms-backend/tests/__init__.py`，由其设置 `TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE=true`；普通本地/CI unittest 不依赖本机 MinIO。需要验证真实历史归档时，单独配置服务器归档接口或受控的服务器本地 MinIO/MySQL 集成环境。
-10. 若因确认外部服务重试而中止全量检查，必须明确报告“全量检查未完成”、已通过范围和中止位置；修复或补测后只重跑失败/受影响专项，未取得完整结果前不得声称 `check:quick` 或 `check` 已通过。
+4. Java 身份服务改动运行 `npm run check:identity`；登录、会话、验证码、权限、Flyway 或安全配置改动不得只编译不测试。
+5. 涉及公共工具、前后端契约、依赖、版本发布、CI/CD、服务器部署、Electron 打包、认证、下载、发布/打包配置等高风险区域时，先运行 `npm run check:changed:dry-run`，按其映射出的 workflow 配置测试、发布配置测试、服务器包测试、Electron 脚本测试或其他专项检查执行；只有检查规划器无法安全缩小范围，或变更触及 CI runner、发布、部署、打包、认证、版本生成等核心边界且没有专项门禁时，才升级到 `npm run check:quick`。
+6. 合并或推送 Gitea `main` 前，先确认当前 commit 已按 `check:changed` 建议完成一次本地检查；同一 commit 合并进本地 `main` 后不重复跑相同检查。推送 `gitea/main` 后以远端完整 CI 作为最终门禁；只有远端新增提交与当前改动有交集、触及核心边界，或 `check:changed` 明确升级时，才补跑对应专项检查或 `npm run check:quick`。
+7. 主线推送被拒绝或发现远端 `main` 前进时，先 `fetch` 并检查新增提交影响面。如果远端新增提交与当前改动无文件交集，且不涉及公共 API、发布、部署、下载、版本、认证等高风险区域，只需重新合并后运行针对性检查和 `git diff --check`；如果新增提交触及高风险区域或与当前改动文件有交集，运行相关专项测试。远端频繁前进时，不应每合并一次都重复全量运行，除非新增提交改变了高风险边界。
+8. 正式大版本、Windows 桌面打包发布、自动更新或安装器链路改动，按发布敏感规则运行 `npm run check` 或发布专项验证。
+9. 若 `npm run check:quick` 超过 12-15 分钟或长时间无新输出，应先确认当前子命令、进程状态和最后一个测试栈，再定位慢测试、网络重试或重复覆盖，不得直接判断为死锁，也不得简单删除安全、契约、发布或部署关键测试。
+10. 项目后端检查入口必须通过 `python -m unittest discover -s tests -t . -v` 加载 `tms-backend/tests/__init__.py`，由其设置 `TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE=true`；普通本地/CI unittest 不依赖本机 MinIO。需要验证真实历史归档时，单独配置服务器归档接口或受控的服务器本地 MinIO/MySQL 集成环境。
+11. 若因确认外部服务重试而中止全量检查，必须明确报告“全量检查未完成”、已通过范围和中止位置；修复或补测后只重跑失败/受影响专项，未取得完整结果前不得声称 `check:quick` 或 `check` 已通过。
 
-Gitea 检查环境会先在 runner 的仓库工作区创建 `.venv`，通过该虚拟环境运行 `npm run ci:install` 安装依赖，并复用同一 `.venv` 运行 `npm run check` 做远端完整检查。CI 系统包需包含 `nodejs`、`npm`、Python venv 支持，以及 Electron 自动化脚本测试使用的 `zip`、`unzip`、`lsof`。Alpine CI 只为脚本级检查跳过 `rapidocr` 和 `onnxruntime` 这组可选 OCR engine runtime，正式后端 `requirements.txt` 仍保留完整依赖。远端检查不得顺手加入 `pack`、`build:win`、发布清单写入、上传或正式发布步骤；历史旧远端工作流不作为当前发布路径。
+Gitea 检查环境会先在 runner 的仓库工作区创建 `.venv`，通过该虚拟环境运行 `npm run ci:install` 安装依赖，并复用同一 `.venv` 运行 `npm run check` 做远端完整检查。CI 系统包需包含 `nodejs`、`npm`、Python venv 支持、Java 21、Maven，以及 Electron 自动化脚本测试使用的 `zip`、`unzip`、`lsof`。Alpine CI 只为脚本级检查跳过 `rapidocr` 和 `onnxruntime` 这组可选 OCR engine runtime，正式后端 `requirements.txt` 仍保留完整依赖。远端检查不得顺手加入 `pack`、`build:win`、发布清单写入、上传或正式发布步骤；历史旧远端工作流不作为当前发布路径。
 
 用户可见改动默认由 `semantic-release` 根据 Conventional Commits 自动判断版本，并维护 `tms-frontend/src/shared/version/releaseNotes.json` 与 `tms-frontend/src/shared/version/releaseManifest.json`。普通功能、修复和文档清理不要手改 `releaseNotes.json` 或运行 `version:bump`；只有用户明确指定本地版本时才使用 `npm run version:set -- <version>`。
 `releaseNotes.json` 只描述当前版本变更；自动发布会重写 `added`、`improved`、`fixed` 数组。若确实手工指定版本，必须确认 `releaseNotes.json.version` 与 `app-version.json` 一致，并移除上一版本遗留条目。

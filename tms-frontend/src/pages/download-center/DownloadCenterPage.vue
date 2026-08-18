@@ -1,6 +1,6 @@
 <template>
-  <section class="download-center">
-    <header class="dc-summary" aria-label="下载中心概览">
+  <section class="download-center" :class="{ 'download-center--admin': adminMode }">
+    <header class="dc-summary" aria-label="下载中心概览" :aria-busy="summaryLoading">
       <article v-for="metric in metrics" :key="metric.label" class="dc-metric">
         <span class="dc-metric__icon" :class="`dc-metric__icon--${metric.tone}`">
           <AppIcon :name="metric.icon" />
@@ -24,7 +24,7 @@
         >
           <AppIcon name="clock" />
           <span>{{ text('全部执行记录') }}</span>
-          <strong>{{ summary.totalActivities.toLocaleString() }}</strong>
+          <strong>{{ activityViewTotal.toLocaleString() }}</strong>
         </button>
         <button
           type="button"
@@ -35,14 +35,44 @@
         >
           <AppIcon name="download-cloud" />
           <span>{{ text('可下载文件') }}</span>
-          <strong>{{ summary.downloadableFiles.toLocaleString() }}</strong>
+          <strong>{{ fileViewTotal.toLocaleString() }}</strong>
         </button>
       </div>
-      <p v-if="activeView === 'activities'">
-        {{ text(activeView === 'activities'
-          ? '查看运行中、失败、中断、部分成功及已完成的全部任务'
-          : '只展示已经生成并可从文件存储下载的 Excel、PDF、截图等文件') }}
+      <p v-if="activeView === 'activities' && !adminMode">
+        {{ text('查看运行中、失败、中断、部分成功及已完成的全部任务') }}
       </p>
+      <div v-else-if="activeView === 'activities'" class="dc-batchbar">
+        <label>
+          <input
+            type="checkbox"
+            :checked="allPageActivitiesSelected"
+            :indeterminate="somePageActivitiesSelected"
+            :disabled="activities.length === 0 || loading"
+            @change="handleActivitySelectionChange"
+          />
+          <span>{{ text('全选当前页') }}</span>
+        </label>
+        <span class="dc-batchbar__count">
+          {{ text('已选择') }} <strong>{{ selectedActivityIds.length }}</strong> {{ text('条记录') }}
+        </span>
+        <button
+          class="dc-batchbar__clear"
+          type="button"
+          :disabled="selectedActivityIds.length === 0"
+          @click="clearPageSelection"
+        >
+          {{ text('清空选择') }}
+        </button>
+        <button
+          class="dc-batchbar__delete"
+          type="button"
+          :disabled="selectedActivityIds.length === 0 || batchDeleting"
+          @click="deleteSelectedActivities"
+        >
+          <AppIcon name="trash" />
+          {{ text(batchDeleting ? '删除中' : '批量删除') }}
+        </button>
+      </div>
       <div v-else class="dc-batchbar">
         <label>
           <input
@@ -73,6 +103,16 @@
         >
           <AppIcon name="download-cloud" />
           {{ text(batchDownloading ? '打包中' : '批量下载') }}
+        </button>
+        <button
+          v-if="adminMode"
+          class="dc-batchbar__delete"
+          type="button"
+          :disabled="selectedFileIds.length === 0 || batchDeleting"
+          @click="deleteSelectedFiles"
+        >
+          <AppIcon name="trash" />
+          {{ text(batchDeleting ? '删除中' : '批量删除') }}
         </button>
       </div>
     </div>
@@ -235,13 +275,15 @@
       </div>
     </form>
 
-    <div v-if="errorMessage" class="dc-feedback dc-feedback--error" role="alert">
-      <AppIcon name="alert-circle" />
-      <span>{{ errorMessage }}</span>
-      <button type="button" @click="loadCurrentPage">{{ text('重试') }}</button>
-    </div>
-
     <div class="dc-table-shell" :aria-busy="loading">
+      <div v-if="errorMessage" class="dc-feedback dc-feedback--error" role="alert">
+        <span class="dc-feedback__icon"><AppIcon name="alert-circle" /></span>
+        <span class="dc-feedback__message">{{ errorMessage }}</span>
+        <button type="button" @click="loadCurrentPage()">
+          <AppIcon name="refresh-cw" />
+          {{ text('重试') }}
+        </button>
+      </div>
       <div v-if="loading" class="dc-loading">
         <span class="dc-loading__spinner" />
         <strong>{{ text('正在读取下载中心数据…') }}</strong>
@@ -265,9 +307,19 @@
         <tbody>
           <tr v-for="record in activities" :key="record.id">
             <td>
-              <div class="dc-module">
-                <span class="dc-module__icon dc-module__icon--purple"><AppIcon name="package" /></span>
-                <span>{{ record.moduleName || record.moduleId || '—' }}</span>
+              <div :class="adminMode ? 'dc-file-select-cell' : ''">
+                <input
+                  v-if="adminMode"
+                  v-model="selectedActivityIds"
+                  class="dc-select-checkbox"
+                  type="checkbox"
+                  :value="record.id"
+                  :aria-label="`${text('选择记录')} ${record.activityName || record.id}`"
+                />
+                <div class="dc-module">
+                  <span class="dc-module__icon dc-module__icon--purple"><AppIcon name="package" /></span>
+                  <span>{{ record.moduleName || record.moduleId || '—' }}</span>
+                </div>
               </div>
             </td>
             <td>
@@ -295,10 +347,22 @@
             <td class="dc-time">{{ record.startedAtBeijing || record.createdAtBeijing || '—' }}</td>
             <td>{{ record.sourceSystem || '—' }}</td>
             <td>
-              <button class="dc-detail-button" type="button" @click="openActivity(record)">
-                <AppIcon name="eye" />
-                {{ text('详情') }}
-              </button>
+              <div class="dc-row-actions">
+                <button class="dc-detail-button" type="button" @click="openActivity(record)">
+                  <AppIcon name="eye" />
+                  {{ text('详情') }}
+                </button>
+                <button
+                  v-if="adminMode"
+                  class="dc-delete-button"
+                  type="button"
+                  :disabled="deletingActivityId === record.id"
+                  @click="deleteActivity(record)"
+                >
+                  <AppIcon name="trash" />
+                  {{ text(deletingActivityId === record.id ? '删除中' : '删除') }}
+                </button>
+              </div>
             </td>
           </tr>
           <tr v-if="!loading && activities.length === 0">
@@ -368,15 +432,27 @@
             <td class="dc-time">{{ file.createdAtBeijing || file.createdAt || '—' }}</td>
             <td>{{ file.storageProvider || 'MinIO' }}</td>
             <td>
-              <button
-                class="dc-download-button"
-                type="button"
-                :disabled="downloadingFileId === file.id"
-                @click="downloadFile(file)"
-              >
-                <AppIcon name="download" />
-                {{ text(downloadingFileId === file.id ? '下载中' : '下载') }}
-              </button>
+              <div class="dc-row-actions">
+                <button
+                  class="dc-download-button"
+                  type="button"
+                  :disabled="downloadingFileId === file.id"
+                  @click="downloadFile(file)"
+                >
+                  <AppIcon name="download" />
+                  {{ text(downloadingFileId === file.id ? '下载中' : '下载') }}
+                </button>
+                <button
+                  v-if="adminMode"
+                  class="dc-delete-button"
+                  type="button"
+                  :disabled="deletingFileId === file.id"
+                  @click="deleteFile(file)"
+                >
+                  <AppIcon name="trash" />
+                  {{ text(deletingFileId === file.id ? '删除中' : '删除') }}
+                </button>
+              </div>
             </td>
           </tr>
           <tr v-if="!loading && files.length === 0">
@@ -543,10 +619,43 @@
       </div>
     </ElDialog>
 
+    <transition name="dc-delete-progress">
+      <div
+        v-if="deletionInProgress"
+        class="dc-delete-progress"
+        role="status"
+        aria-live="assertive"
+        aria-busy="true"
+      >
+        <div class="dc-delete-progress__card">
+          <span class="dc-delete-progress__spinner" aria-hidden="true" />
+          <div>
+            <strong>{{ text('正在删除') }}</strong>
+            <span>{{ text('正在清理记录和文件，请稍候…') }}</span>
+          </div>
+        </div>
+      </div>
+    </transition>
+
     <transition name="dc-toast">
-      <div v-if="actionNotice" class="dc-toast" role="status">
-        <AppIcon :name="noticeTone === 'error' ? 'alert-circle' : 'info'" />
-        <span>{{ actionNotice }}</span>
+      <div
+        v-if="actionNotice"
+        class="dc-toast"
+        :class="`dc-toast--${noticeTone}`"
+        role="status"
+        aria-live="polite"
+      >
+        <span class="dc-toast__icon">
+          <AppIcon
+            :name="noticeTone === 'error'
+              ? 'alert-circle'
+              : noticeTone === 'success' ? 'check-circle' : 'info'"
+          />
+        </span>
+        <span class="dc-toast__copy">
+          <strong v-if="noticeTone === 'success'">{{ text('删除成功') }}</strong>
+          <span>{{ actionNotice }}</span>
+        </span>
       </div>
     </transition>
   </section>
@@ -554,13 +663,18 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { ElDatePicker, ElDialog, ElOption, ElSelect } from 'element-plus'
+import { ElDatePicker, ElDialog, ElMessageBox, ElOption, ElSelect } from 'element-plus'
 import { useRoute } from 'vue-router'
 
 import AppIcon from '../../shared/ui/AppIcon.vue'
+import type { BackendTarget } from '../../shared/api/backendClient'
 import { useAppLanguage } from '../../shared/i18n/appLanguage'
 import { findProcessHistoryPersonById } from '../../shared/process/processHistoryPeople'
 import {
+  deleteDownloadCenterActivities,
+  deleteDownloadCenterActivity,
+  deleteDownloadCenterFile,
+  deleteDownloadCenterFiles,
   downloadDownloadCenterFile,
   downloadDownloadCenterFiles,
   fetchDownloadCenterActivities,
@@ -574,15 +688,29 @@ import {
   type DownloadCenterPagination,
   type DownloadCenterStatus,
   type DownloadCenterSummary,
+  type DownloadCenterSummaryQuery,
   type DownloadCenterView,
 } from './downloadCenterApi'
 
 type MetricTone = 'orange' | 'blue' | 'green' | 'purple' | 'danger'
 
+defineOptions({ name: 'DownloadCenterPage' })
+
+const props = withDefaults(defineProps<{
+  adminMode?: boolean
+  backendTarget?: BackendTarget
+}>(), {
+  adminMode: false,
+  backendTarget: 'local',
+})
+
 const { text } = useAppLanguage()
 const route = useRoute()
+const adminMode = computed(() => props.adminMode)
+const backendTarget = computed(() => props.backendTarget)
 const activeView = ref<DownloadCenterView>(route.query.view === 'activities' ? 'activities' : 'files')
 const loading = ref(false)
+const summaryLoading = ref(false)
 const refreshing = ref(false)
 const errorMessage = ref('')
 const activities = ref<DownloadCenterActivity[]>([])
@@ -590,8 +718,12 @@ const files = ref<DownloadCenterFile[]>([])
 const currentPage = ref(1)
 const pageSize = ref(20)
 const downloadingFileId = ref<number | null>(null)
+const deletingActivityId = ref<string | null>(null)
+const deletingFileId = ref<number | null>(null)
+const selectedActivityIds = ref<string[]>([])
 const selectedFileIds = ref<number[]>([])
 const batchDownloading = ref(false)
+const batchDeleting = ref(false)
 const detailVisible = ref(false)
 const detailLoading = ref(false)
 const selectedActivity = ref<DownloadCenterActivity | null>(null)
@@ -599,8 +731,13 @@ const detailFiles = ref<DownloadCenterFile[]>([])
 const selectedDetailFileIds = ref<number[]>([])
 const detailBatchDownloading = ref(false)
 const actionNotice = ref('')
-const noticeTone = ref<'info' | 'error'>('info')
+const noticeTone = ref<'info' | 'success' | 'error'>('info')
+const activityViewTotal = ref(0)
+const fileViewTotal = ref(0)
 let noticeTimer: ReturnType<typeof setTimeout> | null = null
+let currentPageRequestSequence = 0
+let summaryRequestSequence = 0
+let pendingSummaryRefresh = false
 
 const summary = reactive<DownloadCenterSummary>({
   totalActivities: 0,
@@ -631,13 +768,37 @@ const filters = reactive({
   dateTo: '',
 })
 
-const metrics = computed<Array<{ icon: string; label: string; value: number; tone: MetricTone; note?: string }>>(() => [
-  { icon: 'folder', label: '全部执行记录', value: summary.totalActivities, tone: 'orange' },
-  { icon: 'package', label: '功能模块数', value: summary.moduleCount, tone: 'blue' },
-  { icon: 'trending-up', label: '今日新增', value: summary.todayNew, tone: 'green' },
-  { icon: 'download-cloud', label: '可下载文件', value: summary.downloadableFiles, tone: 'purple' },
-  { icon: 'alert-circle', label: '失败任务', value: summary.failedActivities, tone: 'danger', note: '需处理' },
-])
+const metrics = computed<Array<{ icon: string; label: string; value: number; tone: MetricTone; note?: string }>>(() => {
+  const isFileView = activeView.value === 'files'
+  return [
+    {
+      icon: 'folder',
+      label: isFileView ? '关联执行记录' : '全部执行记录',
+      value: summary.totalActivities,
+      tone: 'orange',
+    },
+    {
+      icon: 'package',
+      label: isFileView ? '涉及模块' : '功能模块数',
+      value: summary.moduleCount,
+      tone: 'blue',
+    },
+    {
+      icon: 'trending-up',
+      label: isFileView ? '今日新增文件' : '今日新增',
+      value: summary.todayNew,
+      tone: 'green',
+    },
+    { icon: 'download-cloud', label: '可下载文件', value: summary.downloadableFiles, tone: 'purple' },
+    {
+      icon: 'alert-circle',
+      label: isFileView ? '失败文件' : '失败任务',
+      value: summary.failedActivities,
+      tone: 'danger',
+      note: summary.failedActivities > 0 ? '需处理' : undefined,
+    },
+  ]
+})
 const dateRange = computed<[string, string] | null>({
   get: (): [string, string] | null => (
     filters.dateFrom && filters.dateTo
@@ -656,6 +817,15 @@ const hasDistinctTechnicalMessage = computed(() => {
   return Boolean(technicalMessage && technicalMessage !== displayMessage)
 })
 const selectedFileIdSet = computed(() => new Set(selectedFileIds.value))
+const selectedActivityIdSet = computed(() => new Set(selectedActivityIds.value))
+const allPageActivitiesSelected = computed(() => (
+  activities.value.length > 0
+  && activities.value.every((record) => selectedActivityIdSet.value.has(record.id))
+))
+const somePageActivitiesSelected = computed(() => (
+  activities.value.some((record) => selectedActivityIdSet.value.has(record.id))
+  && !allPageActivitiesSelected.value
+))
 const allPageFilesSelected = computed(() => (
   files.value.length > 0 && files.value.every((file) => selectedFileIdSet.value.has(file.id))
 ))
@@ -671,10 +841,14 @@ const someDetailFilesSelected = computed(() => (
   detailFiles.value.some((file) => selectedDetailFileIdSet.value.has(file.id))
   && !allDetailFilesSelected.value
 ))
+const deletionInProgress = computed(() => (
+  batchDeleting.value
+  || deletingActivityId.value !== null
+  || deletingFileId.value !== null
+))
 
 onMounted(async () => {
-  await Promise.all([loadSummary(), loadFilterOptions()])
-  await loadCurrentPage()
+  await Promise.all([loadFilterOptions(), loadCurrentPage({ refreshSummaries: true })])
 })
 
 watch(
@@ -682,33 +856,34 @@ watch(
   async ([nextView, nextPage, nextPageSize], [previousView, previousPage, previousPageSize]) => {
     if (nextView !== previousView) {
       clearPageSelection()
+      pendingSummaryRefresh = true
       if (currentPage.value !== 1) {
         currentPage.value = 1
         return
       }
     }
     if (nextPage !== previousPage || nextPageSize !== previousPageSize) clearPageSelection()
-    await loadCurrentPage()
+    const refreshSummaries = pendingSummaryRefresh
+    pendingSummaryRefresh = false
+    await loadCurrentPage({ refreshSummaries })
   },
 )
 
-async function loadSummary(): Promise<void> {
-  try {
-    Object.assign(summary, await fetchDownloadCenterSummary())
-  } catch (error) {
-    showNotice(readError(error, '下载中心汇总读取失败。'), 'error')
-  }
-}
-
 async function loadFilterOptions(): Promise<void> {
   try {
-    Object.assign(filterOptions, await fetchDownloadCenterFilters())
+    Object.assign(filterOptions, await fetchDownloadCenterFilters(backendTarget.value, adminMode.value))
   } catch (error) {
     showNotice(readError(error, '筛选项读取失败。'), 'error')
   }
 }
 
-async function loadCurrentPage(): Promise<void> {
+async function loadCurrentPage(options: {
+  refreshSummaries?: boolean
+  waitForSummaries?: boolean
+} = {}): Promise<void> {
+  const requestSequence = ++currentPageRequestSequence
+  const requestedView = activeView.value
+  let summaryPromise: Promise<void> | null = null
   loading.value = true
   errorMessage.value = ''
   try {
@@ -723,24 +898,72 @@ async function loadCurrentPage(): Promise<void> {
       dateTo: filters.dateTo,
       page: currentPage.value,
       pageSize: pageSize.value,
+      adminMode: adminMode.value,
+      backendTarget: backendTarget.value,
     }
-    if (activeView.value === 'activities') {
+    const summaryQuery = {
+      ...commonQuery,
+      view: requestedView,
+      fileType: filters.fileType,
+      storageProvider: filters.storageProvider,
+    }
+    if (options.refreshSummaries) {
+      summaryPromise = loadSummaryData(summaryQuery, requestedView)
+    }
+    if (requestedView === 'activities') {
       const payload = await fetchDownloadCenterActivities(commonQuery)
-      activities.value = payload.records
-      Object.assign(pagination, payload.pagination)
+      if (requestSequence === currentPageRequestSequence) {
+        activities.value = payload.records
+        Object.assign(pagination, payload.pagination)
+        activityViewTotal.value = payload.pagination.total
+      }
     } else {
-      const payload = await fetchDownloadCenterFiles({
-        ...commonQuery,
-        fileType: filters.fileType,
-        storageProvider: filters.storageProvider,
-      })
-      files.value = payload.files
-      Object.assign(pagination, payload.pagination)
+      const payload = await fetchDownloadCenterFiles(summaryQuery)
+      if (requestSequence === currentPageRequestSequence) {
+        files.value = payload.files
+        Object.assign(pagination, payload.pagination)
+        fileViewTotal.value = payload.pagination.total
+      }
     }
   } catch (error) {
+    if (requestSequence !== currentPageRequestSequence) return
     errorMessage.value = readError(error, '下载中心数据读取失败，请稍后重试。')
   } finally {
-    loading.value = false
+    if (requestSequence === currentPageRequestSequence) loading.value = false
+  }
+  if (options.waitForSummaries && summaryPromise) await summaryPromise
+}
+
+async function loadSummaryData(
+  summaryQuery: DownloadCenterSummaryQuery,
+  requestedView: DownloadCenterView,
+): Promise<void> {
+  const requestSequence = ++summaryRequestSequence
+  summaryLoading.value = true
+  const otherSummaryQuery: DownloadCenterSummaryQuery = {
+    ...summaryQuery,
+    view: requestedView === 'activities' ? 'files' : 'activities',
+  }
+  try {
+    const [nextSummary, otherSummary] = await Promise.all([
+      fetchDownloadCenterSummary(summaryQuery),
+      fetchDownloadCenterSummary(otherSummaryQuery),
+    ])
+    if (requestSequence !== summaryRequestSequence || requestedView !== activeView.value) return
+    Object.assign(summary, nextSummary)
+    if (requestedView === 'activities') {
+      activityViewTotal.value = nextSummary.totalActivities
+      fileViewTotal.value = otherSummary.downloadableFiles
+    } else {
+      activityViewTotal.value = otherSummary.totalActivities
+      fileViewTotal.value = nextSummary.downloadableFiles
+    }
+  } catch (error) {
+    if (requestSequence === summaryRequestSequence) {
+      showNotice(readError(error, '下载中心汇总读取失败，列表数据不受影响。'), 'error')
+    }
+  } finally {
+    if (requestSequence === summaryRequestSequence) summaryLoading.value = false
   }
 }
 
@@ -751,11 +974,13 @@ function setActiveView(view: DownloadCenterView): void {
 
 function applySearch(): void {
   clearPageSelection()
+  pendingSummaryRefresh = true
   if (currentPage.value !== 1) {
     currentPage.value = 1
     return
   }
-  void loadCurrentPage()
+  pendingSummaryRefresh = false
+  void loadCurrentPage({ refreshSummaries: true })
 }
 
 async function refreshData(): Promise<void> {
@@ -763,7 +988,7 @@ async function refreshData(): Promise<void> {
   refreshing.value = true
   clearPageSelection()
   try {
-    await Promise.all([loadSummary(), loadFilterOptions(), loadCurrentPage()])
+    await Promise.all([loadFilterOptions(), loadCurrentPage({ refreshSummaries: true })])
   } finally {
     refreshing.value = false
   }
@@ -801,7 +1026,10 @@ async function openActivity(record: DownloadCenterActivity): Promise<void> {
   detailFiles.value = []
   clearDetailSelection()
   try {
-    const payload = await fetchDownloadCenterActivityDetail(record.id)
+    const payload = await fetchDownloadCenterActivityDetail(record.id, {
+      adminMode: adminMode.value,
+      backendTarget: backendTarget.value,
+    })
     selectedActivity.value = payload.record
     detailFiles.value = payload.files.filter((file) => Boolean(file.downloadPath))
   } catch (error) {
@@ -814,7 +1042,7 @@ async function openActivity(record: DownloadCenterActivity): Promise<void> {
 async function downloadFile(file: DownloadCenterFile): Promise<void> {
   downloadingFileId.value = file.id
   try {
-    await downloadDownloadCenterFile(file)
+    await downloadDownloadCenterFile(file, backendTarget.value, adminMode.value)
     showNotice(`${file.fileName} ${text('已开始下载')}`)
   } catch (error) {
     showNotice(readError(error, '文件下载失败。'), 'error')
@@ -828,7 +1056,13 @@ function handlePageSelectionChange(event: Event): void {
   selectedFileIds.value = checked ? files.value.map((file) => file.id) : []
 }
 
+function handleActivitySelectionChange(event: Event): void {
+  const checked = (event.currentTarget as HTMLInputElement).checked
+  selectedActivityIds.value = checked ? activities.value.map((record) => record.id) : []
+}
+
 function clearPageSelection(): void {
+  selectedActivityIds.value = []
   selectedFileIds.value = []
 }
 
@@ -837,7 +1071,7 @@ async function downloadSelectedFiles(): Promise<void> {
   batchDownloading.value = true
   try {
     const selectedCount = selectedFileIds.value.length
-    await downloadDownloadCenterFiles(selectedFileIds.value)
+    await downloadDownloadCenterFiles(selectedFileIds.value, backendTarget.value, adminMode.value)
     showNotice(`${selectedCount} ${text('个文件已开始打包下载')}`)
     clearPageSelection()
   } catch (error) {
@@ -845,6 +1079,108 @@ async function downloadSelectedFiles(): Promise<void> {
   } finally {
     batchDownloading.value = false
   }
+}
+
+async function deleteActivity(record: DownloadCenterActivity): Promise<void> {
+  if (!adminMode.value || deletingActivityId.value) return
+  const confirmed = await confirmDeletion(
+    `${text('确定删除这条执行记录吗？')} ${text('关联文件也会同时删除，且无法恢复。')}`,
+  )
+  if (!confirmed) return
+
+  deletingActivityId.value = record.id
+  try {
+    await deleteDownloadCenterActivity(record.id, { backendTarget: backendTarget.value })
+    if (selectedActivity.value?.id === record.id) detailVisible.value = false
+    await reloadAfterDeletion()
+    showNotice(text('执行记录已删除'), 'success')
+  } catch (error) {
+    showNotice(readError(error, '执行记录删除失败。'), 'error')
+  } finally {
+    deletingActivityId.value = null
+  }
+}
+
+async function deleteSelectedActivities(): Promise<void> {
+  if (!adminMode.value || selectedActivityIds.value.length === 0 || batchDeleting.value) return
+  const selectedIds = [...selectedActivityIds.value]
+  const confirmed = await confirmDeletion(
+    `${text('确定批量删除')} ${selectedIds.length} ${text('条执行记录吗？')} ${text('关联文件也会同时删除，且无法恢复。')}`,
+  )
+  if (!confirmed) return
+
+  batchDeleting.value = true
+  try {
+    await deleteDownloadCenterActivities(selectedIds, { backendTarget: backendTarget.value })
+    await reloadAfterDeletion()
+    showNotice(`${selectedIds.length} ${text('条执行记录已删除')}`, 'success')
+  } catch (error) {
+    showNotice(readError(error, '批量删除执行记录失败。'), 'error')
+  } finally {
+    batchDeleting.value = false
+  }
+}
+
+async function deleteFile(file: DownloadCenterFile): Promise<void> {
+  if (!adminMode.value || deletingFileId.value) return
+  const confirmed = await confirmDeletion(
+    `${text('确定删除文件')}“${file.fileName}”${text('吗？删除后无法恢复。')}`,
+  )
+  if (!confirmed) return
+
+  deletingFileId.value = file.id
+  try {
+    await deleteDownloadCenterFile(file.id, { backendTarget: backendTarget.value })
+    await reloadAfterDeletion()
+    showNotice(`${file.fileName} ${text('已删除')}`, 'success')
+  } catch (error) {
+    showNotice(readError(error, '文件删除失败。'), 'error')
+  } finally {
+    deletingFileId.value = null
+  }
+}
+
+async function deleteSelectedFiles(): Promise<void> {
+  if (!adminMode.value || selectedFileIds.value.length === 0 || batchDeleting.value) return
+  const selectedIds = [...selectedFileIds.value]
+  const confirmed = await confirmDeletion(
+    `${text('确定批量删除')} ${selectedIds.length} ${text('个文件吗？删除后无法恢复。')}`,
+  )
+  if (!confirmed) return
+
+  batchDeleting.value = true
+  try {
+    await deleteDownloadCenterFiles(selectedIds, { backendTarget: backendTarget.value })
+    await reloadAfterDeletion()
+    showNotice(`${selectedIds.length} ${text('个文件已删除')}`, 'success')
+  } catch (error) {
+    showNotice(readError(error, '批量删除文件失败。'), 'error')
+  } finally {
+    batchDeleting.value = false
+  }
+}
+
+async function confirmDeletion(message: string): Promise<boolean> {
+  try {
+    await ElMessageBox.confirm(message, text('确认删除'), {
+      type: 'warning',
+      confirmButtonText: text('删除'),
+      cancelButtonText: text('取消'),
+      closeOnClickModal: false,
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function reloadAfterDeletion(): Promise<void> {
+  clearPageSelection()
+  await loadCurrentPage({ refreshSummaries: true, waitForSummaries: true })
+  const pageIsEmpty = activeView.value === 'activities'
+    ? activities.value.length === 0
+    : files.value.length === 0
+  if (pageIsEmpty && currentPage.value > 1) currentPage.value -= 1
 }
 
 function handleDetailSelectionChange(event: Event): void {
@@ -861,7 +1197,11 @@ async function downloadSelectedDetailFiles(): Promise<void> {
   detailBatchDownloading.value = true
   try {
     const selectedCount = selectedDetailFileIds.value.length
-    await downloadDownloadCenterFiles(selectedDetailFileIds.value)
+    await downloadDownloadCenterFiles(
+      selectedDetailFileIds.value,
+      backendTarget.value,
+      adminMode.value,
+    )
     showNotice(`${selectedCount} ${text('个文件已开始打包下载')}`)
     clearDetailSelection()
   } catch (error) {
@@ -916,7 +1256,7 @@ function compactId(value: string): string {
   return value.length > 18 ? `${value.slice(0, 9)}…${value.slice(-6)}` : value
 }
 
-function showNotice(message: string, tone: 'info' | 'error' = 'info'): void {
+function showNotice(message: string, tone: 'info' | 'success' | 'error' = 'info'): void {
   actionNotice.value = message
   noticeTone.value = tone
   if (noticeTimer) clearTimeout(noticeTimer)
@@ -1210,16 +1550,63 @@ function readError(error: unknown, fallback: string): string {
 }
 
 .dc-feedback {
+  position: sticky;
+  z-index: 6;
+  top: 10px;
   display: flex;
+  min-width: 0;
+  min-height: 46px;
   align-items: center;
-  gap: 8px;
-  border-bottom: 1px solid #fecaca;
-  padding: 8px 22px;
-  background: #fff7f7;
+  gap: 10px;
+  margin: 10px 12px;
+  border: 1px solid #fecaca;
+  border-radius: 9px;
+  padding: 9px 10px 9px 12px;
+  background: #fff8f7;
   color: #b42318;
+  box-shadow: 0 4px 12px rgba(180, 35, 24, 0.06);
   font-size: 12px;
 }
-.dc-feedback button { margin-left: auto; border: 0; background: transparent; color: inherit; cursor: pointer; font-weight: 800; }
+
+.dc-feedback__icon {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  place-items: center;
+  border-radius: 7px;
+  background: #fee4e2;
+}
+
+.dc-feedback__message {
+  min-width: 0;
+  flex: 1;
+  line-height: 1.55;
+}
+
+.dc-feedback button {
+  display: inline-flex;
+  height: 30px;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  border: 1px solid #fda29b;
+  border-radius: 7px;
+  padding: 0 10px;
+  background: #fff;
+  color: inherit;
+  cursor: pointer;
+  font-weight: 700;
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+
+.dc-feedback button:hover,
+.dc-feedback button:focus-visible {
+  border-color: #f04438;
+  background: #fff1f0;
+  outline: none;
+}
 
 .dc-table-shell { position: relative; min-width: 0; min-height: 0; overflow: auto; }
 .dc-batchbar {
@@ -1285,6 +1672,16 @@ function readError(error: unknown, fallback: string): string {
   border-color: var(--dc-toolbar-accent-strong);
   background: var(--dc-toolbar-accent-strong);
 }
+.dc-batchbar__delete {
+  border: 1px solid #e5484d;
+  background: #e5484d;
+  color: #fff;
+  box-shadow: 0 3px 8px rgba(229, 72, 77, 0.16);
+}
+.dc-batchbar__delete:hover:not(:disabled) {
+  border-color: #c9343a;
+  background: #c9343a;
+}
 .dc-batchbar button:focus-visible {
   outline: 3px solid rgba(13, 148, 136, 0.2);
   outline-offset: 2px;
@@ -1322,6 +1719,8 @@ function readError(error: unknown, fallback: string): string {
 .dc-table th:nth-child(8) { width: 145px; }
 .dc-table th:nth-child(9) { width: 110px; }
 .dc-table th:nth-child(10) { width: 92px; }
+.download-center--admin .dc-table { min-width: 1210px; }
+.download-center--admin .dc-table th:nth-child(10) { width: 158px; }
 
 .dc-module,
 .dc-file-name { display: flex; min-width: 0; align-items: center; gap: 8px; }
@@ -1391,6 +1790,7 @@ function readError(error: unknown, fallback: string): string {
 
 .dc-detail-button,
 .dc-download-button,
+.dc-delete-button,
 .dc-detail__files button {
   display: inline-flex;
   align-items: center;
@@ -1405,7 +1805,16 @@ function readError(error: unknown, fallback: string): string {
   font-weight: 800;
 }
 .dc-download-button { border-color: #ffd2bd; color: var(--dc-accent-strong); }
-.dc-download-button:disabled { cursor: wait; opacity: 0.55; }
+.dc-delete-button { border-color: #fecaca; color: #d9363e; }
+.dc-delete-button:hover:not(:disabled) { background: #fff1f2; }
+.dc-download-button:disabled,
+.dc-delete-button:disabled { cursor: wait; opacity: 0.55; }
+.dc-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
 
 .dc-empty {
   height: 210px !important;
@@ -1423,9 +1832,8 @@ function readError(error: unknown, fallback: string): string {
   align-items: center;
   justify-content: center;
   gap: 10px;
-  background: rgba(255, 255, 255, 0.78);
+  background: rgba(255, 255, 255, 0.92);
   color: #667085;
-  backdrop-filter: blur(2px);
 }
 .dc-loading__spinner {
   width: 18px;
@@ -1867,27 +2275,107 @@ function readError(error: unknown, fallback: string): string {
   opacity: 0.55;
 }
 
+.dc-delete-progress {
+  position: absolute;
+  z-index: 24;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(248, 250, 252, 0.72);
+  backdrop-filter: blur(1.5px);
+}
+
+.dc-delete-progress__card {
+  display: flex;
+  min-width: 280px;
+  align-items: center;
+  gap: 13px;
+  border: 1px solid #fecaca;
+  border-radius: 13px;
+  padding: 16px 20px;
+  background: #fff;
+  color: #991b1b;
+  box-shadow: 0 18px 44px rgba(127, 29, 29, 0.2);
+}
+
+.dc-delete-progress__spinner {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  border: 3px solid #fee2e2;
+  border-top-color: #e5484d;
+  border-radius: 50%;
+  animation: dc-spin 0.8s linear infinite;
+}
+
+.dc-delete-progress__card > div,
+.dc-toast__copy {
+  display: grid;
+  gap: 3px;
+}
+
+.dc-delete-progress__card strong { font-size: 14px; }
+.dc-delete-progress__card span:last-child { color: #7f1d1d; font-size: 11px; }
+
+.dc-delete-progress-enter-active,
+.dc-delete-progress-leave-active { transition: opacity 0.16s ease; }
+.dc-delete-progress-enter-from,
+.dc-delete-progress-leave-to { opacity: 0; }
+
 .dc-toast {
   position: absolute;
-  z-index: 10;
-  right: 20px;
-  bottom: 62px;
+  z-index: 30;
+  right: 24px;
+  bottom: 70px;
   display: flex;
-  max-width: 460px;
+  min-width: 280px;
+  max-width: 480px;
   align-items: center;
-  gap: 8px;
+  gap: 11px;
   border: 1px solid #e0e6ef;
-  border-radius: 9px;
-  padding: 10px 13px;
+  border-radius: 12px;
+  padding: 13px 16px;
   background: #fff;
   color: #475569;
-  box-shadow: 0 12px 28px rgba(23, 40, 72, 0.16);
+  box-shadow: 0 16px 36px rgba(23, 40, 72, 0.2);
   font-size: 12px;
 }
+.dc-toast__icon {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #eef2f7;
+}
+.dc-toast__copy strong { font-size: 13px; }
+.dc-toast--success {
+  border-color: #86efac;
+  background: #f0fdf4;
+  color: #166534;
+  box-shadow: 0 16px 36px rgba(22, 101, 52, 0.22);
+}
+.dc-toast--success .dc-toast__icon { background: #dcfce7; color: #15803d; }
+.dc-toast--error {
+  border-color: #fca5a5;
+  background: #fff1f2;
+  color: #b42318;
+}
+.dc-toast--error .dc-toast__icon { background: #fee2e2; }
 .dc-toast-enter-active,
 .dc-toast-leave-active { transition: opacity 0.18s ease, transform 0.18s ease; }
 .dc-toast-enter-from,
 .dc-toast-leave-to { opacity: 0; transform: translateY(6px); }
+
+@media (prefers-reduced-motion: reduce) {
+  .dc-delete-progress__spinner,
+  .dc-refresh-icon--spinning { animation-duration: 1.8s; }
+  .dc-delete-progress-enter-active,
+  .dc-delete-progress-leave-active,
+  .dc-toast-enter-active,
+  .dc-toast-leave-active { transition: none; }
+}
 
 @media (max-width: 1500px) {
   .dc-filters { grid-template-columns: repeat(6, minmax(0, 1fr)); }

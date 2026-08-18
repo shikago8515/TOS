@@ -1,0 +1,95 @@
+import { existsSync, readFileSync } from 'node:fs'
+
+import { describe, expect, it } from 'vitest'
+
+import en from '../../languages/modules/en'
+import zh from '../../languages/modules/zh'
+
+const shellSource = readFileSync(new URL('../AdminApp.vue', import.meta.url), 'utf8')
+const sidebarSource = readFileSync(new URL('./AdminSidebar.vue', import.meta.url), 'utf8')
+const headerSource = readFileSync(new URL('./AdminHeader.vue', import.meta.url), 'utf8')
+const navigationIconSource = readFileSync(new URL('../adminNavigationIcons.ts', import.meta.url), 'utf8')
+const sharedTabsSource = readFileSync(new URL('../../layout/RouteTabs.vue', import.meta.url), 'utf8')
+const customAdminTabs = new URL('./AdminRouteTabs.vue', import.meta.url)
+
+describe('Admin application component boundary', () => {
+  it('provides localized download center labels in the administrator namespace', () => {
+    expect(zh.adminConsole.downloadCenter).toBe('下载中心')
+    expect(zh.adminConsole.downloadCenterSubtitle).toBe('管理执行记录与下载文件')
+    expect(en.adminConsole.downloadCenter).toBe('Download Center')
+    expect(en.adminConsole.downloadCenterSubtitle).toBe('Manage run records and downloadable files')
+  })
+
+  it('provides a localized administrator entry for release history', () => {
+    expect(zh.adminConsole.releaseUpdates).toBe('版本更新记录')
+    expect(zh.adminConsole.releaseUpdatesSubtitle).toBe('查看 TOS 产品与模块的发布历史')
+    expect(en.adminConsole.releaseUpdates).toBe('Release Updates')
+    expect(en.adminConsole.releaseUpdatesSubtitle).toBe('Review TOS product and module release history')
+  })
+
+  it('provides a localized administrator entry for run monitoring', () => {
+    expect(zh.adminConsole.runMonitor).toBe('AI 智能监控')
+    expect(en.adminConsole.runMonitor).toBe('AI Monitoring')
+    expect(zh.runMonitor.incidentView).toBe('系统异常')
+    expect(en.runMonitor.incidentView).toBe('System Issues')
+  })
+
+  it('keeps shell orchestration separate from admin navigation and toolbar components', () => {
+    expect(shellSource).toContain('AdminSidebar')
+    expect(shellSource).toContain('AdminHeader')
+    expect(shellSource).toContain("import RouteTabs from '../layout/RouteTabs.vue'")
+    expect(shellSource).toContain('<RouteTabs @refresh-current="refreshRouteView" />')
+    expect(existsSync(customAdminTabs)).toBe(false)
+    expect(shellSource).toContain('<RouterView')
+    expect(sidebarSource).toContain('TosBrandLogo')
+    expect(sidebarSource).not.toContain('admin-sidebar__account')
+    expect(sidebarSource).not.toContain('adminConsole.systemEntry')
+    expect(sidebarSource).not.toContain('adminConsole.businessWorkspace')
+    expect(sidebarSource).not.toContain('adminConsole.identityDescription')
+    expect(sidebarSource).not.toContain('adminConsole.organizationsDescription')
+    expect(sidebarSource).toContain('v-for="item in adminNavigationItems"')
+    expect(sidebarSource).toContain(':to="item.path"')
+    expect(sidebarSource).toContain("from '../adminNavigation'")
+    expect(headerSource).toContain('toggleDarkModeWithTransition')
+    expect(headerSource).toContain('@command="handleLanguageCommand"')
+    expect(headerSource.match(/command="language-zh"/g)).toHaveLength(1)
+    expect(headerSource.match(/command="language-en"/g)).toHaveLength(1)
+    expect(headerSource).not.toContain("emit('refresh')")
+    expect(shellSource).not.toContain('@refresh="refreshPage"')
+    expect(headerSource).toContain('adminConsole.personalProfile')
+    expect(headerSource).toContain('command="model-config"')
+    expect(headerSource).toContain('<ModelConfigControl ref="modelConfigControlRef" :show-trigger="false" />')
+    expect(headerSource).toContain('adminConsole.businessWorkspace')
+    expect(headerSource).toContain('class="user-menu"')
+    expect(headerSource).toContain('class="user-menu__avatar"')
+    expect(headerSource).toContain('class="user-menu__identity"')
+    expect(headerSource).toContain('activeNavigationItem')
+    expect(headerSource).toContain('adminNavigationItems.find')
+    expect(headerSource).not.toContain("route.name === 'admin-download-center'")
+    expect(headerSource).toContain('role="combobox"')
+    expect(headerSource).toContain('role="listbox"')
+    expect(headerSource).toContain('@keydown="handleSearchKeydown"')
+    expect(headerSource).toContain("window.addEventListener('keydown', handleGlobalSearchShortcut)")
+    expect(headerSource).toContain('filterAdminNavigationOptions')
+    expect(headerSource).not.toContain('async function runCommandSearch')
+    expect(headerSource).toContain('{{ authStore.displayName }}')
+    expect(headerSource).toContain("authStore.tenantName || t('adminConsole.administrator')")
+    expect(sharedTabsSource).toContain('tabsStore.tabList')
+    expect(sharedTabsSource).toContain('openContextMenu')
+  })
+
+  it('uses one semantic Element Plus icon set across sidebar, page context and search', () => {
+    expect(navigationIconSource).toContain("from '@element-plus/icons-vue'")
+    expect(navigationIconSource).toContain('identity: User')
+    expect(navigationIconSource).toContain('organization: OfficeBuilding')
+    expect(navigationIconSource).toContain("'shared-group': Connection")
+    expect(navigationIconSource).toContain('download: Download')
+    expect(navigationIconSource).toContain('monitor: DataAnalysis')
+    expect(navigationIconSource).toContain('release: Clock')
+    expect(navigationIconSource).not.toContain('Key,')
+    expect(navigationIconSource).not.toContain('UserFilled')
+    expect(sidebarSource).toContain("from '../adminNavigationIcons'")
+    expect(headerSource).toContain('adminNavigationIcons[option.icon]')
+    expect(headerSource).toContain('<component :is="pageIcon" />')
+  })
+})

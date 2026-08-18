@@ -1,6 +1,11 @@
 import { defineComponent, h, type Component } from 'vue'
 import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-router'
 
+import { decideAuthNavigation } from './authGuard'
+import { adminRoutes } from '../admin/routes'
+import { pinia } from './pinia'
+import { useAuthStore } from './stores/authStore'
+import { tosPermissions } from '../domain/accessControl'
 import { nprogress } from '../utils/nprogress'
 import { getDocumentTitle, tosRouteDefinitions, tosRouteRedirects } from './routeCatalog'
 import AdidasMaterialsPage from '../pages/adidas-materials/AdidasMaterialsPage.vue'
@@ -12,6 +17,12 @@ import DownloadCenterPage from '../pages/download-center/DownloadCenterPage.vue'
 import EricPage from '../pages/eric/EricPage.vue'
 import ExcelTemplateMapperTestPage from '../pages/excel-template-mapper-test/ExcelTemplateMapperTestPage.vue'
 import HomePage from '../pages/home/HomePage.vue'
+import LoginPage from '../pages/login/LoginPage.vue'
+import RegistrationPage from '../pages/login/RegistrationPage.vue'
+import SourceAgentAuthorizePage from '../pages/source-agent-authorize/SourceAgentAuthorizePage.vue'
+import CloudDrivePage from '../pages/cloud-drive/CloudDrivePage.vue'
+import AccessDeniedPage from '../pages/access-denied/AccessDeniedPage.vue'
+import ProfilePage from '../pages/profile/ProfilePage.vue'
 import IplexDualTableComparePage from '../pages/iplex-dual-table-compare/IplexDualTableComparePage.vue'
 import InfornexusAutoAddPage from '../pages/infornexus-auto-add/InfornexusAutoAddPage.vue'
 import JesscaPackingGoodsDescriptionCheckPage from '../pages/jessca-packing-goods-description-check/JesscaPackingGoodsDescriptionCheckPage.vue'
@@ -31,7 +42,6 @@ import PackingListAutoDownloadPage from '../pages/packing-list-auto-download/Pac
 import InspectionReportAutoDownloadPage from '../pages/inspection-report-auto-download/PackingListAutoDownloadPage.vue'
 import PackingListDispatchAutomationPage from '../pages/packing-list-dispatch-automation/PackingListAutoDownloadPage.vue'
 import RoutePlaceholder from '../pages/RoutePlaceholder.vue'
-import ReleaseUpdatesPage from '../pages/release-updates/ReleaseUpdatesPage.vue'
 import ProcessHistoryResultsPage from '../pages/process-history/ProcessHistoryResultsPage.vue'
 import SettingsPage from '../pages/settings/SettingsPage.vue'
 import ShippingAutomationPage from '../pages/shipping-automation/ShippingAutomationPage.vue'
@@ -182,12 +192,121 @@ const moduleRoutes: RouteRecordRaw[] = tosRouteDefinitions.map((route) => ({
   },
   meta: {
     title: route.title,
+    requiredPermission: route.requiredPermission,
     keepAliveName: route.name,
     isAffix: route.path === '/' ? '1' : '0',
     isKeepAlive: '1',
     isVisible: '1',
   },
 }))
+
+const identityRoutes: RouteRecordRaw[] = [
+  {
+    path: '/login',
+    name: 'login',
+    component: LoginPage,
+    meta: {
+      title: '账号登录',
+      public: true,
+      layout: 'auth',
+      hideTabs: true,
+      isKeepAlive: '0',
+      isVisible: '0',
+    },
+  },
+  {
+    path: '/change-password',
+    name: 'change-password',
+    component: LoginPage,
+    meta: {
+      title: '修改密码',
+      authenticatedOnly: true,
+      layout: 'auth',
+      hideTabs: true,
+      isKeepAlive: '0',
+      isVisible: '0',
+    },
+  },
+  {
+    path: '/register',
+    name: 'register',
+    component: RegistrationPage,
+    meta: {
+      title: '注册账号',
+      public: true,
+      layout: 'auth',
+      hideTabs: true,
+      isKeepAlive: '0',
+      isVisible: '0',
+    },
+  },
+  {
+    path: '/forgot-password',
+    name: 'forgot-password',
+    redirect: {
+      name: 'login',
+      query: { mode: 'forgot' },
+    },
+    meta: {
+      title: '找回密码',
+      public: true,
+      layout: 'auth',
+      hideTabs: true,
+      isKeepAlive: '0',
+      isVisible: '0',
+    },
+  },
+  {
+    path: '/profile',
+    name: 'personal-profile',
+    component: ProfilePage,
+    meta: {
+      title: '个人主页',
+      authenticatedOnly: true,
+      keepAliveName: 'personal-profile',
+      isKeepAlive: '1',
+      isVisible: '0',
+    },
+  },
+  {
+    path: '/source-agent-authorize',
+    name: 'source-agent-authorize',
+    component: SourceAgentAuthorizePage,
+    meta: {
+      title: '连接 LuenThai Agent',
+      authenticatedOnly: true,
+      layout: 'auth',
+      hideTabs: true,
+      isKeepAlive: '0',
+      isVisible: '0',
+    },
+  },
+  {
+    path: '/cloud-drive',
+    name: 'cloud-drive',
+    component: CloudDrivePage,
+    meta: {
+      title: '共享云盘',
+      requiredPermission: tosPermissions.cloudDriveOpen,
+      layout: 'cloud',
+      hideTabs: true,
+      isKeepAlive: '0',
+      isVisible: '1',
+    },
+  },
+  {
+    path: '/forbidden',
+    name: 'forbidden',
+    component: AccessDeniedPage,
+    meta: {
+      title: '无权访问',
+      authenticatedOnly: true,
+      hideTabs: true,
+      isKeepAlive: '0',
+      isVisible: '0',
+    },
+  },
+]
 
 const scenarioRoutes: RouteRecordRaw[] = [
   {
@@ -300,9 +419,14 @@ const utilityRoutes: RouteRecordRaw[] = [
   {
     path: '/release-updates',
     name: 'release-updates',
-    component: ReleaseUpdatesPage,
+    redirect: { name: 'admin-release-updates' },
     meta: {
       title: '版本更新记录',
+      requiredPermission: tosPermissions.userManage,
+      appArea: 'admin',
+      layout: 'admin',
+      isKeepAlive: '0',
+      isVisible: '0',
     },
   },
   {
@@ -316,20 +440,21 @@ const utilityRoutes: RouteRecordRaw[] = [
 ]
 
 function withRouteCacheMeta(route: RouteRecordRaw): RouteRecordRaw {
-  if (!route.name) {
-    return route
-  }
-
-  const routeName = String(route.name)
+  const routeName = route.name ? String(route.name) : ''
   const routeWithComponent = route as RouteRecordRaw & { component?: Component }
   const component = routeWithComponent.component
+  const isPublicRoute = route.meta?.public === true
+  const isAuthenticatedOnlyRoute = route.meta?.authenticatedOnly === true
 
   return {
     ...routeWithComponent,
-    component: component ? bindRouteComponentName(routeName, component) : component,
+    ...(component && routeName ? { component: bindRouteComponentName(routeName, component) } : {}),
     meta: {
       ...route.meta,
-      keepAliveName: route.meta?.keepAliveName ?? routeName,
+      ...(!isPublicRoute && !isAuthenticatedOnlyRoute
+        ? { requiredPermission: route.meta?.requiredPermission ?? tosPermissions.portalUse }
+        : {}),
+      keepAliveName: route.meta?.keepAliveName ?? (routeName || undefined),
       isAffix: route.meta?.isAffix ?? (route.path === '/' ? '1' : '0'),
       isKeepAlive: route.meta?.isKeepAlive ?? '1',
       isVisible: route.meta?.isVisible ?? '1',
@@ -339,11 +464,24 @@ function withRouteCacheMeta(route: RouteRecordRaw): RouteRecordRaw {
 
 export const router = createRouter({
   history: createWebHashHistory(),
-  routes: [...redirectRoutes, ...scenarioRoutes, ...utilityRoutes, ...moduleRoutes].map(withRouteCacheMeta),
+  routes: [
+    ...adminRoutes,
+    ...identityRoutes,
+    ...redirectRoutes,
+    ...scenarioRoutes,
+    ...utilityRoutes,
+    ...moduleRoutes,
+  ].map(withRouteCacheMeta),
 })
 
-router.beforeEach(() => {
+router.beforeEach(async (to) => {
   nprogress.start()
+  const authStore = useAuthStore(pinia)
+  await authStore.bootstrap()
+  return decideAuthNavigation(to, {
+    initialized: authStore.initialized,
+    user: authStore.user,
+  })
 })
 
 router.afterEach((to) => {

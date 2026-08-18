@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.luenthai.tos.identity.organization.mapper.TenantMapper">
+    <resultMap id="tenantRecordMap" type="com.luenthai.tos.identity.organization.model.TenantRecord">
+        <id column="tenant_id" property="tenantId"/>
+        <result column="tenant_code" property="tenantCode"/>
+        <result column="tenant_name" property="tenantName"/>
+        <result column="tenant_type" property="tenantType"/>
+        <result column="enabled" property="enabled"/>
+        <result column="version" property="version"/>
+        <result column="created_at" property="createdAt"/>
+        <result column="updated_at" property="updatedAt"/>
+    </resultMap>
+
+    <sql id="tenantColumns">
+        tenant_id, tenant_code, tenant_name, tenant_type, enabled, version, created_at, updated_at
+    </sql>
+
+    <select id="selectAllOrdered" resultMap="tenantRecordMap">
+        SELECT <include refid="tenantColumns"/>
+        FROM iam_tenant
+        ORDER BY tenant_type ASC, tenant_name ASC, tenant_id ASC
+    </select>
+
+    <select id="selectEnabledByType" resultMap="tenantRecordMap">
+        SELECT <include refid="tenantColumns"/>
+        FROM iam_tenant
+        WHERE tenant_type = #{tenantType}
+          AND enabled = 1
+        ORDER BY tenant_name ASC, tenant_id ASC
+    </select>
+
+    <select id="selectByIdForUpdate" resultMap="tenantRecordMap">
+        SELECT <include refid="tenantColumns"/>
+        FROM iam_tenant
+        WHERE tenant_id = #{tenantId}
+        FOR UPDATE
+    </select>
+
+    <select id="countByCode" resultType="int">
+        SELECT COUNT(1)
+        FROM iam_tenant
+        WHERE tenant_code = #{tenantCode}
+    </select>
+
+    <update id="updateDetailsIfVersionMatches">
+        UPDATE iam_tenant
+        SET tenant_code = #{tenantCode},
+            tenant_name = #{tenantName},
+            version = version + 1
+        WHERE tenant_id = #{tenantId}
+          AND version = #{version}
+    </update>
+
+    <update id="updateStatusIfVersionMatches">
+        UPDATE iam_tenant
+        SET enabled = #{enabled},
+            version = version + 1
+        WHERE tenant_id = #{tenantId}
+          AND version = #{version}
+    </update>
+
+    <delete id="deleteIfVersionMatches">
+        DELETE FROM iam_tenant
+        WHERE tenant_id = #{tenantId}
+          AND version = #{version}
+    </delete>
+</mapper>

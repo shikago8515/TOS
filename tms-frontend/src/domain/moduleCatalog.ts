@@ -1,3 +1,5 @@
+import type { TosPermissionCode } from './accessControl'
+
 export type TosModuleStage = 'production' | 'validation' | 'placeholder'
 
 export type TosModuleCategory =
@@ -36,6 +38,7 @@ export interface TosModuleDefinition {
   description: string
   descriptionEn: string
   order: number
+  requiredPermission?: TosPermissionCode
 }
 
 export interface TosNavGroupDefinition {

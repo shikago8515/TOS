@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.luenthai.tos.identity.user.mapper.WorkspaceMapper">
+    <resultMap id="workspaceRecordMap" type="com.luenthai.tos.identity.user.model.WorkspaceRecord">
+        <id column="workspace_id" property="workspaceId"/>
+        <result column="workspace_code" property="workspaceCode"/>
+        <result column="workspace_name" property="workspaceName"/>
+        <result column="enabled" property="enabled"/>
+        <result column="sort_order" property="sortOrder"/>
+    </resultMap>
+
+    <select id="selectEnabledWorkspaces" resultMap="workspaceRecordMap">
+        SELECT workspace_id, workspace_code, workspace_name, enabled, sort_order
+        FROM iam_workspace
+        WHERE enabled = 1
+        ORDER BY sort_order ASC, workspace_code ASC
+    </select>
+
+    <select id="selectEnabledByCodes" resultMap="workspaceRecordMap">
+        SELECT workspace_id, workspace_code, workspace_name, enabled, sort_order
+        FROM iam_workspace
+        WHERE enabled = 1
+          AND workspace_code IN
+        <foreach collection="workspaceCodes" item="workspaceCode" open="(" separator="," close=")">
+            #{workspaceCode}
+        </foreach>
+        ORDER BY sort_order ASC, workspace_code ASC
+    </select>
+
+    <select id="selectWorkspaceCodesByUserId" resultType="string">
+        SELECT w.workspace_code
+        FROM iam_user_workspace uw
+        JOIN iam_workspace w ON w.workspace_id = uw.workspace_id
+        WHERE uw.user_id = #{userId}
+          AND w.enabled = 1
+        ORDER BY w.sort_order ASC, w.workspace_code ASC
+    </select>
+
+    <delete id="deleteUserWorkspaces">
+        DELETE FROM iam_user_workspace WHERE user_id = #{userId}
+    </delete>
+
+    <insert id="insertUserWorkspaces">
+        INSERT INTO iam_user_workspace (user_id, workspace_id)
+        VALUES
+        <foreach collection="workspaceIds" item="workspaceId" separator=",">
+            (#{userId}, #{workspaceId})
+        </foreach>
+    </insert>
+</mapper>

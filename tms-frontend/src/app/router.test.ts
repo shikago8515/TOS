@@ -1,5 +1,9 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 
+import { tosPermissions } from '../domain/accessControl'
+import IdentityAccessPage from '../admin/pages/identity-access/IdentityAccessPage.vue'
+import OrganizationManagementPage from '../admin/pages/organization-management/OrganizationManagementPage.vue'
+import RunMonitorPage from '../admin/pages/run-monitor/RunMonitorPage.vue'
 import AutomationTemplatesPage from '../pages/automation-templates/AutomationTemplatesPage.vue'
 import DatabaseAllStylesPage from '../pages/database-all-styles/DatabaseAllStylesPage.vue'
 import DatabaseFactoryOcPage from '../pages/database-factory-oc/DatabaseFactoryOcPage.vue'
@@ -20,6 +24,7 @@ import PackingListAutoDownloadPage from '../pages/packing-list-auto-download/Pac
 import InspectionReportAutoDownloadPage from '../pages/inspection-report-auto-download/PackingListAutoDownloadPage.vue'
 import PackingListDispatchAutomationPage from '../pages/packing-list-dispatch-automation/PackingListAutoDownloadPage.vue'
 import PoAutoDownloadPage from '../pages/po-auto-download/PoAutoDownloadPage.vue'
+import ProfilePage from '../pages/profile/ProfilePage.vue'
 import ShippingAutomationPage from '../pages/shipping-automation/ShippingAutomationPage.vue'
 import SophiaOcAvailablePage from '../pages/sophia-oc-available/SophiaOcAvailablePage.vue'
 import TcInvAutomationPage from '../pages/tc-inv-automation/TcInvAutomationPage.vue'
@@ -57,6 +62,91 @@ beforeAll(() => {
 })
 
 describe('router', () => {
+  it('routes platform administrators to the independent admin frontend', async () => {
+    const { router } = await import('./router')
+    const adminRoute = router.getRoutes().find((entry) => entry.path === '/admin')
+    const legacyRoute = router.getRoutes().find((entry) => entry.path === '/account-management')
+
+    expect(adminRoute?.name).toBe('admin-console')
+    expect(typeof adminRoute?.components?.default).toBe('function')
+    const adminPageModule = await (adminRoute?.components?.default as () => Promise<{
+      default: unknown
+    }>)()
+    expect(adminPageModule.default).toBe(IdentityAccessPage)
+    expect(adminRoute?.meta.appArea).toBe('admin')
+    expect(adminRoute?.meta.layout).toBe('admin')
+    expect(adminRoute?.meta.requiredPermission).toBe(tosPermissions.userManage)
+    expect(legacyRoute?.redirect).toEqual({ name: 'admin-console' })
+    expect(legacyRoute?.meta.appArea).toBe('admin')
+  }, 30_000)
+
+  it('routes organization master data to an independent administrator page', async () => {
+    const { router } = await import('./router')
+    const route = router.getRoutes().find((entry) => entry.path === '/admin/organizations')
+
+    expect(route?.name).toBe('admin-organizations')
+    expect(typeof route?.components?.default).toBe('function')
+    const pageModule = await (route?.components?.default as () => Promise<{ default: unknown }>)()
+    expect(pageModule.default).toBe(OrganizationManagementPage)
+    expect(route?.meta.appArea).toBe('admin')
+    expect(route?.meta.requiredPermission).toBe(tosPermissions.userManage)
+  }, 30_000)
+
+  it('routes live run monitoring to the administrator frontend', async () => {
+    const { router } = await import('./router')
+    const route = router.getRoutes().find((entry) => entry.path === '/admin/run-monitor')
+
+    expect(route?.name).toBe('admin-run-monitor')
+    expect(typeof route?.components?.default).toBe('function')
+    const pageModule = await (route?.components?.default as () => Promise<{ default: unknown }>)()
+    expect(pageModule.default).toBe(RunMonitorPage)
+    expect(route?.meta.appArea).toBe('admin')
+    expect(route?.meta.layout).toBe('monitor')
+    expect(route?.meta.hideTabs).toBe(true)
+    expect(route?.meta.requiredPermission).toBe(tosPermissions.userManage)
+  }, 30_000)
+
+  it('shows release history inside the administrator frontend only', async () => {
+    const { router } = await import('./router')
+    const adminRoute = router.getRoutes().find((entry) => entry.path === '/admin/release-updates')
+    const legacyRoute = router.getRoutes().find((entry) => entry.path === '/release-updates')
+
+    expect(adminRoute?.name).toBe('admin-release-updates')
+    expect(typeof adminRoute?.components?.default).toBe('function')
+    const pageModule = await (adminRoute?.components?.default as () => Promise<{
+      default: unknown
+    }>)()
+    expect(pageModule.default).toBe(ReleaseUpdatesPage)
+    expect(adminRoute?.meta.appArea).toBe('admin')
+    expect(adminRoute?.meta.layout).toBe('admin')
+    expect(adminRoute?.meta.requiredPermission).toBe(tosPermissions.userManage)
+    expect(legacyRoute?.redirect).toEqual({ name: 'admin-release-updates' })
+    expect(legacyRoute?.meta.requiredPermission).toBe(tosPermissions.userManage)
+  }, 30_000)
+
+  it('routes every authenticated account to the componentized personal profile page', async () => {
+    const { router } = await import('./router')
+    const route = router.getRoutes().find((entry) => entry.path === '/profile')
+
+    expect(route?.name).toBe('personal-profile')
+    expect(route?.components?.default).toBe(ProfilePage)
+    expect(route?.meta.authenticatedOnly).toBe(true)
+    expect(route?.meta.requiredPermission).toBeUndefined()
+  }, 30_000)
+
+  it('reuses the business personal profile inside the administrator shell', async () => {
+    const { router } = await import('./router')
+    const route = router.getRoutes().find((entry) => entry.path === '/admin/profile')
+
+    expect(route?.name).toBe('admin-personal-profile')
+    expect(typeof route?.components?.default).toBe('function')
+    const pageModule = await (route?.components?.default as () => Promise<{ default: unknown }>)()
+    expect(pageModule.default).toBe(ProfilePage)
+    expect(route?.meta.appArea).toBe('admin')
+    expect(route?.meta.layout).toBe('admin')
+    expect(route?.meta.requiredPermission).toBe(tosPermissions.userManage)
+  }, 30_000)
+
   it.each([
     ['/database/all-styles', 'database-all-styles', DatabaseAllStylesPage],
     ['/database/factory-oc', 'database-factory-oc', DatabaseFactoryOcPage],
@@ -119,6 +209,16 @@ describe('router', () => {
     const route = router.getRoutes().find((entry) => entry.path === '/web-automation')
 
     expect(route).toBeUndefined()
+  })
+
+  it('routes shared cloud-drive groups to the administrator shell', async () => {
+    const { router } = await import('./router')
+    const route = router.getRoutes().find((entry) => entry.path === '/admin/cloud-drive-groups')
+
+    expect(route?.name).toBe('admin-cloud-drive-groups')
+    expect(typeof route?.components?.default).toBe('function')
+    expect(route?.meta.appArea).toBe('admin')
+    expect(route?.meta.requiredPermission).toBe(tosPermissions.userManage)
   })
 
   it('does not expose the removed external Infornexus sub-app page', async () => {
@@ -260,15 +360,6 @@ describe('router', () => {
 
     expect(route?.name).toBe('web-automation-scenario-xo-tc-inv-automation')
     expect(route?.components?.default).toBe(XoTcInvAutomationPage)
-    expect(route?.components?.default).not.toBe(RoutePlaceholder)
-  })
-
-  it('routes release updates to its standalone page component', async () => {
-    const { router } = await import('./router')
-    const route = router.getRoutes().find((entry) => entry.path === '/release-updates')
-
-    expect(route?.name).toBe('release-updates')
-    expect(route?.components?.default).toBe(ReleaseUpdatesPage)
     expect(route?.components?.default).not.toBe(RoutePlaceholder)
   })
 

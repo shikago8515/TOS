@@ -45,6 +45,21 @@ function Resolve-NpmCommand {
   return $npmCommand.Source
 }
 
+function Get-RequiredProcessEnvironmentValue {
+  param([Parameter(Mandatory = $true)][string]$Name)
+
+  $value = [Environment]::GetEnvironmentVariable($Name, "Process")
+  if ([string]::IsNullOrWhiteSpace($value)) {
+    throw "Missing required non-sensitive deployment URL environment variable: $Name"
+  }
+  return $value.Trim()
+}
+
+function ConvertTo-Utf8Base64 {
+  param([Parameter(Mandatory = $true)][string]$Value)
+  return [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Value))
+}
+
 function Invoke-External {
   param(
     [Parameter(Mandatory = $true)][string]$File,
@@ -175,6 +190,16 @@ if ($DryRun) {
   exit 0
 }
 
+$portalPublicUrlBase64 = ConvertTo-Utf8Base64 (
+  Get-RequiredProcessEnvironmentValue -Name "TOS_PORTAL_PUBLIC_URL"
+)
+$identityPublicBaseUrlBase64 = ConvertTo-Utf8Base64 (
+  Get-RequiredProcessEnvironmentValue -Name "TOS_IDENTITY_PUBLIC_BASE_URL"
+)
+$cloudrevePublicBaseUrlBase64 = ConvertTo-Utf8Base64 (
+  Get-RequiredProcessEnvironmentValue -Name "TOS_CLOUDREVE_PUBLIC_BASE_URL"
+)
+
 Write-Step "Creating standard server update package"
 Invoke-External -File $npmCommand -Arguments @("run", "server:package")
 
@@ -210,6 +235,9 @@ PACKAGE_NAME="$1"
 REMOTE_SOURCE_DIR="$2"
 REMOTE_DEPLOY_DIR="$3"
 DOCKER_NO_CACHE="$4"
+PORTAL_PUBLIC_URL_BASE64="$5"
+IDENTITY_PUBLIC_BASE_URL_BASE64="$6"
+CLOUDREVE_PUBLIC_BASE_URL_BASE64="$7"
 
 SOURCE_PKG="$REMOTE_SOURCE_DIR/release/server/$PACKAGE_NAME"
 UPLOAD_PKG="$REMOTE_DEPLOY_DIR/.deploy_uploads/$PACKAGE_NAME"
@@ -221,6 +249,14 @@ test -f "$REMOTE_DEPLOY_DIR/docker-compose.tos.yml" || {
   echo "Missing deployment compose file: $REMOTE_DEPLOY_DIR/docker-compose.tos.yml" >&2
   exit 1
 }
+
+command -v base64 >/dev/null 2>&1 || {
+  echo "Missing required command: base64" >&2
+  exit 1
+}
+export TOS_PORTAL_PUBLIC_URL="$(printf '%s' "$PORTAL_PUBLIC_URL_BASE64" | base64 --decode)"
+export TOS_IDENTITY_PUBLIC_BASE_URL="$(printf '%s' "$IDENTITY_PUBLIC_BASE_URL_BASE64" | base64 --decode)"
+export TOS_CLOUDREVE_PUBLIC_BASE_URL="$(printf '%s' "$CLOUDREVE_PUBLIC_BASE_URL_BASE64" | base64 --decode)"
 
 mkdir -p "$REMOTE_DEPLOY_DIR/.deploy_uploads" "$REMOTE_DEPLOY_DIR/.deploy_uploads/work"
 cp -f "$SOURCE_PKG" "$UPLOAD_PKG"
@@ -241,7 +277,15 @@ fi
 
 echo "Deployed $PACKAGE_NAME with deployId=$DEPLOY_ID"
 '@
-Invoke-RemoteBashScript -RemoteTarget $remoteTarget -ScriptText $applyRemoteScript -Arguments @($package.Name, $RemoteSourceDir, $RemoteDeployDir, $dockerNoCache)
+Invoke-RemoteBashScript -RemoteTarget $remoteTarget -ScriptText $applyRemoteScript -Arguments @(
+  $package.Name,
+  $RemoteSourceDir,
+  $RemoteDeployDir,
+  $dockerNoCache,
+  $portalPublicUrlBase64,
+  $identityPublicBaseUrlBase64,
+  $cloudrevePublicBaseUrlBase64
+)
 
 Write-Step "Done"
 Write-Host "Package kept on Beijing server: $remoteReleaseDir/$($package.Name)"

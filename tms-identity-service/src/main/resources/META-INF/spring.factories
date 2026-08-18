@@ -1,0 +1,3 @@
+org.springframework.boot.env.EnvironmentPostProcessor=\
+com.luenthai.tos.identity.common.config.IdentityEnvironmentPostProcessor,\
+com.luenthai.tos.identity.common.config.DevelopmentSmtpEnvironmentPostProcessor

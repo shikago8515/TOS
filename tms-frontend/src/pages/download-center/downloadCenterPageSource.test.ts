@@ -20,6 +20,46 @@ describe('DownloadCenterPage source', () => {
     expect(source).toContain('downloadDownloadCenterFile')
   })
 
+  it('renders page data without waiting for summaries and ignores stale requests', () => {
+    expect(source).toContain('currentPageRequestSequence')
+    expect(source).toContain('summaryRequestSequence')
+    expect(source).toContain('summaryPromise = loadSummaryData(summaryQuery, requestedView)')
+    expect(source).toContain('const payload = await fetchDownloadCenterActivities(commonQuery)')
+    expect(source).toContain('const payload = await fetchDownloadCenterFiles(summaryQuery)')
+    expect(source).toContain('requestSequence !== currentPageRequestSequence')
+    expect(source).toContain("showNotice(readError(error, '下载中心汇总读取失败，列表数据不受影响。')")
+  })
+
+  it('uses file-specific metric labels in the downloadable-files view', () => {
+    expect(source).toContain("const isFileView = activeView.value === 'files'")
+    expect(source).toContain("isFileView ? '关联执行记录' : '全部执行记录'")
+    expect(source).toContain("isFileView ? '今日新增文件' : '今日新增'")
+    expect(source).toContain("isFileView ? '失败文件' : '失败任务'")
+    expect(source).toContain("summary.failedActivities > 0 ? '需处理' : undefined")
+  })
+
+  it('keeps both view-tab totals accurate while the metric cards follow the active view', () => {
+    expect(source).toContain('activityViewTotal')
+    expect(source).toContain('fileViewTotal')
+    expect(source).toContain('fetchDownloadCenterSummary(summaryQuery)')
+    expect(source).toContain('fetchDownloadCenterSummary(otherSummaryQuery)')
+    expect(source).toContain('activityViewTotal.value = otherSummary.totalActivities')
+    expect(source).toContain('fileViewTotal.value = nextSummary.downloadableFiles')
+  })
+
+  it('does not reload summaries for pagination-only changes', () => {
+    expect(source).toContain('pendingSummaryRefresh')
+    expect(source).toContain('loadCurrentPage({ refreshSummaries })')
+    expect(source).toContain('activityViewTotal.value = payload.pagination.total')
+    expect(source).toContain('fileViewTotal.value = payload.pagination.total')
+  })
+
+  it('refreshes and awaits summary cards after every deletion path', () => {
+    expect(source).toContain('async function reloadAfterDeletion()')
+    expect(source).toContain('loadCurrentPage({ refreshSummaries: true, waitForSummaries: true })')
+    expect(source).toContain('if (options.waitForSummaries && summaryPromise) await summaryPromise')
+  })
+
   it('keeps refresh, reset, and search controls together in the responsive filter grid', () => {
     expect(source).toContain('class="dc-filter-actions"')
     expect(source).toContain('refreshData')
@@ -65,6 +105,39 @@ describe('DownloadCenterPage source', () => {
     expect(source).toContain('全选当前页')
     expect(source).toContain('批量下载')
   })
+
+  it('adds administrator-only single and batch deletion without changing the normal view', () => {
+    expect(source).toContain("defineProps<{\n  adminMode?: boolean")
+    expect(source).toContain('v-model="selectedActivityIds"')
+    expect(source).toContain('deleteSelectedActivities')
+    expect(source).toContain('deleteSelectedFiles')
+    expect(source).toContain('deleteDownloadCenterActivity')
+    expect(source).toContain('deleteDownloadCenterFiles')
+    expect(source).toContain('ElMessageBox.confirm')
+    expect(source).toContain('关联文件也会同时删除，且无法恢复。')
+    expect(source).toContain('backendTarget?: BackendTarget')
+    expect(source).toContain('backendTarget: backendTarget.value')
+    expect(source).toContain('v-if="deletionInProgress"')
+    expect(source).toContain("text('正在删除')")
+    expect(source).toContain("showNotice(text('执行记录已删除'), 'success')")
+    expect(source).toContain('.dc-toast--success')
+    expect(source).toContain('.dc-delete-progress__card')
+  })
+
+  it('keeps backend errors as a compact alert inside the scrollable table area', () => {
+    const tableShellIndex = source.indexOf('<div class="dc-table-shell"')
+    const feedbackIndex = source.indexOf('class="dc-feedback dc-feedback--error"')
+    const tableIndex = source.indexOf('<table v-if="activeView')
+
+    expect(tableShellIndex).toBeGreaterThan(-1)
+    expect(feedbackIndex).toBeGreaterThan(tableShellIndex)
+    expect(tableIndex).toBeGreaterThan(feedbackIndex)
+    expect(source).toContain('class="dc-feedback__message"')
+    expect(source).toContain('position: sticky')
+    expect(source).toContain('min-height: 46px')
+    expect(source).toContain('border-radius: 9px')
+  })
+
   it('uses the TOS teal palette only for the view bar and search actions', () => {
     expect(source).toContain('--dc-toolbar-accent: #0d9488')
     expect(source).toContain('.dc-view-tabs button.active')

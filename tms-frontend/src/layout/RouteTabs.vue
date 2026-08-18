@@ -2,7 +2,7 @@
   <div class="layout-tabs-bar layout-tabs layout-tabs--google" @contextmenu.prevent>
     <KoiScrollNav
       ref="scrollNavRef"
-      height="42px"
+      height="44px"
       :active-selector="activeSelector"
       :prev-aria-label="i18nT('tabs.scrollLeft')"
       :next-aria-label="i18nT('tabs.scrollRight')"
@@ -208,7 +208,7 @@ function getRouteTitle(routeLike: RouteLike): string {
     return getLocalizedModuleTitle(module, isEnglish.value ? 'en-US' : 'zh-CN')
   }
 
-  if (routeName === 'release-updates') {
+  if (routeName === 'release-updates' || routeName === 'admin-release-updates') {
     return isEnglish.value ? 'Release Updates' : text('版本更新记录')
   }
 
@@ -392,28 +392,29 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .layout-tabs-bar {
-  height: 42px;
-  min-height: 42px;
-  padding: 0 12px;
+  height: 44px;
+  min-height: 44px;
+  padding: 0 10px;
   display: flex;
   align-items: center;
   min-width: 0;
-  background: rgba(255, 255, 255, 0.94);
-  border-bottom: 1px solid var(--color-border, #e2e8f0);
+  background: rgba(255, 255, 255, 0.97);
+  border-bottom: 1px solid #e3e9ee;
   position: relative;
-  z-index: 210;
+  z-index: 480;
 }
 
 .layout-tabs-bar__item {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  max-width: 220px;
+  position: relative;
+  gap: 7px;
+  max-width: 210px;
   min-width: 0;
-  height: 32px;
+  height: 33px;
   padding: 0 9px 0 10px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: 7px;
   background: transparent;
   color: var(--color-muted, #64748b);
   cursor: pointer;
@@ -427,8 +428,8 @@ onBeforeUnmount(() => {
 }
 
 .layout-tabs-bar__item:hover {
-  background: var(--color-surface-muted, #f1f5f9);
-  color: var(--color-primary, #0f766e);
+  background: #f2f7f8;
+  color: #0a817b;
 }
 
 .layout-tabs-bar__item:active {
@@ -436,16 +437,27 @@ onBeforeUnmount(() => {
 }
 
 .layout-tabs-bar__item.is-active {
-  border-color: #99f6e4;
-  background: var(--color-primary-soft, #f0fdfa);
-  color: var(--color-primary, #0f766e);
-  font-weight: 700;
+  border-color: #c4e7e3;
+  background: #edf8f6;
+  color: #087f79;
+  font-weight: 650;
+}
+
+.layout-tabs-bar__item.is-active::after {
+  position: absolute;
+  right: 12px;
+  bottom: -6px;
+  left: 12px;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: #0a9189;
+  content: '';
 }
 
 .layout-tabs-bar__icon,
 .layout-tabs-bar__affix {
   flex: 0 0 auto;
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .layout-tabs-bar__affix {
@@ -463,11 +475,11 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   margin-right: -3px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 5px;
   background: transparent;
   color: currentColor;
   cursor: pointer;

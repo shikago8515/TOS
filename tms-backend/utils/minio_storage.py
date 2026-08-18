@@ -5,6 +5,7 @@ import ipaddress
 import os
 import re
 import shutil
+from collections.abc import Iterable
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
@@ -174,6 +175,66 @@ def get_object_response(bucket: str, object_key: str) -> Any:
 
     client = _build_minio_client()
     return client.get_object(bucket, object_key)
+
+
+def delete_object(bucket: str, object_key: str) -> None:
+    """幂等删除对象存储文件，同时兼容本地文件存储。"""
+
+    delete_objects(((bucket, object_key),))
+
+
+def delete_objects(object_locations: Iterable[tuple[str, str]]) -> int:
+    """按存储桶批量删除对象，避免逐文件创建客户端和网络往返。"""
+
+    normalized_locations = list(dict.fromkeys(
+        (str(bucket or "").strip(), str(object_key or "").strip())
+        for bucket, object_key in object_locations
+        if str(bucket or "").strip() and str(object_key or "").strip()
+    ))
+    if not normalized_locations:
+        return 0
+
+    local_files_enabled = _local_files_enabled()
+    remote_locations: list[tuple[str, str]] = []
+    for bucket, object_key in normalized_locations:
+        local_path = _local_object_path(bucket, object_key)
+        if local_path.exists():
+            local_path.unlink()
+        elif not local_files_enabled:
+            remote_locations.append((bucket, object_key))
+
+    if not remote_locations:
+        return len(normalized_locations)
+
+    try:
+        from minio.deleteobjects import DeleteObject
+
+        client = _build_minio_client()
+        locations_by_bucket: dict[str, list[str]] = {}
+        for bucket, object_key in remote_locations:
+            locations_by_bucket.setdefault(bucket, []).append(object_key)
+
+        errors: list[Any] = []
+        for bucket, object_keys in locations_by_bucket.items():
+            errors.extend(client.remove_objects(
+                bucket,
+                (DeleteObject(object_key) for object_key in object_keys),
+            ))
+        if errors:
+            error_codes = ", ".join(
+                str(getattr(error, "code", "unknown"))
+                for error in errors[:5]
+            )
+            raise RuntimeError(f"MinIO batch deletion failed: {error_codes}")
+    except Exception:
+        if not _minio_fallback_to_local_files():
+            raise
+        for bucket, object_key in remote_locations:
+            local_path = _local_object_path(bucket, object_key)
+            if local_path.exists():
+                local_path.unlink()
+
+    return len(normalized_locations)
 
 
 def list_object_names(

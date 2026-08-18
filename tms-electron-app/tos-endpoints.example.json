@@ -1,0 +1,4 @@
+{
+  "identityApiUrl": "https://tos.example.com/tos/identity-api",
+  "remoteBackendUrl": "https://tos.example.com/tos/desktop-api"
+}

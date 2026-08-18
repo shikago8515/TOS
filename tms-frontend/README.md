@@ -41,6 +41,14 @@ npm run preview
 - dev / dev:hybrid / dev:server / dev:local：`http://127.0.0.1:5174`
 - preview：`http://127.0.0.1:4174`
 
+## 身份服务运行边界
+
+- Web 页面部署在 `/tos` 下时通过同源 `/tos/identity-api` 访问 Java 身份服务。显式配置时优先读取 `VITE_IDENTITY_API_URL`，非本机地址必须使用 HTTPS。
+- 本机联调未配置 `VITE_IDENTITY_API_URL` 时，身份服务默认地址为 `http://127.0.0.1:8080`。
+- Electron 生产 renderer 使用 `file://`；身份请求统一走受限 main-process IPC，远程 FastAPI JSON 请求在目标为 HTTPS `/tos/desktop-api` 时也走受限 IPC。renderer 不发送、不读取 Bearer，也不能选择远程 origin。
+- Web 身份请求使用 HttpOnly Cookie 与 CSRF；Electron opaque Bearer 只保存在主进程内存，401、注销和清会话会移除。两种运行形态都禁止把令牌写入 `localStorage` / `sessionStorage`。
+- Electron 的远程 FormData 上传和文件下载尚未纳入认证 IPC；需要身份保护的此类能力必须继续走本机后端或同源 Web，不能在 URL 中携带令牌。正式端点配置见 `../tms-electron-app/README.md`。
+
 ## 源码约定
 
 - 后端请求通过 `src/shared/api/backendClient.ts` 或页面级 API 模块封装。
@@ -61,6 +69,8 @@ npm run preview
 
 系统和辅助路由由 `src/app/router.ts` 维护，不一定出现在侧边栏模块清单中：
 
+- `/admin`
+- `/admin/organizations`
 - `/download-center`
 - `/release-updates`
 - `/process-history/:personId`

@@ -4,7 +4,26 @@ const asar = require('@electron/asar')
 
 const appDir = path.resolve(__dirname, '..')
 const defaultDistDir = path.join(appDir, 'dist')
-const requiredRendererFiles = ['dist-frontend/index.html']
+const requiredRendererFiles = [
+  'dist-frontend/index.html',
+  'main-simple.js',
+  'preload.js',
+  'identity-transport.js',
+  'backend-json-transport.js',
+  'endpoint-config.js',
+  'ipc-sender-policy.js',
+  'main-window-navigation-policy.js',
+]
+const requiredRendererExternalResources = [
+  'resources/tos-endpoints.example.json',
+  'resources/run-observer-sdk/diagnostic-collector.mjs',
+  'resources/run-observer-helper/index.mjs',
+  'resources/run-observer-helper/registry.mjs',
+  'resources/run-observer-helper/collector.mjs',
+  'resources/run-observer-helper/outbox.mjs',
+  'resources/run-observer-helper/transport.mjs',
+  'resources/run-observer-helper/poller.mjs',
+]
 const maxAppAsarSizeBytes = 250 * 1024 * 1024
 const maxIssueSamples = 5
 
@@ -14,6 +33,7 @@ const extraResourcePrefixes = [
   'backend-runtime/',
   'browser-plugins/',
   'external-apps/',
+  'run-observer-helper/',
 ]
 
 function normalizePackagePath(filePath) {
@@ -123,6 +143,12 @@ function collectPackagedAppHygieneIssues(appOutDir, packagedFiles) {
   return issues
 }
 
+function collectMissingRendererExternalResources(appOutDir) {
+  return requiredRendererExternalResources.filter(
+    (filePath) => !fs.existsSync(path.join(appOutDir, filePath)),
+  )
+}
+
 function findCandidateAppOutDirs() {
   if (process.argv[2]) {
     return [path.resolve(appDir, process.argv[2])]
@@ -146,6 +172,7 @@ function verifyRendererPackage(appOutDir) {
   const packagedFiles = new Set(listPackagedAppFiles(appOutDir))
 
   const missingFiles = requiredRendererFiles.filter((filePath) => !packagedFiles.has(filePath))
+  const missingExternalResources = collectMissingRendererExternalResources(appOutDir)
   const hasRendererScript = Array.from(packagedFiles).some((filePath) => (
     filePath.startsWith('dist-frontend/assets/') && filePath.endsWith('.js')
   ))
@@ -154,9 +181,18 @@ function verifyRendererPackage(appOutDir) {
   ))
   const hygieneIssues = collectPackagedAppHygieneIssues(appOutDir, packagedFiles)
 
-  if (missingFiles.length > 0 || !hasRendererScript || !hasRendererStyle || hygieneIssues.length > 0) {
+  if (
+    missingFiles.length > 0
+    || missingExternalResources.length > 0
+    || !hasRendererScript
+    || !hasRendererStyle
+    || hygieneIssues.length > 0
+  ) {
     const details = [
       missingFiles.length > 0 ? `missing files: ${missingFiles.join(', ')}` : '',
+      missingExternalResources.length > 0
+        ? `missing external resources: ${missingExternalResources.join(', ')}`
+        : '',
       hasRendererScript ? '' : 'missing dist-frontend JS asset',
       hasRendererStyle ? '' : 'missing dist-frontend CSS asset',
       ...hygieneIssues,
@@ -188,6 +224,7 @@ if (require.main === module) {
 }
 
 module.exports = {
+  collectMissingRendererExternalResources,
   collectPackagedAppHygieneIssues,
   listPackagedAppFiles,
   verifyRendererPackage,

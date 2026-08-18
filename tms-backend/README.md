@@ -54,7 +54,7 @@ npm run check:backend
 | TMS Finance Work Sales | `api/tms_finance_work_sales_api.py` | `modules/tms_finance_work_sales_module.py` |
 | Automation Storage | `api/automation_storage_api.py` | `utils/mysql_store.py`, `utils/minio_storage.py` |
 | Process History | `api/process_history_api.py` | `utils/mysql_store.py`, `utils/minio_storage.py` |
-| Download Center | `modules/download_center_service/api.py` | `modules/download_center_service/service.py`, `modules/download_center_service/repository.py` |
+| Download Center | `modules/download_center_service/api.py` | `modules/download_center_service/service.py`, `modules/download_center_service/repository.py`, `modules/download_center_service/cleanup_worker.py`, `modules/download_center_service/retention_worker.py` |
 | Inspection Report Storage | `api/inspection_report_storage_api.py` | `modules/inspection_report_storage_module.py` |
 | Packing List Dispatch Storage | `api/packing_list_dispatch_storage_api.py` | `modules/packing_list_dispatch_storage_module.py` |
 | Sample Automation PDF | `api/sample_automation_pdf_api.py` | `modules/sample_automation_pdf_module.py` |
@@ -78,6 +78,7 @@ npm run check:backend
 - 系统配置下载接口包含自动化助手、TOS 轻量在线安装器、完整安装包、payload 和 PO 自动下载模板下载路径，例如 `/api/system/config/tos-desktop/download`、`/api/system/config/tos-desktop-full/download` 与 `/api/system/config/po-auto-download/template/download`。
 - `/api/process-history/*` 提供 Excel 处理历史记录、历史结果归档和历史文件下载；通用 Excel 智能归档的远程模式调用 `/api/process-history/source-files` 和 `/api/process-history/result-files`，不直连服务器 MySQL 或 MinIO。其他 Excel 模块继续使用原有归档链路。
 - `/api/download-center/*` 统一读取 `tos_activity_records` 和 `tos_activity_files`，同时展示 Excel 处理与浏览器自动化的全部执行记录，并只在文件视图展示已写入 MinIO/对象存储的可下载文件。自动化创建、完成和断点续跑仍使用原写入接口，不复制历史数据。
+- `/api/download-center/retention/*` 提供管理员保留策略、到期预览和立即执行接口。保留期扫描只清理终态记录，先事务写入墓碑与 `tos_object_cleanup_jobs`，再由对象清理 Worker 删除 MinIO；详细上线和运维规则见 `docs/download-center-retention.md`。
 - 验货报告下载、Packing List Dispatch 和样品自动化的文件归档分别由 `inspection_report_storage_api.py`、`packing_list_dispatch_storage_api.py` 和 `sample_automation_pdf_api.py` 支撑；这些接口只承接对应自动化模块的运行产物，不替代通用 Excel 处理历史。
 - VENT 与 YUEN TAI+XO 的 PDF 结果核对使用 `/api/shipping-pdf-reconciliation/process`。该接口独立读取源 Excel 和已下载 PDF，按 Invoice Number 汇总 QTY/cartons、检查 Shipment Number 与日期，并生成核对结果 Excel；它不参与原浏览器自动化的页面步骤或成败判定。
 - `task_queue_api.py` 与 `ticket_owner_scheduler_api.py` 承接本地/服务器任务队列和 Ticket Owner 定时统计辅助能力；修改时必须同步核对对应前端调用、scheduler 配置和数据库写入边界。

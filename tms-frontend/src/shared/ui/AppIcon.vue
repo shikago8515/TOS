@@ -120,8 +120,8 @@
     <template v-else-if="iconName === 'refresh'">
       <path d="M20 6v5h-5" />
       <path d="M4 18v-5h5" />
-      <path d="M18.5 11A7 7 0 0 0 6.8 6.5L5 8" />
-      <path d="A7 7 0 0 0 17.2 17.5L19 16" />
+      <path d="M18.5 11C18 6.8 14.2 4 10 4 7.9 4 5.9 4.8 4.5 6.2L3 8" />
+      <path d="M5.5 13C6 17.2 9.8 20 14 20c2.1 0 4.1-.8 5.5-2.2L21 16" />
     </template>
 
     <template v-else-if="iconName === 'activity'">

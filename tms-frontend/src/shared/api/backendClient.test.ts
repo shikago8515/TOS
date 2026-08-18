@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { ElectronApi } from '../../types/electronApi'
 import { fallbackAppVersion } from '../version/appVersion'
+import { setControlPlaneUnauthorizedHandler } from './controlPlaneClient'
 import {
   buildNonJsonResponseMessage,
   buildBackendDownloadUrl,
@@ -21,6 +22,7 @@ function stubWindow(electronAPI?: Partial<ElectronApi>, pathname = '/'): void {
 }
 
 afterEach(() => {
+  setControlPlaneUnauthorizedHandler(null)
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
 })
@@ -57,8 +59,34 @@ describe('backendClient', () => {
 
     await expect(
       buildBackendDownloadUrl('/api/system/config/tos-desktop-full/download'),
-    ).resolves.toBe('http://218.240.184.58/tos/desktop-api/api/system/config/tos-desktop-full/download')
+    ).resolves.toBe('https://ai.tomwell.net:56130/tos/desktop-api/api/system/config/tos-desktop-full/download')
     expect(startBackendServer).not.toHaveBeenCalled()
+  })
+
+  it('prefers the packaged main-process remote endpoint over build-time defaults', async () => {
+    const getRemoteBackendUrl = vi.fn().mockResolvedValue('https://configured.example.test/tos/desktop-api/')
+    stubWindow({ getRemoteBackendUrl })
+
+    await expect(getBackendBaseUrl(
+      'remote',
+      '/api/process-history/records',
+    )).resolves.toBe('https://configured.example.test/tos/desktop-api')
+  })
+
+  it('surfaces packaged remote-mode configuration errors without falling back to localhost', async () => {
+    const startBackendServer = vi.fn()
+    const getBackendUrl = vi.fn()
+    const getRemoteBackendUrl = vi.fn().mockRejectedValue(
+      new Error('Remote backend mode requires a valid HTTPS endpoint configuration.'),
+    )
+    stubWindow({ startBackendServer, getBackendUrl, getRemoteBackendUrl })
+
+    await expect(getBackendBaseUrl(
+      'remote',
+      '/api/process-history/records',
+    )).rejects.toThrow('Remote backend mode requires a valid HTTPS endpoint configuration.')
+    expect(startBackendServer).not.toHaveBeenCalled()
+    expect(getBackendUrl).not.toHaveBeenCalled()
   })
 
   it('uses the local backend URL in dev browser mode by default', async () => {
@@ -272,6 +300,119 @@ describe('backendClient', () => {
       'http://218.240.184.58/tos/desktop-api/api/automation/inspection-report-auto-download/batches/irad-1/source/download',
       { method: 'GET' },
     )
+  })
+
+  it('routes secure remote Electron JSON requests through the main process without renderer credentials', async () => {
+    const backendJsonRequest = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      headers: { 'content-type': 'application/json' },
+      bodyText: JSON.stringify({ records: [{ id: 7 }] }),
+    })
+    const fetchMock = vi.fn()
+    stubWindow({ backendJsonRequest })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(requestBackendJson<{ records: Array<{ id: number }> }>({
+      method: 'POST',
+      path: '/api/process-history/records',
+      body: { moduleId: 'jane' },
+      timeoutMs: 4567,
+      baseUrl: 'https://tos.example.test/tos/desktop-api',
+    })).resolves.toEqual({ records: [{ id: 7 }] })
+
+    expect(fetchMock).not.toHaveBeenCalled()
+    expect(backendJsonRequest).toHaveBeenCalledWith({
+      method: 'POST',
+      path: '/api/process-history/records',
+      body: { moduleId: 'jane' },
+      timeoutMs: 4567,
+    })
+    const serializedRequest = JSON.stringify(backendJsonRequest.mock.calls[0]?.[0])
+    expect(serializedRequest.toLowerCase()).not.toContain('authorization')
+    expect(serializedRequest.toLowerCase()).not.toContain('cookie')
+    expect(serializedRequest).not.toContain('tos.example.test')
+  })
+
+  it('keeps Electron loopback JSON requests on the existing direct local transport', async () => {
+    const backendJsonRequest = vi.fn()
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: vi.fn().mockResolvedValue('{"ok":true}'),
+    })
+    stubWindow({ backendJsonRequest })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(requestBackendJson({
+      path: '/api/health',
+      baseUrl: 'http://127.0.0.1:8000',
+    })).resolves.toEqual({ ok: true })
+
+    expect(backendJsonRequest).not.toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://127.0.0.1:8000/api/health',
+      expect.objectContaining({ method: 'GET' }),
+    )
+  })
+
+  it('keeps secure remote Web JSON requests on the browser fetch transport', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: vi.fn().mockResolvedValue('{"ok":true}'),
+    })
+    stubWindow()
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(requestBackendJson({
+      path: '/api/health',
+      baseUrl: 'https://tos.example.test/tos/desktop-api',
+    })).resolves.toEqual({ ok: true })
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://tos.example.test/tos/desktop-api/api/health',
+      expect.objectContaining({ method: 'GET' }),
+    )
+  })
+
+  it('refuses insecure remote Electron JSON bases instead of bypassing the authenticated IPC transport', async () => {
+    const backendJsonRequest = vi.fn()
+    const fetchMock = vi.fn()
+    stubWindow({ backendJsonRequest })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(requestBackendJson({
+      path: '/api/health',
+      baseUrl: 'http://218.240.184.58/tos/desktop-api',
+    })).rejects.toThrow('HTTPS /tos/desktop-api')
+
+    expect(backendJsonRequest).not.toHaveBeenCalled()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('preserves FastAPI 401 details returned through the Electron transport', async () => {
+    const backendJsonRequest = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 401,
+      statusText: 'Unauthorized',
+      headers: { 'content-type': 'application/json' },
+      bodyText: JSON.stringify({ detail: '登录状态已失效' }),
+    })
+    const clearIdentitySession = vi.fn().mockResolvedValue({ success: true })
+    const unauthorizedHandler = vi.fn()
+    setControlPlaneUnauthorizedHandler(unauthorizedHandler)
+    stubWindow({ backendJsonRequest, clearIdentitySession })
+
+    await expect(requestBackendJson({
+      path: '/api/process-history/records',
+      baseUrl: 'https://tos.example.test/tos/desktop-api',
+    })).rejects.toThrow('登录状态已失效')
+    await Promise.resolve()
+
+    expect(clearIdentitySession).toHaveBeenCalledOnce()
+    expect(unauthorizedHandler).toHaveBeenCalledOnce()
   })
 
   it('returns fallback text for non-Error failures', () => {

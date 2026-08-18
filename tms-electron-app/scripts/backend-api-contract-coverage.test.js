@@ -12,6 +12,9 @@ const fastApiSourceRoots = [
   path.join(frontendRoot, 'shared'),
 ]
 const excludedFrontendPathParts = [
+  // Profile requests are served by the Java identity control plane and use the
+  // dedicated identity IPC transport, not the FastAPI desktop backend.
+  `${path.sep}profile${path.sep}`,
   `${path.sep}web-automation${path.sep}`,
   `${path.sep}shipping-automation${path.sep}`,
   `${path.sep}shipping-automation-2${path.sep}`,

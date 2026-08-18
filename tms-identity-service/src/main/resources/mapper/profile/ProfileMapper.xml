@@ -1,0 +1,183 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.luenthai.tos.identity.profile.mapper.ProfileMapper">
+    <resultMap id="profileOverviewMap" type="com.luenthai.tos.identity.profile.model.ProfileOverviewRecord">
+        <id column="user_id" property="userId"/>
+        <result column="username" property="username"/>
+        <result column="email" property="email"/>
+        <result column="display_name" property="displayName"/>
+        <result column="tenant_id" property="tenantId"/>
+        <result column="tenant_name" property="tenantName"/>
+        <result column="tenant_type" property="tenantType"/>
+        <result column="user_status" property="userStatus"/>
+        <result column="enabled" property="enabled"/>
+        <result column="must_change_password" property="mustChangePassword"/>
+        <result column="last_login_at" property="lastLoginAt"/>
+        <result column="created_at" property="createdAt"/>
+        <result column="version" property="version"/>
+    </resultMap>
+
+    <resultMap id="profileSessionMap" type="com.luenthai.tos.identity.profile.model.ProfileSessionRecord">
+        <id column="session_id" property="sessionId"/>
+        <result column="client_type" property="clientType"/>
+        <result column="remember_me" property="rememberMe"/>
+        <result column="source_ip" property="sourceIp"/>
+        <result column="user_agent" property="userAgent"/>
+        <result column="expires_at" property="expiresAt"/>
+        <result column="last_seen_at" property="lastSeenAt"/>
+        <result column="created_at" property="createdAt"/>
+    </resultMap>
+
+    <resultMap id="profileAvatarMap" type="com.luenthai.tos.identity.profile.model.ProfileAvatarRecord">
+        <id column="user_id" property="userId"/>
+        <result column="tenant_id" property="tenantId"/>
+        <result column="enabled" property="enabled"/>
+        <result column="user_status" property="userStatus"/>
+        <result column="avatar_object_key" property="objectKey"/>
+        <result column="avatar_content_type" property="contentType"/>
+        <result column="avatar_size_bytes" property="sizeBytes"/>
+        <result column="avatar_etag" property="etag"/>
+        <result column="avatar_updated_at" property="updatedAt"/>
+    </resultMap>
+
+    <resultMap id="profileActivityMap" type="com.luenthai.tos.identity.profile.model.ProfileActivityRecord">
+        <id column="audit_id" property="auditId"/>
+        <result column="action_code" property="actionCode"/>
+        <result column="resource_type" property="resourceType"/>
+        <result column="resource_id" property="resourceId"/>
+        <result column="result_code" property="resultCode"/>
+        <result column="source_ip" property="sourceIp"/>
+        <result column="user_agent" property="userAgent"/>
+        <result column="created_at" property="createdAt"/>
+    </resultMap>
+
+    <select id="selectOverviewByUserId" resultMap="profileOverviewMap">
+        SELECT u.user_id, u.username, u.email, u.display_name,
+               u.tenant_id, t.tenant_name, t.tenant_type,
+               u.user_status, u.enabled, u.must_change_password,
+               u.last_login_at, u.created_at, u.version
+        FROM iam_user u
+        LEFT JOIN iam_tenant t ON t.tenant_id = u.tenant_id
+        WHERE u.user_id = #{userId}
+    </select>
+
+    <select id="selectRoleCodesByUserId" resultType="string">
+        SELECT r.role_code
+        FROM iam_user_role ur
+        JOIN iam_role r ON r.role_id = ur.role_id
+        WHERE ur.user_id = #{userId}
+        ORDER BY r.role_code ASC
+    </select>
+
+    <select id="selectAvatarByUserId" resultMap="profileAvatarMap">
+        SELECT user_id, tenant_id, enabled, user_status,
+               avatar_object_key, avatar_content_type, avatar_size_bytes,
+               avatar_etag, avatar_updated_at
+        FROM iam_user
+        WHERE user_id = #{userId}
+    </select>
+
+    <select id="selectAvatarByUserIdForUpdate" resultMap="profileAvatarMap">
+        SELECT user_id, tenant_id, enabled, user_status,
+               avatar_object_key, avatar_content_type, avatar_size_bytes,
+               avatar_etag, avatar_updated_at
+        FROM iam_user
+        WHERE user_id = #{userId}
+        FOR UPDATE
+    </select>
+
+    <update id="updateAvatarForUser">
+        UPDATE iam_user
+        SET avatar_object_key = #{objectKey},
+            avatar_content_type = #{contentType},
+            avatar_size_bytes = #{sizeBytes},
+            avatar_etag = #{etag},
+            avatar_updated_at = #{updatedAt},
+            version = version + 1,
+            updated_at = CURRENT_TIMESTAMP(6)
+        WHERE user_id = #{userId}
+          AND enabled = 1
+          AND user_status = 'ACTIVE'
+    </update>
+
+    <update id="clearAvatarForUser">
+        UPDATE iam_user
+        SET avatar_object_key = NULL,
+            avatar_content_type = NULL,
+            avatar_size_bytes = NULL,
+            avatar_etag = NULL,
+            avatar_updated_at = NULL,
+            version = version + 1,
+            updated_at = CURRENT_TIMESTAMP(6)
+        WHERE user_id = #{userId}
+          AND enabled = 1
+          AND user_status = 'ACTIVE'
+    </update>
+
+    <select id="selectPermissionCodesByUserId" resultType="string">
+        SELECT DISTINCT p.permission_code
+        FROM iam_user_role ur
+        JOIN iam_role_permission rp ON rp.role_id = ur.role_id
+        JOIN iam_permission p ON p.permission_id = rp.permission_id
+        WHERE ur.user_id = #{userId}
+        ORDER BY p.permission_code ASC
+    </select>
+
+    <select id="countActiveSessionsByUserId" resultType="int">
+        SELECT COUNT(1)
+        FROM iam_session
+        WHERE user_id = #{userId}
+          AND revoked_at IS NULL
+          AND expires_at &gt; #{now}
+    </select>
+
+    <update id="updateDisplayNameIfVersionMatches">
+        UPDATE iam_user
+        SET display_name = #{displayName},
+            version = version + 1,
+            updated_at = CURRENT_TIMESTAMP(6)
+        WHERE user_id = #{userId}
+          AND version = #{version}
+          AND enabled = 1
+          AND user_status = 'ACTIVE'
+    </update>
+
+    <select id="selectActiveSessionsByUserId" resultMap="profileSessionMap">
+        SELECT session_id, client_type, remember_me, source_ip, user_agent,
+               expires_at, last_seen_at, created_at
+        FROM iam_session
+        WHERE user_id = #{userId}
+          AND revoked_at IS NULL
+          AND expires_at &gt; #{now}
+        ORDER BY last_seen_at DESC, session_id DESC
+        LIMIT #{limit}
+    </select>
+
+    <update id="revokeSessionByIdForUser">
+        UPDATE iam_session
+        SET revoked_at = #{revokedAt}
+        WHERE user_id = #{userId}
+          AND session_id = #{sessionId}
+          AND session_id != #{currentSessionId}
+          AND revoked_at IS NULL
+          AND expires_at &gt; #{revokedAt}
+    </update>
+
+    <update id="revokeOtherSessionsByUserId">
+        UPDATE iam_session
+        SET revoked_at = #{revokedAt}
+        WHERE user_id = #{userId}
+          AND session_id != #{currentSessionId}
+          AND revoked_at IS NULL
+          AND expires_at &gt; #{revokedAt}
+    </update>
+
+    <select id="selectActivitiesByUserId" resultMap="profileActivityMap">
+        SELECT audit_id, action_code, resource_type, resource_id,
+               result_code, source_ip, user_agent, created_at
+        FROM iam_audit_log
+        WHERE actor_user_id = #{userId}
+        ORDER BY created_at DESC, audit_id DESC
+        LIMIT #{limit}
+    </select>
+</mapper>

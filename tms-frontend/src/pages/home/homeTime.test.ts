@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { formatActivityTime, isBeijingToday } from './composables/useHomeDashboard'
+import { escapeHomeCsvCell, formatActivityTime, isBeijingToday } from './composables/useHomeDashboard'
 
 describe('home dashboard Beijing time', () => {
   const now = new Date('2026-07-10T02:00:00Z')
@@ -12,5 +12,12 @@ describe('home dashboard Beijing time', () => {
   it('uses the Beijing calendar day for today activity totals', () => {
     expect(isBeijingToday('2026-07-09T17:30:00', now)).toBe(true)
     expect(isBeijingToday('2026-07-09T15:59:59', now)).toBe(false)
+  })
+})
+
+describe('home dashboard report export', () => {
+  it('quotes CSV values and neutralizes spreadsheet formulas', () => {
+    expect(escapeHomeCsvCell('=SUM(A1:A2)')).toBe('"\'=SUM(A1:A2)"')
+    expect(escapeHomeCsvCell('A "quoted" value')).toBe('"A ""quoted"" value"')
   })
 })

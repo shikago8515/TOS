@@ -5,9 +5,11 @@ TMS Backend API
 FastAPI Server
 """
 
+import logging
 import os
 
 import uvicorn
+from fastapi.concurrency import run_in_threadpool
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -50,8 +52,32 @@ from api.excel_template_mapper_api import router as excel_template_mapper_router
 from api.task_queue_api import router as task_queue_router
 from api.oc_master_data_api import router as oc_master_data_router
 from api.oc_available_api import router as oc_available_router
+from api.run_observer_api import (
+    close_run_observer_bridge,
+    report_backend_exception,
+    report_backend_http_failure,
+    router as run_observer_router,
+    start_run_observer_bridge,
+)
 from modules.download_center_service.api import router as download_center_router
+from modules.download_center_service.cleanup_worker import (
+    start_cleanup_worker,
+    stop_cleanup_worker,
+)
+from modules.download_center_service.retention_worker import (
+    start_retention_worker,
+    stop_retention_worker,
+)
 from utils.credential_crypto import validate_credential_key
+from utils.mysql_store import (
+    close_mysql_connection_pools,
+    ensure_schema,
+    warm_mysql_connection_pool,
+)
+from utils.request_identity import request_identity_middleware
+
+
+logger = logging.getLogger(__name__)
 
 
 # 创建 FastAPI 应用
@@ -64,7 +90,25 @@ app = FastAPI(
 
 @app.on_event("startup")
 async def validate_automation_credential_key_on_startup() -> None:
+    start_run_observer_bridge()
     validate_credential_key()
+    try:
+        await run_in_threadpool(warm_mysql_connection_pool)
+        await run_in_threadpool(ensure_schema)
+    except Exception:
+        # Keep the API process available so it can report a structured database error.
+        # A later request can also rebuild the pool after transient startup failures.
+        logger.exception("Failed to warm the MySQL connection pool during startup.")
+    start_cleanup_worker()
+    start_retention_worker()
+
+
+@app.on_event("shutdown")
+async def stop_download_center_cleanup_worker_on_shutdown() -> None:
+    stop_retention_worker()
+    stop_cleanup_worker()
+    await close_run_observer_bridge()
+    close_mysql_connection_pools()
 
 DEFAULT_CORS_ALLOW_ORIGINS = (
     "http://127.0.0.1:5174",
@@ -94,6 +138,17 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# 先建立统一身份上下文；现有 API 将按迁移节奏逐步启用租户与权限校验。
+app.middleware("http")(request_identity_middleware)
+
+
+@app.middleware("http")
+async def observe_backend_failures(request: Request, call_next):
+    response = await call_next(request)
+    if response.status_code >= 500:
+        report_backend_http_failure(request, response.status_code)
+    return response
+
 
 def _mysql_operational_error_message(exc: Exception) -> str:
     text = str(exc)
@@ -120,6 +175,25 @@ if pymysql is not None:
                 "detail": _mysql_operational_error_message(exc),
             },
         )
+
+
+@app.exception_handler(Exception)
+async def unhandled_backend_error_handler(request: Request, exc: Exception):
+    report_backend_exception(request, exc)
+    logger.error(
+        "Unhandled TOS backend request error",
+        exc_info=(type(exc), exc, exc.__traceback__),
+    )
+    return JSONResponse(
+        status_code=500,
+        content={
+            "ok": False,
+            "success": False,
+            "errorType": "internal_server_error",
+            "message": "TOS 服务处理请求时发生错误，已记录并进入诊断队列。",
+            "detail": "TOS 服务处理请求时发生错误，已记录并进入诊断队列。",
+        },
+    )
 
 # 注册路由
 app.include_router(jessca_router, prefix="/api")
@@ -159,6 +233,7 @@ app.include_router(task_queue_router, prefix="/api")
 app.include_router(oc_master_data_router, prefix="/api")
 app.include_router(oc_available_router, prefix="/api")
 app.include_router(download_center_router, prefix="/api")
+app.include_router(run_observer_router, prefix="/api")
 
 
 # 根路径

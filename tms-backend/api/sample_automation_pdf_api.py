@@ -8,7 +8,7 @@ from typing import Any
 from urllib.parse import quote
 from uuid import uuid4
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -42,17 +42,29 @@ from utils.mysql_store import (
     update_automation_batch_attempt,
     update_automation_batch_checkpoint,
 )
+from utils.request_identity import DataScope, LEGACY_LOCAL_DATA_SCOPE, require_portal_data_scope
 
 
 router = APIRouter(
     prefix="/automation/dispatch-automation/pdf-summary",
     tags=["Sample Automation PDF Summary"],
+    dependencies=[Depends(require_portal_data_scope)],
 )
 
 BEIJING_TZ = timezone(timedelta(hours=8))
 MAX_PDF_FILES = 100
 MAX_PDF_FILE_BYTES = 20 * 1024 * 1024
 MAX_TOTAL_PDF_BYTES = 100 * 1024 * 1024
+
+
+def _coerce_scope(value: object) -> DataScope:
+    return value if isinstance(value, DataScope) else LEGACY_LOCAL_DATA_SCOPE
+
+
+def _scoped_call(function, *args, scope: DataScope, **kwargs):
+    if scope.is_legacy_all:
+        return function(*args, **kwargs)
+    return function(*args, scope=scope, **kwargs)
 
 
 class SampleCheckpointPayload(BaseModel):
@@ -93,8 +105,10 @@ async def confirm_pdf_summary(
     batch_name: str = Form(""),
     rows_json: str = Form(...),
     pdf_files: list[UploadFile] = File(...),
+    scope: DataScope = Depends(require_portal_data_scope),
 ) -> dict[str, Any]:
-    if run_id and not get_automation_run(run_id):
+    scope = _coerce_scope(scope).for_owner_data()
+    if run_id and not _scoped_call(get_automation_run, run_id, scope=scope):
         raise HTTPException(status_code=404, detail="自动化执行记录不存在，无法存档确认结果。")
 
     uploads = await _read_pdf_uploads(pdf_files)
@@ -139,10 +153,12 @@ async def confirm_pdf_summary(
         now_beijing,
         [
             row.get("source_file_name", "")
-            for row in list_automation_batches(
+            for row in _scoped_call(
+                list_automation_batches,
                 AUTOMATION_ID,
                 limit=100,
                 include_payloads=False,
+                scope=scope,
             )
         ],
     )
@@ -170,7 +186,7 @@ async def confirm_pdf_summary(
         }
         stored_pdf_sources.append(source_record)
         if run_id:
-            stored_run_files.append(insert_automation_run_file({
+            stored_run_files.append(_scoped_call(insert_automation_run_file, {
                 "run_id": run_id,
                 "file_role": "source_pdf",
                 "bucket": bucket,
@@ -179,7 +195,7 @@ async def confirm_pdf_summary(
                 "content_type": PDF_CONTENT_TYPE,
                 "file_size": stored["file_size"],
                 "sha256": stored["sha256"],
-            }))
+            }, scope=scope))
 
     workbook_object_key = f"{object_prefix}/source/{workbook_name}"
     stored_workbook = put_object_bytes(
@@ -231,7 +247,7 @@ async def confirm_pdf_summary(
         "createdAt": now_utc.isoformat(),
         "updatedAt": now_utc.isoformat(),
     }
-    batch_row = create_automation_batch({
+    batch_row = _scoped_call(create_automation_batch, {
         "batch_id": batch_id,
         "automation_id": AUTOMATION_ID,
         "module_id": AUTOMATION_ID,
@@ -249,8 +265,8 @@ async def confirm_pdf_summary(
         "checkpoint": checkpoint,
         "bucket": bucket,
         "object_prefix": object_prefix,
-    })
-    attempt_row = create_automation_batch_attempt({
+    }, scope=scope)
+    attempt_row = _scoped_call(create_automation_batch_attempt, {
         "attempt_id": attempt_id,
         "batch_id": batch_id,
         "run_id": run_id,
@@ -258,10 +274,10 @@ async def confirm_pdf_summary(
         "status": "running",
         "message": "样品自动化 PDF 汇总已确认，开始执行。",
         "started_at": now_utc,
-    })
+    }, scope=scope)
     workbook_run_file = None
     if run_id:
-        workbook_run_file = insert_automation_run_file({
+        workbook_run_file = _scoped_call(insert_automation_run_file, {
             "run_id": run_id,
             "file_role": "source_excel",
             "bucket": bucket,
@@ -270,7 +286,7 @@ async def confirm_pdf_summary(
             "content_type": EXCEL_CONTENT_TYPE,
             "file_size": stored_workbook["file_size"],
             "sha256": stored_workbook["sha256"],
-        })
+        }, scope=scope)
         stored_run_files.append(workbook_run_file)
 
     return {
@@ -289,27 +305,51 @@ async def confirm_pdf_summary(
 
 
 @router.get("/batches")
-def list_batches(limit: int = Query(10, ge=1, le=50)) -> dict[str, Any]:
+def list_batches(
+    limit: int = Query(10, ge=1, le=50),
+    scope: DataScope = Depends(require_portal_data_scope),
+) -> dict[str, Any]:
+    scope = _coerce_scope(scope).for_owner_data()
     return {
         "ok": True,
-        "batches": [_batch_payload(row) for row in list_automation_batches(AUTOMATION_ID, limit=limit)],
+        "batches": [
+            _batch_payload(row)
+            for row in _scoped_call(
+                list_automation_batches,
+                AUTOMATION_ID,
+                limit=limit,
+                scope=scope,
+            )
+        ],
     }
 
 
 @router.get("/batches/latest")
-def read_latest_batch() -> dict[str, Any]:
-    rows = list_automation_batches(AUTOMATION_ID, limit=1)
+def read_latest_batch(
+    scope: DataScope = Depends(require_portal_data_scope),
+) -> dict[str, Any]:
+    scope = _coerce_scope(scope).for_owner_data()
+    rows = _scoped_call(list_automation_batches, AUTOMATION_ID, limit=1, scope=scope)
     return {"ok": True, "batch": _batch_payload(rows[0]) if rows else None}
 
 
 @router.get("/batches/{batch_id}")
-def read_batch(batch_id: str) -> dict[str, Any]:
-    return {"ok": True, "batch": _batch_payload(_require_batch(batch_id))}
+def read_batch(
+    batch_id: str,
+    scope: DataScope = Depends(require_portal_data_scope),
+) -> dict[str, Any]:
+    return {
+        "ok": True,
+        "batch": _batch_payload(_require_batch(batch_id, _coerce_scope(scope).for_owner_data())),
+    }
 
 
 @router.get("/batches/{batch_id}/source/download")
-def download_source_excel(batch_id: str):
-    row = _require_batch(batch_id)
+def download_source_excel(
+    batch_id: str,
+    scope: DataScope = Depends(require_portal_data_scope),
+):
+    row = _require_batch(batch_id, _coerce_scope(scope).for_owner_data())
     source = safe_json(row.get("source_file_json")) or {}
     bucket = source.get("bucket") or row.get("bucket")
     object_key = source.get("objectKey") or source.get("object_key")
@@ -332,8 +372,13 @@ def download_source_excel(batch_id: str):
 
 
 @router.post("/batches/{batch_id}/checkpoint")
-def write_checkpoint(batch_id: str, payload: SampleCheckpointPayload) -> dict[str, Any]:
-    row = _require_batch(batch_id)
+def write_checkpoint(
+    batch_id: str,
+    payload: SampleCheckpointPayload,
+    scope: DataScope = Depends(require_portal_data_scope),
+) -> dict[str, Any]:
+    scope = _coerce_scope(scope).for_owner_data()
+    row = _require_batch(batch_id, scope)
     current = safe_json(row.get("checkpoint_json")) or {}
     checkpoint = _merge_checkpoint(current, payload)
     counts = _checkpoint_counts(checkpoint)
@@ -347,7 +392,7 @@ def write_checkpoint(batch_id: str, payload: SampleCheckpointPayload) -> dict[st
         "message": payload.message or checkpoint.get("message", ""),
         "updatedAt": _utc_now().isoformat(),
     })
-    updated = update_automation_batch_checkpoint(batch_id, {
+    updated = _scoped_call(update_automation_batch_checkpoint, batch_id, {
         "run_id": payload.runId or row.get("run_id", ""),
         "status": status,
         "message": checkpoint["message"],
@@ -356,11 +401,11 @@ def write_checkpoint(batch_id: str, payload: SampleCheckpointPayload) -> dict[st
         "failed_count": counts["failed"],
         "pending_count": counts["pending"],
         "checkpoint": checkpoint,
-    })
+    }, scope=scope)
     attempt_id = payload.attemptId.strip() or str(checkpoint.get("attemptId") or "")
     if attempt_id:
-        if not get_automation_batch_attempt(attempt_id):
-            create_automation_batch_attempt({
+        if not _scoped_call(get_automation_batch_attempt, attempt_id, scope=scope):
+            _scoped_call(create_automation_batch_attempt, {
                 "attempt_id": attempt_id,
                 "batch_id": batch_id,
                 "run_id": payload.runId,
@@ -368,19 +413,24 @@ def write_checkpoint(batch_id: str, payload: SampleCheckpointPayload) -> dict[st
                 "status": "running",
                 "message": "样品自动化从检查点开始执行。",
                 "started_at": _utc_now(),
-            })
-        update_automation_batch_attempt(attempt_id, {
+            }, scope=scope)
+        _scoped_call(update_automation_batch_attempt, attempt_id, {
             "status": status if status in {"success", "failed", "partial", "interrupted"} else "running",
             "message": checkpoint["message"],
             "result": payload.result or {"checkpoint": checkpoint},
             "finished_at": _utc_now() if status in {"success", "failed", "partial", "interrupted"} else None,
-        })
+        }, scope=scope)
     return {"ok": True, "batch": _batch_payload(updated or row)}
 
 
 @router.post("/batches/{batch_id}/interrupt")
-def interrupt_batch(batch_id: str, payload: SampleInterruptPayload) -> dict[str, Any]:
-    row = _require_batch(batch_id)
+def interrupt_batch(
+    batch_id: str,
+    payload: SampleInterruptPayload,
+    scope: DataScope = Depends(require_portal_data_scope),
+) -> dict[str, Any]:
+    scope = _coerce_scope(scope).for_owner_data()
+    row = _require_batch(batch_id, scope)
     current = safe_json(row.get("checkpoint_json")) or {}
     checkpoint = {
         **current,
@@ -390,7 +440,7 @@ def interrupt_batch(batch_id: str, payload: SampleInterruptPayload) -> dict[str,
         "updatedAt": _utc_now().isoformat(),
     }
     counts = _checkpoint_counts(checkpoint)
-    updated = update_automation_batch_checkpoint(batch_id, {
+    updated = _scoped_call(update_automation_batch_checkpoint, batch_id, {
         "run_id": payload.runId or row.get("run_id", ""),
         "status": "interrupted",
         "message": payload.message,
@@ -399,15 +449,15 @@ def interrupt_batch(batch_id: str, payload: SampleInterruptPayload) -> dict[str,
         "failed_count": counts["failed"],
         "pending_count": counts["pending"],
         "checkpoint": checkpoint,
-    })
+    }, scope=scope)
     attempt_id = payload.attemptId.strip() or str(current.get("attemptId") or "")
-    if attempt_id and get_automation_batch_attempt(attempt_id):
-        update_automation_batch_attempt(attempt_id, {
+    if attempt_id and _scoped_call(get_automation_batch_attempt, attempt_id, scope=scope):
+        _scoped_call(update_automation_batch_attempt, attempt_id, {
             "status": "interrupted",
             "message": payload.message,
             "result": {"checkpoint": checkpoint},
             "finished_at": _utc_now(),
-        })
+        }, scope=scope)
     return {"ok": True, "batch": _batch_payload(updated or row)}
 
 
@@ -441,8 +491,8 @@ async def _read_pdf_uploads(pdf_files: list[UploadFile]) -> list[dict[str, Any]]
     return uploads
 
 
-def _require_batch(batch_id: str) -> dict[str, Any]:
-    row = get_automation_batch(batch_id)
+def _require_batch(batch_id: str, scope: DataScope) -> dict[str, Any]:
+    row = _scoped_call(get_automation_batch, batch_id, scope=scope)
     if not row or row.get("automation_id") != AUTOMATION_ID:
         raise HTTPException(status_code=404, detail="样品自动化 PDF 批次不存在。")
     return row

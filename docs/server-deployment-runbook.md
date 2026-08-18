@@ -9,7 +9,35 @@
 - Compose 文件：`docker-compose.tos.yml`
 - 后端服务：`tos-backend`，本机端口 `127.0.0.1:18000`
 - 前端服务：`tos-frontend`，本机端口 `127.0.0.1:18080`
-- 认证服务：`tos-authelia`，部署 TOS 前后端时不改动
+- 身份服务：`tos-identity`，建议本机端口 `127.0.0.1:18088`；首次接入按 `deploy/tos-identity/README.md` 完成私有 Compose/Nginx 配置
+- 外层认证：现有 `tos-authelia` 容器和配置可保留给其他站点，但不得继续保护任何 TOS 路径；TOS 路径只使用本次 Java 登录和权限鉴权
+
+### Java 登录切换硬规则
+
+正式切换时，下面四类 TOS 路径都不得继承 server 级或上级 `location` 的 Authelia
+`auth_request`/include：
+
+| 路径 | 切换后的唯一认证边界 |
+| --- | --- |
+| `/tos/` | 对未登录请求公开静态前端，由 Vue 首屏显示登录页 |
+| `/tos/identity-api/` | 对登录、CSRF、注册和找回密码接口公开到 Java；其余权限由 Spring Security 控制 |
+| `/tos/desktop-api/` | 只执行 `auth_request /_tos_identity_authz`，不得再串联 Authelia |
+| `/tos/desktop-api/api/run-observer/v1/source-agents/` | 仅供本机 Source Agent；关闭 Java/Authelia 子请求，由 FastAPI 独立 Bearer token 校验 |
+| `/tos/desktop-api/api/run-observer/v1/source-investigations/` | 仅供本机 Source Agent；关闭 Java/Authelia 子请求，由 FastAPI 独立 Bearer token 校验 |
+| 独立 `https://cloud.<企业域名>/tos/cloudreve/` | 不继承 Authelia；Cloudreve 保留自己的独立登录，TOS 只提供经授权的跨 origin 导航入口 |
+
+如果 Authelia 指令配置在 `server {}`，应在 `/tos/`、`/tos/identity-api/`、上述两个 Source Agent
+最长前缀和内部 `/_tos_identity_authz` location 显式配置 `auth_request off;`，并让其余
+`/tos/desktop-api/` 请求的当前层 `auth_request` 只指向 Java 鉴权。两个 Source Agent location
+必须清空门户身份头及 `X-TOS-Proxy-Secret`，只把 Bearer token 交给 FastAPI 校验；不得放宽到
+`/api/run-observer/`、`/api/admin/run-observer/` 或其他业务 API。Cloudreve 必须迁移到不同的
+HTTPS hostname，其独立 server 中同样显式关闭继承的 Authelia。现有 Authelia 可继续保护
+其他站点或运维入口。不要删除整个 Authelia 服务来实现切换，也不要让同一请求先后经过
+Authelia 和 Java 两套登录。
+
+禁止把 Cloudreve 继续反向代理在 TOS hostname 下。即使使用不同端口，浏览器 Cookie 仍按
+hostname 而不是端口隔离；同 origin 的 Cloudreve 页面还可以携带 TOS HttpOnly Cookie 调用
+identity API。部署模板见 `deploy/tos-identity/nginx-cloudreve-independent-server.example.conf`。
 
 服务器 `~/TOS` 不是 Git 仓库，不能在该目录使用 `git pull` 更新。默认部署方式是：本地改完后合并并推送到 Gitea `main`，服务器执行 `deploy-tos`，通过 Gitea deploy key 免密拉取代码，再在服务器本地生成标准更新包并部署到 `~/TOS`。
 
@@ -39,11 +67,45 @@ npm run server:package
 - 校验 `app-version.json` 与 `releaseNotes.json` 版本一致。
 - 以 `VITE_BACKEND_URL=/tos/desktop-api` 构建前端。
 - 生成 `release/server/tos-server-update-v<version>-<yyyyMMddHHmmss>-<gitShortSha>.tar.gz`。
-- 写入包内 `deploy/manifest.json` 和 `deploy/apply-server-update.sh`。
+- 写入包内 `deploy/manifest.json` 和 `deploy/apply-server-update.sh`，并携带
+  `deploy/tos-identity/` 的 Compose/Nginx/公开 URL 模板，以及不含真实密钥的
+  `deploy/run-observer.compose.yml`、`deploy/run-observer.env.example` 可选接入合同。
 
 备用上传前确认包名包含本次版本和 Git commit 短 SHA。只上传生成的 `.tar.gz`，不要上传源码目录、`node_modules`、`dist` 散文件、Dockerfile、`nginx.conf` 或 `docker-compose.tos.yml`。
 
-服务器更新包只覆盖 `tos-backend`、`tos-frontend` 和 `app-version.json` 等 Docker Compose 部署内容，不包含 `tms-electron-app/automation-apps`、`automation-launcher`、`browser-plugins` 或 `external-apps`。桌面自动化、automation helper 或 Electron 外部应用修复需要走对应桌面发布链路。
+服务器更新包覆盖 `tms-backend`、`tms-frontend`、`tms-identity-service`、`run-observer` 和 `app-version.json` 等源码/构建内容，不包含 `tms-electron-app/automation-apps`、`automation-launcher`、`browser-plugins` 或 `external-apps`。服务器私有 Compose 必须预先定义 `tos-backend` 和 `tos-identity`；缺少任一服务时应用脚本会在备份和复制前退出。更新包始终不包含也不覆盖服务器私有 `docker-compose.tos.yml` 或真实 Observer 环境文件。桌面自动化、automation helper 或 Electron 外部应用修复需要走对应桌面发布链路。
+
+### 可选启用 Run Observer
+
+默认 `TOS_RUN_OBSERVER_ENABLED=0`：更新包会同步 Observer 源码和接入模板，但脚本会明确输出
+`Run Observer integration: DISABLED`，不会把“文件已复制”当成“服务已接入”。要随一次更新正式启用：
+
+1. 先从服务器实际运行状态确认一个已同时连接 `tos-backend` 与 MySQL 的 Docker 外部网络；
+   不复制另一台服务器的网络名、数据库服务名或容器名。
+2. 从包内 `deploy/run-observer.env.example` 创建服务器私有的 `0600` 环境文件，填写
+   `RUN_OBSERVER_DOCKER_NETWORK`、真实 `RUN_OBSERVER_MYSQL_HOST`、数据库凭据、三枚不同令牌和
+   32 字节配置加密密钥。`RUN_OBSERVER_URL` 在该共享网络中通常为 `http://run-observer:8090`。
+3. 执行包内脚本前设置：
+
+```bash
+export TOS_RUN_OBSERVER_ENABLED=1
+export TOS_RUN_OBSERVER_ENV_FILE=deploy/private/run-observer.env
+```
+
+启用后，应用脚本固定以以下合同合并 Compose，并在任何备份/复制前校验完整配置：
+
+```bash
+docker compose \
+  --env-file deploy/private/run-observer.env \
+  --profile run-observer \
+  -f docker-compose.tos.yml \
+  -f deploy/run-observer.compose.yml \
+  config
+```
+
+Overlay 只扩展已存在的 `tos-backend`，向它注入 `RUN_OBSERVER_URL`、ingest/internal/source-agent
+token，并新增仓库管理的 `run-observer` 服务；私有 Compose 仍是服务器事实来源。若环境文件缺失、
+变量不全、外部网络不兼容、Observer 不健康或后台无法与其共享网络，部署必须失败而不是降级为成功。
 
 ## 备用方案：上传
 
@@ -66,6 +128,10 @@ mkdir -p ~/TOS/.deploy_uploads
 ```bash
 cd ~/TOS
 
+export TOS_PORTAL_PUBLIC_URL=https://tos.example.internal/tos/
+export TOS_IDENTITY_PUBLIC_BASE_URL=https://tos.example.internal/tos/identity-api
+export TOS_CLOUDREVE_PUBLIC_BASE_URL=https://cloud.tos.example.internal/tos/cloudreve/
+
 PKG=".deploy_uploads/tos-server-update-v你的版本-你的时间戳-你的SHA.tar.gz"
 DEPLOY_ID="$(date +%Y%m%d%H%M%S)"
 WORK=".deploy_uploads/work/${DEPLOY_ID}"
@@ -82,11 +148,14 @@ PKG="$PKG" DEPLOY_ID="$DEPLOY_ID" bash "$WORK/deploy/apply-server-update.sh"
 包内脚本会：
 
 - 校验 `deploy/manifest.json`。
-- 备份 `tms-backend`、`tms-frontend` 和 `app-version.json`。
-- 覆盖前后端源码和前端 `dist`。
+- 备份 `tms-backend`、`tms-frontend`、已有 `tms-identity-service` 和 `app-version.json`。
+- 覆盖 FastAPI 后端、前端、Java 身份服务源码和前端 `dist`。
 - 保留服务器已有 `tms-backend/Dockerfile`、`tms-frontend/Dockerfile`、`tms-frontend/nginx.conf`、`docker-compose.tos.yml` 和 `authelia/`。
-- 重建并启动 `tos-backend`、`tos-frontend`。
-- 验证后端和前端本机端口。
+- 在任何备份/复制前确认私有 Compose 包含 `tos-identity`，并校验三个公开 URL 环境变量均为
+  HTTPS，且 Cloudreve 使用独立 hostname。
+- 重建并启动 `tos-backend`、`tos-frontend` 和 `tos-identity`；仅当显式设置 Observer 开关和私有环境文件时，才以可选 overlay 同时重建 `run-observer`。
+- 必检后端、前端、Java 本地 readiness，以及公开 portal、identity capabilities 和 Cloudreve
+  ping；任何 302、Authelia、非 200 或 capabilities 契约错误都使部署失败。
 - 成功后将上传包移动到 `.deploy_uploads/applied/`。
 
 默认备份路径：
@@ -94,6 +163,7 @@ PKG="$PKG" DEPLOY_ID="$DEPLOY_ID" bash "$WORK/deploy/apply-server-update.sh"
 ```text
 ~/TOS/backups/tms-backend.<DEPLOY_ID>
 ~/TOS/backups/tms-frontend.<DEPLOY_ID>
+~/TOS/backups/tms-identity-service.<DEPLOY_ID>
 ~/TOS/backups/app-version.<DEPLOY_ID>.json
 ```
 
@@ -103,6 +173,35 @@ PKG="$PKG" DEPLOY_ID="$DEPLOY_ID" bash "$WORK/deploy/apply-server-update.sh"
 FULL_STAMP=$(date +%Y%m%d%H%M%S)
 cp -a ~/TOS ~/TOS.backup.full.$FULL_STAMP
 ```
+
+## 首个平台管理员一次性引导
+
+仅在 `tos_identity` 空库第一次启动时执行以下流程：
+
+1. 先备份服务器私有 Compose、Nginx 和 `tos-identity.env`，确认数据库确实为空。
+2. 在服务器私有环境文件中临时设置
+   `TOS_IDENTITY_BOOTSTRAP_USERNAME`、`TOS_IDENTITY_BOOTSTRAP_EMAIL`、
+   `TOS_IDENTITY_BOOTSTRAP_PASSWORD`、`TOS_IDENTITY_BOOTSTRAP_DISPLAY_NAME`。一次性密码必须是
+   新生成的强密码，不得出现在命令参数、Git、部署包、工单或聊天记录中。
+3. 启动 `tos-identity`。Flyway 创建表后，服务只在用户表为空时创建一个
+   `PLATFORM_ADMIN`，并把该账号标记为首次登录强制改密；缺少任一引导变量时空库启动必须失败。
+4. 使用该账号完成第一次登录和强制改密，验证旧的一次性密码已经不能再次登录。
+5. 立即从服务器私有环境文件中删除全部 `TOS_IDENTITY_BOOTSTRAP_*` 变量，并强制重建容器；
+   仅执行 `restart` 不会移除容器创建时已经注入的环境变量：
+
+```bash
+cd ~/TOS
+sudo docker compose -f docker-compose.tos.yml up -d --force-recreate tos-identity
+sudo docker compose -f docker-compose.tos.yml exec -T tos-identity sh -c \
+  'if env | grep -q "^TOS_IDENTITY_BOOTSTRAP_"; then exit 1; fi'
+curl -fsS http://127.0.0.1:18088/actuator/health/readiness
+```
+
+6. 验收账号仍可使用新密码登录、拥有 `PLATFORM_ADMIN`，且 `mustChangePassword=false`。
+   引导变量删除后，已有用户的数据库应能正常重启；不得通过重新放回引导变量来做日常密码重置。
+
+回滚身份接入时保留 `tos_identity` schema 和审计数据，不恢复或重新注入一次性引导变量。
+只有在确认仍是从未成功创建过用户的空库时，才允许重新生成一套全新的引导密码再次执行本节。
 
 ## 验证
 
@@ -128,6 +227,23 @@ curl -I http://127.0.0.1:18080/
 curl -s http://127.0.0.1:18000/
 sudo docker compose -f docker-compose.tos.yml logs --tail=120 tos-backend
 ```
+
+启用 Java 登录后还必须完成以下边界验收。状态码可记录，响应 Cookie、Bearer、CSRF token 和
+网关密钥不得写入发布记录：
+
+```bash
+curl -sS -o /dev/null -w 'tos_frontend=%{http_code}\n' https://你的域名/tos/
+curl -sS -o /dev/null -w 'identity_csrf=%{http_code}\n' https://你的域名/tos/identity-api/api/v1/auth/csrf
+curl -sS -o /dev/null -w 'desktop_unauthenticated=%{http_code}\n' https://你的域名/tos/desktop-api/health
+curl -sS -o /dev/null -w 'cloudreve_entry=%{http_code}\n' https://cloud.你的域名/tos/cloudreve/
+```
+
+验收结果必须满足：`/tos/` 和 CSRF 接口不跳转 Authelia；未登录访问
+`/tos/desktop-api/health` 由 Java 返回 401，而不是 Authelia 的 302/登录 HTML；工厂账号访问该
+接口返回 403；总部业务账号可访问；独立 Cloudreve hostname 只进入 Cloudreve 自身入口，
+不出现 Authelia。浏览器开发者工具中，Cloudreve 请求不得携带 TOS 的 `__Host-TOS_SESSION` 或
+`XSRF-TOKEN`。浏览器退出 TOS 后再次访问业务接口必须回到 TOS 登录页，不得残留第二套
+Authelia 登录状态。
 
 最后打开线上页面，按 `Ctrl + F5` 强制刷新，进入“系统设置”，确认版本卡片显示当前版本。
 
@@ -180,6 +296,8 @@ Excel 处理结果历史文件保存到 `tos-results` bucket，MySQL 索引写�
 mc ilm rule add ALIAS/tos-results --expire-days 180 --prefix process-results/
 mc ilm rule ls ALIAS/tos-results
 ```
+
+下载中心现已提供应用层保留策略，必须由应用先同步删除 MySQL 索引并登记 MinIO 清理任务。上述 180 天 ILM 是上线初期的兜底规则，不能代替应用清理。应用层 60 天策略稳定运行后，可按 `docs/download-center-retention.md` 将 ILM 调整为 90 天；不要把 ILM 设置得早于应用保留期。
 
 服务器后端需要配置 `TOS_PROCESS_HISTORY_WRITE_TOKEN`，本地后端需要配置同值对应的 `TOS_PROCESS_HISTORY_ARCHIVE_TOKEN` 和服务器归档地址 `TOS_PROCESS_HISTORY_ARCHIVE_URL`。这些值只放在服务器私有环境变量、部署私有配置或本机私有启动环境中，不写入仓库。
 
@@ -275,6 +393,9 @@ bash scripts/server/deploy-gitea-main.sh
 常用环境变量：
 
 ```bash
+export TOS_PORTAL_PUBLIC_URL=https://tos.example.internal/tos/
+export TOS_IDENTITY_PUBLIC_BASE_URL=https://tos.example.internal/tos/identity-api
+export TOS_CLOUDREVE_PUBLIC_BASE_URL=https://cloud.tos.example.internal/tos/cloudreve/
 TOS_SKIP_INSTALL=1 bash ~/TOS-source/scripts/server/deploy-gitea-main.sh
 TOS_RUN_DEPLOY_TESTS=1 bash ~/TOS-source/scripts/server/deploy-gitea-main.sh
 TOS_DOCKER_NO_CACHE=1 bash ~/TOS-source/scripts/server/deploy-gitea-main.sh
@@ -292,6 +413,9 @@ TOS_SOURCE_DIR=/home/obito_li/TOS-source TOS_DEPLOY_ROOT=/home/obito_li/TOS bash
 
 ```powershell
 Set-Location D:\project\TOS-main
+$env:TOS_PORTAL_PUBLIC_URL = "https://tos.example.internal/tos/"
+$env:TOS_IDENTITY_PUBLIC_BASE_URL = "https://tos.example.internal/tos/identity-api"
+$env:TOS_CLOUDREVE_PUBLIC_BASE_URL = "https://cloud.tos.example.internal/tos/cloudreve/"
 npm run server:deploy:beijing
 ```
 
@@ -319,7 +443,8 @@ RemoteDeployDir=/home/tosadmin/TOS
 - 运行 `npm run test:server-package`、`npm run server:package:dry-run` 和 `npm run server:package`。
 - 把本机 `release/server/tos-server-update-*.tar.gz` 上传到北京服务器 `/home/tosadmin/TOS-source/release/server/`。
 - 在北京服务器复制该包到 `/home/tosadmin/TOS/.deploy_uploads/`，解压到 `.deploy_uploads/work/<deployId>/`，再执行包内 `deploy/apply-server-update.sh`。
-- 部署后验证 Docker Compose、`http://127.0.0.1/tos/` 和 `http://127.0.0.1/tos/desktop-api/health`。
+- 把三个非敏感公开 URL 从当前 PowerShell 进程安全传给远端应用脚本；部署后执行 Docker
+  Compose、本地后端/前端/Java readiness 与三个 HTTPS 公开入口门禁。
 
 本机手动生成包备用：
 
@@ -372,32 +497,56 @@ rm -rf "$WORK"
 mkdir -p "$WORK"
 tar -xzf "$PKG" -C "$WORK"
 
+export TOS_PORTAL_PUBLIC_URL=https://tos.example.internal/tos/
+export TOS_IDENTITY_PUBLIC_BASE_URL=https://tos.example.internal/tos/identity-api
+export TOS_CLOUDREVE_PUBLIC_BASE_URL=https://cloud.tos.example.internal/tos/cloudreve/
 PKG="$PWD/$PKG" DEPLOY_ID="$DEPLOY_ID" TOS_ROOT="$PWD" bash "$WORK/deploy/apply-server-update.sh"
 ```
 
-北京部署只更新 `tms-backend`、`tms-frontend` 和 `app-version.json` 等应用内容，保留北京服务器侧 `docker-compose.tos.yml`、Dockerfile、Nginx、`authelia/` 和私有配置。
+北京部署更新 `tms-backend`、`tms-frontend`、`tms-identity-service` 和 `app-version.json` 等应用内容，保留北京服务器侧 `docker-compose.tos.yml`、Dockerfile、Nginx、`authelia/` 和私有配置。首次应用新版标准包前，必须按 `deploy/tos-identity/README.md` 完成 Compose/Nginx/Redis/SMTP/HTTPS 接入，并为部署进程设置三个公开 URL 环境变量；缺少 `tos-identity` 或公开入口仍返回 Authelia/重定向时，应用脚本会失败且不报告成功。
 
 ## 回滚
 
-如果重建失败或页面异常，使用本次部署记录的 `DEPLOY_ID` 回滚：
+如果重建失败或页面异常，使用本次部署记录的 `DEPLOY_ID` 回滚。若本次同时进行了首次 Java
+登录切换，应先按切换前 Compose 停止当前 `tos-identity`，再用备份恢复服务器私有
+Nginx/Compose 配置并执行 `nginx -t` 和 reload；恢复旧入口时可以重新启用旧前端所需的
+Authelia 规则，但不得删除 `tos_identity` 数据库，也不得重新注入
+`TOS_IDENTITY_BOOTSTRAP_*`。然后执行应用源码回滚：
 
 ```bash
 cd ~/TOS
 
-sudo docker compose -f docker-compose.tos.yml stop tos-backend tos-frontend
+SERVICES=(tos-backend tos-frontend)
+if sudo docker compose -f docker-compose.tos.yml config --services | grep -Fxq tos-identity; then
+  SERVICES+=(tos-identity)
+fi
+sudo docker compose -f docker-compose.tos.yml stop "${SERVICES[@]}"
 
 mv tms-backend "tms-backend.failed.$DEPLOY_ID"
 mv tms-frontend "tms-frontend.failed.$DEPLOY_ID"
 mv "backups/tms-backend.$DEPLOY_ID" tms-backend
 mv "backups/tms-frontend.$DEPLOY_ID" tms-frontend
+if [ -d "backups/tms-identity-service.$DEPLOY_ID" ]; then
+  if [ -d tms-identity-service ]; then
+    mv tms-identity-service "tms-identity-service.failed.$DEPLOY_ID"
+  fi
+  mv "backups/tms-identity-service.$DEPLOY_ID" tms-identity-service
+else
+  echo "No previous identity source backup; keep the staged source and roll back its private Compose/Nginx entry only."
+fi
 if [ -f "backups/app-version.$DEPLOY_ID.json" ]; then
   cp -a "backups/app-version.$DEPLOY_ID.json" app-version.json
 fi
 
-sudo docker compose -f docker-compose.tos.yml build --no-cache tos-backend tos-frontend
-sudo docker compose -f docker-compose.tos.yml up -d tos-backend tos-frontend
+sudo docker compose -f docker-compose.tos.yml build --no-cache "${SERVICES[@]}"
+sudo docker compose -f docker-compose.tos.yml up -d "${SERVICES[@]}"
 sudo docker compose -f docker-compose.tos.yml ps
 ```
+
+如果切换前 Compose 没有 `tos-identity`，恢复 Compose 后 `SERVICES` 不会包含它；首次接入留下的
+身份服务源码可以保留用于排障，容器应停止，数据库继续保留。若切换前已经启用身份服务，上述
+流程会恢复 `backups/tms-identity-service.<DEPLOY_ID>` 并一起重建。回滚后再次执行四类 TOS 路径
+验收，确认实际入口与恢复后的认证方案一致。
 
 如果执行过整目录备份，也可以在停服务后恢复 `~/TOS.backup.full.<STAMP>`，但恢复前必须确认目标路径和备份路径，避免覆盖错误目录。
 

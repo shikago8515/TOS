@@ -9,7 +9,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, File, Header, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import StreamingResponse
 
 from api.oc_schemas import (
@@ -49,9 +49,14 @@ from utils.oc_store import (
     update_factory_directory,
     update_factory_capacity,
 )
+from utils.request_identity import require_portal_data_scope
 
 
-router = APIRouter(prefix="/oc-master-data", tags=["OC Master Data"])
+router = APIRouter(
+    prefix="/oc-master-data",
+    tags=["OC Master Data"],
+    dependencies=[Depends(require_portal_data_scope)],
+)
 logger = logging.getLogger(__name__)
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 
@@ -59,6 +64,13 @@ MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 def _actor(header_value: str | None) -> str:
     actor = (header_value or "tos-user").strip()
     return actor[:96] or "tos-user"
+
+
+def _trusted_actor(request: Request) -> str:
+    scope = require_portal_data_scope(request)
+    if scope.is_legacy_all:
+        return _actor(request.headers.get("X-TOS-User"))
+    return _actor(scope.username)
 
 
 def _store_error(exc: Exception) -> HTTPException:
@@ -121,10 +133,10 @@ def get_all_styles(
 @router.post("/all-styles", status_code=status.HTTP_201_CREATED)
 def post_all_style(
     payload: AllStylePayload,
-    x_tos_user: str | None = Header(default=None),
+    actor: str = Depends(_trusted_actor),
 ) -> dict[str, Any]:
     try:
-        return create_all_style(payload.model_dump(), _actor(x_tos_user))
+        return create_all_style(payload.model_dump(), actor)
     except Exception as exc:
         raise _store_error(exc) from exc
 
@@ -162,13 +174,13 @@ def get_all_styles_summary(
 @router.post("/all-styles/batch")
 def post_all_styles_batch(
     payload: AllStyleBatchPayload,
-    x_tos_user: str | None = Header(default=None),
+    actor: str = Depends(_trusted_actor),
 ) -> dict[str, int]:
     try:
         return save_all_styles_batch(
             upserts=[item.model_dump() for item in payload.upserts],
             delete_ids=payload.delete_ids,
-            actor=_actor(x_tos_user),
+            actor=actor,
         )
     except Exception as exc:
         raise _store_error(exc) from exc
@@ -193,10 +205,10 @@ def get_factory_directory() -> list[dict[str, Any]]:
 @router.post("/factories", status_code=status.HTTP_201_CREATED)
 def post_factory_directory(
     payload: FactoryDirectoryPayload,
-    x_tos_user: str | None = Header(default=None),
+    actor: str = Depends(_trusted_actor),
 ) -> dict[str, Any]:
     try:
-        return create_factory_directory(payload.model_dump(), _actor(x_tos_user))
+        return create_factory_directory(payload.model_dump(), actor)
     except Exception as exc:
         raise _store_error(exc) from exc
 
@@ -204,12 +216,12 @@ def post_factory_directory(
 @router.post("/factories/batch")
 def post_factory_directory_batch(
     payload: FactoryDirectoryBatchPayload,
-    x_tos_user: str | None = Header(default=None),
+    actor: str = Depends(_trusted_actor),
 ) -> dict[str, Any]:
     try:
         return save_factory_directory_batch(
             [item.model_dump() for item in payload.items],
-            _actor(x_tos_user),
+            actor,
         )
     except Exception as exc:
         raise _store_error(exc) from exc
@@ -219,7 +231,7 @@ def post_factory_directory_batch(
 def put_factory_directory(
     factory_code: str,
     payload: FactoryDirectoryPayload,
-    x_tos_user: str | None = Header(default=None),
+    actor: str = Depends(_trusted_actor),
 ) -> dict[str, Any]:
     if payload.factory_code.strip().upper() != factory_code.strip().upper():
         raise HTTPException(status_code=400, detail="Factory Code 创建后不可修改。")
@@ -227,7 +239,7 @@ def put_factory_directory(
         record = update_factory_directory(
             factory_code,
             payload.factory_name,
-            _actor(x_tos_user),
+            actor,
         )
     except Exception as exc:
         raise _store_error(exc) from exc
@@ -260,10 +272,10 @@ def delete_factory_directory_record(factory_code: str) -> dict[str, Any]:
 def put_all_style(
     record_id: int,
     payload: AllStylePayload,
-    x_tos_user: str | None = Header(default=None),
+    actor: str = Depends(_trusted_actor),
 ) -> dict[str, Any]:
     try:
-        record = update_all_style(record_id, payload.model_dump(), _actor(x_tos_user))
+        record = update_all_style(record_id, payload.model_dump(), actor)
     except Exception as exc:
         raise _store_error(exc) from exc
     if record is None:
@@ -317,14 +329,14 @@ def export_all_styles(
 @router.post("/all-styles/import")
 async def import_all_styles(
     file: UploadFile = File(...),
-    x_tos_user: str | None = Header(default=None),
+    actor: str = Depends(_trusted_actor),
 ) -> dict[str, Any]:
     return await _import_master_data(
         file=file,
         import_type="all_styles",
         parser=parse_all_styles_workbook,
         saver=bulk_upsert_all_styles,
-        actor=_actor(x_tos_user),
+        actor=actor,
     )
 
 
@@ -353,13 +365,13 @@ def get_factory_capacities(
 @router.post("/factory-capacities/batch")
 def post_factory_capacities_batch(
     payload: FactoryCapacityBatchPayload,
-    x_tos_user: str | None = Header(default=None),
+    actor: str = Depends(_trusted_actor),
 ) -> dict[str, int]:
     try:
         return save_factory_capacities_batch(
             upserts=[item.model_dump() for item in payload.upserts],
             delete_ids=payload.delete_ids,
-            actor=_actor(x_tos_user),
+            actor=actor,
         )
     except Exception as exc:
         raise _store_error(exc) from exc
@@ -376,10 +388,10 @@ def get_factory_capacity_filter_options() -> dict[str, Any]:
 @router.post("/factory-capacities", status_code=status.HTTP_201_CREATED)
 def post_factory_capacity(
     payload: FactoryCapacityPayload,
-    x_tos_user: str | None = Header(default=None),
+    actor: str = Depends(_trusted_actor),
 ) -> dict[str, Any]:
     try:
-        return create_factory_capacity(payload.model_dump(), _actor(x_tos_user))
+        return create_factory_capacity(payload.model_dump(), actor)
     except Exception as exc:
         raise _store_error(exc) from exc
 
@@ -388,10 +400,10 @@ def post_factory_capacity(
 def put_factory_capacity(
     record_id: int,
     payload: FactoryCapacityPayload,
-    x_tos_user: str | None = Header(default=None),
+    actor: str = Depends(_trusted_actor),
 ) -> dict[str, Any]:
     try:
-        record = update_factory_capacity(record_id, payload.model_dump(), _actor(x_tos_user))
+        record = update_factory_capacity(record_id, payload.model_dump(), actor)
     except Exception as exc:
         raise _store_error(exc) from exc
     if record is None:
@@ -439,14 +451,14 @@ def export_factory_capacities(
 @router.post("/factory-capacities/import")
 async def import_factory_capacities(
     file: UploadFile = File(...),
-    x_tos_user: str | None = Header(default=None),
+    actor: str = Depends(_trusted_actor),
 ) -> dict[str, Any]:
     return await _import_master_data(
         file=file,
         import_type="factory_capacity",
         parser=parse_factory_capacity_workbook,
         saver=bulk_upsert_factory_capacities,
-        actor=_actor(x_tos_user),
+        actor=actor,
     )
 
 

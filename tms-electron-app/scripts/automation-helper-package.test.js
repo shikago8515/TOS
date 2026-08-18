@@ -16,8 +16,8 @@ test('automation helper launcher uses reachable public update endpoints by defau
     'utf8',
   )
 
-  assert.match(serverSource, /https:\/\/ai\.tomwell\.net:56130\/tos\/desktop-api\/api\/system\/config\/installer-versions/)
-  assert.match(serverSource, /https:\/\/ai\.tomwell\.net:56130\/tos\/desktop-api\/api\/system\/config\/automation-helper\/download/)
+  assert.match(serverSource, /https:\/\/ai\.tomwell\.net:56130\/api\/system\/config\/installer-versions/)
+  assert.match(serverSource, /https:\/\/ai\.tomwell\.net:56130\/tos\/automation-helper\/download/)
   assert.match(serverSource, /DEFAULT_AUTOMATION_MODULE_MANIFEST_URL/)
   assert.match(serverSource, /isRunningAutomationAppOutdated/)
   assert.match(serverSource, /versionMismatch:\s*true/)
@@ -77,6 +77,25 @@ test('automation helper installers use the independent helper version file', () 
       `${scriptName} must copy the helper version file into the helper payload root`,
     )
   }
+})
+
+test('automation helper installers preserve module hot updates and include evidence runtime', () => {
+  for (const scriptName of helperInstallerScripts) {
+    const source = fs.readFileSync(path.join(scriptsDir, scriptName), 'utf8')
+    assert.match(source, /Copy-(?:Item|AutomationAppsPayload).*automation-apps/)
+    assert.match(source, /run-observer-helper/)
+    assert.match(
+      source,
+      /Copy-Item -LiteralPath \(Join-Path \$ElectronDir "run-observer-helper"\) -Destination \(Join-Path \$PayloadRoot "run-observer-helper"\) -Recurse -Force/,
+    )
+  }
+  const serverSource = fs.readFileSync(
+    path.join(__dirname, '..', 'automation-launcher', 'server.js'),
+    'utf8',
+  )
+  assert.match(serverSource, /\/api\/modules\/sync-all/)
+  assert.match(serverSource, /runAutomationModuleSync/)
+  assert.match(serverSource, /\/api\/run-observer\/evidence\/collect/)
 })
 
 test('automation helper installers fail before publishing without Playwright and XLSX runtimes', () => {
@@ -247,6 +266,23 @@ test('automation helper dependency copier preserves nested Node resolution', () 
   ])
   assert.equal(fs.existsSync(path.join(targetRoot, 'lazystream', 'node_modules', 'readable-stream')), true)
   assert.equal(fs.existsSync(path.join(targetRoot, 'process-nextick-args')), true)
+})
+
+test('automation helper dependency copier materializes pnpm links as real directories', () => {
+  const { copyDependencyClosure } = require('./copy-automation-helper-dependencies')
+  const root = fs.mkdtempSync(path.join(require('os').tmpdir(), 'tos-helper-pnpm-link-'))
+  const sourceRoot = path.join(root, 'source-node-modules')
+  const targetRoot = path.join(root, 'target-node-modules')
+  const pnpmNodeModules = path.join(sourceRoot, '.pnpm', 'ws@8.21.1', 'node_modules')
+  writePackage(pnpmNodeModules, 'ws', { dependencies: {} })
+  fs.mkdirSync(sourceRoot, { recursive: true })
+  fs.symlinkSync(path.join(pnpmNodeModules, 'ws'), path.join(sourceRoot, 'ws'), 'junction')
+
+  copyDependencyClosure({ sourceRoot, targetRoot, packageNames: ['ws'] })
+
+  const packagedWs = path.join(targetRoot, 'ws')
+  assert.equal(fs.lstatSync(packagedWs).isSymbolicLink(), false)
+  assert.equal(fs.existsSync(path.join(packagedWs, 'package.json')), true)
 })
 
 function writePackage(sourceRoot, packageName, packageJson) {

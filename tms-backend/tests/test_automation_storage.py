@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi import HTTPException
 from openpyxl import load_workbook
@@ -17,6 +17,7 @@ from api import automation_storage_api
 from utils import credential_crypto, minio_storage, mysql_store
 from utils.credential_crypto import decrypt_secret, encrypt_secret
 from utils.mysql_store import SCHEMA_DDL
+from utils.request_identity import DataScope
 from api.automation_storage_api import (
     PackingListCheckpointFilePayload,
     PackingListCheckpointPayload,
@@ -121,6 +122,124 @@ class AutomationStorageTests(unittest.TestCase):
         self.assertNotIn("checkpoint_json", sql)
         self.assertNotIn("source_file_json", sql)
         self.assertIn("total_count", sql)
+
+    def test_attempt_id_cannot_be_rebound_to_another_batch(self):
+        cursor = MagicMock()
+        cursor.fetchone.side_effect = [
+            {"batch_id": "batch-owned"},
+            {"batch_id": "batch-other"},
+        ]
+        connection = MagicMock()
+        connection.cursor.return_value.__enter__.return_value = cursor
+        connection_context = MagicMock()
+        connection_context.__enter__.return_value = connection
+        scope = DataScope(
+            tenant_id="11111111-1111-1111-1111-111111111111",
+            user_id="22222222-2222-2222-2222-222222222222",
+            username="owner@example.com",
+            permissions=("tos.portal.use",),
+            visibility="owner",
+        )
+
+        with (
+            patch.object(mysql_store, "ensure_schema"),
+            patch.object(mysql_store, "mysql_connection", return_value=connection_context),
+            self.assertRaises(PermissionError),
+        ):
+            mysql_store.create_automation_batch_attempt(
+                {
+                    "attempt_id": "attempt-collision",
+                    "batch_id": "batch-owned",
+                    "run_id": "run-owned",
+                },
+                scope=scope,
+            )
+
+        executed = [str(call.args[0]).upper() for call in cursor.execute.call_args_list]
+        self.assertFalse(any("INSERT INTO TOS_AUTOMATION_BATCH_ATTEMPTS" in sql for sql in executed))
+
+    def test_checkpoint_file_can_use_an_owned_batch_as_its_scoped_parent(self):
+        cursor = MagicMock()
+        cursor.lastrowid = 91
+        cursor.fetchone.side_effect = [
+            None,
+            None,
+            {"batch_id": "batch-owned"},
+            {
+                "id": 91,
+                "run_id": "batch-owned",
+                "file_role": "result_file",
+                "bucket": "test-bucket",
+                "object_key": "checkpoint/result.pdf",
+            },
+        ]
+        connection = MagicMock()
+        connection.cursor.return_value.__enter__.return_value = cursor
+        connection_context = MagicMock()
+        connection_context.__enter__.return_value = connection
+        scope = DataScope(
+            tenant_id="11111111-1111-1111-1111-111111111111",
+            user_id="22222222-2222-2222-2222-222222222222",
+            username="owner@example.com",
+            permissions=("tos.portal.use",),
+            visibility="owner",
+        )
+
+        with (
+            patch.object(mysql_store, "ensure_schema"),
+            patch.object(mysql_store, "mysql_connection", return_value=connection_context),
+        ):
+            row = mysql_store.insert_automation_run_file(
+                {
+                    "run_id": "batch-owned",
+                    "file_role": "result_file",
+                    "bucket": "test-bucket",
+                    "object_key": "checkpoint/result.pdf",
+                    "original_filename": "result.pdf",
+                    "content_type": "application/pdf",
+                    "file_size": 128,
+                    "sha256": "a" * 64,
+                },
+                scope=scope,
+            )
+
+        self.assertEqual(row["id"], 91)
+        executed = [str(call.args[0]).upper() for call in cursor.execute.call_args_list]
+        self.assertTrue(any("FROM TOS_AUTOMATION_BATCHES" in sql for sql in executed))
+        self.assertTrue(any("INSERT INTO TOS_ACTIVITY_FILES" in sql for sql in executed))
+
+    def test_checkpoint_file_rejects_an_unowned_batch_parent(self):
+        cursor = MagicMock()
+        cursor.fetchone.side_effect = [None, None, None]
+        connection = MagicMock()
+        connection.cursor.return_value.__enter__.return_value = cursor
+        connection_context = MagicMock()
+        connection_context.__enter__.return_value = connection
+        scope = DataScope(
+            tenant_id="11111111-1111-1111-1111-111111111111",
+            user_id="22222222-2222-2222-2222-222222222222",
+            username="owner@example.com",
+            permissions=("tos.portal.use",),
+            visibility="owner",
+        )
+
+        with (
+            patch.object(mysql_store, "ensure_schema"),
+            patch.object(mysql_store, "mysql_connection", return_value=connection_context),
+            self.assertRaises(ValueError),
+        ):
+            mysql_store.insert_automation_run_file(
+                {
+                    "run_id": "batch-other",
+                    "file_role": "result_file",
+                    "bucket": "test-bucket",
+                    "object_key": "checkpoint/result.pdf",
+                },
+                scope=scope,
+            )
+
+        executed = [str(call.args[0]).upper() for call in cursor.execute.call_args_list]
+        self.assertFalse(any("INSERT INTO TOS_ACTIVITY_FILES" in sql for sql in executed))
 
     def test_latest_packing_list_batch_only_loads_full_resumable_batch(self):
         lightweight_rows = [

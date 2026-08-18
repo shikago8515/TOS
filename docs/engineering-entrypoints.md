@@ -6,14 +6,15 @@
 
 | 命令 | 覆盖范围 | 会运行 |
 | --- | --- | --- |
-| `npm run check:quick` | 快速检查 | 工程脚本测试、前端 `lint`、前端 `typecheck`、前端 `test`、后端 `unittest`、Electron script tests |
+| `npm run check:quick` | 快速检查 | 工程脚本测试、前端 `lint`、前端 `typecheck`、前端 `test`、FastAPI `unittest`、Java identity tests、Electron script tests |
 | `npm run check:frontend` | 前端完整检查 | `npm run lint`、`npm run typecheck`、`npm run test`、`npm run build` |
 | `npm run check:backend` | 后端完整检查 | `python -m unittest discover -s tests -t . -v`、`python -m compileall .` |
+| `npm run check:identity` | Java 身份服务检查 | `mvn -f tms-identity-service/pom.xml test` |
 | `npm run check:electron` | Electron 脚本测试 | 自动发现 `tms-electron-app/scripts/*.test.js` 并运行 `node --test` |
 | `npm run check:changed:dry-run` | 变更范围检查预览 | 基于 `gitea/main...HEAD`、staged、working tree 和 untracked 文件打印建议检查，不执行命令 |
 | `npm run check:changed` | 变更范围检查 | 执行 `check:changed:dry-run` 建议的最小检查集；能映射到专项门禁时不升级到 `npm run check:quick` |
 | `npm run check:backend-version` | 本地后端版本哨兵 | 检查本机 `127.0.0.1:8000` 返回版本是否与 `app-version.json` 一致 |
-| `npm run check` | 完整工程检查 | 工程脚本测试、前端完整检查、后端完整检查、Electron 脚本测试 |
+| `npm run check` | 完整工程检查 | 工程脚本测试、前端完整检查、FastAPI 后端完整检查、Java 身份服务测试、Electron 脚本测试 |
 | `npm run ci:install` | Gitea 检查环境依赖安装 | 根目录、前端、Electron、Playwright console 的 `npm ci`，以及在 CI `.venv` 中安装后端 `requirements.txt` |
 | `npm run test:server-package` | 服务器包脚本测试 | `node --test scripts/engineering/package-server-update.test.mjs` |
 | `npm run release:dry-run` | 自动发布预演 | 运行 `semantic-release --dry-run`，预览版本计算、CHANGELOG 和 release notes 生成 |
@@ -30,6 +31,7 @@
 | `npm run server:package` | 服务器更新包生成 | 校验 clean worktree，构建服务器前端，生成 `release/server/tos-server-update-*.tar.gz`；默认由服务器 Gitea 部署脚本调用，本机手动运行只用于备用上传流程 |
 | `npm run server:deploy:beijing` | 北京测试服务器本机一键部署 | 在本机生成标准服务器包，上传到北京服务器 `/home/tosadmin/TOS-source/release/server/`，再通过 SSH 在北京服务器应用更新 |
 | `npm run dev:backend:restart` | 本地后端重启 | 使用工程脚本重启本机 `127.0.0.1:8000` 后端进程 |
+| `npm run dev:identity` | 本地身份服务 | 先校验并确保独立头像 MinIO `127.0.0.1:19010` 可用，再在 `127.0.0.1:8080` 启动 Spring Boot；敏感配置只从 ignored `.env` 注入 |
 | `npm run cleanup:local:dry-run` | 本地运行产物清理预览 | 预览可清理的本地缓存、日志或运行产物，不删除文件 |
 | `npm run cleanup:local` | 本地运行产物清理 | 按清理脚本规则删除本地运行产物；执行前先用 dry-run 核对范围 |
 
@@ -40,6 +42,7 @@
 - 不确定该跑什么时，先运行 `npm run check:changed:dry-run`；确认建议合理后运行 `npm run check:changed`。
 - 前端 UI、文案或局部路由小改：运行 `cd tms-frontend && npm run lint`、`npm run typecheck` 和相关 `vitest`；需要确认构建产物时再运行 `npm run build`。
 - 后端单模块小改：运行对应 `python -m unittest tests.test_xxx -v`、class 或 method；涉及导入边界时再补 `python -m compileall .`。
+- Java 身份服务改动：运行 `npm run check:identity`；涉及登录、会话、验证码、权限或数据库迁移时，不得只用 `-DskipTests compile` 代替测试。
 - 文档、规则、说明或低风险清理改动：先运行 `npm run check:changed:dry-run`，确认后运行 `npm run check:changed`；docs-only 改动应只规划 committed、staged 和 working tree 的 whitespace 检查。
 - 全量文档审计：先用当前源码、`package.json` scripts、`run-checks.mjs`、`run-changed-checks.mjs`、`.gitea/workflows/tos-check.yml`、`moduleCatalog.ts`、后端 API/modules 和 Electron `automation-apps/registry.json` 核对事实；当前有效文档直接修正，历史/恢复/parity/审计类文档只加状态提示和当前权威入口。
 - 公共工具、前后端契约、依赖、版本发布、CI/CD、服务器部署、Electron 打包、认证、下载、发布/打包配置等高风险区域：先运行 `check:changed`，优先执行 workflow、发布配置、服务器包、Electron 脚本或后端专项检查；无法安全缩小范围时再运行 `npm run check:quick`。
@@ -61,6 +64,7 @@
 | `npm run preview:frontend` | `node scripts/engineering/run-npm.mjs --prefix tms-frontend run preview` |
 | `npm run dev:electron` | `node scripts/engineering/run-npm.mjs --prefix tms-electron-app run dev` |
 | `npm run dev:backend:restart` | `node scripts/engineering/restart-local-backend.mjs` |
+| `npm run dev:identity` | `scripts/local/start-local-identity.ps1`：确保本地头像 MinIO 就绪后运行 `mvn -f tms-identity-service/pom.xml spring-boot:run` |
 
 排查页面提示“无法连接后端服务”时，先确认：
 
@@ -75,6 +79,7 @@
 - `check:changed` 是日常开发和本地主线推送前的默认入口；服务器部署、CI/CD、发布、Electron 打包和高风险工程脚本优先使用其专项映射，无法安全缩小时才使用 `check:quick`。
 - 发布、打包、更新清单和安装包校验仍按 `tms-electron-app/README.md` 与 `AGENTS.md` 的发布敏感规则单独执行。
 - `server:package` 只生成服务器 Docker Compose 部署用更新包，不生成 Windows Electron 安装包。默认自己的测试服务器发布由 `scripts/server/deploy-gitea-main.sh` 在服务器 `~/TOS-source` 内调用；北京测试服务器使用 `server:deploy:beijing` 从本机打包、上传并远端应用。
+- 标准服务器包包含 `tms-identity-service` 源码和 `deploy/tos-identity/` 运维模板。应用脚本要求服务器私有 Compose 必须定义 `tos-identity`，并要求部署进程提供 portal、identity、独立 Cloudreve 的三个 HTTPS 公开 URL；本地 readiness 与三个公开探针全部通过后才报告成功。首次上线需先按 `deploy/tos-identity/README.md` 配置私有环境变量、Redis、SMTP、Nginx、DNS 和 HTTPS。
 - 子项目原生命令仍然可用；根目录入口只是日常开发检查的统一编排层。
 
 ## 请求边界
@@ -102,5 +107,5 @@
 - 当前远端检查和发布以 Gitea `main` 为准，入口是 `.gitea/workflows/tos-check.yml`。
 - `main` push 和面向 `main` 的合并请求会运行完整 `npm run check`；`codex/**` 分支 push 不再触发远端全量 CI。
 - 只有 `refs/heads/main` push 且上一条提交不是 `chore(release):` 时，workflow 才会继续运行 `npm run release -- --no-ci`。
-- CI 会设置 `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`，并在 runner 内通过系统包安装 `nodejs`、`npm`、`python3`、`pip`、venv 支持，以及 Electron 自动化脚本测试使用的 `zip`、`unzip`、`lsof`；依赖安装与完整检查都会通过仓库内 `.venv` 暴露的 `PYTHON` 和 `PATH` 运行，避免在 Alpine runner 的 PEP 668 系统 Python 环境中直接安装后端依赖。Alpine CI 只为脚本级检查跳过 `rapidocr` 和 `onnxruntime` 这组可选 OCR engine runtime，正式后端 `requirements.txt` 仍保留完整依赖。当前远端检查不下载浏览器，也不做真实浏览器自动化 smoke。
+- CI 会设置 `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`，并在 runner 内通过系统包安装 `nodejs`、`npm`、`python3`、`pip`、venv 支持、Java 21、Maven，以及 Electron 自动化脚本测试使用的 `zip`、`unzip`、`lsof`；依赖安装与完整检查都会通过仓库内 `.venv` 暴露的 `PYTHON` 和 `PATH` 运行，避免在 Alpine runner 的 PEP 668 系统 Python 环境中直接安装后端依赖。Alpine CI 只为脚本级检查跳过 `rapidocr` 和 `onnxruntime` 这组可选 OCR engine runtime，正式后端 `requirements.txt` 仍保留完整依赖。当前远端检查不下载浏览器，也不做真实浏览器自动化 smoke。
 - 远端检查不运行 `npm run pack`、`npm run build:win`、发布清单写入命令或任何上传发布产物的命令。

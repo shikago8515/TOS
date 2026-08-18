@@ -1,0 +1,14 @@
+{
+  "name": "@tos/run-observer-sdk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/client.mjs",
+    "./diagnostics": "./src/diagnostic-collector.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": { "node": ">=20" }
+}

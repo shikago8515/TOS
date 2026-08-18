@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.luenthai.tos.identity.notification.mapper.NotificationEmailOutboxMapper">
+    <resultMap id="emailOutboxMap" type="com.luenthai.tos.identity.notification.model.NotificationEmailOutboxRecord">
+        <id column="outbox_id" property="outboxId"/>
+        <result column="event_id" property="eventId"/>
+        <result column="recipient_user_id" property="recipientUserId"/>
+        <result column="recipient_email" property="recipientEmail"/>
+        <result column="subject" property="subject"/>
+        <result column="message" property="message"/>
+        <result column="status" property="status"/>
+        <result column="attempt_count" property="attemptCount"/>
+        <result column="next_attempt_at" property="nextAttemptAt"/>
+        <result column="last_error" property="lastError"/>
+        <result column="sent_at" property="sentAt"/>
+        <result column="created_at" property="createdAt"/>
+        <result column="updated_at" property="updatedAt"/>
+    </resultMap>
+
+    <insert id="insertBatchIfAbsent">
+        INSERT IGNORE INTO iam_notification_email_outbox (
+            outbox_id, event_id, recipient_user_id, recipient_email, subject, message,
+            status, attempt_count, next_attempt_at, last_error
+        ) VALUES
+        <foreach collection="records" item="record" separator=",">
+            (
+                #{record.outboxId}, #{record.eventId}, #{record.recipientUserId},
+                #{record.recipientEmail}, #{record.subject}, #{record.message},
+                'PENDING', 0, #{record.nextAttemptAt}, ''
+            )
+        </foreach>
+    </insert>
+
+    <select id="selectDueIds" resultType="string">
+        SELECT outbox_id
+        FROM iam_notification_email_outbox
+        WHERE status IN ('PENDING', 'RETRY', 'PROCESSING')
+          AND next_attempt_at &lt;= #{now}
+        ORDER BY next_attempt_at ASC, outbox_id ASC
+        LIMIT #{limit}
+    </select>
+
+    <update id="claim">
+        UPDATE iam_notification_email_outbox
+        SET status = 'PROCESSING',
+            attempt_count = attempt_count + 1,
+            next_attempt_at = #{leaseUntil},
+            updated_at = CURRENT_TIMESTAMP(6)
+        WHERE outbox_id = #{outboxId}
+          AND status IN ('PENDING', 'RETRY', 'PROCESSING')
+          AND next_attempt_at &lt;= #{now}
+    </update>
+
+    <select id="selectById" resultMap="emailOutboxMap">
+        SELECT outbox_id, event_id, recipient_user_id, recipient_email, subject, message,
+               status, attempt_count, next_attempt_at, last_error, sent_at, created_at, updated_at
+        FROM iam_notification_email_outbox
+        WHERE outbox_id = #{outboxId}
+    </select>
+
+    <update id="markSent">
+        UPDATE iam_notification_email_outbox
+        SET status = 'SENT', sent_at = #{sentAt}, last_error = '', updated_at = CURRENT_TIMESTAMP(6)
+        WHERE outbox_id = #{outboxId}
+          AND status = 'PROCESSING'
+    </update>
+
+    <update id="markRetry">
+        UPDATE iam_notification_email_outbox
+        SET status = CASE WHEN #{terminal} THEN 'FAILED' ELSE 'RETRY' END,
+            next_attempt_at = #{nextAttemptAt},
+            last_error = #{lastError},
+            updated_at = CURRENT_TIMESTAMP(6)
+        WHERE outbox_id = #{outboxId}
+          AND status = 'PROCESSING'
+    </update>
+</mapper>

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.luenthai.tos.identity.integration.mapper.ExternalIdentityLinkMapper">
+    <resultMap id="externalIdentityLinkMap" type="com.luenthai.tos.identity.integration.model.ExternalIdentityLinkRecord">
+        <id column="provider_code" property="providerCode"/>
+        <id column="external_subject" property="externalSubject"/>
+        <result column="user_id" property="userId"/>
+        <result column="created_at" property="createdAt"/>
+        <result column="updated_at" property="updatedAt"/>
+    </resultMap>
+
+    <select id="selectByProviderAndSubject" resultMap="externalIdentityLinkMap">
+        SELECT provider_code, external_subject, user_id, created_at, updated_at
+        FROM iam_external_identity_link
+        WHERE provider_code = #{providerCode}
+          AND external_subject = #{externalSubject}
+    </select>
+
+    <select id="selectByProviderAndUser" resultMap="externalIdentityLinkMap">
+        SELECT provider_code, external_subject, user_id, created_at, updated_at
+        FROM iam_external_identity_link
+        WHERE provider_code = #{providerCode}
+          AND user_id = #{userId}
+    </select>
+
+    <insert id="insert" parameterType="com.luenthai.tos.identity.integration.model.ExternalIdentityLinkRecord">
+        INSERT INTO iam_external_identity_link (provider_code, external_subject, user_id)
+        VALUES (#{providerCode}, #{externalSubject}, #{userId})
+    </insert>
+
+    <update id="updateSubjectForUser">
+        UPDATE iam_external_identity_link
+        SET external_subject = #{externalSubject},
+            updated_at = CURRENT_TIMESTAMP(6)
+        WHERE provider_code = #{providerCode}
+          AND user_id = #{userId}
+    </update>
+</mapper>

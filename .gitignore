@@ -36,6 +36,8 @@ run-artifacts/
 tms-backend/it_invoice_pdf_reorder/runtime/jobs/
 结果excel/
 .local-launcher-data/
+.tos-local/
+deploy/tos-identity/private/
 .tmp-automation-status/
 playwright-user-data/
 browser-sessions/
@@ -78,3 +80,7 @@ backups/
 .remote-audit/
 .local-helper-test/
 .local-launcher-test/
+.tmp/
+.agents/
+tms-frontend/.zcode/
+run-observer/.pytest-*/

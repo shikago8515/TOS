@@ -15,6 +15,13 @@ test('backend unittest discover loads the tests package defaults', async () => {
   assert.equal(Array.from(runChecks.matchAll(new RegExp(escapeRegExp(discoverCommand), 'g'))).length, 2)
 })
 
+test('full and quick checks include the identity deployment boundary gate', async () => {
+  const runChecks = await readFile(join(repoRoot, 'scripts', 'engineering', 'run-checks.mjs'), 'utf8')
+
+  assert.match(runChecks, /identity-deployment-config-test/)
+  assert.match(runChecks, /scripts\/engineering\/identity-deployment-config\.test\.mjs/)
+})
+
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }

@@ -15,10 +15,12 @@
 
 - 计划和历史接口不接收前端静态密钥。当前默认沿用现有自动化账号接口
   的共享访问边界，因此不会让现有公网入口或桌面安装包突然返回 401。
-  当服务器已确认 Nginx / Authelia 会覆盖写入 `Remote-User`、
-  `Remote-Email`、`X-Forwarded-User` 或 `X-Authenticated-User` 后，
+  当服务器已确认 `/tos/desktop-api/` 只使用 Java 身份服务鉴权，且 Nginx 已用
+  Java `/api/v1/authz` 返回的用户名覆盖写入 `Remote-User` 和
+  `X-Forwarded-User` 后，
   才可设置 `TOS_TICKET_SCHEDULER_TRUST_PROXY_IDENTITY=1`；此时后端只保存
-  身份的 SHA-256 摘要，并按摘要隔离计划和历史。
+  身份的 SHA-256 摘要，并按摘要隔离计划和历史。FastAPI 端口必须保持回环绑定，
+  不得允许客户端绕过 Nginx 直接提交这些身份头。
 - Playwright 只在 n8n 容器内监听 `127.0.0.1:3102`，不映射宿主机端口。
 - 容器通过阿里云 Debian 镜像安装 Chromium，并在容器内部提供 Playwright `chrome` 通道兼容入口；桌面小助手仍使用原有 Google Chrome 策略。
 - n8n 管理端默认只绑定宿主机 `127.0.0.1:5678`。
@@ -32,13 +34,15 @@
 
 1. 复制 `.env.example` 为 `.env`，生成四个独立随机密钥。
 2. 将同一个 `TOS_N8N_SERVICE_TOKEN` 配置到 TOS 后端。
-3. 可选：确认 TOS 的 `/tos/desktop-api` 反向代理受 Authelia 保护且会
-   覆盖转发登录身份，再启用身份隔离。例如服务器 Nginx 完成
-   `auth_request` 后应包含：
+3. 可选：确认 TOS 的 `/tos/desktop-api/` 已引入
+   `deploy/tos-identity/nginx-fastapi-auth.inc.conf`，只执行 Java
+   `auth_request /_tos_identity_authz`，并覆盖转发登录身份，再启用身份隔离。
+   兼容现有 Ticket 后端的关键指令为：
 
    ```nginx
-   auth_request_set $tos_remote_user $upstream_http_remote_user;
-   proxy_set_header Remote-User $tos_remote_user;
+   auth_request_set $tos_identity_username $upstream_http_x_tos_username;
+   proxy_set_header Remote-User $tos_identity_username;
+   proxy_set_header X-Forwarded-User $tos_identity_username;
    ```
 
    同时给后端设置：
@@ -47,7 +51,7 @@
    TOS_TICKET_SCHEDULER_TRUST_PROXY_IDENTITY=1
    ```
 
-   未确认这些条件时不要设置该开关；服务仍按现有共享边界运行。
+   未确认 Java 鉴权、身份头覆盖和后端回环绑定时不要设置该开关；服务仍按现有共享边界运行。
 4. 构建并启动：
 
    ```bash

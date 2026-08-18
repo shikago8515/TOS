@@ -7,14 +7,14 @@ function readDashboardSource(): string {
 }
 
 describe('useHomeDashboard source', () => {
-  it('queries and loads process history by history module ids instead of catalog ids', () => {
+  it('loads the complete dashboard from the Java insight API only', () => {
     const source = readDashboardSource()
 
-    expect(source).toContain('homeDashboardHistoryModuleIds')
-    expect(source).not.toContain('homeDashboardHistoryModules.map((module) => module.id)')
-    expect(source).not.toContain('loadModuleHistory(module.id)')
-    expect(source).not.toContain('homeDashboardModules.map((module) => module.id)')
-    expect(source).not.toContain('return homeDashboardModules')
+    expect(source).toContain('fetchHomeDashboard')
+    expect(source).not.toContain('fetchAutomationRunsFromDownloadCenter')
+    expect(source).not.toContain('fetchPersistedProcessHistoryRecords')
+    expect(source).not.toContain('loadModuleHistory')
+    expect(source).not.toContain('localStorage')
   })
 
   it('refreshes cached home tabs on activation without double loading the first mount', () => {
@@ -25,10 +25,11 @@ describe('useHomeDashboard source', () => {
     expect(source).toContain('if (hasLoadedOnce.value)')
   })
 
-  it('uses the environment-aware backend for server and desktop home dashboards', () => {
+  it('requeries Java when a page filter changes', () => {
     const source = readDashboardSource()
 
-    expect(source).not.toContain("backendTarget: 'local'")
-    expect(source).toContain('fetchAutomationRuns({ page: 1, pageSize: 80 })')
+    expect(source).toContain('watch([rangeDays, personFilter, moduleFilter]')
+    expect(source).toContain('personId: personFilter.value')
+    expect(source).toContain('moduleId: moduleFilter.value')
   })
 })

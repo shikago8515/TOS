@@ -28,17 +28,348 @@ wait_for_command() {
   done
 }
 
+require_command() {
+  if ! command -v "$1" >/dev/null 2>&1; then
+    echo "Missing required command: $1" >&2
+    exit 1
+  fi
+}
+
+validate_public_url_contract() {
+  for variable_name in \
+    TOS_PORTAL_PUBLIC_URL \
+    TOS_IDENTITY_PUBLIC_BASE_URL \
+    TOS_CLOUDREVE_PUBLIC_BASE_URL; do
+    if [ -z "${!variable_name:-}" ]; then
+      echo "Missing required non-sensitive deployment URL: $variable_name" >&2
+      return 1
+    fi
+  done
+
+  python3 - \
+    "$TOS_PORTAL_PUBLIC_URL" \
+    "$TOS_IDENTITY_PUBLIC_BASE_URL" \
+    "$TOS_CLOUDREVE_PUBLIC_BASE_URL" <<'PY'
+import sys
+from urllib.parse import urlsplit
+
+
+def parse_https_base(name, value):
+    if value != value.strip() or any(ord(character) < 32 for character in value):
+        raise SystemExit(f"{name} contains whitespace or control characters")
+
+    parsed = urlsplit(value)
+    if parsed.scheme.lower() != "https":
+        raise SystemExit(f"{name} must use https://")
+    if not parsed.hostname:
+        raise SystemExit(f"{name} must include a hostname")
+    if parsed.username is not None or parsed.password is not None:
+        raise SystemExit(f"{name} must not contain credentials")
+    if parsed.query or parsed.fragment:
+        raise SystemExit(f"{name} must not contain a query string or fragment")
+
+    try:
+        parsed.port
+        hostname = parsed.hostname.rstrip(".").encode("idna").decode("ascii").lower()
+    except (UnicodeError, ValueError) as error:
+        raise SystemExit(f"{name} is not a valid HTTPS URL: {error}") from error
+
+    if not hostname:
+        raise SystemExit(f"{name} must include a valid hostname")
+    return hostname
+
+
+portal_host = parse_https_base("TOS_PORTAL_PUBLIC_URL", sys.argv[1])
+identity_host = parse_https_base("TOS_IDENTITY_PUBLIC_BASE_URL", sys.argv[2])
+cloudreve_host = parse_https_base("TOS_CLOUDREVE_PUBLIC_BASE_URL", sys.argv[3])
+
+if cloudreve_host in {portal_host, identity_host}:
+    raise SystemExit(
+        "TOS_CLOUDREVE_PUBLIC_BASE_URL must use a hostname distinct from both TOS and identity"
+    )
+PY
+}
+
+probe_public_200_without_authelia() {
+  local label="$1"
+  local url="$2"
+  local artifact_name="$3"
+  local response_body="$PUBLIC_PROBE_DIR/$artifact_name.body"
+  local response_headers="$PUBLIC_PROBE_DIR/$artifact_name.headers"
+  local status
+
+  if ! status="$(curl \
+    --silent \
+    --show-error \
+    --proto '=https' \
+    --tlsv1.2 \
+    --max-redirs 0 \
+    --connect-timeout 10 \
+    --max-time 20 \
+    --max-filesize 1048576 \
+    --output "$response_body" \
+    --dump-header "$response_headers" \
+    --write-out '%{http_code}' \
+    "$url")"; then
+    echo "$label public probe could not complete" >&2
+    return 1
+  fi
+
+  if [ "$status" != "200" ]; then
+    echo "$label public probe returned HTTP $status; redirects and authentication gateways are not accepted" >&2
+    return 1
+  fi
+
+  if grep -Eiq 'authelia' "$response_headers" "$response_body"; then
+    echo "$label public probe exposed an Authelia response" >&2
+    return 1
+  fi
+}
+
+verify_public_tos_portal() {
+  probe_public_200_without_authelia \
+    "TOS portal" \
+    "$TOS_PORTAL_PUBLIC_URL" \
+    "tos-portal" \
+    && python3 - "$PUBLIC_PROBE_DIR/tos-portal.body" <<'PY'
+import re
+import sys
+
+with open(sys.argv[1], "r", encoding="utf-8") as handle:
+    html = handle.read()
+
+has_app_mount = re.search(r"\bid\s*=\s*['\"]app['\"]", html, flags=re.IGNORECASE)
+has_tos_title = re.search(r"<title[^>]*>\s*TOS\s*</title>", html, flags=re.IGNORECASE)
+if not has_app_mount or not has_tos_title:
+    raise SystemExit("public portal did not return the TOS application shell")
+PY
+}
+
+verify_local_identity_readiness() {
+  local response_body="$PUBLIC_PROBE_DIR/identity-readiness.body"
+  curl -fsS \
+    --connect-timeout 5 \
+    --max-time 10 \
+    --output "$response_body" \
+    http://127.0.0.1:18088/actuator/health/readiness \
+    && python3 - "$response_body" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], "r", encoding="utf-8") as handle:
+    payload = json.load(handle)
+
+if payload.get("status") != "UP":
+    raise SystemExit("identity readiness did not report status=UP")
+PY
+}
+
+verify_local_run_observer_readiness() {
+  docker_compose exec -T "$RUN_OBSERVER_SERVICE" \
+    python -c 'import json,urllib.request; payload=json.load(urllib.request.urlopen("http://127.0.0.1:8090/healthz", timeout=3)); raise SystemExit(0 if payload.get("ready") else 1)'
+}
+
+verify_public_identity_capabilities() {
+  probe_public_200_without_authelia \
+    "identity capabilities" \
+    "${TOS_IDENTITY_PUBLIC_BASE_URL%/}/api/v1/auth/capabilities" \
+    "identity-capabilities" \
+    && python3 - "$PUBLIC_PROBE_DIR/identity-capabilities.body" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], "r", encoding="utf-8") as handle:
+    payload = json.load(handle)
+
+for field in ("registrationEnabled", "passwordResetEnabled"):
+    if not isinstance(payload.get(field), bool):
+        raise SystemExit(f"identity capabilities is missing boolean field: {field}")
+PY
+}
+
+verify_public_cloudreve_ping() {
+  probe_public_200_without_authelia \
+    "Cloudreve ping" \
+    "${TOS_CLOUDREVE_PUBLIC_BASE_URL%/}/api/v4/site/ping" \
+    "cloudreve-ping" \
+    && python3 - "$PUBLIC_PROBE_DIR/cloudreve-ping.body" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], "r", encoding="utf-8") as handle:
+    payload = json.load(handle)
+
+if payload.get("code") != 0 or not isinstance(payload.get("data"), str) or not payload["data"]:
+    raise SystemExit("Cloudreve ping response does not match the Cloudreve v4 contract")
+PY
+}
+
 test -f "$MANIFEST" || { echo "Missing manifest: $MANIFEST"; exit 1; }
 test -d "$SRC/tms-backend" || { echo "Missing backend source in package"; exit 1; }
+test -d "$SRC/tms-identity-service" || { echo "Missing identity service source in package"; exit 1; }
+test -d "$SRC/run-observer" || { echo "Missing Run Observer source in package"; exit 1; }
+test -f "$SRC/deploy/run-observer.compose.yml" || { echo "Missing Run Observer compose overlay in package"; exit 1; }
+test -f "$SRC/deploy/run-observer.env.example" || { echo "Missing Run Observer environment contract in package"; exit 1; }
 test -d "$SRC/tms-frontend" || { echo "Missing frontend source in package"; exit 1; }
 
 VERSION="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$MANIFEST" | head -n 1)"
 test -n "$VERSION" || { echo "Missing version in manifest"; exit 1; }
 
+require_command curl
+require_command docker
+require_command grep
+require_command mktemp
+require_command python3
+require_command sudo
+
+test -f docker-compose.tos.yml || {
+  echo "Missing deployment compose file: $ROOT/docker-compose.tos.yml" >&2
+  exit 1
+}
+
+BASE_COMPOSE_SERVICES="$(sudo docker compose -f docker-compose.tos.yml config --services)"
+if ! grep -Fxq tos-identity <<<"$BASE_COMPOSE_SERVICES"; then
+  echo "Refusing server update: docker-compose.tos.yml must define the tos-identity service" >&2
+  exit 1
+fi
+if ! grep -Fxq tos-backend <<<"$BASE_COMPOSE_SERVICES"; then
+  echo "Refusing server update: docker-compose.tos.yml must define the tos-backend service" >&2
+  exit 1
+fi
+
+RUN_OBSERVER_ENABLED="${TOS_RUN_OBSERVER_ENABLED:-0}"
+case "$RUN_OBSERVER_ENABLED" in
+  0|1) ;;
+  *)
+    echo "TOS_RUN_OBSERVER_ENABLED must be exactly 0 or 1" >&2
+    exit 1
+    ;;
+esac
+
+ACTIVE_COMPOSE_ARGS=(-f docker-compose.tos.yml)
+RUN_OBSERVER_SERVICE=""
+RUN_OBSERVER_ENV_FILE=""
+RUN_OBSERVER_SOURCE_AGENT_ENV_ARGS=()
+if [ "$RUN_OBSERVER_ENABLED" = "1" ]; then
+  if [ -z "${TOS_RUN_OBSERVER_ENV_FILE:-}" ]; then
+    echo "Run Observer is enabled but TOS_RUN_OBSERVER_ENV_FILE is not set" >&2
+    echo "Copy deploy/run-observer.env.example to a server-private file and pass its path explicitly" >&2
+    exit 1
+  fi
+
+  RUN_OBSERVER_ENV_FILE="$TOS_RUN_OBSERVER_ENV_FILE"
+  if [[ "$RUN_OBSERVER_ENV_FILE" != /* ]]; then
+    RUN_OBSERVER_ENV_FILE="$ROOT/$RUN_OBSERVER_ENV_FILE"
+  fi
+  if [ ! -f "$RUN_OBSERVER_ENV_FILE" ]; then
+    echo "Run Observer environment file does not exist: $RUN_OBSERVER_ENV_FILE" >&2
+    exit 1
+  fi
+
+  # Agent signing root is infrastructure state, not a value an operator should
+  # copy into LuenThai Agent. Reuse an explicit valid value when supplied;
+  # otherwise create a server-private persistent overlay exactly once.
+  CONFIGURED_SOURCE_AGENT_TOKEN="$(python3 - "$RUN_OBSERVER_ENV_FILE" <<'PY'
+import sys
+
+path = sys.argv[1]
+for raw_line in open(path, encoding="utf-8-sig"):
+    line = raw_line.strip()
+    if not line or line.startswith("#") or "=" not in line:
+        continue
+    key, value = line.split("=", 1)
+    if key.strip() != "RUN_OBSERVER_SOURCE_AGENT_TOKEN":
+        continue
+    value = value.strip()
+    if len(value) >= 2 and value[:1] == value[-1:] and value[0] in {'"', "'"}:
+        value = value[1:-1]
+    print(value, end="")
+    break
+PY
+)"
+  if [ "${#CONFIGURED_SOURCE_AGENT_TOKEN}" -lt 32 ] || [[ "$CONFIGURED_SOURCE_AGENT_TOKEN" == replace-* ]]; then
+    RUN_OBSERVER_SOURCE_AGENT_SECRET_FILE="${TOS_RUN_OBSERVER_SOURCE_AGENT_SECRET_FILE:-$ROOT/deploy/private/run-observer-source-agent.env}"
+    if [[ "$RUN_OBSERVER_SOURCE_AGENT_SECRET_FILE" != /* ]]; then
+      RUN_OBSERVER_SOURCE_AGENT_SECRET_FILE="$ROOT/$RUN_OBSERVER_SOURCE_AGENT_SECRET_FILE"
+    fi
+    if [ ! -f "$RUN_OBSERVER_SOURCE_AGENT_SECRET_FILE" ]; then
+      mkdir -p "$(dirname "$RUN_OBSERVER_SOURCE_AGENT_SECRET_FILE")"
+      SOURCE_AGENT_SECRET_TMP="$(mktemp "${RUN_OBSERVER_SOURCE_AGENT_SECRET_FILE}.tmp.XXXXXX")"
+      chmod 600 "$SOURCE_AGENT_SECRET_TMP"
+      python3 - "$SOURCE_AGENT_SECRET_TMP" <<'PY'
+import secrets
+import sys
+
+with open(sys.argv[1], "w", encoding="utf-8", newline="\n") as output:
+    output.write("RUN_OBSERVER_SOURCE_AGENT_TOKEN=")
+    output.write(secrets.token_urlsafe(48))
+    output.write("\n")
+PY
+      mv "$SOURCE_AGENT_SECRET_TMP" "$RUN_OBSERVER_SOURCE_AGENT_SECRET_FILE"
+      echo "Generated and persisted the private Source Agent signing root."
+    fi
+    PERSISTED_SOURCE_AGENT_TOKEN="$(python3 - "$RUN_OBSERVER_SOURCE_AGENT_SECRET_FILE" <<'PY'
+import sys
+
+prefix = "RUN_OBSERVER_SOURCE_AGENT_TOKEN="
+for raw_line in open(sys.argv[1], encoding="utf-8-sig"):
+    line = raw_line.strip()
+    if line.startswith(prefix):
+        print(line[len(prefix):].strip(), end="")
+        break
+PY
+)"
+    if [ "${#PERSISTED_SOURCE_AGENT_TOKEN}" -lt 32 ]; then
+      echo "Persistent Source Agent signing root is invalid; refusing silent rotation: $RUN_OBSERVER_SOURCE_AGENT_SECRET_FILE" >&2
+      exit 1
+    fi
+    chmod 600 "$RUN_OBSERVER_SOURCE_AGENT_SECRET_FILE"
+    RUN_OBSERVER_SOURCE_AGENT_ENV_ARGS=(--env-file "$RUN_OBSERVER_SOURCE_AGENT_SECRET_FILE")
+  fi
+
+  ACTIVE_COMPOSE_ARGS=(
+    --env-file "$RUN_OBSERVER_ENV_FILE"
+    "${RUN_OBSERVER_SOURCE_AGENT_ENV_ARGS[@]}"
+    --profile run-observer
+    -f docker-compose.tos.yml
+    -f "$SRC/deploy/run-observer.compose.yml"
+  )
+  if ! sudo docker compose "${ACTIVE_COMPOSE_ARGS[@]}" config >/dev/null; then
+    echo "Refusing server update: Run Observer overlay or private environment is invalid" >&2
+    exit 1
+  fi
+
+  RUN_OBSERVER_COMPOSE_SERVICES="$(sudo docker compose "${ACTIVE_COMPOSE_ARGS[@]}" config --services)"
+  if ! grep -Fxq run-observer <<<"$RUN_OBSERVER_COMPOSE_SERVICES"; then
+    echo "Refusing server update: enabled Run Observer overlay must define run-observer" >&2
+    exit 1
+  fi
+  if ! grep -Fxq tos-backend <<<"$RUN_OBSERVER_COMPOSE_SERVICES"; then
+    echo "Refusing server update: Run Observer overlay must extend the existing tos-backend service" >&2
+    exit 1
+  fi
+  RUN_OBSERVER_SERVICE="run-observer"
+else
+  echo "NOTICE: Run Observer integration is disabled (TOS_RUN_OBSERVER_ENABLED=0)." >&2
+  echo "The source and opt-in contract will be updated, but AI monitoring will not be reported as active." >&2
+fi
+
+docker_compose() {
+  sudo docker compose "${ACTIVE_COMPOSE_ARGS[@]}" "$@"
+}
+
+validate_public_url_contract
+
 mkdir -p backups .deploy_uploads/applied
 
 cp -a tms-backend "backups/tms-backend.$DEPLOY_ID"
 cp -a tms-frontend "backups/tms-frontend.$DEPLOY_ID"
+if [ -d tms-identity-service ]; then
+  cp -a tms-identity-service "backups/tms-identity-service.$DEPLOY_ID"
+fi
+if [ -d run-observer ]; then
+  cp -a run-observer "backups/run-observer.$DEPLOY_ID"
+fi
 if [ -f app-version.json ]; then
   cp -a app-version.json "backups/app-version.$DEPLOY_ID.json"
 fi
@@ -54,6 +385,19 @@ cp -a "$SRC/tms-backend/app_version.py" tms-backend/
 cp -a "$SRC/tms-backend/main.py" tms-backend/
 cp -a "$SRC/tms-backend/backend_launcher.py" tms-backend/
 cp -a "$SRC/tms-backend/requirements.txt" tms-backend/
+
+mkdir -p tms-identity-service
+rm -rf tms-identity-service/src
+cp -a "$SRC/tms-identity-service/src" tms-identity-service/
+cp -a "$SRC/tms-identity-service/pom.xml" tms-identity-service/
+cp -a "$SRC/tms-identity-service/Dockerfile" tms-identity-service/
+cp -a "$SRC/tms-identity-service/.dockerignore" tms-identity-service/
+
+rm -rf run-observer
+cp -a "$SRC/run-observer" run-observer
+mkdir -p deploy
+cp -a "$SRC/deploy/run-observer.compose.yml" deploy/run-observer.compose.yml
+cp -a "$SRC/deploy/run-observer.env.example" deploy/run-observer.env.example
 
 rm -rf tms-frontend/src tms-frontend/dist
 cp -a "$SRC/tms-frontend/src" tms-frontend/
@@ -74,12 +418,40 @@ else
   echo "Building Docker images with Docker layer cache"
 fi
 
-sudo docker compose -f docker-compose.tos.yml build "${BUILD_ARGS[@]}" tos-backend tos-frontend
-sudo docker compose -f docker-compose.tos.yml up -d tos-backend tos-frontend
-sudo docker compose -f docker-compose.tos.yml ps
+if [ -n "$RUN_OBSERVER_SERVICE" ]; then
+  docker_compose build "${BUILD_ARGS[@]}" tos-backend tos-frontend "$RUN_OBSERVER_SERVICE"
+  docker_compose up -d "$RUN_OBSERVER_SERVICE" tos-backend tos-frontend
+else
+  docker_compose build "${BUILD_ARGS[@]}" tos-backend tos-frontend
+  docker_compose up -d tos-backend tos-frontend
+fi
+docker_compose build "${BUILD_ARGS[@]}" tos-identity
+docker_compose up -d tos-identity
+docker_compose ps
+
+PUBLIC_PROBE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/tos-public-probe.XXXXXX")"
+cleanup_public_probe_dir() {
+  rm -f -- \
+    "$PUBLIC_PROBE_DIR/tos-portal.body" \
+    "$PUBLIC_PROBE_DIR/tos-portal.headers" \
+    "$PUBLIC_PROBE_DIR/identity-readiness.body" \
+    "$PUBLIC_PROBE_DIR/identity-capabilities.body" \
+    "$PUBLIC_PROBE_DIR/identity-capabilities.headers" \
+    "$PUBLIC_PROBE_DIR/cloudreve-ping.body" \
+    "$PUBLIC_PROBE_DIR/cloudreve-ping.headers"
+  rmdir -- "$PUBLIC_PROBE_DIR" 2>/dev/null || true
+}
+trap cleanup_public_probe_dir EXIT
 
 wait_for_command "backend API" curl -fsS http://127.0.0.1:18000/
 wait_for_command "frontend static site" curl -fsSI http://127.0.0.1:18080/
+wait_for_command "identity readiness" verify_local_identity_readiness
+if [ -n "$RUN_OBSERVER_SERVICE" ]; then
+  wait_for_command "Run Observer readiness" verify_local_run_observer_readiness
+fi
+wait_for_command "public TOS portal" verify_public_tos_portal
+wait_for_command "public identity capabilities" verify_public_identity_capabilities
+wait_for_command "public Cloudreve ping" verify_public_cloudreve_ping
 
 sync_release_update_record() {
   if ! command -v python3 >/dev/null 2>&1; then
@@ -163,4 +535,9 @@ if [ -n "${PKG:-}" ] && [ -f "$PKG" ]; then
   mv "$PKG" ".deploy_uploads/applied/"
 fi
 
+if [ "$RUN_OBSERVER_ENABLED" = "1" ]; then
+  echo "Run Observer integration: ENABLED and readiness verified"
+else
+  echo "Run Observer integration: DISABLED (explicit opt-in required)"
+fi
 echo "Applied TOS server update $VERSION with deployId=$DEPLOY_ID"

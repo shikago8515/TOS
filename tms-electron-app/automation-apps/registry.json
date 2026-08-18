@@ -24,6 +24,11 @@
   },
   {
     "id": "shipping-automation-demo",
+    "runObserverComponents": [
+      "shipping-automation",
+      "xinlongtai-shipping-automation",
+      "shipping-automation-2"
+    ],
     "name": "Shipping Automation Demo",
     "provider": "Playwright",
     "category": "网页自动化",

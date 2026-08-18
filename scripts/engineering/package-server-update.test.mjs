@@ -81,9 +81,154 @@ test('server apply script uses Docker cache by default with an opt-in no-cache r
   assert.match(deployScript, /BUILD_ARGS\+=\(--no-cache\)/)
   assert.match(
     deployScript,
-    /sudo docker compose -f docker-compose\.tos\.yml build "\$\{BUILD_ARGS\[@\]\}" tos-backend tos-frontend/,
+    /docker_compose build "\$\{BUILD_ARGS\[@\]\}" tos-backend tos-frontend/,
   )
   assert.doesNotMatch(deployScript, /build --no-cache tos-backend tos-frontend/)
+})
+
+test('server apply script requires and starts the Java identity service', async () => {
+  const deployScript = await readFile(new URL('../server/apply-server-update.sh', import.meta.url), 'utf8')
+
+  assert.match(deployScript, /Missing identity service source in package/)
+  assert.match(deployScript, /cp -a "\$SRC\/tms-identity-service\/src" tms-identity-service\//)
+  assert.match(deployScript, /cp -a "\$SRC\/tms-identity-service\/\.dockerignore" tms-identity-service\//)
+  assert.match(deployScript, /grep -Fxq tos-identity <<<"\$BASE_COMPOSE_SERVICES"/)
+  assert.match(deployScript, /Refusing server update: docker-compose\.tos\.yml must define the tos-identity service/)
+  assert.match(deployScript, /build "\$\{BUILD_ARGS\[@\]\}" tos-identity/)
+  assert.match(deployScript, /up -d tos-identity/)
+  assert.match(deployScript, /wait_for_command "identity readiness" verify_local_identity_readiness/)
+  assert.match(deployScript, /payload\.get\("status"\) != "UP"/)
+  assert.doesNotMatch(deployScript, /IDENTITY_ENABLED/)
+  assert.doesNotMatch(deployScript, /identity service was staged but not started/)
+})
+
+test('server apply script uses an explicit fail-closed Run Observer overlay gate', async () => {
+  const deployScript = await readFile(new URL('../server/apply-server-update.sh', import.meta.url), 'utf8')
+
+  assert.match(deployScript, /Missing Run Observer source in package/)
+  assert.match(deployScript, /Missing Run Observer compose overlay in package/)
+  assert.match(deployScript, /Missing Run Observer environment contract in package/)
+  assert.match(deployScript, /TOS_RUN_OBSERVER_ENABLED:-0/)
+  assert.match(deployScript, /TOS_RUN_OBSERVER_ENABLED must be exactly 0 or 1/)
+  assert.match(deployScript, /TOS_RUN_OBSERVER_ENV_FILE is not set/)
+  assert.match(deployScript, /Run Observer environment file does not exist/)
+  assert.match(deployScript, /--env-file "\$RUN_OBSERVER_ENV_FILE"/)
+  assert.match(deployScript, /run-observer-source-agent\.env/)
+  assert.match(deployScript, /secrets\.token_urlsafe\(48\)/)
+  assert.match(deployScript, /Generated and persisted the private Source Agent signing root/)
+  assert.match(deployScript, /refusing silent rotation/)
+  assert.match(deployScript, /RUN_OBSERVER_SOURCE_AGENT_ENV_ARGS=\(--env-file/)
+  assert.match(deployScript, /--profile run-observer/)
+  assert.match(deployScript, /-f docker-compose\.tos\.yml/)
+  assert.match(deployScript, /-f "\$SRC\/deploy\/run-observer\.compose\.yml"/)
+  assert.match(deployScript, /Run Observer overlay or private environment is invalid/)
+  assert.match(deployScript, /RUN_OBSERVER_SERVICE=""/)
+  assert.match(deployScript, /RUN_OBSERVER_SERVICE="run-observer"/)
+  assert.match(deployScript, /cp -a "\$SRC\/run-observer" run-observer/)
+  assert.match(deployScript, /cp -a "\$SRC\/deploy\/run-observer\.compose\.yml" deploy\/run-observer\.compose\.yml/)
+  assert.match(deployScript, /cp -a "\$SRC\/deploy\/run-observer\.env\.example" deploy\/run-observer\.env\.example/)
+  assert.match(deployScript, /if \[ -n "\$RUN_OBSERVER_SERVICE" \]; then/)
+  assert.match(deployScript, /wait_for_command "Run Observer readiness"/)
+  assert.match(deployScript, /AI monitoring will not be reported as active/)
+  assert.match(deployScript, /Run Observer integration: ENABLED and readiness verified/)
+  assert.match(deployScript, /Run Observer integration: DISABLED \(explicit opt-in required\)/)
+  assert.doesNotMatch(deployScript, /source staged; optional Docker service is not enabled/)
+})
+
+test('Run Observer server overlay wires backend tokens and an explicit shared network', async () => {
+  const overlay = await readFile(
+    new URL('../../deploy/run-observer.compose.yml', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(overlay, /tos-backend:/)
+  assert.match(overlay, /RUN_OBSERVER_URL: \$\{RUN_OBSERVER_URL:\?required\}/)
+  assert.match(overlay, /RUN_OBSERVER_INGEST_TOKEN: \$\{RUN_OBSERVER_INGEST_TOKEN:\?required\}/)
+  assert.match(overlay, /RUN_OBSERVER_INTERNAL_TOKEN: \$\{RUN_OBSERVER_INTERNAL_TOKEN:\?required\}/)
+  assert.match(overlay, /RUN_OBSERVER_SOURCE_AGENT_TOKEN: \$\{RUN_OBSERVER_SOURCE_AGENT_TOKEN:\?required\}/)
+  assert.match(overlay, /condition: service_healthy/)
+  assert.match(overlay, /context: \.\/run-observer/)
+  assert.match(overlay, /RUN_OBSERVER_MYSQL_HOST: \$\{RUN_OBSERVER_MYSQL_HOST:\?required\}/)
+  assert.match(overlay, /RUN_OBSERVER_DOCKER_NETWORK:\?required/)
+  assert.match(overlay, /external: true/)
+  assert.match(overlay, /healthcheck:/)
+  assert.match(overlay, /RUN_OBSERVER_SOURCE_AGENT_LEASE_SECONDS/)
+  assert.match(overlay, /RUN_OBSERVER_SOURCE_AGENT_REGISTRATION_TTL_SECONDS/)
+  assert.match(overlay, /RUN_OBSERVER_SOURCE_AGENT_POLL_MAX_WAIT_SECONDS/)
+  assert.match(overlay, /RUN_OBSERVER_SOURCE_AGENT_MAX_ATTEMPTS/)
+})
+
+test('Run Observer environment template contains no real secret and documents every gate input', async () => {
+  const environmentExample = await readFile(
+    new URL('../../deploy/run-observer.env.example', import.meta.url),
+    'utf8',
+  )
+
+  assert.match(environmentExample, /RUN_OBSERVER_URL=http:\/\/run-observer:8090/)
+  assert.match(environmentExample, /RUN_OBSERVER_DOCKER_NETWORK=/)
+  assert.match(environmentExample, /RUN_OBSERVER_INGEST_TOKEN=replace-/)
+  assert.match(environmentExample, /RUN_OBSERVER_INTERNAL_TOKEN=replace-/)
+  assert.match(environmentExample, /RUN_OBSERVER_SOURCE_AGENT_TOKEN=replace-/)
+  assert.match(environmentExample, /RUN_OBSERVER_MYSQL_HOST=replace-/)
+  assert.match(environmentExample, /RUN_OBSERVER_CONFIG_ENCRYPTION_KEY=replace-/)
+  for (const line of environmentExample.split(/\r?\n/)) {
+    const secretEntry = line.match(/^(RUN_OBSERVER_(?:[A-Z_]*(?:TOKEN|PASSWORD|KEY)))=(.*)$/)
+    if (secretEntry) {
+      assert.match(secretEntry[2], /^replace-/)
+    }
+  }
+})
+
+test('server apply script enforces identity and public URL preflight before changing deployed files', async () => {
+  const deployScript = await readFile(new URL('../server/apply-server-update.sh', import.meta.url), 'utf8')
+  const composeGateIndex = deployScript.indexOf('grep -Fxq tos-identity <<<"$BASE_COMPOSE_SERVICES"')
+  const observerGateIndex = deployScript.indexOf('Run Observer overlay or private environment is invalid')
+  const publicUrlGateIndex = deployScript.search(/\r?\nvalidate_public_url_contract\r?\n/)
+  const firstCopyOrBackupIndex = deployScript.indexOf('mkdir -p backups .deploy_uploads/applied')
+
+  assert.match(deployScript, /TOS_PORTAL_PUBLIC_URL/)
+  assert.match(deployScript, /TOS_IDENTITY_PUBLIC_BASE_URL/)
+  assert.match(deployScript, /TOS_CLOUDREVE_PUBLIC_BASE_URL/)
+  assert.match(deployScript, /must use https:\/\//)
+  assert.match(deployScript, /must not contain credentials/)
+  assert.match(deployScript, /must not contain a query string or fragment/)
+  assert.match(deployScript, /must use a hostname distinct from both TOS and identity/)
+  assert(composeGateIndex > -1)
+  assert(observerGateIndex > -1)
+  assert(publicUrlGateIndex > -1)
+  assert(firstCopyOrBackupIndex > -1)
+  assert(composeGateIndex < firstCopyOrBackupIndex)
+  assert(observerGateIndex < firstCopyOrBackupIndex)
+  assert(publicUrlGateIndex < firstCopyOrBackupIndex)
+})
+
+test('server apply script rejects redirects and Authelia before reporting public deployment success', async () => {
+  const deployScript = await readFile(new URL('../server/apply-server-update.sh', import.meta.url), 'utf8')
+
+  assert.match(deployScript, /--proto '=https'/)
+  assert.match(deployScript, /--max-redirs 0/)
+  assert.match(deployScript, /if \[ "\$status" != "200" \]; then/)
+  assert.match(deployScript, /grep -Eiq 'authelia'/)
+  assert.match(deployScript, /wait_for_command "public TOS portal"/)
+  assert.match(deployScript, /public portal did not return the TOS application shell/)
+  assert.match(deployScript, /\/api\/v1\/auth\/capabilities/)
+  assert.match(deployScript, /"registrationEnabled", "passwordResetEnabled"/)
+  assert.match(deployScript, /wait_for_command "public Cloudreve ping"/)
+  assert.match(deployScript, /\/api\/v4\/site\/ping/)
+  assert.match(deployScript, /Cloudreve ping response does not match the Cloudreve v4 contract/)
+
+  const identityStartIndex = deployScript.indexOf('up -d tos-identity')
+  const readinessIndex = deployScript.indexOf('wait_for_command "identity readiness"')
+  const portalProbeIndex = deployScript.indexOf('wait_for_command "public TOS portal"')
+  const capabilitiesProbeIndex = deployScript.indexOf('wait_for_command "public identity capabilities"')
+  const cloudreveProbeIndex = deployScript.indexOf('wait_for_command "public Cloudreve ping"')
+  const successIndex = deployScript.indexOf('echo "Applied TOS server update')
+
+  assert(identityStartIndex < readinessIndex)
+  assert(readinessIndex < portalProbeIndex)
+  assert(portalProbeIndex < capabilitiesProbeIndex)
+  assert(capabilitiesProbeIndex < cloudreveProbeIndex)
+  assert(cloudreveProbeIndex < successIndex)
 })
 
 test('Gitea main deployment script keeps source and deployment directories separate', async () => {
@@ -114,6 +259,10 @@ test('Gitea main deployment script packages and applies the standard server upda
   assert.match(deployScript, /npm run server:package:dry-run/)
   assert.match(deployScript, /npm run server:package/)
   assert.match(deployScript, /deploy\/apply-server-update\.sh/)
+  assert.match(deployScript, /TOS_PORTAL_PUBLIC_URL/)
+  assert.match(deployScript, /TOS_IDENTITY_PUBLIC_BASE_URL/)
+  assert.match(deployScript, /TOS_CLOUDREVE_PUBLIC_BASE_URL/)
+  assert.match(deployScript, /Missing required non-sensitive deployment URL/)
   assert.match(deployScript, /wait_for_command\(\) \{/)
   assert.match(deployScript, /TOS_VERIFY_RETRIES:-30/)
   assert.match(deployScript, /wait_for_command "backend API" curl -fsS http:\/\/127\.0\.0\.1:18000\//)
@@ -147,6 +296,12 @@ test('local Beijing deployment script packages, uploads, and applies the standar
   assert.match(deployScript, /ssh/)
   assert.match(deployScript, /deploy\/apply-server-update\.sh/)
   assert.match(deployScript, /TOS_DOCKER_NO_CACHE/)
+  assert.match(deployScript, /Get-RequiredProcessEnvironmentValue/)
+  assert.match(deployScript, /TOS_PORTAL_PUBLIC_URL/)
+  assert.match(deployScript, /TOS_IDENTITY_PUBLIC_BASE_URL/)
+  assert.match(deployScript, /TOS_CLOUDREVE_PUBLIC_BASE_URL/)
+  assert.match(deployScript, /ConvertTo-Utf8Base64/)
+  assert.match(deployScript, /base64 --decode/)
   assert.match(deployScript, /http:\/\/127\.0\.0\.1\/tos\/desktop-api\/health/)
   assert.match(deployScript, /http:\/\/127\.0\.0\.1\/tos\//)
   assert.match(deployScript, /\$normalizedInputText = \$InputText -replace "`r`n\?", "`n"/)
@@ -353,12 +508,29 @@ test('creates a server update archive with manifest and only deployable paths', 
   assert(entries.includes('app-version.json'))
   assert(entries.includes('tms-backend/app_version.py'))
   assert(entries.includes('tms-backend/data/release_updates_seed.json'))
+  assert(entries.includes('tms-identity-service/pom.xml'))
+  assert(entries.includes('tms-identity-service/src/main/java/Application.java'))
+  assert(entries.includes('tms-identity-service/Dockerfile'))
+  assert(entries.includes('tms-identity-service/.dockerignore'))
+  assert(entries.includes('deploy/tos-identity/README.md'))
+  assert(entries.includes('deploy/tos-identity/docker-compose.identity.example.yml'))
+  assert(entries.includes('deploy/tos-identity/nginx-public-tos-no-authelia.inc.conf'))
+  assert(entries.includes('deploy/tos-identity/public-deployment-urls.env.example'))
+  assert(entries.includes('run-observer/app/main.py'))
+  assert(entries.includes('run-observer/agent_runtime/runtime.py'))
+  assert(entries.includes('run-observer/migrations/001_initial.sql'))
+  assert(entries.includes('run-observer/Dockerfile'))
+  assert(entries.includes('deploy/run-observer.compose.yml'))
+  assert(entries.includes('deploy/run-observer.env.example'))
   assert(entries.includes('tms-frontend/dist/index.html'))
   assert(!entries.some((entry) => entry.includes('node_modules/')))
-  assert(!entries.some((entry) => entry.includes('Dockerfile')))
+  assert(!entries.some((entry) => entry === 'tms-backend/Dockerfile'))
+  assert(!entries.some((entry) => entry === 'tms-frontend/Dockerfile'))
   assert(!entries.some((entry) => entry.includes('nginx.conf')))
   assert(!entries.some((entry) => entry.includes('docker-compose.tos.yml')))
   assert(!entries.some((entry) => entry.includes('authelia/')))
+  assert(!entries.some((entry) => entry.includes('deploy/tos-identity/private/')))
+  assert(!entries.some((entry) => entry.endsWith('.env')))
 
   const deployScript = await readFile(join(result.stagingRoot, 'deploy', 'apply-server-update.sh'), 'utf8')
   assert.equal(deployScript.includes('\r'), false)
@@ -372,6 +544,13 @@ test('creates a server update archive with manifest and only deployable paths', 
   assert.equal(manifest.gitDirty, false)
   assert.equal(manifest.backendUrl, '/tos/desktop-api')
   assert(manifest.includedPaths.includes('tms-frontend/dist'))
+  assert(manifest.includedPaths.includes('tms-identity-service/src'))
+  assert(manifest.includedPaths.includes('deploy/tos-identity/README.md'))
+  assert(manifest.includedPaths.includes('run-observer/app'))
+  assert(manifest.includedPaths.includes('run-observer/agent_runtime'))
+  assert(manifest.includedPaths.includes('deploy/run-observer.compose.yml'))
+  assert(manifest.includedPaths.includes('deploy/run-observer.env.example'))
+  assert(!manifest.includedPaths.includes('deploy/tos-identity'))
   assert.deepEqual(manifest.releaseUpdateRecord, {
     recordKey: `git-${gitInfo.commit}`,
     version: '0.9.8-beta.3.3',
@@ -427,6 +606,61 @@ async function createFixture({
   await writeText(join(root, 'tms-backend', 'templates', 'template.txt'), 'template\n')
   await writeText(join(root, 'tms-backend', 'utils', 'file_utils.py'), '# utils\n')
   await writeJson(join(root, 'tms-backend', 'data', 'release_updates_seed.json'), [])
+
+  await writeText(join(root, 'tms-identity-service', 'pom.xml'), '<project></project>\n')
+  await writeText(join(root, 'tms-identity-service', 'src', 'main', 'java', 'Application.java'), 'class Application {}\n')
+  await writeText(join(root, 'tms-identity-service', 'Dockerfile'), 'FROM eclipse-temurin:21-jre\n')
+  await writeText(join(root, 'tms-identity-service', '.dockerignore'), '.env*\ntarget/\n')
+
+  await writeText(join(root, 'deploy', 'tos-identity', 'README.md'), '# Identity deployment templates\n')
+  await writeText(
+    join(root, 'deploy', 'tos-identity', 'docker-compose.identity.example.yml'),
+    'services:\n  tos-identity:\n    build: ./tms-identity-service\n',
+  )
+  await writeText(
+    join(root, 'deploy', 'tos-identity', 'nginx-public-tos-no-authelia.inc.conf'),
+    'auth_request off;\nauth_basic off;\n',
+  )
+  await writeText(
+    join(root, 'deploy', 'tos-identity', 'nginx-cloudreve-independent-server.example.conf'),
+    'server { listen 443 ssl; }\n',
+  )
+  await writeText(
+    join(root, 'deploy', 'tos-identity', 'nginx-fastapi-auth.inc.conf'),
+    'auth_request /_tos_identity_authz;\n',
+  )
+  await writeText(
+    join(root, 'deploy', 'tos-identity', 'nginx-identity-rate-limit.http.conf'),
+    'limit_req_zone $binary_remote_addr zone=identity:10m rate=10r/s;\n',
+  )
+  await writeText(
+    join(root, 'deploy', 'tos-identity', 'nginx-identity.locations.conf'),
+    'location /tos/identity-api/ {}\n',
+  )
+  await writeText(
+    join(root, 'deploy', 'tos-identity', 'public-deployment-urls.env.example'),
+    'TOS_PORTAL_PUBLIC_URL=https://tos.example.test/tos/\n',
+  )
+  await writeText(
+    join(root, 'deploy', 'tos-identity', 'private', 'tos-identity.env'),
+    'TOS_IDENTITY_DB_PASSWORD=sentinel-must-not-ship\n',
+  )
+
+  await writeText(join(root, 'run-observer', 'app', 'main.py'), 'app = object()\n')
+  await writeText(join(root, 'run-observer', 'agent_runtime', 'runtime.py'), '# runtime\n')
+  await writeText(join(root, 'run-observer', 'contracts', 'run-event-v1.schema.json'), '{}\n')
+  await writeText(join(root, 'run-observer', 'migrations', '001_initial.sql'), 'SELECT 1;\n')
+  await writeText(join(root, 'run-observer', 'requirements.txt'), 'fastapi\n')
+  await writeText(join(root, 'run-observer', 'Dockerfile'), 'FROM python:3.12-slim\n')
+  await writeText(join(root, 'run-observer', '.dockerignore'), '.env*\n')
+  await writeText(join(root, 'run-observer', '.env.example'), 'RUN_OBSERVER_INGEST_TOKEN=\n')
+  await writeText(join(root, 'run-observer', 'docker-compose.fragment.yml'), 'services: {}\n')
+  await writeText(join(root, 'run-observer', 'README.md'), '# Run Observer\n')
+  await writeText(join(root, 'deploy', 'run-observer.compose.yml'), 'services: {}\n')
+  await writeText(
+    join(root, 'deploy', 'run-observer.env.example'),
+    'RUN_OBSERVER_URL=http://run-observer:8090\n',
+  )
 
   await writeText(join(root, 'tms-frontend', 'index.html'), '<div id="app"></div>\n')
   await writeJson(join(root, 'tms-frontend', 'package.json'), { name: 'fixture' })
