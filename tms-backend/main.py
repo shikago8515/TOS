@@ -56,6 +56,7 @@ from api.excel_template_mapper_api import router as excel_template_mapper_router
 from api.task_queue_api import router as task_queue_router
 from api.oc_master_data_api import router as oc_master_data_router
 from api.oc_available_api import router as oc_available_router
+from api.delay_report_api import router as delay_report_router
 from modules.download_center_service.api import router as download_center_router
 from utils.credential_crypto import validate_credential_key
 
@@ -192,6 +193,7 @@ app.include_router(excel_template_mapper_router, prefix="/api")
 app.include_router(task_queue_router, prefix="/api")
 app.include_router(oc_master_data_router, prefix="/api")
 app.include_router(oc_available_router, prefix="/api")
+app.include_router(delay_report_router, prefix="/api")
 app.include_router(download_center_router, prefix="/api")
 
 

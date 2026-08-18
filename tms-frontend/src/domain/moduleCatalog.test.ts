@@ -49,6 +49,7 @@ describe('moduleCatalog', () => {
     expect(databaseModules.map((module) => module.id)).toEqual([
       'database-factories',
       'database-all-styles',
+      'database-delay-report',
       'database-factory-oc',
     ])
     expect(getModuleById('database-factories')).toMatchObject({
@@ -60,6 +61,12 @@ describe('moduleCatalog', () => {
       path: '/database/all-styles',
       routeName: 'database-all-styles',
       navLabel: 'All Styles',
+    })
+    expect(getModuleById('database-delay-report')).toMatchObject({
+      path: '/database/delay-report',
+      routeName: 'database-delay-report',
+      navLabel: 'Delay Report',
+      order: 15,
     })
     expect(getModuleById('database-factory-oc')).toMatchObject({
       path: '/database/factory-oc',

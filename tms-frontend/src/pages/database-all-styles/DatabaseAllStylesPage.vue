@@ -10,82 +10,73 @@
     @search="applyFilters"
   >
     <template #toolbar="{ isPageFullscreen, togglePageFullscreen }">
-      <div class="workbook-toolbar" aria-label="All Styles 操作栏">
-        <ElSelect v-model="activeDataView" class="workbook-data-view" size="small" @change="applyDataView">
-          <ElOption label="Forecast View" value="forecast" />
-          <ElOption label="Style Identity" value="identity" />
-        </ElSelect>
-        <span v-if="isSummaryView" class="summary-mode-indicator">汇总视图</span>
-        <ElButton
-          class="workbook-save"
-          type="primary"
-          size="small"
-          :icon="Check"
-          :loading="saving"
-          :disabled="unsavedCount === 0"
-          @click="saveChanges"
-        >
-          保存更改
-        </ElButton>
-        <span v-if="unsavedCount" class="save-pulse" aria-hidden="true" />
-        <span class="toolbar-divider" />
-        <ElButton text size="small" :icon="ArrowLeft" :disabled="!undoStack.length" @click="undo">撤销</ElButton>
-        <ElButton text size="small" :icon="ArrowRight" :disabled="!redoStack.length" @click="redo">重做</ElButton>
-        <span class="toolbar-divider" />
-        <ElButton text size="small" :icon="CopyDocument" @click="copySelectedRows">复制</ElButton>
-        <ElButton text size="small" :icon="DocumentCopy" :disabled="isSummaryView" @click="pasteFromClipboard">粘贴</ElButton>
-        <ElButton text size="small" :icon="Delete" :disabled="isSummaryView || !selectedKeys.length" @click="deleteSelectedRows">删除行</ElButton>
-        <ElButton text size="small" :icon="EditPen" :disabled="isSummaryView" @click="openBatchEdit">批量修改</ElButton>
-        <span class="toolbar-divider" />
-        <ElButton text size="small" :icon="Upload" :loading="importing" @click="selectImportFile">导入</ElButton>
-        <ElButton text size="small" :icon="Download" :loading="exporting" @click="exportData">导出</ElButton>
-        <OcWorkbookAppearancePopover :model-value="appearance" @update:model-value="updateAppearance" />
-        <ElPopover placement="bottom-end" trigger="click" :width="210">
-          <div class="column-picker">
-            <strong>显示列</strong>
-            <ElCheckboxGroup v-model="visibleColumns" @change="handleVisibleColumnsChange">
-              <ElCheckbox v-for="column in columnDefinitions" :key="column.key" :value="column.key">
-                {{ column.label }}
-              </ElCheckbox>
-            </ElCheckboxGroup>
-            <p v-if="isSummaryView" class="column-picker__hint">
-              当前数量按可见列合计；同时隐藏 Factory Code 与 Factory 时跨工厂汇总。
-            </p>
-          </div>
-          <template #reference>
-            <ElButton text size="small" :icon="Operation">显示列</ElButton>
-          </template>
-        </ElPopover>
-        <ElDropdown trigger="click" @command="handleMoreCommand">
-          <ElButton text size="small" :icon="MoreFilled">更多</ElButton>
-          <template #dropdown>
-            <ElDropdownMenu>
-              <ElDropdownItem command="refresh" :icon="Refresh">刷新数据</ElDropdownItem>
-              <ElDropdownItem command="insert" :icon="Plus" :disabled="isSummaryView">插入空白行</ElDropdownItem>
-              <ElDropdownItem command="template" :icon="Document">下载模板</ElDropdownItem>
-              <ElDropdownItem command="factory" :icon="OfficeBuilding">管理工厂</ElDropdownItem>
-              <ElDropdownItem command="clear" :icon="Close">清除筛选</ElDropdownItem>
-            </ElDropdownMenu>
-          </template>
-        </ElDropdown>
-        <span class="toolbar-divider" />
-        <ElButton
-          class="fullscreen-toggle"
-          text
-          size="small"
-          :icon="FullScreen"
-          @click="togglePageFullscreen"
-        >
-          {{ isPageFullscreen ? '退出全屏' : '全屏' }}
-        </ElButton>
-        <input
-          ref="importInput"
-          class="workbook-file-input"
-          type="file"
-          accept=".xlsx"
-          @change="handleImportFile"
-        />
-      </div>
+      <OcWorkbookActionToolbar
+        toolbar-label="All Styles 操作栏"
+        :appearance="appearance"
+        :saving="saving"
+        :importing="importing"
+        :exporting="exporting"
+        :unsaved-count="unsavedCount"
+        :save-disabled="unsavedCount === 0"
+        :undo-disabled="!undoStack.length"
+        :redo-disabled="!redoStack.length"
+        :paste-disabled="isSummaryView"
+        :delete-disabled="isSummaryView || !selectedKeys.length"
+        :batch-edit-disabled="isSummaryView"
+        :is-page-fullscreen="isPageFullscreen"
+        @save="saveChanges"
+        @undo="undo"
+        @redo="redo"
+        @copy="copySelectedRows"
+        @paste="pasteFromClipboard"
+        @delete="deleteSelectedRows"
+        @batch-edit="openBatchEdit"
+        @import="selectImportFile"
+        @export="exportData"
+        @update:appearance="updateAppearance"
+        @more-command="handleMoreCommand"
+        @toggle-fullscreen="togglePageFullscreen"
+      >
+        <template #leading>
+          <ElSelect v-model="activeDataView" class="workbook-data-view" size="small" @change="applyDataView">
+            <ElOption label="Forecast View" value="forecast" />
+            <ElOption label="Style Identity" value="identity" />
+          </ElSelect>
+          <span v-if="isSummaryView" class="summary-mode-indicator">汇总视图</span>
+        </template>
+        <template #after-appearance>
+          <ElPopover placement="bottom-end" trigger="click" :width="210">
+            <div class="column-picker">
+              <strong>显示列</strong>
+              <ElCheckboxGroup v-model="visibleColumns" @change="handleVisibleColumnsChange">
+                <ElCheckbox v-for="column in columnDefinitions" :key="column.key" :value="column.key">
+                  {{ column.label }}
+                </ElCheckbox>
+              </ElCheckboxGroup>
+              <p v-if="isSummaryView" class="column-picker__hint">
+                当前数量按可见列合计；同时隐藏 Factory Code 与 Factory 时跨工厂汇总。
+              </p>
+            </div>
+            <template #reference>
+              <ElButton text size="small" :icon="Operation">显示列</ElButton>
+            </template>
+          </ElPopover>
+        </template>
+        <template #more-menu>
+          <ElDropdownItem command="refresh" :icon="Refresh">刷新数据</ElDropdownItem>
+          <ElDropdownItem command="insert" :icon="Plus" :disabled="isSummaryView">插入空白行</ElDropdownItem>
+          <ElDropdownItem command="template" :icon="Document">下载模板</ElDropdownItem>
+          <ElDropdownItem command="factory" :icon="OfficeBuilding">管理工厂</ElDropdownItem>
+          <ElDropdownItem command="clear" :icon="Close">清除筛选</ElDropdownItem>
+        </template>
+      </OcWorkbookActionToolbar>
+      <input
+        ref="importInput"
+        class="workbook-file-input"
+        type="file"
+        accept=".xlsx"
+        @change="handleImportFile"
+      />
     </template>
 
     <template #filters>
@@ -627,25 +618,14 @@ export function resolveAllStylesRevisionAction(
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import {
-  ArrowLeft,
-  ArrowRight,
-  Check,
   Close,
-  CopyDocument,
-  Delete,
   Document,
-  DocumentCopy,
-  Download,
-  EditPen,
-  FullScreen,
   Link,
-  MoreFilled,
   OfficeBuilding,
   Operation,
   Plus,
   Refresh,
   Search,
-  Upload,
 } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
@@ -666,7 +646,7 @@ import type {
 } from '../../features/oc/ocTypes'
 import { readErrorMessage } from '../../shared/api/backendClient'
 import OcFactoryDirectoryDrawer from '../../features/oc/components/OcFactoryDirectoryDrawer.vue'
-import OcWorkbookAppearancePopover from '../../features/oc/components/OcWorkbookAppearancePopover.vue'
+import OcWorkbookActionToolbar from '../../features/oc/components/OcWorkbookActionToolbar.vue'
 import OcWorkbookShell from '../../features/oc/components/OcWorkbookShell.vue'
 import OcWorkbookTabs from '../../features/oc/components/OcWorkbookTabs.vue'
 import { formatPcsInput, parsePcsInput } from '../../features/oc/components/pcsInputFormatting'

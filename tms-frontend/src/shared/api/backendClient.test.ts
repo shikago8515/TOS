@@ -267,6 +267,18 @@ describe('backendClient', () => {
     )
   })
 
+  it('routes the persistent Delay Report ledger to the shared remote backend in hybrid mode', async () => {
+    vi.stubEnv('VITE_BACKEND_ROUTING_MODE', 'hybrid')
+    vi.stubEnv('VITE_REMOTE_BACKEND_DEFAULTS', '1')
+    vi.stubEnv('VITE_REMOTE_BACKEND_URL', 'https://ai.tomwell.net:56130/tos/desktop-api/')
+    vi.stubEnv('VITE_LOCAL_BACKEND_URL', 'http://127.0.0.1:8000/')
+    stubWindow()
+
+    await expect(
+      getBackendBaseUrl('default', '/api/delay-reports?page=1&page_size=50'),
+    ).resolves.toBe('https://ai.tomwell.net:56130/tos/desktop-api')
+  })
+
   it('keeps ordinary processing APIs on the local backend in hybrid browser mode', async () => {
     vi.stubEnv('VITE_BACKEND_ROUTING_MODE', 'hybrid')
     vi.stubEnv('VITE_REMOTE_BACKEND_URL', 'https://ai.tomwell.net:56130/tos/desktop-api/')

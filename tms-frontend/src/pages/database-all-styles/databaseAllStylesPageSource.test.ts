@@ -40,13 +40,13 @@ describe('DatabaseAllStylesPage source', () => {
     expect(pageSource).toContain('saveAllStylesBatch')
     expect(pageSource).toContain('FC Qty (pcs)')
     expect(pageSource).toContain('<OcFactoryDirectoryDrawer')
-    expect(pageSource).toContain('<OcWorkbookAppearancePopover')
+    expect(pageSource).toContain('<OcWorkbookActionToolbar')
+    expect(pageSource).toContain(':appearance="appearance"')
     expect(pageSource).toContain('Forecast View')
     expect(pageSource).toContain('Style Identity')
     expect(pageSource).toContain('formatPcsInput')
     expect(pageSource).toContain('parsePcsInput')
     expect(pageSource).toContain('togglePageFullscreen')
-    expect(pageSource).toContain("{{ isPageFullscreen ? '退出全屏' : '全屏' }}")
   })
 
   it('uses optimistic transactions and the hardened batch-editing rules', () => {

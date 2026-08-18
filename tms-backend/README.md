@@ -40,6 +40,7 @@ npm run check:backend
 | Sophia/Tina | `api/sophia_tina_api.py` | `modules/sophia_tina_module.py` |
 | OC Master Data | `api/oc_master_data_api.py` | `modules/oc_master_data_module.py`, `utils/oc_store.py` |
 | OC Available | `api/oc_available_api.py` | `modules/oc_available_module.py`, `utils/oc_store.py` |
+| Delay Report | `api/delay_report_api.py` | `modules/delay_report_module.py`, `utils/delay_report_store.py` |
 | Jane | `api/jane_api.py` | `modules/jane_module.py` |
 | Jane Finished Goods Merge | `api/jane_finished_goods_merge_api.py` | `modules/jane_finished_goods_merge_module.py` |
 | Jane BOM Summary | `api/jane_bom_summary_api.py` | `modules/jane_bom_summary_module.py` |
@@ -127,6 +128,15 @@ python -m compileall api/tos_agent_api.py modules/tos_agent scripts/evaluate_tos
 - `/api/release-updates` 提供版本更新记录读取和部署同步写入；响应顶层 `version` 始终是当前后端 `APP_VERSION`，不得由历史记录排序或最大版本推导。服务器 MySQL `tos_release_records` 是记录主源，本地默认 seed `data/release_updates_seed.json` 需要通过 `npm run release:updates:pull` 与 `tms-frontend/src/shared/version/releaseHistory.json` 保持一致。
 - 自动化凭据接口 `/api/automation/credentials/{automation_id}` 负责保存 Infor Nexus 等登录凭据；`po-auto-download/default` 使用同一张 `tos_login_accounts` 表，前端只回显账号，执行时通过 resolve 接口取加密密码。
 - OC 主数据 API prefix 是 `/api/oc-master-data/*`，覆盖工厂主数据、All Styles 和 Factory OC 的 CRUD、两代事务型批量保存契约、工厂字典、多选筛选项、汇总、`.xlsx` 导入、模板及导出；All Styles 的 FC Month 与 FC Qty (pcs) 可同时为空。OC 计算 API prefix 是 `/api/oc-available/*`，覆盖 Release 快照导入、Season/Pack 筛选、矩阵计算、Y/N 单格与批量覆盖、revision 和明细/汇总导出。
+- Delay Report API prefix 是 `/api/delay-reports/*`，覆盖长期台账查询、事务型批量保存、筛选项、导出、Excel 检查/预览/提交和映射方案管理；上传会话使用临时不透明 token，提交前必须先完成无错误预览。
+
+## Delay Report
+
+- `Delay 汇总表` 的 24 个固定目标字段由 `modules/delay_report_module.py` 统一定义；`PO Number` 必填，PO、Working Number 等标识按文本保存，避免丢失前导零。
+- 导入支持用户显式选择 Sheet、表头行和字段映射；用户选择优先于自动建议。同一来源列不可映射到多个目标字段。
+- 重复处理支持 `append`、`update`、`skip`。`update` 与 `skip` 必须选择已映射的匹配字段，并在单事务内写入；数据库不强制业务唯一键。
+- LPD/PODD Detail Reason 与 DRC 代码联动，Supplier Confirmed 仅允许 `Yes`、`No`、`Null`。公式单元格没有可读取缓存值时，预览会返回行级错误，不静默导入空值。
+- 专项验证命令：`python -m unittest tests.test_delay_report_module tests.test_delay_report_store tests.test_delay_report_api -v`。
 
 ## OC Available
 

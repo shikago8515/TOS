@@ -170,6 +170,8 @@ function shouldUseRemoteBackendByDefault(path: string): boolean {
     || normalizedPath.startsWith('/api/oc-master-data/')
     || normalizedPath === '/api/oc-available'
     || normalizedPath.startsWith('/api/oc-available/')
+    || normalizedPath === '/api/delay-reports'
+    || normalizedPath.startsWith('/api/delay-reports/')
     || normalizedPath === '/api/download-center/summary'
     || normalizedPath === '/api/download-center/filters'
     || normalizedPath === '/api/download-center/activities'
