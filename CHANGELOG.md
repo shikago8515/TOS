@@ -1,3 +1,10 @@
+## [1.0.0-beta.3.143](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.142...v1.0.0-beta.3.143) (2026-08-18)
+
+### Features
+
+* 添加 Delay Report 数据台账 ([cec2b90](http://172.16.48.208:3001/luenthai-ai/TOS/commit/cec2b9022fcf444e57686f7bacaca06dfc38442f))
+* 添加Jane成品表核对功能 ([ecd7079](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ecd707936f482655ea7ea345606d8dd856efa3ad))
+
 ## [1.0.0-beta.3.142](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.141...v1.0.0-beta.3.142) (2026-08-17)
 
 ### Features
