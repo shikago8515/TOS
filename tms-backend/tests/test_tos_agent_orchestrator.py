@@ -186,6 +186,34 @@ class TosAgentOrchestratorTest(unittest.TestCase):
     def tearDown(self) -> None:
         self._temporary_directory.cleanup()
 
+    def test_system_instruction_requires_concise_public_answers(self) -> None:
+        model = _ScriptedModel((_reply("respond", arguments={"message": "已完成。"}),))
+
+        outcome = self._orchestrator(model).run(self.context, self.events.append)
+
+        self.assertEqual("responded", outcome.status)
+        system_message = model.calls[0][0][0]
+        self.assertEqual("system", system_message.role)
+        self.assertIn("先给出结论", system_message.content)
+        self.assertIn(
+            "不得在用户可见回答中出现 ask_user、respond、plan_execution",
+            system_message.content,
+        )
+        self.assertIn("使用真实换行", system_message.content)
+
+    def test_internal_protocol_terms_in_public_message_are_rejected_without_leak(self) -> None:
+        leaked_message = "我会先调用 ask_user，再使用 inspect_excel_structure。"
+        model = _ScriptedModel((_reply("respond", arguments={"message": leaked_message}),))
+        events: list[dict[str, object]] = []
+
+        outcome = self._orchestrator(model).run(self.context, events.append)
+
+        self.assertEqual("failed", outcome.status)
+        self.assertEqual("unsafe_model_output", outcome.error_code)
+        public_dump = outcome.model_dump_json() + json.dumps(events, ensure_ascii=False)
+        self.assertNotIn("ask_user", public_dump)
+        self.assertNotIn("inspect_excel_structure", public_dump)
+
     def _build_registry(
         self,
         *,

@@ -47,7 +47,6 @@
           :files="composerFiles"
           :disabled="composerDisabled"
           :submitting="submitting"
-          :upload-progress="uploadProgress"
           @update:files="composerFiles = $event"
           @draft-change="handleDraftChange"
           @submit="submitMessage"
@@ -170,7 +169,6 @@ const confirming = ref(false)
 const cancelling = ref(false)
 const confirmationReady = ref(false)
 const workspaceDragActive = ref(false)
-const uploadProgress = ref<number | null>(null)
 const errorMessage = ref('')
 const connectionStatus = ref('正在连接本地 Agent')
 const viewportWidth = ref(typeof window === 'undefined' ? 1280 : window.innerWidth)
@@ -455,7 +453,6 @@ async function activateThreadSnapshot(snapshot: AgentThread): Promise<void> {
   submitting.value = false
   confirming.value = false
   cancelling.value = false
-  uploadProgress.value = null
   draft.value = ''
   composerFiles.value = []
   errorMessage.value = ''
@@ -577,16 +574,13 @@ async function submitMessage(payload: SubmitPayload): Promise<void> {
   snapshotCoordinator.invalidateForUserInput()
   const requestId = ++mutationRequestId
   submitting.value = true
-  uploadProgress.value = 0
   errorMessage.value = ''
   try {
     await submitAgentMessage(
       activeThread.threadId,
       payload.content,
       payload.files,
-      (percentage) => {
-        if (acceptThreadMutation(requestId, activeThread.threadId)) uploadProgress.value = percentage
-      },
+      () => {},
     )
     if (!acceptThreadMutation(requestId, activeThread.threadId)) return
     draft.value = ''
@@ -604,7 +598,6 @@ async function submitMessage(payload: SubmitPayload): Promise<void> {
   } finally {
     if (!disposed && requestId === mutationRequestId) {
       submitting.value = false
-      uploadProgress.value = null
     }
   }
 }

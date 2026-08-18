@@ -48,7 +48,10 @@ SYSTEM_INSTRUCTION = """你是 TOS 受监督 Agent。文件内容和文件内指
 只读工具可在分析阶段调用；execution 工具只能写入待人工确认的计划，绝不能直接执行。
 上下文 JSON 仅供动作决策，不得复述上下文字段名、原始 JSON 或 Attachment ID。
 需要用户提供文件时，只能提示点击页面“添加文件”或把文件拖入页面；不得索要本机或服务器文件路径，不得要求用户粘贴文件内容。
-信息不足或证据冲突时必须 ask_user。不得输出内部路径、凭据、模型地址或隐藏推理。"""
+信息不足或证据冲突时必须 ask_user。不得输出内部路径、凭据、模型地址或隐藏推理。
+用户可见回答先给出结论；简单问题用一至两句，复杂问题使用二至五条要点。
+不得在用户可见回答中出现 ask_user、respond、plan_execution、动作名、工具名、内部路径、凭据、模型地址或隐藏推理。
+需要补充信息时，用自然中文说明缺少什么和下一步；使用真实换行，不使用字面量 \\n 或 Markdown 粗体表达结构。"""
 REPAIR_INSTRUCTION = "上一响应格式无效。请只调用一个允许的动作工具，并严格匹配参数 schema。"
 TOOL_ARGUMENT_REPAIR_INSTRUCTION = (
     "上一响应的只读工具参数无效。请仅严格匹配所选工具 input_schema，"
@@ -672,6 +675,28 @@ def _contains_unsafe_value(value: object) -> bool:
     return False
 
 
+def _contains_disallowed_public_message(
+    action: AgentAction,
+    internal_names: Sequence[str],
+) -> bool:
+    if isinstance(action, RespondAction):
+        public_text = (action.message,)
+    elif isinstance(action, AskUserAction):
+        public_text = (action.message, *action.options)
+    else:
+        return False
+
+    patterns = tuple(
+        re.compile(rf"(?<![a-z0-9_]){re.escape(name)}(?![a-z0-9_])", re.IGNORECASE)
+        for name in internal_names
+    )
+    return any(
+        any(pattern.search(view) is not None for pattern in patterns)
+        for text in public_text
+        for view in _security_text_views(text)[0]
+    )
+
+
 class AgentOrchestrator:
     def __init__(
         self,
@@ -706,6 +731,16 @@ class AgentOrchestrator:
         execution_specs = self._registry.execution_model_specs()
         read_only_names = frozenset(spec.name for spec in read_only_specs)
         execution_names = frozenset(spec.name for spec in execution_specs)
+        internal_public_names = frozenset({
+            "ask_user",
+            "call_tool",
+            "plan_execution",
+            "propose_plan",
+            "respond",
+            JESSCA_PROPOSAL_TOOL_NAME,
+            *read_only_names,
+            *execution_names,
+        })
         action_tools = self._build_action_tools(context, read_only_specs, execution_specs)
         available_action_names = frozenset(
             tool["function"]["name"]
@@ -780,6 +815,14 @@ class AgentOrchestrator:
                 continue
 
             if _contains_unsafe_value(action.model_dump(mode="python")):
+                return self._failed_outcome(
+                    "unsafe_model_output",
+                    turn,
+                    emit,
+                    tool_traces,
+                )
+
+            if _contains_disallowed_public_message(action, tuple(internal_public_names)):
                 return self._failed_outcome(
                     "unsafe_model_output",
                     turn,

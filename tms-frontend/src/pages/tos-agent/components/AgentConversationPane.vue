@@ -25,7 +25,17 @@
         :class="`agent-message--${message.role}`"
       >
         <div class="agent-message__role">{{ message.role === 'user' ? '你' : 'TOS Agent' }}</div>
-        <p>{{ message.content }}</p>
+        <div class="agent-message__content">
+          <template
+            v-for="(block, blockIndex) in presentAgentMessage(message.content)"
+            :key="`${message.messageId}-${blockIndex}`"
+          >
+            <p v-if="block.kind === 'paragraph'">{{ block.items[0] }}</p>
+            <ul v-else>
+              <li v-for="(item, itemIndex) in block.items" :key="`${blockIndex}-${itemIndex}`">{{ item }}</li>
+            </ul>
+          </template>
+        </div>
         <div v-if="messageAttachments(message).length" class="agent-message__attachments">
           <span v-for="attachment in messageAttachments(message)" :key="attachment.attachmentId">
             {{ fileBasename(attachment.name) }}
@@ -54,6 +64,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import type { AgentAttachment, AgentMessage, AgentTaskRun } from '../tosAgentModel'
 import { fileBasename, isRunBusy } from '../tosAgentPageController'
+import { presentAgentMessage } from '../tosAgentMessagePresentation'
 
 const props = defineProps<{
   threadId: string | null
