@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.144](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.143...v1.0.0-beta.3.144) (2026-08-18)
+
+### Features
+
+* 优化 TOS Agent 回答展示 ([b70c40a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b70c40a4dfba82668b419f21d794f511f441e2f7))
+
 ## [1.0.0-beta.3.143](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.142...v1.0.0-beta.3.143) (2026-08-18)
 
 ### Features

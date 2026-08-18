@@ -1,26 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.143",
-  "tag": "v1.0.0-beta.3.143",
-  "gitSha": "cec2b9022fcf444e57686f7bacaca06dfc38442f",
+  "version": "1.0.0-beta.3.144",
+  "tag": "v1.0.0-beta.3.144",
+  "gitSha": "b70c40a4dfba82668b419f21d794f511f441e2f7",
   "releaseDate": "2026-08-18",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.143",
+    "version": "1.0.0-beta.3.144",
     "date": "2026-08-18",
-    "noticeId": "2026-08-18-v1.0.0-beta.3.143",
+    "noticeId": "2026-08-18-v1.0.0-beta.3.144",
     "showPopup": true,
     "added": [
-      "添加 Delay Report 数据台账",
-      "添加Jane成品表核对功能"
+      "优化 TOS Agent 回答展示"
     ],
     "improved": [],
     "fixed": [],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.143",
-    "version": "1.0.0-beta.3.143",
+    "noticeId": "v1.0.0-beta.3.144",
+    "version": "1.0.0-beta.3.144",
     "releaseDate": "2026-08-18",
     "showPopup": true,
     "level": "feature",
@@ -30,8 +29,7 @@
         "title": "新增",
         "icon": "sparkles",
         "items": [
-          "添加 Delay Report 数据台账",
-          "添加Jane成品表核对功能"
+          "优化 TOS Agent 回答展示"
         ]
       }
     ]

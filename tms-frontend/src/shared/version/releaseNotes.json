@@ -1,11 +1,10 @@
 {
-  "version": "1.0.0-beta.3.143",
+  "version": "1.0.0-beta.3.144",
   "date": "2026-08-18",
-  "noticeId": "2026-08-18-v1.0.0-beta.3.143",
+  "noticeId": "2026-08-18-v1.0.0-beta.3.144",
   "showPopup": true,
   "added": [
-    "添加 Delay Report 数据台账",
-    "添加Jane成品表核对功能"
+    "优化 TOS Agent 回答展示"
   ],
   "improved": [],
   "fixed": [],
