@@ -74,7 +74,16 @@ export interface AutomaticShippingPdfReconciliationInput {
   backendBaseUrl?: string
 }
 
+export interface AutomaticShippingPdfReconciliationPreparation {
+  excelName: string
+  pdfCount: number
+}
+
 export interface ShippingPdfReconciliationPanelExpose {
+  beginAutomaticPreparation: (
+    input: AutomaticShippingPdfReconciliationPreparation,
+  ) => void
+  failAutomaticPreparation: (message: string) => void
   runAutomatic: (
     input: AutomaticShippingPdfReconciliationInput,
   ) => Promise<ShippingPdfReconciliationOutcome>

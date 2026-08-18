@@ -899,6 +899,10 @@ const staticTextTranslations: Record<string, string> = {
   '正在识别 PDF 并核对 Invoice 数据。': 'Extracting PDFs and reconciling Invoice data.',
   '正在上传核对材料。': 'Uploading reconciliation files.',
   '核对完成，结果 Excel 已生成。': 'Reconciliation completed and the result Excel has been generated.',
+  '执行完成，PDF 核对结果 Excel 已生成。':
+    'Execution completed and the PDF reconciliation result Excel has been generated.',
+  执行完成: 'Execution Complete',
+  执行未完整完成: 'Execution Incomplete',
   'PDF 结果核对失败，请稍后重试。': 'PDF result reconciliation failed. Please try again later.',
   'Shipping 已执行完成，但 PDF 结果核对未完成，请使用下方手工入口重试。':
     'Shipping completed, but PDF result reconciliation did not. Retry from the manual section below.',

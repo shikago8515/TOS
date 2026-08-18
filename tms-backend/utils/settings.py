@@ -63,6 +63,11 @@ def read_yaml_file(path: Path) -> dict[str, Any]:
 
 def apply_environment_overrides(settings: dict[str, Any]) -> None:
     env_map = {
+        "TOS_AGENT_ENABLED": ("agent", "enabled"),
+        "TOS_AGENT_MODEL_BASE_URL": ("agent", "model", "base_url"),
+        "TOS_AGENT_MODEL_NAME": ("agent", "model", "name"),
+        "TOS_AGENT_MODEL_TIMEOUT_SECONDS": ("agent", "model", "timeout_seconds"),
+        "TOS_AGENT_MODEL_KEEP_ALIVE": ("agent", "model", "keep_alive"),
         "TOS_MYSQL_HOST": ("database", "mysql", "host"),
         "TOS_MYSQL_PORT": ("database", "mysql", "port"),
         "TOS_MYSQL_DATABASE": ("database", "mysql", "database"),
@@ -165,7 +170,7 @@ def is_sensitive_key(key: str) -> bool:
             "credential_key",
             "authorization",
         )
-    ) or lowered == "url"
+    ) or lowered == "url" or lowered.endswith("_url")
 
 
 def mask_secret(value: Any) -> str:

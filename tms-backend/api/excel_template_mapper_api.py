@@ -66,6 +66,8 @@ logger = logging.getLogger(__name__)
 
 MODULE_ID = "excel-template-mapper-test"
 PROCESSING_ERROR_MESSAGE = "处理失败，请查看诊断日志或稍后重试"
+TEMPLATE_EXTENSIONS = {".xlsx", ".xlsm"}
+WORKBOOK_ROLES = {"source", "template"}
 
 BACKEND_DATA_DIR = Path(
     os.environ.get("TMS_BACKEND_DATA_DIR", os.path.join(os.path.dirname(__file__), ".."))
@@ -194,11 +196,48 @@ def _validate_excel_filename(filename: Optional[str], label: str) -> str:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+def _validate_workbook_role(workbook_role: str) -> str:
+    normalized = str(workbook_role or "source").strip().lower()
+    if normalized not in WORKBOOK_ROLES:
+        raise HTTPException(status_code=400, detail="Excel 文件角色无效")
+    return normalized
+
+
+def _validate_template_filename(filename: Optional[str]) -> str:
+    try:
+        return validate_upload_filename(filename, TEMPLATE_EXTENSIONS, "模板文件")
+    except ValueError as exc:
+        if Path(str(filename or "")).suffix.lower() == ".xls":
+            raise HTTPException(
+                status_code=400,
+                detail="模板文件仅支持 .xlsx / .xlsm，请先另存为 .xlsx",
+            ) from exc
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def _validate_exclusive_template_source(
+    template_file: UploadFile | None,
+    template_id: int | None,
+) -> None:
+    has_file = template_file is not None
+    has_id = template_id is not None and template_id > 0
+    if has_file and has_id:
+        raise HTTPException(status_code=400, detail="模板文件和模板中心记录不能同时使用")
+    if not has_file and not has_id:
+        raise HTTPException(status_code=400, detail="请上传模板文件或选择模板")
+
+
 def _download_path(filename: str) -> str:
     try:
         return resolve_download_path(UPLOAD_DIR, filename)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def _template_download_media_type(filename: str) -> str:
+    if Path(filename).suffix.lower() == ".xlsm":
+        return "application/vnd.ms-excel.sheet.macroEnabled.12"
+    return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 def _copy_output_to_upload_dir(output_path: str) -> str:
@@ -358,22 +397,26 @@ async def inspect_excel_template_mapper_workbook(
     template_id: Optional[int] = Form(None),
     sheet_name: Optional[str] = Form(None),
     header_row: int = Form(1),
+    workbook_role: str = Form("source"),
 ):
     request_id = uuid4().hex
     work_dir = os.path.join(UPLOAD_DIR, f"excel_template_mapper_inspect_{request_id}")
     os.makedirs(work_dir, exist_ok=True)
 
     try:
+        normalized_workbook_role = _validate_workbook_role(workbook_role)
         excel_path = _resolve_inspect_workbook_path(
             work_dir=work_dir,
             request_id=request_id,
             excel_file=excel_file,
             template_id=template_id,
+            workbook_role=normalized_workbook_role,
         )
         return excel_template_mapper_module.inspect_workbook(
             excel_path,
             sheet_name=sheet_name,
             header_row=header_row,
+            workbook_role=normalized_workbook_role,
         )
     except HTTPException:
         raise
@@ -398,6 +441,10 @@ async def process_excel_template_mapper_files(
     os.makedirs(work_dir, exist_ok=True)
 
     try:
+        template_record = _prevalidate_process_template_source(
+            template_file,
+            template_id,
+        )
         source_name = _validate_excel_filename(source_file.filename, "源文件")
         source_path = os.path.join(work_dir, f"source_{source_name}")
         copy_upload_to_path(
@@ -416,6 +463,7 @@ async def process_excel_template_mapper_files(
             request_id=request_id,
             template_file=template_file,
             template_id=template_id,
+            template_record=template_record,
         )
         config = _parse_config(config_json)
 
@@ -441,6 +489,7 @@ async def process_excel_template_mapper_files(
             "written_row_count": result["written_row_count"],
             "mapped_field_count": result["mapped_field_count"],
             "unmapped_required_fields": result["unmapped_required_fields"],
+            "template_warnings": result.get("template_warnings") or [],
             **archive_process_output_history(
                 upload_dir=UPLOAD_DIR,
                 module_id=MODULE_ID,
@@ -466,7 +515,7 @@ async def download_excel_template_mapper_result(filename: str):
 
     return FileResponse(
         file_path,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        media_type=_template_download_media_type(filename),
         filename=filename,
     )
 
@@ -477,9 +526,15 @@ def _resolve_inspect_workbook_path(
     request_id: str,
     excel_file: UploadFile | None,
     template_id: int | None,
+    workbook_role: str,
 ) -> str:
+    _validate_exclusive_template_source(excel_file, template_id)
     if excel_file is not None:
-        excel_name = _validate_excel_filename(excel_file.filename, "Excel 文件")
+        excel_name = (
+            _validate_template_filename(excel_file.filename)
+            if workbook_role == "template"
+            else _validate_excel_filename(excel_file.filename, "Excel 文件")
+        )
         excel_path = os.path.join(work_dir, excel_name)
         copy_upload_to_path(
             excel_file,
@@ -505,9 +560,11 @@ def _resolve_process_template_path(
     request_id: str,
     template_file: UploadFile | None,
     template_id: int | None,
+    template_record: dict[str, Any] | None = None,
 ) -> str:
+    _validate_exclusive_template_source(template_file, template_id)
     if template_file is not None:
-        template_name = _validate_excel_filename(template_file.filename, "模板文件")
+        template_name = _validate_template_filename(template_file.filename)
         template_path = os.path.join(work_dir, f"template_{template_name}")
         copy_upload_to_path(
             template_file,
@@ -522,17 +579,54 @@ def _resolve_process_template_path(
         return template_path
 
     if template_id is not None:
-        return _copy_template_record_to_path(template_id, work_dir)
+        return _copy_template_record_to_path(
+            template_id,
+            work_dir,
+            template_record=template_record,
+        )
 
     raise HTTPException(status_code=400, detail="请上传模板文件或选择模板")
 
 
-def _copy_template_record_to_path(template_id: int, work_dir: str) -> str:
+def _prevalidate_process_template_source(
+    template_file: UploadFile | None,
+    template_id: int | None,
+) -> dict[str, Any] | None:
+    _validate_exclusive_template_source(template_file, template_id)
+    if template_file is not None:
+        # 模板格式必须在源文件复制和备份之前完成预检，避免无效请求产生审计副作用。
+        _validate_template_filename(template_file.filename)
+        return None
+    if template_id is not None:
+        return _get_validated_template_record(template_id)
+    return None
+
+
+def _get_validated_template_record(template_id: int) -> dict[str, Any]:
     row = get_excel_template(template_id)
     if not row:
         raise HTTPException(status_code=404, detail="模板不存在或已停用")
 
-    filename = _validate_excel_filename(row.get("original_filename") or f"template-{template_id}.xlsx", "模板文件")
+    _validate_template_filename(
+        row.get("original_filename") or f"template-{template_id}.xlsx"
+    )
+    return row
+
+
+def _copy_template_record_to_path(
+    template_id: int,
+    work_dir: str,
+    *,
+    template_record: dict[str, Any] | None = None,
+) -> str:
+    row = (
+        template_record
+        if template_record is not None
+        else _get_validated_template_record(template_id)
+    )
+    filename = _validate_template_filename(
+        row.get("original_filename") or f"template-{template_id}.xlsx"
+    )
     target_path = os.path.join(work_dir, f"template_record_{template_id}_{filename}")
     response = get_object_response(row["bucket"], row["object_key"])
     try:

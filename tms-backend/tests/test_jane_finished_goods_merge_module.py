@@ -488,6 +488,86 @@ class JaneFinishedGoodsMergeModuleTests(unittest.TestCase):
             self.assertNotIn("A4:B4", {str(merged_range) for merged_range in output_wb["Sheet1"].merged_cells.ranges})
             self.assertGreater(output_wb["Sheet1"]["B4"].value, 0)
 
+    def test_merge_adds_po_and_field_comparison_sheets(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            result = self.module.process_reports(
+                original_path=self._save_workbook(
+                    self._build_original_workbook(),
+                    folder,
+                    "original.xlsx",
+                ),
+                new_order_path=self._save_workbook(
+                    self._build_new_order_workbook(),
+                    folder,
+                    "new-order.xlsx",
+                ),
+                output_dir=folder,
+                order_date="2026-06-29",
+            )
+
+            self.assertTrue(result["success"], result["message"])
+            workbook = openpyxl.load_workbook(
+                result["output_path"],
+                data_only=False,
+            )
+            self.assertIn("PO_Text_Compare", workbook.sheetnames)
+            self.assertIn("Details_Compare", workbook.sheetnames)
+            details = workbook["Details_Compare"]
+            headers = [cell.value for cell in details[1]]
+            self.assertIn("Source - 下单批次", headers)
+            self.assertIn("Generated - CRD/PODD一致", headers)
+            status_col = headers.index("Status") + 1
+            statuses = [
+                details.cell(row_index, status_col).value
+                for row_index in range(2, details.max_row + 1)
+            ]
+            self.assertTrue(statuses)
+            self.assertEqual({"OK"}, set(statuses))
+
+    def test_old_comparison_sheets_are_replaced_not_read_as_details(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            original_workbook = self._build_original_workbook()
+            original_workbook.create_sheet("PO_Text_Compare").append(
+                ["stale"]
+            )
+            original_workbook.create_sheet("Details_Compare").append(
+                ["stale"]
+            )
+            result = self.module.process_reports(
+                original_path=self._save_workbook(
+                    original_workbook,
+                    folder,
+                    "original-with-diagnostics.xlsx",
+                ),
+                new_order_path=self._save_workbook(
+                    self._build_new_order_workbook(),
+                    folder,
+                    "new-order.xlsx",
+                ),
+                output_dir=folder,
+                order_date="2026-06-29",
+            )
+
+            self.assertTrue(result["success"], result["message"])
+            workbook = openpyxl.load_workbook(
+                result["output_path"],
+                data_only=False,
+            )
+            self.assertEqual(
+                1,
+                workbook.sheetnames.count("PO_Text_Compare"),
+            )
+            self.assertEqual(
+                1,
+                workbook.sheetnames.count("Details_Compare"),
+            )
+            self.assertEqual(
+                "PO Number",
+                workbook["PO_Text_Compare"]["A1"].value,
+            )
+
     def test_pivot_cache_load_error_uses_safe_loader_fallback(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             workbook_path = self._save_workbook(self._build_original_workbook(), folder, "pivot-like.xlsx")

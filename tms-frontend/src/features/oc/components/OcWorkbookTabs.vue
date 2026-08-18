@@ -78,7 +78,7 @@ import { useRouter } from 'vue-router'
 import { preserveWorkbookFullscreenForNavigation } from '../../../shared/composables/useWorkbookFullscreen'
 import { useWorkbookZoom } from '../../../shared/composables/useWorkbookZoom'
 
-export type OcWorkbookSheet = 'all-styles' | 'factory-oc' | 'oc-available'
+export type OcWorkbookSheet = 'all-styles' | 'delay-report' | 'factory-oc' | 'oc-available'
 
 const props = withDefaults(defineProps<{
   active: OcWorkbookSheet
@@ -107,6 +107,7 @@ const {
 } = useWorkbookZoom()
 const sheets = [
   { key: 'all-styles', label: 'All Styles', route: '/database/all-styles', description: '款式、工厂与 FC 主数据' },
+  { key: 'delay-report', label: 'Delay Report', route: '/database/delay-report', description: 'PO 延误数据维护与 Excel 导入' },
   { key: 'factory-oc', label: 'Factory OC', route: '/database/factory-oc', description: '工厂月度产能维护' },
   { key: 'oc-available', label: 'OC Available', route: '/sophia/oc-available', description: '产能可用量明细与汇总' },
 ] as const

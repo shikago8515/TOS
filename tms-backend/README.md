@@ -34,11 +34,13 @@ npm run check:backend
 | Area | API router | Processing / storage module |
 | --- | --- | --- |
 | Jessca | `api/jessca_api.py` | `modules/jessca_module.py` |
+| TOS Agent local PoC | `api/tos_agent_api.py` (`/api/agent/*`) | `modules/tos_agent/` |
 | Jessca TC INV Template | `api/jessca_api.py` | `modules/jessca_tc_inv_template_module.py` |
 | Jessca Packing Goods Description Check | `api/jessca_packing_goods_description_api.py` | `modules/jessca_packing_goods_description_module.py` |
 | Sophia/Tina | `api/sophia_tina_api.py` | `modules/sophia_tina_module.py` |
 | OC Master Data | `api/oc_master_data_api.py` | `modules/oc_master_data_module.py`, `utils/oc_store.py` |
 | OC Available | `api/oc_available_api.py` | `modules/oc_available_module.py`, `utils/oc_store.py` |
+| Delay Report | `api/delay_report_api.py` | `modules/delay_report_module.py`, `utils/delay_report_store.py` |
 | Jane | `api/jane_api.py` | `modules/jane_module.py` |
 | Jane Finished Goods Merge | `api/jane_finished_goods_merge_api.py` | `modules/jane_finished_goods_merge_module.py` |
 | Jane BOM Summary | `api/jane_bom_summary_api.py` | `modules/jane_bom_summary_module.py` |
@@ -64,6 +66,46 @@ npm run check:backend
 | System Config / Downloads | `api/system_config_api.py` | `utils/settings.py`, `utils/minio_storage.py`, `utils/automation_module_manifest.py` |
 | Release Updates | `api/release_updates_api.py` | `utils/mysql_store.py` |
 
+## TOS Agent 本地 PoC
+
+TOS Agent 仅用于本机试点并默认关闭。私有环境必须在本机设置
+`TOS_AGENT_BASE_URL`、`TOS_AGENT_MODEL` 和 `TOS_AGENT_ENABLED=true`；不得把真实模型地址、
+账号、凭据、场景清单或业务文件路径写入仓库。关闭或移除 `TOS_AGENT_ENABLED` 后，Agent API
+固定按功能关闭处理，不创建运行资源，也不回退到远程服务。
+
+`GET /api/agent/threads?limit=50` 仅返回最近会话的 `threadId`、`title`、`updatedAt` 和
+`latestRunStatus`，不包含消息、附件、运行详情或确认凭据。
+
+从仓库根目录启动本地联调：
+
+```powershell
+$env:TOS_AGENT_ENABLED='true'
+npm run dev:backend:restart
+npm run dev:frontend:local
+# 浏览器访问 http://127.0.0.1:5174/#/agent
+```
+
+本地场景清单、业务文件和报告必须放在仓库外，或仓库内已被 Git ignore 覆盖的运行目录。
+评估器每个场景先执行一次不计入指标的 warmup，再执行 `--runs` 次；它只分析到
+`awaiting_confirmation` 或 `needs_input`，不会确认或执行工具：
+
+```powershell
+cd tms-backend
+python scripts/evaluate_tos_agent.py --scenario-manifest <ignored-local-manifest.json> --runs 20 --output <ignored-local-report.json>
+```
+
+自动化回归：
+
+```powershell
+cd tms-backend
+python -W error -m unittest tests.test_tos_agent_evaluator -v
+python -W error -m unittest tests.test_tos_agent_store tests.test_tos_agent_config tests.test_tos_agent_ollama tests.test_tos_agent_file_intelligence tests.test_tos_agent_tool_registry tests.test_tos_agent_jessca_tool tests.test_tos_agent_orchestrator tests.test_tos_agent_service tests.test_tos_agent_api tests.test_tos_agent_evaluator tests.test_jessca_module -v
+python -m compileall api/tos_agent_api.py modules/tos_agent scripts/evaluate_tos_agent.py
+```
+
+该 PoC 的本地回退方式是关闭 feature flag，并删除本地试验 worktree/branch；不需要服务器或
+发行包操作。原 `/#/jessca` 与既有 `/api/jessca/*` 不受影响。
+
 ## API Compatibility
 
 - Automation module hot updates use `/api/system/config/automation-modules` and `/api/system/config/automation-modules/{module_id}/download`; the manifest and zip packages are stored in MinIO under the downloads bucket.
@@ -75,6 +117,8 @@ npm run check:backend
 - Jason Result Set Excel 的 API prefix 是 `/api/jason/result-set-excel/*`。
 - 通用 Excel 处理 API prefix 是 `/api/excel-template-mapper/*`。默认智能模式通过 `POST /detect` 轻量读取 Sheet 和前 12 行、返回五个业务候选及文件角色；用户确认后通过 `POST /dispatch` 调用现有 Sophia/Tina、Jason Result Set、Lucia 内销对账、Lucia Work Sales 或 Jane Outbound 处理模块。检测文件只在会话内保存，`DELETE /detections/{detection_id}` 可主动清理，会话默认 30 分钟过期。
 - 原模板映射能力继续兼容：`POST /inspect`、`POST /process` 和 `/download/{filename}` 的请求参数、下载路径及 module id `excel-template-mapper-test` 不变。智能分发的源文件和结果文件先进入本地持久化 Outbox，再由单 Worker 后台归档；`POST /dispatch` 不等待远程 MinIO/MySQL。归档和本地处理历史使用所确认的真实业务 module id，不合并或重写现有业务模块。
+- 模板映射源文件支持 `.xls/.xlsx/.xlsm`；模板文件只支持 `.xlsx/.xlsm`。`.xlsm` 结果保留 VBA 项目，但带 VBA 数字签名或 ActiveX 的模板会在写入前拒绝。
+- 模板映射默认替换所映射目标列的数据区；未映射列和其他 Sheet 不改写。`/inspect` 可选 `workbook_role=source|template`，`/process` 响应可增量返回 `template_warnings`，现有请求字段和下载路径保持兼容。
 - 系统配置下载接口包含自动化助手、TOS 轻量在线安装器、完整安装包、payload 和 PO 自动下载模板下载路径，例如 `/api/system/config/tos-desktop/download`、`/api/system/config/tos-desktop-full/download` 与 `/api/system/config/po-auto-download/template/download`。
 - `/api/process-history/*` 提供 Excel 处理历史记录、历史结果归档和历史文件下载；通用 Excel 智能归档的远程模式调用 `/api/process-history/source-files` 和 `/api/process-history/result-files`，不直连服务器 MySQL 或 MinIO。其他 Excel 模块继续使用原有归档链路。
 - `/api/download-center/*` 统一读取 `tos_activity_records` 和 `tos_activity_files`，同时展示 Excel 处理与浏览器自动化的全部执行记录，并只在文件视图展示已写入 MinIO/对象存储的可下载文件。自动化创建、完成和断点续跑仍使用原写入接口，不复制历史数据。
@@ -84,16 +128,35 @@ npm run check:backend
 - `task_queue_api.py` 与 `ticket_owner_scheduler_api.py` 承接本地/服务器任务队列和 Ticket Owner 定时统计辅助能力；修改时必须同步核对对应前端调用、scheduler 配置和数据库写入边界。
 - `/api/release-updates` 提供版本更新记录读取和部署同步写入；响应顶层 `version` 始终是当前后端 `APP_VERSION`，不得由历史记录排序或最大版本推导。服务器 MySQL `tos_release_records` 是记录主源，本地默认 seed `data/release_updates_seed.json` 需要通过 `npm run release:updates:pull` 与 `tms-frontend/src/shared/version/releaseHistory.json` 保持一致。
 - 自动化凭据接口 `/api/automation/credentials/{automation_id}` 负责保存 Infor Nexus 等登录凭据；`po-auto-download/default` 使用同一张 `tos_login_accounts` 表，前端只回显账号，执行时通过 resolve 接口取加密密码。
-- OC 主数据 API prefix 是 `/api/oc-master-data/*`，覆盖 All Styles 和 Factory OC 的 CRUD、All Styles 事务式批量保存、工厂字典、多选筛选项、`.xlsx` 导入、模板及导出；All Styles 的 FC Month 与 FC Qty (pcs) 可为空。OC 计算 API prefix 是 `/api/oc-available/*`，覆盖 Release 快照导入、筛选项、矩阵计算、Y/N 覆盖和明细/汇总导出。
+- OC 主数据 API prefix 是 `/api/oc-master-data/*`，覆盖工厂主数据、All Styles 和 Factory OC 的 CRUD、两代事务型批量保存契约、工厂字典、多选筛选项、汇总、`.xlsx` 导入、模板及导出；All Styles 的 FC Month 与 FC Qty (pcs) 可同时为空。OC 计算 API prefix 是 `/api/oc-available/*`，覆盖 Release 快照导入、Season/Pack 筛选、矩阵计算、Y/N 单格与批量覆盖、revision 和明细/汇总导出。
+- Delay Report API prefix 是 `/api/delay-reports/*`，覆盖长期台账查询、事务型批量保存、筛选项、导出、Excel 检查/预览/提交和映射方案管理；上传会话使用临时不透明 token，提交前必须先完成无错误预览。
+
+## Delay Report
+
+- `Delay 汇总表` 的 24 个固定目标字段由 `modules/delay_report_module.py` 统一定义；`PO Number` 必填，PO、Working Number 等标识按文本保存，避免丢失前导零。
+- 导入支持用户显式选择 Sheet、表头行和字段映射；用户选择优先于自动建议。同一来源列不可映射到多个目标字段。
+- 重复处理支持 `append`、`update`、`skip`。`update` 与 `skip` 必须选择已映射的匹配字段，并在单事务内写入；数据库不强制业务唯一键。
+- LPD/PODD Detail Reason 与 DRC 代码联动，Supplier Confirmed 仅允许 `Yes`、`No`、`Null`。公式单元格没有可读取缓存值时，预览会返回行级错误，不静默导入空值。
+- 专项验证命令：`python -m unittest tests.test_delay_report_module tests.test_delay_report_store tests.test_delay_report_api -v`。
 
 ## OC Available
 
-- All Styles 新模板表头为：`Pack`、`Season`、`Working Number`、`Factory Code`、`Factory`、`Merch`、`FC Month`、`FC Quantity (Pieces)`；旧 `FC Quantity` 表头继续兼容。
-- Factory OC 新模板表头为：`Factory Code`、`Factory`、`Month`、`OC (Pieces)`；旧 `OC` / `Capacity` 表头继续兼容。
+- 工厂主数据接口为 `GET/POST /api/oc-master-data/factories`、`PUT /api/oc-master-data/factories/{factory_code}` 和 `PATCH /api/oc-master-data/factories/{factory_code}/status`。工厂代码创建后不可修改；停用会阻止新建、Excel 导入或把其他记录改到该工厂，但原本属于该工厂的历史记录仍可保持工厂代码不变并修改其他字段。停用不删除历史记录。初始工厂为 `1L8006 - DDSLT`、`1L8012 - VENT`、`3LP001 - XO`。
+- `GET /api/oc-master-data/filter-options` 返回 All Styles 与 Factory OC 中实际存在、且工厂仍为 active 的 `factories`、`seasons`、`packs`、`months`、`merchs`。列表查询支持重复 query 参数传递多选值，同时保留旧单值参数；文本搜索为大小写不敏感的部分匹配。
+- `POST /api/oc-master-data/all-styles/batch` 和 `POST /api/oc-master-data/factory-capacities/batch` 接收 `creates`、`updates`、`deletes`，单次合计最多 1000 条。更新和删除必须携带 `expected_updated_at`；任一记录冲突时返回 409，整批事务回滚。成功响应包含 `created`、`updated`、`deleted` 和最新 `revision`。
+- All Styles 与 Factory OC 的单条更新、批量更新和 Excel upsert 都会让已有记录的 `updated_at` 严格递增，保证同一秒内的连续写入也能被乐观锁识别。主数据 Excel 导入通过 `(import_type, source_file_sha256)` 唯一键原子认领批次；并发重复导入返回已完成批次，不提前锁 revision。
+- `PUT /api/oc-available/status-overrides/batch` 接收 1 到 1000 个唯一的 `Factory Code + Month + Pack` 单元格；`status` 为 `Y`/`N` 时 upsert，为 `null` 时删除人工覆盖并恢复计算值。整批只提交一次事务并递增一次 revision。旧单格接口 `PUT /api/oc-available/status-overrides` 继续兼容。
+- `GET /api/oc-master-data/revision` 返回存储层的 `revision`、`updated_at`；`GET /api/oc-available/revision` 对页面返回 `revision`、`timestamp`。Factories、All Styles、Factory OC、有效 Release 快照导入和 Y/N 覆盖成功写入时，都在同一事务内递增 revision；重复 Release 文件的 no-op 不递增。
+- All Styles 新模板表头为：`Pack`、`Season`、`Working Number`、`Factory Code`、`Factory`、`Merch`、`FC Month`、`FC Quantity (pcs)`；导入继续兼容 `FC Quantity (Pieces)` 和 `FC Quantity`。
+- Factory OC 新模板表头为：`Factory Code`、`Factory`、`Month`、`OC (pcs)`；导入继续兼容 `OC (Pieces)`、`OC` 和 `Capacity`。Factory OC 的 Month 与 OC 必填，OC 必须为非负数。
+- All Styles 的 `FC Month` 与 `FC Quantity` 必须同时填写或同时为空；同空记录可以保存，不贡献 Forecast 或 Planned 数量，但仍提供 Season、实际 Pack 和 Working Number 归属以映射 Release Existing，半空请求会被拒绝。
+- Release 的 Working Number 归属先使用目标年度全部完整 Forecast 与 FC 双空记录计算，再应用 Factory、Season、Pack、Month 页面筛选；筛选不会把全局歧义误判为唯一归属。Existing 的月份始终取 Release `PODD`，不取 Forecast 月份。
 - Release 必需表头为 `Working Number`、`Order Quantity (Pieces)`、`PODD`，旧 `Order Quantity` 表头继续兼容；每次成功导入作为当前完整快照，旧批次保留但不参与计算。
-- Factory OC、All Styles FC Quantity 和 Release Order Quantity 的输入、数据库值及计算 API 均以件为单位并使用 `Decimal` 精确值；OC Available 明细/汇总 Excel 导出转换为千件（`K pcs`），保留三位小数。
+- `Season` 与实际 `Pack` 是不同维度：一个 Season 可包含多个 Pack，`SS26`、`FW26`、`SS27` 等值只作为 Season；`/api/oc-available/filters` 的 Pack 项携带所属 Season，矩阵动态列只使用数据库中所选 Season 下的实际 Pack。
+- Factory OC、All Styles FC Quantity 和 Release Order Quantity 的输入、数据库值及计算 API 均以件（pcs）为单位并使用 `Decimal` 精确值；OC Available 页面和明细/汇总 Excel 导出转换为千件，标识为 `Unit: K`，最多保留三位小数。
 - `OC Available = OC - Existing Order Quantity - Planned Total Order`；部分下单的 Planned Quantity 为 `max(FC Quantity - Existing Order Quantity, 0)`，人工 `Y/N` 覆盖优先。
-- 专项验证命令：`python -m unittest tests.test_oc_master_data_module tests.test_oc_available_module tests.test_oc_store_contract tests.test_oc_master_data_api tests.test_oc_available_api -v`。
+- OC Available 默认按 Factory Code ASC、Month ASC 排序；自定义排序与导出使用同一查询。明细表头使用 `OC`、`Existing Order Qtty`、`Planned Total Order`、`OC available`，汇总 Factories 返回实际 `code - name` 列表。
+- 专项验证命令：`python -m unittest tests.test_oc_schema tests.test_oc_schemas tests.test_oc_master_data_module tests.test_oc_available_module tests.test_oc_store_contract tests.test_oc_master_data_api tests.test_oc_available_api -v`。
 
 ## 通用 Excel 智能归档
 

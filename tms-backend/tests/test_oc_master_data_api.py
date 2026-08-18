@@ -37,7 +37,106 @@ def _all_style_row() -> dict[str, object]:
     }
 
 
+def _all_style_payload() -> dict[str, object]:
+    return {
+        "pack": "SS26",
+        "season": "Spring",
+        "working_number": "W-001",
+        "factory_code": "F001",
+        "factory_name": "Untrusted Name",
+        "merch": "Amy",
+        "fc_month": None,
+        "fc_quantity": None,
+    }
+
+
 class OcMasterDataApiTests(unittest.TestCase):
+    def test_lists_factories_with_search_and_inactive_flag(self) -> None:
+        client = _client()
+        factories = [{"factory_code": "1L8006", "factory_name": "DDSLT", "is_active": 1}]
+
+        with patch.object(oc_master_data_api, "list_oc_factories", return_value=factories) as listing:
+            response = client.get(
+                "/api/oc-master-data/factories",
+                params={"search": "dds", "include_inactive": True},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), factories)
+        listing.assert_called_once_with(search="dds", include_inactive=True)
+
+    def test_duplicate_factory_code_returns_conflict(self) -> None:
+        client = _client()
+
+        with patch.object(
+            oc_master_data_api,
+            "create_oc_factory",
+            side_effect=Exception(1062, "duplicate"),
+        ):
+            response = client.post(
+                "/api/oc-master-data/factories",
+                json={"factory_code": "1L8006", "factory_name": "DDSLT"},
+            )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertNotIn("duplicate", response.json()["detail"])
+
+    def test_factory_status_patch_changes_only_is_active(self) -> None:
+        client = _client()
+        updated = {"factory_code": "1L8006", "factory_name": "DDSLT", "is_active": 0}
+
+        with patch.object(
+            oc_master_data_api,
+            "set_oc_factory_active",
+            return_value=updated,
+        ) as set_active:
+            response = client.patch(
+                "/api/oc-master-data/factories/1L8006/status",
+                json={"is_active": False},
+                headers={"X-TOS-User": "Sophia"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), updated)
+        set_active.assert_called_once_with("1L8006", False, "Sophia")
+
+    def test_filter_options_return_all_structured_groups(self) -> None:
+        client = _client()
+        options = {
+            "factories": [{"factory_code": "1L8006", "factory_name": "DDSLT"}],
+            "seasons": ["Spring"],
+            "packs": ["SS26"],
+            "months": ["2026-09"],
+            "merchs": ["Amy"],
+        }
+
+        with patch.object(
+            oc_master_data_api,
+            "get_oc_master_filter_options",
+            return_value=options,
+        ):
+            response = client.get("/api/oc-master-data/filter-options")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), options)
+        self.assertEqual(
+            set(response.json()),
+            {"factories", "seasons", "packs", "months", "merchs"},
+        )
+
+    def test_revision_endpoint_returns_current_revision(self) -> None:
+        client = _client()
+
+        with patch.object(
+            oc_master_data_api,
+            "get_oc_revision",
+            return_value={"revision": 7, "updated_at": "2026-08-10T10:00:00"},
+        ):
+            response = client.get("/api/oc-master-data/revision")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["revision"], 7)
+
     def test_lists_all_styles_with_filters_and_pagination(self) -> None:
         client = _client()
         store_result = {"items": [_all_style_row()], "total": 1, "page": 2, "page_size": 20}
@@ -53,6 +152,37 @@ class OcMasterDataApiTests(unittest.TestCase):
         self.assertEqual(payload["items"][0]["working_number"], "W-001")
         self.assertEqual(payload["items"][0]["fc_quantity"], "125000")
         self.assertEqual(payload["total"], 1)
+
+    def test_list_all_styles_merges_repeated_filters_with_singular_aliases(self) -> None:
+        client = _client()
+        store_result = {"items": [], "total": 0, "page": 1, "page_size": 50}
+
+        with patch.object(
+            oc_master_data_api,
+            "list_all_styles",
+            return_value=store_result,
+        ) as listing:
+            response = client.get(
+                "/api/oc-master-data/all-styles",
+                params=[
+                    ("seasons", "Spring"),
+                    ("seasons", "Fall"),
+                    ("packs", "SS26"),
+                    ("pack", "Carry-Over"),
+                    ("factory_codes", "F001"),
+                    ("months", "2026-09"),
+                    ("merchs", "Amy"),
+                ],
+            )
+
+        self.assertEqual(response.status_code, 200)
+        call = listing.call_args.kwargs
+        self.assertEqual(call["seasons"], ["Spring", "Fall"])
+        self.assertEqual(call["packs"], ["SS26"])
+        self.assertEqual(call["pack"], ["Carry-Over"])
+        self.assertEqual(call["factory_codes"], ["F001"])
+        self.assertEqual(call["months"], ["2026-09"])
+        self.assertEqual(call["merchs"], ["Amy"])
 
     def test_summarizes_all_styles_by_visible_dimensions(self) -> None:
         client = _client()
@@ -82,6 +212,80 @@ class OcMasterDataApiTests(unittest.TestCase):
             summary.call_args.kwargs["group_by"],
             ["pack", "factory_code", "factory_name"],
         )
+
+    def test_all_styles_batch_accepts_1000_items_and_returns_counts_and_revision(self) -> None:
+        client = _client()
+        batch_result = {"created": 1000, "updated": 0, "deleted": 0, "revision": 18}
+        request = {"creates": [{"values": _all_style_payload()} for _ in range(1000)]}
+
+        with patch.object(
+            oc_master_data_api,
+            "save_all_styles_batch",
+            return_value=batch_result,
+        ) as save:
+            response = client.post(
+                "/api/oc-master-data/all-styles/batch",
+                json=request,
+                headers={"X-TOS-User": "Sophia"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), batch_result)
+        self.assertEqual(len(save.call_args.args[0]["creates"]), 1000)
+        self.assertEqual(save.call_args.args[1], "Sophia")
+
+    def test_all_styles_batch_rejects_1001_items_before_store_write(self) -> None:
+        client = _client()
+        request = {"creates": [{"values": _all_style_payload()} for _ in range(1001)]}
+
+        with patch.object(oc_master_data_api, "save_all_styles_batch") as save:
+            response = client.post("/api/oc-master-data/all-styles/batch", json=request)
+
+        self.assertEqual(response.status_code, 422)
+        save.assert_not_called()
+
+    def test_batch_optimistic_lock_mismatch_returns_conflict(self) -> None:
+        client = _client()
+
+        with patch.object(
+            oc_master_data_api,
+            "save_all_styles_batch",
+            side_effect=oc_master_data_api.OcOptimisticLockError("private timestamp"),
+        ):
+            response = client.post(
+                "/api/oc-master-data/all-styles/batch",
+                json={"creates": [{"values": _all_style_payload()}]},
+            )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertNotIn("private timestamp", response.json()["detail"])
+
+    def test_batch_unknown_factory_is_sanitized(self) -> None:
+        client = _client()
+
+        with patch.object(
+            oc_master_data_api,
+            "save_factory_capacities_batch",
+            side_effect=oc_master_data_api.OcFactoryUnavailableError("internal factory row"),
+        ):
+            response = client.post(
+                "/api/oc-master-data/factory-capacities/batch",
+                json={
+                    "creates": [
+                        {
+                            "values": {
+                                "factory_code": "F001",
+                                "factory_name": "Wrong",
+                                "capacity_month": "2026-09",
+                                "capacity_value": 100,
+                            }
+                        }
+                    ]
+                },
+            )
+
+        self.assertEqual(response.status_code, 422)
+        self.assertNotIn("internal factory row", response.json()["detail"])
 
     def test_batch_saves_user_managed_factory_directory(self) -> None:
         client = _client()
@@ -248,7 +452,7 @@ class OcMasterDataApiTests(unittest.TestCase):
 
         with patch.object(
             oc_master_data_api,
-            "save_all_styles_batch",
+            "save_all_styles_legacy_batch",
             return_value={"saved_count": 1, "deleted_count": 2},
         ) as save:
             response = client.post("/api/oc-master-data/all-styles/batch", json=payload)
@@ -304,7 +508,7 @@ class OcMasterDataApiTests(unittest.TestCase):
                 "Factory",
                 "Merch",
                 "FC Month",
-                "FC Quantity (Pieces)",
+                "FC Quantity (pcs)",
             ],
         )
 
@@ -330,7 +534,7 @@ class OcMasterDataApiTests(unittest.TestCase):
             values = list(workbook.active.iter_rows(values_only=True))
         finally:
             workbook.close()
-        self.assertEqual(values[0], ("Factory Code", "Factory", "Month", "OC (Pieces)"))
+        self.assertEqual(values[0], ("Factory Code", "Factory", "Month", "OC (pcs)"))
         self.assertEqual(values[1], ("F001", "Factory One", "2026-09", 230000))
 
 

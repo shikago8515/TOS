@@ -43,6 +43,16 @@ describe('process history archive warning source', () => {
     }
 
     expect(source).toContain('const historyWarnings = ref<string[]>([])')
+    if (path.includes('excel-template-mapper-test')) {
+      expect(source).toContain('const templateWarnings = response.template_warnings ?? []')
+      expect(source).toContain('const historyMetadata = readProcessHistoryMetadata(response)')
+      expect(source).toContain('historyWarnings.value = Array.from(new Set([')
+      expect(source).toContain('...(historyMetadata.historyWarnings ?? [])')
+      expect(source).toContain('...templateWarnings')
+      expect(source).toContain('historyWarnings: historyWarnings.value')
+      return
+    }
+
     expect(source).toContain('const historyMetadata = readProcessHistoryMetadata(metadata)')
     expect(source).toContain('historyWarnings.value = historyMetadata.historyWarnings ?? []')
   })

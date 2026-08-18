@@ -17,6 +17,7 @@
 | `npm run check` | 完整工程检查 | 工程脚本测试、前端完整检查、FastAPI 后端完整检查、Java 身份服务测试、Electron 脚本测试 |
 | `npm run ci:install` | Gitea 检查环境依赖安装 | 根目录、前端、Electron、Playwright console 的 `npm ci`，以及在 CI `.venv` 中安装后端 `requirements.txt` |
 | `npm run test:server-package` | 服务器包脚本测试 | `node --test scripts/engineering/package-server-update.test.mjs` |
+| `npm run eval:jessca-agent -- --base-url http://127.0.0.1:8000 --runs 20` | 历史 Jessca Agent 合成评估入口 | 仅保留旧 PoC 工程入口事实；当前通用 TOS Agent 验收使用下方 Python evaluator，不使用此命令 |
 | `npm run release:dry-run` | 自动发布预演 | 运行 `semantic-release --dry-run`，预览版本计算、CHANGELOG 和 release notes 生成 |
 | `npm run release` | 自动发布 | 由 Gitea 发布环境在 Gitea `main` push 后运行，生成版本提交、tag、当前 release notes、release manifest 和 Gitea Release |
 | `npm run version:set` | 手工指定本地产品版本 | 调用 `scripts/engineering/sync-version.mjs --set` 同步产品版本及随包 Electron/helper/registry/automation app 元数据；只在用户明确指定版本且已核对权威 release 时使用，不能代替分支同步 |
@@ -34,6 +35,7 @@
 | `npm run dev:identity` | 本地身份服务 | 先校验并确保独立头像 MinIO `127.0.0.1:19010` 可用，再在 `127.0.0.1:8080` 启动 Spring Boot；敏感配置只从 ignored `.env` 注入 |
 | `npm run cleanup:local:dry-run` | 本地运行产物清理预览 | 预览可清理的本地缓存、日志或运行产物，不删除文件 |
 | `npm run cleanup:local` | 本地运行产物清理 | 按清理脚本规则删除本地运行产物；执行前先用 dry-run 核对范围 |
+| `cd tms-backend && python scripts/evaluate_tos_agent.py --scenario-manifest <ignored-local-manifest.json> --runs 20 --output <ignored-local-report.json>` | TOS Agent 本地无执行评估 | 使用私有场景和本地模型；每场景 warmup 后聚合工具选择、补充输入、耗时和执行审计，不确认或执行工具 |
 
 ## 验证分层
 
@@ -81,6 +83,34 @@
 - `server:package` 只生成服务器 Docker Compose 部署用更新包，不生成 Windows Electron 安装包。默认自己的测试服务器发布由 `scripts/server/deploy-gitea-main.sh` 在服务器 `~/TOS-source` 内调用；北京测试服务器使用 `server:deploy:beijing` 从本机打包、上传并远端应用。
 - 标准服务器包包含 `tms-identity-service` 源码和 `deploy/tos-identity/` 运维模板。应用脚本要求服务器私有 Compose 必须定义 `tos-identity`，并要求部署进程提供 portal、identity、独立 Cloudreve 的三个 HTTPS 公开 URL；本地 readiness 与三个公开探针全部通过后才报告成功。首次上线需先按 `deploy/tos-identity/README.md` 配置私有环境变量、Redis、SMTP、Nginx、DNS 和 HTTPS。
 - 子项目原生命令仍然可用；根目录入口只是日常开发检查的统一编排层。
+
+## TOS Agent 本地联调与评估
+
+真实模型配置只保存在本机私有环境中，必需变量名为 `TOS_AGENT_BASE_URL` 和
+`TOS_AGENT_MODEL`。启用并启动纯本地联调：
+
+```powershell
+$env:TOS_AGENT_ENABLED='true'
+npm run dev:backend:restart
+npm run dev:frontend:local
+# 浏览器访问 http://127.0.0.1:5174/#/agent
+```
+
+关闭或移除 `TOS_AGENT_ENABLED` 后，后端固定按 feature flag 关闭处理，不创建 Agent 运行资源，
+也不尝试连接模型服务。场景清单、业务附件和评估报告只能位于仓库外或 Git ignored 的本地运行
+目录；tracked 文档不得记录真实模型地址、账号、凭据或场景路径。
+
+```powershell
+cd tms-backend
+python scripts/evaluate_tos_agent.py --scenario-manifest <ignored-local-manifest.json> --runs 20 --output <ignored-local-report.json>
+python -W error -m unittest tests.test_tos_agent_evaluator -v
+python -W error -m unittest tests.test_tos_agent_store tests.test_tos_agent_config tests.test_tos_agent_ollama tests.test_tos_agent_file_intelligence tests.test_tos_agent_tool_registry tests.test_tos_agent_jessca_tool tests.test_tos_agent_orchestrator tests.test_tos_agent_service tests.test_tos_agent_api tests.test_tos_agent_evaluator tests.test_jessca_module -v
+python -m compileall api/tos_agent_api.py modules/tos_agent scripts/evaluate_tos_agent.py
+```
+
+评估器每个场景先执行一次不计入聚合结果的 warmup，只运行分析 worker 并读取最终 Run/ToolCall
+审计；它不会发起 confirmation、不会执行业务工具，输出只保留 safe basename、聚合计数和耗时。
+PoC 的本地回退是关闭 feature flag，并删除本地试验 worktree/branch；不涉及服务器或发行包操作。
 
 ## 请求边界
 

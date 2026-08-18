@@ -14,6 +14,7 @@ from datetime import datetime
 from typing import Any, Callable, Iterator, TypeVar
 
 from utils.request_identity import DataScope
+from utils.oc_schema import ensure_oc_schema
 from utils.settings import get_settings
 
 
@@ -189,6 +190,7 @@ def ensure_schema() -> None:
                 # 显式提交完成，其他 worker 才不会看到“DDL 已生效但 marker 未提交”的中间态。
                 with mysql_schema_migration_lock(cursor):
                     _apply_schema_migrations(cursor)
+                    ensure_oc_schema(cursor)
                     connection.commit()
                 _seed_default_tos_modules(cursor)
                 _seed_default_oc_factories(cursor)
@@ -3345,12 +3347,13 @@ SCHEMA_DDL = [
       merch VARCHAR(128) NOT NULL DEFAULT '',
       fc_month CHAR(7) NULL,
       fc_quantity DECIMAL(18, 2) NULL,
+      fc_month_key CHAR(7) GENERATED ALWAYS AS (COALESCE(fc_month, '')) STORED,
       source_system VARCHAR(32) NOT NULL DEFAULT 'manual',
       created_by VARCHAR(96) NOT NULL DEFAULT 'tos-user',
       updated_by VARCHAR(96) NOT NULL DEFAULT 'tos-user',
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-      UNIQUE KEY uq_tos_oc_all_styles_business (working_number, factory_code, pack, fc_month),
+      UNIQUE KEY uq_tos_oc_all_styles_business_v2 (working_number, factory_code, pack, fc_month_key),
       KEY idx_tos_oc_all_styles_factory_month (factory_code, fc_month),
       KEY idx_tos_oc_all_styles_pack_month (pack, fc_month),
       KEY idx_tos_oc_all_styles_working (working_number)
@@ -3415,6 +3418,105 @@ SCHEMA_DDL = [
       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       UNIQUE KEY uq_tos_oc_status_override_business (factory_code, order_month, pack),
       KEY idx_tos_oc_status_override_month (order_month, factory_code)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS tos_oc_factories (
+      factory_code VARCHAR(64) NOT NULL PRIMARY KEY,
+      factory_name VARCHAR(255) NOT NULL DEFAULT '',
+      is_active TINYINT(1) NOT NULL DEFAULT 1,
+      created_by VARCHAR(128) NOT NULL DEFAULT '',
+      updated_by VARCHAR(128) NOT NULL DEFAULT '',
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS tos_oc_data_revision (
+      id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+      revision BIGINT UNSIGNED NOT NULL DEFAULT 0,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS tos_delay_report_import_batches (
+      batch_id VARCHAR(64) NOT NULL PRIMARY KEY,
+      source_file_name VARCHAR(255) NOT NULL,
+      source_file_sha256 CHAR(64) NOT NULL,
+      sheet_name VARCHAR(255) NOT NULL,
+      header_row INT NOT NULL,
+      mapping_json JSON NOT NULL,
+      duplicate_mode VARCHAR(16) NOT NULL DEFAULT 'append',
+      match_fields_json JSON NOT NULL,
+      status VARCHAR(32) NOT NULL DEFAULT 'processing',
+      total_count INT NOT NULL DEFAULT 0,
+      created_count INT NOT NULL DEFAULT 0,
+      updated_count INT NOT NULL DEFAULT 0,
+      skipped_count INT NOT NULL DEFAULT 0,
+      imported_by VARCHAR(96) NOT NULL DEFAULT 'tos-user',
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      completed_at DATETIME NULL,
+      KEY idx_tos_delay_import_hash (source_file_sha256, created_at),
+      KEY idx_tos_delay_import_created (created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS tos_delay_reports (
+      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      factory_code VARCHAR(64) NULL,
+      po_number VARCHAR(128) NOT NULL,
+      eucs_po VARCHAR(255) NULL,
+      order_classification VARCHAR(128) NULL,
+      salesline VARCHAR(128) NULL,
+      po_qty DECIMAL(18, 2) NULL,
+      bal_qty DECIMAL(18, 2) NULL,
+      crd DATE NULL,
+      current_lpd DATE NULL,
+      new_lpd DATE NULL,
+      drc_new_lpd INT NULL,
+      lpd_detail_reason VARCHAR(512) NULL,
+      psdd DATE NULL,
+      current_podd DATE NULL,
+      new_podd DATE NULL,
+      drc_new_podd INT NULL,
+      podd_detail_reason VARCHAR(512) NULL,
+      ticket_number VARCHAR(128) NULL,
+      t2_name VARCHAR(255) NULL,
+      shipment_mode VARCHAR(96) NULL,
+      working_number VARCHAR(128) NULL,
+      supplier_confirmed VARCHAR(16) NOT NULL DEFAULT 'Null',
+      tms_merchandiser VARCHAR(128) NULL,
+      fill_in_date DATE NULL,
+      import_batch_id VARCHAR(64) NULL,
+      source_system VARCHAR(32) NOT NULL DEFAULT 'manual',
+      created_by VARCHAR(96) NOT NULL DEFAULT 'tos-user',
+      updated_by VARCHAR(96) NOT NULL DEFAULT 'tos-user',
+      row_version BIGINT UNSIGNED NOT NULL DEFAULT 1,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      KEY idx_tos_delay_reports_po (po_number),
+      KEY idx_tos_delay_reports_factory (factory_code),
+      KEY idx_tos_delay_reports_new_podd (new_podd),
+      KEY idx_tos_delay_reports_t2 (t2_name),
+      KEY idx_tos_delay_reports_supplier_confirmed (supplier_confirmed),
+      KEY idx_tos_delay_reports_updated (updated_at),
+      KEY idx_tos_delay_reports_import_batch (import_batch_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS tos_delay_report_mapping_profiles (
+      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      profile_name VARCHAR(128) NOT NULL,
+      sheet_name VARCHAR(255) NOT NULL DEFAULT '',
+      header_row INT NOT NULL DEFAULT 1,
+      header_fingerprint CHAR(64) NOT NULL DEFAULT '',
+      mapping_json JSON NOT NULL,
+      created_by VARCHAR(96) NOT NULL DEFAULT 'tos-user',
+      updated_by VARCHAR(96) NOT NULL DEFAULT 'tos-user',
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_tos_delay_mapping_profile_name (profile_name),
+      KEY idx_tos_delay_mapping_fingerprint (header_fingerprint)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     """,
 ]

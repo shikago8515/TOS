@@ -21,6 +21,7 @@ test('release workflow is owned by Gitea Actions only', () => {
   assert.match(workflow, /refs\/heads\/main/)
   assert.match(workflow, /npm run check/)
   assert.match(workflow, /npm run release -- --no-ci/)
+  assert.match(workflow, /ELECTRON_SKIP_BINARY_DOWNLOAD:\s*['"]1['"]/)
   assert.match(workflow, /git fetch --depth 1 "\$auth_repo_url" "\$GITEA_REF" \|\| true/)
   assert.match(workflow, /http\.\$\{repo_url\}\.extraHeader/)
   assert.match(workflow, /Authorization: Basic \$basic_auth/)

@@ -36,11 +36,14 @@ export interface ExcelTemplateMapperInspectionResponse {
   selected_sheet: ExcelTemplateMapperSelectedSheet
 }
 
+export type ExcelTemplateMapperWorkbookRole = 'source' | 'template'
+
 export interface InspectExcelTemplateMapperWorkbookRequest {
   file?: File
   templateId?: number
   sheetName?: string
   headerRow: number
+  workbookRole?: ExcelTemplateMapperWorkbookRole
 }
 
 export interface ExcelTemplateMapperFieldMappingConfig {
@@ -76,6 +79,19 @@ export interface ExcelTemplateMapperProcessResponse {
   written_row_count?: number
   mapped_field_count?: number
   unmapped_required_fields?: string[]
+  template_warnings?: string[]
+}
+
+function validateTemplateSource(templateFile?: File | null, templateId?: number | null): void {
+  const hasTemplateFile = Boolean(templateFile)
+  const hasTemplateId = Number(templateId ?? 0) > 0
+
+  if (!hasTemplateFile && !hasTemplateId) {
+    throw new Error('请选择一个模板来源')
+  }
+  if (hasTemplateFile && hasTemplateId) {
+    throw new Error('模板文件和模板中心记录不能同时使用')
+  }
 }
 
 export async function inspectExcelTemplateMapperWorkbook(
@@ -92,6 +108,9 @@ export async function inspectExcelTemplateMapperWorkbook(
   if (request.sheetName) {
     formData.append('sheet_name', request.sheetName)
   }
+  if (request.workbookRole) {
+    formData.append('workbook_role', request.workbookRole)
+  }
 
   return postFormData<ExcelTemplateMapperInspectionResponse>({
     path: '/api/excel-template-mapper/inspect',
@@ -103,6 +122,8 @@ export async function processExcelTemplateMapperFiles(
   request: ExcelTemplateMapperProcessRequest,
   onProgress: (percentage: number) => void,
 ): Promise<ExcelTemplateMapperProcessResponse> {
+  validateTemplateSource(request.templateFile, request.templateId)
+
   const formData = new FormData()
   formData.append('source_file', request.sourceFile)
   if (request.templateFile) {

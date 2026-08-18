@@ -11,6 +11,35 @@ import {
 } from './moduleCatalog'
 
 describe('moduleCatalog', () => {
+  it('exposes the supervised Agent under the bilingual AI assistant category', () => {
+    expect(tosModuleCategoryLabels['ai-assistant']).toEqual({
+      label: 'AI 助手',
+      labelEn: 'AI Assistant',
+    })
+    expect(getModuleById('tos-agent')).toMatchObject({
+      path: '/agent',
+      routeName: 'tos-agent',
+      title: 'TOS Agent',
+      titleEn: 'TOS Agent',
+      navLabel: 'TOS Agent',
+      navLabelEn: 'TOS Agent',
+      group: 'general-tools',
+      category: 'ai-assistant',
+      stage: 'validation',
+      order: 65,
+    })
+  })
+
+  it('removes the Jessca Agent proof of concept from the visible module catalog', () => {
+    expect(tosModules).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: 'jessca-agent' }),
+        expect.objectContaining({ routeName: 'jessca-agent' }),
+        expect.objectContaining({ path: '/jessca/agent' }),
+      ]),
+    )
+  })
+
   it('places OC master data under Database and calculation under Sophia', () => {
     const databaseGroup = tosNavGroups.find((entry) => entry.id === 'database')
     const databaseModules = getModulesByGroup('database')
@@ -18,13 +47,26 @@ describe('moduleCatalog', () => {
 
     expect(databaseGroup).toMatchObject({ label: 'Database', labelEn: 'Database' })
     expect(databaseModules.map((module) => module.id)).toEqual([
+      'database-factories',
       'database-all-styles',
+      'database-delay-report',
       'database-factory-oc',
     ])
+    expect(getModuleById('database-factories')).toMatchObject({
+      path: '/database/factories',
+      routeName: 'database-factories',
+      navLabel: 'Factories',
+    })
     expect(getModuleById('database-all-styles')).toMatchObject({
       path: '/database/all-styles',
       routeName: 'database-all-styles',
       navLabel: 'All Styles',
+    })
+    expect(getModuleById('database-delay-report')).toMatchObject({
+      path: '/database/delay-report',
+      routeName: 'database-delay-report',
+      navLabel: 'Delay Report',
+      order: 15,
     })
     expect(getModuleById('database-factory-oc')).toMatchObject({
       path: '/database/factory-oc',
@@ -482,5 +524,17 @@ describe('moduleCatalog', () => {
     expect(generalToolIds.indexOf('excel-template-mapper-test')).toBeLessThan(
       generalToolIds.indexOf('adidas-materials'),
     )
+  })
+
+  it('orders TOS Agent before the existing general Excel, web collection, and system tools', () => {
+    const generalToolIds = getModulesByGroup('general-tools').map((module) => module.id)
+
+    expect(generalToolIds).toEqual([
+      'tos-agent',
+      'excel-template-mapper-test',
+      'adidas-materials',
+      'automation-templates',
+      'settings',
+    ])
   })
 })

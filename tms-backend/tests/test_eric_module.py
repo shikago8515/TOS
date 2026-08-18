@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from datetime import date
 
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
 
 
 BACKEND_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -17,6 +17,17 @@ from modules.eric_module import EricModule, YTIC_DESTINATION_HEADERS, YTIC_SP_HE
 class EricModuleYticSourceTests(unittest.TestCase):
     def setUp(self):
         self.module = EricModule()
+
+    def test_autofit_columns_ignores_formula_source_text(self):
+        wb = Workbook()
+        ws = wb.active
+        ws.append(["DATE MARGIN", "DESCRIPTION"])
+        ws.append(["=IF(OR(G2=\"\",H2=\"\"),\"\",G2-H2)", "ordinary value controls width"])
+
+        self.module.autofit_columns(ws, min_width=8, max_width=42)
+
+        self.assertEqual(ws.column_dimensions["A"].width, 13)
+        self.assertEqual(ws.column_dimensions["B"].width, 31)
 
     def test_extract_sp_rows_uses_actual_confirmation_sections(self):
         rows = [
@@ -250,7 +261,150 @@ class EricModuleYticSourceTests(unittest.TestCase):
         self.assertEqual(self.module.normalize_ship_mode("By Courier"), "Air Express")
         self.assertEqual(self.module.normalize_ship_mode("By Courier", "Germany"), "Ocean")
 
-    def test_reconciliation_final_data_overrides_shipment_mode_from_check_excel_by_po(self):
+    def test_build_final_shipment_mode_index_uses_po_and_style(self):
+        final_data = {
+            "records": [
+                {
+                    "PO Number1": 902885740,
+                    "Working Number": " rc2701ow008a ",
+                    "Shipment Mode": " SPEED TRUCK ",
+                },
+                {
+                    "PO Number1": "0902885740",
+                    "Working Number": "RC2701OW008A",
+                    "Shipment Mode": "speed truck",
+                },
+                {
+                    "PO Number1": "0902885740",
+                    "Working Number": "RC2701OW009A",
+                    "Shipment Mode": "Ocean",
+                },
+            ]
+        }
+
+        index = self.module.build_final_shipment_mode_index(final_data)
+
+        speed_truck = index[("0902885740", "RC2701OW008A")]
+        self.assertEqual(speed_truck.status, "resolved")
+        self.assertEqual(speed_truck.value, "SPEED TRUCK")
+        self.assertEqual(speed_truck.diagnostic, "")
+        self.assertEqual(
+            index[("0902885740", "RC2701OW009A")].value,
+            "Ocean",
+        )
+
+    def test_build_final_shipment_mode_index_reports_missing_and_conflict(self):
+        final_data = {
+            "records": [
+                {
+                    "PO Number1": "0902885741",
+                    "Working Number": "RC2701OW008A",
+                    "Shipment Mode": None,
+                },
+                {
+                    "PO Number1": "0902885742",
+                    "Working Number": "RC2701OW008A",
+                    "Shipment Mode": "SPEED TRUCK",
+                },
+                {
+                    "PO Number1": "0902885742",
+                    "Working Number": "RC2701OW008A",
+                    "Shipment Mode": "Ocean",
+                },
+            ]
+        }
+
+        index = self.module.build_final_shipment_mode_index(final_data)
+
+        missing = index[("0902885741", "RC2701OW008A")]
+        self.assertEqual(missing.status, "missing")
+        self.assertEqual(missing.value, "")
+        self.assertEqual(
+            missing.diagnostic,
+            "未匹配 Size Breakdown Shipment Mode",
+        )
+        conflict = index[("0902885742", "RC2701OW008A")]
+        self.assertEqual(conflict.status, "conflict")
+        self.assertEqual(conflict.value, "")
+        self.assertEqual(
+            conflict.diagnostic,
+            "运输方式冲突：Ocean / SPEED TRUCK",
+        )
+
+    def test_destination_rows_use_size_breakdown_mode_by_po_and_style(self):
+        def destination_row(po: str, style: str, source_mode: str) -> list[object]:
+            return [
+                po,
+                style,
+                "SS27",
+                "2027",
+                "TM4",
+                "ISC",
+                date(2026, 11, 7),
+                date(2026, 11, 7),
+                0,
+                source_mode,
+                "wrong check-derived value",
+                "",
+                "Hong Kong",
+                "HONG KONG",
+                1,
+                401,
+                "2332,2432",
+                "PIECES",
+            ]
+
+        final_data = {
+            "records": [
+                {
+                    "PO Number1": "0902885740",
+                    "Working Number": "RC2701OW008A",
+                    "Shipment Mode": "SPEED TRUCK",
+                    "PODD": date(2026, 11, 7),
+                },
+                {
+                    "PO Number1": "0902885740",
+                    "Working Number": "RC2701OW009A",
+                    "Shipment Mode": "Ocean",
+                    "PODD": date(2026, 11, 7),
+                },
+                {
+                    "PO Number1": "0902885742",
+                    "Working Number": "RC2701OW008A",
+                    "Shipment Mode": "SPEED TRUCK",
+                    "PODD": date(2026, 11, 7),
+                },
+                {
+                    "PO Number1": "0902885742",
+                    "Working Number": "RC2701OW008A",
+                    "Shipment Mode": "Ocean",
+                    "PODD": date(2026, 11, 7),
+                },
+            ]
+        }
+        ytic_data = {
+            "destination_headers": list(YTIC_DESTINATION_HEADERS),
+            "destination_rows": [
+                destination_row("0902885740", "RC2701OW008A", "By Truck"),
+                destination_row("0902885740", "RC2701OW009A", "By Sea"),
+                destination_row("0902885742", "RC2701OW008A", "By Truck"),
+                destination_row("0902885743", "RC2701OW008A", "By Sea"),
+            ],
+        }
+
+        rows = self.module.build_destination_rows_for_reconciliation(final_data, ytic_data)
+
+        self.assertEqual(rows[0][9], "By Truck")
+        self.assertEqual(rows[0][10], "SPEED TRUCK")
+        self.assertIsNone(rows[0][11])
+        self.assertEqual(rows[1][10], "Ocean")
+        self.assertIs(rows[1][11], True)
+        self.assertIsNone(rows[2][10])
+        self.assertEqual(rows[2][11], "运输方式冲突：Ocean / SPEED TRUCK")
+        self.assertIsNone(rows[3][10])
+        self.assertEqual(rows[3][11], "未匹配 Size Breakdown Shipment Mode")
+
+    def test_reconciliation_final_data_preserves_size_breakdown_shipment_mode(self):
         final_headers = [
             "PO Number",
             "Working Number",
@@ -308,6 +462,7 @@ class EricModuleYticSourceTests(unittest.TestCase):
                 },
             ],
         }
+
         ytic_data = {
             "size_rows": [],
             "destination_headers": list(YTIC_DESTINATION_HEADERS),
@@ -352,8 +507,8 @@ class EricModuleYticSourceTests(unittest.TestCase):
             try:
                 rows = list(wb["Final_Data"].iter_rows(values_only=True))
                 shipment_mode_index = rows[0].index("Shipment Mode")
-                self.assertEqual(rows[1][shipment_mode_index], "Ocean")
-                self.assertEqual(rows[2][shipment_mode_index], "Ocean")
+                self.assertEqual(rows[1][shipment_mode_index], "Air")
+                self.assertEqual(rows[2][shipment_mode_index], "Air")
                 self.assertEqual(rows[3][shipment_mode_index], "Air")
             finally:
                 wb.close()
@@ -388,6 +543,32 @@ class EricModuleYticSourceTests(unittest.TestCase):
                 },
             ],
         }
+
+        def destination_note_row(
+            source_ship_mode: str | None,
+            ship_mode: str | None,
+        ) -> list[object]:
+            return [
+                "0900000001",
+                "RC2606OW000",
+                "FW26",
+                "2026",
+                "TM4",
+                "ISC",
+                date(2026, 10, 7),
+                date(2026, 10, 7),
+                0,
+                source_ship_mode,
+                ship_mode,
+                "",
+                "United Arab Emirates",
+                "UNITED ARAB EMIRATES",
+                1,
+                106,
+                "2T,3T,4T,5T,2XS,XS,S,M,L,XL",
+                "PIECES",
+            ]
+
         ytic_data = {
             "size_rows": [],
             "destination_headers": list(YTIC_DESTINATION_HEADERS),
@@ -422,8 +603,8 @@ class EricModuleYticSourceTests(unittest.TestCase):
                     date(2026, 10, 15),
                     date(2026, 10, 15),
                     10,
-                    "By Sea",
-                    "Ocean",
+                    "By Truck",
+                    "By Truck",
                     "",
                     "United Arab Emirates",
                     "UNITED ARAB EMIRATES",
@@ -442,8 +623,8 @@ class EricModuleYticSourceTests(unittest.TestCase):
                     date(2026, 10, 7),
                     date(2026, 10, 7),
                     0,
-                    "By Sea",
-                    "Ocean",
+                    " by sea ",
+                    "oCeAn",
                     "",
                     "United Arab Emirates",
                     "UNITED ARAB EMIRATES",
@@ -452,6 +633,10 @@ class EricModuleYticSourceTests(unittest.TestCase):
                     "2T,3T,4T,5T,2XS,XS,S,M,L,XL",
                     "PIECES",
                 ],
+                destination_note_row("By Sea", "Air"),
+                destination_note_row("By Truck", "Ocean"),
+                destination_note_row(None, "Ocean"),
+                destination_note_row("By Sea", None),
             ],
             "sp_headers": list(YTIC_SP_HEADERS),
             "sp_rows": [
@@ -606,6 +791,14 @@ class EricModuleYticSourceTests(unittest.TestCase):
                 self.assertNotEqual(destination_sheet["H4"].value, "#N/A")
                 self.assertEqual(destination_sheet["I4"].value, '=IF(OR(G4="",H4=""),"",G4-H4)')
                 self.assertNotEqual(destination_sheet["I4"].value, "#N/A")
+                self.assertEqual(destination_sheet.column_dimensions["I"].width, 13)
+                for cell_address in ("K2", "K3", "K4", "K5", "K6", "K7", "K8"):
+                    self.assertIsNone(destination_sheet[cell_address].value)
+                for cell_address in ("L2", "L3", "L4", "L5", "L6", "L7", "L8"):
+                    self.assertEqual(
+                        destination_sheet[cell_address].value,
+                        "未匹配 Size Breakdown Shipment Mode",
+                    )
                 self.assertIs(wb["Destination_Extract"]["O2"].value, True)
                 self.assertIs(wb["Destination_Extract"]["O3"].value, False)
                 self.assertEqual(wb["SP_Extract"]["J3"].value, "=I3-I4")

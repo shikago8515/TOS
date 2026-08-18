@@ -11,6 +11,8 @@ import { getDocumentTitle, tosRouteDefinitions, tosRouteRedirects } from './rout
 import AdidasMaterialsPage from '../pages/adidas-materials/AdidasMaterialsPage.vue'
 import AutomationTemplatesPage from '../pages/automation-templates/AutomationTemplatesPage.vue'
 import DatabaseAllStylesPage from '../pages/database-all-styles/DatabaseAllStylesPage.vue'
+import DatabaseDelayReportPage from '../pages/database-delay-report/DatabaseDelayReportPage.vue'
+import DatabaseFactoriesPage from '../pages/database-factories/DatabaseFactoriesPage.vue'
 import DatabaseFactoryOcPage from '../pages/database-factory-oc/DatabaseFactoryOcPage.vue'
 import DraftPackingComparePage from '../pages/draft-packing-compare/DraftPackingComparePage.vue'
 import DownloadCenterPage from '../pages/download-center/DownloadCenterPage.vue'
@@ -47,6 +49,7 @@ import SettingsPage from '../pages/settings/SettingsPage.vue'
 import ShippingAutomationPage from '../pages/shipping-automation/ShippingAutomationPage.vue'
 import ShippingAutomation2Page from '../pages/shipping-automation-2/ShippingAutomation2Page.vue'
 import TcInvAutomationPage from '../pages/tc-inv-automation/TcInvAutomationPage.vue'
+import TosAgentPage from '../pages/tos-agent/TosAgentPage.vue'
 import XoTcInvAutomationPage from '../pages/xo-tc-inv-automation/XoTcInvAutomationPage.vue'
 import XinlongtaiShippingAutomationPage from '../pages/xinlongtai-shipping-automation/XinlongtaiShippingAutomationPage.vue'
 import PoAutoDownloadPage from '../pages/po-auto-download/PoAutoDownloadPage.vue'
@@ -90,9 +93,12 @@ function bindRouteComponentName(routeName: string, component: Component): Compon
 
 const routeComponents: Partial<Record<string, Component>> = {
   home: bindRouteComponentName('home', HomePage),
+  'database-factories': bindRouteComponentName('database-factories', DatabaseFactoriesPage),
   'database-all-styles': bindRouteComponentName('database-all-styles', DatabaseAllStylesPage),
+  'database-delay-report': bindRouteComponentName('database-delay-report', DatabaseDelayReportPage),
   'database-factory-oc': bindRouteComponentName('database-factory-oc', DatabaseFactoryOcPage),
   jessca: bindRouteComponentName('jessca', JesscaPage),
+  'tos-agent': bindRouteComponentName('tos-agent', TosAgentPage),
   'jessca-tc-inv-template': bindRouteComponentName(
     'jessca-tc-inv-template',
     JesscaTcInvTemplatePage,

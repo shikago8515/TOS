@@ -8,6 +8,7 @@ export type TosModuleCategory =
   | 'browser-automation'
   | 'pdf'
   | 'web-collector'
+  | 'ai-assistant'
   | 'data'
   | 'system'
 
@@ -75,6 +76,7 @@ export const tosModuleCategoryLabels: Record<TosModuleCategory, { label: string;
   'browser-automation': { label: '浏览器自动化', labelEn: 'Browser Automation' },
   pdf: { label: 'PDF / 单据处理', labelEn: 'PDF / Document Processing' },
   'web-collector': { label: '网页数据爬取', labelEn: 'Web Data Collection' },
+  'ai-assistant': { label: 'AI 助手', labelEn: 'AI Assistant' },
   data: { label: '主数据', labelEn: 'Master Data' },
   system: { label: '系统', labelEn: 'System' },
 }
@@ -127,6 +129,21 @@ export const tosModules = [
     order: 10,
   },
   {
+    id: 'database-factories',
+    path: '/database/factories',
+    routeName: 'database-factories',
+    title: 'Database / Factories',
+    titleEn: 'Database / Factories',
+    navLabel: 'Factories',
+    navLabelEn: 'Factories',
+    group: 'database',
+    category: 'data',
+    stage: 'production',
+    description: '维护 OC 工厂代码和名称',
+    descriptionEn: 'Maintain OC factory codes and names',
+    order: 5,
+  },
+  {
     id: 'database-all-styles',
     path: '/database/all-styles',
     routeName: 'database-all-styles',
@@ -140,6 +157,21 @@ export const tosModules = [
     description: '维护款式、Pack、工厂和 FC 预计数量',
     descriptionEn: 'Maintain style, Pack, factory, and FC forecast quantities',
     order: 10,
+  },
+  {
+    id: 'database-delay-report',
+    path: '/database/delay-report',
+    routeName: 'database-delay-report',
+    title: 'Database / Delay Report',
+    titleEn: 'Database / Delay Report',
+    navLabel: 'Delay Report',
+    navLabelEn: 'Delay Report',
+    group: 'database',
+    category: 'data',
+    stage: 'production',
+    description: '维护 PO 延误台账并通过动态字段映射导入 Excel',
+    descriptionEn: 'Maintain the PO delay ledger and import Excel with dynamic field mapping',
+    order: 15,
   },
   {
     id: 'database-factory-oc',
@@ -170,6 +202,21 @@ export const tosModules = [
     description: 'Jessca 发票价格核对与差异整理',
     descriptionEn: 'Jessca invoice price checking and discrepancy cleanup',
     order: 20,
+  },
+  {
+    id: 'tos-agent',
+    path: '/agent',
+    routeName: 'tos-agent',
+    title: 'TOS Agent',
+    titleEn: 'TOS Agent',
+    navLabel: 'TOS Agent',
+    navLabelEn: 'TOS Agent',
+    group: 'general-tools',
+    category: 'ai-assistant',
+    stage: 'validation',
+    description: '使用自然语言和混合附件驱动受监督的本地 TOS Agent',
+    descriptionEn: 'Use natural language and mixed attachments with the supervised local TOS Agent',
+    order: 65,
   },
   {
     id: 'jessca-tc-inv-template',
@@ -665,6 +712,7 @@ export const tosModules = [
 export type TosModuleId = (typeof tosModules)[number]['id']
 
 export const routeRedirects = [
+  { from: '/jessca/agent', to: '/agent' },
   { from: '/it-invoice-pdf-reorder', to: '/jason/pdf-reorder' },
   { from: '/jessica-infornexus', to: '/eric-infornexus' },
   { from: '/browser-plugins', to: '/eric-infornexus' },

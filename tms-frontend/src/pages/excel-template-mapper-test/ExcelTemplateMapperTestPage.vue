@@ -37,13 +37,14 @@
 
     <div class="jane-grid">
       <div class="jane-main">
-        <ExcelUploadSection
-          :fields="uploadFields"
-          :processing="processing || inspecting"
-          :progress="progress"
-          badge="源文件 + 模板"
-          @update:files="updateUploadFiles"
-        >
+        <fieldset class="mapper-processing-lock" :disabled="processing">
+          <ExcelUploadSection
+            :fields="uploadFields"
+            :processing="processing || inspecting"
+            :progress="progress"
+            badge="源文件 + 模板"
+            @update:files="updateUploadFiles"
+          >
           <template #after-fields>
             <section class="mapper-panel">
               <div class="mapper-panel__header">
@@ -52,20 +53,38 @@
                   刷新模板
                 </button>
               </div>
+              <div class="mapper-source-switch" role="radiogroup" aria-label="模板来源">
+                <label>
+                  <input v-model="templateSourceMode" type="radio" value="upload" :disabled="processing">
+                  上传模板
+                </label>
+                <label>
+                  <input v-model="templateSourceMode" type="radio" value="template-center" :disabled="processing">
+                  模板中心
+                </label>
+              </div>
               <div class="mapper-controls mapper-controls--two">
                 <label>
                   <span>模板中心</span>
-                  <select v-model="selectedTemplateId" :disabled="templateLoading || templates.length === 0">
-                    <option :value="0">不使用模板中心</option>
-                    <option v-for="template in templates" :key="template.id" :value="template.id">
-                      {{ template.displayName || template.originalFilename }}
+                  <select
+                    v-model.number="selectedTemplateId"
+                    :disabled="processing || templateSourceMode !== 'template-center' || templateLoading || templates.length === 0"
+                  >
+                    <option :value="0">请选择模板中心记录</option>
+                    <option
+                      v-for="template in templates"
+                      :key="template.id"
+                      :value="template.id"
+                      :disabled="!isSupportedExcelTemplateFilename(template.originalFilename)"
+                    >
+                      {{ templateOptionLabel(template) }}
                     </option>
                   </select>
                 </label>
                 <button
                   class="mapper-btn"
                   type="button"
-                  :disabled="!templateFile || templateSaving"
+                  :disabled="templateSourceMode !== 'upload' || !templateFile || templateSaving"
                   @click="saveTemplateFile"
                 >
                   {{ templateSaving ? '保存中...' : '上传到模板中心' }}
@@ -76,14 +95,14 @@
             <section class="mapper-panel">
               <div class="mapper-panel__header">
                 <h3>工作表设置</h3>
-                <button class="mapper-btn" type="button" :disabled="!canInspect || inspecting" @click="inspectWorkbooks">
+                <button class="mapper-btn" type="button" :disabled="processing || !canInspect || inspecting" @click="inspectWorkbooks">
                   {{ inspecting ? '识别中...' : '识别字段' }}
                 </button>
               </div>
               <div class="mapper-controls">
                 <label>
                   <span>源文件 sheet</span>
-                  <select v-model="sourceSheetName">
+                  <select v-model="sourceSheetName" :disabled="processing">
                     <option v-for="sheet in sourceInspection?.sheets || []" :key="sheet.name" :value="sheet.name">
                       {{ sheet.name }}
                     </option>
@@ -91,15 +110,15 @@
                 </label>
                 <label>
                   <span>源表头行</span>
-                  <input v-model.number="sourceHeaderRow" min="1" type="number">
+                  <input v-model.number="sourceHeaderRow" min="1" type="number" :disabled="processing">
                 </label>
                 <label>
                   <span>源数据起始行</span>
-                  <input v-model.number="sourceDataStartRow" min="1" type="number">
+                  <input v-model.number="sourceDataStartRow" min="1" type="number" :disabled="processing">
                 </label>
                 <label>
                   <span>模板 sheet</span>
-                  <select v-model="templateSheetName">
+                  <select v-model="templateSheetName" :disabled="processing">
                     <option v-for="sheet in templateInspection?.sheets || []" :key="sheet.name" :value="sheet.name">
                       {{ sheet.name }}
                     </option>
@@ -107,11 +126,11 @@
                 </label>
                 <label>
                   <span>模板表头行</span>
-                  <input v-model.number="templateHeaderRow" min="1" type="number">
+                  <input v-model.number="templateHeaderRow" min="1" type="number" :disabled="processing">
                 </label>
                 <label>
                   <span>模板写入行</span>
-                  <input v-model.number="templateDataStartRow" min="1" type="number">
+                  <input v-model.number="templateDataStartRow" min="1" type="number" :disabled="processing">
                 </label>
               </div>
             </section>
@@ -119,9 +138,15 @@
             <section class="mapper-panel">
               <div class="mapper-panel__header">
                 <h3>字段匹配</h3>
-                <button class="mapper-btn" type="button" :disabled="!canBuildMappings" @click="autoMapFields">
+                <button class="mapper-btn" type="button" :disabled="processing || !canBuildMappings" @click="autoMapFields">
                   自动匹配
                 </button>
+              </div>
+              <div v-if="mappingIssues.length > 0" class="mapper-issues" role="alert">
+                <p>检测到重复字段，已停止对应字段的自动匹配，请手工选择源文件字段。</p>
+                <ul>
+                  <li v-for="issue in mappingIssues" :key="issue">{{ issue }}</li>
+                </ul>
               </div>
               <div v-if="fieldMappings.length === 0" class="mapper-empty">
                 请先上传源文件和模板，并点击识别字段。
@@ -142,6 +167,7 @@
                       <td>
                         <select
                           :value="mapping.sourceColumn"
+                          :disabled="processing"
                           @change="updateMappingSource(mapping.targetColumn, Number(($event.target as HTMLSelectElement).value))"
                         >
                           <option :value="0">不匹配</option>
@@ -159,6 +185,7 @@
                         <input
                           type="checkbox"
                           :checked="mapping.required"
+                          :disabled="processing"
                           @change="toggleMappingRequired(mapping.targetColumn, ($event.target as HTMLInputElement).checked)"
                         >
                       </td>
@@ -175,7 +202,8 @@
               :warnings="historyWarnings"
             />
           </template>
-        </ExcelUploadSection>
+          </ExcelUploadSection>
+        </fieldset>
       </div>
 
       <div class="jane-side">
@@ -206,7 +234,6 @@ import {
   clearModuleHistory,
   loadModuleHistory,
   readProcessHistoryMetadata,
-  type BackendProcessHistoryMetadata,
   type ProcessHistoryRecord,
   type ProcessHistoryStatus,
   type ProcessSummaryItem,
@@ -237,14 +264,20 @@ import {
   type ExcelTemplateMapperInspectionResponse,
 } from './excelTemplateMapperApi'
 import {
-  buildAutoFieldMappings,
+  buildAutoFieldMappingResult,
+  buildExcelTemplateMappingContextKey,
   buildExcelTemplateMapperSummary,
+  EXCEL_TEMPLATE_ACCEPT,
+  EXCEL_TEMPLATE_ACCEPT_LABEL,
   excelTemplateMapperModuleId,
   excelTemplateMapperModuleName,
-  excelTemplateMapperStorageKey,
+  isInspectionResponseCurrent,
+  isSupportedExcelTemplateFilename,
+  toExcelTemplateFileIdentity,
   toBackendFieldMappings,
   type ExcelTemplateMapperFieldMapping,
   type ExcelTemplateMapperHeader,
+  type ExcelTemplateSourceMode,
 } from './excelTemplateMapperModel'
 
 type CurrentResultDownloadMetadata = ReturnType<typeof readProcessHistoryMetadata>
@@ -254,6 +287,7 @@ const activeMode = ref<'smart' | 'mapping'>('smart')
 const sourceFiles = ref<File[]>([])
 const templateFiles = ref<File[]>([])
 const templates = ref<AutomationTemplate[]>([])
+const templateSourceMode = ref<ExcelTemplateSourceMode>('upload')
 const selectedTemplateId = ref(0)
 const sourceInspection = ref<ExcelTemplateMapperInspectionResponse | null>(null)
 const templateInspection = ref<ExcelTemplateMapperInspectionResponse | null>(null)
@@ -264,6 +298,10 @@ const sourceDataStartRow = ref(2)
 const templateHeaderRow = ref(1)
 const templateDataStartRow = ref(2)
 const fieldMappings = ref<ExcelTemplateMapperFieldMapping[]>([])
+const inspectedMappingContextKey = ref('')
+const inspectionGeneration = ref(0)
+const processingGeneration = ref(0)
+const mappingIssues = ref<string[]>([])
 const inspecting = ref(false)
 const processing = ref(false)
 const templateLoading = ref(false)
@@ -277,6 +315,7 @@ const summaryItems = ref<ProcessSummaryItem[]>([])
 const historyWarnings = ref<string[]>([])
 const downloadError = ref('')
 const currentResultDownload = ref<CurrentResultDownloadMetadata>({})
+let isApplyingInspectionResult = false
 const historyRecords = ref<ProcessHistoryRecord[]>(
   loadModuleHistory(excelTemplateMapperModuleId),
 )
@@ -291,32 +330,84 @@ const {
 
 const sourceFile = computed(() => sourceFiles.value[0] ?? null)
 const templateFile = computed(() => templateFiles.value[0] ?? null)
+const selectedTemplate = computed(() => templates.value.find((template) => template.id === selectedTemplateId.value) ?? null)
 const sourceHeaders = computed<ExcelTemplateMapperHeader[]>(() => sourceInspection.value?.selected_sheet.headers ?? [])
 const templateHeaders = computed<ExcelTemplateMapperHeader[]>(() => templateInspection.value?.selected_sheet.headers ?? [])
-const canInspect = computed(() => Boolean(sourceFile.value && (templateFile.value || selectedTemplateId.value > 0)))
-const canBuildMappings = computed(() => sourceHeaders.value.length > 0 && templateHeaders.value.length > 0)
-const canProcess = computed(() => areRequiredFilesReady(fileGroups.value) && fieldMappings.value.length > 0)
-const selectedFileCount = computed(() => sourceFiles.value.length + templateFiles.value.length)
+const isTemplateSourceReady = computed(() => {
+  if (templateSourceMode.value === 'upload') {
+    return Boolean(templateFile.value && isSupportedExcelTemplateFilename(templateFile.value.name))
+  }
+  return Boolean(
+    selectedTemplateId.value > 0
+    && selectedTemplate.value
+    && isSupportedExcelTemplateFilename(selectedTemplate.value.originalFilename),
+  )
+})
+const canInspect = computed(() => Boolean(sourceFile.value && isTemplateSourceReady.value))
+const currentMappingContextKey = computed(() => buildExcelTemplateMappingContextKey({
+  sourceFile: toExcelTemplateFileIdentity(sourceFile.value),
+  templateSourceMode: templateSourceMode.value,
+  templateFile: templateSourceMode.value === 'upload'
+    ? toExcelTemplateFileIdentity(templateFile.value)
+    : null,
+  templateId: templateSourceMode.value === 'template-center' ? selectedTemplateId.value : 0,
+  sourceSheetName: sourceSheetName.value,
+  sourceHeaderRow: sourceHeaderRow.value,
+  templateSheetName: templateSheetName.value,
+  templateHeaderRow: templateHeaderRow.value,
+}))
+const currentInspectionRequestContextKey = computed(() => buildExcelTemplateMappingContextKey({
+  sourceFile: toExcelTemplateFileIdentity(sourceFile.value),
+  templateSourceMode: templateSourceMode.value,
+  templateFile: templateSourceMode.value === 'upload'
+    ? toExcelTemplateFileIdentity(templateFile.value)
+    : null,
+  templateId: templateSourceMode.value === 'template-center' ? selectedTemplateId.value : 0,
+  sourceSheetName: sourceSheetName.value || '__auto_source_sheet__',
+  sourceHeaderRow: sourceHeaderRow.value,
+  templateSheetName: templateSheetName.value || '__auto_template_sheet__',
+  templateHeaderRow: templateHeaderRow.value,
+}))
+const canBuildMappings = computed(() => (
+  sourceHeaders.value.length > 0
+  && templateHeaders.value.length > 0
+  && inspectedMappingContextKey.value.length > 0
+  && inspectedMappingContextKey.value === currentMappingContextKey.value
+))
+const canProcess = computed(() => (
+  areRequiredFilesReady(fileGroups.value)
+  && isTemplateSourceReady.value
+  && fieldMappings.value.length > 0
+  && inspectedMappingContextKey.value.length > 0
+  && inspectedMappingContextKey.value === currentMappingContextKey.value
+  && fieldMappings.value.every((mapping) => !mapping.required || mapping.sourceColumn > 0)
+))
+const selectedFileCount = computed(() => (
+  sourceFiles.value.length
+  + (templateSourceMode.value === 'upload' ? templateFiles.value.length : 0)
+))
 
-const uploadFields = computed<ExcelFileField[]>(() => [
-  {
+const uploadFields = computed<ExcelFileField[]>(() => {
+  const fields: ExcelFileField[] = [{
     id: 'source',
     label: '用户源 Excel',
     files: sourceFiles.value,
     accept: EXCEL_ACCEPT_ALL_FORMATS,
     acceptLabel: EXCEL_ACCEPT_ALL_FORMATS_LABEL,
     expectedCount: 1,
-  },
-  {
-    id: 'template',
-    label: '标准模板 Excel',
-    files: templateFiles.value,
-    accept: EXCEL_ACCEPT_ALL_FORMATS,
-    acceptLabel: EXCEL_ACCEPT_ALL_FORMATS_LABEL,
-    expectedCount: 1,
-    required: selectedTemplateId.value === 0,
-  },
-])
+  }]
+  if (templateSourceMode.value === 'upload') {
+    fields.push({
+      id: 'template',
+      label: '标准模板 Excel',
+      files: templateFiles.value,
+      accept: EXCEL_TEMPLATE_ACCEPT,
+      acceptLabel: EXCEL_TEMPLATE_ACCEPT_LABEL,
+      expectedCount: 1,
+    })
+  }
+  return fields
+})
 
 const fileGroups = computed(() => buildExcelFileGroups(uploadFields.value))
 const pageStats = computed<ExcelPageStat[]>(() => [
@@ -387,11 +478,29 @@ const toolbarActions = computed<ExcelToolbarAction[]>(() => [
 
 const noticeMessage = computed(() => downloadError.value || message.value)
 
-watch([sourceHeaderRow, templateHeaderRow], () => {
-  clearInspectionState()
-})
+watch(currentInspectionRequestContextKey, () => {
+  if (isApplyingInspectionResult) return
+  if (
+    inspecting.value
+    || (
+      inspectedMappingContextKey.value
+      && currentMappingContextKey.value !== inspectedMappingContextKey.value
+    )
+  ) {
+    invalidateMappingContext('文件或工作表设置已变化，请重新识别字段')
+  }
+}, { flush: 'sync' })
 
-watch(fieldMappings, saveMappingsToLocalStorage, { deep: true })
+watch(templateSourceMode, (mode) => {
+  if (mode === 'upload') {
+    selectedTemplateId.value = 0
+  } else {
+    templateFiles.value = []
+    templateInspection.value = null
+    templateSheetName.value = ''
+  }
+  invalidateMappingContext('模板来源已变化，请重新识别字段')
+})
 
 watch(activeMode, (mode) => {
   if (mode === 'mapping' && templates.value.length === 0) {
@@ -400,24 +509,37 @@ watch(activeMode, (mode) => {
 })
 
 onMounted(() => {
-  loadMappingsFromLocalStorage()
+  try {
+    localStorage.removeItem('tos.excelTemplateMapperTest.mapping.v1')
+  } catch {
+    // 浏览器禁用本地存储时，不阻断当前页面。
+  }
 })
 
 function updateUploadFiles(fieldId: string, files: File[]): void {
+  if (processing.value) return
+
   if (fieldId === 'source') {
     sourceFiles.value = files
-    clearResultState()
-    clearInspectionState()
+    sourceInspection.value = null
+    sourceSheetName.value = ''
+    invalidateMappingContext('文件已变化，请重新识别字段')
     return
   }
 
   if (fieldId === 'template') {
     templateFiles.value = files
-    clearResultState()
     templateInspection.value = null
     templateSheetName.value = ''
-    fieldMappings.value = []
+    invalidateMappingContext('文件已变化，请重新识别字段')
   }
+}
+
+function templateOptionLabel(template: AutomationTemplate): string {
+  const label = template.displayName || template.originalFilename
+  return isSupportedExcelTemplateFilename(template.originalFilename)
+    ? label
+    : `${label}（不支持，请另存）`
 }
 
 async function loadTemplates(): Promise<void> {
@@ -433,6 +555,10 @@ async function loadTemplates(): Promise<void> {
 
 async function saveTemplateFile(): Promise<void> {
   if (!templateFile.value) return
+  if (!isSupportedExcelTemplateFilename(templateFile.value.name)) {
+    showWarning('模板仅支持 .xlsx 或 .xlsm；请将 .xls 另存后重试。')
+    return
+  }
 
   templateSaving.value = true
   try {
@@ -443,7 +569,6 @@ async function saveTemplateFile(): Promise<void> {
       file: templateFile.value,
     })
     templates.value = [template, ...templates.value.filter((item) => item.id !== template.id)]
-    selectedTemplateId.value = template.id
     messageTone.value = 'success'
     message.value = '模板已上传到模板中心。'
   } catch (error) {
@@ -455,48 +580,92 @@ async function saveTemplateFile(): Promise<void> {
 }
 
 async function inspectWorkbooks(): Promise<void> {
-  if (!sourceFile.value) {
+  const nextSourceFile = sourceFile.value
+  if (!nextSourceFile) {
     showWarning('请先上传用户源 Excel。')
     return
   }
-  if (!templateFile.value && selectedTemplateId.value <= 0) {
-    showWarning('请上传标准模板或选择模板中心记录。')
+  if (!isTemplateSourceReady.value) {
+    showWarning(templateSourceMode.value === 'upload'
+      ? '请上传 .xlsx 或 .xlsm 标准模板。'
+      : '请选择受支持的模板中心记录。')
     return
   }
 
-  inspecting.value = true
-  clearResultState()
-  try {
-    sourceInspection.value = await inspectExcelTemplateMapperWorkbook({
-      file: sourceFile.value,
-      sheetName: sourceSheetName.value || undefined,
-      headerRow: sourceHeaderRow.value,
-    })
-    sourceSheetName.value = sourceInspection.value.selected_sheet.name
-    sourceDataStartRow.value = sourceInspection.value.selected_sheet.header_row + 1
+  const requestedContextKey = currentInspectionRequestContextKey.value
+  if (!requestedContextKey) {
+    showWarning('请检查模板来源和表头行设置。')
+    return
+  }
 
-    templateInspection.value = await inspectExcelTemplateMapperWorkbook({
-      file: templateFile.value || undefined,
-      templateId: selectedTemplateId.value || undefined,
-      sheetName: templateSheetName.value || undefined,
-      headerRow: templateHeaderRow.value,
-    })
-    templateSheetName.value = templateInspection.value.selected_sheet.name
-    templateDataStartRow.value = templateInspection.value.selected_sheet.header_row + 1
-    autoMapFields()
+  invalidateMappingContext()
+  const requestGeneration = ++inspectionGeneration.value
+  inspecting.value = true
+  try {
+    const [sourceResult, templateResult] = await Promise.all([
+      inspectExcelTemplateMapperWorkbook({
+        file: nextSourceFile,
+        sheetName: sourceSheetName.value || undefined,
+        headerRow: sourceHeaderRow.value,
+        workbookRole: 'source',
+      }),
+      inspectExcelTemplateMapperWorkbook({
+        file: templateSourceMode.value === 'upload' ? templateFile.value ?? undefined : undefined,
+        templateId: templateSourceMode.value === 'template-center' ? selectedTemplateId.value : undefined,
+        sheetName: templateSheetName.value || undefined,
+        headerRow: templateHeaderRow.value,
+        workbookRole: 'template',
+      }),
+    ])
+    // 首次检查时 Sheet 尚未解析，用自动 Sheet 占位 key 保护请求；响应后再绑定真实 Sheet key。
+    if (!isInspectionResponseCurrent(
+      requestGeneration,
+      inspectionGeneration.value,
+      requestedContextKey,
+      currentInspectionRequestContextKey.value,
+    )) return
+
+    isApplyingInspectionResult = true
+    try {
+      sourceInspection.value = sourceResult
+      templateInspection.value = templateResult
+      sourceSheetName.value = sourceResult.selected_sheet.name
+      templateSheetName.value = templateResult.selected_sheet.name
+      sourceDataStartRow.value = sourceResult.selected_sheet.header_row + 1
+      templateDataStartRow.value = templateResult.selected_sheet.header_row + 1
+      const mappingResult = buildAutoFieldMappingResult(
+        sourceResult.selected_sheet.headers,
+        templateResult.selected_sheet.headers,
+      )
+      fieldMappings.value = mappingResult.mappings
+      mappingIssues.value = mappingResult.issues
+      inspectedMappingContextKey.value = currentMappingContextKey.value
+    } finally {
+      isApplyingInspectionResult = false
+    }
     messageTone.value = 'success'
     message.value = '字段识别完成，请确认字段匹配。'
   } catch (error) {
+    if (!isInspectionResponseCurrent(
+      requestGeneration,
+      inspectionGeneration.value,
+      requestedContextKey,
+      currentInspectionRequestContextKey.value,
+    )) return
     messageTone.value = 'error'
     message.value = readErrorMessage(error, '字段识别失败，请检查 Excel 文件和表头行')
   } finally {
-    inspecting.value = false
+    if (requestGeneration === inspectionGeneration.value) {
+      inspecting.value = false
+    }
   }
 }
 
 function autoMapFields(): void {
   if (!canBuildMappings.value) return
-  fieldMappings.value = buildAutoFieldMappings(sourceHeaders.value, templateHeaders.value)
+  const mappingResult = buildAutoFieldMappingResult(sourceHeaders.value, templateHeaders.value)
+  fieldMappings.value = mappingResult.mappings
+  mappingIssues.value = mappingResult.issues
 }
 
 function updateMappingSource(targetColumn: number, sourceColumn: number): void {
@@ -523,12 +692,21 @@ async function startProcess(): Promise<void> {
     showWarning('请先上传用户源 Excel。')
     return
   }
-  if (!templateFile.value && selectedTemplateId.value <= 0) {
-    showWarning('请上传标准模板或选择模板中心记录。')
+  if (!isTemplateSourceReady.value) {
+    showWarning(templateSourceMode.value === 'upload'
+      ? '请上传 .xlsx 或 .xlsm 标准模板。'
+      : '请选择受支持的模板中心记录。')
     return
   }
   if (fieldMappings.value.length === 0) {
     showWarning('请先识别字段并确认匹配。')
+    return
+  }
+  if (
+    !inspectedMappingContextKey.value
+    || inspectedMappingContextKey.value !== currentMappingContextKey.value
+  ) {
+    showWarning('文件或工作表设置已变化，请重新识别字段。')
     return
   }
 
@@ -540,6 +718,8 @@ async function startProcess(): Promise<void> {
 
   const startedAt = Date.now()
   const inputFiles = serializeInputFiles(fileGroups.value)
+  const requestGeneration = ++processingGeneration.value
+  const requestedContextKey = currentMappingContextKey.value
   processing.value = true
   progress.value = 0
   clearResultState()
@@ -548,8 +728,8 @@ async function startProcess(): Promise<void> {
     const response = await processExcelTemplateMapperFiles(
       {
         sourceFile: sourceFile.value,
-        templateFile: templateFile.value,
-        templateId: selectedTemplateId.value || undefined,
+        templateFile: templateSourceMode.value === 'upload' ? templateFile.value : undefined,
+        templateId: templateSourceMode.value === 'template-center' ? selectedTemplateId.value : undefined,
         config: {
           source_sheet_name: sourceSheetName.value,
           template_sheet_name: templateSheetName.value,
@@ -561,16 +741,29 @@ async function startProcess(): Promise<void> {
         },
       },
       (nextProgress) => {
-        progress.value = nextProgress
+        if (isProcessResponseCurrent(requestGeneration, requestedContextKey)) {
+          progress.value = nextProgress
+        }
       },
     )
+    if (!isProcessResponseCurrent(requestGeneration, requestedContextKey)) return
     success.value = response.success
     resultFile.value = response.output_file ?? ''
     messageTone.value = response.success ? 'success' : 'error'
     message.value = response.message
     summaryItems.value = buildExcelTemplateMapperSummary(response)
-    recordHistory(response.success ? 'success' : 'error', startedAt, inputFiles, response)
+    const templateWarnings = response.template_warnings ?? []
+    const historyMetadata = readProcessHistoryMetadata(response)
+    historyWarnings.value = Array.from(new Set([
+      ...(historyMetadata.historyWarnings ?? []),
+      ...templateWarnings,
+    ]))
+    recordHistory(response.success ? 'success' : 'error', startedAt, inputFiles, {
+      ...historyMetadata,
+      historyWarnings: historyWarnings.value,
+    })
   } catch (error) {
+    if (!isProcessResponseCurrent(requestGeneration, requestedContextKey)) return
     success.value = false
     messageTone.value = 'error'
     message.value = readErrorMessage(error, '处理失败，请检查字段匹配和模板设置')
@@ -583,8 +776,19 @@ async function startProcess(): Promise<void> {
     ]
     recordHistory('error', startedAt, inputFiles)
   } finally {
-    processing.value = false
+    if (isProcessResponseCurrent(requestGeneration, requestedContextKey)) {
+      processing.value = false
+    }
   }
+}
+
+function isProcessResponseCurrent(requestGeneration: number, requestedContextKey: string): boolean {
+  return isInspectionResponseCurrent(
+    requestGeneration,
+    processingGeneration.value,
+    requestedContextKey,
+    currentMappingContextKey.value,
+  )
 }
 
 async function downloadResult(): Promise<void> {
@@ -606,6 +810,7 @@ async function downloadResult(): Promise<void> {
 }
 
 function resetForm(): void {
+  invalidateMappingContext()
   sourceFiles.value = []
   templateFiles.value = []
   selectedTemplateId.value = 0
@@ -615,7 +820,6 @@ function resetForm(): void {
   templateDataStartRow.value = 2
   sourceSheetName.value = ''
   templateSheetName.value = ''
-  fieldMappings.value = []
   sourceInspection.value = null
   templateInspection.value = null
   processing.value = false
@@ -623,12 +827,19 @@ function resetForm(): void {
   clearResultState()
 }
 
-function clearInspectionState(): void {
-  sourceInspection.value = null
-  templateInspection.value = null
-  sourceSheetName.value = ''
-  templateSheetName.value = ''
+function invalidateMappingContext(notice = ''): void {
+  inspectionGeneration.value += 1
+  processingGeneration.value += 1
+  inspecting.value = false
+  processing.value = false
+  inspectedMappingContextKey.value = ''
   fieldMappings.value = []
+  mappingIssues.value = []
+  clearResultState()
+  if (notice) {
+    messageTone.value = 'warning'
+    message.value = notice
+  }
 }
 
 function clearResultState(): void {
@@ -660,9 +871,8 @@ function recordHistory(
   status: ProcessHistoryStatus,
   startedAt: number,
   inputFiles: string[],
-  metadata: BackendProcessHistoryMetadata = {},
+  historyMetadata: CurrentResultDownloadMetadata = {},
 ): void {
-  const historyMetadata = readProcessHistoryMetadata(metadata)
   currentResultDownload.value = historyMetadata
   historyWarnings.value = historyMetadata.historyWarnings ?? []
   historyRecords.value = appendModuleHistory({
@@ -681,28 +891,6 @@ function recordHistory(
 function clearHistory(): void {
   clearModuleHistory(excelTemplateMapperModuleId)
   historyRecords.value = []
-}
-
-function saveMappingsToLocalStorage(): void {
-  try {
-    window.localStorage?.setItem(excelTemplateMapperStorageKey, JSON.stringify(fieldMappings.value))
-  } catch {
-    // Local mapping persistence is only a convenience and must not block processing.
-  }
-}
-
-function loadMappingsFromLocalStorage(): void {
-  try {
-    const raw = window.localStorage?.getItem(excelTemplateMapperStorageKey)
-    if (!raw) return
-    const parsed = JSON.parse(raw) as unknown
-    if (!Array.isArray(parsed)) return
-    fieldMappings.value = parsed.filter((item): item is ExcelTemplateMapperFieldMapping =>
-      Boolean(item && typeof item === 'object' && 'targetColumn' in item && 'sourceColumn' in item),
-    )
-  } catch {
-    fieldMappings.value = []
-  }
 }
 </script>
 
@@ -750,6 +938,13 @@ function loadMappingsFromLocalStorage(): void {
   background: #fff;
 }
 
+.mapper-processing-lock {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
 .mapper-panel__header {
   display: flex;
   align-items: center;
@@ -763,6 +958,22 @@ function loadMappingsFromLocalStorage(): void {
   font-size: 16px;
   font-weight: 700;
   color: #1f2937;
+}
+
+.mapper-source-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 12px;
+  color: #334155;
+  font-size: 14px;
+}
+
+.mapper-source-switch label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
 }
 
 .mapper-controls {
@@ -810,6 +1021,26 @@ function loadMappingsFromLocalStorage(): void {
 .mapper-btn:disabled {
   color: #94a3b8;
   cursor: not-allowed;
+}
+
+.mapper-issues {
+  margin-bottom: 12px;
+  border: 1px solid #f59e0b;
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: #fffbeb;
+  color: #92400e;
+  font-size: 13px;
+}
+
+.mapper-issues p {
+  margin: 0 0 6px;
+  font-weight: 700;
+}
+
+.mapper-issues ul {
+  margin: 0;
+  padding-left: 20px;
 }
 
 .mapper-empty {

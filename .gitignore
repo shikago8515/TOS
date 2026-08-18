@@ -42,6 +42,9 @@ deploy/tos-identity/private/
 playwright-user-data/
 browser-sessions/
 backend-data/
+tms-backend/data/jessca-agent/
+tms-backend/data/tos-agent/
+tms-backend/data/object-storage/
 browser-plugin-profiles/
 *.stdout.json
 *.stderr.json
@@ -84,3 +87,6 @@ backups/
 .agents/
 tms-frontend/.zcode/
 run-observer/.pytest-*/
+.playwright-cli/
+.superpowers/
+output/

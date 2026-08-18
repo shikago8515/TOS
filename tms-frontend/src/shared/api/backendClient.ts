@@ -194,6 +194,12 @@ function shouldUseRemoteBackendByDefault(path: string): boolean {
     || normalizedPath === '/api/process-history/records'
     || normalizedPath.startsWith('/api/process-history/records/')
     || normalizedPath.startsWith('/api/process-history/files/')
+    || normalizedPath === '/api/oc-master-data'
+    || normalizedPath.startsWith('/api/oc-master-data/')
+    || normalizedPath === '/api/oc-available'
+    || normalizedPath.startsWith('/api/oc-available/')
+    || normalizedPath === '/api/delay-reports'
+    || normalizedPath.startsWith('/api/delay-reports/')
     || normalizedPath === '/api/download-center/summary'
     || normalizedPath === '/api/download-center/filters'
     || normalizedPath === '/api/download-center/activities'
@@ -341,6 +347,14 @@ export async function buildBackendDownloadUrl(
   explicitBaseUrl = '',
 ): Promise<string> {
   const baseUrl = explicitBaseUrl || await getBackendBaseUrl(backendTarget, path)
+  return buildBackendUrl(baseUrl, path)
+}
+
+export async function buildBackendEventStreamUrl(
+  path: string,
+  backendTarget: BackendTarget = 'default',
+): Promise<string> {
+  const baseUrl = await getBackendBaseUrl(backendTarget, path)
   return buildBackendUrl(baseUrl, path)
 }
 

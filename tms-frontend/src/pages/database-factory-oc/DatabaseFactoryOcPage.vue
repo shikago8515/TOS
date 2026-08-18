@@ -33,6 +33,7 @@
         <ElButton text size="small" :icon="DocumentCopy" @click="pasteFromClipboard">粘贴</ElButton>
         <ElButton text size="small" :icon="Delete" :disabled="!selectedKeys.length" @click="deleteSelectedRows">删除行</ElButton>
         <ElButton text size="small" :icon="EditPen" @click="openBatchEdit">批量修改</ElButton>
+        <ElButton text size="small" :icon="Calendar" :loading="generating" @click="openGenerationDrawer">按月份生成</ElButton>
         <span class="toolbar-divider" />
         <ElButton text size="small" :icon="Upload" :loading="importing" @click="selectImportFile">导入</ElButton>
         <ElButton text size="small" :icon="Download" :loading="exporting" @click="exportData">导出</ElButton>
@@ -132,7 +133,7 @@
               :class="{
                 'is-selected': isSelected(row.key),
                 'is-dirty': row.dirty,
-                'has-errors': attemptedSave && !isBlankRow(row) && validateFactoryOcRow(row).length,
+                'has-errors': attemptedSave && !isBlankRow(row) && validateFactoryOcRow(row, filterOptions.factories).length,
               }"
             >
               <td class="sheet-row-select">
@@ -157,6 +158,7 @@
                     :key="factory.factory_code"
                     :label="`${factory.factory_code} · ${factory.factory_name}`"
                     :value="factory.factory_code"
+                    :disabled="factory.is_active === false"
                   />
                   <template #footer>
                     <button class="factory-option-action" type="button" @click.stop="openFactoryDrawer">
@@ -227,6 +229,7 @@
             :key="factory.factory_code"
             :label="`${factory.factory_code} · ${factory.factory_name}`"
             :value="factory.factory_code"
+            :disabled="factory.is_active === false"
           />
         </ElSelect>
       </div>
@@ -236,6 +239,11 @@
       </div>
       <div class="batch-field">
         <ElCheckbox v-model="batchForm.changeCapacity">修改 OC (pcs)</ElCheckbox>
+        <ElRadioGroup v-model="batchForm.capacityMode" size="small" :disabled="!batchForm.changeCapacity">
+          <ElRadioButton value="set">设置</ElRadioButton>
+          <ElRadioButton value="increase">增加</ElRadioButton>
+          <ElRadioButton value="decrease">减少</ElRadioButton>
+        </ElRadioGroup>
         <ElInputNumber v-model="batchForm.capacity" :disabled="!batchForm.changeCapacity" :min="0" :precision="2" :controls="false" :formatter="formatPcsInput" :parser="parsePcsInput" placeholder="输入产能" />
       </div>
       <button class="drawer-link" type="button" @click="openFactoryDrawer"><Plus /> 管理工厂</button>
@@ -243,6 +251,35 @@
         <div class="drawer-footer">
           <ElButton @click="batchDrawerVisible = false">取消</ElButton>
           <ElButton type="primary" @click="applyBatchEdit">应用到 {{ selectedKeys.length }} 行</ElButton>
+        </div>
+      </template>
+    </ElDrawer>
+
+    <ElDrawer v-model="generationDrawerVisible" title="按工厂与月份生成" size="400px" append-to-body>
+      <div class="batch-drawer-copy">为所选工厂生成连续月份的空白 OC 行；已有工厂月份不会被覆盖。</div>
+      <div class="batch-field">
+        <label>工厂</label>
+        <ElSelect v-model="generationForm.factoryCodes" multiple filterable collapse-tags placeholder="选择一个或多个工厂">
+          <ElOption
+            v-for="factory in activeFactories"
+            :key="factory.factory_code"
+            :label="`${factory.factory_code} · ${factory.factory_name}`"
+            :value="factory.factory_code"
+          />
+        </ElSelect>
+      </div>
+      <div class="batch-field">
+        <label>开始月份</label>
+        <ElDatePicker v-model="generationForm.startMonth" type="month" value-format="YYYY-MM" placeholder="开始月份" />
+      </div>
+      <div class="batch-field">
+        <label>结束月份</label>
+        <ElDatePicker v-model="generationForm.endMonth" type="month" value-format="YYYY-MM" placeholder="结束月份" />
+      </div>
+      <template #footer>
+        <div class="drawer-footer">
+          <ElButton :disabled="generating" @click="generationDrawerVisible = false">取消</ElButton>
+          <ElButton type="primary" :loading="generating" @click="generateMonthRows">生成空白 OC 行</ElButton>
         </div>
       </template>
     </ElDrawer>
@@ -258,11 +295,259 @@
   </OcWorkbookShell>
 </template>
 
+<script lang="ts">
+import { applyClipboardMatrix, parseClipboardMatrix } from '../../features/oc/ocBatchEditor'
+import { parseQuantity as parseBatchQuantity } from '../../features/oc/ocFormatters'
+import type {
+  FactoryCapacityPayload,
+  FactoryCapacityRecord,
+  OcDraftRow,
+  OcFactoryOption,
+  OcFactoryRecord,
+} from '../../features/oc/ocTypes'
+
+export type FactoryOcEditableKey = 'factory_code' | 'capacity_month' | 'capacity_value'
+type FactoryOcTemplateKey = FactoryOcEditableKey | 'factory_name'
+export type FactoryOcDraftRow = OcDraftRow<FactoryCapacityPayload>
+export type FactoryOcFieldErrors = Partial<Record<keyof FactoryCapacityPayload, string>>
+export type FactoryOcBatchErrors = Record<string, FactoryOcFieldErrors>
+export type FactoryOcRevisionAction = 'none' | 'reload' | 'banner'
+
+interface ClipboardFactoryOcRow extends Record<string, unknown> {
+  factory_code: string
+  capacity_month: string
+  capacity_value: string
+}
+
+const editableColumns: readonly FactoryOcEditableKey[] = ['factory_code', 'capacity_month', 'capacity_value']
+const templateColumns: readonly FactoryOcTemplateKey[] = [
+  'factory_code',
+  'factory_name',
+  'capacity_month',
+  'capacity_value',
+]
+let draftSequence = 0
+
+function nextDraftKey(): string {
+  draftSequence += 1
+  return `new-${Date.now()}-${draftSequence}`
+}
+
+function recordPayload(record: FactoryCapacityRecord): FactoryCapacityPayload {
+  const parsed = parseBatchQuantity(record.capacity_value)
+  const capacity = record.capacity_value === null || record.capacity_value === undefined || record.capacity_value === ''
+    ? null
+    : parsed ?? record.capacity_value
+  return {
+    factory_code: record.factory_code,
+    factory_name: record.factory_name,
+    capacity_month: record.capacity_month,
+    capacity_value: capacity,
+  }
+}
+
+export function createEmptyFactoryOcDraftRow(values?: Partial<FactoryCapacityPayload>): FactoryOcDraftRow {
+  return {
+    key: nextDraftKey(),
+    values: {
+      factory_code: '',
+      factory_name: '',
+      capacity_month: '',
+      capacity_value: null,
+      ...values,
+    },
+    deleted: false,
+  }
+}
+
+export function createFactoryOcDraftRows(records: readonly FactoryCapacityRecord[]): FactoryOcDraftRow[] {
+  return records.map((record) => {
+    const original = recordPayload(record)
+    return {
+      key: `record-${record.id}`,
+      id: record.id,
+      expectedUpdatedAt: record.updated_at || '',
+      values: { ...original },
+      original: { ...original },
+      deleted: false,
+    }
+  })
+}
+
+function clipboardRow(values: FactoryCapacityPayload): ClipboardFactoryOcRow {
+  return {
+    factory_code: values.factory_code,
+    capacity_month: values.capacity_month,
+    capacity_value: values.capacity_value === null || values.capacity_value === undefined ? '' : String(values.capacity_value),
+  }
+}
+
+function clipboardPayload(
+  values: ClipboardFactoryOcRow,
+  previous: FactoryCapacityPayload | undefined,
+  factories: readonly OcFactoryRecord[],
+): FactoryCapacityPayload {
+  const requestedFactoryCode = values.factory_code.trim().toUpperCase()
+  const factory = factories.find(
+    (option) => option.is_active && option.factory_code.toUpperCase() === requestedFactoryCode,
+  )
+  const capacityText = values.capacity_value.trim()
+  const parsedCapacity = capacityText === '' ? null : Number(capacityText)
+  return {
+    factory_code: factory?.factory_code || requestedFactoryCode,
+    factory_name: factory?.factory_name || (previous?.factory_code.toUpperCase() === requestedFactoryCode ? previous.factory_name : ''),
+    capacity_month: values.capacity_month.trim(),
+    capacity_value: capacityText === '' ? null : Number.isFinite(parsedCapacity) ? parsedCapacity : capacityText,
+  }
+}
+
+export function applyFactoryOcPaste(
+  rows: readonly FactoryOcDraftRow[],
+  text: string,
+  startRow: number,
+  startColumn: FactoryOcEditableKey,
+  factories: readonly OcFactoryRecord[],
+): FactoryOcDraftRow[] {
+  const clipboardMatrix = parseClipboardMatrix(text)
+  const templateStartIndex = templateColumns.indexOf(startColumn)
+  const templateSuffix = templateStartIndex >= 0 ? templateColumns.slice(templateStartIndex) : []
+  const isCompleteTemplatePaste = templateSuffix.includes('factory_name')
+    && clipboardMatrix.length > 0
+    && clipboardMatrix.every((row) => row.length === templateSuffix.length)
+  const columnIndex = editableColumns.indexOf(startColumn)
+  if (columnIndex < 0) return rows.map((row) => ({ ...row, values: { ...row.values } }))
+  const normalizedMatrix = isCompleteTemplatePaste
+    ? clipboardMatrix.map((row) => row.filter((_, index) => templateSuffix[index] !== 'factory_name'))
+    : clipboardMatrix
+  const pastedRows = applyClipboardMatrix(
+    rows.map((row) => clipboardRow(row.values)),
+    normalizedMatrix,
+    startRow,
+    columnIndex,
+    editableColumns,
+    () => clipboardRow(createEmptyFactoryOcDraftRow().values),
+  )
+  return pastedRows.map((values, index) => {
+    const existing = rows[index]
+    const payload = clipboardPayload(values, existing?.values, factories)
+    return existing
+      ? { ...existing, values: payload }
+      : { ...createEmptyFactoryOcDraftRow(), values: payload }
+  })
+}
+
+function canUseFactory(row: FactoryOcDraftRow, factory: OcFactoryRecord): boolean {
+  if (factory.is_active) return true
+  return row.id !== undefined
+    && row.original?.factory_code.toUpperCase() === factory.factory_code.toUpperCase()
+    && row.values.factory_code.toUpperCase() === factory.factory_code.toUpperCase()
+}
+
+export function validateFactoryOcDraftRows(
+  rows: readonly FactoryOcDraftRow[],
+  factories: readonly OcFactoryRecord[] = [],
+): FactoryOcBatchErrors {
+  const errors: FactoryOcBatchErrors = {}
+  const keyRows = new Map<string, FactoryOcDraftRow[]>()
+
+  rows.forEach((row) => {
+    if (row.deleted) return
+    const rowErrors: FactoryOcFieldErrors = {}
+    const factoryCode = row.values.factory_code.trim().toUpperCase()
+    const factory = factories.find((option) => option.factory_code.toUpperCase() === factoryCode)
+    if (!factoryCode) rowErrors.factory_code = 'factory_code 不能为空。'
+    else if (!factory || !canUseFactory(row, factory)) rowErrors.factory_code = 'Factory Code 不存在或已停用。'
+    if (!row.values.factory_name.trim()) rowErrors.factory_name = 'factory_name 不能为空。'
+
+    const month = row.values.capacity_month.trim()
+    if (!month) rowErrors.capacity_month = 'capacity_month 不能为空。'
+    else if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) rowErrors.capacity_month = 'Month 格式必须为 YYYY-MM。'
+
+    const hasCapacity = row.values.capacity_value !== null
+      && row.values.capacity_value !== undefined
+      && row.values.capacity_value !== ''
+    const capacity = parseBatchQuantity(row.values.capacity_value)
+    if (!hasCapacity || capacity === null || capacity < 0) {
+      rowErrors.capacity_value = 'OC 必须是大于或等于 0 的数字。'
+    }
+    if (row.id !== undefined && !row.expectedUpdatedAt) {
+      rowErrors.capacity_month = '缺少更新版本信息，请重新加载后再编辑。'
+    }
+    if (factoryCode && month) {
+      const key = `${factoryCode}/${month}`
+      keyRows.set(key, [...(keyRows.get(key) || []), row])
+    }
+    if (Object.keys(rowErrors).length > 0) errors[row.key] = rowErrors
+  })
+
+  keyRows.forEach((duplicateRows) => {
+    if (duplicateRows.length < 2) return
+    duplicateRows.forEach((row) => {
+      errors[row.key] = {
+        ...(errors[row.key] || {}),
+        capacity_month: 'Factory Code 与 Month 不能重复。',
+      }
+    })
+  })
+  return errors
+}
+
+function rowChanged(row: FactoryOcDraftRow): boolean {
+  if (row.deleted || row.id === undefined || row.original === undefined) return true
+  return JSON.stringify(row.values) !== JSON.stringify(row.original)
+}
+
+export function adjustFactoryOcDraftQuantities(
+  rows: readonly FactoryOcDraftRow[],
+  selectedRowKeys: ReadonlySet<string>,
+  direction: 1 | -1,
+  amount: number,
+): FactoryOcDraftRow[] {
+  if (!Number.isFinite(amount) || amount < 0) {
+    return rows.map((row) => ({ ...row, values: { ...row.values } }))
+  }
+  return rows.map((row) => {
+    if (!selectedRowKeys.has(row.key)) return row
+    const current = row.values.capacity_value
+    if (typeof current !== 'number' || !Number.isFinite(current)) return row
+    return { ...row, values: { ...row.values, capacity_value: Math.max(0, current + direction * amount) } }
+  })
+}
+
+export function markFactoryOcConflicts(
+  rows: readonly FactoryOcDraftRow[],
+  submittedRowKeys: ReadonlySet<string>,
+): { rows: FactoryOcDraftRow[]; conflictRowKeys: Set<string>; deletedConflictCount: number } {
+  const clonedRows = rows.map((row) => ({
+    ...row,
+    values: { ...row.values },
+    original: row.original ? { ...row.original } : undefined,
+  }))
+  return {
+    rows: clonedRows,
+    conflictRowKeys: new Set(
+      clonedRows.filter((row) => submittedRowKeys.has(row.key) && !row.deleted).map((row) => row.key),
+    ),
+    deletedConflictCount: clonedRows.filter((row) => submittedRowKeys.has(row.key) && row.deleted).length,
+  }
+}
+
+export function resolveFactoryOcRevisionAction(
+  currentRevision: number | null,
+  serverRevision: number,
+  dirty: boolean,
+): FactoryOcRevisionAction {
+  if (currentRevision === null || currentRevision === serverRevision) return 'none'
+  return dirty ? 'banner' : 'reload'
+}
+</script>
+
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import {
   ArrowLeft,
   ArrowRight,
+  Calendar,
   Check,
   Close,
   CopyDocument,
@@ -283,20 +568,17 @@ import {
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import {
-  createFactoryCapacity,
   deleteFactoryDirectory,
-  deleteFactoryCapacity,
   downloadOcWorkbook,
   getFactoryCapacityFilterOptions,
   importOcWorkbook,
   listFactoryCapacities,
+  listOcFactories,
   saveFactoryCapacitiesBatch,
   saveFactoryDirectoryBatch,
-  updateFactoryCapacity,
 } from '../../features/oc/ocApi'
 import type {
   FactoryCapacityFilterOptions,
-  FactoryCapacityPayload,
   FactoryDirectoryRecord,
 } from '../../features/oc/ocTypes'
 import { readErrorMessage } from '../../shared/api/backendClient'
@@ -313,13 +595,17 @@ import {
 import { useWorkbookAppearance, type WorkbookAppearance } from '../../features/oc/components/workbookAppearance'
 import { ensureSpreadsheetDraftRows } from '../../features/oc/components/spreadsheetDraftRows'
 import {
+  applyFactoryCapacityBatch,
+  buildFactoryCapacityBatchRequest,
   createEmptyFactoryOcRow,
+  generateFactoryOcRows,
   parseFactoryOcClipboard,
   serializeFactoryOcRows,
   toEditableFactoryOcRow,
-  toFactoryCapacityBatchItem,
   validateFactoryOcRow,
+  type DeletedFactoryOcVersion,
   type EditableFactoryOcRow,
+  type FactoryCapacityBatchMode,
 } from './factoryOcWorkspace'
 import '../../features/oc/oc-page.scss'
 import '../database-all-styles/database-all-styles.scss'
@@ -328,20 +614,21 @@ type SortKey = 'factoryCode' | 'factoryName' | 'month' | 'capacity'
 
 interface WorkspaceSnapshot {
   rows: EditableFactoryOcRow[]
-  deleteIds: number[]
+  deletedRows: DeletedFactoryOcVersion[]
   selectedKeys: string[]
 }
 
 const defaultFactories: FactoryDirectoryRecord[] = [
-  { factory_code: '1L8006', factory_name: 'DDSLT' },
-  { factory_code: '1L8012', factory_name: 'VENT' },
-  { factory_code: '3LP001', factory_name: 'XO' },
+  { factory_code: '1L8006', factory_name: 'DDSLT', is_active: true },
+  { factory_code: '1L8012', factory_name: 'VENT', is_active: true },
+  { factory_code: '3LP001', factory_name: 'XO', is_active: true },
 ]
 
 const rows = ref<EditableFactoryOcRow[]>([])
 const loading = ref(false)
 const importing = ref(false)
 const exporting = ref(false)
+const generating = ref(false)
 const saving = ref(false)
 const factorySaving = ref(false)
 const errorMessage = ref('')
@@ -351,7 +638,7 @@ const loadedPage = ref(1)
 const loadedPageSize = ref(50)
 const total = ref(0)
 const selectedKeys = ref<string[]>([])
-const deletedIds = ref<number[]>([])
+const deletedRows = ref<DeletedFactoryOcVersion[]>([])
 const undoStack = ref<WorkspaceSnapshot[]>([])
 const redoStack = ref<WorkspaceSnapshot[]>([])
 const attemptedSave = ref(false)
@@ -361,7 +648,9 @@ const internalClipboardText = ref('')
 const internalClipboardKind = ref<'cells' | 'rows' | ''>('')
 const activeCell = ref<{ rowKey: string; column: SortKey } | null>(null)
 const lastEditToken = ref('')
+let loadRequestSequence = 0
 const batchDrawerVisible = ref(false)
+const generationDrawerVisible = ref(false)
 const factoryDrawerVisible = ref(false)
 const factoryDeletingCode = ref('')
 const filters = reactive({ search: '', factoryCodes: [] as string[], factoryNames: [] as string[], months: [] as string[] })
@@ -374,12 +663,19 @@ const batchForm = reactive({
   changeMonth: false,
   month: '',
   changeCapacity: false,
+  capacityMode: 'set' as FactoryCapacityBatchMode,
   capacity: null as number | null,
+})
+const generationForm = reactive({
+  factoryCodes: [] as string[],
+  startMonth: '',
+  endMonth: '',
 })
 const { appearance, appearanceStyle } = useWorkbookAppearance('tos:oc:factory-oc:appearance')
 
 const activeFilterCount = computed(() => filters.factoryCodes.length + filters.factoryNames.length + filters.months.length + (filters.search.trim() ? 1 : 0))
-const unsavedCount = computed(() => rows.value.filter((row) => row.dirty && !isBlankRow(row)).length + deletedIds.value.length)
+const unsavedCount = computed(() => rows.value.filter((row) => row.dirty && !isBlankRow(row)).length + deletedRows.value.length)
+const activeFactories = computed(() => filterOptions.factories.filter((factory) => factory.is_active !== false))
 const allRowsSelected = computed(() => rows.value.length > 0 && rows.value.every((row) => selectedKeys.value.includes(row.key)))
 const displayRows = computed(() => {
   if (!sortState.key) return rows.value
@@ -414,12 +710,16 @@ function cloneRows(value: EditableFactoryOcRow[]): EditableFactoryOcRow[] {
 }
 
 function snapshot(): WorkspaceSnapshot {
-  return { rows: cloneRows(rows.value), deleteIds: [...deletedIds.value], selectedKeys: [...selectedKeys.value] }
+  return {
+    rows: cloneRows(rows.value),
+    deletedRows: deletedRows.value.map((row) => ({ ...row })),
+    selectedKeys: [...selectedKeys.value],
+  }
 }
 
 function restoreSnapshot(value: WorkspaceSnapshot): void {
   rows.value = cloneRows(value.rows)
-  deletedIds.value = [...value.deleteIds]
+  deletedRows.value = value.deletedRows.map((row) => ({ ...row }))
   selectedKeys.value = [...value.selectedKeys]
   lastEditToken.value = ''
 }
@@ -517,10 +817,11 @@ function extendCellSelection(row: EditableFactoryOcRow, column: SortKey): void {
 }
 
 function fieldIsInvalid(row: EditableFactoryOcRow, column: SortKey): boolean {
-  if (column === 'factoryCode') return !row.factoryCode.trim()
-  if (column === 'factoryName') return !row.factoryName.trim()
-  if (column === 'month') return !/^\d{4}-(0[1-9]|1[0-2])$/.test(row.month)
-  return row.capacity === null || !Number.isFinite(row.capacity) || row.capacity < 0
+  const errors = validateFactoryOcRow(row, filterOptions.factories)
+  if (column === 'factoryCode') return errors.includes('Factory Code')
+  if (column === 'factoryName') return errors.includes('Factory')
+  if (column === 'month') return errors.includes('Month') || errors.includes('更新版本')
+  return errors.includes('OC (pcs)')
 }
 
 function isBlankRow(row: EditableFactoryOcRow): boolean {
@@ -545,12 +846,20 @@ function mergeFactories(...groups: FactoryDirectoryRecord[][]): FactoryDirectory
   groups.flat().forEach((factory) => {
     const code = String(factory.factory_code || '').trim().toUpperCase()
     const name = String(factory.factory_name || '').trim()
-    if (code && name) byCode.set(code, { factory_code: code, factory_name: name })
+    if (code && name) {
+      byCode.set(code, {
+        ...factory,
+        factory_code: code,
+        factory_name: name,
+        is_active: factory.is_active !== false,
+      })
+    }
   })
   return [...byCode.values()].sort((left, right) => left.factory_code.localeCompare(right.factory_code))
 }
 
 async function loadRecords(): Promise<void> {
+  const requestSequence = ++loadRequestSequence
   loading.value = true
   errorMessage.value = ''
   try {
@@ -562,6 +871,7 @@ async function loadRecords(): Promise<void> {
       months: filters.months,
       search: filters.search,
     })
+    if (requestSequence !== loadRequestSequence) return
     rows.value = response.items.map(toEditableFactoryOcRow)
     ensureDraftRows()
     total.value = response.total
@@ -569,25 +879,29 @@ async function loadRecords(): Promise<void> {
     loadedPageSize.value = pageSize.value
     appliedFilters.value = cloneFilterState(filters)
     selectedKeys.value = []
-    deletedIds.value = []
+    deletedRows.value = []
     undoStack.value = []
     redoStack.value = []
     attemptedSave.value = false
     lastEditToken.value = ''
   } catch (error) {
+    if (requestSequence !== loadRequestSequence) return
     errorMessage.value = readErrorMessage(error, 'Factory OC 数据加载失败。')
     rows.value = []
     ensureDraftRows()
     total.value = 0
   } finally {
-    loading.value = false
+    if (requestSequence === loadRequestSequence) loading.value = false
   }
 }
 
 async function loadFilterOptions(): Promise<void> {
   try {
-    const response = await getFactoryCapacityFilterOptions()
-    filterOptions.factories = mergeFactories(defaultFactories, response.factories || [])
+    const [response, directory] = await Promise.all([
+      getFactoryCapacityFilterOptions(),
+      listOcFactories('', true),
+    ])
+    filterOptions.factories = mergeFactories(defaultFactories, response.factories || [], directory)
     filterOptions.months = response.months || []
   } catch (_error) {
     filterOptions.factories = mergeFactories(defaultFactories, rows.value.map((row) => ({ factory_code: row.factoryCode, factory_name: row.factoryName })))
@@ -659,9 +973,16 @@ function deleteSelectedRows(): void {
   pushHistory()
   const selected = new Set(selectedKeys.value)
   rows.value.forEach((row) => {
-    if (selected.has(row.key) && row.id) deletedIds.value.push(row.id)
+    if (selected.has(row.key) && row.id) {
+      deletedRows.value.push({
+        id: row.id,
+        expectedUpdatedAt: row.updatedAt || '',
+        factoryCode: row.factoryCode,
+        month: row.month,
+      })
+    }
   })
-  deletedIds.value = [...new Set(deletedIds.value)]
+  deletedRows.value = [...new Map(deletedRows.value.map((row) => [row.id, row])).values()]
   rows.value = rows.value.filter((row) => !selected.has(row.key))
   ensureDraftRows()
   selectedKeys.value = []
@@ -845,7 +1166,15 @@ function openBatchEdit(): void {
     ElMessage.info('请先选择需要批量修改的行。')
     return
   }
-  Object.assign(batchForm, { changeFactory: false, factoryCode: '', changeMonth: false, month: '', changeCapacity: false, capacity: null })
+  Object.assign(batchForm, {
+    changeFactory: false,
+    factoryCode: '',
+    changeMonth: false,
+    month: '',
+    changeCapacity: false,
+    capacityMode: 'set',
+    capacity: null,
+  })
   batchDrawerVisible.value = true
 }
 
@@ -869,16 +1198,25 @@ function applyBatchEdit(): void {
   pushHistory()
   const selected = new Set(selectedKeys.value)
   const factory = filterOptions.factories.find((entry) => entry.factory_code === batchForm.factoryCode)
-  rows.value.forEach((row) => {
-    if (!selected.has(row.key)) return
+  rows.value = rows.value.map((row) => {
+    if (!selected.has(row.key)) return row
+    const updated = { ...row }
     if (batchForm.changeFactory) {
-      row.factoryCode = batchForm.factoryCode
-      row.factoryName = factory?.factory_name || ''
+      updated.factoryCode = batchForm.factoryCode
+      updated.factoryName = factory?.factory_name || ''
     }
-    if (batchForm.changeMonth) row.month = batchForm.month
-    if (batchForm.changeCapacity) row.capacity = batchForm.capacity
-    row.dirty = true
+    if (batchForm.changeMonth) updated.month = batchForm.month
+    if (batchForm.changeFactory || batchForm.changeMonth) updated.dirty = true
+    return updated
   })
+  if (batchForm.changeCapacity && batchForm.capacity !== null) {
+    rows.value = applyFactoryCapacityBatch(
+      rows.value,
+      selected,
+      batchForm.capacityMode,
+      batchForm.capacity,
+    )
+  }
   batchDrawerVisible.value = false
   lastEditToken.value = ''
   ElMessage.success(`已更新 ${selectedKeys.value.length} 行，保存后生效。`)
@@ -886,44 +1224,33 @@ function applyBatchEdit(): void {
 
 async function saveChanges(): Promise<void> {
   const changedRows = rows.value.filter((row) => row.dirty && !isBlankRow(row))
-  if (!changedRows.length && !deletedIds.value.length) {
+  if (!changedRows.length && !deletedRows.value.length) {
     ElMessage.info('没有需要保存的更改。')
     return
   }
   attemptedSave.value = true
-  const invalid = changedRows.find((row) => validateFactoryOcRow(row).length)
+  if (deletedRows.value.some((row) => !row.expectedUpdatedAt)) {
+    ElMessage.error('删除记录缺少更新版本，请刷新后重试。')
+    return
+  }
+  const invalid = changedRows.find((row) => validateFactoryOcRow(row, filterOptions.factories).length)
   if (invalid) {
     selectedKeys.value = [invalid.key]
-    ElMessage.error(`第 ${displayRows.value.findIndex((row) => row.key === invalid.key) + 1} 行需要补充：${validateFactoryOcRow(invalid).join('、')}。`)
+    ElMessage.error(`第 ${displayRows.value.findIndex((row) => row.key === invalid.key) + 1} 行需要补充：${validateFactoryOcRow(invalid, filterOptions.factories).join('、')}。`)
     return
   }
   saving.value = true
   try {
-    try {
-      const result = await saveFactoryCapacitiesBatch({ upserts: changedRows.map(toFactoryCapacityBatchItem), delete_ids: deletedIds.value })
-      ElMessage.success(`已保存 ${result.saved_count} 行，删除 ${result.deleted_count} 行。`)
-    } catch (error) {
-      const message = readErrorMessage(error, '')
-      if (!message.includes('缺少此接口') && !message.includes('404')) throw error
-      await saveWithLegacyApi(changedRows, deletedIds.value)
-      ElMessage.success(`已保存 ${changedRows.length} 行。`)
-    }
+    const result = await saveFactoryCapacitiesBatch(
+      buildFactoryCapacityBatchRequest(changedRows, deletedRows.value),
+    )
+    ElMessage.success(`已新增 ${result.created_count} 行，更新 ${result.updated_count} 行，删除 ${result.deleted_count} 行。`)
     await Promise.all([loadRecords(), loadFilterOptions()])
   } catch (error) {
     ElMessage.error(readErrorMessage(error, '批量保存失败，所有本地更改均已保留。'))
   } finally {
     saving.value = false
   }
-}
-
-async function saveWithLegacyApi(changedRows: EditableFactoryOcRow[], deleteIds: number[]): Promise<void> {
-  for (const row of changedRows) {
-    const payload = toFactoryCapacityBatchItem(row)
-    const { id: _id, ...data } = payload
-    if (row.id) await updateFactoryCapacity(row.id, data as FactoryCapacityPayload)
-    else await createFactoryCapacity(data as FactoryCapacityPayload)
-  }
-  for (const id of deleteIds) await deleteFactoryCapacity(id)
 }
 
 function selectImportFile(): void {
@@ -950,6 +1277,96 @@ async function handleImportFile(event: Event): Promise<void> {
 function downloadTemplate(): void {
   void downloadOcWorkbook('/api/oc-master-data/factory-capacities/template', 'factory-oc-template.xlsx')
     .catch((error) => ElMessage.error(readErrorMessage(error, '模板下载失败。')))
+}
+
+function openGenerationDrawer(): void {
+  if (!activeFactories.value.length) {
+    ElMessage.warning('请先在“管理工厂”中添加可用工厂。')
+    return
+  }
+  const currentMonth = new Date().toISOString().slice(0, 7)
+  Object.assign(generationForm, {
+    factoryCodes: activeFactories.value.map((factory) => factory.factory_code),
+    startMonth: currentMonth,
+    endMonth: currentMonth,
+  })
+  generationDrawerVisible.value = true
+}
+
+function monthIndex(month: string): number | null {
+  const match = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(month)
+  if (!match) return null
+  return Number(match[1]) * 12 + Number(match[2]) - 1
+}
+
+async function loadAllCapacityKeys(): Promise<Set<string>> {
+  const keys = new Set<string>()
+  const pageSize = 200
+  let currentPage = 1
+  let totalCount = 0
+  do {
+    const response = await listFactoryCapacities({ page: currentPage, pageSize })
+    response.items.forEach((record) => {
+      keys.add(`${record.factory_code.trim().toUpperCase()}/${record.capacity_month}`)
+    })
+    totalCount = response.total
+    currentPage += 1
+  } while ((currentPage - 1) * pageSize < totalCount)
+  return keys
+}
+
+async function generateMonthRows(): Promise<void> {
+  if (!generationForm.factoryCodes.length) {
+    ElMessage.warning('请至少选择一个工厂。')
+    return
+  }
+  const startIndex = monthIndex(generationForm.startMonth)
+  const endIndex = monthIndex(generationForm.endMonth)
+  if (startIndex === null || endIndex === null || startIndex > endIndex) {
+    ElMessage.warning('请选择有效的开始月份和结束月份。')
+    return
+  }
+  if (endIndex - startIndex > 59) {
+    ElMessage.warning('一次最多生成 60 个月。')
+    return
+  }
+
+  generating.value = true
+  try {
+    const reservedKeys = await loadAllCapacityKeys()
+    rows.value.filter((row) => !isBlankRow(row)).forEach((row) => {
+      reservedKeys.add(`${row.factoryCode.trim().toUpperCase()}/${row.month}`)
+    })
+    deletedRows.value.forEach((row) => {
+      if (row.factoryCode && row.month) {
+        reservedKeys.add(`${row.factoryCode.trim().toUpperCase()}/${row.month}`)
+      }
+    })
+    const result = generateFactoryOcRows(
+      activeFactories.value,
+      generationForm.factoryCodes,
+      generationForm.startMonth,
+      generationForm.endMonth,
+      reservedKeys,
+    )
+    if (!result.rows.length) {
+      ElMessage.info(result.skippedCount ? `所选范围已有 ${result.skippedCount} 条记录，没有新增行。` : '没有可生成的行。')
+      return
+    }
+    pushHistory()
+    rows.value = [...result.rows, ...rows.value.filter((row) => !isBlankRow(row))]
+    ensureDraftRows()
+    selectedKeys.value = result.rows.map((row) => row.key)
+    activeCell.value = { rowKey: result.rows[0].key, column: 'capacity' }
+    generationDrawerVisible.value = false
+    lastEditToken.value = ''
+    const conflictText = result.skippedCount ? `，跳过 ${result.skippedCount} 个已有工厂月份` : ''
+    ElMessage.success(`已生成 ${result.rows.length} 行${conflictText}；请批量填写 OC 后保存。`)
+  } catch (error) {
+    ElMessage.error(readErrorMessage(error, '检查已有 Factory OC 失败，当前草稿未改变。'))
+  } finally {
+    generating.value = false
+  }
 }
 
 async function exportData(): Promise<void> {

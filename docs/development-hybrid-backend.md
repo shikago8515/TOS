@@ -50,6 +50,7 @@ http://127.0.0.1:5174
 - 下载中心执行记录、筛选项、汇总与文件列表：`/api/download-center/*`
 - 首页看板读取的处理历史：`/api/process-history/records*`
 - 历史结果文件下载：`/api/process-history/files/*`
+- OC 主数据与 OC Available 共享数据：`/api/oc-master-data*`、`/api/oc-available*`
 
 本地后端：
 

@@ -260,6 +260,126 @@
     "description": "以北京 3.76 热补丁为必须保留的最新来源，与当前 Git 和本机源码逐文件合并；保留 Proceed with Request（F 类）采集、Handle Request 的真实 PO/Request 映射、Release/Unrelease 对 Factory 与 Working Number 的补全，并将 Excel 上传链路统一为前端直连本机 Playwright 执行器。合并版直接发布为 4.0，同步本机、两台服务器与 Git。"
   },
   {
+    "recordKey": "release-v1.0.0-beta.3.142",
+    "version": "1.0.0-beta.3.142",
+    "releaseDate": "2026-08-17",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.142",
+    "description": "Release v1.0.0-beta.3.142. Channel: beta.3. Commit: 1a59fb2d8f8d781518cae77a0bfc9a8d257b059a. Release notes: 添加受监督TOS Agent工作台；添加Jessca Agent试点页面；添加Jessca Agent前端模型."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.141",
+    "version": "1.0.0-beta.3.141",
+    "releaseDate": "2026-08-13",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.141",
+    "description": "Release v1.0.0-beta.3.141. Channel: beta.3. Commit: aed09e06e3928490446dd1de18f24132b7a4f1b0. Release notes: append shipping reconciliation to final workbook."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.140",
+    "version": "1.0.0-beta.3.140",
+    "releaseDate": "2026-08-12",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.140",
+    "description": "Release v1.0.0-beta.3.140. Channel: beta.3. Commit: 85822d8e1449c12e3baee7ddcada20aa3f11f293. Release notes: 提升通用Excel模板映射可靠性；等待自动化清理资源关闭；对齐发布提示版本."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.139",
+    "version": "1.0.0-beta.3.139",
+    "releaseDate": "2026-08-12",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.139",
+    "description": "Release v1.0.0-beta.3.139. Channel: beta.3. Commit: ae0b3480205772c6c499261a2bedd16607cb3f86. Release notes: retry replaced Microsoft login input."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.138",
+    "version": "1.0.0-beta.3.138",
+    "releaseDate": "2026-08-11",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.138",
+    "description": "Release v1.0.0-beta.3.138. Channel: beta.3. Commit: 5f42e355ae7273bf015a362a335b06ab01972c2c. Release notes: 回写 Eric Size Breakdown 运输方式；建立 Eric 运输方式权威索引."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.137",
+    "version": "1.0.0-beta.3.137",
+    "releaseDate": "2026-08-11",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.137",
+    "description": "Release v1.0.0-beta.3.137. Channel: beta.3. Commit: 774e0a8f1d94ebe8efff8d95a20d150ad06e365a. Release notes: 根治 Jessca 发票身份配组."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.136",
+    "version": "1.0.0-beta.3.136",
+    "releaseDate": "2026-08-11",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.136",
+    "description": "Release v1.0.0-beta.3.136. Channel: beta.3. Commit: 943a35b7098a508d9ccc6852d1fc044b3c4d54ac. Release notes: 修复智利FTA产地证抓取."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.135",
+    "version": "1.0.0-beta.3.135",
+    "releaseDate": "2026-08-11",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.135",
+    "description": "Release v1.0.0-beta.3.135. Channel: beta.3. Commit: 629fc274c0303975090713ccad93b51ad7d36bf5. Release notes: 修复 Eric 对账运输方式输出规则."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.134",
+    "version": "1.0.0-beta.3.134",
+    "releaseDate": "2026-08-11",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.134",
+    "description": "Release v1.0.0-beta.3.134. Channel: beta.3. Commit: 4a60b4980e1d5a116daf24ff3e033004ee4e87b9. Release notes: 优化 Jason Result Set lookup 提醒；修复 hybrid 共享数据接口分流."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.133",
+    "version": "1.0.0-beta.3.133",
+    "releaseDate": "2026-08-11",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.133",
+    "description": "Release v1.0.0-beta.3.133. Channel: beta.3. Commit: dd85c35834a8ab2cd181687df118f452562cf4af. Release notes: 修复 Jason Result Set Bulk GPS 漏单."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.132",
+    "version": "1.0.0-beta.3.132",
+    "releaseDate": "2026-08-11",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.132",
+    "description": "Release v1.0.0-beta.3.132. Channel: beta.3. Commit: 2de1c4fce139ff249be94de2bdff29584f03282f. Release notes: 完善 OC Available 展示和自动刷新；支持 Factory OC 按月份批量维护；支持 All Styles 批量编辑和多选筛选."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.131",
+    "version": "1.0.0-beta.3.131",
+    "releaseDate": "2026-08-10",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.131",
+    "description": "Release v1.0.0-beta.3.131. Channel: beta.3. Commit: d537aec8898830db1181d8c45b3f309bc78ad2b4. Release notes: 增加工厂目录动态维护与可见列汇总；防止定时任务底部操作区裁切；对齐定时任务面板底部."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.130",
     "version": "1.0.0-beta.3.130",
     "releaseDate": "2026-08-10",

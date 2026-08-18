@@ -7,6 +7,10 @@ const pageSource = readFileSync(
   fileURLToPath(new URL('./DatabaseAllStylesPage.vue', import.meta.url)),
   'utf8',
 )
+const styleSource = readFileSync(
+  fileURLToPath(new URL('../../features/oc/oc-page.scss', import.meta.url)),
+  'utf8',
+)
 
 describe('DatabaseAllStylesPage source', () => {
   it('keeps the complete master-data workflow visible', () => {
@@ -36,12 +40,23 @@ describe('DatabaseAllStylesPage source', () => {
     expect(pageSource).toContain('saveAllStylesBatch')
     expect(pageSource).toContain('FC Qty (pcs)')
     expect(pageSource).toContain('<OcFactoryDirectoryDrawer')
-    expect(pageSource).toContain('<OcWorkbookAppearancePopover')
+    expect(pageSource).toContain('<OcWorkbookActionToolbar')
+    expect(pageSource).toContain(':appearance="appearance"')
     expect(pageSource).toContain('Forecast View')
     expect(pageSource).toContain('Style Identity')
     expect(pageSource).toContain('formatPcsInput')
     expect(pageSource).toContain('parsePcsInput')
     expect(pageSource).toContain('togglePageFullscreen')
-    expect(pageSource).toContain("{{ isPageFullscreen ? '退出全屏' : '全屏' }}")
+  })
+
+  it('uses optimistic transactions and the hardened batch-editing rules', () => {
+    expect(pageSource).toContain('buildAllStylesBatchRequest')
+    expect(pageSource).toContain("quantityMode: 'set'")
+    expect(pageSource).toContain('value="increase"')
+    expect(pageSource).toContain('value="decrease"')
+    expect(pageSource).toContain("listOcFactories('', true)")
+    expect(pageSource).toContain('validateEditableRow(row, filterOptions.factories)')
+    expect(pageSource).toContain('loadRequestSequence')
+    expect(pageSource).toContain('所有本地更改均已保留')
   })
 })

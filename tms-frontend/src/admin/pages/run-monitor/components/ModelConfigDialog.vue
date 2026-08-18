@@ -2,7 +2,7 @@
   <ElDialog
     :model-value="open"
     :aria-label="t('runMonitor.modelConfigTitle')"
-    width="min(1120px, calc(100vw - 24px))"
+    width="min(940px, calc(100vw - 32px))"
     append-to-body
     destroy-on-close
     class="model-config-dialog"
@@ -11,12 +11,24 @@
   >
     <template #header>
       <div class="model-config-heading">
-        <span class="model-config-heading__icon" aria-hidden="true">
-          <ElIcon><MagicStick /></ElIcon>
-        </span>
-        <div>
-          <h2>{{ t('runMonitor.modelConfigTitle') }}</h2>
-          <p>{{ t('runMonitor.modelConfigDescription') }}</p>
+        <div class="model-config-heading__main">
+          <span class="model-config-heading__icon" aria-hidden="true">
+            <ElIcon><MagicStick /></ElIcon>
+          </span>
+          <div class="model-config-heading__text">
+            <div class="model-config-heading__title-row">
+              <h2>{{ t('runMonitor.modelConfigTitle') }}</h2>
+              <span
+                v-if="loaded"
+                class="model-config-heading__badge"
+                :class="{ 'is-active': config.configured }"
+              >
+                <i class="status-dot" />
+                <span>{{ config.configured ? `${t('runMonitor.modelActive')} · ${activePreset.name}` : t('runMonitor.modelNotConfigured') }}</span>
+              </span>
+            </div>
+            <p>{{ t('runMonitor.modelConfigDescription') }}</p>
+          </div>
         </div>
       </div>
     </template>
@@ -34,31 +46,11 @@
       </div>
       <ElAlert v-else-if="errorMessage" :title="errorMessage" type="error" :closable="false" show-icon />
 
-      <section v-if="loaded" class="model-config-status" :class="{ 'is-active': config.configured }">
-        <span class="model-config-status__icon" aria-hidden="true">
-          <ElIcon><CircleCheckFilled v-if="config.configured" /><Connection v-else /></ElIcon>
-        </span>
-        <div class="model-config-status__copy">
-          <span class="model-config-status__eyebrow">{{ t('runMonitor.modelCurrentConnection') }}</span>
-          <strong>{{ config.configured ? t('runMonitor.modelConfigured') : t('runMonitor.modelNotConfigured') }}</strong>
-          <small v-if="config.provider === 'rules'">{{ t('runMonitor.modelProviderRulesDesc') }}</small>
-          <small v-else class="model-config-status__endpoint" :title="config.endpoint">{{ config.endpoint }}</small>
-        </div>
-        <div class="model-config-status__meta">
-          <span class="model-config-state">
-            <i />{{ config.configured ? t('runMonitor.modelActive') : t('runMonitor.modelInactive') }}
-          </span>
-          <ElTag effect="plain" round>{{ activePreset.name }}</ElTag>
-        </div>
-      </section>
-
       <div v-if="loaded" class="model-config-workspace">
+        <!-- Left rail: Clean single-column provider list -->
         <aside class="provider-catalog" :aria-label="t('runMonitor.modelChooseProvider')">
           <div class="provider-catalog__heading">
-            <div>
-              <strong>{{ t('runMonitor.modelChooseProvider') }}</strong>
-              <span>{{ t('runMonitor.modelProviderCatalogHint') }}</span>
-            </div>
+            <span>{{ t('runMonitor.modelChooseProvider') }}</span>
             <span class="provider-catalog__count">{{ providerPresets.length }}</span>
           </div>
 
@@ -68,207 +60,205 @@
               :key="preset.id"
               type="button"
               class="provider-option"
-              :class="{ 'is-selected': selectedProviderId === preset.id }"
+              :class="{
+                'is-selected': selectedProviderId === preset.id,
+                'is-current-active': config.configured && activePreset.id === preset.id,
+              }"
               :style="{ '--provider-accent': preset.color, '--provider-soft': preset.soft }"
               role="option"
               :aria-selected="selectedProviderId === preset.id"
               @click="selectProvider(preset)"
             >
               <span class="provider-option__mark">{{ preset.mark }}</span>
-              <span class="provider-option__copy">
-                <strong>{{ preset.name }}</strong>
-                <small>{{ t(preset.descriptionKey) }}</small>
-              </span>
+              <span class="provider-option__name">{{ preset.name }}</span>
+              <ElTag
+                v-if="config.configured && activePreset.id === preset.id"
+                size="small"
+                type="success"
+                effect="plain"
+                class="provider-option__tag"
+              >
+                {{ t('runMonitor.modelActive') }}
+              </ElTag>
               <ElIcon class="provider-option__arrow"><ArrowRight /></ElIcon>
             </button>
           </div>
         </aside>
 
+        <!-- Right panel: Provider configuration form -->
         <section class="connection-panel">
-          <div class="connection-panel__heading">
+          <div class="connection-panel__header">
             <div class="connection-panel__identity">
               <span
                 class="provider-option__mark provider-option__mark--large"
                 :style="{ '--provider-accent': selectedPreset.color, '--provider-soft': selectedPreset.soft }"
               >{{ selectedPreset.mark }}</span>
-              <div>
-                <span>{{ t('runMonitor.modelConnectionDetails') }}</span>
-                <h3>{{ selectedPreset.name }}</h3>
+              <div class="connection-panel__titles">
+                <div class="connection-panel__title-row">
+                  <h3>{{ selectedPreset.name }}</h3>
+                  <ElTag v-if="form.provider === 'openai-compatible'" type="info" effect="plain" size="small" round>
+                    {{ t('runMonitor.modelCompatibleProtocol') }}
+                  </ElTag>
+                  <ElTag v-else type="success" effect="plain" size="small" round>
+                    {{ t('runMonitor.modelLocalProtocol') }}
+                  </ElTag>
+                </div>
+                <p class="connection-panel__desc">{{ t(selectedPreset.detailKey) }}</p>
               </div>
             </div>
-            <ElTag v-if="form.provider === 'openai-compatible'" type="info" effect="plain" round>
-              {{ t('runMonitor.modelCompatibleProtocol') }}
-            </ElTag>
-            <ElTag v-else type="success" effect="plain" round>
-              {{ t('runMonitor.modelLocalProtocol') }}
-            </ElTag>
           </div>
-
-          <p class="connection-panel__description">{{ t(selectedPreset.detailKey) }}</p>
 
           <ElForm
             class="connection-form"
-            :class="{ 'has-balance': selectedProviderId === 'deepseek' }"
             :model="form"
             label-position="top"
             :disabled="loading"
             @submit.prevent
           >
             <template v-if="form.provider === 'openai-compatible'">
-              <ElFormItem class="model-field model-field--endpoint" :label="t('runMonitor.modelEndpoint')" required>
-                <ElInput
-                  v-model="form.endpoint"
-                  :placeholder="selectedPreset.endpoint || 'https://example.com/v1/chat/completions'"
-                  clearable
-                >
-                  <template #prefix><ElIcon><Link /></ElIcon></template>
-                </ElInput>
-                <small class="model-config-field-hint">{{ t('runMonitor.modelEndpointHint') }}</small>
-              </ElFormItem>
-
-              <ElFormItem class="model-field model-field--model" :label="t('runMonitor.modelName')" required>
-                <ElSelect
-                  v-model="form.model"
-                  filterable
-                  allow-create
-                  default-first-option
-                  clearable
-                  :placeholder="t(selectedPreset.modelPlaceholderKey || 'runMonitor.modelNamePlaceholder')"
-                >
-                  <ElOption
-                    v-for="model in selectedPreset.models"
-                    :key="model.id"
-                    :label="model.id"
-                    :value="model.id"
+              <div class="form-grid">
+                <!-- Endpoint -->
+                <ElFormItem class="form-grid__full" :label="t('runMonitor.modelEndpoint')" required>
+                  <ElInput
+                    v-model="form.endpoint"
+                    :placeholder="selectedPreset.endpoint || 'https://example.com/v1/chat/completions'"
+                    clearable
                   >
-                    <div class="model-option-row">
-                      <div class="model-option-row__copy">
-                        <strong>{{ model.id }}</strong>
-                        <small>{{ t(model.capabilityKey) }}</small>
-                      </div>
-                      <span class="model-status" :class="`is-${model.status}`">
-                        {{ t(`runMonitor.modelStatus${statusLabel(model.status)}`) }}
-                      </span>
+                    <template #prefix><ElIcon><Link /></ElIcon></template>
+                  </ElInput>
+                </ElFormItem>
+
+                <!-- API Key -->
+                <ElFormItem class="form-grid__half" :label="t('runMonitor.modelApiKey')" :required="!usesStoredConnection">
+                  <ElInput
+                    v-model="form.apiKey"
+                    type="password"
+                    show-password
+                    autocomplete="new-password"
+                    :placeholder="usesStoredConnection ? t('runMonitor.modelApiKeyKeep') : t('runMonitor.modelApiKeyPlaceholder')"
+                  >
+                    <template #prefix><ElIcon><Key /></ElIcon></template>
+                  </ElInput>
+                </ElFormItem>
+
+                <!-- Model Selector -->
+                <ElFormItem class="form-grid__half" required>
+                  <template #label>
+                    <div class="field-label-row">
+                      <span>{{ t('runMonitor.modelName') }}</span>
+                      <a
+                        v-if="selectedPreset.docsUrl"
+                        :href="selectedPreset.docsUrl"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="field-docs-link"
+                      >
+                        {{ t('runMonitor.modelOfficialDocs') }}
+                        <ElIcon><TopRight /></ElIcon>
+                      </a>
                     </div>
-                  </ElOption>
-                </ElSelect>
-                <div v-if="selectedPreset.docsUrl" class="model-catalog-source">
-                  <span>
-                    <ElIcon><Document /></ElIcon>
-                    {{ t('runMonitor.modelVerifiedAt', { date: selectedPreset.verifiedAt }) }}
-                  </span>
-                  <a :href="selectedPreset.docsUrl" target="_blank" rel="noopener noreferrer">
-                    {{ t('runMonitor.modelOfficialDocs') }}<ElIcon><TopRight /></ElIcon>
-                  </a>
-                </div>
-                <div v-if="selectedModel" class="model-capability-card">
-                  <span class="model-status" :class="`is-${selectedModel.status}`">
-                    {{ t(`runMonitor.modelStatus${statusLabel(selectedModel.status)}`) }}
-                  </span>
-                  <p>{{ t(selectedModel.capabilityKey) }}</p>
-                </div>
-                <small class="model-config-field-hint">
-                  {{ t(selectedPreset.catalogNoteKey || 'runMonitor.modelNameHint') }}
-                </small>
-              </ElFormItem>
-
-              <ElFormItem class="model-field model-field--key" :label="t('runMonitor.modelApiKey')" :required="!usesStoredConnection">
-                <ElInput
-                  v-model="form.apiKey"
-                  type="password"
-                  show-password
-                  autocomplete="new-password"
-                  :placeholder="usesStoredConnection ? t('runMonitor.modelApiKeyKeep') : t('runMonitor.modelApiKeyPlaceholder')"
-                >
-                  <template #prefix><ElIcon><Key /></ElIcon></template>
-                </ElInput>
-                <small class="model-config-field-hint">
-                  {{ usesStoredConnection ? t('runMonitor.modelApiKeyNeverShown') : t('runMonitor.modelApiKeyRequired') }}
-                </small>
-              </ElFormItem>
-
-              <section v-if="selectedProviderId === 'deepseek'" class="deepseek-balance-panel">
-                <div class="deepseek-balance-panel__heading">
-                  <div>
-                    <span class="deepseek-balance-panel__eyebrow">{{ t('runMonitor.deepSeekBalanceExclusive') }}</span>
-                    <strong>{{ t('runMonitor.deepSeekBalanceTitle') }}</strong>
-                  </div>
-                  <ElButton
-                    size="small"
-                    plain
-                    :loading="balanceLoading"
-                    :disabled="!canSubmit"
-                    @click="emit('refresh-balance', { ...form })"
+                  </template>
+                  <ElSelect
+                    v-model="form.model"
+                    filterable
+                    allow-create
+                    default-first-option
+                    clearable
+                    :placeholder="t(selectedPreset.modelPlaceholderKey || 'runMonitor.modelNamePlaceholder')"
                   >
-                    {{ t('runMonitor.deepSeekBalanceRefresh') }}
-                  </ElButton>
-                </div>
-
-                <div v-if="balanceLoading" class="deepseek-balance-panel__state">
-                  <span class="deepseek-balance-panel__pulse" />
-                  {{ t('runMonitor.deepSeekBalanceRefreshing') }}
-                </div>
-                <div v-else-if="balanceError" class="deepseek-balance-panel__state is-error" role="alert">
-                  <ElIcon><WarningFilled /></ElIcon>{{ balanceError }}
-                </div>
-                <template v-else-if="visibleDeepSeekBalance">
-                  <div class="deepseek-balance-panel__status" :class="{ 'is-unavailable': !visibleDeepSeekBalance.isAvailable }">
-                    <span><ElIcon><CircleCheckFilled /></ElIcon></span>
-                    <strong>
-                      {{ visibleDeepSeekBalance.isAvailable
-                        ? t('runMonitor.deepSeekBalanceAvailable')
-                        : t('runMonitor.deepSeekBalanceUnavailable') }}
-                    </strong>
-                    <small>{{ visibleDeepSeekBalance.keyHint }}</small>
-                  </div>
-                  <div class="deepseek-balance-grid">
-                    <article v-for="item in visibleDeepSeekBalance.balanceInfos" :key="item.currency">
-                      <div class="deepseek-balance-grid__currency">
-                        <span>{{ currencySymbol(item.currency) }}</span>{{ item.currency }}
+                    <ElOption
+                      v-for="modelOption in selectedPreset.models"
+                      :key="modelOption.id"
+                      :label="modelOption.id"
+                      :value="modelOption.id"
+                    >
+                      <div class="model-option-row">
+                        <div class="model-option-row__copy">
+                          <strong>{{ modelOption.id }}</strong>
+                          <small>{{ t(modelOption.capabilityKey) }}</small>
+                        </div>
+                        <span class="model-status" :class="`is-${modelOption.status}`">
+                          {{ t(`runMonitor.modelStatus${statusLabel(modelOption.status)}`) }}
+                        </span>
                       </div>
-                      <small>{{ t('runMonitor.deepSeekBalanceTotal') }}</small>
-                      <strong>{{ item.totalBalance }}</strong>
-                      <dl>
-                        <div>
-                          <dt>{{ t('runMonitor.deepSeekBalanceGranted') }}</dt>
-                          <dd>{{ item.grantedBalance }}</dd>
-                        </div>
-                        <div>
-                          <dt>{{ t('runMonitor.deepSeekBalanceToppedUp') }}</dt>
-                          <dd>{{ item.toppedUpBalance }}</dd>
-                        </div>
-                      </dl>
-                    </article>
+                    </ElOption>
+                  </ElSelect>
+                </ElFormItem>
+              </div>
+
+              <!-- Selected model capability brief -->
+              <div v-if="selectedModel" class="model-capability-banner">
+                <span class="model-status" :class="`is-${selectedModel.status}`">
+                  {{ t(`runMonitor.modelStatus${statusLabel(selectedModel.status)}`) }}
+                </span>
+                <span class="model-capability-text">{{ t(selectedModel.capabilityKey) }}</span>
+              </div>
+
+              <!-- DeepSeek Balance: Sleek Compact Widget -->
+              <section v-if="selectedProviderId === 'deepseek'" class="deepseek-balance-bar">
+                <div class="deepseek-balance-bar__left">
+                  <span class="deepseek-balance-bar__icon"><ElIcon><Wallet /></ElIcon></span>
+                  <div class="deepseek-balance-bar__info">
+                    <span class="deepseek-balance-bar__label">{{ t('runMonitor.deepSeekBalanceTitle') }}</span>
+                    <template v-if="visibleDeepSeekBalance && visibleDeepSeekBalance.balanceInfos?.length">
+                      <div class="deepseek-balance-bar__values">
+                        <span
+                          v-for="item in visibleDeepSeekBalance.balanceInfos"
+                          :key="item.currency"
+                          class="balance-value-item"
+                        >
+                          <strong>{{ currencySymbol(item.currency) }} {{ item.totalBalance }}</strong>
+                          <small>({{ t('runMonitor.deepSeekBalanceGranted') }} {{ item.grantedBalance }} / {{ t('runMonitor.deepSeekBalanceToppedUp') }} {{ item.toppedUpBalance }})</small>
+                        </span>
+                      </div>
+                    </template>
+                    <span v-else-if="balanceLoading" class="deepseek-balance-bar__msg">
+                      {{ t('runMonitor.deepSeekBalanceRefreshing') }}
+                    </span>
+                    <span v-else-if="balanceError" class="deepseek-balance-bar__msg is-error">
+                      {{ balanceError }}
+                    </span>
+                    <span v-else class="deepseek-balance-bar__msg">
+                      {{ t('runMonitor.deepSeekBalanceEmpty') }}
+                    </span>
                   </div>
-                  <p class="deepseek-balance-panel__source">{{ t('runMonitor.deepSeekBalanceSource') }}</p>
-                </template>
-                <div v-else class="deepseek-balance-panel__state">
-                  {{ t('runMonitor.deepSeekBalanceEmpty') }}
                 </div>
+                <ElButton
+                  size="small"
+                  plain
+                  :loading="balanceLoading"
+                  :disabled="!canSubmit"
+                  @click="emit('refresh-balance', { ...form })"
+                >
+                  {{ t('runMonitor.deepSeekBalanceRefresh') }}
+                </ElButton>
               </section>
+
+              <!-- Advanced Settings (Timeout) -->
+              <div class="advanced-settings-row">
+                <div class="advanced-settings-row__label">
+                  <ElIcon><SetUp /></ElIcon>
+                  <span>{{ t('runMonitor.modelAdvanced') }}</span>
+                </div>
+                <div class="advanced-settings-row__ctrl">
+                  <span>{{ t('runMonitor.modelTimeout') }}</span>
+                  <ElInputNumber v-model="form.timeoutSeconds" size="small" :min="1" :max="120" :step="5" />
+                  <span class="unit-text">{{ t('runMonitor.seconds') }}</span>
+                </div>
+              </div>
             </template>
 
-            <div v-else class="rules-explainer model-field--wide">
-              <span><ElIcon><Operation /></ElIcon></span>
-              <div>
+            <!-- Rules / Built-in Provider View -->
+            <div v-else class="rules-explainer">
+              <span class="rules-explainer__icon"><ElIcon><Operation /></ElIcon></span>
+              <div class="rules-explainer__content">
                 <strong>{{ t('runMonitor.modelRulesReadyTitle') }}</strong>
                 <p>{{ t('runMonitor.modelRulesReadyDescription') }}</p>
               </div>
             </div>
-
-            <div class="model-config-advanced model-field--wide">
-              <div class="model-config-advanced__title">
-                <span><ElIcon><SetUp /></ElIcon>{{ t('runMonitor.modelAdvanced') }}</span>
-                <small>{{ t('runMonitor.modelAdvancedHint') }}</small>
-              </div>
-              <div class="model-timeout-control">
-                <label>{{ t('runMonitor.modelTimeout') }}</label>
-                <ElInputNumber v-model="form.timeoutSeconds" size="small" :min="1" :max="120" :step="5" />
-                <span>{{ t('runMonitor.seconds') }}</span>
-              </div>
-            </div>
           </ElForm>
 
+          <!-- Test result banner -->
           <div
             v-if="testMessage"
             class="model-test-result"
@@ -287,18 +277,17 @@
 
     <template #footer>
       <div class="model-config-dialog__footer">
-        <ElButton v-if="!loaded" :loading="loading" @click="emit('reload')">
-          {{ t('runMonitor.modelReload') }}
-        </ElButton>
         <ElButton
-          v-else-if="config.configured && config.provider === 'openai-compatible' && usesStoredConnection"
+          v-if="loaded && config.configured && config.provider === 'openai-compatible' && usesStoredConnection"
           type="danger"
           plain
+          size="default"
           :loading="clearing"
           @click="confirmClearKey"
         >
           {{ t('runMonitor.modelClearKey') }}
         </ElButton>
+        <div class="model-config-dialog__footer-spacer" />
         <span v-if="loaded" class="model-config-dialog__footer-hint">
           {{ t('runMonitor.modelTestBeforeSave') }}
         </span>
@@ -324,7 +313,7 @@ import {
 } from 'element-plus'
 import {
   ArrowRight, CircleCheckFilled, Connection, Key, Link, MagicStick,
-  Document, Operation, SetUp, TopRight, WarningFilled,
+  Document, Operation, SetUp, TopRight, WarningFilled, Wallet,
 } from '@element-plus/icons-vue'
 
 import type { DeepSeekBalance, ModelConfig, ModelConfigDraft } from '../modelConfigTypes'
@@ -380,6 +369,17 @@ const providerPresets: ProviderPreset[] = [
     docsUrl: '', verifiedAt,
   },
   {
+    id: 'deepseek', name: 'DeepSeek', mark: 'DS', color: '#3566d6', soft: '#eaf0ff',
+    endpoint: 'https://api.deepseek.com/chat/completions',
+    models: [
+      model('deepseek-v4-pro', 'modelCapabilityDeepSeekPro'),
+      model('deepseek-v4-flash', 'modelCapabilityDeepSeekFlash'),
+    ],
+    descriptionKey: 'runMonitor.modelProviderDeepSeekDesc', detailKey: 'runMonitor.modelProviderDeepSeekDetail',
+    docsUrl: 'https://api-docs.deepseek.com/quick_start/pricing/', verifiedAt,
+    catalogNoteKey: 'runMonitor.modelCatalogDeepSeek',
+  },
+  {
     id: 'openai', name: 'OpenAI', mark: 'OA', color: '#111827', soft: '#eef0f3',
     endpoint: 'https://api.openai.com/v1/chat/completions',
     models: [
@@ -392,29 +392,24 @@ const providerPresets: ProviderPreset[] = [
     catalogNoteKey: 'runMonitor.modelCatalogTextOnly',
   },
   {
-    id: 'deepseek', name: 'DeepSeek', mark: 'DS', color: '#3566d6', soft: '#eaf0ff',
-    endpoint: 'https://api.deepseek.com/chat/completions',
+    id: 'qwen', name: '通义千问 Qwen', mark: 'QW', color: '#615ced', soft: '#eeedff',
+    endpoint: 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
     models: [
-      model('deepseek-v4-pro', 'modelCapabilityDeepSeekPro'),
-      model('deepseek-v4-flash', 'modelCapabilityDeepSeekFlash'),
+      model('qwen3.8-max-preview', 'modelCapabilityQwen38Max', 'preview'),
+      model('qwen3.7-max', 'modelCapabilityQwen37Max'),
+      model('qwen3.7-plus', 'modelCapabilityQwen37Plus'),
+      model('qwen3.6-flash', 'modelCapabilityQwen36Flash'),
+      model('qwen3-coder-plus', 'modelCapabilityQwenCoderPlus'),
+      model('qwen3-coder-flash', 'modelCapabilityQwenCoderFlash'),
+      model('qwen3-coder-next', 'modelCapabilityQwenCoderNext'),
+      model('qwen-long', 'modelCapabilityQwenLong'),
     ],
-    descriptionKey: 'runMonitor.modelProviderDeepSeekDesc', detailKey: 'runMonitor.modelProviderDeepSeekDetail',
-    docsUrl: 'https://api-docs.deepseek.com/quick_start/pricing/', verifiedAt,
-    catalogNoteKey: 'runMonitor.modelCatalogDeepSeek',
+    descriptionKey: 'runMonitor.modelProviderQwenDesc', detailKey: 'runMonitor.modelProviderQwenDetail',
+    docsUrl: 'https://help.aliyun.com/zh/model-studio/text-generation-model/', verifiedAt,
+    catalogNoteKey: 'runMonitor.modelCatalogQwen',
   },
   {
-    id: 'openrouter', name: 'OpenRouter', mark: 'OR', color: '#6d28d9', soft: '#f0eaff',
-    endpoint: 'https://openrouter.ai/api/v1/chat/completions',
-    models: [
-      model('~openai/gpt-latest', 'modelCapabilityOpenRouterLatest', 'alias'),
-      model('openrouter/auto', 'modelCapabilityOpenRouterAuto', 'alias'),
-    ],
-    descriptionKey: 'runMonitor.modelProviderOpenRouterDesc', detailKey: 'runMonitor.modelProviderOpenRouterDetail',
-    docsUrl: 'https://openrouter.ai/docs/guides/overview/models', verifiedAt,
-    catalogNoteKey: 'runMonitor.modelCatalogOpenRouter',
-  },
-  {
-    id: 'gemini', name: 'Gemini', mark: 'GM', color: '#1473e6', soft: '#e8f2ff',
+    id: 'gemini', name: 'Google Gemini', mark: 'GM', color: '#1473e6', soft: '#e8f2ff',
     endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
     models: [
       model('gemini-3.6-flash', 'modelCapabilityGemini36Flash'),
@@ -432,32 +427,7 @@ const providerPresets: ProviderPreset[] = [
     catalogNoteKey: 'runMonitor.modelCatalogGemini',
   },
   {
-    id: 'qwen', name: 'Qwen', mark: 'QW', color: '#615ced', soft: '#eeedff',
-    endpoint: 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
-    models: [
-      model('qwen3.8-max-preview', 'modelCapabilityQwen38Max', 'preview'),
-      model('qwen3.7-max', 'modelCapabilityQwen37Max'),
-      model('qwen3.7-plus', 'modelCapabilityQwen37Plus'),
-      model('qwen3.6-flash', 'modelCapabilityQwen36Flash'),
-      model('qwen3-coder-plus', 'modelCapabilityQwenCoderPlus'),
-      model('qwen3-coder-flash', 'modelCapabilityQwenCoderFlash'),
-      model('qwen3-coder-next', 'modelCapabilityQwenCoderNext'),
-      model('qwen-long', 'modelCapabilityQwenLong'),
-    ],
-    descriptionKey: 'runMonitor.modelProviderQwenDesc', detailKey: 'runMonitor.modelProviderQwenDetail',
-    docsUrl: 'https://help.aliyun.com/zh/model-studio/text-generation-model/', verifiedAt,
-    catalogNoteKey: 'runMonitor.modelCatalogQwen',
-  },
-  {
-    id: 'volcengine', name: 'Doubao', mark: 'DB', color: '#1769e0', soft: '#e8f1ff',
-    endpoint: 'https://ark.cn-beijing.volces.com/api/v3/chat/completions', models: [],
-    descriptionKey: 'runMonitor.modelProviderVolcengineDesc', detailKey: 'runMonitor.modelProviderVolcengineDetail',
-    docsUrl: 'https://www.volcengine.com/docs/82379/1554711', verifiedAt,
-    catalogNoteKey: 'runMonitor.modelCatalogVolcengine',
-    modelPlaceholderKey: 'runMonitor.modelEndpointIdPlaceholder',
-  },
-  {
-    id: 'moonshot', name: 'Kimi', mark: 'KM', color: '#171717', soft: '#f0f0f0',
+    id: 'moonshot', name: 'Kimi (Moonshot)', mark: 'KM', color: '#171717', soft: '#f0f0f0',
     endpoint: 'https://api.moonshot.cn/v1/chat/completions',
     models: [
       model('kimi-k3', 'modelCapabilityKimiK3'),
@@ -471,7 +441,7 @@ const providerPresets: ProviderPreset[] = [
     catalogNoteKey: 'runMonitor.modelCatalogKimi',
   },
   {
-    id: 'zhipu', name: 'Zhipu AI', mark: 'GL', color: '#315efb', soft: '#eaf0ff',
+    id: 'zhipu', name: '智谱 Zhipu AI', mark: 'GL', color: '#315efb', soft: '#eaf0ff',
     endpoint: 'https://open.bigmodel.cn/api/paas/v4/chat/completions',
     models: [
       model('glm-5.2', 'modelCapabilityGlm52'),
@@ -491,12 +461,31 @@ const providerPresets: ProviderPreset[] = [
     catalogNoteKey: 'runMonitor.modelCatalogTextOnly',
   },
   {
-    id: 'siliconflow', name: 'SiliconFlow', mark: 'SF', color: '#e34937', soft: '#fff0ed',
+    id: 'volcengine', name: '火山引擎 (豆包)', mark: 'DB', color: '#1769e0', soft: '#e8f1ff',
+    endpoint: 'https://ark.cn-beijing.volces.com/api/v3/chat/completions', models: [],
+    descriptionKey: 'runMonitor.modelProviderVolcengineDesc', detailKey: 'runMonitor.modelProviderVolcengineDetail',
+    docsUrl: 'https://www.volcengine.com/docs/82379/1554711', verifiedAt,
+    catalogNoteKey: 'runMonitor.modelCatalogVolcengine',
+    modelPlaceholderKey: 'runMonitor.modelEndpointIdPlaceholder',
+  },
+  {
+    id: 'siliconflow', name: 'SiliconFlow 硅基流动', mark: 'SF', color: '#e34937', soft: '#fff0ed',
     endpoint: 'https://api.siliconflow.cn/v1/chat/completions',
     models: [model('Pro/zai-org/GLM-4.7', 'modelCapabilitySiliconExample')],
     descriptionKey: 'runMonitor.modelProviderSiliconFlowDesc', detailKey: 'runMonitor.modelProviderSiliconFlowDetail',
     docsUrl: 'https://docs.siliconflow.cn/cn/api-reference/models/get-model-list', verifiedAt,
     catalogNoteKey: 'runMonitor.modelCatalogSiliconFlow',
+  },
+  {
+    id: 'openrouter', name: 'OpenRouter', mark: 'OR', color: '#6d28d9', soft: '#f0eaff',
+    endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+    models: [
+      model('~openai/gpt-latest', 'modelCapabilityOpenRouterLatest', 'alias'),
+      model('openrouter/auto', 'modelCapabilityOpenRouterAuto', 'alias'),
+    ],
+    descriptionKey: 'runMonitor.modelProviderOpenRouterDesc', detailKey: 'runMonitor.modelProviderOpenRouterDetail',
+    docsUrl: 'https://openrouter.ai/docs/guides/overview/models', verifiedAt,
+    catalogNoteKey: 'runMonitor.modelCatalogOpenRouter',
   },
   {
     id: 'groq', name: 'Groq', mark: 'GQ', color: '#f05a28', soft: '#fff0e8',
@@ -515,7 +504,7 @@ const providerPresets: ProviderPreset[] = [
     catalogNoteKey: 'runMonitor.modelCatalogGroq',
   },
   {
-    id: 'custom', name: 'Custom API', mark: '</>', color: '#64748b', soft: '#edf1f5', endpoint: '', models: [],
+    id: 'custom', name: 'Custom API 自定义', mark: '</>', color: '#64748b', soft: '#edf1f5', endpoint: '', models: [],
     descriptionKey: 'runMonitor.modelProviderCustomDesc', detailKey: 'runMonitor.modelProviderCustomDetail',
     docsUrl: '', verifiedAt,
   },
@@ -654,546 +643,772 @@ async function confirmClearKey(): Promise<void> {
 .model-config-dialog__body {
   display: flex;
   flex-direction: column;
-  gap: clamp(6px, 1.2vh, 10px);
   height: 100%;
   min-height: 0;
 }
+
 .model-config-load-error {
   display: grid;
   grid-template-columns: 42px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 13px;
-  margin-top: 86px;
+  gap: 14px;
+  margin-top: 40px;
   padding: 18px;
   border: 1px solid #ead8d5;
-  border-radius: 13px;
+  border-radius: 12px;
   background: #fff8f6;
-  box-shadow: 0 10px 28px rgb(77 43 36 / 5%);
 }
+
 .model-config-load-error__icon {
   display: grid;
   width: 42px;
   height: 42px;
   place-items: center;
-  border-radius: 12px;
+  border-radius: 10px;
   background: #fbe6e2;
   color: #d95a4e;
-  font-size: 19px;
+  font-size: 20px;
 }
-.model-config-load-error strong { color: #4a3330; font-size: 12px; }
-.model-config-load-error p { margin: 4px 0 0; color: #8a6762; font-size: 10px; line-height: 1.55; }
+
+.model-config-load-error strong { color: #4a3330; font-size: 14px; }
+.model-config-load-error p { margin: 4px 0 0; color: #8a6762; font-size: 12px; line-height: 1.5; }
+
+/* Header */
 .model-config-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.model-config-heading__main {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.model-config-heading__icon {
+  display: grid;
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+  place-items: center;
+  border: 1px solid #c0e3dc;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #e6f7f4, #f4fbfa);
+  color: #0f766e;
+  font-size: 20px;
+}
+
+.model-config-heading__text { min-width: 0; }
+
+.model-config-heading__title-row {
   display: flex;
   align-items: center;
   gap: 12px;
 }
-.model-config-heading__icon {
-  position: relative;
-  display: grid;
-  flex: 0 0 42px;
-  width: 42px;
-  height: 42px;
-  place-items: center;
-  border: 1px solid #b8ded8;
-  border-radius: 13px;
-  background: linear-gradient(145deg, #e1f4f1, #f4fbfa);
-  color: #0f766e;
-  font-size: 20px;
-  box-shadow: inset 0 0 0 4px rgb(255 255 255 / 55%);
-}
-.model-config-heading__icon::after {
-  position: absolute;
-  right: -2px;
-  bottom: -2px;
-  width: 9px;
-  height: 9px;
-  border: 2px solid #fff;
-  border-radius: 50%;
-  background: #22a06b;
-  content: '';
-}
+
 .model-config-heading h2 {
   margin: 0;
   color: #172033;
-  font-size: 20px;
-  font-weight: 680;
-  letter-spacing: -.02em;
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -.01em;
 }
+
 .model-config-heading p {
-  margin: 4px 0 0;
+  margin: 3px 0 0;
   color: #7a8798;
   font-size: 12px;
 }
-.model-config-status {
-  display: grid;
-  grid-template-columns: 38px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  padding: clamp(6px, 1vh, 9px) 12px;
-  border: 1px solid #dde5ea;
-  border-radius: 12px;
-  background: #f7f9fb;
-}
-.model-config-status.is-active {
-  border-color: #c9e4df;
-  background: linear-gradient(90deg, #f0faf8, #f8fbfb 62%);
-}
-.model-config-status__icon {
-  display: grid;
-  width: 32px;
-  height: 32px;
-  place-items: center;
-  border-radius: 10px;
-  background: #e8edf1;
-  color: #7a8798;
-  font-size: 18px;
-}
-.is-active .model-config-status__icon { background: #dff3ee; color: #168366; }
-.model-config-status__copy { min-width: 0; }
-.model-config-status__eyebrow {
-  display: block;
-  margin-bottom: 2px;
-  color: #8090a3;
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: .08em;
-  text-transform: uppercase;
-}
-.model-config-status__copy strong,
-.model-config-status__copy small { display: block; }
-.model-config-status__copy strong { color: #273449; font-size: 12px; }
-.model-config-status__copy small { margin-top: 2px; color: #758397; font-size: 10px; }
-.model-config-status__endpoint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.model-config-status__meta { display: flex; align-items: center; gap: 10px; }
-.model-config-state {
+
+.model-config-heading__badge {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  color: #6b788a;
-  font-size: 10px;
-  font-weight: 600;
+  gap: 6px;
+  padding: 3px 9px;
+  border: 1px solid #d4dde5;
+  border-radius: 20px;
+  background: #f4f6f8;
+  color: #6a7788;
+  font-size: 11px;
+  font-weight: 550;
 }
-.model-config-state i { width: 6px; height: 6px; border-radius: 50%; background: #a2adba; }
-.is-active .model-config-state i { background: #22a06b; box-shadow: 0 0 0 3px #dff3e8; }
+
+.model-config-heading__badge .status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #a4b0be;
+}
+
+.model-config-heading__badge.is-active {
+  border-color: #bee5dc;
+  background: #edf8f5;
+  color: #0e756c;
+}
+
+.model-config-heading__badge.is-active .status-dot {
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgb(16 185 129 / 20%);
+}
+
+/* Workspace layout */
 .model-config-workspace {
   display: grid;
-  grid-template-columns: clamp(280px, 30vw, 330px) minmax(0, 1fr);
+  grid-template-columns: 210px minmax(0, 1fr);
   height: 100%;
   flex: 1 1 auto;
-  min-height: 0;
-  overflow: hidden;
-  border: 1px solid #dfe5ea;
-  border-radius: 14px;
+  min-height: 480px;
+  border: 1px solid #e2e8ee;
+  border-radius: 12px;
   background: #fff;
+  overflow: hidden;
 }
+
+/* Provider Catalog (Left Sidebar) */
 .provider-catalog {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
-  padding: 10px;
-  border-right: 1px solid #e4e9ed;
-  background: #f6f8fa;
+  padding: 12px 8px;
+  border-right: 1px solid #e9eff4;
+  background: #f9fafb;
 }
+
 .provider-catalog__heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 1px 5px 8px;
+  padding: 4px 8px 10px;
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .04em;
 }
-.provider-catalog__heading strong,
-.provider-catalog__heading span { display: block; }
-.provider-catalog__heading strong { color: #283548; font-size: 12px; }
-.provider-catalog__heading span { margin-top: 2px; color: #8995a5; font-size: 9px; }
+
 .provider-catalog__count {
-  display: grid !important;
-  min-width: 22px;
-  height: 22px;
-  margin: 0 !important;
-  place-items: center;
-  border: 1px solid #dae1e7;
-  border-radius: 7px;
-  background: #fff;
-  color: #6f7c8d !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: #e2e8f0;
+  color: #475569;
+  font-size: 10px;
   font-weight: 700;
 }
+
 .provider-catalog__list {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-content: start;
-  gap: 4px;
-  padding: 0;
-  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  overflow-y: auto;
+  padding-right: 2px;
 }
+
 .provider-option {
-  display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) 10px;
+  position: relative;
+  display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 10px;
   width: 100%;
-  min-height: clamp(38px, 5.4vh, 44px);
-  padding: 5px 6px;
+  padding: 7px 10px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: 8px;
   background: transparent;
-  color: inherit;
+  color: #334155;
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: border-color .16s ease, background .16s ease, box-shadow .16s ease, transform .16s ease;
+  transition: all .15s ease;
 }
-.provider-option:hover { background: #fff; }
-.provider-option:focus-visible { outline: 2px solid #0f766e; outline-offset: 2px; }
+
+.provider-option:hover {
+  background: #edf2f7;
+  color: #0f172a;
+}
+
 .provider-option.is-selected {
-  border-color: color-mix(in srgb, var(--provider-accent) 30%, #dfe5ea);
+  border-color: color-mix(in srgb, var(--provider-accent) 25%, #e2e8f0);
   background: #fff;
-  box-shadow: 0 5px 18px rgb(30 49 66 / 7%);
-  transform: translateX(2px);
+  box-shadow: 0 2px 8px rgb(15 23 42 / 6%);
 }
+
 .provider-option__mark {
   display: grid;
-  width: 28px;
-  height: 28px;
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
   place-items: center;
-  border-radius: 9px;
+  border-radius: 6px;
   background: var(--provider-soft);
   color: var(--provider-accent);
   font-family: "SFMono-Regular", Consolas, monospace;
-  font-size: 9px;
-  font-weight: 800;
-  letter-spacing: -.04em;
-}
-.provider-option__mark--large { width: 42px; height: 42px; border-radius: 12px; font-size: 11px; }
-.provider-option__copy { min-width: 0; }
-.provider-option__copy strong,
-.provider-option__copy small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.provider-option__copy strong { color: #293649; font-size: 11px; font-weight: 650; }
-.provider-option__copy small { margin-top: 2px; color: #8a96a5; font-size: 9px; }
-.provider-option__arrow { color: #b3bbc5; font-size: 11px; opacity: 0; transition: opacity .16s ease; }
-.provider-option.is-selected .provider-option__arrow { color: var(--provider-accent); opacity: 1; }
-.connection-panel { min-width: 0; padding: clamp(10px, 1.8vh, 16px) 18px 10px; overflow: visible; }
-.connection-panel__heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.connection-panel__identity { display: flex; align-items: center; gap: 11px; }
-.connection-panel__identity span:not(.provider-option__mark) {
-  display: block;
-  color: #8a96a5;
-  font-size: 9px;
-  font-weight: 650;
-  letter-spacing: .04em;
-  text-transform: uppercase;
-}
-.connection-panel__identity h3 { margin: 2px 0 0; color: #1f2d40; font-size: 16px; font-weight: 680; }
-.connection-panel__description { margin: 5px 0 8px; color: #758397; font-size: 9px; line-height: 1.45; }
-.connection-form {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: 12px;
-}
-.model-field--endpoint { grid-area: 1 / 1; }
-.model-field--key { grid-area: 1 / 2; }
-.model-field--model { grid-area: 2 / 1 / 3 / 3; }
-.connection-form.has-balance .model-field--model { grid-area: 2 / 1; }
-.connection-form.has-balance .deepseek-balance-panel { grid-area: 2 / 2; align-self: stretch; }
-.model-field--wide,
-.model-config-advanced { grid-column: 1 / -1; }
-.connection-form:not(.has-balance) .deepseek-balance-panel { grid-column: 1 / -1; }
-.model-config-field-hint { display: block; margin-top: 5px; color: #929eac; font-size: 9px; line-height: 1.45; }
-.deepseek-balance-panel {
-  margin: 0 0 6px;
-  padding: 8px 10px;
-  border: 1px solid #d7e2fb;
-  border-radius: 12px;
-  background: linear-gradient(135deg, #f7f9ff 0%, #f2f7ff 58%, #f8fbff 100%);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 80%);
-}
-.deepseek-balance-panel__heading,
-.deepseek-balance-panel__status { display: flex; align-items: center; }
-.deepseek-balance-panel__heading { justify-content: space-between; gap: 12px; }
-.deepseek-balance-panel__heading strong { display: block; margin-top: 2px; color: #263753; font-size: 12px; }
-.deepseek-balance-panel__eyebrow {
-  color: #4c72ca;
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 750;
-  letter-spacing: .08em;
-  text-transform: uppercase;
+  letter-spacing: -.03em;
 }
-.deepseek-balance-panel__state {
+
+.provider-option__mark--large {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  font-size: 12px;
+}
+
+.provider-option__name {
+  flex: 1;
+  font-size: 12.5px;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.provider-option.is-selected .provider-option__name {
+  color: #0f172a;
+  font-weight: 650;
+}
+
+.provider-option__tag {
+  flex-shrink: 0;
+  font-size: 10px;
+  padding: 0 4px;
+  height: 18px;
+  line-height: 16px;
+}
+
+.provider-option__arrow {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: #94a3b8;
+  opacity: 0;
+  transition: opacity .15s ease;
+}
+
+.provider-option.is-selected .provider-option__arrow {
+  color: var(--provider-accent);
+  opacity: 1;
+}
+
+/* Connection Panel (Right side) */
+.connection-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 20px 24px;
+  overflow-y: auto;
+}
+
+.connection-panel__header {
+  margin-bottom: 20px;
+}
+
+.connection-panel__identity {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.connection-panel__titles {
+  flex: 1;
+  min-width: 0;
+}
+
+.connection-panel__title-row {
   display: flex;
   align-items: center;
-  gap: 7px;
-  min-height: 32px;
-  margin-top: 6px;
-  padding: 7px 9px;
-  border: 1px dashed #cdd8ec;
-  border-radius: 9px;
-  color: #71819b;
-  font-size: 9px;
+  gap: 10px;
+}
+
+.connection-panel__title-row h3 {
+  margin: 0;
+  color: #0f172a;
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.connection-panel__desc {
+  margin: 5px 0 0;
+  color: #64748b;
+  font-size: 12px;
   line-height: 1.5;
 }
-.deepseek-balance-panel__state.is-error { border-color: #efcbc7; background: #fff6f5; color: #bd5048; }
-.deepseek-balance-panel__pulse {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #3566d6;
-  box-shadow: 0 0 0 4px rgb(53 102 214 / 13%);
-}
-.deepseek-balance-panel__status { gap: 7px; margin-top: 6px; color: #16805f; }
-.deepseek-balance-panel__status > span { display: grid; place-items: center; font-size: 13px; }
-.deepseek-balance-panel__status strong { font-size: 9px; }
-.deepseek-balance-panel__status small { margin-left: auto; color: #8996a9; font-family: Consolas, monospace; font-size: 8px; }
-.deepseek-balance-panel__status.is-unavailable { color: #c06b35; }
-.deepseek-balance-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-top: 6px; }
-.deepseek-balance-grid article {
-  min-width: 0;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 2px 8px;
-  padding: 6px 9px;
-  border: 1px solid #e0e7f5;
-  border-radius: 10px;
-  background: rgb(255 255 255 / 86%);
-}
-.deepseek-balance-grid__currency { display: flex; align-items: center; gap: 6px; color: #6f7f98; font-size: 8px; font-weight: 750; letter-spacing: .06em; }
-.deepseek-balance-grid__currency span { display: grid; width: 20px; height: 20px; place-items: center; border-radius: 6px; background: #e8efff; color: #3566d6; font-size: 10px; }
-.deepseek-balance-grid article > small { grid-column: 2; color: #8a97aa; font-size: 8px; }
-.deepseek-balance-grid article > strong { grid-area: 1 / 3 / 3; overflow: hidden; color: #22314b; font-size: 15px; font-variant-numeric: tabular-nums; text-overflow: ellipsis; }
-.deepseek-balance-grid dl { display: grid; grid-column: 1 / -1; grid-template-columns: 1fr 1fr; gap: 8px; margin: 4px 0 0; padding-top: 4px; border-top: 1px solid #edf0f6; }
-.deepseek-balance-grid dt { color: #96a1b0; font-size: 7px; }
-.deepseek-balance-grid dd { margin: 2px 0 0; color: #536178; font-size: 9px; font-variant-numeric: tabular-nums; }
-.deepseek-balance-panel__source { margin: 4px 0 0; color: #8b98aa; font-size: 8px; line-height: 1.35; }
-.model-option-row {
+
+/* Form Styles */
+.connection-form {
   display: flex;
-  min-width: 360px;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 16px;
+}
+
+.form-grid__full {
+  grid-column: 1 / -1;
+  margin-bottom: 0 !important;
+}
+
+.form-grid__half {
+  margin-bottom: 0 !important;
+}
+
+.field-label-row {
+  display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 5px 2px;
+  width: 100%;
 }
+
+.field-docs-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: #0f766e;
+  font-size: 11px;
+  font-weight: normal;
+  text-decoration: none;
+}
+
+.field-docs-link:hover {
+  text-decoration: underline;
+}
+
+/* Selected Model Capability Banner */
+.model-capability-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+}
+
+.model-capability-text {
+  color: #475569;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.model-option-row {
+  display: flex;
+  min-width: 320px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 0;
+}
+
 .model-option-row__copy { min-width: 0; }
-.model-option-row__copy strong,
-.model-option-row__copy small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.model-option-row__copy strong { color: #283548; font-family: "SFMono-Regular", Consolas, monospace; font-size: 11px; }
-.model-option-row__copy small { max-width: 410px; margin-top: 2px; color: #8995a5; font-size: 9px; }
+.model-option-row__copy strong {
+  display: block;
+  color: #1e293b;
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 12px;
+}
+.model-option-row__copy small {
+  display: block;
+  margin-top: 2px;
+  color: #64748b;
+  font-size: 11px;
+}
+
 .model-status {
   display: inline-flex;
-  flex: 0 0 auto;
   align-items: center;
   padding: 2px 6px;
   border: 1px solid #cfe2dc;
   border-radius: 999px;
   background: #edf8f4;
   color: #16745d;
-  font-size: 8px;
-  font-weight: 700;
-  line-height: 1.3;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.2;
 }
-.model-status.is-preview { border-color: #dfd4f5; background: #f6f1ff; color: #7251ac; }
-.model-status.is-alias { border-color: #cdddf3; background: #eef5ff; color: #376da8; }
-.model-status.is-sunset { border-color: #efd7ae; background: #fff7e8; color: #9a6509; }
-.model-catalog-source {
+
+.model-status.is-preview { border-color: #e9d8fd; background: #faf5ff; color: #7e22ce; }
+.model-status.is-alias { border-color: #bae6fd; background: #f0f9ff; color: #0369a1; }
+.model-status.is-sunset { border-color: #fed7aa; background: #fff7ed; color: #c2410c; }
+
+/* DeepSeek Balance Bar */
+.deepseek-balance-bar {
   display: flex;
-  width: 100%;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  margin-top: 7px;
-  color: #8895a5;
-  font-size: 9px;
-}
-.model-catalog-source > span,
-.model-catalog-source a { display: inline-flex; align-items: center; gap: 4px; }
-.model-catalog-source a { color: #0f766e; font-weight: 650; text-decoration: none; }
-.model-catalog-source a:hover { text-decoration: underline; }
-.model-capability-card {
-  display: flex;
-  width: 100%;
-  align-items: flex-start;
-  gap: 8px;
-  margin-top: 4px;
-  padding: 5px 8px;
-  border: 1px solid #e0e7eb;
+  gap: 16px;
+  padding: 10px 14px;
+  border: 1px solid #dbeafe;
   border-radius: 9px;
-  background: #f8fafb;
+  background: linear-gradient(135deg, #f0f7ff, #f8fbff);
 }
-.model-capability-card p { margin: 0; color: #667587; font-size: 9px; line-height: 1.5; }
+
+.deepseek-balance-bar__left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.deepseek-balance-bar__icon {
+  display: grid;
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 7px;
+  background: #dbeafe;
+  color: #2563eb;
+  font-size: 16px;
+}
+
+.deepseek-balance-bar__info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.deepseek-balance-bar__label {
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.deepseek-balance-bar__values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.balance-value-item {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.balance-value-item strong {
+  color: #0f172a;
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.balance-value-item small {
+  color: #64748b;
+  font-size: 11px;
+}
+
+.deepseek-balance-bar__msg {
+  color: #64748b;
+  font-size: 12px;
+}
+
+.deepseek-balance-bar__msg.is-error {
+  color: #dc2626;
+}
+
+/* Advanced Settings */
+.advanced-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #f1f5f9;
+}
+
+.advanced-settings-row__label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.advanced-settings-row__ctrl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #475569;
+  font-size: 12px;
+}
+
+.advanced-settings-row__ctrl :deep(.el-input-number) {
+  width: 108px;
+}
+
+.unit-text {
+  color: #64748b;
+  font-size: 12px;
+}
+
+/* Rules Built-in Explainer */
 .rules-explainer {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
-  padding: 16px;
-  border: 1px solid #d8e9e5;
-  border-radius: 12px;
-  background: #f3faf8;
+  gap: 14px;
+  padding: 18px 20px;
+  border: 1px solid #ccfbf1;
+  border-radius: 10px;
+  background: #f0fdfa;
 }
-.rules-explainer > span { display: grid; width: 34px; height: 34px; place-items: center; border-radius: 9px; background: #dff3ee; color: #0f766e; }
-.rules-explainer strong { color: #27453f; font-size: 11px; }
-.rules-explainer p { margin: 5px 0 0; color: #68817b; font-size: 10px; line-height: 1.55; }
-.model-config-advanced {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-height: 38px;
-  padding: 5px 1px 1px;
-  color: #536174;
-  border-top: 1px solid #e7ebef;
+
+.rules-explainer__icon {
+  display: grid;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border-radius: 8px;
+  background: #ccfbf1;
+  color: #0f766e;
+  font-size: 18px;
 }
-.model-config-advanced__title > span,
-.model-config-advanced__title > small { display: flex; align-items: center; }
-.model-config-advanced__title > span { gap: 6px; font-size: 10px; font-weight: 650; }
-.model-config-advanced__title > small { margin-top: 2px; color: #9aa4b0; font-size: 8px; }
-.model-timeout-control { display: flex; align-items: center; gap: 8px; }
-.model-timeout-control label { color: #6f7d8f; font-size: 9px; white-space: nowrap; }
-.model-timeout-control :deep(.el-input-number) { width: 112px; }
-.model-timeout-control > span { color: #758397; font-size: 10px; }
+
+.rules-explainer__content strong {
+  display: block;
+  color: #134e4a;
+  font-size: 13px;
+}
+
+.rules-explainer__content p {
+  margin: 6px 0 0;
+  color: #115e59;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* Test Result Banner */
 .model-test-result {
   display: flex;
   align-items: flex-start;
-  gap: 9px;
-  margin-top: 4px;
-  padding: 7px 10px;
-  border: 1px solid #efdca8;
-  border-radius: 10px;
-  background: #fff9e9;
-  color: #a16900;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 10px 14px;
+  border: 1px solid #fed7aa;
+  border-radius: 8px;
+  background: #fff7ed;
+  color: #9a3412;
+  font-size: 12px;
 }
-.model-test-result.is-success { border-color: #cce6d9; background: #eff9f4; color: #16805f; }
-.model-test-result div { min-width: 0; }
-.model-test-result strong,
-.model-test-result span { display: block; }
-.model-test-result strong { font-size: 10px; }
-.model-test-result span { margin-top: 2px; color: #6f7f8e; font-size: 9px; overflow-wrap: anywhere; }
-.model-config-dialog__footer { display: flex; min-height: 32px; align-items: center; gap: 10px; }
-.model-config-dialog__footer-hint { flex: 1; color: #909ba8; font-size: 9px; text-align: right; }
-.model-config-dialog__actions { display: flex; gap: 8px; }
+
+.model-test-result.is-success {
+  border-color: #bbf7d0;
+  background: #f0fdf4;
+  color: #166534;
+}
+
+.model-test-result strong {
+  display: block;
+  font-size: 12.5px;
+}
+
+.model-test-result span {
+  display: block;
+  margin-top: 2px;
+  color: #475569;
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+/* Footer */
+.model-config-dialog__footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+}
+
+.model-config-dialog__footer-spacer {
+  flex: 1;
+}
+
+.model-config-dialog__footer-hint {
+  color: #94a3b8;
+  font-size: 12px;
+}
+
+.model-config-dialog__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Element Plus Custom Overrides */
 :global(.model-config-dialog.el-dialog) {
   display: flex;
   flex-direction: column;
-  width: min(1120px, calc(100vw - 24px)) !important;
-  height: min(760px, calc(100dvh - 24px));
-  max-height: calc(100dvh - 24px);
-  margin: 12px auto 0;
+  max-height: calc(100dvh - 32px);
+  margin: 16px auto;
+  border-radius: 14px;
   overflow: hidden;
-  border-radius: 16px;
+  box-shadow: 0 20px 40px rgb(0 0 0 / 12%);
 }
-:global(.model-config-dialog .el-dialog__header) { flex: 0 0 auto; margin: 0; padding: 13px 20px 10px; border-bottom: 1px solid #e7ebef; }
-:global(.model-config-dialog .el-dialog__headerbtn) { top: 16px; right: 16px; width: 32px; height: 32px; border-radius: 9px; }
-:global(.model-config-dialog .el-dialog__headerbtn:hover) { background: #f1f4f6; }
-:global(.model-config-dialog .el-dialog__body) { flex: 1 1 auto; min-height: 0; padding: 9px 20px; overflow: hidden; }
-:global(.model-config-dialog .el-dialog__footer) { flex: 0 0 auto; padding: 8px 20px 10px; border-top: 1px solid #e7ebef; background: #fafbfc; }
-:global(.model-config-dialog .el-form-item) { margin-bottom: clamp(5px, 1vh, 9px); }
-:global(.model-config-dialog .el-form-item__label) { height: auto; padding-bottom: 3px; color: #48566a; font-size: 10px; font-weight: 650; line-height: 1.25; }
-:global(.model-config-dialog .el-input__wrapper),
-:global(.model-config-dialog .el-select__wrapper) { min-height: 32px; border-radius: 9px; box-shadow: 0 0 0 1px #dce2e8 inset; }
-:global(.model-config-dialog .el-select) { width: 100%; }
-:global(.model-config-dialog .el-select-dropdown__item) { height: auto; min-height: 34px; line-height: normal; }
-:global(.model-config-dialog .el-input__wrapper:hover),
-:global(.model-config-dialog .el-select__wrapper:hover) { box-shadow: 0 0 0 1px #9bbcb7 inset; }
-:global(.model-config-dialog .el-button) { border-radius: 9px; }
-:global(.model-config-dialog .el-button--primary) { --el-button-bg-color: #0f766e; --el-button-border-color: #0f766e; --el-button-hover-bg-color: #12867c; --el-button-hover-border-color: #12867c; }
-:global(html.dark .model-config-dialog) { background: #151a20; }
-:global(html.dark .model-config-heading h2),
-:global(html.dark .provider-catalog__heading strong),
-:global(html.dark .provider-option__copy strong),
-:global(html.dark .connection-panel__identity h3) { color: #e5eaf0; }
-:global(html.dark .model-config-heading__icon) { border-color: #28534e; background: #18302e; box-shadow: none; }
-:global(html.dark .model-config-heading__icon::after) { border-color: #151a20; }
-:global(html.dark .model-config-status) { border-color: #313a43; background: #1b2128; }
-:global(html.dark .model-config-status.is-active) { border-color: #294a45; background: linear-gradient(90deg, #172b28, #1a2227); }
-:global(html.dark .model-config-load-error) { border-color: #513a37; background: #261d1c; box-shadow: none; }
-:global(html.dark .model-config-load-error strong) { color: #ead9d6; }
-:global(html.dark .model-config-status__copy strong) { color: #dce4ec; }
-:global(html.dark .model-config-workspace) { border-color: #303941; background: #181e24; }
-:global(html.dark .provider-catalog) { border-color: #303941; background: #161b21; }
-:global(html.dark .provider-catalog__count),
-:global(html.dark .provider-option:hover),
-:global(html.dark .provider-option.is-selected) { background: #20272e; }
-:global(html.dark .provider-option.is-selected) { border-color: #3a4852; box-shadow: none; }
-:global(html.dark .rules-explainer) { border-color: #2b4b46; background: #192b28; }
-:global(html.dark .rules-explainer strong) { color: #cde2dd; }
-:global(html.dark .model-config-advanced) { border-color: #303941; }
-:global(html.dark .model-capability-card) { border-color: #303941; background: #1b2229; }
-:global(html.dark .deepseek-balance-panel) { border-color: #33445f; background: linear-gradient(135deg, #1b2330, #192230); box-shadow: none; }
-:global(html.dark .deepseek-balance-panel__heading strong),
-:global(html.dark .deepseek-balance-grid article > strong) { color: #e2e9f4; }
-:global(html.dark .deepseek-balance-grid article) { border-color: #303d50; background: rgb(21 28 38 / 80%); }
-:global(html.dark .deepseek-balance-grid dl) { border-color: #2d3949; }
-:global(html.dark .model-option-row__copy strong) { color: #e0e7ee; }
-:global(html.dark .model-config-dialog .el-dialog__header),
-:global(html.dark .model-config-dialog .el-dialog__footer) { border-color: #2d353d; }
-:global(html.dark .model-config-dialog .el-dialog__footer) { background: #171c22; }
 
-@media (max-width: 980px) {
+:global(.model-config-dialog .el-dialog__header) {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 16px 24px;
+  border-bottom: 1px solid #e9eff4;
+}
+
+:global(.model-config-dialog .el-dialog__body) {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 16px 24px;
+  overflow: hidden;
+}
+
+:global(.model-config-dialog .el-dialog__footer) {
+  flex: 0 0 auto;
+  padding: 12px 24px 16px;
+  border-top: 1px solid #e9eff4;
+  background: #fafbfc;
+}
+
+:global(.model-config-dialog .el-form-item__label) {
+  height: auto;
+  padding-bottom: 6px;
+  color: #334155;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+:global(.model-config-dialog .el-input__wrapper),
+:global(.model-config-dialog .el-select__wrapper) {
+  min-height: 36px;
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px #cbd5e1 inset;
+}
+
+:global(.model-config-dialog .el-select) {
+  width: 100%;
+}
+
+:global(.model-config-dialog .el-button) {
+  border-radius: 8px;
+}
+
+:global(.model-config-dialog .el-button--primary) {
+  --el-button-bg-color: #0f766e;
+  --el-button-border-color: #0f766e;
+  --el-button-hover-bg-color: #115e59;
+  --el-button-hover-border-color: #115e59;
+}
+
+/* Dark Mode Support */
+:global(html.dark .model-config-dialog) {
+  background: #0f172a;
+}
+
+:global(html.dark .model-config-heading h2),
+:global(html.dark .connection-panel__title-row h3) {
+  color: #f8fafc;
+}
+
+:global(html.dark .model-config-heading__icon) {
+  border-color: #134e4a;
+  background: #042f2e;
+}
+
+:global(html.dark .model-config-heading__badge) {
+  border-color: #334155;
+  background: #1e293b;
+  color: #94a3b8;
+}
+
+:global(html.dark .model-config-workspace) {
+  border-color: #334155;
+  background: #0f172a;
+}
+
+:global(html.dark .provider-catalog) {
+  border-color: #334155;
+  background: #1e293b;
+}
+
+:global(html.dark .provider-option) {
+  color: #cbd5e1;
+}
+
+:global(html.dark .provider-option:hover) {
+  background: #334155;
+}
+
+:global(html.dark .provider-option.is-selected) {
+  background: #0f172a;
+  border-color: #475569;
+}
+
+:global(html.dark .provider-option.is-selected .provider-option__name) {
+  color: #f8fafc;
+}
+
+:global(html.dark .model-capability-banner) {
+  border-color: #334155;
+  background: #1e293b;
+}
+
+:global(html.dark .deepseek-balance-bar) {
+  border-color: #1e3a8a;
+  background: linear-gradient(135deg, #172554, #0f172a);
+}
+
+:global(html.dark .rules-explainer) {
+  border-color: #134e4a;
+  background: #042f2e;
+}
+
+:global(html.dark .rules-explainer__content strong) {
+  color: #5eead4;
+}
+
+:global(html.dark .rules-explainer__content p) {
+  color: #99f6e4;
+}
+
+:global(html.dark .model-config-dialog .el-dialog__header),
+:global(html.dark .model-config-dialog .el-dialog__footer) {
+  border-color: #334155;
+}
+
+:global(html.dark .model-config-dialog .el-dialog__footer) {
+  background: #0b1120;
+}
+
+@media (max-width: 768px) {
   .model-config-workspace {
     grid-template-columns: 1fr;
     grid-template-rows: auto minmax(0, 1fr);
   }
-  .provider-catalog { padding: 7px 9px; border-right: 0; border-bottom: 1px solid #e4e9ed; }
-  .provider-catalog__heading { padding-bottom: 5px; }
-  .provider-catalog__heading > div > span { display: none; }
-  .provider-catalog__list { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .provider-option { grid-template-columns: 24px minmax(0, 1fr); min-height: 34px; padding: 3px 5px; }
-  .provider-option__mark { width: 24px; height: 24px; border-radius: 7px; font-size: 8px; }
-  .provider-option__copy small,
-  .provider-option__arrow { display: none; }
-  .connection-panel { padding: 9px 14px 7px; }
-}
-@media (max-width: 640px) {
-  .provider-catalog__list { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .provider-option__copy strong { font-size: 9px; }
-  .model-config-heading__icon { flex-basis: 34px; width: 34px; height: 34px; border-radius: 10px; font-size: 16px; }
-  .model-config-heading h2 { font-size: 16px; }
-  .model-config-heading p,
-  .model-config-status__endpoint,
-  .model-config-dialog__footer-hint { display: none; }
-  .model-config-status { grid-template-columns: 32px minmax(0, 1fr) auto; gap: 8px; }
-  .model-config-state { display: none; }
-  .connection-panel__identity .provider-option__mark--large { width: 34px; height: 34px; }
-  .connection-panel__heading > .el-tag { display: none; }
-  .connection-form.has-balance .model-field--model { grid-area: 2 / 1 / 3 / 3; }
-  .connection-form.has-balance .deepseek-balance-panel { grid-area: 3 / 1 / 4 / 3; }
-  .model-config-dialog__footer { flex-wrap: nowrap; }
-  .model-config-dialog__actions { margin-left: auto; }
-  .model-config-load-error { grid-template-columns: 38px minmax(0, 1fr); margin-top: 20px; }
-  .model-config-load-error :deep(.el-button) { grid-column: 2; justify-self: start; }
-}
-@media (max-width: 460px) {
-  .provider-catalog__list { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .provider-option { display: grid; grid-template-columns: 1fr; place-items: center; padding: 3px; }
-  .provider-option__copy { display: none; }
-  .connection-panel { padding-inline: 9px; }
-  .model-config-dialog__actions { gap: 4px; }
-  .model-config-dialog__actions :deep(.el-button) { margin: 0; padding-inline: 8px; }
-  .model-config-dialog__footer > .el-button--danger { padding-inline: 7px; }
-  .deepseek-balance-grid { gap: 4px; }
-}
-@media (max-height: 760px) {
-  .model-config-heading p,
-  .model-config-status__endpoint,
-  .connection-panel__description,
-  .model-config-field-hint,
-  .model-capability-card,
-  .deepseek-balance-panel__source,
-  .model-config-dialog__footer-hint { display: none; }
-  .model-config-heading__icon { flex-basis: 34px; width: 34px; height: 34px; border-radius: 10px; font-size: 16px; }
-  .model-config-heading h2 { font-size: 17px; }
-  .model-config-status { padding-block: 4px; }
-  .connection-panel { padding-block: 7px 5px; }
-  .model-catalog-source { margin-top: 3px; }
-  .deepseek-balance-panel { padding-block: 6px; }
-}
-@media (max-height: 640px) {
-  .model-config-status,
-  .provider-catalog__heading,
-  .model-catalog-source,
-  .deepseek-balance-panel__status,
-  .deepseek-balance-grid dl { display: none; }
-  .provider-catalog { padding-block: 5px; }
-  .provider-option { min-height: 30px; }
-  .deepseek-balance-grid article { min-height: 34px; }
-  .deepseek-balance-panel__state { min-height: 28px; }
-  .model-config-advanced__title > small { display: none; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .provider-option { transition: none; }
+  .provider-catalog {
+    border-right: none;
+    border-bottom: 1px solid #e2e8f0;
+  }
+  .provider-catalog__list {
+    flex-direction: row;
+    overflow-x: auto;
+  }
+  .provider-option {
+    width: auto;
+    white-space: nowrap;
+  }
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+  .form-grid__half {
+    grid-column: 1 / -1;
+  }
 }
 </style>

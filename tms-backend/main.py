@@ -7,10 +7,14 @@ FastAPI Server
 
 import logging
 import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi.concurrency import run_in_threadpool
 from fastapi import FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from app_version import APP_VERSION
@@ -22,6 +26,8 @@ except Exception:  # pragma: no cover - optional runtime dependency guard
 
 # 导入 API 路由
 from api.jessca_api import router as jessca_router
+from api.tos_agent_api import router as tos_agent_router
+from api.tos_agent_api import shutdown_tos_agent_service, startup_tos_agent_service
 from api.jessca_packing_goods_description_api import router as jessca_packing_goods_description_router
 from api.sophia_tina_api import router as st_router
 from api.jane_api import router as jane_router
@@ -59,6 +65,7 @@ from api.run_observer_api import (
     router as run_observer_router,
     start_run_observer_bridge,
 )
+from api.delay_report_api import router as delay_report_router
 from modules.download_center_service.api import router as download_center_router
 from modules.download_center_service.cleanup_worker import (
     start_cleanup_worker,
@@ -88,7 +95,6 @@ app = FastAPI(
 )
 
 
-@app.on_event("startup")
 async def validate_automation_credential_key_on_startup() -> None:
     start_run_observer_bridge()
     validate_credential_key()
@@ -103,12 +109,35 @@ async def validate_automation_credential_key_on_startup() -> None:
     start_retention_worker()
 
 
-@app.on_event("shutdown")
 async def stop_download_center_cleanup_worker_on_shutdown() -> None:
     stop_retention_worker()
     stop_cleanup_worker()
     await close_run_observer_bridge()
     close_mysql_connection_pools()
+
+
+async def start_tos_agent_on_startup() -> None:
+    startup_tos_agent_service()
+
+
+async def stop_tos_agent_on_shutdown() -> None:
+    shutdown_tos_agent_service()
+
+
+@asynccontextmanager
+async def application_lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """集中管理应用资源。"""
+
+    await validate_automation_credential_key_on_startup()
+    await start_tos_agent_on_startup()
+    try:
+        yield
+    finally:
+        await stop_tos_agent_on_shutdown()
+        await stop_download_center_cleanup_worker_on_shutdown()
+
+
+app.router.lifespan_context = application_lifespan
 
 DEFAULT_CORS_ALLOW_ORIGINS = (
     "http://127.0.0.1:5174",
@@ -177,6 +206,11 @@ if pymysql is not None:
         )
 
 
+@app.exception_handler(RequestValidationError)
+async def request_validation_error_handler(request: Request, exc: RequestValidationError):
+    return await request_validation_exception_handler(request, exc)
+
+
 @app.exception_handler(Exception)
 async def unhandled_backend_error_handler(request: Request, exc: Exception):
     report_backend_exception(request, exc)
@@ -197,6 +231,7 @@ async def unhandled_backend_error_handler(request: Request, exc: Exception):
 
 # 注册路由
 app.include_router(jessca_router, prefix="/api")
+app.include_router(tos_agent_router, prefix="/api")
 app.include_router(jessca_packing_goods_description_router, prefix="/api")
 app.include_router(st_router, prefix="/api")
 app.include_router(jane_router, prefix="/api")
@@ -232,6 +267,7 @@ app.include_router(excel_template_mapper_router, prefix="/api")
 app.include_router(task_queue_router, prefix="/api")
 app.include_router(oc_master_data_router, prefix="/api")
 app.include_router(oc_available_router, prefix="/api")
+app.include_router(delay_report_router, prefix="/api")
 app.include_router(download_center_router, prefix="/api")
 app.include_router(run_observer_router, prefix="/api")
 

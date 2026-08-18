@@ -21,13 +21,13 @@ ALL_STYLES_HEADERS = (
     ("Factory", "Factory Name"),
     "Merch",
     ("FC Month", "Factory Month"),
-    ("FC Quantity", "FC Quantity (Pieces)"),
+    ("FC Quantity", "FC Quantity (pcs)", "FC Quantity (Pieces)"),
 )
 FACTORY_CAPACITY_HEADERS = (
     "Factory Code",
     ("Factory", "Factory Name"),
     "Month",
-    ("OC", "Capacity", "OC (Pieces)"),
+    ("OC", "Capacity", "OC (pcs)", "OC (Pieces)"),
 )
 ALL_STYLES_EXPORT_HEADERS = (
     "Pack",
@@ -37,9 +37,9 @@ ALL_STYLES_EXPORT_HEADERS = (
     "Factory",
     "Merch",
     "FC Month",
-    "FC Quantity (Pieces)",
+    "FC Quantity (pcs)",
 )
-FACTORY_CAPACITY_EXPORT_HEADERS = ("Factory Code", "Factory", "Month", "OC (Pieces)")
+FACTORY_CAPACITY_EXPORT_HEADERS = ("Factory Code", "Factory", "Month", "OC (pcs)")
 MONTH_PATTERN = re.compile(r"^(\d{4})-(\d{2})$")
 
 
@@ -101,6 +101,10 @@ def _row_value(values: tuple[Any, ...], column_number: int) -> Any:
     return values[index] if index < len(values) else None
 
 
+def _is_blank(value: Any) -> bool:
+    return value is None or str(value).strip() == ""
+
+
 def parse_all_styles_workbook(path: str | Path, file_label: str) -> list[dict[str, Any]]:
     workbook = openpyxl.load_workbook(path, data_only=True, read_only=True)
     try:
@@ -120,8 +124,16 @@ def parse_all_styles_workbook(path: str | Path, file_label: str) -> list[dict[st
             start=header.header_row + 1,
         ):
             values = [_row_value(row_values, column) for column in columns.values()]
-            if all(value is None or str(value).strip() == "" for value in values):
+            if all(_is_blank(value) for value in values):
                 continue
+            fc_month_value = _row_value(row_values, columns["fc month"])
+            fc_quantity_value = _row_value(row_values, columns["fc quantity"])
+            fc_month_blank = _is_blank(fc_month_value)
+            fc_quantity_blank = _is_blank(fc_quantity_value)
+            if fc_month_blank != fc_quantity_blank:
+                raise ValueError(
+                    f"第 {row_number} 行 FC Month 与 FC Quantity 必须同时填写或同时为空。"
+                )
             rows.append(
                 {
                     "pack": required_text(
@@ -154,13 +166,17 @@ def parse_all_styles_workbook(path: str | Path, file_label: str) -> list[dict[st
                         row_number=row_number,
                         field_label="Merch",
                     ),
-                    "fc_month": normalize_optional_month_value(
-                        _row_value(row_values, columns["fc month"]),
+                    "fc_month": None
+                    if fc_month_blank
+                    else normalize_month_value(
+                        fc_month_value,
                         row_number=row_number,
                         field_label="FC Month",
                     ),
-                    "fc_quantity": parse_optional_non_negative_decimal(
-                        _row_value(row_values, columns["fc quantity"]),
+                    "fc_quantity": None
+                    if fc_quantity_blank
+                    else parse_non_negative_decimal(
+                        fc_quantity_value,
                         row_number=row_number,
                         field_label="FC Quantity",
                     ),
@@ -191,7 +207,7 @@ def parse_factory_capacity_workbook(path: str | Path, file_label: str) -> list[d
             start=header.header_row + 1,
         ):
             values = [_row_value(row_values, column) for column in columns.values()]
-            if all(value is None or str(value).strip() == "" for value in values):
+            if all(_is_blank(value) for value in values):
                 continue
             rows.append(
                 {
@@ -232,8 +248,8 @@ def build_all_styles_workbook(rows: list[dict[str, Any]] | None = None) -> Bytes
             row.get("factory_code", ""),
             row.get("factory_name", ""),
             row.get("merch", ""),
-            row.get("fc_month", ""),
-            row.get("fc_quantity"),
+            row.get("fc_month") or "",
+            "" if row.get("fc_quantity") is None else row["fc_quantity"],
         ]
         for row in (rows or [])
     ]

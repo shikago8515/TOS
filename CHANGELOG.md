@@ -1,3 +1,161 @@
+## [1.0.0-beta.3.142](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.141...v1.0.0-beta.3.142) (2026-08-17)
+
+### Features
+
+* 添加Jessca Agent前端模型 ([2d3b388](http://172.16.48.208:3001/luenthai-ai/TOS/commit/2d3b3886bd6ef60817348c6b44b9fd14547175d1))
+* 添加Jessca Agent模型网关 ([0b3677d](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0b3677df472236fd5c565be2a22a76272e9ff6ce))
+* 添加Jessca Agent确认状态机 ([668cc9f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/668cc9f3e6975349122f8cd7b5c607e772dffc59))
+* 添加Jessca Agent试点页面 ([560f1c3](http://172.16.48.208:3001/luenthai-ai/TOS/commit/560f1c324e546890da20d74374029a58d1eeb89c))
+* 添加Jessca Agent输入规划 ([d8d5d5b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d8d5d5b403ccf4bf63b09561bc24be1e3f913b1f))
+* 添加Jessca本地Agent API ([ee5222b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ee5222bd11a31eac3f85c44f57d300411956c7e4))
+* 添加受监督TOS Agent工作台 ([5db4db8](http://172.16.48.208:3001/luenthai-ai/TOS/commit/5db4db82a423fd55e5e675904879b61a194318b7))
+
+### Bug Fixes
+
+* **ci:** 跳过Electron二进制下载 ([146e0a9](http://172.16.48.208:3001/luenthai-ai/TOS/commit/146e0a93df868c510293657cfb57ae8f5c960313))
+* **ci:** 避免NodeSource npm依赖冲突 ([ecb3704](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ecb37045816c216bc3aa788a8804ba8a23a60fc5))
+* **shipping:** 禁止自动点击 Approve ([bb589da](http://172.16.48.208:3001/luenthai-ai/TOS/commit/bb589da71c1978e2e1bec4bcd900ed18ef38a291))
+* **tc-inv:** 重试未完成的 PageResolver 跳转 ([bff5763](http://172.16.48.208:3001/luenthai-ai/TOS/commit/bff5763bd8750b56d6bbd0cabf670061cc720f18))
+* **tc-inv:** 隔离并稳定 Infor Nexus 批量执行 ([6ea7765](http://172.16.48.208:3001/luenthai-ai/TOS/commit/6ea776512501c0f45f3f7a11e1b00aefd5d90b6f))
+* 修复Jessca Agent恢复竞态 ([7fc6132](http://172.16.48.208:3001/luenthai-ai/TOS/commit/7fc6132c66e72975fecac52506d411e007b3486e))
+* 修复Jessca Agent确认输出目录 ([f25d70f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/f25d70f843d40fc6664587cf22899340ebdb0ffc))
+* 修正Jessca Agent评估边界 ([2809732](http://172.16.48.208:3001/luenthai-ai/TOS/commit/28097320446ab9b48123f20de62326a498266d67))
+* 加固Jessca Agent路径扫描 ([9167bc6](http://172.16.48.208:3001/luenthai-ai/TOS/commit/9167bc6fcf0ddb8529619d14f0f206e322b69e0c))
+* 处理Jessca Agent模型地址标点 ([d66aa55](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d66aa551b40f2a7f9fd9d2ee7bfd41a8781e5063))
+* 完善Jessca Agent前端状态续接 ([b4b7ef5](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b4b7ef5c301ad8e93278e197fda1e221e9b949a9))
+* 完善Jessca Agent生命周期契约 ([74ac463](http://172.16.48.208:3001/luenthai-ai/TOS/commit/74ac46306f5cb8f8e10c43b0fb86e4ace59d565f))
+* 完善Jessca Agent真实模型规划协议 ([f68db01](http://172.16.48.208:3001/luenthai-ai/TOS/commit/f68db0127340b3156f399ec880057903e0a6dcb0))
+* 完善Jessca Agent规划失败回退 ([368cd4f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/368cd4f477ccd8e73bcf2f8834e659c7f6aa62d9))
+* 完善Jessca Agent解析异常边界 ([7a66f81](http://172.16.48.208:3001/luenthai-ai/TOS/commit/7a66f8184e21369536d0264a1da763532f48fded))
+* 完善Jessca Agent集成边界 ([b85bf47](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b85bf47e95cf56fff9c2797568860f65fb60a8de))
+* 完善Jessca Agent页面交互状态 ([be90626](http://172.16.48.208:3001/luenthai-ai/TOS/commit/be9062619dac3362291540289d0d37c821692ddb))
+* 完善Jessca执行日志脱敏 ([857924b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/857924bccffe7f2cb11a94858fc31f7aa068f763))
+* 恢复Jessca结果下载兼容 ([bc6c832](http://172.16.48.208:3001/luenthai-ai/TOS/commit/bc6c832ae49168e97864dfe18d3cdc0bbe35ba87))
+* 收口Jessca Agent中断状态 ([b9d2fa5](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b9d2fa5a67fd6319827ed572e3ca68092da91bcb))
+* 收紧Jessca Agent公开错误边界 ([639c00f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/639c00f0c92ce42665f449b4a0d15ac282428a3c))
+* 收紧Jessca Agent前端确认凭据 ([58c5e5d](http://172.16.48.208:3001/luenthai-ai/TOS/commit/58c5e5dc57506509663ed6f09f3471efe18c1dec))
+* 收紧Jessca Agent规划修复边界 ([97a42c1](http://172.16.48.208:3001/luenthai-ai/TOS/commit/97a42c132d2ea0794755ce21019bb1eab8787169))
+* 收紧Jessca Agent输入规划边界 ([afede99](http://172.16.48.208:3001/luenthai-ai/TOS/commit/afede99ddb6d7c744a813ebc73fed67767b58cd7))
+* 收紧Jessca执行结果边界 ([318c6ba](http://172.16.48.208:3001/luenthai-ai/TOS/commit/318c6ba6c44d43241880ae0dbb59f84f8d995e61))
+* 收紧Jessca路径脱敏匹配 ([270c3d8](http://172.16.48.208:3001/luenthai-ai/TOS/commit/270c3d8dddaccc4bac0c41b91e559cc944079fcb))
+* 脱敏 Jessca Agent 模型错误日志 ([7b71904](http://172.16.48.208:3001/luenthai-ai/TOS/commit/7b71904220721fe44300800702fe2999bc333d4c))
+* 锁定Jessca Agent规划失败状态 ([34af4a2](http://172.16.48.208:3001/luenthai-ai/TOS/commit/34af4a20cd1f67450576f2e2127256bd8092797e))
+* 阻止Jessca Agent缺失输入确认 ([fec5495](http://172.16.48.208:3001/luenthai-ai/TOS/commit/fec5495f6cfdebdfa2292dcf84392e736bccbce4))
+
+### Performance Improvements
+
+* 精简Jessca Agent规划上下文 ([7fb5454](http://172.16.48.208:3001/luenthai-ai/TOS/commit/7fb54543fce3cfc10bc6204740165c9493740077))
+
+## [1.0.0-beta.3.141](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.140...v1.0.0-beta.3.141) (2026-08-13)
+
+### Features
+
+* append shipping reconciliation to final workbook ([aed09e0](http://172.16.48.208:3001/luenthai-ai/TOS/commit/aed09e06e3928490446dd1de18f24132b7a4f1b0))
+
+## [1.0.0-beta.3.140](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.139...v1.0.0-beta.3.140) (2026-08-12)
+
+### Features
+
+* 提升通用Excel模板映射可靠性 ([a02f139](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a02f139953c29eb2d7914310d00c81dcd1b52870))
+
+### Bug Fixes
+
+* **ci:** 等待自动化清理资源关闭 ([85822d8](http://172.16.48.208:3001/luenthai-ai/TOS/commit/85822d8e1449c12e3baee7ddcada20aa3f11f293))
+* **shipping:** 修复 PDF 核对产物丢失与重复误判 ([a3e7543](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a3e7543ea3c5dacc498b175ef2b619a109593b10))
+* 对齐发布提示版本 ([68160cc](http://172.16.48.208:3001/luenthai-ai/TOS/commit/68160ccd887fc49279ad8985291fa32f8aa98e0a))
+
+## [1.0.0-beta.3.139](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.138...v1.0.0-beta.3.139) (2026-08-12)
+
+### Bug Fixes
+
+* **n8n:** retry replaced Microsoft login input ([ae0b348](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ae0b3480205772c6c499261a2bedd16607cb3f86))
+
+## [1.0.0-beta.3.138](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.137...v1.0.0-beta.3.138) (2026-08-11)
+
+### Bug Fixes
+
+* 回写 Eric Size Breakdown 运输方式 ([78f9e5b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/78f9e5b67b4b65f7c6292cf53b8715ab8702dbb4))
+* 建立 Eric 运输方式权威索引 ([6c2dc61](http://172.16.48.208:3001/luenthai-ai/TOS/commit/6c2dc6148d2ea3fbf0ad4b5e4cd4dacaa078733e))
+
+## [1.0.0-beta.3.137](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.136...v1.0.0-beta.3.137) (2026-08-11)
+
+### Bug Fixes
+
+* 根治 Jessca 发票身份配组 ([0cc0606](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0cc0606520463cde98f02e7f3041a6c090cca9f4))
+
+## [1.0.0-beta.3.136](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.135...v1.0.0-beta.3.136) (2026-08-11)
+
+### Bug Fixes
+
+* 修复智利FTA产地证抓取 ([5ac5f1b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/5ac5f1bcff13e219b78c900758665c87bc96272d))
+
+## [1.0.0-beta.3.135](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.134...v1.0.0-beta.3.135) (2026-08-11)
+
+### Bug Fixes
+
+* 修复 Eric 对账运输方式输出规则 ([7a771ec](http://172.16.48.208:3001/luenthai-ai/TOS/commit/7a771ecc2e52d167f13157a9faa874a451d36852))
+
+## [1.0.0-beta.3.134](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.133...v1.0.0-beta.3.134) (2026-08-11)
+
+### Bug Fixes
+
+* 优化 Jason Result Set lookup 提醒 ([4a60b49](http://172.16.48.208:3001/luenthai-ai/TOS/commit/4a60b4980e1d5a116daf24ff3e033004ee4e87b9))
+* 修复 hybrid 共享数据接口分流 ([44245d8](http://172.16.48.208:3001/luenthai-ai/TOS/commit/44245d83c1251eec73af61453518b435a554fb70))
+
+## [1.0.0-beta.3.133](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.132...v1.0.0-beta.3.133) (2026-08-11)
+
+### Bug Fixes
+
+* 修复 Jason Result Set Bulk GPS 漏单 ([dd85c35](http://172.16.48.208:3001/luenthai-ai/TOS/commit/dd85c35834a8ab2cd181687df118f452562cf4af))
+
+## [1.0.0-beta.3.132](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.131...v1.0.0-beta.3.132) (2026-08-10)
+
+### Features
+
+* 完善 OC Available 展示和自动刷新 ([d212804](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d2128040e2497accf62f81afa8c9ede54022dd56))
+* 按季节和实际 Pack 计算 OC ([3f4870c](http://172.16.48.208:3001/luenthai-ai/TOS/commit/3f4870c2c2cf4f3fbe19a89739124966f1045106))
+* 支持 All Styles 批量编辑和多选筛选 ([e2e7c88](http://172.16.48.208:3001/luenthai-ai/TOS/commit/e2e7c88d7707228f33c2ad5f3a312bcf08bd62d6))
+* 支持 Factory OC 按月份批量维护 ([2f5e072](http://172.16.48.208:3001/luenthai-ai/TOS/commit/2f5e072d9585b8c61f0fdf474c3f00b371cb90d9))
+* 添加 Database 工厂管理页面 ([436c220](http://172.16.48.208:3001/luenthai-ai/TOS/commit/436c220d0258c4da443a071853ea7ce4b8eac86e))
+* 添加 OC 前端批量编辑基础能力 ([480bd23](http://172.16.48.208:3001/luenthai-ai/TOS/commit/480bd23f1e0db2dbfda8020f7dcb45752c260481))
+* 添加 OC 工厂主数据 API ([2ce3086](http://172.16.48.208:3001/luenthai-ai/TOS/commit/2ce3086848b3888388541790895e7e96a5a9b1e2))
+* 添加 OC 工厂主数据与版本表迁移 ([b2f3dd5](http://172.16.48.208:3001/luenthai-ai/TOS/commit/b2f3dd5ea6cabb31da0ff17cc0158bd9f7d7fe13))
+* 添加 OC 批量状态与自动刷新接口 ([88fb030](http://172.16.48.208:3001/luenthai-ai/TOS/commit/88fb030d89d2e11d14b844b35f19238274f9f434))
+* 添加 OC 批量编辑事务接口 ([d25094a](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d25094a71d774f04ce2d73116abc8f6b6f0c7f22))
+
+### Bug Fixes
+
+* 保持 OC revision 单调恢复 ([21cd8df](http://172.16.48.208:3001/luenthai-ai/TOS/commit/21cd8dfc3c189e5ade9206fc841c2ed67d17910d))
+* 修正 OC 筛选工厂排序查询 ([ed9d3cb](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ed9d3cbcb4ddc6c41a59c5bdd6c2fe847ff49af6))
+* 修正空 FC 的跨期映射 ([6da5292](http://172.16.48.208:3001/luenthai-ai/TOS/commit/6da5292123910ff64b0446c66fcf4f49f1f463e3))
+* 加固 All Styles 批量编辑状态 ([4530e62](http://172.16.48.208:3001/luenthai-ai/TOS/commit/4530e627e1419a50f9687984fc77323e6867bdff))
+* 加固 Factory OC 全局冲突与排序 ([4c4ed2c](http://172.16.48.208:3001/luenthai-ai/TOS/commit/4c4ed2c965bca9fa6834f2d3f4dbb4c8726458ac))
+* 加固 OC Available 状态与轮询 ([90d2d12](http://172.16.48.208:3001/luenthai-ai/TOS/commit/90d2d12bfb080cb6e17b27aac6cba420c5043d86))
+* 区分 OC 已观察与已同步版本 ([6a4040d](http://172.16.48.208:3001/luenthai-ai/TOS/commit/6a4040d298b5fffc29646d2fefb849d6d31d07c2))
+* 原子刷新 OC Available 查询状态 ([1eb37d8](http://172.16.48.208:3001/luenthai-ai/TOS/commit/1eb37d8e44919b8335fd9831dfdd9bb0bfbd0a37))
+* 完善 OC 工厂主数据迁移 ([c64114e](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c64114e79793e0e00ad0364f6ec94bc144f8a08c))
+* 对齐 OC 前端与后端契约 ([7928ee2](http://172.16.48.208:3001/luenthai-ai/TOS/commit/7928ee2977c47c2156db2336bb6162d6004ae76c))
+* 拒绝重复 OC 状态覆盖单元格 ([c0e923e](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c0e923e99578bda8ef3a4825a812c39167a6eaf3))
+* 收紧 OC revision 健康授权 ([4229ea6](http://172.16.48.208:3001/luenthai-ai/TOS/commit/4229ea6849257b9980b44fb49918dddb2e50ef63))
+* 收紧 OC 批量维护一致性 ([2eda6c2](http://172.16.48.208:3001/luenthai-ai/TOS/commit/2eda6c2a83471a635930df238bc67037df60604c))
+* 收紧 OC 查询类型契约 ([d1dedae](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d1dedaebda2a591372b52c66eb5737767cb10967))
+* 消除 All Styles 批量编辑竞态 ([0f41425](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0f41425c58b5b616fb7f0e7eba12dea27e8091a4))
+* 稳定工厂管理页面异步交互 ([4d235c9](http://172.16.48.208:3001/luenthai-ai/TOS/commit/4d235c9c41f97e8d7861ee5ebbadd824f55e6b4b))
+* 统一 OC 汇总与导出排序 ([a155ba7](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a155ba76a0158c0b6b3e4fbddf2dae307c86a713))
+
+## [1.0.0-beta.3.131](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.130...v1.0.0-beta.3.131) (2026-08-10)
+
+### Features
+
+* **oc:** 增加工厂目录动态维护与可见列汇总 ([012f222](http://172.16.48.208:3001/luenthai-ai/TOS/commit/012f222d6a79dc2790de221cfc8d8aa384d90e70))
+
+### Bug Fixes
+
+* **ticket-owner:** enrich n8n direct rows from auxiliary tables ([5fc6705](http://172.16.48.208:3001/luenthai-ai/TOS/commit/5fc67053b4017c7605f5b78990789bbb79cf0c6a))
+* **ticket:** 优化定时任务布局与历史加载性能 ([d1b5d55](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d1b5d554c1c0986a9d134abe2f90d6b4e77c2d9b))
+* **ticket:** 对齐定时任务面板底部 ([c5b7830](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c5b783053312155037708962819554d0ee3d9005))
+* **ticket:** 防止定时任务底部操作区裁切 ([d537aec](http://172.16.48.208:3001/luenthai-ai/TOS/commit/d537aec8898830db1181d8c45b3f309bc78ad2b4))
+
 ## [1.0.0-beta.3.130](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.129...v1.0.0-beta.3.130) (2026-08-10)
 
 ### Bug Fixes

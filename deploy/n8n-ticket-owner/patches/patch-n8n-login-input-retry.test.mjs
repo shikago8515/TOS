@@ -176,10 +176,14 @@ test("n8n login patch retries inputs that Microsoft replaces during rendering", 
   assert.match(patched, /inputValue\(\{ timeout: 1000 \}\)/);
   assert.match(patched, /firstUsableLocator\(match\.target, match\.selector\)/);
   assert.match(patched, /pressSequentially\(String\(value\)/);
-  assert.match(patched, /transitionDeadline = Date\.now\(\) \+ 5000/);
-  assert.match(patched, /transitionCheck < 20 && Date\.now\(\) < transitionDeadline/);
-  assert.match(patched, /replacementDeadline = Math\.min\(transitionDeadline, Date\.now\(\) \+ 4000\)/);
-  assert.match(patched, /replacementCheck < 16 && Date\.now\(\) < replacementDeadline/);
+  assert.match(patched, /maxInputAttempts = 3/);
+  assert.match(patched, /Math\.max\(configuredTimeoutMs, 60000\)/);
+  assert.match(patched, /transitionDeadline = Math\.min\(deadline, Date\.now\(\) \+ 10000\)/);
+  assert.match(patched, /transitionCheck < 40 && Date\.now\(\) < transitionDeadline/);
+  assert.match(patched, /replacementCheck < 40 && Date\.now\(\) < transitionDeadline/);
+  assert.match(patched, /replacementCheck >= 4/);
+  assert.match(patched, /waitForLoginStateAfterInputReplacement/);
+  assert.match(patched, /replacement-input-ready-for-retry/);
   assert.match(patched, /inputAttempt > 1 && liveLocator/);
   assert.match(patched, /recordN8nLoginTrace\(page, "submitted-with-enter"/);
   assert.match(patched, /trace: Array\.isArray\(page\.__tosN8nLoginTrace\)/);
@@ -217,20 +221,29 @@ test("n8n login patch upgrades the deployed transition loop that accepted transi
   const current = patchLoginInputRetrySource(SOURCE);
   const previousImageSource = current
     .replace(
-      "const replacementDeadline = Math.min(transitionDeadline, Date.now() + 4000);",
-      "const legacyReplacementDeadline = transitionDeadline;"
+      "const transitionDeadline = Math.min(deadline, Date.now() + 10000);",
+      "const transitionDeadline = Date.now() + 5000;"
+    )
+    .replace(
+      "transitionCheck < 40 && Date.now() < transitionDeadline",
+      "transitionCheck < 20 && Date.now() < transitionDeadline"
+    )
+    .replace(
+      "replacementCheck >= 4",
+      "replacementCheck >= 0"
     )
     .replace(
       /(\s+)30000,\s+\[\s+\.\.\.microsoftPasswordSelectors,\s+\.\.\.adidasPasswordSelectors,\s+\.\.\.microsoftAccountPickerSelectors,\s+"#KmsiDescription",\s+\.\.\.signedInSelectors,\s+\],/g,
       "$130000,\n$1microsoftPasswordSelectors,"
     );
 
-  assert.doesNotMatch(previousImageSource, /replacementDeadline = Math\.min/);
+  assert.doesNotMatch(previousImageSource, /Date\.now\(\) \+ 10000/);
   const upgraded = patchLoginInputRetrySource(previousImageSource);
   assert.match(
     upgraded,
-    /replacementDeadline = Math\.min\(transitionDeadline, Date\.now\(\) \+ 4000\)/
+    /transitionDeadline = Math\.min\(deadline, Date\.now\(\) \+ 10000\)/
   );
+  assert.match(upgraded, /replacementCheck >= 4/);
   assert.match(
     upgraded,
     /microsoftEmailSelectors,\s+username,\s+30000,\s+\[\s+\.\.\.microsoftPasswordSelectors,\s+\.\.\.adidasPasswordSelectors/
@@ -452,6 +465,269 @@ test("n8n login patch falls back to Enter when Microsoft ignores the first butto
   );
 });
 
+test("n8n login patch waits for a delayed next state after Microsoft clears the password", async () => {
+  const patched = patchLoginInputRetrySource(SOURCE);
+  const inputSelectors = ["input[type='password']"];
+  const nextSelectors = ["#signed-in"];
+  const target = { kind: "login-target" };
+  let submitted = false;
+  let nextStateReads = 0;
+  let currentValue = "";
+  let fillCount = 0;
+
+  const locator = {
+    async fill(value) {
+      currentValue = String(value);
+      fillCount += value ? 1 : 0;
+    },
+    async click() {},
+    async pressSequentially(value) {
+      currentValue = String(value);
+    },
+    async press() {},
+    async inputValue() {
+      return currentValue;
+    },
+  };
+  const factory = new Function(
+    "anyVisible",
+    "firstVisibleTarget",
+    "resolveMatchLocator",
+    "firstUsableLocator",
+    "pageWait",
+    `${patched}; return fillLoginInputWithRetry;`
+  );
+  const fillLoginInputWithRetry = factory(
+    async () => false,
+    async (_page, selectors) => {
+      if (
+        submitted
+        && (selectors === nextSelectors || selectors?.[0] === "#signed-in")
+      ) {
+        nextStateReads += 1;
+        if (nextStateReads >= 3) {
+          return { target, selector: "#signed-in" };
+        }
+      }
+      if (
+        !submitted || nextStateReads < 3
+          ? selectors === inputSelectors || selectors?.[0] === "input[type='password']"
+          : false
+      ) {
+        return { target, selector: "input[type='password']" };
+      }
+      return null;
+    },
+    () => locator,
+    async (_target, selector) => (
+      selector === "input[type='password']"
+        ? locator
+        : {
+            click: async () => {
+              submitted = true;
+              currentValue = "";
+            },
+          }
+    ),
+    async () => {}
+  );
+  const page = {};
+
+  await fillLoginInputWithRetry(
+    page,
+    inputSelectors,
+    "secret",
+    30000,
+    nextSelectors,
+    ["#idSIButton9"]
+  );
+
+  assert.equal(fillCount, 1);
+  assert.ok(
+    page.__tosN8nLoginTrace.some(
+      (item) => item.event === "submitted-input-replaced-or-cleared"
+    )
+  );
+  assert.ok(
+    page.__tosN8nLoginTrace.some(
+      (item) => item.event === "next-state-visible-after-input-replacement"
+    )
+  );
+  assert.equal(
+    page.__tosN8nLoginTrace.some(
+      (item) => item.event === "replacement-input-ready-for-retry"
+    ),
+    false
+  );
+});
+
+test("n8n login patch relocates a replaced password input and retries successfully", async () => {
+  const patched = patchLoginInputRetrySource(SOURCE);
+  const inputSelectors = ["input[type='password']"];
+  const nextSelectors = ["#signed-in"];
+  const target = { kind: "login-target" };
+  let advanced = false;
+  let currentValue = "";
+  let fillCount = 0;
+
+  const locator = {
+    async fill(value) {
+      currentValue = String(value);
+      fillCount += value ? 1 : 0;
+    },
+    async click() {},
+    async pressSequentially(value) {
+      currentValue = String(value);
+    },
+    async press(key) {
+      if (key === "Enter") {
+        advanced = true;
+      }
+    },
+    async inputValue() {
+      return currentValue;
+    },
+  };
+  const factory = new Function(
+    "anyVisible",
+    "firstVisibleTarget",
+    "resolveMatchLocator",
+    "firstUsableLocator",
+    "pageWait",
+    `${patched}; return fillLoginInputWithRetry;`
+  );
+  const fillLoginInputWithRetry = factory(
+    async () => false,
+    async (_page, selectors) => {
+      if (
+        advanced
+        && (selectors === nextSelectors || selectors?.[0] === "#signed-in")
+      ) {
+        return { target, selector: "#signed-in" };
+      }
+      if (
+        !advanced
+        && (selectors === inputSelectors || selectors?.[0] === "input[type='password']")
+      ) {
+        return { target, selector: "input[type='password']" };
+      }
+      return null;
+    },
+    () => locator,
+    async (_target, selector) => (
+      selector === "input[type='password']"
+        ? locator
+        : {
+            click: async () => {
+              currentValue = "";
+            },
+          }
+    ),
+    async () => {}
+  );
+  const page = {};
+
+  await fillLoginInputWithRetry(
+    page,
+    inputSelectors,
+    "secret",
+    30000,
+    nextSelectors,
+    ["#idSIButton9"]
+  );
+
+  assert.equal(fillCount, 1);
+  assert.equal(advanced, true);
+  assert.deepEqual(
+    page.__tosN8nLoginTrace.map((item) => item.event),
+    [
+      "input-confirmed",
+      "submitted-with-button",
+      "submitted-input-replaced-or-cleared",
+      "replacement-input-ready-for-retry",
+      "input-confirmed",
+      "submitted-with-enter",
+      "next-state-visible",
+    ]
+  );
+});
+
+test("n8n login patch stops after three replaced password submissions", async () => {
+  const patched = patchLoginInputRetrySource(SOURCE);
+  const inputSelectors = ["input[type='password']"];
+  const nextSelectors = ["#signed-in"];
+  const target = { kind: "login-target" };
+  let currentValue = "";
+  let submitCount = 0;
+
+  const locator = {
+    async fill(value) {
+      currentValue = String(value);
+    },
+    async click() {},
+    async pressSequentially(value) {
+      currentValue = String(value);
+    },
+    async press(key) {
+      if (key === "Enter") {
+        submitCount += 1;
+        currentValue = "";
+      }
+    },
+    async inputValue() {
+      return currentValue;
+    },
+  };
+  const factory = new Function(
+    "anyVisible",
+    "firstVisibleTarget",
+    "resolveMatchLocator",
+    "firstUsableLocator",
+    "pageWait",
+    `${patched}; return fillLoginInputWithRetry;`
+  );
+  const fillLoginInputWithRetry = factory(
+    async () => false,
+    async (_page, selectors) => (
+      selectors === inputSelectors || selectors?.[0] === "input[type='password']"
+        ? { target, selector: "input[type='password']" }
+        : null
+    ),
+    () => locator,
+    async (_target, selector) => (
+      selector === "input[type='password']"
+        ? locator
+        : {
+            click: async () => {
+              submitCount += 1;
+              currentValue = "";
+            },
+          }
+    ),
+    async () => {}
+  );
+  const page = {};
+
+  await assert.rejects(
+    fillLoginInputWithRetry(
+      page,
+      inputSelectors,
+      "secret",
+      30000,
+      nextSelectors,
+      ["#idSIButton9"]
+    ),
+    /fresh input after replacing or clearing/
+  );
+  assert.equal(submitCount, 3);
+  assert.equal(
+    page.__tosN8nLoginTrace.filter(
+      (item) => item.event === "replacement-input-ready-for-retry"
+    ).length,
+    3
+  );
+});
+
 test("n8n login patch upgrades the previous deployed retry helper", () => {
   const current = patchLoginInputRetrySource(SOURCE);
   const legacy = current
@@ -504,13 +780,13 @@ test("n8n login patch upgrades the password-transition image with live readback"
 test("n8n login patch replaces the previously deployed helper with the state machine", () => {
   const current = patchLoginInputRetrySource(SOURCE);
   const previousImageSource = current.replace(
-    "const transitionDeadline = Date.now() + 5000;",
+    "const transitionDeadline = Math.min(deadline, Date.now() + 10000);",
     "const legacyTransitionDeadline = Date.now() + 5000;"
   );
 
-  assert.doesNotMatch(previousImageSource, /const transitionDeadline = Date\.now\(\) \+ 5000/);
+  assert.doesNotMatch(previousImageSource, /const transitionDeadline = Math\.min/);
   const upgraded = patchLoginInputRetrySource(previousImageSource);
-  assert.match(upgraded, /const transitionDeadline = Date\.now\(\) \+ 5000/);
+  assert.match(upgraded, /const transitionDeadline = Math\.min\(deadline, Date\.now\(\) \+ 10000\)/);
   assert.doesNotMatch(upgraded, /legacyTransitionDeadline/);
   assert.match(upgraded, /pressSequentially\(String\(value\)/);
   assert.equal(patchLoginInputRetrySource(upgraded), upgraded);

@@ -61,7 +61,7 @@ test('Create Shipment retries Issue Date detection and supports current legacy f
   )
 })
 
-test('Create Shipment continues through Invoice, Preview, PDF, and Shipping Approve after an earlier stage fails', () => {
+test('Create Shipment continues through Invoice, Preview, and PDF without clicking Shipping Approve', () => {
   const processSection = getFunctionSection(
     'processCreateShipmentEquipmentId',
     'downloadCreateShipmentPreviewPdfSafely',
@@ -77,49 +77,17 @@ test('Create Shipment continues through Invoice, Preview, PDF, and Shipping Appr
   )
   assert.match(processSection, /runStage\("preview-open"/)
   assert.match(processSection, /downloadCreateShipmentPreviewPdfSafely/)
-  assert.match(processSection, /runStage\("shipping-approve"/)
-  assert.ok(
-    processSection.indexOf('downloadCreateShipmentPreviewPdfSafely') < processSection.indexOf('runStage("shipping-approve"'),
-    'Shipping Approve must run after the existing Preview PDF step',
-  )
+  assert.doesNotMatch(processSection, /runStage\("shipping-approve"/)
+  assert.doesNotMatch(processSection, /clickCreateShipmentApproveAndReadFeedback/)
   assert.match(processSection, /const stageFailures = stageResults\.filter/)
   assert.match(processSection, /ok: stageFailures\.length === 0/)
 })
 
-test('Shipping Approve records customer-page feedback and exposes it in the result workbook', () => {
-  const approveSection = getFunctionSection(
-    'clickCreateShipmentApproveAndReadFeedback',
-    'acknowledgeCreateShipmentSignatureIfPresent',
-  )
-  const signatureSection = getFunctionSection(
-    'acknowledgeCreateShipmentSignatureIfPresent',
-    'resolveVisibleCreateShipmentAction',
-  )
-  const workbookSection = getFunctionSection(
-    'writeRunResultWorkbook',
-    'styleShippingApproveFeedbackWorkbook',
-  )
-  const rowStart = serverSource.indexOf('function buildCreateShipmentWorkbookRows')
-  const rowEnd = serverSource.indexOf('function buildCartonRangeCheckWorkbookRows', rowStart + 1)
-  assert.notEqual(rowStart, -1, 'buildCreateShipmentWorkbookRows must exist')
-  assert.notEqual(rowEnd, -1, 'buildCartonRangeCheckWorkbookRows must follow Create Shipment rows')
-  const rowSection = serverSource.slice(rowStart, rowEnd)
-
-  assert.match(serverSource, /CREATE_SHIPMENT_APPROVE_BUTTON_SELECTOR/)
-  assert.match(serverSource, /CREATE_SHIPMENT_REOPEN_BUTTON_SELECTOR/)
-  assert.match(serverSource, /CREATE_SHIPMENT_SIGNATURE_OK_BUTTON_SELECTOR/)
-  assert.match(approveSection, /acknowledgeCreateShipmentSignatureIfPresent/)
-  assert.match(signatureSection, /while \(Date\.now\(\) < deadline && !okButton\)/)
-  assert.match(signatureSection, /resolveVisibleCreateShipmentAction\([\s\S]*"Ok"/)
-  assert.doesNotMatch(signatureSection, /getByText\(\/\^ACKNOWLEDGE SIGNATURE/)
-  assert.match(signatureSection, /state: "hidden"/)
-  assert.match(approveSection, /readInforNexusDocumentFeedback\(page\)/)
-  assert.match(approveSection, /warningNeedsConfirmation/)
-  assert.match(workbookSection, /shippingApproveErrorType/)
-  assert.match(workbookSection, /shippingApproveErrorMessage/)
-  assert.match(rowSection, /feedbackTypeLabel/)
-  assert.match(serverSource, /"validation-error": \{ fill: "FFFFC7CE"/)
-  assert.match(serverSource, /warning: \{ fill: "FFFFEB9C"/)
+test('Shipping workflow contains no automatic Approve click implementation', () => {
+  assert.doesNotMatch(serverSource, /CREATE_SHIPMENT_APPROVE_BUTTON_SELECTOR/)
+  assert.doesNotMatch(serverSource, /clickCreateShipmentApproveAndReadFeedback/)
+  assert.doesNotMatch(serverSource, /acknowledgeCreateShipmentSignatureIfPresent/)
+  assert.doesNotMatch(serverSource, /Shipping Approve did not complete/)
 })
 
 test('Shipping exposes one consolidated result workbook and keeps auxiliary failures inside it', () => {

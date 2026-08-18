@@ -96,6 +96,13 @@
 4. 公共能力才放 `shared/`，例如浏览器生命周期、Infor Nexus 登录、ExtJS 弹窗、Desktop Utility 连接检测、运行产物写入；业务专属列名、按钮、失败步骤和结果字段必须留在业务模块内。
 5. 当前 `shipping-automation-demo/server.mjs` 是历史遗留兼容结构。小型故障修复可局部补丁；新增自动化或大块流程调整必须优先新建或迁移到业务模块目录。
 
+## Delay Report 模块边界
+
+1. Delay Report 的 canonical 前端入口是 `/#/database/delay-report`，页面、导入向导、模型和 API client 位于 `tms-frontend/src/pages/database-delay-report/`；界面继续复用 All Styles 的工作簿视觉与 `src/features/oc/` 中的工作台壳层，不与 OC 主数据共用业务表。
+2. 后端 API prefix 是 `/api/delay-reports/*`，接口位于 `tms-backend/api/delay_report_api.py`，Excel 解析位于 `tms-backend/modules/delay_report_module.py`，MySQL 台账与映射方案存储位于 `tms-backend/utils/delay_report_store.py`。
+3. 24 个目标字段以用户提供的 `New Sheet.xlsx` 中 `Delay 汇总表` 为基线；`PO Number` 必填且标识字段按文本保存。动态导入必须尊重用户选择的 Sheet、表头行、字段映射和重复策略，提交前保持预览校验与事务写入边界。
+4. 修改 Delay Report 的表头、映射、重复策略、保存契约或数据库字段时，必须同步核对前后端类型，并运行 `cd tms-backend && python -m unittest tests.test_delay_report_module tests.test_delay_report_store tests.test_delay_report_api -v` 及对应前端 Vitest。
+
 ## Jessica / Jessca 模块边界
 
 1. Jessica 组当前包含 `/#/jessca`、`/#/jessca/tc-inv-template`、`/#/jessca/packing-goods-description-check`、`/#/draft-packing-compare`、`/#/web-automation/scenarios/shipping-automation`、`/#/web-automation/scenarios/xinlongtai-shipping-automation`、`/#/web-automation/scenarios/tc-inv-automation`、`/#/web-automation/scenarios/xo-tc-inv-automation`、`/#/web-automation/scenarios/po-auto-download`、`/#/web-automation/scenarios/packing-list-auto-download`、`/#/web-automation/scenarios/inspection-report-auto-download`、`/#/web-automation/scenarios/packing-list-dispatch-automation` 和 `/#/web-automation/scenarios/dispatch-automation` 等入口；分组与排序以 `tms-frontend/src/domain/moduleCatalog.ts` 为准。
@@ -142,7 +149,7 @@
 3. Jason 前端源码主要位于 `tms-frontend/src/pages/jason-pdf-reorder/`；后端 API 仍位于 `tms-backend/api/it_invoice_pdf_reorder_api.py`，响应 schema 位于 `tms-backend/api/jason_pdf_reorder_schemas.py`。
 4. 修改 Jason 模块时不得改动业务字段名 `invoice_pdf`、`po_pdf`、下载 URL 形状或旧接口响应字段，除非明确进行 breaking change。
 5. Jason Result Set Excel 入口是 `/#/jason/result-set-excel`，前端位于 `tms-frontend/src/pages/jason-result-set-excel/`，后端位于 `tms-backend/api/jason_result_set_excel_api.py` 和 `tms-backend/modules/jason_result_set_excel_module.py`；修改该流程时同步核对处理历史 module id 和下载 URL。
-6. Jason Result Set 的 Bulk 接受 `ZGPS/ZREG` 并继续使用源码中的 Bulk GPS 白名单，当前包含 `825066/825057/825254/825054/825056`；Sample 接受 `ZSAM/ZSAN/ZSAP/ZSAS` 且不限制 GPS，`bulk_sample` 必须分别应用两类规则。输出 `目标表` J1 和 `Sheet1` 日期列表头统一为 `PODD`；Bulk 和 Sample 日期筛选及输出都使用源文件 `PODD`，模板 lookup 仅用于保留既有订单匹配诊断。
+6. Jason Result Set 的 Bulk 接受 `ZGPS/ZREG` 并继续使用源码中的 Bulk GPS 白名单，当前包含 `825066/825057/825254/825054/825056/825065`；Sample 接受 `ZSAM/ZSAN/ZSAP/ZSAS` 并继续使用源码中的 Sample GPS 白名单，当前包含 `825059`，`bulk_sample` 必须分别应用两类规则。输出 `目标表` J1 和 `Sheet1` 日期列表头统一为 `PODD`；Bulk 和 Sample 日期筛选及输出都使用源文件 `PODD`，模板 lookup 仅用于保留既有订单匹配诊断。
 7. 修改 Jason Result Set 的筛选、模板写入、下载响应或输出字段时运行 `cd tms-backend && python -m unittest tests.test_jason_result_set_excel_module tests.test_jason_result_set_excel_api -v`，并覆盖 Bulk GPS 白名单、Sample 非白名单 GPS 和 `bulk_sample` 混合规则。
 
 ## Eric / Infornexus 模块边界

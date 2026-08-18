@@ -5,6 +5,7 @@ import test from "node:test";
 import {
   buildShippingAutomationResultRows,
   createShippingConsolidatedResultWorkbookBuffer,
+  SHIPPING_CARTON_RANGE_CHECK_SHEET_NAME,
   SHIPPING_RESULT_SHEET_NAME,
 } from "./shipping-consolidated-result-workbook.mjs";
 
@@ -79,13 +80,37 @@ test("preserves original sheets and colors description templates consistently", 
     sourceWorkbookBuffer: makeSourceWorkbook(),
     result,
     poRows,
+    cartonRangeCheckRows: [
+      {
+        "核对结果": "匹配",
+        "PO NUMBER": "0901",
+        "Excel行号": 2,
+        "change equipment ID": "3331",
+        "Excel cartons": 5,
+        "应有箱号": "1-5",
+        "浏览器 Range 原文": "1, 2-5",
+        "浏览器展开箱号": "1-5",
+        "浏览器唯一箱数": 5,
+        "核对说明": "匹配：浏览器 Range 覆盖 1-5。",
+        "浏览器结果行数": 2,
+        "匹配PO行数": 2,
+        "Shipment处理结果": "成功",
+        QTY: 100,
+        "PODD DATE": "2026-08-08",
+        "inv number": "INV-1",
+      },
+    ],
     xlsx,
     exceljs,
   });
   const workbook = new exceljs.Workbook();
   await workbook.xlsx.load(buffer);
 
-  assert.deepEqual(workbook.worksheets.map((sheet) => sheet.name), ["原始上传数据", SHIPPING_RESULT_SHEET_NAME]);
+  assert.deepEqual(workbook.worksheets.map((sheet) => sheet.name), [
+    "原始上传数据",
+    SHIPPING_RESULT_SHEET_NAME,
+    SHIPPING_CARTON_RANGE_CHECK_SHEET_NAME,
+  ]);
   assert.equal(workbook.getWorksheet("原始上传数据").getCell("A2").value, "0901");
   assert.equal(workbook.getWorksheet("原始上传数据").getCell("C3").value, "INV-2");
   const resultSheet = workbook.getWorksheet(SHIPPING_RESULT_SHEET_NAME);
@@ -94,4 +119,30 @@ test("preserves original sheets and colors description templates consistently", 
   assert.equal(resultSheet.getCell("I4").value, fcr2);
   assert.equal(resultSheet.getCell("I2").fill.fgColor.argb, resultSheet.getCell("I4").fill.fgColor.argb);
   assert.notEqual(resultSheet.getCell("I2").fill.fgColor.argb, resultSheet.getCell("I3").fill.fgColor.argb);
+  const cartonSheet = workbook.getWorksheet(SHIPPING_CARTON_RANGE_CHECK_SHEET_NAME);
+  assert.equal(cartonSheet.getCell("A1").value, "核对结果");
+  assert.equal(cartonSheet.getCell("W1").value, "remark");
+  assert.equal(cartonSheet.getCell("A2").value, "匹配");
+  assert.equal(cartonSheet.getCell("B2").value, "0901");
+  assert.equal(cartonSheet.getCell("V2").value, "INV-1");
+  assert.equal(cartonSheet.getCell("A2").fill.fgColor.argb, "FFC6EFCE");
+  assert.deepEqual(cartonSheet.autoFilter, "A1:W2");
+});
+
+test("always creates the Cartons reconciliation sheet even when no rows were checked", async () => {
+  const buffer = await createShippingConsolidatedResultWorkbookBuffer({
+    sourceWorkbookBuffer: makeSourceWorkbook(),
+    result: {},
+    poRows: [],
+    cartonRangeCheckRows: [],
+    xlsx,
+    exceljs,
+  });
+  const workbook = new exceljs.Workbook();
+  await workbook.xlsx.load(buffer);
+  const cartonSheet = workbook.getWorksheet(SHIPPING_CARTON_RANGE_CHECK_SHEET_NAME);
+  assert.ok(cartonSheet);
+  assert.equal(cartonSheet.rowCount, 1);
+  assert.equal(cartonSheet.getCell("A1").value, "核对结果");
+  assert.equal(cartonSheet.getCell("W1").value, "remark");
 });

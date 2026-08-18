@@ -121,7 +121,7 @@ class JasonResultSetExcelModule:
     HEADER_SCAN_ROWS = 80
     BULK_ORDER_TYPES = frozenset({"ZGPS", "ZREG"})
     SAMPLE_ORDER_TYPES = frozenset({"ZSAM", "ZSAN", "ZSAP", "ZSAS"})
-    BULK_GPS_CUSTOMER_NUMBERS = frozenset({"825066", "825057", "825254", "825054", "825056"})
+    BULK_GPS_CUSTOMER_NUMBERS = frozenset({"825066", "825057", "825254", "825054", "825056", "825065"})
     SAMPLE_GPS_CUSTOMER_NUMBERS = frozenset({"825059"})
     GPS_CUSTOMER_NUMBERS_BY_ORDER_TYPE = {
         "ZGPS": BULK_GPS_CUSTOMER_NUMBERS,
@@ -494,7 +494,6 @@ class JasonResultSetExcelModule:
                 row.assigned_factory,
                 row.podd,
                 row.price_per_unit,
-                row.total_adjustments,
                 order_type_name,
             )
             group = groups.get(group_key)
@@ -508,7 +507,7 @@ class JasonResultSetExcelModule:
                     assigned_factory=row.assigned_factory,
                     podd=row.podd,
                     price_per_unit=row.price_per_unit,
-                    total_adjustments=row.total_adjustments,
+                    total_adjustments=0.0,
                     pack=row.pack,
                     season=row.season,
                     description=row.description,
@@ -520,6 +519,7 @@ class JasonResultSetExcelModule:
 
             group.ordered_quantity += row.ordered_quantity
             group.shipped_quantity += row.shipped_quantity
+            group.total_adjustments += self._output_adjustment_for_row(row)
             group.statuses.add(row.shipped_status)
             self._fill_group_optional_fields(group, row)
 
@@ -543,11 +543,7 @@ class JasonResultSetExcelModule:
                     f"未找到模板 lookup：Working Number={group.working_number}, Article={group.article_number}"
                 )
 
-            adjustment = (
-                round(group.total_adjustments * group.shipped_quantity / group.ordered_quantity, 2)
-                if is_partial and group.ordered_quantity
-                else group.total_adjustments
-            )
+            adjustment = round(group.total_adjustments, 2)
             target_rows.append(
                 TargetRow(
                     pack=group.pack,
@@ -816,6 +812,12 @@ class JasonResultSetExcelModule:
             group.tms_merchandiser = row.tms_merchandiser
         if group.factory_merchandiser is None and row.factory_merchandiser is not None:
             group.factory_merchandiser = row.factory_merchandiser
+
+    @staticmethod
+    def _output_adjustment_for_row(row: ResultSetRow) -> float:
+        if row.shipped_status == "Partially Shipped" and row.ordered_quantity:
+            return round(row.total_adjustments * row.shipped_quantity / row.ordered_quantity, 2)
+        return row.total_adjustments
 
     def _group_sort_key(self, group: ResultSetGroup) -> tuple[str, str, str, str, str]:
         return (

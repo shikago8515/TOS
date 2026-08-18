@@ -202,6 +202,7 @@ import AppIcon from '../../shared/ui/AppIcon.vue'
 import { processShippingPdfReconciliation } from './shippingPdfReconciliationApi'
 import type {
   AutomaticShippingPdfReconciliationInput,
+  AutomaticShippingPdfReconciliationPreparation,
   ShippingPdfReconciliationOutcome,
   ShippingPdfReconciliationSourceModuleId,
   ShippingPdfReconciliationTriggerMode,
@@ -229,6 +230,7 @@ const dialogOpen = ref(false)
 const excelDragging = ref(false)
 const pdfDragging = ref(false)
 let progressTimer: number | null = null
+let automaticPreparationActive = false
 let excelDragDepth = 0
 let pdfDragDepth = 0
 
@@ -347,11 +349,43 @@ async function runAutomatic(
   return execute(input, 'automatic')
 }
 
+function beginAutomaticPreparation(
+  input: AutomaticShippingPdfReconciliationPreparation,
+): void {
+  if (running.value) throw new Error('PDF 结果核对正在执行，请稍后。')
+  dialogOpen.value = true
+  running.value = true
+  automaticPreparationActive = true
+  lastTriggerMode.value = 'automatic'
+  activeExcelName.value = input.excelName
+  activePdfCount.value = Math.max(0, Number(input.pdfCount || 0))
+  result.value = null
+  errorMessage.value = ''
+  phase.value = 'preparing'
+  progress.value = 4
+  statusMessage.value = text('自动化执行完成，正在核对结果，请稍后。')
+  startProgressTimer()
+}
+
+function failAutomaticPreparation(message: string): void {
+  if (!automaticPreparationActive) return
+  stopProgressTimer()
+  automaticPreparationActive = false
+  running.value = false
+  phase.value = 'idle'
+  progress.value = 0
+  errorMessage.value = message || text('PDF 结果核对失败，请稍后重试。')
+}
+
 async function execute(
   input: AutomaticShippingPdfReconciliationInput,
   triggerMode: ShippingPdfReconciliationTriggerMode,
 ): Promise<ShippingPdfReconciliationOutcome> {
-  if (running.value) throw new Error('PDF 结果核对正在执行，请稍后。')
+  const continuesAutomaticPreparation = triggerMode === 'automatic' && automaticPreparationActive
+  if (running.value && !continuesAutomaticPreparation) {
+    throw new Error('PDF 结果核对正在执行，请稍后。')
+  }
+  automaticPreparationActive = false
   dialogOpen.value = true
   running.value = true
   lastTriggerMode.value = triggerMode
@@ -360,7 +394,7 @@ async function execute(
   result.value = null
   errorMessage.value = ''
   phase.value = 'preparing'
-  progress.value = 8
+  progress.value = Math.max(progress.value, 8)
   statusMessage.value = triggerMode === 'automatic'
     ? text('自动化执行完成，正在核对结果，请稍后。')
     : text('正在准备 Excel 和 PDF。')
@@ -394,6 +428,7 @@ async function execute(
       : text('PDF 结果核对失败，请稍后重试。')
     throw error
   } finally {
+    automaticPreparationActive = false
     running.value = false
   }
 }
@@ -414,7 +449,7 @@ function stopProgressTimer(): void {
   progressTimer = null
 }
 
-defineExpose({ runAutomatic })
+defineExpose({ beginAutomaticPreparation, failAutomaticPreparation, runAutomatic })
 </script>
 
 <style scoped lang="scss">

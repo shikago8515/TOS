@@ -381,6 +381,7 @@ class TenantIdentitySchemaExpandTests(unittest.TestCase):
             patch.object(mysql_store, "_create_database_if_needed"),
             patch.object(mysql_store, "SCHEMA_DDL", ()),
             patch.object(mysql_store, "_apply_schema_migrations", side_effect=lambda _cursor: events.append("APPLY")),
+            patch.object(mysql_store, "ensure_oc_schema", side_effect=lambda _cursor: events.append("ENSURE_OC")),
             patch.object(mysql_store, "_seed_default_tos_modules"),
             patch.object(mysql_store, "_seed_default_oc_factories"),
             patch.object(
@@ -394,9 +395,12 @@ class TenantIdentitySchemaExpandTests(unittest.TestCase):
 
         get_lock_index = next(index for index, event in enumerate(events) if "GET_LOCK" in event)
         apply_index = events.index("APPLY")
+        ensure_oc_index = events.index("ENSURE_OC")
         first_commit_index = events.index("COMMIT")
         release_index = next(index for index, event in enumerate(events) if "RELEASE_LOCK" in event)
         self.assertLess(get_lock_index, apply_index)
+        self.assertLess(apply_index, ensure_oc_index)
+        self.assertLess(ensure_oc_index, first_commit_index)
         self.assertLess(apply_index, first_commit_index)
         self.assertLess(first_commit_index, release_index)
 

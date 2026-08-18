@@ -10,82 +10,73 @@
     @search="applyFilters"
   >
     <template #toolbar="{ isPageFullscreen, togglePageFullscreen }">
-      <div class="workbook-toolbar" aria-label="All Styles 操作栏">
-        <ElSelect v-model="activeDataView" class="workbook-data-view" size="small" @change="applyDataView">
-          <ElOption label="Forecast View" value="forecast" />
-          <ElOption label="Style Identity" value="identity" />
-        </ElSelect>
-        <span v-if="isSummaryView" class="summary-mode-indicator">汇总视图</span>
-        <ElButton
-          class="workbook-save"
-          type="primary"
-          size="small"
-          :icon="Check"
-          :loading="saving"
-          :disabled="unsavedCount === 0"
-          @click="saveChanges"
-        >
-          保存更改
-        </ElButton>
-        <span v-if="unsavedCount" class="save-pulse" aria-hidden="true" />
-        <span class="toolbar-divider" />
-        <ElButton text size="small" :icon="ArrowLeft" :disabled="!undoStack.length" @click="undo">撤销</ElButton>
-        <ElButton text size="small" :icon="ArrowRight" :disabled="!redoStack.length" @click="redo">重做</ElButton>
-        <span class="toolbar-divider" />
-        <ElButton text size="small" :icon="CopyDocument" @click="copySelectedRows">复制</ElButton>
-        <ElButton text size="small" :icon="DocumentCopy" :disabled="isSummaryView" @click="pasteFromClipboard">粘贴</ElButton>
-        <ElButton text size="small" :icon="Delete" :disabled="isSummaryView || !selectedKeys.length" @click="deleteSelectedRows">删除行</ElButton>
-        <ElButton text size="small" :icon="EditPen" :disabled="isSummaryView" @click="openBatchEdit">批量修改</ElButton>
-        <span class="toolbar-divider" />
-        <ElButton text size="small" :icon="Upload" :loading="importing" @click="selectImportFile">导入</ElButton>
-        <ElButton text size="small" :icon="Download" :loading="exporting" @click="exportData">导出</ElButton>
-        <OcWorkbookAppearancePopover :model-value="appearance" @update:model-value="updateAppearance" />
-        <ElPopover placement="bottom-end" trigger="click" :width="210">
-          <div class="column-picker">
-            <strong>显示列</strong>
-            <ElCheckboxGroup v-model="visibleColumns" @change="handleVisibleColumnsChange">
-              <ElCheckbox v-for="column in columnDefinitions" :key="column.key" :value="column.key">
-                {{ column.label }}
-              </ElCheckbox>
-            </ElCheckboxGroup>
-            <p v-if="isSummaryView" class="column-picker__hint">
-              当前数量按可见列合计；同时隐藏 Factory Code 与 Factory 时跨工厂汇总。
-            </p>
-          </div>
-          <template #reference>
-            <ElButton text size="small" :icon="Operation">显示列</ElButton>
-          </template>
-        </ElPopover>
-        <ElDropdown trigger="click" @command="handleMoreCommand">
-          <ElButton text size="small" :icon="MoreFilled">更多</ElButton>
-          <template #dropdown>
-            <ElDropdownMenu>
-              <ElDropdownItem command="refresh" :icon="Refresh">刷新数据</ElDropdownItem>
-              <ElDropdownItem command="insert" :icon="Plus" :disabled="isSummaryView">插入空白行</ElDropdownItem>
-              <ElDropdownItem command="template" :icon="Document">下载模板</ElDropdownItem>
-              <ElDropdownItem command="factory" :icon="OfficeBuilding">管理工厂</ElDropdownItem>
-              <ElDropdownItem command="clear" :icon="Close">清除筛选</ElDropdownItem>
-            </ElDropdownMenu>
-          </template>
-        </ElDropdown>
-        <span class="toolbar-divider" />
-        <ElButton
-          class="fullscreen-toggle"
-          text
-          size="small"
-          :icon="FullScreen"
-          @click="togglePageFullscreen"
-        >
-          {{ isPageFullscreen ? '退出全屏' : '全屏' }}
-        </ElButton>
-        <input
-          ref="importInput"
-          class="workbook-file-input"
-          type="file"
-          accept=".xlsx"
-          @change="handleImportFile"
-        />
-      </div>
+      <OcWorkbookActionToolbar
+        toolbar-label="All Styles 操作栏"
+        :appearance="appearance"
+        :saving="saving"
+        :importing="importing"
+        :exporting="exporting"
+        :unsaved-count="unsavedCount"
+        :save-disabled="unsavedCount === 0"
+        :undo-disabled="!undoStack.length"
+        :redo-disabled="!redoStack.length"
+        :paste-disabled="isSummaryView"
+        :delete-disabled="isSummaryView || !selectedKeys.length"
+        :batch-edit-disabled="isSummaryView"
+        :is-page-fullscreen="isPageFullscreen"
+        @save="saveChanges"
+        @undo="undo"
+        @redo="redo"
+        @copy="copySelectedRows"
+        @paste="pasteFromClipboard"
+        @delete="deleteSelectedRows"
+        @batch-edit="openBatchEdit"
+        @import="selectImportFile"
+        @export="exportData"
+        @update:appearance="updateAppearance"
+        @more-command="handleMoreCommand"
+        @toggle-fullscreen="togglePageFullscreen"
+      >
+        <template #leading>
+          <ElSelect v-model="activeDataView" class="workbook-data-view" size="small" @change="applyDataView">
+            <ElOption label="Forecast View" value="forecast" />
+            <ElOption label="Style Identity" value="identity" />
+          </ElSelect>
+          <span v-if="isSummaryView" class="summary-mode-indicator">汇总视图</span>
+        </template>
+        <template #after-appearance>
+          <ElPopover placement="bottom-end" trigger="click" :width="210">
+            <div class="column-picker">
+              <strong>显示列</strong>
+              <ElCheckboxGroup v-model="visibleColumns" @change="handleVisibleColumnsChange">
+                <ElCheckbox v-for="column in columnDefinitions" :key="column.key" :value="column.key">
+                  {{ column.label }}
+                </ElCheckbox>
+              </ElCheckboxGroup>
+              <p v-if="isSummaryView" class="column-picker__hint">
+                当前数量按可见列合计；同时隐藏 Factory Code 与 Factory 时跨工厂汇总。
+              </p>
+            </div>
+            <template #reference>
+              <ElButton text size="small" :icon="Operation">显示列</ElButton>
+            </template>
+          </ElPopover>
+        </template>
+        <template #more-menu>
+          <ElDropdownItem command="refresh" :icon="Refresh">刷新数据</ElDropdownItem>
+          <ElDropdownItem command="insert" :icon="Plus" :disabled="isSummaryView">插入空白行</ElDropdownItem>
+          <ElDropdownItem command="template" :icon="Document">下载模板</ElDropdownItem>
+          <ElDropdownItem command="factory" :icon="OfficeBuilding">管理工厂</ElDropdownItem>
+          <ElDropdownItem command="clear" :icon="Close">清除筛选</ElDropdownItem>
+        </template>
+      </OcWorkbookActionToolbar>
+      <input
+        ref="importInput"
+        class="workbook-file-input"
+        type="file"
+        accept=".xlsx"
+        @change="handleImportFile"
+      />
     </template>
 
     <template #filters>
@@ -177,7 +168,7 @@
                 'is-selected': isSelected(row.key),
                 'is-dirty': row.dirty,
                 'is-summary-row': row.readonly,
-                'has-errors': attemptedSave && !isBlankRow(row) && validateEditableRow(row).length,
+                'has-errors': attemptedSave && !isBlankRow(row) && validateEditableRow(row, filterOptions.factories).length,
               }"
               :title="row.readonly ? `由 ${row.sourceCount} 条明细汇总` : undefined"
             >
@@ -217,6 +208,7 @@
                     :key="factory.factory_code"
                     :label="factory.factory_code"
                     :value="factory.factory_code"
+                    :disabled="factory.is_active === false"
                   >
                     <span class="factory-option-code">{{ factory.factory_code }}</span>
                     <small class="factory-option-name">{{ factory.factory_name }}</small>
@@ -301,6 +293,7 @@
             :key="factory.factory_code"
             :label="`${factory.factory_code} · ${factory.factory_name}`"
             :value="factory.factory_code"
+            :disabled="factory.is_active === false"
           />
         </ElSelect>
       </div>
@@ -314,6 +307,11 @@
       </div>
       <div class="batch-field">
         <ElCheckbox v-model="batchForm.changeQuantity">修改 FC Qty (pcs)（可选）</ElCheckbox>
+        <ElRadioGroup v-model="batchForm.quantityMode" size="small" :disabled="!batchForm.changeQuantity">
+          <ElRadioButton value="set">设置</ElRadioButton>
+          <ElRadioButton value="increase">增加</ElRadioButton>
+          <ElRadioButton value="decrease">减少</ElRadioButton>
+        </ElRadioGroup>
         <ElInputNumber v-model="batchForm.fcQuantity" :disabled="!batchForm.changeQuantity" :min="0" :precision="2" :controls="false" :formatter="formatPcsInput" :parser="parsePcsInput" placeholder="留空" />
       </div>
       <button class="drawer-link" type="button" @click="openFactoryDrawer"><Plus /> 管理工厂</button>
@@ -336,52 +334,319 @@
   </OcWorkbookShell>
 </template>
 
+<script lang="ts">
+import { applyClipboardMatrix, parseClipboardMatrix } from '../../features/oc/ocBatchEditor'
+import { parseQuantity as parseBatchQuantity } from '../../features/oc/ocFormatters'
+import type { AllStylePayload, AllStyleRecord, OcDraftRow, OcFactoryRecord } from '../../features/oc/ocTypes'
+
+export type AllStyleEditableKey = keyof AllStylePayload
+export type AllStyleDraftRow = OcDraftRow<AllStylePayload>
+export type AllStyleFieldErrors = Partial<Record<AllStyleEditableKey, string>>
+export type AllStyleBatchErrors = Record<string, AllStyleFieldErrors>
+export type AllStylesRevisionAction = 'none' | 'reload' | 'banner'
+
+interface ClipboardAllStyleRow extends Record<string, unknown> {
+  pack: string
+  season: string
+  working_number: string
+  factory_code: string
+  factory_name: string
+  merch: string
+  fc_month: string
+  fc_quantity: string
+}
+
+const defaultEditableColumns: readonly AllStyleEditableKey[] = [
+  'pack',
+  'season',
+  'working_number',
+  'factory_code',
+  'merch',
+  'fc_month',
+  'fc_quantity',
+]
+const templateColumns: readonly AllStyleEditableKey[] = [
+  'pack',
+  'season',
+  'working_number',
+  'factory_code',
+  'factory_name',
+  'merch',
+  'fc_month',
+  'fc_quantity',
+]
+let draftSequence = 0
+
+function nextDraftKey(): string {
+  draftSequence += 1
+  return `new-${Date.now()}-${draftSequence}`
+}
+
+function recordPayload(record: AllStyleRecord): AllStylePayload {
+  const parsedQuantity = parseBatchQuantity(record.fc_quantity)
+  const draftQuantity = record.fc_quantity === null || record.fc_quantity === undefined || record.fc_quantity === ''
+    ? null
+    : parsedQuantity ?? record.fc_quantity
+  return {
+    pack: record.pack,
+    season: record.season,
+    working_number: record.working_number,
+    factory_code: record.factory_code,
+    factory_name: record.factory_name,
+    merch: record.merch,
+    fc_month: record.fc_month || null,
+    fc_quantity: draftQuantity,
+  }
+}
+
+export function createEmptyAllStyleDraftRow(): AllStyleDraftRow {
+  return {
+    key: nextDraftKey(),
+    values: {
+      pack: '',
+      season: '',
+      working_number: '',
+      factory_code: '',
+      factory_name: '',
+      merch: '',
+      fc_month: null,
+      fc_quantity: null,
+    },
+    deleted: false,
+  }
+}
+
+export function createAllStyleDraftRows(records: readonly AllStyleRecord[]): AllStyleDraftRow[] {
+  return records.map((record) => {
+    const original = recordPayload(record)
+    return {
+      key: `record-${record.id}`,
+      id: record.id,
+      expectedUpdatedAt: record.updated_at || '',
+      values: { ...original },
+      original: { ...original },
+      deleted: false,
+    }
+  })
+}
+
+function clipboardRow(values: AllStylePayload): ClipboardAllStyleRow {
+  return {
+    pack: values.pack,
+    season: values.season,
+    working_number: values.working_number,
+    factory_code: values.factory_code,
+    factory_name: values.factory_name,
+    merch: values.merch,
+    fc_month: values.fc_month || '',
+    fc_quantity: values.fc_quantity === null || values.fc_quantity === undefined ? '' : String(values.fc_quantity),
+  }
+}
+
+function clipboardPayload(values: ClipboardAllStyleRow, factories: readonly OcFactoryRecord[]): AllStylePayload {
+  const requestedFactoryCode = values.factory_code.trim().toUpperCase()
+  const factory = factories.find(
+    (option) => option.is_active && option.factory_code.toUpperCase() === requestedFactoryCode,
+  )
+  const quantityText = values.fc_quantity.trim()
+  const parsedQuantity = quantityText === '' ? null : Number(quantityText)
+  return {
+    pack: values.pack,
+    season: values.season,
+    working_number: values.working_number,
+    factory_code: factory?.factory_code || requestedFactoryCode,
+    factory_name: factory?.factory_name || values.factory_name,
+    merch: values.merch,
+    fc_month: values.fc_month.trim() || null,
+    fc_quantity: quantityText === '' ? null : Number.isFinite(parsedQuantity) ? parsedQuantity : quantityText,
+  }
+}
+
+export function applyAllStylesPaste(
+  rows: readonly AllStyleDraftRow[],
+  text: string,
+  startRow: number,
+  startColumn: AllStyleEditableKey,
+  factories: readonly OcFactoryRecord[],
+  columns: readonly AllStyleEditableKey[] = defaultEditableColumns,
+): AllStyleDraftRow[] {
+  const editableColumns = columns.filter((column) => defaultEditableColumns.includes(column))
+  const clipboardMatrix = parseClipboardMatrix(text)
+  const templateStartIndex = templateColumns.indexOf(startColumn)
+  const templateSuffix = templateStartIndex >= 0 ? templateColumns.slice(templateStartIndex) : []
+  const isCompleteTemplatePaste = templateSuffix.includes('factory_name')
+    && clipboardMatrix.length > 0
+    && clipboardMatrix.every((row) => row.length === templateSuffix.length)
+  const pasteColumns = isCompleteTemplatePaste ? defaultEditableColumns : editableColumns
+  const columnIndex = pasteColumns.indexOf(startColumn)
+  if (columnIndex < 0) return rows.map((row) => ({ ...row, values: { ...row.values } }))
+  const normalizedMatrix = isCompleteTemplatePaste
+    ? clipboardMatrix.map((row) => row.filter((_, index) => templateSuffix[index] !== 'factory_name'))
+    : clipboardMatrix
+
+  const clipboardRows = rows.map((row) => clipboardRow(row.values))
+  const pastedRows = applyClipboardMatrix(
+    clipboardRows,
+    normalizedMatrix,
+    startRow,
+    columnIndex,
+    pasteColumns,
+    () => clipboardRow(createEmptyAllStyleDraftRow().values),
+  )
+
+  return pastedRows.map((values, index) => {
+    const existing = rows[index]
+    return existing
+      ? { ...existing, values: clipboardPayload(values, factories) }
+      : { ...createEmptyAllStyleDraftRow(), values: clipboardPayload(values, factories) }
+  })
+}
+
+function canUseFactory(row: AllStyleDraftRow, factory: OcFactoryRecord): boolean {
+  if (factory.is_active) return true
+  return row.id !== undefined
+    && row.original?.factory_code.toUpperCase() === factory.factory_code.toUpperCase()
+    && row.values.factory_code.toUpperCase() === factory.factory_code.toUpperCase()
+}
+
+export function validateAllStyleDraftRows(
+  rows: readonly AllStyleDraftRow[],
+  factories: readonly OcFactoryRecord[] = [],
+): AllStyleBatchErrors {
+  const errors: AllStyleBatchErrors = {}
+  const requiredFields: readonly AllStyleEditableKey[] = [
+    'pack',
+    'season',
+    'working_number',
+    'factory_code',
+    'factory_name',
+    'merch',
+  ]
+
+  rows.forEach((row) => {
+    if (row.deleted) return
+    const rowErrors: AllStyleFieldErrors = {}
+    requiredFields.forEach((field) => {
+      if (!String(row.values[field] ?? '').trim()) rowErrors[field] = `${field} 不能为空。`
+    })
+
+    const factoryCode = row.values.factory_code.trim().toUpperCase()
+    const factory = factories.find((option) => option.factory_code.toUpperCase() === factoryCode)
+    if (factoryCode && (!factory || !canUseFactory(row, factory))) {
+      rowErrors.factory_code = 'Factory Code 不存在或已停用。'
+    }
+
+    const hasMonth = Boolean(row.values.fc_month?.trim())
+    const quantity = parseBatchQuantity(row.values.fc_quantity)
+    const hasQuantity = row.values.fc_quantity !== null && row.values.fc_quantity !== undefined && row.values.fc_quantity !== ''
+    if (hasMonth && !hasQuantity) {
+      rowErrors.fc_quantity = 'FC Quantity 必须与 FC Month 同时填写或同时为空。'
+    } else if (!hasMonth && hasQuantity) {
+      rowErrors.fc_month = 'FC Month 必须与 FC Quantity 同时填写或同时为空。'
+    }
+    if (hasMonth && !/^\d{4}-(0[1-9]|1[0-2])$/.test(row.values.fc_month || '')) {
+      rowErrors.fc_month = 'FC Month 格式必须为 YYYY-MM。'
+    }
+    if (hasQuantity && (quantity === null || quantity < 0)) {
+      rowErrors.fc_quantity = 'FC Quantity 必须是大于或等于 0 的数字。'
+    }
+    if (row.id !== undefined && !row.expectedUpdatedAt) {
+      rowErrors.working_number = '缺少更新版本信息，请重新加载后再编辑。'
+    }
+    if (Object.keys(rowErrors).length > 0) errors[row.key] = rowErrors
+  })
+  return errors
+}
+
+function rowChanged(row: AllStyleDraftRow): boolean {
+  if (row.deleted || row.id === undefined || row.original === undefined) return true
+  return JSON.stringify(row.values) !== JSON.stringify(row.original)
+}
+
+export function adjustAllStyleDraftQuantities(
+  rows: readonly AllStyleDraftRow[],
+  selectedRowKeys: ReadonlySet<string>,
+  direction: 1 | -1,
+  amount: number,
+): AllStyleDraftRow[] {
+  if (!Number.isFinite(amount) || amount < 0) {
+    return rows.map((row) => ({ ...row, values: { ...row.values } }))
+  }
+  return rows.map((row) => {
+    if (!selectedRowKeys.has(row.key)) return row
+    const current = row.values.fc_quantity
+    if (typeof current !== 'number' || !Number.isFinite(current)) return row
+    return {
+      ...row,
+      values: { ...row.values, fc_quantity: Math.max(0, current + direction * amount) },
+    }
+  })
+}
+
+export function markAllStyleConflicts(
+  rows: readonly AllStyleDraftRow[],
+  submittedRowKeys: ReadonlySet<string>,
+): {
+  rows: AllStyleDraftRow[]
+  conflictRowKeys: Set<string>
+  deletedConflictCount: number
+} {
+  const clonedRows = rows.map((row) => ({
+    ...row,
+    values: { ...row.values },
+    original: row.original ? { ...row.original } : undefined,
+  }))
+  return {
+    rows: clonedRows,
+    conflictRowKeys: new Set(
+      clonedRows.filter((row) => submittedRowKeys.has(row.key) && !row.deleted).map((row) => row.key),
+    ),
+    deletedConflictCount: clonedRows.filter((row) => submittedRowKeys.has(row.key) && row.deleted).length,
+  }
+}
+
+export function resolveAllStylesRevisionAction(
+  currentRevision: number | null,
+  serverRevision: number,
+  dirty: boolean,
+): AllStylesRevisionAction {
+  if (currentRevision === null || currentRevision === serverRevision) return 'none'
+  return dirty ? 'banner' : 'reload'
+}
+</script>
+
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import {
-  ArrowLeft,
-  ArrowRight,
-  Check,
   Close,
-  CopyDocument,
-  Delete,
   Document,
-  DocumentCopy,
-  Download,
-  EditPen,
-  FullScreen,
   Link,
-  MoreFilled,
   OfficeBuilding,
   Operation,
   Plus,
   Refresh,
   Search,
-  Upload,
 } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import {
-  createAllStyle,
   deleteFactoryDirectory,
-  deleteAllStyle,
   downloadOcWorkbook,
   getAllStyleFilterOptions,
   importOcWorkbook,
   listAllStyles,
   listAllStylesSummary,
+  listOcFactories,
   saveFactoryDirectoryBatch,
   saveAllStylesBatch,
-  updateAllStyle,
 } from '../../features/oc/ocApi'
 import type {
   AllStyleFilterOptions,
-  AllStylePayload,
   FactoryDirectoryRecord,
 } from '../../features/oc/ocTypes'
 import { readErrorMessage } from '../../shared/api/backendClient'
 import OcFactoryDirectoryDrawer from '../../features/oc/components/OcFactoryDirectoryDrawer.vue'
-import OcWorkbookAppearancePopover from '../../features/oc/components/OcWorkbookAppearancePopover.vue'
+import OcWorkbookActionToolbar from '../../features/oc/components/OcWorkbookActionToolbar.vue'
 import OcWorkbookShell from '../../features/oc/components/OcWorkbookShell.vue'
 import OcWorkbookTabs from '../../features/oc/components/OcWorkbookTabs.vue'
 import { formatPcsInput, parsePcsInput } from '../../features/oc/components/pcsInputFormatting'
@@ -393,14 +658,17 @@ import {
 import { useWorkbookAppearance, type WorkbookAppearance } from '../../features/oc/components/workbookAppearance'
 import { ensureSpreadsheetDraftRows } from '../../features/oc/components/spreadsheetDraftRows'
 import {
+  applyAllStyleQuantityBatch,
+  buildAllStylesBatchRequest,
   createEmptyAllStyleRow,
   parseClipboardRows,
   serializeRowsForClipboard,
-  toBatchItem,
   toEditableAllStyleRow,
   toEditableAllStyleSummaryRow,
   validateEditableRow,
+  type DeletedRowVersion,
   type EditableAllStyleRow,
+  type QuantityBatchMode,
 } from './allStylesWorkspace'
 import '../../features/oc/oc-page.scss'
 import './database-all-styles.scss'
@@ -410,14 +678,14 @@ type SortKey = 'pack' | 'season' | 'workingNumber' | 'factoryCode' | 'factoryNam
 
 interface WorkspaceSnapshot {
   rows: EditableAllStyleRow[]
-  deleteIds: number[]
+  deletedRows: DeletedRowVersion[]
   selectedKeys: string[]
 }
 
 const defaultFactories: FactoryDirectoryRecord[] = [
-  { factory_code: '1L8006', factory_name: 'DDSLT' },
-  { factory_code: '1L8012', factory_name: 'VENT' },
-  { factory_code: '3LP001', factory_name: 'XO' },
+  { factory_code: '1L8006', factory_name: 'DDSLT', is_active: true },
+  { factory_code: '1L8012', factory_name: 'VENT', is_active: true },
+  { factory_code: '3LP001', factory_name: 'XO', is_active: true },
 ]
 
 const columnDefinitions: Array<{ key: ColumnKey; label: string }> = [
@@ -444,7 +712,7 @@ const loadedPage = ref(1)
 const loadedPageSize = ref(50)
 const total = ref(0)
 const selectedKeys = ref<string[]>([])
-const deletedIds = ref<number[]>([])
+const deletedRows = ref<DeletedRowVersion[]>([])
 const undoStack = ref<WorkspaceSnapshot[]>([])
 const redoStack = ref<WorkspaceSnapshot[]>([])
 const attemptedSave = ref(false)
@@ -487,6 +755,7 @@ const batchForm = reactive({
   changeMonth: false,
   fcMonth: '',
   changeQuantity: false,
+  quantityMode: 'set' as QuantityBatchMode,
   fcQuantity: null as number | null,
 })
 const { appearance, appearanceStyle } = useWorkbookAppearance('tos:oc:all-styles:appearance')
@@ -502,7 +771,7 @@ const activeFilterCount = computed(() =>
   + filters.months.length
   + (filters.search.trim() ? 1 : 0),
 )
-const unsavedCount = computed(() => rows.value.filter((row) => row.dirty && !isBlankRow(row)).length + deletedIds.value.length)
+const unsavedCount = computed(() => rows.value.filter((row) => row.dirty && !isBlankRow(row)).length + deletedRows.value.length)
 const allRowsSelected = computed(() => rows.value.length > 0 && rows.value.every((row) => selectedKeys.value.includes(row.key)))
 const displayRows = computed(() => {
   if (!sortState.key) return rows.value
@@ -554,14 +823,14 @@ function cloneRows(value: EditableAllStyleRow[]): EditableAllStyleRow[] {
 function snapshot(): WorkspaceSnapshot {
   return {
     rows: cloneRows(rows.value),
-    deleteIds: [...deletedIds.value],
+    deletedRows: deletedRows.value.map((row) => ({ ...row })),
     selectedKeys: [...selectedKeys.value],
   }
 }
 
 function restoreSnapshot(value: WorkspaceSnapshot): void {
   rows.value = cloneRows(value.rows)
-  deletedIds.value = [...value.deleteIds]
+  deletedRows.value = value.deletedRows.map((row) => ({ ...row }))
   selectedKeys.value = [...value.selectedKeys]
   lastEditToken.value = ''
 }
@@ -715,13 +984,15 @@ function extendCellSelection(row: EditableAllStyleRow, column: SortKey): void {
 }
 
 function fieldIsInvalid(row: EditableAllStyleRow, column: SortKey): boolean {
-  if (column === 'pack') return !row.pack.trim()
-  if (column === 'season') return !row.season.trim()
-  if (column === 'workingNumber') return !row.workingNumber.trim()
-  if (column === 'factoryCode') return !row.factoryCode.trim()
-  if (column === 'factoryName') return !row.factoryName.trim()
-  if (column === 'merch') return !row.merch.trim()
-  if (column === 'fcQuantity') return row.fcQuantity !== null && (!Number.isFinite(row.fcQuantity) || row.fcQuantity < 0)
+  const errors = validateEditableRow(row, filterOptions.factories)
+  if (column === 'pack') return errors.includes('Pack')
+  if (column === 'season') return errors.includes('Season')
+  if (column === 'workingNumber') return errors.includes('Working Number') || errors.includes('更新版本')
+  if (column === 'factoryCode') return errors.includes('Factory Code')
+  if (column === 'factoryName') return errors.includes('Factory')
+  if (column === 'merch') return errors.includes('Merch')
+  if (column === 'fcMonth') return errors.includes('FC Month')
+  if (column === 'fcQuantity') return errors.includes('FC Qty (pcs)')
   return false
 }
 
@@ -781,7 +1052,7 @@ async function loadRecords(): Promise<void> {
     loadedPageSize.value = pageSize.value
     appliedFilters.value = cloneFilterState(filters)
     selectedKeys.value = []
-    deletedIds.value = []
+    deletedRows.value = []
     undoStack.value = []
     redoStack.value = []
     attemptedSave.value = false
@@ -800,12 +1071,15 @@ async function loadRecords(): Promise<void> {
 
 async function loadFilterOptions(): Promise<void> {
   try {
-    const response = await getAllStyleFilterOptions()
+    const [response, directory] = await Promise.all([
+      getAllStyleFilterOptions(),
+      listOcFactories('', true),
+    ])
     filterOptions.packs = response.packs || []
     filterOptions.seasons = response.seasons || []
     filterOptions.merches = response.merches || []
     filterOptions.months = response.months || []
-    filterOptions.factories = mergeFactories(defaultFactories, response.factories || [])
+    filterOptions.factories = mergeFactories(defaultFactories, response.factories || [], directory)
   } catch (_error) {
     filterOptions.factories = mergeFactories(defaultFactories, rows.value.map((row) => ({
       factory_code: row.factoryCode,
@@ -819,7 +1093,14 @@ function mergeFactories(...groups: FactoryDirectoryRecord[][]): FactoryDirectory
   groups.flat().forEach((factory) => {
     const code = String(factory.factory_code || '').trim().toUpperCase()
     const name = String(factory.factory_name || '').trim()
-    if (code && name) byCode.set(code, { factory_code: code, factory_name: name })
+    if (code && name) {
+      byCode.set(code, {
+        ...factory,
+        factory_code: code,
+        factory_name: name,
+        is_active: factory.is_active !== false,
+      })
+    }
   })
   return [...byCode.values()].sort((left, right) => left.factory_code.localeCompare(right.factory_code))
 }
@@ -920,9 +1201,11 @@ function deleteSelectedRows(): void {
   pushHistory()
   const selected = new Set(selectedKeys.value)
   rows.value.forEach((row) => {
-    if (selected.has(row.key) && row.id) deletedIds.value.push(row.id)
+    if (selected.has(row.key) && row.id) {
+      deletedRows.value.push({ id: row.id, expectedUpdatedAt: row.updatedAt || '' })
+    }
   })
-  deletedIds.value = [...new Set(deletedIds.value)]
+  deletedRows.value = [...new Map(deletedRows.value.map((row) => [row.id, row])).values()]
   rows.value = rows.value.filter((row) => !selected.has(row.key))
   ensureDraftRows()
   selectedKeys.value = []
@@ -1135,6 +1418,7 @@ function openBatchEdit(): void {
     changeMonth: false,
     fcMonth: '',
     changeQuantity: false,
+    quantityMode: 'set',
     fcQuantity: null,
   })
   batchDrawerVisible.value = true
@@ -1149,20 +1433,33 @@ function applyBatchEdit(): void {
     ElMessage.warning('请选择 Factory Code。')
     return
   }
+  if (batchForm.changeQuantity && batchForm.quantityMode !== 'set' && batchForm.fcQuantity === null) {
+    ElMessage.warning('请输入需要增加或减少的 FC Qty。')
+    return
+  }
   pushHistory()
   const selected = new Set(selectedKeys.value)
   const factory = filterOptions.factories.find((entry) => entry.factory_code === batchForm.factoryCode)
-  rows.value.forEach((row) => {
-    if (!selected.has(row.key)) return
+  rows.value = rows.value.map((row) => {
+    if (!selected.has(row.key)) return row
+    const updated = { ...row }
     if (batchForm.changeFactory) {
-      row.factoryCode = batchForm.factoryCode
-      row.factoryName = factory?.factory_name || ''
+      updated.factoryCode = batchForm.factoryCode
+      updated.factoryName = factory?.factory_name || ''
     }
-    if (batchForm.changeMerch) row.merch = batchForm.merch
-    if (batchForm.changeMonth) row.fcMonth = batchForm.fcMonth || ''
-    if (batchForm.changeQuantity) row.fcQuantity = batchForm.fcQuantity
-    row.dirty = true
+    if (batchForm.changeMerch) updated.merch = batchForm.merch
+    if (batchForm.changeMonth) updated.fcMonth = batchForm.fcMonth || ''
+    if (batchForm.changeFactory || batchForm.changeMerch || batchForm.changeMonth) updated.dirty = true
+    return updated
   })
+  if (batchForm.changeQuantity) {
+    rows.value = applyAllStyleQuantityBatch(
+      rows.value,
+      selected,
+      batchForm.quantityMode,
+      batchForm.fcQuantity,
+    )
+  }
   batchDrawerVisible.value = false
   lastEditToken.value = ''
   ElMessage.success(`已更新 ${selectedKeys.value.length} 行，保存后生效。`)
@@ -1170,49 +1467,33 @@ function applyBatchEdit(): void {
 
 async function saveChanges(): Promise<void> {
   const changedRows = rows.value.filter((row) => row.dirty && !isBlankRow(row))
-  if (!changedRows.length && !deletedIds.value.length) {
+  if (!changedRows.length && !deletedRows.value.length) {
     ElMessage.info('没有需要保存的更改。')
     return
   }
   attemptedSave.value = true
-  const invalid = changedRows.find((row) => validateEditableRow(row).length)
+  if (deletedRows.value.some((row) => !row.expectedUpdatedAt)) {
+    ElMessage.error('删除记录缺少更新版本，请刷新后重试。')
+    return
+  }
+  const invalid = changedRows.find((row) => validateEditableRow(row, filterOptions.factories).length)
   if (invalid) {
     selectedKeys.value = [invalid.key]
-    const missing = validateEditableRow(invalid)
+    const missing = validateEditableRow(invalid, filterOptions.factories)
     ElMessage.error(`第 ${displayRows.value.findIndex((row) => row.key === invalid.key) + 1} 行需要补充：${missing.join('、')}。`)
     return
   }
 
   saving.value = true
   try {
-    try {
-      const result = await saveAllStylesBatch({
-        upserts: changedRows.map(toBatchItem),
-        delete_ids: deletedIds.value,
-      })
-      ElMessage.success(`已保存 ${result.saved_count} 行，删除 ${result.deleted_count} 行。`)
-    } catch (error) {
-      const message = readErrorMessage(error, '')
-      if (!message.includes('缺少此接口') && !message.includes('404')) throw error
-      await saveWithLegacyApi(changedRows, deletedIds.value)
-      ElMessage.success(`已保存 ${changedRows.length} 行。`)
-    }
+    const result = await saveAllStylesBatch(buildAllStylesBatchRequest(changedRows, deletedRows.value))
+    ElMessage.success(`已新增 ${result.created_count} 行，更新 ${result.updated_count} 行，删除 ${result.deleted_count} 行。`)
     await Promise.all([loadRecords(), loadFilterOptions()])
   } catch (error) {
     ElMessage.error(readErrorMessage(error, '批量保存失败，所有本地更改均已保留。'))
   } finally {
     saving.value = false
   }
-}
-
-async function saveWithLegacyApi(changedRows: EditableAllStyleRow[], deleteIds: number[]): Promise<void> {
-  for (const row of changedRows) {
-    const payload = toBatchItem(row)
-    const { id: _id, ...data } = payload
-    if (row.id) await updateAllStyle(row.id, data as AllStylePayload)
-    else await createAllStyle(data as AllStylePayload)
-  }
-  for (const id of deleteIds) await deleteAllStyle(id)
 }
 
 function selectImportFile(): void {

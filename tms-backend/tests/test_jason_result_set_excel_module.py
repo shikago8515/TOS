@@ -414,6 +414,239 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
             finally:
                 workbook.close()
 
+    def test_process_sums_adjustments_when_grouping_size_rows(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_path = Path(temp_dir)
+            source_path = temp_path / "result-set-grouped-adjustments.xlsx"
+            template_path = temp_path / "template.xlsx"
+            self._write_result_set_workbook(source_path, not_shipped_count=0)
+
+            source_workbook = openpyxl.load_workbook(source_path)
+            try:
+                source_sheet = source_workbook["Result Set"]
+                self._append_result_set_row(
+                    source_sheet,
+                    po="0902828339",
+                    market_po="0307613042",
+                    working_number="RC2617OW009",
+                    article_number="LI0024",
+                    gps_customer_number="825065",
+                    assigned_factory="1L8006",
+                    podd=datetime(2026, 9, 15),
+                    order_type="ZGPS",
+                    shipped_status="Not Shipped",
+                    price=143.96,
+                    adjustments=188.86,
+                    ordered_quantity=52,
+                    shipped_quantity=0,
+                )
+                self._append_result_set_row(
+                    source_sheet,
+                    po="0902828339",
+                    market_po="0307613042",
+                    working_number="RC2617OW009",
+                    article_number="LI0024",
+                    gps_customer_number="825065",
+                    assigned_factory="1L8006",
+                    podd=datetime(2026, 9, 15),
+                    order_type="ZGPS",
+                    shipped_status="Not Shipped",
+                    price=143.96,
+                    adjustments=755.44,
+                    ordered_quantity=348,
+                    shipped_quantity=0,
+                )
+                self._append_result_set_row(
+                    source_sheet,
+                    po="0902828343",
+                    market_po="0307613051",
+                    working_number="RC2617OW009",
+                    article_number="LI0118",
+                    gps_customer_number="825065",
+                    assigned_factory="1L8006",
+                    podd=datetime(2026, 9, 15),
+                    order_type="ZGPS",
+                    shipped_status="Not Shipped",
+                    price=143.96,
+                    adjustments=236.09,
+                    ordered_quantity=65,
+                    shipped_quantity=0,
+                )
+                self._append_result_set_row(
+                    source_sheet,
+                    po="0902828343",
+                    market_po="0307613051",
+                    working_number="RC2617OW009",
+                    article_number="LI0118",
+                    gps_customer_number="825065",
+                    assigned_factory="1L8006",
+                    podd=datetime(2026, 9, 15),
+                    order_type="ZGPS",
+                    shipped_status="Not Shipped",
+                    price=143.96,
+                    adjustments=944.36,
+                    ordered_quantity=435,
+                    shipped_quantity=0,
+                )
+                source_workbook.save(source_path)
+            finally:
+                source_workbook.close()
+
+            self._write_template_workbook(template_path)
+            module = JasonResultSetExcelModule(template_path=template_path)
+            result = module.process_result_set(
+                result_set_path=source_path,
+                date_from="2026-09-01",
+                date_to="2026-09-30",
+                order_type_filter="bulk",
+                output_dir=temp_path,
+            )
+
+            workbook = openpyxl.load_workbook(result["output_path"], data_only=False, keep_links=False)
+            try:
+                summary_sheet = workbook["Sheet1"]
+                target_sheet = workbook["目标表"]
+                self.assertEqual(result["written_row_count"], 2)
+                self.assertEqual(summary_sheet.cell(row=4, column=3).value, "0902828339")
+                self.assertEqual(summary_sheet.cell(row=4, column=9).value, 944.3)
+                self.assertEqual(summary_sheet.cell(row=4, column=10).value, 400)
+                self.assertEqual(summary_sheet.cell(row=5, column=3).value, "0902828343")
+                self.assertEqual(summary_sheet.cell(row=5, column=9).value, 1180.45)
+                self.assertEqual(summary_sheet.cell(row=5, column=10).value, 500)
+                self.assertEqual(target_sheet.cell(row=3, column=6).value, "0902828339")
+                self.assertEqual(target_sheet.cell(row=3, column=17).value, 944.3)
+                self.assertEqual(target_sheet.cell(row=3, column=11).value, 400)
+                self.assertEqual(target_sheet.cell(row=4, column=6).value, "0902828343")
+                self.assertEqual(target_sheet.cell(row=4, column=17).value, 1180.45)
+                self.assertEqual(target_sheet.cell(row=4, column=11).value, 500)
+            finally:
+                workbook.close()
+
+    def test_process_sums_partial_adjustments_from_each_size_row(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_path = Path(temp_dir)
+            source_path = temp_path / "result-set-partial-grouped-adjustments.xlsx"
+            template_path = temp_path / "template.xlsx"
+            self._write_result_set_workbook(source_path, not_shipped_count=0)
+
+            source_workbook = openpyxl.load_workbook(source_path)
+            try:
+                source_sheet = source_workbook["Result Set"]
+                self._append_result_set_row(
+                    source_sheet,
+                    po="0902829000",
+                    market_po="0307619000",
+                    working_number="RC2617OW010",
+                    article_number="LI0999",
+                    gps_customer_number="825065",
+                    assigned_factory="1L8006",
+                    podd=datetime(2026, 9, 15),
+                    order_type="ZGPS",
+                    shipped_status="Partially Shipped",
+                    price=143.96,
+                    adjustments=10,
+                    ordered_quantity=10,
+                    shipped_quantity=4,
+                )
+                self._append_result_set_row(
+                    source_sheet,
+                    po="0902829000",
+                    market_po="0307619000",
+                    working_number="RC2617OW010",
+                    article_number="LI0999",
+                    gps_customer_number="825065",
+                    assigned_factory="1L8006",
+                    podd=datetime(2026, 9, 15),
+                    order_type="ZGPS",
+                    shipped_status="Partially Shipped",
+                    price=143.96,
+                    adjustments=20,
+                    ordered_quantity=30,
+                    shipped_quantity=15,
+                )
+                source_workbook.save(source_path)
+            finally:
+                source_workbook.close()
+
+            self._write_template_workbook(template_path)
+            module = JasonResultSetExcelModule(template_path=template_path)
+            result = module.process_result_set(
+                result_set_path=source_path,
+                date_from="2026-09-01",
+                date_to="2026-09-30",
+                order_type_filter="bulk",
+                output_dir=temp_path,
+            )
+
+            workbook = openpyxl.load_workbook(result["output_path"], data_only=False, keep_links=False)
+            try:
+                summary_sheet = workbook["Sheet1"]
+                target_sheet = workbook["目标表"]
+                self.assertEqual(result["written_row_count"], 1)
+                self.assertEqual(result["partial_row_count"], 1)
+                self.assertEqual(summary_sheet.cell(row=4, column=3).value, "0902829000")
+                self.assertEqual(summary_sheet.cell(row=4, column=9).value, 14)
+                self.assertEqual(summary_sheet.cell(row=4, column=10).value, 21)
+                self.assertEqual(target_sheet.cell(row=3, column=6).value, "0902829000")
+                self.assertEqual(target_sheet.cell(row=3, column=17).value, 14)
+                self.assertEqual(target_sheet.cell(row=3, column=11).value, 21)
+            finally:
+                workbook.close()
+
+    def test_process_rounds_partial_adjustments_per_size_row_before_grouping(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            temp_path = Path(temp_dir)
+            source_path = temp_path / "result-set-partial-rounded-adjustments.xlsx"
+            template_path = temp_path / "template.xlsx"
+            self._write_result_set_workbook(source_path, not_shipped_count=0)
+
+            source_workbook = openpyxl.load_workbook(source_path)
+            try:
+                source_sheet = source_workbook["Result Set"]
+                for _ in range(2):
+                    self._append_result_set_row(
+                        source_sheet,
+                        po="0902829001",
+                        market_po="0307619001",
+                        working_number="RC2617OW011",
+                        article_number="LI0998",
+                        gps_customer_number="825065",
+                        assigned_factory="1L8006",
+                        podd=datetime(2026, 9, 15),
+                        order_type="ZGPS",
+                        shipped_status="Partially Shipped",
+                        price=143.96,
+                        adjustments=10,
+                        ordered_quantity=3,
+                        shipped_quantity=1,
+                    )
+                source_workbook.save(source_path)
+            finally:
+                source_workbook.close()
+
+            self._write_template_workbook(template_path)
+            module = JasonResultSetExcelModule(template_path=template_path)
+            result = module.process_result_set(
+                result_set_path=source_path,
+                date_from="2026-09-01",
+                date_to="2026-09-30",
+                order_type_filter="bulk",
+                output_dir=temp_path,
+            )
+
+            workbook = openpyxl.load_workbook(result["output_path"], data_only=False, keep_links=False)
+            try:
+                summary_sheet = workbook["Sheet1"]
+                target_sheet = workbook["目标表"]
+                self.assertEqual(result["written_row_count"], 1)
+                self.assertEqual(summary_sheet.cell(row=4, column=3).value, "0902829001")
+                self.assertEqual(summary_sheet.cell(row=4, column=9).value, 6.66)
+                self.assertEqual(summary_sheet.cell(row=4, column=10).value, 4)
+                self.assertEqual(target_sheet.cell(row=3, column=17).value, 6.66)
+                self.assertEqual(target_sheet.cell(row=3, column=11).value, 4)
+            finally:
+                workbook.close()
+
     def test_process_uses_optional_target_fields_from_result_set_when_present(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             temp_path = Path(temp_dir)
@@ -694,18 +927,18 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
             workbook = openpyxl.load_workbook(result["output_path"], data_only=False, keep_links=False)
             try:
                 summary_sheet = workbook["Sheet1"]
-                self.assertEqual(result["written_row_count"], 4)
+                self.assertEqual(result["written_row_count"], 5)
                 self.assertEqual(
-                    [summary_sheet.cell(row=row_index, column=1).value for row_index in range(4, 8)],
-                    ["WN110", "WN111", "WN113", "WN114"],
+                    [summary_sheet.cell(row=row_index, column=1).value for row_index in range(4, 9)],
+                    ["WN110", "WN111", "WN112", "WN113", "WN114"],
                 )
                 self.assertEqual(
-                    [summary_sheet.cell(row=row_index, column=5).value for row_index in range(4, 8)],
-                    ["825066", "825057", "825054", "825056"],
+                    [summary_sheet.cell(row=row_index, column=5).value for row_index in range(4, 9)],
+                    ["825066", "825057", "825065", "825054", "825056"],
                 )
                 self.assertEqual(
-                    [summary_sheet.cell(row=row_index, column=11).value for row_index in range(4, 8)],
-                    ["BULK", "BULK", "BULK", "BULK"],
+                    [summary_sheet.cell(row=row_index, column=11).value for row_index in range(4, 9)],
+                    ["BULK", "BULK", "BULK", "BULK", "BULK"],
                 )
             finally:
                 workbook.close()
@@ -896,18 +1129,18 @@ class JasonResultSetExcelModuleTests(unittest.TestCase):
             workbook = openpyxl.load_workbook(result["output_path"], data_only=False, keep_links=False)
             try:
                 summary_sheet = workbook["Sheet1"]
-                self.assertEqual(result["written_row_count"], 2)
+                self.assertEqual(result["written_row_count"], 3)
                 self.assertEqual(
-                    [summary_sheet.cell(row=row_index, column=1).value for row_index in range(4, 6)],
-                    ["WN120", "WN124"],
+                    [summary_sheet.cell(row=row_index, column=1).value for row_index in range(4, 7)],
+                    ["WN120", "WN122", "WN124"],
                 )
                 self.assertEqual(
-                    [summary_sheet.cell(row=row_index, column=5).value for row_index in range(4, 6)],
-                    ["825066", "825059"],
+                    [summary_sheet.cell(row=row_index, column=5).value for row_index in range(4, 7)],
+                    ["825066", "825065", "825059"],
                 )
                 self.assertEqual(
-                    [summary_sheet.cell(row=row_index, column=11).value for row_index in range(4, 6)],
-                    ["BULK", "SAMPLE"],
+                    [summary_sheet.cell(row=row_index, column=11).value for row_index in range(4, 7)],
+                    ["BULK", "BULK", "SAMPLE"],
                 )
             finally:
                 workbook.close()

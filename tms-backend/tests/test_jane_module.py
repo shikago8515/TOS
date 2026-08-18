@@ -18,6 +18,7 @@ from modules.jane_module import JaneModule
 class JaneModuleWorkbookTests(unittest.TestCase):
     def setUp(self):
         self.module = JaneModule()
+        self.last_process_logs: List[str] = []
 
     def _tms_row(
         self,
@@ -81,6 +82,7 @@ class JaneModuleWorkbookTests(unittest.TestCase):
             )
 
             self.assertTrue(result["success"], result["message"])
+            self.last_process_logs = list(result["logs"])
             return openpyxl.load_workbook(result["output_path"], data_only=False)
 
     def _summary_working_article_rows(self, wb: openpyxl.Workbook) -> List[tuple[str, str]]:
@@ -834,7 +836,14 @@ class JaneModuleWorkbookTests(unittest.TestCase):
         wb = self._process_rows(rows)
 
         self.assertEqual(
-            ["Summary", "WN-1", "WN-2", "WN-10"],
+            [
+                "Summary",
+                "WN-1",
+                "WN-2",
+                "WN-10",
+                "PO_Text_Compare",
+                "Details_Compare",
+            ],
             wb.sheetnames,
         )
         self.assertEqual(
@@ -933,7 +942,15 @@ class JaneModuleWorkbookTests(unittest.TestCase):
             self._summary_working_order(wb),
         )
         self.assertEqual(
-            ["Summary", "RC2702OW000", "RC2702OW001", "RC2702OW005", "RC2702OW006"],
+            [
+                "Summary",
+                "RC2702OW000",
+                "RC2702OW001",
+                "RC2702OW005",
+                "RC2702OW006",
+                "PO_Text_Compare",
+                "Details_Compare",
+            ],
             wb.sheetnames,
         )
 
@@ -960,7 +977,180 @@ class JaneModuleWorkbookTests(unittest.TestCase):
 
         wb = self._process_rows(rows, working_filters=["WN-1", "WN-10", "WN-2"])
 
-        self.assertEqual(["Summary", "WN-1", "WN-2", "WN-10"], wb.sheetnames)
+        self.assertEqual(
+            [
+                "Summary",
+                "WN-1",
+                "WN-2",
+                "WN-10",
+                "PO_Text_Compare",
+                "Details_Compare",
+            ],
+            wb.sheetnames,
+        )
+
+    def test_process_adds_po_and_field_comparison_sheets(self) -> None:
+        rows = [
+            self._tms_row(
+                "WN-1",
+                "ART-1",
+                "GERMANY",
+                "1001",
+                1001,
+                10,
+                2,
+            ),
+            self._tms_row(
+                "WN-1",
+                "ART-1",
+                "GERMANY",
+                "1001",
+                1001,
+                20,
+                3,
+            ),
+        ]
+
+        wb = self._process_rows(rows)
+
+        self.assertIn("PO_Text_Compare", wb.sheetnames)
+        self.assertIn("Details_Compare", wb.sheetnames)
+        po_rows = list(
+            wb["PO_Text_Compare"].iter_rows(
+                min_row=2,
+                values_only=True,
+            )
+        )
+        self.assertEqual(1, len(po_rows))
+        self.assertEqual((True, True, "OK"), po_rows[0][1:4])
+
+        details = wb["Details_Compare"]
+        headers = [cell.value for cell in details[1]]
+        self.assertIn("Source - Shipment Mode", headers)
+        self.assertIn("Generated - Shipment Mode", headers)
+        self.assertIn("Source - 36", headers)
+        self.assertIn("Generated - 36", headers)
+        self.assertIn("Source - PO QTY", headers)
+        self.assertIn("Generated - EACH PO TOTAL QTY", headers)
+        status_col = headers.index("Status") + 1
+        self.assertEqual(
+            ["OK", "OK"],
+            [
+                details.cell(row_index, status_col).value
+                for row_index in (2, 3)
+            ],
+        )
+
+    def test_comparison_uses_generated_order_for_each_po_total_across_sections(
+        self,
+    ) -> None:
+        asian_size_row = self._tms_row(
+            "WN-1",
+            "ART-1",
+            "GERMANY",
+            "1001",
+            1001,
+            10,
+            2,
+        )
+        asian_size_row["Technical Size"] = "A38"
+        asian_size_row["Customer Size"] = "A/XS"
+        numeric_size_row = self._tms_row(
+            "WN-1",
+            "ART-1",
+            "GERMANY",
+            "1001",
+            1001,
+            20,
+            3,
+        )
+
+        workbook = self._process_rows(
+            [asian_size_row, numeric_size_row]
+        )
+
+        details = workbook["Details_Compare"]
+        headers = [cell.value for cell in details[1]]
+        status_col = headers.index("Status") + 1
+        self.assertEqual(
+            ["OK", "OK"],
+            [
+                details.cell(row_index, status_col).value
+                for row_index in (2, 3)
+            ],
+        )
+
+    def test_comparison_uses_safe_sheet_name_and_reserves_diagnostic_names(
+        self,
+    ) -> None:
+        rows = [
+            self._tms_row(
+                "WN/1",
+                "ART-1",
+                "GERMANY",
+                "1001",
+                1001,
+                10,
+                2,
+            ),
+            self._tms_row(
+                "po_text_compare",
+                "ART-2",
+                "GERMANY",
+                "1001",
+                1002,
+                10,
+                3,
+            ),
+        ]
+
+        workbook = self._process_rows(rows)
+
+        self.assertIn("WN-1", workbook.sheetnames)
+        self.assertIn("po_text_compare_1", workbook.sheetnames)
+        self.assertEqual(
+            "sourcing size",
+            workbook["po_text_compare_1"]["N1"].value,
+        )
+        self.assertEqual(
+            "PO Number",
+            workbook["PO_Text_Compare"]["A1"].value,
+        )
+        details = workbook["Details_Compare"]
+        headers = [cell.value for cell in details[1]]
+        status_col = headers.index("Status") + 1
+        self.assertEqual(
+            {"OK"},
+            {
+                details.cell(row_index, status_col).value
+                for row_index in range(2, details.max_row + 1)
+            },
+        )
+        self.assertEqual(
+            {"WN-1", "po_text_compare_1"},
+            {
+                details.cell(row_index, 1).value
+                for row_index in range(2, details.max_row + 1)
+            },
+        )
+        summary = workbook["Summary"]
+        renamed_summary_row = next(
+            row_index
+            for row_index in range(3, summary.max_row + 1)
+            if summary.cell(row_index, 2).value == "po_text_compare"
+        )
+        summary_formula = summary.cell(renamed_summary_row, 6).value
+        self.assertIsInstance(summary_formula, str)
+        self.assertIn(
+            "'po_text_compare_1'!",
+            summary_formula,
+        )
+        self.assertFalse(
+            any(
+                "统计区跳过" in log
+                for log in self.last_process_logs
+            )
+        )
 
 
 if __name__ == "__main__":

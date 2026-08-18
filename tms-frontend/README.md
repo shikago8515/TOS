@@ -63,7 +63,7 @@ npm run preview
 
 当前侧边栏和模块顺序以 `src/domain/moduleCatalog.ts` 为准。canonical 页面入口包括：
 
-- 基础、主数据与 Excel/PDF 处理：`/`、`/database/all-styles`、`/database/factory-oc`、`/jessca`、`/jessca/tc-inv-template`、`/jessca/packing-goods-description-check`、`/sophia-tina`、`/sophia/oc-available`、`/jane`、`/jane/finished-goods-merge`、`/jane-bom-summary`、`/jane-bom-compare`、`/jane-outbound-compare`、`/eric`、`/jason/pdf-reorder`、`/jason/result-set-excel`、`/draft-packing-compare`、`/tms-finance-internal-reconciliation`、`/tms-finance-work-sales`、`/iplex/dual-table-compare`、`/excel-template-mapper-test`。
+- 基础、主数据与 Excel/PDF 处理：`/`、`/database/factories`、`/database/all-styles`、`/database/delay-report`、`/database/factory-oc`、`/jessca`、`/jessca/tc-inv-template`、`/jessca/packing-goods-description-check`、`/sophia-tina`、`/sophia/oc-available`、`/jane`、`/jane/finished-goods-merge`、`/jane-bom-summary`、`/jane-bom-compare`、`/jane-outbound-compare`、`/eric`、`/jason/pdf-reorder`、`/jason/result-set-excel`、`/draft-packing-compare`、`/tms-finance-internal-reconciliation`、`/tms-finance-work-sales`、`/iplex/dual-table-compare`、`/excel-template-mapper-test`。
 - Jessica 浏览器自动化：`/web-automation/scenarios/shipping-automation`、`/web-automation/scenarios/xinlongtai-shipping-automation`、`/web-automation/scenarios/tc-inv-automation`、`/web-automation/scenarios/xo-tc-inv-automation`、`/web-automation/scenarios/po-auto-download`、`/web-automation/scenarios/packing-list-auto-download`、`/web-automation/scenarios/inspection-report-auto-download`、`/web-automation/scenarios/packing-list-dispatch-automation`、`/web-automation/scenarios/dispatch-automation`。
 - 其他浏览器自动化和工具：`/web-automation`、`/jane-sap`、`/jane-infornexus`、`/eric-infornexus`、`/adidas-materials`、`/automation-templates`、`/settings`。
 
@@ -79,11 +79,29 @@ npm run preview
 
 OC 主数据页面位于 `src/pages/database-all-styles/` 和 `src/pages/database-factory-oc/`，计算页面位于 `src/pages/sophia-oc-available/`；三者通过 `src/features/oc/` 共享类型、API client、数量格式化和工作台样式。All Styles 使用 Excel 式可编辑工作台，支持批量保存、撤销/重做、复制粘贴、多选筛选及 Factory Code 自动回填 Factory；FC Month 与 FC Qty (pcs) 均可留空。Factory OC 和 Release Order Quantity 的输入及数据库值均以件为单位；OC Available 页面转换为千件（`K pcs`）并最多显示三位小数。
 
+Delay Report 位于 `src/pages/database-delay-report/`，使用独立的 `/api/delay-reports/*` 持久化台账。页面沿用 All Styles 的 Excel 式工作台，固定展示 `Delay 汇总表` 的 24 个目标字段；导入向导支持选择 Sheet、表头行、来源列映射、预览校验、追加/更新/跳过重复数据和保存映射方案。
+
 Eric Infornexus 的 canonical 侧边栏入口是 `/#/eric-infornexus`，复用 `src/pages/infornexus-auto-add/`；Jane released Bulk 的 canonical 侧边栏入口是 `/#/jane-infornexus`，复用 `src/pages/shipping-automation-2/`。`/#/web-automation/scenarios/infornexus-auto-add` 和 `/#/web-automation/scenarios/shipping-automation-2` 只按现有通用场景兼容路径维护，不作为新功能扩展入口。
 
 Jessica 自动化页面按业务拥有独立源码目录：`src/pages/po-auto-download/`、`src/pages/packing-list-auto-download/`、`src/pages/inspection-report-auto-download/`、`src/pages/packing-list-dispatch-automation/` 和 `src/pages/sample-automation/`。页面负责上传、参数、运行状态和结果展示；Infor Nexus 登录、页面请求、文件下载、断点续跑和落盘细节留在 Electron automation executor 模块内处理。模板文件不固定放入前端 public，统一通过后端系统配置下载接口或自动化模板管理能力取得。
 
 浏览器开发模式默认使用 Hybrid：共享数据接口连接服务器后端，本机执行与处理接口连接本机 FastAPI `http://127.0.0.1:8000`。只有显式运行 `npm run dev:local` 时才是全本机后端联调；只有 `npm run dev:server` 或部署在 `/tos` 路径下时才是全量服务器后端。
+
+## Jessca Agent 本地试点
+
+本地验证入口为 `/#/jessca/agent`，只通过页面级 `jesscaAgentApi.ts` 调用本机
+`/api/agent/jessca/*`。页面不会保存确认令牌；用户必须先检查固定动作
+`jessca_invoice_check` 与已选文件，再确认执行。刷新后只能重新生成计划，不能恢复令牌。
+
+后端未启用、模型不可用或计划失败时，页面提供 `/#/jessca` 回退；原 Invoice 核对页面仍是
+正式支持路径。请只使用 `tms-backend/tests/fixtures/jessca_agent/README.md` 约定的合成样本
+进行本地 PoC 验证，不上传真实业务文件。
+
+前端专项检查：
+
+```powershell
+npx vitest run src/pages/jessca-agent/jesscaAgentPageSource.test.ts src/pages/jessca-agent/jesscaAgentApi.test.ts src/pages/jessca-agent/jesscaAgentModel.test.ts src/domain/moduleCatalog.test.ts src/app/router.test.ts
+```
 
 ## 迁移规则
 

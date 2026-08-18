@@ -42,7 +42,7 @@ describe('jasonResultSetExcelModel', () => {
     expect(buildDateFilterLabel('', '')).toBe('全部日期')
   })
 
-  it('builds summary items from backend counts, filters, and warnings', () => {
+  it('builds summary items from backend counts and labels lookup warnings as non-blocking diagnostics', () => {
     const summary = buildJasonResultSetExcelSummary(
       {
         success: true,
@@ -63,6 +63,7 @@ describe('jasonResultSetExcelModel', () => {
       },
     )
 
+    expect(summary[5]?.label).toBe('Lookup 提醒')
     expect(summary.map((item) => item.value)).toEqual([
       '1',
       '2026-07-01 TO 2026-07-31',
@@ -72,6 +73,35 @@ describe('jasonResultSetExcelModel', () => {
       '2',
       '已生成',
     ])
+    expect(summary[5]?.note).toContain('仅作诊断，不影响写入')
     expect(summary[5]?.note).toContain('missing lookup')
+  })
+
+  it('does not show unrelated warnings on the lookup summary card when lookup count is zero', () => {
+    const summary = buildJasonResultSetExcelSummary(
+      {
+        success: true,
+        message: 'ok',
+        output_file: 'jason_result.xlsx',
+        date_filter_label: '2026-07-01 TO 2026-07-31',
+        order_type_label: 'BULK',
+        written_row_count: 60,
+        not_shipped_row_count: 59,
+        partial_row_count: 1,
+        unknown_lookup_count: 0,
+        warnings: ['Result Set 已转换为 xlsx'],
+      },
+      {
+        resultSetFileCount: 1,
+        dateFilterLabel: '2026-07-01 TO 2026-07-31',
+        orderTypeLabel: 'BULK',
+      },
+    )
+
+    expect(summary[5]).toMatchObject({
+      label: 'Lookup 提醒',
+      value: '0',
+    })
+    expect(summary[5]?.note).toBeUndefined()
   })
 })

@@ -49,6 +49,8 @@ export interface AllStyleBatchResult {
 export interface FactoryDirectoryRecord {
   factory_code: string
   factory_name: string
+  is_active?: boolean
+  updated_at?: string
 }
 
 export interface FactoryDirectoryBatchResult {
@@ -119,13 +121,74 @@ export interface OcFactoryOption {
   factory_name: string
 }
 
+export interface OcPackOption {
+  season: string
+  pack: string
+}
+
+export interface OcFactoryRecord extends OcFactoryOption {
+  is_active: boolean
+  updated_at: string
+}
+
+export interface BatchUpdate<T> {
+  id: number
+  expected_updated_at: string
+  values: T
+}
+
+export interface BatchDelete {
+  id: number
+  expected_updated_at: string
+}
+
+export interface BatchCreate<T> {
+  values: T
+}
+
+export interface BatchSaveResponse {
+  created_count: number
+  updated_count: number
+  deleted_count: number
+  revision: number
+}
+
+export interface BatchRequest<T> {
+  creates: BatchCreate<T>[]
+  updates: BatchUpdate<T>[]
+  deletes: BatchDelete[]
+}
+
+export interface OcRevisionResponse {
+  revision: number
+  updated_at: string
+}
+
+export interface OcDraftRow<T> {
+  key: string
+  id?: number
+  expectedUpdatedAt?: string
+  values: T
+  original?: T
+  deleted: boolean
+}
+
 export interface OcFiltersResponse {
   year: number
   factories: OcFactoryOption[]
-  packs: string[]
-  pack_options: Array<{ pack: string; season: string }>
-  default_packs: string[]
   seasons: string[]
+  packs: OcPackOption[]
+  months: string[]
+  pack_options?: OcPackOption[]
+  default_packs?: string[]
+}
+
+export interface OcMasterFilterOptions {
+  factories: OcFactoryOption[]
+  seasons: string[]
+  packs: string[]
+  months: string[]
+  merchs: string[]
 }
 
 export interface AllStyleSummaryResponse extends PagedResponse<AllStyleSummaryRecord> {
@@ -154,7 +217,7 @@ export interface OcDetailRow {
 export interface OcSummaryRow {
   month: string
   factory_count: number
-  factories?: OcFactoryOption[]
+  factories: OcFactoryOption[]
   capacity_value: QuantityValue
   existing_order_quantity: QuantityValue
   planned_total_order: QuantityValue
@@ -177,11 +240,25 @@ export interface OcMatrixResponse {
   warnings: OcWarning[]
 }
 
+export type OcSortBy =
+  | 'factory_code'
+  | 'factory_name'
+  | 'month'
+  | 'capacity_value'
+  | 'existing_order_quantity'
+  | 'planned_total_order'
+  | 'oc_available'
+
+export type OcSortOrder = 'asc' | 'desc'
+
 export interface OcQuery {
   year: number
   factoryCodes: string[]
+  seasons: string[]
   packs: string[]
   months: string[]
+  sortBy?: OcSortBy
+  sortOrder?: OcSortOrder
 }
 
 export interface StatusOverridePayload {
@@ -191,7 +268,18 @@ export interface StatusOverridePayload {
   status: 'Y' | 'N'
 }
 
+export interface StatusOverrideBatchCell {
+  factory_code: string
+  order_month: string
+  pack: string
+  status: 'Y' | 'N' | null
+}
+
+export interface StatusOverrideBatchRequest {
+  cells: StatusOverrideBatchCell[]
+}
+
 export interface StatusOverrideBatchResult {
   updated_count: number
-  updated_by: string
+  updated_by?: string
 }

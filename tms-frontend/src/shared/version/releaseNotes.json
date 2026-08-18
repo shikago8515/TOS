@@ -1,20 +1,51 @@
 {
-  "version": "1.0.0-beta.3.131",
-  "date": "2026-08-10",
-  "noticeId": "2026-08-10-v1.0.0-beta.3.131",
+  "version": "1.0.0-beta.3.142",
+  "date": "2026-08-17",
+  "noticeId": "2026-08-17-v1.0.0-beta.3.142",
   "showPopup": true,
   "added": [
-    "完善产能工作簿与可用量核算",
-    "新增数据库驱动的工厂目录动态表单，支持批量新增、更新、Excel 两列粘贴与安全删除"
+    "添加受监督TOS Agent工作台",
+    "添加Jessca Agent试点页面",
+    "添加Jessca Agent前端模型",
+    "添加Jessca本地Agent API",
+    "添加Jessca Agent确认状态机",
+    "添加Jessca Agent输入规划",
+    "添加Jessca Agent模型网关"
   ],
   "improved": [
-    "All Styles 支持按可见列动态汇总：隐藏 FC Month 时跨月份合计，同时隐藏 Factory Code 与 Factory 时跨工厂合计"
+    "精简Jessca Agent规划上下文",
+    "抽取Jessca发票核对执行服务"
   ],
   "fixed": [
-    "保持工作簿全屏并启用缩放",
-    "优化 Ticket 归属定时任务弹窗布局，在单个桌面视口内完整显示并约束列表内部滚动",
-    "批量读取 Ticket 归属历史附件并允许定时任务列表优先显示，缩短弹窗、历史页面和状态刷新等待时间",
-    "校准 Ticket 归属定时任务弹窗左右卡片高度并修正底部操作区，确保底边水平对齐且按钮完整可见"
+    "跳过Electron二进制下载",
+    "避免NodeSource npm依赖冲突",
+    "隔离并稳定 Infor Nexus 批量执行",
+    "重试未完成的 PageResolver 跳转",
+    "禁止自动点击 Approve",
+    "脱敏 Jessca Agent 模型错误日志",
+    "阻止Jessca Agent缺失输入确认",
+    "处理Jessca Agent模型地址标点",
+    "加固Jessca Agent路径扫描",
+    "修正Jessca Agent评估边界",
+    "修复Jessca Agent确认输出目录",
+    "收紧Jessca Agent规划修复边界",
+    "完善Jessca Agent真实模型规划协议",
+    "锁定Jessca Agent规划失败状态",
+    "完善Jessca Agent规划失败回退",
+    "修复Jessca Agent恢复竞态",
+    "完善Jessca Agent页面交互状态",
+    "完善Jessca Agent前端状态续接",
+    "收紧Jessca Agent前端确认凭据",
+    "收口Jessca Agent中断状态",
+    "完善Jessca Agent生命周期契约",
+    "完善Jessca Agent集成边界",
+    "收紧Jessca路径脱敏匹配",
+    "完善Jessca执行日志脱敏",
+    "恢复Jessca结果下载兼容",
+    "收紧Jessca执行结果边界",
+    "收紧Jessca Agent公开错误边界",
+    "完善Jessca Agent解析异常边界",
+    "收紧Jessca Agent输入规划边界"
   ],
   "modules": [],
   "sections": []

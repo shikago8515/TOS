@@ -13,7 +13,9 @@ describe('SophiaOcAvailablePage source', () => {
     expect(pageSource).toContain('<OcWorkbookShell')
     expect(pageSource).toContain('<OcWorkbookTabs')
     expect(pageSource).toContain('v-model="year"')
-    expect(pageSource).toContain('v-model="selectedFactories"')
+    expect(pageSource).toContain('v-model="selectedFactoryCodes"')
+    expect(pageSource).toContain('v-model="selectedSeasons"')
+    expect(pageSource).toContain('v-model="selectedMonths"')
     expect(pageSource).toContain('v-model="selectedPacks"')
     expect(pageSource).toContain('v-model="selectedMonths"')
     expect(pageSource).toContain('accept=".xlsx"')
@@ -33,16 +35,16 @@ describe('SophiaOcAvailablePage source', () => {
 
   it('keeps calculated availability read-only while allowing Y/N overrides', () => {
     expect(pageSource).toContain('formatQuantityInK(scope.row.oc_available)')
-    expect(pageSource).toContain('changeStatus(scope.row, pack, value)')
+    expect(pageSource).toContain('applyCellStatus(scope.row, pack, normalizeStatus(value))')
     expect(pageSource).toContain('<ElOption label="Y" value="Y" />')
     expect(pageSource).toContain('<ElOption label="N" value="N" />')
-    expect(pageSource).toContain("changePackStatus(pack, 'Y')")
-    expect(pageSource).toContain("changePackStatus(pack, 'N')")
-    expect(pageSource).toContain('saveStatusOverridesBatch')
+    expect(pageSource).toContain("applyStatus(pack, status, 'filtered')")
+    expect(pageSource).toContain('applySelectedStatus(null)')
+    expect(pageSource).toContain('useSophiaOcAvailable')
   })
 
   it('shows concrete factories in the summary instead of only a count', () => {
-    expect(pageSource).toContain('summaryFactories(scope.row)')
-    expect(pageSource).toContain('row.factories || []')
+    expect(pageSource).toContain('formatSummaryFactories(scope.row)')
+    expect(pageSource).not.toContain('scope.row.factory_count')
   })
 })

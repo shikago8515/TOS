@@ -22,6 +22,12 @@ describe('shipping PDF reconciliation page integration', () => {
     expect(source).toContain('<ShippingPdfReconciliationPanel')
     expect(source).toMatch(/class="sa-card__ft sa-artifacts"[\s\S]*?<ShippingPdfReconciliationPanel/u)
     expect(source).toContain('自动化执行完成，正在核对结果，请稍后。')
+    expect(source).toContain('panel.beginAutomaticPreparation({')
+    expect(source).toContain('panel.failAutomaticPreparation(')
+    expect(source).not.toContain('updateShippingArtifactLinks(j)')
+    expect(source).toContain('resultExcelFileName: reconciliationOutcome.output_file')
+    expect(source).toContain("title: '执行完成'")
+    expect(source).toContain('const fullChainCompleted = res.ok')
     expect(source).toContain("fileRole: 'result_excel'")
     expect(source).toContain(
       "const hasFinalResultWorkbook = additionalFiles.some((file) => file.fileRole === 'result_excel')",
@@ -51,6 +57,8 @@ describe('shipping PDF reconciliation page integration', () => {
     expect(source).toContain('role="dialog"')
     expect(source).toContain('aria-modal="true"')
     expect(source).toContain('dialogOpen.value = true')
+    expect(source).toContain('function beginAutomaticPreparation(')
+    expect(source).toContain('function failAutomaticPreparation(')
     expect(source).toContain('@drop.prevent.stop="handleExcelDrop"')
     expect(source).toContain('@drop.prevent.stop="handlePdfDrop"')
     expect(source).toContain('removeManualPdf(index)')

@@ -937,6 +937,8 @@ async function resolveAutomationAppRuntime(appId, options, updateOptions = {}) {
     return null
   }
 
+  // bundled 与缓存模块都是本地可运行候选项；远端清单只能在此基础上产生受校验的更新，
+  // 不能因为网络检查失败而阻断原有自动化启动。
   const bundled = buildAutomationAppRuntime(
     automationApp,
     getAutomationAppPath(options.automationAppRoot, automationApp),
@@ -954,6 +956,8 @@ async function resolveAutomationAppRuntime(appId, options, updateOptions = {}) {
     return selected
   }
 
+  // 模块包与 Helper API 可能不同步。版本门禁必须在下载替换前执行，避免新模块调用
+  // 旧 Helper 不具备的能力后出现难以恢复的启动失败。
   if (!isHelperVersionCompatible(options.helperVersion, remoteModule.requiredHelperVersion)) {
     return {
       ...selected,
@@ -966,6 +970,7 @@ async function resolveAutomationAppRuntime(appId, options, updateOptions = {}) {
   }
 
   try {
+    // 安装失败时继续使用已选中的本地版本，并把错误交给调用方展示；热更新不可降低可用性。
     selected = await installAutomationModule(remoteModule, options)
   } catch (error) {
     selected = {
@@ -1017,6 +1022,7 @@ async function syncAutomationModules(options = {}) {
     return result
   }
 
+  // 仅注册表中的内置 app 会参与同步；远端清单不能借由未知 id 注入新的可执行模块。
   const remoteModules = new Map(
     normalizeManifestModules(manifest).map((item) => [item.id, item]),
   )
@@ -1048,6 +1054,8 @@ async function syncAutomationModules(options = {}) {
       continue
     }
 
+    // normalizeRemoteAutomationModule 会解析下载地址和 SHA-256；后续安装只接受经过该
+    // 规范化流程的包描述，避免使用未绑定清单来源的安装参数。
     const remoteModule = normalizeRemoteAutomationModule(remoteInfo, bundled, manifestUrl)
     moduleResult.remoteVersion = remoteModule.version || ''
     moduleResult.remoteSha256 = normalizePackageSha(remoteModule.packageSha256)
@@ -1076,6 +1084,8 @@ async function syncAutomationModules(options = {}) {
       moduleResult.installedSha256 = normalizePackageSha(installed.packageSha256)
       result.installed += 1
 
+      // 磁盘上的新模块不会替换已启动的 Node 进程。检测到运行实例时只标记待重启，
+      // 防止界面误报“已安装”即表示当前执行器已切换版本。
       const runningHealth = await requestAutomationAppHealthPayload(installed, Number(options.moduleHealthTimeoutMs || 700))
       if (runningHealth) {
         moduleResult.status = 'installed-pending-restart'

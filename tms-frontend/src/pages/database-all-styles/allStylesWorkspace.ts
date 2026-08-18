@@ -1,7 +1,9 @@
 import type {
   AllStyleBatchItem,
+  AllStylePayload,
   AllStyleRecord,
   AllStyleSummaryRecord,
+  BatchRequest,
   FactoryDirectoryRecord,
 } from '../../features/oc/ocTypes'
 import { parseQuantity } from '../../features/oc/ocFormatters'
@@ -9,6 +11,8 @@ import { parseQuantity } from '../../features/oc/ocFormatters'
 export interface EditableAllStyleRow {
   key: string
   id?: number
+  updatedAt?: string
+  originalFactoryCode?: string
   pack: string
   season: string
   workingNumber: string
@@ -45,6 +49,8 @@ export function toEditableAllStyleRow(record: AllStyleRecord): EditableAllStyleR
   return {
     key: `record-${record.id}`,
     id: record.id,
+    updatedAt: record.updated_at || '',
+    originalFactoryCode: record.factory_code,
     pack: record.pack,
     season: record.season,
     workingNumber: record.working_number,
@@ -122,7 +128,10 @@ export function toBatchItem(row: EditableAllStyleRow): AllStyleBatchItem {
   }
 }
 
-export function validateEditableRow(row: EditableAllStyleRow): string[] {
+export function validateEditableRow(
+  row: EditableAllStyleRow,
+  factories: FactoryDirectoryRecord[] = [],
+): string[] {
   const missing: string[] = []
   if (!row.pack.trim()) missing.push('Pack')
   if (!row.season.trim()) missing.push('Season')
@@ -130,10 +139,87 @@ export function validateEditableRow(row: EditableAllStyleRow): string[] {
   if (!row.factoryCode.trim()) missing.push('Factory Code')
   if (!row.factoryName.trim()) missing.push('Factory')
   if (!row.merch.trim()) missing.push('Merch')
+  const factoryCode = row.factoryCode.trim().toUpperCase()
+  const factory = factories.find(
+    (entry) => entry.factory_code.trim().toUpperCase() === factoryCode,
+  )
+  const usesOriginalInactiveFactory = Boolean(
+    row.id
+      && row.originalFactoryCode?.trim().toUpperCase() === factoryCode,
+  )
+  if (
+    factoryCode
+      && factories.length
+      && (!factory || (factory.is_active === false && !usesOriginalInactiveFactory))
+  ) {
+    missing.push('Factory Code')
+  }
+  const hasMonth = Boolean(row.fcMonth.trim())
+  const hasQuantity = row.fcQuantity !== null
+  if (hasMonth && !hasQuantity) missing.push('FC Qty (pcs)')
+  if (!hasMonth && hasQuantity) missing.push('FC Month')
+  if (hasMonth && !/^\d{4}-(0[1-9]|1[0-2])$/.test(row.fcMonth.trim())) {
+    missing.push('FC Month')
+  }
   if (row.fcQuantity !== null && (!Number.isFinite(row.fcQuantity) || row.fcQuantity < 0)) {
     missing.push('FC Qty (pcs)')
   }
-  return missing
+  if (row.id && !row.updatedAt) missing.push('更新版本')
+  return [...new Set(missing)]
+}
+
+export interface DeletedRowVersion {
+  id: number
+  expectedUpdatedAt: string
+}
+
+function toPayload(row: EditableAllStyleRow): AllStylePayload {
+  const { id: _id, ...payload } = toBatchItem(row)
+  return payload
+}
+
+export function buildAllStylesBatchRequest(
+  changedRows: EditableAllStyleRow[],
+  deletedRows: DeletedRowVersion[],
+): BatchRequest<AllStylePayload> {
+  return {
+    creates: changedRows
+      .filter((row) => !row.id)
+      .map((row) => ({ values: toPayload(row) })),
+    updates: changedRows
+      .filter((row): row is EditableAllStyleRow & { id: number } => Boolean(row.id))
+      .map((row) => ({
+        id: row.id,
+        expected_updated_at: row.updatedAt || '',
+        values: toPayload(row),
+      })),
+    deletes: deletedRows.map((row) => ({
+      id: row.id,
+      expected_updated_at: row.expectedUpdatedAt,
+    })),
+  }
+}
+
+export type QuantityBatchMode = 'set' | 'increase' | 'decrease'
+
+export function applyAllStyleQuantityBatch(
+  rows: EditableAllStyleRow[],
+  selectedKeys: ReadonlySet<string>,
+  mode: QuantityBatchMode,
+  amount: number | null,
+): EditableAllStyleRow[] {
+  return rows.map((row) => {
+    if (!selectedKeys.has(row.key)) return row
+    if (mode === 'set') return { ...row, fcQuantity: amount, dirty: true }
+    if (amount === null || !Number.isFinite(amount) || amount < 0) return row
+    if (row.fcQuantity === null || !Number.isFinite(row.fcQuantity)) return row
+    const direction = mode === 'increase' ? 1 : -1
+    return {
+      ...row,
+      fcQuantity: Math.max(0, row.fcQuantity + direction * amount),
+      dirty: true,
+    }
+  })
 }
 
 export function serializeRowsForClipboard(rows: EditableAllStyleRow[]): string {

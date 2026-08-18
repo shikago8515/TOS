@@ -1238,6 +1238,8 @@ async function runPackingListAutoDownload(
 ): Promise<void> {
   if (sending.value) return
   const isResumeRun = resumeMode === 'continue' || resumeMode === 'retry-failed'
+  // continue/retry-failed 使用服务端已归档的批次源文件；new/restart 则以当前选择的文件新建批次。
+  // 因此恢复执行时不要求用户再次选择本地 Excel，避免本地文件与 checkpoint 脱节。
   if (!validatePackingListDownloadInputs({ requireFile: !isResumeRun })) return
   if (!await ensureReady()) {
     setNotReady()
@@ -1265,6 +1267,8 @@ async function runPackingListAutoDownload(
     // Resolve one storage authority for this whole run. Every run/batch/
     // attempt/checkpoint/file request below is pinned to this exact base URL.
     storageBackendBaseUrl = await resolvePinnedStorageBackendBaseUrl()
+    // Run Record 记录用户可见的整次执行，Batch/Attempt 记录可恢复的业务批次与本次尝试；
+    // 继续执行必须复用原 Run Record，保证历史、产物和状态不会被拆成两次运行。
     runRecord = isResumeRun && batchToResume?.runId
       ? createRunRecordReference(batchToResume)
       : await createBackendRunRecord(file, storageBackendBaseUrl)
@@ -1276,6 +1280,8 @@ async function runPackingListAutoDownload(
       runRecord,
     })
     const credentialPayload = await buildCredentialPayload()
+    // 本地执行器同时接收凭据、源文件和 checkpoint 快照，才能在进程中断后按同一后端
+    // 批次继续，而不会把下载进度写入默认或错误的存储端。
     const payload: Record<string, unknown> = {
       fileName: batchContext.fileName,
       fileBase64: batchContext.fileBase64,
@@ -1375,6 +1381,8 @@ async function runPackingListAutoDownload(
     void showAppAlert(friendlyMessage, { tone: 'error' })
     await finishBackendRunRecord(runRecord, false, statusText.value, { ok: false, message: statusText.value }, storageBackendBaseUrl).catch(() => {})
   } finally {
+    // 无论执行器返回成功、业务失败还是网络异常，都结束轮询并刷新三个状态来源，
+    // 防止页面继续显示过期进度或遗留“执行中”状态。
     stopProgressPolling()
     sending.value = false
     await refreshCurrentBatch().catch(() => {})

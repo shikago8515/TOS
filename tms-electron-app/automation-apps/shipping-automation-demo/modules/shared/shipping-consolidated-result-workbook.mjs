@@ -3,6 +3,7 @@ import {
 } from "./infornexus-document-feedback.mjs";
 
 export const SHIPPING_RESULT_SHEET_NAME = "自动化结果";
+export const SHIPPING_CARTON_RANGE_CHECK_SHEET_NAME = "Cartons核对结果";
 
 const RESULT_HEADERS = Object.freeze([
   "设备ID",
@@ -15,6 +16,32 @@ const RESULT_HEADERS = Object.freeze([
   "Approve",
   "Approve报错描述",
   "错误/说明",
+]);
+
+const CARTON_RANGE_CHECK_HEADERS = Object.freeze([
+  "核对结果",
+  "PO NUMBER",
+  "Excel行号",
+  "change equipment ID",
+  "Excel cartons",
+  "应有箱号",
+  "浏览器 Range 原文",
+  "浏览器展开箱号",
+  "浏览器唯一箱数",
+  "缺失箱号",
+  "超出箱号",
+  "重复/交叉箱号",
+  "Range格式异常",
+  "核对说明",
+  "提示",
+  "浏览器结果行数",
+  "匹配PO行数",
+  "Shipment处理结果",
+  "Shipment失败原因",
+  "QTY",
+  "PODD DATE",
+  "inv number",
+  "remark",
 ]);
 
 const DESCRIPTION_PALETTE = Object.freeze([
@@ -33,7 +60,7 @@ const DESCRIPTION_PALETTE = Object.freeze([
 ]);
 
 export async function createShippingConsolidatedResultWorkbookBuffer(options = {}) {
-  const { sourceWorkbookBuffer, result, poRows, xlsx, exceljs } = options;
+  const { sourceWorkbookBuffer, result, poRows, cartonRangeCheckRows, xlsx, exceljs } = options;
   if (!Buffer.isBuffer(sourceWorkbookBuffer) || sourceWorkbookBuffer.length === 0) {
     throw new Error("Shipping result workbook requires the original uploaded workbook buffer.");
   }
@@ -47,17 +74,23 @@ export async function createShippingConsolidatedResultWorkbookBuffer(options = {
     cellStyles: true,
   });
   removeWorksheet(workbook, SHIPPING_RESULT_SHEET_NAME);
+  removeWorksheet(workbook, SHIPPING_CARTON_RANGE_CHECK_SHEET_NAME);
   const resultRows = buildShippingAutomationResultRows(result, poRows);
   const displayRows = resultRows.map((row) => RESULT_HEADERS.map((header) => row[header] ?? ""));
   const worksheet = xlsx.utils.aoa_to_sheet([RESULT_HEADERS, ...displayRows]);
   xlsx.utils.book_append_sheet(workbook, worksheet, SHIPPING_RESULT_SHEET_NAME);
+  const cartonRows = Array.isArray(cartonRangeCheckRows) ? cartonRangeCheckRows : [];
+  const cartonDisplayRows = cartonRows.map((row) => CARTON_RANGE_CHECK_HEADERS.map((header) => row?.[header] ?? ""));
+  const cartonWorksheet = xlsx.utils.aoa_to_sheet([CARTON_RANGE_CHECK_HEADERS, ...cartonDisplayRows]);
+  cartonWorksheet["!autofilter"] = { ref: `A1:W${Math.max(1, cartonDisplayRows.length + 1)}` };
+  xlsx.utils.book_append_sheet(workbook, cartonWorksheet, SHIPPING_CARTON_RANGE_CHECK_SHEET_NAME);
 
   const convertedBuffer = xlsx.write(workbook, {
     type: "buffer",
     bookType: "xlsx",
     cellStyles: true,
   });
-  return styleShippingAutomationResultWorkbook(convertedBuffer, resultRows, exceljs);
+  return styleShippingAutomationResultWorkbook(convertedBuffer, resultRows, cartonRows, exceljs);
 }
 
 export function buildShippingAutomationResultRows(result = {}, poRows = []) {
@@ -173,7 +206,7 @@ function getApproveValidationGroups(approve) {
   return groupInforNexusValidationDescriptions(approve?.feedback?.validationErrors);
 }
 
-async function styleShippingAutomationResultWorkbook(buffer, resultRows, exceljs) {
+async function styleShippingAutomationResultWorkbook(buffer, resultRows, cartonRows, exceljs) {
   const workbook = new exceljs.Workbook();
   await workbook.xlsx.load(buffer);
   const worksheet = workbook.getWorksheet(SHIPPING_RESULT_SHEET_NAME);
@@ -214,7 +247,71 @@ async function styleShippingAutomationResultWorkbook(buffer, resultRows, exceljs
       row.getCell(9).font = { name: "Microsoft YaHei", size: 10, bold: true, color: { argb: palette.font } };
     }
   }
+  styleCartonRangeCheckWorksheet(
+    workbook.getWorksheet(SHIPPING_CARTON_RANGE_CHECK_SHEET_NAME),
+    cartonRows,
+  );
   return Buffer.from(await workbook.xlsx.writeBuffer());
+}
+
+function styleCartonRangeCheckWorksheet(worksheet, cartonRows = []) {
+  if (!worksheet) return;
+  worksheet.views = [{ state: "frozen", ySplit: 1, xSplit: 2 }];
+  worksheet.autoFilter = { from: "A1", to: `W${Math.max(1, worksheet.rowCount)}` };
+  worksheet.getRow(1).height = 30;
+  worksheet.getRow(1).eachCell((cell) => {
+    cell.font = { name: "Microsoft YaHei", size: 10, bold: true, color: { argb: "FFFFFFFF" } };
+    cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1F4E78" } };
+    cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+  });
+
+  const widths = [12, 16, 11, 22, 14, 15, 34, 24, 17, 18, 18, 22, 21, 46, 28, 18, 14, 20, 52, 12, 14, 21, 24];
+  widths.forEach((width, index) => { worksheet.getColumn(index + 1).width = width; });
+  for (let rowNumber = 2; rowNumber <= worksheet.rowCount; rowNumber += 1) {
+    const row = worksheet.getRow(rowNumber);
+    const sourceRow = cartonRows[rowNumber - 2] || {};
+    row.height = calculateCartonRangeRowHeight(row);
+    row.eachCell({ includeEmpty: true }, (cell, columnNumber) => {
+      cell.font = { name: "Microsoft YaHei", size: 10, color: { argb: "FF1F2937" } };
+      cell.alignment = {
+        horizontal: [3, 5, 9, 16, 17, 20].includes(columnNumber) ? "right" : "left",
+        vertical: "top",
+        wrapText: true,
+      };
+      cell.border = {
+        top: { style: "thin", color: { argb: "FFD9E2F3" } },
+        left: { style: "thin", color: { argb: "FFD9E2F3" } },
+        bottom: { style: "thin", color: { argb: "FFD9E2F3" } },
+        right: { style: "thin", color: { argb: "FFD9E2F3" } },
+      };
+    });
+    applyCartonRangeStatusStyle(row.getCell(1), sourceRow["核对结果"]);
+    applyCartonRangeStatusStyle(row.getCell(18), sourceRow["Shipment处理结果"]);
+  }
+}
+
+function applyCartonRangeStatusStyle(cell, rawStatus) {
+  const status = normalizeText(rawStatus);
+  const palette = /匹配|成功/.test(status)
+    ? { fill: "FFC6EFCE", font: "FF006100" }
+    : /未校验|跳过/.test(status)
+      ? { fill: "FFFFEB9C", font: "FF9C6500" }
+      : /不匹配|失败|异常/.test(status)
+        ? { fill: "FFFFC7CE", font: "FF9C0006" }
+        : null;
+  if (!palette) return;
+  cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: palette.fill } };
+  cell.font = { name: "Microsoft YaHei", size: 10, bold: true, color: { argb: palette.font } };
+}
+
+function calculateCartonRangeRowHeight(row) {
+  let lines = 1;
+  for (const columnNumber of [7, 8, 10, 11, 12, 13, 14, 15, 19, 23]) {
+    const value = normalizeText(row.getCell(columnNumber).value);
+    const divisor = [14, 19].includes(columnNumber) ? 42 : 30;
+    lines = Math.max(lines, value.split("\n").length, Math.ceil(value.length / divisor));
+  }
+  return Math.min(100, Math.max(22, lines * 16));
 }
 
 function applyStatusStyle(cell, status) {

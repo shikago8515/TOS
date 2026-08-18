@@ -8,6 +8,10 @@ import {
   closeOwnedPage,
   fillLocatorAndVerify,
 } from "../automation-apps/shipping-automation-demo/modules/shared/idempotent-actions.mjs";
+import {
+  isTcInvCommercialInvoiceUrl,
+  isTcInvPageResolverUrl,
+} from "../automation-apps/shipping-automation-demo/modules/tc-inv-automation/workflow.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(__dirname, "../automation-apps/shipping-automation-demo");
@@ -98,4 +102,29 @@ test("critical production form workflows require post-fill readback", async () =
   assert.match(tcSource, /fillLocatorAndVerify\(amountInput/);
   assert.match(xoSource, /applyAdjustmentRow as applySharedTcInvAdjustmentRow/);
   assert.match(xoSource, /applySharedTcInvAdjustmentRow\(page,/);
+});
+
+test("TC INV distinguishes PageResolver from a resolved CommercialInvoice page", () => {
+  const pageResolverUrl = "https://network.infornexus.com/en/trade/PageResolver?pageResolverType=InvoicePageResolver&originType=Shipment&originKey=591565260977&destination=CommercialInvoice";
+  const commercialInvoiceUrl = "https://network.infornexus.com/en/trade/CommercialInvoice?key=591564692717";
+
+  assert.equal(isTcInvPageResolverUrl(pageResolverUrl), true);
+  assert.equal(isTcInvCommercialInvoiceUrl(pageResolverUrl), false);
+  assert.equal(isTcInvPageResolverUrl(commercialInvoiceUrl), false);
+  assert.equal(isTcInvCommercialInvoiceUrl(commercialInvoiceUrl), true);
+});
+
+test("TC INV reopens a PageResolver invoice up to three times before recording failure", async () => {
+  const tcSource = await readFile(
+    path.join(appRoot, "modules/tc-inv-automation/workflow.mjs"),
+    "utf8",
+  );
+
+  assert.match(tcSource, /TC_INV_DETAIL_PAGE_RESOLVER_MAX_RETRIES\s*=\s*3/);
+  assert.match(tcSource, /waitForInvoiceDetailReady\(page, config\)/);
+  assert.match(tcSource, /await waitForPageSettled\(page, config\);\s+return readInvoiceDetailReadiness\(page\);/);
+  assert.match(tcSource, /if \(!lastReadiness\.pageResolver \|\| retriesExhausted\)/);
+  assert.match(tcSource, /await openInvoicesPage\(page, config, log, runId\)/);
+  assert.match(tcSource, /await applyInvoiceFilter\(page, invoiceNumber, config\)/);
+  assert.match(tcSource, /CommercialInvoice\/Build\/Preview did not become ready/);
 });
