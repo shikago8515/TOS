@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.147",
-  "tag": "v1.0.0-beta.3.147",
-  "gitSha": "415b6d92e113f044468a32a30936510bbe3ba24e",
+  "version": "1.0.0-beta.3.148",
+  "tag": "v1.0.0-beta.3.148",
+  "gitSha": "66274100bd74ca90ade4646255e71c5c3a3d738c",
   "releaseDate": "2026-08-19",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.147",
+    "version": "1.0.0-beta.3.148",
     "date": "2026-08-19",
-    "noticeId": "2026-08-19-v1.0.0-beta.3.147",
+    "noticeId": "2026-08-19-v1.0.0-beta.3.148",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "fall back from stalled server requests"
+      "pass request origin into page fetch"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.147",
-    "version": "1.0.0-beta.3.147",
+    "noticeId": "v1.0.0-beta.3.148",
+    "version": "1.0.0-beta.3.148",
     "releaseDate": "2026-08-19",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "fall back from stalled server requests"
+          "pass request origin into page fetch"
         ]
       }
     ]
