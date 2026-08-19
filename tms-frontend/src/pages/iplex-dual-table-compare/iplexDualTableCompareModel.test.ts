@@ -7,7 +7,48 @@ import {
   findSuggestedColumn,
   getIplexDualTablePreviewRows,
   iplexDualTableCompareModuleId,
+  type IplexDualTableAutoSelection,
 } from './iplexDualTableCompareModel'
+
+function createValidAutoSelection(
+  poKeyHeaders: IplexDualTableAutoSelection['poInspection']['selected_sheet']['headers'],
+): IplexDualTableAutoSelection {
+  return {
+    poFile: new File(['po'], 'PO with Adjustment 3LP.xlsx'),
+    rcFile: new File(['rc'], 'RC2620OW014 AD YTIC.xls'),
+    poInspection: {
+      sheets: [],
+      selected_sheet: {
+        name: 'PO Sheet',
+        header_row: 1,
+        max_row: 10,
+        max_column: 32,
+        data_row_count: 9,
+        headers: [
+          ...poKeyHeaders,
+          { index: 8, letter: 'H', label: 'Total Adjustment Amount', sample_value: '9.61' },
+          { index: 31, letter: 'AE', label: 'Adjustment_per_unit', sample_value: '0.0155' },
+          { index: 32, letter: 'AF', label: 'Total Adjustment Amount', sample_value: '9.61' },
+        ],
+      },
+    },
+    rcInspection: {
+      sheets: [],
+      selected_sheet: {
+        name: 'RC Sheet',
+        header_row: 1,
+        max_row: 10,
+        max_column: 10,
+        data_row_count: 9,
+        headers: [
+          { index: 3, letter: 'C', label: 'BUYER ORDER NO.', sample_value: '0902893220' },
+          { index: 7, letter: 'G', label: 'SHAS PRICE PER UNIT', sample_value: '0.0855' },
+          { index: 10, letter: 'J', label: 'TOTAL ADJUSTMENT', sample_value: '31.81' },
+        ],
+      },
+    },
+  }
+}
 
 describe('iplexDualTableCompareModel', () => {
   it('summarizes processing counts for result display', () => {
@@ -49,6 +90,16 @@ describe('iplexDualTableCompareModel', () => {
     expect(findSuggestedColumn(headers, 'Missing')).toBe(0)
   })
 
+  it('matches PO Number before the legacy PO # alias', () => {
+    const headers = [
+      { index: 1, label: 'PO #', letter: 'A', sample_value: 'legacy' },
+      { index: 5, label: 'PO Number', letter: 'E', sample_value: 'canonical' },
+    ]
+
+    expect(findSuggestedColumn(headers, ['PO Number', 'PO #'], { preferredLetter: 'A' })).toBe(5)
+    expect(findSuggestedColumn(headers.slice(0, 1), ['PO Number', 'PO #'], { preferredLetter: 'A' })).toBe(1)
+  })
+
   it('maps PO adjustment columns into the RC output table for processing', () => {
     const poFile = new File(['po'], 'PO with Adjustment 3LP.xlsx')
     const rcFile = new File(['rc'], 'RC2620OW014 AD YTIC.xls')
@@ -87,47 +138,13 @@ describe('iplexDualTableCompareModel', () => {
   })
 
   it('builds processing config from fixed iPlex business columns automatically', () => {
-    const poFile = new File(['po'], 'PO with Adjustment 3LP.xlsx')
-    const rcFile = new File(['rc'], 'RC2620OW014 AD YTIC.xls')
+    const selection = createValidAutoSelection([
+      { index: 1, letter: 'A', label: 'PO Number', sample_value: '0901' },
+    ])
+    const request = buildAutoIplexDualTableCompareProcessRequest(selection)
 
-    const request = buildAutoIplexDualTableCompareProcessRequest({
-      poFile,
-      rcFile,
-      poInspection: {
-        sheets: [],
-        selected_sheet: {
-          name: 'PO Sheet',
-          header_row: 1,
-          max_row: 10,
-          max_column: 32,
-          data_row_count: 9,
-          headers: [
-            { index: 1, letter: 'A', label: 'PO #', sample_value: '0901' },
-            { index: 8, letter: 'H', label: 'Total Adjustment Amount', sample_value: '9.61' },
-            { index: 31, letter: 'AE', label: 'Adjustment_per_unit', sample_value: '0.0155' },
-            { index: 32, letter: 'AF', label: 'Total Adjustment Amount', sample_value: '9.61' },
-          ],
-        },
-      },
-      rcInspection: {
-        sheets: [],
-        selected_sheet: {
-          name: 'RC Sheet',
-          header_row: 1,
-          max_row: 10,
-          max_column: 10,
-          data_row_count: 9,
-          headers: [
-            { index: 3, letter: 'C', label: 'BUYER ORDER NO.', sample_value: '0902893220' },
-            { index: 7, letter: 'G', label: 'SHAS PRICE PER UNIT', sample_value: '0.0855' },
-            { index: 10, letter: 'J', label: 'TOTAL ADJUSTMENT', sample_value: '31.81' },
-          ],
-        },
-      },
-    })
-
-    expect(request.mainFile).toBe(rcFile)
-    expect(request.lookupFile).toBe(poFile)
+    expect(request.mainFile).toBe(selection.rcFile)
+    expect(request.lookupFile).toBe(selection.poFile)
     expect(request.config).toMatchObject({
       main_sheet_name: 'RC Sheet',
       lookup_sheet_name: 'PO Sheet',
@@ -140,6 +157,25 @@ describe('iplexDualTableCompareModel', () => {
       two_digit_main_column: 10,
       two_digit_lookup_column: 32,
     })
+  })
+
+  it('builds processing config for the legacy PO # header', () => {
+    const selection = createValidAutoSelection([
+      { index: 1, letter: 'A', label: 'PO #', sample_value: '0901' },
+    ])
+
+    const request = buildAutoIplexDualTableCompareProcessRequest(selection)
+
+    expect(request.config.lookup_key_column).toBe(1)
+  })
+
+  it('reports the canonical and legacy PO headers when both are missing', () => {
+    const selection = createValidAutoSelection([
+      { index: 1, letter: 'A', label: 'Unrelated PO Field', sample_value: '0901' },
+    ])
+
+    expect(() => buildAutoIplexDualTableCompareProcessRequest(selection))
+      .toThrow('汇总表 Key 列：未找到 A / PO Number（兼容 PO #）')
   })
 
   it('reports missing fixed iPlex business columns before processing', () => {

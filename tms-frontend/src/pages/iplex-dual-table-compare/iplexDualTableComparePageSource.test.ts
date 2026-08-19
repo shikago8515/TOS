@@ -50,4 +50,11 @@ describe('IplexDualTableComparePage source', () => {
     expect(pageSource).toContain('核对异常列表')
     expect(pageSource).not.toContain('只显示差值不为 0 或未匹配的 RC 行。')
   })
+
+  it('describes the canonical PO Number header and legacy alias', () => {
+    const pageSource = readPageSource()
+
+    expect(pageSource).toContain('PO Number（兼容 PO #）')
+    expect(pageSource).not.toContain('汇总表的 PO #、Adjustment_per_unit')
+  })
 })
