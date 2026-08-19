@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.152](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.151...v1.0.0-beta.3.152) (2026-08-19)
+
+### Bug Fixes
+
+* **n8n:** use Task Center page for decision reads ([baf5c5b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/baf5c5bf428626c210dbd1d1b7248ad09170c408))
+
 ## [1.0.0-beta.3.151](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.150...v1.0.0-beta.3.151) (2026-08-19)
 
 ### Bug Fixes

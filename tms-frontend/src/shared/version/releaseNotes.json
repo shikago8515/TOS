@@ -1,12 +1,12 @@
 {
-  "version": "1.0.0-beta.3.151",
+  "version": "1.0.0-beta.3.152",
   "date": "2026-08-19",
-  "noticeId": "2026-08-19-v1.0.0-beta.3.151",
+  "noticeId": "2026-08-19-v1.0.0-beta.3.152",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "split decision head and item requests"
+    "use Task Center page for decision reads"
   ],
   "modules": [],
   "sections": []

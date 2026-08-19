@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.151",
-  "tag": "v1.0.0-beta.3.151",
-  "gitSha": "59da3147304a4d1f28270d6260f3c5705c836492",
+  "version": "1.0.0-beta.3.152",
+  "tag": "v1.0.0-beta.3.152",
+  "gitSha": "baf5c5bf428626c210dbd1d1b7248ad09170c408",
   "releaseDate": "2026-08-19",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.151",
+    "version": "1.0.0-beta.3.152",
     "date": "2026-08-19",
-    "noticeId": "2026-08-19-v1.0.0-beta.3.151",
+    "noticeId": "2026-08-19-v1.0.0-beta.3.152",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "split decision head and item requests"
+      "use Task Center page for decision reads"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.151",
-    "version": "1.0.0-beta.3.151",
+    "noticeId": "v1.0.0-beta.3.152",
+    "version": "1.0.0-beta.3.152",
     "releaseDate": "2026-08-19",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "split decision head and item requests"
+          "use Task Center page for decision reads"
         ]
       }
     ]
