@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.154](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.153...v1.0.0-beta.3.154) (2026-08-19)
+
+### Bug Fixes
+
+* 修复自动化模块热更新地址校验 ([a1400d6](http://172.16.48.208:3001/luenthai-ai/TOS/commit/a1400d6da382d979e3e116bb28edf4eeaa76d3b4))
+
 ## [1.0.0-beta.3.153](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.152...v1.0.0-beta.3.153) (2026-08-19)
 
 ### Bug Fixes
