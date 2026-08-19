@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.151](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.150...v1.0.0-beta.3.151) (2026-08-19)
+
+### Bug Fixes
+
+* **n8n:** split decision head and item requests ([59da314](http://172.16.48.208:3001/luenthai-ai/TOS/commit/59da3147304a4d1f28270d6260f3c5705c836492))
+
 ## [1.0.0-beta.3.150](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.149...v1.0.0-beta.3.150) (2026-08-19)
 
 ### Bug Fixes

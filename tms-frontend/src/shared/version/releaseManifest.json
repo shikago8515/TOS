@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.150",
-  "tag": "v1.0.0-beta.3.150",
-  "gitSha": "7a288218015b88abceb63815d0ad25060c75e554",
+  "version": "1.0.0-beta.3.151",
+  "tag": "v1.0.0-beta.3.151",
+  "gitSha": "59da3147304a4d1f28270d6260f3c5705c836492",
   "releaseDate": "2026-08-19",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.150",
+    "version": "1.0.0-beta.3.151",
     "date": "2026-08-19",
-    "noticeId": "2026-08-19-v1.0.0-beta.3.150",
+    "noticeId": "2026-08-19-v1.0.0-beta.3.151",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "reserve OData budget for context retry"
+      "split decision head and item requests"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.150",
-    "version": "1.0.0-beta.3.150",
+    "noticeId": "v1.0.0-beta.3.151",
+    "version": "1.0.0-beta.3.151",
     "releaseDate": "2026-08-19",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "reserve OData budget for context retry"
+          "split decision head and item requests"
         ]
       }
     ]
