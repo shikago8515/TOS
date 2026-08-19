@@ -66,6 +66,9 @@ test("container patches Task Center request-first fallback without changing the 
   const { SELECTED_TICKET_OWNER_TASK_TYPES } = await import(
     pathToFileURL(odataSourcePath).href
   );
+  const { createTicketOwnerLookupDeadlinePage } = await import(
+    pathToFileURL(path.join(path.dirname(sourcePath), "lookup-deadline.mjs")).href
+  );
   const patched = patchTaskCenterSource(original);
   const patchedOData = patchN8nODataSource(originalOData);
   const siblingFieldFillPattern = /    if \(includeProvideFeedbackFields\) \{\r?\n      const sharedFields = requestLookup\.provideFeedbackFields \|\| requestLookup;[\s\S]*?        crd: item\.crd \|\| sharedFields\.crd \|\| "",[\s\S]*?        requestedMot: item\.requestedMot \|\| sharedFields\.requestedMot \|\| "",[\s\S]*?        customerComments: item\.customerComments \|\| sharedFields\.customerComments \|\| "",\r?\n      \}\)\);\r?\n    \}\r?\n/;
@@ -244,6 +247,8 @@ test("container patches Task Center request-first fallback without changing the 
   );
   assert.match(patchedOData, /pageAttemptIndex < 2/);
   assert.match(patchedOData, /Math\.min\(15000, remainingMs\)/);
+  assert.match(patchedOData, /const n8nODataContextCircuitBreakers = new WeakMap/);
+  assert.match(patchedOData, /n8nResolveBudgetedODataRequestPage/);
   assert.match(patchedOData, /__tosTicketOwnerLookupRemainingMs/);
   assert.match(patchedOData, /n8nODataGetOnce/);
   assert.match(patchedOData, /n8nODataGetPathOnce/);
@@ -279,13 +284,14 @@ test("container patches Task Center request-first fallback without changing the 
     "n8nODataGetOnce",
     "normalizeText",
     "MAIN_SERVICE_BASE",
+    "createTicketOwnerLookupDeadlinePage",
     `${authHelperSource}\nreturn { odataGet, n8nIsODataAuthHtml, n8nEnsureODataAppShellSession, n8nResolveODataRequestPage, n8nResolveODataRequestOrigin };`
   )(async (...args) => {
     requestCount += 1;
     requestPages.push(args[0]);
     requestOrigins.push(args[4]);
     return requestCount <= 2 ? authHtml : jsonResponse;
-  }, (value) => String(value ?? "").trim(), "/main-service/");
+  }, (value) => String(value ?? "").trim(), "/main-service/", createTicketOwnerLookupDeadlinePage);
 
   let appShellPageCount = 0;
   let appShellCloseCount = 0;
@@ -362,32 +368,47 @@ test("container patches Task Center request-first fallback without changing the 
     simulatedODataGet(appShellPage, "/main-service/", "ProcessRequest_SubTicket", {}),
     simulatedODataGet(appShellPage, "/main-service/", "ProcessRequest_SubTicket", {}),
   ]);
+  const circuitResponse = await simulatedODataGet(
+    appShellPage,
+    "/main-service/",
+    "ProcessRequest_SubTicket",
+    {}
+  );
   assert.equal(n8nIsODataAuthHtml(authHtml), true);
   assert.equal(appShellPageCount, 1, "request retry must not rebuild or open a ticket page");
   assert.equal(appShellCloseCount, 0, "the retained App Shell must remain available");
   assert.equal(staleAppShellPage.isClosed(), false);
   assert.equal(n8nResolveODataRequestPage(appShellPage), staleAppShellPage);
-  assert.equal(contextProbeCount, 2, "each logical request performs one bounded context probe");
+  assert.equal(
+    contextProbeCount,
+    2,
+    "concurrent first probes may both time out, then the service circuit must skip later context probes"
+  );
   assert.deepEqual(
     contextProbeTimeouts,
     [5000, 5000],
     "the context probe must consume the same per-ticket budget as page fetch"
   );
-  assert.deepEqual(
-    requestPages,
-    Array(4).fill(appShellPage),
-    "page fetch must use the deadline-wrapped caller page instead of bypassing the budget"
+  assert.equal(requestPages.length, 5);
+  assert.ok(
+    requestPages.every((requestPage) => (
+      requestPage !== appShellPage
+      && requestPage.context() === appShellContext
+      && Number.isFinite(Number(requestPage.__tosTicketOwnerLookupRemainingMs))
+    )),
+    "page fetch must run in the authenticated App Shell while inheriting the caller's remaining budget"
   );
-  assert.equal(requestCount, 4);
+  assert.equal(requestCount, 5);
   assert.deepEqual(
     requestOrigins,
-    Array(4).fill("https://launchpad.example.test"),
+    Array(5).fill("https://launchpad.example.test"),
     "every OData retry must receive a stable absolute origin instead of relying on window.location.origin"
   );
   assert.deepEqual(simulatedResponses, [
     { ...jsonResponse, channel: "page-fetch" },
     { ...jsonResponse, channel: "page-fetch" },
   ]);
+  assert.deepEqual(circuitResponse, { ...jsonResponse, channel: "page-fetch" });
   assert.match(
     patchedOData,
     /response = await requestViaContext\(\);[\s\S]*?response = await requestViaPage\(\)/,
