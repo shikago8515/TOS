@@ -128,13 +128,25 @@ test("container patches Task Center request-first fallback without changing the 
     patchedOData,
     /const DEFAULT_REQUEST_LOOKUP_CONCURRENCY = 10;[\s\S]*?const MAX_REQUEST_LOOKUP_CONCURRENCY = 10;/
   );
-  const splitDecisionHelper = patchedOData.match(
+  const decisionHelper = patchedOData.match(
     /async function lookupDecisionRequestItems[\s\S]*?(?=async function lookupDecisionRequestComments)/
   )?.[0] || "";
-  assert.match(splitDecisionHelper, /N8N server split decision payload/);
-  assert.doesNotMatch(splitDecisionHelper, /"\$expand": "Items"/);
-  assert.match(splitDecisionHelper, /`\$\{DECISIONS_SERVICE_BASE\}\$\{keyPath\}\/Items`/);
-  assert.match(splitDecisionHelper, /"decision-items"/);
+  assert.match(decisionHelper, /"\$expand": "Items"/);
+  assert.doesNotMatch(decisionHelper, /N8N server split decision payload/);
+  const splitDecisionFixture = originalOData.replace(
+    "  const keyPath = `ProcessRequests_Head(guid'${escapeODataString(requestId)}')`;",
+    [
+      "  // N8N server split decision payload: legacy failed experiment",
+      "  const keyPath = `ProcessRequests_Head(guid'${escapeODataString(requestId)}')`;",
+    ].join("\n")
+  );
+  assert.notEqual(splitDecisionFixture, originalOData);
+  const upgradedDecisionOData = patchN8nODataSource(splitDecisionFixture);
+  const upgradedDecisionHelper = upgradedDecisionOData.match(
+    /async function lookupDecisionRequestItems[\s\S]*?(?=async function lookupDecisionRequestComments)/
+  )?.[0] || "";
+  assert.match(upgradedDecisionHelper, /"\$expand": "Items"/);
+  assert.doesNotMatch(upgradedDecisionHelper, /N8N server split decision payload/);
   assert.match(
     patchedOData,
     /if \(requestId\) \{\s*const requestLookup = isReviewMainTask/,
@@ -258,6 +270,11 @@ test("container patches Task Center request-first fallback without changing the 
     "temporary SAP 5xx and throttling responses must retry before fields are treated as absent"
   );
   assert.match(patchedOData, /requestViaPage\(\{ timeoutMs: 30000 \}\)/);
+  assert.match(patchedOData, /N8N server Make Decisions compatibility/);
+  assert.match(patchedOData, /useTaskCenterPageOnly = String\(path \|\| ""\)\.startsWith\(DECISIONS_SERVICE_BASE\)/);
+  assert.match(patchedOData, /useCallerPage: true/);
+  assert.match(patchedOData, /\{ pageOnly: useTaskCenterPageOnly \}/);
+  assert.match(patchedOData, /\? "task-center-page-fetch" : "page-fetch"/);
   assert.match(patchedOData, /force: true,[\s\S]*?timeoutMs: remainingMs,[\s\S]*?channel: "context-retry"/);
   assert.match(patchedOData, /Number\(options\?\.timeoutMs\) \|\| 15000/);
   assert.match(patchedOData, /const n8nODataContextCircuitBreakers = new WeakMap/);
