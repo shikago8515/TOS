@@ -12,6 +12,22 @@ import {
 
 function createValidAutoSelection(
   poKeyHeaders: IplexDualTableAutoSelection['poInspection']['selected_sheet']['headers'],
+  poFourDigitHeaders: IplexDualTableAutoSelection['poInspection']['selected_sheet']['headers'] = [
+    {
+      index: 31,
+      letter: 'AE',
+      label: 'Shas Vas Price Per Unit',
+      sample_value: '0.0155',
+    },
+  ],
+  poTwoDigitHeaders: IplexDualTableAutoSelection['poInspection']['selected_sheet']['headers'] = [
+    {
+      index: 32,
+      letter: 'AF',
+      label: 'Total Adjustments',
+      sample_value: '9.61',
+    },
+  ],
 ): IplexDualTableAutoSelection {
   return {
     poFile: new File(['po'], 'PO with Adjustment 3LP.xlsx'),
@@ -26,9 +42,8 @@ function createValidAutoSelection(
         data_row_count: 9,
         headers: [
           ...poKeyHeaders,
-          { index: 8, letter: 'H', label: 'Total Adjustment Amount', sample_value: '9.61' },
-          { index: 31, letter: 'AE', label: 'Adjustment_per_unit', sample_value: '0.0155' },
-          { index: 32, letter: 'AF', label: 'Total Adjustment Amount', sample_value: '9.61' },
+          ...poFourDigitHeaders,
+          ...poTwoDigitHeaders,
         ],
       },
     },
@@ -167,6 +182,83 @@ describe('iplexDualTableCompareModel', () => {
     const request = buildAutoIplexDualTableCompareProcessRequest(selection)
 
     expect(request.config.lookup_key_column).toBe(1)
+  })
+
+  it('builds processing config for the legacy Adjustment_per_unit header', () => {
+    const selection = createValidAutoSelection(
+      [{ index: 1, letter: 'A', label: 'PO Number', sample_value: '0901' }],
+      [{ index: 31, letter: 'AE', label: 'Adjustment_per_unit', sample_value: '0.0155' }],
+    )
+
+    const request = buildAutoIplexDualTableCompareProcessRequest(selection)
+
+    expect(request.config.four_digit_lookup_column).toBe(31)
+  })
+
+  it('matches Shas Vas Price Per Unit before the legacy Adjustment_per_unit alias', () => {
+    const selection = createValidAutoSelection(
+      [{ index: 1, letter: 'A', label: 'PO Number', sample_value: '0901' }],
+      [
+        { index: 20, letter: 'T', label: 'Shas Vas Price Per Unit', sample_value: '0.0155' },
+        { index: 31, letter: 'AE', label: 'Adjustment_per_unit', sample_value: '0.9999' },
+      ],
+    )
+
+    const request = buildAutoIplexDualTableCompareProcessRequest(selection)
+
+    expect(request.config.four_digit_lookup_column).toBe(20)
+  })
+
+  it('builds processing config for the legacy Total Adjustment Amount header', () => {
+    const selection = createValidAutoSelection(
+      [{ index: 1, letter: 'A', label: 'PO Number', sample_value: '0901' }],
+      undefined,
+      [{ index: 32, letter: 'AF', label: 'Total Adjustment Amount', sample_value: '9.61' }],
+    )
+
+    const request = buildAutoIplexDualTableCompareProcessRequest(selection)
+
+    expect(request.config.two_digit_lookup_column).toBe(32)
+  })
+
+  it('matches Total Adjustments before the legacy Total Adjustment Amount alias', () => {
+    const selection = createValidAutoSelection(
+      [{ index: 1, letter: 'A', label: 'PO Number', sample_value: '0901' }],
+      undefined,
+      [
+        { index: 27, letter: 'AA', label: 'Total Adjustments', sample_value: '9.61' },
+        { index: 32, letter: 'AF', label: 'Total Adjustment Amount', sample_value: '99.99' },
+      ],
+    )
+
+    const request = buildAutoIplexDualTableCompareProcessRequest(selection)
+
+    expect(request.config.two_digit_lookup_column).toBe(27)
+  })
+
+  it('reports the canonical and legacy amount headers when both are missing', () => {
+    const selection = createValidAutoSelection(
+      [{ index: 1, letter: 'A', label: 'PO Number', sample_value: '0901' }],
+      undefined,
+      [{ index: 32, letter: 'AF', label: 'Unrelated Amount Field', sample_value: '9.61' }],
+    )
+
+    expect(() => buildAutoIplexDualTableCompareProcessRequest(selection))
+      .toThrow(
+        '汇总表 2位数值列：未找到 AF / Total Adjustments（兼容 Total Adjustment Amount）',
+      )
+  })
+
+  it('reports the canonical and legacy price headers when both are missing', () => {
+    const selection = createValidAutoSelection(
+      [{ index: 1, letter: 'A', label: 'PO Number', sample_value: '0901' }],
+      [{ index: 31, letter: 'AE', label: 'Unrelated Price Field', sample_value: '0.0155' }],
+    )
+
+    expect(() => buildAutoIplexDualTableCompareProcessRequest(selection))
+      .toThrow(
+        '汇总表 4位数值列：未找到 AE / Shas Vas Price Per Unit（兼容 Adjustment_per_unit）',
+      )
   })
 
   it('reports the canonical and legacy PO headers when both are missing', () => {

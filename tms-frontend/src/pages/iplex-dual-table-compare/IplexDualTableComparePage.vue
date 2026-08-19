@@ -349,7 +349,7 @@ async function startProcess(): Promise<void> {
       {
         label: '处理状态',
         value: '失败',
-        note: '请检查汇总表的 PO Number（兼容 PO #）、Adjustment_per_unit、Total Adjustment Amount，以及目标表的 BUYER ORDER NO.、SHAS PRICE PER UNIT、TOTAL ADJUSTMENT',
+        note: '请检查汇总表的 PO Number（兼容 PO #）、Shas Vas Price Per Unit（兼容 Adjustment_per_unit）、Total Adjustments（兼容 Total Adjustment Amount），以及目标表的 BUYER ORDER NO.、SHAS PRICE PER UNIT、TOTAL ADJUSTMENT',
       },
     ]
     previewRows.value = []
