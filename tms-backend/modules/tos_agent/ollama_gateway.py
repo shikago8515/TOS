@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from dataclasses import dataclass
-from typing import Any, Literal, Sequence
+from typing import Any, Callable, Literal, Sequence
 
 import httpx
 
@@ -13,6 +14,8 @@ from .config import TosAgentConfig
 logger = logging.getLogger(__name__)
 MODEL_UNAVAILABLE_MESSAGE = "AI 模型服务暂时不可用，请稍后重试。"
 MODEL_PROTOCOL_MESSAGE = "AI 模型返回了无法识别的工具参数。"
+_CHAT_RETRY_DELAYS_SECONDS = (0.25, 0.75)
+_CHAT_RETRYABLE_STATUS_CODES = frozenset({502, 503, 504})
 
 
 class ModelUnavailableError(RuntimeError):
@@ -60,10 +63,16 @@ class ModelReply:
 
 
 class OllamaGateway:
-    def __init__(self, config: TosAgentConfig, client: httpx.Client | None = None) -> None:
+    def __init__(
+        self,
+        config: TosAgentConfig,
+        client: httpx.Client | None = None,
+        sleeper: Callable[[float], None] = time.sleep,
+    ) -> None:
         self._config = config
         self._client = client or httpx.Client(timeout=config.timeout_seconds)
         self._owns_client = client is None
+        self._sleep = sleeper
 
     def close(self) -> None:
         if self._owns_client:
@@ -109,15 +118,7 @@ class OllamaGateway:
             "messages": [message.to_ollama() for message in messages],
             "tools": list(tools),
         }
-        try:
-            response = self._client.post(self._endpoint("/api/chat"), json=payload)
-            response.raise_for_status()
-        except httpx.HTTPError as error:
-            logger.warning(
-                "TOS Agent 模型调用失败：code=ollama_chat_request_failed error_type=%s",
-                type(error).__name__,
-            )
-            raise ModelUnavailableError(MODEL_UNAVAILABLE_MESSAGE) from error
+        response = self._request_chat(payload)
 
         try:
             return normalize_model_reply(response.json())
@@ -128,8 +129,57 @@ class OllamaGateway:
             )
             raise ModelProtocolError(MODEL_PROTOCOL_MESSAGE) from error
 
+    def _request_chat(self, payload: dict[str, object]) -> httpx.Response:
+        last_error: httpx.HTTPError | None = None
+
+        for attempt_index in range(len(_CHAT_RETRY_DELAYS_SECONDS) + 1):
+            try:
+                response = self._client.post(self._endpoint("/api/chat"), json=payload)
+                response.raise_for_status()
+                return response
+            except httpx.HTTPError as error:
+                last_error = error
+                if (
+                    attempt_index >= len(_CHAT_RETRY_DELAYS_SECONDS)
+                    or not _is_retryable_chat_error(error)
+                ):
+                    break
+
+                delay_seconds = _CHAT_RETRY_DELAYS_SECONDS[attempt_index]
+                status_code = (
+                    error.response.status_code
+                    if isinstance(error, httpx.HTTPStatusError)
+                    else "none"
+                )
+                logger.warning(
+                    "TOS Agent 模型调用准备重试："
+                    "code=ollama_chat_retry attempt=%s retry_delay_ms=%s "
+                    "error_type=%s status_code=%s",
+                    attempt_index + 1,
+                    int(delay_seconds * 1_000),
+                    type(error).__name__,
+                    status_code,
+                )
+                self._sleep(delay_seconds)
+
+        assert last_error is not None
+        logger.warning(
+            "TOS Agent 模型调用失败：code=ollama_chat_request_failed error_type=%s",
+            type(last_error).__name__,
+        )
+        raise ModelUnavailableError(MODEL_UNAVAILABLE_MESSAGE) from last_error
+
     def _endpoint(self, path: str) -> str:
         return f"{self._config.base_url}{path}"
+
+
+def _is_retryable_chat_error(error: httpx.HTTPError) -> bool:
+    if isinstance(error, httpx.ConnectError):
+        return True
+    return (
+        isinstance(error, httpx.HTTPStatusError)
+        and error.response.status_code in _CHAT_RETRYABLE_STATUS_CODES
+    )
 
 
 def normalize_model_reply(payload: Any) -> ModelReply:

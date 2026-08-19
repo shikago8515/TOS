@@ -70,6 +70,8 @@ npm run check:backend
 
 日常 Vite、Electron 和服务器网页客户端统一使用已配置的服务器 Agent runtime。本模块自身继续默认关闭；服务器部署或本地专项验证都必须在对应私有环境设置 `TOS_AGENT_ENABLED=true`，`TOS_AGENT_BASE_URL` 和 `TOS_AGENT_MODEL` 可用于覆盖该 runtime 的模型配置。不得把真实模型地址、账号、凭据、场景清单或业务文件路径写入仓库。关闭或移除 `TOS_AGENT_ENABLED` 后，该后端实例的 Agent API 固定按功能关闭处理，不创建运行资源，也不回退到其他服务。
 
+模型聊天请求遇到瞬时 `ConnectError` 或 HTTP `502/503/504` 时会按 `0.25s`、`0.75s` 最多重试两次；超时、其他 HTTP 状态和模型协议错误不重试。持续故障仍使用固定脱敏错误结束当前 Run，不会重复执行业务工具。
+
 `GET /api/agent/threads?limit=50` 仅返回最近会话的 `threadId`、`title`、`updatedAt` 和
 `latestRunStatus`，不包含消息、附件、运行详情或确认凭据。
 

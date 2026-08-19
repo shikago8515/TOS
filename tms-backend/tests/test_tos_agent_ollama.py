@@ -72,9 +72,65 @@ class TosAgentOllamaGatewayTest(unittest.TestCase):
         self.assertEqual(payload["messages"], [{"role": "user", "content": "检查文件"}])
         self.assertEqual(payload["tools"], [tool_schema])
 
+    def test_chat_retries_two_connect_errors_then_returns_success(self) -> None:
+        attempt_count = 0
+        sleep_delays: list[float] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal attempt_count
+            attempt_count += 1
+            if attempt_count < 3:
+                raise httpx.ConnectError("connection refused", request=request)
+            return self._handler(request)
+
+        client = httpx.Client(transport=httpx.MockTransport(handler))
+        gateway = OllamaGateway(self.config, client, sleeper=sleep_delays.append)
+        try:
+            with self.assertLogs("modules.tos_agent.ollama_gateway", level="WARNING") as logs:
+                reply = gateway.chat([ModelMessage(role="user", content="检查文件")], [])
+        finally:
+            client.close()
+
+        self.assertEqual(reply.content, "已检查。")
+        self.assertEqual(attempt_count, 3)
+        self.assertEqual(sleep_delays, [0.25, 0.75])
+        self.assertEqual("\n".join(logs.output).count("code=ollama_chat_retry"), 2)
+
+    def test_chat_retries_http_503_then_returns_success(self) -> None:
+        attempt_count = 0
+        sleep_delays: list[float] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal attempt_count
+            attempt_count += 1
+            if attempt_count == 1:
+                return httpx.Response(503, request=request)
+            return self._handler(request)
+
+        client = httpx.Client(transport=httpx.MockTransport(handler))
+        gateway = OllamaGateway(self.config, client, sleeper=sleep_delays.append)
+        try:
+            with self.assertLogs("modules.tos_agent.ollama_gateway", level="WARNING") as logs:
+                reply = gateway.chat([], [])
+        finally:
+            client.close()
+
+        self.assertEqual(reply.content, "已检查。")
+        self.assertEqual(attempt_count, 2)
+        self.assertEqual(sleep_delays, [0.25])
+        self.assertIn("status_code=503", "\n".join(logs.output))
+
     def test_chat_rejects_unknown_or_malformed_tool_arguments_without_leaking_endpoint(self) -> None:
-        client = httpx.Client(transport=httpx.MockTransport(self._malformed_response))
-        gateway = OllamaGateway(self.config, client)
+        attempt_count = 0
+        sleep_delays: list[float] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal attempt_count
+            attempt_count += 1
+            return self._malformed_response(request)
+
+        client = httpx.Client(transport=httpx.MockTransport(handler))
+        gateway = OllamaGateway(self.config, client, sleeper=sleep_delays.append)
 
         try:
             with self.assertLogs("modules.tos_agent.ollama_gateway", level="WARNING") as logs:
@@ -85,8 +141,10 @@ class TosAgentOllamaGatewayTest(unittest.TestCase):
 
         self.assertNotIn("model.example", str(raised.exception))
         self.assertIn("code=ollama_chat_protocol_invalid", "\n".join(logs.output))
+        self.assertEqual(attempt_count, 1)
+        self.assertEqual(sleep_delays, [])
 
-    def test_chat_maps_transport_failure_to_fixed_public_error_and_sanitized_log(self) -> None:
+    def test_chat_stops_after_three_connect_errors_and_keeps_logs_sanitized(self) -> None:
         offline_config = TosAgentConfig(
             enabled=True,
             base_url="http://user:password@model.test:11434",
@@ -95,8 +153,16 @@ class TosAgentOllamaGatewayTest(unittest.TestCase):
             keep_alive="10m",
             data_dir=Path(self.temp_dir.name),
         )
-        client = httpx.Client(transport=httpx.MockTransport(self._offline_response))
-        gateway = OllamaGateway(offline_config, client)
+        attempt_count = 0
+        sleep_delays: list[float] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal attempt_count
+            attempt_count += 1
+            raise httpx.ConnectError("connection refused", request=request)
+
+        client = httpx.Client(transport=httpx.MockTransport(handler))
+        gateway = OllamaGateway(offline_config, client, sleeper=sleep_delays.append)
 
         try:
             with self.assertLogs("modules.tos_agent.ollama_gateway", level="WARNING") as logs:
@@ -106,11 +172,58 @@ class TosAgentOllamaGatewayTest(unittest.TestCase):
             client.close()
 
         log_output = "\n".join(logs.output)
-        self.assertNotIn("model.test", str(raised.exception))
+        self.assertEqual(attempt_count, 3)
+        self.assertEqual(sleep_delays, [0.25, 0.75])
+        self.assertEqual(log_output.count("code=ollama_chat_retry"), 2)
         self.assertIn("code=ollama_chat_request_failed", log_output)
+        self.assertNotIn("model.test", str(raised.exception))
         self.assertIn("error_type=ConnectError", log_output)
         self.assertNotIn("model.test", log_output)
         self.assertNotIn("password", log_output)
+
+    def test_chat_does_not_retry_http_400(self) -> None:
+        attempt_count = 0
+        sleep_delays: list[float] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal attempt_count
+            attempt_count += 1
+            return httpx.Response(400, request=request)
+
+        client = httpx.Client(transport=httpx.MockTransport(handler))
+        gateway = OllamaGateway(self.config, client, sleeper=sleep_delays.append)
+        try:
+            with self.assertLogs("modules.tos_agent.ollama_gateway", level="WARNING") as logs:
+                with self.assertRaisesRegex(ModelUnavailableError, MODEL_UNAVAILABLE_MESSAGE):
+                    gateway.chat([], [])
+        finally:
+            client.close()
+
+        self.assertEqual(attempt_count, 1)
+        self.assertEqual(sleep_delays, [])
+        self.assertNotIn("code=ollama_chat_retry", "\n".join(logs.output))
+
+    def test_chat_does_not_retry_read_timeout(self) -> None:
+        attempt_count = 0
+        sleep_delays: list[float] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal attempt_count
+            attempt_count += 1
+            raise httpx.ReadTimeout("model response timed out", request=request)
+
+        client = httpx.Client(transport=httpx.MockTransport(handler))
+        gateway = OllamaGateway(self.config, client, sleeper=sleep_delays.append)
+        try:
+            with self.assertLogs("modules.tos_agent.ollama_gateway", level="WARNING") as logs:
+                with self.assertRaisesRegex(ModelUnavailableError, MODEL_UNAVAILABLE_MESSAGE):
+                    gateway.chat([], [])
+        finally:
+            client.close()
+
+        self.assertEqual(attempt_count, 1)
+        self.assertEqual(sleep_delays, [])
+        self.assertNotIn("code=ollama_chat_retry", "\n".join(logs.output))
 
     def test_health_returns_fixed_unavailable_status_on_protocol_failure(self) -> None:
         client = httpx.Client(transport=httpx.MockTransport(self._bad_health_response))
