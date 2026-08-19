@@ -3,7 +3,9 @@ import { describe, expect, it } from 'vitest'
 import {
   applyAllStyleQuantityBatch,
   buildAllStylesBatchRequest,
+  clearAllStyleSpreadsheetCell,
   createEmptyAllStyleRow,
+  isBlankAllStyleRow,
   parseClipboardRows,
   serializeRowsForClipboard,
   toBatchItem,
@@ -149,5 +151,57 @@ describe('All Styles Excel workspace', () => {
       readonly: true,
       sourceCount: 2,
     })
+  })
+
+  it('clears editable cells and keeps the linked factory fields consistent', () => {
+    const row = createEmptyAllStyleRow()
+    Object.assign(row, {
+      factoryCode: '1L8006',
+      factoryName: 'DDSLT',
+      merch: 'Maggie',
+      fcQuantity: 100,
+      dirty: false,
+    })
+
+    expect(clearAllStyleSpreadsheetCell(row, 'factoryCode')).toBe(true)
+    expect(row).toMatchObject({ factoryCode: '', factoryName: '', dirty: true })
+    expect(clearAllStyleSpreadsheetCell(row, 'factoryName')).toBe(false)
+    expect(clearAllStyleSpreadsheetCell(row, 'fcQuantity')).toBe(true)
+    expect(row.fcQuantity).toBeNull()
+    expect(clearAllStyleSpreadsheetCell(row, 'merch')).toBe(true)
+    expect(isBlankAllStyleRow(row)).toBe(true)
+  })
+
+  it('does not clear readonly summary rows', () => {
+    const row = toEditableAllStyleSummaryRow({
+      pack: 'PACK-A',
+      season: 'SS27',
+      working_number: 'WN-001',
+      factory_code: '1L8006',
+      factory_name: 'DDSLT',
+      merch: 'Maggie',
+      fc_month: null,
+      fc_quantity: '100',
+      source_count: 1,
+    }, 0)
+
+    expect(clearAllStyleSpreadsheetCell(row, 'pack')).toBe(false)
+    expect(row.pack).toBe('PACK-A')
+  })
+
+  it('keeps Factory Code required after clearing it from a nonblank row', () => {
+    const row = createEmptyAllStyleRow()
+    Object.assign(row, {
+      pack: 'PACK-A',
+      season: 'SS27',
+      workingNumber: 'WN-001',
+      factoryCode: '1L8006',
+      factoryName: 'DDSLT',
+      merch: 'Maggie',
+    })
+
+    clearAllStyleSpreadsheetCell(row, 'factoryCode')
+
+    expect(validateEditableRow(row, factories)).toContain('Factory Code')
   })
 })

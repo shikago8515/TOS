@@ -161,6 +161,13 @@ function findButton(text: string): HTMLButtonElement {
   return button
 }
 
+function findTextControl(text: string): HTMLElement {
+  const control = Array.from(document.querySelectorAll<HTMLElement>('.el-radio-button'))
+    .find((candidate) => candidate.textContent?.trim() === text)
+  if (!control) throw new Error(`Missing text control: ${text}`)
+  return control
+}
+
 function mainRows(): HTMLTableRowElement[] {
   return Array.from(document.querySelectorAll<HTMLTableRowElement>(
     '.oc-table-frame--batch .el-table__body-wrapper tbody tr',
@@ -289,6 +296,16 @@ afterEach(() => {
 })
 
 describe('SophiaOcAvailablePage mounted behavior', () => {
+  it('shows a selection prompt before rendering the Factory-first summary', async () => {
+    await mountPage()
+    click(findTextControl('汇总'))
+    await flushUi()
+
+    expect(document.body.textContent).toContain('请先选择需要汇总的工厂')
+    expect(document.querySelector('.workbook-pagination')).toBeNull()
+    expect(apiMocks.getOcMatrix).toHaveBeenCalledTimes(1)
+  })
+
   it('renders eight year options and submits selected and single-cell reset payloads after exact confirmation', async () => {
     await mountPage()
 

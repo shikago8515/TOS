@@ -97,6 +97,7 @@ export interface SophiaOcAvailableModel {
 
 export interface SophiaOcAvailablePageModel extends SophiaOcAvailableModel {
   filterOptions: Ref<OcFiltersResponse>
+  appliedFactoryCodes: Ref<string[]>
   yearOptions: ComputedRef<number[]>
   packOptions: ComputedRef<OcPackOption[]>
   displayPacks: ComputedRef<string[]>
@@ -198,6 +199,7 @@ export function useSophiaOcAvailable(
   const selectedSeasons = ref<string[]>(defaultSeasonsForYear(currentYear))
   const selectedPacks = ref<string[]>([])
   const selectedFactoryCodes = ref<string[]>([])
+  const appliedFactoryCodes = ref<string[]>([])
   const selectedMonths = ref<string[]>([])
   const selectedRows = ref<OcDetailRow[]>([])
   const selectedBulkPack = ref('')
@@ -292,6 +294,7 @@ export function useSophiaOcAvailable(
 
   function invalidateMatrixForQuery(): void {
     matrixReadyForCurrentQuery.value = false
+    appliedFactoryCodes.value = []
     selectedRows.value = []
   }
 
@@ -363,6 +366,7 @@ export function useSophiaOcAvailable(
       const response = await api.getMatrix(requestedQuery)
       if (!isCurrentQuery(token) || epoch !== matrixRequestEpoch) return false
       matrix.value = response
+      appliedFactoryCodes.value = [...requestedQuery.factoryCodes]
       matrixReadyForCurrentQuery.value = true
       queryErrorMessage.value = ''
       return true
@@ -522,6 +526,10 @@ export function useSophiaOcAvailable(
   }
 
   async function exportView(view: MatrixView): Promise<void> {
+    if (view === 'summary' && selectedFactoryCodes.value.length === 0) {
+      notifyError('请先选择需要汇总的工厂。')
+      return
+    }
     const exporting = view === 'detail' ? exportingDetail : exportingSummary
     exporting.value = true
     try {
@@ -717,6 +725,7 @@ export function useSophiaOcAvailable(
     selectedRows,
     matrix,
     filterOptions,
+    appliedFactoryCodes,
     yearOptions,
     packOptions,
     displayPacks,

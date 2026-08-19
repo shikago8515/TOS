@@ -94,6 +94,14 @@
   padding: 0 10px;
 }
 
+.oc-summary-table .el-table__body td:first-child .cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  text-align: center;
+}
+
 .oc-unit-note {
   color: #738399;
   font-size: 11px;

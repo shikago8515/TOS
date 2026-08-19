@@ -9,6 +9,7 @@ from typing import Any, Callable, Sequence
 
 import openpyxl
 from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.worksheet.worksheet import Worksheet
 
 from modules.oc_master_data_module import parse_non_negative_decimal, required_text
 from utils.excel_header_detection import locate_openpyxl_header, normalize_whitespace_header
@@ -425,6 +426,41 @@ def calculate_oc_matrix(
     }
 
 
+def _summary_factory_label(row: dict[str, Any]) -> str:
+    factory_code = str(row.get("factory_code", "")).strip()
+    factory_name = str(row.get("factory_name", "")).strip()
+    if factory_code and factory_name:
+        return f"{factory_code} - {factory_name}"
+    return factory_code or factory_name
+
+
+def _append_summary_group(
+    sheet: Worksheet,
+    label: str,
+    rows: Sequence[dict[str, Any]],
+) -> None:
+    if not rows:
+        return
+
+    start_row = sheet.max_row + 1
+    for index, row in enumerate(rows):
+        sheet.append(
+            [
+                label if index == 0 else None,
+                row.get("month", ""),
+                _to_k_pieces(row.get("capacity_value")),
+                _to_k_pieces(row.get("existing_order_quantity", 0)),
+                _to_k_pieces(row.get("planned_total_order", 0)),
+                _to_k_pieces(row.get("oc_available")),
+            ]
+        )
+
+    end_row = sheet.max_row
+    if end_row > start_row:
+        sheet.merge_cells(start_row=start_row, start_column=1, end_row=end_row, end_column=1)
+    sheet.cell(start_row, 1).alignment = Alignment(horizontal="center", vertical="center")
+
+
 def build_oc_result_workbook(result: dict[str, Any], view: str) -> BytesIO:
     workbook = openpyxl.Workbook()
     sheet = workbook.active
@@ -433,29 +469,36 @@ def build_oc_result_workbook(result: dict[str, Any], view: str) -> BytesIO:
     if view == "summary":
         sheet.title = "OC Summary"
         headers = [
+            "Factory",
             "Month",
-            "Factories",
             "OC (K pcs)",
             "Existing Order (K pcs)",
             "Planned Total (K pcs)",
             "OC Available (K pcs)",
         ]
         sheet.append(headers)
-        for row in result.get("summary", []):
-            factories = ", ".join(
-                f"{factory.get('factory_code', '')} - {factory.get('factory_name', '')}".strip()
-                for factory in row.get("factories", [])
-            )
-            sheet.append(
-                [
-                    row.get("month", ""),
-                    factories,
-                    _to_k_pieces(row.get("capacity_value")),
-                    _to_k_pieces(row.get("existing_order_quantity", 0)),
-                    _to_k_pieces(row.get("planned_total_order", 0)),
-                    _to_k_pieces(row.get("oc_available")),
-                ]
-            )
+        detail_rows = sorted(
+            result.get("details", []),
+            key=lambda row: (
+                str(row.get("factory_code", "")).strip().upper(),
+                str(row.get("month", "")),
+            ),
+        )
+        factory_groups: dict[str, tuple[str, list[dict[str, Any]]]] = {}
+        for row in detail_rows:
+            factory_code = str(row.get("factory_code", "")).strip()
+            factory_name = str(row.get("factory_name", "")).strip()
+            group_key = factory_code.upper() or f"name:{factory_name.casefold()}"
+            if group_key not in factory_groups:
+                factory_groups[group_key] = (_summary_factory_label(row), [])
+            factory_groups[group_key][1].append(row)
+
+        for label, rows in factory_groups.values():
+            _append_summary_group(sheet, label, rows)
+
+        if len(factory_groups) > 1:
+            total_rows = sorted(result.get("summary", []), key=lambda row: str(row.get("month", "")))
+            _append_summary_group(sheet, "所选工厂合计", total_rows)
     else:
         sheet.title = "OC Available"
         packs = list(result.get("packs", []))

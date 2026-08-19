@@ -5,6 +5,7 @@
     :range-label="selectedRangeLabel"
     :search="filters.search"
     :error-message="errorMessage"
+    page-class="database-all-styles-workbook"
     :style="appearanceStyle"
     @update:search="filters.search = $event"
     @search="applyFilters"
@@ -122,7 +123,7 @@
       aria-label="All Styles 可编辑数据表"
       @copy="handleCopyEvent"
       @paste="handlePasteEvent"
-      @keydown.delete.prevent="deleteSelectedRows"
+      @keydown="handleGridKeydown"
     >
       <div class="spreadsheet-scroll">
         <table class="spreadsheet-table">
@@ -168,7 +169,7 @@
                 'is-selected': isSelected(row.key),
                 'is-dirty': row.dirty,
                 'is-summary-row': row.readonly,
-                'has-errors': attemptedSave && !isBlankRow(row) && validateEditableRow(row, filterOptions.factories).length,
+                'has-errors': attemptedSave && !isBlankAllStyleRow(row) && validateEditableRow(row, filterOptions.factories).length,
               }"
               :title="row.readonly ? `由 ${row.sourceCount} 条明细汇总` : undefined"
             >
@@ -198,7 +199,9 @@
                 <ElSelect
                   v-else
                   v-model="row.factoryCode"
+                  clearable
                   filterable
+                  :value-on-clear="''"
                   placeholder="选择工厂"
                   @focus="beginCellEdit(row, 'factoryCode')"
                   @change="handleFactoryChange(row)"
@@ -653,6 +656,7 @@ import { formatPcsInput, parsePcsInput } from '../../features/oc/components/pcsI
 import {
   parseTabularClipboard,
   serializeTabularCells,
+  shouldHandleSpreadsheetClearKey,
   useSpreadsheetRangeSelection,
 } from '../../features/oc/components/useSpreadsheetRangeSelection'
 import { useWorkbookAppearance, type WorkbookAppearance } from '../../features/oc/components/workbookAppearance'
@@ -660,12 +664,15 @@ import { ensureSpreadsheetDraftRows } from '../../features/oc/components/spreads
 import {
   applyAllStyleQuantityBatch,
   buildAllStylesBatchRequest,
+  clearAllStyleSpreadsheetCell,
   createEmptyAllStyleRow,
+  isBlankAllStyleRow,
   parseClipboardRows,
   serializeRowsForClipboard,
   toEditableAllStyleRow,
   toEditableAllStyleSummaryRow,
   validateEditableRow,
+  type AllStyleSpreadsheetColumn,
   type DeletedRowVersion,
   type EditableAllStyleRow,
   type QuantityBatchMode,
@@ -674,7 +681,7 @@ import '../../features/oc/oc-page.scss'
 import './database-all-styles.scss'
 
 type ColumnKey = 'pack' | 'season' | 'working_number' | 'factory_code' | 'factory_name' | 'merch' | 'fc_month' | 'fc_quantity'
-type SortKey = 'pack' | 'season' | 'workingNumber' | 'factoryCode' | 'factoryName' | 'merch' | 'fcMonth' | 'fcQuantity'
+type SortKey = AllStyleSpreadsheetColumn
 
 interface WorkspaceSnapshot {
   rows: EditableAllStyleRow[]
@@ -771,7 +778,7 @@ const activeFilterCount = computed(() =>
   + filters.months.length
   + (filters.search.trim() ? 1 : 0),
 )
-const unsavedCount = computed(() => rows.value.filter((row) => row.dirty && !isBlankRow(row)).length + deletedRows.value.length)
+const unsavedCount = computed(() => rows.value.filter((row) => row.dirty && !isBlankAllStyleRow(row)).length + deletedRows.value.length)
 const allRowsSelected = computed(() => rows.value.length > 0 && rows.value.every((row) => selectedKeys.value.includes(row.key)))
 const displayRows = computed(() => {
   if (!sortState.key) return rows.value
@@ -969,7 +976,7 @@ function cellClass(row: EditableAllStyleRow, column: SortKey): Record<string, bo
     'spreadsheet-cell': true,
     'is-range-selected': cellRange.isSelected(row.key, column),
     'is-active': activeCell.value?.rowKey === row.key && activeCell.value.column === column,
-    'is-invalid': attemptedSave.value && !isBlankRow(row) && fieldIsInvalid(row, column),
+    'is-invalid': attemptedSave.value && !isBlankAllStyleRow(row) && fieldIsInvalid(row, column),
   }
 }
 
@@ -996,22 +1003,12 @@ function fieldIsInvalid(row: EditableAllStyleRow, column: SortKey): boolean {
   return false
 }
 
-function isBlankRow(row: EditableAllStyleRow): boolean {
-  return !row.pack.trim()
-    && !row.season.trim()
-    && !row.workingNumber.trim()
-    && !row.factoryCode.trim()
-    && !row.merch.trim()
-    && !row.fcMonth.trim()
-    && row.fcQuantity === null
-}
-
 function ensureDraftRows(): void {
   ensureSpreadsheetDraftRows(
     rows.value,
     pageSize.value,
     createEmptyAllStyleRow,
-    isBlankRow,
+    isBlankAllStyleRow,
   )
 }
 
@@ -1211,6 +1208,35 @@ function deleteSelectedRows(): void {
   selectedKeys.value = []
   activeCell.value = null
   lastEditToken.value = ''
+}
+
+function clearSelectedCells(): boolean {
+  const selection = cellRange.rangeSlice.value
+  if (!selection || isSummaryView.value) return false
+
+  const hasClearableValue = selection.rows.some((row) => !row.readonly && selection.columns.some((column) => {
+    if (column === 'factoryName') return false
+    if (column === 'factoryCode') return Boolean(row.factoryCode || row.factoryName)
+    const value = readCellValue(row, column)
+    return value !== '' && value !== null
+  }))
+  if (!hasClearableValue) return false
+
+  pushHistory()
+  selection.rows.forEach((row) => {
+    selection.columns.forEach((column) => {
+      clearAllStyleSpreadsheetCell(row, column)
+    })
+  })
+  ensureDraftRows()
+  lastEditToken.value = ''
+  return true
+}
+
+function handleGridKeydown(event: KeyboardEvent): void {
+  if (!shouldHandleSpreadsheetClearKey(event)) return
+  if (!clearSelectedCells()) return
+  event.preventDefault()
 }
 
 async function copySelectedRows(): Promise<void> {
@@ -1466,7 +1492,7 @@ function applyBatchEdit(): void {
 }
 
 async function saveChanges(): Promise<void> {
-  const changedRows = rows.value.filter((row) => row.dirty && !isBlankRow(row))
+  const changedRows = rows.value.filter((row) => row.dirty && !isBlankAllStyleRow(row))
   if (!changedRows.length && !deletedRows.value.length) {
     ElMessage.info('没有需要保存的更改。')
     return

@@ -11,6 +11,10 @@ const styleSource = readFileSync(
   fileURLToPath(new URL('../../features/oc/oc-page.scss', import.meta.url)),
   'utf8',
 )
+const workbookStyleSource = readFileSync(
+  fileURLToPath(new URL('./database-all-styles.scss', import.meta.url)),
+  'utf8',
+)
 
 describe('DatabaseAllStylesPage source', () => {
   it('keeps the complete master-data workflow visible', () => {
@@ -58,5 +62,21 @@ describe('DatabaseAllStylesPage source', () => {
     expect(pageSource).toContain('validateEditableRow(row, filterOptions.factories)')
     expect(pageSource).toContain('loadRequestSequence')
     expect(pageSource).toContain('所有本地更改均已保留')
+  })
+
+  it('keeps editing keys, factory clearing, and the view selector usable', () => {
+    const factorySelectStart = pageSource.indexOf('v-model="row.factoryCode"')
+    const factorySelectEnd = pageSource.indexOf('</ElSelect>', factorySelectStart)
+    const factorySelectSource = pageSource.slice(factorySelectStart, factorySelectEnd)
+
+    expect(pageSource).toContain('page-class="database-all-styles-workbook"')
+    expect(pageSource).toContain('@keydown="handleGridKeydown"')
+    expect(pageSource).not.toContain('@keydown.delete.prevent="deleteSelectedRows"')
+    expect(factorySelectSource).toContain('clearable')
+    expect(factorySelectSource).toContain(':value-on-clear="\'\'"')
+    expect(workbookStyleSource).toContain('flex: 0 0 148px')
+    expect(workbookStyleSource).toContain('min-width: 148px')
+    expect(workbookStyleSource).toContain('@media (max-width: 1600px)')
+    expect(workbookStyleSource).toContain('.database-all-styles-workbook .workbook-toolbar')
   })
 })

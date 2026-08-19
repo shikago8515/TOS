@@ -168,7 +168,9 @@ html.oc-workbook-fallback-fullscreen .content-shell {
 }
 
 .workbook-data-view {
-  width: 132px;
+  flex: 0 0 148px;
+  width: 148px;
+  min-width: 148px;
   margin-right: 5px;
 }
 
@@ -954,6 +956,19 @@ html.oc-workbook-fallback-fullscreen .content-shell {
   .spreadsheet-table tbody tr,
   .workbook-toolbar .el-button {
     transition: none;
+  }
+}
+
+@media (max-width: 1600px) {
+  .database-all-styles-workbook .workbook-titlebar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .database-all-styles-workbook .workbook-toolbar {
+    justify-content: flex-start;
+    width: 100%;
+    overflow-x: auto;
   }
 }
 

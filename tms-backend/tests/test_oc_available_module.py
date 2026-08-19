@@ -440,7 +440,7 @@ class OcAvailableCalculationTests(unittest.TestCase):
         )
         self.assertEqual([row["month"] for row in result["summary"]], ["2026-08", "2026-09", "2026-10"])
 
-    def test_month_desc_sort_keeps_details_summary_and_workbook_aligned(self) -> None:
+    def test_month_desc_sort_keeps_matrix_order_but_summary_export_groups_by_factory(self) -> None:
         capacities = [
             *self.capacities,
             {**self.capacities[0], "capacity_month": "2026-10"},
@@ -465,13 +465,24 @@ class OcAvailableCalculationTests(unittest.TestCase):
         workbook = build_oc_result_workbook(result, "summary")
         loaded = load_workbook(BytesIO(workbook.getvalue()), data_only=True, read_only=True)
         try:
-            workbook_months = [row[0] for row in list(loaded.active.iter_rows(values_only=True))[2:]]
+            workbook_groups = [row[:2] for row in list(loaded.active.iter_rows(values_only=True))[2:]]
         finally:
             loaded.close()
 
         self.assertEqual(detail_months, ["2026-10", "2026-09", "2026-08"])
         self.assertEqual(summary_months, detail_months)
-        self.assertEqual(workbook_months, detail_months)
+        self.assertEqual(
+            workbook_groups,
+            [
+                ("F001 - Factory One", "2026-09"),
+                (None, "2026-10"),
+                ("F002 - Factory Two", "2026-08"),
+                (None, "2026-09"),
+                ("所选工厂合计", "2026-08"),
+                (None, "2026-09"),
+                (None, "2026-10"),
+            ],
+        )
 
     def test_summary_numeric_sort_keeps_missing_values_last(self) -> None:
         capacities = [
@@ -702,28 +713,70 @@ class OcAvailableWorkbookTests(unittest.TestCase):
             ("F001", "Factory One", "2026-09", 200, 40, 60, 100, 100, 40, "N"),
         )
 
-    def test_summary_export_displays_factory_codes_and_names(self) -> None:
+    def test_summary_export_groups_selected_factories_and_appends_selected_total(self) -> None:
         result = {
+            "details": [
+                {
+                    "factory_code": "F002",
+                    "factory_name": "Factory Two",
+                    "month": "2026-10",
+                    "capacity_value": Decimal("200000"),
+                    "existing_order_quantity": Decimal("20000"),
+                    "planned_total_order": Decimal("30000"),
+                    "oc_available": Decimal("150000"),
+                },
+                {
+                    "factory_code": "F001",
+                    "factory_name": "Factory One",
+                    "month": "2026-10",
+                    "capacity_value": Decimal("100000"),
+                    "existing_order_quantity": Decimal("10000"),
+                    "planned_total_order": Decimal("20000"),
+                    "oc_available": Decimal("70000"),
+                },
+                {
+                    "factory_code": "F002",
+                    "factory_name": "Factory Two",
+                    "month": "2026-09",
+                    "capacity_value": Decimal("300000"),
+                    "existing_order_quantity": Decimal("30000"),
+                    "planned_total_order": Decimal("40000"),
+                    "oc_available": Decimal("230000"),
+                },
+                {
+                    "factory_code": "F001",
+                    "factory_name": "Factory One",
+                    "month": "2026-09",
+                    "capacity_value": Decimal("400000"),
+                    "existing_order_quantity": Decimal("40000"),
+                    "planned_total_order": Decimal("50000"),
+                    "oc_available": Decimal("310000"),
+                },
+            ],
             "summary": [
                 {
                     "month": "2026-09",
-                    "factories": [
-                        {"factory_code": "F001", "factory_name": "Factory One"},
-                        {"factory_code": "F002", "factory_name": "Factory Two"},
-                    ],
-                    "factory_count": 2,
+                    "capacity_value": Decimal("700000"),
+                    "existing_order_quantity": Decimal("70000"),
+                    "planned_total_order": Decimal("90000"),
+                    "oc_available": Decimal("540000"),
+                },
+                {
+                    "month": "2026-10",
                     "capacity_value": Decimal("300000"),
-                    "existing_order_quantity": Decimal("80000"),
-                    "planned_total_order": Decimal("150000"),
-                    "oc_available": Decimal("70000"),
-                }
-            ]
+                    "existing_order_quantity": Decimal("30000"),
+                    "planned_total_order": Decimal("50000"),
+                    "oc_available": Decimal("220000"),
+                },
+            ],
         }
 
         workbook = build_oc_result_workbook(result, "summary")
-        loaded = load_workbook(BytesIO(workbook.getvalue()), data_only=True, read_only=True)
+        loaded = load_workbook(BytesIO(workbook.getvalue()), data_only=True)
         try:
             values = list(loaded.active.iter_rows(values_only=True))
+            merged_ranges = {str(cell_range) for cell_range in loaded.active.merged_cells.ranges}
+            first_factory_alignment = loaded.active["A3"].alignment
         finally:
             loaded.close()
 
@@ -731,8 +784,8 @@ class OcAvailableWorkbookTests(unittest.TestCase):
         self.assertEqual(
             values[1],
             (
+                "Factory",
                 "Month",
-                "Factories",
                 "OC (K pcs)",
                 "Existing Order (K pcs)",
                 "Planned Total (K pcs)",
@@ -740,9 +793,61 @@ class OcAvailableWorkbookTests(unittest.TestCase):
             ),
         )
         self.assertEqual(
-            values[2],
-            ("2026-09", "F001 - Factory One, F002 - Factory Two", 300, 80, 150, 70),
+            values[2:],
+            [
+                ("F001 - Factory One", "2026-09", 400, 40, 50, 310),
+                (None, "2026-10", 100, 10, 20, 70),
+                ("F002 - Factory Two", "2026-09", 300, 30, 40, 230),
+                (None, "2026-10", 200, 20, 30, 150),
+                ("所选工厂合计", "2026-09", 700, 70, 90, 540),
+                (None, "2026-10", 300, 30, 50, 220),
+            ],
         )
+        self.assertEqual(merged_ranges, {"A3:A4", "A5:A6", "A7:A8"})
+        self.assertEqual(first_factory_alignment.horizontal, "center")
+        self.assertEqual(first_factory_alignment.vertical, "center")
+
+    def test_summary_export_omits_total_group_for_one_factory(self) -> None:
+        result = {
+            "details": [
+                {
+                    "factory_code": "F001",
+                    "factory_name": "Factory One",
+                    "month": "2026-10",
+                    "capacity_value": Decimal("100000"),
+                    "existing_order_quantity": Decimal("10000"),
+                    "planned_total_order": Decimal("20000"),
+                    "oc_available": Decimal("70000"),
+                },
+                {
+                    "factory_code": "F001",
+                    "factory_name": "Factory One",
+                    "month": "2026-09",
+                    "capacity_value": Decimal("200000"),
+                    "existing_order_quantity": Decimal("20000"),
+                    "planned_total_order": Decimal("30000"),
+                    "oc_available": Decimal("150000"),
+                },
+            ],
+            "summary": [],
+        }
+
+        workbook = build_oc_result_workbook(result, "summary")
+        loaded = load_workbook(BytesIO(workbook.getvalue()), data_only=True)
+        try:
+            values = list(loaded.active.iter_rows(values_only=True))
+            merged_ranges = {str(cell_range) for cell_range in loaded.active.merged_cells.ranges}
+        finally:
+            loaded.close()
+
+        self.assertEqual(
+            values[2:],
+            [
+                ("F001 - Factory One", "2026-09", 200, 20, 30, 150),
+                (None, "2026-10", 100, 10, 20, 70),
+            ],
+        )
+        self.assertEqual(merged_ranges, {"A3:A4"})
 
 
 if __name__ == "__main__":
