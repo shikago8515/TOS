@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.145",
-  "tag": "v1.0.0-beta.3.145",
-  "gitSha": "46612bdbf5ea2dd26c36f4a9a721577ef34d3cfb",
+  "version": "1.0.0-beta.3.146",
+  "tag": "v1.0.0-beta.3.146",
+  "gitSha": "152ae8bf2011e25582c51815ef07f218ff6f17e9",
   "releaseDate": "2026-08-19",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.145",
+    "version": "1.0.0-beta.3.146",
     "date": "2026-08-19",
-    "noticeId": "2026-08-19-v1.0.0-beta.3.145",
+    "noticeId": "2026-08-19-v1.0.0-beta.3.146",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "兼容 iPlex 汇总表 PO Number 字段"
+      "统一 TOS Agent 服务器后端"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.145",
-    "version": "1.0.0-beta.3.145",
+    "noticeId": "v1.0.0-beta.3.146",
+    "version": "1.0.0-beta.3.146",
     "releaseDate": "2026-08-19",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "兼容 iPlex 汇总表 PO Number 字段"
+          "统一 TOS Agent 服务器后端"
         ]
       }
     ]

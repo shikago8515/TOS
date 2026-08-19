@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.146](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.145...v1.0.0-beta.3.146) (2026-08-19)
+
+### Bug Fixes
+
+* 统一 TOS Agent 服务器后端 ([152ae8b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/152ae8bf2011e25582c51815ef07f218ff6f17e9))
+
 ## [1.0.0-beta.3.145](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.144...v1.0.0-beta.3.145) (2026-08-19)
 
 ### Bug Fixes
