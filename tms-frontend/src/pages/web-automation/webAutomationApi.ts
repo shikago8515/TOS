@@ -503,7 +503,29 @@ export async function openAutomationHelperDownload(): Promise<void> {
 
 export async function resolveAutomationModuleManifestUrl(): Promise<string> {
   const configuredUrl = await buildBackendDownloadUrl(automationModuleManifestPath, 'remote')
-  return resolveBrowserAbsoluteUrl(configuredUrl)
+  return normalizeAutomationModuleManifestUrl(resolveBrowserAbsoluteUrl(configuredUrl))
+}
+
+function normalizeAutomationModuleManifestUrl(value: string): string {
+  try {
+    const parsed = new URL(value)
+    const pathname = parsed.pathname.replace(/\/+$/, '') || '/'
+    const desktopProxyPath = `/tos/desktop-api${automationModuleManifestPath}`
+    if (pathname !== automationModuleManifestPath && pathname !== desktopProxyPath) {
+      return value
+    }
+
+    // Released helper shells intentionally accept only the canonical manifest
+    // path. The browser-facing reverse proxy exposes the same endpoint under
+    // /tos/desktop-api, so normalize that trusted alias before crossing the
+    // local launcher security boundary.
+    parsed.pathname = automationModuleManifestPath
+    parsed.search = ''
+    parsed.hash = ''
+    return parsed.toString()
+  } catch {
+    return value
+  }
 }
 
 function resolveBrowserAbsoluteUrl(url: string): string {

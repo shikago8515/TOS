@@ -27,8 +27,8 @@ import {
 } from './webAutomationApi'
 
 const compatibleHelperVersion = '1.0.0-beta.3.4'
-const aiAutomationModuleManifestUrl = 'https://ai.tomwell.net:56130/tos/desktop-api/api/system/config/automation-modules'
-const publicAutomationModuleManifestUrl = 'http://218.240.184.58/tos/desktop-api/api/system/config/automation-modules'
+const aiAutomationModuleManifestUrl = 'https://ai.tomwell.net:56130/api/system/config/automation-modules'
+const publicAutomationModuleManifestUrl = 'http://218.240.184.58/api/system/config/automation-modules'
 
 describe('webAutomationApi', () => {
   it('opens the Infornexus auto-add search page through the local executor', async () => {

@@ -1,14 +1,12 @@
 {
-  "version": "1.0.0-beta.3.153",
+  "version": "1.0.0-beta.3.154",
   "date": "2026-08-19",
-  "noticeId": "2026-08-19-v1.0.0-beta.3.153",
+  "noticeId": "2026-08-19-v1.0.0-beta.3.154",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "bootstrap Make Decisions before ticket reads",
-    "兼容 iPlex 汇总表新字段标题",
-    "增强Agent模型请求瞬时故障重试"
+    "修复自动化模块热更新地址校验"
   ],
   "modules": [],
   "sections": []

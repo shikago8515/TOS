@@ -1,27 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.153",
-  "tag": "v1.0.0-beta.3.153",
-  "gitSha": "dcd449116082c4758c0cfbfa2a4b01465e3a2b71",
+  "version": "1.0.0-beta.3.154",
+  "tag": "v1.0.0-beta.3.154",
+  "gitSha": "a1400d6da382d979e3e116bb28edf4eeaa76d3b4",
   "releaseDate": "2026-08-19",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.153",
+    "version": "1.0.0-beta.3.154",
     "date": "2026-08-19",
-    "noticeId": "2026-08-19-v1.0.0-beta.3.153",
+    "noticeId": "2026-08-19-v1.0.0-beta.3.154",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "bootstrap Make Decisions before ticket reads",
-      "兼容 iPlex 汇总表新字段标题",
-      "增强Agent模型请求瞬时故障重试"
+      "修复自动化模块热更新地址校验"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.153",
-    "version": "1.0.0-beta.3.153",
+    "noticeId": "v1.0.0-beta.3.154",
+    "version": "1.0.0-beta.3.154",
     "releaseDate": "2026-08-19",
     "showPopup": false,
     "level": "maintenance",
@@ -31,9 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "bootstrap Make Decisions before ticket reads",
-          "兼容 iPlex 汇总表新字段标题",
-          "增强Agent模型请求瞬时故障重试"
+          "修复自动化模块热更新地址校验"
         ]
       }
     ]
