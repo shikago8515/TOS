@@ -88,19 +88,27 @@ export function buildAutoIplexDualTableCompareProcessRequest(
       fieldLabel: '目标表 Key 列',
       preferredLetter: 'C',
     }),
-    poFourDigitColumn: findRequiredSuggestedColumn(poSheet.headers, 'Adjustment_per_unit', {
-      fieldLabel: '汇总表 4位数值列',
-      preferredLetter: 'AE',
-    }),
+    poFourDigitColumn: findRequiredSuggestedColumn(
+      poSheet.headers,
+      ['Shas Vas Price Per Unit', 'Adjustment_per_unit'],
+      {
+        fieldLabel: '汇总表 4位数值列',
+        preferredLetter: 'AE',
+      },
+    ),
     rcFourDigitColumn: findRequiredSuggestedColumn(rcSheet.headers, 'SHAS PRICE PER UNIT', {
       fieldLabel: '目标表 4位数值列',
       preferredLetter: 'G',
     }),
-    poTwoDigitColumn: findRequiredSuggestedColumn(poSheet.headers, 'Total Adjustment Amount', {
-      fieldLabel: '汇总表 2位数值列',
-      preferredLetter: 'AF',
-      preferLast: true,
-    }),
+    poTwoDigitColumn: findRequiredSuggestedColumn(
+      poSheet.headers,
+      ['Total Adjustments', 'Total Adjustment Amount'],
+      {
+        fieldLabel: '汇总表 2位数值列',
+        preferredLetter: 'AF',
+        preferLast: true,
+      },
+    ),
     rcTwoDigitColumn: findRequiredSuggestedColumn(rcSheet.headers, 'TOTAL ADJUSTMENT', {
       fieldLabel: '目标表 2位数值列',
       preferredLetter: 'J',

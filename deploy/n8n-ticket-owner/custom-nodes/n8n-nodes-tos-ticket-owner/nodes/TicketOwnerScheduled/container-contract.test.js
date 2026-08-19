@@ -230,10 +230,12 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(patchedOData, /N8N server transient OData retry/);
   assert.doesNotMatch(originalOData, /N8N server OData auth bootstrap/);
   assert.match(patchedOData, /N8N server OData auth bootstrap/);
-  assert.match(patchedOData, /N8N server OData app-shell bootstrap/);
+  assert.match(patchedOData, /N8N server Make Decisions app bootstrap/);
   assert.match(patchedOData, /await n8nEnsureODataAppShellSession\(page, supportedTasks\)/);
-  assert.match(patchedOData, /url\.hash\.indexOf\("&\/detail_deep\/"\)/);
-  assert.match(patchedOData, /url\.hash = `\$\{url\.hash\.slice\(0, detailAt\)\}&\/`/);
+  assert.match(patchedOData, /normalizeComparable\(task\?\.taskType\) === normalizeComparable\("Provide Feedback"\)/);
+  assert.doesNotMatch(patchedOData, /url\.hash\.indexOf\("&\/detail_deep\/"\)/);
+  assert.match(patchedOData, /new URL\(`\$\{path\}\$metadata`, location\.origin\)/);
+  assert.match(patchedOData, /Make Decisions metadata probe returned HTTP/);
   assert.match(patchedOData, /const n8nODataAppShellReadyContexts = new WeakSet/);
   assert.match(patchedOData, /const n8nODataAppShellPages = new WeakMap/);
   assert.match(patchedOData, /const n8nODataAppShellUrls = new WeakMap/);
@@ -270,11 +272,8 @@ test("container patches Task Center request-first fallback without changing the 
     "temporary SAP 5xx and throttling responses must retry before fields are treated as absent"
   );
   assert.match(patchedOData, /requestViaPage\(\{ timeoutMs: 30000 \}\)/);
-  assert.match(patchedOData, /N8N server Make Decisions compatibility/);
-  assert.match(patchedOData, /useTaskCenterPageOnly = String\(path \|\| ""\)\.startsWith\(DECISIONS_SERVICE_BASE\)/);
-  assert.match(patchedOData, /useCallerPage: true/);
-  assert.match(patchedOData, /\{ pageOnly: useTaskCenterPageOnly \}/);
-  assert.match(patchedOData, /\? "task-center-page-fetch" : "page-fetch"/);
+  assert.doesNotMatch(patchedOData, /N8N server Make Decisions compatibility/);
+  assert.doesNotMatch(patchedOData, /useTaskCenterPageOnly|useCallerPage|task-center-page-fetch/);
   assert.match(patchedOData, /force: true,[\s\S]*?timeoutMs: remainingMs,[\s\S]*?channel: "context-retry"/);
   assert.match(patchedOData, /Number\(options\?\.timeoutMs\) \|\| 15000/);
   assert.match(patchedOData, /const n8nODataContextCircuitBreakers = new WeakMap/);
@@ -313,7 +312,9 @@ test("container patches Task Center request-first fallback without changing the 
   } = new Function(
     "n8nODataGetOnce",
     "normalizeText",
+    "normalizeComparable",
     "MAIN_SERVICE_BASE",
+    "DECISIONS_SERVICE_BASE",
     "createTicketOwnerLookupDeadlinePage",
     `${authHelperSource}\nreturn { odataGet, n8nIsODataAuthHtml, n8nEnsureODataAppShellSession, n8nResolveODataRequestPage, n8nResolveODataRequestOrigin };`
   )(async (...args) => {
@@ -321,7 +322,7 @@ test("container patches Task Center request-first fallback without changing the 
     requestPages.push(args[0]);
     requestOrigins.push(args[4]);
     return requestCount <= 2 ? authHtml : jsonResponse;
-  }, (value) => String(value ?? "").trim(), "/main-service/", createTicketOwnerLookupDeadlinePage);
+  }, (value) => String(value ?? "").trim(), (value) => String(value ?? "").trim().toLowerCase(), "/main-service/", "/make-decisions/", createTicketOwnerLookupDeadlinePage);
 
   let appShellPageCount = 0;
   let appShellCloseCount = 0;
@@ -363,7 +364,7 @@ test("container patches Task Center request-first fallback without changing the 
           return {
             ok: true,
             status: 200,
-            contentType: "application/json",
+            contentType: "application/xml",
             json: true,
           };
         },
@@ -383,15 +384,15 @@ test("container patches Task Center request-first fallback without changing the 
     url: () => taskCenterUrl,
   };
   const appShellTasks = [{
+    taskType: "Provide Feedback",
     uiLink: "https://launchpad.example.test/site#WorkflowTask-DisplayMyInbox?app=1&/detail_deep/NA/task-1/TaskCollection(...)"
   }];
   await n8nEnsureODataAppShellSession(appShellPage, appShellTasks);
   await n8nEnsureODataAppShellSession(appShellPage, appShellTasks);
-  assert.equal(appShellPageCount, 1, "the purchasing app shell must bootstrap once per context");
-  assert.equal(appShellCloseCount, 0, "the app shell must stay alive for request-scoped SAP context");
+  assert.equal(appShellPageCount, 1, "the Make Decisions app must bootstrap once per context");
+  assert.equal(appShellCloseCount, 0, "the Make Decisions page must stay alive for request-scoped SAP context");
   assert.match(appShellUrls[0], /WorkflowTask-DisplayMyInbox/);
-  assert.doesNotMatch(appShellUrls[0], /detail_deep/);
-  assert.match(appShellUrls[0], /&\/$/);
+  assert.match(appShellUrls[0], /detail_deep/);
   assert.notEqual(n8nResolveODataRequestPage(appShellPage), appShellPage);
   const staleAppShellPage = n8nResolveODataRequestPage(appShellPage);
   staleAppShellPage.setUrl("about:blank");
@@ -412,7 +413,7 @@ test("container patches Task Center request-first fallback without changing the 
     {}
   );
   assert.equal(n8nIsODataAuthHtml(authHtml), true);
-  assert.equal(appShellPageCount, 1, "request retry must not rebuild or open a ticket page");
+  assert.equal(appShellPageCount, 1, "request retry must not rebuild the one read-only bootstrap page");
   assert.equal(appShellCloseCount, 0, "the retained App Shell must remain available");
   assert.equal(staleAppShellPage.isClosed(), false);
   assert.equal(n8nResolveODataRequestPage(appShellPage), staleAppShellPage);
