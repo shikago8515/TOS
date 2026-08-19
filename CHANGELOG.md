@@ -1,3 +1,10 @@
+## [1.0.0-beta.3.153](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.152...v1.0.0-beta.3.153) (2026-08-19)
+
+### Bug Fixes
+
+* 兼容 iPlex 汇总表新字段标题 ([1808b1f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/1808b1fe063dca69d576592d5446910695a97482))
+* 增强Agent模型请求瞬时故障重试 ([782f878](http://172.16.48.208:3001/luenthai-ai/TOS/commit/782f878d83bf9a53a5c2258649d3c230aa4fb7e9))
+
 ## [1.0.0-beta.3.152](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.151...v1.0.0-beta.3.152) (2026-08-19)
 
 ### Bug Fixes
