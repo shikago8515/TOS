@@ -1485,6 +1485,103 @@ export function patchN8nODataSource(input) {
   const lineEnding = "\n";
   source = patchLegacyEarlyHoldDecisionHeadFallback(source);
 
+  const decisionHelperStartMarker =
+    "async function lookupDecisionRequestItems(page, requestId, userTaskId, preferredPoNumber, attempts) {";
+  const decisionHelperEndMarker = "async function lookupDecisionRequestComments(";
+  const decisionHelperStart = source.indexOf(decisionHelperStartMarker);
+  const decisionHelperEnd = decisionHelperStart >= 0
+    ? source.indexOf(decisionHelperEndMarker, decisionHelperStart)
+    : -1;
+  if (decisionHelperStart < 0 || decisionHelperEnd < 0) {
+    throw new Error("n8n OData patch: decision request helper boundaries were not found.");
+  }
+  const existingDecisionHelper = source.slice(decisionHelperStart, decisionHelperEnd);
+  if (!existingDecisionHelper.includes("N8N server split decision payload")) {
+    const splitDecisionHelper = [
+      "async function lookupDecisionRequestItems(page, requestId, userTaskId, preferredPoNumber, attempts) {",
+      "  // N8N server split decision payload: current SAP data can leave",
+      "  // ProcessRequests_Head?$expand=Items pending until the whole ticket budget",
+      "  // expires. Load the lightweight Head first and its Items navigation",
+      "  // separately so scalar A-class fields and PO rows fail independently.",
+      "  const keyPath = `ProcessRequests_Head(guid'${escapeODataString(requestId)}')`;",
+      "  const response = await odataGetPath(page, `${DECISIONS_SERVICE_BASE}${keyPath}`, {",
+      "    \"$format\": \"json\",",
+      "    userTaskId,",
+      "  });",
+      "  attempts.push(summarizeODataAttempt(\"decision-head\", \"ProcessRequests_Head\", requestId, response));",
+      "  const head = firstODataResult(response);",
+      "  let items = await collectLinkedODataCollection(",
+      "    page,",
+      "    head?.Items || head?.to_Items || response?.json?.d?.Items,",
+      "    attempts,",
+      "    {",
+      "      phase: \"decision-head-items\",",
+      "      entitySet: \"ProcessRequests_Head/Items\",",
+      "      filter: requestId,",
+      "    }",
+      "  );",
+      "  if (response?.ok && items.length === 0) {",
+      "    const itemsResponse = await odataGetPath(",
+      "      page,",
+      "      `${DECISIONS_SERVICE_BASE}${keyPath}/Items`,",
+      "      { \"$format\": \"json\", userTaskId }",
+      "    );",
+      "    attempts.push(summarizeODataAttempt(",
+      "      \"decision-items\",",
+      "      \"ProcessRequests_Head/Items\",",
+      "      requestId,",
+      "      itemsResponse",
+      "    ));",
+      "    if (itemsResponse?.ok) {",
+      "      items = await collectLinkedODataCollection(",
+      "        page,",
+      "        itemsResponse.json,",
+      "        attempts,",
+      "        {",
+      "          phase: \"decision-items-page\",",
+      "          entitySet: \"ProcessRequests_Head/Items\",",
+      "          filter: requestId,",
+      "        }",
+      "      );",
+      "    }",
+      "  }",
+      "  const expandedPoItems = normalizeTicketPoItems(",
+      "    items,",
+      "    {",
+      "      poNumber: head?.POContractNumber,",
+      "      workingNumber: head?.workingNumber,",
+      "      factoryCode: head?.factoryCode || head?.FactoryCode,",
+      "    }",
+      "  );",
+      "  const item = pickLookupItemByPo(expandedPoItems, preferredPoNumber)",
+      "    || expandedPoItems[0]",
+      "    || null;",
+      "  const requestTypeCode = normalizeComparable(head?.requestTypeCode);",
+      "  const commentItems = shouldLookupProvideFeedbackComments(requestTypeCode)",
+      "    ? await lookupDecisionRequestComments(page, keyPath, requestId, head?.Comments, attempts)",
+      "    : [];",
+      "  const provideFeedbackFields = extractProvideFeedbackRequestFieldsFromPayload(",
+      "    head,",
+      "    items,",
+      "    commentItems",
+      "  );",
+      "  return {",
+      "    poNumber: item?.poNumber || \"\",",
+      "    workingNumber: item?.workingNumber || \"\",",
+      "    factoryCode: item?.factoryCode || \"\",",
+      "    poItems: expandedPoItems,",
+      "    source: item ? (items.length > 0 ? \"ProcessRequests_Head/Items\" : \"ProcessRequests_Head\") : \"\",",
+      "    ...provideFeedbackFields,",
+      "    provideFeedbackFields,",
+      "  };",
+      "}",
+      "",
+    ].join(lineEnding);
+    source = source.slice(0, decisionHelperStart)
+      + splitDecisionHelper
+      + source.slice(decisionHelperEnd);
+  }
+
   const earlyHoldLookupMergeMarker = [
     "    resolvedRequestPoItems = normalizeTicketPoItems(requestLookup.poItems).length > 0;",
     "    poItems = normalizeTicketPoItems(poItems, requestLookup.poItems, requestLookup);",

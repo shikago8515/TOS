@@ -128,6 +128,18 @@ test("container patches Task Center request-first fallback without changing the 
     patchedOData,
     /const DEFAULT_REQUEST_LOOKUP_CONCURRENCY = 10;[\s\S]*?const MAX_REQUEST_LOOKUP_CONCURRENCY = 10;/
   );
+  const splitDecisionHelper = patchedOData.match(
+    /async function lookupDecisionRequestItems[\s\S]*?(?=async function lookupDecisionRequestComments)/
+  )?.[0] || "";
+  assert.match(splitDecisionHelper, /N8N server split decision payload/);
+  assert.doesNotMatch(splitDecisionHelper, /"\$expand": "Items"/);
+  assert.match(splitDecisionHelper, /`\$\{DECISIONS_SERVICE_BASE\}\$\{keyPath\}\/Items`/);
+  assert.match(splitDecisionHelper, /"decision-items"/);
+  assert.match(
+    patchedOData,
+    /if \(requestId\) \{\s*const requestLookup = isReviewMainTask/,
+    "the transport-only fix must preserve the established task-type routing"
+  );
   assert.match(
     originalOData,
     /if \(\s*!isReviewMainTask\s*&& base\.caseNumber\s*&& !resolvedRequestPoItems\s*\)/,
