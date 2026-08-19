@@ -90,10 +90,10 @@
 ## TOS Agent 模块边界
 
 1. TOS Agent 的 canonical 前端入口是 `/#/agent`，页面、组件、模型、API client 和 SSE client 位于 `tms-frontend/src/pages/tos-agent/`；旧 `/#/jessca/agent` 只保留兼容重定向，不得恢复旧 `jessca-agent` 页面或侧边栏入口。
-2. 后端 API prefix 是 `/api/agent/*`，接口位于 `tms-backend/api/tos_agent_api.py`，配置、状态存储、文件识别、模型网关、编排器、工具注册和 Jessca adapter 位于 `tms-backend/modules/tos_agent/`。该功能处于 `validation` 阶段、默认关闭，只允许通过本机私有环境显式设置 `TOS_AGENT_ENABLED=true` 后启用。
+2. 后端 API prefix 是 `/api/agent/*`，接口位于 `tms-backend/api/tos_agent_api.py`，配置、状态存储、文件识别、模型网关、编排器、工具注册和 Jessca adapter 位于 `tms-backend/modules/tos_agent/`。后端 runtime 继续由 `TOS_AGENT_ENABLED=true` 显式启用；日常 Vite、Electron 和服务器网页客户端统一使用已配置的服务器 Agent 后端，本地 runtime 只用于受控专项验证。
 3. Agent 工具注册表必须保持封闭白名单。`classify_business_files`、`inspect_excel_structure`、`inspect_pdf_document_type`、`preview_jessca_requirements` 只能执行只读分析；当前唯一副作用工具 `execute_jessca_invoice_check` 必须经过冻结计划、一次性 confirmation challenge 和用户确认，模型输出不得直接绕过确认门禁执行业务工具。
 4. Agent 附件只接受 `.xls`、`.xlsx`、`.xlsm`、`.pdf`，最多 20 个、单文件最大 20 MiB、单次提交最大 100 MiB；文件名、attachment id、artifact 扩展名和下载路径必须继续执行现有安全校验。文件检查结果不得暴露原始正文、内部路径、traceback 或未脱敏异常。
-5. 真实模型地址、私有模型覆盖值、账号、凭据、场景清单、业务附件路径和评估报告不得写入仓库、日志或提交信息；本地运行数据继续放在 `TMS_BACKEND_DATA_DIR/tos-agent` 或默认已忽略目录。Hybrid 模式下 Agent 的 JSON、上传、SSE、确认和结果下载必须统一使用本地后端，不得把同一会话拆分到服务器共享后端。
+5. 真实模型地址、私有模型覆盖值、账号、凭据、场景清单、业务附件路径和评估报告不得写入仓库、日志或提交信息；运行数据继续放在 `TMS_BACKEND_DATA_DIR/tos-agent`。Hybrid、Electron 和服务器网页中的 Agent JSON、上传、SSE、确认和结果下载必须统一使用服务器后端，不得把同一会话拆分到本地与服务器后端。
 6. 修改 Agent API、状态机、工具定义、确认门禁、附件处理、事件流、回答展示或 Jessca adapter 时，至少运行：
    - `cd tms-backend && python -W error -m unittest tests.test_tos_agent_store tests.test_tos_agent_config tests.test_tos_agent_ollama tests.test_tos_agent_file_intelligence tests.test_tos_agent_tool_registry tests.test_tos_agent_jessca_tool tests.test_tos_agent_orchestrator tests.test_tos_agent_service tests.test_tos_agent_api tests.test_tos_agent_evaluator tests.test_jessca_module -v`
    - `cd tms-backend && python -m compileall api/tos_agent_api.py modules/tos_agent scripts/evaluate_tos_agent.py`

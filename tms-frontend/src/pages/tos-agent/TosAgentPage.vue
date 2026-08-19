@@ -170,7 +170,7 @@ const cancelling = ref(false)
 const confirmationReady = ref(false)
 const workspaceDragActive = ref(false)
 const errorMessage = ref('')
-const connectionStatus = ref('正在连接本地 Agent')
+const connectionStatus = ref('正在连接 TOS Agent')
 const viewportWidth = ref(typeof window === 'undefined' ? 1280 : window.innerWidth)
 const threadSummaries = ref<readonly AgentThreadSummary[]>(Object.freeze([]))
 const historyLoading = ref(false)
@@ -339,7 +339,7 @@ async function restoreOrCreateThread(): Promise<void> {
   } catch (error) {
     if (disposed || requestId !== initialRequestId) return
     errorMessage.value = normalizeTosAgentError(error)
-    connectionStatus.value = '本地 Agent 暂不可用'
+    connectionStatus.value = '服务器 Agent 暂不可用'
   } finally {
     if (!disposed) loading.value = false
   }
@@ -364,7 +364,7 @@ function applyThread(nextThread: AgentThread): void {
 
 function syncConnectionStatusFromRun(): void {
   const status = currentRun.value?.status
-  connectionStatus.value = status ? runStatusMessages[status] : '本地事件已连接'
+  connectionStatus.value = status ? runStatusMessages[status] : '服务器事件已连接'
 }
 
 async function connectEventStream(threadId: string): Promise<void> {

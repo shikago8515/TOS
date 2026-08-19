@@ -803,6 +803,41 @@ describe('AgentWorkspaceSidebar', () => {
 })
 
 describe('TosAgentPage lifecycle', () => {
+  it('uses server-aware copy after the Agent event stream is connected', async () => {
+    mount(TosAgentPage)
+    await waitUntil(
+      () => document.body.textContent?.includes('服务器事件已连接') === true,
+      'server Agent connected status was not shown',
+    )
+
+    expect(document.body.textContent).not.toContain('本地事件已连接')
+  })
+
+  it('uses server-aware copy while the initial Agent connection is pending', async () => {
+    const pendingThread = deferred<AgentThread>()
+    apiMocks.createAgentThread.mockImplementationOnce(() => pendingThread.promise)
+
+    mount(TosAgentPage)
+    await flushUi()
+
+    expect(document.body.textContent).toContain('正在连接 TOS Agent')
+    expect(document.body.textContent).not.toContain('正在连接本地 Agent')
+  })
+
+  it('shows a server Agent unavailable status when initialization fails', async () => {
+    apiMocks.createAgentThread.mockRejectedValueOnce(
+      new Error('TOS Agent 当前不可用，请稍后重试。'),
+    )
+
+    mount(TosAgentPage)
+    await waitUntil(
+      () => document.body.textContent?.includes('服务器 Agent 暂不可用') === true,
+      'server Agent unavailable status was not shown',
+    )
+
+    expect(document.body.textContent).not.toContain('本地 Agent 暂不可用')
+  })
+
   it('loads history independently and keeps private history failures out of the page error', async () => {
     apiMocks.createAgentThread.mockResolvedValueOnce(threadFixture(null))
     apiMocks.listAgentThreads.mockRejectedValueOnce(new Error('C:\\private\\agent.db Bearer secret'))

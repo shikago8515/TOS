@@ -77,15 +77,15 @@ Jessica 自动化页面按业务拥有独立源码目录：`src/pages/po-auto-do
 
 浏览器开发模式默认使用 Hybrid：共享数据接口连接服务器后端，本机执行与处理接口连接本机 FastAPI `http://127.0.0.1:8000`。只有显式运行 `npm run dev:local` 时才是全本机后端联调；只有 `npm run dev:server` 或部署在 `/tos` 路径下时才是全量服务器后端。
 
-## TOS Agent 本地验证工作台
+## TOS Agent 服务器工作台
 
 TOS Agent 的 canonical 入口是 `/#/agent`，页面、组件、模型、API client 和 SSE client 位于 `src/pages/tos-agent/`。旧 `/#/jessca/agent` 只兼容重定向到当前入口，不再维护独立的 Jessca Agent 页面或侧边栏模块。
 
-页面通过本地 `/api/agent/*` 提供持续会话、历史对话切换、会话区拖放 Excel/PDF、SSE 状态更新、冻结计划确认、任务取消和结果下载。Agent 回答先转换为安全、简洁的业务展示，不直接渲染原始 Markdown、转义字符、内部工具名或后端异常。附件支持 `.xls`、`.xlsx`、`.xlsm` 和 `.pdf`，前端保持最多 20 个文件的交互门禁，后端继续执行文件大小、文件名和路径安全校验。
+页面统一通过服务器 `/api/agent/*` 提供持续会话、历史对话切换、会话区拖放 Excel/PDF、SSE 状态更新、冻结计划确认、任务取消和结果下载。本地 Vite、Electron 和服务器网页使用同一个服务器 backend target；对话、附件、会话历史和结果文件都会发送并保存到服务器。Agent 回答先转换为安全、简洁的业务展示，不直接渲染原始 Markdown、转义字符、内部工具名或后端异常。附件支持 `.xls`、`.xlsx`、`.xlsm` 和 `.pdf`，前端保持最多 20 个文件的交互门禁，后端继续执行文件大小、文件名和路径安全校验。
 
-当前只有 Jessca 发票核对接入副作用执行能力。只读文件识别可以在分析阶段运行，实际执行必须先展示冻结计划，再通过后端一次性 confirmation challenge 由用户确认；前端不持久化 confirmation token，也不得绕过后端状态机直接调用业务处理模块。后端未启用、模型不可用或用户需要确定性人工流程时，继续使用 `/#/jessca`。
+当前只有 Jessca 发票核对接入副作用执行能力。只读文件识别可以在分析阶段运行，实际执行必须先展示冻结计划，再通过后端一次性 confirmation challenge 由用户确认；前端不持久化 confirmation token，也不得绕过后端状态机直接调用业务处理模块。服务器 Agent 不可用或用户需要确定性人工流程时，继续使用 `/#/jessca`。
 
-本地验证应使用私有或合成材料；真实模型地址、账号、凭据、业务附件路径和评估报告不得写入仓库。前端专项检查：
+浏览器验证应使用私有或合成材料；真实模型地址、账号、凭据、业务附件路径和评估报告不得写入仓库。前端专项检查：
 
 ```powershell
 npm run test -- src/pages/tos-agent src/shared/api/backendClient.test.ts src/domain/moduleCatalog.test.ts src/app/router.test.ts

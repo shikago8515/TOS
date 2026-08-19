@@ -79,10 +79,12 @@
 - `server:package` 只生成服务器 Docker Compose 部署用更新包，不生成 Windows Electron 安装包。默认自己的测试服务器发布由 `scripts/server/deploy-gitea-main.sh` 在服务器 `~/TOS-source` 内调用；北京测试服务器使用 `server:deploy:beijing` 从本机打包、上传并远端应用。
 - 子项目原生命令仍然可用；根目录入口只是日常开发检查的统一编排层。
 
-## TOS Agent 本地联调与评估
+## TOS Agent 服务器客户端与本地专项评估
 
-真实模型配置只保存在本机私有环境中，必需变量名为 `TOS_AGENT_BASE_URL` 和
-`TOS_AGENT_MODEL`。启用并启动纯本地联调：
+日常 Vite、Electron 和服务器网页客户端统一使用服务器 `/api/agent/*`，不要求本机安装模型或设置 `TOS_AGENT_ENABLED`。以下环境变量和命令只用于开发者显式启动本地 Agent runtime 做模型兼容性与 evaluator 专项验证。
+
+本地专项验证的真实模型配置只保存在本机私有环境中，必需变量名为 `TOS_AGENT_BASE_URL` 和
+`TOS_AGENT_MODEL`。启用并启动纯本地 runtime：
 
 ```powershell
 $env:TOS_AGENT_ENABLED='true'

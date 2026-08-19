@@ -15,6 +15,7 @@ import {
   parseConfirmationCredential,
   parseAgentThreadSummaries,
 } from './tosAgentModel'
+import { tosAgentBackendTarget } from './tosAgentBackend'
 
 const agentApiPath = '/api/agent'
 const safeAgentRequestFallback = 'TOS Agent 请求失败，请稍后重试。'
@@ -28,8 +29,8 @@ const publicAgentErrors: ReadonlySet<string> = new Set([
   'TOS Agent 服务暂时不可用，请稍后重试。',
   '事件游标无效。',
 ])
-const localAgentRequestOptions = {
-  backendTarget: 'local' as const,
+const agentRequestOptions = {
+  backendTarget: tosAgentBackendTarget,
   requireRuntimeVersion: true,
 }
 
@@ -38,14 +39,14 @@ export function createAgentThread(title?: string): Promise<AgentThread> {
     method: 'POST',
     path: `${agentApiPath}/threads`,
     body: title === undefined ? {} : { title },
-    ...localAgentRequestOptions,
+    ...agentRequestOptions,
   })
 }
 
 export function getAgentThread(threadId: string): Promise<AgentThread> {
   return requestBackendJson<AgentThread>({
     path: `${agentApiPath}/threads/${encodeURIComponent(threadId)}`,
-    ...localAgentRequestOptions,
+    ...agentRequestOptions,
   })
 }
 
@@ -57,7 +58,7 @@ export async function listAgentThreads(
   }
   const payload = await requestBackendJson<unknown>({
     path: `${agentApiPath}/threads?limit=${encodeURIComponent(String(limit))}`,
-    ...localAgentRequestOptions,
+    ...agentRequestOptions,
   })
   return parseAgentThreadSummaries(payload)
 }
@@ -75,7 +76,7 @@ export function submitAgentMessage(
     path: `${agentApiPath}/threads/${encodeURIComponent(threadId)}/messages`,
     formData,
     onProgress,
-    ...localAgentRequestOptions,
+    ...agentRequestOptions,
   })
 }
 
@@ -85,7 +86,7 @@ export async function requestAgentConfirmationChallenge(
   const response = await requestBackendJson<unknown>({
     method: 'POST',
     path: `${agentApiPath}/runs/${encodeURIComponent(runId)}/confirmation-challenge`,
-    ...localAgentRequestOptions,
+    ...agentRequestOptions,
   })
   return parseConfirmationCredential(response)
 }
@@ -103,7 +104,7 @@ export async function confirmAgentRun(
       planVersion: confirmedCredential.planVersion,
       confirmationToken: confirmedCredential.confirmationToken,
     },
-    ...localAgentRequestOptions,
+    ...agentRequestOptions,
   })
 }
 
@@ -111,14 +112,14 @@ export function cancelAgentRun(runId: string): Promise<AgentTaskRun> {
   return requestBackendJson<AgentTaskRun>({
     method: 'POST',
     path: `${agentApiPath}/runs/${encodeURIComponent(runId)}/cancel`,
-    ...localAgentRequestOptions,
+    ...agentRequestOptions,
   })
 }
 
 export function buildAgentArtifactUrl(artifactId: string): Promise<string> {
   return buildBackendDownloadUrl(
     `${agentApiPath}/artifacts/${encodeURIComponent(artifactId)}/download`,
-    'local',
+    tosAgentBackendTarget,
   )
 }
 

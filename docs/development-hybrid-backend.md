@@ -51,26 +51,20 @@ http://127.0.0.1:5174
 - 首页看板读取的处理历史：`/api/process-history/records*`
 - 历史结果文件下载：`/api/process-history/files/*`
 - OC 主数据与 OC Available 共享数据：`/api/oc-master-data*`、`/api/oc-available*`
+- TOS Agent 的 `/api/agent/*` 会话、消息、附件上传、SSE、确认、取消和结果下载接口
 
 本地后端：
 
 - Excel 上传处理接口
 - PDF 处理接口
-- TOS Agent 的 `/api/agent/*` 会话、消息、附件上传、SSE、确认、取消和结果下载接口
 - 浏览器自动化执行接口
 - Desktop Utility / PackByScan 等依赖本机环境的接口
 - 自动化运行记录创建、完成写入和旧文件链接兼容下载
 - 当前处理结果下载：各 Excel 模块旧 `/download/{filename}` 接口
 
-TOS Agent 在 Hybrid 模式下显式使用本地 backend target。JSON 请求、multipart 附件上传、SSE 事件流、confirmation challenge、确认执行、取消和 artifact 下载必须连接同一个本地后端，不会把同一会话拆分到服务器共享数据后端。启用前只在本机私有环境配置 Agent，并重启本地后端：
+TOS Agent 显式使用服务器 backend target。本地 Vite、Electron 和服务器网页中的 JSON 请求、multipart 附件上传、SSE 事件流、confirmation challenge、确认执行、取消和 artifact 下载必须连接同一个服务器后端，不会把同一会话拆分到本地与服务器后端。本地客户端不要求安装模型，也不需要设置 `TOS_AGENT_ENABLED`。
 
-```powershell
-$env:TOS_AGENT_ENABLED='true'
-npm run dev:backend:restart
-npm run dev:frontend
-```
-
-`TOS_AGENT_BASE_URL`、`TOS_AGENT_MODEL` 的私有覆盖值以及模型账号、凭据、场景清单和业务文件路径不得写入仓库或日志。
+Agent 对话、附件、会话历史、工具调用记录和结果文件会发送并保存到服务器。服务器 runtime 的 `TOS_AGENT_BASE_URL`、`TOS_AGENT_MODEL` 私有覆盖值，以及模型账号、凭据、场景清单和业务文件路径不得写入仓库或日志。本地 Agent runtime 只用于 `docs/engineering-entrypoints.md` 说明的受控模型兼容性和 evaluator 专项验证。
 
 Excel 处理结果历史归档：
 

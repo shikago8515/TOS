@@ -14,7 +14,7 @@ TOS 是一个 Windows x64 桌面工具，当前源码工作区由三部分组成
 - 前端开发服务器由 `tms-frontend/package.json` 定义，当前是 `http://127.0.0.1:5174`；默认 `dev:frontend` 使用 hybrid 模式（服务器共享数据接口 + 本地执行接口），纯本地联调必须显式使用 `dev:frontend:local`，全量服务器联调必须显式使用 `dev:frontend:server`，入口细节见 `docs/engineering-entrypoints.md` 和 `docs/development-hybrid-backend.md`。
 - Electron 打包默认使用 `tms-frontend/dist`；`TOS_FRONTEND_SOURCE=recovered` 仅用于紧急回退。
 - 仓库根目录 `package.json` 提供工程入口 scripts，用于编排前端、后端和 Electron 子项目的现有检查命令。
-- TOS Agent 的 canonical 入口是 `/#/agent`，当前属于默认关闭的本地 validation 功能；旧 `/#/jessca/agent` 只保留兼容重定向，当前执行能力仅接入受人工确认保护的 Jessca 发票核对。
+- TOS Agent 的 canonical 入口是 `/#/agent`，Vite、Electron 和服务器网页客户端统一使用服务器 Agent 后端；后端 runtime 仍由显式 feature flag 管理，旧 `/#/jessca/agent` 只保留兼容重定向，当前执行能力仅接入受人工确认保护的 Jessca 发票核对。
 - Delay Report 的 canonical 入口是 `/#/database/delay-report`，使用独立 MySQL 台账和动态 Excel 映射，不与 OC 主数据共用业务表。
 - Jane 成品表生成与成品表合并统一在结果工作簿中覆盖生成 `PO_Text_Compare` 和 `Details_Compare`，核对异常只作为业务诊断，不阻断主结果生成。
 - Gitea `main` 是当前服务器部署主线；本地改完后优先推送并合并到 Gitea `main`。
@@ -128,7 +128,7 @@ npm run build:win
 - 前端新增或调整页面时同步 `src/domain/moduleCatalog.ts`、`src/app/routeCatalog.ts`、`src/app/router.ts`。
 - 当前模块入口以 `tms-frontend/src/domain/moduleCatalog.ts` 为准；旧 `/browser-plugins`、`/jessica-infornexus` 仅作为兼容重定向保留，不作为新功能入口。
 - `/web-automation/scenarios/infornexus-auto-add` 和 `/web-automation/scenarios/shipping-automation-2` 仅按兼容通用场景维护；当前侧边栏 canonical 入口分别是 `/#/eric-infornexus` 和 `/#/jane-infornexus`。
-- TOS Agent 的模型服务、私有场景和业务附件配置只保存在本机私有环境，安全门禁和专项验证见 `AGENTS.md`、`tms-backend/README.md` 与 `docs/engineering-entrypoints.md`。
+- TOS Agent 的服务器模型配置和本地专项评估配置只保存在对应 runtime 的私有环境；日常客户端会把对话、附件、会话和结果发送到服务器，安全门禁和专项验证见 `AGENTS.md`、`tms-backend/README.md` 与 `docs/engineering-entrypoints.md`。
 - Jane 成品表核对规则以 `tms-backend/modules/jane_workbook_compare_module.py` 为准；不要把核对异常改成主流程失败，也不要让两个核对 Sheet 参与后续款号合并。
 - 后端保持 `api/{module}_api.py` + `modules/{module}_module.py` 边界，上传和下载文件名必须做 basename、扩展名和目录边界校验。
 - Excel 处理历史结果下载由服务器归档接口持久化，规则见 `docs/excel-result-history.md`；不要把服务器 MinIO/MySQL 凭据或归档 token 写入仓库。

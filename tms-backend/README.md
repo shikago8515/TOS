@@ -34,7 +34,7 @@ npm run check:backend
 | Area | API router | Processing / storage module |
 | --- | --- | --- |
 | Jessca | `api/jessca_api.py` | `modules/jessca_module.py` |
-| TOS Agent local validation | `api/tos_agent_api.py` (`/api/agent/*`) | `modules/tos_agent/` |
+| TOS Agent | `api/tos_agent_api.py` (`/api/agent/*`) | `modules/tos_agent/` |
 | Jessca TC INV Template | `api/jessca_api.py` | `modules/jessca_tc_inv_template_module.py` |
 | Jessca Packing Goods Description Check | `api/jessca_packing_goods_description_api.py` | `modules/jessca_packing_goods_description_module.py` |
 | Sophia/Tina | `api/sophia_tina_api.py` | `modules/sophia_tina_module.py` |
@@ -66,12 +66,9 @@ npm run check:backend
 | System Config / Downloads | `api/system_config_api.py` | `utils/settings.py`, `utils/minio_storage.py`, `utils/automation_module_manifest.py` |
 | Release Updates | `api/release_updates_api.py` | `utils/mysql_store.py` |
 
-## TOS Agent 本地验证
+## TOS Agent 运行与本地专项验证
 
-TOS Agent 当前处于本地 validation 阶段并默认关闭。启用时必须在本机私有环境设置
-`TOS_AGENT_ENABLED=true`；`TOS_AGENT_BASE_URL` 和 `TOS_AGENT_MODEL` 可用于覆盖默认本机模型配置。
-不得把真实模型地址、账号、凭据、场景清单或业务文件路径写入仓库。关闭或移除
-`TOS_AGENT_ENABLED` 后，Agent API 固定按功能关闭处理，不创建运行资源，也不回退到远程服务。
+日常 Vite、Electron 和服务器网页客户端统一使用已配置的服务器 Agent runtime。本模块自身继续默认关闭；服务器部署或本地专项验证都必须在对应私有环境设置 `TOS_AGENT_ENABLED=true`，`TOS_AGENT_BASE_URL` 和 `TOS_AGENT_MODEL` 可用于覆盖该 runtime 的模型配置。不得把真实模型地址、账号、凭据、场景清单或业务文件路径写入仓库。关闭或移除 `TOS_AGENT_ENABLED` 后，该后端实例的 Agent API 固定按功能关闭处理，不创建运行资源，也不回退到其他服务。
 
 `GET /api/agent/threads?limit=50` 仅返回最近会话的 `threadId`、`title`、`updatedAt` 和
 `latestRunStatus`，不包含消息、附件、运行详情或确认凭据。
@@ -86,7 +83,7 @@ TOS Agent 当前处于本地 validation 阶段并默认关闭。启用时必须�
 
 工具注册表只允许 `classify_business_files`、`inspect_excel_structure`、`inspect_pdf_document_type`、`preview_jessca_requirements` 四个只读工具，以及必须经过确认的 `execute_jessca_invoice_check`。模型只能选择和填充工具参数，不能直接调用 Jessca adapter 或绕过后端状态机产生业务副作用。附件只接受 `.xls`、`.xlsx`、`.xlsm`、`.pdf`，最多 20 个、单文件最大 20 MiB、单次提交最大 100 MiB；文件检查观测不得返回原始正文、内部路径或 traceback。
 
-从仓库根目录启动本地联调：
+只有进行模型兼容性或 evaluator 专项验证时，才从仓库根目录启动本地 runtime：
 
 ```powershell
 $env:TOS_AGENT_ENABLED='true'
