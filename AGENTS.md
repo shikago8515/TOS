@@ -87,6 +87,18 @@
 15. 前端页面出现“无法连接后端服务”时，先检查 Vite 实际注入的 `import.meta.env`、当前 `5174` 前端启动模式和 `npm run check:backend-version`，不得直接判断为业务模块处理失败。
 16. 运行 `npm run version:bump`、切换分支、拉取同事更新或修改 `tms-backend/app_version.py` 后，先运行 `npm run dev:backend:restart` 和 `npm run check:backend-version`，再刷新本地 `5174` 前端页面，避免旧 `8000` 后端进程继续返回上一版本。
 
+## TOS Agent 模块边界
+
+1. TOS Agent 的 canonical 前端入口是 `/#/agent`，页面、组件、模型、API client 和 SSE client 位于 `tms-frontend/src/pages/tos-agent/`；旧 `/#/jessca/agent` 只保留兼容重定向，不得恢复旧 `jessca-agent` 页面或侧边栏入口。
+2. 后端 API prefix 是 `/api/agent/*`，接口位于 `tms-backend/api/tos_agent_api.py`，配置、状态存储、文件识别、模型网关、编排器、工具注册和 Jessca adapter 位于 `tms-backend/modules/tos_agent/`。该功能处于 `validation` 阶段、默认关闭，只允许通过本机私有环境显式设置 `TOS_AGENT_ENABLED=true` 后启用。
+3. Agent 工具注册表必须保持封闭白名单。`classify_business_files`、`inspect_excel_structure`、`inspect_pdf_document_type`、`preview_jessca_requirements` 只能执行只读分析；当前唯一副作用工具 `execute_jessca_invoice_check` 必须经过冻结计划、一次性 confirmation challenge 和用户确认，模型输出不得直接绕过确认门禁执行业务工具。
+4. Agent 附件只接受 `.xls`、`.xlsx`、`.xlsm`、`.pdf`，最多 20 个、单文件最大 20 MiB、单次提交最大 100 MiB；文件名、attachment id、artifact 扩展名和下载路径必须继续执行现有安全校验。文件检查结果不得暴露原始正文、内部路径、traceback 或未脱敏异常。
+5. 真实模型地址、私有模型覆盖值、账号、凭据、场景清单、业务附件路径和评估报告不得写入仓库、日志或提交信息；本地运行数据继续放在 `TMS_BACKEND_DATA_DIR/tos-agent` 或默认已忽略目录。Hybrid 模式下 Agent 的 JSON、上传、SSE、确认和结果下载必须统一使用本地后端，不得把同一会话拆分到服务器共享后端。
+6. 修改 Agent API、状态机、工具定义、确认门禁、附件处理、事件流、回答展示或 Jessca adapter 时，至少运行：
+   - `cd tms-backend && python -W error -m unittest tests.test_tos_agent_store tests.test_tos_agent_config tests.test_tos_agent_ollama tests.test_tos_agent_file_intelligence tests.test_tos_agent_tool_registry tests.test_tos_agent_jessca_tool tests.test_tos_agent_orchestrator tests.test_tos_agent_service tests.test_tos_agent_api tests.test_tos_agent_evaluator tests.test_jessca_module -v`
+   - `cd tms-backend && python -m compileall api/tos_agent_api.py modules/tos_agent scripts/evaluate_tos_agent.py`
+   - `cd tms-frontend && npm run test -- src/pages/tos-agent src/shared/api/backendClient.test.ts src/domain/moduleCatalog.test.ts src/app/router.test.ts`
+
 ## 浏览器自动化模块边界
 
 1. 新增或中大型改造浏览器自动化前，先读取 `docs/browser-automation-module-standards.md`。
@@ -100,7 +112,10 @@
 1. Delay Report 的 canonical 前端入口是 `/#/database/delay-report`，页面、导入向导、模型和 API client 位于 `tms-frontend/src/pages/database-delay-report/`；界面继续复用 All Styles 的工作簿视觉与 `src/features/oc/` 中的工作台壳层，不与 OC 主数据共用业务表。
 2. 后端 API prefix 是 `/api/delay-reports/*`，接口位于 `tms-backend/api/delay_report_api.py`，Excel 解析位于 `tms-backend/modules/delay_report_module.py`，MySQL 台账与映射方案存储位于 `tms-backend/utils/delay_report_store.py`。
 3. 24 个目标字段以用户提供的 `New Sheet.xlsx` 中 `Delay 汇总表` 为基线；`PO Number` 必填且标识字段按文本保存。动态导入必须尊重用户选择的 Sheet、表头行、字段映射和重复策略，提交前保持预览校验与事务写入边界。
-4. 修改 Delay Report 的表头、映射、重复策略、保存契约或数据库字段时，必须同步核对前后端类型，并运行 `cd tms-backend && python -m unittest tests.test_delay_report_module tests.test_delay_report_store tests.test_delay_report_api -v` 及对应前端 Vitest。
+4. Delay Report 导入抽屉复用 `tms-frontend/src/shared/ui/FileUploadBox.vue` 的点击选择和拖放能力；页面继续复用 All Styles 的工作簿工具栏、表格、筛选和分页交互，不另建平行上传组件或工作簿 UI。
+5. 修改 Delay Report 的表头、映射、重复策略、保存契约或数据库字段时，必须同步核对前后端类型，并运行：
+   - `cd tms-backend && python -m unittest tests.test_delay_report_module tests.test_delay_report_store tests.test_delay_report_api -v`
+   - `cd tms-frontend && npm run test -- src/pages/database-delay-report/DatabaseDelayReportPage.test.ts src/pages/database-delay-report/DelayReportImportDrawer.test.ts src/pages/database-delay-report/delayReportApi.test.ts src/pages/database-delay-report/delayReportModel.test.ts`
 
 ## Jessica / Jessca 模块边界
 
@@ -133,13 +148,17 @@
    - `tms-backend/api/jane_outbound_compare_api.py`
    - `tms-backend/modules/jane_module.py`
    - `tms-backend/modules/jane_finished_goods_merge_module.py`
+   - `tms-backend/modules/jane_workbook_compare_module.py`
    - `tms-backend/modules/jane_bom_compare_module.py`
    - `tms-backend/modules/jane_bom_summary_module.py`
    - `tms-backend/modules/jane_outbound_compare_module.py`
 3. Jane 成品表合并入口是 `/#/jane/finished-goods-merge`，前端位于 `tms-frontend/src/pages/jane-finished-goods-merge/`，后端 API prefix 是 `/api/jane-finished-goods-merge/*`；修改上传字段、合并结果、下载路径或历史 module id 时运行 `python -m unittest tests.test_jane_finished_goods_merge_module tests.test_jane_finished_goods_merge_api -v`，并同步核对前端页面模型测试。
-4. Jane SAP 与 Jane Infornexus 是 Jane 组内浏览器自动化入口；`/#/jane-infornexus` 是 released Bulk 自动化的 canonical 侧边栏入口，页面复用 `shipping-automation-2` 执行器能力，旧 `/web-automation/scenarios/shipping-automation-2` 只按现有兼容路径维护，不作为新扩展入口。
-5. 优化 Jane 模块时先核对现有页面、API 模块和后端处理模块的契约；不要只改单端并假设另一端兼容。
-6. Jane 前端 UI 调整必须保持现有产品体验和共享样式一致，避免重新设计导航模型或视觉语言。
+4. Jane 成品表生成和成品表合并统一调用 `jane_workbook_compare_module.py`。生成流程以 `Result Set` 为来源，合并流程以“原成品表 + 新下单部分表”为来源；明细必须按规范化后的 `PO Number + PO Line Item #` 唯一键逐行核对，不得改为数量汇总匹配。
+5. 两种流程的最终工作簿都必须覆盖写入且只保留一份 `PO_Text_Compare` 和 `Details_Compare`。核对状态包括 `OK`、`DIFFERENT`、`MISSING_IN_SOURCE`、`MISSING_IN_OUTPUT`、`DUPLICATE_KEY`；字段差异只标记对应值，缺失或重复键只标记关键诊断单元格。核对异常不得阻断主业务结果生成，旧核对 Sheet 也不得在后续合并中被识别为款号 Sheet。
+6. 修改 Jane 成品表来源解析、唯一键、可比字段、核对 Sheet、状态、标色或合并忽略列表时，必须运行 `cd tms-backend && python -m unittest tests.test_jane_workbook_compare_module tests.test_jane_module tests.test_jane_finished_goods_merge_module tests.test_jane_finished_goods_merge_api -v`。
+7. Jane SAP 与 Jane Infornexus 是 Jane 组内浏览器自动化入口；`/#/jane-infornexus` 是 released Bulk 自动化的 canonical 侧边栏入口，页面复用 `shipping-automation-2` 执行器能力，旧 `/web-automation/scenarios/shipping-automation-2` 只按现有兼容路径维护，不作为新扩展入口。
+8. 优化 Jane 模块时先核对现有页面、API 模块和后端处理模块的契约；不要只改单端并假设另一端兼容。
+9. Jane 前端 UI 调整必须保持现有产品体验和共享样式一致，避免重新设计导航模型或视觉语言。
 
 ## Jason 模块边界
 

@@ -56,10 +56,21 @@ http://127.0.0.1:5174
 
 - Excel 上传处理接口
 - PDF 处理接口
+- TOS Agent 的 `/api/agent/*` 会话、消息、附件上传、SSE、确认、取消和结果下载接口
 - 浏览器自动化执行接口
 - Desktop Utility / PackByScan 等依赖本机环境的接口
 - 自动化运行记录创建、完成写入和旧文件链接兼容下载
 - 当前处理结果下载：各 Excel 模块旧 `/download/{filename}` 接口
+
+TOS Agent 在 Hybrid 模式下显式使用本地 backend target。JSON 请求、multipart 附件上传、SSE 事件流、confirmation challenge、确认执行、取消和 artifact 下载必须连接同一个本地后端，不会把同一会话拆分到服务器共享数据后端。启用前只在本机私有环境配置 Agent，并重启本地后端：
+
+```powershell
+$env:TOS_AGENT_ENABLED='true'
+npm run dev:backend:restart
+npm run dev:frontend
+```
+
+`TOS_AGENT_BASE_URL`、`TOS_AGENT_MODEL` 的私有覆盖值以及模型账号、凭据、场景清单和业务文件路径不得写入仓库或日志。
 
 Excel 处理结果历史归档：
 
