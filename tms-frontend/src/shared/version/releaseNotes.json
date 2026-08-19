@@ -1,12 +1,12 @@
 {
-  "version": "1.0.0-beta.3.146",
+  "version": "1.0.0-beta.3.152",
   "date": "2026-08-19",
-  "noticeId": "2026-08-19-v1.0.0-beta.3.146",
+  "noticeId": "2026-08-19-v1.0.0-beta.3.152",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "统一 TOS Agent 服务器后端"
+    "use Task Center page for decision reads"
   ],
   "modules": [],
   "sections": []

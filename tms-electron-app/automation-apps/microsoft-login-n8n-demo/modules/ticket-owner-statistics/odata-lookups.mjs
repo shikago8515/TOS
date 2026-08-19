@@ -1403,6 +1403,7 @@ function summarizeODataAttempt(kind, entitySet, filter, response) {
     firstKeys: Object.keys(first).slice(0, 80),
     importantValues: collectImportantAttemptValues(first),
     error: response?.error || "",
+    channel: response?.channel || "",
     snippet: normalizeText(response?.textSnippet).slice(0, 1200),
   };
 }

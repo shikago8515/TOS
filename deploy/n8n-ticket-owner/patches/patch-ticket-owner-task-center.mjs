@@ -265,7 +265,8 @@ export function patchTaskCenterSource(input) {
   const incompleteCombinedFailedTicketsBlock = [
     "      const combinedFailedTickets = n8nAppendProvideFeedbackFieldFailures(",
     "        [...odataFailedTickets, ...detailFailedTickets],",
-    "        combinedRows",
+    "        combinedRows,",
+    "        odataLookup",
     "      );",
   ].join(lineEnding);
   const mergedIncompleteCombinedFailedTicketsBlock = [
@@ -275,9 +276,31 @@ export function patchTaskCenterSource(input) {
     "          odataFailedTickets,",
     "          detailFailedTickets",
     "        ).filter((failedTicket) => !successfulTicketIdentities.has(ticketCaseIdentity(failedTicket))),",
+    "        combinedRows,",
+    "        odataLookup",
+    "      );",
+  ].join(lineEnding);
+  const legacyIncompleteCombinedFailedTicketsBlock = [
+    "      const combinedFailedTickets = n8nAppendProvideFeedbackFieldFailures(",
+    "        [...odataFailedTickets, ...detailFailedTickets],",
     "        combinedRows",
     "      );",
   ].join(lineEnding);
+  const legacyMergedIncompleteCombinedFailedTicketsBlock = [
+    "      const successfulTicketIdentities = new Set(combinedRows.map(ticketCaseIdentity));",
+    "      const combinedFailedTickets = n8nAppendProvideFeedbackFieldFailures(",
+    "        mergeTicketOwnerFailures(",
+    "          odataFailedTickets,",
+    "          detailFailedTickets",
+    "        ).filter((failedTicket) => !successfulTicketIdentities.has(ticketCaseIdentity(failedTicket))),",
+    "        combinedRows",
+    "      );",
+  ].join(lineEnding);
+  source = source
+    .split(legacyIncompleteCombinedFailedTicketsBlock)
+    .join(incompleteCombinedFailedTicketsBlock)
+    .split(legacyMergedIncompleteCombinedFailedTicketsBlock)
+    .join(mergedIncompleteCombinedFailedTicketsBlock);
   if (source.includes(combinedFailedTicketsMarker)) {
     source = source.replace(
       combinedFailedTicketsMarker,
@@ -880,16 +903,21 @@ export function patchTaskCenterSource(input) {
       source.slice(fieldPolicyAt);
   }
 
-  if (!source.includes("function n8nAppendProvideFeedbackFieldFailures")) {
-    const incompleteFailureMarker = "function n8nFilterRecoveredFailedTickets(failedTickets, directRows) {";
-    const incompleteFailureAt = source.indexOf(incompleteFailureMarker);
-    if (incompleteFailureAt < 0) {
-      throw new Error("n8n Task Center patch: incomplete A failure insertion point was not found.");
-    }
-    const incompleteFailureBlock = [
-      "function n8nAppendProvideFeedbackFieldFailures(failedTickets, rows) {",
+  const incompleteFailureMarker = "function n8nFilterRecoveredFailedTickets(failedTickets, directRows) {";
+  const incompleteFailureBlock = [
+      "function n8nAppendProvideFeedbackFieldFailures(failedTickets, rows, odataLookup = {}) {",
       "  const merged = [...(Array.isArray(failedTickets) ? failedTickets : [])];",
       "  const failureByRow = new Map();",
+      "  const diagnosticByTicket = new Map();",
+      "  for (const diagnostic of Array.isArray(odataLookup?.lookupDiagnostics)",
+      "    ? odataLookup.lookupDiagnostics : []) {",
+      "    const key = [diagnostic?.caseNumber, diagnostic?.taskType]",
+      "      .map((value) => normalizeComparable(value))",
+      '      .join("|");',
+      "    if (key) {",
+      "      diagnosticByTicket.set(key, diagnostic);",
+      "    }",
+      "  }",
       "  for (let index = 0; index < merged.length; index += 1) {",
       "    const failure = merged[index];",
       "    const key = [failure?.caseNumber, failure?.taskType, failure?.poNumber]",
@@ -903,8 +931,22 @@ export function patchTaskCenterSource(input) {
       '    if (normalizeComparable(row?.["Task Type"]) !== "provide feedback") {',
       "      continue;",
       "    }",
+      '    const ticketKey = [row?.["Case Number"], row?.["Task Type"]]',
+      "      .map((value) => normalizeComparable(value))",
+      '      .join("|");',
+      "    const diagnostic = diagnosticByTicket.get(ticketKey);",
+      "    const decisionAttempts = (Array.isArray(diagnostic?.attempts) ? diagnostic.attempts : [])",
+      '      .filter((attempt) => normalizeComparable(attempt?.kind) === "decision-head");',
+      "    const request = normalizeComparable(row?.Request);",
+      '    const needsProvideFeedbackFields = request === "early/hold shipment"',
+      '      || request === "transport mode change";',
+      "    const extensionLookupFailed = needsProvideFeedbackFields",
+      "      && !decisionAttempts.some((attempt) => attempt?.ok === true);",
       "    const missingFields = [\"Working Number\", \"Factory\"]",
       "      .filter((field) => !normalizeText(row?.[field]));",
+      "    if (extensionLookupFailed) {",
+      '      missingFields.push("Provide Feedback extension fields");',
+      "    }",
       "    if (missingFields.length === 0) {",
       "      continue;",
       "    }",
@@ -919,6 +961,7 @@ export function patchTaskCenterSource(input) {
       "        ok: false,",
       "        incomplete: true,",
       "        retryExhausted: true,",
+      '        failureCode: extensionLookupFailed ? "PROVIDE_FEEDBACK_FIELDS_UNAVAILABLE" : existing.failureCode,',
       "        missingFields: Array.from(new Set([",
       "          ...(Array.isArray(existing.missingFields) ? existing.missingFields : []),",
       "          ...missingFields,",
@@ -932,12 +975,13 @@ export function patchTaskCenterSource(input) {
       "      requestFirst: true,",
       "      incomplete: true,",
       "      retryExhausted: true,",
+      '      failureCode: extensionLookupFailed ? "PROVIDE_FEEDBACK_FIELDS_UNAVAILABLE" : "PROVIDE_FEEDBACK_CORE_FIELDS_UNAVAILABLE",',
       '      caseNumber: normalizeText(row?.["Case Number"]),',
       '      taskType: normalizeText(row?.["Task Type"]),',
       "      request: normalizeText(row?.Request),",
       '      poNumber: normalizeText(row?.["PO Number"]),',
       "      missingFields,",
-      '      message: `Provide Feedback OData lookup incomplete after retry: ${missingFields.join(", ")}` ,',
+      '      message: `Provide Feedback OData lookup incomplete after retry: ${missingFields.join(", ")}`,',
       "    });",
       "  }",
       "  return merged;",
@@ -945,6 +989,19 @@ export function patchTaskCenterSource(input) {
       "",
       "",
     ].join(lineEnding);
+  const existingIncompleteFailureAt = source.indexOf(
+    "function n8nAppendProvideFeedbackFieldFailures"
+  );
+  const incompleteFailureAt = source.indexOf(incompleteFailureMarker);
+  if (incompleteFailureAt < 0) {
+    throw new Error("n8n Task Center patch: incomplete A failure insertion point was not found.");
+  }
+  if (existingIncompleteFailureAt >= 0) {
+    source =
+      source.slice(0, existingIncompleteFailureAt) +
+      incompleteFailureBlock +
+      source.slice(incompleteFailureAt);
+  } else {
     source =
       source.slice(0, incompleteFailureAt) +
       incompleteFailureBlock +
@@ -1428,6 +1485,75 @@ export function patchN8nODataSource(input) {
   const lineEnding = "\n";
   source = patchLegacyEarlyHoldDecisionHeadFallback(source);
 
+  const decisionHelperStartMarker =
+    "async function lookupDecisionRequestItems(page, requestId, userTaskId, preferredPoNumber, attempts) {";
+  const decisionHelperEndMarker = "async function lookupDecisionRequestComments(";
+  const decisionHelperStart = source.indexOf(decisionHelperStartMarker);
+  const decisionHelperEnd = decisionHelperStart >= 0
+    ? source.indexOf(decisionHelperEndMarker, decisionHelperStart)
+    : -1;
+  if (decisionHelperStart < 0 || decisionHelperEnd < 0) {
+    throw new Error("n8n OData patch: decision request helper boundaries were not found.");
+  }
+  const existingDecisionHelper = source.slice(decisionHelperStart, decisionHelperEnd);
+  if (existingDecisionHelper.includes("N8N server split decision payload")) {
+    const establishedDecisionHelper = [
+      "async function lookupDecisionRequestItems(page, requestId, userTaskId, preferredPoNumber, attempts) {",
+      "  const keyPath = `ProcessRequests_Head(guid'${escapeODataString(requestId)}')`;",
+      "  const response = await odataGetPath(page, `${DECISIONS_SERVICE_BASE}${keyPath}`, {",
+      "    \"$format\": \"json\",",
+      "    \"$expand\": \"Items\",",
+      "    userTaskId,",
+      "  });",
+      "  attempts.push(summarizeODataAttempt(\"decision-head\", \"ProcessRequests_Head\", requestId, response));",
+      "  const head = firstODataResult(response);",
+      "  const items = await collectLinkedODataCollection(",
+      "    page,",
+      "    head?.Items || head?.to_Items || response?.json?.d?.Items,",
+      "    attempts,",
+      "    {",
+      "      phase: \"decision-head-items\",",
+      "      entitySet: \"ProcessRequests_Head/Items\",",
+      "      filter: requestId,",
+      "    }",
+      "  );",
+      "  const expandedPoItems = normalizeTicketPoItems(",
+      "    items,",
+      "    {",
+      "      poNumber: head?.POContractNumber,",
+      "      workingNumber: head?.workingNumber,",
+      "      factoryCode: head?.factoryCode || head?.FactoryCode,",
+      "    }",
+      "  );",
+      "  const item = pickLookupItemByPo(expandedPoItems, preferredPoNumber)",
+      "    || expandedPoItems[0]",
+      "    || null;",
+      "  const requestTypeCode = normalizeComparable(head?.requestTypeCode);",
+      "  const commentItems = shouldLookupProvideFeedbackComments(requestTypeCode)",
+      "    ? await lookupDecisionRequestComments(page, keyPath, requestId, head?.Comments, attempts)",
+      "    : [];",
+      "  const provideFeedbackFields = extractProvideFeedbackRequestFieldsFromPayload(",
+      "    head,",
+      "    items,",
+      "    commentItems",
+      "  );",
+      "  return {",
+      "    poNumber: item?.poNumber || \"\",",
+      "    workingNumber: item?.workingNumber || \"\",",
+      "    factoryCode: item?.factoryCode || \"\",",
+      "    poItems: expandedPoItems,",
+      "    source: item ? (items.length > 0 ? \"ProcessRequests_Head/Items\" : \"ProcessRequests_Head\") : \"\",",
+      "    ...provideFeedbackFields,",
+      "    provideFeedbackFields,",
+      "  };",
+      "}",
+      "",
+    ].join(lineEnding);
+    source = source.slice(0, decisionHelperStart)
+      + establishedDecisionHelper
+      + source.slice(decisionHelperEnd);
+  }
+
   const earlyHoldLookupMergeMarker = [
     "    resolvedRequestPoItems = normalizeTicketPoItems(requestLookup.poItems).length > 0;",
     "    poItems = normalizeTicketPoItems(poItems, requestLookup.poItems, requestLookup);",
@@ -1701,10 +1827,18 @@ export function patchN8nODataSource(input) {
       "return page.evaluate(async ({ path, query, requestOrigin }) => {"
     )
     .replace(
+      "return page.evaluate(async ({ path, query, requestTimeoutMs }) => {",
+      "return page.evaluate(async ({ path, query, requestTimeoutMs, requestOrigin }) => {"
+    )
+    .replace(
       "new URL(path, window.location.origin)",
       "new URL(path, requestOrigin || window.location.origin)"
     )
-    .replace("}, { path, query })", "}, { path, query, requestOrigin })");
+    .replace("}, { path, query })", "}, { path, query, requestOrigin })")
+    .replace(
+      "}, { path, query, requestTimeoutMs: DEFAULT_ODATA_REQUEST_TIMEOUT_MS })",
+      "}, { path, query, requestTimeoutMs: Math.max(1, Math.min(DEFAULT_ODATA_REQUEST_TIMEOUT_MS, n8nRemainingODataBudgetMs(page))), requestOrigin })"
+    );
   source =
     source.slice(0, odataGetHelperAt) +
     odataGetHelper +
@@ -1736,10 +1870,18 @@ export function patchN8nODataSource(input) {
       "return page.evaluate(async ({ path, query, requestOrigin }) => {"
     )
     .replace(
+      "return page.evaluate(async ({ path, query, requestTimeoutMs }) => {",
+      "return page.evaluate(async ({ path, query, requestTimeoutMs, requestOrigin }) => {"
+    )
+    .replace(
       "new URL(path, window.location.origin)",
       "new URL(path, requestOrigin || window.location.origin)"
     )
-    .replace("}, { path, query })", "}, { path, query, requestOrigin })");
+    .replace("}, { path, query })", "}, { path, query, requestOrigin })")
+    .replace(
+      "}, { path, query, requestTimeoutMs: DEFAULT_ODATA_REQUEST_TIMEOUT_MS })",
+      "}, { path, query, requestTimeoutMs: Math.max(1, Math.min(DEFAULT_ODATA_REQUEST_TIMEOUT_MS, n8nRemainingODataBudgetMs(page))), requestOrigin })"
+    );
   source =
     source.slice(0, odataGetPathHelperAt) +
     odataGetPathHelper +
@@ -1959,23 +2101,87 @@ export function patchN8nODataSource(input) {
     "    || status === 0 || status === 408 || status === 425 || status === 429 || status >= 500;",
     "}",
     "",
-    "async function n8nWaitBeforeODataRetry(attemptIndex) {",
+    "function n8nRemainingODataBudgetMs(page) {",
+    "  const remainingMs = Number(page?.__tosTicketOwnerLookupRemainingMs);",
+    "  return Number.isFinite(remainingMs)",
+    "    ? Math.max(0, Math.floor(remainingMs))",
+    "    : 120000;",
+    "}",
+    "",
+    "const n8nODataContextCircuitBreakers = new WeakMap();",
+    "",
+    "function n8nODataServiceKey(path) {",
+    "  const normalized = String(path || \"\").trim();",
+    "  const match = normalized.match(/^\\/([^/]+)/);",
+    "  return match?.[1] || normalized || \"default\";",
+    "}",
+    "",
+    "function n8nIsODataContextCircuitOpen(page, path) {",
+    "  const context = page?.context?.();",
+    "  const unavailable = context ? n8nODataContextCircuitBreakers.get(context) : null;",
+    "  return Boolean(unavailable?.has(n8nODataServiceKey(path)));",
+    "}",
+    "",
+    "function n8nOpenODataContextCircuit(page, path) {",
+    "  const context = page?.context?.();",
+    "  if (!context) {",
+    "    return;",
+    "  }",
+    "  const unavailable = n8nODataContextCircuitBreakers.get(context) || new Set();",
+    "  unavailable.add(n8nODataServiceKey(path));",
+    "  n8nODataContextCircuitBreakers.set(context, unavailable);",
+    "}",
+    "",
+    "function n8nResolveBudgetedODataRequestPage(page, timeoutCapMs = 30000) {",
+    "  const requestPage = n8nResolveODataRequestPage(page);",
+    "  const remainingMs = n8nRemainingODataBudgetMs(page);",
+    "  const boundedTimeoutMs = Math.max(1, Math.min(",
+    "    remainingMs,",
+    "    Math.max(1, Number(timeoutCapMs) || 30000)",
+    "  ));",
+    "  return createTicketOwnerLookupDeadlinePage(requestPage || page, {",
+    "    timeoutMs: boundedTimeoutMs,",
+    "    taskLabel: \"current ticket\",",
+    "  });",
+    "}",
+    "",
+    "function n8nODataRequestError(error, channel) {",
+    "  return {",
+    "    ok: false,",
+    "    status: 0,",
+    "    error: `${channel}: ${error?.message || String(error)}`,",
+    "    textSnippet: \"\",",
+    "    channel,",
+    "  };",
+    "}",
+    "",
+    "async function n8nWaitBeforeODataRetry(page, attemptIndex) {",
     "  // N8N server transient OData retry: SAP intermittently returns 503",
     "  // during large scheduled runs. Retry the same authenticated request",
     "  // before treating an available field as genuinely absent.",
-    "  const delayMs = Math.min(4000, 1000 * (2 ** attemptIndex));",
+    "  const remainingMs = n8nRemainingODataBudgetMs(page);",
+    "  const delayMs = Math.min(2000, 750 * (2 ** attemptIndex), Math.max(0, remainingMs - 1));",
+    "  if (delayMs <= 0) {",
+    "    return;",
+    "  }",
     "  await new Promise((resolve) => setTimeout(resolve, delayMs));",
     "}",
     "",
-    "async function n8nODataRequestViaContext(page, path, query = {}, requestOrigin = \"\") {",
+    "async function n8nODataRequestViaContext(page, path, query = {}, requestOrigin = \"\", options = {}) {",
     "  const context = page?.context?.();",
     "  const request = context?.request;",
-    "  if (!request || typeof request.get !== \"function\") {",
+    "  const force = options?.force === true;",
+    "  const channel = String(options?.channel || \"context-request\");",
+    "  if (!request || typeof request.get !== \"function\" || (!force && n8nIsODataContextCircuitOpen(page, path))) {",
     "    return null;",
     "  }",
     "  const origin = requestOrigin || n8nResolveODataRequestOrigin(page);",
     "  if (!origin) {",
     "    return null;",
+    "  }",
+    "  const remainingMs = n8nRemainingODataBudgetMs(page);",
+    "  if (remainingMs <= 0) {",
+    "    return n8nODataRequestError(new Error(\"ticket lookup budget exhausted\"), channel);",
     "  }",
     "  const url = new URL(path, origin);",
     "  for (const [key, value] of Object.entries(query)) {",
@@ -1983,23 +2189,31 @@ export function patchN8nODataSource(input) {
     "      url.searchParams.set(key, String(value));",
     "    }",
     "  }",
-    "  const response = await request.get(url.toString(), {",
-    "    failOnStatusCode: false,",
-    "    timeout: 120000,",
-    "    headers: { accept: \"application/json\" },",
-    "  });",
-    "  const text = await response.text();",
-    "  let json = null;",
     "  try {",
-    "    json = JSON.parse(text);",
-    "  } catch {}",
-    "  return {",
-    "    ok: response.ok(),",
-    "    status: response.status(),",
-    "    json,",
-    "    textSnippet: text.slice(0, 2000),",
-    "    error: \"\",",
-    "  };",
+    "    const response = await request.get(url.toString(), {",
+    "      failOnStatusCode: false,",
+    "      timeout: Math.max(1, Math.min(",
+    "        Math.max(1, Number(options?.timeoutMs) || 15000),",
+    "        remainingMs",
+    "      )),",
+    "      headers: { accept: \"application/json\" },",
+    "    });",
+    "    const text = await response.text();",
+    "    let json = null;",
+    "    try {",
+    "      json = JSON.parse(text);",
+    "    } catch {}",
+    "    return {",
+    "      ok: response.ok(),",
+    "      status: response.status(),",
+    "      json,",
+    "      textSnippet: text.slice(0, 2000),",
+    "      error: \"\",",
+    "      channel,",
+    "    };",
+    "  } catch (error) {",
+    "    return n8nODataRequestError(error, channel);",
+    "  }",
     "}",
     "",
     "async function n8nEnsureODataServiceSession(page, path, query = {}) {",
@@ -2092,40 +2306,70 @@ export function patchN8nODataSource(input) {
     "  }",
     "}",
     "",
-    "async function n8nRunODataWithRetry(page, path, query, requestOnce) {",
-    "  let response = null;",
-    "  for (let attemptIndex = 0; attemptIndex < 4; attemptIndex += 1) {",
+    "async function n8nRunODataWithRetry(page, path, query, requestViaContext, requestViaPage, options = {}) {",
+    "  if (options?.pageOnly === true) {",
+    "    // N8N server Make Decisions compatibility: the established Microsoft",
+    "    // Login / SAP BTP flow calls this service exactly once from the current",
+    "    // authenticated Task Center page. Do not create ghost context requests",
+    "    // or move the fetch into a separately bootstrapped App Shell page.",
     "    try {",
-    "      response = await requestOnce();",
+    "      return await requestViaPage({",
+    "        timeoutMs: n8nRemainingODataBudgetMs(page),",
+    "        useCallerPage: true,",
+    "      });",
     "    } catch (error) {",
-    "      // Playwright can reject page.evaluate before fetch returns when the",
-    "      // retained SAP App Shell is still settling. Convert that exception",
-    "      // into a transient response so the same authenticated request is",
-    "      // retried instead of silently falling back to PO-only data.",
-    "      response = {",
-    "        ok: false,",
-    "        status: 0,",
-    "        error: error?.message || String(error),",
-    "        textSnippet: \"\",",
-    "      };",
+    "      return n8nODataRequestError(error, \"task-center-page-fetch\");",
     "    }",
-    "    if (n8nIsODataAuthHtml(response)) {",
-    "      try {",
-    "        await n8nEnsureODataServiceSession(page, path, query);",
-    "      } catch (error) {",
-    "        response = n8nMarkODataAuthRedirect(response, error?.message || String(error));",
-    "        if (attemptIndex >= 3) {",
-    "          return response;",
-    "        }",
-    "        await n8nWaitBeforeODataRetry(attemptIndex);",
-    "        continue;",
-    "      }",
-    "      continue;",
+    "  }",
+    "  // Use the Playwright request context only as a bounded fast probe.",
+    "  // Its transport can hang independently of the authenticated browser",
+    "  // page, so transient failures immediately fall back to in-page fetch.",
+    "  let response = null;",
+    "  try {",
+    "    response = await requestViaContext();",
+    "  } catch (error) {",
+    "    response = n8nODataRequestError(error, \"context-request\");",
+    "  }",
+    "  if (response?.channel === \"context-request\" && (",
+    "    Number(response?.status || 0) === 0 || n8nIsODataAuthHtml(response)",
+    "  )) {",
+    "    n8nOpenODataContextCircuit(page, path);",
+    "  }",
+    "  if (response && !n8nIsTransientODataResponse(response)) {",
+    "    return response;",
+    "  }",
+    "  if (n8nRemainingODataBudgetMs(page) <= 0) {",
+    "    return n8nODataRequestError(new Error(\"ticket lookup budget exhausted\"), \"page-fetch\");",
+    "  }",
+    "  try {",
+    "    // Reserve most of the shared budget for a final context retry. The",
+    "    // browser channel is still useful when Playwright's request transport",
+    "    // is unhealthy, but it must not consume the entire ticket deadline.",
+    "    response = await requestViaPage({ timeoutMs: 30000 });",
+    "  } catch (error) {",
+    "    response = n8nODataRequestError(error, \"page-fetch\");",
+    "  }",
+    "  if (!n8nIsTransientODataResponse(response)) {",
+    "    return response;",
+    "  }",
+    "  await n8nWaitBeforeODataRetry(page, 0);",
+    "  const remainingMs = n8nRemainingODataBudgetMs(page);",
+    "  if (remainingMs <= 0) {",
+    "    return n8nIsODataAuthHtml(response)",
+    "      ? n8nMarkODataAuthRedirect(response)",
+    "      : response;",
+    "  }",
+    "  try {",
+    "    const retryResponse = await requestViaContext({",
+    "      force: true,",
+    "      timeoutMs: remainingMs,",
+    "      channel: \"context-retry\",",
+    "    });",
+    "    if (retryResponse) {",
+    "      response = retryResponse;",
     "    }",
-    "    if (!n8nIsTransientODataResponse(response) || attemptIndex >= 3) {",
-    "      return response;",
-    "    }",
-    "    await n8nWaitBeforeODataRetry(attemptIndex);",
+    "  } catch (error) {",
+    "    response = n8nODataRequestError(error, \"context-retry\");",
     "  }",
     "  return n8nIsODataAuthHtml(response)",
     "    ? n8nMarkODataAuthRedirect(response)",
@@ -2140,20 +2384,27 @@ export function patchN8nODataSource(input) {
     "    page,",
     "    path,",
     "    query,",
-    "    async () => {",
-    "      const requestPage = n8nResolveODataRequestPage(page);",
-    "      const requestOrigin = n8nResolveODataRequestOrigin(page)",
-    "        || n8nResolveODataRequestOrigin(requestPage);",
-    "      const contextResponse = await n8nODataRequestViaContext(",
-    "        page,",
-    "        path,",
-    "        query,",
+    "    async (requestOptions = {}) => n8nODataRequestViaContext(",
+    "      page,",
+    "      path,",
+    "      query,",
+    "      n8nResolveODataRequestOrigin(page),",
+    "      requestOptions",
+    "    ),",
+    "    async (requestOptions = {}) => {",
+    "      const requestOrigin = n8nResolveODataRequestOrigin(page);",
+    "      const requestPage = n8nResolveBudgetedODataRequestPage(page, requestOptions.timeoutMs);",
+    "      const pageResponse = await n8nODataGetOnce(",
+    "        requestPage,",
+    "        basePath,",
+    "        entitySet,",
+    "        params,",
     "        requestOrigin",
     "      );",
-    "      if (contextResponse) {",
-    "        return contextResponse;",
-    "      }",
-    "      return n8nODataGetOnce(requestPage, basePath, entitySet, params, requestOrigin);",
+    "      return {",
+    "        ...pageResponse,",
+    "        channel: requestOptions.useCallerPage ? \"task-center-page-fetch\" : \"page-fetch\",",
+    "      };",
     "    }",
     "  );",
     "}",
@@ -2187,26 +2438,42 @@ export function patchN8nODataSource(input) {
   const retryPathHelper = [
     "async function odataGetPath(page, path, params = {}) {",
     "  const query = { \"$format\": \"json\", ...params };",
+    "  const useTaskCenterPageOnly = String(path || \"\").startsWith(DECISIONS_SERVICE_BASE);",
     "  n8nResolveODataRequestOrigin(page);",
     "  return n8nRunODataWithRetry(",
     "    page,",
     "    path,",
     "    query,",
-    "    async () => {",
-    "      const requestPage = n8nResolveODataRequestPage(page);",
-    "      const requestOrigin = n8nResolveODataRequestOrigin(page)",
-    "        || n8nResolveODataRequestOrigin(requestPage);",
-    "      const contextResponse = await n8nODataRequestViaContext(",
-    "        page,",
+    "    async (requestOptions = {}) => n8nODataRequestViaContext(",
+    "      page,",
+    "      path,",
+    "      query,",
+    "      n8nResolveODataRequestOrigin(page),",
+    "      requestOptions",
+    "    ),",
+    "    async (requestOptions = {}) => {",
+    "      const requestOrigin = n8nResolveODataRequestOrigin(page);",
+    "      const requestPage = requestOptions.useCallerPage",
+    "        ? createTicketOwnerLookupDeadlinePage(page, {",
+    "          timeoutMs: Math.max(1, Math.min(",
+    "            n8nRemainingODataBudgetMs(page),",
+    "            Math.max(1, Number(requestOptions.timeoutMs) || 120000)",
+    "          )),",
+    "          taskLabel: \"current ticket\",",
+    "        })",
+    "        : n8nResolveBudgetedODataRequestPage(page, requestOptions.timeoutMs);",
+    "      const pageResponse = await n8nODataGetPathOnce(",
+    "        requestPage,",
     "        path,",
-    "        query,",
+    "        params,",
     "        requestOrigin",
     "      );",
-    "      if (contextResponse) {",
-    "        return contextResponse;",
-    "      }",
-    "      return n8nODataGetPathOnce(requestPage, path, params, requestOrigin);",
-    "    }",
+    "      return {",
+    "        ...pageResponse,",
+    "        channel: requestOptions.useCallerPage ? \"task-center-page-fetch\" : \"page-fetch\",",
+    "      };",
+    "    },",
+    "    { pageOnly: useTaskCenterPageOnly }",
     "  );",
     "}",
     "",
@@ -2215,6 +2482,31 @@ export function patchN8nODataSource(input) {
     source.slice(0, pathWrapperAt) +
     retryPathHelper +
     source.slice(odataGetPathOnceAt);
+
+  const summarizeAttemptAt = source.indexOf("function summarizeODataAttempt(");
+  const summarizeAttemptEnd = summarizeAttemptAt >= 0
+    ? source.indexOf(`${lineEnding}}${lineEnding}`, summarizeAttemptAt)
+    : -1;
+  if (summarizeAttemptAt < 0 || summarizeAttemptEnd < 0) {
+    throw new Error("n8n OData patch: attempt summarizer boundary was not found.");
+  }
+  const summarizeAttemptSource = source.slice(
+    summarizeAttemptAt,
+    summarizeAttemptEnd + lineEnding.length * 2 + 1
+  );
+  if (!summarizeAttemptSource.includes('channel: response?.channel || ""')) {
+    const summarizedWithChannel = summarizeAttemptSource.replace(
+      '    error: response?.error || "",',
+      '    error: response?.error || "",' + lineEnding +
+        '    channel: response?.channel || "",'
+    );
+    if (summarizedWithChannel === summarizeAttemptSource) {
+      throw new Error("n8n OData patch: attempt error field was not found.");
+    }
+    source = source.slice(0, summarizeAttemptAt) +
+      summarizedWithChannel +
+      source.slice(summarizeAttemptEnd + lineEnding.length * 2 + 1);
+  }
 
   return source;
 }

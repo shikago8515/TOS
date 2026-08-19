@@ -15,6 +15,14 @@ export function createTicketOwnerLookupDeadlinePage(page, options = {}) {
 
   return new Proxy(page, {
     get(target, property) {
+      if (property === "__tosTicketOwnerLookupRemainingMs") {
+        return Math.max(0, deadlineAt - Date.now());
+      }
+
+      if (property === "__tosTicketOwnerLookupTimeoutMs") {
+        return timeoutMs;
+      }
+
       if (property === "evaluate") {
         return async (...args) => {
           const remainingMs = deadlineAt - Date.now();
