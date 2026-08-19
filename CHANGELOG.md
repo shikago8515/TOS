@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.147](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.146...v1.0.0-beta.3.147) (2026-08-19)
+
+### Bug Fixes
+
+* **ticket-owner:** fall back from stalled server requests ([415b6d9](http://172.16.48.208:3001/luenthai-ai/TOS/commit/415b6d92e113f044468a32a30936510bbe3ba24e))
+
 ## [1.0.0-beta.3.146](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.145...v1.0.0-beta.3.146) (2026-08-19)
 
 ### Bug Fixes
