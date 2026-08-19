@@ -3,7 +3,10 @@ import { describe, expect, it } from 'vitest'
 import {
   applyFactoryCapacityBatch,
   buildFactoryCapacityBatchRequest,
+  clearFactoryOcSpreadsheetCell,
+  createEmptyFactoryOcRow,
   generateFactoryOcRows,
+  isBlankFactoryOcRow,
   parseFactoryOcClipboard,
   serializeFactoryOcRows,
   validateFactoryOcRow,
@@ -80,5 +83,36 @@ describe('factoryOcWorkspace', () => {
     expect(applyFactoryCapacityBatch([first, second], selected, 'increase', 20)[0].capacity).toBe(120)
     expect(applyFactoryCapacityBatch([first, second], selected, 'decrease', 150)[0].capacity).toBe(0)
     expect(applyFactoryCapacityBatch([first, second], selected, 'increase', 20)[1].capacity).toBe(50)
+  })
+
+  it('clears factory cells safely and recognizes the restored blank draft', () => {
+    const row = createEmptyFactoryOcRow()
+    Object.assign(row, {
+      factoryCode: '1L8006',
+      factoryName: 'DDSLT',
+      capacity: 100,
+      dirty: false,
+    })
+
+    expect(clearFactoryOcSpreadsheetCell(row, 'factoryCode')).toBe(true)
+    expect(row).toMatchObject({ factoryCode: '', factoryName: '', dirty: true })
+    expect(clearFactoryOcSpreadsheetCell(row, 'factoryName')).toBe(false)
+    expect(clearFactoryOcSpreadsheetCell(row, 'capacity')).toBe(true)
+    expect(row.capacity).toBeNull()
+    expect(isBlankFactoryOcRow(row)).toBe(true)
+  })
+
+  it('keeps Factory Code required after clearing it from a nonblank Factory OC row', () => {
+    const row = createEmptyFactoryOcRow()
+    Object.assign(row, {
+      factoryCode: '1L8006',
+      factoryName: 'DDSLT',
+      month: '2026-09',
+      capacity: 100,
+    })
+
+    clearFactoryOcSpreadsheetCell(row, 'factoryCode')
+
+    expect(validateFactoryOcRow(row, factories)).toContain('Factory Code')
   })
 })

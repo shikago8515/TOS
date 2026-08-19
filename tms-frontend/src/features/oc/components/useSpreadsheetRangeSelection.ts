@@ -18,6 +18,22 @@ export interface SpreadsheetRangeSlice<Row, Column extends string> {
   endColumnIndex: number
 }
 
+const spreadsheetEditorSelector = [
+  'input',
+  'textarea',
+  'select',
+  'button',
+  '[role="combobox"]',
+  '[contenteditable]:not([contenteditable="false"])',
+].join(', ')
+
+export function shouldHandleSpreadsheetClearKey(event: KeyboardEvent): boolean {
+  if (event.key !== 'Delete') return false
+  if (!(event.target instanceof Element)) return true
+  if (event.target instanceof HTMLElement && event.target.contentEditable === 'true') return false
+  return event.target.closest(spreadsheetEditorSelector) === null
+}
+
 export function useSpreadsheetRangeSelection<
   Row extends SpreadsheetRowIdentity,
   Column extends string,
