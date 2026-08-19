@@ -82,11 +82,11 @@ export const TICKET_OWNER_FIELD_POLICIES = {
   },
   F: {
     page: { workingNumber: true, factory: true, merch: false },
-    supplemental: { workingNumber: false, factory: false, merch: false },
+    supplemental: { workingNumber: false, factory: false, merch: true },
   },
   G: {
     page: { workingNumber: true, factory: true, merch: false },
-    supplemental: { workingNumber: false, factory: false, merch: false },
+    supplemental: { workingNumber: false, factory: false, merch: true },
   },
   H: {
     page: { workingNumber: false, factory: false, merch: false },
