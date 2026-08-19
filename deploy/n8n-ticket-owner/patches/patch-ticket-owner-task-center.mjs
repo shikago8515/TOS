@@ -1758,10 +1758,18 @@ export function patchN8nODataSource(input) {
       "return page.evaluate(async ({ path, query, requestOrigin }) => {"
     )
     .replace(
+      "return page.evaluate(async ({ path, query, requestTimeoutMs }) => {",
+      "return page.evaluate(async ({ path, query, requestTimeoutMs, requestOrigin }) => {"
+    )
+    .replace(
       "new URL(path, window.location.origin)",
       "new URL(path, requestOrigin || window.location.origin)"
     )
-    .replace("}, { path, query })", "}, { path, query, requestOrigin })");
+    .replace("}, { path, query })", "}, { path, query, requestOrigin })")
+    .replace(
+      "}, { path, query, requestTimeoutMs: DEFAULT_ODATA_REQUEST_TIMEOUT_MS })",
+      "}, { path, query, requestTimeoutMs: DEFAULT_ODATA_REQUEST_TIMEOUT_MS, requestOrigin })"
+    );
   source =
     source.slice(0, odataGetHelperAt) +
     odataGetHelper +
@@ -1793,10 +1801,18 @@ export function patchN8nODataSource(input) {
       "return page.evaluate(async ({ path, query, requestOrigin }) => {"
     )
     .replace(
+      "return page.evaluate(async ({ path, query, requestTimeoutMs }) => {",
+      "return page.evaluate(async ({ path, query, requestTimeoutMs, requestOrigin }) => {"
+    )
+    .replace(
       "new URL(path, window.location.origin)",
       "new URL(path, requestOrigin || window.location.origin)"
     )
-    .replace("}, { path, query })", "}, { path, query, requestOrigin })");
+    .replace("}, { path, query })", "}, { path, query, requestOrigin })")
+    .replace(
+      "}, { path, query, requestTimeoutMs: DEFAULT_ODATA_REQUEST_TIMEOUT_MS })",
+      "}, { path, query, requestTimeoutMs: DEFAULT_ODATA_REQUEST_TIMEOUT_MS, requestOrigin })"
+    );
   source =
     source.slice(0, odataGetPathHelperAt) +
     odataGetPathHelper +
@@ -2297,6 +2313,31 @@ export function patchN8nODataSource(input) {
     source.slice(0, pathWrapperAt) +
     retryPathHelper +
     source.slice(odataGetPathOnceAt);
+
+  const summarizeAttemptAt = source.indexOf("function summarizeODataAttempt(");
+  const summarizeAttemptEnd = summarizeAttemptAt >= 0
+    ? source.indexOf(`${lineEnding}}${lineEnding}`, summarizeAttemptAt)
+    : -1;
+  if (summarizeAttemptAt < 0 || summarizeAttemptEnd < 0) {
+    throw new Error("n8n OData patch: attempt summarizer boundary was not found.");
+  }
+  const summarizeAttemptSource = source.slice(
+    summarizeAttemptAt,
+    summarizeAttemptEnd + lineEnding.length * 2 + 1
+  );
+  if (!summarizeAttemptSource.includes('channel: response?.channel || ""')) {
+    const summarizedWithChannel = summarizeAttemptSource.replace(
+      '    error: response?.error || "",',
+      '    error: response?.error || "",' + lineEnding +
+        '    channel: response?.channel || "",'
+    );
+    if (summarizedWithChannel === summarizeAttemptSource) {
+      throw new Error("n8n OData patch: attempt error field was not found.");
+    }
+    source = source.slice(0, summarizeAttemptAt) +
+      summarizedWithChannel +
+      source.slice(summarizeAttemptEnd + lineEnding.length * 2 + 1);
+  }
 
   return source;
 }

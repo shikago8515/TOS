@@ -217,6 +217,21 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(patchedOData, /function n8nResolveODataRequestOrigin/);
   assert.match(patchedOData, /async function n8nResetODataAppShellSession/);
   assert.match(patchedOData, /new URL\(path, requestOrigin \|\| window\.location\.origin\)/);
+  assert.match(
+    patchedOData,
+    /async function n8nODataGetOnce[\s\S]*?page\.evaluate\(async \(\{ path, query, requestTimeoutMs, requestOrigin \}\)[\s\S]*?\{ path, query, requestTimeoutMs: DEFAULT_ODATA_REQUEST_TIMEOUT_MS, requestOrigin \}/,
+    "entity-set page fetch must pass its stable origin into the browser evaluation context"
+  );
+  assert.match(
+    patchedOData,
+    /async function n8nODataGetPathOnce[\s\S]*?page\.evaluate\(async \(\{ path, query, requestTimeoutMs, requestOrigin \}\)[\s\S]*?\{ path, query, requestTimeoutMs: DEFAULT_ODATA_REQUEST_TIMEOUT_MS, requestOrigin \}/,
+    "path page fetch must pass its stable origin into the browser evaluation context"
+  );
+  assert.match(
+    patchedOData,
+    /channel: response\?\.channel \|\| ""/,
+    "archived diagnostics must record which request channel produced each attempt"
+  );
   assert.match(patchedOData, /const url = new URL\(path, stableOrigin\)/);
   assert.match(patchedOData, /n8nODataGetOnce\([\s\S]*?page,[\s\S]*?basePath,[\s\S]*?entitySet/);
   assert.match(patchedOData, /n8nODataGetPathOnce\([\s\S]*?page,[\s\S]*?path/);
