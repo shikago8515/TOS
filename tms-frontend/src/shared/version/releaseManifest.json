@@ -1,35 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.154",
-  "tag": "v1.0.0-beta.3.154",
-  "gitSha": "a1400d6da382d979e3e116bb28edf4eeaa76d3b4",
+  "version": "1.0.0-beta.3.155",
+  "tag": "v1.0.0-beta.3.155",
+  "gitSha": "1c4a4a86417e834915b0e6d15fe4b75f8dd013ff",
   "releaseDate": "2026-08-19",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.154",
+    "version": "1.0.0-beta.3.155",
     "date": "2026-08-19",
-    "noticeId": "2026-08-19-v1.0.0-beta.3.154",
-    "showPopup": false,
-    "added": [],
-    "improved": [],
-    "fixed": [
-      "修复自动化模块热更新地址校验"
+    "noticeId": "2026-08-19-v1.0.0-beta.3.155",
+    "showPopup": true,
+    "added": [
+      "完善 OC 表格编辑与汇总"
     ],
+    "improved": [],
+    "fixed": [],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.154",
-    "version": "1.0.0-beta.3.154",
+    "noticeId": "v1.0.0-beta.3.155",
+    "version": "1.0.0-beta.3.155",
     "releaseDate": "2026-08-19",
-    "showPopup": false,
-    "level": "maintenance",
+    "showPopup": true,
+    "level": "feature",
     "title": "本次更新内容",
     "groups": [
       {
-        "title": "修复",
-        "icon": "check-circle",
+        "title": "新增",
+        "icon": "sparkles",
         "items": [
-          "修复自动化模块热更新地址校验"
+          "完善 OC 表格编辑与汇总"
         ]
       }
     ]
