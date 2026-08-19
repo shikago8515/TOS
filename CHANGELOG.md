@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.150](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.149...v1.0.0-beta.3.150) (2026-08-19)
+
+### Bug Fixes
+
+* **n8n:** reserve OData budget for context retry ([7a28821](http://172.16.48.208:3001/luenthai-ai/TOS/commit/7a288218015b88abceb63815d0ad25060c75e554))
+
 ## [1.0.0-beta.3.149](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.148...v1.0.0-beta.3.149) (2026-08-19)
 
 ### Bug Fixes

@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.149",
-  "tag": "v1.0.0-beta.3.149",
-  "gitSha": "2f4575e1dc1d786b5593cc7d47682bacf3737199",
+  "version": "1.0.0-beta.3.150",
+  "tag": "v1.0.0-beta.3.150",
+  "gitSha": "7a288218015b88abceb63815d0ad25060c75e554",
   "releaseDate": "2026-08-19",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.149",
+    "version": "1.0.0-beta.3.150",
     "date": "2026-08-19",
-    "noticeId": "2026-08-19-v1.0.0-beta.3.149",
+    "noticeId": "2026-08-19-v1.0.0-beta.3.150",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "run fallback in authenticated app shell"
+      "reserve OData budget for context retry"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.149",
-    "version": "1.0.0-beta.3.149",
+    "noticeId": "v1.0.0-beta.3.150",
+    "version": "1.0.0-beta.3.150",
     "releaseDate": "2026-08-19",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "run fallback in authenticated app shell"
+          "reserve OData budget for context retry"
         ]
       }
     ]

@@ -1,12 +1,12 @@
 {
-  "version": "1.0.0-beta.3.149",
+  "version": "1.0.0-beta.3.150",
   "date": "2026-08-19",
-  "noticeId": "2026-08-19-v1.0.0-beta.3.149",
+  "noticeId": "2026-08-19-v1.0.0-beta.3.150",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "run fallback in authenticated app shell"
+    "reserve OData budget for context retry"
   ],
   "modules": [],
   "sections": []
