@@ -14,6 +14,10 @@ const TRUSTED_AUTOMATION_MODULE_MANIFEST_ORIGINS = new Set([
   'http://172.16.8.13',
 ])
 const AUTOMATION_MODULE_MANIFEST_PATH = '/api/system/config/automation-modules'
+const TRUSTED_AUTOMATION_MODULE_MANIFEST_PATHS = new Set([
+  AUTOMATION_MODULE_MANIFEST_PATH,
+  `/tos/desktop-api${AUTOMATION_MODULE_MANIFEST_PATH}`,
+])
 const AUTOMATION_MODULE_CACHE_DIR = 'automation-module-cache'
 const launchPromisesByProcessMap = new WeakMap()
 
@@ -1168,12 +1172,16 @@ function resolveTrustedAutomationModuleManifestUrl(value) {
     const parsed = new URL(rawUrl)
     const pathname = parsed.pathname.replace(/\/+$/, '') || '/'
     if (
-      !TRUSTED_AUTOMATION_MODULE_MANIFEST_ORIGINS.has(parsed.origin)
-      || pathname !== AUTOMATION_MODULE_MANIFEST_PATH
+      parsed.username
+      || parsed.password
+      || !TRUSTED_AUTOMATION_MODULE_MANIFEST_ORIGINS.has(parsed.origin)
+      || !TRUSTED_AUTOMATION_MODULE_MANIFEST_PATHS.has(pathname)
     ) {
       return ''
     }
 
+    // Both public routes serve the same backend resource. Always return the
+    // canonical path so package download URLs share one stable base contract.
     parsed.pathname = AUTOMATION_MODULE_MANIFEST_PATH
     parsed.search = ''
     parsed.hash = ''

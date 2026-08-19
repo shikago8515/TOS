@@ -36,20 +36,27 @@ test('automation launcher defaults module hot update to the reachable public API
 
 test('automation launcher accepts only trusted TOS module manifest endpoints from pages', () => {
   const trustedUrls = [
-    'https://ai.tomwell.net:56130/api/system/config/automation-modules',
-    'http://218.240.184.58/api/system/config/automation-modules',
-    'http://172.16.48.208/api/system/config/automation-modules',
-    'http://172.16.8.13/api/system/config/automation-modules',
+    ['https://ai.tomwell.net:56130/api/system/config/automation-modules', 'https://ai.tomwell.net:56130/api/system/config/automation-modules'],
+    ['https://ai.tomwell.net:56130/tos/desktop-api/api/system/config/automation-modules', 'https://ai.tomwell.net:56130/api/system/config/automation-modules'],
+    ['http://218.240.184.58/api/system/config/automation-modules', 'http://218.240.184.58/api/system/config/automation-modules'],
+    ['http://218.240.184.58/tos/desktop-api/api/system/config/automation-modules', 'http://218.240.184.58/api/system/config/automation-modules'],
+    ['http://172.16.48.208/api/system/config/automation-modules', 'http://172.16.48.208/api/system/config/automation-modules'],
+    ['http://172.16.48.208/tos/desktop-api/api/system/config/automation-modules', 'http://172.16.48.208/api/system/config/automation-modules'],
+    ['http://172.16.8.13/api/system/config/automation-modules', 'http://172.16.8.13/api/system/config/automation-modules'],
+    ['http://172.16.8.13/tos/desktop-api/api/system/config/automation-modules', 'http://172.16.8.13/api/system/config/automation-modules'],
   ]
 
-  for (const trustedUrl of trustedUrls) {
-    assert.equal(resolveTrustedAutomationModuleManifestUrl(trustedUrl), trustedUrl)
-    assert.equal(resolveTrustedAutomationModuleManifestUrl(`${trustedUrl}/?cache=old#fragment`), trustedUrl)
+  for (const [trustedUrl, expectedUrl] of trustedUrls) {
+    assert.equal(resolveTrustedAutomationModuleManifestUrl(trustedUrl), expectedUrl)
+    assert.equal(resolveTrustedAutomationModuleManifestUrl(`${trustedUrl}/?cache=old#fragment`), expectedUrl)
   }
 
   const rejectedUrls = [
     'https://example.com/api/system/config/automation-modules',
     'http://218.240.184.58/api/system/config/installer-versions',
+    'http://218.240.184.58/tos/desktop-api/api/system/config/installer-versions',
+    'http://218.240.184.58/other/api/system/config/automation-modules',
+    'http://user:secret@218.240.184.58/api/system/config/automation-modules',
     'https://218.240.184.58/api/system/config/automation-modules',
     'file:///C:/tmp/automation-modules.json',
     'not-a-url',
