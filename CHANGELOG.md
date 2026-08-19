@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.149](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.148...v1.0.0-beta.3.149) (2026-08-19)
+
+### Bug Fixes
+
+* **ticket-owner:** run fallback in authenticated app shell ([2f4575e](http://172.16.48.208:3001/luenthai-ai/TOS/commit/2f4575e1dc1d786b5593cc7d47682bacf3737199))
+
 ## [1.0.0-beta.3.148](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.147...v1.0.0-beta.3.148) (2026-08-19)
 
 ### Bug Fixes

@@ -1,25 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.148",
-  "tag": "v1.0.0-beta.3.148",
-  "gitSha": "66274100bd74ca90ade4646255e71c5c3a3d738c",
+  "version": "1.0.0-beta.3.149",
+  "tag": "v1.0.0-beta.3.149",
+  "gitSha": "2f4575e1dc1d786b5593cc7d47682bacf3737199",
   "releaseDate": "2026-08-19",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.148",
+    "version": "1.0.0-beta.3.149",
     "date": "2026-08-19",
-    "noticeId": "2026-08-19-v1.0.0-beta.3.148",
+    "noticeId": "2026-08-19-v1.0.0-beta.3.149",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "pass request origin into page fetch"
+      "run fallback in authenticated app shell"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.148",
-    "version": "1.0.0-beta.3.148",
+    "noticeId": "v1.0.0-beta.3.149",
+    "version": "1.0.0-beta.3.149",
     "releaseDate": "2026-08-19",
     "showPopup": false,
     "level": "maintenance",
@@ -29,7 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "pass request origin into page fetch"
+          "run fallback in authenticated app shell"
         ]
       }
     ]
