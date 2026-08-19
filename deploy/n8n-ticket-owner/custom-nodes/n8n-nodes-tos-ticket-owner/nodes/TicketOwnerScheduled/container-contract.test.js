@@ -222,12 +222,12 @@ test("container patches Task Center request-first fallback without changing the 
   assert.match(patchedOData, /new URL\(path, requestOrigin \|\| window\.location\.origin\)/);
   assert.match(
     patchedOData,
-    /async function n8nODataGetOnce[\s\S]*?page\.evaluate\(async \(\{ path, query, requestTimeoutMs, requestOrigin \}\)[\s\S]*?\{ path, query, requestTimeoutMs: DEFAULT_ODATA_REQUEST_TIMEOUT_MS, requestOrigin \}/,
+    /async function n8nODataGetOnce[\s\S]*?page\.evaluate\(async \(\{ path, query, requestTimeoutMs, requestOrigin \}\)[\s\S]*?requestTimeoutMs: Math\.max\(1, Math\.min\(DEFAULT_ODATA_REQUEST_TIMEOUT_MS, n8nRemainingODataBudgetMs\(page\)\)\), requestOrigin/,
     "entity-set page fetch must pass its stable origin into the browser evaluation context"
   );
   assert.match(
     patchedOData,
-    /async function n8nODataGetPathOnce[\s\S]*?page\.evaluate\(async \(\{ path, query, requestTimeoutMs, requestOrigin \}\)[\s\S]*?\{ path, query, requestTimeoutMs: DEFAULT_ODATA_REQUEST_TIMEOUT_MS, requestOrigin \}/,
+    /async function n8nODataGetPathOnce[\s\S]*?page\.evaluate\(async \(\{ path, query, requestTimeoutMs, requestOrigin \}\)[\s\S]*?requestTimeoutMs: Math\.max\(1, Math\.min\(DEFAULT_ODATA_REQUEST_TIMEOUT_MS, n8nRemainingODataBudgetMs\(page\)\)\), requestOrigin/,
     "path page fetch must pass its stable origin into the browser evaluation context"
   );
   assert.match(
@@ -245,8 +245,9 @@ test("container patches Task Center request-first fallback without changing the 
     /status === 0 \|\| status === 408 \|\| status === 425 \|\| status === 429 \|\| status >= 500/,
     "temporary SAP 5xx and throttling responses must retry before fields are treated as absent"
   );
-  assert.match(patchedOData, /pageAttemptIndex < 2/);
-  assert.match(patchedOData, /Math\.min\(15000, remainingMs\)/);
+  assert.match(patchedOData, /requestViaPage\(\{ timeoutMs: 30000 \}\)/);
+  assert.match(patchedOData, /force: true,[\s\S]*?timeoutMs: remainingMs,[\s\S]*?channel: "context-retry"/);
+  assert.match(patchedOData, /Number\(options\?\.timeoutMs\) \|\| 15000/);
   assert.match(patchedOData, /const n8nODataContextCircuitBreakers = new WeakMap/);
   assert.match(patchedOData, /n8nResolveBudgetedODataRequestPage/);
   assert.match(patchedOData, /__tosTicketOwnerLookupRemainingMs/);
@@ -302,7 +303,14 @@ test("container patches Task Center request-first fallback without changing the 
       async get(_url, options) {
         contextProbeCount += 1;
         contextProbeTimeouts.push(options?.timeout);
-        throw new Error("context transport timeout");
+        if (contextProbeCount <= 2) {
+          throw new Error("context transport timeout");
+        }
+        return {
+          ok: () => true,
+          status: () => 200,
+          text: async () => JSON.stringify(jsonResponse.json),
+        };
       },
     },
     async newPage() {
@@ -381,15 +389,15 @@ test("container patches Task Center request-first fallback without changing the 
   assert.equal(n8nResolveODataRequestPage(appShellPage), staleAppShellPage);
   assert.equal(
     contextProbeCount,
-    2,
-    "concurrent first probes may both time out, then the service circuit must skip later context probes"
+    4,
+    "the service circuit skips later fast probes while forced final retries still use the remaining budget"
   );
   assert.deepEqual(
     contextProbeTimeouts,
-    [5000, 5000],
-    "the context probe must consume the same per-ticket budget as page fetch"
+    [5000, 5000, 5000, 5000],
+    "both the fast probes and final context retries must stay inside the per-ticket budget"
   );
-  assert.equal(requestPages.length, 5);
+  assert.equal(requestPages.length, 3);
   assert.ok(
     requestPages.every((requestPage) => (
       requestPage !== appShellPage
@@ -398,20 +406,30 @@ test("container patches Task Center request-first fallback without changing the 
     )),
     "page fetch must run in the authenticated App Shell while inheriting the caller's remaining budget"
   );
-  assert.equal(requestCount, 5);
+  assert.equal(requestCount, 3);
   assert.deepEqual(
     requestOrigins,
-    Array(5).fill("https://launchpad.example.test"),
+    Array(3).fill("https://launchpad.example.test"),
     "every OData retry must receive a stable absolute origin instead of relying on window.location.origin"
   );
   assert.deepEqual(simulatedResponses, [
-    { ...jsonResponse, channel: "page-fetch" },
-    { ...jsonResponse, channel: "page-fetch" },
+    {
+      ...jsonResponse,
+      textSnippet: JSON.stringify(jsonResponse.json),
+      channel: "context-retry",
+      error: "",
+    },
+    {
+      ...jsonResponse,
+      textSnippet: JSON.stringify(jsonResponse.json),
+      channel: "context-retry",
+      error: "",
+    },
   ]);
   assert.deepEqual(circuitResponse, { ...jsonResponse, channel: "page-fetch" });
   assert.match(
     patchedOData,
-    /response = await requestViaContext\(\);[\s\S]*?response = await requestViaPage\(\)/,
+    /response = await requestViaContext\(\);[\s\S]*?response = await requestViaPage\(\{ timeoutMs: 30000 \}\)[\s\S]*?requestViaContext\(\{[\s\S]*?force: true/,
     "a failed context probe must immediately fall back to the authenticated page fetch"
   );
   assert.match(
@@ -426,7 +444,7 @@ test("container patches Task Center request-first fallback without changing the 
   );
   assert.match(
     patchedOData,
-    /async \(\) => n8nODataRequestViaContext[\s\S]*?async \(\) => \{[\s\S]*?n8nODataGetOnce/,
+    /async \(requestOptions = \{\}\) => n8nODataRequestViaContext[\s\S]*?async \(requestOptions = \{\}\) => \{[\s\S]*?n8nODataGetOnce/,
     "context and page channels must be explicit and independently retryable"
   );
   const previousAuthlessRetryBlock = [
