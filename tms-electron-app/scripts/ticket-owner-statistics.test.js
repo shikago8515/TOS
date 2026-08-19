@@ -3476,7 +3476,7 @@ test('Task Center action routing cannot click the PO Details Excel export split 
   assert.doesNotMatch(taskCenterSource, /button\[aria-label='Open Menu'\]\[aria-haspopup='menu'\]/)
 })
 
-test('Task Type field policy blocks hidden OData values and limits workbook enrichment to A B C', async () => {
+test('Task Type field policy blocks hidden OData values and allows Merch workbook enrichment for A B C F G', async () => {
   const {
     applyTicketOwnerExcelLookups,
     enrichTicketOwnerRowWithExcelLookups,
@@ -3520,8 +3520,8 @@ test('Task Type field policy blocks hidden OData values and limits workbook enri
     ['Review Main Ticket Resolution', ['RCPAGE001', '', 'PAGE MERCH']],
     ['Review Sub-Ticket Resolution', ['RCLOOKUP001', 'LOOKUP_FACTORY', 'LOOKUP MERCH']],
     ['Handle Request', ['', '', '']],
-    ['Proceed with Request', ['RCPAGE001', 'PAGE_FACTORY', '']],
-    ['Update System and Proceed with Request', ['RCPAGE001', 'PAGE_FACTORY', '']],
+    ['Proceed with Request', ['RCPAGE001', 'PAGE_FACTORY', 'PAGE MERCH']],
+    ['Update System and Proceed with Request', ['RCPAGE001', 'PAGE_FACTORY', 'PAGE MERCH']],
     ['Provide Information', ['', '', '']],
   ])
 

@@ -1,3 +1,39 @@
+## [1.0.0-beta.3.152](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.151...v1.0.0-beta.3.152) (2026-08-19)
+
+### Bug Fixes
+
+* **n8n:** use Task Center page for decision reads ([baf5c5b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/baf5c5bf428626c210dbd1d1b7248ad09170c408))
+
+## [1.0.0-beta.3.151](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.150...v1.0.0-beta.3.151) (2026-08-19)
+
+### Bug Fixes
+
+* **n8n:** split decision head and item requests ([59da314](http://172.16.48.208:3001/luenthai-ai/TOS/commit/59da3147304a4d1f28270d6260f3c5705c836492))
+
+## [1.0.0-beta.3.150](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.149...v1.0.0-beta.3.150) (2026-08-19)
+
+### Bug Fixes
+
+* **n8n:** reserve OData budget for context retry ([7a28821](http://172.16.48.208:3001/luenthai-ai/TOS/commit/7a288218015b88abceb63815d0ad25060c75e554))
+
+## [1.0.0-beta.3.149](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.148...v1.0.0-beta.3.149) (2026-08-19)
+
+### Bug Fixes
+
+* **ticket-owner:** run fallback in authenticated app shell ([2f4575e](http://172.16.48.208:3001/luenthai-ai/TOS/commit/2f4575e1dc1d786b5593cc7d47682bacf3737199))
+
+## [1.0.0-beta.3.148](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.147...v1.0.0-beta.3.148) (2026-08-19)
+
+### Bug Fixes
+
+* **ticket-owner:** pass request origin into page fetch ([6627410](http://172.16.48.208:3001/luenthai-ai/TOS/commit/66274100bd74ca90ade4646255e71c5c3a3d738c))
+
+## [1.0.0-beta.3.147](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.146...v1.0.0-beta.3.147) (2026-08-19)
+
+### Bug Fixes
+
+* **ticket-owner:** fall back from stalled server requests ([415b6d9](http://172.16.48.208:3001/luenthai-ai/TOS/commit/415b6d92e113f044468a32a30936510bbe3ba24e))
+
 ## [1.0.0-beta.3.146](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.145...v1.0.0-beta.3.146) (2026-08-19)
 
 ### Bug Fixes
