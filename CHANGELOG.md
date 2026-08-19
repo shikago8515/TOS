@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.145](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.144...v1.0.0-beta.3.145) (2026-08-19)
+
+### Bug Fixes
+
+* 兼容 iPlex 汇总表 PO Number 字段 ([46612bd](http://172.16.48.208:3001/luenthai-ai/TOS/commit/46612bdbf5ea2dd26c36f4a9a721577ef34d3cfb))
+
 ## [1.0.0-beta.3.144](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.143...v1.0.0-beta.3.144) (2026-08-18)
 
 ### Features

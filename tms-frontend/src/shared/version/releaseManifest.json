@@ -1,35 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.144",
-  "tag": "v1.0.0-beta.3.144",
-  "gitSha": "b70c40a4dfba82668b419f21d794f511f441e2f7",
-  "releaseDate": "2026-08-18",
+  "version": "1.0.0-beta.3.145",
+  "tag": "v1.0.0-beta.3.145",
+  "gitSha": "46612bdbf5ea2dd26c36f4a9a721577ef34d3cfb",
+  "releaseDate": "2026-08-19",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.144",
-    "date": "2026-08-18",
-    "noticeId": "2026-08-18-v1.0.0-beta.3.144",
-    "showPopup": true,
-    "added": [
-      "优化 TOS Agent 回答展示"
-    ],
+    "version": "1.0.0-beta.3.145",
+    "date": "2026-08-19",
+    "noticeId": "2026-08-19-v1.0.0-beta.3.145",
+    "showPopup": false,
+    "added": [],
     "improved": [],
-    "fixed": [],
+    "fixed": [
+      "兼容 iPlex 汇总表 PO Number 字段"
+    ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.144",
-    "version": "1.0.0-beta.3.144",
-    "releaseDate": "2026-08-18",
-    "showPopup": true,
-    "level": "feature",
+    "noticeId": "v1.0.0-beta.3.145",
+    "version": "1.0.0-beta.3.145",
+    "releaseDate": "2026-08-19",
+    "showPopup": false,
+    "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
       {
-        "title": "新增",
-        "icon": "sparkles",
+        "title": "修复",
+        "icon": "check-circle",
         "items": [
-          "优化 TOS Agent 回答展示"
+          "兼容 iPlex 汇总表 PO Number 字段"
         ]
       }
     ]

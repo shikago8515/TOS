@@ -1,13 +1,13 @@
 {
-  "version": "1.0.0-beta.3.144",
-  "date": "2026-08-18",
-  "noticeId": "2026-08-18-v1.0.0-beta.3.144",
-  "showPopup": true,
-  "added": [
-    "优化 TOS Agent 回答展示"
-  ],
+  "version": "1.0.0-beta.3.145",
+  "date": "2026-08-19",
+  "noticeId": "2026-08-19-v1.0.0-beta.3.145",
+  "showPopup": false,
+  "added": [],
   "improved": [],
-  "fixed": [],
+  "fixed": [
+    "兼容 iPlex 汇总表 PO Number 字段"
+  ],
   "modules": [],
   "sections": []
 }
