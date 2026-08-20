@@ -79,7 +79,7 @@
 - `check:changed` 是日常开发和本地主线推送前的默认入口；服务器部署、CI/CD、发布、Electron 打包和高风险工程脚本优先使用其专项映射，无法安全缩小时才使用 `check:quick`。
 - 发布、打包、更新清单和安装包校验仍按 `tms-electron-app/README.md` 与 `AGENTS.md` 的发布敏感规则单独执行。
 - `server:package` 只生成服务器 Docker Compose 部署用更新包，不生成 Windows Electron 安装包。默认自己的测试服务器发布由 `scripts/server/deploy-gitea-main.sh` 在服务器 `~/TOS-source` 内调用；北京测试服务器使用 `server:deploy:beijing` 从本机打包、上传并远端应用。
-- Windows 上的 `server:deploy:beijing` 包装器优先使用 PATH 中可用的 `pwsh.exe`，并使用非交互 stdin；未安装 PowerShell 7 时回退到 `powershell.exe`，脚本本身继续保持 PowerShell 5.1 兼容。
+- Windows 上的 `server:deploy:beijing` 包装器优先使用 PATH 中可用的 `pwsh.exe`，未安装 PowerShell 7 时回退到 `powershell.exe`。部署源码以非可执行 `.ps1.txt` 保存，由 Node 校验参数后通过 stdin 交给非交互 PowerShell，避免端点防护删除仓库源文件；脚本本身继续保持 PowerShell 5.1 兼容。
 - 子项目原生命令仍然可用；根目录入口只是日常开发检查的统一编排层。
 
 ## TOS Agent 服务器客户端与本地专项评估

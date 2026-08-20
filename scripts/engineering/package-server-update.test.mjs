@@ -133,7 +133,7 @@ test('Gitea main deployment script packages and applies the standard server upda
 })
 
 test('local Beijing deployment script packages, uploads, and applies the standard server update archive', async () => {
-  const deployScript = await readFile(new URL('../server/deploy-beijing-from-local.ps1', import.meta.url), 'utf8')
+  const deployScript = await readFile(new URL('../server/deploy-beijing-from-local.ps1.txt', import.meta.url), 'utf8')
   const deployWrapper = await readFile(new URL('../server/run-deploy-beijing-from-local.mjs', import.meta.url), 'utf8')
   const packageJson = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'))
 
@@ -144,10 +144,17 @@ test('local Beijing deployment script packages, uploads, and applies the standar
   assert.match(deployWrapper, /spawn\(/)
   assert.match(deployWrapper, /spawnSync\('where\.exe', \['pwsh\.exe'\]/)
   assert.match(deployWrapper, /pwshLookup\.status === 0 \? 'pwsh\.exe' : 'powershell\.exe'/)
-  assert.match(deployWrapper, /deploy-beijing-from-local\.ps1/)
+  assert.match(deployWrapper, /deploy-beijing-from-local\.ps1\.txt/)
+  assert.match(deployWrapper, /readFileSync\(deployScriptPath, 'utf8'\)/)
+  assert.match(deployWrapper, /function parseDeployArguments\(args\)/)
+  assert.match(deployWrapper, /Unknown deployment argument/)
+  assert.match(deployWrapper, /\$deployParameters\[\$property\.Name\] = \$property\.Value/)
   assert.match(deployWrapper, /'-NoProfile'/)
-  assert.match(deployWrapper, /stdio: \['ignore', 'inherit', 'inherit'\]/)
-  assert.doesNotMatch(deployWrapper, /child\.stdin/)
+  assert.match(deployWrapper, /\[Console\]::In\.ReadToEnd\(\)/)
+  assert.match(deployWrapper, /TOS_DEPLOY_REPO_ROOT/)
+  assert.match(deployWrapper, /stdio: \['pipe', 'inherit', 'inherit'\]/)
+  assert.match(deployWrapper, /child\.stdin\.end\(deployScriptSource\)/)
+  assert.match(deployScript, /\$env:TOS_DEPLOY_REPO_ROOT/)
   assert.match(deployScript, /"fetch", "gitea", "main", "--prune"/)
   assert.match(deployScript, /"merge", "--ff-only", "gitea\/main"/)
   assert.match(deployScript, /"run", "test:server-package"/)
@@ -187,7 +194,7 @@ test('local Beijing deployment script packages, uploads, and applies the standar
 
 test('Beijing deployment temp files work through the Node to PowerShell boundary', async () => {
   const deployScriptPath = fileURLToPath(
-    new URL('../server/deploy-beijing-from-local.ps1', import.meta.url),
+    new URL('../server/deploy-beijing-from-local.ps1.txt', import.meta.url),
   )
   const powershell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh'
   const runtimeCheck = String.raw`

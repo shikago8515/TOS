@@ -22,7 +22,8 @@
 
 **Files:**
 - Modify: `scripts/engineering/package-server-update.test.mjs`
-- Modify: `scripts/server/deploy-beijing-from-local.ps1`
+- Modify: `scripts/server/deploy-beijing-from-local.ps1.txt`
+- Modify: `scripts/server/run-deploy-beijing-from-local.mjs`
 
 **Interfaces:**
 - Consumes: `New-Utf8NoBomTemporaryFile -InputText <string>`。
@@ -66,7 +67,7 @@ Expected: exit `0`，stderr 为空。
 - [ ] **Step 5: 提交**
 
 ```bash
-git add scripts/engineering/package-server-update.test.mjs scripts/server/deploy-beijing-from-local.ps1
+git add scripts/engineering/package-server-update.test.mjs scripts/server/deploy-beijing-from-local.ps1.txt scripts/server/run-deploy-beijing-from-local.mjs
 git commit -m "fix: 修复北京部署脚本兼容性"
 ```
 

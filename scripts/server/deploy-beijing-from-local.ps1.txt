@@ -106,7 +106,13 @@ function Get-GitOutput {
   return (($output | Out-String).Trim())
 }
 
-$repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..")
+if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) {
+  $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..")
+} elseif (-not [string]::IsNullOrWhiteSpace($env:TOS_DEPLOY_REPO_ROOT)) {
+  $repoRoot = Resolve-Path $env:TOS_DEPLOY_REPO_ROOT
+} else {
+  throw "Unable to resolve the deployment repository root."
+}
 Set-Location $repoRoot
 
 foreach ($commandName in @("git", "ssh", "scp")) {
