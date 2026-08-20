@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { test } from 'node:test'
 
@@ -150,7 +151,6 @@ test('local Beijing deployment script packages, uploads, and applies the standar
   assert.match(deployScript, /http:\/\/127\.0\.0\.1\/tos\/desktop-api\/health/)
   assert.match(deployScript, /http:\/\/127\.0\.0\.1\/tos\//)
   assert.match(deployScript, /\$normalizedInputText = \$InputText -replace "`r`n\?", "`n"/)
-  assert.match(deployScript, /New-TemporaryFile/)
   assert.match(deployScript, /function Invoke-RemoteBashScript/)
   assert.match(deployScript, /\$scriptFilePath = \[System\.IO\.Path\]::GetFullPath\(\$scriptFile\.FullName\)/)
   assert.match(deployScript, /\$tempRoot = \[System\.IO\.Path\]::GetFullPath\(\[System\.IO\.Path\]::GetTempPath\(\)\)/)
@@ -169,6 +169,68 @@ test('local Beijing deployment script packages, uploads, and applies the standar
   assert.doesNotMatch(deployScript, /\$InputText \| & \$File @Arguments/)
   assert.doesNotMatch(deployScript, /deploy-to-beijing\.sh/)
   assert.doesNotMatch(deployScript, /git pull/)
+})
+
+test('Beijing deployment temp files work through the Node to PowerShell boundary', async () => {
+  const deployScriptPath = fileURLToPath(
+    new URL('../server/deploy-beijing-from-local.ps1', import.meta.url),
+  )
+  const powershell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh'
+  const runtimeCheck = String.raw`
+$tokens = $null
+$parseErrors = $null
+$scriptAst = [System.Management.Automation.Language.Parser]::ParseFile(
+  $env:TOS_DEPLOY_SCRIPT_PATH,
+  [ref]$tokens,
+  [ref]$parseErrors
+)
+if ($parseErrors.Count -gt 0) {
+  throw "Deployment script could not be parsed."
+}
+
+$functionAst = $scriptAst.Find({
+  param($node)
+  $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+    $node.Name -eq "New-Utf8NoBomTemporaryFile"
+}, $true)
+if ($null -eq $functionAst) {
+  throw "Temporary file helper was not found."
+}
+
+Invoke-Expression $functionAst.Extent.Text
+$inputText = [string]::Concat("line1", [char]13, [char]10, "line2")
+$expectedText = [string]::Concat("line1", [char]10, "line2")
+$temporaryFile = New-Utf8NoBomTemporaryFile -InputText $inputText
+try {
+  $content = [System.IO.File]::ReadAllText($temporaryFile.FullName)
+  if ($content -ne $expectedText) {
+    throw "Temporary file content was not normalized."
+  }
+
+  $bytes = [System.IO.File]::ReadAllBytes($temporaryFile.FullName)
+  if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
+    throw "Temporary file contains a UTF-8 BOM."
+  }
+
+  Write-Output "TEMP_FILE_OK"
+} finally {
+  Remove-Item -LiteralPath $temporaryFile.FullName -Force
+}
+`
+
+  const { stdout, stderr } = await execFileAsync(
+    powershell,
+    ['-NoProfile', '-Command', runtimeCheck],
+    {
+      env: {
+        ...process.env,
+        TOS_DEPLOY_SCRIPT_PATH: deployScriptPath,
+      },
+    },
+  )
+
+  assert.match(stdout, /TEMP_FILE_OK/)
+  assert.equal(stderr.trim(), '')
 })
 
 test('server package frontend build uses the real npm CLI instead of local npm shims', async () => {
