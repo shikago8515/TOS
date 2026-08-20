@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.160](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.159...v1.0.0-beta.3.160) (2026-08-20)
+
+### Bug Fixes
+
+* 强制Agent返回受控模型动作 ([635f9ce](http://172.16.48.208:3001/luenthai-ai/TOS/commit/635f9ce0c9c384d8de691e36a33f671065fe5f08))
+
 ## [1.0.0-beta.3.159](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.158...v1.0.0-beta.3.159) (2026-08-20)
 
 ### Features
