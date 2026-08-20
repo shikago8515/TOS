@@ -255,7 +255,7 @@ test('Beijing deployment rejects missing Agent persistence and accepts valid com
 })
 ```
 
-同时在现有北京部署契约测试中断言脚本包含 `backend-data` 目录创建、`docker compose ... config --format json`、部署后 `docker exec ... printenv TMS_BACKEND_DATA_DIR` 和 `docker inspect` mount 检查。
+不新增“源码必须包含某段文字”的正则断言。目录创建与部署后容器检查通过现有 PowerShell 解析测试、部署 dry-run，以及 Task 4 的真实生产回归验证；Compose 门禁本身由上述从部署脚本提取并实际执行的 Python 验证器行为测试覆盖。
 
 - [ ] **Step 2: 运行服务器包测试并确认红灯**
 
