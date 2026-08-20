@@ -15,6 +15,24 @@ import {
 
 const execFileAsync = promisify(execFile)
 
+function extractAgentPersistenceValidator(deployScript) {
+  const match = deployScript.match(
+    /# AGENT_PERSISTENCE_VALIDATOR_BEGIN\r?\n([\s\S]*?)\r?\n# AGENT_PERSISTENCE_VALIDATOR_END/,
+  )
+  assert(match, 'Agent persistence validator was not found')
+  return match[1]
+}
+
+function runAgentPersistenceValidator(source, composeConfig) {
+  return spawnSync('python', ['-c', source], {
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      COMPOSE_CONFIG_JSON: JSON.stringify(composeConfig),
+    },
+  })
+}
+
 function isCommandAvailable(command, runCommand = spawnSync) {
   const probe = runCommand(
     command,
@@ -189,6 +207,45 @@ test('Gitea main deployment script packages and applies the standard server upda
   assert.match(deployScript, /TOS_VERIFY_RETRIES:-30/)
   assert.match(deployScript, /wait_for_command "backend API" curl -fsS http:\/\/127\.0\.0\.1:18000\//)
   assert.match(deployScript, /wait_for_command "frontend static site" curl -fsSI http:\/\/127\.0\.0\.1:18080\//)
+})
+
+test('Beijing deployment rejects missing Agent data directory and mount, and accepts valid compose config', async () => {
+  const deployScript = await readFile(
+    new URL('../server/deploy-beijing-from-local.ps1.txt', import.meta.url),
+    'utf8',
+  )
+  const validator = extractAgentPersistenceValidator(deployScript)
+  const missingDataDirectory = runAgentPersistenceValidator(validator, {
+    services: {
+      'tos-backend': {
+        environment: {},
+        volumes: [{ type: 'bind', source: '/srv/tos/backend-data', target: '/app/backend-data' }],
+      },
+    },
+  })
+  assert.notEqual(missingDataDirectory.status, 0)
+  assert.match(missingDataDirectory.stderr, /Agent data persistence preflight failed/)
+
+  const missingMount = runAgentPersistenceValidator(validator, {
+    services: {
+      'tos-backend': {
+        environment: { TMS_BACKEND_DATA_DIR: '/app/backend-data' },
+        volumes: [],
+      },
+    },
+  })
+  assert.notEqual(missingMount.status, 0)
+  assert.match(missingMount.stderr, /Agent data persistence preflight failed/)
+
+  const valid = runAgentPersistenceValidator(validator, {
+    services: {
+      'tos-backend': {
+        environment: { TMS_BACKEND_DATA_DIR: '/app/backend-data' },
+        volumes: [{ type: 'bind', source: '/srv/tos/backend-data', target: '/app/backend-data' }],
+      },
+    },
+  })
+  assert.equal(valid.status, 0, valid.stderr)
 })
 
 test('local Beijing deployment script packages, uploads, and applies the standard server update archive', async () => {

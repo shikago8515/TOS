@@ -340,6 +340,8 @@ curl -fsS "http://127.0.0.1:18000/api/agent/threads?limit=1" > /dev/null
 
 北京服务器必须在私有 `/home/tosadmin/TOS/.env` 中配置 `TOS_RELEASE_UPDATE_WRITE_TOKEN`，并在服务器专用 `docker-compose.tos.yml` 的 `tos-backend.environment` 中使用 `${TOS_RELEASE_UPDATE_WRITE_TOKEN}` 注入同名变量。`.env` 权限保持 `600`，令牌只在服务器生成和保存，不写入仓库、命令参数或部署日志。包内 `apply-server-update.sh` 会在后端健康检查通过后从运行中的 `tos-backend` 容器读取该令牌到内存，用于同步版本记录和更新公告；未配置时跳过写入并输出非阻断警告。
 
+`tos-backend` 必须设置 `TMS_BACKEND_DATA_DIR=/app/backend-data`，并把宿主机 `./backend-data` bind mount 到 `/app/backend-data`。部署脚本在上传包和重建容器前检查这两个条件，部署后检查实际容器；缺少任一条件时部署失败。修改私有 Compose 前先做时间戳备份，配置与备份均不得进入 Git。
+
 本机一键打包、上传并部署：
 
 ```powershell

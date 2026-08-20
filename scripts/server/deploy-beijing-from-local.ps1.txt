@@ -199,11 +199,39 @@ $prepareRemoteScript = @'
 set -euo pipefail
 REMOTE_RELEASE_DIR="$1"
 REMOTE_DEPLOY_DIR="$2"
-mkdir -p "$REMOTE_RELEASE_DIR" "$REMOTE_DEPLOY_DIR/.deploy_uploads"
 test -f "$REMOTE_DEPLOY_DIR/docker-compose.tos.yml" || {
   echo "Missing deployment compose file: $REMOTE_DEPLOY_DIR/docker-compose.tos.yml" >&2
   exit 1
 }
+mkdir -p "$REMOTE_RELEASE_DIR" "$REMOTE_DEPLOY_DIR/.deploy_uploads" "$REMOTE_DEPLOY_DIR/backend-data"
+COMPOSE_CONFIG_JSON="$(
+  cd "$REMOTE_DEPLOY_DIR"
+  sudo docker compose -f docker-compose.tos.yml config --format json
+)"
+export COMPOSE_CONFIG_JSON
+python3 - <<'PY'
+# AGENT_PERSISTENCE_VALIDATOR_BEGIN
+import json
+import os
+
+config = json.loads(os.environ["COMPOSE_CONFIG_JSON"])
+service = config.get("services", {}).get("tos-backend", {})
+environment = service.get("environment", {})
+volumes = service.get("volumes", [])
+if environment.get("TMS_BACKEND_DATA_DIR") != "/app/backend-data":
+    raise SystemExit(
+        "Agent data persistence preflight failed: invalid TMS_BACKEND_DATA_DIR."
+    )
+if not any(
+    isinstance(volume, dict) and volume.get("target") == "/app/backend-data"
+    for volume in volumes
+):
+    raise SystemExit(
+        "Agent data persistence preflight failed: missing /app/backend-data mount."
+    )
+# AGENT_PERSISTENCE_VALIDATOR_END
+PY
+unset COMPOSE_CONFIG_JSON
 '@
 Invoke-RemoteBashScript -RemoteTarget $remoteTarget -ScriptText $prepareRemoteScript -Arguments @($remoteReleaseDir, $RemoteDeployDir)
 
@@ -237,6 +265,17 @@ tar -xzf "$UPLOAD_PKG" -C "$WORK"
 
 cd "$REMOTE_DEPLOY_DIR"
 TOS_DOCKER_NO_CACHE="$DOCKER_NO_CACHE" PKG="$PWD/.deploy_uploads/$PACKAGE_NAME" DEPLOY_ID="$DEPLOY_ID" TOS_ROOT="$PWD" bash "$WORK/deploy/apply-server-update.sh"
+
+test "$(sudo docker exec tos-backend printenv TMS_BACKEND_DATA_DIR)" = "/app/backend-data" || {
+  echo "Agent data persistence verification failed: invalid container data directory." >&2
+  exit 1
+}
+sudo docker inspect tos-backend \
+  --format '{{range .Mounts}}{{println .Destination}}{{end}}' \
+  | grep -Fx '/app/backend-data' >/dev/null || {
+    echo "Agent data persistence verification failed: missing container mount." >&2
+    exit 1
+  }
 
 sudo docker compose -f docker-compose.tos.yml ps
 if ! curl -fsSI http://127.0.0.1/tos/ >/dev/null; then
