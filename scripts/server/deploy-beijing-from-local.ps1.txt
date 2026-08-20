@@ -219,7 +219,7 @@ config = json.loads(os.environ["COMPOSE_CONFIG_JSON"])
 service = config.get("services", {}).get("tos-backend", {})
 environment = service.get("environment", {})
 volumes = service.get("volumes", [])
-expected_data_dir = os.environ["AGENT_PERSISTENCE_DATA_DIR"]
+expected_data_dir = os.path.realpath(os.environ["AGENT_PERSISTENCE_DATA_DIR"])
 if environment.get("TMS_BACKEND_DATA_DIR") != "/app/backend-data":
     raise SystemExit(
         "Agent data persistence preflight failed: invalid TMS_BACKEND_DATA_DIR."
@@ -227,7 +227,8 @@ if environment.get("TMS_BACKEND_DATA_DIR") != "/app/backend-data":
 if not any(
     isinstance(volume, dict)
     and volume.get('type') == "bind"
-    and volume.get("source") == expected_data_dir
+    and isinstance(volume.get("source"), str)
+    and os.path.realpath(volume["source"]) == expected_data_dir
     and volume.get("target") == "/app/backend-data"
     for volume in volumes
 ):
@@ -286,13 +287,14 @@ error_message = "Agent data persistence verification failed: missing required co
 try:
     containers = json.load(sys.stdin)
     mounts = containers[0].get("Mounts", []) if containers else []
-    expected_data_dir = os.environ["AGENT_PERSISTENCE_DATA_DIR"]
+    expected_data_dir = os.path.realpath(os.environ["AGENT_PERSISTENCE_DATA_DIR"])
 except (json.JSONDecodeError, AttributeError, IndexError, TypeError):
     raise SystemExit(error_message)
 if not any(
     isinstance(mount, dict)
     and mount.get("Type") == "bind"
-    and mount.get("Source") == expected_data_dir
+    and isinstance(mount.get("Source"), str)
+    and os.path.realpath(mount["Source"]) == expected_data_dir
     and mount.get("Destination") == "/app/backend-data"
     for mount in mounts
 ):
