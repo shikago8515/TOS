@@ -104,6 +104,46 @@ test('server apply script replaces backend data files from the package', async (
   assert.match(deployScript, /cp -a "\$SRC\/tms-backend\/scripts" tms-backend\//)
 })
 
+test('server apply script removes deploy-owned top-level files after backup and before copy', async () => {
+  const deployScript = await readFile(new URL('../server/apply-server-update.sh', import.meta.url), 'utf8')
+  const backendBackup = 'cp -a tms-backend "backups/tms-backend.$DEPLOY_ID"'
+  const frontendBackup = 'cp -a tms-frontend "backups/tms-frontend.$DEPLOY_ID"'
+  const versionBackup = 'cp -a app-version.json "backups/app-version.$DEPLOY_ID.json"'
+  const backendRemove = [
+    'rm -f \\',
+    '  tms-backend/app_version.py \\',
+    '  tms-backend/main.py \\',
+    '  tms-backend/backend_launcher.py \\',
+    '  tms-backend/requirements.txt',
+  ].join('\n')
+  const frontendRemove = [
+    'rm -f \\',
+    '  tms-frontend/index.html \\',
+    '  tms-frontend/package.json \\',
+    '  tms-frontend/package-lock.json \\',
+    '  tms-frontend/tsconfig.json \\',
+    '  tms-frontend/tsconfig.node.json \\',
+    '  tms-frontend/vite.config.ts',
+  ].join('\n')
+  const versionRemove = 'rm -f app-version.json'
+
+  const backendRemoveIndex = deployScript.indexOf(backendRemove)
+  const frontendRemoveIndex = deployScript.indexOf(frontendRemove)
+  const versionRemoveIndex = deployScript.indexOf(versionRemove)
+
+  assert(backendRemoveIndex > deployScript.indexOf(backendBackup))
+  assert(frontendRemoveIndex > deployScript.indexOf(frontendBackup))
+  assert(versionRemoveIndex > deployScript.indexOf(versionBackup))
+  assert(backendRemoveIndex < deployScript.indexOf('cp -a "$SRC/tms-backend/app_version.py" tms-backend/'))
+  assert(frontendRemoveIndex < deployScript.indexOf('cp -a "$SRC/tms-frontend/index.html" tms-frontend/'))
+  assert(versionRemoveIndex < deployScript.indexOf('cp -a "$SRC/app-version.json" ./'))
+
+  assert.doesNotMatch(
+    deployScript,
+    /rm[^\n]*(Dockerfile|nginx\.conf|docker-compose\.tos\.yml|authelia|\.private|\.env|secrets)/,
+  )
+})
+
 test('server apply script uses Docker cache by default with an opt-in no-cache rebuild', async () => {
   const deployScript = await readFile(new URL('../server/apply-server-update.sh', import.meta.url), 'utf8')
 
