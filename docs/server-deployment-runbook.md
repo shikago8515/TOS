@@ -297,6 +297,8 @@ Set-Location D:\project\TOS-main
 npm run server:deploy:beijing
 ```
 
+Windows 包装器会优先选择 PATH 中的 `pwsh.exe`，避免当前环境中 Windows PowerShell 5.1 在完成远端准备后异常退出；未安装 PowerShell 7 时自动回退到 `powershell.exe`。两种运行时都以 `-NoProfile` 和非交互 stdin 启动，部署脚本仍保持 PowerShell 5.1 兼容。
+
 如需先预演本地检查和远端动作，不上传、不部署：
 
 ```powershell

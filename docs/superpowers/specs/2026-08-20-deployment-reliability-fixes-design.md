@@ -18,6 +18,7 @@
 - Node 包装器在 Windows 上启动 `powershell.exe`。
 - Node 子进程继承的 `PSModulePath` 会优先发现 PowerShell 7 模块，Windows PowerShell 5.1 因而无法稳定自动加载 `New-TemporaryFile`。
 - `[System.IO.Path]::GetTempFileName()` 不依赖 PowerShell 模块，在同一 Node → Windows PowerShell 5.1 边界中可用。
+- 正式回归进一步发现：当前主机的 `powershell.exe` 在远端目录准备完成后以 `0x40000015` 异常终止，而同机 `pwsh.exe` 可稳定完成既有部署链路。包装器因此优先选择可用的 PowerShell 7，并保留 Windows PowerShell 5.1 回退。
 
 ## 方案比较与选择
 
@@ -29,8 +30,8 @@
 
 ### PowerShell 兼容性
 
-1. **选择：用 .NET 临时文件 API 替换 `New-TemporaryFile`。** 保持现有 `powershell.exe` 入口和 `#requires -Version 5.1` 契约，同时兼容 PowerShell 7。
-2. 包装器改为强制 `pwsh.exe`。目标机器不一定安装 PowerShell 7，不采用。
+1. **选择：用 .NET 临时文件 API 替换 `New-TemporaryFile`。** 保持 `#requires -Version 5.1` 契约，同时兼容 PowerShell 7。
+2. **选择：包装器优先使用可用的 `pwsh.exe`，缺失时回退 `powershell.exe`。** 不强制目标机器安装 PowerShell 7，同时绕开当前主机 Windows PowerShell 5.1 的异常终止。
 3. 清洗 `PSModulePath`。容易依赖机器安装路径且不能解决脚本对模块的非必要依赖，不采用。
 
 ## 组件与数据流
@@ -64,4 +65,3 @@
 - 不把服务器 `docker-compose.tos.yml` 纳入仓库发布包。
 - 不手工递增产品版本。
 - 不处理本任务以外的 PowerShell 模块路径或服务器秘密配置。
-

@@ -1,20 +1,23 @@
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
 const deployScript = resolve(scriptDir, 'deploy-beijing-from-local.ps1')
-const powershell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh'
+const pwshLookup = process.platform === 'win32'
+  ? spawnSync('where.exe', ['pwsh.exe'], { stdio: 'ignore' })
+  : null
+const powershell = process.platform === 'win32'
+  ? pwshLookup.status === 0 ? 'pwsh.exe' : 'powershell.exe'
+  : 'pwsh'
 
 const child = spawn(
   powershell,
-  ['-ExecutionPolicy', 'Bypass', '-File', deployScript, ...process.argv.slice(2)],
+  ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', deployScript, ...process.argv.slice(2)],
   {
-    stdio: ['pipe', 'inherit', 'inherit'],
+    stdio: ['ignore', 'inherit', 'inherit'],
   },
 )
-
-child.stdin.on('error', () => {})
 
 child.on('error', (error) => {
   console.error(`Failed to start ${powershell}: ${error.message}`)
