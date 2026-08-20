@@ -908,11 +908,20 @@ class AgentOrchestrator:
                         emit,
                         tool_traces,
                     )
+                model_tool_call = reply.tool_calls[0]
+                messages.append(
+                    ModelMessage(
+                        role="assistant",
+                        content=reply.content,
+                        tool_calls=(model_tool_call,),
+                    )
+                )
                 messages.append(
                     ModelMessage(
                         role="tool",
                         content=observation.to_model_message(),
                         tool_name=action.tool_name,
+                        tool_call_id=model_tool_call.call_id,
                     )
                 )
                 self._emit(

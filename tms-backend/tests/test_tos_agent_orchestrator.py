@@ -127,10 +127,17 @@ def _reply(
     *,
     arguments: Mapping[str, object] | None = None,
     content: str = "",
+    call_id: str | None = None,
 ) -> ModelReply:
     return ModelReply(
         content=content,
-        tool_calls=(ToolCall(name=action, arguments=dict(arguments or {})),),
+        tool_calls=(
+            ToolCall(
+                name=action,
+                arguments=dict(arguments or {}),
+                call_id=call_id,
+            ),
+        ),
         total_duration_ms=1,
         prompt_tokens=1,
         completion_tokens=1,
@@ -579,6 +586,7 @@ class TosAgentOrchestratorTest(unittest.TestCase):
                         "tool_name": "classify_business_files",
                         "arguments": {"attachment_ids": [ATTACHMENT_ID]},
                     },
+                    call_id="call-1",
                 ),
                 _reply(
                     "ask_user",
@@ -596,8 +604,12 @@ class TosAgentOrchestratorTest(unittest.TestCase):
         self.assertIsInstance(outcome.action, AskUserAction)
         self.assertEqual(1, self.read_only_call_count)
         self.assertEqual(2, len(model.calls))
-        observation_message = model.calls[1][0][-1]
+        assistant_message, observation_message = model.calls[1][0][-2:]
+        self.assertEqual("assistant", assistant_message.role)
+        self.assertEqual("call-1", assistant_message.tool_calls[0].call_id)
+        self.assertEqual("call_tool", assistant_message.tool_calls[0].name)
         self.assertEqual("tool", observation_message.role)
+        self.assertEqual("call-1", observation_message.tool_call_id)
         self.assertEqual("classify_business_files", observation_message.tool_name)
         self.assertIsNotNone(self.last_observation)
         self.assertEqual(self.last_observation.to_model_message(), observation_message.content)
@@ -1084,6 +1096,7 @@ class TosAgentOrchestratorTest(unittest.TestCase):
                         "tool_name": "inspect_excel_structure",
                         "arguments": {"attachment_ids": [ATTACHMENT_ID]},
                     },
+                    call_id="invalid-call",
                 ),
                 _reply(
                     "call_tool",
@@ -1091,6 +1104,7 @@ class TosAgentOrchestratorTest(unittest.TestCase):
                         "tool_name": "inspect_excel_structure",
                         "arguments": {"attachment_id": ATTACHMENT_ID},
                     },
+                    call_id="valid-call",
                 ),
                 _reply("respond", arguments={"message": "结构检查已完成。"}),
             )
@@ -1107,6 +1121,9 @@ class TosAgentOrchestratorTest(unittest.TestCase):
         self.assertEqual("failed", failed_trace.status)
         self.assertEqual({}, dict(failed_trace.normalized_arguments))
         self.assertEqual("succeeded", succeeded_trace.status)
+        initial_messages = model.calls[0][0]
+        repair_messages = model.calls[1][0][len(initial_messages):]
+        self.assertEqual(1, len(repair_messages))
         repair_prompt = model.calls[1][0][-1]
         self.assertEqual("user", repair_prompt.role)
         self.assertEqual(
