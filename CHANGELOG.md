@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.156](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.155...v1.0.0-beta.3.156) (2026-08-20)
+
+### Bug Fixes
+
+* 修复首批质量门禁问题 ([ae39837](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ae39837272b12bf1e25c5bde4f8947f3dd65db8d))
+
 ## [1.0.0-beta.3.155](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.154...v1.0.0-beta.3.155) (2026-08-19)
 
 ### Features
