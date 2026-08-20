@@ -17,11 +17,69 @@ class TosAgentConfigTest(unittest.TestCase):
         config = load_tos_agent_config({"TMS_BACKEND_DATA_DIR": str(self.data_dir)})
 
         self.assertFalse(config.enabled)
+        self.assertEqual(config.provider, "ollama")
         self.assertEqual(config.base_url, "http://127.0.0.1:11434")
         self.assertEqual(config.model_name, "qwen3.5:9b")
         self.assertEqual(config.timeout_seconds, 20.0)
         self.assertEqual(config.keep_alive, "10m")
+        self.assertIsNone(config.api_key)
         self.assertEqual(config.data_dir, self.data_dir / "tos-agent")
+
+    def test_openai_compatible_config_allows_api_prefix_and_hides_key(self) -> None:
+        secret = "private-model-token"
+        config = load_tos_agent_config(
+            {
+                "TMS_BACKEND_DATA_DIR": str(self.data_dir),
+                "TOS_AGENT_ENABLED": "true",
+                "TOS_AGENT_PROVIDER": "openai-compatible",
+                "TOS_AGENT_BASE_URL": "https://model.example/v1/",
+                "TOS_AGENT_API_KEY": secret,
+            }
+        )
+
+        self.assertEqual(config.provider, "openai-compatible")
+        self.assertEqual(config.base_url, "https://model.example/v1")
+        self.assertEqual(config.api_key, secret)
+        self.assertNotIn(secret, repr(config))
+
+    def test_config_rejects_unknown_provider_without_echoing_value(self) -> None:
+        provider = "private-provider"
+
+        with self.assertRaisesRegex(
+            AgentConfigurationError,
+            "AI 模型配置无效。",
+        ) as raised:
+            load_tos_agent_config({"TOS_AGENT_PROVIDER": provider})
+
+        self.assertNotIn(provider, str(raised.exception))
+
+    def test_provider_specific_url_validation_rejects_unsafe_values(self) -> None:
+        cases = (
+            {
+                "TOS_AGENT_PROVIDER": "ollama",
+                "TOS_AGENT_BASE_URL": "http://host/v1",
+            },
+            {
+                "TOS_AGENT_PROVIDER": "openai-compatible",
+                "TOS_AGENT_BASE_URL": "https://user:pass@host/v1",
+            },
+            {
+                "TOS_AGENT_PROVIDER": "openai-compatible",
+                "TOS_AGENT_BASE_URL": "https://host/v1/../admin",
+            },
+            {
+                "TOS_AGENT_PROVIDER": "openai-compatible",
+                "TOS_AGENT_BASE_URL": "https://host/v1?debug=true",
+            },
+        )
+
+        for environ in cases:
+            with self.subTest(environ=environ):
+                with self.assertRaisesRegex(
+                    AgentConfigurationError,
+                    "AI 模型服务地址无效。",
+                ):
+                    load_tos_agent_config(environ)
 
     def test_config_normalizes_allowed_https_endpoint_and_explicit_values(self) -> None:
         config = load_tos_agent_config(

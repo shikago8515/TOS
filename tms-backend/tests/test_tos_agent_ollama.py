@@ -147,7 +147,7 @@ class TosAgentOllamaGatewayTest(unittest.TestCase):
     def test_chat_stops_after_three_connect_errors_and_keeps_logs_sanitized(self) -> None:
         offline_config = TosAgentConfig(
             enabled=True,
-            base_url="http://user:password@model.test:11434",
+            base_url="http://model.test:11434",
             model_name="qwen3.5:9b",
             timeout_seconds=20.0,
             keep_alive="10m",
@@ -179,7 +179,6 @@ class TosAgentOllamaGatewayTest(unittest.TestCase):
         self.assertNotIn("model.test", str(raised.exception))
         self.assertIn("error_type=ConnectError", log_output)
         self.assertNotIn("model.test", log_output)
-        self.assertNotIn("password", log_output)
 
     def test_chat_does_not_retry_http_400(self) -> None:
         attempt_count = 0
