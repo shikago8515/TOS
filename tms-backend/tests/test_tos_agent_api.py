@@ -22,7 +22,7 @@ if BACKEND_ROOT not in sys.path:
 import main as backend_main  # noqa: E402
 from api import tos_agent_api  # noqa: E402
 from modules.tos_agent.config import AgentConfigurationError  # noqa: E402
-from modules.tos_agent.ollama_gateway import ModelUnavailableError  # noqa: E402
+from modules.tos_agent.model_gateway import ModelUnavailableError  # noqa: E402
 from modules.tos_agent.service import (  # noqa: E402
     AcceptedAgentRun,
     AgentConflictError,

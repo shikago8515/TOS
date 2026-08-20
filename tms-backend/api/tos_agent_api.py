@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from modules.tos_agent.config import AgentConfigurationError
-from modules.tos_agent.ollama_gateway import ModelUnavailableError
+from modules.tos_agent.model_gateway import ModelUnavailableError
 from modules.tos_agent.service import (
     AcceptedAgentRun,
     AgentConflictError,

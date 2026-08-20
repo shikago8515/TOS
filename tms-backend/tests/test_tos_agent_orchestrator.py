@@ -10,7 +10,7 @@ from urllib.parse import quote, urlparse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from modules.tos_agent.jessca_tool import JesscaExecutionArguments
-from modules.tos_agent.ollama_gateway import (
+from modules.tos_agent.model_gateway import (
     ModelMessage,
     ModelReply,
     ModelUnavailableError,
@@ -1545,7 +1545,14 @@ class TosAgentOrchestratorTest(unittest.TestCase):
         self._orchestrator(model).run(context, self.events.append)
 
         model_messages = json.dumps(
-            [message.to_ollama() for message in model.calls[0][0]],
+            [
+                {
+                    "role": message.role,
+                    "content": message.content,
+                    "tool_name": message.tool_name,
+                }
+                for message in model.calls[0][0]
+            ],
             ensure_ascii=False,
         )
         self.assertIn("invoice.xlsx", model_messages)

@@ -8,7 +8,7 @@ import re
 import time
 import unicodedata
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from typing import Annotated, Literal, Protocol, Self, TypeAlias
+from typing import Annotated, Literal, Self, TypeAlias
 from urllib.parse import unquote
 
 from pydantic import (
@@ -23,7 +23,8 @@ from pydantic import (
     model_validator,
 )
 
-from modules.tos_agent.ollama_gateway import (
+from modules.tos_agent.model_gateway import (
+    ModelGateway,
     ModelMessage,
     ModelProtocolError,
     ModelReply,
@@ -480,14 +481,6 @@ EventEmitter: TypeAlias = Callable[[dict[str, object]], None]
 Clock: TypeAlias = Callable[[], float]
 
 
-class _ModelGateway(Protocol):
-    def chat(
-        self,
-        messages: Sequence[ModelMessage],
-        tools: Sequence[dict[str, object]],
-    ) -> ModelReply: ...
-
-
 _ERROR_MESSAGES: Mapping[ErrorCode, str] = {
     "analysis_timeout": TIMEOUT_MESSAGE,
     "model_protocol_error": PROTOCOL_ERROR_MESSAGE,
@@ -701,7 +694,7 @@ class AgentOrchestrator:
     def __init__(
         self,
         *,
-        model: _ModelGateway,
+        model: ModelGateway,
         registry: ToolRegistry,
         clock: Clock = time.monotonic,
         max_turns: int = MAX_MODEL_TURNS,

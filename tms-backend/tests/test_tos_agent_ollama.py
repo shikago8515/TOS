@@ -6,12 +6,15 @@ from pathlib import Path
 import httpx
 
 from modules.tos_agent.config import TosAgentConfig
-from modules.tos_agent.ollama_gateway import (
+from modules.tos_agent.model_gateway import (
     MODEL_PROTOCOL_MESSAGE,
     MODEL_UNAVAILABLE_MESSAGE,
     ModelMessage,
     ModelProtocolError,
     ModelUnavailableError,
+    ToolCall,
+)
+from modules.tos_agent.ollama_gateway import (
     OllamaGateway,
 )
 
@@ -35,13 +38,12 @@ class TosAgentOllamaGatewayTest(unittest.TestCase):
         self.client.close()
         self.temp_dir.cleanup()
 
-    def test_model_message_is_immutable_and_adds_tool_name_only_for_tool_messages(self) -> None:
+    def test_model_message_is_immutable(self) -> None:
         message = ModelMessage(role="tool", content="已完成", tool_name="inspect_inputs")
 
-        self.assertEqual(
-            message.to_ollama(),
-            {"role": "tool", "content": "已完成", "name": "inspect_inputs"},
-        )
+        self.assertEqual(message.role, "tool")
+        self.assertEqual(message.content, "已完成")
+        self.assertEqual(message.tool_name, "inspect_inputs")
         with self.assertRaises(AttributeError):
             message.content = "changed"  # type: ignore[misc]
 
@@ -71,6 +73,39 @@ class TosAgentOllamaGatewayTest(unittest.TestCase):
         )
         self.assertEqual(payload["messages"], [{"role": "user", "content": "检查文件"}])
         self.assertEqual(payload["tools"], [tool_schema])
+
+    def test_chat_preserves_ollama_payload_with_correlation_messages(self) -> None:
+        messages = (
+            ModelMessage(role="user", content="检查文件"),
+            ModelMessage(
+                role="assistant",
+                content="",
+                tool_calls=(
+                    ToolCall(
+                        name="call_tool",
+                        arguments={"tool_name": "inspect_inputs"},
+                        call_id="call-1",
+                    ),
+                ),
+            ),
+            ModelMessage(
+                role="tool",
+                content="已完成",
+                tool_name="inspect_inputs",
+                tool_call_id="call-1",
+            ),
+        )
+
+        self.gateway.chat(messages, [])
+
+        payload = json.loads(self.requests[0].content)
+        self.assertEqual(
+            payload["messages"],
+            [
+                {"role": "user", "content": "检查文件"},
+                {"role": "tool", "content": "已完成", "name": "inspect_inputs"},
+            ],
+        )
 
     def test_chat_retries_two_connect_errors_then_returns_success(self) -> None:
         attempt_count = 0
