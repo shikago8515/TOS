@@ -1,35 +1,59 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.158",
-  "tag": "v1.0.0-beta.3.158",
-  "gitSha": "ba627896bd21d45540df99702266bfebebfde1c2",
+  "version": "1.0.0-beta.3.159",
+  "tag": "v1.0.0-beta.3.159",
+  "gitSha": "4ef9aa213d20ebde565d00703dc3945595171f17",
   "releaseDate": "2026-08-20",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.158",
+    "version": "1.0.0-beta.3.159",
     "date": "2026-08-20",
-    "noticeId": "2026-08-20-v1.0.0-beta.3.158",
-    "showPopup": false,
-    "added": [],
-    "improved": [],
+    "noticeId": "2026-08-20-v1.0.0-beta.3.159",
+    "showPopup": true,
+    "added": [
+      "按配置创建TOS Agent模型网关",
+      "支持OpenAI兼容模型接口",
+      "添加TOS Agent模型提供方配置"
+    ],
+    "improved": [
+      "抽离TOS Agent模型协议"
+    ],
     "fixed": [
-      "兼容不同所有者的服务器部署文件"
+      "加固Agent模型地址解码校验",
+      "关联Agent多轮工具调用"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.158",
-    "version": "1.0.0-beta.3.158",
+    "noticeId": "v1.0.0-beta.3.159",
+    "version": "1.0.0-beta.3.159",
     "releaseDate": "2026-08-20",
-    "showPopup": false,
-    "level": "maintenance",
+    "showPopup": true,
+    "level": "feature",
     "title": "本次更新内容",
     "groups": [
+      {
+        "title": "新增",
+        "icon": "sparkles",
+        "items": [
+          "按配置创建TOS Agent模型网关",
+          "支持OpenAI兼容模型接口",
+          "添加TOS Agent模型提供方配置"
+        ]
+      },
+      {
+        "title": "优化",
+        "icon": "activity",
+        "items": [
+          "抽离TOS Agent模型协议"
+        ]
+      },
       {
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "兼容不同所有者的服务器部署文件"
+          "加固Agent模型地址解码校验",
+          "关联Agent多轮工具调用"
         ]
       }
     ]

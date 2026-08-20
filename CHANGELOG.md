@@ -1,3 +1,16 @@
+## [1.0.0-beta.3.159](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.158...v1.0.0-beta.3.159) (2026-08-20)
+
+### Features
+
+* 按配置创建TOS Agent模型网关 ([edd364d](http://172.16.48.208:3001/luenthai-ai/TOS/commit/edd364d7dcbf097b4e7b3ae21d7b73d7d2b95867))
+* 支持OpenAI兼容模型接口 ([2b15aeb](http://172.16.48.208:3001/luenthai-ai/TOS/commit/2b15aeba656d4551725f4c53e83610117c23ee3e))
+* 添加TOS Agent模型提供方配置 ([1afe22b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/1afe22b9264e75ec9302309be19055fa2f5a7b1c))
+
+### Bug Fixes
+
+* 关联Agent多轮工具调用 ([1c2a7af](http://172.16.48.208:3001/luenthai-ai/TOS/commit/1c2a7af18ff4bb39482d3b6db462a20d16659a85))
+* 加固Agent模型地址解码校验 ([ee93832](http://172.16.48.208:3001/luenthai-ai/TOS/commit/ee93832df4d457f1bba15111265b53d77d04d8a0))
+
 ## [1.0.0-beta.3.158](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.157...v1.0.0-beta.3.158) (2026-08-20)
 
 ### Bug Fixes
