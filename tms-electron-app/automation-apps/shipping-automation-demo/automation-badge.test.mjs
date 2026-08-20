@@ -4,7 +4,7 @@ import test from "node:test";
 
 const serverSource = readFileSync(new URL("./server.mjs", import.meta.url), "utf8");
 
-test("browser automation status badge never intercepts third-party page clicks", () => {
+test("browser automation badge passes page clicks through and keeps title dragging", () => {
   const functionStart = serverSource.indexOf("async function injectAutomationBadge(");
   assert.ok(functionStart >= 0, "automation badge injector must exist");
 
@@ -16,6 +16,7 @@ test("browser automation status badge never intercepts third-party page clicks",
 
   assert.match(functionSource, /"pointer-events:none"/);
   assert.match(functionSource, /root\.style\.pointerEvents = "none"/);
-  assert.doesNotMatch(functionSource, /pointer-events:auto/);
-  assert.doesNotMatch(functionSource, /addEventListener\("pointerdown"/);
+  assert.match(functionSource, /data-tos-badge-drag-handle/);
+  assert.match(functionSource, /pointer-events:auto/);
+  assert.match(functionSource, /addEventListener\("pointerdown"/);
 });

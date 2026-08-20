@@ -1,13 +1,20 @@
 import { spawn } from 'node:child_process'
-import { existsSync, readdirSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { existsSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+
+import { discoverElectronTests } from './electron-test-discovery.mjs'
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(scriptDir, '..', '..')
 const mode = process.argv[2] ?? 'all'
 const npmCommand = createNpmCommand()
 const pythonBin = process.env.PYTHON ?? 'python'
+const electronTests = discoverElectronTests(resolve(repoRoot, 'tms-electron-app'))
+if (electronTests.length === 0) {
+  console.error('No Electron tests found under scripts or automation-apps.')
+  process.exit(1)
+}
 
 const commandGroups = {
   version: [
@@ -55,6 +62,14 @@ const commandGroups = {
       '--test',
       'scripts/engineering/run-checks.test.mjs',
     ]),
+    command('electron-test-discovery-test', '.', process.execPath, [
+      '--test',
+      'scripts/engineering/electron-test-discovery.test.mjs',
+    ]),
+    command('ci-install-plan-test', '.', process.execPath, [
+      '--test',
+      'scripts/engineering/install-ci-deps.test.mjs',
+    ]),
     command('restart-local-backend-test', '.', process.execPath, [
       '--test',
       'scripts/engineering/restart-local-backend.test.mjs',
@@ -97,7 +112,7 @@ const commandGroups = {
   electron: [
     command('electron:scripts-test', 'tms-electron-app', process.execPath, [
       '--test',
-      ...discoverElectronScriptTests(),
+      ...electronTests,
     ]),
   ],
 }
@@ -164,21 +179,6 @@ function createNpmCommand() {
     args: [],
     shell: process.platform === 'win32',
   }
-}
-
-function discoverElectronScriptTests() {
-  const scriptsDir = resolve(repoRoot, 'tms-electron-app', 'scripts')
-  const tests = readdirSync(scriptsDir)
-    .filter((entry) => entry.endsWith('.test.js'))
-    .sort()
-    .map((entry) => join('scripts', entry))
-
-  if (tests.length === 0) {
-    console.error('No Electron script tests found under tms-electron-app/scripts/*.test.js')
-    process.exit(1)
-  }
-
-  return tests
 }
 
 function runCommand({ label, cwd, executable, args, shell }) {

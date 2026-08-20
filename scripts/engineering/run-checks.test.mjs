@@ -15,6 +15,13 @@ test('backend unittest discover loads the tests package defaults', async () => {
   assert.equal(Array.from(runChecks.matchAll(new RegExp(escapeRegExp(discoverCommand), 'g'))).length, 2)
 })
 
+test('electron gate uses recursive discovery and rejects an empty test set', async () => {
+  const runChecks = await readFile(join(repoRoot, 'scripts', 'engineering', 'run-checks.mjs'), 'utf8')
+
+  assert.match(runChecks, /discoverElectronTests/)
+  assert.match(runChecks, /if \(electronTests\.length === 0\)/)
+})
+
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }

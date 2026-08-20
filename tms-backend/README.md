@@ -23,6 +23,8 @@ python -m compileall .
 
 上述 unittest 入口会加载 `tests/__init__.py` 并设置 `TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE=true`，普通本地测试不需要本机 MinIO；真实历史归档请在服务器或受控集成环境中配置归档接口、MinIO 和 MySQL 后单独验证。
 
+普通本地、桌面和 unittest 环境默认不启用 Excel 上传备份，不会连接本机 MinIO/MySQL。服务器如需保存上传审计文件，必须在服务器私有环境中显式设置 `TOS_EXCEL_UPLOAD_BACKUP_ENABLED=true`；备份失败不阻断当前 Excel 处理。
+
 日常工程检查优先从仓库根目录运行：
 
 ```powershell

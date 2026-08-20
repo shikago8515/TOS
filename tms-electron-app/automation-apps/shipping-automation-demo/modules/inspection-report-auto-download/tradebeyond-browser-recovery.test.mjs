@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import { mkdtemp, readdir, readFile, rm, unlink } from "node:fs/promises";
 import os from "node:os";
@@ -9,7 +10,34 @@ import { chromium } from "../../../playwright-console/node_modules/playwright/in
 
 import { renderPreparedInspectionReportGroups } from "./tradebeyond-workflow.mjs";
 
-test("real Chrome isolates Preview load errors, keeps six workers, and recovers after a crash", async () => {
+function resolveChromeExecutable() {
+  const candidates = [
+    process.env.TOS_CHROME_EXECUTABLE,
+    process.platform === "win32" && process.env.LOCALAPPDATA
+      ? path.join(process.env.LOCALAPPDATA, "Google", "Chrome", "Application", "chrome.exe")
+      : "",
+    process.platform === "win32" && process.env.PROGRAMFILES
+      ? path.join(process.env.PROGRAMFILES, "Google", "Chrome", "Application", "chrome.exe")
+      : "",
+    process.platform === "win32" && process.env["PROGRAMFILES(X86)"]
+      ? path.join(process.env["PROGRAMFILES(X86)"], "Google", "Chrome", "Application", "chrome.exe")
+      : "",
+    process.platform === "darwin"
+      ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+      : "",
+    process.platform === "linux" ? "/usr/bin/google-chrome" : "",
+    process.platform === "linux" ? "/usr/bin/google-chrome-stable" : "",
+    process.platform === "linux" ? "/opt/google/chrome/chrome" : "",
+  ].filter(Boolean);
+  return candidates.find((candidate) => existsSync(candidate)) || null;
+}
+
+const chromeExecutable = resolveChromeExecutable();
+
+test(
+  "real Chrome isolates Preview load errors, keeps six workers, and recovers after a crash",
+  { skip: chromeExecutable ? false : "Google Chrome integration prerequisite is not installed." },
+  async () => {
   const reportCount = Math.max(
     30,
     Math.floor(Number(process.env.TOS_IRAD_STRESS_REPORT_COUNT) || 30),
@@ -125,7 +153,7 @@ test("real Chrome isolates Preview load errors, keeps six workers, and recovers 
         inspectionReportWorkerRecycleReportLimit: 4,
       },
       createBrowserSession: async ({ contextOptions }) => {
-        const browser = await chromium.launch({ channel: "chrome", headless: true });
+        const browser = await chromium.launch({ executablePath: chromeExecutable, headless: true });
         browserSessionCount += 1;
         if (browserSessionCount === 1) firstBrowser = browser;
         const context = await browser.newContext(contextOptions);
@@ -188,4 +216,5 @@ test("real Chrome isolates Preview load errors, keeps six workers, and recovers 
     await new Promise((resolve) => server.close(resolve));
     await rm(downloadDirectory, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   }
-});
+  },
+);

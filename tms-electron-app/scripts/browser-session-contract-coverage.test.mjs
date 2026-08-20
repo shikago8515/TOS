@@ -7,8 +7,24 @@ import { fileURLToPath } from "node:url";
 const __filename = fileURLToPath(import.meta.url);
 const repoRoot = path.resolve(path.dirname(__filename), "..");
 const automationAppsRoot = path.join(repoRoot, "automation-apps");
-const allowedBrowserOwners = new Set([
-  path.normalize("playwright-console/lib/browser/browser-session-factory.mjs"),
+const approvedBrowserOwners = new Set([
+  "dispatch-automation/infornexus-auto-add-page.mjs",
+  "dispatch-automation/modules/dispatch-automation/workflow.mjs",
+  "dispatch-automation/modules/packing-list-auto-download/workflow.mjs",
+  "dispatch-automation/modules/packing-list-dispatch-automation/goods-dispatch-workflow.mjs",
+  "dispatch-automation/modules/sample-automation/core-workflow.mjs",
+  "dispatch-automation/modules/tc-inv-automation/workflow.mjs",
+  "dispatch-automation/modules/xo-tc-inv-automation/workflow.mjs",
+  "dispatch-automation/po-auto-download/po-auto-download.mjs",
+  "dispatch-automation/scripts/live-login-smoke.mjs",
+  "dispatch-automation/server.mjs",
+  "microsoft-login-n8n-demo/shared/browser-session-factory.mjs",
+  "microsoft-login-n8n-demo/shared/browser-session-recovery.mjs",
+  "playwright-console/lib/browser/browser-session-factory.mjs",
+  "shipping-automation-demo/modules/dispatch-automation/workflow.mjs",
+  "shipping-automation-demo/modules/xo-tc-inv-automation/workflow.mjs",
+  "shipping-automation-demo/server.mjs",
+  "shipping-automation-demo/shared/browser-session-factory.mjs",
 ]);
 const browserLaunchPattern = /\.(?:launch|launchPersistentContext|connectOverCDP)\s*\(/;
 
@@ -37,12 +53,17 @@ function relativeSourcePath(filePath) {
   return path.normalize(path.relative(automationAppsRoot, filePath)).replace(/\\/g, "/");
 }
 
-test("TOS automation modules route browser launches through the shared browser session factory", async () => {
+const sourceFiles = await listSourceFiles(automationAppsRoot);
+const sourceFilesByRelativePath = new Map(
+  sourceFiles.map((filePath) => [relativeSourcePath(filePath), filePath]),
+);
+
+test("direct browser launches stay inside the reviewed lifecycle-owner set", async () => {
   const violations = [];
 
-  for (const filePath of await listSourceFiles(automationAppsRoot)) {
+  for (const filePath of sourceFiles) {
     const relativePath = relativeSourcePath(filePath);
-    if (allowedBrowserOwners.has(path.normalize(relativePath))) continue;
+    if (approvedBrowserOwners.has(relativePath)) continue;
     if (/\.test\.(?:mjs|js|cjs)$/.test(relativePath)) continue;
 
     const source = await readFile(filePath, "utf8");
@@ -52,4 +73,13 @@ test("TOS automation modules route browser launches through the shared browser s
   }
 
   assert.deepEqual(violations, []);
+
+  for (const owner of approvedBrowserOwners) {
+    assert.ok(sourceFilesByRelativePath.has(owner), `approved browser owner is missing: ${owner}`);
+    assert.match(
+      await readFile(sourceFilesByRelativePath.get(owner), "utf8"),
+      browserLaunchPattern,
+      `approved browser owner no longer launches a browser: ${owner}`,
+    );
+  }
 });

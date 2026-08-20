@@ -6,15 +6,15 @@
 
 | 命令 | 覆盖范围 | 会运行 |
 | --- | --- | --- |
-| `npm run check:quick` | 快速检查 | 工程脚本测试、前端 `lint`、前端 `typecheck`、前端 `test`、后端 `unittest`、Electron script tests |
+| `npm run check:quick` | 快速检查 | 工程脚本测试、前端 `lint`、前端 `typecheck`、前端 `test`、后端 `unittest`、Electron 与自动化应用测试 |
 | `npm run check:frontend` | 前端完整检查 | `npm run lint`、`npm run typecheck`、`npm run test`、`npm run build` |
 | `npm run check:backend` | 后端完整检查 | `python -m unittest discover -s tests -t . -v`、`python -m compileall .` |
-| `npm run check:electron` | Electron 脚本测试 | 自动发现 `tms-electron-app/scripts/*.test.js` 并运行 `node --test` |
+| `npm run check:electron` | Electron 与自动化测试 | 递归发现 `tms-electron-app/scripts` 和 `tms-electron-app/automation-apps` 下受支持的 JS/MJS 测试并运行 `node --test` |
 | `npm run check:changed:dry-run` | 变更范围检查预览 | 基于 `gitea/main...HEAD`、staged、working tree 和 untracked 文件打印建议检查，不执行命令 |
 | `npm run check:changed` | 变更范围检查 | 执行 `check:changed:dry-run` 建议的最小检查集；能映射到专项门禁时不升级到 `npm run check:quick` |
 | `npm run check:backend-version` | 本地后端版本哨兵 | 检查本机 `127.0.0.1:8000` 返回版本是否与 `app-version.json` 一致 |
-| `npm run check` | 完整工程检查 | 工程脚本测试、前端完整检查、后端完整检查、Electron 脚本测试 |
-| `npm run ci:install` | Gitea 检查环境依赖安装 | 根目录、前端、Electron、Playwright console 的 `npm ci`，以及在 CI `.venv` 中安装后端 `requirements.txt` |
+| `npm run check` | 完整工程检查 | 工程脚本测试、前端完整检查、后端完整检查、Electron 与自动化应用测试 |
+| `npm run ci:install` | Gitea 检查环境依赖安装 | 根目录、前端、Electron、注册表内全部自动化应用的 `npm ci`，以及在 CI `.venv` 中安装后端 `requirements.txt` |
 | `npm run test:server-package` | 服务器包脚本测试 | `node --test scripts/engineering/package-server-update.test.mjs` |
 | `npm run eval:jessca-agent -- --base-url http://127.0.0.1:8000 --runs 20` | 历史 Jessca Agent 合成评估入口 | 仅保留旧 PoC 工程入口事实；当前通用 TOS Agent 验收使用下方 Python evaluator，不使用此命令 |
 | `npm run release:dry-run` | 自动发布预演 | 运行 `semantic-release --dry-run`，预览版本计算、CHANGELOG 和 release notes 生成 |
@@ -49,6 +49,8 @@
 - 正式大版本、Windows 打包发布、自动更新或安装器链路：运行 `npm run check` 或 `AGENTS.md` 要求的发布专项验证。
 - `npm run check:quick` 若超过 12-15 分钟或长时间无新输出，应先确认当前测试、进程栈和网络重试，不直接判断为死锁，也不移除安全、契约、发布、部署关键测试。
 - 项目后端检查入口通过 `python -m unittest discover -s tests -t . -v` 加载 `tms-backend/tests/__init__.py`，由其设置 `TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE=true`；普通本地/CI unittest 不依赖本机 MinIO。真实历史归档只在显式配置服务器归档接口或受控 MinIO/MySQL 集成环境时验证。
+
+`npm run check:electron` 递归执行 `tms-electron-app/scripts` 与 `tms-electron-app/automation-apps` 下的 `.test.js`、`.test.mjs`，并排除依赖、构建和运行数据目录。指定真实 Chrome 集成测试在系统未安装 Google Chrome 时会显示明确的 skip 原因；普通契约和单元测试不得因此跳过。
 
 ## 开发入口
 

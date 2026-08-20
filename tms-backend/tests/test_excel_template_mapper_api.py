@@ -173,6 +173,28 @@ class ExcelTemplateMapperApiTests(unittest.TestCase):
         self.assertEqual(response.json()["detail"], "处理失败，请查看诊断日志或稍后重试")
         self.assertNotIn("secret.xlsx", response.text)
 
+    def test_smart_upload_backup_is_disabled_without_explicit_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source_path = Path(temp_dir) / "source.xlsx"
+            source_path.write_bytes(b"source")
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("TOS_EXCEL_UPLOAD_BACKUP_ENABLED", None)
+                with patch.object(
+                    excel_template_mapper_api.excel_smart_archive_outbox,
+                    "enqueue_source",
+                ) as enqueue_source:
+                    warning = excel_template_mapper_api._smart_upload_backup(
+                        module_id="jane-outbound-compare",
+                        request_id="req-default-off",
+                        file_role="source",
+                        file_path=source_path,
+                        original_filename="source.xlsx",
+                    )
+
+        self.assertIsNone(warning)
+        enqueue_source.assert_not_called()
+
+    @patch.dict(os.environ, {"TOS_EXCEL_UPLOAD_BACKUP_ENABLED": "true"})
     def test_smart_api_detects_dispatches_and_archives_real_module_id(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             original_upload_dir = excel_template_mapper_api.UPLOAD_DIR

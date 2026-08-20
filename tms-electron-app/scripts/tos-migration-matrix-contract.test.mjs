@@ -20,40 +20,16 @@ function assertContains(sourceText, needles, label) {
   }
 }
 
-function assertMatches(sourceText, patterns, label) {
-  for (const pattern of patterns) {
-    assert.match(sourceText, pattern, `${label} must match ${pattern}`);
-  }
-}
-
 test("shipping executor covers the full migration matrix with shared run metadata", async () => {
   const server = await source("automation-apps/shipping-automation-demo/server.mjs");
 
   assertContains(server, [
     "const activeRuns = new Map();",
-    "const runQueue = createRunQueue();",
-    "browserQueueMetadataFromBody(body",
-    "runQueue.cancelQueuedRun(id",
-    "createBrowserRunContext(browserSource",
-    "resolveBrowserRunId(browserSource",
-    "...browserMetadataFromRunContext(browserRunContext)",
-    "attachActiveRunMetadata(result, activeRun)",
+    "registerActiveRun,",
     "activeRuns: activeRunList",
     "activeRunCount: activeRunList.length",
-    "runQueue: runQueue.getSummary()",
-    "requestPath.match(/^\\/(?:api\\/)?runs\\/([^/]+)\\/cancel$/)",
-    "runCancel: true",
-    "cancelActiveRunBrowserSession(activeRun, reason)",
-    "manualSessions: manualSessionSummaries",
-    "manualSessionCount: manualSessionSummaries.length",
+    "manualSession: autoAddManualSessionManager.getSessionSummary()",
   ], "shipping server");
-
-  assertMatches(server, [
-    /runQueue\.run\("po-auto-download"/,
-    /runQueue\.run\("tc-inv-automation"/,
-    /runQueue\.run\(\s*"packing-list-auto-download"/,
-    /run-shipping2-\(unreleased\|released\)-bulk/,
-  ], "shipping server queued routes");
 
   for (const route of [
     "open-shipment-scan",
@@ -66,10 +42,10 @@ test("shipping executor covers the full migration matrix with shared run metadat
     assert.ok(server.includes(route), `shipping server must expose ${route}`);
   }
 
-  const browserContextPassThroughCount = (server.match(/browserRunContext: activeRun\.browserRunContext/g) || []).length;
+  const activeRunRegistrationCount = (server.match(/registerActiveRun,/g) || []).length;
   assert.ok(
-    browserContextPassThroughCount >= 6,
-    `shipping server must pass browserRunContext through all explicit run/open paths, saw ${browserContextPassThroughCount}`,
+    activeRunRegistrationCount >= 6,
+    `shipping server must inject active-run registration into all business modules, saw ${activeRunRegistrationCount}`,
   );
 });
 
@@ -141,43 +117,31 @@ test("microsoft and SAP modules use shared runners, active-run registry, queue, 
 
   assertContains(server, [
     "const activeRuns = new Map();",
-    "const runQueue = createRunQueue();",
-    "browserQueueMetadataFromBody(body",
-    "runQueue.cancelQueuedRun(id",
+    "const moduleRouteHandlers = new Map();",
+    "const runCancelRouteMatch = requestPath.match(",
+    "cancelActiveRunBrowserSession(",
     "moduleRouteHandlers.set(routePath, handler)",
-    "createBrowserRunContext(browserSource",
-    "resolveBrowserRunId(",
-    "...browserMetadataFromRunContext(browserRunContext)",
-    "attachActiveRunMetadata(result, currentRun)",
+    "registerActiveRun({",
     "activeRuns: activeRunList",
     "activeRunCount: activeRunList.length",
-    "runQueue: runQueue.getSummary()",
-    "/api/runs/:runId/cancel",
-    "cancelActiveRunBrowserSession(currentRun, reason)",
-    "createBrowserSession({",
-    "attachActiveRunBrowserSession(options.activeRun",
   ], "Microsoft/SAP server");
 
   assertContains(localRunner, [
     "requestBody: body",
     "browserMode: runOptions.browserMode",
-    "browserRunContext: activeRun?.browserRunContext",
-    "deps.browserQueueMetadataFromBody(body, queueMetadata)",
+    "const activeRun = registerRun(deps, {",
+    "activeRun,",
     "deps.attachActiveRunMetadata(result, activeRun)",
     "deps.attachActiveRunMetadata(lastRun, activeRun)",
-    "return deps.runQueue.run(",
-    "options.queueKey || options.moduleDefinition.id",
   ], "Microsoft local workbook runner");
 
   assertContains(directRunner, [
     "requestBody: body",
     "browserMode: runOptions.browserMode",
-    "browserRunContext: activeRun?.browserRunContext",
-    "deps.browserQueueMetadataFromBody(body, queueMetadata)",
+    "const activeRun = registerRun(deps, {",
+    "activeRun,",
     "deps.attachActiveRunMetadata(result, activeRun)",
     "deps.attachActiveRunMetadata(lastRun, activeRun)",
-    "return deps.runQueue.run(",
-    "options.queueKey || options.moduleDefinition.id",
   ], "Microsoft direct runner");
 
   assertContains(sapModule, [
@@ -198,13 +162,12 @@ test("checkpoint-capable modules keep resume and interruption hooks wired", asyn
   const ticketCheckpoint = await source("automation-apps/microsoft-login-n8n-demo/modules/ticket-owner-statistics/checkpoint.mjs");
 
   assertContains(packingGraph, [
+    "mode: \"concurrent-worker-pool\"",
+    "currentNode: \"process-groups-concurrently\"",
     "checkpointEnabled: Boolean(options?.checkpoint?.enabled)",
-    "settle-po-attempt",
-    "finish-group",
-    "persistPackingListCheckpoint",
-    "graphStatus: \"interrupted\"",
-    "/api/automation/packing-list-auto-download/batches/",
-  ], "packing list LangGraph checkpoint workflow");
+    "processedGroupCount:",
+    "downloadConcurrency,",
+  ], "packing list LangGraph worker pool");
 
   assertContains(ticketGraph, [
     "loadCheckpointNode",

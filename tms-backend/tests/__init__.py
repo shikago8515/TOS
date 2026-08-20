@@ -7,3 +7,4 @@ import os
 
 
 os.environ.setdefault("TOS_PROCESS_HISTORY_DISABLE_LOCAL_ARCHIVE", "true")
+os.environ.setdefault("TOS_EXCEL_UPLOAD_BACKUP_ENABLED", "false")

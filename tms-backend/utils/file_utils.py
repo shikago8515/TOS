@@ -8,7 +8,7 @@ TMS 工具 - 文件工具模块
 import os
 import shutil
 import logging
-from typing import BinaryIO, Iterable, List, Optional, Protocol, Set
+from typing import BinaryIO, Iterable, List, Mapping, Optional, Protocol, Set
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
@@ -18,9 +18,20 @@ from utils.excel_upload_backup import ExcelUploadBackupContext, store_excel_uplo
 logger = logging.getLogger(__name__)
 logger.addHandler(logging.NullHandler())
 
+UPLOAD_BACKUP_ENABLED_VALUES = frozenset({"1", "true", "yes", "on", "enabled"})
+
 
 class UploadFileLike(Protocol):
     file: BinaryIO
+
+
+def excel_upload_backup_enabled(
+    environ: Mapping[str, str] | None = None,
+) -> bool:
+    """仅在环境变量明确给出真值时启用 Excel 上传备份。"""
+    source = os.environ if environ is None else environ
+    raw_value = source.get("TOS_EXCEL_UPLOAD_BACKUP_ENABLED", "")
+    return str(raw_value or "").strip().lower() in UPLOAD_BACKUP_ENABLED_VALUES
 
 
 def ensure_dir(dir_path):
@@ -82,7 +93,7 @@ def copy_upload_to_path(
 ) -> None:
     with open(target_path, "wb") as fp:
         shutil.copyfileobj(upload.file, fp)
-    if backup_context is None or not _upload_backup_enabled():
+    if backup_context is None or not excel_upload_backup_enabled():
         return
 
     try:
@@ -95,14 +106,6 @@ def copy_upload_to_path(
             backup_context.request_id,
             backup_context.file_role,
         )
-
-
-def _upload_backup_enabled() -> bool:
-    raw_value = os.environ.get("TOS_EXCEL_UPLOAD_BACKUP_ENABLED")
-    if raw_value is None:
-        return True
-    return raw_value.strip().lower() not in {"0", "false", "no", "off", "disabled"}
-
 
 def copy_output_to_directory(output_path: str, target_dir: str) -> str:
     output_path = os.path.abspath(output_path)

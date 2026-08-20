@@ -12607,12 +12607,12 @@ async function injectAutomationBadge(target, payload) {
         "font-family:Segoe UI,Microsoft YaHei,Arial,sans-serif",
         "font-size:13px",
         "line-height:1.35",
-        "pointer-events:auto",
+        "pointer-events:none",
       ].join(";");
 
       const titleNode = document.createElement("div");
       titleNode.setAttribute("data-tos-badge-drag-handle", "true");
-      titleNode.style.cssText = "display:flex;align-items:center;gap:8px;font-size:14px;font-weight:800;margin-bottom:5px;cursor:move;user-select:none;";
+      titleNode.style.cssText = "display:flex;align-items:center;gap:8px;font-size:14px;font-weight:800;margin-bottom:5px;cursor:move;user-select:none;pointer-events:auto;";
 
       const dot = document.createElement("span");
       dot.setAttribute("data-tos-badge-dot", "true");
@@ -12657,7 +12657,7 @@ async function injectAutomationBadge(target, payload) {
       document.documentElement.appendChild(root);
     }
 
-    root.style.pointerEvents = "auto";
+    root.style.pointerEvents = "none";
     const dragHandle = root.querySelector("[data-tos-badge-drag-handle]");
     if (dragHandle && root.getAttribute("data-tos-badge-drag-bound") !== "true") {
       root.setAttribute("data-tos-badge-drag-bound", "true");
