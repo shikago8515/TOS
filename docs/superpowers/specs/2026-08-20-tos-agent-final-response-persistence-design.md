@@ -51,9 +51,9 @@
 - 部署前创建宿主机 `backend-data` 目录。
 - `deploy-beijing-from-local.ps1.txt` 在容器重建前读取 `docker compose config --format json`，只验证以下结构，不输出配置值：
   - `tos-backend.environment.TMS_BACKEND_DATA_DIR == "/app/backend-data"`；
-  - `tos-backend.volumes` 存在 target `/app/backend-data`。
+  - `tos-backend.volumes` 存在一个 `type == "bind"` 的 volume，其 `source` 经 `os.path.realpath` 规范化后等于固定宿主机目录 `$REMOTE_DEPLOY_DIR/backend-data`，且 `target == "/app/backend-data"`。
 - 缺少任一条件时部署立即失败，避免再次重建无持久化数据的容器。
-- 部署后验证容器 mount、环境变量、版本和 `/health`，再创建一个双 Excel 回归会话；重启 `tos-backend` 后确认该会话仍存在。
+- 部署后以同一 env、bind type、规范化固定 source 和固定 target 验证实际容器 mount，再核对版本和 `/health`；随后创建一个双 Excel 回归会话，重启 `tos-backend` 后确认该会话仍存在。
 
 ## 测试与验收
 

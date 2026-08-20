@@ -4,7 +4,7 @@
 
 **Goal:** 让成功完成只读附件分析的模型可以用安全普通文本结束回答，并保证服务器重建 `tos-backend` 后 Agent 会话与附件仍然存在。
 
-**Architecture:** Orchestrator 只在“已有成功只读 trace、无待修复参数、零 tool call、正文非空”时把普通文本转换为现有 `RespondAction`，其余协议与安全检查不变。北京部署脚本在重建容器前通过 `docker compose config --format json` 验证 `TMS_BACKEND_DATA_DIR` 与 `/app/backend-data` mount，并在部署后检查实际容器；服务器私有 Compose 使用宿主机 bind mount，不把私有配置提交到仓库。
+**Architecture:** Orchestrator 只在“已有成功只读 trace、无待修复参数、零 tool call、正文非空”时把普通文本转换为现有 `RespondAction`，其余协议与安全检查不变。北京部署脚本在重建容器前通过 `docker compose config --format json` 验证 `TMS_BACKEND_DATA_DIR`、`type=bind`、经 `os.path.realpath` 规范化后的固定 `$REMOTE_DEPLOY_DIR/backend-data` source 与固定 `/app/backend-data` target，并在部署后以同一契约检查实际容器；服务器私有 Compose 使用宿主机 bind mount，不把私有配置提交到仓库。
 
 **Tech Stack:** Python 3、Pydantic、`unittest`、PowerShell 5.1、Bash、Docker Compose、Node.js `node:test`
 
@@ -200,8 +200,8 @@ git commit -m "fix: 允许只读分析安全返回普通文本"
 
 **Interfaces:**
 - Consumes: `docker compose -f docker-compose.tos.yml config --format json`
-- Produces: 部署前结构校验，要求 `tos-backend.environment.TMS_BACKEND_DATA_DIR == "/app/backend-data"` 且 `tos-backend.volumes[*].target == "/app/backend-data"`
-- Produces: 宿主机 `$REMOTE_DEPLOY_DIR/backend-data` 目录和部署后容器 env/mount 验证
+- Produces: 部署前结构校验，要求 `tos-backend.environment.TMS_BACKEND_DATA_DIR == "/app/backend-data"`，且某个 volume 的 `type == "bind"`、`os.path.realpath(source) == os.path.realpath($REMOTE_DEPLOY_DIR/backend-data)`、`target == "/app/backend-data"`
+- Produces: 宿主机 `$REMOTE_DEPLOY_DIR/backend-data` 目录和部署后按相同 env/bind type/规范化 source/target 验证实际容器
 - Preserves: 私有 `docker-compose.tos.yml` 不进入发布包，脚本不输出 Compose JSON 或任何 Token
 
 - [ ] **Step 1: 添加门禁契约和验证器行为测试**
@@ -217,11 +217,16 @@ function extractAgentPersistenceValidator(deployScript) {
   return match[1]
 }
 
-function runAgentPersistenceValidator(source, composeConfig) {
+function runAgentPersistenceValidator(
+  source,
+  composeConfig,
+  agentPersistenceDataDir = '/srv/tos/backend-data',
+) {
   return spawnSync('python', ['-c', source], {
     encoding: 'utf8',
     env: {
       ...process.env,
+      AGENT_PERSISTENCE_DATA_DIR: agentPersistenceDataDir,
       COMPOSE_CONFIG_JSON: JSON.stringify(composeConfig),
     },
   })
@@ -277,7 +282,8 @@ COMPOSE_CONFIG_JSON="$(
   cd "$REMOTE_DEPLOY_DIR"
   sudo docker compose -f docker-compose.tos.yml config --format json
 )"
-export COMPOSE_CONFIG_JSON
+AGENT_PERSISTENCE_DATA_DIR="$REMOTE_DEPLOY_DIR/backend-data"
+export COMPOSE_CONFIG_JSON AGENT_PERSISTENCE_DATA_DIR
 python3 - <<'PY'
 # AGENT_PERSISTENCE_VALIDATOR_BEGIN
 import json
@@ -291,19 +297,24 @@ if environment.get("TMS_BACKEND_DATA_DIR") != "/app/backend-data":
     raise SystemExit(
         "Agent data persistence preflight failed: invalid TMS_BACKEND_DATA_DIR."
     )
+expected_data_dir = os.path.realpath(os.environ["AGENT_PERSISTENCE_DATA_DIR"])
 if not any(
-    isinstance(volume, dict) and volume.get("target") == "/app/backend-data"
+    isinstance(volume, dict)
+    and volume.get("type") == "bind"
+    and isinstance(volume.get("source"), str)
+    and os.path.realpath(volume["source"]) == expected_data_dir
+    and volume.get("target") == "/app/backend-data"
     for volume in volumes
 ):
     raise SystemExit(
-        "Agent data persistence preflight failed: missing /app/backend-data mount."
+        "Agent data persistence preflight failed: missing required backend-data bind mount."
     )
 # AGENT_PERSISTENCE_VALIDATOR_END
 PY
-unset COMPOSE_CONFIG_JSON
+unset COMPOSE_CONFIG_JSON AGENT_PERSISTENCE_DATA_DIR
 ```
 
-该代码不得打印 Compose 内容；`set -euo pipefail` 保证缺少配置时在上传和容器重建前退出。
+该代码通过 `AGENT_PERSISTENCE_DATA_DIR="$REMOTE_DEPLOY_DIR/backend-data"` 传入固定 source，且不得打印 Compose 内容；`set -euo pipefail` 保证缺少 env、bind type、规范化固定 source 或固定 target 时在上传和容器重建前退出。
 
 - [ ] **Step 4: 增加部署后实际容器检查**
 
@@ -314,15 +325,24 @@ test "$(sudo docker exec tos-backend printenv TMS_BACKEND_DATA_DIR)" = "/app/bac
   echo "Agent data persistence verification failed: invalid container data directory." >&2
   exit 1
 }
-sudo docker inspect tos-backend \
-  --format '{{range .Mounts}}{{println .Destination}}{{end}}' \
-  | grep -Fx '/app/backend-data' >/dev/null || {
-    echo "Agent data persistence verification failed: missing container mount." >&2
-    exit 1
-  }
+AGENT_PERSISTENCE_DATA_DIR="$REMOTE_DEPLOY_DIR/backend-data"
+export AGENT_PERSISTENCE_DATA_DIR
+sudo docker inspect tos-backend 2>/dev/null | python3 -c '
+import json, os, sys
+containers = json.load(sys.stdin)
+mounts = containers[0].get("Mounts", []) if containers else []
+expected_data_dir = os.path.realpath(os.environ["AGENT_PERSISTENCE_DATA_DIR"])
+assert any(
+    mount.get("Type") == "bind"
+    and isinstance(mount.get("Source"), str)
+    and os.path.realpath(mount["Source"]) == expected_data_dir
+    and mount.get("Destination") == "/app/backend-data"
+    for mount in mounts
+), "Agent data persistence verification failed: missing required container bind mount."
+'
 ```
 
-只核对固定公开值与 mount target，不读取或输出其他环境变量。
+只核对固定公开 env、bind type、经 `os.path.realpath` 规范化后的固定 source 和固定 target，不读取或输出其他环境变量或 Compose 内容。
 
 - [ ] **Step 5: 更新部署文档**
 
@@ -522,26 +542,25 @@ if not any(
             "      TMS_BACKEND_DATA_DIR: /app/backend-data"
         ]
 
-if not any(
+volumes_start = next(
+    (
+        index for index in range(service_start + 1, service_end())
+        if lines[index] == "    volumes:"
+    ),
+    None,
+)
+if volumes_start is None:
+    lines[service_end():service_end()] = [
+        "    volumes:",
+        "      - ./backend-data:/app/backend-data",
+    ]
+elif not any(
     "/app/backend-data" in line
-    for line in lines[service_start + 1:service_end()]
+    for line in lines[volumes_start + 1:section_end(volumes_start)]
 ):
-    volumes_start = next(
-        (
-            index for index in range(service_start + 1, service_end())
-            if lines[index] == "    volumes:"
-        ),
-        None,
-    )
-    if volumes_start is None:
-        lines[service_end():service_end()] = [
-            "    volumes:",
-            "      - ./backend-data:/app/backend-data",
-        ]
-    else:
-        lines[section_end(volumes_start):section_end(volumes_start)] = [
-            "      - ./backend-data:/app/backend-data"
-        ]
+    lines[section_end(volumes_start):section_end(volumes_start)] = [
+        "      - ./backend-data:/app/backend-data"
+    ]
 
 compose_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 PY
@@ -551,7 +570,7 @@ PY
 
 ```bash
 sudo docker compose -f docker-compose.tos.yml config --quiet
-sudo docker compose -f docker-compose.tos.yml config --format json | python3 -c 'import json,sys; c=json.load(sys.stdin); s=c["services"]["tos-backend"]; assert s["environment"]["TMS_BACKEND_DATA_DIR"]=="/app/backend-data"; assert any(v.get("target")=="/app/backend-data" for v in s["volumes"]); print("AGENT_PERSISTENCE_OK")'
+sudo docker compose -f docker-compose.tos.yml config --format json | python3 -c 'import json,os,sys; c=json.load(sys.stdin); s=c["services"]["tos-backend"]; expected_source=os.path.realpath("/home/tosadmin/TOS/backend-data"); assert s["environment"]["TMS_BACKEND_DATA_DIR"]=="/app/backend-data"; assert any(v.get("type")=="bind" and isinstance(v.get("source"),str) and os.path.realpath(v["source"])==expected_source and v.get("target")=="/app/backend-data" for v in s["volumes"]); print("AGENT_PERSISTENCE_OK")'
 ```
 
 Expected: 只输出 `AGENT_PERSISTENCE_OK`；任何失败立即恢复时间戳备份并停止部署。

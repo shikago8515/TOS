@@ -931,6 +931,69 @@ class TosAgentOrchestratorTest(unittest.TestCase):
         self.assertEqual(0, self.execution_call_count)
         self.assertEqual("succeeded", outcome.tool_traces[0].status)
 
+    def test_plain_response_with_multiple_tool_calls_after_successful_trace_requires_protocol_repair(
+        self,
+    ) -> None:
+        malformed_message = "这段正文不能被采纳。"
+        repaired_message = "结构检查已完成，请查看结果。"
+        model = _ScriptedModel(
+            (
+                _reply(
+                    "inspect_excel_structure",
+                    arguments={"attachment_id": ATTACHMENT_ID},
+                ),
+                _invalid_reply(
+                    ToolCall(
+                        name="respond",
+                        arguments={"message": malformed_message},
+                    ),
+                    ToolCall(name="ask_user", arguments={}),
+                    content=malformed_message,
+                ),
+                _reply("respond", arguments={"message": repaired_message}),
+            )
+        )
+
+        outcome = self._orchestrator(model).run(self.read_only_context, self.events.append)
+
+        self.assertEqual("responded", outcome.status)
+        self.assertEqual(repaired_message, outcome.message)
+        self.assertNotEqual(malformed_message, outcome.message)
+        self.assertEqual(3, len(model.calls))
+        self.assertEqual(1, self.read_only_call_count)
+        self.assertEqual(0, self.execution_call_count)
+        self.assertEqual(
+            1,
+            sum(event["stage"] == "repair_requested" for event in self.events),
+        )
+
+    def test_whitespace_plain_response_after_successful_trace_requires_protocol_repair(
+        self,
+    ) -> None:
+        repaired_message = "结构检查已完成，请查看结果。"
+        model = _ScriptedModel(
+            (
+                _reply(
+                    "inspect_excel_structure",
+                    arguments={"attachment_id": ATTACHMENT_ID},
+                ),
+                _invalid_reply(content=" \n\t "),
+                _reply("respond", arguments={"message": repaired_message}),
+            )
+        )
+
+        outcome = self._orchestrator(model).run(self.read_only_context, self.events.append)
+
+        self.assertEqual("responded", outcome.status)
+        self.assertEqual(repaired_message, outcome.message)
+        self.assertEqual(3, len(model.calls))
+        self.assertEqual(1, self.read_only_call_count)
+        self.assertEqual(0, self.execution_call_count)
+        self.assertEqual(
+            1,
+            sum(event["stage"] == "repair_requested" for event in self.events),
+        )
+
     def test_initial_plain_response_still_exhausts_protocol_repair(self) -> None:
         model = _ScriptedModel(
             (
