@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,6 +14,25 @@ import {
 } from './package-server-update.mjs'
 
 const execFileAsync = promisify(execFile)
+
+function isCommandAvailable(command, runCommand = spawnSync) {
+  const probe = runCommand(
+    command,
+    ['-NoProfile', '-NonInteractive', '-Command', '$null'],
+    { stdio: 'ignore' },
+  )
+  return probe.error?.code !== 'ENOENT'
+}
+
+function resolvePowerShellCommand({
+  platform = process.platform,
+  commandAvailable = isCommandAvailable,
+} = {}) {
+  const candidates = platform === 'win32'
+    ? ['pwsh.exe', 'powershell.exe']
+    : ['pwsh']
+  return candidates.find((command) => commandAvailable(command)) ?? null
+}
 
 const gitInfo = {
   remote: 'http://172.16.48.208:3001/luenthai-ai/TOS.git',
@@ -192,11 +211,45 @@ test('local Beijing deployment script packages, uploads, and applies the standar
   assert.doesNotMatch(deployScript, /git pull/)
 })
 
-test('Beijing deployment temp files work through the Node to PowerShell boundary', async () => {
+test('PowerShell runtime resolution returns null when pwsh is unavailable on Linux', () => {
+  const powershell = resolvePowerShellCommand({
+    platform: 'linux',
+    commandAvailable: () => false,
+  })
+
+  assert.equal(powershell, null)
+})
+
+test('PowerShell availability only rejects a missing executable', () => {
+  assert.equal(isCommandAvailable('pwsh', () => ({
+    error: { code: 'ENOENT' },
+  })), false)
+  assert.equal(isCommandAvailable('pwsh', () => ({
+    status: 1,
+  })), true)
+})
+
+test('PowerShell runtime resolution prefers pwsh and falls back on Windows', () => {
+  assert.equal(resolvePowerShellCommand({
+    platform: 'win32',
+    commandAvailable: (command) => command === 'pwsh.exe',
+  }), 'pwsh.exe')
+  assert.equal(resolvePowerShellCommand({
+    platform: 'win32',
+    commandAvailable: (command) => command === 'powershell.exe',
+  }), 'powershell.exe')
+})
+
+test('Beijing deployment temp files work through the Node to PowerShell boundary', async (testContext) => {
+  const powershell = resolvePowerShellCommand()
+  if (!powershell) {
+    testContext.skip('PowerShell runtime is not available on this platform.')
+    return
+  }
+
   const deployScriptPath = fileURLToPath(
     new URL('../server/deploy-beijing-from-local.ps1.txt', import.meta.url),
   )
-  const powershell = process.platform === 'win32' ? 'powershell.exe' : 'pwsh'
   const runtimeCheck = String.raw`
 $tokens = $null
 $parseErrors = $null
