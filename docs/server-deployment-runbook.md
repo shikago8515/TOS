@@ -288,6 +288,8 @@ TOS_SOURCE_DIR=/home/obito_li/TOS-source TOS_DEPLOY_ROOT=/home/obito_li/TOS bash
 
 固定流程是：本机 PowerShell 从最新 Gitea `main` 生成标准服务器包，通过本机 `scp` 上传到北京服务器 `~/TOS-source/release/server/`，再自动 SSH 到北京服务器执行包内 `deploy/apply-server-update.sh`。脚本只上传标准 `.tar.gz` 包，不把整仓源码覆盖到 `~/TOS`。
 
+北京服务器必须在私有 `/home/tosadmin/TOS/.env` 中配置 `TOS_RELEASE_UPDATE_WRITE_TOKEN`，并在服务器专用 `docker-compose.tos.yml` 的 `tos-backend.environment` 中使用 `${TOS_RELEASE_UPDATE_WRITE_TOKEN}` 注入同名变量。`.env` 权限保持 `600`，令牌只在服务器生成和保存，不写入仓库、命令参数或部署日志。包内 `apply-server-update.sh` 会在后端健康检查通过后从运行中的 `tos-backend` 容器读取该令牌到内存，用于同步版本记录和更新公告；未配置时跳过写入并输出非阻断警告。
+
 本机一键打包、上传并部署：
 
 ```powershell
@@ -320,6 +322,7 @@ RemoteDeployDir=/home/tosadmin/TOS
 - 把本机 `release/server/tos-server-update-*.tar.gz` 上传到北京服务器 `/home/tosadmin/TOS-source/release/server/`。
 - 在北京服务器复制该包到 `/home/tosadmin/TOS/.deploy_uploads/`，解压到 `.deploy_uploads/work/<deployId>/`，再执行包内 `deploy/apply-server-update.sh`。
 - 部署后验证 Docker Compose、`http://127.0.0.1/tos/` 和 `http://127.0.0.1/tos/desktop-api/health`。
+- 确认部署日志没有 `failed to sync release update record` 或 `failed to sync release announcement`，并通过公开 GET 接口核对当前版本记录与公告；不得为排错打印 `TOS_RELEASE_UPDATE_WRITE_TOKEN` 的值。
 
 本机手动生成包备用：
 

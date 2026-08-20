@@ -63,7 +63,8 @@ function New-Utf8NoBomTemporaryFile {
   param([Parameter(Mandatory = $true)][string]$InputText)
 
   $normalizedInputText = $InputText -replace "`r`n?", "`n"
-  $inputFile = New-TemporaryFile
+  $inputFilePath = [System.IO.Path]::GetTempFileName()
+  $inputFile = Get-Item -LiteralPath $inputFilePath
   $utf8NoBom = New-Object System.Text.UTF8Encoding -ArgumentList $false
   [System.IO.File]::WriteAllText($inputFile.FullName, $normalizedInputText, $utf8NoBom)
   return $inputFile
