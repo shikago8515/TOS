@@ -28,6 +28,7 @@ function runAgentPersistenceValidator(source, composeConfig) {
     encoding: 'utf8',
     env: {
       ...process.env,
+      AGENT_PERSISTENCE_DATA_DIR: '/srv/tos/backend-data',
       COMPOSE_CONFIG_JSON: JSON.stringify(composeConfig),
     },
   })
@@ -236,6 +237,28 @@ test('Beijing deployment rejects missing Agent data directory and mount, and acc
   })
   assert.notEqual(missingMount.status, 0)
   assert.match(missingMount.stderr, /Agent data persistence preflight failed/)
+
+  const namedVolume = runAgentPersistenceValidator(validator, {
+    services: {
+      'tos-backend': {
+        environment: { TMS_BACKEND_DATA_DIR: '/app/backend-data' },
+        volumes: [{ type: 'volume', source: 'agent-data', target: '/app/backend-data' }],
+      },
+    },
+  })
+  assert.notEqual(namedVolume.status, 0)
+  assert.match(namedVolume.stderr, /Agent data persistence preflight failed/)
+
+  const wrongSource = runAgentPersistenceValidator(validator, {
+    services: {
+      'tos-backend': {
+        environment: { TMS_BACKEND_DATA_DIR: '/app/backend-data' },
+        volumes: [{ type: 'bind', source: '/srv/tos/other-data', target: '/app/backend-data' }],
+      },
+    },
+  })
+  assert.notEqual(wrongSource.status, 0)
+  assert.match(wrongSource.stderr, /Agent data persistence preflight failed/)
 
   const valid = runAgentPersistenceValidator(validator, {
     services: {
