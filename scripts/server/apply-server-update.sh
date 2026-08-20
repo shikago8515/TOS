@@ -44,6 +44,11 @@ if [ -f app-version.json ]; then
 fi
 
 rm -rf tms-backend/api tms-backend/data tms-backend/modules tms-backend/scripts tms-backend/templates tms-backend/utils
+rm -f \
+  tms-backend/app_version.py \
+  tms-backend/main.py \
+  tms-backend/backend_launcher.py \
+  tms-backend/requirements.txt
 cp -a "$SRC/tms-backend/api" tms-backend/
 cp -a "$SRC/tms-backend/data" tms-backend/
 cp -a "$SRC/tms-backend/modules" tms-backend/
@@ -56,6 +61,13 @@ cp -a "$SRC/tms-backend/backend_launcher.py" tms-backend/
 cp -a "$SRC/tms-backend/requirements.txt" tms-backend/
 
 rm -rf tms-frontend/src tms-frontend/dist
+rm -f \
+  tms-frontend/index.html \
+  tms-frontend/package.json \
+  tms-frontend/package-lock.json \
+  tms-frontend/tsconfig.json \
+  tms-frontend/tsconfig.node.json \
+  tms-frontend/vite.config.ts
 cp -a "$SRC/tms-frontend/src" tms-frontend/
 cp -a "$SRC/tms-frontend/dist" tms-frontend/
 cp -a "$SRC/tms-frontend/index.html" tms-frontend/
@@ -64,6 +76,7 @@ cp -a "$SRC/tms-frontend/package-lock.json" tms-frontend/
 cp -a "$SRC/tms-frontend/tsconfig.json" tms-frontend/
 cp -a "$SRC/tms-frontend/tsconfig.node.json" tms-frontend/
 cp -a "$SRC/tms-frontend/vite.config.ts" tms-frontend/
+rm -f app-version.json
 cp -a "$SRC/app-version.json" ./
 
 BUILD_ARGS=()
