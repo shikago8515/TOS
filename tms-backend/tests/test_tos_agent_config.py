@@ -81,6 +81,29 @@ class TosAgentConfigTest(unittest.TestCase):
                 ):
                     load_tos_agent_config(environ)
 
+    def test_openai_compatible_rejects_encoded_traversal_and_excessive_decoding(self) -> None:
+        deeply_encoded_safe_segment = "%41"
+        for _ in range(9):
+            deeply_encoded_safe_segment = deeply_encoded_safe_segment.replace("%", "%25")
+
+        endpoints = (
+            "https://host/v1/%2525252e%2525252e/admin",
+            f"https://host/v1/{deeply_encoded_safe_segment}",
+        )
+
+        for endpoint in endpoints:
+            with self.subTest(endpoint=endpoint):
+                with self.assertRaisesRegex(
+                    AgentConfigurationError,
+                    "AI 模型服务地址无效。",
+                ):
+                    load_tos_agent_config(
+                        {
+                            "TOS_AGENT_PROVIDER": "openai-compatible",
+                            "TOS_AGENT_BASE_URL": endpoint,
+                        }
+                    )
+
     def test_config_normalizes_allowed_https_endpoint_and_explicit_values(self) -> None:
         config = load_tos_agent_config(
             {

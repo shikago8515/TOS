@@ -16,6 +16,7 @@ class AgentConfigurationError(RuntimeError):
 
 AgentProvider = Literal["ollama", "openai-compatible"]
 _AGENT_PROVIDERS = frozenset({"ollama", "openai-compatible"})
+_MAX_URL_PATH_DECODE_ROUNDS = 8
 
 
 @dataclass(frozen=True)
@@ -116,10 +117,13 @@ def validate_base_url(base_url: str, provider: AgentProvider = "ollama") -> None
         return
 
     decoded_path = parsed.path
-    for _ in range(3):
+    for _ in range(_MAX_URL_PATH_DECODE_ROUNDS + 1):
+        if ".." in PurePosixPath(decoded_path).parts or "\\" in decoded_path:
+            raise AgentConfigurationError("AI 模型服务地址无效。")
         next_path = unquote(decoded_path)
         if next_path == decoded_path:
-            break
+            return
         decoded_path = next_path
-    if ".." in PurePosixPath(decoded_path).parts or "\\" in decoded_path:
-        raise AgentConfigurationError("AI 模型服务地址无效。")
+
+    # 多层编码超过固定上限时 fail closed，避免借由重复编码绕过路径边界。
+    raise AgentConfigurationError("AI 模型服务地址无效。")
