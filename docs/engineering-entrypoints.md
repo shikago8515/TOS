@@ -86,8 +86,11 @@
 
 日常 Vite、Electron 和服务器网页客户端统一使用服务器 `/api/agent/*`，不要求本机安装模型或设置 `TOS_AGENT_ENABLED`。以下环境变量和命令只用于开发者显式启动本地 Agent runtime 做模型兼容性与 evaluator 专项验证。
 
-本地专项验证的真实模型配置只保存在本机私有环境中，必需变量名为 `TOS_AGENT_BASE_URL` 和
-`TOS_AGENT_MODEL`。启用并启动纯本地 runtime：
+本地专项验证的真实模型配置只保存在本机私有环境中。模型配置变量为
+`TOS_AGENT_PROVIDER`、`TOS_AGENT_BASE_URL` 和 `TOS_AGENT_MODEL`；默认 Provider 是
+`ollama`，验证带 API 前缀的 OpenAI-compatible 服务时必须显式设置
+`TOS_AGENT_PROVIDER=openai-compatible`。模型服务要求认证时再通过私有环境设置可选的
+`TOS_AGENT_API_KEY`，不得写入仓库、日志或命令示例。启用并启动纯本地 runtime：
 
 ```powershell
 $env:TOS_AGENT_ENABLED='true'
@@ -104,7 +107,7 @@ npm run dev:frontend:local
 cd tms-backend
 python scripts/evaluate_tos_agent.py --scenario-manifest <ignored-local-manifest.json> --runs 20 --output <ignored-local-report.json>
 python -W error -m unittest tests.test_tos_agent_evaluator -v
-python -W error -m unittest tests.test_tos_agent_store tests.test_tos_agent_config tests.test_tos_agent_ollama tests.test_tos_agent_file_intelligence tests.test_tos_agent_tool_registry tests.test_tos_agent_jessca_tool tests.test_tos_agent_orchestrator tests.test_tos_agent_service tests.test_tos_agent_api tests.test_tos_agent_evaluator tests.test_jessca_module -v
+python -W error -m unittest tests.test_tos_agent_store tests.test_tos_agent_config tests.test_tos_agent_ollama tests.test_tos_agent_openai_compatible tests.test_tos_agent_model_gateway_factory tests.test_tos_agent_file_intelligence tests.test_tos_agent_tool_registry tests.test_tos_agent_jessca_tool tests.test_tos_agent_orchestrator tests.test_tos_agent_service tests.test_tos_agent_api tests.test_tos_agent_evaluator tests.test_jessca_module -v
 python -m compileall api/tos_agent_api.py modules/tos_agent scripts/evaluate_tos_agent.py
 ```
 
