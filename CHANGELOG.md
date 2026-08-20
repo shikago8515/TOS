@@ -1,3 +1,12 @@
+## [1.0.0-beta.3.162](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.161...v1.0.0-beta.3.162) (2026-08-20)
+
+### Bug Fixes
+
+* 允许只读分析安全返回普通文本 ([35cc752](http://172.16.48.208:3001/luenthai-ai/TOS/commit/35cc752879998411e3a4ab521c5de3d8640cd670))
+* 持久化服务器 Agent 运行数据 ([0cc069f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0cc069f22361ed0f33b849f6acc2bb2a88f0265c))
+* 校验 Agent 数据持久化挂载 ([5118b02](http://172.16.48.208:3001/luenthai-ai/TOS/commit/5118b02aa34031ee3fe7d316f555c2dd67adc5e0))
+* 规范化 Agent 数据持久化路径 ([9de73b8](http://172.16.48.208:3001/luenthai-ai/TOS/commit/9de73b8178276f6a224daf3baf60e74813f443e3))
+
 ## [1.0.0-beta.3.161](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.160...v1.0.0-beta.3.161) (2026-08-20)
 
 ### Bug Fixes
