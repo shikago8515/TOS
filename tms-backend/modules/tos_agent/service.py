@@ -22,11 +22,12 @@ from modules.jessca_module import JesscaModule
 from modules.tos_agent.config import TosAgentConfig, load_tos_agent_config
 from modules.tos_agent.file_intelligence import classify_attachments
 from modules.tos_agent.jessca_tool import JesscaToolAdapter
-from modules.tos_agent.ollama_gateway import (
+from modules.tos_agent.model_gateway import (
     MODEL_UNAVAILABLE_MESSAGE,
+    ModelGateway,
     ModelUnavailableError,
-    OllamaGateway,
 )
+from modules.tos_agent.model_gateway_factory import build_model_gateway
 from modules.tos_agent.orchestrator import (
     AgentAttachment,
     AgentContext,
@@ -1438,10 +1439,10 @@ def build_tos_agent_service(config: TosAgentConfig | None = None) -> TosAgentSer
     if not resolved_config.enabled:
         return TosAgentService(resolved_config)
 
-    gateway: OllamaGateway | None = None
+    gateway: ModelGateway | None = None
     try:
         store = TosAgentStore(resolved_config.data_dir / "agent.sqlite3")
-        gateway = OllamaGateway(resolved_config)
+        gateway = build_model_gateway(resolved_config)
         execution_service = JesscaExecutionService(
             JesscaModule(),
             str(resolved_config.data_dir / "shared-results"),

@@ -18,7 +18,7 @@ from pydantic import ValidationError
 
 from modules.tos_agent import service as service_module
 from modules.tos_agent.config import TosAgentConfig
-from modules.tos_agent.ollama_gateway import MODEL_UNAVAILABLE_MESSAGE, ModelUnavailableError
+from modules.tos_agent.model_gateway import MODEL_UNAVAILABLE_MESSAGE, ModelUnavailableError
 from modules.tos_agent.orchestrator import (
     AgentContext,
     AskUserAction,
@@ -263,14 +263,14 @@ class TosAgentServiceTests(unittest.TestCase):
 
         with (
             patch("modules.tos_agent.service.TosAgentStore") as store_type,
-            patch("modules.tos_agent.service.OllamaGateway") as gateway_type,
+            patch("modules.tos_agent.service.build_model_gateway") as gateway_factory,
             patch("modules.tos_agent.service.JesscaModule") as module_type,
         ):
             service = build_tos_agent_service(config)
 
         self.assertFalse(disabled_root.exists())
         store_type.assert_not_called()
-        gateway_type.assert_not_called()
+        gateway_factory.assert_not_called()
         module_type.assert_not_called()
         business_calls = (
             lambda: service.create_thread(),
