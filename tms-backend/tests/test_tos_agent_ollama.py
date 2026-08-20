@@ -74,6 +74,36 @@ class TosAgentOllamaGatewayTest(unittest.TestCase):
         self.assertEqual(payload["messages"], [{"role": "user", "content": "检查文件"}])
         self.assertEqual(payload["tools"], [tool_schema])
 
+    def test_chat_preserves_independent_read_only_function_schema(self) -> None:
+        tool_schema = {
+            "type": "function",
+            "function": {
+                "name": "inspect_excel_structure",
+                "description": "检查 Excel 结构",
+                "parameters": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["attachment_id"],
+                    "properties": {
+                        "attachment_id": {
+                            "type": "string",
+                            "pattern": "^[a-f0-9]{32}$",
+                        }
+                    },
+                },
+            },
+        }
+
+        self.gateway.chat(
+            [ModelMessage(role="user", content="检查附件")],
+            [tool_schema],
+        )
+
+        payload = json.loads(self.requests[0].content)
+        self.assertEqual([tool_schema], payload["tools"])
+        self.assertNotIn("call_tool", json.dumps(payload["tools"]))
+        self.assertNotIn("anyOf", json.dumps(payload["tools"]))
+
     def test_chat_preserves_ollama_payload_with_correlation_messages(self) -> None:
         messages = (
             ModelMessage(role="user", content="检查文件"),

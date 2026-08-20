@@ -111,6 +111,36 @@ class TosAgentOpenAICompatibleGatewayTest(unittest.TestCase):
         self.assertEqual(12, reply.prompt_tokens)
         self.assertEqual(3, reply.completion_tokens)
 
+    def test_chat_preserves_independent_read_only_function_schema(self) -> None:
+        tool_schema = {
+            "type": "function",
+            "function": {
+                "name": "inspect_excel_structure",
+                "description": "检查 Excel 结构",
+                "parameters": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["attachment_id"],
+                    "properties": {
+                        "attachment_id": {
+                            "type": "string",
+                            "pattern": "^[a-f0-9]{32}$",
+                        }
+                    },
+                },
+            },
+        }
+
+        self.gateway.chat(
+            [ModelMessage(role="user", content="检查附件")],
+            [tool_schema],
+        )
+
+        payload = json.loads(self.requests[-1].content)
+        self.assertEqual([tool_schema], payload["tools"])
+        self.assertNotIn("call_tool", json.dumps(payload["tools"]))
+        self.assertNotIn("anyOf", json.dumps(payload["tools"]))
+
     def test_chat_serializes_assistant_tool_call_and_correlated_tool_result(self) -> None:
         messages = (
             ModelMessage(role="user", content="检查文件"),
