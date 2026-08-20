@@ -910,6 +910,94 @@ class TosAgentOrchestratorTest(unittest.TestCase):
         self.assertEqual("可以先上传发票和参考表。", outcome.message)
         self.assertEqual(0, self.read_only_call_count)
 
+    def test_safe_plain_response_after_successful_read_only_tool_is_accepted(self) -> None:
+        message = "两个 Excel 的结构检查均已完成。"
+        model = _ScriptedModel(
+            (
+                _reply(
+                    "inspect_excel_structure",
+                    arguments={"attachment_id": ATTACHMENT_ID},
+                ),
+                _invalid_reply(content=message),
+            )
+        )
+
+        outcome = self._orchestrator(model).run(self.read_only_context, self.events.append)
+
+        self.assertEqual("responded", outcome.status)
+        self.assertIsInstance(outcome.action, RespondAction)
+        self.assertEqual(message, outcome.message)
+        self.assertEqual(1, self.read_only_call_count)
+        self.assertEqual(0, self.execution_call_count)
+        self.assertEqual("succeeded", outcome.tool_traces[0].status)
+
+    def test_initial_plain_response_still_exhausts_protocol_repair(self) -> None:
+        model = _ScriptedModel(
+            (
+                _invalid_reply(content="直接回答。"),
+                _invalid_reply(content="仍然直接回答。"),
+            )
+        )
+
+        outcome = self._orchestrator(model).run(self.read_only_context, self.events.append)
+
+        self.assertEqual("failed", outcome.status)
+        self.assertEqual("model_protocol_error", outcome.error_code)
+        self.assertEqual(2, len(model.calls))
+        self.assertEqual((), outcome.tool_traces)
+
+    def test_plain_response_during_argument_repair_is_rejected(self) -> None:
+        model = _ScriptedModel(
+            (
+                _reply(
+                    "inspect_excel_structure",
+                    arguments={"attachment_ids": [ATTACHMENT_ID]},
+                ),
+                _invalid_reply(content="附件已存在，我直接总结。"),
+            )
+        )
+
+        outcome = self._orchestrator(model).run(self.read_only_context, self.events.append)
+
+        self.assertEqual("failed", outcome.status)
+        self.assertEqual("model_protocol_error", outcome.error_code)
+        self.assertEqual(0, self.read_only_call_count)
+        self.assertEqual("failed", outcome.tool_traces[0].status)
+
+    def test_plain_response_after_read_only_tool_still_filters_internal_tool_names(self) -> None:
+        model = _ScriptedModel(
+            (
+                _reply(
+                    "inspect_excel_structure",
+                    arguments={"attachment_id": ATTACHMENT_ID},
+                ),
+                _invalid_reply(content="我会继续调用 execute_jessca_invoice_check。"),
+            )
+        )
+
+        outcome = self._orchestrator(model).run(self.read_only_context, self.events.append)
+
+        self.assertEqual("failed", outcome.status)
+        self.assertEqual("unsafe_model_output", outcome.error_code)
+        self.assertEqual(0, self.execution_call_count)
+
+    def test_plain_response_after_read_only_tool_still_filters_sensitive_text(self) -> None:
+        model = _ScriptedModel(
+            (
+                _reply(
+                    "inspect_excel_structure",
+                    arguments={"attachment_id": ATTACHMENT_ID},
+                ),
+                _invalid_reply(content=r"请打开 C:\private\source.xlsx。"),
+            )
+        )
+
+        outcome = self._orchestrator(model).run(self.read_only_context, self.events.append)
+
+        self.assertEqual("failed", outcome.status)
+        self.assertEqual("unsafe_model_output", outcome.error_code)
+        self.assertEqual(0, self.execution_call_count)
+
     def test_missing_input_returns_question_and_bounded_options(self) -> None:
         model = _ScriptedModel(
             (

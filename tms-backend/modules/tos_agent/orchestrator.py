@@ -783,7 +783,13 @@ class AgentOrchestrator:
                         tool_traces,
                     )
                 try:
-                    action = self._parse_action(reply, read_only_names)
+                    action = self._plain_response_action(
+                        reply,
+                        repair_tool_name,
+                        tool_traces,
+                    )
+                    if action is None:
+                        action = self._parse_action(reply, read_only_names)
                 except ModelProtocolError:
                     protocol_error = True
 
@@ -1232,6 +1238,24 @@ class AgentOrchestrator:
             f"{prefix}schema 中声明的字段；"
             "不得添加其他字段，也不得猜测 Attachment ID。"
         )
+
+    @staticmethod
+    def _plain_response_action(
+        reply: ModelReply,
+        repair_tool_name: str | None,
+        tool_traces: Sequence[ReadOnlyToolTrace],
+    ) -> RespondAction | None:
+        if (
+            reply.tool_calls
+            or not reply.content.strip()
+            or repair_tool_name is not None
+            or not any(trace.status == "succeeded" for trace in tool_traces)
+        ):
+            return None
+        try:
+            return RespondAction(action="respond", message=reply.content)
+        except (ValidationError, TypeError, ValueError):
+            raise ModelProtocolError(PROTOCOL_ERROR_MESSAGE) from None
 
     @staticmethod
     def _build_model_messages(context: AgentContext) -> tuple[ModelMessage, ...]:
