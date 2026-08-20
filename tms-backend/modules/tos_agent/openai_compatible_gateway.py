@@ -103,7 +103,8 @@ class OpenAICompatibleGateway:
             "model": self._config.model_name,
             "messages": serialized_messages,
             "tools": list(tools),
-            "tool_choice": "auto",
+            # Orchestrator 每轮都要求返回一个受控动作，禁止模型退化为无结构的普通文本。
+            "tool_choice": "required",
             "stream": False,
             "temperature": 0,
             "max_tokens": 384,

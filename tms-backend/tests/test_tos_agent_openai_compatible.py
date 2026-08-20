@@ -93,7 +93,7 @@ class TosAgentOpenAICompatibleGatewayTest(unittest.TestCase):
             payload["messages"],
         )
         self.assertEqual([tool_schema], payload["tools"])
-        self.assertEqual("auto", payload["tool_choice"])
+        self.assertEqual("required", payload["tool_choice"])
         self.assertFalse(payload["stream"])
         self.assertEqual(0, payload["temperature"])
         self.assertEqual(384, payload["max_tokens"])
