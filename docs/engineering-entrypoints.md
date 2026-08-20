@@ -125,7 +125,7 @@ PoC 的本地回退是关闭 feature flag，并删除本地试验 worktree/branc
 - 本地缓存落后服务器时运行 `npm run release:updates:pull`；先用 `npm run release:updates:dry-run` 检查合并结果。
 - 手动写入服务器前先运行 `npm run release:updates:push:dry-run` 检查当前 commit 将生成的记录；不要依赖 `npm run release:updates:push -- --dry-run` 这类参数透传。
 - commit/merge 自动记录通过 `.githooks` 调用 `scripts/release_update_sync.py`，默认从 `TOS_RELEASE_UPDATES_API_URL` 或 `tms-frontend/.env.server` 解析服务器 `/api/release-updates`，不得提交数据库账号或写入 token；该 hook 只作为辅助记录或预览，不作为正式版本发布事实来源。
-- `POST /api/release-updates` 可由服务器环境变量 `TOS_RELEASE_UPDATE_WRITE_TOKEN` 保护；`GET /api/release-updates` 必须保持公开读取，避免版本页不可用。
+- `POST /api/release-updates` 与 `POST /api/release-announcements` 由服务器环境变量 `TOS_RELEASE_UPDATE_WRITE_TOKEN` 保护；`GET /api/release-updates` 与公告读取接口必须保持公开读取，避免版本页不可用。服务器私有 `.env` 保存令牌，服务器专用 Compose 将同名变量注入 `tos-backend`；`apply-server-update.sh` 只从已启动容器读取令牌到内存并且不得输出令牌值。缺少令牌时写接口保持 fail closed，部署只记录非阻断警告。
 - `semantic-release` 只在 Gitea `main` push 后由 `.gitea/workflows/tos-check.yml` 运行；发布环境使用 Gitea Actions 内置 `GITEA_TOKEN`，并同步暴露为 `TOS_GITEA_TOKEN`。`main` 作为 `beta.3` prerelease 分支，`stable` 仅作为 semantic-release 要求的稳定 release branch；发布基线以当前最新 `v*` release tag、`app-version.json` 和 `releaseManifest.json` 为准，不在文档中固定历史 bootstrap tag。
 - 普通功能、修复和文档清理不要手工维护 `releaseNotes.json` 或运行 `version:bump`；当前版本说明和 release manifest 由 `semantic-release` 根据 Conventional Commits 写入，服务器包生成前会校验版本一致，并在 manifest 存在时优先用它生成部署记录。
 - 功能分支版本落后 Gitea `main` 时先同步主线；只有用户明确指定产品版本并提供可核验 release 元数据时才运行 `version:set`。执行后必须检查 Electron/helper/registry/automation app 等全部随包元数据的 diff。

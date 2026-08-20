@@ -48,20 +48,31 @@ test('server apply script posts release update records after deploy verification
   assert.match(deployScript, /TOS_VERIFY_DELAY:-2/)
   assert.match(deployScript, /wait_for_command "backend API" curl -fsS http:\/\/127\.0\.0\.1:18000\//)
   assert.match(deployScript, /wait_for_command "frontend static site" curl -fsSI http:\/\/127\.0\.0\.1:18080\//)
+  assert.match(deployScript, /load_release_update_write_token\(\) \{/)
+  assert.match(
+    deployScript,
+    /sudo docker exec tos-backend printenv TOS_RELEASE_UPDATE_WRITE_TOKEN/,
+  )
+  assert.match(deployScript, /release update write token is not configured/)
   assert.doesNotMatch(deployScript, /^curl -fsS http:\/\/127\.0\.0\.1:18000\/$/m)
   assert.doesNotMatch(deployScript, /^curl -fsSI http:\/\/127\.0\.0\.1:18080\/$/m)
 
   const backendWaitIndex = deployScript.indexOf(backendWait)
   const frontendWaitIndex = deployScript.indexOf(frontendWait)
+  const loadTokenCallIndex = deployScript.search(/\r?\nload_release_update_write_token\r?\n/)
   const syncCallIndex = deployScript.search(/\r?\nsync_release_update_record\r?\n/)
   const announcementSyncCallIndex = deployScript.search(/\r?\nsync_release_announcement\r?\n/)
 
   assert(backendWaitIndex > -1)
   assert(frontendWaitIndex > -1)
+  assert(loadTokenCallIndex > -1)
   assert(syncCallIndex > -1)
   assert(announcementSyncCallIndex > -1)
   assert(backendWaitIndex < syncCallIndex)
   assert(frontendWaitIndex < syncCallIndex)
+  assert(backendWaitIndex < loadTokenCallIndex)
+  assert(frontendWaitIndex < loadTokenCallIndex)
+  assert(loadTokenCallIndex < syncCallIndex)
   assert(backendWaitIndex < announcementSyncCallIndex)
   assert(frontendWaitIndex < announcementSyncCallIndex)
 })

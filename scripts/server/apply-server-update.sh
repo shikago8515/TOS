@@ -81,9 +81,27 @@ sudo docker compose -f docker-compose.tos.yml ps
 wait_for_command "backend API" curl -fsS http://127.0.0.1:18000/
 wait_for_command "frontend static site" curl -fsSI http://127.0.0.1:18080/
 
+load_release_update_write_token() {
+  if [ -n "${TOS_RELEASE_UPDATE_WRITE_TOKEN:-}" ]; then
+    return 0
+  fi
+
+  local container_token=""
+  if container_token="$(sudo docker exec tos-backend printenv TOS_RELEASE_UPDATE_WRITE_TOKEN 2>/dev/null)"; then
+    TOS_RELEASE_UPDATE_WRITE_TOKEN="$container_token"
+  fi
+}
+
+load_release_update_write_token
+
 sync_release_update_record() {
   if ! command -v python3 >/dev/null 2>&1; then
     echo "Warning: python3 not found; skipped release update record sync" >&2
+    return 0
+  fi
+
+  if [ -z "${TOS_RELEASE_UPDATE_WRITE_TOKEN:-}" ]; then
+    echo "Warning: release update write token is not configured; skipped release update record sync" >&2
     return 0
   fi
 
@@ -121,6 +139,11 @@ sync_release_update_record
 sync_release_announcement() {
   if ! command -v python3 >/dev/null 2>&1; then
     echo "Warning: python3 not found; skipped release announcement sync" >&2
+    return 0
+  fi
+
+  if [ -z "${TOS_RELEASE_UPDATE_WRITE_TOKEN:-}" ]; then
+    echo "Warning: release update write token is not configured; skipped release announcement sync" >&2
     return 0
   fi
 
