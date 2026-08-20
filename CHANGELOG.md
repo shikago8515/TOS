@@ -1,3 +1,12 @@
+## [1.0.0-beta.3.157](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.156...v1.0.0-beta.3.157) (2026-08-20)
+
+### Bug Fixes
+
+* 修复北京部署脚本兼容性 ([7a12842](http://172.16.48.208:3001/luenthai-ai/TOS/commit/7a12842470c221f36f7f13352599cfd62159eda2))
+* 修复发布记录同步令牌配置 ([0895bfd](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0895bfdc72fd468ff3bd548ee7d28e7e1aa05449))
+* 稳定北京部署 PowerShell 入口 ([3cc4175](http://172.16.48.208:3001/luenthai-ai/TOS/commit/3cc41758f514a21f7648ef4210346d0e77d2e472))
+* 避免端点防护删除部署脚本 ([dbcc82d](http://172.16.48.208:3001/luenthai-ai/TOS/commit/dbcc82dc2dde221aed0f03e59f82f1f34e1e3662))
+
 ## [1.0.0-beta.3.156](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.155...v1.0.0-beta.3.156) (2026-08-20)
 
 ### Bug Fixes

@@ -260,6 +260,16 @@
     "description": "以北京 3.76 热补丁为必须保留的最新来源，与当前 Git 和本机源码逐文件合并；保留 Proceed with Request（F 类）采集、Handle Request 的真实 PO/Request 映射、Release/Unrelease 对 Factory 与 Working Number 的补全，并将 Excel 上传链路统一为前端直连本机 Playwright 执行器。合并版直接发布为 4.0，同步本机、两台服务器与 Git。"
   },
   {
+    "recordKey": "release-v1.0.0-beta.3.157",
+    "version": "1.0.0-beta.3.157",
+    "releaseDate": "2026-08-20",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.157",
+    "description": "Release v1.0.0-beta.3.157. Channel: beta.3. Commit: 59a94e1de1d80b312c401697e50af759c588f08f. Release notes: 避免端点防护删除部署脚本；稳定北京部署 PowerShell 入口；修复发布记录同步令牌配置."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.156",
     "version": "1.0.0-beta.3.156",
     "releaseDate": "2026-08-20",
