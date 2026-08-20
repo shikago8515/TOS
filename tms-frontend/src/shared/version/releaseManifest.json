@@ -1,28 +1,25 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.157",
-  "tag": "v1.0.0-beta.3.157",
-  "gitSha": "59a94e1de1d80b312c401697e50af759c588f08f",
+  "version": "1.0.0-beta.3.158",
+  "tag": "v1.0.0-beta.3.158",
+  "gitSha": "ba627896bd21d45540df99702266bfebebfde1c2",
   "releaseDate": "2026-08-20",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.157",
+    "version": "1.0.0-beta.3.158",
     "date": "2026-08-20",
-    "noticeId": "2026-08-20-v1.0.0-beta.3.157",
+    "noticeId": "2026-08-20-v1.0.0-beta.3.158",
     "showPopup": false,
     "added": [],
     "improved": [],
     "fixed": [
-      "避免端点防护删除部署脚本",
-      "稳定北京部署 PowerShell 入口",
-      "修复发布记录同步令牌配置",
-      "修复北京部署脚本兼容性"
+      "兼容不同所有者的服务器部署文件"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.157",
-    "version": "1.0.0-beta.3.157",
+    "noticeId": "v1.0.0-beta.3.158",
+    "version": "1.0.0-beta.3.158",
     "releaseDate": "2026-08-20",
     "showPopup": false,
     "level": "maintenance",
@@ -32,10 +29,7 @@
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "避免端点防护删除部署脚本",
-          "稳定北京部署 PowerShell 入口",
-          "修复发布记录同步令牌配置",
-          "修复北京部署脚本兼容性"
+          "兼容不同所有者的服务器部署文件"
         ]
       }
     ]

@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.158](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.157...v1.0.0-beta.3.158) (2026-08-20)
+
+### Bug Fixes
+
+* 兼容不同所有者的服务器部署文件 ([6034015](http://172.16.48.208:3001/luenthai-ai/TOS/commit/6034015832a15324b67130761119a881bf347d93))
+
 ## [1.0.0-beta.3.157](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.156...v1.0.0-beta.3.157) (2026-08-20)
 
 ### Bug Fixes
