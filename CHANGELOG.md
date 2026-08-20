@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.161](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.160...v1.0.0-beta.3.161) (2026-08-20)
+
+### Bug Fixes
+
+* 修复 TOS Agent 附件只读分析调用 ([5392a58](http://172.16.48.208:3001/luenthai-ai/TOS/commit/5392a58e1e6d4415e492638f315aee6681a73d98))
+
 ## [1.0.0-beta.3.160](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.159...v1.0.0-beta.3.160) (2026-08-20)
 
 ### Bug Fixes
