@@ -282,6 +282,56 @@ TOS_GITEA_REMOTE_URL=ssh://git@gitea-tos/luenthai-ai/TOS.git bash ~/TOS-source/s
 TOS_SOURCE_DIR=/home/obito_li/TOS-source TOS_DEPLOY_ROOT=/home/obito_li/TOS bash ~/TOS-source/scripts/server/deploy-gitea-main.sh
 ```
 
+## TOS Agent 私有模型配置
+
+TOS Agent 的服务器配置只保存在 `/home/obito_li/TOS/.env` 和服务器专用 `docker-compose.tos.yml`，两者都由部署流程保留，不进入 Git 或发布包。默认代码仍关闭 Agent 并使用 Ollama Provider；服务器确认模型控制平面可用后，私有 `.env` 应配置以下键：
+
+| 变量 | 服务器要求 |
+| --- | --- |
+| `TOS_AGENT_ENABLED` | 启用时为 `true`，紧急回退时改为 `false`。 |
+| `TOS_AGENT_PROVIDER` | 显式使用 `openai-compatible`。 |
+| `TOS_AGENT_BASE_URL` | 填写服务器可达的私有模型基址，不写入终端输出或部署记录。 |
+| `TOS_AGENT_MODEL` | 使用 `qwen3.5:9b`。 |
+| `TOS_AGENT_API_KEY` | 仅在模型服务要求认证时填写；不得输出、提交或复制到命令行参数。 |
+
+使用 `sudoedit /home/obito_li/TOS/.env` 在服务器内填写值，并限制权限：
+
+```bash
+sudo chmod 600 /home/obito_li/TOS/.env
+sudo stat -c '%a %n' /home/obito_li/TOS/.env
+```
+
+服务器专用 Compose 的 `tos-backend.environment` 只声明变量注入，不写真实值：
+
+```yaml
+services:
+  tos-backend:
+    environment:
+      TOS_AGENT_ENABLED: ${TOS_AGENT_ENABLED:-false}
+      TOS_AGENT_PROVIDER: ${TOS_AGENT_PROVIDER:-ollama}
+      TOS_AGENT_BASE_URL: ${TOS_AGENT_BASE_URL:-http://127.0.0.1:11434}
+      TOS_AGENT_MODEL: ${TOS_AGENT_MODEL:-qwen3.5:9b}
+      TOS_AGENT_API_KEY: ${TOS_AGENT_API_KEY:-}
+```
+
+更新私有环境后只重建后端容器，不重启前端、认证服务或模型控制平面：
+
+```bash
+cd /home/obito_li/TOS
+sudo docker compose -f docker-compose.tos.yml up -d --no-deps --force-recreate tos-backend
+sudo docker compose -f docker-compose.tos.yml ps tos-backend
+```
+
+先用不含业务数据的接口确认 Agent 已启用，再在页面新建无附件测试会话并发送不含公司信息的简单能力询问，确认不再出现模型服务 `503`：
+
+```bash
+curl -fsS "http://127.0.0.1:18000/api/agent/threads?limit=1" > /dev/null
+```
+
+不要使用会打印容器完整环境变量的排障命令。应用日志只允许出现脱敏错误 code、异常类型和 HTTP 状态，不得出现模型基址、API Key、用户输入或文件内容。上线前必须确认用户输入、附件分析结果、工具观察和对话上下文发送到模型服务的数据边界符合公司内部要求。
+
+需要立即回退时，只在私有 `.env` 中把 `TOS_AGENT_ENABLED` 改为 `false`，然后按上面的命令仅重建 `tos-backend`。回退不会停止共享模型服务，也不会删除已有 Agent 会话或附件；`/api/agent/*` 将固定返回功能未启用的 `503`。
+
 ## 北京测试服务器手动包部署
 
 北京测试服务器不能访问 LT 内网 Gitea，也不能从公司测试服务器稳定接收 SSH 推送。北京部署不使用一键 SSH 上传脚本，不在北京服务器 `~/TOS` 里执行 `git pull`，也不要把整仓源码覆盖到 `~/TOS`。

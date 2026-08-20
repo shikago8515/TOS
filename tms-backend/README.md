@@ -70,7 +70,17 @@ npm run check:backend
 
 ## TOS Agent 运行与本地专项验证
 
-日常 Vite、Electron 和服务器网页客户端统一使用已配置的服务器 Agent runtime。本模块自身继续默认关闭；服务器部署或本地专项验证都必须在对应私有环境设置 `TOS_AGENT_ENABLED=true`，`TOS_AGENT_BASE_URL` 和 `TOS_AGENT_MODEL` 可用于覆盖该 runtime 的模型配置。不得把真实模型地址、账号、凭据、场景清单或业务文件路径写入仓库。关闭或移除 `TOS_AGENT_ENABLED` 后，该后端实例的 Agent API 固定按功能关闭处理，不创建运行资源，也不回退到其他服务。
+日常 Vite、Electron 和服务器网页客户端统一使用已配置的服务器 Agent runtime。本模块自身继续默认关闭；服务器部署或本地专项验证都必须在对应私有环境启用。默认 Provider 仍为 Ollama；服务器必须显式选择 OpenAI-compatible Provider，当前模型 ID 为 `qwen3.5:9b`。
+
+| 环境变量 | 默认值 / 要求 | 说明 |
+| --- | --- | --- |
+| `TOS_AGENT_ENABLED` | `false` | 只有私有运行环境确认就绪后才设为 `true`。 |
+| `TOS_AGENT_PROVIDER` | `ollama` | 可选 `ollama` 或 `openai-compatible`；服务器显式使用后者。 |
+| `TOS_AGENT_BASE_URL` | Provider 私有基址 | Ollama 只接受服务根地址；OpenAI-compatible 可使用带路径前缀的基址。 |
+| `TOS_AGENT_MODEL` | `qwen3.5:9b` | 健康检查要求模型服务返回完全相同的模型 ID。 |
+| `TOS_AGENT_API_KEY` | 空 | OpenAI-compatible 服务需要认证时使用；不得提交或打印。 |
+
+真实模型地址、API Key、账号、文件内容、场景清单和业务文件路径不得写入仓库或日志。关闭或移除 `TOS_AGENT_ENABLED` 后，该后端实例的 Agent API 固定按功能关闭处理，不创建运行资源，也不回退到其他服务。
 
 模型聊天请求遇到瞬时 `ConnectError` 或 HTTP `502/503/504` 时会按 `0.25s`、`0.75s` 最多重试两次；超时、其他 HTTP 状态和模型协议错误不重试。持续故障仍使用固定脱敏错误结束当前 Run，不会重复执行业务工具。
 
@@ -110,7 +120,7 @@ python scripts/evaluate_tos_agent.py --scenario-manifest <ignored-local-manifest
 ```powershell
 cd tms-backend
 python -W error -m unittest tests.test_tos_agent_evaluator -v
-python -W error -m unittest tests.test_tos_agent_store tests.test_tos_agent_config tests.test_tos_agent_ollama tests.test_tos_agent_file_intelligence tests.test_tos_agent_tool_registry tests.test_tos_agent_jessca_tool tests.test_tos_agent_orchestrator tests.test_tos_agent_service tests.test_tos_agent_api tests.test_tos_agent_evaluator tests.test_jessca_module -v
+python -W error -m unittest tests.test_tos_agent_store tests.test_tos_agent_config tests.test_tos_agent_ollama tests.test_tos_agent_openai_compatible tests.test_tos_agent_model_gateway_factory tests.test_tos_agent_file_intelligence tests.test_tos_agent_tool_registry tests.test_tos_agent_jessca_tool tests.test_tos_agent_orchestrator tests.test_tos_agent_service tests.test_tos_agent_api tests.test_tos_agent_evaluator tests.test_jessca_module -v
 python -m compileall api/tos_agent_api.py modules/tos_agent scripts/evaluate_tos_agent.py
 ```
 

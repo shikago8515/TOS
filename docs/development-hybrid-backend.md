@@ -62,9 +62,9 @@ http://127.0.0.1:5174
 - 自动化运行记录创建、完成写入和旧文件链接兼容下载
 - 当前处理结果下载：各 Excel 模块旧 `/download/{filename}` 接口
 
-TOS Agent 显式使用服务器 backend target。本地 Vite、Electron 和服务器网页中的 JSON 请求、multipart 附件上传、SSE 事件流、confirmation challenge、确认执行、取消和 artifact 下载必须连接同一个服务器后端，不会把同一会话拆分到本地与服务器后端。本地客户端不要求安装模型，也不需要设置 `TOS_AGENT_ENABLED`。
+TOS Agent 显式使用服务器 backend target。本地 Vite、Electron 和服务器网页中的 JSON 请求、multipart 附件上传、SSE 事件流、confirmation challenge、确认执行、取消和 artifact 下载必须连接同一个服务器后端，不会把同一会话拆分到本地与服务器后端。本地客户端继续复用服务器 Agent，不安装模型，也不需要设置 `TOS_AGENT_ENABLED`。
 
-Agent 对话、附件、会话历史、工具调用记录和结果文件会发送并保存到服务器。服务器 runtime 的 `TOS_AGENT_BASE_URL`、`TOS_AGENT_MODEL` 私有覆盖值，以及模型账号、凭据、场景清单和业务文件路径不得写入仓库或日志。本地 Agent runtime 只用于 `docs/engineering-entrypoints.md` 说明的受控模型兼容性和 evaluator 专项验证。
+Agent 会话、原始附件、工具调用记录和结果文件继续保存在 TOS 服务器。为生成动作，用户输入、附件分析结果、工具观察和必要的对话上下文会由 TOS 服务器发送到服务器配置的模型服务；上线前必须确认该模型服务的数据去向、留存和访问边界符合公司内部要求。服务器 runtime 的 `TOS_AGENT_PROVIDER`、`TOS_AGENT_BASE_URL`、`TOS_AGENT_MODEL` 和 `TOS_AGENT_API_KEY` 私有值不得写入仓库或日志。本地 Agent runtime 只用于 `docs/engineering-entrypoints.md` 说明的受控模型兼容性和 evaluator 专项验证。
 
 Excel 处理结果历史归档：
 
