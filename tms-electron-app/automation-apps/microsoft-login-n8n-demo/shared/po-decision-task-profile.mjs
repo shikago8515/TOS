@@ -141,8 +141,6 @@ export function resolvePoDecisionTaskProfile(taskType) {
           "Decision",
           "Feedback PODD",
           "Feedback LPD",
-          "DRCs (PODD vs POSDD)",
-          "DRCs (LPD Vs FPD)",
           "Cost",
         ],
         Reject: ["Decision", "Rejection Reason", "Comment"],

@@ -138,8 +138,6 @@ test("Provide Feedback uses one Case-level Accept or Reject action profile", () 
       "Decision",
       "Feedback PODD",
       "Feedback LPD",
-      "DRCs (PODD vs POSDD)",
-      "DRCs (LPD Vs FPD)",
       "Cost",
     ]
   );
