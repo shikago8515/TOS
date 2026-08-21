@@ -272,6 +272,19 @@ test('automation helper dependency copier preserves nested Node resolution', () 
   assert.equal(fs.existsSync(path.join(targetRoot, 'process-nextick-args')), true)
 })
 
+test('automation helper dependency copier materializes pnpm links as real directories', () => {
+  const copierSource = fs.readFileSync(
+    path.join(scriptsDir, 'copy-automation-helper-dependencies.js'),
+    'utf8',
+  )
+
+  assert.match(
+    copierSource,
+    /fs\.cpSync\([\s\S]*dereference:\s*true/,
+    'portable helper dependencies must not retain pnpm symlinks',
+  )
+})
+
 function writePackage(sourceRoot, packageName, packageJson) {
   const packageDir = path.join(sourceRoot, ...packageName.split('/'))
   fs.mkdirSync(packageDir, { recursive: true })
