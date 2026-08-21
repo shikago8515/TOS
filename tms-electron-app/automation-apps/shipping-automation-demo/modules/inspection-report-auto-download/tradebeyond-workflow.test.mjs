@@ -140,7 +140,7 @@ const filterOptions = await fetchTradeBeyondInspectionReportFilterOptions({
     if (url.includes("/api/users/current")) {
       payload = {
         accountCompanyList: [{
-          id: "VDID-FACTORY-A",
+          id: "40288e2f9e01d2ca019e035a5b99110a",
           refEntity: "FACT",
           refNo: "1L8006",
           name: "Factory A",
@@ -177,9 +177,9 @@ assert.equal(
 );
 assert.deepEqual(filterOptions.inspectors, ["Andy Kang", "Blair Yang"]);
 assert.deepEqual(filterOptions.factories, [{
-  id: "VDID-FACTORY-A",
+  id: "40288e2f9e01d2ca019e035a5b99110a",
   code: "1L8006",
-  domainId: "VDID-FACTORY-A",
+  domainId: "40288e2f9e01d2ca019e035a5b99110a",
   refNo: "1L8006",
   name: "Factory A",
 }]);

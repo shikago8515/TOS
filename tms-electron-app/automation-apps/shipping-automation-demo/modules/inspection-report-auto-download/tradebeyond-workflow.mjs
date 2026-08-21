@@ -2648,17 +2648,36 @@ function extractTradeBeyondFactories(payload) {
 
 function resolveTradeBeyondFactoryDomainId(factory) {
   const source = factory && typeof factory === "object" ? factory : { domainId: factory };
-  const candidates = [
+  const explicitCandidates = [
     source.domainId,
     source.domain_id,
     source.workingDomainId,
     source.working_domain_id,
     source.vendorDomainId,
+  ];
+  const explicitDomainId = explicitCandidates.find((value) => (
+    isTradeBeyondFactoryDomainId(value)
+  ));
+  if (explicitDomainId) return String(explicitDomainId).trim();
+
+  // TradeBeyond currently returns the Working For value as the company's
+  // opaque 32-character id. Older tenants returned a VDID-* identifier. Keep
+  // both formats, but do not fall back to short business codes such as F005056
+  // or 1L8006 because checkSwitchVendor expects the opaque domain identity.
+  const identityCandidates = [
     source.id,
     source.refId,
-    source.refNo,
   ];
-  return String(candidates.find((value) => /^VDID[\w-]+$/i.test(String(value || "").trim())) || "").trim();
+  return String(identityCandidates.find((value) => (
+    isTradeBeyondFactoryDomainId(value)
+  )) || "").trim();
+}
+
+function isTradeBeyondFactoryDomainId(value) {
+  const normalized = String(value || "").trim();
+  return /^VDID[\w-]+$/i.test(normalized)
+    || /^[a-f0-9]{24,64}$/i.test(normalized)
+    || /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(normalized);
 }
 
 function factoryIdentityKey(factory) {

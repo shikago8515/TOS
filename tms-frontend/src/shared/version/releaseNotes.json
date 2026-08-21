@@ -7,7 +7,9 @@
   "improved": [
     "发布 1.0.0-beta.3.166"
   ],
-  "fixed": [],
+  "fixed": [
+    "修复验货报告筛选下载已选择工厂仍被拒绝，以及 TradeBeyond 新格式工厂 domainId 为空导致 HTTP 409 的问题"
+  ],
   "modules": [],
   "sections": []
 }
