@@ -1,3 +1,10 @@
+## [1.0.0-beta.3.163](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.162...v1.0.0-beta.3.163) (2026-08-21)
+
+### Bug Fixes
+
+* 修复 TC INV 多明细汇总区错位 ([df8d27f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/df8d27f751b97399209d43b99207c95f4cdab410))
+* 补齐验货报告筛选文案翻译 ([7876430](http://172.16.48.208:3001/luenthai-ai/TOS/commit/7876430a8172a1d20cbecfdc6f8bf2436b87b85d))
+
 ## [1.0.0-beta.3.162](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.161...v1.0.0-beta.3.162) (2026-08-20)
 
 ### Bug Fixes
