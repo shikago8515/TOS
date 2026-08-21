@@ -97,21 +97,27 @@ test("Accept workbook row normalizes the real Provide Feedback columns", () => {
   );
 });
 
-test("Accept validation requires dates and Cost while allowing blank Comment and DRCs", () => {
+test("Accept validation requires dates, DRCs, and Cost while allowing blank Comment", () => {
   const taskProfile = profile.resolvePoDecisionTaskActionProfile(
     profile.resolvePoDecisionTaskProfile("Provide Feedback"),
     "Accept"
   );
   assert.equal(
     workbook.validateSapBtpCaseEntriesForTaskProfile(
+      [createAcceptEntry({ comment: "" })],
+      taskProfile
+    ).ok,
+    true
+  );
+  assert.match(
+    workbook.validateSapBtpCaseEntriesForTaskProfile(
       [createAcceptEntry({
-        comment: "",
         drcPoddVsPosdd: "",
         drcLpdVsFpd: "",
       })],
       taskProfile
-    ).ok,
-    true
+    ).error,
+    /DRCs \(PODD vs POSDD\).*DRCs \(LPD Vs FPD\)/
   );
   assert.match(
     workbook.validateSapBtpCaseEntriesForTaskProfile(
@@ -133,9 +139,6 @@ test("Accept validation requires dates and Cost while allowing blank Comment and
 });
 
 test("Accept page matches real SAP date, DRC code, and numeric readback", () => {
-  assert.equal(pageComponent.isDrcSelectionRequested(""), false);
-  assert.equal(pageComponent.isDrcSelectionRequested("  "), false);
-  assert.equal(pageComponent.isDrcSelectionRequested("04 0064 OTHER"), true);
   assert.equal(
     pageComponent.dateValuesEquivalent("2026年8月15日", "15 Aug 2026"),
     true

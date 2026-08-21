@@ -110,6 +110,8 @@ function validateProvideFeedbackEntries(sourceEntries, taskProfile) {
     } else if (normalizedDecision === "accept") {
       if (!entry?.feedbackPodd) missingColumns.push("Feedback PODD");
       if (!entry?.feedbackLpd) missingColumns.push("Feedback LPD");
+      if (!entry?.drcPoddVsPosdd) missingColumns.push("DRCs (PODD vs POSDD)");
+      if (!entry?.drcLpdVsFpd) missingColumns.push("DRCs (LPD Vs FPD)");
       if (!entry?.cost) missingColumns.push("Cost");
     }
     const unsupportedDecision = Boolean(
@@ -134,7 +136,7 @@ function validateProvideFeedbackEntries(sourceEntries, taskProfile) {
       error:
         `Task Type "${String(taskProfile?.taskType || "Provide Feedback").trim()}" ` +
         "需要按 Decision 填写对应字段：Reject 填 Rejection Reason 和 Comment；" +
-        "Accept 必填 Feedback PODD、Feedback LPD 和 Cost，Comment 与两个 DRC 选填；" +
+        "Accept 必填 Feedback PODD、Feedback LPD、两个 DRC 和 Cost，Comment 选填；" +
         `Excel 行：${rowSummary}。`,
     };
   }

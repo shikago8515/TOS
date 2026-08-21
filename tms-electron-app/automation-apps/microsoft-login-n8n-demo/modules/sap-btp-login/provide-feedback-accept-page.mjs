@@ -319,9 +319,6 @@ async function selectDrcOption(editor, desiredValue, timeoutMs, fieldName) {
   let observedValue = normalizeText(
     await editor.input.inputValue().catch(() => "")
   );
-  if (!isDrcSelectionRequested(desiredValue)) {
-    return { selected: observedValue, availableOptions: [], skipped: true };
-  }
   if (drcOptionMatchesDisplayValue(observedValue, desiredValue)) {
     return { selected: observedValue, availableOptions: [] };
   }
@@ -567,10 +564,6 @@ export function drcOptionMatchesDisplayValue(observedValue, desiredValue) {
     return Boolean(observedCode && desiredCode && observedCode === desiredCode);
   }
   return textsEqualIgnoreCase(observedValue, desiredValue);
-}
-
-export function isDrcSelectionRequested(value) {
-  return Boolean(normalizeText(value));
 }
 
 export function dateValuesEquivalent(observedValue, desiredValue) {
