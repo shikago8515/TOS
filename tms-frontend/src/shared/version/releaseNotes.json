@@ -1,17 +1,14 @@
 {
-  "version": "1.0.0-beta.3.163",
+  "version": "1.0.0-beta.3.164",
   "date": "2026-08-21",
-  "noticeId": "2026-08-21-v1.0.0-beta.3.163-local-schedules",
+  "noticeId": "2026-08-21-v1.0.0-beta.3.164",
   "showPopup": true,
   "added": [
-    "Jessica 浏览器自动化新增本机定时任务，每条任务可独立上传 Excel 并在用户电脑执行"
+    "新增本机浏览器自动化定时任务"
   ],
-  "improved": [
-    "小助手热更新、覆盖安装和卸载重装后保留本机定时任务，并支持配置备份恢复"
-  ],
+  "improved": [],
   "fixed": [
-    "补齐验货报告筛选文案翻译",
-    "修复 TC INV 多明细汇总区错位"
+    "补充定时任务本机请求边界"
   ],
   "modules": [],
   "sections": []

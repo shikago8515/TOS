@@ -1,3 +1,13 @@
+## [1.0.0-beta.3.164](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.163...v1.0.0-beta.3.164) (2026-08-21)
+
+### Features
+
+* 新增本机浏览器自动化定时任务 ([5a6f01b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/5a6f01b2b1f493a58f6766bc7ec5fb732426aaf9))
+
+### Bug Fixes
+
+* 补充定时任务本机请求边界 ([c348fbc](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c348fbce284f68be86aa353ce25e48e285b781d5))
+
 ## [1.0.0-beta.3.163](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.162...v1.0.0-beta.3.163) (2026-08-21)
 
 ### Bug Fixes

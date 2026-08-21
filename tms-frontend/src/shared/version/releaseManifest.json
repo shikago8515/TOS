@@ -1,37 +1,44 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.163",
-  "tag": "v1.0.0-beta.3.163",
-  "gitSha": "7876430a8172a1d20cbecfdc6f8bf2436b87b85d",
+  "version": "1.0.0-beta.3.164",
+  "tag": "v1.0.0-beta.3.164",
+  "gitSha": "c348fbce284f68be86aa353ce25e48e285b781d5",
   "releaseDate": "2026-08-21",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.163",
+    "version": "1.0.0-beta.3.164",
     "date": "2026-08-21",
-    "noticeId": "2026-08-21-v1.0.0-beta.3.163",
-    "showPopup": false,
-    "added": [],
+    "noticeId": "2026-08-21-v1.0.0-beta.3.164",
+    "showPopup": true,
+    "added": [
+      "新增本机浏览器自动化定时任务"
+    ],
     "improved": [],
     "fixed": [
-      "补齐验货报告筛选文案翻译",
-      "修复 TC INV 多明细汇总区错位"
+      "补充定时任务本机请求边界"
     ],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.163",
-    "version": "1.0.0-beta.3.163",
+    "noticeId": "v1.0.0-beta.3.164",
+    "version": "1.0.0-beta.3.164",
     "releaseDate": "2026-08-21",
-    "showPopup": false,
-    "level": "maintenance",
+    "showPopup": true,
+    "level": "feature",
     "title": "本次更新内容",
     "groups": [
+      {
+        "title": "新增",
+        "icon": "sparkles",
+        "items": [
+          "新增本机浏览器自动化定时任务"
+        ]
+      },
       {
         "title": "修复",
         "icon": "check-circle",
         "items": [
-          "补齐验货报告筛选文案翻译",
-          "修复 TC INV 多明细汇总区错位"
+          "补充定时任务本机请求边界"
         ]
       }
     ]
