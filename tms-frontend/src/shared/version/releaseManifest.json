@@ -1,35 +1,35 @@
 {
   "schemaVersion": 1,
-  "version": "1.0.0-beta.3.165",
-  "tag": "v1.0.0-beta.3.165",
-  "gitSha": "7ae3fa78ab837402be9fbc98cbf6f6be688d0876",
+  "version": "1.0.0-beta.3.166",
+  "tag": "v1.0.0-beta.3.166",
+  "gitSha": "4bdabc7a6805838ae944249da24e3300da5b2be9",
   "releaseDate": "2026-08-21",
   "channel": "beta.3",
   "releaseNotes": {
-    "version": "1.0.0-beta.3.165",
+    "version": "1.0.0-beta.3.166",
     "date": "2026-08-21",
-    "noticeId": "2026-08-21-v1.0.0-beta.3.165",
+    "noticeId": "2026-08-21-v1.0.0-beta.3.166",
     "showPopup": false,
     "added": [],
-    "improved": [],
-    "fixed": [
-      "打包时展开 pnpm 依赖链接"
+    "improved": [
+      "发布 1.0.0-beta.3.166"
     ],
+    "fixed": [],
     "modules": []
   },
   "announcement": {
-    "noticeId": "v1.0.0-beta.3.165",
-    "version": "1.0.0-beta.3.165",
+    "noticeId": "v1.0.0-beta.3.166",
+    "version": "1.0.0-beta.3.166",
     "releaseDate": "2026-08-21",
     "showPopup": false,
     "level": "maintenance",
     "title": "本次更新内容",
     "groups": [
       {
-        "title": "修复",
-        "icon": "check-circle",
+        "title": "优化",
+        "icon": "activity",
         "items": [
-          "打包时展开 pnpm 依赖链接"
+          "发布 1.0.0-beta.3.166"
         ]
       }
     ]

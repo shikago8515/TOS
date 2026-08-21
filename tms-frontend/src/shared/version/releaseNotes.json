@@ -1,13 +1,13 @@
 {
-  "version": "1.0.0-beta.3.165",
+  "version": "1.0.0-beta.3.166",
   "date": "2026-08-21",
-  "noticeId": "2026-08-21-v1.0.0-beta.3.165",
+  "noticeId": "2026-08-21-v1.0.0-beta.3.166",
   "showPopup": false,
   "added": [],
-  "improved": [],
-  "fixed": [
-    "打包时展开 pnpm 依赖链接"
+  "improved": [
+    "发布 1.0.0-beta.3.166"
   ],
+  "fixed": [],
   "modules": [],
   "sections": []
 }

@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.166](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.165...v1.0.0-beta.3.166) (2026-08-21)
+
+### Reverts
+
+* Revert "fix: 打包时展开 pnpm 依赖链接" ([0a6a48b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0a6a48b69397163b6f5370c06702ad4246eae9ae))
+
 ## [1.0.0-beta.3.165](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.164...v1.0.0-beta.3.165) (2026-08-21)
 
 ### Bug Fixes
