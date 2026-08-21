@@ -72,32 +72,53 @@ async def create_batch(
     batch_name: str = Form(""),
     po_numbers: str = Form(""),
     source_mode: str = Form(""),
+    date_filter_mode: str = Form("after"),
     report_date_from: str = Form(""),
     report_date_to: str = Form(""),
+    inspectors: str = Form("[]"),
+    factories: str = Form("[]"),
+    filter_fields: str = Form("{}"),
     source_file: UploadFile | None = File(None),
     scope: DataScope = Depends(require_portal_data_scope),
 ) -> dict:
     scope = _coerce_scope(scope).for_owner_data()
     manual_po_numbers = _normalize_manual_po_numbers(po_numbers)
     normalized_source_mode = _normalize_source_mode(source_mode)
+    normalized_date_filter_mode = _normalize_date_filter_mode(date_filter_mode)
     normalized_report_date_from = _normalize_report_date(report_date_from, "开始日期")
     normalized_report_date_to = _normalize_report_date(report_date_to, "结束日期")
+    normalized_inspectors = _normalize_filter_values(inspectors, "验货人")
+    normalized_factories = _normalize_factory_values(factories)
+    normalized_filter_fields = _normalize_filter_fields(filter_fields)
 
     if normalized_source_mode == "report-date":
         if source_file is not None or manual_po_numbers:
             raise HTTPException(status_code=400, detail="按 Report Date 下载不能同时上传 Excel 或输入 PO。")
-        if not normalized_report_date_from:
-            raise HTTPException(status_code=400, detail="请选择 Report Date 开始日期。")
-        normalized_report_date_to = normalized_report_date_to or date.today().isoformat()
-        if normalized_report_date_from > normalized_report_date_to:
-            raise HTTPException(status_code=400, detail="Report Date 开始日期不能晚于结束日期。")
+        if not normalized_factories:
+            raise HTTPException(status_code=400, detail="请至少选择一个 TradeBeyond 工厂。")
+        if normalized_date_filter_mode == "range" and (
+            not normalized_report_date_from or not normalized_report_date_to
+        ):
+            raise HTTPException(status_code=400, detail="按日期区间筛选时，请同时选择开始日期和结束日期。")
+        if (
+            normalized_report_date_from
+            and normalized_report_date_to
+            and normalized_report_date_from >= normalized_report_date_to
+        ):
+            raise HTTPException(status_code=400, detail="Report Date 结束日期必须晚于开始日期。")
         filename = "report-date-query.json"
+        source_filters = {
+            "dateFilterMode": normalized_date_filter_mode,
+            "reportDateFrom": normalized_report_date_from,
+            "reportDateTo": normalized_report_date_to,
+            "inspectors": normalized_inspectors,
+            "factories": normalized_factories,
+            "filterFields": normalized_filter_fields,
+        }
         content = json.dumps(
             {
                 "sourceMode": "report-date",
-                "reportDateFrom": normalized_report_date_from,
-                "reportDateTo": normalized_report_date_to,
-                "operator": "greater-than",
+                **source_filters,
             },
             ensure_ascii=False,
             separators=(",", ":"),
@@ -131,6 +152,16 @@ async def create_batch(
         content_type = "application/json"
         source_type = "manual-po"
 
+    if normalized_source_mode != "report-date":
+        source_filters = {
+            "dateFilterMode": "after",
+            "reportDateFrom": "",
+            "reportDateTo": "",
+            "inspectors": [],
+            "factories": [],
+            "filterFields": {},
+        }
+
     now = datetime.utcnow()
     batch_id = f"irad-{now.strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:8]}"
     bucket = get_minio_bucket(BUCKET_KEY)
@@ -152,8 +183,12 @@ async def create_batch(
         "sourceType": source_type,
         "sourceMode": source_type,
         "manualPoNumbers": manual_po_numbers,
-        "reportDateFrom": normalized_report_date_from,
-        "reportDateTo": normalized_report_date_to,
+        "reportDateFrom": source_filters["reportDateFrom"],
+        "reportDateTo": source_filters["reportDateTo"],
+        "dateFilterMode": source_filters["dateFilterMode"],
+        "inspectors": source_filters["inspectors"],
+        "factories": source_filters["factories"],
+        "filterFields": source_filters["filterFields"],
         "downloadPath": f"/api/automation/inspection-report-auto-download/batches/{batch_id}/source/download",
     }
     row = _scoped_call(create_automation_batch, {
@@ -173,6 +208,7 @@ async def create_batch(
             "status": "pending",
             "items": [],
             "groupResults": [],
+            "sourceFilters": source_filters,
             "createdAt": now.isoformat(),
             "updatedAt": now.isoformat(),
         },
@@ -253,6 +289,87 @@ def _normalize_report_date(value: str, label: str) -> str:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=f"Report Date {label}格式必须为 YYYY-MM-DD。") from exc
     return parsed.isoformat()
+
+
+def _normalize_date_filter_mode(value: str) -> str:
+    return "range" if str(value or "").strip().lower() == "range" else "after"
+
+
+def _decode_json_form_value(value: str, fallback):
+    if not isinstance(value, str):
+        return fallback
+    raw = str(value or "").strip()
+    if not raw:
+        return fallback
+    try:
+        return json.loads(raw)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="验货报告筛选条件格式无效。") from exc
+
+
+def _normalize_filter_values(value: str, label: str) -> list[str]:
+    decoded = _decode_json_form_value(value, [])
+    sources = decoded if isinstance(decoded, list) else [decoded]
+    result: list[str] = []
+    seen: set[str] = set()
+    for source in sources:
+        candidate = str(
+            source.get("name") if isinstance(source, dict) else source or ""
+        ).replace("\r", " ").replace("\n", " ").strip()
+        candidate = re.sub(r"\s+", " ", candidate)
+        if not candidate or candidate in seen:
+            continue
+        if len(candidate) > 200:
+            raise HTTPException(status_code=400, detail=f"{label}筛选值不能超过 200 个字符。")
+        seen.add(candidate)
+        result.append(candidate)
+    return result
+
+
+def _normalize_factory_values(value: str) -> list[dict]:
+    decoded = _decode_json_form_value(value, [])
+    sources = decoded if isinstance(decoded, list) else [decoded]
+    result: list[dict] = []
+    seen: set[str] = set()
+    for source in sources:
+        record = source if isinstance(source, dict) else {"name": source}
+        name = re.sub(r"\s+", " ", str(record.get("name") or "").strip())
+        if not name:
+            continue
+        if len(name) > 200:
+            raise HTTPException(status_code=400, detail="工厂名称不能超过 200 个字符。")
+        domain_id = str(record.get("domainId") or record.get("domain_id") or "").strip()
+        key = str(domain_id or record.get("id") or record.get("code") or name).strip().lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        result.append({
+            "id": str(record.get("id") or "").strip(),
+            "code": str(record.get("code") or "").strip(),
+            "domainId": domain_id,
+            "refNo": str(record.get("refNo") or record.get("code") or "").strip(),
+            "name": name,
+        })
+    return result
+
+
+def _normalize_filter_fields(value: str) -> dict:
+    decoded = _decode_json_form_value(value, {})
+    if not isinstance(decoded, dict):
+        return {}
+    result: dict[str, dict] = {}
+    for key in ("reportDate", "inspectors", "factory"):
+        source = decoded.get(key)
+        record = source if isinstance(source, dict) else {"fieldId": source}
+        field_id = str(record.get("fieldId") or "").strip()
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", field_id):
+            continue
+        result[key] = {
+            "fieldId": field_id,
+            "label": str(record.get("label") or "").strip(),
+            "type": str(record.get("type") or "").strip(),
+        }
+    return result
 
 
 @router.get("/batches")

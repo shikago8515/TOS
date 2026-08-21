@@ -35,7 +35,11 @@ const localLauncherProbeTimeoutMs = 1200
 const localLauncherRequestTimeoutMs = 15000
 const localLauncherModuleSyncTimeoutMs = 300000
 const localLauncherStartTimeoutMs = 90000
-const automationTemplateBackendTarget = 'remote'
+// Template management is served by the desktop/local backend. In hybrid Vite
+// mode a remote target sends the browser directly to 56130, where localhost
+// has neither the server session nor an allowed CORS origin. The local target
+// is 127.0.0.1 in development and the same-origin desktop-api route in TOS.
+const automationTemplateBackendTarget = 'local'
 export const minimumAutomationHelperVersion = '1.0.0-beta.3.4'
 
 export interface InfornexusAutoAddManualSessionSummary {
@@ -414,10 +418,18 @@ export interface PackingListBatchRecord {
     manualPoNumbers?: string[]
     reportDateFrom?: string
     reportDateTo?: string
+    dateFilterMode?: 'after' | 'range'
+    inspectors?: string[]
+    factories?: Array<{ id?: string; code?: string; domainId?: string; refNo?: string; name?: string }>
+    filterFields?: Record<string, { fieldId?: string; label?: string; type?: string }>
   }
   sourceMode?: string
   reportDateFrom?: string
   reportDateTo?: string
+  dateFilterMode?: 'after' | 'range'
+  inspectors?: string[]
+  factories?: Array<{ id?: string; code?: string; domainId?: string; refNo?: string; name?: string }>
+  filterFields?: Record<string, { fieldId?: string; label?: string; type?: string }>
   totalCount: number
   completedCount: number
   failedCount: number

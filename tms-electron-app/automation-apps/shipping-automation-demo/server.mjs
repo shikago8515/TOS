@@ -44,6 +44,7 @@ import {
 } from "./modules/packing-list-auto-download/index.mjs";
 import {
   createInspectionReportAutoDownloadAutomation,
+  isInspectionReportFilterOptionsRoute,
   isInspectionReportAutoDownloadRoute,
   isInspectionReportSessionLoginRoute,
   isInspectionReportSessionStatusRoute,
@@ -436,6 +437,13 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && isInspectionReportSessionStatusRoute(requestPath)) {
       authorize(req, {});
       const result = await inspectionReportAutoDownloadAutomation.handleSessionStatus();
+      sendJson(res, result.statusCode, result.body);
+      return;
+    }
+
+    if (req.method === "GET" && isInspectionReportFilterOptionsRoute(requestPath)) {
+      authorize(req, {});
+      const result = await inspectionReportAutoDownloadAutomation.handleFilterOptions();
       sendJson(res, result.statusCode, result.body);
       return;
     }
