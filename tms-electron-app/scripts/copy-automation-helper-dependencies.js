@@ -35,11 +35,7 @@ function copyDependencyClosure({ sourceRoot, targetRoot, packageNames }) {
     visited.add(relativePackageDir)
 
     const targetPackageDir = path.join(resolvedTargetRoot, ...relativePackageDir.split('/'))
-    fs.cpSync(resolvedPackage.packageDir, targetPackageDir, {
-      recursive: true,
-      force: true,
-      dereference: true,
-    })
+    fs.cpSync(resolvedPackage.packageDir, targetPackageDir, { recursive: true, force: true })
     copied.push(relativePackageDir)
 
     const manifest = readPackageJson(resolvedPackage.packageJsonPath)
