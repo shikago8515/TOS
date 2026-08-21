@@ -3,6 +3,7 @@ import { runInspectionReportAutoDownloadLangGraphWorkflow } from "./langgraph-wo
 import { prepareInspectionReportRunDownloadDirectory } from "./download-directory.mjs";
 import { validateInspectionReportWorkbookPayload } from "./workbook.mjs";
 import { persistInspectionReportAutoDownloadCheckpoint } from "./workflow.mjs";
+import { fetchTradeBeyondInspectionReportFilterOptions } from "./tradebeyond-workflow.mjs";
 
 export const moduleDefinition = {
   id: "inspection-report-auto-download",
@@ -17,6 +18,10 @@ export const moduleDefinition = {
     "/inspection-report-auto-download/session",
     "/api/inspection-report-auto-download/session",
   ],
+  filterOptionsRoutePaths: [
+    "/inspection-report-auto-download/filter-options",
+    "/api/inspection-report-auto-download/filter-options",
+  ],
 };
 
 export function isInspectionReportAutoDownloadRoute(requestPath) {
@@ -29,6 +34,10 @@ export function isInspectionReportSessionLoginRoute(requestPath) {
 
 export function isInspectionReportSessionStatusRoute(requestPath) {
   return moduleDefinition.sessionStatusRoutePaths.includes(requestPath);
+}
+
+export function isInspectionReportFilterOptionsRoute(requestPath) {
+  return moduleDefinition.filterOptionsRoutePaths.includes(requestPath);
 }
 
 export function createInspectionReportAutoDownloadAutomation(deps) {
@@ -89,6 +98,40 @@ export function createInspectionReportAutoDownloadAutomation(deps) {
         body: {
           ok: false,
           message: error instanceof Error ? error.message : String(error || "TradeBeyond 登录失败。"),
+        },
+      };
+    }
+  }
+
+  async function handleFilterOptions() {
+    if (!tradeBeyondSessionManager) {
+      return {
+        statusCode: 503,
+        body: { ok: false, message: "TradeBeyond 共享登录会话管理器未初始化。" },
+      };
+    }
+    try {
+      const authorization = await tradeBeyondSessionManager.getRequestAuthorization({
+        allowInteractiveFallback: false,
+        credentials: { username: "", password: "" },
+        forceBrowserRefresh: false,
+      });
+      const options = await fetchTradeBeyondInspectionReportFilterOptions({
+        authorization,
+        baseUrl: tradeBeyondSessionManager.baseUrl,
+        config,
+        downloadConcurrency: 6,
+      });
+      return {
+        statusCode: 200,
+        body: { ok: true, ...options },
+      };
+    } catch (error) {
+      return {
+        statusCode: Number(error?.statusCode || 401),
+        body: {
+          ok: false,
+          message: error instanceof Error ? error.message : String(error || "TradeBeyond 筛选项读取失败。"),
         },
       };
     }
@@ -172,6 +215,9 @@ export function createInspectionReportAutoDownloadAutomation(deps) {
       inputFileName,
       inputMode: "inspection-report-auto-download",
       inputSourceMode: workbook.inputSourceMode || "",
+      dateFilterMode: workbook.dateFilterMode || "after",
+      inspectors: workbook.inspectors || [],
+      factories: workbook.factories || [],
       downloadDirectory,
       selectedDownloadDirectory,
       downloadFolderName,
@@ -237,6 +283,9 @@ export function createInspectionReportAutoDownloadAutomation(deps) {
         inputSourceMode: workbook.inputSourceMode || "",
         reportDateFrom: workbook.reportDateFrom || "",
         reportDateTo: workbook.reportDateTo || "",
+        dateFilterMode: workbook.dateFilterMode || "after",
+        inspectors: workbook.inspectors || [],
+        factories: workbook.factories || [],
         automationImplemented: result.automationImplemented,
         homeOpened: result.homeOpened,
         packingManifestOpened: result.packingManifestOpened,
@@ -270,6 +319,9 @@ export function createInspectionReportAutoDownloadAutomation(deps) {
         inputSourceMode: workbook.inputSourceMode || "",
         reportDateFrom: workbook.reportDateFrom || "",
         reportDateTo: workbook.reportDateTo || "",
+        dateFilterMode: workbook.dateFilterMode || "after",
+        inspectors: workbook.inspectors || [],
+        factories: workbook.factories || [],
         automationImplemented: result.automationImplemented,
         homeOpened: result.homeOpened,
         packingManifestOpened: result.packingManifestOpened,
@@ -391,6 +443,7 @@ export function createInspectionReportAutoDownloadAutomation(deps) {
 
   return {
     handleRequest,
+    handleFilterOptions,
     handleSessionLogin,
     handleSessionStatus,
     moduleDefinition,

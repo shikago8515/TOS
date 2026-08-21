@@ -176,10 +176,21 @@
 
               <PackingListDateSource
                 v-else
-                v-model="reportDateFrom"
+                v-model:date-mode="dateFilterMode"
+                v-model:date-from="reportDateFrom"
+                v-model:date-to="reportDateTo"
+                v-model:inspectors="selectedInspectors"
+                v-model:factory-keys="selectedFactoryKeys"
                 :disabled="sending"
                 :disabled-date="isFutureReportDate"
                 :today-iso-date="todayIsoDate"
+                :loading="filterOptionsLoading"
+                :error="filterOptionsError"
+                :fetched-at="filterOptions.fetchedAt"
+                :fields="filterOptions.fields"
+                :factories="filterOptions.factories"
+                :inspector-options="filterOptions.inspectors"
+                @refresh="refreshInspectionReportFilterOptions(false)"
               />
             </div>
 
@@ -375,6 +386,7 @@ import {
   getInspectionReportAutoDownloadStorageBackendBaseUrl,
   interruptInspectionReportAutoDownloadBatch,
 } from '../../inspectionReportAutoDownloadApi'
+import type { InspectionReportFactoryOption, InspectionReportFilterField, InspectionReportFilterOptions } from '../../inspectionReportAutoDownloadApi'
 import type { AutomationAppInfo } from '../../../../types/electronApi'
 import type { AutomationRunFileInput, AutomationRunRecord, LocalExecutorHealth, PackingListBatchRecord } from '../../../web-automation/webAutomationApi'
 import { fetchAutomationRunsFromDownloadCenter as fetchAutomationRuns } from '../../../download-center/downloadCenterApi'
@@ -459,7 +471,23 @@ const isHealthLogOpen = ref(false)
 const selectedFile = ref<File | null>(null)
 const manualPoInput = ref('')
 const inputSourceMode = ref<Exclude<InspectionReportInputSourceMode, 'manual-and-excel'>>('manual-po')
+const dateFilterMode = ref<'after' | 'range'>('after')
 const reportDateFrom = ref('')
+const reportDateTo = ref('')
+const selectedInspectors = ref<string[]>([])
+const selectedFactoryKeys = ref<string[]>([])
+const filterOptionsLoading = ref(false)
+const filterOptionsError = ref('')
+const filterOptions = ref<InspectionReportFilterOptions>({
+  fields: {
+    reportDate: { fieldId: 'reportDate', label: 'Report Date', type: 'Date' },
+    inspectors: { fieldId: 'inspectors', label: 'Inspector(s)', type: 'Text' },
+    factory: { fieldId: 'factory', label: 'Factory Name', type: 'Hyperlink' },
+  },
+  factories: [],
+  inspectors: [],
+  fetchedAt: '',
+})
 const shippingUsername = ref(DEFAULT_TRADEBEYOND_USERNAME)
 const shippingPassword = ref('')
 const selectedCredentialKey = ref('default')
@@ -491,7 +519,7 @@ const inputSourceModeOptions: Array<{
 }> = [
   { value: 'manual-po', icon: 'edit-3', title: '手动 PO', description: '粘贴一个或多个 PO' },
   { value: 'excel', icon: 'file-spreadsheet', title: '上传 Excel', description: '读取文件中的 PO 列' },
-  { value: 'report-date', icon: 'calendar', title: '按日期', description: '下载某天之后全部报告' },
+  { value: 'report-date', icon: 'calendar', title: '筛选下载', description: '按日期、验货人和工厂' },
 ]
 
 const healthRaw = computed(() => executorHealth.value ? JSON.stringify(executorHealth.value, null, 2) : '{}')
@@ -505,6 +533,9 @@ const executorSessionStatusUrl = computed(() => {
 })
 const executorSessionLoginUrl = computed(() => (
   executorSessionStatusUrl.value ? `${executorSessionStatusUrl.value}/login` : ''
+))
+const executorFilterOptionsUrl = computed(() => (
+  executorSessionStatusUrl.value ? `${executorSessionStatusUrl.value.replace(/\/session$/, '')}/filter-options` : ''
 ))
 const executorDirectorySelectUrl = computed(() => {
   const base = String(entry?.executorBaseUrl || '').replace(/\/+$/, '')
@@ -520,13 +551,21 @@ const executorSupportsDirectoryPicker = computed(() => Boolean(
 const showLocalHelperPrompt = computed(() => !electronSupported && !launcherReachable.value)
 const canLaunchActiveApp = computed(() => Boolean(entry?.appId) && !launching.value)
 const canStopActiveApp = computed(() => Boolean(activeApp.value?.running || executorHealth.value?.ok) && !launching.value)
+function factoryOptionKey(factory: InspectionReportFactoryOption): string {
+  return String(factory.domainId || factory.id || factory.code || factory.refNo || factory.name).trim()
+}
+
 const canRunPackingListDownload = computed(() => entry?.status === 'online' && !sending.value)
 const manualPoNumbers = computed(() => normalizeManualPoInput(manualPoInput.value))
 const manualPoPreview = computed(() => manualPoNumbers.value.slice(0, 8))
 const todayIsoDate = computed(() => formatLocalIsoDate(new Date()))
+const selectedFactories = computed(() => {
+  const selected = new Set(selectedFactoryKeys.value)
+  return filterOptions.value.factories.filter((factory) => selected.has(factoryOptionKey(factory)))
+})
 const runButtonText = computed(() => (
   inputSourceMode.value === 'report-date'
-    ? '下载该日期之后的全部验货报告'
+    ? '按筛选条件下载全部验货报告'
     : '按 PO 下载验货报告 PDF'
 ))
 const batchExecutionActive = computed(() => Boolean(
@@ -768,6 +807,9 @@ async function refreshExecutorState(silent: boolean): Promise<void> {
 
     executorHealth.value = await probeLocalExecutorHealth(entry.executorBaseUrl)
     await refreshTradeBeyondSessionStatus(true)
+    if (sharedSession.value?.fresh && !filterOptions.value.fetchedAt) {
+      await refreshInspectionReportFilterOptions(true)
+    }
     await refreshCredentialProfile()
     if (activeApp.value) {
       activeApp.value = { ...activeApp.value, running: Boolean(executorHealth.value.ok) }
@@ -822,6 +864,53 @@ async function refreshTradeBeyondSessionStatus(silent = false): Promise<void> {
       messageTone.value = 'warning'
       message.value = readErrorMessage(error, text('读取 TradeBeyond 共享会话状态失败。'))
     }
+  }
+}
+
+async function refreshInspectionReportFilterOptions(silent = false): Promise<void> {
+  if (!entry || !executorFilterOptionsUrl.value || !executorHealth.value?.ok) return
+  filterOptionsLoading.value = true
+  filterOptionsError.value = ''
+  try {
+    const response = await fetch(executorFilterOptionsUrl.value, {
+      headers: {
+        'X-Executor-Token': entry.localExecutorToken,
+      },
+    })
+    const raw = await response.text()
+    const payload = safeParseExecutorJson(raw) as (Partial<InspectionReportFilterOptions> & {
+      filterOptions?: InspectionReportFilterOptions
+      message?: string
+      ok?: boolean
+    }) | null
+    const nextFilterOptions = payload?.filterOptions || (
+      payload?.fields
+      && Array.isArray(payload.factories)
+      && Array.isArray(payload.inspectors)
+        ? {
+            fields: payload.fields,
+            factories: payload.factories,
+            inspectors: payload.inspectors,
+            fetchedAt: String(payload.fetchedAt || ''),
+          }
+        : null
+    )
+    if (!response.ok || !nextFilterOptions) {
+      throw new Error(payload?.message || (
+        response.ok
+          ? text('本机助手返回的筛选数据格式不兼容，请刷新或切换到最新版。')
+          : `HTTP ${response.status}`
+      ))
+    }
+    filterOptions.value = nextFilterOptions
+  } catch (error) {
+    filterOptionsError.value = readErrorMessage(error, text('读取筛选选项失败。'))
+    if (!silent) {
+      messageTone.value = 'warning'
+      message.value = filterOptionsError.value
+    }
+  } finally {
+    filterOptionsLoading.value = false
   }
 }
 

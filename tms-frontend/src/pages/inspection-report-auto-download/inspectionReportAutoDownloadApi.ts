@@ -11,6 +11,27 @@ import type {
 
 const API_ROOT = '/api/automation/inspection-report-auto-download/batches'
 
+export type InspectionReportFilterField = {
+  fieldId: string
+  label: string
+  type: string
+}
+
+export type InspectionReportFactoryOption = {
+  id: string
+  code: string
+  domainId: string
+  refNo: string
+  name: string
+}
+
+export type InspectionReportFilterOptions = {
+  fields: Record<'reportDate' | 'inspectors' | 'factory', InspectionReportFilterField>
+  factories: InspectionReportFactoryOption[]
+  inspectors: string[]
+  fetchedAt: string
+}
+
 export async function createInspectionReportAutoDownloadBatch(input: {
   runId?: string
   batchName?: string
@@ -19,6 +40,10 @@ export async function createInspectionReportAutoDownloadBatch(input: {
   sourceMode?: 'manual-po' | 'excel' | 'manual-and-excel' | 'report-date'
   reportDateFrom?: string
   reportDateTo?: string
+  dateFilterMode?: 'after' | 'range'
+  inspectors?: string[]
+  factories?: InspectionReportFactoryOption[]
+  filterFields?: InspectionReportFilterOptions['fields'] | Record<string, InspectionReportFilterField>
   backendBaseUrl?: string
 }): Promise<PackingListBatchRecord> {
   const formData = new FormData()
@@ -28,6 +53,10 @@ export async function createInspectionReportAutoDownloadBatch(input: {
   formData.append('source_mode', input.sourceMode || '')
   formData.append('report_date_from', input.reportDateFrom || '')
   formData.append('report_date_to', input.reportDateTo || '')
+  formData.append('date_filter_mode', input.dateFilterMode || 'after')
+  formData.append('inspectors', JSON.stringify(input.inspectors || []))
+  formData.append('factories', JSON.stringify(input.factories || []))
+  formData.append('filter_fields', JSON.stringify(input.filterFields || {}))
   if (input.sourceFile) {
     formData.append('source_file', input.sourceFile)
   }
@@ -129,6 +158,10 @@ export async function downloadInspectionReportBatchSourceAsBase64(
   sourceMode: string
   reportDateFrom: string
   reportDateTo: string
+  dateFilterMode: 'after' | 'range'
+  inspectors: string[]
+  factories: InspectionReportFactoryOption[]
+  filterFields: Record<string, InspectionReportFilterField>
 }> {
   const sourceRecord = (batch.sourceFile || {}) as Record<string, unknown>
   const manualPoNumbers = Array.isArray(sourceRecord.manualPoNumbers)
@@ -142,6 +175,13 @@ export async function downloadInspectionReportBatchSourceAsBase64(
   ).trim()
   const reportDateFrom = String(batch.reportDateFrom || sourceRecord.reportDateFrom || '').trim()
   const reportDateTo = String(batch.reportDateTo || sourceRecord.reportDateTo || '').trim()
+  const dateFilterMode = String(batch.dateFilterMode || sourceRecord.dateFilterMode || '').trim() === 'range' ? 'range' : 'after'
+  const inspectorValues = batch.inspectors || sourceRecord.inspectors
+  const inspectors = Array.isArray(inspectorValues)
+    ? inspectorValues.map((value) => String(value || '').trim()).filter(Boolean)
+    : []
+  const factories = normalizeFactoryOptions(batch.factories || sourceRecord.factories)
+  const filterFields = normalizeFilterFields(batch.filterFields || sourceRecord.filterFields)
   if (['manual-po', 'manual-po-list'].includes(sourceMode) && manualPoNumbers.length) {
     return {
       fileName: String(sourceRecord.originalFilename || batch.sourceFileName || 'manual-po-list.json'),
@@ -150,9 +190,13 @@ export async function downloadInspectionReportBatchSourceAsBase64(
       sourceMode: 'manual-po',
       reportDateFrom,
       reportDateTo,
+      dateFilterMode,
+      inspectors,
+      factories,
+      filterFields,
     }
   }
-  if (sourceMode === 'report-date' && reportDateFrom) {
+  if (sourceMode === 'report-date') {
     return {
       fileName: String(sourceRecord.originalFilename || batch.sourceFileName || 'report-date-query.json'),
       fileBase64: '',
@@ -160,6 +204,10 @@ export async function downloadInspectionReportBatchSourceAsBase64(
       sourceMode,
       reportDateFrom,
       reportDateTo,
+      dateFilterMode,
+      inspectors,
+      factories,
+      filterFields,
     }
   }
   const downloadPath = batch.sourceFile?.downloadPath
@@ -174,11 +222,52 @@ export async function downloadInspectionReportBatchSourceAsBase64(
     sourceMode: sourceMode || (manualPoNumbers.length ? 'manual-and-excel' : 'excel'),
     reportDateFrom,
     reportDateTo,
+    dateFilterMode,
+    inspectors,
+    factories,
+    filterFields,
   }
 }
 
+function normalizeFactoryOptions(value: unknown): InspectionReportFactoryOption[] {
+  if (!Array.isArray(value)) return []
+  return value.map((item) => {
+    const record: Record<string, unknown> = item && typeof item === 'object'
+      ? item as Record<string, unknown>
+      : { name: item }
+    return {
+      id: String(record.id || '').trim(),
+      code: String(record.code || '').trim(),
+      domainId: String(record.domainId || record.domain_id || '').trim(),
+      refNo: String(record.refNo || record.code || '').trim(),
+      name: String(record.name || '').trim(),
+    }
+  }).filter((item) => Boolean(item.name))
+}
+
+function normalizeFilterFields(value: unknown): Record<string, InspectionReportFilterField> {
+  if (!value || typeof value !== 'object') return {}
+  const result: Record<string, InspectionReportFilterField> = {}
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    const record = raw && typeof raw === 'object' ? raw as Record<string, unknown> : { fieldId: raw }
+    const fieldId = String(record.fieldId || '').trim()
+    if (!fieldId) continue
+    result[key] = {
+      fieldId,
+      label: String(record.label || '').trim(),
+      type: String(record.type || '').trim(),
+    }
+  }
+  return result
+}
+
 export async function getInspectionReportAutoDownloadStorageBackendBaseUrl(): Promise<string> {
-  const baseUrl = await getBackendBaseUrl('default', API_ROOT)
+  // Batch history is owned by the desktop/local backend. In hybrid development
+  // mode, the default target can be the remote 56130 service, which makes a
+  // localhost page issue a cross-origin request and fail before authentication.
+  // The local target resolves to 127.0.0.1 during development and to the
+  // same-origin /tos/desktop-api route after deployment.
+  const baseUrl = await getBackendBaseUrl('local', API_ROOT)
   const normalizedBaseUrl = baseUrl.replace(/\/+$/, '')
   if (/^https?:\/\//i.test(normalizedBaseUrl)) {
     return normalizedBaseUrl

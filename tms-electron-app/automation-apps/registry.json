@@ -27,7 +27,7 @@
     "name": "Shipping Automation Demo",
     "provider": "Playwright",
     "category": "网页自动化",
-    "version": "1.0.0-beta.4.81",
+    "version": "1.0.0-beta.4.82",
     "appDir": "shipping-automation-demo",
     "entry": "bin/start.js",
     "includeNodeModules": true,

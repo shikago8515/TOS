@@ -37,14 +37,14 @@ const template = {
 }
 
 describe('webAutomationApi template routing', () => {
-  it('routes template management APIs through the shared remote backend target', async () => {
+  it('routes template management APIs through the local desktop backend target', async () => {
     vi.mocked(requestBackendJson)
       .mockResolvedValueOnce({ templates: [template] })
       .mockResolvedValueOnce({ templates: [template] })
       .mockResolvedValueOnce({ template })
       .mockResolvedValueOnce({})
     vi.mocked(postFormData).mockResolvedValue({ template })
-    vi.mocked(buildBackendDownloadUrl).mockResolvedValue('https://ai.tomwell.net/tos/desktop-api/api/automation/templates/42/download')
+    vi.mocked(buildBackendDownloadUrl).mockResolvedValue('http://127.0.0.1:8000/api/automation/templates/42/download')
 
     await expect(fetchAutomationTemplates('shipping-automation-demo')).resolves.toEqual([template])
     await expect(fetchAllAutomationTemplates(true)).resolves.toEqual([template])
@@ -57,35 +57,35 @@ describe('webAutomationApi template routing', () => {
     await expect(updateAutomationTemplate(42, { isActive: false })).resolves.toEqual(template)
     await expect(deleteAutomationTemplate(42)).resolves.toBeUndefined()
     await expect(buildAutomationTemplateDownloadUrl(template)).resolves.toBe(
-      'https://ai.tomwell.net/tos/desktop-api/api/automation/templates/42/download',
+      'http://127.0.0.1:8000/api/automation/templates/42/download',
     )
 
     expect(requestBackendJson).toHaveBeenNthCalledWith(1, {
       path: '/api/automation/templates?moduleId=shipping-automation-demo',
-      backendTarget: 'remote',
+      backendTarget: 'local',
     })
     expect(requestBackendJson).toHaveBeenNthCalledWith(2, {
       path: '/api/automation/templates?includeInactive=true',
-      backendTarget: 'remote',
+      backendTarget: 'local',
     })
     expect(postFormData).toHaveBeenCalledWith(expect.objectContaining({
       path: '/api/automation/templates',
-      backendTarget: 'remote',
+      backendTarget: 'local',
     }))
     expect(requestBackendJson).toHaveBeenNthCalledWith(3, {
       method: 'PATCH',
       path: '/api/automation/templates/42',
       body: { isActive: false },
-      backendTarget: 'remote',
+      backendTarget: 'local',
     })
     expect(requestBackendJson).toHaveBeenNthCalledWith(4, {
       method: 'DELETE',
       path: '/api/automation/templates/42',
-      backendTarget: 'remote',
+      backendTarget: 'local',
     })
     expect(buildBackendDownloadUrl).toHaveBeenCalledWith(
       '/api/automation/templates/42/download',
-      'remote',
+      'local',
     )
   })
 })
