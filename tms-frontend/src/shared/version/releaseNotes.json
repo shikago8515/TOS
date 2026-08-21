@@ -1,14 +1,12 @@
 {
-  "version": "1.0.0-beta.3.164",
+  "version": "1.0.0-beta.3.165",
   "date": "2026-08-21",
-  "noticeId": "2026-08-21-v1.0.0-beta.3.164",
-  "showPopup": true,
-  "added": [
-    "新增本机浏览器自动化定时任务"
-  ],
+  "noticeId": "2026-08-21-v1.0.0-beta.3.165",
+  "showPopup": false,
+  "added": [],
   "improved": [],
   "fixed": [
-    "补充定时任务本机请求边界"
+    "打包时展开 pnpm 依赖链接"
   ],
   "modules": [],
   "sections": []

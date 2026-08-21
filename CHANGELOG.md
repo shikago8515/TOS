@@ -1,3 +1,9 @@
+## [1.0.0-beta.3.165](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.164...v1.0.0-beta.3.165) (2026-08-21)
+
+### Bug Fixes
+
+* 打包时展开 pnpm 依赖链接 ([f2d1fbb](http://172.16.48.208:3001/luenthai-ai/TOS/commit/f2d1fbb0e5f89d194ffe3c504276f406568d96fd))
+
 ## [1.0.0-beta.3.164](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.163...v1.0.0-beta.3.164) (2026-08-21)
 
 ### Features
