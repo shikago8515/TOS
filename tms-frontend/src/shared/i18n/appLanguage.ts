@@ -1244,6 +1244,33 @@ const staticTextTranslations: Record<string, string> = {
   用于排查启动或连接异常: 'For troubleshooting startup or connection issues',
   '请选择报告来源并设置保存目录。': 'Select a report source and set the save folder.',
   '读取 TradeBeyond 共享会话状态失败。': 'Failed to read the shared TradeBeyond session status.',
+  '本机助手返回的筛选数据格式不兼容，请刷新或切换到最新版。':
+    'The filter data returned by the local helper is incompatible. Refresh or update to the latest version.',
+  '读取筛选选项失败。': 'Failed to load filter options.',
+  筛选下载范围: 'Filter Download Range',
+  '字段和可选工厂由当前登录账号实时返回，不在页面写死。':
+    'Fields and available factories are loaded live for the signed-in account instead of being hard-coded on this page.',
+  刷新选项: 'Refresh Options',
+  '正在从 TradeBeyond 读取字段、验货人和工厂…':
+    'Loading fields, inspectors, and factories from TradeBeyond…',
+  可选: 'Optional',
+  某日之后: 'After Date',
+  日期区间: 'Date Range',
+  不选择则不限制日期: 'Leave blank for no date restriction',
+  '可选 · 多选按 OR': 'Optional · Multiple selections use OR',
+  选择或输入验货人: 'Select or enter inspectors',
+  '候选值来自当前报告记录；新名字可直接输入。':
+    'Suggestions come from current report records; new names can be entered directly.',
+  '必选 · 多选按 OR': 'Required · Multiple selections use OR',
+  请选择至少一个工厂: 'Select at least one factory',
+  登录后刷新实际工厂列表: 'Sign in, then refresh the current factory list',
+  本次请求条件: 'Current Request Filters',
+  更新于: 'Updated at',
+  位验货人: 'inspectors',
+  个工厂: 'factories',
+  且: 'and',
+  '请选择至少一个工厂；日期和验货人可留空。':
+    'Select at least one factory; date and inspectors may be left blank.',
   '请先启动本机自动化执行器。': 'Start the local automation executor first.',
   '正在登录 TradeBeyond，请稍候。': 'Signing in to TradeBeyond...',
   浏览器登录: 'Browser sign-in',
@@ -2438,6 +2465,11 @@ export function translateStaticText(value: string, language = currentLanguage.va
   const rowCountMatch = value.match(/^(\d+) 行$/)
   if (rowCountMatch) {
     return `${rowCountMatch[1]} rows`
+  }
+
+  const loadedFactoryCountMatch = value.match(/^已从账号读取 (\d+) 个工厂$/)
+  if (loadedFactoryCountMatch) {
+    return `Loaded ${loadedFactoryCountMatch[1]} factories from the account`
   }
 
   const disableTemplateConfirmMatch = value.match(/^确定停用模板「(.+)」吗？停用后该模板将不再出现在下载选项中。$/)

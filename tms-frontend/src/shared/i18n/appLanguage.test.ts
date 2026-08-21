@@ -184,6 +184,10 @@ describe('appLanguage', () => {
     }
   })
 
+  it('translates inspection report dynamic factory counts in English mode', () => {
+    expect(translateStaticText('已从账号读取 3 个工厂', 'en-US')).toBe('Loaded 3 factories from the account')
+  })
+
   it('translates every static Chinese text() call in English mode', () => {
     const untranslated = collectStaticTextCallsWithChinese()
       .map(({ file, phrase }) => ({
