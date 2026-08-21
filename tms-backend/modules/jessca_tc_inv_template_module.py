@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import openpyxl
+from openpyxl.worksheet.cell_range import CellRange, MultiCellRange
 
 
 @dataclass(frozen=True)
@@ -151,7 +152,18 @@ class JesscaTcInvTemplateModule:
             overflow_rows = max(0, len(document.lines) - detail_capacity)
             if overflow_rows:
                 row_template = self._capture_row_template(sheet, total_row - 1)
+                shifted_merged_ranges = self._capture_shifted_merged_ranges(
+                    sheet,
+                    insertion_row=total_row,
+                    row_count=overflow_rows,
+                )
                 sheet.insert_rows(total_row, overflow_rows)
+                self._restore_merged_ranges(sheet, shifted_merged_ranges)
+                self._expand_print_area_for_insert(
+                    sheet,
+                    insertion_row=total_row,
+                    row_count=overflow_rows,
+                )
                 for row_index in range(total_row, total_row + overflow_rows):
                     self._apply_row_template(sheet, row_index, row_template)
                 total_row += overflow_rows
@@ -268,6 +280,55 @@ class JesscaTcInvTemplateModule:
                 if range_ref.min_row == row_index and range_ref.max_row == row_index
             ],
         }
+
+    @staticmethod
+    def _capture_shifted_merged_ranges(
+        sheet: openpyxl.worksheet.worksheet.Worksheet,
+        insertion_row: int,
+        row_count: int,
+    ) -> list[CellRange]:
+        shifted_ranges: list[CellRange] = []
+        for merged_range in sheet.merged_cells.ranges:
+            shifted_range = CellRange(str(merged_range))
+            if shifted_range.min_row >= insertion_row:
+                shifted_range.shift(row_shift=row_count)
+            elif shifted_range.max_row >= insertion_row:
+                shifted_range.expand(down=row_count)
+            shifted_ranges.append(shifted_range)
+        return shifted_ranges
+
+    @staticmethod
+    def _restore_merged_ranges(
+        sheet: openpyxl.worksheet.worksheet.Worksheet,
+        merged_ranges: list[CellRange],
+    ) -> None:
+        sheet.merged_cells = MultiCellRange()
+        for merged_range in merged_ranges:
+            sheet.merge_cells(merged_range.coord)
+
+    @staticmethod
+    def _expand_print_area_for_insert(
+        sheet: openpyxl.worksheet.worksheet.Worksheet,
+        insertion_row: int,
+        row_count: int,
+    ) -> None:
+        if not sheet.print_area:
+            return
+
+        print_ranges = [
+            CellRange(reference.replace("$", ""))
+            for reference in re.findall(
+                r"\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?",
+                str(sheet.print_area),
+            )
+        ]
+        for print_range in print_ranges:
+            if print_range.min_row >= insertion_row:
+                print_range.shift(row_shift=row_count)
+            elif print_range.max_row >= insertion_row:
+                print_range.expand(down=row_count)
+        if print_ranges:
+            sheet.print_area = [print_range.coord for print_range in print_ranges]
 
     def _apply_row_template(
         self,
