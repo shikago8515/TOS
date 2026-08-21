@@ -1500,8 +1500,17 @@ function validatePackingListDownloadInputs(options: { requireFile?: boolean } = 
     if (!reportDateFrom.value) {
       return showRunRequirementDialog('请选择 Report Date 开始日期。')
     }
+    if (dateFilterMode.value === 'range' && !reportDateTo.value) {
+      return showRunRequirementDialog('按日期区间筛选时，请同时选择开始日期和结束日期。')
+    }
+    if (dateFilterMode.value === 'range' && reportDateFrom.value >= reportDateTo.value) {
+      return showRunRequirementDialog('Report Date 结束日期必须晚于开始日期。')
+    }
     if (reportDateFrom.value > todayIsoDate.value) {
       return showRunRequirementDialog('Report Date 开始日期不能晚于今天。')
+    }
+    if (selectedFactories.value.length === 0) {
+      return showRunRequirementDialog('请至少选择一个 TradeBeyond 工厂。')
     }
   } else if (requireFile && inputSourceMode.value === 'excel' && !selectedFile.value) {
     return showRunRequirementDialog('请上传包含 PO 的 Excel 文件。')
@@ -1548,8 +1557,14 @@ async function runPackingListAutoDownload(
   const currentManualPoNumbers = currentSourceMode === 'manual-po'
     ? [...manualPoNumbers.value]
     : []
+  const currentDateFilterMode = reportDateRun ? dateFilterMode.value : 'after'
   const currentReportDateFrom = reportDateRun ? reportDateFrom.value : ''
-  const currentReportDateTo = reportDateRun ? todayIsoDate.value : ''
+  const currentReportDateTo = reportDateRun
+    ? currentDateFilterMode === 'range' ? reportDateTo.value : todayIsoDate.value
+    : ''
+  const currentInspectors = reportDateRun ? [...selectedInspectors.value] : []
+  const currentFactories = reportDateRun ? selectedFactories.value.map((factory) => ({ ...factory })) : []
+  const currentFilterFields = reportDateRun ? { ...filterOptions.value.fields } : {}
   persistDownloadConfig()
   sending.value = true
   statusLabel.value = '执行中'
@@ -1575,8 +1590,12 @@ async function runPackingListAutoDownload(
       file,
       manualPoNumbers: currentManualPoNumbers,
       sourceMode: currentSourceMode,
+      dateFilterMode: currentDateFilterMode,
       reportDateFrom: currentReportDateFrom,
       reportDateTo: currentReportDateTo,
+      inspectors: currentInspectors,
+      factories: currentFactories,
+      filterFields: currentFilterFields,
       resumeMode,
       runRecord,
     })
@@ -1586,8 +1605,12 @@ async function runPackingListAutoDownload(
       fileBase64: batchContext.fileBase64,
       poNumbers: batchContext.manualPoNumbers,
       inputSourceMode: batchContext.sourceMode,
+      dateFilterMode: batchContext.dateFilterMode,
       reportDateFrom: batchContext.reportDateFrom,
       reportDateTo: batchContext.reportDateTo,
+      inspectors: batchContext.inspectors,
+      factories: batchContext.factories,
+      filterFields: batchContext.filterFields,
       token: currentEntry.localExecutorToken,
       headless: true,
       downloadDirectory: saveDirectory.value.trim(),
@@ -1779,8 +1802,12 @@ async function preparePackingListBatchContext(input: {
   file: File | null
   manualPoNumbers: string[]
   sourceMode: InspectionReportInputSourceMode
+  dateFilterMode: 'after' | 'range'
   reportDateFrom: string
   reportDateTo: string
+  inspectors: string[]
+  factories: InspectionReportFactoryOption[]
+  filterFields: Record<string, InspectionReportFilterField>
   resumeMode: 'new' | 'continue' | 'retry-failed' | 'restart'
   runRecord: AutomationRunRecord | null
 }): Promise<{
@@ -1791,8 +1818,12 @@ async function preparePackingListBatchContext(input: {
   fileName: string
   manualPoNumbers: string[]
   sourceMode: InspectionReportInputSourceMode
+  dateFilterMode: 'after' | 'range'
   reportDateFrom: string
   reportDateTo: string
+  inspectors: string[]
+  factories: InspectionReportFactoryOption[]
+  filterFields: Record<string, InspectionReportFilterField>
 }> {
   const backendBaseUrl = input.backendBaseUrl
   const reusesExistingBatch = ['continue', 'retry-failed', 'restart'].includes(input.resumeMode)
@@ -1801,8 +1832,12 @@ async function preparePackingListBatchContext(input: {
   let fileBase64 = ''
   let resolvedManualPoNumbers = [...input.manualPoNumbers]
   let resolvedSourceMode = input.sourceMode
+  let resolvedDateFilterMode = input.dateFilterMode
   let resolvedReportDateFrom = input.reportDateFrom
   let resolvedReportDateTo = input.reportDateTo
+  let resolvedInspectors = [...input.inspectors]
+  let resolvedFactories = input.factories.map((factory) => ({ ...factory }))
+  let resolvedFilterFields = { ...input.filterFields }
 
   if (reusesExistingBatch) {
     if (!batch) {
@@ -1813,8 +1848,12 @@ async function preparePackingListBatchContext(input: {
     fileBase64 = source.fileBase64
     resolvedManualPoNumbers = source.manualPoNumbers
     resolvedSourceMode = normalizeBatchSourceMode(source.sourceMode)
+    resolvedDateFilterMode = source.dateFilterMode
     resolvedReportDateFrom = source.reportDateFrom
     resolvedReportDateTo = source.reportDateTo
+    resolvedInspectors = source.inspectors
+    resolvedFactories = source.factories
+    resolvedFilterFields = source.filterFields
   } else {
     if (
       resolvedSourceMode !== 'report-date'
@@ -1831,8 +1870,12 @@ async function preparePackingListBatchContext(input: {
       sourceFile: input.file,
       manualPoNumbers: resolvedManualPoNumbers,
       sourceMode: resolvedSourceMode,
+      dateFilterMode: resolvedDateFilterMode,
       reportDateFrom: resolvedReportDateFrom,
       reportDateTo: resolvedReportDateTo,
+      inspectors: resolvedInspectors,
+      factories: resolvedFactories,
+      filterFields: resolvedFilterFields,
       backendBaseUrl,
     })
     fileBase64 = input.file ? await fileToBase64(input.file) : ''
@@ -1862,8 +1905,12 @@ async function preparePackingListBatchContext(input: {
     fileName,
     manualPoNumbers: resolvedManualPoNumbers,
     sourceMode: resolvedSourceMode,
+    dateFilterMode: resolvedDateFilterMode,
     reportDateFrom: resolvedReportDateFrom,
     reportDateTo: resolvedReportDateTo,
+    inspectors: resolvedInspectors,
+    factories: resolvedFactories,
+    filterFields: resolvedFilterFields,
   }
 }
 
