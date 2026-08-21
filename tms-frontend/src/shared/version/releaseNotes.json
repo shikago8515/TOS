@@ -1,15 +1,13 @@
 {
-  "version": "1.0.0-beta.3.162",
-  "date": "2026-08-20",
-  "noticeId": "2026-08-20-v1.0.0-beta.3.162",
+  "version": "1.0.0-beta.3.163",
+  "date": "2026-08-21",
+  "noticeId": "2026-08-21-v1.0.0-beta.3.163",
   "showPopup": false,
   "added": [],
   "improved": [],
   "fixed": [
-    "规范化 Agent 数据持久化路径",
-    "校验 Agent 数据持久化挂载",
-    "持久化服务器 Agent 运行数据",
-    "允许只读分析安全返回普通文本"
+    "补齐验货报告筛选文案翻译",
+    "修复 TC INV 多明细汇总区错位"
   ],
   "modules": [],
   "sections": []
