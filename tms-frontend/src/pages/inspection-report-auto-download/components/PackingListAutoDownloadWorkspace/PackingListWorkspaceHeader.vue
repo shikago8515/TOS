@@ -16,6 +16,7 @@
         {{ executorReady ? text('执行器就绪') : text('执行器未连接') }}
       </span>
       <span class="pad-tag"><AppIcon name="zap" /> {{ text('静默运行') }}</span>
+      <slot name="actions" />
     </div>
 
   </header>

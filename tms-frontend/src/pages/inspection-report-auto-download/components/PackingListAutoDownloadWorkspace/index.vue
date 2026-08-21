@@ -25,7 +25,22 @@
       <PackingListWorkspaceHeader
         :entry-title="entry.title"
         :executor-ready="Boolean(executorHealth?.ok)"
-      />
+      >
+        <template #actions>
+          <LocalAutomationScheduleButton
+            :automation-id="ENTRY_ID"
+            :automation-title="entry?.title || '验货报告下载'"
+            :route-path="entry?.routePath || '/web-automation/scenarios/inspection-report-auto-download'"
+            :file="selectedFile"
+            :account-key="selectedCredentialKey"
+            :configuration="localScheduleConfiguration"
+            :executor-app-id="entry?.appId || ''"
+            executor-path="/api/run-inspection-report-auto-download-file"
+            :executor-token="entry?.localExecutorToken || ''"
+            :resolve-credentials="buildCredentialPayload"
+          />
+        </template>
+      </PackingListWorkspaceHeader>
 
       <transition name="pad-alert">
         <section v-if="showLocalHelperPrompt" class="pad-helper">
@@ -367,6 +382,7 @@ import AppIcon from '../../../../shared/ui/AppIcon.vue'
 import { showAppAlert } from '../../../../shared/ui/appAlert'
 import AutomationStartupProgress from '../../../web-automation/components/AutomationStartupProgress.vue'
 import AutomationAccountProfileManager from '../../../web-automation/components/AutomationAccountProfileManager.vue'
+import LocalAutomationScheduleButton from '../../../web-automation/components/LocalAutomationScheduleButton.vue'
 import DownloadCenterModuleHistoryPanel from '../../../download-center/components/DownloadCenterModuleHistoryPanel.vue'
 import PackingListBatchResumeCard from '../PackingListBatchResumeCard.vue'
 import PackingListDateSource from './PackingListDateSource.vue'
@@ -556,6 +572,10 @@ function factoryOptionKey(factory: InspectionReportFactoryOption): string {
 }
 
 const canRunPackingListDownload = computed(() => entry?.status === 'online' && !sending.value)
+const localScheduleConfiguration = computed(() => ({
+  inputSourceMode: inputSourceMode.value,
+  saveDirectory: saveDirectory.value.trim(),
+}))
 const manualPoNumbers = computed(() => normalizeManualPoInput(manualPoInput.value))
 const manualPoPreview = computed(() => manualPoNumbers.value.slice(0, 8))
 const todayIsoDate = computed(() => formatLocalIsoDate(new Date()))

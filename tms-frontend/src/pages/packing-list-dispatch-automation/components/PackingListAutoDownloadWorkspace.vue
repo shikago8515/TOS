@@ -36,6 +36,17 @@
             {{ executorHealth?.ok ? text('执行器就绪') : text('执行器未连接') }}
           </span>
           <span class="pad-tag"><AppIcon name="zap" /> Browser Approval</span>
+          <LocalAutomationScheduleButton
+            :automation-id="ENTRY_ID"
+            :automation-title="entry?.title || 'Dispatch 自动化'"
+            :route-path="entry?.routePath || '/web-automation/scenarios/packing-list-dispatch-automation'"
+            :file="selectedFile"
+            :account-key="selectedCredentialKey"
+            :executor-app-id="entry?.appId || ''"
+            executor-path="/api/run-packing-list-dispatch-automation-file"
+            :executor-token="entry?.localExecutorToken || ''"
+            :resolve-credentials="buildCredentialPayload"
+          />
         </div>
       </header>
 
@@ -291,6 +302,7 @@ import BrowserVisibilitySwitch from '../../../shared/ui/BrowserVisibilitySwitch.
 import { showAppAlert } from '../../../shared/ui/appAlert'
 import AutomationStartupProgress from '../../web-automation/components/AutomationStartupProgress.vue'
 import AutomationAccountProfileManager from '../../web-automation/components/AutomationAccountProfileManager.vue'
+import LocalAutomationScheduleButton from '../../web-automation/components/LocalAutomationScheduleButton.vue'
 import DownloadCenterModuleHistoryPanel from '../../download-center/components/DownloadCenterModuleHistoryPanel.vue'
 import PackingListBatchResumeCard from './PackingListBatchResumeCard.vue'
 import {

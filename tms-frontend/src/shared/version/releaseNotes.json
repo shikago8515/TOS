@@ -1,10 +1,14 @@
 {
   "version": "1.0.0-beta.3.162",
-  "date": "2026-08-20",
-  "noticeId": "2026-08-20-v1.0.0-beta.3.162",
-  "showPopup": false,
-  "added": [],
-  "improved": [],
+  "date": "2026-08-21",
+  "noticeId": "2026-08-21-v1.0.0-beta.3.162-local-schedules",
+  "showPopup": true,
+  "added": [
+    "Jessica 浏览器自动化新增本机定时任务，每条任务可独立上传 Excel 并在用户电脑执行"
+  ],
+  "improved": [
+    "小助手热更新、覆盖安装和卸载重装后保留本机定时任务，并支持配置备份恢复"
+  ],
   "fixed": [
     "规范化 Agent 数据持久化路径",
     "校验 Agent 数据持久化挂载",

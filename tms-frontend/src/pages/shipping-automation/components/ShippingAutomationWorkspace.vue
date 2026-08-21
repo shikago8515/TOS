@@ -32,6 +32,18 @@
             {{ executorHealth?.ok ? text('执行器就绪') : text('执行器未连接') }}
           </div>
           <span class="sa-tag"><AppIcon name="zap" /> InforNexus</span>
+          <LocalAutomationScheduleButton
+            :automation-id="SHIPPING_ENTRY_ID"
+            :automation-title="entry?.title || 'VENT'"
+            :route-path="entry?.routePath || '/web-automation/scenarios/shipping-automation'"
+            :file="selectedFile"
+            :account-key="selectedCredentialKey"
+            :configuration="localScheduleConfiguration"
+            :executor-app-id="entry?.appId || ''"
+            executor-path="/api/run-shipping-file"
+            :executor-token="entry?.localExecutorToken || ''"
+            :resolve-credentials="resolveRunCredentialsPayload"
+          />
         </div>
       </header>
 
@@ -311,6 +323,7 @@ import { useAppLanguage } from '../../../shared/i18n/appLanguage'
 import { showAppAlert } from '../../../shared/ui/appAlert'
 import AutomationStartupProgress from '../../web-automation/components/AutomationStartupProgress.vue'
 import AutomationAccountProfileManager from '../../web-automation/components/AutomationAccountProfileManager.vue'
+import LocalAutomationScheduleButton from '../../web-automation/components/LocalAutomationScheduleButton.vue'
 import DownloadCenterModuleHistoryPanel from '../../download-center/components/DownloadCenterModuleHistoryPanel.vue'
 import PackingListBatchResumeCard from '../../packing-list-auto-download/components/PackingListBatchResumeCard.vue'
 import ShippingPdfReconciliationPanel from '../../../features/shipping-pdf-reconciliation/ShippingPdfReconciliationPanel.vue'
@@ -446,6 +459,12 @@ const previewPdfDirectorySelectUrl = computed(() => { const b = String(entry?.ex
 const canSelectPreviewPdfDirectory = computed(() => Boolean(window.electronAPI?.selectDirectory || previewPdfDirectorySelectUrl.value))
 const executorSupportsPreviewPdfDirectoryPicker = computed(() => Boolean(window.electronAPI?.selectDirectory || executorHealth.value?.capabilities?.shippingPreviewPdfDirectoryPicker))
 const canRunShippingAutomation = computed(() => !sending.value)
+const localScheduleConfiguration = computed(() => ({
+  shipmentScanAction: 'assign-equipment-id',
+  downloadPreviewPdf: true,
+  previewPdfSaveDirectory: previewPdfSaveDirectory.value.trim(),
+  previewPdfDownloadDirectory: previewPdfSaveDirectory.value.trim(),
+}))
 const messageIconName = computed(() => { if (messageTone.value === 'success') return 'check-circle'; if (messageTone.value === 'error') return 'alert-circle'; if (messageTone.value === 'warning') return 'info'; return 'activity' })
 const activeShippingRun = computed(() => findShippingActiveRun(executorHealth.value))
 const previewPdfResultSummary = computed(() => summarizePreviewPdfResults(previewPdfResults.value))

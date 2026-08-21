@@ -32,6 +32,18 @@
             {{ executorHealth?.ok ? text('执行器就绪') : text('执行器未连接') }}
           </div>
           <span class="sa-tag"><AppIcon name="zap" /> InforNexus</span>
+          <LocalAutomationScheduleButton
+            :automation-id="TC_INV_ENTRY_ID"
+            :automation-title="entry?.title || 'XO-Trade Card INV amount'"
+            :route-path="entry?.routePath || '/web-automation/scenarios/xo-tc-inv-automation'"
+            :file="selectedFile"
+            :account-key="selectedCredentialKey"
+            :configuration="localScheduleConfiguration"
+            :executor-app-id="entry?.appId || ''"
+            executor-path="/api/run-xo-tc-inv-file"
+            :executor-token="entry?.localExecutorToken || ''"
+            :resolve-credentials="resolveRunCredentialsPayload"
+          />
         </div>
       </header>
 
@@ -255,6 +267,7 @@ import { showAppAlert } from '../../../shared/ui/appAlert'
 import { useAppLanguage } from '../../../shared/i18n/appLanguage'
 import AutomationStartupProgress from '../../web-automation/components/AutomationStartupProgress.vue'
 import AutomationAccountProfileManager from '../../web-automation/components/AutomationAccountProfileManager.vue'
+import LocalAutomationScheduleButton from '../../web-automation/components/LocalAutomationScheduleButton.vue'
 import DownloadCenterModuleHistoryPanel from '../../download-center/components/DownloadCenterModuleHistoryPanel.vue'
 import type { AutomationAppInfo } from '../../../types/electronApi'
 import type { AutomationRunFileInput, AutomationRunRecord, AutomationTemplate, LocalExecutorHealth } from '../../web-automation/webAutomationApi'
@@ -333,6 +346,11 @@ const previewPdfDirectorySelectUrl = computed(() => { const b = String(entry?.ex
 const canSelectPreviewPdfDirectory = computed(() => Boolean(window.electronAPI?.selectDirectory || previewPdfDirectorySelectUrl.value))
 const executorSupportsPreviewPdfDirectoryPicker = computed(() => Boolean(window.electronAPI?.selectDirectory || executorHealth.value?.capabilities?.xoTcInvPreviewPdfDirectoryPicker))
 const canRunTcInvAutomation = computed(() => !sending.value && hasStoredCredentials.value)
+const localScheduleConfiguration = computed(() => ({
+  downloadPreviewPdf: true,
+  previewPdfSaveDirectory: previewPdfSaveDirectory.value.trim(),
+  previewPdfDownloadDirectory: previewPdfSaveDirectory.value.trim(),
+}))
 const messageIconName = computed(() => { if (messageTone.value === 'success') return 'check-circle'; if (messageTone.value === 'error') return 'alert-circle'; if (messageTone.value === 'warning') return 'info'; return 'activity' })
 const startupActiveRun = computed(() => findTcInvActiveRun(executorHealth.value))
 const {

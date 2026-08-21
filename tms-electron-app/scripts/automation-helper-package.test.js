@@ -155,6 +155,29 @@ test('automation helper installers warn before stopping running automation', () 
   )
 })
 
+test('automation helper updates and uninstall keep local schedule data outside the install directory', () => {
+  const coreSource = fs.readFileSync(
+    path.join(scriptsDir, '..', 'automation-launcher', 'core.js'),
+    'utf8',
+  )
+  const bootstrapSource = fs.readFileSync(
+    path.join(scriptsDir, '..', 'automation-launcher', 'bootstrap.js'),
+    'utf8',
+  )
+
+  assert.match(coreSource, /process\.env\.APPDATA[\s\S]*return path\.join\(roamingRoot, appName\)/)
+  assert.match(bootstrapSource, /TMS_AUTOMATION_APP_NAME \|\| 'TOS'/)
+
+  for (const scriptName of helperInstallerScripts) {
+    const source = fs.readFileSync(path.join(scriptsDir, scriptName), 'utf8')
+    assert.doesNotMatch(
+      source,
+      /(?:RMDir|Remove-Item)[^\r\n]*(?:automation-schedules|APPDATA[^\r\n]*[\\/]TOS(?:[\\/'" ]|$))/i,
+      `${scriptName} must not delete the durable per-user schedule store`,
+    )
+  }
+})
+
 test('automation launcher reports helper version from the independent version file', () => {
   const source = fs.readFileSync(path.join(scriptsDir, '..', 'automation-launcher', 'server.js'), 'utf8')
 
