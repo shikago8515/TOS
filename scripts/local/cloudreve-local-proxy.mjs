@@ -12,6 +12,7 @@ import { CloudreveSqliteProvisioner } from './cloudreve-sso-provisioner.mjs'
 
 export const CLOUDREVE_PREFIX = '/tos/cloudreve'
 export const CLOUDREVE_ENTRY_COOKIE = 'TOS_CLOUDREVE_ENTRY'
+const CLOUDREVE_PUBLIC_PING_PATH = `${CLOUDREVE_PREFIX}/api/v4/site/ping`
 const CLOUDREVE_ENTRY_TTL_SECONDS = 8 * 60 * 60
 const CLOUDREVE_DISABLED_SERVICE_WORKER = `
 self.addEventListener('install', () => self.skipWaiting());
@@ -29,6 +30,10 @@ function splitRequestUrl(rawUrl) {
     pathname: rawUrl.slice(0, queryIndex),
     search: rawUrl.slice(queryIndex),
   }
+}
+
+function isPublicSitePing(method, pathname) {
+  return (method === 'GET' || method === 'HEAD') && pathname === CLOUDREVE_PUBLIC_PING_PATH
 }
 
 export function rewriteCloudreveRequestPath(rawUrl = '/') {
@@ -411,7 +416,7 @@ export function createCloudreveProxyServer(options = {}) {
       return
     }
 
-    if (pathname.startsWith(`${CLOUDREVE_PREFIX}/`)) {
+    if (pathname.startsWith(`${CLOUDREVE_PREFIX}/`) && !isPublicSitePing(request.method, pathname)) {
       if (isDirectLoginPage(pathname)) {
         redirectToTos(response, portalUrl)
         return

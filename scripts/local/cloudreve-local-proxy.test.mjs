@@ -75,6 +75,43 @@ test('proxies bare signed thumbnail URLs but keeps unrelated bare APIs closed', 
   }
 })
 
+test('keeps only the read-only Cloudreve site ping public for release health probes', async () => {
+  const upstreamRequests = []
+  const upstream = http.createServer((request, response) => {
+    upstreamRequests.push({ method: request.method, url: request.url })
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.end(JSON.stringify({ code: 0, data: '4.18.0' }))
+  })
+  await new Promise((resolve, reject) => {
+    upstream.once('error', reject)
+    upstream.listen(0, '127.0.0.1', resolve)
+  })
+
+  const proxy = createCloudreveProxyServer({
+    entrySecret: ENTRY_SECRET,
+    upstreamHost: '127.0.0.1',
+    upstreamPort: upstream.address().port,
+  })
+  await new Promise((resolve, reject) => {
+    proxy.once('error', reject)
+    proxy.listen(0, '127.0.0.1', resolve)
+  })
+
+  try {
+    const url = `http://127.0.0.1:${proxy.address().port}/tos/cloudreve/api/v4/site/ping`
+    const response = await fetch(url)
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), { code: 0, data: '4.18.0' })
+
+    const postResponse = await fetch(url, { method: 'POST' })
+    assert.equal(postResponse.status, 401)
+    assert.deepEqual(upstreamRequests, [{ method: 'GET', url: '/api/v4/site/ping' }])
+  } finally {
+    await new Promise(resolve => proxy.close(resolve))
+    await new Promise(resolve => upstream.close(resolve))
+  }
+})
+
 test('does not forward the TOS identity session cookie to Cloudreve upstream', async () => {
   let upstreamCookie = ''
   let upstreamHeaders = {}
