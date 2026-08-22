@@ -14,6 +14,9 @@ BACKEND_CONTAINER_DATA_DIR="${TOS_BACKEND_CONTAINER_DATA_DIR:-/app/data}"
 BACKEND_APPROVED_HOST_ROOT="${TOS_BACKEND_APPROVED_HOST_ROOT:-$ROOT}"
 VALIDATE_SHARED_UPLOADS="${TOS_BACKEND_VALIDATE_SHARED_UPLOADS:-1}"
 IDENTITY_LOCAL_READINESS_URL="${TOS_IDENTITY_LOCAL_READINESS_URL:-http://127.0.0.1:18088/actuator/health/readiness}"
+ALLOW_SAME_ORIGIN_CLOUDREVE="${TOS_ALLOW_SAME_ORIGIN_CLOUDREVE:-0}"
+ALLOW_INSECURE_HTTP="${TOS_ALLOW_INSECURE_HTTP:-0}"
+PUBLIC_CURL_PROTOCOL="=https"
 PERSISTENCE_PREFLIGHT_ERROR="Backend data persistence preflight failed."
 PERSISTENCE_VERIFICATION_ERROR="Backend data persistence verification failed."
 
@@ -99,6 +102,15 @@ require_command() {
 }
 
 validate_public_url_contract() {
+  case "$ALLOW_SAME_ORIGIN_CLOUDREVE" in
+    0|1) ;;
+    *) echo "TOS_ALLOW_SAME_ORIGIN_CLOUDREVE must be 0 or 1" >&2; return 1 ;;
+  esac
+  case "$ALLOW_INSECURE_HTTP" in
+    0|1) ;;
+    *) echo "TOS_ALLOW_INSECURE_HTTP must be 0 or 1" >&2; return 1 ;;
+  esac
+
   for variable_name in \
     TOS_PORTAL_PUBLIC_URL \
     TOS_IDENTITY_PUBLIC_BASE_URL \
@@ -112,18 +124,25 @@ validate_public_url_contract() {
   python3 - \
     "$TOS_PORTAL_PUBLIC_URL" \
     "$TOS_IDENTITY_PUBLIC_BASE_URL" \
-    "$TOS_CLOUDREVE_PUBLIC_BASE_URL" <<'PY'
+    "$TOS_CLOUDREVE_PUBLIC_BASE_URL" \
+    "$ALLOW_SAME_ORIGIN_CLOUDREVE" \
+    "$ALLOW_INSECURE_HTTP" <<'PY'
 import sys
 from urllib.parse import urlsplit
 
 
-def parse_https_base(name, value):
+allow_same_origin = sys.argv[4] == "1"
+allow_insecure_http = sys.argv[5] == "1"
+required_scheme = "http" if allow_insecure_http else "https"
+
+
+def parse_public_base(name, value):
     if value != value.strip() or any(ord(character) < 32 for character in value):
         raise SystemExit(f"{name} contains whitespace or control characters")
 
     parsed = urlsplit(value)
-    if parsed.scheme.lower() != "https":
-        raise SystemExit(f"{name} must use https://")
+    if parsed.scheme.lower() != required_scheme:
+        raise SystemExit(f"{name} must use {required_scheme}://")
     if not parsed.hostname:
         raise SystemExit(f"{name} must include a hostname")
     if parsed.username is not None or parsed.password is not None:
@@ -135,22 +154,39 @@ def parse_https_base(name, value):
         parsed.port
         hostname = parsed.hostname.rstrip(".").encode("idna").decode("ascii").lower()
     except (UnicodeError, ValueError) as error:
-        raise SystemExit(f"{name} is not a valid HTTPS URL: {error}") from error
+        raise SystemExit(f"{name} is not a valid public URL: {error}") from error
 
     if not hostname:
         raise SystemExit(f"{name} must include a valid hostname")
-    return hostname
+    port = parsed.port or (443 if required_scheme == "https" else 80)
+    return (required_scheme, hostname, port), parsed.path
 
 
-portal_host = parse_https_base("TOS_PORTAL_PUBLIC_URL", sys.argv[1])
-identity_host = parse_https_base("TOS_IDENTITY_PUBLIC_BASE_URL", sys.argv[2])
-cloudreve_host = parse_https_base("TOS_CLOUDREVE_PUBLIC_BASE_URL", sys.argv[3])
+portal_origin, portal_path = parse_public_base("TOS_PORTAL_PUBLIC_URL", sys.argv[1])
+identity_origin, identity_path = parse_public_base("TOS_IDENTITY_PUBLIC_BASE_URL", sys.argv[2])
+cloudreve_origin, cloudreve_path = parse_public_base("TOS_CLOUDREVE_PUBLIC_BASE_URL", sys.argv[3])
 
-if cloudreve_host in {portal_host, identity_host}:
+if allow_same_origin:
+    if not (portal_origin == identity_origin == cloudreve_origin):
+        raise SystemExit("same-origin Cloudreve mode requires all three URLs to use one origin")
+    if not (portal_path == "/tos" or portal_path.startswith("/tos/")):
+        raise SystemExit("same-origin TOS portal must be deployed below /tos/")
+    if not (identity_path == "/tos/identity-api" or identity_path.startswith("/tos/identity-api/")):
+        raise SystemExit("same-origin identity API must be deployed below /tos/identity-api")
+    if not (cloudreve_path == "/tos/cloudreve" or cloudreve_path.startswith("/tos/cloudreve/")):
+        raise SystemExit("same-origin Cloudreve must be deployed below /tos/cloudreve/")
+elif cloudreve_origin[1] in {portal_origin[1], identity_origin[1]}:
     raise SystemExit(
-        "TOS_CLOUDREVE_PUBLIC_BASE_URL must use a hostname distinct from both TOS and identity"
+        "TOS_CLOUDREVE_PUBLIC_BASE_URL must use a distinct hostname unless "
+        "TOS_ALLOW_SAME_ORIGIN_CLOUDREVE=1"
     )
 PY
+
+  if [ "$ALLOW_INSECURE_HTTP" = "1" ]; then
+    PUBLIC_CURL_PROTOCOL="=http"
+  else
+    PUBLIC_CURL_PROTOCOL="=https"
+  fi
 }
 
 validate_local_identity_readiness_url() {
@@ -190,11 +226,15 @@ probe_public_200_without_authelia() {
   local response_headers="$PUBLIC_PROBE_DIR/$artifact_name.headers"
   local status
 
+  local -a transport_args=(--proto "$PUBLIC_CURL_PROTOCOL")
+  if [ "$PUBLIC_CURL_PROTOCOL" = "=https" ]; then
+    transport_args+=(--tlsv1.2)
+  fi
+
   if ! status="$(curl \
     --silent \
     --show-error \
-    --proto '=https' \
-    --tlsv1.2 \
+    "${transport_args[@]}" \
     --max-redirs 0 \
     --connect-timeout 10 \
     --max-time 20 \

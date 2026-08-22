@@ -98,10 +98,18 @@ public record IdentityProperties(
      * 权限过滤后的导航目标。
      *
      * @param portalUrl TOS 门户地址
-     * @param cloudDriveUrl 独立 Cloudreve 地址
+     * @param cloudDriveUrl Cloudreve 地址
      * @param allowInsecureLoopback 是否仅在本机开发时允许不同 loopback hostname 使用 HTTP
+     * @param allowSameOriginCloudDrive 是否允许受控反向代理把 Cloudreve 放在 TOS 同一 origin 下
+     * @param allowInsecureTrustedHttp 是否临时允许受信网络边缘使用明文 HTTP
      */
-    public record Navigation(String portalUrl, String cloudDriveUrl, boolean allowInsecureLoopback) {
+    public record Navigation(
+            String portalUrl,
+            String cloudDriveUrl,
+            boolean allowInsecureLoopback,
+            boolean allowSameOriginCloudDrive,
+            boolean allowInsecureTrustedHttp
+    ) {
     }
 
     /**

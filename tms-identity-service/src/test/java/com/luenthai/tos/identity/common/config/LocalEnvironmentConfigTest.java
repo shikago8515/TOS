@@ -188,6 +188,19 @@ class LocalEnvironmentConfigTest {
         );
     }
 
+    @Test
+    void mapsExplicitSameOriginAndTrustedHttpDeploymentFlags() throws Exception {
+        runProbe(
+                temporaryDirectory,
+                Map.of(
+                        "TOS_IDENTITY_ALLOW_SAME_ORIGIN_CLOUD_DRIVE", "true",
+                        "TOS_IDENTITY_ALLOW_INSECURE_TRUSTED_HTTP", "true"
+                ),
+                "identity.navigation.allow-same-origin-cloud-drive", "true",
+                "identity.navigation.allow-insecure-trusted-http", "true"
+        );
+    }
+
     private void writeEnvironmentFile(Path path, String databasePassword, String displayName) throws IOException {
         Files.writeString(
                 path,
@@ -240,6 +253,8 @@ class LocalEnvironmentConfigTest {
         removeEnvironmentVariable(environment, "SPRING_APPLICATION_JSON");
         removeEnvironmentVariable(environment, "TOS_IDENTITY_DEV_SMTP_CONFIG_PATH");
         removeEnvironmentVariable(environment, "TOS_IDENTITY_ALLOW_INSECURE_LOOPBACK");
+        removeEnvironmentVariable(environment, "TOS_IDENTITY_ALLOW_SAME_ORIGIN_CLOUD_DRIVE");
+        removeEnvironmentVariable(environment, "TOS_IDENTITY_ALLOW_INSECURE_TRUSTED_HTTP");
         removeEnvironmentVariable(environment, "TOS_IDENTITY_SMTP_HOST");
         removeEnvironmentVariable(environment, "TOS_IDENTITY_SMTP_PORT");
         removeEnvironmentVariable(environment, "TOS_IDENTITY_SMTP_USERNAME");

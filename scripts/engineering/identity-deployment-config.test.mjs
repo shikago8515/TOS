@@ -153,7 +153,7 @@ test('public TOS include disables inherited Authelia without adding another auth
   assert.deepEqual(directiveValues(source, 'auth_basic'), ['off'])
   assertNoAutheliaInclude(source, 'nginx-public-tos-no-authelia.inc.conf')
   assert.doesNotMatch(activeConfiguration(source), /^\s*proxy_pass\s+/mi)
-  assert.match(source, /Cloudreve must use a different HTTPS hostname/)
+  assert.match(source, /Cloudreve may use the explicit same-origin SSO bridge/)
 })
 
 test('Cloudreve example uses an independent HTTPS server without Authelia', async () => {
@@ -168,6 +168,21 @@ test('Cloudreve example uses an independent HTTPS server without Authelia', asyn
   assert.match(source, /^\s*proxy_set_header\s+X-Forwarded-For\s+\$remote_addr;/mi)
   assert.match(source, /^\s*proxy_set_header\s+Forwarded\s+"";/mi)
   assert.doesNotMatch(source, /TOS_SESSION|XSRF-TOKEN/)
+})
+
+test('integrated Cloudreve template routes every guarded path through the SSO bridge', async () => {
+  const source = await readDeploymentFile('nginx-cloudreve-integrated.locations.conf')
+
+  for (const route of ['/tos/cloudreve', '/tos/cloudreve-sso', '/tos/cloudreve/']) {
+    assert.match(source, new RegExp(route.replaceAll('/', '\\/')))
+  }
+  assert.ok(directiveValues(source, 'auth_request').every((value) => value === 'off'))
+  assert.ok(directiveValues(source, 'auth_basic').every((value) => value === 'off'))
+  assertNoAutheliaInclude(source, 'nginx-cloudreve-integrated.locations.conf')
+  assert.match(source, /proxy_pass http:\/\/127\.0\.0\.1:15212;/)
+  assert.doesNotMatch(source, /proxy_pass http:\/\/127\.0\.0\.1:15212\//)
+  assert.match(source, /^\s*proxy_set_header\s+X-Forwarded-For\s+\$remote_addr;/mi)
+  assert.match(source, /^\s*proxy_set_header\s+Forwarded\s+"";/mi)
 })
 
 test('Compose keeps Java private, secure, and aligned with its readiness probe', async () => {
@@ -232,14 +247,15 @@ test('FastAPI include has exactly one Java auth_request and overwrites trusted i
   assert.match(source, /^\s*proxy_set_header\s+X-Forwarded-User\s+\$tos_identity_username;/mi)
 })
 
-test('deployment README keeps the Java and independent Cloudreve authentication boundary explicit', async () => {
+test('deployment README keeps the Java and integrated Cloudreve SSO boundary explicit', async () => {
   const source = await readDeploymentFile('README.md')
 
   for (const route of ['/tos/', '/tos/identity-api/', '/tos/desktop-api/', '/tos/cloudreve/']) {
     assert.match(source, new RegExp(route.replaceAll('/', '\\/')))
   }
-  assert.match(source, /两者 hostname 必须不同/)
-  assert.match(source, /禁止继续从 TOS 主机名反向代理 Cloudreve/)
+  assert.match(source, /启用同源 SSO 模式/)
+  assert.match(source, /nginx-cloudreve-integrated\.locations\.conf/)
+  assert.match(source, /bridge 向原始 Cloudreve/)
   assert.match(source, /nginx-cloudreve-independent-server\.example\.conf/)
   assert.match(source, /Authelia 只允许保留给 TOS 之外的运维入口/)
   assert.match(source, /必须显式\s+`auth_request off`/)

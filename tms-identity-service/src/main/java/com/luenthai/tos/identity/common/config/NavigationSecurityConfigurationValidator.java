@@ -9,7 +9,7 @@ import org.springframework.beans.factory.InitializingBean;
 import org.springframework.stereotype.Component;
 
 /**
- * 启动期导航安全校验，确保正式 Cloudreve 与 TOS 浏览器会话处于不同主机边界。
+ * 启动期导航安全校验；默认隔离 Cloudreve origin，仅允许显式受控的同源 SSO 反向代理。
  */
 @Component
 public class NavigationSecurityConfigurationValidator implements InitializingBean {
@@ -23,7 +23,7 @@ public class NavigationSecurityConfigurationValidator implements InitializingBea
     }
 
     /**
-     * 校验绝对 URL、传输协议和正式环境独立 hostname，不尝试用代理过滤替代同源隔离。
+     * 校验绝对 URL、传输协议以及同源 Cloudreve 的显式部署开关。
      */
     @Override
     public void afterPropertiesSet() {
@@ -31,27 +31,41 @@ public class NavigationSecurityConfigurationValidator implements InitializingBea
         URI cloudDrive = absoluteHttpUri(
                 properties.navigation().cloudDriveUrl(), "TOS_IDENTITY_CLOUD_DRIVE_URL"
         );
-        if (normalizeHostname(portal.getHost()).equals(normalizeHostname(cloudDrive.getHost()))) {
-            throw invalid("Cloudreve 必须始终使用与 TOS 不同的 hostname");
+        boolean sameHostname = normalizeHostname(portal.getHost())
+                .equals(normalizeHostname(cloudDrive.getHost()));
+        boolean sameOrigin = originKey(portal).equals(originKey(cloudDrive));
+        if (sameHostname && !properties.navigation().allowSameOriginCloudDrive()) {
+            throw invalid("Cloudreve 与 TOS 共享 Cookie hostname 时必须显式启用受控反向代理模式");
+        }
+        if (properties.navigation().allowSameOriginCloudDrive() && !sameOrigin) {
+            throw invalid("受控同源 Cloudreve 必须与 TOS 使用完全相同的 scheme、hostname 和 port");
+        }
+        if (sameOrigin) {
+            requireIntegratedCloudDrivePath(cloudDrive);
         }
         boolean loopbackDevelopment = !properties.session().secureCookie()
                 && properties.navigation().allowInsecureLoopback()
                 && isLoopback(portal.getHost())
                 && isLoopback(cloudDrive.getHost());
-        if (!properties.session().secureCookie() && !loopbackDevelopment) {
-            throw invalid("非 loopback 开发模式必须启用 Secure Cookie");
+        boolean trustedHttpDeployment = !properties.session().secureCookie()
+                && properties.navigation().allowInsecureTrustedHttp()
+                && sameOrigin
+                && "http".equalsIgnoreCase(portal.getScheme())
+                && "http".equalsIgnoreCase(cloudDrive.getScheme());
+        if (!properties.session().secureCookie() && !loopbackDevelopment && !trustedHttpDeployment) {
+            throw invalid("非 loopback 或受信 HTTP 过渡模式必须启用 Secure Cookie");
         }
-        if (!loopbackDevelopment) {
+        if (!loopbackDevelopment && !trustedHttpDeployment) {
             requireProductionSessionCookie();
             requireHttps(portal, "TOS_IDENTITY_PORTAL_URL");
             requireHttps(cloudDrive, "TOS_IDENTITY_CLOUD_DRIVE_URL");
-            rejectCloudDriveCorsOrigin(cloudDrive);
+            rejectCloudDriveCorsOrigin(portal, cloudDrive);
             return;
         }
         requireDevelopmentSessionCookie();
         requireHttpOrHttps(portal, "TOS_IDENTITY_PORTAL_URL");
         requireHttpOrHttps(cloudDrive, "TOS_IDENTITY_CLOUD_DRIVE_URL");
-        rejectCloudDriveCorsOrigin(cloudDrive);
+        rejectCloudDriveCorsOrigin(portal, cloudDrive);
     }
 
     private void requireProductionSessionCookie() {
@@ -74,7 +88,9 @@ public class NavigationSecurityConfigurationValidator implements InitializingBea
             String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
             if (!uri.isAbsolute() || uri.getHost() == null || uri.getHost().isBlank()
                     || !("http".equals(scheme) || "https".equals(scheme))
-                    || uri.getUserInfo() != null) {
+                    || uri.getUserInfo() != null
+                    || uri.getQuery() != null
+                    || uri.getFragment() != null) {
                 throw invalid(key + " 必须是无用户信息的绝对 HTTP(S) URL");
             }
             return uri;
@@ -114,7 +130,17 @@ public class NavigationSecurityConfigurationValidator implements InitializingBea
         return IDN.toASCII(normalized, IDN.USE_STD3_ASCII_RULES).toLowerCase(Locale.ROOT);
     }
 
-    private void rejectCloudDriveCorsOrigin(URI cloudDrive) {
+    private void requireIntegratedCloudDrivePath(URI cloudDrive) {
+        String path = cloudDrive.getPath() == null ? "" : cloudDrive.getPath();
+        if (!("/tos/cloudreve".equals(path) || path.startsWith("/tos/cloudreve/"))) {
+            throw invalid("同源 Cloudreve 必须部署在 /tos/cloudreve/ 路径下");
+        }
+    }
+
+    private void rejectCloudDriveCorsOrigin(URI portal, URI cloudDrive) {
+        if (originKey(portal).equals(originKey(cloudDrive))) {
+            return;
+        }
         List<String> allowedOrigins = properties.cors().allowedOrigins() == null
                 ? List.of()
                 : properties.cors().allowedOrigins();

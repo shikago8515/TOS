@@ -203,3 +203,36 @@ test('SSO callback preserves browser caches and configures the local runtime onl
     await new Promise(resolve => server.close(resolve))
   }
 })
+
+test('server bridge can provision accounts without rewriting deployed Cloudreve runtime', async () => {
+  let configurationCalls = 0
+  const server = createCloudreveProxyServer({
+    listenPort: 0,
+    manageLocalRuntime: false,
+    provisioner: {
+      enabled: true,
+      async configureLocalRuntime() {
+        configurationCalls += 1
+      },
+      async provision() {
+        return { status: 'exists' }
+      },
+    },
+    ssoBridge: {
+      async createBrowserSession() {
+        throw new Error('not used')
+      },
+    },
+  })
+  await new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', resolve)
+  })
+
+  try {
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(configurationCalls, 0)
+  } finally {
+    await new Promise(resolve => server.close(resolve))
+  }
+})

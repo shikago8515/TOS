@@ -124,6 +124,8 @@ identity:
     portal-url: https://tos.example.internal/
     cloud-drive-url: https://cloud.tos.example.internal/tos/cloudreve/
     allow-insecure-loopback: false
+    allow-same-origin-cloud-drive: false
+    allow-insecure-trusted-http: false
   cloud-drive-sso:
     secret: ""
     ticket-ttl: PT1M

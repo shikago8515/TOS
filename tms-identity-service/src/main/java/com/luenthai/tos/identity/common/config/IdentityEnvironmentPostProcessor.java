@@ -116,6 +116,14 @@ public final class IdentityEnvironmentPostProcessor implements EnvironmentPostPr
         mappings.put("TOS_IDENTITY_PORTAL_URL", "identity.navigation.portal-url");
         mappings.put("TOS_IDENTITY_CLOUD_DRIVE_URL", "identity.navigation.cloud-drive-url");
         mappings.put("TOS_IDENTITY_ALLOW_INSECURE_LOOPBACK", "identity.navigation.allow-insecure-loopback");
+        mappings.put(
+                "TOS_IDENTITY_ALLOW_SAME_ORIGIN_CLOUD_DRIVE",
+                "identity.navigation.allow-same-origin-cloud-drive"
+        );
+        mappings.put(
+                "TOS_IDENTITY_ALLOW_INSECURE_TRUSTED_HTTP",
+                "identity.navigation.allow-insecure-trusted-http"
+        );
         mappings.put("TOS_IDENTITY_CLOUD_SSO_SECRET", "identity.cloud-drive-sso.secret");
         mappings.put("TOS_IDENTITY_CLOUD_SSO_TICKET_TTL", "identity.cloud-drive-sso.ticket-ttl");
         mappings.put("TOS_IDENTITY_NOTIFICATION_INGRESS_SECRET", "identity.notification-ingress.secret");

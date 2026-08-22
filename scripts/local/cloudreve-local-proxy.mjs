@@ -327,6 +327,8 @@ export function createCloudreveProxyServer(options = {}) {
       ?? process.env.TOS_CLOUDREVE_LOCAL_STORAGE_PATH_RULE
       ?? '/cloudreve/data/uploads/{uid}/{path}',
   }
+  const manageLocalRuntime = options.manageLocalRuntime
+    ?? process.env.TOS_CLOUDREVE_MANAGE_LOCAL_RUNTIME !== 'false'
   const provisioner = options.provisioner ?? new CloudreveSqliteProvisioner({
     databasePath: process.env.TOS_CLOUDREVE_DB_PATH,
     scriptPath: process.env.TOS_CLOUDREVE_PROVISIONER_SCRIPT,
@@ -343,7 +345,9 @@ export function createCloudreveProxyServer(options = {}) {
   })
   let localRuntimeConfigurationPromise = null
   const ensureLocalRuntimeConfigured = () => {
-    if (!provisioner.enabled) return Promise.resolve()
+    // 服务器复用已经上线的 Cloudreve SQLite、站点 URL 和存储策略，只允许
+    // provisioner 创建 SSO 账号；本地开发才主动重写运行配置。
+    if (!provisioner.enabled || !manageLocalRuntime) return Promise.resolve()
     if (!localRuntimeConfigurationPromise) {
       localRuntimeConfigurationPromise = Promise.resolve()
         .then(() => provisioner.configureLocalRuntime(localRuntimeConfiguration))

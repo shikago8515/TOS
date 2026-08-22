@@ -98,7 +98,7 @@ class VerificationCodeServiceTest {
                 new IdentityProperties.Bootstrap("", "", "", ""),
                 new IdentityProperties.Gateway(""),
                 new IdentityProperties.Navigation(
-                        "https://tos.example.test/", "https://cloud.example.test/", false
+                        "https://tos.example.test/", "https://cloud.example.test/", false, false, false
                 ),
                 new IdentityProperties.Registration(true),
                 new IdentityProperties.Verification(

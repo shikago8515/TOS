@@ -53,7 +53,7 @@ class EnterpriseOidcConfigurationValidatorTest {
         IdentityProperties identity = new IdentityProperties(
                 null, null, null, null, null,
                 new IdentityProperties.Navigation(
-                        "https://tos.example.test/", "https://cloud.example.test/", allowInsecureLoopback
+                        "https://tos.example.test/", "https://cloud.example.test/", allowInsecureLoopback, false, false
                 ),
                 null, null, null
         );

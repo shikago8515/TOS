@@ -20,7 +20,7 @@ class NavigationControllerTest {
         IdentityProperties properties = new IdentityProperties(
                 null, null, null, null, null,
                 new IdentityProperties.Navigation(
-                        "https://tos.example.test/", "https://cloud.example.test/tos/cloudreve/", false
+                        "https://tos.example.test/", "https://cloud.example.test/tos/cloudreve/", false, false, false
                 ),
                 null, null, null
         );
