@@ -6,10 +6,13 @@ import {
   buildInspectionReportPdfOptions,
   buildInspectionReportVersionCandidates,
   buildTradeBeyondInspectionReportDetailUrl,
+  buildTradeBeyondInspectionReportFilterQuery,
+  buildTradeBeyondInspectionReportFilterUrl,
   buildTradeBeyondInspectionReportListUrl,
   buildTradeBeyondInspectionReportPreviewUrl,
   buildTradeBeyondInspectionReportQueryUrl,
   extractTradeBeyondInspectionReportRecords,
+  fetchTradeBeyondInspectionReportFilterOptions,
   installTradeBeyondBearerRoute,
   isInspectionReportPreviewVersionError,
   isRecoverableInspectionReportBrowserInterruption,
@@ -25,8 +28,10 @@ import {
   resolveUnusedFilePath,
   resolveInspectionReportDownloadConcurrency,
   resolveInspectionReportPdfWorkerCount,
+  resolveTradeBeyondInspectionReportFilterFields,
   runInspectionReportPdfWorkerPool,
   runInspectionReportRetryQueue,
+  switchTradeBeyondWorkingFactoryAuthorization,
   takeInspectionReportRenderSessionBatch,
 } from "./tradebeyond-workflow.mjs";
 import {
@@ -91,6 +96,139 @@ assert.equal(
   buildTradeBeyondInspectionReportPreviewUrl("QCR2607-170584", 2),
   "https://adidas.tradebeyond.com/document-review/quality/inspectReport/QCR2607-170584/2",
 );
+assert.equal(
+  buildTradeBeyondInspectionReportFilterQuery({
+    dateFilterMode: "range",
+    reportDateFrom: "2026-07-01",
+    reportDateTo: "2026-08-01",
+    inspectors: ["Andy Kang", "Blair Yang"],
+    factories: ["1L8006 DANDONG SLT GARMENT INDUSTRY CO., LTD", "1L8012 DALIAN VENT D'EST LAVODO & GARMENTS CO.,LTD"],
+    fields: {
+      reportDate: { fieldId: "reportDate" },
+      inspectors: { fieldId: "inspectors" },
+      factory: { fieldId: "factory" },
+    },
+  }),
+  "reportDate>2026/07/01;,;reportDate<2026/08/01;,;inspectors~Andy Kang;||;inspectors~Blair Yang;,;factory~1L8006 DANDONG SLT GARMENT INDUSTRY CO., LTD;||;factory~1L8012 DALIAN VENT D'EST LAVODO & GARMENTS CO.,LTD",
+);
+assert.equal(
+  new URL(buildTradeBeyondInspectionReportFilterUrl({
+    page: 1,
+    pageSize: 100,
+    factories: ["Factory A"],
+  })).searchParams.get("cbxql"),
+  "factory~Factory A",
+);
+assert.deepEqual(resolveTradeBeyondInspectionReportFilterFields({
+  columns: [
+    { fieldId: "reportDateV2", name: "Report Date", type: "Date", esMapping: "reportDateV2:reportDate:timestamp" },
+    { fieldId: "inspectorText", name: "Inspector(s)", type: "Text", esMapping: "inspectorText:inspectorsValue:string" },
+    { fieldId: "factoryLink", name: "Factory Name", type: "Hyperlink", esMapping: "factoryLink:factory.name:string" },
+  ],
+}), {
+  reportDate: { fieldId: "reportDateV2", label: "Report Date", type: "Date" },
+  inspectors: { fieldId: "inspectorText", label: "Inspector(s)", type: "Text" },
+  factory: { fieldId: "factoryLink", label: "Factory Name", type: "Hyperlink" },
+});
+const filterOptionRequests = [];
+const filterOptions = await fetchTradeBeyondInspectionReportFilterOptions({
+  baseUrl: "https://adidas.tradebeyond.com",
+  headers: { Authorization: "Bearer test-token" },
+  fetchImpl: async (url) => {
+    filterOptionRequests.push(url);
+    let payload;
+    if (url.includes("/api/users/current")) {
+      payload = {
+        accountCompanyList: [{
+          id: "40288e2f9e01d2ca019e035a5b99110a",
+          refEntity: "FACT",
+          refNo: "1L8006",
+          name: "Factory A",
+        }],
+      };
+    } else if (url.includes("/api/views/v2/inspectReportView")) {
+      payload = {
+        columns: [
+          { fieldId: "reportDateV2", name: "Report Date", type: "Date" },
+          { fieldId: "inspectorText", name: "Inspector(s)", type: "Text" },
+          { fieldId: "factoryLink", name: "Factory Name", type: "Hyperlink" },
+        ],
+      };
+    } else {
+      payload = {
+        totalPage: 99,
+        records: [
+          { reportNo: "QCR2608-000001", inspectors: "Blair Yang" },
+          { reportNo: "QCR2608-000002", inspectors: "Andy Kang" },
+          { reportNo: "QCR2608-000003", inspectors: "Blair Yang" },
+        ],
+      };
+    }
+    return new Response(JSON.stringify(payload), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  },
+});
+assert.equal(filterOptionRequests.length, 3);
+assert.equal(
+  filterOptionRequests.filter((url) => url.includes("/api/inspectReport/view/inspectReportView")).length,
+  1,
+);
+assert.deepEqual(filterOptions.inspectors, ["Andy Kang", "Blair Yang"]);
+assert.deepEqual(filterOptions.factories, [{
+  id: "40288e2f9e01d2ca019e035a5b99110a",
+  code: "1L8006",
+  domainId: "40288e2f9e01d2ca019e035a5b99110a",
+  refNo: "1L8006",
+  name: "Factory A",
+}]);
+const makeTestJwt = (domainId) => [
+  Buffer.from(JSON.stringify({ alg: "none" })).toString("base64url"),
+  Buffer.from(JSON.stringify({ domain_id: domainId })).toString("base64url"),
+  "signature",
+].join(".");
+const sourceFactoryToken = makeTestJwt("VDID-SOURCE");
+const targetFactoryToken = makeTestJwt("VDID-TARGET");
+const factorySwitchRequests = [];
+const switchedFactoryAuthorization = await switchTradeBeyondWorkingFactoryAuthorization({
+  authorization: {
+    authMethod: "request",
+    headers: { Authorization: `Bearer ${sourceFactoryToken}` },
+  },
+  baseUrl: "https://adidas.tradebeyond.com",
+  factory: { domainId: "VDID-TARGET", name: "Dynamic Factory" },
+  fetchImpl: async (url, init = {}) => {
+    factorySwitchRequests.push({ url, init });
+    return {
+      ok: true,
+      status: 200,
+      text: async () => url.includes("checkSwitchVendor")
+        ? JSON.stringify(targetFactoryToken)
+        : "true",
+    };
+  },
+});
+assert.equal(factorySwitchRequests.length, 2);
+assert.equal(
+  factorySwitchRequests[0].url,
+  "https://adidas.tradebeyond.com/api/users/checkSwitchVendor/domainId=VDID-TARGET",
+);
+assert.equal(factorySwitchRequests[1].url, "https://adidas.tradebeyond.com/api/auth/login?action=CREATE");
+assert.equal(factorySwitchRequests[1].init.method, "POST");
+assert.equal(factorySwitchRequests[1].init.body, targetFactoryToken);
+assert.equal(switchedFactoryAuthorization.headers.Authorization, `Bearer ${targetFactoryToken}`);
+let sameFactoryRequestCount = 0;
+const sameFactoryAuthorization = await switchTradeBeyondWorkingFactoryAuthorization({
+  authorization: { headers: { Authorization: `Bearer ${targetFactoryToken}` } },
+  factory: { domainId: "VDID-TARGET", name: "Dynamic Factory" },
+  fetchImpl: async () => {
+    sameFactoryRequestCount += 1;
+    throw new Error("same factory should not call the switch API");
+  },
+});
+assert.equal(sameFactoryRequestCount, 0);
+assert.equal(sameFactoryAuthorization.headers.Authorization, `Bearer ${targetFactoryToken}`);
 assert.equal(isInspectionReportPreviewVersionError({
   code: "TRADEBEYOND_PREVIEW_LOAD_ERROR",
 }), true);
@@ -564,6 +702,10 @@ await installTradeBeyondBearerRoute({
       Authorization: "Bearer request-login-token",
     },
   },
+  authorizationByReportNo: new Map([[
+    "QCR2607-401900",
+    { headers: { Authorization: "Bearer factory-scoped-token" } },
+  ]]),
   baseUrl: "https://adidas.tradebeyond.com",
 });
 assert.equal(registeredRoutePattern, "https://adidas.tradebeyond.com/**");
@@ -574,10 +716,21 @@ await registeredRouteHandler({
   },
   request: () => ({
     allHeaders: async () => ({ accept: "text/html" }),
+    url: () => "https://adidas.tradebeyond.com/document-review/quality/inspectReport/QCR2607-401900",
+  }),
+});
+assert.equal(continuedHeaders.Authorization, "Bearer factory-scoped-token");
+assert.equal(continuedHeaders.accept, "text/html");
+await registeredRouteHandler({
+  continue: async ({ headers }) => {
+    continuedHeaders = headers;
+  },
+  request: () => ({
+    allHeaders: async () => ({ accept: "application/javascript" }),
+    url: () => "https://adidas.tradebeyond.com/chunk-app.js",
   }),
 });
 assert.equal(continuedHeaders.Authorization, "Bearer request-login-token");
-assert.equal(continuedHeaders.accept, "text/html");
 
 assert.deepEqual(
   extractTradeBeyondInspectionReportRecords({
@@ -742,6 +895,9 @@ const reportDateOnly = validateInspectionReportWorkbookPayload({
   inputSourceMode: "report-date",
   reportDateFrom: "2026-07-24",
   reportDateTo: "2026-07-28",
+  dateFilterMode: "range",
+  inspectors: ["Andy Kang", "Blair Yang"],
+  factories: [{ id: "1", name: "Factory A" }],
 }, {
   normalizeUploadFileName: () => "",
   xlsx: {},
@@ -749,6 +905,9 @@ const reportDateOnly = validateInspectionReportWorkbookPayload({
 assert.equal(reportDateOnly.inputSourceMode, "report-date");
 assert.equal(reportDateOnly.reportDateFrom, "2026-07-24");
 assert.equal(reportDateOnly.reportDateTo, "2026-07-28");
+assert.equal(reportDateOnly.dateFilterMode, "range");
+assert.deepEqual(reportDateOnly.inspectors, ["Andy Kang", "Blair Yang"]);
+assert.deepEqual(reportDateOnly.factories, ["Factory A"]);
 assert.deepEqual(reportDateOnly.groups, []);
 
 const workflowSource = await readFile(new URL("./tradebeyond-workflow.mjs", import.meta.url), "utf8");

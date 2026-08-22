@@ -1,3 +1,41 @@
+## [1.0.0-beta.3.166](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.165...v1.0.0-beta.3.166) (2026-08-21)
+
+### Reverts
+
+* Revert "fix: 打包时展开 pnpm 依赖链接" ([0a6a48b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0a6a48b69397163b6f5370c06702ad4246eae9ae))
+
+## [1.0.0-beta.3.165](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.164...v1.0.0-beta.3.165) (2026-08-21)
+
+### Bug Fixes
+
+* 打包时展开 pnpm 依赖链接 ([f2d1fbb](http://172.16.48.208:3001/luenthai-ai/TOS/commit/f2d1fbb0e5f89d194ffe3c504276f406568d96fd))
+
+## [1.0.0-beta.3.164](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.163...v1.0.0-beta.3.164) (2026-08-21)
+
+### Features
+
+* 新增本机浏览器自动化定时任务 ([5a6f01b](http://172.16.48.208:3001/luenthai-ai/TOS/commit/5a6f01b2b1f493a58f6766bc7ec5fb732426aaf9))
+
+### Bug Fixes
+
+* 补充定时任务本机请求边界 ([c348fbc](http://172.16.48.208:3001/luenthai-ai/TOS/commit/c348fbce284f68be86aa353ce25e48e285b781d5))
+
+## [1.0.0-beta.3.163](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.162...v1.0.0-beta.3.163) (2026-08-21)
+
+### Bug Fixes
+
+* 修复 TC INV 多明细汇总区错位 ([df8d27f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/df8d27f751b97399209d43b99207c95f4cdab410))
+* 补齐验货报告筛选文案翻译 ([7876430](http://172.16.48.208:3001/luenthai-ai/TOS/commit/7876430a8172a1d20cbecfdc6f8bf2436b87b85d))
+
+## [1.0.0-beta.3.162](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.161...v1.0.0-beta.3.162) (2026-08-20)
+
+### Bug Fixes
+
+* 允许只读分析安全返回普通文本 ([35cc752](http://172.16.48.208:3001/luenthai-ai/TOS/commit/35cc752879998411e3a4ab521c5de3d8640cd670))
+* 持久化服务器 Agent 运行数据 ([0cc069f](http://172.16.48.208:3001/luenthai-ai/TOS/commit/0cc069f22361ed0f33b849f6acc2bb2a88f0265c))
+* 校验 Agent 数据持久化挂载 ([5118b02](http://172.16.48.208:3001/luenthai-ai/TOS/commit/5118b02aa34031ee3fe7d316f555c2dd67adc5e0))
+* 规范化 Agent 数据持久化路径 ([9de73b8](http://172.16.48.208:3001/luenthai-ai/TOS/commit/9de73b8178276f6a224daf3baf60e74813f443e3))
+
 ## [1.0.0-beta.3.161](http://172.16.48.208:3001/luenthai-ai/TOS/compare/v1.0.0-beta.3.160...v1.0.0-beta.3.161) (2026-08-20)
 
 ### Bug Fixes

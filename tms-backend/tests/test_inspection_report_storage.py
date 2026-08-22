@@ -96,6 +96,10 @@ class InspectionReportStorageContractTest(unittest.TestCase):
                     "source_mode": "report-date",
                     "report_date_from": "2026-06-01",
                     "report_date_to": "2026-08-04",
+                    "date_filter_mode": "range",
+                    "inspectors": json.dumps(["Andy Kang", "Blair Yang"]),
+                    "factories": json.dumps([{"id": "fact-1", "code": "1L8006", "domainId": "VDID2605-000318", "name": "Factory A"}]),
+                    "filter_fields": json.dumps({"factory": {"fieldId": "factory", "label": "Factory Name", "type": "Hyperlink"}}),
                 },
             )
 
@@ -133,6 +137,10 @@ class InspectionReportStorageContractTest(unittest.TestCase):
                 source_mode="report-date",
                 report_date_from="2026-06-01",
                 report_date_to="2026-08-04",
+                date_filter_mode="range",
+                inspectors=json.dumps(["Andy Kang"]),
+                factories=json.dumps([{"id": "fact-1", "code": "1L8006", "domainId": "VDID2605-000318", "name": "Factory A"}]),
+                filter_fields=json.dumps({"reportDate": {"fieldId": "reportDate"}}),
                 source_file=None,
             ))
 
@@ -140,6 +148,10 @@ class InspectionReportStorageContractTest(unittest.TestCase):
         self.assertEqual(response["batch"]["sourceMode"], "report-date")
         self.assertEqual(response["batch"]["reportDateFrom"], "2026-06-01")
         self.assertEqual(response["batch"]["reportDateTo"], "2026-08-04")
+        self.assertEqual(response["batch"]["dateFilterMode"], "range")
+        self.assertEqual(response["batch"]["inspectors"], ["Andy Kang"])
+        self.assertEqual(response["batch"]["factories"][0]["name"], "Factory A")
+        self.assertEqual(response["batch"]["factories"][0]["domainId"], "VDID2605-000318")
         self.assertEqual(captured_batch["source_file_name"], "report-date-query.json")
         self.assertEqual(put_object.call_args.kwargs["content_type"], "application/json")
 

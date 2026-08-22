@@ -7,9 +7,10 @@ import unittest
 from copy import copy
 from datetime import date
 from pathlib import Path
-from typing import Iterable
+from typing import Any, Iterable
 
 import openpyxl
+from openpyxl.cell.cell import MergedCell
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 
 
@@ -253,6 +254,97 @@ Invoice Total 1478.84
                 self.assertEqual(sheet["J39"].value, "=SUM(J26:J37)")
                 self.assertIn("B37:C37", {str(range_ref) for range_ref in sheet.merged_cells.ranges})
                 self.assertIn("J37:L37", {str(range_ref) for range_ref in sheet.merged_cells.ranges})
+            finally:
+                workbook.close()
+
+    def test_fill_template_preserves_summary_layout_when_one_detail_row_is_inserted(self) -> None:
+        document = self._build_document_with_line_count(11)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            result = self.module.fill_template(document, temp_dir)
+            workbook = openpyxl.load_workbook(result["output_path"], data_only=False)
+            try:
+                sheet = workbook["TMS INV"]
+                merged_ranges = {str(range_ref) for range_ref in sheet.merged_cells.ranges}
+
+                self.assertEqual(sheet["J38"].value, "=SUM(J26:J36)")
+                self.assertEqual(sheet["D41"].value, "VAT")
+                self.assertEqual(sheet["J42"].value, "=SUM(J38:J41)")
+                self.assertIn("D38:E38", merged_ranges)
+                self.assertIn("F38:I38", merged_ranges)
+                self.assertIn("J38:L38", merged_ranges)
+                self.assertIn("A42:E42", merged_ranges)
+                self.assertIn("J42:L42", merged_ranges)
+                self.assertIn("A44:L44", merged_ranges)
+                self.assertNotIn("F38:L38", merged_ranges)
+                self.assertNotIn("A43:L43", merged_ranges)
+            finally:
+                workbook.close()
+
+    def test_fill_template_expands_print_area_when_detail_rows_are_inserted(self) -> None:
+        document = self._build_document_with_line_count(11)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            result = self.module.fill_template(document, temp_dir)
+            workbook = openpyxl.load_workbook(result["output_path"], data_only=False)
+            try:
+                sheet = workbook["TMS INV"]
+                self.assertEqual(sheet.print_area, "'TMS INV'!$A$1:$L$91")
+            finally:
+                workbook.close()
+
+    def test_fill_template_rebuilds_merged_placeholders_across_inserted_rows(self) -> None:
+        document = self._build_document_with_line_count(11)
+
+        class InspectingModule(JesscaTcInvTemplateModule):
+            inserted_cell_was_merged = False
+
+            def _apply_row_template(
+                self,
+                sheet: openpyxl.worksheet.worksheet.Worksheet,
+                row_index: int,
+                row_template: dict[str, Any],
+            ) -> None:
+                if row_index == 36:
+                    self.inserted_cell_was_merged = isinstance(sheet["A36"], MergedCell)
+                super()._apply_row_template(sheet, row_index, row_template)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            template_path = Path(temp_dir) / "template.xlsx"
+            self._write_template_workbook(template_path)
+            workbook = openpyxl.load_workbook(template_path)
+            try:
+                workbook["TMS INV"].merge_cells("A35:A36")
+                workbook.save(template_path)
+            finally:
+                workbook.close()
+
+            module = InspectingModule(template_path=template_path)
+            module.fill_template(document, temp_dir)
+
+            self.assertTrue(module.inserted_cell_was_merged)
+
+    def test_fill_template_preserves_single_cell_print_area_ranges(self) -> None:
+        document = self._build_document_with_line_count(11)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            template_path = Path(temp_dir) / "template.xlsx"
+            self._write_template_workbook(template_path)
+            workbook = openpyxl.load_workbook(template_path)
+            try:
+                workbook["TMS INV"].print_area = ["A1:L90", "N40"]
+                workbook.save(template_path)
+            finally:
+                workbook.close()
+
+            module = JesscaTcInvTemplateModule(template_path=template_path)
+            result = module.fill_template(document, temp_dir)
+            workbook = openpyxl.load_workbook(result["output_path"], data_only=False)
+            try:
+                print_area = workbook["TMS INV"].print_area
+                self.assertIn("$A$1:$L$91", print_area)
+                self.assertIn("$N$41", print_area)
+                self.assertEqual(print_area.count(","), 1)
             finally:
                 workbook.close()
 

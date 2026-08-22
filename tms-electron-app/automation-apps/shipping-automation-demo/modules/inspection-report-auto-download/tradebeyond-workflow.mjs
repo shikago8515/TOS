@@ -12,6 +12,10 @@ import {
 } from "./browser-launch.mjs";
 
 const TRADEBEYOND_ORIGIN = "https://adidas.tradebeyond.com";
+const CURRENT_USER_API_PATH = "/api/users/current";
+const CHECK_SWITCH_VENDOR_API_PATH = "/api/users/checkSwitchVendor/domainId=";
+const AUTH_LOGIN_API_PATH = "/api/auth/login";
+const INSPECTION_REPORT_VIEW_API_PATH = "/api/views/v2/inspectReportView";
 const INSPECTION_REPORT_LIST_API_PATH = "/api/inspectReport/view/inspectReportView";
 const INSPECTION_REPORT_DETAIL_API_PATH = "/api/inspect_reports";
 const INSPECTION_REPORT_PREVIEW_PATH = "/document-review/quality/inspectReport";
@@ -32,6 +36,7 @@ const DEFAULT_WORKER_RECYCLE_REPORT_LIMIT = 8;
 const KNOWN_PREVIEW_VERSION_FALLBACKS = [0, 1, 2];
 const MIN_PDF_BYTES = 1024;
 const MAX_LIST_PAGES = 500;
+const INSPECTION_REPORT_FACTORY_AUTHORIZATION = Symbol("inspection-report-factory-authorization");
 
 export function resolveInspectionReportDownloadConcurrency(options = {}) {
   const raw = options.downloadConcurrency
@@ -229,6 +234,182 @@ export function buildTradeBeyondInspectionReportQueryUrl(poNumber, options = {})
   return url.toString();
 }
 
+export function buildTradeBeyondInspectionReportFilterQuery(options = {}) {
+  const fields = options.fields && typeof options.fields === "object" ? options.fields : {};
+  const reportDateField = normalizeFilterFieldId(fields.reportDate?.fieldId || fields.reportDate || "reportDate");
+  const inspectorField = normalizeFilterFieldId(fields.inspectors?.fieldId || fields.inspectors || "inspectors");
+  const factoryField = normalizeFilterFieldId(fields.factory?.fieldId || fields.factory || "factory");
+  const dateFilterMode = String(options.dateFilterMode || "after").trim().toLowerCase() === "range"
+    ? "range"
+    : "after";
+  const reportDateFrom = normalizeFilterDate(options.reportDateFrom);
+  const reportDateTo = normalizeFilterDate(options.reportDateTo);
+  const inspectors = normalizeFilterTextList(options.inspectors);
+  const factories = normalizeFilterTextList(options.factories);
+  const dimensions = [];
+
+  if (reportDateFrom) {
+    const dateConditions = [`${reportDateField}>${reportDateFrom.replaceAll("-", "/")}`];
+    if (dateFilterMode === "range" && reportDateTo) {
+      dateConditions.push(`${reportDateField}<${reportDateTo.replaceAll("-", "/")}`);
+    }
+    dimensions.push(dateConditions.join(";,;"));
+  }
+  if (inspectors.length) {
+    dimensions.push(inspectors.map((value) => `${inspectorField}~${value}`).join(";||;"));
+  }
+  if (factories.length) {
+    dimensions.push(factories.map((value) => `${factoryField}~${value}`).join(";||;"));
+  }
+  return dimensions.join(";,;");
+}
+
+export function buildTradeBeyondInspectionReportFilterUrl(options = {}) {
+  const url = new URL(buildTradeBeyondInspectionReportListUrl(options));
+  const cbxql = buildTradeBeyondInspectionReportFilterQuery(options);
+  if (cbxql) url.searchParams.set("cbxql", cbxql);
+  return url.toString();
+}
+
+export function resolveTradeBeyondInspectionReportFilterFields(viewPayload) {
+  const columns = findTradeBeyondViewColumns(viewPayload);
+  return {
+    reportDate: resolveTradeBeyondFilterField(columns, {
+      fallbackFieldId: "reportDate",
+      labels: ["Report Date"],
+      semanticTokens: ["reportdate"],
+    }),
+    inspectors: resolveTradeBeyondFilterField(columns, {
+      fallbackFieldId: "inspectors",
+      labels: ["Inspector(s)", "Inspectors"],
+      semanticTokens: ["inspectors", "inspectorsvalue"],
+    }),
+    factory: resolveTradeBeyondFilterField(columns, {
+      fallbackFieldId: "factory",
+      labels: ["Factory Name", "Factory"],
+      semanticTokens: ["factoryname", "factoryref"],
+    }),
+  };
+}
+
+export async function fetchTradeBeyondInspectionReportFilterOptions(options = {}) {
+  const baseUrl = normalizeTradeBeyondOrigin(options.baseUrl);
+  const requestOptions = {
+    config: options.config,
+    fetchImpl: options.fetchImpl || globalThis.fetch,
+    headers: options.authorization?.headers || options.headers,
+  };
+  // The inspector control is editable, so it only needs a useful live candidate
+  // list. Scanning every historical report page made a simple refresh take tens
+  // of seconds (and grow with the account's data volume). Read the most recent
+  // page together with the user and view metadata instead.
+  const [currentUser, viewPayload, reportPayload] = await Promise.all([
+    fetchTradeBeyondJson(new URL(CURRENT_USER_API_PATH, baseUrl).toString(), requestOptions),
+    fetchTradeBeyondJson(new URL(INSPECTION_REPORT_VIEW_API_PATH, baseUrl).toString(), requestOptions),
+    fetchTradeBeyondJson(buildTradeBeyondInspectionReportListUrl({
+      baseUrl,
+      page: 1,
+      pageSize: 100,
+    }), requestOptions),
+  ]);
+  const fields = resolveTradeBeyondInspectionReportFilterFields(viewPayload);
+  const factories = extractTradeBeyondFactories(currentUser);
+  const records = extractTradeBeyondInspectionReportRecords(reportPayload);
+  const inspectors = Array.from(new Set(records.flatMap((record) => record.inspectors || [])))
+    .sort((left, right) => left.localeCompare(right, "en", { sensitivity: "base" }));
+  return {
+    fields,
+    factories,
+    inspectors,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+export async function switchTradeBeyondWorkingFactoryAuthorization(options = {}) {
+  const baseUrl = normalizeTradeBeyondOrigin(options.baseUrl);
+  const factory = options.factory && typeof options.factory === "object"
+    ? options.factory
+    : { domainId: options.factory };
+  const domainId = resolveTradeBeyondFactoryDomainId(factory);
+  const factoryName = String(factory.name || factory.code || domainId || "").trim();
+  if (!domainId) {
+    const error = new Error(`TradeBeyond 未返回工厂 ${factoryName || "未知"} 的 Working For domainId，请刷新工厂列表后重试。`);
+    error.code = "TRADEBEYOND_FACTORY_DOMAIN_ID_MISSING";
+    error.statusCode = 409;
+    throw error;
+  }
+
+  const sourceHeaders = {
+    ...(options.authorization?.headers || options.headers || {}),
+  };
+  const sourceAuthorization = readAuthorizationHeader(sourceHeaders);
+  if (!/^Bearer\s+\S+/i.test(sourceAuthorization)) {
+    const error = new Error("TradeBeyond 请求令牌缺失，无法切换 Working For 工厂。");
+    error.code = "TRADEBEYOND_REQUEST_AUTH_EXPIRED";
+    throw error;
+  }
+  const sourceDomainId = readTradeBeyondBearerClaims(sourceAuthorization).domain_id;
+  if (String(sourceDomainId || "").trim().toUpperCase() === domainId.toUpperCase()) {
+    return {
+      ...(options.authorization || {}),
+      factoryDomainId: domainId,
+      factoryName,
+      headers: sourceHeaders,
+    };
+  }
+
+  const requestOptions = {
+    fetchImpl: options.fetchImpl || globalThis.fetch,
+    requestTimeoutMs: requestTimeout(options.config),
+  };
+  const switchUrl = new URL(
+    `${CHECK_SWITCH_VENDOR_API_PATH}${encodeURIComponent(domainId)}`,
+    baseUrl,
+  ).toString();
+  const switchResponse = await fetchWithTimeout(switchUrl, {
+    ...requestOptions,
+    headers: {
+      Accept: "application/json, text/plain, */*",
+      ...sourceHeaders,
+    },
+  });
+  assertTradeBeyondResponseOk(switchResponse, `切换 Working For 工厂 ${factoryName || domainId}`);
+  const targetToken = parseTradeBeyondBearerToken(await switchResponse.text());
+  if (!targetToken) {
+    const error = new Error(`TradeBeyond 切换工厂 ${factoryName || domainId} 后未返回有效 Bearer 令牌。`);
+    error.code = "TRADEBEYOND_FACTORY_SWITCH_TOKEN_MISSING";
+    throw error;
+  }
+
+  const targetAuthorization = `Bearer ${targetToken}`;
+  const targetHeaders = {
+    ...sourceHeaders,
+    Authorization: targetAuthorization,
+  };
+  delete targetHeaders.authorization;
+  const createUrl = new URL(`${AUTH_LOGIN_API_PATH}?action=CREATE`, baseUrl).toString();
+  const createResponse = await fetchWithTimeout(createUrl, {
+    ...requestOptions,
+    body: targetToken,
+    headers: {
+      Accept: "application/json, text/plain, */*",
+      ...targetHeaders,
+      "Content-Type": "text/plain",
+    },
+    method: "POST",
+  });
+  assertTradeBeyondResponseOk(createResponse, `建立工厂 ${factoryName || domainId} 请求会话`);
+  await createResponse.text().catch(() => "");
+
+  return {
+    ...(options.authorization || {}),
+    authMethod: `${options.authorization?.authMethod || "request"}+working-for-request`,
+    factoryDomainId: domainId,
+    factoryName,
+    headers: targetHeaders,
+  };
+}
+
 export function buildTradeBeyondInspectionReportListUrl(options = {}) {
   const origin = normalizeTradeBeyondOrigin(options.baseUrl);
   const url = new URL(INSPECTION_REPORT_LIST_API_PATH, origin);
@@ -331,6 +512,13 @@ export function extractTradeBeyondInspectionReportRecords(payload) {
     if (poNumbers.length) normalized.poNumbers = poNumbers;
     const reportDate = String(candidate.reportDate || previous.reportDate || "").trim();
     if (reportDate) normalized.reportDate = reportDate;
+    const inspectors = Array.from(new Set([
+      ...(previous.inspectors || []),
+      ...(candidate.inspectors || []),
+    ]));
+    if (inspectors.length) normalized.inspectors = inspectors;
+    const factory = String(candidate.factory || previous.factory || "").trim();
+    if (factory) normalized.factory = factory;
     recordsByNumber.set(key, normalized);
   }
   return Array.from(recordsByNumber.values());
@@ -408,6 +596,11 @@ export async function runInspectionReportAutoDownloadWorkflow(options) {
         fetchImpl,
         reportDateFrom: options.workbook.reportDateFrom,
         reportDateTo: options.workbook.reportDateTo,
+        dateFilterMode: options.workbook.dateFilterMode,
+        inspectors: options.workbook.inspectors,
+        factories: options.workbook.factories,
+        filterFields: options.workbook.filterFields,
+        log,
       });
       options.workbook = {
         ...options.workbook,
@@ -618,6 +811,9 @@ export async function runInspectionReportAutoDownloadWorkflow(options) {
       inputSourceMode,
       reportDateFrom: reportDateMode ? options.workbook.reportDateFrom : "",
       reportDateTo: reportDateMode ? options.workbook.reportDateTo : "",
+      dateFilterMode: reportDateMode ? options.workbook.dateFilterMode : "after",
+      inspectors: reportDateMode ? options.workbook.inspectors : [],
+      factories: reportDateMode ? options.workbook.factories : [],
       automationImplemented: true,
       authMethod,
       browserFallbackUsed: false,
@@ -630,7 +826,7 @@ export async function runInspectionReportAutoDownloadWorkflow(options) {
       downloadFolderName: options.downloadFolderName || path.basename(options.downloadDirectory),
       downloadImplemented: true,
       headlessBrowserLogin: true,
-      requestFirst: false,
+      requestFirst: true,
       requestOnly: false,
       requestMethod: "GET",
       requestPath: INSPECTION_REPORT_LIST_API_PATH,
@@ -741,11 +937,12 @@ export async function prepareTradeBeyondInspectionReportsForPo(options) {
     : [];
   for (const record of records) {
     if (resumedReportNumbers.has(String(record.reportNo || "").trim())) continue;
+    const recordAuthorization = record[INSPECTION_REPORT_FACTORY_AUTHORIZATION] || authorization;
     let detailPreflightRecovered = false;
     try {
       await fetchInspectionReportDetail({
         ...options,
-        headers: authorization.headers,
+        headers: recordAuthorization.headers,
         record,
       });
     } catch (error) {
@@ -759,16 +956,25 @@ export async function prepareTradeBeyondInspectionReportsForPo(options) {
       });
     }
     const reportVersion = normalizeInspectionReportVersion(record.version);
-    pendingReports.push({
+    const pendingReport = {
       detailUrl: buildTradeBeyondInspectionReportDetailUrl(
         record.reportNo,
         reportVersion,
         { baseUrl: options.baseUrl },
       ),
       detailPreflightRecovered,
+      factoryDomainId: String(record.factoryDomainId || "").trim(),
+      factoryName: String(record.factoryName || record.factory || "").trim(),
       reportNo: record.reportNo,
       version: reportVersion,
+    };
+    Object.defineProperty(pendingReport, INSPECTION_REPORT_FACTORY_AUTHORIZATION, {
+      configurable: true,
+      enumerable: false,
+      value: recordAuthorization,
+      writable: true,
     });
+    pendingReports.push(pendingReport);
   }
 
   return {
@@ -915,6 +1121,13 @@ export async function renderPreparedInspectionReportGroups(options) {
               });
             },
           });
+          await refreshInspectionReportFactoryAuthorizations({
+            authorization: options.authorization,
+            baseUrl: options.baseUrl,
+            config: options.config,
+            fetchImpl: options.fetchImpl,
+            groupResults: options.groupResults,
+          });
           recoverable = true;
           options.log?.("Refreshed the TradeBeyond authorization during a long PDF batch.", {
             browserSessionCount,
@@ -990,6 +1203,10 @@ async function renderPreparedInspectionReportGroupsInOneBrowserSession(options) 
     (groupResult) => groupResult.pendingReports?.length && !groupResult.renderExhausted,
   );
   if (!renderableGroups.length) return;
+  const authorizationByReportNo = collectInspectionReportAuthorizationByReportNo(
+    renderableGroups,
+    options.authorization,
+  );
 
   const browserSession = await options.createBrowserSession({
     browserEngines: options.browserEngines,
@@ -1035,6 +1252,7 @@ async function renderPreparedInspectionReportGroupsInOneBrowserSession(options) 
   try {
     await installTradeBeyondBearerRoute(browserSession.context, {
       authorization: options.authorization,
+      authorizationByReportNo,
       baseUrl: options.baseUrl,
     });
     if (!browserSession.browser || typeof browserSession.browser.newContext !== "function") {
@@ -1046,6 +1264,7 @@ async function renderPreparedInspectionReportGroupsInOneBrowserSession(options) 
     for (let workerIndex = 0; workerIndex < workerCount; workerIndex += 1) {
       renderWorkers.push(await createInspectionReportRenderWorker({
         authorization: options.authorization,
+        authorizationByReportNo,
         baseUrl: options.baseUrl,
         browser: browserSession.browser,
         contextOptions: renderContextOptions,
@@ -1118,9 +1337,12 @@ async function renderPreparedInspectionReportGroupsInOneBrowserSession(options) 
               options.reservedFilePaths,
             );
             try {
+              const reportAuthorization = report[INSPECTION_REPORT_FACTORY_AUTHORIZATION]
+                || options.authorization;
               const renderedVersion = await renderTradeBeyondInspectionReportPdfWithRetry({
                 activeRun: options.activeRun,
-                authorization: options.authorization,
+                authorization: reportAuthorization,
+                authorizationByReportNo,
                 baseUrl: options.baseUrl,
                 browser: browserSession.browser,
                 config: options.config,
@@ -1153,7 +1375,8 @@ async function renderPreparedInspectionReportGroupsInOneBrowserSession(options) 
                 try {
                   await replaceInspectionReportRenderWorker({
                     activeRun: options.activeRun,
-                    authorization: options.authorization,
+                    authorization: reportAuthorization,
+                    authorizationByReportNo,
                     baseUrl: options.baseUrl,
                     browser: browserSession.browser,
                     contextOptions: renderContextOptions,
@@ -1356,6 +1579,7 @@ async function createInspectionReportRenderWorker(options) {
   try {
     await installTradeBeyondBearerRoute(context, {
       authorization: options.authorization,
+      authorizationByReportNo: options.authorizationByReportNo,
       baseUrl: options.baseUrl,
     });
     const page = await context.newPage();
@@ -1471,6 +1695,7 @@ async function replaceInspectionReportRenderWorker(options) {
   try {
     const replacement = await createInspectionReportRenderWorker({
       authorization: options.authorization,
+      authorizationByReportNo: options.authorizationByReportNo,
       baseUrl: options.baseUrl,
       browser: options.browser,
       contextOptions: options.contextOptions,
@@ -1560,25 +1785,96 @@ function markTradeBeyondWorkflowInterrupted(error, stage) {
 }
 
 export async function installTradeBeyondBearerRoute(context, options) {
-  const authorization = String(
-    options.authorization?.headers?.Authorization
-      || options.authorization?.headers?.authorization
-      || "",
-  ).trim();
+  const authorization = readAuthorizationHeader(options.authorization?.headers);
   if (!/^Bearer\s+\S+/i.test(authorization)) {
     throw new Error("隐藏 Chromium 缺少官方登录会话生成的 Bearer 授权。");
   }
+  const authorizationByReportNo = options.authorizationByReportNo instanceof Map
+    ? options.authorizationByReportNo
+    : new Map();
   const siteOrigin = new URL(options.baseUrl).origin;
   await context.route(`${siteOrigin}/**`, async (route) => {
     const request = route.request();
     const headers = await request.allHeaders();
+    const requestUrl = typeof request.url === "function" ? request.url() : request.url;
+    const reportNo = readInspectionReportNumberFromUrl(requestUrl);
+    const reportAuthorization = readAuthorizationHeader(
+      authorizationByReportNo.get(reportNo)?.headers,
+    );
     await route.continue({
       headers: {
         ...headers,
-        Authorization: authorization,
+        Authorization: /^Bearer\s+\S+/i.test(reportAuthorization)
+          ? reportAuthorization
+          : authorization,
       },
     });
   });
+}
+
+function collectInspectionReportAuthorizationByReportNo(groupResults, fallbackAuthorization) {
+  const authorizations = new Map();
+  for (const groupResult of Array.isArray(groupResults) ? groupResults : []) {
+    for (const report of Array.isArray(groupResult?.pendingReports) ? groupResult.pendingReports : []) {
+      const reportNo = String(report?.reportNo || "").trim().toUpperCase();
+      if (!reportNo) continue;
+      authorizations.set(
+        reportNo,
+        report[INSPECTION_REPORT_FACTORY_AUTHORIZATION] || fallbackAuthorization,
+      );
+    }
+  }
+  return authorizations;
+}
+
+async function refreshInspectionReportFactoryAuthorizations(options) {
+  const reports = (Array.isArray(options.groupResults) ? options.groupResults : [])
+    .flatMap((groupResult) => (
+      Array.isArray(groupResult?.pendingReports) ? groupResult.pendingReports : []
+    ));
+  const factoriesByDomainId = new Map();
+  for (const report of reports) {
+    const domainId = String(report?.factoryDomainId || "").trim();
+    if (!domainId || factoriesByDomainId.has(domainId.toUpperCase())) continue;
+    factoriesByDomainId.set(domainId.toUpperCase(), {
+      domainId,
+      name: String(report?.factoryName || domainId).trim(),
+    });
+  }
+  const authorizationByDomainId = new Map();
+  for (const factory of factoriesByDomainId.values()) {
+    authorizationByDomainId.set(
+      factory.domainId.toUpperCase(),
+      await switchTradeBeyondWorkingFactoryAuthorization({
+        authorization: options.authorization,
+        baseUrl: options.baseUrl,
+        config: options.config,
+        factory,
+        fetchImpl: options.fetchImpl,
+      }),
+    );
+  }
+  for (const report of reports) {
+    const domainId = String(report?.factoryDomainId || "").trim().toUpperCase();
+    const authorization = authorizationByDomainId.get(domainId) || options.authorization;
+    Object.defineProperty(report, INSPECTION_REPORT_FACTORY_AUTHORIZATION, {
+      configurable: true,
+      enumerable: false,
+      value: authorization,
+      writable: true,
+    });
+  }
+}
+
+function readInspectionReportNumberFromUrl(value) {
+  const url = String(value || "");
+  const match = url.match(/\/(?:inspectReport|inspect_reports)\/([^/?#]+)/i);
+  if (!match) return "";
+  try {
+    return decodeURIComponent(match[1]).trim().toUpperCase();
+  } catch {
+    return String(match[1] || "").trim().toUpperCase();
+  }
 }
 
 async function renderTradeBeyondInspectionReportPdf(options) {
@@ -1940,29 +2236,110 @@ async function loadLazyInspectionReportImages(page) {
 }
 
 async function discoverInspectionReportsAfterReportDate(options) {
-  const request = {
-    headers: {},
-    method: "GET",
-    url: buildTradeBeyondInspectionReportListUrl({
-      baseUrl: options.baseUrl,
-      page: 1,
-      pageSize: 100,
+  const [currentUser, viewPayload] = await Promise.all([
+    fetchTradeBeyondJson(new URL(CURRENT_USER_API_PATH, options.baseUrl).toString(), {
+      config: options.config,
+      fetchImpl: options.fetchImpl,
+      headers: options.authorization?.headers,
     }),
-  };
-  const allRecords = await queryAllTradeBeyondInspectionReportsFromCapturedRequest({
-    capturedRequest: request,
-    config: options.config,
-    downloadConcurrency: options.downloadConcurrency,
-    fetchImpl: options.fetchImpl,
-    headers: options.authorization?.headers,
-  });
-  const records = allRecords.filter((record) => (
-    record.reportDate
-      && record.reportDate > options.reportDateFrom
-      && (!options.reportDateTo || record.reportDate <= options.reportDateTo)
+    fetchTradeBeyondJson(new URL(INSPECTION_REPORT_VIEW_API_PATH, options.baseUrl).toString(), {
+      config: options.config,
+      fetchImpl: options.fetchImpl,
+      headers: options.authorization?.headers,
+    }),
+  ]);
+  const liveFields = resolveTradeBeyondInspectionReportFilterFields(viewPayload);
+  const liveFactories = extractTradeBeyondFactories(currentUser);
+  const requestedFactories = normalizeFilterTextList(options.factories);
+  const selectedFactories = requestedFactories.map((selection) => (
+    findTradeBeyondFactory(liveFactories, selection)
+  )).filter(Boolean);
+  const selectedKeys = new Set(selectedFactories.map((item) => factoryIdentityKey(item)));
+  const unavailableFactories = requestedFactories.filter((selection) => (
+    !selectedFactories.some((factory) => factoryMatchesSelection(factory, selection))
   ));
+  if (unavailableFactories.length) {
+    const error = new Error(`以下工厂已不在当前 TradeBeyond 账号可选列表中：${unavailableFactories.join("、")}。请刷新筛选条件后重试。`);
+    error.code = "TRADEBEYOND_FACTORY_OPTIONS_CHANGED";
+    error.statusCode = 409;
+    throw error;
+  }
+  if (selectedFactories.length !== selectedKeys.size) {
+    const error = new Error("TradeBeyond 返回了重复的工厂上下文，请刷新工厂列表后重试。");
+    error.code = "TRADEBEYOND_FACTORY_OPTIONS_CHANGED";
+    error.statusCode = 409;
+    throw error;
+  }
+
+  const requests = [];
+  const recordsByNumber = new Map();
+  for (const factory of selectedFactories) {
+    const factoryAuthorization = await switchTradeBeyondWorkingFactoryAuthorization({
+      authorization: options.authorization,
+      baseUrl: options.baseUrl,
+      config: options.config,
+      factory,
+      fetchImpl: options.fetchImpl,
+    });
+    const request = {
+      headers: {},
+      method: "GET",
+      url: buildTradeBeyondInspectionReportFilterUrl({
+        baseUrl: options.baseUrl,
+        dateFilterMode: options.dateFilterMode,
+        factories: [factory.name],
+        fields: liveFields,
+        inspectors: options.inspectors,
+        page: 1,
+        pageSize: 100,
+        reportDateFrom: options.reportDateFrom,
+        reportDateTo: options.reportDateTo,
+      }),
+    };
+    requests.push(request);
+    options.log?.("Querying TradeBeyond inspection reports in the selected Working For context.", {
+      factoryCode: factory.code,
+      factoryDomainId: factory.domainId,
+      factoryName: factory.name,
+    });
+    const factoryRecords = await queryAllTradeBeyondInspectionReportsFromCapturedRequest({
+      capturedRequest: request,
+      config: options.config,
+      downloadConcurrency: options.downloadConcurrency,
+      fetchImpl: options.fetchImpl,
+      headers: factoryAuthorization.headers,
+    });
+    for (const record of factoryRecords) {
+      const key = String(record.reportNo || "").trim().toUpperCase();
+      if (!key) continue;
+      const previous = recordsByNumber.get(key);
+      const normalized = previous
+        ? {
+          ...previous,
+          ...record,
+          poNumbers: Array.from(new Set([
+            ...(previous.poNumbers || []),
+            ...(record.poNumbers || []),
+          ])),
+        }
+        : { ...record };
+      normalized.factoryDomainId = factory.domainId;
+      normalized.factoryName = factory.name;
+      Object.defineProperty(normalized, INSPECTION_REPORT_FACTORY_AUTHORIZATION, {
+        configurable: true,
+        enumerable: false,
+        value: factoryAuthorization,
+        writable: true,
+      });
+      recordsByNumber.set(key, normalized);
+    }
+  }
+  const records = Array.from(recordsByNumber.values());
+  const cbxql = requests.map((item) => new URL(item.url).searchParams.get("cbxql") || "")
+    .filter(Boolean)
+    .join(" | ");
   if (!records.length) {
-    const error = new Error(`Report Date 大于 ${options.reportDateFrom} 的筛选结果中没有验货报告。`);
+    const error = new Error(`TradeBeyond 筛选结果中没有验货报告（${cbxql || "未设置条件"}）。`);
     error.code = "TRADEBEYOND_REPORT_DATE_NO_RESULTS";
     error.noResults = true;
     throw error;
@@ -1987,11 +2364,12 @@ async function discoverInspectionReportsAfterReportDate(options) {
   }
   const groups = Array.from(groupsByKey.values());
   return {
-    capturedRequest: request,
+    capturedRequest: requests[0] || null,
+    capturedRequests: requests,
     groups,
     poNumbers: groups.map((group) => group.poNumber),
     records,
-    redactedQueryUrl: redactTradeBeyondQueryUrl(request.url),
+    redactedQueryUrl: requests.map((item) => redactTradeBeyondQueryUrl(item.url)).join(" | "),
   };
 }
 
@@ -2133,12 +2511,16 @@ async function fetchTradeBeyondJson(url, options) {
 
 async function fetchWithTimeout(url, options) {
   const timeoutMs = Math.max(1000, Number(options.requestTimeoutMs) || DEFAULT_REQUEST_TIMEOUT_MS);
+  const retryAttempts = Number.isFinite(Number(options.retryAttempts))
+    ? Math.max(1, Math.floor(Number(options.retryAttempts)))
+    : String(options.method || "GET").trim().toUpperCase() === "GET" ? 3 : 1;
   let lastError = null;
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
+  for (let attempt = 1; attempt <= retryAttempts; attempt += 1) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
     try {
       return await options.fetchImpl(url, {
+        body: options.body,
         headers: options.headers,
         method: options.method || "GET",
         redirect: options.redirect || "follow",
@@ -2149,7 +2531,7 @@ async function fetchWithTimeout(url, options) {
         throw new Error(`TradeBeyond 请求超时（${timeoutMs}ms）。`);
       }
       lastError = error;
-      if (attempt < 3) {
+      if (attempt < retryAttempts) {
         await new Promise((resolve) => setTimeout(resolve, attempt * 250));
       }
     } finally {
@@ -2190,7 +2572,266 @@ function buildInspectionReportRecordCandidate(value, reportNo) {
   if (poNumbers.length) candidate.poNumbers = poNumbers;
   const reportDate = readInspectionReportDate(value);
   if (reportDate) candidate.reportDate = reportDate;
+  const inspectors = readInspectionReportInspectors(value);
+  if (inspectors.length) candidate.inspectors = inspectors;
+  const factory = readInspectionReportFactory(value);
+  if (factory) candidate.factory = factory;
   return candidate;
+}
+
+function readInspectionReportInspectors(value) {
+  const matches = [];
+  for (const [key, nested] of Object.entries(value || {})) {
+    const normalizedKey = normalizeSemanticToken(key);
+    if (!normalizedKey.includes("inspector")) continue;
+    collectTradeBeyondTextValues(nested, matches);
+  }
+  return Array.from(new Set(matches));
+}
+
+function readInspectionReportFactory(value) {
+  for (const [key, nested] of Object.entries(value || {})) {
+    const normalizedKey = normalizeSemanticToken(key);
+    if (!["factory", "factoryname", "factoryref"].includes(normalizedKey)) continue;
+    const values = [];
+    collectTradeBeyondTextValues(nested, values);
+    const selected = values.find((item) => item.length > 2);
+    if (selected) return selected;
+  }
+  return "";
+}
+
+function collectTradeBeyondTextValues(value, target, depth = 0) {
+  if (depth > 5 || value == null) return;
+  if (Array.isArray(value)) {
+    value.forEach((item) => collectTradeBeyondTextValues(item, target, depth + 1));
+    return;
+  }
+  if (typeof value === "object") {
+    for (const key of ["name", "value", "label", "text"]) {
+      if (typeof value[key] === "string") {
+        collectTradeBeyondTextValues(value[key], target, depth + 1);
+      }
+    }
+    return;
+  }
+  const text = String(value || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  if (!text || /^(null|undefined|n\/a)$/i.test(text)) return;
+  for (const item of text.split(/\s*[,;|]\s*/)) {
+    const normalized = item.trim();
+    if (normalized && normalized.length <= 200) target.push(normalized);
+  }
+}
+
+function extractTradeBeyondFactories(payload) {
+  const companies = findNestedArray(payload, "accountCompanyList");
+  const seen = new Set();
+  const factories = [];
+  for (const company of companies) {
+    if (String(company?.refEntity || "").trim().toLowerCase() !== "fact") continue;
+    const name = String(company?.name || company?.companyName || "").trim();
+    const code = String(company?.code || company?.refNo || "").trim();
+    if (!name) continue;
+    const key = String(company?.id || code || name).toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    factories.push({
+      id: String(company?.id || "").trim(),
+      code,
+      domainId: resolveTradeBeyondFactoryDomainId(company),
+      refNo: String(company?.refNo || code).trim(),
+      name,
+    });
+  }
+  return factories.sort((left, right) => left.name.localeCompare(right.name, "en", { sensitivity: "base" }));
+}
+
+function resolveTradeBeyondFactoryDomainId(factory) {
+  const source = factory && typeof factory === "object" ? factory : { domainId: factory };
+  const explicitCandidates = [
+    source.domainId,
+    source.domain_id,
+    source.workingDomainId,
+    source.working_domain_id,
+    source.vendorDomainId,
+  ];
+  const explicitDomainId = explicitCandidates.find((value) => (
+    isTradeBeyondFactoryDomainId(value)
+  ));
+  if (explicitDomainId) return String(explicitDomainId).trim();
+
+  // TradeBeyond currently returns the Working For value as the company's
+  // opaque 32-character id. Older tenants returned a VDID-* identifier. Keep
+  // both formats, but do not fall back to short business codes such as F005056
+  // or 1L8006 because checkSwitchVendor expects the opaque domain identity.
+  const identityCandidates = [
+    source.id,
+    source.refId,
+  ];
+  return String(identityCandidates.find((value) => (
+    isTradeBeyondFactoryDomainId(value)
+  )) || "").trim();
+}
+
+function isTradeBeyondFactoryDomainId(value) {
+  const normalized = String(value || "").trim();
+  return /^VDID[\w-]+$/i.test(normalized)
+    || /^[a-f0-9]{24,64}$/i.test(normalized)
+    || /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(normalized);
+}
+
+function factoryIdentityKey(factory) {
+  return String(
+    resolveTradeBeyondFactoryDomainId(factory)
+    || factory?.id
+    || factory?.code
+    || factory?.refNo
+    || factory?.name
+    || "",
+  ).trim().toLowerCase();
+}
+
+function factoryMatchesSelection(factory, selection) {
+  const target = String(selection || "").trim().toLowerCase();
+  if (!target) return false;
+  return [
+    factory?.name,
+    factory?.code,
+    factory?.refNo,
+    factory?.id,
+    factory?.domainId,
+  ].some((value) => String(value || "").trim().toLowerCase() === target);
+}
+
+function findTradeBeyondFactory(factories, selection) {
+  return (Array.isArray(factories) ? factories : []).find((factory) => (
+    factoryMatchesSelection(factory, selection)
+  )) || null;
+}
+
+function readAuthorizationHeader(headers) {
+  return String(headers?.Authorization || headers?.authorization || "").trim();
+}
+
+function readTradeBeyondBearerClaims(authorization) {
+  const token = String(authorization || "").replace(/^Bearer\s+/i, "").trim();
+  const payload = token.split(".")[1] || "";
+  if (!payload) return {};
+  try {
+    const base64 = payload.replaceAll("-", "+").replaceAll("_", "/");
+    return JSON.parse(Buffer.from(base64, "base64").toString("utf8"));
+  } catch {
+    return {};
+  }
+}
+
+function parseTradeBeyondBearerToken(rawValue) {
+  const rawText = String(rawValue || "").replace(/^\uFEFF/, "").trim();
+  let candidate = rawText;
+  try {
+    const payload = JSON.parse(rawText);
+    candidate = typeof payload === "string"
+      ? payload
+      : payload?.accessToken || payload?.token || payload?.data || "";
+  } catch {
+    // The Working For endpoint currently returns the JWT as response text.
+  }
+  const token = String(candidate || "").replace(/^Bearer\s+/i, "").trim();
+  return /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token) ? token : "";
+}
+
+function assertTradeBeyondResponseOk(response, action) {
+  if (response?.status === 401 || response?.status === 403) {
+    const error = new Error("TradeBeyond 请求令牌已失效。");
+    error.code = "TRADEBEYOND_REQUEST_AUTH_EXPIRED";
+    throw error;
+  }
+  if (response?.ok) return;
+  const error = new Error(`${action}失败：HTTP ${Number(response?.status) || 0}。`);
+  error.code = "TRADEBEYOND_REQUEST_HTTP_ERROR";
+  error.statusCode = Number(response?.status) || 0;
+  throw error;
+}
+
+function findNestedArray(payload, key) {
+  const visited = new Set();
+  const queue = [payload];
+  while (queue.length) {
+    const current = queue.shift();
+    if (!current || typeof current !== "object" || visited.has(current)) continue;
+    visited.add(current);
+    if (Array.isArray(current[key])) return current[key];
+    for (const nested of Object.values(current)) {
+      if (nested && typeof nested === "object") queue.push(nested);
+    }
+  }
+  return [];
+}
+
+function findTradeBeyondViewColumns(payload) {
+  const candidates = [];
+  const visited = new Set();
+  const queue = [payload];
+  while (queue.length) {
+    const current = queue.shift();
+    if (!current || typeof current !== "object" || visited.has(current)) continue;
+    visited.add(current);
+    if (Array.isArray(current.columns)) candidates.push(...current.columns);
+    for (const nested of Object.values(current)) {
+      if (nested && typeof nested === "object") queue.push(nested);
+    }
+  }
+  return candidates.filter((item) => item && typeof item === "object");
+}
+
+function resolveTradeBeyondFilterField(columns, definition) {
+  const labels = new Set(definition.labels.map(normalizeSemanticToken));
+  const tokens = definition.semanticTokens.map(normalizeSemanticToken);
+  const preferred = normalizeSemanticToken(definition.fallbackFieldId);
+  const selected = columns.find((column) => (
+    normalizeSemanticToken(column?.fieldId || column?.id) === preferred
+  )) || columns.find((column) => (
+    labels.has(normalizeSemanticToken(column?.name || column?.label || column?.displayName))
+  )) || columns.find((column) => {
+    const haystack = normalizeSemanticToken([
+      column?.fieldId,
+      column?.id,
+      column?.name,
+      column?.label,
+      column?.esMapping,
+    ].filter(Boolean).join(" "));
+    return tokens.some((token) => haystack.includes(token));
+  });
+  return {
+    fieldId: normalizeFilterFieldId(selected?.fieldId || selected?.id || definition.fallbackFieldId),
+    label: String(selected?.name || selected?.label || definition.labels[0]).trim(),
+    type: String(selected?.type || selected?.dataType || "Text").trim(),
+  };
+}
+
+function normalizeFilterFieldId(value) {
+  const fieldId = String(value || "").trim();
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(fieldId) ? fieldId : "";
+}
+
+function normalizeFilterDate(value) {
+  const date = String(value || "").trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : "";
+}
+
+function normalizeFilterTextList(value) {
+  const values = Array.isArray(value) ? value : [value];
+  const seen = new Set();
+  return values.map((item) => String(item?.name || item?.label || item || "")
+    .replace(/[\r\n]/g, " ")
+    .replace(/;\s*(?:,|\|\|)\s*;/g, " ")
+    .replace(/\s+/g, " ")
+    .trim())
+    .filter((item) => item && !seen.has(item) && seen.add(item));
+}
+
+function normalizeSemanticToken(value) {
+  return String(value || "").replace(/[^a-z0-9]/gi, "").toLowerCase();
 }
 
 function readInspectionReportPoNumbers(value) {

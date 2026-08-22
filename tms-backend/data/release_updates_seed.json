@@ -260,6 +260,56 @@
     "description": "以北京 3.76 热补丁为必须保留的最新来源，与当前 Git 和本机源码逐文件合并；保留 Proceed with Request（F 类）采集、Handle Request 的真实 PO/Request 映射、Release/Unrelease 对 Factory 与 Working Number 的补全，并将 Excel 上传链路统一为前端直连本机 Playwright 执行器。合并版直接发布为 4.0，同步本机、两台服务器与 Git。"
   },
   {
+    "recordKey": "release-v1.0.0-beta.3.166",
+    "version": "1.0.0-beta.3.166",
+    "releaseDate": "2026-08-21",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.166",
+    "description": "Release v1.0.0-beta.3.166. Channel: beta.3. Commit: 4bdabc7a6805838ae944249da24e3300da5b2be9. Release notes: 发布 1.0.0-beta.3.166."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.165",
+    "version": "1.0.0-beta.3.165",
+    "releaseDate": "2026-08-21",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.165",
+    "description": "Release v1.0.0-beta.3.165. Channel: beta.3. Commit: 7ae3fa78ab837402be9fbc98cbf6f6be688d0876. Release notes: 打包时展开 pnpm 依赖链接."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.164",
+    "version": "1.0.0-beta.3.164",
+    "releaseDate": "2026-08-21",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.164",
+    "description": "Release v1.0.0-beta.3.164. Channel: beta.3. Commit: c348fbce284f68be86aa353ce25e48e285b781d5. Release notes: 新增本机浏览器自动化定时任务；补充定时任务本机请求边界."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.163",
+    "version": "1.0.0-beta.3.163",
+    "releaseDate": "2026-08-21",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.163",
+    "description": "Release v1.0.0-beta.3.163. Channel: beta.3. Commit: 7876430a8172a1d20cbecfdc6f8bf2436b87b85d. Release notes: 补齐验货报告筛选文案翻译；修复 TC INV 多明细汇总区错位."
+  },
+  {
+    "recordKey": "release-v1.0.0-beta.3.162",
+    "version": "1.0.0-beta.3.162",
+    "releaseDate": "2026-08-20",
+    "category": "improved",
+    "pageName": "Version Release",
+    "pagePath": "/release-updates",
+    "title": "Release v1.0.0-beta.3.162",
+    "description": "Release v1.0.0-beta.3.162. Channel: beta.3. Commit: 3843f338a04050de0b48a9d403ec8b274a903f63. Release notes: 规范化 Agent 数据持久化路径；校验 Agent 数据持久化挂载；持久化服务器 Agent 运行数据."
+  },
+  {
     "recordKey": "release-v1.0.0-beta.3.161",
     "version": "1.0.0-beta.3.161",
     "releaseDate": "2026-08-20",

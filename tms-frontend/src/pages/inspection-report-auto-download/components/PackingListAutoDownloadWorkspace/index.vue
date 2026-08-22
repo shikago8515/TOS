@@ -25,7 +25,22 @@
       <PackingListWorkspaceHeader
         :entry-title="entry.title"
         :executor-ready="Boolean(executorHealth?.ok)"
-      />
+      >
+        <template #actions>
+          <LocalAutomationScheduleButton
+            :automation-id="ENTRY_ID"
+            :automation-title="entry?.title || '验货报告下载'"
+            :route-path="entry?.routePath || '/web-automation/scenarios/inspection-report-auto-download'"
+            :file="selectedFile"
+            :account-key="selectedCredentialKey"
+            :configuration="localScheduleConfiguration"
+            :executor-app-id="entry?.appId || ''"
+            executor-path="/api/run-inspection-report-auto-download-file"
+            :executor-token="entry?.localExecutorToken || ''"
+            :resolve-credentials="buildCredentialPayload"
+          />
+        </template>
+      </PackingListWorkspaceHeader>
 
       <transition name="pad-alert">
         <section v-if="showLocalHelperPrompt" class="pad-helper">
@@ -176,10 +191,21 @@
 
               <PackingListDateSource
                 v-else
-                v-model="reportDateFrom"
+                v-model:date-mode="dateFilterMode"
+                v-model:date-from="reportDateFrom"
+                v-model:date-to="reportDateTo"
+                v-model:inspectors="selectedInspectors"
+                v-model:factory-keys="selectedFactoryKeys"
                 :disabled="sending"
                 :disabled-date="isFutureReportDate"
                 :today-iso-date="todayIsoDate"
+                :loading="filterOptionsLoading"
+                :error="filterOptionsError"
+                :fetched-at="filterOptions.fetchedAt"
+                :fields="filterOptions.fields"
+                :factories="filterOptions.factories"
+                :inspector-options="filterOptions.inspectors"
+                @refresh="refreshInspectionReportFilterOptions(false)"
               />
             </div>
 
@@ -356,6 +382,7 @@ import AppIcon from '../../../../shared/ui/AppIcon.vue'
 import { showAppAlert } from '../../../../shared/ui/appAlert'
 import AutomationStartupProgress from '../../../web-automation/components/AutomationStartupProgress.vue'
 import AutomationAccountProfileManager from '../../../web-automation/components/AutomationAccountProfileManager.vue'
+import LocalAutomationScheduleButton from '../../../web-automation/components/LocalAutomationScheduleButton.vue'
 import DownloadCenterModuleHistoryPanel from '../../../download-center/components/DownloadCenterModuleHistoryPanel.vue'
 import PackingListBatchResumeCard from '../PackingListBatchResumeCard.vue'
 import PackingListDateSource from './PackingListDateSource.vue'
@@ -375,6 +402,7 @@ import {
   getInspectionReportAutoDownloadStorageBackendBaseUrl,
   interruptInspectionReportAutoDownloadBatch,
 } from '../../inspectionReportAutoDownloadApi'
+import type { InspectionReportFactoryOption, InspectionReportFilterField, InspectionReportFilterOptions } from '../../inspectionReportAutoDownloadApi'
 import type { AutomationAppInfo } from '../../../../types/electronApi'
 import type { AutomationRunFileInput, AutomationRunRecord, LocalExecutorHealth, PackingListBatchRecord } from '../../../web-automation/webAutomationApi'
 import { fetchAutomationRunsFromDownloadCenter as fetchAutomationRuns } from '../../../download-center/downloadCenterApi'
@@ -459,7 +487,23 @@ const isHealthLogOpen = ref(false)
 const selectedFile = ref<File | null>(null)
 const manualPoInput = ref('')
 const inputSourceMode = ref<Exclude<InspectionReportInputSourceMode, 'manual-and-excel'>>('manual-po')
+const dateFilterMode = ref<'after' | 'range'>('after')
 const reportDateFrom = ref('')
+const reportDateTo = ref('')
+const selectedInspectors = ref<string[]>([])
+const selectedFactoryKeys = ref<string[]>([])
+const filterOptionsLoading = ref(false)
+const filterOptionsError = ref('')
+const filterOptions = ref<InspectionReportFilterOptions>({
+  fields: {
+    reportDate: { fieldId: 'reportDate', label: 'Report Date', type: 'Date' },
+    inspectors: { fieldId: 'inspectors', label: 'Inspector(s)', type: 'Text' },
+    factory: { fieldId: 'factory', label: 'Factory Name', type: 'Hyperlink' },
+  },
+  factories: [],
+  inspectors: [],
+  fetchedAt: '',
+})
 const shippingUsername = ref(DEFAULT_TRADEBEYOND_USERNAME)
 const shippingPassword = ref('')
 const selectedCredentialKey = ref('default')
@@ -491,7 +535,7 @@ const inputSourceModeOptions: Array<{
 }> = [
   { value: 'manual-po', icon: 'edit-3', title: '手动 PO', description: '粘贴一个或多个 PO' },
   { value: 'excel', icon: 'file-spreadsheet', title: '上传 Excel', description: '读取文件中的 PO 列' },
-  { value: 'report-date', icon: 'calendar', title: '按日期', description: '下载某天之后全部报告' },
+  { value: 'report-date', icon: 'calendar', title: '筛选下载', description: '按日期、验货人和工厂' },
 ]
 
 const healthRaw = computed(() => executorHealth.value ? JSON.stringify(executorHealth.value, null, 2) : '{}')
@@ -505,6 +549,9 @@ const executorSessionStatusUrl = computed(() => {
 })
 const executorSessionLoginUrl = computed(() => (
   executorSessionStatusUrl.value ? `${executorSessionStatusUrl.value}/login` : ''
+))
+const executorFilterOptionsUrl = computed(() => (
+  executorSessionStatusUrl.value ? `${executorSessionStatusUrl.value.replace(/\/session$/, '')}/filter-options` : ''
 ))
 const executorDirectorySelectUrl = computed(() => {
   const base = String(entry?.executorBaseUrl || '').replace(/\/+$/, '')
@@ -520,13 +567,25 @@ const executorSupportsDirectoryPicker = computed(() => Boolean(
 const showLocalHelperPrompt = computed(() => !electronSupported && !launcherReachable.value)
 const canLaunchActiveApp = computed(() => Boolean(entry?.appId) && !launching.value)
 const canStopActiveApp = computed(() => Boolean(activeApp.value?.running || executorHealth.value?.ok) && !launching.value)
+function factoryOptionKey(factory: InspectionReportFactoryOption): string {
+  return String(factory.domainId || factory.id || factory.code || factory.refNo || factory.name).trim()
+}
+
 const canRunPackingListDownload = computed(() => entry?.status === 'online' && !sending.value)
+const localScheduleConfiguration = computed(() => ({
+  inputSourceMode: inputSourceMode.value,
+  saveDirectory: saveDirectory.value.trim(),
+}))
 const manualPoNumbers = computed(() => normalizeManualPoInput(manualPoInput.value))
 const manualPoPreview = computed(() => manualPoNumbers.value.slice(0, 8))
 const todayIsoDate = computed(() => formatLocalIsoDate(new Date()))
+const selectedFactories = computed(() => {
+  const selected = new Set(selectedFactoryKeys.value)
+  return filterOptions.value.factories.filter((factory) => selected.has(factoryOptionKey(factory)))
+})
 const runButtonText = computed(() => (
   inputSourceMode.value === 'report-date'
-    ? '下载该日期之后的全部验货报告'
+    ? '按筛选条件下载全部验货报告'
     : '按 PO 下载验货报告 PDF'
 ))
 const batchExecutionActive = computed(() => Boolean(
@@ -768,6 +827,9 @@ async function refreshExecutorState(silent: boolean): Promise<void> {
 
     executorHealth.value = await probeLocalExecutorHealth(entry.executorBaseUrl)
     await refreshTradeBeyondSessionStatus(true)
+    if (sharedSession.value?.fresh && !filterOptions.value.fetchedAt) {
+      await refreshInspectionReportFilterOptions(true)
+    }
     await refreshCredentialProfile()
     if (activeApp.value) {
       activeApp.value = { ...activeApp.value, running: Boolean(executorHealth.value.ok) }
@@ -822,6 +884,53 @@ async function refreshTradeBeyondSessionStatus(silent = false): Promise<void> {
       messageTone.value = 'warning'
       message.value = readErrorMessage(error, text('读取 TradeBeyond 共享会话状态失败。'))
     }
+  }
+}
+
+async function refreshInspectionReportFilterOptions(silent = false): Promise<void> {
+  if (!entry || !executorFilterOptionsUrl.value || !executorHealth.value?.ok) return
+  filterOptionsLoading.value = true
+  filterOptionsError.value = ''
+  try {
+    const response = await fetch(executorFilterOptionsUrl.value, {
+      headers: {
+        'X-Executor-Token': entry.localExecutorToken,
+      },
+    })
+    const raw = await response.text()
+    const payload = safeParseExecutorJson(raw) as (Partial<InspectionReportFilterOptions> & {
+      filterOptions?: InspectionReportFilterOptions
+      message?: string
+      ok?: boolean
+    }) | null
+    const nextFilterOptions = payload?.filterOptions || (
+      payload?.fields
+      && Array.isArray(payload.factories)
+      && Array.isArray(payload.inspectors)
+        ? {
+            fields: payload.fields,
+            factories: payload.factories,
+            inspectors: payload.inspectors,
+            fetchedAt: String(payload.fetchedAt || ''),
+          }
+        : null
+    )
+    if (!response.ok || !nextFilterOptions) {
+      throw new Error(payload?.message || (
+        response.ok
+          ? text('本机助手返回的筛选数据格式不兼容，请刷新或切换到最新版。')
+          : `HTTP ${response.status}`
+      ))
+    }
+    filterOptions.value = nextFilterOptions
+  } catch (error) {
+    filterOptionsError.value = readErrorMessage(error, text('读取筛选选项失败。'))
+    if (!silent) {
+      messageTone.value = 'warning'
+      message.value = filterOptionsError.value
+    }
+  } finally {
+    filterOptionsLoading.value = false
   }
 }
 
@@ -1411,8 +1520,17 @@ function validatePackingListDownloadInputs(options: { requireFile?: boolean } = 
     if (!reportDateFrom.value) {
       return showRunRequirementDialog('请选择 Report Date 开始日期。')
     }
+    if (dateFilterMode.value === 'range' && !reportDateTo.value) {
+      return showRunRequirementDialog('按日期区间筛选时，请同时选择开始日期和结束日期。')
+    }
+    if (dateFilterMode.value === 'range' && reportDateFrom.value >= reportDateTo.value) {
+      return showRunRequirementDialog('Report Date 结束日期必须晚于开始日期。')
+    }
     if (reportDateFrom.value > todayIsoDate.value) {
       return showRunRequirementDialog('Report Date 开始日期不能晚于今天。')
+    }
+    if (selectedFactories.value.length === 0) {
+      return showRunRequirementDialog('请至少选择一个 TradeBeyond 工厂。')
     }
   } else if (requireFile && inputSourceMode.value === 'excel' && !selectedFile.value) {
     return showRunRequirementDialog('请上传包含 PO 的 Excel 文件。')
@@ -1459,8 +1577,14 @@ async function runPackingListAutoDownload(
   const currentManualPoNumbers = currentSourceMode === 'manual-po'
     ? [...manualPoNumbers.value]
     : []
+  const currentDateFilterMode = reportDateRun ? dateFilterMode.value : 'after'
   const currentReportDateFrom = reportDateRun ? reportDateFrom.value : ''
-  const currentReportDateTo = reportDateRun ? todayIsoDate.value : ''
+  const currentReportDateTo = reportDateRun
+    ? currentDateFilterMode === 'range' ? reportDateTo.value : todayIsoDate.value
+    : ''
+  const currentInspectors = reportDateRun ? [...selectedInspectors.value] : []
+  const currentFactories = reportDateRun ? selectedFactories.value.map((factory) => ({ ...factory })) : []
+  const currentFilterFields = reportDateRun ? { ...filterOptions.value.fields } : {}
   persistDownloadConfig()
   sending.value = true
   statusLabel.value = '执行中'
@@ -1486,8 +1610,12 @@ async function runPackingListAutoDownload(
       file,
       manualPoNumbers: currentManualPoNumbers,
       sourceMode: currentSourceMode,
+      dateFilterMode: currentDateFilterMode,
       reportDateFrom: currentReportDateFrom,
       reportDateTo: currentReportDateTo,
+      inspectors: currentInspectors,
+      factories: currentFactories,
+      filterFields: currentFilterFields,
       resumeMode,
       runRecord,
     })
@@ -1497,8 +1625,12 @@ async function runPackingListAutoDownload(
       fileBase64: batchContext.fileBase64,
       poNumbers: batchContext.manualPoNumbers,
       inputSourceMode: batchContext.sourceMode,
+      dateFilterMode: batchContext.dateFilterMode,
       reportDateFrom: batchContext.reportDateFrom,
       reportDateTo: batchContext.reportDateTo,
+      inspectors: batchContext.inspectors,
+      factories: batchContext.factories,
+      filterFields: batchContext.filterFields,
       token: currentEntry.localExecutorToken,
       headless: true,
       downloadDirectory: saveDirectory.value.trim(),
@@ -1690,8 +1822,12 @@ async function preparePackingListBatchContext(input: {
   file: File | null
   manualPoNumbers: string[]
   sourceMode: InspectionReportInputSourceMode
+  dateFilterMode: 'after' | 'range'
   reportDateFrom: string
   reportDateTo: string
+  inspectors: string[]
+  factories: InspectionReportFactoryOption[]
+  filterFields: Record<string, InspectionReportFilterField>
   resumeMode: 'new' | 'continue' | 'retry-failed' | 'restart'
   runRecord: AutomationRunRecord | null
 }): Promise<{
@@ -1702,8 +1838,12 @@ async function preparePackingListBatchContext(input: {
   fileName: string
   manualPoNumbers: string[]
   sourceMode: InspectionReportInputSourceMode
+  dateFilterMode: 'after' | 'range'
   reportDateFrom: string
   reportDateTo: string
+  inspectors: string[]
+  factories: InspectionReportFactoryOption[]
+  filterFields: Record<string, InspectionReportFilterField>
 }> {
   const backendBaseUrl = input.backendBaseUrl
   const reusesExistingBatch = ['continue', 'retry-failed', 'restart'].includes(input.resumeMode)
@@ -1712,8 +1852,12 @@ async function preparePackingListBatchContext(input: {
   let fileBase64 = ''
   let resolvedManualPoNumbers = [...input.manualPoNumbers]
   let resolvedSourceMode = input.sourceMode
+  let resolvedDateFilterMode = input.dateFilterMode
   let resolvedReportDateFrom = input.reportDateFrom
   let resolvedReportDateTo = input.reportDateTo
+  let resolvedInspectors = [...input.inspectors]
+  let resolvedFactories = input.factories.map((factory) => ({ ...factory }))
+  let resolvedFilterFields = { ...input.filterFields }
 
   if (reusesExistingBatch) {
     if (!batch) {
@@ -1724,8 +1868,12 @@ async function preparePackingListBatchContext(input: {
     fileBase64 = source.fileBase64
     resolvedManualPoNumbers = source.manualPoNumbers
     resolvedSourceMode = normalizeBatchSourceMode(source.sourceMode)
+    resolvedDateFilterMode = source.dateFilterMode
     resolvedReportDateFrom = source.reportDateFrom
     resolvedReportDateTo = source.reportDateTo
+    resolvedInspectors = source.inspectors
+    resolvedFactories = source.factories
+    resolvedFilterFields = source.filterFields
   } else {
     if (
       resolvedSourceMode !== 'report-date'
@@ -1742,8 +1890,12 @@ async function preparePackingListBatchContext(input: {
       sourceFile: input.file,
       manualPoNumbers: resolvedManualPoNumbers,
       sourceMode: resolvedSourceMode,
+      dateFilterMode: resolvedDateFilterMode,
       reportDateFrom: resolvedReportDateFrom,
       reportDateTo: resolvedReportDateTo,
+      inspectors: resolvedInspectors,
+      factories: resolvedFactories,
+      filterFields: resolvedFilterFields,
       backendBaseUrl,
     })
     fileBase64 = input.file ? await fileToBase64(input.file) : ''
@@ -1773,8 +1925,12 @@ async function preparePackingListBatchContext(input: {
     fileName,
     manualPoNumbers: resolvedManualPoNumbers,
     sourceMode: resolvedSourceMode,
+    dateFilterMode: resolvedDateFilterMode,
     reportDateFrom: resolvedReportDateFrom,
     reportDateTo: resolvedReportDateTo,
+    inspectors: resolvedInspectors,
+    factories: resolvedFactories,
+    filterFields: resolvedFilterFields,
   }
 }
 

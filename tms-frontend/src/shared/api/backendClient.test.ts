@@ -17,8 +17,8 @@ import {
   requestBackendJson,
 } from './backendClient'
 
-function stubWindow(electronAPI?: Partial<ElectronApi>, pathname = '/'): void {
-  vi.stubGlobal('window', { electronAPI, location: { pathname } })
+function stubWindow(electronAPI?: Partial<ElectronApi>, pathname = '/', hostname = ''): void {
+  vi.stubGlobal('window', { electronAPI, location: { pathname, hostname } })
 }
 
 afterEach(() => {
@@ -207,6 +207,21 @@ describe('backendClient', () => {
     await expect(
       buildBackendDownloadUrl('/api/automation/templates/1/download'),
     ).resolves.toBe('https://ai.tomwell.net:56130/tos/desktop-api/api/automation/templates/1/download')
+  })
+
+  it('keeps automation templates on the local backend in loopback browser development', async () => {
+    vi.stubEnv('VITE_BACKEND_ROUTING_MODE', 'hybrid')
+    vi.stubEnv('VITE_REMOTE_BACKEND_DEFAULTS', '1')
+    vi.stubEnv('VITE_REMOTE_BACKEND_URL', 'https://ai.tomwell.net:56130/tos/desktop-api/')
+    vi.stubEnv('VITE_LOCAL_BACKEND_URL', 'http://127.0.0.1:8000/')
+    stubWindow(undefined, '/', '127.0.0.1')
+
+    await expect(
+      getBackendBaseUrl('default', '/api/automation/templates?moduleId=shipping-automation'),
+    ).resolves.toBe('http://127.0.0.1:8000')
+    await expect(
+      buildBackendDownloadUrl('/api/automation/templates/1/download'),
+    ).resolves.toBe('http://127.0.0.1:8000/api/automation/templates/1/download')
   })
 
   it('routes installer metadata and installer downloads to the remote backend in hybrid browser mode', async () => {

@@ -49,32 +49,42 @@ export function validateInspectionReportWorkbookPayload(body, deps) {
     error.statusCode = 400;
     throw error;
   }
+  const dateFilterMode = normalizeInspectionReportDateFilterMode(body?.dateFilterMode);
   const reportDateFrom = normalizeInspectionReportDate(body?.reportDateFrom, "开始日期");
-  const reportDateTo = normalizeInspectionReportDate(
-    body?.reportDateTo || todayLocalIsoDate(),
-    "结束日期",
-  );
+  const reportDateTo = normalizeInspectionReportDate(body?.reportDateTo, "结束日期");
+  const inspectors = normalizeInspectionReportFilterValues(body?.inspectors ?? body?.inspectorNames);
+  const factories = normalizeInspectionReportFactories(body?.factories ?? body?.factorySelections);
+  const filterFields = normalizeInspectionReportFilterFields(body?.filterFields);
   if (inputSourceMode === "report-date") {
     if (hasWorkbook || manualPoNumbers.length) {
       const error = new Error("按 Report Date 下载不能同时上传 Excel 或输入 PO。");
       error.statusCode = 400;
       throw error;
     }
-    if (!reportDateFrom) {
-      const error = new Error("请选择 Report Date 开始日期。");
+    if (!factories.length) {
+      const error = new Error("请至少选择一个 TradeBeyond 工厂。");
       error.statusCode = 400;
       throw error;
     }
-    if (reportDateFrom > reportDateTo) {
-      const error = new Error("Report Date 开始日期不能晚于今天。");
+    if (dateFilterMode === "range" && (!reportDateFrom || !reportDateTo)) {
+      const error = new Error("按日期区间筛选时，请同时选择开始日期和结束日期。");
+      error.statusCode = 400;
+      throw error;
+    }
+    if (reportDateFrom && reportDateTo && reportDateFrom >= reportDateTo) {
+      const error = new Error("Report Date 结束日期必须晚于开始日期。");
       error.statusCode = 400;
       throw error;
     }
     return {
       inputFileName: "report-date-query.json",
       inputSourceMode,
+      dateFilterMode,
       reportDateFrom,
       reportDateTo,
+      inspectors,
+      factories,
+      filterFields,
       byteLength: 0,
       firstNo: "",
       firstPoNumber: "",
@@ -163,6 +173,10 @@ export function validateInspectionReportWorkbookPayload(body, deps) {
     ),
     reportDateFrom: "",
     reportDateTo: "",
+    dateFilterMode: "after",
+    inspectors: [],
+    factories: [],
+    filterFields: {},
     byteLength: workbookBuffer.length || Buffer.byteLength(JSON.stringify(manualPoNumbers)),
     firstNo: groups[0]?.no || "",
     firstPoNumber: poNumbers[0],
@@ -208,6 +222,41 @@ export function normalizeInspectionReportDate(value, label = "日期") {
     const error = new Error(`Report Date ${label}无效。`);
     error.statusCode = 400;
     throw error;
+  }
+  return normalized;
+}
+
+export function normalizeInspectionReportDateFilterMode(value) {
+  return String(value || "").trim().toLowerCase() === "range" ? "range" : "after";
+}
+
+export function normalizeInspectionReportFilterValues(value) {
+  const values = Array.isArray(value) ? value : [value];
+  const seen = new Set();
+  return values.map((item) => String(item?.name || item?.label || item || "")
+    .replace(/[\r\n]/g, " ")
+    .replace(/;\s*(?:,|\|\|)\s*;/g, " ")
+    .replace(/\s+/g, " ")
+    .trim())
+    .filter((item) => item && item.length <= 200 && !seen.has(item) && seen.add(item));
+}
+
+export function normalizeInspectionReportFactories(value) {
+  return normalizeInspectionReportFilterValues(value);
+}
+
+export function normalizeInspectionReportFilterFields(value) {
+  const source = value && typeof value === "object" ? value : {};
+  const normalized = {};
+  for (const key of ["reportDate", "inspectors", "factory"]) {
+    const item = source[key];
+    const fieldId = String(item?.fieldId || item || "").trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(fieldId)) continue;
+    normalized[key] = {
+      fieldId,
+      label: String(item?.label || "").trim(),
+      type: String(item?.type || "").trim(),
+    };
   }
   return normalized;
 }

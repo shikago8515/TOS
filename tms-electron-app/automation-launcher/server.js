@@ -6,6 +6,14 @@ const os = require('os')
 const path = require('path')
 const { spawn } = require('child_process')
 const { launchAdidasMaterialsCollector } = require('./adidas-materials-direct')
+const { createLocalAutomationScheduler } = require('./local-scheduler')
+
+const TRUSTED_SCHEDULE_ORIGINS = new Set([
+  'https://ai.tomwell.net',
+  'https://ai.tomwell.net:56130',
+  'http://218.240.184.58',
+  'http://172.16.48.208',
+])
 const {
   DEFAULT_AUTOMATION_MODULE_MANIFEST_URL,
   cancelAutomationRun,
@@ -66,6 +74,12 @@ const sharedOptions = {
     ? { TOS_AUTOMATION_HELPER_VERSION: helperVersion }
     : {},
 }
+const localScheduler = createLocalAutomationScheduler({
+  userDataDir,
+  launchAutomationApp,
+  getAutomationAppById,
+  sharedOptions,
+})
 
 const moduleSyncState = {
   running: false,
@@ -110,7 +124,52 @@ const server = http.createServer(async (req, res) => {
         enableStartupModuleSync,
         trackedAppCount: processMap.size,
         moduleSync: toPublicModuleSyncState(),
+        localScheduler: localScheduler.getStatus(),
       })
+      return
+    }
+
+    if (requestUrl.pathname === '/api/schedules' || requestUrl.pathname.startsWith('/api/schedules/')) {
+      if (!isTrustedScheduleOrigin(req.headers.origin)) {
+        sendJson(res, 403, { ok: false, code: 'SCHEDULE_ORIGIN_DENIED', message: '当前页面无权管理本机定时任务。' })
+        return
+      }
+
+      if (req.method === 'GET' && requestUrl.pathname === '/api/schedules') {
+        const schedules = await localScheduler.listSchedules(requestUrl.searchParams.get('automationId') || '')
+        sendJson(res, 200, { ok: true, schedules })
+        return
+      }
+
+      if (req.method === 'POST' && requestUrl.pathname === '/api/schedules') {
+        const requestBody = await readJsonBody(req, 90 * 1024 * 1024)
+        const schedule = await localScheduler.createSchedule(requestBody)
+        sendJson(res, 201, { ok: true, schedule })
+        return
+      }
+
+      const scheduleRouteMatch = requestUrl.pathname.match(/^\/api\/schedules\/([^/]+)(?:\/(run-now))?$/)
+      if (scheduleRouteMatch) {
+        const scheduleId = decodeURIComponent(scheduleRouteMatch[1])
+        const action = scheduleRouteMatch[2] || ''
+        if (req.method === 'POST' && action === 'run-now') {
+          const schedule = await localScheduler.runNow(scheduleId)
+          sendJson(res, 200, { ok: true, schedule })
+          return
+        }
+        if (req.method === 'PATCH' && !action) {
+          const requestBody = await readJsonBody(req)
+          const schedule = await localScheduler.setEnabled(scheduleId, requestBody.enabled)
+          sendJson(res, 200, { ok: true, schedule })
+          return
+        }
+        if (req.method === 'DELETE' && !action) {
+          sendJson(res, 200, await localScheduler.deleteSchedule(scheduleId))
+          return
+        }
+      }
+
+      sendJson(res, 404, { ok: false, code: 'SCHEDULE_ROUTE_NOT_FOUND' })
       return
     }
 
@@ -252,6 +311,9 @@ const server = http.createServer(async (req, res) => {
 server.listen(port, host, () => {
   console.log(`Automation launcher listening on http://${host}:${port}`)
   startAutomationModuleBackgroundSync()
+  localScheduler.start().catch(error => {
+    console.error(`Local scheduler failed to start: ${error.message}`)
+  })
 })
 
 function startAutomationModuleBackgroundSync() {
@@ -510,9 +572,24 @@ function toPublicPendingRestarts() {
 
 function setCorsHeaders(res) {
   res.setHeader('Access-Control-Allow-Origin', '*')
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Executor-Token, Authorization')
   res.setHeader('Access-Control-Allow-Private-Network', 'true')
+}
+
+function isTrustedScheduleOrigin(value) {
+  const rawOrigin = String(value || '').trim()
+  if (!rawOrigin) return false
+  try {
+    const parsed = new URL(rawOrigin)
+    const hostname = parsed.hostname.toLowerCase()
+    if (hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1') {
+      return parsed.protocol === 'http:' || parsed.protocol === 'https:'
+    }
+    return TRUSTED_SCHEDULE_ORIGINS.has(parsed.origin)
+  } catch (_error) {
+    return false
+  }
 }
 
 function resolveHelperVersion() {
@@ -1410,6 +1487,7 @@ function renderUpdatePanelHtml() {
 }
 
 function shutdown() {
+  localScheduler.stop()
   server.close(() => {
     shutdownAutomationApps(sharedOptions)
     process.exit(0)

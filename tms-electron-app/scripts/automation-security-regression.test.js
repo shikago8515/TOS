@@ -41,6 +41,20 @@ test('automation launcher accepts page manifest URLs only through the trusted TO
   )
 })
 
+test('local schedule APIs reject untrusted web origins and store credentials through DPAPI', () => {
+  const source = readSource('automation-launcher/server.js')
+  const schedulerSource = readSource('automation-launcher/local-scheduler.js')
+
+  assert.match(source, /requestUrl\.pathname === '\/api\/schedules'/)
+  assert.match(source, /isTrustedScheduleOrigin\(req\.headers\.origin\)/)
+  assert.match(source, /https:\/\/ai\.tomwell\.net:56130/)
+  assert.match(source, /hostname === '127\.0\.0\.1'/)
+  assert.match(source, /SCHEDULE_ORIGIN_DENIED/)
+  assert.match(schedulerSource, /ProtectedData\]::Protect/)
+  assert.match(schedulerSource, /DataProtectionScope\]::CurrentUser/)
+  assert.doesNotMatch(schedulerSource, /credentialCiphertext:\s*JSON\.stringify/)
+})
+
 test('Electron renderer manifest override is validated by the main process allowlist', () => {
   const mainSource = readSource('main-simple.js')
   const preloadSource = readSource('preload.js')
