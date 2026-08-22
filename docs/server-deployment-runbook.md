@@ -498,17 +498,17 @@ with tarfile.open(sys.argv[1], "r:gz") as archive:
         if not allowed or name.startswith("/") or ".." in name.split("/"):
             raise SystemExit(2)
     manifest = json.load(archive.extractfile("deploy/manifest.json"))
-tools = manifest.get("migrationTools")
-if manifest.get("kind") != "tos-server-update" or manifest.get("gitCommit") != sys.argv[2]:
-    raise SystemExit(2)
-if not isinstance(tools, list) or len(tools) != 2 or {item.get("path") for item in tools if isinstance(item, dict)} != wanted:
-    raise SystemExit(2)
-if any(not isinstance(item.get("sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", item["sha256"]) for item in tools):
-    raise SystemExit(2)
-for item in tools:
-    payload = archive.extractfile(item["path"])
-    if payload is None or hashlib.sha256(payload.read()).hexdigest() != item["sha256"]:
+    tools = manifest.get("migrationTools")
+    if manifest.get("kind") != "tos-server-update" or manifest.get("gitCommit") != sys.argv[2]:
         raise SystemExit(2)
+    if not isinstance(tools, list) or len(tools) != 2 or {item.get("path") for item in tools if isinstance(item, dict)} != wanted:
+        raise SystemExit(2)
+    if any(not isinstance(item.get("sha256"), str) or not re.fullmatch(r"[0-9a-f]{64}", item["sha256"]) for item in tools):
+        raise SystemExit(2)
+    for item in tools:
+        payload = archive.extractfile(item["path"])
+        if payload is None or hashlib.sha256(payload.read()).hexdigest() != item["sha256"]:
+            raise SystemExit(2)
 PY
 export TOS_TOOL_DIR="$TOS_ROOT/ops/migrations/$TOS_MIGRATION_ID"
 export TOS_STATE_DIR="$TOS_ROOT/state/migrations/$TOS_MIGRATION_ID"
