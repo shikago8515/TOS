@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { cp, mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { createReadStream, existsSync } from 'node:fs'
+import { cp, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -11,6 +12,17 @@ const scriptDir = dirname(fileURLToPath(import.meta.url))
 const defaultRepoRoot = resolve(scriptDir, '..', '..')
 const defaultBackendUrl = '/tos/desktop-api'
 const packageKind = 'tos-server-update'
+const defaultSidecarFileOperations = { mkdtemp, rename, rm, writeFile }
+const migrationToolPaths = [
+  {
+    source: 'scripts/server/migrate-backend-data.py',
+    target: 'deploy/migrate-backend-data.py',
+  },
+  {
+    source: 'scripts/server/validate-backend-persistence.py',
+    target: 'deploy/validate-backend-persistence.py',
+  },
+]
 
 const deployablePaths = [
   'app-version.json',
@@ -93,6 +105,8 @@ export async function createServerPackage({
   backendUrl = defaultBackendUrl,
   gitInfo,
   now = new Date(),
+  runCommand: commandRunner = runCommand,
+  sidecarFileOperations,
 } = {}) {
   const root = resolve(repoRoot)
   const releaseMetadata = await validateReleaseMetadata(root)
@@ -107,6 +121,11 @@ export async function createServerPackage({
     ? resolve(outputRoot)
     : resolve(root, 'release', 'server')
   const archivePath = resolve(resolvedOutputRoot, archiveName)
+  const archiveSha256Path = `${archivePath}.sha256`
+  const resolvedSidecarFileOperations = {
+    ...defaultSidecarFileOperations,
+    ...sidecarFileOperations,
+  }
   const packagePlan = {
     kind: packageKind,
     version: releaseMetadata.version,
@@ -149,6 +168,7 @@ export async function createServerPackage({
 
   await assertDeployablePathsExist(root)
   await mkdir(resolvedOutputRoot, { recursive: true })
+  await resolvedSidecarFileOperations.rm(archiveSha256Path, { force: true })
 
   const stagingRoot = await mkdtemp(join(tmpdir(), 'tos-server-update-'))
   await stageDeployableFiles({
@@ -156,7 +176,7 @@ export async function createServerPackage({
     stagingRoot,
     manifest: toPortableManifest(packagePlan),
   })
-  await runCommand('tar', [
+  await commandRunner('tar', [
     '-czf',
     archivePath,
     '-C',
@@ -168,10 +188,17 @@ export async function createServerPackage({
     'run-observer',
     'tms-frontend',
   ])
+  const archiveSha256 = await calculateFileSha256FromStream(archivePath)
+  await writeArchiveSha256Sidecar({
+    archiveSha256Path,
+    archiveSha256,
+    fileOperations: resolvedSidecarFileOperations,
+  })
 
   return {
     ...packagePlan,
     archivePath,
+    archiveSha256Path,
     stagingRoot,
   }
 }
@@ -196,7 +223,48 @@ async function stageDeployableFiles({ repoRoot, stagingRoot, manifest }) {
     'scripts/server/apply-server-update.sh',
     'deploy/apply-server-update.sh',
   )
-  await writeJson(resolve(stagingRoot, 'deploy', 'manifest.json'), manifest)
+  const migrationTools = []
+  for (const tool of migrationToolPaths) {
+    await copyTextFileWithLf(repoRoot, stagingRoot, tool.source, tool.target)
+    migrationTools.push({
+      path: tool.target,
+      sha256: await calculateStagedFileSha256(resolve(stagingRoot, tool.target)),
+    })
+  }
+  await writeJson(resolve(stagingRoot, 'deploy', 'manifest.json'), {
+    ...manifest,
+    migrationTools: migrationTools.sort((left, right) => left.path.localeCompare(right.path)),
+  })
+}
+
+async function calculateStagedFileSha256(filePath) {
+  const content = await readFile(filePath)
+  return createHash('sha256').update(content).digest('hex')
+}
+
+async function calculateFileSha256FromStream(filePath) {
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(filePath)) {
+    hash.update(chunk)
+  }
+  return hash.digest('hex')
+}
+
+async function writeArchiveSha256Sidecar({ archiveSha256Path, archiveSha256, fileOperations }) {
+  const temporaryDirectory = await fileOperations.mkdtemp(
+    join(dirname(archiveSha256Path), `.${basename(archiveSha256Path)}-`),
+  )
+  const temporarySidecarPath = join(temporaryDirectory, basename(archiveSha256Path))
+
+  try {
+    await fileOperations.writeFile(
+      temporarySidecarPath,
+      `${archiveSha256}  ${basename(archiveSha256Path, '.sha256')}\n`,
+    )
+    await fileOperations.rename(temporarySidecarPath, archiveSha256Path)
+  } finally {
+    await fileOperations.rm(temporaryDirectory, { recursive: true, force: true })
+  }
 }
 
 async function copyPath(repoRoot, stagingRoot, sourceRelativePath, targetRelativePath = sourceRelativePath) {
@@ -227,6 +295,9 @@ async function assertDeployablePathsExist(repoRoot) {
     resolve(repoRoot, 'scripts/server/apply-server-update.sh'),
     'scripts/server/apply-server-update.sh',
   )
+  for (const tool of migrationToolPaths) {
+    await assertPathExists(resolve(repoRoot, tool.source), tool.source)
+  }
 }
 
 async function assertPathExists(absolutePath, relativePath) {

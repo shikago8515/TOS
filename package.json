@@ -14,6 +14,7 @@
     "ci:install": "node scripts/engineering/install-ci-deps.mjs",
     "test:version": "node --test scripts/engineering/sync-version.test.mjs",
     "test:server-package": "node --test scripts/engineering/package-server-update.test.mjs",
+    "test:server-storage": "python -m unittest scripts/server/test_validate_backend_persistence.py scripts/server/test_migrate_backend_data.py scripts/server/test_backend_persistence_runbook.py -v",
     "eval:jessca-agent": "node scripts/engineering/evaluate-jessca-agent.mjs",
     "release:updates:pull": "python scripts/release_update_sync.py --pull --limit 300",
     "release:updates:push": "python scripts/release_update_sync.py",

@@ -85,6 +85,72 @@ function New-Utf8NoBomTemporaryFile {
   return $inputFile
 }
 
+function ConvertTo-PosixSingleQuoted {
+  param([Parameter(Mandatory = $true)][string]$Value)
+
+  $singleQuoteEscape = "'" + [char]92 + "'" + "'"
+  return "'" + $Value.Replace("'", $singleQuoteEscape) + "'"
+}
+
+function Assert-AbsolutePosixPath {
+  param([Parameter(Mandatory = $true)][string]$Path)
+
+  if (-not $Path.StartsWith("/", [System.StringComparison]::Ordinal)) {
+    throw "Invalid Beijing deployment parameter."
+  }
+  $segments = $Path.Split('/')
+  if ($segments.Count -lt 2 -or $segments[0] -ne "") {
+    throw "Invalid Beijing deployment parameter."
+  }
+  foreach ($segment in $segments[1..($segments.Count - 1)]) {
+    if (
+      [string]::IsNullOrEmpty($segment) -or
+      $segment -eq "." -or
+      $segment -eq ".." -or
+      $segment -notmatch '\A[A-Za-z0-9._+-]+\z'
+    ) {
+      throw "Invalid Beijing deployment parameter."
+    }
+  }
+}
+
+function Assert-BeijingRemoteParameters {
+  param(
+    [Parameter(Mandatory = $true)][string]$RemoteUser,
+    [Parameter(Mandatory = $true)][string]$RemoteHost,
+    [Parameter(Mandatory = $true)][string]$RemoteSourceDir,
+    [Parameter(Mandatory = $true)][string]$RemoteDeployDir
+  )
+
+  if ($RemoteUser -notmatch '\A[A-Za-z_][A-Za-z0-9_.-]{0,31}\z') {
+    throw "Invalid Beijing deployment parameter."
+  }
+  $hostLabel = '[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
+  if (
+    $RemoteHost.Length -gt 253 -or
+    $RemoteHost -notmatch "\A$hostLabel(?:\.$hostLabel)*\z"
+  ) {
+    throw "Invalid Beijing deployment parameter."
+  }
+  Assert-AbsolutePosixPath -Path $RemoteSourceDir
+  Assert-AbsolutePosixPath -Path $RemoteDeployDir
+  if ($RemoteSourceDir -eq $RemoteDeployDir) {
+    throw "Invalid Beijing deployment parameter."
+  }
+}
+
+function Invoke-ScpFile {
+  param(
+    [Parameter(Mandatory = $true)][string]$LocalPath,
+    [Parameter(Mandatory = $true)][string]$RemoteTarget,
+    [Parameter(Mandatory = $true)][string]$RemotePath
+  )
+
+  # scp 默认使用 SFTP；这里的 remote path 是单个 argv，不经过远端 shell 解引号。
+  Assert-AbsolutePosixPath -Path $RemotePath
+  Invoke-External -File scp -Arguments @("--", $LocalPath, "${RemoteTarget}:$RemotePath")
+}
+
 function Invoke-RemoteBashScript {
   param(
     [Parameter(Mandatory = $true)][string]$RemoteTarget,
@@ -101,10 +167,19 @@ function Invoke-RemoteBashScript {
 
   $remoteScriptPath = "/tmp/tos-beijing-deploy-$([System.Guid]::NewGuid().ToString("N")).sh"
   try {
-    Invoke-External -File scp -Arguments @($scriptFilePath, "${RemoteTarget}:$remoteScriptPath")
-    Invoke-External -File ssh -Arguments (@("-n", $RemoteTarget, "bash", $remoteScriptPath) + $Arguments)
+    $quotedRemoteScriptPath = ConvertTo-PosixSingleQuoted -Value $remoteScriptPath
+    Invoke-ScpFile -LocalPath $scriptFilePath -RemoteTarget $RemoteTarget -RemotePath $remoteScriptPath
+    $quotedArguments = @($Arguments | ForEach-Object {
+      ConvertTo-PosixSingleQuoted -Value $_
+    })
+    $remoteCommand = "bash $quotedRemoteScriptPath"
+    if ($quotedArguments.Count -gt 0) {
+      $remoteCommand = "$remoteCommand $($quotedArguments -join ' ')"
+    }
+    Invoke-External -File ssh -Arguments @("-n", $RemoteTarget, $remoteCommand)
   } finally {
-    & ssh -n $RemoteTarget rm -f $remoteScriptPath
+    $cleanupCommand = "rm -f -- $(ConvertTo-PosixSingleQuoted -Value $remoteScriptPath)"
+    & ssh -n $RemoteTarget $cleanupCommand
     if ($LASTEXITCODE -ne 0) {
       Write-Warning "Failed to remove remote temporary script: $remoteScriptPath"
       $global:LASTEXITCODE = 0
@@ -120,6 +195,12 @@ function Get-GitOutput {
   }
   return (($output | Out-String).Trim())
 }
+
+Assert-BeijingRemoteParameters `
+  -RemoteUser $RemoteUser `
+  -RemoteHost $RemoteHost `
+  -RemoteSourceDir $RemoteSourceDir `
+  -RemoteDeployDir $RemoteDeployDir
 
 if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) {
   $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..")
@@ -267,7 +348,8 @@ unset COMPOSE_CONFIG_JSON AGENT_PERSISTENCE_DATA_DIR
 Invoke-RemoteBashScript -RemoteTarget $remoteTarget -ScriptText $prepareRemoteScript -Arguments @($remoteReleaseDir, $RemoteDeployDir)
 
 Write-Step "Uploading $($package.Name) to Beijing server source release directory"
-Invoke-External -File scp -Arguments @($package.FullName, "${remoteTarget}:$remoteReleaseDir/")
+$remotePackagePath = "$remoteReleaseDir/$($package.Name)"
+Invoke-ScpFile -LocalPath $package.FullName -RemoteTarget $remoteTarget -RemotePath $remotePackagePath
 
 Write-Step "Applying package on Beijing server"
 $applyRemoteScript = @'
@@ -306,7 +388,15 @@ mkdir -p "$WORK"
 tar -xzf "$UPLOAD_PKG" -C "$WORK"
 
 cd "$REMOTE_DEPLOY_DIR"
-TOS_DOCKER_NO_CACHE="$DOCKER_NO_CACHE" PKG="$PWD/.deploy_uploads/$PACKAGE_NAME" DEPLOY_ID="$DEPLOY_ID" TOS_ROOT="$PWD" bash "$WORK/deploy/apply-server-update.sh"
+TOS_BACKEND_VALIDATE_SHARED_UPLOADS=0 \
+TOS_BACKEND_APPROVED_HOST_ROOT="$REMOTE_DEPLOY_DIR" \
+TOS_BACKEND_HOST_DATA_DIR="$REMOTE_DEPLOY_DIR/backend-data" \
+TOS_BACKEND_CONTAINER_DATA_DIR="/app/backend-data" \
+TOS_DOCKER_NO_CACHE="$DOCKER_NO_CACHE" \
+PKG="$PWD/.deploy_uploads/$PACKAGE_NAME" \
+DEPLOY_ID="$DEPLOY_ID" \
+TOS_ROOT="$PWD" \
+bash "$WORK/deploy/apply-server-update.sh"
 
 test "$(sudo docker exec tos-backend printenv TMS_BACKEND_DATA_DIR)" = "/app/backend-data" || {
   echo "Agent data persistence verification failed: invalid container data directory." >&2

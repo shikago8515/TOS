@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { execFile, spawnSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { test } from 'node:test'
@@ -14,6 +16,10 @@ import {
 } from './package-server-update.mjs'
 
 const execFileAsync = promisify(execFile)
+const newBuildImageReference = 'registry.example.invalid/tos-backend:fixture-build'
+const newBuildImageId = `sha256:${'a'.repeat(64)}`
+const oldContainerImageId = `sha256:${'b'.repeat(64)}`
+const backendContainerId = 'c'.repeat(64)
 
 function extractAgentPersistenceValidator(deployScript) {
   const match = deployScript.match(
@@ -38,6 +44,20 @@ function runAgentPersistenceValidator(
   })
 }
 
+async function assertPathDoesNotExist(path) {
+  await assert.rejects(
+    () => stat(path),
+    (error) => {
+      assert.equal(error?.code, 'ENOENT')
+      return true
+    },
+  )
+}
+
+async function readEventLog(path) {
+  return (await readFile(path, 'utf8')).trim().split(/\r?\n/)
+}
+
 function isCommandAvailable(command, runCommand = spawnSync) {
   const probe = runCommand(
     command,
@@ -55,6 +75,691 @@ function resolvePowerShellCommand({
     ? ['pwsh.exe', 'powershell.exe']
     : ['pwsh']
   return candidates.find((command) => commandAvailable(command)) ?? null
+}
+
+function resolveBehaviorBashCommand() {
+  if (process.platform !== 'win32') {
+    return 'bash'
+  }
+
+  for (const pathEntry of (process.env.PATH ?? '').split(';').filter(Boolean)) {
+    if (!['bin', 'cmd'].includes(basename(pathEntry).toLowerCase())) {
+      continue
+    }
+    const gitRoot = resolve(pathEntry, '..')
+    const gitBash = join(gitRoot, 'bin', 'bash.exe')
+    const gitCp = join(gitRoot, 'usr', 'bin', 'cp.exe')
+    if (existsSync(gitBash) && existsSync(gitCp)) {
+      return gitBash
+    }
+  }
+
+  const gitExecPath = spawnSync('git', ['--exec-path'], { encoding: 'utf8' })
+  if (gitExecPath.status !== 0) {
+    return null
+  }
+  const gitBash = resolve(gitExecPath.stdout.trim(), '..', '..', '..', 'bin', 'bash.exe')
+  return existsSync(gitBash) ? gitBash : null
+}
+
+function resolveBehaviorBashUtilityPath(bashCommand) {
+  if (process.platform === 'win32') {
+    const utilityPaths = [
+      resolve(dirname(bashCommand), '..', 'usr', 'bin'),
+      ...(process.env.PATH ?? '')
+        .split(';')
+        .filter(Boolean)
+        .flatMap((pathEntry) => [
+          pathEntry,
+          resolve(pathEntry, '..', 'usr', 'bin'),
+        ]),
+    ]
+    const utilityPath = utilityPaths.find((pathEntry) => existsSync(join(pathEntry, 'cp.exe')))
+    return utilityPath ? toBashPath(bashCommand, utilityPath) : null
+  }
+
+  const probe = spawnSync(bashCommand, ['-lc', 'command -v cp'], {
+    encoding: 'utf8',
+  })
+  const commandPath = probe.stdout.trim()
+  return probe.status === 0 && commandPath.startsWith('/') ? dirname(commandPath) : null
+}
+
+function resolveFixturePython() {
+  for (const command of process.platform === 'win32' ? ['python'] : ['python3', 'python']) {
+    const probe = spawnSync(command, ['-c', 'import sys; print(sys.executable)'], {
+      encoding: 'utf8',
+    })
+    if (probe.status === 0 && probe.stdout.trim()) {
+      return probe.stdout.trim()
+    }
+  }
+  return null
+}
+
+function toBashPath(_bashCommand, filePath) {
+  if (process.platform !== 'win32') {
+    return filePath
+  }
+  const normalized = filePath.replaceAll('\\', '/')
+  const drivePath = normalized.match(/^([A-Za-z]):\/(.*)$/)
+  assert(drivePath, `Cannot convert Windows path for Bash fixture: ${filePath}`)
+  return `/${drivePath[1].toLowerCase()}/${drivePath[2]}`
+}
+
+function toBashArgumentPath(filePath) {
+  return process.platform === 'win32' ? filePath.replaceAll('\\', '/') : filePath
+}
+
+function resolveLinuxBehaviorRuntime() {
+  if (process.platform !== 'win32') {
+    return { command: 'bash', prefixArguments: [] }
+  }
+
+  const probe = spawnSync(
+    'wsl.exe',
+    ['-e', 'sh', '-c', 'command -v bash >/dev/null && command -v python3 >/dev/null'],
+    { stdio: 'ignore' },
+  )
+  return probe.status === 0
+    ? { command: 'wsl.exe', prefixArguments: ['-e'] }
+    : null
+}
+
+function toLinuxBehaviorPath(runtime, filePath) {
+  if (process.platform !== 'win32') {
+    return filePath
+  }
+
+  const converted = spawnSync(
+    runtime.command,
+    [...runtime.prefixArguments, 'wslpath', '-a', filePath],
+    { encoding: 'utf8' },
+  )
+  assert.equal(converted.status, 0, converted.stderr)
+  return converted.stdout.trim()
+}
+
+function createComposeDocument({ hostDataDir, hostUploadsDir, containerDataDir, variant = 'valid' }) {
+  const volumes = [
+    { type: 'bind', source: hostDataDir, target: containerDataDir },
+  ]
+  if (hostUploadsDir) {
+    volumes.push(
+      { type: 'bind', source: hostUploadsDir, target: '/app/data/uploads' },
+      { type: 'bind', source: hostUploadsDir, target: '/app/uploads' },
+    )
+  }
+
+  if (variant === 'missing-data-uploads') {
+    volumes.splice(volumes.findIndex((mount) => mount.target === '/app/data/uploads'), 1)
+  } else if (variant === 'missing-app-uploads') {
+    volumes.splice(volumes.findIndex((mount) => mount.target === '/app/uploads'), 1)
+  } else if (variant === 'duplicate-app-uploads') {
+    volumes.push({ type: 'bind', source: hostUploadsDir, target: '/app/uploads' })
+  } else if (variant === 'non-bind-app-uploads') {
+    const mount = volumes.find((candidate) => candidate.target === '/app/uploads')
+    mount.type = 'volume'
+  } else if (variant === 'wrong-realpath-app-uploads') {
+    const mount = volumes.find((candidate) => candidate.target === '/app/uploads')
+    mount.source = `${hostUploadsDir}-private-sensitive`
+  }
+
+  return {
+    services: {
+      'tos-backend': {
+        environment: { TMS_BACKEND_DATA_DIR: containerDataDir },
+        volumes,
+      },
+    },
+  }
+}
+
+function createInspectDocument({
+  hostDataDir,
+  hostUploadsDir,
+  containerDataDir,
+  imageId,
+  variant = 'valid',
+}) {
+  const compose = createComposeDocument({
+    hostDataDir,
+    hostUploadsDir,
+    containerDataDir,
+    variant,
+  })
+  const backend = compose.services['tos-backend']
+  return [{
+    Image: imageId,
+    Config: { Env: [`TMS_BACKEND_DATA_DIR=${containerDataDir}`] },
+    Mounts: backend.volumes.map((mount) => ({
+      Type: mount.type,
+      Source: mount.source,
+      Destination: mount.target,
+    })),
+  }]
+}
+
+function successfulDeploymentCurlStub() {
+  return `#!/bin/bash
+output_file=""
+headers_file=""
+write_status=0
+url=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --output)
+      shift
+      output_file="$1"
+      ;;
+    --dump-header)
+      shift
+      headers_file="$1"
+      ;;
+    --write-out)
+      shift
+      write_status=1
+      ;;
+    http://*|https://*)
+      url="$1"
+      ;;
+  esac
+  shift
+done
+if [ -n "$EVENT_LOG" ]; then printf '%s\\n' health >> "$EVENT_LOG"; fi
+if [ -n "$HEALTH_MARKER" ]; then touch "$HEALTH_MARKER"; fi
+if [ -n "$headers_file" ]; then
+  printf 'HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n' > "$headers_file"
+fi
+if [ -n "$output_file" ]; then
+  case "$url" in
+    *actuator/health/readiness*) printf '%s\\n' '{"status":"UP"}' > "$output_file" ;;
+    *api/v1/auth/capabilities*) printf '%s\\n' '{"registrationEnabled":true,"passwordResetEnabled":true}' > "$output_file" ;;
+    *api/v4/site/ping*) printf '%s\\n' '{"code":0,"data":"ok"}' > "$output_file" ;;
+    *) printf '%s\\n' '<!doctype html><html><head><title>TOS</title></head><body><div id="app"></div></body></html>' > "$output_file" ;;
+  esac
+fi
+if [ "$write_status" = "1" ]; then printf '200'; fi
+exit 0
+`
+}
+
+async function createApplyPackageSkeleton(packageRoot) {
+  const applyScript = await readFile(
+    new URL('../server/apply-server-update.sh', import.meta.url),
+    'utf8',
+  )
+  const validator = await readFile(
+    new URL('../server/validate-backend-persistence.py', import.meta.url),
+    'utf8',
+  )
+  await writeText(join(packageRoot, 'deploy', 'apply-server-update.sh'), applyScript)
+  await chmod(join(packageRoot, 'deploy', 'apply-server-update.sh'), 0o755)
+  await writeText(join(packageRoot, 'deploy', 'validate-backend-persistence.py'), validator)
+  await writeJson(join(packageRoot, 'deploy', 'manifest.json'), { version: '1.2.3' })
+  for (const directory of ['api', 'data', 'modules', 'scripts', 'templates', 'utils']) {
+    await writeText(join(packageRoot, 'tms-backend', directory, '.fixture'), 'fixture\n')
+  }
+  for (const file of ['app_version.py', 'main.py', 'backend_launcher.py', 'requirements.txt']) {
+    await writeText(join(packageRoot, 'tms-backend', file), 'fixture\n')
+  }
+  for (const directory of ['src', 'dist']) {
+    await writeText(join(packageRoot, 'tms-frontend', directory, '.fixture'), 'fixture\n')
+  }
+  for (const file of [
+    'index.html',
+    'package.json',
+    'package-lock.json',
+    'tsconfig.json',
+    'tsconfig.node.json',
+    'vite.config.ts',
+  ]) {
+    await writeText(join(packageRoot, 'tms-frontend', file), 'fixture\n')
+  }
+  for (const file of ['pom.xml', 'Dockerfile', '.dockerignore']) {
+    await writeText(join(packageRoot, 'tms-identity-service', file), 'fixture\n')
+  }
+  await writeText(join(packageRoot, 'tms-identity-service', 'src', '.fixture'), 'fixture\n')
+  await writeText(join(packageRoot, 'run-observer', 'app', '.fixture'), 'fixture\n')
+  await writeText(join(packageRoot, 'run-observer', 'agent_runtime', '.fixture'), 'fixture\n')
+  await writeText(join(packageRoot, 'deploy', 'run-observer.compose.yml'), 'services: {}\n')
+  await writeText(join(packageRoot, 'deploy', 'run-observer.env.example'), 'fixture\n')
+  await writeJson(join(packageRoot, 'app-version.json'), { version: '1.2.3' })
+}
+
+async function createDeploymentSkeleton(deploymentRoot) {
+  await writeText(join(deploymentRoot, 'tms-backend', 'api', 'original.txt'), 'original backend\n')
+  await writeText(join(deploymentRoot, 'tms-frontend', 'src', 'original.txt'), 'original frontend\n')
+  await writeText(join(deploymentRoot, 'app-version.json'), '{"version":"old"}\n')
+  await writeText(join(deploymentRoot, 'docker-compose.tos.yml'), 'services: {}\n')
+}
+
+async function runServerApplyFixture(testContext, {
+  sharedUploads = true,
+  composeVariant = 'valid',
+  inspectVariant = 'valid',
+  inspectImageId = newBuildImageId,
+  buildImageReferenceOutput = `${newBuildImageReference}\n`,
+  buildImageIdOutput = `${newBuildImageId}\n`,
+  validateSharedUploads = sharedUploads ? '1' : '0',
+  cleanupFailureStep = '',
+  stoppedStateOutput = 'false\n',
+} = {}) {
+  const bashCommand = resolveBehaviorBashCommand()
+  const pythonCommand = resolveFixturePython()
+  assert(bashCommand, 'A native Bash runtime is required for the deployment behavior fixture')
+  assert(pythonCommand, 'Python is required for the deployment behavior fixture')
+  const bashUtilityPath = resolveBehaviorBashUtilityPath(bashCommand)
+  assert(bashUtilityPath, 'The Bash fixture requires core utilities such as cp')
+
+  const fixtureRoot = await mkdtemp(join(process.cwd(), '.tmp-tos-apply-behavior-'))
+  testContext.after(() => rm(fixtureRoot, { recursive: true, force: true }))
+  const deploymentRoot = join(fixtureRoot, 'deployment')
+  const packageRoot = join(fixtureRoot, 'package')
+  const stubBin = join(fixtureRoot, 'bin')
+  const hostDataDir = join(deploymentRoot, sharedUploads ? 'data/backend' : 'backend-data')
+  const hostUploadsDir = sharedUploads ? join(deploymentRoot, 'data/uploads') : null
+  const containerDataDir = sharedUploads ? '/app/data' : '/app/backend-data'
+  const commandLog = join(fixtureRoot, 'sudo.log')
+  const eventLog = join(fixtureRoot, 'events.log')
+  const pythonArgvLog = join(fixtureRoot, 'python-argv.log')
+  const buildMarker = join(fixtureRoot, 'build-ran')
+  const upMarker = join(fixtureRoot, 'up-ran')
+  const healthMarker = join(fixtureRoot, 'health-ran')
+  const composeJson = join(fixtureRoot, 'compose.json')
+  const inspectJson = join(fixtureRoot, 'inspect.json')
+  const buildImageReferenceFile = join(fixtureRoot, 'build-image-reference.txt')
+  const buildImageIdFile = join(fixtureRoot, 'build-image-id.txt')
+  const stoppedStateFile = join(fixtureRoot, 'stopped-state.txt')
+  const packageArtifact = join(deploymentRoot, '.deploy_uploads', 'fixture-package.tar.gz')
+
+  await createApplyPackageSkeleton(packageRoot)
+  await createDeploymentSkeleton(deploymentRoot)
+  await mkdir(hostDataDir, { recursive: true })
+  if (hostUploadsDir) {
+    await mkdir(hostUploadsDir, { recursive: true })
+  }
+  await writeText(buildImageReferenceFile, buildImageReferenceOutput)
+  await writeText(buildImageIdFile, buildImageIdOutput)
+  await writeText(stoppedStateFile, stoppedStateOutput)
+  await writeText(packageArtifact, 'fixture package\n')
+
+  const jsonHostDataDir = hostDataDir
+  const jsonHostUploadsDir = hostUploadsDir
+    ? hostUploadsDir
+    : null
+  await writeJson(composeJson, createComposeDocument({
+    hostDataDir: jsonHostDataDir,
+    hostUploadsDir: jsonHostUploadsDir,
+    containerDataDir,
+    variant: composeVariant,
+  }))
+  await writeJson(inspectJson, createInspectDocument({
+    hostDataDir: jsonHostDataDir,
+    hostUploadsDir: jsonHostUploadsDir,
+    containerDataDir,
+    imageId: inspectImageId,
+    variant: inspectVariant,
+  }))
+
+  await writeText(join(stubBin, 'sudo'), `#!/bin/bash
+printf '%s\\n' "$*" >> "$COMMAND_LOG"
+case "$*" in
+  "docker compose -f docker-compose.tos.yml config --services")
+    printf '%s\\n' tos-backend tos-frontend tos-identity
+    ;;
+  "docker compose -f docker-compose.tos.yml config --format json")
+    printf '%s\\n' compose-preflight >> "$EVENT_LOG"
+    cat "$COMPOSE_JSON"
+    ;;
+  *" compose "*" build "*)
+    printf '%s\\n' build >> "$EVENT_LOG"
+    touch "$BUILD_MARKER"
+    ;;
+  "docker compose -f docker-compose.tos.yml config --images tos-backend")
+    printf '%s\\n' config-images >> "$EVENT_LOG"
+    cat "$BUILD_IMAGE_REFERENCE_FILE"
+    ;;
+  "docker image inspect --format {{.Id}} $NEW_BUILD_IMAGE_REFERENCE")
+    printf '%s\\n' image-inspect >> "$EVENT_LOG"
+    cat "$BUILD_IMAGE_ID_FILE"
+    ;;
+  "docker image inspect --format {{.Id}} "*)
+    printf '%s\\n' unexpected-image-inspect >> "$EVENT_LOG"
+    exit 64
+    ;;
+  "docker compose -f docker-compose.tos.yml images -q tos-backend")
+    printf '%s\\n' legacy-compose-images >> "$EVENT_LOG"
+    printf '%s\\n' "$OLD_CONTAINER_IMAGE_ID"
+    ;;
+  *" compose "*" up -d "*)
+    printf '%s\\n' up >> "$EVENT_LOG"
+    touch "$UP_MARKER"
+    ;;
+  "docker compose -f docker-compose.tos.yml ps -q tos-backend")
+    printf '%s\\n' container-id >> "$EVENT_LOG"
+    printf '%s\\n' "$FIXTURE_BACKEND_CONTAINER_ID"
+    ;;
+  "docker inspect $FIXTURE_BACKEND_CONTAINER_ID")
+    printf '%s\\n' container-inspect >> "$EVENT_LOG"
+    cat "$INSPECT_JSON"
+    ;;
+  "docker inspect tos-backend")
+    printf '%s\\n' container-inspect >> "$EVENT_LOG"
+    cat "$INSPECT_JSON"
+    ;;
+  "docker update --restart=no $FIXTURE_BACKEND_CONTAINER_ID")
+    printf '%s\\n' restart-disabled >> "$EVENT_LOG"
+    if [ "$CLEANUP_FAILURE_STEP" = "restart-disabled" ]; then
+      printf '%s\\n' private-sensitive-cleanup >&2
+      exit 70
+    fi
+    ;;
+  "docker stop $FIXTURE_BACKEND_CONTAINER_ID")
+    printf '%s\\n' container-stop >> "$EVENT_LOG"
+    if [ "$CLEANUP_FAILURE_STEP" = "container-stop" ]; then
+      printf '%s\\n' private-sensitive-cleanup >&2
+      exit 71
+    fi
+    ;;
+  "docker inspect --format {{.State.Running}} $FIXTURE_BACKEND_CONTAINER_ID")
+    printf '%s\\n' stopped-check >> "$EVENT_LOG"
+    if [ "$CLEANUP_FAILURE_STEP" = "stopped-check" ]; then
+      printf '%s\\n' private-sensitive-cleanup >&2
+      exit 72
+    fi
+    cat "$STOPPED_STATE_FILE"
+    ;;
+  "docker exec tos-backend printenv TMS_RELEASE_UPDATE_WRITE_TOKEN") exit 1 ;;
+  *) exit 0 ;;
+esac
+`)
+  await writeText(join(stubBin, 'docker'), '#!/bin/bash\nexit 0\n')
+  await writeText(join(stubBin, 'curl'), successfulDeploymentCurlStub())
+  await writeText(join(stubBin, 'python3'), `#!/bin/bash
+printf '<call>' >> "$PYTHON_ARGV_LOG"
+printf '\\t%s' "$@" >> "$PYTHON_ARGV_LOG"
+printf '\\n' >> "$PYTHON_ARGV_LOG"
+case " $* " in
+  *" --input-kind compose "*) printf '%s\\n' preflight-validator >> "$EVENT_LOG" ;;
+  *" --input-kind inspect "*) printf '%s\\n' runtime-validator >> "$EVENT_LOG" ;;
+esac
+exec "$FIXTURE_PYTHON" "$@"
+`)
+  await writeText(join(stubBin, 'mv'), `#!/bin/bash
+printf '%s\\n' success >> "$EVENT_LOG"
+exec /usr/bin/mv "$@"
+`)
+  await Promise.all([
+    chmod(join(stubBin, 'sudo'), 0o755),
+    chmod(join(stubBin, 'docker'), 0o755),
+    chmod(join(stubBin, 'curl'), 0o755),
+    chmod(join(stubBin, 'python3'), 0o755),
+    chmod(join(stubBin, 'mv'), 0o755),
+  ])
+
+  const shellPaths = Object.fromEntries(
+    Object.entries({
+      deploymentRoot,
+      packageRoot,
+      stubBin,
+      hostDataDir,
+      hostUploadsDir,
+      commandLog,
+      eventLog,
+      pythonArgvLog,
+      buildMarker,
+      upMarker,
+      healthMarker,
+      composeJson,
+      inspectJson,
+      buildImageReferenceFile,
+      buildImageIdFile,
+      stoppedStateFile,
+      packageArtifact,
+      pythonCommand,
+    }).map(([key, value]) => [key, value ? toBashArgumentPath(value) : value]),
+  )
+  const environment = {
+    ...process.env,
+    COMMAND_LOG: shellPaths.commandLog,
+    EVENT_LOG: shellPaths.eventLog,
+    PYTHON_ARGV_LOG: shellPaths.pythonArgvLog,
+    BUILD_MARKER: shellPaths.buildMarker,
+    UP_MARKER: shellPaths.upMarker,
+    HEALTH_MARKER: shellPaths.healthMarker,
+    COMPOSE_JSON: shellPaths.composeJson,
+    INSPECT_JSON: shellPaths.inspectJson,
+    BUILD_IMAGE_REFERENCE_FILE: shellPaths.buildImageReferenceFile,
+    BUILD_IMAGE_ID_FILE: shellPaths.buildImageIdFile,
+    STOPPED_STATE_FILE: shellPaths.stoppedStateFile,
+    NEW_BUILD_IMAGE_REFERENCE: newBuildImageReference,
+    OLD_CONTAINER_IMAGE_ID: oldContainerImageId,
+    FIXTURE_BACKEND_CONTAINER_ID: backendContainerId,
+    CLEANUP_FAILURE_STEP: cleanupFailureStep,
+    FIXTURE_PYTHON: shellPaths.pythonCommand,
+    PATH: process.platform === 'win32'
+      ? `${toBashPath(bashCommand, stubBin)}:${bashUtilityPath}:/usr/bin:/bin`
+      : `${shellPaths.stubBin}:${process.env.PATH ?? ''}`,
+    TOS_ROOT: shellPaths.deploymentRoot,
+    TOS_BACKEND_APPROVED_HOST_ROOT: deploymentRoot,
+    TOS_BACKEND_HOST_DATA_DIR: hostDataDir,
+    TOS_BACKEND_CONTAINER_DATA_DIR: containerDataDir,
+    TOS_BACKEND_VALIDATE_SHARED_UPLOADS: validateSharedUploads,
+    TOS_VERIFY_RETRIES: '1',
+    TOS_VERIFY_DELAY: '0',
+    TMPDIR: toBashArgumentPath(fixtureRoot),
+    MSYS2_ARG_CONV_EXCL: '/app',
+    DEPLOY_ID: 'fixture-deploy',
+    PKG: shellPaths.packageArtifact,
+    TOS_PORTAL_PUBLIC_URL: 'https://tos.example.test/',
+    TOS_IDENTITY_PUBLIC_BASE_URL: 'https://identity.example.test/',
+    TOS_CLOUDREVE_PUBLIC_BASE_URL: 'https://files.example.test/',
+  }
+  if (shellPaths.hostUploadsDir) {
+    environment.TOS_BACKEND_HOST_UPLOADS_DIR = hostUploadsDir
+  } else {
+    delete environment.TOS_BACKEND_HOST_UPLOADS_DIR
+  }
+
+  const result = spawnSync(
+    bashCommand,
+    [
+      '-c',
+      'export PATH="$1:$2:/usr/bin:/bin"; exec /usr/bin/bash "$3"',
+      'fixture',
+      toBashPath(bashCommand, stubBin),
+      bashUtilityPath,
+      `${shellPaths.packageRoot}/deploy/apply-server-update.sh`,
+    ],
+    {
+      cwd: deploymentRoot,
+      encoding: 'utf8',
+      env: environment,
+    },
+  )
+  return {
+    result,
+    fixtureRoot,
+    deploymentRoot,
+    packageRoot,
+    commandLog,
+    eventLog,
+    pythonArgvLog,
+    buildMarker,
+    upMarker,
+    healthMarker,
+  }
+}
+
+function extractBeijingApplyRemoteScript(deployScript) {
+  const match = deployScript.match(
+    /\$applyRemoteScript = @'\r?\n([\s\S]*?)\r?\n'@\r?\nInvoke-RemoteBashScript -RemoteTarget \$remoteTarget -ScriptText \$applyRemoteScript/,
+  )
+  assert(match, 'Beijing remote apply script was not found')
+  return match[1]
+}
+
+async function runBeijingApplyFixture(testContext) {
+  const bashCommand = resolveBehaviorBashCommand()
+  const pythonCommand = resolveFixturePython()
+  assert(bashCommand, 'A native Bash runtime is required for the Beijing behavior fixture')
+  assert(pythonCommand, 'Python is required for the Beijing behavior fixture')
+  const bashUtilityPath = resolveBehaviorBashUtilityPath(bashCommand)
+  assert(bashUtilityPath, 'The Bash fixture requires core utilities such as cp')
+
+  const fixtureRoot = await mkdtemp(join(process.cwd(), '.tmp-tos-beijing-apply-'))
+  testContext.after(() => rm(fixtureRoot, { recursive: true, force: true }))
+  const packageTemplateRoot = join(fixtureRoot, 'package-template')
+  const remoteSourceDir = join(fixtureRoot, 'source')
+  const remoteDeployDir = join(fixtureRoot, 'deployment')
+  const stubBin = join(fixtureRoot, 'bin')
+  const packageName = 'tos-server-update-fixture.tar.gz'
+  const sourcePackage = join(remoteSourceDir, 'release', 'server', packageName)
+  const hostDataDir = join(remoteDeployDir, 'backend-data')
+  const composeJson = join(fixtureRoot, 'compose.json')
+  const inspectJson = join(fixtureRoot, 'inspect.json')
+  const pythonArgvLog = join(fixtureRoot, 'python-argv.log')
+  const commandLog = join(fixtureRoot, 'sudo.log')
+  const buildImageReferenceFile = join(fixtureRoot, 'build-image-reference.txt')
+  const buildImageIdFile = join(fixtureRoot, 'build-image-id.txt')
+
+  await createApplyPackageSkeleton(packageTemplateRoot)
+  await createDeploymentSkeleton(remoteDeployDir)
+  await writeText(sourcePackage, 'fixture archive\n')
+  await writeText(buildImageReferenceFile, `${newBuildImageReference}\n`)
+  await writeText(buildImageIdFile, `${newBuildImageId}\n`)
+  await mkdir(hostDataDir, { recursive: true })
+  const jsonHostDataDir = process.platform === 'win32' ? hostDataDir : await realpath(hostDataDir)
+  await writeJson(composeJson, createComposeDocument({
+    hostDataDir: jsonHostDataDir,
+    hostUploadsDir: null,
+    containerDataDir: '/app/backend-data',
+  }))
+  await writeJson(inspectJson, createInspectDocument({
+    hostDataDir: jsonHostDataDir,
+    hostUploadsDir: null,
+    containerDataDir: '/app/backend-data',
+    imageId: newBuildImageId,
+  }))
+
+  await writeText(join(stubBin, 'tar'), `#!/bin/bash
+work_dir=""
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "-C" ]; then
+    shift
+    work_dir="$1"
+  fi
+  shift
+done
+mkdir -p "$work_dir"
+cp -a "$PACKAGE_TEMPLATE_DIR/." "$work_dir/"
+`)
+  await writeText(join(stubBin, 'sudo'), `#!/bin/bash
+printf '%s\\n' "$*" >> "$COMMAND_LOG"
+case "$*" in
+  "docker compose -f docker-compose.tos.yml config --services") printf '%s\\n' tos-backend tos-frontend tos-identity ;;
+  "docker compose -f docker-compose.tos.yml config --format json") cat "$COMPOSE_JSON" ;;
+  *" compose "*" build "*) : ;;
+  "docker compose -f docker-compose.tos.yml config --images tos-backend") cat "$BUILD_IMAGE_REFERENCE_FILE" ;;
+  "docker image inspect --format {{.Id}} $NEW_BUILD_IMAGE_REFERENCE") cat "$BUILD_IMAGE_ID_FILE" ;;
+  "docker compose -f docker-compose.tos.yml images -q tos-backend") printf '%s\\n' "$OLD_CONTAINER_IMAGE_ID" ;;
+  *" compose "*" up -d "*) : ;;
+  "docker compose -f docker-compose.tos.yml ps -q tos-backend") printf '%s\\n' "$FIXTURE_BACKEND_CONTAINER_ID" ;;
+  "docker inspect $FIXTURE_BACKEND_CONTAINER_ID") cat "$INSPECT_JSON" ;;
+  "docker inspect tos-backend") cat "$INSPECT_JSON" ;;
+  "docker exec tos-backend printenv TMS_BACKEND_DATA_DIR") printf '%s\\n' '/app/backend-data' ;;
+  "docker exec tos-backend printenv TOS_RELEASE_UPDATE_WRITE_TOKEN") exit 1 ;;
+  *) exit 0 ;;
+esac
+`)
+  await writeText(join(stubBin, 'docker'), '#!/bin/bash\nexit 0\n')
+  await writeText(join(stubBin, 'curl'), successfulDeploymentCurlStub())
+  await writeText(join(stubBin, 'python3'), `#!/bin/bash
+printf '<call>' >> "$PYTHON_ARGV_LOG"
+printf '\\t%s' "$@" >> "$PYTHON_ARGV_LOG"
+printf '\\n' >> "$PYTHON_ARGV_LOG"
+exec "$FIXTURE_PYTHON" "$@"
+`)
+  await Promise.all(['tar', 'sudo', 'docker', 'curl', 'python3'].map(
+    (file) => chmod(join(stubBin, file), 0o755),
+  ))
+
+  const productionScript = await readFile(
+    new URL('../server/deploy-beijing-from-local.ps1.txt', import.meta.url),
+    'utf8',
+  )
+  const applyRemoteScript = extractBeijingApplyRemoteScript(productionScript)
+  const remoteScriptPath = join(fixtureRoot, 'apply-remote.sh')
+  await writeText(remoteScriptPath, applyRemoteScript)
+  await chmod(remoteScriptPath, 0o755)
+
+  const shellPaths = Object.fromEntries(
+    Object.entries({
+      packageTemplateRoot,
+      remoteSourceDir,
+      remoteDeployDir,
+      stubBin,
+      composeJson,
+      inspectJson,
+      pythonArgvLog,
+      commandLog,
+      buildImageReferenceFile,
+      buildImageIdFile,
+      pythonCommand,
+      remoteScriptPath,
+    }).map(([key, value]) => [key, toBashArgumentPath(value)]),
+  )
+  const environment = {
+    ...process.env,
+    PACKAGE_TEMPLATE_DIR: shellPaths.packageTemplateRoot,
+    COMPOSE_JSON: shellPaths.composeJson,
+    INSPECT_JSON: shellPaths.inspectJson,
+    PYTHON_ARGV_LOG: shellPaths.pythonArgvLog,
+    COMMAND_LOG: shellPaths.commandLog,
+    BUILD_IMAGE_REFERENCE_FILE: shellPaths.buildImageReferenceFile,
+    BUILD_IMAGE_ID_FILE: shellPaths.buildImageIdFile,
+    NEW_BUILD_IMAGE_REFERENCE: newBuildImageReference,
+    OLD_CONTAINER_IMAGE_ID: oldContainerImageId,
+    FIXTURE_BACKEND_CONTAINER_ID: backendContainerId,
+    FIXTURE_PYTHON: shellPaths.pythonCommand,
+    PATH: process.platform === 'win32'
+      ? `${toBashPath(bashCommand, stubBin)}:${bashUtilityPath}:/usr/bin:/bin`
+      : `${shellPaths.stubBin}:${process.env.PATH ?? ''}`,
+    MSYS2_ARG_CONV_EXCL: '/app',
+    TOS_VERIFY_RETRIES: '1',
+    TOS_VERIFY_DELAY: '0',
+    TMPDIR: toBashArgumentPath(fixtureRoot),
+  }
+  delete environment.TOS_BACKEND_VALIDATE_SHARED_UPLOADS
+  delete environment.TOS_BACKEND_HOST_DATA_DIR
+  delete environment.TOS_BACKEND_HOST_UPLOADS_DIR
+  delete environment.TOS_BACKEND_CONTAINER_DATA_DIR
+
+  const result = spawnSync(
+    bashCommand,
+    [
+      '-c',
+      'export PATH="$1:$2:/usr/bin:/bin"; exec /usr/bin/bash "$3" "${@:4}"',
+      'fixture',
+      toBashPath(bashCommand, stubBin),
+      bashUtilityPath,
+      shellPaths.remoteScriptPath,
+      packageName,
+      shellPaths.remoteSourceDir,
+      shellPaths.remoteDeployDir,
+      '0',
+      Buffer.from('https://tos.example.test/', 'utf8').toString('base64'),
+      Buffer.from('https://identity.example.test/', 'utf8').toString('base64'),
+      Buffer.from('https://files.example.test/', 'utf8').toString('base64'),
+    ],
+    {
+      cwd: remoteDeployDir,
+      encoding: 'utf8',
+      env: environment,
+    },
+  )
+  return { result, pythonArgvLog, commandLog }
 }
 
 const gitInfo = {
@@ -125,6 +830,368 @@ test('server apply script replaces backend data files from the package', async (
   assert.match(deployScript, /rm -rf .*tms-backend\/data/)
   assert.match(deployScript, /cp -a "\$SRC\/tms-backend\/data" tms-backend\//)
   assert.match(deployScript, /cp -a "\$SRC\/tms-backend\/scripts" tms-backend\//)
+})
+
+test('public server apply validates all three mounts before and after deployment', {
+  skip: resolveBehaviorBashCommand() ? false : 'No native Bash fixture runtime is available.',
+}, async (testContext) => {
+  const fixture = await runServerApplyFixture(testContext)
+
+  assert.equal(
+    fixture.result.status,
+    0,
+    `${fixture.result.stderr}\n${await readFile(fixture.commandLog, 'utf8')}`,
+  )
+  await stat(join(fixture.deploymentRoot, 'data', 'backend'))
+  await stat(join(fixture.deploymentRoot, 'data', 'uploads'))
+  await stat(fixture.buildMarker)
+  await stat(fixture.upMarker)
+  await stat(fixture.healthMarker)
+  const validatorCalls = (await readFile(fixture.pythonArgvLog, 'utf8'))
+    .split(/\r?\n/)
+    .filter((line) => line.includes('validate-backend-persistence.py'))
+  assert.equal(validatorCalls.length, 3)
+  assert.match(validatorCalls[0], /\t--input-kind\tprepare/)
+  assert.match(validatorCalls[0], /\t--approved-host-root\t/)
+  assert.match(validatorCalls[0], /\t--expected-shared-uploads-host-dir\t/)
+  assert.match(validatorCalls[1], /\t--input-kind\tcompose/)
+  assert.match(validatorCalls[1], /\t--expected-shared-uploads-host-dir\t/)
+  assert.match(validatorCalls[2], /\t--input-kind\tinspect/)
+  assert.match(validatorCalls[2], new RegExp(`\\t--expected-image-id\\t${newBuildImageId}`))
+  assert.match(validatorCalls[2], /\t--expected-shared-uploads-host-dir\t/)
+  assert.deepEqual(await readEventLog(fixture.eventLog), [
+    'compose-preflight',
+    'preflight-validator',
+    'build',
+    'config-images',
+    'image-inspect',
+    'up',
+    'container-id',
+    'container-inspect',
+    'runtime-validator',
+    'build',
+    'up',
+    'health',
+    'health',
+    'health',
+    'health',
+    'health',
+    'health',
+    'success',
+  ])
+})
+
+test('common apply never creates a missing host-data leaf through an external symlink', async (testContext) => {
+  const linuxRuntime = resolveLinuxBehaviorRuntime()
+  if (!linuxRuntime) {
+    testContext.skip('No Linux runtime is available for nofollow directory behavior.')
+    return
+  }
+
+  const fixtureRoot = await mkdtemp(join(tmpdir(), 'tos-apply-nofollow-'))
+  testContext.after(() => rm(fixtureRoot, { recursive: true, force: true }))
+  const deploymentRoot = join(fixtureRoot, 'deployment')
+  const packageRoot = join(fixtureRoot, 'package')
+  const outsideRoot = join(fixtureRoot, 'outside')
+  const stubBin = join(fixtureRoot, 'bin')
+  const stdoutPath = join(fixtureRoot, 'stdout.log')
+  const stderrPath = join(fixtureRoot, 'stderr.log')
+  await createApplyPackageSkeleton(packageRoot)
+  await createDeploymentSkeleton(deploymentRoot)
+  await mkdir(outsideRoot, { recursive: true })
+  await writeText(join(stubBin, 'sudo'), '#!/bin/sh\nexit 1\n')
+  await chmod(join(stubBin, 'sudo'), 0o755)
+
+  const linuxPaths = [deploymentRoot, packageRoot, outsideRoot, stdoutPath, stderrPath, stubBin]
+    .map((path) => toLinuxBehaviorPath(linuxRuntime, path))
+  const behaviorScript = String.raw`
+set -eu
+deployment_root="$1"
+package_root="$2"
+outside_root="$3"
+stdout_path="$4"
+stderr_path="$5"
+stub_bin="$6"
+ln -s -- "$outside_root" "$deployment_root/external"
+set +e
+PATH="$stub_bin:$PATH" \
+TOS_ROOT="$deployment_root" \
+TOS_BACKEND_APPROVED_HOST_ROOT="$deployment_root" \
+TOS_BACKEND_HOST_DATA_DIR="$deployment_root/external/missing-leaf" \
+TOS_BACKEND_CONTAINER_DATA_DIR="/app/backend-data" \
+TOS_BACKEND_VALIDATE_SHARED_UPLOADS=0 \
+bash "$package_root/deploy/apply-server-update.sh" >"$stdout_path" 2>"$stderr_path"
+apply_status=$?
+set -e
+test "$apply_status" -ne 0
+test ! -e "$outside_root/missing-leaf"
+`
+  const result = spawnSync(
+    linuxRuntime.command,
+    [...linuxRuntime.prefixArguments, 'bash', '-c', behaviorScript, 'fixture', ...linuxPaths],
+    { encoding: 'utf8' },
+  )
+
+  assert.equal(
+    result.status,
+    0,
+    `${result.stderr}\n${await readFile(stdoutPath, 'utf8')}\n${await readFile(stderrPath, 'utf8')}`,
+  )
+  await assertPathDoesNotExist(join(outsideRoot, 'missing-leaf'))
+})
+
+test('build image lookup rejects empty, multiline, whitespace, and invalid outputs before up', {
+  skip: resolveBehaviorBashCommand() ? false : 'No native Bash fixture runtime is available.',
+}, async (testContext) => {
+  const scenarios = [
+    {
+      name: 'empty-image-reference',
+      options: { buildImageReferenceOutput: '' },
+      expectedEvents: ['compose-preflight', 'preflight-validator', 'build', 'config-images'],
+    },
+    {
+      name: 'multiline-image-reference',
+      options: { buildImageReferenceOutput: 'first.invalid/tos:one\nsecond.invalid/tos:two\n' },
+      expectedEvents: ['compose-preflight', 'preflight-validator', 'build', 'config-images'],
+    },
+    {
+      name: 'whitespace-image-reference',
+      options: { buildImageReferenceOutput: '   \n' },
+      expectedEvents: ['compose-preflight', 'preflight-validator', 'build', 'config-images'],
+    },
+    {
+      name: 'invalid-image-reference',
+      options: { buildImageReferenceOutput: 'invalid@@reference\n' },
+      expectedEvents: [
+        'compose-preflight',
+        'preflight-validator',
+        'build',
+        'config-images',
+        'unexpected-image-inspect',
+      ],
+    },
+    {
+      name: 'empty-image-id',
+      options: { buildImageIdOutput: '' },
+      expectedEvents: ['compose-preflight', 'preflight-validator', 'build', 'config-images', 'image-inspect'],
+    },
+    {
+      name: 'multiline-image-id',
+      options: { buildImageIdOutput: `${newBuildImageId}\n${oldContainerImageId}\n` },
+      expectedEvents: ['compose-preflight', 'preflight-validator', 'build', 'config-images', 'image-inspect'],
+    },
+    {
+      name: 'invalid-image-id',
+      options: { buildImageIdOutput: 'sha256:not-a-docker-image-id\n' },
+      expectedEvents: ['compose-preflight', 'preflight-validator', 'build', 'config-images', 'image-inspect'],
+    },
+    {
+      name: 'whitespace-image-id',
+      options: { buildImageIdOutput: `${newBuildImageId} extra\n` },
+      expectedEvents: ['compose-preflight', 'preflight-validator', 'build', 'config-images', 'image-inspect'],
+    },
+  ]
+
+  for (const scenario of scenarios) {
+    await testContext.test(scenario.name, async (subtest) => {
+      const fixture = await runServerApplyFixture(subtest, scenario.options)
+
+      assert.notEqual(fixture.result.status, 0)
+      assert.equal(
+        fixture.result.stderr.replace(/\r\n/g, '\n'),
+        'Backend data persistence verification failed.\n',
+      )
+      assert.deepEqual(await readEventLog(fixture.eventLog), scenario.expectedEvents)
+      await stat(fixture.buildMarker)
+      await assertPathDoesNotExist(fixture.upMarker)
+      await assertPathDoesNotExist(fixture.healthMarker)
+      assert.doesNotMatch(fixture.result.stdout, /Applied TOS server update/)
+    })
+  }
+})
+
+test('missing either public uploads mount fails preflight before every deployment mutation', {
+  skip: resolveBehaviorBashCommand() ? false : 'No native Bash fixture runtime is available.',
+}, async (testContext) => {
+  for (const composeVariant of ['missing-data-uploads', 'missing-app-uploads']) {
+    await testContext.test(composeVariant, async (subtest) => {
+      const fixture = await runServerApplyFixture(subtest, { composeVariant })
+
+      assert.notEqual(fixture.result.status, 0)
+      assert.equal(fixture.result.stdout, '')
+      assert.equal(
+        fixture.result.stderr.replace(/\r\n/g, '\n'),
+        'Backend data persistence preflight failed.\n',
+      )
+      assert.doesNotMatch(fixture.result.stderr, /private-sensitive|compose\.json|deployment/)
+      await assertPathDoesNotExist(join(fixture.deploymentRoot, 'backups'))
+      assert.equal(
+        await readFile(join(fixture.deploymentRoot, 'tms-backend', 'api', 'original.txt'), 'utf8'),
+        'original backend\n',
+      )
+      await assertPathDoesNotExist(fixture.buildMarker)
+      await assertPathDoesNotExist(fixture.upMarker)
+    })
+  }
+})
+
+test('duplicate, non-bind, and wrong-realpath public mounts have no deployment side effects', {
+  skip: resolveBehaviorBashCommand() ? false : 'No native Bash fixture runtime is available.',
+}, async (testContext) => {
+  for (const composeVariant of [
+    'duplicate-app-uploads',
+    'non-bind-app-uploads',
+    'wrong-realpath-app-uploads',
+  ]) {
+    await testContext.test(composeVariant, async (subtest) => {
+      const fixture = await runServerApplyFixture(subtest, { composeVariant })
+
+      assert.notEqual(fixture.result.status, 0)
+      assert.equal(fixture.result.stdout, '')
+      assert.equal(
+        fixture.result.stderr.replace(/\r\n/g, '\n'),
+        'Backend data persistence preflight failed.\n',
+      )
+      assert.doesNotMatch(fixture.result.stderr, /private-sensitive/)
+      await assertPathDoesNotExist(join(fixture.deploymentRoot, 'backups'))
+      assert.equal(
+        await readFile(join(fixture.deploymentRoot, 'tms-backend', 'api', 'original.txt'), 'utf8'),
+        'original backend\n',
+      )
+      await assertPathDoesNotExist(fixture.buildMarker)
+      await assertPathDoesNotExist(fixture.upMarker)
+    })
+  }
+})
+
+test('invalid shared uploads validation switch fails before invoking the validator or deployment', {
+  skip: resolveBehaviorBashCommand() ? false : 'No native Bash fixture runtime is available.',
+}, async (testContext) => {
+  const fixture = await runServerApplyFixture(testContext, { validateSharedUploads: 'invalid' })
+
+  assert.notEqual(fixture.result.status, 0)
+  assert.equal(fixture.result.stdout, '')
+  assert.equal(
+    fixture.result.stderr.replace(/\r\n/g, '\n'),
+    'Backend data persistence preflight failed.\n',
+  )
+  await assertPathDoesNotExist(fixture.pythonArgvLog)
+  await assertPathDoesNotExist(join(fixture.deploymentRoot, 'backups'))
+  assert.equal(
+    await readFile(join(fixture.deploymentRoot, 'tms-backend', 'api', 'original.txt'), 'utf8'),
+    'original backend\n',
+  )
+  await assertPathDoesNotExist(fixture.buildMarker)
+  await assertPathDoesNotExist(fixture.upMarker)
+})
+
+test('runtime image or uploads mount mismatch stops after up and before health verification', {
+  skip: resolveBehaviorBashCommand() ? false : 'No native Bash fixture runtime is available.',
+}, async (testContext) => {
+  for (const scenario of [
+    { name: 'wrong-image', inspectImageId: oldContainerImageId },
+    { name: 'missing-app-uploads', inspectVariant: 'missing-app-uploads' },
+  ]) {
+    await testContext.test(scenario.name, async (subtest) => {
+      const fixture = await runServerApplyFixture(subtest, scenario)
+
+      assert.notEqual(fixture.result.status, 0)
+      assert.equal(
+        fixture.result.stderr.replace(/\r\n/g, '\n'),
+        'Backend data persistence verification failed.\n',
+      )
+      assert.doesNotMatch(fixture.result.stderr, /private-sensitive/)
+      await stat(fixture.buildMarker)
+      await stat(fixture.upMarker)
+      await assertPathDoesNotExist(fixture.healthMarker)
+      assert.doesNotMatch(fixture.result.stdout, /Applied TOS server update/)
+      assert.deepEqual(await readEventLog(fixture.eventLog), [
+        'compose-preflight',
+        'preflight-validator',
+        'build',
+        'config-images',
+        'image-inspect',
+        'up',
+        'container-id',
+        'container-inspect',
+        'runtime-validator',
+        'restart-disabled',
+        'container-stop',
+        'stopped-check',
+      ])
+      const dockerCommands = await readFile(fixture.commandLog, 'utf8')
+      assert.match(dockerCommands, new RegExp(`docker inspect ${backendContainerId}`))
+      assert.match(
+        dockerCommands,
+        new RegExp(`docker update --restart=no ${backendContainerId}`),
+      )
+      assert.match(dockerCommands, new RegExp(`docker stop ${backendContainerId}`))
+    })
+  }
+})
+
+test('runtime verification cleanup remains fail closed and sanitized when cleanup has errors', {
+  skip: resolveBehaviorBashCommand() ? false : 'No native Bash fixture runtime is available.',
+}, async (testContext) => {
+  for (const cleanupFailureStep of ['restart-disabled', 'container-stop', 'stopped-check']) {
+    await testContext.test(cleanupFailureStep, async (subtest) => {
+      const fixture = await runServerApplyFixture(subtest, {
+        inspectImageId: oldContainerImageId,
+        cleanupFailureStep,
+      })
+
+      assert.notEqual(fixture.result.status, 0)
+      assert.equal(
+        fixture.result.stderr.replace(/\r\n/g, '\n'),
+        'Backend data persistence verification failed.\n',
+      )
+      assert.doesNotMatch(fixture.result.stderr, /private-sensitive|deployment|compose\.json/)
+      await assertPathDoesNotExist(fixture.healthMarker)
+      const events = await readEventLog(fixture.eventLog)
+      assert(events.includes('restart-disabled'))
+      assert(events.includes('container-stop'))
+      assert(events.includes('stopped-check'))
+      assert.doesNotMatch(fixture.result.stdout, /Applied TOS server update/)
+    })
+  }
+
+  await testContext.test('reported-running-after-stop', async (subtest) => {
+    const fixture = await runServerApplyFixture(subtest, {
+      inspectImageId: oldContainerImageId,
+      stoppedStateOutput: 'true\n',
+    })
+
+    assert.notEqual(fixture.result.status, 0)
+    assert.equal(
+      fixture.result.stderr.replace(/\r\n/g, '\n'),
+      'Backend data persistence verification failed.\n',
+    )
+    assert.deepEqual((await readEventLog(fixture.eventLog)).slice(-3), [
+      'restart-disabled',
+      'container-stop',
+      'stopped-check',
+    ])
+    await assertPathDoesNotExist(fixture.healthMarker)
+  })
+})
+
+test('single-mount mode omits the shared uploads validator argument and still verifies the image', {
+  skip: resolveBehaviorBashCommand() ? false : 'No native Bash fixture runtime is available.',
+}, async (testContext) => {
+  const fixture = await runServerApplyFixture(testContext, { sharedUploads: false })
+
+  assert.equal(fixture.result.status, 0, fixture.result.stderr)
+  const validatorCalls = (await readFile(fixture.pythonArgvLog, 'utf8'))
+    .split(/\r?\n/)
+    .filter((line) => line.includes('validate-backend-persistence.py'))
+  assert.equal(validatorCalls.length, 3)
+  assert.match(validatorCalls[0], /\t--input-kind\tprepare/)
+  for (const call of validatorCalls) {
+    assert.match(call, /\t--approved-host-root\t/)
+    assert.match(call, /\t--expected-container-dir\t\/app\/backend-data/)
+    assert.doesNotMatch(call, /--expected-shared-uploads-host-dir/)
+  }
+  assert.match(validatorCalls[2], new RegExp(`\\t--expected-image-id\\t${newBuildImageId}`))
 })
 
 test('server apply script removes deploy-owned top-level files after backup and before copy', async () => {
@@ -487,8 +1554,9 @@ test('local Beijing deployment script packages, uploads, and applies the standar
   assert.match(deployScript, /function Invoke-RemoteBashScript/)
   assert.match(deployScript, /\$scriptFilePath = \[System\.IO\.Path\]::GetFullPath\(\$scriptFile\.FullName\)/)
   assert.match(deployScript, /\$tempRoot = \[System\.IO\.Path\]::GetFullPath\(\[System\.IO\.Path\]::GetTempPath\(\)\)/)
-  assert.match(deployScript, /Invoke-External -File ssh -Arguments \(@\("-n", \$RemoteTarget, "bash", \$remoteScriptPath\) \+ \$Arguments\)/)
-  assert.match(deployScript, /& ssh -n \$RemoteTarget rm -f \$remoteScriptPath/)
+  assert.match(deployScript, /function ConvertTo-PosixSingleQuoted/)
+  assert.match(deployScript, /Invoke-External -File ssh -Arguments @\("-n", \$RemoteTarget, \$remoteCommand\)/)
+  assert.match(deployScript, /& ssh -n \$RemoteTarget \$cleanupCommand/)
   assert.match(deployScript, /Invoke-RemoteBashScript -RemoteTarget \$remoteTarget -ScriptText \$prepareRemoteScript/)
   assert.match(deployScript, /Invoke-RemoteBashScript -RemoteTarget \$remoteTarget -ScriptText \$applyRemoteScript/)
   assert.doesNotMatch(deployScript, /Get-Content -Raw -Encoding UTF8[^\r\n]*\| & \$File @Arguments/)
@@ -502,6 +1570,30 @@ test('local Beijing deployment script packages, uploads, and applies the standar
   assert.doesNotMatch(deployScript, /\$InputText \| & \$File @Arguments/)
   assert.doesNotMatch(deployScript, /deploy-to-beijing\.sh/)
   assert.doesNotMatch(deployScript, /git pull/)
+})
+
+test('Beijing remote apply invokes the common validator in single-mount mode', {
+  skip: resolveBehaviorBashCommand() ? false : 'No native Bash fixture runtime is available.',
+}, async (testContext) => {
+  const fixture = await runBeijingApplyFixture(testContext)
+
+  assert.equal(fixture.result.status, 0, fixture.result.stderr)
+  const validatorCalls = (await readFile(fixture.pythonArgvLog, 'utf8'))
+    .split(/\r?\n/)
+    .filter((line) => line.includes('validate-backend-persistence.py'))
+  assert.equal(validatorCalls.length, 3)
+  assert.match(validatorCalls[0], /\t--input-kind\tprepare/)
+  assert.match(validatorCalls[1], /\t--input-kind\tcompose/)
+  assert.match(validatorCalls[2], /\t--input-kind\tinspect/)
+  for (const call of validatorCalls) {
+    assert.match(call, /\t--expected-container-dir\t\/app\/backend-data/)
+    assert.doesNotMatch(call, /--expected-shared-uploads-host-dir/)
+  }
+  assert.match(validatorCalls[2], new RegExp(`\\t--expected-image-id\\t${newBuildImageId}`))
+  const dockerCommands = await readFile(fixture.commandLog, 'utf8')
+  assert.match(dockerCommands, /config --images tos-backend/)
+  assert.match(dockerCommands, /docker image inspect --format \{\{\.Id\}\}/)
+  assert.doesNotMatch(dockerCommands, /compose -f docker-compose\.tos\.yml images -q/)
 })
 
 test('PowerShell runtime resolution returns null when pwsh is unavailable on Linux', () => {
@@ -598,6 +1690,270 @@ try {
 
   assert.match(stdout, /TEMP_FILE_OK/)
   assert.equal(stderr.trim(), '')
+})
+
+test('Beijing scp sends validated absolute SFTP paths without shell quote characters', async (testContext) => {
+  const powershell = resolvePowerShellCommand()
+  if (!powershell) {
+    testContext.skip('PowerShell runtime is not available on this platform.')
+    return
+  }
+
+  const deployScriptPath = fileURLToPath(
+    new URL('../server/deploy-beijing-from-local.ps1.txt', import.meta.url),
+  )
+  const runtimeCheck = String.raw`
+$tokens = $null
+$parseErrors = $null
+$scriptAst = [System.Management.Automation.Language.Parser]::ParseFile(
+  $env:TOS_DEPLOY_SCRIPT_PATH,
+  [ref]$tokens,
+  [ref]$parseErrors
+)
+if ($parseErrors.Count -gt 0) {
+  throw "Deployment script could not be parsed."
+}
+
+$requiredFunctions = @("Assert-AbsolutePosixPath", "Invoke-ScpFile")
+foreach ($functionName in $requiredFunctions) {
+  $functionAst = $scriptAst.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+      $node.Name -eq $functionName
+  }, $true)
+  if ($null -eq $functionAst) {
+    throw "SCP boundary helper was not found."
+  }
+  Invoke-Expression $functionAst.Extent.Text
+}
+
+$script:CapturedScpArguments = $null
+function Invoke-External {
+  param([string]$File, [string[]]$Arguments = @())
+  if ($File -ne "scp") {
+    throw "Unexpected external command."
+  }
+  $script:CapturedScpArguments = @($Arguments)
+  $global:LASTEXITCODE = 0
+}
+
+Invoke-ScpFile -LocalPath "C:\fixture path\package.tar.gz" -RemoteTarget "deploy_user@beijing.example.invalid" -RemotePath "/home/deploy_user/TOS-source/release/server/package.tar.gz"
+$unsafePathRejected = $false
+try {
+  Invoke-ScpFile -LocalPath "C:\fixture\package.tar.gz" -RemoteTarget "deploy_user@beijing.example.invalid" -RemotePath "-oProxyCommand=unsafe"
+} catch {
+  $unsafePathRejected = $true
+}
+[PSCustomObject]@{
+  arguments = $script:CapturedScpArguments
+  unsafePathRejected = $unsafePathRejected
+} | ConvertTo-Json -Compress
+`
+
+  const { stdout, stderr } = await execFileAsync(
+    powershell,
+    ['-NoProfile', '-NonInteractive', '-Command', runtimeCheck],
+    {
+      env: {
+        ...process.env,
+        TOS_DEPLOY_SCRIPT_PATH: deployScriptPath,
+      },
+    },
+  )
+  const scpResult = JSON.parse(stdout.trim().split(/\r?\n/).at(-1))
+
+  assert.deepEqual(scpResult.arguments, [
+    '--',
+    'C:\\fixture path\\package.tar.gz',
+    'deploy_user@beijing.example.invalid:/home/deploy_user/TOS-source/release/server/package.tar.gz',
+  ])
+  assert.equal(scpResult.unsafePathRejected, true)
+  assert.equal(stderr.trim(), '')
+})
+
+test('Beijing deployment validates parameters and preserves argv through real remote Bash parsing', async (testContext) => {
+  const powershell = resolvePowerShellCommand()
+  const bashCommand = resolveBehaviorBashCommand()
+  if (!powershell || !bashCommand) {
+    testContext.skip('PowerShell and Bash runtimes are required for this boundary test.')
+    return
+  }
+
+  const fixtureRoot = await mkdtemp(join(tmpdir(), 'tos-remote-shell-boundary-'))
+  testContext.after(() => rm(fixtureRoot, { recursive: true, force: true }))
+  const bashEnvironmentPath = join(fixtureRoot, 'remote-bash-env.sh')
+  const remoteArgvLog = join(fixtureRoot, 'remote-argv.log')
+  const canaryPath = join(fixtureRoot, 'command-injection-canary')
+  const bashRemoteArgvLog = toBashPath(bashCommand, remoteArgvLog)
+  const bashCanaryPath = toBashPath(bashCommand, canaryPath)
+  await writeText(bashEnvironmentPath, String.raw`bash() {
+  : > "$TOS_REMOTE_ARGV_LOG"
+  for argument in "$@"; do
+    printf '%s\n' "$argument" >> "$TOS_REMOTE_ARGV_LOG"
+  done
+}
+`)
+
+  const deployScriptPath = fileURLToPath(
+    new URL('../server/deploy-beijing-from-local.ps1.txt', import.meta.url),
+  )
+  const runtimeCheck = String.raw`
+$tokens = $null
+$parseErrors = $null
+$scriptAst = [System.Management.Automation.Language.Parser]::ParseFile(
+  $env:TOS_DEPLOY_SCRIPT_PATH,
+  [ref]$tokens,
+  [ref]$parseErrors
+)
+if ($parseErrors.Count -gt 0) {
+  throw "Deployment script could not be parsed."
+}
+
+$requiredFunctions = @(
+  "New-Utf8NoBomTemporaryFile",
+  "ConvertTo-PosixSingleQuoted",
+  "Assert-AbsolutePosixPath",
+  "Assert-BeijingRemoteParameters",
+  "Invoke-ScpFile",
+  "Invoke-RemoteBashScript"
+)
+foreach ($functionName in $requiredFunctions) {
+  $functionAst = $scriptAst.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+      $node.Name -eq $functionName
+  }, $true)
+  if ($null -eq $functionAst) {
+    throw "Required deployment helper was not found."
+  }
+  Invoke-Expression $functionAst.Extent.Text
+}
+
+Assert-BeijingRemoteParameters -RemoteUser "deploy_user" -RemoteHost "beijing.example.invalid" -RemoteSourceDir "/home/deploy_user/TOS-source" -RemoteDeployDir "/home/deploy_user/TOS"
+
+$invalidCases = @(
+  @{ RemoteUser = "bad user"; RemoteHost = "host.invalid"; RemoteSourceDir = "/home/user/source"; RemoteDeployDir = "/home/user/TOS" },
+  @{ RemoteUser = "user"; RemoteHost = "host.invalid;touch-PWNED"; RemoteSourceDir = "/home/user/source"; RemoteDeployDir = "/home/user/TOS" },
+  @{ RemoteUser = "user"; RemoteHost = "host.invalid"; RemoteSourceDir = "relative/source"; RemoteDeployDir = "/home/user/TOS" },
+  @{ RemoteUser = "user"; RemoteHost = "host.invalid"; RemoteSourceDir = "/home/user/../source"; RemoteDeployDir = "/home/user/TOS" },
+  @{ RemoteUser = "user"; RemoteHost = "host.invalid"; RemoteSourceDir = "/home/user/source"; RemoteDeployDir = "/home/user/TOS;touch-PWNED" }
+)
+$rejectedCount = 0
+foreach ($invalidCase in $invalidCases) {
+  $accepted = $false
+  try {
+    Assert-BeijingRemoteParameters @invalidCase
+    $accepted = $true
+  } catch {
+    $rejectedCount += 1
+  }
+  if ($accepted) {
+    throw "Unsafe deployment parameter was accepted."
+  }
+}
+
+$script:CapturedSshArguments = $null
+$script:CleanupSshArguments = $null
+function Invoke-External {
+  param([string]$File, [string[]]$Arguments = @())
+  if ($File -eq "ssh") {
+    $script:CapturedSshArguments = @($Arguments)
+    $previousBashEnvironment = $env:BASH_ENV
+    try {
+      $env:BASH_ENV = $env:TOS_BASH_ENV_PATH
+      & $env:TOS_REAL_BASH -c $Arguments[2]
+      if ($LASTEXITCODE -ne 0) {
+        throw "Remote Bash parsing failed."
+      }
+    } finally {
+      $env:BASH_ENV = $previousBashEnvironment
+    }
+  }
+  $global:LASTEXITCODE = 0
+}
+function ssh {
+  $script:CleanupSshArguments = @($args)
+  $global:LASTEXITCODE = 0
+}
+
+Invoke-RemoteBashScript -RemoteTarget "deploy_user@beijing.example.invalid" -ScriptText "exit 0" -Arguments @("safe; touch $env:TOS_BASH_CANARY", "/srv/source dir/it's")
+
+[PSCustomObject]@{
+  rejectedCount = $rejectedCount
+  invoke = $script:CapturedSshArguments
+  cleanup = $script:CleanupSshArguments
+} | ConvertTo-Json -Compress
+`
+
+  const { stdout, stderr } = await execFileAsync(
+    powershell,
+    ['-NoProfile', '-NonInteractive', '-Command', runtimeCheck],
+    {
+      env: {
+        ...process.env,
+        TOS_DEPLOY_SCRIPT_PATH: deployScriptPath,
+        TOS_REAL_BASH: bashCommand,
+        TOS_BASH_ENV_PATH: toBashPath(bashCommand, bashEnvironmentPath),
+        TOS_REMOTE_ARGV_LOG: bashRemoteArgvLog,
+        TOS_BASH_CANARY: bashCanaryPath,
+      },
+    },
+  )
+  const result = JSON.parse(stdout.trim().split(/\r?\n/).at(-1))
+
+  assert.equal(result.rejectedCount, 5)
+  assert.equal(result.invoke.length, 3)
+  assert.deepEqual(result.invoke.slice(0, 2), ['-n', 'deploy_user@beijing.example.invalid'])
+  assert.match(result.invoke[2], /^bash '\/tmp\/tos-beijing-deploy-[0-9a-f]{32}\.sh'/)
+  assert.equal(
+    result.invoke[2].endsWith(` 'safe; touch ${bashCanaryPath}' '/srv/source dir/it'\\''s'`),
+    true,
+  )
+  assert.equal(result.cleanup.length, 3)
+  assert.deepEqual(result.cleanup.slice(0, 2), ['-n', 'deploy_user@beijing.example.invalid'])
+  assert.match(
+    result.cleanup[2],
+    /^rm -f -- '\/tmp\/tos-beijing-deploy-[0-9a-f]{32}\.sh'$/,
+  )
+  const remoteArguments = (await readFile(remoteArgvLog, 'utf8')).trim().split(/\r?\n/)
+  assert.match(remoteArguments[0], /^\/tmp\/tos-beijing-deploy-[0-9a-f]{32}\.sh$/)
+  assert.deepEqual(remoteArguments.slice(1), [
+    `safe; touch ${bashCanaryPath}`,
+    "/srv/source dir/it's",
+  ])
+  await assertPathDoesNotExist(canaryPath)
+  assert.equal(stderr.trim(), '')
+})
+
+test('Beijing deployment rejects unsafe remote parameters before local Git or network commands', (testContext) => {
+  const powershell = resolvePowerShellCommand()
+  if (!powershell) {
+    testContext.skip('PowerShell runtime is not available on this platform.')
+    return
+  }
+
+  const deployWrapperPath = fileURLToPath(
+    new URL('../server/run-deploy-beijing-from-local.mjs', import.meta.url),
+  )
+  const result = spawnSync(
+    process.execPath,
+    [
+      deployWrapperPath,
+      '--dryrun',
+      '--skipfetch',
+      '--remotehost',
+      'beijing.example.invalid;Write-Output-PWNED',
+    ],
+    {
+      cwd: dirname(deployWrapperPath),
+      encoding: 'utf8',
+      timeout: 15_000,
+    },
+  )
+
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /Invalid Beijing deployment parameter/)
+  assert.doesNotMatch(result.stdout, /Checking local Git state|PWNED/)
 })
 
 test('server package frontend build uses the real npm CLI instead of local npm shims', async () => {
@@ -724,8 +2080,10 @@ test('uses the semantic-release manifest as the server release update source whe
 
 test('dry-run reports package plan without requiring a clean worktree', async () => {
   const root = await createFixture()
+  const outputRoot = join(root, 'release', 'server')
   const plan = await createServerPackage({
     repoRoot: root,
+    outputRoot,
     dryRun: true,
     gitInfo: { ...gitInfo, dirty: true },
     now: new Date('2026-06-12T03:04:05.000Z'),
@@ -735,6 +2093,8 @@ test('dry-run reports package plan without requiring a clean worktree', async ()
   assert.equal(plan.gitDirty, true)
   assert.equal(plan.archivePath, null)
   assert.equal(plan.archiveName, 'tos-server-update-v0.9.8-beta.3.3-20260612110405-4e1c3e5.tar.gz')
+  assert.equal(Object.hasOwn(plan, 'archiveSha256Path'), false)
+  await assertPathDoesNotExist(outputRoot)
 })
 
 test('dry-run records Gitea origin remote in server source checkouts', async () => {
@@ -760,7 +2120,7 @@ test('dry-run records Gitea origin remote in server source checkouts', async () 
   assert.equal(plan.gitBranch, 'main')
 })
 
-test('creates a server update archive with manifest and only deployable paths', async () => {
+test('creates a server update archive with LF-normalized migration tools and matching hashes', async () => {
   const root = await createFixture()
   const outputRoot = join(root, 'release', 'server')
 
@@ -779,6 +2139,10 @@ test('creates a server update archive with manifest and only deployable paths', 
 
   assert(entries.includes('deploy/manifest.json'))
   assert(entries.includes('deploy/apply-server-update.sh'))
+  assert(entries.includes('deploy/migrate-backend-data.py'))
+  assert(entries.includes('deploy/validate-backend-persistence.py'))
+  assert.equal(entries.filter((entry) => entry === 'deploy/migrate-backend-data.py').length, 1)
+  assert.equal(entries.filter((entry) => entry === 'deploy/validate-backend-persistence.py').length, 1)
   assert(entries.includes('app-version.json'))
   assert(entries.includes('tms-backend/app_version.py'))
   assert(entries.includes('tms-backend/data/release_updates_seed.json'))
@@ -808,6 +2172,27 @@ test('creates a server update archive with manifest and only deployable paths', 
 
   const deployScript = await readFile(join(result.stagingRoot, 'deploy', 'apply-server-update.sh'), 'utf8')
   assert.equal(deployScript.includes('\r'), false)
+  const persistenceValidator = await readFile(
+    join(result.stagingRoot, 'deploy', 'validate-backend-persistence.py'),
+    'utf8',
+  )
+  assert.equal(persistenceValidator.includes('\r'), false)
+  const backendDataMigrator = await readFile(
+    join(result.stagingRoot, 'deploy', 'migrate-backend-data.py'),
+    'utf8',
+  )
+  assert.equal(backendDataMigrator.includes('\r'), false)
+
+  const archivedMigrator = await extractTarEntry(
+    result.archivePath,
+    'deploy/migrate-backend-data.py',
+  )
+  const archivedValidator = await extractTarEntry(
+    result.archivePath,
+    'deploy/validate-backend-persistence.py',
+  )
+  assert.equal(archivedMigrator.includes('\r'), false)
+  assert.equal(archivedValidator.includes('\r'), false)
 
   const manifest = JSON.parse(
     await readFile(join(result.stagingRoot, 'deploy', 'manifest.json'), 'utf8'),
@@ -825,6 +2210,24 @@ test('creates a server update archive with manifest and only deployable paths', 
   assert(manifest.includedPaths.includes('deploy/run-observer.compose.yml'))
   assert(manifest.includedPaths.includes('deploy/run-observer.env.example'))
   assert(!manifest.includedPaths.includes('deploy/tos-identity'))
+  assert.deepEqual(manifest.migrationTools, [
+    {
+      path: 'deploy/migrate-backend-data.py',
+      sha256: sha256(archivedMigrator),
+    },
+    {
+      path: 'deploy/validate-backend-persistence.py',
+      sha256: sha256(archivedValidator),
+    },
+  ])
+  assert.equal(
+    sha256(await readFile(join(result.stagingRoot, 'deploy', 'migrate-backend-data.py'))),
+    manifest.migrationTools[0].sha256,
+  )
+  assert.equal(
+    sha256(await readFile(join(result.stagingRoot, 'deploy', 'validate-backend-persistence.py'))),
+    manifest.migrationTools[1].sha256,
+  )
   assert.deepEqual(manifest.releaseUpdateRecord, {
     recordKey: `git-${gitInfo.commit}`,
     version: '0.9.8-beta.3.3',
@@ -838,6 +2241,120 @@ test('creates a server update archive with manifest and only deployable paths', 
   })
   assert.equal(manifest.releaseAnnouncement, null)
   assert.equal(Object.hasOwn(manifest, 'archivePath'), false)
+  assert.equal(result.archiveSha256Path, `${result.archivePath}.sha256`)
+  const sidecar = await readFile(result.archiveSha256Path, 'utf8')
+  assert.equal(sidecar, `${sha256(await readFile(result.archivePath))}  ${result.archiveName}\n`)
+})
+
+test('removes a stale sidecar when tar creation fails', async () => {
+  const root = await createFixture()
+  const outputRoot = join(root, 'release', 'server')
+  const archiveName = 'tos-server-update-v0.9.8-beta.3.3-20260612110405-4e1c3e5.tar.gz'
+  const archivePath = join(outputRoot, archiveName)
+  await writeText(`${archivePath}.sha256`, 'stale sidecar\n')
+
+  await assert.rejects(
+    () => createServerPackage({
+      repoRoot: root,
+      outputRoot,
+      gitInfo,
+      skipBuild: true,
+      now: new Date('2026-06-12T03:04:05.000Z'),
+      runCommand: async (executable) => {
+        if (executable === 'tar') {
+          throw new Error('simulated tar failure')
+        }
+        throw new Error(`Unexpected command: ${executable}`)
+      },
+    }),
+    /simulated tar failure/,
+  )
+
+  await assertPathDoesNotExist(`${archivePath}.sha256`)
+  await assertNoTemporarySidecars(outputRoot, archiveName)
+})
+
+test('removes a stale sidecar when archive hash reading fails', async () => {
+  const root = await createFixture()
+  const outputRoot = join(root, 'release', 'server')
+  const archiveName = 'tos-server-update-v0.9.8-beta.3.3-20260612110405-4e1c3e5.tar.gz'
+  const archivePath = join(outputRoot, archiveName)
+  await writeText(`${archivePath}.sha256`, 'stale sidecar\n')
+
+  await assert.rejects(
+    () => createServerPackage({
+      repoRoot: root,
+      outputRoot,
+      gitInfo,
+      skipBuild: true,
+      now: new Date('2026-06-12T03:04:05.000Z'),
+      runCommand: async (executable) => {
+        if (executable === 'tar') {
+          await rm(archivePath, { force: true })
+          return
+        }
+        throw new Error(`Unexpected command: ${executable}`)
+      },
+    }),
+    /ENOENT/,
+  )
+
+  await assertPathDoesNotExist(`${archivePath}.sha256`)
+  await assertNoTemporarySidecars(outputRoot, archiveName)
+})
+
+test('removes a stale sidecar and temporary sidecar when sidecar writing fails', async () => {
+  const root = await createFixture()
+  const outputRoot = join(root, 'release', 'server')
+  const archiveName = 'tos-server-update-v0.9.8-beta.3.3-20260612110405-4e1c3e5.tar.gz'
+  const archivePath = join(outputRoot, archiveName)
+  await writeText(`${archivePath}.sha256`, 'stale sidecar\n')
+
+  await assert.rejects(
+    () => createServerPackage({
+      repoRoot: root,
+      outputRoot,
+      gitInfo,
+      skipBuild: true,
+      now: new Date('2026-06-12T03:04:05.000Z'),
+      sidecarFileOperations: {
+        writeFile: async () => {
+          throw new Error('simulated sidecar write failure')
+        },
+      },
+    }),
+    /simulated sidecar write failure/,
+  )
+
+  await assertPathDoesNotExist(`${archivePath}.sha256`)
+  await assertNoTemporarySidecars(outputRoot, archiveName)
+})
+
+test('removes a stale sidecar and temporary sidecar when sidecar rename fails', async () => {
+  const root = await createFixture()
+  const outputRoot = join(root, 'release', 'server')
+  const archiveName = 'tos-server-update-v0.9.8-beta.3.3-20260612110405-4e1c3e5.tar.gz'
+  const archivePath = join(outputRoot, archiveName)
+  await writeText(`${archivePath}.sha256`, 'stale sidecar\n')
+
+  await assert.rejects(
+    () => createServerPackage({
+      repoRoot: root,
+      outputRoot,
+      gitInfo,
+      skipBuild: true,
+      now: new Date('2026-06-12T03:04:05.000Z'),
+      sidecarFileOperations: {
+        rename: async () => {
+          throw new Error('simulated sidecar rename failure')
+        },
+      },
+    }),
+    /simulated sidecar rename failure/,
+  )
+
+  await assertPathDoesNotExist(`${archivePath}.sha256`)
+  await assertNoTemporarySidecars(outputRoot, archiveName)
 })
 
 test('refuses to create a formal archive from a dirty worktree', async () => {
@@ -870,6 +2387,14 @@ async function createFixture({
   })
 
   await writeText(join(root, 'scripts', 'server', 'apply-server-update.sh'), '#!/usr/bin/env bash\r\n')
+  await writeText(
+    join(root, 'scripts', 'server', 'validate-backend-persistence.py'),
+    'print("validate persistence")\r\n',
+  )
+  await writeText(
+    join(root, 'scripts', 'server', 'migrate-backend-data.py'),
+    'print("migrate backend data")\r\n',
+  )
   await writeText(join(root, 'tms-backend', 'app_version.py'), `APP_VERSION = "${appVersion}"\n`)
   await writeText(join(root, 'tms-backend', 'main.py'), 'print("main")\n')
   await writeText(join(root, 'tms-backend', 'backend_launcher.py'), 'print("launcher")\n')
@@ -961,4 +2486,18 @@ async function writeJson(filePath, value) {
 async function writeText(filePath, content) {
   await mkdir(join(filePath, '..'), { recursive: true })
   await writeFile(filePath, content)
+}
+
+async function extractTarEntry(archivePath, entryPath) {
+  const { stdout } = await execFileAsync('tar', ['-xOf', archivePath, entryPath])
+  return stdout
+}
+
+async function assertNoTemporarySidecars(outputRoot, archiveName) {
+  const entries = await readdir(outputRoot)
+  assert.equal(entries.some((entry) => entry.startsWith(`.${archiveName}.sha256-`)), false)
+}
+
+function sha256(content) {
+  return createHash('sha256').update(content).digest('hex')
 }
