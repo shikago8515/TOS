@@ -136,7 +136,7 @@ function validateProvideFeedbackEntries(sourceEntries, taskProfile) {
       error:
         `Task Type "${String(taskProfile?.taskType || "Provide Feedback").trim()}" ` +
         "需要按 Decision 填写对应字段：Reject 填 Rejection Reason 和 Comment；" +
-        "Accept 填 Feedback PODD、Feedback LPD、两个 DRC 和 Cost；" +
+        "Accept 必填 Feedback PODD、Feedback LPD、两个 DRC 和 Cost，Comment 选填；" +
         `Excel 行：${rowSummary}。`,
     };
   }

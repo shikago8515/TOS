@@ -7,12 +7,14 @@ const path = require('path')
 const { spawn } = require('child_process')
 const { launchAdidasMaterialsCollector } = require('./adidas-materials-direct')
 const { createLocalAutomationScheduler } = require('./local-scheduler')
+const { createRunObserverEvidenceBridge } = require('./run-observer-evidence')
 
 const TRUSTED_SCHEDULE_ORIGINS = new Set([
   'https://ai.tomwell.net',
   'https://ai.tomwell.net:56130',
   'http://218.240.184.58',
   'http://172.16.48.208',
+  'http://172.16.8.13',
 ])
 const {
   DEFAULT_AUTOMATION_MODULE_MANIFEST_URL,
@@ -38,9 +40,9 @@ const host = process.env.TMS_AUTOMATION_LAUNCHER_HOST || '127.0.0.1'
 const port = Number(process.env.TMS_AUTOMATION_LAUNCHER_PORT || 3210)
 const helperPackageId = process.env.TOS_AUTOMATION_HELPER_PACKAGE_ID || 'automation-helper'
 const installerVersionsUrl = process.env.TOS_INSTALLER_VERSIONS_URL
-  || 'https://ai.tomwell.net:56130/tos/desktop-api/api/system/config/installer-versions'
+  || 'https://ai.tomwell.net:56130/api/system/config/installer-versions'
 const helperInstallerDownloadUrl = process.env.TOS_AUTOMATION_HELPER_DOWNLOAD_URL
-  || 'https://ai.tomwell.net:56130/tos/desktop-api/api/system/config/automation-helper/download'
+  || 'https://ai.tomwell.net:56130/tos/automation-helper/download'
 const automationModuleManifestUrl = process.env.TOS_AUTOMATION_MODULE_MANIFEST_URL
   || process.env.TMS_AUTOMATION_MODULE_MANIFEST_URL
   || DEFAULT_AUTOMATION_MODULE_MANIFEST_URL
@@ -74,6 +76,11 @@ const sharedOptions = {
     ? { TOS_AUTOMATION_HELPER_VERSION: helperVersion }
     : {},
 }
+const runObserverEvidence = createRunObserverEvidenceBridge({
+  automationAppRoot,
+  userDataDir,
+  getAutomationEntries: () => loadAutomationAppRegistry(automationAppRoot),
+})
 const localScheduler = createLocalAutomationScheduler({
   userDataDir,
   launchAutomationApp,
@@ -219,6 +226,26 @@ const server = http.createServer(async (req, res) => {
         automationModuleManifestUrl: trustedManifestUrl || sharedOptions.automationModuleManifestUrl,
       })
       sendJson(res, result.ok === false ? 502 : 200, result)
+      return
+    }
+
+    if (requestUrl.pathname.startsWith('/api/run-observer/evidence/')) {
+      if (!runObserverEvidence.isTrustedOrigin(req.headers.origin)) {
+        sendJson(res, 403, { ok: false, code: 'EVIDENCE_ORIGIN_DENIED' })
+        return
+      }
+      if (req.method === 'GET' && requestUrl.pathname === '/api/run-observer/evidence/sources') {
+        const sources = await runObserverEvidence.listSources()
+        sendJson(res, 200, { ok: true, helperVersion, sources })
+        return
+      }
+      if (req.method === 'POST' && requestUrl.pathname === '/api/run-observer/evidence/collect') {
+        const requestBody = await readJsonBody(req, 64 * 1024)
+        const response = await runObserverEvidence.collect(requestBody)
+        sendJson(res, 200, { ok: true, response })
+        return
+      }
+      sendJson(res, 404, { ok: false, code: 'EVIDENCE_ROUTE_NOT_FOUND' })
       return
     }
 
@@ -624,14 +651,27 @@ function sendJson(res, statusCode, payload) {
   res.end(JSON.stringify(payload, null, 2))
 }
 
-function readJsonBody(req) {
+function readJsonBody(req, maximumBytes = 1024 * 1024) {
   return new Promise((resolve, reject) => {
     let body = ''
+    let receivedBytes = 0
+    let tooLarge = false
     req.setEncoding('utf8')
     req.on('data', (chunk) => {
+      if (tooLarge) return
+      receivedBytes += Buffer.byteLength(chunk, 'utf8')
+      if (receivedBytes > maximumBytes) {
+        tooLarge = true
+        body = ''
+        return
+      }
       body += chunk
     })
     req.on('end', () => {
+      if (tooLarge) {
+        reject(Object.assign(new Error('Request body is too large.'), { statusCode: 413 }))
+        return
+      }
       if (!body.trim()) {
         resolve({})
         return

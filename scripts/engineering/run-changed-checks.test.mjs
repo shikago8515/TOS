@@ -76,6 +76,33 @@ test('unmapped backend changes use the backend full check', () => {
   ])
 })
 
+test('Java identity service changes use the dedicated identity gate', () => {
+  assert.deepEqual(commandIds([
+    'tms-identity-service/src/main/java/com/luenthai/tos/identity/auth/service/AuthService.java',
+  ]), [
+    'identity:test',
+  ])
+})
+
+test('identity Nginx deployment changes use the focused boundary gate', () => {
+  assert.deepEqual(commandIds([
+    'deploy/tos-identity/nginx-fastapi-auth.inc.conf',
+  ]), [
+    'engineering:identity-deployment-config-test',
+  ])
+})
+
+test('Ticket identity documentation changes run whitespace and identity boundary gates', () => {
+  assert.deepEqual(commandIds([
+    'deploy/n8n-ticket-owner/README.md',
+  ]), [
+    'git:diff-check:committed',
+    'git:diff-check:staged',
+    'git:diff-check:working-tree',
+    'engineering:identity-deployment-config-test',
+  ])
+})
+
 test('mixed frontend and backend changes escalate to the project quick gate', () => {
   assert.deepEqual(commandIds([
     'tms-frontend/src/shared/api/backendClient.ts',

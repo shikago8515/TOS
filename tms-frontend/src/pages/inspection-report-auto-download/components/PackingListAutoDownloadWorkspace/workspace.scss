@@ -1393,6 +1393,42 @@
   font-weight: 800;
 }
 
+.pad[data-workspace="inspection-report-auto-download"] .pad-result-paths__excel-download {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 28px;
+  margin-left: auto;
+  padding: 0 11px;
+  border: 1px solid #86c8ad;
+  border-radius: 7px;
+  color: #087443;
+  background: #f0fdf4;
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: border-color 160ms var(--ease-out), color 160ms var(--ease-out), background 160ms var(--ease-out), box-shadow 160ms var(--ease-out);
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-result-paths__excel-download:hover {
+  border-color: #16a05d;
+  color: #ffffff;
+  background: #12824c;
+  box-shadow: 0 4px 12px rgba(18, 130, 76, .16);
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-result-paths__excel-download:focus-visible {
+  outline: 3px solid rgba(22, 160, 93, .2);
+  outline-offset: 2px;
+}
+
+.pad[data-workspace="inspection-report-auto-download"] .pad-result-paths__excel-download .app-icon {
+  width: 14px;
+  height: 14px;
+}
+
 .pad[data-workspace="inspection-report-auto-download"] .pad-result-paths__directory {
   display: flex;
   align-items: center;
@@ -1598,6 +1634,18 @@ html.dark .pad[data-workspace="inspection-report-auto-download"] .pad-result-pat
   background: rgba(194, 65, 12, .22);
 }
 
+html.dark .pad[data-workspace="inspection-report-auto-download"] .pad-result-paths__excel-download {
+  border-color: #256f4a;
+  color: #86efac;
+  background: rgba(20, 83, 45, .32);
+}
+
+html.dark .pad[data-workspace="inspection-report-auto-download"] .pad-result-paths__excel-download:hover {
+  border-color: #4ade80;
+  color: #052e16;
+  background: #86efac;
+}
+
 html.dark .pad[data-workspace="inspection-report-auto-download"] .pad-result-paths__directory,
 html.dark .pad[data-workspace="inspection-report-auto-download"] .pad-result-paths--success .pad-result-path {
   border-color: #3f3935;
@@ -1656,6 +1704,15 @@ html.dark .pad[data-workspace="inspection-report-auto-download"] .pad-result-pat
   .pad[data-workspace="inspection-report-auto-download"] .pad-result-paths__list {
     grid-template-columns: minmax(0, 1fr);
     max-height: 150px;
+  }
+
+  .pad[data-workspace="inspection-report-auto-download"] .pad-result-paths__title {
+    flex-wrap: wrap;
+  }
+
+  .pad[data-workspace="inspection-report-auto-download"] .pad-result-paths__excel-download {
+    flex: 1 0 100%;
+    margin: 4px 0 0;
   }
 }
 
@@ -2957,4 +3014,9 @@ html.dark .pad[data-workspace="inspection-report-auto-download"] .pad-result-pat
   .pad[data-workspace="inspection-report-auto-download"] {
     padding: 0 12px 14px;
   }
+}
+.pad-local-schedule {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 24px 18px;
 }

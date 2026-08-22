@@ -16,6 +16,7 @@ from utils.minio_storage import (
     sanitize_object_segment,
 )
 from utils.mysql_store import insert_process_result_file, upsert_process_history_record
+from utils.request_identity import DataScope
 
 
 logger = logging.getLogger(__name__)
@@ -87,6 +88,7 @@ def store_excel_result_history(
     file_path: str | Path,
     context: ExcelResultHistoryContext,
     history_record: dict[str, Any] | None = None,
+    data_scope: DataScope | None = None,
 ) -> dict[str, Any]:
     path = Path(file_path)
     safe_filename = sanitize_object_segment(context.original_filename or path.name)
@@ -109,6 +111,7 @@ def store_excel_result_history(
     upsert_process_history_record(
         _build_process_history_record(clean_context, safe_filename, history_record),
         preserve_existing_details=bool(clean_context.archive_key),
+        scope=data_scope,
     )
     file_record = insert_process_result_file({
         "request_id": clean_context.request_id,
@@ -129,6 +132,7 @@ def store_uploaded_process_result_file(
     file: Any,
     context: ExcelResultHistoryContext,
     history_record: dict[str, Any] | None = None,
+    data_scope: DataScope | None = None,
 ) -> dict[str, Any]:
     safe_filename = sanitize_object_segment(context.original_filename or getattr(file, "filename", "") or "result.xlsx")
     content_type = context.content_type or getattr(file, "content_type", "") or DEFAULT_RESULT_CONTENT_TYPE
@@ -157,6 +161,7 @@ def store_uploaded_process_result_file(
     upsert_process_history_record(
         _build_process_history_record(clean_context, safe_filename, history_record),
         preserve_existing_details=bool(clean_context.archive_key),
+        scope=data_scope,
     )
     file_record = insert_process_result_file({
         "request_id": clean_context.request_id,

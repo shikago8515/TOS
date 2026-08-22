@@ -15,6 +15,38 @@
 
 开发态 `npm run dev` 只启动 Electron。前端 hybrid/local/server 模式由 `../tms-frontend` 控制；默认 `npm run dev:frontend` 使用 Hybrid 模式，服务器共享数据接口读远程，本机执行接口仍连接 `http://127.0.0.1:8000`。只有显式运行根目录 `npm run dev:frontend:server` 时才读取 `.env.server`；纯本地联调使用 `npm run dev:frontend:local`。同一时间 `5174` 只运行一种模式；根目录入口见 `../docs/engineering-entrypoints.md`。
 
+## 账号服务连接
+
+- Electron renderer 不直接请求 Java 账号服务。正式包通过 `file://` 加载，直接请求会产生 `Origin: null`；账号请求统一经 `preload.js` 的受限 IPC 转发到主进程 `identity-transport.js`。
+- 开发态默认账号服务地址为 `http://127.0.0.1:8080`。正式包使用 `TOS_IDENTITY_API_URL`；若未设置，仅可从 HTTPS `TOS_REMOTE_BACKEND_URL` 的 `/tos/desktop-api` 自动推导 `/tos/identity-api`。
+- 非回环地址只接受 HTTPS。不要为了桌面端放开 Java CORS 的 `null` Origin，也不要把 Cookie、Bearer 或密码写入 renderer 存储和诊断日志。
+- opaque Bearer 只保存在 Electron 主进程内存；Cookie 由 `session.defaultSession` 管理。401、注销、密码重置和 renderer 清会话都会清除主进程令牌。
+- 主窗口主框架只允许开发态固定 `http://localhost:5174/` 或打包态精确 `dist-frontend/index.html`（可变 hash）；其他导航一律阻止，只有既有外链白名单允许的地址会交给系统浏览器。身份和后端 IPC 还会再次校验 `senderFrame.url` 与该入口一致。
+
+### 正式包端点配置
+
+正式包按以下顺序读取端点，环境变量优先：
+
+1. `TOS_IDENTITY_API_URL`、`TOS_REMOTE_BACKEND_URL`
+2. 安装目录 `resources/tos-endpoints.json` 中的 `identityApiUrl`、`remoteBackendUrl`
+
+配置文件是只读输入：主进程不会创建或修改它，只读取固定文件名；文件必须是普通文件、不能是符号链接、不得超过 16 KiB，并且只能包含上述两个字符串字段。安装包只把模板放到 `resources/tos-endpoints.example.json`，不会携带生效的 `tos-endpoints.json`；部署人员应在目标机器复制、修改并保存为同目录 `tos-endpoints.json`。
+
+```json
+{
+  "identityApiUrl": "https://tos.example.com/tos/identity-api",
+  "remoteBackendUrl": "https://tos.example.com/tos/desktop-api"
+}
+```
+
+远程地址必须使用 HTTPS，不能包含用户名、密码、query 或 fragment；业务后端路径固定为 `/tos/desktop-api`，身份服务路径固定为 `/tos/identity-api`。若只配置远程业务后端，身份服务地址会在同一 origin 自动推导。正式包全远程运行还需设置 `TOS_DESKTOP_BACKEND_MODE=remote`。
+
+`TOS_DESKTOP_BACKEND_MODE=remote` 是 fail-closed：远程地址缺失或校验失败时，主进程不会回退或启动 `127.0.0.1:8000`，启动接口和 URL 查询 IPC 都会返回可见的配置错误。
+
+远程 FastAPI 的 JSON 请求通过 `backend-json-transport.js` 转发，只允许主窗口、固定配置 origin 下的 `/tos/desktop-api/api/**`，并复用身份 transport 中的主进程 Bearer；401 会清空同一会话。当前桥接刻意不接收 renderer 自定义 header 或目标 URL。
+
+边界：通用桥接仍只覆盖 JSON 请求；唯一的二进制例外是精确白名单 `/api/v1/profile/avatar`，只允许 3 MB 内的 PNG/JPEG/WebP PUT、GET 和 DELETE，并以 Base64 穿过受限 IPC。`FormData`、安装包和业务结果文件上传下载仍使用既有本机或 Web 链路；不能把身份令牌放进下载 URL，也不能把头像例外扩展成 renderer 可控的任意 URL/header 通道。
+
 ## 常用命令
 
 ```powershell

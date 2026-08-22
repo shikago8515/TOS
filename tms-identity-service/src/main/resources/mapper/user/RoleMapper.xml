@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.luenthai.tos.identity.user.mapper.RoleMapper">
+    <resultMap id="roleRecordMap" type="com.luenthai.tos.identity.user.model.RoleRecord">
+        <id column="role_id" property="roleId"/>
+        <result column="role_code" property="roleCode"/>
+        <result column="role_name" property="roleName"/>
+    </resultMap>
+
+    <select id="selectAllRoles" resultMap="roleRecordMap">
+        SELECT role_id, role_code, role_name
+        FROM iam_role
+        ORDER BY FIELD(role_code, 'PLATFORM_ADMIN', 'TOS_BUSINESS', 'FACTORY_CLOUD'), role_code
+    </select>
+
+    <select id="selectPermissionsByRoleCode" resultType="string">
+        SELECT p.permission_code
+        FROM iam_role r
+        JOIN iam_role_permission rp ON rp.role_id = r.role_id
+        JOIN iam_permission p ON p.permission_id = rp.permission_id
+        WHERE r.role_code = #{roleCode}
+        ORDER BY p.permission_code ASC
+    </select>
+
+    <select id="selectRoleCodesByUserId" resultType="string">
+        SELECT r.role_code
+        FROM iam_user_role ur
+        JOIN iam_role r ON r.role_id = ur.role_id
+        WHERE ur.user_id = #{userId}
+        ORDER BY r.role_code ASC
+    </select>
+
+    <select id="selectPermissionCodesByUserId" resultType="string">
+        SELECT DISTINCT p.permission_code
+        FROM iam_user_role ur
+        JOIN iam_role_permission rp ON rp.role_id = ur.role_id
+        JOIN iam_permission p ON p.permission_id = rp.permission_id
+        WHERE ur.user_id = #{userId}
+        ORDER BY p.permission_code ASC
+    </select>
+
+    <select id="selectRolesByCodes" resultMap="roleRecordMap">
+        SELECT role_id, role_code, role_name
+        FROM iam_role
+        WHERE role_code IN
+        <foreach collection="roleCodes" item="roleCode" open="(" separator="," close=")">
+            #{roleCode}
+        </foreach>
+        ORDER BY role_code ASC
+    </select>
+
+    <select id="lockRoleByCode" resultType="string">
+        SELECT role_id
+        FROM iam_role
+        WHERE role_code = #{roleCode}
+        FOR UPDATE
+    </select>
+
+    <select id="countEnabledPlatformAdmins" resultType="long">
+        SELECT COUNT(DISTINCT u.user_id)
+        FROM iam_user u
+        JOIN iam_user_role ur ON ur.user_id = u.user_id
+        JOIN iam_role r ON r.role_id = ur.role_id
+        WHERE r.role_code = 'PLATFORM_ADMIN'
+          AND u.enabled = 1
+          AND u.user_status = 'ACTIVE'
+    </select>
+
+    <select id="selectEnabledPlatformAdminIdsForUpdate" resultType="string">
+        SELECT u.user_id
+        FROM iam_user u
+        JOIN iam_user_role ur ON ur.user_id = u.user_id
+        JOIN iam_role r ON r.role_id = ur.role_id
+        WHERE r.role_code = 'PLATFORM_ADMIN'
+          AND u.enabled = 1
+          AND u.user_status = 'ACTIVE'
+        ORDER BY u.user_id ASC
+        FOR UPDATE
+    </select>
+
+    <delete id="deleteRolesByUserId">
+        DELETE FROM iam_user_role WHERE user_id = #{userId}
+    </delete>
+
+    <insert id="insertUserRoles">
+        INSERT INTO iam_user_role (user_id, role_id)
+        VALUES
+        <foreach collection="roleIds" item="roleId" separator=",">
+            (#{userId}, #{roleId})
+        </foreach>
+    </insert>
+</mapper>

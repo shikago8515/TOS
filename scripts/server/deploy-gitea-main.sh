@@ -44,6 +44,16 @@ require_command tar
 require_command sudo
 require_command curl
 
+for required_public_url in \
+  TOS_PORTAL_PUBLIC_URL \
+  TOS_IDENTITY_PUBLIC_BASE_URL \
+  TOS_CLOUDREVE_PUBLIC_BASE_URL; do
+  if [ -z "${!required_public_url:-}" ]; then
+    echo "Missing required non-sensitive deployment URL: $required_public_url" >&2
+    exit 1
+  fi
+done
+
 if [ -d "$DEPLOY_ROOT/.git" ]; then
   echo "Refusing to deploy: DEPLOY_ROOT must stay a deployment directory, not a Git repository: $DEPLOY_ROOT" >&2
   exit 1

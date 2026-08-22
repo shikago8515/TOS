@@ -1422,9 +1422,9 @@ function goBack(): void { if (window.history.length > 1) router.back(); else voi
   --red: #dc2626; --br: #e2e8f0; --mu: #7c8db5; --ink: #1e293b;
   --r: 14px; --sh: 0 2px 12px rgba(0,0,0,.04);
   display: flex; flex-direction: column; gap: 14px;
-  height: 100%; padding: 0 20px 16px;
-  overflow-x: hidden;
-  overflow-y: auto;
+  min-height: 100%; height: auto; padding: 0 20px 32px;
+  overflow: visible;
+  scroll-padding-bottom: 32px;
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif;
   color: var(--ink);
 }
@@ -2164,5 +2164,6 @@ function goBack(): void { if (window.history.length > 1) router.back(); else voi
 <style>
 .content-shell:has(.sa) {
   padding: 0 !important;
+  overflow-y: auto !important;
 }
 </style>

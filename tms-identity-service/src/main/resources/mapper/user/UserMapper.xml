@@ -1,0 +1,207 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.luenthai.tos.identity.user.mapper.UserMapper">
+    <resultMap id="userRecordMap" type="com.luenthai.tos.identity.user.model.UserRecord">
+        <id column="user_id" property="userId"/>
+        <result column="tenant_id" property="tenantId"/>
+        <result column="username" property="username"/>
+        <result column="email" property="email"/>
+        <result column="display_name" property="displayName"/>
+        <result column="password_hash" property="passwordHash"/>
+        <result column="enabled" property="enabled"/>
+        <result column="must_change_password" property="mustChangePassword"/>
+        <result column="user_status" property="userStatus"/>
+        <result column="failed_login_attempts" property="failedLoginAttempts"/>
+        <result column="locked_until" property="lockedUntil"/>
+        <result column="last_login_at" property="lastLoginAt"/>
+        <result column="version" property="version"/>
+        <result column="created_at" property="createdAt"/>
+        <result column="updated_at" property="updatedAt"/>
+    </resultMap>
+
+    <resultMap id="userViewMap" type="com.luenthai.tos.identity.user.model.UserViewRecord" extends="userRecordMap">
+        <result column="tenant_name" property="tenantName"/>
+        <result column="tenant_type" property="tenantType"/>
+    </resultMap>
+
+    <sql id="userColumns">
+        user_id, tenant_id, username, email, display_name, password_hash, enabled,
+        must_change_password, user_status, failed_login_attempts, locked_until,
+        last_login_at, version, created_at, updated_at
+    </sql>
+
+    <sql id="userViewColumns">
+        u.user_id, u.tenant_id, u.username, u.email, u.display_name, u.password_hash,
+        u.enabled, u.must_change_password, u.user_status, u.failed_login_attempts,
+        u.locked_until, u.last_login_at, u.version, u.created_at, u.updated_at,
+        t.tenant_name, t.tenant_type
+    </sql>
+
+    <select id="selectByUsernameForUpdate" resultMap="userRecordMap">
+        SELECT <include refid="userColumns"/>
+        FROM iam_user
+        WHERE username = #{username}
+        FOR UPDATE
+    </select>
+
+    <select id="selectByEmailForUpdate" resultMap="userRecordMap">
+        SELECT <include refid="userColumns"/>
+        FROM iam_user
+        WHERE email = #{email}
+        FOR UPDATE
+    </select>
+
+    <select id="selectByEmail" resultMap="userRecordMap">
+        SELECT <include refid="userColumns"/>
+        FROM iam_user
+        WHERE email = #{email}
+    </select>
+
+    <select id="selectByIdForUpdate" resultMap="userRecordMap">
+        SELECT <include refid="userColumns"/>
+        FROM iam_user
+        WHERE user_id = #{userId}
+        FOR UPDATE
+    </select>
+
+    <select id="selectViewById" resultMap="userViewMap">
+        SELECT <include refid="userViewColumns"/>
+        FROM iam_user u
+        LEFT JOIN iam_tenant t ON t.tenant_id = u.tenant_id
+        WHERE u.user_id = #{userId}
+    </select>
+
+    <sql id="userFilters">
+        <where>
+            <if test="keyword != null and keyword != ''">
+                AND (u.username LIKE CONCAT('%', #{keyword}, '%')
+                     OR u.email LIKE CONCAT('%', #{keyword}, '%')
+                     OR u.display_name LIKE CONCAT('%', #{keyword}, '%'))
+            </if>
+            <if test="tenantId != null and tenantId != ''">
+                AND u.tenant_id = #{tenantId}
+            </if>
+            <if test="enabled != null">
+                AND u.enabled = #{enabled}
+            </if>
+            <if test="status != null and status != ''">
+                AND u.user_status = #{status}
+            </if>
+            <if test="roleCode != null and roleCode != ''">
+                AND EXISTS (
+                    SELECT 1
+                    FROM iam_user_role filter_ur
+                    JOIN iam_role filter_r ON filter_r.role_id = filter_ur.role_id
+                    WHERE filter_ur.user_id = u.user_id
+                      AND filter_r.role_code = #{roleCode}
+                )
+            </if>
+        </where>
+    </sql>
+
+    <select id="selectPageByFilter" resultMap="userViewMap">
+        SELECT <include refid="userViewColumns"/>
+        FROM iam_user u
+        LEFT JOIN iam_tenant t ON t.tenant_id = u.tenant_id
+        <include refid="userFilters"/>
+        ORDER BY u.created_at DESC, u.user_id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="countByFilter" resultType="long">
+        SELECT COUNT(1)
+        FROM iam_user u
+        <include refid="userFilters"/>
+    </select>
+
+    <select id="countUsernameExcludingUser" resultType="int">
+        SELECT COUNT(1)
+        FROM iam_user
+        WHERE username = #{username}
+          AND user_id != #{userId}
+    </select>
+
+    <select id="countEmailExcludingUser" resultType="int">
+        SELECT COUNT(1)
+        FROM iam_user
+        WHERE email = #{email}
+          AND user_id != #{userId}
+    </select>
+
+    <update id="updateLoginFailure">
+        UPDATE iam_user
+        SET failed_login_attempts = #{failedAttempts},
+            locked_until = #{lockedUntil},
+            updated_at = CURRENT_TIMESTAMP(6)
+        WHERE user_id = #{userId}
+    </update>
+
+    <update id="updateLoginSuccess">
+        UPDATE iam_user
+        SET failed_login_attempts = 0,
+            locked_until = NULL,
+            last_login_at = #{lastLoginAt},
+            updated_at = CURRENT_TIMESTAMP(6)
+        WHERE user_id = #{userId}
+    </update>
+
+    <update id="updateProfileIfVersionMatches" parameterType="com.luenthai.tos.identity.user.model.UserRecord">
+        UPDATE iam_user
+        SET tenant_id = #{tenantId},
+            username = #{username},
+            email = #{email},
+            display_name = #{displayName},
+            version = version + 1,
+            updated_at = CURRENT_TIMESTAMP(6)
+        WHERE user_id = #{userId}
+          AND version = #{version}
+    </update>
+
+    <update id="updateStatusIfVersionMatches">
+        UPDATE iam_user
+        SET enabled = #{enabled},
+            version = version + 1,
+            updated_at = CURRENT_TIMESTAMP(6)
+        WHERE user_id = #{userId}
+          AND version = #{version}
+    </update>
+
+    <update id="resetPasswordIfVersionMatches">
+        UPDATE iam_user
+        SET password_hash = #{passwordHash},
+            must_change_password = 1,
+            failed_login_attempts = 0,
+            locked_until = NULL,
+            version = version + 1,
+            updated_at = CURRENT_TIMESTAMP(6)
+        WHERE user_id = #{userId}
+          AND version = #{version}
+    </update>
+
+    <update id="updatePassword">
+        UPDATE iam_user
+        SET password_hash = #{passwordHash},
+            must_change_password = #{mustChangePassword},
+            failed_login_attempts = 0,
+            locked_until = NULL,
+            version = version + 1,
+            updated_at = CURRENT_TIMESTAMP(6)
+        WHERE user_id = #{userId}
+    </update>
+
+    <update id="updateApprovalIfVersionMatches">
+        UPDATE iam_user
+        SET tenant_id = #{tenantId},
+            user_status = #{status},
+            enabled = #{enabled},
+            version = version + 1,
+            updated_at = CURRENT_TIMESTAMP(6)
+        WHERE user_id = #{userId}
+          AND version = #{version}
+          AND user_status = 'PENDING'
+    </update>
+
+    <select id="countAllUsers" resultType="long">
+        SELECT COUNT(1) FROM iam_user
+    </select>
+</mapper>

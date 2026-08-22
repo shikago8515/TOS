@@ -2,7 +2,7 @@
 
 本文把标准企业版软件开发文档映射到当前 TOS 仓库已有资料，方便判断哪些已经满足、哪些需要按模块或版本逐步补齐。
 
-当前工程说明以 `AGENTS.md`、根 `README.md`、子项目 README、`docs/engineering-entrypoints.md`、`docs/tos-ai-workflow.md`、`docs/frontend-engineering-standards.md`、`docs/browser-automation-module-standards.md`、`docs/server-deployment-runbook.md`、`docs/development-hybrid-backend.md` 和 `docs/excel-result-history.md` 为主。恢复、parity、历史审计和历史方案类文档保留当时记录，只作为补充证据或基线参考。
+当前工程说明以 `AGENTS.md`、根 `README.md`、子项目 README、`docs/engineering-entrypoints.md`、`docs/tos-ai-workflow.md`、`docs/frontend-engineering-standards.md`、`docs/browser-automation-module-standards.md`、`docs/server-deployment-runbook.md`、`docs/download-center-retention.md`、`deploy/tos-identity/README.md`、`docs/development-hybrid-backend.md` 和 `docs/excel-result-history.md` 为主。恢复、parity、历史审计和历史方案类文档保留当时记录，只作为补充证据或基线参考。
 
 状态说明：
 
@@ -32,9 +32,9 @@
 | LLD 详细设计说明书 | 模块源码和少量工程计划文档 | 部分覆盖 | 复杂状态机、文件处理、发布链路使用 `docs/templates/sdlc/lld.md` |
 | 数据库设计说明书 | `docs/tos-database-design.md` | 已覆盖 | 数据库变更同步更新该文档或使用 `docs/templates/sdlc/database-design.md` |
 | ER 图/数据字典 | `docs/tos-database-design.md` 表结构覆盖，ER 图缺失 | 部分覆盖 | 后续数据库治理补 ER 图或 Mermaid |
-| API 接口设计文档 | FastAPI OpenAPI、前端 API 模块、契约测试 | 部分覆盖 | 新接口或 breaking 风险使用 `docs/templates/sdlc/api-design.md` |
+| API 接口设计文档 | FastAPI/Spring OpenAPI、前端 API 模块、契约测试 | 部分覆盖 | 新接口或 breaking 风险使用 `docs/templates/sdlc/api-design.md` |
 | 统一错误码规范 | 后端脱敏规则和测试覆盖，未形成统一错误码文档 | 部分覆盖 | API 收口阶段补错误码/错误响应规范 |
-| 系统部署架构方案 | `docs/server-deployment-runbook.md` | 已覆盖 | 服务器架构变化时同步更新 |
+| 系统部署架构方案 | `docs/server-deployment-runbook.md`、`deploy/tos-identity/README.md` | 已覆盖 | 服务器架构变化时同步更新 |
 | UI/交互规范 | `docs/frontend-engineering-standards.md`、页面 parity 文档 | 部分覆盖 | 新 UI 模块按模块补交互说明 |
 | 设计评审纪要 | 无固定模板 | 待补齐 | 复杂改动在 HLD/LLD 增加评审记录 |
 
@@ -43,7 +43,7 @@
 | 标准文档 | 当前 TOS 对应资料 | 状态 | 下一步 |
 | --- | --- | --- | --- |
 | 项目环境搭建手册 | `README.md`、`docs/engineering-entrypoints.md`、各子项目 README | 已覆盖 | 新入口同步文档地图 |
-| 代码开发规范 | `AGENTS.md`、`docs/frontend-engineering-standards.md`、`tms-backend/README.md` | 已覆盖 | 继续按模块边界维护 |
+| 代码开发规范 | `AGENTS.md`、`docs/frontend-engineering-standards.md`、`tms-backend/README.md`、`tms-identity-service/README.md` | 已覆盖 | 继续按模块边界维护 |
 | Git 分支管理规范 | `AGENTS.md`、`docs/tos-ai-workflow.md` | 已覆盖 | 保持 Gitea main 主线规则 |
 | 开发任务分解清单 | 无固定模板 | 待补齐 | 复杂需求使用 SRS 或设计文档中的任务拆分章节 |
 | 单元测试用例 | `tms-backend/tests/`、`tms-frontend/src/**/*.test.ts`、`scripts/**/*.test.*` | 已覆盖 | 文档化测试范围可使用测试计划模板 |

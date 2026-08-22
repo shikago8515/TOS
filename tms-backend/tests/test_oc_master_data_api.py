@@ -368,6 +368,48 @@ class OcMasterDataApiTests(unittest.TestCase):
         self.assertEqual(response.json()["factory_code"], "F001")
         self.assertEqual(save.call_args.args[1], "Sophia")
 
+    def test_server_mode_ignores_spoofed_actor_and_uses_trusted_identity(self) -> None:
+        client = _client()
+        payload = {
+            "pack": "SS26",
+            "season": "Spring",
+            "working_number": "W-001",
+            "factory_code": "F001",
+            "factory_name": "Factory One",
+            "merch": "Amy",
+            "fc_month": "2026-09",
+            "fc_quantity": 125000,
+        }
+        headers = {
+            "X-TOS-Proxy-Secret": "test-proxy-secret",
+            "X-TOS-User-Id": "11111111-1111-1111-1111-111111111111",
+            "X-TOS-Tenant-Id": "22222222-2222-2222-2222-222222222222",
+            "X-TOS-Username": "trusted.user@example.com",
+            "X-TOS-Roles": "TOS_BUSINESS",
+            "X-TOS-Permissions": "tos.portal.use,cloud.drive.open",
+            "X-TOS-User": "spoofed-user",
+        }
+
+        with (
+            patch.dict(
+                "os.environ",
+                {
+                    "TOS_FASTAPI_IDENTITY_MODE": "server",
+                    "TOS_FASTAPI_PROXY_SECRET": "test-proxy-secret",
+                },
+                clear=False,
+            ),
+            patch.object(oc_master_data_api, "create_all_style", return_value=_all_style_row()) as save,
+        ):
+            response = client.post(
+                "/api/oc-master-data/all-styles",
+                json=payload,
+                headers=headers,
+            )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(save.call_args.args[1], "trusted.user@example.com")
+
     def test_all_styles_allows_optional_month_and_quantity(self) -> None:
         client = _client()
         payload = {

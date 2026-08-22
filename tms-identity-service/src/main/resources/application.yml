@@ -1,0 +1,174 @@
+spring:
+  application:
+    name: tms-identity-service
+  config:
+    import:
+      - "optional:file:./.env[.properties][encoding=UTF-8]"
+      - "optional:file:./tms-identity-service/.env[.properties][encoding=UTF-8]"
+  datasource:
+    url: jdbc:mysql://127.0.0.1:3307/tos_identity?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true
+    username: tos_identity_app
+    password: ""
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 5000
+      validation-timeout: 3000
+      connection-init-sql: SET time_zone = '+00:00'
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    validate-migration-naming: true
+    clean-disabled: true
+  jackson:
+    time-zone: UTC
+    default-property-inclusion: non_null
+  mvc:
+    problemdetails:
+      enabled: true
+  data:
+    redis:
+      url: redis://127.0.0.1:6380/5
+      connect-timeout: 2s
+      timeout: 2s
+  session:
+    redis:
+      # OIDC 授权期间的 state/nonce/PKCE 临时会话与 TOS 业务会话使用不同命名空间。
+      namespace: tos:identity:oidc-session
+  mail:
+    host: ""
+    port: 587
+    username: ""
+    password: ""
+    protocol: smtp
+    properties:
+      mail.smtp.auth: true
+      mail.smtp.starttls.enable: true
+      mail.smtp.starttls.required: true
+      mail.smtp.ssl.enable: false
+      mail.smtp.ssl.protocols: TLSv1.2
+      mail.smtp.connectiontimeout: 5000
+      mail.smtp.timeout: 5000
+      mail.smtp.writetimeout: 5000
+
+server:
+  address: 127.0.0.1
+  port: 8080
+  shutdown: graceful
+  forward-headers-strategy: framework
+  servlet:
+    session:
+      timeout: 5m
+      cookie:
+        # 仅在 OIDC 授权跳转期间保存 state/PKCE，成功或失败回调后立即失效。
+        name: TOS_OIDC_STATE
+        http-only: true
+        secure: true
+        same-site: Lax
+        path: /
+
+mybatis:
+  mapper-locations: classpath*:mapper/**/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+    default-statement-timeout: 8
+    local-cache-scope: statement
+    cache-enabled: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+
+identity:
+  oidc:
+    enabled: false
+    registration-id: tos-enterprise
+    provider-label: Microsoft Entra ID
+    issuer-uri: ""
+    client-id: ""
+    client-secret: ""
+    scopes: openid,profile,email
+    email-claim: preferred_username
+    allowed-email-domains: ""
+  session:
+    cookie-name: __Host-TOS_SESSION
+    secure-cookie: true
+    same-site: Lax
+    path: /
+    ttl: PT8H
+    remember-ttl: P7D
+    maximum-remember-ttl: P30D
+  login:
+    maximum-failures: 5
+    lock-duration: PT15M
+    rate-window: PT5M
+    ip-maximum-requests: 100
+    identifier-maximum-requests: 20
+  cors:
+    allowed-origins: http://127.0.0.1:5174
+  bootstrap:
+    username: ""
+    email: ""
+    password: ""
+    display-name: 平台管理员
+  gateway:
+    secret: ""
+  navigation:
+    portal-url: https://tos.example.internal/
+    cloud-drive-url: https://cloud.tos.example.internal/tos/cloudreve/
+    allow-insecure-loopback: false
+  cloud-drive-sso:
+    secret: ""
+    ticket-ttl: PT1M
+  notification-ingress:
+    secret: ""
+  profile-avatar:
+    endpoint: http://127.0.0.1:9000
+    access-key: ""
+    secret-key: ""
+    bucket: tos-profile-assets
+    maximum-bytes: 3145728
+    create-bucket: true
+  registration:
+    enabled: false
+  verification:
+    # 旧 HMAC 键仅作为私有本地配置的迁移回退，新配置统一使用 TOS_IDENTITY_VERIFICATION_SECRET。
+    hmac-secret: ""
+    code-length: 6
+    ttl: PT10M
+    send-interval: PT1M
+    maximum-attempts: 5
+    ip-rate-window: PT10M
+    ip-maximum-requests: 10
+    global-rate-window: PT1M
+    global-maximum-requests: 100
+  mail:
+    from: ""
+    subject-prefix: "[TOS]"
+
+logging:
+  level:
+    root: INFO
+    com.luenthai.tos.identity: INFO
+    org.springframework.security: WARN
+
+tos:
+  insight:
+    datasource:
+      # Java 首页直接读取 TOS 运行摘要库；不要指向 tos_identity，也不要通过 Python 转发。
+      url: jdbc:mysql://127.0.0.1:3307/tos?useUnicode=true&characterEncoding=utf8&serverTimezone=UTC&useSSL=false&allowPublicKeyRetrieval=true
+      username: tos_app
+      # 仓库内保持空字面值；开发启动器从 Git 忽略配置覆盖，生产使用 SELECT-only 账号覆盖。
+      password: ""
+      maximum-pool-size: 4
+      minimum-idle: 0
+      connection-timeout: 5s
+      validation-timeout: 3s
+      tenant-isolation-enabled: true

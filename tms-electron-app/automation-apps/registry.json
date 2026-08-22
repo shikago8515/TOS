@@ -4,7 +4,7 @@
     "name": "Microsoft Login / SAP BTP",
     "provider": "Playwright",
     "category": "网页自动化",
-    "version": "1.0.0-beta.4.77",
+    "version": "1.0.0-beta.4.86",
     "appDir": "microsoft-login-n8n-demo",
     "entry": "bin/start.js",
     "includeNodeModules": true,
@@ -24,6 +24,11 @@
   },
   {
     "id": "shipping-automation-demo",
+    "runObserverComponents": [
+      "shipping-automation",
+      "xinlongtai-shipping-automation",
+      "shipping-automation-2"
+    ],
     "name": "Shipping Automation Demo",
     "provider": "Playwright",
     "category": "网页自动化",

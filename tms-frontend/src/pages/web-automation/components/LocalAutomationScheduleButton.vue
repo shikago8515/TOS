@@ -81,6 +81,7 @@
 
           <!-- 任务 Excel 选择卡片 -->
           <div
+            v-if="showsFileInput"
             class="local-schedule-file"
             :class="{ 'is-dragging': fileDragging, 'has-file': Boolean(scheduleFile) }"
             @dragenter.prevent="fileDragging = true"
@@ -93,7 +94,9 @@
                 <AppIcon name="table" />
               </span>
               <div class="local-schedule-file__info">
-                <span class="local-schedule-file__tag">任务 Excel</span>
+                <span class="local-schedule-file__tag">
+                  任务 Excel{{ fileRequirement === 'optional' ? '（可选）' : '' }}
+                </span>
                 <strong :title="scheduleFile?.name || ''">
                   {{ scheduleFile?.name || '点击或拖拽上传 Excel 文件' }}
                 </strong>
@@ -132,7 +135,7 @@
           <button
             class="local-schedule-form__save"
             type="button"
-            :disabled="saving || !scheduleFile"
+            :disabled="saving || (requiresScheduleFile && !scheduleFile)"
             @click="saveSchedule"
           >
             <AppIcon :name="saving ? 'loader' : 'plus'" :class="{ spin: saving }" />
@@ -161,7 +164,7 @@
           <div v-if="!schedules.length && !loading" class="local-schedule-list__empty">
             <span class="local-schedule-list__empty-icon"><AppIcon name="calendar" /></span>
             <strong>暂无定时任务</strong>
-            <p>在左侧配置时间并绑定 Excel 即可创建</p>
+            <p>{{ emptyScheduleHint }}</p>
           </div>
 
           <div v-else class="local-schedule-list__items">
@@ -174,9 +177,9 @@
                   <span class="local-schedule-list__cadence-text">{{ describeLocalAutomationSchedule(schedule) }}</span>
                 </div>
                 <strong class="local-schedule-list__name">{{ schedule.scheduleName }}</strong>
-                <div class="local-schedule-list__source-chip" :title="schedule.sourceFileName">
-                  <AppIcon name="table" />
-                  <span>{{ schedule.sourceFileName }}</span>
+                <div class="local-schedule-list__source-chip" :title="schedule.sourceFileName || '无需 Excel'">
+                  <AppIcon :name="schedule.sourceFileName ? 'table' : 'file-check'" />
+                  <span>{{ schedule.sourceFileName || '无需 Excel' }}</span>
                 </div>
                 <p class="local-schedule-list__next-run">
                   <AppIcon name="clock" />
@@ -225,6 +228,7 @@ import {
   setLocalAutomationScheduleEnabled,
   type LocalAutomationSchedule,
   type LocalAutomationScheduleCadence,
+  type LocalAutomationScheduleFileRequirement,
 } from '../localAutomationSchedule'
 
 const props = withDefaults(defineProps<{
@@ -232,19 +236,23 @@ const props = withDefaults(defineProps<{
   automationTitle: string
   routePath: string
   file?: File | null
+  fileRequirement?: LocalAutomationScheduleFileRequirement
   accountKey?: string
   configuration?: Record<string, unknown>
   executorAppId?: string
   executorPath?: string
   executorToken?: string
+  validateConfiguration?: () => void | Promise<void>
   resolveCredentials?: () => Promise<Record<string, string>>
 }>(), {
   accountKey: 'default',
   file: null,
+  fileRequirement: 'required',
   configuration: () => ({}),
   executorAppId: '',
   executorPath: '',
   executorToken: '',
+  validateConfiguration: undefined,
   resolveCredentials: undefined,
 })
 
@@ -274,13 +282,20 @@ const weekdayOptions = [
 const defaultScheduleName = computed(() => (
   scheduleFile.value ? `${scheduleFile.value.name} 定时任务` : `${props.automationTitle} 定时任务`
 ))
+const showsFileInput = computed(() => props.fileRequirement !== 'none')
+const requiresScheduleFile = computed(() => props.fileRequirement === 'required')
+const emptyScheduleHint = computed(() => {
+  if (props.fileRequirement === 'required') return '在左侧配置时间并绑定 Excel 即可创建'
+  if (props.fileRequirement === 'optional') return '在左侧配置时间，可按需绑定 Excel 后创建'
+  return '在左侧配置执行时间即可创建'
+})
 
 watch(() => scheduleFile.value?.name, () => {
   form.scheduleName = defaultScheduleName.value
 }, { immediate: true })
 
 async function openDialog(): Promise<void> {
-  scheduleFile.value = props.file || null
+  scheduleFile.value = props.fileRequirement === 'none' ? null : props.file || null
   fileDragging.value = false
   if (fileInputRef.value) fileInputRef.value.value = ''
   dialogOpen.value = true
@@ -300,7 +315,7 @@ async function refreshSchedules(): Promise<void> {
 
 async function saveSchedule(): Promise<void> {
   const sourceFile = scheduleFile.value
-  if (!sourceFile || saving.value) return
+  if (saving.value || (requiresScheduleFile.value && !sourceFile)) return
   if (!form.scheduleName) {
     ElMessage.warning('请填写任务名称。')
     return
@@ -319,6 +334,7 @@ async function saveSchedule(): Promise<void> {
   }
   saving.value = true
   try {
+    await props.validateConfiguration?.()
     const resolvedCredentials = await props.resolveCredentials()
     await saveLocalAutomationSchedule({
       automationId: props.automationId,
@@ -329,6 +345,7 @@ async function saveSchedule(): Promise<void> {
       cadence: form.cadence,
       runTime: form.runTime,
       weekdays: form.weekdays,
+      sourceFileMode: props.fileRequirement,
       sourceFile,
       appId: props.executorAppId,
       executorPath: props.executorPath,
@@ -339,7 +356,7 @@ async function saveSchedule(): Promise<void> {
         password: String(resolvedCredentials.password || ''),
       },
     })
-    ElMessage.success('已为当前 Excel 创建本机定时任务。')
+    ElMessage.success(sourceFile ? '已为当前 Excel 创建本机定时任务。' : '本机定时任务已创建。')
     scheduleFile.value = null
     if (fileInputRef.value) fileInputRef.value.value = ''
     form.scheduleName = defaultScheduleName.value

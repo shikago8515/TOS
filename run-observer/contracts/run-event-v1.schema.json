@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tos.local/contracts/run-observer/run-event-v1.schema.json",
+  "title": "Run Observer Event v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "eventId", "source", "run", "sequence", "type", "occurredAt", "payload"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "eventId": { "type": "string", "minLength": 8, "maxLength": 128 },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["system", "instanceId", "environment"],
+      "properties": {
+        "system": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "instanceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "environment": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "version": { "type": "string", "maxLength": 64 }
+      }
+    },
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runId", "moduleId", "attemptId"],
+      "properties": {
+        "runId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "moduleId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "attemptId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "batchId": { "type": "string", "maxLength": 128 },
+        "parentRunId": { "type": "string", "maxLength": 128 },
+        "trigger": { "type": "string", "maxLength": 32 }
+      }
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tenantId": { "type": "string", "maxLength": 64 },
+        "organizationId": { "type": "string", "maxLength": 64 },
+        "ownerUserId": { "type": "string", "maxLength": 64 },
+        "ownerName": { "type": "string", "maxLength": 128 }
+      }
+    },
+    "sequence": { "type": "integer", "minimum": 0 },
+    "type": {
+      "enum": [
+        "run.started", "run.resumed", "run.step.started", "run.step.finished",
+        "run.progress", "run.heartbeat", "run.log", "run.artifact",
+        "run.succeeded", "run.partial", "run.failed", "run.interrupted", "run.canceled"
+      ]
+    },
+    "occurredAt": { "type": "string", "format": "date-time" },
+    "payload": {
+      "type": "object",
+      "maxProperties": 64,
+      "properties": {
+        "initiator": {
+          "enum": ["user", "operator", "system", "scheduler", "unknown"]
+        },
+        "failureDomain": {
+          "enum": ["none", "business", "technical", "unknown"]
+        },
+        "completionReason": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_]{1,64}$"
+        },
+        "completedCount": { "type": "integer", "minimum": 0 },
+        "missingCount": { "type": "integer", "minimum": 0 },
+        "totalCount": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "extensions": { "type": "object", "maxProperties": 32 }
+  }
+}

@@ -97,7 +97,7 @@ test("Accept workbook row normalizes the real Provide Feedback columns", () => {
   );
 });
 
-test("Accept validation requires five business fields and allows blank Comment", () => {
+test("Accept validation requires dates, DRCs, and Cost while allowing blank Comment", () => {
   const taskProfile = profile.resolvePoDecisionTaskActionProfile(
     profile.resolvePoDecisionTaskProfile("Provide Feedback"),
     "Accept"
@@ -108,6 +108,16 @@ test("Accept validation requires five business fields and allows blank Comment",
       taskProfile
     ).ok,
     true
+  );
+  assert.match(
+    workbook.validateSapBtpCaseEntriesForTaskProfile(
+      [createAcceptEntry({
+        drcPoddVsPosdd: "",
+        drcLpdVsFpd: "",
+      })],
+      taskProfile
+    ).error,
+    /DRCs \(PODD vs POSDD\).*DRCs \(LPD Vs FPD\)/
   );
   assert.match(
     workbook.validateSapBtpCaseEntriesForTaskProfile(

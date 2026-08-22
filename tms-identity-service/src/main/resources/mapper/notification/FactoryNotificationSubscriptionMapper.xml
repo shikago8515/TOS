@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.luenthai.tos.identity.notification.mapper.FactoryNotificationSubscriptionMapper">
+    <select id="lockSubscriber" resultType="string">
+        SELECT user_id
+        FROM iam_user
+        WHERE user_id = #{subscriberUserId}
+        FOR UPDATE
+    </select>
+
+    <select id="selectFactoryTenantIds" resultType="string">
+        SELECT factory_tenant_id
+        FROM iam_factory_notification_subscription
+        WHERE subscriber_user_id = #{subscriberUserId}
+        ORDER BY factory_tenant_id ASC
+    </select>
+
+    <select id="selectEmailEnabled" resultType="boolean">
+        SELECT COALESCE(MAX(factory_email_enabled), 0)
+        FROM iam_notification_preference
+        WHERE subscriber_user_id = #{subscriberUserId}
+    </select>
+
+    <insert id="upsertEmailEnabled">
+        INSERT INTO iam_notification_preference (subscriber_user_id, factory_email_enabled)
+        VALUES (#{subscriberUserId}, #{emailEnabled})
+        ON DUPLICATE KEY UPDATE
+            factory_email_enabled = VALUES(factory_email_enabled),
+            version = version + 1,
+            updated_at = CURRENT_TIMESTAMP(6)
+    </insert>
+
+    <delete id="deleteBySubscriber">
+        DELETE FROM iam_factory_notification_subscription
+        WHERE subscriber_user_id = #{subscriberUserId}
+    </delete>
+
+    <insert id="insertBatch">
+        INSERT INTO iam_factory_notification_subscription (subscriber_user_id, factory_tenant_id)
+        VALUES
+        <foreach collection="factoryTenantIds" item="factoryTenantId" separator=",">
+            (#{subscriberUserId}, #{factoryTenantId})
+        </foreach>
+    </insert>
+
+    <select id="selectEligibleRecipients" resultType="com.luenthai.tos.identity.notification.model.FactoryNotificationRecipientRecord">
+        SELECT s.subscriber_user_id AS user_id,
+               u.tenant_id,
+               u.email,
+               COALESCE(p.factory_email_enabled, 0) AS email_enabled
+        FROM iam_factory_notification_subscription s
+        JOIN iam_user u ON u.user_id = s.subscriber_user_id
+        JOIN iam_cloud_drive_group_member gm
+          ON gm.user_id = s.subscriber_user_id
+         AND gm.group_id = #{groupId}
+        JOIN iam_cloud_drive_group g
+          ON g.group_id = gm.group_id
+         AND g.enabled = 1
+        JOIN iam_tenant t ON t.tenant_id = u.tenant_id AND t.tenant_type = 'HEADQUARTERS' AND t.enabled = 1
+        JOIN iam_user_role ur ON ur.user_id = u.user_id
+        JOIN iam_role r ON r.role_id = ur.role_id AND r.role_code = 'TOS_BUSINESS'
+        LEFT JOIN iam_notification_preference p ON p.subscriber_user_id = s.subscriber_user_id
+        WHERE s.factory_tenant_id = #{factoryTenantId}
+          AND u.enabled = 1
+          AND u.user_status = 'ACTIVE'
+          AND (#{afterUserId} IS NULL OR s.subscriber_user_id &gt; #{afterUserId})
+        ORDER BY s.subscriber_user_id ASC
+        LIMIT #{limit}
+    </select>
+</mapper>

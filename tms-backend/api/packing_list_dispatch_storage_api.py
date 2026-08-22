@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import uuid4
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 
 from modules.packing_list_dispatch_storage_module import (
@@ -37,6 +37,7 @@ from utils.mysql_store import (
     update_automation_batch_attempt,
     update_automation_batch_checkpoint,
 )
+from utils.request_identity import DataScope, LEGACY_LOCAL_DATA_SCOPE, require_portal_data_scope
 
 
 router = APIRouter(
@@ -45,8 +46,18 @@ router = APIRouter(
 )
 
 
-def _require_batch(batch_id: str) -> dict:
-    row = get_automation_batch(batch_id)
+def _scoped_call(function, *args, scope: DataScope, **kwargs):
+    if scope.is_legacy_all:
+        return function(*args, **kwargs)
+    return function(*args, scope=scope, **kwargs)
+
+
+def _coerce_scope(value: object) -> DataScope:
+    return value if isinstance(value, DataScope) else LEGACY_LOCAL_DATA_SCOPE
+
+
+def _require_batch(batch_id: str, scope: DataScope) -> dict:
+    row = _scoped_call(get_automation_batch, batch_id, scope=scope)
     if not row or row.get("automation_id") != AUTOMATION_ID:
         raise HTTPException(status_code=404, detail="Dispatch 自动化批次不存在。")
     return row
@@ -57,7 +68,9 @@ async def create_batch(
     run_id: str = Form(""),
     batch_name: str = Form(""),
     source_file: UploadFile = File(...),
+    scope: DataScope = Depends(require_portal_data_scope),
 ) -> dict:
+    scope = _coerce_scope(scope).for_owner_data()
     filename = sanitize_object_segment(source_file.filename or "dispatch-automation.xlsx")
     if not filename.lower().endswith((".xlsx", ".xls")):
         raise HTTPException(status_code=400, detail="Dispatch 自动化批次只支持 Excel 文件。")
@@ -85,7 +98,7 @@ async def create_batch(
         "sha256": stored["sha256"],
         "downloadPath": f"/api/automation/packing-list-dispatch-automation/batches/{batch_id}/source/download",
     }
-    row = create_automation_batch({
+    row = _scoped_call(create_automation_batch, {
         "batch_id": batch_id,
         "automation_id": AUTOMATION_ID,
         "module_id": AUTOMATION_ID,
@@ -107,10 +120,10 @@ async def create_batch(
         },
         "bucket": bucket,
         "object_prefix": object_prefix,
-    })
+    }, scope=scope)
     file_row = None
     if run_id:
-        file_row = insert_automation_run_file({
+        file_row = _scoped_call(insert_automation_run_file, {
             "run_id": run_id,
             "file_role": "source_excel",
             "bucket": bucket,
@@ -119,7 +132,7 @@ async def create_batch(
             "content_type": source_file.content_type or EXCEL_CONTENT_TYPE,
             "file_size": stored["file_size"],
             "sha256": stored["sha256"],
-        })
+        }, scope=scope)
     return {
         "ok": True,
         "batch": batch_payload(row),
@@ -129,30 +142,64 @@ async def create_batch(
 
 
 @router.get("/batches")
-def list_batches(limit: int = Query(10, ge=1, le=50)) -> dict:
+def list_batches(
+    limit: int = Query(10, ge=1, le=50),
+    scope: DataScope = Depends(require_portal_data_scope),
+) -> dict:
+    scope = _coerce_scope(scope).for_owner_data()
     return {
         "ok": True,
-        "batches": [batch_payload(row) for row in list_automation_batches(AUTOMATION_ID, limit=limit)],
+        "batches": [
+            batch_payload(row)
+            for row in _scoped_call(
+                list_automation_batches,
+                AUTOMATION_ID,
+                limit=limit,
+                scope=scope,
+            )
+        ],
     }
 
 
 @router.get("/batches/latest")
-def read_latest_batch() -> dict:
-    rows = list_automation_batches(AUTOMATION_ID, limit=20, include_payloads=False)
+def read_latest_batch(
+    scope: DataScope = Depends(require_portal_data_scope),
+) -> dict:
+    scope = _coerce_scope(scope).for_owner_data()
+    rows = _scoped_call(
+        list_automation_batches,
+        AUTOMATION_ID,
+        limit=20,
+        include_payloads=False,
+        scope=scope,
+    )
     selected = next((row for row in rows if batch_payload(row).get("resumable")), None)
     if selected:
-        selected = get_automation_batch(selected["batch_id"]) or selected
+        selected = _scoped_call(
+            get_automation_batch,
+            selected["batch_id"],
+            scope=scope,
+        ) or selected
     return {"ok": True, "batch": batch_payload(selected)}
 
 
 @router.get("/batches/{batch_id}")
-def read_batch(batch_id: str) -> dict:
-    return {"ok": True, "batch": batch_payload(_require_batch(batch_id))}
+def read_batch(
+    batch_id: str,
+    scope: DataScope = Depends(require_portal_data_scope),
+) -> dict:
+    return {
+        "ok": True,
+        "batch": batch_payload(_require_batch(batch_id, _coerce_scope(scope).for_owner_data())),
+    }
 
 
 @router.get("/batches/{batch_id}/source/download")
-def download_source(batch_id: str):
-    row = _require_batch(batch_id)
+def download_source(
+    batch_id: str,
+    scope: DataScope = Depends(require_portal_data_scope),
+):
+    row = _require_batch(batch_id, _coerce_scope(scope).for_owner_data())
     source = safe_json(row.get("source_file_json")) or {}
     bucket = source.get("bucket") or row.get("bucket")
     object_key = source.get("objectKey") or source.get("object_key")
@@ -172,9 +219,14 @@ def download_source(batch_id: str):
 
 
 @router.post("/batches/{batch_id}/attempts")
-def create_attempt(batch_id: str, payload: DispatchPackingListAttemptPayload) -> dict:
-    row = _require_batch(batch_id)
-    attempt = create_automation_batch_attempt({
+def create_attempt(
+    batch_id: str,
+    payload: DispatchPackingListAttemptPayload,
+    scope: DataScope = Depends(require_portal_data_scope),
+) -> dict:
+    scope = _coerce_scope(scope).for_owner_data()
+    row = _require_batch(batch_id, scope)
+    attempt = _scoped_call(create_automation_batch_attempt, {
         "attempt_id": f"plda-attempt-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}-{uuid4().hex[:8]}",
         "batch_id": batch_id,
         "run_id": payload.runId,
@@ -182,16 +234,25 @@ def create_attempt(batch_id: str, payload: DispatchPackingListAttemptPayload) ->
         "status": "running",
         "message": "Goods Dispatch approval attempt started",
         "started_at": datetime.utcnow(),
-    })
+    }, scope=scope)
     return {"ok": True, "attempt": attempt_payload(attempt), "batch": batch_payload(row)}
 
 
 @router.post("/batches/{batch_id}/checkpoint")
-def write_checkpoint(batch_id: str, payload: DispatchPackingListCheckpointPayload) -> dict:
-    row = _require_batch(batch_id)
+def write_checkpoint(
+    batch_id: str,
+    payload: DispatchPackingListCheckpointPayload,
+    scope: DataScope = Depends(require_portal_data_scope),
+) -> dict:
+    scope = _coerce_scope(scope).for_owner_data()
+    row = _require_batch(batch_id, scope)
     attempt_id = payload.attemptId.strip()
-    if attempt_id and not get_automation_batch_attempt(attempt_id):
-        create_automation_batch_attempt({
+    if attempt_id and not _scoped_call(
+        get_automation_batch_attempt,
+        attempt_id,
+        scope=scope,
+    ):
+        _scoped_call(create_automation_batch_attempt, {
             "attempt_id": attempt_id,
             "batch_id": batch_id,
             "run_id": payload.runId,
@@ -199,12 +260,15 @@ def write_checkpoint(batch_id: str, payload: DispatchPackingListCheckpointPayloa
             "status": "running",
             "message": "Goods Dispatch approval attempt started from checkpoint",
             "started_at": datetime.utcnow(),
-        })
-    stored_files = [store_checkpoint_file(row, payload, file_payload) for file_payload in payload.files]
+        }, scope=scope)
+    stored_files = [
+        store_checkpoint_file(row, payload, file_payload, scope=scope)
+        for file_payload in payload.files
+    ]
     checkpoint = merge_checkpoint(safe_json(row.get("checkpoint_json")) or {}, payload, stored_files)
     counts = checkpoint_counts(checkpoint)
     status = normalize_batch_status(payload.status, counts)
-    updated = update_automation_batch_checkpoint(batch_id, {
+    updated = _scoped_call(update_automation_batch_checkpoint, batch_id, {
         "run_id": payload.runId,
         "status": status,
         "message": payload.message or checkpoint.get("message", ""),
@@ -213,14 +277,14 @@ def write_checkpoint(batch_id: str, payload: DispatchPackingListCheckpointPayloa
         "failed_count": counts["failed"],
         "pending_count": counts["pending"],
         "checkpoint": checkpoint,
-    })
+    }, scope=scope)
     if attempt_id:
-        update_automation_batch_attempt(attempt_id, {
+        _scoped_call(update_automation_batch_attempt, attempt_id, {
             "status": status if status in {"success", "failed", "partial", "interrupted"} else "running",
             "message": payload.message or checkpoint.get("message", ""),
             "result": payload.result or {"checkpoint": checkpoint},
             "finished_at": datetime.utcnow() if status in {"success", "failed", "partial", "interrupted"} else None,
-        })
+        }, scope=scope)
     return {
         "ok": True,
         "batch": batch_payload(updated or row),
@@ -229,8 +293,13 @@ def write_checkpoint(batch_id: str, payload: DispatchPackingListCheckpointPayloa
 
 
 @router.post("/batches/{batch_id}/interrupt")
-def interrupt_batch(batch_id: str, payload: DispatchPackingListInterruptPayload) -> dict:
-    row = _require_batch(batch_id)
+def interrupt_batch(
+    batch_id: str,
+    payload: DispatchPackingListInterruptPayload,
+    scope: DataScope = Depends(require_portal_data_scope),
+) -> dict:
+    scope = _coerce_scope(scope).for_owner_data()
+    row = _require_batch(batch_id, scope)
     if str(row.get("status") or "").lower() in {"success", "failed", "partial", "interrupted"}:
         return {"ok": True, "batch": batch_payload(row), "changed": False}
     checkpoint = {
@@ -241,7 +310,7 @@ def interrupt_batch(batch_id: str, payload: DispatchPackingListInterruptPayload)
         "updatedAt": datetime.utcnow().isoformat(),
     }
     counts = checkpoint_counts(checkpoint)
-    updated = update_automation_batch_checkpoint(batch_id, {
+    updated = _scoped_call(update_automation_batch_checkpoint, batch_id, {
         "run_id": payload.runId or row.get("run_id", ""),
         "status": "interrupted",
         "message": payload.message,
@@ -250,13 +319,13 @@ def interrupt_batch(batch_id: str, payload: DispatchPackingListInterruptPayload)
         "failed_count": counts["failed"] or int(row.get("failed_count") or 0),
         "pending_count": counts["pending"] or int(row.get("pending_count") or 0),
         "checkpoint": checkpoint,
-    })
+    }, scope=scope)
     attempt_id = payload.attemptId.strip() or str(checkpoint.get("attemptId") or "").strip()
     if attempt_id:
-        update_automation_batch_attempt(attempt_id, {
+        _scoped_call(update_automation_batch_attempt, attempt_id, {
             "status": "interrupted",
             "message": payload.message,
             "result": {"checkpoint": checkpoint},
             "finished_at": datetime.utcnow(),
-        })
+        }, scope=scope)
     return {"ok": True, "batch": batch_payload(updated or row), "changed": True}

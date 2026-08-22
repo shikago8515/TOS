@@ -169,17 +169,17 @@ defineExpose({
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   width: 100%;
   min-width: 0;
   height: var(--koi-scroll-nav-height);
 }
 
 .koi-scroll-nav__button {
-  width: 32px;
-  height: 32px;
-  min-width: 32px;
-  border-radius: 8px;
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  border-radius: 7px;
 }
 
 .koi-scroll-nav__viewport {
@@ -197,7 +197,7 @@ defineExpose({
 .koi-scroll-nav__track {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   min-width: max-content;
   height: var(--koi-scroll-nav-height);
 }

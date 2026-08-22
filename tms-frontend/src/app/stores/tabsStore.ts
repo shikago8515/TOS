@@ -1,9 +1,16 @@
 import { defineStore } from 'pinia'
 
-import { CACHE_PREFIX, HOME_URL, loadJsonFromStorage, saveJsonToStorage } from './cacheStorage'
+import {
+  CACHE_PREFIX,
+  HOME_URL,
+  buildUserScopedStorageKey,
+  loadJsonFromStorage,
+  removeStoredValue,
+  saveJsonToStorage,
+} from './cacheStorage'
 import { useKeepAliveStore } from './keepAliveStore'
 
-const TABS_STORAGE_KEY = `${CACHE_PREFIX}tabs`
+const LEGACY_TABS_STORAGE_KEY = `${CACHE_PREFIX}tabs`
 const LEGACY_AUTOMATION_RUNS_PATH = '/automation-runs'
 const DOWNLOAD_CENTER_ACTIVITIES_PATH = '/download-center?view=activities'
 
@@ -75,17 +82,41 @@ export function normalizeStoredRouteTabs(value: unknown): RouteTab[] {
   return Array.from(uniqueTabs.values())
 }
 
-function loadTabs(): RouteTab[] {
-  return normalizeStoredRouteTabs(loadJsonFromStorage<RouteTab[]>(TABS_STORAGE_KEY, []))
+function tabsStorageKey(userId: string): string {
+  return buildUserScopedStorageKey(userId, 'tabs')
+}
+
+function loadTabs(userId: string): RouteTab[] {
+  if (!userId) return []
+  return normalizeStoredRouteTabs(loadJsonFromStorage<RouteTab[]>(tabsStorageKey(userId), []))
 }
 
 export const useTabsStore = defineStore('tabs', {
   state: () => ({
-    tabList: loadTabs(),
+    activeUserId: '',
+    tabList: [] as RouteTab[],
   }),
   actions: {
     persist() {
-      saveJsonToStorage(TABS_STORAGE_KEY, this.tabList)
+      if (!this.activeUserId) return
+      saveJsonToStorage(tabsStorageKey(this.activeUserId), this.tabList)
+    },
+    setUserScope(userId: string) {
+      const normalizedUserId = userId.trim()
+      if (!normalizedUserId || this.activeUserId === normalizedUserId) return
+      this.activeUserId = normalizedUserId
+      this.tabList = loadTabs(normalizedUserId)
+      removeStoredValue(LEGACY_TABS_STORAGE_KEY)
+      this.rebuildKeepAlive()
+    },
+    resetForLogout() {
+      if (this.activeUserId) {
+        this.tabList = []
+        this.rebuildKeepAlive()
+        this.persist()
+      }
+      this.activeUserId = ''
+      this.tabList = []
     },
     rebuildKeepAlive() {
       const keepAliveStore = useKeepAliveStore()

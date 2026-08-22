@@ -8,8 +8,9 @@ import secrets
 from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import quote
+from uuid import UUID
 
-from fastapi import APIRouter, File, Form, Header, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
@@ -30,15 +31,25 @@ from utils.excel_upload_backup import (
 from utils.minio_storage import get_object_response, sanitize_object_segment
 from utils.mysql_store import (
     count_process_history_records,
+    get_process_history_record,
     get_process_history_result_file,
     list_process_history_records,
     upsert_process_history_record,
+)
+from utils.request_identity import (
+    DataScope,
+    LEGACY_LOCAL_DATA_SCOPE,
+    RequestIdentity,
+    require_portal_data_scope,
 )
 
 
 router = APIRouter(prefix="/process-history", tags=["Process History"])
 logger = logging.getLogger(__name__)
 HISTORY_WRITE_TOKEN_ENV = "TOS_PROCESS_HISTORY_WRITE_TOKEN"
+HISTORY_SERVICE_TENANT_ID_ENV = "TOS_PROCESS_HISTORY_SERVICE_TENANT_ID"
+HISTORY_SERVICE_USER_ID_ENV = "TOS_PROCESS_HISTORY_SERVICE_USER_ID"
+HISTORY_SERVICE_USERNAME_ENV = "TOS_PROCESS_HISTORY_SERVICE_USERNAME"
 ARCHIVE_KEY_PATTERN = re.compile(r"^[a-f0-9]{32}$")
 REQUEST_ID_PATTERN = re.compile(r"^[a-f0-9]{32}$")
 MODULE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,127}$")
@@ -66,6 +77,7 @@ class ProcessHistoryPayload(BaseModel):
 
 @router.get("/records")
 def read_process_history_records(
+    scope: DataScope = Depends(require_portal_data_scope),
     moduleIds: str | None = Query(None),
     status: str | None = Query(None),
     personId: str | None = Query(None),
@@ -75,6 +87,7 @@ def read_process_history_records(
     limit: int = Query(80, ge=1, le=300),
     page: int = Query(1, ge=1),
 ) -> dict[str, Any]:
+    scope = _coerce_injected_scope(scope)
     module_id_list = expand_process_history_module_ids(_split_module_ids(moduleIds))
     normalized_status = _normalize_status(status)
     normalized_person_id = _normalize_person_id(personId)
@@ -91,6 +104,8 @@ def read_process_history_records(
         query_filters["created_to"] = created_to
     if downloadableOnly is True:
         query_filters["downloadable_only"] = True
+    if not scope.is_legacy_all:
+        query_filters["scope"] = scope
     offset = (page - 1) * limit
     try:
         total = count_process_history_records(
@@ -128,8 +143,13 @@ def read_process_history_records(
 
 
 @router.post("/records")
-def save_process_history_record(payload: ProcessHistoryPayload) -> dict[str, Any]:
+def save_process_history_record(
+    payload: ProcessHistoryPayload,
+    scope: DataScope = Depends(require_portal_data_scope),
+) -> dict[str, Any]:
+    scope = _coerce_injected_scope(scope)
     try:
+        upsert_kwargs = {} if scope.is_legacy_all else {"scope": scope}
         row = upsert_process_history_record({
             "record_id": payload.id,
             "module_id": normalize_process_history_module_id(payload.moduleId),
@@ -141,7 +161,9 @@ def save_process_history_record(payload: ProcessHistoryPayload) -> dict[str, Any
             "output_file": payload.outputFile,
             "summary": [_summary_item_payload(item) for item in payload.summary],
             "created_at": _parse_created_at(payload.createdAt),
-        })
+        }, **upsert_kwargs)
+    except PermissionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except HTTPException:
         raise
     except Exception as exc:
@@ -159,6 +181,7 @@ def save_process_history_record(payload: ProcessHistoryPayload) -> dict[str, Any
 
 @router.post("/result-files")
 def save_process_history_result_file(
+    request: Request = None,  # type: ignore[assignment]
     moduleId: str = Form(...),
     requestId: str = Form(...),
     archiveKey: str = Form(""),
@@ -176,6 +199,7 @@ def save_process_history_result_file(
     history_write_token: str | None = Header(None, alias="X-TOS-History-Write-Token"),
 ) -> dict[str, Any]:
     _verify_history_write_token(history_write_token)
+    data_scope = _resolve_history_write_scope(request)
     module_id = normalize_process_history_module_id(_required_form_value(moduleId, "moduleId"))
     request_id = _required_form_value(requestId, "requestId")
     safe_filename = sanitize_object_segment(originalFilename or file.filename or "result.xlsx")
@@ -207,6 +231,7 @@ def save_process_history_result_file(
                 archive_key=archive_key,
             ),
             history_record=history_record,
+            data_scope=data_scope,
         )
     except Exception as exc:
         logger.exception(
@@ -228,6 +253,7 @@ def save_process_history_result_file(
 
 @router.post("/source-files")
 def save_excel_source_file(
+    request: Request = None,  # type: ignore[assignment]
     moduleId: str = Form(...),
     requestId: str = Form(...),
     archiveKey: str = Form(...),
@@ -238,6 +264,7 @@ def save_excel_source_file(
     history_write_token: str | None = Header(None, alias="X-TOS-History-Write-Token"),
 ) -> dict[str, Any]:
     _verify_history_write_token(history_write_token)
+    data_scope = _resolve_history_write_scope(request)
     module_id = _validated_pattern_value(moduleId, MODULE_ID_PATTERN, "moduleId")
     request_id = _validated_pattern_value(requestId, REQUEST_ID_PATTERN, "requestId")
     archive_key = _validated_pattern_value(archiveKey, ARCHIVE_KEY_PATTERN, "archiveKey")
@@ -251,6 +278,19 @@ def save_excel_source_file(
     content_type = str(contentType or file.content_type or DEFAULT_EXCEL_CONTENT_TYPE).strip()
 
     try:
+        if not data_scope.is_legacy_all:
+            upsert_process_history_record(
+                {
+                    "record_id": request_id,
+                    "module_id": module_id,
+                    "module_name": module_id,
+                    "status": "running",
+                    "created_at": datetime.now(timezone.utc).replace(tzinfo=None),
+                    "source_system": "backend.source-history",
+                },
+                preserve_existing_details=True,
+                scope=data_scope,
+            )
         file_record = store_uploaded_excel_upload_backup(
             file=file,
             context=ExcelUploadBackupContext(
@@ -286,8 +326,16 @@ def save_excel_source_file(
 
 
 @router.get("/files/{file_id}/download")
-def download_process_history_result_file(file_id: int):
-    row = get_process_history_result_file(file_id)
+def download_process_history_result_file(
+    file_id: int,
+    scope: DataScope = Depends(require_portal_data_scope),
+):
+    scope = _coerce_injected_scope(scope)
+    row = (
+        get_process_history_result_file(file_id)
+        if scope.is_legacy_all
+        else get_process_history_result_file(file_id, scope)
+    )
     if not row:
         raise HTTPException(status_code=404, detail="处理结果文件不存在或已被清理。")
 
@@ -337,6 +385,52 @@ def _verify_history_write_token(token: str | None) -> None:
         )
     if not token or not secrets.compare_digest(str(token), expected_token):
         raise HTTPException(status_code=401, detail="处理结果历史归档无权限。")
+
+
+def _resolve_history_write_scope(request: Request | None) -> DataScope:
+    """把服务令牌写入绑定到一个部署时明确配置的 IAM 主体。"""
+
+    if request is None and os.environ.get("TOS_FASTAPI_IDENTITY_MODE", "local").strip().lower() == "local":
+        return LEGACY_LOCAL_DATA_SCOPE
+    identity = getattr(request.state, "tos_identity", None) if request is not None else None
+    if isinstance(identity, RequestIdentity):
+        if identity.is_legacy_local:
+            return LEGACY_LOCAL_DATA_SCOPE
+        if identity.is_trusted:
+            return require_portal_data_scope(request)
+
+    tenant_id = _canonical_service_uuid(os.environ.get(HISTORY_SERVICE_TENANT_ID_ENV))
+    user_id = _canonical_service_uuid(os.environ.get(HISTORY_SERVICE_USER_ID_ENV))
+    username = str(os.environ.get(HISTORY_SERVICE_USERNAME_ENV) or "").strip()
+    if not tenant_id or not user_id or not username or len(username) > 64:
+        raise HTTPException(
+            status_code=503,
+            detail="处理历史服务身份未配置，请联系管理员。",
+        )
+    return DataScope(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        username=username,
+        permissions=("tos.portal.use",),
+        visibility="tenant",
+    )
+
+
+def _canonical_service_uuid(raw_value: str | None) -> str | None:
+    candidate = str(raw_value or "").strip().lower()
+    if not candidate:
+        return None
+    try:
+        canonical = str(UUID(candidate))
+    except ValueError:
+        return None
+    return canonical if candidate == canonical else None
+
+
+def _coerce_injected_scope(scope: object) -> DataScope:
+    """兼容直接单元调用；HTTP 请求始终由 FastAPI 注入真实 DataScope。"""
+
+    return scope if isinstance(scope, DataScope) else LEGACY_LOCAL_DATA_SCOPE
 
 
 def _required_form_value(value: str, field_name: str) -> str:

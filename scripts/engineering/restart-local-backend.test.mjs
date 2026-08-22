@@ -6,10 +6,15 @@ import { test } from 'node:test'
 import * as restartLocalBackend from './restart-local-backend.mjs'
 import {
   buildBackendStartOptions,
+  buildLocalServicesLauncherOptions,
   buildPowerShellCommand,
   isTosLocalBackendProcess,
   normalizeBackendPayload,
 } from './restart-local-backend.mjs'
+import {
+  buildEvidenceHelperStartOptions,
+  buildFrontendStartOptions,
+} from './start-local-development.mjs'
 
 const repoRoot = resolve(import.meta.dirname, '..', '..')
 
@@ -20,6 +25,29 @@ test('root package exposes a backend restart command', async () => {
     packageJson.scripts['dev:backend:restart'],
     'node scripts/engineering/restart-local-backend.mjs',
   )
+  assert.equal(packageJson.scripts.dev, 'node scripts/engineering/start-local-development.mjs')
+})
+
+test('unified local development entry starts the existing frontend workflow', () => {
+  assert.deepEqual(buildFrontendStartOptions({ repoRoot }), {
+    command: process.execPath,
+    args: [
+      join(repoRoot, 'scripts', 'engineering', 'run-npm.mjs'),
+      '--prefix',
+      'tms-frontend',
+      'run',
+      'dev:hybrid',
+    ],
+    cwd: repoRoot,
+  })
+})
+
+test('unified local development entry starts the read-only log probe', () => {
+  assert.deepEqual(buildEvidenceHelperStartOptions({ repoRoot }), {
+    command: process.execPath,
+    args: [join(repoRoot, 'scripts', 'local', 'run-observer-evidence-helper.mjs')],
+    cwd: repoRoot,
+  })
 })
 
 test('direct main.py development entry defaults to port 8000', async () => {
@@ -97,6 +125,24 @@ test('builds backend start options from the current repository root', () => {
       TOS_BACKEND_HOST: '127.0.0.1',
       TOS_BACKEND_PORT: '8000',
     },
+  })
+})
+
+test('backend restart delegates to the observer-aware local service launcher', () => {
+  assert.deepEqual(buildLocalServicesLauncherOptions({ repoRoot, reuseIdentity: true }), {
+    command: 'powershell.exe',
+    args: [
+      '-NoProfile',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      join(repoRoot, 'scripts', 'local', 'start-local-services.ps1'),
+      '-RepoRoot',
+      repoRoot,
+      '-EnableRunObserver',
+      '-UseExistingIdentity',
+    ],
+    cwd: repoRoot,
   })
 })
 

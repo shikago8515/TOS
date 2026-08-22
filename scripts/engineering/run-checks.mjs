@@ -10,6 +10,7 @@ const repoRoot = resolve(scriptDir, '..', '..')
 const mode = process.argv[2] ?? 'all'
 const npmCommand = createNpmCommand()
 const pythonBin = process.env.PYTHON ?? 'python'
+const mavenBin = process.env.MAVEN ?? (process.platform === 'win32' ? 'mvn.cmd' : 'mvn')
 const electronTests = discoverElectronTests(resolve(repoRoot, 'tms-electron-app'))
 if (electronTests.length === 0) {
   console.error('No Electron tests found under scripts or automation-apps.')
@@ -41,6 +42,10 @@ const commandGroups = {
     command('server:package-test', '.', process.execPath, [
       '--test',
       'scripts/engineering/package-server-update.test.mjs',
+    ]),
+    command('identity-deployment-config-test', '.', process.execPath, [
+      '--test',
+      'scripts/engineering/identity-deployment-config.test.mjs',
     ]),
     command(
       'server:storage-test',
@@ -116,6 +121,15 @@ const commandGroups = {
   backendQuick: [
     command('backend:unittest', 'tms-backend', pythonBin, ['-m', 'unittest', 'discover', '-s', 'tests', '-t', '.', '-v']),
   ],
+  identity: [
+    command(
+      'identity:test',
+      '.',
+      mavenBin,
+      ['-f', 'tms-identity-service/pom.xml', 'test'],
+      process.platform === 'win32',
+    ),
+  ],
   electron: [
     command('electron:scripts-test', 'tms-electron-app', process.execPath, [
       '--test',
@@ -129,16 +143,19 @@ const sequences = {
     ...commandGroups.version,
     ...commandGroups.frontendFull,
     ...commandGroups.backendFull,
+    ...commandGroups.identity,
     ...commandGroups.electron,
   ],
   quick: [
     ...commandGroups.version,
     ...commandGroups.frontendQuick,
     ...commandGroups.backendQuick,
+    ...commandGroups.identity,
     ...commandGroups.electron,
   ],
   frontend: commandGroups.frontendFull,
   backend: commandGroups.backendFull,
+  identity: commandGroups.identity,
   electron: commandGroups.electron,
 }
 

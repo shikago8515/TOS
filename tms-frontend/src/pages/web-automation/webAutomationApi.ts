@@ -20,6 +20,10 @@ import {
   type LocalExecutorRun,
 } from './automationExecutorResponse'
 import { attachAutomationBrowserContext } from './automationBrowserContext'
+import {
+  recordRunFinishedFailOpen,
+  recordRunStartedFailOpen,
+} from '../../shared/observability/runObserverBridge'
 
 const moduleName = 'web-automation'
 const launcherBaseUrl = 'http://127.0.0.1:3210'
@@ -922,7 +926,9 @@ export async function createAutomationRunRecord(
     formData,
     baseUrl: options.backendBaseUrl,
   })
-  return payload.run || null
+  const run = payload.run || null
+  if (run) void recordRunStartedFailOpen(run, { backendBaseUrl: options.backendBaseUrl })
+  return run
 }
 
 export async function createPackingListAutoDownloadBatch(input: {
@@ -1122,6 +1128,7 @@ export async function finishAutomationRunRecord(
   const payload = await requestBackendJson<{
     run?: AutomationRunRecord
     files?: AutomationRunFileRecord[]
+    analysisFiles?: AutomationRunFileRecord[]
     warnings?: string[]
   }>({
     method: 'PATCH',
@@ -1134,11 +1141,21 @@ export async function finishAutomationRunRecord(
     },
     baseUrl: options.backendBaseUrl,
   })
-  return {
+  const response = {
     run: payload.run,
     files: Array.isArray(payload.files) ? payload.files : [],
     warnings: Array.isArray(payload.warnings) ? payload.warnings : [],
   }
+  void recordRunFinishedFailOpen({
+    run: payload.run || { runId },
+    status,
+    message,
+    result,
+    // Observer 只接受后端成功归档后返回的文件编号，不能使用本机 URL 或上传输入。
+    resultFiles: Array.isArray(payload.analysisFiles) ? payload.analysisFiles : response.files,
+    backendBaseUrl: options.backendBaseUrl,
+  })
+  return response
 }
 
 export async function downloadAutomationStoredFile(file: AutomationStoredFileDownloadRef, options: { backendBaseUrl?: string } = {}): Promise<void> {

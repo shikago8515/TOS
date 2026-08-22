@@ -76,6 +76,7 @@
       "!browser-plugins/**/*",
       "!external-apps/**/*",
       "!automation-launcher/**/*",
+      "!run-observer-helper/**/*",
       "!backend-runtime/**/*",
       "!archive/**/*",
       "!.npm-cache/**/*",
@@ -107,6 +108,8 @@
       "!temp-build-*/**/*",
       "!out/**/*",
       "!release/**/*",
+      "!tos-endpoints.json",
+      "!tos-endpoints.example.json",
       "!*.exe",
       "!*.log",
       "!electron-builder-debug.log",
@@ -123,6 +126,10 @@
       "!**/{npm-debug.log,yarn.lock,.yarn-integrity,.yarn-metadata.json}"
     ],
     "extraResources": [
+      {
+        "from": "tos-endpoints.example.json",
+        "to": "tos-endpoints.example.json"
+      },
       {
         "from": "automation-helper-version.json",
         "to": "automation-helper-version.json"
@@ -174,6 +181,21 @@
         "to": "backend-runtime",
         "filter": [
           "**/*"
+        ]
+      },
+      {
+        "from": "../run-observer/sdk/node/src",
+        "to": "run-observer-sdk",
+        "filter": [
+          "client.mjs",
+          "diagnostic-collector.mjs"
+        ]
+      },
+      {
+        "from": "run-observer-helper",
+        "to": "run-observer-helper",
+        "filter": [
+          "*.mjs"
         ]
       },
       {

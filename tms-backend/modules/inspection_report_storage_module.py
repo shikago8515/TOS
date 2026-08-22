@@ -18,6 +18,7 @@ from utils.mysql_store import (
     insert_automation_run_file,
     mysql_connection,
 )
+from utils.request_identity import DataScope
 from utils.time_serialization import (
     format_beijing_datetime,
     format_database_timestamp,
@@ -167,23 +168,32 @@ def create_restart_attempt_and_reset_batch(
     attempt_id: str,
     run_id: str = "",
     started_at: datetime | None = None,
+    scope: DataScope | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     ensure_schema()
     started = started_at or datetime.utcnow()
     message = "Inspection Report restart attempt started"
+    scope_sql = ""
+    scope_params: tuple[Any, ...] = ()
+    if scope is not None and not scope.is_legacy_all:
+        if not scope.tenant_id or not scope.user_id:
+            raise ValueError("生产本人数据范围缺少 tenant_id 或 user_id。")
+        scope_sql = "AND tenant_id = %s AND owner_user_id = %s"
+        scope_params = (scope.tenant_id, scope.user_id)
     with mysql_connection() as connection:
         try:
             with connection.cursor() as cursor:
                 cursor.execute(
-                    """
+                    f"""
                     SELECT batch_id, automation_id, run_id, total_count,
                            checkpoint_json
                     FROM tos_automation_batches
                     WHERE batch_id = %s AND automation_id = %s
+                      {scope_sql}
                     LIMIT 1
                     FOR UPDATE
                     """,
-                    (batch_id, AUTOMATION_ID),
+                    (batch_id, AUTOMATION_ID, *scope_params),
                 )
                 locked_batch = cursor.fetchone()
                 if not locked_batch:
@@ -273,8 +283,12 @@ def create_restart_attempt_and_reset_batch(
             connection.rollback()
             raise
 
-    batch = get_automation_batch(batch_id) or {}
-    attempt = get_automation_batch_attempt(attempt_id) or {}
+    if scope is None or scope.is_legacy_all:
+        batch = get_automation_batch(batch_id) or {}
+        attempt = get_automation_batch_attempt(attempt_id) or {}
+    else:
+        batch = get_automation_batch(batch_id, scope=scope) or {}
+        attempt = get_automation_batch_attempt(attempt_id, scope=scope) or {}
     return batch, attempt
 
 
@@ -504,7 +518,13 @@ def merge_checkpoint(existing: dict[str, Any], payload: InspectionReportCheckpoi
     return checkpoint
 
 
-def store_checkpoint_file(batch_row: dict[str, Any], payload: InspectionReportCheckpointPayload, file_payload: InspectionReportCheckpointFilePayload) -> dict[str, Any]:
+def store_checkpoint_file(
+    batch_row: dict[str, Any],
+    payload: InspectionReportCheckpointPayload,
+    file_payload: InspectionReportCheckpointFilePayload,
+    *,
+    scope: DataScope | None = None,
+) -> dict[str, Any]:
     try:
         content = base64.b64decode(file_payload.contentBase64, validate=True)
     except (binascii.Error, ValueError) as exc:
@@ -535,7 +555,9 @@ def store_checkpoint_file(batch_row: dict[str, Any], payload: InspectionReportCh
         "sha256": stored["sha256"],
         "created_at": datetime.utcnow(),
     }
-    return insert_automation_run_file(row)
+    if scope is None or scope.is_legacy_all:
+        return insert_automation_run_file(row)
+    return insert_automation_run_file(row, scope=scope)
 
 
 def stored_file_payload(row: dict[str, Any]) -> dict[str, Any]:

@@ -1,0 +1,202 @@
+# TOS 身份服务接入
+
+本目录提供 `tms-identity-service` 的服务器侧接入模板。身份服务与现有
+FastAPI 业务后端、Cloudreve 分开部署，使用独立 MySQL schema 和数据库账号。
+
+## 访问与权限边界
+
+- `/tos/`：TOS 前端，必须保持公开，未登录用户由 Vue 路由进入 `/login`。
+- `/tos/identity-api/**`：Java 身份服务代理入口。
+- `/tos/desktop-api/**`：现有 FastAPI；默认必须先由 Nginx 调用 Java `/api/v1/authz`。唯一例外是
+  `/tos/desktop-api/api/run-observer/v1/source-agents/**` 与
+  `/tos/desktop-api/api/run-observer/v1/source-investigations/**`：它们只供本机 LuenThai Source Agent
+  使用，并由 FastAPI 独立校验 `RUN_OBSERVER_SOURCE_AGENT_TOKEN` Bearer token。
+- `https://cloud.<企业域名>/tos/cloudreve/`：Cloudreve 独立 HTTPS 主机名及独立账号体系。
+  TOS 只提供经过 `cloud.drive.open` 校验的导航入口，不在 URL 中传递密码、Cookie
+  或令牌。禁止继续从 TOS 主机名反向代理 Cloudreve。
+
+权限码固定为：
+
+| 权限 | 用途 |
+|---|---|
+| `tos.portal.use` | 访问现有 TOS 工作台及 FastAPI 业务接口 |
+| `cloud.drive.open` | 打开共享云盘入口 |
+| `iam.user.manage` | 管理组织、工厂与账号 |
+
+工厂账号只授予 `FACTORY_CLOUD` 角色，因此只能进入云盘页；总部业务账号使用
+`TOS_BUSINESS`；平台管理员使用 `PLATFORM_ADMIN`。
+
+## 上线前置条件
+
+1. 先为公开入口配置 HTTPS。生产环境保持
+   `TOS_IDENTITY_SECURE_COOKIE=true` 和
+   `TOS_IDENTITY_SESSION_COOKIE_NAME=__Host-TOS_SESSION`，不得在明文 HTTP 上承载正式
+   账号密码。`__Host-` Cookie 固定 `Path=/` 且不设置 Domain，Cloudreve sibling
+   subdomain 不能伪造 TOS 会话。
+2. 创建独立 `tos_identity` schema 和最小权限数据库账号。真实密码仅写入服务器
+   私有环境文件，不提交仓库。
+3. 为注册和找回密码配置独立 Redis database、验证码 HMAC secret 与 SMTP。
+   Redis 保存验证码摘要、发送频控和尝试次数，并为个人通知提供不含正文的跨实例唤醒；
+   MySQL 仍是账号、订阅、通知、邮件 Outbox、权限和会话事实源。
+   Redis 或 SMTP 不可用时验证码接口应安全失败，不能绕过验证继续注册或重置密码。
+4. `TOS_IDENTITY_PORTAL_URL` 和 `TOS_IDENTITY_CLOUD_DRIVE_URL` 使用完整 HTTPS URL，
+   且两者 hostname 必须不同；浏览器 Cookie 不按端口隔离，改端口不能代替独立主机名。
+   Electron 的 `file://` 页面没有可用于解析相对地址的 Web origin，因此云盘入口不得只写
+   `/tos/cloudreve/`。
+5. 生成至少 32 字节的网关随机密钥，并让 Nginx 私有片段与
+   `TOS_IDENTITY_GATEWAY_SECRET` 使用同一值。
+6. 仅在空库首次启动时临时设置 `TOS_IDENTITY_BOOTSTRAP_USERNAME`、
+   `TOS_IDENTITY_BOOTSTRAP_EMAIL`、`TOS_IDENTITY_BOOTSTRAP_PASSWORD`、
+   `TOS_IDENTITY_BOOTSTRAP_DISPLAY_NAME`。缺少任一项时服务必须 fail-fast；创建的
+   `PLATFORM_ADMIN` 首次登录必须改密。改密成功后从私有环境移除全部
+   `TOS_IDENTITY_BOOTSTRAP_*`，并以 `--force-recreate` 重建容器，不能只执行 restart。
+7. TOS 路径必须取消 Authelia 表单登录；Authelia 只允许保留给 TOS 之外的运维入口。
+   `/tos/`、`/tos/identity-api/` 与内部 `/_tos_identity_authz` 必须显式
+   `auth_request off`；除下述两个 Source Agent 精确前缀外，`/tos/desktop-api/` 必须且只能使用 Java 身份服务的
+   `auth_request`，避免双登录、子请求递归和登出状态不一致。独立 Cloudreve server
+    也显式关闭继承的 Authelia，只保留 Cloudreve 自身登录。
+8. `tos-backend` 生产容器必须显式设置 `TOS_FASTAPI_IDENTITY_MODE=server`，并配置至少
+   32 字节的独立 `TOS_FASTAPI_PROXY_SECRET`。Nginx 私有配置中的
+   `$tos_fastapi_proxy_secret` 必须使用同一值；二者不得复用 Java gateway secret，也不得
+   写入仓库。FastAPI 只有在该证明通过后才信任 `X-TOS-User-Id`、`X-TOS-Tenant-Id`、
+   `X-TOS-Username` 和权限头。
+   Source Agent 两个公网前缀不使用 `$tos_fastapi_proxy_secret` 建立门户身份，模板会主动清空
+   `X-TOS-Proxy-Secret`、全部 `X-TOS-*` 身份头及兼容用户头，只透传 `Authorization: Bearer ...`。
+   因此它们不能访问管理员 API，也不能被扩展成 `/api/run-observer/` 的宽泛免登录前缀。
+9. 下载中心当前产品规则是总部业务账号可查看和下载其他业务人员的文件，因此生产默认保持
+   `TOS_DOWNLOAD_CENTER_TENANT_ISOLATION_ENABLED=false`。该开关只关闭下载数据过滤，不会
+   绕过 `tos.portal.use`；工厂云盘账号仍无权调用下载中心。以后确认启用租户隔离时改为
+   `true` 并先完成存量 `tenant_id` 回填。
+10. 若服务器仍允许带 `X-TOS-History-Write-Token` 的后台任务写入历史，必须同时设置
+    `TOS_PROCESS_HISTORY_SERVICE_TENANT_ID`、`TOS_PROCESS_HISTORY_SERVICE_USER_ID` 和
+    `TOS_PROCESS_HISTORY_SERVICE_USERNAME`。两个 ID 使用 Java IAM 中真实、不可变的 UUID，
+    不得接受任务请求体自报身份。
+11. 头像由 Java 身份服务写入私有 MinIO 桶。服务器私有 `tos-identity.env` 必须配置
+    `TOS_IDENTITY_MINIO_ENDPOINT`、`TOS_IDENTITY_MINIO_ACCESS_KEY` 和
+    `TOS_IDENTITY_MINIO_SECRET_KEY`；默认桶名是 `tos-profile-assets`。生产环境应由运维预建
+    私有桶并设置 `TOS_IDENTITY_MINIO_CREATE_BUCKET=false`，服务账号只授予该桶的
+    `GetObject`、`PutObject`、`DeleteObject` 权限，不允许匿名读取或生成长期公开 URL。
+12. 为 Cloudreve 上传事件生成独立的至少 32 字节随机密钥，在 Java 私有环境中配置
+    `TOS_IDENTITY_NOTIFICATION_INGRESS_SECRET`，并在 Cloudreve 权限为 `0600` 的
+    `.env.tos-notifications` 中以 `TOS_NOTIFICATION_INGRESS_SECRET` 配置同一值。该密钥
+    不得复用网关或 SSO 密钥。Cloudreve 同时配置 Java 内部事件 URL；跨主机必须使用
+    HTTPS。首次上线必须用工厂账号上传测试文件，确认订阅业务账号同时收到站内、桌面提醒，
+    并在个人主页开启邮箱开关后确认邮件 Outbox 最终进入 `SENT`。
+
+邮件配置沿用服务器私有配置方式，不把 SMTP 密码写入数据库或仓库。需要配置：
+`TOS_IDENTITY_SMTP_HOST`、`TOS_IDENTITY_SMTP_PORT`、
+`TOS_IDENTITY_SMTP_USERNAME`、`TOS_IDENTITY_SMTP_PASSWORD`、
+`TOS_IDENTITY_SMTP_STARTTLS`、`TOS_IDENTITY_MAIL_FROM`。这些参数同时用于用户主动开启的
+工厂文件邮件通知；邮件先写 MySQL Outbox，SMTP 短暂故障不会阻塞 Cloudreve 上传。Ticket 定时任务当前仓库版
+只传递收件人地址，未包含可复用的邮件发送节点，因此正式服务器参数必须在取得
+受控运维访问后与 n8n 私有凭据逐项核对，不能从源码猜测。
+
+## Compose 接入
+
+将 `docker-compose.identity.example.yml` 中的 `tos-identity` 服务合并到服务器私有
+`docker-compose.tos.yml`。模板只绑定回环健康检查端口 `18088`；Nginx 与身份服务
+位于同一主机时，不要公开 Java 端口。
+
+模板在容器环境中固定头像桶名和 3 MB 上传上限；MinIO endpoint 与凭据只放在
+`./private/tos-identity.env`，不要写入 Compose 或提交仓库。若 MinIO 运行在同一个
+`tos-network`，endpoint 应使用其 Compose 服务名与 API 端口，不能填写容器自身的
+`127.0.0.1`。
+
+标准服务器更新包会携带本目录全部模板，供运维与服务器私有配置核对；应用脚本不会自动
+覆盖私有 Compose、Nginx 或环境文件。现在 `tos-identity` 是标准更新的必需服务。包内
+`apply-server-update.sh` 会在备份、复制或 Docker 重建前执行 `docker compose config
+--services`；Compose 缺少 `tos-identity`、配置无法解析或环境 URL 不合格时立即退出，不能再
+以“只更新原前后端”的方式报告成功。
+
+服务首次启动会由 Flyway 创建表并写入固定角色/权限。Flyway 不创建数据库本身，
+数据库和账号必须由运维先行创建。
+
+## 标准更新公开 URL 门禁
+
+每次应用标准服务器包前，部署进程必须通过以下三个非敏感环境变量提供实际公开地址。可从
+`public-deployment-urls.env.example` 复制一份服务器侧配置再替换示例 hostname；不要在这些
+URL 中加入账号、密码、query 或 fragment。
+
+```bash
+export TOS_PORTAL_PUBLIC_URL=https://tos.example.internal/tos/
+export TOS_IDENTITY_PUBLIC_BASE_URL=https://tos.example.internal/tos/identity-api
+export TOS_CLOUDREVE_PUBLIC_BASE_URL=https://cloud.tos.example.internal/tos/cloudreve/
+```
+
+三项都必须使用 HTTPS。Cloudreve hostname 必须同时不同于 portal 与 identity hostname；
+仅更换端口不算独立安全边界。服务器本身还必须能用正式 DNS 和证书访问这些地址。
+
+服务启动后，包内脚本依次执行以下 fail-closed 探针：
+
+1. 本机 `http://127.0.0.1:18088/actuator/health/readiness` 必须返回 HTTP 200，且 JSON
+   `status` 为 `UP`。
+2. `TOS_PORTAL_PUBLIC_URL` 必须直接返回 200，且正文包含 TOS 的应用挂载点和页面标题，不能
+   是换皮后的认证网关 HTML。
+3. identity base 下的 `/api/v1/auth/capabilities` 必须直接返回 200，且 JSON 同时包含布尔型
+   `registrationEnabled` 和 `passwordResetEnabled`。
+4. Cloudreve base 下的 `/api/v4/site/ping` 必须直接返回 200，且响应符合 Cloudreve v4
+   `code=0` 与非空版本字符串契约。
+
+公开探针不跟随重定向；任何非 200、TLS/DNS 错误，或响应头/正文中出现 Authelia，都会让
+更新失败。失败时脚本不会打印 `Applied TOS server update`，也不会把包移入
+`.deploy_uploads/applied/`。应先修复私有 Compose/Nginx/证书/DNS，再重新应用同一更新包。
+
+## Nginx 接入
+
+1. 把 `nginx-identity.locations.conf` 的 server 级 location 合并到现有 TOS
+   `server {}`；并在 Nginx `http {}` 中只引入一次
+   `nginx-identity-rate-limit.http.conf`。未声明 zone 时不要单独启用 location 文件。
+2. 只在现有 `/tos/` 前端 location 内引入 `nginx-public-tos-no-authelia.inc.conf`，
+   并删除其中既有的 Authelia include。不得在 TOS server 中继续代理 Cloudreve。
+3. 以 `nginx-cloudreve-independent-server.example.conf` 为模板，为 Cloudreve 配置不同的
+   HTTPS `server_name`；把当前 Cloudreve `/tos/cloudreve/` 代理迁移到该 server，确认
+   Cloudreve 自身登录仍可用后，再移除旧 TOS 主机名下的 Cloudreve 代理。
+4. 把 `nginx-fastapi-auth.inc.conf` 的鉴权与可信身份头覆盖指令全部加入现有
+   `/tos/desktop-api/` location，且放在 `proxy_pass` 之前；不得保留客户端自带的
+   `X-TOS-*` 身份头。
+   同时把 `nginx-identity.locations.conf` 中两个 Source Agent `^~` location 原样合并到同一
+   `server {}`。它们必须直接改写到 FastAPI `/api/run-observer/v1/source-agents/` 和
+   `/api/run-observer/v1/source-investigations/`，保持 `client_max_body_size 256k`，并让
+   `proxy_read_timeout` 大于最长 25 秒轮询时间。不得给 `/api/admin/run-observer/` 或其他
+   `/tos/desktop-api/` 路径增加 `auth_request off`。
+5. 将模板中的 `__TOS_IDENTITY_GATEWAY_SECRET__` 替换为服务器私有值；替换后的文件
+   不回传仓库。
+6. 确认 `/tos/desktop-api/` 中没有 Authelia `auth_request`，再运行 `nginx -t` 和 reload。
+
+Source Agent 公网验收必须同时证明：不带 Bearer token 请求上述两个前缀返回 FastAPI 401（不是
+Authelia 302/HTML，也不是 Java 登录页）；有效 token 可以完成注册及最长 25 秒轮询；普通
+`/tos/desktop-api/api/admin/run-observer/**` 未登录仍由 Java 返回 401。真实 token 只保存在服务器
+私有环境和本机 LuenThai Agent 的安全凭据存储中，不写入 Nginx、仓库、命令行或日志。
+
+身份 API 的边缘 Nginx 必须覆盖 `X-Forwarded-For` 为受信连接的 `$remote_addr`，不得使用
+会拼接客户端自带值的转发链；否则登录和验证码的来源 IP 频控可被伪造请求头绕过。若前面
+还有受控负载均衡器，应先配置 Nginx `real_ip` 信任网段，再继续用解析后的 `$remote_addr`。
+同时必须清空客户端提交的 RFC 7239 `Forwarded`，因为 Spring 会优先解析该头；不能只覆盖
+`X-Forwarded-For`。`X-Forwarded-Port` 由 Nginx 依据受信连接重写。
+`tos_identity_edge_ip` 是第二层粗粒度 IP 洪水保护；Java 内部仍负责登录标识、邮箱收件人和
+全局验证码配额，两层不能互相替代。Nginx 返回 429 时不得改写成 Authelia 登录页。
+
+Java `/authz` 根据原始 URI 固定映射权限，客户端请求头不能自行抬高权限。Nginx
+鉴权失败时原样返回 401/403；前端分别转到登录页或无权限页。
+
+## 验证顺序
+
+1. `GET http://127.0.0.1:18088/actuator/health/readiness` 返回 `UP`。
+2. `GET /tos/identity-api/api/v1/auth/csrf` 返回 CSRF token 并设置 Cookie。
+3. 管理员可登录、创建总部业务账号和工厂云盘账号。
+4. 注册验证码通过后账号状态为 `PENDING`，管理员审批前不能登录；审批时才绑定组织和角色。
+5. 找回密码验证码只能消费一次，成功重置后该用户的所有旧会话立即失效。
+6. 工厂账号直接请求 `/tos/desktop-api/health` 返回 403。
+7. 总部业务账号可访问工作台并看到共享云盘入口，但看不到账号管理。
+8. 管理员禁用账号后，该账号的现有会话立即失效。
+9. Cloudreve 在不同 HTTPS hostname 下仍要求其独立登录；TOS 不实现社区版不具备的
+   外部 OIDC 登录。浏览器开发者工具确认访问 Cloudreve 时不发送 `__Host-TOS_SESSION` 或
+   `XSRF-TOKEN`，Cloudreve 页面也不能同源调用 TOS identity API。
+10. 在 TOS 个人主页上传 PNG、JPEG 或 WebP 头像后，刷新页面仍可读取；左侧“我的工作台”、
+    右上角账号按钮和个人主页使用同一头像。删除头像后这些位置同时恢复为姓名首字母占位。
+11. 从 TOS 打开共享云盘时使用新浏览器标签；Cloudreve 账号菜单只显示“返回 TOS”，
+    不显示退出登录。普通共享云盘账号的身份资料只读，昵称和头像在每次 SSO 进入时与 TOS 同步，
+    偏好等非身份设置仍可修改。
+
+正式切换前保留原 Nginx/Compose 备份；回滚只恢复入口配置和旧前端，不删除
+`tos_identity` 数据库，以保留账号与审计记录。

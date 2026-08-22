@@ -20,12 +20,27 @@ database:
     connect_timeout: 8
     read_timeout: 15
     write_timeout: 15
+    # Keep remote MySQL handshakes out of request latency.
+    pool_size: 6
+    pool_min_size: 4
+    pool_acquire_timeout: 8
+    pool_recycle_seconds: 1800
+    pool_validation_interval_seconds: 30
 
 queue:
   # memory keeps local development dependency-free.
   # Use redis or rabbitmq on the shared server when the services are ready.
   mode: "memory"
   name: "tos.tasks.default"
+
+download_center:
+  retention:
+    # 管理端保存后会覆盖这里的默认值。首次上线建议 dry_run: true 观察一周。
+    enabled: false
+    retention_days: 60
+    scan_interval_seconds: 3600
+    batch_size: 500
+    dry_run: true
 
 redis:
   host: "127.0.0.1"

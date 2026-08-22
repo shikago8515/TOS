@@ -1,6 +1,25 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  identityRequest: (request) => ipcRenderer.invoke('identity:request', request),
+  clearIdentitySession: () => ipcRenderer.invoke('identity:clear-session'),
+  startNotificationStream: () => ipcRenderer.invoke('identity:notification-stream:start'),
+  stopNotificationStream: () => ipcRenderer.invoke('identity:notification-stream:stop'),
+  onNotificationSignal: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, signal) => callback(signal);
+    ipcRenderer.on('identity:notification-signal', listener);
+    return () => ipcRenderer.removeListener('identity:notification-signal', listener);
+  },
+  showDesktopNotification: (request) => ipcRenderer.invoke('desktop-notification:show', request),
+  onAppNavigate: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, path) => callback(path);
+    ipcRenderer.on('app:navigate', listener);
+    return () => ipcRenderer.removeListener('app:navigate', listener);
+  },
+  backendJsonRequest: (request) => ipcRenderer.invoke('backend:json-request', request),
+  getRemoteBackendUrl: () => ipcRenderer.invoke('get-remote-backend-url'),
   getBackendUrl: () => ipcRenderer.invoke('get-backend-url'),
   startBackendServer: () => ipcRenderer.invoke('start-backend-server'),
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),
@@ -22,6 +41,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
   recordDiagnosticEvent: (event) => ipcRenderer.invoke('record-diagnostic-event', event),
+  getRunObserverContext: () => ipcRenderer.invoke('run-observer:get-context'),
+  collectRunDiagnostic: (input) => ipcRenderer.invoke('run-observer:collect-diagnostic', input),
+  listPendingRunDiagnostics: (limit) => ipcRenderer.invoke('run-observer:list-pending-diagnostics', limit),
+  acknowledgeRunDiagnostic: (bundleId) => ipcRenderer.invoke('run-observer:ack-diagnostic', bundleId),
   exportDiagnosticsPackage: () => ipcRenderer.invoke('export-diagnostics-package'),
   getExternalModules: () => ipcRenderer.invoke('get-external-modules'),
   launchExternalModule: (moduleId) => ipcRenderer.invoke('launch-external-module', moduleId),

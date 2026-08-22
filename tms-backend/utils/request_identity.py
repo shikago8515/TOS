@@ -1,0 +1,293 @@
+# -*- coding: utf-8 -*-
+"""FastAPI 请求的可信身份上下文。"""
+
+from __future__ import annotations
+
+import hmac
+import os
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Literal
+from uuid import UUID
+
+from fastapi import HTTPException, status
+from starlette.requests import Request
+from starlette.responses import Response
+
+
+IDENTITY_MODE_ENV = "TOS_FASTAPI_IDENTITY_MODE"
+PROXY_SECRET_ENV = "TOS_FASTAPI_PROXY_SECRET"
+PROXY_SECRET_HEADER = "X-TOS-Proxy-Secret"
+MAX_USERNAME_LENGTH = 64
+MAX_ROLE_CODE_LENGTH = 64
+MAX_PERMISSION_CODE_LENGTH = 96
+MAX_ROLE_COUNT = 32
+MAX_PERMISSION_COUNT = 64
+
+IdentitySource = Literal["legacy_local", "trusted_proxy", "untrusted_proxy"]
+ScopeVisibility = Literal["legacy_all", "global", "tenant", "owner"]
+
+
+@dataclass(frozen=True, slots=True)
+class RequestIdentity:
+    """一次请求中不可变的调用方身份；ID 始终是规范 UUID 文本。"""
+
+    user_id: str | None
+    tenant_id: str | None
+    username: str | None
+    roles: tuple[str, ...]
+    permissions: tuple[str, ...]
+    source: IdentitySource
+
+    @property
+    def is_trusted(self) -> bool:
+        return self.source == "trusted_proxy"
+
+    @property
+    def is_legacy_local(self) -> bool:
+        return self.source == "legacy_local"
+
+
+@dataclass(frozen=True, slots=True)
+class DataScope:
+    """传入数据层的不可变访问范围，不携带 HTTP Request。"""
+
+    tenant_id: str | None
+    user_id: str | None
+    username: str
+    permissions: tuple[str, ...]
+    visibility: ScopeVisibility
+
+    @property
+    def is_legacy_all(self) -> bool:
+        return self.visibility == "legacy_all"
+
+    @property
+    def is_global(self) -> bool:
+        return self.visibility == "global"
+
+    def for_owner_data(self) -> "DataScope":
+        """把同一可信身份收窄为本人数据范围。"""
+
+        if self.is_legacy_all:
+            return self
+        return DataScope(
+            tenant_id=self.tenant_id,
+            user_id=self.user_id,
+            username=self.username,
+            permissions=self.permissions,
+            visibility="owner",
+        )
+
+
+LEGACY_LOCAL_IDENTITY = RequestIdentity(
+    user_id=None,
+    tenant_id=None,
+    username="legacy-local",
+    roles=(),
+    permissions=(),
+    source="legacy_local",
+)
+
+UNTRUSTED_PROXY_IDENTITY = RequestIdentity(
+    user_id=None,
+    tenant_id=None,
+    username=None,
+    roles=(),
+    permissions=(),
+    source="untrusted_proxy",
+)
+
+LEGACY_LOCAL_DATA_SCOPE = DataScope(
+    tenant_id=None,
+    user_id=None,
+    username="legacy-local",
+    permissions=(),
+    visibility="legacy_all",
+)
+
+
+def _canonical_uuid(raw_value: str | None) -> str | None:
+    if raw_value is None:
+        return None
+    candidate = raw_value.strip()
+    if not candidate:
+        return None
+    try:
+        parsed = UUID(candidate)
+    except (ValueError, AttributeError):
+        return None
+    canonical = str(parsed)
+    if candidate.lower() != canonical:
+        return None
+    return canonical
+
+
+def _deduplicate_csv(
+    raw_value: str | None,
+    *,
+    maximum_item_length: int,
+    maximum_item_count: int,
+) -> tuple[str, ...] | None:
+    if raw_value is None or not raw_value:
+        return ()
+    if len(raw_value) > maximum_item_count * (maximum_item_length + 1):
+        return None
+
+    unique_values: list[str] = []
+    seen: set[str] = set()
+    item_count = 0
+    for raw_item in raw_value.split(","):
+        item = raw_item.strip()
+        if not item:
+            continue
+        item_count += 1
+        if item_count > maximum_item_count or len(item) > maximum_item_length:
+            return None
+        if item in seen:
+            continue
+        seen.add(item)
+        unique_values.append(item)
+    return tuple(unique_values)
+
+
+def build_request_identity(
+    request: Request,
+    *,
+    identity_mode: str,
+    expected_proxy_secret: str | None,
+) -> RequestIdentity:
+    """按显式运行模式构造身份，任何 server 校验失败都只返回空的不可信上下文。"""
+
+    normalized_mode = identity_mode.strip().lower()
+    if normalized_mode == "local":
+        # 本机旧接口保持兼容，但绝不采用调用方伪造的远端身份头。
+        return LEGACY_LOCAL_IDENTITY
+    if normalized_mode != "server" or not expected_proxy_secret:
+        return UNTRUSTED_PROXY_IDENTITY
+
+    supplied_proxy_secret = request.headers.get(PROXY_SECRET_HEADER)
+    if not supplied_proxy_secret or not hmac.compare_digest(
+        supplied_proxy_secret.encode("utf-8"),
+        expected_proxy_secret.encode("utf-8"),
+    ):
+        return UNTRUSTED_PROXY_IDENTITY
+
+    user_id = _canonical_uuid(request.headers.get("X-TOS-User-Id"))
+    tenant_id = _canonical_uuid(request.headers.get("X-TOS-Tenant-Id"))
+    raw_username = request.headers.get("X-TOS-Username") or ""
+    username = raw_username.strip()
+    roles = _deduplicate_csv(
+        request.headers.get("X-TOS-Roles"),
+        maximum_item_length=MAX_ROLE_CODE_LENGTH,
+        maximum_item_count=MAX_ROLE_COUNT,
+    )
+    permissions = _deduplicate_csv(
+        request.headers.get("X-TOS-Permissions"),
+        maximum_item_length=MAX_PERMISSION_CODE_LENGTH,
+        maximum_item_count=MAX_PERMISSION_COUNT,
+    )
+    if (
+        user_id is None
+        or tenant_id is None
+        or not username
+        or len(raw_username) > MAX_USERNAME_LENGTH
+        or roles is None
+        or permissions is None
+    ):
+        return UNTRUSTED_PROXY_IDENTITY
+
+    return RequestIdentity(
+        user_id=user_id,
+        tenant_id=tenant_id,
+        username=username,
+        roles=roles,
+        permissions=permissions,
+        source="trusted_proxy",
+    )
+
+
+def resolve_request_identity(request: Request) -> RequestIdentity:
+    """从进程环境解析当前请求身份；生产部署必须显式使用 server 模式。"""
+
+    return build_request_identity(
+        request,
+        identity_mode=os.environ.get(IDENTITY_MODE_ENV, "local"),
+        expected_proxy_secret=os.environ.get(PROXY_SECRET_ENV),
+    )
+
+
+def require_portal_data_scope(request: Request) -> DataScope:
+    """返回业务数据范围；生产身份或权限不完整时立即拒绝。"""
+
+    identity = getattr(request.state, "tos_identity", None)
+    if not isinstance(identity, RequestIdentity):
+        identity = resolve_request_identity(request)
+
+    if identity.is_legacy_local:
+        return LEGACY_LOCAL_DATA_SCOPE
+    if not identity.is_trusted:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="请先登录 TOS。",
+        )
+    if "tos.portal.use" not in identity.permissions:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="当前账号无权访问 TOS 业务数据。",
+        )
+    if not identity.tenant_id or not identity.user_id or not identity.username:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="登录身份不完整，请重新登录。",
+        )
+    return DataScope(
+        tenant_id=identity.tenant_id,
+        user_id=identity.user_id,
+        username=identity.username,
+        permissions=identity.permissions,
+        visibility="tenant",
+    )
+
+
+def require_admin_data_scope(request: Request) -> DataScope:
+    """返回管理员全局数据范围；生产环境必须具有账号管理权限。"""
+
+    identity = getattr(request.state, "tos_identity", None)
+    if not isinstance(identity, RequestIdentity):
+        identity = resolve_request_identity(request)
+
+    if identity.is_legacy_local:
+        return LEGACY_LOCAL_DATA_SCOPE
+    if not identity.is_trusted:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="请先登录 TOS。",
+        )
+    if "iam.user.manage" not in identity.permissions:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="当前账号无权管理下载中心。",
+        )
+    if not identity.tenant_id or not identity.user_id or not identity.username:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="登录身份不完整，请重新登录。",
+        )
+    return DataScope(
+        tenant_id=identity.tenant_id,
+        user_id=identity.user_id,
+        username=identity.username,
+        permissions=identity.permissions,
+        visibility="global",
+    )
+
+
+async def request_identity_middleware(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    """只注入身份上下文；由逐步迁移的业务端点决定何时强制授权。"""
+
+    request.state.tos_identity = resolve_request_identity(request)
+    return await call_next(request)

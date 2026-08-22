@@ -94,17 +94,17 @@ test("builds one real web-status row for every uploaded invoice", () => {
       becameApprove: true,
       feedbackType: "validation-error",
       feedbackTypeLabel: "校验错误",
-      feedbackMessage: "校验错误 1: FCR date 2026-07-31 should be before podd date 2026-07-22. FCR date is after the PODD for PO#0902600205, LineNumber 40.（同类 2 行）\n警告 1: Please confirm.",
+      feedbackMessage: "校验错误 1: FCR date 2026-07-31 should be before podd date 2026-07-22. FCR date is after the PODD for PO#0902600205, LineNumber 40.（同类 2 行）",
       feedbackColorKey: "validation:fcr date <date> should be before podd date <date>. fcr date is after the podd for po#<po>, linenumber <line>.",
     },
     {
       invoiceNumber: "10-07-26-1126",
       validateClicked: true,
       becameApprove: false,
-      feedbackType: "warning",
-      feedbackTypeLabel: "警告",
-      feedbackMessage: "警告 1: FCR date is not the same as RCV date.",
-      feedbackColorKey: "warning:警告 1: fcr date is not the same as rcv date.",
+      feedbackType: "",
+      feedbackTypeLabel: "",
+      feedbackMessage: "",
+      feedbackColorKey: "",
     },
     {
       invoiceNumber: "10-07-26-1127",
@@ -130,13 +130,13 @@ test("writes grouped Validate feedback with description-specific colors", async 
     assert.deepEqual(workbook.worksheets.map((sheet) => sheet.name), ["结果"]);
     const worksheet = workbook.getWorksheet("结果");
     assert.deepEqual(worksheet.getRow(1).values.slice(1), ["发票号", "是否点击validate", "是否变成approve", "Validate报错类型", "Validate报错信息"]);
-    assert.deepEqual(worksheet.getRow(2).values.slice(1), ["10-07-26-1125", "√", "√", "校验错误", "校验错误 1: FCR date 2026-07-31 should be before podd date 2026-07-22. FCR date is after the PODD for PO#0902600205, LineNumber 40.（同类 2 行）\n警告 1: Please confirm."]);
-    assert.deepEqual(worksheet.getRow(3).values.slice(1), ["10-07-26-1126", "√", "×", "警告", "警告 1: FCR date is not the same as RCV date."]);
+    assert.deepEqual(worksheet.getRow(2).values.slice(1), ["10-07-26-1125", "√", "√", "校验错误", "校验错误 1: FCR date 2026-07-31 should be before podd date 2026-07-22. FCR date is after the PODD for PO#0902600205, LineNumber 40.（同类 2 行）"]);
+    assert.deepEqual(worksheet.getRow(3).values.slice(1), ["10-07-26-1126", "√", "×", "", ""]);
     assert.deepEqual(worksheet.getRow(4).values.slice(1), ["10-07-26-1127", "×", "×", "", ""]);
     assert.equal(worksheet.getCell("B2").fill.fgColor.argb, "FF92D050");
     assert.equal(worksheet.getCell("C3").fill.fgColor.argb, "FFFF0000");
     assert.equal(worksheet.getCell("D2").fill.fgColor.argb, "FFFFC7CE");
-    assert.equal(worksheet.getCell("E3").fill.fgColor.argb, "FFFCE4D6");
+    assert.equal(worksheet.getCell("E3").fill?.fgColor?.argb, undefined);
     assert.equal(worksheet.getCell("E2").alignment.wrapText, true);
     assert.equal(worksheet.columnCount, 5);
   } finally {

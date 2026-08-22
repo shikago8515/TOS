@@ -18,6 +18,54 @@ export interface ElectronActionResult {
   moduleUpdateError?: string
 }
 
+export interface ElectronIdentityRequest {
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+  path: string
+  body?: unknown
+  bodyBase64?: string
+  contentType?: string
+  responseType?: 'text' | 'base64'
+  timeoutMs?: number
+}
+
+export interface ElectronIdentityResponse {
+  ok: boolean
+  status: number
+  statusText: string
+  headers: Record<string, string>
+  bodyText: string
+  bodyBase64?: string
+  errorCode?: string
+  message?: string
+}
+
+export interface ElectronNotificationSignal {
+  notificationId: string
+  occurredAt: string
+}
+
+export interface ElectronDesktopNotificationRequest {
+  title: string
+  body: string
+  actionPath?: string
+}
+
+export interface ElectronIpcActionResult {
+  success: boolean
+  errorCode?: string
+  message?: string
+}
+
+export interface ElectronBackendJsonRequest {
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+  path: string
+  body?: unknown
+  timeoutMs?: number
+  ifMatch?: string
+}
+
+export type ElectronBackendJsonResponse = ElectronIdentityResponse
+
 export interface LaunchAutomationAppOptions {
   forceUpdate?: boolean
   automationModuleManifestUrl?: string
@@ -75,6 +123,29 @@ export interface DiagnosticEvent {
   module?: string
   action: string
   payload?: unknown
+}
+
+export interface RunObserverContextResult {
+  success: boolean
+  instanceId?: string
+  helperVersion?: string
+  errorCode?: string
+}
+
+export interface RunDiagnosticCollectionInput {
+  runId: string
+  attemptId: string
+  moduleId: string
+  trigger: 'failed' | 'partial' | 'interrupted' | 'manual'
+  steps?: Array<Record<string, unknown>>
+  artifacts?: Array<Record<string, unknown>>
+  error?: Record<string, unknown>
+  context?: Record<string, unknown>
+}
+
+export interface RunDiagnosticCollectionResult extends RunObserverContextResult {
+  bundle?: Record<string, unknown>
+  message?: string
 }
 
 export interface AppVersionInfo {
@@ -150,6 +221,15 @@ export interface UpdateActionResult {
 }
 
 export interface ElectronApi {
+  identityRequest?(request: ElectronIdentityRequest): Promise<ElectronIdentityResponse>
+  clearIdentitySession?(): Promise<{ success: boolean; errorCode?: string }>
+  startNotificationStream?(): Promise<ElectronIpcActionResult>
+  stopNotificationStream?(): Promise<ElectronIpcActionResult>
+  onNotificationSignal?(callback: (signal: ElectronNotificationSignal) => void): () => void
+  showDesktopNotification?(request: ElectronDesktopNotificationRequest): Promise<ElectronIpcActionResult>
+  onAppNavigate?(callback: (path: string) => void): () => void
+  backendJsonRequest?(request: ElectronBackendJsonRequest): Promise<ElectronBackendJsonResponse>
+  getRemoteBackendUrl?(): Promise<string>
   getBackendUrl(): Promise<string>
   startBackendServer(): Promise<ElectronActionResult>
   getAppVersion(): Promise<AppVersionInfo>
@@ -161,6 +241,10 @@ export interface ElectronApi {
   onUpdateStatus(callback: (status: UpdateStatus) => void): () => void
   openExternal(url: string): Promise<ElectronActionResult>
   recordDiagnosticEvent(event: DiagnosticEvent): Promise<ElectronActionResult>
+  getRunObserverContext?(): Promise<RunObserverContextResult>
+  collectRunDiagnostic?(input: RunDiagnosticCollectionInput): Promise<RunDiagnosticCollectionResult>
+  listPendingRunDiagnostics?(limit?: number): Promise<Array<Record<string, unknown>>>
+  acknowledgeRunDiagnostic?(bundleId: string): Promise<ElectronIpcActionResult>
   exportDiagnosticsPackage(): Promise<ElectronActionResult>
   getExternalModules(): Promise<ExternalModuleInfo[]>
   launchExternalModule(moduleId: string): Promise<ElectronActionResult>

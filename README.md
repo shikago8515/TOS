@@ -1,16 +1,18 @@
 # TOS Source Workspace
 
-TOS 是一个 Windows x64 桌面工具，当前源码工作区由三部分组成：
+TOS 是一个 Windows x64 桌面工具，当前源码工作区由四部分组成：
 
 - `tms-electron-app/`：Electron 主进程、preload、打包与发布脚本。
 - `tms-frontend/`：Vue 3、TypeScript、Vite 前端重建源码。
 - `tms-backend/`：Python FastAPI 后端与 Excel 处理模块。
+- `tms-identity-service/`：Java 21、Spring Boot、Spring Security、MyBatis-Plus 身份与账号权限服务。
 
 `tms-electron-app/recovered-frontend/` 是恢复出的打包前端基线，只作为行为和视觉参考，不是长期源码。
 
 ## 当前工程事实
 
 - 后端入口是 `tms-backend/main.py`，默认监听 `http://127.0.0.1:8000`，用于本机执行、Excel/PDF 处理和显式 local dev。
+- 身份服务入口是 `tms-identity-service/`，本地默认监听 `http://127.0.0.1:8080`；负责登录、注册、找回密码、账号审批、组织/角色/权限和审计，不承载 Excel 或浏览器自动化业务。
 - 前端开发服务器由 `tms-frontend/package.json` 定义，当前是 `http://127.0.0.1:5174`；默认 `dev:frontend` 使用 hybrid 模式（服务器共享数据接口 + 本地执行接口），纯本地联调必须显式使用 `dev:frontend:local`，全量服务器联调必须显式使用 `dev:frontend:server`，入口细节见 `docs/engineering-entrypoints.md` 和 `docs/development-hybrid-backend.md`。
 - Electron 打包默认使用 `tms-frontend/dist`；`TOS_FRONTEND_SOURCE=recovered` 仅用于紧急回退。
 - 仓库根目录 `package.json` 提供工程入口 scripts，用于编排前端、后端和 Electron 子项目的现有检查命令。
@@ -34,11 +36,13 @@ TOS 是一个 Windows x64 桌面工具，当前源码工作区由三部分组成
 - `docs/templates/sdlc/`：需求、设计、测试、上线、运维类文档模板。
 - `docs/tos-ai-workflow.md`：TOS-AI 从 Gitea 同步、分支开发、版本、CI 到服务器发布的完整工作流。
 - `docs/server-deployment-runbook.md`：服务器 `~/TOS` 目录式 Docker Compose 更新、备份、验证和回滚流程。
+- `deploy/tos-identity/README.md`：身份服务的一次性 Compose/Nginx 接入、HTTPS、Redis、SMTP 和 Authelia 边界。
 - `docs/server-deployment-runbook.md` 同时记录桌面安装包在服务器 MinIO Docker volume 中的物理位置、对象 key、旧安装包删除规则和公开下载代理地址。
 - `docs/excel-result-history.md`：Excel 处理结果历史归档、服务器下载、环境变量和验证说明。
 - `docs/browser-automation-module-standards.md`：浏览器自动化按业务模块拆分、执行器边界和前后端入口映射规则。
 - `docs/frontend-*-parity.md`、`docs/frontend-rebuild-roadmap.md`、`docs/source-recovery-and-engineering-plan.md`、`docs/project-redundancy-audit-2026-06-12.md`：历史恢复、parity 或审计记录；只作基线参考，当前入口以源码和活跃 README 为准。
 - `tms-backend/README.md`：后端运行、模块、API 兼容、代码规范和测试说明。
+- `tms-identity-service/README.md`：身份服务架构、配置、接口、安全边界和验证说明。
 - `tms-electron-app/README.md`：Electron 运行、打包、独立运行边界和发布敏感配置说明。
 
 ## 如何选择文档
@@ -46,6 +50,7 @@ TOS 是一个 Windows x64 桌面工具，当前源码工作区由三部分组成
 - 做 AI 协作、改规则、处理 Git/验证/安全/发布边界：先看 `AGENTS.md`。
 - 做前端页面、路由、状态、样式、请求封装或 Excel 处理页复用：看 `docs/frontend-engineering-standards.md` 和 `tms-frontend/README.md`。
 - 做后端 API、Excel/PDF 处理、上传下载、错误脱敏或模块测试：看 `tms-backend/README.md`。
+- 做登录、注册、找回密码、账号/组织/角色权限或 Java 身份服务：看 `tms-identity-service/README.md` 和 `deploy/tos-identity/README.md`。
 - 做 Electron 主进程、preload、自动化 helper、安装包、更新清单或发布产物：看 `tms-electron-app/README.md`。
 - 做需求、设计、测试、UAT、上线或运维文档归档：看 `docs/software-development-lifecycle.md` 和 `docs/sdlc-document-map.md`。
 - 不确定该运行哪个命令：看 `docs/engineering-entrypoints.md`，先用 `npm run check:changed:dry-run` 预览最小检查集。
@@ -59,6 +64,7 @@ TOS 是一个 Windows x64 桌面工具，当前源码工作区由三部分组成
 npm run check:quick
 npm run check:frontend
 npm run check:backend
+npm run check:identity
 npm run check:electron
 npm run check:changed:dry-run
 npm run check:changed
@@ -67,7 +73,7 @@ npm run server:package:dry-run
 npm run server:package
 ```
 
-`npm run check:quick` 运行工程脚本测试、前端 lint/typecheck/test、后端 unittest，以及 Electron 与自动化应用测试；`npm run check` 运行工程脚本测试、完整前端、完整后端，以及 Electron 与自动化应用测试。
+`npm run check:quick` 运行工程脚本测试、前端 lint/typecheck/test、FastAPI unittest、Java identity tests，以及 Electron 与自动化应用测试；`npm run check` 运行工程脚本测试、完整前端、完整 FastAPI 后端、Java 身份服务，以及 Electron 与自动化应用测试。
 
 日常开发按风险分层验证：先运行 `npm run check:changed:dry-run` 查看当前分支和工作区建议的最小检查集；确认无误后可运行 `npm run check:changed` 执行。文档、规则或说明改动通常只需 whitespace 检查；前端 UI、文案或局部路由小改优先运行前端 `lint`、`typecheck` 和相关 `vitest`；后端单模块小改优先运行对应 `python -m unittest tests.test_xxx -v`。公共工具、前后端契约、依赖、版本发布、CI/CD、部署、打包、认证、下载等高风险改动也先走 `check:changed` 的专项映射；只有无法安全缩小范围或触及核心边界且没有专项门禁时，才运行 `npm run check:quick`。同一 commit 已完成本地检查后，合并进本地 `main` 不重复跑相同检查；Gitea `main` push 后远端仍运行完整检查。
 
@@ -79,7 +85,7 @@ npm run server:package
 
 正式服务器发布前必须先推送并合并到 Gitea `main`。服务器 `~/TOS` 目录不是 Git 仓库，不在 `~/TOS` 执行 `git pull`；只有 `~/TOS-source` 是跟踪 Gitea `main` 的源码目录。手动排障时才进入 `~/TOS-source` 执行 `git pull --ff-only origin main` 和 `bash scripts/server/deploy-gitea-main.sh`。
 
-Gitea 检查环境使用同一套根目录入口：先在 runner 的仓库工作区创建 `.venv`，通过该虚拟环境运行 `npm run ci:install` 安装依赖，再复用同一 `.venv` 运行 `npm run check`。CI 系统包需包含 `nodejs`、`npm`、Python venv 支持，以及 Electron 自动化脚本测试使用的 `zip`、`unzip`、`lsof`。Alpine CI 会跳过 `rapidocr` 和 `onnxruntime` 这组可选 OCR engine runtime，正式后端依赖文件仍保留完整依赖。该远端检查不触发 `npm run pack`、`npm run build:win` 或发布清单写入命令。
+Gitea 检查环境使用同一套根目录入口：先在 runner 的仓库工作区创建 `.venv`，通过该虚拟环境运行 `npm run ci:install` 安装依赖，再复用同一 `.venv` 运行 `npm run check`。CI 系统包需包含 `nodejs`、`npm`、Python venv 支持、Java 21、Maven，以及 Electron 自动化脚本测试使用的 `zip`、`unzip`、`lsof`。Alpine CI 会跳过 `rapidocr` 和 `onnxruntime` 这组可选 OCR engine runtime，正式后端依赖文件仍保留完整依赖。该远端检查不触发 `npm run pack`、`npm run build:win` 或发布清单写入命令。
 
 版本和发布记录入口只在对应场景使用：`npm run release:dry-run` 用于预演 `semantic-release`，`npm run release` 由 Gitea `main` 发布环境运行，`npm run release:updates:*` 只维护服务器版本记录与本地 fallback。纯文档或规则维护不手改 `releaseNotes.json`、`releaseManifest.json` 或 `app-version.json`。
 

@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 
 from utils.minio_storage import get_minio_bucket, put_object_bytes, sanitize_object_segment
 from utils.mysql_store import insert_automation_run_file
+from utils.request_identity import DataScope
 from utils.time_serialization import (
     format_beijing_datetime,
     format_database_timestamp,
@@ -235,7 +236,13 @@ def merge_checkpoint(existing: dict[str, Any], payload: DispatchPackingListCheck
     return checkpoint
 
 
-def store_checkpoint_file(batch_row: dict[str, Any], payload: DispatchPackingListCheckpointPayload, file_payload: DispatchPackingListCheckpointFilePayload) -> dict[str, Any]:
+def store_checkpoint_file(
+    batch_row: dict[str, Any],
+    payload: DispatchPackingListCheckpointPayload,
+    file_payload: DispatchPackingListCheckpointFilePayload,
+    *,
+    scope: DataScope | None = None,
+) -> dict[str, Any]:
     try:
         content = base64.b64decode(file_payload.contentBase64, validate=True)
     except (binascii.Error, ValueError) as exc:
@@ -259,7 +266,11 @@ def store_checkpoint_file(batch_row: dict[str, Any], payload: DispatchPackingLis
         "sha256": stored["sha256"],
         "created_at": datetime.utcnow(),
     }
-    return insert_automation_run_file(row) if payload.runId else row
+    if not payload.runId:
+        return row
+    if scope is None or scope.is_legacy_all:
+        return insert_automation_run_file(row)
+    return insert_automation_run_file(row, scope=scope)
 
 
 def stored_file_payload(row: dict[str, Any]) -> dict[str, Any]:

@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 
+const runObserverBridgeMocks = vi.hoisted(() => ({
+  recordRunFinishedFailOpen: vi.fn((_input: { resultFiles?: unknown[] }) => Promise.resolve()),
+  recordRunStartedFailOpen: vi.fn((_run: { runId: string }) => Promise.resolve()),
+}))
+
+vi.mock('../../shared/observability/runObserverBridge', () => runObserverBridgeMocks)
+
 import type { AutomationAppInfo } from '../../types/electronApi'
 import {
   collectLocalExecutorActiveRuns,
@@ -1075,6 +1082,7 @@ describe('webAutomationApi', () => {
     }) as typeof fetch
 
     try {
+      runObserverBridgeMocks.recordRunFinishedFailOpen.mockClear()
       const payload = await finishAutomationRunRecord('run-ticket-1', 'success', 'done', { ok: true }, [{
         url: 'http://127.0.0.1:3002/artifacts/result.xlsx',
         fileRole: 'result_excel',
@@ -1093,6 +1101,16 @@ describe('webAutomationApi', () => {
         fileName: 'Ticket ownership.xlsx',
         contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       }])
+      expect(runObserverBridgeMocks.recordRunFinishedFailOpen).toHaveBeenCalledOnce()
+      expect(runObserverBridgeMocks.recordRunFinishedFailOpen).toHaveBeenCalledWith(expect.objectContaining({
+        resultFiles: [expect.objectContaining({
+          id: 172,
+          originalFilename: 'Ticket ownership.xlsx',
+          downloadPath: '/api/automation/run-files/172/download',
+        })],
+      }))
+      expect(runObserverBridgeMocks.recordRunFinishedFailOpen.mock.calls[0]?.[0]?.resultFiles)
+        .not.toEqual(requests[0].body.resultFiles)
     } finally {
       globalThis.fetch = originalFetch
       vi.unstubAllEnvs()

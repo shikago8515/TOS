@@ -2,7 +2,6 @@ import { copyFile, mkdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import {
-  formatInforNexusDocumentFeedback,
   groupInforNexusValidationDescriptions,
 } from "../shared/infornexus-document-feedback.mjs";
 
@@ -172,21 +171,37 @@ export function buildTcInvResultRows(result) {
     const item = processedByInvoice.get(invoiceNumber);
     const validateResult = item?.previewResult?.validateResult;
     const feedback = validateResult?.feedback;
-    const structuredFeedbackMessage = formatStructuredTcInvFeedback(feedback);
-    const storedFeedbackMessage = String(feedback?.message || "").trim();
-    const feedbackMessage = structuredFeedbackMessage || storedFeedbackMessage;
-    const runtimeError = !feedbackMessage && item?.ok === false
+    const validationGroups = getTcInvValidationGroups(feedback);
+    const validationErrorMessage = formatTcInvValidationErrors(validationGroups);
+    const pageErrorMessage = validationErrorMessage ? "" : formatTcInvPageErrors(feedback?.pageErrors);
+    const legacyErrorMessage = validationErrorMessage || pageErrorMessage
+      ? ""
+      : formatLegacyTcInvErrorMessage(feedback);
+    const capturedErrorMessage = validationErrorMessage || pageErrorMessage || legacyErrorMessage;
+    const runtimeError = !capturedErrorMessage && item?.ok === false
       ? String(item?.errorMessage || "").trim()
       : "";
-    const feedbackType = String(feedback?.type || (runtimeError ? "runtime-error" : ""));
-    const validationGroups = getTcInvValidationGroups(feedback);
-    const resolvedFeedbackMessage = feedbackMessage || runtimeError;
+    const feedbackType = validationErrorMessage
+      ? "validation-error"
+      : pageErrorMessage
+        ? "page-error"
+        : legacyErrorMessage
+          ? String(feedback?.type || "validation-error")
+          : runtimeError
+            ? "runtime-error"
+            : "";
+    const feedbackTypeLabel = {
+      "validation-error": "校验错误",
+      "page-error": "页面错误",
+      "runtime-error": "运行错误",
+    }[feedbackType] || "";
+    const resolvedFeedbackMessage = capturedErrorMessage || runtimeError;
     return {
       invoiceNumber,
       validateClicked: validateResult?.clicked === true,
       becameApprove: validateResult?.approveResult?.becameApprove === true,
       feedbackType,
-      feedbackTypeLabel: String(feedback?.typeLabel || (runtimeError ? "运行错误" : "")),
+      feedbackTypeLabel,
       feedbackMessage: resolvedFeedbackMessage,
       feedbackColorKey: buildTcInvFeedbackColorKey({
         feedbackMessage: resolvedFeedbackMessage,
@@ -210,11 +225,37 @@ export function buildTcInvFeedbackColorMap(rows = []) {
   return colorByDescription;
 }
 
-function formatStructuredTcInvFeedback(feedback) {
-  if (!feedback || typeof feedback !== "object") return "";
-  const hasStructuredFeedback = ["validationErrors", "validationGroups", "warnings", "pageErrors"]
-    .some((key) => Array.isArray(feedback[key]) && feedback[key].length > 0);
-  return hasStructuredFeedback ? formatInforNexusDocumentFeedback(feedback) : "";
+function formatTcInvValidationErrors(validationGroups) {
+  return (Array.isArray(validationGroups) ? validationGroups : [])
+    .map((group, index) => {
+      const countText = group.count > 1 ? `（同类 ${group.count} 行）` : "";
+      return `校验错误 ${index + 1}: ${group.representative}${countText}`;
+    })
+    .join("\n");
+}
+
+function formatTcInvPageErrors(pageErrors) {
+  return uniqueTextValues(pageErrors)
+    .map((message, index) => `页面错误 ${index + 1}: ${message}`)
+    .join("\n");
+}
+
+function formatLegacyTcInvErrorMessage(feedback) {
+  const type = String(feedback?.type || "").trim();
+  if (type !== "validation-error" && type !== "page-error") return "";
+  const storedMessage = String(feedback?.message || "").trim();
+  if (!storedMessage) return "";
+  const errorLines = storedMessage
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => /^(?:校验错误|页面错误)\s*\d*\s*:/i.test(line));
+  return errorLines.length > 0 ? errorLines.join("\n") : storedMessage;
+}
+
+function uniqueTextValues(values) {
+  return [...new Set((Array.isArray(values) ? values : [])
+    .map((value) => String(value || "").replace(/\s+/g, " ").trim())
+    .filter(Boolean))];
 }
 
 function getTcInvValidationGroups(feedback) {

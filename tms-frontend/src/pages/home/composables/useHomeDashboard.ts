@@ -1,64 +1,43 @@
-import { computed, onActivated, onMounted, ref, type Component } from 'vue'
+import { computed, onActivated, onMounted, ref, watch, type Component } from 'vue'
 import {
-  Calendar,
   CircleCheckFilled,
   Clock,
-  Folder,
-  UserFilled,
-  WarningFilled,
+  DataAnalysis,
+  TrendCharts,
 } from '@element-plus/icons-vue'
 
-import { useAppLanguage } from '../../../shared/i18n/appLanguage'
 import {
-  fetchPersistedProcessHistoryRecords,
-  loadModuleHistory,
-  type ProcessHistoryRecord,
-} from '../../../shared/process/processHistory'
-import { fetchAutomationRunsFromDownloadCenter as fetchAutomationRuns } from '../../download-center/downloadCenterApi'
-import type { AutomationRunRecord } from '../../web-automation/webAutomationApi'
+  fetchHomeDashboard,
+  type HomeDashboardResponse,
+} from '../homeDashboardApi'
 import {
-  findHomeModuleByActivityId,
-  findHomePersonByModuleId,
-  getHomeModuleLabel,
-  getHomePersonLabel,
-  homeDashboardHistoryModuleIds,
-  homePeople,
-  type HomePersonGroup,
-} from '../homeModel'
+  formatHomeDuration,
+  formatHomeRate,
+  parseHomeDate,
+  toBeijingDateKey,
+  type HomeActivityStatus,
+  type HomeAnalyticsActivity,
+  type HomeCoverageSummary,
+  type HomeDateRangeDays,
+  type HomeModuleHealth,
+  type HomeModulePerformanceRow,
+  type HomePersonPerformanceRow,
+  type HomeRecommendationInsight,
+  type HomeTrendBucket,
+} from '../homeAnalytics'
+import { useHomeCopy } from '../homeCopy'
+import { getHomePersonLabel, homePeople, resolveFriendlyActivityModuleLabel } from '../homeModel'
+import {
+  homeValueBaselineAsOf,
+  summarizeHomeValueBaseline,
+} from '../homeValueBaseline'
 
-export type ActivityStatus = 'success' | 'failed' | 'running' | 'pending'
-export type ActivitySource = 'automation' | 'local'
+export type ActivityStatus = HomeActivityStatus
+export type DashboardActivity = HomeAnalyticsActivity
+export type PersonDashboardRow = HomePersonPerformanceRow
 export type HomeTone = 'primary' | 'success' | 'danger' | 'warning' | 'info'
 
 export const homeDashboardTimeZone = 'Asia/Shanghai'
-
-export interface DashboardActivity {
-  id: string
-  source: ActivitySource
-  sourceLabel: string
-  personId: string
-  personLabel: string
-  moduleLabel: string
-  path: string
-  status: ActivityStatus
-  statusLabel: string
-  message: string
-  createdAt: string
-}
-
-export interface PersonDashboardRow {
-  id: string
-  name: string
-  initial: string
-  path: string
-  availableModules: number
-  total: number
-  success: number
-  failed: number
-  running: number
-  latest?: DashboardActivity
-  modulesTouched: string[]
-}
 
 export interface RecentArtifact {
   id: string
@@ -73,8 +52,11 @@ export interface HomeMetricTile {
   label: string
   value: string
   detail: string
+  unit?: string
   tone: HomeTone
   icon: Component
+  isPrimary?: boolean
+  isBaseline?: boolean
 }
 
 export interface HomeServiceStatusRow {
@@ -87,24 +69,62 @@ export interface HomeServiceStatusRow {
   icon: Component
 }
 
+export interface HomeValueDetailRow {
+  id: string
+  moduleLabel: string
+  personLabel: string
+  path: string
+  monthlyManualHours: number
+  monthlyAutomatedHours: number
+  monthlySavedHours: number
+  baselineConfigured: boolean
+  total: number
+  successRate: number | null
+  averageDurationMs: number | null
+  health: HomeModuleHealth
+}
+
+const emptySummary = {
+  total: 0,
+  success: 0,
+  failed: 0,
+  running: 0,
+  pending: 0,
+  successRate: null,
+  activePeople: 0,
+  activeModules: 0,
+}
+
+const emptyCoverage: HomeCoverageSummary = {
+  configured: 0,
+  active: 0,
+  healthy: 0,
+  attention: 0,
+  inactive: 0,
+}
+
 export function useHomeDashboard() {
-  const { isEnglish, text } = useAppLanguage()
+  const { isEnglish, t } = useHomeCopy()
   const loading = ref(false)
   const loadError = ref('')
-  const automationRuns = ref<AutomationRunRecord[]>([])
-  const localProcessRecords = ref<ProcessHistoryRecord[]>([])
-  const processHistoryPersisted = ref(false)
+  const dashboard = ref<HomeDashboardResponse | null>(null)
   const lastUpdated = ref<Date | null>(null)
   const hasLoadedOnce = ref(false)
+  const rangeDays = ref<HomeDateRangeDays>(30)
+  const personFilter = ref('all')
+  const moduleFilter = ref('all')
+  let requestSequence = 0
 
   onMounted(() => {
     void loadDashboardData()
   })
 
   onActivated(() => {
-    if (hasLoadedOnce.value) {
-      void loadDashboardData()
-    }
+    if (hasLoadedOnce.value) void loadDashboardData()
+  })
+
+  watch([rangeDays, personFilter, moduleFilter], () => {
+    if (hasLoadedOnce.value) void loadDashboardData()
   })
 
   const todayLabel = computed(() =>
@@ -117,7 +137,7 @@ export function useHomeDashboard() {
   )
 
   const lastUpdatedLabel = computed(() => {
-    if (!lastUpdated.value) return text('未刷新')
+    if (!lastUpdated.value) return t('notRefreshed')
     return new Intl.DateTimeFormat(isEnglish.value ? 'en-US' : 'zh-CN', {
       hour: '2-digit',
       minute: '2-digit',
@@ -127,229 +147,273 @@ export function useHomeDashboard() {
     }).format(lastUpdated.value)
   })
 
-  const allActivities = computed<DashboardActivity[]>(() => {
-    const automationActivities = automationRuns.value.map(toAutomationActivity)
-    const localActivities = localProcessRecords.value.map(toLocalProcessActivity)
-
-    return [...automationActivities, ...localActivities]
-      .filter((activity): activity is DashboardActivity => Boolean(activity && activity.createdAt))
-      .sort((left, right) => toTimestamp(right.createdAt) - toTimestamp(left.createdAt))
+  const rangeLabel = computed(() => {
+    if (rangeDays.value === 7) return t('recent7Days')
+    if (rangeDays.value === 90) return t('recent90Days')
+    return t('currentMonth')
   })
 
-  const todayActivities = computed(() => allActivities.value.filter((activity) => isBeijingToday(activity.createdAt)))
-  const todaySuccessCount = computed(() => todayActivities.value.filter((activity) => activity.status === 'success').length)
-  const todayFailedCount = computed(() => todayActivities.value.filter((activity) => activity.status === 'failed').length)
-  const activePeopleCount = computed(() => personRows.value.filter((person) => person.total > 0).length)
+  const activitySummary = computed(() => dashboard.value?.summary || emptySummary)
+  const coverageSummary = computed<HomeCoverageSummary>(() => dashboard.value?.coverage || emptyCoverage)
 
-  const metricTiles = computed<HomeMetricTile[]>(() => [
-    {
-      key: 'today',
-      label: text('今日处理'),
-      value: String(todayActivities.value.length),
-      detail: text('来自自动化记录与本地处理历史'),
-      tone: 'primary',
-      icon: Calendar,
-    },
-    {
-      key: 'success',
-      label: text('今日成功'),
-      value: String(todaySuccessCount.value),
-      detail: text('已完成的处理记录'),
-      tone: 'success',
-      icon: CircleCheckFilled,
-    },
-    {
-      key: 'failed',
-      label: text('失败待处理'),
-      value: String(todayFailedCount.value),
-      detail: todayFailedCount.value > 0 ? text('需要查看错误详情') : text('今日暂无失败记录'),
-      tone: 'danger',
-      icon: WarningFilled,
-    },
-    {
-      key: 'people',
-      label: text('参与人员'),
-      value: `${activePeopleCount.value}/${homePeople.length}`,
-      detail: text('今日已有处理的人数'),
-      tone: 'info',
-      icon: UserFilled,
-    },
-  ])
+  const allActivities = computed<DashboardActivity[]>(() =>
+    (dashboard.value?.exportActivities || []).map((activity) => ({
+      id: activity.id,
+      moduleId: activity.moduleId,
+      source: activity.source,
+      sourceLabel: activity.source === 'automation' ? t('browserAutomation') : t('excelProcessing'),
+      personId: activity.personId,
+      personLabel: isEnglish.value ? activity.personNameEn : activity.personName,
+      moduleLabel: resolveFriendlyActivityModuleLabel(
+        activity.moduleId,
+        isEnglish.value ? activity.moduleNameEn : activity.moduleName,
+        isEnglish.value,
+      ),
+      path: activity.path,
+      status: activity.status,
+      statusLabel: activityStatusLabel(activity.status),
+      message: '',
+      createdAt: activity.createdAt,
+      durationMs: activity.durationMs,
+    })),
+  )
+
+  const trendBuckets = computed<HomeTrendBucket[]>(() =>
+    (dashboard.value?.trendBuckets || []).map((bucket) => ({
+      key: bucket.key,
+      label: formatTrendLabel(bucket.bucketStart, isEnglish.value),
+      total: bucket.total,
+      success: bucket.success,
+      failed: bucket.failed,
+      attention: bucket.attention,
+    })),
+  )
+
+  const modulePerformanceRows = computed<HomeModulePerformanceRow[]>(() =>
+    (dashboard.value?.modules || []).map((module) => ({
+      moduleId: module.moduleId,
+      moduleLabel: isEnglish.value ? module.moduleNameEn : module.moduleName,
+      personLabel: isEnglish.value ? module.personNameEn : module.personName,
+      path: module.path,
+      total: module.total,
+      success: module.success,
+      failed: module.failed,
+      running: module.running,
+      pending: module.pending,
+      successRate: module.successRate,
+      averageDurationMs: module.averageDurationMs,
+      lastCreatedAt: module.lastCreatedAt,
+      health: module.health,
+    })),
+  )
+
+  const moduleRankingRows = computed(() => modulePerformanceRows.value.slice(0, 4))
+  const valueBaselineSummary = computed(() => summarizeHomeValueBaseline({
+    personId: personFilter.value,
+    moduleId: moduleFilter.value,
+  }))
+  const valueContributionRows = computed(() => [...valueBaselineSummary.value.projects]
+    .filter((project) => project.monthlyManualHours > project.monthlyAutomatedHours)
+    .sort((left, right) => (
+      (right.monthlyManualHours - right.monthlyAutomatedHours)
+      - (left.monthlyManualHours - left.monthlyAutomatedHours)
+    ))
+    .slice(0, 4))
+  const detailTableRows = computed<HomeValueDetailRow[]>(() => valueBaselineSummary.value.projects
+    .map((project) => {
+      const performance = project.moduleId
+        ? modulePerformanceRows.value.find((row) => row.moduleId === project.moduleId)
+        : undefined
+      const owner = project.personId
+        ? homePeople.find((person) => person.id === project.personId)
+        : undefined
+      const monthlySavedHours = Math.max(project.monthlyManualHours - project.monthlyAutomatedHours, 0)
+
+      return {
+        id: project.id,
+        moduleLabel: isEnglish.value ? project.labelEn : project.label,
+        personLabel: owner ? getHomePersonLabel(owner, isEnglish.value) : t('generalTools'),
+        path: project.path,
+        monthlyManualHours: project.monthlyManualHours,
+        monthlyAutomatedHours: project.monthlyAutomatedHours,
+        monthlySavedHours,
+        baselineConfigured: monthlySavedHours > 0,
+        total: performance?.total || 0,
+        successRate: performance?.successRate ?? null,
+        averageDurationMs: performance?.averageDurationMs ?? null,
+        health: performance?.health || 'idle',
+      }
+    })
+    .sort((left, right) => right.monthlySavedHours - left.monthlySavedHours))
 
   const personRows = computed<PersonDashboardRow[]>(() =>
-    homePeople.map((person) => {
-      const activities = todayActivities.value.filter((activity) => activity.personId === person.id)
-      const latest = activities[0]
-      const modulesTouched = Array.from(new Set(activities.map((activity) => activity.moduleLabel))).slice(0, 3)
+    (dashboard.value?.people || []).map((person) => {
+      const personActivities = allActivities.value.filter((activity) => activity.personId === person.id)
+      const modulesTouched = Array.from(new Set(personActivities.map((activity) => activity.moduleLabel).filter(Boolean)))
 
       return {
         id: person.id,
-        name: getHomePersonLabel(person, isEnglish.value),
-        initial: getPersonInitial(person),
-        path: latest?.path || person.primaryModule?.path || '/',
-        availableModules: person.modules.length,
-        total: activities.length,
-        success: activities.filter((activity) => activity.status === 'success').length,
-        failed: activities.filter((activity) => activity.status === 'failed').length,
-        running: activities.filter((activity) => activity.status === 'running').length,
-        latest,
+        name: isEnglish.value ? person.nameEn : person.name,
+        initial: person.initial,
+        path: person.path,
+        availableModules: person.availableModules,
+        total: person.total,
+        success: person.success,
+        failed: person.failed,
+        running: person.running,
+        pending: person.pending,
+        successRate: person.successRate,
+        activeDays: person.activeDays,
+        averageDurationMs: person.averageDurationMs,
+        latest: personActivities[0],
         modulesTouched,
       }
     }),
   )
 
-  const recentActivities = computed(() => allActivities.value.slice(0, 8))
-
-  const recentArtifacts = computed<RecentArtifact[]>(() =>
-    localProcessRecords.value
-      .filter((record) => typeof record.outputFile === 'string' && record.outputFile.trim().length > 0)
-      .sort((left, right) => toTimestamp(right.createdAt) - toTimestamp(left.createdAt))
-      .slice(0, 5)
-      .map((record) => {
-        const module = findHomeModuleByActivityId(record.moduleId)
-
-        return {
-          id: record.id,
-          fileName: readFileName(record.outputFile),
-          moduleLabel: module ? getHomeModuleLabel(module, isEnglish.value) : record.moduleName,
-          path: module?.path || '/',
-          createdAt: record.createdAt,
-        }
-      }),
+  const moduleOptions = computed(() =>
+    (dashboard.value?.moduleOptions || []).map((module) => ({
+      value: module.id,
+      label: isEnglish.value ? module.nameEn : module.name,
+    })),
   )
 
-  const serviceStatusRows = computed<HomeServiceStatusRow[]>(() => [
+  const recommendationInsights = computed<HomeRecommendationInsight[]>(() =>
+    (dashboard.value?.recommendations || []).map((insight) => ({
+      key: insight.key,
+      kind: insight.kind,
+      ...(typeof insight.count === 'number' ? { count: insight.count } : {}),
+      ...(insight.moduleName
+        ? { moduleLabel: isEnglish.value ? insight.moduleNameEn || insight.moduleName : insight.moduleName }
+        : {}),
+      ...(insight.path ? { path: insight.path } : {}),
+    })),
+  )
+
+  const metricTiles = computed<HomeMetricTile[]>(() => [
     {
-      key: 'download-center',
-      title: text('下载中心执行记录'),
-      detail: loadError.value || `${automationRuns.value.length} ${text('条最近记录')}`,
-      status: loadError.value ? text('读取失败') : text('可读取'),
-      tone: loadError.value ? 'warning' : 'success',
-      tagType: loadError.value ? 'warning' : 'success',
-      icon: loadError.value ? WarningFilled : CircleCheckFilled,
+      key: 'saved-hours',
+      label: t('kpiSavedHours'),
+      value: valueBaselineSummary.value.available
+        ? formatHomeHours(valueBaselineSummary.value.monthlySavedHours, isEnglish.value)
+        : '--',
+      unit: t('hoursUnit'),
+      detail: valueBaselineSummary.value.totalProjects > 0
+        ? t('baselineConfiguredDetail', {
+          configured: valueBaselineSummary.value.configuredProjects,
+          total: valueBaselineSummary.value.totalProjects,
+        })
+        : t('baselineUnavailableHint'),
+      tone: 'primary',
+      icon: Clock,
+      isPrimary: true,
     },
     {
-      key: 'local-history',
-      title: text('本地处理历史'),
-      detail: processHistoryPersisted.value
-        ? `${localProcessRecords.value.length} ${text('条数据库记录')}`
-        : `${localProcessRecords.value.length} ${text('条本机记录')}`,
-      status: processHistoryPersisted.value ? 'MySQL' : text('本机缓存'),
-      tone: processHistoryPersisted.value ? 'success' : 'primary',
-      tagType: processHistoryPersisted.value ? 'success' : 'primary',
-      icon: processHistoryPersisted.value ? CircleCheckFilled : Clock,
+      key: 'annual-saved-hours',
+      label: t('kpiAnnualSavedHours'),
+      value: valueBaselineSummary.value.available
+        ? formatHomeHours(valueBaselineSummary.value.annualSavedHours, isEnglish.value)
+        : '--',
+      unit: t('hoursPerYearUnit'),
+      detail: t('kpiAnnualSavedHoursDetail'),
+      tone: 'primary',
+      icon: TrendCharts,
     },
     {
-      key: 'templates',
-      title: text('Excel 模板中心'),
-      detail: text('集中维护各自动化页面模板'),
-      status: text('可维护'),
+      key: 'baseline-coverage',
+      label: t('kpiBaselineCoverage'),
+      value: formatHomeRate(valueBaselineSummary.value.coverageRate),
+      detail: t('kpiBaselineCoverageDetail', {
+        configured: valueBaselineSummary.value.configuredProjects,
+        total: valueBaselineSummary.value.totalProjects,
+      }),
+      tone: 'warning',
+      icon: Clock,
+    },
+    {
+      key: 'coverage',
+      label: t('kpiCoverageRate'),
+      value: coverageSummary.value.configured > 0
+        ? formatHomeRate(coverageSummary.value.active / coverageSummary.value.configured)
+        : '--',
+      detail: t('kpiCoverageDetail', {
+        active: coverageSummary.value.active,
+        total: coverageSummary.value.configured,
+      }),
       tone: 'info',
-      tagType: 'info',
-      icon: Folder,
+      icon: DataAnalysis,
+    },
+    {
+      key: 'success-rate',
+      label: t('kpiSuccessRate'),
+      value: formatHomeRate(activitySummary.value.successRate),
+      detail: t('kpiSuccessRateDetail'),
+      tone: 'success',
+      icon: CircleCheckFilled,
     },
   ])
 
   async function loadDashboardData(): Promise<void> {
+    const sequence = ++requestSequence
     loading.value = true
     loadError.value = ''
-    processHistoryPersisted.value = false
-    const cachedProcessRecords = collectLocalProcessRecords()
-    localProcessRecords.value = cachedProcessRecords
-
     try {
-      const [automationResult, processHistoryResult] = await Promise.allSettled([
-        fetchAutomationRuns({ page: 1, pageSize: 80 }),
-        fetchPersistedProcessHistoryRecords({
-          moduleIds: homeDashboardHistoryModuleIds,
-          page: 1,
-          pageSize: 80,
-        }),
-      ])
-
-      if (automationResult.status === 'fulfilled') {
-        automationRuns.value = automationResult.value.runs
-      } else {
-        automationRuns.value = []
-        loadError.value = readErrorMessage(
-          automationResult.reason,
-          text('无法读取自动化执行记录，请确认本地后端和远程 MySQL 数据库连接正常。'),
-        )
-      }
-
-      if (processHistoryResult.status === 'fulfilled') {
-        processHistoryPersisted.value = true
-        localProcessRecords.value = mergeProcessHistoryRecords(
-          processHistoryResult.value,
-          collectLocalProcessRecords(),
-        )
-      } else {
-        processHistoryPersisted.value = false
-        localProcessRecords.value = cachedProcessRecords
-      }
+      const response = await fetchHomeDashboard({
+        rangeDays: rangeDays.value,
+        ...(personFilter.value !== 'all' ? { personId: personFilter.value } : {}),
+        ...(moduleFilter.value !== 'all' ? { moduleId: moduleFilter.value } : {}),
+      })
+      if (sequence !== requestSequence) return
+      dashboard.value = response
+      lastUpdated.value = parseHomeDate(response.generatedAt) || new Date()
+    } catch (error) {
+      if (sequence !== requestSequence) return
+      loadError.value = readErrorMessage(error, t('automationLoadError'))
     } finally {
-      if (!processHistoryPersisted.value) {
-        localProcessRecords.value = collectLocalProcessRecords()
+      if (sequence === requestSequence) {
+        hasLoadedOnce.value = true
+        loading.value = false
       }
-      lastUpdated.value = new Date()
-      hasLoadedOnce.value = true
-      loading.value = false
     }
   }
 
-  function toAutomationActivity(run: AutomationRunRecord): DashboardActivity {
-    const module = findHomeModuleByActivityId(run.moduleId) || findHomeModuleByActivityId(run.automationId)
-    const person = findHomePersonByModuleId(module?.id || run.moduleId || run.automationId)
-    const status = normalizeAutomationStatus(run.status)
-
-    return {
-      id: `automation-${run.runId}`,
-      source: 'automation',
-      sourceLabel: text('自动化记录'),
-      personId: person?.id || 'general-tools',
-      personLabel: person ? getHomePersonLabel(person, isEnglish.value) : text('通用工具'),
-      moduleLabel: module ? getHomeModuleLabel(module, isEnglish.value) : run.runName || run.automationId,
-      path: module?.path || '/download-center?view=activities',
-      status,
-      statusLabel: activityStatusLabel(status),
-      message: run.message || run.runName || '',
-      createdAt: readRunTime(run),
-    }
-  }
-
-  function toLocalProcessActivity(record: ProcessHistoryRecord): DashboardActivity {
-    const module = findHomeModuleByActivityId(record.moduleId)
-    const person = findHomePersonByModuleId(record.moduleId)
-    const status = record.status === 'error' ? 'failed' : 'success'
-
-    return {
-      id: `local-${record.id}`,
-      source: 'local',
-      sourceLabel: text('本地处理历史'),
-      personId: person?.id || 'general-tools',
-      personLabel: person ? getHomePersonLabel(person, isEnglish.value) : text('通用工具'),
-      moduleLabel: module ? getHomeModuleLabel(module, isEnglish.value) : record.moduleName,
-      path: module?.path || '/',
-      status,
-      statusLabel: activityStatusLabel(status),
-      message: record.message || readFileName(record.outputFile) || '',
-      createdAt: record.createdAt,
-    }
-  }
-
-  function getPersonInitial(person: HomePersonGroup): string {
-    const label = getHomePersonLabel(person, isEnglish.value)
-    return label.slice(0, 1).toUpperCase()
+  function exportDashboardReport(): void {
+    if (typeof document === 'undefined' || typeof URL === 'undefined') return
+    const header = [
+      t('reportCreatedAt'),
+      t('owner'),
+      t('module'),
+      t('source'),
+      t('status'),
+      t('averageDuration'),
+    ]
+    const rows = allActivities.value.map((activity) => [
+      activity.createdAt,
+      activity.personLabel,
+      activity.moduleLabel,
+      activity.sourceLabel,
+      activity.statusLabel,
+      formatHomeDuration(activity.durationMs ?? null, isEnglish.value),
+    ])
+    const csv = `\uFEFF${[header, ...rows]
+      .map((row) => row.map(escapeHomeCsvCell).join(','))
+      .join('\r\n')}`
+    const href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+    const anchor = document.createElement('a')
+    anchor.href = href
+    anchor.download = `TOS-automation-overview-${toBeijingDateKey(new Date())}.csv`
+    anchor.style.display = 'none'
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+    URL.revokeObjectURL(href)
   }
 
   function activityStatusLabel(status: ActivityStatus): string {
-    const map: Record<ActivityStatus, string> = {
-      success: '成功',
-      failed: '失败',
-      running: '执行中',
-      pending: '待确认',
-    }
-    return text(map[status])
+    if (status === 'success') return t('successful')
+    if (status === 'failed') return t('failed')
+    if (status === 'running') return t('running')
+    return t('pending')
   }
 
   return {
@@ -357,53 +421,54 @@ export function useHomeDashboard() {
     loadError,
     todayLabel,
     lastUpdatedLabel,
+    rangeLabel,
+    rangeDays,
+    personFilter,
+    moduleFilter,
+    moduleOptions,
     metricTiles,
+    activitySummary,
+    allActivities,
+    filteredActivities: allActivities,
+    trendBuckets,
+    moduleRankingRows,
+    detailTableRows,
     personRows,
-    activePeopleCount,
-    recentActivities,
-    recentArtifacts,
-    serviceStatusRows,
+    activePeopleCount: computed(() => activitySummary.value.activePeople),
+    coverageSummary,
+    valueBaselineSummary,
+    valueContributionRows,
+    valueBaselineAsOf: homeValueBaselineAsOf,
+    recommendationInsights,
     loadDashboardData,
+    exportDashboardReport,
     formatActivityTime,
+    formatHomeDuration,
+    formatHomeHours,
+    formatHomeRate,
     statusTagType,
   }
 }
 
-function collectLocalProcessRecords(): ProcessHistoryRecord[] {
-  try {
-    return homeDashboardHistoryModuleIds
-      .flatMap((moduleId) => loadModuleHistory(moduleId))
-      .sort((left, right) => toTimestamp(right.createdAt) - toTimestamp(left.createdAt))
-      .slice(0, 80)
-  } catch (_error) {
-    return []
-  }
+export function formatHomeHours(value: number, isEnglish = false): string {
+  return new Intl.NumberFormat(isEnglish ? 'en-US' : 'zh-CN', {
+    minimumFractionDigits: Number.isInteger(value) ? 0 : 1,
+    maximumFractionDigits: 1,
+  }).format(value)
 }
 
-function mergeProcessHistoryRecords(...sources: ProcessHistoryRecord[][]): ProcessHistoryRecord[] {
-  const recordsById = new Map<string, ProcessHistoryRecord>()
-  for (const source of sources) {
-    for (const record of source) {
-      if (!record?.id || recordsById.has(record.id)) {
-        continue
-      }
-      recordsById.set(record.id, record)
-    }
-  }
-  return [...recordsById.values()]
-    .sort((left, right) => toTimestamp(right.createdAt) - toTimestamp(left.createdAt))
-    .slice(0, 80)
+function formatTrendLabel(value: string, isEnglish: boolean): string {
+  const date = parseHomeDate(value)
+  if (!date) return '--'
+  return new Intl.DateTimeFormat(isEnglish ? 'en-US' : 'zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    timeZone: homeDashboardTimeZone,
+  }).format(date)
 }
 
-function readRunTime(run: AutomationRunRecord): string {
-  return run.finishedAt || run.startedAt || run.updatedAt || run.createdAt || ''
-}
-
-function normalizeAutomationStatus(status: string): ActivityStatus {
-  if (status === 'success') return 'success'
-  if (status === 'failed') return 'failed'
-  if (status === 'running') return 'running'
-  return 'pending'
+function readErrorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message ? error.message : fallback
 }
 
 export function statusTagType(status: ActivityStatus): 'success' | 'danger' | 'warning' | 'info' {
@@ -416,12 +481,11 @@ export function statusTagType(status: ActivityStatus): 'success' | 'danger' | 'w
 export function formatActivityTime(
   value?: string,
   isEnglish = false,
-  emptyLabel = '未知时间',
+  emptyLabel = '--',
   now = new Date(),
 ): string {
-  const date = parseDate(value)
+  const date = parseHomeDate(value)
   if (!date) return emptyLabel
-
   const locale = isEnglish ? 'en-US' : 'zh-CN'
   if (isBeijingToday(date.toISOString(), now)) {
     return new Intl.DateTimeFormat(locale, {
@@ -431,7 +495,6 @@ export function formatActivityTime(
       timeZone: homeDashboardTimeZone,
     }).format(date)
   }
-
   return new Intl.DateTimeFormat(locale, {
     month: '2-digit',
     day: '2-digit',
@@ -443,44 +506,10 @@ export function formatActivityTime(
 }
 
 export function isBeijingToday(value?: string, now = new Date()): boolean {
-  const date = parseDate(value)
-  if (!date) return false
-  return toBeijingDateKey(date) === toBeijingDateKey(now)
+  return toBeijingDateKey(parseHomeDate(value)) === toBeijingDateKey(now)
 }
 
-function parseDate(value?: string): Date | null {
-  if (!value) return null
-  const normalized = value.trim().replace(' ', 'T')
-  const hasExplicitTimeZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(normalized)
-  // 后端 MySQL 时间统一以 UTC naive datetime 保存；API 旧字段没有带 Z，
-  // 浏览器直接解析会误当成本机时间，因此无时区值按 UTC 处理。
-  const date = new Date(hasExplicitTimeZone ? normalized : `${normalized}Z`)
-  return Number.isNaN(date.getTime()) ? null : date
-}
-
-function toBeijingDateKey(date: Date): string {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    timeZone: homeDashboardTimeZone,
-  }).formatToParts(date)
-  const values = new Map(parts.map((part) => [part.type, part.value]))
-  return `${values.get('year') || ''}-${values.get('month') || ''}-${values.get('day') || ''}`
-}
-
-function toTimestamp(value?: string): number {
-  return parseDate(value)?.getTime() || 0
-}
-
-function readFileName(path: unknown): string {
-  if (typeof path !== 'string') {
-    return ''
-  }
-  const normalized = path.replace(/\\/g, '/')
-  return normalized.split('/').filter(Boolean).pop() || path
-}
-
-function readErrorMessage(error: unknown, fallback: string): string {
-  return error instanceof Error && error.message ? error.message : fallback
+export function escapeHomeCsvCell(value: string): string {
+  const safeValue = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value
+  return `"${safeValue.replaceAll('"', '""')}"`
 }

@@ -7,8 +7,10 @@ from typing import Any
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+from utils.mysql_store import apply_additive_schema_migration
 from utils.mysql_store import ensure_schema as ensure_automation_schema
-from utils.mysql_store import mysql_connection
+from utils.mysql_store import mysql_connection, mysql_schema_migration_lock
+from utils.request_identity import DataScope
 
 
 BEIJING_ZONE = ZoneInfo("Asia/Shanghai")
@@ -17,10 +19,31 @@ _schema_lock = threading.Lock()
 _schema_ready = False
 
 
+def _schedule_scope_condition(
+    scope: DataScope | None,
+    alias: str = "",
+    *,
+    leading_and: bool = True,
+) -> tuple[str, list[Any]]:
+    if scope is None or scope.is_legacy_all:
+        return "", []
+    if not scope.tenant_id or not scope.user_id:
+        raise ValueError("定时任务数据范围缺少 tenant_id 或 user_id。")
+    prefix = f"{alias}." if alias else ""
+    conjunction = "AND " if leading_and else ""
+    return (
+        f"{conjunction}{prefix}tenant_id = %s AND {prefix}owner_user_id = %s",
+        [scope.tenant_id, scope.user_id],
+    )
+
+
 SCHEDULE_SCHEMA_DDL = (
     """
     CREATE TABLE IF NOT EXISTS tos_ticket_owner_schedules (
       schedule_id VARCHAR(128) NOT NULL PRIMARY KEY,
+      tenant_id CHAR(36) NULL,
+      owner_user_id CHAR(36) NULL,
+      owner_username_snapshot VARCHAR(64) NULL,
       schedule_name VARCHAR(255) NOT NULL,
       account_key VARCHAR(128) NOT NULL DEFAULT 'default',
       cadence VARCHAR(32) NOT NULL DEFAULT 'daily',
@@ -40,7 +63,9 @@ SCHEDULE_SCHEMA_DDL = (
       created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       KEY idx_ticket_owner_schedule_due (enabled, deleted_at, next_run_at),
-      KEY idx_ticket_owner_schedule_updated (updated_at)
+      KEY idx_ticket_owner_schedule_updated (updated_at),
+      KEY idx_ticket_owner_schedule_tenant_owner_updated
+        (tenant_id, owner_user_id, deleted_at, updated_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     """,
     """
@@ -68,6 +93,23 @@ SCHEDULE_SCHEMA_DDL = (
 )
 
 
+TENANT_IDENTITY_SCHEDULE_EXPAND_MIGRATION_KEY = (
+    "20260811_tenant_identity_expand_ticket_owner_schedule"
+)
+TENANT_IDENTITY_SCHEDULE_EXPAND_COLUMNS = (
+    ("tos_ticket_owner_schedules", "tenant_id", "CHAR(36) NULL"),
+    ("tos_ticket_owner_schedules", "owner_user_id", "CHAR(36) NULL"),
+    ("tos_ticket_owner_schedules", "owner_username_snapshot", "VARCHAR(64) NULL"),
+)
+TENANT_IDENTITY_SCHEDULE_EXPAND_INDEXES = (
+    (
+        "tos_ticket_owner_schedules",
+        "idx_ticket_owner_schedule_tenant_owner_updated",
+        ("tenant_id", "owner_user_id", "deleted_at", "updated_at"),
+    ),
+)
+
+
 def ensure_ticket_owner_schedule_schema() -> None:
     global _schema_ready
     if _schema_ready:
@@ -75,11 +117,21 @@ def ensure_ticket_owner_schedule_schema() -> None:
     with _schema_lock:
         if _schema_ready:
             return
+        # 共用主 schema 的 migration ledger 和 MySQL 命名锁，避免多个
+        # FastAPI worker 同时升级同一张 schedule 表。
+        ensure_automation_schema()
         with mysql_connection() as connection:
             with connection.cursor() as cursor:
                 for ddl in SCHEDULE_SCHEMA_DDL:
                     cursor.execute(ddl)
-            connection.commit()
+                with mysql_schema_migration_lock(cursor):
+                    apply_additive_schema_migration(
+                        cursor,
+                        migration_key=TENANT_IDENTITY_SCHEDULE_EXPAND_MIGRATION_KEY,
+                        columns=TENANT_IDENTITY_SCHEDULE_EXPAND_COLUMNS,
+                        indexes=TENANT_IDENTITY_SCHEDULE_EXPAND_INDEXES,
+                    )
+                    connection.commit()
         _schema_ready = True
 
 
@@ -119,7 +171,10 @@ def compute_next_run_at(
     raise ValueError("Unable to calculate the next scheduled execution.")
 
 
-def create_ticket_owner_schedule(payload: dict[str, Any]) -> dict[str, Any]:
+def create_ticket_owner_schedule(
+    payload: dict[str, Any],
+    scope: DataScope | None = None,
+) -> dict[str, Any]:
     ensure_ticket_owner_schedule_schema()
     schedule_id = str(payload.get("schedule_id") or f"tos-{uuid4().hex[:20]}")
     next_run_at = payload.get("next_run_at") or compute_next_run_at(payload)
@@ -130,13 +185,17 @@ def create_ticket_owner_schedule(payload: dict[str, Any]) -> dict[str, Any]:
             cursor.execute(
                 """
                 INSERT INTO tos_ticket_owner_schedules
-                  (schedule_id, schedule_name, account_key, cadence, run_time,
+                  (tenant_id, owner_user_id, owner_username_snapshot,
+                   schedule_id, schedule_name, account_key, cadence, run_time,
                    interval_minutes, weekdays_json, timezone_name, enabled,
                    max_ticket_count, detail_concurrency, request_first,
                    options_json, next_run_at)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """,
                 (
+                    scope.tenant_id if scope and not scope.is_legacy_all else None,
+                    scope.user_id if scope and not scope.is_legacy_all else None,
+                    scope.username if scope else None,
                     schedule_id,
                     payload.get("schedule_name") or "Ticket ownership 定时任务",
                     payload.get("account_key") or "default",
@@ -154,12 +213,16 @@ def create_ticket_owner_schedule(payload: dict[str, Any]) -> dict[str, Any]:
                 ),
             )
         connection.commit()
-    return get_ticket_owner_schedule(schedule_id) or {}
+    return get_ticket_owner_schedule(schedule_id, scope=scope) or {}
 
 
-def update_ticket_owner_schedule(schedule_id: str, payload: dict[str, Any]) -> dict[str, Any] | None:
+def update_ticket_owner_schedule(
+    schedule_id: str,
+    payload: dict[str, Any],
+    scope: DataScope | None = None,
+) -> dict[str, Any] | None:
     ensure_ticket_owner_schedule_schema()
-    current = get_ticket_owner_schedule(schedule_id)
+    current = get_ticket_owner_schedule(schedule_id, scope=scope)
     if not current:
         return None
     merged = {
@@ -170,8 +233,9 @@ def update_ticket_owner_schedule(schedule_id: str, payload: dict[str, Any]) -> d
     next_run_at = compute_next_run_at(merged)
     with mysql_connection() as connection:
         with connection.cursor() as cursor:
+            scope_sql, scope_params = _schedule_scope_condition(scope)
             cursor.execute(
-                """
+                f"""
                 UPDATE tos_ticket_owner_schedules
                 SET schedule_name = %s,
                     account_key = %s,
@@ -205,80 +269,103 @@ def update_ticket_owner_schedule(schedule_id: str, payload: dict[str, Any]) -> d
                     json.dumps(merged.get("options") or {}, ensure_ascii=False),
                     next_run_at,
                     schedule_id,
+                    *scope_params,
                 ),
             )
         connection.commit()
-    return get_ticket_owner_schedule(schedule_id)
+    return get_ticket_owner_schedule(schedule_id, scope=scope)
 
 
 def update_ticket_owner_schedule_options(
     schedule_id: str,
     options: dict[str, Any],
+    scope: DataScope | None = None,
 ) -> dict[str, Any] | None:
     ensure_ticket_owner_schedule_schema()
     with mysql_connection() as connection:
         with connection.cursor() as cursor:
+            scope_sql, scope_params = _schedule_scope_condition(scope)
             cursor.execute(
-                """
+                f"""
                 UPDATE tos_ticket_owner_schedules
                 SET options_json = %s,
                     updated_at = CURRENT_TIMESTAMP
                 WHERE schedule_id = %s
+                  {scope_sql}
                   AND deleted_at IS NULL
+                  {scope_sql}
                 """,
-                (json.dumps(options or {}, ensure_ascii=False), schedule_id),
+                (json.dumps(options or {}, ensure_ascii=False), schedule_id, *scope_params),
             )
         connection.commit()
-    return get_ticket_owner_schedule(schedule_id)
+    return get_ticket_owner_schedule(schedule_id, scope=scope)
 
 
-def delete_ticket_owner_schedule(schedule_id: str) -> bool:
+def delete_ticket_owner_schedule(
+    schedule_id: str,
+    *,
+    scope: DataScope | None = None,
+) -> bool:
     ensure_ticket_owner_schedule_schema()
     with mysql_connection() as connection:
         with connection.cursor() as cursor:
+            scope_sql, scope_params = _schedule_scope_condition(scope)
             cursor.execute(
-                """
+                f"""
                 UPDATE tos_ticket_owner_schedules
                 SET enabled = 0, deleted_at = UTC_TIMESTAMP(), updated_at = CURRENT_TIMESTAMP
                 WHERE schedule_id = %s AND deleted_at IS NULL
+                  {scope_sql}
                 """,
-                (schedule_id,),
+                (schedule_id, *scope_params),
             )
             changed = cursor.rowcount > 0
         connection.commit()
     return changed
 
 
-def get_ticket_owner_schedule(schedule_id: str, *, include_deleted: bool = False) -> dict[str, Any] | None:
+def get_ticket_owner_schedule(
+    schedule_id: str,
+    *,
+    include_deleted: bool = False,
+    scope: DataScope | None = None,
+) -> dict[str, Any] | None:
     ensure_ticket_owner_schedule_schema()
     deleted_clause = "" if include_deleted else "AND deleted_at IS NULL"
     with mysql_connection() as connection:
         with connection.cursor() as cursor:
+            scope_sql, scope_params = _schedule_scope_condition(scope)
             cursor.execute(
                 f"""
                 SELECT *
                 FROM tos_ticket_owner_schedules
-                WHERE schedule_id = %s {deleted_clause}
+                WHERE schedule_id = %s {deleted_clause} {scope_sql}
                 LIMIT 1
                 """,
-                (schedule_id,),
+                (schedule_id, *scope_params),
             )
             row = cursor.fetchone()
     return _normalize_schedule_row(row)
 
 
-def list_ticket_owner_schedules(*, include_disabled: bool = True) -> list[dict[str, Any]]:
+def list_ticket_owner_schedules(
+    *,
+    include_disabled: bool = True,
+    scope: DataScope | None = None,
+) -> list[dict[str, Any]]:
     ensure_ticket_owner_schedule_schema()
     enabled_clause = "" if include_disabled else "AND enabled = 1"
     with mysql_connection() as connection:
         with connection.cursor() as cursor:
+            scope_sql, scope_params = _schedule_scope_condition(scope)
             cursor.execute(
                 f"""
                 SELECT *
                 FROM tos_ticket_owner_schedules
-                WHERE deleted_at IS NULL {enabled_clause}
+                WHERE deleted_at IS NULL {enabled_clause} {scope_sql}
                 ORDER BY enabled DESC, next_run_at ASC, created_at DESC
-                """
+                """,
+                scope_params,
             )
             rows = cursor.fetchall()
     return [_normalize_schedule_row(row) or {} for row in (rows or [])]
@@ -288,6 +375,7 @@ def queue_ticket_owner_job(
     schedule_id: str,
     *,
     now: datetime | None = None,
+    scope: DataScope | None = None,
 ) -> dict[str, Any] | None:
     """Queue one manual run without changing the schedule's enabled state."""
     ensure_ticket_owner_schedule_schema()
@@ -296,16 +384,18 @@ def queue_ticket_owner_job(
     job_id = ""
     with mysql_connection() as connection:
         with connection.cursor() as cursor:
+            scope_sql, scope_params = _schedule_scope_condition(scope)
             cursor.execute(
-                """
+                f"""
                 SELECT schedule_id
                 FROM tos_ticket_owner_schedules
                 WHERE schedule_id = %s
                   AND deleted_at IS NULL
+                  {scope_sql}
                 LIMIT 1
                 FOR UPDATE
                 """,
-                (schedule_id,),
+                (schedule_id, *scope_params),
             )
             if not cursor.fetchone():
                 connection.commit()
@@ -372,7 +462,7 @@ def queue_ticket_owner_job(
                     (job_id, schedule_id),
                 )
         connection.commit()
-    return get_ticket_owner_job(existing_job_id or job_id)
+    return get_ticket_owner_job(existing_job_id or job_id, scope=scope)
 
 
 def claim_due_ticket_owner_job(*, now: datetime | None = None) -> dict[str, Any] | None:
@@ -543,12 +633,17 @@ def claim_due_ticket_owner_job(*, now: datetime | None = None) -> dict[str, Any]
     return get_ticket_owner_job(job_id)
 
 
-def get_ticket_owner_job(job_id: str) -> dict[str, Any] | None:
+def get_ticket_owner_job(
+    job_id: str,
+    *,
+    scope: DataScope | None = None,
+) -> dict[str, Any] | None:
     ensure_ticket_owner_schedule_schema()
     with mysql_connection() as connection:
         with connection.cursor() as cursor:
+            scope_sql, scope_params = _schedule_scope_condition(scope, "s")
             cursor.execute(
-                """
+                f"""
                 SELECT j.*, s.schedule_name, s.account_key, s.cadence, s.run_time,
                        s.interval_minutes, s.weekdays_json, s.timezone_name,
                        s.enabled, s.max_ticket_count, s.detail_concurrency,
@@ -556,22 +651,33 @@ def get_ticket_owner_job(job_id: str) -> dict[str, Any] | None:
                 FROM tos_ticket_owner_schedule_jobs j
                 JOIN tos_ticket_owner_schedules s ON s.schedule_id = j.schedule_id
                 WHERE j.job_id = %s
+                  {scope_sql}
                 LIMIT 1
                 """,
-                (job_id,),
+                (job_id, *scope_params),
             )
             row = cursor.fetchone()
     return _normalize_job_row(row)
 
 
-def list_ticket_owner_jobs(*, schedule_id: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
+def list_ticket_owner_jobs(
+    *,
+    schedule_id: str | None = None,
+    limit: int = 50,
+    scope: DataScope | None = None,
+) -> list[dict[str, Any]]:
     ensure_ticket_owner_schedule_schema()
     safe_limit = max(1, min(int(limit or 50), 200))
-    where = ""
+    conditions: list[str] = []
     params: list[Any] = []
     if schedule_id:
-        where = "WHERE j.schedule_id = %s"
+        conditions.append("j.schedule_id = %s")
         params.append(schedule_id)
+    scope_sql, scope_params = _schedule_scope_condition(scope, "s", leading_and=False)
+    if scope_sql:
+        conditions.append(scope_sql)
+        params.extend(scope_params)
+    where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
     params.append(safe_limit)
     with mysql_connection() as connection:
         with connection.cursor() as cursor:

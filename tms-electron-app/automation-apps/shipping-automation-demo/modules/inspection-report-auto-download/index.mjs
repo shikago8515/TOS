@@ -1,4 +1,5 @@
 import { formatInspectionReportAutoDownloadError } from "./errors.mjs";
+import { persistInspectionReportArtifacts } from "./artifacts.mjs";
 import { runInspectionReportAutoDownloadLangGraphWorkflow } from "./langgraph-workflow.mjs";
 import { prepareInspectionReportRunDownloadDirectory } from "./download-directory.mjs";
 import { validateInspectionReportWorkbookPayload } from "./workbook.mjs";
@@ -121,6 +122,7 @@ export function createInspectionReportAutoDownloadAutomation(deps) {
         baseUrl: tradeBeyondSessionManager.baseUrl,
         config,
         downloadConcurrency: 6,
+        log,
       });
       return {
         statusCode: 200,
@@ -251,6 +253,7 @@ export function createInspectionReportAutoDownloadAutomation(deps) {
         credentials,
         downloadDirectory,
         downloadConcurrency: body?.downloadConcurrency ?? body?.concurrency,
+        exceljs: deps.exceljs,
         selectedDownloadDirectory,
         downloadFolderName,
         ensureLoggedIn,
@@ -263,6 +266,11 @@ export function createInspectionReportAutoDownloadAutomation(deps) {
         safePageUrl,
         tradeBeyondSessionManager,
         workbook,
+      });
+      result.artifacts = await persistInspectionReportArtifacts({
+        artifactsDir: deps.artifactsDir,
+        result,
+        runId: activeRun.runId,
       });
       const responseBody = typeof attachActiveRunMetadata === "function"
         ? attachActiveRunMetadata(result, activeRun)
@@ -297,6 +305,8 @@ export function createInspectionReportAutoDownloadAutomation(deps) {
         totalPoCount: result.totalPoCount,
         downloadedInspectionReportCount: result.downloadedInspectionReportCount,
         failedInspectionReportCount: result.failedInspectionReportCount,
+        artifacts: result.artifacts,
+        resultExcelPath: result.resultExcelPath,
         downloadedFilePaths: result.downloadedFilePaths,
         firstDownloadedFilePath: result.firstDownloadedFilePath,
         groupResults: result.groupResults,
@@ -333,6 +343,8 @@ export function createInspectionReportAutoDownloadAutomation(deps) {
         totalPoCount: result.totalPoCount,
         downloadedInspectionReportCount: result.downloadedInspectionReportCount,
         failedInspectionReportCount: result.failedInspectionReportCount,
+        artifacts: result.artifacts,
+        resultExcelPath: result.resultExcelPath,
         downloadedFilePaths: result.downloadedFilePaths,
         firstDownloadedFilePath: result.firstDownloadedFilePath,
         groupResults: result.groupResults,

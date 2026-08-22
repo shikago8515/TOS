@@ -2,6 +2,7 @@ import {
   buildBackendDownloadUrl,
   requestBackendJson,
   type BackendTarget,
+  type JsonRequestOptions,
 } from '../../shared/api/backendClient'
 import type {
   AutomationRunFileRecord,
@@ -108,11 +109,16 @@ export interface DownloadCenterQuery {
   pageSize?: number
   backendTarget?: BackendTarget
   backendBaseUrl?: string
+  adminMode?: boolean
 }
 
 export interface DownloadCenterFileQuery extends DownloadCenterQuery {
   fileType?: string
   storageProvider?: string
+}
+
+export interface DownloadCenterSummaryQuery extends DownloadCenterFileQuery {
+  view?: DownloadCenterView
 }
 
 const defaultSummary: DownloadCenterSummary = {
@@ -124,11 +130,18 @@ const defaultSummary: DownloadCenterSummary = {
 }
 
 export async function fetchDownloadCenterSummary(
-  backendTarget: BackendTarget = 'remote',
+  params: DownloadCenterSummaryQuery = {},
 ): Promise<DownloadCenterSummary> {
+  const query = buildQuery(params)
+  query.delete('page')
+  query.delete('pageSize')
+  query.set('view', params.view || 'activities')
+  setQueryValue(query, 'fileType', params.fileType)
+  setQueryValue(query, 'storageProvider', params.storageProvider)
   const payload = await requestBackendJson<{ summary?: Partial<DownloadCenterSummary> }>({
-    path: '/api/download-center/summary',
-    backendTarget,
+    path: `/api/download-center/summary?${query.toString()}`,
+    backendTarget: params.backendTarget || 'local',
+    baseUrl: params.backendBaseUrl,
   })
   return {
     ...defaultSummary,
@@ -137,10 +150,11 @@ export async function fetchDownloadCenterSummary(
 }
 
 export async function fetchDownloadCenterFilters(
-  backendTarget: BackendTarget = 'remote',
+  backendTarget: BackendTarget = 'local',
+  adminMode = false,
 ): Promise<DownloadCenterFilterOptions> {
   const payload = await requestBackendJson<{ filters?: Partial<DownloadCenterFilterOptions> }>({
-    path: '/api/download-center/filters',
+    path: withAdminMode('/api/download-center/filters', adminMode),
     backendTarget,
   })
   return {
@@ -162,7 +176,7 @@ export async function fetchDownloadCenterActivities(
     pagination?: Partial<DownloadCenterPagination>
   }>({
     path: `/api/download-center/activities?${query.toString()}`,
-    backendTarget: params.backendTarget || 'remote',
+    backendTarget: params.backendTarget || 'local',
     baseUrl: params.backendBaseUrl,
   })
   return {
@@ -173,14 +187,17 @@ export async function fetchDownloadCenterActivities(
 
 export async function fetchDownloadCenterActivityDetail(
   activityId: string,
-  options: { backendTarget?: BackendTarget; backendBaseUrl?: string } = {},
+  options: { backendTarget?: BackendTarget; backendBaseUrl?: string; adminMode?: boolean } = {},
 ): Promise<{ record: DownloadCenterActivity; files: DownloadCenterFile[] }> {
   const payload = await requestBackendJson<{
     record?: DownloadCenterActivity
     files?: DownloadCenterFile[]
   }>({
-    path: `/api/download-center/activities/${encodeURIComponent(activityId)}`,
-    backendTarget: options.backendTarget || 'remote',
+    path: withAdminMode(
+      `/api/download-center/activities/${encodeURIComponent(activityId)}`,
+      options.adminMode,
+    ),
+    backendTarget: options.backendTarget || 'local',
     baseUrl: options.backendBaseUrl,
   })
   if (!payload.record) {
@@ -198,14 +215,15 @@ export async function fetchDownloadCenterFiles(
   const query = buildQuery(params)
   setQueryValue(query, 'fileType', params.fileType)
   setQueryValue(query, 'storageProvider', params.storageProvider)
-  const payload = await requestBackendJson<{
+  const requestOptions = {
+    path: `/api/download-center/files?${query.toString()}`,
+    backendTarget: params.backendTarget || 'local',
+    baseUrl: params.backendBaseUrl,
+  } as const
+  const payload = await requestDownloadCenterFilePage<{
     files?: DownloadCenterFile[]
     pagination?: Partial<DownloadCenterPagination>
-  }>({
-    path: `/api/download-center/files?${query.toString()}`,
-    backendTarget: params.backendTarget || 'remote',
-    baseUrl: params.backendBaseUrl,
-  })
+  }>(requestOptions)
   return {
     files: Array.isArray(payload.files) ? payload.files : [],
     pagination: normalizePagination(payload.pagination, params),
@@ -215,21 +233,50 @@ export async function fetchDownloadCenterFiles(
 export async function buildDownloadCenterFileUrl(
   file: Pick<DownloadCenterFile, 'downloadPath'>,
   backendTarget: BackendTarget = 'default',
+  adminMode = false,
 ): Promise<string> {
-  return buildBackendDownloadUrl(file.downloadPath, backendTarget)
+  return buildBackendDownloadUrl(withAdminMode(file.downloadPath, adminMode), backendTarget)
+}
+
+async function requestDownloadCenterFilePage<TResponse>(
+  options: JsonRequestOptions,
+): Promise<TResponse> {
+  const retryDelays = [400, 800]
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await requestBackendJson<TResponse>(options)
+    } catch (error) {
+      if (attempt >= retryDelays.length || !isTransientDownloadCenterReadError(error)) throw error
+      await delay(retryDelays[attempt] || 0)
+    }
+  }
+}
+
+function isTransientDownloadCenterReadError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error || '')
+  return message.includes('暂时无法读取') || message.includes('无法连接 TOS 后端服务')
+}
+
+function delay(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => globalThis.setTimeout(resolve, milliseconds))
 }
 
 export async function downloadDownloadCenterFile(
   file: { downloadPath: string; fileName?: string; originalFilename?: string },
-  backendTarget: BackendTarget = 'remote',
+  backendTarget: BackendTarget = 'local',
+  adminMode = false,
 ): Promise<void> {
-  const downloadUrl = await buildBackendDownloadUrl(file.downloadPath, backendTarget)
+  const downloadUrl = await buildBackendDownloadUrl(
+    withAdminMode(file.downloadPath, adminMode),
+    backendTarget,
+  )
   triggerNativeDownload(downloadUrl, file.fileName || file.originalFilename || 'download')
 }
 
 export async function downloadDownloadCenterFiles(
   fileIds: number[],
-  backendTarget: BackendTarget = 'remote',
+  backendTarget: BackendTarget = 'local',
+  adminMode = false,
 ): Promise<void> {
   const normalizedIds = [...new Set(
     fileIds.map((fileId) => Number(fileId)).filter((fileId) => Number.isInteger(fileId) && fileId > 0),
@@ -242,10 +289,71 @@ export async function downloadDownloadCenterFiles(
   }
 
   const downloadUrl = await buildBackendDownloadUrl(
-    '/api/download-center/files/batch-download',
+    withAdminMode('/api/download-center/files/batch-download', adminMode),
     backendTarget,
   )
   triggerNativePostDownload(downloadUrl, normalizedIds)
+}
+
+export interface DownloadCenterDeleteResult {
+  requestedCount?: number
+  deletedCount: number
+  deletedActivityCount?: number
+  deletedBatchCount?: number
+  deletedFileCount?: number
+  deletedObjectCount?: number
+  cleanupQueuedCount?: number
+  alreadyDeletedCount?: number
+}
+
+export async function deleteDownloadCenterFile(
+  fileId: number,
+  options: { backendTarget?: BackendTarget; backendBaseUrl?: string } = {},
+): Promise<DownloadCenterDeleteResult> {
+  return requestBackendJson<DownloadCenterDeleteResult>({
+    method: 'DELETE',
+    path: `/api/download-center/files/${encodeURIComponent(String(fileId))}`,
+    backendTarget: options.backendTarget || 'local',
+    baseUrl: options.backendBaseUrl,
+  })
+}
+
+export async function deleteDownloadCenterFiles(
+  fileIds: number[],
+  options: { backendTarget?: BackendTarget; backendBaseUrl?: string } = {},
+): Promise<DownloadCenterDeleteResult> {
+  return requestBackendJson<DownloadCenterDeleteResult>({
+    method: 'POST',
+    path: '/api/download-center/files/batch-delete',
+    body: { fileIds },
+    backendTarget: options.backendTarget || 'local',
+    baseUrl: options.backendBaseUrl,
+  })
+}
+
+export async function deleteDownloadCenterActivity(
+  activityId: string,
+  options: { backendTarget?: BackendTarget; backendBaseUrl?: string } = {},
+): Promise<DownloadCenterDeleteResult> {
+  return requestBackendJson<DownloadCenterDeleteResult>({
+    method: 'DELETE',
+    path: `/api/download-center/activities/${encodeURIComponent(activityId)}`,
+    backendTarget: options.backendTarget || 'local',
+    baseUrl: options.backendBaseUrl,
+  })
+}
+
+export async function deleteDownloadCenterActivities(
+  activityIds: string[],
+  options: { backendTarget?: BackendTarget; backendBaseUrl?: string } = {},
+): Promise<DownloadCenterDeleteResult> {
+  return requestBackendJson<DownloadCenterDeleteResult>({
+    method: 'POST',
+    path: '/api/download-center/activities/batch-delete',
+    body: { activityIds },
+    backendTarget: options.backendTarget || 'local',
+    baseUrl: options.backendBaseUrl,
+  })
 }
 
 function triggerNativeDownload(url: string, filename: string): void {
@@ -368,9 +476,15 @@ function buildQuery(params: DownloadCenterQuery): URLSearchParams {
   setQueryValue(query, 'sourceSystem', params.sourceSystem)
   setQueryValue(query, 'dateFrom', params.dateFrom)
   setQueryValue(query, 'dateTo', params.dateTo)
+  if (params.adminMode) query.set('admin', 'true')
   query.set('page', String(params.page || 1))
   query.set('pageSize', String(params.pageSize || 20))
   return query
+}
+
+function withAdminMode(path: string, adminMode = false): string {
+  if (!adminMode) return path
+  return `${path}${path.includes('?') ? '&' : '?'}admin=true`
 }
 
 function setQueryValue(query: URLSearchParams, key: string, value: string | undefined): void {

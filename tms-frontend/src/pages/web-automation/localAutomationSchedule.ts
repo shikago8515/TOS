@@ -1,5 +1,6 @@
 export type LocalAutomationScheduleCadence = 'daily' | 'weekly'
 export type LocalAutomationScheduleRunStatus = 'idle' | 'running' | 'success' | 'failed'
+export type LocalAutomationScheduleFileRequirement = 'required' | 'optional' | 'none'
 
 export interface LocalAutomationSchedule {
   scheduleId: string
@@ -12,6 +13,7 @@ export interface LocalAutomationSchedule {
   runTime: string
   weekdays: number[]
   enabled: boolean
+  sourceFileMode: LocalAutomationScheduleFileRequirement
   sourceFileName: string
   sourceFileType: string
   sourceFileSize: number
@@ -33,7 +35,8 @@ export interface LocalAutomationScheduleInput {
   cadence: LocalAutomationScheduleCadence
   runTime: string
   weekdays?: number[]
-  sourceFile: File
+  sourceFileMode?: LocalAutomationScheduleFileRequirement
+  sourceFile?: File | null
   appId: string
   executorPath: string
   executorToken?: string
@@ -80,31 +83,48 @@ export function describeLocalAutomationSchedule(
 export async function saveLocalAutomationSchedule(
   input: LocalAutomationScheduleInput,
 ): Promise<LocalAutomationSchedule> {
-  const sourceFileBase64 = await fileToBase64(input.sourceFile)
+  const body = await buildLocalAutomationScheduleRequestBody(input)
   const payload = await requestLocalScheduler<{ schedule?: LocalAutomationSchedule }>('/api/schedules', {
     method: 'POST',
-    body: {
-      automationId: input.automationId,
-      automationTitle: input.automationTitle,
-      routePath: input.routePath,
-      scheduleName: input.scheduleName,
-      accountKey: input.accountKey || 'default',
-      cadence: input.cadence,
-      runTime: normalizeRunTime(input.runTime),
-      weekdays: normalizeWeekdays(input.weekdays),
-      appId: input.appId,
-      executorPath: input.executorPath,
-      executorToken: input.executorToken || '',
-      requestPayload: input.requestPayload || {},
-      credentials: input.credentials,
-      sourceFileName: input.sourceFile.name,
-      sourceFileType: input.sourceFile.type || 'application/octet-stream',
-      sourceFileBase64,
-    },
+    body,
     timeoutMs: 120_000,
   })
   if (!payload.schedule) throw new Error('小助手没有返回定时任务记录。')
   return payload.schedule
+}
+
+export async function buildLocalAutomationScheduleRequestBody(
+  input: LocalAutomationScheduleInput,
+): Promise<Record<string, unknown>> {
+  const sourceFileMode = input.sourceFileMode || 'required'
+  const sourceFile = sourceFileMode === 'none' ? null : input.sourceFile || null
+  if (sourceFileMode === 'required' && !sourceFile) {
+    throw new Error('请选择本次定时任务使用的 Excel 文件。')
+  }
+  const sourceFilePayload = sourceFile
+    ? {
+        sourceFileName: sourceFile.name,
+        sourceFileType: sourceFile.type || 'application/octet-stream',
+        sourceFileBase64: await fileToBase64(sourceFile),
+      }
+    : {}
+  return {
+    automationId: input.automationId,
+    automationTitle: input.automationTitle,
+    routePath: input.routePath,
+    scheduleName: input.scheduleName,
+    accountKey: input.accountKey || 'default',
+    cadence: input.cadence,
+    runTime: normalizeRunTime(input.runTime),
+    weekdays: normalizeWeekdays(input.weekdays),
+    appId: input.appId,
+    executorPath: input.executorPath,
+    executorToken: input.executorToken || '',
+    requestPayload: input.requestPayload || {},
+    credentials: input.credentials,
+    sourceFileMode,
+    ...sourceFilePayload,
+  }
 }
 
 export async function listLocalAutomationSchedules(

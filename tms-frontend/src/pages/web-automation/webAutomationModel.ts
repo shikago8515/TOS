@@ -14,6 +14,7 @@ export interface WebAutomationEntry {
   webhookUrl?: string
   directRunPath?: string
   requiresExcel?: boolean
+  scheduleFileRequirement?: 'required' | 'optional' | 'none'
   routePath: string
   tags: readonly string[]
   status: 'online' | 'soon' | 'offline'
@@ -48,6 +49,7 @@ export const webAutomationEntries: WebAutomationEntry[] = [
     localExecutorToken: 'local-ms-login-5f1d3d6d4bda4b2db7d54c8ce8c71e91',
     directRunPath: '/api/run-ticket-owner-statistics',
     requiresExcel: false,
+    scheduleFileRequirement: 'none',
     routePath: '/web-automation/scenarios/ticket-owner-statistics',
     tags: ['SAP BTP', 'Ticket', 'Google Chrome', 'Excel Export'],
     status: 'online',
@@ -164,6 +166,7 @@ export const webAutomationEntries: WebAutomationEntry[] = [
     appId: 'shipping-automation-demo',
     executorBaseUrl: buildAutomationProxyBaseUrl('shipping-automation-demo'),
     localExecutorToken: 'local-shipping-automation-72fd26f0f3b54db49c619bbda2be0f8f',
+    scheduleFileRequirement: 'optional',
     webhookUrl: 'https://adidas.tradebeyond.com',
     routePath: '/web-automation/scenarios/inspection-report-auto-download',
     tags: ['Inspection Report', 'PDF Download', 'TradeBeyond'],

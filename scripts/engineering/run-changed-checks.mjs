@@ -17,6 +17,11 @@ const frontendQuickCommands = [
 const rootQuickCommand = npmCommand('root:check:quick', '.', ['run', 'check:quick'])
 const electronQuickCommand = npmCommand('root:check:electron', '.', ['run', 'check:electron'])
 const backendFullCommand = npmCommand('backend:full', '.', ['run', 'check:backend'])
+const identityCheckCommand = npmCommand('identity:test', '.', ['run', 'check:identity'])
+const identityDeploymentConfigCommand = nodeCommand('engineering:identity-deployment-config-test', '.', [
+  '--test',
+  'scripts/engineering/identity-deployment-config.test.mjs',
+])
 const workflowConfigCommand = nodeCommand('engineering:gitea-workflow-config-test', '.', [
   '--test',
   'scripts/engineering/gitea-workflow-config.test.mjs',
@@ -259,6 +264,21 @@ function isSpecializedRiskFile(file) {
 
 function specializedRiskPlanForFile(file) {
   const normalized = normalizePath(file)
+
+  if (normalized.startsWith('deploy/tos-identity/')
+    || normalized === 'deploy/n8n-ticket-owner/README.md') {
+    return {
+      commands: [identityDeploymentConfigCommand],
+      reason: `Identity deployment boundary file changed: ${normalized}.`,
+    }
+  }
+
+  if (normalized.startsWith('tms-identity-service/')) {
+    return {
+      commands: [identityCheckCommand],
+      reason: `Java identity service file changed: ${normalized}.`,
+    }
+  }
 
   if (normalized === '.gitea/workflows/tos-check.yml'
     || normalized === 'scripts/engineering/gitea-workflow-config.test.mjs') {

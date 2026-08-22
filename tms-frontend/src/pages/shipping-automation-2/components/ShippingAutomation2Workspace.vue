@@ -124,6 +124,19 @@
                   <AppIcon :name="bulk.running ? 'loader' : 'play-circle'" :class="{ 's2-spin': bulk.running }" />
                   {{ bulk.running ? text('启动中...') : text('执行') }}
                 </button>
+                <LocalAutomationScheduleButton
+                  :automation-id="shippingAutomation2EntryId"
+                  :automation-title="`${entry?.title || 'Bulk 自动化'} - ${bulk.label}`"
+                  :route-path="entry?.routePath || '/web-automation/scenarios/shipping-automation-2'"
+                  :file="bulk.file"
+                  file-requirement="required"
+                  :account-key="selectedCredentialKey"
+                  :configuration="{ bulkType: bulk.id }"
+                  :executor-app-id="entry?.appId || ''"
+                  :executor-path="`/api/run-shipping2-${bulk.id}-bulk`"
+                  :executor-token="entry?.localExecutorToken || ''"
+                  :resolve-credentials="resolveRunCredentialsPayload"
+                />
                 <div class="s2-bulk__status" :class="`s2-bulk__status--${bulk.tone}`">
                   <AppIcon :name="bulkStatusIcon(bulk)" />{{ text(bulk.statusText) }}
                 </div>
@@ -210,6 +223,7 @@ import { showAppAlert } from '../../../shared/ui/appAlert'
 import { useAppLanguage } from '../../../shared/i18n/appLanguage'
 import AutomationStartupProgress from '../../web-automation/components/AutomationStartupProgress.vue'
 import AutomationAccountProfileManager from '../../web-automation/components/AutomationAccountProfileManager.vue'
+import LocalAutomationScheduleButton from '../../web-automation/components/LocalAutomationScheduleButton.vue'
 import DownloadCenterModuleHistoryPanel from '../../download-center/components/DownloadCenterModuleHistoryPanel.vue'
 import type { AutomationAppInfo } from '../../../types/electronApi'
 import type { AutomationRunFileInput, AutomationRunRecord, AutomationTemplate, LocalExecutorHealth } from '../../web-automation/webAutomationApi'

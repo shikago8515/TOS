@@ -1,0 +1,31 @@
+services:
+  tos-identity:
+    build:
+      context: ./tms-identity-service
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - ./private/tos-identity.env
+    environment:
+      TOS_IDENTITY_BIND_ADDRESS: "0.0.0.0"
+      TOS_IDENTITY_PORT: "8080"
+      TOS_IDENTITY_SECURE_COOKIE: "true"
+      TOS_IDENTITY_SESSION_COOKIE_NAME: "__Host-TOS_SESSION"
+      TOS_IDENTITY_MINIO_CREATE_BUCKET: "false"
+      TOS_IDENTITY_MINIO_AVATAR_BUCKET: "tos-profile-assets"
+      TOS_IDENTITY_AVATAR_MAX_BYTES: "3145728"
+    ports:
+      - "127.0.0.1:18088:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/actuator/health/readiness"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 30s
+    stop_grace_period: 30s
+    networks:
+      - tos-network
+
+networks:
+  tos-network:
+    external: true

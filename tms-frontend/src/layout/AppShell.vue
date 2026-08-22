@@ -1,140 +1,47 @@
-﻿<template>
+<template>
   <div
     class="app-layout"
-    :class="{ 'sidebar-hidden': isSidebarHidden, 'sidebar-resizing': isSidebarResizing }"
+    :class="{
+      'sidebar-hidden': isSidebarHidden,
+      'sidebar-resizing': isSidebarResizing,
+    }"
     :style="{ '--sidebar-width': `${sidebarWidth}px` }"
   >
-    <aside class="side-nav" :class="{ 'is-open': !isSidebarHidden }">
-      <div class="brand" aria-label="TOS Workstation">
-        <div class="brand-mark" aria-hidden="true">
-          <TosBrandLogo class="brand-logo" />
+    <WorkspaceSidebar
+      :hidden="isSidebarHidden"
+      :cloud-drive-opening="cloudDriveOpening"
+      :sections="workspaceSidebarSections"
+      :search-items="workspaceSearchItems"
+      :expanded-categories="expandedCategories"
+      :active-route-name="typeof route.name === 'string' ? route.name : ''"
+      :is-group-expanded="isNavGroupExpanded"
+      :is-parent-expanded="isNavParentExpanded"
+      :get-module-icon="getModuleIcon"
+      @navigate="navigateWorkspacePath"
+      @toggle-group="toggleNavGroup"
+      @toggle-category="toggleCategory"
+      @toggle-parent="toggleNavParent"
+    >
+      <template #resize-handle>
+        <div
+          v-if="!isMobile && !isSidebarHidden"
+          class="sidebar-resize-handle"
+          role="separator"
+          tabindex="0"
+          aria-orientation="vertical"
+          :aria-label="text('调整左侧导航宽度')"
+          :aria-valuemin="SIDEBAR_MIN_WIDTH"
+          :aria-valuemax="SIDEBAR_MAX_WIDTH"
+          :aria-valuenow="sidebarWidth"
+          :title="text('拖拽调整左侧导航宽度，双击恢复默认')"
+          @pointerdown="startSidebarResize"
+          @keydown="handleSidebarResizeKeydown"
+          @dblclick="resetSidebarWidth"
+        >
+          <span />
         </div>
-        <div class="brand-text">
-          <strong class="brand-name">TOS</strong>
-          <span class="brand-product">Workstation</span>
-        </div>
-      </div>
-
-      <div class="nav-scroll">
-        <nav class="menu">
-          <template v-for="group in sidebarGroups" :key="group.id">
-            <button
-              v-if="group.showLabel && group.isCollapsible"
-              class="menu-group-title menu-group-title--button"
-              type="button"
-              :aria-expanded="isNavGroupExpanded(group.id)"
-              @click="toggleNavGroup(group.id)"
-            >
-              <span
-                v-if="group.identity"
-                class="menu-group-avatar"
-                :style="{ '--group-accent': group.identity.accent }"
-                aria-hidden="true"
-              >
-                {{ group.identity.initials }}
-              </span>
-              <span class="menu-group-label">{{ group.displayLabel }}</span>
-              <AppIcon
-                :name="isNavGroupExpanded(group.id) ? 'chevron-down' : 'chevron-right'"
-                class="menu-group-arrow"
-              />
-            </button>
-            <div v-else-if="group.showLabel" class="menu-group-title">
-              <span class="menu-group-label">{{ group.displayLabel }}</span>
-            </div>
-
-            <transition name="expand-fade">
-              <div v-show="isNavGroupExpanded(group.id)" class="menu-group-items">
-                <template v-for="cat in group.categories" :key="cat.id">
-                  <!-- Category title (only shown for groups with multiple categories) -->
-                  <button
-                    v-if="!group.hasSingleCategory"
-                    class="menu-category-title"
-                    type="button"
-                    :aria-expanded="expandedCategories.has(cat.id)"
-                    @click="toggleCategory(cat.id)"
-                  >
-                    <span class="menu-label">{{ getCategoryLabel(cat.cat) }}</span>
-                    <AppIcon
-                      :name="expandedCategories.has(cat.id) ? 'chevron-down' : 'chevron-right'"
-                      class="menu-arrow"
-                    />
-                  </button>
-
-                  <!-- Category items: shown directly if single-category, else under category toggle -->
-                  <template v-if="group.hasSingleCategory || expandedCategories.has(cat.id)">
-                    <div
-                      v-for="parent in cat.parents"
-                      :key="parent.id"
-                      class="menu-nav-parent"
-                    >
-                      <button
-                        class="menu-parent-title"
-                        type="button"
-                        :aria-expanded="isNavParentExpanded(parent.parent.id)"
-                        @click="toggleNavParent(parent.parent.id)"
-                      >
-                        <AppIcon
-                          :name="isNavParentExpanded(parent.parent.id) ? 'chevron-down' : 'chevron-right'"
-                          class="menu-parent-arrow"
-                        />
-                        <span class="menu-label">{{ getNavParentLabel(parent.parent) }}</span>
-                      </button>
-                      <template v-if="isNavParentExpanded(parent.parent.id)">
-                        <RouterLink
-                          v-for="mod in parent.modules"
-                          :key="mod.id"
-                          class="menu-item parent-child-item"
-                          :class="[
-                            !group.hasSingleCategory ? 'child-item' : '',
-                            isModuleActive(mod) ? 'is-active' : ''
-                          ]"
-                          :to="mod.path"
-                        >
-                          <AppIcon :name="getModuleIcon(mod)" class="menu-icon" />
-                          <span class="menu-label">{{ getModuleNavLabel(mod) }}</span>
-                        </RouterLink>
-                      </template>
-                    </div>
-                    <RouterLink
-                      v-for="mod in cat.modules"
-                      :key="mod.id"
-                      class="menu-item"
-                      :class="[
-                        !group.hasSingleCategory ? 'child-item' : '',
-                        isModuleActive(mod) ? 'is-active' : ''
-                      ]"
-                      :to="mod.path"
-                    >
-                      <AppIcon :name="getModuleIcon(mod)" class="menu-icon" />
-                      <span class="menu-label">{{ getModuleNavLabel(mod) }}</span>
-                    </RouterLink>
-                  </template>
-                </template>
-              </div>
-            </transition>
-          </template>
-        </nav>
-      </div>
-
-      <div
-        v-if="!isMobile"
-        class="sidebar-resize-handle"
-        role="separator"
-        tabindex="0"
-        aria-orientation="vertical"
-        :aria-label="text('调整左侧导航宽度')"
-        :aria-valuemin="SIDEBAR_MIN_WIDTH"
-        :aria-valuemax="SIDEBAR_MAX_WIDTH"
-        :aria-valuenow="sidebarWidth"
-        :title="text('拖拽调整左侧导航宽度，双击恢复默认')"
-        @pointerdown="startSidebarResize"
-        @keydown="handleSidebarResizeKeydown"
-        @dblclick="resetSidebarWidth"
-      >
-        <span />
-      </div>
-    </aside>
+      </template>
+    </WorkspaceSidebar>
 
     <div
       class="sidebar-mask"
@@ -143,30 +50,16 @@
     ></div>
 
     <section class="main-panel">
-      <header class="topbar">
-        <div class="topbar-left">
-          <button class="menu-btn" type="button" @click="toggleSidebar" :title="sidebarToggleLabel">
-            <AppIcon name="menu" />
-          </button>
-
-          <div class="breadcrumb">
-            <span class="breadcrumb-home">
-              <AppIcon name="radar" class="breadcrumb-home-icon" />
-              <span>{{ text('首页') }}</span>
-            </span>
-            <span class="breadcrumb-separator">/</span>
-            <span class="breadcrumb-item current">{{ pageTitle }}</span>
-          </div>
-        </div>
-
-        <div class="topbar-right">
-          <div class="topbar-pill">
-            <AppIcon name="calendar" class="pill-icon" />
-            <span>{{ displayDate }}</span>
-          </div>
-
+      <WorkspaceHeader
+        :page-title="pageTitle"
+        :sidebar-toggle-label="sidebarToggleLabel"
+        :search-items="workspaceSearchItems"
+        @toggle-sidebar="toggleSidebar"
+        @navigate="navigateWorkspacePath"
+      >
+        <template #actions>
           <button
-            v-if="hasInstallerUpdate"
+            v-if="authStore.canUsePortal && hasInstallerUpdate"
             class="topbar-update-btn"
             type="button"
             :title="installerUpdateTitle"
@@ -177,6 +70,12 @@
             <span>{{ text('有更新') }}</span>
             <small>{{ installerUpdateLabel }}</small>
           </button>
+
+          <PersonalNotificationCenter
+            v-if="authStore.canUsePortal || authStore.canOpenCloudDrive"
+            :key="authStore.user?.id || 'anonymous'"
+            @navigate="navigateWorkspacePath"
+          />
 
           <ElTooltip :content="darkModeTooltip" placement="bottom">
             <button
@@ -223,86 +122,14 @@
             </div>
           </ElTooltip>
 
-          <div ref="profileMenuRef" class="topbar-profile-wrap">
-            <button
-              class="topbar-profile"
-              type="button"
-              :aria-expanded="profileMenuOpen"
-              @click="toggleProfileMenu"
-            >
-              <span class="topbar-profile__avatar">
-                <AppIcon name="user" />
-              </span>
-              <span class="topbar-profile__name">{{ text('系统管理员') }}</span>
-              <AppIcon name="chevron-down" class="topbar-profile__chevron" />
-            </button>
+          <UserProfileMenu />
+        </template>
+      </WorkspaceHeader>
 
-            <transition name="profile-menu-fade">
-              <div v-if="profileMenuOpen" class="profile-menu" role="menu">
-                <button
-                  class="profile-menu-item"
-                  type="button"
-                  role="menuitem"
-                  @click="openSettingsPage"
-                >
-                  <span class="profile-menu-icon">
-                    <AppIcon name="settings" />
-                  </span>
-                  <span>
-                    <strong>{{ text('系统设置') }}</strong>
-                    <small>{{ text('语言、版本更新与自动化助手') }}</small>
-                  </span>
-                </button>
-                <button
-                  class="profile-menu-item"
-                  type="button"
-                  role="menuitem"
-                  @click="openReleaseUpdatesPage"
-                >
-                  <span class="profile-menu-icon profile-menu-icon--badge">
-                    <AppIcon name="bell" />
-                    <span v-if="hasUnseenReleaseNotes" class="topbar-bell__badge">!</span>
-                  </span>
-                  <span>
-                    <strong>{{ text('版本更新记录') }}</strong>
-                    <small>{{ text('查看最近版本更新内容') }}</small>
-                  </span>
-                </button>
-                <button
-                  class="profile-menu-item"
-                  type="button"
-                  role="menuitem"
-                  @click="openDownloadCenterPage"
-                >
-                  <span class="profile-menu-icon">
-                    <AppIcon name="download-cloud" />
-                  </span>
-                  <span>
-                    <strong>{{ text('下载中心') }}</strong>
-                    <small>{{ text('集中查看与下载自动化结果文件') }}</small>
-                  </span>
-                </button>
-                <button
-                  class="profile-menu-item"
-                  type="button"
-                  role="menuitem"
-                  @click="openAutomationTemplatesPage"
-                >
-                  <span class="profile-menu-icon">
-                    <AppIcon name="files" />
-                  </span>
-                  <span>
-                    <strong>{{ text('Excel 模板中心') }}</strong>
-                    <small>{{ text('维护各自动化页面使用的模板') }}</small>
-                  </span>
-                </button>
-              </div>
-            </transition>
-          </div>
-        </div>
-      </header>
-
-      <RouteTabs @refresh-current="refreshRouteView" />
+      <RouteTabs
+        v-if="authStore.canUsePortal && route.meta.hideTabs !== true"
+        @refresh-current="refreshRouteView"
+      />
 
       <main class="content-shell">
         <RouterView v-slot="{ Component, route }">
@@ -387,87 +214,33 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref } from 'vue'
-import { RouterLink, RouterView, useRoute } from 'vue-router'
+import { nextTick, ref } from 'vue'
+import { RouterView, useRoute } from 'vue-router'
 import { ElDropdown, ElDropdownItem, ElDropdownMenu, ElIcon, ElTooltip } from 'element-plus'
 import { Moon, Sunny } from '@element-plus/icons-vue'
 import { useKeepAliveStore } from '../app/stores/keepAliveStore'
 import type { RouteTab } from '../app/stores/tabsStore'
+import PersonalNotificationCenter from '../features/notifications/PersonalNotificationCenter.vue'
 import AppIcon from '../shared/ui/AppIcon.vue'
-import TosBrandLogo from '../shared/ui/TosBrandLogo.vue'
 import RouteTabs from './RouteTabs.vue'
+import UserProfileMenu from './UserProfileMenu.vue'
+import WorkspaceHeader from './WorkspaceHeader.vue'
+import WorkspaceSidebar from './WorkspaceSidebar.vue'
 import { useAppShellModel } from './useAppShellModel'
+import { useWorkspaceSidebarResize } from './useWorkspaceSidebarResize'
 
 const route = useRoute()
 const keepAliveStore = useKeepAliveStore()
 const isRouterShow = ref(true)
-const SIDEBAR_WIDTH_STORAGE_KEY = 'tos.app-shell.sidebar-width'
-const SIDEBAR_DEFAULT_WIDTH = 216
-const SIDEBAR_MIN_WIDTH = 184
-const SIDEBAR_MAX_WIDTH = 320
-const sidebarWidth = ref(readStoredSidebarWidth())
-const isSidebarResizing = ref(false)
-
-function clampSidebarWidth(value: number): number {
-  return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, Math.round(value)))
-}
-
-function readStoredSidebarWidth(): number {
-  if (typeof window === 'undefined') return SIDEBAR_DEFAULT_WIDTH
-  const storedValue = Number(window.localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY))
-  return Number.isFinite(storedValue)
-    ? clampSidebarWidth(storedValue)
-    : SIDEBAR_DEFAULT_WIDTH
-}
-
-function persistSidebarWidth(): void {
-  if (typeof window === 'undefined') return
-  window.localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(sidebarWidth.value))
-}
-
-function startSidebarResize(event: PointerEvent): void {
-  if (event.button !== 0) return
-  event.preventDefault()
-  isSidebarResizing.value = true
-  window.addEventListener('pointermove', handleSidebarResizeMove)
-  window.addEventListener('pointerup', stopSidebarResize)
-}
-
-function handleSidebarResizeMove(event: PointerEvent): void {
-  if (!isSidebarResizing.value) return
-  sidebarWidth.value = clampSidebarWidth(event.clientX)
-}
-
-function stopSidebarResize(): void {
-  if (!isSidebarResizing.value) return
-  isSidebarResizing.value = false
-  window.removeEventListener('pointermove', handleSidebarResizeMove)
-  window.removeEventListener('pointerup', stopSidebarResize)
-  persistSidebarWidth()
-}
-
-function handleSidebarResizeKeydown(event: KeyboardEvent): void {
-  let nextWidth = sidebarWidth.value
-  if (event.key === 'ArrowLeft') nextWidth -= 8
-  else if (event.key === 'ArrowRight') nextWidth += 8
-  else if (event.key === 'Home') nextWidth = SIDEBAR_MIN_WIDTH
-  else if (event.key === 'End') nextWidth = SIDEBAR_MAX_WIDTH
-  else return
-
-  event.preventDefault()
-  sidebarWidth.value = clampSidebarWidth(nextWidth)
-  persistSidebarWidth()
-}
-
-function resetSidebarWidth(): void {
-  sidebarWidth.value = SIDEBAR_DEFAULT_WIDTH
-  persistSidebarWidth()
-}
-
-onBeforeUnmount(() => {
-  window.removeEventListener('pointermove', handleSidebarResizeMove)
-  window.removeEventListener('pointerup', stopSidebarResize)
-})
+const {
+  handleSidebarResizeKeydown,
+  isSidebarResizing,
+  resetSidebarWidth,
+  sidebarWidth,
+  startSidebarResize,
+  SIDEBAR_MAX_WIDTH,
+  SIDEBAR_MIN_WIDTH,
+} = useWorkspaceSidebarResize()
 
 async function refreshRouteView(tab?: RouteTab): Promise<void> {
   const keepAliveName = tab?.name || route.meta.keepAliveName || (typeof route.name === 'string' ? route.name : '')
@@ -489,32 +262,24 @@ async function refreshRouteView(tab?: RouteTab): Promise<void> {
 }
 
 const {
+  authStore,
+  cloudDriveOpening,
   darkModeTooltip,
   dismissReleaseNotice,
-  displayDate,
   downloadInstallerUpdate,
   expandedCategories,
-  getCategoryLabel,
   getModuleIcon,
-  getModuleNavLabel,
-  getNavParentLabel,
   hasInstallerUpdate,
-  hasUnseenReleaseNotes,
   installerUpdate,
   installerUpdateLabel,
   installerUpdateTitle,
   isDark,
   isMobile,
-  isModuleActive,
   isNavGroupExpanded,
   isNavParentExpanded,
   isSidebarHidden,
   languageOptions,
   languageTooltip,
-  openDownloadCenterPage,
-  openAutomationTemplatesPage,
-  openReleaseUpdatesPage,
-  openSettingsPage,
   pageTitle,
   releaseNotice,
   releaseNoticeCloseLabel,
@@ -522,7 +287,6 @@ const {
   releaseNoticeGroups,
   releaseNoticeTitle,
   releaseNoticeVersionLabel,
-  sidebarGroups,
   sidebarToggleLabel,
   selectLanguage,
   text,
@@ -532,9 +296,9 @@ const {
   toggleNavGroup,
   toggleNavParent,
   toggleSidebar,
-  toggleProfileMenu,
-  profileMenuOpen,
-  profileMenuRef,
+  navigateWorkspacePath,
+  workspaceSearchItems,
+  workspaceSidebarSections,
 } = useAppShellModel()
 </script>
 
@@ -846,7 +610,7 @@ const {
   inset: 0;
   background: rgba(13, 38, 58, 0.36);
   backdrop-filter: blur(1px);
-  z-index: 15;
+  z-index: 700;
   animation: mask-in 0.22s ease;
 }
 
@@ -1239,6 +1003,12 @@ const {
 @media (max-width: 992px) {
   .main-panel {
     margin-left: 0;
+  }
+}
+
+@media (min-width: 993px) and (max-width: 1200px) {
+  .topbar-pill {
+    display: none;
   }
 }
 
@@ -1679,8 +1449,8 @@ const {
 
 /* Shell visual system: teal / slate workstation */
 .app-layout {
-  --sidebar-width: 216px;
-  --topbar-height: 64px;
+  --sidebar-width: 256px;
+  --topbar-height: 72px;
   --color-primary: #0f766e;
   --color-primary-strong: #0d9488;
   --color-primary-soft: #f0fdfa;
@@ -2262,166 +2032,6 @@ const {
   font-weight: 800;
 }
 
-.topbar-profile {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 10px 4px 4px;
-  border: 1px solid var(--color-border);
-  border-radius: 999px;
-  background: var(--color-surface);
-  cursor: pointer;
-  transition:
-    border-color 0.18s ease,
-    background 0.18s ease,
-    box-shadow 0.18s ease;
-}
-
-.topbar-profile:hover {
-  border-color: #99f6e4;
-  background: var(--color-primary-soft);
-  box-shadow: var(--shadow-focus);
-}
-
-.topbar-profile__avatar {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 999px;
-  background: var(--color-primary-soft);
-  color: var(--color-primary);
-  font-size: 14px;
-  flex-shrink: 0;
-}
-
-.topbar-profile__name {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-text);
-  white-space: nowrap;
-}
-
-.topbar-profile__chevron {
-  font-size: 12px;
-  color: var(--color-muted);
-  flex-shrink: 0;
-}
-
-.topbar-bell {
-  position: relative;
-}
-
-.topbar-bell__badge {
-  position: absolute;
-  top: -4px;
-  right: -4px;
-  min-width: 17px;
-  height: 17px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: #ef4444;
-  color: #ffffff;
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 17px;
-  text-align: center;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 2px solid #ffffff;
-  pointer-events: none;
-}
-
-.topbar-profile-wrap {
-  position: relative;
-}
-
-.profile-menu {
-  position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
-  z-index: 320;
-  width: 260px;
-  padding: 6px;
-  border: 1px solid var(--color-border);
-  border-radius: 14px;
-  background: var(--color-surface);
-  box-shadow:
-    0 18px 38px rgba(15, 23, 42, 0.13),
-    0 3px 10px rgba(15, 23, 42, 0.06);
-}
-
-.profile-menu-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  padding: 10px 12px;
-  border: none;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--color-text);
-  text-align: left;
-  cursor: pointer;
-  transition: background 0.18s ease, color 0.18s ease;
-  font: inherit;
-}
-
-.profile-menu-item:hover {
-  background: var(--color-primary-soft);
-  color: var(--color-primary);
-}
-
-.profile-menu-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 9px;
-  background: var(--color-surface-muted);
-  color: var(--color-primary-strong);
-  font-size: 16px;
-  flex-shrink: 0;
-}
-
-.profile-menu-icon--badge {
-  position: relative;
-}
-
-.profile-menu-icon--badge .topbar-bell__badge {
-  top: -6px;
-  right: -6px;
-}
-
-.profile-menu-item strong {
-  display: block;
-  font-size: 13px;
-  font-weight: 700;
-  line-height: 1.3;
-}
-
-.profile-menu-item small {
-  display: block;
-  margin-top: 2px;
-  color: var(--color-muted);
-  font-size: 11.5px;
-  line-height: 1.35;
-}
-
-.profile-menu-fade-enter-active,
-.profile-menu-fade-leave-active {
-  transition: opacity 0.16s ease, transform 0.16s ease;
-}
-
-.profile-menu-fade-enter-from,
-.profile-menu-fade-leave-to {
-  opacity: 0;
-  transform: translateY(-4px);
-}
-
 .content-shell {
   flex: 1;
   min-width: 0;
@@ -2523,12 +2133,5 @@ const {
     padding: 12px;
   }
 
-  .topbar-profile__info {
-    display: none;
-  }
-
-  .topbar-profile {
-    padding: 4px;
-  }
 }
 </style>

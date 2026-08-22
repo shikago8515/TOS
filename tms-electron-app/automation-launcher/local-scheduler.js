@@ -102,10 +102,12 @@ function createLocalAutomationScheduler(options = {}) {
       ensureStorageDirectories()
       const createdAt = now()
       const scheduleId = randomUUID()
-      const sourceFileName = safeFileName(prepared.sourceFileName)
-      const sourceFilePath = path.join(sourceRoot, `${scheduleId}-${sourceFileName}`)
-      const sourceBuffer = decodeSourceFile(prepared.sourceFileBase64)
-      fs.writeFileSync(sourceFilePath, sourceBuffer)
+      const sourceFileName = prepared.sourceFileName
+      const sourceBuffer = sourceFileName ? decodeSourceFile(prepared.sourceFileBase64) : null
+      const sourceFilePath = sourceFileName
+        ? path.join(sourceRoot, `${scheduleId}-${sourceFileName}`)
+        : ''
+      if (sourceBuffer && sourceFilePath) fs.writeFileSync(sourceFilePath, sourceBuffer)
       const schedule = {
         scheduleId,
         automationId: prepared.automationId,
@@ -122,9 +124,10 @@ function createLocalAutomationScheduler(options = {}) {
         executorToken: prepared.executorToken,
         requestPayload: prepared.requestPayload,
         credentialCiphertext,
+        sourceFileMode: prepared.sourceFileMode,
         sourceFileName,
         sourceFileType: prepared.sourceFileType,
-        sourceFileSize: sourceBuffer.length,
+        sourceFileSize: sourceBuffer?.length || 0,
         sourceFilePath,
         nextRunAt: '',
         lastRunAt: '',
@@ -238,7 +241,6 @@ function createLocalAutomationScheduler(options = {}) {
     if (typeof launchAutomationApp !== 'function' || typeof getAutomationAppById !== 'function') {
       throw new Error('本机小助手缺少自动化启动能力。')
     }
-    const sourceFilePath = validateStoredSourcePath(schedule.sourceFilePath)
     const credentials = JSON.parse(await unprotectSecret(schedule.credentialCiphertext))
     const launchResult = await launchAutomationApp(schedule.appId, sharedOptions)
     if (!launchResult?.success) {
@@ -246,11 +248,15 @@ function createLocalAutomationScheduler(options = {}) {
     }
     const automationApp = getAutomationAppById(schedule.appId, sharedOptions)
     if (!automationApp?.url) throw new Error(`找不到执行器：${schedule.appId}`)
-    const fileBase64 = fs.readFileSync(sourceFilePath).toString('base64')
+    const sourceFilePayload = schedule.sourceFilePath || schedule.sourceFileName
+      ? {
+          fileName: schedule.sourceFileName,
+          fileBase64: fs.readFileSync(validateStoredSourcePath(schedule.sourceFilePath)).toString('base64'),
+        }
+      : {}
     const body = {
       ...(isPlainObject(schedule.requestPayload) ? schedule.requestPayload : {}),
-      fileName: schedule.sourceFileName,
-      fileBase64,
+      ...sourceFilePayload,
       token: schedule.executorToken,
       headless: true,
       browserMode: 'local',
@@ -363,7 +369,17 @@ function validateScheduleInput(input) {
   const automationId = requiredText(input.automationId, '自动化 ID')
   const appId = requiredText(input.appId, '执行器 ID')
   const executorPath = normalizeExecutorPath(input.executorPath)
-  const sourceFileName = safeFileName(requiredText(input.sourceFileName, 'Excel 文件名'))
+  const sourceFileMode = normalizeSourceFileMode(input.sourceFileMode)
+  const suppliedSourceFileName = text(input.sourceFileName)
+  const suppliedSourceFileBase64 = text(input.sourceFileBase64)
+  const hasAnySourceFileField = Boolean(suppliedSourceFileName || suppliedSourceFileBase64)
+  if (sourceFileMode === 'required' && !hasAnySourceFileField) {
+    throw httpError(400, 'Excel 文件不能为空。')
+  }
+  if (hasAnySourceFileField && (!suppliedSourceFileName || !suppliedSourceFileBase64)) {
+    throw httpError(400, 'Excel 文件名和文件内容必须同时提供。')
+  }
+  const sourceFileName = hasAnySourceFileField ? safeFileName(suppliedSourceFileName) : ''
   const credentials = isPlainObject(input.credentials) ? input.credentials : {}
   if (!text(credentials.username) || !String(credentials.password || '')) {
     throw httpError(400, '创建定时任务前，请先选择已保存的登录账号。')
@@ -372,7 +388,7 @@ function validateScheduleInput(input) {
     automationId,
     automationTitle: text(input.automationTitle) || automationId,
     routePath: normalizeRoutePath(input.routePath),
-    scheduleName: text(input.scheduleName) || `${sourceFileName} 定时任务`,
+    scheduleName: text(input.scheduleName) || `${sourceFileName || text(input.automationTitle) || automationId} 定时任务`,
     accountKey: text(input.accountKey) || 'default',
     cadence: input.cadence === 'weekly' ? 'weekly' : 'daily',
     runTime: normalizeRunTime(input.runTime),
@@ -385,10 +401,16 @@ function validateScheduleInput(input) {
       username: text(credentials.username),
       password: String(credentials.password || ''),
     },
+    sourceFileMode,
     sourceFileName,
-    sourceFileType: text(input.sourceFileType) || 'application/octet-stream',
-    sourceFileBase64: requiredText(input.sourceFileBase64, 'Excel 文件内容'),
+    sourceFileType: sourceFileName ? text(input.sourceFileType) || 'application/octet-stream' : '',
+    sourceFileBase64: sourceFileName ? suppliedSourceFileBase64 : '',
   }
+}
+
+function normalizeSourceFileMode(value) {
+  if (value === 'none' || value === 'optional') return value
+  return 'required'
 }
 
 function decodeSourceFile(base64) {
@@ -421,6 +443,7 @@ function toPublicSchedule(schedule) {
     runTime: schedule.runTime,
     weekdays: normalizeWeekdays(schedule.weekdays),
     enabled: Boolean(schedule.enabled),
+    sourceFileMode: schedule.sourceFileMode || (schedule.sourceFileName ? 'required' : 'none'),
     sourceFileName: schedule.sourceFileName,
     sourceFileType: schedule.sourceFileType,
     sourceFileSize: Number(schedule.sourceFileSize || 0),
@@ -549,9 +572,10 @@ function runDpapiPowerShell(mode, input) {
   if (process.platform !== 'win32') {
     return Promise.reject(new Error('本机定时任务凭据加密仅支持 Windows。'))
   }
+  const preamble = "$ErrorActionPreference='Stop';Add-Type -AssemblyName System.Security;[Console]::InputEncoding=[System.Text.UTF8Encoding]::new($false);[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false);"
   const script = mode === 'protect'
-    ? "$value=[Console]::In.ReadToEnd();$bytes=[Text.Encoding]::UTF8.GetBytes($value);$result=[Security.Cryptography.ProtectedData]::Protect($bytes,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser);[Console]::Out.Write([Convert]::ToBase64String($result))"
-    : "$value=[Console]::In.ReadToEnd();$bytes=[Convert]::FromBase64String($value);$result=[Security.Cryptography.ProtectedData]::Unprotect($bytes,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser);[Console]::Out.Write([Text.Encoding]::UTF8.GetString($result))"
+    ? `${preamble}$value=[Console]::In.ReadToEnd();$bytes=[System.Text.Encoding]::UTF8.GetBytes($value);$result=[System.Security.Cryptography.ProtectedData]::Protect($bytes,$null,[System.Security.Cryptography.DataProtectionScope]::CurrentUser);[Console]::Out.Write([System.Convert]::ToBase64String($result))`
+    : `${preamble}$value=[Console]::In.ReadToEnd();$bytes=[System.Convert]::FromBase64String($value);$result=[System.Security.Cryptography.ProtectedData]::Unprotect($bytes,$null,[System.Security.Cryptography.DataProtectionScope]::CurrentUser);[Console]::Out.Write([System.Text.Encoding]::UTF8.GetString($result))`
   return new Promise((resolve, reject) => {
     const child = spawn('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
       windowsHide: true,
@@ -599,4 +623,6 @@ module.exports = {
   createLocalAutomationScheduler,
   normalizeRunTime,
   normalizeWeekdays,
+  protectSecretWithDpapi,
+  unprotectSecretWithDpapi,
 }

@@ -6,12 +6,14 @@ from typing import Any
 
 from modules.download_center_service import repository
 from modules.download_center_service.repository import DownloadCenterFilters
+from utils.request_identity import DataScope
 from utils.time_serialization import format_database_timestamp
 
 
 BEIJING_TZ = timezone(timedelta(hours=8))
 FILE_TYPE_OPTIONS = ("Excel", "PDF", "CSV", "ZIP", "图片", "JSON")
 MAX_BATCH_DOWNLOAD_FILES = 1000
+MAX_BATCH_DELETE_ITEMS = 1000
 
 
 def build_filters(
@@ -44,13 +46,24 @@ def build_filters(
     )
 
 
-def get_summary() -> dict[str, int]:
-    """读取下载中心汇总数据。"""
+def get_summary(
+    filters: DownloadCenterFilters,
+    scope: DataScope,
+    *,
+    view: str,
+) -> dict[str, int]:
+    """按当前视图与筛选条件读取下载中心汇总数据。"""
 
     today = datetime.now(BEIJING_TZ).date()
     today_from = beijing_date_to_utc_naive(today)
     today_to = beijing_date_to_utc_naive(today + timedelta(days=1))
-    row = repository.read_summary(today_from=today_from, today_to=today_to)
+    row = repository.read_summary(
+        filters,
+        scope,
+        view=view,
+        today_from=today_from,
+        today_to=today_to,
+    )
     return {
         "totalActivities": int(row.get("total_activities") or 0),
         "moduleCount": int(row.get("module_count") or 0),
@@ -60,10 +73,10 @@ def get_summary() -> dict[str, int]:
     }
 
 
-def get_filter_options() -> dict[str, Any]:
+def get_filter_options(scope: DataScope) -> dict[str, Any]:
     """读取真实数据对应的筛选项。"""
 
-    options = repository.list_filter_options()
+    options = repository.list_filter_options(scope)
     activity_types = options.pop("activityTypes", [])
     return {
         **options,
@@ -77,6 +90,7 @@ def get_filter_options() -> dict[str, Any]:
 
 def get_activity_page(
     filters: DownloadCenterFilters,
+    scope: DataScope,
     *,
     page: int,
     page_size: int,
@@ -85,9 +99,10 @@ def get_activity_page(
 
     safe_page = max(1, int(page))
     safe_page_size = max(1, min(int(page_size), 100))
-    total = repository.count_activities(filters)
+    total = repository.count_activities(filters, scope)
     rows = repository.list_activities(
         filters,
+        scope,
         limit=safe_page_size,
         offset=(safe_page - 1) * safe_page_size,
     )
@@ -97,13 +112,13 @@ def get_activity_page(
     }
 
 
-def get_activity_detail(activity_id: str) -> dict[str, Any] | None:
+def get_activity_detail(activity_id: str, scope: DataScope) -> dict[str, Any] | None:
     """读取执行记录和全部关联文件。"""
 
-    row = repository.get_activity(activity_id)
+    row = repository.get_activity(activity_id, scope)
     if not row:
         return None
-    files = repository.list_activity_files(activity_id)
+    files = repository.list_activity_files(activity_id, scope)
     return {
         "record": activity_payload(row, include_payloads=True),
         "files": [file_payload(file_row, activity_row=row) for file_row in files],
@@ -112,6 +127,7 @@ def get_activity_detail(activity_id: str) -> dict[str, Any] | None:
 
 def get_file_page(
     filters: DownloadCenterFilters,
+    scope: DataScope,
     *,
     page: int,
     page_size: int,
@@ -120,9 +136,10 @@ def get_file_page(
 
     safe_page = max(1, int(page))
     safe_page_size = max(1, min(int(page_size), 100))
-    total = repository.count_files(filters)
+    total = repository.count_files(filters, scope)
     rows = repository.list_files(
         filters,
+        scope,
         limit=safe_page_size,
         offset=(safe_page - 1) * safe_page_size,
     )
@@ -132,7 +149,7 @@ def get_file_page(
     }
 
 
-def get_batch_files(file_ids: list[int]) -> list[dict[str, Any]]:
+def get_batch_files(file_ids: list[int], scope: DataScope) -> list[dict[str, Any]]:
     """校验批量下载文件并按用户勾选顺序返回对象存储记录。"""
 
     normalized_ids = list(dict.fromkeys(int(file_id) for file_id in file_ids if int(file_id) > 0))
@@ -141,13 +158,70 @@ def get_batch_files(file_ids: list[int]) -> list[dict[str, Any]]:
     if len(normalized_ids) > MAX_BATCH_DOWNLOAD_FILES:
         raise ValueError(f"单次最多批量下载 {MAX_BATCH_DOWNLOAD_FILES} 个文件。")
 
-    rows = repository.get_files(normalized_ids)
+    rows = repository.get_files(normalized_ids, scope)
     rows_by_id = {int(row.get("file_id") or 0): row for row in rows}
     missing_ids = [file_id for file_id in normalized_ids if file_id not in rows_by_id]
     if missing_ids:
         missing_text = "、".join(str(file_id) for file_id in missing_ids[:10])
         raise LookupError(f"文件不存在、已清理或不可下载：{missing_text}")
     return [rows_by_id[file_id] for file_id in normalized_ids]
+
+
+def delete_file_records(
+    file_ids: list[int],
+    scope: DataScope,
+) -> dict[str, int]:
+    """幂等删除文件记录，并把对象清理交给持久化后台队列。"""
+
+    normalized_ids = _normalize_delete_file_ids(file_ids)
+    result = repository.stage_delete_files(normalized_ids, scope)
+    _wake_cleanup_worker()
+    return result
+
+
+def delete_activity_records(
+    activity_ids: list[str],
+    scope: DataScope,
+) -> dict[str, int]:
+    """幂等删除执行记录，并在同一事务内登记墓碑与对象清理任务。"""
+
+    normalized_ids = _normalize_delete_activity_ids(activity_ids)
+    result = repository.stage_delete_activities(normalized_ids, scope)
+    _wake_cleanup_worker()
+    return result
+
+
+def _wake_cleanup_worker() -> None:
+    # 局部导入避免清理 worker 与 service/repository 初始化时形成循环依赖。
+    from modules.download_center_service.cleanup_worker import wake_cleanup_worker
+
+    wake_cleanup_worker()
+
+
+def _normalize_delete_file_ids(file_ids: list[int]) -> list[int]:
+    normalized_ids = list(dict.fromkeys(
+        int(file_id)
+        for file_id in file_ids
+        if int(file_id) > 0
+    ))
+    if not normalized_ids:
+        raise ValueError("请至少选择一个文件。")
+    if len(normalized_ids) > MAX_BATCH_DELETE_ITEMS:
+        raise ValueError(f"单次最多删除 {MAX_BATCH_DELETE_ITEMS} 个文件。")
+    return normalized_ids
+
+
+def _normalize_delete_activity_ids(activity_ids: list[str]) -> list[str]:
+    normalized_ids = list(dict.fromkeys(
+        str(activity_id or "").strip()
+        for activity_id in activity_ids
+        if str(activity_id or "").strip()
+    ))
+    if not normalized_ids:
+        raise ValueError("请至少选择一条执行记录。")
+    if len(normalized_ids) > MAX_BATCH_DELETE_ITEMS:
+        raise ValueError(f"单次最多删除 {MAX_BATCH_DELETE_ITEMS} 条执行记录。")
+    return normalized_ids
 
 
 def activity_payload(row: dict[str, Any], *, include_payloads: bool = False) -> dict[str, Any]:

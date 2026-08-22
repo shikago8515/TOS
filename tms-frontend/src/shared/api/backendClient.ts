@@ -1,4 +1,5 @@
 import { fallbackAppVersion } from '../version/appVersion'
+import { notifyControlPlaneUnauthorized } from './controlPlaneClient'
 
 export interface UploadRequestOptions {
   path: string
@@ -17,6 +18,8 @@ export interface JsonRequestOptions {
   timeoutMs?: number
   backendTarget?: BackendTarget
   baseUrl?: string
+  suppressIncidentReporting?: boolean
+  ifMatch?: string
 }
 
 export interface BlobRequestOptions {
@@ -35,7 +38,32 @@ const backendApiNotFoundMessage = '当前后端版本缺少此接口，请重启
 const backendConnectionErrorMessage = '无法连接 TOS 后端服务。可能是后端未启动、端口被占用、数据库连接失败，或业务平台正在切换服务模式；请稍后重试或重启业务平台。'
 const backendVersionMismatchPrefix = '当前后端版本未更新'
 const localDevBackendUrl = 'http://127.0.0.1:8000'
-const remoteBackendUrl = 'http://218.240.184.58/tos/desktop-api'
+const remoteBackendUrl = 'https://ai.tomwell.net:56130/tos/desktop-api'
+
+export const backendIncidentEventName = 'tos:backend-request-incident'
+
+function dispatchBackendIncident(input: {
+  method?: string
+  path: string
+  status: number
+  kind: 'frontend.backend_unreachable' | 'frontend.backend_5xx'
+}): void {
+  if (
+    typeof window === 'undefined'
+    || typeof window.dispatchEvent !== 'function'
+    || typeof CustomEvent === 'undefined'
+  ) return
+  const safePath = String(input.path || '').split(/[?#]/, 1)[0].slice(0, 512)
+  if (!safePath || safePath.startsWith('/api/run-observer/')) return
+  window.dispatchEvent(new CustomEvent(backendIncidentEventName, {
+    detail: {
+      kind: input.kind,
+      method: String(input.method || 'GET').toUpperCase().slice(0, 12),
+      path: safePath,
+      status: Number(input.status) || 0,
+    },
+  }))
+}
 
 let backendStartPromise: Promise<string | undefined> | null = null
 
@@ -44,7 +72,7 @@ export async function getBackendBaseUrl(
   path = '',
 ): Promise<string> {
   if (backendTarget === 'remote') {
-    return readRemoteBrowserBackendUrl(path)
+    return await readConfiguredElectronRemoteBackendUrl() || readRemoteBrowserBackendUrl(path)
   }
 
   if (isHermesTosEmbedded()) {
@@ -60,7 +88,7 @@ export async function getBackendBaseUrl(
   }
 
   if (shouldPreferRemoteDownloadBeforeLocalBackend(path)) {
-    return readRemoteBrowserBackendUrl(path)
+    return await readConfiguredElectronRemoteBackendUrl() || readRemoteBrowserBackendUrl(path)
   }
 
   const startedBackendUrl = await ensureBackendReady()
@@ -199,11 +227,6 @@ function shouldUseLocalAutomationTemplatesInLoopbackBrowser(path: string): boole
   const normalizedPath = normalizeApiPath(path)
   return normalizedPath === '/api/automation/templates'
     || normalizedPath.startsWith('/api/automation/templates/')
-}
-
-function isLoopbackBackendHostname(value: string): boolean {
-  const hostname = String(value || '').trim().toLowerCase()
-  return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '::1'
 }
 
 function shouldPreferRemoteDownloadBeforeLocalBackend(path: string): boolean {
@@ -442,12 +465,27 @@ export async function requestBackendJson<TResponse>({
   timeoutMs = 20000,
   backendTarget = 'default',
   baseUrl: explicitBaseUrl,
+  suppressIncidentReporting = false,
+  ifMatch,
 }: JsonRequestOptions): Promise<TResponse> {
   const baseUrl = explicitBaseUrl || await getBackendBaseUrl(backendTarget, path)
   if (requireRuntimeVersion) {
     await ensureBackendRuntimeVersion(baseUrl)
   }
+
+  if (shouldUseElectronRemoteJsonTransport(baseUrl)) {
+    return requestElectronRemoteBackendJson<TResponse>({
+      method,
+      path,
+      body,
+      timeoutMs,
+      suppressIncidentReporting,
+      ifMatch,
+    })
+  }
+
   const headers: Record<string, string> = {}
+  if (ifMatch) headers['If-Match'] = normalizeRevisionHeader(ifMatch)
   let requestBody: string | undefined
 
   if (body !== undefined) {
@@ -473,6 +511,9 @@ export async function requestBackendJson<TResponse>({
     }
     response = await fetch(buildBackendUrl(baseUrl, path), requestInit)
   } catch (_error) {
+    if (!suppressIncidentReporting) {
+      dispatchBackendIncident({ method, path, status: 0, kind: 'frontend.backend_unreachable' })
+    }
     throw new Error(backendConnectionErrorMessage)
   } finally {
     if (timeoutId !== undefined) {
@@ -483,10 +524,135 @@ export async function requestBackendJson<TResponse>({
   const data = parseJsonResponse<TResponse>(text, { status: response.status, path })
 
   if (!response.ok) {
+    if (!suppressIncidentReporting && response.status >= 500) {
+      dispatchBackendIncident({ method, path, status: response.status, kind: 'frontend.backend_5xx' })
+    }
     throw new Error(readResponseMessage(data, { status: response.status, path }) || `HTTP ${response.status}`)
   }
 
   return data
+}
+
+async function readConfiguredElectronRemoteBackendUrl(): Promise<string> {
+  const getRemoteBackendUrl = window.electronAPI?.getRemoteBackendUrl
+  if (!getRemoteBackendUrl) return ''
+  const configuredUrl = await getRemoteBackendUrl()
+  return String(configuredUrl || '').trim().replace(/\/+$/, '')
+}
+
+async function requestElectronRemoteBackendJson<TResponse>({
+  method,
+  path,
+  body,
+  timeoutMs,
+  suppressIncidentReporting,
+  ifMatch,
+}: Pick<JsonRequestOptions, 'method' | 'path' | 'body' | 'timeoutMs' | 'suppressIncidentReporting' | 'ifMatch'>): Promise<TResponse> {
+  const backendJsonRequest = window.electronAPI?.backendJsonRequest
+  if (!backendJsonRequest) {
+    throw new Error('当前 TOS 桌面端不支持安全的远程业务接口，请更新桌面端后重试。')
+  }
+
+  const normalizedMethod = normalizeElectronBackendMethod(method || 'GET')
+  let result
+  try {
+    const transportRequest: import('../../types/electronApi').ElectronBackendJsonRequest = {
+      method: normalizedMethod,
+      path,
+      body,
+      timeoutMs,
+    }
+    if (ifMatch) transportRequest.ifMatch = normalizeRevisionHeader(ifMatch)
+    result = await backendJsonRequest(transportRequest)
+  } catch (_error) {
+    if (!suppressIncidentReporting) {
+      dispatchBackendIncident({ method, path, status: 0, kind: 'frontend.backend_unreachable' })
+    }
+    throw new Error(backendConnectionErrorMessage)
+  }
+
+  if (!result || typeof result !== 'object') {
+    throw new Error('远程 TOS 后端返回了无效的桌面传输响应。')
+  }
+  if (result.status === 0 || result.errorCode) {
+    if (!suppressIncidentReporting) {
+      dispatchBackendIncident({ method, path, status: 0, kind: 'frontend.backend_unreachable' })
+    }
+    throw new Error(result.message || backendConnectionErrorMessage)
+  }
+
+  const data = parseJsonResponse<TResponse>(String(result.bodyText || ''), {
+    status: result.status,
+    path,
+  })
+  if (!result.ok) {
+    if (result.status === 401) {
+      notifyControlPlaneUnauthorized()
+    }
+    if (!suppressIncidentReporting && result.status >= 500) {
+      dispatchBackendIncident({ method, path, status: result.status, kind: 'frontend.backend_5xx' })
+    }
+    throw new Error(readResponseMessage(data, { status: result.status, path }) || `HTTP ${result.status}`)
+  }
+  return data
+}
+
+function normalizeRevisionHeader(value: string): string {
+  const normalized = String(value || '').trim()
+  if (!/^[1-9]\d*$/.test(normalized)) {
+    throw new Error('知识版本标识无效，请刷新详情后重试。')
+  }
+  return normalized
+}
+
+function shouldUseElectronRemoteJsonTransport(baseUrl: string): boolean {
+  if (!window.electronAPI) return false
+
+  const normalizedBaseUrl = String(baseUrl || '').trim().replace(/\/+$/, '')
+  if (normalizedBaseUrl === '/tos/desktop-api') return true
+
+  let parsedUrl: URL
+  try {
+    parsedUrl = new URL(normalizedBaseUrl)
+  } catch (_error) {
+    return false
+  }
+  if (isLoopbackBackendHostname(parsedUrl.hostname)) return false
+
+  if (
+    parsedUrl.protocol !== 'https:'
+    || parsedUrl.username
+    || parsedUrl.password
+    || parsedUrl.search
+    || parsedUrl.hash
+    || parsedUrl.pathname.replace(/\/+$/, '') !== '/tos/desktop-api'
+  ) {
+    throw new Error('TOS 桌面端远程业务接口必须使用无凭据、无查询参数的 HTTPS /tos/desktop-api 地址。')
+  }
+  return true
+}
+
+function normalizeElectronBackendMethod(
+  method: string,
+): 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' {
+  const normalizedMethod = String(method || 'GET').trim().toUpperCase()
+  if (
+    normalizedMethod === 'GET'
+    || normalizedMethod === 'POST'
+    || normalizedMethod === 'PUT'
+    || normalizedMethod === 'PATCH'
+    || normalizedMethod === 'DELETE'
+  ) {
+    return normalizedMethod
+  }
+  throw new Error('TOS 桌面端远程业务接口不支持该请求方法。')
+}
+
+function isLoopbackBackendHostname(hostname: string): boolean {
+  const normalizedHostname = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '')
+  return normalizedHostname === 'localhost'
+    || normalizedHostname === '127.0.0.1'
+    || normalizedHostname === '::1'
 }
 
 export async function ensureBackendRuntimeVersion(baseUrl?: string): Promise<void> {

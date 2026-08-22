@@ -11,6 +11,7 @@ const {
 
 const requiredUnpackedResourcePaths = [
   'resources/app.asar',
+  'resources/tos-endpoints.example.json',
   'resources/browser-plugins/registry.json',
   'resources/browser-plugins/infornexus-auto-add/manifest.json',
   'resources/browser-plugins/infornexus-auto-add/content.js',
@@ -20,6 +21,13 @@ const requiredUnpackedResourcePaths = [
   'resources/automation-launcher/local-scheduler.js',
   'resources/automation-launcher/server.js',
   'resources/automation-apps/registry.json',
+  'resources/run-observer-sdk/diagnostic-collector.mjs',
+  'resources/run-observer-helper/index.mjs',
+  'resources/run-observer-helper/registry.mjs',
+  'resources/run-observer-helper/collector.mjs',
+  'resources/run-observer-helper/outbox.mjs',
+  'resources/run-observer-helper/transport.mjs',
+  'resources/run-observer-helper/poller.mjs',
   'resources/automation-apps/microsoft-login-n8n-demo/package.json',
   'resources/automation-apps/microsoft-login-n8n-demo/bin/start.js',
   'resources/automation-apps/microsoft-login-n8n-demo/server.mjs',
@@ -104,6 +112,7 @@ test('reports missing runtime resources in an unpacked app directory', () => {
   })
 
   assert(issues.some((issue) => issue.includes('resources/browser-plugins/registry.json')))
+  assert(issues.some((issue) => issue.includes('resources/tos-endpoints.example.json')))
   assert(issues.some((issue) => issue.includes('resources/backend/main.py')))
   assert(issues.some((issue) => issue.includes('resources/backend-runtime/tos-backend/tos-backend.exe')))
   assert(issues.some((issue) => issue.includes('resources/external-apps/infornexus/electron-app.exe')))

@@ -35,6 +35,7 @@ const forbiddenUnpackedResources = [
 
 const requiredUnpackedResources = [
   'resources/app.asar',
+  'resources/tos-endpoints.example.json',
   'resources/browser-plugins/registry.json',
   'resources/browser-plugins/infornexus-auto-add/manifest.json',
   'resources/browser-plugins/infornexus-auto-add/content.js',
@@ -44,6 +45,13 @@ const requiredUnpackedResources = [
   'resources/automation-launcher/local-scheduler.js',
   'resources/automation-launcher/server.js',
   'resources/automation-apps/registry.json',
+  'resources/run-observer-sdk/diagnostic-collector.mjs',
+  'resources/run-observer-helper/index.mjs',
+  'resources/run-observer-helper/registry.mjs',
+  'resources/run-observer-helper/collector.mjs',
+  'resources/run-observer-helper/outbox.mjs',
+  'resources/run-observer-helper/transport.mjs',
+  'resources/run-observer-helper/poller.mjs',
   'resources/automation-apps/microsoft-login-n8n-demo/package.json',
   'resources/automation-apps/microsoft-login-n8n-demo/bin/start.js',
   'resources/automation-apps/microsoft-login-n8n-demo/server.mjs',

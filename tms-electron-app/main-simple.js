@@ -1,14 +1,28 @@
-const { app, BrowserWindow, ipcMain, shell, dialog, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, Menu, session, Notification } = require('electron');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const http = require('http');
 const https = require('https');
 const os = require('os');
 const path = require('path');
+const { randomUUID } = require('crypto');
+const { createHash } = require('crypto');
+const { pathToFileURL } = require('url');
 const { autoUpdater } = require('electron-updater');
 const { registerAdidasMaterialsCollector } = require('./adidas-materials-main');
 const automationLauncherCore = loadAutomationLauncherCore();
 const { normalizeAllowedExternalUrl } = require('./external-url-allowlist');
+const {
+  createIdentityTransport,
+} = require('./identity-transport');
+const { createBackendJsonTransport } = require('./backend-json-transport');
+const { isTrustedMainWindowSender } = require('./ipc-sender-policy');
+const { createMainWindowNavigationHandler } = require('./main-window-navigation-policy');
+const { normalizeDesktopNotificationRequest } = require('./desktop-notification-policy');
+const {
+  resolveDesktopBackendMode,
+  resolveEndpointConfiguration,
+} = require('./endpoint-config');
 const {
   describeBackendCompatibilityFailure,
   evaluateBackendCompatibility,
@@ -17,6 +31,7 @@ const {
 } = require('./backend-compatibility');
 
 let mainWindow;
+let trustedRendererEntryUrl = '';
 let backendProcess = null;
 const automationAppProcesses = new Map();
 let automationLauncherProcess = null;
@@ -27,13 +42,43 @@ const BACKEND_HOST = '127.0.0.1';
 const BACKEND_PORT = 8000;
 const BACKEND_PORT_CANDIDATES = [8000, 8001, 8002, 8003, 8004, 8005];
 const REQUIRED_BACKEND_OPENAPI_PATHS = requiredBackendOpenapiPaths;
-const REMOTE_BACKEND_URL = normalizeBackendBaseUrl(
-  process.env.TOS_REMOTE_BACKEND_URL || process.env.VITE_BACKEND_URL || 'http://172.16.8.13:80/tos/desktop-api'
-);
-const USE_REMOTE_BACKEND = process.env.TOS_DESKTOP_BACKEND_MODE === 'remote';
+let endpointConfiguration = {
+  identityApiUrl: app.isPackaged ? '' : 'http://127.0.0.1:8080',
+  remoteBackendUrl: '',
+};
+let endpointConfigurationError = null;
+try {
+  endpointConfiguration = resolveEndpointConfiguration({
+    env: process.env,
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+  });
+} catch (error) {
+  endpointConfigurationError = error;
+}
+const SECURE_REMOTE_BACKEND_URL = endpointConfiguration.remoteBackendUrl || '';
+const REMOTE_BACKEND_URL = normalizeBackendBaseUrl(SECURE_REMOTE_BACKEND_URL);
+const REMOTE_BACKEND_REQUESTED = process.env.TOS_DESKTOP_BACKEND_MODE === 'remote';
+const backendRuntimeMode = resolveDesktopBackendMode({
+  remoteModeRequested: REMOTE_BACKEND_REQUESTED,
+  remoteBackendUrl: REMOTE_BACKEND_URL,
+  localBackendUrl: buildBackendUrl(BACKEND_PORT),
+  configurationErrorCode: endpointConfigurationError?.code,
+});
+const USE_REMOTE_BACKEND = backendRuntimeMode.useRemoteBackend;
 let activeBackendPort = BACKEND_PORT;
-let activeBackendUrl = USE_REMOTE_BACKEND ? REMOTE_BACKEND_URL : buildBackendUrl(BACKEND_PORT);
-const APP_DISPLAY_NAME = 'TOS'/*12345678*/;
+let activeBackendUrl = backendRuntimeMode.activeBackendUrl;
+const IDENTITY_API_BASE_URL = endpointConfiguration.identityApiUrl || '';
+let identityTransport = null;
+let identityTransportConfigurationError = endpointConfigurationError;
+let notificationStreamAbortController = null;
+let notificationStreamReconnectTimer = null;
+let notificationStreamSender = null;
+let notificationStreamGeneration = 0;
+let notificationStreamReconnectDelayMs = 1000;
+let backendJsonTransport = null;
+let backendJsonTransportConfigurationError = endpointConfigurationError;
+const APP_DISPLAY_NAME = 'TOS';
 const AUTOMATION_LAUNCHER_HOST = '127.0.0.1';
 const AUTOMATION_LAUNCHER_PORT = 3210;
 const AUTOMATION_LAUNCHER_URL = `http://${AUTOMATION_LAUNCHER_HOST}:${AUTOMATION_LAUNCHER_PORT}`;
@@ -44,6 +89,8 @@ const DEFAULT_INSTALLER_MANIFEST_URL = process.env.TOS_INSTALLER_MANIFEST_URL
 const DEFAULT_UPDATE_FEED_URL = process.env.TOS_UPDATE_FEED_URL || process.env.TMS_UPDATE_FEED_URL || '';
 const UPDATE_SOURCE_CONFIG_FILE = 'update-source.json';
 const UPDATE_STATUS_CHANNEL = 'update-status';
+const NOTIFICATION_SIGNAL_CHANNEL = 'identity:notification-signal';
+const APP_NAVIGATE_CHANNEL = 'app:navigate';
 const MANUAL_DOWNLOADS_FILE = 'manual-downloads.json';
 const AUTOMATION_HELPER_VERSION_FILE = 'automation-helper-version.json';
 
@@ -683,6 +730,483 @@ function getLogsDir() {
 
 function getDiagnosticsLogPath() {
   return path.join(getLogsDir(), 'diagnostics.jsonl');
+}
+
+function getRunObserverDataDir() {
+  return path.join(app.getPath('userData'), 'run-observer');
+}
+
+function getRunObserverOutboxDir() {
+  return path.join(getRunObserverDataDir(), 'outbox');
+}
+
+const RUN_OBSERVER_MAX_BUNDLE_BYTES = 256 * 1024;
+const RUN_OBSERVER_MAX_OUTBOX_FILES = 100;
+const RUN_OBSERVER_MAX_OUTBOX_BYTES = 16 * 1024 * 1024;
+const RUN_OBSERVER_MAX_INCIDENT_BYTES = 32 * 1024;
+const RUN_OBSERVER_MAX_INCIDENT_FILES = 200;
+const RUN_OBSERVER_MAX_INCIDENT_OUTBOX_BYTES = 4 * 1024 * 1024;
+const RUN_OBSERVER_INCIDENT_RATE_WINDOW_MS = 60 * 1000;
+const RUN_OBSERVER_INCIDENT_RATE_MAX = 20;
+const RUN_OBSERVER_INCIDENT_FLUSH_INTERVAL_MS = 30 * 1000;
+const runObserverIncidentRate = [];
+let runObserverIncidentFlushTimer = null;
+let runObserverIncidentFlushPromise = null;
+let runObserverFatalIncidentActive = false;
+
+function getRunObserverInstanceId() {
+  const instancePath = path.join(getRunObserverDataDir(), 'instance-id');
+  try {
+    const existing = fs.readFileSync(instancePath, 'utf8').trim();
+    if (/^[A-Za-z0-9._:-]{8,128}$/.test(existing)) return existing;
+  } catch (_error) {
+    // Create a stable ID below.
+  }
+  fs.mkdirSync(getRunObserverDataDir(), { recursive: true });
+  const instanceId = `tos-helper-${randomUUID()}`;
+  const temporaryPath = `${instancePath}.${process.pid}.tmp`;
+  fs.writeFileSync(temporaryPath, instanceId, 'utf8');
+  fs.renameSync(temporaryPath, instancePath);
+  return instanceId;
+}
+
+function getRunObserverIncidentOutboxDir() {
+  return path.join(getRunObserverDataDir(), 'incidents');
+}
+
+function getRunObserverEvidenceOutboxDir() {
+  return path.join(getRunObserverDataDir(), 'evidence-responses');
+}
+
+function getRunObserverEvidenceHelperPath() {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'run-observer-helper', 'index.mjs')
+    : path.join(__dirname, 'run-observer-helper', 'index.mjs');
+}
+
+function sanitizeRunObserverIncidentText(value, maximumLength) {
+  const raw = String(value == null ? '' : value);
+  return raw
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/ig, 'Bearer [redacted]')
+    .replace(/(?:password|passwd|pwd|token|secret|cookie|authorization|api[_-]?key)\s*[=:]\s*[^\s,;]+/ig, '[redacted]')
+    .replace(/([?&](?:token|sign|signature|password|secret|key)=)[^&#\s]+/ig, '$1[redacted]')
+    .slice(0, maximumLength);
+}
+
+function buildRunObserverIncident(type, severity, summary, details = {}) {
+  const safeType = [
+    'process.uncaught_exception',
+    'process.unhandled_rejection',
+    'renderer.process_gone',
+  ].includes(type) ? type : 'process.uncaught_exception';
+  const safeDetails = {};
+  for (const [key, maximumLength] of Object.entries({
+    name: 128,
+    message: 2000,
+    stack: 8192,
+    reason: 256,
+    exitCode: 32,
+  })) {
+    if (details[key] == null || details[key] === '') continue;
+    safeDetails[key] = sanitizeRunObserverIncidentText(details[key], maximumLength);
+  }
+  const safeSummary = sanitizeRunObserverIncidentText(summary, 1000) || safeType;
+  const fingerprintSource = [safeType, safeDetails.name || '', safeSummary, safeDetails.reason || ''].join('|');
+  return {
+    schemaVersion: '1.0',
+    incidentId: randomUUID(),
+    source: {
+      system: 'tos',
+      instanceId: getRunObserverInstanceId(),
+      environment: 'local',
+      version: app.getVersion(),
+    },
+    occurredAt: new Date().toISOString(),
+    type: safeType,
+    severity: severity === 'fatal' ? 'fatal' : 'error',
+    fingerprint: createHash('sha256').update(fingerprintSource).digest('hex'),
+    summary: safeSummary,
+    details: safeDetails,
+  };
+}
+
+function shouldAcceptRunObserverIncident() {
+  const cutoff = Date.now() - RUN_OBSERVER_INCIDENT_RATE_WINDOW_MS;
+  while (runObserverIncidentRate.length && runObserverIncidentRate[0] < cutoff) {
+    runObserverIncidentRate.shift();
+  }
+  if (runObserverIncidentRate.length >= RUN_OBSERVER_INCIDENT_RATE_MAX) return false;
+  runObserverIncidentRate.push(Date.now());
+  return true;
+}
+
+function queueRunObserverIncident(incident) {
+  if (incident?.severity !== 'fatal' && !shouldAcceptRunObserverIncident()) {
+    return { success: false, rateLimited: true };
+  }
+  const incidentId = requireRunObserverBundleId(incident && incident.incidentId);
+  const outboxDir = getRunObserverIncidentOutboxDir();
+  fs.mkdirSync(outboxDir, { recursive: true });
+  const targetPath = path.join(outboxDir, `${incidentId}.json`);
+  const temporaryPath = path.join(outboxDir, `.${incidentId}.${process.pid}.tmp`);
+  const content = JSON.stringify(incident);
+  if (Buffer.byteLength(content, 'utf8') > RUN_OBSERVER_MAX_INCIDENT_BYTES) {
+    return { success: false, tooLarge: true };
+  }
+  try {
+    fs.writeFileSync(temporaryPath, content, { encoding: 'utf8', flag: 'wx' });
+    fs.renameSync(temporaryPath, targetPath);
+  } finally {
+    try { fs.unlinkSync(temporaryPath); } catch (_error) { /* already renamed */ }
+  }
+  pruneRunObserverIncidentOutbox();
+  return { success: true, incidentId };
+}
+
+function listPendingRunObserverIncidents(limit = 10) {
+  const safeLimit = Math.min(20, Math.max(1, Number(limit) || 10));
+  try {
+    return fs.readdirSync(getRunObserverIncidentOutboxDir(), { withFileTypes: true })
+      .filter((entry) => entry.isFile() && /^[A-Za-z0-9._-]{8,128}\.json$/.test(entry.name))
+      .map((entry) => ({
+        entry,
+        modifiedAtMs: fs.statSync(path.join(getRunObserverIncidentOutboxDir(), entry.name)).mtimeMs,
+      }))
+      .sort((left, right) => left.modifiedAtMs - right.modifiedAtMs || left.entry.name.localeCompare(right.entry.name))
+      .slice(0, safeLimit)
+      .map(({ entry }) => {
+        try {
+          const filePath = path.join(getRunObserverIncidentOutboxDir(), entry.name);
+          if (fs.statSync(filePath).size > RUN_OBSERVER_MAX_INCIDENT_BYTES) return null;
+          const incident = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+          return `${incident && incident.incidentId}.json` === entry.name ? incident : null;
+        } catch (_error) {
+          return null;
+        }
+      })
+      .filter(Boolean);
+  } catch (_error) {
+    return [];
+  }
+}
+
+function acknowledgeRunObserverIncident(incidentId) {
+  const safeId = requireRunObserverBundleId(incidentId);
+  const outboxDir = path.resolve(getRunObserverIncidentOutboxDir());
+  const targetPath = path.resolve(path.join(outboxDir, `${safeId}.json`));
+  if (!targetPath.startsWith(`${outboxDir}${path.sep}`)) return;
+  try { fs.unlinkSync(targetPath); } catch (error) {
+    if (!error || error.code !== 'ENOENT') throw error;
+  }
+}
+
+function pruneRunObserverIncidentOutbox() {
+  let entries;
+  try {
+    const outboxDir = getRunObserverIncidentOutboxDir();
+    const directoryEntries = fs.readdirSync(outboxDir, { withFileTypes: true });
+    const staleBeforeMs = Date.now() - 60 * 60 * 1000;
+    for (const entry of directoryEntries) {
+      if (!entry.isFile() || !/^\.[A-Za-z0-9._-]{8,128}\.\d+\.tmp$/.test(entry.name)) continue;
+      const temporaryPath = path.join(outboxDir, entry.name);
+      try {
+        if (fs.statSync(temporaryPath).mtimeMs < staleBeforeMs) fs.unlinkSync(temporaryPath);
+      } catch (_error) { /* best effort */ }
+    }
+    entries = directoryEntries
+      .filter((entry) => entry.isFile() && /^[A-Za-z0-9._-]{8,128}\.json$/.test(entry.name))
+      .map((entry) => {
+        const filePath = path.join(outboxDir, entry.name);
+        const info = fs.statSync(filePath);
+        return { filePath, modifiedAtMs: info.mtimeMs, name: entry.name, size: info.size };
+      })
+      .sort((left, right) => left.modifiedAtMs - right.modifiedAtMs || left.name.localeCompare(right.name));
+  } catch (_error) {
+    return;
+  }
+  let totalBytes = entries.reduce((sum, entry) => sum + entry.size, 0);
+  while (entries.length > RUN_OBSERVER_MAX_INCIDENT_FILES || totalBytes > RUN_OBSERVER_MAX_INCIDENT_OUTBOX_BYTES) {
+    const oldest = entries.shift();
+    if (!oldest) break;
+    try {
+      fs.unlinkSync(oldest.filePath);
+      totalBytes -= oldest.size;
+    } catch (_error) { /* retry on the next prune */ }
+  }
+}
+
+function captureRunObserverIncident(type, severity, summary, details) {
+  try {
+    const incident = buildRunObserverIncident(type, severity, summary, details);
+    return queueRunObserverIncident(incident);
+  } catch (_error) {
+    // Global error capture must never throw recursively.
+    return { success: false };
+  }
+}
+
+async function flushRunObserverIncidentOutbox() {
+  if (runObserverIncidentFlushPromise) {
+    return runObserverIncidentFlushPromise || Promise.resolve();
+  }
+  runObserverIncidentFlushPromise = (async () => {
+    for (const incident of listPendingRunObserverIncidents(10)) {
+      try {
+        const response = await requestRunObserverBackend({
+          method: 'POST',
+          path: '/api/run-observer/incidents',
+          body: incident,
+          timeoutMs: 10_000,
+        });
+        if (!response || !response.ok) break;
+        acknowledgeRunObserverIncident(incident.incidentId);
+      } catch (_error) {
+        break;
+      }
+    }
+  })().finally(() => { runObserverIncidentFlushPromise = null; });
+  return runObserverIncidentFlushPromise;
+}
+
+function scheduleRunObserverIncidentFlush() {
+  if (runObserverIncidentFlushTimer) return;
+  runObserverIncidentFlushTimer = setInterval(() => {
+    void flushRunObserverIncidentOutbox();
+  }, RUN_OBSERVER_INCIDENT_FLUSH_INTERVAL_MS);
+  runObserverIncidentFlushTimer.unref?.();
+  void flushRunObserverIncidentOutbox();
+}
+
+async function requestRunObserverBackend(request) {
+  if (backendJsonTransport) return backendJsonTransport.execute(request);
+  if (!app.isReady()) return null;
+  let baseUrl;
+  try {
+    baseUrl = new URL(String(activeBackendUrl || ''));
+  } catch (_error) {
+    return null;
+  }
+  if (!['127.0.0.1', 'localhost'].includes(baseUrl.hostname) || baseUrl.protocol !== 'http:') return null;
+  const requestPath = String(request.path || '');
+  if (!requestPath.startsWith('/api/') || requestPath.startsWith('//') || requestPath.includes('\\')) return null;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), Math.min(60_000, Math.max(1, Number(request.timeoutMs) || 20_000)));
+  try {
+    const headers = { Accept: 'application/json', 'X-TOS-Client': 'ELECTRON' };
+    const authorization = identityTransport?.getAuthorizationHeader() || '';
+    if (authorization) headers.Authorization = authorization;
+    let body;
+    if (request.body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      body = JSON.stringify(request.body);
+    }
+    const targetUrl = new URL(requestPath, `${String(activeBackendUrl).replace(/\/+$/, '')}/`).toString();
+    const response = await session.defaultSession.fetch(targetUrl, {
+      method: request.method || 'GET',
+      headers,
+      body,
+      credentials: 'omit',
+      redirect: 'error',
+      signal: controller.signal,
+    });
+    return {
+      ok: response.ok,
+      status: response.status,
+      statusText: response.statusText,
+      bodyText: await response.text(),
+    };
+  } catch (_error) {
+    return null;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+let runObserverEvidenceController = null;
+
+async function startRunObserverEvidencePolling() {
+  if (runObserverEvidenceController) return;
+  try {
+    const helper = await import(pathToFileURL(getRunObserverEvidenceHelperPath()).href);
+    runObserverEvidenceController = helper.createTosEvidenceHelper({
+      instanceId: getRunObserverInstanceId(),
+      helperVersion: readAutomationHelperVersion() || app.getVersion(),
+      outboxDir: getRunObserverEvidenceOutboxDir(),
+      logsDir: getLogsDir(),
+      diagnosticsLogPath: getDiagnosticsLogPath(),
+      backendLogPath: path.join(getLogsDir(), 'backend.log'),
+      launcherLogPath: getAutomationLauncherLogPath(),
+      allowedRoots: [getLogsDir(), path.join(app.getPath('userData'), 'automation-apps')],
+      getAutomationEntries: () => loadAutomationAppRegistry(),
+      request: requestRunObserverBackend,
+    });
+    runObserverEvidenceController.start();
+  } catch (_error) {
+    runObserverEvidenceController = null;
+  }
+}
+
+function stopRunObserverEvidencePolling() {
+  runObserverEvidenceController?.stop();
+  runObserverEvidenceController = null;
+}
+
+function getRunObserverCollectorPath() {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'run-observer-sdk', 'diagnostic-collector.mjs')
+    : path.join(__dirname, '..', 'run-observer', 'sdk', 'node', 'src', 'diagnostic-collector.mjs');
+}
+
+function requireRunObserverId(value, fieldName) {
+  const normalized = String(value || '').trim();
+  if (!normalized || normalized.length > 128 || /[\r\n]/.test(normalized)) {
+    throw new TypeError(`${fieldName} is invalid`);
+  }
+  return normalized;
+}
+
+function requireRunObserverBundleId(value) {
+  const normalized = String(value || '').trim();
+  if (!/^[A-Za-z0-9._-]{8,128}$/.test(normalized)) {
+    throw new TypeError('bundleId is invalid');
+  }
+  return normalized;
+}
+
+function queueRunObserverDiagnosticBundle(bundle) {
+  const bundleId = requireRunObserverBundleId(bundle && bundle.bundleId);
+  const outboxDir = getRunObserverOutboxDir();
+  fs.mkdirSync(outboxDir, { recursive: true });
+  const targetPath = path.join(outboxDir, `${bundleId}.json`);
+  const temporaryPath = path.join(outboxDir, `.${bundleId}.${process.pid}.tmp`);
+  const content = JSON.stringify(bundle);
+  if (Buffer.byteLength(content, 'utf8') > RUN_OBSERVER_MAX_BUNDLE_BYTES) {
+    throw new RangeError('Diagnostic bundle exceeds 256 KiB');
+  }
+  try {
+    fs.writeFileSync(temporaryPath, content, { encoding: 'utf8', flag: 'wx' });
+    fs.renameSync(temporaryPath, targetPath);
+  } finally {
+    try { fs.unlinkSync(temporaryPath); } catch (_error) { /* already renamed */ }
+  }
+  pruneRunObserverDiagnosticOutbox();
+}
+
+function pruneRunObserverDiagnosticOutbox() {
+  const outboxDir = getRunObserverOutboxDir();
+  let entries;
+  try {
+    const directoryEntries = fs.readdirSync(outboxDir, { withFileTypes: true });
+    const staleBeforeMs = Date.now() - 60 * 60 * 1000;
+    for (const entry of directoryEntries) {
+      if (!entry.isFile() || !/^\.[A-Za-z0-9._-]{8,128}\.\d+\.tmp$/.test(entry.name)) continue;
+      const temporaryPath = path.join(outboxDir, entry.name);
+      try {
+        if (fs.statSync(temporaryPath).mtimeMs < staleBeforeMs) fs.unlinkSync(temporaryPath);
+      } catch (_error) {
+        // Best-effort cleanup must never block an automation run.
+      }
+    }
+    entries = directoryEntries
+      .filter((entry) => entry.isFile() && /^[A-Za-z0-9._-]{8,128}\.json$/.test(entry.name))
+      .map((entry) => {
+        const filePath = path.join(outboxDir, entry.name);
+        const info = fs.statSync(filePath);
+        return { filePath, modifiedAtMs: info.mtimeMs, name: entry.name, size: info.size };
+      })
+      .sort((left, right) => left.modifiedAtMs - right.modifiedAtMs || left.name.localeCompare(right.name));
+  } catch (_error) {
+    return;
+  }
+  let totalBytes = entries.reduce((sum, entry) => sum + entry.size, 0);
+  while (entries.length > RUN_OBSERVER_MAX_OUTBOX_FILES || totalBytes > RUN_OBSERVER_MAX_OUTBOX_BYTES) {
+    const oldest = entries.shift();
+    if (!oldest) break;
+    try {
+      fs.unlinkSync(oldest.filePath);
+      totalBytes -= oldest.size;
+    } catch (_error) {
+      // A later collection/flush can retry pruning without blocking the run.
+    }
+  }
+}
+
+function listPendingRunObserverDiagnosticBundles(limit = 10) {
+  const safeLimit = Math.min(20, Math.max(1, Number(limit) || 10));
+  try {
+    return fs.readdirSync(getRunObserverOutboxDir(), { withFileTypes: true })
+      .filter((entry) => entry.isFile() && /^[A-Za-z0-9._-]{8,128}\.json$/.test(entry.name))
+      .sort((left, right) => left.name.localeCompare(right.name))
+      .slice(0, safeLimit)
+      .map((entry) => {
+        try {
+          const filePath = path.join(getRunObserverOutboxDir(), entry.name);
+          if (fs.statSync(filePath).size > RUN_OBSERVER_MAX_BUNDLE_BYTES) return null;
+          const bundle = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+          return `${bundle && bundle.bundleId}.json` === entry.name ? bundle : null;
+        } catch (_error) {
+          return null;
+        }
+      })
+      .filter(Boolean);
+  } catch (_error) {
+    return [];
+  }
+}
+
+function acknowledgeRunObserverDiagnosticBundle(bundleId) {
+  const safeId = requireRunObserverBundleId(bundleId);
+  const targetPath = path.join(getRunObserverOutboxDir(), `${safeId}.json`);
+  const resolvedOutbox = path.resolve(getRunObserverOutboxDir());
+  const resolvedTarget = path.resolve(targetPath);
+  if (!resolvedTarget.startsWith(`${resolvedOutbox}${path.sep}`)) {
+    throw new TypeError('bundleId is invalid');
+  }
+  try {
+    fs.unlinkSync(resolvedTarget);
+  } catch (error) {
+    if (error && error.code !== 'ENOENT') throw error;
+  }
+  return { success: true, bundleId: safeId };
+}
+
+async function collectRunObserverDiagnosticBundle(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new TypeError('Diagnostic collection input is invalid');
+  }
+  const runId = requireRunObserverId(input.runId, 'runId');
+  const attemptId = requireRunObserverId(input.attemptId || runId, 'attemptId');
+  const moduleId = requireRunObserverId(input.moduleId, 'moduleId');
+  const collectorPath = getRunObserverCollectorPath();
+  if (!fs.existsSync(collectorPath)) {
+    throw new Error('Run Observer diagnostic collector is missing');
+  }
+  const collector = await import(pathToFileURL(collectorPath).href);
+  const registry = loadAutomationAppRegistry();
+  const logFiles = [
+    getDiagnosticsLogPath(),
+    getAutomationLauncherLogPath(),
+    ...registry.map((entry) => path.join(getLogsDir(), `${entry.id}.log`)),
+  ];
+  const bundle = await collector.collectDiagnosticBundle({
+    runId,
+    attemptId,
+    moduleId,
+    instanceId: getRunObserverInstanceId(),
+    sourceSystem: 'tos',
+    environment: 'local',
+    sourceVersion: app.getVersion(),
+    helperVersion: readAutomationHelperVersion() || app.getVersion(),
+    trigger: input.trigger,
+    allowedRoots: [getLogsDir(), path.join(app.getPath('userData'), 'automation-apps')],
+    logFiles,
+    steps: Array.isArray(input.steps) ? input.steps : [],
+    artifacts: Array.isArray(input.artifacts) ? input.artifacts : [],
+    error: input.error && typeof input.error === 'object' ? input.error : {},
+    context: input.context && typeof input.context === 'object' ? input.context : {},
+  });
+  queueRunObserverDiagnosticBundle(bundle);
+  return { success: true, bundle, instanceId: getRunObserverInstanceId() };
 }
 
 function limitDiagnosticString(value) {
@@ -1866,6 +2390,14 @@ async function spawnBundledBackend(executablePath, logStream, port) {
 }
 
 async function startBackendServer() {
+  if (REMOTE_BACKEND_REQUESTED && !USE_REMOTE_BACKEND) {
+    return {
+      success: false,
+      errorCode: backendRuntimeMode.errorCode,
+      error: backendRuntimeMode.errorMessage,
+    };
+  }
+
   if (USE_REMOTE_BACKEND) {
     activeBackendUrl = REMOTE_BACKEND_URL;
     return {
@@ -2011,9 +2543,290 @@ async function startBackendServer() {
   return { success: false, error: errors.join('; '), logPath };
 }
 
+function isTrustedIdentitySender(event) {
+  return isTrustedMainWindowSender(event, mainWindow, trustedRendererEntryUrl);
+}
+
+function stopIdentityNotificationStream() {
+  notificationStreamGeneration += 1;
+  notificationStreamSender = null;
+  notificationStreamReconnectDelayMs = 1000;
+  if (notificationStreamReconnectTimer) {
+    clearTimeout(notificationStreamReconnectTimer);
+    notificationStreamReconnectTimer = null;
+  }
+  if (notificationStreamAbortController) {
+    notificationStreamAbortController.abort();
+    notificationStreamAbortController = null;
+  }
+}
+
+function startIdentityNotificationStream(event) {
+  if (!identityTransport) {
+    return {
+      success: false,
+      errorCode: identityTransportConfigurationError?.code || 'IDENTITY_API_NOT_CONFIGURED',
+    };
+  }
+  stopIdentityNotificationStream();
+  notificationStreamSender = {
+    sender: event.sender,
+    senderFrame: event.senderFrame,
+  };
+  const generation = notificationStreamGeneration;
+  void connectIdentityNotificationStream(generation);
+  return { success: true };
+}
+
+async function connectIdentityNotificationStream(generation) {
+  if (generation !== notificationStreamGeneration
+      || !notificationStreamSender
+      || notificationStreamSender.sender?.isDestroyed?.()) {
+    return;
+  }
+
+  const controller = new AbortController();
+  notificationStreamAbortController = controller;
+  let reconnectDelayMs = 500;
+  try {
+    await identityTransport.subscribeNotifications(notificationStreamSender, {
+      signal: controller.signal,
+      onSignal: (signal) => {
+        notificationStreamReconnectDelayMs = 1000;
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send(NOTIFICATION_SIGNAL_CHANNEL, signal);
+        }
+      },
+    });
+  } catch (error) {
+    if (controller.signal.aborted || generation !== notificationStreamGeneration) return;
+    reconnectDelayMs = notificationStreamReconnectDelayMs;
+    notificationStreamReconnectDelayMs = Math.min(notificationStreamReconnectDelayMs * 2, 30_000);
+    console.warn(
+      `[TOS][notification-stream] reconnecting errorCode=${error?.code || 'UNKNOWN'} delayMs=${reconnectDelayMs}`,
+    );
+    writeDiagnosticEvent('personal-notification', 'stream-reconnect', {
+      errorCode: error?.code || 'IDENTITY_NOTIFICATION_STREAM_FAILED',
+      delayMs: reconnectDelayMs,
+    });
+  } finally {
+    if (notificationStreamAbortController === controller) {
+      notificationStreamAbortController = null;
+    }
+  }
+
+  if (generation !== notificationStreamGeneration || !notificationStreamSender) return;
+  notificationStreamReconnectTimer = setTimeout(() => {
+    notificationStreamReconnectTimer = null;
+    void connectIdentityNotificationStream(generation);
+  }, reconnectDelayMs);
+}
+
+function showDesktopNotification(request) {
+  const payload = normalizeDesktopNotificationRequest(request);
+  if (!Notification.isSupported()) {
+    return { success: false, errorCode: 'DESKTOP_NOTIFICATION_UNSUPPORTED' };
+  }
+  const notification = new Notification({
+    title: payload.title,
+    body: payload.body,
+    silent: false,
+  });
+  notification.on('click', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    if (payload.actionPath) {
+      mainWindow.webContents.send(APP_NAVIGATE_CHANNEL, payload.actionPath);
+    }
+  });
+  notification.show();
+  console.info(`[TOS][desktop-notification] shown actionPath=${payload.actionPath || 'none'}`);
+  return { success: true };
+}
+
 function registerIpcHandlers() {
-  ipcMain.handle('get-backend-url', () => activeBackendUrl);
-  ipcMain.handle('start-backend-server', () => startBackendServer());
+  try {
+    identityTransport = createIdentityTransport({
+      baseUrl: IDENTITY_API_BASE_URL,
+      fetchImpl: (url, options) => session.defaultSession.fetch(url, options),
+      isTrustedSender: isTrustedIdentitySender,
+    });
+  } catch (error) {
+    identityTransportConfigurationError = error;
+  }
+
+  try {
+    backendJsonTransport = createBackendJsonTransport({
+      baseUrl: SECURE_REMOTE_BACKEND_URL,
+      fetchImpl: (url, options) => session.defaultSession.fetch(url, options),
+      isTrustedSender: isTrustedIdentitySender,
+      getAuthorizationHeader: () => identityTransport?.getAuthorizationHeader() || '',
+      clearSession: () => identityTransport?.clearSession(),
+    });
+  } catch (error) {
+    backendJsonTransportConfigurationError = error;
+  }
+
+  ipcMain.handle('identity:request', async (event, request) => {
+    if (!isTrustedIdentitySender(event)) {
+      return {
+        ok: false,
+        status: 0,
+        statusText: '',
+        headers: {},
+        bodyText: '',
+        errorCode: 'IDENTITY_IPC_SENDER_DENIED',
+        message: 'The identity request did not originate from the TOS main window.',
+      };
+    }
+    if (!identityTransport) {
+      return {
+        ok: false,
+        status: 0,
+        statusText: '',
+        headers: {},
+        bodyText: '',
+        errorCode: identityTransportConfigurationError?.code || 'IDENTITY_API_NOT_CONFIGURED',
+        message: 'TOS identity service is not configured.',
+      };
+    }
+
+    try {
+      return await identityTransport.handle(event, request);
+    } catch (error) {
+      return {
+        ok: false,
+        status: 0,
+        statusText: '',
+        headers: {},
+        bodyText: '',
+        errorCode: error?.code || 'IDENTITY_TRANSPORT_FAILED',
+        message: error instanceof Error ? error.message : 'TOS identity request failed.',
+      };
+    }
+  });
+
+  ipcMain.handle('identity:clear-session', (event) => {
+    if (!isTrustedIdentitySender(event)) {
+      return { success: false, errorCode: 'IDENTITY_IPC_SENDER_DENIED' };
+    }
+    stopIdentityNotificationStream();
+    identityTransport?.clearSession();
+    return { success: true };
+  });
+
+  ipcMain.handle('identity:notification-stream:start', (event) => {
+    if (!isTrustedIdentitySender(event)) {
+      return { success: false, errorCode: 'IDENTITY_IPC_SENDER_DENIED' };
+    }
+    return startIdentityNotificationStream(event);
+  });
+
+  ipcMain.handle('identity:notification-stream:stop', (event) => {
+    if (!isTrustedIdentitySender(event)) {
+      return { success: false, errorCode: 'IDENTITY_IPC_SENDER_DENIED' };
+    }
+    stopIdentityNotificationStream();
+    return { success: true };
+  });
+
+  ipcMain.handle('desktop-notification:show', (event, request) => {
+    if (!isTrustedIdentitySender(event)) {
+      return { success: false, errorCode: 'IDENTITY_IPC_SENDER_DENIED' };
+    }
+    try {
+      return showDesktopNotification(request);
+    } catch (error) {
+      return {
+        success: false,
+        errorCode: 'DESKTOP_NOTIFICATION_INVALID',
+        message: error instanceof Error ? error.message : 'Desktop notification request is invalid.',
+      };
+    }
+  });
+
+  ipcMain.handle('backend:json-request', async (event, request) => {
+    if (!isTrustedIdentitySender(event)) {
+      return {
+        ok: false,
+        status: 0,
+        statusText: '',
+        headers: {},
+        bodyText: '',
+        errorCode: 'BACKEND_IPC_SENDER_DENIED',
+        message: 'The backend request did not originate from the TOS main window.',
+      };
+    }
+    if (!backendJsonTransport) {
+      return {
+        ok: false,
+        status: 0,
+        statusText: '',
+        headers: {},
+        bodyText: '',
+        errorCode: backendJsonTransportConfigurationError?.code || 'BACKEND_API_NOT_CONFIGURED',
+        message: 'The secure remote TOS backend is not configured.',
+      };
+    }
+
+    try {
+      return await backendJsonTransport.handle(event, request);
+    } catch (error) {
+      return {
+        ok: false,
+        status: 0,
+        statusText: '',
+        headers: {},
+        bodyText: '',
+        errorCode: error?.code || 'BACKEND_TRANSPORT_FAILED',
+        message: error instanceof Error ? error.message : 'Remote TOS backend request failed.',
+      };
+    }
+  });
+
+  ipcMain.handle('get-backend-url', (event) => {
+    if (!isTrustedIdentitySender(event)) {
+      const error = new Error('The backend URL request did not originate from the trusted TOS renderer entry.');
+      error.code = 'BACKEND_IPC_SENDER_DENIED';
+      throw error;
+    }
+    if (backendRuntimeMode.errorCode) {
+      const error = new Error(backendRuntimeMode.errorMessage);
+      error.code = backendRuntimeMode.errorCode;
+      throw error;
+    }
+    return activeBackendUrl;
+  });
+  ipcMain.handle('get-remote-backend-url', (event) => {
+    if (!isTrustedIdentitySender(event)) {
+      const error = new Error('The remote backend configuration request did not originate from the TOS main window.');
+      error.code = 'BACKEND_IPC_SENDER_DENIED';
+      throw error;
+    }
+    if (endpointConfigurationError) {
+      const error = new Error('The secure remote TOS backend configuration is invalid.');
+      error.code = endpointConfigurationError.code || 'BACKEND_API_NOT_CONFIGURED';
+      throw error;
+    }
+    if (REMOTE_BACKEND_REQUESTED && !SECURE_REMOTE_BACKEND_URL) {
+      const error = new Error(backendRuntimeMode.errorMessage);
+      error.code = backendRuntimeMode.errorCode;
+      throw error;
+    }
+    return SECURE_REMOTE_BACKEND_URL;
+  });
+  ipcMain.handle('start-backend-server', (event) => {
+    if (!isTrustedIdentitySender(event)) {
+      return {
+        success: false,
+        errorCode: 'BACKEND_IPC_SENDER_DENIED',
+        error: 'The backend start request did not originate from the trusted TOS renderer entry.',
+      };
+    }
+    return startBackendServer();
+  });
   ipcMain.handle('get-app-version', () => ({
     version: app.getVersion(),
     isPackaged: app.isPackaged
@@ -2208,9 +3021,14 @@ function loadRendererFallbackPage(browserWindow, message, details = {}) {
   browserWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
 }
 
+function getPackagedRendererIndexPath() {
+  const appPath = app.getAppPath();
+  return path.join(appPath, 'dist-frontend', 'index.html');
+}
+
 function loadPackagedRenderer(browserWindow) {
   const appPath = app.getAppPath();
-  const indexPath = path.join(appPath, 'dist-frontend', 'index.html');
+  const indexPath = getPackagedRendererIndexPath();
 
   if (!fs.existsSync(indexPath)) {
     const payload = {
@@ -2259,9 +3077,83 @@ function createWindow() {
   });
   mainWindow.webContents.on('render-process-gone', (_event, details) => {
     writeDiagnosticEvent('frontend', 'render-process-gone', details);
+    if (details && details.reason === 'clean-exit') return;
+    captureRunObserverIncident(
+      'renderer.process_gone',
+      'fatal',
+      `Renderer process exited: ${details && details.reason ? details.reason : 'unknown'}`,
+      {
+        reason: details && details.reason,
+        exitCode: details && details.exitCode,
+        message: details && details.reason === 'clean-exit'
+          ? 'The renderer process exited unexpectedly.'
+          : 'The renderer process crashed or was terminated.',
+      },
+    );
+    void flushRunObserverIncidentOutbox();
   });
 
   const isDev = !app.isPackaged;
+  trustedRendererEntryUrl = isDev
+    ? 'http://localhost:5174/'
+    : pathToFileURL(getPackagedRendererIndexPath()).toString();
+
+  const mainWindowNavigationHandler = createMainWindowNavigationHandler({
+    trustedEntryUrl: trustedRendererEntryUrl,
+    normalizeExternalUrl: (url) => normalizeAllowedExternalUrl(url, { updateFeedUrl }),
+    openExternal: (url) => shell.openExternal(url),
+    onExternalError: (error) => writeDiagnosticEvent('frontend', 'external-navigation-failure', {
+      error: error instanceof Error ? error.message : String(error),
+    }),
+  });
+
+  ipcMain.handle('run-observer:get-context', (event) => {
+    if (!isTrustedIdentitySender(event)) {
+      return { success: false, errorCode: 'RUN_OBSERVER_IPC_SENDER_DENIED' };
+    }
+    return {
+      success: true,
+      instanceId: getRunObserverInstanceId(),
+      helperVersion: readAutomationHelperVersion() || app.getVersion(),
+    };
+  });
+
+  ipcMain.handle('run-observer:collect-diagnostic', async (event, input) => {
+    if (!isTrustedIdentitySender(event)) {
+      return { success: false, errorCode: 'RUN_OBSERVER_IPC_SENDER_DENIED' };
+    }
+    try {
+      return await collectRunObserverDiagnosticBundle(input);
+    } catch (error) {
+      writeDiagnosticEvent('run-observer', 'diagnostic-collection-failed', {
+        runId: input && input.runId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return {
+        success: false,
+        errorCode: 'RUN_OBSERVER_DIAGNOSTIC_COLLECTION_FAILED',
+        message: 'Failed to collect the local run diagnostic bundle.',
+      };
+    }
+  });
+
+  ipcMain.handle('run-observer:list-pending-diagnostics', (event, limit) => {
+    if (!isTrustedIdentitySender(event)) return [];
+    return listPendingRunObserverDiagnosticBundles(limit);
+  });
+
+  ipcMain.handle('run-observer:ack-diagnostic', (event, bundleId) => {
+    if (!isTrustedIdentitySender(event)) {
+      return { success: false, errorCode: 'RUN_OBSERVER_IPC_SENDER_DENIED' };
+    }
+    try {
+      return acknowledgeRunObserverDiagnosticBundle(bundleId);
+    } catch (_error) {
+      return { success: false, errorCode: 'RUN_OBSERVER_DIAGNOSTIC_ACK_FAILED' };
+    }
+  });
+  mainWindow.webContents.on('will-navigate', mainWindowNavigationHandler);
+  mainWindow.webContents.on('will-redirect', mainWindowNavigationHandler);
   
   if (isDev) {
     mainWindow.loadURL('http://localhost:5174');
@@ -2271,6 +3163,7 @@ function createWindow() {
   }
 
   mainWindow.on('closed', () => {
+    stopIdentityNotificationStream();
     mainWindow = null;
   });
 
@@ -2312,6 +3205,42 @@ if (!singleInstanceLock) {
 }
 
 registerIpcHandlers();
+process.on('uncaughtException', (error) => {
+  if (runObserverFatalIncidentActive) return;
+  runObserverFatalIncidentActive = true;
+  try {
+    captureRunObserverIncident(
+      'process.uncaught_exception',
+      'fatal',
+      error instanceof Error ? error.message : String(error),
+      {
+        name: error && error.name,
+        message: error instanceof Error ? error.message : String(error),
+        stack: error && error.stack,
+      },
+    );
+  } finally {
+    runObserverFatalIncidentActive = false;
+  }
+  // Deliberately do not await network I/O in the fatal handler. The atomic
+  // local outbox is flushed on the next healthy launch.
+  if (app.isReady()) app.exit(1);
+  else process.exit(1);
+});
+process.on('unhandledRejection', (reason) => {
+  captureRunObserverIncident(
+    'process.unhandled_rejection',
+    'error',
+    reason instanceof Error ? reason.message : String(reason),
+    {
+      name: reason && reason.name,
+      message: reason instanceof Error ? reason.message : String(reason),
+      stack: reason && reason.stack,
+      reason: reason instanceof Error ? reason.name : typeof reason,
+    },
+  );
+  void flushRunObserverIncidentOutbox();
+});
 app.whenReady().then(async () => {
   registerAutomationProtocol();
   if (automationLauncherBootstrapOnly) {
@@ -2347,6 +3276,8 @@ app.whenReady().then(async () => {
   } else {
     writeDiagnosticEvent('backend', 'startup-success', backendStatus);
   }
+  scheduleRunObserverIncidentFlush();
+  startRunObserverEvidencePolling();
   writeDiagnosticEvent('web-automation', 'embedded-automation-ready', {
     automationAppRoot: getAutomationAppRoot(),
     launcherMode: 'browser-only',
@@ -2380,6 +3311,13 @@ app.on('activate', () => {
 });
 
 app.on('before-quit', () => {
+  stopIdentityNotificationStream();
+  stopRunObserverEvidencePolling();
+  if (runObserverIncidentFlushTimer) {
+    clearInterval(runObserverIncidentFlushTimer);
+    runObserverIncidentFlushTimer = null;
+  }
+  identityTransport?.clearSession();
   if (backendProcess && !backendProcess.killed) {
     backendProcess.kill();
     backendProcess = null;

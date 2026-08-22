@@ -1,0 +1,295 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.luenthai.tos.identity.navigation.mapper.CloudDriveGroupMapper">
+    <resultMap id="groupMap" type="com.luenthai.tos.identity.navigation.model.CloudDriveGroupRecord">
+        <id column="group_id" property="groupId"/>
+        <result column="group_name" property="groupName"/>
+        <result column="description" property="description"/>
+        <result column="owner_user_id" property="ownerUserId"/>
+        <result column="enabled" property="enabled"/>
+        <result column="version" property="version"/>
+        <result column="created_at" property="createdAt"/>
+        <result column="updated_at" property="updatedAt"/>
+    </resultMap>
+
+    <resultMap id="memberMap" type="com.luenthai.tos.identity.navigation.model.CloudDriveGroupMemberRecord">
+        <id column="group_id" property="groupId"/>
+        <id column="user_id" property="userId"/>
+        <result column="username" property="username"/>
+        <result column="email" property="email"/>
+        <result column="display_name" property="displayName"/>
+        <result column="member_role" property="memberRole"/>
+        <result column="membership_status" property="membershipStatus"/>
+        <result column="invited_by_user_id" property="invitedByUserId"/>
+        <result column="responded_at" property="respondedAt"/>
+        <result column="enabled" property="enabled"/>
+        <result column="external_subject" property="externalSubject"/>
+        <result column="avatar_updated_at" property="avatarUpdatedAt"/>
+    </resultMap>
+
+    <resultMap id="fileMap" type="com.luenthai.tos.identity.navigation.model.CloudDriveGroupFileRecord">
+        <id column="group_id" property="groupId"/>
+        <id column="external_file_id" property="externalFileId"/>
+        <result column="group_name" property="groupName"/>
+        <result column="share_uri" property="shareUri"/>
+        <result column="file_name" property="fileName"/>
+        <result column="relative_path" property="relativePath"/>
+        <result column="size_bytes" property="sizeBytes"/>
+        <result column="uploader_user_id" property="uploaderUserId"/>
+        <result column="uploader_external_subject" property="uploaderExternalSubject"/>
+        <result column="created_at" property="createdAt"/>
+    </resultMap>
+
+    <resultMap id="folderMap" type="com.luenthai.tos.identity.navigation.model.CloudDriveGroupFolderRecord">
+        <id column="group_id" property="groupId"/>
+        <id column="relative_path" property="relativePath"/>
+        <result column="group_name" property="groupName"/>
+        <result column="created_by_user_id" property="createdByUserId"/>
+        <result column="created_at" property="createdAt"/>
+    </resultMap>
+
+    <resultMap id="optionMap" type="com.luenthai.tos.identity.navigation.model.CloudDriveGroupOptionRecord">
+        <id column="group_id" property="groupId"/>
+        <result column="group_name" property="groupName"/>
+        <result column="description" property="description"/>
+        <result column="member_role" property="memberRole"/>
+    </resultMap>
+
+    <sql id="groupColumns">
+        group_id, group_name, description, owner_user_id, enabled, version, created_at, updated_at
+    </sql>
+
+    <select id="selectAllOrdered" resultMap="groupMap">
+        SELECT <include refid="groupColumns"/>
+        FROM iam_cloud_drive_group
+        ORDER BY enabled DESC, group_name ASC, group_id ASC
+    </select>
+
+    <select id="selectById" resultMap="groupMap">
+        SELECT <include refid="groupColumns"/>
+        FROM iam_cloud_drive_group
+        WHERE group_id = #{groupId}
+    </select>
+
+    <select id="selectByIdForUpdate" resultMap="groupMap">
+        SELECT <include refid="groupColumns"/>
+        FROM iam_cloud_drive_group
+        WHERE group_id = #{groupId}
+        FOR UPDATE
+    </select>
+
+    <select id="selectMembersByGroupId" resultMap="memberMap">
+        SELECT m.group_id, m.user_id, u.username, u.email, u.display_name,
+               m.member_role, m.membership_status, m.invited_by_user_id, m.responded_at,
+               u.enabled, link.external_subject, u.avatar_updated_at
+        FROM iam_cloud_drive_group_member m
+        INNER JOIN iam_user u ON u.user_id = m.user_id
+        LEFT JOIN iam_external_identity_link link
+          ON link.user_id = m.user_id AND link.provider_code = 'CLOUDREVE'
+        WHERE m.group_id = #{groupId}
+        ORDER BY CASE m.member_role WHEN 'OWNER' THEN 0 ELSE 1 END,
+                 u.display_name ASC, u.user_id ASC
+    </select>
+
+    <select id="selectMembership" resultMap="memberMap">
+        SELECT m.group_id, m.user_id, u.username, u.email, u.display_name,
+               m.member_role, m.membership_status, m.invited_by_user_id, m.responded_at,
+               u.enabled, link.external_subject, u.avatar_updated_at
+        FROM iam_cloud_drive_group_member m
+        INNER JOIN iam_user u ON u.user_id = m.user_id
+        LEFT JOIN iam_external_identity_link link
+          ON link.user_id = m.user_id AND link.provider_code = 'CLOUDREVE'
+        WHERE m.group_id = #{groupId} AND m.user_id = #{userId}
+    </select>
+
+    <select id="selectEnabledGroupsByUserId" resultMap="optionMap">
+        SELECT g.group_id, g.group_name, g.description, m.member_role
+        FROM iam_cloud_drive_group_member m
+        INNER JOIN iam_cloud_drive_group g ON g.group_id = m.group_id
+        WHERE m.user_id = #{userId}
+          AND g.enabled = 1
+          AND m.membership_status = 'ACTIVE'
+        ORDER BY g.group_name ASC, g.group_id ASC
+    </select>
+
+    <select id="selectInvitedGroupsByUserId" resultMap="groupMap">
+        SELECT g.group_id, g.group_name, g.description, g.owner_user_id,
+               g.enabled, g.version, g.created_at, g.updated_at
+        FROM iam_cloud_drive_group_member m
+        INNER JOIN iam_cloud_drive_group g ON g.group_id = m.group_id
+        WHERE m.user_id = #{userId}
+          AND m.membership_status = 'INVITED'
+          AND g.enabled = 1
+        ORDER BY m.created_at DESC, g.group_id ASC
+    </select>
+
+    <select id="countInvitationsByUserId" resultType="long">
+        SELECT COUNT(*)
+        FROM iam_cloud_drive_group_member m
+        INNER JOIN iam_cloud_drive_group g ON g.group_id = m.group_id
+        WHERE m.user_id = #{userId}
+          AND m.membership_status = 'INVITED'
+          AND g.enabled = 1
+    </select>
+
+    <select id="selectRecipientExternalSubjects" resultType="string">
+        SELECT link.external_subject
+        FROM iam_cloud_drive_group_member m
+        INNER JOIN iam_user u ON u.user_id = m.user_id
+        INNER JOIN iam_external_identity_link link
+          ON link.user_id = m.user_id AND link.provider_code = #{providerCode}
+        WHERE m.group_id = #{groupId}
+          AND u.enabled = 1
+          AND u.user_status = 'ACTIVE'
+          AND m.membership_status = 'ACTIVE'
+        ORDER BY link.external_subject ASC
+    </select>
+
+    <select id="selectEnabledFilesByUserId" resultMap="fileMap">
+        SELECT f.group_id, g.group_name, f.external_file_id, f.share_uri,
+               f.file_name, f.relative_path, f.size_bytes, f.uploader_user_id,
+               uploader_link.external_subject AS uploader_external_subject, f.created_at
+        FROM iam_cloud_drive_group_member m
+        INNER JOIN iam_cloud_drive_group g ON g.group_id = m.group_id AND g.enabled = 1
+        INNER JOIN iam_cloud_drive_group_file f ON f.group_id = m.group_id
+        INNER JOIN iam_external_identity_link uploader_link
+          ON uploader_link.user_id = f.uploader_user_id AND uploader_link.provider_code = 'CLOUDREVE'
+        WHERE m.user_id = #{userId}
+          AND m.membership_status = 'ACTIVE'
+        <if test="cursorCreatedAt != null">
+          AND (
+            f.created_at &lt; #{cursorCreatedAt}
+            OR (
+              f.created_at = #{cursorCreatedAt}
+              AND (
+                f.external_file_id &gt; #{cursorExternalFileId}
+                OR (f.external_file_id = #{cursorExternalFileId} AND f.group_id &gt; #{cursorGroupId})
+              )
+            )
+          )
+        </if>
+        ORDER BY f.created_at DESC, f.external_file_id ASC, f.group_id ASC
+        LIMIT #{limit}
+    </select>
+
+    <select id="selectFilesByGroupAndExternalFileIdsForUpdate" resultMap="fileMap">
+        SELECT f.group_id, g.group_name, f.external_file_id, f.share_uri,
+               f.file_name, f.relative_path, f.size_bytes, f.uploader_user_id,
+               uploader_link.external_subject AS uploader_external_subject, f.created_at
+        FROM iam_cloud_drive_group_file f
+        INNER JOIN iam_cloud_drive_group g ON g.group_id = f.group_id
+        INNER JOIN iam_external_identity_link uploader_link
+          ON uploader_link.user_id = f.uploader_user_id AND uploader_link.provider_code = 'CLOUDREVE'
+        WHERE f.group_id = #{groupId}
+          AND f.external_file_id IN
+          <foreach collection="externalFileIds" item="externalFileId" open="(" separator="," close=")">
+              #{externalFileId}
+          </foreach>
+        ORDER BY f.external_file_id ASC
+        FOR UPDATE
+    </select>
+
+    <select id="selectEnabledFoldersByUserId" resultMap="folderMap">
+        SELECT f.group_id, g.group_name, f.relative_path, f.created_by_user_id, f.created_at
+        FROM iam_cloud_drive_group_member m
+        INNER JOIN iam_cloud_drive_group g ON g.group_id = m.group_id AND g.enabled = 1
+        INNER JOIN iam_cloud_drive_group_folder f ON f.group_id = m.group_id
+        WHERE m.user_id = #{userId}
+          AND m.membership_status = 'ACTIVE'
+        ORDER BY f.group_id ASC, f.relative_path ASC
+    </select>
+
+    <select id="countEnabledMembership" resultType="int">
+        SELECT COUNT(1)
+        FROM iam_cloud_drive_group_member m
+        INNER JOIN iam_cloud_drive_group g ON g.group_id = m.group_id
+        WHERE m.group_id = #{groupId}
+          AND m.user_id = #{userId}
+          AND g.enabled = 1
+          AND m.membership_status = 'ACTIVE'
+    </select>
+
+    <insert id="insertGroup" parameterType="com.luenthai.tos.identity.navigation.model.CloudDriveGroupRecord">
+        INSERT INTO iam_cloud_drive_group (
+            group_id, group_name, description, owner_user_id, enabled, version
+        ) VALUES (
+            #{groupId}, #{groupName}, #{description}, #{ownerUserId}, #{enabled}, 0
+        )
+    </insert>
+
+    <update id="updateGroupIfVersionMatches" parameterType="com.luenthai.tos.identity.navigation.model.CloudDriveGroupRecord">
+        UPDATE iam_cloud_drive_group
+        SET group_name = #{groupName},
+            description = #{description},
+            enabled = #{enabled},
+            version = version + 1
+        WHERE group_id = #{groupId}
+          AND version = #{version}
+    </update>
+
+    <delete id="deleteMembers">
+        DELETE FROM iam_cloud_drive_group_member
+        WHERE group_id = #{groupId}
+    </delete>
+
+    <insert id="insertMember">
+        INSERT INTO iam_cloud_drive_group_member (group_id, user_id, member_role, membership_status, responded_at)
+        VALUES (#{groupId}, #{userId}, #{memberRole}, 'ACTIVE', CURRENT_TIMESTAMP(6))
+    </insert>
+
+    <insert id="upsertInvitation">
+        INSERT INTO iam_cloud_drive_group_member (
+            group_id, user_id, member_role, membership_status, invited_by_user_id
+        ) VALUES (
+            #{groupId}, #{userId}, 'MEMBER', 'INVITED', #{invitedByUserId}
+        )
+        ON DUPLICATE KEY UPDATE
+            membership_status = IF(member_role = 'OWNER' OR membership_status = 'ACTIVE', membership_status, 'INVITED'),
+            invited_by_user_id = IF(member_role = 'OWNER' OR membership_status = 'ACTIVE', invited_by_user_id, VALUES(invited_by_user_id)),
+            responded_at = IF(member_role = 'OWNER' OR membership_status = 'ACTIVE', responded_at, NULL)
+    </insert>
+
+    <update id="updateInvitationStatus">
+        UPDATE iam_cloud_drive_group_member
+        SET membership_status = #{newStatus}, responded_at = CURRENT_TIMESTAMP(6)
+        WHERE group_id = #{groupId}
+          AND user_id = #{userId}
+          AND member_role = 'MEMBER'
+          AND membership_status = #{expectedStatus}
+    </update>
+
+    <delete id="deleteMember">
+        DELETE FROM iam_cloud_drive_group_member
+        WHERE group_id = #{groupId} AND user_id = #{userId} AND member_role = 'MEMBER'
+    </delete>
+
+    <insert id="upsertFolder" parameterType="com.luenthai.tos.identity.navigation.model.CloudDriveGroupFolderRecord">
+        INSERT INTO iam_cloud_drive_group_folder (group_id, relative_path, created_by_user_id)
+        VALUES (#{groupId}, #{relativePath}, #{createdByUserId})
+        ON DUPLICATE KEY UPDATE updated_at = CURRENT_TIMESTAMP(6)
+    </insert>
+
+    <insert id="upsertFile" parameterType="com.luenthai.tos.identity.navigation.model.CloudDriveGroupFileRecord">
+        INSERT INTO iam_cloud_drive_group_file (
+            group_id, external_file_id, share_uri, file_name, relative_path, size_bytes, uploader_user_id
+        ) VALUES (
+            #{groupId}, #{externalFileId}, #{shareUri}, #{fileName}, #{relativePath}, #{sizeBytes}, #{uploaderUserId}
+        )
+        ON DUPLICATE KEY UPDATE
+            share_uri = VALUES(share_uri),
+            file_name = VALUES(file_name),
+            relative_path = VALUES(relative_path),
+            size_bytes = VALUES(size_bytes),
+            uploader_user_id = VALUES(uploader_user_id),
+            updated_at = CURRENT_TIMESTAMP(6)
+    </insert>
+
+    <update id="updateFileRelativePathIfCurrent">
+        UPDATE iam_cloud_drive_group_file
+        SET relative_path = #{destinationRelativePath},
+            updated_at = CURRENT_TIMESTAMP(6)
+        WHERE group_id = #{groupId}
+          AND external_file_id = #{externalFileId}
+          AND relative_path = #{sourceRelativePath}
+    </update>
+</mapper>

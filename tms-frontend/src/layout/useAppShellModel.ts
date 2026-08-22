@@ -2,6 +2,7 @@
 import { useRoute, useRouter } from 'vue-router'
 
 import { useGlobalStore } from '../app/stores/globalStore'
+import { useAuthStore } from '../app/stores/authStore'
 import { toggleDarkModeWithTransition } from '../app/theme'
 import {
   getLocalizedModuleTitle,
@@ -15,7 +16,17 @@ import {
   type TosNavGroupDefinition,
   type TosNavParentDefinition,
 } from '../domain/moduleCatalog'
-import { getSidebarGroupIdentity, type SidebarGroupIdentity } from './sidebarIdentity'
+import { shouldShowModuleInSidebar } from '../domain/moduleAccess'
+import { launchCloudDriveSso } from '../features/cloud-drive/cloudDriveApi'
+import { getSidebarGroupIdentity } from './sidebarIdentity'
+import { resolveSidebarResizeState } from './appShellRuntime'
+import {
+  buildWorkspaceSearchItems,
+  splitWorkspaceSidebarGroups,
+  type SidebarCategory,
+  type SidebarGroup,
+  type SidebarNavParent,
+} from './workspaceNavigation'
 import { i18n, setI18nLanguage } from '../languages'
 import { getDocumentTitle as getLocalizedDocumentTitle } from '../languages/menuLanguage'
 import { koiLanguageToAppLanguage, normalizeKoiLanguage, type KoiLanguage } from '../languages/language'
@@ -33,42 +44,21 @@ import {
   type ServerInstallerPackage,
 } from '../pages/settings/settingsApi'
 
-interface SidebarCategory {
-  id: string
-  cat: TosModuleCategory
-  modules: TosModuleDefinition[]
-  parents: SidebarNavParent[]
-}
-
-interface SidebarNavParent {
-  id: string
-  parent: TosNavParentDefinition
-  modules: TosModuleDefinition[]
-}
-
-interface SidebarGroup extends TosNavGroupDefinition {
-  categories: SidebarCategory[]
-  hasSingleCategory: boolean
-  displayLabel: string
-  identity: SidebarGroupIdentity | null
-  isCollapsible: boolean
-  showLabel: boolean
-}
-
 export function useAppShellModel() {
   const route = useRoute()
   const router = useRouter()
   const globalStore = useGlobalStore()
+  const authStore = useAuthStore()
   const isSidebarHidden = ref(false)
   const isMobile = ref(false)
-  const expandedNavGroups = ref<Set<TosModuleGroup>>(new Set(['jessica', 'sophia', 'jane', 'eric', 'jason', 'finance-excel']))
+  const cloudDriveOpening = ref(false)
+  let sidebarHiddenBeforeMobile = false
+  const expandedNavGroups = ref<Set<TosModuleGroup>>(new Set())
   const expandedCategories = ref<Set<string>>(new Set())
   const expandedNavParents = ref<Set<string>>(
     new Set(tosNavGroups.flatMap((group) => getNavParentsByGroup(group.id).map((parent) => parent.id))),
   )
   const { isEnglish, setAppLanguage, t, text } = useAppLanguage()
-  const profileMenuRef = ref<HTMLElement | null>(null)
-  const profileMenuOpen = ref(false)
   
   interface ToastState {
     visible: boolean
@@ -219,6 +209,32 @@ export function useAppShellModel() {
       })
       .filter((group) => group.categories.length > 0),
   )
+
+  const workspaceSidebarSections = computed(() => splitWorkspaceSidebarGroups(
+    sidebarGroups.value,
+    authStore.user?.workspaceCodes ?? [],
+  ))
+
+  const workspaceSearchItems = computed(() => buildWorkspaceSearchItems(
+    workspaceSidebarSections.value,
+    {
+      getModuleLabel: getModuleNavLabel,
+      getModuleIcon,
+      assignedWorkspaceLabel: text('我的工作台'),
+      teamWorkspaceLabel: text('团队工作区'),
+      accessItems: [
+        ...(authStore.canOpenCloudDrive
+          ? [{
+              id: 'access:cloud-drive',
+              path: '/cloud-drive',
+              label: i18n.global.t('cloudDrive.title'),
+              description: text('共享云盘'),
+              icon: 'files',
+            }]
+          : []),
+      ],
+    },
+  ))
   
   const pageTitle = computed(() => {
     const activeModule = tosNavGroups
@@ -240,17 +256,6 @@ export function useAppShellModel() {
     isSidebarHidden.value ? t('app.sidebar.show') : t('app.sidebar.hide'),
   )
   
-  const displayDate = computed(() => {
-    const today = new Date()
-    const weekdays = isEnglish.value
-      ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-      : ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
-    const month = `${today.getMonth() + 1}`.padStart(2, '0')
-    const day = `${today.getDate()}`.padStart(2, '0')
-  
-    return `${month}/${day}${weekdays[today.getDay()]}`
-  })
-
   const languageOptions = computed(() => [
     {
       value: 'zh' as const,
@@ -298,10 +303,7 @@ export function useAppShellModel() {
   }
   
   function shouldShowInSidebar(module: TosModuleDefinition): boolean {
-    if (module.id === 'settings' || module.id === 'automation-templates') {
-      return false
-    }
-    return module.stage !== 'placeholder'
+    return shouldShowModuleInSidebar(module, authStore.permissionSet)
   }
   
   function isModuleActive(module: TosModuleDefinition): boolean {
@@ -360,32 +362,64 @@ export function useAppShellModel() {
     isSidebarHidden.value = !isSidebarHidden.value
   }
   
-  function toggleProfileMenu(): void {
-    profileMenuOpen.value = !profileMenuOpen.value
-  }
-
-  function closeProfileMenu(): void {
-    profileMenuOpen.value = false
-  }
-
   function openSettingsPage(): void {
-    closeProfileMenu()
     void router.push('/settings')
   }
 
   function openDownloadCenterPage(): void {
-    closeProfileMenu()
     void router.push('/download-center')
   }
 
   function openAutomationTemplatesPage(): void {
-    closeProfileMenu()
     void router.push('/automation-templates')
   }
 
   function openReleaseUpdatesPage(): void {
-    closeProfileMenu()
     void router.push('/release-updates')
+  }
+
+  function openAdminConsole(): void {
+    void router.push('/admin')
+  }
+
+  async function openCloudDriveFromNavigation(): Promise<void> {
+    if (cloudDriveOpening.value) {
+      return
+    }
+
+    cloudDriveOpening.value = true
+    try {
+      await launchCloudDriveSso()
+      showToast(
+        'info',
+        'external-link',
+        i18n.global.t('cloudDrive.title'),
+        i18n.global.t('cloudDrive.opened'),
+      )
+    } catch (error) {
+      const message = error instanceof Error && error.message.trim()
+        ? error.message
+        : i18n.global.t('cloudDrive.launchFailed')
+      showToast(
+        'error',
+        'warning',
+        i18n.global.t('cloudDrive.title'),
+        message,
+      )
+    } finally {
+      cloudDriveOpening.value = false
+    }
+  }
+
+  function navigateWorkspacePath(path: string): void {
+    if (path === '/cloud-drive') {
+      void openCloudDriveFromNavigation()
+      return
+    }
+
+    if (path && path !== route.fullPath) {
+      void router.push(path)
+    }
   }
 
   async function refreshInstallerUpdateHint(silent = true): Promise<void> {
@@ -492,21 +526,6 @@ export function useAppShellModel() {
     }
   }
 
-  function handleTopbarDocumentClick(event: MouseEvent): void {
-    if (!profileMenuOpen.value) return
-    const target = event.target
-    if (target instanceof Node && profileMenuRef.value?.contains(target)) {
-      return
-    }
-    closeProfileMenu()
-  }
-
-  function handleTopbarKeydown(event: KeyboardEvent): void {
-    if (event.key === 'Escape') {
-      closeProfileMenu()
-    }
-  }
-  
   function getGroupLabel(group: TosNavGroupDefinition): string {
     return isEnglish.value ? group.labelEn : group.label
   }
@@ -579,22 +598,26 @@ export function useAppShellModel() {
   }
   
   const handleResize = () => {
-    isMobile.value = window.innerWidth <= 992
-    if (isMobile.value) {
-      isSidebarHidden.value = true
-    }
+    const nextState = resolveSidebarResizeState({
+      isMobile: isMobile.value,
+      isHidden: isSidebarHidden.value,
+      hiddenBeforeMobile: sidebarHiddenBeforeMobile,
+    }, window.innerWidth <= 992)
+    isMobile.value = nextState.isMobile
+    isSidebarHidden.value = nextState.isHidden
+    sidebarHiddenBeforeMobile = nextState.hiddenBeforeMobile
   }
   
   onMounted(() => {
     handleResize()
-    void refreshReleaseNotice()
-    void refreshInstallerUpdateHint(true)
-    installerUpdateTimer = window.setInterval(() => {
+    if (authStore.canUsePortal) {
+      void refreshReleaseNotice()
       void refreshInstallerUpdateHint(true)
-    }, 30 * 60 * 1000)
+      installerUpdateTimer = window.setInterval(() => {
+        void refreshInstallerUpdateHint(true)
+      }, 30 * 60 * 1000)
+    }
     window.addEventListener('resize', handleResize)
-    document.addEventListener('click', handleTopbarDocumentClick)
-    document.addEventListener('keydown', handleTopbarKeydown)
   })
   
   onBeforeUnmount(() => {
@@ -603,10 +626,17 @@ export function useAppShellModel() {
       installerUpdateTimer = null
     }
     window.removeEventListener('resize', handleResize)
-    document.removeEventListener('click', handleTopbarDocumentClick)
-    document.removeEventListener('keydown', handleTopbarKeydown)
   })
   
+  watch(
+    () => workspaceSidebarSections.value.assignedWorkspaces.map((group) => group.id).join(','),
+    () => {
+      const groupIds = workspaceSidebarSections.value.assignedWorkspaces.map((group) => group.id)
+      expandedNavGroups.value = new Set([...expandedNavGroups.value, ...groupIds])
+    },
+    { immediate: true },
+  )
+
   watch(
     () => route.name,
     () => {
@@ -645,9 +675,10 @@ export function useAppShellModel() {
   )
 
   return {
+    authStore,
+    cloudDriveOpening,
     darkModeTooltip,
     dismissReleaseNotice,
-    displayDate,
     expandedCategories,
     getCategoryLabel,
     getModuleIcon,
@@ -668,6 +699,7 @@ export function useAppShellModel() {
     languageTooltip,
     openDownloadCenterPage,
     openAutomationTemplatesPage,
+    openAdminConsole,
     openReleaseUpdatesPage,
     openSettingsPage,
     pageTitle,
@@ -678,6 +710,8 @@ export function useAppShellModel() {
     releaseNoticeTitle,
     releaseNoticeVersionLabel,
     sidebarGroups,
+    workspaceSearchItems,
+    workspaceSidebarSections,
     sidebarToggleLabel,
     text,
     toast,
@@ -689,9 +723,7 @@ export function useAppShellModel() {
     toggleNavGroup,
     toggleNavParent,
     toggleSidebar,
-    toggleProfileMenu,
-    profileMenuOpen,
-    profileMenuRef,
+    navigateWorkspacePath,
   }
 }
 

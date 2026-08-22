@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest'
 import {
   findHomeModuleByActivityId,
   findHomePersonByModuleId,
+  getHomeModuleAnalyticsId,
   homeDashboardHistoryModules,
   homeDashboardHistoryModuleIds,
+  homeDashboardModuleIds,
   homePeople,
 } from './homeModel'
 
@@ -93,5 +95,16 @@ describe('homeModel', () => {
       'excel-tms-finance-work-sales',
       'tms-finance-work-sales',
     ]))
+  })
+
+  it('exposes a unique configured-module id list for dashboard coverage', () => {
+    expect(homeDashboardModuleIds.length).toBeGreaterThan(0)
+    expect(new Set(homeDashboardModuleIds).size).toBe(homeDashboardModuleIds.length)
+  })
+
+  it('normalizes process-history ids to catalog ids for coverage analytics', () => {
+    const module = findHomeModuleByActivityId('pdf-draft-packing-compare')
+
+    expect(module && getHomeModuleAnalyticsId(module)).toBe('draft-packing-compare')
   })
 })

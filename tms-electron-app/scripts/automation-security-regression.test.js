@@ -44,7 +44,6 @@ test('automation launcher accepts page manifest URLs only through the trusted TO
 test('local schedule APIs reject untrusted web origins and store credentials through DPAPI', () => {
   const source = readSource('automation-launcher/server.js')
   const schedulerSource = readSource('automation-launcher/local-scheduler.js')
-
   assert.match(source, /requestUrl\.pathname === '\/api\/schedules'/)
   assert.match(source, /isTrustedScheduleOrigin\(req\.headers\.origin\)/)
   assert.match(source, /https:\/\/ai\.tomwell\.net:56130/)

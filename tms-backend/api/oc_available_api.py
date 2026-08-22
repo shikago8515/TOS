@@ -7,9 +7,9 @@ import uuid
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 
-from api.oc_master_data_api import _actor, _read_xlsx_upload, _store_error, _xlsx_response
+from api.oc_master_data_api import _read_xlsx_upload, _store_error, _trusted_actor, _xlsx_response
 from api.oc_schemas import (
     StatusOverrideBatchPayload,
     StatusOverrideBatchRequest,
@@ -30,9 +30,14 @@ from utils.oc_store import (
     save_status_overrides_batch,
     upsert_status_overrides_batch,
 )
+from utils.request_identity import require_portal_data_scope
 
 
-router = APIRouter(prefix="/oc-available", tags=["OC Available"])
+router = APIRouter(
+    prefix="/oc-available",
+    tags=["OC Available"],
+    dependencies=[Depends(require_portal_data_scope)],
+)
 
 SortBy = Literal[
     "factory_code",
@@ -180,9 +185,8 @@ def get_matrix(
 @router.put("/status-overrides")
 def put_status_override(
     payload: StatusOverridePayload,
-    x_tos_user: str | None = Header(default=None),
+    actor: str = Depends(_trusted_actor),
 ) -> dict[str, Any]:
-    actor = _actor(x_tos_user)
     cell = payload.model_dump()
     try:
         save_status_overrides_batch([cell], actor)
@@ -200,9 +204,8 @@ def put_status_override(
 @router.put("/status-overrides/batch")
 def put_status_overrides_batch(
     payload: StatusOverrideBatchRequest | StatusOverrideBatchPayload,
-    x_tos_user: str | None = Header(default=None),
+    actor: str = Depends(_trusted_actor),
 ) -> dict[str, Any]:
-    actor = _actor(x_tos_user)
     try:
         if isinstance(payload, StatusOverrideBatchRequest):
             return save_status_overrides_batch(
@@ -232,7 +235,7 @@ def get_revision() -> dict[str, Any]:
 @router.post("/release-orders/import")
 async def import_release_orders(
     file: UploadFile = File(...),
-    x_tos_user: str | None = Header(default=None),
+    actor: str = Depends(_trusted_actor),
 ) -> dict[str, Any]:
     safe_name, content, sha256 = await _read_xlsx_upload(file)
     try:
@@ -259,7 +262,7 @@ async def import_release_orders(
             source_file_name=safe_name,
             source_file_sha256=sha256,
             rows=rows,
-            imported_by=_actor(x_tos_user),
+            imported_by=actor,
         )
     except Exception as exc:
         raise _store_error(exc) from exc

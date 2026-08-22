@@ -110,11 +110,18 @@ OC 业务表行数随工厂计划和 Release 快照变化，因此不在本设�
 | `duration_ms` | `bigint unsigned` | 否 |  | `0` | 处理耗时。 |
 | `started_at` | `datetime` | 是 |  |  | 开始时间。 |
 | `finished_at` | `datetime` | 是 |  |  | 完成时间。 |
+| `retention_at` | `datetime` | 是 | IDX |  | 下载中心预计清理时间。 |
+| `retention_hold` | `tinyint(1)` | 否 | IDX | `0` | 是否暂停自动清理。 |
+| `retention_policy_days` | `smallint unsigned` | 是 |  |  | 计算清理时间时采用的保留天数。 |
 | `created_at` | `datetime` | 否 | IDX | `CURRENT_TIMESTAMP` | 业务发生时间。 |
 | `updated_at` | `timestamp` | 否 |  | `CURRENT_TIMESTAMP` | 更新时间，自动更新。 |
 | `source_system` | `varchar(96)` | 否 |  | `tos` | 数据来源，如 `web-automation`、`frontend.process-history`、`backend.result-history`。 |
 
-索引：`PRIMARY(id)`, `uq_tos_activity_id(activity_id)`, `idx_tos_activity_created(created_at)`, `idx_tos_activity_person_created(person_id, created_at)`, `idx_tos_activity_module_created(module_id, created_at)`, `idx_tos_activity_status_created(status, created_at)`, `idx_tos_activity_type_created(activity_type, created_at)`
+索引：`PRIMARY(id)`, `uq_tos_activity_id(activity_id)`, `idx_tos_activity_created(created_at)`, `idx_tos_activity_person_created(person_id, created_at)`, `idx_tos_activity_module_created(module_id, created_at)`, `idx_tos_activity_status_created(status, created_at)`, `idx_tos_activity_type_created(activity_type, created_at)`, `idx_tos_activity_retention(retention_hold, status, retention_at, id)`
+
+### `tos_download_retention_settings` / `tos_download_retention_runs`
+
+用途：前者保存全局下载中心保留策略；后者记录每次定时或手动预演/清理的候选数、删除数、释放空间和失败原因。MinIO 删除仍由 `tos_object_cleanup_jobs` 异步执行，保留策略表不直接保存对象凭据。
 
 ### `tos_activity_files`
 

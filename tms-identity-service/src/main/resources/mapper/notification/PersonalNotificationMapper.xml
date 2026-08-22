@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.luenthai.tos.identity.notification.mapper.PersonalNotificationMapper">
+    <resultMap id="personalNotificationMap" type="com.luenthai.tos.identity.notification.model.PersonalNotificationRecord">
+        <id column="notification_id" property="notificationId"/>
+        <result column="tenant_id" property="tenantId"/>
+        <result column="source_tenant_id" property="sourceTenantId"/>
+        <result column="recipient_user_id" property="recipientUserId"/>
+        <result column="event_key" property="eventKey"/>
+        <result column="source_type" property="sourceType"/>
+        <result column="source_id" property="sourceId"/>
+        <result column="category" property="category"/>
+        <result column="severity" property="severity"/>
+        <result column="title" property="title"/>
+        <result column="message" property="message"/>
+        <result column="action_path" property="actionPath"/>
+        <result column="occurred_at" property="occurredAt"/>
+        <result column="read_at" property="readAt"/>
+        <result column="created_at" property="createdAt"/>
+    </resultMap>
+
+    <sql id="notificationColumns">
+        notification_id, tenant_id, source_tenant_id, recipient_user_id, event_key, source_type, source_id,
+        category, severity, title, message, action_path, occurred_at, read_at, created_at
+    </sql>
+
+    <select id="selectFeed" resultMap="personalNotificationMap">
+        SELECT <include refid="notificationColumns"/>
+        FROM iam_personal_notification
+        WHERE tenant_id = #{tenantId}
+          AND recipient_user_id = #{recipientUserId}
+        <if test="unreadOnly">
+          AND read_at IS NULL
+        </if>
+        <if test="cursorOccurredAt != null and cursorNotificationId != null">
+          AND (
+            occurred_at &lt; #{cursorOccurredAt}
+            OR (occurred_at = #{cursorOccurredAt} AND notification_id &lt; #{cursorNotificationId})
+          )
+        </if>
+        ORDER BY occurred_at DESC, notification_id DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="countUnread" resultType="int">
+        SELECT COUNT(1)
+        FROM iam_personal_notification
+        WHERE tenant_id = #{tenantId}
+          AND recipient_user_id = #{recipientUserId}
+          AND read_at IS NULL
+    </select>
+
+    <update id="markRead">
+        UPDATE iam_personal_notification
+        SET read_at = #{readAt}
+        WHERE notification_id = #{notificationId}
+          AND tenant_id = #{tenantId}
+          AND recipient_user_id = #{recipientUserId}
+          AND read_at IS NULL
+    </update>
+
+    <update id="markAllRead">
+        UPDATE iam_personal_notification
+        SET read_at = #{readAt}
+        WHERE tenant_id = #{tenantId}
+          AND recipient_user_id = #{recipientUserId}
+          AND read_at IS NULL
+    </update>
+
+    <insert id="insertIfAbsent" parameterType="com.luenthai.tos.identity.notification.model.PersonalNotificationRecord">
+        INSERT IGNORE INTO iam_personal_notification (
+            notification_id, tenant_id, source_tenant_id, recipient_user_id, event_key, source_type, source_id,
+            category, severity, title, message, action_path, occurred_at, read_at
+        ) VALUES (
+            #{notificationId}, #{tenantId}, #{sourceTenantId}, #{recipientUserId}, #{eventKey}, #{sourceType}, #{sourceId},
+            #{category}, #{severity}, #{title}, #{message}, #{actionPath}, #{occurredAt}, NULL
+        )
+    </insert>
+
+    <insert id="insertBatchIfAbsent">
+        INSERT IGNORE INTO iam_personal_notification (
+            notification_id, tenant_id, source_tenant_id, recipient_user_id, event_key, source_type, source_id,
+            category, severity, title, message, action_path, occurred_at, read_at
+        ) VALUES
+        <foreach collection="records" item="record" separator=",">
+            (
+                #{record.notificationId}, #{record.tenantId}, #{record.sourceTenantId},
+                #{record.recipientUserId}, #{record.eventKey}, #{record.sourceType}, #{record.sourceId},
+                #{record.category}, #{record.severity}, #{record.title}, #{record.message},
+                #{record.actionPath}, #{record.occurredAt}, NULL
+            )
+        </foreach>
+    </insert>
+
+    <select id="selectByRecipientSourceAndEventKey" resultMap="personalNotificationMap">
+        SELECT <include refid="notificationColumns"/>
+        FROM iam_personal_notification
+        WHERE recipient_user_id = #{recipientUserId}
+          AND source_type = #{sourceType}
+          AND event_key = #{eventKey}
+    </select>
+</mapper>

@@ -59,6 +59,9 @@ export const homePeople: HomePersonGroup[] = homePersonGroupIds.map((groupId) =>
 })
 
 export const homeDashboardModules = homePeople.flatMap((person) => person.modules)
+export const homeDashboardModuleIds: string[] = uniqueModuleIds(
+  homeDashboardModules.map((module) => module.id),
+)
 const homePersonGroupIdSet = new Set<TosModuleGroup>(homePersonGroupIds)
 
 export const homeDashboardHistoryModules: ProcessHistoryModuleDefinition[] = processHistoryPeople
@@ -92,6 +95,43 @@ export function getHomePersonLabel(person: HomePersonGroup, isEnglish: boolean):
 
 export function getHomeModuleLabel(module: TosModuleDefinition, isEnglish: boolean): string {
   return isEnglish ? module.navLabelEn : module.navLabel
+}
+
+export function getHomeModuleAnalyticsId(module: TosModuleDefinition): string {
+  return (module as Partial<ProcessHistoryModuleDefinition>).catalogId || module.id
+}
+
+const friendlyModuleNameMap = new Map<string, { zh: string; en: string }>([
+  ['excel-jessca', { zh: 'Jessca 发票核对', en: 'Jessca Invoice Reconciliation' }],
+  ['pdf-draft-packing-compare', { zh: '产地证核对', en: 'Certificate of Origin Check' }],
+  ['excel-tms-finance-work-sales', { zh: 'Work Sales 销售采购核对', en: 'Work Sales Reconciliation' }],
+  ['excel-tms-finance-internal-reconciliation', { zh: '内销对账', en: 'Internal Reconciliation' }],
+  ['jessca-tc-inv-template', { zh: 'TC INV 模板生成', en: 'TC INV Template' }],
+  ['jessca-packing-goods-description-check', { zh: 'Packing 品名检测', en: 'Packing Description Check' }],
+])
+
+export function resolveFriendlyActivityModuleLabel(
+  moduleId?: string,
+  rawLabel?: string,
+  isEnglish = false,
+): string {
+  if (!moduleId && !rawLabel) return ''
+  const directOverride = moduleId ? friendlyModuleNameMap.get(moduleId) : undefined
+  if (directOverride) {
+    return isEnglish ? directOverride.en : directOverride.zh
+  }
+  const rawOverride = rawLabel ? friendlyModuleNameMap.get(rawLabel) : undefined
+  if (rawOverride) {
+    return isEnglish ? rawOverride.en : rawOverride.zh
+  }
+  const matchedModule = findHomeModuleByActivityId(moduleId)
+    || (rawLabel ? findHomeModuleByActivityId(rawLabel) : undefined)
+  if (matchedModule) {
+    return isEnglish
+      ? (matchedModule.navLabelEn || matchedModule.titleEn)
+      : (matchedModule.navLabel || matchedModule.title)
+  }
+  return rawLabel || moduleId || ''
 }
 
 function uniqueModuleIds(moduleIds: string[]): string[] {

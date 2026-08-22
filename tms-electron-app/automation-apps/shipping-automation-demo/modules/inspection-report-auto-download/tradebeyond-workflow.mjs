@@ -1,6 +1,11 @@
 import { access, mkdir, open, readFile, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 
+import {
+  resultWorkbookFileName,
+  writeInspectionReportResultWorkbook,
+} from "./artifacts.mjs";
+
 import { attachActiveRunBrowserSession } from "../../shared/active-run-browser-session.mjs";
 import {
   persistInspectionReportAutoDownloadCheckpoint,
@@ -10,11 +15,21 @@ import {
   buildInspectionReportChromeLaunchOptions,
   INSPECTION_REPORT_BROWSER_ENGINE,
 } from "./browser-launch.mjs";
+import {
+  attachTradeBeyondAuthorizationRefreshToken,
+  readTradeBeyondAuthorizationRefreshToken,
+} from "./tradebeyond-session.mjs";
 
 const TRADEBEYOND_ORIGIN = "https://adidas.tradebeyond.com";
 const CURRENT_USER_API_PATH = "/api/users/current";
+const WORKING_FOR_USERS_API_PATH = "/api/users/getWorkingForUserList/id=";
 const CHECK_SWITCH_VENDOR_API_PATH = "/api/users/checkSwitchVendor/domainId=";
+const SWITCH_USER_API_PATH = "/api/users/switchUser?domainId=";
+const SWITCH_USERS_API_PATH = "/api/users/getSwitchUserList/id=";
 const AUTH_LOGIN_API_PATH = "/api/auth/login";
+const AUTH_REFRESH_API_PATH = "/api/auth/refresh";
+const OAUTH_TOKEN_API_PATH = "/oauth2/token";
+const OAUTH_CLIENT_AUTHORIZATION = `Basic ${Buffer.from("cbx:cbx@123").toString("base64")}`;
 const INSPECTION_REPORT_VIEW_API_PATH = "/api/views/v2/inspectReportView";
 const INSPECTION_REPORT_LIST_API_PATH = "/api/inspectReport/view/inspectReportView";
 const INSPECTION_REPORT_DETAIL_API_PATH = "/api/inspect_reports";
@@ -31,11 +46,13 @@ const DEFAULT_FAILED_QUEUE_RETRY_DELAY_MS = 750;
 const DEFAULT_FAILED_QUEUE_MAX_ATTEMPTS = 3;
 const DEFAULT_BROWSER_RESTART_ATTEMPTS = 3;
 const DEFAULT_BROWSER_RESTART_DELAY_MS = 1000;
+const DEFAULT_BROWSER_DISCONNECT_DRAIN_DELAY_MS = 3500;
 const DEFAULT_BROWSER_SESSION_REPORT_LIMIT = 24;
 const DEFAULT_WORKER_RECYCLE_REPORT_LIMIT = 8;
 const KNOWN_PREVIEW_VERSION_FALLBACKS = [0, 1, 2];
 const MIN_PDF_BYTES = 1024;
 const MAX_LIST_PAGES = 500;
+const DEFAULT_BROWSER_AUTH_TTL_MS = 24 * 60 * 60 * 1000;
 const INSPECTION_REPORT_FACTORY_AUTHORIZATION = Symbol("inspection-report-factory-authorization");
 
 export function resolveInspectionReportDownloadConcurrency(options = {}) {
@@ -298,6 +315,7 @@ export async function fetchTradeBeyondInspectionReportFilterOptions(options = {}
     config: options.config,
     fetchImpl: options.fetchImpl || globalThis.fetch,
     headers: options.authorization?.headers || options.headers,
+    log: options.log,
   };
   // The inspector control is editable, so it only needs a useful live candidate
   // list. Scanning every historical report page made a simple refresh take tens
@@ -313,7 +331,10 @@ export async function fetchTradeBeyondInspectionReportFilterOptions(options = {}
     }), requestOptions),
   ]);
   const fields = resolveTradeBeyondInspectionReportFilterFields(viewPayload);
-  const factories = extractTradeBeyondFactories(currentUser);
+  const factories = await fetchTradeBeyondWorkingForFactories(currentUser, {
+    baseUrl,
+    ...requestOptions,
+  });
   const records = extractTradeBeyondInspectionReportRecords(reportPayload);
   const inspectors = Array.from(new Set(records.flatMap((record) => record.inspectors || [])))
     .sort((left, right) => left.localeCompare(right, "en", { sensitivity: "base" }));
@@ -330,14 +351,12 @@ export async function switchTradeBeyondWorkingFactoryAuthorization(options = {})
   const factory = options.factory && typeof options.factory === "object"
     ? options.factory
     : { domainId: options.factory };
+  const workingForUserId = resolveTradeBeyondWorkingForUserId(factory);
   const domainId = resolveTradeBeyondFactoryDomainId(factory);
-  const factoryName = String(factory.name || factory.code || domainId || "").trim();
-  if (!domainId) {
-    const error = new Error(`TradeBeyond 未返回工厂 ${factoryName || "未知"} 的 Working For domainId，请刷新工厂列表后重试。`);
-    error.code = "TRADEBEYOND_FACTORY_DOMAIN_ID_MISSING";
-    error.statusCode = 409;
-    throw error;
-  }
+  // A TradeBeyond login can expose several Working For factories that all
+  // share the same user id. The vendor domain is the actual factory context.
+  const factoryContextId = domainId || workingForUserId;
+  const factoryName = String(factory.name || factory.code || factoryContextId || "").trim();
 
   const sourceHeaders = {
     ...(options.authorization?.headers || options.headers || {}),
@@ -348,7 +367,189 @@ export async function switchTradeBeyondWorkingFactoryAuthorization(options = {})
     error.code = "TRADEBEYOND_REQUEST_AUTH_EXPIRED";
     throw error;
   }
-  const sourceDomainId = readTradeBeyondBearerClaims(sourceAuthorization).domain_id;
+  const sourceClaims = readTradeBeyondBearerClaims(sourceAuthorization);
+  const sourceWorkingForUserId = resolveTradeBeyondWorkingForUserId(sourceClaims);
+  const sourceDomainId = String(
+    options.authorization?.factoryDomainId
+      || resolveTradeBeyondAuthorizationDomainId(sourceClaims),
+  ).trim();
+  const sameWorkingForUser = Boolean(
+    workingForUserId
+    && sourceWorkingForUserId
+    && sourceWorkingForUserId.toUpperCase() === workingForUserId.toUpperCase(),
+  );
+  const sameFactoryDomain = Boolean(
+    domainId
+    && sourceDomainId
+    && sourceDomainId.toUpperCase() === domainId.toUpperCase(),
+  );
+  if (sameFactoryDomain || (!domainId && sameWorkingForUser)) {
+    return {
+      ...(options.authorization || {}),
+      factoryDomainId: factoryContextId,
+      factoryName,
+      headers: sourceHeaders,
+    };
+  }
+
+  if (workingForUserId) {
+    const refreshToken = readTradeBeyondAuthorizationRefreshToken(options.authorization);
+    if (!refreshToken) {
+      const error = new Error(
+        `TradeBeyond 工厂 ${factoryName || workingForUserId} 需要刷新授权，请重新执行一次浏览器登录后重试。`,
+      );
+      error.code = "TRADEBEYOND_REFRESH_TOKEN_MISSING";
+      error.statusCode = 401;
+      throw error;
+    }
+    const requestOptions = {
+      fetchImpl: options.fetchImpl || globalThis.fetch,
+      requestTimeoutMs: requestTimeout(options.config),
+    };
+    if (domainId) {
+      const vendorDisabled = await fetchTradeBeyondJson(new URL(
+        `${CHECK_SWITCH_VENDOR_API_PATH}${encodeURIComponent(domainId)}`,
+        baseUrl,
+      ).toString(), {
+        allowPrimitive: true,
+        config: options.config,
+        fetchImpl: requestOptions.fetchImpl,
+        headers: sourceHeaders,
+        log: options.log,
+      });
+      if (vendorDisabled === true) {
+        const error = new Error(`TradeBeyond 工厂 ${factoryName || domainId} 已停用，无法切换。`);
+        error.code = "TRADEBEYOND_FACTORY_DISABLED";
+        error.statusCode = 409;
+        throw error;
+      }
+      options.log?.("TradeBeyond factory switch validation completed.", {
+        domainId,
+        factoryName,
+      });
+      const switchUserResponse = await fetchWithTimeout(new URL(
+        `${SWITCH_USER_API_PATH}${encodeURIComponent(domainId)}`,
+        baseUrl,
+      ).toString(), {
+        ...requestOptions,
+        body: "{}",
+        headers: {
+          Accept: "application/json, text/plain, */*",
+          ...sourceHeaders,
+          "Content-Type": "application/json",
+        },
+        method: "POST",
+      });
+      assertTradeBeyondResponseOk(switchUserResponse, `切换工厂域 ${factoryName || domainId}`);
+      await switchUserResponse.text().catch(() => "");
+      options.log?.("TradeBeyond factory domain switch completed.", {
+        domainId,
+        factoryName,
+      });
+    }
+    const tokenForm = new URLSearchParams();
+    tokenForm.set("refresh_token", refreshToken);
+    tokenForm.set("grant_type", "refresh_token");
+    tokenForm.set("workingForUserId", workingForUserId);
+    const tokenResponse = await fetchWithTimeout(new URL(OAUTH_TOKEN_API_PATH, baseUrl).toString(), {
+      ...requestOptions,
+      body: tokenForm.toString(),
+      headers: {
+        Accept: "application/json, text/plain, */*",
+        Authorization: OAUTH_CLIENT_AUTHORIZATION,
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      method: "POST",
+    });
+    assertTradeBeyondResponseOk(tokenResponse, `切换 Working For 工厂 ${factoryName || workingForUserId}`);
+    const tokenResponseText = await readTradeBeyondResponseText(
+      tokenResponse,
+      `读取工厂 ${factoryName || workingForUserId} OAuth 授权`,
+    );
+    const targetToken = parseTradeBeyondBearerToken(
+      readTradeBeyondResponseHeader(tokenResponse, "authorization"),
+      readTradeBeyondResponseHeader(tokenResponse, "x-access-token"),
+      tokenResponseText,
+    );
+    if (!targetToken) {
+      const diagnostics = describeTradeBeyondSwitchResponse(tokenResponse, tokenResponseText);
+      options.log?.("TradeBeyond Working For OAuth response did not expose an access token.", {
+        factoryName,
+        workingForUserId,
+        ...diagnostics,
+      });
+      const error = new Error(`TradeBeyond 切换工厂 ${factoryName || workingForUserId} 后未返回有效 Bearer 令牌。`);
+      error.code = "TRADEBEYOND_FACTORY_SWITCH_TOKEN_MISSING";
+      error.diagnostics = diagnostics;
+      throw error;
+    }
+    options.log?.("TradeBeyond Working For OAuth refresh completed.", {
+      domainId,
+      factoryName,
+      workingForUserIdPresent: Boolean(workingForUserId),
+    });
+    const targetClaims = readTradeBeyondBearerClaims(`Bearer ${targetToken}`);
+    const targetWorkingForUserId = resolveTradeBeyondWorkingForUserId(targetClaims);
+    if (
+      targetWorkingForUserId
+      && targetWorkingForUserId.toUpperCase() !== workingForUserId.toUpperCase()
+    ) {
+      const error = new Error(`TradeBeyond 切换工厂 ${factoryName || workingForUserId} 后返回了不匹配的 Working For 授权。`);
+      error.code = "TRADEBEYOND_FACTORY_SWITCH_CONTEXT_MISMATCH";
+      throw error;
+    }
+    // The refreshed JWT keeps the login account's owning domain. The selected
+    // vendor domain is maintained by the preceding switchUser(domainId)
+    // server-side context, so comparing the JWT domain with the selected
+    // factory would reject valid switches.
+
+    const targetAuthorization = `Bearer ${targetToken}`;
+    const targetHeaders = {
+      ...sourceHeaders,
+      Authorization: targetAuthorization,
+    };
+    delete targetHeaders.authorization;
+    const createResponse = await fetchWithTimeout(
+      new URL(`${AUTH_LOGIN_API_PATH}?action=CREATE`, baseUrl).toString(),
+      {
+        ...requestOptions,
+        body: targetToken,
+        headers: {
+          Accept: "application/json, text/plain, */*",
+          ...targetHeaders,
+          "Content-Type": "text/plain",
+        },
+        method: "POST",
+      },
+    );
+    assertTradeBeyondResponseOk(createResponse, `建立工厂 ${factoryName || workingForUserId} 请求会话`);
+    await createResponse.text().catch(() => "");
+    options.log?.("TradeBeyond factory request session completed.", {
+      domainId,
+      factoryName,
+    });
+
+    const switchedAuthorization = {
+      ...(options.authorization || {}),
+      authMethod: `${options.authorization?.authMethod || "request"}+working-for-request`,
+      expiresAt: new Date(resolveTradeBeyondJwtExpiryMilliseconds(targetToken)).toISOString(),
+      factoryDomainId: factoryContextId,
+      factoryName,
+      headers: targetHeaders,
+    };
+    return attachTradeBeyondAuthorizationRefreshToken(
+      switchedAuthorization,
+      parseTradeBeyondRefreshToken(tokenResponseText),
+    );
+  }
+
+  if (!domainId) {
+    const error = new Error(`TradeBeyond 未返回工厂 ${factoryName || "未知"} 的 Working For 用户 ID，请刷新工厂列表后重试。`);
+    error.code = "TRADEBEYOND_FACTORY_CONTEXT_ID_MISSING";
+    error.statusCode = 409;
+    throw error;
+  }
+
   if (String(sourceDomainId || "").trim().toUpperCase() === domainId.toUpperCase()) {
     return {
       ...(options.authorization || {}),
@@ -374,10 +575,24 @@ export async function switchTradeBeyondWorkingFactoryAuthorization(options = {})
     },
   });
   assertTradeBeyondResponseOk(switchResponse, `切换 Working For 工厂 ${factoryName || domainId}`);
-  const targetToken = parseTradeBeyondBearerToken(await switchResponse.text());
+  const switchResponseText = await switchResponse.text();
+  const targetToken = parseTradeBeyondBearerToken(
+    readTradeBeyondResponseHeader(switchResponse, "authorization"),
+    readTradeBeyondResponseHeader(switchResponse, "x-access-token"),
+    readTradeBeyondResponseHeader(switchResponse, "x-auth-token"),
+    readTradeBeyondResponseHeader(switchResponse, "access-token"),
+    switchResponseText,
+  );
   if (!targetToken) {
+    const diagnostics = describeTradeBeyondSwitchResponse(switchResponse, switchResponseText);
+    options.log?.("TradeBeyond Working For switch response did not expose a supported Bearer token.", {
+      factoryDomainId: domainId,
+      factoryName,
+      ...diagnostics,
+    });
     const error = new Error(`TradeBeyond 切换工厂 ${factoryName || domainId} 后未返回有效 Bearer 令牌。`);
     error.code = "TRADEBEYOND_FACTORY_SWITCH_TOKEN_MISSING";
+    error.diagnostics = diagnostics;
     throw error;
   }
 
@@ -404,6 +619,7 @@ export async function switchTradeBeyondWorkingFactoryAuthorization(options = {})
   return {
     ...(options.authorization || {}),
     authMethod: `${options.authorization?.authMethod || "request"}+working-for-request`,
+    expiresAt: new Date(resolveTradeBeyondJwtExpiryMilliseconds(targetToken)).toISOString(),
     factoryDomainId: domainId,
     factoryName,
     headers: targetHeaders,
@@ -588,7 +804,7 @@ export async function runInspectionReportAutoDownloadWorkflow(options) {
         browserVisible: false,
         downloadConcurrency,
       });
-      dateDiscovery = await discoverInspectionReportsAfterReportDate({
+      const discoverByDate = () => discoverInspectionReportsAfterReportDate({
         authorization,
         baseUrl,
         config: options.config,
@@ -601,7 +817,28 @@ export async function runInspectionReportAutoDownloadWorkflow(options) {
         factories: options.workbook.factories,
         filterFields: options.workbook.filterFields,
         log,
+        onAuthorizationRotated: async (rotatedAuthorization) => {
+          await sessionManager.updateRequestAuthorization?.(rotatedAuthorization);
+        },
       });
+      try {
+        dateDiscovery = await discoverByDate();
+      } catch (error) {
+        const canRepairRotatedAuthorization = error?.code === "TRADEBEYOND_REQUEST_AUTH_EXPIRED"
+          && options.credentials?.username
+          && options.credentials?.password;
+        if (!canRepairRotatedAuthorization) throw error;
+        log("TradeBeyond factory refresh token was rotated; rebuilding the shared session once.", {
+          runId: activeRun?.runId || "",
+        });
+        authorization = await sessionManager.getRequestAuthorization({
+          credentials: options.credentials,
+          forceBrowserRefresh: true,
+          forceCredentialLogin: true,
+        });
+        authMethod = authorization.authMethod || authMethod;
+        dateDiscovery = await discoverByDate();
+      }
       options.workbook = {
         ...options.workbook,
         groups: dateDiscovery.groups,
@@ -858,6 +1095,23 @@ export async function runInspectionReportAutoDownloadWorkflow(options) {
       progress: activeRun?.progress || null,
     };
 
+    const resultWorkbookSequence = resolveInspectionReportResultWorkbookSequence(
+      options.downloadFolderName || path.basename(options.downloadDirectory),
+    );
+    const requestedResultExcelFileName = resultWorkbookFileName(
+      result.generatedAt,
+      resultWorkbookSequence,
+    );
+    const resultExcelPath = await resolveUnusedFilePath(
+      options.downloadDirectory,
+      requestedResultExcelFileName,
+    );
+    const resultExcelFileName = path.basename(resultExcelPath);
+    result.resultExcelFileName = resultExcelFileName;
+    result.resultExcelPath = resultExcelPath;
+    result.message = `${result.message} 结果 Excel 已保存。`;
+    await writeInspectionReportResultWorkbook(resultExcelPath, result, options.exceljs);
+
     setRunProgress(activeRun, {
       phase: terminalStatus,
       message: result.message,
@@ -870,6 +1124,7 @@ export async function runInspectionReportAutoDownloadWorkflow(options) {
       currentInspectionReportNumbers: [],
       currentPoNumbers: [],
       downloadedFilePaths,
+      resultExcelPath,
       percent: 100,
     });
 
@@ -964,7 +1219,10 @@ export async function prepareTradeBeyondInspectionReportsForPo(options) {
       ),
       detailPreflightRecovered,
       factoryDomainId: String(record.factoryDomainId || "").trim(),
+      factoryWorkingForUserId: String(record.factoryWorkingForUserId || "").trim(),
       factoryName: String(record.factoryName || record.factory || "").trim(),
+      inspectors: Array.isArray(record.inspectors) ? record.inspectors : [],
+      reportDate: String(record.reportDate || "").trim(),
       reportNo: record.reportNo,
       version: reportVersion,
     };
@@ -1121,13 +1379,18 @@ export async function renderPreparedInspectionReportGroups(options) {
               });
             },
           });
-          await refreshInspectionReportFactoryAuthorizations({
+          const rotatedAuthorization = await refreshInspectionReportFactoryAuthorizations({
             authorization: options.authorization,
             baseUrl: options.baseUrl,
             config: options.config,
             fetchImpl: options.fetchImpl,
             groupResults: options.groupResults,
+            log: options.log,
           });
+          if (rotatedAuthorization) {
+            options.authorization = rotatedAuthorization;
+            await options.sessionManager.updateRequestAuthorization?.(rotatedAuthorization);
+          }
           recoverable = true;
           options.log?.("Refreshed the TradeBeyond authorization during a long PDF batch.", {
             browserSessionCount,
@@ -1169,11 +1432,24 @@ export async function renderPreparedInspectionReportGroups(options) {
         30_000,
         browserRestartDelayMs * restartBackoffLevel,
       );
+      const browserDisconnectDrainDelayMs = error.browserWasDisconnected
+        ? Math.max(
+          0,
+          Number(
+            options.config?.inspectionReportBrowserDisconnectDrainDelayMs
+              ?? DEFAULT_BROWSER_DISCONNECT_DRAIN_DELAY_MS,
+          ) || 0,
+        )
+        : 0;
+      const browserRecoveryDelayMs = Math.max(
+        effectiveBrowserRestartDelayMs,
+        browserDisconnectDrainDelayMs,
+      );
       setRunProgress(options.activeRun, {
         phase: "恢复隐藏浏览器",
         message: `隐藏 Chromium 意外断开，正在第 ${browserRestartCount} 次自动重建会话；任务会保留已完成 PDF 并持续运行。`,
         browserRestartCount,
-        browserRestartBackoffMs: effectiveBrowserRestartDelayMs,
+        browserRestartBackoffMs: browserRecoveryDelayMs,
         browserRestartThresholdExceeded: consecutiveBrowserRestartCount > maxBrowserRestarts,
         consecutiveBrowserRestartCount,
         browserSessionCount,
@@ -1191,8 +1467,8 @@ export async function renderPreparedInspectionReportGroups(options) {
         madeFileProgress,
         pendingGroupCount: pendingGroups.length,
       });
-      if (effectiveBrowserRestartDelayMs > 0) {
-        await new Promise((resolve) => setTimeout(resolve, effectiveBrowserRestartDelayMs));
+      if (browserRecoveryDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, browserRecoveryDelayMs));
       }
     }
   }
@@ -1339,6 +1615,15 @@ async function renderPreparedInspectionReportGroupsInOneBrowserSession(options) 
             try {
               const reportAuthorization = report[INSPECTION_REPORT_FACTORY_AUTHORIZATION]
                 || options.authorization;
+              await synchronizeTradeBeyondBrowserAuthorization(
+                worker.context,
+                reportAuthorization,
+                {
+                  baseUrl: options.baseUrl,
+                  log: options.log,
+                  worker,
+                },
+              );
               const renderedVersion = await renderTradeBeyondInspectionReportPdfWithRetry({
                 activeRun: options.activeRun,
                 authorization: reportAuthorization,
@@ -1362,6 +1647,9 @@ async function renderPreparedInspectionReportGroupsInOneBrowserSession(options) 
                 downloadSource: "tradebeyond-original-preview-headless-pdf",
                 fileName: path.basename(filePath),
                 filePath,
+                factoryName: String(report.factoryName || "").trim(),
+                inspectors: Array.isArray(report.inspectors) ? report.inspectors : [],
+                reportDate: String(report.reportDate || "").trim(),
                 reportNo: report.reportNo,
                 size: fileStat.size,
                 version: renderedVersion,
@@ -1419,6 +1707,11 @@ async function renderPreparedInspectionReportGroupsInOneBrowserSession(options) 
                     browser: browserSession.browser,
                   })
                 );
+                // This branch is entered only after the current browser run is
+                // considered terminated. Playwright can briefly continue to
+                // report isConnected() while close propagation is in flight,
+                // so mark it explicitly for the cross-session request drain.
+                interruptedError.browserWasDisconnected = true;
                 setRunProgress(options.activeRun, {
                   currentPoNumber: poNumber,
                   currentReportNumber: report.reportNo,
@@ -1577,7 +1870,7 @@ async function createInspectionReportRenderWorker(options) {
     storageState: options.storageState,
   });
   try {
-    await installTradeBeyondBearerRoute(context, {
+    const routeAuthorization = await installTradeBeyondBearerRoute(context, {
       authorization: options.authorization,
       authorizationByReportNo: options.authorizationByReportNo,
       baseUrl: options.baseUrl,
@@ -1589,6 +1882,8 @@ async function createInspectionReportRenderWorker(options) {
       context,
       page,
       processedReportCount: 0,
+      routeAuthorization,
+      synchronizedAuthorization: options.authorization,
       workerIndex: options.workerIndex,
     };
   } catch (error) {
@@ -1705,6 +2000,8 @@ async function replaceInspectionReportRenderWorker(options) {
     options.worker.context = replacement.context;
     options.worker.page = replacement.page;
     options.worker.processedReportCount = 0;
+    options.worker.routeAuthorization = replacement.routeAuthorization;
+    options.worker.synchronizedAuthorization = replacement.synchronizedAuthorization;
     options.worker.available = true;
   } catch (replacementError) {
     options.worker.available = false;
@@ -1785,8 +2082,10 @@ function markTradeBeyondWorkflowInterrupted(error, stage) {
 }
 
 export async function installTradeBeyondBearerRoute(context, options) {
-  const authorization = readAuthorizationHeader(options.authorization?.headers);
-  if (!/^Bearer\s+\S+/i.test(authorization)) {
+  const routeState = {
+    authorization: options.authorization,
+  };
+  if (!/^Bearer\s+\S+/i.test(readAuthorizationHeader(routeState.authorization?.headers))) {
     throw new Error("隐藏 Chromium 缺少官方登录会话生成的 Bearer 授权。");
   }
   const authorizationByReportNo = options.authorizationByReportNo instanceof Map
@@ -1801,15 +2100,132 @@ export async function installTradeBeyondBearerRoute(context, options) {
     const reportAuthorization = readAuthorizationHeader(
       authorizationByReportNo.get(reportNo)?.headers,
     );
+    const fallbackAuthorization = readAuthorizationHeader(routeState.authorization?.headers);
+    const requestAuthorization = readAuthorizationHeader(headers);
+    const preserveOfficialOauthClientAuthorization = /\/oauth2\/token(?:[?#]|$)/i.test(
+      String(requestUrl || ""),
+    ) && /^Basic\s+\S+/i.test(requestAuthorization);
     await route.continue({
       headers: {
         ...headers,
-        Authorization: /^Bearer\s+\S+/i.test(reportAuthorization)
-          ? reportAuthorization
-          : authorization,
+        Authorization: preserveOfficialOauthClientAuthorization
+          ? requestAuthorization
+          : /^Bearer\s+\S+/i.test(reportAuthorization)
+            ? reportAuthorization
+            : fallbackAuthorization,
       },
     });
   });
+  return {
+    setDefaultAuthorization(authorization) {
+      const header = readAuthorizationHeader(authorization?.headers);
+      if (!/^Bearer\s+\S+/i.test(header)) {
+        throw new Error("隐藏 Chromium 无法切换到缺少 Bearer 令牌的报告会话。");
+      }
+      routeState.authorization = authorization;
+    },
+  };
+}
+
+export async function synchronizeTradeBeyondBrowserAuthorization(context, authorization, options = {}) {
+  if (options.worker?.synchronizedAuthorization === authorization) {
+    options.worker?.routeAuthorization?.setDefaultAuthorization(authorization);
+    return false;
+  }
+  const bearerHeader = readAuthorizationHeader(authorization?.headers);
+  const accessToken = bearerHeader.replace(/^Bearer\s+/i, "").trim();
+  const refreshToken = readTradeBeyondAuthorizationRefreshToken(authorization);
+  if (!accessToken || !refreshToken) {
+    const error = new Error("隐藏 Chromium 缺少当前工厂的完整 access/refresh 会话。");
+    error.code = "TRADEBEYOND_BROWSER_AUTH_INCOMPLETE";
+    error.statusCode = 401;
+    throw error;
+  }
+  const requestContext = context?.request;
+  if (!requestContext || typeof requestContext.post !== "function") {
+    throw new Error("当前隐藏 Chromium 不支持同步 TradeBeyond 浏览器会话。");
+  }
+  const baseUrl = normalizeTradeBeyondOrigin(options.baseUrl);
+  const refreshExpiresAtMs = resolveTradeBeyondJwtExpiryMilliseconds(refreshToken);
+  const refreshCreateResponse = await requestContext.post(
+    new URL(
+      `${AUTH_REFRESH_API_PATH}?action=CREATE&expireSeconds=${encodeURIComponent(String(refreshExpiresAtMs))}`,
+      baseUrl,
+    ).toString(),
+    {
+      data: refreshToken,
+      headers: {
+        Accept: "application/json, text/plain, */*",
+        "Content-Type": "text/plain",
+      },
+    },
+  );
+  const refreshCreateStatus = refreshCreateResponse.status();
+  await refreshCreateResponse.text().catch(() => "");
+  if (!refreshCreateResponse.ok()) {
+    const error = new Error(`TradeBeyond 浏览器 refresh 会话同步失败（HTTP ${refreshCreateStatus}）。`);
+    error.code = "TRADEBEYOND_BROWSER_REFRESH_SYNC_FAILED";
+    error.statusCode = refreshCreateStatus;
+    throw error;
+  }
+  const accessCreateResponse = await requestContext.post(
+    new URL(`${AUTH_LOGIN_API_PATH}?action=CREATE`, baseUrl).toString(),
+    {
+      data: accessToken,
+      headers: {
+        Accept: "application/json, text/plain, */*",
+        "Content-Type": "text/plain",
+      },
+    },
+  );
+  const accessCreateStatus = accessCreateResponse.status();
+  await accessCreateResponse.text().catch(() => "");
+  if (!accessCreateResponse.ok()) {
+    const error = new Error(`TradeBeyond 浏览器 access 会话同步失败（HTTP ${accessCreateStatus}）。`);
+    error.code = "TRADEBEYOND_BROWSER_ACCESS_SYNC_FAILED";
+    error.statusCode = accessCreateStatus;
+    throw error;
+  }
+  const verifyResponse = await requestContext.post(
+    new URL(`${AUTH_REFRESH_API_PATH}?action=GET&expireSeconds=0`, baseUrl).toString(),
+    {
+      data: "DUMMY-REFRESH-TOKEN",
+      headers: {
+        Accept: "application/json, text/plain, */*",
+        "Content-Type": "text/plain",
+      },
+    },
+  );
+  const verifyText = String(await verifyResponse.text().catch(() => "")).trim();
+  if (!verifyResponse.ok() || !verifyText) {
+    const status = verifyResponse.status();
+    const error = new Error(`TradeBeyond 浏览器 refresh 会话验证失败（HTTP ${status}）。`);
+    error.code = "TRADEBEYOND_BROWSER_REFRESH_VERIFY_FAILED";
+    error.statusCode = status;
+    throw error;
+  }
+  options.worker?.routeAuthorization?.setDefaultAuthorization(authorization);
+  if (options.worker) options.worker.synchronizedAuthorization = authorization;
+  options.log?.("Synchronized the selected TradeBeyond factory session into one PDF worker.", {
+    accessCreateStatus,
+    refreshCreateStatus,
+    refreshVerified: true,
+    worker: Number(options.worker?.workerIndex ?? -1) + 1,
+  });
+  return true;
+}
+
+function resolveTradeBeyondJwtExpiryMilliseconds(token) {
+  try {
+    const payload = String(token || "").split(".")[1] || "";
+    const normalized = payload.replaceAll("-", "+").replaceAll("_", "/");
+    const claims = JSON.parse(Buffer.from(normalized, "base64").toString("utf8"));
+    const expiresAtMs = Number(claims?.exp) * 1000;
+    if (Number.isFinite(expiresAtMs) && expiresAtMs > Date.now()) return expiresAtMs;
+  } catch {
+    // Synthetic tests and legacy sessions can lack a JWT refresh token.
+  }
+  return Date.now() + DEFAULT_BROWSER_AUTH_TTL_MS;
 }
 
 function collectInspectionReportAuthorizationByReportNo(groupResults, fallbackAuthorization) {
@@ -1827,36 +2243,47 @@ function collectInspectionReportAuthorizationByReportNo(groupResults, fallbackAu
   return authorizations;
 }
 
-async function refreshInspectionReportFactoryAuthorizations(options) {
+export async function refreshInspectionReportFactoryAuthorizations(options) {
   const reports = (Array.isArray(options.groupResults) ? options.groupResults : [])
     .flatMap((groupResult) => (
       Array.isArray(groupResult?.pendingReports) ? groupResult.pendingReports : []
     ));
-  const factoriesByDomainId = new Map();
+  const factoriesByContextId = new Map();
   for (const report of reports) {
+    const workingForUserId = String(report?.factoryWorkingForUserId || "").trim();
     const domainId = String(report?.factoryDomainId || "").trim();
-    if (!domainId || factoriesByDomainId.has(domainId.toUpperCase())) continue;
-    factoriesByDomainId.set(domainId.toUpperCase(), {
+    // Several factories can share one Working For user id. The vendor domain
+    // is the real permission boundary and must stay distinct during a refresh.
+    const contextId = domainId || workingForUserId;
+    if (!contextId || factoriesByContextId.has(contextId.toUpperCase())) continue;
+    factoriesByContextId.set(contextId.toUpperCase(), {
       domainId,
-      name: String(report?.factoryName || domainId).trim(),
+      name: String(report?.factoryName || contextId).trim(),
+      workingForUserId,
     });
   }
-  const authorizationByDomainId = new Map();
-  for (const factory of factoriesByDomainId.values()) {
-    authorizationByDomainId.set(
-      factory.domainId.toUpperCase(),
-      await switchTradeBeyondWorkingFactoryAuthorization({
-        authorization: options.authorization,
-        baseUrl: options.baseUrl,
-        config: options.config,
-        factory,
-        fetchImpl: options.fetchImpl,
-      }),
-    );
+  const authorizationByContextId = new Map();
+  // TradeBeyond rotates the refresh token after every factory switch. Carry
+  // the newest token into the next switch, otherwise only the first factory
+  // receives a usable authorization and a long PDF run loops on HTTP 403.
+  let authorizationSource = options.authorization;
+  for (const [contextKey, factory] of factoriesByContextId.entries()) {
+    const factoryAuthorization = await switchTradeBeyondWorkingFactoryAuthorization({
+      authorization: authorizationSource,
+      baseUrl: options.baseUrl,
+      config: options.config,
+      factory,
+      fetchImpl: options.fetchImpl,
+      log: options.log,
+    });
+    authorizationByContextId.set(contextKey, factoryAuthorization);
+    authorizationSource = factoryAuthorization;
   }
   for (const report of reports) {
-    const domainId = String(report?.factoryDomainId || "").trim().toUpperCase();
-    const authorization = authorizationByDomainId.get(domainId) || options.authorization;
+    const contextId = String(
+      report?.factoryDomainId || report?.factoryWorkingForUserId || "",
+    ).trim().toUpperCase();
+    const authorization = authorizationByContextId.get(contextId) || options.authorization;
     Object.defineProperty(report, INSPECTION_REPORT_FACTORY_AUTHORIZATION, {
       configurable: true,
       enumerable: false,
@@ -1864,6 +2291,7 @@ async function refreshInspectionReportFactoryAuthorizations(options) {
       writable: true,
     });
   }
+  return authorizationSource;
 }
 
 function readInspectionReportNumberFromUrl(value) {
@@ -2249,23 +2677,18 @@ async function discoverInspectionReportsAfterReportDate(options) {
     }),
   ]);
   const liveFields = resolveTradeBeyondInspectionReportFilterFields(viewPayload);
-  const liveFactories = extractTradeBeyondFactories(currentUser);
-  const requestedFactories = normalizeFilterTextList(options.factories);
-  const selectedFactories = requestedFactories.map((selection) => (
-    findTradeBeyondFactory(liveFactories, selection)
-  )).filter(Boolean);
-  const selectedKeys = new Set(selectedFactories.map((item) => factoryIdentityKey(item)));
-  const unavailableFactories = requestedFactories.filter((selection) => (
-    !selectedFactories.some((factory) => factoryMatchesSelection(factory, selection))
-  ));
+  const liveFactories = await fetchTradeBeyondWorkingForFactories(currentUser, {
+    baseUrl: options.baseUrl,
+    config: options.config,
+    fetchImpl: options.fetchImpl,
+    headers: options.authorization?.headers,
+  });
+  const {
+    selectedFactories,
+    unavailableFactories,
+  } = resolveTradeBeyondFactorySelections(liveFactories, options.factories);
   if (unavailableFactories.length) {
     const error = new Error(`以下工厂已不在当前 TradeBeyond 账号可选列表中：${unavailableFactories.join("、")}。请刷新筛选条件后重试。`);
-    error.code = "TRADEBEYOND_FACTORY_OPTIONS_CHANGED";
-    error.statusCode = 409;
-    throw error;
-  }
-  if (selectedFactories.length !== selectedKeys.size) {
-    const error = new Error("TradeBeyond 返回了重复的工厂上下文，请刷新工厂列表后重试。");
     error.code = "TRADEBEYOND_FACTORY_OPTIONS_CHANGED";
     error.statusCode = 409;
     throw error;
@@ -2273,14 +2696,22 @@ async function discoverInspectionReportsAfterReportDate(options) {
 
   const requests = [];
   const recordsByNumber = new Map();
+  // TradeBeyond rotates the refresh token after every Working For switch.
+  // Carry the newly issued authorization into the next factory instead of
+  // retrying all factories with the now-invalid original refresh token.
+  let factoryAuthorizationSource = options.authorization;
   for (const factory of selectedFactories) {
+    const factoryContextId = resolveTradeBeyondFactoryDomainId(factory)
+      || resolveTradeBeyondWorkingForUserId(factory);
     const factoryAuthorization = await switchTradeBeyondWorkingFactoryAuthorization({
-      authorization: options.authorization,
+      authorization: factoryAuthorizationSource,
       baseUrl: options.baseUrl,
       config: options.config,
       factory,
       fetchImpl: options.fetchImpl,
+      log: options.log,
     });
+    factoryAuthorizationSource = factoryAuthorization;
     const request = {
       headers: {},
       method: "GET",
@@ -2299,7 +2730,7 @@ async function discoverInspectionReportsAfterReportDate(options) {
     requests.push(request);
     options.log?.("Querying TradeBeyond inspection reports in the selected Working For context.", {
       factoryCode: factory.code,
-      factoryDomainId: factory.domainId,
+      factoryContextId,
       factoryName: factory.name,
     });
     const factoryRecords = await queryAllTradeBeyondInspectionReportsFromCapturedRequest({
@@ -2308,6 +2739,7 @@ async function discoverInspectionReportsAfterReportDate(options) {
       downloadConcurrency: options.downloadConcurrency,
       fetchImpl: options.fetchImpl,
       headers: factoryAuthorization.headers,
+      log: options.log,
     });
     for (const record of factoryRecords) {
       const key = String(record.reportNo || "").trim().toUpperCase();
@@ -2323,7 +2755,8 @@ async function discoverInspectionReportsAfterReportDate(options) {
           ])),
         }
         : { ...record };
-      normalized.factoryDomainId = factory.domainId;
+      normalized.factoryDomainId = factoryContextId;
+      normalized.factoryWorkingForUserId = resolveTradeBeyondWorkingForUserId(factory);
       normalized.factoryName = factory.name;
       Object.defineProperty(normalized, INSPECTION_REPORT_FACTORY_AUTHORIZATION, {
         configurable: true,
@@ -2334,6 +2767,7 @@ async function discoverInspectionReportsAfterReportDate(options) {
       recordsByNumber.set(key, normalized);
     }
   }
+  await options.onAuthorizationRotated?.(factoryAuthorizationSource);
   const records = Array.from(recordsByNumber.values());
   const cbxql = requests.map((item) => new URL(item.url).searchParams.get("cbxql") || "")
     .filter(Boolean)
@@ -2383,6 +2817,7 @@ async function queryAllTradeBeyondInspectionReportsFromCapturedRequest(options) 
       config: options.config,
       fetchImpl: options.fetchImpl,
       headers: options.headers,
+      log: options.log,
     });
   };
 
@@ -2496,6 +2931,7 @@ async function fetchTradeBeyondJson(url, options) {
   if (response.status === 401 || response.status === 403) {
     const error = new Error("TradeBeyond 请求令牌已失效。");
     error.code = "TRADEBEYOND_REQUEST_AUTH_EXPIRED";
+    error.statusCode = response.status;
     throw error;
   }
   if (!response.ok) {
@@ -2505,8 +2941,26 @@ async function fetchTradeBeyondJson(url, options) {
     throw error;
   }
   const contentType = String(response.headers.get("content-type") || "");
-  const rawText = await response.text();
-  return parseTradeBeyondJsonText(rawText, contentType);
+  const rawText = await readTradeBeyondResponseText(response, "读取 TradeBeyond JSON");
+  try {
+    return parseTradeBeyondJsonText(rawText, contentType, {
+      allowPrimitive: options.allowPrimitive === true,
+    });
+  } catch (error) {
+    const requestUrl = new URL(url);
+    const diagnostics = {
+      bodyLength: rawText.length,
+      contentType,
+      path: requestUrl.pathname,
+      responseLooksLikeHtml: /^\s*</.test(rawText),
+      statusCode: response.status,
+    };
+    options.log?.("TradeBeyond JSON response diagnostics.", diagnostics);
+    error.code = error.code || "TRADEBEYOND_INVALID_JSON";
+    error.diagnostics = diagnostics;
+    error.statusCode = response.status;
+    throw error;
+  }
 }
 
 async function fetchWithTimeout(url, options) {
@@ -2544,7 +2998,18 @@ async function fetchWithTimeout(url, options) {
   throw new Error(`TradeBeyond 请求网络失败${reason ? `（${reason}）` : ""}。`);
 }
 
-export function parseTradeBeyondJsonText(rawText, contentType = "") {
+async function readTradeBeyondResponseText(response, action) {
+  try {
+    return await response.text();
+  } catch (error) {
+    const reason = String(error?.cause?.code || error?.code || error?.message || "")
+      .replace(/\s+/g, " ")
+      .trim();
+    throw new Error(`${action}响应读取失败${reason ? `（${reason}）` : ""}。`);
+  }
+}
+
+export function parseTradeBeyondJsonText(rawText, contentType = "", options = {}) {
   const text = String(rawText || "").replace(/^\uFEFF/, "").trim();
   let payload = null;
   try {
@@ -2557,7 +3022,10 @@ export function parseTradeBeyondJsonText(rawText, contentType = "") {
         : `TradeBeyond 请求未返回 JSON（${normalizedContentType || "unknown content type"}）。`,
     );
   }
-  if (payload == null || typeof payload !== "object") {
+  if (
+    payload == null
+    || (!options.allowPrimitive && typeof payload !== "object")
+  ) {
     throw new Error("TradeBeyond 请求返回了无效 JSON。");
   }
   return payload;
@@ -2646,6 +3114,354 @@ function extractTradeBeyondFactories(payload) {
   return factories.sort((left, right) => left.name.localeCompare(right.name, "en", { sensitivity: "base" }));
 }
 
+async function fetchTradeBeyondWorkingForFactories(currentUser, options = {}) {
+  // TradeBeyond's `/api/users/current` entity id is not always the same value
+  // accepted by getWorkingForUserList.  The official portal uses the `userId`
+  // claim from the current Bearer token, so prefer that claim and retain the
+  // current-user response only as a compatibility fallback.
+  const bearerClaims = readTradeBeyondBearerClaims(readAuthorizationHeader(options.headers));
+  const currentUserIdCandidates = resolveTradeBeyondCurrentUserIdCandidates(
+    bearerClaims,
+    currentUser,
+  );
+  const currentUserId = currentUserIdCandidates[0] || "";
+  options.log?.("Resolving TradeBeyond current user for Working For options.", {
+    bearerClaimKeys: Object.keys(bearerClaims).sort().slice(0, 40),
+    currentUserIdCandidateCount: currentUserIdCandidates.length,
+    currentUserIdPresent: Boolean(currentUserId),
+    objectKeySets: summarizeNestedObjectKeySets(currentUser),
+  });
+  if (!currentUserId) return extractTradeBeyondFactories(currentUser);
+  const baseUrl = normalizeTradeBeyondOrigin(options.baseUrl);
+  for (let index = 0; index < currentUserIdCandidates.length; index += 1) {
+    const candidateId = currentUserIdCandidates[index];
+    let workingForUsers;
+    try {
+      workingForUsers = await fetchTradeBeyondJson(new URL(
+        `${WORKING_FOR_USERS_API_PATH}${encodeURIComponent(candidateId)}`,
+        baseUrl,
+      ).toString(), {
+        config: options.config,
+        fetchImpl: options.fetchImpl || globalThis.fetch,
+        headers: options.headers,
+      });
+    } catch (error) {
+      // The endpoint rejects some syntactically valid JWT claims with 401/403
+      // even though the same Bearer token has just passed the current-user,
+      // view and report-list requests above. That response rejects only this
+      // candidate identifier; it must not be surfaced as an expired session.
+      if (
+        error?.code === "TRADEBEYOND_REQUEST_AUTH_EXPIRED"
+        || [400, 404].includes(Number(error?.statusCode))
+      ) {
+        options.log?.("TradeBeyond Working For user-id candidate was rejected.", {
+          candidateIndex: index,
+          code: String(error?.code || ""),
+          statusCode: Number(error?.statusCode) || 0,
+        });
+        continue;
+      }
+      throw error;
+    }
+    const factories = extractTradeBeyondWorkingForFactories(
+      workingForUsers,
+      currentUser,
+      candidateId,
+    );
+    const discoveredUsers = findTradeBeyondWorkingForUsersArray(workingForUsers);
+    options.log?.("Resolved TradeBeyond Working For factory option candidate.", {
+      candidateIndex: index,
+      factoryCount: factories.length,
+      objectKeySets: summarizeNestedObjectKeySets(workingForUsers),
+      responseCount: Array.isArray(workingForUsers) ? workingForUsers.length : 0,
+      responseType: Array.isArray(workingForUsers) ? "array" : typeof workingForUsers,
+      userCount: discoveredUsers.length,
+      userKeys: discoveredUsers[0] && typeof discoveredUsers[0] === "object"
+        ? Object.keys(discoveredUsers[0]).slice(0, 30)
+        : [],
+    });
+    if (factories.length) return factories;
+  }
+  // Vendor accounts expose the same top-menu "Working For" choices through
+  // getSwitchUserList instead of getWorkingForUserList.  Its records carry
+  // both the user id needed by OAuth refresh and the domain id needed by the
+  // official pre-switch request.
+  for (let index = 0; index < currentUserIdCandidates.length; index += 1) {
+    const candidateId = currentUserIdCandidates[index];
+    let switchUsers;
+    try {
+      switchUsers = await fetchTradeBeyondJson(new URL(
+        `${SWITCH_USERS_API_PATH}${encodeURIComponent(candidateId)}`,
+        baseUrl,
+      ).toString(), {
+        config: options.config,
+        fetchImpl: options.fetchImpl || globalThis.fetch,
+        headers: options.headers,
+      });
+    } catch (error) {
+      if (
+        error?.code === "TRADEBEYOND_REQUEST_AUTH_EXPIRED"
+        || [400, 404].includes(Number(error?.statusCode))
+      ) {
+        options.log?.("TradeBeyond switch-user candidate was rejected.", {
+          candidateIndex: index,
+          code: String(error?.code || ""),
+          statusCode: Number(error?.statusCode) || 0,
+        });
+        continue;
+      }
+      throw error;
+    }
+    const factories = mergeTradeBeyondFactoriesWithSwitchUsers(currentUser, switchUsers);
+    const directSwitchUsers = Array.isArray(switchUsers) ? switchUsers : [];
+    options.log?.("Resolved TradeBeyond switch-user factory option candidate.", {
+      candidateIndex: index,
+      candidateMatches: directSwitchUsers.filter((item) => (
+        String(item?.id || item?.userId || item?.user_id || "").trim().toLowerCase()
+        === candidateId.toLowerCase()
+      )).length,
+      distinctUserIdCount: new Set(directSwitchUsers.map((item) => (
+        String(item?.id || item?.userId || item?.user_id || "").trim().toLowerCase()
+      )).filter(Boolean)).size,
+      directNameCount: directSwitchUsers.filter((item) => Boolean(
+        item?.userName
+        || item?.dataAbstract
+        || item?.companyName
+        || item?.name
+        || item?.accountCompany?.name
+        || item?.accountCompany?.companyName
+      )).length,
+      domainIdCount: directSwitchUsers.filter((item) => Boolean(item?.domainId || item?.domain_id)).length,
+      factoryCount: factories.length,
+      responseCount: Array.isArray(switchUsers) ? switchUsers.length : 0,
+      responseType: Array.isArray(switchUsers) ? "array" : typeof switchUsers,
+      switchUserKeys: Array.isArray(switchUsers) && switchUsers[0] && typeof switchUsers[0] === "object"
+        ? Object.keys(switchUsers[0]).sort().slice(0, 40)
+        : [],
+    });
+    if (factories.length) return factories;
+  }
+  return extractTradeBeyondFactories(currentUser);
+}
+
+function mergeTradeBeyondFactoriesWithSwitchUsers(currentUser, switchUsersPayload) {
+  const accountFactories = extractTradeBeyondFactories(currentUser);
+  const switchUsers = findTradeBeyondWorkingForUsersArray(switchUsersPayload);
+  if (!accountFactories.length || !switchUsers.length) return [];
+  const contexts = switchUsers.map((user) => ({
+    accountCompanyId: String(user?.accountCompany?.id || "").trim().toLowerCase(),
+    domainId: String(user?.domainId || user?.domain_id || "").trim(),
+    names: [
+      user?.userName,
+      user?.dataAbstract,
+      user?.companyName,
+      user?.name,
+      user?.accountCompany?.name,
+      user?.accountCompany?.companyName,
+    ].map(normalizeTradeBeyondFactoryMatchText).filter(Boolean),
+    workingForUserId: String(user?.id || user?.userId || user?.user_id || "").trim(),
+  })).filter((context) => context.workingForUserId && context.domainId);
+  return accountFactories.flatMap((factory) => {
+    const factoryIdentity = String(factory?.id || "").trim().toLowerCase();
+    const factoryDomainId = String(factory?.domainId || "").trim().toLowerCase();
+    const factoryName = normalizeTradeBeyondFactoryMatchText(factory?.name);
+    const context = contexts.find((candidate) => (
+      candidate.domainId.toLowerCase() === factoryDomainId
+      || candidate.accountCompanyId === factoryIdentity
+      || candidate.names.includes(factoryName)
+    ));
+    if (!context) return [];
+    return [{
+      ...factory,
+      domainId: context.domainId,
+      workingForUserId: context.workingForUserId,
+    }];
+  });
+}
+
+function normalizeTradeBeyondFactoryMatchText(value) {
+  return String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function extractTradeBeyondWorkingForFactories(payload, currentUser, candidateUserId = "") {
+  const users = findTradeBeyondWorkingForUsersArray(payload);
+  const currentUserId = String(
+    candidateUserId || resolveTradeBeyondCurrentUserId(currentUser),
+  ).trim().toLowerCase();
+  const seen = new Set();
+  const factories = [];
+  for (const user of users) {
+    const workingForUserId = String(
+      user?.id
+      || user?.userId
+      || user?.user_id
+      || "",
+    ).trim();
+    if (!workingForUserId || workingForUserId.toLowerCase() === currentUserId) continue;
+    const name = String(
+      user?.userName
+      || user?.dataAbstract
+      || user?.companyName
+      || user?.name
+      || user?.accountCompany?.name
+      || user?.accountCompany?.companyName
+      || "",
+    ).trim();
+    if (!name) continue;
+    const key = workingForUserId.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const code = String(user?.code || user?.refNo || "").trim();
+    factories.push({
+      id: workingForUserId,
+      code,
+      domainId: String(user?.domainId || user?.domain_id || "").trim(),
+      refNo: String(user?.refNo || code).trim(),
+      name,
+      workingForUserId,
+    });
+  }
+  return factories.sort((left, right) => left.name.localeCompare(right.name, "en", { sensitivity: "base" }));
+}
+
+function resolveTradeBeyondCurrentUserIdCandidates(bearerClaims, currentUser) {
+  const candidates = [
+    bearerClaims?.userId,
+    bearerClaims?.user_id,
+    bearerClaims?.sub,
+    bearerClaims?.currentUserCombinedId,
+    bearerClaims?.current_user_combined_id,
+    bearerClaims?.workingForUserId,
+    bearerClaims?.working_for_user_id,
+    resolveTradeBeyondCurrentUserId(currentUser),
+    bearerClaims?.id,
+  ];
+  const seen = new Set();
+  return candidates.flatMap((value) => {
+    const normalized = String(value || "").trim();
+    const key = normalized.toLowerCase();
+    if (!normalized || seen.has(key)) return [];
+    seen.add(key);
+    return [normalized];
+  });
+}
+
+function findTradeBeyondWorkingForUsersArray(payload) {
+  const visited = new Set();
+  const queue = [payload];
+  while (queue.length) {
+    const current = queue.shift();
+    if (!current || typeof current !== "object" || visited.has(current)) continue;
+    visited.add(current);
+    if (Array.isArray(current)) {
+      if (current.some((item) => (
+        item
+         && typeof item === "object"
+         && (item.id || item.userId || item.user_id)
+         && (
+           item.userName
+           || item.dataAbstract
+           || item.companyName
+           || item.name
+           || item.accountCompany?.name
+           || item.accountCompany?.companyName
+         )
+       ))) return current;
+      queue.push(...current);
+      continue;
+    }
+    for (const nested of Object.values(current)) {
+      if (nested && typeof nested === "object") queue.push(nested);
+    }
+  }
+  return [];
+}
+
+function summarizeNestedObjectKeySets(payload, limit = 8) {
+  const visited = new Set();
+  const queue = [payload];
+  const keySets = [];
+  while (queue.length && keySets.length < limit) {
+    const current = queue.shift();
+    if (!current || typeof current !== "object" || visited.has(current)) continue;
+    visited.add(current);
+    if (Array.isArray(current)) {
+      queue.push(...current.slice(0, 3));
+      continue;
+    }
+    keySets.push(Object.keys(current).sort().slice(0, 40));
+    for (const nested of Object.values(current)) {
+      if (nested && typeof nested === "object") queue.push(nested);
+    }
+  }
+  return keySets;
+}
+
+function resolveTradeBeyondCurrentUserId(currentUser) {
+  const visited = new Set();
+  const queue = [currentUser];
+  let fallbackId = "";
+  while (queue.length) {
+    const current = queue.shift();
+    if (!current || typeof current !== "object" || visited.has(current)) continue;
+    visited.add(current);
+    if (Array.isArray(current)) {
+      queue.push(...current);
+      continue;
+    }
+    const id = String(current.id || "").trim();
+    if (
+      (
+        Array.isArray(current.accountCompanyList)
+        || current.userName
+        || current.username
+        || current.email
+      )
+    ) {
+      const currentEntityId = String(id || current.userId || current.user_id || "").trim();
+      if (currentEntityId) return currentEntityId;
+    }
+    const explicitUserId = String(current.userId || current.user_id || "").trim();
+    if (explicitUserId) return explicitUserId;
+    if (!fallbackId && id) fallbackId = id;
+    for (const nested of Object.values(current)) {
+      if (nested && typeof nested === "object") queue.push(nested);
+    }
+  }
+  return fallbackId;
+}
+
+function resolveTradeBeyondWorkingForUserId(value) {
+  const source = value && typeof value === "object" ? value : {};
+  return String(
+    source.workingForUserId
+    || source.working_for_user_id
+    || source.workingForId
+    || source.working_for_id
+    || source.workingFor?.id
+    || source.working_for?.id
+    || "",
+  ).trim();
+}
+
+function resolveTradeBeyondAuthorizationDomainId(value) {
+  const source = value && typeof value === "object" ? value : {};
+  return String(
+    source.workingDomainId
+    || source.working_domain_id
+    || source.workingDomain
+    || source.working_domain
+    || source.domainId
+    || source.domain_id
+    || "",
+  ).trim();
+}
+
 function resolveTradeBeyondFactoryDomainId(factory) {
   const source = factory && typeof factory === "object" ? factory : { domainId: factory };
   const explicitCandidates = [
@@ -2683,6 +3499,7 @@ function isTradeBeyondFactoryDomainId(value) {
 function factoryIdentityKey(factory) {
   return String(
     resolveTradeBeyondFactoryDomainId(factory)
+    || resolveTradeBeyondWorkingForUserId(factory)
     || factory?.id
     || factory?.code
     || factory?.refNo
@@ -2699,8 +3516,34 @@ function factoryMatchesSelection(factory, selection) {
     factory?.code,
     factory?.refNo,
     factory?.id,
+    factory?.workingForUserId,
     factory?.domainId,
   ].some((value) => String(value || "").trim().toLowerCase() === target);
+}
+
+export function resolveTradeBeyondFactorySelections(factories, selections) {
+  const requestedFactories = normalizeFilterTextList(selections);
+  const selectedFactories = [];
+  const selectedKeys = new Set();
+  const unavailableFactories = [];
+
+  for (const selection of requestedFactories) {
+    const factory = findTradeBeyondFactory(factories, selection);
+    if (!factory) {
+      unavailableFactories.push(selection);
+      continue;
+    }
+    const identityKey = factoryIdentityKey(factory);
+    if (identityKey && selectedKeys.has(identityKey)) continue;
+    if (identityKey) selectedKeys.add(identityKey);
+    selectedFactories.push(factory);
+  }
+
+  return {
+    requestedFactories,
+    selectedFactories,
+    unavailableFactories,
+  };
 }
 
 function findTradeBeyondFactory(factories, selection) {
@@ -2725,19 +3568,138 @@ function readTradeBeyondBearerClaims(authorization) {
   }
 }
 
-function parseTradeBeyondBearerToken(rawValue) {
-  const rawText = String(rawValue || "").replace(/^\uFEFF/, "").trim();
-  let candidate = rawText;
-  try {
-    const payload = JSON.parse(rawText);
-    candidate = typeof payload === "string"
-      ? payload
-      : payload?.accessToken || payload?.token || payload?.data || "";
-  } catch {
-    // The Working For endpoint currently returns the JWT as response text.
+function parseTradeBeyondBearerToken(...rawValues) {
+  const preferredKeys = new Set([
+    "accesstoken",
+    "access_token",
+    "authorization",
+    "bearertoken",
+    "bearer_token",
+    "jwt",
+    "token",
+  ]);
+  const queue = [...rawValues];
+  const visited = new Set();
+  while (queue.length) {
+    const candidate = queue.shift();
+    if (candidate === null || candidate === undefined) continue;
+    if (typeof candidate === "string") {
+      const text = candidate.replace(/^\uFEFF/, "").trim();
+      const token = text.replace(/^Bearer\s+/i, "").trim();
+      if (/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) {
+        return token;
+      }
+      if (/^[{[\"]/.test(text)) {
+        try {
+          queue.push(JSON.parse(text));
+        } catch {
+          // Not JSON; keep looking at the remaining candidates.
+        }
+      }
+      continue;
+    }
+    if (typeof candidate !== "object" || visited.has(candidate)) continue;
+    visited.add(candidate);
+    if (Array.isArray(candidate)) {
+      queue.push(...candidate);
+      continue;
+    }
+    const entries = Object.entries(candidate);
+    for (const [key, value] of entries) {
+      if (preferredKeys.has(String(key).toLowerCase())) queue.unshift(value);
+    }
+    for (const [key, value] of entries) {
+      if (!preferredKeys.has(String(key).toLowerCase())) queue.push(value);
+    }
   }
-  const token = String(candidate || "").replace(/^Bearer\s+/i, "").trim();
-  return /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token) ? token : "";
+  return "";
+}
+
+function parseTradeBeyondRefreshToken(...rawValues) {
+  const preferredKeys = new Set(["refreshtoken", "refresh_token"]);
+  const queue = [...rawValues];
+  const visited = new Set();
+  while (queue.length) {
+    const candidate = queue.shift();
+    if (candidate === null || candidate === undefined) continue;
+    if (typeof candidate === "string") {
+      const text = candidate.replace(/^\uFEFF/, "").trim();
+      if (/^[{[\"]/.test(text)) {
+        try {
+          queue.push(JSON.parse(text));
+        } catch {
+          // A non-JSON string is not accepted as a refresh token by itself.
+        }
+      }
+      continue;
+    }
+    if (typeof candidate !== "object" || visited.has(candidate)) continue;
+    visited.add(candidate);
+    if (Array.isArray(candidate)) {
+      queue.push(...candidate);
+      continue;
+    }
+    const entries = Object.entries(candidate);
+    for (const [key, value] of entries) {
+      if (!preferredKeys.has(String(key).toLowerCase())) continue;
+      const token = String(value || "").trim();
+      if (token) return token;
+    }
+    for (const [key, value] of entries) {
+      if (!preferredKeys.has(String(key).toLowerCase())) queue.push(value);
+    }
+  }
+  return "";
+}
+
+function readTradeBeyondResponseHeader(response, name) {
+  try {
+    if (typeof response?.headers?.get === "function") {
+      return String(response.headers.get(name) || "").trim();
+    }
+    const headers = response?.headers && typeof response.headers === "object"
+      ? response.headers
+      : {};
+    const matchedKey = Object.keys(headers).find((key) => key.toLowerCase() === name.toLowerCase());
+    return matchedKey ? String(headers[matchedKey] || "").trim() : "";
+  } catch {
+    return "";
+  }
+}
+
+function describeTradeBeyondSwitchResponse(response, rawText) {
+  const text = String(rawText || "").replace(/^\uFEFF/, "").trim();
+  const headerNames = [];
+  try {
+    if (typeof response?.headers?.forEach === "function") {
+      response.headers.forEach((_value, key) => headerNames.push(String(key).toLowerCase()));
+    } else if (response?.headers && typeof response.headers === "object") {
+      headerNames.push(...Object.keys(response.headers).map((key) => key.toLowerCase()));
+    }
+  } catch {
+    // Header names are diagnostic only.
+  }
+  let bodyType = text ? "text" : "empty";
+  let bodyKeys = [];
+  if (text) {
+    try {
+      const payload = JSON.parse(text);
+      bodyType = Array.isArray(payload) ? "array" : typeof payload;
+      if (payload && typeof payload === "object" && !Array.isArray(payload)) {
+        bodyKeys = Object.keys(payload).slice(0, 20);
+      }
+    } catch {
+      // Non-JSON text is described only by type and length.
+    }
+  }
+  return {
+    bodyKeys,
+    bodyLength: text.length,
+    bodyType,
+    contentType: readTradeBeyondResponseHeader(response, "content-type"),
+    headerNames: Array.from(new Set(headerNames)).sort().slice(0, 30),
+    status: Number(response?.status) || 0,
+  };
 }
 
 function assertTradeBeyondResponseOk(response, action) {
@@ -2948,6 +3910,13 @@ function buildInspectionReportPdfFileName(poNumber, index) {
   return index === 0 ? `${safePoNumber}.pdf` : `${safePoNumber}-${index}.pdf`;
 }
 
+export function resolveInspectionReportResultWorkbookSequence(runFolderName) {
+  const match = String(runFolderName || "").trim().match(/-report-(\d+)$/i);
+  if (!match) return 0;
+  const sequence = Number(match[1]);
+  return Number.isFinite(sequence) ? Math.max(0, Math.trunc(sequence)) : 0;
+}
+
 function normalizeReservedFilePath(filePath) {
   return path.resolve(String(filePath || "")).toLowerCase();
 }
@@ -2971,7 +3940,7 @@ export async function resolveUnusedFilePath(
     if (await pathExists(filePath)) continue;
     return filePath;
   }
-  throw new Error(`无法在 ${downloadDirectory} 中创建唯一的 PDF 文件名。`);
+  throw new Error(`无法在 ${downloadDirectory} 中创建唯一的文件名。`);
 }
 
 export async function validateInspectionReportPdfFile(filePath) {

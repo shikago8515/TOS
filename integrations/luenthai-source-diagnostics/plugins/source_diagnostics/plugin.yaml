@@ -1,0 +1,5 @@
+name: source-diagnostics
+version: 1.1.0
+description: "Two-stage TOS source diagnosis: read-only review, then explicit approval-gated local repair."
+author: LuenThai
+kind: backend

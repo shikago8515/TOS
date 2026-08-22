@@ -64,6 +64,30 @@ export function buildBackendStartOptions({
   }
 }
 
+export function buildLocalServicesLauncherOptions({
+  repoRoot = defaultRepoRoot,
+  reuseIdentity = false,
+} = {}) {
+  const args = [
+    '-NoProfile',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-File',
+    join(repoRoot, 'scripts', 'local', 'start-local-services.ps1'),
+    '-RepoRoot',
+    repoRoot,
+    '-EnableRunObserver',
+  ]
+  if (reuseIdentity) {
+    args.push('-UseExistingIdentity')
+  }
+  return {
+    command: 'powershell.exe',
+    args,
+    cwd: repoRoot,
+  }
+}
+
 export function buildPowerShellCommand(command) {
   return [
     "$ErrorActionPreference = 'Stop'",
@@ -75,7 +99,6 @@ export function buildPowerShellCommand(command) {
 export async function restartLocalBackend({
   repoRoot = defaultRepoRoot,
   backendUrl = defaultBackendUrl,
-  pythonBin = process.env.PYTHON || 'python',
   fetchImpl = globalThis.fetch,
   port = defaultPort,
 } = {}) {
@@ -104,32 +127,52 @@ export async function restartLocalBackend({
     await waitForPortRelease(port)
   }
 
-  const startOptions = buildBackendStartOptions({
+  const identityListener = await findWindowsListener(defaultHost, 8080)
+  const startOptions = buildLocalServicesLauncherOptions({
     repoRoot,
-    pythonBin,
-    host: defaultHost,
-    port,
+    reuseIdentity: Boolean(identityListener),
   })
-  const child = spawn(startOptions.command, startOptions.args, {
-    cwd: startOptions.cwd,
-    env: startOptions.env,
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
-  })
-  child.unref()
+  await runLocalServicesLauncher(startOptions)
 
   const backendPayload = await waitForExpectedBackendVersion({
     fetchImpl,
     backendUrl,
     expectedVersion,
   })
+  const restartedListener = await findWindowsListener(defaultHost, port)
+  if (!restartedListener) {
+    throw new Error(`Backend reported ready but no listener was found on port ${port}.`)
+  }
 
   return {
-    pid: child.pid,
+    pid: restartedListener.pid,
     version: backendPayload.version,
     backendUrl,
   }
+}
+
+function runLocalServicesLauncher({ command, args, cwd }) {
+  return new Promise((resolveRun, rejectRun) => {
+    const child = spawn(command, args, { cwd, windowsHide: true })
+    let stdout = ''
+    let stderr = ''
+    const appendBounded = (current, chunk) => `${current}${chunk}`.slice(-65_536)
+
+    child.stdout.on('data', (chunk) => {
+      stdout = appendBounded(stdout, chunk)
+    })
+    child.stderr.on('data', (chunk) => {
+      stderr = appendBounded(stderr, chunk)
+    })
+    child.on('error', rejectRun)
+    child.on('close', (code) => {
+      if (code !== 0) {
+        rejectRun(new Error(stderr.trim() || stdout.trim() || `Local service launcher exited with code ${code}`))
+        return
+      }
+      resolveRun(stdout)
+    })
+  })
 }
 
 async function readExpectedVersion(repoRoot) {

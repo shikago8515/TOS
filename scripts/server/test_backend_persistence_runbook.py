@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import stat
 import subprocess
 import sys
@@ -74,11 +75,24 @@ def fenced_blocks(markdown: str, language: str) -> list[str]:
 
 def as_wsl_path(path: Path) -> str:
     resolved = path.resolve()
-    if os.name == "posix":
-        return resolved.as_posix()
-    drive = resolved.drive.rstrip(":").lower()
-    relative = resolved.relative_to(resolved.anchor).as_posix()
-    return f"/mnt/{drive}/{relative}"
+    return resolved.as_posix()
+
+
+def resolve_bash_command() -> str | None:
+    if os.name == "nt":
+        git_exec_path = subprocess.run(
+            ["git", "--exec-path"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            check=False,
+            text=True,
+        )
+        if git_exec_path.returncode == 0:
+            git_root = Path(git_exec_path.stdout.strip()).resolve().parents[2]
+            git_bash = git_root / "bin" / "bash.exe"
+            if git_bash.is_file():
+                return str(git_bash)
+    return shutil.which("bash")
 
 
 class PhaseWriterBehaviorTests(unittest.TestCase):
@@ -585,8 +599,11 @@ class RunbookExecutableContractTests(unittest.TestCase):
     ) -> subprocess.CompletedProcess[bytes]:
         fragment = extract_shell_marker(self, marker_name)
         script = f"set -Eeuo pipefail\n{prelude}\n{fragment}\n{epilogue}\n"
+        bash_command = resolve_bash_command()
+        self.assertIsNotNone(bash_command)
+        assert bash_command is not None
         return subprocess.run(
-            ["bash"],
+            [bash_command],
             input=script.encode("utf-8"),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -948,15 +965,18 @@ class RunbookExecutableContractTests(unittest.TestCase):
 
     def test_migration_section_keeps_expected_fence_shape(self) -> None:
         runbook = RUNBOOK_PATH.read_text(encoding="utf-8")
-        self.assertEqual(len(fenced_blocks(runbook, "bash")), 36)
+        self.assertEqual(len(fenced_blocks(runbook, "bash")), 40)
         self.assertEqual(len(fenced_blocks(runbook, "python")), 3)
 
     def test_every_bash_fence_is_syntactically_executable(self) -> None:
         runbook = RUNBOOK_PATH.read_text(encoding="utf-8")
+        bash_command = resolve_bash_command()
+        if bash_command is None:
+            self.skipTest("Bash is unavailable")
         for index, block in enumerate(fenced_blocks(runbook, "bash"), start=1):
             with self.subTest(fence=index):
                 parsed = subprocess.run(
-                    ["bash", "-n"],
+                    [bash_command, "-n"],
                     input=(block + "\n").encode("utf-8"),
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
@@ -1028,12 +1048,16 @@ export FAKE_DOCKER_SCENARIO={shlex.quote(scenario)}
 export TOS_ONLINE_NAME={shlex.quote(self.ONLINE_NAME)}
 export TOS_SOURCE_CONTAINER_ID={shlex.quote(self.SOURCE_ID)}
 export TOS_CURRENT_SOURCE_NAME={shlex.quote(current_source_name)}
-sudo() {{ python3 {fake_path} "$@"; }}
+export TOS_FIXTURE_PYTHON={shlex.quote(Path(sys.executable).resolve().as_posix())}
+sudo() {{ "$TOS_FIXTURE_PYTHON" {fake_path} "$@"; }}
 {guard}
 printf 'OLD_RECOVERY_STARTED\\n'
 """
+            bash_command = resolve_bash_command()
+            self.assertIsNotNone(bash_command)
+            assert bash_command is not None
             return subprocess.run(
-                ["bash"],
+                [bash_command],
                 input=script.encode("utf-8"),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
