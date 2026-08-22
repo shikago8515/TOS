@@ -51,8 +51,8 @@ const PAGE_NETWORK_IDLE_WAIT_MS = 2500;
 const PAGE_SETTLE_EXTRA_WAIT_MS = 250;
 const LOGIN_PAGE_OPEN_RETRY_COUNT = 3;
 const TC_INV_PREVIEW_PDF_WAIT_MS = 20000;
-const TC_INV_PREVIEW_PDF_FETCH_ATTEMPTS = 3;
-const TC_INV_PREVIEW_PDF_RETRY_DELAY_MS = 800;
+const TC_INV_PREVIEW_PDF_FETCH_ATTEMPTS = 5;
+const TC_INV_PREVIEW_PDF_RETRY_DELAY_MS = 1000;
 const INLINE_REASON_OPTION_WAIT_MS = 1200;
 const REASON_POPUP_WAIT_MS = 15000;
 const REASON_OPTION_WAIT_MS = 15000;
@@ -3105,6 +3105,7 @@ export async function fetchAndSaveTcInvPreviewPdf(options) {
       status,
       attempt,
       maxAttempts,
+      nextDelayMs: Math.max(0, retryDelayMs) * attempt,
     });
     await waitForDelay(Math.max(0, retryDelayMs) * attempt);
   }

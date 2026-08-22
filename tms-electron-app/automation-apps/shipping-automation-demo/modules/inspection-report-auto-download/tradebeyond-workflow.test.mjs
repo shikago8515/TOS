@@ -23,15 +23,19 @@ import {
   normalizeInspectionReportVersion,
   parseTradeBeyondJsonText,
   prepareTradeBeyondInspectionReportsForPo,
+  refreshInspectionReportFactoryAuthorizations,
   reconcileInspectionReportPdfFiles,
+  resolveInspectionReportResultWorkbookSequence,
   renderPreparedInspectionReportGroups,
   resolveUnusedFilePath,
   resolveInspectionReportDownloadConcurrency,
   resolveInspectionReportPdfWorkerCount,
+  resolveTradeBeyondFactorySelections,
   resolveTradeBeyondInspectionReportFilterFields,
   runInspectionReportPdfWorkerPool,
   runInspectionReportRetryQueue,
   switchTradeBeyondWorkingFactoryAuthorization,
+  synchronizeTradeBeyondBrowserAuthorization,
   takeInspectionReportRenderSessionBatch,
 } from "./tradebeyond-workflow.mjs";
 import {
@@ -47,6 +51,10 @@ import {
   normalizeManualPoNumbers,
   validateInspectionReportWorkbookPayload,
 } from "./workbook.mjs";
+import {
+  attachTradeBeyondAuthorizationRefreshToken,
+  readTradeBeyondAuthorizationRefreshToken,
+} from "./tradebeyond-session.mjs";
 
 assert.equal(resolveInspectionReportDownloadConcurrency({}), 6);
 assert.equal(resolveInspectionReportDownloadConcurrency({ downloadConcurrency: 1 }), 1);
@@ -57,6 +65,9 @@ assert.equal(resolveInspectionReportPdfWorkerCount({ groupCount: 22, workerCount
 assert.equal(resolveInspectionReportPdfWorkerCount({ groupCount: 3, workerCount: 6 }), 3);
 assert.equal(resolveInspectionReportPdfWorkerCount({ groupCount: 0, workerCount: 6 }), 0);
 assert.equal(resolveInspectionReportPdfWorkerCount({ groupCount: 22, workerCount: 2 }), 2);
+assert.equal(resolveInspectionReportResultWorkbookSequence("2026-08-21-report"), 0);
+assert.equal(resolveInspectionReportResultWorkbookSequence("2026-08-21-report-1"), 1);
+assert.equal(resolveInspectionReportResultWorkbookSequence("2026-08-21-report-12"), 12);
 assert.equal(INSPECTION_REPORT_BROWSER_ENGINE, "chromium");
 assert.equal(INSPECTION_REPORT_BROWSER_CHANNEL, "chrome");
 assert.deepEqual(
@@ -139,13 +150,27 @@ const filterOptions = await fetchTradeBeyondInspectionReportFilterOptions({
     let payload;
     if (url.includes("/api/users/current")) {
       payload = {
-        accountCompanyList: [{
-          id: "40288e2f9e01d2ca019e035a5b99110a",
-          refEntity: "FACT",
-          refNo: "1L8006",
-          name: "Factory A",
-        }],
+        data: {
+          id: "USER-CURRENT",
+          userId: "AUDIT-CREATOR-ID",
+          userName: "Current User",
+          accountCompanyList: [{
+            id: "40288e2f9e01d2ca019e035a5b99110a",
+            refEntity: "FACT",
+            refNo: "1L8006",
+            name: "Factory A",
+          }],
+        },
       };
+    } else if (url.includes("/api/users/getWorkingForUserList/id=USER-CURRENT")) {
+      payload = [
+        { id: "USER-CURRENT", userName: "Current User" },
+        {
+          id: "WORKING-FACTORY-A",
+          domainId: "VDID-TARGET",
+          userName: "Factory A",
+        },
+      ];
     } else if (url.includes("/api/views/v2/inspectReportView")) {
       payload = {
         columns: [
@@ -170,58 +195,103 @@ const filterOptions = await fetchTradeBeyondInspectionReportFilterOptions({
     });
   },
 });
-assert.equal(filterOptionRequests.length, 3);
+assert.equal(filterOptionRequests.length, 4);
 assert.equal(
   filterOptionRequests.filter((url) => url.includes("/api/inspectReport/view/inspectReportView")).length,
   1,
 );
 assert.deepEqual(filterOptions.inspectors, ["Andy Kang", "Blair Yang"]);
 assert.deepEqual(filterOptions.factories, [{
-  id: "40288e2f9e01d2ca019e035a5b99110a",
-  code: "1L8006",
-  domainId: "40288e2f9e01d2ca019e035a5b99110a",
-  refNo: "1L8006",
+  id: "WORKING-FACTORY-A",
+  code: "",
+  domainId: "VDID-TARGET",
+  refNo: "",
   name: "Factory A",
+  workingForUserId: "WORKING-FACTORY-A",
 }]);
-const makeTestJwt = (domainId) => [
+const duplicateFactorySelections = resolveTradeBeyondFactorySelections([
+  {
+    name: "1L8006 DANDONG SLT GARMENT INDUSTRY CO., LTD",
+    code: "F005056",
+    domainId: "VDID-FACTORY-A",
+    workingForUserId: "WORKING-FACTORY-A",
+  },
+  {
+    name: "1L8012 DALIAN VENT D'EST LAVODO & GARMENTS CO.,LTD",
+    code: "F005057",
+    domainId: "VDID-FACTORY-B",
+    workingForUserId: "WORKING-FACTORY-A",
+  },
+], [
+  "1L8006 DANDONG SLT GARMENT INDUSTRY CO., LTD",
+  "1l8006 dandong slt garment industry co., ltd",
+  "F005056",
+  "1L8012 DALIAN VENT D'EST LAVODO & GARMENTS CO.,LTD",
+]);
+assert.deepEqual(
+  duplicateFactorySelections.selectedFactories.map((factory) => factory.domainId),
+  ["VDID-FACTORY-A", "VDID-FACTORY-B"],
+);
+assert.deepEqual(duplicateFactorySelections.unavailableFactories, []);
+const makeTestJwt = (domainId, workingForUserId, workingDomain = domainId) => [
   Buffer.from(JSON.stringify({ alg: "none" })).toString("base64url"),
-  Buffer.from(JSON.stringify({ domain_id: domainId })).toString("base64url"),
+  Buffer.from(JSON.stringify({
+    domain_id: domainId,
+    working_domain: workingDomain,
+    workingForUserId,
+  })).toString("base64url"),
   "signature",
 ].join(".");
-const sourceFactoryToken = makeTestJwt("VDID-SOURCE");
-const targetFactoryToken = makeTestJwt("VDID-TARGET");
+const sourceFactoryToken = makeTestJwt("VDID-SOURCE", "WORKING-SOURCE");
+const targetFactoryToken = makeTestJwt("VDID-TARGET", "WORKING-TARGET");
+const sourceFactoryAuthorization = attachTradeBeyondAuthorizationRefreshToken({
+  authMethod: "request",
+  headers: { Authorization: `Bearer ${sourceFactoryToken}` },
+}, "source-refresh-token");
 const factorySwitchRequests = [];
 const switchedFactoryAuthorization = await switchTradeBeyondWorkingFactoryAuthorization({
-  authorization: {
-    authMethod: "request",
-    headers: { Authorization: `Bearer ${sourceFactoryToken}` },
-  },
+  authorization: sourceFactoryAuthorization,
   baseUrl: "https://adidas.tradebeyond.com",
-  factory: { domainId: "VDID-TARGET", name: "Dynamic Factory" },
+  factory: {
+    name: "Dynamic Factory",
+    workingForUserId: "WORKING-TARGET",
+  },
   fetchImpl: async (url, init = {}) => {
     factorySwitchRequests.push({ url, init });
-    return {
-      ok: true,
-      status: 200,
-      text: async () => url.includes("checkSwitchVendor")
-        ? JSON.stringify(targetFactoryToken)
+    return new Response(
+      url.endsWith("/oauth2/token")
+        ? JSON.stringify({
+          access_token: targetFactoryToken,
+          refresh_token: "target-refresh-token",
+        })
         : "true",
-    };
+      { status: 200, headers: { "content-type": "application/json" } },
+    );
   },
 });
 assert.equal(factorySwitchRequests.length, 2);
 assert.equal(
   factorySwitchRequests[0].url,
-  "https://adidas.tradebeyond.com/api/users/checkSwitchVendor/domainId=VDID-TARGET",
+  "https://adidas.tradebeyond.com/oauth2/token",
 );
+const switchForm = new URLSearchParams(factorySwitchRequests[0].init.body);
+assert.equal(switchForm.get("grant_type"), "refresh_token");
+assert.equal(switchForm.get("workingForUserId"), "WORKING-TARGET");
+assert.equal(switchForm.get("refresh_token"), "source-refresh-token");
+assert.match(factorySwitchRequests[0].init.headers.Authorization, /^Basic\s+\S+$/);
 assert.equal(factorySwitchRequests[1].url, "https://adidas.tradebeyond.com/api/auth/login?action=CREATE");
 assert.equal(factorySwitchRequests[1].init.method, "POST");
 assert.equal(factorySwitchRequests[1].init.body, targetFactoryToken);
 assert.equal(switchedFactoryAuthorization.headers.Authorization, `Bearer ${targetFactoryToken}`);
+assert.equal("refreshToken" in switchedFactoryAuthorization, false);
+assert.equal(
+  readTradeBeyondAuthorizationRefreshToken(switchedFactoryAuthorization),
+  "target-refresh-token",
+);
 let sameFactoryRequestCount = 0;
 const sameFactoryAuthorization = await switchTradeBeyondWorkingFactoryAuthorization({
-  authorization: { headers: { Authorization: `Bearer ${targetFactoryToken}` } },
-  factory: { domainId: "VDID-TARGET", name: "Dynamic Factory" },
+  authorization: switchedFactoryAuthorization,
+  factory: { workingForUserId: "WORKING-TARGET", name: "Dynamic Factory" },
   fetchImpl: async () => {
     sameFactoryRequestCount += 1;
     throw new Error("same factory should not call the switch API");
@@ -229,6 +299,91 @@ const sameFactoryAuthorization = await switchTradeBeyondWorkingFactoryAuthorizat
 });
 assert.equal(sameFactoryRequestCount, 0);
 assert.equal(sameFactoryAuthorization.headers.Authorization, `Bearer ${targetFactoryToken}`);
+const sharedWorkingForTargetToken = makeTestJwt(
+  "VDID-OWNER",
+  "WORKING-SHARED",
+  "VDID-OWNER",
+);
+const sharedWorkingForSourceAuthorization = attachTradeBeyondAuthorizationRefreshToken({
+  authMethod: "request",
+  headers: {
+    Authorization: `Bearer ${makeTestJwt("VDID-OWNER", "WORKING-SHARED", "VDID-FACTORY-A")}`,
+  },
+}, "shared-refresh-token");
+const sharedWorkingForSwitchRequests = [];
+const sharedWorkingForAuthorization = await switchTradeBeyondWorkingFactoryAuthorization({
+  authorization: sharedWorkingForSourceAuthorization,
+  baseUrl: "https://adidas.tradebeyond.com",
+  factory: {
+    domainId: "VDID-FACTORY-B",
+    name: "Factory B",
+    workingForUserId: "WORKING-SHARED",
+  },
+  fetchImpl: async (url, init = {}) => {
+    sharedWorkingForSwitchRequests.push({ url, init });
+    if (url.includes("/api/users/checkSwitchVendor/")) {
+      return new Response("false", { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (url.endsWith("/oauth2/token")) {
+      return new Response(JSON.stringify({ access_token: sharedWorkingForTargetToken }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+  },
+});
+assert.equal(sharedWorkingForSwitchRequests.length, 4);
+assert.match(sharedWorkingForSwitchRequests[1].url, /\/api\/users\/switchUser\?domainId=VDID-FACTORY-B$/);
+assert.equal(sharedWorkingForAuthorization.factoryDomainId, "VDID-FACTORY-B");
+assert.equal(sharedWorkingForAuthorization.headers.Authorization, `Bearer ${sharedWorkingForTargetToken}`);
+const refreshFactorySwitchDomains = [];
+let refreshFactoryTokenSequence = 0;
+const refreshedFactoryAuthorization = await refreshInspectionReportFactoryAuthorizations({
+  authorization: attachTradeBeyondAuthorizationRefreshToken({
+    authMethod: "request",
+    headers: {
+      Authorization: `Bearer ${makeTestJwt("VDID-OWNER", "WORKING-SHARED", "VDID-OWNER")}`,
+    },
+  }, "refresh-seed"),
+  baseUrl: "https://adidas.tradebeyond.com",
+  groupResults: [{
+    pendingReports: [
+      {
+        factoryDomainId: "VDID-FACTORY-A",
+        factoryName: "Factory A",
+        factoryWorkingForUserId: "WORKING-SHARED",
+        reportNo: "QCR-A",
+      },
+      {
+        factoryDomainId: "VDID-FACTORY-B",
+        factoryName: "Factory B",
+        factoryWorkingForUserId: "WORKING-SHARED",
+        reportNo: "QCR-B",
+      },
+    ],
+  }],
+  fetchImpl: async (url) => {
+    if (url.includes("/api/users/checkSwitchVendor/")) {
+      return new Response("false", { status: 200 });
+    }
+    if (url.includes("/api/users/switchUser?domainId=")) {
+      refreshFactorySwitchDomains.push(new URL(url).searchParams.get("domainId"));
+      return new Response("{}", { status: 200 });
+    }
+    if (url.endsWith("/oauth2/token")) {
+      refreshFactoryTokenSequence += 1;
+      return new Response(JSON.stringify({
+        access_token: makeTestJwt("VDID-OWNER", "WORKING-SHARED", "VDID-OWNER"),
+        refresh_token: `refresh-${refreshFactoryTokenSequence}`,
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response("{}", { status: 200 });
+  },
+});
+assert.deepEqual(refreshFactorySwitchDomains, ["VDID-FACTORY-A", "VDID-FACTORY-B"]);
+assert.equal(refreshedFactoryAuthorization.factoryDomainId, "VDID-FACTORY-B");
+assert.equal(readTradeBeyondAuthorizationRefreshToken(refreshedFactoryAuthorization), "refresh-2");
 assert.equal(isInspectionReportPreviewVersionError({
   code: "TRADEBEYOND_PREVIEW_LOAD_ERROR",
 }), true);
@@ -688,10 +843,18 @@ assert.throws(
   () => parseTradeBeyondJsonText("<html>not json</html>", "text/plain"),
   /未返回 JSON/,
 );
+assert.equal(
+  parseTradeBeyondJsonText("false", "application/json", { allowPrimitive: true }),
+  false,
+);
+assert.throws(
+  () => parseTradeBeyondJsonText("false", "application/json"),
+  /无效 JSON/,
+);
 
 let registeredRoutePattern = "";
 let registeredRouteHandler = null;
-await installTradeBeyondBearerRoute({
+const routeAuthorizationController = await installTradeBeyondBearerRoute({
   route: async (pattern, handler) => {
     registeredRoutePattern = pattern;
     registeredRouteHandler = handler;
@@ -731,6 +894,73 @@ await registeredRouteHandler({
   }),
 });
 assert.equal(continuedHeaders.Authorization, "Bearer request-login-token");
+routeAuthorizationController.setDefaultAuthorization({
+  headers: { Authorization: "Bearer refreshed-default-token" },
+});
+await registeredRouteHandler({
+  continue: async ({ headers }) => {
+    continuedHeaders = headers;
+  },
+  request: () => ({
+    allHeaders: async () => ({ accept: "application/json" }),
+    url: () => "https://adidas.tradebeyond.com/api/auth/login?action=GET",
+  }),
+});
+assert.equal(continuedHeaders.Authorization, "Bearer refreshed-default-token");
+await registeredRouteHandler({
+  continue: async ({ headers }) => {
+    continuedHeaders = headers;
+  },
+  request: () => ({
+    allHeaders: async () => ({ authorization: "Basic official-oauth-client" }),
+    url: () => "https://adidas.tradebeyond.com/oauth2/token",
+  }),
+});
+assert.equal(continuedHeaders.Authorization, "Basic official-oauth-client");
+
+const browserAuthRequests = [];
+const synchronizedWorker = {
+  routeAuthorization: {
+    setDefaultAuthorization(value) {
+      this.value = value;
+    },
+  },
+  synchronizedAuthorization: null,
+  workerIndex: 2,
+};
+const synchronized = await synchronizeTradeBeyondBrowserAuthorization({
+  request: {
+    post: async (url, init) => {
+      browserAuthRequests.push({ url, init });
+      return {
+        ok: () => true,
+        status: () => 200,
+        text: async () => url.includes("action=GET") ? "verified-refresh-token" : "",
+      };
+    },
+  },
+}, switchedFactoryAuthorization, {
+  baseUrl: "https://adidas.tradebeyond.com",
+  worker: synchronizedWorker,
+});
+assert.equal(synchronized, true);
+assert.equal(browserAuthRequests.length, 3);
+assert.match(browserAuthRequests[0].url, /\/api\/auth\/refresh\?action=CREATE&expireSeconds=\d+$/);
+assert.equal(browserAuthRequests[0].init.data, "target-refresh-token");
+assert.equal(browserAuthRequests[1].url, "https://adidas.tradebeyond.com/api/auth/login?action=CREATE");
+assert.equal(browserAuthRequests[1].init.data, targetFactoryToken);
+assert.equal(browserAuthRequests[2].url, "https://adidas.tradebeyond.com/api/auth/refresh?action=GET&expireSeconds=0");
+assert.equal(synchronizedWorker.routeAuthorization.value, switchedFactoryAuthorization);
+assert.equal(synchronizedWorker.synchronizedAuthorization, switchedFactoryAuthorization);
+assert.equal(await synchronizeTradeBeyondBrowserAuthorization({
+  request: {
+    post: async () => {
+      throw new Error("an already synchronized worker must not repeat cookie writes");
+    },
+  },
+}, switchedFactoryAuthorization, {
+  worker: synchronizedWorker,
+}), false);
 
 assert.deepEqual(
   extractTradeBeyondInspectionReportRecords({
@@ -792,6 +1022,13 @@ try {
     resolveUnusedFilePath(fileIntegrityRoot, "0902769037.pdf", reservedFilePaths)
   )));
   assert.equal(new Set(reservedPaths).size, 6);
+
+  const datedWorkbookName = "2026-08-21-验货报告下载.xlsx";
+  const firstWorkbookPath = await resolveUnusedFilePath(fileIntegrityRoot, datedWorkbookName);
+  await writeFile(firstWorkbookPath, Buffer.from("existing workbook"));
+  const secondWorkbookPath = await resolveUnusedFilePath(fileIntegrityRoot, datedWorkbookName);
+  assert.equal(path.basename(firstWorkbookPath), datedWorkbookName);
+  assert.equal(path.basename(secondWorkbookPath), "2026-08-21-验货报告下载-1.xlsx");
 
   await writeFile(reservedPaths[0], Buffer.concat([
     Buffer.from("%PDF-1.7\n", "ascii"),

@@ -1,0 +1,124 @@
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const http = require('node:http')
+const os = require('node:os')
+const path = require('node:path')
+const test = require('node:test')
+
+const {
+  computeNextRunAt,
+  createLocalAutomationScheduler,
+  protectSecretWithDpapi,
+  unprotectSecretWithDpapi,
+} = require('../automation-launcher/local-scheduler')
+
+test('local scheduler calculates daily and weekly times in the machine timezone', () => {
+  const after = new Date(2026, 7, 21, 10, 30)
+  const daily = new Date(computeNextRunAt({ cadence: 'daily', runTime: '09:15', weekdays: [] }, after))
+  const weekly = new Date(computeNextRunAt({ cadence: 'weekly', runTime: '08:00', weekdays: [1, 3] }, after))
+
+  assert.equal(daily.getDate(), 22)
+  assert.equal(daily.getHours(), 9)
+  assert.equal(daily.getMinutes(), 15)
+  assert.equal(weekly.getDay(), 1)
+  assert.equal(weekly.getDate(), 24)
+})
+
+test('local scheduler encrypts and decrypts credentials with Windows DPAPI', {
+  skip: process.platform !== 'win32',
+}, async () => {
+  const plaintext = JSON.stringify({
+    username: '用户@example.com',
+    password: '密码-P@ssw0rd-✓',
+  })
+  const ciphertext = await protectSecretWithDpapi(plaintext)
+
+  assert.notEqual(ciphertext, plaintext)
+  assert.equal(await unprotectSecretWithDpapi(ciphertext), plaintext)
+})
+
+test('local scheduler stores the workbook locally, hides credentials, and executes without a web page', async t => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tos-local-scheduler-'))
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }))
+  let currentTime = new Date(2026, 7, 21, 8, 0)
+  let receivedBody = null
+  const executor = http.createServer((request, response) => {
+    let raw = ''
+    request.setEncoding('utf8')
+    request.on('data', chunk => { raw += chunk })
+    request.on('end', () => {
+      receivedBody = JSON.parse(raw)
+      response.writeHead(200, { 'Content-Type': 'application/json' })
+      response.end(JSON.stringify({ ok: true, message: 'scheduled run complete' }))
+    })
+  })
+  await new Promise(resolve => executor.listen(0, '127.0.0.1', resolve))
+  t.after(() => executor.close())
+  const address = executor.address()
+  assert(address && typeof address === 'object')
+
+  const scheduler = createLocalAutomationScheduler({
+    userDataDir: dataDir,
+    now: () => new Date(currentTime),
+    protectSecret: async value => `protected:${Buffer.from(value).toString('base64')}`,
+    unprotectSecret: async value => Buffer.from(value.replace(/^protected:/, ''), 'base64').toString('utf8'),
+    launchAutomationApp: async () => ({ success: true }),
+    getAutomationAppById: () => ({ url: `http://127.0.0.1:${address.port}` }),
+  })
+
+  const created = await scheduler.createSchedule({
+    automationId: 'shipping-automation',
+    automationTitle: 'VENT',
+    routePath: '/web-automation/scenarios/shipping-automation',
+    scheduleName: 'morning shipping',
+    cadence: 'daily',
+    runTime: '09:00',
+    weekdays: [1, 2, 3, 4, 5],
+    accountKey: 'default',
+    appId: 'shipping-automation-demo',
+    executorPath: '/api/run-shipping-file',
+    executorToken: 'executor-token',
+    requestPayload: { shipmentScanAction: 'assign-equipment-id' },
+    credentials: { username: 'user@example.com', password: 'secret-password' },
+    sourceFileName: 'shipping.xlsx',
+    sourceFileType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    sourceFileBase64: Buffer.from('workbook-content').toString('base64'),
+  })
+
+  const storeText = fs.readFileSync(path.join(dataDir, 'automation-schedules', 'schedules.json'), 'utf8')
+  assert(!storeText.includes('secret-password'))
+  assert(!storeText.includes('workbook-content'))
+  assert.equal((await scheduler.listSchedules('shipping-automation')).length, 1)
+
+  const backupPath = path.join(dataDir, 'automation-schedules', 'schedules.json.bak')
+  assert.equal(fs.existsSync(backupPath), true)
+  fs.writeFileSync(path.join(dataDir, 'automation-schedules', 'schedules.json'), '{broken', 'utf8')
+
+  const reloadedScheduler = createLocalAutomationScheduler({
+    userDataDir: dataDir,
+    now: () => new Date(currentTime),
+    protectSecret: async value => `protected:${Buffer.from(value).toString('base64')}`,
+    unprotectSecret: async value => Buffer.from(value.replace(/^protected:/, ''), 'base64').toString('utf8'),
+    launchAutomationApp: async () => ({ success: true }),
+    getAutomationAppById: () => ({ url: `http://127.0.0.1:${address.port}` }),
+  })
+  assert.equal((await reloadedScheduler.listSchedules('shipping-automation')).length, 1)
+  assert.doesNotThrow(() => JSON.parse(
+    fs.readFileSync(path.join(dataDir, 'automation-schedules', 'schedules.json'), 'utf8'),
+  ))
+
+  currentTime = new Date(2026, 7, 21, 9, 1)
+  await reloadedScheduler.tick()
+
+  assert.equal(receivedBody.fileName, 'shipping.xlsx')
+  assert.equal(Buffer.from(receivedBody.fileBase64, 'base64').toString('utf8'), 'workbook-content')
+  assert.equal(receivedBody.username, 'user@example.com')
+  assert.equal(receivedBody.password, 'secret-password')
+  assert.equal(receivedBody.headless, true)
+  assert.equal(receivedBody.browserMode, 'local')
+  assert.equal(receivedBody.shipmentScanAction, 'assign-equipment-id')
+  const [finished] = await reloadedScheduler.listSchedules('shipping-automation')
+  assert.equal(finished.scheduleId, created.scheduleId)
+  assert.equal(finished.lastStatus, 'success')
+  assert.equal(finished.lastMessage, 'scheduled run complete')
+})

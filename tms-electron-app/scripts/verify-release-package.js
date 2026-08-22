@@ -42,6 +42,7 @@ const requiredUnpackedResources = [
   'resources/browser-plugins/infornexus-auto-add/xlsx.min.js',
   'resources/automation-launcher/adidas-materials-direct.js',
   'resources/automation-launcher/core.js',
+  'resources/automation-launcher/local-scheduler.js',
   'resources/automation-launcher/server.js',
   'resources/automation-apps/registry.json',
   'resources/run-observer-sdk/diagnostic-collector.mjs',

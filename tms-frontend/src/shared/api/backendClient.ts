@@ -83,6 +83,10 @@ export async function getBackendBaseUrl(
     return getLocalBackendBaseUrl()
   }
 
+  if (shouldUseLocalAutomationTemplatesInLoopbackBrowser(path)) {
+    return getLocalBackendBaseUrl()
+  }
+
   if (shouldPreferRemoteDownloadBeforeLocalBackend(path)) {
     return await readConfiguredElectronRemoteBackendUrl() || readRemoteBrowserBackendUrl(path)
   }
@@ -214,6 +218,15 @@ function shouldUseRemoteBackendByDefault(path: string): boolean {
     || normalizedPath === '/api/system/config/tos-desktop/payload'
     || normalizedPath.startsWith('/api/system/config/tos-desktop/payload/')
     || normalizedPath === '/api/system/config/tos-desktop-full/download'
+}
+
+function shouldUseLocalAutomationTemplatesInLoopbackBrowser(path: string): boolean {
+  if (window.electronAPI) return false
+  const hostname = String(window.location?.hostname || '').trim()
+  if (!isLoopbackBackendHostname(hostname)) return false
+  const normalizedPath = normalizeApiPath(path)
+  return normalizedPath === '/api/automation/templates'
+    || normalizedPath.startsWith('/api/automation/templates/')
 }
 
 function shouldPreferRemoteDownloadBeforeLocalBackend(path: string): boolean {

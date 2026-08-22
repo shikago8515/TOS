@@ -687,6 +687,17 @@ async function buildCheckpointFiles(input = {}, options = {}) {
   }
 
   if (input.result) {
+    const resultExcelPath = String(input.result?.resultExcelPath || "").trim();
+    if (resultExcelPath) {
+      const resultExcelContent = await readFile(resultExcelPath);
+      files.push({
+        fileName: String(input.result?.resultExcelFileName || path.basename(resultExcelPath) || "inspection-report-result.xlsx"),
+        fileRole: "result_excel",
+        contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        contentBase64: resultExcelContent.toString("base64"),
+        idempotencyKey: "final-result-excel",
+      });
+    }
     const resultContent = Buffer.from(JSON.stringify(input.result, null, 2), "utf8");
     files.push({
       fileName: "result.json",

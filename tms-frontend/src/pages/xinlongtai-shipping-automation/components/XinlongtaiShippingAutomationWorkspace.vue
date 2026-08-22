@@ -32,6 +32,18 @@
             {{ executorHealth?.ok ? text('执行器就绪') : text('执行器未连接') }}
           </div>
           <span class="sa-tag"><AppIcon name="zap" /> InforNexus</span>
+          <LocalAutomationScheduleButton
+            :automation-id="XINLONGTAI_SHIPPING_ENTRY_ID"
+            :automation-title="entry?.title || 'YUEN TAI+XO'"
+            :route-path="entry?.routePath || '/web-automation/scenarios/xinlongtai-shipping-automation'"
+            :file="selectedFile"
+            :account-key="selectedCredentialKey"
+            :configuration="localScheduleConfiguration"
+            :executor-app-id="entry?.appId || ''"
+            executor-path="/api/run-xinlongtai-shipping-file"
+            :executor-token="entry?.localExecutorToken || ''"
+            :resolve-credentials="resolveRunCredentialsPayload"
+          />
         </div>
       </header>
 
@@ -333,6 +345,7 @@ import { showAppAlert } from '../../../shared/ui/appAlert'
 import { useAppLanguage } from '../../../shared/i18n/appLanguage'
 import AutomationStartupProgress from '../../web-automation/components/AutomationStartupProgress.vue'
 import AutomationAccountProfileManager from '../../web-automation/components/AutomationAccountProfileManager.vue'
+import LocalAutomationScheduleButton from '../../web-automation/components/LocalAutomationScheduleButton.vue'
 import DownloadCenterModuleHistoryPanel from '../../download-center/components/DownloadCenterModuleHistoryPanel.vue'
 import PackingListBatchResumeCard from '../../packing-list-auto-download/components/PackingListBatchResumeCard.vue'
 import ShippingPdfReconciliationPanel from '../../../features/shipping-pdf-reconciliation/ShippingPdfReconciliationPanel.vue'
@@ -470,6 +483,12 @@ const previewPdfDirectorySelectUrl = computed(() => { const b = String(entry?.ex
 const canSelectPreviewPdfDirectory = computed(() => Boolean(window.electronAPI?.selectDirectory || previewPdfDirectorySelectUrl.value))
 const executorSupportsPreviewPdfDirectoryPicker = computed(() => Boolean(window.electronAPI?.selectDirectory || executorHealth.value?.capabilities?.xinlongtaiShippingPreviewPdfDirectoryPicker))
 const canRunShippingAutomation = computed(() => !sending.value && hasRunCredentials.value)
+const localScheduleConfiguration = computed(() => ({
+  shipmentScanAction: 'assign-equipment-id',
+  downloadPreviewPdf: true,
+  previewPdfSaveDirectory: previewPdfSaveDirectory.value.trim(),
+  previewPdfDownloadDirectory: previewPdfSaveDirectory.value.trim(),
+}))
 const messageIconName = computed(() => { if (messageTone.value === 'success') return 'check-circle'; if (messageTone.value === 'error') return 'alert-circle'; if (messageTone.value === 'warning') return 'info'; return 'activity' })
 const activeShippingRun = computed(() => findXinlongtaiShippingActiveRun(executorHealth.value))
 const previewPdfResultSummary = computed(() => summarizePreviewPdfResults(previewPdfResults.value))
@@ -1403,9 +1422,9 @@ function goBack(): void { if (window.history.length > 1) router.back(); else voi
   --red: #dc2626; --br: #e2e8f0; --mu: #7c8db5; --ink: #1e293b;
   --r: 14px; --sh: 0 2px 12px rgba(0,0,0,.04);
   display: flex; flex-direction: column; gap: 14px;
-  height: 100%; padding: 0 20px 16px;
-  overflow-x: hidden;
-  overflow-y: auto;
+  min-height: 100%; height: auto; padding: 0 20px 32px;
+  overflow: visible;
+  scroll-padding-bottom: 32px;
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif;
   color: var(--ink);
 }
@@ -2145,5 +2164,6 @@ function goBack(): void { if (window.history.length > 1) router.back(); else voi
 <style>
 .content-shell:has(.sa) {
   padding: 0 !important;
+  overflow-y: auto !important;
 }
 </style>

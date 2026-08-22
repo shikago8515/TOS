@@ -10,8 +10,10 @@ test("persists each completed PO once and keeps an interrupted summary resumable
   const tempDirectory = await mkdtemp(path.join(os.tmpdir(), "tos-irad-checkpoint-"));
   const pdfPath = path.join(tempDirectory, "0902769037.pdf");
   const partialPdfPath = path.join(tempDirectory, "0902768928.pdf");
+  const resultExcelPath = path.join(tempDirectory, "验货报告下载结果.xlsx");
   await writeFile(pdfPath, Buffer.from("%PDF-1.7\ncheckpoint test PDF", "ascii"));
   await writeFile(partialPdfPath, Buffer.from("%PDF-1.7\npartial checkpoint PDF", "ascii"));
+  await writeFile(resultExcelPath, Buffer.from("PK\u0003\u0004checkpoint result workbook", "binary"));
   const requests = [];
   const checkpointFetch = async (_url, init) => {
     const payload = JSON.parse(init.body);
@@ -139,6 +141,8 @@ test("persists each completed PO once and keeps an interrupted summary resumable
         status: "interrupted",
         downloadedInspectionReportCount: 1,
         failedInspectionReportCount: 0,
+        resultExcelFileName: "验货报告下载结果.xlsx",
+        resultExcelPath,
         totalGroupCount: 2,
       },
       status: "interrupted",
@@ -149,7 +153,13 @@ test("persists each completed PO once and keeps an interrupted summary resumable
     assert.equal(requests[2].status, "interrupted");
     assert.equal(requests[2].checkpoint.completedCount, 1);
     assert.equal(requests[2].checkpoint.pendingCount, 1);
-    assert.equal(requests[2].files[0].idempotencyKey, "final-result");
+    assert.deepEqual(
+      requests[2].files.map((file) => [file.fileRole, file.idempotencyKey]),
+      [
+        ["result_excel", "final-result-excel"],
+        ["result_json", "final-result"],
+      ],
+    );
   } finally {
     await rm(tempDirectory, {
       force: true,

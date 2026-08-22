@@ -9,6 +9,7 @@ import {
   createTradeBeyondAuthorizationCapture,
   createTradeBeyondSessionManager,
   findTradeBeyondAccessTokenInStorageSnapshot,
+  readTradeBeyondAuthorizationRefreshToken,
 } from "./tradebeyond-session.mjs";
 
 const ORIGIN = "https://adidas.tradebeyond.com";
@@ -51,6 +52,7 @@ function createFakeBrowserFactory(options = {}) {
   const launches = [];
   const sessions = [];
   const token = options.token || buildJwt();
+  const refreshToken = options.refreshToken || buildJwt(Date.now() + 24 * 60 * 60 * 1000);
   let launchCount = 0;
 
   async function createBrowserSession(launchOptions) {
@@ -67,9 +69,33 @@ function createFakeBrowserFactory(options = {}) {
     const mfaVisible = Boolean(options.mfaOnHeadless && launchOptions.launchOptions?.headless);
     let closed = false;
     const filled = {};
+    context.clearCookies = async () => {
+      currentUrl = `${ORIGIN}/cas/login?service=${encodeURIComponent(`${ORIGIN}/redirect`)}`;
+    };
 
     function emitAuthorization() {
-      queueMicrotask(() => context.emit("request", createAuthorizedRequest(token)));
+      const authorizationLaunch = launchCount;
+      queueMicrotask(() => {
+        context.emit("request", createAuthorizedRequest(token));
+        context.emit("response", {
+          async text() {
+            return JSON.stringify({
+              access_token: token,
+              ...(
+                options.omitRefreshTokenOnLaunches?.includes(authorizationLaunch)
+                  ? {}
+                  : { refresh_token: refreshToken }
+              ),
+            });
+          },
+          status() {
+            return 200;
+          },
+          url() {
+            return `${ORIGIN}/oauth2/token`;
+          },
+        });
+      });
     }
 
     const page = {
@@ -209,6 +235,10 @@ test("captures the official token response without exposing the refresh token", 
   const authorization = await capture.promise;
   assert.equal(authorization.accessToken, token);
   assert.equal("refreshToken" in authorization, false);
+  assert.equal(
+    readTradeBeyondAuthorizationRefreshToken(authorization),
+    "must-not-leave-browser-profile",
+  );
   capture.dispose();
 });
 
@@ -485,6 +515,34 @@ test("a restarted helper reopens the headless profile without requiring credenti
     assert.equal(status.fresh, true);
     assert.equal(secondBrowserFactory.launchCount, 1);
     assert.equal(authorization.authMethod, "headless-chrome-profile");
+  } finally {
+    await rm(runtimeDataRoot, { force: true, recursive: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test("a download request silently repairs an access-only profile when stored credentials are supplied", async () => {
+  const runtimeDataRoot = await mkdtemp(path.join(os.tmpdir(), "tos-tradebeyond-refresh-repair-"));
+  const browserFactory = createFakeBrowserFactory({
+    omitRefreshTokenOnLaunches: [1],
+    startAuthenticated: true,
+  });
+  try {
+    const manager = createTradeBeyondSessionManager({
+      browserEngines: { chromium: {} },
+      config: {},
+      createBrowserSession: browserFactory.createBrowserSession,
+      fetchImpl: createValidationFetch(),
+      runtimeDataRoot,
+    });
+    const authorization = await manager.getRequestAuthorization({
+      credentials: {
+        password: "stored-password",
+        username: "account@example.com",
+      },
+    });
+
+    assert.equal(browserFactory.launchCount, 2);
+    assert.ok(readTradeBeyondAuthorizationRefreshToken(authorization));
   } finally {
     await rm(runtimeDataRoot, { force: true, recursive: true, maxRetries: 5, retryDelay: 50 });
   }

@@ -7,6 +7,7 @@ const DEFAULT_TRUSTED_ORIGINS = new Set([
   'https://cloud.ai.tomwell.net',
   'http://218.240.184.58',
   'http://172.16.48.208',
+  'http://172.16.8.13',
 ])
 
 function createRunObserverEvidenceBridge(options = {}) {

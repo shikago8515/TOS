@@ -32,6 +32,18 @@
             {{ executorHealth?.ok ? text('执行器就绪') : text('执行器未连接') }}
           </div>
           <span class="sa-tag"><AppIcon name="zap" /> InforNexus</span>
+          <LocalAutomationScheduleButton
+            :automation-id="SAMPLE_ENTRY_ID"
+            :automation-title="entry?.title || '样品自动化'"
+            :route-path="entry?.routePath || '/web-automation/scenarios/dispatch-automation'"
+            :file="selectedFile"
+            :account-key="selectedCredentialKey"
+            :configuration="localScheduleConfiguration"
+            :executor-app-id="entry?.appId || ''"
+            executor-path="/api/run-sample-automation-file"
+            :executor-token="entry?.localExecutorToken || ''"
+            :resolve-credentials="resolveRunCredentialsPayload"
+          />
         </div>
       </header>
 
@@ -413,6 +425,7 @@ import { useAppLanguage } from '../../../shared/i18n/appLanguage'
 import { showAppAlert } from '../../../shared/ui/appAlert'
 import AutomationStartupProgress from '../../web-automation/components/AutomationStartupProgress.vue'
 import AutomationAccountProfileManager from '../../web-automation/components/AutomationAccountProfileManager.vue'
+import LocalAutomationScheduleButton from '../../web-automation/components/LocalAutomationScheduleButton.vue'
 import DownloadCenterModuleHistoryPanel from '../../download-center/components/DownloadCenterModuleHistoryPanel.vue'
 import SamplePdfReviewDialog from './SamplePdfReviewDialog.vue'
 import {
@@ -618,6 +631,14 @@ const startupProgressDetail = computed(() => {
 
 onMounted(() => { void initializeScenario() })
 onBeforeUnmount(() => { stopActiveRunStatePolling(); stopStartupProgressTimer() })
+
+const localScheduleConfiguration = computed(() => ({
+  inputMode: 'excel',
+  shipmentScanAction: 'assign-equipment-id',
+  downloadPreviewPdf: true,
+  previewPdfSaveDirectory: previewPdfSaveDirectory.value.trim(),
+  previewPdfDownloadDirectory: previewPdfSaveDirectory.value.trim(),
+}))
 
 function normalizeActiveRunProgress(activeRun: LocalExecutorRun | null): ExecutorProgress | null {
   return extractExecutorRunProgress(activeRun)

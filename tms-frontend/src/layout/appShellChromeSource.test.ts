@@ -54,6 +54,7 @@ describe('App shell chrome', () => {
 
   it('uses the isolated personal notification center instead of routing the topbar button to profile', () => {
     expect(shellSource).toContain('<PersonalNotificationCenter')
+    expect(shellSource).toContain('v-if="authStore.canUsePortal || authStore.canOpenCloudDrive"')
     expect(shellSource).toContain(`:key="authStore.user?.id || 'anonymous'"`)
     expect(shellSource).toContain('@navigate="navigateWorkspacePath"')
     expect(shellSource).not.toMatch(/aria-label="[^"]*个人信息通知[^"]*"[\s\S]{0,180}@click="openPersonalProfilePage"/)

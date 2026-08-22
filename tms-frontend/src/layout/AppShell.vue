@@ -72,7 +72,7 @@
           </button>
 
           <PersonalNotificationCenter
-            v-if="authStore.canUsePortal"
+            v-if="authStore.canUsePortal || authStore.canOpenCloudDrive"
             :key="authStore.user?.id || 'anonymous'"
             @navigate="navigateWorkspacePath"
           />

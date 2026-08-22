@@ -289,10 +289,12 @@ const tradeBeyondSessionManager = createTradeBeyondSessionManager({
   runtimeDataRoot,
 });
 const inspectionReportAutoDownloadAutomation = createInspectionReportAutoDownloadAutomation({
+  artifactsDir,
   browserEngines,
   buildVisibleBrowserLaunchOptions,
   config,
   createBrowserSession,
+  exceljs,
   ensureLoggedIn,
   log,
   normalizeUploadFileName,

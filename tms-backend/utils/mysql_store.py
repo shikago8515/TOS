@@ -1086,6 +1086,7 @@ def upsert_automation_credentials(
                     SELECT account_id
                     FROM tos_login_accounts
                     WHERE tenant_id IS NULL AND module_id = %s AND account_key = %s
+                    ORDER BY updated_at DESC, account_id DESC
                     FOR UPDATE
                     """,
                     (automation_id, account_key),
@@ -1162,6 +1163,7 @@ def get_automation_credentials(
                 FROM tos_login_accounts
                 WHERE module_id = %s AND account_key = %s AND is_active = 1
                   {scope_sql}
+                ORDER BY updated_at DESC, account_id DESC
                 LIMIT 1
                 """,
                 (automation_id, account_key, *scope_params),

@@ -46,6 +46,7 @@ tms-backend/data/jessca-agent/
 tms-backend/data/tos-agent/
 tms-backend/data/object-storage/
 browser-plugin-profiles/
+tms-electron-app/automation-apps/shipping-automation-demo/native-hosts/infornexus/*.json
 *.stdout.json
 *.stderr.json
 temp-*.py

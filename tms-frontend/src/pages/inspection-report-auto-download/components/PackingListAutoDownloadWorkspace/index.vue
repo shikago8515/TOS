@@ -25,7 +25,22 @@
       <PackingListWorkspaceHeader
         :entry-title="entry.title"
         :executor-ready="Boolean(executorHealth?.ok)"
-      />
+      >
+        <template #actions>
+          <LocalAutomationScheduleButton
+            :automation-id="ENTRY_ID"
+            :automation-title="entry?.title || '验货报告下载'"
+            :route-path="entry?.routePath || '/web-automation/scenarios/inspection-report-auto-download'"
+            :file="selectedFile"
+            :account-key="selectedCredentialKey"
+            :configuration="localScheduleConfiguration"
+            :executor-app-id="entry?.appId || ''"
+            executor-path="/api/run-inspection-report-auto-download-file"
+            :executor-token="entry?.localExecutorToken || ''"
+            :resolve-credentials="buildCredentialPayload"
+          />
+        </template>
+      </PackingListWorkspaceHeader>
 
       <transition name="pad-alert">
         <section v-if="showLocalHelperPrompt" class="pad-helper">
@@ -228,11 +243,21 @@
               </div>
             </div>
 
-            <div v-if="downloadedPdfItems.length" class="pad-result-paths pad-result-paths--success">
+            <div v-if="downloadedPdfItems.length || resultExcelDownload" class="pad-result-paths pad-result-paths--success">
               <div class="pad-result-paths__title">
                 <span class="pad-result-paths__title-icon"><AppIcon name="file-check" /></span>
                 <span>{{ text('已保存 PDF') }}</span>
                 <span class="pad-result-paths__count">{{ downloadedPdfItems.length }}</span>
+                <button
+                  v-if="resultExcelDownload"
+                  type="button"
+                  class="pad-result-paths__excel-download"
+                  :title="resultExcelDownload.fileName"
+                  @click="downloadResultExcel"
+                >
+                  <AppIcon name="file-spreadsheet" />
+                  <span>{{ text('下载结果 Excel') }}</span>
+                </button>
               </div>
               <div
                 v-if="downloadedPdfCommonDirectory"
@@ -367,6 +392,7 @@ import AppIcon from '../../../../shared/ui/AppIcon.vue'
 import { showAppAlert } from '../../../../shared/ui/appAlert'
 import AutomationStartupProgress from '../../../web-automation/components/AutomationStartupProgress.vue'
 import AutomationAccountProfileManager from '../../../web-automation/components/AutomationAccountProfileManager.vue'
+import LocalAutomationScheduleButton from '../../../web-automation/components/LocalAutomationScheduleButton.vue'
 import DownloadCenterModuleHistoryPanel from '../../../download-center/components/DownloadCenterModuleHistoryPanel.vue'
 import PackingListBatchResumeCard from '../PackingListBatchResumeCard.vue'
 import PackingListDateSource from './PackingListDateSource.vue'
@@ -556,6 +582,10 @@ function factoryOptionKey(factory: InspectionReportFactoryOption): string {
 }
 
 const canRunPackingListDownload = computed(() => entry?.status === 'online' && !sending.value)
+const localScheduleConfiguration = computed(() => ({
+  inputSourceMode: inputSourceMode.value,
+  saveDirectory: saveDirectory.value.trim(),
+}))
 const manualPoNumbers = computed(() => normalizeManualPoInput(manualPoInput.value))
 const manualPoPreview = computed(() => manualPoNumbers.value.slice(0, 8))
 const todayIsoDate = computed(() => formatLocalIsoDate(new Date()))
@@ -625,6 +655,27 @@ const downloadedPdfCommonDirectory = computed(() => {
       .filter(Boolean),
   )
   return directories.size === 1 ? Array.from(directories)[0] : ''
+})
+const resultExcelDownload = computed(() => {
+  const candidates: Array<PackingListExecutorPayload | LocalExecutorRun | null> = [lastResult.value]
+  if (!sending.value) candidates.push(toLocalExecutorRun(executorHealth.value?.lastRun))
+  for (const candidate of candidates) {
+    if (!candidate) continue
+    const urls = getExecutorArtifactDownloadUrls(candidate)
+    const url = buildArtifactUrl(urls?.resultExcelUrl)
+    if (!url) continue
+    const rawPath = String(candidate?.resultExcelPath || candidate?.artifacts?.resultExcelPath || '').trim()
+    const normalizedPath = rawPath.replace(/\//g, '\\')
+    const separatorIndex = normalizedPath.lastIndexOf('\\')
+    const storedFileName = separatorIndex >= 0
+      ? normalizedPath.slice(separatorIndex + 1)
+      : normalizedPath
+    return {
+      url,
+      fileName: buildResultExcelDownloadFileName(candidate, storedFileName),
+    }
+  }
+  return null
 })
 const failedPackingListBatches = computed(() => extractFailedPackingListBatches(lastResult.value).slice(0, 30))
 const startupActiveRun = computed(() => findPackingListAutoDownloadActiveRun(executorHealth.value))
@@ -2130,6 +2181,36 @@ function buildArtifactUrl(rawPath: unknown): string {
   if (/^https?:\/\//i.test(normalizedPath)) return normalizedPath
   const baseUrl = String(entry?.executorBaseUrl || '').replace(/\/+$/, '')
   return baseUrl ? `${baseUrl}${normalizedPath.startsWith('/') ? normalizedPath : `/${normalizedPath}`}` : ''
+}
+
+function buildResultExcelDownloadFileName(candidate: LocalExecutorRun, storedFileName: string): string {
+  if (/^\d{4}-\d{2}-\d{2}-验货报告下载(?:-\d+)?\.xlsx$/i.test(storedFileName)) return storedFileName
+  const runFolderName = String(candidate.downloadFolderName || '').trim()
+  const match = runFolderName.match(/^(\d{4}-\d{2}-\d{2})-report(?:-(\d+))?$/i)
+  if (!match) return storedFileName || '验货报告下载结果.xlsx'
+  const suffix = match[2] ? `-${Number(match[2])}` : ''
+  return `${match[1]}-验货报告下载${suffix}.xlsx`
+}
+
+async function downloadResultExcel(): Promise<void> {
+  const artifact = resultExcelDownload.value
+  if (!artifact) return
+  try {
+    const response = await fetch(artifact.url)
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const objectUrl = URL.createObjectURL(await response.blob())
+    const anchor = document.createElement('a')
+    anchor.href = objectUrl
+    anchor.download = artifact.fileName
+    anchor.rel = 'noopener'
+    document.body.append(anchor)
+    anchor.click()
+    anchor.remove()
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
+  } catch (error) {
+    messageTone.value = 'error'
+    message.value = `${text('下载结果 Excel')}：${readErrorMessage(error, text('下载失败'))}`
+  }
 }
 
 function getPackingListCompletedRunFromHealth(health: LocalExecutorHealth | null | undefined): LocalExecutorRun | null {

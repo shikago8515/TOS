@@ -1117,12 +1117,15 @@ test("resolves 300 descriptive ZADD/ZDOC/ZEQS catalog labels", async () => {
   }
 });
 
-test("retries a transient 500 response before saving the TC INV PDF", async () => {
+test("waits through four transient 500 responses before saving the TC INV PDF", async () => {
   const temporaryDirectory = await mkdtemp(path.join(tmpdir(), "tc-inv-pdf-retry-"));
   const filePath = path.join(temporaryDirectory, "TC INV test.pdf");
   let requestCount = 0;
   const responses = [
     { status: 500, body: Buffer.from("<html>not ready</html>") },
+    { status: 500, body: Buffer.from("<html>still generating 2</html>") },
+    { status: 500, body: Buffer.from("<html>still generating 3</html>") },
+    { status: 500, body: Buffer.from("<html>still generating 4</html>") },
     { status: 200, body: Buffer.from("%PDF-1.7\nvalid test pdf") },
   ];
 
@@ -1153,14 +1156,14 @@ test("retries a transient 500 response before saving the TC INV PDF", async () =
       filePath,
       invoiceNumber: "10-07-26-0820",
       log() {},
-      maxAttempts: 3,
+      maxAttempts: 5,
       pdfUrl: "https://example.invalid/invoice.pdf",
       retryDelayMs: 0,
       runId: "test-run",
     });
 
-    assert.equal(requestCount, 2);
-    assert.equal(result.attemptCount, 2);
+    assert.equal(requestCount, 5);
+    assert.equal(result.attemptCount, 5);
     assert.match((await readFile(filePath)).toString("utf8"), /^%PDF-/);
   } finally {
     await rm(temporaryDirectory, { force: true, recursive: true });

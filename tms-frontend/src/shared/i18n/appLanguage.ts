@@ -1332,6 +1332,35 @@ const staticTextTranslations: Record<string, string> = {
   '验货报告下载已中断，可从最近断点继续。':
     'The inspection report download was interrupted. Continue from the latest checkpoint.',
   '验货报告 PDF 下载失败。': 'Inspection Report PDF download failed.',
+  '本机助手返回的筛选数据格式不兼容，请刷新或切换到最新版。':
+    'The filter data returned by the local helper is incompatible. Refresh the page or update to the latest version.',
+  '读取筛选选项失败。': 'Failed to load filter options.',
+  下载失败: 'Download failed',
+  筛选下载范围: 'Filter Download Scope',
+  '字段和可选工厂由当前登录账号实时返回，不在页面写死。':
+    'Fields and available factories are loaded live for the current account instead of being hard-coded.',
+  刷新选项: 'Refresh Options',
+  '正在从 TradeBeyond 读取字段、验货人和工厂…':
+    'Loading fields, inspectors, and factories from TradeBeyond…',
+  某日之后: 'After a Date',
+  日期区间: 'Date Range',
+  '选择开始日期（留空不限）': 'Select a start date (leave blank for no limit)',
+  按日期区间检索并下载验货报告: 'Find and download inspection reports within a date range',
+  检索指定日期之后的全部验货报告: 'Find all inspection reports after a specified date',
+  可选: 'Optional',
+  选择或输入验货人: 'Select or enter an inspector',
+  '候选值来自当前报告记录；新名字可直接输入。':
+    'Suggestions come from current report records; new names can be entered directly.',
+  必选: 'Required',
+  请选择至少一个工厂: 'Select at least one factory',
+  登录后刷新实际工厂列表: 'Sign in to refresh the available factory list',
+  本次请求条件: 'Current Request Criteria',
+  更新于: 'Updated at',
+  位验货人: 'inspectors',
+  个工厂: 'factories',
+  且: 'and',
+  '请选择至少一个工厂；日期和验货人可留空。':
+    'Select at least one factory. Date and inspector may be left blank.',
   选择开始日期: 'Select Start Date',
   下载范围: 'Download Range',
   选择日期后自动确定范围: 'The download range is set automatically after you select a date',

@@ -6,6 +6,7 @@ import {
   applyAdjustmentRow as applySharedTcInvAdjustmentRow,
   assertRequestedTcInvAdjustmentsApplied,
   ensureClassicInvoicesView,
+  fetchAndSaveTcInvPreviewPdf as fetchSharedTcInvPreviewPdf,
   waitForInvoiceDetailReady,
 } from "../tc-inv-automation/workflow.mjs";
 
@@ -2507,77 +2508,7 @@ async function triggerTcInvPreviewPdfDownloadClick(page, config) {
 }
 
 async function fetchAndSaveTcInvPreviewPdf(options) {
-  const {
-    context,
-    downloadSource,
-    fileName,
-    filePath,
-    invoiceNumber,
-    invoiceNumberSources = [],
-    log,
-    pdfUrl,
-    referer = "",
-    resolvedInvoiceNumber = invoiceNumber,
-    runId,
-  } = options;
-  const response = await context.request.get(pdfUrl, {
-    headers: {
-      Accept: "application/pdf,application/octet-stream,*/*",
-      ...(referer ? { Referer: referer } : {}),
-    },
-    timeout: TC_INV_PREVIEW_PDF_WAIT_MS,
-  });
-  const buffer = await response.body();
-  const contentDisposition = readTcInvResponseHeader(response, "content-disposition");
-  if (!response.ok() || !isPdfBuffer(buffer)) {
-    const preview = Buffer.from(buffer || []).toString("utf8", 0, Math.min(Buffer.from(buffer || []).length, 180));
-    throw new Error(`Invoice ${invoiceNumber}: TC INV PDF 下载失败：HTTP ${response.status()}，返回内容不是有效 PDF。${preview}`);
-  }
-
-  const invoiceResolution = resolveTcInvPdfInvoiceNumber({
-    fallbackInvoiceNumber: invoiceNumber,
-    sources: [contentDisposition, ...invoiceNumberSources, pdfUrl, referer],
-  });
-  const finalInvoiceNumber = invoiceResolution.invoiceNumber || resolvedInvoiceNumber || invoiceNumber;
-  let finalFileName = fileName;
-  let finalFilePath = filePath;
-  if (finalInvoiceNumber !== resolvedInvoiceNumber) {
-    finalFileName = await nextAvailableTcInvPdfFileName(
-      path.dirname(filePath),
-      buildTcInvPreviewPdfFileName(finalInvoiceNumber),
-    );
-    finalFilePath = path.join(path.dirname(filePath), finalFileName);
-  }
-  await writeFile(finalFilePath, buffer);
-  const result = {
-    enabled: true,
-    ok: true,
-    invoiceNumber,
-    invoiceNumberCorrected: finalInvoiceNumber !== invoiceNumber,
-    resolvedInvoiceNumber: finalInvoiceNumber,
-    fileName: finalFileName,
-    filePath: finalFilePath,
-    pdfUrl,
-    downloadSource,
-    size: buffer.length,
-    savedAt: new Date().toISOString(),
-  };
-  log("Downloaded TC INV Preview PDF.", {
-    runId,
-    ...result,
-  });
-  return result;
-}
-
-function readTcInvResponseHeader(response, headerName) {
-  try {
-    const headers = typeof response?.headers === "function" ? response.headers() : {};
-    const target = String(headerName || "").toLowerCase();
-    const entry = Object.entries(headers || {}).find(([name]) => String(name).toLowerCase() === target);
-    return String(entry?.[1] || "");
-  } catch {
-    return "";
-  }
+  return fetchSharedTcInvPreviewPdf(options);
 }
 
 function buildTcInvPreviewPdfFileName(invoiceNumber) {

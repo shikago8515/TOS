@@ -26,12 +26,26 @@ const SUPPORTED_SESSION_METHODS = new Set([
 const LOGIN_PAGE_PATTERN = /\/cas\/login(?:[/?#]|$)/i;
 const OAUTH_TOKEN_PATH_PATTERN = /\/oauth2\/token(?:[/?#]|$)/i;
 const OFFICIAL_LOGIN_API_PATH = "/api/auth/login";
+const OFFICIAL_REFRESH_API_PATH = "/api/auth/refresh";
 const TOKEN_EXPIRY_SKEW_MS = 60 * 1000;
 const DEFAULT_BROWSER_LOGIN_TIMEOUT_MS = 60_000;
 const DEFAULT_VISIBLE_BROWSER_LOGIN_TIMEOUT_MS = 5 * 60_000;
 const DEFAULT_AUTH_VALIDATION_TIMEOUT_MS = 15_000;
 const DEFAULT_CAPTURED_TOKEN_TTL_MS = 15 * 60 * 1000;
 const LEGACY_REQUEST_AUTH_FILE = "request-auth.json";
+const authorizationSecrets = new WeakMap();
+
+export function readTradeBeyondAuthorizationRefreshToken(authorization) {
+  if (!authorization || typeof authorization !== "object") return "";
+  return String(authorizationSecrets.get(authorization)?.refreshToken || "").trim();
+}
+
+export function attachTradeBeyondAuthorizationRefreshToken(authorization, refreshToken) {
+  if (!authorization || typeof authorization !== "object") return authorization;
+  const normalized = String(refreshToken || "").trim();
+  if (normalized) authorizationSecrets.set(authorization, { refreshToken: normalized });
+  return authorization;
+}
 
 export function createTradeBeyondSessionManager(options = {}) {
   const runtimeDataRoot = path.resolve(String(options.runtimeDataRoot || process.cwd()));
@@ -93,13 +107,33 @@ export function createTradeBeyondSessionManager(options = {}) {
     );
 
     try {
-      const authorization = await ensureAuthorization({
+      let authorization = await ensureAuthorization({
         credentials,
         interactive: input.interactive === true || input.headless === false,
         identity,
         metadata: beforeMetadata,
         onInteractiveLogin: input.onInteractiveLogin,
       });
+      if (
+        credentials.username
+        && credentials.password
+        && !readTradeBeyondAuthorizationRefreshToken(authorization)
+      ) {
+        // A persistent profile can retain a short-lived access cookie while
+        // its refresh cookie is absent. Treating that as a reusable 24-hour
+        // session makes filter requests work but factory switching fail later.
+        // An explicit login with credentials repairs the complete cookie pair.
+        authorizationCache.delete(identity.profileId);
+        authorization = await ensureAuthorization({
+          credentials,
+          forceBrowserRefresh: true,
+          forceCredentialLogin: true,
+          interactive: input.interactive === true || input.headless === false,
+          identity,
+          metadata: beforeMetadata,
+          onInteractiveLogin: input.onInteractiveLogin,
+        });
+      }
       if (credentials.username && credentials.password) {
         credentialCache.set(identity.profileId, credentials);
       }
@@ -150,20 +184,46 @@ export function createTradeBeyondSessionManager(options = {}) {
     if ((!credentials.username || !credentials.password) && credentialCache.has(identity.profileId)) {
       credentials = credentialCache.get(identity.profileId);
     }
-    const authorization = await ensureAuthorization({
+    let authorization = await ensureAuthorization({
       allowInteractiveFallback: input.allowInteractiveFallback !== false,
       credentials,
       forceBrowserRefresh: input.forceBrowserRefresh === true,
+      forceCredentialLogin: input.forceCredentialLogin === true,
       interactive: input.interactive === true,
       identity,
       metadata,
       onInteractiveLogin: input.onInteractiveLogin,
     });
+    if (
+      credentials.username
+      && credentials.password
+      && !readTradeBeyondAuthorizationRefreshToken(authorization)
+    ) {
+      // A restarted helper may recover the access-token cookie while the
+      // TradeBeyond refresh cookie is absent.  The download request already
+      // carries the securely stored credentials, so repair the complete
+      // authorization pair in a hidden browser instead of failing later at
+      // Working For factory switching with a misleading "session expired".
+      authorizationCache.delete(identity.profileId);
+      authorization = await ensureAuthorization({
+        allowInteractiveFallback: input.allowInteractiveFallback !== false,
+        credentials,
+        forceBrowserRefresh: true,
+        forceCredentialLogin: true,
+        interactive: input.interactive === true,
+        identity,
+        metadata,
+        onInteractiveLogin: input.onInteractiveLogin,
+      });
+    }
+    if (credentials.username && credentials.password) {
+      credentialCache.set(identity.profileId, credentials);
+    }
     await writeCurrentSessionMetadata({
       authMethod: authorization.authMethod,
       identity,
     });
-    return {
+    const requestAuthorization = {
       authMethod: authorization.authMethod,
       expiresAt: authorization.expiresAt,
       headers: {
@@ -173,12 +233,43 @@ export function createTradeBeyondSessionManager(options = {}) {
       persistentProfileDir: authorization.persistentProfileDir,
       siteOrigin: new URL(baseUrl).origin,
     };
+    return attachTradeBeyondAuthorizationRefreshToken(
+      requestAuthorization,
+      readTradeBeyondAuthorizationRefreshToken(authorization),
+    );
+  }
+
+  async function updateRequestAuthorization(requestAuthorization) {
+    const accessToken = String(
+      requestAuthorization?.headers?.Authorization
+      || requestAuthorization?.headers?.authorization
+      || "",
+    ).replace(/^Bearer\s+/i, "").trim();
+    if (!accessToken) return false;
+    const metadata = await readSessionMetadata(metadataPath);
+    const profileId = String(metadata?.profileId || "").trim();
+    if (!PROFILE_ID_PATTERN.test(profileId)) return false;
+    const persistentProfileDir = path.join(sessionRoot, profileId);
+    const cachedAuthorization = attachTradeBeyondAuthorizationRefreshToken({
+      accessToken,
+      authMethod: String(requestAuthorization?.authMethod || metadata?.method || HEADLESS_PROFILE_METHOD),
+      capturedAt: new Date().toISOString(),
+      expiresAt: String(requestAuthorization?.expiresAt || resolveJwtExpiry(accessToken, null)),
+      persistentProfileDir,
+    }, readTradeBeyondAuthorizationRefreshToken(requestAuthorization));
+    authorizationCache.set(profileId, cachedAuthorization);
+    log("TradeBeyond rotated factory authorization cached in helper memory.", {
+      moduleId: MODULE_ID,
+      refreshTokenPresent: Boolean(readTradeBeyondAuthorizationRefreshToken(cachedAuthorization)),
+    });
+    return true;
   }
 
   async function ensureAuthorization({
     allowInteractiveFallback = true,
     credentials,
     forceBrowserRefresh = false,
+    forceCredentialLogin = false,
     interactive = false,
     identity,
     metadata,
@@ -201,6 +292,7 @@ export function createTradeBeyondSessionManager(options = {}) {
         createBrowserSession: options.createBrowserSession,
         credentials,
         fetchImpl: options.fetchImpl,
+        forceCredentialLogin,
         identity,
         interactive,
         log,
@@ -232,6 +324,7 @@ export function createTradeBeyondSessionManager(options = {}) {
         createBrowserSession: options.createBrowserSession,
         credentials,
         fetchImpl: options.fetchImpl,
+        forceCredentialLogin,
         identity,
         interactive: true,
         log,
@@ -250,7 +343,7 @@ export function createTradeBeyondSessionManager(options = {}) {
       authenticatedAt: new Date(now).toISOString(),
       expiresAt: new Date(now + ttlMs).toISOString(),
       lastValidatedAt: new Date(now).toISOString(),
-      method: authMethod,
+      method: normalizeStoredSessionMethod(authMethod),
       profileId: identity.profileId,
       siteOrigin: new URL(baseUrl).origin,
       usernameHash: identity.usernameHash,
@@ -265,6 +358,7 @@ export function createTradeBeyondSessionManager(options = {}) {
     metadataPath,
     sessionRoot,
     ttlMs,
+    updateRequestAuthorization,
   };
 }
 
@@ -321,6 +415,9 @@ export async function acquireTradeBeyondAuthorizationWithHeadlessBrowser(options
     await browserSession?.close?.().catch(() => undefined);
     throw new Error("静默 Chromium 会话启动失败。");
   }
+  if (options.forceCredentialLogin && typeof context.clearCookies === "function") {
+    await context.clearCookies();
+  }
 
   const capture = createTradeBeyondAuthorizationCapture(context, {
     baseUrl: options.baseUrl,
@@ -343,6 +440,7 @@ export async function acquireTradeBeyondAuthorizationWithHeadlessBrowser(options
       credentials: options.credentials,
       fetchImpl: options.fetchImpl,
       interactive,
+      log: options.log,
       timeoutMs,
       validationTimeoutMs: normalizePositiveNumber(
         options.config?.inspectionReportLoginRequestTimeoutMs,
@@ -354,12 +452,16 @@ export async function acquireTradeBeyondAuthorizationWithHeadlessBrowser(options
       await showTradeBeyondLoginBadge(page, "登录成功，正在保存共享会话并关闭浏览器。");
       await page.waitForTimeout(500).catch(() => undefined);
     }
-    return {
+    const result = {
       ...loginResult.authorization,
       authMethod: interactive
         ? submittedCredentials ? VISIBLE_LOGIN_METHOD : VISIBLE_PROFILE_METHOD
         : submittedCredentials ? HEADLESS_LOGIN_METHOD : HEADLESS_PROFILE_METHOD,
     };
+    return attachTradeBeyondAuthorizationRefreshToken(
+      result,
+      readTradeBeyondAuthorizationRefreshToken(loginResult.authorization),
+    );
   } catch (error) {
     if (error instanceof Error) error.message = safeErrorMessage(error);
     throw error;
@@ -381,13 +483,18 @@ export function createTradeBeyondAuthorizationCapture(context, options = {}) {
   });
 
   function accept(candidate) {
-    if (!candidate?.accessToken) return;
-    authorization = {
-      accessToken: candidate.accessToken,
+    if (!candidate?.accessToken && !candidate?.refreshToken) return;
+    const previous = authorization;
+    const accessToken = String(candidate.accessToken || previous?.accessToken || "").trim();
+    if (!accessToken) return;
+    authorization = attachTradeBeyondAuthorizationRefreshToken({
+      accessToken,
       authMethod: HEADLESS_PROFILE_METHOD,
       capturedAt: new Date().toISOString(),
-      expiresAt: candidate.expiresAt || resolveJwtExpiry(candidate.accessToken, candidate.payload),
-    };
+      expiresAt: candidate.expiresAt
+        || previous?.expiresAt
+        || resolveJwtExpiry(accessToken, candidate.payload),
+    }, candidate.refreshToken || readTradeBeyondAuthorizationRefreshToken(previous));
     authorizationSequence += 1;
     if (!authorizationPromiseResolved) {
       authorizationPromiseResolved = true;
@@ -416,12 +523,21 @@ export function createTradeBeyondAuthorizationCapture(context, options = {}) {
   async function onResponse(response) {
     try {
       const url = new URL(response.url());
-      const isOfficialAuthorizationResponse = OAUTH_TOKEN_PATH_PATTERN.test(url.pathname)
-        || url.pathname === OFFICIAL_LOGIN_API_PATH;
+      const isOauthResponse = OAUTH_TOKEN_PATH_PATTERN.test(url.pathname);
+      const isOfficialLoginResponse = url.pathname === OFFICIAL_LOGIN_API_PATH;
+      const isOfficialRefreshResponse = url.pathname === OFFICIAL_REFRESH_API_PATH;
+      const isOfficialAuthorizationResponse = isOauthResponse
+        || isOfficialLoginResponse
+        || isOfficialRefreshResponse;
       if (url.origin !== expectedOrigin || !isOfficialAuthorizationResponse) {
         return;
       }
-      const payload = await response.json().catch(() => null);
+      const responseText = typeof response.text === "function"
+        ? await response.text().catch(() => "")
+        : "";
+      const payload = responseText
+        ? safeParseJson(responseText)
+        : await response.json().catch(() => null);
       const tokenPayload = findAccessTokenPayload(payload);
       const status = response.status();
       diagnostics.push({
@@ -436,12 +552,20 @@ export function createTradeBeyondAuthorizationCapture(context, options = {}) {
       const accessToken = String(
         tokenPayload?.access_token
           || tokenPayload?.accessToken
+          || (isOfficialLoginResponse ? responseText : "")
+          || "",
+      ).replace(/^Bearer\s+/i, "").trim();
+      const refreshToken = String(
+        tokenPayload?.refresh_token
+          || tokenPayload?.refreshToken
+          || (isOfficialRefreshResponse ? responseText : "")
           || "",
       ).trim();
-      if (!accessToken) return;
+      if (!accessToken && !refreshToken) return;
       accept({
         accessToken,
         payload: tokenPayload,
+        refreshToken,
       });
     } catch {
       // The API request listener remains available as the fallback.
@@ -581,6 +705,10 @@ async function driveTradeBeyondAuthorization(page, capture, options) {
             fetchImpl: options.fetchImpl,
             timeoutMs: options.validationTimeoutMs,
           });
+          await hydrateTradeBeyondRefreshTokenFromBrowser(page, candidate, {
+            baseUrl: options.baseUrl,
+            log: options.log,
+          });
           return {
             authorization: candidate,
             submittedCredentials,
@@ -688,6 +816,86 @@ export async function readTradeBeyondAuthorizationFromBrowserStorage(page) {
   };
 }
 
+async function hydrateTradeBeyondRefreshTokenFromBrowser(page, authorization, options = {}) {
+  if (!page || typeof page.evaluate !== "function" || !authorization?.accessToken) {
+    return authorization;
+  }
+  const existingRefreshToken = readTradeBeyondAuthorizationRefreshToken(authorization);
+  const refreshExpiresAtMs = resolveJwtExpiryMilliseconds(existingRefreshToken);
+  const refreshResult = await page.evaluate(async ({ accessToken, expiresAtMs, origin, refreshToken }) => {
+    try {
+      let createStatus = 0;
+      if (refreshToken) {
+        const createResponse = await fetch(
+          new URL(`/api/auth/refresh?action=CREATE&expireSeconds=${encodeURIComponent(String(expiresAtMs))}`, origin).toString(),
+          {
+            body: refreshToken,
+            credentials: "include",
+            headers: {
+              Accept: "application/json, text/plain, */*",
+              Authorization: `Bearer ${accessToken}`,
+              "Content-Type": "text/plain",
+            },
+            method: "POST",
+          },
+        );
+        createStatus = createResponse.status;
+        await createResponse.text().catch(() => "");
+      }
+      const response = await fetch(
+        new URL("/api/auth/refresh?action=GET&expireSeconds=0", origin).toString(),
+        {
+          body: "DUMMY-REFRESH-TOKEN",
+          credentials: "include",
+          headers: {
+            Accept: "application/json, text/plain, */*",
+            "Content-Type": "text/plain",
+          },
+          method: "POST",
+        },
+      );
+      const text = String(await response.text()).trim();
+      return {
+        bodyLength: text.length,
+        createStatus,
+        ok: response.ok,
+        status: response.status,
+        token: response.ok ? text : "",
+      };
+    } catch {
+      return { bodyLength: 0, createStatus: 0, ok: false, status: 0, token: "" };
+    }
+  }, {
+    accessToken: authorization.accessToken,
+    expiresAtMs: refreshExpiresAtMs,
+    origin: new URL(normalizeTradeBeyondBaseUrl(options.baseUrl)).origin,
+    refreshToken: existingRefreshToken,
+  }).catch(() => ({ bodyLength: 0, createStatus: 0, ok: false, status: 0, token: "" }));
+  const refreshToken = String(refreshResult?.token || existingRefreshToken || "").trim();
+  options.log?.("TradeBeyond refresh-token cookie recovery finished.", {
+    bodyLength: Number(refreshResult?.bodyLength) || 0,
+    createStatus: Number(refreshResult?.createStatus) || 0,
+    ok: Boolean(refreshResult?.ok),
+    status: Number(refreshResult?.status) || 0,
+    tokenCaptured: Boolean(refreshToken),
+  });
+  return attachTradeBeyondAuthorizationRefreshToken(authorization, refreshToken);
+}
+
+function resolveJwtExpiryMilliseconds(token) {
+  if (!token) return Date.now() + DEFAULT_TRADEBEYOND_SESSION_TTL_MS;
+  try {
+    const encodedPayload = String(token).split(".")[1] || "";
+    const normalized = encodedPayload.replace(/-/g, "+").replace(/_/g, "/");
+    const payload = JSON.parse(Buffer.from(normalized, "base64").toString("utf8"));
+    const expiresAtMs = Number(payload?.exp) * 1000;
+    if (Number.isFinite(expiresAtMs) && expiresAtMs > Date.now()) return expiresAtMs;
+  } catch {
+    // Use the same 24-hour conservative fallback as the shared session.
+  }
+  return Date.now() + DEFAULT_TRADEBEYOND_SESSION_TTL_MS;
+}
+
 export function findTradeBeyondAccessTokenInStorageSnapshot(snapshot) {
   const visited = new Set();
   const walk = (value, keyHint = "", depth = 0) => {
@@ -745,6 +953,14 @@ function findAccessTokenPayload(value, depth = 0) {
     if (nested) return nested;
   }
   return null;
+}
+
+function safeParseJson(value) {
+  try {
+    return JSON.parse(String(value || ""));
+  } catch {
+    return null;
+  }
 }
 
 async function validateTradeBeyondAuthorization(authorization, options) {
@@ -994,6 +1210,14 @@ async function writeSessionMetadata(metadataPath, metadata) {
 function isCurrentSessionMetadata(metadata) {
   return metadata?.version === SESSION_METADATA_VERSION
     && SUPPORTED_SESSION_METHODS.has(String(metadata?.method || ""));
+}
+
+function normalizeStoredSessionMethod(value) {
+  const method = String(value || "").trim();
+  if (SUPPORTED_SESSION_METHODS.has(method)) return method;
+  return Array.from(SUPPORTED_SESSION_METHODS).find((candidate) => (
+    method.startsWith(`${candidate}+`)
+  )) || HEADLESS_PROFILE_METHOD;
 }
 
 function buildPublicSessionStatus(metadata, options) {
