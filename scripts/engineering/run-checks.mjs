@@ -42,6 +42,13 @@ const commandGroups = {
       '--test',
       'scripts/engineering/package-server-update.test.mjs',
     ]),
+    command(
+      'server:storage-test',
+      '.',
+      npmCommand.executable,
+      [...npmCommand.args, 'run', 'test:server-storage'],
+      npmCommand.shell,
+    ),
     command('backend-version-sentinel-test', '.', process.execPath, [
       '--test',
       'scripts/engineering/check-backend-version.test.mjs',
