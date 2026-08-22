@@ -13,6 +13,7 @@ BACKEND_HOST_UPLOADS_DIR="${TOS_BACKEND_HOST_UPLOADS_DIR:-$ROOT/data/uploads}"
 BACKEND_CONTAINER_DATA_DIR="${TOS_BACKEND_CONTAINER_DATA_DIR:-/app/data}"
 BACKEND_APPROVED_HOST_ROOT="${TOS_BACKEND_APPROVED_HOST_ROOT:-$ROOT}"
 VALIDATE_SHARED_UPLOADS="${TOS_BACKEND_VALIDATE_SHARED_UPLOADS:-1}"
+IDENTITY_LOCAL_READINESS_URL="${TOS_IDENTITY_LOCAL_READINESS_URL:-http://127.0.0.1:18088/actuator/health/readiness}"
 PERSISTENCE_PREFLIGHT_ERROR="Backend data persistence preflight failed."
 PERSISTENCE_VERIFICATION_ERROR="Backend data persistence verification failed."
 
@@ -152,6 +153,35 @@ if cloudreve_host in {portal_host, identity_host}:
 PY
 }
 
+validate_local_identity_readiness_url() {
+  python3 - "$IDENTITY_LOCAL_READINESS_URL" <<'PY'
+import sys
+from urllib.parse import urlsplit
+
+value = sys.argv[1]
+parsed = urlsplit(value)
+if (
+    value != value.strip()
+    or parsed.scheme != "http"
+    or parsed.hostname != "127.0.0.1"
+    or parsed.username is not None
+    or parsed.password is not None
+    or parsed.path != "/actuator/health/readiness"
+    or parsed.query
+    or parsed.fragment
+):
+    raise SystemExit(
+        "TOS_IDENTITY_LOCAL_READINESS_URL must be an exact loopback HTTP readiness URL"
+    )
+try:
+    port = parsed.port
+except ValueError as error:
+    raise SystemExit(f"TOS_IDENTITY_LOCAL_READINESS_URL has an invalid port: {error}") from error
+if port is None or not 1 <= port <= 65535:
+    raise SystemExit("TOS_IDENTITY_LOCAL_READINESS_URL must include a valid port")
+PY
+}
+
 probe_public_200_without_authelia() {
   local label="$1"
   local url="$2"
@@ -213,7 +243,7 @@ verify_local_identity_readiness() {
     --connect-timeout 5 \
     --max-time 10 \
     --output "$response_body" \
-    http://127.0.0.1:18088/actuator/health/readiness \
+    "$IDENTITY_LOCAL_READINESS_URL" \
     && python3 - "$response_body" <<'PY'
 import json
 import sys
@@ -297,9 +327,36 @@ test -f docker-compose.tos.yml || {
   exit 1
 }
 
-BASE_COMPOSE_SERVICES="$(sudo docker compose -f docker-compose.tos.yml config --services)"
+ACTIVE_COMPOSE_ARGS=(-f docker-compose.tos.yml)
+IDENTITY_COMPOSE_FILE="${TOS_IDENTITY_COMPOSE_FILE:-}"
+if [ -n "$IDENTITY_COMPOSE_FILE" ]; then
+  if [[ "$IDENTITY_COMPOSE_FILE" = /* ]]; then
+    echo "TOS_IDENTITY_COMPOSE_FILE must be relative to the deployment root" >&2
+    exit 1
+  fi
+  IDENTITY_COMPOSE_FILE="$(python3 - "$ROOT" "$IDENTITY_COMPOSE_FILE" <<'PY'
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1]).resolve()
+candidate = (root / sys.argv[2]).resolve()
+try:
+    candidate.relative_to(root)
+except ValueError as error:
+    raise SystemExit("TOS_IDENTITY_COMPOSE_FILE escapes the deployment root") from error
+print(candidate)
+PY
+)"
+  if [ ! -f "$IDENTITY_COMPOSE_FILE" ]; then
+    echo "Identity Compose overlay does not exist: $IDENTITY_COMPOSE_FILE" >&2
+    exit 1
+  fi
+  ACTIVE_COMPOSE_ARGS+=(-f "$IDENTITY_COMPOSE_FILE")
+fi
+
+BASE_COMPOSE_SERVICES="$(sudo docker compose "${ACTIVE_COMPOSE_ARGS[@]}" config --services)"
 if ! grep -Fxq tos-identity <<<"$BASE_COMPOSE_SERVICES"; then
-  echo "Refusing server update: docker-compose.tos.yml must define the tos-identity service" >&2
+  echo "Refusing server update: the effective Compose configuration must define the tos-identity service" >&2
   exit 1
 fi
 if ! grep -Fxq tos-backend <<<"$BASE_COMPOSE_SERVICES"; then
@@ -316,7 +373,6 @@ case "$RUN_OBSERVER_ENABLED" in
     ;;
 esac
 
-ACTIVE_COMPOSE_ARGS=(-f docker-compose.tos.yml)
 RUN_OBSERVER_SERVICE=""
 RUN_OBSERVER_ENV_FILE=""
 RUN_OBSERVER_SOURCE_AGENT_ENV_ARGS=()
@@ -428,6 +484,7 @@ docker_compose() {
 }
 
 validate_public_url_contract
+validate_local_identity_readiness_url
 
 PERSISTENCE_VALIDATOR_ARGS=(
   --approved-host-root "$BACKEND_APPROVED_HOST_ROOT"
