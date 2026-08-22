@@ -26,7 +26,12 @@ CONTAINER_NAME = "tos-backend"
 DATA_CONTAINER_SOURCE = "tos-backend:/app/data/."
 UPLOADS_CONTAINER_SOURCE = "tos-backend:/app/uploads/."
 MIGRATION_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
-APPROVED_TOS_ROOT = Path("/home/obito_li/TOS")
+APPROVED_TOS_ROOTS = frozenset(
+    {
+        Path("/home/obito_li/TOS"),
+        Path("/home/tosadmin/TOS"),
+    }
+)
 CLI_FAILURE_MESSAGE = "Migration action failed safely."
 MANUAL_RECOVERY_ERROR = "Migration requires manual recovery."
 CAPACITY_SNAPSHOT_ERROR = "Capacity snapshot is not trusted."
@@ -3217,7 +3222,10 @@ def main() -> int:
         resolved_tos_root = _resolve_real_root(arguments.tos_root)
     except MigrationBoundaryError:
         parser.error(CLI_FAILURE_MESSAGE)
-    if resolved_tos_root != APPROVED_TOS_ROOT.resolve(strict=False):
+    approved_roots = {
+        approved_root.resolve(strict=False) for approved_root in APPROVED_TOS_ROOTS
+    }
+    if resolved_tos_root not in approved_roots:
         parser.error(CLI_FAILURE_MESSAGE)
 
     try:

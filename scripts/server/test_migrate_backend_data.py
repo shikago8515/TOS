@@ -352,7 +352,9 @@ class BackendDataMigrationTests(unittest.TestCase):
     def test_cli_rejects_root_other_than_approved_tos_directory(self) -> None:
         wrong_root = self.root.parent
         with contextlib.redirect_stderr(io.StringIO()):
-            with mock.patch.object(MIGRATION_MODULE, "APPROVED_TOS_ROOT", self.root):
+            with mock.patch.object(
+                MIGRATION_MODULE, "APPROVED_TOS_ROOTS", frozenset({self.root})
+            ):
                 with mock.patch.object(
                     sys,
                     "argv",
@@ -369,6 +371,17 @@ class BackendDataMigrationTests(unittest.TestCase):
                         main()
 
         self.assertEqual(context.exception.code, 2)
+
+    def test_cli_approved_roots_are_limited_to_standard_servers(self) -> None:
+        self.assertEqual(
+            MIGRATION_MODULE.APPROVED_TOS_ROOTS,
+            frozenset(
+                {
+                    Path("/home/obito_li/TOS"),
+                    Path("/home/tosadmin/TOS"),
+                }
+            ),
+        )
 
     def test_cli_parse_errors_never_echo_unknown_or_missing_values(self) -> None:
         secret_action = "verify-private-customer-name"
@@ -475,7 +488,9 @@ class BackendDataMigrationTests(unittest.TestCase):
 
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(error_output):
             with (
-                mock.patch.object(MIGRATION_MODULE, "APPROVED_TOS_ROOT", self.root),
+                mock.patch.object(
+                    MIGRATION_MODULE, "APPROVED_TOS_ROOTS", frozenset({self.root})
+                ),
                 mock.patch.object(
                     MIGRATION_MODULE,
                     "inventory_backend_data",
@@ -956,7 +971,9 @@ class BackendDataMigrationTests(unittest.TestCase):
     def test_inventory_cli_json_contains_only_sanitized_fields(self) -> None:
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
-            with mock.patch.object(MIGRATION_MODULE, "APPROVED_TOS_ROOT", self.root):
+            with mock.patch.object(
+                MIGRATION_MODULE, "APPROVED_TOS_ROOTS", frozenset({self.root})
+            ):
                 with mock.patch.object(
                     MIGRATION_MODULE,
                     "inventory_backend_data",
@@ -999,7 +1016,9 @@ class BackendDataMigrationTests(unittest.TestCase):
             output = io.StringIO()
             error_output = io.StringIO()
             with contextlib.redirect_stdout(output), contextlib.redirect_stderr(error_output):
-                with mock.patch.object(MIGRATION_MODULE, "APPROVED_TOS_ROOT", self.root):
+                with mock.patch.object(
+                    MIGRATION_MODULE, "APPROVED_TOS_ROOTS", frozenset({self.root})
+                ):
                     with mock.patch.object(MIGRATION_MODULE, function_name, side_effect=error):
                         with mock.patch.object(
                             sys,
