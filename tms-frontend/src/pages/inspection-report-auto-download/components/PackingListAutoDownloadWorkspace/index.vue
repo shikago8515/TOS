@@ -32,11 +32,13 @@
             :automation-title="entry?.title || '验货报告下载'"
             :route-path="entry?.routePath || '/web-automation/scenarios/inspection-report-auto-download'"
             :file="selectedFile"
+            :file-requirement="localScheduleFileRequirement"
             :account-key="selectedCredentialKey"
             :configuration="localScheduleConfiguration"
             :executor-app-id="entry?.appId || ''"
             executor-path="/api/run-inspection-report-auto-download-file"
             :executor-token="entry?.localExecutorToken || ''"
+            :validate-configuration="validateLocalScheduleConfiguration"
             :resolve-credentials="buildCredentialPayload"
           />
         </template>
@@ -582,9 +584,25 @@ function factoryOptionKey(factory: InspectionReportFactoryOption): string {
 }
 
 const canRunPackingListDownload = computed(() => entry?.status === 'online' && !sending.value)
+const localScheduleFileRequirement = computed(() => (
+  inputSourceMode.value === 'excel' ? 'required' as const : 'none' as const
+))
 const localScheduleConfiguration = computed(() => ({
   inputSourceMode: inputSourceMode.value,
-  saveDirectory: saveDirectory.value.trim(),
+  poNumbers: inputSourceMode.value === 'manual-po' ? [...manualPoNumbers.value] : [],
+  dateFilterMode: inputSourceMode.value === 'report-date' ? dateFilterMode.value : 'after',
+  reportDateFrom: inputSourceMode.value === 'report-date' ? reportDateFrom.value : '',
+  reportDateTo: inputSourceMode.value === 'report-date'
+    ? dateFilterMode.value === 'range' ? reportDateTo.value : todayIsoDate.value
+    : '',
+  inspectors: inputSourceMode.value === 'report-date' ? [...selectedInspectors.value] : [],
+  factories: inputSourceMode.value === 'report-date'
+    ? selectedFactories.value.map((factory) => ({ ...factory }))
+    : [],
+  filterFields: inputSourceMode.value === 'report-date' ? { ...filterOptions.value.fields } : {},
+  downloadDirectory: saveDirectory.value.trim(),
+  downloadConcurrency: downloadConcurrency.value,
+  downloadMode: 'headless-browser',
 }))
 const manualPoNumbers = computed(() => normalizeManualPoInput(manualPoInput.value))
 const manualPoPreview = computed(() => manualPoNumbers.value.slice(0, 8))
@@ -1582,6 +1600,28 @@ function validatePackingListDownloadInputs(options: { requireFile?: boolean } = 
   }
 
   return true
+}
+
+function validateLocalScheduleConfiguration(): void {
+  if (!saveDirectory.value.trim()) {
+    throw new Error('请先选择或填写下载保存目录。')
+  }
+  if (inputSourceMode.value === 'manual-po' && manualPoNumbers.value.length === 0) {
+    throw new Error('请手动输入至少一个 PO。')
+  }
+  if (inputSourceMode.value !== 'report-date') return
+  if (!reportDateFrom.value) {
+    throw new Error('请选择 Report Date 开始日期。')
+  }
+  if (dateFilterMode.value === 'range' && !reportDateTo.value) {
+    throw new Error('按日期区间筛选时，请同时选择开始日期和结束日期。')
+  }
+  if (dateFilterMode.value === 'range' && reportDateFrom.value >= reportDateTo.value) {
+    throw new Error('Report Date 结束日期必须晚于开始日期。')
+  }
+  if (selectedFactories.value.length === 0) {
+    throw new Error('请至少选择一个 TradeBeyond 工厂。')
+  }
 }
 
 async function runPackingListAutoDownload(

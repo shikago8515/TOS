@@ -32,6 +32,18 @@
             {{ executorHealth?.ok ? text('执行器就绪') : text('执行器未连接') }}
           </div>
           <span class="iaa-tag"><AppIcon name="zap" /> InforNexus</span>
+          <LocalAutomationScheduleButton
+            :automation-id="ENTRY_ID"
+            :automation-title="entry?.title || 'Infornexus 自动搜索并添加'"
+            :route-path="entry?.routePath || '/web-automation/scenarios/infornexus-auto-add'"
+            :file="selectedFile"
+            :file-requirement="entry?.scheduleFileRequirement || 'required'"
+            :account-key="selectedCredentialKey"
+            :executor-app-id="entry?.appId || ''"
+            executor-path="/api/run-infornexus-auto-add-file"
+            :executor-token="entry?.localExecutorToken || ''"
+            :resolve-credentials="resolveRunCredentialsPayload"
+          />
         </div>
       </header>
 
@@ -222,6 +234,7 @@ import { showAppAlert } from '../../../shared/ui/appAlert'
 import { useAppLanguage } from '../../../shared/i18n/appLanguage'
 import AutomationStartupProgress from '../../web-automation/components/AutomationStartupProgress.vue'
 import AutomationAccountProfileManager from '../../web-automation/components/AutomationAccountProfileManager.vue'
+import LocalAutomationScheduleButton from '../../web-automation/components/LocalAutomationScheduleButton.vue'
 import DownloadCenterModuleHistoryPanel from '../../download-center/components/DownloadCenterModuleHistoryPanel.vue'
 import type { AutomationAppInfo } from '../../../types/electronApi'
 import type { AutomationRunFileInput, AutomationRunRecord, AutomationTemplate, LocalExecutorHealth } from '../../web-automation/webAutomationApi'

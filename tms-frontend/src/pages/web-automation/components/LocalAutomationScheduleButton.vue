@@ -242,6 +242,7 @@ const props = withDefaults(defineProps<{
   executorAppId?: string
   executorPath?: string
   executorToken?: string
+  validateConfiguration?: () => void | Promise<void>
   resolveCredentials?: () => Promise<Record<string, string>>
 }>(), {
   accountKey: 'default',
@@ -251,6 +252,7 @@ const props = withDefaults(defineProps<{
   executorAppId: '',
   executorPath: '',
   executorToken: '',
+  validateConfiguration: undefined,
   resolveCredentials: undefined,
 })
 
@@ -332,6 +334,7 @@ async function saveSchedule(): Promise<void> {
   }
   saving.value = true
   try {
+    await props.validateConfiguration?.()
     const resolvedCredentials = await props.resolveCredentials()
     await saveLocalAutomationSchedule({
       automationId: props.automationId,

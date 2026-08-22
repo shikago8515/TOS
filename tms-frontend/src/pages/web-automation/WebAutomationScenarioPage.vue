@@ -32,6 +32,19 @@
             {{ executorHealth?.ok ? text('执行器就绪') : text('执行器未连接') }}
           </div>
           <span class="sa-tag"><AppIcon name="zap" /> {{ isMicrosoftScenario ? 'Microsoft / SAP' : 'InforNexus' }}</span>
+          <LocalAutomationScheduleButton
+            :automation-id="entry.id"
+            :automation-title="entry.title"
+            :route-path="entry.routePath"
+            :file="selectedFile"
+            :file-requirement="entry.scheduleFileRequirement || (requiresExcel ? 'required' : 'none')"
+            :account-key="selectedCredentialKey"
+            :configuration="localScheduleConfiguration"
+            :executor-app-id="entry.appId"
+            :executor-path="entry.directRunPath || '/api/run-login-file'"
+            :executor-token="entry.localExecutorToken"
+            :resolve-credentials="resolveLocalScheduleCredentials"
+          />
         </div>
       </header>
 
@@ -415,6 +428,7 @@ import { ElMessageBox } from 'element-plus'
 import BrowserVisibilitySwitch from '../../shared/ui/BrowserVisibilitySwitch.vue'
 import AutomationAccountProfileManager from './components/AutomationAccountProfileManager.vue'
 import AutomationStartupProgress from './components/AutomationStartupProgress.vue'
+import LocalAutomationScheduleButton from './components/LocalAutomationScheduleButton.vue'
 import DownloadCenterModuleHistoryPanel from '../download-center/components/DownloadCenterModuleHistoryPanel.vue'
 import TicketOwnerSchedulePanel from './components/TicketOwnerSchedulePanel.vue'
 import { downloadUrlAsFile } from '../../shared/api/backendClient'
@@ -491,6 +505,11 @@ const microsoftWorkflowIcon = computed(() => requiresExcel.value ? 'upload' : 'f
 const microsoftWorkflowTitle = computed(() => requiresExcel.value ? '上传文件并执行' : '浏览器采集并生成 Excel')
 const microsoftWorkflowHint = computed(() => requiresExcel.value ? 'Excel 直发本机执行器' : '从 SAP BTP Task Center 获取 ticket 信息')
 const directRunButtonLabel = computed(() => requiresExcel.value ? '本地直连执行' : '开始统计 ticket 归属')
+const localScheduleConfiguration = computed(() => (
+  isTicketOwnerStatisticsScenario.value
+    ? { showBrowserProgressOverlay: showBrowserProgressOverlay.value }
+    : {}
+))
 const pageScenarioClass = computed(() => { if (isMicrosoftScenario.value) return 'pg--ms'; if (isShippingScenario.value) return 'pg--ship'; if (isInfornexusAutoAddScenario.value) return 'pg--inf'; return 'pg--def' })
 const heroIcon = computed(() => { if (isMicrosoftScenario.value) return 'zap'; if (isShippingScenario.value) return 'package'; if (isInfornexusAutoAddScenario.value) return 'globe-search'; return 'bot' })
 const directExecutorRunUrl = computed(() => { const b = String(entry.value?.executorBaseUrl || '').replace(/\/+$/, ''); const p = String(entry.value?.directRunPath || '/api/run-login-file'); return b ? `${b}${p.startsWith('/') ? p : `/${p}`}` : '' })
@@ -991,6 +1010,9 @@ async function resolveRunCredentialsPayload(_uv: string, _pv: string): Promise<R
     accountKey: resolved.accountKey,
   }
   return { username: resolved.username, password: resolved.password }
+}
+async function resolveLocalScheduleCredentials(): Promise<Record<string, string>> {
+  return resolveRunCredentialsPayload('', '')
 }
 function applyCredUser(u: string): void { if (!u) return; if (isInfornexusDirectScenario.value) shippingUsername.value = u; else if (isMicrosoftScenario.value) microsoftUsername.value = u }
 async function createBackendRunRecord(f: File | null = null): Promise<AutomationRunRecord | null> { if (!entry.value) return null; return createAutomationRunRecord(entry.value.id, f, entry.value.title) }

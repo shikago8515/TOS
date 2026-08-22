@@ -122,3 +122,62 @@ test('local scheduler stores the workbook locally, hides credentials, and execut
   assert.equal(finished.lastStatus, 'success')
   assert.equal(finished.lastMessage, 'scheduled run complete')
 })
+
+test('local scheduler executes a no-Excel module without injecting file fields', async t => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tos-local-scheduler-no-file-'))
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }))
+  let currentTime = new Date(2026, 7, 21, 8, 0)
+  let receivedBody = null
+  const executor = http.createServer((request, response) => {
+    let raw = ''
+    request.setEncoding('utf8')
+    request.on('data', chunk => { raw += chunk })
+    request.on('end', () => {
+      receivedBody = JSON.parse(raw)
+      response.writeHead(200, { 'Content-Type': 'application/json' })
+      response.end(JSON.stringify({ ok: true, message: 'ticket collection complete' }))
+    })
+  })
+  await new Promise(resolve => executor.listen(0, '127.0.0.1', resolve))
+  t.after(() => executor.close())
+  const address = executor.address()
+  assert(address && typeof address === 'object')
+
+  const scheduler = createLocalAutomationScheduler({
+    userDataDir: dataDir,
+    now: () => new Date(currentTime),
+    protectSecret: async value => `protected:${Buffer.from(value).toString('base64')}`,
+    unprotectSecret: async value => Buffer.from(value.replace(/^protected:/, ''), 'base64').toString('utf8'),
+    launchAutomationApp: async () => ({ success: true }),
+    getAutomationAppById: () => ({ url: `http://127.0.0.1:${address.port}` }),
+  })
+
+  const created = await scheduler.createSchedule({
+    automationId: 'ticket-owner-statistics',
+    automationTitle: '统计 ticket 归属 自动化',
+    routePath: '/web-automation/scenarios/ticket-owner-statistics',
+    scheduleName: 'daily ticket collection',
+    cadence: 'daily',
+    runTime: '09:00',
+    accountKey: 'default',
+    appId: 'microsoft-login-n8n-demo',
+    executorPath: '/api/run-ticket-owner-statistics',
+    executorToken: 'executor-token',
+    requestPayload: { notificationEmail: 'ops@example.com' },
+    credentials: { username: 'user@example.com', password: 'secret-password' },
+    sourceFileMode: 'none',
+  })
+
+  assert.equal(created.sourceFileMode, 'none')
+  assert.equal(created.sourceFileName, '')
+  assert.equal(created.sourceFileSize, 0)
+  currentTime = new Date(2026, 7, 21, 9, 1)
+  await scheduler.tick()
+
+  assert.equal(receivedBody.fileName, undefined)
+  assert.equal(receivedBody.fileBase64, undefined)
+  assert.equal(receivedBody.username, 'user@example.com')
+  assert.equal(receivedBody.notificationEmail, 'ops@example.com')
+  const [finished] = await scheduler.listSchedules('ticket-owner-statistics')
+  assert.equal(finished.lastStatus, 'success')
+})
