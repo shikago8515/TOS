@@ -354,6 +354,34 @@ PY
   ACTIVE_COMPOSE_ARGS+=(-f "$IDENTITY_COMPOSE_FILE")
 fi
 
+BACKEND_PERSISTENCE_COMPOSE_FILE="${TOS_BACKEND_PERSISTENCE_COMPOSE_FILE:-}"
+if [ -n "$BACKEND_PERSISTENCE_COMPOSE_FILE" ]; then
+  if [[ "$BACKEND_PERSISTENCE_COMPOSE_FILE" = /* ]]; then
+    echo "TOS_BACKEND_PERSISTENCE_COMPOSE_FILE must be relative to the deployment root" >&2
+    exit 1
+  fi
+  BACKEND_PERSISTENCE_COMPOSE_FILE="$(python3 - "$ROOT" "$BACKEND_PERSISTENCE_COMPOSE_FILE" <<'PY'
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1]).resolve()
+candidate = (root / sys.argv[2]).resolve()
+try:
+    candidate.relative_to(root)
+except ValueError as error:
+    raise SystemExit(
+        "TOS_BACKEND_PERSISTENCE_COMPOSE_FILE escapes the deployment root"
+    ) from error
+print(candidate)
+PY
+)"
+  if [ ! -f "$BACKEND_PERSISTENCE_COMPOSE_FILE" ]; then
+    echo "Backend persistence Compose overlay does not exist: $BACKEND_PERSISTENCE_COMPOSE_FILE" >&2
+    exit 1
+  fi
+  ACTIVE_COMPOSE_ARGS+=(-f "$BACKEND_PERSISTENCE_COMPOSE_FILE")
+fi
+
 BASE_COMPOSE_SERVICES="$(sudo docker compose "${ACTIVE_COMPOSE_ARGS[@]}" config --services)"
 if ! grep -Fxq tos-identity <<<"$BASE_COMPOSE_SERVICES"; then
   echo "Refusing server update: the effective Compose configuration must define the tos-identity service" >&2
