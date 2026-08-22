@@ -51,7 +51,7 @@ class CloudDriveSsoServiceTest {
         IdentityProperties identityProperties = mock(IdentityProperties.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
         when(identityProperties.navigation()).thenReturn(new IdentityProperties.Navigation(
-                "http://127.0.0.1:5174/", "http://localhost:15212/tos/cloudreve/", true
+                "http://127.0.0.1:5174/", "http://localhost:15212/tos/cloudreve/", true, false, false
         ));
         service = new CloudDriveSsoService(
                 redisTemplate,

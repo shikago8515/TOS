@@ -11,9 +11,12 @@ FastAPI 业务后端、Cloudreve 分开部署，使用独立 MySQL schema 和数
   `/tos/desktop-api/api/run-observer/v1/source-agents/**` 与
   `/tos/desktop-api/api/run-observer/v1/source-investigations/**`：它们只供本机 LuenThai Source Agent
   使用，并由 FastAPI 独立校验 `RUN_OBSERVER_SOURCE_AGENT_TOKEN` Bearer token。
-- `https://cloud.<企业域名>/tos/cloudreve/`：Cloudreve 独立 HTTPS 主机名及独立账号体系。
-  TOS 只提供经过 `cloud.drive.open` 校验的导航入口，不在 URL 中传递密码、Cookie
-  或令牌。禁止继续从 TOS 主机名反向代理 Cloudreve。
+- `/tos/cloudreve/`：可通过受控 SSO bridge 与 TOS 同源部署。用户先由 Java 校验 TOS
+  会话，再使用 Redis 中的短时一次性票据建立 Cloudreve 会话；bridge 向原始 Cloudreve
+  反代前会移除 TOS 会话 Cookie，Cloudreve 不直接信任该 Cookie。
+- 仍支持独立 Cloudreve hostname；同源部署必须显式启用
+  `TOS_IDENTITY_ALLOW_SAME_ORIGIN_CLOUD_DRIVE=true` 和
+  `TOS_ALLOW_SAME_ORIGIN_CLOUDREVE=1`，不能因配置错误自动降级。
 
 权限码固定为：
 
@@ -39,10 +42,13 @@ FastAPI 业务后端、Cloudreve 分开部署，使用独立 MySQL schema 和数
    Redis 保存验证码摘要、发送频控和尝试次数，并为个人通知提供不含正文的跨实例唤醒；
    MySQL 仍是账号、订阅、通知、邮件 Outbox、权限和会话事实源。
    Redis 或 SMTP 不可用时验证码接口应安全失败，不能绕过验证继续注册或重置密码。
-4. `TOS_IDENTITY_PORTAL_URL` 和 `TOS_IDENTITY_CLOUD_DRIVE_URL` 使用完整 HTTPS URL，
-   且两者 hostname 必须不同；浏览器 Cookie 不按端口隔离，改端口不能代替独立主机名。
-   Electron 的 `file://` 页面没有可用于解析相对地址的 Web origin，因此云盘入口不得只写
-   `/tos/cloudreve/`。
+4. `TOS_IDENTITY_PORTAL_URL` 和 `TOS_IDENTITY_CLOUD_DRIVE_URL` 使用完整 URL。默认要求
+   不同 hostname；启用同源 SSO 模式时，两者必须使用完全相同的 scheme、hostname、port，
+   且云盘固定部署在 `/tos/cloudreve/`。Electron 的 `file://` 页面没有可用于解析相对地址的
+   Web origin，因此云盘入口不得只写相对路径。
+   证书尚未就绪时可短期同时设置 `TOS_IDENTITY_ALLOW_INSECURE_TRUSTED_HTTP=true`、
+   `TOS_ALLOW_INSECURE_HTTP=1`，并改用非 `__Host-`、非 Secure Cookie；该模式不会默认开启，
+   TLS 上线后必须撤销。
 5. 生成至少 32 字节的网关随机密钥，并让 Nginx 私有片段与
    `TOS_IDENTITY_GATEWAY_SECRET` 使用同一值。
 6. 仅在空库首次启动时临时设置 `TOS_IDENTITY_BOOTSTRAP_USERNAME`、
@@ -51,10 +57,10 @@ FastAPI 业务后端、Cloudreve 分开部署，使用独立 MySQL schema 和数
    `PLATFORM_ADMIN` 首次登录必须改密。改密成功后从私有环境移除全部
    `TOS_IDENTITY_BOOTSTRAP_*`，并以 `--force-recreate` 重建容器，不能只执行 restart。
 7. TOS 路径必须取消 Authelia 表单登录；Authelia 只允许保留给 TOS 之外的运维入口。
-   `/tos/`、`/tos/identity-api/` 与内部 `/_tos_identity_authz` 必须显式
+   `/tos/`、`/tos/identity-api/`、`/tos/cloudreve/` 与内部 `/_tos_identity_authz` 必须显式
    `auth_request off`；除下述两个 Source Agent 精确前缀外，`/tos/desktop-api/` 必须且只能使用 Java 身份服务的
-   `auth_request`，避免双登录、子请求递归和登出状态不一致。独立 Cloudreve server
-    也显式关闭继承的 Authelia，只保留 Cloudreve 自身登录。
+   `auth_request`，避免双登录、子请求递归和登出状态不一致。同源 Cloudreve 只能由 SSO
+   bridge 进入，不能暴露原始 Cloudreve 登录接口。
 8. `tos-backend` 生产容器必须显式设置 `TOS_FASTAPI_IDENTITY_MODE=server`，并配置至少
    32 字节的独立 `TOS_FASTAPI_PROXY_SECRET`。Nginx 私有配置中的
    `$tos_fastapi_proxy_secret` 必须使用同一值；二者不得复用 Java gateway secret，也不得
@@ -120,11 +126,13 @@ URL 中加入账号、密码、query 或 fragment。
 ```bash
 export TOS_PORTAL_PUBLIC_URL=https://tos.example.internal/tos/
 export TOS_IDENTITY_PUBLIC_BASE_URL=https://tos.example.internal/tos/identity-api
-export TOS_CLOUDREVE_PUBLIC_BASE_URL=https://cloud.tos.example.internal/tos/cloudreve/
+export TOS_CLOUDREVE_PUBLIC_BASE_URL=https://tos.example.internal/tos/cloudreve/
+export TOS_ALLOW_SAME_ORIGIN_CLOUDREVE=1
 ```
 
-三项都必须使用 HTTPS。Cloudreve hostname 必须同时不同于 portal 与 identity hostname；
-仅更换端口不算独立安全边界。服务器本身还必须能用正式 DNS 和证书访问这些地址。
+三项默认都必须使用 HTTPS。Cloudreve 使用独立 hostname 时维持浏览器隔离；使用同源 bridge
+时三项 origin 必须完全一致，并固定使用上述三个 `/tos/` 子路径。临时 HTTP 过渡还必须显式
+设置 `TOS_ALLOW_INSECURE_HTTP=1`，否则发布脚本会在复制文件前拒绝执行。
 
 服务启动后，包内脚本依次执行以下 fail-closed 探针：
 
@@ -147,10 +155,11 @@ export TOS_CLOUDREVE_PUBLIC_BASE_URL=https://cloud.tos.example.internal/tos/clou
    `server {}`；并在 Nginx `http {}` 中只引入一次
    `nginx-identity-rate-limit.http.conf`。未声明 zone 时不要单独启用 location 文件。
 2. 只在现有 `/tos/` 前端 location 内引入 `nginx-public-tos-no-authelia.inc.conf`，
-   并删除其中既有的 Authelia include。不得在 TOS server 中继续代理 Cloudreve。
-3. 以 `nginx-cloudreve-independent-server.example.conf` 为模板，为 Cloudreve 配置不同的
-   HTTPS `server_name`；把当前 Cloudreve `/tos/cloudreve/` 代理迁移到该 server，确认
-   Cloudreve 自身登录仍可用后，再移除旧 TOS 主机名下的 Cloudreve 代理。
+   并删除其中既有的 Authelia include。
+3. 同源部署合并 `nginx-cloudreve-integrated.locations.conf`，让 `15212` 只运行 Node SSO
+   bridge，并把原始 Cloudreve 移到另一个回环端口。独立 hostname 部署才使用
+   `nginx-cloudreve-independent-server.example.conf`。Nginx 不得绕过 bridge 直连原始
+   Cloudreve，否则会失去 TOS 入口校验与 Cookie 过滤。
 4. 把 `nginx-fastapi-auth.inc.conf` 的鉴权与可信身份头覆盖指令全部加入现有
    `/tos/desktop-api/` location，且放在 `proxy_pass` 之前；不得保留客户端自带的
    `X-TOS-*` 身份头。
@@ -189,9 +198,9 @@ Java `/authz` 根据原始 URI 固定映射权限，客户端请求头不能自�
 6. 工厂账号直接请求 `/tos/desktop-api/health` 返回 403。
 7. 总部业务账号可访问工作台并看到共享云盘入口，但看不到账号管理。
 8. 管理员禁用账号后，该账号的现有会话立即失效。
-9. Cloudreve 在不同 HTTPS hostname 下仍要求其独立登录；TOS 不实现社区版不具备的
-   外部 OIDC 登录。浏览器开发者工具确认访问 Cloudreve 时不发送 `__Host-TOS_SESSION` 或
-   `XSRF-TOKEN`，Cloudreve 页面也不能同源调用 TOS identity API。
+9. 从 TOS 进入 Cloudreve 时无需再次输入密码；一次性票据只能兑换一次，直接打开原始
+   Cloudreve 登录 API 会被 bridge 拒绝。bridge 向 Cloudreve 上游转发请求时不得包含
+   `__Host-TOS_SESSION`、`TOS_SESSION` 或 Java `XSRF-TOKEN`。
 10. 在 TOS 个人主页上传 PNG、JPEG 或 WebP 头像后，刷新页面仍可读取；左侧“我的工作台”、
     右上角账号按钮和个人主页使用同一头像。删除头像后这些位置同时恢复为姓名首字母占位。
 11. 从 TOS 打开共享云盘时使用新浏览器标签；Cloudreve 账号菜单只显示“返回 TOS”，

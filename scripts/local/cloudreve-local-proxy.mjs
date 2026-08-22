@@ -12,6 +12,7 @@ import { CloudreveSqliteProvisioner } from './cloudreve-sso-provisioner.mjs'
 
 export const CLOUDREVE_PREFIX = '/tos/cloudreve'
 export const CLOUDREVE_ENTRY_COOKIE = 'TOS_CLOUDREVE_ENTRY'
+const CLOUDREVE_PUBLIC_PING_PATH = `${CLOUDREVE_PREFIX}/api/v4/site/ping`
 const CLOUDREVE_ENTRY_TTL_SECONDS = 8 * 60 * 60
 const CLOUDREVE_DISABLED_SERVICE_WORKER = `
 self.addEventListener('install', () => self.skipWaiting());
@@ -29,6 +30,10 @@ function splitRequestUrl(rawUrl) {
     pathname: rawUrl.slice(0, queryIndex),
     search: rawUrl.slice(queryIndex),
   }
+}
+
+function isPublicSitePing(method, pathname) {
+  return (method === 'GET' || method === 'HEAD') && pathname === CLOUDREVE_PUBLIC_PING_PATH
 }
 
 export function rewriteCloudreveRequestPath(rawUrl = '/') {
@@ -327,6 +332,8 @@ export function createCloudreveProxyServer(options = {}) {
       ?? process.env.TOS_CLOUDREVE_LOCAL_STORAGE_PATH_RULE
       ?? '/cloudreve/data/uploads/{uid}/{path}',
   }
+  const manageLocalRuntime = options.manageLocalRuntime
+    ?? process.env.TOS_CLOUDREVE_MANAGE_LOCAL_RUNTIME !== 'false'
   const provisioner = options.provisioner ?? new CloudreveSqliteProvisioner({
     databasePath: process.env.TOS_CLOUDREVE_DB_PATH,
     scriptPath: process.env.TOS_CLOUDREVE_PROVISIONER_SCRIPT,
@@ -343,7 +350,9 @@ export function createCloudreveProxyServer(options = {}) {
   })
   let localRuntimeConfigurationPromise = null
   const ensureLocalRuntimeConfigured = () => {
-    if (!provisioner.enabled) return Promise.resolve()
+    // 服务器复用已经上线的 Cloudreve SQLite、站点 URL 和存储策略，只允许
+    // provisioner 创建 SSO 账号；本地开发才主动重写运行配置。
+    if (!provisioner.enabled || !manageLocalRuntime) return Promise.resolve()
     if (!localRuntimeConfigurationPromise) {
       localRuntimeConfigurationPromise = Promise.resolve()
         .then(() => provisioner.configureLocalRuntime(localRuntimeConfiguration))
@@ -407,7 +416,7 @@ export function createCloudreveProxyServer(options = {}) {
       return
     }
 
-    if (pathname.startsWith(`${CLOUDREVE_PREFIX}/`)) {
+    if (pathname.startsWith(`${CLOUDREVE_PREFIX}/`) && !isPublicSitePing(request.method, pathname)) {
       if (isDirectLoginPage(pathname)) {
         redirectToTos(response, portalUrl)
         return

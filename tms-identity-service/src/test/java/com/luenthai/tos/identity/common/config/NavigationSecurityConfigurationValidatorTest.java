@@ -8,7 +8,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * TOS 与 Cloudreve 浏览器主机隔离的启动期配置测试。
+ * TOS 与 Cloudreve 浏览器边界及显式同源 SSO 模式的启动期配置测试。
  */
 class NavigationSecurityConfigurationValidatorTest {
 
@@ -25,6 +25,42 @@ class NavigationSecurityConfigurationValidatorTest {
         ));
         assertDoesNotThrow(() -> validate(
                 true, false, "https://tos.example.test/", "https://cloud.example.test/tos/cloudreve/"
+        ));
+    }
+
+    @Test
+    void secureSameOriginCloudDriveRequiresExplicitIntegratedProxyMode() {
+        assertThrows(IllegalStateException.class, () -> validate(
+                true, false, "https://tos.example.test/tos/", "https://tos.example.test/tos/cloudreve/"
+        ));
+        assertDoesNotThrow(() -> validateIntegrated(
+                true, false,
+                "https://218.240.184.58/tos/", "https://218.240.184.58/tos/cloudreve/",
+                true, false
+        ));
+        assertThrows(IllegalStateException.class, () -> validateIntegrated(
+                true, false,
+                "https://218.240.184.58/tos/", "https://218.240.184.58/files/",
+                true, false
+        ));
+    }
+
+    @Test
+    void trustedHttpTransitionRequiresBothExplicitFlagsAndSameOrigin() {
+        assertDoesNotThrow(() -> validateIntegrated(
+                false, false,
+                "http://218.240.184.58/tos/", "http://218.240.184.58/tos/cloudreve/",
+                true, true
+        ));
+        assertThrows(IllegalStateException.class, () -> validateIntegrated(
+                false, false,
+                "http://218.240.184.58/tos/", "http://218.240.184.58/tos/cloudreve/",
+                true, false
+        ));
+        assertThrows(IllegalStateException.class, () -> validateIntegrated(
+                false, false,
+                "http://218.240.184.58/tos/", "http://172.16.8.13/tos/cloudreve/",
+                true, true
         ));
     }
 
@@ -76,6 +112,25 @@ class NavigationSecurityConfigurationValidatorTest {
         validator.afterPropertiesSet();
     }
 
+    private void validateIntegrated(
+            boolean secureCookie,
+            boolean allowLoopback,
+            String portal,
+            String cloud,
+            boolean allowSameOrigin,
+            boolean allowTrustedHttp
+    ) {
+        IdentityProperties source = properties(secureCookie, allowLoopback, portal, cloud);
+        IdentityProperties configured = new IdentityProperties(
+                source.session(), source.login(), source.cors(), source.bootstrap(), source.gateway(),
+                new IdentityProperties.Navigation(
+                        portal, cloud, allowLoopback, allowSameOrigin, allowTrustedHttp
+                ),
+                source.registration(), source.verification(), source.mail()
+        );
+        new NavigationSecurityConfigurationValidator(configured).afterPropertiesSet();
+    }
+
     private IdentityProperties properties(boolean secureCookie, boolean allowLoopback, String portal, String cloud) {
         return properties(
                 secureCookie, allowLoopback, portal, cloud, List.of("https://tos.example.test")
@@ -98,7 +153,7 @@ class NavigationSecurityConfigurationValidatorTest {
                 new IdentityProperties.Cors(allowedOrigins),
                 new IdentityProperties.Bootstrap("", "", "", ""),
                 new IdentityProperties.Gateway(""),
-                new IdentityProperties.Navigation(portal, cloud, allowLoopback),
+                new IdentityProperties.Navigation(portal, cloud, allowLoopback, false, false),
                 new IdentityProperties.Registration(false),
                 new IdentityProperties.Verification(
                         "s".repeat(32), 6, Duration.ofMinutes(10), Duration.ofMinutes(1), 5,

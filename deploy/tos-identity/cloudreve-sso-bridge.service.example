@@ -1,0 +1,25 @@
+[Unit]
+Description=TOS Cloudreve SSO bridge
+Requires=cloudreve-tos.service
+After=network-online.target cloudreve-tos.service tos-identity.service
+
+[Service]
+Type=simple
+User=tosadmin
+Group=tosadmin
+WorkingDirectory=/home/tosadmin/TOS/services/cloudreve-sso
+EnvironmentFile=/home/tosadmin/TOS/private/tos-cloudreve-sso.env
+ExecStart=/usr/bin/node /home/tosadmin/TOS/services/cloudreve-sso/cloudreve-local-proxy.mjs
+ExecStartPost=/bin/sh -c 'for attempt in $(seq 1 30); do /usr/bin/node /home/tosadmin/TOS/services/cloudreve-sso/cloudreve-local-proxy.mjs --healthcheck && exit 0; sleep 1; done; exit 1'
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=45s
+TimeoutStopSec=30s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/home/tosadmin/cloudreve-deploy/data
+
+[Install]
+WantedBy=multi-user.target

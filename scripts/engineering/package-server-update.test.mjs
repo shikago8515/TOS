@@ -1405,10 +1405,11 @@ test('server apply script enforces identity and public URL preflight before chan
   assert.match(deployScript, /TOS_PORTAL_PUBLIC_URL/)
   assert.match(deployScript, /TOS_IDENTITY_PUBLIC_BASE_URL/)
   assert.match(deployScript, /TOS_CLOUDREVE_PUBLIC_BASE_URL/)
-  assert.match(deployScript, /must use https:\/\//)
+  assert.match(deployScript, /required_scheme = "http" if allow_insecure_http else "https"/)
   assert.match(deployScript, /must not contain credentials/)
   assert.match(deployScript, /must not contain a query string or fragment/)
-  assert.match(deployScript, /must use a hostname distinct from both TOS and identity/)
+  assert.match(deployScript, /TOS_ALLOW_SAME_ORIGIN_CLOUDREVE=1/)
+  assert.match(deployScript, /same-origin Cloudreve mode requires all three URLs to use one origin/)
   assert(composeGateIndex > -1)
   assert(observerGateIndex > -1)
   assert(publicUrlGateIndex > -1)
@@ -1421,7 +1422,8 @@ test('server apply script enforces identity and public URL preflight before chan
 test('server apply script rejects redirects and Authelia before reporting public deployment success', async () => {
   const deployScript = await readFile(new URL('../server/apply-server-update.sh', import.meta.url), 'utf8')
 
-  assert.match(deployScript, /--proto '=https'/)
+  assert.match(deployScript, /PUBLIC_CURL_PROTOCOL="=https"/)
+  assert.match(deployScript, /transport_args=\(--proto "\$PUBLIC_CURL_PROTOCOL"\)/)
   assert.match(deployScript, /--max-redirs 0/)
   assert.match(deployScript, /if \[ "\$status" != "200" \]; then/)
   assert.match(deployScript, /grep -Eiq 'authelia'/)
@@ -2480,6 +2482,14 @@ async function createFixture({
     'server { listen 443 ssl; }\n',
   )
   await writeText(
+    join(root, 'deploy', 'tos-identity', 'nginx-cloudreve-integrated.locations.conf'),
+    'location /tos/cloudreve/ { proxy_pass http://127.0.0.1:15212; }\n',
+  )
+  await writeText(
+    join(root, 'deploy', 'tos-identity', 'cloudreve-sso-bridge.service.example'),
+    '[Service]\nExecStart=/usr/bin/node cloudreve-local-proxy.mjs\n',
+  )
+  await writeText(
     join(root, 'deploy', 'tos-identity', 'nginx-fastapi-auth.inc.conf'),
     'auth_request /_tos_identity_authz;\n',
   )
@@ -2499,6 +2509,10 @@ async function createFixture({
     join(root, 'deploy', 'tos-identity', 'private', 'tos-identity.env'),
     'TOS_IDENTITY_DB_PASSWORD=sentinel-must-not-ship\n',
   )
+  await writeText(join(root, 'scripts', 'local', 'cloudreve-local-proxy.mjs'), 'export {}\n')
+  await writeText(join(root, 'scripts', 'local', 'cloudreve-sso-bridge.mjs'), 'export {}\n')
+  await writeText(join(root, 'scripts', 'local', 'cloudreve-sso-provisioner.mjs'), 'export {}\n')
+  await writeText(join(root, 'scripts', 'local', 'cloudreve_sso_provisioner.py'), '# fixture\n')
 
   await writeText(join(root, 'run-observer', 'app', 'main.py'), 'app = object()\n')
   await writeText(join(root, 'run-observer', 'agent_runtime', 'runtime.py'), '# runtime\n')
